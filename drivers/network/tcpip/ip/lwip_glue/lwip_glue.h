@@ -47,9 +47,6 @@ typedef struct _LIBTCP_STATISTICS
 void        LibTCPGetStatistics(BOOLEAN Ip6, PLIBTCP_STATISTICS Statistics);
 VOID        LibTCPPathMtuExceeded(PIP_INTERFACE Interface, ULONG Source, ULONG Destination, USHORT SourcePort,
                                   USHORT DestinationPort, ULONG Sequence, ULONG Mtu);
-BOOLEAN     PmtuLower(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, ULONG Mtu);
-ULONG       PmtuQuery(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, PBOOLEAN Raised);
-VOID        PathConfirmV4(IPv4_RAW_ADDRESS Destination);
 VOID        LibIP6ConfirmPath(const ip6_addr_t *Destination);
 
 struct lib_ip6_query

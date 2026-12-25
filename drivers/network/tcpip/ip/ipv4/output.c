@@ -108,7 +108,7 @@ Fragment(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, UINT Mtu)
 }
 
 NTSTATUS
-IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
+IPSendDatagramOnPath(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, ULONGLONG *PathId)
 {
     NTSTATUS Status = STATUS_INVALID_BUFFER_SIZE;
     PIPv4_HEADER Header = Packet->Header;
@@ -118,6 +118,8 @@ IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Neighbor && Neighbor->Interface);
     ASSERT(Packet->Free);
+    ASSERT(PathId);
+    *PathId = 0;
     if (!Header || !Packet->NdisPacket || Packet->Type != IP_ADDRESS_V4 ||
         Packet->HeaderSize < sizeof(*Header) || Packet->HeaderSize > IPv4_MAX_HEADER_SIZE ||
         Packet->TotalSize < Packet->HeaderSize || Packet->TotalSize > 65535)
@@ -126,8 +128,8 @@ IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
     if (Data != (PCHAR)Header || Available != Packet->TotalSize || !Packet->MappedHeader ||
         (Header->VerIHL >> 4) != 4 || (Header->VerIHL & 15) * 4 != Packet->HeaderSize)
         goto Done;
-    Mtu = PmtuQuery(Neighbor->Interface, Header->DstAddr, NULL);
-    PathTouch(Neighbor->Interface, Header->SrcAddr, Header->DstAddr, Neighbor->Address.Address.IPv4Address);
+    Mtu = PmtuQuery(Neighbor, Header->DstAddr);
+    *PathId = PathTouch(Neighbor->Interface, Header->SrcAddr, Header->DstAddr, Neighbor->Address.Address.IPv4Address);
     if (Packet->TotalSize > Mtu)
         Status = Fragment(Packet, Neighbor, Mtu);
     else
@@ -141,4 +143,12 @@ IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
 Done:
     Packet->Free(Packet);
     return Status;
+}
+
+NTSTATUS
+IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
+{
+    ULONGLONG PathId;
+
+    return IPSendDatagramOnPath(Packet, Neighbor, &PathId);
 }

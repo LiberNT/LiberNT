@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <icmp.h>
 #include <lwip/priv/tcp_priv.h>
 #include <lwip/tcpip.h>
 
@@ -30,22 +31,31 @@ StreamMtu(const struct tcp_pcb *Pcb, ULONG Default)
 
     if (!Hop)
         return Default;
-    Mtu = PmtuQuery(Hop->Interface, ip4_addr_get_u32(ip_2_ip4(&Pcb->remote_ip)), NULL);
+    Mtu = PmtuQuery(Hop, ip4_addr_get_u32(ip_2_ip4(&Pcb->remote_ip)));
     NBDereferenceNeighbor(Hop);
     return Mtu;
 }
 
 static BOOLEAN
-StreamUsesInterface(const struct tcp_pcb *Pcb, PIP_INTERFACE Interface)
+StreamUsesPath(const struct tcp_pcb *Pcb, PNEIGHBOR_CACHE_ENTRY Target)
 {
     PNEIGHBOR_CACHE_ENTRY Hop = StreamRoute(Pcb);
     BOOLEAN Match;
 
     if (!Hop)
         return FALSE;
-    Match = Hop->Interface == Interface;
+    Match = Hop->Interface == Target->Interface && Hop->Address.Address.IPv4Address == Target->Address.Address.IPv4Address;
     NBDereferenceNeighbor(Hop);
     return Match;
+}
+
+VOID
+LibTCPConfirmV4(const struct tcp_pcb *Pcb, const struct pbuf *Buffer)
+{
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(Pcb && Buffer);
+    if (IP_IS_V4(&Pcb->remote_ip) && Buffer->path_id)
+        PathConfirmV4(ip4_addr_get_u32(ip_2_ip4(&Pcb->remote_ip)), Buffer->path_id);
 }
 
 struct lib_tcp_pmtu_msg
@@ -91,17 +101,17 @@ LibTCPResegment(PTCP_PCB pcb)
 
 static
 void
-LibTCPApplyPathMtu(PIP_INTERFACE Interface, const ip4_addr_t *Destination)
+LibTCPApplyPathMtu(PNEIGHBOR_CACHE_ENTRY Hop, const ip4_addr_t *Destination)
 {
     struct tcp_pcb *pcb;
     u16_t mss;
 
-    mss = (u16_t)(PmtuQuery(Interface, ip4_addr_get_u32(Destination), NULL) - IP_HLEN - TCP_HLEN);
+    mss = (u16_t)(PmtuQuery(Hop, ip4_addr_get_u32(Destination)) - IP_HLEN - TCP_HLEN);
     for (pcb = tcp_active_pcbs; pcb; pcb = pcb->next)
     {
         if (!IP_IS_V4(&pcb->remote_ip) || !ip4_addr_eq(ip_2_ip4(&pcb->remote_ip), Destination))
             continue;
-        if (pcb->mss <= mss || !StreamUsesInterface(pcb, Interface))
+        if (pcb->mss <= mss || !StreamUsesPath(pcb, Hop))
             continue;
         if (!pcb->base_mss)
             pcb->base_mss = pcb->mss;
@@ -124,6 +134,19 @@ LibTCPApplyPathMtu(PIP_INTERFACE Interface, const ip4_addr_t *Destination)
     }
 }
 
+static const struct pbuf *
+StreamPacket(const struct tcp_seg *Segment, ULONG Sequence)
+{
+    for (; Segment; Segment = Segment->next)
+    {
+        ULONG Start = lwip_ntohl(Segment->tcphdr->seqno);
+
+        if (Sequence - Start < TCP_TCPLEN(Segment))
+            return Segment->p;
+    }
+    return NULL;
+}
+
 static
 void
 LibTCPPathMtuCallback(void *arg)
@@ -139,8 +162,23 @@ LibTCPPathMtuCallback(void *arg)
             TCP_SEQ_GEQ(msg->Sequence, pcb->lastack) && TCP_SEQ_LT(msg->Sequence, pcb->snd_nxt))
             break;
     }
-    if (pcb && StreamUsesInterface(pcb, msg->Interface) && PmtuLower(msg->Interface, ip4_addr_get_u32(&msg->Destination), msg->Mtu))
-        LibTCPApplyPathMtu(msg->Interface, &msg->Destination);
+    if (pcb)
+    {
+        const struct pbuf *Packet = StreamPacket(pcb->unacked, msg->Sequence);
+        PNEIGHBOR_CACHE_ENTRY Hop;
+
+        if (!Packet)
+            Packet = StreamPacket(pcb->unsent, msg->Sequence);
+        if (!Packet || !Packet->path_id)
+            return;
+        Hop = StreamRoute(pcb);
+        if (!Hop)
+            return;
+        if (Hop->Interface == msg->Interface &&
+            PmtuLower(Hop, ip4_addr_get_u32(&msg->Destination), msg->Mtu, Packet->path_id))
+            LibTCPApplyPathMtu(Hop, &msg->Destination);
+        NBDereferenceNeighbor(Hop);
+    }
 }
 
 VOID

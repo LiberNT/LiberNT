@@ -375,7 +375,7 @@ VOID NBResetNeighborTimeout(PIP_INTERFACE Interface, PIP_ADDRESS Address)
         Entry->Deadline = KeQueryInterruptTime() + (ULONGLONG)Interface->ReachableTime * 10000;
     }
     TcpipReleaseSpinLock(&Bin->Lock, Irql);
-    PathConfirm(Address->Address.IPv4Address);
+    PathConfirm(Interface, Address->Address.IPv4Address);
 }
 
 static VOID

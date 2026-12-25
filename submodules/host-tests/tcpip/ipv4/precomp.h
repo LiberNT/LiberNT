@@ -128,8 +128,8 @@ NDIS_STATUS AllocatePacketWithBuffer(PNDIS_PACKET *Packet, PCHAR Data, UINT Leng
 VOID FreeNdisPacket(PNDIS_PACKET Packet);
 VOID GetDataPtr(PNDIS_PACKET Packet, UINT Offset, PCHAR *Data, PUINT Size);
 UINT CopyPacketToBuffer(PCHAR Buffer, PNDIS_PACKET Packet, UINT Offset, UINT Length);
-ULONG PmtuQuery(PIP_INTERFACE If, ULONG Destination, PBOOLEAN Raised);
-VOID PathTouch(PIP_INTERFACE If, ULONG Source, ULONG Destination, ULONG Next);
+ULONG PmtuQuery(PNEIGHBOR_CACHE_ENTRY Hop, ULONG Destination);
+ULONGLONG PathTouch(PIP_INTERFACE If, ULONG Source, ULONG Destination, ULONG Next);
 VOID LibIPInsertPacket(PVOID Context, const void *Data, ULONG Size);
 VOID Ip4SendTimeExceeded(PIP_INTERFACE If, PIP_PACKET Packet);
 VOID ICMPSendFragmentationNeeded(PIP_INTERFACE If, PIP_PACKET Packet, ULONG Mtu);
@@ -147,7 +147,7 @@ typedef struct { UCHAR Data[8]; } ICMP_HEADER;
 #define InterlockedDecrement(p) __atomic_sub_fetch(p,1,__ATOMIC_SEQ_CST)
 #define RtlEqualMemory(a,b,n) (memcmp(a,b,n) == 0)
 #include <arp.h>
-VOID PathConfirm(ULONG Address);
+VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination);
 VOID PathUnreachable(PIP_INTERFACE Interface, ULONG Address);
 VOID NteDadConflict(PIP_INTERFACE Interface, ULONG Sender, ULONG Target, PVOID Mac);
 BOOLEAN GetInterfaceSourceAddress(PIP_INTERFACE Interface, PIP_ADDRESS Address, PIP_ADDRESS Hop, PIP_ADDRESS Source);

@@ -137,6 +137,7 @@ TCPSendDataCallback(struct netif *Netif, struct pbuf *Buffer, const ip4_addr_t *
     PIPv4_HEADER Header;
     UINT Size;
     USHORT Ports[2] = {0};
+    ULONGLONG PathId;
     PNEIGHBOR_CACHE_ENTRY Neighbor;
     NTSTATUS Status;
     err_t Error = ERR_BUF;
@@ -178,7 +179,9 @@ TCPSendDataCallback(struct netif *Netif, struct pbuf *Buffer, const ip4_addr_t *
         Error = ERR_RTE;
         goto Fail;
     }
-    Status = IPSendDatagram(&Packet, Neighbor);
+    Status = IPSendDatagramOnPath(&Packet, Neighbor, &PathId);
+    if (NT_SUCCESS(Status))
+        Buffer->path_id = PathId;
     NBDereferenceNeighbor(Neighbor);
     return NT_SUCCESS(Status) ? ERR_OK : (Status == STATUS_INSUFFICIENT_RESOURCES ? ERR_MEM : ERR_IF);
 

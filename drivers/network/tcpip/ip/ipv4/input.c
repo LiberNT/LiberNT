@@ -71,7 +71,7 @@ IPv4Forward(PIP_INTERFACE Interface, PIP_PACKET Packet)
     if (!ReadBooleanAcquire(&Neighbor->Interface->Forwarding) || Neighbor->Interface == Interface ||
         IsInterfaceBroadcast(Neighbor->Interface, &Packet->DstAddr))
         goto Done;
-    Size = PmtuQuery(Neighbor->Interface, Header->DstAddr, NULL);
+    Size = PmtuQuery(Neighbor, Header->DstAddr);
     if (Packet->TotalSize > Size && (Flags & IPv4_DF_MASK))
     {
         if (CanReport)

@@ -8,3 +8,4 @@
 #pragma once
 
 NTSTATUS IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor);
+NTSTATUS IPSendDatagramOnPath(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, ULONGLONG *PathId);

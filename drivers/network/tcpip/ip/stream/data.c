@@ -13,9 +13,7 @@ static
 void
 LibTCPConfirmPath(PTCP_PCB pcb)
 {
-    if (IP_IS_V4(&pcb->remote_ip))
-        PathConfirmV4(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)));
-    else
+    if (IP_IS_V6(&pcb->remote_ip))
         LibIP6ConfirmPath(ip_2_ip6(&pcb->remote_ip));
 }
 

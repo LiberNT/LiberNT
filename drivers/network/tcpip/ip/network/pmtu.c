@@ -24,6 +24,7 @@ typedef struct _PMTU_ENTRY
     IPv4_RAW_ADDRESS Source;
     IPv4_RAW_ADDRESS NextHop;
     ULONG Mtu;
+    ULONGLONG Id;
     ULONGLONG Changed;
     ULONGLONG LastUsed;
     ULONGLONG LastConfirmed;
@@ -34,6 +35,7 @@ static const ULONG PmtuPlateaus[] = { 65535, 32000, 17914, 8166, 4352, 2002, 149
 
 static LIST_ENTRY PmtuEntries[PMTU_BUCKETS];
 static KSPIN_LOCK PmtuLock;
+static ULONGLONG NextPathId;
 
 static ULONG PmtuPlateauBelow(ULONG Length)
 {
@@ -66,15 +68,16 @@ static PLIST_ENTRY PmtuBucket(IPv4_RAW_ADDRESS Destination)
     return &PmtuEntries[(Hash ^ (Hash >> 8)) % PMTU_BUCKETS];
 }
 
-static PPMTU_ENTRY PmtuFind(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination)
+static PPMTU_ENTRY PmtuFind(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, IPv4_RAW_ADDRESS NextHop)
 {
     PLIST_ENTRY Head = PmtuBucket(Destination), Entry;
 
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
     {
         PPMTU_ENTRY Pmtu = CONTAINING_RECORD(Entry, PMTU_ENTRY, ListEntry);
 
-        if (Pmtu->Interface == Interface && Pmtu->Destination == Destination)
+        if (Pmtu->Interface == Interface && Pmtu->Destination == Destination && Pmtu->NextHop == NextHop)
             return Pmtu;
     }
     return NULL;
@@ -98,52 +101,60 @@ static BOOLEAN PathIsLocal(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination
     return IsInterfaceAddress(Interface, &Address) || IsInterfaceBroadcast(Interface, &Address);
 }
 
-static VOID PathUpdate(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
-                       IPv4_RAW_ADDRESS NextHop)
+static ULONGLONG PathUpdate(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
+                            IPv4_RAW_ADDRESS NextHop)
 {
-    ULONGLONG Now;
+    ULONGLONG Now, Id;
     PPMTU_ENTRY Pmtu, Fresh = NULL;
     KIRQL OldIrql;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
     Now = KeQueryInterruptTime();
-    Pmtu = PmtuFind(Interface, Destination);
+    Pmtu = PmtuFind(Interface, Destination, NextHop);
     if (Pmtu)
     {
         Pmtu->Source = Source;
-        Pmtu->NextHop = NextHop;
         Pmtu->LastUsed = Now;
+        Id = Pmtu->Id;
+        ASSERT(Id);
         TcpipReleaseSpinLock(&PmtuLock, OldIrql);
-        return;
+        return Id;
     }
     TcpipReleaseSpinLock(&PmtuLock, OldIrql);
 
     Fresh = ExAllocatePoolZero(NonPagedPool, sizeof(*Fresh), PMTU_TAG);
     if (!Fresh)
-        return;
+        return 0;
     Fresh->Interface = Interface;
     Fresh->Destination = Destination;
     Fresh->Source = Source;
     Fresh->NextHop = NextHop;
     Fresh->Mtu = Interface->MTU;
-    Fresh->LastUsed = Now;
     Fresh->LinkSpeed = PathIsLocal(Interface, Destination) ? 0 : (ULONGLONG)Interface->Speed * 100;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
-    Pmtu = PmtuFind(Interface, Destination);
+    Pmtu = PmtuFind(Interface, Destination, NextHop);
     if (!Pmtu)
     {
+        Fresh->Id = ++NextPathId;
+        if (!Fresh->Id)
+            Fresh->Id = ++NextPathId;
+        Pmtu = Fresh;
         InsertTailList(PmtuBucket(Destination), &Fresh->ListEntry);
         Fresh = NULL;
     }
+    Pmtu->LastUsed = KeQueryInterruptTime();
+    Id = Pmtu->Id;
+    ASSERT(Id);
     TcpipReleaseSpinLock(&PmtuLock, OldIrql);
 
     if (Fresh)
         ExFreePoolWithTag(Fresh, PMTU_TAG);
+    return Id;
 }
 
-VOID PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
-               IPv4_RAW_ADDRESS NextHop)
+ULONGLONG PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
+                    IPv4_RAW_ADDRESS NextHop)
 {
     IP_ADDRESS Address;
     PIP_INTERFACE Owner;
@@ -158,37 +169,49 @@ VOID PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRES
         {
             if (IsInterfaceAddress(Owner, &Address))
             {
-                PathUpdate(Owner, Source, Destination, Destination);
+                ULONGLONG Id = PathUpdate(Owner, Source, Destination, Destination);
+
                 IPDereferenceInterface(Owner);
-                return;
+                return Id;
             }
             IPDereferenceInterface(Owner);
         }
         if ((DN2H(Source) >> 24) != 127)
-            return;
+            return 0;
     }
-    PathUpdate(Interface, Source, Destination, NextHop);
+    return PathUpdate(Interface, Source, Destination, NextHop);
 }
 
-VOID PathConfirmV4(IPv4_RAW_ADDRESS Destination)
+VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination)
 {
-    PathConfirm(Destination);
+    PPMTU_ENTRY Pmtu;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
+    Pmtu = PmtuFind(Interface, Destination, Destination);
+    if (Pmtu)
+        Pmtu->LastConfirmed = KeQueryInterruptTime();
+    TcpipReleaseSpinLock(&PmtuLock, OldIrql);
 }
 
-VOID PathConfirm(IPv4_RAW_ADDRESS Destination)
+VOID PathConfirmV4(ULONG Destination, ULONGLONG Id)
 {
-    ULONGLONG Now;
     PLIST_ENTRY Head = PmtuBucket(Destination), Entry;
     KIRQL OldIrql;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Id);
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
-    Now = KeQueryInterruptTime();
     for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
     {
         PPMTU_ENTRY Pmtu = CONTAINING_RECORD(Entry, PMTU_ENTRY, ListEntry);
 
-        if (Pmtu->Destination == Destination)
-            Pmtu->LastConfirmed = Now;
+        if (Pmtu->Id == Id && Pmtu->Destination == Destination)
+        {
+            Pmtu->LastConfirmed = KeQueryInterruptTime();
+            break;
+        }
     }
     TcpipReleaseSpinLock(&PmtuLock, OldIrql);
 }
@@ -287,70 +310,54 @@ NTSTATUS PathQuery(PIP_PATH_TABLE Table, ULONG Length, PULONG Information)
     return Count > Capacity ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
 }
 
-BOOLEAN PmtuLower(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, ULONG Mtu)
+BOOLEAN PmtuLower(PNEIGHBOR_CACHE_ENTRY Hop, IPv4_RAW_ADDRESS Destination, ULONG Mtu, ULONGLONG Id)
 {
-    PPMTU_ENTRY Pmtu, Fresh;
+    PPMTU_ENTRY Pmtu;
     BOOLEAN Lowered = FALSE;
     KIRQL OldIrql;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Hop && Hop->Interface);
     Mtu = max(Mtu, PMTU_MINIMUM);
-    if (Mtu >= Interface->MTU)
+    if (Mtu >= Hop->Interface->MTU)
         return FALSE;
-
-    Fresh = ExAllocatePoolZero(NonPagedPool, sizeof(*Fresh), PMTU_TAG);
-
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
-    Pmtu = PmtuFind(Interface, Destination);
-    if (!Pmtu && Fresh)
-    {
-        Pmtu = Fresh;
-        Fresh = NULL;
-        Pmtu->Interface = Interface;
-        Pmtu->Destination = Destination;
-        Pmtu->Mtu = Interface->MTU;
-        Pmtu->LastUsed = KeQueryInterruptTime();
-        Pmtu->LinkSpeed = (ULONGLONG)Interface->Speed * 100;
-        InsertTailList(PmtuBucket(Destination), &Pmtu->ListEntry);
-    }
-    if (Pmtu && Mtu < Pmtu->Mtu)
+    Pmtu = PmtuFind(Hop->Interface, Destination, Hop->Address.Address.IPv4Address);
+    if (Pmtu && Pmtu->Id == Id && Mtu < Pmtu->Mtu)
     {
         Pmtu->Mtu = Mtu;
         Pmtu->Changed = KeQueryInterruptTime();
         Lowered = TRUE;
     }
     TcpipReleaseSpinLock(&PmtuLock, OldIrql);
-
-    if (Fresh)
-        ExFreePoolWithTag(Fresh, PMTU_TAG);
     return Lowered;
 }
 
-ULONG PmtuQuery(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, PBOOLEAN Raised)
+ULONG PmtuQuery(PNEIGHBOR_CACHE_ENTRY Hop, IPv4_RAW_ADDRESS Destination)
 {
+    PIP_INTERFACE Interface;
     ULONGLONG Now;
-    ULONG Mtu = Interface->MTU;
+    ULONG Mtu;
     PPMTU_ENTRY Pmtu;
     KIRQL OldIrql;
 
-    if (Raised)
-        *Raised = FALSE;
-
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Hop && Hop->Interface);
+    Interface = Hop->Interface;
+    Mtu = Interface->MTU;
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
-    Now = KeQueryInterruptTime();
-    Pmtu = PmtuFind(Interface, Destination);
-    if (Pmtu && Pmtu->Mtu < Interface->MTU)
+    Pmtu = PmtuFind(Interface, Destination, Hop->Address.Address.IPv4Address);
+    if (Pmtu && Pmtu->Mtu < Mtu)
     {
+        Now = KeQueryInterruptTime();
         if (Now - Pmtu->Changed >= (ULONGLONG)Interface->PathMtuDiscoveryTimeout * 10000)
         {
-            Pmtu->Mtu = min(PmtuPlateauAbove(Pmtu->Mtu), Interface->MTU);
+            Pmtu->Mtu = min(PmtuPlateauAbove(Pmtu->Mtu), Mtu);
             Pmtu->Changed = Now;
-            if (Raised)
-                *Raised = TRUE;
         }
-        Mtu = min(Pmtu->Mtu, Interface->MTU);
+        Mtu = min(Pmtu->Mtu, Mtu);
     }
     TcpipReleaseSpinLock(&PmtuLock, OldIrql);
-
     return Mtu;
 }
 

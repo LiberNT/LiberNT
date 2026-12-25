@@ -60,8 +60,8 @@ UINT CopyPacketToBuffer(PCHAR Data, PNDIS_PACKET Packet, UINT Offset, UINT Size)
 }
 
 VOID FreeNdisPacket(PNDIS_PACKET Packet) { TestFree(Packet); }
-ULONG PmtuQuery(PIP_INTERFACE If, ULONG Dst, PBOOLEAN Raised) { return Mtu; }
-VOID PathTouch(PIP_INTERFACE If, ULONG Src, ULONG Dst, ULONG Next) { }
+ULONG PmtuQuery(PNEIGHBOR_CACHE_ENTRY Hop, ULONG Destination) { return Mtu; }
+ULONGLONG PathTouch(PIP_INTERFACE If, ULONG Src, ULONG Dst, ULONG Next) { return 0x100000001ULL; }
 BOOLEAN IsInterfaceBroadcast(PIP_INTERFACE If, PIP_ADDRESS Address) { return FALSE; }
 BOOLEAN IPv4AcceptDestination(PIP_INTERFACE If, PIP_ADDRESS Address, PBOOLEAN Forward)
 {
@@ -213,7 +213,9 @@ int main(void)
     Mtu = 68;
     Make(&Packet, 0, 32, 0, 20);
     PNDIS_PACKET Original = Packet.NdisPacket;
-    ASSERT(!IPSendDatagram(&Packet, &Neighbor));
+    ULONGLONG Id;
+    NTSTATUS Status = IPSendDatagramOnPath(&Packet, &Neighbor, &Id);
+    ASSERT(Status == STATUS_SUCCESS && Id == 0x100000001ULL);
     ASSERT(Count == 1 && Frames[0] == Original && !Packet.Free);
     Finish();
     Make(&Packet, 0, 100, IPv4_DF_MASK, 20);

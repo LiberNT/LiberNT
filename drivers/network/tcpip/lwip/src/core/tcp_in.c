@@ -955,6 +955,9 @@ tcp_process(struct tcp_pcb *pcb)
         } else {
           pcb->unacked = rseg->next;
         }
+#ifdef LWIP_HOOK_TCP_SEGMENT_ACKED
+        LWIP_HOOK_TCP_SEGMENT_ACKED(pcb, rseg->p);
+#endif
         tcp_seg_free(rseg);
 
         /* If there's nothing left to acknowledge, stop the retransmit
@@ -1180,6 +1183,9 @@ tcp_free_acked_segments(struct tcp_pcb *pcb, struct tcp_seg *seg_list, const cha
 
     pcb->snd_queuelen = (u16_t)(pcb->snd_queuelen - clen);
     recv_acked = (tcpwnd_size_t)(recv_acked + next->len);
+#ifdef LWIP_HOOK_TCP_SEGMENT_ACKED
+    LWIP_HOOK_TCP_SEGMENT_ACKED(pcb, next->p);
+#endif
     tcp_seg_free(next);
 
     LWIP_DEBUGF(TCP_QLEN_DEBUG, ("%"TCPWNDSIZE_F" (after freeing %s)\n",

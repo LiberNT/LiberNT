@@ -43,7 +43,7 @@ BOOLEAN GetInterfaceSourceAddress(PIP_INTERFACE If, PIP_ADDRESS A, PIP_ADDRESS H
     return TRUE;
 }
 
-VOID PathConfirm(ULONG Address) { }
+VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination) { }
 VOID PathUnreachable(PIP_INTERFACE If, ULONG Address) { Unreachable++; }
 VOID NteDadConflict(PIP_INTERFACE If, ULONG Source, ULONG Target, PVOID Mac) { Conflicts++; }
 VOID FreeNdisPacket(PNDIS_PACKET Packet) { TestFree(Packet); }

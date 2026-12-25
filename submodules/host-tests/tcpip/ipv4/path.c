@@ -88,10 +88,13 @@ static VOID AcquirePathLock(PKSPIN_LOCK Lock, KIRQL *Previous)
 
 static IP_INTERFACE TimedLink = {.Registered = TRUE, .MTU = 1500, .PathMtuDiscoveryTimeout = 600000};
 
+static ULONGLONG TimedId;
+static NEIGHBOR_CACHE_ENTRY TimedHop = {.Interface = &TimedLink};
+
 static VOID LowerBeforeLock(VOID)
 {
     TestClock++;
-    BOOLEAN Changed = PmtuLower(&TimedLink, DH2N(0xcb007109), 1120);
+    BOOLEAN Changed = PmtuLower(&TimedHop, DH2N(0xcb007109), 1120, TimedId);
 
     HOST_CHECK(Changed);
 }
@@ -99,7 +102,7 @@ static VOID LowerBeforeLock(VOID)
 static VOID ConfirmBeforeLock(VOID)
 {
     TestClock++;
-    PathConfirmV4(DH2N(0xcb007109));
+    PathConfirmV4(DH2N(0xcb007109), TimedId);
 }
 
 static void CheckClock(void)
@@ -108,8 +111,10 @@ static void CheckClock(void)
     ULONG Length, Mtu;
     NTSTATUS Status;
 
+    AddrInitIPv4(&TimedHop.Address, DH2N(0xc0000201));
+    TimedId = PathTouch(&TimedLink, DH2N(0xc000020b), DH2N(0xcb007109), TimedHop.Address.Address.IPv4Address);
     BeforeLock = LowerBeforeLock;
-    Mtu = PmtuQuery(&TimedLink, DH2N(0xcb007109), NULL);
+    Mtu = PmtuQuery(&TimedHop, DH2N(0xcb007109));
     HOST_CHECK(!BeforeLock && Mtu == 1120);
     BeforeLock = ConfirmBeforeLock;
     Status = PathQuery(&Table, sizeof(Table), &Length);
@@ -218,6 +223,32 @@ static void CheckFlows(void)
         Pcb->next = tcp_active_pcbs;
         tcp_active_pcbs = Pcb;
     }
+    union { IP_PATH_TABLE Table; UCHAR Bytes[sizeof(IP_PATH_TABLE) + sizeof(IP_PATH_ROW)]; } Result;
+    IP_PATH_ROW Rows[2] = {0};
+    ULONG Length;
+
+    ULONGLONG Paths[2];
+    for (UINT i = 0; i < 2; i++)
+        Paths[i] = PathTouch(&Links[i], Links[i].Unicast.Address.IPv4Address, Remote, Hops[i].Address.Address.IPv4Address);
+    TestClock = 10000000;
+    struct pbuf Packet = {.path_id = Paths[0]};
+    LibTCPConfirmV4(&Sockets[0], &Packet);
+    Status = PathQuery(&Result.Table, sizeof(Result), &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Result.Table.NumEntries == 2);
+    memcpy(Rows, Result.Bytes + FIELD_OFFSET(IP_PATH_TABLE, Rows), sizeof(Rows));
+    HOST_CHECK(Rows[0].Index != Rows[1].Index);
+    for (unsigned i = 0; i < 2; ++i)
+        HOST_CHECK((Rows[i].Index == 1 && !Rows[i].LastReachable) || (Rows[i].Index == 2 && Rows[i].LastReachable == 1000));
+    PmtuFlushInterface(&Links[0]);
+    ULONGLONG Replacement = PathTouch(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, Hops[0].Address.Address.IPv4Address);
+    TestClock += 10000000;
+    LibTCPConfirmV4(&Sockets[0], &Packet);
+    Status = PathQuery(&Result.Table, sizeof(Result), &Length);
+    HOST_CHECK(Status == STATUS_SUCCESS && Result.Table.NumEntries == 2);
+    memcpy(Rows, Result.Bytes + FIELD_OFFSET(IP_PATH_TABLE, Rows), sizeof(Rows));
+    HOST_CHECK(Rows[0].LastReachable == 2000 && Rows[1].LastReachable == 2000);
+    HOST_CHECK(Replacement && Replacement != Packet.path_id);
+    Packet.path_id = Replacement;
     StreamSyncMtu(&Sockets[0]);
     StreamSyncMtu(&Sockets[1]);
     struct netif Netif = {0};
@@ -229,6 +260,8 @@ static void CheckFlows(void)
     HOST_CHECK(Sockets[1].mss == 1460);
     LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 100, 800);
     HOST_CHECK(Retransmits == 0);
+    Segment.p = &Packet;
+    Header.seqno = lwip_htonl(10);
     Segment.tcphdr = &Header;
     Segment.len = 1070;
     TCPH_HDRLEN_SET(&Header, 15);
@@ -253,11 +286,122 @@ static void CheckFlows(void)
     InitializeListHead(&NetTableListHead);
 }
 
+static void CheckGateways(void)
+{
+    IP_INTERFACE Link = {.Index = 3, .MTU = 1500, .Registered = TRUE, .PathMtuDiscoveryTimeout = 600000};
+    IP_NTE Address = {.Interface = &Link, .DadState = IpDadStatePreferred};
+    IP_ADDRESS Zero = {0};
+    struct tcp_pcb Sockets[2] = {0};
+    struct netif Netif = {0};
+    PNEIGHBOR_CACHE_ENTRY Paths[2] = {0};
+    ULONG Remote = DH2N(0xcb007109), Source = DH2N(0xc000020b);
+    union { IP_PATH_TABLE Table; UCHAR Bytes[sizeof(IP_PATH_TABLE) + sizeof(IP_PATH_ROW)]; } Result;
+    ULONG Length;
+    NTSTATUS Status = RouterStartup();
+
+    HOST_CHECK(NT_SUCCESS(Status));
+    AddrInitIPv4(&Zero, 0);
+    AddrInitIPv4(&Link.Unicast, Source);
+    Address.Unicast = Link.Unicast;
+    InsertTailList(&NetTableListHead, &Address.ListEntry);
+    Netif.mtu = Link.MTU;
+    for (UINT i = 0; i < 2; i++)
+    {
+        PTCP_PCB Pcb = &Sockets[i];
+        BOOLEAN Added;
+
+        Hops[i].Interface = &Link;
+        Hops[i].RefCount = 1;
+        AddrInitIPv4(&Hops[i].Address, DH2N(0xc0000201 + i));
+        Added = RouterAddRoute(&Zero, &Zero, &Hops[i], 1);
+        HOST_CHECK(Added);
+        ip4_addr_set_u32(ip_2_ip4(&Pcb->local_ip), Source);
+        ip4_addr_set_u32(ip_2_ip4(&Pcb->remote_ip), Remote);
+        Pcb->remote_port = 443;
+        Pcb->mss = 1460;
+        Pcb->lastack = 10;
+        Pcb->snd_nxt = 100;
+        Pcb->next = tcp_active_pcbs;
+        tcp_active_pcbs = Pcb;
+    }
+    for (unsigned Port = 49152; Port < 49216 && !Paths[1]; ++Port)
+    {
+        unsigned i = Paths[0] != NULL;
+        PNEIGHBOR_CACHE_ENTRY Hop;
+
+        Sockets[i].local_port = (USHORT)Port;
+        Hop = StreamRoute(&Sockets[i]);
+        if (!Hop)
+            break;
+        if (Hop == Paths[0])
+            NBDereferenceNeighbor(Hop);
+        else
+            Paths[i] = Hop;
+    }
+    HOST_CHECK(Paths[0] && Paths[1] && Paths[0] != Paths[1]);
+    if (Paths[0] && Paths[1])
+    {
+        ULONG First = Paths[0]->Address.Address.IPv4Address;
+        ULONG Second = Paths[1]->Address.Address.IPv4Address;
+
+        struct pbuf Packets[2] = {0};
+        struct tcp_hdr Headers[2] = {0};
+        struct tcp_seg Segments[2] = {0};
+
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            Packets[i].path_id = PathTouch(&Link, Source, Remote, Paths[i]->Address.Address.IPv4Address);
+            Headers[i].seqno = lwip_htonl(10);
+            TCPH_HDRLEN_SET(&Headers[i], 5);
+            Segments[i].tcphdr = &Headers[i];
+            Segments[i].len = 90;
+            Segments[i].p = &Packets[i];
+            Sockets[i].unacked = &Segments[i];
+        }
+        HOST_CHECK(Packets[0].path_id && Packets[1].path_id && Packets[0].path_id != Packets[1].path_id);
+        HOST_CHECK(PathTouch(&Link, Source, Remote, Second) == Packets[1].path_id);
+        Retransmits = 0;
+        LibTCPPathMtuExceeded(&Link, Source, Remote, Sockets[0].local_port, 443, 10, 1120);
+        HOST_CHECK(Retransmits == 1);
+        HOST_CHECK(Sockets[0].mss == 1080);
+        HOST_CHECK(Sockets[1].mss == 1460);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[0], &Netif) == 1120);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1500);
+        LibTCPPathMtuExceeded(&Link, Source, Remote, Sockets[1].local_port, 443, 20, 1360);
+        HOST_CHECK(Sockets[0].mss == 1080 && Sockets[1].mss == 1320);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1360);
+        Status = PathQuery(&Result.Table, sizeof(Result), &Length);
+        HOST_CHECK(Status == STATUS_SUCCESS && Result.Table.NumEntries == 2);
+        PathUnreachable(&Link, First);
+        Status = PathQuery(&Result.Table, sizeof(Result), &Length);
+        HOST_CHECK(Status == STATUS_SUCCESS && Result.Table.NumEntries == 1);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[0], &Netif) == 1500);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1360);
+        StreamSyncMtu(&Sockets[0]);
+        HOST_CHECK(Sockets[0].mss == 1460 && Sockets[1].mss == 1320);
+        Status = RouterRemoveRoute(&Link, &Zero, &Zero, &Paths[0]->Address);
+        HOST_CHECK(NT_SUCCESS(Status));
+        LibTCPPathMtuExceeded(&Link, Source, Remote, Sockets[0].local_port, 443, 10, 800);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[0], &Netif) == 1360);
+        HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1360);
+        HOST_CHECK(Retransmits == 2);
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        if (Paths[i])
+            NBDereferenceNeighbor(Paths[i]);
+    PathFlush();
+    RouterShutdown();
+    HOST_CHECK(!References && !Allocations);
+    tcp_active_pcbs = NULL;
+    InitializeListHead(&NetTableListHead);
+}
+
 int main(void)
 {
     PmtuStartup();
     CheckClock();
     CheckRundown();
     CheckFlows();
+    CheckGateways();
     return HOST_CHECK_DONE();
 }
