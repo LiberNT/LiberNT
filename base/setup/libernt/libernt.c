@@ -632,7 +632,12 @@ ConfigureInstalledSystem(
     Status = MountTargetRegistry(&pSetupData->USetupData);
     if (NT_SUCCESS(Status))
     {
-        Error = RunTargetConfiguration(Settings);
+        Error = pSetupData->bUpgrade
+                    ? ERROR_SUCCESS
+                    : InstallBootDiskDriver(InstallPartition->DiskEntry,
+                                            &pSetupData->USetupData.DestinationPath);
+        if (Error == ERROR_SUCCESS)
+            Error = RunTargetConfiguration(Settings);
         UnmountTargetRegistry();
     }
     else

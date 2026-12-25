@@ -23,3 +23,13 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h SOURCE ${REACTOS_HOST_S
     FUNCTIONS SetupUninstallOEMInfW)
 host_c_test(NAME setup.inf_detach SOURCE t_inf_detach.c COMPONENT setupapi INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/configure_installed_system.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/libernt.c FUNCTIONS ConfigureInstalledSystem)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_storage.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/bootstorage.c
+    FUNCTIONS CopyDriverKey CopyDriverId CopyDriverIds ValidateBootDriverInf ValidateBootDriverFilters
+    CopyBootDriverPackage GetTargetDriverImage InstallBootDiskDriver)
+add_executable(setup_boot_storage t_boot_storage.c
+    ${CMAKE_CURRENT_BINARY_DIR}/configure_installed_system.h ${CMAKE_CURRENT_BINARY_DIR}/boot_storage.h)
+target_include_directories(setup_boot_storage PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME setup.boot_storage COMMAND setup_boot_storage)
