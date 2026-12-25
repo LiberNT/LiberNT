@@ -42,6 +42,7 @@ typedef struct
     uint64_t SendNext;
     uint64_t SendUna;
     uint64_t ReceiveNext;
+    uint8_t Initiator;
     uint8_t Confirmed;
     uint8_t RemoteNoJoin;
     uint8_t SendFin;

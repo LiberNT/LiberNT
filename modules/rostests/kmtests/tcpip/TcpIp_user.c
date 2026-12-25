@@ -42,6 +42,17 @@ UnloadTcpIpTestDriver(void)
     KmtUnloadDriver();
 }
 
+START_TEST(TcpIpMptcp)
+{
+    DWORD Error = LoadTcpIpTestDriver();
+
+    if (Error)
+        return;
+    Error = KmtSendToDriver(IOCTL_TEST_MPTCP);
+    ok_eq_ulong(Error, ERROR_SUCCESS);
+    UnloadTcpIpTestDriver();
+}
+
 START_TEST(TcpIpTdi)
 {
     DWORD Error;

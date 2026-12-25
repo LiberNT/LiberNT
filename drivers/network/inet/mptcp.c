@@ -112,6 +112,7 @@ MpOpen(MP_CONNECTION *Connection, const MP_OPTION *Syn, MP_OPTION *Output)
         Connection->RemoteNoJoin = Syn->Bytes[3] & MP_NO_JOIN;
         memcpy(Output->Bytes + 4, Connection->Local.Key, 8);
     }
+    Connection->Initiator = !Syn;
     Connection->State = Syn ? MpSynReceived : MpSynSent;
     return 1;
 }
@@ -124,7 +125,8 @@ MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output)
     Output->Size = 0;
     if (!Active && Connection->State != MpSynReceived)
         return 0;
-    if (!Capable(Input, Active ? 12 : 20) || !(Input->Bytes[3] & MP_CHECKSUM) ||
+    if (!(Active ? Capable(Input, 12) : (Capable(Input, 20) || Capable(Input, 24))) ||
+        !(Input->Bytes[3] & MP_CHECKSUM) ||
         (Input->Bytes[3] & 0x1f) != MP_SHA256 ||
         (!Active && !Equal(Input->Bytes + 12, Connection->Local.Key, 8)))
         return Fallback(Connection);
@@ -328,12 +330,25 @@ Transmit(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const u
     Map.Sequence = Sequence;
     Map.Relative = Size ? Flow->SendNext : 0;
     Map.Length = (uint16_t)(Size + !!Fin);
-    Encode(Output, 28, MP_DSS, MP_ACK | MP_ACK64 | MP_MAP | MP_DSN64 | (Fin ? MP_FIN : 0));
-    WriteNumber(Output->Bytes + 4, Connection->ReceiveNext, 8);
-    WriteNumber(Output->Bytes + 12, Map.Sequence, 8);
-    WriteNumber(Output->Bytes + 20, Map.Relative, 4);
-    WriteNumber(Output->Bytes + 24, Map.Length, 2);
-    WriteNumber(Output->Bytes + 26, Checksum(&Map, Data, Size), 2);
+    if (Size && Connection->Initiator && !Connection->Confirmed && Sequence == Connection->Local.Initial + 1)
+    {
+        if (Fin || Map.Relative != 1)
+            return 0;
+        Encode(Output, 24, MP_VERSION, MP_SHA256 | MP_CHECKSUM);
+        memcpy(Output->Bytes + 4, Connection->Local.Key, 8);
+        memcpy(Output->Bytes + 12, Connection->Remote.Key, 8);
+        WriteNumber(Output->Bytes + 20, Map.Length, 2);
+        WriteNumber(Output->Bytes + 22, Checksum(&Map, Data, Size), 2);
+    }
+    else
+    {
+        Encode(Output, 28, MP_DSS, MP_ACK | MP_ACK64 | MP_MAP | MP_DSN64 | (Fin ? MP_FIN : 0));
+        WriteNumber(Output->Bytes + 4, Connection->ReceiveNext, 8);
+        WriteNumber(Output->Bytes + 12, Map.Sequence, 8);
+        WriteNumber(Output->Bytes + 20, Map.Relative, 4);
+        WriteNumber(Output->Bytes + 24, Map.Length, 2);
+        WriteNumber(Output->Bytes + 26, Checksum(&Map, Data, Size), 2);
+    }
     Flow->SendNext += Size;
     Flow->Credit -= Size;
     Flow->InFlight += Size;
@@ -390,7 +405,24 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
     unsigned AckSize, SequenceSize;
     const uint8_t *Field;
 
-    if (Connection->State != MpEstablished || !Input || !Decode(Input, Input->Size, MP_DSS))
+    if (Connection->State != MpEstablished || !Input)
+        return 0;
+    if (!Connection->Initiator && Capable(Input, 24))
+    {
+        Map.Sequence = Connection->Remote.Initial + 1;
+        Map.Relative = 1;
+        Map.Length = Size;
+        if (!Size || !Data || (Input->Bytes[3] & 0x9f) != (MP_CHECKSUM | MP_SHA256) ||
+            !Equal(Input->Bytes + 4, Connection->Remote.Key, 8) ||
+            !Equal(Input->Bytes + 12, Connection->Local.Key, 8) ||
+            ReadNumber(Input->Bytes + 20, 2) != Size ||
+            ReadNumber(Input->Bytes + 22, 2) != Checksum(&Map, Data, Size))
+            return 0;
+        Connection->Confirmed = 1;
+        *Mapping = Map;
+        return 1;
+    }
+    if (!Decode(Input, Input->Size, MP_DSS))
         return 0;
     Flags = Input->Bytes[3];
     AckSize = Flags & MP_ACK ? (Flags & MP_ACK64 ? 8 : 4) : 0;

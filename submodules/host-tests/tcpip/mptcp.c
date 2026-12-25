@@ -35,6 +35,45 @@ int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_
     return SHA256(Bytes, Size, Hash) != NULL;
 }
 
+static void CheckFirstData(void)
+{
+    static const uint8_t Payload[] = {1, 2, 3};
+    MP_CONNECTION Client = {0}, Server = {0}, Waiting;
+    MP_SUBFLOW Path = {.State = MpEstablished, .SendNext = 1, .Credit = 100};
+    MP_OPTION Syn, Reply, Ack, First, Bad, Ignored;
+    MP_MAPPING Mapping;
+    MP_WINDOW Window;
+    uint8_t Bytes[16];
+
+    assert(MpOpen(&Client, NULL, &Syn));
+    assert(MpOpen(&Server, &Syn, &Reply));
+    assert(MpConfirm(&Client, &Reply, &Ack));
+    Waiting = Server;
+    assert(MpConfirm(&Server, &Ack, &Ignored));
+    assert(MpMap(&Client, &Path, Payload, sizeof(Payload), 0, &First));
+    assert(First.Size == 24 && First.Bytes[1] == 24 && First.Bytes[2] == 1);
+    assert(!memcmp(First.Bytes + 4, Ack.Bytes + 4, 16));
+    assert(First.Bytes[20] == 0 && First.Bytes[21] == sizeof(Payload));
+    assert(MpConfirm(&Waiting, &First, &Ignored));
+    assert(MpReadMapping(&Waiting, &First, Payload, sizeof(Payload), &Mapping));
+    assert(Mapping.Relative == 1 && Mapping.Sequence == Waiting.ReceiveNext && !Mapping.HasAck);
+    for (unsigned i = 4; i < First.Size; i++)
+    {
+        Bad = First;
+        Bad.Bytes[i] ^= 1;
+        assert(!MpReadMapping(&Server, &Bad, Payload, sizeof(Payload), &Mapping));
+        assert(Server.ReceiveNext == Server.Remote.Initial + 1 && !Server.Confirmed);
+    }
+    assert(MpReadMapping(&Server, &First, Payload, sizeof(Payload), &Mapping));
+    assert(MpWindow(&Window, Bytes, sizeof(Bytes)));
+    assert(MpReceive(&Server, &Window, &Mapping, Payload, sizeof(Payload)));
+    assert(MpReadMapping(&Server, &First, Payload, sizeof(Payload), &Mapping));
+    assert(MpReceive(&Server, &Window, &Mapping, Payload, sizeof(Payload)));
+    assert(Window.Ready == sizeof(Payload));
+    assert(MpMap(&Client, &Path, Payload, sizeof(Payload), 0, &Ack));
+    assert(Ack.Bytes[2] == 0x20 && Ack.Size == 28);
+}
+
 static void CheckWrap(void)
 {
     MP_CONNECTION C = {.State = MpEstablished, .ReceiveNext = UINT64_MAX - 2};
@@ -180,6 +219,7 @@ int main(void)
     assert(MpOpen(&Plain, NULL, &Syn));
     assert(!MpConfirm(&Plain, NULL, &Empty) && Plain.State == MpFallback);
     MpClear(&Plain, sizeof(Plain));
+    CheckFirstData();
     Fail = 1;
     assert(!MpOpen(&Plain, NULL, &Syn) && Plain.State == MpFallback && !Syn.Size);
     puts("MP_CAPABLE, MP_JOIN, DSS, DATA_FIN, fallback, reinjection and reordering passed");
