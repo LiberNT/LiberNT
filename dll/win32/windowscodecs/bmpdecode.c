@@ -436,7 +436,11 @@ static HRESULT BmpFrameDecode_ReadABGRasBGR(BmpDecoder* This)
     {
         for (y = 0; y < height; y++)
         {
+#ifdef __LIBERNT__
+            pixel = This->imagedatastart + (SSIZE_T)This->stride * (INT)y;
+#else
             pixel = This->imagedatastart + This->stride * (INT)y;
+#endif
 
             for (x = 0; x < width; x++)
             {
@@ -1086,7 +1090,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
             height = This->bih.bV5Height < 0 ? -(LONGLONG)This->bih.bV5Height : This->bih.bV5Height;
         }
         rowbytes = max((width * This->bitsperpixel + 31) / 32 * 4, width * 4);
-        if (height && rowbytes > UINT_MAX / height)
+        if (width * This->bitsperpixel > UINT_MAX || (height && rowbytes > UINT_MAX / height))
             return WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
 
         if (!This->packed && This->read_data_func == BmpFrameDecode_ReadUncompressed)

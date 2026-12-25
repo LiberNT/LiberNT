@@ -994,12 +994,13 @@ static void Test_BmpRow(void)
         AppendLong(&Image, Cases[i].Blue);
         Append(&Image, NULL, Cases[i].Size);
         hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
         if (hr == S_OK)
         {
             hr = CopyFirstRow(Frame, 16);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
             IWICBitmapFrameDecode_Release(Frame);
         }
-        ok(Cases[i].Result == S_OK ? hr == S_OK : FAILED(hr), "%lu: returned %#lx\n", i, hr);
         FreeBuffer(&Image);
         CheckHeaps();
     }
