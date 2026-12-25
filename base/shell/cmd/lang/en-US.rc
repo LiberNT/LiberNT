@@ -169,7 +169,11 @@ VERIFY\t\tDisplays ON or OFF as appropriate.\n\
 \n\
 The verify flag has no function in Wine.\n"
     WCMD_VER, "VER displays the version of cmd you are running.\n"
+#ifdef __LIBERNT__
+    WCMD_VOL, "Displays the disk volume label and serial number, if they exist.\n\nVOL [drive:]\n"
+#else
     WCMD_VOL, "VOL shows the volume label of a disk device.\n"
+#endif
     WCMD_ENDLOCAL, "ENDLOCAL ends localization of environment changes in a batch file which\n\
 were introduced by a preceding SETLOCAL.\n"
     WCMD_SETLOCAL, "SETLOCAL starts localization of environment changes in a batch file.\n\
@@ -332,6 +336,7 @@ STRINGTABLE
     WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
     WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
     WCMD_LNT_OVERWRITE_KEYS, "YNA"
+    WCMD_LNT_VOLPROCESSING, "Error occurred while processing: %1.\n"
     WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
     WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"
     WCMD_LNT_NOCOPYTOSELF, "The file cannot be copied onto itself.\n"
