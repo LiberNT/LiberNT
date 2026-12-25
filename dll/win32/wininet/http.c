@@ -2317,9 +2317,18 @@ static BOOL HTTP_KeepAlive(http_request_t *request)
         *szVersion = 0;
 
     dwBufferSize = sizeof(szConnectionResponse);
+#ifdef __LIBERNT__
+    if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+    {
+        dwBufferSize = sizeof(szConnectionResponse);
+        if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+            *szConnectionResponse = 0;
+    }
+#else
     if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS &&
         HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
         *szConnectionResponse = 0;
+#endif
 
     return has_keep_alive(szVersion, szConnectionResponse);
 }
