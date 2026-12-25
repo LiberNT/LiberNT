@@ -1172,6 +1172,95 @@ class TrafficOracleTest(unittest.TestCase):
             self.assertEqual(verdict[0], "failed")
 
 
+class UploadProtocolTest(unittest.TestCase):
+    def test_chunk_batch_uses_sequence_file_with_overwrite(self):
+        from machines import xshell
+
+        batch = xshell.upload_chunk_batch("QUJD", 7)
+        lines = batch.splitlines()
+        write_lines = [l for l in lines if l.startswith("echo QUJD")]
+        self.assertEqual(len(write_lines), 1)
+        self.assertIn('>"%USERPROFILE%\\lntkit-control\\chunk-0007.b64"', write_lines[0])
+        self.assertTrue(lines[-1].startswith("echo XSHELL_CHUNK_OK"))
+
+    def test_chunk_batch_is_pure_overwrite_idempotent(self):
+        from machines import xshell
+
+        batch = xshell.upload_chunk_batch("A" * 100, 1)
+        # first echo overwrites (>), any continuation appends (>>) into the
+        # same per-chunk file — never the shared payload.b64 of the old design
+        self.assertIn('chunk-0001.b64', batch)
+        self.assertNotIn('payload.b64', batch)
+
+    def test_extract_concatenates_sequence_sorted_chunks(self):
+        from machines import xshell
+
+        script = xshell.extract_payload_script("ab" * 32, 2)
+        self.assertIn("Get-ChildItem -LiteralPath $ctrl -Filter 'chunk-*.b64' | Sort-Object Name", script)
+        self.assertIn("no upload chunk files present", script)
+        self.assertNotIn("payload.b64", script)
+
+    def test_chunk_size_script_reports_zero_for_missing(self):
+        from machines import xshell
+
+        script = xshell.chunk_size_script(12)
+        self.assertIn("chunk-0012.b64", script)
+        self.assertIn("CHUNKSIZE 0", script)
+
+
+class AppJobGenerationTest(unittest.TestCase):
+    def _generate(self, arguments=None):
+        class A:
+            pass
+
+        a = A()
+        a.tool = "app"
+        a.mode = "basics"
+        a.os = "win11"
+        a.run_id = "apptest"
+        a.target = "probe.exe"
+        a.disposable = True
+        a.arguments = arguments or {}
+        return lab.generate(a)
+
+    def test_nine_individual_layer_names(self):
+        text = "\n".join(self._generate())
+        self.assertIn(
+            "-enable Exceptions Handles Heaps Leak Locks Memory SRWLock Threadpool TLS -for probe.exe",
+            text,
+        )
+
+    def test_invocation_args_embedded(self):
+        lines = self._generate({"args": "/c workload.cmd"})
+        exec_lines = [l for l in lines if l.startswith('"%KIT%probe.exe"')]
+        self.assertEqual(exec_lines, ['"%KIT%probe.exe" /c workload.cmd >>"%LOG%" 2>&1'])
+
+    def test_no_args_means_bare_invocation(self):
+        lines = self._generate()
+        exec_lines = [l for l in lines if l.startswith('"%KIT%probe.exe"')]
+        self.assertEqual(exec_lines, ['"%KIT%probe.exe" >>"%LOG%" 2>&1'])
+
+    def test_gui_harness_launches_detached_then_kills(self):
+        lines = self._generate({"gui": "1", "path": r"C:\lnt\probe.exe", "treecopy": "1"})
+        text = "\n".join(lines)
+        self.assertIn('start "" "C:\lnt\probe.exe"', text)
+        self.assertIn("timeout /t 15 /nobreak", text)
+        self.assertIn("taskkill /im probe.exe /f", text)
+        self.assertIn("LNTTREE.MRK", text)
+
+    def test_treecopy_prelude_probes_payload_drive(self):
+        lines = self._generate({"treecopy": "1"})
+        text = "\n".join(lines)
+        self.assertIn("for %%d in (d e f g h) do if exist %%d:\LNTTREE.MRK", text)
+        self.assertIn('xcopy "%TREE%\\sys32" C:\lnt\ /s /e /q /y', text)
+
+    def test_rc_capture_not_aborting(self):
+        text = "\n".join(self._generate())
+        self.assertIn('>"query-rc.txt" echo %ERRORLEVEL%', text)
+        self.assertIn('>"export-rc.txt" echo %ERRORLEVEL%', text)
+        self.assertIn('>"disable-rc.txt" echo %ERRORLEVEL%', text)
+
+
 class DriverRebootJobTest(unittest.TestCase):
     def _generate(self, mode="standard"):
         class A:

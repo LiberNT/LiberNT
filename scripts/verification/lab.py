@@ -196,6 +196,14 @@ def commands(a):
         ]
     if name == "app":
         target = filename(a.target, "exe")
+        # Operator-controlled invocation arguments (e.g. '/c dir' for cmd.exe):
+        # non-interactive binaries must exit on their own for the lifecycle to
+        # complete. Not adversarial input; embedded verbatim like every other
+        # generated batch fragment.
+        target_args = ""
+        extra = getattr(a, "arguments", None) or {}
+        if extra.get("args"):
+            target_args = " " + str(extra["args"])
         # CLI layers are the individual tests the provider DLLs expose, not the
         # GUI group names: the 22621 build answers "Layer [Basics] not
         # registered" for the group name. The basics set below is the
@@ -207,18 +215,63 @@ def commands(a):
             "lowres": "LowRes",
             "cuzz": "Cuzz",
         }[mode]
-        return [
-            f'if not exist "%KIT%{target}" exit /b 2',
+        extra_path = extra.get("path")
+        exe_ref = extra_path if extra_path else f"%KIT%{target}"
+        lines = []
+        if extra.get("treecopy"):
+            # the FAT payload drive carries the full LiberNT system32 tree
+            # (454 MiB class — far beyond reverse-xshell upload budget). The
+            # guest copies it at block speed; verifier then resolves maximum
+            # LiberNT DLLs next to the target executable, per campaign scope.
+            lines += [
+                'set "TREE="',
+                # quoted set: the plain form captures the whitespace before the
+                # appended log redirection into the value — measured on the lane
+                # as TREE=[d: ], which made every payload path resolve nowhere
+                'for %%d in (d e f g h) do if exist %%d:\\LNTTREE.MRK set "TREE=%%d:"',
+                r'powershell -NoProfile -c "Get-Disk | Format-Table Number,FriendlyName,OperationalStatus | Out-String" >treedisk.txt 2>&1',
+                r'powershell -NoProfile -c "Get-Volume | Format-Table DriveLetter,FileSystemLabel,Size | Out-String" >treevol.txt 2>&1',
+                'echo TREE=[%TREE%] >treeprobe.txt 2>&1',
+                'if defined TREE dir "%TREE%\\" >>treeprobe.txt 2>&1',
+                "if not defined TREE exit /b 2",
+                r'xcopy "%TREE%\sys32" C:\lnt\ /s /e /q /y >xcopy-tree.txt 2>&1',
+                'echo xcopy-rc=%ERRORLEVEL% >>xcopy-tree.txt',
+            ]
+        if extra.get("copyfrom"):
+            # a stop under the verifier freezes the process into a break state
+            # and the job must kill it by image name — impossible when the
+            # target shares a name with the job interpreter itself (cmd.exe).
+            # The isolated copy also keeps the verifier enablement and the
+            # exported log free of every system cmd.exe the job chain spawns.
+            lines += [
+                f'copy /y C:\\lnt\\{extra["copyfrom"]} C:\\lnt\\{target} >copytarget.txt 2>&1',
+            ]
+        if extra.get("gui"):
+            # GUI targets never exit on their own: launch detached, let the
+            # verifier instrument the process through init and message-loop
+            # activity, then terminate it. The oracle reads verifier stops,
+            # not the process rc, so taskkill's rc is evidence-neutral.
+            gui_seconds = str(extra.get("gui_seconds", "15"))
+            invocation = [
+                f'start "" "{exe_ref}"{target_args}',
+                f"timeout /t {gui_seconds} /nobreak >nul 2>&1",
+                f"taskkill /im {target} /f >taskkill.txt 2>&1",
+            ]
+        else:
+            invocation = [f'"{exe_ref}"{target_args}']
+        lines += [
+            f'if not exist "{exe_ref}" exit /b 2',
             f"{tool} -enable {layer} -for {target}",
             # enablement evidence and the machine-readable verdict export are
             # supporting evidence, not lifecycle steps: they must not abort
             # the job, so their rc is captured to side files for the oracle
             # instead of feeding the errorlevel-abort chain
             f'{tool} -query * -for {target} >query.txt 2>&1',
-            f'"%KIT%{target}"',
+            *invocation,
             f'{tool} -export log -for {target} -with To=export.xml >export.txt 2>&1',
             f"{tool} -disable {layer} -for {target}",
         ]
+        return lines
     if name == "sqlite":
         case, journal = (
             ("multiwrite01", "WAL") if mode == "wal" else ("crash01", "DELETE")
@@ -692,7 +745,7 @@ def validate_lab(data):
             if not isinstance(arguments, dict):
                 errors.append(f"{ppath}.arguments: expected object, got {_type_name(arguments)}")
                 continue
-            _unknown_keys(errors, f"{ppath}.arguments", arguments, {"file", "case", "peer", "pid", "disposable"})
+            _unknown_keys(errors, f"{ppath}.arguments", arguments, {"file", "case", "peer", "pid", "disposable", "args", "path", "treecopy", "gui", "gui_seconds", "copyfrom"})
             if "file" in arguments:
                 _validate_string(errors, f"{ppath}.arguments.file", arguments["file"])
             if "peer" in arguments:
@@ -938,6 +991,7 @@ def resolve_profile(lab, tool, profile, target_name=None, run_id="test", require
                 pid=arguments.get("pid"),
                 case=arguments.get("case"),
                 run_id=resolution["guest_run_id"],
+                arguments=arguments,
             )
             jobs.append(
                 {
