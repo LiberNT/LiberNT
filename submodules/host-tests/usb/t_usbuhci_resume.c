@@ -12,6 +12,7 @@
 
 static UHCI_HW_REGISTERS Registers;
 static ULONG Starts, Waits;
+static BOOLEAN Frozen;
 
 USHORT NTAPI READ_PORT_USHORT(PUSHORT Port) { return *Port; }
 ULONG NTAPI READ_PORT_ULONG(PULONG Port) { return *Port; }
@@ -21,14 +22,15 @@ VOID NTAPI WRITE_PORT_USHORT(PUSHORT Port, USHORT Value)
 {
     if (Port == &Registers.HcCommand.AsUSHORT && (((UHCI_USB_COMMAND *)&Value)->Run && !Registers.HcCommand.Run))
         Starts++;
-    *Port = Value;
+    if (!Frozen)
+        *Port = Value;
 }
 
 static NTSTATUS NTAPI Wait(PVOID Extension, ULONG Milliseconds)
 {
     UNREFERENCED_PARAMETER(Extension);
     HOST_CHECK(Milliseconds == 20);
-    HOST_CHECK(Registers.HcCommand.GlobalResume && !Registers.HcCommand.GlobalSuspend);
+    HOST_CHECK(Frozen || (Registers.HcCommand.GlobalResume && !Registers.HcCommand.GlobalSuspend));
     Waits++;
     return STATUS_SUCCESS;
 }
@@ -49,9 +51,42 @@ static VOID Sleep(PUHCI_EXTENSION Extension)
     Starts = Waits = 0;
 }
 
+/* UHCI 1.1, 2.1: every value the command register and the ports can have after the sleep */
+static VOID EveryState(PUHCI_EXTENSION Extension)
+{
+    ULONG Command, Port;
+
+    for (Command = 0; Command <= MAXUSHORT; Command++)
+    {
+        MPSTATUS Status;
+
+        Sleep(Extension);
+        Port = (Command * 0x9E37) & MAXUSHORT;
+        Registers.HcCommand.AsUSHORT = (USHORT)Command;
+        Registers.PortControl[0].AsUSHORT = (USHORT)Port;
+        Registers.PortControl[1].AsUSHORT = (USHORT)~Port;
+        Frozen = (Port & 1) != 0;
+        Status = UhciResumeController(Extension);
+        HOST_CHECK(Registers.PortControl[0].AsUSHORT == (USHORT)Port && Registers.PortControl[1].AsUSHORT == (USHORT)~Port);
+        if (((UHCI_USB_COMMAND *)&Command)->GlobalSuspend)
+        {
+            HOST_CHECK(Status == MP_STATUS_SUCCESS && Waits == 1 && Registers.FrameAddress == FRAME_LIST);
+            HOST_CHECK(Frozen || (Registers.HcCommand.Run && !Registers.HcCommand.GlobalSuspend && !Registers.HcCommand.GlobalResume));
+        }
+        else
+        {
+            HOST_CHECK(Status == MP_STATUS_HW_ERROR && Waits == 0 && Starts == 0);
+            HOST_CHECK(Registers.HcCommand.AsUSHORT == (USHORT)Command);
+        }
+        Frozen = FALSE;
+    }
+}
+
 int main(void)
 {
     static UHCI_EXTENSION Extension;
+
+    EveryState(&Extension);
 
     Sleep(&Extension);
     HOST_CHECK_MSG(UhciResumeController(&Extension) == MP_STATUS_SUCCESS, "kept: not resumed");
