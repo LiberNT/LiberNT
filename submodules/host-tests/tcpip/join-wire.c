@@ -112,6 +112,54 @@ u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
     return Mapped && Pcb == Mapped ? Length + 28 : Length;
 }
 
+u32_t *TestOptions(const struct tcp_pcb *Pcb, u32_t *Options)
+{
+    u8_t Size = TestOptionLength(Pcb, 0);
+
+    memset(Options, 1, Size);
+    return Options + Size / 4;
+}
+
+static void CheckProbe(u16_t Mss)
+{
+    struct tcp_pcb *Pcb = tcp_new();
+    u8_t Data[] = {0xda, 0xbc};
+    err_t Result;
+
+    if (!Pcb)
+        abort();
+    Mapped = Pcb;
+    Pcb->state = ESTABLISHED;
+    Pcb->snd_wnd_max = 54;
+    Pcb->local_ip = *ip_current_dest_addr();
+    Pcb->remote_ip = *ip_current_src_addr();
+    TCP_REG_ACTIVE(Pcb);
+    Pcb->mss = Mss;
+    Result = tcp_write(Pcb, Data, sizeof(Data), 0);
+    if (Mss == 28)
+    {
+        HOST_CHECK(Result == ERR_VAL);
+        HOST_CHECK(!Pcb->unsent && !Pcb->snd_queuelen);
+        tcp_abandon(Pcb, 0);
+        Mapped = NULL;
+        return;
+    }
+    HOST_CHECK(Result == ERR_OK);
+    HOST_CHECK(Pcb->unsent && Pcb->unsent->len == 1 && Pcb->unsent->next && Pcb->unsent->next->len == 1);
+    Responses = 0;
+    for (unsigned i = 1; i <= 2; ++i)
+    {
+        Result = tcp_zero_window_probe(Pcb);
+        HOST_CHECK(Result == ERR_OK);
+        HOST_CHECK(Responses == i);
+        HOST_CHECK(TCPH_HDRLEN_BYTES(&Response) == TCP_HLEN + 28);
+        HOST_CHECK(Wire[0] == 1 && Wire[27] == 1);
+        HOST_CHECK(Wire[28] == Data[0]);
+    }
+    tcp_abandon(Pcb, 0);
+    Mapped = NULL;
+}
+
 static void CheckSplit(void)
 {
     u8_t Data[160], Copy[160];
@@ -181,6 +229,8 @@ int main(void)
     HOST_CHECK(!MpFindOption(Truncated, 4, NULL, 8, 1, &Option));
     HOST_CHECK(!MpFindOption(Truncated, 4, Truncated, 41, 1, &Option));
     HOST_CHECK(!Option.Size);
+    CheckProbe(28);
+    CheckProbe(512);
     CheckSplit();
     CheckJoin(443);
     CheckJoin(444);

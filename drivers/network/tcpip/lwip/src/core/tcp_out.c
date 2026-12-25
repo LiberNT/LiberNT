@@ -444,14 +444,16 @@ tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
        agreed about it with the remote host. */
     optflags = TF_SEG_OPTS_TS;
     optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(TF_SEG_OPTS_TS, pcb);
-    /* ensure that segments can hold at least one data byte... */
-    mss_local = LWIP_MAX(mss_local, LWIP_TCP_OPT_LEN_TS + 1);
   } else
 #endif /* LWIP_TCP_TIMESTAMPS */
   {
     optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
   }
-
+  if (pcb->mss <= optlen) {
+    return ERR_VAL;
+  }
+  mss_local = LWIP_MAX(mss_local, optlen + 1);
+  LWIP_ASSERT("tcp_write payload budget", mss_local > optlen);
 
   /*
    * TCP segmentation is done in three phases with increasing complexity:
@@ -2252,7 +2254,7 @@ tcp_zero_window_probe(struct tcp_pcb *pcb)
     TCPH_FLAGS_SET(tcphdr, TCP_ACK | TCP_FIN);
   } else {
     /* Data segment, copy in one byte from the head of the unacked queue */
-    char *d = ((char *)p->payload + TCP_HLEN);
+    char *d = ((char *)p->payload + TCP_HLEN + optlen);
     /* Depending on whether the segment has already been sent (unacked) or not
        (unsent), seg->p->payload points to the IP header or TCP header.
        Ensure we copy the first TCP data byte: */
