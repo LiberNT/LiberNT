@@ -18,6 +18,9 @@ host_c_test(NAME win32k.rle_delta SOURCE t_rle_delta.c COMPONENT win32k
 host_c_test(NAME win32k.dib_color_table SOURCE t_dib_color_table.c COMPONENT win32k
     OPTIONS -fsanitize=address -fno-omit-frame-pointer
     LIBS -fsanitize=address)
+host_c_test(NAME win32k.dde_post_data SOURCE t_dde_post_data.c COMPONENT win32k
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer
+    LIBS -fsanitize=address)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
