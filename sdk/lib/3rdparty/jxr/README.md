@@ -13,6 +13,7 @@ Local integration changes:
   when a failed decode is destroyed.
 - Bound bitstream prefetch to an optional stream size and reject consumption
   beyond that size, keeping required reads strict while allowing lookahead.
+- Compare the length of a metadata value with the stream before allocating it.
 
 The WIC adapter is `dll/win32/windowscodecs/wmpformat.c`. The reference codec
 source does not come from a Windows binary or Windows disassembly.

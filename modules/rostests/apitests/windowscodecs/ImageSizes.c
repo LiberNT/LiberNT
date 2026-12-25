@@ -294,6 +294,128 @@ static void Test_Ifd(void)
         }
 }
 
+static void EncodeWmp(BUFFER *Image, REFWICPixelFormatGUID PixelFormat, UINT Bits, UINT Width, UINT Height)
+{
+    WICPixelFormatGUID Format = *PixelFormat;
+    IWICBitmapFrameEncode *Frame = NULL;
+    IWICBitmapEncoder *Encoder = NULL;
+    IPropertyBag2 *Options = NULL;
+    UINT Stride = (Width * Bits + 7) / 8;
+    BYTE *Pixels = malloc(Stride * Height);
+    IStream *Stream = NULL;
+    HGLOBAL Memory;
+    STATSTG Stat;
+    HRESULT hr;
+
+    memset(Pixels, FILL, Stride * Height);
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICImagingFactory_CreateEncoder(Factory, &GUID_ContainerFormatWmp, NULL, &Encoder);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapEncoder_Initialize(Encoder, Stream, WICBitmapEncoderNoCache);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapEncoder_CreateNewFrame(Encoder, &Frame, &Options);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapFrameEncode_Initialize(Frame, Options);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapFrameEncode_SetSize(Frame, Width, Height);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapFrameEncode_SetPixelFormat(Frame, &Format);
+    ok(hr == S_OK && IsEqualGUID(&Format, PixelFormat), "returned %#lx\n", hr);
+    hr = IWICBitmapFrameEncode_WritePixels(Frame, Height, Stride, Stride * Height, Pixels);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapFrameEncode_Commit(Frame);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapEncoder_Commit(Encoder);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    if (Options)
+        IPropertyBag2_Release(Options);
+    IWICBitmapFrameEncode_Release(Frame);
+    IWICBitmapEncoder_Release(Encoder);
+    hr = IStream_Stat(Stream, &Stat, STATFLAG_NONAME);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = GetHGlobalFromStream(Stream, &Memory);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    Append(Image, GlobalLock(Memory), Stat.cbSize.LowPart);
+    GlobalUnlock(Memory);
+    IStream_Release(Stream);
+    free(Pixels);
+}
+
+static BYTE *FindEntry(BUFFER *Image, USHORT Tag)
+{
+    BYTE *Entry = Image->Data + *(ULONG *)(Image->Data + 4);
+    USHORT Count = *(USHORT *)Entry;
+
+    for (Entry += sizeof(USHORT); Count--; Entry += 12)
+        if (*(USHORT *)Entry == Tag)
+            return Entry;
+    return NULL;
+}
+
+static HRESULT DecodeWmp(const BUFFER *Image, UINT Width, UINT Height, UINT Bits, BOOL Compare)
+{
+    UINT Stride = (Width * Bits + 7) / 8;
+    IWICBitmapFrameDecode *Frame;
+    BYTE *Pixels;
+    HRESULT hr;
+    ULONG i;
+
+    hr = OpenFrame(Image, &Frame);
+    if (hr == S_OK)
+    {
+        Pixels = calloc(Height, Stride);
+        hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, Stride, Stride * Height, Pixels);
+        if (hr == S_OK && Compare)
+        {
+            for (i = 0; i < Stride * Height && abs(Pixels[i] - FILL) <= 2; i++);
+            ok(i == Stride * Height, "Wrong byte at %lu\n", i);
+        }
+        free(Pixels);
+        IWICBitmapFrameDecode_Release(Frame);
+    }
+    CheckHeaps();
+    return hr;
+}
+
+static void Test_WmpMetadata(void)
+{
+    static const struct
+    {
+        USHORT Tag, Type;
+        ULONG Count;
+    } Cases[] =
+    {
+        { 0x010e, 2, 16 },
+        { 0x010e, 2, 0x10000 },
+        { 0x010e, 2, 0xffffffff },
+        { 0x010e, 2, 0xfffffffe },
+    };
+    BUFFER Image = { 0 };
+    BYTE *Entry;
+    HRESULT hr;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        EncodeWmp(&Image, &GUID_WICPixelFormat8bppGray, 8, 64, 64);
+        Append(&Image, NULL, 4096);
+        memset(Image.Data + Image.Size - 4096, 0, 4096);
+        Entry = FindEntry(&Image, 0xbc82);
+        ok(Entry != NULL, "No resolution\n");
+        if (Entry)
+        {
+            *(USHORT *)Entry = Cases[i].Tag;
+            *(USHORT *)(Entry + 2) = Cases[i].Type;
+            *(ULONG *)(Entry + 4) = Cases[i].Count;
+            *(ULONG *)(Entry + 8) = Image.Size - 4096;
+            hr = DecodeWmp(&Image, 64, 64, 8, TRUE);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+        }
+        FreeBuffer(&Image);
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -302,6 +424,7 @@ static const struct
 {
     { "Png", Test_Png },
     { "Ifd", Test_Ifd },
+    { "WmpMetadata", Test_WmpMetadata },
 };
 
 static void RunChild(const char *Name)

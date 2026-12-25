@@ -674,7 +674,15 @@ ERR ReadBinaryData(__in_ecount(1) struct WMPStream* pWS,
     ERR err = WMP_errSuccess;
     U8 *pbData = NULL;
 
-    Call(PKAlloc((void **) &pbData, uCount + 2)); // Allocate buffer to store data with space for an added ascii or unicode null
+    if (uCount > 4 && pWS->GetSize)
+    {
+        size_t cbStream;
+
+        Call(pWS->GetSize(pWS, &cbStream));
+        FailIf(uValue > cbStream || uCount > cbStream - uValue, WMP_errBufferOverflow);
+    }
+    FailIf(uCount > (U32)-1 - 2, WMP_errBufferOverflow);
+    Call(PKAlloc((void **) &pbData, (size_t)uCount + 2)); // Allocate buffer to store data with space for an added ascii or unicode null
     if (uCount <= 4)
     {
         unsigned int i;
@@ -721,7 +729,6 @@ ERR ReadPropvar(__in_ecount(1) struct WMPStream* pWS,
         case WMP_typASCII:
             pvar->vt = DPKVT_LPSTR;
             Call(ReadBinaryData(pWS, uCount, uValue, (U8 **) &pvar->VT.pszVal));
-            assert(0 == pvar->VT.pszVal[uCount - 1]); // Check that it's null-terminated
             // make sure (ReadBinaryData allocated uCount + 2 so this and unicode can have forced nulls)
             pvar->VT.pszVal[uCount] = 0;
             break;
