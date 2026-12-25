@@ -167,14 +167,12 @@ PciPdoEnsureD0ForStart(
      * preemption after the read cannot age a transient D0 into a real one. */
     ReadTime = KeQueryInterruptTime();
     HwState = PciGetPowerLevel(Device);
-    if (Device->PmCapability && TrackedLow &&
-        (HwState == PowerDeviceD0 || HwState == PowerDeviceUnspecified) &&
+    if (Device->PmCapability && TrackedLow && HwState == PowerDeviceD0 &&
         ReadTime - Device->LowPowerWriteTime < PCI_RECENT_POWER_DOWN_100NS)
     {
-        /* Neither a transient D0 nor a partial PMCSR read confirms
-         * entry. A wake issued now can lose to the pending power-down.
-         * Wait for a complete low-state read, with a bounded timeout
-         * in case the write never reached the device. */
+        /* Only a readable D0 can hide a pending entry. If platform
+         * power is cut during the wait, restore it through ACPI before
+         * requiring a complete PMCSR read. */
         ULONG WaitMs;
 
         for (WaitMs = 0; WaitMs < 25; WaitMs++)
@@ -191,11 +189,11 @@ PciPdoEnsureD0ForStart(
             }
 
             HwState = PciGetPowerLevel(Device);
-            if (HwState != PowerDeviceD0 && HwState != PowerDeviceUnspecified)
+            if (HwState != PowerDeviceD0)
                 break;
         }
 
-        if (HwState == PowerDeviceD0 || HwState == PowerDeviceUnspecified)
+        if (HwState == PowerDeviceD0)
         {
             DPRINT1("PCI PDO: %u:%02x:%02x.%u could not confirm entry into D%u after the power-down write\n",
                     Device->Segment,

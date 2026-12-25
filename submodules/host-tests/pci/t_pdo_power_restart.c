@@ -68,6 +68,8 @@ static int g_D3WriteCount;
 static int g_EatenD0Writes;
 static int g_IgnoreD0Writes;
 static int g_ShortRead;
+static int g_PowerCut;
+static uint64_t g_CutAtUs;
 
 static void PmcsrWrite(uint16_t Value)
 {
@@ -127,6 +129,8 @@ PciReadDeviceConfig(
     (void)Device;
     EmuAdvance();
     if (Offset + Length > sizeof(g_Config))
+        return 0;
+    if (g_PowerCut && g_VtimeUs >= g_CutAtUs)
         return 0;
     if (g_ShortRead && Offset == PM_CAP_OFFSET + 4 && Length == sizeof(USHORT))
     {
@@ -214,6 +218,7 @@ PciAcpiSetPower(ULONG Segment, ULONG Bus, ULONG Device, ULONG Function,
     if (!g_PlatformWakes)
         return STATUS_NOT_SUPPORTED;
 
+    g_PowerCut = 0;
     g_CurrentDState = EMU_D0;
     g_PendingDState = -1;
     return STATUS_SUCCESS;
@@ -236,6 +241,7 @@ static void EmuReset(void)
     g_Config[PM_CAP_OFFSET + 1] = 0x00;             /* next pointer */
     g_Config[PM_CAP_OFFSET + 4] = 0x00;             /* PMCSR: D0 */
     g_Config[PM_CAP_OFFSET + 5] = 0x00;
+    g_PowerCut = 0;
     g_CurrentDState = EMU_D0;
     g_PendingDState = -1;
     g_EatD0DuringEntry = 0;
@@ -616,12 +622,35 @@ static void TestShortPmcsrRead(void)
     g_ShortRead = 1;
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "a partial read cannot confirm a recent D3 entry");
-    CHECK(!Woke && !g_AcpiCalls && !g_D0WriteCount && g_VtimeUs == 25000,
-          "stop before platform wake if PMCSR stays unreadable");
+    CHECK(!Woke && g_AcpiCalls == 1 && !g_D0WriteCount && g_VtimeUs == 0,
+          "fail after platform wake if PMCSR stays unreadable");
+}
+
+static void TestPlatformPowerCut(uint64_t StartUs)
+{
+    BOOLEAN Woke;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_PlatformWakes = 1;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_PowerCut = 1;
+    g_CutAtUs = g_EntryTimeUs;
+    g_VtimeUs = StartUs;
+    EmuAdvance();
+
+    Woke = CheckedWake(PowerDeviceD3);
+    CHECK(Woke, "refresh the header when platform power restores access");
+    CHECK(g_AcpiCalls == 1 && g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE,
+          "force platform wake once when configuration space goes away");
+    CHECK(!g_D0WriteCount && g_VtimeUs == g_CutAtUs,
+          "wait only while the device still reports transient D0");
 }
 
 int main(void)
 {
+    TestPlatformPowerCut(4000);
+    TestPlatformPowerCut(1000);
     TestShortPmcsrRead();
     TestResumeInD0(60000000);
     TestResumeInD0(100000);
