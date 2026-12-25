@@ -183,6 +183,7 @@ TestStep(_In_ PCWSTR Path, _In_ DWORD Cluster, _In_ DWORD Size, _In_ STEP Step)
         case SmallerEnd:
             NewSize = Written = Size / 2;
             ok(SetEnd(File, NewSize), "error %lu\n", GetLastError());
+            ok(FlushFileBuffers(File), "not flushed, error %lu\n", GetLastError());
             Behind = 0;
             break;
         case NextWrite:
@@ -196,6 +197,7 @@ TestStep(_In_ PCWSTR Path, _In_ DWORD Cluster, _In_ DWORD Size, _In_ STEP Step)
         case WriteAll:
             for (i = Size; i < RESERVED; i += 0x3000)
                 ok(Write(File, i, min(0x3000, RESERVED - i)), "%#lx: error %lu\n", i, GetLastError());
+            ok(FlushFileBuffers(File), "not flushed, error %lu\n", GetLastError());
             NewSize = Written = RESERVED;
             Behind = 0;
             break;
