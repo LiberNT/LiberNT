@@ -152,6 +152,8 @@ typedef enum {
 
 LRESULT CALLBACK ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndProc);
 void ThemeCalculateCaptionButtonsPos(HWND hWnd, HTHEME htheme);
+BOOL ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi);
+BOOL ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi);
 void ThemeDwmRepaintCaptionButtons(HWND hWnd);
 void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);

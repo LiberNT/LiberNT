@@ -99,6 +99,28 @@ typedef struct _CRYPT_DIGESTED_DATA
 BOOL CRYPT_AsnEncodePKCSDigestedData(const CRYPT_DIGESTED_DATA *digestedData,
  void *pvData, DWORD *pcbData);
 
+#ifdef __LIBERNT__
+BOOL CryptSignHashWithKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, DWORD KeySpec, HCRYPTHASH Hash, BYTE *Signature,
+                          DWORD *Size);
+HCRYPTPROV CryptGetHashProvider(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, ALG_ID Algorithm);
+void CryptReleaseSigningKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key);
+BOOL CryptExportStoredPublicKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, CERT_PUBLIC_KEY_INFO *Info, DWORD *Size,
+                                BOOL *Success);
+
+BOOL CertGetKeySpec(PCCERT_CONTEXT Context, void *Data, DWORD *Size);
+BOOL CertSetKeySpec(PCCERT_CONTEXT Context, const DWORD *KeySpec);
+
+typedef struct _CMS_ENVELOPE CMS_ENVELOPE;
+
+DWORD CmsEnvelopeCreate(const void *EncodeInfo, LPCSTR InnerType, CMS_ENVELOPE **Result);
+DWORD CmsEnvelopeEncrypt(CMS_ENVELOPE *Envelope, const BYTE *Data, DWORD Size);
+DWORD CmsEnvelopeEncode(const CMS_ENVELOPE *Envelope, BOOL Bare, void *Data, DWORD *DataSize);
+DWORD CmsEnvelopeDecode(const BYTE *Data, DWORD Size, CMS_ENVELOPE **Result);
+DWORD CmsEnvelopeSetContent(CMS_ENVELOPE *Envelope, const BYTE *Data, DWORD Size);
+DWORD CmsEnvelopeDecrypt(CMS_ENVELOPE *Envelope, const CMSG_CTRL_DECRYPT_PARA *Parameters);
+DWORD CmsEnvelopeGetParam(const CMS_ENVELOPE *Envelope, DWORD Parameter, DWORD Index, void *Data, DWORD *DataSize);
+void CmsEnvelopeFree(CMS_ENVELOPE *Envelope);
+#else
 typedef struct _CRYPT_ENCRYPTED_CONTENT_INFO
 {
     LPSTR                      contentType;
@@ -120,6 +142,7 @@ BOOL CRYPT_AsnEncodePKCSEnvelopedData(const CRYPT_ENVELOPED_DATA *envelopedData,
 BOOL CRYPT_AsnDecodePKCSEnvelopedData(const BYTE *pbEncoded, DWORD cbEncoded,
  DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara,
  CRYPT_ENVELOPED_DATA *envelopedData, DWORD *pcbEnvelopedData);
+#endif
 
 typedef struct _CRYPT_SIGNED_INFO
 {
@@ -351,6 +374,9 @@ WINECRYPT_CERTSTORE *CRYPT_ProvCreateStore(DWORD dwFlags,
 WINECRYPT_CERTSTORE *CRYPT_ProvOpenStore(LPCSTR lpszStoreProvider,
  DWORD dwEncodingType, HCRYPTPROV hCryptProv, DWORD dwFlags,
  const void *pvPara);
+#ifdef __LIBERNT__
+HCERTSTORE CRYPT_OpenMissingSystemStore(PCWSTR Name, DWORD Flags);
+#endif
 WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
  const void *pvPara);
 WINECRYPT_CERTSTORE *CRYPT_FileOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
@@ -529,6 +555,11 @@ struct export_cert_store_params
     DWORD       *pfx_size;
 };
 
+#ifdef __LIBERNT__
+PCCERT_CONTEXT CertFindBySearchType(HCERTSTORE Store, DWORD Encoding, DWORD Flags, DWORD Type,
+ const void *Parameter, PCCERT_CONTEXT Previous);
+
+#endif
 enum unix_funcs
 {
     unix_process_attach,

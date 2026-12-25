@@ -20,6 +20,7 @@
 
 #include <stdarg.h>
 #include <stdlib.h>
+#include <assert.h>
 
 #include "ntstatus.h"
 #ifdef __LIBERNT__
@@ -48,6 +49,7 @@ static SECURITY_STATUS map_ntstatus(NTSTATUS status)
     case STATUS_NO_MEMORY:         return NTE_NO_MEMORY;
     case STATUS_NOT_SUPPORTED:     return NTE_NOT_SUPPORTED;
     case NTE_BAD_DATA:             return NTE_BAD_DATA;
+    case NTE_BUFFER_TOO_SMALL:     return NTE_BUFFER_TOO_SMALL;
     case STATUS_BUFFER_TOO_SMALL:  return NTE_BUFFER_TOO_SMALL;
     default:
         FIXME("unhandled status %#lx\n", status);
@@ -73,6 +75,23 @@ static void provider_addref(NCRYPT_PROV_HANDLE handle)
     InterlockedIncrement(&object->refs);
 }
 
+#ifdef __LIBERNT__
+static struct object_property *find_object_property(struct object *object, const WCHAR *name, BOOL custom)
+{
+    unsigned int i;
+    for (i = 0; i < object->num_properties; i++)
+    {
+        struct object_property *property = &object->properties[i];
+        if (property->key && property->custom == custom && !lstrcmpW(property->key, name)) return property;
+    }
+    return NULL;
+}
+
+static struct object_property *get_object_property(struct object *object, const WCHAR *name)
+{
+    return find_object_property(object, name, FALSE);
+}
+#else
 static struct object_property *get_object_property(struct object *object, const WCHAR *name)
 {
     unsigned int i;
@@ -83,6 +102,7 @@ static struct object_property *get_object_property(struct object *object, const 
     }
     return NULL;
 }
+#endif
 
 struct object_property *add_object_property(struct object *object, const WCHAR *name)
 {
@@ -119,6 +139,38 @@ struct object_property *add_object_property(struct object *object, const WCHAR *
     return property;
 }
 
+#ifdef __LIBERNT__
+static SECURITY_STATUS store_object_property(struct object *object, const WCHAR *name, BYTE *value, DWORD value_size,
+                                             BOOL custom)
+{
+    struct object_property *property = find_object_property(object, name, custom);
+    void *tmp;
+
+    if (!property)
+    {
+        if (!(property = add_object_property(object, name))) return NTE_NO_MEMORY;
+        property->custom = custom;
+    }
+    assert(property->custom == custom);
+
+    property->value_size = value_size;
+    if (!(tmp = realloc(property->value, value_size ? value_size : 1)))
+    {
+        ERR("Error allocating memory.\n");
+        return NTE_NO_MEMORY;
+    }
+
+    property->value = tmp;
+    memcpy(property->value, value, value_size);
+
+    return ERROR_SUCCESS;
+}
+
+static SECURITY_STATUS set_object_property(struct object *object, const WCHAR *name, BYTE *value, DWORD value_size)
+{
+    return store_object_property(object, name, value, value_size, FALSE);
+}
+#else
 static SECURITY_STATUS set_object_property(struct object *object, const WCHAR *name, BYTE *value, DWORD value_size)
 {
     struct object_property *property = get_object_property(object, name);
@@ -140,6 +192,7 @@ static SECURITY_STATUS set_object_property(struct object *object, const WCHAR *n
 
     return ERROR_SUCCESS;
 }
+#endif
 
 #ifdef __LIBERNT__
 static const struct symmetric_algorithm
@@ -873,11 +926,16 @@ SECURITY_STATUS WINAPI NCryptGetProperty(NCRYPT_HANDLE handle, const WCHAR *name
     const struct object_property *property;
 
     TRACE("(%#Ix, %s, %p, %lu, %p, %#lx)\n", handle, wine_dbgstr_w(name), output, outsize, result, flags);
-    if (flags) FIXME("flags %#lx not supported\n", flags);
+    if (flags & ~NCRYPT_PERSIST_ONLY_FLAG) FIXME("flags %#lx not supported\n", flags);
 
     if (!object) return NTE_INVALID_HANDLE;
 #ifdef __LIBERNT__
-    if (!(property = get_object_property(object, name)))
+    if (object->type == KEY && (flags & NCRYPT_PERSIST_ONLY_FLAG))
+    {
+        if (!name) return NTE_INVALID_PARAMETER;
+        if (!(property = find_object_property(object, name, TRUE))) return NTE_NOT_FOUND;
+    }
+    else if (!(property = get_object_property(object, name)))
     {
         static const WCHAR *const unset_properties[] =
         {
@@ -1277,10 +1335,16 @@ SECURITY_STATUS WINAPI NCryptSetProperty(NCRYPT_HANDLE handle, const WCHAR *name
     struct object *object = (struct object *)handle;
 
     TRACE("(%#Ix, %s, %p, %lu, %#lx)\n", handle, wine_dbgstr_w(name), input, insize, flags);
-    if (flags) FIXME("flags %#lx not supported\n", flags);
+    if (flags & ~NCRYPT_PERSIST_ONLY_FLAG) FIXME("flags %#lx not supported\n", flags);
 
     if (!object) return NTE_INVALID_HANDLE;
 #ifdef __LIBERNT__
+    if (object->type == KEY && (flags & NCRYPT_PERSIST_ONLY_FLAG))
+    {
+        if (!name) return NTE_INVALID_PARAMETER;
+        /* TODO: save custom properties of persisted keys in the key storage */
+        return store_object_property(object, name, input, insize, TRUE);
+    }
     if (object->type == KEY)
     {
         static const WCHAR *const writable_properties[] =

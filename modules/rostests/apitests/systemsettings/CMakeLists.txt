@@ -7,11 +7,14 @@ list(APPEND SOURCE
     BootloaderPage.c
     ContentScrollBar.c
     InputPrompt.c
+    InstalledApps.c
     ArrangeControl.c
     ArrangeLayout.c
     DisplayArrangement.c
     EaseOfAccessLink.c
+    PageScroll.c
     RemoteDesktopPage.c
+    ScrollMotion.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c

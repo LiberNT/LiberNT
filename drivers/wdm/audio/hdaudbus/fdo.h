@@ -151,6 +151,7 @@ typedef struct _FDO_CONTEXT
     BOOLEAN ControllerEnabled;
 
     BOOLEAN is64BitOK;
+    BOOLEAN isStripingSupported;
     UINT16 hwVersion;
 
     UINT32 captureIndexOff;

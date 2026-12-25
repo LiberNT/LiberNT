@@ -931,10 +931,21 @@ BOOL HasNativeDriver(const LUID &Luid)
     Query.pPrivateDriverData = &Name;
     Query.PrivateDriverDataSize = sizeof(Name);
     NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+    BOOL Native = Status >= 0 && Name.UmdFileName[0] != 0;
+    if (Native)
+    {
+        /* A display-only adapter can name its partner's UMD without owning any render allocations. */
+        D3DKMT_ADAPTERTYPE Type = {};
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Type.DisplaySupported && !Type.RenderSupported)
+            Native = FALSE;
+    }
     D3DKMT_CLOSEADAPTER Close = {};
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
-    return Status >= 0 && Name.UmdFileName[0] != 0;
+    return Native;
 }
 
 BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
@@ -2555,7 +2566,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         (Client && !!(Window->LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA));
     Data.Flags[2] = !Client && (Window->BlurFlags & DWM_BLUR_ENABLE) != 0 ? 1.0f : 0.0f;
     Data.Flags[3] = !!(Window->LayerFlags & DWM_LWA_COLORKEY);
-    Data.Extra[2] = Frame ? 1.0f : 0.0f;
+    Data.Extra[2] = !Frame ? 0.0f : (Window->ChromeFlags & DWM_CHROME_OPAQUE_PAINT) != 0 ? 2.0f : 1.0f;
     Data.Extra[3] = (FLOAT)Premultiplied;
     BOOL HasLayer1NcBackdrop = Window->BackdropType >= DWM_BACKDROP_MAIN &&
                                Window->BackdropType <= DWM_BACKDROP_TABBED &&
@@ -2872,6 +2883,12 @@ BOOL
 DwmD3dPreparing(void)
 {
     return DwmGpuPrepareRunning(&State.Prepare);
+}
+
+BOOL
+DwmD3dWaitPrepared(HANDLE Stop)
+{
+    return DwmGpuPrepareWait(&State.Prepare, Stop);
 }
 
 static BOOL

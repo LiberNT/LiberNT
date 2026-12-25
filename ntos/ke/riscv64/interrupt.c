@@ -19,6 +19,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include <libernt/smpdbg.h>
 #define NDEBUG
 #include <debug.h>
@@ -126,7 +127,7 @@ KiRiscvCallInterruptServiceRoutine(
     if (Raise)
         KfRaiseIrql(Interrupt->SynchronizeIrql);
     KeAcquireSpinLockAtDpcLevel(Interrupt->ActualLock);
-    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    Handled = KiCallInterruptServiceRoutine(Interrupt);
     KeReleaseSpinLockFromDpcLevel(Interrupt->ActualLock);
     if (Raise)
         KfLowerIrql(OldIrql);

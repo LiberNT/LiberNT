@@ -440,6 +440,19 @@ static void test_syntax_errors(void)
     delete_file("sub.cmd");
 }
 
+static void test_choice_options(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /cs /c XY /t 0 /d Y", NULL, 2, "[X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /z /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c YX /C:XY /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /m Q /M:R /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /d X /D:Y /t 0", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /t 0 /T:0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /N /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /cs /CS /t 0 /d Y", NULL, 255, "", TRUE);
+}
+
 static void test_exit_codes(void)
 {
     write_file("bat1.cmd", "@echo off\r\ndir nonexist >nul 2>&1\r\necho x\r\n");
@@ -534,6 +547,38 @@ static void test_for_f_code_page(void)
     delete_file("forf.cmd");
     delete_file("names.txt");
     DeleteFileW(path);
+}
+
+static void test_external_help(void)
+{
+    static const struct
+    {
+        const char *usage, *help;
+    } cases[] =
+    {
+        { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
+        { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+    };
+    static char usage[16384], help[16384];
+    unsigned int i;
+    BOOL ret;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        DWORD code = 0xdeadbeef;
+
+        ret = run_cmd(cases[i].usage, NULL, &code, usage, sizeof(usage));
+        ok(ret, "%s failed with %lu\n", cases[i].usage, GetLastError());
+        if (!ret) continue;
+        ok(code == 0, "%s returned %lu\n", cases[i].usage, code);
+        ok(usage[0] && strlen(usage) < sizeof(usage) - 1, "%s missing or truncated output\n", cases[i].usage);
+
+        ret = run_cmd(cases[i].help, NULL, &code, help, sizeof(help));
+        ok(ret, "%s failed with %lu\n", cases[i].help, GetLastError());
+        if (!ret) continue;
+        ok(code == 1, "%s returned %lu\n", cases[i].help, code);
+        ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
+    }
 }
 
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
@@ -722,6 +767,18 @@ static void test_nul_bytes(void)
     delete_file("nulbyte.txt");
 }
 
+static void test_choice_prompt(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /cs /n /m:Q /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"Q \" /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m \"Q  \" /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \" \tA  B\t \" /c XY /t 0 /d Y", NULL, 2, "A  B Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"   \" /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m: /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m Q /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /c XY /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+}
+
 static void test_set_p_prompt(void)
 {
     write_file("sp.txt", "y\r\n");
@@ -754,6 +811,7 @@ START_TEST(script)
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
     CreateDirectoryA(s_dir, NULL);
 
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
     test_set_filter_redirections();
@@ -761,14 +819,17 @@ START_TEST(script)
     test_digit_redirections();
     test_all_arguments();
     test_syntax_errors();
+    test_choice_options();
     test_exit_codes();
     test_if_redirections();
     test_redirection_before_block();
     test_for_f_code_page();
+    test_external_help();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
+    test_choice_prompt();
     test_set_p_prompt();
 
     RemoveDirectoryA(s_dir);

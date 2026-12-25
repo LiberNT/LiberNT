@@ -60,6 +60,67 @@ TestPrepareOffComposeThread(BOOL Result)
     CloseHandle(Test.Gate);
 }
 
+typedef struct _WAIT_TEST
+{
+    DWM_GPU_PREPARE Prepare;
+    HANDLE Stop;
+    HANDLE Gate;
+    HWND Window;
+} WAIT_TEST;
+
+static LRESULT CALLBACK
+WaitProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_USER)
+        return SetEvent((HANDLE)LParam);
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+/* The waiting thread opens the gate itself, from a message sent to it while it waits */
+static BOOL
+SendingRoutine(void *Context)
+{
+    WAIT_TEST *Test = (WAIT_TEST *)Context;
+
+    if (Test->Window != NULL)
+        SendMessageW(Test->Window, WM_USER, 0, (LPARAM)Test->Gate);
+    else
+        SetEvent(Test->Stop);
+    WaitForSingleObject(Test->Gate, INFINITE);
+    return TRUE;
+}
+
+static void
+TestWait(BOOL Stopped)
+{
+    WNDCLASSW Class = { 0 };
+    WAIT_TEST Test = { { 0 } };
+
+    Class.lpfnWndProc = WaitProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"GpuPrepareWait";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    Test.Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Test.Gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Stopped)
+        Test.Window = CreateWindowW(Class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Class.hInstance, NULL);
+    ok(Test.Stop != NULL && Test.Gate != NULL && (Stopped || Test.Window != NULL), "Setup failed: %lu\n", GetLastError());
+    if (Test.Stop != NULL && Test.Gate != NULL && (Stopped || Test.Window != NULL))
+    {
+        ok_int(DwmGpuPrepareWait(&Test.Prepare, Test.Stop), TRUE);
+        DwmGpuPrepareStart(&Test.Prepare, SendingRoutine, &Test);
+        ok_int(DwmGpuPrepareWait(&Test.Prepare, Test.Stop), !Stopped);
+        ok_int(DwmGpuPrepareRunning(&Test.Prepare), Stopped);
+        SetEvent(Test.Gate);
+        ok_int(DwmGpuPrepareFinish(&Test.Prepare), TRUE);
+    }
+    if (Test.Window != NULL)
+        DestroyWindow(Test.Window);
+    CloseHandle(Test.Gate);
+    CloseHandle(Test.Stop);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 START_TEST(gpu_prepare)
 {
     LUID Basic = {0x3f4, 0};
@@ -73,4 +134,6 @@ START_TEST(gpu_prepare)
 
     TestPrepareOffComposeThread(TRUE);
     TestPrepareOffComposeThread(FALSE);
+    TestWait(FALSE);
+    TestWait(TRUE);
 }

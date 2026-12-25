@@ -280,7 +280,7 @@ VOID
 NtfsInitializeStreamCache(_In_ struct _FCB* FileCB,
                           _In_ PFILE_OBJECT FileObject);
 
-VOID
+BOOLEAN
 NtfsPurgeStreamCache(_In_ struct _FCB* FileCB,
                      _In_ PFILE_OBJECT FileObject,
                      _In_opt_ PLARGE_INTEGER Offset,
@@ -377,18 +377,6 @@ NTSTATUS
 NTAPI
 NtfsFsdPnp(_In_    PDEVICE_OBJECT VolumeDeviceObject,
            _Inout_ PIRP Irp);
-
-NTSTATUS
-ReadDisk(_In_    PDEVICE_OBJECT DeviceToRead,
-         _In_    ULONGLONG Offset,
-         _In_    ULONG Length,
-         _Inout_ PUCHAR Buffer);
-
-NTSTATUS
-WriteDisk(_In_    PDEVICE_OBJECT DeviceToWrite,
-          _In_    ULONGLONG Offset,
-          _In_    ULONG Length,
-          _In_    PUCHAR Buffer);
 
 NTSTATUS
 DeviceIoControl(_In_    PDEVICE_OBJECT DeviceObject,

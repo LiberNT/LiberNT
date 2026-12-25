@@ -45,7 +45,8 @@ struct vcpu
     int exc_vector;
     int exc_errcode_valid;
     uint32_t exc_errcode;
-    uint64_t guest_xcr0;
+    volatile uint64_t guest_xcr0;
+    volatile LONG64 KnownCr4;
     uint64_t SpecCtrl;
     uint64_t HostSpecCtrl;
     struct vm_exit exitinfo;

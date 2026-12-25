@@ -97,6 +97,20 @@ WmiCompareItems(const void *Left, const void *Right)
 }
 
 static HRESULT
+WmiSingletonPath(const WMI_SNAPSHOT *Snapshot, WCHAR **Path)
+{
+    ULONG i;
+
+    for (i = 0; i < Snapshot->Count; i++)
+    {
+        if (!wcscmp(Snapshot->Items[i].Path, L"@"))
+            return S_FALSE;
+    }
+    *Path = _wcsdup(L"@");
+    return *Path ? S_OK : WBEM_E_OUT_OF_MEMORY;
+}
+
+static HRESULT
 WmiSnapshotAdd(WMI_SNAPSHOT *Snapshot, IWbemClassObject *Source)
 {
     WMI_WATCH_ITEM Item = { NULL, NULL };
@@ -116,11 +130,12 @@ WmiSnapshotAdd(WMI_SNAPSHOT *Snapshot, IWbemClassObject *Source)
     if (FAILED(hr))
         return hr;
     hr = WmiObjectRelativePath(Item.Object, &Item.Path);
-    if (FAILED(hr))
+    if (hr == WBEM_E_INVALID_OBJECT)
+        hr = WmiSingletonPath(Snapshot, &Item.Path);
+    if (hr != S_OK)
     {
         IWbemClassObject_Release(Item.Object);
-        /* An object without a key has no identity to follow. */
-        return hr == WBEM_E_INVALID_OBJECT ? S_OK : hr;
+        return FAILED(hr) ? hr : S_OK;
     }
     Snapshot->Items[Snapshot->Count++] = Item;
     return S_OK;
@@ -262,6 +277,7 @@ WmiWatchPoll(WMI_WATCH *Watch, IWbemObjectSink *Sink)
     WMI_SNAPSHOT Now, Old = Watch->Snapshot;
     ULONG Left = 0, Right = 0;
 
+    assert(Watch->Kinds);
     /* A failed enumeration says nothing about the objects: compare again at the next interval. */
     if (FAILED(WmiSnapshotTake(Watch, &Now)))
         return;
@@ -366,22 +382,25 @@ WmiWatchCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERATE En
     Watch->Enumerate = Enumerate;
     Watch->Context = Context;
     hr = WmiParseEventQuery(Text, &Watch->Query);
-    if (SUCCEEDED(hr) && !(Watch->Kinds = WmiEventKinds(WmiQueryClass(Watch->Query))))
-        hr = WBEM_E_INVALID_CLASS;
-    if (SUCCEEDED(hr) && !WmiQueryTarget(Watch->Query))
+    if (SUCCEEDED(hr))
+        Watch->Kinds = WmiEventKinds(WmiQueryClass(Watch->Query));
+    if (SUCCEEDED(hr) && Watch->Kinds && !WmiQueryTarget(Watch->Query))
         hr = WBEM_E_PROVIDER_NOT_CAPABLE;
     /* TODO: events of classes whose provider reports them itself need no WITHIN clause */
-    if (SUCCEEDED(hr) && !WmiQueryInterval(Watch->Query, &Seconds))
+    if (SUCCEEDED(hr) && Watch->Kinds && !WmiQueryInterval(Watch->Query, &Seconds))
         hr = WBEMESS_E_REGISTRATION_TOO_PRECISE;
     if (SUCCEEDED(hr))
     {
-        Watch->Interval = Seconds * 1000 >= INFINITE - 1 ? INFINITE - 1 : (DWORD)(Seconds * 1000);
+        if (!Watch->Kinds)
+            Watch->Interval = INFINITE;
+        else
+            Watch->Interval = Seconds * 1000 >= INFINITE - 1 ? INFINITE - 1 : (DWORD)(Seconds * 1000);
         Watch->Cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
         Watch->Namespace = _wcsdup(Namespace);
         if (!Watch->Cancel || !Watch->Namespace)
             hr = WBEM_E_OUT_OF_MEMORY;
     }
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && Watch->Kinds)
         hr = WmiSnapshotTake(Watch, &Watch->Snapshot);
     if (SUCCEEDED(hr) && Sink)
     {

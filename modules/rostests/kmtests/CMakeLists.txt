@@ -184,6 +184,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
     ndis/NdisMiniportCharacteristics.c
+    ndis/NdisWriteEventLogEntry.c
     npfs/NpfsConnect.c
     npfs/NpfsCreate.c
     npfs/NpfsFileInfo.c
@@ -219,6 +220,10 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExPool2.c
     ntos_ex/ExPools.c
     ntos_ex/ExProbeForWrite.c
+    ntos_ex/ExAutoExpandPushLock.c
+    ntos_ex/ExTryQueueWorkItem.c
+    ntos_ex/ExUnblockPushLock.c
+    ntos_ke/KeCalloutStack.c
     ntos_ex/ExPushLock.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c
@@ -249,6 +254,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlSectionLock.c
     ntos_fsrtl/FsRtlTunnel.c
     ntos_fsrtl/FsRtlVolumeNotify.c
+    ntos_io/IoGenericIrpExtension.c
     ntos_io/IoDevicePropertyData.c
     ntos_io/IoExtras.c
     rtl/RtlExtras.c
@@ -296,6 +302,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoFilesystem.c
     ntos_io/IoInterrupt.c
     ntos_io/IoIommu.c
+    ntos_io/IoIommuDma.c
     ntos_io/IoIrp.c
     ntos_io/IoWaitCompletionPacket.c
     ntos_io/IoSafeBootPolicy.c
@@ -469,6 +476,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
+    ntos_po/PoDefinedPowerSetting.c
     ntos_po/PoPowerSettings.c
     ntos_po/PoThermalZone.c
     ntos_po/PoEffectivePowerMode.c
@@ -492,6 +500,30 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsSystemThread.c
     ntos_ps/PsPico.c
     ntos_ps/PsJobCommit.c
+    ntos_se/SeQuerySecurityAttributes.c
+    ntos_se/SeAccessCheckVariants.c
+    ntos_po/PoCoalescingCallback.c
+    ntos_io/IoMiniCompletionPacket.c
+    ntos_ke/KeSweepLocalCaches.c
+    ntos_ps/PsSiloIdentifier.c
+    ntos_ex/ExCacheAwarePushLock.c
+    ntos_po/EmErrataManager.c
+    ntos_ke/HalFlushIoBuffers.c
+    ntos_ex/ExPushLockConvert.c
+    rtl/RtlInterlockedBitRun.c
+    ntos_ke/KdPowerHandler.c
+    ntos_io/IoActivityTracing.c
+    rtl/RtlProcessTrustLabelAce.c
+    ntos_ex/ExFastResource.c
+    ntos_ke/KeTimer2.c
+    rtl/RtlKernelExtras2.c
+    ntos_se/SeKernelExtras2.c
+    ntos_ps/PsKernelExtras2.c
+    ntos_io/IoKernelExtras2.c
+    ntos_fsrtl/FsRtlNotifyLite.c
+    ntos_io/IoBoostAndBootDevice.c
+    ntos_io/IoStartDependency.c
+    ntos_po/PoFxDeviceRelation.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
@@ -583,7 +615,7 @@ if(ENABLE_KERNEL_UBSAN)
 endif()
 
 if(ARCH STREQUAL "amd64")
-    list(APPEND KMTEST_DRV_SOURCE ntos_ke/amd64/KeSwitchHandoff.c ntos_ke/amd64/KeTrapDebugRegisters.c ntos_ke/amd64/KeTrapFilterX87.c ntos_ke/amd64/KeXState.c)
+    list(APPEND KMTEST_DRV_SOURCE ntos_ke/amd64/KeSaveDebugRegisters.c ntos_ke/amd64/KeSwitchHandoff.c ntos_ke/amd64/KeTrapDebugRegisters.c ntos_ke/amd64/KeTrapFilterX87.c ntos_ke/amd64/KeXState.c)
     if(ENABLE_KERNEL_UBSAN)
         set_source_files_properties(ntos_ke/amd64/KeTrapDebugRegisters.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=integer-divide-by-zero")
     endif()
@@ -768,6 +800,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
+    ntos_cm/CmQueryMultipleValues_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
 
     ntfs/NtfsTxfRecovery_user.c
@@ -813,6 +846,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoQueryDirectory_user.c
     ntos_io/IoQueryEa_user.c
+    ntos_io/IoRemoveIoCompletionCount_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
@@ -826,6 +860,8 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
+    ntos_io/IoPowerData_user.c
+    ntos_io/IoSecureOpen_user.c
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
     ntos_ex/ExHandleInformation_user.c
@@ -835,6 +871,7 @@ list(APPEND KMTEST_SOURCE
     ntos_kd/KdLiveDump_user.c
     ntos_kd/KdPullRemoteFile_user.c
     ntos_kd/NtSystemDebugControl.c
+    ntos_mm/MmLoadedImageFile_user.c
     ntos_mm/MmMapLockedPagesSpecifyCache_user.c
     ntos_mm/NtCreateSection_user.c
     ntos_mm/NtUserPhysicalPages.c
@@ -938,6 +975,8 @@ add_dependencies(kmtest_drivers
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
+    iopowerdata_drv
+    iosecureopen_drv
     ioclassremove_drv
     ioremovechild_drv
     ioremoveunload_drv
