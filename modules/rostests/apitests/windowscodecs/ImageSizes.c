@@ -105,6 +105,17 @@ static HRESULT OpenFrame(const BUFFER *Image, IWICBitmapFrameDecode **Frame)
     return hr;
 }
 
+static HRESULT CopyFirstRow(IWICBitmapFrameDecode *Frame, UINT Stride)
+{
+    WICRect Rect = { 0, 0, 1, 1 };
+    BYTE *Row = malloc(Stride);
+    HRESULT hr;
+
+    hr = IWICBitmapFrameDecode_CopyPixels(Frame, &Rect, Stride, Stride, Row);
+    free(Row);
+    return hr;
+}
+
 static ULONG Crc(const BYTE *Data, ULONG Size)
 {
     ULONG Value = ~0u, i;
@@ -942,6 +953,58 @@ static void Test_GifFailure(void)
     CheckHeaps();
 }
 
+static void Test_BmpRow(void)
+{
+    static const struct
+    {
+        ULONG Width, Size;
+        ULONG Red, Green, Blue;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 4, 16, 0xff, 0xff00, 0xff0000, S_OK },
+        { 0x8000000, 16, 0xff, 0xff00, 0xff0000, WINCODEC_ERR_UNKNOWNIMAGEFORMAT },
+        { 0x8000001, 16, 0xff000000, 0xff0000, 0xff00, WINCODEC_ERR_UNKNOWNIMAGEFORMAT },
+        { 0x8000000, 16, 0xff0000, 0xff00, 0xff, WINCODEC_ERR_UNKNOWNIMAGEFORMAT },
+    };
+    IWICBitmapFrameDecode *Frame;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        AppendShort(&Image, 0x4d42);
+        AppendLong(&Image, 66 + Cases[i].Size);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, 66);
+        AppendLong(&Image, 40);
+        AppendLong(&Image, Cases[i].Width);
+        AppendLong(&Image, 1);
+        AppendShort(&Image, 1);
+        AppendShort(&Image, 32);
+        AppendLong(&Image, BI_BITFIELDS);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, 0);
+        AppendLong(&Image, Cases[i].Red);
+        AppendLong(&Image, Cases[i].Green);
+        AppendLong(&Image, Cases[i].Blue);
+        Append(&Image, NULL, Cases[i].Size);
+        hr = OpenFrame(&Image, &Frame);
+        if (hr == S_OK)
+        {
+            hr = CopyFirstRow(Frame, 16);
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        ok(Cases[i].Result == S_OK ? hr == S_OK : FAILED(hr), "%lu: returned %#lx\n", i, hr);
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -959,6 +1022,7 @@ static const struct
     { "DdsBlocks", Test_DdsBlocks },
     { "TiffTile", Test_TiffTile },
     { "GifFailure", Test_GifFailure },
+    { "BmpRow", Test_BmpRow },
 };
 
 static void RunChild(const char *Name)
