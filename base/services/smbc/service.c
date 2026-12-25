@@ -290,7 +290,7 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     if (!SmbcWriteCompletion(Upcall->Xid, Status, Information, Buffer, DataLength) &&
         Upcall->Opcode == SMB2_OP_CREATE && Status == SMBC_STATUS_SUCCESS)
         SmbcEngineCloseHandle(((PSMB2_CREATE_RESULT)Buffer)->Handle);   /* nobody waited for the open */
-    SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, Status, Information, Text);
+    SmbcEngineRingAdd(Upcall, Status, Information, Text);
     free(Buffer);
 }
 
@@ -313,7 +313,7 @@ SmbcWorker(PSMBC_WORK_ITEM Item)
 
 /* the status file and the ring text for `smbc --status` */
 static ULONG
-SmbcStatusText(PUCHAR Buffer, ULONG Capacity)
+SmbcStatusText(const LUID *LogonId, PUCHAR Buffer, ULONG Capacity)
 {
     CHAR *Text;
     ULONG Length;
@@ -321,7 +321,7 @@ SmbcStatusText(PUCHAR Buffer, ULONG Capacity)
     Text = malloc(SMBC_RING_SIZE * 192);
     if (Text == NULL)
         return 0;
-    Length = SmbcEngineRingDump(Text, SMBC_RING_SIZE * 192);
+    Length = SmbcEngineRingDump(LogonId, Text, SMBC_RING_SIZE * 192);
     if (Length > Capacity)
         Length = Capacity;
     memcpy(Buffer, Text, Length);
@@ -385,9 +385,9 @@ EngineLoop(VOID)
 
             if (Length == SMBC_STATUS_PAYLOAD_BYTES && memcmp(Payload, SMBC_STATUS_PAYLOAD, Length) == 0)
             {
-                Length = SmbcStatusText(UpcallBuffer + Upcall->Data.Offset, Upcall->DataCapacity);
+                Length = SmbcStatusText(&Upcall->LogonId, UpcallBuffer + Upcall->Data.Offset, Upcall->DataCapacity);
                 SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_SUCCESS, Length, UpcallBuffer + Upcall->Data.Offset, Length);
-                SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, Length, "status");
+                SmbcEngineRingAdd(Upcall, SMBC_STATUS_SUCCESS, Length, "status");
             }
             else if (SmbcMappingsControl(Upcall, UpcallBuffer + Upcall->Data.Offset))
                 continue;
@@ -395,7 +395,7 @@ EngineLoop(VOID)
             {
                 /* the channel test: the payload back */
                 SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_SUCCESS, Length, Payload, Length);
-                SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, Length, "echo");
+                SmbcEngineRingAdd(Upcall, SMBC_STATUS_SUCCESS, Length, "echo");
             }
             continue;
         }

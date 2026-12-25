@@ -96,7 +96,7 @@ BOOL WINAPI DeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, 
 NTSTATUS SmbcLogonCommand(const LUID *LogonId, PCWSTR Text) { return SMBC_STATUS_NOT_SUPPORTED; }
 ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status) { return ERROR_GEN_FAILURE; }
 ULONG SmbcSharesControl(const LUID *LogonId, PCWSTR Server, ULONG Start, PWSTR Reply, ULONG Chars) { return 0; }
-VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Information, const char *Text) { }
+VOID SmbcEngineRingAdd(PSMB2_UPCALL_HEADER Upcall, NTSTATUS Status, ULONG Information, const char *Text) { }
 
 static BOOL Away;
 

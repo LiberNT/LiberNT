@@ -47,10 +47,37 @@ PWSTR WINAPI lstrcatW(PWSTR Target, PCWSTR Source)
     return Target;
 }
 
+static CHAR Descriptor[32];
+static ULONG Descriptors;
+
+BOOL WINAPI ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR Text, DWORD Revision, PSECURITY_DESCRIPTOR *Security,
+                                                                 PULONG Size)
+{
+    ULONG i;
+
+    HOST_CHECK(Revision == SDDL_REVISION_1);
+    for (i = 0; Text[i] != 0 && i < sizeof(Descriptor) - 1; i++)
+        Descriptor[i] = (CHAR)Text[i];
+    Descriptor[i] = 0;
+    Descriptors++;
+    *Security = Descriptor;
+    return TRUE;
+}
+
+HLOCAL WINAPI LocalFree(HLOCAL Memory)
+{
+    HOST_CHECK(Memory == Descriptor && Descriptors == 1);
+    Descriptors--;
+    return NULL;
+}
+
 HANDLE WINAPI CreateFileW(PCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
                           DWORD Flags, HANDLE Template)
 {
     HOST_CHECK(!New.Open && Name[2] == 's' && Name[7] == 'l');
+    /* a log of what every user does is for the system and the administrators */
+    HOST_CHECK(Security != NULL && Security->lpSecurityDescriptor == Descriptor &&
+               strcmp(Descriptor, "D:P(A;;FA;;;SY)(A;;FA;;;BA)") == 0);
     if (Refuse)
         return INVALID_HANDLE_VALUE;
     if (Disposition == CREATE_ALWAYS)

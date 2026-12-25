@@ -515,7 +515,7 @@ finish:
         ReplyBytes = ReplyChars * sizeof(WCHAR);
     }
     CopyMemory(Data, Reply, ReplyBytes);
-    SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, ReplyBytes, "mappings");
+    SmbcEngineRingAdd(Upcall, SMBC_STATUS_SUCCESS, ReplyBytes, "mappings");
     return MappingComplete(Upcall->Xid, Data, ReplyBytes);
 }
 

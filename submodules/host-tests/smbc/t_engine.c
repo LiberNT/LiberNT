@@ -236,6 +236,7 @@ VOID WINAPI InitializeConditionVariable(PCONDITION_VARIABLE Variable) { }
 VOID WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE Variable) { }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
 DWORD WINAPI GetTickCount(VOID) { return (DWORD)Clock; }
+PSTR WINAPI lstrcpynA(PSTR Target, PCSTR Source, int Length) { snprintf(Target, Length, "%s", Source); return Target; }
 VOID SmbcLogOpen(VOID) { }
 VOID SmbcLogClose(VOID) { }
 VOID SmbcLog(const char *Format, ...) { }
@@ -4852,8 +4853,30 @@ static void TestAccount(void)
     Stop();
 }
 
+static void TestRing(void)
+{
+    static CHAR Text[SMBC_RING_SIZE * 192];
+    const LUID First = { 0x1111, 0 }, Second = { 0x1111, 1 }, Third = { 0x2222, 0 };
+    SMB2_UPCALL_HEADER Upcall = { 0 };
+
+    g_RingNext = g_RingCount = 0;
+    Upcall.LogonId = First;
+    SmbcEngineRingAdd(&Upcall, SMBC_STATUS_SUCCESS, 0, "create alice");
+    Upcall.LogonId = Second;
+    SmbcEngineRingAdd(&Upcall, SMBC_STATUS_SUCCESS, 0, "create bob");
+    HOST_CHECK(SmbcEngineRingDump(&First, Text, sizeof(Text)) == strlen(Text));
+    HOST_CHECK(strstr(Text, "alice") != NULL && strstr(Text, "bob") == NULL);
+    SmbcEngineRingDump(&Second, Text, sizeof(Text));
+    HOST_CHECK(strstr(Text, "alice") == NULL && strstr(Text, "bob") != NULL);
+    HOST_CHECK(SmbcEngineRingDump(&Third, Text, sizeof(Text)) == 0 && Text[0] == 0);
+    SmbcEngineRingDump(NULL, Text, sizeof(Text));
+    HOST_CHECK(strstr(Text, "alice") != NULL && strstr(Text, "bob") != NULL);
+    g_RingNext = g_RingCount = 0;
+}
+
 int main(void)
 {
+    TestRing();
     TestTraffic();
     TestAccount();
     TestSameClient();

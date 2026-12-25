@@ -63,7 +63,7 @@ static ULONG g_RingCount;
 /* ---- the ring ---------------------------------------------------------------------------------- */
 
 VOID
-SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Information, const char *Text)
+SmbcEngineRingAdd(PSMB2_UPCALL_HEADER Upcall, NTSTATUS Status, ULONG Information, const char *Text)
 {
     SMBC_RING_ENTRY *Entry;
 
@@ -72,8 +72,9 @@ SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Informatio
     g_RingNext = (g_RingNext + 1) % SMBC_RING_SIZE;
     if (g_RingCount < SMBC_RING_SIZE)
         g_RingCount++;
-    Entry->Xid = Xid;
-    Entry->Opcode = Opcode;
+    Entry->Xid = Upcall->Xid;
+    Entry->Opcode = Upcall->Opcode;
+    Entry->LogonId = Upcall->LogonId;
     Entry->Status = Status;
     Entry->Information = Information;
     Entry->Tick = GetTickCount();
@@ -83,7 +84,7 @@ SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Informatio
 
 /* the ring oldest first as text; returns the bytes written */
 ULONG
-SmbcEngineRingDump(PSTR Buffer, ULONG Size)
+SmbcEngineRingDump(const LUID *LogonId, PSTR Buffer, ULONG Size)
 {
     ULONG Index, Count, Used = 0;
     int Length;
@@ -95,6 +96,9 @@ SmbcEngineRingDump(PSTR Buffer, ULONG Size)
     for (Count = 0, Index = (g_RingNext + SMBC_RING_SIZE - g_RingCount) % SMBC_RING_SIZE;
          Count < g_RingCount; Count++, Index = (Index + 1) % SMBC_RING_SIZE)
     {
+        if (LogonId != NULL && (g_Ring[Index].LogonId.LowPart != LogonId->LowPart ||
+                                g_Ring[Index].LogonId.HighPart != LogonId->HighPart))
+            continue;
         Length = _snprintf(Buffer + Used, Size - Used - 1,
                            "xid %I64u op %lu status %08lX info %lu t %lu %s\r\n",
                            g_Ring[Index].Xid, g_Ring[Index].Opcode, (ULONG)g_Ring[Index].Status,
@@ -112,26 +116,24 @@ SmbcEngineRingDump(PSTR Buffer, ULONG Size)
 VOID
 SmbcEngineRingWrite(VOID)
 {
-    WCHAR WindowsDirectory[MAX_PATH];
-    CHAR Path[MAX_PATH + 32];
+    WCHAR Path[MAX_PATH];
+    UINT Folder = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+    DWORD Length, Written;
+    HANDLE File;
     CHAR *Text;
-    FILE *File;
-    ULONG Length;
 
+    if (Folder == 0 || Folder + ARRAYSIZE(SMBC_STATUS_FILE) > ARRAYSIZE(Path))
+        return;
+    lstrcatW(Path, SMBC_STATUS_FILE);
     Text = malloc(SMBC_RING_SIZE * 192);
     if (Text == NULL)
         return;
-    Length = SmbcEngineRingDump(Text, SMBC_RING_SIZE * 192);
-    if (GetWindowsDirectoryW(WindowsDirectory, ARRAYSIZE(WindowsDirectory)) != 0)
+    Length = SmbcEngineRingDump(NULL, Text, SMBC_RING_SIZE * 192);
+    File = SmbcLogCreateFile(Path, GENERIC_WRITE, CREATE_ALWAYS);
+    if (File != INVALID_HANDLE_VALUE)
     {
-        _snprintf(Path, sizeof(Path) - 1, "%S" SMBC_STATUS_FILE, WindowsDirectory);
-        Path[sizeof(Path) - 1] = 0;
-        File = fopen(Path, "w");
-        if (File != NULL)
-        {
-            fwrite(Text, 1, Length, File);
-            fclose(File);
-        }
+        WriteFile(File, Text, Length, &Written, NULL);
+        CloseHandle(File);
     }
     free(Text);
 }
