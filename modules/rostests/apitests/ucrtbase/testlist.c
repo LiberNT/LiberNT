@@ -86,9 +86,6 @@ extern void func_memory_memcpy(void);
 extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
-extern void func_thread_begin(void);
-extern void func_thread_beginex(void);
-extern void func_thread_beginex_suspend(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -96,6 +93,9 @@ extern void func_math_norm(void);
 extern void func_rand(void);
 extern void func_memset(void);
 extern void func_runtime_fma3(void);
+extern void func_thread_begin(void);
+extern void func_thread_beginex(void);
+extern void func_thread_beginex_suspend(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
@@ -516,9 +516,6 @@ const struct test winetest_testlist[] =
     { "memory_memmove", func_memory_memmove },
     { "memory_memmove_overlap", func_memory_memmove_overlap },
     { "memory_swab", func_memory_swab },
-    { "thread_begin", func_thread_begin },
-    { "thread_beginex", func_thread_beginex },
-    { "thread_beginex_suspend", func_thread_beginex_suspend },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
@@ -526,6 +523,9 @@ const struct test winetest_testlist[] =
     { "rand", func_rand },
     { "memset", func_memset },
     { "runtime_fma3", func_runtime_fma3 },
+    { "thread_begin", func_thread_begin },
+    { "thread_beginex", func_thread_beginex },
+    { "thread_beginex_suspend", func_thread_beginex_suspend },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
