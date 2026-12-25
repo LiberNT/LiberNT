@@ -1,0 +1,195 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Verify tree.com releases every allocation on each exit path
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * The production tree.c is compiled into this test binary with its heap
+ * entry points interposed through the tracker in treealloc.c.  Each case
+ * drives the real wmain and then requires a balanced ledger: nothing still
+ * allocated, no invalid or double frees, and every allocation released.
+ * On the unfixed source the success walk leaves the command-line copy and
+ * the two 64 KiB work buffers allocated, so the balance checks pin the fix.
+ */
+
+#include "treealloc.h"
+
+#include <apitest.h>
+#include <strsafe.h>
+
+int tree_wmain(int argc, WCHAR *argv[]);
+
+static WCHAR CommandLine[4 * MAX_PATH + 64];
+
+LPWSTR WINAPI TreeTestGetCommandLineW(void)
+{
+    return CommandLine;
+}
+
+static HANDLE RealOutput;
+static HANDLE NullOutput;
+
+static void SilenceOutput(void)
+{
+    RealOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    NullOutput = CreateFileW(L"NUL",
+                             GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL,
+                             OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL,
+                             NULL);
+    if (NullOutput != INVALID_HANDLE_VALUE)
+        SetStdHandle(STD_OUTPUT_HANDLE, NullOutput);
+}
+
+static void RestoreOutput(void)
+{
+    if (NullOutput != INVALID_HANDLE_VALUE)
+    {
+        SetStdHandle(STD_OUTPUT_HANDLE, RealOutput);
+        CloseHandle(NullOutput);
+        NullOutput = INVALID_HANDLE_VALUE;
+    }
+}
+
+static void BuildCommandLine(const WCHAR *Arguments)
+{
+    lstrcpynW(CommandLine, L"tree.com ", ARRAYSIZE(CommandLine));
+    lstrcatW(CommandLine, Arguments);
+}
+
+static void CheckBalanced(const char *Case)
+{
+    ok_eq_uint(TreeTrackInvalidFrees(), 0);
+    ok_eq_uint(TreeTrackDoubleFrees(), 0);
+    ok_eq_uint(TreeTrackOverflows(), 0);
+    ok_eq_uint(TreeTrackActiveCount(), 0);
+    ok(TreeTrackFreeCount() == TreeTrackCount(),
+       "%s: %u allocations but only %u freed\n",
+       Case, TreeTrackCount(), TreeTrackFreeCount());
+}
+
+static BOOL CreateFixtureFile(const WCHAR *Path)
+{
+    HANDLE File;
+
+    File = CreateFileW(Path,
+                       GENERIC_WRITE,
+                       0,
+                       NULL,
+                       CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL,
+                       NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(File);
+    return TRUE;
+}
+
+static void RemoveFixture(const WCHAR *Fixture)
+{
+    WCHAR Path[2 * MAX_PATH];
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\one.txt", Fixture);
+    DeleteFileW(Path);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\beta\\two.txt", Fixture);
+    DeleteFileW(Path);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\three.txt", Fixture);
+    DeleteFileW(Path);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\beta", Fixture);
+    RemoveDirectoryW(Path);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha", Fixture);
+    RemoveDirectoryW(Path);
+    RemoveDirectoryW(Fixture);
+}
+
+START_TEST(ownership)
+{
+    WCHAR TempRoot[MAX_PATH];
+    WCHAR Fixture[MAX_PATH];
+    WCHAR Path[2 * MAX_PATH];
+    DWORD Length;
+    DWORD Attempt;
+    BOOL Created;
+    int Result;
+    UINT WalkAllocations;
+
+    Length = GetTempPathW(ARRAYSIZE(TempRoot), TempRoot);
+    ok(Length != 0 && Length < ARRAYSIZE(TempRoot), "GetTempPathW failed with %lu\n", GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(TempRoot))
+        return;
+
+    /* A fresh fixture directory this run owns, retried until creation proves
+       no leftover directory is being reused: two nested directories and
+       three files so the recursive walk exercises the list growth paths. */
+    Created = FALSE;
+    for (Attempt = 0; Attempt < 16 && !Created; Attempt++)
+    {
+        StringCchPrintfW(Fixture,
+                         ARRAYSIZE(Fixture),
+                         L"%slnttreeown%lu-%lu",
+                         TempRoot,
+                         GetCurrentProcessId(),
+                         Attempt);
+        Created = CreateDirectoryW(Fixture, NULL);
+    }
+    ok(Created, "failed to create a fresh fixture directory, last error %lu\n", GetLastError());
+    if (!Created)
+        return;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha", Fixture);
+    ok_bool_true(CreateDirectoryW(Path, NULL), "CreateDirectoryW alpha");
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\beta", Fixture);
+    ok_bool_true(CreateDirectoryW(Path, NULL), "CreateDirectoryW beta");
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\one.txt", Fixture);
+    ok(CreateFixtureFile(Path), "fixture file one.txt");
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\alpha\\beta\\two.txt", Fixture);
+    ok(CreateFixtureFile(Path), "fixture file two.txt");
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\three.txt", Fixture);
+    ok(CreateFixtureFile(Path), "fixture file three.txt");
+
+    /* Case 1: successful recursive walk with files and ASCII glyphs.  The
+       unfixed source leaves the command-line copy and both work buffers
+       allocated here, so the balance checks pin the ownership fix. */
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"\"%s\" /a /f", Fixture);
+    BuildCommandLine(Path);
+    TreeTrackReset();
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    WalkAllocations = TreeTrackCount();
+    ok_eq_int(Result, 0);
+    ok(WalkAllocations >= 3, "walk exercised only %u allocations\n", WalkAllocations);
+    CheckBalanced("walk");
+
+    /* Case 2: path that does not exist takes the invalid-path exit. */
+    BuildCommandLine(L"\"Z:\\lnttreeown-not-present\" /a /f");
+    TreeTrackReset();
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    ok_eq_int(Result, 0);
+    CheckBalanced("invalid-path");
+
+    /* Case 3: the usage output exit. */
+    BuildCommandLine(L"/?");
+    TreeTrackReset();
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    ok_eq_int(Result, 0);
+    CheckBalanced("usage");
+
+    /* Case 4: too many parameters takes the early exit after parsing. */
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"\"%s\" \"%s\\alpha\" /a", Fixture, Fixture);
+    BuildCommandLine(Path);
+    TreeTrackReset();
+    SilenceOutput();
+    Result = tree_wmain(1, NULL);
+    RestoreOutput();
+    ok_eq_int(Result, 0);
+    CheckBalanced("too-many-parameters");
+
+    RemoveFixture(Fixture);
+}
