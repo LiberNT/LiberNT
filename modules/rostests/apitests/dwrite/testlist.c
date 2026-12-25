@@ -7,6 +7,7 @@ extern void func_FallbackAddMappings(void);
 extern void func_FontAxisMetadata(void);
 extern void func_FontFallbackLocale(void);
 extern void func_FontFallbackSource(void);
+extern void func_FontFamilySubstitution(void);
 extern void func_FontListOrder(void);
 extern void func_FontNameLength(void);
 extern void func_FontSetMatchingFonts(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "FontAxisMetadata", func_FontAxisMetadata },
     { "FontFallbackLocale", func_FontFallbackLocale },
     { "FontFallbackSource", func_FontFallbackSource },
+    { "FontFamilySubstitution", func_FontFamilySubstitution },
     { "FontListOrder", func_FontListOrder },
     { "FontNameLength", func_FontNameLength },
     { "FontSetMatchingFonts", func_FontSetMatchingFonts },
