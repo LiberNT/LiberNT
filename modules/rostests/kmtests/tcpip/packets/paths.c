@@ -22,7 +22,7 @@ typedef struct
 
 static struct netif Link;
 static FRAME Wire[16];
-static unsigned Count, Allocations, Ports, Accepted, Received;
+static unsigned Count, Allocations, Ports, Accepted, Received, Closed;
 static struct tcp_pcb *Server, *Client;
 static volatile LONG Busy;
 static char Bytes[512];
@@ -168,7 +168,9 @@ static err_t
 Receive(void *Context, struct tcp_pcb *Pcb, struct pbuf *Packet, err_t Error)
 {
     ok(Pcb == Server && Error == ERR_OK, "wrong endpoint or status\n");
-    if (Packet)
+    if (!Packet)
+        ++Closed;
+    else
     {
         Received += pbuf_copy_partial(Packet, Bytes + Received, (u16_t)min(sizeof(Bytes) - Received, Packet->tot_len), 0);
         tcp_recved(Pcb, Packet->tot_len);
@@ -189,7 +191,7 @@ Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
 #define REQUIRE(expr) do { int Passed = !!(expr); ok(Passed, "%s failed\n", #expr); if (!Passed) goto Cleanup; } while (0)
 
 static void
-ExercisePaths(int FailPrimary)
+ExercisePaths(unsigned Scenario)
 {
     struct tcp_pcb *Listener = NULL, *Bound = NULL, *Sibling = NULL, *Other = NULL, *Pcb;
     ip_addr_t Local, Remote;
@@ -197,7 +199,7 @@ ExercisePaths(int FailPrimary)
     u16_t Port;
 
     ASSERT(Busy);
-    Accepted = Received = 0;
+    Accepted = Received = Closed = 0;
     Link.mtu = 1500;
     ip_data.current_input_netif = ip_data.current_netif = &Link;
     IP_ADDR4(&Local, 192, 0, 2, 1);
@@ -231,6 +233,38 @@ ExercisePaths(int FailPrimary)
     Deliver(0);
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
+    if (Scenario == 2)
+    {
+        struct tcp_hdr *Header;
+        u32_t Next = Server->rcv_nxt;
+
+        REQUIRE(tcp_shutdown(Client, 0, 1) == ERR_OK);
+        REQUIRE(Count == 1 && Option(0, 2, 26));
+        Header = Wire[0].Packet->payload;
+        TCPH_UNSET_FLAG(Header, TCP_FIN);
+        Header->chksum = 0;
+        Header->chksum = inet_chksum_pseudo(Wire[0].Packet, IP_PROTO_TCP, Wire[0].Packet->tot_len, &Local, &Remote);
+        Wire[1] = Wire[0];
+        Wire[1].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+        REQUIRE(Wire[1].Packet);
+        ++Count;
+        Deliver(0);
+        REQUIRE(Closed == 1 && Received == 1 && Server->rcv_nxt == Next);
+        REQUIRE(Count == 2 && Option(1, 2, 12));
+        Deliver(0);
+        REQUIRE(Closed == 1 && Count == 2 && Option(1, 2, 12));
+        while (Count)
+            pbuf_free(Wire[--Count].Packet);
+        REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Count == 1 && Option(0, 2, 12));
+        Header = Wire[0].Packet->payload;
+        TCPH_SET_FLAG(Header, TCP_FIN);
+        Header->seqno = lwip_htonl(Next);
+        Header->chksum = 0;
+        Header->chksum = inet_chksum_pseudo(Wire[0].Packet, IP_PROTO_TCP, Wire[0].Packet->tot_len, &Local, &Remote);
+        Deliver(0);
+        REQUIRE(Closed == 1 && Server->rcv_nxt == Next + 1 && Server->state == CLOSE_WAIT);
+        goto Cleanup;
+    }
     tcp_fasttmr();
     REQUIRE(Count == 1 && Option(0, 1, 12));
     Deliver(0);
@@ -267,7 +301,7 @@ ExercisePaths(int FailPrimary)
     Deliver(0);
     Deliver(0);
     REQUIRE(!Count && !Client->unacked && !Sibling->unacked);
-    if (!FailPrimary)
+    if (!Scenario)
         Sibling->snd_wnd = 32;
     else
     {
@@ -328,5 +362,6 @@ TestMptcpPackets(void)
     }
     ExercisePaths(0);
     ExercisePaths(1);
+    ExercisePaths(2);
     InterlockedExchange(&Busy, 0);
 }

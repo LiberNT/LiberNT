@@ -278,6 +278,19 @@ Revert(struct tcp_pcb *Pcb, MP_PRIMARY *State, int Notify)
 }
 
 int
+MpTcpDataFin(const struct tcp_pcb *Pcb, int TcpFin)
+{
+    MP_PRIMARY *State = Primary(Pcb);
+
+    if (!State || State->Paths || !State->Connection.ReceiveFin)
+        return TcpFin;
+    if (State->EofDelivered)
+        return 0;
+    State->EofDelivered = 1;
+    return 1;
+}
+
+int
 MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
            const u8_t *Second, u16_t Length, const struct pbuf *Packet)
 {
@@ -325,7 +338,10 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         }
         else if (!Pcb->rcv_wnd || TCP_SEQ_GEQ(Start, Right) || TCP_SEQ_LEQ(End, Pcb->rcv_nxt))
             return 0;
-        Next.ReceiveNext = Absolute(&Next.Remote, Pcb->rcv_nxt - State->Leg[0].RemoteIsn, Next.ReceiveNext);
+        if (Next.ReceiveFin && Packet->tot_len)
+            return 0;
+        if (!Next.ReceiveFin)
+            Next.ReceiveNext = Absolute(&Next.Remote, Pcb->rcv_nxt - State->Leg[0].RemoteIsn, Next.ReceiveNext);
         if (!MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option) &&
             !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option))
         {
@@ -340,11 +356,26 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
                 Revert(Pcb, State, 0);
                 return 1;
             }
-            if (!Packet->tot_len && !Fin)
+            if (!Packet->tot_len && (!Fin || Next.ReceiveFin))
                 return 1;
             if (!Validate(State, &Next, NULL, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin))
                 return 0;
             State->Connection = Next;
+            return 1;
+        }
+        if (!Packet->tot_len && (!Fin || Next.ReceiveFin) && Option.Size >= 4 &&
+            (Option.Bytes[2] >> 4) == 2 && (Option.Bytes[3] & 0x10))
+        {
+            MP_MAPPING Mapping;
+
+            if (Header->seqno != Pcb->rcv_nxt || !MpReadMapping(&Next, &Option, NULL, 0, &Mapping) ||
+                Mapping.Relative || Mapping.Length != 1 || !Mapping.Fin ||
+                Mapping.Sequence != Next.ReceiveNext - Next.ReceiveFin)
+                return 0;
+            Next.ReceiveNext = Mapping.Sequence + 1;
+            Next.ReceiveFin = 1;
+            State->Connection = Next;
+            tcp_ack_now(Pcb);
             return 1;
         }
         if (MpReadInfinite(&Next, &Option))
@@ -356,7 +387,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             return 1;
     }
     if ((!Handshake || Packet->tot_len || Fin) &&
-        !Validate(State, &Next, &Option, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin))
+        !Validate(State, &Next, &Option, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin && !Next.ReceiveFin))
         return 0;
     if (Handshake)
         State->Handshake = Reply;
@@ -422,7 +453,8 @@ EncodeData(MP_PRIMARY *State, const struct tcp_hdr *Header, const struct pbuf *P
         *Output = State->Handshake;
         return 1;
     }
-    Next.ReceiveNext = Absolute(&Next.Remote, Ack, Next.ReceiveNext);
+    if (!Next.ReceiveFin)
+        Next.ReceiveNext = Absolute(&Next.Remote, Ack, Next.ReceiveNext);
     Next.SendNext = Absolute(&Next.Local, Relative, Next.SendNext);
     Next.SendFin = 0;
     Flow.State = MpEstablished;

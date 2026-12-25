@@ -41,6 +41,7 @@ struct _MP_PRIMARY
     u8_t DssReceived;
     u8_t DssSent;
     u8_t Attempted;
+    u8_t EofDelivered;
     u16_t BoundPort;
 };
 
