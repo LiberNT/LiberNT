@@ -73,6 +73,7 @@ extern void func_NtUserSystemParametersInfo(void);
 extern void func_NtUserToUnicodeEx(void);
 extern void func_NtUserUpdatePerUserSystemParameters(void);
 extern void func_SendMessageCopyDataSize(void);
+extern void func_WindowStateCall(void);
 
 const struct test winetest_testlist[] =
 {
@@ -150,6 +151,7 @@ const struct test winetest_testlist[] =
     { "NtUserToUnicodeEx", func_NtUserToUnicodeEx },
     { "NtUserUpdatePerUserSystemParameters", func_NtUserUpdatePerUserSystemParameters },
     { "SendMessageCopyDataSize", func_SendMessageCopyDataSize },
+    { "WindowStateCall", func_WindowStateCall },
 
     { 0, 0 }
 };

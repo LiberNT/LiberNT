@@ -1804,26 +1804,6 @@ GetWindowLongExit:
             UserLeave();
             return 0;
         }
-
-        case HWNDPARAM_ROUTINE_CLEARWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntClearWindowState(pWnd, (UINT)Param);
-            UserLeave();
-            return 0;
-        }
-
-        case HWNDPARAM_ROUTINE_SETWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntSetWindowState(pWnd, (UINT)Param);
-            UserLeave();
-            return 0;
-        }
     }
 
     STUB;

@@ -75,6 +75,7 @@ list(APPEND SOURCE
     ntuser/NtUserToUnicodeEx.c
     ntuser/NtUserUpdatePerUserSystemParameters.c
     ntuser/SendMessageCopyDataSize.c
+    ntuser/WindowStateCall.c
 
     #osver.c
     )
