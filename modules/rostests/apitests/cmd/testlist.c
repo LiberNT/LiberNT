@@ -3,6 +3,7 @@
 
 extern void func_attrib(void);
 extern void func_block(void);
+extern void func_break(void);
 extern void func_cd(void);
 extern void func_chcp(void);
 extern void func_confirm(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
 {
     { "attrib", func_attrib },
     { "block", func_block },
+    { "break", func_break },
     { "cd", func_cd },
     { "chcp", func_chcp },
     { "confirm", func_confirm },
