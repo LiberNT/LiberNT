@@ -4,7 +4,6 @@
 extern void func_attrib(void);
 extern void func_block(void);
 extern void func_cd(void);
-extern void func_colorcmd(void);
 extern void func_confirm(void);
 extern void func_copy(void);
 extern void func_ctrlc(void);
@@ -26,13 +25,13 @@ extern void func_title(void);
 extern void func_tree(void);
 extern void func_type(void);
 extern void func_where(void);
+extern void func_colorcmd(void);
 
 const struct test winetest_testlist[] =
 {
     { "attrib", func_attrib },
     { "block", func_block },
     { "cd", func_cd },
-    { "colorcmd", func_colorcmd },
     { "confirm", func_confirm },
     { "copy", func_copy },
     { "ctrlc", func_ctrlc },
@@ -54,5 +53,6 @@ const struct test winetest_testlist[] =
     { "tree", func_tree },
     { "type", func_type },
     { "where", func_where },
+    { "colorcmd", func_colorcmd },
     { 0, 0 }
 };
