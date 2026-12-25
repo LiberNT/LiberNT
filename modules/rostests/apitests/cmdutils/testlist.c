@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_where_option_errors(void);
+extern void func_tzutil_list_names(void);
 extern void func_attrib(void);
 extern void func_chkdsk(void);
 extern void func_choice(void);
@@ -53,11 +54,11 @@ extern void func_where_recursive_case(void);
 extern void func_where_qualified(void);
 extern void func_xcopy(void);
 extern void func_where_match_order(void);
-extern void func_tzutil_list_names(void);
 
 const struct test winetest_testlist[] =
 {
     { "where_option_errors", func_where_option_errors },
+    { "tzutil_list_names", func_tzutil_list_names },
     { "attrib", func_attrib },
     { "chkdsk", func_chkdsk },
     { "choice", func_choice },
@@ -109,6 +110,5 @@ const struct test winetest_testlist[] =
     { "where_qualified", func_where_qualified },
     { "xcopy", func_xcopy },
     { "where_match_order", func_where_match_order },
-    { "tzutil_list_names", func_tzutil_list_names },
     { 0, 0 }
 };
