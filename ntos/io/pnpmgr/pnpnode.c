@@ -579,6 +579,7 @@ PiSetDevNodeText(
     UNICODE_STRING ValueName;
     PWSTR DeviceText = NULL;
     ULONG TextSize, ResultLength;
+    DEVPROPTYPE Type;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -589,29 +590,14 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
-        TextSize = (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR));
-        PiSetInstanceProperty(InstanceKey,
-                              &DEVPKEY_Device_BusReportedDeviceDesc,
-                              DEVPROP_TYPE_STRING,
-                              TextSize,
-                              DeviceText);
-
-        RtlInitUnicodeString(&ValueName, L"DeviceDesc");
-        if (ZwQueryValueKey(InstanceKey,
-                            &ValueName,
-                            KeyValuePartialInformation,
-                            NULL,
-                            0,
-                            &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+        Type = PiPrepareDeviceText(&DeviceText, &TextSize);
+        if (TextSize)
         {
-            ZwSetValueKey(InstanceKey,
-                          &ValueName,
-                          0,
-                          REG_SZ,
-                          DeviceText,
-                          TextSize);
+            PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_BusReportedDeviceDesc, Type, TextSize, DeviceText);
+            RtlInitUnicodeString(&ValueName, L"DeviceDesc");
+            if (ZwQueryValueKey(InstanceKey, &ValueName, KeyValuePartialInformation, NULL, 0, &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+                ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         }
-
         ExFreePool(DeviceText);
         DeviceText = NULL;
     }
@@ -622,15 +608,10 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
+        PiPrepareDeviceText(&DeviceText, &TextSize);
         RtlInitUnicodeString(&ValueName, L"LocationInformation");
-
-        ZwSetValueKey(InstanceKey,
-                      &ValueName,
-                      0,
-                      REG_SZ,
-                      DeviceText,
-                      (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR)));
-
+        if (TextSize)
+            ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         ExFreePool(DeviceText);
     }
 }

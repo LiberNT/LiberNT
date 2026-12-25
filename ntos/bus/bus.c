@@ -597,6 +597,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
 
     switch (Stack->MinorFunction)
     {
+        case IRP_MN_QUERY_DEVICE_TEXT:
+            return LbpQueryText(Device, Stack->Parameters.QueryDeviceText.DeviceTextType, Information);
         case IRP_MN_QUERY_ID:
             return LbpQueryId(Device, Stack->Parameters.QueryId.IdType, Information);
         case IRP_MN_QUERY_RESOURCES:

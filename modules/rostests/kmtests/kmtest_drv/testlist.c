@@ -674,6 +674,8 @@ KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
 KMT_TESTFUNC Test_IoAcpiTableHandle;
 KMT_TESTFUNC Test_IoAcpiWake;
+KMT_TESTFUNC Test_IoBusDeviceText;
+KMT_TESTFUNC Test_IoDeviceTextReference;
 KMT_TESTFUNC Test_IoPciWake;
 KMT_TESTFUNC Test_IoErrorLogEntry;
 KMT_TESTFUNC Test_IoPciPdoPnp;
@@ -1091,6 +1093,8 @@ const KMT_TEST TestList[] =
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
     { "IoAcpiTableHandle",                  Test_IoAcpiTableHandle },
     { "IoAcpiWake",                         Test_IoAcpiWake },
+    { "IoBusDeviceText",                    Test_IoBusDeviceText },
+    { "IoDeviceTextReference",              Test_IoDeviceTextReference },
     { "IoPciWake",                          Test_IoPciWake },
     { "IoErrorLogEntry",                    Test_IoErrorLogEntry },
     { "IoPciPdoPnp",                        Test_IoPciPdoPnp },

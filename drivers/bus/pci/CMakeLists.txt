@@ -1,4 +1,6 @@
-add_library(pci MODULE entry.c pci.rc)
+add_message_headers(UNICODE RESOURCE_ONLY pcitext.mc)
+add_library(pci MODULE entry.c pci.rc ${CMAKE_CURRENT_BINARY_DIR}/pcitext.rc)
+add_dependencies(pci pcitext_message_resources)
 set_module_type(pci kernelmodedriver)
 add_importlibs(pci ntoskrnl)
 add_cd_file(TARGET pci DESTINATION reactos/system32/drivers NO_CAB FOR all)

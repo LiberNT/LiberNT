@@ -9,6 +9,7 @@ list(APPEND SOURCE
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
+    DeviceBusText.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceExtension.c

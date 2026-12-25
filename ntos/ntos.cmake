@@ -100,6 +100,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/wake.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/devtext.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/message.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pci.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pcicap.c
@@ -289,6 +290,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnptext.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpregutil.c

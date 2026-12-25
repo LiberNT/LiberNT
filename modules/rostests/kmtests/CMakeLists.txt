@@ -313,6 +313,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoAcpiIoctl.c
     ntos_io/IoAcpiTableHandle.c
     ntos_io/IoAcpiWake.c
+    ntos_io/IoBusDeviceText.c
+    ntos_io/IoDeviceTextReference.c
     ntos_io/IoPciPdoPnp.c
     ntos_io/IoRamdiskPnp.c
     ntos_io/IoI8042Hook.c

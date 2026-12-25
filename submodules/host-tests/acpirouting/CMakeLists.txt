@@ -383,3 +383,9 @@ target_include_directories(acpi_bridge_routes PRIVATE ${CMAKE_CURRENT_BINARY_DIR
 target_compile_options(acpi_bridge_routes PRIVATE -Wall -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_bridge_routes PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.bridge_routes COMMAND acpi_bridge_routes)
+
+add_executable(pnp_device_text t_devtext.c)
+target_include_directories(pnp_device_text PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(pnp_device_text PRIVATE -Wall -Wextra -fshort-wchar -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(pnp_device_text PRIVATE -fsanitize=address,undefined)
+add_test(NAME pnp.device_text COMMAND pnp_device_text)
