@@ -21,20 +21,13 @@ static RTL_ADAPTER Adapter;
 static DECLSPEC_ALIGN(256) RTL_DESCRIPTOR Ring[RTL_TX_COUNT];
 static UCHAR Registers[0x100], Buffers[RTL_TX_COUNT * RTL_BUFFER_SIZE];
 static ULONG RequestRegister, Requests, Lost, CardNext, Sent, Order;
+static ULONG Stalls, CompleteAt, LastRequestAt;
 static BOOLEAN Stopped;
 static UCHAR LinkState;
 static KDNET_SHARED_DATA KdNet = { .LinkState = &LinkState };
 
-/* A request makes the card send every descriptor it owns, unless it loses the request as a busy card does */
-static VOID Request(PVOID Register)
+static VOID Transmit(VOID)
 {
-    CHECK((PUCHAR)Register == Registers + RequestRegister);
-    Requests++;
-    if (Lost != 0)
-    {
-        Lost--;
-        return;
-    }
     while (Ring[CardNext].Flags & RTL_DESC_OWN)
     {
         CHECK((Ring[CardNext].Flags & (RTL_DESC_FS | RTL_DESC_LS)) == (RTL_DESC_FS | RTL_DESC_LS));
@@ -44,6 +37,21 @@ static VOID Request(PVOID Register)
         Ring[CardNext].Flags &= ~RTL_DESC_OWN;
         CardNext = (CardNext + 1) % RTL_TX_COUNT;
     }
+}
+
+/* A request makes the card send every descriptor it owns, unless it loses the request as a busy card does */
+static VOID Request(PVOID Register)
+{
+    CHECK((PUCHAR)Register == Registers + RequestRegister);
+    LastRequestAt = Stalls;
+    Requests++;
+    if (Lost != 0)
+    {
+        Lost--;
+        return;
+    }
+    if (!CompleteAt)
+        Transmit();
 }
 
 static VOID NTAPI WriteUChar(PUCHAR Register, UCHAR Value)
@@ -71,7 +79,13 @@ static VOID NTAPI WriteULong(PULONG Register, ULONG Value) { CHECK(Stopped); }
 static UCHAR NTAPI ReadUChar(PUCHAR Register) { return 0; }
 static USHORT NTAPI ReadUShort(PUSHORT Register) { return 0; }
 static ULONG NTAPI ReadULong(PULONG Register) { return 0; }
-static VOID NTAPI Stall(ULONG Microseconds) { }
+
+static VOID NTAPI Stall(ULONG Microseconds)
+{
+    Stalls++;
+    if (Stalls == CompleteAt)
+        Transmit();
+}
 
 static KDNET_EXTENSIBILITY_IMPORTS Imports =
 {
@@ -101,6 +115,7 @@ static VOID Start(RTL_FAMILY Family, UCHAR ChipFlags, ULONG Register, ULONG Loss
     RequestRegister = Register;
     Requests = CardNext = Sent = Order = 0;
     Lost = Losses;
+    Stalls = CompleteAt = LastRequestAt = 0;
 }
 
 static NTSTATUS Send(UCHAR Mark, ULONG Asynchronous)
@@ -150,6 +165,33 @@ static VOID Test(RTL_FAMILY Family, UCHAR ChipFlags, ULONG Register)
     CHECK(Sent == 2);
     CHECK(Stopped);
     CHECK(LinkState == 0);
+
+    Start(Family, ChipFlags, Register, 0);
+    CompleteAt = 100;
+    CHECK(Send(0, 0) == STATUS_SUCCESS);
+    CHECK(Sent == 1);
+    CHECK(Requests == 1);
+
+    Start(Family, ChipFlags, Register, 0);
+    CompleteAt = 10000;
+    CHECK(Send(0, 0) == STATUS_SUCCESS);
+    CHECK(Sent == 1);
+    CHECK(Stalls == CompleteAt);
+    CHECK(LastRequestAt < Stalls);
+
+    Start(Family, ChipFlags, Register, 100);
+    CHECK(Send(0, 0) == STATUS_IO_TIMEOUT);
+    CHECK(Sent == 0);
+    CHECK(Stalls == 10000);
+    CHECK(LastRequestAt < Stalls);
+
+    Start(Family, ChipFlags, Register, 100);
+    CHECK(Send(0, TRANSMIT_ASYNC) == STATUS_SUCCESS);
+    RtlShutdownController(&Adapter);
+    CHECK(Stopped);
+    CHECK(Sent == 0);
+    CHECK(Stalls == 10000);
+    CHECK(LastRequestAt < Stalls);
 
     /* A dead card ends the wait */
     Start(Family, ChipFlags, Register, MAXULONG);
