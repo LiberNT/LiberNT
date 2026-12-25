@@ -3293,10 +3293,8 @@ NTSTATUS WINAPI wow64_NtUserGetPointerInputTransform( UINT *args )
 NTSTATUS WINAPI wow64_NtUserDrainThreadCoreMessagingCompletions2( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    void *context = get_ptr( &args );
-    DWORD count = get_ulong( &args );
 
-    return NtUserDrainThreadCoreMessagingCompletions2( hwnd, context, count );
+    return NtUserDrainThreadCoreMessagingCompletions2( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserDelegateInput( UINT *args )
@@ -3322,12 +3320,8 @@ NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp2( UINT *args )
 NTSTATUS WINAPI wow64_NtUserScheduleDispatchNotification( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    LPARAM lparam = get_ulong( &args );
-    DWORD flags = get_ulong( &args );
-    DWORD reserved = get_ulong( &args );
-    DWORD type = get_ulong( &args );
 
-    return NtUserScheduleDispatchNotification( hwnd, lparam, flags, reserved, type );
+    return NtUserScheduleDispatchNotification( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetRawPointerDeviceData( UINT *args )

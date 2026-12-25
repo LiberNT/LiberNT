@@ -878,7 +878,7 @@
 2569 stdcall -noname -version=0x602+ GetModernAppWindow(ptr)
 2573 stdcall -noname -version=0x602+ IsShellFrameWindow(ptr)
 2574 stdcall -noname -version=0x602+ IsShellManagedWindow(ptr)
-2582 stdcall -noname -version=0xA00+ ScheduleDispatchNotification(ptr long long long long) NtUserScheduleDispatchNotification
+2582 stdcall -noname -version=0xA00+ ScheduleDispatchNotification(ptr) NtUserScheduleDispatchNotification
 2669 stdcall -noname -version=0xA00+ InitThreadCoreMessagingIocp2(ptr ptr) NtUserInitThreadCoreMessagingIocp2
-2670 stdcall -noname -version=0xA00+ DrainThreadCoreMessagingCompletions2(ptr ptr long) NtUserDrainThreadCoreMessagingCompletions2
+2670 stdcall -noname -version=0xA00+ DrainThreadCoreMessagingCompletions2(ptr) NtUserDrainThreadCoreMessagingCompletions2
 @ stdcall -private UserTestPropertyWalkHook(long ptr ptr)
