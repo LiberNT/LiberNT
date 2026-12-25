@@ -122,6 +122,11 @@ rdp_recv(uint8 * type)
 		*type = 0;
 		return rdp_s;
 	}
+	if (length < 4)
+	{
+		error("share control length %d\n", length);
+		return NULL;
+	}
 	in_uint16_le(rdp_s, pdu_type);
 	in_uint8s(rdp_s, 2);	/* userid */
 	*type = pdu_type & 0xf;
@@ -1107,6 +1112,7 @@ static void
 process_colour_pointer_common(STREAM s, int bpp)
 {
 	uint16 width, height, cache_idx, masklen, datalen;
+	uint32 rowlen;
 	uint16 x, y;
 	uint8 *mask;
 	uint8 *data;
@@ -1119,6 +1125,13 @@ process_colour_pointer_common(STREAM s, int bpp)
 	in_uint16_le(s, height);
 	in_uint16_le(s, masklen);
 	in_uint16_le(s, datalen);
+	rowlen = (bpp == 1) ? (width + 7) / 8 : width * ((bpp + 7) / 8);
+	if (!s_check_rem(s, datalen + masklen) || datalen < rowlen * height ||
+	    masklen < (width + 7) / 8 * height)
+	{
+		warning("colour pointer data %d, mask %d\n", datalen, masklen);
+		return;
+	}
 	in_uint8p(s, data, datalen);
 	in_uint8p(s, mask, masklen);
 	if ((width != 32) || (height != 32))
@@ -1433,10 +1446,18 @@ process_data_pdu(STREAM s, uint32 * ext_disc_reason)
 
 	if (ctype & RDP_MPPC_COMPRESSED)
 	{
+		if (!s_check_rem(s, clen))
+		{
+			error("compressed packet length %d\n", clen);
+			return False;
+		}
 		if (len > RDP_MPPC_DICT_SIZE)
 			error("error decompressed packet size exceeds max\n");
 		if (mppc_expand(s->p, clen, ctype, &roff, &rlen) == -1)
+		{
 			error("error while decompressing packet\n");
+			return False;
+		}
 
 		/* len -= 18; */
 

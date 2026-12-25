@@ -366,13 +366,13 @@ draw_glyph(int x, int y, void * glyph, int fgcolor)
 }
 
 /*****************************************************************************/
-#define DO_GLYPH(ttext,idx) \
+#define DO_GLYPH(ttext,idx,tlen) \
 { \
   glyph = cache_get_font(font, ttext[idx]); \
-  if (!(flags & TEXT2_IMPLICIT_X)) \
+  if (!(flags & TEXT2_IMPLICIT_X) && idx + 1 < tlen) \
   { \
     xyoffset = ttext[++idx]; \
-    if (xyoffset & 0x80) \
+    if ((xyoffset & 0x80) && idx + 2 < tlen) \
     { \
       if (flags & TEXT2_VERTICAL) \
       { \
@@ -444,12 +444,16 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
       case 0xff:
         if (i + 2 < length)
         {
-          cache_put_text(text[i + 1], text, text[i + 2]);
+          if (text[i + 2] <= i)
+          {
+            cache_put_text(text[i + 1], text, text[i + 2]);
+          }
         }
         else
         {
           error("this shouldn't be happening\n");
-          exit(1);
+          length = 0;
+          break;
         }
         /* this will move pointer from start to first character after */
         /* FF command */
@@ -458,10 +462,11 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         i = 0;
         break;
       case 0xfe:
-        entry = cache_get_text(text[i + 1]);
-        if (entry != NULL)
+        entry = (i + 1 < length) ? cache_get_text(text[i + 1]) : NULL;
+        if (entry != NULL && entry->data != NULL)
         {
-          if ((((uint8 *) (entry->data))[1] == 0) &&
+          if (i + 2 < length && entry->size > 1 &&
+                              (((uint8 *) (entry->data))[1] == 0) &&
                               (!(flags & TEXT2_IMPLICIT_X)))
           {
             if (flags & TEXT2_VERTICAL)
@@ -475,7 +480,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
           }
           for (j = 0; j < entry->size; j++)
           {
-            DO_GLYPH(((uint8 *) (entry->data)), j);
+            DO_GLYPH(((uint8 *) (entry->data)), j, entry->size);
           }
         }
         if (i + 2 < length)
@@ -484,7 +489,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         }
         else
         {
-          i += 2;
+          i = length;
         }
         length -= i;
         /* this will move pointer from start to first character after */
@@ -493,7 +498,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         i = 0;
         break;
       default:
-        DO_GLYPH(text, i);
+        DO_GLYPH(text, i, length);
         i++;
         break;
     }
