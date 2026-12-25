@@ -125,20 +125,20 @@ WriteRaw16 (
 }
 
 __forceinline
-long
+__NT_LONG32
 ReadRaw (
-    _In_ _Interlocked_operand_ long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_LONG32 const volatile *Source)
 {
-    return *(long *)Source;
+    return *(__NT_LONG32 *)Source;
 }
 
 __forceinline
 void
 WriteRaw (
-    _Out_ _Interlocked_operand_ long volatile *Destination,
-    _In_ long Value)
+    _Out_ _Interlocked_operand_ __NT_LONG32 volatile *Destination,
+    _In_ __NT_LONG32 Value)
 {
-    *(long *)Destination = Value;
+    *(__NT_LONG32 *)Destination = Value;
 }
 
 __forceinline
@@ -193,9 +193,9 @@ WriteNoFence16 (
 }
 
 __forceinline
-long
+__NT_LONG32
 ReadNoFence (
-    _In_ _Interlocked_operand_ long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_LONG32 const volatile *Source)
 {
     return __iso_volatile_load32((const volatile int*)Source);
 }
@@ -203,8 +203,8 @@ ReadNoFence (
 __forceinline
 void
 WriteNoFence (
-    _Out_ _Interlocked_operand_ long volatile *Destination,
-    _In_ long Value)
+    _Out_ _Interlocked_operand_ __NT_LONG32 volatile *Destination,
+    _In_ __NT_LONG32 Value)
 {
     __iso_volatile_store32((volatile int*)Destination, Value);
 }
@@ -268,11 +268,11 @@ WriteRelease16 (
 }
 
 __forceinline
-long
+__NT_LONG32
 ReadAcquire (
-    _In_ _Interlocked_operand_ long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_LONG32 const volatile *Source)
 {
-    long Value = __iso_volatile_load32((const volatile int*)Source);
+    __NT_LONG32 Value = __iso_volatile_load32((const volatile int*)Source);
     _AcquireBarrier();
     return Value;
 }
@@ -280,8 +280,8 @@ ReadAcquire (
 __forceinline
 void
 WriteRelease (
-    _Out_ _Interlocked_operand_ long volatile *Destination,
-    _In_ long Value)
+    _Out_ _Interlocked_operand_ __NT_LONG32 volatile *Destination,
+    _In_ __NT_LONG32 Value)
 {
     _ReleaseBarrier();
     __iso_volatile_store32((volatile int*)Destination, Value);
@@ -445,54 +445,54 @@ WriteUShortRaw (
 }
 
 __forceinline
-unsigned long
+__NT_ULONG32
 ReadULongAcquire (
-    _In_ _Interlocked_operand_ unsigned long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_ULONG32 const volatile *Source)
 {
-    return (unsigned long)ReadAcquire((long*)Source);
+    return (__NT_ULONG32)ReadAcquire((__NT_LONG32*)Source);
 }
 
 __forceinline
-unsigned long
+__NT_ULONG32
 ReadULongNoFence (
-    _In_ _Interlocked_operand_ unsigned long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_ULONG32 const volatile *Source)
 {
-    return (unsigned long)ReadNoFence((long*)Source);
+    return (__NT_ULONG32)ReadNoFence((__NT_LONG32*)Source);
 }
 
 __forceinline
-unsigned long
+__NT_ULONG32
 ReadULongRaw (
-    _In_ _Interlocked_operand_ unsigned long const volatile *Source)
+    _In_ _Interlocked_operand_ __NT_ULONG32 const volatile *Source)
 {
-    return (unsigned long)ReadRaw((long*)Source);
+    return (__NT_ULONG32)ReadRaw((__NT_LONG32*)Source);
 }
 
 __forceinline
 void
 WriteULongRelease (
-    _Out_ _Interlocked_operand_ unsigned long volatile *Destination,
-    _In_ unsigned long Value)
+    _Out_ _Interlocked_operand_ __NT_ULONG32 volatile *Destination,
+    _In_ __NT_ULONG32 Value)
 {
-    WriteRelease((long*)Destination, (long)Value);
+    WriteRelease((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 __forceinline
 void
 WriteULongNoFence (
-    _Out_ _Interlocked_operand_ unsigned long volatile *Destination,
-    _In_ unsigned long Value)
+    _Out_ _Interlocked_operand_ __NT_ULONG32 volatile *Destination,
+    _In_ __NT_ULONG32 Value)
 {
-    WriteNoFence((long*)Destination, (long)Value);
+    WriteNoFence((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 __forceinline
 void
 WriteULongRaw (
-    _Out_ _Interlocked_operand_ unsigned long volatile *Destination,
-    _In_ unsigned long Value)
+    _Out_ _Interlocked_operand_ __NT_ULONG32 volatile *Destination,
+    _In_ __NT_ULONG32 Value)
 {
-    WriteRaw((long*)Destination, (long)Value);
+    WriteRaw((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 __forceinline
@@ -619,7 +619,7 @@ void*
 ReadPointerAcquire (
     _In_ _Interlocked_operand_ void* const volatile *Source)
 {
-    return (void*)ReadAcquire((long*)Source);
+    return (void*)ReadAcquire((__NT_LONG32*)Source);
 }
 
 __forceinline
@@ -627,7 +627,7 @@ void*
 ReadPointerNoFence (
     _In_ _Interlocked_operand_ void* const volatile *Source)
 {
-    return (void*)ReadNoFence((long*)Source);
+    return (void*)ReadNoFence((__NT_LONG32*)Source);
 }
 
 __forceinline
@@ -635,7 +635,7 @@ void*
 ReadPointerRaw (
     _In_ _Interlocked_operand_ void* const volatile *Source)
 {
-    return (void*)ReadRaw((long*)Source);
+    return (void*)ReadRaw((__NT_LONG32*)Source);
 }
 
 __forceinline
@@ -644,7 +644,7 @@ WritePointerRelease (
     _Out_ _Interlocked_operand_ void* volatile *Destination,
     _In_ void* Value)
 {
-    WriteRelease((long*)Destination, (long)Value);
+    WriteRelease((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 __forceinline
@@ -653,7 +653,7 @@ WritePointerNoFence (
     _Out_ _Interlocked_operand_ void* volatile *Destination,
     _In_opt_ void* Value)
 {
-    WriteNoFence((long*)Destination, (long)Value);
+    WriteNoFence((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 __forceinline
@@ -662,7 +662,7 @@ WritePointerRaw (
     _Out_ _Interlocked_operand_ void* volatile *Destination,
     _In_opt_ void* Value)
 {
-    WriteRaw((long*)Destination, (long)Value);
+    WriteRaw((__NT_LONG32*)Destination, (__NT_LONG32)Value);
 }
 
 #define ReadLongPtrAcquire ReadAcquire
@@ -720,7 +720,7 @@ extern "C++" {
         {
             case 1: return (T)ReadNoFence8((char const volatile *)Source);
             case 2: return (T)ReadNoFence16((short const volatile *)Source);
-            case 4: return (T)ReadNoFence((long const volatile *)Source);
+            case 4: return (T)ReadNoFence((__NT_LONG32 const volatile *)Source);
             case 8: return (T)ReadNoFence64((__int64 const volatile *)Source);
         }
     }
@@ -736,7 +736,7 @@ extern "C++" {
         {
             case 1: WriteNoFence8((char volatile *)Destination, (char)Value);
             case 2: WriteNoFence16((short volatile *)Destination, (short)Value);
-            case 4: WriteNoFence((long volatile *)Destination, (long)Value);
+            case 4: WriteNoFence((__NT_LONG32 volatile *)Destination, (__NT_LONG32)Value);
             case 8: WriteNoFence64((__int64 volatile *)Destination, (__int64)Value);
         }
     }

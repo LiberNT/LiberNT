@@ -7,19 +7,10 @@
 #include <windows.h>
 #endif
 
+#include <intrin.h>
 #include <ntassert.h>
 
 #include "layer2layout.hpp"
-
-EXTERN_C_START
-
-unsigned short __cdecl _byteswap_ushort(unsigned short);
-unsigned long __cdecl _byteswap_ulong(unsigned long);
-
-EXTERN_C_END
-
-#pragma intrinsic(_byteswap_ushort)
-#pragma intrinsic(_byteswap_ulong)
 
 #define SNAP_DSAP 0xaa
 #define SNAP_SSAP 0xaa
