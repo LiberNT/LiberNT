@@ -80,6 +80,7 @@ option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
+option(HOST_TEST_NETAPI32 "Build native network API tests" ON)
 option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS_CONTRAST "Build native Settings contrast theme tests" ON)
@@ -259,6 +260,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_OOBEAPPS)
     add_subdirectory(oobeapps)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_NETAPI32)
+    add_subdirectory(netapi32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RPCRT4)

@@ -19,6 +19,10 @@
 #include <winreg.h>
 #include <winsvc.h>
 #include <lmerr.h>
+#include <ntsecapi.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <dsgetdc.h>
 
 #include <netlogon_s.h>
 
@@ -26,9 +30,32 @@
 
 extern HINSTANCE hDllInstance;
 
+RPC_STATUS
+StartRpcServer(VOID);
+
+VOID
+StopRpcServer(VOID);
+
 DWORD
-WINAPI
-RpcThreadRoutine(
-    LPVOID lpParameter);
+FindDomainController(
+    _In_opt_ PCWSTR DomainName,
+    _In_opt_ const GUID *DomainGuid,
+    _In_opt_ PCWSTR SiteName,
+    _In_ ULONG Flags,
+    _Outptr_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo);
+
+DWORD
+FindOwnSite(
+    _Outptr_ PWSTR *SiteName);
+
+DWORD
+FindAnyController(
+    _In_opt_ PCWSTR DomainName,
+    _Outptr_ PWSTR *ControllerName);
+
+DWORD
+ListTrustedDomains(
+    _In_ ULONG Flags,
+    _Out_ PNETLOGON_TRUSTED_DOMAIN_ARRAY Domains);
 
 #endif /* _NETLOGON_PCH_ */

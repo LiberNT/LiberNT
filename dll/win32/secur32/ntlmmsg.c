@@ -21,6 +21,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 #define NTLM_AUTHENTICATE_SIZE 88
 #define NTLM_AUTHENTICATE_MIC_OFFSET 72
 #define NTLM_KEY_SIZE 16
+#define NTLM_SIGNATURE_SIZE 16
 #define NTLM_CHALLENGE_LENGTH 8
 #define NTLM_V1_RESPONSE_SIZE 24
 #define NTLM_V2_BLOB_HEADER_SIZE 28
@@ -811,4 +812,44 @@ void NtlmFreeContext(PNegoHelper Context)
     HeapFree(GetProcessHeap(), 0, Context->challenge_msg);
     HeapFree(GetProcessHeap(), 0, Context->session_key);
     HeapFree(GetProcessHeap(), 0, Context);
+}
+
+SECURITY_STATUS NtlmQuerySessionKey(const NegoHelper *Context, SecPkgContext_SessionKey *SessionKey)
+{
+    if (!Context->crypt.ntlm.a4i)
+        return SEC_E_INVALID_HANDLE;
+
+    SessionKey->SessionKey = HeapAlloc(GetProcessHeap(), 0, NTLM_KEY_SIZE);
+    if (!SessionKey->SessionKey)
+        return SEC_E_INSUFFICIENT_MEMORY;
+    memcpy(SessionKey->SessionKey, Context->session_key, NTLM_KEY_SIZE);
+    SessionKey->SessionKeyLength = NTLM_KEY_SIZE;
+    return SEC_E_OK;
+}
+
+BOOL NtlmSplitStream(const SecBufferDesc *Message, SecBuffer Parts[2], SecBuffer **Data)
+{
+    SecBuffer *Stream = NULL;
+    ULONG i;
+
+    *Data = NULL;
+    for (i = 0; i < Message->cBuffers; i++)
+    {
+        ULONG Type = Message->pBuffers[i].BufferType & ~SECBUFFER_ATTRMASK;
+
+        if (Type == SECBUFFER_STREAM && !Stream)
+            Stream = &Message->pBuffers[i];
+        else if (Type == SECBUFFER_DATA && !*Data)
+            *Data = &Message->pBuffers[i];
+    }
+    if (!Stream || !*Data || Stream->cbBuffer < NTLM_SIGNATURE_SIZE)
+        return FALSE;
+
+    Parts[0].BufferType = SECBUFFER_TOKEN;
+    Parts[0].cbBuffer = NTLM_SIGNATURE_SIZE;
+    Parts[0].pvBuffer = Stream->pvBuffer;
+    Parts[1].BufferType = SECBUFFER_DATA;
+    Parts[1].cbBuffer = Stream->cbBuffer - NTLM_SIGNATURE_SIZE;
+    Parts[1].pvBuffer = (PBYTE)Stream->pvBuffer + NTLM_SIGNATURE_SIZE;
+    return TRUE;
 }

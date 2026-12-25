@@ -13,6 +13,7 @@
 #include <rpc.h>
 #include <dsrole.h>
 #include <dsgetdc.h>
+#include "dclocator.h"
 #include "netlogon_c.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
@@ -29,6 +30,54 @@ DsGetDcNameWithAccountA(
     _In_ ULONG Flags,
     _Out_ PDOMAIN_CONTROLLER_INFOA *DomainControllerInfo);
 
+static
+DWORD
+PackDomainControllerInfo(
+    _Inout_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
+{
+    PDOMAIN_CONTROLLER_INFOW Info = *DomainControllerInfo, Packed;
+    PWSTR *Texts[] =
+    {
+        &Info->DomainControllerName, &Info->DomainControllerAddress, &Info->DomainName,
+        &Info->DnsForestName, &Info->DcSiteName, &Info->ClientSiteName
+    };
+    SIZE_T Size = sizeof(*Info), Length;
+    NET_API_STATUS Status;
+    PWSTR Next;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Texts); i++)
+    {
+        if (*Texts[i])
+            Size += (wcslen(*Texts[i]) + 1) * sizeof(WCHAR);
+    }
+
+    Status = NetApiBufferAllocate((DWORD)Size, (PVOID *)&Packed);
+    if (Status == NERR_Success)
+        Next = (PWSTR)(Packed + 1);
+    for (i = 0; i < ARRAY_SIZE(Texts); i++)
+    {
+        PWSTR Text = *Texts[i];
+
+        if (!Text)
+            continue;
+        if (Status == NERR_Success)
+        {
+            Length = wcslen(Text) + 1;
+            CopyMemory(Next, Text, Length * sizeof(WCHAR));
+            *Texts[i] = Next;
+            Next += Length;
+        }
+        midl_user_free(Text);
+    }
+    if (Status == NERR_Success)
+        *Packed = *Info;
+    midl_user_free(Info);
+    *DomainControllerInfo = Status == NERR_Success ? Packed : NULL;
+    return Status;
+}
+
+
 DWORD
 WINAPI
 DsGetDcNameWithAccountW(
@@ -42,6 +91,15 @@ DsGetDcNameWithAccountW(
     _Out_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo);
 
 /* FUNCTIONS *****************************************************************/
+
+static
+BOOL
+IsLogonServiceStopped(
+    _In_ NET_API_STATUS Status)
+{
+    return Status == RPC_S_SERVER_UNAVAILABLE || Status == RPC_S_UNKNOWN_IF;
+}
+
 
 handle_t
 __RPC_USER
@@ -781,6 +839,67 @@ done:
 }
 
 
+static
+DWORD
+PackDomainTrusts(
+    _Inout_ PNETLOGON_TRUSTED_DOMAIN_ARRAY Array)
+{
+    PDS_DOMAIN_TRUSTSW Domains = Array->Domains, Packed;
+    SIZE_T Size = 0, Length;
+    NET_API_STATUS Status;
+    PBYTE Next;
+    ULONG i;
+
+    for (i = 0; i < Array->DomainCount; i++)
+    {
+        Size += sizeof(*Domains);
+        if (Domains[i].DomainSid)
+            Size += GetLengthSid(Domains[i].DomainSid);
+        if (Domains[i].NetbiosDomainName)
+            Size += (wcslen(Domains[i].NetbiosDomainName) + 1) * sizeof(WCHAR);
+        if (Domains[i].DnsDomainName)
+            Size += (wcslen(Domains[i].DnsDomainName) + 1) * sizeof(WCHAR);
+    }
+
+    Status = NetApiBufferAllocate((DWORD)Size, (PVOID *)&Packed);
+    if (Status != NERR_Success)
+        Packed = NULL;
+    Next = Packed ? (PBYTE)(Packed + Array->DomainCount) : NULL;
+
+    for (i = 0; Packed && i < Array->DomainCount; i++)
+    {
+        Packed[i] = Domains[i];
+        if (Domains[i].DomainSid)
+        {
+            Length = GetLengthSid(Domains[i].DomainSid);
+            Packed[i].DomainSid = CopyMemory(Next, Domains[i].DomainSid, Length);
+            Next += Length;
+        }
+    }
+    for (i = 0; i < Array->DomainCount; i++)
+    {
+        PWSTR Names[] = { Domains[i].NetbiosDomainName, Domains[i].DnsDomainName };
+        ULONG j;
+
+        for (j = 0; j < ARRAY_SIZE(Names); j++)
+        {
+            if (Packed && Names[j])
+            {
+                Length = (wcslen(Names[j]) + 1) * sizeof(WCHAR);
+                CopyMemory(Next, Names[j], Length);
+                *(j ? &Packed[i].DnsDomainName : &Packed[i].NetbiosDomainName) = (PWSTR)Next;
+                Next += Length;
+            }
+            midl_user_free(Names[j]);
+        }
+        midl_user_free(Domains[i].DomainSid);
+    }
+    midl_user_free(Domains);
+    Array->Domains = Packed;
+    return Status;
+}
+
+
 DWORD
 WINAPI
 DsEnumerateDomainTrustsW(
@@ -795,6 +914,9 @@ DsEnumerateDomainTrustsW(
     TRACE("DsEnumerateDomainTrustsW(%s, %x, %p, %p)\n",
           debugstr_w(ServerName), Flags, Domains, DomainCount);
 
+    if (Flags == 0)
+        return ERROR_INVALID_FLAGS;
+
     *Domains = NULL;
     *DomainCount = 0;
 
@@ -803,6 +925,8 @@ DsEnumerateDomainTrustsW(
         status = DsrEnumerateDomainTrusts(ServerName,
                                           Flags,
                                           &DomainsArray);
+        if (status == NERR_Success && DomainsArray.Domains)
+            status = PackDomainTrusts(&DomainsArray);
         if (status == NERR_Success)
         {
             *Domains = DomainsArray.Domains;
@@ -895,6 +1019,8 @@ DsGetDcNameWithAccountA(
           debugstr_a(DomainName), debugstr_guid(DomainGuid),
           debugstr_a(SiteName), Flags, DomainControllerInfo);
 
+    *DomainControllerInfo = NULL;
+
     if (ComputerName != NULL)
     {
         pComputerNameW = NetpAllocWStrFromAnsiStr((PSTR)ComputerName);
@@ -915,18 +1041,24 @@ DsGetDcNameWithAccountA(
         }
     }
 
-    pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
-    if (pDomainNameW == NULL)
+    if (DomainName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
+        if (pDomainNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
-    pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
-    if (pSiteNameW == NULL)
+    if (SiteName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
+        if (pSiteNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
     status = DsGetDcNameWithAccountW(pComputerNameW,
@@ -1170,9 +1302,10 @@ DsGetDcNameWithAccountW(
     }
     RpcEndExcept;
 
-    /* FIXME: no domain controller locator runs outside the netlogon service: every domain is reported missing */
-    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
-        status = ERROR_NO_SUCH_DOMAIN;
+    if (status == NERR_Success && *DomainControllerInfo)
+        status = PackDomainControllerInfo(DomainControllerInfo);
+    else if (IsLogonServiceStopped(status) && NETAPI_IsLocalComputer(ComputerName))
+        status = LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     return status;
 }
@@ -1435,7 +1568,7 @@ DsGetSiteNameW(
     }
     RpcEndExcept;
 
-    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+    if (IsLogonServiceStopped(status) && ComputerName == NULL)
         status = ERROR_NO_SITENAME;
 
     return status;
@@ -1549,8 +1682,10 @@ NetGetDCName(
     PDOMAIN_CONTROLLER_INFOW pDomainControllerInfo = NULL;
     NET_API_STATUS Status;
 
-    FIXME("NetGetDCName(%s, %s, %p)\n",
+    TRACE("NetGetDCName(%s, %s, %p)\n",
           debugstr_w(ServerName), debugstr_w(DomainName), BufPtr);
+
+    *BufPtr = NULL;
 
     if (ServerName == NULL || *ServerName == UNICODE_NULL)
     {
@@ -1560,10 +1695,13 @@ NetGetDCName(
                                          DomainName,
                                          NULL,
                                          NULL,
-                                         0, //???
+                                         DS_PDC_REQUIRED | DS_IS_FLAT_NAME | DS_RETURN_FLAT_NAME,
                                          &pDomainControllerInfo);
         if (Status != NERR_Success)
+        {
+            Status = NERR_DCNotFound;
             goto done;
+        }
 
         Status = NetApiBufferAllocate((wcslen(pDomainControllerInfo->DomainControllerName) + 1) * sizeof(WCHAR),
                                       (PVOID*)BufPtr);

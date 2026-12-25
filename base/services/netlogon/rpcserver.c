@@ -15,34 +15,30 @@ WINE_DEFAULT_DEBUG_CHANNEL(netlogon);
 
 /* FUNCTIONS *****************************************************************/
 
-DWORD
-WINAPI
-RpcThreadRoutine(
-    LPVOID lpParameter)
+RPC_STATUS
+StartRpcServer(VOID)
 {
     RPC_STATUS Status;
 
     Status = RpcServerUseProtseqEpW(L"ncacn_np", 20, L"\\pipe\\netlogon", NULL);
-    if (Status != RPC_S_OK)
+    if (Status == RPC_S_OK)
+        Status = RpcServerRegisterIf(logon_v1_0_s_ifspec, NULL, NULL);
+    if (Status == RPC_S_OK)
     {
-        ERR("RpcServerUseProtseqEpW() failed (Status %lx)\n", Status);
-        return 0;
+        Status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+        if (Status == RPC_S_ALREADY_LISTENING)
+            Status = RPC_S_OK;
+        if (Status != RPC_S_OK)
+            StopRpcServer();
     }
+    return Status;
+}
 
-    Status = RpcServerRegisterIf(logon_v1_0_s_ifspec, NULL, NULL);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcServerRegisterIf() failed (Status %lx)\n", Status);
-        return 0;
-    }
 
-    Status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, FALSE);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcServerListen() failed (Status %lx)\n", Status);
-    }
-
-    return 0;
+VOID
+StopRpcServer(VOID)
+{
+    RpcServerUnregisterIf(logon_v1_0_s_ifspec, NULL, TRUE);
 }
 
 
@@ -283,8 +279,7 @@ NetrGetAnyDCName(
     _In_opt_ wchar_t *DomainName,
     _Out_ wchar_t **Buffer)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return FindAnyController(DomainName, Buffer);
 }
 
 
@@ -379,7 +374,9 @@ NetrEnumerateTrustedDomains(
     _Out_ PDOMAIN_NAME_BUFFER DomainNameBuffer)
 {
     UNIMPLEMENTED;
-    return 0;
+    DomainNameBuffer->DomainNameByteCount = 0;
+    DomainNameBuffer->DomainNames = NULL;
+    return STATUS_NOT_SUPPORTED;
 }
 
 
@@ -424,7 +421,7 @@ NetrLogonSetServiceBits(
     _In_ DWORD ServiceBits)
 {
     UNIMPLEMENTED;
-    return 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
 
@@ -514,8 +511,7 @@ DsrGetSiteName(
     _In_opt_ LOGONSRV_HANDLE ComputerName,
     _Out_ wchar_t **SiteName)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return FindOwnSite(SiteName);
 }
 
 
@@ -595,8 +591,8 @@ DsrAddressToSiteNamesW(
     _In_ PNL_SOCKET_ADDRESS SocketAddresses,
     _Out_ PNL_SITE_NAME_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -613,8 +609,8 @@ DsrGetDcNameEx2(
     _In_ ULONG Flags,
     _Out_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
 {
-    UNIMPLEMENTED;
-    return NERR_DCNotFound;
+    /* TODO: AccountName and AllowableAccountControlBits do not limit which controllers are accepted */
+    return FindDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 }
 
 
@@ -627,7 +623,9 @@ NetrLogonGetTimeServiceParentDomain(
     _Out_ int *PdcSameSite)
 {
     UNIMPLEMENTED;
-    return 0;
+    *DomainName = NULL;
+    *PdcSameSite = FALSE;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -652,8 +650,8 @@ DsrAddressToSiteNamesExW(
     _In_ PNL_SOCKET_ADDRESS SocketAddresses,
     _Out_ PNL_SITE_NAME_EX_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -664,8 +662,8 @@ DsrGetDcSiteCoverageW(
     _In_opt_ LOGONSRV_HANDLE ServerName,
     _Out_ PNL_SITE_NAME_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -696,8 +694,7 @@ DsrEnumerateDomainTrusts(
     _In_ ULONG Flags,
     _Out_ PNETLOGON_TRUSTED_DOMAIN_ARRAY Domains)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return ListTrustedDomains(Flags, Domains);
 }
 
 
@@ -711,8 +708,7 @@ DsrDeregisterDnsHostRecords(
     _In_opt_ GUID *DsaGuid,
     _In_ wchar_t *DnsHostName)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -743,8 +739,8 @@ DsrGetForestTrustInformation(
     _In_ DWORD Flags,
     _Out_ PLSA_FOREST_TRUST_INFORMATION *ForestTrustInfo)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *ForestTrustInfo = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
