@@ -7,7 +7,9 @@
 
 #pragma once
 
+#ifndef COBJMACROS
 #define COBJMACROS
+#endif
 #include <apitest.h>
 #include <stdio.h>
 #include <ole2.h>

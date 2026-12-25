@@ -4,6 +4,7 @@
 extern void func_AttributeXml(void);
 extern void func_CDataText(void);
 extern void func_CloneNode(void);
+extern void func_DocumentOrigin(void);
 extern void func_DocumentSafety(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "AttributeXml", func_AttributeXml },
     { "CDataText", func_CDataText },
     { "CloneNode", func_CloneNode },
+    { "DocumentOrigin", func_DocumentOrigin },
     { "DocumentSafety", func_DocumentSafety },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },

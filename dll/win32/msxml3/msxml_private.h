@@ -519,6 +519,7 @@ extern xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, in
 #ifdef __LIBERNT__
 extern void xslt_init_security(void);
 extern void xslt_cleanup_security(void);
+extern bool xslt_is_restricted_parser(xmlParserCtxtPtr ctxt);
 #endif
 
 static inline BSTR bstr_from_xmlChar(const xmlChar *str)

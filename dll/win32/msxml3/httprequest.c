@@ -225,6 +225,11 @@ struct BindStatusCallback
 
     /* request body data */
     HGLOBAL body;
+#ifdef __LIBERNT__
+    IUri *origin;
+    bool restricted;
+    bool refused;
+#endif
 };
 
 static inline BindStatusCallback *impl_from_IBindStatusCallback( IBindStatusCallback *iface )
@@ -316,6 +321,9 @@ static ULONG WINAPI BindStatusCallback_Release(IBindStatusCallback *iface)
         if (This->binding) IBinding_Release(This->binding);
         if (This->stream) IStream_Release(This->stream);
         if (This->body) GlobalFree(This->body);
+#ifdef __LIBERNT__
+        if (This->origin) IUri_Release(This->origin);
+#endif
         free(This);
     }
 
@@ -361,6 +369,24 @@ static HRESULT WINAPI BindStatusCallback_OnProgress(IBindStatusCallback *iface, 
     TRACE("%p, %lu, %lu, %lu, %s.\n", iface, ulProgress, ulProgressMax, ulStatusCode,
             debugstr_w(szStatusText));
 
+#ifdef __LIBERNT__
+    if (ulStatusCode == BINDSTATUS_REDIRECTING && impl_from_IBindStatusCallback(iface)->restricted)
+    {
+        BindStatusCallback *This = impl_from_IBindStatusCallback(iface);
+        IUri *uri = NULL;
+
+        if (!szStatusText || FAILED(CreateUri(szStatusText, 0, 0, &uri)))
+            uri = NULL;
+        if (FAILED(check_uri_origin(This->origin, uri)))
+        {
+            WARN("Refused the redirection to %s.\n", debugstr_w(szStatusText));
+            This->refused = true;
+        }
+        if (uri)
+            IUri_Release(uri);
+    }
+#endif
+
     return S_OK;
 }
 
@@ -376,6 +402,11 @@ static HRESULT WINAPI BindStatusCallback_OnStopBinding(IBindStatusCallback *ifac
         IBinding_Release(This->binding);
         This->binding = NULL;
     }
+
+#ifdef __LIBERNT__
+    if (This->refused)
+        return S_OK;
+#endif
 
     if (hr == S_OK)
     {
@@ -426,6 +457,11 @@ static HRESULT WINAPI BindStatusCallback_OnDataAvailable(IBindStatusCallback *if
 
     TRACE("%p, %#lx, %lu, %p, %p.\n", iface, flags, size, format, stgmed);
 
+#ifdef __LIBERNT__
+    if (This->refused)
+        return E_ACCESSDENIED;
+
+#endif
     do
     {
         hr = IStream_Read(stgmed->pstm, buf, sizeof(buf), &read);
@@ -602,6 +638,11 @@ static HRESULT WINAPI BSCHttpNegotiate_OnResponse(IHttpNegotiate *iface, DWORD c
     TRACE("%p, %ld, %s, %s, %p.\n", iface, code, debugstr_w(resp_headers),
           debugstr_w(req_headers), add_reqheaders);
 
+#ifdef __LIBERNT__
+    if (This->refused)
+        return S_OK;
+
+#endif
     This->request->status = code;
     /* store headers and status text */
     free_response_headers(This->request);
@@ -723,6 +764,11 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
     bsc->binding = NULL;
     bsc->stream = NULL;
     bsc->body = NULL;
+#ifdef __LIBERNT__
+    bsc->origin = NULL;
+    bsc->restricted = !!This->safeopt;
+    bsc->refused = false;
+#endif
 
     TRACE("(%p)->(%p)\n", This, bsc);
 
@@ -816,6 +862,11 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
             SafeArrayUnaccessData(sa);
     }
 
+#ifdef __LIBERNT__
+    if ((bsc->origin = This->base_uri))
+        IUri_AddRef(bsc->origin);
+    IBindStatusCallback_AddRef(&bsc->IBindStatusCallback_iface);
+#endif
     hr = CreateBindCtx(0, &pbc);
     if (hr == S_OK)
         hr = RegisterBindStatusCallback(pbc, &bsc->IBindStatusCallback_iface, NULL, 0);
@@ -837,6 +888,12 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
     if (pbc)
         IBindCtx_Release(pbc);
 
+#ifdef __LIBERNT__
+    if (bsc->refused)
+        hr = E_ACCESSDENIED;
+    IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
+
+#endif
     if (FAILED(hr))
     {
         IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);
@@ -847,6 +904,12 @@ static HRESULT BindStatusCallback_create(httprequest* This, BindStatusCallback *
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT verify_uri(httprequest *This, IUri *uri)
+{
+    return This->safeopt ? check_uri_origin(This->base_uri, uri) : S_OK;
+}
+#else
 static HRESULT verify_uri(httprequest *This, IUri *uri)
 {
     DWORD scheme, base_scheme;
@@ -893,6 +956,7 @@ static HRESULT verify_uri(httprequest *This, IUri *uri)
     SysFreeString(host);
     return hr;
 }
+#endif
 
 static HRESULT httprequest_open(httprequest *This, BSTR method, BSTR url,
         VARIANT async, VARIANT user, VARIANT password)
@@ -1767,7 +1831,7 @@ static IUri *httprequest_get_site_uri(httprequest *This)
     }
 
     IServiceProvider_Release(provider);
-    return uri;
+    return uri ? uri : get_client_site_uri(This->site);
 }
 #endif
 

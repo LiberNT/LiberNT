@@ -1421,12 +1421,20 @@ static HRESULT domdoc_onDataAvailable(void *obj, char *ptr, DWORD len)
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon, IUri *origin)
+#else
 static HRESULT domdoc_load_moniker(domdoc *This, IMoniker *mon)
+#endif
 {
     bsc_t *bsc;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(mon, origin, domdoc_onDataAvailable, This, &bsc);
+#else
     hr = bind_url(mon, domdoc_onDataAvailable, This, &bsc);
+#endif
     if(FAILED(hr))
         return hr;
 
@@ -1580,6 +1588,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
     {
         IUri *uri = NULL;
         IMoniker *mon;
+#ifdef __LIBERNT__
+        IUri *origin = NULL;
+#endif
 
         if (doc->node->properties->uri)
         {
@@ -1589,6 +1600,12 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
 
 #ifdef __LIBERNT__
         hr = create_uri(doc->node->properties->base_uri, filename, &uri);
+        if (SUCCEEDED(hr) && doc->node->properties->safeopt)
+        {
+            origin = doc->node->properties->base_uri;
+            if (FAILED(hr = check_uri_origin(origin, uri)))
+                WARN("Refused to load %s.\n", debugstr_w(filename));
+        }
 #else
         hr = create_uri(doc->base_uri, filename, &uri);
 #endif
@@ -1596,7 +1613,11 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
             hr = CreateURLMonikerEx2(NULL, uri, &mon, 0);
         if (SUCCEEDED(hr))
         {
+#ifdef __LIBERNT__
+            hr = domdoc_load_moniker(doc, mon, origin);
+#else
             hr = domdoc_load_moniker(doc, mon);
+#endif
             IMoniker_Release(mon);
         }
 
@@ -1617,6 +1638,9 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
 
     if (!filename || FAILED(hr))
     {
+#ifdef __LIBERNT__
+        bool refused = hr == E_ACCESSDENIED && doc->node->properties->safeopt;
+#endif
         hr = domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &node);
         if (node)
         {
@@ -1625,6 +1649,10 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
         }
         if (SUCCEEDED(hr))
             hr = S_FALSE;
+#ifdef __LIBERNT__
+        if (refused)
+            doc->error = hr = E_ACCESSDENIED;
+#endif
     }
 
     TRACE("hr %#lx.\n", hr);
@@ -3007,7 +3035,7 @@ static IUri *domdoc_get_parent_uri(IUnknown *site)
     return uri;
 }
 
-static IUri *domdoc_get_client_site_uri(IUnknown *site)
+IUri *get_client_site_uri(IUnknown *site)
 {
     IOleClientSite *client;
     IMoniker *moniker;
@@ -3042,7 +3070,7 @@ static IUri *domdoc_get_site_uri(IUnknown *site)
     IUri *uri = domdoc_get_parent_uri(site);
 
     if (!uri)
-        uri = domdoc_get_client_site_uri(site);
+        uri = get_client_site_uri(site);
     return uri ? uri : get_base_uri(site);
 }
 
@@ -3473,7 +3501,7 @@ static HRESULT WINAPI domdoc_PersistMoniker_Load(IPersistMoniker *iface, BOOL fu
         CoTaskMemFree(name);
     }
 
-    if (FAILED(hr = domdoc_load_moniker(doc, moniker)))
+    if (FAILED(hr = domdoc_load_moniker(doc, moniker, NULL)))
     {
         if (uri)
             IUri_Release(uri);

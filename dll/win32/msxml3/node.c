@@ -3088,31 +3088,39 @@ static HRESULT xslt_doc_get_uri(const xmlChar *uri, void *_ctxt, xsltLoadType ty
 struct xslt_access
 {
     const struct domdoc_properties *sheet;
+    const struct domdoc_properties *source;
     HRESULT hr;
 };
 
-static bool xslt_can_load_document(xsltTransformContextPtr ctxt)
+static struct xslt_access *xslt_get_access(void *ctxt, xsltLoadType type)
 {
-    struct xslt_access *access = ctxt->_private;
+    xsltStylesheetPtr style = ctxt;
 
-    if (access->sheet->allow_document_function)
-        return true;
-
-    WARN("The document() function is not allowed.\n");
-    access->hr = E_FAIL;
-    ctxt->state = XSLT_STATE_STOPPED;
-    return false;
-}
-
-static bool xslt_can_load_stylesheet(xsltStylesheetPtr style)
-{
-    struct xslt_access *access;
+    if (type == XSLT_LOAD_DOCUMENT)
+        return ((xsltTransformContextPtr)ctxt)->_private;
 
     while (style->parent)
         style = style->parent;
-    access = style->_private;
+    return style->_private;
+}
 
-    return access->sheet->resolve_externals;
+static void xslt_refuse_load(void *ctxt, xsltLoadType type, HRESULT hr)
+{
+    struct xslt_access *access = xslt_get_access(ctxt, type);
+
+    if (type == XSLT_LOAD_DOCUMENT)
+        ((xsltTransformContextPtr)ctxt)->state = XSLT_STATE_STOPPED;
+    else if (access->sheet->version == MSXML6)
+        hr = E_FAIL;
+
+    access->hr = hr;
+}
+
+static const char xslt_restricted_parser;
+
+bool xslt_is_restricted_parser(xmlParserCtxtPtr ctxt)
+{
+    return ctxt && ctxt->_private == &xslt_restricted_parser;
 }
 #endif
 
@@ -3127,12 +3135,21 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     HRESULT hr;
     bsc_t *bsc;
     BSTR uriW;
+#ifdef __LIBERNT__
+    const struct xslt_access *access = xslt_get_access(_ctxt, type);
+    const struct domdoc_properties *properties = type == XSLT_LOAD_DOCUMENT ? access->source : access->sheet;
+    IUri *origin = NULL;
+#endif
 
     TRACE("%s, %p, %#x, %p, %d\n", debugstr_a((const char *)uri), dict, options, _ctxt, type);
 
 #ifdef __LIBERNT__
-    if (type == XSLT_LOAD_DOCUMENT && !xslt_can_load_document(_ctxt))
+    if (type == XSLT_LOAD_DOCUMENT && !access->sheet->allow_document_function)
+    {
+        WARN("The document() function is not allowed.\n");
+        xslt_refuse_load(_ctxt, type, E_FAIL);
         return NULL;
+    }
 #endif
 
     pctxt = xmlNewParserCtxt();
@@ -3154,7 +3171,7 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     xmlCtxtUseOptions(pctxt, options);
 
 #ifdef __LIBERNT__
-    if (type == XSLT_LOAD_STYLESHEET && !xslt_can_load_stylesheet(_ctxt))
+    if (type == XSLT_LOAD_STYLESHEET && !access->sheet->resolve_externals)
     {
         static const char empty[] =
                 "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>";
@@ -3169,11 +3186,31 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     if (FAILED(hr))
         goto failed;
 
+#ifdef __LIBERNT__
+    if (properties->safeopt)
+    {
+        origin = properties->base_uri;
+        pctxt->_private = (void *)&xslt_restricted_parser;
+        if (FAILED(check_uri_origin(origin, import_uri)))
+        {
+            WARN("Refused to load %s.\n", debugstr_a((const char *)uri));
+            xslt_refuse_load(_ctxt, type, E_ACCESSDENIED);
+            goto failed;
+        }
+    }
+#endif
+
     hr = CreateURLMonikerEx2(NULL, import_uri, &moniker, 0);
     if (FAILED(hr))
         goto failed;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(moniker, origin, import_loader_onDataAvailable, &input, &bsc);
+    if (hr == E_ACCESSDENIED && properties->safeopt)
+        xslt_refuse_load(_ctxt, type, hr);
+#else
     hr = bind_url(moniker, import_loader_onDataAvailable, &input, &bsc);
+#endif
     IMoniker_Release(moniker);
     if (FAILED(hr))
         goto failed;
@@ -3868,11 +3905,13 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
 
 #ifdef __LIBERNT__
     access.sheet = sheet_domdoc->properties;
+    access.source = access.sheet->version == MSXML6 ? access.sheet : node_get_doc(node)->properties;
     if ((xsltSS = xsltNewStylesheet()))
     {
         xsltSS->_private = &access;
-        if (xsltParseStylesheetUser(xsltSS, sheet_doc))
+        if (xsltParseStylesheetUser(xsltSS, sheet_doc) || FAILED(access.hr))
         {
+            xsltSS->doc = NULL;
             xsltFreeStylesheet(xsltSS);
             xsltSS = NULL;
         }
@@ -3972,7 +4011,12 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         xsltFreeStylesheet(xsltSS);
     }
     else
+    {
+#ifdef __LIBERNT__
+        hr = access.hr;
+#endif
         xmlFreeDoc(sheet_doc);
+    }
 
     xmlFreeDoc(node_doc);
 
