@@ -30,7 +30,8 @@ static ULONG Reports, SplitSource, Filters[2];
 static UCHAR LastRecord;
 static LAN_ADAPTER Adapters[2];
 static BOOLEAN RejectFilter;
-static UINT FilterRequests;
+static UINT FilterRequests, FailFrames, FailSends;
+static BOOLEAN TruncateFrame, ReleasedShortFrame;
 
 static PVOID
 AllocateMembership(POOL_TYPE Pool, SIZE_T Bytes, ULONG Tag)
@@ -136,6 +137,11 @@ PIP_PACKET IPInitializePacket(PIP_PACKET Packet, ULONG Type)
 
 NDIS_STATUS AllocatePacketWithBuffer(PNDIS_PACKET *Packet, PCHAR Data, UINT Size)
 {
+    if (FailFrames)
+    {
+        --FailFrames;
+        return NDIS_STATUS_RESOURCES;
+    }
     if (Size > sizeof(Frame))
         return NDIS_STATUS_RESOURCES;
     *Packet = (PNDIS_PACKET)Frame;
@@ -147,7 +153,14 @@ VOID GetDataPtr(PNDIS_PACKET Packet, UINT Offset, PCHAR *Data, PUINT Length)
     ASSERT((PUCHAR)Packet == Frame);
     ASSERT(Offset == 0);
     *Data = (PCHAR)Frame;
-    *Length = sizeof(Frame);
+    *Length = TruncateFrame ? 1 : sizeof(Frame);
+    TruncateFrame = FALSE;
+}
+
+VOID FreeNdisPacket(PNDIS_PACKET Packet)
+{
+    ASSERT((PUCHAR)Packet == Frame);
+    ReleasedShortFrame = TRUE;
 }
 
 NTSTATUS IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
@@ -157,6 +170,11 @@ NTSTATUS IPSendDatagram(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor)
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Report->Records != 0);
+    if (FailSends)
+    {
+        --FailSends;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     ++Reports;
     LastRecord = ((IGMP_V3_RECORD *)(Report + 1))->Type;
     if (Header->SrcAddr != Packet->SrcAddr.Address.IPv4Address)
@@ -210,6 +228,40 @@ CheckFilters(PADDRESS_FILE File, PLAN_ADAPTER Adapter, ULONG Index, ULONG Group)
     ok(FilterRequests == 2 && !Filters[1] && !Adapter->MulticastCount, "Close left a stale hardware filter\n");
     CloseDuringRequest = NULL;
     IGMPTimeout();
+}
+
+static VOID
+CheckReportRetry(PADDRESS_FILE File, ULONG Index, ULONG Group)
+{
+    NTSTATUS Status;
+
+    Reports = 0;
+    ReleasedShortFrame = FALSE;
+    TruncateFrame = TRUE;
+    Status = Membership(File, AO_OPTION_ADD_MCAST, Group, DH2N(Index));
+    ok(NT_SUCCESS(Status) && !TruncateFrame && ReleasedShortFrame && !Reports, "Short frame was not released\n");
+    TruncateFrame = FALSE;
+    IGMPLeaveAllGroups(File);
+    IGMPTimeout();
+    Reports = 0;
+    FailFrames = 2;
+    Status = Membership(File, AO_OPTION_ADD_MCAST, Group, DH2N(Index));
+    ok(NT_SUCCESS(Status) && FailFrames == 1 && !Reports, "Missing first allocation failure\n");
+    IGMPTimeout();
+    ok(!FailFrames && !Reports && IGMPIsMember(File, Index, Group), "Second failed allocation lost ownership\n");
+    IGMPTimeout();
+    IGMPTimeout();
+    IGMPTimeout();
+    ok(Reports == IGMP_ROBUSTNESS && LastRecord == IGMP_RECORD_TO_EXCLUDE, "Only %lu join reports reached IP\n", Reports);
+    Reports = 0;
+    FailSends = 1;
+    IGMPLeaveAllGroups(File);
+    ok(!FailSends && !Reports && !IGMPIsJoined(Index, Group), "Failed send changed membership\n");
+    IGMPTimeout();
+    IGMPTimeout();
+    IGMPTimeout();
+    ok(Reports == IGMP_ROBUSTNESS && LastRecord == IGMP_RECORD_TO_INCLUDE, "Only %lu leave reports reached IP\n", Reports);
+    ok(IsListEmpty(&IGMPGroups) && !Filters[1], "Leave retries retained a group or filter\n");
 }
 
 static VOID
@@ -337,6 +389,7 @@ CheckMembership(PIP_INTERFACE Links, PIP_NTE Addresses)
     ok(!IGMPIsMember(&One, Index, Group) && !IGMPIsJoined(Index, Group), "Close during join left an orphan group\n");
     ok(!Filters[1] && LastRecord != IGMP_RECORD_TO_EXCLUDE, "Close left a multicast filter or stale join report\n");
     CheckFilters(&Two, &Adapters[1], Index, Group);
+    CheckReportRetry(&Two, Index, Group);
     CheckDeferredMembership(&Two, Links, Group);
     Status = Membership(&Two, AO_OPTION_ADD_MCAST, DH2N(0xef010204), Selector);
     ok(NT_SUCCESS(Status), "Shutdown fixture join %08lx\n", Status);
