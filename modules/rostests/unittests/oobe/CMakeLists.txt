@@ -8,12 +8,9 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/applang.c
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/apps.c
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/license.c
-    ${REACTOS_SOURCE_DIR}/base/setup/libernt/monocontracts.c
     Choice.c
     InstallResult.c
     License.c
-    MonoInstall.c
-    MonoContracts.c
     testlist.c)
 
 add_rc_deps(oobe_unittest.rc ${REACTOS_SOURCE_DIR}/base/setup/libernt/oobe.rc)
