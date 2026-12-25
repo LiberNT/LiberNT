@@ -231,8 +231,8 @@ typedef ULONG32 FAT_ENTRY;
 //  DOS/Win9x compatibility.
 //
 
-#define FAT_CLEAN_VOLUME        (~FAT32_ENTRY_MASK | 0)
-#define FAT_DIRTY_VOLUME        (~FAT32_ENTRY_MASK | 1)
+#define FAT_CLEAN_VOLUME        ((FAT_ENTRY)~FAT32_ENTRY_MASK | 0)
+#define FAT_DIRTY_VOLUME        ((FAT_ENTRY)~FAT32_ENTRY_MASK | 1)
 
 #define FAT_DIRTY_BIT_INDEX     1
 
