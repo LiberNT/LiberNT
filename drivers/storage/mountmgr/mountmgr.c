@@ -911,6 +911,28 @@ MountMgrFreeMountedDeviceInfo(IN PDEVICE_INFORMATION DeviceInformation)
     }
 }
 
+static
+VOID
+MountMgrForgetSavedName(IN PSAVED_LINK_INFORMATION SavedLinks,
+                        IN PUNICODE_STRING Name)
+{
+    PLIST_ENTRY Head = &SavedLinks->SymbolicLinksListHead;
+    PLIST_ENTRY Entry = Head->Flink;
+
+    while (Entry != Head)
+    {
+        PSYMLINK_INFORMATION Link = CONTAINING_RECORD(Entry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
+
+        Entry = Entry->Flink;
+        if (RtlEqualUnicodeString(&Link->Name, Name, TRUE))
+        {
+            RemoveEntryList(&Link->SymbolicLinksListEntry);
+            FreePool(Link->Name.Buffer);
+            FreePool(Link);
+        }
+    }
+}
+
 /*
  * @implemented
  */
@@ -1363,7 +1385,7 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
         Status = GlobalCreateSymbolicLink(&(SymLinks[i]), &TargetDeviceName);
         if (!NT_SUCCESS(Status))
         {
-            BOOLEAN LinkError = TRUE;
+            BOOLEAN LinkValid = FALSE;
 
             if ((SavedLinkInformation && !RedirectSavedLink(SavedLinkInformation, &(SymLinks[i]), &TargetDeviceName)) ||
                 !SavedLinkInformation)
@@ -1371,11 +1393,11 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
                 Status = QueryDeviceInformation(&(SymLinks[i]), &DeviceName, NULL, NULL, NULL, NULL, NULL, NULL);
                 if (NT_SUCCESS(Status))
                 {
-                    LinkError = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
+                    LinkValid = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
                     FreePool(DeviceName.Buffer);
                 }
 
-                if (!LinkError)
+                if (!LinkValid)
                 {
                     if (IsDriveLetter(&(SymLinks[i])))
                     {
@@ -1417,6 +1439,11 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
          NextEntry = NextEntry->Flink)
     {
         SymlinkInformation = CONTAINING_RECORD(NextEntry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
+
+        if (SavedLinkInformation)
+        {
+            MountMgrForgetSavedName(SavedLinkInformation, &SymlinkInformation->Name);
+        }
 
         SendLinkCreated(&(SymlinkInformation->Name));
     }
