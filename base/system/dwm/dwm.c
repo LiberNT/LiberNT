@@ -24,6 +24,7 @@
 #include "windowshape.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
+#include "framepacing.h"
 #include "presenttrace.h"
 #include "settings.h"
 #include "windowthread.h"
@@ -1344,7 +1345,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
             QueryPerformanceCounter(&Counter);
             Elapsed = (ULONGLONG)Counter.QuadPart - g_lastFrameQpc;
-            if (Elapsed < g_refreshPeriodQpc)
+            if (DwmShouldWaitForRefresh(Elapsed, g_refreshPeriodQpc, Settings.Remote))
             {
                 DWORD WaitMs = (DWORD)(((g_refreshPeriodQpc - Elapsed) *
                                         1000ull) / g_qpcPerSecond);
