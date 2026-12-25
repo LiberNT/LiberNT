@@ -1252,6 +1252,61 @@ static void Test_LargeWrite(void)
     CheckHeaps();
 }
 
+static HRESULT EncodeRow(const GUID *Container, const GUID *PixelFormat, UINT Width, UINT Height, BOOL Interlace)
+{
+    IWICBitmapFrameEncode *Frame;
+    IWICBitmapEncoder *Encoder;
+    IPropertyBag2 *Options = NULL;
+    PROPBAG2 Name = { 0 };
+    VARIANT Value;
+    WICPixelFormatGUID Format = *PixelFormat;
+    IStream *Stream;
+    BYTE *Row;
+    HRESULT hr;
+
+    CreateStreamOnHGlobal(NULL, TRUE, &Stream);
+    hr = IWICImagingFactory_CreateEncoder(Factory, Container, NULL, &Encoder);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapEncoder_Initialize(Encoder, Stream, WICBitmapEncoderNoCache);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = IWICBitmapEncoder_CreateNewFrame(Encoder, &Frame, &Options);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    if (Interlace)
+    {
+        Name.pstrName = (LPOLESTR)L"InterlaceOption";
+        V_VT(&Value) = VT_BOOL;
+        V_BOOL(&Value) = VARIANT_TRUE;
+        hr = IPropertyBag2_Write(Options, 1, &Name, &Value);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+    }
+    hr = IWICBitmapFrameEncode_Initialize(Frame, Options);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    IWICBitmapFrameEncode_SetSize(Frame, Width, Height);
+    IWICBitmapFrameEncode_SetPixelFormat(Frame, &Format);
+    Row = malloc(Width);
+    memset(Row, FILL, Width);
+    hr = IWICBitmapFrameEncode_WritePixels(Frame, 1, Width, Width, Row);
+    CheckHeaps();
+    free(Row);
+    if (Options)
+        IPropertyBag2_Release(Options);
+    IWICBitmapFrameEncode_Release(Frame);
+    IWICBitmapEncoder_Release(Encoder);
+    IStream_Release(Stream);
+    CheckHeaps();
+    return hr;
+}
+
+static void Test_InterlacedPng(void)
+{
+    HRESULT hr;
+
+    hr = EncodeRow(&GUID_ContainerFormatPng, &GUID_WICPixelFormat8bppGray, 4296, 16, TRUE);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    hr = EncodeRow(&GUID_ContainerFormatPng, &GUID_WICPixelFormat8bppGray, 4296, 999760, TRUE);
+    ok(FAILED(hr), "returned %#lx\n", hr);
+}
+
 static const struct
 {
     const char *Name;
@@ -1274,6 +1329,7 @@ static const struct
     { "LargeConversion", Test_LargeConversion },
     { "LargeBitmap", Test_LargeBitmap },
     { "LargeWrite", Test_LargeWrite },
+    { "InterlacedPng", Test_InterlacedPng },
 };
 
 static void RunChild(const char *Name)
