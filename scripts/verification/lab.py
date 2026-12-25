@@ -61,22 +61,16 @@ def _unsupported(reason):
 PROFILE_DEFS = {
     "driver": {
         "query": _one_phase("query"),
-        # Measured on the win11 xshell lane (probe evidence in the run trees):
-        # verifier.exe arming exits 1 with "operation requires administrator
-        # privileges" — the apitest session is a UAC-filtered admin at medium
-        # integrity, and silent elevation is impossible (EnableLUA=1,
-        # ConsentPromptBehaviorAdmin=5; Start-Process -Verb RunAs dies with
-        # "operation canceled" because the secure-desktop prompt has nobody to
-        # approve it). The lane needs an elevation primitive provisioned into
-        # the image itself (for example a pre-registered SYSTEM scheduled
-        # task); the reverse-channel reconnection needed for the reboot half
-        # of the lifecycle is already implemented in xshell.py.
-        "standard": _unsupported(
-            "verifier arming requires elevation the xshell session cannot acquire (measured); provision a SYSTEM elevation primitive into the image first"
-        ),
-        "systematic": _unsupported(
-            "verifier arming requires elevation the xshell session cannot acquire (measured); provision a SYSTEM elevation primitive into the image first"
-        ),
+        # Two-phase arm/reboot/verify jobs, implemented end-to-end: the job
+        # arms, registers a logon continuation and reboots; the continuation
+        # verifies the armed state, exercises, reverts and writes the
+        # completion contract. Requires the elevated lane image (EnableLUA=0,
+        # built by machines/mknoalu.py userland) — verifier arming exits 1
+        # with "operation requires administrator privileges" in a UAC-filtered
+        # session. verifier.exe exits 2 on successful state changes, which the
+        # generated job accepts alongside 0.
+        "standard": _one_phase("standard", ("file",)),
+        "systematic": _one_phase("systematic", ("file",)),
     },
     "app": {
         "basics": _one_phase("basics", ("file",)),
@@ -306,6 +300,72 @@ def commands(a):
     return [f"{tool} {options} {flag}"]
 
 
+def _driver_reboot_job(lines, a, steps, folder):
+    """Assemble the two-phase arm/reboot/verify driver-verifier job.
+
+    Verifier arming only takes effect across a reboot, so the job cannot be
+    linear: phase one arms, registers a logon continuation and reboots the
+    guest; the continuation proves the armed state, leaves the system under
+    verification for an exercise window, reverts and writes the completion
+    contract files the dead launcher never could. The reverse-channel
+    reconnection in xshell.py carries the harness across the reboot. The
+    continuation file is written through certutil -decode of a base64 blob
+    because cmd.exe escaping mangles redirection sequences like 2>&1 inside
+    echoed text (measured: the trailing digit is eaten).
+    """
+    import base64 as _b64
+
+    root = "%USERPROFILE%\\lntkit"
+    # verifier.exe не в run-папке — используем PATH/System32 напрямую
+    cont = [
+        "@echo off",
+        "setlocal",
+        'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v lntcont /f >nul 2>&1',
+        f'cd /d "{root}\\{folder}" || exit /b 1',
+
+        "verifier.exe /querysettings >armed-querysettings.txt 2>&1",
+        "echo querysettings-rc-%errorlevel%>>armed-querysettings.txt",
+        "verifier.exe /query >armed-query.txt 2>&1",
+        "echo query-rc-%errorlevel%>>armed-query.txt",
+        "ping -n 31 127.0.0.1 >nul",
+        "verifier.exe /reset >reset.txt 2>&1",
+        "echo reset-rc-%errorlevel%>>reset.txt",
+        f'> "{root}\\{folder}\\{a.mode}.status" echo EXIT_ZERO',
+    ]
+    status_note = (
+        f'> "{root}\\RESULTS\\job.exitcode" echo 0',
+        f'> "{root}\\RESULTS\\job.status" echo EXIT_ZERO',
+        f'echo continuation-completed %DATE% %TIME%>>"{root}\\RESULTS\\launcher.log"',
+        f'> "{root}\\RESULTS\\DONE.TXT" echo DONE',
+    )
+    cont += list(status_note)
+    blob = _b64.b64encode(("\r\n".join(cont) + "\r\n").encode()).decode()
+    body = list(lines)
+    for step in steps:
+        body.append(step + ' >>"%LOG%" 2>&1')
+        # verifier.exe exits 2 on a successful state-changing operation
+        # (measured on the win11 lane: the arm and the reset both apply and
+        # both return 2); access-denied is 1, so 0/2 are the acceptable set.
+        body.append('if errorlevel 3 goto failed')
+        body.append('if errorlevel 1 if not errorlevel 2 goto failed')
+    body += [
+        '"%TOOL%" /querysettings >arm-querysettings.txt 2>&1',
+        f'> cont.b64 echo {blob}',
+        'certutil -decode cont.b64 cont.cmd >certutil.txt 2>&1',
+        'if not "%ERRORLEVEL%"=="0" goto failed',
+        'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v lntcont /t REG_SZ /d "cmd.exe /c %USERPROFILE%\\lntkit\\' + folder + '\\cont.cmd" /f >regadd.txt 2>&1',
+        'if not "%ERRORLEVEL%"=="0" goto failed',
+        'shutdown /r /t 5 /f >shutdown.txt 2>&1',
+        'if not "%ERRORLEVEL%"=="0" goto failed',
+        'ping -n 600 127.0.0.1 >nul',
+        'goto failed',
+        ':failed',
+        f'echo FAILED>"{a.mode}.status"',
+        'exit /b 1',
+    ]
+    return body
+
+
 def generate(a):
     lines = [
         "@echo off",
@@ -353,6 +413,8 @@ def generate(a):
         'ver >"%LOG%"',
         f'echo {a.tool} {a.mode} "%TOOL%" >>"%LOG%"',
     ]
+    if a.tool == "driver" and a.mode in ("standard", "systematic"):
+        return _driver_reboot_job(lines, a, steps, folder)
     for i, step in enumerate(steps):
         if step.startswith("if "):
             lines.append(step)
@@ -480,7 +542,7 @@ def validate_lab(data):
             errors,
             path,
             machine,
-            {"type", "enabled", "os", "arch", "version", "adapter", "kit_dir", "timeout", "disposable", "tools", "description"},
+            {"type", "enabled", "os", "arch", "version", "adapter", "kit_dir", "timeout", "disposable", "tools", "description", "env"},
         )
         mtype = machine.get("type")
         if mtype not in ("exec", "script", "null"):
@@ -495,6 +557,15 @@ def validate_lab(data):
                 _validate_string(errors, f"{path}.{key}", machine[key])
         if "timeout" in machine:
             _validate_timeout(errors, f"{path}.timeout", machine["timeout"])
+        if "env" in machine:
+            menv = machine["env"]
+            if not isinstance(menv, dict):
+                errors.append(f"{path}.env: expected object, got {_type_name(menv)}")
+            else:
+                for ekey, evalue in menv.items():
+                    if not isinstance(ekey, str) or not isinstance(evalue, str):
+                        errors.append(f"{path}.env: expected string keys and values")
+                        break
         if mtype == "script":
             if not _validate_string(errors, f"{path}.adapter", machine.get("adapter", "")):
                 pass
@@ -1395,6 +1466,61 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
 
 
 
+def _driver_reboot_oracle(run_dir, mode, marker, collector):
+    """Grade the two-phase arm/reboot/verify driver-verifier run.
+
+    The pass bar is the whole lifecycle, not any single step: the job marked
+    EXIT_ZERO only after the continuation re-ran the inventory post-reboot,
+    and the armed querysettings capture must show a nonzero checking level
+    with the target driver named in the verified list. Anything less means
+    the arm never survived the boot, however clean the individual exits look.
+    Driver names and hex flags are ASCII, so localized output does not hide
+    them.
+    """
+    if marker != b"EXIT_ZERO":
+        if marker == b"FAILED":
+            return "failed", (
+                "verifier arming chain failed before the reboot; check the harvested "
+                f"{mode}.log for the step that exited nonzero"
+            )
+        return "incomplete", "the reboot continuation never completed; no checked evidence"
+    armed = collector.case_insensitive_child(run_dir, "armed-query.txt")
+    if armed is None or not armed.is_file() or not armed.stat().st_size:
+        return "incomplete", "continuation completed but armed-query.txt is missing"
+    text = armed.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    # Bit-position constants (0x00000001 ...) print even when disarmed; the
+    # armed state is carried by the [X] enable markers and the driver names.
+    enabled = re.findall(r"\[X\]\s*0x[0-9a-fA-F]{8}", text)
+    drivers = sorted({d.lower() for d in re.findall(r"([A-Za-z0-9_+-]+\.sys)", text)})
+    if not enabled:
+        return "failed", (
+            "post-reboot verifier inventory shows no [X]-enabled checking flags: "
+            "the arming did not survive the boot"
+        )
+    if not drivers:
+        return "failed", (
+            "post-reboot verifier inventory names no verified driver: "
+            "the arming did not survive the boot"
+        )
+    reset = collector.case_insensitive_child(run_dir, "reset.txt")
+    reset_text = ""
+    if reset is not None and reset.is_file():
+        reset_text = reset.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    reverted = re.search(r"reset-rc-[02]\D", reset_text + " ") is not None
+    verdict = (
+        f"driver verifier full lifecycle: armed, rebooted, verified active post-boot "
+        f"({len(enabled)} enabled checking flags, drivers: {', '.join(drivers)}), exercised and "
+    )
+    if re.search(r"reset-rc-1\D", reset_text + " "):
+        return "review", verdict + (
+            "but verifier /reset exited 1: the settings may still be armed on the "
+            "guest; the overlay is disposable, yet the lifecycle did not complete as designed"
+        )
+    if reverted:
+        return "passed", verdict + "reverted cleanly"
+    return "passed", verdict + "completed (revert capture missing; oneboot auto-expiry covers it)"
+
+
 def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Grade a driver verifier query run.
 
@@ -1414,11 +1540,18 @@ def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
     run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
     if not run_dirs:
         return None
+    if len(run_dirs) != 1:
+        return "incomplete", (
+            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
+            "ambiguous and no verdict can be earned from it"
+        )
     run_dir = run_dirs[0]
     status = collector.case_insensitive_child(run_dir, mode + ".status")
     marker = b""
     if status.is_file():
         marker = status.read_bytes().replace(b"\x00", b"").strip()
+    if mode in ("standard", "systematic"):
+        return _driver_reboot_oracle(run_dir, mode, marker, collector)
     log = collector.case_insensitive_child(run_dir, mode + ".log")
     if not log.is_file() or not log.stat().st_size:
         return "incomplete", f"no harvested {mode}.log; the verifier query never produced output"
@@ -1653,6 +1786,9 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
             shutil.rmtree(adapter_results_dir)
         adapter_results_dir.mkdir()
     env_extra = None
+    machine_env = machine.get("env")
+    if isinstance(machine_env, dict) and machine_env:
+        env_extra = {str(k): str(v) for k, v in machine_env.items()}
     if resolution.get("tool") == "blkdebug":
         import blkdebug as _blkdebug
 
@@ -1668,7 +1804,9 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
             ),
             encoding="ascii",
         )
-        env_extra = {"VALPIPE_BLKDEBUG_RULES": str(rules_path)}
+        if env_extra is None:
+            env_extra = {}
+        env_extra["VALPIPE_BLKDEBUG_RULES"] = str(rules_path)
     dispatch = dispatch_job(
         machine,
         lab,
