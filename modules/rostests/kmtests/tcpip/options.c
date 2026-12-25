@@ -394,6 +394,8 @@ CheckDatagramCompletion(VOID)
     ZwClose(Handle);
 }
 
+VOID CheckEchoCompletion(PDEVICE_OBJECT Device);
+
 KMT_MESSAGE_HANDLER TestSocketOptions;
 
 NTSTATUS
@@ -412,6 +414,7 @@ TestSocketOptions(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Buffer, SIZE_T 
     CheckInterfaceQuery();
     CheckEntities();
     CheckDatagramCompletion();
+    CheckEchoCompletion(DeviceObject);
     ExDeleteResourceLite(&File.Resource);
     return STATUS_SUCCESS;
 }

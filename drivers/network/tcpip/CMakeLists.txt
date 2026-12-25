@@ -19,7 +19,6 @@ add_definitions(
 list(APPEND SOURCE
     datalink/lan.c
     tcpip/echoreply.c
-    tcpip/icmp.c
     include/precomp.h)
 
 add_library(inet_compat OBJECT ${SOURCE})

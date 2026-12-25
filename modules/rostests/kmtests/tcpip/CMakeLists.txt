@@ -11,6 +11,9 @@ add_library(tcpip_route_test OBJECT
     ${tcpip_root}/../inet/multicast.c
     ${tcpip_root}/../inet/providers.c
     ${tcpip_root}/../inet/neighbors.c
+    ${tcpip_root}/../inet/echo.c
+    ${tcpip_root}/tcpip/echoreply.c
+    echo.c
     membership.c
     options.c
     ecmp.c)
