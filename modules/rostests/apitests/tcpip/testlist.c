@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_exports(void);
 extern void func_fragment_memory(void);
 extern void func_fragment_order(void);
 extern void func_fragment_reassembly(void);
@@ -16,6 +17,7 @@ extern void func_raw_send(void);
 
 const struct test winetest_testlist[] =
 {
+    { "exports", func_exports },
     { "fragment_order", func_fragment_order },
     { "fragment_reassembly", func_fragment_reassembly },
     { "raw_receive", func_raw_receive },

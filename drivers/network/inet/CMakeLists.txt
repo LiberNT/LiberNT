@@ -3,8 +3,6 @@
 # PURPOSE:     Build the dual-stack transport driver
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-spec2def(tcpip.sys tcpip.spec)
-
 add_library(tcpip MODULE
     control.c
     adapter.c
@@ -27,9 +25,7 @@ add_library(tcpip MODULE
     mptcp_wire.c
     mptcp_tcp.c
     mptcp_paths.c
-    exports.c
-    tcpip.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/tcpip.def)
+    tcpip.rc)
 
 set(port "${CMAKE_CURRENT_SOURCE_DIR}/../tcpip")
 target_include_directories(tcpip BEFORE PRIVATE
