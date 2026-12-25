@@ -165,7 +165,7 @@ BuildImage(IMAGE *Image, USHORT Minor)
         {
             Bin(Image, FIRST_BIN + i * SEGMENT_BIN, SEGMENT_BIN);
             Size = i == SEGMENTS - 1 ? LARGE % CM_KEY_VALUE_BIG : CM_KEY_VALUE_BIG;
-            Image->Segments[i] = Cell(Image, Size);
+            Image->Segments[i] = Cell(Image, CM_KEY_VALUE_BIG);
             Bytes = Data(Image, Image->Segments[i]);
             for (j = 0; j < Size; j++)
                 Bytes[j] = Pattern(i * CM_KEY_VALUE_BIG + j);
@@ -294,9 +294,19 @@ CheckValue(PHHIVE Hive, PCHILD_LIST List)
         return;
     CHECK(Length == LARGE);
     if (!Allocated)
+    {
         CHECK((ULONG)HvGetCellSize(Hive, Buffer) >= LARGE);
+    }
     else
+    {
+        PCM_BIG_DATA Big = (PCM_BIG_DATA)HvGetCell(Hive, Value->Data);
+        PCELL_DATA Segments = HvGetCell(Hive, Big->List);
+        ULONG i;
+
         CHECK(Hive->Version >= HSYS_WHISTLER_BETA1);
+        for (i = 0; i < Big->Count; i++)
+            CHECK((ULONG)HvGetCellSize(Hive, HvGetCell(Hive, Segments->u.KeyList[i])) >= CM_KEY_VALUE_BIG);
+    }
     CHECK(IsPattern(Buffer, LARGE));
     if (Allocated)
         ExFreePool(Buffer);

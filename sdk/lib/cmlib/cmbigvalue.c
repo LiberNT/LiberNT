@@ -269,7 +269,7 @@ CmpSetBigValueData(
     {
         Size = (Remaining > CM_KEY_VALUE_BIG) ? CM_KEY_VALUE_BIG : Remaining;
 
-        Segments[i] = HvAllocateCell(Hive, Size, StorageType, ListCell);
+        Segments[i] = HvAllocateCell(Hive, CM_KEY_VALUE_BIG, StorageType, ListCell);
         if (Segments[i] == HCELL_NIL) break;
 
         Piece = (PCELL_DATA)HvGetCell(Hive, Segments[i]);
