@@ -3058,7 +3058,11 @@ static DWORD read_reply( struct request *request )
         if (read_line( request, buffer, &buflen )) return ERROR_SUCCESS;
         if (!*buffer) buflen = 1;
 
+#ifdef __LIBERNT__
+        while (len - offset < buflen + crlf_len + 1)
+#else
         while (len - offset < buflen + crlf_len)
+#endif
         {
             WCHAR *tmp;
             len *= 2;
