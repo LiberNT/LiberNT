@@ -6,16 +6,34 @@
  */
 
 #include "smbc.h"
+#include <sddl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <assert.h>
 
 #define SMBC_LOG_LIMIT (1024 * 1024)
+/* it names the servers and the files of every user: only an administrator sees that on Windows 11 too */
+#define SMBC_LOG_SECURITY L"D:P(A;;FA;;;SY)(A;;FA;;;BA)"
 
 static SRWLOCK g_LogLock = SRWLOCK_INIT;
 static WCHAR g_LogPath[MAX_PATH], g_LogOldPath[MAX_PATH];
 static HANDLE g_LogFile = INVALID_HANDLE_VALUE;
 static ULONG g_LogSize;
+
+HANDLE
+SmbcLogCreateFile(PCWSTR Path, DWORD Access, DWORD Disposition)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security) };
+    HANDLE File;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(SMBC_LOG_SECURITY, SDDL_REVISION_1,
+                                                              &Security.lpSecurityDescriptor, NULL))
+        return INVALID_HANDLE_VALUE;
+    File = CreateFileW(Path, Access, FILE_SHARE_READ | FILE_SHARE_DELETE, &Security, Disposition, FILE_ATTRIBUTE_NORMAL,
+                       NULL);
+    LocalFree(Security.lpSecurityDescriptor);
+    return File;
+}
 
 static VOID
 SmbcLogCreate(DWORD Disposition)
@@ -23,8 +41,7 @@ SmbcLogCreate(DWORD Disposition)
     LARGE_INTEGER Size;
 
     g_LogSize = 0;
-    g_LogFile = CreateFileW(g_LogPath, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
-                            Disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    g_LogFile = SmbcLogCreateFile(g_LogPath, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES, Disposition);
     if (g_LogFile != INVALID_HANDLE_VALUE && GetFileSizeEx(g_LogFile, &Size))
         g_LogSize = Size.QuadPart > SMBC_LOG_LIMIT ? SMBC_LOG_LIMIT : Size.LowPart;
 }

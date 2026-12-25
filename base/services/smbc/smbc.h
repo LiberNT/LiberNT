@@ -68,7 +68,7 @@ ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status);
 
 #define SMBC_MAX_NAME         255
 #define SMBC_RING_SIZE         64
-#define SMBC_STATUS_FILE       "\\system32\\smbc-status.log"
+#define SMBC_STATUS_FILE       L"\\smbc-status.log"
 
 #include "session.h"
 
@@ -79,6 +79,7 @@ typedef struct _SMBC_RING_ENTRY {
     NTSTATUS Status;
     ULONG Information;
     DWORD Tick;                   /* GetTickCount() when the completion went out */
+    LUID LogonId;                 /* who asked */
     CHAR Text[64];                /* the library's error text, or the operation's summary */
 } SMBC_RING_ENTRY, *PSMBC_RING_ENTRY;
 
@@ -86,6 +87,7 @@ typedef struct _SMBC_RING_ENTRY {
 VOID SmbcLogOpen(VOID);
 VOID SmbcLogClose(VOID);
 VOID SmbcLog(const char *Format, ...);
+HANDLE SmbcLogCreateFile(PCWSTR Path, DWORD Access, DWORD Disposition);
 VOID SmbcWorkerEnter(VOID);
 VOID SmbcWorkerLeave(VOID);
 
@@ -106,8 +108,9 @@ NTSTATUS SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_P
                              PUCHAR Buffer, ULONG Capacity, PULONG Returned);
 NTSTATUS SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_PARAMS *Params,
                                   PUCHAR Buffer, ULONG Capacity, PULONG Returned);
-VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Information, const char *Text);
-ULONG SmbcEngineRingDump(PSTR Buffer, ULONG Size);
+VOID SmbcEngineRingAdd(PSMB2_UPCALL_HEADER Upcall, NTSTATUS Status, ULONG Information, const char *Text);
+/* what the logon asked for, or without one what everybody did */
+ULONG SmbcEngineRingDump(const LUID *LogonId, PSTR Buffer, ULONG Size);
 VOID SmbcEngineRingWrite(VOID);
 
 /* logon.c: the caller of SmbcLogonConnect holds Session->Lock */
