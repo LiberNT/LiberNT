@@ -146,7 +146,7 @@ if(OpenSSL_FOUND)
         "${tcpip}/ip/stream/initial-rto.c"
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
         "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-    target_include_directories(tcpip_primary PRIVATE stream "${inet}"
+    target_include_directories(tcpip_primary PRIVATE stream "${inet}" "${REACTOS_HOST_SOURCE_ROOT}/sdk/include"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
     target_compile_definitions(tcpip_primary PRIVATE LWIP_HOOK_FILENAME="primary-hooks.h"
         LWIP_TCP_PCB_NUM_EXT_ARGS=1 LWIP_TCP_TIMESTAMPS=1 LWIP_TCP_SACK_OUT=1

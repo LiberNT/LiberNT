@@ -16,7 +16,7 @@
 typedef struct _MP_PRIMARY MP_PRIMARY;
 typedef struct _MP_PATHS MP_PATHS;
 
-#define MP_PATH_COUNT 4
+#define MP_PATH_COUNT LIBERNT_MPTCP_PATHS
 
 typedef struct
 {
@@ -78,6 +78,7 @@ struct _MP_PRIMARY
     u8_t Pinned;
 };
 
+uint64_t MpReceiveSequence(const MP_PRIMARY *State);
 MP_LEG *MpLeg(const struct tcp_pcb *Pcb);
 void MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index);
 MP_PRIMARY *MpLookup(const u8_t *Token);

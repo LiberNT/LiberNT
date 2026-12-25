@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <libernt/mptcp.h>
 #include <lwip/arch.h>
 #include <lwip/err.h>
 #include <lwip/ip_addr.h>
@@ -25,6 +26,7 @@ int MpTcpListenerMatches(const struct tcp_pcb *Listener, int Multipath);
 void MpTcpPassive(struct tcp_pcb_listen *Listener, struct tcp_pcb *Child, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length);
 int MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length, const struct pbuf *Packet);
 int MpTcpEstablished(const struct tcp_pcb *Pcb);
+void MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info);
 u8_t MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base);
 u8_t MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base);
 u32_t *MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);

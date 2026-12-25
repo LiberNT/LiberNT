@@ -481,6 +481,73 @@ Available(MP_PRIMARY *State, unsigned Index)
 }
 
 void
+MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info)
+{
+    MP_LEG *Owner = MpLeg(Pcb);
+    MP_PRIMARY *State = Owner ? Owner->Root : NULL;
+    const MP_CONNECTION *Connection;
+    const u32_t TickUs = TCP_SLOW_INTERVAL * 1000U;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("snapshot output", Info != NULL);
+    memset(Info, 0, sizeof(*Info));
+    if (!State || State->Connection.State != MpEstablished)
+        return;
+
+    Connection = &State->Connection;
+    Info->Established = 1;
+    Info->Checksum = Connection->Checksum;
+    Info->SendNext = Connection->SendNext;
+    Info->SendUna = Connection->SendUna;
+    Info->ReceiveNext = MpReceiveSequence(State);
+    Info->Sent = Connection->SendNext - Connection->Local.Initial - 1 - Connection->SendFin;
+    Info->Received = Info->ReceiveNext - Connection->Remote.Initial - 1 - Connection->ReceiveFin;
+    Info->Acked = Connection->SendUna - Connection->Local.Initial - 1;
+    if (Connection->SendFin && Connection->SendUna == Connection->SendNext)
+        --Info->Acked;
+    memcpy(&Info->Token, Connection->Local.Token, sizeof(Info->Token));
+    Info->Token = lwip_ntohl(Info->Token);
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote); ++i)
+    {
+        Info->Accepted += !!State->Remote[i].Id;
+        Info->Announced += !!State->Local[i].Attempts;
+    }
+    for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+    {
+        const MP_LEG *Leg = &State->Leg[i];
+        const struct tcp_pcb *Path = Leg->Pcb;
+        MP_PATH_INFO *Row;
+
+        if (!Path || Leg->Down || (i != State->Owner && (!State->Paths || !Available(State, i))))
+            continue;
+        LWIP_ASSERT("path index", Leg->Index == i);
+        LWIP_ASSERT("path capacity", Info->Count < LWIP_ARRAYSIZE(Info->Paths));
+        Row = &Info->Paths[Info->Count++];
+        Row->Id = (u8_t)(i + 1);
+        Row->Ipv6 = IP_IS_V6_VAL(Path->local_ip);
+        memcpy(Row->Local, AddressBytes(&Path->local_ip), Row->Ipv6 ? 16 : 4);
+        memcpy(Row->Remote, AddressBytes(&Path->remote_ip), Row->Ipv6 ? 16 : 4);
+        Row->LocalPort = lwip_htons(Path->local_port);
+        Row->RemotePort = lwip_htons(Path->remote_port);
+        Row->Retries = Path->nrtx;
+        Row->Mss = Path->mss;
+        if (Row->Mss)
+        {
+            Row->Cwnd = Path->cwnd / Row->Mss;
+            Row->Ssthresh = Path->ssthresh / Row->Mss;
+            if (TCP_SEQ_GT(Path->snd_nxt, Path->lastack))
+                Row->Unacked = (Path->snd_nxt - Path->lastack + Row->Mss - 1) / Row->Mss;
+        }
+        if (Path->rto > 0)
+            Row->Rto = (u32_t)Path->rto * TickUs;
+        if (Path->sa > 0)
+            Row->Rtt = (u32_t)Path->sa * (TickUs / 8);
+        if (Path->sv > 0)
+            Row->RttVariance = (u32_t)Path->sv * (TickUs / 4);
+    }
+}
+
+void
 MpTcpLost(struct tcp_pcb *Pcb)
 {
     MP_LEG *Leg = MpLeg(Pcb);

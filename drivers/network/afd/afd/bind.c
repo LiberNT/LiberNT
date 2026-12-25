@@ -124,7 +124,11 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         Status = WarmSocketForBind( FCB, BindReq->ShareType );
     AFD_DbgPrint(MID_TRACE,("FCB->Flags %x\n", FCB->Flags));
 
-    if (NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status) && Irp->RequestorMode == KernelMode)
+    {
+        FCB->SharedData.State = SOCKET_STATE_BOUND;
+    }
+    else if (NT_SUCCESS(Status))
     {
         Status = ObOpenObjectByPointer(FCB->AddressFile.Object,
                                        0,

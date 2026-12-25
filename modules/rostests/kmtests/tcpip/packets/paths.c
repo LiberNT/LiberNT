@@ -224,6 +224,13 @@ Receive(void *Context, struct tcp_pcb *Pcb, struct pbuf *Packet, err_t Error)
     else
     {
         Received += pbuf_copy_partial(Packet, Bytes + Received, (u16_t)min(sizeof(Bytes) - Received, Packet->tot_len), 0);
+        if (Received == 1)
+        {
+            MP_SOCKET_INFO Snapshot;
+
+            MpTcpSnapshot(Pcb, &Snapshot);
+            ok(Snapshot.Received == 1, "First byte before ACK: %I64u\n", Snapshot.Received);
+        }
         tcp_recved(Pcb, Packet->tot_len);
         pbuf_free(Packet);
     }
@@ -487,6 +494,12 @@ ExercisePaths(unsigned Scenario)
     REQUIRE(tcp_output(Client) == ERR_OK && Count == 1);
     Deliver(0);
     REQUIRE(Received == 1);
+    {
+        MP_SOCKET_INFO Snapshot;
+
+        MpTcpSnapshot(Server, &Snapshot);
+        REQUIRE(Snapshot.Established && Snapshot.Count == 1 && Snapshot.Received == 1);
+    }
     if (!Count)
         REQUIRE(tcp_send_empty_ack(Server) == ERR_OK);
     REQUIRE(Option(0, 2, 12));

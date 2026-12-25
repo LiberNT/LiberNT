@@ -133,21 +133,30 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     switch (Code)
     {
+        case IOCTL_LIBERNT_MPTCP_QUERY:
+            if (Irp->RequestorMode != KernelMode)
+                return IRPFinish(Irp, STATUS_ACCESS_DENIED);
+            /* Fall through for the common connection lifetime and lock order. */
         case IOCTL_LIBERNT_TCP_IS_MPTCP:
             if (DeviceObject == TCPDeviceObject && PtrToUlong(IrpSp->FileObject->FsContext2) == TDI_CONNECTION_FILE)
             {
                 PTRANSPORT_CONTEXT Transport = IrpSp->FileObject->FsContext;
                 PCONNECTION_ENDPOINT Connection = Transport->Handle.ConnectionContext;
 
-                if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
+                ULONG Size = Code == IOCTL_LIBERNT_MPTCP_QUERY ? sizeof(MP_SOCKET_INFO) : sizeof(ULONG);
+
+                if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Size)
                     return IRPFinish(Irp, STATUS_BUFFER_TOO_SMALL);
                 ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
                 LOCK_TCPIP_CORE();
                 LockObject(Connection);
-                *(PULONG)Irp->AssociatedIrp.SystemBuffer = MpTcpEstablished(Connection->SocketContext);
+                if (Code == IOCTL_LIBERNT_MPTCP_QUERY)
+                    MpTcpSnapshot(Connection->SocketContext, Irp->AssociatedIrp.SystemBuffer);
+                else
+                    *(PULONG)Irp->AssociatedIrp.SystemBuffer = MpTcpEstablished(Connection->SocketContext);
                 UnlockObject(Connection);
                 UNLOCK_TCPIP_CORE();
-                Irp->IoStatus.Information = sizeof(ULONG);
+                Irp->IoStatus.Information = Size;
                 Status = STATUS_SUCCESS;
             }
             break;

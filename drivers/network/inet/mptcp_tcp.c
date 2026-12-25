@@ -239,6 +239,19 @@ Absolute(const MP_PEER *Peer, u32_t Relative, uint64_t Reference)
     return Delta <= INT32_MAX ? Reference + Delta : Reference - (0U - Delta);
 }
 
+uint64_t
+MpReceiveSequence(const MP_PRIMARY *State)
+{
+    const MP_CONNECTION *Connection = &State->Connection;
+    const MP_LEG *PrimaryLeg = &State->Leg[0];
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (State->Paths || Connection->ReceiveFin || PrimaryLeg->Staged)
+        return Connection->ReceiveNext;
+    LWIP_ASSERT("primary receive sequence", PrimaryLeg->Pcb != NULL);
+    return Absolute(&Connection->Remote, PrimaryLeg->Pcb->rcv_nxt - PrimaryLeg->RemoteIsn, Connection->ReceiveNext);
+}
+
 const u8_t *
 MpPayload(const struct pbuf *Packet, u16_t Offset, int Checksum, void **Copy)
 {
