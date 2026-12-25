@@ -5,6 +5,7 @@ extern void func_where_option_errors(void);
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_choice_extended_keys(void);
+extern void func_choice_pipe_input(void);
 extern void func_choice_timeout_values(void);
 extern void func_clip(void);
 extern void func_comp(void);
@@ -13,11 +14,13 @@ extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_fc_text_boundaries(void);
 extern void func_find(void);
+extern void func_find_pipe_input(void);
 extern void func_find_text_detection(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
 extern void func_hvpci(void);
 extern void func_more(void);
+extern void func_more_pipe_input(void);
 extern void func_more_bom_only(void);
 extern void func_reg(void);
 extern void func_replace(void);
@@ -49,6 +52,7 @@ const struct test winetest_testlist[] =
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "choice_extended_keys", func_choice_extended_keys },
+    { "choice_pipe_input", func_choice_pipe_input },
     { "choice_timeout_values", func_choice_timeout_values },
     { "clip", func_clip },
     { "comp", func_comp },
@@ -57,11 +61,13 @@ const struct test winetest_testlist[] =
     { "fc", func_fc },
     { "fc_text_boundaries", func_fc_text_boundaries },
     { "find", func_find },
+    { "find_pipe_input", func_find_pipe_input },
     { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },
     { "hvpci", func_hvpci },
     { "more", func_more },
+    { "more_pipe_input", func_more_pipe_input },
     { "more_bom_only", func_more_bom_only },
     { "reg", func_reg },
     { "replace", func_replace },
