@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <openssl/sha.h>
+#include <openssl/hmac.h>
 #include <lwip/priv/tcp_priv.h>
 #include <lwip/inet_chksum.h>
 #include "mptcp.h"
@@ -23,7 +24,7 @@ static struct netif Link;
 static struct tcp_pcb *Server;
 static ip_addr_t Local, Remote;
 static unsigned char Stream[256];
-static unsigned Received, Closed, Connected;
+static unsigned Received, Closed, Connected, Accepts;
 static int Refuse;
 
 typedef struct
@@ -89,7 +90,8 @@ void MpClear(void *Buffer, size_t Size)
 
 int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_t Size, uint8_t *Hash)
 {
-    HOST_CHECK(!Key && !KeySize);
+    if (Key)
+        return HMAC(EVP_sha256(), Key, (int)KeySize, Bytes, Size, Hash, NULL) != NULL;
     return SHA256(Bytes, Size, Hash) != NULL;
 }
 
@@ -174,6 +176,7 @@ static err_t Accepted(void *Arg, struct tcp_pcb *Pcb, err_t Error)
 {
     HOST_CHECK(!Server && Error == ERR_OK);
     HOST_CHECK(MpTcpEstablished(Pcb));
+    ++Accepts;
     Server = Pcb;
     tcp_recv(Pcb, Receive);
     return ERR_OK;
@@ -416,6 +419,210 @@ CheckSpanning(struct tcp_pcb *Client)
     HOST_CHECK(Received == Length && Server->rcv_nxt == Start + Length);
 }
 
+static struct tcp_pcb *JoinedClient;
+static unsigned Promotions;
+
+static unsigned Reserved;
+
+void MpTcpReleasePort(struct tcp_pcb *Pcb, u16_t Port)
+{
+    HOST_CHECK(Reserved == 1 && Port != 0);
+    --Reserved;
+}
+
+int MpTcpAllowPath(struct tcp_pcb *Pcb, struct tcp_pcb *Child)
+{
+    ++Reserved;
+    return Pcb != NULL && Child != NULL;
+}
+
+int MpTcpPromote(struct tcp_pcb *Pcb, struct tcp_pcb *Child)
+{
+    if (Pcb == Server)
+        Server = Child;
+    else if (Pcb == JoinedClient)
+        JoinedClient = Child;
+    else
+        return 0;
+    ++Promotions;
+    return 1;
+}
+
+static int Join(struct tcp_pcb *Client)
+{
+    FRAME Syn, SynAck, Final, Reply, Duplicate;
+    unsigned AcceptCount = Accepts;
+
+    Count = 0;
+    tcp_nagle_disable(Client);
+    HOST_CHECK(tcp_write(Client, "a", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Client) == ERR_OK && Count == 1);
+    Deliver(Frames[0], 4);
+    HOST_CHECK(Received == 1);
+    if (!Count)
+        HOST_CHECK(tcp_send_empty_ack(Server) == ERR_OK);
+    Deliver(Frames[0], 5);
+    Count = 0;
+    HOST_CHECK(tcp_send_empty_ack(Client) == ERR_OK);
+    Deliver(Frames[0], 2);
+    Count = 0;
+    tcp_fasttmr();
+    HOST_CHECK(Count == 1);
+    if (Count != 1)
+        return 0;
+    Syn = Frames[0];
+    Find(&Syn, 1, 12);
+    HOST_CHECK((TCPH_FLAGS(&Syn.Header) & (TCP_SYN | TCP_ACK)) == TCP_SYN);
+    HOST_CHECK(lwip_ntohs(Syn.Header.src) != Client->local_port);
+    Deliver(Syn, 3);
+    HOST_CHECK(Count == 1);
+    if (!Count)
+        return 0;
+    SynAck = Frames[0];
+    Find(&SynAck, 1, 16);
+    HOST_CHECK(TCPH_FLAGS(&SynAck.Header) == (TCP_SYN | TCP_ACK));
+    Deliver(SynAck, 7);
+    HOST_CHECK(Count == 1);
+    if (!Count)
+        return 0;
+    Final = Frames[0];
+    Find(&Final, 1, 24);
+    Count = 0;
+    tcp_fasttmr();
+    HOST_CHECK(Count == 1);
+    Duplicate = Frames[0];
+    HOST_CHECK(Find(&Duplicate, 1, 24).Size == 24);
+    HOST_CHECK(Duplicate.Header.seqno == Final.Header.seqno && Duplicate.Header.ackno == Final.Header.ackno);
+    Deliver(Final, 13);
+    HOST_CHECK(Count == 1 && Accepts == AcceptCount);
+    if (!Count)
+        return 0;
+    Reply = Frames[0];
+    HOST_CHECK(TCPH_FLAGS(&Reply.Header) == TCP_ACK);
+    Deliver(Final, 10);
+    HOST_CHECK(Count == 1 && Accepts == AcceptCount);
+    if (!Count)
+        return 0;
+    Duplicate = Frames[0];
+    HOST_CHECK(Duplicate.Header.seqno == Reply.Header.seqno && Duplicate.Header.ackno == Reply.Header.ackno);
+    Deliver(Reply, 4);
+    HOST_CHECK(MpTcpEstablished(Client) && MpTcpEstablished(Server));
+    HOST_CHECK(Connected == 1);
+    return 1;
+}
+
+static void CheckPaths(struct tcp_pcb *Client)
+{
+    FRAME First, Other, Ack, Replayed;
+    static const char Text[] = "abcdefghijk";
+    u16_t Port = Client->local_port;
+
+    JoinedClient = Client;
+    if (!Join(Client))
+        return;
+    Count = 0;
+    HOST_CHECK(tcp_write(Client, Text + 1, 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Client) == ERR_OK);
+    HOST_CHECK(tcp_write(Client, Text + 6, 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Client) == ERR_OK && Count == 2);
+    if (Count != 2)
+        return;
+    First = Frames[0];
+    Other = Frames[1];
+    HOST_CHECK(First.Header.src != Other.Header.src);
+    HOST_CHECK(lwip_ntohs(First.Header.src) == Port);
+    Find(&First, 2, 26);
+    Find(&Other, 2, 26);
+    Deliver(Piece(Other, 0, 2, 0), 12);
+    HOST_CHECK(Received == 1 && Count == 1);
+    HOST_CHECK(lwip_ntohl(Frames[0].Header.ackno) == lwip_ntohl(Other.Header.seqno) + 2);
+    Deliver(Piece(Other, 2, 3, 1), 0);
+    HOST_CHECK(Received == 1 && Count == 1);
+    HOST_CHECK(lwip_ntohl(Frames[0].Header.ackno) == lwip_ntohl(Other.Header.seqno) + 5);
+    if (Count)
+    {
+        Ack = Frames[0];
+        Deliver(Ack, 5);
+    }
+    Count = 0;
+    Client->nrtx = 1;
+    tcp_fasttmr();
+    HOST_CHECK(Count >= 1);
+    if (!Count)
+        return;
+    Replayed = Frames[Count - 1];
+    HOST_CHECK(Replayed.Header.src == Other.Header.src);
+    HOST_CHECK(Replayed.Length == TCPH_HDRLEN_BYTES(&Replayed.Header) + 5);
+    Deliver(Replayed, 6);
+    HOST_CHECK(Received == 11 && !memcmp(Stream, Text, 11));
+    Deliver(First, 11);
+    HOST_CHECK(Received == 11 && !memcmp(Stream, Text, 11));
+    HOST_CHECK(Count > 0);
+    if (!Count)
+        return;
+    Ack = Frames[0];
+    Ack.Header.seqno = lwip_htonl(Client->rcv_nxt);
+    TCPH_FLAGS_SET(&Ack.Header, TCP_RST | TCP_ACK);
+    Deliver(Ack, 5);
+    HOST_CHECK(Promotions == 1 && JoinedClient != Client);
+    if (!Promotions)
+        return;
+    HOST_CHECK(MpTcpPort(JoinedClient, 0) == Port && MpTcpPort(JoinedClient, 1) == 443);
+    Count = 0;
+    HOST_CHECK(tcp_write(JoinedClient, "z", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(JoinedClient) == ERR_OK && Count == 1);
+    if (Count)
+        Deliver(Frames[0], 6);
+    HOST_CHECK(Received == 12 && Stream[11] == 'z');
+}
+
+static void CheckClose(struct tcp_pcb *Client)
+{
+    FRAME Ack, Fin;
+    unsigned i;
+    u16_t Original = Client->local_port;
+
+    JoinedClient = Client;
+    if (!Join(Client))
+        return;
+    Count = 0;
+    HOST_CHECK(tcp_write(Client, "b", 1, TCP_WRITE_FLAG_COPY) == ERR_OK && Count == 1);
+    Deliver(Frames[0], 5);
+    HOST_CHECK(Received == 2 && Count == 1);
+    Ack = Frames[0];
+    Deliver(Piece(Ack, 0, 0, 1), 0);
+    HOST_CHECK(!Client->unacked);
+    Count = 0;
+    HOST_CHECK(tcp_shutdown(Client, 0, 1) == ERR_OK);
+    HOST_CHECK(Client->flags & TF_CLOSEPEND);
+    for (i = 0; i < (unsigned)Client->rto * 2 + 2 && !Count; ++i)
+        tcp_fasttmr();
+    HOST_CHECK(Count == 1 && lwip_ntohs(Frames[0].Header.src) != Original);
+    if (!Count)
+        Deliver(Ack, 2);
+    else
+    {
+        Deliver(Frames[0], 7);
+        HOST_CHECK(Count == 1 && Received == 2);
+        Deliver(Frames[0], 6);
+    }
+    Count = 0;
+    tcp_fasttmr();
+    HOST_CHECK(Count == 1 && (TCPH_FLAGS(&Frames[0].Header) & TCP_FIN));
+    if (!Count)
+        return;
+    Deliver(Frames[0], 4);
+    HOST_CHECK(Closed == 1 && Count > 0);
+    HOST_CHECK(Server->rcv_wnd == TCP_WND_MAX(Server));
+    Deliver(Frames[0], 3);
+    HOST_CHECK(Client->state == FIN_WAIT_2);
+    Count = 0;
+    HOST_CHECK(tcp_shutdown(Server, 0, 1) == ERR_OK && Count == 1);
+    Fin = Frames[0];
+    Deliver(Piece(Fin, 0, 0, 1), 4);
+    HOST_CHECK(Client->state != TIME_WAIT || JoinedClient != Client);
+}
+
 int main(void)
 {
     struct tcp_pcb *Listener = tcp_new();
@@ -451,7 +658,22 @@ int main(void)
     CheckSpanning(Client);
     tcp_abandon(Client, 0);
     tcp_abandon(Server, 0);
+    Server = NULL;
+    Connected = Received = Closed = 0;
+    Client = Open(Listener);
+    CheckPaths(Client);
+    tcp_abandon(JoinedClient, 0);
+    tcp_abandon(Server, 0);
+    tcp_fasttmr();
+    Server = NULL;
+    Connected = Received = Closed = 0;
+    Client = Open(Listener);
+    CheckClose(Client);
+    while (tcp_active_pcbs)
+        tcp_abandon(tcp_active_pcbs, 0);
+    while (tcp_tw_pcbs)
+        tcp_abandon(tcp_tw_pcbs, 0);
     HOST_CHECK(tcp_close(Listener) == ERR_OK);
-    HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs);
+    HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs && !Reserved);
     return HOST_CHECK_DONE();
 }

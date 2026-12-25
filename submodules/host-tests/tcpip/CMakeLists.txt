@@ -142,7 +142,7 @@ add_test(NAME tcpip.lifecycle COMMAND tcpip_lifecycle)
 
 find_package(OpenSSL QUIET COMPONENTS Crypto)
 if(OpenSSL_FOUND)
-    add_executable(tcpip_primary primary.c "${inet}/mptcp.c" "${inet}/mptcp_tcp.c" "${inet}/mptcp_wire.c"
+    add_executable(tcpip_primary primary.c "${inet}/mptcp.c" "${inet}/mptcp_tcp.c" "${inet}/mptcp_paths.c" "${inet}/mptcp_wire.c"
         "${tcpip}/ip/stream/initial-rto.c"
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
         "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")

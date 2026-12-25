@@ -12,6 +12,7 @@
 
 #include "precomp.h"
 #include "stream.h"
+#include "../../../inet/mptcp_tcp.h"
 
 static PORT_SET TCPPorts, TCPPorts6;
 
@@ -361,7 +362,7 @@ TCPGetSockAddress(PCONNECTION_ENDPOINT Connection, PTRANSPORT_ADDRESS Address, U
         return STATUS_INVALID_CONNECTION;
     }
     LibIPAddressFromLwip(Remote ? &Pcb->remote_ip : &Pcb->local_ip, &Result);
-    Port = Remote ? Pcb->remote_port : Pcb->local_port;
+    Port = MpTcpPort(Pcb, Remote);
     if (Connection->AddressFile && Connection->AddressFile->Family == TDI_ADDRESS_TYPE_IP6)
         TCPMapToDualStack(&Result);
     UnlockObject(Connection);
@@ -378,7 +379,7 @@ TCPGetSockPort(PCONNECTION_ENDPOINT Connection, PUSHORT Port)
     LockObject(Connection);
     Pcb = Connection->SocketContext;
     if (Pcb)
-        *Port = WH2N(Pcb->local_port);
+        *Port = WH2N(MpTcpPort(Pcb, FALSE));
     UnlockObject(Connection);
     UNLOCK_TCPIP_CORE();
     return Pcb ? STATUS_SUCCESS : STATUS_INVALID_CONNECTION;

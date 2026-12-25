@@ -991,6 +991,9 @@ tcp_recved(struct tcp_pcb *pcb, u16_t len)
   LWIP_ASSERT("don't call tcp_recved for listen-pcbs",
               pcb->state != LISTEN);
 
+#ifdef LWIP_HOOK_TCP_PATH_CREDIT
+  len = LWIP_HOOK_TCP_PATH_CREDIT(pcb, len);
+#endif
   rcv_wnd = (tcpwnd_size_t)(pcb->rcv_wnd + len);
   if ((rcv_wnd > TCP_WND_MAX(pcb)) || (rcv_wnd < pcb->rcv_wnd)) {
     /* window got too big or tcpwnd_size_t overflow */
@@ -1397,6 +1400,9 @@ tcp_slowtmr_start:
     /* If the PCB should be removed, do it. */
     if (pcb_remove) {
       struct tcp_pcb *pcb2;
+#ifdef LWIP_HOOK_TCP_PATH_LOST
+      LWIP_HOOK_TCP_PATH_LOST(pcb);
+#endif
 #if LWIP_CALLBACK_API
       tcp_err_fn err_fn = pcb->errf;
 #endif /* LWIP_CALLBACK_API */
@@ -1508,6 +1514,13 @@ tcp_fasttmr_start:
     if (pcb->last_timer != tcp_timer_ctr) {
       struct tcp_pcb *next;
       pcb->last_timer = tcp_timer_ctr;
+#ifdef LWIP_HOOK_TCP_PATH_TIMER
+      tcp_active_pcbs_changed = 0;
+      LWIP_HOOK_TCP_PATH_TIMER(pcb);
+      if (tcp_active_pcbs_changed) {
+        goto tcp_fasttmr_start;
+      }
+#endif
       /* send delayed ACKs */
       if (pcb->flags & TF_ACK_DELAY) {
         LWIP_DEBUGF(TCP_DEBUG, ("tcp_fasttmr: delayed ACK\n"));
@@ -1849,15 +1862,30 @@ tcp_handle_closepend(void)
  * @param prio priority for the new pcb
  * @return a new tcp_pcb that initially is in state CLOSED
  */
+static struct tcp_pcb *tcp_alloc_internal(u8_t prio, u8_t reclaim);
+
 struct tcp_pcb *
 tcp_alloc(u8_t prio)
+{
+  return tcp_alloc_internal(prio, 1);
+}
+
+/* Optional subflows must never evict a live connection, including their parent. */
+struct tcp_pcb *
+tcp_alloc_spare(u8_t prio)
+{
+  return tcp_alloc_internal(prio, 0);
+}
+
+static struct tcp_pcb *
+tcp_alloc_internal(u8_t prio, u8_t reclaim)
 {
   struct tcp_pcb *pcb;
 
   LWIP_ASSERT_CORE_LOCKED();
 
   pcb = (struct tcp_pcb *)memp_malloc(MEMP_TCP_PCB);
-  if (pcb == NULL) {
+  if ((pcb == NULL) && reclaim) {
     /* Try to send FIN for all pcbs stuck in TF_CLOSEPEND first */
     tcp_handle_closepend();
 

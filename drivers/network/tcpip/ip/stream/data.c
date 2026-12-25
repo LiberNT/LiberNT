@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include "stream.h"
+#include "../../../inet/mptcp_tcp.h"
 #include <lwip/stats.h>
 
 static
@@ -563,6 +564,25 @@ StreamAttach(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb)
     tcp_sent(Pcb, Sent);
     tcp_err(Pcb, TCPFinEventHandler);
     tcp_poll(Pcb, StreamPoll, 2);
+}
+
+int
+MpTcpPromote(PTCP_PCB Owner, PTCP_PCB Child)
+{
+    PCONNECTION_ENDPOINT Connection = Owner->callback_arg;
+    BOOLEAN Live;
+
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(Child->state == ESTABLISHED);
+    if (!Connection || Owner->recv != Receive)
+        return FALSE;
+    LockObject(Connection);
+    Live = Connection->SocketContext == Owner && !Connection->Closing &&
+           (!Connection->SendShutdown || !Connection->ReceiveShutdown);
+    if (Live)
+        StreamAttach(Connection, Child);
+    UnlockObject(Connection);
+    return Live;
 }
 
 VOID

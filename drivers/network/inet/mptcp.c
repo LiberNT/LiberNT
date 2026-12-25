@@ -581,6 +581,47 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
     return ReadMapping(Connection, Input, Data, Size, Mapping, 0);
 }
 
+int
+MpReadSpan(MP_CONNECTION *Connection, MP_MAPPING *Span, const MP_OPTION *Input, const uint8_t *Data,
+           uint16_t Size, uint32_t Relative, MP_MAPPING *Part)
+{
+    MP_MAPPING Map = {0};
+    MP_CONNECTION Next = *Connection;
+    uint32_t Offset, Left;
+
+    if (Input && !ReadMapping(&Next, Input, Data, Size, &Map, !Next.Checksum))
+        return 0;
+    if (!Size)
+    {
+        if (Map.Length && (!Map.Fin || Map.Length != 1 || Map.Relative))
+            return 0;
+        *Part = Map;
+        *Connection = Next;
+        return 1;
+    }
+    if (!Data || (Next.Checksum && !Map.Length))
+        return 0;
+    if (!Map.Length)
+        Map = *Span;
+    Offset = Relative - Map.Relative;
+    if (Offset >= Map.Length || Size > Map.Length - Offset - Map.Fin ||
+        (Span->Length && (Span->Relative != Relative || Span->Sequence != Map.Sequence + Offset ||
+                          Span->Length != Map.Length - Offset || Span->Fin != Map.Fin)))
+        return 0;
+    Left = Map.Length - Offset - Size;
+    Map.Relative = Relative;
+    Map.Sequence += Offset;
+    *Part = Map;
+    Part->Fin = Map.Fin && Left == 1;
+    Part->Length = (uint16_t)(Size + Part->Fin);
+    Map.Sequence += Size;
+    Map.Relative += Size;
+    Map.Length = (uint16_t)(Left - Part->Fin);
+    *Span = Map;
+    *Connection = Next;
+    return 1;
+}
+
 static int
 Before(uint64_t Left, uint64_t Right)
 {
@@ -747,6 +788,7 @@ MpReceive(MP_CONNECTION *Connection, MP_WINDOW *Window, const MP_MAPPING *Mappin
         {
             Window->Data[SlotIndex] = Data[i];
             Window->Present[SlotIndex / 8] |= Mask;
+            ++Window->Buffered;
         }
     }
     if (End > Window->Span)
@@ -788,6 +830,7 @@ MpDrain(MP_WINDOW *Window, uint8_t *Buffer, uint32_t Size)
     }
     Window->Head = Slot(Window, Size);
     Window->Ready -= Size;
+    Window->Buffered -= Size;
     Window->Span -= Size;
     return Size;
 }

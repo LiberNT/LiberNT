@@ -15,6 +15,7 @@ add_library(tcpip MODULE
     mptcp_cng.c
     mptcp_wire.c
     mptcp_tcp.c
+    mptcp_paths.c
     exports.c
     tcpip.rc
     ${CMAKE_CURRENT_BINARY_DIR}/tcpip.def)

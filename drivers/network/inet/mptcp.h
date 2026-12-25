@@ -98,6 +98,7 @@ typedef struct
     uint32_t Capacity;
     uint32_t Head;
     uint32_t Ready;
+    uint32_t Buffered;
     uint32_t Span;
     uint8_t Fin;
 } MP_WINDOW;
@@ -120,6 +121,7 @@ int MpSendInfinite(const MP_CONNECTION *Connection, MP_OPTION *Output);
 int MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input);
 int MpReadPrimary(MP_CONNECTION *Connection, MP_COVERAGE *Coverage, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, uint64_t Sequence, int Fin);
 int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
+int MpReadSpan(MP_CONNECTION *Connection, MP_MAPPING *Span, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, uint32_t Relative, MP_MAPPING *Part);
 int MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size);
 int MpReceive(MP_CONNECTION *Connection, MP_WINDOW *Window, const MP_MAPPING *Mapping, const uint8_t *Data, uint16_t Size);

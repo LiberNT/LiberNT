@@ -437,6 +437,11 @@ tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
   LWIP_ERROR("tcp_write: arg == NULL (programmer violates API)",
              arg != NULL, return ERR_ARG;);
 
+#ifdef LWIP_HOOK_TCP_PATH_WRITE
+  if (LWIP_HOOK_TCP_PATH_WRITE(pcb, arg, len, apiflags, &err)) {
+    return err;
+  }
+#endif
   err = tcp_write_checks(pcb, len);
   if (err != ERR_OK) {
     return err;
@@ -1021,6 +1026,11 @@ tcp_send_fin(struct tcp_pcb *pcb)
 {
   LWIP_ASSERT("tcp_send_fin: invalid pcb", pcb != NULL);
 
+#ifdef LWIP_HOOK_TCP_PATH_DEFER_FIN
+  if (LWIP_HOOK_TCP_PATH_DEFER_FIN(pcb)) {
+    return ERR_MEM;
+  }
+#endif
 #ifdef LWIP_HOOK_TCP_SEPARATE_FIN
   if (LWIP_HOOK_TCP_SEPARATE_FIN(pcb)) {
     return tcp_enqueue_flags(pcb, TCP_FIN);

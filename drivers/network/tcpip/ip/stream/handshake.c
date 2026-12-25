@@ -13,7 +13,8 @@ static BOOLEAN TCPAuthorizeConnect
 ( PCONNECTION_ENDPOINT Connection,
   PIP_ADDRESS LocalAddress,
   PIP_ADDRESS RemoteAddress,
-  USHORT RemotePort )
+  USHORT RemotePort,
+  USHORT LocalPort )
 {
     WFP_SHIM_FLOW Flow;
 
@@ -23,13 +24,44 @@ static BOOLEAN TCPAuthorizeConnect
     Flow.Protocol = IPPROTO_TCP;
     Flow.LocalAddress = DN2H(LocalAddress->Address.IPv4Address);
     Flow.RemoteAddress = DN2H(RemoteAddress->Address.IPv4Address);
-    Flow.LocalPort = WN2H(Connection->AddressFile->Port);
+    Flow.LocalPort = LocalPort;
     Flow.RemotePort = WN2H(RemotePort);
     Flow.Loopback = (Flow.RemoteAddress >> 24) == 127 || Flow.RemoteAddress == Flow.LocalAddress;
     Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
     Flow.ProcessId = Connection->AddressFile->ProcessId;
 
     return WfpShimAuthorizeConnection(&Flow);
+}
+
+void
+MpTcpReleasePort(PTCP_PCB Child, u16_t Port)
+{
+    IP_ADDRESS Local;
+
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(Port);
+    LibIPAddressFromLwip(&Child->local_ip, &Local);
+    TCPFreePortForAddress(&Local, WH2N(Port));
+}
+
+int
+MpTcpAllowPath(PTCP_PCB Owner, PTCP_PCB Child)
+{
+    PCONNECTION_ENDPOINT Connection = Owner->callback_arg;
+    IP_ADDRESS Local, Remote;
+    BOOLEAN Allow;
+
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Connection || Owner->errf != TCPFinEventHandler)
+        return FALSE;
+    LibIPAddressFromLwip(&Owner->local_ip, &Local);
+    LibIPAddressFromLwip(&Owner->remote_ip, &Remote);
+    LockObject(Connection);
+    Allow = Connection->SocketContext == Owner && !Connection->Closing && Connection->AddressFile &&
+            (Local.Type == IP_ADDRESS_V6 || TCPAuthorizeConnect(Connection, &Local, &Remote, WH2N(Owner->remote_port), Child->local_port));
+    UnlockObject(Connection);
+    return Allow && TCPAllocatePortForAddress(&Local, WH2N(Child->local_port)) != (UINT)-1;
 }
 
 static BOOLEAN TCPAuthorizeListen(PCONNECTION_ENDPOINT Connection)
@@ -138,7 +170,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     UnlockObject(File);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Remote->Type == IP_ADDRESS_V4 && !TCPAuthorizeConnect(Connection, &Local, Remote, Port))
+    if (Remote->Type == IP_ADDRESS_V4 && !TCPAuthorizeConnect(Connection, &Local, Remote, Port, WN2H(File->Port)))
         return STATUS_ACCESS_DENIED;
     LibIPAddressToLwip(Remote, &Destination);
     if (ReadBooleanAcquire(&Connection->Multipath))

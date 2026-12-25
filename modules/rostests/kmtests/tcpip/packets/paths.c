@@ -1,0 +1,290 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exchange MPTCP packets through the TCP core and the kernel CNG provider
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <kmt_test.h>
+#include <lwip/priv/tcp_priv.h>
+#include <lwip/inet_chksum.h>
+#include "path_hooks.h"
+
+struct ip_globals ip_data;
+const ip_addr_t ip_addr_any = {0};
+
+typedef struct
+{
+    struct pbuf *Packet;
+    ip_addr_t Source;
+    ip_addr_t Destination;
+} FRAME;
+
+static struct netif Link;
+static FRAME Wire[16];
+static unsigned Count, Allocations, Ports, Accepted, Received;
+static struct tcp_pcb *Server, *Client;
+static volatile LONG Busy;
+static char Bytes[512];
+
+void *MpTestAllocate(size_t Size)
+{
+    void *Buffer = ExAllocatePoolWithTag(NonPagedPool, Size, 'tPMK');
+
+    if (Buffer)
+        ++Allocations;
+    return Buffer;
+}
+
+void *MpTestCalloc(size_t Items, size_t Size)
+{
+    void *Buffer;
+
+    if (!Items || !Size || Items > MAXSIZE_T / Size)
+        return NULL;
+    Buffer = MpTestAllocate(Items * Size);
+    if (Buffer)
+        RtlZeroMemory(Buffer, Items * Size);
+    return Buffer;
+}
+
+void MpTestFree(void *Buffer)
+{
+    if (Buffer)
+    {
+        ASSERT(Allocations);
+        --Allocations;
+        ExFreePoolWithTag(Buffer, 'tPMK');
+    }
+}
+
+struct netif *ip4_route(const ip4_addr_t *Address)
+{
+    return &Link;
+}
+
+struct netif *netif_get_by_index(u8_t Index)
+{
+    return &Link;
+}
+
+u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Interface)
+{
+    return 0;
+}
+
+void tcp_timer_needed(void)
+{
+}
+
+u32_t sys_now(void)
+{
+    return 1;
+}
+
+int MpTcpCoreHeld(void)
+{
+    return Busy && KeGetCurrentIrql() == PASSIVE_LEVEL;
+}
+
+int MpTcpCanHash(void)
+{
+    return MpTcpCoreHeld();
+}
+
+int MpTcpAllowPath(struct tcp_pcb *Owner, struct tcp_pcb *Child)
+{
+    if (Owner != Client || Owner->local_port == Child->local_port)
+        return 0;
+    ++Ports;
+    return 1;
+}
+
+void MpTcpReleasePort(struct tcp_pcb *Child, u16_t Port)
+{
+    ok(Ports == 1 && Port, "unexpected subflow port release\n");
+    --Ports;
+}
+
+int MpTcpPromote(struct tcp_pcb *Owner, struct tcp_pcb *Child)
+{
+    if (Owner != Client)
+        return 0;
+    Client = Child;
+    return 1;
+}
+
+err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
+                    u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Interface)
+{
+    FRAME *Frame;
+
+    if (Count >= RTL_NUMBER_OF(Wire))
+        return ERR_MEM;
+    ok(Interface == &Link && Protocol == IP_PROTO_TCP, "wrong protocol or link\n");
+    ok(inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, Source, Destination) == 0, "bad checksum\n");
+    Frame = &Wire[Count];
+    Frame->Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Packet);
+    if (!Frame->Packet)
+        return ERR_MEM;
+    Frame->Source = *Source;
+    Frame->Destination = *Destination;
+    ++Count;
+    return ERR_OK;
+}
+
+static void
+Deliver(unsigned Index)
+{
+    FRAME Frame = Wire[Index];
+
+    ASSERT(Index < Count);
+    --Count;
+    RtlMoveMemory(Wire + Index, Wire + Index + 1, (Count - Index) * sizeof(FRAME));
+    *ip_current_src_addr() = Frame.Source;
+    *ip_current_dest_addr() = Frame.Destination;
+    tcp_input(Frame.Packet, &Link);
+}
+
+static int
+Option(unsigned Index, u8_t Subtype, u8_t Size)
+{
+    struct tcp_hdr *Header;
+    MP_OPTION Result;
+    u16_t Length;
+
+    if (Index >= Count)
+        return 0;
+    Header = Wire[Index].Packet->payload;
+    Length = TCPH_HDRLEN_BYTES(Header) - TCP_HLEN;
+    return MpFindOption((u8_t *)(Header + 1), Length, NULL, Length, Subtype, &Result) && Result.Size == Size;
+}
+
+static err_t
+Receive(void *Context, struct tcp_pcb *Pcb, struct pbuf *Packet, err_t Error)
+{
+    ok(Pcb == Server && Error == ERR_OK, "wrong endpoint or status\n");
+    if (Packet)
+    {
+        Received += pbuf_copy_partial(Packet, Bytes + Received, (u16_t)min(sizeof(Bytes) - Received, Packet->tot_len), 0);
+        tcp_recved(Pcb, Packet->tot_len);
+        pbuf_free(Packet);
+    }
+    return ERR_OK;
+}
+
+static err_t
+Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
+{
+    ++Accepted;
+    Server = Pcb;
+    tcp_recv(Pcb, Receive);
+    return ERR_OK;
+}
+
+#define REQUIRE(expr) do { int Passed = !!(expr); ok(Passed, "%s failed\n", #expr); if (!Passed) goto Cleanup; } while (0)
+
+void
+TestMptcpPackets(void)
+{
+    struct tcp_pcb *Listener = NULL, *Bound = NULL, *Sibling = NULL, *Other = NULL, *Pcb;
+    ip_addr_t Local, Remote;
+    char Data[256] = {0};
+    u16_t Port;
+
+    if (InterlockedCompareExchange(&Busy, 1, 0))
+    {
+        ok(FALSE, "packet fixture is in use\n");
+        return;
+    }
+    Accepted = Received = 0;
+    Link.mtu = 1500;
+    ip_data.current_input_netif = ip_data.current_netif = &Link;
+    IP_ADDR4(&Local, 192, 0, 2, 1);
+    IP_ADDR4(&Remote, 192, 0, 2, 2);
+    Bound = tcp_new();
+    REQUIRE(Bound && tcp_bind(Bound, &Remote, 443) == ERR_OK);
+    Listener = tcp_listen(Bound);
+    REQUIRE(Listener);
+    Bound = NULL;
+    MpTcpListen(Listener);
+    tcp_accept(Listener, Accept);
+    Client = tcp_new();
+    REQUIRE(Client && MpTcpConnect(Client));
+    REQUIRE(tcp_bind(Client, &Local, 0) == ERR_OK);
+    Port = Client->local_port;
+    REQUIRE(tcp_connect(Client, &Remote, 443, NULL) == ERR_OK && Option(0, 0, 4));
+    Deliver(0);
+    REQUIRE(Option(0, 0, 12));
+    Deliver(0);
+    REQUIRE(Option(0, 0, 20));
+    Deliver(0);
+    REQUIRE(Server && Accepted == 1 && MpTcpEstablished(Client) && MpTcpEstablished(Server));
+    tcp_nagle_disable(Client);
+    REQUIRE(tcp_write(Client, "a", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    REQUIRE(tcp_output(Client) == ERR_OK && Count == 1);
+    Deliver(0);
+    REQUIRE(Received == 1);
+    if (!Count)
+        REQUIRE(tcp_send_empty_ack(Server) == ERR_OK);
+    REQUIRE(Option(0, 2, 12));
+    Deliver(0);
+    REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
+    Deliver(0);
+    tcp_fasttmr();
+    REQUIRE(Count == 1 && Option(0, 1, 12));
+    Deliver(0);
+    REQUIRE(Count == 1 && Option(0, 1, 16));
+    Deliver(0);
+    REQUIRE(Count == 1 && Option(0, 1, 24));
+    Deliver(0);
+    REQUIRE(Count == 1 && Accepted == 1);
+    Deliver(0);
+    for (Pcb = tcp_active_pcbs; Pcb; Pcb = Pcb->next)
+    {
+        if (Pcb != Client && Pcb->remote_port == 443)
+            Sibling = Pcb;
+        if (Pcb != Server && Pcb->local_port == 443)
+            Other = Pcb;
+    }
+    REQUIRE(Sibling && Other && Sibling->local_port != Port && Sibling->local_port == Other->remote_port);
+    REQUIRE(tcp_write(Client, "bcdef", 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    REQUIRE(tcp_write(Client, "ghijk", 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    REQUIRE(Count == 2 && Option(0, 2, 26) && Option(1, 2, 26));
+    REQUIRE(((struct tcp_hdr *)Wire[0].Packet->payload)->src != ((struct tcp_hdr *)Wire[1].Packet->payload)->src);
+    Deliver(1);
+    REQUIRE(Received == 1 && Count == 2);
+    Deliver(1);
+    Client->nrtx = 1;
+    tcp_fasttmr();
+    REQUIRE(Count == 2 && Option(1, 2, 26));
+    Deliver(1);
+    REQUIRE(Received == 11 && RtlEqualMemory(Bytes, "abcdefghijk", 11));
+    Deliver(0);
+    REQUIRE(Received == 11 && Count == 2);
+    ok(Other->rcv_wnd == TCP_WND_MAX(Other), "joined window %u\n", (unsigned)Other->rcv_wnd);
+    ok(Server->rcv_wnd == TCP_WND_MAX(Server), "original window %u\n", (unsigned)Server->rcv_wnd);
+    Deliver(0);
+    Deliver(0);
+    REQUIRE(!Count && !Client->unacked && !Sibling->unacked);
+    Client->snd_wnd = Sibling->snd_wnd = 32;
+    REQUIRE(tcp_write(Client, Data, sizeof(Data), TCP_WRITE_FLAG_COPY) == ERR_OK);
+    ok(Count != 0, "no progress with a short receive window\n");
+Cleanup:
+    while (Count)
+        pbuf_free(Wire[--Count].Packet);
+    if (Bound)
+        tcp_abandon(Bound, 0);
+    if (Client && Client->state == CLOSED)
+        tcp_abandon(Client, 0);
+    while (tcp_active_pcbs)
+        tcp_abandon(tcp_active_pcbs, 0);
+    while (tcp_tw_pcbs)
+        tcp_abandon(tcp_tw_pcbs, 0);
+    if (Listener)
+        tcp_close(Listener);
+    Client = Server = NULL;
+    ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
+    ok(!Allocations, "%u live allocations\n", Allocations);
+    InterlockedExchange(&Busy, 0);
+}

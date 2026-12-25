@@ -5,69 +5,160 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <lwip/priv/tcp_priv.h>
-#include <lwip/mem.h>
-#include <string.h>
-#include "mptcp.h"
-#include "mptcp_tcp.h"
-
-typedef struct
-{
-    MP_CONNECTION Connection;
-    MP_COVERAGE Coverage;
-    MP_OPTION Handshake;
-    u32_t LocalIsn;
-    u32_t RemoteIsn;
-    u8_t Reserved;
-} MP_PRIMARY;
+#include "mptcp_internal.h"
 
 static u8_t Slot = LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID;
 static u8_t ListenerMarker;
+static MP_PRIMARY *Registry[256];
+
+MP_LEG *
+MpLeg(const struct tcp_pcb *Pcb)
+{
+    MP_LEG *Leg;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (!Pcb || Slot == LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID || Pcb->state == LISTEN)
+        return NULL;
+    Leg = tcp_ext_arg_get(Pcb, Slot);
+    LWIP_ASSERT("subflow owner", !Leg || Leg->Pcb == Pcb);
+    return Leg;
+}
 
 static MP_PRIMARY *
 Primary(const struct tcp_pcb *Pcb)
 {
+    MP_LEG *Leg = MpLeg(Pcb);
+
+    return Leg ? Leg->Root : NULL;
+}
+
+MP_PRIMARY *
+MpLookup(const u8_t *Token)
+{
+    MP_PRIMARY *State;
+
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
-    if (!Pcb || Slot == LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID || Pcb->state == LISTEN)
-        return NULL;
-    return tcp_ext_arg_get(Pcb, Slot);
+    for (State = Registry[*Token]; State; State = State->Next)
+    {
+        LWIP_ASSERT("registered connection", State->Registered);
+        if (!memcmp(State->Connection.Local.Token, Token, 4))
+            return State;
+    }
+    return NULL;
+}
+
+static void
+Unregister(MP_PRIMARY *State)
+{
+    MP_PRIMARY **Link;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (!State->Registered)
+        return;
+    Link = &Registry[State->Connection.Local.Token[0]];
+    while (*Link != State)
+    {
+        LWIP_ASSERT("token is present", *Link != NULL);
+        Link = &(*Link)->Next;
+    }
+    *Link = State->Next;
+    State->Registered = 0;
+    State->Next = NULL;
 }
 
 static void
 Destroy(u8_t Id, void *Data)
 {
+    MP_LEG *Leg = Data;
+    MP_PRIMARY *State = Leg->Root;
+
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
-    LWIP_ASSERT("primary slot", Id == Slot);
+    LWIP_ASSERT("subflow slot", Id == Slot);
+    LWIP_ASSERT("attached subflow", Leg->Pcb != NULL);
     LWIP_UNUSED_ARG(Id);
-    LWIP_ASSERT("primary subflow", Data != NULL);
-    MpClear(Data, sizeof(MP_PRIMARY));
-    mem_free(Data);
+    if (Leg->Index == State->Owner)
+        Unregister(State);
+    if (Leg->Index && State->BoundPort)
+    {
+        MpTcpReleasePort(Leg->Pcb, State->BoundPort);
+        State->BoundPort = 0;
+    }
+    Leg->Pcb = NULL;
+    if (State->Paths)
+        MpDetachPath(Leg);
+    if (!State->Leg[0].Pcb && !State->Leg[1].Pcb)
+    {
+        LWIP_ASSERT("retired token", !State->Registered);
+        MpClear(State, sizeof(*State));
+        mem_free(State);
+    }
+}
+
+void
+MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index)
+{
+    static const struct tcp_ext_arg_callbacks Callbacks = {Destroy, NULL};
+    MP_LEG *Leg = &State->Leg[Index];
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("free slot", !Leg->Pcb);
+    if (Slot == LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID)
+        Slot = tcp_ext_arg_alloc_id();
+    Leg->Pcb = Pcb;
+    Leg->Root = State;
+    Leg->Index = Index;
+    tcp_ext_arg_set_callbacks(Pcb, Slot, &Callbacks);
+    tcp_ext_arg_set(Pcb, Slot, Leg);
+}
+
+static void
+ResetPrimary(MP_PRIMARY *State)
+{
+    MP_LEG Original = State->Leg[0];
+
+    LWIP_ASSERT("no joined flow", !State->Paths);
+    Unregister(State);
+    MpClear(State, sizeof(*State));
+    State->Leg[0] = Original;
 }
 
 static int
 Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn)
 {
-    static const struct tcp_ext_arg_callbacks Callbacks = {Destroy, NULL};
     MP_PRIMARY *State = Primary(Pcb);
+    MP_PRIMARY **Bucket;
+    unsigned Attempt;
 
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     LWIP_ASSERT("primary state", Pcb->state == (Syn ? SYN_RCVD : CLOSED));
     if (State)
     {
         LWIP_ASSERT("active retry", !Syn);
-        MpClear(State, sizeof(*State));
+        ResetPrimary(State);
     }
     else
     {
         State = mem_calloc(1, sizeof(*State));
         if (!State)
             return 0;
-        if (Slot == LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID)
-            Slot = tcp_ext_arg_alloc_id();
-        tcp_ext_arg_set_callbacks(Pcb, Slot, &Callbacks);
-        tcp_ext_arg_set(Pcb, Slot, State);
+        MpInstall(State, Pcb, 0);
     }
-    return MpOpen(&State->Connection, Syn, &State->Handshake);
+    for (Attempt = 0; Attempt < 4; ++Attempt)
+    {
+        if (!MpOpen(&State->Connection, Syn, &State->Handshake))
+            return 0;
+        if (!MpLookup(State->Connection.Local.Token))
+        {
+            Bucket = &Registry[State->Connection.Local.Token[0]];
+            State->Next = *Bucket;
+            *Bucket = State;
+            State->Registered = 1;
+            return 1;
+        }
+        ResetPrimary(State);
+    }
+    State->Connection.State = MpFallback;
+    return 0;
 }
 
 int
@@ -105,7 +196,7 @@ MpTcpPassive(struct tcp_pcb_listen *Listener, struct tcp_pcb *Child, const struc
         MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Syn) &&
         MpTcpCanHash() && Attach(Child, &Syn))
     {
-        Primary(Child)->RemoteIsn = Header->seqno;
+        MpLeg(Child)->RemoteIsn = Header->seqno;
     }
 }
 
@@ -114,7 +205,8 @@ MpTcpPending(const struct tcp_pcb *Pcb)
 {
     MP_PRIMARY *State = Primary(Pcb);
 
-    return State && (State->Connection.State == MpSynSent || State->Connection.State == MpSynReceived);
+    return State && (State->Connection.State == MpSynSent || State->Connection.State == MpSynReceived ||
+                     (State->Paths && MpTcpJoined(Pcb) && (Pcb->state == SYN_SENT || Pcb->state == SYN_RCVD)));
 }
 
 int
@@ -133,8 +225,8 @@ Absolute(const MP_PEER *Peer, u32_t Relative, uint64_t Reference)
     return Delta <= INT32_MAX ? Reference + Delta : Reference - (0U - Delta);
 }
 
-static const u8_t *
-Payload(const struct pbuf *Packet, u16_t Offset, int Checksum, void **Copy)
+const u8_t *
+MpPayload(const struct pbuf *Packet, u16_t Offset, int Checksum, void **Copy)
 {
     u16_t Size;
 
@@ -163,7 +255,7 @@ Validate(MP_PRIMARY *State, MP_CONNECTION *Connection, const MP_OPTION *Option, 
     LWIP_ASSERT("negotiated mapping", Connection->State == MpEstablished);
     LWIP_ASSERT("range count", State->Coverage.Count <= LWIP_ARRAYSIZE(State->Coverage.Ranges));
     Sequence = Absolute(&Connection->Remote, Relative, Connection->ReceiveNext);
-    Data = Payload(Packet, 0, Connection->Checksum, &Copy);
+    Data = MpPayload(Packet, 0, Connection->Checksum, &Copy);
     Valid = MpReadPrimary(Connection, &State->Coverage, Option, Data, Packet->tot_len, Sequence, Fin);
     LWIP_ASSERT("range capacity", State->Coverage.Count <= LWIP_ARRAYSIZE(State->Coverage.Ranges));
     if (Copy)
@@ -179,7 +271,7 @@ Revert(struct tcp_pcb *Pcb, MP_PRIMARY *State, int Notify)
     LWIP_ASSERT("established fallback", State->Connection.State == MpEstablished);
     if (Notify && MpSendInfinite(&State->Connection, &Final))
         tcp_ack_now(Pcb);
-    MpClear(State, sizeof(*State));
+    ResetPrimary(State);
     State->Connection.State = MpFallback;
     State->Handshake = Final;
     State->Reserved = 28;
@@ -198,6 +290,8 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
 
     if (!State || State->Connection.State == MpFallback)
         return 1;
+    if (State->Paths)
+        return MpPathInput(MpLeg(Pcb), Header, First, Second, Length, Packet);
     Next = State->Connection;
     Handshake = Next.State == MpSynSent || Next.State == MpSynReceived;
     if (Handshake)
@@ -209,12 +303,12 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option);
         if (!MpConfirm(&Next, &Option, &Reply))
         {
-            MpClear(State, sizeof(*State));
+            ResetPrimary(State);
             State->Connection.State = MpFallback;
             return 1;
         }
         if (Next.Initiator)
-            State->RemoteIsn = Header->seqno;
+            State->Leg[0].RemoteIsn = Header->seqno;
     }
     else
     {
@@ -231,7 +325,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         }
         else if (!Pcb->rcv_wnd || TCP_SEQ_GEQ(Start, Right) || TCP_SEQ_LEQ(End, Pcb->rcv_nxt))
             return 0;
-        Next.ReceiveNext = Absolute(&Next.Remote, Pcb->rcv_nxt - State->RemoteIsn, Next.ReceiveNext);
+        Next.ReceiveNext = Absolute(&Next.Remote, Pcb->rcv_nxt - State->Leg[0].RemoteIsn, Next.ReceiveNext);
         if (!MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option) &&
             !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option))
         {
@@ -248,7 +342,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             }
             if (!Packet->tot_len && !Fin)
                 return 1;
-            if (!Validate(State, &Next, NULL, Packet, Header->seqno - State->RemoteIsn, Fin))
+            if (!Validate(State, &Next, NULL, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin))
                 return 0;
             State->Connection = Next;
             return 1;
@@ -262,10 +356,12 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             return 1;
     }
     if ((!Handshake || Packet->tot_len || Fin) &&
-        !Validate(State, &Next, &Option, Packet, Header->seqno - State->RemoteIsn, Fin))
+        !Validate(State, &Next, &Option, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin))
         return 0;
     if (Handshake)
         State->Handshake = Reply;
+    if (!Handshake && Option.Size && (Option.Bytes[2] >> 4) == 2)
+        State->DssReceived = 1;
     State->Connection = Next;
     return 1;
 }
@@ -280,6 +376,8 @@ MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base)
         return Base;
     if (State->Connection.State == MpFallback)
         return Base + State->Reserved;
+    if (State->Paths)
+        return Base + MpPathLength(MpLeg(Pcb), 0);
     Extra = State->Connection.State == MpEstablished ? 28 : State->Handshake.Size;
     LWIP_ASSERT("TCP option capacity", Base + Extra <= 40);
     return Base + Extra;
@@ -296,6 +394,8 @@ MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base)
 {
     MP_PRIMARY *State = Primary(Pcb);
 
+    if (State && State->Paths)
+        return Base + MpPathLength(MpLeg(Pcb), 1);
     if (State && State->Connection.State == MpFallback)
         return Base + (State->Handshake.Size ? 20 : 0);
     if (!State || State->Connection.State != MpEstablished)
@@ -311,8 +411,8 @@ EncodeData(MP_PRIMARY *State, const struct tcp_hdr *Header, const struct pbuf *P
     u16_t Offset = TCPH_HDRLEN_BYTES(Header);
     u16_t Size = Packet->tot_len - Offset;
     int Fin = !!(TCPH_FLAGS(Header) & TCP_FIN);
-    u32_t Relative = lwip_ntohl(Header->seqno) - State->LocalIsn;
-    u32_t Ack = lwip_ntohl(Header->ackno) - State->RemoteIsn;
+    u32_t Relative = lwip_ntohl(Header->seqno) - State->Leg[0].LocalIsn;
+    u32_t Ack = lwip_ntohl(Header->ackno) - State->Leg[0].RemoteIsn;
     const u8_t *Data;
     void *Copy;
     int Result;
@@ -328,7 +428,7 @@ EncodeData(MP_PRIMARY *State, const struct tcp_hdr *Header, const struct pbuf *P
     Flow.State = MpEstablished;
     Flow.SendNext = Relative;
     Flow.Credit = UINT32_MAX;
-    Data = Payload(Packet, Offset, Next.Checksum, &Copy);
+    Data = MpPayload(Packet, Offset, Next.Checksum, &Copy);
     Result = MpMap(&Next, &Flow, Data, Size, Fin, Output);
     if (Copy)
         mem_free(Copy);
@@ -359,14 +459,19 @@ MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp
     memset(Options, 1, Size);
     if (!(TCPH_FLAGS(Header) & TCP_RST))
     {
-        if (State->Connection.State == MpFallback)
+        if (State->Paths)
+        {
+            if (!MpPathOutput(MpLeg(Pcb), Header, Packet, &Output))
+                return NULL;
+        }
+        else if (State->Connection.State == MpFallback)
         {
             Output = State->Handshake;
             State->Handshake.Size = 0;
         }
         else if (TCPH_FLAGS(Header) & TCP_SYN)
         {
-            State->LocalIsn = lwip_ntohl(Header->seqno);
+            State->Leg[0].LocalIsn = lwip_ntohl(Header->seqno);
             Output = State->Handshake;
         }
         else if (State->Connection.State != MpEstablished)
@@ -376,6 +481,8 @@ MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp
         LWIP_ASSERT("MPTCP option fits", Output.Size <= Size);
         if (Output.Size > Size)
             return NULL;
+        if (Output.Size && (Output.Bytes[2] >> 4) == 2)
+            State->DssSent = 1;
         memcpy(Options, Output.Bytes, Output.Size);
     }
     return Options + Size / 4;

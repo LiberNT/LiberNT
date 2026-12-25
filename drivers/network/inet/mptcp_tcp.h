@@ -1,13 +1,14 @@
 /*
  * PROJECT:     LiberNT TCP/IP protocol driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Multipath TCP hooks for the primary TCP subflow
+ * PURPOSE:     Multipath TCP hooks for TCP control blocks and connection ownership
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
 #include <lwip/arch.h>
+#include <lwip/err.h>
 
 struct tcp_pcb;
 struct tcp_pcb_listen;
@@ -27,6 +28,31 @@ u8_t MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base);
 u8_t MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base);
 u32_t *MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
 
+u16_t MpTcpPort(const struct tcp_pcb *Pcb, int Remote);
+void MpTcpReleasePort(struct tcp_pcb *Child, u16_t Port);
+int MpTcpAllowPath(struct tcp_pcb *Owner, struct tcp_pcb *Child);
+int MpTcpPromote(struct tcp_pcb *Owner, struct tcp_pcb *Child);
+struct tcp_pcb *MpTcpJoin(struct tcp_pcb_listen *Listener, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length);
+void MpTcpTimer(struct tcp_pcb *Pcb);
+void MpTcpLost(struct tcp_pcb *Pcb);
+int MpTcpJoined(const struct tcp_pcb *Pcb);
+int MpTcpPaired(const struct tcp_pcb *Pcb);
+int MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t *Result);
+int MpTcpDeferFin(struct tcp_pcb *Pcb);
+int MpTcpIncrease(struct tcp_pcb *Pcb, u32_t Acked);
+err_t MpTcpDeliver(struct tcp_pcb *Pcb);
+u16_t MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length);
+
+#define LWIP_HOOK_TCP_JOIN MpTcpJoin
+#define LWIP_HOOK_TCP_JOINED MpTcpJoined
+#define LWIP_HOOK_TCP_PATH_TIMER MpTcpTimer
+#define LWIP_HOOK_TCP_PATH_LOST MpTcpLost
+#define LWIP_HOOK_TCP_PATH_WRITE MpTcpWrite
+#define LWIP_HOOK_TCP_PATH_DEFER_FIN MpTcpDeferFin
+#define LWIP_HOOK_TCP_PATH_INCREASE MpTcpIncrease
+#define LWIP_HOOK_TCP_PATH_PAIRED MpTcpPaired
+#define LWIP_HOOK_TCP_PATH_DELIVER MpTcpDeliver
+#define LWIP_HOOK_TCP_PATH_CREDIT MpTcpCredit
 #define LWIP_HOOK_TCP_PASSIVE MpTcpPassive
 #define LWIP_HOOK_TCP_INPUT MpTcpInput
 #define LWIP_HOOK_TCP_ACK_LENGTH MpTcpAckLength

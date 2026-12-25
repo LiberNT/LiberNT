@@ -219,6 +219,7 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     return TRUE;
 }
 
+void TestMptcpPackets(void);
 KMT_MESSAGE_HANDLER TestMptcp;
 
 NTSTATUS
@@ -233,6 +234,7 @@ TestMptcp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T I
     UNREFERENCED_PARAMETER(OutLength);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     CheckExchange(&Client, &Server);
+    TestMptcpPackets();
     MpClear(&Client, sizeof(Client));
     MpClear(&Server, sizeof(Server));
     return STATUS_SUCCESS;
