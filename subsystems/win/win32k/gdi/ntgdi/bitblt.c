@@ -1657,7 +1657,9 @@ GreStretchBltMask(
     INT XOriginMask,
     INT YOriginMask,
     BOOL bNoMirror,
-    GDI_COPY_KIND Kind)
+    GDI_COPY_KIND Kind,
+    PSURFACE Chrome,
+    PSURFACE Backing)
 {
     PDC DCDest;
     PDC DCSrc  = NULL;
@@ -1892,6 +1894,14 @@ GreStretchBltMask(
         if (BitmapSrc == NULL)
             goto failed;
 
+        if (Chrome && BitmapSrc == Backing && BitmapSrc != BitmapDest)
+        {
+            const POINTL Origin = {0, 0};
+
+            IntGdiCompositeChrome(Chrome, Backing, &Origin);
+            BitmapSrc = Chrome;
+        }
+
         /* Create the XLATEOBJ. */
         EXLATEOBJ_vInitXlateFromDCsEx(&exlo, DCSrc, DCDest, dwBackColor);
         XlateObj = &exlo.xlo;
@@ -2007,6 +2017,7 @@ IntGdiStretchBlt(
 {
     BOOL bNoMirror = (dwRop3 & NOMIRRORBITMAP) != 0;
     PREGION prgnExcluded = NULL;
+    PSURFACE Chrome = NULL, Backing = NULL;
     BOOL Ret;
 
     IntCompositionPrepareScreenRead(hDCSrc);
@@ -2014,6 +2025,9 @@ IntGdiStretchBlt(
         prgnExcluded = UserCaptureExcludedRegion(hDCSrc);
 
     dwRop3 = dwRop3 & ~(NOMIRRORBITMAP|CAPTUREBLT);
+
+    if (Kind != GdiCopyStretch && hDCSrc && hDCSrc != hDCDest && (dwRop3 & 0x00FFFFFF) == SRCCOPY)
+        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, &Backing);
 
     Ret = GreStretchBltMask(
                 hDCDest,
@@ -2032,7 +2046,14 @@ IntGdiStretchBlt(
                 0,
                 0,
                 bNoMirror,
-                Kind);
+                Kind,
+                Chrome,
+                Backing);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     if (prgnExcluded != NULL)
     {
