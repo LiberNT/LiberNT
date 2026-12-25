@@ -2632,7 +2632,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     WCMD_parse(parms_start, quals, param1, param2);
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
-    if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
+    if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?')
+#ifdef __LIBERNT__
+        && cmd_index != WCMD_EXIT
+#endif
+       )
     {
         /* this is a help request for a builtin program */
         cmd_index = WCMD_HELP;
@@ -2777,7 +2781,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_change_drive(cmd[0]);
         break;
     case WCMD_EXIT:
+#ifdef __LIBERNT__
+        return_code = WCMD_exit(parms_start);
+#else
         return_code = WCMD_exit();
+#endif
         break;
     default:
         FIXME("Shouldn't happen %d\n", cmd_index);
