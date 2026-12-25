@@ -176,6 +176,44 @@ TestId(VOID)
 }
 
 static VOID
+TestIntegerClass(VOID)
+{
+    /* Windows 11 takes class [63:48], subclass [47:32] and interface [31:24] from a non-package _CLS integer. */
+    static const struct
+    {
+        ULONGLONG Value;
+        PCWSTR Compatible;
+    } Cases[] =
+    {
+        {0x0003000000000000ULL, L"ACPI\\CLS_0003&SUBCLS_0000&PI_00;ACPI\\CLS_0003&SUBCLS_0000"},
+        {0x00ff00ff00000000ULL, L"ACPI\\CLS_00FF&SUBCLS_00FF&PI_00;ACPI\\CLS_00FF&SUBCLS_00FF"},
+        {0, L"ACPI\\CLS_0000&SUBCLS_0000&PI_00;ACPI\\CLS_0000&SUBCLS_0000"},
+        {0x1122334455667788ULL, L"ACPI\\CLS_1122&SUBCLS_3344&PI_55;ACPI\\CLS_1122&SUBCLS_3344"},
+        {0x8001800181ffffffULL, L"ACPI\\CLS_8001&SUBCLS_8001&PI_81;ACPI\\CLS_8001&SUBCLS_8001"},
+        {0x7ffe7ffe7e000000ULL, L"ACPI\\CLS_7FFE&SUBCLS_7FFE&PI_7E;ACPI\\CLS_7FFE&SUBCLS_7FFE"},
+        {0x0000000000ffffffULL, L"ACPI\\CLS_0000&SUBCLS_0000&PI_00;ACPI\\CLS_0000&SUBCLS_0000"},
+        {0x0104000300000000ULL, L"ACPI\\CLS_0104&SUBCLS_0003&PI_00;ACPI\\CLS_0104&SUBCLS_0003"},
+        {0x0004010300000000ULL, L"ACPI\\CLS_0004&SUBCLS_0103&PI_00;ACPI\\CLS_0004&SUBCLS_0103"},
+        {0x0004000300010000ULL, L"ACPI\\CLS_0004&SUBCLS_0003&PI_00;ACPI\\CLS_0004&SUBCLS_0003"},
+        {0x0004000300000001ULL, L"ACPI\\CLS_0004&SUBCLS_0003&PI_00;ACPI\\CLS_0004&SUBCLS_0003"},
+    };
+
+    Set("_HID", Text("LNT0004"));
+    Set("_CLS", Number(0x0004000300000000ULL));
+    CHECK(Read(AmlDevice, "HDAU", 0), L"ACPI\\LNT0004", NULL,
+          L"ACPI\\VEN_LNT&DEV_0004;ACPI\\VEN_LNT&DEV_0004&CLS_0004&SUBCLS_0003&PI_00;"
+          L"ACPI\\VEN_LNT&DEV_0004&CLS_0004&SUBCLS_0003;ACPI\\LNT0004;*LNT0004",
+          L"ACPI\\VEN_LNT&CLS_0004&SUBCLS_0003&PI_00;ACPI\\VEN_LNT&CLS_0004&SUBCLS_0003;ACPI\\VEN_LNT;"
+          L"ACPI\\CLS_0004&SUBCLS_0003&PI_00;ACPI\\CLS_0004&SUBCLS_0003", FALSE);
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        Set("_HID", Text("GFXC"));
+        Set("_CLS", Number(Cases[I].Value));
+        CHECK(Read(AmlDevice, "GFXC", 0), L"ACPI\\GFXC", NULL, L"ACPI\\GFXC;*GFXC", Cases[I].Compatible, FALSE);
+    }
+}
+
+static VOID
 TestForms(VOID)
 {
     Set("_HID", Text("LNTT0001"));
@@ -334,6 +372,7 @@ main(void)
 {
     TestId();
     TestForms();
+    TestIntegerClass();
     TestRaw();
     TestProcessors();
     TestNumbers();

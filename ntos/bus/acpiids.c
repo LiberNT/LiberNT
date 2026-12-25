@@ -94,6 +94,35 @@ LbpInstanceText(const AML_VALUE *Value, PWSTR Text, SIZE_T Capacity)
         Text[I] = LbpIdCharacter(Value->Bytes[I]) && Value->Bytes[I] != '\\' ? Value->Bytes[I] : L'_';
 }
 
+static VOID
+LbpClassText(const AML_VALUE *Value, PBUS_ID_PARTS Parts)
+{
+    ULONG Class, Subclass, Interface;
+
+    ASSERT(!Parts->Class[0]);
+    ASSERT(!Parts->Interface[0]);
+    if (Value->Kind == AmlInteger)
+    {
+        Class = (ULONG)(Value->Number >> 48);
+        Subclass = (USHORT)(Value->Number >> 32);
+        Interface = (UCHAR)(Value->Number >> 24);
+    }
+    else if (Value->Kind == AmlPackage && Value->Size >= 3 && Value->Items[0].Kind == AmlInteger &&
+             Value->Items[1].Kind == AmlInteger && Value->Items[2].Kind == AmlInteger)
+    {
+        Class = (ULONG)Value->Items[0].Number;
+        Subclass = (ULONG)Value->Items[1].Number;
+        Interface = (ULONG)Value->Items[2].Number;
+    }
+    else
+        return;
+
+    C_ASSERT(RTL_NUMBER_OF(Parts->Class) >= RTL_NUMBER_OF(L"CLS_FFFFFFFF&SUBCLS_FFFFFFFF"));
+    C_ASSERT(RTL_NUMBER_OF(Parts->Interface) >= RTL_NUMBER_OF(L"&PI_FFFFFFFF"));
+    RtlStringCchPrintfW(Parts->Class, RTL_NUMBER_OF(Parts->Class), L"CLS_%04X&SUBCLS_%04X", Class, Subclass);
+    RtlStringCchPrintfW(Parts->Interface, RTL_NUMBER_OF(Parts->Interface), L"&PI_%02X", Interface);
+}
+
 static NTSTATUS
 LbpProcessorValue(HANDLE Key, PCWSTR Name, PWSTR Text)
 {
@@ -442,13 +471,8 @@ LbpReadNames(AML_CONTEXT *Context, AML_NODE *Node, PBUS_NAMES *Names)
             RtlStringCchPrintfW(Parts->Subsystem, RTL_NUMBER_OF(Parts->Subsystem), L"&SUBSYS_%ws", Text);
         if (LbpValue(Context, Node, "_HRV", &Value) && Value.Kind == AmlInteger)
             RtlStringCchPrintfW(Parts->Revision, RTL_NUMBER_OF(Parts->Revision), L"&REV_%04X", (ULONG)Value.Number);
-        if (LbpValue(Context, Node, "_CLS", &Value) && Value.Kind == AmlPackage && Value.Size >= 3 &&
-            Value.Items[0].Kind == AmlInteger && Value.Items[1].Kind == AmlInteger && Value.Items[2].Kind == AmlInteger)
-        {
-            RtlStringCchPrintfW(Parts->Class, RTL_NUMBER_OF(Parts->Class), L"CLS_%04X&SUBCLS_%04X",
-                                (ULONG)Value.Items[0].Number, (ULONG)Value.Items[1].Number);
-            RtlStringCchPrintfW(Parts->Interface, RTL_NUMBER_OF(Parts->Interface), L"&PI_%02X", (ULONG)Value.Items[2].Number);
-        }
+        if (LbpValue(Context, Node, "_CLS", &Value))
+            LbpClassText(&Value, Parts);
         if (!LbpValue(Context, Node, "_CID", &Parts->Compatible))
             RtlZeroMemory(&Parts->Compatible, sizeof(Parts->Compatible));
         Parts->Processor = !_wcsicmp(Parts->Id, L"ACPI0007");
