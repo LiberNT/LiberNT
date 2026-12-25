@@ -6634,7 +6634,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                       (Request.Flags & DWM_DX_PUBLISH_UNSCALED)) &&
                      (Request.Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT))) ||
                     ((Request.Flags & DWM_DX_PUBLISH_FLIP) &&
-                     !(Request.Flags & DWM_DX_PUBLISH_RETAINED)) ||
+                     (!(Request.Flags & DWM_DX_PUBLISH_RETAINED) || (Request.Flags & DWM_DX_PUBLISH_LAYER))) ||
                     ((Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) &&
                      ((Request.Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT)) ||
                       Request.SourceWidth == 0 || Request.SourceHeight == 0 ||
