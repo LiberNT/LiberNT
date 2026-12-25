@@ -19,8 +19,17 @@ static struct _TEST_PEB { HANDLE ProcessHeap; } TestPeb = { (HANDLE)(ULONG_PTR)0
 
 #include <hostcheck.h>
 
-/* What the class driver of the disk under test answers, and what GetDriverName asked for */
-static BOOLEAN ScsiAddressAnswered;
+/* What the class driver of the disk under test answers IOCTL_SCSI_GET_ADDRESS with */
+enum
+{
+    ScsiFull,        /* a complete SCSI_ADDRESS, the way a SCSI disk answers */
+    ScsiUnsupported, /* the request refused, the way sffdisk.sys answers for an SD or eMMC disk */
+    ScsiIoError,     /* an unrelated I/O failure of the query */
+    ScsiShort        /* success, but with fewer bytes returned than a SCSI_ADDRESS */
+};
+static ULONG ScsiAnswer;
+
+/* What GetDriverName asked for */
 static ULONG ScsiPortQueries;
 static WCHAR LastScsiPortKey[64];
 static ULONG SectorReads;
@@ -109,11 +118,16 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE FileHandle,
         case IOCTL_SCSI_GET_ADDRESS:
         {
             PSCSI_ADDRESS Address = OutputBuffer;
-            if (!ScsiAddressAnswered)
+            if (ScsiAnswer == ScsiUnsupported)
             {
                 /* The class driver of an SD or eMMC disk does not implement it */
                 IoStatusBlock->Status = STATUS_INVALID_DEVICE_REQUEST;
                 return STATUS_INVALID_DEVICE_REQUEST;
+            }
+            if (ScsiAnswer == ScsiIoError)
+            {
+                IoStatusBlock->Status = STATUS_IO_DEVICE_ERROR;
+                return STATUS_IO_DEVICE_ERROR;
             }
             HOST_CHECK(OutputBufferLength >= sizeof(*Address));
             Address->PortNumber = 1;
@@ -121,7 +135,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE FileHandle,
             Address->TargetId = 0;
             Address->Lun = 0;
             IoStatusBlock->Status = STATUS_SUCCESS;
-            IoStatusBlock->Information = sizeof(*Address);
+            IoStatusBlock->Information = ScsiAnswer == ScsiShort ? sizeof(ULONG) : sizeof(*Address);
             return STATUS_SUCCESS;
         }
         case IOCTL_DISK_GET_LENGTH_INFO:
@@ -187,9 +201,9 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG RelativeTo,
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
-static VOID RunDisk(ULONG DiskNumber, BOOLEAN Scsi)
+static VOID RunDisk(ULONG DiskNumber, ULONG Answer)
 {
-    ScsiAddressAnswered = Scsi;
+    ScsiAnswer = Answer;
     ScsiPortQueries = 0;
     LastScsiPortKey[0] = L'\0';
     LiveCount = 0;
@@ -215,8 +229,9 @@ static PDISKENTRY ListedDisk(VOID)
     return CONTAINING_RECORD(DiskListHead.Flink, DISKENTRY, ListEntry);
 }
 
-/* The SD card case: the disk stays in the list, and no SCSI address is invented for it */
-static VOID CheckDiskWithoutAddress(VOID)
+/* A disk the query refused, failed unrelated to the query, or answered too short: it is listed,
+   with no address claimed for it and the driver name left unqueried. */
+static VOID CheckDiskWithoutAddress(ULONG DiskNumber)
 {
     PDISKENTRY DiskEntry;
     ULONG Index;
@@ -228,7 +243,7 @@ static VOID CheckDiskWithoutAddress(VOID)
         return;
     }
 
-    HOST_CHECK(DiskEntry->DiskNumber == 1);
+    HOST_CHECK(DiskEntry->DiskNumber == DiskNumber);
     HOST_CHECK(DiskEntry->HasScsiAddress == FALSE);
     HOST_CHECK(DiskEntry->Port == 0);
     HOST_CHECK(DiskEntry->PathId == 0);
@@ -244,7 +259,7 @@ static VOID CheckDiskWithoutAddress(VOID)
         HOST_CHECK(LivePointers[Index] == DiskEntry || LivePointers[Index] == DiskEntry->LayoutBuffer);
 }
 
-/* The SCSI disk case: the same call keeps the address it was given */
+/* A SCSI disk: the same call keeps the address it was given. */
 static VOID CheckScsiDisk(VOID)
 {
     PDISKENTRY DiskEntry;
@@ -267,11 +282,23 @@ static VOID CheckScsiDisk(VOID)
 
 int main(void)
 {
-    RunDisk(1, FALSE);
-    CheckDiskWithoutAddress();
+    /* The SD card: it stays in the list, and no SCSI address is invented for it */
+    RunDisk(1, ScsiUnsupported);
+    CheckDiskWithoutAddress(1);
 
-    RunDisk(0, TRUE);
+    /* The SCSI disk: the same call keeps the address it was given */
+    RunDisk(0, ScsiFull);
     CheckScsiDisk();
+
+    /* A query that fails for an unrelated reason: an I/O error, not a refusal;
+       the disk is still listed with no address, but as itself, not as SD or eMMC */
+    RunDisk(3, ScsiIoError);
+    CheckDiskWithoutAddress(3);
+
+    /* A query that succeeds but returns fewer bytes than a SCSI_ADDRESS: the
+       partial answer must not be read as an address */
+    RunDisk(4, ScsiShort);
+    CheckDiskWithoutAddress(4);
 
     return HOST_CHECK_DONE();
 }
