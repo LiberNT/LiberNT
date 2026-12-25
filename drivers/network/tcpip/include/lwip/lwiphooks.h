@@ -9,6 +9,7 @@
 
 #include "lwip/err.h"
 #include "../../../inet/mptcp.h"
+#include "../../../inet/mptcp_tcp.h"
 
 struct tcp_pcb;
 struct tcp_hdr;

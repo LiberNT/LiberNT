@@ -85,13 +85,23 @@ OpenEndpoint(PDEVICE_OBJECT Device, PIRP Irp, PTDI_REQUEST Request, PULONG Kind)
     if (Attributes->EaNameLength == TDI_CONNECTION_CONTEXT_LENGTH &&
         RtlEqualMemory(Attributes->EaName, TdiConnectionContext, TDI_CONNECTION_CONTEXT_LENGTH))
     {
+        UNICODE_STRING Suffix = RTL_CONSTANT_STRING(L"\\262");
+        NTSTATUS Status;
         PVOID Client;
 
         if (Device != TCPDeviceObject || Attributes->EaValueLength != sizeof(Client))
             return STATUS_INVALID_PARAMETER;
         RtlCopyMemory(&Client, Value, sizeof(Client));
         *Kind = TDI_CONNECTION_FILE;
-        return FileOpenConnection(Request, Client);
+        Status = FileOpenConnection(Request, Client);
+        if (NT_SUCCESS(Status))
+        {
+            PCONNECTION_ENDPOINT Connection = Request->Handle.ConnectionContext;
+
+            ASSERT(Connection != NULL);
+            WriteBooleanRelease(&Connection->Multipath, RtlEqualUnicodeString(&Stack->FileObject->FileName, &Suffix, FALSE));
+        }
+        return Status;
     }
     if (Attributes->EaNameLength != TDI_TRANSPORT_ADDRESS_LENGTH ||
         !RtlEqualMemory(Attributes->EaName, TdiTransportAddress, TDI_TRANSPORT_ADDRESS_LENGTH))

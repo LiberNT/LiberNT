@@ -67,6 +67,7 @@
 
 #define LWIP_HOOK_IP6_WEAK_SEND(src) LibIP6WeakSend(src)
 
+#define LWIP_TCP_PCB_NUM_EXT_ARGS       1
 #define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) LibTCPWfpInPacket(pcb, hdr)
 #define LWIP_HOOK_TCP_INITIAL_RTO(pcb) LibTCPInitialRto(pcb)
 

@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include "stream.h"
+#include "../../../inet/mptcp_tcp.h"
 
 static BOOLEAN TCPAuthorizeConnect
 ( PCONNECTION_ENDPOINT Connection,
@@ -84,6 +85,19 @@ BindEndpoint(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Local, BOOLEAN AnyFami
     return STATUS_SUCCESS;
 }
 
+int
+MpTcpCoreHeld(void)
+{
+    return LibTCPCoreHeld();
+}
+
+int
+MpTcpCanHash(void)
+{
+    ASSERT(LibTCPCoreHeld());
+    return KeGetCurrentIrql() == PASSIVE_LEVEL;
+}
+
 static NTSTATUS
 StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, PSTREAM_REQUEST Request)
 {
@@ -127,6 +141,13 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     if (Remote->Type == IP_ADDRESS_V4 && !TCPAuthorizeConnect(Connection, &Local, Remote, Port))
         return STATUS_ACCESS_DENIED;
     LibIPAddressToLwip(Remote, &Destination);
+    if (ReadBooleanAcquire(&Connection->Multipath))
+    {
+        if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+            return STATUS_INVALID_DEVICE_STATE;
+        if (!MpTcpConnect(Connection->SocketContext))
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
     Status = StreamQueue(Connection, &Connection->ConnectRequest, Request);
     if (Status != STATUS_PENDING)
         return Status;
@@ -184,7 +205,7 @@ StreamConnected(PVOID Context, PTCP_PCB Pcb, err_t Error)
 }
 
 static NTSTATUS
-CreateListener(PADDRESS_FILE File)
+CreateListener(PADDRESS_FILE File, BOOLEAN Multipath)
 {
     PCONNECTION_ENDPOINT Listener;
     PTCP_PCB Pcb;
@@ -217,6 +238,8 @@ CreateListener(PADDRESS_FILE File)
         if (Listening)
         {
             Listener->SocketContext = Listening;
+            if (Multipath)
+                MpTcpListen(Listening);
             tcp_arg(Listening, Listener);
             tcp_accept(Listening, StreamAccepted);
             ReferenceObject(File);
@@ -431,9 +454,15 @@ TCPPostListen(PCONNECTION_ENDPOINT Connection, PTDI_REQUEST_KERNEL Parameters,
     File = Connection->AddressFile;
     if (File && !Connection->Closing)
     {
+        BOOLEAN Multipath = ReadBooleanAcquire(&Connection->Multipath);
+
         LockObject(File);
-        Status = File->Listener ? STATUS_SUCCESS : CreateListener(File);
-        Listener = File->Listener;
+        if (!File->Listener)
+            Status = CreateListener(File, Multipath);
+        else if (MpTcpListenerMatches(File->Listener->SocketContext, Multipath))
+            Status = STATUS_SUCCESS;
+        if (NT_SUCCESS(Status))
+            Listener = File->Listener;
         UnlockObject(File);
     }
     UnlockObject(Connection);

@@ -142,6 +142,20 @@ add_test(NAME tcpip.lifecycle COMMAND tcpip_lifecycle)
 
 find_package(OpenSSL QUIET COMPONENTS Crypto)
 if(OpenSSL_FOUND)
+    add_executable(tcpip_primary primary.c "${inet}/mptcp.c" "${inet}/mptcp_tcp.c" "${inet}/mptcp_wire.c"
+        "${tcpip}/ip/stream/initial-rto.c"
+        "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
+        "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+    target_include_directories(tcpip_primary PRIVATE stream "${inet}"
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+    target_compile_definitions(tcpip_primary PRIVATE LWIP_HOOK_FILENAME="primary-hooks.h"
+        LWIP_TCP_PCB_NUM_EXT_ARGS=1 LWIP_TCP_TIMESTAMPS=1 LWIP_TCP_SACK_OUT=1
+        NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+        MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+    target_link_libraries(tcpip_primary PRIVATE OpenSSL::Crypto)
+    target_compile_features(tcpip_primary PRIVATE c_std_11)
+    add_test(NAME tcpip.primary COMMAND tcpip_primary)
+
     add_executable(tcpip_mptcp mptcp.c "${inet}/mptcp.c")
     target_include_directories(tcpip_mptcp PRIVATE "${inet}")
     target_link_libraries(tcpip_mptcp PRIVATE OpenSSL::Crypto)

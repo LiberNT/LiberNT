@@ -256,6 +256,7 @@ typedef struct _CONNECTION_ENDPOINT {
     LIST_ENTRY PacketQueue;    /* Queued received packets waiting to be processed */
 
     /* Socket state */
+    volatile BOOLEAN Multipath;
     BOOLEAN SendShutdown;
     BOOLEAN ReceiveShutdown;
     NTSTATUS ReceiveShutdownStatus;

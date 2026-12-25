@@ -309,6 +309,11 @@ tcp_write_checks(struct tcp_pcb *pcb, u16_t len)
 {
   LWIP_ASSERT("tcp_write_checks: invalid pcb", pcb != NULL);
 
+#ifdef LWIP_HOOK_TCP_HANDSHAKE_PENDING
+  if ((pcb->state == SYN_SENT || pcb->state == SYN_RCVD) && LWIP_HOOK_TCP_HANDSHAKE_PENDING(pcb)) {
+    return ERR_CONN;
+  }
+#endif
   /* connection is in invalid state for data transmission? */
   if ((pcb->state != ESTABLISHED) &&
       (pcb->state != CLOSE_WAIT) &&
@@ -1016,6 +1021,11 @@ tcp_send_fin(struct tcp_pcb *pcb)
 {
   LWIP_ASSERT("tcp_send_fin: invalid pcb", pcb != NULL);
 
+#ifdef LWIP_HOOK_TCP_SEPARATE_FIN
+  if (LWIP_HOOK_TCP_SEPARATE_FIN(pcb)) {
+    return tcp_enqueue_flags(pcb, TCP_FIN);
+  }
+#endif
   /* first, try to add the fin to the last unsent segment */
   if (pcb->unsent != NULL) {
     struct tcp_seg *last_unsent;
@@ -1577,6 +1587,9 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
 
 #ifdef LWIP_HOOK_TCP_OUT_ADD_TCPOPTS
   opts = LWIP_HOOK_TCP_OUT_ADD_TCPOPTS(seg->p, seg->tcphdr, pcb, opts);
+  if (!opts) {
+    return ERR_MEM;
+  }
 #endif
   LWIP_ASSERT("options not filled", (u8_t *)opts == ((u8_t *)(seg->tcphdr + 1)) + LWIP_TCP_OPT_LENGTH_SEGMENT(seg->flags, pcb));
 
@@ -1923,7 +1936,7 @@ tcp_output_fill_options(const struct tcp_pcb *pcb, struct pbuf *p, u8_t optflags
 
   LWIP_UNUSED_ARG(pcb);
   LWIP_UNUSED_ARG(sacks_len);
-  LWIP_ASSERT("options not filled", (u8_t *)opts == ((u8_t *)(tcphdr + 1)) + sacks_len * 4 + LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb));
+  LWIP_ASSERT("options not filled", (u8_t *)opts == (u8_t *)tcphdr + TCPH_HDRLEN_BYTES(tcphdr));
   LWIP_UNUSED_ARG(optflags); /* for LWIP_NOASSERT */
   LWIP_UNUSED_ARG(opts); /* for LWIP_NOASSERT */
 }
@@ -2118,7 +2131,11 @@ tcp_send_empty_ack(struct tcp_pcb *pcb)
     optflags = TF_SEG_OPTS_TS;
   }
 #endif
+#ifdef LWIP_HOOK_TCP_ACK_LENGTH
+  optlen = LWIP_HOOK_TCP_ACK_LENGTH(pcb, LWIP_TCP_OPT_LENGTH(optflags));
+#else
   optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb);
+#endif
 
 #if LWIP_TCP_SACK_OUT
   /* For now, SACKs are only sent with empty ACKs */

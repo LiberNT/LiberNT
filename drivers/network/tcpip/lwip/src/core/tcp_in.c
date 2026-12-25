@@ -745,6 +745,9 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
 
     /* Parse any options in the SYN. */
     tcp_parseopt(npcb);
+#ifdef LWIP_HOOK_TCP_PASSIVE
+    LWIP_HOOK_TCP_PASSIVE(pcb, npcb, tcphdr, tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen);
+#endif
     npcb->snd_wnd = tcphdr->wnd;
     npcb->snd_wnd_max = npcb->snd_wnd;
 
@@ -914,6 +917,14 @@ tcp_process(struct tcp_pcb *pcb)
     }
   }
 
+#ifdef LWIP_HOOK_TCP_INPUT
+  if (pcb->state >= ESTABLISHED &&
+      !LWIP_HOOK_TCP_INPUT(pcb, tcphdr, tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen, inseg.p)) {
+    tcp_ack_now(pcb);
+    return ERR_OK;
+  }
+#endif
+
   /* Do different things depending on the TCP state. */
   switch (pcb->state) {
     case SYN_SENT:
@@ -923,6 +934,11 @@ tcp_process(struct tcp_pcb *pcb)
       /* received SYN ACK with expected sequence number? */
       if ((flags & TCP_ACK) && (flags & TCP_SYN)
           && (ackno == pcb->lastack + 1)) {
+#ifdef LWIP_HOOK_TCP_INPUT
+        if (!LWIP_HOOK_TCP_INPUT(pcb, tcphdr, tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen, inseg.p)) {
+          return ERR_OK;
+        }
+#endif
         pcb->rcv_nxt = seqno + 1;
         pcb->rcv_ann_right_edge = pcb->rcv_nxt;
         pcb->lastack = ackno;
@@ -997,6 +1013,11 @@ tcp_process(struct tcp_pcb *pcb)
       } else if (flags & TCP_ACK) {
         /* expected ACK number? */
         if (TCP_SEQ_BETWEEN(ackno, pcb->lastack + 1, pcb->snd_nxt)) {
+#ifdef LWIP_HOOK_TCP_INPUT
+          if (!LWIP_HOOK_TCP_INPUT(pcb, tcphdr, tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen, inseg.p)) {
+            return ERR_OK;
+          }
+#endif
           pcb->state = ESTABLISHED;
           LWIP_DEBUGF(TCP_DEBUG, ("TCP connection established %"U16_F" -> %"U16_F".\n", inseg.tcphdr->src, inseg.tcphdr->dest));
 #if LWIP_CALLBACK_API || TCP_LISTEN_BACKLOG
