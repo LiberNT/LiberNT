@@ -17,4 +17,5 @@ TREE [drive:][path] [/F] [/A]\n\
     IDS_INVALID_PATH "Invalid path - %1\n"
     IDS_INVALID_SWITCH "Invalid switch - %1\n"
     IDS_TOO_MANY_PARAMETERS "Too many parameters - %1\n"
+    IDS_PARAMETER_FORMAT "Parameter format not correct - %1\n"
 END
