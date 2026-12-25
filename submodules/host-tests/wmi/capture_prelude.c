@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <sched.h>
 #include <stdio.h>
+#include <pthread.h>
 
 typedef void VOID;
 typedef void *PVOID;
@@ -38,6 +39,13 @@ typedef struct _KTIMER { long opaque; } KTIMER;
 typedef struct _KDPC { long opaque; } KDPC, *PKDPC;
 typedef struct _WORK_QUEUE_ITEM { long opaque; } WORK_QUEUE_ITEM;
 typedef struct _KEVENT { volatile LONG Signaled; } KEVENT;
+typedef struct _EX_RUNDOWN_REF
+{
+    pthread_mutex_t Mutex;
+    pthread_cond_t Condition;
+    int Count;
+    int Rundown;
+} EX_RUNDOWN_REF, *PEX_RUNDOWN_REF;
 typedef struct _ETW_SESSION_ENABLE { ULONG LoggerId; } ETW_SESSION_ENABLE, *PETW_SESSION_ENABLE;
 
 typedef struct _ETWP_PERIODIC_CAPTURE
@@ -45,11 +53,12 @@ typedef struct _ETWP_PERIODIC_CAPTURE
     KTIMER Timer;
     KDPC Dpc;
     WORK_QUEUE_ITEM WorkItem;
-    KEVENT Idle;
+    EX_RUNDOWN_REF Rundown;
     volatile LONG WorkQueued;
     ULONG LoggerId;
     ULONG ProviderCount;
     GUID Providers[ETW_PERIODIC_CAPTURE_MAXIMUM_PROVIDERS];
+    KEVENT Idle;
 } ETWP_PERIODIC_CAPTURE, *PETWP_PERIODIC_CAPTURE;
 
 /* ---- verification shim state ---- */
@@ -130,6 +139,47 @@ static inline NTSTATUS KeWaitForSingleObject(KEVENT *Event, int reason, int mode
 static inline int KeCancelTimer(KTIMER *t) { (void)t; return 1; }
 static inline VOID KeFlushQueuedDpcs(void) {}
 static inline VOID ExQueueWorkItem(WORK_QUEUE_ITEM *i, int q) { (void)i; (void)q; }
+static inline VOID KeMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+static inline VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF Rundown)
+{
+    pthread_mutex_init(&Rundown->Mutex, NULL);
+    pthread_cond_init(&Rundown->Condition, NULL);
+    Rundown->Count = 0;
+    Rundown->Rundown = 0;
+}
+
+static inline int ExAcquireRundownProtection(PEX_RUNDOWN_REF Rundown)
+{
+    int acquired = 0;
+    pthread_mutex_lock(&Rundown->Mutex);
+    if (!Rundown->Rundown)
+    {
+        Rundown->Count++;
+        acquired = 1;
+    }
+    pthread_mutex_unlock(&Rundown->Mutex);
+    return acquired;
+}
+
+static inline VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF Rundown)
+{
+    ShimAccess((volatile void *)Rundown);
+    pthread_mutex_lock(&Rundown->Mutex);
+    Rundown->Count--;
+    if (Rundown->Count == 0)
+        pthread_cond_broadcast(&Rundown->Condition);
+    pthread_mutex_unlock(&Rundown->Mutex);
+}
+
+static inline VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF Rundown)
+{
+    pthread_mutex_lock(&Rundown->Mutex);
+    Rundown->Rundown = 1;
+    while (Rundown->Count != 0)
+        pthread_cond_wait(&Rundown->Condition, &Rundown->Mutex);
+    pthread_mutex_unlock(&Rundown->Mutex);
+}
 
 static inline VOID ExFreePoolWithTag(void *p, ULONG tag)
 {

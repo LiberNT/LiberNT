@@ -59,8 +59,10 @@ main(void)
 
     ShimCapture = &Capture;
     Capture.ProviderCount = 0;
+    ExInitializeRundownProtection(&Capture.Rundown);
+    if (!ExAcquireRundownProtection(&Capture.Rundown))
+        return 2;
     Capture.WorkQueued = 1; /* one generation in flight, as after the DPC queued it */
-    Capture.Idle.Signaled = 0;
 
     __atomic_store_n(&ArmHook, 1, __ATOMIC_SEQ_CST);
     if (pthread_create(&Worker, NULL, WorkerThread, &Capture) != 0)
@@ -88,6 +90,7 @@ main(void)
             clock_gettime(CLOCK_MONOTONIC, &Now);
             if ((Now.tv_sec - Start.tv_sec) * 1000000000L + (Now.tv_nsec - Start.tv_nsec) > 2000000000L)
                 break;
+            sched_yield();
         }
     }
     LONG FreedWhileWorkerPaused = __atomic_load_n(&ShimFreed, __ATOMIC_SEQ_CST);
