@@ -202,16 +202,32 @@ static VOID RunDisk(ULONG DiskNumber, BOOLEAN Scsi)
     AddDiskToList((HANDLE)(ULONG_PTR)0x100, DiskNumber);
 }
 
-int main(void)
+/* The entry AddDiskToList put first in the list, or NULL when it put none. The empty list is
+   reported here and the caller must return: CONTAINING_RECORD of the list head itself would
+   inspect a disk entry that does not exist. */
+static PDISKENTRY ListedDisk(VOID)
+{
+    HOST_CHECK(DiskListHead.Flink != &DiskListHead);
+    if (DiskListHead.Flink == &DiskListHead)
+    {
+        return NULL;
+    }
+    return CONTAINING_RECORD(DiskListHead.Flink, DISKENTRY, ListEntry);
+}
+
+/* The SD card case: the disk stays in the list, and no SCSI address is invented for it */
+static VOID CheckDiskWithoutAddress(VOID)
 {
     PDISKENTRY DiskEntry;
     ULONG Index;
 
-    /* The SD card: it stays in the list, and no SCSI address is invented for it */
-    RunDisk(1, FALSE);
     HOST_CHECK(SectorReads == 1);
-    HOST_CHECK(DiskListHead.Flink != &DiskListHead);
-    DiskEntry = CONTAINING_RECORD(DiskListHead.Flink, DISKENTRY, ListEntry);
+    DiskEntry = ListedDisk();
+    if (DiskEntry == NULL)
+    {
+        return;
+    }
+
     HOST_CHECK(DiskEntry->DiskNumber == 1);
     HOST_CHECK(DiskEntry->HasScsiAddress == FALSE);
     HOST_CHECK(DiskEntry->Port == 0);
@@ -226,11 +242,20 @@ int main(void)
     HOST_CHECK(LiveCount == 2);
     for (Index = 0; Index < LiveCount; Index++)
         HOST_CHECK(LivePointers[Index] == DiskEntry || LivePointers[Index] == DiskEntry->LayoutBuffer);
+}
 
-    /* The SCSI disk: the same call keeps the address it was given */
-    RunDisk(0, TRUE);
-    HOST_CHECK(DiskListHead.Flink != &DiskListHead);
-    DiskEntry = CONTAINING_RECORD(DiskListHead.Flink, DISKENTRY, ListEntry);
+/* The SCSI disk case: the same call keeps the address it was given */
+static VOID CheckScsiDisk(VOID)
+{
+    PDISKENTRY DiskEntry;
+    ULONG Index;
+
+    DiskEntry = ListedDisk();
+    if (DiskEntry == NULL)
+    {
+        return;
+    }
+
     HOST_CHECK(DiskEntry->HasScsiAddress == TRUE);
     HOST_CHECK(DiskEntry->Port == 1);
     HOST_CHECK(ScsiPortQueries == 1);
@@ -238,6 +263,15 @@ int main(void)
     HOST_CHECK(LiveCount == 2);
     for (Index = 0; Index < LiveCount; Index++)
         HOST_CHECK(LivePointers[Index] == DiskEntry || LivePointers[Index] == DiskEntry->LayoutBuffer);
+}
+
+int main(void)
+{
+    RunDisk(1, FALSE);
+    CheckDiskWithoutAddress();
+
+    RunDisk(0, TRUE);
+    CheckScsiDisk();
 
     return HOST_CHECK_DONE();
 }
