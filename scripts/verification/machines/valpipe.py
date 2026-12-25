@@ -672,7 +672,58 @@ def firmware_args(workdir, firmware):
     ], vars_copy
 
 
-def build_qemu_command(overlay, payload, serial, monitor, pidfile, firmware_extra):
+def create_blkdebug_scratch(workdir, scratch_path, size_mib):
+    """Create a partitioned FAT scratch image carrying a discovery marker.
+
+    The layout mirrors the payload disk (MBR, FAT32 at the same offset) because
+    that is the layout LiberNT's USB storage path is proven to enumerate. The
+    guest job discovers the disk by scanning drive letters for SCRATCH.MRK
+    rather than guessing enumeration order.
+    """
+    size = size_mib << 20
+    if scratch_path.exists() or scratch_path.is_symlink():
+        scratch_path.unlink()
+    with scratch_path.open("wb") as handle:
+        handle.truncate(size)
+    write_mbr(scratch_path, size)
+    command = [
+        find_tool("mkfs.vfat"),
+        "--offset",
+        str(START_LBA),
+        "-F",
+        "32",
+        "-n",
+        "LNTSCRATCH",
+        str(scratch_path),
+    ]
+    proc = subprocess.run(command, capture_output=True, text=True, check=False)
+    if proc.returncode:
+        raise ValpipeError(
+            "mkfs.vfat failed for scratch "
+            f"({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+        )
+    if PyFatFS is None:
+        raise ValpipeError(f"python3-pyfatfs is unavailable: {PYFATFS_ERROR}")
+    try:
+        with PyFatFS(str(scratch_path), offset=PART_OFFSET) as fatfs:
+            if fatfs.exists("SCRATCH.MRK"):
+                fatfs.remove("SCRATCH.MRK")
+            fatfs.writebytes("SCRATCH.MRK", b"blkdebug-scratch\n")
+    except Exception as exc:
+        raise ValpipeError(f"cannot seed scratch marker: {exc}") from exc
+    return scratch_path
+
+
+def build_qemu_command(overlay, payload, serial, monitor, pidfile, firmware_extra, scratch=None):
+    scratch_args = []
+    if scratch is not None:
+        rules, image = scratch
+        scratch_args = [
+            "-drive",
+            f"file=blkdebug:{rules}:{image},if=none,id=valpipescratch",
+            "-device",
+            "usb-storage,drive=valpipescratch,removable=on",
+        ]
     return [
         "qemu-system-x86_64",
         "-machine",
@@ -696,6 +747,7 @@ def build_qemu_command(overlay, payload, serial, monitor, pidfile, firmware_extr
         f"file={payload},if=none,id=valpipepay,format=raw,media=disk",
         "-device",
         "usb-storage,drive=valpipepay,removable=on",
+        *scratch_args,
         "-netdev",
         "user,id=n0",
         "-device",
@@ -1057,12 +1109,30 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=int, required=True)
     parser.add_argument("--image", type=Path, default=DEFAULT_IMAGE)
     parser.add_argument("--workdir", type=Path, default=DEFAULT_WORKDIR)
+    parser.add_argument(
+        "--blkdebug-rules",
+        type=Path,
+        default=None,
+        help="QEMU blkdebug rules file: attach a scratch disk through the fault-injection filter",
+    )
+    parser.add_argument(
+        "--blkdebug-scratch-mib",
+        type=int,
+        default=64,
+        help="scratch disk size in MiB when --blkdebug-rules is given (default 64)",
+    )
     args = parser.parse_args(argv)
     args.job = args.job.expanduser().resolve()
     args.kit = args.kit.expanduser().resolve()
     args.results = args.results.expanduser().resolve()
     args.image = args.image.expanduser().resolve()
     args.workdir = args.workdir.expanduser().resolve()
+    if args.blkdebug_rules is None:
+        env_rules = os.environ.get("VALPIPE_BLKDEBUG_RULES", "").strip()
+        if env_rules:
+            args.blkdebug_rules = Path(env_rules)
+    if args.blkdebug_rules is not None:
+        args.blkdebug_rules = args.blkdebug_rules.expanduser().resolve()
     return args
 
 
@@ -1130,8 +1200,21 @@ def run_job(args, result):
         firmware = os.environ.get("VALPIPE_FIRMWARE", "ovmf").strip().lower()
         extra, _ovmf_vars = firmware_args(args.workdir, firmware)
         result["firmware"] = firmware
+        scratch = None
+        if args.blkdebug_rules is not None:
+            if not args.blkdebug_rules.is_file():
+                raise ValpipeError(f"blkdebug rules file missing: {args.blkdebug_rules}")
+            scratch_image = create_blkdebug_scratch(
+                args.workdir, args.workdir / "valpipe-scratch.raw", args.blkdebug_scratch_mib
+            )
+            scratch = (args.blkdebug_rules, scratch_image)
+            result["blkdebug"] = {
+                "rules": str(args.blkdebug_rules),
+                "scratch_image": str(scratch_image),
+                "scratch_mib": args.blkdebug_scratch_mib,
+            }
         command = build_qemu_command(
-            overlay, payload, serial, monitor, pidfile, extra
+            overlay, payload, serial, monitor, pidfile, extra, scratch=scratch
         )
         result["qemu_command"] = command
         result["qemu_command_shell"] = shlex.join(command)

@@ -949,5 +949,108 @@ class SqliteOracleTests(unittest.TestCase):
             self.assertIsNone(lab._sqlite_log_oracle(Path(tmp), "wal"))
 
 
+
+
+class FsOracleTest(unittest.TestCase):
+    def test_parse_cases(self):
+        text = "(Case 00001) OK [x]\n(Case 00309) KO [y]\nnoise\n"
+        cases = lab.parse_fs_cases(text)
+        self.assertEqual(cases, {"00001": "OK", "00309": "KO"})
+
+    def _stage(self, root, cases_text, marker=b"EXIT_ZERO", blkdebug=False):
+        run = root / "adapter" / "harvested" / "run-t-fs-quiet"
+        run.mkdir(parents=True)
+        (run / "cases.txt").write_bytes(cases_text.encode())
+        (run / "quiet.status").write_bytes(marker)
+        return root / "adapter"
+
+    def test_review_without_baseline(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "(Case 00001) OK [x]\n")
+            verdict = lab._fs_log_oracle(adapter, "quiet", root / "nokit")
+            self.assertEqual(verdict[0], "review")
+            self.assertIn("no Windows reference baseline", verdict[1])
+
+    def test_regression_detected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "(Case 00001) KO [x]\n(Case 00002) OK [y]\n")
+            kit = root / "kit"
+            kit.mkdir()
+            (kit / "fs-baseline-cases.txt").write_text("(Case 00001) OK [x]\n(Case 00002) OK [y]\n")
+            verdict = lab._fs_log_oracle(adapter, "quiet", kit)
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("Case 00001", verdict[1])
+
+    def test_parity_passes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "(Case 00001) OK [x]\n(Case 00002) KO [y]\n")
+            kit = root / "kit"
+            kit.mkdir()
+            (kit / "fs-baseline-cases.txt").write_text("(Case 00001) OK [x]\n(Case 00002) KO [y]\n")
+            verdict = lab._fs_log_oracle(adapter, "quiet", kit)
+            self.assertEqual(verdict[0], "passed")
+
+    def test_failed_marker_overrides(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "(Case 00001) OK [x]\n", marker=b"FAILED")
+            verdict = lab._fs_log_oracle(adapter, "quiet", root / "nokit")
+            self.assertEqual(verdict[0], "failed")
+
+
+class BlkdebugOracleTest(unittest.TestCase):
+    def _stage(self, root, log_text, marker=b"EXIT_ZERO", with_blkdebug=True):
+        adapter = root / "adapter"
+        run = adapter / "harvested" / "run-t-blkdebug-write"
+        run.mkdir(parents=True)
+        (run / "write.log").write_bytes(log_text.encode())
+        (run / "write.status").write_bytes(marker)
+        result = {"blkdebug": {"rules": "x"}} if with_blkdebug else {}
+        (adapter / "result.json").write_text(json.dumps(result))
+        return adapter
+
+    def test_incomplete_without_injection(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), "scratch-found-E:\n", with_blkdebug=False)
+            verdict = lab._blkdebug_log_oracle(adapter, "write")
+            self.assertEqual(verdict[0], "incomplete")
+            self.assertIn("never applied", verdict[1])
+
+    def test_passed_survival(self):
+        import tempfile
+        log = ("scratch-found-E:\nseed1-write-ok\nbig-write-error\ncopy-ok\n"
+               "big-copy-verify-ok\nafter-write-ok\nseed-payload-line\nseed1-read-done\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), log)
+            verdict = lab._blkdebug_log_oracle(adapter, "write")
+            self.assertEqual(verdict[0], "passed")
+            self.assertIn("1 writes surfaced clean errors", verdict[1])
+
+    def test_failed_when_matrix_incomplete(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), "scratch-found-E:\n", marker=b"")
+            verdict = lab._blkdebug_log_oracle(Path(tmp) / "adapter", "write")
+            self.assertEqual(verdict[0], "failed")
+
+    def test_failed_when_seed_corrupt(self):
+        import tempfile
+        log = "scratch-found-E:\nseed1-write-ok\nafter-write-ok\nseed1-read-[garbage]\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), log)
+            verdict = lab._blkdebug_log_oracle(adapter, "write")
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("seed", verdict[1])
+
+
+
 if __name__ == "__main__":
     unittest.main()

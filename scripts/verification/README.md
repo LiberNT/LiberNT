@@ -176,7 +176,10 @@ Pipelines per tool:
 |---|---|---|
 | fio | official MSI from the axboe/fio GitHub release, extracted with 7z | `fio.exe` in the kit |
 | sqlite | SQLite source + amalgamation from sqlite.org, cross-built with the zig C compiler (downloaded and hash-verified into the toolchain cache) | `mptester.exe` plus the `mptest/` scripts in the kit |
-| fs, traffic | source archives staged with a generated `build.cmd` | `stage-fs/`, `stage-traffic/` need one MSVC build on a Windows machine |
+| fs | FileSystemTest sources pinned to a commit, plus boost 1.76, cross-built with zig c++ for x86-windows after mechanical portability patches (MSVC-only extensions replaced by standard C++; no test logic changes) | `FileSystemTest.exe` in the kit |
+| traffic | source archive staged with a generated `build.cmd` | `stage-traffic/` needs one MSVC build on a Windows machine; the ctsTraffic ctl/wil dependency chain is MSVC/WinSDK-ABI-bound and does not cross-build with zig |
+
+Large builds need several GB of scratch (boost alone extracts to ~700 MB). `provision.py` honors `TMPDIR` for its scratch location and keeps zig caches inside the scratch tree, so operators on small root filesystems should export `TMPDIR` to a large volume first.
 
 The Microsoft components (verifier.exe, appverif.exe, umdh.exe, pwrtest.exe) are licensed operating system or SDK/WDK components and cannot be redistributed. `provision.py list` reports them as `external` with per-tool guidance; verifier.exe already ships in System32 on every Windows install.
 
@@ -197,6 +200,22 @@ python3 lab.py fio verify --run-id disk --output kit/verify.cmd
 Use identical empty scratch volumes for FileSystemTest. Compare only completed runs with nonempty captures. Exit 1 shows a unified diff, 2 flags empty captures or usage errors. Review `details.txt` separately. For ctsTraffic, start the listener on its own isolated address first. Use a second VM on the same lab network for the client. Loopback only measures the local stack. For fio, preserve the scratch disk across a real reboot between write and verify. Use identical fio builds. The job never selects a device or repartitions a disk.
 
 The lab runner exposes low-level `traffic` profiles `listen` and `connect` in addition to the required `duplex` profile. Full duplex orchestration—two peers, readiness, stop control and role reversal—is still reported as `unsupported` rather than approximated by one endpoint.
+
+## Per-case comparison against Windows 11
+
+FileSystemTest prints one `(Case NNNNN) OK|KO` line per check, which makes per-check comparison possible instead of totals. The lab runner implements the AGENTS.md comparison rule directly: the fs oracle never asserts a pass from execution alone. It parses the harvested `cases.txt` and compares it per case against a Windows reference baseline — the harvested `cases.txt` of a Windows 11 run, copied to `fs-baseline-cases.txt` in the LiberNT kit directory.
+
+* A case KO on Windows but OK on LiberNT, or KO on both, is not a failure: the test author's expectation does not match Windows 11 either.
+* A case OK on Windows but KO on LiberNT is a regression — a real behavioral divergence — and the verdict is `failed` with the first diverging case number in the reason.
+* Without the baseline file the most the oracle reports is `review` with the OK/KO counts, never a pass.
+
+Typical workflow: run `fs quiet` on the windows target first, copy the harvested `cases.txt` into the LiberNT kit as `fs-baseline-cases.txt`, then run `fs quiet` on the libernt target.
+
+## blkdebug guest orchestration
+
+The blkdebug profiles (`read`, `write`, `flush`, `sector`, `second`) execute inside the guest. The runner generates QEMU blkdebug rules for the profile (same rule language `blkdebug.py` smoke-tests on the host), passes them to the machine adapter through `VALPIPE_BLKDEBUG_RULES`, and valpipe attaches an additional FAT scratch disk through the blkdebug fault-injection filter. The guest job discovers the disk by its `SCRATCH.MRK` marker file rather than guessing enumeration order, then runs a write/read matrix in which every operation logs its own outcome: the matrix must complete even when the injected fault fails one of the writes.
+
+The oracle grades survival and correctness, not the absence of errors. Clean error lines are expected evidence that injection fired; the verdict is `passed` when the matrix ran to its end marker, the system kept executing, and data written before the fault reads back intact. A matrix that never completes means the guest crashed, hung or its storage stack broke down — `failed`. An adapter that ignores the rules variable records no blkdebug attachment and the verdict is honestly `incomplete` rather than a silent pass without injection.
 
 ## Windows 11 jobs
 

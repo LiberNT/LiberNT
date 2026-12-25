@@ -21,7 +21,7 @@ from pathlib import Path
 TOOLS = {
     "driver": ("verifier.exe", "Win11", "query standard systematic"),
     "app": ("appverif.exe", "Win11", "basics lowres cuzz"),
-    "blkdebug": ("qemu-io", "host", "see blkdebug.py"),
+    "blkdebug": ("qemu-io", "both", "read write flush sector second"),
     "sqlite": ("mptester.exe", "both", "wal crash"),
     "fs": ("FileSystemTest.exe", "both", "quiet"),
     "hlk": ("HlkStudio.exe", "controller", "inventory only"),
@@ -70,9 +70,7 @@ PROFILE_DEFS = {
         "cuzz": _one_phase("cuzz", ("file",)),
     },
     "blkdebug": {
-        name: _unsupported(
-            "guest blkdebug orchestration is not implemented; blkdebug.py only builds and smoke-tests host rules"
-        )
+        name: _one_phase(name)
         for name in ("read", "write", "flush", "sector", "second")
     },
     "sqlite": {
@@ -160,7 +158,7 @@ def commands(a):
     """Return a sequence of commands for a new, private working directory."""
     name, mode = a.tool, a.mode
     _exe, lane, modes = TOOLS[name]
-    if mode not in modes.split() or name in ("blkdebug", "hlk"):
+    if mode not in modes.split() or name == "hlk":
         raise ValueError("choose a runnable mode from list")
     if lane == "Win11" and a.os != "win11":
         raise ValueError("this profile requires --os win11")
@@ -227,6 +225,39 @@ def commands(a):
             else (f"-target:{ip} -connections:2 -iterations:1")
         )
         return [f"{tool} {role} -pattern:duplex -verify:data -transfer:1048576"]
+    if name == "blkdebug":
+        # The scratch disk is attached through qemu's blkdebug filter by the
+        # machine adapter; the job discovers it by its SCRATCH.MRK marker.
+        # Every file operation logs its own outcome into the job log instead
+        # of aborting: the matrix must run to the end even when the injected
+        # fault fails one of the writes, because the checked behavior is that
+        # the system survives, surfaces errors cleanly, and never corrupts
+        # data written before the fault. The Python oracle grades the log.
+        # Steps are split so outcome markers always land in the log: the
+        # generator only appends the log redirect to steps without their own
+        # redirection, so marker lines start with "if " and carry the log
+        # redirect inside themselves.
+        if mode not in ("read", "write", "flush", "sector", "second"):
+            raise ValueError("choose a runnable mode from list")
+        return [
+            'set "SCRATCH="',
+            r'for %%D in (E F G H I J K L M N O P Q R S T U V W X Y Z D C) do if not defined SCRATCH if exist "%%D:\SCRATCH.MRK" set "SCRATCH=%%D:"',
+            'if not defined SCRATCH (echo MISSING scratch disk & exit /b 2)',
+            'echo scratch-found-%SCRATCH%',
+            r'echo seed-payload-line>%SCRATCH%\seed1.dat 2>nul',
+            r'if exist %SCRATCH%\seed1.dat (echo seed1-write-ok>>"%LOG%") else (echo seed1-write-error>>"%LOG%")',
+            r'echo seed-payload-line>%SCRATCH%\seed2.dat 2>nul',
+            r'if exist %SCRATCH%\seed2.dat (echo seed2-write-ok>>"%LOG%") else (echo seed2-write-error>>"%LOG%")',
+            r'echo payload-block-abcdefghijklmnopqrstuvwxyz0123456789>%SCRATCH%\big.dat 2>nul',
+            r'if exist %SCRATCH%\big.dat (echo big-write-ok>>"%LOG%") else (echo big-write-error>>"%LOG%")',
+            r'copy /y %SCRATCH%\big.dat %SCRATCH%\copy.dat >nul 2>nul',
+            r'if exist %SCRATCH%\copy.dat (echo copy-ok>>"%LOG%") else (echo copy-error>>"%LOG%")',
+            r'fc /b %SCRATCH%\big.dat %SCRATCH%\copy.dat >nul 2>nul && echo big-copy-verify-ok>>"%LOG%"',
+            r'if not exist %SCRATCH%\after.dat echo post-fault-write>%SCRATCH%\after.dat 2>nul',
+            r'if exist %SCRATCH%\after.dat (echo after-write-ok>>"%LOG%") else (echo after-write-error>>"%LOG%")',
+            r'if exist %SCRATCH%\seed1.dat (type %SCRATCH%\seed1.dat>>"%LOG%" 2>nul) else (echo seed1-missing>>"%LOG%")',
+            r'echo seed1-read-done>>"%LOG%"',
+        ]
     if name == "heap":
         pid = positive(a.pid)
         return [
@@ -268,11 +299,16 @@ def generate(a):
     if not re.fullmatch("[a-zA-Z0-9_-]{1,48}", a.run_id):
         raise ValueError("unsafe run id")
     folder = "run-" + a.run_id
-    lines += [
-        f'set "TOOL=%KIT%{exe}"',
-        f'if not exist "%TOOL%" for %%I in ({exe}) do set "TOOL=%%~$PATH:I"',
-        f"if not defined TOOL (echo MISSING {exe} & exit /b 2)",
-    ]
+    if a.tool == "blkdebug":
+        # pure-cmd workload against the blkdebug-filtered scratch disk;
+        # qemu-io is the host-side probe tool, nothing runs from the kit
+        pass
+    else:
+        lines += [
+            f'set "TOOL=%KIT%{exe}"',
+            f'if not exist "%TOOL%" for %%I in ({exe}) do set "TOOL=%%~$PATH:I"',
+            f"if not defined TOOL (echo MISSING {exe} & exit /b 2)",
+        ]
     if a.tool == "fio" and a.mode == "verify":
         lines += [
             f'if not exist "{folder}\\fio-written.ok" exit /b 2',
@@ -293,6 +329,9 @@ def generate(a):
             continue
         stream = "" if ">" in step else ' >>"%LOG%" 2>&1'
         lines.append(step + stream)
+        if a.tool == "blkdebug":
+            # the matrix must run to completion; the oracle grades outcomes
+            continue
         if a.tool == "app" and i == 2:
             lines.append('set "APP_RC=%ERRORLEVEL%"')
         else:
@@ -807,16 +846,21 @@ def _kill_captured_process(process):
             pass
 
 
-def run_capture(argv, timeout, cwd=None):
+def run_capture(argv, timeout, cwd=None, env_extra=None):
     options = {}
     if os.name == "posix":
         options["start_new_session"] = True
+    env = None
+    if env_extra:
+        env = dict(os.environ)
+        env.update(env_extra)
     with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
         process = subprocess.Popen(
             argv,
             cwd=cwd,
             stdout=stdout_file,
             stderr=stderr_file,
+            env=env,
             **options,
         )
         timed_out = False
@@ -929,7 +973,7 @@ def _dispatch_null(job_path, results_dir):
     }
 
 
-def _dispatch_script(adapter, job_path, kit_dir, adapter_results_dir, output_dir, timeout):
+def _dispatch_script(adapter, job_path, kit_dir, adapter_results_dir, output_dir, timeout, env_extra=None):
     argv = [
         str(adapter),
         "--job",
@@ -942,7 +986,7 @@ def _dispatch_script(adapter, job_path, kit_dir, adapter_results_dir, output_dir
         str(timeout),
     ]
     try:
-        returncode, stdout, stderr, timed_out = run_capture(argv, timeout)
+        returncode, stdout, stderr, timed_out = run_capture(argv, timeout, env_extra=env_extra)
         protocol_error = ""
     except OSError as error:
         returncode, stdout, stderr, timed_out = None, b"", str(error).encode("utf-8", errors="replace"), False
@@ -1019,7 +1063,7 @@ def _dispatch_exec(job_path, kit_dir, results_dir, timeout):
     }
 
 
-def dispatch_job(machine, lab, job_path, results_dir, timeout, adapter_results_dir=None):
+def dispatch_job(machine, lab, job_path, results_dir, timeout, adapter_results_dir=None, env_extra=None):
     started = utcnow()
     monotonic = time.monotonic()
     mtype = machine.get("type")
@@ -1033,6 +1077,7 @@ def dispatch_job(machine, lab, job_path, results_dir, timeout, adapter_results_d
             adapter_results_dir or results_dir,
             results_dir,
             timeout,
+            env_extra=env_extra,
         )
     elif mtype == "exec":
         result = _dispatch_exec(job_path, lab.machine_kit(machine), results_dir, timeout)
@@ -1144,7 +1189,7 @@ def _reconcile_state(profile_dir, run_id, tool, profile, jobs):
     return state
 
 
-def _sqlite_log_oracle(adapter_results_dir, mode):
+def _sqlite_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Apply the collector's mptest oracle to a harvested guest log.
 
     Positive completion for sqlite is the checked "Summary: N errors out of M
@@ -1208,7 +1253,7 @@ def _fio_write_carry_forward(kit_dir, adapter_results_dir, guest_run_id):
 
 
 
-def _fio_log_oracle(adapter_results_dir, mode):
+def _fio_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Apply a checked fio oracle to a harvested guest log.
 
     The jobs run fio with verify_fatal=1, but a positive verdict still needs
@@ -1243,6 +1288,150 @@ def _fio_log_oracle(adapter_results_dir, mode):
 
 
 
+def parse_fs_cases(text):
+    """Parse FileSystemTest case lines into a per-case verdict map.
+
+    Lines look like "(Case 00004) KO [description]". The map keys are the
+    zero-padded case numbers, so runs can be compared per-check, never by
+    totals.
+    """
+    import re as _re
+
+    cases = {}
+    for match in _re.finditer(r"\(Case (\d{5})\) (OK|KO) \[", text):
+        cases[match.group(1)] = match.group(2)
+    return cases
+
+
+def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Apply the per-case comparison oracle to a harvested FileSystemTest run.
+
+    A positive verdict is never "the binary ran". It is: the job reached its
+    EXIT_ZERO marker, the cases log is complete, and no case that the Windows
+    reference baseline records as OK is KO here. The baseline is the harvested
+    CASES.TXT of a Windows run, copied to fs-baseline-cases.txt in the kit.
+    Without a baseline the most this oracle can say is review: per AGENTS.md
+    methodology, LiberNT results mean nothing until compared per-check with
+    Windows 11.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    cases_file = collector.case_insensitive_child(run_dirs[0], "cases.txt")
+    if cases_file is None or not cases_file.is_file():
+        return "incomplete", "no harvested cases.txt from FileSystemTest run"
+    status = collector.case_insensitive_child(run_dirs[0], mode + ".status")
+    if status is None or not status.is_file():
+        return "incomplete", "FileSystemTest run has no status marker"
+    marker = status.read_bytes().replace(b"\x00", b"").strip()
+    text = cases_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    cases = parse_fs_cases(text)
+    if marker == b"FAILED":
+        return "failed", "FileSystemTest job marked FAILED"
+    if marker != b"EXIT_ZERO":
+        return "incomplete", f"FileSystemTest status marker is {marker!r}, not EXIT_ZERO"
+    if not cases:
+        return "incomplete", "cases.txt carries no parseable case lines"
+    ok = sum(1 for v in cases.values() if v == "OK")
+    ko = sum(1 for v in cases.values() if v == "KO")
+    stats = f"{ok} OK / {ko} KO of {len(cases)} cases"
+    baseline = None
+    if kit_dir is not None:
+        candidate = Path(kit_dir) / "fs-baseline-cases.txt"
+        if candidate.is_file():
+            baseline = parse_fs_cases(candidate.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+    if baseline is None:
+        return "review", (
+            f"FileSystemTest executed: {stats}; no Windows reference baseline "
+            "(kit/fs-baseline-cases.txt) to compare per-case, so no pass is asserted"
+        )
+    regressions = sorted(c for c, v in baseline.items() if v == "OK" and cases.get(c) == "KO")
+    missing = sorted(c for c in baseline if c not in cases)
+    improvements = sorted(c for c, v in baseline.items() if v == "KO" and cases.get(c) == "OK")
+    detail = f"{stats}; regressions={len(regressions)} improvements={len(improvements)} missing={len(missing)}"
+    if len(cases) < len(baseline) * 0.9:
+        return "incomplete", f"only {len(cases)} of {len(baseline)} baseline cases executed"
+    if regressions:
+        return "failed", f"per-case regressions vs Windows baseline ({detail}); first: Case {regressions[0]}"
+    if missing:
+        return "review", f"no regressions but {len(missing)} baseline cases absent here ({detail})"
+    return "passed", f"per-case parity with Windows baseline ({detail})"
+
+
+
+
+def _blkdebug_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a blkdebug guest run.
+
+    Positive completion requires three checked facts, none of which the
+    adapter can assert on its own: the injection was actually applied (the
+    adapter recorded its blkdebug attachment), the job matrix ran to its end
+    marker (the system survived fault injection and kept executing), and the
+    data written before the fault reads back intact. Error lines for
+    individual writes are expected evidence of injection, not failures: a
+    correct OS returns the error to the caller and keeps running.
+    """
+    import collect as collector
+
+    result_file = adapter_results_dir / "result.json"
+    if result_file.is_file():
+        try:
+            adapter_data = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            adapter_data = {}
+    else:
+        adapter_data = {}
+    if not isinstance(adapter_data.get("blkdebug"), dict):
+        return "incomplete", (
+            "adapter did not attach a blkdebug scratch disk; injection was never applied "
+            "(adapter lacks blkdebug support or VALPIPE_BLKDEBUG_RULES was ignored)"
+        )
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
+    if log is None or not log.is_file():
+        return "incomplete", f"no harvested {mode}.log from blkdebug run"
+    status = collector.case_insensitive_child(run_dirs[0], mode + ".status")
+    marker = b""
+    if status is not None and status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    if marker == b"FAILED":
+        return "failed", f"blkdebug job aborted early in {log.name}; matrix did not complete"
+    if marker != b"EXIT_ZERO":
+        return "failed", (
+            "blkdebug matrix never completed: the guest did not finish its workload "
+            "under fault injection (crash, hang or storage stack breakdown)"
+        )
+    lines = text.lower()
+    problems = []
+    if "scratch-found-" not in lines:
+        return "incomplete", "scratch disk was never discovered; orchestration failed before testing the OS"
+    if "seed-payload-line" not in lines or "seed1-read-done" not in lines:
+        problems.append("pre-fault seed data did not read back intact")
+    if "after-write-ok" not in lines and "after-write-error" not in lines:
+        problems.append("post-fault write never executed")
+    write_errors = lines.count("-write-error")
+    write_oks = lines.count("-write-ok")
+    if problems:
+        return "failed", "blkdebug oracle: " + "; ".join(problems)
+    return "passed", (
+        f"blkdebug oracle: system survived injected fault, matrix completed, pre-fault data intact "
+        f"({write_oks} writes ok, {write_errors} writes surfaced clean errors in {log.name})"
+    )
+
+
+
+
 def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     phase_dir.mkdir(parents=True, exist_ok=True)
     job_path = phase_dir / "job.cmd"
@@ -1260,6 +1449,23 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         elif adapter_results_dir.exists():
             shutil.rmtree(adapter_results_dir)
         adapter_results_dir.mkdir()
+    env_extra = None
+    if resolution.get("tool") == "blkdebug":
+        import blkdebug as _blkdebug
+
+        mode = job.get("mode") or job["name"]
+        rules_path = phase_dir / "blkdebug-rules.ini"
+        sector = 8 if mode == "sector" else None
+        second = mode == "second"
+        rules_path.write_text(
+            _blkdebug.config(
+                "flush" if mode == "flush" else "write" if mode in ("write", "second", "sector") else "read",
+                sector=sector,
+                second=second,
+            ),
+            encoding="ascii",
+        )
+        env_extra = {"VALPIPE_BLKDEBUG_RULES": str(rules_path)}
     dispatch = dispatch_job(
         machine,
         lab,
@@ -1267,14 +1473,15 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         phase_dir,
         resolution["timeout"],
         adapter_results_dir,
+        env_extra=env_extra,
     )
     if (
         dispatch.get("outcome") == "review"
         and adapter_results_dir is not None
     ):
-        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle}.get(resolution.get("tool"))
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
-            verdict = oracle(adapter_results_dir, job.get("mode") or job["name"])
+            verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
             if verdict:
                 dispatch["outcome"], dispatch["reason"] = verdict
     if (
