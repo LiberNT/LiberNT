@@ -483,12 +483,10 @@ HRESULT CNewMenu::CreateNewFolder(LPCMINVOKECOMMANDINFO lpici)
     WCHAR wszPath[MAX_PATH];
     WCHAR wszName[MAX_PATH];
     WCHAR wszNewFolder[25];
-    HRESULT hr;
 
     /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
+    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath))
+        return E_FAIL;
 
     if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
         return E_FAIL;
@@ -608,13 +606,11 @@ HRESULT CNewMenu::NewItemByNonCommand(SHELLNEW_ITEM *pItem, LPWSTR wszName,
 
 HRESULT CNewMenu::CreateNewItem(SHELLNEW_ITEM *pItem, LPCMINVOKECOMMANDINFO lpcmi)
 {
-    HRESULT hr;
     WCHAR wszPath[MAX_PATH], wszName[MAX_PATH];
 
     /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
+    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath))
+        return E_FAIL;
 
     if (pItem == m_pLinkItem)
     {

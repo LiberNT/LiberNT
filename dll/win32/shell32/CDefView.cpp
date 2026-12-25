@@ -2236,9 +2236,8 @@ HRESULT CDefView::LoadColumn(UINT FoldCol, UINT ListCol, BOOL Insert, UINT Force
     hr = GetDetailsByFolderColumn(NULL, FoldCol, sd);
     if (FAILED(hr))
         return hr;
-    hr = StrRetToStrNW(buf, _countof(buf), &sd.str, NULL);
-    if (FAILED(hr))
-        return hr;
+    if (!StrRetToStrNW(buf, _countof(buf), &sd.str, NULL))
+        return E_FAIL;
     if (FoldCol == m_TemplateTypeColumn)
         LoadStringW(shell32_hInstance, IDS_SHV_COLUMN_TYPE, buf, _countof(buf));
 
@@ -3878,7 +3877,7 @@ LRESULT CDefView::DoColumnContextMenu(LPARAM lParam)
         sd.str.uType = !STRRET_WSTR;
         if (FAILED(GetDetailsByFolderColumn(NULL, foldCol, sd)))
             break;
-        if (FAILED(StrRetToStrNW(buf, _countof(buf), &sd.str, NULL)))
+        if (!StrRetToStrNW(buf, _countof(buf), &sd.str, NULL))
             break;
 
         SHCOLSTATEF state = 0;
