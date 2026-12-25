@@ -623,6 +623,8 @@ static void dash_traverse_func(void* closure, plutovg_path_command_t command, co
     dasher->current_point = p1;
 }
 
+#define MAX_DASH_COUNT 100000.f
+
 void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, const float* dashes, int ndashes, plutovg_path_traverse_func_t traverse_func, void* closure)
 {
     float dash_sum = 0.f;
@@ -630,7 +632,8 @@ void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, cons
         dash_sum += dashes[i];
     if(ndashes % 2 == 1)
         dash_sum *= 2.f;
-    if(dash_sum <= 0.f) {
+    float dash_count = dash_sum > 0.f ? plutovg_path_length(path) / dash_sum * ndashes : 0.f;
+    if(dash_sum <= 0.f || !(dash_count <= MAX_DASH_COUNT)) {
         plutovg_path_traverse(path, traverse_func, closure);
         return;
     }

@@ -1,13 +1,15 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Drawing in plutovg when memory runs out
+ * PURPOSE:     Drawing in plutovg when memory runs out and with many dashes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <float.h>
 #include <plutovg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #undef malloc
 #undef calloc
@@ -169,6 +171,66 @@ Allocation(void)
     }
 }
 
+static void
+CountCommand(void *Closure, plutovg_path_command_t Command, const plutovg_point_t *Points, int Count)
+{
+    (void)Command;
+    (void)Points;
+    (void)Count;
+    if (++*(int *)Closure > 1000000)
+    {
+        fprintf(stderr, "%s:%d: too many dashes\n", __FILE__, __LINE__);
+        exit(1);
+    }
+}
+
+static int
+CountDashes(float Length, float Dash, float Gap)
+{
+    plutovg_path_t *Path = plutovg_path_create();
+    float Dashes[2] = {Dash, Gap};
+    int Count = 0;
+
+    plutovg_path_move_to(Path, 0, 0);
+    plutovg_path_line_to(Path, Length, 0);
+    plutovg_path_traverse_dashed(Path, 0, Dashes, 2, CountCommand, &Count);
+    plutovg_path_destroy(Path);
+    return Count;
+}
+
+static void
+DashCount(void)
+{
+    static const float Lengths[] = {200000, 16777216, 33554432, 1e30f, FLT_MAX};
+    static const float Widths[] = {1, 4};
+    static const float Dashes[] = {1, 1};
+    size_t i, j;
+
+    CHECK(CountDashes(10, 1, 1) == 10);
+    CHECK(CountDashes(10, 0, 0) == 2);
+    CHECK(CountDashes(90000, 1, 1) == 90000);
+    CHECK(CountDashes(90000, 1.5f, 0.5f) == 90000);
+    CHECK(CountDashes(1, 1e-20f, 1e-20f) == 2);
+    CHECK(CountDashes(10, FLT_MAX, FLT_MAX) == 2);
+    for (i = 0; i < sizeof(Lengths) / sizeof(Lengths[0]); i++)
+    {
+        CHECK(CountDashes(Lengths[i], 1, 1) == 2);
+        for (j = 0; j < sizeof(Widths) / sizeof(Widths[0]); j++)
+        {
+            plutovg_surface_t *Surface = plutovg_surface_create(16, 16);
+            plutovg_canvas_t *Canvas = plutovg_canvas_create(Surface);
+
+            plutovg_canvas_set_line_width(Canvas, Widths[j]);
+            plutovg_canvas_set_dash(Canvas, 0, Dashes, 2);
+            plutovg_canvas_move_to(Canvas, 0, 8);
+            plutovg_canvas_line_to(Canvas, Lengths[i], 8);
+            plutovg_canvas_stroke(Canvas);
+            plutovg_canvas_destroy(Canvas);
+            plutovg_surface_destroy(Surface);
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -176,7 +238,7 @@ main(int argc, char **argv)
     {
         const char *Name;
         void (*Run)(void);
-    } Tests[] = {{"Allocation", Allocation}};
+    } Tests[] = {{"Allocation", Allocation}, {"DashCount", DashCount}};
     size_t i;
 
     for (i = 0; i < sizeof(Tests) / sizeof(Tests[0]); i++)
