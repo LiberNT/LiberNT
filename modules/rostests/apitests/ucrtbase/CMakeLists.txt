@@ -26,6 +26,11 @@ list(APPEND SOURCE
     fpflags.c
     trig_x87.c
     startup_command_line.c
+    runtime_app_type.c
+    runtime_fmode.c
+    runtime_maxstdio.c
+    runtime_printf_count.c
+    runtime_new_handler.c
     startup_argv_config.c
     startup_environment.c
     lowio_get_osfhandle.c
@@ -43,11 +48,6 @@ list(APPEND SOURCE
     memory_memmove.c
     memory_memmove_overlap.c
     memory_swab.c
-    runtime_app_type.c
-    runtime_fmode.c
-    runtime_maxstdio.c
-    runtime_printf_count.c
-    runtime_new_handler.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
