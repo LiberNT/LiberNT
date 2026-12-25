@@ -177,7 +177,7 @@ Pipelines per tool:
 | fio | official MSI from the axboe/fio GitHub release, extracted with 7z | `fio.exe` in the kit |
 | sqlite | SQLite source + amalgamation from sqlite.org, cross-built with the zig C compiler (downloaded and hash-verified into the toolchain cache) | `mptester.exe` plus the `mptest/` scripts in the kit |
 | fs | FileSystemTest sources pinned to a commit, plus boost 1.76, cross-built with zig c++ for x86-windows after mechanical portability patches (MSVC-only extensions replaced by standard C++; no test logic changes) | `FileSystemTest.exe` in the kit |
-| traffic | source archive staged with a generated `build.cmd` | `stage-traffic/` needs one MSVC build on a Windows machine; the ctsTraffic ctl/wil dependency chain is MSVC/WinSDK-ABI-bound and does not cross-build with zig |
+| traffic | Microsoft ships compiled `ctsTraffic.exe` binaries in the upstream repository itself under `Releases/<version>/<arch>/`; provisioning downloads the pinned source archive and extracts the official x64 binary — no toolchain needed | `ctsTraffic.exe` in the kit |
 
 Large builds need several GB of scratch (boost alone extracts to ~700 MB). `provision.py` honors `TMPDIR` for its scratch location and keeps zig caches inside the scratch tree, so operators on small root filesystems should export `TMPDIR` to a large volume first.
 
@@ -199,7 +199,9 @@ python3 lab.py fio verify --run-id disk --output kit/verify.cmd
 
 Use identical empty scratch volumes for FileSystemTest. Compare only completed runs with nonempty captures. Exit 1 shows a unified diff, 2 flags empty captures or usage errors. Review `details.txt` separately. For ctsTraffic, start the listener on its own isolated address first. Use a second VM on the same lab network for the client. Loopback only measures the local stack. For fio, preserve the scratch disk across a real reboot between write and verify. Use identical fio builds. The job never selects a device or repartitions a disk.
 
-The lab runner exposes low-level `traffic` profiles `listen` and `connect` in addition to the required `duplex` profile. Full duplex orchestration—two peers, readiness, stop control and role reversal—is still reported as `unsupported` rather than approximated by one endpoint.
+The lab runner exposes low-level `traffic` profiles `listen` and `connect` plus a self-contained `loopback` profile that runs the server and client inside one guest with `-verify:data`: ctsTraffic validates every byte in both directions and exits nonzero on any API failure, premature close or integrity mismatch, so the client's exit code and statistics are a checked oracle signal. Full duplex orchestration across two peers — readiness, stop control and role reversal — is still reported as `unsupported` rather than approximated by one endpoint.
+
+Traffic lane status, measured: on Windows 11 the loopback profile passes (2 connections, 1 MiB per direction, zero network/protocol errors — the reference capture is in the run evidence). On LiberNT the official binary fast-fails at startup with exception c0000409 before producing output. Root cause, traced through wine relay logging and the ctl source: `ctl::ctSocketExtensions` loads eight mandatory Winsock extension functions through `SIO_GET_EXTENSION_FUNCTION_POINTER` (TransmitFile, AcceptEx, GetAcceptExSockaddrs, TransmitPackets, ConnectEx, DisconnectEx, WSARecvMsg, WSASendMsg) — only the ninth, RIO, tolerates failure, and only with WSAEOPNOTSUPP. A guest that answers any mandatory query with an error kills the process through wil's failfast. The traffic oracle reads exactly this signature out of the serial capture and reports it as the failure reason instead of a bare nonzero exit.
 
 ## Per-case comparison against Windows 11
 
