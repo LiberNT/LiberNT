@@ -581,7 +581,8 @@ START_TEST(titlecmd)
 {
     static const PCSTR Requests[] =
     {
-        "title /?", "title/?", "title /?x", "title \t/?", "title /? /?"
+        "title /?", "title/?", "title /?x", "title \t/?", "title /? /?",
+        "title / ?", "title /q /?", "title x /?", "title /,?", "title /;?", "title /=?", "title a/?"
     };
     static const PCSTR Ordinary[] =
     {
