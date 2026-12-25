@@ -68,6 +68,9 @@ typedef struct _LX_INET_SOCKET
     BOOLEAN PeerLoopbackV6;
     BOOLEAN V6Only;
     MP_POLICY *MptcpPolicy;
+    /* User files pin the netns. Namespace-owned listeners must never pin it. */
+    PLX_NS MptcpNetNs;
+    BOOLEAN JoinOnly;
     LX_SOCKADDR_IN6 Peer6;
     volatile LONG Error;
     ULONG PeerAddress;
@@ -1120,14 +1123,6 @@ LxInetSocket(
                           ((Type == LX_SOCK_STREAM) ? LX_IPPROTO_TCP : LX_IPPROTO_UDP), &Error);
     if (Socket == NULL)
         return Error;
-    if (Socket->Protocol == LX_IPPROTO_MPTCP)
-    {
-        PLX_NS Ns = LxProcessNs(Process, LxNsNet);
-
-        ASSERT(Ns != NULL);
-        Socket->MptcpPolicy = Ns->Net.MptcpPolicy;
-        MpPolicyReference(Socket->MptcpPolicy);
-    }
     File = LxInetFileCreate(Socket, Flags);
     if (File == NULL)
     {
@@ -1135,6 +1130,14 @@ LxInetSocket(
         ZwClose(Socket->Handle);
         LxInetDereference(Socket);
         return -LX_ENOMEM;
+    }
+    if (Socket->Protocol == LX_IPPROTO_MPTCP)
+    {
+        Socket->MptcpNetNs = LxProcessNs(Process, LxNsNet);
+        ASSERT(Socket->MptcpNetNs != NULL);
+        LxNsReference(Socket->MptcpNetNs);
+        Socket->MptcpPolicy = Socket->MptcpNetNs->Net.MptcpPolicy;
+        MpPolicyReference(Socket->MptcpPolicy);
     }
     Fd = LxFdInstall(Process, File, 0, (Flags & LX_SOCK_CLOEXEC) != 0);
     LxFileDereference(File);
@@ -1431,20 +1434,44 @@ LxInetPrepareStream(
     if (!Handles.TdiAddressHandle)
         return -LX_EINVAL;
     Binding.Policy = Socket->MptcpPolicy;
-    Binding.JoinOnly = FALSE;
+    Binding.JoinOnly = Socket->JoinOnly;
     Status = LxAfdIoctlHandle(Handles.TdiAddressHandle, IOCTL_LIBERNT_MPTCP_LIMITS, &Binding, sizeof(Binding), NULL, 0, NULL);
     ZwClose(Handles.TdiAddressHandle);
     return NT_SUCCESS(Status) ? 0 : -LxInetErrno(Status);
 }
 
-LONG64
-LxInetListen(
-    _In_ PLX_CALL Call,
-    _In_ PLX_FILE File)
+static
+BOOLEAN
+LxInetListenerAddress(PLX_INET_SOCKET Socket, MP_EVENT *Event)
 {
-    PLX_INET_SOCKET Socket = File->Object;
+    UCHAR Buffer[FIELD_OFFSET(TDI_ADDRESS_INFO, Address) + sizeof(TA_IP6_ADDRESS)] = {0};
+    PTA_IP_ADDRESS Address = (PTA_IP_ADDRESS)&((PTDI_ADDRESS_INFO)Buffer)->Address;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Socket->MptcpPolicy || !NT_SUCCESS(LxAfdIoctl(Socket, IOCTL_AFD_GET_SOCK_NAME, NULL, 0, Buffer, sizeof(Buffer), NULL)))
+        return FALSE;
+    if (LxInetStream6(Socket))
+    {
+        LX_SOCKADDR_IN6 Local;
+
+        LxInetReadAddress6((PTA_IP6_ADDRESS)Address, &Local);
+        Event->Ipv6 = TRUE;
+        RtlCopyMemory(Event->Local, Local.Address, sizeof(Local.Address));
+        Event->LocalPort = Local.Port;
+    }
+    else
+    {
+        RtlCopyMemory(Event->Local, &Address->Address[0].Address[0].in_addr, sizeof(ULONG));
+        Event->LocalPort = Address->Address[0].Address[0].sin_port;
+    }
+    return TRUE;
+}
+
+static
+LONG
+LxInetStartListen(PLX_INET_SOCKET Socket, LONG Backlog)
+{
     AFD_LISTEN_DATA Listen;
-    LONG Backlog = (LONG)Call->Args[1];
     NTSTATUS Status;
     LONG Error = 0;
 
@@ -1469,12 +1496,76 @@ LxInetListen(
         Listen.Backlog = (Backlog <= 0) ? 1 : (ULONG)min(Backlog, 4096);
         Status = LxAfdIoctl(Socket, IOCTL_AFD_START_LISTEN, &Listen, sizeof(Listen), NULL, 0, NULL);
         if (NT_SUCCESS(Status))
+        {
+            MP_EVENT Event = {0};
+
             Socket->State = LX_INET_LISTENING;
+            /* The path manager publishes join-only listeners at endpoint commit. */
+            if (!Socket->JoinOnly && LxInetListenerAddress(Socket, &Event))
+            {
+                Event.Kind = MpEventListenerCreated;
+                MpPublish(Socket->MptcpPolicy, &Event);
+            }
+        }
         else
             Error = -LxInetErrno(Status);
     }
     LxInetUnlock(Socket);
-    LxInetArm(Socket);
+    if (!Socket->JoinOnly)
+        LxInetArm(Socket);
+    return Error;
+}
+
+LONG64
+LxInetListen(_In_ PLX_CALL Call, _In_ PLX_FILE File)
+{
+    return LxInetStartListen(File->Object, (LONG)Call->Args[1]);
+}
+
+LONG
+LxInetEndpointListener(MP_POLICY *Policy, const MP_ENDPOINT *Endpoint, PLX_FILE *Result)
+{
+    PLX_INET_SOCKET Socket;
+    PLX_FILE File;
+    ULONG Address = 0;
+    USHORT Port = RtlUshortByteSwap(Endpoint->Port);
+    LX_SOCKADDR_IN6 Address6 = {0};
+    LONG Error;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Policy != NULL);
+    ASSERT(Port != 0);
+    ASSERT(Endpoint->Flags & MP_ENDPOINT_SIGNAL);
+    *Result = NULL;
+    Socket = LxInetCreate(Endpoint->Ipv6 ? LX_AF_INET6 : LX_AF_INET, LX_SOCK_STREAM, LX_IPPROTO_MPTCP, &Error);
+    if (!Socket)
+        return Error;
+    File = LxInetFileCreate(Socket, 0);
+    if (!File)
+    {
+        Socket->Closing = TRUE;
+        ZwClose(Socket->Handle);
+        LxInetDereference(Socket);
+        return -LX_ENOMEM;
+    }
+    MpPolicyReference(Policy);
+    Socket->MptcpPolicy = Policy;
+    Socket->JoinOnly = TRUE;
+    if (Endpoint->Ipv6)
+    {
+        Address6.Family = LX_AF_INET6;
+        Address6.Port = Port;
+        RtlCopyMemory(Address6.Address, Endpoint->Address, sizeof(Address6.Address));
+    }
+    else
+        RtlCopyMemory(&Address, Endpoint->Address, sizeof(Address));
+    Error = LxInetBindAddress(Socket, Address, Port, Endpoint->Ipv6 ? &Address6 : NULL);
+    if (!Error)
+        Error = LxInetStartListen(Socket, 1);
+    if (Error)
+        LxFileDereference(File);
+    else
+        *Result = File;
     return Error;
 }
 
@@ -1798,6 +1889,12 @@ LxInetAccept(
         ZwClose(Child->Handle);
         LxInetDereference(Child);
         return -LX_ENOMEM;
+    }
+    if (Child->MptcpPolicy)
+    {
+        Child->MptcpNetNs = Socket->MptcpNetNs;
+        ASSERT(Child->MptcpNetNs != NULL);
+        LxNsReference(Child->MptcpNetNs);
     }
     Result = LxInetCopyAddressOut(Child, Child->PeerAddress, Child->PeerPort, Child->PeerLoopbackV6, &Child->Peer6, Call->Args[1], Call->Args[2]);
     Fd = Result == 0 ? LxFdInstall(Call->Process, ChildFile, 0, (Flags & LX_SOCK_CLOEXEC) != 0) : (LONG)Result;
@@ -2620,7 +2717,15 @@ LxInetMptcpOption(
 
         Info->MaxSubflows = Limits.Subflows;
         Info->MaxAccepted = Limits.Accepted;
-        Info->MaxAnnounced = Snapshot.Announced ? LIBERNT_MPTCP_PATHS - 1 : 0;
+        MP_ENDPOINTS Endpoints;
+
+        MpReadEndpoints(Socket->MptcpPolicy, &Endpoints);
+        Info->LocalUsed = Snapshot.LocalUsed;
+        for (ULONG i = 0; i < Endpoints.Count; ++i)
+        {
+            Info->MaxAnnounced += !!(Endpoints.Items[i].Flags & MP_ENDPOINT_SIGNAL);
+            Info->MaxLocal += !!(Endpoints.Items[i].Flags & MP_ENDPOINT_SUBFLOW);
+        }
     }
     Info->Total = Snapshot.Count;
     Info->Subflows = Snapshot.Count ? Snapshot.Count - 1 : 0;
@@ -2993,9 +3098,12 @@ LxInetRelease(
     PLX_INET_SOCKET Socket = File->Object;
     KIRQL OldIrql;
     HANDLE Handle;
+    MP_EVENT Event = {0};
 
     if (Socket == NULL)
         return;
+    if (Socket->State == LX_INET_LISTENING && LxInetListenerAddress(Socket, &Event))
+        Event.Kind = MpEventListenerClosed;
     LxInetReleasePort(Socket);
     KeAcquireSpinLock(&Socket->SelectLock, &OldIrql);
     Socket->Closing = TRUE;
@@ -3003,11 +3111,18 @@ LxInetRelease(
     KeReleaseSpinLock(&Socket->SelectLock, OldIrql);
     ExWaitForRundownProtectionRelease(&Socket->EndpointRundown);
     ZwClose(Handle);
+    if (Event.Kind)
+        MpPublish(Socket->MptcpPolicy, &Event);
     KeWaitForSingleObject(&Socket->ReceiveGate, Executive, KernelMode, FALSE, NULL);
     while (!IsListEmpty(&Socket->Carried))
         LxFreePaged(CONTAINING_RECORD(RemoveHeadList(&Socket->Carried), LX_INET_CARRIED, Link));
     Socket->CarriedBytes = 0;
     KeSetEvent(&Socket->ReceiveGate, IO_NO_INCREMENT, FALSE);
+    if (Socket->MptcpNetNs)
+    {
+        ASSERT(!Socket->JoinOnly);
+        LxNsDereference(Socket->MptcpNetNs);
+    }
     LxInetDereference(Socket);
 }
 

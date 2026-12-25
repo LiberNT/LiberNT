@@ -152,6 +152,7 @@ LxNsCreate(
             break;
 
         case LxNsNet:
+            KeInitializeEvent(&Ns->Net.EndpointLock, SynchronizationEvent, TRUE);
             ExInitializeFastMutex(&Ns->Net.MptcpLock);
             Ns->Net.MptcpPolicy = ExAllocatePoolZero(NonPagedPool, sizeof(MP_POLICY), 'lPtM');
             if (Ns->Net.MptcpPolicy == NULL)
@@ -309,6 +310,9 @@ LxNsDereference(
             LxMountNsRelease(Ns);
             break;
         case LxNsNet:
+            for (ULONG i = 0; i < MP_MAX_ENDPOINTS; ++i)
+                if (Ns->Net.Listeners[i])
+                    LxFileDereference(Ns->Net.Listeners[i]);
             MpPolicyRelease(Ns->Net.MptcpPolicy);
             break;
         case LxNsIpc:
@@ -1173,9 +1177,17 @@ LxNsSetForCaller(
     if ((Kind == LxNsPid) || (Kind == LxNsTime) || (Kind == LxNsCgroup) || (Kind == LxNsUser) ||
         !LxNsNeedThreadScope(Process))
     {
+        PLX_NS Old;
+
+        /* Last release can close endpoint listeners, which requires PASSIVE_LEVEL. */
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        LxNsReference(Ns);
         ExAcquireFastMutex(&Process->Lock);
-        LxNsSet(&Process->Ns[Kind], Ns);
+        Old = Process->Ns[Kind];
+        Process->Ns[Kind] = Ns;
         ExReleaseFastMutex(&Process->Lock);
+        if (Old)
+            LxNsDereference(Old);
         if (Thread->NsOverride[Kind] != NULL)
             LxNsSet(&Thread->NsOverride[Kind], NULL);
         return 0;

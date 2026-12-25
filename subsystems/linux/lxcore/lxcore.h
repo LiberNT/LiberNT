@@ -434,6 +434,8 @@ struct _LX_NS
         {
             BOOLEAN LoopbackUp;
             BOOLEAN LoopbackAddressed;
+            KEVENT EndpointLock;
+            PLX_FILE Listeners[MP_MAX_ENDPOINTS];
             FAST_MUTEX MptcpLock;
             MP_POLICY *MptcpPolicy;
             LONG Sysctl[LX_NET_SYSCTL_COUNT];
@@ -1123,6 +1125,7 @@ typedef struct _LX_SOCKET_OPS
 extern const LX_SOCKET_OPS LxInetSocketOps;
 extern const LX_SOCKET_OPS LxNetlinkSocketOps;
 
+LONG LxInetEndpointListener(MP_POLICY *Policy, const MP_ENDPOINT *Endpoint, PLX_FILE *Result);
 LONG64 LxInetSocket(_In_ PLX_PROCESS Process, _In_ ULONG Family, _In_ ULONG Type, _In_ ULONG Protocol, _In_ ULONG Flags);
 LONG64 LxNetlinkSocket(_In_ PLX_PROCESS Process, _In_ ULONG Type, _In_ ULONG Protocol, _In_ ULONG Flags);
 VOID LxProcessUsage(_In_ PLX_PROCESS Process, _In_opt_ PEPROCESS EProcess, _Out_ PLX_USAGE Usage);
