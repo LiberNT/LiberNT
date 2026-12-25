@@ -66,6 +66,7 @@ START_TEST(RtlDosPathNameToNtPathName_U_PebLock)
     static const PCWSTR Names[] = { L".", L".\\", L"file", L".\\file", L"..", L"\\" };
     WCHAR OldDirectory[MAX_PATH], Directories[2][MAX_PATH];
     ULONG Directory, Name, Length;
+    BOOL Locked, Result;
 
     Length = GetCurrentDirectoryW(RTL_NUMBER_OF(OldDirectory), OldDirectory);
     ok(Length != 0 && Length < RTL_NUMBER_OF(OldDirectory), "GetCurrentDirectoryW returned %lu\n", Length);
@@ -78,11 +79,17 @@ START_TEST(RtlDosPathNameToNtPathName_U_PebLock)
         return;
     StringCchCopyNW(Directories[1], RTL_NUMBER_OF(Directories[1]), Directories[0], 3);
 
-    ok_eq_ulong(RtlIsCriticalSectionLockedByThread(NtCurrentPeb()->FastPebLock), FALSE);
+    Locked = RtlIsCriticalSectionLockedByThread(NtCurrentPeb()->FastPebLock);
+    ok(!Locked, "The PEB lock is held before the test\n");
+    if (Locked)
+        return;
 
     for (Directory = 0; Directory < RTL_NUMBER_OF(Directories); Directory++)
     {
-        ok(SetCurrentDirectoryW(Directories[Directory]), "SetCurrentDirectoryW failed with %lu\n", GetLastError());
+        Result = SetCurrentDirectoryW(Directories[Directory]);
+        ok(Result, "SetCurrentDirectoryW(%ls) failed with %lu\n", Directories[Directory], GetLastError());
+        if (!Result)
+            continue;
         for (Name = 0; Name < RTL_NUMBER_OF(Names); Name++)
             TestName(Directories[Directory], Names[Name]);
     }
