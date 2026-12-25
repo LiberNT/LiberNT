@@ -43,24 +43,6 @@ list(APPEND SOURCE
     memory_memmove.c
     memory_memmove_overlap.c
     memory_swab.c
-    misc_getpid.c
-    misc_perror.c
-    runtime_signal.c
-    runtime_fpecode.c
-    runtime_global_state.c
-    runtime_process_state.c
-    runtime_seh_filter.c
-    runtime_os_environment.c
-    runtime_lconv_init.c
-    runtime_drive.c
-    runtime_systime.c
-    runtime_exec.c
-    runtime_sleep.c
-    runtime_popen.c
-    runtime_spawn.c
-    runtime_onexit.c
-    runtime_initterm.c
-    runtime_initterm_e.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -351,6 +333,24 @@ search_lfind.c
     memcpy_s.c
     mbsrtowcs_s_bounded.c
     ../crt/system.c
+    misc_getpid.c
+    misc_perror.c
+    runtime_signal.c
+    runtime_fpecode.c
+    runtime_global_state.c
+    runtime_process_state.c
+    runtime_seh_filter.c
+    runtime_os_environment.c
+    runtime_lconv_init.c
+    runtime_drive.c
+    runtime_systime.c
+    runtime_exec.c
+    runtime_sleep.c
+    runtime_popen.c
+    runtime_spawn.c
+    runtime_onexit.c
+    runtime_initterm.c
+    runtime_initterm_e.c
     _wcstombs_l.c
     wcsncmp.c
     wcstok_s.c
