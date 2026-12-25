@@ -423,6 +423,10 @@ if(BUILD_TESTING AND HOST_TEST_SERIAL)
     add_subdirectory(serial)
 endif()
 
+if(BUILD_TESTING)
+    add_subdirectory(dumpstor)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_BLUETOOTH)
     add_subdirectory(bluetooth)
 endif()

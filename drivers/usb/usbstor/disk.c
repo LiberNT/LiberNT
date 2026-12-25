@@ -730,7 +730,7 @@ USBSTOR_HandleDeviceControl(
     {
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
             PDODeviceExtension = DeviceObject->DeviceExtension;
-            if (PDODeviceExtension->Common.IsFDO)
+            if (PDODeviceExtension->Common.IsFDO || Irp->RequestorMode != KernelMode)
             {
                 Status = STATUS_INVALID_DEVICE_REQUEST;
                 break;

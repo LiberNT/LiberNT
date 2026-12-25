@@ -654,7 +654,7 @@ ScsiPortDeviceControl(
     {
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
         {
-            if (comExt->IsFDO)
+            if (comExt->IsFDO || Irp->RequestorMode != KernelMode)
             {
                 status = STATUS_INVALID_DEVICE_REQUEST;
                 break;
