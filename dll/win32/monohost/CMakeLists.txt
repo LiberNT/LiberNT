@@ -1,9 +1,12 @@
 
+add_subdirectory(contracts)
+
 spec2def(monohost.dll monohost.spec)
 
 add_library(monohost MODULE
     assembly.c
     config.c
+    contracts.c
     cordebug.c
     corruntimehost.c
     metadata.c
