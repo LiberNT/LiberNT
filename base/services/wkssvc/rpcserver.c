@@ -1356,7 +1356,7 @@ NetrUseEnum(
 {
     ULONG Index, Count, Size;
     PWKSTA_USE Uses;
-    PVOID Buffer = NULL;
+    PVOID Buffer = NULL, Container;
     DWORD Error;
 
     UNREFERENCED_PARAMETER(ServerName);
@@ -1368,16 +1368,21 @@ NetrUseEnum(
     {
         case 0:
             Size = sizeof(USE_INFO_0);
+            Container = InfoStruct->UseInfo.Level0;
             break;
         case 1:
             Size = sizeof(USE_INFO_1);
+            Container = InfoStruct->UseInfo.Level1;
             break;
         case 2:
             Size = sizeof(USE_INFO_2);
+            Container = InfoStruct->UseInfo.Level2;
             break;
         default:
             return ERROR_INVALID_LEVEL;
     }
+    if (Container == NULL)
+        return ERROR_INVALID_PARAMETER;
 
     Error = WkstaUseReadAll(&Uses, &Count);
     if (Error == NO_ERROR && Count != 0)
