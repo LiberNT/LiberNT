@@ -253,7 +253,11 @@ RETURN_CODE WCMD_shift(const WCHAR *args);
 RETURN_CODE WCMD_start(WCHAR *args);
 RETURN_CODE WCMD_title(const WCHAR *);
 RETURN_CODE WCMD_type(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_verify(const WCHAR *args);
+#else
 RETURN_CODE WCMD_verify(void);
+#endif
 RETURN_CODE WCMD_version(void);
 RETURN_CODE WCMD_volume(void);
 RETURN_CODE WCMD_mklink(WCHAR *args);
