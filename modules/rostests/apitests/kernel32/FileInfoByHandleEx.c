@@ -76,7 +76,7 @@ TestGetClasses(VOID)
     UCHAR StreamBuffer[0x400];
     PFILE_NAME_INFO NameInfo = (PFILE_NAME_INFO)Buffer;
     PFILE_STREAM_INFO StreamInfo;
-    FILE_REMOTE_PROTOCOL_INFO Remote;
+    DECLSPEC_ALIGN(8) FILE_REMOTE_PROTOCOL_INFO Remote;
     TEST_FILE_RENAME_INFO RenameInfo;
     BOOLEAN FoundData = FALSE;
     BOOLEAN FoundAlternate = FALSE;
