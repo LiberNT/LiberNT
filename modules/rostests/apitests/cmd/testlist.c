@@ -7,6 +7,7 @@ extern void func_block(void);
 extern void func_break(void);
 extern void func_cd(void);
 extern void func_chcp(void);
+extern void func_clscmd(void);
 extern void func_codepage(void);
 extern void func_confirm(void);
 extern void func_copy(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "break", func_break },
     { "cd", func_cd },
     { "chcp", func_chcp },
+    { "clscmd", func_clscmd },
     { "codepage", func_codepage },
     { "confirm", func_confirm },
     { "copy", func_copy },
