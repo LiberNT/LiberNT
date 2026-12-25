@@ -420,15 +420,6 @@ Done:
     _close(TraceFd);
 }
 
-START_TEST(stdio_lock_file_child)
-{
-    const char *TracePath = getenv("UCRTBASE_LOCKFILE_TRACE");
-
-    if (!TracePath)
-        return;
-    RunLockFileChild(TracePath);
-}
-
 static void RunLockFileCase(void)
 {
     char ExePath[MAX_PATH];
@@ -500,7 +491,7 @@ static void RunLockFileCase(void)
     Startup.hStdOutput = NullHandle;
     Startup.hStdError = NullHandle;
     memset(&Process, 0, sizeof(Process));
-    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" stdio_lock_file_child", ExePath);
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" stdio_lock_file", ExePath);
     if (!SaveEnvironmentVariable(SentinelName, &SentinelSave))
     {
         ok(FALSE, "lock child: sentinel environment save failed\n");
@@ -569,6 +560,14 @@ static void RunLockFileCase(void)
 
 START_TEST(stdio_lock_file)
 {
+    const char *TracePath = getenv("UCRTBASE_LOCKFILE_TRACE");
+
+    if (TracePath)
+    {
+        RunLockFileChild(TracePath);
+        return;
+    }
+
     ResetState();
     _lock_file(stdout);
     _unlock_file(stdout);
