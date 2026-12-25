@@ -29,3 +29,10 @@ add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
 target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
 target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
 add_test(NAME explorer.tray_icon_alpha COMMAND explorer_tray_icon_alpha)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/power_icon_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/shellext/stobject/power.cpp
+    FUNCTIONS Power_HideIcon? Power_SyncIcon Power_Init Power_Update Power_Shutdown)
+add_executable(stobject_power_icon_lifetime t_power_icon_lifetime.cpp ${CMAKE_CURRENT_BINARY_DIR}/power_icon_code.h)
+target_include_directories(stobject_power_icon_lifetime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(stobject_power_icon_lifetime PRIVATE -std=gnu++17 -g -Wall -Wno-unused-parameter -Wno-unused-function)
+add_test(NAME stobject.power_icon_lifetime COMMAND stobject_power_icon_lifetime)

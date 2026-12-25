@@ -163,31 +163,55 @@ static BOOL Power_HasBattery(void)
     return (PowerStatus.BatteryFlag & BATTERY_FLAG_NO_BATTERY) == 0;
 }
 
+static HRESULT Power_HideIcon(_In_ CSysTray * pSysTray)
+{
+    HRESULT hr;
+
+    if (!g_bPowerIconShown)
+        return S_OK;
+
+    hr = pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    if (FAILED(hr))
+        return hr;
+
+    if (g_hIconBattery)
+        DestroyIcon(g_hIconBattery);
+    g_hIconBattery = NULL;
+    g_bPowerIconShown = FALSE;
+    return hr;
+}
+
 static HRESULT Power_SyncIcon(_In_ CSysTray * pSysTray)
 {
-    BOOL bShow = Power_HasBattery();
+    HICON hIcon;
+    HRESULT hr;
 
-    if (!bShow)
+    if (!Power_HasBattery())
+        return Power_HideIcon(pSysTray);
+
+    hIcon = DynamicLoadIcon(g_hInstance);
+    if (!hIcon)
+        return E_FAIL;
+
+    hr = pSysTray->NotifyIcon(g_bPowerIconShown ? NIM_MODIFY : NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
+    if (FAILED(hr) && g_bPowerIconShown)
+        hr = pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
+    if (FAILED(hr))
     {
-        if (!g_bPowerIconShown)
-            return S_OK;
-        g_bPowerIconShown = FALSE;
-        return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+        DestroyIcon(hIcon);
+        return hr;
     }
 
-    g_hIconBattery = DynamicLoadIcon(g_hInstance);
-    if (!g_bPowerIconShown)
-    {
-        g_bPowerIconShown = TRUE;
-        return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
-    }
-    return pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+    if (g_hIconBattery)
+        DestroyIcon(g_hIconBattery);
+    g_hIconBattery = hIcon;
+    g_bPowerIconShown = TRUE;
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Power_Init(_In_ CSysTray * pSysTray)
 {
     TRACE("Power_Init\n");
-    g_bPowerIconShown = FALSE;
     return Power_SyncIcon(pSysTray);
 }
 
@@ -200,10 +224,7 @@ HRESULT STDMETHODCALLTYPE Power_Update(_In_ CSysTray * pSysTray)
 HRESULT STDMETHODCALLTYPE Power_Shutdown(_In_ CSysTray * pSysTray)
 {
     TRACE("Power_Shutdown\n");
-    if (!g_bPowerIconShown)
-        return S_OK;
-    g_bPowerIconShown = FALSE;
-    return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    return Power_HideIcon(pSysTray);
 }
 
 static void _RunPower()
