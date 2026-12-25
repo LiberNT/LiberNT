@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <objbase.h>
 #include <wincodec.h>
+#include <initguid.h>
+#include <wincodecsdk.h>
 
 #define FILL 0x55
 
@@ -231,6 +233,67 @@ static void Test_Png(void)
     }
 }
 
+static void Test_Ifd(void)
+{
+    static const struct
+    {
+        USHORT Type;
+        ULONG Count;
+        HRESULT LittleResult, BigResult;
+        UINT Items;
+    } Cases[] =
+    {
+        { 2, 100, S_OK, S_OK, 1 },
+        { 4, 25, S_OK, S_OK, 1 },
+        { 2, 0xffffffff, S_OK, S_OK, 0 },
+        { 2, 0x10000, S_OK, S_OK, 0 },
+        { 3, 0x80000000, S_OK, WINCODEC_ERR_VALUEOVERFLOW, 0 },
+        { 3, 0x80000001, S_OK, WINCODEC_ERR_VALUEOVERFLOW, 0 },
+        { 4, 0x40000001, S_OK, WINCODEC_ERR_VALUEOVERFLOW, 0 },
+        { 5, 0x20000001, S_OK, WINCODEC_ERR_VALUEOVERFLOW, 0 },
+        { 12, 0x20000001, S_OK, WINCODEC_ERR_VALUEOVERFLOW, 0 },
+        { 1, 0x10000, S_OK, S_OK, 0 },
+        { 7, 0x10000, S_OK, S_OK, 0 },
+    };
+    IWICMetadataReader *Reader;
+    IWICPersistStream *Persist;
+    BUFFER Data = { 0 };
+    IStream *Stream;
+    HRESULT hr;
+    ULONG i, Big;
+    UINT Count;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+        for (Big = 0; Big < 2; Big++)
+        {
+            AppendShort(&Data, Big ? 0x0100 : 1);
+            AppendShort(&Data, Big ? 0x0f01 : 0x010f);
+            AppendShort(&Data, Big ? Cases[i].Type << 8 : Cases[i].Type);
+            AppendLong(&Data, Big ? _byteswap_ulong(Cases[i].Count) : Cases[i].Count);
+            AppendLong(&Data, Big ? _byteswap_ulong(512) : 512);
+            AppendLong(&Data, 0);
+            Append(&Data, NULL, 8192 - Data.Size);
+            Stream = CreateStream(Data.Data, Data.Size);
+
+            hr = CoCreateInstance(&CLSID_WICIfdMetadataReader, NULL, CLSCTX_INPROC_SERVER, &IID_IWICMetadataReader,
+                                  (void **)&Reader);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+            hr = IWICMetadataReader_QueryInterface(Reader, &IID_IWICPersistStream, (void **)&Persist);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+            hr = IWICPersistStream_LoadEx(Persist, Stream, NULL,
+                                          Big ? WICPersistOptionBigEndian : WICPersistOptionLittleEndian);
+            ok(hr == (Big ? Cases[i].BigResult : Cases[i].LittleResult), "%lu, %lu: returned %#lx\n", i, Big, hr);
+            Count = 99;
+            hr = IWICMetadataReader_GetCount(Reader, &Count);
+            ok(hr == S_OK && Count == Cases[i].Items, "%lu, %lu: returned %#lx, %u items\n", i, Big, hr, Count);
+            IStream_Release(Stream);
+            IWICPersistStream_Release(Persist);
+            IWICMetadataReader_Release(Reader);
+            FreeBuffer(&Data);
+            CheckHeaps();
+        }
+}
+
 static const struct
 {
     const char *Name;
@@ -238,6 +301,7 @@ static const struct
 } Tests[] =
 {
     { "Png", Test_Png },
+    { "Ifd", Test_Ifd },
 };
 
 static void RunChild(const char *Name)
