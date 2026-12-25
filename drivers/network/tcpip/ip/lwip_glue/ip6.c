@@ -490,7 +490,7 @@ LibUDPSendDatagram(PADDRESS_FILE AddrFile, PTDI_CONNECTION_INFORMATION ConnInfo,
     if (!NT_SUCCESS(Status))
         return Status;
 
-    SendMsgSize = Control.SendMsgSizeSet ? Control.SendMsgSize : AddrFile->SendMsgSize;
+    SendMsgSize = Control.SendMsgSizeSet ? Control.SendMsgSize : ReadULongAcquire(&AddrFile->SendMsgSize);
     if (SendMsgSize == 0 || SendMsgSize >= DataSize)
         SendMsgSize = DataSize;
 

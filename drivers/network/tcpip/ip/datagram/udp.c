@@ -422,7 +422,7 @@ UDPSendDatagram(PADDRESS_FILE AddrFile, PTDI_CONNECTION_INFORMATION ConnInfo, PC
     if (!NT_SUCCESS(Status))
         return Status;
 
-    SendMsgSize = Control.SendMsgSizeSet ? Control.SendMsgSize : AddrFile->SendMsgSize;
+    SendMsgSize = Control.SendMsgSizeSet ? Control.SendMsgSize : ReadULongAcquire(&AddrFile->SendMsgSize);
     if (SendMsgSize == 0 || SendMsgSize >= DataSize)
         SendMsgSize = DataSize;
     if (SendMsgSize > UDP_MAX_SEND_MSG_SIZE)
@@ -719,7 +719,7 @@ UDPDeferDelivery(
 
     KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
     if (UdpDeliveryStop || !UDPChargeReceiveQueue(&AddrFile->DeferredReceiveBytes,
-                                                ReadULongNoFence(&AddrFile->ReceiveWindow), UDPReceiveCharge(DataSize)))
+                                                ReadULongAcquire(&AddrFile->ReceiveWindow), UDPReceiveCharge(DataSize)))
     {
         Drop = TRUE;
     }
@@ -832,7 +832,7 @@ UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
     {
         if (DeliverToAll)
         {
-            if (!IsMulticast || ((Interface != Loopback || AddrFile->MulticastLoop) &&
+            if (!IsMulticast || ((Interface != Loopback || ReadBooleanAcquire(&AddrFile->MulticastLoop)) &&
                                  IGMPIsMember(AddrFile, MemberIndex, DstAddress->Address.IPv4Address)))
             {
                 if (UDPDeliverToAddrFile(AddrFile, Interface, IPPacket, IPv4Header, UDPHeader, DataSize))

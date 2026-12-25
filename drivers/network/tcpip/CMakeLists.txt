@@ -18,7 +18,6 @@ add_definitions(
 
 list(APPEND SOURCE
     datalink/lan.c
-    tcpip/ainfo.c
     tcpip/dispatch.c
     tcpip/echoreply.c
     tcpip/fileobjs.c

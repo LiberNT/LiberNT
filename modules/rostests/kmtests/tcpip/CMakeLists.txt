@@ -7,6 +7,8 @@ add_library(tcpip_route_test OBJECT
     ${tcpip_root}/ip/ipv4/route.c
     ${tcpip_root}/ip/ipv4/selector.c
     ${tcpip_root}/ip/ipv4/neighbor.c
+    ${tcpip_root}/../inet/socket_options.c
+    options.c
     ecmp.c)
 add_dependencies(tcpip_route_test xdk bugcodes)
 target_compile_definitions(tcpip_route_test PRIVATE KMT_STANDALONE_DRIVER NDIS60 NDIS_LEGACY_DRIVER=1)

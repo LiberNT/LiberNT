@@ -53,6 +53,17 @@ START_TEST(TcpIpEcmp)
     UnloadTcpIpTestDriver();
 }
 
+START_TEST(TcpIpOptions)
+{
+    DWORD Error = LoadTcpIpTestDriver();
+
+    if (Error)
+        return;
+    Error = KmtSendToDriver(IOCTL_TEST_OPTIONS);
+    ok_eq_ulong(Error, ERROR_SUCCESS);
+    UnloadTcpIpTestDriver();
+}
+
 START_TEST(TcpIpMptcp)
 {
     DWORD Error = LoadTcpIpTestDriver();
