@@ -17,6 +17,7 @@ static BOOLEAN UserApcQueued, ThreadTerminating, EngineFetches, EngineAnswers;
 static UCHAR Record[4096];
 static ULONG Starts;
 static VOID (*InStart)(PRKEVENT Started);
+static VOID (*InWait)(VOID);
 
 VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
 {
@@ -60,6 +61,14 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
             Now(Object);
             HOST_CHECK(((PRKEVENT)Object)->Header.SignalState == 1);
         }
+        return STATUS_SUCCESS;
+    }
+    if (InWait != NULL)
+    {
+        VOID (*Now)(VOID) = InWait;
+
+        InWait = NULL;
+        Now();
         return STATUS_SUCCESS;
     }
     if (EngineFetches)
@@ -163,6 +172,13 @@ NTSTATUS NTAPI RxLowIoCompletion(PRX_CONTEXT RxContext)
     HOST_CHECK(BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION));
     Completed++;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS RxCompleteRequest(PRX_CONTEXT RxContext, NTSTATUS Status)
+{
+    HOST_CHECK(Device.Extension.Channel.Lock.Owner == NULL && RxContext != NULL && Status == STATUS_CANCELLED);
+    Completed++;
+    return Status;
 }
 
 typedef struct _WATCH {
@@ -383,6 +399,84 @@ static VOID CheckPrivilege(VOID)
     HOST_CHECK(TokenReferences == 0);
 }
 
+static struct { IRP Irp; IO_STACK_LOCATION Stack; } Reader;
+static RX_CONTEXT ReaderContext;
+static UCHAR ReaderRecord[4096];
+
+static VOID CancelReader(VOID)
+{
+    PDRIVER_CANCEL Routine;
+
+    IoAcquireCancelSpinLock(&Reader.Irp.CancelIrql);
+    Reader.Irp.Cancel = TRUE;
+    Routine = IoSetCancelRoutine(&Reader.Irp, NULL);
+    HOST_CHECK(Routine != NULL);
+    if (Routine != NULL)
+        Routine((PDEVICE_OBJECT)&Device, &Reader.Irp);
+    else
+        IoReleaseCancelSpinLock(Reader.Irp.CancelIrql);
+    /* completed: the I/O manager gives the memory to somebody else */
+    HOST_CHECK(Completed == 1);
+    RtlFillMemory(&Reader, sizeof(Reader), 0xA5);
+}
+
+static NTSTATUS ReadRecord(VOID)
+{
+    RtlZeroMemory(&Reader, sizeof(Reader));
+    RtlZeroMemory(&ReaderContext, sizeof(ReaderContext));
+    Reader.Irp.RequestorMode = KernelMode;
+    Reader.Irp.Tail.Overlay.CurrentStackLocation = &Reader.Stack;
+    Reader.Stack.DeviceObject = (PDEVICE_OBJECT)&Device;
+    ReaderContext.CurrentIrp = &Reader.Irp;
+    ReaderContext.CurrentIrpSp = &Reader.Stack;
+    ReaderContext.RxDeviceObject = &Device.Rdbss;
+    ReaderContext.LowIoContext.ParamsFor.FsCtl.FsControlCode = IOCTL_SMB2_READ;
+    ReaderContext.LowIoContext.ParamsFor.FsCtl.pOutputBuffer = ReaderRecord;
+    ReaderContext.LowIoContext.ParamsFor.FsCtl.OutputBufferLength = sizeof(ReaderRecord);
+    return MrxsmbDeviceControl(&ReaderContext);
+}
+
+/* the engine's read ends once: by the record, or by the cancel, which takes the IRP away */
+static VOID CheckReader(VOID)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+    static WATCH Watch;
+    NTSTATUS Status;
+    ULONG i;
+
+    Smb2ChannelInitialize(Of);
+    Asserts = Completed = 0;
+    InWait = CancelReader;
+    Status = ReadRecord();
+    HOST_CHECK_MSG(Status == STATUS_PENDING && Completed == 1 && Of->Gone, "0x%08X, completed %u times", (unsigned)Status,
+                   (unsigned)Completed);
+    for (i = 0; i < sizeof(Reader) && ((PUCHAR)&Reader)[i] == 0xA5; i++)
+        ;
+    HOST_CHECK_MSG(i == sizeof(Reader), "the IRP is written to at %u after it was completed", (unsigned)i);
+    HOST_CHECK(Of->ReaderContext == NULL);
+
+    Smb2ChannelInitialize(Of);
+    Completed = 0;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    Status = ReadRecord();
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Of->ReaderContext == NULL && Reader.Irp.CancelRoutine == NULL, "0x%08X", (unsigned)Status);
+    HOST_CHECK(ReaderContext.InformationToReturn == ((PSMB2_UPCALL_HEADER)ReaderRecord)->Size);
+    /* a cancel that took the routine just before: the record is the reader's */
+    IoAcquireCancelSpinLock(&Reader.Irp.CancelIrql);
+    Smb2ChannelReadCancel((PDEVICE_OBJECT)&Device, &Reader.Irp);
+    HOST_CHECK_MSG(!Of->Gone && Completed == 0, "a late cancel ends the engine");
+    CloseWatch(&Watch);
+
+    /* one reader at a time */
+    Smb2ChannelDrain(Of, STATUS_CONNECTION_DISCONNECTED);
+    Smb2ChannelInitialize(Of);
+    Of->ReaderContext = &Watch.Context;
+    Status = ReadRecord();
+    HOST_CHECK_MSG(Status == STATUS_INVALID_DEVICE_STATE && Of->ReaderContext == &Watch.Context, "a second reader: 0x%08X", (unsigned)Status);
+    Of->ReaderContext = NULL;
+    HOST_CHECK_MSG(!Asserts, "%u assertions", (unsigned)Asserts);
+}
+
 int main(void)
 {
     CHAR Buffer[5];
@@ -423,6 +517,7 @@ int main(void)
     CheckStart();
     CheckWatches();
     CheckPrivilege();
+    CheckReader();
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", (unsigned)HostPoolAllocations,
                    (unsigned)HostPoolFrees);
     return HOST_CHECK_DONE();

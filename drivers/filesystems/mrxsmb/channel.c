@@ -688,6 +688,10 @@ Smb2ChannelReadCancel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     RxContext = Channel->ReaderContext;
     Channel->ReaderContext = NULL;
     ExReleaseFastMutex(&Channel->Lock);
+
+    /* the reader has a record already and completes its request itself, which may be gone by now */
+    if (RxContext == NULL)
+        return;
     KeSetEvent(&Channel->UpcallEvent, IO_NO_INCREMENT, FALSE);
 
     /* fails every upcall and refuses new ones until the next START; then the reader's own request */
@@ -828,6 +832,7 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
         ULONG Returned = 0;
         PIRP Irp = RxContext->CurrentIrp;
         PDRIVER_CANCEL CancelRoutine;
+        BOOLEAN Cancelled;
         KIRQL CancelIrql;
 
         if (OutputLength == 0)
@@ -837,6 +842,11 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
          * its file system process, so without one of ours a dying engine (thread exit -> IoCancelThreadIo)
          * could never end this wait, never exit, and its file's IRP_MJ_CLEANUP would never come */
         ExAcquireFastMutex(&Channel->Lock);
+        if (Channel->ReaderContext != NULL)
+        {
+            ExReleaseFastMutex(&Channel->Lock);
+            return STATUS_INVALID_DEVICE_STATE;
+        }
         Channel->ReaderContext = RxContext;
         ExReleaseFastMutex(&Channel->Lock);
         IoAcquireCancelSpinLock(&CancelIrql);
@@ -855,12 +865,20 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
 
         status = Smb2ChannelRead(Channel, Output, OutputLength, &Returned);
 
-        /* cancelled meanwhile: the routine completed the request, so the IRP is not touched any more */
-        if (IoSetCancelRoutine(Irp, NULL) == NULL)
-            return STATUS_PENDING;
+        /* cancelled meanwhile: the routine completes the request, so the IRP is not touched any more */
         ExAcquireFastMutex(&Channel->Lock);
-        Channel->ReaderContext = NULL;
+        Cancelled = Channel->ReaderContext != RxContext;
+        if (!Cancelled)
+            Channel->ReaderContext = NULL;
         ExReleaseFastMutex(&Channel->Lock);
+        if (Cancelled)
+            return STATUS_PENDING;
+        if (IoSetCancelRoutine(Irp, NULL) == NULL)
+        {
+            /* the routine came too late, and is done with the IRP once it has let the cancel lock go */
+            IoAcquireCancelSpinLock(&CancelIrql);
+            IoReleaseCancelSpinLock(CancelIrql);
+        }
         RxContext->InformationToReturn = Returned;
         return status;
     }
