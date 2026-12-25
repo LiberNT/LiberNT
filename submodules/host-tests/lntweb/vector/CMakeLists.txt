@@ -11,6 +11,6 @@ target_compile_definitions(lntweb_vector PRIVATE _GNU_SOURCE NDEBUG PLUTOVG_BUIL
 target_compile_options(lntweb_vector PRIVATE -g -O1 -w -fsanitize=address -include ${CMAKE_CURRENT_SOURCE_DIR}/limited-alloc.h)
 target_link_options(lntweb_vector PRIVATE -fsanitize=address)
 target_link_libraries(lntweb_vector PRIVATE m Threads::Threads)
-foreach(Name Allocation)
+foreach(Name Allocation DashCount)
     add_test(NAME lntweb.vector.${Name} COMMAND lntweb_vector ${Name})
 endforeach()
