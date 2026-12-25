@@ -23,7 +23,7 @@
 int bs_get_pixel(int x, int y);
 void bs_set_pixel(int x, int y, int pixel, int rop, int use_clip);
 int bs_do_rop(int rop, int src, int dst);
-void bs_init(int width, int height, int bpp);
+int bs_init(int width, int height, int bpp);
 void bs_exit(void);
 void bs_set_clip(int x, int y, int cx, int cy);
 void bs_reset_clip(void);

@@ -69,6 +69,7 @@ uint32 g_redirect_session_id = 0;
 extern int g_tcp_port_rdp;
 
 static int g_deactivated = 0;
+static int g_surface = 0;
 static uint32 g_ext_disc_reason = 0;
 
 RDP_VERSION g_rdp_version = RDP_V5;	/* Default to version 5 */
@@ -147,6 +148,10 @@ ui_invalidate(int x, int y, int cx, int cy)
   {
     cx = (cx + 3) & ~3;
     data = (char *) xmalloc(cx * cy * 4);
+    if (data == 0)
+    {
+      return;
+    }
     bs_copy_box(data, x, y, cx, cy, cx * ((g_server_depth + 7) / 8));
     mi_paint_rect(data, cx, cy, x, y, cx, cy);
     xfree(data);
@@ -655,6 +660,11 @@ ui_set_modifier_state(int code)
 void
 ui_resize_window(void)
 {
+  if (g_surface && !bs_init(g_width, g_height, g_server_depth))
+  {
+    error("no memory for a %dx%dx%d desktop\n", g_width, g_height, g_server_depth);
+    g_network_error = True;
+  }
 }
 
 /*****************************************************************************/
@@ -969,7 +979,11 @@ ui_main(void)
     return 0;
   }
   /* init backingstore */
-  bs_init(g_width, g_height, g_server_depth);
+  if (!bs_init(g_width, g_height, g_server_depth))
+  {
+    return 0;
+  }
+  g_surface = 1;
   /* create the window */
   if (!mi_create_window())
   {

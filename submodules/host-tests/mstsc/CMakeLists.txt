@@ -32,3 +32,4 @@ endfunction()
 
 mstsc_test(packet_bounds)
 mstsc_test(surface_bounds)
+mstsc_test(desktop_format)
