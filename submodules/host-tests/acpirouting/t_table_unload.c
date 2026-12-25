@@ -61,6 +61,7 @@ AML_NODE *LbpFirmwareRoot(VOID) { return LbpNamespace; }
 #include "ntos/bus/acpiids.c"
 #include "table_unload_controller.h"
 #include "table_unload_events.h"
+#include "faulty_resources.h"
 #include "faulty_devices.h"
 #include "table_unload.h"
 
@@ -126,6 +127,10 @@ Remove(PBUS_DEVICE Device)
     RemoveEntryList(&Device->Link);
     LbpDetachNode(Device);
     HOST_CHECK(!Device->Node);
+    if (Device->Resources)
+        ExFreePoolWithTag(Device->Resources, BUS_TAG);
+    if (Device->FirmwareRequirements)
+        ExFreePoolWithTag(Device->FirmwareRequirements, BUS_TAG);
     ExFreePoolWithTag(Device->Names, BUS_TAG);
     free(Device);
 }

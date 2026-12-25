@@ -1066,6 +1066,17 @@ PiAttachDeviceDrivers(
         (List.FunctionIndex == MAXULONG) &&
         !(PiGetDwordValue(InstanceKey, L"Capabilities", 0) & PI_CAPABILITY_RAW_DEVICE_OK))
     {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+        ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+        if (!DeviceNode->ResourceRequirements &&
+            NT_SUCCESS(PiIrpQueryResourceRequirements(DeviceNode, &Requirements)) && Requirements)
+        {
+            ASSERT(Requirements->ListSize >= FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List));
+            DeviceNode->ResourceRequirements = Requirements;
+            PiSetDevNodeFlag(DeviceNode, DNF_RESOURCE_REQUIREMENTS_NEED_FILTERED);
+        }
+
         ConfigFlags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
 
         /* Configured with a null driver (AddService = ,2): Windows 11 leaves it down, without a problem */

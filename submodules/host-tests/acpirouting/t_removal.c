@@ -42,7 +42,7 @@ typedef struct _BUS_DEVICE
     LINK Link, Children;
     MUTEX Lock;
     INTERFACE Interface, SystemInterface;
-    void *Names, *Resources;
+    void *Names, *Resources, *FirmwareRequirements;
     AML_NODE Firmware, *Node;
     int Fdo, Pci, RemoveLock, Deleted, References;
     struct { unsigned Caps; int Waiting, Stopped; } Button;
@@ -362,9 +362,15 @@ RtlFreeUnicodeString(INTERFACE *Name)
 static void
 FreePool(void *Pool)
 {
-    PBUS_DEVICE Device = (PBUS_DEVICE)((uintptr_t)Pool & ~(uintptr_t)1);
+    PBUS_DEVICE Device = (PBUS_DEVICE)((uintptr_t)Pool & ~(uintptr_t)3);
 
     HOST_CHECK(!Device->Deleted);
+    if (Pool == (char *)Device + 2)
+    {
+        HOST_CHECK(Device->FirmwareRequirements == Pool);
+        Device->FirmwareRequirements = NULL;
+        return;
+    }
     if (Pool != Device)
     {
         HOST_CHECK(Device->Names == Pool);
@@ -385,6 +391,7 @@ IoDeleteDevice(PBUS_DEVICE Device)
         Device->Deleted = 1;
         return;
     }
+    HOST_CHECK(!Device->FirmwareRequirements);
     HOST_CHECK(!Device->Resources && !Device->Names && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
     HOST_CHECK(Device->Link.Blink->Flink == Device->Link.Flink && Device->Link.Flink->Blink == Device->Link.Blink);
     HOST_CHECK(!Device->NextFunction && LbpFunctions != Device);
@@ -637,6 +644,8 @@ TestRemoval(void)
 
     Bus.Pci = 0;
     Attach(&Acpi);
+    Acpi.Resources = &Acpi;
+    Acpi.FirmwareRequirements = (char *)&Acpi + 2;
     Acpi.Reported = Acpi.Started = 1;
     Stops = AmlStops;
     Status = LbpDispatch(&Acpi, &Present);
@@ -648,6 +657,7 @@ TestRemoval(void)
     if (Acpi.Deleted)
         return;
     HOST_CHECK(!Acpi.Lock.OwnerThread && !Bus.Lock.OwnerThread);
+    HOST_CHECK(Acpi.FirmwareRequirements == (char *)&Acpi + 2);
     Acpi.Missing = 1;
     Remove(&Acpi);
     Attach(&Orphan);

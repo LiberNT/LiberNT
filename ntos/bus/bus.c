@@ -169,6 +169,8 @@ LbpCleanup(PBUS_DEVICE Device)
         ExFreePoolWithTag(Device->Names, BUS_TAG);
     if (Device->Resources)
         ExFreePoolWithTag(Device->Resources, BUS_TAG);
+    if (Device->FirmwareRequirements)
+        ExFreePoolWithTag(Device->FirmwareRequirements, BUS_TAG);
 }
 
 VOID
@@ -443,6 +445,19 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             return STATUS_INSUFFICIENT_RESOURCES;
         RtlCopyMemory(Copy, Boot, Size);
         *Information = (ULONG_PTR)Copy;
+        return STATUS_SUCCESS;
+    }
+    if (Device->FirmwareRequirements)
+    {
+        ASSERT(!Device->Pci);
+        ASSERT(Device->FirmwareRequirements->List->Count == Count);
+        Size = Device->FirmwareRequirements->ListSize;
+        ASSERT(Size == FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Count * sizeof(*Request));
+        Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
+        if (!Resources)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RtlCopyMemory(Resources, Device->FirmwareRequirements, Size);
+        *Information = (ULONG_PTR)Resources;
         return STATUS_SUCCESS;
     }
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +

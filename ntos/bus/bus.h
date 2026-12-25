@@ -154,6 +154,7 @@ struct _BUS_DEVICE
     PBUS_NAMES Names;
     BOOLEAN Ejectable, Removable, Hidden;
     PCM_RESOURCE_LIST Resources;
+    PIO_RESOURCE_REQUIREMENTS_LIST FirmwareRequirements;
     BUS_MESSAGES Messages;
     BUS_BUTTON Button;
     BUS_THERMAL Thermal;
@@ -244,6 +245,10 @@ NTSTATUS LbpRestoreMessages(PBUS_DEVICE Device);
 NTSTATUS LbpQueryMessageTable(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp);
 NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name);
+ULONGLONG LbpLittle(const uint8_t *Bytes, unsigned Width);
+BOOLEAN LbpDescriptor(const uint8_t **At, const uint8_t *End, UCHAR *Type, ULONG *Length, const uint8_t **Data);
+BOOLEAN LbpInterrupt(UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROUTE_ENTRY *Route);
+NTSTATUS LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root);
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);
 VOID LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap);

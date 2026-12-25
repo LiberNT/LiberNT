@@ -926,15 +926,18 @@ LbpFindFunction(AML_NODE *Root, ULONG Address)
     return Node;
 }
 
-static ULONGLONG
+ULONGLONG
 LbpLittle(const uint8_t *Bytes, unsigned Width)
 {
     ULONGLONG Value = 0;
+
+    ASSERT(Bytes != NULL);
+    ASSERT(Width == 2 || Width == 4 || Width == 8);
     RtlCopyMemory(&Value, Bytes, Width);
     return Value;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpDescriptor(const uint8_t **At, const uint8_t *End, UCHAR *Type, ULONG *Length, const uint8_t **Data)
 {
     const uint8_t *P = *At;
@@ -955,6 +958,7 @@ LbpDescriptor(const uint8_t **At, const uint8_t *End, UCHAR *Type, ULONG *Length
     }
     if (*Length > (SIZE_T)(End - P))
         return FALSE;
+    ASSERT(P > *At);
     *At = P + *Length;
     *Data = P;
     return TRUE;
@@ -1131,7 +1135,7 @@ LbpDispatchGpioEvent(PVOID Context, USHORT Pin, BOOLEAN Edge)
     return Status;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpInterrupt(UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROUTE_ENTRY *Route)
 {
     UCHAR Flags;
@@ -1153,126 +1157,6 @@ LbpInterrupt(UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROUTE_ENT
     Route->Polarity = (Flags & 2) ? HAL_ACPI_POLARITY_LOW : HAL_ACPI_POLARITY_HIGH;
     Route->TriggerMode = (Flags & 1) ? HAL_ACPI_TRIGGER_EDGE : HAL_ACPI_TRIGGER_LEVEL;
     return TRUE;
-}
-
-static NTSTATUS
-LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root)
-{
-    const uint8_t *At, *End, *Data;
-    ULONG Size, Count = 0, Index, Width;
-    UCHAR Type = 0;
-    PCM_PARTIAL_RESOURCE_LIST List;
-    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
-    HAL_ACPI_PCI_ROUTE_ENTRY Route = {0};
-    PHAL_ACPI_PCI_WINDOW Window;
-    ULONGLONG Base, Length, Translation;
-    BOOLEAN Port;
-
-    ASSERT(Template->Kind == AmlBuffer);
-    At = Template->Bytes;
-    End = At + Template->Size;
-    while (Count < 4096 && LbpDescriptor(&At, End, &Type, &Size, &Data))
-    {
-        ++Count;
-        if (Type == 0x78)
-            break;
-    }
-    if (!Count || Type != 0x78)
-        DPRINT1("ACPI: _CRS of %.4s has no end, its first %lu descriptors count\n", Device->Node->Name, Count);
-    Device->Resources = LbpResources(Count, Root ? PCIBus : Internal, Device->BusNumber);
-    if (!Device->Resources)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    List = &Device->Resources->List->PartialResourceList;
-    At = Template->Bytes;
-    for (Index = 0; Index < Count && LbpDescriptor(&At, End, &Type, &Size, &Data) && Type != 0x78; ++Index)
-    {
-        ASSERT(List->Count <= Index);
-        Descriptor = &List->PartialDescriptors[List->Count];
-        Base = Length = 0;
-        Port = FALSE;
-        if (LbpInterrupt(Type, Data, Size, &Route))
-        {
-            Descriptor->Type = CmResourceTypeInterrupt;
-            Descriptor->ShareDisposition = CmResourceShareShared;
-            Descriptor->Flags = Route.TriggerMode == HAL_ACPI_TRIGGER_EDGE ? CM_RESOURCE_INTERRUPT_LATCHED :
-                                                                            CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
-            Descriptor->u.Interrupt.Level = Descriptor->u.Interrupt.Vector = Route.Gsi;
-            Descriptor->u.Interrupt.Affinity = (KAFFINITY)-1;
-            HalpSetAcpiInterruptShape(Route.Gsi, Route.Polarity, Route.TriggerMode);
-            List->Count++;
-            continue;
-        }
-        if (Type == 0x86 && Size >= 9)
-        {
-            Base = LbpLittle(Data + 1, 4);
-            Length = LbpLittle(Data + 5, 4);
-        }
-        else if (Type == 0x40 && Size >= 7)
-        {
-            Port = TRUE;
-            Base = LbpLittle(Data + 1, 2);
-            Length = Data[6];
-        }
-        else if (Type == 0x48 && Size >= 3)
-        {
-            Port = TRUE;
-            Base = LbpLittle(Data, 2);
-            Length = Data[2];
-        }
-        else if (Type == 0x87 || Type == 0x88 || Type == 0x8a)
-        {
-            Width = Type == 0x88 ? 2 : Type == 0x87 ? 4 : 8;
-            if (Size < 3 + Width * 5)
-            {
-                DPRINT1("ACPI: descriptor %lu in _CRS of %.4s is too short\n", Index, Device->Node->Name);
-                continue;
-            }
-            Base = LbpLittle(Data + 3 + Width, Width);
-            Translation = LbpLittle(Data + 3 + (SIZE_T)3 * Width, Width);
-            Length = LbpLittle(Data + 3 + (SIZE_T)4 * Width, Width);
-            if (!Length || Base > MAXULONGLONG - (Length - 1))
-                continue;
-            if (Data[0] == 2 && Root && Base + Length - 1 <= MAXUCHAR)
-            {
-                Root->BusRangePresent = TRUE;
-                Root->BusStart = (ULONG)Base;
-                Root->BusEnd = Device->LastBus = (ULONG)(Base + Length - 1);
-                Descriptor->Type = CmResourceTypeBusNumber;
-                Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
-                Descriptor->u.BusNumber.Start = (ULONG)Base;
-                Descriptor->u.BusNumber.Length = (ULONG)Length;
-                List->Count++;
-                continue;
-            }
-            if (Data[0] > 1)
-                continue;
-            Port = Data[0] == 1;
-            if (Root && !(Data[1] & 1))
-            {
-                Window = Port ? &Root->IoWindow : (Data[2] & 6) == 6 ? &Root->PrefetchWindow : &Root->MemoryWindow;
-                if (Window->Present && !Port && !Root->PrefetchWindow.Present)
-                    Window = &Root->PrefetchWindow;
-                if (!Window->Present)
-                {
-                    Window->Present = TRUE;
-                    Window->HasTranslation = Translation != 0;
-                    Window->Base = Base;
-                    Window->Limit = Base + Length - 1;
-                    Window->Translation = Translation;
-                }
-                continue;
-            }
-        }
-        if (!Length || Length > MAXULONG || Base > MAXULONGLONG - (Length - 1))
-            continue;
-        Descriptor->Type = Port ? CmResourceTypePort : CmResourceTypeMemory;
-        Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
-        Descriptor->Flags = Port ? CM_RESOURCE_PORT_IO : CM_RESOURCE_MEMORY_READ_WRITE;
-        Descriptor->u.Memory.Start.QuadPart = (LONGLONG)Base;
-        Descriptor->u.Memory.Length = (ULONG)Length;
-        List->Count++;
-    }
-    return STATUS_SUCCESS;
 }
 
 BOOLEAN NTAPI

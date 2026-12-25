@@ -25,7 +25,7 @@ const GUID GUID_DEVICE_THERMAL_ZONE = {9};
 const GUID GUID_MSIX_TABLE_CONFIG_INTERFACE = {10};
 const GUID GUID_THERMAL_COOLING_INTERFACE = {11};
 
-static NTSTATUS LbpDecodeResources(AML_VALUE *Value, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root) { return STATUS_SUCCESS; }
+NTSTATUS LbpDecodeResources(AML_VALUE *Value, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root) { return STATUS_SUCCESS; }
 VOID NTAPI HalpConfigurePciRootBridge(const HAL_ACPI_PCI_ROOT_INFO *Root) { HOST_CHECK(0); }
 PBUS_DEVICE LbpController(AML_NODE *Node) { return Node->Binding; }
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device) { return FALSE; }

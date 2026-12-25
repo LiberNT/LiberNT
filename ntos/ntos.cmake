@@ -92,6 +92,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/acpiids.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/ec.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/event.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/firmres.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/regmap.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/sleep.c

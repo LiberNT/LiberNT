@@ -78,6 +78,8 @@ Forget(VOID)
         PBUS_DEVICE Child = CONTAINING_RECORD(RemoveHeadList(&Bus.Children), BUS_DEVICE, Link);
 
         Child->Node->Binding = NULL;
+        if (Child->FirmwareRequirements)
+            ExFreePoolWithTag(Child->FirmwareRequirements, BUS_TAG);
         if (Child->Resources)
             ExFreePoolWithTag(Child->Resources, BUS_TAG);
         if (Child->Names)
