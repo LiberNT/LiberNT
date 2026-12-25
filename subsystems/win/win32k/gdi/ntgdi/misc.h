@@ -48,7 +48,7 @@ VOID
 NTAPI
 RegWriteSZ(HKEY hkey, PCWSTR pwszValue, PWSTR pwszData);
 
-VOID
+NTSTATUS
 NTAPI
 RegWriteDWORD(HKEY hkey, PCWSTR pwszValue, DWORD dwData);
 
