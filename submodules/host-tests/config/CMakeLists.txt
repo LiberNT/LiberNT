@@ -31,6 +31,28 @@ target_include_directories(config_rename_key PRIVATE
 target_compile_options(config_rename_key PRIVATE -g -std=gnu99 -fshort-wchar -Wno-multichar -w)
 target_link_libraries(config_rename_key PRIVATE mkhive_cmlib mkhive_unicode)
 add_test(NAME config.rename_key COMMAND config_rename_key)
+
+file(GLOB CONFIG_CMLIB_SOURCES CONFIGURE_DEPENDS ${CMLIB}/*.c)
+add_library(config_cmlib STATIC ${CONFIG_CMLIB_SOURCES} ${MKHIVE}/rtl.c)
+target_compile_definitions(config_cmlib PUBLIC
+    CMLIB_HOST MKHIVE_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __LIBERNT__)
+target_include_directories(config_cmlib PUBLIC
+    ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
+target_compile_options(config_cmlib PUBLIC
+    -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(config_cmlib PUBLIC -fsanitize=address)
+
+set(bigdata "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${bigdata}")
+file(READ "${bigdata}" source)
+string(REGEX REPLACE "#include [^\n]*\n" "" source "${source}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cmbigdata.inc" "${source}")
+add_executable(config_value_cells t_value_cells.c)
+target_include_directories(config_value_cells PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(config_value_cells PRIVATE config_cmlib mkhive_unicode)
+add_test(NAME config.value_cells COMMAND config_value_cells)
+set_tests_properties(config.value_cells PROPERTIES TIMEOUT 120 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 endif()
 
 if(HOST_TEST_CONFIG)

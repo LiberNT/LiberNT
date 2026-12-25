@@ -12,6 +12,7 @@
 
 /* The file starts with a block of 4096 bytes, and cells are named by their offset after it ("regf" format) */
 #define HIVE_BLOCK 4096
+#define HIVE_MINOR 0x18
 #define HIVE_ROOT 0x24
 #define HIVE_CHECKSUM 0x1FC
 
@@ -111,6 +112,128 @@ static VOID LeadsElsewhere(PHIVE_FILE Hive)
     *(USHORT *)(Hive->First + KEY_FLAGS) |= KEY_HIVE_EXIT_FLAG;
 }
 
+/* A value of LARGE_SIZE bytes in three segments, from minor version 4 on ("db" format) */
+#define VALUE_LENGTH 0x04
+#define VALUE_DATA 0x08
+#define VALUE_NAME 0x14
+#define LARGE_SIZE 40000
+#define SEGMENT_SIZE 16344
+#define SEGMENT_COUNT 3
+#define SEGMENT_CELL (SEGMENT_SIZE + 8)
+#define SAVED_SIZE 70000
+
+typedef struct _LARGE_VALUE
+{
+    PHIVE_FILE Hive;
+    PUCHAR Big;
+    PUCHAR List;
+    PUCHAR Segments[SEGMENT_COUNT];
+} LARGE_VALUE, *PLARGE_VALUE;
+
+static ULONG IndexOf(PLARGE_VALUE Value, PUCHAR Cell)
+{
+    return (ULONG)(Cell - Value->Hive->Data) - HIVE_BLOCK - sizeof(LONG);
+}
+
+static VOID SplitCell(PUCHAR Cell, LONG Size)
+{
+    LONG *Header = (LONG *)Cell - 1;
+    LONG Total = abs(*Header);
+
+    *Header = -Size;
+    *(LONG *)((PUCHAR)Header + Size) = Total - Size;
+}
+
+static VOID LargeWhole(PLARGE_VALUE Value)
+{
+}
+
+static VOID LargeSignature(PLARGE_VALUE Value)
+{
+    Value->Big[0] = 'x';
+}
+
+static VOID LargeNoSegments(PLARGE_VALUE Value)
+{
+    *(USHORT *)(Value->Big + 2) = 0;
+}
+
+static VOID LargeFewSegments(PLARGE_VALUE Value)
+{
+    *(USHORT *)(Value->Big + 2) = SEGMENT_COUNT - 1;
+}
+
+static VOID LargeManySegments(PLARGE_VALUE Value)
+{
+    *(USHORT *)(Value->Big + 2) = 1000;
+}
+
+static VOID LargeSpareSegment(PLARGE_VALUE Value)
+{
+    PUCHAR Spare = Value->Segments[SEGMENT_COUNT - 1] + SEGMENT_CELL;
+
+    SplitCell(Spare, SEGMENT_CELL);
+    *Field(Value->List, SEGMENT_COUNT * sizeof(ULONG)) = IndexOf(Value, Spare);
+    *(USHORT *)(Value->Big + 2) = SEGMENT_COUNT + 1;
+}
+
+static VOID LargeListOutside(PLARGE_VALUE Value)
+{
+    *Field(Value->Big, 4) = 0x00400020;
+}
+
+static VOID LargeListIsBig(PLARGE_VALUE Value)
+{
+    *Field(Value->Big, 4) = IndexOf(Value, Value->Big);
+}
+
+static VOID LargeListShort(PLARGE_VALUE Value)
+{
+    SplitCell(Value->List, 8);
+}
+
+static VOID LargeSegmentNone(PLARGE_VALUE Value)
+{
+    *Field(Value->List, sizeof(ULONG)) = 0xFFFFFFFF;
+}
+
+static VOID LargeSegmentOutside(PLARGE_VALUE Value)
+{
+    *Field(Value->List, sizeof(ULONG)) = 0x00400020;
+}
+
+static VOID LargeSegmentTwice(PLARGE_VALUE Value)
+{
+    *Field(Value->List, sizeof(ULONG)) = *Field(Value->List, 0);
+}
+
+static VOID LargeSegmentShort(PLARGE_VALUE Value)
+{
+    SplitCell(Value->Segments[1], 4096);
+}
+
+static const struct
+{
+    PCSTR Name;
+    VOID (*Damage)(PLARGE_VALUE Value);
+    BOOL Kept;
+} LargeTests[] =
+{
+    { "large value", LargeWhole, TRUE },
+    { "large value without its signature", LargeSignature, FALSE },
+    { "large value without segments", LargeNoSegments, FALSE },
+    { "large value with too few segments", LargeFewSegments, FALSE },
+    { "large value with more segments than its list", LargeManySegments, FALSE },
+    { "large value with a spare segment", LargeSpareSegment, FALSE },
+    { "large value with a list outside of the hive", LargeListOutside, FALSE },
+    { "large value with itself as its list", LargeListIsBig, FALSE },
+    { "large value with a short list", LargeListShort, FALSE },
+    { "large value with an empty segment", LargeSegmentNone, FALSE },
+    { "large value with a segment outside of the hive", LargeSegmentOutside, FALSE },
+    { "large value with a segment used twice", LargeSegmentTwice, FALSE },
+    { "large value with a short segment", LargeSegmentShort, FALSE },
+};
+
 /* What a key still has after the repair */
 typedef struct _KEY_LEFT
 {
@@ -205,32 +328,114 @@ static PUCHAR FindKey(PHIVE_FILE Hive, PCSTR Name)
     return NULL;
 }
 
+static BOOL ReadHiveFile(HANDLE File, PHIVE_FILE Hive)
+{
+    DWORD Done;
+
+    Hive->Size = GetFileSize(File, NULL);
+    Hive->Data = HeapAlloc(GetProcessHeap(), 0, Hive->Size);
+    return Hive->Data && ReadFile(File, Hive->Data, Hive->Size, &Done, NULL) && Done == Hive->Size &&
+           Hive->Size > 2 * HIVE_BLOCK - 1 && !memcmp(Hive->Data, "regf", 4);
+}
+
+static BOOL WriteHiveFile(HANDLE File, PHIVE_FILE Hive)
+{
+    ULONG Sum = 0, Index;
+    DWORD Done;
+
+    for (Index = 0; Index < HIVE_CHECKSUM; Index += sizeof(ULONG))
+        Sum ^= *Field(Hive->Data, Index);
+    *Field(Hive->Data, HIVE_CHECKSUM) = Sum == 0 ? 1 : Sum == 0xFFFFFFFF ? 0xFFFFFFFE : Sum;
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    return WriteFile(File, Hive->Data, Hive->Size, &Done, NULL) && Done == Hive->Size;
+}
+
 static BOOL DamageFile(PCWSTR Path, VOID (*Damage)(PHIVE_FILE Hive))
 {
     HIVE_FILE Hive = { 0 };
-    ULONG Sum = 0, Index;
     BOOL Ret = FALSE;
     HANDLE File;
-    DWORD Done;
 
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
-    Hive.Size = GetFileSize(File, NULL);
-    Hive.Data = HeapAlloc(GetProcessHeap(), 0, Hive.Size);
-    if (Hive.Data && ReadFile(File, Hive.Data, Hive.Size, &Done, NULL) && Done == Hive.Size && Hive.Size > 2 * HIVE_BLOCK - 1 &&
-        !memcmp(Hive.Data, "regf", 4))
+    if (ReadHiveFile(File, &Hive))
     {
         Hive.First = FindKey(&Hive, "First");
         Hive.Second = FindKey(&Hive, "Second");
         if (Hive.First && Hive.Second && CellAt(&Hive, *Field(Hive.First, KEY_SECURITY)))
         {
             Damage(&Hive);
-            for (Index = 0; Index < HIVE_CHECKSUM; Index += sizeof(ULONG))
-                Sum ^= *Field(Hive.Data, Index);
-            *Field(Hive.Data, HIVE_CHECKSUM) = Sum == 0 ? 1 : Sum == 0xFFFFFFFF ? 0xFFFFFFFE : Sum;
-            SetFilePointer(File, 0, NULL, FILE_BEGIN);
-            Ret = WriteFile(File, Hive.Data, Hive.Size, &Done, NULL) && Done == Hive.Size;
+            Ret = WriteHiveFile(File, &Hive);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Hive.Data);
+    CloseHandle(File);
+    return Ret;
+}
+
+static VOID FillLarge(PUCHAR Data, ULONG Size)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Size; Index++)
+        Data[Index] = (UCHAR)(Index / 251 + Index % 251);
+}
+
+/* A value saved in one cell is laid out again in the same place as a list of segments */
+static BOOL MakeLargeFile(PCWSTR Path, VOID (*Damage)(PLARGE_VALUE Value))
+{
+    HIVE_FILE Hive = { 0 };
+    LARGE_VALUE Value = { &Hive };
+    PUCHAR Cell = NULL, Data = NULL;
+    BOOL Ret = FALSE;
+    HANDLE File;
+    ULONG Index;
+
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (ReadHiveFile(File, &Hive))
+    {
+        for (Index = 0; !Cell && Index + 0x40 < Hive.Size - HIVE_BLOCK; Index += 8)
+        {
+            Cell = CellAt(&Hive, Index);
+            if (*(LONG *)(Cell - sizeof(LONG)) >= 0 || memcmp(Cell, "vk", 2) || memcmp(Cell + VALUE_NAME, "Large", 5))
+                Cell = NULL;
+        }
+        if (Cell)
+            Data = CellAt(&Hive, *Field(Cell, VALUE_DATA));
+        if (Data && *(LONG *)(Data - sizeof(LONG)) <= -SAVED_SIZE)
+        {
+            *Field(Hive.Data, HIVE_MINOR) = 5;
+            *Field(Cell, VALUE_LENGTH) = LARGE_SIZE;
+            Value.Big = Data;
+            SplitCell(Value.Big, 16);
+            Value.List = Value.Big + 16;
+            SplitCell(Value.List, 32);
+            Value.Segments[0] = Value.List + 32;
+            for (Index = 0; Index < SEGMENT_COUNT; Index++)
+            {
+                if (Index != 0)
+                    Value.Segments[Index] = Value.Segments[Index - 1] + SEGMENT_CELL;
+                SplitCell(Value.Segments[Index], SEGMENT_CELL);
+            }
+            memcpy(Value.Big, "db", 2);
+            *(USHORT *)(Value.Big + 2) = SEGMENT_COUNT;
+            *Field(Value.Big, 4) = IndexOf(&Value, Value.List);
+            for (Index = 0; Index < SEGMENT_COUNT; Index++)
+                *Field(Value.List, Index * sizeof(ULONG)) = IndexOf(&Value, Value.Segments[Index]);
+            Data = HeapAlloc(GetProcessHeap(), 0, LARGE_SIZE);
+            if (Data)
+            {
+                FillLarge(Data, LARGE_SIZE);
+                for (Index = 0; Index < SEGMENT_COUNT; Index++)
+                    memcpy(Value.Segments[Index], Data + Index * SEGMENT_SIZE,
+                           Index == SEGMENT_COUNT - 1 ? LARGE_SIZE % SEGMENT_SIZE : SEGMENT_SIZE);
+                HeapFree(GetProcessHeap(), 0, Data);
+                Damage(&Value);
+                Ret = WriteHiveFile(File, &Hive);
+            }
         }
     }
     HeapFree(GetProcessHeap(), 0, Hive.Data);
@@ -294,11 +499,106 @@ static VOID UseKey(HKEY Root, PCWSTR Name, const KEY_LEFT *Left, PCSTR Test)
     ok(Error == ERROR_SUCCESS, "%s: delete %ls: %ld\n", Test, Name, Error);
 }
 
+static BOOL SaveKey(HKEY Key, PCWSTR Path)
+{
+    BOOLEAN WasEnabled, Ignored;
+    LONG Error;
+
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Error = RegSaveKeyW(Key, Path, NULL);
+    ok(Error == ERROR_SUCCESS, "save the key: %ld\n", Error);
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, WasEnabled, FALSE, &Ignored);
+    return Error == ERROR_SUCCESS;
+}
+
+static BOOL SaveLargeHive(PCWSTR Path)
+{
+    static UCHAR Data[SAVED_SIZE];
+    BOOL Ret = FALSE;
+    HKEY Source;
+    LONG Error;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, SOURCE_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Source, NULL);
+    ok(Error == ERROR_SUCCESS, "create the source: %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    Error = RegSetValueExW(Source, L"Large", 0, REG_BINARY, Data, sizeof(Data));
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(Source, L"Other", 0, REG_BINARY, Data, 16);
+    ok(Error == ERROR_SUCCESS, "set the values: %ld\n", Error);
+    if (Error == ERROR_SUCCESS)
+        Ret = SaveKey(Source, Path);
+    RegCloseKey(Source);
+    RegDeleteKeyW(HKEY_CURRENT_USER, SOURCE_KEY);
+    return Ret;
+}
+
+static VOID CheckLarge(HKEY Key, BOOL Kept, PCSTR Test, PCSTR When)
+{
+    static UCHAR Data[LARGE_SIZE + 1], Expected[LARGE_SIZE];
+    DWORD Size = sizeof(Data), Type;
+    LONG Error;
+
+    FillLarge(Expected, sizeof(Expected));
+    Error = RegQueryValueExW(Key, L"Large", NULL, &Type, Data, &Size);
+    ok(Error == (Kept ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND), "%s: %s, read the value: %ld\n", Test, When, Error);
+    if (Error == ERROR_SUCCESS)
+        ok(Size == LARGE_SIZE && !memcmp(Data, Expected, LARGE_SIZE), "%s: %s, got other data (%lu bytes)\n", Test, When, Size);
+    Size = sizeof(Data);
+    Error = RegQueryValueExW(Key, L"Other", NULL, &Type, Data, &Size);
+    ok(Error == ERROR_SUCCESS && Size == 16, "%s: %s, read the other value: %ld, %lu bytes\n", Test, When, Error, Size);
+}
+
+static VOID TestLargeValue(PCWSTR Path, PCWSTR SavedPath, ULONG Index)
+{
+    static UCHAR Data[LARGE_SIZE];
+    PCSTR Test = LargeTests[Index].Name;
+    HKEY Root = NULL, Saved = NULL;
+    LONG Error;
+
+    DeleteHive(Path);
+    DeleteHive(SavedPath);
+    if (!SaveLargeHive(Path) || !MakeLargeFile(Path, LargeTests[Index].Damage))
+    {
+        ok(FALSE, "%s: could not make the hive\n", Test);
+        DeleteHive(Path);
+        return;
+    }
+
+    Error = RegLoadAppKeyW(Path, &Root, KEY_ALL_ACCESS, 0, 0);
+    ok(Error == ERROR_SUCCESS, "%s: load: %ld\n", Test, Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        CheckLarge(Root, LargeTests[Index].Kept, Test, "loaded");
+        if (SaveKey(Root, SavedPath))
+        {
+            Error = RegLoadAppKeyW(SavedPath, &Saved, KEY_ALL_ACCESS, 0, 0);
+            ok(Error == ERROR_SUCCESS, "%s: load the saved hive: %ld\n", Test, Error);
+            if (Error == ERROR_SUCCESS)
+            {
+                CheckLarge(Saved, LargeTests[Index].Kept, Test, "saved");
+                RegCloseKey(Saved);
+            }
+        }
+
+        FillLarge(Data, sizeof(Data));
+        Error = RegSetValueExW(Root, L"Large", 0, REG_BINARY, Data, sizeof(Data));
+        ok(Error == ERROR_SUCCESS, "%s: write the value: %ld\n", Test, Error);
+        CheckLarge(Root, TRUE, Test, "written");
+        Error = RegDeleteValueW(Root, L"Large");
+        ok(Error == ERROR_SUCCESS, "%s: delete the value: %ld\n", Test, Error);
+        CheckLarge(Root, FALSE, Test, "deleted");
+        RegCloseKey(Root);
+    }
+    DeleteHive(Path);
+    DeleteHive(SavedPath);
+}
+
 START_TEST(RegDamagedHive)
 {
-    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH], SavedPath[MAX_PATH];
     char **Arguments;
-    ULONG Index, Only = ARRAYSIZE(Tests);
+    ULONG Index, Only = ARRAYSIZE(Tests) + ARRAYSIZE(LargeTests);
     HKEY Root;
     LONG Error;
 
@@ -311,7 +611,7 @@ START_TEST(RegDamagedHive)
     CreateDirectoryW(Directory, NULL);
     for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
     {
-        if (Only < ARRAYSIZE(Tests) && Index != Only)
+        if (Only < ARRAYSIZE(Tests) + ARRAYSIZE(LargeTests) && Index != Only)
             continue;
         StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%lu.hiv", Directory, Index);
         DeleteHive(Path);
@@ -332,6 +632,13 @@ START_TEST(RegDamagedHive)
             RegCloseKey(Root);
         }
         DeleteHive(Path);
+    }
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\large.hiv", Directory);
+    StringCchPrintfW(SavedPath, ARRAYSIZE(SavedPath), L"%s\\saved.hiv", Directory);
+    for (Index = 0; Index < ARRAYSIZE(LargeTests); Index++)
+    {
+        if (Only >= ARRAYSIZE(Tests) + ARRAYSIZE(LargeTests) || Index + ARRAYSIZE(Tests) == Only)
+            TestLargeValue(Path, SavedPath, Index);
     }
     ok(RemoveDirectoryW(Directory), "remove the directory: %lu\n", GetLastError());
 }

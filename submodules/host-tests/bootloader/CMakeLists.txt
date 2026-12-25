@@ -125,6 +125,7 @@ if(NOT CMAKE_HOST_WIN32)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
+        ${BOOTLOADER_CMLIB}/cmbigvalue.c
         ${BOOTLOADER_CMLIB}/cmcheck.c
         ${BOOTLOADER_CMLIB}/cminit.c
         ${BOOTLOADER_CMLIB}/cmheal.c
