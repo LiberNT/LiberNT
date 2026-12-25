@@ -318,19 +318,95 @@ static BOOL WCMD_ask_confirm(const WCHAR *message, BOOL showSureText, BOOL *opti
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL WCMD_cls_help_request(const WCHAR *args)
+{
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/')
+        {
+            const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
+            if (*option == L'?')
+                return TRUE;
+            if (!*option)
+                break;
+            p = option;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL WCMD_cls_quoted_help_token(const WCHAR *args)
+{
+    static const WCHAR separators[] = L" \t,;=";
+    const WCHAR *p = args;
+
+    while (*p)
+    {
+        BOOL quoted = FALSE;
+
+        p += wcsspn(p, separators);
+        if (!*p)
+            break;
+        if (p[0] == L'"' && p[1] == L'/' && p[2] == L'?' && p[3] == L'"' &&
+            (!p[4] || wcschr(separators, p[4])))
+            return TRUE;
+        while (*p && (quoted || !wcschr(separators, *p)))
+        {
+            if (*p == L'"')
+                quoted = !quoted;
+            ++p;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL WCMD_cls_unquoted_slash(const WCHAR *args)
+{
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/')
+            return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
 /****************************************************************************
  * WCMD_clear_screen
  *
  * Clear the terminal screen.
  */
 
-RETURN_CODE WCMD_clear_screen(void)
+RETURN_CODE WCMD_clear_screen(WCHAR *args)
 {
   /* Emulate by filling the screen from the top left to bottom right with
         spaces, then moving the cursor to the top left afterwards */
   CONSOLE_SCREEN_BUFFER_INFO consoleInfo;
   HANDLE hStdOut = GetStdHandle(STD_OUTPUT_HANDLE);
 
+#ifdef __LIBERNT__
+  if (WCMD_cls_help_request(args))
+  {
+      WCMD_output_asis(WCMD_LoadMessage(WCMD_CLS));
+      return ERROR_INVALID_FUNCTION;
+  }
+  if (WCMD_cls_quoted_help_token(args) || WCMD_cls_unquoted_slash(args))
+  {
+      WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+      return errorlevel = ERROR_INVALID_FUNCTION;
+  }
+#endif
   if (*quals)
       return errorlevel = ERROR_INVALID_FUNCTION;
   if (GetConsoleScreenBufferInfo(hStdOut, &consoleInfo))
@@ -348,7 +424,10 @@ RETURN_CODE WCMD_clear_screen(void)
   }
 #ifdef __LIBERNT__
   else
+  {
       WCMD_output_asis(L"\f");
+      WCMD_output_flush();
+  }
 #endif
   return NO_ERROR;
 }

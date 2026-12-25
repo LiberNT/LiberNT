@@ -576,3 +576,65 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(clscmd)
+{
+    static const PCSTR Requests[] =
+    {
+        "cls /?", "cls/?", "cls /?x", "cls / ?",
+        "cls /q /?", "cls x /?", "cls /,?", "cls /;?",
+        "cls /=?", "cls\t/?", "cls /? /?", "cls a/?"
+    };
+    static const PCSTR Invalid[] =
+    {
+        "cls /x", "cls /", "cls \"/?\"", "cls //?",
+        "cls / /?", "cls a/b"
+    };
+    static const PCSTR Ordinary[] =
+    {
+        "cls", "cls x", "cls \"?\"", "cls hello world",
+        "cls ;", "cls ,", "cls =", "cls \"\"",
+        "cls  test  ", "cls a\"/?\"", "cls \"a b\""
+    };
+    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
+    CMD_RESULT Result;
+    CHAR Batch[256];
+    SIZE_T Index;
+
+    if (!SetupDirs("c"))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Ordinary); ++Index)
+        CheckCmd(Ordinary[Index], NULL, "\f", "", 0);
+    for (Index = 0; Index < ARRAYSIZE(Invalid); ++Index)
+        CheckCmd(Invalid[Index], NULL, "", Syntax, 1);
+
+    WriteText("clear.cmd", "@echo off\r\ncmd /d /c exit 7\r\ncls\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("clear.cmd", NULL, "\f", "", 7);
+    WriteText("clear.cmd", "@echo off\r\ncmd /d /c exit 7\r\ncls /x\r\n"
+              "if errorlevel 1 if not errorlevel 2 exit /b 1\r\nexit /b 0\r\n");
+    CheckCmd("clear.cmd", NULL, "", Syntax, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(strstr(Result.Out, "Clears the screen.") || strstr(Result.Out, "CLS clears the console screen."),
+               "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("clear.cmd", Batch);
+        if (RunCmd("clear.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "Clears the screen.") || strstr(Result.Out, "CLS clears the console screen."),
+               "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    CleanupDirs();
+}
