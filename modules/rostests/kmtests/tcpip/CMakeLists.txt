@@ -9,6 +9,7 @@ add_library(tcpip_route_test OBJECT
     ${tcpip_root}/ip/ipv4/neighbor.c
     ${tcpip_root}/../inet/socket_options.c
     ${tcpip_root}/../inet/multicast.c
+    ${tcpip_root}/../inet/ethernet.c
     ${tcpip_root}/../inet/providers.c
     ${tcpip_root}/../inet/neighbors.c
     ${tcpip_root}/../inet/echo.c

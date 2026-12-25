@@ -7,6 +7,7 @@
 
 #include <kmt_test.h>
 #include "precomp.h"
+#include "../../../../drivers/network/inet/ethernet.h"
 #include <tcpip_undoc.h>
 #include <libernt/drivers/qosmark.h>
 #include <libernt/drivers/udprecv.h>
@@ -394,6 +395,48 @@ CheckDatagramCompletion(VOID)
     ZwClose(Handle);
 }
 
+static VOID
+CheckEthernet(VOID)
+{
+    static const UCHAR Types[][2] = {{0x08, 0x00}, {0x08, 0x06}, {0x86, 0xdd}};
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Test");
+    INET_OPEN Open;
+    LAN_ADAPTER Adapter = {0};
+    BOOLEAN States[12];
+    KIRQL Irql;
+    UINT Index;
+
+    LANPrepareOpen(&Open, &Name);
+    ok(Open.Parameters.AdapterName == &Name && Open.Parameters.MediumArraySize == 1 &&
+       Open.Parameters.MediumArray[0] == NdisMedium802_3, "Unexpected Ethernet binding\n");
+    ok_eq_uint(Open.Parameters.FrameTypeArraySize, RTL_NUMBER_OF(Types));
+    for (Index = 0; Index < min(RTL_NUMBER_OF(Types), Open.Parameters.FrameTypeArraySize); ++Index)
+        ok(RtlEqualMemory(&Open.Parameters.FrameTypeArray[Index], Types[Index], sizeof(Types[0])),
+           "EtherType %u does not match the wire header\n", Index);
+
+    KeInitializeSpinLock(&Adapter.Lock);
+    KeAcquireSpinLock(&Adapter.Lock, &Irql);
+    Adapter.Paused = TRUE;
+    States[0] = LANMediaState(&Adapter, NDIS_STATUS_MEDIA_CONNECT);
+    Adapter.Paused = FALSE;
+    States[1] = LANMediaState(&Adapter, NDIS_STATUS_SUCCESS);
+    States[2] = LANMediaState(&Adapter, NDIS_STATUS_MEDIA_DISCONNECT);
+    States[3] = LANMediaState(&Adapter, NDIS_STATUS_RESET_START);
+    States[4] = LANMediaState(&Adapter, NDIS_STATUS_RESET_END);
+    States[5] = LANMediaState(&Adapter, NDIS_STATUS_MEDIA_CONNECT);
+    States[6] = LANMediaState(&Adapter, NDIS_STATUS_RESET_START);
+    States[7] = LANMediaState(&Adapter, NDIS_STATUS_MEDIA_CONNECT);
+    States[8] = LANMediaState(&Adapter, NDIS_STATUS_RESET_END);
+    States[9] = LANMediaState(&Adapter, NDIS_STATUS_RESET_START);
+    States[10] = LANMediaState(&Adapter, NDIS_STATUS_MEDIA_DISCONNECT);
+    States[11] = LANMediaState(&Adapter, NDIS_STATUS_RESET_END);
+    KeReleaseSpinLock(&Adapter.Lock, Irql);
+    ok(!States[0] && States[1], "Lost connect before restart\n");
+    ok(!States[2] && !States[3] && !States[4], "Reset raised a disconnected link\n");
+    ok(States[5] && !States[6] && !States[7] && States[8], "Incorrect carrier during reset\n");
+    ok(!States[9] && !States[10] && !States[11], "Lost disconnect during reset\n");
+}
+
 VOID CheckEchoCompletion(PDEVICE_OBJECT Device);
 
 KMT_MESSAGE_HANDLER TestSocketOptions;
@@ -409,6 +452,7 @@ TestSocketOptions(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Buffer, SIZE_T 
     Status = ExInitializeResourceLite(&File.Resource);
     if (!NT_SUCCESS(Status))
         return Status;
+    CheckEthernet();
     CheckAddressOptions(&File);
     CheckQueries(&File);
     CheckInterfaceQuery();
