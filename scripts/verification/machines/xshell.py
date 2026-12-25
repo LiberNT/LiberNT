@@ -426,6 +426,24 @@ class ReverseXshell:
             except OSError:
                 pass
 
+    def reconnect(self, deadline, alive=None):
+        """Drop the current connection and wait for a fresh guest connection.
+
+        The guest xshell5 client loops forever and reconnects after every
+        disconnect — including the disconnect caused by a guest reboot, which
+        is how driver-verifier jobs get their channel back. Guest workspace
+        state persists in the overlay across the reboot, so polling resumes
+        exactly where it stopped.
+        """
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except OSError:
+                pass
+        self.conn = None
+        self.buf = bytearray()
+        return self.accept_until(deadline, alive=alive)
+
     def _fill(self, deadline):
         while True:
             remaining = deadline - time.monotonic()
@@ -1177,10 +1195,11 @@ def stop_guest_job(xs, deadline, transcript):
     }
 
 
-def poll_guest_job(xs, deadline, transcript):
+def poll_guest_job(xs, deadline, transcript, alive=None):
     seen_launcher = False
     last_output = ""
     polls = 0
+    reconnects = 0
     while True:
         remaining = remaining_seconds(deadline)
         if remaining <= 0:
@@ -1189,6 +1208,7 @@ def poll_guest_job(xs, deadline, transcript):
                 "timeout": True,
                 "seen_launcher": seen_launcher,
                 "polls": polls,
+                "reconnects": reconnects,
                 "last_output": last_output[-500:],
             }
         try:
@@ -1198,6 +1218,18 @@ def poll_guest_job(xs, deadline, transcript):
             polls += 1
             last_output = f"poll {polls} timed out and was resynchronised: {exc}"
             transcript.event(last_output)
+            continue
+        except XshellChannelError as exc:
+            if alive is not None and not alive():
+                raise
+            reconnects += 1
+            last_output = (
+                f"channel dropped during poll {polls + 1} ({exc}); "
+                "waiting for the guest to reconnect — expected across a verifier reboot"
+            )
+            transcript.event(last_output)
+            xs.reconnect(deadline, alive=alive)
+            transcript.event("reverse xshell reconnected after guest reboot")
             continue
         polls += 1
         last_output = out
@@ -1210,6 +1242,7 @@ def poll_guest_job(xs, deadline, transcript):
                 "timeout": False,
                 "seen_launcher": True,
                 "polls": polls,
+                "reconnects": reconnects,
                 "last_output": out[-500:],
             }
         time.sleep(min(2.0, max(0.0, remaining_seconds(deadline))))
@@ -1718,7 +1751,11 @@ def parse_args(argv):
     parser.add_argument("--kit", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--timeout", type=int, required=True)
-    parser.add_argument("--image", type=Path, default=DEFAULT_IMAGE)
+    parser.add_argument(
+        "--image",
+        type=Path,
+        default=Path(os.environ.get("XSHELL_BASE_IMAGE", str(DEFAULT_IMAGE))),
+    )
     parser.add_argument("--workdir", type=Path, default=DEFAULT_WORKDIR)
     parser.add_argument("--keep-vm", action="store_true")
     parser.add_argument("--memory", type=int, default=env_int("XSHELL_MEM", 3072))
@@ -2025,12 +2062,13 @@ def run_job(args, result):
         job_started_offset = time.monotonic() - qemu_started_monotonic
         result["channel"]["job_started_seconds"] = round(job_started_offset, 3)
         transcript.event("job start issued")
-        poll = poll_guest_job(xs, job_deadline, transcript)
+        poll = poll_guest_job(xs, job_deadline, transcript, alive=lambda: process_alive(pid))
         result["channel"]["job_poll"] = {
             "done": poll["done"],
             "timeout": poll["timeout"],
             "seen_launcher": poll["seen_launcher"],
             "polls": poll["polls"],
+            "reconnects": poll.get("reconnects", 0),
         }
         if poll["done"]:
             result["channel"]["job_done_seconds"] = round(

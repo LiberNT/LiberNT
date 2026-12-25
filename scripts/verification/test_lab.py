@@ -378,8 +378,8 @@ class LabInterface(unittest.TestCase):
         summary = json.loads((run_root / "summary.json").read_text())
         self.assertEqual(10, summary["tools_accounted"])
         self.assertEqual(19, summary["profiles_total"])
-        self.assertEqual(10, summary["counts"].get("passed"))
-        self.assertEqual(9, summary["counts"].get("unsupported"))
+        self.assertEqual(12, summary["counts"].get("passed"))
+        self.assertEqual(7, summary["counts"].get("unsupported"))
         wal = json.loads((run_root / "sqlite-wal" / "result.json").read_text())
         self.assertEqual("passed", wal["outcome"])
         self.assertEqual("libernt", wal["target"])
@@ -1170,6 +1170,127 @@ class TrafficOracleTest(unittest.TestCase):
             adapter = self._stage(Path(tmp), "unhandled exception c0000005\n" + self.REAL_SUCCESS)
             verdict = lab._traffic_log_oracle(adapter, "loopback")
             self.assertEqual(verdict[0], "failed")
+
+
+class DriverRebootJobTest(unittest.TestCase):
+    def _generate(self, mode="standard"):
+        class A:
+            pass
+
+        a = A()
+        a.tool = "driver"
+        a.mode = mode
+        a.os = "win11"
+        a.run_id = "drvtest"
+        a.target = "null.sys"
+        a.disposable = True
+        return lab.generate(a)
+
+    def test_two_phase_job_structure(self):
+        lines = self._generate()
+        text = "\n".join(lines)
+        self.assertIn("/standard /driver null.sys", text)
+        self.assertIn("certutil -decode cont.b64 cont.cmd", text)
+        self.assertIn("shutdown /r /t 5 /f", text)
+        self.assertIn("lntcont", text)
+
+    def test_continuation_blob_carries_completion_contract(self):
+        import base64
+
+        lines = self._generate()
+        blob_line = [l for l in lines if "cont.b64 echo " in l][0]
+        blob = blob_line.split("echo ")[1].strip()
+        cont = base64.b64decode(blob).decode()
+        self.assertIn("verifier.exe /querysettings >armed-querysettings.txt", cont)
+        self.assertIn("verifier.exe /reset >reset.txt", cont)
+        self.assertIn("DONE.TXT", cont)
+        self.assertIn("job.exitcode", cont)
+        self.assertIn("EXIT_ZERO", cont)
+        # маркеры batch должны пережить base64-транспорт нераскрытыми
+        self.assertIn("%errorlevel%", cont)
+
+
+class DriverRebootOracleTest(unittest.TestCase):
+    ARMED = """mojibake line: 0x000001bb
+
+    [X] 0x00000001 aaaa
+    [X] 0x00000002 bbbb
+    [ ] 0x00000004 cccc
+
+    verified drivers mojibake:
+
+    null.sys
+"""
+
+    def _stage(self, root, status="EXIT_ZERO", armed=ARMED, reset="reset-rc-0"):
+        import tempfile
+
+        run = root / "harvested" / "run-drvtest"
+        run.mkdir(parents=True)
+        (run / "standard.status").write_text(status)
+        if armed is not None:
+            (run / "armed-query.txt").write_text(armed)
+        if reset is not None:
+            (run / "reset.txt").write_text(reset)
+        return root
+
+    def test_passes_full_lifecycle(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp))
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("passed", verdict[0])
+            self.assertIn("null.sys", verdict[1])
+
+    def test_fails_when_no_flags_enabled(self):
+        import tempfile
+
+        disarmed = self.ARMED.replace("[X]", "[ ]")
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), armed=disarmed)
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("failed", verdict[0])
+            self.assertIn("did not survive the boot", verdict[1])
+
+    def test_incomplete_without_status(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), status="")
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("incomplete", verdict[0])
+
+    def test_reset_rc2_counts_as_clean_revert(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), reset="output\r\nreset-rc-2\r\n")
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("passed", verdict[0])
+            self.assertIn("reverted cleanly", verdict[1])
+
+    def test_reset_rc1_surfaces_as_review(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), reset="access denied\r\nreset-rc-1\r\n")
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("review", verdict[0])
+            self.assertIn("reset exited 1", verdict[1])
+
+
+    def test_ambiguous_multi_run_harvest_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp))
+            other = Path(tmp) / "harvested" / "run-stale"
+            other.mkdir(parents=True)
+            (other / "standard.status").write_text("EXIT_ZERO")
+            verdict = lab._driver_log_oracle(adapter, "standard")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("ambiguous", verdict[1])
 
 
 class DriverOracleTest(unittest.TestCase):
