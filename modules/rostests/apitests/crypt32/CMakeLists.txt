@@ -27,6 +27,7 @@ list(APPEND SOURCE
     NameToStr.c
     OtherName.c
     PfxKeySpec.c
+    RevocationDate.c
     RevocationTimeout.c
     RootProgram.c
     SerializedStore.c

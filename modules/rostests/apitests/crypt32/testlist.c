@@ -28,6 +28,7 @@ extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
 extern void func_OtherName(void);
 extern void func_PfxKeySpec(void);
+extern void func_RevocationDate(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
 extern void func_StoredKeySign(void);
@@ -69,6 +70,7 @@ const struct test winetest_testlist[] =
     { "NameToStr", func_NameToStr },
     { "OtherName", func_OtherName },
     { "PfxKeySpec", func_PfxKeySpec },
+    { "RevocationDate", func_RevocationDate },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
     { "StoredKeySign", func_StoredKeySign },
