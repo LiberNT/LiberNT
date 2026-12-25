@@ -914,6 +914,34 @@ static void Test_TiffTile(void)
     }
 }
 
+static void Test_GifFailure(void)
+{
+    static const BYTE Gif[] = { 'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x99, 0x99 };
+    static BYTE *First[256], *Second[256];
+    IWICBitmapDecoder *Decoder;
+    IStream *Stream;
+    HRESULT hr;
+    ULONG i, j;
+
+    hr = CoCreateInstance(&CLSID_WICGifDecoder, NULL, CLSCTX_INPROC_SERVER, &IID_IWICBitmapDecoder, (void **)&Decoder);
+    ok(hr == S_OK, "returned %#lx\n", hr);
+    Stream = CreateStream(Gif, sizeof(Gif));
+    hr = IWICBitmapDecoder_Initialize(Decoder, Stream, WICDecodeMetadataCacheOnDemand);
+    ok(FAILED(hr), "returned %#lx\n", hr);
+    for (i = 0; i < ARRAY_SIZE(First); i++)
+        First[i] = malloc((i + 1) * 128);
+    IWICBitmapDecoder_Release(Decoder);
+    for (i = 0; i < ARRAY_SIZE(Second); i++)
+        Second[i] = malloc((i + 1) * 128);
+    for (i = 0; i < ARRAY_SIZE(First); i++)
+    {
+        for (j = 0; j < ARRAY_SIZE(Second) && First[i] != Second[j]; j++);
+        ok(j == ARRAY_SIZE(Second), "Block %lu was handed out again\n", i);
+    }
+    IStream_Release(Stream);
+    CheckHeaps();
+}
+
 static const struct
 {
     const char *Name;
@@ -930,6 +958,7 @@ static const struct
     { "DdsSize", Test_DdsSize },
     { "DdsBlocks", Test_DdsBlocks },
     { "TiffTile", Test_TiffTile },
+    { "GifFailure", Test_GifFailure },
 };
 
 static void RunChild(const char *Name)

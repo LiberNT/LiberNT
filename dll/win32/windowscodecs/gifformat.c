@@ -771,6 +771,9 @@ static HRESULT CDECL gif_decoder_initialize(struct decoder *iface, IStream *stre
     if (ret == GIF_ERROR)
     {
         DGifCloseFile(decoder->gif);
+#ifdef __LIBERNT__
+        decoder->gif = NULL;
+#endif
         IStream_Release(stream);
         decoder->stream = NULL;
         return E_FAIL;
