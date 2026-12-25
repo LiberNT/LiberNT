@@ -96,7 +96,7 @@ TestStart(SC_HANDLE Manager, BOOL Fail)
     DWORD Size, Code = MAXDWORD;
     SC_HANDLE Service;
     CHAR Text[256];
-    BOOL Waits;
+    BOOL Waits, Started;
 
     winetest_push_context("%s", Fail ? "failing service" : "slow service");
     GetModuleFileNameW(NULL, File, ARRAYSIZE(File));
@@ -106,6 +106,7 @@ TestStart(SC_HANDLE Manager, BOOL Fail)
                              SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, Command, NULL, NULL, NULL, NULL, NULL);
     ok(Release && Service, "the service was not created, error %lu\n", GetLastError());
     Net = Release && Service ? RunNetStart(&Output) : NULL;
+    Started = Net != NULL;
     if (Net)
     {
         Waits = ReadFile(Output, Text, sizeof(Text), &Size, NULL);
@@ -139,7 +140,7 @@ TestStart(SC_HANDLE Manager, BOOL Fail)
     {
         SERVICE_STATUS Stopped;
 
-        while (Host && !Fail && !ControlService(Service, SERVICE_CONTROL_STOP, &Stopped) &&
+        while (Started && !ControlService(Service, SERVICE_CONTROL_STOP, &Stopped) &&
                GetLastError() == ERROR_SERVICE_CANNOT_ACCEPT_CTRL)
             SwitchToThread();
         if (Host)

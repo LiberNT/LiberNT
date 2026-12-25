@@ -8,9 +8,7 @@
  */
 
 #include "net.h"
-
-#define START_POLL_INTERVAL     1000
-#define START_PROGRESS_TIMEOUT  30000
+#include "startwait.h"
 
 /* Enumerate all running services */
 static
@@ -95,39 +93,6 @@ done:
     }
 
     return nError;
-}
-
-static
-DWORD
-WaitForServiceStart(
-    SC_HANDLE hService,
-    LPSERVICE_STATUS lpStatus)
-{
-    DWORD dwCheckPoint = 0, dwWaitHint = 0;
-    DWORD dwProgressTime = GetTickCount();
-
-    for (;;)
-    {
-        if (!QueryServiceStatus(hService, lpStatus))
-            return GetLastError();
-
-        if (lpStatus->dwCurrentState != SERVICE_START_PENDING)
-            return ERROR_SUCCESS;
-
-        if (lpStatus->dwCheckPoint != dwCheckPoint || lpStatus->dwWaitHint != dwWaitHint)
-        {
-            dwCheckPoint = lpStatus->dwCheckPoint;
-            dwWaitHint = lpStatus->dwWaitHint;
-            dwProgressTime = GetTickCount();
-        }
-        else if (GetTickCount() - dwProgressTime > max(dwWaitHint, START_PROGRESS_TIMEOUT))
-        {
-            return ERROR_SERVICE_REQUEST_TIMEOUT;
-        }
-
-        ConPuts(StdOut, L".");
-        Sleep(START_POLL_INTERVAL);
-    }
 }
 
 /* Start the service argv[2] */
