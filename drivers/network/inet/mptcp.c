@@ -263,6 +263,80 @@ MpJoinAcknowledged(const MP_CONNECTION *Connection, MP_SUBFLOW *Flow)
     return 1;
 }
 
+static uint32_t
+CoupledIncrease(const MP_SUBFLOW *Flows, size_t Count, uint32_t Window, uint64_t Budget)
+{
+    uint32_t Fastest = UINT32_MAX;
+    uint64_t Total = 0, Peak = 0, Increase, Limit;
+    size_t i;
+
+    Limit = Budget / Window;
+    if (Limit <= 1)
+        return 1;
+    for (i = 0; i < Count; ++i)
+    {
+        const MP_SUBFLOW *Flow = &Flows[i];
+
+        if (Flow->State == MpEstablished && Flow->InFlight && Flow->Rtt && Flow->Rtt < Fastest)
+            Fastest = Flow->Rtt;
+    }
+    for (i = 0; i < Count; ++i)
+    {
+        const MP_SUBFLOW *Flow = &Flows[i];
+        uint32_t Flight = Flow->InFlight;
+        uint64_t Rate, Weight;
+
+        if (Flow->State != MpEstablished || !Flight || !Flow->Rtt)
+            continue;
+        if (Flow->Recovery && Flight > Flow->SlowStartThreshold)
+            Flight = Flow->SlowStartThreshold;
+        Rate = (uint64_t)Flight * Fastest / Flow->Rtt;
+        Weight = Rate * Fastest / Flow->Rtt;
+        if (Weight > Peak)
+            Peak = Weight;
+        if (Total > UINT64_MAX - Rate)
+            return 1;
+        Total += Rate;
+    }
+    if (!Peak)
+        return (uint32_t)Limit;
+    if (Total > Budget)
+        return 1;
+    Increase = (Budget / Total) * Peak;
+    if (Total <= UINT32_MAX)
+        Increase += (Budget % Total) * Peak / Total;
+    Increase /= Total;
+    if (!Increase)
+        return 1;
+    return (uint32_t)(Increase < Limit ? Increase : Limit);
+}
+
+int
+MpSubflowAck(MP_SUBFLOW *Flows, size_t Count, size_t Index, uint32_t Bytes, uint16_t Mss)
+{
+    MP_SUBFLOW *Flow;
+    uint32_t Window, Increase;
+
+    if (!Flows || Index >= Count || !Bytes || !Mss)
+        return 0;
+    Flow = &Flows[Index];
+    if (Flow->State != MpEstablished || Bytes > Flow->InFlight ||
+        Flow->Credit > UINT32_MAX - Flow->InFlight)
+        return 0;
+    Window = Flow->Credit + Flow->InFlight;
+    if (Flow->Recovery)
+        Increase = 0;
+    else if (Window < Flow->SlowStartThreshold)
+        Increase = Bytes < Mss ? Bytes : Mss;
+    else
+        Increase = CoupledIncrease(Flows, Count, Window, (uint64_t)Bytes * Mss);
+    if (Increase > UINT32_MAX - Window)
+        Increase = UINT32_MAX - Window;
+    Flow->InFlight -= Bytes;
+    Flow->Credit += Bytes + Increase;
+    return 1;
+}
+
 MP_SUBFLOW *
 MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size)
 {

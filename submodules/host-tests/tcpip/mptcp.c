@@ -35,6 +35,50 @@ int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_
     return SHA256(Bytes, Size, Hash) != NULL;
 }
 
+static void CheckCongestion(void)
+{
+    MP_SUBFLOW Flows[2] = {
+        {.State = MpEstablished, .InFlight = 10000, .Rtt = 20},
+        {.State = MpEstablished, .InFlight = 10000, .Rtt = 20}
+    };
+    MP_SUBFLOW Initial = Flows[0];
+
+    assert(!MpSubflowAck(Flows, 2, 0, 0, 1000));
+    assert(!MpSubflowAck(Flows, 2, 0, 10001, 1000));
+    assert(!MpSubflowAck(Flows, 2, 2, 1000, 1000));
+    assert(!Flows[0].Credit && Flows[0].InFlight == Initial.InFlight && Flows[0].State == MpEstablished);
+    assert(MpSubflowAck(Flows, 2, 0, 1000, 1000));
+    assert(Flows[0].InFlight == 9000 && Flows[0].Credit == 1025);
+    assert(!Flows[1].Credit && Flows[1].InFlight == Initial.InFlight && Flows[1].State == MpEstablished);
+    Flows[0] = Initial;
+    Flows[1].Rtt = 40;
+    assert(MpSubflowAck(Flows, 2, 0, 1000, 1000));
+    assert(Flows[0].Credit == 1044);
+    Flows[0] = Flows[1] = Initial;
+    Flows[1].Recovery = 1;
+    Flows[1].SlowStartThreshold = 5000;
+    assert(MpSubflowAck(Flows, 2, 0, 1000, 1000));
+    assert(Flows[0].Credit == 1044);
+    assert(MpSubflowAck(Flows, 2, 1, 1000, 1000));
+    assert(Flows[1].Credit == 1000);
+    Flows[0] = Initial;
+    Flows[1].State = MpClosed;
+    assert(MpSubflowAck(Flows, 2, 0, 1000, 1000));
+    assert(Flows[0].Credit == 1100);
+    Flows[0] = Initial;
+    Flows[0].SlowStartThreshold = 20000;
+    assert(MpSubflowAck(Flows, 2, 0, 1500, 1000));
+    assert(Flows[0].Credit == 2500);
+    Flows[0] = Initial;
+    Flows[0].InFlight = UINT32_MAX;
+    Flows[0].Rtt = UINT32_MAX;
+    Flows[1] = Flows[0];
+    assert(MpSubflowAck(Flows, 2, 0, UINT32_MAX, UINT16_MAX));
+    assert(Flows[0].Credit == UINT32_MAX && !Flows[0].InFlight);
+    assert(MpSubflowAck(Flows, 2, 1, 1, 1));
+    assert(Flows[1].Credit == 1);
+}
+
 static void CheckScheduler(void)
 {
     MP_SUBFLOW Flows[2] = {
@@ -236,6 +280,7 @@ int main(void)
     assert(MpOpen(&Plain, NULL, &Syn));
     assert(!MpConfirm(&Plain, NULL, &Empty) && Plain.State == MpFallback);
     MpClear(&Plain, sizeof(Plain));
+    CheckCongestion();
     CheckScheduler();
     CheckFirstData();
     Fail = 1;

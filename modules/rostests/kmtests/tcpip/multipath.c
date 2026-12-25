@@ -47,6 +47,9 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(MpMap(Server, Flows, NULL, 0, 0, &Ack));
     STEP(MpReadMapping(Client, &Ack, NULL, 0, &Map));
     STEP(Client->SendUna == Client->SendNext);
+    STEP(Flows[0].InFlight == 3 && Flows[0].Credit == 97);
+    STEP(MpSubflowAck(Flows, 2, 0, 3, 10));
+    STEP(Flows[0].InFlight == 0 && Flows[0].Credit == 101);
     Flows[1].LocalId = 1;
     STEP(MpJoin(Client, &Flows[1], NULL, &Syn));
     for (USHORT Split = 0; Split <= Syn.Size; Split++)
@@ -71,6 +74,8 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(MpSelect(Flows, 2, 2) == &Flows[1]);
     STEP(MpMap(Client, &Flows[1], Data + 3, 2, 0, &First));
     STEP(MpMap(Client, Flows, Data + 5, 3, 1, &Second));
+    STEP(MpSubflowAck(Flows, 2, 0, 3, 10));
+    STEP(!MpSubflowAck(Flows, 2, 0, 3, 10));
     STEP(MpReadMapping(Server, &Second, Data + 5, 3, &Map));
     STEP(MpReceive(Server, &Window, &Map, Data + 5, 3));
     STEP(Window.Ready == 3 && !Server->ReceiveFin);

@@ -61,6 +61,8 @@ typedef struct
     uint32_t Credit;
     uint32_t Rtt;
     uint32_t InFlight;
+    uint32_t SlowStartThreshold;
+    uint8_t Recovery;
 } MP_SUBFLOW;
 
 typedef struct
@@ -95,6 +97,7 @@ int MpJoin(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Syn, MP
 int MpAuthenticate(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Input, MP_OPTION *Output);
 int MpRetryJoin(const MP_CONNECTION *Connection, const MP_SUBFLOW *Flow, MP_OPTION *Output);
 int MpJoinAcknowledged(const MP_CONNECTION *Connection, MP_SUBFLOW *Flow);
+int MpSubflowAck(MP_SUBFLOW *Flows, size_t Count, size_t Index, uint32_t Bytes, uint16_t Mss);
 MP_SUBFLOW *MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size);
 int MpMap(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
