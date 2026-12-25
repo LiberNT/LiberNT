@@ -411,6 +411,9 @@ search_lfind.c
     makepath.c
     fullpath.c
     searchenv.c
+    filesearch_narrow.c
+    filesearch_wide.c
+    filesearch_variants.c
     cwd.c
     directory.c
     environment.c
@@ -439,9 +442,6 @@ search_lfind.c
     filemeta_fstat.c
     filemeta_access.c
     filemeta_chmod.c
-    filesearch_narrow.c
-    filesearch_wide.c
-    filesearch_variants.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c

@@ -13,6 +13,9 @@ extern void func_makepath_dbcs(void);
 extern void func_fullpath(void);
 extern void func_wfullpath(void);
 extern void func_searchenv(void);
+extern void func_filesearch_narrow(void);
+extern void func_filesearch_wide(void);
+extern void func_filesearch_variants(void);
 extern void func_wsearchenv(void);
 extern void func_cwd(void);
 extern void func_directory(void);
@@ -46,9 +49,6 @@ extern void func_filemeta_stat(void);
 extern void func_filemeta_fstat(void);
 extern void func_filemeta_access(void);
 extern void func_filemeta_chmod(void);
-extern void func_filesearch_narrow(void);
-extern void func_filesearch_wide(void);
-extern void func_filesearch_variants(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
@@ -957,6 +957,9 @@ const struct test winetest_testlist[] =
     { "fullpath", func_fullpath },
     { "wfullpath", func_wfullpath },
     { "searchenv", func_searchenv },
+    { "filesearch_narrow", func_filesearch_narrow },
+    { "filesearch_wide", func_filesearch_wide },
+    { "filesearch_variants", func_filesearch_variants },
     { "wsearchenv", func_wsearchenv },
     { "cwd", func_cwd },
     { "directory", func_directory },
@@ -986,9 +989,6 @@ const struct test winetest_testlist[] =
     { "filemeta_fstat", func_filemeta_fstat },
     { "filemeta_access", func_filemeta_access },
     { "filemeta_chmod", func_filemeta_chmod },
-    { "filesearch_narrow", func_filesearch_narrow },
-    { "filesearch_wide", func_filesearch_wide },
-    { "filesearch_variants", func_filesearch_variants },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
