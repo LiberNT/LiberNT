@@ -1202,6 +1202,29 @@ NtGdiMaskBlt(
 }
 
 BOOL
+NTAPI
+GreStretchBltMask(
+    HDC hDCDest,
+    INT XOriginDest,
+    INT YOriginDest,
+    INT WidthDest,
+    INT HeightDest,
+    HDC hDCSrc,
+    INT XOriginSrc,
+    INT YOriginSrc,
+    INT WidthSrc,
+    INT HeightSrc,
+    DWORD dwRop4,
+    IN DWORD dwBackColor,
+    HDC hDCMask,
+    INT XOriginMask,
+    INT YOriginMask,
+    BOOL bNoMirror,
+    GDI_COPY_KIND Kind,
+    PSURFACE Chrome,
+    PSURFACE Backing);
+
+BOOL
 FASTCALL
 IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
 {
@@ -1210,7 +1233,12 @@ IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT y
 
     if (!Content)
         return FALSE;
-    Ret = IntGdiMaskBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, NULL, 0, 0, SRCCOPY, CLR_INVALID, Content, Backing);
+    if (IntIsMirroredDC(hdcSrc))
+        Ret = GreStretchBltMask(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, cx, cy, MAKEROP4(SRCCOPY, SRCCOPY), CLR_INVALID,
+                                NULL, 0, 0, FALSE, GdiCopyBitBlt, Content, Backing);
+    else
+        Ret = IntGdiMaskBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, NULL, 0, 0, SRCCOPY, CLR_INVALID, Content,
+                            Backing);
     SURFACE_ShareUnlockSurface(Content);
     GDIOBJ_vDereferenceObject(&Backing->BaseObject);
     return Ret;

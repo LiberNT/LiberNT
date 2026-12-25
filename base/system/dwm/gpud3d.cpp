@@ -4254,7 +4254,7 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
         }
         SetRect(&State.ReadScene, SceneX - OrgX, SceneY - OrgY, SceneX - OrgX + SavedWidth, SceneY - OrgY + SavedHeight);
     }
-    BOOL Ok = ChromeOnly ? ReadClient == NULL || DrawLayer(Window, NULL, TRUE, OrgX, OrgY, ReadClient) : TRUE;
+    BOOL Ok = ChromeOnly ? ReadClient == NULL || DrawClientLayer(Window, OrgX, OrgY, ReadClient) : TRUE;
     if (Ok)
         Ok = DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
     if (Ok && !ChromeOnly)

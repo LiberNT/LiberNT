@@ -421,6 +421,90 @@ static void TestPrint(const PRINT_CASE *Case, UINT Flags)
     Settle();
 }
 
+/* A print shows a control above the frame. The picture of a right to left window is mirrored */
+static void TestControl(const char *Name, DWORD ExStyle, BOOL Flip)
+{
+    static UINT Pixels[CLIENT_WIDTH * CLIENT_HEIGHT];
+    const COLORREF Gray = RGB(192, 192, 192);
+    BOOL NoTransitions = TRUE;
+    RECT Rect = {0, 0, CLIENT_WIDTH, CLIENT_HEIGHT}, Bounds, Area, Place;
+    DXGI_SWAP_CHAIN_DESC1 Desc = {};
+    IDXGISwapChain1 *Chain = NULL;
+    HWND Window, Control;
+    HDC Screen;
+
+    AdjustWindowRectEx(&Rect, WS_OVERLAPPEDWINDOW, FALSE, ExStyle);
+    Window = CreateWindowExW(WS_EX_TOPMOST | ExStyle, L"PrintHalf", L"Print control",
+                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, 100, 100, Rect.right - Rect.left,
+                             Rect.bottom - Rect.top, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    Control = CreateWindowExW(0, L"PrintControl", L"", WS_CHILD | WS_VISIBLE, 40, 60, 80, 50, Window, NULL,
+                              GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL && Control != NULL, "%s: no windows\n", Name);
+    SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransitions, sizeof(NoTransitions));
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    UpdateWindow(Window);
+    Settle();
+    if (Flip)
+    {
+        for (UINT Index = 0; Index < ARRAYSIZE(Pixels); ++Index)
+            Pixels[Index] = Index % CLIENT_WIDTH < CLIENT_WIDTH / 2 ? 0xffff0000 : 0xff0000ff;
+        Desc.Width = CLIENT_WIDTH;
+        Desc.Height = CLIENT_HEIGHT;
+        Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        Desc.SampleDesc.Count = 1;
+        Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        Desc.BufferCount = 2;
+        Desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        ok(Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain) == S_OK, "%s: no chain\n", Name);
+        for (int Frame = 0; Chain != NULL && Frame < 3; ++Frame)
+        {
+            ID3D11Texture2D *Buffer = NULL;
+
+            ok(Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer) == S_OK, "%s: no buffer\n", Name);
+            Context->UpdateSubresource(Buffer, 0, NULL, Pixels, CLIENT_WIDTH * sizeof(UINT), 0);
+            Buffer->Release();
+            ok(Chain->Present(1, 0) == S_OK, "%s: Present failed\n", Name);
+            Settle();
+        }
+    }
+    GetWindowRect(Window, &Bounds);
+    GetWindowRect(Control, &Place);
+    GetClientRect(Window, &Area);
+    MapWindowPoints(Window, NULL, (POINT *)&Area, 2);
+    Screen = GetDC(NULL);
+    ok(GetPixel(Screen, Place.left + 10, Place.top + 10) == Gray, "%s: the control is not on the screen\n", Name);
+    for (UINT Flags = Flip ? PW_RENDERFULLCONTENT : 0; Flags <= (PW_CLIENTONLY | PW_RENDERFULLCONTENT); ++Flags)
+    {
+        const RECT *Source = (Flags & PW_CLIENTONLY) ? &Area : &Bounds;
+        HDC Memory = CreateCompatibleDC(Screen);
+        HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 500, 400);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(PrintWindow(Window, Memory, Flags), "%s, flags %u: PrintWindow failed\n", Name, Flags);
+        for (LONG y = Area.top + 10; y < Area.bottom; y += 20)
+        {
+            for (LONG x = Area.left + 10; x < Area.right; x += 20)
+            {
+                const LONG Column = (ExStyle & WS_EX_LAYOUTRTL) ? Source->right - 1 - x : x - Source->left;
+                const COLORREF Shown = GetPixel(Screen, x, y), Printed = GetPixel(Memory, Column, y - Source->top);
+
+                ok(Printed == Shown, "%s, flags %u: %ld,%ld is %06lx, the screen shows %06lx\n", Name, Flags,
+                   x - Area.left, y - Area.top, Printed, Shown);
+            }
+        }
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+        DeleteDC(Memory);
+    }
+    ReleaseDC(NULL, Screen);
+    if (Chain != NULL)
+        Chain->Release();
+    Context->ClearState();
+    Context->Flush();
+    DestroyWindow(Window);
+    Settle();
+}
+
 START_TEST(print_content)
 {
     static const PRINT_CASE Cases[] =
@@ -477,6 +561,10 @@ START_TEST(print_content)
     Class.lpfnWndProc = HalfProc;
     Class.lpszClassName = L"PrintHalf";
     RegisterClassW(&Class);
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hbrBackground = (HBRUSH)GetStockObject(LTGRAY_BRUSH);
+    Class.lpszClassName = L"PrintControl";
+    RegisterClassW(&Class);
     if (Factory != NULL)
     {
         for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
@@ -485,9 +573,15 @@ START_TEST(print_content)
                 TestPrint(&Cases[Index], Flags);
         }
         TestTargets();
+        TestControl("GDI", 0, FALSE);
+        TestControl("GDI, right to left", WS_EX_LAYOUTRTL, FALSE);
+        TestControl("control above a frame", 0, TRUE);
+        TestControl("control above a frame, right to left", WS_EX_LAYOUTRTL, TRUE);
         Factory->Release();
     }
-    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    UnregisterClassW(L"PrintContent", Class.hInstance);
+    UnregisterClassW(L"PrintHalf", Class.hInstance);
+    UnregisterClassW(L"PrintControl", Class.hInstance);
     Context->Release();
     Device->Release();
 }
