@@ -9,6 +9,7 @@ extern void func_comp(void);
 extern void func_comp_oem_case(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
+extern void func_fc_text_boundaries(void);
 extern void func_find(void);
 extern void func_find_text_detection(void);
 extern void func_forfiles(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "comp_oem_case", func_comp_oem_case },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
+    { "fc_text_boundaries", func_fc_text_boundaries },
     { "find", func_find },
     { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
