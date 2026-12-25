@@ -661,3 +661,40 @@ START_TEST(find_text_detection)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(find_pipe_input)
+{
+#define COUNT(Data, Pipe, File) \
+    { L"/C /V \"\"", Data, sizeof(Data) - 1, !(Pipe), #Pipe "\r\n", !(File), #File "\r\n" }
+#define SEARCH(Data, PipeResult, PipeOutput, FileResult, FileOutput) \
+    { L"/N \"alpha\"", Data, sizeof(Data) - 1, PipeResult, PipeOutput, FileResult, FileOutput }
+    static const REDIRECT_TEST Tests[] =
+    {
+        COUNT("", 0, 0),
+        COUNT("\r", 0, 0),
+        COUNT("\n", 1, 0),
+        COUNT("\r\n", 1, 0),
+        COUNT("\0", 1, 0),
+        COUNT("\r\0", 1, 0),
+        COUNT("\n\n", 2, 1),
+        COUNT("a\r\n\r\n", 2, 1),
+        COUNT("b\r\n\r", 1, 1),
+        COUNT("a\r\n\0\0", 3, 2),
+        COUNT("a\0b\0", 2, 1),
+        COUNT("a\1b\1\n\0\0\0", 4, 1),
+        COUNT("a\1b\1\n\0", 1, 1),
+        COUNT("a\1b\1\0\0", 1, 1),
+        COUNT("\xff\xfe", 1, 0),
+        COUNT("\xff\xfe\r\0\n\0", 2, 0),
+        COUNT("\xff\xfe" "a\0\n\0\n\0", 3, 1),
+        SEARCH("alpha", 0, "[1]alpha\r\n", 0, "[1]alpha\r\n"),
+        SEARCH("a\0l\0p\0h\0a\0", 1, "", 0, "[1]alpha\r\n"),
+        SEARCH("a\0l\0p\0h\0a\0\r\0\n\0", 1, "", 0, "[1]alpha\r\n"),
+        SEARCH("\xff\xfe" "a\0l\0p\0h\0a\0", 0, "[1]alpha\r\n", 0, "[1]alpha\r\n"),
+        { L"/N /V \"?\"", "a\r\n\r\n", 5, 0, "[1]a\r\n[2]\r\n", 0, "[1]a\r\n" },
+    };
+#undef SEARCH
+#undef COUNT
+
+    CheckRedirectedInput(L"find", Tests, ARRAYSIZE(Tests));
+}

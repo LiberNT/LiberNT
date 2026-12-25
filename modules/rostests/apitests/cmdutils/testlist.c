@@ -13,6 +13,7 @@ extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_fc_text_boundaries(void);
 extern void func_find(void);
+extern void func_find_pipe_input(void);
 extern void func_find_text_detection(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
@@ -57,6 +58,7 @@ const struct test winetest_testlist[] =
     { "fc", func_fc },
     { "fc_text_boundaries", func_fc_text_boundaries },
     { "find", func_find },
+    { "find_pipe_input", func_find_pipe_input },
     { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },
