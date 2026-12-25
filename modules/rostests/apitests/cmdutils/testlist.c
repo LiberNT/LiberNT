@@ -22,6 +22,7 @@ extern void func_tree(void);
 extern void func_tzutil(void);
 extern void func_wevtutil(void);
 extern void func_wmic(void);
+extern void func_where(void);
 extern void func_xcopy(void);
 
 const struct test winetest_testlist[] =
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "tzutil", func_tzutil },
     { "wevtutil", func_wevtutil },
     { "wmic", func_wmic },
+    { "where", func_where },
     { "xcopy", func_xcopy },
     { 0, 0 }
 };

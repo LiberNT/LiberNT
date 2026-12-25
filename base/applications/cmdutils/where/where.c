@@ -210,9 +210,13 @@ PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
         Size.HighPart = Data->nFileSizeHigh;
         if (Quote)
         {
-            PWSTR Quoted = JoinPath(L"\"", Path, L"\"");
+            SIZE_T QuotedLength = wcslen(Path) + 3;
+            PWSTR Quoted = malloc(QuotedLength * sizeof(WCHAR));
 
-            ConResPrintf(StdOut, IDS_FILE_INFO, Size.QuadPart, Date, Time, Quoted ? Quoted : Path);
+            if (!Quoted)
+                return FALSE;
+            StringCchPrintfW(Quoted, QuotedLength, L"\"%ls\"", Path);
+            ConResPrintf(StdOut, IDS_FILE_INFO, Size.QuadPart, Date, Time, Quoted);
             free(Quoted);
         }
         else
