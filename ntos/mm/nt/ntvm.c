@@ -189,6 +189,8 @@ MiSyncProcessCounters(
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);
+    Process->VirtualSize = (SIZE_T)(MI_ATOMIC_READ64(&Native->Space.VadRoot.PageCount) << PAGE_SHIFT);
+    Process->PeakVirtualSize = (SIZE_T)(MI_ATOMIC_READ64(&Native->Space.VadRoot.PeakPageCount) << PAGE_SHIFT);
 
     if (Process->CommitCharge > Process->CommitChargePeak)
         Process->CommitChargePeak = Process->CommitCharge;
@@ -581,13 +583,6 @@ MiAllocateVirtualMemoryNt(
         if ((Type & MI_MEM_COMMIT) && (Protect & PAGE_GUARD))
             MiShrinkUserStackToGuard(Target.Process, Base, Size);
 
-        if ((Type & MI_MEM_RESERVE) && !(Type & MI_MEM_REPLACE_PLACEHOLDER))
-        {
-            Target.Process->VirtualSize += (SIZE_T)Size;
-            if (Target.Process->VirtualSize > Target.Process->PeakVirtualSize)
-                Target.Process->PeakVirtualSize = Target.Process->VirtualSize;
-        }
-
         MiSyncProcessCounters(Target.Process);
     }
 
@@ -833,12 +828,7 @@ NtFreeVirtualMemory(
                                  MI_MEM_RELEASE);
 
     if (NT_SUCCESS(Status))
-    {
-        if (FreeType == MEM_RELEASE)
-            Target.Process->VirtualSize -= min(Target.Process->VirtualSize, (SIZE_T)Size);
-
         MiSyncProcessCounters(Target.Process);
-    }
 
     MiReleaseTargetProcess(&Target);
 

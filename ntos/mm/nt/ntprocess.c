@@ -380,11 +380,6 @@ MmCreateProcessCfgBitmap(
         break;
     }
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-    if (NT_SUCCESS(Status))
-    {
-        Process->VirtualSize += (SIZE_T)Size;
-        Process->PeakVirtualSize = max(Process->PeakVirtualSize, Process->VirtualSize);
-    }
     return Status;
 }
 
@@ -468,17 +463,10 @@ MmInitializeProcessAddressSpace(
         Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
         {
-            PMI_VAD_NODE Node;
-
             RtlCopyMemory(Process->ImageFileName, ProcessClone->ImageFileName, sizeof(Process->ImageFileName));
             Process->SectionBaseAddress = ProcessClone->SectionBaseAddress;
             Process->Peb = ProcessClone->Peb;
             Target->Peb = (ULONG64)(ULONG_PTR)Process->Peb;
-            MI_RW_ACQUIRE_SHARED(&Target->Space.Lock);
-            for (Node = MiVadFirst(&Target->Space.VadRoot); Node != NULL; Node = MiVadNext(Node))
-                Process->VirtualSize += (SIZE_T)((Node->EndingVpn - Node->StartingVpn + 1) << PAGE_SHIFT);
-            MI_RW_RELEASE_SHARED(&Target->Space.Lock);
-            Process->PeakVirtualSize = Process->VirtualSize;
             if (Process->Peb != NULL)
             {
                 KeStackAttachProcess(&Process->Pcb, &ApcState);
