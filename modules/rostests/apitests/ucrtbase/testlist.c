@@ -456,6 +456,10 @@ extern void func_wcscspn(void);
 extern void func_asinh_range(void);
 extern void func__ismbbgraph_l(void);
 extern void func_wcsicmp(void);
+extern void func_wstring_casecmp(void);
+extern void func_wstring_casecmp_locale(void);
+extern void func_wstring_ncasecmp(void);
+extern void func_wstring_ncasecmp_locale(void);
 extern void func_nextafter(void);
 extern void func_strlwr_s(void);
 extern void func_strupr_s(void);
@@ -908,6 +912,10 @@ const struct test winetest_testlist[] =
     { "asinh_range", func_asinh_range },
     { "_ismbbgraph_l", func__ismbbgraph_l },
     { "wcsicmp", func_wcsicmp },
+    { "wstring_casecmp", func_wstring_casecmp },
+    { "wstring_casecmp_locale", func_wstring_casecmp_locale },
+    { "wstring_ncasecmp", func_wstring_ncasecmp },
+    { "wstring_ncasecmp_locale", func_wstring_ncasecmp_locale },
     { "nextafter", func_nextafter },
     { "strlwr_s", func_strlwr_s },
     { "strupr_s", func_strupr_s },

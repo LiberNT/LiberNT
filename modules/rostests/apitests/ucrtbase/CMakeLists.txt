@@ -396,6 +396,10 @@ search_lfind.c
     asinh_range.c
     _ismbbgraph_l.c
     wcsicmp.c
+    wstring_casecmp.c
+    wstring_casecmp_locale.c
+    wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     nextafter.c
     strlwr_s.c
     strupr_s.c
