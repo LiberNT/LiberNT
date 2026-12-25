@@ -23,6 +23,7 @@ extern void func_NetUserGetLocalGroups(void);
 extern void func_RemoteComputerSupports(void);
 extern void func_NetShareEnum(void);
 extern void func_NetUse(void);
+extern void func_NetrUseEnum(void);
 
 const struct test winetest_testlist[] =
 {
@@ -41,5 +42,6 @@ const struct test winetest_testlist[] =
     { "RemoteComputerSupports", func_RemoteComputerSupports },
     { "NetShareEnum", func_NetShareEnum },
     { "NetUse", func_NetUse },
+    { "NetrUseEnum", func_NetrUseEnum },
     { 0, 0 }
 };
