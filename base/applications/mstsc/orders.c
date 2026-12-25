@@ -943,7 +943,7 @@ process_raw_bmpcache(STREAM s)
 		       width * Bpp);
 	}
 
-	bitmap = ui_create_bitmap(width, height, inverted);
+	bitmap = ui_create_bitmap(width, height, inverted, Bpp);
 	xfree(inverted);
 	cache_put_bitmap(cache_id, cache_idx, bitmap);
 }
@@ -995,7 +995,7 @@ process_bmpcache(STREAM s)
 
 	if (bitmap_decompress(bmpdata, width, height, data, size, Bpp))
 	{
-		bitmap = ui_create_bitmap(width, height, bmpdata);
+		bitmap = ui_create_bitmap(width, height, bmpdata, Bpp);
 		cache_put_bitmap(cache_id, cache_idx, bitmap);
 	}
 	else
@@ -1074,7 +1074,7 @@ process_bmpcache2(STREAM s, uint16 flags, RD_BOOL compressed)
 			       &data[y * (width * Bpp)], width * Bpp);
 	}
 
-	bitmap = ui_create_bitmap(width, height, bmpdata);
+	bitmap = ui_create_bitmap(width, height, bmpdata, Bpp);
 
 	if (bitmap)
 	{
