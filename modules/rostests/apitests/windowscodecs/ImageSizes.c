@@ -742,6 +742,66 @@ static void Test_IcoPng(void)
     }
 }
 
+static void BuildDds(BUFFER *Image, ULONG Flags, ULONG BitCount, ULONG Width, ULONG Height, ULONG Format, ULONG DataSize)
+{
+    ULONG j;
+
+    AppendLong(Image, 0x20534444);
+    AppendLong(Image, 124);
+    AppendLong(Image, 0x1007);
+    AppendLong(Image, Height);
+    AppendLong(Image, Width);
+    for (j = 0; j < 14; j++)
+        AppendLong(Image, 0);
+    AppendLong(Image, 32);
+    AppendLong(Image, Flags);
+    AppendLong(Image, Format ? 0x30315844 : 0x31545844);
+    AppendLong(Image, BitCount);
+    for (j = 0; j < 4; j++)
+        AppendLong(Image, 0);
+    AppendLong(Image, 0x1000);
+    for (j = 0; j < 4; j++)
+        AppendLong(Image, 0);
+    if (Format)
+    {
+        AppendLong(Image, Format);
+        AppendLong(Image, 3);
+        AppendLong(Image, 0);
+        AppendLong(Image, 1);
+        AppendLong(Image, 0);
+    }
+    Append(Image, NULL, DataSize);
+}
+
+static void Test_DdsSize(void)
+{
+    static const struct
+    {
+        ULONG Width, Height;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 64, 64, S_OK },
+        { 131072, 131072, WINCODEC_ERR_BADHEADER },
+        { 262144, 65536, WINCODEC_ERR_BADHEADER },
+    };
+    IWICBitmapFrameDecode *Frame;
+    BUFFER Image = { 0 };
+    HRESULT hr;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        BuildDds(&Image, 0x4, 0, Cases[i].Width, Cases[i].Height, 0, 2048);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+            IWICBitmapFrameDecode_Release(Frame);
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -755,6 +815,7 @@ static const struct
     { "WmpFormat", Test_WmpFormat },
     { "WmpAlpha", Test_WmpAlpha },
     { "IcoPng", Test_IcoPng },
+    { "DdsSize", Test_DdsSize },
 };
 
 static void RunChild(const char *Name)
