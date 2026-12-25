@@ -12,6 +12,7 @@ list(APPEND SOURCE
     Choice.c
     InstallResult.c
     License.c
+    MonoInstall.c
     MonoContracts.c
     testlist.c)
 
