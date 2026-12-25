@@ -658,6 +658,90 @@ static void Test_WmpAlpha(void)
     }
 }
 
+typedef struct _BITS
+{
+    ULONG Value, Count;
+} BITS;
+
+static void PutBits(BUFFER *Buffer, BITS *Bits, ULONG Value, ULONG Count)
+{
+    Bits->Value |= Value << Bits->Count;
+    Bits->Count += Count;
+    while (Bits->Count >= 8)
+    {
+        AppendByte(Buffer, (BYTE)Bits->Value);
+        Bits->Value >>= 8;
+        Bits->Count -= 8;
+    }
+}
+
+static void BuildZeroPng(BUFFER *Image, ULONG Width, ULONG Height)
+{
+    ULONGLONG Size = (ULONGLONG)((Width + 7) / 8 + 1) * Height, Left = Size - 1;
+    BUFFER Body = { 0 }, Empty = { 0 };
+    BITS Bits = { 0 };
+
+    AppendPngHeader(Image, Width, Height, 1, 0, 0);
+    AppendShort(&Body, 0x0178);
+    PutBits(&Body, &Bits, 3, 3);
+    PutBits(&Body, &Bits, 0x0c, 8);
+    for (; Left >= 258; Left -= 258)
+    {
+        PutBits(&Body, &Bits, 0xa3, 8);
+        PutBits(&Body, &Bits, 0, 5);
+    }
+    while (Left--)
+        PutBits(&Body, &Bits, 0x0c, 8);
+    PutBits(&Body, &Bits, 0, 7);
+    PutBits(&Body, &Bits, 0, 7);
+    AppendBigLong(&Body, (ULONG)(Size % 65521) << 16 | 1);
+    AppendChunk(Image, "IDAT", &Body);
+    AppendChunk(Image, "IEND", &Empty);
+    FreeBuffer(&Body);
+}
+
+static void Test_IcoPng(void)
+{
+    BUFFER Png = { 0 }, Image = { 0 };
+    IWICBitmapFrameDecode *Frame;
+    BYTE Pixels[4 * 16 * 16];
+    HRESULT hr;
+    ULONG i, j;
+
+    for (i = 0; i < 2; i++)
+    {
+        if (i == 0)
+            BuildPng(&Png, 16, 16, 8, 6, 0, 64, 16);
+        else
+            BuildZeroPng(&Png, 32768, 32769);
+        AppendShort(&Image, 0);
+        AppendShort(&Image, 1);
+        AppendShort(&Image, 1);
+        AppendByte(&Image, i == 0 ? 16 : 0);
+        AppendByte(&Image, i == 0 ? 16 : 0);
+        AppendShort(&Image, 0);
+        AppendShort(&Image, 1);
+        AppendShort(&Image, 32);
+        AppendLong(&Image, Png.Size);
+        AppendLong(&Image, 22);
+        Append(&Image, Png.Data, Png.Size);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == (i == 0 ? S_OK : WINCODEC_ERR_BADIMAGE), "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK && i == 0)
+        {
+            memset(Pixels, 0, sizeof(Pixels));
+            hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, 64, sizeof(Pixels), Pixels);
+            for (j = 0; j < sizeof(Pixels) && Pixels[j] == FILL; j++);
+            ok(hr == S_OK && j == sizeof(Pixels), "returned %#lx, wrong byte at %lu\n", hr, j);
+        }
+        if (Frame)
+            IWICBitmapFrameDecode_Release(Frame);
+        FreeBuffer(&Png);
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -670,6 +754,7 @@ static const struct
     { "WmpRelease", Test_WmpRelease },
     { "WmpFormat", Test_WmpFormat },
     { "WmpAlpha", Test_WmpAlpha },
+    { "IcoPng", Test_IcoPng },
 };
 
 static void RunChild(const char *Name)
