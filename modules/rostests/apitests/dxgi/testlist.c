@@ -43,6 +43,7 @@ extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
 extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
+extern void func_control_over_frame(void);
 extern void func_counters(void);
 extern void func_query_order(void);
 extern void func_composition(void);
@@ -71,6 +72,7 @@ extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
 extern void func_present_interval(void);
+extern void func_window_across_displays(void);
 
 const struct test winetest_testlist[] =
 {
@@ -116,6 +118,7 @@ const struct test winetest_testlist[] =
     { "detached_output", func_detached_output },
     { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
+    { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },
     { "query_order", func_query_order },
     { "composition", func_composition },
@@ -144,5 +147,6 @@ const struct test winetest_testlist[] =
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
     { "present_interval", func_present_interval },
+    { "window_across_displays", func_window_across_displays },
     { 0, 0 }
 };
