@@ -223,6 +223,7 @@ NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RE
 BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);
 VOID LbpWaitForFunction(ULONG Milliseconds);
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);
+BOOLEAN LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed);
 VOID LbpHoldFunction(PBUS_DEVICE Device);
 NTSTATUS LbpReturnFunction(PBUS_DEVICE Device);
 VOID LbpMatchPayload(PBUS_DEVICE Device);

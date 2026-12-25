@@ -282,51 +282,78 @@ LbpExitQuietLink(PVOID Context)
     return Status;
 }
 
-static BOOLEAN
-LbpResettable(PBUS_DEVICE Device, PUSHORT Offset)
+static NTSTATUS
+LbpResetCapability(PBUS_DEVICE Device, PUSHORT Offset)
 {
     PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER Limits;
 
-    return LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, Offset) &&
-           LbpConfig(Device, *Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities), &Limits, sizeof(Limits), FALSE) &&
-           Limits.FunctionLevelResetCapability;
+    if (!Device->NativeExpress || !LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, Offset))
+        return STATUS_NOT_SUPPORTED;
+    if (!LbpConfig(Device, *Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities), &Limits, sizeof(Limits), FALSE))
+        return STATUS_DEVICE_NOT_CONNECTED;
+    return Limits.FunctionLevelResetCapability ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }
 
 /* The function stops sending first, and nobody talks to it for 100 ms after the reset */
-static NTSTATUS
-LbpResetFunction(PBUS_DEVICE Device)
+static BOOLEAN
+LbpIssueFlr(PBUS_DEVICE Device, USHORT Offset)
 {
-    USHORT Offset, Command = PCI_DISABLE_LEVEL_INTERRUPT;
     PCI_EXPRESS_DEVICE_CONTROL_REGISTER Control;
     PCI_EXPRESS_DEVICE_STATUS_REGISTER State;
     ULONG I;
 
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
-    if (!Device->Started)
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-    if (!LbpResettable(Device, &Offset))
-        return STATUS_NOT_SUPPORTED;
-    if (!LbpAwake(Device))
-        return STATUS_INVALID_DEVICE_STATE;
-    LbpHoldFunction(Device);
-    if (!Device->Idle.Slept ||
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE) ||
-        !LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), FALSE))
-    {
-        LbpReturnFunction(Device);
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
+    ASSERT(Device->NativeExpress);
+    ASSERT(Device->Idle.Slept);
+    if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), FALSE))
+        return FALSE;
     for (I = 0; I < PCI_PENDING_POLLS; ++I)
     {
-        if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceStatus), &State, sizeof(State), FALSE) ||
-            !State.TransactionsPending)
+        if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceStatus), &State, sizeof(State), FALSE))
+            return FALSE;
+        if (!State.TransactionsPending)
             break;
         LbpWaitForFunction(PCI_PENDING_POLL_MS);
     }
     Control.InitiateFunctionLevelReset = 1;
-    LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), TRUE);
+    if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), TRUE))
+        return FALSE;
     LbpWaitForFunction(PCI_RESET_SETTLE_MS);
-    return LbpReturnFunction(Device);
+    return TRUE;
+}
+
+static NTSTATUS
+LbpResetFunction(PBUS_DEVICE Device)
+{
+    USHORT Offset, Command = PCI_DISABLE_LEVEL_INTERRUPT;
+    BOOLEAN Flr, Power = FALSE, Changed, Success;
+    NTSTATUS Status;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (!LbpAwake(Device) || Device->Idle.Slept || Device->Quiet)
+        return STATUS_INVALID_DEVICE_STATE;
+    Status = LbpResetCapability(Device, &Offset);
+    Flr = NT_SUCCESS(Status);
+    if (!Flr)
+    {
+        if (Status != STATUS_NOT_SUPPORTED || PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE || LbpDebuggerPath(Device))
+            return Status;
+        Power = LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset);
+        if (!Power && Device->Started)
+            return STATUS_NOT_SUPPORTED;
+    }
+    LbpHoldFunction(Device);
+    if (!Device->Idle.Slept)
+        return STATUS_DEVICE_NOT_CONNECTED;
+    ASSERT(Device->Idle.Saved);
+    Success = LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE);
+    if (Success && Flr)
+        Success = LbpIssueFlr(Device, Offset);
+    else if (Success && Power)
+        Success = LbpWriteState(Device, PowerDeviceD3, &Changed) && Changed;
+    /* An unstarted function without either capability still gets its configuration back. */
+    Status = LbpReturnFunction(Device);
+    return !NT_SUCCESS(Status) || Success ? Status : STATUS_DEVICE_NOT_CONNECTED;
 }
 
 static NTSTATUS
@@ -476,7 +503,7 @@ LbpQueryFunction(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERE
     {
         RtlZeroMemory((PUCHAR)Reset + sizeof(*Interface), Size - sizeof(*Interface));
         Reset->DeviceReset = LbpReset;
-        Reset->SupportedResetTypes = LbpResettable(Device, &Offset) ? 1UL << FunctionLevelDeviceReset : 0;
+        Reset->SupportedResetTypes = NT_SUCCESS(LbpResetCapability(Device, &Offset)) ? 1UL << FunctionLevelDeviceReset : 0;
     }
     else if (IsEqualGUID(Type, &LbpRootPortInterface))
     {

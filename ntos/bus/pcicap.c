@@ -158,7 +158,7 @@ LbpAwaitFunction(PBUS_DEVICE Device)
 }
 
 /* A function without the capability, or without the state, stays in D0 as far as the bus is concerned */
-static BOOLEAN
+BOOLEAN
 LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
 {
     USHORT Offset, Control, Next = (USHORT)(State - PowerDeviceD0);

@@ -7,6 +7,9 @@
 
 #include <kmt_test.h>
 #include <wdmguid.h>
+#include <initguid.h>
+#include <devpkey.h>
+#include <cfg.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -181,20 +184,41 @@ HasFunctionLevelReset(
     return Capabilities.FunctionLevelResetCapability != 0;
 }
 
+#define DevProp_PciDevice_DeviceType_PciExpressTreatedAsPci 5
+#define DevProp_PciDevice_BridgeType_PciExpressTreatedAsPci 13
+
+static
+BOOLEAN
+AdvertisesFlr(
+    _In_ PTEST_FUNCTION Function)
+{
+    static const DEVPROPKEY DEVPKEY_PciDevice_DeviceType = {{0x3ab22e31, 0x8264, 0x4b4e, {0x9a, 0xf5, 0xa8, 0xd2, 0xd8, 0xe3, 0x3e, 0x62}}, 1};
+    ULONG Kind = MAXULONG, Size;
+    DEVPROPTYPE Type;
+    NTSTATUS Status;
+
+    if (!HasFunctionLevelReset(Function))
+        return FALSE;
+    Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_PciDevice_DeviceType, LOCALE_NEUTRAL, 0, sizeof(Kind), &Kind, &Size, &Type);
+    if (!NT_SUCCESS(Status))
+        return TRUE;
+    ok_eq_ulong(Type, (DEVPROPTYPE)DEVPROP_TYPE_UINT32);
+    ok_eq_ulong(Size, (ULONG)sizeof(Kind));
+    return Kind != DevProp_PciDevice_DeviceType_PciExpressTreatedAsPci &&
+           Kind != DevProp_PciDevice_BridgeType_PciExpressTreatedAsPci;
+}
+
 static
 VOID
 TestInterfaceShape(
     _In_ PTEST_FUNCTION Function)
 {
     DEVICE_RESET_INTERFACE_STANDARD Interface;
-    BOOLEAN Flr = HasFunctionLevelReset(Function);
+    BOOLEAN Flr = AdvertisesFlr(Function);
     NTSTATUS Status;
 
     Status = QueryInterface(Function->Top, &GUID_DEVICE_RESET_INTERFACE_STANDARD, sizeof(Interface),
                             DEVICE_RESET_INTERFACE_VERSION, &Interface);
-    trace("function %08lx: FLR %u, top %wZ, query %lx size %u version %u types %lx\n", Function->Id, Flr,
-          &Function->Top->DriverObject->DriverName, Status, Interface.Size, Interface.Version,
-          Interface.SupportedResetTypes);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
@@ -250,9 +274,9 @@ ReadState(
 {
     RtlZeroMemory(Header, sizeof(*Header));
     *Control = 0;
-    Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Header, 0, sizeof(*Header));
-    Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Control,
-                             Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), sizeof(*Control));
+    ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Header, 0, sizeof(*Header)), (ULONG)sizeof(*Header));
+    if (Express)
+        ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Control, Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), sizeof(*Control)), (ULONG)sizeof(*Control));
 }
 
 static
@@ -277,7 +301,8 @@ CheckStateKept(
     ok_eq_uint(After.u.type0.InterruptLine, Before->u.type0.InterruptLine);
     ok_eq_uint(After.CacheLineSize, Before->CacheLineSize);
     ok_eq_uint(After.LatencyTimer, Before->LatencyTimer);
-    ok_eq_hex(ControlAfter & 0x7fff, ControlBefore & 0x7fff);
+    if (Express)
+        ok_eq_hex(ControlAfter & 0x7fff, ControlBefore & 0x7fff);
 }
 
 static
@@ -295,17 +320,38 @@ QueryReset(
 }
 
 static
+BOOLEAN
+CheckStartState(
+    _In_ PTEST_FUNCTION Function,
+    _In_ BOOLEAN Started)
+{
+    ULONG Flags = 0, Size;
+    DEVPROPTYPE Type;
+    NTSTATUS Status;
+
+    Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(Flags), &Flags, &Size, &Type);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_uint(!!(Flags & DN_STARTED), Started);
+    return NT_SUCCESS(Status) && !!(Flags & DN_STARTED) == Started;
+}
+
+static
 VOID
 TestUnstartedWithoutFlr(
     _In_ PTEST_FUNCTION Function)
 {
     DEVICE_RESET_INTERFACE_STANDARD Interface;
+    PCI_COMMON_HEADER Before;
+    UCHAR Express = FindExpressCapability(Function);
+    USHORT Control;
 
-    if (!QueryReset(Function, &Interface))
+    if (!CheckStartState(Function, FALSE) || !QueryReset(Function, &Interface))
         return;
+    ReadState(Function, Express, &Before, &Control);
     ok_eq_hex(Interface.SupportedResetTypes, 0UL);
-    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_DEVICE_CONFIGURATION_ERROR);
+    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_SUCCESS);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
+    CheckStateKept(Function, Express, &Before, Control);
     Interface.InterfaceDereference(Interface.Context);
 }
 
@@ -318,17 +364,21 @@ TestUnstarted(
     DEVICE_RESET_INTERFACE_STANDARD Interface;
     RESET_COMPLETION Completion;
     NTSTATUS Status;
+    PCI_COMMON_HEADER Before;
+    UCHAR Express = FindExpressCapability(Function);
+    USHORT Control;
 
-    if (!QueryReset(Function, &Interface))
+    if (!CheckStartState(Function, FALSE) || !QueryReset(Function, &Interface))
         return;
-    ok_eq_hex(Interface.SupportedResetTypes, 1UL << FunctionLevelDeviceReset);
+    ok_eq_hex(Interface.SupportedResetTypes, AdvertisesFlr(Function) ? 1UL << FunctionLevelDeviceReset : 0UL);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, (DEVICE_RESET_TYPE)7, 0, NULL), STATUS_NOT_SUPPORTED);
-    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 1, NULL), STATUS_DEVICE_CONFIGURATION_ERROR);
-    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_DEVICE_CONFIGURATION_ERROR);
+    ReadState(Function, Express, &Before, &Control);
+    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 1, NULL), STATUS_SUCCESS);
+    ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_SUCCESS);
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters),
-              STATUS_DEVICE_CONFIGURATION_ERROR);
+              STATUS_SUCCESS);
 
     KeInitializeEvent(&Completion.Event, NotificationEvent, FALSE);
     Completion.Status = STATUS_PENDING;
@@ -337,9 +387,10 @@ TestUnstarted(
     Parameters.DeviceResetCompletion = ResetCompleted;
     Parameters.CompletionContext = &Completion;
     Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters);
-    ok_eq_hex(Status, STATUS_DEVICE_CONFIGURATION_ERROR);
+    ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_long(Completion.Calls, 1L);
-    ok_eq_hex(Completion.Status, STATUS_DEVICE_CONFIGURATION_ERROR);
+    ok_eq_hex(Completion.Status, STATUS_SUCCESS);
+    CheckStateKept(Function, Express, &Before, Control);
     Interface.InterfaceDereference(Interface.Context);
 }
 
@@ -352,7 +403,6 @@ TestStarted(
     DEVICE_RESET_INTERFACE_STANDARD Interface;
     RESET_COMPLETION Completion;
     PCI_COMMON_HEADER Before;
-    LARGE_INTEGER Timeout;
     USHORT ControlBefore;
     UCHAR Express;
     NTSTATUS Status;
@@ -360,16 +410,13 @@ TestStarted(
     Express = FindExpressCapability(Function);
     if (skip(Express != 0 && HasFunctionLevelReset(Function), "test function %08lx has no FLR\n", Function->Id))
         return;
-    if (!QueryReset(Function, &Interface))
+    if (!CheckStartState(Function, TRUE) || !QueryReset(Function, &Interface))
         return;
 
-    ok_eq_hex(Interface.SupportedResetTypes, 1UL << FunctionLevelDeviceReset);
+    ok_eq_hex(Interface.SupportedResetTypes, AdvertisesFlr(Function) ? 1UL << FunctionLevelDeviceReset : 0UL);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
 
     ReadState(Function, Express, &Before, &ControlBefore);
-    trace("before reset: command %04x BAR0 %08lx BAR1 %08lx BAR4 %08lx ROM %08lx devctl %04x\n", Before.Command,
-          Before.u.type0.BaseAddresses[0], Before.u.type0.BaseAddresses[1], Before.u.type0.BaseAddresses[4],
-          Before.u.type0.ROMBaseAddress, ControlBefore);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_SUCCESS);
     CheckStateKept(Function, Express, &Before, ControlBefore);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 1, NULL), STATUS_SUCCESS);
@@ -385,10 +432,9 @@ TestStarted(
     Parameters.DeviceResetCompletion = ResetCompleted;
     Parameters.CompletionContext = &Completion;
     Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters);
-    trace("reset with a completion routine returned %lx, %ld calls so far\n", Status, Completion.Calls);
     ok(Status == STATUS_SUCCESS || Status == STATUS_PENDING, "reset with completion returned %lx\n", Status);
-    Timeout.QuadPart = -10000LL * 3000;
-    ok_eq_hex(KeWaitForSingleObject(&Completion.Event, Executive, KernelMode, FALSE, &Timeout), STATUS_SUCCESS);
+    if (Status == STATUS_PENDING)
+        ok_eq_hex(KeWaitForSingleObject(&Completion.Event, Executive, KernelMode, FALSE, NULL), STATUS_SUCCESS);
     ok_eq_long(Completion.Calls, 1L);
     ok_eq_hex(Completion.Status, STATUS_SUCCESS);
     CheckStateKept(Function, Express, &Before, ControlBefore);
@@ -426,7 +472,6 @@ START_TEST(IoPciDeviceReset)
         else if (Functions[Index].Id == TEST_NVME_ID && FunctionBus(&Functions[Index]) != 0)
             StartedFunction = &Functions[Index];
     }
-    trace("%lu PCI functions\n", FunctionCount);
 
     if (!skip(PlainFunction != NULL, "no virtio-crypto test function on the root bus\n"))
         TestUnstartedWithoutFlr(PlainFunction);

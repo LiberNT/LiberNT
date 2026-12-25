@@ -25,6 +25,8 @@ static BUS_DEVICE Bus, Port, Devices[FUNCTIONS];
 static UCHAR Space[FUNCTIONS][256];
 static UCHAR Rom[ROM_SIZE];
 static ULONG Resets, Waited, Completions, Saves, Restores, FailAt, Failures;
+static ULONG CommandStops, PoweredDown;
+static BOOLEAN FailWrite;
 static NTSTATUS Completed;
 
 static ULONG
@@ -68,7 +70,7 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     }
     I = Index(Device);
     HOST_CHECK(Offset + Size <= sizeof(Space[I]));
-    if (Failures && Offset == FailAt)
+    if (Failures && Offset == FailAt && (!FailWrite || Write))
     {
         --Failures;
         return FALSE;
@@ -77,6 +79,13 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     {
         memcpy(Data, &Space[I][Offset], Size);
         return TRUE;
+    }
+    if (Offset == REG(Command) && *(PUSHORT)Data == PCI_DISABLE_LEVEL_INTERRUPT)
+        ++CommandStops;
+    if (Offset == PM + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR) && (*(PUSHORT)Data & 3) == 3)
+    {
+        if (WORD(I, REG(Command)) == PCI_DISABLE_LEVEL_INTERRUPT)
+            ++PoweredDown;
     }
     if (Offset == EXPRESS_REG(DeviceControl) && (*(PUSHORT)Data & 0x8000))
     {
@@ -168,6 +177,8 @@ Prepare(VOID)
     memset(&Port, 0, sizeof(Port));
     memset(Devices, 0, sizeof(Devices));
     memset(Space, 0, sizeof(Space));
+    CommandStops = PoweredDown = 0;
+    FailWrite = FALSE;
     Resets = Waited = Completions = Saves = Restores = Failures = 0;
     Bus.Fdo = Bus.Pci = Port.Pci = TRUE;
     Bus.Bridge = &Port;
@@ -192,6 +203,7 @@ Prepare(VOID)
         LONGWORD(I, EXPRESS_REG(DeviceCapabilities)) = 1 << 28;
         WORD(I, EXPRESS_REG(DeviceControl)) = 0x2810;
         Devices[I].Pci = Devices[I].Started = TRUE;
+        Devices[I].NativeExpress = TRUE;
         Devices[I].Parent = &Bus;
         Devices[I].Bridge = &Port;
         memcpy(&Devices[I].PciConfig, Config, sizeof(Devices[I].PciConfig));
@@ -333,6 +345,59 @@ TestReset(VOID)
 }
 
 static VOID
+TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
+{
+    FUNCTION_LEVEL_DEVICE_RESET_PARAMETERS Parameters = {0};
+    DEVICE_RESET_INTERFACE_STANDARD Interface;
+    UCHAR Before[256];
+    NTSTATUS Status;
+
+    Prepare();
+    Devices[0].Started = Started;
+    Devices[0].NativeExpress = Native;
+    if (!Flr)
+        LONGWORD(0, EXPRESS_REG(DeviceCapabilities)) = 0;
+    if (!Power)
+        Space[0][REG(u.type0.CapabilitiesPtr)] = 0;
+    memcpy(Before, Space[0], sizeof(Before));
+    Parameters.Size = sizeof(Parameters);
+    Parameters.DeviceResetCompletion = (PVOID)Complete;
+    Parameters.CompletionContext = &Completions;
+    HOST_CHECK(Query(&GUID_DEVICE_RESET_INTERFACE_STANDARD, &Interface, sizeof(Interface)) == STATUS_SUCCESS);
+    HOST_CHECK(Interface.SupportedResetTypes == (Native && Flr ? 1UL << FunctionLevelDeviceReset : 0));
+    Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 1, &Parameters);
+    HOST_CHECK(Status == STATUS_SUCCESS && Completions == 1 && Completed == Status);
+    HOST_CHECK(CommandStops == 1 && Saves == 1 && Restores == 1);
+    HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
+    HOST_CHECK(Devices[0].Started == Started);
+    CheckAwake(0, Before);
+
+    FailAt = !Power ? REG(Command) : Native && Flr ? EXPRESS_REG(DeviceControl) : PM + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    Failures = 1;
+    FailWrite = TRUE;
+    Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters);
+    HOST_CHECK(!Failures && !NT_SUCCESS(Status) && Completions == 2 && Completed == Status);
+    HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
+    CheckAwake(0, Before);
+}
+
+static VOID
+TestHeldReset(VOID)
+{
+    DEVICE_RESET_INTERFACE_STANDARD Interface;
+    UCHAR Before[256];
+
+    Prepare();
+    memcpy(Before, Space[0], sizeof(Before));
+    HOST_CHECK(Query(&GUID_DEVICE_RESET_INTERFACE_STANDARD, &Interface, sizeof(Interface)) == STATUS_SUCCESS);
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemSleeping3) == STATUS_SUCCESS);
+    HOST_CHECK(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL) == STATUS_INVALID_DEVICE_STATE);
+    HOST_CHECK(Devices[0].Idle.Slept && !Resets && !Restores);
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemWorking) == STATUS_SUCCESS);
+    CheckAwake(0, Before);
+}
+
+static VOID
 TestRom(VOID)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Range;
@@ -368,11 +433,37 @@ TestRom(VOID)
     HOST_CHECK(!LbpFindRomWindow(&Devices[0], 0x200000, &Register, &Value));
 }
 
+static VOID
+TestFirmwareControl(VOID)
+{
+    PCI_EXPRESS_LINK_QUIESCENT_INTERFACE Link;
+    PCI_EXPRESS_ROOT_PORT_INTERFACE Root;
+    DEVICE_RESET_INTERFACE_STANDARD Reset;
+
+    Prepare();
+    Devices[0].NativeExpress = FALSE;
+    Space[0][REG(u.type0.CapabilitiesPtr)] = EXPRESS;
+    HOST_CHECK(Query(&LbpRootPortInterface, &Root, sizeof(Root)) == STATUS_SUCCESS);
+    HOST_CHECK(Query(&LbpQuietLinkInterface, &Link, sizeof(Link)) == STATUS_SUCCESS);
+    HOST_CHECK(Query(&GUID_DEVICE_RESET_INTERFACE_STANDARD, &Reset, sizeof(Reset)) == STATUS_SUCCESS);
+    HOST_CHECK(!Reset.SupportedResetTypes);
+    HOST_CHECK(Reset.DeviceReset(Reset.Context, FunctionLevelDeviceReset, 0, NULL) == STATUS_NOT_SUPPORTED);
+    HOST_CHECK(!Resets && !Saves && !Restores);
+}
+
 int
 main(void)
 {
+    TestFirmwareControl();
     TestQuietLink();
     TestReset();
+    TestResetPaths(FALSE, TRUE, TRUE, TRUE);
+    TestResetPaths(TRUE, TRUE, TRUE, TRUE);
+    TestResetPaths(FALSE, TRUE, FALSE, FALSE);
+    TestResetPaths(FALSE, TRUE, FALSE, TRUE);
+    TestResetPaths(FALSE, FALSE, TRUE, TRUE);
+    TestResetPaths(TRUE, FALSE, TRUE, TRUE);
+    TestHeldReset();
     TestRom();
     return HOST_CHECK_DONE();
 }
