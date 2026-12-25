@@ -159,8 +159,9 @@ list, so parameter 2 becomes parameter 1 and so on. It has no effect if\n\
 called from the command line.\n"
     WCMD_TIME, "TIME sets or shows the current system time.\n"
     WCMD_TITLE, "TITLE <string> sets the window title for the cmd window.\n"
-    WCMD_TYPE, "TYPE <filename> copies <filename> to the console device (or elsewhere if\n\
-redirected). No check is made that the file is readable text.\n"
+    WCMD_TYPE, "Displays the contents of a text file or files.\r\n\
+\r\n\
+TYPE [drive:][path]filename\r\n"
     WCMD_VERIFY, "VERIFY is used to set, clear or test the verify flag. Valid forms are:\n\
 \n\
 VERIFY ON\tSet the flag.\n\
@@ -331,6 +332,7 @@ STRINGTABLE
     WCMD_LNT_HARDLINKED, "Hardlink created for %1 <<===>> %2\n"
     WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
     WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
+    WCMD_LNT_PROCESSFAIL, "Error occurred while processing: %1.\n"
     WCMD_LNT_OVERWRITE_KEYS, "YNA"
     WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
     WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"

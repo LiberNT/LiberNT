@@ -2696,7 +2696,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return NO_ERROR;
     }
 #endif
-    if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
+    if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?')
+#ifdef __LIBERNT__
+        && cmd_index != WCMD_TYPE
+#endif
+       )
     {
         /* this is a help request for a builtin program */
         cmd_index = WCMD_HELP;
