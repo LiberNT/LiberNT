@@ -1006,6 +1006,192 @@ static void Test_BmpRow(void)
     }
 }
 
+typedef struct _SOURCE
+{
+    IWICBitmapSource Interface;
+    UINT Width, Height, Bits;
+    const GUID *Format;
+    ULONG Requests;
+    BOOL Overrun;
+} SOURCE;
+
+static HRESULT WINAPI Source_QueryInterface(IWICBitmapSource *Interface, REFIID Iid, void **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IWICBitmapSource))
+    {
+        *Object = Interface;
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI Source_AddRef(IWICBitmapSource *Interface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Source_Release(IWICBitmapSource *Interface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Source_GetSize(IWICBitmapSource *Interface, UINT *Width, UINT *Height)
+{
+    SOURCE *Source = CONTAINING_RECORD(Interface, SOURCE, Interface);
+
+    *Width = Source->Width;
+    *Height = Source->Height;
+    return S_OK;
+}
+
+static HRESULT WINAPI Source_GetPixelFormat(IWICBitmapSource *Interface, WICPixelFormatGUID *Format)
+{
+    *Format = *CONTAINING_RECORD(Interface, SOURCE, Interface)->Format;
+    return S_OK;
+}
+
+static HRESULT WINAPI Source_GetResolution(IWICBitmapSource *Interface, double *x, double *y)
+{
+    *x = *y = 96;
+    return S_OK;
+}
+
+static HRESULT WINAPI Source_CopyPalette(IWICBitmapSource *Interface, IWICPalette *Palette)
+{
+    return WINCODEC_ERR_PALETTEUNAVAILABLE;
+}
+
+static HRESULT WINAPI Source_CopyPixels(IWICBitmapSource *Interface, const WICRect *Rect, UINT Stride, UINT Size, BYTE *Data)
+{
+    SOURCE *Source = CONTAINING_RECORD(Interface, SOURCE, Interface);
+    UINT Width = Rect ? Rect->Width : Source->Width, Height = Rect ? Rect->Height : Source->Height, y;
+    ULONGLONG Row = ((ULONGLONG)Width * Source->Bits + 7) / 8;
+
+    Source->Requests++;
+    if (Row > Stride || (ULONGLONG)Stride * (Height - 1) + Row > Size)
+    {
+        Source->Overrun = TRUE;
+        return E_INVALIDARG;
+    }
+    if (Source->Width > 1024 || Source->Height > 1024)
+        return E_ABORT;
+    for (y = 0; y < Height; y++)
+        memset(Data + y * Stride, FILL, (SIZE_T)Row);
+    return S_OK;
+}
+
+static IWICBitmapSourceVtbl SourceVtbl =
+{
+    Source_QueryInterface, Source_AddRef, Source_Release, Source_GetSize, Source_GetPixelFormat,
+    Source_GetResolution, Source_CopyPalette, Source_CopyPixels
+};
+
+static void InitSource(SOURCE *Source, const GUID *Format, UINT Bits, UINT Width, UINT Height)
+{
+    memset(Source, 0, sizeof(*Source));
+    Source->Interface.lpVtbl = &SourceVtbl;
+    Source->Format = Format;
+    Source->Bits = Bits;
+    Source->Width = Width;
+    Source->Height = Height;
+}
+
+static void Test_ConverterBuffer(void)
+{
+    static const struct
+    {
+        const GUID *Source;
+        UINT SourceBits;
+        const GUID *Target;
+        UINT TargetBits;
+    } Cases[] =
+    {
+        { &GUID_WICPixelFormat24bppBGR, 24, &GUID_WICPixelFormat32bppBGRA, 32 },
+        { &GUID_WICPixelFormat8bppGray, 8, &GUID_WICPixelFormat32bppBGRA, 32 },
+        { &GUID_WICPixelFormatBlackWhite, 1, &GUID_WICPixelFormat32bppBGRA, 32 },
+        { &GUID_WICPixelFormat8bppGray, 8, &GUID_WICPixelFormat24bppBGR, 24 },
+        { &GUID_WICPixelFormat32bppBGRA, 32, &GUID_WICPixelFormat8bppGray, 8 },
+        { &GUID_WICPixelFormat32bppBGRA, 32, &GUID_WICPixelFormat64bppRGBA, 64 },
+    };
+    IWICFormatConverter *Converter;
+    UINT Stride, Size, i, j;
+    BYTE Pixels[2048];
+    WICRect Empty = { 0, 0, 0, 16 }, Flat = { 0, 0, 16, 0 }, Negative = { 0, 0, -1, 16 };
+    SOURCE Source;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        InitSource(&Source, Cases[i].Source, Cases[i].SourceBits, 16, 16);
+        hr = IWICImagingFactory_CreateFormatConverter(Factory, &Converter);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICFormatConverter_Initialize(Converter, &Source.Interface, Cases[i].Target, WICBitmapDitherTypeNone,
+                                            NULL, 0, WICBitmapPaletteTypeCustom);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        Stride = 16 * Cases[i].TargetBits / 8;
+        Size = 16 * Stride;
+        memset(Pixels, 0xcc, sizeof(Pixels));
+        hr = IWICFormatConverter_CopyPixels(Converter, NULL, Stride, Size - Stride, Pixels);
+        ok(hr == WINCODEC_ERR_INSUFFICIENTBUFFER, "%u: returned %#lx\n", i, hr);
+        for (j = Size - Stride; j < sizeof(Pixels) && Pixels[j] == 0xcc; j++);
+        ok(j == sizeof(Pixels), "%u: byte %u of a %u byte buffer was written\n", i, j, Size - Stride);
+        memset(Pixels, 0xcc, sizeof(Pixels));
+        hr = IWICFormatConverter_CopyPixels(Converter, NULL, Stride - 1, Size, Pixels);
+        ok(hr == E_INVALIDARG, "%u: returned %#lx\n", i, hr);
+        hr = IWICFormatConverter_CopyPixels(Converter, &Empty, Stride, Size, Pixels);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        hr = IWICFormatConverter_CopyPixels(Converter, &Flat, Stride, Size, Pixels);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        hr = IWICFormatConverter_CopyPixels(Converter, &Negative, Stride, Size, Pixels);
+        ok(hr == E_INVALIDARG, "%u: returned %#lx\n", i, hr);
+        hr = IWICFormatConverter_CopyPixels(Converter, NULL, Stride, Size, Pixels);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        IWICFormatConverter_Release(Converter);
+    }
+    CheckHeaps();
+}
+
+static const struct
+{
+    const GUID *Format;
+    UINT Bits, Width, Height;
+    HRESULT CreateResult;
+} LargeCases[] =
+{
+    { &GUID_WICPixelFormat128bppRGBAFloat, 128, 16384, 16384, WINCODEC_ERR_VALUEOVERFLOW },
+    { &GUID_WICPixelFormat128bppRGBAFloat, 128, 16384, 16385, WINCODEC_ERR_VALUEOVERFLOW },
+    { &GUID_WICPixelFormat64bppRGBA, 64, 32768, 16384, WINCODEC_ERR_VALUEOVERFLOW },
+    { &GUID_WICPixelFormat32bppBGRA, 32, 65536, 16385, WINCODEC_ERR_VALUEOVERFLOW },
+    { &GUID_WICPixelFormatBlackWhite, 1, 65536, 16385, E_ABORT },
+    { &GUID_WICPixelFormat32bppBGRA, 32, 0x40000001, 1, WINCODEC_ERR_VALUEOVERFLOW },
+};
+
+static void Test_LargeConversion(void)
+{
+    BYTE *Pixels = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+    IWICBitmapSource *Converted;
+    SOURCE Source;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(LargeCases); i++)
+    {
+        InitSource(&Source, LargeCases[i].Format, LargeCases[i].Bits, LargeCases[i].Width, LargeCases[i].Height);
+        hr = WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, &Source.Interface, &Converted);
+        if (hr == S_OK)
+        {
+            hr = IWICBitmapSource_CopyPixels(Converted, NULL, LargeCases[i].Width * 3,
+                                             LargeCases[i].Width * LargeCases[i].Height * 3, Pixels);
+            IWICBitmapSource_Release(Converted);
+        }
+        ok(FAILED(hr), "%u: returned %#lx\n", i, hr);
+        ok(!Source.Overrun, "%u: asked for more than the buffer holds\n", i);
+    }
+    VirtualFree(Pixels, 0, MEM_RELEASE);
+    CheckHeaps();
+}
+
 static const struct
 {
     const char *Name;
@@ -1024,6 +1210,8 @@ static const struct
     { "TiffTile", Test_TiffTile },
     { "GifFailure", Test_GifFailure },
     { "BmpRow", Test_BmpRow },
+    { "ConverterBuffer", Test_ConverterBuffer },
+    { "LargeConversion", Test_LargeConversion },
 };
 
 static void RunChild(const char *Name)
