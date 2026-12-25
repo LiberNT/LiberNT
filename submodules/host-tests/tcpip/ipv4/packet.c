@@ -78,9 +78,9 @@ ULONG RouteFlowKey(ULONG Src, UCHAR Proto, USHORT Sport, USHORT Dport)
     return 17;
 }
 
-PNEIGHBOR_CACHE_ENTRY RouteIPv4(PIP_ADDRESS Dst, PIP_INTERFACE If, ULONG Flow)
+PNEIGHBOR_CACHE_ENTRY RouteForwardIPv4(PIP_ADDRESS Dst, PIP_INTERFACE If, ULONG Flow)
 {
-    ASSERT(!If && Flow == 17 && !Routed);
+    ASSERT(If == &Incoming && Flow == 17 && !Routed);
     Routed++;
     return &Neighbor;
 }

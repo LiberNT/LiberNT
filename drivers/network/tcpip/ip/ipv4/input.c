@@ -46,7 +46,7 @@ IPv4Forward(PIP_INTERFACE Interface, PIP_PACKET Packet)
     USHORT Ports[2] = {0};
     BOOLEAN CanReport;
 
-    if (!Interface->Forwarding || !(Source >> 24) || (Source >> 24) == 127 || (Source >> 28) >= 14 ||
+    if (!ReadBooleanAcquire(&Interface->Forwarding) || !(Source >> 24) || (Source >> 24) == 127 || (Source >> 28) >= 14 ||
         !(Destination >> 24) || (Destination >> 24) == 127 || (Destination >> 28) >= 14)
         return;
     CanReport = !(Flags & IPv4_FRAGOFS_MASK) && Header->Protocol != IPPROTO_ICMP;
@@ -61,14 +61,14 @@ IPv4Forward(PIP_INTERFACE Interface, PIP_PACKET Packet)
         Packet->TotalSize - Packet->HeaderSize >= sizeof(Ports))
         RtlCopyMemory(Ports, Packet->Data, sizeof(Ports));
     Flow = RouteFlowKey(Header->SrcAddr, Header->Protocol, Ports[0], Ports[1]);
-    Neighbor = RouteIPv4(&Packet->DstAddr, NULL, Flow);
+    Neighbor = RouteForwardIPv4(&Packet->DstAddr, Interface, Flow);
     if (!Neighbor)
     {
         if (CanReport)
             ICMPSendDestinationUnreachable(Interface, Packet, Packet->Data, ICMP_CODE_DU_NET_UNREACH, 0);
         return;
     }
-    if (!Neighbor->Interface->Forwarding || Neighbor->Interface == Interface ||
+    if (!ReadBooleanAcquire(&Neighbor->Interface->Forwarding) || Neighbor->Interface == Interface ||
         IsInterfaceBroadcast(Neighbor->Interface, &Packet->DstAddr))
         goto Done;
     Size = PmtuQuery(Neighbor->Interface, Header->DstAddr, NULL);

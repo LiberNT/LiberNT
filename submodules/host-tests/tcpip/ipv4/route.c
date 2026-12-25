@@ -110,6 +110,7 @@ static VOID CheckDistinctPaths(void)
         Added = RouterAddRoute(&Zero, &Zero, &Hops[i], 1);
         ASSERT(Added);
     }
+    Links[0].Forwarding = Links[1].Forwarding = TRUE;
     for (UINT i = 0; i < 4096; ++i)
     {
         ULONG Flow = RouteFlowKey(0, IPPROTO_TCP, (USHORT)(i + 1), 443);
@@ -118,6 +119,22 @@ static VOID CheckDistinctPaths(void)
         ASSERT(Hop == Hops || Hop == Hops + 1);
         ++Count[Hop - Hops];
         NBDereferenceNeighbor(Hop);
+    }
+    for (UINT i = 0; i < 2; ++i)
+    {
+        IP_INTERFACE Input = {0};
+        IP_INTERFACE *Ingress = i ? &Input : &Links[0];
+
+        Ingress->Forwarding = TRUE;
+        Links[0].Forwarding = !i;
+        for (UINT j = 0; j < 256; ++j)
+        {
+            ULONG Flow = RouteFlowKey(1, IPPROTO_UDP, (USHORT)j, 53);
+            PNEIGHBOR_CACHE_ENTRY Hop = RouteForwardIPv4(&Destination, Ingress, Flow);
+
+            ASSERT(Hop == Hops + 1);
+            NBDereferenceNeighbor(Hop);
+        }
     }
     printf("distinct interface and gateway pairs %u %u\n", Count[0], Count[1]);
     RouterShutdown();

@@ -410,10 +410,11 @@ NTSTATUS RouterSetRouteV4(PIP4_ROUTE_INFO Info)
 }
 
 static PNEIGHBOR_CACHE_ENTRY
-SelectHop(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
+SelectHop(PIP_ADDRESS Destination, PIP_INTERFACE Interface, PIP_INTERFACE Ingress, ULONG Flow)
 {
     ULONG Address = Destination->Address.IPv4Address;
     ULONG Mask = MAXULONG, Score = 0, Key = Mix(Address ^ Flow);
+    BOOLEAN Eligible = FALSE;
     ULONGLONG Cost = 0, Now = KeQueryInterruptTime();
     PNEIGHBOR_CACHE_ENTRY Best = NULL;
     KIRQL Irql;
@@ -437,22 +438,25 @@ SelectHop(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
             PIP_INTERFACE If = Hop->Interface;
             ULONGLONG Total;
             ULONG Rank;
+            BOOLEAN Usable;
 
             if (Network != Route->NetworkAddress.Address.IPv4Address || Bits != Route->Netmask.Address.IPv4Address ||
                 (Interface && If != Interface) || (!Length && If->DisableDefaultRoutes) ||
                 !ReadBooleanAcquire(&If->Registered) || !IsInterfaceOperational(If) || Expired(Route, Now))
                 continue;
             Total = (ULONGLONG)Route->Metric + IPInterfaceMetric(If);
-            if (Best && Total > Cost)
+            Usable = !Ingress || (If != Ingress && ReadBooleanAcquire(&If->Forwarding));
+            if (Best && (Total > Cost || (Total == Cost && Eligible && !Usable)))
                 continue;
             Rank = Mix(Mix(Key ^ If->Index) ^ Hop->Address.Address.IPv4Address);
-            if (!Best || Total < Cost || Rank > Score ||
+            if (!Best || Total < Cost || (Usable && !Eligible) || Rank > Score ||
                 (Rank == Score && (If->Index < Best->Interface->Index ||
                  (If->Index == Best->Interface->Index && Hop->Address.Address.IPv4Address < Best->Address.Address.IPv4Address))))
             {
                 Best = Hop;
                 Cost = Total;
                 Score = Rank;
+                Eligible = Usable;
             }
         }
     }
@@ -464,7 +468,7 @@ SelectHop(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
 
 PNEIGHBOR_CACHE_ENTRY RouterGetRoute(PIP_ADDRESS Destination)
 {
-    return Destination->Type == IP_ADDRESS_V4 ? SelectHop(Destination, NULL, 0) : NULL;
+    return Destination->Type == IP_ADDRESS_V4 ? SelectHop(Destination, NULL, NULL, 0) : NULL;
 }
 
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface)
@@ -538,8 +542,8 @@ LocalHop(VOID)
     return Hop;
 }
 
-PNEIGHBOR_CACHE_ENTRY
-RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
+static PNEIGHBOR_CACHE_ENTRY
+ResolveIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, PIP_INTERFACE Ingress, ULONG Flow)
 {
     PNEIGHBOR_CACHE_ENTRY Hop;
     PIP_INTERFACE Owner;
@@ -578,7 +582,7 @@ RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
     if (Owner)
         IPDereferenceInterface(Owner);
 
-    Hop = SelectHop(Destination, Interface, Flow);
+    Hop = SelectHop(Destination, Interface, Ingress, Flow);
     if (Hop)
     {
         PIP_ADDRESS Next = &Hop->Address;
@@ -597,6 +601,19 @@ RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
     if (Owner)
         IPDereferenceInterface(Owner);
     return Hop;
+}
+
+PNEIGHBOR_CACHE_ENTRY
+RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
+{
+    return ResolveIPv4(Destination, Interface, NULL, Flow);
+}
+
+PNEIGHBOR_CACHE_ENTRY
+RouteForwardIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Ingress, ULONG Flow)
+{
+    ASSERT(Ingress);
+    return ResolveIPv4(Destination, NULL, Ingress, Flow);
 }
 
 PNEIGHBOR_CACHE_ENTRY RouteGetRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface)

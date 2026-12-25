@@ -683,7 +683,7 @@ IPQueryInterfaceV4(PIP4_INTERFACE_INFO Info)
     Info->LinkLocalAddressTimeout = Interface->LinkLocalAddressTimeout;
     Info->SitePrefixLength = Interface->SitePrefixLength;
     RtlCopyMemory(Info->ZoneIndices, Interface->ZoneIndices, sizeof(Info->ZoneIndices));
-    Info->Forwarding = Interface->Forwarding;
+    Info->Forwarding = ReadBooleanAcquire(&Interface->Forwarding);
     Info->WeakHostSend = Interface->WeakHostSend;
     Info->WeakHostReceive = Interface->WeakHostReceive;
     Info->DisableDefaultRoutes = Interface->DisableDefaultRoutes;
@@ -728,7 +728,7 @@ IPSetInterfaceV4(PIP4_INTERFACE_INFO Info)
     Interface->LinkLocalAddressTimeout = Info->LinkLocalAddressTimeout;
     Interface->SitePrefixLength = Info->SitePrefixLength;
     RtlCopyMemory(Interface->ZoneIndices, Info->ZoneIndices, sizeof(Interface->ZoneIndices));
-    Interface->Forwarding = Info->Forwarding;
+    WriteBooleanRelease(&Interface->Forwarding, Info->Forwarding);
     Interface->WeakHostSend = Info->WeakHostSend;
     Interface->WeakHostReceive = Info->WeakHostReceive;
     Interface->DisableDefaultRoutes = Info->DisableDefaultRoutes;
