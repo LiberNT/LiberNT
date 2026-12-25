@@ -45,6 +45,9 @@ typedef struct
     u8_t Index;
     u16_t Duplicate;
     MP_MAPPING Span;
+    struct pbuf *Staged;
+    u16_t Filled;
+    u8_t Failed;
     MP_OPTION Join;
     MP_OPTION Proof;
     u16_t BoundPort;
@@ -80,6 +83,7 @@ void MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index);
 MP_PRIMARY *MpLookup(const u8_t *Token);
 void MpDetachPath(MP_LEG *Leg);
 void MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length);
+int MpStageMapping(MP_LEG *Leg, MP_CONNECTION *Next, const MP_OPTION *Option, const u8_t *Data, u16_t Size, u32_t Relative, int Fin, MP_MAPPING *Map);
 int MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length, const struct pbuf *Packet);
 u8_t MpPathLength(MP_LEG *Leg, int Ack);
 int MpPathOutput(MP_LEG *Leg, const struct tcp_hdr *Header, const struct pbuf *Packet, MP_OPTION *Output);

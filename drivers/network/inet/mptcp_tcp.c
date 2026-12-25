@@ -79,6 +79,8 @@ Destroy(u8_t Id, void *Data)
     if (Leg->Index == State->Owner)
         Unregister(State);
     LWIP_ASSERT("live path", State->Alive && Leg->Index < MP_PATH_COUNT);
+    if (Leg->Staged)
+        pbuf_free(Leg->Staged);
     if (Leg->BoundPort)
         MpTcpReleasePort(Leg->Pcb, Leg->BoundPort);
     --State->Alive;
@@ -121,6 +123,12 @@ ResetPrimary(MP_PRIMARY *State)
     MP_LEG Original = State->Leg[0];
 
     LWIP_ASSERT("no joined flow", !State->Paths);
+    if (Original.Staged)
+    {
+        pbuf_free(Original.Staged);
+        Original.Staged = NULL;
+        Original.Filled = 0;
+    }
     Unregister(State);
     MpClear(State, sizeof(*State));
     State->Leg[0] = Original;
@@ -249,6 +257,171 @@ MpPayload(const struct pbuf *Packet, u16_t Offset, int Checksum, void **Copy)
     return pbuf_copy_partial(Packet, *Copy, Size, Offset) == Size ? *Copy : NULL;
 }
 
+/* TCP may acknowledge a prefix before the checksum permits a Data ACK. */
+int
+MpStageMapping(MP_LEG *Leg, MP_CONNECTION *Next, const MP_OPTION *Option, const u8_t *Data,
+               u16_t Size, u32_t Relative, int Fin, MP_MAPPING *Map)
+{
+    MP_MAPPING Fragment = {0};
+    struct tcp_pcb *Pcb = Leg->Pcb;
+    u16_t Length;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("negotiated checksum", Next->Checksum && Size);
+    LWIP_ASSERT("incomplete mapping", !Leg->Staged || Leg->Filled < Leg->Staged->len);
+    if (!Data || (Option && Option->Size && !MpReadFragment(Next, Option, Data, Size, &Fragment)))
+        return 0;
+    if (Leg->Staged)
+    {
+        const MP_MAPPING *Saved = &Leg->Span;
+
+        if (Fragment.Length && (Fragment.Sequence != Saved->Sequence || Fragment.Relative != Saved->Relative ||
+            Fragment.Length != Saved->Length || Fragment.Fin != Saved->Fin || Fragment.Checksum != Saved->Checksum))
+            return 0;
+        /* TCP retransmits can include the prefix that lwIP will trim. */
+        u32_t Offset = Relative - Saved->Relative;
+        if (Offset > Leg->Filled || Leg->Filled - Offset >= Size)
+            return 0;
+        Data += Leg->Filled - Offset;
+        Size -= Leg->Filled - Offset;
+        Relative = Saved->Relative + Leg->Filled;
+        Fragment = *Saved;
+    }
+    if (!Fragment.Length || Relative != Fragment.Relative + Leg->Filled ||
+        (!Leg->Root->Paths && Fragment.Sequence != Next->ReceiveNext))
+        return 0;
+    Length = Fragment.Length - Fragment.Fin;
+    if (Leg->Filled >= Length || Size > Length - Leg->Filled ||
+        (Fin && (Leg->Filled + Size != Length || (!Leg->Root->Paths && !Fragment.Fin))))
+        return 0;
+    if (!Leg->Staged && Size < Length)
+    {
+        Leg->Staged = pbuf_alloc(PBUF_RAW, Length, PBUF_RAM);
+        if (!Leg->Staged)
+            return 0;
+        LWIP_ASSERT("contiguous mapping", Leg->Staged->len == Length);
+        Leg->Span = Fragment;
+    }
+    if (Leg->Staged)
+    {
+        memcpy((u8_t *)Leg->Staged->payload + Leg->Filled, Data, Size);
+        if (Leg->Filled + Size < Length)
+        {
+            Leg->Filled += Size;
+            Map->Length = 0;
+            tcp_ack_now(Pcb);
+            return 1;
+        }
+        Data = Leg->Staged->payload;
+    }
+    if (!MpVerifyMapping(&Fragment, Data, Length))
+    {
+        if (Leg->Root->Paths)
+        {
+            MpFailure(Fragment.Sequence, &Leg->Join);
+            Leg->Failed = 1;
+        }
+        else
+        {
+            MpFailure(Fragment.Sequence, &Leg->Root->Signal);
+            tcp_send_empty_ack(Pcb);
+            Leg->Root->Signal.Size = 0;
+        }
+        return 0;
+    }
+    *Map = Fragment;
+    return 1;
+}
+
+err_t
+MpTcpVerified(struct tcp_pcb *Pcb, struct pbuf **Packet, int Fin)
+{
+    MP_LEG *Leg = MpLeg(Pcb);
+
+    if (!Leg)
+        return ERR_OK;
+    if (Leg->Failed)
+    {
+        LWIP_ASSERT("invalid mapping discarded", !*Packet);
+        MpTcpLost(Pcb);
+        tcp_abort(Pcb);
+        return ERR_ABRT;
+    }
+    if (Leg->Staged && Leg->Root->Connection.State == MpFallback)
+    {
+        struct pbuf *Prefix = Leg->Staged;
+
+        /* TCP trims the acknowledged prefix on retransmission, so recheck it with the new suffix. */
+        LWIP_ASSERT("pending suffix", Leg->Filled < Prefix->len);
+        if (*Packet)
+        {
+            u16_t Take = LWIP_MIN(Prefix->len - Leg->Filled, (*Packet)->tot_len);
+            u16_t Copied = pbuf_copy_partial(*Packet, (u8_t *)Prefix->payload + Leg->Filled, Take, 0);
+
+            LWIP_ASSERT("in-order TCP data", Copied == Take);
+            Leg->Filled += Copied;
+            *Packet = pbuf_free_header(*Packet, Copied);
+        }
+        if (Leg->Filled < Prefix->len && !Fin)
+            return ERR_OK;
+        if (Leg->Filled != Prefix->len || !MpVerifyMapping(&Leg->Span, Prefix->payload, Prefix->len))
+        {
+            if (*Packet)
+            {
+                pbuf_free(*Packet);
+                *Packet = NULL;
+            }
+            tcp_abort(Pcb);
+            return ERR_ABRT;
+        }
+        if (*Packet)
+            pbuf_cat(Prefix, *Packet);
+        *Packet = Prefix;
+        Leg->Staged = NULL;
+        Leg->Filled = 0;
+    }
+    else if (*Packet && Leg->Staged && !Leg->Root->Paths)
+    {
+        pbuf_free(*Packet);
+        *Packet = NULL;
+        if (Leg->Filled == Leg->Staged->len)
+        {
+            *Packet = Leg->Staged;
+            Leg->Staged = NULL;
+            Leg->Filled = 0;
+        }
+    }
+    return ERR_OK;
+}
+
+static int
+CheckedPrimary(MP_PRIMARY *State, MP_CONNECTION *Next, const MP_OPTION *Option, const struct pbuf *Packet, u32_t Sequence, int Fin)
+{
+    MP_LEG *Leg = &State->Leg[0];
+    struct tcp_pcb *Pcb = Leg->Pcb;
+    MP_MAPPING Map;
+    const u8_t *Data;
+    void *Copy;
+    int Valid;
+
+    if ((Sequence != Pcb->rcv_nxt && (!Leg->Staged || Pcb->rcv_nxt - Sequence >= Packet->tot_len)) ||
+        Packet->tot_len + Fin - (Pcb->rcv_nxt - Sequence) > Pcb->rcv_wnd)
+        return 0;
+    Data = MpPayload(Packet, 0, 1, &Copy);
+    Valid = MpStageMapping(Leg, Next, Option, Data, Packet->tot_len, Sequence - Leg->RemoteIsn, Fin, &Map);
+    if (Copy)
+        mem_free(Copy);
+    if (Valid && Map.Length)
+    {
+        Next->ReceiveNext = Map.Sequence + Map.Length;
+        Next->ReceiveFin = Map.Fin;
+        if (Leg->Staged)
+            Leg->Filled = Leg->Staged->len;
+        tcp_ack_now(Pcb);
+    }
+    return Valid;
+}
+
 static int
 Validate(MP_PRIMARY *State, MP_CONNECTION *Connection, const MP_OPTION *Option, const struct pbuf *Packet, u32_t Relative, int Fin)
 {
@@ -273,11 +446,19 @@ static void
 Revert(struct tcp_pcb *Pcb, MP_PRIMARY *State, int Notify)
 {
     MP_OPTION Final = {0};
+    MP_LEG *Leg = &State->Leg[0];
+    struct pbuf *Prefix = Leg->Staged;
 
     LWIP_ASSERT("established fallback", State->Connection.State == MpEstablished);
     if (Notify && MpSendInfinite(&State->Connection, &Final))
         tcp_ack_now(Pcb);
+    if (Prefix)
+    {
+        LWIP_ASSERT("TCP-ACKed prefix", Leg->Filled && Leg->Filled < Prefix->len);
+        Leg->Staged = NULL;
+    }
     ResetPrimary(State);
+    Leg->Staged = Prefix;
     State->Connection.State = MpFallback;
     State->Handshake = Final;
     State->Reserved = 28;
@@ -323,8 +504,21 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
     int Fin = !!(Flags & TCP_FIN);
     int Handshake;
 
-    if (!State || State->Connection.State == MpFallback)
+    if (!State)
         return 1;
+    if (State->Connection.State == MpFallback)
+    {
+        /* An ACK carrying the infinite mapping can be lost before the first TCP retransmission. */
+        if (State->Handshake.Size && Header->seqno == Pcb->rcv_nxt && (Flags & TCP_ACK) &&
+            TCP_SEQ_LEQ(Header->ackno, Pcb->snd_nxt))
+        {
+            if (MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 6, &Option))
+                tcp_ack_now(Pcb);
+            else if (TCP_SEQ_GT(Header->ackno, Pcb->lastack))
+                State->Handshake.Size = 0;
+        }
+        return 1;
+    }
     if (State->Paths)
         return MpPathInput(MpLeg(Pcb), Header, First, Second, Length, Packet);
     Next = State->Connection;
@@ -364,10 +558,24 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             MpPathSignal(&State->Leg[0], Header, First, Second, Length);
         if (Next.ReceiveFin && Packet->tot_len)
             return 0;
-        if (!Next.ReceiveFin)
+        if (!Next.ReceiveFin && !State->Leg[0].Staged)
             Next.ReceiveNext = Absolute(&Next.Remote, Pcb->rcv_nxt - State->Leg[0].RemoteIsn, Next.ReceiveNext);
+        if (State->Leg[0].Staged && !Packet->tot_len && Fin)
+            return 0;
+        if (Next.Checksum && !Packet->tot_len && !Fin && Start == Pcb->rcv_nxt &&
+            MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 6, &Option))
+        {
+            if (!MpReadFailure(&Next, &Option))
+                return 0;
+            MpFailure(Next.ReceiveNext, &State->Signal);
+            tcp_send_empty_ack(Pcb);
+            State->Signal.Size = 0;
+            Revert(Pcb, State, 1);
+            return 1;
+        }
         if (!MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option) &&
-            !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option))
+            !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option) &&
+            !(State->Leg[0].Staged && Packet->tot_len))
         {
             if (!Next.Confirmed && TCP_SEQ_GT(Header->ackno, Pcb->lastack) && Next.SendUna == Next.Local.Initial + 1 &&
                 Next.SendNext != Next.SendUna)
@@ -392,7 +600,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         {
             MP_MAPPING Mapping;
 
-            if (Pcb->refused_data || Header->seqno != Pcb->rcv_nxt || !MpReadMapping(&Next, &Option, NULL, 0, &Mapping) ||
+            if (State->Leg[0].Staged || Pcb->refused_data || Header->seqno != Pcb->rcv_nxt || !MpReadMapping(&Next, &Option, NULL, 0, &Mapping) ||
                 Mapping.Relative || Mapping.Length != 1 || !Mapping.Fin ||
                 Mapping.Sequence != Next.ReceiveNext - Next.ReceiveFin)
                 return 0;
@@ -410,8 +618,13 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         if (!Packet->tot_len && !Fin && Option.Size == 20 && Option.Bytes[2] == 1)
             return 1;
     }
-    if ((!Handshake || Packet->tot_len || Fin) &&
-        !Validate(State, &Next, &Option, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin && !Next.ReceiveFin))
+    if (Next.Checksum && Packet->tot_len)
+    {
+        if (!CheckedPrimary(State, &Next, &Option, Packet, Header->seqno, Fin))
+            return 0;
+    }
+    else if ((!Handshake || Packet->tot_len || Fin) &&
+             !Validate(State, &Next, &Option, Packet, Header->seqno - State->Leg[0].RemoteIsn, Fin && !Next.ReceiveFin))
         return 0;
     if (Handshake)
         State->Handshake = Reply;
@@ -479,7 +692,7 @@ EncodeData(MP_PRIMARY *State, const struct tcp_hdr *Header, const struct pbuf *P
         *Output = State->Handshake;
         return 1;
     }
-    if (!Next.ReceiveFin)
+    if (!Next.ReceiveFin && !State->Leg[0].Staged)
         Next.ReceiveNext = Absolute(&Next.Remote, Ack, Next.ReceiveNext);
     Next.SendNext = Absolute(&Next.Local, Relative, Next.SendNext);
     Next.SendFin = 0;
@@ -515,7 +728,16 @@ MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp
     if (Size > 40)
         return NULL;
     memset(Options, 1, Size);
-    if (!(TCPH_FLAGS(Header) & TCP_RST))
+    if ((TCPH_FLAGS(Header) & TCP_RST) && MpLeg(Pcb)->Failed)
+    {
+        MP_LEG *Leg = MpLeg(Pcb);
+
+        LWIP_ASSERT("MP_FAIL space", Leg->Join.Size == 12 && Leg->Join.Size <= Size);
+        if (Leg->Join.Size > Size)
+            return NULL;
+        memcpy(Options, Leg->Join.Bytes, Leg->Join.Size);
+    }
+    else if (!(TCPH_FLAGS(Header) & TCP_RST))
     {
         if (State->Signal.Size && State->Leg[State->Owner].Pcb == Pcb && Packet->tot_len == TCPH_HDRLEN_BYTES(Header) &&
             (TCPH_FLAGS(Header) & (TCP_ACK | TCP_FIN | TCP_SYN)) == TCP_ACK)
@@ -528,7 +750,8 @@ MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp
         else if (State->Connection.State == MpFallback)
         {
             Output = State->Handshake;
-            State->Handshake.Size = 0;
+            if (Output.Size != 20)
+                State->Handshake.Size = 0;
         }
         else if (TCPH_FLAGS(Header) & TCP_SYN)
         {

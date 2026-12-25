@@ -16,6 +16,7 @@
 #define MP_SHA256 1
 #define MP_JOIN 0x10
 #define MP_DSS 0x20
+#define MP_FAIL 0x60
 #define MP_ADD_ADDR 0x30
 #define MP_ACK 1
 #define MP_ACK64 2
@@ -581,8 +582,14 @@ ReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Da
             !Equal(Input->Bytes + 4, Connection->Remote.Key, 8) ||
             !Equal(Input->Bytes + 12, Connection->Local.Key, 8) ||
             (Partial ? Map.Length < Size : Map.Length != Size) ||
-            (Connection->Checksum && ReadNumber(Input->Bytes + 22, 2) != Checksum(&Map, Data, Size)))
+            !Map.Length)
             return 0;
+        if (Connection->Checksum)
+        {
+            Map.Checksum = (uint16_t)ReadNumber(Input->Bytes + 22, 2);
+            if (!Partial && !MpVerifyMapping(&Map, Data, Size))
+                return 0;
+        }
         Connection->Confirmed = 1;
         *Mapping = Map;
         return 1;
@@ -613,15 +620,47 @@ ReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Da
         Map.Length = (uint16_t)ReadNumber(Field + 4, 2);
         Map.Fin = !!(Flags & MP_FIN);
         if (!Map.Length || (Partial ? Map.Length < Size + Map.Fin : Map.Length != Size + Map.Fin) ||
-            (Size && !Data) ||
-            (Connection->Checksum && Checksum(&Map, Data, Size) != ReadNumber(Field + 6, 2)))
+            (Size && !Data))
             return 0;
+        if (Connection->Checksum)
+        {
+            Map.Checksum = (uint16_t)ReadNumber(Field + 6, 2);
+            if (!Partial && !MpVerifyMapping(&Map, Data, Size))
+                return 0;
+        }
     }
     if (Map.HasAck && Map.Ack - Connection->SendUna <= INT64_MAX)
         Connection->SendUna = Map.Ack;
     Connection->Confirmed = 1;
     *Mapping = Map;
     return 1;
+}
+
+int
+MpVerifyMapping(const MP_MAPPING *Map, const uint8_t *Data, uint16_t Size)
+{
+    return Map->Length == (uint32_t)Size + Map->Fin && (!Size || Data) && Map->Checksum == Checksum(Map, Data, Size);
+}
+
+int
+MpReadFragment(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping)
+{
+    return Connection->Checksum && Size && Data && ReadMapping(Connection, Input, Data, Size, Mapping, 1);
+}
+
+void
+MpFailure(uint64_t Sequence, MP_OPTION *Output)
+{
+    Encode(Output, 12, MP_FAIL, 0);
+    WriteNumber(Output->Bytes + 4, Sequence, 8);
+}
+
+int
+MpReadFailure(const MP_CONNECTION *Connection, const MP_OPTION *Input)
+{
+    if (!Connection->Checksum || Connection->State != MpEstablished || !Decode(Input, 12, MP_FAIL))
+        return 0;
+    return ReadNumber(Input->Bytes + 4, 8) - Connection->SendUna <= Connection->SendNext - Connection->SendUna;
 }
 
 int

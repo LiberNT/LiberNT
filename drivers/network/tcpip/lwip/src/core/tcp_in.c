@@ -477,6 +477,11 @@ tcp_input(struct pbuf *p, struct netif *inp)
         tcp_free(pcb);
       } else {
         err = ERR_OK;
+#ifdef LWIP_HOOK_TCP_VERIFIED
+        if (LWIP_HOOK_TCP_VERIFIED(pcb, &recv_data, recv_flags & TF_GOT_FIN) == ERR_ABRT) {
+          goto aborted;
+        }
+#endif
 #ifdef LWIP_HOOK_TCP_PATH_PAIRED
         if (LWIP_HOOK_TCP_PATH_PAIRED(pcb)) {
           if (recv_data != NULL) {

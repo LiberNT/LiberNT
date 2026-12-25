@@ -42,6 +42,7 @@ void MpTcpTimer(struct tcp_pcb *Pcb);
 void MpTcpLost(struct tcp_pcb *Pcb);
 int MpTcpJoined(const struct tcp_pcb *Pcb);
 int MpTcpDataFin(struct tcp_pcb *Pcb, int TcpFin);
+err_t MpTcpVerified(struct tcp_pcb *Pcb, struct pbuf **Packet, int Fin);
 int MpTcpPaired(const struct tcp_pcb *Pcb);
 int MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t *Result);
 int MpTcpDeferFin(struct tcp_pcb *Pcb);
@@ -57,6 +58,7 @@ u16_t MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length);
 #define LWIP_HOOK_TCP_PATH_DEFER_FIN MpTcpDeferFin
 #define LWIP_HOOK_TCP_PATH_INCREASE MpTcpIncrease
 #define LWIP_HOOK_TCP_DATA_FIN MpTcpDataFin
+#define LWIP_HOOK_TCP_VERIFIED MpTcpVerified
 #define LWIP_HOOK_TCP_PATH_PAIRED MpTcpPaired
 #define LWIP_HOOK_TCP_PATH_DELIVER MpTcpDeliver
 #define LWIP_HOOK_TCP_PATH_CREDIT MpTcpCredit

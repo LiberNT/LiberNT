@@ -72,6 +72,7 @@ typedef struct
     uint64_t Ack;
     uint32_t Relative;
     uint16_t Length;
+    uint16_t Checksum;
     uint8_t Fin;
     uint8_t HasAck;
 } MP_MAPPING;
@@ -123,6 +124,10 @@ int MpSendInfinite(const MP_CONNECTION *Connection, MP_OPTION *Output);
 int MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input);
 int MpReadPrimary(MP_CONNECTION *Connection, MP_COVERAGE *Coverage, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, uint64_t Sequence, int Fin);
 int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
+int MpReadFragment(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
+int MpVerifyMapping(const MP_MAPPING *Map, const uint8_t *Data, uint16_t Size);
+void MpFailure(uint64_t Sequence, MP_OPTION *Output);
+int MpReadFailure(const MP_CONNECTION *Connection, const MP_OPTION *Input);
 int MpReadSpan(MP_CONNECTION *Connection, MP_MAPPING *Span, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, uint32_t Relative, MP_MAPPING *Part);
 int MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size);

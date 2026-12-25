@@ -176,7 +176,7 @@ Ready(MP_PRIMARY *State)
         return 0;
     if (State->Paths)
         return 1;
-    return State->DssReceived && !Owner->refused_data && !Owner->unsent && !Owner->unacked &&
+    return State->DssReceived && !State->Leg[0].Staged && !Owner->refused_data && !Owner->unsent && !Owner->unacked &&
            Connection->SendUna == Connection->SendNext &&
            (!State->Coverage.Valid || State->Coverage.Highest == Connection->ReceiveNext) &&
 #if TCP_QUEUE_OOSEQ
@@ -827,7 +827,8 @@ MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *
         return Authenticate(Leg, Header, &Option);
     }
     if (!(Flags & TCP_ACK) || TCP_SEQ_GT(Header->ackno, Pcb->snd_nxt) ||
-        Header->seqno != Pcb->rcv_nxt || Size + !!(Flags & TCP_FIN) > Pcb->rcv_wnd)
+        (Header->seqno != Pcb->rcv_nxt && (!Leg->Staged || Pcb->rcv_nxt - Header->seqno >= Size)) ||
+        Size + !!(Flags & TCP_FIN) - (Pcb->rcv_nxt - Header->seqno) > Pcb->rcv_wnd)
         return 0;
     if (Flow->State == MpPreEstablished)
     {
@@ -849,7 +850,21 @@ MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *
         MpPathSignal(Leg, Header, First, Second, Length);
     MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option);
     Data = MpPayload(Packet, 0, 1, &Copy);
-    Valid = MpReadSpan(&Next, &Span, Option.Size ? &Option : NULL, Data, Size, Header->seqno - Leg->RemoteIsn, &Map);
+    if (Next.Checksum && Size)
+    {
+        Valid = MpStageMapping(Leg, &Next, &Option, Data, Size, Header->seqno - Leg->RemoteIsn, !!(Flags & TCP_FIN), &Map);
+        if (Valid && Map.Length && Leg->Staged)
+        {
+            Data = Leg->Staged->payload;
+            Size = Leg->Staged->len;
+        }
+    }
+    else
+    {
+        Valid = MpReadSpan(&Next, &Span, Option.Size ? &Option : NULL, Data, Size, Header->seqno - Leg->RemoteIsn, &Map);
+        if (Valid && Leg->Staged && ((Flags & TCP_FIN) || Map.Length))
+            Valid = 0;
+    }
     if (Valid && Map.Length)
     {
         u32_t Buffered = Paths->Window.Buffered;
@@ -867,7 +882,14 @@ MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *
         mem_free(Copy);
     if (Valid)
     {
-        Leg->Span = Span;
+        if (!Next.Checksum)
+            Leg->Span = Span;
+        else if (Map.Length && Leg->Staged)
+        {
+            pbuf_free(Leg->Staged);
+            Leg->Staged = NULL;
+            Leg->Filled = 0;
+        }
         if (Next.SendUna != State->Connection.SendUna)
             Paths->DataAge = 0;
         State->Connection = Next;
@@ -953,7 +975,12 @@ MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length)
         Other = Leg->Root->Leg[i].Pcb;
         if (Other == Pcb || !Other || Other->state != ESTABLISHED)
             continue;
-        Credit = (u16_t)LWIP_MIN(Length, TCP_WND_MAX(Other) - Other->rcv_wnd);
+        u32_t Held = Leg->Root->Leg[i].Filled;
+        u32_t Used = TCP_WND_MAX(Other) - Other->rcv_wnd;
+
+        if (Used <= Held)
+            continue;
+        Credit = (u16_t)LWIP_MIN(Length, Used - Held);
         if (Credit)
             tcp_recved(Other, Credit);
         Length -= Credit;

@@ -22,7 +22,7 @@ typedef struct
 
 static struct netif Link;
 static FRAME Wire[16];
-static unsigned FailRoutes, RouteErrors, Refuse;
+static unsigned FailRoutes, RouteErrors, Refuse, FailAllocation;
 static unsigned Count, Allocations, Ports, Accepted, Received, Closed;
 static struct tcp_pcb *Server, *Client;
 static volatile LONG Busy;
@@ -30,7 +30,14 @@ static char Bytes[512];
 
 void *MpTestAllocate(size_t Size)
 {
-    void *Buffer = ExAllocatePoolWithTag(NonPagedPool, Size, 'tPMK');
+    void *Buffer;
+
+    if (FailAllocation && Size == LWIP_MEM_ALIGN_SIZE(sizeof(struct pbuf)) + LWIP_MEM_ALIGN_SIZE(7))
+    {
+        FailAllocation = 0;
+        return NULL;
+    }
+    Buffer = ExAllocatePoolWithTag(NonPagedPool, Size, 'tPMK');
 
     if (Buffer)
         ++Allocations;
@@ -234,6 +241,210 @@ Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
 
 #define REQUIRE(expr) do { int Passed = !!(expr); ok(Passed, "%s failed\n", #expr); if (!Passed) goto Cleanup; } while (0)
 
+enum
+{
+    SplitPrimary = 9,
+    SplitJoined,
+    CorruptJoined,
+    CorruptPrimary,
+    RetryPrimary,
+    RetryJoined,
+    CloseJoined,
+    CorruptPrefix,
+    LostInfinite
+};
+
+static void
+RecheckFrame(unsigned Index)
+{
+    FRAME *Frame = &Wire[Index];
+    struct tcp_hdr *Header = Frame->Packet->payload;
+
+    Header->chksum = 0;
+    Header->chksum = inet_chksum_pseudo(Frame->Packet, IP_PROTO_TCP, Frame->Packet->tot_len, &Frame->Source, &Frame->Destination);
+}
+
+static void
+CheckSegments(struct tcp_pcb *Target, unsigned Scenario)
+{
+    static const unsigned Boundaries[] = {0, 3, 5, 7};
+    u32_t Start = Target->rcv_nxt;
+    u8_t Sequence[8];
+    unsigned i;
+
+    REQUIRE(tcp_write(Client, "bcdefgh", 7, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    REQUIRE(tcp_output(Client) == ERR_OK && Count == 1 && Option(0, 2, 28));
+    REQUIRE(ip_addr_cmp(&Wire[0].Destination, &Target->local_ip));
+    REQUIRE(((struct tcp_hdr *)Wire[0].Packet->payload)->dest == lwip_htons(Target->local_port));
+    RtlCopyMemory(Sequence, OptionBytes(0, 2, 28) + 12, sizeof(Sequence));
+    for (i = 1; i < 3; ++i)
+    {
+        Wire[i] = Wire[0];
+        Wire[i].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+        REQUIRE(Wire[i].Packet);
+        ++Count;
+    }
+    for (i = 0; i < 3; ++i)
+    {
+        struct tcp_hdr *Header = Wire[i].Packet->payload;
+        if ((Scenario == RetryPrimary || Scenario == RetryJoined) && i == 2)
+            continue;
+        unsigned Length = TCPH_HDRLEN_BYTES(Header);
+        u8_t *Payload = (u8_t *)Header + Length;
+        unsigned Size = Boundaries[i + 1] - Boundaries[i];
+
+        RtlMoveMemory(Payload, Payload + Boundaries[i], Size);
+        Header->seqno = lwip_htonl(Start + Boundaries[i]);
+        if (i == 1)
+            RtlFillMemory(OptionBytes(i, 2, 28), 28, 1);
+        if (Scenario == CloseJoined && i == 2)
+            TCPH_SET_FLAG(Header, TCP_FIN);
+        if (((Scenario == CorruptJoined || Scenario == CorruptPrimary || Scenario == LostInfinite) && i == 2) ||
+            (Scenario == CorruptPrefix && !i))
+            Payload[1] ^= 1;
+        pbuf_realloc(Wire[i].Packet, (u16_t)(Length + Size));
+        RecheckFrame(i);
+    }
+    if (Scenario == SplitPrimary || Scenario == SplitJoined)
+    {
+        Wire[3] = Wire[0];
+        Wire[3].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+        REQUIRE(Wire[3].Packet);
+        ++Count;
+        FailAllocation = 1;
+        Deliver(3);
+        REQUIRE(!FailAllocation && Received == 1 && Target->rcv_nxt == Start);
+        REQUIRE(Count == 4 && Option(3, 2, 12));
+        REQUIRE(RtlEqualMemory(OptionBytes(3, 2, 12) + 4, Sequence, sizeof(Sequence)));
+        pbuf_free(Wire[--Count].Packet);
+    }
+    Wire[3] = Wire[1];
+    Wire[3].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[1].Packet);
+    REQUIRE(Wire[3].Packet);
+    ++Count;
+    Deliver(3);
+    REQUIRE(Received == 1 && Target->rcv_nxt == Start);
+    while (Count > 3)
+        pbuf_free(Wire[--Count].Packet);
+    for (i = 0; i < 2; ++i)
+    {
+        unsigned Ack = 2 - i;
+
+        Deliver(0);
+        REQUIRE(Received == 1 && Target->rcv_nxt == Start + Boundaries[i + 1]);
+        REQUIRE(Count == Ack + 1 && Option(Ack, 2, 12));
+        REQUIRE(RtlEqualMemory(OptionBytes(Ack, 2, 12) + 4, Sequence, sizeof(Sequence)));
+        pbuf_free(Wire[--Count].Packet);
+    }
+    if (Scenario == SplitPrimary || Scenario == SplitJoined)
+    {
+        /* A conflicting repeat must not overwrite the staged mapping. */
+        Wire[1] = Wire[0];
+        Wire[1].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+        REQUIRE(Wire[1].Packet);
+        ++Count;
+        OptionBytes(1, 2, 28)[26] ^= 1;
+        RecheckFrame(1);
+        Deliver(1);
+        REQUIRE(Received == 1 && Target->rcv_nxt == Start + 5);
+        REQUIRE(Count == 2 && Option(1, 2, 12));
+        REQUIRE(RtlEqualMemory(OptionBytes(1, 2, 12) + 4, Sequence, sizeof(Sequence)));
+        pbuf_free(Wire[--Count].Packet);
+    }
+    if (Scenario == CorruptPrimary || Scenario == CorruptPrefix || Scenario == LostInfinite)
+    {
+        struct tcp_hdr *Header;
+
+        Wire[1] = Wire[0];
+        Wire[1].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+        REQUIRE(Wire[1].Packet);
+        ++Count;
+        Header = Wire[1].Packet->payload;
+        if (Scenario != CorruptPrefix)
+            ((u8_t *)Header)[TCPH_HDRLEN_BYTES(Header) + 1] ^= 1;
+        RecheckFrame(1);
+        Deliver(0);
+        REQUIRE(Received == 1 && Target->rcv_nxt == Start + 5);
+        REQUIRE(Count >= 2 && Option(1, 6, 12));
+        REQUIRE(RtlEqualMemory(OptionBytes(1, 6, 12) + 4, Sequence, sizeof(Sequence)));
+        while (Count > 2)
+            pbuf_free(Wire[--Count].Packet);
+        Deliver(1);
+        REQUIRE(!MpTcpEstablished(Client) && Count == 3 && Option(1, 6, 12) && Option(2, 2, 20));
+        if (Scenario == LostInfinite)
+        {
+            /* Drop both fallback signals and retransmit the original segment. */
+            while (Count)
+                pbuf_free(Wire[--Count].Packet);
+            REQUIRE(tcp_rexmit(Client) == ERR_OK && tcp_output(Client) == ERR_OK);
+            REQUIRE(Count == 1 && Option(0, 2, 20));
+        }
+        else
+        {
+            Deliver(2);
+            REQUIRE(!MpTcpEstablished(Server) && Received == 1);
+        }
+        Deliver(0);
+        if (Scenario == CorruptPrefix)
+        {
+            REQUIRE(Received == 1 && Count == 2);
+            REQUIRE(TCPH_FLAGS((struct tcp_hdr *)Wire[1].Packet->payload) & TCP_RST);
+            goto Cleanup;
+        }
+        REQUIRE(Received == 8 && RtlEqualMemory(Bytes, "abcdefgh", 8));
+        REQUIRE(Target->rcv_nxt == Start + 7 && Target->rcv_wnd == TCP_WND_MAX(Target));
+        /* Flush a delayed ACK, leaving a quick ACK untouched. */
+        tcp_fasttmr();
+        REQUIRE(Count == (Scenario == LostInfinite ? 1 : 2) && !Option(Count - 1, 2, 12));
+        REQUIRE(lwip_ntohl(((struct tcp_hdr *)Wire[Count - 1].Packet->payload)->ackno) == Start + 7);
+        Deliver(Count - 1);
+        REQUIRE(!Client->unacked);
+        goto Cleanup;
+    }
+    Deliver(0);
+    if (Scenario == CorruptJoined)
+    {
+        REQUIRE(Received == 1 && !Closed && Count == 1 && Option(0, 6, 12));
+        REQUIRE(TCPH_FLAGS((struct tcp_hdr *)Wire[0].Packet->payload) & TCP_RST);
+        REQUIRE(RtlEqualMemory(OptionBytes(0, 6, 12) + 4, Sequence, sizeof(Sequence)));
+        REQUIRE(MpTcpEstablished(Server) && Accepted == 1);
+        Client->snd_wnd = TCP_WND_MAX(Client);
+        Deliver(0);
+        tcp_fasttmr();
+        REQUIRE(Count == 1 && Option(0, 2, 28));
+        REQUIRE(RtlEqualMemory(OptionBytes(0, 2, 28) + 12, Sequence, sizeof(Sequence)));
+        Deliver(0);
+        REQUIRE(Received == 8 && RtlEqualMemory(Bytes, "abcdefgh", 8));
+        REQUIRE(Count == 1 && Option(0, 2, 12));
+        Deliver(0);
+        REQUIRE(!MpTcpDeferFin(Client));
+    }
+    else if (Scenario == CloseJoined)
+    {
+        REQUIRE(Received == 8 && RtlEqualMemory(Bytes, "abcdefgh", 8));
+        REQUIRE(!Closed && MpTcpEstablished(Server) && Accepted == 1);
+    }
+    else
+    {
+        REQUIRE(Received == 8 && RtlEqualMemory(Bytes, "abcdefgh", 8));
+        REQUIRE(Target->rcv_nxt == Start + 7 && Target->rcv_wnd == TCP_WND_MAX(Target));
+        REQUIRE(Count == 1 && Option(0, 2, 12));
+        REQUIRE(lwip_ntohl(((struct tcp_hdr *)Wire[0].Packet->payload)->ackno) == Start + 7);
+        unsigned Carry = 7;
+        for (i = sizeof(Sequence); i && Carry; --i)
+        {
+            Carry += Sequence[i - 1];
+            Sequence[i - 1] = (u8_t)Carry;
+            Carry >>= 8;
+        }
+        REQUIRE(RtlEqualMemory(OptionBytes(0, 2, 12) + 4, Sequence, sizeof(Sequence)));
+        Deliver(0);
+        REQUIRE(!Client->unacked && !MpTcpDeferFin(Client));
+    }
+Cleanup:
+    return;
+}
+
 static void
 ExercisePaths(unsigned Scenario)
 {
@@ -260,6 +471,11 @@ ExercisePaths(unsigned Scenario)
     REQUIRE(tcp_bind(Client, &Local, 0) == ERR_OK);
     Port = Client->local_port;
     REQUIRE(tcp_connect(Client, &Remote, 443, NULL) == ERR_OK && Option(0, 0, 4));
+    if (Scenario >= SplitPrimary)
+    {
+        OptionBytes(0, 0, 4)[3] |= 0x80;
+        RecheckFrame(0);
+    }
     Deliver(0);
     REQUIRE(Option(0, 0, 12));
     Deliver(0);
@@ -277,6 +493,12 @@ ExercisePaths(unsigned Scenario)
     Deliver(0);
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
+    if (Scenario == SplitPrimary || Scenario == CorruptPrimary || Scenario == RetryPrimary ||
+        Scenario == CorruptPrefix || Scenario == LostInfinite)
+    {
+        CheckSegments(Server, Scenario);
+        goto Cleanup;
+    }
     if (Scenario == 8)
     {
         Alternatives = 1;
@@ -396,6 +618,12 @@ ExercisePaths(unsigned Scenario)
             Other = Pcb;
     }
     REQUIRE(Sibling && Other && Sibling->local_port != Port && Sibling->local_port == Other->remote_port);
+    if (Scenario == SplitJoined || Scenario == CorruptJoined || Scenario == RetryJoined || Scenario == CloseJoined)
+    {
+        Client->snd_wnd = 0;
+        CheckSegments(Other, Scenario);
+        goto Cleanup;
+    }
     if (Scenario == 4)
     {
         unsigned Steps;
@@ -569,8 +797,6 @@ ExercisePaths(unsigned Scenario)
     REQUIRE(tcp_write(Client, Data, sizeof(Data), TCP_WRITE_FLAG_COPY) == ERR_OK);
     ok(Count != 0, "no progress with a short receive window\n");
 Cleanup:
-    while (Count)
-        pbuf_free(Wire[--Count].Packet);
     if (Bound)
         tcp_abandon(Bound, 0);
     if (!Sibling && Client && Client->state == CLOSED)
@@ -581,7 +807,10 @@ Cleanup:
         tcp_abandon(tcp_tw_pcbs, 0);
     if (Listener)
         tcp_close(Listener);
-    Alternatives = FailRoutes = RouteErrors = Refuse = 0;
+    /* PCB removal can flush a delayed ACK. */
+    while (Count)
+        pbuf_free(Wire[--Count].Packet);
+    Alternatives = FailRoutes = RouteErrors = Refuse = FailAllocation = 0;
     Client = Server = NULL;
     ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
     ok(!Allocations, "%u live allocations\n", Allocations);
@@ -604,5 +833,14 @@ TestMptcpPackets(void)
     ExercisePaths(6);
     ExercisePaths(7);
     ExercisePaths(8);
+    ExercisePaths(SplitPrimary);
+    ExercisePaths(SplitJoined);
+    ExercisePaths(CorruptJoined);
+    ExercisePaths(CorruptPrimary);
+    ExercisePaths(RetryPrimary);
+    ExercisePaths(RetryJoined);
+    ExercisePaths(CloseJoined);
+    ExercisePaths(CorruptPrefix);
+    ExercisePaths(LostInfinite);
     InterlockedExchange(&Busy, 0);
 }
