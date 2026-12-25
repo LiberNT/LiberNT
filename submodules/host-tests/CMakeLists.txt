@@ -20,6 +20,7 @@ if(BUILD_TESTING)
     add_subdirectory(cmd)
     add_subdirectory(condrv)
     add_subdirectory(samsrv)
+    add_subdirectory(iphlpapi)
     add_subdirectory(tcpip)
 endif()
 
