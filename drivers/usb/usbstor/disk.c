@@ -356,11 +356,18 @@ USBSTOR_HandleInternalDeviceControl(
     PPDO_DEVICE_EXTENSION PDODeviceExtension;
     NTSTATUS Status;
 
+    PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    if (PDODeviceExtension->Common.IsFDO)
+    {
+        Irp->IoStatus.Information = 0;
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     Request = (PSCSI_REQUEST_BLOCK)IoStack->Parameters.Others.Argument1;
     ASSERT(Request);
-    PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-    ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
 
     Status = IoAcquireRemoveLock(&PDODeviceExtension->RemoveLock, Irp);
     if (NT_SUCCESS(Status) && PDODeviceExtension->Removed)
@@ -560,7 +567,10 @@ USBSTOR_HandleQueryProperty(
 
         PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
         ASSERT(PDODeviceExtension);
-        ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+        if (PDODeviceExtension->Common.IsFDO)
+        {
+            return STATUS_INVALID_DEVICE_REQUEST;
+        }
 
         FDODeviceExtension = (PFDO_DEVICE_EXTENSION)PDODeviceExtension->LowerDeviceObject->DeviceExtension;
         ASSERT(FDODeviceExtension);
@@ -748,7 +758,11 @@ USBSTOR_HandleDeviceControl(
 
             ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
             ASSERT(PDODeviceExtension);
-            ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
 
             /* Skip requests that bypassed the class driver. See also cdrom!RequestHandleScsiPassThrough */
             if ((IoGetCurrentIrpStackLocation(Irp)->MinorFunction == 0) && PDODeviceExtension->Claimed)
@@ -792,7 +806,11 @@ USBSTOR_HandleDeviceControl(
 
             PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
             ASSERT(PDODeviceExtension);
-            ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
 
             if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < ReplyLength)
             {
@@ -834,6 +852,13 @@ USBSTOR_HandleDeviceControl(
         {
             PSCSI_ADDRESS Address = Irp->AssociatedIrp.SystemBuffer;
 
+            PDODeviceExtension = DeviceObject->DeviceExtension;
+            if (PDODeviceExtension->Common.IsFDO)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
+
             if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Address))
             {
                 Status = STATUS_BUFFER_TOO_SMALL;
@@ -844,7 +869,7 @@ USBSTOR_HandleDeviceControl(
             Address->PortNumber = 0;
             Address->PathId = 0;
             Address->TargetId = 0;
-            Address->Lun = (((PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension)->LUN & MAX_LUN);
+            Address->Lun = PDODeviceExtension->LUN & MAX_LUN;
             Irp->IoStatus.Information = sizeof(SCSI_ADDRESS);
 
             Status = STATUS_SUCCESS;
