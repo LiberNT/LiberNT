@@ -60,6 +60,50 @@ static void CheckShape(const char *Name, const char *Text)
     ok(Text[24] == '\n', "%s newline\n", Name);
 }
 
+static int IsWideDigit(wchar_t C)
+{
+    return C >= L'0' && C <= L'9';
+}
+
+static int ValidWideName(const wchar_t *Text, const wchar_t *const *Names, int Count)
+{
+    int i;
+    int j;
+
+    for (i = 0; i < Count; ++i)
+    {
+        for (j = 0; j < 3; ++j)
+            if (Text[j] != Names[i][j])
+                break;
+        if (j == 3)
+            return 1;
+    }
+    return 0;
+}
+
+static void CheckWideShape(const char *Name, const wchar_t *Text)
+{
+    static const wchar_t *const Days[] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
+    static const wchar_t *const Months[] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
+
+    ok(Text[25] == L'\0', "%s terminator\n", Name);
+    ok(ValidWideName(Text, Days, 7), "%s day name\n", Name);
+    ok(Text[3] == L' ', "%s day separator\n", Name);
+    ok(ValidWideName(Text + 4, Months, 12), "%s month name\n", Name);
+    ok(Text[7] == L' ', "%s month separator\n", Name);
+    ok(Text[8] == L' ' || IsWideDigit(Text[8]), "%s day tens\n", Name);
+    ok(IsWideDigit(Text[9]), "%s day units\n", Name);
+    ok(Text[10] == L' ', "%s time separator\n", Name);
+    ok(IsWideDigit(Text[11]) && IsWideDigit(Text[12]), "%s hour digits\n", Name);
+    ok(Text[13] == L':', "%s hour separator\n", Name);
+    ok(IsWideDigit(Text[14]) && IsWideDigit(Text[15]), "%s minute digits\n", Name);
+    ok(Text[16] == L':', "%s minute separator\n", Name);
+    ok(IsWideDigit(Text[17]) && IsWideDigit(Text[18]), "%s second digits\n", Name);
+    ok(Text[19] == L' ', "%s year separator\n", Name);
+    ok(IsWideDigit(Text[20]) && IsWideDigit(Text[21]) && IsWideDigit(Text[22]) && IsWideDigit(Text[23]), "%s year digits\n", Name);
+    ok(Text[24] == L'\n', "%s newline\n", Name);
+}
+
 START_TEST(time_ctime)
 {
     __time32_t Time32 = 1672628645;
@@ -120,13 +164,7 @@ START_TEST(time_ctime)
     ok(WideResult != NULL, "wide result null\n");
     ok(errno == 7, "wide errno %d\n", errno);
     if (WideResult != NULL)
-    {
-        char Narrow[32];
-        int i;
-        for (i = 0; i < 26; ++i)
-            Narrow[i] = (char)WideResult[i];
-        CheckShape("wide-time64", Narrow);
-    }
+        CheckWideShape("wide-time64", WideResult);
     WideRepeated = _wctime64(&Time64);
     ok(WideRepeated == WideResult, "wide repeat buffer mismatch\n");
 
