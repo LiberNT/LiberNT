@@ -22,6 +22,7 @@
 
 #define SMBC_REFUSED_MS 30000
 #define SMBC_IDLE_MS    10000
+#define SMBC_AWAKE_MS   30000
 
 BOOL
 SmbcLogonRefused(NTSTATUS Status)
@@ -71,7 +72,7 @@ SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitM
     BOOL Sign;
     NTSTATUS Status;
 
-    if (!SmbcServersHost(Session->Server, Target, sizeof(Target)))
+    if (!SmbcResolveServer(Session->Server, Target, sizeof(Target)))
         return SMBC_STATUS_INVALID_PARAMETER;
     SmbcPolicyLoad(Session->Server, &Policy);
     Sign = Policy.Sign;
@@ -128,6 +129,48 @@ SmbcLogonExpire(PSMBC_SESSION Session)
     return TRUE;
 }
 
+/* The mapped shares of a logon that has ended go away, and with them what is known of its accounts. A server that nobody
+ * uses is not remembered: a program may ask for as many names as it likes. */
+VOID
+SmbcLogonTend(VOID)
+{
+    PSMBC_SESSION *Sessions;
+    ULONGLONG Now;
+    ULONG Count, i;
+
+    SmbcMappingsTend();
+    Count = SmbcSessionsSnapshot(&Sessions);
+    for (i = 0; i < Count; i++)
+    {
+        PSMBC_SESSION Session = Sessions[i];
+        BOOL Unused = FALSE;
+
+        /* whoever has the lock is using the session */
+        if (TryEnterCriticalSection(&Session->Lock))
+        {
+            Now = GetTickCount64();
+            if (Session->HaveCred)
+                SmbcLogonExpire(Session);
+            if (Now >= Session->LentUntil)
+                SecureZeroMemory(&Session->Lent, sizeof(Session->Lent));
+            if (Now >= Session->RefusedUntil)
+                SecureZeroMemory(&Session->Refused, sizeof(Session->Refused));
+            /* a lock or a notice may take days, but not once the server is gone */
+            if (Session->Watches != 0)
+                SmbcConnectionAwake(Session, SMBC_AWAKE_MS);
+            Now = GetTickCount64();
+            Unused = !Session->Connected && !Session->HaveCred && Session->OpenCount == 0 && Session->Commands == 0 &&
+                     Session->Lost == NULL && !Session->Restorer && !Session->LostBusy && Now >= Session->LentUntil &&
+                     Now >= Session->RefusedUntil && Now >= Session->RetryAt;
+            LeaveCriticalSection(&Session->Lock);
+        }
+        if (Unused)
+            SmbcSessionUnlist(Session);
+        SmbcSessionRelease(Session);
+    }
+    free(Sessions);
+}
+
 /* Offered is the account of a LOGON command, NULL for every other connect: then the account the session had, the
  * one the user saved for the server, the one of the link that led here, or the user's own name decides. An account that was just refused is not sent
  * again and again: a server locks an account after a few wrong passwords. */
@@ -138,7 +181,6 @@ SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD W
     NTSTATUS Status;
 
     assert(!Session->Connected);
-    SmbcResolveServer(Session->Server);
     if (Offered != NULL)
         return SmbcLogonTry(Session, Offered, WaitMs);
     if (Session->HaveCred && !SmbcLogonExpire(Session))
@@ -220,7 +262,7 @@ SmbcLogonAccount(const SMBC_LOGON *Logon, PSMBC_SESSION Session, SMBC_CRED_RECOR
     return Status;
 }
 
-/* The caller holds Session->Lock. The logon goes over a connection of its own, which nobody else uses. */
+/* The logon goes over a connection of its own, which nobody else uses */
 static NTSTATUS
 SmbcLogonCheck(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account)
 {
@@ -263,7 +305,14 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
         goto leave;
     if (Logon.Check)
     {
-        Status = Offered ? SmbcLogonCheck(Session, &Account) : SMBC_STATUS_INVALID_PARAMETER;
+        Status = SMBC_STATUS_INVALID_PARAMETER;
+        if (Offered)
+        {
+            /* the files of the user do not wait for this logon */
+            LeaveCriticalSection(&Session->Lock);
+            Status = SmbcLogonCheck(Session, &Account);
+            EnterCriticalSection(&Session->Lock);
+        }
         goto leave;
     }
     if (Offered && Session->HaveCred && !SmbcLogonSameAccount(&Account, &Session->Cred))

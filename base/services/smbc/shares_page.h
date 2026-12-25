@@ -42,7 +42,9 @@ SmbcSharesPage(const struct smb2_share_info_1 *Shares, ULONG Count, ULONG Start,
 
         Share[0] = Remark[0] = 0;
         MultiByteToWideChar(CP_UTF8, 0, Info->netname != NULL ? Info->netname : "", -1, Share, ARRAYSIZE(Share));
+        Share[ARRAYSIZE(Share) - 1] = 0;
         MultiByteToWideChar(CP_UTF8, 0, Info->remark != NULL ? Info->remark : "", -1, Remark, ARRAYSIZE(Remark));
+        Remark[ARRAYSIZE(Remark) - 1] = 0;
         _snwprintf(Line, ARRAYSIZE(Line), L"%ls\t%ls\t%ls\n", Share, SmbcSharesType(Info->type), Remark);
         Line[ARRAYSIZE(Line) - 1] = 0;
         Length = wcslen(Line);

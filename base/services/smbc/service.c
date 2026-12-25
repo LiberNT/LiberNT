@@ -20,6 +20,7 @@
  * own.
  */
 #include <windows.h>
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -199,7 +200,8 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     PSMB2_UPCALL_HEADER Upcall = (PSMB2_UPCALL_HEADER)Record;
     PSMB2_UPCALL_PARAMS Params;
     PUCHAR Buffer;
-    NTSTATUS Status = SMBC_STATUS_SUCCESS;    ULONG DataLength = 0, Information = 0, Capacity;
+    NTSTATUS Status = SMBC_STATUS_SUCCESS;
+    ULONG DataLength = 0, Information = 0, Capacity;
     CHAR Text[64];
 
     Params = (PSMB2_UPCALL_PARAMS)(Record + Upcall->Params.Offset);
@@ -219,8 +221,10 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     {
     case SMB2_OP_ECHO:
         memcpy(Buffer, Record + Upcall->Data.Offset, min(Upcall->Data.Length, Capacity));
-        SmbcMappingsControl(Upcall, Buffer);
         SecureZeroMemory(Record + Upcall->Data.Offset, Upcall->Data.Length);
+        if (!SmbcMappingsControl(Upcall, Buffer))
+            SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_INVALID_PARAMETER, 0, NULL, 0);
+        SecureZeroMemory(Buffer, Capacity);
         free(Buffer);
         return;
     case SMB2_OP_CONNECT:
@@ -287,9 +291,15 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
         break;
     }
 
-    if (!SmbcWriteCompletion(Upcall->Xid, Status, Information, Buffer, DataLength) &&
-        Upcall->Opcode == SMB2_OP_CREATE && Status == SMBC_STATUS_SUCCESS)
-        SmbcEngineCloseHandle(((PSMB2_CREATE_RESULT)Buffer)->Handle);   /* nobody waited for the open */
+    assert(DataLength <= Capacity + sizeof(SMB2_CREATE_RESULT));
+    if (!SmbcWriteCompletion(Upcall->Xid, Status, Information, Buffer, DataLength) && Status == SMBC_STATUS_SUCCESS)
+    {
+        /* nobody waited for it */
+        if (Upcall->Opcode == SMB2_OP_CREATE)
+            SmbcEngineCloseHandle(((PSMB2_CREATE_RESULT)Buffer)->Handle);
+        else
+            SmbcEngineTooLate(Upcall, Params);
+    }
     SmbcEngineRingAdd(Upcall, Status, Information, Text);
     free(Buffer);
 }
@@ -336,20 +346,34 @@ EngineLoop(VOID)
 {
     PUCHAR UpcallBuffer;
     PSMB2_UPCALL_HEADER Upcall;
-    DWORD Returned, Error;
+    DWORD Returned, Error, Size = SMB2_RDR_MAX_RECORD;
 
-    UpcallBuffer = malloc(SMB2_RDR_MAX_RECORD);
+    UpcallBuffer = malloc(Size);
     if (UpcallBuffer == NULL)
         return ERROR_NOT_ENOUGH_MEMORY;
 
     while (WaitForSingleObject(g_StopEvent, 0) != WAIT_OBJECT_0)
     {
         Returned = 0;
-        if (!SmbcIoControl(IOCTL_SMB2_READ, NULL, 0, UpcallBuffer, SMB2_RDR_MAX_RECORD, &Returned))
+        if (!SmbcIoControl(IOCTL_SMB2_READ, NULL, 0, UpcallBuffer, Size, &Returned))
         {
             Error = GetLastError();
             if (Error == ERROR_NOT_READY)
                 break; /* STOP was seen: the driver asks the engine to leave */
+            if (Error == ERROR_INSUFFICIENT_BUFFER && Size < SMB2_RDR_MAX_LONG_RECORD)
+            {
+                PUCHAR Larger = malloc(SMB2_RDR_MAX_LONG_RECORD);
+
+                if (Larger == NULL)
+                {
+                    Sleep(100);
+                    continue;
+                }
+                free(UpcallBuffer);
+                UpcallBuffer = Larger;
+                Size = SMB2_RDR_MAX_LONG_RECORD;
+                continue;
+            }
             /* ERROR_ACCESS_DENIED is STATUS_USER_APC: the alertable wait was interrupted */
             if (Error != ERROR_ACCESS_DENIED)
             {
@@ -416,10 +440,12 @@ EngineLoop(VOID)
                 if (SmbcWorkersRun(&Work->Item))
                     continue;
                 SmbcCallEnd(&Work->Call);
+                SecureZeroMemory(Work->Upcall, Returned);
                 free(Work->Upcall);
             }
             free(Work);
         }
+        SecureZeroMemory(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length);
         SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_INSUFFICIENT_RESOURCES, 0, NULL, 0);
     }
 

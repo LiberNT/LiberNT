@@ -170,7 +170,8 @@ MappingCommandMap(WCHAR **Fields, ULONG Count, const LUID *LogonId)
         Mapping = MappingAdd(LogonId, Local, Remote);
     if (Mapping == NULL)
         return ERROR_NOT_ENOUGH_MEMORY;
-    SmbcMappingCopy(Mapping->User, ARRAYSIZE(Mapping->User), Fields[3]);
+    if (Fields[3][0] != 0)
+        SmbcMappingCopy(Mapping->User, ARRAYSIZE(Mapping->User), Fields[3]);
     Mapping->Flags = Flags & SMBC_MAPPING_FLAG_PERSISTENT;
     if (Local[0] != 0)
     {
@@ -384,10 +385,37 @@ SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length)
     for (i = 0; i < ARRAYSIZE(Commands); i++)
     {
         Bytes = (ULONG)wcslen(Commands[i]) * sizeof(WCHAR);
-        if (Length > Bytes && memcmp(Data, Commands[i], Bytes) == 0)
+        if (Length > Bytes && _wcsnicmp((PCWSTR)Data, Commands[i], Bytes / sizeof(WCHAR)) == 0)
             return TRUE;
     }
     return FALSE;
+}
+
+/* the letters went away with the logon, whose number is not used again */
+VOID
+SmbcMappingsTend(VOID)
+{
+    BOOL Ended = FALSE;
+    LUID LogonId;
+    ULONG i = 0;
+
+    for (;;)
+    {
+        AcquireSRWLockExclusive(&g_MappingsLock);
+        while (Ended && i < g_MappingCount && MappingSameLogon(&g_Mappings[i].LogonId, &LogonId))
+            MappingRemove(&g_Mappings[i]);
+        if (!Ended)
+            while (i < g_MappingCount && i != 0 && MappingSameLogon(&g_Mappings[i].LogonId, &LogonId))
+                i++;
+        if (i >= g_MappingCount)
+            break;
+        LogonId = g_Mappings[i].LogonId;
+        ReleaseSRWLockExclusive(&g_MappingsLock);
+        Ended = SmbcStoreLogonEnded(&LogonId);
+        if (!Ended)
+            i++;
+    }
+    ReleaseSRWLockExclusive(&g_MappingsLock);
 }
 
 BOOL

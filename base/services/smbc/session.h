@@ -64,6 +64,7 @@ typedef struct _SMBC_HELD {
     PSMBC_DATA Data;
     BOOL Durable;
     BOOL Alone;
+    ULONG Losses;                       /* claims that ended the connection */
     UCHAR CreateGuid[16];
     struct _SMBC_YIELD *Yield;          /* what the server is told when this and others are closed */
 } SMBC_HELD, *PSMBC_HELD;
@@ -186,6 +187,8 @@ typedef struct _SMBC_OPEN {
     volatile LONG Revoked;
     SMB2_CREATE_PARAMS Params;
     BOOL Leased;
+    BOOL ReadCaching;               /* the server says when another client writes: reading ahead is safe */
+    ULONG Losses;                   /* claims that ended the connection */
     UCHAR LeaseKey[16];
     BOOL LeaseAsked;                /* the server knows the open by the key */
     BOOL Durable;                   /* the server keeps it for a minute when the connection is lost */
@@ -229,6 +232,7 @@ PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId);
 VOID SmbcSessionReference(PSMBC_SESSION Session);
 VOID SmbcSessionRelease(PSMBC_SESSION Session);
 ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions);
+VOID SmbcSessionUnlist(PSMBC_SESSION Session);
 VOID SmbcShareUse(PSMBC_SESSION Session, PCWSTR Share);
 BOOL SmbcShareWasUsed(PSMBC_SESSION Session, PCWSTR Share);
 PSMBC_OPEN SmbcOpenInsert(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, const SMB2_CREATE_RESULT *Create,

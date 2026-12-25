@@ -29,6 +29,8 @@ host_c_test(NAME smbc.service SOURCE t_service.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.credstore SOURCE t_credstore.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.provider SOURCE t_provider.c
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/base/services/smbc ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/wine
     DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
@@ -40,7 +42,6 @@ host_c_test(NAME smbc.letters SOURCE t_letters.c INCLUDES ${SmbIncludes} DEFINES
 host_c_test(NAME smbc.mappings SOURCE t_mappings.c INCLUDES ${SmbIncludes}
     DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.readahead SOURCE t_readahead.c)
-host_c_test(NAME smbc.llmnr SOURCE t_llmnr.c)
 host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.workers SOURCE t_workers.c

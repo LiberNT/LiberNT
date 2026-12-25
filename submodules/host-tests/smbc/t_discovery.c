@@ -97,13 +97,19 @@ INT WSAAPI getaddrinfo(PCSTR Name, PCSTR Service, const ADDRINFOA *Hints, PADDRI
 
     UNREFERENCED_PARAMETER(Service);
     UNREFERENCED_PARAMETER(Hints);
-    Unreachable = strcmp(Name, "nas-one") != 0 && strcmp(Name, "nas-two") != 0;
+    Unreachable = strcmp(Name, "192.0.2.7") != 0;
     Info.ai_family = AF_INET;
     Info.ai_socktype = SOCK_STREAM;
     Info.ai_addr = (struct sockaddr *)&Address;
     Info.ai_addrlen = sizeof(Address);
     *Result = &Info;
     return 0;
+}
+
+INT WSAAPI getnameinfo(const SOCKADDR *Address, socklen_t Length, PCHAR Host, DWORD HostSize, PCHAR Service, DWORD ServiceSize, INT Flags)
+{
+    HOST_CHECK(Address->sa_family == AF_INET && Flags == NI_NUMERICHOST && Service == NULL);
+    return snprintf(Host, HostSize, "192.0.2.7") >= (int)HostSize;
 }
 
 VOID WSAAPI freeaddrinfo(PADDRINFOA Info) { UNREFERENCED_PARAMETER(Info); }
@@ -156,7 +162,8 @@ int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, cons
     Probe[Length] = 0;
     MessageIdOf(Probe, Id);
     snprintf(Datagram[0], sizeof(Datagram[0]), ANSWER, "urn:uuid:00000000-0000-0000-0000-000000000001", "other", "nas-other");
-    snprintf(Datagram[1], sizeof(Datagram[1]), ANSWER, Id, "nas-one", "nas-two");
+    /* one names this computer, and the other a name that is somebody else */
+    snprintf(Datagram[1], sizeof(Datagram[1]), ANSWER, Id, "127.0.0.1", "nas-two");
     Datagrams = Mute ? 0 : 2;
     return Length;
 }
@@ -166,8 +173,12 @@ int WSAAPI recvfrom(SOCKET Socket, char *Buffer, int Length, int Flags, struct s
     const char *Text = Datagram[2 - Datagrams];
 
     UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(From);
-    UNREFERENCED_PARAMETER(FromLength);
+    if (From != NULL)
+    {
+        HOST_CHECK(*FromLength >= (int)sizeof(struct sockaddr_in));
+        From->sa_family = AF_INET;
+        *FromLength = sizeof(struct sockaddr_in);
+    }
     HOST_CHECK(Socket == PROBE_SOCKET);
     HOST_CHECK(Datagrams != 0);
     HOST_CHECK((int)strlen(Text) <= Length);
@@ -187,7 +198,7 @@ int WSAAPI send(SOCKET Socket, const char *Buffer, int Length, int Flags)
     strncat(Request, Buffer, Sent);
     if (Sent != Length)
         return Sent;
-    Name = strstr(Request, "\r\nHost: nas-one:") != NULL ? "NAS-ONE" : "NAS-TWO";
+    Name = strstr(Request, "/1 HTTP") != NULL ? "NAS-ONE" : "NAS-TWO";
     MessageIdOf(Request, Id);
     snprintf(Body, sizeof(Body), DEVICE, Id, Name);
     ResponseRead = 0;
@@ -463,6 +474,9 @@ static void TestRemember(void)
         { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[fe80::7]:5357", L"OFFICE-PC|-|-" },
         { ExampleGetResponse, "192.0.2.8:5357", L"NAS-BOX|192.0.2.8|-" },
         { WINDOWS_RESPONSE(""), "192.0.2.9:5357", L"" },
+        /* such a name is asked of DNS, and is nothing that a device of the network can claim */
+        { WINDOWS_RESPONSE("files.example.com/Domain:EXAMPLE"), "192.0.2.9:5357", L"" },
+        { WINDOWS_RESPONSE("192.0.2.1/Workgroup:WORKGROUP"), "192.0.2.9:5357", L"" },
     };
     SMBC_WSD_DEVICE Device;
     size_t i;
@@ -505,11 +519,11 @@ static int Cycle(size_t Bytes, BOOL Silent, ULONG Now)
 static void TestCycle(void)
 {
     HOST_CHECK(Cycle(8192, FALSE, 1000) == 2);
-    HOST_CHECK(strcmp(Found, "NAS-ONE=nas-one:5357;NAS-TWO=nas-two:5357;") == 0);
+    HOST_CHECK(strcmp(Found, "NAS-ONE=192.0.2.7:5357;NAS-TWO=192.0.2.7:5357;") == 0);
     HOST_CHECK(Clock == 3000);
     /* the network cuts what it carries where it likes */
     HOST_CHECK(Cycle(1, FALSE, 1000) == 2);
-    HOST_CHECK(strcmp(Found, "NAS-ONE=nas-one:5357;NAS-TWO=nas-two:5357;") == 0);
+    HOST_CHECK(strcmp(Found, "NAS-ONE=192.0.2.7:5357;NAS-TWO=192.0.2.7:5357;") == 0);
     HOST_CHECK(Cycle(8192, TRUE, 1000) == 0);
     HOST_CHECK(Clock == 3000);
     /* the tick count starts again at zero after 49.7 days */

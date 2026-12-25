@@ -99,6 +99,8 @@ ULONG SmbcSharesControl(const LUID *LogonId, PCWSTR Server, ULONG Start, PWSTR R
 VOID SmbcEngineRingAdd(PSMB2_UPCALL_HEADER Upcall, NTSTATUS Status, ULONG Information, const char *Text) { }
 
 static BOOL Away;
+static BOOL AliceLeft;
+BOOL SmbcStoreLogonEnded(const LUID *LogonId) { HOST_CHECK(g_MappingsLock.Ptr == NULL); return AliceLeft && LogonId->LowPart == Alice.LowPart; }
 
 BOOL SmbcSessionAccount(PCWSTR Server, const LUID *LogonId, PWSTR Account, ULONG Chars)
 {
@@ -251,6 +253,10 @@ int main(void)
     CHECK(Alice, L"UNMAP|Y:|0", L"OK|0");
     CHECK(Alice, L"UNMAP|\\\\nas\\data|0", L"OK|0");
     CHECK(Alice, L"UNMAP|\\\\nas\\data|1", L"ERR|2250");
+    CHECK(Alice, L"MAP||\\\\nas\\data|joe|0", L"OK|0");
+    CHECK(Alice, L"MAP||\\\\nas\\data||0", L"OK|0");
+    CHECK(Alice, L"GET|\\\\nas\\data", L"|\\\\nas\\data|joe|0|0|2|2");
+    CHECK(Alice, L"UNMAP|\\\\nas\\data|0", L"OK|0");
     CHECK(Alice, L"UNMAP|X:|0", L"ERR|2401");
     HOST_CHECK(Links['X' - 'A'][0] != 0 && OpenThrough['X' - 'A'] == 2);
     CHECK(Alice, L"UNMAP|X:|1", L"OK|0");
@@ -321,9 +327,34 @@ int main(void)
     CHECK(Bob, L"ACCOUNT|nas", L"ERR|2250");
     CHECK(Alice, L"ACCOUNT", L"ERR|87");
 
+    {
+        static const PCWSTR Slow[] = { L"shares|nas", L"Shares|nas|0", L"account|nas", L"aCCOUNT|nas", L"unmap|X:|1", L"UnMap|X:|0" };
+
+        for (i = 0; i < ARRAYSIZE(Slow); i++)
+            HOST_CHECK_MSG(SmbcMappingsIsSlow((const UCHAR *)Slow[i], (ULONG)(wcslen(Slow[i]) + 1) * sizeof(WCHAR)),
+                           "%ls would hold up the reader", Slow[i]);
+    }
     HOST_CHECK(!SmbcMappingsIsSlow((const UCHAR *)L"GET|X:", 14));
     HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"UNMAP|X:|1", 22));
     HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"ACCOUNT|nas", 24));
     HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"CHECK|nas|1|1|ab", 34));
+    /* the shares of a user who signed out are nobody's, and the others keep theirs */
+    {
+        ULONG Of[2] = { 0, 0 }, k;
+
+        MappingAdd(&Alice, L"", L"\\\\first\\data");
+        MappingAdd(&Bob, L"", L"\\\\first\\data");
+        MappingAdd(&Alice, L"", L"\\\\second\\data");
+        MappingAdd(&Alice, L"", L"\\\\third\\data");
+        MappingAdd(&Bob, L"", L"\\\\third\\data");
+        for (k = 0; k < g_MappingCount; k++)
+            Of[g_Mappings[k].LogonId.LowPart == Bob.LowPart]++;
+        SmbcMappingsTend();
+        HOST_CHECK(g_MappingCount == Of[0] + Of[1] && SmbcMappingsUseServer(L"second", &Alice));
+        AliceLeft = TRUE;
+        SmbcMappingsTend();
+        HOST_CHECK_MSG(g_MappingCount == Of[1], "%u shares, not %u", g_MappingCount, Of[1]);
+        HOST_CHECK(!SmbcMappingsUseServer(L"first", &Alice) && SmbcMappingsUseServer(L"first", &Bob) && SmbcMappingsUseServer(L"third", &Bob));
+    }
     return HOST_CHECK_DONE();
 }

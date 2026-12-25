@@ -21,6 +21,10 @@
 static HANDLE g_InterfaceChange;
 static volatile LONG g_Stopping;
 
+#define SMBC_TEND_MS 60000
+
+static HANDLE g_Tend, g_TendStop;
+
 BOOL
 SmbcLinkUnreachable(NTSTATUS Status)
 {
@@ -136,10 +140,23 @@ SmbcLinkInterfaceChanged(PVOID Context, PMIB_IPINTERFACE_ROW Row, MIB_NOTIFICATI
         SmbcLinkDrop(Row->InterfaceIndex, "the network interface was removed");
 }
 
+static DWORD WINAPI
+SmbcLinkTend(PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    while (WaitForSingleObject(g_TendStop, SMBC_TEND_MS) == WAIT_TIMEOUT)
+        SmbcLogonTend();
+    return 0;
+}
+
 VOID
 SmbcLinkStart(VOID)
 {
     NETIO_STATUS Status;
+
+    g_TendStop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (g_TendStop != NULL)
+        g_Tend = CreateThread(NULL, 0, SmbcLinkTend, NULL, 0, NULL);
 
     InterlockedExchange(&g_Stopping, 0);
     Status = NotifyIpInterfaceChange(AF_UNSPEC, SmbcLinkInterfaceChanged, NULL, FALSE, &g_InterfaceChange);
@@ -158,5 +175,15 @@ SmbcLinkStop(VOID)
         CancelMibChangeNotify2(g_InterfaceChange);
     g_InterfaceChange = NULL;
     InterlockedExchange(&g_Stopping, 1);
+    if (g_TendStop != NULL)
+        SetEvent(g_TendStop);
     SmbcLinkDrop(0, "the service stops");
+    if (g_Tend != NULL)
+    {
+        WaitForSingleObject(g_Tend, INFINITE);
+        CloseHandle(g_Tend);
+    }
+    if (g_TendStop != NULL)
+        CloseHandle(g_TendStop);
+    g_Tend = g_TendStop = NULL;
 }

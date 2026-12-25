@@ -28,7 +28,7 @@
 #include "cache.h"
 #include "snapshot.h"
 #include "wait.h"
-#include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
+#include "servers.h" /* the known servers before the system resolver */
 #include "pipeline.h"
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */

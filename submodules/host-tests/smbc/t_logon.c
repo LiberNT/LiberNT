@@ -32,8 +32,10 @@ static const char *SavedUser, *SavedPassword;
 
 VOID SmbcLog(const char *Format, ...) { }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
-VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { }
-VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { }
+static BOOL Busy;
+VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { Lock->RecursionCount++; }
+VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { HOST_CHECK(Lock->RecursionCount-- == 1); }
+BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION Lock) { Lock->RecursionCount += !Busy; return !Busy; }
 LPWSTR WINAPI lstrcpynW(LPWSTR To, LPCWSTR From, int Chars) { wcsncpy(To, From, Chars); To[Chars - 1] = 0; return To; }
 
 int WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, int Chars, LPSTR Text, int Size, LPCCH Default,
@@ -48,12 +50,14 @@ int WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, int Chars, L
     return Length;
 }
 
-BOOL SmbcResolveServer(const WCHAR *Name) { return FALSE; }
-BOOL SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size) { return snprintf(Host, Size, "nas") > 0; }
+BOOL SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size) { return snprintf(Host, Size, "nas") > 0; }
 BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Source, const WCHAR *Comment) { return TRUE; }
 VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[0] = 0; }
 VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }
 BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId) { return Mapped; }
+static BOOL SignedOut, Unlisted;
+VOID SmbcMappingsTend(VOID) { if (SignedOut) Mapped = FALSE; }
+VOID SmbcSessionUnlist(PSMBC_SESSION Of) { HOST_CHECK(Of == &Session && Of->Lock.RecursionCount == 0); Unlisted = TRUE; }
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId) { return &Session; }
 VOID SmbcSessionRelease(PSMBC_SESSION Of) { Scratches -= Of == &Scratch; }
 
@@ -65,7 +69,12 @@ PSMBC_SESSION SmbcSessionCreate(PCWSTR Server, const LUID *LogonId)
     return &Scratch;
 }
 
-ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions) { return 0; }
+ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions)
+{
+    *Sessions = malloc(sizeof(**Sessions));
+    **Sessions = &Session;
+    return 1;
+}
 
 static VOID Narrow(PCWSTR Text, char *Out) { WideCharToMultiByte(CP_UTF8, 0, Text, -1, Out, 256, NULL, NULL); }
 
@@ -118,6 +127,8 @@ NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECO
 {
     BOOL Known = strcmp(Account->User, "nas") == 0 || strcmp(Account->User, "other") == 0;
 
+    /* who only checks an account keeps nobody from the files of the server */
+    HOST_CHECK(Of == &Session || Session.Lock.RecursionCount == 0);
     Attempts++;
     SentSign = Sign;
     snprintf(Sent, sizeof(Sent), "%s:%s", Account->User, (const char *)Account->Password);
@@ -239,6 +250,70 @@ static VOID Codec(VOID)
     HOST_CHECK(SmbcLogonEncode(L"NAS", L"a", L"b", Text, 14) == 0);
 }
 
+static BOOL Knows(const char *Password)
+{
+    ULONG i;
+
+    for (i = 0; i + strlen(Password) <= sizeof(Session); i++)
+        if (memcmp((const char *)&Session + i, Password, strlen(Password)) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+/* the password of a user leaves the memory of the service with the user */
+static VOID TestSignOut(VOID)
+{
+    LUID LogonId = { 1, 0 };
+    SMBC_CRED_RECORD Account;
+
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Mapped = TRUE;
+    Session.Connected = FALSE;
+    Clock += 3600000;
+    SmbcLogonTend();
+    HOST_CHECK(Knows("right") && !Unlisted);
+    SignedOut = TRUE;
+    Busy = TRUE;
+    SmbcLogonTend();
+    HOST_CHECK(Knows("right") && !Unlisted);
+    Busy = FALSE;
+    SmbcLogonTend();
+    HOST_CHECK(!Knows("right") && Unlisted);
+    SignedOut = Unlisted = FALSE;
+
+    /* an account that was refused, and one that came with a link */
+    Reset();
+    SavedUser = "nas";
+    SavedPassword = "mistyped";
+    EXPECT(Open(), REFUSED, 1, "nas:mistyped");
+    SmbcStoreSetRecord(L"FIRST", L"nas", L"borrowed", 8, &Account);
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    SmbcLogonTend();
+    HOST_CHECK(Knows("mistyped") && Knows("borrowed") && !Unlisted);
+    Clock += SMBC_REFUSED_MS;
+    SmbcLogonTend();
+    HOST_CHECK(!Knows("mistyped") && !Knows("borrowed") && Unlisted);
+    Unlisted = FALSE;
+
+    /* what is in use stays */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Session.OpenCount = 1;
+    Clock += 3600000;
+    SmbcLogonTend();
+    HOST_CHECK(Session.Connected && Knows("right") && !Unlisted);
+
+    /* a wait without an end on a server that is gone */
+    Forgotten = TRUE;
+    Session.Commands = Session.Watches = 1;
+    SmbcLogonTend();
+    HOST_CHECK_MSG(!Session.Connected, "nobody notices that the server is gone");
+    Session.Commands = Session.Watches = 0;
+    Forgotten = FALSE;
+    Session.OpenCount = 0;
+}
+
 int main(void)
 {
     LUID LogonId = { 1, 0 };
@@ -246,6 +321,7 @@ int main(void)
     SMBC_HELD Held = { 0 };
 
     Codec();
+    TestSignOut();
 
     /* nothing is known about the server: the user's own name, and a refusal is the answer */
     Reset();
