@@ -24,16 +24,31 @@ END
 /* Command-line strings */
 STRINGTABLE
 BEGIN
-    STRING_USAGE "用法：\n  regedit [選項] [檔案名稱] [登錄機碼]\n\n選項：\n  [無選項]       啟動此程式的圖形介面版本。\n"
-                 "  /L:system.dat  要修改的 system.dat 檔案位置。\n                 與任何其他參數相容。已忽略。\n"
-                 "  /R:user.dat    要修改的 user.dat 檔案位置。\n                 與任何其他參數相容。已忽略。\n"
-                 "  /C             匯入登錄檔案的內容。\n  /D             刪除指定的登錄機碼。\n  /E             將指定的登錄機碼內容匯出至檔案。\n"
-                 "                 若未指定機碼，則匯出整個登錄。\n  /S             無訊息模式。不顯示任何訊息。\n"
-                 "  /V             以進階模式啟動圖形介面。已忽略。\n  /?             顯示此資訊並結束。\n"
-                 "  [檔案名稱]     包含要匯入之登錄資訊的檔案位置。\n                 與 [/E] 搭配使用時，此選項會指定\n"
-                 "                 要匯出登錄資訊的檔案位置。\n  [登錄機碼]     要修改的登錄機碼。\n\n用法範例：\n"
-                 "  regedit ""import.reg""\n  regedit /E ""export.reg"" ""HKEY_CURRENT_USER\\Console""\n"
-                 "  regedit /D ""HKEY_LOCAL_MACHINE\\Error\\Path""\n"
+    STRING_USAGE "用法：\n\
+  regedit [選項] [檔案名稱] [登錄機碼]\n\
+\n\
+選項：\n\
+  [無選項]       啟動此程式的圖形介面版本。\n\
+  /L:system.dat  要修改的 system.dat 檔案位置。\n\
+                 與任何其他參數相容。已忽略。\n\
+  /R:user.dat    要修改的 user.dat 檔案位置。\n\
+                 與任何其他參數相容。已忽略。\n\
+  /C             匯入登錄檔案的內容。\n\
+  /D             刪除指定的登錄機碼。\n\
+  /E             將指定的登錄機碼內容匯出至檔案。\n\
+                 若未指定機碼，則匯出整個登錄。\n\
+  /S             無訊息模式。不顯示任何訊息。\n\
+  /V             以進階模式啟動圖形介面。已忽略。\n\
+  /?             顯示此資訊並結束。\n\
+  [檔案名稱]     包含要匯入之登錄資訊的檔案位置。\n\
+                 與 [/E] 搭配使用時，此選項會指定\n\
+                 要匯出登錄資訊的檔案位置。\n\
+  [登錄機碼]     要修改的登錄機碼。\n\
+\n\
+用法範例：\n\
+  regedit ""import.reg""\n\
+  regedit /E ""export.reg"" ""HKEY_CURRENT_USER\\Console""\n\
+  regedit /D ""HKEY_LOCAL_MACHINE\\Error\\Path""\n"
     STRING_INVALID_SWITCH "regedit: 無效或無法辨識的參數 [%1]\n"
     STRING_HELP "輸入 ""regedit /?"" 以取得說明。\n"
     STRING_NO_FILENAME "regedit: 未指定檔案名稱。\n"
