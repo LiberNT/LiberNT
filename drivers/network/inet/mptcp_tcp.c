@@ -294,13 +294,30 @@ Revert(struct tcp_pcb *Pcb, MP_PRIMARY *State, int Notify)
 }
 
 int
-MpTcpDataFin(const struct tcp_pcb *Pcb, int TcpFin)
+MpTcpDataFin(struct tcp_pcb *Pcb, int TcpFin)
 {
     MP_PRIMARY *State = Primary(Pcb);
 
-    if (!State || State->Paths || !State->Connection.ReceiveFin)
+    if (!State || State->Paths)
         return TcpFin;
-    if (State->EofDelivered)
+    /* A mapped DATA_FIN consumes one DSN, even when this subflow stays
+     * open. Wait for TCP to close any gap before acknowledging the FIN. */
+    if (!State->Connection.ReceiveFin && State->Coverage.Fin)
+    {
+        MP_CONNECTION *Connection = &State->Connection;
+        u32_t Relative = Pcb->rcv_nxt - State->Leg[0].RemoteIsn;
+        uint64_t End = Absolute(&Connection->Remote, Relative, Connection->ReceiveNext);
+
+        if (End + !TcpFin == State->Coverage.Highest)
+        {
+            Connection->ReceiveNext = State->Coverage.Highest;
+            Connection->ReceiveFin = 1;
+            tcp_ack_now(Pcb);
+        }
+    }
+    if (!State->Connection.ReceiveFin)
+        return TcpFin;
+    if (State->EofDelivered || (!TcpFin && Pcb->refused_data))
         return 0;
     State->EofDelivered = 1;
     return 1;

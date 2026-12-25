@@ -1595,7 +1595,15 @@ tcp_process_refused_data(struct tcp_pcb *pcb)
     LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: notify kept packet\n"));
     TCP_EVENT_RECV(pcb, refused_data, ERR_OK, err);
     if (err == ERR_OK) {
-      /* did refused_data include a FIN? */
+      /* A deferred DATA_FIN has no TCP receive-window credit of its own. */
+#ifdef LWIP_HOOK_TCP_DATA_FIN
+      if (!(refused_flags & PBUF_FLAG_TCP_FIN) && !pcb->refused_data && LWIP_HOOK_TCP_DATA_FIN(pcb, 0)) {
+        TCP_EVENT_CLOSED(pcb, err);
+        if (err == ERR_ABRT) {
+          return ERR_ABRT;
+        }
+      }
+#endif
       if ((refused_flags & PBUF_FLAG_TCP_FIN)
 #if TCP_QUEUE_OOSEQ && LWIP_WND_SCALE
           && (rest == NULL)

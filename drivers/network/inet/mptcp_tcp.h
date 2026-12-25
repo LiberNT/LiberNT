@@ -42,7 +42,7 @@ struct tcp_pcb *MpTcpJoin(struct tcp_pcb_listen *Listener, const struct tcp_hdr 
 void MpTcpTimer(struct tcp_pcb *Pcb);
 void MpTcpLost(struct tcp_pcb *Pcb);
 int MpTcpJoined(const struct tcp_pcb *Pcb);
-int MpTcpDataFin(const struct tcp_pcb *Pcb, int TcpFin);
+int MpTcpDataFin(struct tcp_pcb *Pcb, int TcpFin);
 int MpTcpPaired(const struct tcp_pcb *Pcb);
 int MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t *Result);
 int MpTcpDeferFin(struct tcp_pcb *Pcb);

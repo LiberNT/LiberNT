@@ -769,7 +769,7 @@ MpReadPrimary(MP_CONNECTION *Connection, MP_COVERAGE *Coverage, const MP_OPTION 
             !!Fin != (Map.Fin && Offset + Span == Map.Length) ||
             Map.Relative != (Map.Length == Map.Fin ? 0 : (uint32_t)(Map.Sequence - Next.Remote.Initial)))
             return 0;
-        if (Next.Checksum && (Offset || Span != Map.Length))
+        if (Next.Checksum && (Offset || (uint32_t)Size + Map.Fin != Map.Length))
             return 0;
         if (!Remember(Coverage, Next.ReceiveNext, &Map))
             return 0;

@@ -22,7 +22,7 @@ typedef struct
 
 static struct netif Link;
 static FRAME Wire[16];
-static unsigned FailRoutes, RouteErrors;
+static unsigned FailRoutes, RouteErrors, Refuse;
 static unsigned Count, Allocations, Ports, Accepted, Received, Closed;
 static struct tcp_pcb *Server, *Client;
 static volatile LONG Busy;
@@ -207,6 +207,11 @@ static err_t
 Receive(void *Context, struct tcp_pcb *Pcb, struct pbuf *Packet, err_t Error)
 {
     ok(Pcb == Server && Error == ERR_OK, "wrong endpoint or status\n");
+    if (Packet && Refuse)
+    {
+        --Refuse;
+        return ERR_MEM;
+    }
     if (!Packet)
         ++Closed;
     else
@@ -272,6 +277,35 @@ ExercisePaths(unsigned Scenario)
     Deliver(0);
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
+    if (Scenario == 5 || Scenario == 6)
+    {
+        struct tcp_hdr *Header;
+        u8_t *Dss;
+        u32_t Next = Server->rcv_nxt;
+
+        REQUIRE(tcp_write(Client, "b", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(tcp_output(Client) == ERR_OK && Count == 1 && Option(0, 2, 26));
+        Header = Wire[0].Packet->payload;
+        Dss = OptionBytes(0, 2, 26);
+        REQUIRE(Dss && Dss[25] == 1);
+        /* The last data byte and DATA_FIN share a mapping, without TCP FIN. */
+        Dss[3] |= 0x10;
+        Dss[25] = 2;
+        Header->chksum = 0;
+        Header->chksum = inet_chksum_pseudo(Wire[0].Packet, IP_PROTO_TCP, Wire[0].Packet->tot_len, &Local, &Remote);
+        Refuse = Scenario == 6;
+        Deliver(0);
+        if (Scenario == 6)
+        {
+            REQUIRE(Server->refused_data && !Closed && Received == 1);
+            REQUIRE(tcp_process_refused_data(Server) == ERR_OK && !Server->refused_data);
+        }
+        REQUIRE(Received == 2 && RtlEqualMemory(Bytes, "ab", 2));
+        REQUIRE(Closed == 1 && Server->rcv_nxt == Next + 1 && Server->state == ESTABLISHED);
+        REQUIRE(Server->rcv_wnd == TCP_WND_MAX(Server));
+        REQUIRE(Count && Option(Count - 1, 2, 12));
+        goto Cleanup;
+    }
     if (Scenario == 2)
     {
         struct tcp_hdr *Header;
@@ -511,7 +545,7 @@ Cleanup:
         tcp_abandon(tcp_tw_pcbs, 0);
     if (Listener)
         tcp_close(Listener);
-    Alternatives = FailRoutes = RouteErrors = 0;
+    Alternatives = FailRoutes = RouteErrors = Refuse = 0;
     Client = Server = NULL;
     ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
     ok(!Allocations, "%u live allocations\n", Allocations);
@@ -530,5 +564,7 @@ TestMptcpPackets(void)
     ExercisePaths(2);
     ExercisePaths(3);
     ExercisePaths(4);
+    ExercisePaths(5);
+    ExercisePaths(6);
     InterlockedExchange(&Busy, 0);
 }

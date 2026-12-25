@@ -54,6 +54,16 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(Flows[0].InFlight == 3 && Flows[0].Credit == 97);
     STEP(MpSubflowAck(Flows, 2, 0, 3, 10));
     STEP(Flows[0].InFlight == 0 && Flows[0].Credit == 101);
+    {
+        MP_CONNECTION Source = *Client, Target = *Server;
+        MP_SUBFLOW Path = Flows[0];
+        MP_COVERAGE Ranges = {0};
+
+        STEP(MpMap(&Source, &Path, Data + 3, 2, 1, &Retry));
+        STEP(!MpReadPrimary(&Target, &Ranges, &Retry, Data + 3, 1, Target.ReceiveNext, 0));
+        STEP(MpReadPrimary(&Target, &Ranges, &Retry, Data + 3, 2, Target.ReceiveNext, 0));
+        STEP(Ranges.Fin && Ranges.Highest == Target.ReceiveNext + 3);
+    }
     Flows[1].LocalId = 1;
     STEP(MpJoin(Client, &Flows[1], NULL, &Syn));
     for (USHORT Split = 0; Split <= Syn.Size; Split++)
