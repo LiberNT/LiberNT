@@ -558,7 +558,7 @@ ResolveIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, PIP_INTERFACE Ingr
     if (Address >> 24 == 127)
         return LocalHop();
     Owner = AddrLocateInterface(Destination);
-    if (Owner && IsInterfaceAddress(Owner, Destination))
+    if (Owner && (!Interface || Owner == Interface) && IsInterfaceAddress(Owner, Destination))
     {
         IPDereferenceInterface(Owner);
         return LocalHop();

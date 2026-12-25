@@ -46,6 +46,13 @@ static VOID CheckLocal(void)
     GetInterfaceSourceAddress(Hop->Interface, &Adapter.Unicast, &Hop->Address, &Source);
     ASSERT(AddrIsEqual(&Source, &Adapter.Unicast));
     NBDereferenceNeighbor(Hop);
+    IP_INTERFACE Other = {0};
+    Other.Registered = TRUE;
+    Hop = RouteIPv4(&Adapter.Unicast, &Other, 0);
+    ASSERT(!Hop && !References);
+    Hop = RouteIPv4(&Adapter.Unicast, &Adapter, 0);
+    ASSERT(Hop == Hops && !References);
+    NBDereferenceNeighbor(Hop);
     IP_ADDRESS Alias = {0};
     AddrInitIPv4(&Alias, DH2N(0x7f000002));
     Hop = RouteIPv4(&Alias, NULL, 0);

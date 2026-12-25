@@ -153,6 +153,16 @@ CheckRoutes(VOID)
     CheckSelection(&Target, Gateways, NULL, -1, TRUE);
     CheckSelection(&Target, Gateways, &Links[0], 1, FALSE);
     CheckSelection(&Target, Gateways, &Links[1], 0, FALSE);
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+        Held = RouteIPv4(&Links[1 - i].Unicast, &Links[i], 0);
+        KeLowerIrql(Irql);
+        ok(Held && Held->Interface == &Links[i] && AddrIsEqual(&Held->Address, &Gateways[i]),
+           "Local destination bypassed interface %lu\n", Links[i].Index);
+        if (Held)
+            NBDereferenceNeighbor(Held);
+    }
     Status = RouterSetRouteMetricV4(&Links[1], 0, 0, Gateways[1].Address.IPv4Address, 2);
     ok(Status == STATUS_SUCCESS, "Change route metric returned %08lx\n", Status);
     CheckSelection(&Target, Gateways, NULL, 0, FALSE);
