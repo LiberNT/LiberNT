@@ -116,6 +116,15 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(!MpReadMapping(Server, &Retry, Data + 3, 5, &Map));
     STEP(MpReadMapping(Server, &Second, Data + 3, 5, &Map));
     STEP(Map.Relative == 4 && Map.Length == 6 && Map.Fin);
+    STEP(MpSendInfinite(Client, &Out));
+    STEP(Out.Size == 18 && MpReadInfinite(Server, &Out));
+    Out.Bytes[15] ^= 1;
+    STEP(!MpReadInfinite(Server, &Out));
+    Client->Checksum = Server->Checksum = 1;
+    STEP(MpSendInfinite(Client, &Out));
+    STEP(Out.Size == 20 && MpReadInfinite(Server, &Out));
+    Out.Bytes[19] = 1;
+    STEP(!MpReadInfinite(Server, &Out));
 #undef STEP
     return TRUE;
 }

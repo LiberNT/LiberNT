@@ -488,6 +488,32 @@ Expand(const uint8_t *Bytes, int Wide, uint64_t Reference)
 }
 
 int
+MpSendInfinite(const MP_CONNECTION *Connection, MP_OPTION *Output)
+{
+    Output->Size = 0;
+    if (Connection->State != MpEstablished)
+        return 0;
+    Encode(Output, Connection->Checksum ? 20 : 18, MP_DSS, MP_MAP | MP_DSN64);
+    WriteNumber(Output->Bytes + 4, Connection->SendUna, 8);
+    WriteNumber(Output->Bytes + 12, Connection->SendUna - Connection->Local.Initial, 4);
+    memset(Output->Bytes + 16, 0, Output->Size - 16);
+    return 1;
+}
+
+int
+MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input)
+{
+    uint64_t Sequence;
+
+    if (Connection->State != MpEstablished || !Decode(Input, Connection->Checksum ? 20 : 18, MP_DSS) ||
+        Input->Bytes[3] != (MP_MAP | MP_DSN64) || ReadNumber(Input->Bytes + 16, Input->Size - 16))
+        return 0;
+    Sequence = ReadNumber(Input->Bytes + 4, 8);
+    return Connection->ReceiveNext - Sequence <= INT32_MAX &&
+           ReadNumber(Input->Bytes + 12, 4) == (uint32_t)(Sequence - Connection->Remote.Initial);
+}
+
+int
 MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping)
 {
     MP_MAPPING Map = {0};

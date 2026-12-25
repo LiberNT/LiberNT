@@ -101,6 +101,8 @@ int MpJoinAcknowledged(const MP_CONNECTION *Connection, MP_SUBFLOW *Flow);
 int MpSubflowAck(MP_SUBFLOW *Flows, size_t Count, size_t Index, uint32_t Bytes, uint16_t Mss);
 MP_SUBFLOW *MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size);
 int MpMap(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
+int MpSendInfinite(const MP_CONNECTION *Connection, MP_OPTION *Output);
+int MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input);
 int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
 int MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size);
