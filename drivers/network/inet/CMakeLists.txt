@@ -7,6 +7,7 @@ spec2def(tcpip.sys tcpip.spec)
 
 add_library(tcpip MODULE
     control.c
+    bindings.c
     entities.c
     tables.c
     links.c

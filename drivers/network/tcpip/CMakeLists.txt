@@ -20,7 +20,6 @@ list(APPEND SOURCE
     datalink/lan.c
     tcpip/dispatch.c
     tcpip/echoreply.c
-    tcpip/fileobjs.c
     tcpip/icmp.c
     include/precomp.h)
 

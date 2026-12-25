@@ -222,7 +222,7 @@ typedef struct _ADDRESS_FILE {
 
 /* Structure used to search through Address Files */
 typedef struct _AF_SEARCH {
-    PLIST_ENTRY Next;       /* Next address file to check */
+    ULONG64 After, Through; /* Publication range for one delivery */
     PIP_ADDRESS Address;    /* Pointer to address to be found */
     USHORT Port;            /* Network port */
     USHORT Protocol;        /* Protocol number */

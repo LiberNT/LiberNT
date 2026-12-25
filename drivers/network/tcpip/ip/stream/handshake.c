@@ -489,7 +489,9 @@ TCPPostListen(PCONNECTION_ENDPOINT Connection, PTDI_REQUEST_KERNEL Parameters,
         BOOLEAN Multipath = ReadBooleanAcquire(&Connection->Multipath);
 
         LockObject(File);
-        if (!File->Listener)
+        if (!File->Sharers)
+            Status = STATUS_INVALID_CONNECTION;
+        else if (!File->Listener)
             Status = CreateListener(File, Multipath);
         else if (MpTcpListenerMatches(File->Listener->SocketContext, Multipath))
             Status = STATUS_SUCCESS;
