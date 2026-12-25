@@ -13,6 +13,7 @@ extern void func_forfiles(void);
 extern void func_hostname(void);
 extern void func_hvpci(void);
 extern void func_more(void);
+extern void func_more_bom_only(void);
 extern void func_reg(void);
 extern void func_replace(void);
 extern void func_robocopy(void);
@@ -48,6 +49,7 @@ const struct test winetest_testlist[] =
     { "hostname", func_hostname },
     { "hvpci", func_hvpci },
     { "more", func_more },
+    { "more_bom_only", func_more_bom_only },
     { "reg", func_reg },
     { "replace", func_replace },
     { "robocopy", func_robocopy },

@@ -1133,3 +1133,57 @@ START_TEST(more)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(more_bom_only)
+{
+    static const BYTE BomOnly[] = { 0xFF, 0xFE };
+    static const BYTE BomNul[] = { 0xFF, 0xFE, 0, 0 };
+    static const BYTE BomLf[] = { 0xFF, 0xFE, '\n', 0 };
+    static const BYTE BomOdd[] = { 0xFF, 0xFE, 'a' };
+    static const MORE_TEST Files[] =
+    {
+        { L"bom.txt", NULL, 0, "\r\n", "" },
+        { L"/E +0 bom.txt", NULL, 0, "\r\n", "" },
+        { L"/E +1 bom.txt", NULL, 0, "", "" },
+        { L"/E /S bom.txt", NULL, 0, "\r\n", "" },
+        { L"empty.txt", NULL, 0, "", "" },
+        { L"nul.txt", NULL, 0, "\r\n", "" },
+        { L"lf.txt", NULL, 0, "\r\n", "" },
+        { L"odd.txt", NULL, 0, "\r\n", "" },
+        { L"wide.txt", NULL, 0, "alpha\r\nbeta\r\n", "" },
+        { L"/E +1 wide.txt", NULL, 0, "beta\r\n", "" },
+    };
+    static const MORE_BYTES_TEST Streams[] =
+    {
+        { L"", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"/E +0", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"/E +1", BomOnly, sizeof(BomOnly), 0, "", "" },
+        { L"/E /S", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"", BomOnly, 0, 0, "", "" },
+        { L"", BomNul, sizeof(BomNul), 0, "\r\n", "" },
+        { L"", BomLf, sizeof(BomLf), 0, "\r\n", "" },
+        { L"", BomOdd, sizeof(BomOdd), 0, "\r\n", "" },
+        { L"", Utf16, sizeof(Utf16), 0, "alpha\r\nbeta\r\n", "" },
+        { L"/E +1", Utf16, sizeof(Utf16), 0, "beta\r\n", "" },
+    };
+    WCHAR Current[MAX_PATH];
+    DWORD Length;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "Cannot enter the test folder '%ls'\n", Folder);
+    if (Entered && MakeData(L"bom.txt", BomOnly, sizeof(BomOnly)) &&
+        MakeData(L"empty.txt", "", 0) && MakeData(L"nul.txt", BomNul, sizeof(BomNul)) &&
+        MakeData(L"lf.txt", BomLf, sizeof(BomLf)) && MakeData(L"odd.txt", BomOdd, sizeof(BomOdd)) &&
+        MakeData(L"wide.txt", Utf16, sizeof(Utf16)))
+    {
+        RunCases(Files, ARRAYSIZE(Files));
+        RunByteCases(Streams, ARRAYSIZE(Streams));
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
