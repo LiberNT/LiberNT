@@ -2173,6 +2173,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    PTHREADINFO pti;
    BOOL MenuChanged;
    BOOL bUnicodeWindow;
+   ULONG cbWndExtra;
    PCALLPROCDATA pcpd;
 
    pti = pdeskCreated ? UserGetDesktopThread() : GetW32ThreadInfo();
@@ -2216,13 +2217,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    bUnicodeWindow =!(Cs->dwExStyle & WS_EX_SETANSICREATOR);
    Cs->dwExStyle &= ~WS_EX_SETANSICREATOR;
 
+   cbWndExtra = max(Class->cbwndExtra, 0);
+
    /* Allocate the new window */
    pWnd = (PWND) UserCreateObject( gHandleTable,
                                    pdeskCreated ? pdeskCreated : pti->rpdesk,
                                    pti,
                                   (PHANDLE)&hWnd,
                                    TYPE_WINDOW,
-                                   sizeof(WND) + Class->cbwndExtra);
+                                   sizeof(WND) + cbWndExtra);
 
    if (!pWnd)
    {
@@ -2268,7 +2271,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->hModule = Cs->hInstance;
    pWnd->style = Cs->style & ~WS_VISIBLE;
    pWnd->ExStyle = Cs->dwExStyle & ~WS_EX_LAYERED;
-   pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
+   pWnd->cbwndExtra = cbWndExtra;
    pWnd->pActCtx = acbiBuffer;
 
    if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
