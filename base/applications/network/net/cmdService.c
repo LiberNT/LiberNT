@@ -6,6 +6,7 @@
  */
 
 #include "net.h"
+#include "startwait.h"
 
 #define POLL_MS     100
 #define QUIET_MS    1000    /* a service that is this quick needs no "is stopping" */
@@ -171,7 +172,10 @@ static INT StartNamedService(INT argc, WCHAR **argv)
         CloseService(&Service);
         return Refuse(Error);
     }
-    if (WaitForService(&Service, SERVICE_RUNNING, 3522, &Status) && Status.dwCurrentState == SERVICE_RUNNING)
+    PrintMessageStringV(3522, Service.Display);
+    Error = WaitForServiceStart(Service.Service, &Status);
+    ConPuts(StdOut, L"\n");
+    if (Error == NO_ERROR && Status.dwCurrentState == SERVICE_RUNNING)
     {
         PrintDone(3524, &Service);
         CloseService(&Service);
@@ -179,8 +183,8 @@ static INT StartNamedService(INT argc, WCHAR **argv)
     }
     PrintErrorString(hModuleNetMsg, 3523, Service.Display);
     CloseService(&Service);
-    if (Status.dwCurrentState != SERVICE_STOPPED)
-        return Refuse(ERROR_SERVICE_REQUEST_TIMEOUT);
+    if (Error != NO_ERROR)
+        return Refuse(Error);
     if (Status.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR)
     {
         StringCchPrintfW(Number, ARRAYSIZE(Number), L"%lu", Status.dwServiceSpecificExitCode);
