@@ -83,6 +83,18 @@ static NTSTATUS WaitFence(D3DKMT_HANDLE Device, D3DKMT_HANDLE Fence, UINT64 Valu
     return D3DKMTWaitForSynchronizationObjectFromCpu(&Wait);
 }
 
+static NTSTATUS SignalFence(D3DKMT_HANDLE Device, D3DKMT_HANDLE Fence, UINT64 Value, BOOL Rewind)
+{
+    D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU Signal = {0};
+
+    Signal.hDevice = Device;
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray = &Fence;
+    Signal.FenceValueArray = &Value;
+    Signal.Flags.AllowFenceRewind = Rewind != FALSE;
+    return D3DKMTSignalSynchronizationObjectFromCpu(&Signal);
+}
+
 typedef struct _MARK_FIXTURE
 {
     D3DKMT_HANDLE Device;
@@ -144,6 +156,94 @@ static void TearDown(const MARK_FIXTURE *Fixture)
         CloseHandle(Fixture->Event);
 }
 
+static BOOL Ended(HANDLE Event)
+{
+    return WaitForSingleObject(Event, 0) == WAIT_OBJECT_0;
+}
+
+/* The fences of a failed device go on working: only those it had are moved to the maximum value */
+static void CheckLateFence(const MARK_FIXTURE *Fixture, ULONG Reason)
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create;
+    volatile const UINT64 *Value;
+    NTSTATUS Status;
+
+    Status = SignalFence(Fixture->Device, Fixture->Fence, 9, FALSE);
+    ok(Status == STATUS_SUCCESS, "%#lx: signal of a fence of the marked device: %#lx\n", Reason, Status);
+    ok(*Fixture->Value == ~0ull, "%#lx: the signalled fence has %#I64x\n", Reason, *Fixture->Value);
+    Status = SignalFence(Fixture->Device, Fixture->Fence, 3, FALSE);
+    ok(Status == STATUS_SUCCESS, "%#lx: signal of a fence of the marked device below its last value: %#lx\n", Reason, Status);
+    ok(*Fixture->Value == ~0ull, "%#lx: the fence signalled below its last value has %#I64x\n", Reason, *Fixture->Value);
+    Status = SignalFence(Fixture->Device, Fixture->Fence, 9, TRUE);
+    ok(Status == STATUS_SUCCESS, "%#lx: rewinding a fence of the marked device: %#lx\n", Reason, Status);
+    ok(*Fixture->Value == ~0ull, "%#lx: the rewound fence has %#I64x\n", Reason, *Fixture->Value);
+    Status = SignalFence(Fixture->Other, Fixture->OtherFence, ~0ull, FALSE);
+    ok(Status == STATUS_SUCCESS, "%#lx: signal of the maximum value: %#lx\n", Reason, Status);
+    Status = SignalFence(Fixture->Other, Fixture->OtherFence, 9, FALSE);
+    ok(Status == STATUS_INVALID_PARAMETER, "%#lx: signal after the maximum value: %#lx\n", Reason, Status);
+    ok(*Fixture->OtherValue == ~0ull, "%#lx: the fence signalled after its maximum value has %#I64x\n", Reason, *Fixture->OtherValue);
+    Status = CreateFence(Fixture->Device, &Create);
+    ok(Status == STATUS_SUCCESS, "%#lx: a fence on the marked device: %#lx\n", Reason, Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Value = Create.Info.MonitoredFence.FenceValueCPUVirtualAddress;
+    ok(*Value == 5, "%#lx: a late fence has %#I64x\n", Reason, *Value);
+    ResetEvent(Fixture->Event);
+    Status = WaitFence(Fixture->Device, Create.hSyncObject, 5, Fixture->Event);
+    ok(Status == STATUS_SUCCESS, "%#lx: a reached wait of a late fence: %#lx\n", Reason, Status);
+    ok(Ended(Fixture->Event), "%#lx: a reached wait of a late fence did not end\n", Reason);
+    ResetEvent(Fixture->Event);
+    Status = WaitFence(Fixture->Device, Create.hSyncObject, 9, Fixture->Event);
+    ok(Status == STATUS_SUCCESS, "%#lx: wait of a late fence: %#lx\n", Reason, Status);
+    ok(!Ended(Fixture->Event), "%#lx: the wait of a late fence ended early\n", Reason);
+    Status = SignalFence(Fixture->Device, Create.hSyncObject, 9, FALSE);
+    ok(Status == STATUS_SUCCESS, "%#lx: signal of a late fence: %#lx\n", Reason, Status);
+    ok(*Value == 9, "%#lx: a late fence has %#I64x after its signal\n", Reason, *Value);
+    ok(Ended(Fixture->Event), "%#lx: the signal did not end the wait of a late fence\n", Reason);
+    Status = SignalFence(Fixture->Device, Create.hSyncObject, 7, FALSE);
+    ok(Status == STATUS_INVALID_PARAMETER, "%#lx: signal of a late fence backwards: %#lx\n", Reason, Status);
+    ok(*Value == 9, "%#lx: a late fence has %#I64x after a signal backwards\n", Reason, *Value);
+    Status = SignalFence(Fixture->Device, Create.hSyncObject, 7, TRUE);
+    ok(Status == STATUS_SUCCESS, "%#lx: rewinding a late fence: %#lx\n", Reason, Status);
+    ok(*Value == 7, "%#lx: the rewound late fence has %#I64x\n", Reason, *Value);
+    DestroyFence(Create.hSyncObject);
+}
+
+/* A fence may opt out of the maximum value */
+static void CheckKeptFence(D3DKMT_HANDLE Adapter, ULONG Reason)
+{
+    const D3DKMT_HANDLE Device = CreateDevice(Adapter);
+    const HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create = {0};
+    volatile const UINT64 *Value;
+    NTSTATUS Status;
+
+    ok(Device && Event, "no device or event\n");
+    Create.hDevice = Device;
+    Create.Info.Type = D3DDDI_MONITORED_FENCE;
+    Create.Info.Flags.NoSignalMaxValueOnTdr = 1;
+    Create.Info.MonitoredFence.InitialFenceValue = 5;
+    Status = D3DKMTCreateSynchronizationObject2(&Create);
+    ok(Status == STATUS_SUCCESS, "%#lx: a fence that keeps its value: %#lx\n", Reason, Status);
+    if (NT_SUCCESS(Status))
+    {
+        Value = Create.Info.MonitoredFence.FenceValueCPUVirtualAddress;
+        Status = WaitFence(Device, Create.hSyncObject, 9, Event);
+        ok(Status == STATUS_SUCCESS, "%#lx: wait: %#lx\n", Reason, Status);
+        Status = Mark(Device, Reason);
+        ok(Status == STATUS_SUCCESS, "%#lx: mark: %#lx\n", Reason, Status);
+        ok(*Value == 5, "%#lx: the kept fence has %#I64x\n", Reason, *Value);
+        ok(!Ended(Event), "%#lx: the failure ended the wait of a kept fence\n", Reason);
+        Status = SignalFence(Device, Create.hSyncObject, 9, FALSE);
+        ok(Status == STATUS_SUCCESS, "%#lx: signal of a kept fence: %#lx\n", Reason, Status);
+        ok(*Value == 9, "%#lx: the kept fence has %#I64x after its signal\n", Reason, *Value);
+        ok(Ended(Event), "%#lx: the signal did not end the wait of a kept fence\n", Reason);
+        DestroyFence(Create.hSyncObject);
+    }
+    DestroyDevice(Device);
+    CloseHandle(Event);
+}
+
 static void CheckReason(MARK_FIXTURE *Fixture, ULONG Reason, ULONG Expected)
 {
     D3DKMT_CREATECONTEXT Context = {0};
@@ -174,6 +274,7 @@ static void CheckReason(MARK_FIXTURE *Fixture, ULONG Reason, ULONG Expected)
     Status = WaitFence(Fixture->Device, Fixture->Fence, 9, Fixture->Event);
     ok(Status == STATUS_SUCCESS, "%#lx: later wait: %#lx\n", Reason, Status);
     ok(WaitForSingleObject(Fixture->Event, 0) == WAIT_OBJECT_0, "%#lx: a later wait was not released\n", Reason);
+    CheckLateFence(Fixture, Reason);
     Context.hDevice = Fixture->Device;
     Status = D3DKMTCreateContext(&Context);
     ok(!NT_SUCCESS(Status), "%#lx: a context on the marked device: %#lx\n", Reason, Status);
@@ -192,6 +293,7 @@ static void TestReason(D3DKMT_HANDLE Adapter, ULONG Reason, ULONG Expected)
     if (SetUp(Adapter, &Fixture))
         CheckReason(&Fixture, Reason, Expected);
     TearDown(&Fixture);
+    CheckKeptFence(Adapter, Reason);
 }
 
 START_TEST(device_error)
