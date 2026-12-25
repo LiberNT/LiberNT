@@ -1708,6 +1708,10 @@ static void domdoc_properties_destroy(struct domdoc_properties *properties)
     properties->namespaces.value = NULL;
     if (properties->uri)
         IUri_Release(properties->uri);
+#ifdef __LIBERNT__
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+#endif
     free(properties);
 }
 
@@ -1738,6 +1742,10 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
 #ifdef __LIBERNT__
         pcopy->free_threaded = properties->free_threaded;
         pcopy->runtime = properties->runtime;
+        pcopy->safeopt = properties->safeopt;
+        pcopy->base_uri = properties->base_uri;
+        if (pcopy->base_uri)
+            IUri_AddRef(pcopy->base_uri);
 #endif
     }
 
@@ -3574,6 +3582,52 @@ void xslt_cleanup_security(void)
     xsltFreeSecurityPrefs(xslt_security_prefs);
     xslt_security_prefs = NULL;
 }
+
+static HRESULT xslt_check_script(IXMLDOMDocument *doc)
+{
+    IInternetHostSecurityManager *manager = NULL;
+    DWORD policy = URLPOLICY_DISALLOW;
+    IServiceProvider *provider = NULL;
+    IObjectWithSite *ows;
+    HRESULT hr;
+
+    if (SUCCEEDED(IXMLDOMDocument_QueryInterface(doc, &IID_IObjectWithSite, (void **)&ows)))
+    {
+        if (FAILED(IObjectWithSite_GetSite(ows, &IID_IServiceProvider, (void **)&provider)))
+            provider = NULL;
+        IObjectWithSite_Release(ows);
+    }
+    if (!provider)
+        return E_FAIL;
+
+    hr = IServiceProvider_QueryService(provider, &SID_SInternetHostSecurityManager,
+            &IID_IInternetHostSecurityManager, (void **)&manager);
+    IServiceProvider_Release(provider);
+    if (FAILED(hr) || !manager)
+        return E_FAIL;
+
+    hr = IInternetHostSecurityManager_ProcessUrlAction(manager, URLACTION_SCRIPT_RUN, (BYTE *)&policy,
+            sizeof(policy), NULL, 0, 0, 0);
+    IInternetHostSecurityManager_Release(manager);
+
+    return hr == S_OK && GetUrlPolicyPermissions(policy) == URLPOLICY_ALLOW ? S_OK : E_FAIL;
+}
+
+static HRESULT xslt_restrict_engine(IActiveScript *script)
+{
+    static const DWORD options = INTERFACE_USES_DISPEX | INTERFACE_USES_SECURITY_MANAGER
+            | INTERFACESAFE_FOR_UNTRUSTED_DATA;
+    IObjectSafety *safety;
+    HRESULT hr;
+
+    if (FAILED(hr = IActiveScript_QueryInterface(script, &IID_IObjectSafety, (void **)&safety)))
+        return hr;
+
+    hr = IObjectSafety_SetInterfaceSafetyOptions(safety, &IID_IActiveScriptParse, options, options);
+    IObjectSafety_Release(safety);
+
+    return hr;
+}
 #endif
 
 static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDocument *owner_doc,
@@ -3584,6 +3638,9 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
     DWORD supported, enabled = 0;
     IObjectSafety *object_safety;
     xmlNsPtr ns;
+#ifdef __LIBERNT__
+    struct xslt_access *access = ctxt->_private;
+#endif
 
     IXMLDOMDocument_QueryInterface(owner_doc, &IID_IObjectSafety, (void **)&object_safety);
     IObjectSafety_GetInterfaceSafetyOptions(object_safety, NULL, &supported, &enabled);
@@ -3614,6 +3671,15 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                  CLSID clsid;
                  HRESULT hr;
 
+#ifdef __LIBERNT__
+                 if (enabled && FAILED(xslt_check_script(owner_doc)))
+                 {
+                     WARN("Scripts are not allowed in this stylesheet.\n");
+                     access->hr = E_FAIL;
+                     break;
+                 }
+
+#endif
                  if (!(prefix = xmlGetProp(node, BAD_CAST "implements-prefix")))
                  {
                      WARN("<msxsl:script> without 'implements-prefix'.\n");
@@ -3643,9 +3709,19 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                      continue;
                  }
 
+#ifdef __LIBERNT__
+                 if (enabled && FAILED(xslt_restrict_engine(active_script)))
+                 {
+                     WARN("The script engine can't be restricted.\n");
+                     IActiveScript_Release(active_script);
+                     access->hr = E_FAIL;
+                     break;
+                 }
+#else
                  IActiveScript_QueryInterface(active_script, &IID_IObjectSafety, (void **)&object_safety);
                  IObjectSafety_SetInterfaceSafetyOptions(object_safety, NULL, enabled, enabled);
                  IObjectSafety_Release(object_safety);
+#endif
 
                  IActiveScript_QueryInterface(active_script, &IID_IActiveScriptParse, (void **)&parser);
                  IActiveScript_SetScriptSite(active_script, script_site);
@@ -3779,6 +3855,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         {
             /* push parameters to user context */
             xsltQuoteUserParams(ctxt, xslparams);
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
 
             for (i = 0; i < params->count*2; i++)
@@ -3787,6 +3868,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
         else
         {
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
         }
 

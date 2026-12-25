@@ -243,6 +243,8 @@ struct domdoc_properties
 #ifdef __LIBERNT__
     bool free_threaded;
     bool runtime;
+    DWORD safeopt;
+    IUri *base_uri;
 #endif
 };
 

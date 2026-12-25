@@ -1260,6 +1260,10 @@ static HRESULT httprequest_get_responseXML(httprequest *This, IDispatch **body)
     hr = dom_document_create(MSXML_DEFAULT, (void**)&doc);
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    dom_document_set_safety(doc, This->safeopt, This->base_uri);
+#endif
+
     hr = httprequest_get_responseText(This, &str);
     if (hr == S_OK)
     {

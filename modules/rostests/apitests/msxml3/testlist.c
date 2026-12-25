@@ -4,6 +4,7 @@
 extern void func_AttributeXml(void);
 extern void func_CDataText(void);
 extern void func_CloneNode(void);
+extern void func_DocumentSafety(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
 extern void func_SchemaHexEscape(void);
@@ -12,6 +13,7 @@ extern void func_SchemaQName(void);
 extern void func_SchemaUtf16Patterns(void);
 extern void func_SchemaWordBoundary(void);
 extern void func_SelectionRemoveAll(void);
+extern void func_StylesheetScript(void);
 extern void func_TextNodeValue(void);
 extern void func_XsltOutput(void);
 
@@ -20,6 +22,7 @@ const struct test winetest_testlist[] =
     { "AttributeXml", func_AttributeXml },
     { "CDataText", func_CDataText },
     { "CloneNode", func_CloneNode },
+    { "DocumentSafety", func_DocumentSafety },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
     { "SchemaHexEscape", func_SchemaHexEscape },
@@ -28,6 +31,7 @@ const struct test winetest_testlist[] =
     { "SchemaUtf16Patterns", func_SchemaUtf16Patterns },
     { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "SelectionRemoveAll", func_SelectionRemoveAll },
+    { "StylesheetScript", func_StylesheetScript },
     { "TextNodeValue", func_TextNodeValue },
     { "XsltOutput", func_XsltOutput },
     { 0, 0 }

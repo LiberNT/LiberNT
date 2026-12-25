@@ -24,7 +24,7 @@ START_TEST(XsltOutput)
         { "1.1", "xt", "<xt:document href='%s' method='xml'><a/></xt:document>" },
     };
     static const PCSTR Names[] = { "xsltout.xml", "xsltoutdir\\xsltout.xml" };
-    char Path[MAX_PATH], Url[MAX_PATH], Directory[MAX_PATH], Other[MAX_PATH], Element[1024], Sheet[2048];
+    char Path[MAX_PATH], Url[MAX_PATH + 16], Directory[MAX_PATH], Other[MAX_PATH + 16], Element[1024], Sheet[2048];
     IXMLDOMDocument2 *Source, *Style;
     UINT Version, Index, Name, IsUrl;
     BSTR Result;

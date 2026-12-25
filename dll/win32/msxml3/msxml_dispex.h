@@ -169,6 +169,9 @@ static inline HRESULT return_bstrn(const WCHAR *value, int len, BSTR *p)
 
 extern HRESULT dom_document_create(MSXML_VERSION class_version, void **document);
 #ifdef __LIBERNT__
+extern void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri);
+#endif
+#ifdef __LIBERNT__
 extern HRESULT dom_freethreaded_document_create(MSXML_VERSION class_version, void **document);
 
 struct dom_builder;

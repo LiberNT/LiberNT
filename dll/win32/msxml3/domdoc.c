@@ -105,10 +105,12 @@ struct domdoc
 
     /* IObjectWithSite */
     IUnknown *site;
+#ifndef __LIBERNT__
     IUri *base_uri;
 
     /* IObjectSafety */
     DWORD safeopt;
+#endif
 
     /* connection list */
     ConnectionPoint *cp_list;
@@ -481,8 +483,6 @@ static void domdoc_destroy(domdoc *doc)
 
     if (doc->site)
         IUnknown_Release(doc->site);
-    if (doc->base_uri)
-        IUri_Release(doc->base_uri);
     if (doc->moniker)
         IMoniker_Release(doc->moniker);
     if (doc->stream)
@@ -1585,7 +1585,11 @@ static HRESULT WINAPI domdoc_load(IXMLDOMDocument3 *iface, VARIANT source, VARIA
             doc->node->properties->uri = NULL;
         }
 
+#ifdef __LIBERNT__
+        hr = create_uri(doc->node->properties->base_uri, filename, &uri);
+#else
         hr = create_uri(doc->base_uri, filename, &uri);
+#endif
         if (SUCCEEDED(hr))
             hr = CreateURLMonikerEx2(NULL, uri, &mon, 0);
         if (SUCCEEDED(hr))
@@ -2981,8 +2985,32 @@ static IUri *domdoc_get_site_uri(IUnknown *site)
         uri = domdoc_get_client_site_uri(site);
     return uri ? uri : get_base_uri(site);
 }
-#endif
 
+static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
+{
+    domdoc *doc = impl_from_IObjectWithSite(iface);
+    struct domdoc_properties *properties = doc->node->properties;
+    IUnknown *site = doc->site;
+
+    TRACE("%p, %p.\n", iface, punk);
+
+    if (punk)
+        IUnknown_AddRef(punk);
+    doc->site = punk;
+    if (site)
+        IUnknown_Release(site);
+
+    if (properties->base_uri)
+    {
+        IUri_Release(properties->base_uri);
+        properties->base_uri = NULL;
+    }
+    if (punk)
+        properties->base_uri = domdoc_get_site_uri(punk);
+
+    return S_OK;
+}
+#else
 static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnknown *punk)
 {
     domdoc *doc = impl_from_IObjectWithSite(iface);
@@ -3017,14 +3045,11 @@ static HRESULT WINAPI domdoc_ObjectWithSite_SetSite(IObjectWithSite *iface, IUnk
     }
 
     doc->site = punk;
-#ifdef __LIBERNT__
-    doc->base_uri = domdoc_get_site_uri(doc->site);
-#else
     doc->base_uri = get_base_uri(doc->site);
-#endif
 
     return S_OK;
 }
+#endif
 
 static const IObjectWithSiteVtbl domdocObjectSite =
 {
@@ -3526,7 +3551,11 @@ static HRESULT WINAPI domdoc_Safety_GetInterfaceSafetyOptions(IObjectSafety *ifa
         return E_POINTER;
 
     *supported = SAFETY_SUPPORTED_OPTIONS;
+#ifdef __LIBERNT__
+    *enabled = doc->node->properties->safeopt;
+#else
     *enabled = doc->safeopt;
+#endif
 
     return S_OK;
 }
@@ -3535,13 +3564,20 @@ static HRESULT WINAPI domdoc_Safety_SetInterfaceSafetyOptions(IObjectSafety *ifa
         DWORD mask, DWORD enabled)
 {
     domdoc *doc = impl_from_IObjectSafety(iface);
+#ifdef __LIBERNT__
+    struct domdoc_properties *properties = doc->node->properties;
+#endif
 
     TRACE("%p, %s, %lx, %lx.\n", iface, debugstr_guid(riid), mask, enabled);
 
     if ((mask & ~SAFETY_SUPPORTED_OPTIONS) != 0)
         return E_FAIL;
 
+#ifdef __LIBERNT__
+    properties->safeopt = (properties->safeopt & ~mask) | (mask & enabled);
+#else
     doc->safeopt = (doc->safeopt & ~mask) | (mask & enabled);
+#endif
 
     return S_OK;
 }
@@ -3590,6 +3626,18 @@ HRESULT dom_document_create(MSXML_VERSION version, void **obj)
 }
 
 #ifdef __LIBERNT__
+void dom_document_set_safety(IXMLDOMDocument3 *iface, DWORD safeopt, IUri *base_uri)
+{
+    struct domdoc_properties *properties = impl_from_IXMLDOMDocument3(iface)->node->properties;
+
+    if (base_uri)
+        IUri_AddRef(base_uri);
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+    properties->base_uri = base_uri;
+    properties->safeopt = safeopt;
+}
+
 HRESULT dom_freethreaded_document_create(MSXML_VERSION version, void **obj)
 {
     struct domnode *node;
