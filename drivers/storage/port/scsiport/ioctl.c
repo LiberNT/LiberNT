@@ -719,6 +719,12 @@ ScsiPortDeviceControl(
                 return IoCallDriver(comExt->LowerDevice, Irp);
             }
 
+            if (Irp->RequestorMode != KernelMode)
+            {
+                status = STATUS_ACCESS_DENIED;
+                break;
+            }
+
             PDUMP_POINTERS dumpPointers = Irp->AssociatedIrp.SystemBuffer;
             if (!VerifyIrpOutBufferSize(Irp, sizeof(*dumpPointers)))
             {
@@ -726,6 +732,7 @@ ScsiPortDeviceControl(
                 break;
             }
 
+            RtlZeroMemory(dumpPointers, sizeof(*dumpPointers));
             dumpPointers->DeviceObject = DeviceObject;
             /* More data.. ? */
 
