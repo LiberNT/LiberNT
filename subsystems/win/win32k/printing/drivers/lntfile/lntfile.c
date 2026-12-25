@@ -321,7 +321,7 @@ LntFileWritef(PLNTFILE_PDEV ppdev, PCSTR pszFormat, ...)
     if (FAILED(StringCchVPrintfExA(szBuffer, ARRAYSIZE(szBuffer), NULL, &cchRemaining, 0, pszFormat, args)))
         ppdev->bWriteFailed = TRUE;
     else
-        LntFileWrite(ppdev, szBuffer, (DWORD)(ARRAYSIZE(szBuffer) - 1 - cchRemaining));
+        LntFileWrite(ppdev, szBuffer, (DWORD)(ARRAYSIZE(szBuffer) - cchRemaining));
     va_end(args);
 }
 
@@ -584,8 +584,8 @@ DrvSendPage(SURFOBJ* pso)
             return FALSE;
         }
 
-        LntFileWritef(ppdev, "<< /Length %lu >>\nstream\n", (ULONG)(ARRAYSIZE(szContent) - 1 - cchRemaining));
-        LntFileWrite(ppdev, szContent, (DWORD)(ARRAYSIZE(szContent) - 1 - cchRemaining));
+        LntFileWritef(ppdev, "<< /Length %lu >>\nstream\n", (ULONG)(ARRAYSIZE(szContent) - cchRemaining));
+        LntFileWrite(ppdev, szContent, (DWORD)(ARRAYSIZE(szContent) - cchRemaining));
         LntFileWritef(ppdev, "endstream\nendobj\n");
     }
 

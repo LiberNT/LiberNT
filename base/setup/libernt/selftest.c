@@ -725,6 +725,8 @@ SelfTestFileSecurity(
         { L"Windows\\system32\\config\\SELFTEST", FALSE },
         { L"Windows\\system32\\selftest.dll", FALSE },
         { L"Windows\\system32\\d3dcompiler_43.dll", FALSE },
+        { L"Windows\\system32\\spool", TRUE },
+        { L"Windows\\system32\\spool\\PRINTERS", TRUE },
         { L"Program Files", TRUE },
         { L"Program Files\\SelfTest", TRUE },
         { L"Program Files\\SelfTest\\app.exe", FALSE },
