@@ -10,6 +10,7 @@ extern void func_comp_oem_case(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_find(void);
+extern void func_find_text_detection(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
 extern void func_hvpci(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "find", func_find },
+    { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },
     { "hvpci", func_hvpci },
