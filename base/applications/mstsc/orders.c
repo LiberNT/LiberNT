@@ -1448,6 +1448,8 @@ process_orders(STREAM s, uint16 num_orders)
 
 				default:
 					unimpl("order %d\n", os->order_type);
+					if (order_flags & RDP_ORDER_BOUNDS)
+						ui_reset_clip();
 					return;
 			}
 
