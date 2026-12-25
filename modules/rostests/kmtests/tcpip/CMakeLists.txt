@@ -5,6 +5,7 @@ include_directories(../include)
 set(tcpip_root "${REACTOS_SOURCE_DIR}/drivers/network/tcpip")
 add_library(tcpip_route_test OBJECT
     ${tcpip_root}/ip/ipv4/route.c
+    ${tcpip_root}/ip/ipv4/selector.c
     ${tcpip_root}/ip/ipv4/neighbor.c
     ecmp.c)
 add_dependencies(tcpip_route_test xdk bugcodes)

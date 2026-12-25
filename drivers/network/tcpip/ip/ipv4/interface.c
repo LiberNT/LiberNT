@@ -193,35 +193,6 @@ AddrLocateInterface(PIP_ADDRESS Address)
 }
 
 PIP_INTERFACE
-GetDefaultInterface(VOID)
-{
-    PLIST_ENTRY Link;
-    PIP_INTERFACE Best = NULL;
-    ULONG Metric = MAXULONG;
-    KIRQL Irql;
-
-    KeAcquireSpinLock(&InterfaceListLock, &Irql);
-    for (Link = InterfaceListHead.Flink; Link != &InterfaceListHead; Link = Link->Flink)
-    {
-        PIP_INTERFACE Candidate = CONTAINING_RECORD(Link, IP_INTERFACE, ListEntry);
-        ULONG Cost;
-
-        if (!IsInterfaceOperational(Candidate))
-            continue;
-        Cost = Candidate == Loopback ? MAXULONG : IPInterfaceMetric(Candidate);
-        if (!Best || Cost < Metric)
-        {
-            Best = Candidate;
-            Metric = Cost;
-        }
-    }
-    if (Best && !IPReferenceInterface(Best))
-        Best = NULL;
-    KeReleaseSpinLock(&InterfaceListLock, Irql);
-    return Best;
-}
-
-PIP_INTERFACE
 FindOnLinkInterface(PIP_ADDRESS Address)
 {
     PLIST_ENTRY Link;
@@ -252,33 +223,6 @@ FindOnLinkInterface(PIP_ADDRESS Address)
         Best = NULL;
     KeReleaseSpinLock(&NetTableListLock, Irql);
     return Best;
-}
-
-PIP_INTERFACE GetMulticastInterface(ULONG Selector)
-{
-    ULONG HostSelector = DN2H(Selector);
-    PIP_INTERFACE Interface = NULL;
-    KIRQL OldIrql;
-    PIP_NTE Nte;
-    IF_LIST_ITER(CurrentIF);
-
-    if (!Selector) return GetDefaultInterface();
-    if (HostSelector >= 0x01000000) {
-        TcpipAcquireSpinLock(&NetTableListLock, &OldIrql);
-        Nte = NteFindAddress(NULL, Selector, TRUE);
-        if (Nte && IPReferenceInterface(Nte->Interface)) Interface = Nte->Interface;
-        TcpipReleaseSpinLock(&NetTableListLock, OldIrql);
-        return Interface;
-    }
-    TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
-    ForEachInterface(CurrentIF) {
-        if (CurrentIF->Index == HostSelector) {
-            if (IPReferenceInterface(CurrentIF)) Interface = CurrentIF;
-            break;
-        }
-    } EndFor(CurrentIF);
-    TcpipReleaseSpinLock(&InterfaceListLock, OldIrql);
-    return Interface;
 }
 
 BOOLEAN IsInterfaceOperational(PIP_INTERFACE Interface)

@@ -8,8 +8,11 @@
 #include <kmt_test.h>
 #include "precomp.h"
 #include <icmp.h>
+#include <nldef.h>
 
 PIP_INTERFACE Loopback;
+LIST_ENTRY InterfaceListHead, NetTableListHead;
+KSPIN_LOCK InterfaceListLock, NetTableListLock;
 static IP_INTERFACE Links[2];
 static UCHAR Placement[4096];
 static LONG Active, References;
@@ -75,8 +78,13 @@ BOOLEAN IsInterfaceOnLink(PIP_INTERFACE Interface, PIP_ADDRESS Address)
 }
 
 PIP_INTERFACE FindOnLinkInterface(PIP_ADDRESS Address) { return NULL; }
-PIP_INTERFACE GetDefaultInterface(VOID) { Unexpected++; return NULL; }
-PIP_INTERFACE GetMulticastInterface(ULONG Selector) { Unexpected++; return NULL; }
+PIP_INTERFACE IPLocateInterfaceByIndex(ULONG Index)
+{
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+        if (Links[i].Index == Index && IPReferenceInterface(&Links[i]))
+            return &Links[i];
+    return NULL;
+}
 VOID TiSignalChange(VOID) { Changes++; }
 VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination) { Unexpected++; }
 VOID PathUnreachable(PIP_INTERFACE Interface, ULONG NextHop) { Unexpected++; }
@@ -126,6 +134,64 @@ CheckSelection(PIP_ADDRESS Target, PIP_ADDRESS Gateways, PIP_INTERFACE Ingress, 
         trace("ECMP split %u %u\n", Counts[0], Counts[1]);
         ok(Counts[0] && Counts[1], "All flows selected one gateway\n");
     }
+}
+
+static VOID
+CheckMulticast(VOID)
+{
+    IP_NTE Addresses[2] = {0};
+    PIP_INTERFACE Selected;
+    KIRQL Irql;
+
+    InitializeListHead(&InterfaceListHead);
+    InitializeListHead(&NetTableListHead);
+    KeInitializeSpinLock(&InterfaceListLock);
+    KeInitializeSpinLock(&NetTableListLock);
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        InsertTailList(&InterfaceListHead, &Links[i].ListEntry);
+        Links[i].ManualMetric = TRUE;
+        Links[i].InterfaceMetric = 10 + i;
+        Addresses[i].Interface = &Links[i];
+        Addresses[i].Unicast = Links[i].Unicast;
+        Addresses[i].DadState = i ? IpDadStatePreferred : IpDadStateTentative;
+        InsertTailList(&NetTableListHead, &Addresses[i].ListEntry);
+    }
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    Selected = GetMulticastInterface(0);
+    KeLowerIrql(Irql);
+    ok(Selected == &Links[1], "Selected a tentative IPv4 source\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    Selected = GetDefaultInterface();
+    ok(Selected == &Links[0], "Broadcast selection must work during DHCP\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    Addresses[0].DadState = IpDadStatePreferred;
+    Selected = GetMulticastInterface(0);
+    ok(Selected == &Links[0], "Lower metric ignored after address assignment\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    Selected = GetMulticastInterface(DH2N(Links[1].Index));
+    ok(Selected == &Links[1], "Explicit interface ignored\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    Selected = GetMulticastInterface(Links[1].Unicast.Address.IPv4Address);
+    ok(Selected == &Links[1], "Explicit IPv4 address ignored\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    Addresses[0].DadState = Addresses[1].DadState = IpDadStateTentative;
+    Selected = GetMulticastInterface(0);
+    ok(!Selected, "Selected multicast without a usable source\n");
+    if (Selected)
+        IPDereferenceInterface(Selected);
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        Links[i].ManualMetric = FALSE;
+        RemoveEntryList(&Links[i].ListEntry);
+        RemoveEntryList(&Addresses[i].ListEntry);
+    }
+    ok(!References, "Multicast selection leaked %ld references\n", References);
 }
 
 static VOID
@@ -214,6 +280,7 @@ TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T In
         AddrInitIPv4(&Links[i].Unicast, DH2N(0xc0000201 + i));
         WriteBooleanRelease(&Links[i].Registered, TRUE);
     }
+    CheckMulticast();
     NBStartup();
     Status = RouterStartup();
     ok(Status == STATUS_SUCCESS, "Start route table returned %08lx\n", Status);

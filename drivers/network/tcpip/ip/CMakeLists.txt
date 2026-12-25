@@ -12,6 +12,7 @@ list(APPEND SOURCE
     ipv4/icmp.c
     network/igmp.c
     ipv4/interface.c
+    ipv4/selector.c
     ipv4/source.c
     ipv4/core.c
     ipv4/destination.c
