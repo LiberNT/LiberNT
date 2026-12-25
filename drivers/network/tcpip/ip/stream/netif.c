@@ -280,8 +280,7 @@ MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
     return 0;
 }
 
-/* IPv4 alias netifs deliberately have no state pointer. Their NTE still
- * identifies the physical link. The TCP core keeps the netif alive. */
+/* IPv4 aliases have no netif state pointer, so identify their link through the NTE. */
 static BOOLEAN
 OnInterface(struct netif *Netif, PIP_INTERFACE Interface)
 {

@@ -300,8 +300,7 @@ MpTcpDataFin(struct tcp_pcb *Pcb, int TcpFin)
 
     if (!State || State->Paths)
         return TcpFin;
-    /* A mapped DATA_FIN consumes one DSN, even when this subflow stays
-     * open. Wait for TCP to close any gap before acknowledging the FIN. */
+    /* DATA_FIN consumes one DSN even when the TCP subflow stays open. */
     if (!State->Connection.ReceiveFin && State->Coverage.Fin)
     {
         MP_CONNECTION *Connection = &State->Connection;

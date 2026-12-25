@@ -237,8 +237,7 @@ Advertise(MP_PRIMARY *State, struct tcp_pcb *Pcb)
             if (LocalId(State, &Address) != i + 1)
                 continue;
         }
-        /* A peer can join as soon as the advertisement leaves. Start
-         * tracking primary writes before any can race the incoming SYN. */
+        /* Track primary writes before an incoming MP_JOIN can race them. */
         if (!EnablePaths(State, Pcb))
             return;
         Size = IP_IS_V6_VAL(Local->Address) ? 16 : 4;
@@ -442,8 +441,7 @@ MpDetachPath(MP_LEG *Leg)
 
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     LWIP_ASSERT("detached", !Leg->Pcb);
-    /* Slot numbers are reusable. Invalidate the old TCP sequence ranges
-     * without losing the fact that their DSNs have already been assigned. */
+    /* A replacement subflow reuses the slot but starts a new TCP sequence space. */
     for (MP_TX *Tx = Paths->Head; Tx && Tx->Started; Tx = Tx->Next)
         Tx->Sent &= (u8_t)~(1U << Leg->Index);
     for (unsigned i = 0; Leg->Index && i < LWIP_ARRAYSIZE(State->Remote); ++i)
