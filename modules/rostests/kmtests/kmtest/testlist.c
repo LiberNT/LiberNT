@@ -145,6 +145,7 @@ KMT_TESTFUNC Test_RtlStrSafe;
 KMT_TESTFUNC Test_RtlUnicodeString;
 KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
+KMT_TESTFUNC Test_TcpIpEcmp;
 KMT_TESTFUNC Test_TcpIpMptcp;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
@@ -293,6 +294,7 @@ const KMT_TEST TestList[] =
     { "RtlStrSafe",                   Test_RtlStrSafe },
     { "RtlUnicodeString",             Test_RtlUnicodeString },
     { "TcpIpTdi",                     Test_TcpIpTdi },
+    { "TcpIpEcmp",                    Test_TcpIpEcmp },
     { "TcpIpMptcp",                   Test_TcpIpMptcp },
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },

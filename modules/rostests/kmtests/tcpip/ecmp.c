@@ -1,0 +1,228 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exercise the IPv4 route table and neighbor cache on controlled links
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <kmt_test.h>
+#include "precomp.h"
+#include <icmp.h>
+
+PIP_INTERFACE Loopback;
+static IP_INTERFACE Links[2];
+static UCHAR Placement[4096];
+static LONG Active, References;
+static UINT Changes, Unexpected;
+
+BOOLEAN IPReferenceInterface(PIP_INTERFACE Interface)
+{
+    if (!ExAcquireRundownProtection(&Interface->Rundown))
+        return FALSE;
+    InterlockedIncrement(&References);
+    return TRUE;
+}
+
+VOID IPDereferenceInterface(PIP_INTERFACE Interface)
+{
+    LONG Remaining = InterlockedDecrement(&References);
+
+    ASSERT(Remaining >= 0);
+    ExReleaseRundownProtection(&Interface->Rundown);
+}
+
+BOOLEAN AddrIsEqual(PIP_ADDRESS Left, PIP_ADDRESS Right)
+{
+    return Left->Type == Right->Type && Left->Address.IPv4Address == Right->Address.IPv4Address;
+}
+
+BOOLEAN AddrIsUnspecified(PIP_ADDRESS Address)
+{
+    return !Address->Address.IPv4Address;
+}
+
+BOOLEAN IsInterfaceOperational(PIP_INTERFACE Interface)
+{
+    return ReadBooleanAcquire(&Interface->Registered);
+}
+
+BOOLEAN IsInterfaceAddress(PIP_INTERFACE Interface, PIP_ADDRESS Address)
+{
+    return AddrIsEqual(&Interface->Unicast, Address);
+}
+
+PIP_INTERFACE IPLocateUnicastInterface(PIP_ADDRESS Address)
+{
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+        if (IsInterfaceAddress(&Links[i], Address) && IPReferenceInterface(&Links[i]))
+            return &Links[i];
+    return NULL;
+}
+
+PIP_INTERFACE AddrLocateInterface(PIP_ADDRESS Address)
+{
+    return IPLocateUnicastInterface(Address);
+}
+
+BOOLEAN IsInterfaceBroadcast(PIP_INTERFACE Interface, PIP_ADDRESS Address)
+{
+    return Address->Address.IPv4Address == MAXULONG;
+}
+
+BOOLEAN IsInterfaceOnLink(PIP_INTERFACE Interface, PIP_ADDRESS Address)
+{
+    return FALSE;
+}
+
+PIP_INTERFACE FindOnLinkInterface(PIP_ADDRESS Address) { return NULL; }
+PIP_INTERFACE GetDefaultInterface(VOID) { Unexpected++; return NULL; }
+PIP_INTERFACE GetMulticastInterface(ULONG Selector) { Unexpected++; return NULL; }
+VOID TiSignalChange(VOID) { Changes++; }
+VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination) { Unexpected++; }
+VOID PathUnreachable(PIP_INTERFACE Interface, ULONG NextHop) { Unexpected++; }
+
+BOOLEAN ARPTransmit(PIP_ADDRESS Address, PVOID HardwareAddress, PIP_INTERFACE Interface)
+{
+    Unexpected++;
+    return FALSE;
+}
+
+static VOID
+CheckSelection(PIP_ADDRESS Target, PIP_ADDRESS Gateways, PIP_INTERFACE Ingress, INT Expected, BOOLEAN Remember)
+{
+    UINT Counts[2] = {0};
+    UINT Different = 0, Invalid = 0;
+
+    for (UINT i = 0; i < RTL_NUMBER_OF(Placement); ++i)
+    {
+        ULONG Flow = RouteFlowKey(0, IPPROTO_TCP, WH2N((USHORT)(i + 1)), WH2N(443));
+        PNEIGHBOR_CACHE_ENTRY Hop = Ingress ? RouteForwardIPv4(Target, Ingress, Flow) : RouteIPv4(Target, NULL, Flow);
+
+        if (Hop)
+        {
+            UINT Index = Hop->Interface == &Links[0] ? 0 : 1;
+
+            if (Hop->Interface != &Links[Index] || !AddrIsEqual(&Hop->Address, &Gateways[Index]))
+                Invalid++;
+            else
+                Counts[Index]++;
+            if (Remember)
+                Placement[i] = (UCHAR)Index;
+            else if (Expected < 0 && Placement[i] != Index)
+                Different++;
+            NBDereferenceNeighbor(Hop);
+        }
+        else
+            Invalid++;
+    }
+    ok(!Invalid, "%u missing or incorrect next hops\n", Invalid);
+    ok(!Different, "%u flows changed after reinstalling equal routes\n", Different);
+    if (Expected >= 0)
+    {
+        ok(Counts[Expected] == RTL_NUMBER_OF(Placement), "%u flows on expected link %d\n", Counts[Expected], Expected);
+    }
+    else
+    {
+        trace("ECMP split %u %u\n", Counts[0], Counts[1]);
+        ok(Counts[0] && Counts[1], "All flows selected one gateway\n");
+    }
+}
+
+static VOID
+CheckRoutes(VOID)
+{
+    IP_ADDRESS Zero = {0}, Target = {0}, Gateways[2] = {0};
+    PNEIGHBOR_CACHE_ENTRY Held;
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    AddrInitIPv4(&Zero, 0);
+    AddrInitIPv4(&Target, DH2N(0xcb007109));
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        AddrInitIPv4(&Gateways[i], DH2N(i ? 0x0ad51c27 : 0x0a000001));
+        Status = RouterCreateRoute(&Zero, &Zero, &Gateways[i], &Links[i], 1);
+        ok(Status == STATUS_SUCCESS, "Create gateway returned %08lx\n", Status);
+        if (!NT_SUCCESS(Status))
+            return;
+        Status = RouterCreateRoute(&Zero, &Zero, &Gateways[i], &Links[i], 1);
+        ok(Status == STATUS_DUPLICATE_OBJECTID, "Duplicate gateway returned %08lx\n", Status);
+    }
+    ok(CountFIBs(NULL) == 2, "Two distinct routes expected\n");
+    ok(Changes == 2, "Expected two routing notifications, got %u\n", Changes);
+    CheckSelection(&Target, Gateways, NULL, -1, TRUE);
+    CheckSelection(&Target, Gateways, &Links[0], 1, FALSE);
+    CheckSelection(&Target, Gateways, &Links[1], 0, FALSE);
+    Status = RouterSetRouteMetricV4(&Links[1], 0, 0, Gateways[1].Address.IPv4Address, 2);
+    ok(Status == STATUS_SUCCESS, "Change route metric returned %08lx\n", Status);
+    CheckSelection(&Target, Gateways, NULL, 0, FALSE);
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    Held = RouteTransportIPv4(&Target, Links[1].Unicast.Address.IPv4Address, IPPROTO_TCP, WH2N(80), WH2N(443));
+    KeLowerIrql(Irql);
+    ok(Held && Held->Interface == &Links[1], "Bound source did not constrain the route\n");
+    Status = RouterRemoveRoute(&Links[1], &Zero, &Zero, &Gateways[1]);
+    ok(Status == STATUS_SUCCESS, "Remove gateway returned %08lx\n", Status);
+    NBDestroyNeighborsForInterface(&Links[1]);
+    if (Held)
+    {
+        ok(Held->Removed && AddrIsEqual(&Held->Address, &Gateways[1]), "Pinned gateway lost on removal\n");
+        NBDereferenceNeighbor(Held);
+    }
+    ok(References == 1, "One interface reference expected, got %ld\n", References);
+    CheckSelection(&Target, Gateways, NULL, 0, FALSE);
+    RouterRemoveRoutesForInterface(&Links[0]);
+    ok(!CountFIBs(NULL), "Removed routes still present\n");
+    for (UINT i = RTL_NUMBER_OF(Links); i; --i)
+    {
+        Status = RouterCreateRoute(&Zero, &Zero, &Gateways[i - 1], &Links[i - 1], 1);
+        ok(Status == STATUS_SUCCESS, "Reinstall gateway returned %08lx\n", Status);
+    }
+    CheckSelection(&Target, Gateways, NULL, -1, FALSE);
+}
+
+KMT_MESSAGE_HANDLER TestEcmp;
+
+NTSTATUS
+TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T InLength, PSIZE_T OutLength)
+{
+    NTSTATUS Status;
+    LONG Previous;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Previous = InterlockedCompareExchange(&Active, 1, 0);
+    if (Previous)
+        return STATUS_DEVICE_BUSY;
+    ASSERT(!Previous);
+    Changes = Unexpected = 0;
+    RtlZeroMemory(Links, sizeof(Links));
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        ExInitializeRundownProtection(&Links[i].Rundown);
+        Links[i].Index = i ? 106 : 2;
+        Links[i].AddressLength = 6;
+        Links[i].Forwarding = TRUE;
+        AddrInitIPv4(&Links[i].Unicast, DH2N(0xc0000201 + i));
+        WriteBooleanRelease(&Links[i].Registered, TRUE);
+    }
+    NBStartup();
+    Status = RouterStartup();
+    ok(Status == STATUS_SUCCESS, "Start route table returned %08lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        CheckRoutes();
+        Status = RouterShutdown();
+        ok(Status == STATUS_SUCCESS, "Stop route table returned %08lx\n", Status);
+    }
+    NBShutdown();
+    ok(!References, "%ld interface references remain\n", References);
+    ok(!Unexpected, "%u unexpected callbacks\n", Unexpected);
+    for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
+    {
+        WriteBooleanRelease(&Links[i].Registered, FALSE);
+        if (!References)
+            ExWaitForRundownProtectionRelease(&Links[i].Rundown);
+    }
+    Previous = InterlockedExchange(&Active, 0);
+    ASSERT(Previous == 1);
+    return STATUS_SUCCESS;
+}

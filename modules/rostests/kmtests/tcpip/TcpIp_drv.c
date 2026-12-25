@@ -8,6 +8,7 @@
 #include <kmt_test.h>
 #include "tcpip.h"
 
+extern KMT_MESSAGE_HANDLER TestEcmp;
 extern KMT_MESSAGE_HANDLER TestMptcp;
 extern KMT_MESSAGE_HANDLER TestTdi;
 extern KMT_MESSAGE_HANDLER TestConnect;
@@ -19,6 +20,7 @@ static struct
     PKMT_MESSAGE_HANDLER Handler;
 } MessageHandlers[] =
 {
+    { IOCTL_TEST_ECMP,      TestEcmp },
     { IOCTL_TEST_MPTCP,     TestMptcp },
     { IOCTL_TEST_TDI,       TestTdi },
     { IOCTL_TEST_CONNECT,   TestConnect },
