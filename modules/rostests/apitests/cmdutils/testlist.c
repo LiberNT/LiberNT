@@ -28,6 +28,7 @@ extern void func_replace(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_sort(void);
+extern void func_sort_file_output(void);
 extern void func_subst(void);
 extern void func_takeown(void);
 extern void func_where_environment(void);
@@ -77,6 +78,7 @@ const struct test winetest_testlist[] =
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "sort", func_sort },
+    { "sort_file_output", func_sort_file_output },
     { "subst", func_subst },
     { "takeown", func_takeown },
     { "where_environment", func_where_environment },
