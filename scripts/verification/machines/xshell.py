@@ -760,6 +760,19 @@ def create_overlay(base_image, overlay):
     return overlay_info
 
 
+def payload_args():
+    """Optional read/write FAT payload drive, attached when XSHELL_PAYLOAD_IMAGE
+    names an existing host image. Used to deliver large trees (e.g. the LiberNT
+    system32 set) at block-device speed instead of reverse-xshell upload."""
+    image = os.environ.get("XSHELL_PAYLOAD_IMAGE", "").strip()
+    if not image or not Path(image).exists():
+        return []
+    # IDE has no read-only hard-disk mode in QEMU ("Block node is read-only"
+    # at startup); snapshot=on gives the same protection — guest writes land
+    # in a throwaway temporary overlay, the host image is never modified.
+    return ["-drive", f"file={image},if=ide,format=raw,media=disk,snapshot=on"]
+
+
 def build_qemu_command(overlay, vars_copy, serial, monitor, pidfile, memory, smp):
     return [
         "qemu-system-x86_64",
@@ -781,6 +794,7 @@ def build_qemu_command(overlay, vars_copy, serial, monitor, pidfile, memory, smp
         "usb-tablet",
         "-drive",
         f"file={overlay},if=ide,format=qcow2,media=disk",
+        *payload_args(),
         "-netdev",
         "user,id=n0,net=10.0.2.0/24",
         "-device",
@@ -960,29 +974,45 @@ Write-Output 'CONTROL-INIT-OK'
 """
 
 
-def upload_chunk_batch(encoded_chunk, first_chunk):
+def upload_chunk_batch(encoded_chunk, sequence):
+    # Each chunk lands in its own sequence-named file written with overwrite
+    # semantics, which makes the batch idempotent: after a response timeout the
+    # sender may retransmit the same chunk blindly, because a partial or
+    # complete previous execution is simply replaced. The guest extraction
+    # concatenates the sequence-sorted chunk files. Appending to one shared
+    # payload file, the previous design, could not recover from a lost
+    # response: a retransmission would double-append and corrupt the archive.
     lines = ["@echo off"]
+    target = "%USERPROFILE%\\" + REMOTE_CTRL_NAME + "\\chunk-%04d.b64" % sequence
     first_line = True
     for offset in range(0, len(encoded_chunk), UPLOAD_ECHO_LINE):
         piece = encoded_chunk[offset : offset + UPLOAD_ECHO_LINE]
-        redirection = ">" if first_chunk and first_line else ">>"
+        redirection = ">" if first_line else ">>"
         first_line = False
-        lines.append(
-            f'echo {piece} {redirection}"%USERPROFILE%\\{REMOTE_CTRL_NAME}\\payload.b64"'
-        )
+        lines.append(f'echo {piece} {redirection}"{target}"')
     lines.append("echo XSHELL_CHUNK_OK")
     return "\r\n".join(lines) + "\r\n"
+
+
+def chunk_size_script(sequence):
+    return (
+        "$ctrl = Join-Path $env:USERPROFILE '" + REMOTE_CTRL_NAME + "'\n"
+        "$f = Join-Path $ctrl 'chunk-%04d.b64'\n"
+        "if (Test-Path -LiteralPath $f) { Write-Output ('CHUNKSIZE ' + (Get-Item -LiteralPath $f).Length) }"
+        " else { Write-Output 'CHUNKSIZE 0' }\n"
+    ) % sequence
 
 
 def extract_payload_script(expected_sha256, expected_files):
     return f"""$ErrorActionPreference = 'Stop'
 $ctrl = Join-Path $env:USERPROFILE '{REMOTE_CTRL_NAME}'
 $root = Join-Path $env:USERPROFILE '{REMOTE_ROOT_NAME}'
-$b64 = Join-Path $ctrl 'payload.b64'
 $gz = Join-Path $ctrl 'payload.gz'
 $zip = Join-Path $ctrl 'payload.zip'
 $enc = [Text.Encoding]::ASCII
-$c = [IO.File]::ReadAllText($b64, $enc) -replace '\\s',''
+$chunks = Get-ChildItem -LiteralPath $ctrl -Filter 'chunk-*.b64' | Sort-Object Name
+if ($chunks.Count -eq 0) {{ throw 'no upload chunk files present' }}
+$c = (($chunks | ForEach-Object {{ [IO.File]::ReadAllText($_.FullName, $enc) }}) -join '') -replace '\\s',''
 $packed = [Convert]::FromBase64String($c)
 [IO.File]::WriteAllBytes($gz, $packed)
 $instream = [IO.File]::OpenRead($gz)
@@ -1001,7 +1031,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $root)
 $count = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force).Count
 if ($count -ne {expected_files}) {{ throw "extracted file count mismatch: $count" }}
-Remove-Item -LiteralPath $b64 -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $chunks.FullName -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $gz -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 Write-Output "UPLOAD-EXTRACT-OK files=$count sha256=$hash"
@@ -1109,7 +1139,6 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
     transcript.command("PS64 control-init", 20, out)
     if "CONTROL-INIT-OK" not in out:
         raise XshellChannelError("guest control directory initialization failed: " + out[-240:])
-    first = True
     chunks = 0
     with archive["gzip_path"].open("rb") as source:
         while True:
@@ -1117,21 +1146,74 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
             if not data:
                 break
             encoded = base64.b64encode(data).decode("ascii")
-            batch = upload_chunk_batch(encoded, first)
-            timeout = timeout_for(deadline, 45, f"upload chunk {chunks + 1}")
-            out = xs.b64cmd(batch, timeout)
-            transcript.command(f"B64 upload-chunk-{chunks + 1}", timeout, out)
-            if "XSHELL_CHUNK_OK" not in out:
-                raise XshellChannelError(f"guest upload chunk {chunks + 1} failed: {out[-240:]}")
-            first = False
+            sequence = chunks + 1
+            batch = upload_chunk_batch(encoded, sequence)
+            # overwrite-idempotency makes retransmission safe, so a response
+            # timeout is recovered rather than aborting the multi-minute
+            # upload: verify the landed byte count, then skip or resend.
+            attempts = 0
+            while True:
+                attempts += 1
+                timeout = timeout_for(deadline, 45, f"upload chunk {sequence}")
+                try:
+                    out = xs.b64cmd(batch, timeout)
+                except XshellTimeout:
+                    out = ""
+                except XshellChannelError as exc:
+                    # the guest xshell client loops forever and reconnects —
+                    # proven across full reboots in driver jobs — so a dropped
+                    # connection mid-upload is recoverable exactly like a lost
+                    # response: reconnect, verify the landed bytes, resend.
+                    transcript.event(f"channel dropped at chunk {sequence} ({exc}); reconnecting")
+                    xs.reconnect(deadline)
+                    out = ""
+                transcript.command(f"B64 upload-chunk-{sequence} (attempt {attempts})", timeout, out or "(timeout)")
+                if "XSHELL_CHUNK_OK" in out:
+                    break
+                verify_timeout = timeout_for(deadline, 20, f"chunk {sequence} size verification")
+                try:
+                    verify = xs.ps64(chunk_size_script(sequence), verify_timeout)
+                except XshellTimeout:
+                    verify = ""
+                transcript.command(f"PS64 verify-chunk-{sequence}", verify_timeout, verify or "(timeout)")
+                landed = -1
+                for line in verify.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("CHUNKSIZE "):
+                        try:
+                            landed = int(stripped.split()[1])
+                        except (IndexError, ValueError):
+                            landed = -1
+                if landed == len(encoded):
+                    break
+                if attempts >= 4:
+                    raise XshellChannelError(
+                        f"guest upload chunk {sequence} failed after {attempts} attempts "
+                        f"(landed {landed} of {len(encoded)} base64 bytes)"
+                    )
             chunks += 1
     if chunks == 0:
         raise XshellAdapterError("compressed kit archive is empty")
     script = extract_payload_script(archive["zip_sha256"], file_count)
     requested = max(120, min(600, 30 + archive["gzip_size"] // (1024 * 1024) * 2))
-    timeout = timeout_for(deadline, requested, "payload decompression and extraction")
-    out = xs.ps64(script, timeout)
-    transcript.command("PS64 extract-payload", timeout, out)
+    # extraction is idempotent — it only reads the sequenced chunk files and
+    # rewrites the payload outputs — so a lost response may be retried like
+    # the chunks themselves; the win11 lane dropped this response in flight
+    # after a perfectly healthy upload (measured 2026-12-25).
+    out = ""
+    for attempt in (1, 2, 3):
+        timeout = timeout_for(deadline, requested, "payload decompression and extraction")
+        try:
+            out = xs.ps64(script, timeout)
+        except XshellTimeout:
+            out = ""
+        except XshellChannelError as exc:
+            transcript.event(f"channel dropped during extraction ({exc}); reconnecting")
+            xs.reconnect(deadline)
+            out = ""
+        transcript.command(f"PS64 extract-payload (attempt {attempt})", timeout, out or "(timeout)")
+        if "UPLOAD-EXTRACT-OK" in out:
+            break
     if "UPLOAD-EXTRACT-OK" not in out:
         raise XshellChannelError("guest payload extraction failed: " + out[-500:])
     return chunks
