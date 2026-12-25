@@ -351,11 +351,9 @@ wmain(
     if (Label[0] != UNICODE_NULL)
         TreeMessage(IDS_FOLDER_LISTING_VOLUME, Label);
     else
-        /* FIXME: the header of a volume without a label is not verified against Windows 11 */
         TreeMessage(IDS_FOLDER_LISTING);
-    /* FIXME: Windows 11 prints a varying value of unknown meaning before the serial number */
-    if (CdfsRoot)
-        TreeMessage(IDS_VOLUME_SERIAL_CDFS, HIWORD(Serial), LOWORD(Serial));
+    if (CdfsRoot || sizeof(void *) == 8)
+        TreeMessage(IDS_VOLUME_SERIAL_SHORT, HIWORD(Serial), LOWORD(Serial));
     else
         TreeMessage(IDS_VOLUME_SERIAL, 0, HIWORD(Serial), LOWORD(Serial));
 
