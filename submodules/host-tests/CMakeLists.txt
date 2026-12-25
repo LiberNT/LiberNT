@@ -122,6 +122,7 @@ option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 option(HOST_TEST_SHELL32 "Build native shell tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
+option(HOST_TEST_PO "Build native power framework tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
