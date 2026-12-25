@@ -92,9 +92,11 @@ void tcp_timer_needed(void)
 {
 }
 
+static u32_t Clock = 1;
+
 u32_t sys_now(void)
 {
-    return 1;
+    return Clock;
 }
 
 int MpTcpCoreHeld(void)
@@ -267,6 +269,7 @@ enum
     MappingBurst,
     ReopenWindow,
     ResidualWindow,
+    CumulativeFin,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -518,6 +521,28 @@ ExercisePaths(unsigned Scenario)
     REQUIRE(Server && Accepted == 1 && MpTcpEstablished(Client) && MpTcpEstablished(Server));
     tcp_nagle_disable(Client);
     REQUIRE(tcp_write(Client, "a", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    if (Scenario == CumulativeFin)
+    {
+        MP_SOCKET_INFO Snapshot;
+        struct tcp_hdr *Header;
+        u32_t Next;
+
+        REQUIRE(tcp_output(Client) == ERR_OK && Count == 1);
+        REQUIRE(tcp_shutdown(Client, 0, 1) == ERR_OK && Count == 2);
+        Next = Client->snd_nxt;
+        Deliver(0);
+        Deliver(0);
+        REQUIRE(Received == 1 && Closed && Count >= 1);
+        Header = Wire[Count - 1].Packet->payload;
+        REQUIRE(lwip_ntohl(Header->ackno) == Next);
+        Clock += 12;
+        Deliver(Count - 1);
+        REQUIRE(Client->state == FIN_WAIT_2);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Count == 1);
+        ok(Snapshot.Paths[0].Rtt == 12000, "RTT with cumulative FIN ACK %lu us\n", (ULONG)Snapshot.Paths[0].Rtt);
+        goto Cleanup;
+    }
     if (Scenario == LimitPaths)
     {
         MP_SOCKET_INFO Snapshot;
@@ -542,7 +567,16 @@ ExercisePaths(unsigned Scenario)
     if (!Count)
         REQUIRE(tcp_send_empty_ack(Server) == ERR_OK);
     REQUIRE(Option(0, 2, 12));
+    Clock += 10;
     Deliver(0);
+    if (Scenario == LimitPaths)
+    {
+        MP_SOCKET_INFO Snapshot;
+
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(Snapshot.Paths[0].Rtt == 10000, "first RTT %lu us\n", (ULONG)Snapshot.Paths[0].Rtt);
+        ok(Snapshot.Paths[0].RttVariance == 5000, "first RTT deviation %lu us\n", (ULONG)Snapshot.Paths[0].RttVariance);
+    }
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
     if (Scenario == SplitPrimary || Scenario == CorruptPrimary || Scenario == RetryPrimary ||
@@ -1133,5 +1167,6 @@ TestMptcpPackets(void)
     ExercisePaths(ReopenWindow);
     ExercisePaths(ResidualWindow);
     ExercisePaths(LostInfinite);
+    ExercisePaths(CumulativeFin);
     InterlockedExchange(&Busy, 0);
 }

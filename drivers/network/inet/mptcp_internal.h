@@ -49,6 +49,11 @@ typedef struct
     struct tcp_pcb *Pcb;
     MP_TRAFFIC Traffic;
     u32_t HighSequence;
+    u32_t SampleStart;
+    u32_t SampleEnd;
+    u32_t Rtt;
+    u32_t Deviation;
+    u8_t Measuring;
     u32_t LocalIsn;
     u32_t RemoteIsn;
     u8_t Index;

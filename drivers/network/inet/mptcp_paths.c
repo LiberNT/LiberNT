@@ -898,10 +898,17 @@ MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info)
         }
         if (Path->rto > 0)
             Row->Rto = (u32_t)Path->rto * TickUs;
-        if (Path->sa > 0)
+        if (Leg->Rtt)
+        {
+            Row->Rtt = Leg->Rtt;
+            Row->RttVariance = Leg->Deviation;
+        }
+        else if (Path->sa > 0)
+        {
             Row->Rtt = (u32_t)Path->sa * (TickUs / 8);
-        if (Path->sv > 0)
-            Row->RttVariance = (u32_t)Path->sv * (TickUs / 4);
+            if (Path->sv > 0)
+                Row->RttVariance = (u32_t)Path->sv * (TickUs / 4);
+        }
     }
 }
 

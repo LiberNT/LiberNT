@@ -124,6 +124,8 @@ static void details(int fd, int family, uint16_t port, size_t bytes)
     CHECK(tcp.tcpi_data_segs_in && tcp.tcpi_data_segs_out);
     CHECK(tcp.tcpi_segs_in >= tcp.tcpi_data_segs_in && tcp.tcpi_segs_out >= tcp.tcpi_data_segs_out);
     CHECK(tcp.tcpi_snd_wnd && tcp.tcpi_rcv_space);
+    CHECK(tcp.tcpi_pacing_rate && tcp.tcpi_max_pacing_rate == UINT64_MAX);
+    CHECK(data.tcp.tcpi_pacing_rate && data.tcp.tcpi_max_pacing_rate == UINT64_MAX);
     CHECK(full.mptcp_info.mptcpi_bytes_received == bytes && full.mptcp_info.mptcpi_bytes_sent >= bytes);
 }
 

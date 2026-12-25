@@ -167,6 +167,8 @@ ResetPrimary(MP_PRIMARY *State)
     MpClear(State, sizeof(*State));
     MpClear(&Original.Traffic, sizeof(Original.Traffic));
     Original.HighSequence = 0;
+    Original.Measuring = 0;
+    Original.Rtt = Original.Deviation = 0;
     State->Leg[0] = Original;
     State->Alive = 1;
 }
@@ -762,6 +764,29 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             u32_t Ack = Header->ackno - Leg->LocalIsn - 1;
             uint64_t Sent = Traffic->Sent - Traffic->Retransmitted;
 
+            if (Leg->Measuring && TCP_SEQ_GEQ(Header->ackno, Leg->SampleEnd) &&
+                TCP_SEQ_LEQ(Header->ackno, Pcb->snd_nxt))
+            {
+                u32_t Elapsed = Now - Leg->SampleStart;
+                u32_t Sample = LWIP_MAX(Elapsed, 1U) * 1000U;
+
+                Leg->Measuring = 0;
+                if (Elapsed <= UINT32_MAX / 1000U)
+                {
+                    if (!Leg->Rtt)
+                    {
+                        Leg->Rtt = Sample;
+                        Leg->Deviation = Sample / 2;
+                    }
+                    else
+                    {
+                        u32_t Delta = Sample > Leg->Rtt ? Sample - Leg->Rtt : Leg->Rtt - Sample;
+
+                        Leg->Deviation = (u32_t)((3ULL * Leg->Deviation + Delta) / 4);
+                        Leg->Rtt = (u32_t)((7ULL * Leg->Rtt + Sample) / 8);
+                    }
+                }
+            }
             if (TCP_SEQ_GT(Ack, (u32_t)Traffic->Acked))
                 Traffic->Acked += LWIP_MIN(Ack - (u32_t)Traffic->Acked, Sent - Traffic->Acked);
             Traffic->LastAck = Leg->Root->LastAck = Now;
@@ -868,18 +893,25 @@ MpTcpSent(const struct tcp_pcb *Pcb, u32_t Seq, u16_t Size)
     ++Traffic->SegmentsOut;
     if (!Size)
         return;
+    Traffic->LastSent = Leg->Root->LastSent = sys_now();
     if (Traffic->DataOut && TCP_SEQ_LT(Seq, Leg->HighSequence))
     {
         u32_t Repeated = LWIP_MIN(Leg->HighSequence - Seq, Size);
 
         ++Traffic->Retransmits;
         Traffic->Retransmitted += Repeated;
+        Leg->Measuring = 0;
+    }
+    else if (!Leg->Measuring)
+    {
+        Leg->SampleStart = Traffic->LastSent;
+        Leg->SampleEnd = Seq + Size;
+        Leg->Measuring = 1;
     }
     if (!Traffic->DataOut || TCP_SEQ_GT(Seq + Size, Leg->HighSequence))
         Leg->HighSequence = Seq + Size;
     ++Traffic->DataOut;
     Traffic->Sent += Size;
-    Traffic->LastSent = Leg->Root->LastSent = sys_now();
 }
 
 u32_t *

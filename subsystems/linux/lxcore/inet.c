@@ -2577,6 +2577,16 @@ LxInetMptcpPath(
     Tcp->Rto = Path->Rto;
     Tcp->Rtt = Path->Rtt;
     Tcp->RttVariance = Path->RttVariance;
+    Tcp->MaxPacingRate = MAXULONGLONG;
+    Tcp->PacingRate = MAXULONGLONG;
+    if (Path->Rtt && Path->Mss && (Path->Cwnd || Path->Unacked))
+    {
+        ULONG64 Window = (ULONG64)max(Path->Cwnd, Path->Unacked) * Path->Mss;
+        ULONG Ratio = Path->Cwnd < Path->Ssthresh / 2 ? 200 : 120;
+
+        ASSERT(Window <= (ULONG64)MAXULONG + Path->Mss);
+        Tcp->PacingRate = Window * Ratio * 10000 / Path->Rtt;
+    }
     Tcp->Cwnd = Path->Cwnd;
     Tcp->SendThreshold = Path->Ssthresh;
     Tcp->Unacked = Path->Unacked;
