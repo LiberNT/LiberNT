@@ -33,7 +33,9 @@ host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCE
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/dismount.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fsctrl.c FUNCTIONS NtfsDismountVolume)
-add_executable(ntfs_dismount t_dismount.c ${CMAKE_CURRENT_BINARY_DIR}/dismount.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dismount_media.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp BLOCKS "NtfsDiskFlushMediaKm(" "}")
+add_executable(ntfs_dismount t_dismount.c ${CMAKE_CURRENT_BINARY_DIR}/dismount.h ${CMAKE_CURRENT_BINARY_DIR}/dismount_media.h)
 target_include_directories(ntfs_dismount PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ntfs.dismount COMMAND ntfs_dismount)
 

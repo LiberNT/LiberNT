@@ -1490,7 +1490,10 @@ extern "C"
 NTSTATUS
 NtfsDiskFlushMediaKm(_In_ PDEVICE_OBJECT DeviceObject)
 {
-    return NtfsPerformDiskIo(IRP_MJ_FLUSH_BUFFERS, DeviceObject, 0, 0, NULL);
+    NTSTATUS Status = NtfsPerformDiskIo(IRP_MJ_FLUSH_BUFFERS, DeviceObject, 0, 0, NULL);
+
+    /* A storage stack without flush support is not an I/O error; FastFAT accepts it too. */
+    return Status == STATUS_INVALID_DEVICE_REQUEST ? STATUS_SUCCESS : Status;
 }
 
 extern "C"
