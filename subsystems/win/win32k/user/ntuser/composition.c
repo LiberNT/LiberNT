@@ -46,6 +46,7 @@ typedef struct _REDIRECT_ENTRY
     DWM_CAPTION_CACHE FrontCaption;
     RECTL        WindowRect;   /* last position submitted to the compositor    */
     BOOL         WindowRectValid;
+    BOOL         RemoteDragActive;
     LONG         PaintCount;   /* BeginPaint..EndPaint depth on this tree      */
     PTHREADINFO  PaintOwner;   /* thread that opened the outer paint bracket   */
     LONG         DcCount;      /* GetDC..ReleaseDC depth on this tree          */
@@ -3636,6 +3637,20 @@ IntCompositionDamageWindow(_In_opt_ PWND Wnd)
 }
 
 VOID
+IntCompositionSetRemoteDragActive(_In_ PWND Wnd, _In_ BOOL Active)
+{
+    REDIRECT_ENTRY *e;
+
+    ASSERT(UserIsEnteredExclusive());
+    e = IntCompositionFind(Wnd);
+    if (e == NULL || e->RemoteDragActive == Active)
+        return;
+
+    e->RemoteDragActive = Active;
+    IntCompositionDamageWindowMetadata(Wnd);
+}
+
+VOID
 IntCompositionOnLayeredStyleChange(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
@@ -5356,6 +5371,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 UserHasWindowEdge(w->style, w->ExStyle))
             {
                 lf |= DWM_WINDOW_NC_SHADOW;
+                if (e->RemoteDragActive)
+                    lf |= DWM_WINDOW_REMOTE_DRAG;
             }
             if (gpqForeground != NULL &&
                 gpqForeground->spwndActive == w)

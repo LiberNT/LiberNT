@@ -20,7 +20,8 @@ static const struct
     {DWM_EFFECT_SHADOWS, L"EnableShadows"},
     {DWM_EFFECT_BLUR, L"EnableBlur"},
     {DWM_EFFECT_ACRYLIC, L"EnableAcrylic"},
-    {DWM_EFFECT_CONTENT_BLUR, L"EnableContentBlur"}
+    {DWM_EFFECT_CONTENT_BLUR, L"EnableContentBlur"},
+    {DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW, L"HideRemoteDragShadow"}
 };
 
 static LONG
@@ -48,7 +49,7 @@ DwmSettingsRead(DWORD *Effects)
     LONG Error;
     UINT Index;
 
-    *Effects = DWM_EFFECT_ALL;
+    *Effects = DWM_EFFECT_DEFAULTS;
     if (!SystemParametersInfoW(SPI_GETANIMATION, sizeof(Animation), &Animation, 0))
         return ERROR_READ_FAULT;
     if (!Animation.iMinAnimate)
@@ -78,7 +79,12 @@ DwmSettingsRead(DWORD *Effects)
             Error = ERROR_DATATYPE_MISMATCH;
             break;
         }
-        if (Value == 0)
+        if (DwmPreferences[Index].Effect == DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW)
+        {
+            if (Value == 1)
+                *Effects |= DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW;
+        }
+        else if (Value == 0)
             *Effects &= ~DwmPreferences[Index].Effect;
     }
     RegCloseKey(Key);
@@ -191,7 +197,9 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
         /* Keep the material region so extended frames receive the solid fallback. */
         Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC | DWM_EFFECT_CONTENT_BLUR);
     }
-    if (!(Effects & DWM_EFFECT_SHADOWS))
+    if (!(Effects & DWM_EFFECT_SHADOWS) ||
+        ((Effects & DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW) &&
+         (Window->LayerFlags & DWM_WINDOW_REMOTE_DRAG)))
         Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;
     if (Window->ContentBackdrop &&
         Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW)

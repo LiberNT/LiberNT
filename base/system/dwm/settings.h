@@ -20,7 +20,9 @@
 #define DWM_EFFECT_BLUR       0x04u
 #define DWM_EFFECT_ACRYLIC    0x08u
 #define DWM_EFFECT_CONTENT_BLUR 0x10u
-#define DWM_EFFECT_ALL        0x1fu
+#define DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW 0x20u
+#define DWM_EFFECT_DEFAULTS   0x1fu
+#define DWM_EFFECT_ALL        (DWM_EFFECT_DEFAULTS | DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW)
 
 /* Scalar replies from our message-only window, not a Windows DWM ABI.
  * WM_SETTINGCHANGE reloads preferences; QUERY only reports current state. */
