@@ -96,6 +96,7 @@ host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c CO
 host_c_test(NAME inbv.screen_given_up SOURCE t_inbv_screen_given_up.c COMPONENT ntoskrnl)
 host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
+host_c_test(NAME ke.alpc_callback SOURCE t_alpc_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 

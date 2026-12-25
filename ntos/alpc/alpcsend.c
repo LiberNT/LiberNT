@@ -287,7 +287,9 @@ AlpcpDeliverCallbackMessage(
 
     AlpcpAcquirePortLock(Port);
     Parent = AlpcpFindPendingMessageForReply(Port, Header->MessageId, &Header->ClientId);
+    /* TODO: Windows 11 delivers a callback to a thread that connects, and its connect returns it */
     if (!Parent ||
+        (Parent->State & ALPC_MSG_STATE_CONNECTION) ||
         (Parent->ServerThread != CurrentThread) ||
         (Parent->PortMessage.CallbackId != Header->CallbackId) ||
         Parent->ActiveCallback ||
