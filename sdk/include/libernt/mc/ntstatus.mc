@@ -84,10 +84,10 @@ Language=English
 STATUS_ABANDONED_WAIT_0
 .
 Language=Chinese
-GUID 分配服务器目前[已]被禁用。
+STATUS_ABANDONED_WAIT_0
 .
 Language=Taiwanese
-GUID 配置伺服器目前[已]停用。
+STATUS_ABANDONED_WAIT_0
 .
 
 MessageId=0xc0
@@ -98,10 +98,10 @@ Language=English
 STATUS_USER_APC
 .
 Language=Chinese
-此设备不存在。
+STATUS_USER_APC
 .
 Language=Taiwanese
-這個裝置不存在。
+STATUS_USER_APC
 .
 
 MessageId=0x100
@@ -112,10 +112,10 @@ Language=English
 STATUS_KERNEL_APC
 .
 Language=Chinese
-表示在指定的环境块中找不到指定的环境变量名称。
+STATUS_KERNEL_APC
 .
 Language=Taiwanese
-表示在指定的環境區塊中找不到指定的環境變數名稱。
+STATUS_KERNEL_APC
 .
 
 MessageId=0x101
@@ -126,10 +126,10 @@ Language=English
 STATUS_ALERTED
 .
 Language=Chinese
-表示尝试删除的目录不为空。
+STATUS_ALERTED
 .
 Language=Taiwanese
-表示嘗試刪除的目錄不是空的。
+STATUS_ALERTED
 .
 
 MessageId=0x102
@@ -140,14 +140,10 @@ Language=English
 STATUS_TIMEOUT
 .
 Language=Chinese
-{损坏的文件}
-文件或目录 %hs 已损坏且无法读取。
-请运行 Chkdsk 工具。
+STATUS_TIMEOUT
 .
 Language=Taiwanese
-{檔案損毀}
-檔案或目錄 %hs 已損毀且無法讀取。
-請執行 Chkdsk 公用程式。
+STATUS_TIMEOUT
 .
 
 MessageId=0x103
@@ -884,12 +880,12 @@ Language=English
 The TDI indication has completed successfully.
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+{TDI 事件完成}
+TDI 指示已成功完成。
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+{TDI 事件完成}
+TDI 指示已成功完成。
 .
 
 MessageId=0x13
@@ -901,12 +897,12 @@ Language=English
 The TDI indication has entered the pending state.
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+{TDI 事件挂起}
+TDI 指示已进入挂起状态。
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+{TDI 事件擱置}
+TDI 指示已進入擱置狀態。
 .
 
 MessageId=0x14
@@ -917,12 +913,10 @@ Language=English
 Checking file system on %wZ
 .
 Language=Chinese
-{不一致的扩展属性 (EA) 列表}
-扩展属性 (EA) 列表不一致。
+正在检查 %wZ 上的文件系统
 .
 Language=Taiwanese
-{不一致的延伸屬性 (EA) 清單}
-延伸屬性 (EA) 清單不一致。
+正在檢查 %wZ 上的檔案系統
 .
 
 MessageId=0x15
@@ -934,12 +928,12 @@ Language=English
 %hs
 .
 Language=Chinese
-{无效的扩展属性 (EA) 标志}
-设置了无效的扩展属性 (EA) 标志。
+{应用程序致命退出}
+%hs
 .
 Language=Taiwanese
-{無效的延伸屬性 (EA) 旗標}
-設定了無效的延伸屬性 (EA) 旗標。
+{應用程式嚴重錯誤退出}
+%hs
 .
 
 MessageId=0x16
@@ -981,10 +975,10 @@ Language=English
 %hs
 .
 Language=Chinese
-RPC 服务器太忙，无法完成此操作。
+%hs
 .
 Language=Taiwanese
-RPC 伺服器太忙碌，無法完成此作業。
+%hs
 .
 
 MessageId=0x19
@@ -2171,12 +2165,14 @@ The wrong volume is in the drive.
 Please insert volume %hs into drive %hs.
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+{卷错误}
+驱动器中的卷不正确。
+请将卷 %hs 插入驱动器 %hs。
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+{磁碟區錯誤}
+磁碟機中的磁碟區不正確。
+請將磁碟區 %hs 插入磁碟機 %hs。
 .
 
 MessageId=0x13
@@ -2189,12 +2185,14 @@ There is no disk in the drive.
 Please insert a disk into drive %hs.
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+{无磁盘}
+驱动器中没有磁盘。
+请将磁盘插入驱动器 %hs。
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+{沒有磁片}
+磁碟機中沒有磁片。
+請將磁片插入磁碟機 %hs。
 .
 
 MessageId=0x14
@@ -2207,12 +2205,14 @@ The disk in drive %hs is not formatted properly.
 Please check the disk, and reformat if necessary.
 .
 Language=Chinese
-{不一致的扩展属性 (EA) 列表}
-扩展属性 (EA) 列表不一致。
+{未知磁盘格式}
+驱动器 %hs 中的磁盘未正确格式化。
+请检查该磁盘，并在必要时重新格式化。
 .
 Language=Taiwanese
-{不一致的延伸屬性 (EA) 清單}
-延伸屬性 (EA) 清單不一致。
+{不明的磁片格式}
+磁碟機 %hs 中的磁片未正確格式化。
+請檢查該磁片，並在必要時重新格式化。
 .
 
 MessageId=0x15
@@ -2224,12 +2224,12 @@ Language=English
 The specified sector does not exist.
 .
 Language=Chinese
-{无效的扩展属性 (EA) 标志}
-设置了无效的扩展属性 (EA) 标志。
+{未找到扇区}
+指定的扇区不存在。
 .
 Language=Taiwanese
-{無效的延伸屬性 (EA) 旗標}
-設定了無效的延伸屬性 (EA) 旗標。
+{找不到磁區}
+指定的磁區不存在。
 .
 
 MessageId=0x16
@@ -4345,10 +4345,10 @@ Language=English
 STATUS_ABIOS_LID_NOT_EXIST
 .
 Language=Chinese
-页错误是转换错误。
+STATUS_ABIOS_LID_NOT_EXIST
 .
 Language=Taiwanese
-分頁錯誤是轉換錯誤。
+STATUS_ABIOS_LID_NOT_EXIST
 .
 
 MessageId=0x111
@@ -4359,10 +4359,10 @@ Language=English
 STATUS_ABIOS_LID_ALREADY_OWNED
 .
 Language=Chinese
-页错误是请求零错误。
+STATUS_ABIOS_LID_ALREADY_OWNED
 .
 Language=Taiwanese
-分頁錯誤是請求零錯誤。
+STATUS_ABIOS_LID_ALREADY_OWNED
 .
 
 MessageId=0x112
@@ -4373,10 +4373,10 @@ Language=English
 STATUS_ABIOS_NOT_LID_OWNER
 .
 Language=Chinese
-页错误是请求零错误。
+STATUS_ABIOS_NOT_LID_OWNER
 .
 Language=Taiwanese
-分頁錯誤是請求零錯誤。
+STATUS_ABIOS_NOT_LID_OWNER
 .
 
 MessageId=0x113
@@ -4387,10 +4387,10 @@ Language=English
 STATUS_ABIOS_INVALID_COMMAND
 .
 Language=Chinese
-页错误是请求零错误。
+STATUS_ABIOS_INVALID_COMMAND
 .
 Language=Taiwanese
-分頁錯誤是請求零錯誤。
+STATUS_ABIOS_INVALID_COMMAND
 .
 
 MessageId=0x114
@@ -4401,10 +4401,10 @@ Language=English
 STATUS_ABIOS_INVALID_LID
 .
 Language=Chinese
-已通过从辅助存储设备读取解决了页错误。
+STATUS_ABIOS_INVALID_LID
 .
 Language=Taiwanese
-已透過從輔助儲存裝置讀取滿足分頁錯誤。
+STATUS_ABIOS_INVALID_LID
 .
 
 MessageId=0x115
@@ -4415,10 +4415,10 @@ Language=English
 STATUS_ABIOS_SELECTOR_NOT_AVAILABLE
 .
 Language=Chinese
-在操作期间已锁定缓存页。
+STATUS_ABIOS_SELECTOR_NOT_AVAILABLE
 .
 Language=Taiwanese
-操作期間快取分頁已鎖定。
+STATUS_ABIOS_SELECTOR_NOT_AVAILABLE
 .
 
 MessageId=0x116
@@ -4429,10 +4429,10 @@ Language=English
 STATUS_ABIOS_INVALID_SELECTOR
 .
 Language=Chinese
-分页文件中存在崩溃转储。
+STATUS_ABIOS_INVALID_SELECTOR
 .
 Language=Taiwanese
-分頁檔中有損毀傾印。
+STATUS_ABIOS_INVALID_SELECTOR
 .
 
 MessageId=0x117
@@ -8585,12 +8585,10 @@ Language=English
 The interface is unknown.
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+接口未知。
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+介面不明。
 .
 
 MessageId=0x13
@@ -8601,12 +8599,10 @@ Language=English
 There are no bindings.
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+没有绑定。
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+沒有繫結。
 .
 
 MessageId=0x14
@@ -8617,12 +8613,10 @@ Language=English
 There are no protocol sequences.
 .
 Language=Chinese
-{不一致的扩展属性 (EA) 列表}
-扩展属性 (EA) 列表不一致。
+没有协议序列。
 .
 Language=Taiwanese
-{不一致的延伸屬性 (EA) 清單}
-延伸屬性 (EA) 清單不一致。
+沒有通訊協定順序。
 .
 
 MessageId=0x15
@@ -8633,12 +8627,10 @@ Language=English
 The endpoint cannot be created.
 .
 Language=Chinese
-{无效的扩展属性 (EA) 标志}
-设置了无效的扩展属性 (EA) 标志。
+无法创建终结点。
 .
 Language=Taiwanese
-{無效的延伸屬性 (EA) 旗標}
-設定了無效的延伸屬性 (EA) 旗標。
+無法建立端點。
 .
 
 MessageId=0x16
@@ -9153,10 +9145,10 @@ Language=English
 The remote procedure call was cancelled.
 .
 Language=Chinese
-扩展属性 (EA) 操作失败，因为扩展属性集过大。
+远程过程调用已取消。
 .
 Language=Taiwanese
-延伸屬性 (EA) 作業失敗，因為延伸屬性集過大。
+遠端程序呼叫已取消。
 .
 
 MessageId=0x51
@@ -9167,10 +9159,10 @@ Language=English
 The binding handle does not contain all required information.
 .
 Language=Chinese
-扩展属性 (EA) 操作失败，因为名称或扩展属性索引无效。
+绑定句柄未包含所有必需的信息。
 .
 Language=Taiwanese
-延伸屬性 (EA) 作業失敗，因為名稱或延伸屬性索引無效。
+繫結控制碼並未包含所有必要的資訊。
 .
 
 MessageId=0x52
@@ -9181,10 +9173,10 @@ Language=English
 A communications failure occurred during a remote procedure call.
 .
 Language=Chinese
-未找到文件所请求的扩展属性 (EA)。
+在远程过程调用期间发生通信故障。
 .
 Language=Taiwanese
-找不到檔案所要求的延伸屬性 (EA)。
+遠端程序呼叫期間發生通訊失敗。
 .
 
 MessageId=0x53
@@ -9195,10 +9187,10 @@ Language=English
 The requested authentication level is not supported.
 .
 Language=Chinese
-扩展属性 (EA) 已损坏且不可读。
+不支持所请求的身份验证级别。
 .
 Language=Taiwanese
-延伸屬性 (EA) 已損毀且無法讀取。
+不支援所要求的驗證層級。
 .
 
 MessageId=0x54
@@ -9702,12 +9694,10 @@ Language=English
 The cluster node is up.
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+群集节点已启动。
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+叢集節點已啟動。
 .
 
 MessageId=0x13
@@ -9718,12 +9708,10 @@ Language=English
 The cluster node is paused.
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+群集节点已暂停。
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+叢集節點已暫停。
 .
 
 MessageId=0x14
@@ -9734,12 +9722,10 @@ Language=English
 The cluster node is not paused.
 .
 Language=Chinese
-{不一致的扩展属性 (EA) 列表}
-扩展属性 (EA) 列表不一致。
+群集节点未暂停。
 .
 Language=Taiwanese
-{不一致的延伸屬性 (EA) 清單}
-延伸屬性 (EA) 清單不一致。
+叢集節點未暫停。
 .
 
 MessageId=0x15
@@ -9750,12 +9736,10 @@ Language=English
 No cluster security context is available.
 .
 Language=Chinese
-{无效的扩展属性 (EA) 标志}
-设置了无效的扩展属性 (EA) 标志。
+没有可用的群集安全上下文。
 .
 Language=Taiwanese
-{無效的延伸屬性 (EA) 旗標}
-設定了無效的延伸屬性 (EA) 旗標。
+沒有可用的叢集安全性內容。
 .
 
 MessageId=0x16
@@ -9962,12 +9946,10 @@ Language=English
 The Global system lock could not be acquired
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+无法获取全局系统锁
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+無法取得全域系統鎖定
 .
 
 MessageId=0x13
@@ -9978,12 +9960,10 @@ Language=English
 An attempt was made to reinitialize the ACPI subsystem
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+尝试重新初始化 ACPI 子系统
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+嘗試重新初始化 ACPI 子系統
 .
 
 MessageId=0x14
@@ -9994,12 +9974,10 @@ Language=English
 The ACPI subsystem has not been initialized
 .
 Language=Chinese
-{不一致的扩展属性 (EA) 列表}
-扩展属性 (EA) 列表不一致。
+ACPI 子系统尚未初始化
 .
 Language=Taiwanese
-{不一致的延伸屬性 (EA) 清單}
-延伸屬性 (EA) 清單不一致。
+ACPI 子系統尚未初始化
 .
 
 MessageId=0x15
@@ -10010,12 +9988,10 @@ Language=English
 An incorrect mutex was specified
 .
 Language=Chinese
-{无效的扩展属性 (EA) 标志}
-设置了无效的扩展属性 (EA) 标志。
+指定了不正确的互斥体
 .
 Language=Taiwanese
-{無效的延伸屬性 (EA) 旗標}
-設定了無效的延伸屬性 (EA) 旗標。
+指定了不正確的 Mutex
 .
 
 MessageId=0x16
@@ -10281,12 +10257,10 @@ Language=English
 The activation context of system default assembly could not be generated.
 .
 Language=Chinese
-{没有更多扩展属性 (EA)}
-未找到该文件的其他扩展属性 (EA)。
+无法生成系统默认程序集的激活上下文。
 .
 Language=Taiwanese
-{沒有其他延伸屬性 (EA)}
-找不到該檔案的其他延伸屬性 (EA)。
+無法產生系統預設組件的啟用內容。
 .
 
 MessageId=0x13
@@ -10297,10 +10271,8 @@ Language=English
 A component used by the isolation facility has requested to terminate the process.
 .
 Language=Chinese
-{非法扩展属性 (EA)}
-指定的扩展属性 (EA) 名称至少包含一个非法字符。
+隔离功能使用的组件已请求终止此进程。
 .
 Language=Taiwanese
-{不合法的延伸屬性 (EA)}
-指定的延伸屬性 (EA) 名稱至少包含一個不合法的字元。
+隔離功能所使用的元件已要求終止此處理程序。
 .
