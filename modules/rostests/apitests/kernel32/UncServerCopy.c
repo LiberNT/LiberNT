@@ -118,6 +118,42 @@ Test_CopyFile(void)
     }
 }
 
+/* what a program changed in a view of the source is a part of the copy, and a second program may do so meanwhile */
+static void
+Test_View(void)
+{
+    static const ULONG Size = 200000;
+    HANDLE File, Section;
+    PBYTE View;
+    ULONG i, Same;
+    BOOL Ret;
+
+    ok(Make(Size), "error %lu\n", GetLastError());
+    File = CreateFileW(Source, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
+    Section = CreateFileMappingW(File, NULL, PAGE_READWRITE, 0, 0, NULL);
+    ok(Section != NULL, "error %lu\n", GetLastError());
+    View = Section ? MapViewOfFile(Section, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    ok(View != NULL, "error %lu\n", GetLastError());
+    if (View)
+    {
+        for (i = 0; i < Size; i++)
+            View[i] = (BYTE)(Pattern(i) ^ 0xFF);
+        Ret = CopyFileW(Source, Target, FALSE);
+        ok(Ret, "error %lu\n", GetLastError());
+        for (i = 0; i < Size; i++)
+            View[i] = Pattern(i);
+        Ret = CopyFileW(Source, Target, FALSE);
+        ok(Ret, "error %lu\n", GetLastError());
+        Same = Check(Size);
+        ok(Same == Size, "only %lu bytes are those of the view\n", Same);
+        UnmapViewOfFile(View);
+    }
+    CloseHandle(Section);
+    CloseHandle(File);
+}
+
 typedef struct
 {
     ULONGLONG Last;
@@ -235,6 +271,7 @@ START_TEST(UncServerCopy)
     UncScratchPath(Source, _countof(Source), L"copy-from");
     UncScratchPath(Target, _countof(Target), L"copy-to");
     Test_CopyFile();
+    Test_View();
     Test_Progress();
     Test_Chunks();
     DeleteFileW(Source);

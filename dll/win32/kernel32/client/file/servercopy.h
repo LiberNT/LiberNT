@@ -43,6 +43,52 @@ typedef struct _SRV_COPYCHUNK_RESPONSE
 /* The most that every server takes in one chunk (MS-SMB2 3.3.3) */
 #define SRV_CHUNK_SIZE 0x100000
 
+typedef union _COPY_REMOTE_NAME
+{
+    FILE_NAME_INFORMATION Info;
+    UCHAR Buffer[sizeof(FILE_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+} COPY_REMOTE_NAME;
+
+/* A remote file is \\server\share\path, with the first backslash left out */
+static BOOL
+CopyGetServerName(
+    HANDLE FileHandle,
+    COPY_REMOTE_NAME *Name,
+    PUNICODE_STRING Server)
+{
+    IO_STATUS_BLOCK IoStatusBlock;
+    ULONG Chars, i;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(FileHandle, &IoStatusBlock, Name, sizeof(*Name), FileNameInformation);
+    if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_OVERFLOW)
+        return FALSE;
+    Chars = min(Name->Info.FileNameLength, sizeof(*Name) - FIELD_OFFSET(FILE_NAME_INFORMATION, FileName)) / sizeof(WCHAR);
+    if (Chars == 0 || Name->Info.FileName[0] != L'\\')
+        return FALSE;
+    for (i = 1; i < Chars && Name->Info.FileName[i] != L'\\'; i++)
+        ;
+    if (i == 1 || i == Chars)
+        return FALSE;
+    Server->Buffer = &Name->Info.FileName[1];
+    Server->Length = Server->MaximumLength = (USHORT)((i - 1) * sizeof(WCHAR));
+    return TRUE;
+}
+
+/* Another server may know the key of one of its own files by the same bytes, and would copy that one */
+static BOOL
+CopyIsSameServer(
+    HANDLE FileHandleSource,
+    HANDLE FileHandleDest)
+{
+    COPY_REMOTE_NAME SourceName, DestName;
+    UNICODE_STRING SourceServer, DestServer;
+
+    return CopyGetServerName(FileHandleSource, &SourceName, &SourceServer) &&
+           CopyGetServerName(FileHandleDest, &DestName, &DestServer) &&
+           RtlEqualUnicodeString(&SourceServer, &DestServer, TRUE);
+}
+
 /* The name by which the server of both files copies from the source by itself */
 static BOOL
 CopyGetServerKey(
@@ -53,7 +99,7 @@ CopyGetServerKey(
     IO_STATUS_BLOCK IoStatusBlock;
     SRV_RESUME_KEY Key;
 
-    if (!BasepIsRemoteFile(FileHandleSource) || !BasepIsRemoteFile(FileHandleDest))
+    if (!BasepIsRemoteFile(FileHandleSource) || !BasepIsRemoteFile(FileHandleDest) || !CopyIsSameServer(FileHandleSource, FileHandleDest))
         return FALSE;
     if (!NT_SUCCESS(NtFsControlFile(FileHandleSource, NULL, NULL, NULL, &IoStatusBlock, FSCTL_SRV_REQUEST_RESUME_KEY,
                                     NULL, 0, &Key, sizeof(Key))) ||

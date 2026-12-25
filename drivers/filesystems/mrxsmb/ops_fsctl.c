@@ -10,6 +10,9 @@
 #include <windef.h>
 #include "mrxsmb_write.h"
 
+/* MS-SMB2 2.2.31 */
+#define FSCTL_SRV_REQUEST_RESUME_KEY 0x00140078
+
 NTSTATUS
 MrxsmbCaptureInput(PRX_CONTEXT RxContext, PVOID Input, ULONG Length, PVOID Copy, BOOLEAN Probe)
 {
@@ -48,6 +51,22 @@ MrxsmbReturnOutput(PRX_CONTEXT RxContext, PVOID Output, ULONG Length, const VOID
     return Status;
 }
 
+/* The server copies what it has, which is not what a program changed in a view of the file */
+static NTSTATUS
+MrxsmbWriteViews(PRX_CONTEXT RxContext)
+{
+    PFCB Fcb = (PFCB)RxContext->pFcb;
+    NTSTATUS Status;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE)
+        return STATUS_SUCCESS;
+    Status = RxAcquireExclusiveFcb(NULL, Fcb);
+    ASSERT(Status == STATUS_SUCCESS);
+    Status = RxFlushFcbInSystemCache(Fcb, TRUE);
+    RxReleaseFcb(NULL, Fcb);
+    return Status;
+}
+
 NTSTATUS NTAPI
 MrxsmbFsCtl(PRX_CONTEXT RxContext)
 {
@@ -71,6 +90,12 @@ MrxsmbFsCtl(PRX_CONTEXT RxContext)
         return MrxsmbPipeIo(RxContext);
     if (InputLength > SMB2_RDR_MAX_DATA)
         return STATUS_INVALID_PARAMETER;
+    if (ControlCode == FSCTL_SRV_REQUEST_RESUME_KEY)
+    {
+        Status = MrxsmbWriteViews(RxContext);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
     OutputLength = min(OutputLength, SMB2_RDR_MAX_DATA);
     RtlZeroMemory(&Params, sizeof(Params));
     Params.ControlCode = ControlCode;
