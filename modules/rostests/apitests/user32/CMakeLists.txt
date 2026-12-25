@@ -265,6 +265,7 @@ list(APPEND SOURCE
     TrackMouseEvent.c
     TrackPopupMenuEx.c
     TrackPopupMenuPlacement.c
+    TransformPoint.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c

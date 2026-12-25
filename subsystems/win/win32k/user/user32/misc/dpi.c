@@ -1177,14 +1177,11 @@ BOOL
 WINAPI
 TransformPoint(
     _Inout_opt_ POINT *Point,
-    _In_ DPI_AWARENESS_CONTEXT FromContext,
     _In_ DPI_AWARENESS_CONTEXT ToContext,
-    _In_opt_ HMONITOR hMonitor)
+    _In_ DPI_AWARENESS_CONTEXT FromContext)
 {
     UINT Dpi = User32GetSystemDpi();
     BOOL FromVirtual, ToVirtual;
-
-    UNREFERENCED_PARAMETER(hMonitor);
 
     if (!IsValidDpiAwarenessContext(FromContext) || !IsValidDpiAwarenessContext(ToContext))
     {
