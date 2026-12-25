@@ -47,6 +47,7 @@ extern void func_close_transition_order(void);
 extern void func_close_transition_wallpaper(void);
 extern void func_composition_hold(void);
 extern void func_minimized_buffer(void);
+extern void func_publish_flags(void);
 extern void func_replaced_buffer(void);
 extern void func_desktop_erase(void);
 extern void func_event_poll(void);
@@ -135,6 +136,7 @@ const struct test winetest_testlist[] =
     { "close_transition_wallpaper", func_close_transition_wallpaper },
     { "composition_hold", func_composition_hold },
     { "minimized_buffer", func_minimized_buffer },
+    { "publish_flags", func_publish_flags },
     { "replaced_buffer", func_replaced_buffer },
     { "desktop_erase", func_desktop_erase },
     { "event_poll", func_event_poll },
