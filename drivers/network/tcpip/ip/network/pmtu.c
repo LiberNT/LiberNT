@@ -101,11 +101,12 @@ static BOOLEAN PathIsLocal(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination
 static VOID PathUpdate(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
                        IPv4_RAW_ADDRESS NextHop)
 {
-    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Now;
     PPMTU_ENTRY Pmtu, Fresh = NULL;
     KIRQL OldIrql;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
+    Now = KeQueryInterruptTime();
     Pmtu = PmtuFind(Interface, Destination);
     if (Pmtu)
     {
@@ -176,11 +177,12 @@ VOID PathConfirmV4(IPv4_RAW_ADDRESS Destination)
 
 VOID PathConfirm(IPv4_RAW_ADDRESS Destination)
 {
-    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Now;
     PLIST_ENTRY Head = PmtuBucket(Destination), Entry;
     KIRQL OldIrql;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
+    Now = KeQueryInterruptTime();
     for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
     {
         PPMTU_ENTRY Pmtu = CONTAINING_RECORD(Entry, PMTU_ENTRY, ListEntry);
@@ -240,7 +242,7 @@ VOID PathFlush(VOID)
 
 NTSTATUS PathQuery(PIP_PATH_TABLE Table, ULONG Length, PULONG Information)
 {
-    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Now;
     ULONG Capacity = Length < FIELD_OFFSET(IP_PATH_TABLE, Rows) ? 0 :
                      (Length - FIELD_OFFSET(IP_PATH_TABLE, Rows)) / sizeof(IP_PATH_ROW);
     ULONG Count = 0, i;
@@ -250,6 +252,7 @@ NTSTATUS PathQuery(PIP_PATH_TABLE Table, ULONG Length, PULONG Information)
         return STATUS_BUFFER_TOO_SMALL;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
+    Now = KeQueryInterruptTime();
     for (i = 0; i < PMTU_BUCKETS; i++)
     {
         PLIST_ENTRY Entry;
@@ -324,7 +327,7 @@ BOOLEAN PmtuLower(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, ULONG M
 
 ULONG PmtuQuery(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, PBOOLEAN Raised)
 {
-    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Now;
     ULONG Mtu = Interface->MTU;
     PPMTU_ENTRY Pmtu;
     KIRQL OldIrql;
@@ -333,6 +336,7 @@ ULONG PmtuQuery(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, PBOOLEAN 
         *Raised = FALSE;
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
+    Now = KeQueryInterruptTime();
     Pmtu = PmtuFind(Interface, Destination);
     if (Pmtu && Pmtu->Mtu < Interface->MTU)
     {

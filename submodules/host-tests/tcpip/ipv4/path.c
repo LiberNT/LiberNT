@@ -66,9 +66,58 @@ static VOID ReleaseOwner(PIP_INTERFACE Interface)
     }
 }
 
+static VOID (*BeforeLock)(VOID);
+
+static VOID AcquirePathLock(PKSPIN_LOCK Lock, KIRQL *Previous)
+{
+    VOID (*Callback)(VOID) = BeforeLock;
+
+    if (Callback)
+    {
+        BeforeLock = NULL;
+        Callback();
+    }
+    TcpipAcquireSpinLock(Lock, Previous);
+}
+
+#undef TcpipAcquireSpinLock
+#define TcpipAcquireSpinLock AcquirePathLock
 #define IPDereferenceInterface ReleaseOwner
 #include "pmtu.c"
 #undef IPDereferenceInterface
+
+static IP_INTERFACE TimedLink = {.Registered = TRUE, .MTU = 1500, .PathMtuDiscoveryTimeout = 600000};
+
+static VOID LowerBeforeLock(VOID)
+{
+    TestClock++;
+    BOOLEAN Changed = PmtuLower(&TimedLink, DH2N(0xcb007109), 1120);
+
+    HOST_CHECK(Changed);
+}
+
+static VOID ConfirmBeforeLock(VOID)
+{
+    TestClock++;
+    PathConfirmV4(DH2N(0xcb007109));
+}
+
+static void CheckClock(void)
+{
+    IP_PATH_TABLE Table;
+    ULONG Length, Mtu;
+    NTSTATUS Status;
+
+    BeforeLock = LowerBeforeLock;
+    Mtu = PmtuQuery(&TimedLink, DH2N(0xcb007109), NULL);
+    HOST_CHECK(!BeforeLock && Mtu == 1120);
+    BeforeLock = ConfirmBeforeLock;
+    Status = PathQuery(&Table, sizeof(Table), &Length);
+    HOST_CHECK(!BeforeLock && NT_SUCCESS(Status) && Table.NumEntries == 1);
+    HOST_CHECK(Table.Rows[0].LastReachable == 0);
+    PathFlush();
+    HOST_CHECK(!Allocations);
+}
 
 static void CheckRundown(void)
 {
@@ -207,6 +256,7 @@ static void CheckFlows(void)
 int main(void)
 {
     PmtuStartup();
+    CheckClock();
     CheckRundown();
     CheckFlows();
     return HOST_CHECK_DONE();
