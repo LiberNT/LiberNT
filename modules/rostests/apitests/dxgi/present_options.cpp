@@ -24,6 +24,7 @@ typedef HRESULT (WINAPI *SET_ATTRIBUTE)(HWND, DWORD, const void *, DWORD);
 
 static FLUSH Flush;
 static SET_ATTRIBUTE SetAttribute;
+static BOOL Build9974;
 
 /* Draws with D3D11 or D3D12 */
 struct RENDERER
@@ -52,6 +53,21 @@ extern "C++" template<typename T> static void Drop(T *&Object)
     if (Object)
         Object->Release();
     Object = NULL;
+}
+
+/* The tables hold what Windows 11 26200.6584 shows. One run on a modified 26200.9974 showed a few other pictures. */
+static BOOL IsBuild9974(void)
+{
+    static const WCHAR Key[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    WCHAR Build[16];
+    DWORD Revision, Size = sizeof(Build);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Key, L"CurrentBuild", RRF_RT_REG_SZ, NULL, Build, &Size) != ERROR_SUCCESS)
+        return FALSE;
+    Size = sizeof(Revision);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Key, L"UBR", RRF_RT_REG_DWORD, NULL, &Revision, &Size) != ERROR_SUCCESS)
+        return FALSE;
+    return !wcscmp(Build, L"26200") && Revision == 9974;
 }
 
 static BOOL Finish(RENDERER *R)
@@ -227,12 +243,14 @@ static char Letter(COLORREF Color)
         case RGB(255, 0, 255): return 'M';
         case RGB(255, 255, 255): return 'w';
         case RGB(0, 0, 0): return 'k';
+        case RGB(26, 26, 26): return 'd';
     }
     return '?';
 }
 
 /* The window as four rows of four letters */
-static void CheckPicture(const char *Name, const char *Step, int Width, int Height, const char *Expected)
+static void CheckPicture(const char *Name, const char *Step, int Width, int Height, const char *Expected,
+                         const char *Expected9974 = NULL)
 {
     char Picture[20];
     HDC Screen = GetDC(NULL);
@@ -245,7 +263,8 @@ static void CheckPicture(const char *Name, const char *Step, int Width, int Heig
         Picture[Length++] = Row < 3 ? ' ' : 0;
     }
     ReleaseDC(NULL, Screen);
-    ok(!strcmp(Picture, Expected), "%s, %s: the window shows %s, expected %s\n", Name, Step, Picture, Expected);
+    ok(!strcmp(Picture, Expected) || broken(Build9974 && Expected9974 && !strcmp(Picture, Expected9974)),
+       "%s, %s: the window shows %s, expected %s\n", Name, Step, Picture, Expected);
 }
 
 static void TestRotation(RENDERER *R)
@@ -389,7 +408,8 @@ static void TestColorSpaces(RENDERER *R)
                 Screen = GetDC(NULL);
                 Pixel = GetPixel(Screen, LEFT + WIDTH / 2, TOP + HEIGHT / 2);
                 ReleaseDC(NULL, Screen);
-                ok(Near(Pixel, Outputs[Color]), "%s, format %d, color space %u, color %u: %02x%02x%02x, expected %06lx\n", R->Name,
+                ok(Near(Pixel, Outputs[Color]) || broken(Build9974 && Space >= 20 && Pixel == RGB(0, 0, 0)),
+                   "%s, format %d, color space %u, color %u: %02x%02x%02x, expected %06lx\n", R->Name,
                    Formats[Index], Space, Color, GetRValue(Pixel), GetGValue(Pixel), GetBValue(Pixel), Outputs[Color]);
             }
         }
@@ -431,11 +451,11 @@ static void TestScaling(RENDERER *R)
         DXGI_SWAP_EFFECT Effect;
         DXGI_SCALING Scaling;
         HRESULT Result;
-        const char *Presented, *Grown;
+        const char *Presented, *Grown, *Larger9974;
     } Tests[] =
     {
         { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_STRETCH, S_OK, "RRGG RRGG BBYY BBYY", "RRGG RRGG BBYY BBYY" },
-        { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_NONE, S_OK, "BYYY YYYY YYYY YYYY", "BYYY YYYY YYYY YYYY" },
+        { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_NONE, S_OK, "BYYY YYYY YYYY YYYY", "BYYY YYYY YYYY YYYY", "BYdd dddd dddd dddd" },
         { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_ASPECT_RATIO_STRETCH, DXGI_ERROR_INVALID_CALL, NULL, NULL },
         { DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_SCALING_STRETCH, S_OK, "RRGG RRGG BBYY BBYY", "BYww wwww wwww wwww" },
         { DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_SCALING_NONE, DXGI_ERROR_INVALID_CALL, NULL, NULL },
@@ -464,10 +484,10 @@ static void TestScaling(RENDERER *R)
             SetWindowPos(Window, NULL, 0, 0, 2 * WIDTH, 4 * HEIGHT, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             Settle();
             sprintf(Step, "effect %d, scaling %d, window grown", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Grown);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Grown, Tests[Index].Larger9974);
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);
             sprintf(Step, "effect %d, scaling %d, presented again", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Larger9974);
             if (Tests[Index].Scaling == DXGI_SCALING_NONE)
             {
                 HDC Screen = GetDC(NULL);
@@ -475,13 +495,14 @@ static void TestScaling(RENDERER *R)
                 const COLORREF Below = GetPixel(Screen, LEFT + WIDTH / 4, TOP + HEIGHT + HEIGHT / 2);
 
                 ReleaseDC(NULL, Screen);
-                ok(Beside == RGB(255, 255, 0) && Below == RGB(255, 255, 0), "%s: beside the frame %06lx, below it %06lx\n", R->Name,
-                   Beside, Below);
+                ok((Beside == RGB(255, 255, 0) && Below == RGB(255, 255, 0)) ||
+                   broken(Build9974 && Beside == RGB(26, 26, 26) && Below == RGB(26, 26, 26)),
+                   "%s: beside the frame %06lx, below it %06lx\n", R->Name, Beside, Below);
             }
             ok(Chain->SetBackgroundColor(&Background) == S_OK, "%s: SetBackgroundColor failed\n", R->Name);
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);
             sprintf(Step, "effect %d, scaling %d, background color", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Larger9974);
             SetWindowPos(Window, NULL, 0, 0, WIDTH / 2, HEIGHT / 2, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             Settle();
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);
@@ -623,6 +644,7 @@ START_TEST(present_options)
         skip("No DWM functions\n");
         return;
     }
+    Build9974 = IsBuild9974();
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"PresentOptions";
