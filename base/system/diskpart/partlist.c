@@ -10,6 +10,8 @@
 
 #include "diskpart.h"
 
+#include <partalign.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -1429,6 +1431,7 @@ AddDiskToList(
     DiskEntry->TracksPerCylinder = DiskGeometry.TracksPerCylinder;
     DiskEntry->SectorsPerTrack = DiskGeometry.SectorsPerTrack;
     DiskEntry->BytesPerSector = DiskGeometry.BytesPerSector;
+    DiskEntry->AlignmentOffset = QueryPartitionAlignmentOffset(FileHandle, DiskEntry->BytesPerSector);
 
     DPRINT("Cylinders %I64u\n", DiskEntry->Cylinders);
     DPRINT("TracksPerCylinder %I64u\n", DiskEntry->TracksPerCylinder);
@@ -1454,8 +1457,8 @@ AddDiskToList(
 
 //    DiskEntry->SectorAlignment = DiskGeometry.SectorsPerTrack;
 //    DiskEntry->CylinderAlignment = DiskGeometry.SectorsPerTrack * DiskGeometry.TracksPerCylinder;
-    DiskEntry->SectorAlignment = (1024 * 1024) / DiskGeometry.BytesPerSector;
-    DiskEntry->CylinderAlignment = (1024 * 1024) / DiskGeometry.BytesPerSector;
+    DiskEntry->SectorAlignment = PartitionGrain(DiskGeometry.BytesPerSector);
+    DiskEntry->CylinderAlignment = PartitionGrain(DiskGeometry.BytesPerSector);
 
     DPRINT("SectorCount: %I64u\n", DiskEntry->SectorCount);
     DPRINT("SectorAlignment: %lu\n", DiskEntry->SectorAlignment);
@@ -1491,7 +1494,7 @@ AddDiskToList(
             }
             else if (DiskEntry->LayoutBuffer->PartitionEntry[0].StartingOffset.QuadPart % (1024 * 1024) == 0)
             {
-                DPRINT1("Use megabyte (%lu Sectors) alignment!\n", (1024 * 1024) / DiskEntry->BytesPerSector);
+                DPRINT1("Use megabyte (%lu Sectors) alignment!\n", PartitionGrain(DiskEntry->BytesPerSector));
             }
             else
             {
@@ -1500,7 +1503,7 @@ AddDiskToList(
         }
         else
         {
-            DPRINT1("No valid partition table found! Use megabyte (%lu Sectors) alignment!\n", (1024 * 1024) / DiskEntry->BytesPerSector);
+            DPRINT1("No valid partition table found! Use megabyte (%lu Sectors) alignment!\n", PartitionGrain(DiskEntry->BytesPerSector));
         }
 
         /* Calculate the number of usable sectors */
