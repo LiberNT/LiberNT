@@ -210,6 +210,8 @@ smb2_encode_negotiate_request(struct smb2_context *smb2,
          * us to a dialect we never asked for.
          */
         smb2->offered_dialect_count = req->dialect_count;
+        smb2->offered_security_mode = req->security_mode;
+        smb2->offered_capabilities = req->capabilities;
         for (i = 0; i < req->dialect_count; i++) {
                 smb2->offered_dialects[i] = req->dialects[i];
         }

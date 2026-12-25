@@ -166,6 +166,9 @@ struct connect_data {
         void *select_ntlmssp;
         /* SESSION_SETUP legs in the session setup going on */
         int session_setup_legs;
+
+        /* MS-SMB2 2.2.31.4: what the client says it had sent */
+        uint8_t validate[24 + 2 * SMB2_NEGOTIATE_MAX_DIALECTS];
 };
 
 struct smb2fh {
@@ -758,6 +761,89 @@ free_c_data(struct smb2_context *smb2, struct connect_data *c_data)
         free(c_data);
 }
 
+/* MS-SMB2 3.2.5.14.12: the answer has a signature, which the NEGOTIATE messages had not. A server that does not know the
+ * question says so, and that is signed as well */
+static void
+validate_negotiate_cb(struct smb2_context *smb2, int status,
+                      void *command_data, void *private_data)
+{
+        struct connect_data *c_data = private_data;
+        struct smb2_ioctl_reply *rep = command_data;
+        struct smb2_iovec iov;
+        uint32_t capabilities;
+        uint16_t security_mode, dialect;
+        int same = 1;
+
+        switch ((uint32_t)status) {
+        case SMB2_STATUS_SUCCESS:
+                same = 0;
+                if (rep != NULL && rep->output != NULL && rep->output_count == 24) {
+                        iov.buf = rep->output;
+                        iov.len = rep->output_count;
+                        smb2_get_uint32(&iov, 0, &capabilities);
+                        smb2_get_uint16(&iov, 20, &security_mode);
+                        smb2_get_uint16(&iov, 22, &dialect);
+                        same = capabilities == smb2->capabilities &&
+                               memcmp(iov.buf + 4, smb2->server_guid, SMB2_GUID_SIZE) == 0 &&
+                               security_mode == smb2->server_security_mode &&
+                               dialect == smb2->dialect;
+                }
+                if (!same) {
+                        status = (int)SMB2_STATUS_INVALID_NETWORK_RESPONSE;
+                }
+                break;
+        case SMB2_STATUS_ACCESS_DENIED:
+                status = (int)SMB2_STATUS_INVALID_NETWORK_RESPONSE;
+                same = 0;
+                break;
+        case SMB2_STATUS_SHUTDOWN:
+        case SMB2_STATUS_CANCELLED:
+        case SMB2_STATUS_IO_TIMEOUT:
+                same = 0;
+                break;
+        }
+        if (!same) {
+                smb2_close_context(smb2);
+                smb2_set_nterror(smb2, status, "The negotiation could not be "
+                                 "validated: (0x%08x) %s", status,
+                                 nterror_to_str(status));
+                c_data->cb(smb2, -nterror_to_errno(status), NULL, c_data->cb_data);
+                free_c_data(smb2, c_data);
+                return;
+        }
+
+        c_data->cb(smb2, 0, NULL, c_data->cb_data);
+        free_c_data(smb2, c_data);
+}
+
+/* MS-SMB2 3.2.5.5: SMB 3.1.1 protects the negotiation itself; before it the client asks once more, with a signature */
+static struct smb2_pdu *
+validate_negotiate(struct smb2_context *smb2, struct connect_data *c_data)
+{
+        struct smb2_ioctl_request req;
+        struct smb2_iovec iov;
+        int i;
+
+        iov.buf = c_data->validate;
+        iov.len = sizeof(c_data->validate);
+        smb2_set_uint32(&iov, 0, smb2->offered_capabilities);
+        memcpy(iov.buf + 4, smb2->client_guid, SMB2_GUID_SIZE);
+        smb2_set_uint16(&iov, 20, smb2->offered_security_mode);
+        smb2_set_uint16(&iov, 22, smb2->offered_dialect_count);
+        for (i = 0; i < smb2->offered_dialect_count; i++) {
+                smb2_set_uint16(&iov, 24 + 2 * i, smb2->offered_dialects[i]);
+        }
+
+        memset(&req, 0, sizeof(req));
+        req.ctl_code = SMB2_FSCTL_VALIDATE_NEGOTIATE_INFO;
+        memset(req.file_id, 0xff, SMB2_FD_SIZE);
+        req.input = c_data->validate;
+        req.input_count = 24 + 2 * smb2->offered_dialect_count;
+        req.max_output_response = 24;
+        req.flags = SMB2_0_IOCTL_IS_FSCTL;
+        return smb2_cmd_ioctl_raw_async(smb2, &req, validate_negotiate_cb, c_data);
+}
+
 static void
 tree_connect_cb(struct smb2_context *smb2, int status,
                 void *command_data, void *private_data)
@@ -771,6 +857,24 @@ tree_connect_cb(struct smb2_context *smb2, int status,
                                smb2_get_error(smb2));
                 c_data->cb(smb2, -nterror_to_errno(status), NULL, c_data->cb_data);
                 free_c_data(smb2, c_data);
+                return;
+        }
+
+        if (smb2->dialect < SMB2_VERSION_0311 && (smb2->sign || smb2->seal)) {
+                struct smb2_pdu *pdu = validate_negotiate(smb2, c_data);
+
+                if (pdu == NULL) {
+                        smb2_close_context(smb2);
+                        c_data->cb(smb2, -ENOMEM, NULL, c_data->cb_data);
+                        free_c_data(smb2, c_data);
+                        return;
+                }
+                smb2_queue_pdu(smb2, pdu);
+                if (smb2->queue_rejected) {
+                        smb2_close_context(smb2);
+                        c_data->cb(smb2, -EIO, NULL, c_data->cb_data);
+                        free_c_data(smb2, c_data);
+                }
                 return;
         }
 
@@ -1217,6 +1321,7 @@ negotiate_cb(struct smb2_context *smb2, int status,
 
         /* update the context with the server capabilities */
         smb2->capabilities = rep->capabilities;
+        smb2->server_security_mode = rep->security_mode;
         if (rep->dialect_revision > SMB2_VERSION_0202) {
                 if (rep->capabilities & SMB2_GLOBAL_CAP_LARGE_MTU) {
                         smb2->supports_multi_credit = 1;
