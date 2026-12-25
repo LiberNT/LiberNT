@@ -49,6 +49,10 @@
 
 #include "compat.h"
 
+#ifndef _WIN32
+#include <wctype.h>
+#endif
+
 #include "portable-endian.h"
 
 #include <smb2.h>
@@ -307,4 +311,16 @@ smb2_utf16_to_utf8(const uint16_t *utf16, size_t utf16_len)
         }
 
         return str;
+}
+
+uint16_t
+smb2_utf16_upcase(uint16_t c)
+{
+#ifdef _WIN32
+        WCHAR upper;
+
+        return LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, &c, 1, &upper, 1, NULL, NULL, 0) == 1 ? upper : c;
+#else
+        return (uint16_t)towupper(c);
+#endif
 }

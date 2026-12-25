@@ -204,6 +204,21 @@ struct smb2fh {
 };
 
 void
+smb2_forget_keys(struct smb2_context *smb2)
+{
+        smb2_wipe(smb2->signing_key, sizeof(smb2->signing_key));
+        smb2_wipe(smb2->application_key, sizeof(smb2->application_key));
+        smb2_wipe(smb2->serverin_key, sizeof(smb2->serverin_key));
+        smb2_wipe(smb2->serverout_key, sizeof(smb2->serverout_key));
+        if (smb2->session_key) {
+                smb2_wipe(smb2->session_key, smb2->session_key_size);
+                free(smb2->session_key);
+                smb2->session_key = NULL;
+        }
+        smb2->session_key_size = 0;
+}
+
+void
 smb2_close_context(struct smb2_context *smb2)
 {
         if (smb2 == NULL) {
@@ -223,16 +238,11 @@ smb2_close_context(struct smb2_context *smb2)
         smb2->message_id = 0;
         smb2->session_id = 0;
         smb2->enc_keys_ready = 0;
+        smb2->keyed = 0;
         smb2->tree_id_top = 0;
         smb2->tree_id_cur = 0;
         smb2->tree_id[0] = 0xdeadbeef;
-        memset(smb2->signing_key, 0, SMB2_KEY_SIZE);
-        memset(smb2->application_key, 0, SMB2_KEY_SIZE);
-        if (smb2->session_key) {
-                free(smb2->session_key);
-                smb2->session_key = NULL;
-        }
-        smb2->session_key_size = 0;
+        smb2_forget_keys(smb2);
 }
 
 static int
@@ -799,6 +809,7 @@ validate_negotiate_cb(struct smb2_context *smb2, int status,
         case SMB2_STATUS_SHUTDOWN:
         case SMB2_STATUS_CANCELLED:
         case SMB2_STATUS_IO_TIMEOUT:
+        case SMB2_STATUS_USER_SESSION_DELETED: /* has no signature */
                 same = 0;
                 break;
         }
@@ -860,7 +871,7 @@ tree_connect_cb(struct smb2_context *smb2, int status,
                 return;
         }
 
-        if (smb2->dialect < SMB2_VERSION_0311 && (smb2->sign || smb2->seal)) {
+        if (smb2->dialect < SMB2_VERSION_0311 && smb2->keyed) {
                 struct smb2_pdu *pdu = validate_negotiate(smb2, c_data);
 
                 if (pdu == NULL) {
@@ -869,6 +880,7 @@ tree_connect_cb(struct smb2_context *smb2, int status,
                         free_c_data(smb2, c_data);
                         return;
                 }
+                pdu->must_sign = 1;
                 smb2_queue_pdu(smb2, pdu);
                 if (smb2->queue_rejected) {
                         smb2_close_context(smb2);
@@ -1051,6 +1063,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
         struct smb2_session_setup_reply *rep = command_data;
         struct smb2_tree_connect_request req;
         struct smb2_pdu *pdu;
+        int sign_required = smb2->sign;
         int ret;
 
         if (status == SMB2_STATUS_MORE_PROCESSING_REQUIRED &&
@@ -1138,7 +1151,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
 #endif
 
 
-        if (smb2->sign || smb2->seal || smb2->dialect == SMB2_VERSION_0311) {
+        {
                 uint8_t zero_key[SMB2_KEY_SIZE] = {0};
                 int have_valid_session_key = 1;
 
@@ -1160,7 +1173,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
                 if (smb2->session_key == NULL || memcmp(smb2->session_key, zero_key, SMB2_KEY_SIZE) == 0) {
                         have_valid_session_key = 0;
                 }
-                if (smb2->sign && have_valid_session_key == 0) {
+                if ((sign_required || smb2->seal) && have_valid_session_key == 0) {
                         smb2_close_context(smb2);
                         smb2_set_error(smb2, "Signing required by server. Session "
                                        "Key is not available %s",
@@ -1170,9 +1183,10 @@ session_setup_cb(struct smb2_context *smb2, int status,
                         return;
                 }
 
-                smb2_create_signing_key(smb2);
-                if (smb2->dialect >= SMB2_VERSION_0300) {
-                        smb2->enc_keys_ready = 1;
+                smb2->keyed = have_valid_session_key && !smb2->guest && !smb2->nobody;
+                if (have_valid_session_key) {
+                        smb2_create_signing_key(smb2);
+                        smb2->enc_keys_ready = smb2->dialect >= SMB2_VERSION_0300;
                 }
 
                 /*
@@ -1182,8 +1196,11 @@ session_setup_cb(struct smb2_context *smb2, int status,
                  * are authenticating, so letting a cleared bit mean "no
                  * signature to check" would let an attacker on the path strip
                  * it and skip verification. See MS-SMB2 3.2.5.3.1.
+                 * An SMB 3.1.1 server signs it whether signing is in effect or
+                 * not, which is what protects the negotiation.
                  */
-                if (smb2->sign && !(smb2->hdr.flags & SMB2_FLAGS_SIGNED)) {
+                if ((sign_required || (smb2->keyed && smb2->dialect == SMB2_VERSION_0311)) &&
+                    !(smb2->hdr.flags & SMB2_FLAGS_SIGNED)) {
                         smb2_close_context(smb2);
                         smb2_set_error(smb2, "Session setup reply is not "
                                        "signed but signing is required");
@@ -1192,13 +1209,15 @@ session_setup_cb(struct smb2_context *smb2, int status,
                         return;
                 }
 
-                if (smb2->hdr.flags & SMB2_FLAGS_SIGNED) {
+                if ((have_valid_session_key || smb2->dialect == SMB2_VERSION_0311) &&
+                    (smb2->hdr.flags & SMB2_FLAGS_SIGNED)) {
                         uint8_t signature[16] _U_;
 
                         memcpy(&signature[0], &smb2->in.iov[1].buf[48], 16);
                         if (smb2_calc_signature(smb2, &smb2->in.iov[1].buf[48],
                                                 &smb2->in.iov[1],
                                                 smb2->in.niov - 1) < 0) {
+                                smb2_close_context(smb2);
                                 c_data->cb(smb2, -EINVAL, NULL, c_data->cb_data);
                                 free_c_data(smb2, c_data);
                                 return;

@@ -585,14 +585,13 @@ void smb2_destroy_context(struct smb2_context *smb2)
                          NULL, smb2->connect_data);
            smb2->connect_cb = NULL;
         }
-        free(smb2->session_key);
-        smb2->session_key = NULL;
+        smb2_forget_keys(smb2);
 
         free(discard_const(smb2->user));
         free(smb2->local_user);
         free(discard_const(smb2->server));
         free(discard_const(smb2->share));
-        free(discard_const(smb2->password));
+        smb2_free_secret(discard_const(smb2->password));
         free(discard_const(smb2->domain));
         free(discard_const(smb2->workstation));
         free(smb2->enc);
@@ -1010,7 +1009,7 @@ const char *smb2_get_workstation(struct smb2_context *smb2)
 void smb2_set_password(struct smb2_context *smb2, const char *password)
 {
         if (smb2->password) {
-                free(discard_const(smb2->password));
+                smb2_free_secret(discard_const(smb2->password));
                 smb2->password = NULL;
         }
         if (password == NULL) {

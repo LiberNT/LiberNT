@@ -125,7 +125,7 @@ smb2_spnego_create_negotiate_reply_blob(struct smb2_context *smb2, int allow_ntl
         neg_init = calloc(1, alloc_len);
         if (neg_init == NULL) {
                 smb2_set_error(smb2, "Failed to allocate negotiate token init");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -203,7 +203,7 @@ int smb2_spnego_wrap_gssapi(struct smb2_context *smb2,
         neg_init = calloc(1, alloc_len);
         if (neg_init == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -295,7 +295,7 @@ smb2_spnego_wrap_ntlmssp_challenge(struct smb2_context *smb2, const uint8_t *ntl
         neg_init = calloc(1, alloc_len);
         if (neg_init == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -368,7 +368,7 @@ smb2_spnego_wrap_ntlmssp_auth(struct smb2_context *smb2, const uint8_t *ntlmssp_
         neg_token = calloc(1, alloc_len);
         if (neg_token == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -423,7 +423,7 @@ smb2_spnego_wrap_iakerb_init(struct smb2_context *smb2,
         neg_init = calloc(1, alloc_len);
         if (neg_init == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -495,7 +495,7 @@ smb2_spnego_wrap_iakerb_resp(struct smb2_context *smb2,
         neg_token = calloc(1, alloc_len);
         if (neg_token == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -550,7 +550,7 @@ smb2_spnego_wrap_mic_resp(struct smb2_context *smb2,
         neg_token = calloc(1, alloc_len);
         if (neg_token == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
@@ -603,7 +603,7 @@ smb2_spnego_wrap_acceptor_resp(struct smb2_context *smb2,
         neg_token = calloc(1, alloc_len);
         if (neg_token == NULL) {
                 smb2_set_error(smb2, "Failed to allocate spnego wrapper");
-                return 0;
+                return -ENOMEM;
         }
 
         memset(&asn_encoder, 0, sizeof(asn_encoder));
