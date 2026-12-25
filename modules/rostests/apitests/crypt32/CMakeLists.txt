@@ -9,6 +9,7 @@ list(APPEND SOURCE
     CertImplicitProperties.c
     CertUpdateStore.c
     ChainEngineRoots.c
+    ChainNameConstraints.c
     ChainNotBefore.c
     ChainPolicy.c
     ChainRevocation.c

@@ -864,6 +864,10 @@ static BOOL dns_name_matches(LPCWSTR constraint, LPCWSTR name,
     {
         match = !lstrcmpiW(name + lstrlenW(name) - lstrlenW(constraint),
          constraint);
+#ifdef __LIBERNT__
+        if (match && constraint[0] && constraint[0] != '.')
+            match = name[lstrlenW(name) - lstrlenW(constraint) - 1] == '.';
+#else
         if (match)
         {
             BOOL dot = FALSE;
@@ -879,6 +883,7 @@ static BOOL dns_name_matches(LPCWSTR constraint, LPCWSTR name,
                     dot = TRUE;
             match = dot;
         }
+#endif
     }
     /* else:  name is too short, no match */
 
@@ -989,8 +994,10 @@ static BOOL alt_name_matches(const CERT_ALT_NAME_ENTRY *name,
              CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT;
         }
     }
+#ifndef __LIBERNT__
     else if (present)
         *present = FALSE;
+#endif
     return match;
 }
 
