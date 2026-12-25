@@ -576,3 +576,105 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(typecmd)
+{
+    static const PCSTR HelpRequests[] =
+    {
+        "type /?", "type/?", "type /?x", "type / ?", "type x /?", "type a/?"
+    };
+    static const CHAR TypeHelp[] =
+        "Displays the contents of a text file or files.\r\n\r\nTYPE [drive:][path]filename\r\n";
+    static const CHAR SyntaxError[] = "The syntax of the command is incorrect.\r\n";
+    static const CHAR NotFound[] = "The system cannot find the file specified.\r\n";
+    static const struct
+    {
+        PCSTR Command;
+        PCSTR Out;
+        PCSTR Err;
+        DWORD Exit;
+    } BatchCases[] =
+    {
+        { "type /?", TypeHelp, "", 7 },
+        { "type x /?", TypeHelp, "", 7 },
+        { "type /x", "", SyntaxError, 0 },
+        { "type \"/?\"", "", SyntaxError, 0 },
+        { "type", "", SyntaxError, 0 },
+        { "type missing.txt", "", NotFound, 0 },
+        { "type a.txt", "alpha\r\n", "", 0 },
+        { "type z*.txt", "", NotFound, 0 }
+    };
+    CHAR Batch[512];
+    SIZE_T Index;
+
+    if (!SetupDirs("ty"))
+        return;
+
+    WriteText("a.txt", "alpha\r\n");
+    WriteText("b.txt", "beta\r\n");
+    WriteText("a b.txt", "spaced\r\n");
+    WriteText("empty.txt", "\r\n");
+    MakeDir("sub");
+    WriteText("sub\\c.txt", "gamma\r\n");
+    WriteText("sub\\d.dat", "delta\r\n");
+
+    CheckCmd("type", NULL, "", SyntaxError, 1);
+    CheckCmd("type missing.txt", NULL, "", NotFound, 1);
+    CheckCmd("type .", NULL, "", "Access is denied.\r\n", 1);
+    CheckCmd("type sub", NULL, "", "Access is denied.\r\n", 1);
+
+    CheckCmd("type a.txt", NULL, "alpha\r\n", "", 0);
+    CheckCmd("type \"a b.txt\"", NULL, "spaced\r\n", "", 0);
+    CheckCmd("type a.txt b.txt", NULL, "alpha\r\nbeta\r\n",
+             "\r\na.txt\r\n\r\n\r\n\r\nb.txt\r\n\r\n\r\n", 0);
+    CheckCmd("type b.txt a.txt", NULL, "beta\r\nalpha\r\n",
+             "\r\nb.txt\r\n\r\n\r\n\r\na.txt\r\n\r\n\r\n", 0);
+    CheckCmd("type *.txt", NULL, "spaced\r\nalpha\r\nbeta\r\n\r\n",
+             "\r\na b.txt\r\n\r\n\r\n\r\na.txt\r\n\r\n\r\n\r\nb.txt\r\n\r\n\r\n\r\nempty.txt\r\n\r\n\r\n", 0);
+    CheckCmd("type a*.txt", NULL, "spaced\r\nalpha\r\n",
+             "\r\na b.txt\r\n\r\n\r\n\r\na.txt\r\n\r\n\r\n", 0);
+    CheckCmd("type missing.txt a.txt", NULL, "alpha\r\n", "The system cannot find the file specified.\r\nError occurred while processing: missing.txt.\r\n\r\na.txt\r\n\r\n\r\n", 1);
+    CheckCmd("type a.txt missing.txt", NULL, "alpha\r\n", "\r\na.txt\r\n\r\n\r\nThe system cannot find the file specified.\r\nError occurred while processing: missing.txt.\r\n", 1);
+    CheckCmd("type /x a.txt", NULL, "", SyntaxError, 1);
+    CheckCmd("type a.txt /x", NULL, "", SyntaxError, 1);
+    CheckCmd("type /? a.txt", NULL, TypeHelp, "", 1);
+    CheckCmd("type a.txt /?", NULL, TypeHelp, "", 1);
+    CheckCmd("type / /?", NULL, "", SyntaxError, 1);
+    CheckCmd("type ,/?", NULL, TypeHelp, "", 1);
+    CheckCmd("type ;/?", NULL, TypeHelp, "", 1);
+    CheckCmd("type =/?", NULL, TypeHelp, "", 1);
+    CheckCmd("type \"x\" /?", NULL, TypeHelp, "", 1);
+    CheckCmd("type a/??", NULL, TypeHelp, "", 1);
+    CheckCmd("type /q?", NULL, "", SyntaxError, 1);
+    CheckCmd("type /??", NULL, TypeHelp, "", 1);
+    CheckCmd("type //??", NULL, "", SyntaxError, 1);
+    CheckCmd("type \"a/?\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
+    CheckCmd("type \"x/?\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
+    CheckCmd("type \"\"", NULL, "", "The system cannot find the path specified.\r\n", 1);
+    CheckCmd("type a.txt / ?", NULL, TypeHelp, "", 1);
+    CheckCmd("type a.txt//?", NULL, "", SyntaxError, 1);
+    CheckCmd("type a.txt/?x", NULL, TypeHelp, "", 1);
+    CheckCmd("type sub\\c.txt/?", NULL, TypeHelp, "", 1);
+    CheckCmd("type z*.txt", NULL, "", NotFound, 1);
+    CheckCmd("type sub\\*.txt", NULL, "gamma\r\n", "\r\nsub\\c.txt\r\n\r\n\r\n", 0);
+    CheckCmd("type sub\\*.dat", NULL, "delta\r\n", "\r\nsub\\d.dat\r\n\r\n\r\n", 0);
+    CheckCmd("type sub\\z*.txt", NULL, "", NotFound, 1);
+
+    CheckCmd("type /x", NULL, "", SyntaxError, 1);
+    CheckCmd("type /", NULL, "", SyntaxError, 1);
+    CheckCmd("type //?", NULL, "", SyntaxError, 1);
+    CheckCmd("type \"/?\"", NULL, "", SyntaxError, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(HelpRequests); ++Index)
+        CheckCmd(HelpRequests[Index], NULL, TypeHelp, "", 1);
+
+    for (Index = 0; Index < ARRAYSIZE(BatchCases); ++Index)
+    {
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n",
+                        BatchCases[Index].Command);
+        WriteText("typestat.cmd", Batch);
+        CheckCmd("typestat.cmd", NULL, BatchCases[Index].Out, BatchCases[Index].Err, BatchCases[Index].Exit);
+    }
+    CleanupDirs();
+}
