@@ -15,6 +15,7 @@
 #define NTAPI
 #define IO_DISK_INCREMENT 1
 #define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC000026E)
+#define NTFS_METADATA_MOVE_RETRIES 2
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define PASSIVE_LEVEL 0

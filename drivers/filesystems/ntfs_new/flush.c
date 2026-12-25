@@ -9,8 +9,6 @@
 
 #include "ntfspch.h"
 
-#define NTFS_METADATA_MOVE_RETRIES 2
-
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, NtfsFsdFlushBuffers)
 #endif

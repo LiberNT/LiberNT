@@ -12,7 +12,6 @@
 
 #define NTFS_CACHED_GROWTH_LIMIT     (64 * 1024 * 1024)
 #define NTFS_WRITE_MAP_PIECE         (16 * 1024 * 1024)
-#define NTFS_METADATA_MOVE_RETRIES   2
 
 typedef struct _NTFS_CACHED_GROWTH
 {

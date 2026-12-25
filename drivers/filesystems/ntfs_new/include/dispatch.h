@@ -2,6 +2,8 @@
 extern const BOOLEAN NtfsCachedReadsEnabled;
 extern ULONG NtfsMaxCachedRecords;
 
+#define NTFS_METADATA_MOVE_RETRIES 2
+
 struct _FCB;
 
 BOOLEAN
