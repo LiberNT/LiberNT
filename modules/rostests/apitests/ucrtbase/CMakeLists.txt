@@ -51,9 +51,6 @@ list(APPEND SOURCE
     memory_memmove.c
     memory_memmove_overlap.c
     memory_swab.c
-    thread_begin.c
-    thread_beginex.c
-    thread_beginex_suspend.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -65,6 +62,9 @@ list(APPEND SOURCE
     math_nan.c
     memset.c
     runtime_fma3.c
+    thread_begin.c
+    thread_beginex.c
+    thread_beginex_suspend.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
