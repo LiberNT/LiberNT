@@ -1307,6 +1307,14 @@ static void Test_InterlacedPng(void)
     ok(FAILED(hr), "returned %#lx\n", hr);
 }
 
+static void Test_GifEncoder(void)
+{
+    HRESULT hr;
+
+    hr = EncodeRow(&GUID_ContainerFormatGif, &GUID_WICPixelFormat8bppIndexed, 4296, 999760, FALSE);
+    ok(FAILED(hr), "returned %#lx\n", hr);
+}
+
 static const struct
 {
     const char *Name;
@@ -1330,6 +1338,7 @@ static const struct
     { "LargeBitmap", Test_LargeBitmap },
     { "LargeWrite", Test_LargeWrite },
     { "InterlacedPng", Test_InterlacedPng },
+    { "GifEncoder", Test_GifEncoder },
 };
 
 static void RunChild(const char *Name)
