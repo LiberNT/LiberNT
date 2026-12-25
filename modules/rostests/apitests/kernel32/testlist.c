@@ -279,6 +279,7 @@ extern void func_IsProcessCritical(void);
 extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
 extern void func_SecureBootFlag(void);
+extern void func_DeleteTimerQueueTimer(void);
 extern void func_TerminateProcess(void);
 extern void func_TerminateThread(void);
 extern void func_ThreadpoolPriority(void);
@@ -626,6 +627,7 @@ const struct test winetest_testlist[] =
     { "LimitedProcessQueries",       func_LimitedProcessQueries },
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
     { "SecureBootFlag",              func_SecureBootFlag },
+    { "DeleteTimerQueueTimer",       func_DeleteTimerQueueTimer },
     { "TerminateProcess",            func_TerminateProcess },
     { "TerminateThread",             func_TerminateThread },
     { "ThreadpoolPriority",          func_ThreadpoolPriority },
