@@ -64,3 +64,11 @@ host_extract("${replace_time}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applicat
 add_executable(cmdutils_replace_time replace_time.c "${replace_time}")
 target_include_directories(cmdutils_replace_time PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.replace_time COMMAND cmdutils_replace_time)
+
+set(sort_output "${CMAKE_CURRENT_BINARY_DIR}/sort_output.h")
+host_extract("${sort_output}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/sort/sort.c"
+    BLOCKS "#define SORT_FAILED" "#define SORT_CHUNK" "typedef struct _SORT_RECORD" "} SORT_WRITER"
+    FUNCTIONS FlushOutput ReserveOutput WriteRecord WriteRecords)
+add_executable(cmdutils_sort_output sort_output.c "${sort_output}")
+target_include_directories(cmdutils_sort_output PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.sort_output COMMAND cmdutils_sort_output)
