@@ -64,71 +64,169 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_HELP_GENERAL "\nDISM.exe [dism_options] {Imaging_command} [<Imaging_arguments>]\n"
-                     "\n描述：\n\n  DISM 用於擷取、套用、匯出、分割及檢查 Windows 映像（WIM、ESD 與 SWM）檔案。\n"
-                     "\nWIM 命令：\n\n  /List-Image             - 列出映像中的檔案與資料夾。\n  /Delete-Image           - 從包含多個映像的 WIM 檔案中移除映像。\n"
-                     "  /Export-Image           - 將映像複製到另一個 WIM 或 ESD 檔案。\n  /Append-Image           - 將目錄擷取為現有 WIM 檔案中的新映像。\n"
-                     "  /Capture-Image          - 將目錄擷取到新的 WIM 檔案中。\n  /Get-MountedWimInfo     - 列出已掛載的 WIM 映像。\n"
-                     "  /Get-WimInfo            - 顯示 WIM 檔案中的映像。\n  /Cleanup-Wim            - 移除損毀的 WIM 掛載所遺留的資源。\n"
-                     "\n一般映像命令：\n\n  /Split-Image            - 將 WIM 檔案分割為唯讀的分割 WIM（SWM）檔案。\n"
-                     "  /Apply-Image            - 將映像套用至目錄。\n  /Get-MountedImageInfo   - 列出已掛載的映像。\n"
-                     "  /Get-ImageInfo          - 顯示 WIM、ESD 或 SWM 檔案中的映像。\n  /Cleanup-Mountpoints    - 移除損毀的掛載所遺留的資源。\n"
-                     "\nDISM 選項：\n\n  /English                - 以英文顯示命令列輸出。\n  /LogPath                - 設定記錄檔路徑。\n"
-                     "  /Quiet                  - 僅顯示錯誤訊息。\n\n若要取得某個命令的說明，請緊接在 /? 之前指定該命令。\n"
-                     "\n  範例：\n    DISM.exe /Apply-Image /?\n    DISM.exe /Get-ImageInfo /?\n"
-                     "\n"
-    IDS_HELP_GET_IMAGEINFO "\n/Get-ImageInfo /ImageFile:<image_file> [/Index:<image_index> | /Name:<image_name>]\n"
-                        "\n  顯示 WIM、ESD 或 SWM 檔案中的映像。使用 /Index 或 /Name 時，\n  顯示該映像的詳細資料。\n"
-                        "\n    範例：\n      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.wim\n"
-                        "      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.esd /Index:1\n"
-                        "\n"
-    IDS_HELP_GET_WIMINFO "\n/Get-WimInfo /WimFile:<WIM_file> [/Index:<image_index> | /Name:<image_name>]\n"
-                        "\n  顯示 WIM 檔案中的映像。使用 /Index 或 /Name 時，顯示該映像的\n  詳細資訊。\n\n    範例:\n"
-                        "      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim\n"
-                        "      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim /Index:1\n"
-                        "\n"
+    IDS_HELP_GENERAL "\n\
+DISM.exe [dism_options] {Imaging_command} [<Imaging_arguments>]\n\
+\n\
+描述：\n\
+\n\
+  DISM 用於擷取、套用、匯出、分割及檢查 Windows 映像（WIM、ESD 與 SWM）檔案。\n\
+\n\
+WIM 命令：\n\
+\n\
+  /List-Image             - 列出映像中的檔案與資料夾。\n\
+  /Delete-Image           - 從包含多個映像的 WIM 檔案中移除映像。\n\
+  /Export-Image           - 將映像複製到另一個 WIM 或 ESD 檔案。\n\
+  /Append-Image           - 將目錄擷取為現有 WIM 檔案中的新映像。\n\
+  /Capture-Image          - 將目錄擷取到新的 WIM 檔案中。\n\
+  /Get-MountedWimInfo     - 列出已掛載的 WIM 映像。\n\
+  /Get-WimInfo            - 顯示 WIM 檔案中的映像。\n\
+  /Cleanup-Wim            - 移除損毀的 WIM 掛載所遺留的資源。\n\
+\n\
+一般映像命令：\n\
+\n\
+  /Split-Image            - 將 WIM 檔案分割為唯讀的分割 WIM（SWM）檔案。\n\
+  /Apply-Image            - 將映像套用至目錄。\n\
+  /Get-MountedImageInfo   - 列出已掛載的映像。\n\
+  /Get-ImageInfo          - 顯示 WIM、ESD 或 SWM 檔案中的映像。\n\
+  /Cleanup-Mountpoints    - 移除損毀的掛載所遺留的資源。\n\
+\n\
+DISM 選項：\n\
+\n\
+  /English                - 以英文顯示命令列輸出。\n\
+  /LogPath                - 設定記錄檔路徑。\n\
+  /Quiet                  - 僅顯示錯誤訊息。\n\
+\n\
+若要取得某個命令的說明，請緊接在 /? 之前指定該命令。\n\
+\n\
+  範例：\n\
+    DISM.exe /Apply-Image /?\n\
+    DISM.exe /Get-ImageInfo /?\n\
+\n"
+    IDS_HELP_GET_IMAGEINFO "\n\
+/Get-ImageInfo /ImageFile:<image_file> [/Index:<image_index> | /Name:<image_name>]\n\
+\n\
+  顯示 WIM、ESD 或 SWM 檔案中的映像。使用 /Index 或 /Name 時，\n\
+  顯示該映像的詳細資料。\n\
+\n\
+    範例：\n\
+      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.wim\n\
+      DISM.exe /Get-ImageInfo /ImageFile:C:\\images\\install.esd /Index:1\n\
+\n"
+    IDS_HELP_GET_WIMINFO "\n\
+/Get-WimInfo /WimFile:<WIM_file> [/Index:<image_index> | /Name:<image_name>]\n\
+\n\
+  顯示 WIM 檔案中的映像。使用 /Index 或 /Name 時，顯示該映像的\n\
+  詳細資訊。\n\
+\n\
+    範例:\n\
+      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim\n\
+      DISM.exe /Get-WimInfo /WimFile:C:\\images\\install.wim /Index:1\n\
+\n"
     IDS_HELP_LIST_IMAGE "\n/List-Image /ImageFile:<path_to_image_file>\n  [/Index:<image_index> | /Name:<image_name>]\n\n  列出映像中的檔案和資料夾。\n  包含多個映像的檔案需要指定 /Index 或 /Name。\n\n    範例:\n      DISM.exe /List-Image /ImageFile:install.wim /Index:1\n\n"
-    IDS_HELP_APPLY_IMAGE "\n/Apply-Image /ImageFile:<path_to_image_file> /ApplyDir:<target_directory>\n"
-                        "  [/Index:<image_index> | /Name:<image_name>] [/CheckIntegrity] [/Verify]\n"
-                        "  [/NoRpFix] [/SWMFile:<pattern>] [/Compact] [/WIMBoot] [/EA]\n"
-                        "\n  將映像套用至現有目錄。\n  使用 /CheckIntegrity 在 WIM 檔案完整性資料表不符時停止。\n"
-                        "  使用 /Verify 檢查已套用的資料。\n  使用 /NoRpFix 維持重新分析點與擷取時一致。\n  使用 /SWMFile 以路徑和模式指定分割 WIM 的各個部分。\n"
-                        "  使用 /Compact 以壓縮方式套用檔案。\n  使用 /WIMBoot 以 WIMBoot 模式套用映像。\n  使用 /EA 套用擴充屬性。\n"
-                        "  包含多個映像的檔案需要指定 /Index 或 /Name。\n\n    範例：\n      DISM.exe /Apply-Image /ImageFile:install.wim /Index:1 /ApplyDir:D:\\\n"
-                        "\n      DISM.exe /Apply-Image /ImageFile:install.swm /SWMFile:install*.swm\n"
-                        "        /ApplyDir:D:\\ /Index:1\n\n"
-    IDS_HELP_CAPTURE_IMAGE "\n/Capture-Image /ImageFile:<path_to_image_file> /CaptureDir:<source_directory>\n"
-                        "  /Name:<Name>\n  [/Description:Description] [/ConfigFile:<wimscript.ini>]\n"
-                        "  [/Compress:{fast|max|none}] [/Bootable] [/CheckIntegrity] [/Verify]\n"
-                        "  [/NoRpFix] [/EA]\n\n  將目錄及其所有子資料夾擷取到新的 WIM 檔案中。\n  使用 /ConfigFile 指定一個檔案，其中列出要從擷取與壓縮中\n"
-                        "  排除的路徑。\n  使用 /Compress 選擇壓縮方式。預設為 fast。\n  使用 /Bootable 將映像標記為開機映像。\n"
-                        "  使用 /CheckIntegrity 在 WIM 檔案中儲存完整性資料表。\n  使用 /Verify 檢查寫入的 WIM 檔案。\n"
-                        "  使用 /NoRpFix 維持重新分析點不變。\n  使用 /EA 擷取擴充屬性。\n\n    範例：\n      DISM.exe /Capture-Image /ImageFile:install.wim /CaptureDir:D:\\\n"
-                        "        /Name:Drive-D\n\n"
-    IDS_HELP_APPEND_IMAGE "\n/Append-Image /ImageFile:<path_to_image_file> /CaptureDir:<source_directory>\n"
-                        "  /Name:<Name>\n  [/Description:Description] [/ConfigFile:<wimscript.ini>]\n"
-                        "  [/Bootable] [/CheckIntegrity] [/Verify] [/NoRpFix] [/EA]\n"
-                        "\n  將目錄擷取為現有 WIM 檔案中的新映像。\n  使用 /ConfigFile 指定一個檔案，其中列出要從擷取與壓縮中\n"
-                        "  排除的路徑。\n  使用 /Bootable 將映像標記為開機映像。\n  使用 /CheckIntegrity 在 WIM 檔案中儲存完整性資料表。\n"
-                        "  使用 /Verify 檢查寫入的 WIM 檔案。\n  使用 /NoRpFix 維持重新分析點不變。\n  使用 /EA 擷取擴充屬性。\n"
-                        "\n    範例：\n      DISM.exe /Append-Image /ImageFile:install.wim /CaptureDir:D:\\\n"
-                        "        /Name:Drive-D\n\n"
-    IDS_HELP_EXPORT_IMAGE "\n/Export-Image /SourceImageFile:<path_to_image_file> [/SWMFile:<pattern>]\n"
-                        "  [/SourceIndex:<image_index> | /SourceName:<image_name>]\n  /DestinationImageFile:<path_to_image_file> [/DestinationName:<Name>]\n"
-                        "  [/Compress:{fast|max|none|recovery}] [/Bootable] [/CheckIntegrity]\n"
-                        "  包含多個映像的檔案需要指定 /SourceIndex 或 /SourceName。\n\n  將映像複製到另一個 WIM 或 ESD 檔案中。若目的地檔案已存在，\n"
-                        "  該映像會作為新映像加入其中。\n  使用 /SWMFile 以路徑和模式指定分割 WIM 的各個部分。\n  使用 /Compress 選擇新目的地檔案的壓縮方式。\n"
-                        "  recovery 會寫入固實 ESD 檔案。若未指定，目的地檔案將使用來源檔案的\n  壓縮方式。\n  使用 /Bootable 將映像標記為開機映像。\n"
-                        "  使用 /CheckIntegrity 在目的地檔案中儲存完整性資料表。\n\n    範例：\n      DISM.exe /Export-Image /SourceImageFile:install.wim /SourceIndex:1\n"
-                        "        /DestinationImageFile:install2.wim\n\n"
-    IDS_HELP_DELETE_IMAGE "\n/Delete-Image /ImageFile:<path_to_image_file>\n  {/Index:<image_index> | /Name:<image_name>} [/CheckIntegrity]\n"
-                        "\n  從包含多個映像的 WIM 檔案中移除一個映像。\n  使用 /CheckIntegrity 檢查並更新完整性資料表。\n"
-                        "\n    範例：\n      DISM.exe /Delete-Image /ImageFile:install.wim /Index:1\n"
-                        "\n"
-    IDS_HELP_SPLIT_IMAGE "\n/Split-Image\n  /ImageFile:<path_to_image_file> /SWMFile:<path_to_swm> /FileSize:<MB-Size>\n"
-                        "  [/CheckIntegrity]\n\n  將 WIM 檔案分割為唯讀的分割 WIM 檔案。\n  使用 /FileSize 設定每個部分的最大大小（以百萬位元組 (MB) 為單位）。\n"
-                        "  使用 /CheckIntegrity 在每個部分中儲存完整性資料表。\n\n    範例:\n      DISM.exe /Split-Image /ImageFile:install.wim /SWMFile:split.swm\n"
-                        "        /FileSize:650\n\n"
+    IDS_HELP_APPLY_IMAGE "\n\
+/Apply-Image /ImageFile:<path_to_image_file> /ApplyDir:<target_directory>\n\
+  [/Index:<image_index> | /Name:<image_name>] [/CheckIntegrity] [/Verify]\n\
+  [/NoRpFix] [/SWMFile:<pattern>] [/Compact] [/WIMBoot] [/EA]\n\
+\n\
+  將映像套用至現有目錄。\n\
+  使用 /CheckIntegrity 在 WIM 檔案完整性資料表不符時停止。\n\
+  使用 /Verify 檢查已套用的資料。\n\
+  使用 /NoRpFix 維持重新分析點與擷取時一致。\n\
+  使用 /SWMFile 以路徑和模式指定分割 WIM 的各個部分。\n\
+  使用 /Compact 以壓縮方式套用檔案。\n\
+  使用 /WIMBoot 以 WIMBoot 模式套用映像。\n\
+  使用 /EA 套用擴充屬性。\n\
+  包含多個映像的檔案需要指定 /Index 或 /Name。\n\
+\n\
+    範例：\n\
+      DISM.exe /Apply-Image /ImageFile:install.wim /Index:1 /ApplyDir:D:\\\n\
+\n\
+      DISM.exe /Apply-Image /ImageFile:install.swm /SWMFile:install*.swm\n\
+        /ApplyDir:D:\\ /Index:1\n\
+\n"
+    IDS_HELP_CAPTURE_IMAGE "\n\
+/Capture-Image /ImageFile:<path_to_image_file> /CaptureDir:<source_directory>\n\
+  /Name:<Name>\n\
+  [/Description:Description] [/ConfigFile:<wimscript.ini>]\n\
+  [/Compress:{fast|max|none}] [/Bootable] [/CheckIntegrity] [/Verify]\n\
+  [/NoRpFix] [/EA]\n\
+\n\
+  將目錄及其所有子資料夾擷取到新的 WIM 檔案中。\n\
+  使用 /ConfigFile 指定一個檔案，其中列出要從擷取與壓縮中\n\
+  排除的路徑。\n\
+  使用 /Compress 選擇壓縮方式。預設為 fast。\n\
+  使用 /Bootable 將映像標記為開機映像。\n\
+  使用 /CheckIntegrity 在 WIM 檔案中儲存完整性資料表。\n\
+  使用 /Verify 檢查寫入的 WIM 檔案。\n\
+  使用 /NoRpFix 維持重新分析點不變。\n\
+  使用 /EA 擷取擴充屬性。\n\
+\n\
+    範例：\n\
+      DISM.exe /Capture-Image /ImageFile:install.wim /CaptureDir:D:\\\n\
+        /Name:Drive-D\n\
+\n"
+    IDS_HELP_APPEND_IMAGE "\n\
+/Append-Image /ImageFile:<path_to_image_file> /CaptureDir:<source_directory>\n\
+  /Name:<Name>\n\
+  [/Description:Description] [/ConfigFile:<wimscript.ini>]\n\
+  [/Bootable] [/CheckIntegrity] [/Verify] [/NoRpFix] [/EA]\n\
+\n\
+  將目錄擷取為現有 WIM 檔案中的新映像。\n\
+  使用 /ConfigFile 指定一個檔案，其中列出要從擷取與壓縮中\n\
+  排除的路徑。\n\
+  使用 /Bootable 將映像標記為開機映像。\n\
+  使用 /CheckIntegrity 在 WIM 檔案中儲存完整性資料表。\n\
+  使用 /Verify 檢查寫入的 WIM 檔案。\n\
+  使用 /NoRpFix 維持重新分析點不變。\n\
+  使用 /EA 擷取擴充屬性。\n\
+\n\
+    範例：\n\
+      DISM.exe /Append-Image /ImageFile:install.wim /CaptureDir:D:\\\n\
+        /Name:Drive-D\n\
+\n"
+    IDS_HELP_EXPORT_IMAGE "\n\
+/Export-Image /SourceImageFile:<path_to_image_file> [/SWMFile:<pattern>]\n\
+  [/SourceIndex:<image_index> | /SourceName:<image_name>]\n\
+  /DestinationImageFile:<path_to_image_file> [/DestinationName:<Name>]\n\
+  [/Compress:{fast|max|none|recovery}] [/Bootable] [/CheckIntegrity]\n\
+  包含多個映像的檔案需要指定 /SourceIndex 或 /SourceName。\n\
+\n\
+  將映像複製到另一個 WIM 或 ESD 檔案中。若目的地檔案已存在，\n\
+  該映像會作為新映像加入其中。\n\
+  使用 /SWMFile 以路徑和模式指定分割 WIM 的各個部分。\n\
+  使用 /Compress 選擇新目的地檔案的壓縮方式。\n\
+  recovery 會寫入固實 ESD 檔案。若未指定，目的地檔案將使用來源檔案的\n\
+  壓縮方式。\n\
+  使用 /Bootable 將映像標記為開機映像。\n\
+  使用 /CheckIntegrity 在目的地檔案中儲存完整性資料表。\n\
+\n\
+    範例：\n\
+      DISM.exe /Export-Image /SourceImageFile:install.wim /SourceIndex:1\n\
+        /DestinationImageFile:install2.wim\n\
+\n"
+    IDS_HELP_DELETE_IMAGE "\n\
+/Delete-Image /ImageFile:<path_to_image_file>\n\
+  {/Index:<image_index> | /Name:<image_name>} [/CheckIntegrity]\n\
+\n\
+  從包含多個映像的 WIM 檔案中移除一個映像。\n\
+  使用 /CheckIntegrity 檢查並更新完整性資料表。\n\
+\n\
+    範例：\n\
+      DISM.exe /Delete-Image /ImageFile:install.wim /Index:1\n\
+\n"
+    IDS_HELP_SPLIT_IMAGE "\n\
+/Split-Image\n\
+  /ImageFile:<path_to_image_file> /SWMFile:<path_to_swm> /FileSize:<MB-Size>\n\
+  [/CheckIntegrity]\n\
+\n\
+  將 WIM 檔案分割為唯讀的分割 WIM 檔案。\n\
+  使用 /FileSize 設定每個部分的最大大小（以百萬位元組 (MB) 為單位）。\n\
+  使用 /CheckIntegrity 在每個部分中儲存完整性資料表。\n\
+\n\
+    範例:\n\
+      DISM.exe /Split-Image /ImageFile:install.wim /SWMFile:split.swm\n\
+        /FileSize:650\n\
+\n"
     IDS_HELP_GET_MOUNTED "\n/Get-MountedImageInfo\n\n  列出已掛載的映像及其狀態。\n\n    範例:\n      DISM.exe /Get-MountedImageInfo\n\n"
     IDS_HELP_CLEANUP "\n/Cleanup-Mountpoints\n\n  移除損毀的映像掛載所遺留的資源。\n\n    範例：\n      DISM.exe /Cleanup-Mountpoints\n\n"
     IDS_HELP_SERVICING "\nWINDOWS 服務選項（在 LIBERNT 中無法使用）：\n\n  /Image:<path>            - 選取離線 Windows 安裝。\n  /Online                  - 選取正在執行的 Windows 安裝。\n  /Cleanup-Image           - 檢查或修復 Windows 元件存放區。\n\n"

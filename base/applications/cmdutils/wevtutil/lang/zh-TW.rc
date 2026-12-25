@@ -67,47 +67,89 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "顯示及變更此電腦或其他電腦的事件記錄。\r\n\r\nwevtutil COMMAND [ARGUMENTS] [/OPTION[:VALUE] ...]\r\n"
-             "\r\n命令、選項和值可以大寫或小寫輸入。\r\n\r\n  el  | enum-logs            列出記錄。\r\n"
-             "  gl  | get-log              顯示記錄的設定。\r\n  sl  | set-log              變更記錄的設定。\r\n"
-             "  ep  | enum-publishers      列出事件的發行者。\r\n  gp  | get-publisher        顯示發行者宣告的內容。\r\n"
-             "  qe  | query-events         顯示記錄或記錄檔中的事件。\r\n  gli | get-loginfo          顯示記錄或記錄檔的狀態。\r\n"
-             "  epl | export-log           將事件複製到記錄檔。\r\n  al  | archive-log          將記錄檔的文字儲存在其旁邊。\r\n"
-             "  cl  | clear-log            移除記錄中的事件。\r\n  im  | install-manifest     新增資訊清單的發行者和記錄。\r\n"
-             "  um  | uninstall-manifest   移除資訊清單的發行者和記錄。\r\n\r\n每個命令的選項：\r\n"
-             "\r\n  /r | /remote:COMPUTER      在另一台電腦上運作。\r\n  /u | /username:USER        該電腦的帳戶：網域\\使用者 或 使用者。\r\n"
-             "  /p | /password:PASSWORD    密碼；若未指定或指定 *，wevtutil 會詢問。\r\n  /a | /authentication:TYPE  Default、Negotiate、Kerberos 或 NTLM。\r\n"
-             "  /uni | /unicode[:true|false]  以 UTF-16 格式寫入輸出。\r\n\r\n查看單一命令的選項：wevtutil COMMAND /?\r\n"
+    IDS_HELP "顯示及變更此電腦或其他電腦的事件記錄。\r\n\
+\r\n\
+wevtutil COMMAND [ARGUMENTS] [/OPTION[:VALUE] ...]\r\n\
+\r\n\
+命令、選項和值可以大寫或小寫輸入。\r\n\
+\r\n\
+  el  | enum-logs            列出記錄。\r\n\
+  gl  | get-log              顯示記錄的設定。\r\n\
+  sl  | set-log              變更記錄的設定。\r\n\
+  ep  | enum-publishers      列出事件的發行者。\r\n\
+  gp  | get-publisher        顯示發行者宣告的內容。\r\n\
+  qe  | query-events         顯示記錄或記錄檔中的事件。\r\n\
+  gli | get-loginfo          顯示記錄或記錄檔的狀態。\r\n\
+  epl | export-log           將事件複製到記錄檔。\r\n\
+  al  | archive-log          將記錄檔的文字儲存在其旁邊。\r\n\
+  cl  | clear-log            移除記錄中的事件。\r\n\
+  im  | install-manifest     新增資訊清單的發行者和記錄。\r\n\
+  um  | uninstall-manifest   移除資訊清單的發行者和記錄。\r\n\
+\r\n\
+每個命令的選項：\r\n\
+\r\n\
+  /r | /remote:COMPUTER      在另一台電腦上運作。\r\n\
+  /u | /username:USER        該電腦的帳戶：網域\\使用者 或 使用者。\r\n\
+  /p | /password:PASSWORD    密碼；若未指定或指定 *，wevtutil 會詢問。\r\n\
+  /a | /authentication:TYPE  Default、Negotiate、Kerberos 或 NTLM。\r\n\
+  /uni | /unicode[:true|false]  以 UTF-16 格式寫入輸出。\r\n\
+\r\n\
+查看單一命令的選項：wevtutil COMMAND /?\r\n"
     IDS_HELP_EL "列出記錄的名稱。\r\n\r\nwevtutil { el | enum-logs }\r\n"
     IDS_HELP_GL "顯示記錄的設定。\r\n\r\nwevtutil { gl | get-log } LOG [/{f | format}:{Text | XML}]\r\n\r\n範例：wevtutil gl System /f:xml\r\n"
-    IDS_HELP_SL "變更記錄的設定。\r\n\r\nwevtutil { sl | set-log } LOG [OPTIONS]\r\nwevtutil { sl | set-log } /{c | config}:FILE [OPTIONS]\r\n"
-                "\r\n  /e | /enabled:{true | false}     開啟或關閉記錄。\r\n  /q | /quiet[:{true | false}]     啟用記錄前不進行詢問。\r\n"
-                "  /fm | /filemax:COUNT             保留的檔案數（1 到 16）。\r\n  /i | /isolation:{system | application | custom}\r\n"
-                "  /lfn | /logfilename:PATH         記錄的檔案。\r\n  /rt | /retention:{true | false}  記錄已滿時保留舊事件。\r\n"
-                "  /ab | /autobackup:{true | false} 記錄已滿時建立新檔案。\r\n  /ms | /maxsize:BYTES             記錄的最大大小。\r\n"
-                "  /l | /level:LEVEL                記錄的最高層級。\r\n  /k | /keywords:MASK              記錄的關鍵字。\r\n"
-                "  /ca | /channelaccess:SDDL        誰可以使用此記錄。\r\n  /c | /config:FILE                從 XML 檔案讀取設定，格式與\r\n"
-                "                                   gl /f:xml 寫入的格式相同。\r\n"
+    IDS_HELP_SL "變更記錄的設定。\r\n\
+\r\n\
+wevtutil { sl | set-log } LOG [OPTIONS]\r\n\
+wevtutil { sl | set-log } /{c | config}:FILE [OPTIONS]\r\n\
+\r\n\
+  /e | /enabled:{true | false}     開啟或關閉記錄。\r\n\
+  /q | /quiet[:{true | false}]     啟用記錄前不進行詢問。\r\n\
+  /fm | /filemax:COUNT             保留的檔案數（1 到 16）。\r\n\
+  /i | /isolation:{system | application | custom}\r\n\
+  /lfn | /logfilename:PATH         記錄的檔案。\r\n\
+  /rt | /retention:{true | false}  記錄已滿時保留舊事件。\r\n\
+  /ab | /autobackup:{true | false} 記錄已滿時建立新檔案。\r\n\
+  /ms | /maxsize:BYTES             記錄的最大大小。\r\n\
+  /l | /level:LEVEL                記錄的最高層級。\r\n\
+  /k | /keywords:MASK              記錄的關鍵字。\r\n\
+  /ca | /channelaccess:SDDL        誰可以使用此記錄。\r\n\
+  /c | /config:FILE                從 XML 檔案讀取設定，格式與\r\n\
+                                   gl /f:xml 寫入的格式相同。\r\n"
     IDS_HELP_EP "列出事件的發行者。\r\n\r\nwevtutil { ep | enum-publishers }\r\n"
     IDS_HELP_GP "顯示發行者宣告的內容。\r\n\r\nwevtutil { gp | get-publisher } PUBLISHER [OPTIONS]\r\n\r\n  /ge | /getevents[:{true | false}]   包含事件。\r\n  /gm | /getmessage[:{true | false}]  顯示文字而非其編號。\r\n  /f | /format:{Text | XML}\r\n"
-    IDS_HELP_QE "顯示記錄、記錄檔或結構化查詢的事件。\r\n\r\nwevtutil { qe | query-events } PATH [OPTIONS]\r\n"
-                "\r\n  /lf | /logfile[:{true | false}]           PATH 是記錄檔。\r\n"
-                "  /sq | /structuredquery[:{true | false}]   PATH 是包含查詢的檔案。\r\n"
-                "  /q | /query:XPATH                         選取事件。\r\n  /bm | /bookmark:FILE                      從此書籤之後開始。\r\n"
-                "  /sbm | /savebookmark:FILE                 儲存最後一個事件的書籤。\r\n"
-                "  /rd | /reversedirection[:{true | false}]  優先顯示最新事件。\r\n  /f | /format:{XML | Text | RenderedXml}\r\n"
-                "  /l | /locale:LOCALE                       文字的語言。\r\n  /c | /count:COUNT                         事件的最大數量。\r\n"
-                "  /e | /element:NAME                        將根項目新增至 XML。\r\n"
-                "\r\n範例：wevtutil qe Application /c:3 /rd /f:text\r\n"
+    IDS_HELP_QE "顯示記錄、記錄檔或結構化查詢的事件。\r\n\
+\r\n\
+wevtutil { qe | query-events } PATH [OPTIONS]\r\n\
+\r\n\
+  /lf | /logfile[:{true | false}]           PATH 是記錄檔。\r\n\
+  /sq | /structuredquery[:{true | false}]   PATH 是包含查詢的檔案。\r\n\
+  /q | /query:XPATH                         選取事件。\r\n\
+  /bm | /bookmark:FILE                      從此書籤之後開始。\r\n\
+  /sbm | /savebookmark:FILE                 儲存最後一個事件的書籤。\r\n\
+  /rd | /reversedirection[:{true | false}]  優先顯示最新事件。\r\n\
+  /f | /format:{XML | Text | RenderedXml}\r\n\
+  /l | /locale:LOCALE                       文字的語言。\r\n\
+  /c | /count:COUNT                         事件的最大數量。\r\n\
+  /e | /element:NAME                        將根項目新增至 XML。\r\n\
+\r\n\
+範例：wevtutil qe Application /c:3 /rd /f:text\r\n"
     IDS_HELP_GLI "顯示記錄或記錄檔的狀態。\r\n\r\nwevtutil { gli | get-loginfo } LOG [/{lf | logfile}[:{true | false}]]\r\n"
-    IDS_HELP_EPL "將事件複製到記錄檔。\r\n\r\nwevtutil { epl | export-log } PATH FILE [OPTIONS]\r\n"
-                 "\r\n  /lf | /logfile[:{true | false}]          PATH 為記錄檔。\r\n"
-                 "  /sq | /structuredquery[:{true | false}]  PATH 為包含查詢的檔案。\r\n"
-                 "  /q | /query:XPATH                        選取事件。\r\n  /ow | /overwrite[:{true | false}]        取代 FILE。\r\n"
+    IDS_HELP_EPL "將事件複製到記錄檔。\r\n\
+\r\n\
+wevtutil { epl | export-log } PATH FILE [OPTIONS]\r\n\
+\r\n\
+  /lf | /logfile[:{true | false}]          PATH 為記錄檔。\r\n\
+  /sq | /structuredquery[:{true | false}]  PATH 為包含查詢的檔案。\r\n\
+  /q | /query:XPATH                        選取事件。\r\n\
+  /ow | /overwrite[:{true | false}]        取代 FILE。\r\n"
     IDS_HELP_AL "將記錄檔的文字儲存在其旁邊。\r\n\r\nwevtutil { al | archive-log } FILE [/{l | locale}:LOCALE]\r\n"
     IDS_HELP_CL "移除記錄中的事件。\r\n\r\nwevtutil { cl | clear-log } LOG [/{bu | backup}:FILE]\r\n\r\n事件會先儲存到 FILE。\r\n"
-    IDS_HELP_IM "新增資訊清單中宣告的發行者和記錄。\r\n\r\nwevtutil { im | install-manifest } MANIFEST [OPTIONS]\r\n"
-                "\r\n  /rf | /resourceFilePath:PATH   取代資訊清單中的 resourceFileName。\r\n"
-                "  /mf | /messageFilePath:PATH    取代 messageFileName。\r\n  /pf | /parameterFilePath:PATH  取代 parameterFileName。\r\n"
+    IDS_HELP_IM "新增資訊清單中宣告的發行者和記錄。\r\n\
+\r\n\
+wevtutil { im | install-manifest } MANIFEST [OPTIONS]\r\n\
+\r\n\
+  /rf | /resourceFilePath:PATH   取代資訊清單中的 resourceFileName。\r\n\
+  /mf | /messageFilePath:PATH    取代 messageFileName。\r\n\
+  /pf | /parameterFilePath:PATH  取代 parameterFileName。\r\n"
     IDS_HELP_UM "移除資訊清單中宣告的發行者和記錄。\r\n\r\nwevtutil { um | uninstall-manifest } MANIFEST\r\n"
 END

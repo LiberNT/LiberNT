@@ -22,14 +22,20 @@ BEGIN
     IDS_EXC_FILES " 排除文件 : %s\n"
     IDS_EXC_DIRS " 排除目录 : %s\n"
     IDS_OPTIONS "     选项 : %s\n"
-    IDS_SIMPLE_USAGE "           简单用法 :: ROBOCOPY source destination /MIR\n\n             source :: 源文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n"
-                     "        destination :: 目标文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n"
-                     "               /MIR :: 使目标与源完全一致。\n\n    有关所有选项，请运行 ROBOCOPY /?\n"
-                     "\n****  /MIR 在复制文件的同时可能会删除文件！\n"
-    IDS_USAGE "               用法 :: ROBOCOPY source destination [file [file]...] [options]\n"
-              "\n             source :: 源文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n"
-              "        destination :: 目标文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n"
-              "               file :: 要复制的文件名，允许使用通配符。默认为 *.*\n"
+    IDS_SIMPLE_USAGE "           简单用法 :: ROBOCOPY source destination /MIR\n\
+\n\
+             source :: 源文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n\
+        destination :: 目标文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n\
+               /MIR :: 使目标与源完全一致。\n\
+\n\
+    有关所有选项，请运行 ROBOCOPY /?\n\
+\n\
+****  /MIR 在复制文件的同时可能会删除文件！\n"
+    IDS_USAGE "               用法 :: ROBOCOPY source destination [file [file]...] [options]\n\
+\n\
+             source :: 源文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n\
+        destination :: 目标文件夹 (drive:\\path 或 \\\\server\\share\\path)。\n\
+               file :: 要复制的文件名，允许使用通配符。默认为 *.*\n"
     IDS_GROUP "\n\
 ::\n\
 :: %s :\n\
@@ -40,9 +46,16 @@ BEGIN
     IDS_GROUP_RETRY "重试选项"
     IDS_GROUP_LOG "日志记录选项"
     IDS_GROUP_JOB "作业选项"
-    IDS_RESULT "\n::\n:: 退出代码 :\n::\n                  1 :: 已复制文件。\n                  2 :: 目标中包含多余的文件或文件夹。\n"
-               "                  4 :: 文件和文件夹重名。\n                  8 :: 某些文件或文件夹无法复制。\n"
-               "                 16 :: 由于出错，未执行任何操作。\n                       适用的值将相加。0 表示无操作可执行。\n"
+    IDS_RESULT "\n\
+::\n\
+:: 退出代码 :\n\
+::\n\
+                  1 :: 已复制文件。\n\
+                  2 :: 目标中包含多余的文件或文件夹。\n\
+                  4 :: 文件和文件夹重名。\n\
+                  8 :: 某些文件或文件夹无法复制。\n\
+                 16 :: 由于出错，未执行任何操作。\n\
+                       适用的值将相加。0 表示无操作可执行。\n"
     IDS_BAD_PARAMETER "错误 : 参数 #%u 无效 : ""%s""\n\n"
     IDS_BAD_JOB_LINE "错误 : 作业文件无效，行 #%u :""%s""\n"
     IDS_NO_SOURCE "错误 : 未指定源目录。\n\n"

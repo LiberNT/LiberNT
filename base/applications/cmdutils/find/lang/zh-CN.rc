@@ -10,11 +10,19 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "在文件或标准输入中搜索并打印包含指定字符串的行。\r\n\r\nFIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n"
-             "\r\n  /V         显示所有未包含指定字符串的行。\r\n  /C         仅显示包含指定字符串的行数。\r\n"
-             "  /N         在显示的每一行前加上行号。\r\n  /I         搜索字符串时忽略大小写。\r\n  /OFF[LINE] 搜索标记为脱机的文件，而不是跳过它们。\r\n"
-             "  ""string""   要查找的文本，需用双引号括起；内部引号请写作 """"。\r\n  [drive:][path]filename\r\n"
-             "             要搜索的文件；可使用通配符选择多个文件。\r\n\r\n如果不指定文件名，FIND 将搜索键入或通过管道传入的行。\r\n"
+    IDS_HELP "在文件或标准输入中搜索并打印包含指定字符串的行。\r\n\
+\r\n\
+FIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n\
+\r\n\
+  /V         显示所有未包含指定字符串的行。\r\n\
+  /C         仅显示包含指定字符串的行数。\r\n\
+  /N         在显示的每一行前加上行号。\r\n\
+  /I         搜索字符串时忽略大小写。\r\n\
+  /OFF[LINE] 搜索标记为脱机的文件，而不是跳过它们。\r\n  ""string""   要查找的文本，需用双引号括起；内部引号请写作 """"。\r\n\
+  [drive:][path]filename\r\n\
+             要搜索的文件；可使用通配符选择多个文件。\r\n\
+\r\n\
+如果不指定文件名，FIND 将搜索键入或通过管道传入的行。\r\n"
     IDS_FORMAT "FIND: 参数格式不正确\r\n"
     IDS_INVALID_SWITCH "FIND: 无效的开关\r\n"
     IDS_NOT_FOUND "找不到文件 - %ls\r\n"

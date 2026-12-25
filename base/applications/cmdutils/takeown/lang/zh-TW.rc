@@ -10,16 +10,40 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nTAKEOWN [/S system [/U [domain\\]user [/P [password]]]]\n        /F name [/A] [/R [/D answer]] [/SKIPSL]\n"
-              "\n讓您或系統管理員成為檔案和資料夾的擁有者，以便系統管理員能夠\n重新取得對它們的存取權。\n\n選項：\n    /S     system           要連線並操作的電腦。預設為本機。\n"
-              "\n    /U     [domain\\]user    用於連線到 /S 的使用者帳戶。\n\n    /P     [password]       該帳戶的密碼。若省略，則會提示輸入。\n"
-              "\n    /F     name             檔案或資料夾。名稱的最後部分可使用 *。\n                            搭配 /S 時，請寫成 share\\name。\n"
-              "\n    /A                      將擁有權賦予系統管理員群組。\n\n    /R                      包含資料夾內及其下層的所有項目。\n"
-              "\n    /D     answer           Y 或 N：回答 /R 在遇到無法讀取的資料夾時\n                            詢問的問題。Y 會取代資料夾的權限，\n"
-              "                            N 則略過該資料夾。\n\n    /SKIPSL                 使用 /R 時不追蹤符號連結。\n"
-              "\n    /?                      顯示此說明。\n\n範例：\n    TAKEOWN /F C:\\Data\\report.txt\n"
-              "    TAKEOWN /F C:\\Data\\*.txt /A\n    TAKEOWN /F C:\\Data /R /D Y\n"
-              "    TAKEOWN /S system /U domain\\user /F share\\folder\n"
+    IDS_USAGE "\n\
+TAKEOWN [/S system [/U [domain\\]user [/P [password]]]]\n\
+        /F name [/A] [/R [/D answer]] [/SKIPSL]\n\
+\n\
+讓您或系統管理員成為檔案和資料夾的擁有者，以便系統管理員能夠\n\
+重新取得對它們的存取權。\n\
+\n\
+選項：\n\
+    /S     system           要連線並操作的電腦。預設為本機。\n\
+\n\
+    /U     [domain\\]user    用於連線到 /S 的使用者帳戶。\n\
+\n\
+    /P     [password]       該帳戶的密碼。若省略，則會提示輸入。\n\
+\n\
+    /F     name             檔案或資料夾。名稱的最後部分可使用 *。\n\
+                            搭配 /S 時，請寫成 share\\name。\n\
+\n\
+    /A                      將擁有權賦予系統管理員群組。\n\
+\n\
+    /R                      包含資料夾內及其下層的所有項目。\n\
+\n\
+    /D     answer           Y 或 N：回答 /R 在遇到無法讀取的資料夾時\n\
+                            詢問的問題。Y 會取代資料夾的權限，\n\
+                            N 則略過該資料夾。\n\
+\n\
+    /SKIPSL                 使用 /R 時不追蹤符號連結。\n\
+\n\
+    /?                      顯示此說明。\n\
+\n\
+範例：\n\
+    TAKEOWN /F C:\\Data\\report.txt\n\
+    TAKEOWN /F C:\\Data\\*.txt /A\n\
+    TAKEOWN /F C:\\Data /R /D Y\n\
+    TAKEOWN /S system /U domain\\user /F share\\folder\n"
     IDS_OWNER_USER   "\n成功：檔案（或資料夾）""%s"" 現在由使用者 ""%s"" 擁有。\n"
     IDS_OWNER_ADMINS "\n成功：檔案（或資料夾）""%s"" 現在由系統管理員群組擁有。\n"
     IDS_ANSWER_ALONE "錯誤：/D 只能與 /R 一起指定。\n"

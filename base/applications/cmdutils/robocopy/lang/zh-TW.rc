@@ -22,14 +22,20 @@ BEGIN
     IDS_EXC_FILES " 排除檔案 : %s\n"
     IDS_EXC_DIRS " 排除目錄 : %s\n"
     IDS_OPTIONS "     選項 : %s\n"
-    IDS_SIMPLE_USAGE "           簡易用法 :: ROBOCOPY source destination /MIR\n\n             source :: 來源資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n"
-                     "        destination :: 目的地資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n"
-                     "               /MIR :: 使目的地與來源完全相同。\n\n    如需所有選項，請執行 ROBOCOPY /?\n"
-                     "\n****  /MIR 在複製檔案的同時也可能會刪除檔案！\n"
-    IDS_USAGE "               用法 :: ROBOCOPY source destination [file [file]...] [options]\n"
-              "\n             source :: 來源資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n"
-              "        destination :: 目的地資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n"
-              "               file :: 要複製的檔案名稱，允許使用萬用字元。預設為 *.*\n"
+    IDS_SIMPLE_USAGE "           簡易用法 :: ROBOCOPY source destination /MIR\n\
+\n\
+             source :: 來源資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n\
+        destination :: 目的地資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n\
+               /MIR :: 使目的地與來源完全相同。\n\
+\n\
+    如需所有選項，請執行 ROBOCOPY /?\n\
+\n\
+****  /MIR 在複製檔案的同時也可能會刪除檔案！\n"
+    IDS_USAGE "               用法 :: ROBOCOPY source destination [file [file]...] [options]\n\
+\n\
+             source :: 來源資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n\
+        destination :: 目的地資料夾 (drive:\\path 或 \\\\server\\share\\path)。\n\
+               file :: 要複製的檔案名稱，允許使用萬用字元。預設為 *.*\n"
     IDS_GROUP "\n\
 ::\n\
 :: %s :\n\
@@ -40,9 +46,16 @@ BEGIN
     IDS_GROUP_RETRY "重試選項"
     IDS_GROUP_LOG "記錄選項"
     IDS_GROUP_JOB "工作選項"
-    IDS_RESULT "\n::\n:: 結束代碼 :\n::\n                  1 :: 已複製檔案。\n                  2 :: 目的地中有額外的檔案或資料夾。\n"
-               "                  4 :: 檔案和資料夾具有相同的名稱。\n                  8 :: 無法複製部分檔案或資料夾。\n"
-               "                 16 :: 因為發生錯誤，所以未執行任何動作。\n                       適用的值會相加。0 表示沒有任何動作可執行。\n"
+    IDS_RESULT "\n\
+::\n\
+:: 結束代碼 :\n\
+::\n\
+                  1 :: 已複製檔案。\n\
+                  2 :: 目的地中有額外的檔案或資料夾。\n\
+                  4 :: 檔案和資料夾具有相同的名稱。\n\
+                  8 :: 無法複製部分檔案或資料夾。\n\
+                 16 :: 因為發生錯誤，所以未執行任何動作。\n\
+                       適用的值會相加。0 表示沒有任何動作可執行。\n"
     IDS_BAD_PARAMETER "錯誤 : 參數 #%u 無效 : ""%s""\n\n"
     IDS_BAD_JOB_LINE "錯誤 : 工作檔案無效，行 #%u :""%s""\n"
     IDS_NO_SOURCE "錯誤 : 未指定來源目錄。\n\n"

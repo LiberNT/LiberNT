@@ -10,13 +10,25 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "建立、刪除或列出磁碟區掛接點。\n\nMOUNTVOL [drive:]path VolumeName\nMOUNTVOL [drive:]path /D\n"
-              "MOUNTVOL [drive:]path /L\nMOUNTVOL /R\nMOUNTVOL /N\nMOUNTVOL /E\n"
-              "MOUNTVOL drive: /S\n\n    path        要包含掛接點的現有空 NTFS 目錄，或是磁碟機代號。\n"
-              "    VolumeName  要掛接的磁碟區，格式為 \\\\?\\Volume{GUID}\\。\n    /D          從路徑移除磁碟區掛接點。\n"
-              "    /L          顯示掛接於該路徑的磁碟區名稱。\n    /R          移除系統中已不存在之磁碟區的掛接點設定。\n"
-              "    /N          停用自動掛接新磁碟區。\n    /E          重新啟用自動掛接新磁碟區。\n"
-              "    /S          在磁碟機上掛接 EFI 系統磁碟分割。\n\n"
+    IDS_USAGE "建立、刪除或列出磁碟區掛接點。\n\
+\n\
+MOUNTVOL [drive:]path VolumeName\n\
+MOUNTVOL [drive:]path /D\n\
+MOUNTVOL [drive:]path /L\n\
+MOUNTVOL /R\n\
+MOUNTVOL /N\n\
+MOUNTVOL /E\n\
+MOUNTVOL drive: /S\n\
+\n\
+    path        要包含掛接點的現有空 NTFS 目錄，或是磁碟機代號。\n\
+    VolumeName  要掛接的磁碟區，格式為 \\\\?\\Volume{GUID}\\。\n\
+    /D          從路徑移除磁碟區掛接點。\n\
+    /L          顯示掛接於該路徑的磁碟區名稱。\n\
+    /R          移除系統中已不存在之磁碟區的掛接點設定。\n\
+    /N          停用自動掛接新磁碟區。\n\
+    /E          重新啟用自動掛接新磁碟區。\n\
+    /S          在磁碟機上掛接 EFI 系統磁碟分割。\n\
+\n"
     IDS_VOLUME_LIST "VolumeName 的可能值以及目前的掛接點如下：\n\n"
     IDS_NO_MOUNT_POINTS "        *** 無掛接點 ***\n"
     IDS_INVALID_PARAMETERS "參數不正確。\n"

@@ -10,16 +10,29 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "比較兩個檔案或兩組檔案，並顯示它們的不同之處。\r\n\r\nFC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\r\n"
-             "   [drive1:][path1]filename1 [drive2:][path2]filename2\r\nFC /B [drive1:][path1]filename1 [drive2:][path2]filename2\r\n"
-             "\r\n  /A         只顯示每個差異區塊的第一行和最後一行。\r\n  /B         逐位元組比較檔案。\r\n"
-             "  /C         將大寫和小寫字母視為相同。\r\n  /L         將檔案視為文字進行比較。\r\n  /LBn       在連續 n 行無法比對後放棄（預設為 100）。\r\n"
-             "  /N         在顯示的每一行前面加上行號。\r\n  /OFF[LINE] 比較標記為離線的檔案，而不是略過它們。\r\n"
-             "  /T         保留定位字元原樣，而不將其展開為空白字元。\r\n  /U         將檔案視為 Unicode 文字進行比較。\r\n"
-             "  /W         將連續的空白字元和定位字元視為單一空白字元，並忽略行首與\r\n             行尾的空白與定位字元。\r\n"
-             "  /nnnn      發生差異後必須再次相符的行數（預設為 2）。\r\n  [drive1:][path1]filename1\r\n"
-             "             第一個檔案，或代表一組檔案的萬用字元名稱。\r\n  [drive2:][path2]filename2\r\n"
-             "             第二個檔案；其萬用字元會採用第一個名稱的相符部分。\r\n\r\n"
+    IDS_HELP "比較兩個檔案或兩組檔案，並顯示它們的不同之處。\r\n\
+\r\n\
+FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\r\n\
+   [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+FC /B [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+\r\n\
+  /A         只顯示每個差異區塊的第一行和最後一行。\r\n\
+  /B         逐位元組比較檔案。\r\n\
+  /C         將大寫和小寫字母視為相同。\r\n\
+  /L         將檔案視為文字進行比較。\r\n\
+  /LBn       在連續 n 行無法比對後放棄（預設為 100）。\r\n\
+  /N         在顯示的每一行前面加上行號。\r\n\
+  /OFF[LINE] 比較標記為離線的檔案，而不是略過它們。\r\n\
+  /T         保留定位字元原樣，而不將其展開為空白字元。\r\n\
+  /U         將檔案視為 Unicode 文字進行比較。\r\n\
+  /W         將連續的空白字元和定位字元視為單一空白字元，並忽略行首與\r\n\
+             行尾的空白與定位字元。\r\n\
+  /nnnn      發生差異後必須再次相符的行數（預設為 2）。\r\n\
+  [drive1:][path1]filename1\r\n\
+             第一個檔案，或代表一組檔案的萬用字元名稱。\r\n\
+  [drive2:][path2]filename2\r\n\
+             第二個檔案；其萬用字元會採用第一個名稱的相符部分。\r\n\
+\r\n"
     IDS_INCOMPATIBLE "FC: 不相容的參數\r\n\r\n"
     IDS_INVALID_SWITCH "FC: 無效的參數\r\n\r\n"
     IDS_INSUFFICIENT "FC: 檔案規格數目不足\r\n\r\n"

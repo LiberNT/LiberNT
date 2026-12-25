@@ -10,13 +10,21 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "顯示遠端桌面服務的工作階段。\n\nQUERY SESSION [sessionname | username | sessionid]\n"
-              "              [/SERVER:servername] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n"
-              "\n  sessionname         工作階段名稱。\n  username            使用者名稱。\n"
-              "  sessionid           工作階段 ID。\n  /SERVER:servername  要查詢的伺服器（預設為目前的伺服器）。\n"
-              "  /MODE               顯示線路設定。\n  /FLOW               顯示流程控制設定。\n"
-              "  /CONNECT            顯示連線設定。\n  /COUNTER            顯示遠端桌面服務計數器。\n"
-              "  /VM                 顯示虛擬機器中的工作階段。\n\n"
+    IDS_USAGE "顯示遠端桌面服務的工作階段。\n\
+\n\
+QUERY SESSION [sessionname | username | sessionid]\n\
+              [/SERVER:servername] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\
+\n\
+  sessionname         工作階段名稱。\n\
+  username            使用者名稱。\n\
+  sessionid           工作階段 ID。\n\
+  /SERVER:servername  要查詢的伺服器（預設為目前的伺服器）。\n\
+  /MODE               顯示線路設定。\n\
+  /FLOW               顯示流程控制設定。\n\
+  /CONNECT            顯示連線設定。\n\
+  /COUNTER            顯示遠端桌面服務計數器。\n\
+  /VM                 顯示虛擬機器中的工作階段。\n\
+\n"
     IDS_INVALID "無效的參數\n"
     IDS_HEADER " 工作階段名稱              使用者名稱               ID  狀態    類型        裝置 \n"
     IDS_NO_SESSION "沒有 %s 的工作階段\n"

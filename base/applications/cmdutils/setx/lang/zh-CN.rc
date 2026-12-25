@@ -10,21 +10,49 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nSETX [/S system [/U [domain\\]user [/P [password]]]] name value [/M]\n"
-              "SETX [/S system [/U [domain\\]user [/P [password]]]] name /K key [/M]\n"
-              "SETX [/S system [/U [domain\\]user [/P [password]]]]\n     /F file {name {/A x,y | /R x,y text} [/M] | /X} [/D characters]\n"
-              "\n为当前用户或整台计算机存储环境变量。该值来自命令行、注册表或文本文件。\n已在运行的程序会保留其旧变量。\n\n选项：\n"
-              "    /S     system           要更改的计算机。默认为本计算机。\n\n    /U     [domain\\]user    连接到 /S 时的用户帐户。\n"
-              "\n    /P     [password]       该帐户的密码。如果省略则会提示输入。\n\n    /K     key              从该注册表值获取值，格式为\n"
-              "                            HKLM\\key\\value 或 HKCU\\key\\value。\n"
-              "\n    /F     file             从该文本文件获取值。\n\n    /A     x,y              第 x 行的第 y 项。两者均从 0 开始。\n"
-              "\n    /R     x,y text         在 ""text"" 项之后偏移 x 行和 y 项的项目。\n"
-              "\n    /X                      列出文件中的项目及其编号。\n\n    /D     characters       除空格、制表符和行尾之外用于分隔项目的字符。\n"
-              "                            最多 11 个。\n\n    /M                      更改整台计算机的变量。\n"
-              "\n    /?                      显示此帮助。\n\n每次读取包含 %%name%% 或写作 ~name~ 的值时，都会将其展开。\n"
-              "超过 1024 个字符的值将被截断。\n\n示例：\n    SETX EDITOR notepad.exe\n    SETX TOOLS ""C:\\My Tools"" /M\n"
-              "    SETX BUILD /K ""HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuild""\n"
-              "    SETX /F ipconfig.txt /X\n    SETX ADDRESS /F ipconfig.txt /A 5,11\n"
+    IDS_USAGE "\n\
+SETX [/S system [/U [domain\\]user [/P [password]]]] name value [/M]\n\
+SETX [/S system [/U [domain\\]user [/P [password]]]] name /K key [/M]\n\
+SETX [/S system [/U [domain\\]user [/P [password]]]]\n\
+     /F file {name {/A x,y | /R x,y text} [/M] | /X} [/D characters]\n\
+\n\
+为当前用户或整台计算机存储环境变量。该值来自命令行、注册表或文本文件。\n\
+已在运行的程序会保留其旧变量。\n\
+\n\
+选项：\n\
+    /S     system           要更改的计算机。默认为本计算机。\n\
+\n\
+    /U     [domain\\]user    连接到 /S 时的用户帐户。\n\
+\n\
+    /P     [password]       该帐户的密码。如果省略则会提示输入。\n\
+\n\
+    /K     key              从该注册表值获取值，格式为\n\
+                            HKLM\\key\\value 或 HKCU\\key\\value。\n\
+\n\
+    /F     file             从该文本文件获取值。\n\
+\n\
+    /A     x,y              第 x 行的第 y 项。两者均从 0 开始。\n\
+\n\
+    /R     x,y text         在 ""text"" 项之后偏移 x 行和 y 项的项目。\n\
+\n\
+    /X                      列出文件中的项目及其编号。\n\
+\n\
+    /D     characters       除空格、制表符和行尾之外用于分隔项目的字符。\n\
+                            最多 11 个。\n\
+\n\
+    /M                      更改整台计算机的变量。\n\
+\n\
+    /?                      显示此帮助。\n\
+\n\
+每次读取包含 %%name%% 或写作 ~name~ 的值时，都会将其展开。\n\
+超过 1024 个字符的值将被截断。\n\
+\n\
+示例：\n\
+    SETX EDITOR notepad.exe\n\
+    SETX TOOLS ""C:\\My Tools"" /M\n\
+    SETX BUILD /K ""HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuild""\n\
+    SETX /F ipconfig.txt /X\n\
+    SETX ADDRESS /F ipconfig.txt /A 5,11\n"
     IDS_SAVED           "成功: 指定的值已保存。\n"
     IDS_EXTRACTED_KEY   "\n提取的值: ""%s""。\n"
     IDS_EXTRACTED_FILE  "\n提取的值: %s。\n\n"

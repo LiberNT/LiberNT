@@ -10,18 +10,38 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nDefrag <磁碟區> <作業> [<選項>]\n\n磁碟區：\n  /C | /AllVolumes      每個磁碟區，分別執行其媒體所需的作業。\n"
-              "  /E | /VolumesExcept <磁碟區路徑>\n                        除列出的磁碟區之外的所有磁碟區。\n"
-              "  磁碟區路徑            含冒號的一個或多個磁碟機、掛接點或磁碟區名稱。\n\n作業：\n  /A | /Analyze         報告磁碟區的分散程度。\n"
-              "  /B | /BootOptimize    排列啟動時使用的檔案。\n  /D | /Defrag          將每個檔案的片段合併在一起（預設）。\n"
-              "  /G | /TierOptimize    排列具有儲存層的磁碟區上的檔案。\n  /K | /SlabConsolidate 釋放精簡佈建磁碟區上的資料區塊。\n"
-              "  /L | /Retrim          通知磁碟機哪些空間是可用的。\n  /O | /Optimize        選擇適合媒體的作業。\n"
-              "  /T | /TrackProgress   追蹤磁碟區上正在執行的作業。\n  /U | /PrintProgress   顯示進度。\n"
-              "  /V | /Verbose         報告所有統計資訊。\n  /X | /FreespaceConsolidate\n"
-              "                        合併磁碟區的可用空間。\n\n選項：\n  /H | /NormalPriority  以標準優先權而非低優先權執行。\n"
-              "  /M | /MultiThread [n] 平行處理磁碟區。\n       /OnlyPreferred   將列出的磁碟區限制為其媒體所需的作業。\n"
-              "\n範例：\n  Defrag C: /U /V\n  Defrag C:\\mountpoint /Analyze\n"
-              "  Defrag /C /O /H\n"
+    IDS_USAGE "\n\
+Defrag <磁碟區> <作業> [<選項>]\n\
+\n\
+磁碟區：\n\
+  /C | /AllVolumes      每個磁碟區，分別執行其媒體所需的作業。\n\
+  /E | /VolumesExcept <磁碟區路徑>\n\
+                        除列出的磁碟區之外的所有磁碟區。\n\
+  磁碟區路徑            含冒號的一個或多個磁碟機、掛接點或磁碟區名稱。\n\
+\n\
+作業：\n\
+  /A | /Analyze         報告磁碟區的分散程度。\n\
+  /B | /BootOptimize    排列啟動時使用的檔案。\n\
+  /D | /Defrag          將每個檔案的片段合併在一起（預設）。\n\
+  /G | /TierOptimize    排列具有儲存層的磁碟區上的檔案。\n\
+  /K | /SlabConsolidate 釋放精簡佈建磁碟區上的資料區塊。\n\
+  /L | /Retrim          通知磁碟機哪些空間是可用的。\n\
+  /O | /Optimize        選擇適合媒體的作業。\n\
+  /T | /TrackProgress   追蹤磁碟區上正在執行的作業。\n\
+  /U | /PrintProgress   顯示進度。\n\
+  /V | /Verbose         報告所有統計資訊。\n\
+  /X | /FreespaceConsolidate\n\
+                        合併磁碟區的可用空間。\n\
+\n\
+選項：\n\
+  /H | /NormalPriority  以標準優先權而非低優先權執行。\n\
+  /M | /MultiThread [n] 平行處理磁碟區。\n\
+       /OnlyPreferred   將列出的磁碟區限制為其媒體所需的作業。\n\
+\n\
+範例：\n\
+  Defrag C: /U /V\n\
+  Defrag C:\\mountpoint /Analyze\n\
+  Defrag /C /O /H\n"
     IDS_INVOKING            "\n正在叫用 %s（於 %s 上）...\n\n"
     IDS_VERB_ANALYZE        "分析"
     IDS_VERB_DEFRAGMENT     "磁碟重組"

@@ -10,12 +10,21 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "按字节比较两个文件或两组文件。\r\n\r\nCOMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n"
-             "\r\n  data1      第一个文件，或一组文件的文件夹或通配符名称。\r\n  data2      第二个文件，或与每个第一个文件对应的文件夹或通配符名称。\r\n"
-             "  /D         以十进制数字显示不同的字节。\r\n  /A         以字符形式显示不同的字节。\r\n"
-             "  /L         显示行号而不是字节偏移量。\r\n  /N=number  仅比较每个文件开头指定行数的内容。\r\n"
-             "  /C         将 ASCII 字母的大小写视为相同。\r\n  /OFF[LINE] 比较标有脱机属性的文件，而不跳过它们。\r\n"
-             "  /M         不询问是否比较更多文件。\r\n\r\n若省略名称，则会提示输入。\r\n"
+    IDS_HELP "按字节比较两个文件或两组文件。\r\n\
+\r\n\
+COMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  data1      第一个文件，或一组文件的文件夹或通配符名称。\r\n\
+  data2      第二个文件，或与每个第一个文件对应的文件夹或通配符名称。\r\n\
+  /D         以十进制数字显示不同的字节。\r\n\
+  /A         以字符形式显示不同的字节。\r\n\
+  /L         显示行号而不是字节偏移量。\r\n\
+  /N=number  仅比较每个文件开头指定行数的内容。\r\n\
+  /C         将 ASCII 字母的大小写视为相同。\r\n\
+  /OFF[LINE] 比较标有脱机属性的文件，而不跳过它们。\r\n\
+  /M         不询问是否比较更多文件。\r\n\
+\r\n\
+若省略名称，则会提示输入。\r\n"
     IDS_COMPARE_OK "文件比较正常\r\n\r\n"
     IDS_CANT_OPEN "找不到/无法打开文件：%ls\r\n\r\n"
     IDS_CANT_READ "无法读取文件：%ls\r\n\r\n"

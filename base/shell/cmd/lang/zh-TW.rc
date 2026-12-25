@@ -32,26 +32,53 @@ STRINGTABLE
     WCMD_MOVE, "MOVE 會將檔案或目錄重新定位至檔案系統內的新位置。\n\n如果移動的項目是目錄，則該項目下的所有檔案和\n子目錄也會一併移動。\n\n如果舊位置和新位置位於不同的 DOS 磁碟機代號，MOVE 將會失敗。\n"
     WCMD_PATH, "PATH 會顯示或變更 cmd 搜尋路徑。\n\n輸入 PATH 將顯示目前的 PATH 設定（最初取自\n登錄）。若要變更設定，請在 PATH 命令後加上新的\n值。\n\n也可以透過使用 PATH 環境變數來修改 PATH，\n例如：\nPATH %PATH%;c:\temp\n"
     WCMD_PAUSE, "PAUSE 會在螢幕上顯示一則訊息，要求使用者按下按鍵。\n\n此命令主要用於批次檔中，讓使用者能在上一個命令的輸出\n捲出螢幕前先行讀取。\n"
-    WCMD_PROMPT, "PROMPT 設定命令列提示字元。\n\nPROMPT 命令後面的字串（以及緊接在後的空格）會在 cmd 等待輸入時\n"
-                 "顯示於該行開頭。\n\n下列字元字串具有如下所示的特殊意義：\n\n$$    美元符號           $_    換行               $b    管線符號 (|)\n"
-                 "$d    目前日期           $e    逸出字元           $g    > 符號\n$l    < 符號             $n    目前磁碟機         $p    目前路徑\n"
-                 "$q    等號               $t    目前時間           $v    cmd 版本\n\n"
-                 "請注意，若輸入 PROMPT 命令時未指定提示字元字串，會將提示字元重設為\n預設值，亦即目前目錄（包含目前的磁碟機代號）後接一個大於符號 (>)\n"
-                 "（如同命令 PROMPT $p$g）。\n\n提示字元也可以透過修改 PROMPT 環境變數來變更，\n因此命令「SET PROMPT=text」與「PROMPT text」具有相同效果。\n"
+    WCMD_PROMPT, "PROMPT 設定命令列提示字元。\n\
+\n\
+PROMPT 命令後面的字串（以及緊接在後的空格）會在 cmd 等待輸入時\n\
+顯示於該行開頭。\n\
+\n\
+下列字元字串具有如下所示的特殊意義：\n\
+\n\
+$$    美元符號           $_    換行               $b    管線符號 (|)\n\
+$d    目前日期           $e    逸出字元           $g    > 符號\n\
+$l    < 符號             $n    目前磁碟機         $p    目前路徑\n\
+$q    等號               $t    目前時間           $v    cmd 版本\n\
+\n\
+請注意，若輸入 PROMPT 命令時未指定提示字元字串，會將提示字元重設為\n\
+預設值，亦即目前目錄（包含目前的磁碟機代號）後接一個大於符號 (>)\n\
+（如同命令 PROMPT $p$g）。\n\
+\n\
+提示字元也可以透過修改 PROMPT 環境變數來變更，\n\
+因此命令「SET PROMPT=text」與「PROMPT text」具有相同效果。\n"
     WCMD_REM, "以 REM（後接一個空格）開頭的命令列不會執行任何動作，\n因此可在批次檔中作為註解使用。\n"
     WCMD_REN, "REN <檔案名稱> 是 RENAME 的簡短版本。用於重新命名檔案。\n"
     WCMD_RENAME, "RENAME <檔案名稱> 用於重新命名檔案。\n"
     WCMD_RD, "RD <目錄> 是 RMDIR 的簡短版本。用於刪除目錄。\n"
     WCMD_RMDIR, "RMDIR <目錄> 用於刪除目錄。\n"
-    WCMD_START, "啟動程式，或使用通常用於開啟具有該副檔名之檔案的程式來開啟文件。\n用法：\nstart [選項] 程式檔案名稱 [...]\n"
-                "start [選項] 文件檔案名稱\n\n選項：\n「標題」\t指定子視窗的標題。\n/d 目錄\t在指定的目錄中啟動程式。\n"
-                "/b\t\t不要為程式建立新的主控台。\n/i\t\t使用新的環境變數啟動程式。\n/min\t\t以最小化方式啟動程式。\n"
-                "/max\t\t以最大化方式啟動程式。\n/low\t\t以 idle 優先權類別啟動程式。\n/normal\t\t以 normal 優先權類別啟動程式。\n"
-                "/high\t\t以 high 優先權類別啟動程式。\n/realtime\t以 realtime 優先權類別啟動程式。\n"
-                "/abovenormal\t以 abovenormal 優先權類別啟動程式。\n/belownormal\t以 belownormal 優先權類別啟動程式。\n"
-                "/node n\t\t在指定的 NUMA 節點上啟動程式。\n/affinity 遮罩\t使用指定的關聯性遮罩啟動程式。\n"
-                "/wait\t\t等待啟動的程式完成，然後以其結束代碼結束。\n/unix\t\t使用 Unix 檔案名稱並像 Windows 檔案總管一樣啟動檔案。\n"
-                "/ProgIDOpen\t使用指定的 progID 開啟文件。\n/?\t\t顯示此說明並結束。\n"
+    WCMD_START, "啟動程式，或使用通常用於開啟具有該副檔名之檔案的程式來開啟文件。\n\
+用法：\n\
+start [選項] 程式檔案名稱 [...]\n\
+start [選項] 文件檔案名稱\n\
+\n\
+選項：\n\
+「標題」\t指定子視窗的標題。\n\
+/d 目錄\t在指定的目錄中啟動程式。\n\
+/b\t\t不要為程式建立新的主控台。\n\
+/i\t\t使用新的環境變數啟動程式。\n\
+/min\t\t以最小化方式啟動程式。\n\
+/max\t\t以最大化方式啟動程式。\n\
+/low\t\t以 idle 優先權類別啟動程式。\n\
+/normal\t\t以 normal 優先權類別啟動程式。\n\
+/high\t\t以 high 優先權類別啟動程式。\n\
+/realtime\t以 realtime 優先權類別啟動程式。\n\
+/abovenormal\t以 abovenormal 優先權類別啟動程式。\n\
+/belownormal\t以 belownormal 優先權類別啟動程式。\n\
+/node n\t\t在指定的 NUMA 節點上啟動程式。\n\
+/affinity 遮罩\t使用指定的關聯性遮罩啟動程式。\n\
+/wait\t\t等待啟動的程式完成，然後以其結束代碼結束。\n\
+/unix\t\t使用 Unix 檔案名稱並像 Windows 檔案總管一樣啟動檔案。\n\
+/ProgIDOpen\t使用指定的 progID 開啟文件。\n\
+/?\t\t顯示此說明並結束。\n"
     WCMD_SET, "SET 會顯示或變更 cmd 環境變數。\n\n不帶參數執行 SET 會顯示目前所有的環境。\n\n若要建立或修改環境變數，語法為：\n\nSET <變數>=<值>\n\n其中 <變數> 與 <值> 為字元字串。等號前不可有空格，\n變數名稱中也不得包含空格。\n\n在 Wine 下，底層作業系統的環境會包含在 Win32 環境中，\n因此通常會有比原生 Win32 實作更多的值。請注意，\n無法從 cmd 內部影響作業系統的環境。\n"
     WCMD_SHIFT, "SHIFT 用於在批次檔中從清單開頭移除一個參數，因此第 2 個參數\n會變成第 1 個參數，依此類推。若從命令列呼叫此命令，\n則不會有任何效果。\n"
     WCMD_TIME, "TIME 設定或顯示目前的系統時間。\n"
@@ -70,18 +97,45 @@ STRINGTABLE
     WCMD_CHOICE, "CHOICE 會顯示一段文字並等待，直到使用者從可選清單中按下\n允許的按鍵。\nCHOICE 主要用於在批次檔中建立選項功能表。\n"
     WCMD_EXIT, "EXIT 會終止目前的命令工作階段，並返回作業系統\n或呼叫 cmd 的命令殼層。\n"
     WCMD_MKLINK, "建立符號連結。\n\n語法：MKLINK [options] link_name target\n\n選項：\n/d             建立目錄符號連結。\n/h             建立硬連結。\n/j             建立目錄連接點。\nlink_name 為新符號連結的名稱。\ntarget 為 link_name 指向的路徑。\n"
-    WCMD_ALLHELP, "CMD 內建命令如下：\nASSOC\t\t顯示或修改副檔名關聯\nATTRIB\t\t顯示或變更 DOS 檔案屬性\n"
-                  "CALL\t\t從另一個批次檔中呼叫批次檔\nCD (CHDIR)\t變更目前的預設目錄\nCHOICE\t\t等待從可選清單中按下按鍵\n"
-                  "CLS\t\t清除主控台螢幕\nCOPY\t\t複製檔案\nCTTY\t\t變更輸入/輸出裝置\nDATE\t\t顯示或變更系統日期\n"
-                  "DEL (ERASE)\t刪除一個或一組檔案\nDIR\t\t列出目錄中的內容\nECHO\t\t將文字直接複製到主控台輸出\n"
-                  "ENDLOCAL\t結束批次檔中環境變更的當地語系化\nFTYPE\t\t顯示或修改與檔案類型關聯的開啟命令\nHELP\t\t顯示主題的簡短說明詳細資訊\n"
-                  "MD (MKDIR)\t建立子目錄\nMKLINK\t\t建立符號連結\nMORE\t\t分頁顯示輸出\nMOVE\t\t移動檔案、一組檔案或目錄樹\n"
-                  "PATH\t\t設定或顯示搜尋路徑\nPAUSE\t\t暫停執行批次檔\nPOPD\t\t將目錄還原為上次使用 PUSHD 儲存的目錄\n"
-                  "PROMPT\t\t變更命令提示字元\nPUSHD\t\t變更至新目錄並儲存目前的目錄\nREN (RENAME)\t重新命名檔案\n"
-                  "RD (RMDIR)\t刪除子目錄\nSET\t\t設定或顯示環境變數\nSETLOCAL\t開始批次檔中環境變更的當地語系化\n"
-                  "START\t\t啟動程式，或使用關聯的程式開啟文件\nTIME\t\t設定或顯示目前的系統時間\nTITLE\t\t設定 CMD 工作階段的視窗標題\n"
-                  "TYPE\t\t顯示文字檔的內容\nVER\t\t顯示目前的 CMD 版本\nVOL\t\t顯示磁碟裝置的磁碟區標籤\n"
-                  "XCOPY\t\t將來源檔案或目錄樹複製到目的地\nEXIT\t\t結束 CMD\n\n輸入 HELP <命令> 以取得上述任何命令的詳細資訊。\n"
+    WCMD_ALLHELP, "CMD 內建命令如下：\n\
+ASSOC\t\t顯示或修改副檔名關聯\n\
+ATTRIB\t\t顯示或變更 DOS 檔案屬性\n\
+CALL\t\t從另一個批次檔中呼叫批次檔\n\
+CD (CHDIR)\t變更目前的預設目錄\n\
+CHOICE\t\t等待從可選清單中按下按鍵\n\
+CLS\t\t清除主控台螢幕\n\
+COPY\t\t複製檔案\n\
+CTTY\t\t變更輸入/輸出裝置\n\
+DATE\t\t顯示或變更系統日期\n\
+DEL (ERASE)\t刪除一個或一組檔案\n\
+DIR\t\t列出目錄中的內容\n\
+ECHO\t\t將文字直接複製到主控台輸出\n\
+ENDLOCAL\t結束批次檔中環境變更的當地語系化\n\
+FTYPE\t\t顯示或修改與檔案類型關聯的開啟命令\n\
+HELP\t\t顯示主題的簡短說明詳細資訊\n\
+MD (MKDIR)\t建立子目錄\n\
+MKLINK\t\t建立符號連結\n\
+MORE\t\t分頁顯示輸出\n\
+MOVE\t\t移動檔案、一組檔案或目錄樹\n\
+PATH\t\t設定或顯示搜尋路徑\n\
+PAUSE\t\t暫停執行批次檔\n\
+POPD\t\t將目錄還原為上次使用 PUSHD 儲存的目錄\n\
+PROMPT\t\t變更命令提示字元\n\
+PUSHD\t\t變更至新目錄並儲存目前的目錄\n\
+REN (RENAME)\t重新命名檔案\n\
+RD (RMDIR)\t刪除子目錄\n\
+SET\t\t設定或顯示環境變數\n\
+SETLOCAL\t開始批次檔中環境變更的當地語系化\n\
+START\t\t啟動程式，或使用關聯的程式開啟文件\n\
+TIME\t\t設定或顯示目前的系統時間\n\
+TITLE\t\t設定 CMD 工作階段的視窗標題\n\
+TYPE\t\t顯示文字檔的內容\n\
+VER\t\t顯示目前的 CMD 版本\n\
+VOL\t\t顯示磁碟裝置的磁碟區標籤\n\
+XCOPY\t\t將來源檔案或目錄樹複製到目的地\n\
+EXIT\t\t結束 CMD\n\
+\n\
+輸入 HELP <命令> 以取得上述任何命令的詳細資訊。\n"
     WCMD_CONFIRM, "您確定嗎？"
     WCMD_YES, "Y"
     WCMD_NO, "N"

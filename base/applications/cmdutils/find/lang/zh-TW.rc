@@ -10,12 +10,19 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "搜尋並顯示檔案或標準輸入中包含指定字串的行。\r\n\r\nFIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n"
-             "\r\n  /V         顯示所有不包含指定字串的行。\r\n  /C         僅顯示包含指定字串的行數。\r\n"
-             "  /N         在顯示的每一行前面加上行號。\r\n  /I         搜尋字串時不區分大小寫。\r\n"
-             "  /OFF[LINE] 搜尋標記為離線的檔案，而不是略過它們。\r\n  ""string""   要尋找的文字，請以雙引號括住；字串內的引號請寫成 """"。\r\n"
-             "  [drive:][path]filename\r\n             要搜尋的檔案；可使用萬用字元選取多個檔案。\r\n"
-             "\r\n如果未指定檔案名稱，FIND 將會搜尋鍵入或透過管線傳入的行。\r\n"
+    IDS_HELP "搜尋並顯示檔案或標準輸入中包含指定字串的行。\r\n\
+\r\n\
+FIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n\
+\r\n\
+  /V         顯示所有不包含指定字串的行。\r\n\
+  /C         僅顯示包含指定字串的行數。\r\n\
+  /N         在顯示的每一行前面加上行號。\r\n\
+  /I         搜尋字串時不區分大小寫。\r\n\
+  /OFF[LINE] 搜尋標記為離線的檔案，而不是略過它們。\r\n  ""string""   要尋找的文字，請以雙引號括住；字串內的引號請寫成 """"。\r\n\
+  [drive:][path]filename\r\n\
+             要搜尋的檔案；可使用萬用字元選取多個檔案。\r\n\
+\r\n\
+如果未指定檔案名稱，FIND 將會搜尋鍵入或透過管線傳入的行。\r\n"
     IDS_FORMAT "FIND: 參數格式不正確\r\n"
     IDS_INVALID_SWITCH "FIND: 無效的參數\r\n"
     IDS_NOT_FOUND "找不到檔案 - %ls\r\n"

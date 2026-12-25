@@ -10,10 +10,20 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "显示、列出或更改时区。\n\nTZUTIL </? | /g | /s TimeZoneID[_dstoff] | /l>\n"
-              "\n    /?                      显示此帮助。\n\n    /g                      显示当前时区的 ID。\n"
-              "\n    /s TimeZoneID[_dstoff]  将 TimeZoneID 设置为当前时区。如果指定\n                            _dstoff，则不会针对夏令时调整时钟。\n"
-              "\n    /l                      列出时区：先列出显示名称，然后列出其 ID。\n\n命令成功时退出代码为 0。\n"
+    IDS_USAGE "显示、列出或更改时区。\n\
+\n\
+TZUTIL </? | /g | /s TimeZoneID[_dstoff] | /l>\n\
+\n\
+    /?                      显示此帮助。\n\
+\n\
+    /g                      显示当前时区的 ID。\n\
+\n\
+    /s TimeZoneID[_dstoff]  将 TimeZoneID 设置为当前时区。如果指定\n\
+                            _dstoff，则不会针对夏令时调整时钟。\n\
+\n\
+    /l                      列出时区：先列出显示名称，然后列出其 ID。\n\
+\n\
+命令成功时退出代码为 0。\n"
     IDS_BAD_PARAMETER "TZUTIL: 无效的命令行参数 %ls。\n请使用 TZUTIL /? 查看有效参数列表。\n"
     IDS_ARGUMENTS "TZUTIL: %ls 的参数数目无效。\n请使用 TZUTIL /? 查看有效选项列表。\n"
     IDS_BAD_ZONE "TZUTIL: 无效的时区 %ls。\n请使用 TZUTIL /l 查看有效时区列表。\n"

@@ -10,21 +10,45 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nFORFILES [/P 資料夾] [/M 遮罩] [/S] [/C 命令] [/D [+ | -]{日期 | 天數}]\n"
-              "\n針對每個符合的檔案和資料夾執行命令。\n\n選項：\n    /P     資料夾           要搜尋的資料夾。預設為目前的資料夾。\n"
-              "\n    /M     遮罩             要尋找的名稱。預設為 *。\n\n    /S                      同時搜尋底下的所有子資料夾。\n"
-              "\n    /C     命令             要執行的命令，以引號括住。預設為\n                            ""cmd /c echo @file""。其中可包含：\n"
-              "\n                            @file       檔案名稱\n                            @fname      不含副檔名的名稱\n"
-              "                            @ext        副檔名\n                            @path       完整路徑\n"
-              "                            @relpath    從所搜尋資料夾算起的路徑\n                            @isdir      資料夾為 TRUE，檔案為 FALSE\n"
-              "                            @fsize      以位元組為單位的大小\n                            @fdate      上次變更的日期\n"
-              "                            @ftime      上次變更的時間\n                            0xHH        具有此十六進位代碼的字元\n"
-              "\n                            CMD.EXE 的命令前面需要加上 ""cmd /c""。\n"
-              "\n    /D     日期             上次變更在此日期當天或之後(+)，或在此日期\n                            當天或之前(-)。預設為 +。日期依您所在地區的\n"
-              "                            簡短格式書寫(例如 12/31/2026)，或以 0 到\n                            32768 之間的天數表示：+n 表示從今天算起的\n"
-              "                            n 天後，-n 表示 n 天前。\n\n    /?                      顯示此說明。\n"
-              "\n範例：\n    FORFILES /S /M *.log /C ""cmd /c del @file""\n    FORFILES /P C:\\Data /D -30 /C ""cmd /c echo @path 已存在一個月""\n"
-              "    FORFILES /M *.txt /C ""cmd /c if @isdir==FALSE type @file""\n"
+    IDS_USAGE "\n\
+FORFILES [/P 資料夾] [/M 遮罩] [/S] [/C 命令] [/D [+ | -]{日期 | 天數}]\n\
+\n\
+針對每個符合的檔案和資料夾執行命令。\n\
+\n\
+選項：\n\
+    /P     資料夾           要搜尋的資料夾。預設為目前的資料夾。\n\
+\n\
+    /M     遮罩             要尋找的名稱。預設為 *。\n\
+\n\
+    /S                      同時搜尋底下的所有子資料夾。\n\
+\n\
+    /C     命令             要執行的命令，以引號括住。預設為\n                            ""cmd /c echo @file""。其中可包含：\n\
+\n\
+                            @file       檔案名稱\n\
+                            @fname      不含副檔名的名稱\n\
+                            @ext        副檔名\n\
+                            @path       完整路徑\n\
+                            @relpath    從所搜尋資料夾算起的路徑\n\
+                            @isdir      資料夾為 TRUE，檔案為 FALSE\n\
+                            @fsize      以位元組為單位的大小\n\
+                            @fdate      上次變更的日期\n\
+                            @ftime      上次變更的時間\n\
+                            0xHH        具有此十六進位代碼的字元\n\
+\n\
+                            CMD.EXE 的命令前面需要加上 ""cmd /c""。\n\
+\n\
+    /D     日期             上次變更在此日期當天或之後(+)，或在此日期\n\
+                            當天或之前(-)。預設為 +。日期依您所在地區的\n\
+                            簡短格式書寫(例如 12/31/2026)，或以 0 到\n\
+                            32768 之間的天數表示：+n 表示從今天算起的\n\
+                            n 天後，-n 表示 n 天前。\n\
+\n\
+    /?                      顯示此說明。\n\
+\n\
+範例：\n\
+    FORFILES /S /M *.log /C ""cmd /c del @file""\n\
+    FORFILES /P C:\\Data /D -30 /C ""cmd /c echo @path 已存在一個月""\n\
+    FORFILES /M *.txt /C ""cmd /c if @isdir==FALSE type @file""\n"
     IDS_NO_FOLDER    "錯誤: 指定的目錄不存在。\n"
     IDS_NO_UNC       "錯誤: 不支援 UNC 路徑 (\\\\machine\\share)。\n"
     IDS_BAD_DATE     "錯誤: 指定的日期無效。\n"

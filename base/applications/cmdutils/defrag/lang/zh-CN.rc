@@ -10,18 +10,38 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nDefrag <卷> <操作> [<选项>]\n\n卷：\n  /C | /AllVolumes      每个卷，分别执行其介质所需的操作。\n"
-              "  /E | /VolumesExcept <卷路径>\n                        除列出的卷之外的所有卷。\n"
-              "  卷路径                带冒号的一个或多个驱动器、装入点或卷名。\n\n操作：\n  /A | /Analyze         报告卷的碎片程度。\n"
-              "  /B | /BootOptimize    整理启动时使用的文件。\n  /D | /Defrag          将每个文件的碎片合并在一起（默认）。\n"
-              "  /G | /TierOptimize    整理具有存储分层的卷上的文件。\n  /K | /SlabConsolidate 释放精简预配卷上的数据块。\n"
-              "  /L | /Retrim          通知驱动器哪些空间是可用的。\n  /O | /Optimize        选择适合介质的操作。\n"
-              "  /T | /TrackProgress   跟踪卷上正在运行的操作。\n  /U | /PrintProgress   显示进度。\n"
-              "  /V | /Verbose         报告所有统计信息。\n  /X | /FreespaceConsolidate\n"
-              "                        合并卷的可用空间。\n\n选项：\n  /H | /NormalPriority  以普通优先级而不是低优先级运行。\n"
-              "  /M | /MultiThread [n] 并行处理各个卷。\n       /OnlyPreferred   将列出的卷限制为其介质所需的操作。\n"
-              "\n示例：\n  Defrag C: /U /V\n  Defrag C:\\mountpoint /Analyze\n"
-              "  Defrag /C /O /H\n"
+    IDS_USAGE "\n\
+Defrag <卷> <操作> [<选项>]\n\
+\n\
+卷：\n\
+  /C | /AllVolumes      每个卷，分别执行其介质所需的操作。\n\
+  /E | /VolumesExcept <卷路径>\n\
+                        除列出的卷之外的所有卷。\n\
+  卷路径                带冒号的一个或多个驱动器、装入点或卷名。\n\
+\n\
+操作：\n\
+  /A | /Analyze         报告卷的碎片程度。\n\
+  /B | /BootOptimize    整理启动时使用的文件。\n\
+  /D | /Defrag          将每个文件的碎片合并在一起（默认）。\n\
+  /G | /TierOptimize    整理具有存储分层的卷上的文件。\n\
+  /K | /SlabConsolidate 释放精简预配卷上的数据块。\n\
+  /L | /Retrim          通知驱动器哪些空间是可用的。\n\
+  /O | /Optimize        选择适合介质的操作。\n\
+  /T | /TrackProgress   跟踪卷上正在运行的操作。\n\
+  /U | /PrintProgress   显示进度。\n\
+  /V | /Verbose         报告所有统计信息。\n\
+  /X | /FreespaceConsolidate\n\
+                        合并卷的可用空间。\n\
+\n\
+选项：\n\
+  /H | /NormalPriority  以普通优先级而不是低优先级运行。\n\
+  /M | /MultiThread [n] 并行处理各个卷。\n\
+       /OnlyPreferred   将列出的卷限制为其介质所需的操作。\n\
+\n\
+示例：\n\
+  Defrag C: /U /V\n\
+  Defrag C:\\mountpoint /Analyze\n\
+  Defrag /C /O /H\n"
     IDS_INVOKING            "\n正在调用 %s（在 %s 上）...\n\n"
     IDS_VERB_ANALYZE        "分析"
     IDS_VERB_DEFRAGMENT     "碎片整理"

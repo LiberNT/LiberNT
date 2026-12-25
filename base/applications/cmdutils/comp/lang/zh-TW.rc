@@ -10,12 +10,21 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "逐位元組比較兩個檔案或兩組檔案。\r\n\r\nCOMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n"
-             "\r\n  data1      第一個檔案，或是一組檔案的資料夾或萬用字元名稱。\r\n  data2      第二個檔案，或是每個第一個檔案所對應的資料夾或萬用字元名稱。\r\n"
-             "  /D         以十進位數字顯示差異的位元組。\r\n  /A         以字元顯示差異的位元組。\r\n"
-             "  /L         顯示行號而非位元組位移。\r\n  /N=number  僅比較每個檔案開頭的指定行數。\r\n"
-             "  /C         將大小寫 ASCII 字母視為相同。\r\n  /OFF[LINE] 比較標記為離線的檔案，而不略過它們。\r\n"
-             "  /M         不詢問是否要比較更多檔案。\r\n\r\n省略的名稱將會提示輸入。\r\n"
+    IDS_HELP "逐位元組比較兩個檔案或兩組檔案。\r\n\
+\r\n\
+COMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  data1      第一個檔案，或是一組檔案的資料夾或萬用字元名稱。\r\n\
+  data2      第二個檔案，或是每個第一個檔案所對應的資料夾或萬用字元名稱。\r\n\
+  /D         以十進位數字顯示差異的位元組。\r\n\
+  /A         以字元顯示差異的位元組。\r\n\
+  /L         顯示行號而非位元組位移。\r\n\
+  /N=number  僅比較每個檔案開頭的指定行數。\r\n\
+  /C         將大小寫 ASCII 字母視為相同。\r\n\
+  /OFF[LINE] 比較標記為離線的檔案，而不略過它們。\r\n\
+  /M         不詢問是否要比較更多檔案。\r\n\
+\r\n\
+省略的名稱將會提示輸入。\r\n"
     IDS_COMPARE_OK "檔案比較正常\r\n\r\n"
     IDS_CANT_OPEN "找不到/無法開啟檔案：%ls\r\n\r\n"
     IDS_CANT_READ "無法讀取檔案：%ls\r\n\r\n"
