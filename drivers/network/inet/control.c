@@ -229,9 +229,12 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Status = IPSetInterfaceV4(Irp->AssociatedIrp.SystemBuffer);
             else
             {
-                Status = IPQueryInterfaceV4(Irp->AssociatedIrp.SystemBuffer);
+                BOOLEAN Extended = IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(IP4_INTERFACE_INFO_EX);
+
+                ASSERT(Irp->AssociatedIrp.SystemBuffer != NULL);
+                Status = IPQueryInterfaceV4(Irp->AssociatedIrp.SystemBuffer, Extended);
                 if (NT_SUCCESS(Status))
-                    Irp->IoStatus.Information = sizeof(IP4_INTERFACE_INFO);
+                    Irp->IoStatus.Information = Extended ? sizeof(IP4_INTERFACE_INFO_EX) : sizeof(IP4_INTERFACE_INFO);
             }
             break;
 

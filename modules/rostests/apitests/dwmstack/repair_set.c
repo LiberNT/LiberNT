@@ -83,6 +83,57 @@ SetArea(const DWM_REPAIR_SET *Set)
     return Area;
 }
 
+static VOID
+TestBlurRegions(VOID)
+{
+    const RECTL Rects[] = {{0, 0, 1920, 1080}, {0, 0, 100, 100}, {120, 40, 160, 80}};
+    const RECT Cursor = {1800, 900, 1832, 932}, Edge = {123, 10, 124, 11};
+    const BOOL Cached[] = {TRUE};
+    DWM_REPAIR_SET Set = {0};
+    DWM_WIN Windows[2] = {0};
+    DWM_WIN *Window = Windows;
+
+    Window->cx = 1920;
+    Window->cy = 1080;
+    Window->BlurFlags = DWM_BLUR_ENABLE;
+    Window->BlurRectBase = 1;
+    Window->BlurRectCount = 1;
+    DwmRepairAdd(&Set, Cursor);
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, 0, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 1024, "Distant pointer repaired %ld pixels\n", (LONG)SetArea(&Set));
+
+    Set.Count = 0;
+    DwmRepairAdd(&Set, Edge);
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, 0, 0, 24, Rects, 3, Cached);
+    ok(SetArea(&Set) == 1, "Pinned capture expanded damage\n");
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, 0, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 124 * 124, "Missing sampling border\n");
+
+    Window->BlurRectCount = 2;
+    Window->x = -60;
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, -50, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 174 * 124, "Wrong clipped region union\n");
+
+    Windows[1] = *Window;
+    Windows[1].x = 80;
+    Set.Count = 0;
+    DwmRepairAdd(&Set, Cursor);
+    Window->BlurRectBase = 2;
+    Window->x = 0;
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, 0, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 1920 * 1080, "Truncated region list missed full repair\n");
+
+    Set.Count = 0;
+    Window->BlurRectBase = 1;
+    Window->BlurRectCount = 1;
+    DwmRepairAdd(&Set, ((RECT){230, 5, 231, 6}));
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 2, 0, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 264 * 124, "Overlapping captures did not reach closure\n");
+    Window->BlurFlags |= DWM_BLUR_REGION_ENTIRE_WINDOW;
+    DwmRepairExpandBlur(&Set, 1920, 1080, Windows, 1, 0, 0, 24, Rects, 3, NULL);
+    ok(SetArea(&Set) == 1920 * 1080, "Whole-window blur missed full repair\n");
+}
+
 START_TEST(repair_set)
 {
     const RECT Window = {60, 60, 360, 780}, Screen = {0, 0, 1280, 800};
@@ -91,6 +142,7 @@ START_TEST(repair_set)
     LONGLONG Area;
 
     TestRandomSets();
+    TestBlurRegions();
 
     /* A window that reaches into a glass bar as wide as the screen */
     Bar.y = 760;
@@ -102,7 +154,7 @@ START_TEST(repair_set)
     Bar.BackdropGlass = DWM_BACKDROP_GLASS(40, 170);
     Bar.BlurFlags = DWM_BLUR_INSIDE_WINDOW;
     DwmRepairAdd(&Set, Window);
-    DwmRepairExpandBlur(&Set, Screen.right, Screen.bottom, &Bar, 1, 0, 0, 24, NULL);
+    DwmRepairExpandBlur(&Set, Screen.right, Screen.bottom, &Bar, 1, 0, 0, 24, NULL, 0, NULL);
     Area = SetArea(&Set);
     ok(DwmRepairHeld(&Set, &Window) == DwmRepairArea(&Window), "The window is not drawn whole\n");
     SetRect(&Set.Parts[15], 0, 760, 1280, 800);

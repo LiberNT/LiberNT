@@ -1211,7 +1211,7 @@ ScrollTrackScrollBar(HWND Wnd, INT SBType, POINT Pt)
 #ifdef WOW64_I386_RUNTIME
       ROS_WINDOWINFO Info;
       if (!NtUserCallHwndParam(Wnd, (DWORD_PTR)&Info, HWNDPARAM_ROUTINE_ROS_GETWINDOWINFO)) return;
-      XOffset = Info.rcClient.left - Info.rcWindow.left;
+      XOffset = (GetWindowLongW(Wnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) ? Info.rcWindow.right - Info.rcClient.right : Info.rcClient.left - Info.rcWindow.left;
       YOffset = Info.rcClient.top - Info.rcWindow.top;
 #else
       PWND pwnd = ValidateHwnd(Wnd);
@@ -1224,7 +1224,7 @@ ScrollTrackScrollBar(HWND Wnd, INT SBType, POINT Pt)
           User32DpiRectToLogical(&Client);
           User32DpiRectToLogical(&Window);
       }
-      XOffset = Client.left - Window.left;
+      XOffset = (pwnd->ExStyle & WS_EX_LAYOUTRTL) ? Window.right - Client.right : Client.left - Window.left;
       YOffset = Client.top - Window.top;
 #endif
 //      RECT rect;
@@ -1684,6 +1684,8 @@ BOOL WINAPI GetScrollBarInfo( _In_ HWND hwnd, _In_ LONG idObject, _Inout_ LPSCRO
         return (BOOL)SendMessageW(hwnd, SBM_GETSCROLLBARINFO, 0, (LPARAM)info);
     if (!GetWindowRect(hwnd, &rcWindow)) return FALSE;
     Ret = NtUserGetScrollBarInfo(hwnd, idObject, info);
+    if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)
+        mirror_rect(&rcWindow, &info->rcScrollBar);
     OffsetRect( &(info->rcScrollBar), rcWindow.left, rcWindow.top );
 #else
     PWND pWnd = ValidateHwnd(hwnd);
@@ -1698,10 +1700,16 @@ BOOL WINAPI GetScrollBarInfo( _In_ HWND hwnd, _In_ LONG idObject, _Inout_ LPSCRO
         RECT rcWindow;
 
         if (GetWindowRect(hwnd, &rcWindow))
+        {
+            if (pWnd->ExStyle & WS_EX_LAYOUTRTL)
+                mirror_rect(&rcWindow, &info->rcScrollBar);
             OffsetRect( &(info->rcScrollBar), rcWindow.left, rcWindow.top );
+        }
     }
     else
     {
+        if (pWnd->ExStyle & WS_EX_LAYOUTRTL)
+            mirror_rect(&pWnd->rcWindow, &info->rcScrollBar);
         OffsetRect( &(info->rcScrollBar), pWnd->rcWindow.left, pWnd->rcWindow.top );
     }
 #endif

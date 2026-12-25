@@ -25,6 +25,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     olethk32
     stdole2.tlb
     stdole32.tlb
+    timedate
     windows_applicationmodel
     windows_energy
     windows_system_profile_systemid
@@ -39,6 +40,7 @@ if(ENABLE_LNTWEB)
 endif()
 set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 powershell)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
+list(APPEND WOW64_I386_AUXILIARY_MODULES w32time)
 
 set(WOW64_I386_EXECUTABLES
     arp
@@ -134,6 +136,7 @@ set(WOW64_I386_EXECUTABLES
     timeout
     tracert
     tree
+    tzutil
     userinit
     utilman
     werfault

@@ -31,9 +31,18 @@ extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
+extern void func_time_asctime(void);
+extern void func_time_ctime(void);
+extern void func_time_strdate(void);
+extern void func_time_strftime_locale(void);
+extern void func_time_strtime(void);
 extern void func_filetime_utime(void);
 extern void func_filetime_wutime(void);
 extern void func_filetime_futime(void);
+extern void func_filemeta_stat(void);
+extern void func_filemeta_fstat(void);
+extern void func_filemeta_access(void);
+extern void func_filemeta_chmod(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
@@ -49,6 +58,7 @@ extern void func_locale_create(void);
 extern void func_locale_accessors(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
+extern void func_itoa_boundary(void);
 extern void func_CxxFrameHandler4(void);
 extern void func_bessel_j01(void);
 extern void func_bessel_jn(void);
@@ -65,7 +75,12 @@ extern void func_string_token(void);
 extern void func_wstring_token(void);
 extern void func_wstring_token_legacy(void);
 extern void func_atoi_boundary(void);
+extern void func_memory_memcpy(void);
+extern void func_memory_memmove(void);
+extern void func_memory_memmove_overlap(void);
+extern void func_memory_swab(void);
 extern void func_string_casecmp(void);
+extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
 extern void func_rand(void);
@@ -171,6 +186,10 @@ extern void func_lsearch_s(void);
 extern void func_fpclassf_classify(void);
 extern void func_search_lfind(void);
 extern void func_search_lsearch(void);
+extern void func_wctype_alpha_digit_l(void);
+extern void func_wctype_space_print_l(void);
+extern void func_wctype_mask_symbol_l(void);
+extern void func_wctype_case_ascii_l(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -277,6 +296,9 @@ extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_memcmp(void);
+extern void func_byteswap_ushort(void);
+extern void func_byteswap_ulong(void);
+extern void func_byteswap_uint64(void);
 extern void func_doserrno_access(void);
 extern void func_errno_access(void);
 extern void func_errno_independence(void);
@@ -451,6 +473,7 @@ const struct test winetest_testlist[] =
     { "_ismbchira_l", func__ismbchira_l },
     { "env_validation", func_env_validation },
     { "C99Math", func_C99Math },
+    { "itoa_boundary", func_itoa_boundary },
     { "CxxFrameHandler4", func_CxxFrameHandler4 },
     { "bessel_j01", func_bessel_j01 },
     { "bessel_jn", func_bessel_jn },
@@ -468,7 +491,12 @@ const struct test winetest_testlist[] =
     { "wstring_token", func_wstring_token },
     { "wstring_token_legacy", func_wstring_token_legacy },
 { "atoi_boundary", func_atoi_boundary },
+    { "memory_memcpy", func_memory_memcpy },
+    { "memory_memmove", func_memory_memmove },
+    { "memory_memmove_overlap", func_memory_memmove_overlap },
+    { "memory_swab", func_memory_swab },
     { "string_casecmp", func_string_casecmp },
+    { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
     { "rand", func_rand },
@@ -574,6 +602,10 @@ const struct test winetest_testlist[] =
 { "fpclassf_classify", func_fpclassf_classify },
 { "search_lfind", func_search_lfind },
     { "search_lsearch", func_search_lsearch },
+    { "wctype_alpha_digit_l", func_wctype_alpha_digit_l },
+    { "wctype_space_print_l", func_wctype_space_print_l },
+    { "wctype_mask_symbol_l", func_wctype_mask_symbol_l },
+    { "wctype_case_ascii_l", func_wctype_case_ascii_l },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },
@@ -680,6 +712,9 @@ const struct test winetest_testlist[] =
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
     { "memcmp", func_memcmp },
+    { "byteswap_ushort", func_byteswap_ushort },
+    { "byteswap_ulong", func_byteswap_ulong },
+    { "byteswap_uint64", func_byteswap_uint64 },
     { "doserrno_access", func_doserrno_access },
     { "errno_access", func_errno_access },
     { "errno_independence", func_errno_independence },
@@ -879,9 +914,18 @@ const struct test winetest_testlist[] =
     { "tempname_wmktemp", func_tempname_wmktemp },
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
+    { "time_asctime", func_time_asctime },
+    { "time_ctime", func_time_ctime },
+    { "time_strdate", func_time_strdate },
+    { "time_strftime_locale", func_time_strftime_locale },
+    { "time_strtime", func_time_strtime },
     { "filetime_utime", func_filetime_utime },
     { "filetime_wutime", func_filetime_wutime },
     { "filetime_futime", func_filetime_futime },
+    { "filemeta_stat", func_filemeta_stat },
+    { "filemeta_fstat", func_filemeta_fstat },
+    { "filemeta_access", func_filemeta_access },
+    { "filemeta_chmod", func_filemeta_chmod },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },

@@ -145,9 +145,10 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
         return NULL;
     }
 
+    /* a mirrored DC maps its coordinates with the width of its bitmap */
+    DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
     SetWindowOrgEx(buffer->memorydc, rect->left, rect->top, NULL);
     IntersectClipRect(buffer->memorydc, rect->left, rect->top, rect->right, rect->bottom);
-    DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
 
     *retdc = buffer->memorydc;
 

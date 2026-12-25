@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     attrib.c
     choice.c
+    clip.c
     comp.c
     eventmanifest.c
     fc.c
@@ -11,6 +12,7 @@ list(APPEND SOURCE
     hvpci.c
     more.c
     reg.c
+    replace.c
     robocopy.c
     run.c
     setx.c
@@ -18,10 +20,12 @@ list(APPEND SOURCE
     subst.c
     takeown.c
     timeout.c
+    tree.c
     testlist.c
     tzutil.c
     wevtutil.c
     wmic.c
+    where.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})

@@ -1,12 +1,13 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check address object option storage, validation and query sizes
+ * PURPOSE:     Check address object options and IPv4 interface query sizes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <kmt_test.h>
 #include "precomp.h"
+#include <tcpip_undoc.h>
 #include <libernt/drivers/qosmark.h>
 #include <libernt/drivers/udprecv.h>
 
@@ -174,6 +175,62 @@ CheckQueries(PADDRESS_FILE File)
     IoFreeMdl(Output);
 }
 
+static VOID
+CheckInterfaceQuery(VOID)
+{
+    static const struct
+    {
+        ULONG Input;
+        ULONG Output;
+        ULONG Returned;
+    } Cases[] =
+    {
+        {sizeof(IP4_INTERFACE_INFO) - 1, sizeof(IP4_INTERFACE_INFO_EX), 0},
+        {sizeof(IP4_INTERFACE_INFO), sizeof(IP4_INTERFACE_INFO) - 1, 0},
+        {sizeof(IP4_INTERFACE_INFO), sizeof(IP4_INTERFACE_INFO), sizeof(IP4_INTERFACE_INFO)},
+        {sizeof(IP4_INTERFACE_INFO), sizeof(IP4_INTERFACE_INFO_EX) - 1, sizeof(IP4_INTERFACE_INFO)},
+        {sizeof(IP4_INTERFACE_INFO), sizeof(IP4_INTERFACE_INFO_EX), sizeof(IP4_INTERFACE_INFO_EX)}
+    };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Ip");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    IP4_INTERFACE_INFO Input = {0};
+    IP4_INTERFACE_INFO_EX Output;
+    NTSTATUS Status;
+    HANDLE Handle;
+    ULONG i;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Handle, SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok(Status == STATUS_SUCCESS, "Open IP control channel returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Input.Index = 1;
+    for (i = 0; i < RTL_NUMBER_OF(Cases); ++i)
+    {
+        RtlFillMemory(&Output, sizeof(Output), 0xff);
+        Status = ZwDeviceIoControlFile(Handle, NULL, NULL, NULL, &IoStatus, IOCTL_IP_QUERY_INTERFACE, &Input, Cases[i].Input, &Output, Cases[i].Output);
+        if (!Cases[i].Returned)
+        {
+            ok(Status == STATUS_INVALID_PARAMETER, "Short query %lu returned %08lx\n", i, Status);
+            ok(Output.Base.Index == MAXULONG, "Short query %lu changed output\n", i);
+            continue;
+        }
+        ok(Status == STATUS_SUCCESS, "Query %lu returned %08lx\n", i, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        ok(IoStatus.Information == Cases[i].Returned, "Query %lu returned %Iu bytes, expected %lu\n", i, IoStatus.Information, Cases[i].Returned);
+        ok(Output.Base.Index == Input.Index && Output.Base.Mtu != 0, "Query %lu returned invalid interface data\n", i);
+        if (Cases[i].Returned == sizeof(Output))
+            ok(Output.InOctets != MAXULONGLONG && Output.OutOctets != MAXULONGLONG, "Missing extended byte counters\n");
+        else
+            ok(Output.InOctets == MAXULONGLONG && Output.OutOctets == MAXULONGLONG, "Query %lu changed the optional tail\n", i);
+    }
+    ZwClose(Handle);
+}
+
 KMT_MESSAGE_HANDLER TestSocketOptions;
 
 NTSTATUS
@@ -189,6 +246,7 @@ TestSocketOptions(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Buffer, SIZE_T 
         return Status;
     CheckAddressOptions(&File);
     CheckQueries(&File);
+    CheckInterfaceQuery();
     ExDeleteResourceLite(&File.Resource);
     return STATUS_SUCCESS;
 }

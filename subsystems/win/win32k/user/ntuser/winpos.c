@@ -1372,8 +1372,8 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
 
       if (WinPos->flags & SWP_NOMOVE)
       {
-         winposCopy.x = params.rgrc[1].left;
-         winposCopy.y = params.rgrc[1].top;
+         winposCopy.x = params.rgrc[0].left;
+         winposCopy.y = params.rgrc[0].top;
       }
       if (WinPos->flags & SWP_NOSIZE)
       {
@@ -4373,7 +4373,7 @@ co_WinPosSearchChildren(
     }
 
     /* not visible */
-    if (!(ScopeWin->style & WS_VISIBLE))
+    if (!(ScopeWin->style & WS_VISIBLE) || IntIsWindowCloaked(ScopeWin))
     {
         return NULL;
     }

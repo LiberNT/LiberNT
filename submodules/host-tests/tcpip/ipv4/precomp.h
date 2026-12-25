@@ -69,6 +69,7 @@ VOID KeAcquireSpinLock(PKSPIN_LOCK, KIRQL *);
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK);
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK);
 VOID KeReleaseSpinLock(PKSPIN_LOCK, KIRQL);
+typedef int64_t LONG64;
 typedef uint64_t ULONG64, ULONGLONG, LARGE_INTEGER;
 typedef uint16_t USHORT, *PUSHORT;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
@@ -113,7 +114,6 @@ BOOLEAN AddrIsUnspecified(PIP_ADDRESS A);
 PNEIGHBOR_CACHE_ENTRY RouteGetRouteToDestination(PIP_ADDRESS Destination);
 PNEIGHBOR_CACHE_ENTRY RouteGetRouteFromSource(PIP_ADDRESS Destination, PIP_INTERFACE Source);
 
-typedef int64_t LONG64;
 #define ANYSIZE_ARRAY 1
 #define InterlockedExchangeAdd64(p,n) __atomic_fetch_add(p,n,__ATOMIC_SEQ_CST)
 static inline LONG64 InterlockedCompareExchange64(volatile LONG64 *p, LONG64 n, LONG64 old)

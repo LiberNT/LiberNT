@@ -40,6 +40,7 @@ BOOL RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, 
 BOOL RunToolBoundedBytes(PCWSTR Tool, PCWSTR Arguments, const VOID *Input, DWORD Size, PDWORD Result);
 BOOL RunToolBoundedKeys(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, PCWSTR Keys, PDWORD Result);
 BOOL RunToolBoundedScreen(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, PCWSTR Keys, HANDLE Screen, PDWORD Result);
+DWORD RunToolBytesWithFlags(PCWSTR Tool, const VOID *Input, DWORD Size, DWORD Flags);
 DWORD RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input);
 BOOL RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result);
 BOOL RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result);

@@ -49,6 +49,7 @@ extern HRESULT WINAPI DCompositionCreateDevice3(IUnknown *, REFIID, void **);
 static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFIID, void **)
         = DCompositionCreateDevice3;
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+DWORD_PTR NTAPI NtUserCallTwoParam(DWORD_PTR Param1, DWORD_PTR Param2, DWORD Routine);
 #endif
 
 /* Shared with the themed non-client renderer in uxtheme.dll. */
@@ -61,7 +62,7 @@ static const WCHAR force_iconic_propW[] = L"LiberNT.Dwm.ForceIconicRepresentatio
 static const WCHAR has_iconic_bitmap_propW[] = L"LiberNT.Dwm.HasIconicBitmap";
 static const WCHAR disallow_peek_propW[] = L"LiberNT.Dwm.DisallowPeek";
 static const WCHAR excluded_from_peek_propW[] = L"LiberNT.Dwm.ExcludedFromPeek";
-static const WCHAR cloak_propW[] = L"LiberNT.Dwm.Cloak";
+static const WCHAR cloak_propW[] = DWM_PROP_CLOAK;
 static const WCHAR freeze_representation_propW[] = L"LiberNT.Dwm.FreezeRepresentation";
 static const WCHAR passive_update_propW[] = L"LiberNT.Dwm.PassiveUpdateMode";
 static const WCHAR host_backdrop_propW[] = L"LiberNT.Dwm.UseHostBackdropBrush";
@@ -271,6 +272,26 @@ dwm_get_dword_attribute(HWND hwnd, DWORD attribute)
     if (dwm_is_color_attribute(attribute))
         return dwm_decode_color_prop((ULONG_PTR)GetPropW(hwnd, property));
     return (DWORD)(ULONG_PTR)GetPropW(hwnd, property);
+}
+
+static DWORD
+dwm_get_cloaked(HWND hwnd)
+{
+    HWND root = GetAncestor(hwnd, GA_ROOT);
+
+    if (!root || !dwm_get_dword_attribute(root, DWMWA_CLOAK))
+        return 0;
+    return root == hwnd ? DWM_CLOAKED_APP : DWM_CLOAKED_APP | DWM_CLOAKED_INHERITED;
+}
+
+static HRESULT
+dwm_set_cloak(HWND hwnd, DWORD value)
+{
+    NTSTATUS status = (NTSTATUS)NtUserCallTwoParam((DWORD_PTR)hwnd, value != 0, DWM_ROUTINE_CLOAK);
+
+    if (NT_SUCCESS(status))
+        return S_OK;
+    return HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
 }
 
 static HRESULT
@@ -550,7 +571,6 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
         case DWMWA_HAS_ICONIC_BITMAP:
         case DWMWA_DISALLOW_PEEK:
         case DWMWA_EXCLUDED_FROM_PEEK:
-        case DWMWA_CLOAK:
         case DWMWA_FREEZE_REPRESENTATION:
         case DWMWA_PASSIVE_UPDATE_MODE:
         case 19:
@@ -562,6 +582,9 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
         case DWMWA_SYSTEMBACKDROP_TYPE:
         case 39:
             return dwm_set_dword_attribute(hwnd, attributenum, value);
+
+        case DWMWA_CLOAK:
+            return dwm_set_cloak(hwnd, value);
 
         case DWMWA_USE_HOSTBACKDROPBRUSH:
             /* Native's special path requires the exact DWORD shape. */
@@ -757,7 +780,6 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
     case DWMWA_HAS_ICONIC_BITMAP:
     case DWMWA_DISALLOW_PEEK:
     case DWMWA_EXCLUDED_FROM_PEEK:
-    case DWMWA_CLOAK:
     case DWMWA_FREEZE_REPRESENTATION:
     case DWMWA_PASSIVE_UPDATE_MODE:
     case DWMWA_USE_HOSTBACKDROPBRUSH:
@@ -863,7 +885,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
     {
         DWORD *cloaked = (DWORD *)pv_attribute;
 
-        *cloaked = dwm_get_dword_attribute(hwnd, DWMWA_CLOAK) != 0;
+        *cloaked = dwm_get_cloaked(hwnd);
         hr = S_OK;
         break;
     }

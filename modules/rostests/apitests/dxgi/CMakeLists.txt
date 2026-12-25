@@ -43,12 +43,14 @@ add_executable(dxgi_apitest
     d3d10_create.cpp
     copy_regions.cpp
     adapter_outputs.cpp
+    control_over_frame.cpp
     counters.cpp
     query_order.cpp
     buffer_copy.cpp
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_cloak.cpp
     window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
@@ -60,9 +62,11 @@ add_executable(dxgi_apitest
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
+    present_options.cpp
     tearing_present.cpp
     factory_media.cpp
     present_interval.cpp
+    window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)

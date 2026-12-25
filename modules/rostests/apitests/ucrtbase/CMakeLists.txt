@@ -1,4 +1,3 @@
-
 # Hack to replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
 list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
@@ -33,6 +32,10 @@ list(APPEND SOURCE
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
+    memory_memcpy.c
+    memory_memmove.c
+    memory_memmove_overlap.c
+    memory_swab.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -125,6 +128,10 @@ list(APPEND SOURCE
 fpclassf_classify.c
 search_lfind.c
     search_lsearch.c
+    wctype_alpha_digit_l.c
+    wctype_space_print_l.c
+    wctype_mask_symbol_l.c
+    wctype_case_ascii_l.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -137,6 +144,7 @@ search_lfind.c
     btowc.c
     ../crt/atan.c
     _strrev.c
+    strtoi_boundary.c
     atoi_boundary.c
     wcscmp.c
     wcsncpy.c
@@ -192,6 +200,7 @@ search_lfind.c
     ../crt/ldexp.c
     _wcsnicoll_l.c
     gmtime32.c
+    itoa_boundary.c
     heap_alloc.c
     heap_resize.c
     heap_aligned_alloc.c
@@ -231,6 +240,9 @@ search_lfind.c
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    byteswap_ushort.c
+    byteswap_ulong.c
+    byteswap_uint64.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
@@ -391,9 +403,18 @@ search_lfind.c
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_asctime.c
+    time_ctime.c
+    time_strdate.c
+    time_strftime_locale.c
+    time_strtime.c
     filetime_utime.c
     filetime_wutime.c
     filetime_futime.c
+    filemeta_stat.c
+    filemeta_fstat.c
+    filemeta_access.c
+    filemeta_chmod.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c

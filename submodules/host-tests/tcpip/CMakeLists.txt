@@ -162,3 +162,10 @@ if(OpenSSL_FOUND)
     target_compile_features(tcpip_mptcp PRIVATE c_std_11)
     add_test(NAME tcpip.mptcp COMMAND tcpip_mptcp)
 endif()
+
+set(stats "${CMAKE_CURRENT_BINARY_DIR}/interface-stats.h")
+host_extract("${stats}" SOURCE "${tcpip}/include/ip.h"
+    BLOCKS "typedef struct _SEND_RECV_STATS" "} SEND_RECV_STATS")
+add_executable(tcpip_octets octets.c "${stats}")
+target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME tcpip.octets COMMAND tcpip_octets)

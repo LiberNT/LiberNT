@@ -334,7 +334,8 @@ add_custom_target(wow64_i386 ALL
     VERBATIM)
 add_dependencies(wow64_i386 wow64_i386_configure)
 
-add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_FILES} DESTINATION reactos/SysWOW64 FOR all)
+_wow64_get_target_file(w32time _wow64_w32time_file)
+add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_FILES} ${_wow64_w32time_file} DESTINATION reactos/SysWOW64 FOR all)
 
 _wow64_get_target_file(wbemprox _wow64_wbemprox_file)
 _wow64_get_target_file(wbemdisp _wow64_wbemdisp_file)
