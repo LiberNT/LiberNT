@@ -78,11 +78,17 @@ LbpDisarmSleep(VOID)
     Note(WAKE_OFF);
 }
 
+static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
+static LONG LbpRouteCount;
 #include "sleep_power.h"
 
 #undef HalInitPowerManagement
 static pHalInitPowerManagement HalInitPowerManagement;
 #include "ntos/bus/sleep.c"
+#include "ntos/bus/links.c"
+#include "ntos/bus/assign.c"
+
+BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return FALSE; }
 
 static ULONG
 ReadPort(ULONG_PTR Port, ULONG Width)
@@ -382,6 +388,229 @@ Wake(VOID)
     return Order();
 }
 
+VOID LbpStartWake(PBUS_DEVICE Device) { HOST_CHECK(Device->Pci); }
+NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
+POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Device, POWER_STATE_TYPE Type, POWER_STATE State) { return State; }
+
+#include "acpi_start.h"
+
+static NTSTATUS
+StartLine(ULONG Gsi, USHORT Flags)
+{
+    struct { IRP Irp; IO_STACK_LOCATION Stack[2]; } Request = {0};
+    BUS_DEVICE Device = {.Pci = TRUE, .Parent = &Bus};
+    NTSTATUS Status;
+    CM_RESOURCE_LIST Raw = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Raw.List->PartialResourceList.PartialDescriptors;
+
+    KeInitializeMutex(&Device.Lock, 0);
+    Device.PciConfig.u.type0.InterruptPin = 1;
+    Raw.Count = 1;
+    Raw.List->PartialResourceList.Count = 1;
+    Item->Type = CmResourceTypeInterrupt;
+    Item->Flags = Flags;
+    Item->u.Interrupt.Vector = Item->u.Interrupt.Level = Gsi;
+    Request.Irp.StackCount = Request.Irp.CurrentLocation = 1;
+    Request.Irp.Tail.Overlay.CurrentStackLocation = Request.Stack;
+    Request.Stack->Parameters.StartDevice.AllocatedResources = &Raw;
+    Status = LbpStart(&Device, &Request.Irp);
+    HOST_CHECK(Device.Started == NT_SUCCESS(Status));
+    HOST_CHECK(!Device.Lock.OwnerThread && !LbpAmlOwned());
+    return Status;
+}
+
+static NTSTATUS
+UseLine(PVOID Parameter)
+{
+    return StartLine(*(PULONG)Parameter, 0);
+}
+
+static VOID
+TestDisabledLink(PCSTR Path, ULONG Gsi, const UCHAR *Expected, ULONG Size)
+{
+    HAL_ACPI_PCI_ROUTE_ENTRY Route = {.Pin = 1};
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_NODE *Link = Firmware(Path), *Now = AmlChild(Link, "NOW_");
+    BOOLEAN Found;
+    PEER First, Second;
+    AML_VALUE Result;
+
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    Found = LbpLink(&Context, Link, 0, &Route);
+    HOST_CHECK(!LbpLink(&Context, Link, 1, &Route));
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+    HOST_CHECK(Found && Route.Gsi == Gsi);
+    HOST_CHECK(!Order());
+    if (!Found || Route.Gsi != Gsi)
+    {
+        LbpAcquireAml();
+        LbpDiscardLinks();
+        LbpReleaseAml();
+        return;
+    }
+    HOST_CHECK(Route.Polarity == HAL_ACPI_POLARITY_LOW && Route.TriggerMode == HAL_ACPI_TRIGGER_LEVEL);
+    LbpRoutes = &Route;
+    LbpRouteCount = 1;
+    HOST_CHECK(StartLine(Gsi, CM_RESOURCE_INTERRUPT_MESSAGE) == STATUS_SUCCESS);
+    HOST_CHECK(StartLine(Gsi + 1, 0) == STATUS_CONFLICTING_ADDRESSES);
+    HOST_CHECK(!Order());
+    HOST_CHECK(Wake() == 0xE262E17361E4);
+    Firmware("\\HOLD")->Value.Number = 1;
+    StartPeer(&First, UseLine, &Gsi);
+    HOST_CHECK(!First.Done);
+    StartPeer(&Second, UseLine, &Gsi);
+    HOST_CHECK(!Second.Done);
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    HOST_CHECK(LbpValue(&Context, LbpNamespace, "NEXT", &Result));
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+    HOST_CHECK(JoinPeer(&First) == STATUS_SUCCESS);
+    HOST_CHECK(JoinPeer(&Second) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0xD2);
+    HOST_CHECK(Now->Value.Size == Size && !memcmp(Now->Value.Bytes, Expected, Size));
+    HOST_CHECK(StartLine(Gsi, 0) == STATUS_SUCCESS);
+    HOST_CHECK(!Order());
+    memset(Now->Value.Bytes, 0, Now->Value.Size);
+    HOST_CHECK(Wake() == 0xE262E173D261E4);
+    HOST_CHECK(Now->Value.Size == Size && !memcmp(Now->Value.Bytes, Expected, Size));
+    LbpRoutes = NULL;
+    LbpRouteCount = 0;
+    LbpAcquireAml();
+    LbpDiscardLinks();
+    LbpReleaseAml();
+}
+
+static VOID
+TestLinkChoices(VOID)
+{
+    static const struct
+    {
+        USHORT Mask;
+        ULONG First, Second;
+    } Cases[] = {
+        {0x0c00, 10, 11}, {0x0c20, 11, 5}, {0x0ca8, 10, 10}, {0xcc70, 6, 10},
+        {0x0c60, 10, 11}, {0x0c68, 6, 10}, {0x4c68, 6, 10}, {0xcce8, 6, 10},
+        {0x0082, 7, 7}, {0x0080, 7, 7},
+        {0x2117, 4, 4}, {0x2507, 10, 10}, {0x0002, 1, 1}
+    };
+    AML_NODE *A = Firmware("\\_SB.LNKC"), *B = Firmware("\\_SB.LNKD"), *Owner = Firmware("\\_SB.LNKB");
+    AML_NODE *PrsA = AmlChild(A, "_PRS"), *PrsB = AmlChild(B, "_PRS"), *Sta = AmlChild(A, "_STA");
+    AML_VALUE SavedA = PrsA->Value, SavedB = PrsB->Value;
+    UCHAR Bytes[] = {0x23, 0, 0, 0x18, 0x79, 0};
+    UCHAR Extended[] = {0x89, 6, 0, 0xd, 1, 0, 0, 0, 0, 0x79, 0};
+    AML_VALUE Mask = {.Kind = AmlBuffer, .Size = sizeof(Bytes), .Bytes = Bytes};
+    BUS_DEVICE Device = {.Node = Owner};
+    CM_RESOURCE_LIST Boot = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt = Boot.List->PartialResourceList.PartialDescriptors;
+    HAL_ACPI_PCI_ROUTE_ENTRY Route = {0};
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    ULONG I;
+
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    PrsA->Value = PrsB->Value = Mask;
+    for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        memcpy(Bytes + 1, &Cases[I].Mask, 2);
+        HOST_CHECK_MSG(LbpLink(&Context, A, 0, &Route) && Route.Gsi == Cases[I].First, "mask %x first %u", Cases[I].Mask, Route.Gsi);
+        HOST_CHECK_MSG(LbpLink(&Context, B, 0, &Route) && Route.Gsi == Cases[I].Second, "mask %x second %u", Cases[I].Mask, Route.Gsi);
+        HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == Cases[I].First);
+        LbpDiscardLinks();
+    }
+    Bytes[1] = 1;
+    Bytes[2] = 0;
+    PrsB->Value.Bytes = Extended;
+    PrsB->Value.Size = sizeof(Extended);
+    HOST_CHECK(!LbpLink(&Context, A, 0, &Route));
+    HOST_CHECK(!LbpLink(&Context, B, 0, &Route));
+    HOST_CHECK(!LbpLinks);
+    LbpDiscardLinks();
+    Bytes[1] |= 1u << 5;
+    Extended[5] = 18;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 5);
+    HOST_CHECK(LbpLink(&Context, B, 0, &Route) && Route.Gsi == 18);
+    LbpDiscardLinks();
+    PrsA->Value = SavedA;
+    PrsB->Value = SavedB;
+    Boot.Count = Boot.List->PartialResourceList.Count = 1;
+    Interrupt->Type = CmResourceTypeInterrupt;
+    Interrupt->u.Interrupt.Vector = 10;
+    Owner->Binding = &Device;
+    Device.Resources = &Boot;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 11);
+    LbpDiscardLinks();
+    Device.FirmwareDisabled = TRUE;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    LbpDiscardLinks();
+    Device.FirmwareDisabled = FALSE;
+    Owner->Absent = TRUE;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    LbpDiscardLinks();
+    Owner->Absent = FALSE;
+    Interrupt->u.Interrupt.Vector = 18;
+    HOST_CHECK(LbpLink(&Context, B, 0, &Route) && Route.Gsi == 19);
+    LbpDiscardLinks();
+    Interrupt->u.Interrupt.Vector = 4;
+    PrsA->Value = Mask;
+    Bytes[1] = 0x10;
+    Bytes[2] = 0x04;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    LbpDiscardLinks();
+    Bytes[2] = 0;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 4);
+    LbpDiscardLinks();
+    Owner->Binding = NULL;
+    PrsA->Value = SavedA;
+    Sta->Value.Number = 0;
+    AmlChild(A, "_CRS")->Value.Bytes[2] = 8;
+    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    LbpDiscardLinks();
+    AmlChild(A, "_CRS")->Value.Bytes[2] = 0;
+    Sta->Value.Number = 9;
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+}
+
+static VOID
+TestUnrepresentable(VOID)
+{
+    AML_NODE *Node = Firmware("\\_SB.LNKC");
+    AML_NODE *Sta = AmlChild(Node, "_STA");
+    BUS_DEVICE Device = {.Parent = &Bus, .Node = Node};
+    CM_RESOURCE_LIST Raw = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Raw.List->PartialResourceList.PartialDescriptors;
+
+    Raw.Count = Raw.List->PartialResourceList.Count = 1;
+    Item->Type = CmResourceTypeInterrupt;
+    Item->u.Interrupt.Vector = 16;
+    Node->Binding = &Device;
+    KeInitializeMutex(&Device.Lock, 0);
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(LbpAssignResources(&Device, &Raw) == STATUS_UNSUCCESSFUL);
+    Sta->Value.Number = 15;
+    HOST_CHECK(LbpAssignResources(&Device, &Raw) == STATUS_SUCCESS);
+    HOST_CHECK(!Order());
+    Device.FirmwareDisabled = TRUE;
+    Item->u.Interrupt.Vector = 10;
+    Sta->Value.Number = 9;
+    HOST_CHECK(LbpAssignResources(&Device, &Raw) == STATUS_INVALID_DEVICE_STATE);
+    HOST_CHECK(Order() == 0xD2);
+    HOST_CHECK(Device.FirmwareDisabled);
+    Sta->Value.Number = 15;
+    HOST_CHECK(LbpAssignResources(&Device, &Raw) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0xD2);
+    HOST_CHECK(!Device.FirmwareDisabled && !Device.Resources);
+    HOST_CHECK(!LbpAmlOwned());
+    Sta->Value.Number = 9;
+    KeReleaseMutex(&Device.Lock, FALSE);
+    Node->Binding = NULL;
+}
+
 /* A link gets back what its routes were read from, once, after \_WAK */
 static VOID
 TestLinks(VOID)
@@ -412,8 +641,10 @@ TestLinks(VOID)
     memcpy(Now->Value.Bytes, Changed, sizeof(Changed));
     HOST_CHECK(Wake() == 0xE262E173D161E4);
     HOST_CHECK(Now->Value.Size == sizeof(Changed) && !memcmp(Now->Value.Bytes, Before, sizeof(Changed)));
-    ExFreePoolWithTag(LbpLinks, BUS_TAG);
-    LbpLinks = NULL;
+    LbpAcquireAml();
+    LbpDiscardLinks();
+    LbpReleaseAml();
+    HOST_CHECK(Link->Pins == Pins);
 }
 
 /* Only a resource that is off and still used is switched on, in resource order */
@@ -445,6 +676,10 @@ main(void)
     TestOff();
     TestSleepAndWake();
     TestLinks();
+    TestDisabledLink("\\_SB.LNKC", 10, (UCHAR[]){0x23, 0, 4, 0x18, 0x79, 0xe8, 0}, 7);
+    TestDisabledLink("\\_SB.LNKD", 18, (UCHAR[]){0x89, 6, 0, 0xd, 1, 18, 0, 0, 0, 0x79, 0, 0}, 12);
+    TestLinkChoices();
+    TestUnrepresentable();
     TestPowerResources();
     TestFixedHardware(FALSE, FALSE);
     TestFixedHardware(TRUE, FALSE);

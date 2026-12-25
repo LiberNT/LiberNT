@@ -94,6 +94,9 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/ec.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/event.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/firmres.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/choices.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/assign.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/links.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/regmap.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/sleep.c

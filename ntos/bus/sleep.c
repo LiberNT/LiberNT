@@ -19,18 +19,8 @@ typedef enum _BUS_INDICATOR
     BusIndicatorHibernating
 } BUS_INDICATOR;
 
-/* What an interrupt link was set to when its routes were read */
-typedef struct _BUS_LINK
-{
-    struct _BUS_LINK *Next;
-    AML_NODE *Node;
-    ULONG Size;
-    UCHAR Settings[ANYSIZE_ARRAY];
-} BUS_LINK, *PBUS_LINK;
-
 static PBUS_DEVICE LbpSleepBus;
 static SYSTEM_POWER_STATE LbpSleepState = PowerSystemWorking;
-static PBUS_LINK LbpLinks;
 static ULONG LbpOffered = 1 << PowerSystemWorking | 1 << PowerSystemHibernate | 1 << PowerSystemShutdown;
 
 /* The first two values of a \_Sx package go to the two PM1 control registers; one value may hold both */
@@ -129,7 +119,7 @@ LbpSleepOffered(SYSTEM_POWER_STATE State)
     return (LbpOffered >> State) & 1;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpTellFirmware(PBUS_DEVICE Bus, AML_NODE *Method, AML_VALUE *Input)
 {
     BUS_HEAP Heap = {0};
@@ -157,49 +147,6 @@ LbpIndicate(PBUS_DEVICE Bus, BUS_INDICATOR Indicator)
 
     if (Scope)
         (void)LbpTellFirmware(Bus, AmlChild(Scope, "_SST"), &Input);
-}
-
-/* The routes were read from these settings and the interrupts are connected to them */
-VOID
-LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings)
-{
-    PBUS_LINK Link;
-
-    ASSERT(LbpAmlOwned());
-    ASSERT(Settings->Kind == AmlBuffer);
-    for (Link = LbpLinks; Link; Link = Link->Next)
-        if (Link->Node == Node)
-            return;
-    if (!AmlChild(Node, "_SRS"))
-        return;
-    Link = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_LINK, Settings) + Settings->Size, BUS_TAG);
-    if (!Link)
-    {
-        DPRINT1("ACPI: no memory for the settings of interrupt link %.4s\n", Node->Name);
-        return;
-    }
-    Link->Node = Node;
-    Link->Size = Settings->Size;
-    RtlCopyMemory(Link->Settings, Settings->Bytes, Settings->Size);
-    if (Node->Table)
-        ++Node->Pins;
-    Link->Next = LbpLinks;
-    LbpLinks = Link;
-}
-
-static VOID
-LbpRestoreLinks(PBUS_DEVICE Bus)
-{
-    AML_VALUE Input = {.Kind = AmlBuffer};
-    PBUS_LINK Link;
-
-    ASSERT(LbpAmlOwned());
-    for (Link = LbpLinks; Link; Link = Link->Next)
-    {
-        Input.Size = Link->Size;
-        Input.Bytes = Link->Settings;
-        (void)LbpTellFirmware(Bus, AmlChild(Link->Node, "_SRS"), &Input);
-    }
 }
 
 static VOID

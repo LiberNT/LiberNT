@@ -1183,26 +1183,35 @@ LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULO
 static BOOLEAN
 LbpLink(AML_CONTEXT *Context, AML_NODE *Node, ULONG Index, HAL_ACPI_PCI_ROUTE_ENTRY *Route)
 {
-    AML_VALUE Template;
+    AML_VALUE Template, State;
     const uint8_t *At, *End, *Data;
-    ULONG Length;
+    ULONG Length, Current = 0;
     UCHAR Type;
 
-    if (!LbpValue(Context, Node, "_CRS", &Template) || Template.Kind != AmlBuffer)
-        return FALSE;
-    At = Template.Bytes;
-    End = At + Template.Size;
-    while (LbpDescriptor(&At, End, &Type, &Length, &Data) && Type != 0x78)
+    if (AmlChild(Node, "_STA"))
     {
-        if (!Index--)
+        if (!LbpValue(Context, Node, "_STA", &State) || State.Kind != AmlInteger)
+            return FALSE;
+        if ((State.Number & 3) != 3)
+            return LbpPlanLink(Context, Node, Index, Route);
+    }
+    if (LbpValue(Context, Node, "_CRS", &Template) && Template.Kind == AmlBuffer && Template.Size)
+    {
+        At = Template.Bytes;
+        End = At + Template.Size;
+        while (LbpDescriptor(&At, End, &Type, &Length, &Data) && Type != 0x78)
         {
-            if (!LbpInterrupt(Type, Data, Length, Route))
-                return FALSE;
-            LbpRememberLink(Node, &Template);
-            return TRUE;
+            if (Current++ != Index)
+                continue;
+            if (LbpInterrupt(Type, Data, Length, Route) && Route->Gsi)
+            {
+                LbpRememberLink(Node, &Template);
+                return TRUE;
+            }
+            break;
         }
     }
-    return FALSE;
+    return LbpPlanLink(Context, Node, Index, Route);
 }
 
 static NTSTATUS
@@ -1294,7 +1303,7 @@ LbpPciRoot(PBUS_DEVICE Device)
     return LbpHasId(Device->Names, L"PNP0A08") || LbpHasId(Device->Names, L"PNP0A03");
 }
 
-static AML_NODE *
+AML_NODE *
 LbpNextNode(AML_NODE *Node)
 {
     if (Node->Child)
@@ -1399,7 +1408,9 @@ LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Cou
         }
         LbpFreeHeap(&Heap);
     }
-    if (NT_SUCCESS(Status) && Complete && Model.Number)
+    if (!NT_SUCCESS(Status))
+        LbpDiscardLinks();
+    else if (Complete && Model.Number)
         LbpDisableLinks(Namespace);
     return Status;
 }
@@ -1824,7 +1835,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     PBUS_DEVICE Device;
     ULONGLONG Base;
     PBUS_NAMES Names;
-    BOOLEAN Pci;
+    BOOLEAN Pci, Enabled;
     static const struct { PCWSTR Id; ULONG Caps; } Buttons[] = {
         {L"PNP0C0C", SYS_BUTTON_POWER}, {L"PNP0C0D", SYS_BUTTON_LID}, {L"PNP0C0E", SYS_BUTTON_SLEEP}
     };
@@ -1873,7 +1884,10 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     LbpAssignNames(Device, Names);
     Device->Ejectable = !Names->Processor && AmlChild(Node, "_EJ0");
     Device->Removable = Device->Ejectable || (!Names->Processor && (LbpInteger(Context, Node, "_RMV", 0) & 1));
-    Device->Hidden = !(LbpInteger(Context, Node, "_STA", 0xf) & 4);
+    Base = LbpInteger(Context, Node, "_STA", 0xf);
+    Device->Hidden = !(Base & 4);
+    Enabled = !!(Base & 2);
+    Device->FirmwareDisabled = !Enabled;
     for (ULONG I = 0; I < RTL_NUMBER_OF(Buttons); ++I)
     {
         if (LbpHasId(Names, Buttons[I].Id))
@@ -1904,12 +1918,24 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     }
     if (LbpValue(Context, Node, "_CRS", &Value) && Value.Kind == AmlBuffer)
     {
-        Status = LbpDecodeResources(&Value, Device, Pci ? &Root : NULL);
+        if (Pci || Enabled || !AmlChild(Node, "_PRS"))
+            Status = LbpDecodeResources(&Value, Device, Pci ? &Root : NULL);
         if (!NT_SUCCESS(Status))
             return Status;
     }
     else if (AmlChild(Node, "_CRS"))
         DPRINT1("ACPI: %.4s has no resources, its _CRS could not be read, error %u\n", Node->Name, Context->Error);
+    if (!Pci && AmlChild(Node, "_PRS"))
+    {
+        if (LbpValue(Context, Node, "_PRS", &Value) && Value.Kind == AmlBuffer)
+            Status = LbpDecodeChoices(&Value, Device);
+        else
+            Status = Context->Error == AmlNoMemory ? STATUS_INSUFFICIENT_RESOURCES : STATUS_ACPI_INVALID_DATA;
+        if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            return Status;
+        if (!NT_SUCCESS(Status))
+            DPRINT1("ACPI: invalid _PRS of %.4s, keeping the boot requirements\n", Node->Name);
+    }
     if (Pci)
     {
         if (!AmlChild(Node, "_BBN") && Root.BusRangePresent)

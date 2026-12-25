@@ -111,6 +111,8 @@ LbpNodeHasId(AML_CONTEXT *Context, AML_NODE *Node, const wchar_t *Id)
 }
 
 #include "bridge_bus.h"
+#define LbpPlanLink(Context, Node, Index, Route) FALSE
+static void LbpDiscardLinks(void) { HOST_CHECK(0); }
 static void LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings) { HOST_CHECK(0); }
 #include "bridge_routing.h"
 

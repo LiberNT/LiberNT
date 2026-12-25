@@ -32,6 +32,9 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "SLEEP001", 1)
         Method (_SST, 1) { NOTE (0x60 + Arg0) }
     }
 
+    Event (DONE)
+    Name (HOLD, Zero)
+    Method (NEXT) { HOLD = Zero Signal (DONE) Return (One) }
     Name (STAA, One)
     Name (STAB, One)
     Name (STAC, One)
@@ -67,6 +70,26 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "SLEEP001", 1)
         {
             Name (_HID, EisaId ("PNP0C0F"))
             Name (_CRS, ResourceTemplate () { IRQ (Level, ActiveLow, Shared) { 11 } })
+        }
+        Device (LNKC)
+        {
+            Name (_HID, EisaId ("PNP0C0F"))
+            Name (_STA, 9)
+            Name (_PRS, ResourceTemplate () { IRQ (Level, ActiveLow, Shared) { 10, 11 } })
+            Name (_CRS, ResourceTemplate () { IRQ (Level, ActiveLow, Shared) {} })
+            Name (NOW, Buffer (7) {})
+            Method (_SRS, 1) { NOTE (0xD2) If (HOLD) { Wait (DONE, 0xFFFF) } NOW = Arg0 }
+            Method (_DIS) { NOW = Buffer (7) {} }
+        }
+        Device (LNKD)
+        {
+            Name (_HID, EisaId ("PNP0C0F"))
+            Name (_STA, 9)
+            Name (_PRS, ResourceTemplate () { Interrupt (ResourceConsumer, Level, ActiveLow, Shared) { 20, 19, 18 } })
+            Name (_CRS, ResourceTemplate () { Interrupt (ResourceConsumer, Level, ActiveLow, Shared) { 0 } })
+            Name (NOW, Buffer (12) {})
+            Method (_SRS, 1) { NOTE (0xD2) If (HOLD) { Wait (DONE, 0xFFFF) } NOW = Arg0 }
+            Method (_DIS) { NOW = Buffer (12) {} }
         }
     }
 }

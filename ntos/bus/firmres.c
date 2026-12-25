@@ -7,15 +7,6 @@
 
 #include "bus.h"
 
-#define LBP_TEMPLATE_LIMIT 4096u
-#define LBP_REQUEST_HEADER FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors)
-
-typedef struct
-{
-    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
-    ULONG Count, Capacity;
-} BUS_TEMPLATE;
-
 C_ASSERT((SIZE_T)LBP_TEMPLATE_LIMIT * 256 <= (MAXULONG - sizeof(IO_RESOURCE_REQUIREMENTS_LIST)) / sizeof(IO_RESOURCE_DESCRIPTOR));
 
 static BOOLEAN
@@ -298,14 +289,51 @@ LbpBootDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Boot, const IO_RESOURCE_DESCRI
     }
 }
 
-/* TODO: GPIO and serial bus connections, _PRS choices with _SRS, more than one window of a kind per PCI root */
+BOOLEAN
+LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROOT_INFO *Root, PBUS_DEVICE Device, ULONG Index)
+{
+    ULONG Width;
+
+    ASSERT(List != NULL);
+    ASSERT(Data != NULL);
+    ASSERT(Index < LBP_TEMPLATE_LIMIT);
+    switch (Type)
+    {
+        case 0x20:
+        case 0x89:
+            return LbpInterrupts(List, Type, Data, Size);
+        case 0x28:
+        case 0x50:
+            return LbpDmaChannels(List, Type, Data, Size);
+        case 0x40:
+        case 0x48:
+        case 0x81:
+        case 0x85:
+        case 0x86:
+            return LbpLegacyRange(List, Type, Data, Size);
+        case 0x87:
+        case 0x88:
+        case 0x8a:
+            Width = Type == 0x88 ? 2 : Type == 0x87 ? 4 : 8;
+            if (Size < 3 + Width * 5)
+            {
+                DPRINT1("ACPI: descriptor %lu of %.4s is too short\n", Index, Device->Node->Name);
+                return TRUE;
+            }
+            return LbpAddressRange(List, Data, Width, Root);
+        default:
+            return TRUE;
+    }
+}
+
+/* TODO: GPIO and serial bus connections, more than one window of a kind per PCI root */
 NTSTATUS
 LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root)
 {
     BUS_TEMPLATE List = {0};
     HAL_ACPI_PCI_ROOT_INFO Bridge;
     const uint8_t *At, *End, *Data;
-    ULONG Size, Index, Width;
+    ULONG Size, Index;
     UCHAR Type = 0;
     BOOLEAN Success = TRUE, Ended = FALSE;
     PCM_RESOURCE_LIST Boot;
@@ -334,35 +362,7 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
             Ended = Size == 1;
             break;
         }
-        switch (Type)
-        {
-            case 0x20:
-            case 0x89:
-                Success = LbpInterrupts(&List, Type, Data, Size);
-                break;
-            case 0x28:
-            case 0x50:
-                Success = LbpDmaChannels(&List, Type, Data, Size);
-                break;
-            case 0x40:
-            case 0x48:
-            case 0x81:
-            case 0x85:
-            case 0x86:
-                Success = LbpLegacyRange(&List, Type, Data, Size);
-                break;
-            case 0x87:
-            case 0x88:
-            case 0x8a:
-                Width = Type == 0x88 ? 2 : Type == 0x87 ? 4 : 8;
-                if (Size < 3 + Width * 5)
-                    DPRINT1("ACPI: descriptor %lu in _CRS of %.4s is too short\n", Index, Device->Node->Name);
-                else
-                    Success = LbpAddressRange(&List, Data, Width, Root ? &Bridge : NULL);
-                break;
-            default:
-                continue;
-        }
+        Success = LbpDecodeItem(&List, Type, Data, Size, Root ? &Bridge : NULL, Device, Index);
         if (!Success)
             break;
     }

@@ -56,6 +56,7 @@ HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger)
     ++Updates;
 }
 
+#define LbpPlanLink(Context, Node, Index, Route) FALSE
 static AML_NODE *Remembered;
 
 /* Only a link that gave a route is asked to be set again */
@@ -72,6 +73,7 @@ int main(void)
 {
     uint8_t Template[] = {0x22, 0x00, 0x08, 0x79, 0};
     AML_NODE Root = {0}, Table = {0}, Link = {0}, Crs = {0};
+    AML_NODE Sta = {.Name = {'_', 'S', 'T', 'A'}, .Value = {.Kind = AmlInteger}};
     AML_CONTEXT Context = {0};
     AML_VALUE Fields[4] = {0}, Rows[2] = {0}, Value = {0};
     BUS_DEVICE Bus = {&Root, 0, 3};
@@ -127,6 +129,9 @@ int main(void)
     HOST_CHECK(!LbpRoute(1, 3, 5, 2, 3, &Gsi, NULL, NULL));
     HOST_CHECK(!LbpRoute(1, 4, 5, 2, 2, &Gsi, NULL, NULL));
     HOST_CHECK(!LbpRoute(2, 3, 5, 2, 2, &Gsi, NULL, NULL));
+    Crs.Next = &Sta;
+    HOST_CHECK(!LbpLink(&Context, &Link, 0, LbpRoutes) && !Remembered);
+    Crs.Next = NULL;
     Crs.Value.Size = 2;
     HOST_CHECK(!LbpLink(&Context, &Link, 0, LbpRoutes) && !Remembered);
     HOST_CHECK(LbpRoutes[0].Gsi == 303);

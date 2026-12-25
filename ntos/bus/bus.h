@@ -152,7 +152,7 @@ struct _BUS_DEVICE
     ULONG RangeCount;
     ULONG SlotName; /* The number the user knows the slot by, MAXULONG without one */
     PBUS_NAMES Names;
-    BOOLEAN Ejectable, Removable, Hidden;
+    BOOLEAN Ejectable, Removable, Hidden, FirmwareDisabled;
     PCM_RESOURCE_LIST Resources;
     PIO_RESOURCE_REQUIREMENTS_LIST FirmwareRequirements;
     BUS_MESSAGES Messages;
@@ -249,6 +249,19 @@ NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name
 ULONGLONG LbpLittle(const uint8_t *Bytes, unsigned Width);
 BOOLEAN LbpDescriptor(const uint8_t **At, const uint8_t *End, UCHAR *Type, ULONG *Length, const uint8_t **Data);
 BOOLEAN LbpInterrupt(UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROUTE_ENTRY *Route);
+#define LBP_TEMPLATE_LIMIT 4096u
+#define LBP_REQUEST_HEADER FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors)
+
+typedef struct
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+    ULONG Count, Capacity;
+} BUS_TEMPLATE;
+
+BOOLEAN LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROOT_INFO *Root, PBUS_DEVICE Device, ULONG Index);
+NTSTATUS LbpDecodeChoices(const AML_VALUE *Template, PBUS_DEVICE Device);
+NTSTATUS LbpPreferBoot(PBUS_DEVICE Device, PULONG_PTR Information);
+NTSTATUS LbpAssignResources(PBUS_DEVICE Device, PCM_RESOURCE_LIST Assigned);
 NTSTATUS LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root);
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);
@@ -303,8 +316,14 @@ VOID LbpQueryIdlePower(PBUS_DEVICE Device, PDEVICE_WAKE_DEPTH Depth, PBOOLEAN Co
 VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 AML_NODE *LbpFirmwareRoot(VOID);
+AML_NODE *LbpNextNode(AML_NODE *Node);
 VOID LbpRegisterSleepStates(PBUS_DEVICE Bus);
 NTSTATUS LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State);
+BOOLEAN LbpTellFirmware(PBUS_DEVICE Bus, AML_NODE *Method, AML_VALUE *Input);
+BOOLEAN LbpPlanLink(AML_CONTEXT *Context, AML_NODE *Node, ULONG Index, HAL_ACPI_PCI_ROUTE_ENTRY *Route);
+NTSTATUS LbpConnectLink(PBUS_DEVICE Device, PCM_RESOURCE_LIST Assigned);
+VOID LbpRestoreLinks(PBUS_DEVICE Bus);
+VOID LbpDiscardLinks(VOID);
 VOID LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings);
 VOID LbpRestorePower(AML_CONTEXT *Context);
 VOID LbpForgetPower(PBUS_DEVICE Device);

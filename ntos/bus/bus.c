@@ -242,6 +242,16 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         }
         ASSERT(Device->PowerState == PowerDeviceD0);
     }
+    if (!Device->Fdo && !Device->Pci && Device->Node && Stack->Parameters.StartDevice.AllocatedResources)
+    {
+        Status = LbpAssignResources(Device, Stack->Parameters.StartDevice.AllocatedResources);
+        if (!NT_SUCCESS(Status))
+        {
+            Device->Started = FALSE;
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return Status;
+        }
+    }
     if (Device->Fdo && !Device->Started && IsListEmpty(&Device->Children))
     {
         Status = Device->Pci ? LbpDiscoverPci(Device) : LbpDiscoverAcpi(Device, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
@@ -265,8 +275,9 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     {
         POWER_STATE State = {.DeviceState = PowerDeviceD0};
 
-        Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources,
-                                 Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
+        Status = LbpConnectLink(Device, Stack->Parameters.StartDevice.AllocatedResources);
+        if (NT_SUCCESS(Status))
+            Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
         if (NT_SUCCESS(Status))
             PoSetPowerState(Device->Self, DevicePowerState, State);
     }
@@ -433,14 +444,14 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     SIZE_T Size;
     ULONG Count = Boot ? Boot->List[0].PartialResourceList.Count : 0, Filled = 0, I;
 
-    if (!Count && (!Requirements || !Device->RangeCount))
+    if (!Count && (!Requirements || (!Device->RangeCount && !Device->FirmwareRequirements)))
     {
         *Information = 0;
         return STATUS_SUCCESS;
     }
-    ASSERT(Boot != NULL);
     if (!Requirements)
     {
+        ASSERT(Boot != NULL);
         Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + Count * sizeof(*Resource);
         Copy = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
         if (!Copy)
@@ -452,9 +463,22 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     if (Device->FirmwareRequirements)
     {
         ASSERT(!Device->Pci);
-        ASSERT(Device->FirmwareRequirements->List->Count == Count);
+        ASSERT(Device->FirmwareRequirements->AlternativeLists != 0);
         Size = Device->FirmwareRequirements->ListSize;
-        ASSERT(Size == FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Count * sizeof(*Request));
+        ASSERT(Size >= sizeof(*Resources));
+#if DBG
+        PIO_RESOURCE_LIST List = Device->FirmwareRequirements->List;
+        PUCHAR End = (PUCHAR)Device->FirmwareRequirements + Size;
+
+        for (I = 0; I < Device->FirmwareRequirements->AlternativeLists; ++I)
+        {
+            ASSERT((PUCHAR)&List->Descriptors[0] <= End);
+            ASSERT(List->Count != 0);
+            ASSERT(List->Count <= (SIZE_T)(End - (PUCHAR)List->Descriptors) / sizeof(*Request));
+            List = (PVOID)&List->Descriptors[List->Count];
+        }
+        ASSERT((PUCHAR)List == End);
+#endif
         Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
         if (!Resources)
             return STATUS_INSUFFICIENT_RESOURCES;
@@ -462,6 +486,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         *Information = (ULONG_PTR)Resources;
         return STATUS_SUCCESS;
     }
+    ASSERT(Boot != NULL);
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
            ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS) * sizeof(*Request);
     Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
@@ -618,6 +643,9 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             return LbpQueryText(Device, Stack->Parameters.QueryDeviceText.DeviceTextType, Information);
         case IRP_MN_QUERY_ID:
             return LbpQueryId(Device, Stack->Parameters.QueryId.IdType, Information);
+        case IRP_MN_FILTER_RESOURCE_REQUIREMENTS:
+            Status = LbpPreferBoot(Device, Information);
+            return Status == STATUS_NOT_SUPPORTED ? Irp->IoStatus.Status : Status;
         case IRP_MN_QUERY_RESOURCES:
         case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
             /* A start puts the ranges somewhere else */

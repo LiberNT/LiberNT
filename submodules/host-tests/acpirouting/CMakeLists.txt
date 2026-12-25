@@ -253,7 +253,7 @@ host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmres.h SOURCE ${BUS_DIR}/acpi.c
     FUNCTIONS LbpLittle LbpDescriptor LbpInterrupt)
 host_c_test(NAME acpi.firmware_resources SOURCE t_firmres.c COMPONENT ntoskrnl
-    SOURCES ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h ${CMAKE_CURRENT_BINARY_DIR}/firmres.h
+    SOURCES ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h ${CMAKE_CURRENT_BINARY_DIR}/firmres.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -288,14 +288,14 @@ if(ACPI_IASL)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h SOURCE ${HAL_SLEEP}
         FUNCTIONS HalpSleepMapRegister HalpSleepReadRegister HalpSleepWriteRegister HalpSleepMapFacs HalpSleepMapRegisters
             HalpSleepEnterState HalpAcpiPowerOffHandler HalpRegisterPowerOff HalpInitPowerManagement)
-    host_extract(${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpNextNode LbpInteger LbpRestorePower)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpNextNode LbpInteger LbpRestorePower LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpRoute)
     set(SLEEP_AML ${CMAKE_CURRENT_BINARY_DIR}/sleep)
     add_custom_command(OUTPUT ${SLEEP_AML}.aml
         COMMAND ${ACPI_IASL} -oa -p ${SLEEP_AML} ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl VERBATIM)
     host_c_test(NAME acpi.sleep SOURCE t_sleep.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
-            ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h ${SLEEP_AML}.aml
+            ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h ${SLEEP_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLEEP_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpInteger)
@@ -353,7 +353,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -p ${FAULTY_AML} ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl VERBATIM)
     host_c_test(NAME acpi.faulty_devices SOURCE t_faulty_devices.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
 
@@ -367,7 +367,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -D LOADED -p ${UNLOAD_AML}1 ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl VERBATIM)
     host_c_test(NAME acpi.table_unload SOURCE t_table_unload.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload_controller.h
             ${CMAKE_CURRENT_BINARY_DIR}/table_unload_events.h ${UNLOAD_AML}0.aml ${UNLOAD_AML}1.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BUS_DIR}

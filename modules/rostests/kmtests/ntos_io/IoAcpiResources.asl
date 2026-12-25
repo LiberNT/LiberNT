@@ -164,5 +164,369 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "RESLIST", 1)
                 FixedDMA (0x123, 7, Width64Bit)
             })
         }
+        Device (LR16)
+        {
+            Name (_HID, "LBR0216")
+            Name (STAT, 0x0D)
+            Name (ORDR, Zero)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0x900, 0x900, 8, 8) })
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (1, 1) { IO (Decode16, 0x900, 0x900, 8, 8) }
+                StartDependentFn (0, 0) { IO (Decode16, 0x910, 0x910, 8, 8) }
+                EndDependentFn ()
+            })
+            Method (_CRS) { ORDR = One Return (CURR) }
+            Method (_STA) { ORDR = (ORDR << 4) | 2 Return (STAT) }
+            Method (_SRS, 1) { ORDR = (ORDR << 4) | 3 CURR = Arg0 STAT = 0x0F }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { If (ORDR == 0x1232) { Return (CURR) } Return (Buffer () { 0 }) }
+        }
+        Device (LR17)
+        {
+            Name (_HID, "LBR0217")
+            Name (ORDR, Zero)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0x760, 0x760, 8, 8) })
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (0, 0) { IO (Decode16, 0x760, 0x760, 8, 8) }
+                StartDependentFn (1, 1) { IO (Decode16, 0x920, 0x928, 8, 8) }
+                EndDependentFn ()
+            })
+            Method (_CRS) { ORDR = One Return (CURR) }
+            Method (_STA) { ORDR = (ORDR << 4) | 2 Return (0x0F) }
+            Method (_SRS, 1) { ORDR = (ORDR << 4) | 3 CURR = Arg0 }
+            Method (_DIS) { ORDR = Zero }
+            Method (RLOG) { If (ORDR == 0x1232) { Return (CURR) } Return (Buffer () { 0 }) }
+        }
+        Device (LR18)
+        {
+            Name (_HID, "LBR0218")
+            Name (STAT, 0x0D)
+            Name (ORDR, Zero)
+            Method (_STA) { ORDR = (ORDR << 4) | 2 Return (STAT) }
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0x930, 0x930, 1, 1) IRQNoFlags () {} DMA (TypeA, NotBusMaster, Transfer8_16) {} })
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0x930, 0x930, 1, 1)
+                StartDependentFn (1, 1) { IRQNoFlags () { 10, 11 } }
+                StartDependentFn (0, 0) { IRQNoFlags () { 4 } }
+                EndDependentFn ()
+                DMA (TypeA, NotBusMaster, Transfer8_16) { 1, 2 }
+            })
+            Method (_CRS) { ORDR = One Return (CURR) }
+            Method (_SRS, 1) { ORDR = (ORDR << 4) | 3 CURR = Arg0 STAT = 0x0F }
+            Method (RLOG) { If (ORDR == 0x1232) { Return (CURR) } Return (Buffer () { 0 }) }
+            Method (_DIS) { STAT = 0x0D }
+        }
+
+        Device (LR20)
+        {
+            Name (_HID, "LBR0220")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF200000, 0x1000)
+                GpioInt (Level, ActiveLow, Exclusive, PullUp, 0, "\\_SB.LBG0", 0, ResourceConsumer, , ) { 0x23 }
+            })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR21)
+        {
+            Name (_HID, "LBR0221")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { Memory32Fixed (ReadOnly, 0xCF210000, 0x1000) Memory32Fixed (ReadOnly, 0, 0) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR22)
+        {
+            Name (_HID, "LBR0222")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { WordIO (ResourceConsumer, MinFixed, MaxFixed, PosDecode, EntireRange, 0, 0x9A0, 0x9A7, 0, 8) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR23)
+        {
+            Name (_HID, "LBR0223")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { DWordIO (ResourceConsumer, MinFixed, MaxFixed, PosDecode, EntireRange, 0, 0xA00, 0xA07, 0, 8) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR24)
+        {
+            Name (_HID, "LBR0224")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate ()
+            {
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, Cacheable, ReadWrite,
+                             0, 0x110000000, 0x110000FFF, 0, 0x1000)
+            })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR25)
+        {
+            Name (_HID, "LBR0225")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { Interrupt (ResourceConsumer, Level, ActiveLow, Shared) { 18, 19, 20 } })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR26)
+        {
+            Name (_HID, "LBR0226")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate ()
+            {
+                VendorShort () { 0xA1, 0xB2 }
+                Memory32Fixed (ReadWrite, 0xCF260000, 0x1000)
+                VendorLong () { 0xCD, 0xEF }
+            })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR27)
+        {
+            Name (_HID, "LBR0227")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { IO (Decode16, 0x9D0, 0x9D0, 8, 8) })
+            Name (_PRS, ResourceTemplate () { IO (Decode16, 0x9D0, 0x9D0, 8, 8) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR28)
+        {
+            Name (_HID, "LBR0228")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { Memory32Fixed (ReadWrite, 0, 0) })
+            Name (_PRS, ResourceTemplate () { Memory32Fixed (ReadWrite, 0, 0) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR29)
+        {
+            Name (_HID, "LBR0229")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { DWordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange, 0, 0x9B0, 0x9B7, 0x1000, 8) })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR34)
+        {
+            Name (_HID, "LBR0234")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { IO (Decode16, 0x948, 0x948, 8, 8) })
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (0, 0) { IO (Decode16, 0x940, 0x940, 8, 8) }
+                StartDependentFn (1, 1) { IO (Decode16, 0x948, 0x948, 8, 8) }
+                EndDependentFn ()
+            })
+            Name (SENT, Buffer () { 0 })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR35)
+        {
+            Name (_HID, "LBR0235")
+            Name (_STA, 0x0F)
+            Name (_CRS, ResourceTemplate () { IO (Decode16, 0x968, 0x968, 8, 8) })
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (0, 0) { IO (Decode16, 0x960, 0x960, 8, 8) }
+                StartDependentFn (1, 1) { IO (Decode16, 0x968, 0x968, 8, 8) }
+                EndDependentFn ()
+            })
+        }
+
+        Device (LR37)
+        {
+            Name (_HID, "LBR0237")
+            Name (STAT, 0x0F)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB20, 0xB20, 1, 8) IRQNoFlags () { 11 } })
+            Name (SENT, Buffer () { 0 })
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xB20, 0xB20, 1, 8) IRQNoFlags () { 3, 6, 11, 14, 15 }
+            })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) CopyObject (Arg0, CURR) STAT = 0x0F }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR38)
+        {
+            Name (_HID, "LBR0238")
+            Name (STAT, 0x0F)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB38, 0xB38, 1, 8) Memory32 (ReadWrite, 0xCF381000, 0xCF381FFF, 1, 0x1000) })
+            Name (SENT, Buffer () { 0 })
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xB30, 0xB40, 8, 8) Memory32 (ReadWrite, 0xCF380000, 0xCF382000, 0x1000, 0x1000)
+            })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) CopyObject (Arg0, CURR) STAT = 0x0F }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR39)
+        {
+            Name (_HID, "LBR0239")
+            Name (STAT, 0x0D)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB48, 0xB48, 1, 8) IRQNoFlags () {} DMA (Compatibility, NotBusMaster, Transfer8) {} })
+            Name (SENT, Buffer () { 0 })
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (0, 0) { IO (Decode16, 0xB48, 0xB48, 1, 8) IRQNoFlags () { 5 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0xB48, 0xB48, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0xB50, 0xB50, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0xB58, 0xB58, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0xB60, 0xB60, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                EndDependentFn ()
+            })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) CopyObject (Arg0, CURR) STAT = 0x0F }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR41)
+        {
+            Name (_HID, "LBR0241")
+            Name (STAT, 0x0F)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB68, 0xB68, 1, 8) IRQNoFlags () {} })
+            Name (SENT, Buffer () { 0 })
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xB68, 0xB68, 1, 8) IRQNoFlags () {}
+            })
+            Method (_SRS, 1) { CopyObject (Arg0, SENT) CopyObject (Arg0, CURR) STAT = 0x0F }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR42)
+        {
+            Name (_HID, "LBR0242")
+            Name (STAT, 0x0F)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB70, 0xB70, 1, 8) })
+            Name (STEP, Buffer () { 0 })
+            Mutex (MUTX, 0)
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xB70, 0xB70, 1, 8)
+            })
+            Method (_SRS, 1)
+            {
+                STEP [Zero] = One
+                Release (MUTX)
+                STEP [Zero] = 2
+            }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (STEP) }
+        }
+
+        Device (LR43)
+        {
+            Name (_HID, "LBR0243")
+            Name (STAT, 0x0D)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0xB78, 0xB78, 1, 8) })
+            Name (STEP, Buffer () { 0 })
+            Mutex (MUTX, 0)
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xB78, 0xB78, 1, 8)
+            })
+            Method (_SRS, 1)
+            {
+                STEP [Zero] = One
+                Release (MUTX)
+                STEP [Zero] = 2
+            }
+            Method (_DIS) { STAT = 0x0D }
+            Method (RLOG) { Return (STEP) }
+        }
+
+        Device (LR44)
+        {
+            Name (_HID, "LBR0244")
+            Name (SENT, Buffer () { 0 })
+            Method (RLOG) { Return (SENT) }
+        }
+
+        Device (LR33)
+        {
+            Name (_HID, "LBR0233")
+            Name (SENT, Buffer () { 0 })
+            Method (RLOG) { Return (SENT) }
+        }
+        Device (LBG0) { Name (_HID, "LBR0240") }
+    }
+    External (\_SB.PCI0, DeviceObj)
+    Method (\_SB.PCI0._SRS, 1) { CopyObject (Arg0, \_SB.LR33.SENT) }
+    External (\_SB.PCI0.SF8, DeviceObj)
+    Scope (\_SB.PCI0.SF8)
+    {
+        Device (LR36)
+        {
+            Name (_HID, EisaId ("PNP0501"))
+            Name (_UID, 0x52)
+            Name (STAT, 0x0F)
+            Name (CURR, ResourceTemplate () { IO (Decode16, 0x2F8, 0x2F8, 1, 8) IRQNoFlags () { 3 } DMA (Compatibility, NotBusMaster, Transfer8) {} })
+            Method (_STA) { Return (STAT) }
+            Method (_CRS) { Return (CURR) }
+            Name (_PRS, ResourceTemplate ()
+            {
+                StartDependentFn (0, 0) { IO (Decode16, 0x2E8, 0x2E8, 1, 8) IRQNoFlags () { 6 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0x2E8, 0x2E8, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0x2F8, 0x2F8, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0x3E8, 0x3E8, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                StartDependentFnNoPri () { IO (Decode16, 0x3E0, 0x3E0, 1, 8) IRQNoFlags () { 3, 4, 5, 7, 9, 10, 11, 12 } DMA (Compatibility, NotBusMaster, Transfer8) {} }
+                EndDependentFn ()
+            })
+            Method (_SRS, 1)
+            {
+                CopyObject (Arg0, \_SB.LR44.SENT)
+                CopyObject (Arg0, CURR)
+                STAT = 0x0F
+            }
+            Method (_DIS) { STAT = 0x0D }
+        }
     }
 }
