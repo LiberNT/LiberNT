@@ -20,6 +20,9 @@ static RX_CONTEXT Context;
 static ULONG Opcode, Asserts;
 static ULONGLONG Xid;
 static BOOLEAN Fetched;
+/* two users of one server: RDBSS keeps one SRV_CALL for both and a V_NET_ROOT for each */
+static const LUID First = { 1, 0 }, Second = { 2, 0 };
+static ULONG Restarts, Asked;
 
 VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
 {
@@ -37,10 +40,28 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
 {
     ULONG Returned;
 
+    if (Restarts != 0)
+    {
+        static const ULONG Opcodes[] = { SMB2_OP_CREATE, SMB2_OP_CONNECT, SMB2_OP_CREATE };
+        SMB2_CONNECT_RESULT Connected = { .Session = 6 };
+
+        HOST_CHECK(Smb2ChannelRead(Channel, Record, sizeof(Record), &Returned) == STATUS_SUCCESS);
+        HOST_CHECK(Asked < 3 && Header->Opcode == Opcodes[Asked]);
+        HOST_CHECK_MSG(RtlEqualLuid(&Header->LogonId, &Second), "request %u goes out for user %u", (unsigned)Asked,
+                       (unsigned)Header->LogonId.LowPart);
+        if (Asked++ == 1)
+            Smb2ChannelComplete(Channel, Header->Xid, STATUS_SUCCESS, sizeof(Connected), &Connected, sizeof(Connected));
+        else
+            Smb2ChannelComplete(Channel, Header->Xid, Asked == 1 ? STATUS_CONNECTION_DISCONNECTED : STATUS_ACCESS_DENIED, 0,
+                                NULL, 0);
+        return STATUS_SUCCESS;
+    }
     if (Fetched)
     {
         HOST_CHECK(Smb2ChannelRead(Channel, Record, sizeof(Record), &Returned) == STATUS_SUCCESS);
         HOST_CHECK(Header->Opcode == Opcode);
+        HOST_CHECK_MSG(RtlEqualLuid(&Header->LogonId, &Second), "opcode %u goes out for user %u", (unsigned)Opcode,
+                       (unsigned)Header->LogonId.LowPart);
         Xid = Header->Xid;
     }
     SetFlag(Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
@@ -53,7 +74,7 @@ BOOLEAN MrxsmbIsPipe(PRX_CONTEXT RxContext) { return FALSE; }
 
 static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PRX_CONTEXT))
 {
-    static SMB2_SRVCALL Server;
+    static SMB2_SRVCALL Server = { .LogonId = { 1, 0 }, .Session = 5 };
     static SMB2_V_NET_ROOT Session = { .Session = 5 };
     static SMB2_SRV_OPEN Open = { .Session = 5, .Handle = 7 };
     static MRX_SRV_CALL SrvCall = { .Context = &Server };
@@ -77,6 +98,7 @@ static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PR
     NetRoot.pNetRootName = &NetRoot.PrefixEntry.Prefix;
     VNetRoot.pNetRoot = &NetRoot;
     VNetRoot.Context = &Session;
+    VNetRoot.LogonId = Second;
     SrvOpen.pVNetRoot = &VNetRoot;
     SrvOpen.pAlreadyPrefixedName = &Path;
     Stack.FileObject = &FileObject;
@@ -112,6 +134,26 @@ static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PR
         }
         HOST_CHECK(IsListEmpty(&Channel->Queue) && IsListEmpty(&Channel->InFlight) && Channel->QueuedCount == 0);
         Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
+    }
+
+    /* a service that was started again logs the same user on */
+    if (Expected == SMB2_OP_CREATE)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Smb2ChannelInitialize(Channel);
+        Context.CurrentIrp = &Irp;
+        Context.CurrentIrpSp = &Stack;
+        Context.RxDeviceObject = &Device.Rdbss;
+        Context.pRelevantSrvOpen = &SrvOpen;
+        Context.pFcb = &Fcb;
+        Restarts = 1;
+        Status = Routine(&Context);
+        Restarts = 0;
+        HOST_CHECK_MSG(Status == STATUS_ACCESS_DENIED && Asked == 3, "0x%08X after %u requests", (unsigned)Status,
+                       (unsigned)Asked);
+        HOST_CHECK(Session.Session == 6 && RtlEqualLuid(&Server.LogonId, &First));
+        Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
+        Session.Session = 5;
     }
 
     /* the system must not page to a server */

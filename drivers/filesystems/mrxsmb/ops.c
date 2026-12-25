@@ -44,9 +44,10 @@ MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG B
 }
 
 /*
- * Start an upcall record for an open: the session of the open's V_NET_ROOT and the
- * logon of its server. With NeedHandle the open must hold an engine handle, which is
- * then stamped on the record; CREATE, which has none yet, passes FALSE.
+ * Start an upcall record for an open: the session and the logon of the open's V_NET_ROOT.
+ * RDBSS keeps one SRV_CALL for all the users of a server, and a V_NET_ROOT for each of them.
+ * With NeedHandle the open must hold an engine handle, which is then stamped on the record;
+ * CREATE, which has none yet, passes FALSE.
  * Returns FALSE when the open has no session (a server the engine never connected).
  */
 static BOOLEAN
@@ -74,7 +75,7 @@ MrxsmbBeginOpenUpcall(SMB2_UPCALL_REQUEST *Request, PMRX_SRV_OPEN SrvOpen, ULONG
                 VNetCtx, SrvCtx, VNetCtx != NULL ? VNetCtx->Session : 0);
         return FALSE;
     }
-    Request->LogonId = &SrvCtx->LogonId;
+    Request->LogonId = &VNetRoot->LogonId;
     Request->Session = VNetCtx->Session;
     Request->Server = &SrvCtx->Server;
     if (NeedHandle)
@@ -148,7 +149,7 @@ MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
     return Smb2ChannelUpcall(Channel, &Request, NULL, 0, &Returned);
 }
 
-/* the server's logon again: the engine was restarted and keeps no session, so the one RDBSS
+/* the user's logon again: the engine was restarted and keeps no session, so the one RDBSS
  * stamped at MRxCreateSrvCall is unknown to it; a create reconnects once */
 static NTSTATUS
 MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
@@ -162,7 +163,7 @@ MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
 
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Opcode = SMB2_OP_CONNECT;
-    Request.LogonId = &SrvCtx->LogonId;
+    Request.LogonId = &VNetRoot->LogonId;
     Request.Server = &SrvCtx->Server;
     Request.DataCapacity = sizeof(Result);
     status = Smb2ChannelUpcall(Channel, &Request, &Result, sizeof(Result), &Returned);
