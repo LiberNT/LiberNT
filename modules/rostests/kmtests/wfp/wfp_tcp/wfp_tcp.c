@@ -130,6 +130,9 @@ static HANDLE InjectionHandle;
 static NDIS_HANDLE GenericObject;
 static NDIS_HANDLE NblPool;
 static volatile LONG ProxyMode;
+static volatile LONG DropCount;
+static UINT32 DropFlags;
+static UINT64 DropFilterId;
 static PROXY_EVENT ProxyEvents[MAX_PROXIED];
 static volatile LONG ProxyCount;
 static volatile LONG ProxyPending;
@@ -424,6 +427,20 @@ StreamClassify(
         Packet->streamAction = FWPS_STREAM_ACTION_NONE;
         ClassifyOut->actionType = FWP_ACTION_BLOCK;
         ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
+    }
+    if (Filter->context == 5)
+    {
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        if (Packet == NULL || Packet->streamData == NULL || (Packet->streamData->flags & DropFlags) != DropFlags ||
+            (Packet->streamData->dataLength == 0 &&
+             !(DropFlags & (FWPS_STREAM_FLAG_SEND_DISCONNECT | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT))))
+        {
+            return;
+        }
+        InterlockedIncrement(&DropCount);
+        Packet->streamAction = FWPS_STREAM_ACTION_DROP_CONNECTION;
+        ClassifyOut->actionType = FWP_ACTION_NONE;
         return;
     }
     Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
@@ -870,7 +887,7 @@ AddFilterEx(
 
     if (PortField != NULL)
     {
-        if (Context != 4)
+        if (Context < 4)
         {
             Conditions[Count].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
             Conditions[Count].matchType = FWP_MATCH_EQUAL;
@@ -887,7 +904,7 @@ AddFilterEx(
     Filter.numFilterConditions = Count;
     Filter.filterCondition = Conditions;
 
-    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, Context == 4 ? &RetainFilterId : NULL);
+    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, Context >= 4 ? &RetainFilterId : NULL);
 }
 
 static
@@ -1533,7 +1550,9 @@ CheckStream(
        Event->StreamAction, (ULONG)Event->StreamOffset);
     if (Data != NULL)
     {
-        ok(Event->CloneHasParent && Event->CloneAdded == 1 && Event->CloneDiscarded == 1 && Event->CloneFreed == 0,
+        /* A discarded clone gives its reference back later, so the count can fall while the next clone is measured */
+        ok(Event->CloneHasParent && Event->CloneAdded == 1 && Event->CloneDiscarded == 1 &&
+           (Event->CloneFreed == 0 || Event->CloneFreed == -1),
            "%s[%lu]: stream clone parent %u, count %ld, discarded %ld, freed %ld\n",
            Phase, Index, Event->CloneHasParent, Event->CloneAdded, Event->CloneDiscarded, Event->CloneFreed);
         ok(Event->AgainStatus == STATUS_FWP_INVALID_PARAMETER, "%s[%lu]: clone of a stream clone %08lx\n",
@@ -2009,6 +2028,41 @@ TestClosed(VOID)
 
 static
 VOID
+TestArmDrop(
+    _In_ ULONG What)
+{
+    static const UINT32 Flags[] =
+    {
+        FWPS_STREAM_FLAG_SEND,
+        FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT,
+        FWPS_STREAM_FLAG_RECEIVE,
+        FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT,
+    };
+    NTSTATUS Status;
+
+    DropFlags = Flags[What & 3];
+    DropCount = 0;
+    Status = AddFilterEx(&FWPM_LAYER_STREAM_V4, &TEST_STREAM_CALLOUT, &FWPM_CONDITION_IP_REMOTE_PORT, 5, &TEST_SUBLAYER,
+                         (What & WFPTCP_DROP_TERMINATING) ? FWP_ACTION_CALLOUT_TERMINATING : FWP_ACTION_CALLOUT_UNKNOWN);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    DropFilterId = RetainFilterId;
+}
+
+static
+VOID
+TestDropped(VOID)
+{
+    NTSTATUS Status;
+
+    ok_eq_long(DropCount, 1L);
+    Status = FwpmFilterDeleteById0(EngineHandle, DropFilterId);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    WaitForFlows();
+    EventCount = 0;
+}
+
+static
+VOID
 TestTeardown(VOID)
 {
     PNET_BUFFER_LIST Clone;
@@ -2092,8 +2146,6 @@ TestMessageHandler(
     IN SIZE_T InLength,
     IN OUT PSIZE_T OutLength)
 {
-    UNREFERENCED_PARAMETER(Buffer);
-    UNREFERENCED_PARAMETER(InLength);
     UNREFERENCED_PARAMETER(OutLength);
 
     switch (ControlCode)
@@ -2186,6 +2238,16 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_HOLD_SEND_DATA:
             TestProxy(PROXY_MODE_HOLD_SEND_DATA);
+            break;
+
+        case IOCTL_WFPTCP_ARM_DROP:
+            ok_eq_size(InLength, sizeof(ULONG));
+            if (InLength == sizeof(ULONG))
+                TestArmDrop(*(PULONG)Buffer);
+            break;
+
+        case IOCTL_WFPTCP_DROPPED:
+            TestDropped();
             break;
 
         case IOCTL_WFPTCP_GONE:

@@ -802,8 +802,32 @@ WfpStreamLayerData(
     return &Stream->IoPacket;
 }
 
-static
+/* A callout can drop the connection, unless its filter lets it only look */
 BOOLEAN
+WfpStreamDropped(
+    _In_ const WFP_FILTER *Filter,
+    _Inout_ PVOID LayerData)
+{
+    FWPS_STREAM_CALLOUT_IO_PACKET0 *IoPacket = LayerData;
+
+    ASSERT(IoPacket != NULL);
+    ASSERT(Filter->LayerId == FWPS_LAYER_STREAM_V4);
+
+    /* TODO: FWPS_STREAM_ACTION_NEED_MORE_DATA and FWPS_STREAM_ACTION_DEFER, the segment goes on as the action type says */
+    if (IoPacket->streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION)
+    {
+        return FALSE;
+    }
+    if (Filter->Runtime.action.type == FWP_ACTION_CALLOUT_INSPECTION)
+    {
+        IoPacket->streamAction = FWPS_STREAM_ACTION_NONE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+WFP_SHIM_STREAM_ACTION
 WfpClassifyStreamFlow(
     _In_ const WFP_FLOW *Flow,
     _In_ ULONG StreamFlags,
@@ -866,12 +890,15 @@ WfpClassifyStreamFlow(
     {
         WfpDereferencePacket(Stream.Packet);
     }
-    return ClassifyOut.actionType != FWP_ACTION_BLOCK &&
-           Stream.IoPacket.streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION;
+    if (Stream.IoPacket.streamAction == FWPS_STREAM_ACTION_DROP_CONNECTION)
+    {
+        ASSERT(ClassifyOut.actionType == FWP_ACTION_BLOCK);
+        return WfpShimStreamDrop;
+    }
+    return ClassifyOut.actionType == FWP_ACTION_BLOCK ? WfpShimStreamBlock : WfpShimStreamPermit;
 }
 
 /* Records that a direction of the stream went past all callouts to its end */
-static
 VOID
 WfpEndStreamDirection(
     _In_ UINT64 FlowId,
@@ -901,7 +928,7 @@ WfpEndStreamDirection(
     KeReleaseSpinLock(&WfpLock, OldIrql);
 }
 
-BOOLEAN
+WFP_SHIM_STREAM_ACTION
 NTAPI
 WfpShimClassifyStream(
     _In_ ULONG64 EndpointId,
@@ -911,12 +938,13 @@ WfpShimClassifyStream(
 {
     PLIST_ENTRY Entry;
     WFP_FLOW Flow;
+    WFP_SHIM_STREAM_ACTION Action;
     BOOLEAN Found = FALSE;
     KIRQL OldIrql;
 
     if (WfpLayerFilters[FWPS_LAYER_STREAM_V4] == 0)
     {
-        return TRUE;
+        return WfpShimStreamPermit;
     }
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
@@ -932,16 +960,15 @@ WfpShimClassifyStream(
     KeReleaseSpinLock(&WfpLock, OldIrql);
     if (!Found)
     {
-        return TRUE;
+        return WfpShimStreamPermit;
     }
 
-    if (!WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0))
+    Action = WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0);
+    if (Action == WfpShimStreamPermit)
     {
-        return FALSE;
+        WfpEndStreamDirection(Flow.Id, StreamFlags);
     }
-
-    WfpEndStreamDirection(Flow.Id, StreamFlags);
-    return TRUE;
+    return Action;
 }
 
 NTSTATUS
@@ -952,7 +979,7 @@ WfpClassifyStreamInjection(
     _In_reads_bytes_opt_(Length) const VOID *Data,
     _In_ ULONG Length,
     _Out_ PULONG64 EndpointId,
-    _Out_ PBOOLEAN Permit)
+    _Out_ WFP_SHIM_STREAM_ACTION *Action)
 {
     PWFP_FLOW Found;
     WFP_FLOW Flow;
@@ -961,7 +988,7 @@ WfpClassifyStreamInjection(
     ASSERT(InjectorCalloutId != 0);
 
     *EndpointId = 0;
-    *Permit = FALSE;
+    *Action = WfpShimStreamBlock;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Found = WfpFindFlowByIdLocked(FlowId);
@@ -980,12 +1007,8 @@ WfpClassifyStreamInjection(
     }
 
     *EndpointId = Flow.EndpointId;
-    *Permit = (StreamFlags & WFP_SHIM_STREAM_ABORT) != 0 ||
+    *Action = (StreamFlags & WFP_SHIM_STREAM_ABORT) ? WfpShimStreamPermit :
               WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, InjectorCalloutId);
-    if (*Permit)
-    {
-        WfpEndStreamDirection(FlowId, StreamFlags);
-    }
     return STATUS_SUCCESS;
 }
 

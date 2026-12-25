@@ -36,6 +36,12 @@ typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
 #define LibTCPCoreHeld() 1
 #define LibTCPConfirmPath(pcb) ((void)(pcb))
 #define LibTCPPathMtuSync(pcb) ((void)(pcb))
+#define NTAPI
+#define _In_
+#define _In_reads_bytes_opt_(n)
+#define KeGetCurrentIrql() 0
+#define DISPATCH_LEVEL 2
+#define RtlZeroMemory(p, n) memset(p, 0, n)
 
 /* Values from the Windows SDK ntstatus.h */
 #define STATUS_SUCCESS                  ((NTSTATUS)0x00000000L)
@@ -51,6 +57,7 @@ typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
 #define WFP_SHIM_STREAM_PUSH       0x00000002
 #define WFP_SHIM_STREAM_DISCONNECT 0x00000004
 #define WFP_SHIM_STREAM_ABORT      0x00000008
+typedef enum { WfpShimStreamPermit, WfpShimStreamBlock, WfpShimStreamDrop } WFP_SHIM_STREAM_ACTION;
 
 /* From the Windows driver kit's tdi.h */
 #define TDI_SEND_EXPEDITED         0x00000020
@@ -103,7 +110,8 @@ unsigned int HostChecks, HostCheckFailures;
 const ip_addr_t ip_addr_any = {0};
 struct tcp_pcb *tcp_input_pcb;
 static int QueueEntryLookasideList;
-static int Permit, Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
+static WFP_SHIM_STREAM_ACTION Answer;
+static int Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
 static ULONG ClassifiedFlags;
 static err_t EndError;
 static NTSTATUS CompletedStatus;
@@ -184,11 +192,11 @@ err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_add
 
 static BOOLEAN WfpShimStreamActive(void) { return TRUE; }
 
-static BOOLEAN WfpShimClassifyStream(ULONG64 EndpointId, ULONG Flags, const VOID *Data, ULONG Length)
+static WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Flags, const VOID *Data, ULONG Length)
 {
     Classified++;
     ClassifiedFlags = Flags;
-    return Permit;
+    return Answer;
 }
 
 static void TCPRecvEventHandler(void *arg) { RecvEvents++; }
@@ -211,17 +219,90 @@ static PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId)
     ReferenceObject(Current);
     return Current;
 }
-static void TCPSendEventHandler(void *arg, const u16_t space) { SendEvents++; }
+static void LibTCPSendCallback(void *arg);
+static int SendWaiting;
+static UCHAR WaitingData[100];
+static void TCPSendEventHandler(void *arg, const u16_t space)
+{
+    struct lwip_callback_msg Message = {.Input.Send = {arg, WaitingData, SendWaiting, 0}};
+
+    SendEvents++;
+    if (SendWaiting != 0)
+        LibTCPSendCallback(&Message);
+}
 
 static VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
 VOID LibTCPRetrySend(struct tcp_pcb *Pcb);
 
+static void (*Posted)(void *);
+static void *Argument;
+static int FailPost, FailWrite;
+
+static err_t tcpip_callback(void (*Callback)(void *), void *Context)
+{
+    HOST_CHECK(!Posted);
+    if (FailPost)
+        return ERR_MEM;
+    Posted = Callback;
+    Argument = Context;
+    return ERR_OK;
+}
+
+static void Deliver(void)
+{
+    void (*Callback)(void *) = Posted;
+
+    Posted = NULL;
+    HOST_CHECK(Callback != NULL);
+    if (Callback)
+        Callback(Argument);
+}
+
+static err_t Write(struct tcp_pcb *Pcb, const void *Data, u16_t Length, u8_t Flags)
+{
+    return FailWrite ? ERR_CONN : tcp_write(Pcb, Data, Length, Flags);
+}
+
+#define tcp_write Write
 #include "wfp-glue-code.h"
+#undef tcp_write
 
 static VOID Complete(PVOID Context, NTSTATUS Status)
 {
     Completed++;
     CompletedStatus = Status;
+}
+
+static void RetryFin(PCONNECTION_ENDPOINT Connection, ULONG Flags, const void *Data, ULONG Length)
+{
+    NTSTATUS Status;
+    int References = Connection->References;
+
+    Current = Connection;
+    Flags |= WFP_SHIM_STREAM_DISCONNECT;
+    PoolEmpty = TRUE;
+    Status = LibTCPWfpInjectStream(Connection->WfpEndpointId, Flags, Data, Length, Complete, NULL);
+    PoolEmpty = FALSE;
+    HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES && !Posted && !Completed);
+    FailPost = TRUE;
+    Status = LibTCPWfpInjectStream(Connection->WfpEndpointId, Flags, Data, Length, Complete, NULL);
+    FailPost = FALSE;
+    HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES && !Posted && !Completed);
+    HOST_CHECK(LibTCPWfpInjectStream(Connection->WfpEndpointId, Flags, Data, Length, Complete, NULL) == STATUS_SUCCESS);
+    FailWrite = TRUE;
+    AllocationsLeft = 0;
+    Deliver();
+    AllocationsLeft = -1;
+    FailWrite = FALSE;
+    HOST_CHECK(Completed == 1 && !NT_SUCCESS(CompletedStatus));
+    HOST_CHECK(Connection->References == References);
+    HOST_CHECK(IsListEmpty(&Connection->PacketQueue) && IsListEmpty(&Connection->WfpInjectQueue));
+    HOST_CHECK(Flags & WFP_SHIM_STREAM_SEND ? Connection->WfpSendFinHeld : Connection->WfpReceiveFinHeld);
+    HOST_CHECK(LibTCPWfpInjectStream(Connection->WfpEndpointId, Flags, Data, Length, Complete, NULL) == STATUS_SUCCESS);
+    Deliver();
+    HOST_CHECK(Completed == 2 && CompletedStatus == STATUS_SUCCESS);
+    HOST_CHECK(!Connection->WfpSendFinHeld && !Connection->WfpReceiveFinHeld);
+    HOST_CHECK(Connection->References == 1 && Ends == 1);
 }
 
 static void Inject(PCONNECTION_ENDPOINT Connection, ULONG Flags, const void *Data, ULONG Length)
@@ -261,7 +342,8 @@ static struct tcp_pcb *Open(PCONNECTION_ENDPOINT Connection, enum tcp_state Stat
         TCP_REG(&tcp_tw_pcbs, Pcb);
     else
         TCP_REG_ACTIVE(Pcb);
-    Permit = Classified = RecvEvents = SendEvents = Ends = Completed = Poor = 0;
+    Answer = WfpShimStreamBlock;
+    Classified = RecvEvents = SendEvents = Ends = Completed = Poor = 0;
     AllocationsLeft = -1;
     return Pcb;
 }

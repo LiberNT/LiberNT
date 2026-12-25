@@ -349,6 +349,116 @@ TestHeldSend(
     ok_eq_int(Error, ERROR_SUCCESS);
 }
 
+static
+BOOLEAN
+CheckReceive(
+    _In_ PCSTR Side,
+    _In_ SOCKET Socket,
+    _In_ int Expected,
+    _In_ int ExpectedError)
+{
+    char Buffer[16];
+    int Received = -2, Error = 0;
+
+    if (Readable(Socket, 3000))
+    {
+        Received = recv(Socket, Buffer, sizeof(Buffer), 0);
+        Error = Received == SOCKET_ERROR ? WSAGetLastError() : 0;
+    }
+    return ok(Received == Expected && Error == ExpectedError, "%s: recv returned %d, error %d\n", Side, Received, Error);
+}
+
+/* A filter drops the connection when it sees data or the end of a direction. Returns FALSE when a side still has it. */
+static
+BOOLEAN
+TestDrop(
+    _In_ ULONG What,
+    _In_ BOOL Close)
+{
+    SOCKET Listener, Client, Server;
+    BOOLEAN Dropped = FALSE;
+    int Result;
+    DWORD Error;
+
+    trace("dropping the connection at case 0x%lx%s\n", What, Close ? ", closed" : "");
+    Error = KmtSendUlongToDriver(IOCTL_WFPTCP_ARM_DROP, What);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    if (Server != INVALID_SOCKET)
+    {
+        switch (What & 3)
+        {
+            case WFPTCP_DROP_SEND_DATA:
+                Result = send(Client, "drop0008", 8, 0);
+                Error = WSAGetLastError();
+                /* TODO: Windows fails this send already, LiberNT's socket driver has accepted the data by then */
+                ok(Result == 8 || (Result == SOCKET_ERROR && Error == WSAECONNABORTED), "send returned %d, error %lu\n", Result, Error);
+                break;
+
+            case WFPTCP_DROP_SEND_END:
+                if (Close)
+                {
+                    ok(closesocket(Client) == 0, "closesocket failed: %d\n", WSAGetLastError());
+                    break;
+                }
+                Result = shutdown(Client, SD_SEND);
+                Error = WSAGetLastError();
+                ok(Result == SOCKET_ERROR && Error == WSAEACCES, "shutdown returned %d, error %lu\n", Result, Error);
+                break;
+
+            case WFPTCP_DROP_RECEIVE_DATA:
+                Send(Server, "drop0008");
+                break;
+
+            case WFPTCP_DROP_RECEIVE_END:
+                ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+                break;
+        }
+        Dropped = Close || CheckReceive("client", Client, SOCKET_ERROR,
+                                        (What & 3) >= WFPTCP_DROP_RECEIVE_DATA ? WSAECONNRESET : WSAECONNABORTED);
+        Dropped = CheckReceive("server", Server, SOCKET_ERROR, WSAECONNRESET) && Dropped;
+        closesocket(Server);
+    }
+    if (!Close)
+        closesocket(Client);
+    closesocket(Listener);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_DROPPED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    return Dropped;
+}
+
+static
+VOID
+TestDrops(VOID)
+{
+    static const struct
+    {
+        ULONG What;
+        BOOL Close;
+    } Cases[] =
+    {
+        { WFPTCP_DROP_SEND_DATA, FALSE },
+        { WFPTCP_DROP_SEND_END, FALSE },
+        { WFPTCP_DROP_SEND_END, TRUE },
+        { WFPTCP_DROP_RECEIVE_DATA, FALSE },
+        { WFPTCP_DROP_RECEIVE_END, FALSE },
+        { WFPTCP_DROP_SEND_DATA | WFPTCP_DROP_TERMINATING, FALSE },
+        { WFPTCP_DROP_SEND_END | WFPTCP_DROP_TERMINATING, FALSE },
+        { WFPTCP_DROP_RECEIVE_DATA | WFPTCP_DROP_TERMINATING, FALSE },
+    };
+    BOOLEAN Dropped = TRUE;
+    ULONG Index;
+
+    for (Index = 0; Dropped && Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        Dropped = TestDrop(Cases[Index].What, Cases[Index].Close);
+    }
+    /* A connection that is still there would take part in the cases that follow */
+    skip(Index == RTL_NUMBER_OF(Cases), "%lu cases after a connection that was not dropped\n", RTL_NUMBER_OF(Cases) - Index);
+}
+
 /* Reads what the filter has put into the stream and compares it */
 static
 VOID
@@ -588,6 +698,7 @@ START_TEST(WfpTcp)
     TestSendFlood(TRUE);
     TestSendFlood(FALSE);
     TestFlood();
+    TestDrops();
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_TEARDOWN);
     ok_eq_int(Error, ERROR_SUCCESS);

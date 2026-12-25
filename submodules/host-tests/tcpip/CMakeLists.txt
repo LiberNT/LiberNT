@@ -47,9 +47,9 @@ host_extract("${glue}.send" SOURCE "${tcpip}/ip/lwip_glue/wfpsend.c"
     FUNCTIONS LibTCPWfpEndSend LibTCPWfpLinger LibTCPPollSend LibTCPRetrySend)
 host_extract("${glue}.tcp" SOURCE "${tcpip}/ip/lwip_glue/tcp.c"
     BLOCKS "typedef struct _TCP_WFP_INJECTION" "} TCP_WFP_INJECTION"
-    FUNCTIONS LibTCPEmptyQueue LibTCPEnqueuePacket LibTCPRecvedChunked LibTCPRecvedDrainCredit LibTCPWfpReceive
+    FUNCTIONS LibTCPEmptyQueue LibTCPEnqueuePacket LibTCPRecvedChunked LibTCPRecvedDrainCredit LibTCPWfpActionStatus LibTCPWfpReceive
               LibTCPWfpCompleteInjection LibTCPWfpFlushInjections LibTCPAbortConnection LibTCPReceiveFin
-              LibTCPWfpFinishSendDisconnect LibTCPWfpDrainInjections LibTCPWfpInjectReceive LibTCPWfpInjectCallback
+              LibTCPWfpFinishSendDisconnect LibTCPWfpDrainInjections LibTCPWfpInjectReceive LibTCPWfpInjectCallback LibTCPWfpInjectStream
               InternalSendEventHandler InternalRecvEventHandler InternalErrorEventHandler LibTCPShutdownCallback LibTCPCloseCallback LibTCPSendCallback)
 file(GENERATE OUTPUT "${glue}" CONTENT
     "#include \"wfp-glue-code.h.receive\"\n#include \"wfp-glue-code.h.send\"\n#include \"wfp-glue-code.h.tcp\"\n")
