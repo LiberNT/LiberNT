@@ -9,6 +9,8 @@
 #include <apitest.h>
 
 extern void func_DcLocator(void);
+extern void func_DcLocatorArguments(void);
+extern void func_DcLocatorDomain(void);
 extern void func_DsRoleGetPrimaryDomainInformation(void);
 extern void func_NetGetAadJoinInformation(void);
 extern void func_NetLocalGroupAddMembers(void);
@@ -24,6 +26,8 @@ extern void func_RemoteComputerSupports(void);
 const struct test winetest_testlist[] =
 {
     { "DcLocator", func_DcLocator },
+    { "DcLocatorArguments", func_DcLocatorArguments },
+    { "DcLocatorDomain", func_DcLocatorDomain },
     { "DsRoleGetPrimaryDomainInformation", func_DsRoleGetPrimaryDomainInformation },
     { "NetGetAadJoinInformation", func_NetGetAadJoinInformation },
     { "NetLocalGroupAddMembers", func_NetLocalGroupAddMembers },

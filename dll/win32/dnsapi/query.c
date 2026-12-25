@@ -280,6 +280,8 @@ DnsQuery_UTF8(LPCSTR Name,
     return DnsQuery_CodePage(CP_UTF8, Name, Type, Options, Extra, QueryResultSet, Reserved);
 }
 
+#define DNS_MAX_QUERY_NAME_LENGTH 253
+
 static
 BOOL
 IsResolverMarshalledType(WORD Type)
@@ -310,6 +312,42 @@ IsResolverMarshalledType(WORD Type)
 }
 
 static
+DNS_STATUS
+CheckQueryName(
+    _In_ LPCWSTR Name)
+{
+    BOOL InvalidChar = FALSE;
+    SIZE_T Length, LabelLength = 0;
+
+    if (!wcscmp(Name, L".") || !Name[0])
+        return ERROR_SUCCESS;
+    if (!wcscmp(Name, L"-") || !wcscmp(Name, L"_"))
+        return ERROR_INVALID_NAME;
+
+    for (Length = 0; Name[Length]; Length++)
+    {
+        WCHAR Char = Name[Length];
+
+        if (Char == L'.')
+        {
+            if (LabelLength == 0)
+                return ERROR_INVALID_NAME;
+            LabelLength = 0;
+            continue;
+        }
+        if (++LabelLength > DNS_MAX_LABEL_LENGTH || Length >= DNS_MAX_QUERY_NAME_LENGTH)
+            return ERROR_INVALID_NAME;
+        /* TODO: names outside ASCII are rejected instead of being looked up */
+        if (!((Char >= L'a' && Char <= L'z') || (Char >= L'A' && Char <= L'Z') ||
+              (Char >= L'0' && Char <= L'9') || Char == L'-' || Char == L'_'))
+        {
+            InvalidChar = TRUE;
+        }
+    }
+
+    return InvalidChar ? DNS_ERROR_INVALID_NAME_CHAR : ERROR_SUCCESS;
+}
+
 VOID
 SetNativeDataLengths(PDNS_RECORD Record)
 {
@@ -359,7 +397,6 @@ DnsQuery_W(LPCWSTR Name,
 {
     DWORD dwRecords = 0;
     PDNS_RECORDW pRecord = NULL;
-    size_t NameLen, i;
     DNS_STATUS Status = ERROR_SUCCESS;
 
     DPRINT("DnsQuery_W()\n");
@@ -379,31 +416,9 @@ DnsQuery_W(LPCWSTR Name,
         return ERROR_SUCCESS;
     }
 
-    /*
-     * Check allowed characters
-     * According to RFC a-z,A-Z,0-9,-,_, but can't start or end with - or _
-     */
-    NameLen = wcslen(Name);
-    if (NameLen &&
-        (Name[0] == L'-' || Name[0] == L'_' || Name[NameLen - 1] == L'-' ||
-         Name[NameLen - 1] == L'_' || wcsstr(Name, L"..") != NULL))
-    {
-        return ERROR_INVALID_NAME;
-    }
-
-    i = 0;
-    while (i < NameLen)
-    {
-        if (!((Name[i] >= L'a' && Name[i] <= L'z') ||
-              (Name[i] >= L'A' && Name[i] <= L'Z') ||
-              (Name[i] >= L'0' && Name[i] <= L'9') ||
-              Name[i] == L'-' || Name[i] == L'_' || Name[i] == L'.'))
-        {
-            return DNS_ERROR_INVALID_NAME_CHAR;
-        }
-
-        i++;
-    }
+    Status = CheckQueryName(Name);
+    if (Status != ERROR_SUCCESS)
+        return Status;
 
     if (!IsResolverMarshalledType(Type))
         return Query_Main(Name, Type, Options, QueryResultSet);
