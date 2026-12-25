@@ -231,6 +231,8 @@ typedef struct _SMB2_CREATE_RESULT {
 #pragma pack(pop)
 
 #define SMB2_RDR_MAX_RECORD  (sizeof(SMB2_UPCALL_HEADER) + sizeof(SMB2_UPCALL_PARAMS) + SMB2_RDR_MAX_DATA)
+/* a record with the longest names: READ answers STATUS_BUFFER_TOO_SMALL when the engine has less room */
+#define SMB2_RDR_MAX_LONG_RECORD (SMB2_RDR_MAX_RECORD + 3 * 0x10000)
 
 #ifdef MRXSMB_KERNEL
 

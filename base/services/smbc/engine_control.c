@@ -187,7 +187,7 @@ SmbcEngineControl(PSMB2_UPCALL_HEADER Upcall, const SMB2_FSCTL_PARAMS *Params, P
                                    smb2_cmd_ioctl_raw_async(Open->Session->Ctx, &Request, SmbcControlCallback, &Cb),
                                    &Cb.Core, SmbcCommandBudget(Upcall), TRUE);
     /* only the server knows what the request did to the file */
-    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+    SmbcReadAheadForget(Open->Session, Open->Share, Open->Path);
     Open->Changed = TRUE;
     SmbcOpenLeave(Open);
     if (Status == SMBC_STATUS_SUCCESS || Status == (NTSTATUS)SMBC_STATUS_BUFFER_OVERFLOW)

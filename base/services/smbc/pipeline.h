@@ -15,7 +15,7 @@ BOOL SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR 
 /* a read that needed no answer of the server is a part of the stream as well */
 VOID SmbcReadAheadSeen(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
 /* what was read ahead of the file is out of date */
-VOID SmbcReadAheadForget(PSMBC_SESSION Session, UINT32 TreeId, PCSTR Path);
+VOID SmbcReadAheadForget(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 VOID SmbcReadAheadStop(PSMBC_OPEN Open);
 
 /* the last reference to the open is gone: no lock */

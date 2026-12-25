@@ -95,7 +95,7 @@ MrxsmbSkipChars(PUNICODE_STRING Name, ULONG Bytes)
  * fastfat (fileinfo.c:3086-3096).
  */
 static NTSTATUS
-MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRING Relative,
+MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, BOOLEAN FromTable, PUNICODE_STRING Relative,
                    PWCH Buffer, ULONG BufferChars, PULONG Flags)
 {
     PMRX_NET_ROOT NetRoot = SrvOpen->pVNetRoot->pNetRoot;
@@ -116,6 +116,14 @@ MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRIN
         return status;
     RtlInitUnicodeString(&Unc, L"\\??\\UNC\\");
 
+    if (FromTable)
+    {
+        /* the FCB table's name of a file is relative to the NET_ROOT, whatever its first folder is called */
+        ASSERT(Name.Length >= sizeof(WCHAR));
+        ASSERT(Name.Buffer[0] == OBJ_NAME_PATH_SEPARATOR);
+        MrxsmbSkipChars(&Name, sizeof(WCHAR));
+        goto relative;
+    }
     if (MrxsmbStartsWith(&Name, &Unc))
     {
         /* the Win32 layer's NT form of a UNC name (RtlpDosDevicesUncPrefix, path.c:36):
@@ -135,11 +143,10 @@ MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRIN
     else if (Name.Length != 0 && Name.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
     {
         /* the server's name after the separator is the full form ('\server\share\dir\name');
-         * anything else is the FCB table's name of a file, relative to the NET_ROOT
-         * ('\dir\name'), which is what RxSetRenameInfo rebuilds a full-path rename's target
-         * from (rdbss.c:9175) */
+         * anything else is relative to the NET_ROOT ('\dir\name') */
         MrxsmbSkipChars(&Name, sizeof(WCHAR));
-        if (!MrxsmbStartsWith(&Name, &Srv->Server))
+        if (!MrxsmbStartsWith(&Name, &Srv->Server) || Name.Length <= Srv->Server.Length ||
+            Name.Buffer[Srv->Server.Length / sizeof(WCHAR)] != OBJ_NAME_PATH_SEPARATOR)
             goto relative;
     }
     else
@@ -235,7 +242,9 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
         Buffer = RxAllocatePoolWithTag(NonPagedPool, Chars * sizeof(WCHAR), SMB2_POOL_TAG);
         if (Buffer == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
-        status = MrxsmbRenameTarget(SrvOpen, &Target, &Relative, Buffer, Chars, &SetInfo.Flags);
+        status = MrxsmbRenameTarget(SrvOpen, &Target,
+                                    RxContext->CurrentIrpSp->Parameters.SetFile.FileObject != NULL, &Relative,
+                                    Buffer, Chars, &SetInfo.Flags);
         if (status == STATUS_SUCCESS)
         {
             Request.Path = &Relative;

@@ -200,6 +200,35 @@ static void TestBehindNotice(int Encrypted)
     Close(Ctx, Server);
 }
 
+/* A message holds as many notices as a server likes. Every one takes a few of the client's vectors, and some take one more */
+static void TestManyNotices(int Encrypted)
+{
+    static const uint8_t Oplock[32] = { 24, 0, SMB2_OPLOCK_LEVEL_II };
+    static uint8_t Bytes[100 * (4 + HEADER + 32)];
+    uint8_t One[4 + HEADER + 32];
+    struct smb2_context *Ctx;
+    int Server, Padded, i;
+    size_t Length, Size;
+
+    for (Padded = 0; Padded < 5; Padded++)
+    {
+        Ctx = Connect(&Server, Encrypted);
+        Length = 0;
+        for (i = 0; i < 100; i++)
+        {
+            Size = Message(One, SMB2_OPLOCK_BREAK, ~0ull, Oplock, i < Padded ? 32 : 24) - 4;
+            Put(One + 4 + 20, i < 99 ? Size : 0, 4);
+            memcpy(Bytes + 4 + Length, One + 4, Size);
+            Length += Size;
+        }
+        Bytes[0] = Bytes[1] = 0;
+        Bytes[2] = (uint8_t)(Length >> 8);
+        Bytes[3] = (uint8_t)Length;
+        HOST_CHECK_MSG(Receive(Ctx, Server, Bytes, 4 + Length) < 0, "%d padded: the message was taken", Padded);
+        Close(Ctx, Server);
+    }
+}
+
 /* what the client sends next, without the length in front */
 static size_t Next(struct smb2_context *Ctx, int Server, uint8_t *Bytes, size_t Size)
 {
@@ -309,6 +338,8 @@ int main(void)
     TestComesBack(0x1122334455667788ull);
     TestBehindNotice(0);
     TestBehindNotice(1);
+    TestManyNotices(0);
+    TestManyNotices(1);
     TestNotice(0);
     TestNotice(1);
     TestAnswer(0);

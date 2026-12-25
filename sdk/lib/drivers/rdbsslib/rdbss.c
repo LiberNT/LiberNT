@@ -3059,7 +3059,7 @@ RxCommonFlushBuffers(
     Status = RxAcquireExclusiveFcb(Context, Fcb);
     if (Status == STATUS_LOCK_NOT_GRANTED)
     {
-        return STATUS_PENDING;
+        return RxFsdPostRequest(Context);
     }
     else if (!NT_SUCCESS(Status))
     {
@@ -3099,8 +3099,10 @@ RxCommonFlushBuffers(
  * (MRxLowIOSubmit[SHAREDLOCK / EXCLUSIVELOCK / UNLOCK / UNLOCK_MULTIPLE]) built from
  * the IRP's stack location, as the reads and the writes are. The server keeps the
  * locks: nothing is recorded in the FCB, so the ranges a handle holds are the
- * server's to release when the handle closes. The FCB is held across the request
- * so that it does not race a write or another lock of the same file.
+ * server's to release when the handle closes. The FCB is held across a request that
+ * the server answers at once, so that it does not race a write of the same file. A
+ * lock that waits for its range holds nothing: whoever has the range writes, unlocks
+ * or closes first, and needs the FCB for that.
  */
 NTSTATUS
 NTAPI
@@ -3112,7 +3114,7 @@ RxCommonLockControl(
     PFCB Fcb;
     PLOWIO_CONTEXT LowIoContext;
     NTSTATUS Status;
-    BOOLEAN Locked, Exclusive;
+    BOOLEAN Waits, Exclusive;
 
     PAGED_CODE();
 
@@ -3128,24 +3130,22 @@ RxCommonLockControl(
 
     Irp->IoStatus.Information = 0;
 
-    /* The FCB is taken shared: a blocking lock waits inside the mini-redirector for
-     * its own completion (RxLowIoCompletion) and must not keep another handle's lock
-     * operation - the unlock that releases it, for one - from reaching the server */
-    Status = RxAcquireSharedFcb(Context, Fcb);
-    if (Status == STATUS_LOCK_NOT_GRANTED)
+    Waits = Stack->MinorFunction == IRP_MN_LOCK && !BooleanFlagOn(Stack->Flags, SL_FAIL_IMMEDIATELY);
+    if (!Waits)
     {
-        return STATUS_PENDING;
-    }
-    else if (!NT_SUCCESS(Status))
-    {
-        return Status;
+        Status = RxAcquireSharedFcb(Context, Fcb);
+        if (Status == STATUS_LOCK_NOT_GRANTED)
+        {
+            return RxFsdPostRequest(Context);
+        }
+        else if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
     }
 
-    Locked = TRUE;
     LowIoContext = &Context->LowIoContext;
-    /* the FCB is this operation's resource: an operation the mini-redirector leaves
-     * pending is released by the completion, a finished one by the epilogue below */
-    LowIoContext->Resource = Fcb->Header.Resource;
+    LowIoContext->Resource = Waits ? NULL : Fcb->Header.Resource;
 
     _SEH2_TRY
     {
@@ -3183,13 +3183,19 @@ RxCommonLockControl(
     }
     _SEH2_FINALLY
     {
-        if (Locked && Status != STATUS_PENDING)
+        if (!Waits)
         {
+            ASSERT(Status != STATUS_PENDING);
             LowIoContext->Resource = NULL;
             RxReleaseFcb(Context, Fcb);
         }
     }
     _SEH2_END;
+
+    if (Status == STATUS_PENDING)
+    {
+        RxDereferenceAndDeleteRxContext(Context);
+    }
 
     DPRINT("RxCommonLockControl(%p), Status: %lx\n", Context, Status);
     return Status;
@@ -8942,8 +8948,8 @@ RxQueryEaInfo(
  * redirector has no numbering of its own: the server's file identifier is the
  * mini-redirector's to give (MRxQueryFileInfo, FileInternalInformation). A
  * mini-redirector that does not answer the class leaves the redirector with the
- * one value it has: the FCB, which is one per name for as long as it is open, so
- * two handles to one file report one index and two files two. GetFileInformationByHandle
+ * number made of the name, so two handles to one file report one index, now and
+ * later, and two files two. GetFileInformationByHandle
  * asks the class for every file (kernel32 fileinfo.c:463), and it is part of
  * FileAllInformation.
  */
@@ -8953,6 +8959,9 @@ RxQueryInternalInfo(
     PFILE_INTERNAL_INFORMATION InternalInfo)
 {
     NTSTATUS Status;
+    PCUNICODE_STRING Path;
+    ULONGLONG Number;
+    ULONG i;
     LONG Remaining;
 
     PAGED_CODE();
@@ -8967,7 +8976,15 @@ RxQueryInternalInfo(
         Status == STATUS_INVALID_DEVICE_REQUEST || Status == STATUS_INVALID_INFO_CLASS ||
         Status == STATUS_INVALID_PARAMETER)
     {
-        InternalInfo->IndexNumber.QuadPart = (LONGLONG)(ULONG_PTR)RxContext->pFcb;
+        Path = &((PFCB)RxContext->pFcb)->FcbTableEntry.Path;
+        ASSERT(Path->Length % sizeof(WCHAR) == 0);
+        /* FNV-1a */
+        Number = 0xCBF29CE484222325ULL;
+        for (i = 0; i < Path->Length / sizeof(WCHAR); i++)
+        {
+            Number = (Number ^ RtlUpcaseUnicodeChar(Path->Buffer[i])) * 0x100000001B3ULL;
+        }
+        InternalInfo->IndexNumber.QuadPart = (LONGLONG)Number;
         Status = STATUS_SUCCESS;
     }
 

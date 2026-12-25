@@ -571,7 +571,7 @@ Smb2ChannelBuild(const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_ENTRY *Built)
     ULONG StringsLength, DataOffset;
     NTSTATUS status;
 
-    if (Request->DataLength > Request->DataCapacity ||
+    if (Request->DataLength > Request->DataCapacity || Request->DataLength > SMB2_RDR_MAX_DATA ||
         Request->ParamsLength > sizeof(SMB2_UPCALL_PARAMS) ||
         Request->Opcode == SMB2_OP_ECHO || Request->Opcode == SMB2_OP_CANCEL)
         return STATUS_INVALID_PARAMETER;
@@ -618,6 +618,7 @@ Smb2ChannelBuild(const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_ENTRY *Built)
 
     Smb2SetRecord(Entry, Request->Opcode, Request->DataLength,
                   Request->TimeoutMs == 0 ? SMB2_RDR_BUDGET_MS : Request->TimeoutMs);
+    ASSERT(Entry->RecordSize <= SMB2_RDR_MAX_LONG_RECORD);
     *Built = Entry;
     return STATUS_SUCCESS;
 }

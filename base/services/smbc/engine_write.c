@@ -77,7 +77,7 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
                                            smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback,
                                                                 &Cb),
                                            &Cb, SmbcCommandBudget(Upcall), FALSE);
-        SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+        SmbcReadAheadForget(Open->Session, Open->Share, Open->Path);
         if (Status == SMBC_STATUS_SUCCESS)
         {
             *Written = min(Reply.count, Params->Length);

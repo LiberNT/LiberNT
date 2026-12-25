@@ -26,7 +26,7 @@
 #define SMBC_RA_CHUNK         (256 * 1024)      /* what a stream is armed with: eight in flight keep the wire
                                                  * busy at a round trip's delay, for 32 of the 128 credits */
 #define SMBC_RA_RUN           3                 /* contiguous forward reads before a file streams */
-#define SMBC_RA_MAX_FILES     4                 /* opens with a window at the same time */
+#define SMBC_RA_MAX_FILES     4                 /* opens of one session with a window at the same time */
 #define SMBC_RA_WAIT_MS       50                /* an upcall waits this long for a chunk in flight */
 
 #define SMBC_RA_SLOT_EMPTY    0                 /* free, or its bytes were served */

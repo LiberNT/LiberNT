@@ -477,6 +477,35 @@ static VOID CheckReader(VOID)
     HOST_CHECK_MSG(!Asserts, "%u assertions", (unsigned)Asserts);
 }
 
+/* The engine has room for every record that the driver makes, and what it has no room for is refused */
+static VOID CheckRecordSize(VOID)
+{
+    static WCHAR Long[0x7FFF];
+    static UCHAR Data[SMB2_RDR_MAX_DATA + 16];
+    UNICODE_STRING Server = RTL_CONSTANT_STRING(L"nas"), Share = RTL_CONSTANT_STRING(L"data"), Path = { 0xFFFE, 0xFFFE, Long };
+    SMB2_UPCALL_REQUEST Request = { 0 };
+    PSMB2_UPCALL_ENTRY Entry = NULL;
+    LUID LogonId = { 1, 0 };
+    NTSTATUS Status;
+
+    Request.Opcode = SMB2_OP_FSCTL;
+    Request.LogonId = &LogonId;
+    Request.Server = &Server;
+    Request.Share = &Share;
+    Request.Path = &Path;
+    Request.Data = Data;
+    Request.DataLength = Request.DataCapacity = SMB2_RDR_MAX_DATA;
+    Status = Smb2ChannelBuild(&Request, &Entry);
+    HOST_CHECK(Status == STATUS_SUCCESS && Entry->RecordSize <= SMB2_RDR_MAX_LONG_RECORD);
+    if (Status == STATUS_SUCCESS)
+        Smb2FreeEntry(Entry);
+    Request.DataLength = Request.DataCapacity = SMB2_RDR_MAX_DATA + 16;
+    Status = Smb2ChannelBuild(&Request, &Entry);
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "more data than a record takes: 0x%08X", (unsigned)Status);
+    if (Status == STATUS_SUCCESS)
+        Smb2FreeEntry(Entry);
+}
+
 int main(void)
 {
     CHAR Buffer[5];
@@ -518,6 +547,7 @@ int main(void)
     CheckWatches();
     CheckPrivilege();
     CheckReader();
+    CheckRecordSize();
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", (unsigned)HostPoolAllocations,
                    (unsigned)HostPoolFrees);
     return HOST_CHECK_DONE();

@@ -703,7 +703,7 @@ SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PSMBC_HE
     Open->LeaseAsked = TRUE;
     memcpy(Open->CreateGuid, Held->CreateGuid, sizeof(Open->CreateGuid));
     Open->Durable = Held->Durable;
-    Open->Leased = TRUE;
+    Open->Leased = Open->ReadCaching = TRUE;
     Open->Alone = Held->Alone && !SmbcOpensOthers(Open);
     Open->Data = Held->Data != NULL || SmbcOpensMayChange(Session, Share, Path) ? Held->Data :
                  SmbcHeldData(Session, Open->LeaseKey);
@@ -884,6 +884,7 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     Open->Params = *Params;
     memcpy(Open->LeaseKey, Cb.Lease.Key, sizeof(Open->LeaseKey));
     Open->LeaseAsked = More.Lease;
+    Open->ReadCaching = (Cb.Lease.State & SMB2_LEASE_READ_CACHING) != 0;
     Open->Leased = (Cb.Lease.State & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
                    (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING) &&
                    SmbcOnlyReads(Params) && !SmbcOpensMayChange(Session, Share, Path);
@@ -1019,6 +1020,54 @@ SmbcDirChain(const UCHAR *Buffer, ULONG Length, PULONG FirstSize, PULONG Entries
         Offset += Next;
     }
     return FALSE;
+}
+
+#define SMBC_FILE_ID_EXTD_DIRECTORY_INFORMATION 60
+#define SMBC_FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION 63
+
+/* a separator in a name stands as Windows writes the characters that no name may have, in the private use area */
+static VOID
+SmbcDirNameMend(PUCHAR Name, ULONG Length)
+{
+    ULONG i;
+
+    for (i = 0; i < Length; i += sizeof(WCHAR))
+        if (Name[i + 1] == 0 && (Name[i] == '\\' || Name[i] == '/'))
+            Name[i + 1] = 0xF0;
+}
+
+/* The names of a checked chain. Programs put them behind the name of a folder of their own, so none may lead out of it. */
+static BOOL
+SmbcDirNames(PUCHAR Buffer, ULONG Length, ULONG Class)
+{
+    static const struct { UCHAR Class, NameLength, Name, ShortName; } Lists[] =
+    {
+        { SMB2_FILE_DIRECTORY_INFORMATION, 60, 64, 0 }, { SMB2_FILE_FULL_DIRECTORY_INFORMATION, 60, 68, 0 },
+        { SMB2_FILE_BOTH_DIRECTORY_INFORMATION, 60, 94, 70 }, { SMB2_FILE_NAMES_INFORMATION, 8, 12, 0 },
+        { SMB2_FILE_ID_BOTH_DIRECTORY_INFORMATION, 60, 104, 70 }, { SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION, 60, 80, 0 },
+        { SMBC_FILE_ID_EXTD_DIRECTORY_INFORMATION, 60, 88, 0 }, { SMBC_FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION, 60, 114, 90 },
+    };
+    ULONG Offset = 0, Next, Size, NameLength, i;
+
+    for (i = 0; i < ARRAYSIZE(Lists) && Lists[i].Class != Class; i++)
+        ;
+    if (i == ARRAYSIZE(Lists))
+        return TRUE;
+    do
+    {
+        Next = *(const ULONG *)(Buffer + Offset);
+        Size = Next != 0 ? Next : Length - Offset;
+        if (Size < Lists[i].Name)
+            return FALSE;
+        NameLength = *(const ULONG *)(Buffer + Offset + Lists[i].NameLength);
+        if (NameLength > Size - Lists[i].Name || NameLength % sizeof(WCHAR) != 0)
+            return FALSE;
+        SmbcDirNameMend(Buffer + Offset + Lists[i].Name, NameLength);
+        if (Lists[i].ShortName != 0)
+            SmbcDirNameMend(Buffer + Offset + Lists[i].ShortName, 12 * sizeof(WCHAR));
+        Offset += Next;
+    } while (Next != 0);
+    return TRUE;
 }
 
 static VOID
@@ -1458,37 +1507,47 @@ static NTSTATUS
 SmbcDirQueueServe(PSMBC_OPEN Open, const SMB2_QUERY_DIRECTORY_PARAMS *Params, PUCHAR Buffer,
                   ULONG Capacity, PULONG Returned)
 {
-    ULONG FirstSize, Entries, Length;
-    NTSTATUS Status = SMBC_STATUS_SUCCESS;
+    ULONG FirstSize, Entries, Length, Last = 0, Next;
 
     if (!SmbcDirChain(Open->DirQueue, Open->DirQueueLength, &FirstSize, &Entries))
     {
         SmbcDirQueueFree(Open);
         return SMBC_STATUS_NO_MORE_FILES;
     }
-    Length = (Params->Flags & SL_RETURN_SINGLE_ENTRY) ? FirstSize : Open->DirQueueLength;
-    if (Length > Capacity)
-    {
-        *Returned = Length;
+    if (FirstSize > Capacity)
         return SMBC_STATUS_BUFFER_TOO_SMALL;
+    if (Params->Flags & SL_RETURN_SINGLE_ENTRY)
+    {
+        Length = FirstSize;
+    }
+    else if (Open->DirQueueLength <= Capacity)
+    {
+        Length = Open->DirQueueLength;
+    }
+    else
+    {
+        /* as many of the entries as there is room for */
+        Length = FirstSize;
+        while ((Next = *(ULONG *)(Open->DirQueue + Length)) != 0 && Next <= Capacity - Length)
+        {
+            Last = Length;
+            Length += Next;
+        }
     }
     memcpy(Buffer, Open->DirQueue, Length);
     *Returned = Length;
-    if (Params->Flags & SL_RETURN_SINGLE_ENTRY)
+    if (Length < Open->DirQueueLength)
     {
-        /* the one entry is the last of the chain we hand out */
-        *(ULONG *)Buffer = 0;
+        /* what is handed out ends there */
+        *(ULONG *)(Buffer + Last) = 0;
         Open->DirQueueLength -= Length;
-        if (Open->DirQueueLength != 0)
-            memmove(Open->DirQueue, Open->DirQueue + Length, Open->DirQueueLength);
-        else
-            SmbcDirQueueFree(Open);
+        memmove(Open->DirQueue, Open->DirQueue + Length, Open->DirQueueLength);
     }
     else
     {
         SmbcDirQueueFree(Open);
     }
-    return Status;
+    return SMBC_STATUS_SUCCESS;
 }
 
 /* one question to the server */
@@ -1513,7 +1572,8 @@ SmbcDirAsk(PSMBC_OPEN Open, struct smb2_query_directory_request *Request, DWORD 
     if (Status != SMBC_STATUS_SUCCESS || Cb.CopyBufferLength == 0)
         return Status;
     /* the kernel walks the chain: it is checked before it is handed out */
-    if (!SmbcDirChain(Buffer, Cb.CopyBufferLength, &FirstSize, &Entries))
+    if (!SmbcDirChain(Buffer, Cb.CopyBufferLength, &FirstSize, &Entries) ||
+        !SmbcDirNames(Buffer, Cb.CopyBufferLength, Request->file_information_class))
         return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
     *Returned = Cb.CopyBufferLength;
     return SMBC_STATUS_SUCCESS;

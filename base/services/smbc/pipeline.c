@@ -43,8 +43,6 @@ typedef struct _SMBC_PIPE {
     SMBC_RA_WINDOW Window;
 } SMBC_PIPE;
 
-static volatile LONG g_Armed;
-
 static VOID
 PipeDisarm(SMBC_PIPE *Pipe)
 {
@@ -69,7 +67,6 @@ PipeDisarm(SMBC_PIPE *Pipe)
     Pipe->Armed = FALSE;
     Pipe->Link.Flink->Blink = Pipe->Link.Blink;
     Pipe->Link.Blink->Flink = Pipe->Link.Flink;
-    InterlockedDecrement(&g_Armed);
     WakeAllConditionVariable(&Pipe->Open->Landed);
 }
 
@@ -77,15 +74,25 @@ static VOID
 PipeArm(SMBC_PIPE *Pipe, ULONGLONG Offset)
 {
     PSMBC_SESSION Session = Pipe->Open->Session;
-    ULONG Chunk = min(Session->MaxReadSize, SMBC_RA_CHUNK) & ~(SMBC_RA_MIN_CHUNK - 1);
+    ULONG Chunk = min(Session->MaxReadSize, SMBC_RA_CHUNK) & ~(SMBC_RA_MIN_CHUNK - 1), Count = 0;
+    ULONGLONG Now = GetTickCount64();
+    PLIST_ENTRY Entry, Next;
 
     if (Chunk == 0)
         return;
-    if (InterlockedIncrement(&g_Armed) > SMBC_RA_MAX_FILES)
+    for (Entry = Session->ReadAheads.Flink; Entry != &Session->ReadAheads; Entry = Next)
     {
-        InterlockedDecrement(&g_Armed);
-        return;
+        SMBC_PIPE *Other = CONTAINING_RECORD(Entry, SMBC_PIPE, Link);
+
+        assert(Other->Armed && Other != Pipe);
+        Next = Entry->Flink;
+        if (Now - Other->LastRead > SMBC_PIPE_IDLE_MS)
+            PipeDisarm(Other);
+        else
+            Count++;
     }
+    if (Count >= SMBC_RA_MAX_FILES)
+        return;
     SmbcRaWindowArm(&Pipe->Window, Pipe->Open->Id, Chunk, Offset);
     Pipe->Armed = TRUE;
     Pipe->Link.Flink = &Session->ReadAheads;
@@ -204,7 +211,7 @@ SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffe
     Pipe->LastRead = Now;
     if (!Pipe->Window.Detector.Streaming)
         return FALSE;
-    if (!Pipe->Armed)
+    if (!Pipe->Armed && Open->ReadCaching)
         PipeArm(Pipe, Offset);
     while (Pipe->Armed)
     {
@@ -232,7 +239,7 @@ SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffe
 }
 
 VOID
-SmbcReadAheadForget(PSMBC_SESSION Session, UINT32 TreeId, PCSTR Path)
+SmbcReadAheadForget(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
 {
     PLIST_ENTRY Entry, Next;
 
@@ -241,7 +248,7 @@ SmbcReadAheadForget(PSMBC_SESSION Session, UINT32 TreeId, PCSTR Path)
         SMBC_PIPE *Pipe = CONTAINING_RECORD(Entry, SMBC_PIPE, Link);
 
         Next = Entry->Flink;
-        if (Pipe->Open->TreeId == TreeId && _stricmp(Pipe->Open->Path, Path) == 0)
+        if (_wcsicmp(Pipe->Open->Share, Share) == 0 && _stricmp(Pipe->Open->Path, Path) == 0)
             PipeDisarm(Pipe);
     }
 }
