@@ -1,0 +1,20 @@
+# PROJECT:     LiberNT printing tests
+# LICENSE:     GPL-2.0-or-later
+# PURPOSE:     Submit a PWG long-edge Letter job to ippeveprinter
+{
+ NAME "PWG duplex Letter"
+ OPERATION Print-Job
+ GROUP operation-attributes-tag
+ ATTR charset attributes-charset utf-8
+ ATTR language attributes-natural-language en
+ ATTR uri printer-uri $uri
+ ATTR name requesting-user-name tester
+ ATTR mimeMediaType document-format image/pwg-raster
+ ATTR boolean ipp-attribute-fidelity true
+ GROUP job-attributes-tag
+ ATTR keyword media na_letter_8.5x11in
+ ATTR keyword sides two-sided-long-edge
+ FILE $filename
+ STATUS successful-ok
+ EXPECT job-id
+}
