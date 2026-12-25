@@ -7152,6 +7152,8 @@ TextIntGetTextExtentPoint(
     WCHAR BreakChar = 0x20;
     FONT_DC_SCALE Scale;
     LONG lExtent;
+    LONG cBreak = ReadNoFence(&dc->pdcattr->cBreak);
+    LONG lBreakExtra = ReadNoFence(&dc->pdcattr->lBreakExtra);
 
     FontGDI = ObjToGDI(TextObj->Font, FONT);
     IntFontInitDcScale(dc, &Scale);
@@ -7162,12 +7164,12 @@ TextIntGetTextExtentPoint(
         *Fit = 0;
     }
 
-    if (dc->pdcattr->cBreak > 0 && dc->pdcattr->lBreakExtra)
+    if (cBreak > 0 && lBreakExtra)
     {
-        LONG Extra = IntFontScaleValue(&Scale, abs(dc->pdcattr->lBreakExtra), TRUE, TRUE);
+        LONG Extra = IntFontScaleValue(&Scale, abs(lBreakExtra), TRUE, TRUE);
 
-        BreakExtra = Extra / dc->pdcattr->cBreak;
-        BreakRem = Extra - dc->pdcattr->cBreak * BreakExtra;
+        BreakExtra = Extra / cBreak;
+        BreakRem = Extra - cBreak * BreakExtra;
     }
 
     plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
