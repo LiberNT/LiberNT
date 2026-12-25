@@ -715,10 +715,16 @@ RunWhere(INT argc, WCHAR **argv)
 
     if (!CheckArgumentValues(argc, argv) || !ParseArguments(argc, argv, &Help))
         return WhereFailed;
-    if (Help || !Patterns.Count)
+    if (Help || argc == 1)
     {
         ConResPuts(StdOut, IDS_USAGE);
         return Help ? WhereFound : WhereFailed;
+    }
+    if (!Patterns.Count)
+    {
+        ConResPuts(StdErr, IDS_MISSING_DEFAULT);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return WhereFailed;
     }
     if (RecursiveRoot && !CheckRecursiveRoot())
         return WhereFailed;
