@@ -977,14 +977,19 @@ FileSignedBy(
     return Match;
 }
 
-static BOOL
-IsInstallSuccess(
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
     _In_ DWORD Code)
 {
-    return Code == ERROR_SUCCESS ||
-           Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
-           Code == ERROR_SUCCESS_REBOOT_INITIATED ||
-           Code == ERROR_PRODUCT_VERSION;
+    if (Code == ERROR_SUCCESS_REBOOT_REQUIRED)
+        App->RestartRequired = TRUE;
+
+    if (Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
+        Code == ERROR_SUCCESS_REBOOT_INITIATED ||
+        Code == ERROR_PRODUCT_VERSION)
+        return ERROR_SUCCESS;
+    return Code;
 }
 
 static DWORD
@@ -1048,7 +1053,8 @@ RemoveReplacedProducts(
         MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
         Error = MsiConfigureProductExW(Product, INSTALLLEVEL_DEFAULT, INSTALLSTATE_ABSENT, L"REBOOT=ReallySuppress");
         DPRINT1("Product %S, which %S replaces, was removed with result %lu\n", Product, App->Name, Error);
-        if (!IsInstallSuccess(Error))
+        Error = OobeNormalizeInstallResult(App, Error);
+        if (Error != ERROR_SUCCESS)
             return Error;
         App->ProductsRemoved = TRUE;
     }
@@ -1223,13 +1229,12 @@ InstallDownloadedOobeApp(
     if (Error)
         return App->Result = Error;
 
-    App->Result = RunPackage(App, Path, Notify);
+    App->Result = OobeNormalizeInstallResult(App, RunPackage(App, Path, Notify));
 
-    if (IsInstallSuccess(App->Result))
+    if (App->Result == ERROR_SUCCESS)
     {
         PkgqCacheDiscard(Path);
         DPRINT1("Component %S installed\n", App->Name);
-        App->Result = ERROR_SUCCESS;
     }
     else
     {

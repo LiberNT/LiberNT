@@ -354,6 +354,7 @@
 #define IDS_PKGQ_INSTALLED          5635
 #define IDS_PKGQ_FAILED             5636
 #define IDS_PKGQ_CANCELLED          5637
+#define IDS_OOBE_RESTART_REQUIRED   5638
 #define IDS_PKGQ_SUMMARY            5639
 #define IDS_PKGQ_ACTIVE             5640
 #define IDS_LICENSE_CAPTION         5641
