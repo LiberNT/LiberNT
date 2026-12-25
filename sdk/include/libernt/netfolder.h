@@ -7,17 +7,33 @@
 
 #pragma once
 
-/* Whether a path can keep its caller waiting for another computer. It asks nothing but the local list of drives. */
+/* Whether a path can keep its caller waiting for another computer. It asks nothing but the local list of drives, where a
+ * letter can stand for a folder of another letter. */
 static __inline BOOL
 LntIsSlowPath(PCWSTR Path)
 {
-    static const WCHAR Redirector[] = L"\\Device\\LanmanRedirector\\";
+    static const PCWSTR Networks[] = { L"\\Device\\LanmanRedirector\\", L"\\Device\\nfs41_driver\\", L"\\??\\UNC\\" };
     WCHAR Drive[] = { Path[0], L':', 0 }, Target[MAX_PATH];
+    UINT Letters, i;
 
     if (PathIsUNCW(Path))
         return TRUE;
-    return Path[0] && Path[1] == L':' && QueryDosDeviceW(Drive, Target, _countof(Target)) &&
-           !_wcsnicmp(Target, Redirector, _countof(Redirector) - 1);
+    if (!Path[0] || Path[1] != L':')
+        return FALSE;
+    for (Letters = 0; Letters < 26; Letters++)
+    {
+        if (!QueryDosDeviceW(Drive, Target, sizeof(Target) / sizeof(Target[0])))
+            return GetLastError() == ERROR_INSUFFICIENT_BUFFER;
+        for (i = 0; i < sizeof(Networks) / sizeof(Networks[0]); i++)
+        {
+            if (!_wcsnicmp(Target, Networks[i], wcslen(Networks[i])))
+                return TRUE;
+        }
+        if (_wcsnicmp(Target, L"\\??\\", 4) || !Target[4] || Target[5] != L':')
+            return FALSE;
+        Drive[0] = Target[4];
+    }
+    return FALSE;
 }
 
 /* For a caller that cannot wait: a file of another computer counts as there, and whoever opens it finds out. */

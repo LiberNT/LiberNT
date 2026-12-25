@@ -85,7 +85,15 @@ void CFolderChange::DeleteLate(HWND View)
     MSG Late;
 
     while (PeekMessageW(&Late, View, SHV_FOLDER_CHANGED, SHV_FOLDER_CHANGED, PM_REMOVE | PM_NOYIELD))
+    {
+        /* WM_QUIT passes every filter, after all other messages */
+        if (Late.message == WM_QUIT)
+        {
+            PostQuitMessage((int)Late.wParam);
+            break;
+        }
         delete (CFolderChange *)Late.lParam;
+    }
 }
 
 void CFolderChange::RenameItem()

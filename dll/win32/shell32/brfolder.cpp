@@ -61,6 +61,7 @@ struct BrFolder
 struct BrWork
 {
     HWND             hDlg;
+    HWND             hOwner;      // Of the windows that the listing may show
     HMODULE          hModule;
     ULONG            uTicket;     // For a typed path
     SHCONTF          Flags;
@@ -166,7 +167,7 @@ BrWork_GetChildren(_Inout_ BrWork *Work)
 
     Work->hr = SHBindToObject(NULL, Work->pidl, NULL, IID_PPV_ARG(IShellFolder, &Folder));
     if (SUCCEEDED(Work->hr))
-        Work->hr = Folder->EnumObjects(Work->hDlg, Work->Flags, &Enum);
+        Work->hr = Folder->EnumObjects(Work->hOwner, Work->Flags, &Enum);
     if (Work->hr != S_OK)
         return;
     while (Enum->Next(1, &Child.pidl, NULL) == S_OK)
@@ -236,7 +237,7 @@ BrFolder_FindAsked(_In_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl)
 }
 
 static void
-BrFolder_AskChildren(_Inout_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl)
+BrFolder_AskChildren(_Inout_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl, _In_opt_ HWND hOwner)
 {
     PIDLIST_ABSOLUTE pidlAsked;
     BrWork *Work;
@@ -245,6 +246,7 @@ BrFolder_AskChildren(_Inout_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl)
         return;
     Work = new BrWork();
     Work->hDlg = info->hWnd;
+    Work->hOwner = hOwner;
     Work->uTicket = 0;
     Work->Flags = BrowseFlagsToSHCONTF(info->lpBrowseInfo->ulFlags);
     Work->bWantFiles = !!(Work->Flags & SHCONTF_NONFOLDERS);
@@ -713,7 +715,7 @@ BrFolder_Treeview_Expand(BrFolder *info, NMTREEVIEWW *pnmtv)
 
     if (BrFolder_IsSlowItem(pItemData->pidlFull))
     {
-        BrFolder_AskChildren(info, pItemData->pidlFull);
+        BrFolder_AskChildren(info, pItemData->pidlFull, info->hWnd);
         return TRUE; // It expands when they are there
     }
 
@@ -834,7 +836,7 @@ BrFolder_Delete(BrFolder *info, HTREEITEM hItem)
 }
 
 static void
-BrFolder_Refresh(_Inout_ BrFolder *info);
+BrFolder_Refresh(_Inout_ BrFolder *info, _In_opt_ PCIDLIST_ABSOLUTE pidl1 = NULL, _In_opt_ PCIDLIST_ABSOLUTE pidl2 = NULL);
 
 static LRESULT
 BrFolder_Treeview_Keydown(BrFolder *info, LPNMTVKEYDOWN keydown)
@@ -1189,6 +1191,15 @@ BrFolder_OnCommand(BrFolder *info, UINT id)
         case IDC_BROWSE_FOR_FOLDER_NEW_FOLDER:
         {
             BrFolder_NewFolder(info);
+            break;
+        }
+        case MAKEWPARAM(IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, EN_CHANGE):
+        {
+            if (info->uOkTicket)
+            {
+                info->uOkTicket = 0;
+                EnableWindow(GetDlgItem(info->hWnd, IDOK), TRUE);
+            }
             break;
         }
     }
@@ -1570,7 +1581,14 @@ BrFolder_OnDestroy(BrFolder *info)
 
     MSG Late;
     while (PeekMessageW(&Late, info->hWnd, BRM_WORK_DONE, BRM_WORK_DONE, PM_REMOVE | PM_NOYIELD))
+    {
+        if (Late.message == WM_QUIT)
+        {
+            PostQuitMessage((int)Late.wParam);
+            break;
+        }
         delete (BrWork *)Late.lParam;
+    }
     CFolderChange::DeleteLate(info->hWnd);
     for (INT i = 0; i < info->Asked.GetSize(); i++)
         ILFree(info->Asked[i]);
@@ -1579,18 +1597,29 @@ BrFolder_OnDestroy(BrFolder *info)
     info->pidlAwaited = NULL;
 }
 
+static BOOL
+BrFolder_IsChangeOf(_In_ PCIDLIST_ABSOLUTE pidlFolder, _In_opt_ PCIDLIST_ABSOLUTE pidlChanged)
+{
+    return pidlChanged && (ILIsParent(pidlFolder, pidlChanged, TRUE) || ILIsParent(pidlChanged, pidlFolder, FALSE));
+}
+
 static void
 BrFolder_RefreshRecurse(
     _Inout_ BrFolder *info,
-    _In_ HTREEITEM hTarget)
+    _In_ HTREEITEM hTarget,
+    _In_opt_ PCIDLIST_ABSOLUTE pidl1,
+    _In_opt_ PCIDLIST_ABSOLUTE pidl2)
 {
     // Get enum
     CComPtr<IEnumIDList> pEnum;
     BrItemData *pItemData = BrFolder_GetItemData(info, hTarget);
     if (pItemData && BrFolder_IsSlowItem(pItemData->pidlFull))
     {
-        if (TreeView_GetItemState(info->hwndTreeView, hTarget, TVIS_EXPANDEDONCE) & TVIS_EXPANDEDONCE)
-            BrFolder_AskChildren(info, pItemData->pidlFull);
+        if ((TreeView_GetItemState(info->hwndTreeView, hTarget, TVIS_EXPANDEDONCE) & TVIS_EXPANDEDONCE) &&
+            ((!pidl1 && !pidl2) || BrFolder_IsChangeOf(pItemData->pidlFull, pidl1) || BrFolder_IsChangeOf(pItemData->pidlFull, pidl2)))
+        {
+            BrFolder_AskChildren(info, pItemData->pidlFull, NULL);
+        }
         return;
     }
     HRESULT hrEnum = BrFolder_GetChildrenEnum(info, pItemData, &pEnum);
@@ -1624,7 +1653,7 @@ BrFolder_RefreshRecurse(
         }
 
         BrFolder_UpdateItem(info, hItem);
-        BrFolder_RefreshRecurse(info, hItem);
+        BrFolder_RefreshRecurse(info, hItem, pidl1, pidl2);
     }
 
     if (SUCCEEDED(hrEnum))
@@ -1632,13 +1661,13 @@ BrFolder_RefreshRecurse(
 }
 
 static void
-BrFolder_Refresh(_Inout_ BrFolder *info)
+BrFolder_Refresh(_Inout_ BrFolder *info, _In_opt_ PCIDLIST_ABSOLUTE pidl1, _In_opt_ PCIDLIST_ABSOLUTE pidl2)
 {
     HTREEITEM hRoot = TreeView_GetRoot(info->hwndTreeView);
 
     SendMessageW(info->hwndTreeView, WM_SETREDRAW, FALSE, 0);
 
-    BrFolder_RefreshRecurse(info, hRoot);
+    BrFolder_RefreshRecurse(info, hRoot, pidl1, pidl2);
 
     SendMessageW(info->hwndTreeView, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(info->hwndTreeView, NULL, TRUE);
@@ -1687,7 +1716,7 @@ BrFolder_OnChangeEx(
         case SHCNE_UPDATEITEM:
         {
             // FIXME: Avoid full refresh and optimize for speed. Use pidl0 and pidl1
-            BrFolder_Refresh(info);
+            BrFolder_Refresh(info, pidl1, pidl2);
             break;
         }
     }

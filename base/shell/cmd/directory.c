@@ -770,14 +770,24 @@ static void init_time_format(void)
     TRACE("time format: %s\n", wine_dbgstr_w(time_format));
 }
 
-/* the drive or the share of a full path that ends in a backslash; FALSE for a device path */
+/* the drive or the share of a full path that ends in a backslash; FALSE for a device that is neither */
 static BOOL WCMD_get_volume_root(const WCHAR *path, WCHAR *root, size_t count)
 {
-    const WCHAR *end;
+    const WCHAR *end, *name = path;
 
-    if (path[0] != L'\\' || path[1] != L'\\')
+    if (path[0] == L'\\' && path[1] == L'\\')
+    {
+        name += 2;
+        if ((path[2] == L'?' || path[2] == L'.') && path[3] == L'\\')
+            name = _wcsnicmp(path + 4, L"UNC\\", 4) ? NULL : path + 8;
+    }
+    if (name == path)
         end = path + 2;
-    else if (path[2] == L'?' || path[2] == L'.' || !(end = wcschr(path + 2, L'\\')) || !(end = wcschr(end + 1, L'\\')))
+    else if (!name)
+        end = path[4] && path[5] == L':' ? path + 6 : NULL;
+    else if ((end = wcschr(name, L'\\')))
+        end = wcschr(end + 1, L'\\');
+    if (!end || *end != L'\\')
         return FALSE;
     if (end - path + 2 > count)
         return FALSE;
@@ -1138,7 +1148,6 @@ RETURN_CODE WCMD_directory(WCHAR *args)
       if (!bare) {
          WINE_TRACE("Writing volume for '%s'\n", wine_dbgstr_w(root));
          trailerReqd = TRUE;
-         /* FIXME: the volume header of a device path is not printed */
          if (root[1] && !WCMD_print_volume_information(root)) {
            return_code = ERROR_INVALID_PARAMETER;
            goto exit;

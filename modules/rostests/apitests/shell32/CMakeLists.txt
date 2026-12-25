@@ -107,6 +107,7 @@ list(APPEND SOURCE
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
     DriveReach.cpp
+    BrowseQuit.cpp
     BrowseSlow.cpp
     FolderCallsSlow.cpp
     ShellExecuteSlow.cpp

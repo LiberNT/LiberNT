@@ -349,7 +349,15 @@ private:
         if (Icon != NULL)
             DestroyIcon(Icon);
         while (PeekMessageW(&Late, m_Page, WM_VERSIONS, WM_VERSIONS, PM_REMOVE))
+        {
+            /* WM_QUIT passes every filter, after all other messages */
+            if (Late.message == WM_QUIT)
+            {
+                PostQuitMessage(static_cast<int>(Late.wParam));
+                break;
+            }
             delete reinterpret_cast<CSearch *>(Late.lParam);
+        }
     }
 
     static INT_PTR CALLBACK DialogProc(HWND Page, UINT Message, WPARAM wParam, LPARAM lParam)

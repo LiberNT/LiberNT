@@ -85,7 +85,7 @@ NetServerAnswers(_In_ PCWSTR Server)
 
     if (WSAStartup(MAKEWORD(2, 2), &Data) != 0)
         return FALSE;
-    Answers = (SmbcServersAddress(Server, Address, ARRAYSIZE(Address)) && NetAddressAnswers(Address)) ||
+    Answers = (SmbcServersAddress(Server, Address, ARRAYSIZE(Address), NULL) && NetAddressAnswers(Address)) ||
               NetAddressAnswers(Server);
     WSACleanup();
     return Answers;

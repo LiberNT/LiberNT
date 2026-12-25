@@ -34,6 +34,7 @@ protected:
     BOOL m_fRecursive;
     HANDLE m_hThread; // of its own where the folder is slow, it deletes the watcher
     BOOL m_fReading;
+    BOOL m_fLost; // the handle belonged to a connection that is gone
     CDirectoryList m_dir_list;
     WCHAR m_szOldName[MAX_PATH]; // of a rename whose new name comes with the next notification
     OVERLAPPED m_overlapped;
@@ -41,6 +42,7 @@ protected:
 
     BOOL CreateAPCThread();
     void Open();
+    void Lose();
     void Discard();
     static unsigned __stdcall SlowThreadProc(void *pParameter);
     void ProcessNotification();

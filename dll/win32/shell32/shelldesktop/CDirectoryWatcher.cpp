@@ -19,6 +19,10 @@ NotifyFileSystemChange(LONG wEventId, LPCWSTR path1, LPCWSTR path2)
     SHChangeNotify(wEventId | SHCNE_INTERRUPT, SHCNF_PATHW | SHCNF_FLUSH, path1, path2);
 }
 
+// how long a server that was lost is left alone between two attempts
+#define WATCH_AGAIN_FIRST_MS 15000
+#define WATCH_AGAIN_LAST_MS 240000
+
 // The handle of the APC thread
 static HANDLE s_hThreadAPC = NULL;
 
@@ -72,6 +76,7 @@ CDirectoryWatcher::CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, 
     , m_fRecursive(fSubTree)
     , m_hThread(NULL)
     , m_fReading(FALSE)
+    , m_fLost(FALSE)
     , m_szOldName()
 {
     TRACE("%p, '%S'\n", this, pszDirectoryPath);
@@ -86,6 +91,7 @@ void CDirectoryWatcher::Open()
     assert(m_hDirectory == INVALID_HANDLE_VALUE);
     if (!PathIsDirectoryW(m_szDirectoryPath))
         return;
+    m_dir_list.RemoveAll();
     m_dir_list.Fill(m_szDirectoryPath, m_fRecursive);
 
     // open the directory to watch changes (for ReadDirectoryChangesW)
@@ -124,13 +130,49 @@ unsigned __stdcall CDirectoryWatcher::SlowThreadProc(void *pParameter)
 {
     CDirectoryWatcher *pDirectoryWatcher = (CDirectoryWatcher *)pParameter;
 
+    DWORD dwWait = WATCH_AGAIN_FIRST_MS;
+
     pDirectoryWatcher->Open();
     if (pDirectoryWatcher->m_hDirectory != INVALID_HANDLE_VALUE)
         pDirectoryWatcher->RestartWatching();
-    while (!pDirectoryWatcher->m_fDead || pDirectoryWatcher->m_fReading)
-        SleepEx(INFINITE, TRUE);
+    while (!pDirectoryWatcher->IsDead() || pDirectoryWatcher->m_fReading)
+    {
+        if (!pDirectoryWatcher->m_fLost)
+        {
+            SleepEx(INFINITE, TRUE);
+            continue;
+        }
+        pDirectoryWatcher->Open();
+        if (pDirectoryWatcher->m_hDirectory != INVALID_HANDLE_VALUE)
+        {
+            pDirectoryWatcher->m_fLost = FALSE;
+            dwWait = WATCH_AGAIN_FIRST_MS;
+            // nobody saw what changed in between
+            NotifyFileSystemChange(SHCNE_UPDATEDIR, pDirectoryWatcher->m_szDirectoryPath, NULL);
+            pDirectoryWatcher->RestartWatching();
+        }
+        else if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
+        {
+            pDirectoryWatcher->m_fLost = FALSE;
+        }
+        else
+        {
+            SleepEx(dwWait, TRUE);
+            dwWait = min(2 * dwWait, WATCH_AGAIN_LAST_MS);
+        }
+    }
     delete pDirectoryWatcher;
     return 0;
+}
+
+// the thread of the watcher opens the folder again
+void CDirectoryWatcher::Lose()
+{
+    assert(m_hThread && !m_fReading);
+    CloseHandle(m_hDirectory);
+    m_hDirectory = INVALID_HANDLE_VALUE;
+    m_szOldName[0] = UNICODE_NULL;
+    m_fLost = TRUE;
 }
 
 void CDirectoryWatcher::Discard()
@@ -290,6 +332,8 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
         TRACE("ERROR_OPERATION_ABORTED\n");
         if (IsDead())
             Discard();
+        else if (m_hThread)
+            Lose();
         return;
     }
 
@@ -298,6 +342,14 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     {
         TRACE("IsDead()\n");
         Discard();
+        return;
+    }
+
+    // a handle of a lost connection fails every request at once
+    if (m_hThread && dwErrorCode != ERROR_SUCCESS && dwErrorCode != ERROR_NOTIFY_ENUM_DIR)
+    {
+        TRACE("'%S': error %lu\n", m_szDirectoryPath, dwErrorCode);
+        Lose();
         return;
     }
 
@@ -367,9 +419,15 @@ BOOL CDirectoryWatcher::RestartWatching()
     {
         ERR("ReadDirectoryChangesW for '%S' failed (error: %ld)\n",
             m_szDirectoryPath, GetLastError());
+        if (m_hThread && GetLastError() != ERROR_INVALID_FUNCTION)
+            Lose();
         return FALSE; // failure
     }
     m_fReading = TRUE;
+
+    // a server keeps a deleted folder until its last handle is closed, and may not end a watch that started too late
+    if (m_hThread && !PathIsDirectoryW(m_szDirectoryPath))
+        CancelIo(m_hDirectory);
 
     return TRUE; // success
 }
