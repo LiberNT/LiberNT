@@ -263,6 +263,11 @@ ExercisePaths(unsigned Scenario)
         Header->chksum = inet_chksum_pseudo(Wire[0].Packet, IP_PROTO_TCP, Wire[0].Packet->tot_len, &Local, &Remote);
         Deliver(0);
         REQUIRE(Closed == 1 && Server->rcv_nxt == Next + 1 && Server->state == CLOSE_WAIT);
+        REQUIRE(Server->rcv_wnd == TCP_WND_MAX(Server));
+        while (Count)
+            pbuf_free(Wire[--Count].Packet);
+        REQUIRE(tcp_close(Server) == ERR_OK);
+        REQUIRE(Count == 1 && (TCPH_FLAGS((struct tcp_hdr *)Wire[0].Packet->payload) & (TCP_FIN | TCP_RST)) == TCP_FIN);
         goto Cleanup;
     }
     tcp_fasttmr();

@@ -368,7 +368,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         {
             MP_MAPPING Mapping;
 
-            if (Header->seqno != Pcb->rcv_nxt || !MpReadMapping(&Next, &Option, NULL, 0, &Mapping) ||
+            if (Pcb->refused_data || Header->seqno != Pcb->rcv_nxt || !MpReadMapping(&Next, &Option, NULL, 0, &Mapping) ||
                 Mapping.Relative || Mapping.Length != 1 || !Mapping.Fin ||
                 Mapping.Sequence != Next.ReceiveNext - Next.ReceiveFin)
                 return 0;

@@ -589,6 +589,9 @@ tcp_input(struct pbuf *p, struct netif *inp)
           }
         }
 
+        if ((recv_flags & TF_GOT_FIN) && !pcb->refused_data && pcb->rcv_wnd != TCP_WND_MAX(pcb)) {
+          pcb->rcv_wnd++;
+        }
         /* If a FIN segment was received, we call the callback
            function with a NULL buffer to indicate EOF. */
 #ifdef LWIP_HOOK_TCP_DATA_FIN
@@ -600,11 +603,6 @@ tcp_input(struct pbuf *p, struct netif *inp)
             /* Delay this if we have refused data. */
             pcb->refused_data->flags |= PBUF_FLAG_TCP_FIN;
           } else {
-            /* correct rcv_wnd as the application won't call tcp_recved()
-               for the FIN's seqno */
-            if ((recv_flags & TF_GOT_FIN) && pcb->rcv_wnd != TCP_WND_MAX(pcb)) {
-              pcb->rcv_wnd++;
-            }
             TCP_EVENT_CLOSED(pcb, err);
             if (err == ERR_ABRT) {
               goto aborted;
