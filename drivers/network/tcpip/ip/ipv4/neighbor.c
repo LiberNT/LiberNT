@@ -24,6 +24,8 @@ typedef struct _IP4_WAITING
     PNDIS_PACKET Frame;
     PIRP Irp;
     PVOID SavedContext;
+    PNEIGHBOR_CACHE_ENTRY Owner;
+    BOOLEAN Detached;
 } IP4_WAITING, *PIP4_WAITING;
 
 static IP4_NEIGHBORS Cache[IP4_NEIGHBOR_BINS];
@@ -149,6 +151,36 @@ NBFindOrCreateNeighbor(PIP_INTERFACE Interface, PIP_ADDRESS Address)
     return NBAddNeighbor(Interface, Address, NULL, Interface->AddressLength, NUD_INCOMPLETE);
 }
 
+static VOID NTAPI
+CancelResolution(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    PIP4_WAITING Item = Irp->Tail.Overlay.DriverContext[0];
+    PNEIGHBOR_CACHE_ENTRY Entry = Item->Owner;
+    PIP4_NEIGHBORS Bin;
+    KIRQL Irql;
+
+    UNREFERENCED_PARAMETER(Device);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Item->Irp == Irp);
+    Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    Bin = GetBin(Entry->Interface, &Entry->Address);
+    KeAcquireSpinLock(&Bin->Lock, &Irql);
+    if (!Item->Detached)
+    {
+        ASSERT(Entry->Pending > 0);
+        RemoveEntryList(&Item->Link);
+        --Entry->Pending;
+    }
+    ASSERT((Entry->Pending == 0) == IsListEmpty(&Entry->Queue));
+    KeReleaseSpinLock(&Bin->Lock, Irql);
+    ExFreePoolWithTag(Item, NEIGHBOR_PACKET_TAG);
+    NBDereferenceNeighbor(Entry);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
 static VOID
 DetachLocked(PNEIGHBOR_CACHE_ENTRY Entry, PLIST_ENTRY Queue)
 {
@@ -156,51 +188,44 @@ DetachLocked(PNEIGHBOR_CACHE_ENTRY Entry, PLIST_ENTRY Queue)
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT((Entry->Pending == 0) == IsListEmpty(Head));
-    if (!IsListEmpty(Head))
+    while (!IsListEmpty(Head))
     {
-        Queue->Blink->Flink = Head->Flink;
-        Head->Flink->Blink = Queue->Blink;
-        Queue->Blink = Head->Blink;
-        Queue->Blink->Flink = Queue;
-        InitializeListHead(Head);
-        Entry->Pending = 0;
+        PLIST_ENTRY Link = RemoveHeadList(Head);
+        PIP4_WAITING Item = CONTAINING_RECORD(Link, IP4_WAITING, Link);
+
+        ASSERT(Entry->Pending > 0);
+        --Entry->Pending;
+        if (!Item->Frame)
+        {
+            PDRIVER_CANCEL Routine;
+            KIRQL Irql;
+
+            ASSERT(Item->Owner == Entry);
+            Item->Detached = TRUE;
+            IoAcquireCancelSpinLock(&Irql);
+            Routine = IoSetCancelRoutine(Item->Irp, NULL);
+            if (Routine)
+            {
+                ASSERT(Routine == CancelResolution);
+                Item->Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
+            }
+            IoReleaseCancelSpinLock(Irql);
+            if (!Routine)
+                continue;
+        }
+        InsertTailList(Queue, Link);
     }
-}
-
-static VOID NTAPI
-CancelResolution(PDEVICE_OBJECT Device, PIRP Irp)
-{
-    PIP4_WAITING Item = Irp->Tail.Overlay.DriverContext[0];
-
-    UNREFERENCED_PARAMETER(Device);
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    ASSERT(Item->Irp == Irp);
-    Item->Irp = NULL;
-    Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    ASSERT(!Entry->Pending);
 }
 
 static VOID
 CompleteResolution(PIP4_WAITING Item, PIP_INTERFACE Interface, PUCHAR Mac)
 {
-    PIRP Irp;
-    KIRQL Irql;
+    PIRP Irp = Item->Irp;
 
-    IoAcquireCancelSpinLock(&Irql);
-    Irp = Item->Irp;
-    if (Irp)
-    {
-        PDRIVER_CANCEL Routine = IoSetCancelRoutine(Irp, NULL);
-
-        ASSERT(Routine == CancelResolution);
-        Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
-    }
-    IoReleaseCancelSpinLock(Irql);
-    if (!Irp)
-        return;
+    ASSERT(Item->Detached);
+    ASSERT(!Irp->CancelRoutine);
+    NBDereferenceNeighbor(Item->Owner);
     Irp->IoStatus.Information = 0;
     Irp->IoStatus.Status = STATUS_HOST_UNREACHABLE;
     if (Interface)
@@ -341,6 +366,8 @@ NBResolveAddress(PNEIGHBOR_CACHE_ENTRY Entry, PIRP Irp)
             else
             {
                 ASSERT(!Irp->CancelRoutine);
+                NBReferenceNeighbor(Entry);
+                Item->Owner = Entry;
                 Item->Irp = Irp;
                 Item->SavedContext = Irp->Tail.Overlay.DriverContext[0];
                 Irp->Tail.Overlay.DriverContext[0] = Item;
@@ -558,7 +585,7 @@ Probe(PIP_INTERFACE Interface)
                 break;
             if (Expire)
             {
-                if (Work->Attempts)
+                if (Work->Attempts >= IP4_PROBES && (Work->State != NUD_INCOMPLETE || !IsListEmpty(&Queue)))
                     PathUnreachable(Work->Interface, Work->Address.Address.IPv4Address);
                 Finish(&Queue, NULL, NULL);
             }

@@ -382,6 +382,10 @@ CheckResolution(PDEVICE_OBJECT Device)
             BOOLEAN Cancelled = IoCancelIrp(Irp);
 
             ok(Cancelled && Completed == 1, "cancel %u completions %lu\n", Cancelled, Completed);
+            ok(!Neighbor->Pending && IsListEmpty(&Neighbor->Queue), "cancel left %lu pending neighbors\n", Neighbor->Pending);
+            Neighbor->Deadline = 0;
+            NBFastTimeout();
+            ok(Neighbor->Removed && !Unexpected, "idle probe expiry raised %u path errors\n", Unexpected);
         }
         if (i != 2)
             NBUpdateNeighbor(Neighbor, Mac, 0);
