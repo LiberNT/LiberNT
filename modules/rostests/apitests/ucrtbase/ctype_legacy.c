@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Validate legacy ctype entry points
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define _CRT_OBSOLETE_NO_WARNINGS
