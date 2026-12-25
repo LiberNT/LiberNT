@@ -1203,6 +1203,13 @@ Language=Taiwanese
 映像檔案 %1 具有強式簽署，無法修改。
 .
 
+MessageId=0xE5
+Severity=Success
+Facility=System
+Language=Taiwanese
+管道位於本機電腦上。
+.
+
 MessageId=0xE6
 Severity=Success
 Facility=System
@@ -1383,6 +1390,13 @@ Severity=Success
 Facility=System
 Language=Taiwanese
 找不到指定的範圍。
+.
+
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Taiwanese
+伺服器僅提供過時且不安全的 SMB1 通訊協定。此電腦使用 SMB2 或更新版本進行連線。
 .
 
 MessageId=0x1E7
@@ -4290,6 +4304,13 @@ Language=Taiwanese
 電腦已鎖定，若未使用強制選項則無法關機。
 .
 
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Taiwanese
+伺服器僅以來賓身分接受該使用者，而此電腦的安全性原則不允許沒有密碼的來賓存取。
+.
+
 MessageId=0x4F9
 Severity=Success
 Facility=System
@@ -5527,6 +5548,27 @@ Severity=Success
 Facility=System
 Language=Taiwanese
 無效的監視器控制代碼。
+.
+
+MessageId=0x5B6
+Severity=Success
+Facility=System
+Language=Taiwanese
+大小引數不正確。
+.
+
+MessageId=0x5B7
+Severity=Success
+Facility=System
+Language=Taiwanese
+無法跟隨該符號連結，因為其類型已停用。
+.
+
+MessageId=0x5B8
+Severity=Success
+Facility=System
+Language=Taiwanese
+此應用程式不支援對符號連結執行目前的操作。
 .
 
 MessageId=0x5DC
@@ -7326,6 +7368,20 @@ Severity=Success
 Facility=System
 Language=Taiwanese
 已知印表機驅動程式會損害系統。
+.
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Taiwanese
+對網路帳戶的要求已取消。
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Taiwanese
+不再支援其他電腦上的郵件槽。
 .
 
 MessageId=0xFA0
