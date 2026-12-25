@@ -116,19 +116,12 @@ PciGetPowerLevel(
  * is about to enter D3, in which case I/O and memory decoding are disabled and
  * the BAR windows the start is about to program can never be reached.
  *
- * The bus driver knows which state it last programmed on this device, so that
- * tracked state takes precedence over the transient hardware readout: whenever
- * the device was put into D1/D2/D3 and never left it, the D0 transition is
- * performed here unconditionally.  When the readout still reports D0 at that
- * point the entry is still in flight, and a D0 write racing it can lose on
- * hardware that does not let the last write win, while no readback taken
- * during the entry can tell the loss apart from a real D0.  The write is
- * therefore ordered after the entry: first wait, bounded, until the readout
- * reports the low-power state, which it only does once the transition has
- * completed inside the device.  The write is then confirmed after the
- * recovery delay and repeated on loss, because silicon exists whose D3hot
- * exit takes longer than the recovery delay the specification sets as the
- * minimum.
+ * For a tracked low-power state, wait for entry to become visible before
+ * requesting platform D0. Otherwise _PS0 could restore D0 and erase the
+ * evidence that entry completed. If platform power alone restores D0,
+ * refresh the configuration without another write. Otherwise request D0
+ * through PMCSR and verify it after the recovery delay, with bounded
+ * retries for devices that need longer to exit D3hot.
  *
  * @param Device
  *        The PCI device to bring to D0.
@@ -137,7 +130,7 @@ PciGetPowerLevel(
  *        PowerDeviceUnspecified when no state is known.
  *
  * @param Woke
- *        TRUE after a confirmed D0 write, when configuration must be reread.
+ *        TRUE after a confirmed wake to D0, when configuration must be reread.
  * @return STATUS_SUCCESS when it is safe to continue the device start.
  */
 NTSTATUS
@@ -147,23 +140,20 @@ PciPdoEnsureD0ForStart(
     _Out_ PBOOLEAN Woke)
 {
     DEVICE_POWER_STATE HwState;
+    NTSTATUS AcpiStatus;
+    BOOLEAN TrackedLow;
+    BOOLEAN WasLow;
     ULONG Attempt;
 
     *Woke = FALSE;
-    if (!Device || Device->PmCapability == 0)
+    if (!Device)
         return STATUS_SUCCESS;
 
+    TrackedLow = TrackedPowerState == PowerDeviceD1 ||
+                 TrackedPowerState == PowerDeviceD2 ||
+                 TrackedPowerState == PowerDeviceD3;
     HwState = PciGetPowerLevel(Device);
-
-    if (HwState == PowerDeviceD0 &&
-        TrackedPowerState != PowerDeviceD1 &&
-        TrackedPowerState != PowerDeviceD2 &&
-        TrackedPowerState != PowerDeviceD3)
-    {
-        return STATUS_SUCCESS;
-    }
-
-    if (HwState == PowerDeviceD0)
+    if (Device->PmCapability && TrackedLow && HwState == PowerDeviceD0)
     {
         /* The bus driver powered this device down and the readout still
          * reports D0: the entry into the low-power state is either still in
@@ -202,9 +192,40 @@ PciPdoEnsureD0ForStart(
                     (UCHAR)Device->BusNumber,
                     Device->SlotNumber.u.bits.DeviceNumber,
                     Device->SlotNumber.u.bits.FunctionNumber,
-                    TrackedPowerState - PowerDeviceD0);
+                    (unsigned int)(TrackedPowerState - PowerDeviceD0));
             return STATUS_DEVICE_POWER_FAILURE;
         }
+    }
+
+    /* Restoring power resources or running _PS0 can itself bring the
+     * function to D0. Only the pre-ACPI readout can identify a pending
+     * entry. Platform power is required even without a PM capability. */
+    WasLow = (HwState != PowerDeviceD0);
+    AcpiStatus = PciAcpiSetPower(Device->Segment,
+                                 Device->BusNumber,
+                                 Device->SlotNumber.u.bits.DeviceNumber,
+                                 Device->SlotNumber.u.bits.FunctionNumber,
+                                 0,
+                                 (TrackedLow || WasLow) ? ACPI_PCI_SET_POWER_FLAG_FORCE : 0,
+                                 NULL);
+    if (!NT_SUCCESS(AcpiStatus) && AcpiStatus != STATUS_NOT_FOUND && AcpiStatus != STATUS_NOT_SUPPORTED)
+    {
+        DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n",
+                Device->Segment,
+                (UCHAR)Device->BusNumber,
+                Device->SlotNumber.u.bits.DeviceNumber,
+                Device->SlotNumber.u.bits.FunctionNumber,
+                (unsigned long)AcpiStatus);
+    }
+
+    if (!Device->PmCapability)
+        return STATUS_SUCCESS;
+
+    HwState = PciGetPowerLevel(Device);
+    if (HwState == PowerDeviceD0)
+    {
+        *Woke = WasLow;
+        return STATUS_SUCCESS;
     }
 
     DPRINT1("PCI PDO: waking %u:%02x:%02x.%u from D%u before BAR programming\n",
@@ -212,7 +233,7 @@ PciPdoEnsureD0ForStart(
             (UCHAR)Device->BusNumber,
             Device->SlotNumber.u.bits.DeviceNumber,
             Device->SlotNumber.u.bits.FunctionNumber,
-            HwState - PowerDeviceD0);
+            (unsigned int)(HwState - PowerDeviceD0));
 
     for (Attempt = 1; Attempt <= 3; Attempt++)
     {
@@ -229,16 +250,16 @@ PciPdoEnsureD0ForStart(
                 (UCHAR)Device->BusNumber,
                 Device->SlotNumber.u.bits.DeviceNumber,
                 Device->SlotNumber.u.bits.FunctionNumber,
-                HwState - PowerDeviceD0,
+                (unsigned int)(HwState - PowerDeviceD0),
                 Attempt);
     }
 
-    DPRINT1("PCI PDO: %u:%02x:%02x.%u failed to reach D0 after %lu attempts\n",
+    DPRINT1("PCI PDO: %u:%02x:%02x.%u failed to reach D0 after %u attempts\n",
             Device->Segment,
             (UCHAR)Device->BusNumber,
             Device->SlotNumber.u.bits.DeviceNumber,
             Device->SlotNumber.u.bits.FunctionNumber,
-            (ULONG)3);
+            3u);
 
     return STATUS_DEVICE_POWER_FAILURE;
 }

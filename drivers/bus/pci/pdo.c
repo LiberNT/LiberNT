@@ -5890,23 +5890,6 @@ PdoStartDevice(
     }
 
     PciPdoCacheMsiInfo(DeviceExtension);
-    {
-        DEVICE_POWER_STATE TrackedPowerState = DeviceExtension->Common.DevicePowerState;
-        DEVICE_POWER_STATE PreviousPowerState = PciGetPowerLevel(DeviceExtension->PciDevice);
-        NTSTATUS AcpiPowerStatus;
-        BOOLEAN MayBePoweredDown = PreviousPowerState != PowerDeviceD0 ||
-                                   TrackedPowerState == PowerDeviceD1 ||
-                                   TrackedPowerState == PowerDeviceD2 ||
-                                   TrackedPowerState == PowerDeviceD3;
-
-        /* The platform D0 (power resources, _PS0) is not implied by PMCSR D0,
-         * and a power-down this driver requested can still be in flight when
-         * the PMCSR readout above was taken. */
-        AcpiPowerStatus = PciAcpiSetPower(Segment, DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, 0,
-                                          MayBePoweredDown ? ACPI_PCI_SET_POWER_FLAG_FORCE : 0, NULL);
-        if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
-            DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
-    }
     Status = PciPdoEnsureD0ForStart(DeviceExtension->PciDevice,
                                     DeviceExtension->Common.DevicePowerState,
                                     &Woke);

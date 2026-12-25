@@ -184,6 +184,30 @@ KeStallExecutionProcessor(ULONG MicroSeconds)
     EmuAdvance();
 }
 
+static int g_PlatformWakes;
+static int g_AcpiCalls;
+static int g_StateAtAcpi;
+static ULONG g_AcpiFlags;
+
+NTSTATUS
+PciAcpiSetPower(ULONG Segment, ULONG Bus, ULONG Device, ULONG Function,
+                ULONG State, ULONG Flags, PULONG ReachedState)
+{
+    (void)ReachedState;
+    if (Segment != 0 || Bus != 3 || Device != 0 || Function != 3 || State != 0)
+        abort();
+
+    g_AcpiCalls++;
+    g_StateAtAcpi = g_CurrentDState;
+    g_AcpiFlags = Flags;
+    if (!g_PlatformWakes)
+        return STATUS_NOT_SUPPORTED;
+
+    g_CurrentDState = EMU_D0;
+    g_PendingDState = -1;
+    return STATUS_SUCCESS;
+}
+
 /* ---------- pull in the unit under test ---------- */
 
 #include "../../../drivers/bus/pci/pdopower.c"
@@ -210,6 +234,10 @@ static void EmuReset(void)
     g_D3WriteCount = 0;
     g_EatenD0Writes = 0;
     g_IgnoreD0Writes = 0;
+    g_PlatformWakes = 0;
+    g_AcpiCalls = 0;
+    g_StateAtAcpi = -1;
+    g_AcpiFlags = 0;
     g_VtimeUs = 0;
 }
 
@@ -362,6 +390,7 @@ static void TestUndisturbedD0Device(void)
     {
         BOOLEAN Woke = CheckedWake(PowerDeviceD0);
 
+        CHECK(g_AcpiCalls == 1 && !g_AcpiFlags, "undisturbed D0 still requests platform power without force");
         CHECK(Woke == FALSE, "no wake for a device that stayed in D0");
         CHECK(g_D0WriteCount == 0, "no configuration writes for an undisturbed device");
     }
@@ -378,6 +407,8 @@ static void TestNoPmCapability(void)
     {
         BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
+        CHECK(g_AcpiCalls == 1 && g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE,
+              "tracked D3 requires platform power even without PMCSR");
         CHECK(Woke == FALSE, "no wake without a PM capability");
         CHECK(g_D0WriteCount == 0, "no writes without a PM capability");
     }
@@ -479,13 +510,36 @@ static void TestEntryExceedsWaitBound(void)
 
     CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
           "start fails if entry into D3 is still pending at the limit");
+    CHECK(!g_AcpiCalls, "no platform wake races an unfinished D3 entry");
     CHECK(!Woke, "a transient D0 readout does not confirm a wake");
     CHECK(g_D0WriteCount == 0, "no D0 write races the pending D3 entry");
     CHECK(g_VtimeUs == 26000, "the entry wait is bounded to 25 ms");
 }
 
+static void TestPlatformWake(uint64_t StartUs)
+{
+    BOOLEAN Woke;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_PlatformWakes = 1;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs = StartUs;
+    EmuAdvance();
+
+    Woke = CheckedWake(PowerDeviceD3);
+    CHECK(g_AcpiCalls == 1 && g_StateAtAcpi == EMU_D3, "D3 entry completes before platform wake");
+    CHECK(g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE, "force platform power for tracked D3");
+    CHECK(Woke, "refresh cached configuration after platform wake");
+    CHECK(!g_D0WriteCount, "platform already restored D0");
+    CHECK(g_VtimeUs == (StartUs < g_EntryTimeUs ? g_EntryTimeUs : StartUs),
+          "wait only for pending D3 entry, never for D3 after platform wake");
+}
+
 int main(void)
 {
+    TestPlatformWake(10000);
+    TestPlatformWake(1000);
     TestInFlightPowerDown();
     TestInFlightEntryBeatsFirstD0Write();
     TestSettledPowerDown();
