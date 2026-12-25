@@ -846,6 +846,74 @@ static void Test_DdsBlocks(void)
     }
 }
 
+static void AppendEntry(BUFFER *Image, USHORT Tag, USHORT Type, ULONG Count, ULONG Value)
+{
+    AppendShort(Image, Tag);
+    AppendShort(Image, Type);
+    AppendLong(Image, Count);
+    AppendLong(Image, Value);
+}
+
+static void Test_TiffTile(void)
+{
+    static const struct
+    {
+        ULONG Samples, TileWidth, TileHeight, DataSize;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 1, 64, 16, 1024, S_OK },
+        { 3, 64, 16, 3072, S_OK },
+        { 1, 0x10000010, 16, 256, WINCODEC_ERR_BADIMAGE },
+        { 3, 89478496, 16, 512, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    BYTE Pixels[64 * 16 * 3];
+    ULONG i, j, Height;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        Height = min(16, Cases[i].TileHeight);
+        AppendLong(&Image, 0x002a4949);
+        AppendLong(&Image, 8);
+        AppendShort(&Image, 10);
+        AppendEntry(&Image, 256, 4, 1, 64);
+        AppendEntry(&Image, 257, 4, 1, Height);
+        if (Cases[i].Samples == 3)
+            AppendEntry(&Image, 258, 3, 3, 134);
+        else
+            AppendEntry(&Image, 258, 3, 1, 8);
+        AppendEntry(&Image, 259, 3, 1, 1);
+        AppendEntry(&Image, 262, 3, 1, Cases[i].Samples == 3 ? 2 : 1);
+        AppendEntry(&Image, 277, 3, 1, Cases[i].Samples);
+        AppendEntry(&Image, 322, 4, 1, Cases[i].TileWidth);
+        AppendEntry(&Image, 323, 4, 1, Cases[i].TileHeight);
+        AppendEntry(&Image, 324, 4, 1, 140);
+        AppendEntry(&Image, 325, 4, 1, Cases[i].DataSize);
+        AppendLong(&Image, 0);
+        AppendShort(&Image, 8);
+        AppendShort(&Image, 8);
+        AppendShort(&Image, 8);
+        Append(&Image, NULL, 140 - Image.Size + Cases[i].DataSize);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            memset(Pixels, 0, sizeof(Pixels));
+            hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, 64 * Cases[i].Samples,
+                                                  64 * Cases[i].Samples * Height, Pixels);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+            for (j = 0; j < 64 * Cases[i].Samples * Height && Pixels[j] == FILL; j++);
+            ok(j == 64 * Cases[i].Samples * Height, "%lu: wrong byte at %lu\n", i, j);
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -861,6 +929,7 @@ static const struct
     { "IcoPng", Test_IcoPng },
     { "DdsSize", Test_DdsSize },
     { "DdsBlocks", Test_DdsBlocks },
+    { "TiffTile", Test_TiffTile },
 };
 
 static void RunChild(const char *Name)
