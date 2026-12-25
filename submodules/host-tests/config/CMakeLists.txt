@@ -53,6 +53,16 @@ target_include_directories(config_value_cells PRIVATE ${CMAKE_CURRENT_BINARY_DIR
 target_link_libraries(config_value_cells PRIVATE config_cmlib mkhive_unicode)
 add_test(NAME config.value_cells COMMAND config_value_cells)
 set_tests_properties(config.value_cells PROPERTIES TIMEOUT 120 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmkeyname.inc SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeycache.c
+    FUNCTIONS CmpNameCharCount CmpReadNameFromBlock CmpGetNameLength? CmpConstructName)
+add_executable(config_key_name t_key_name.c ${CMAKE_CURRENT_BINARY_DIR}/cmkeyname.inc)
+target_include_directories(config_key_name PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(config_key_name PRIVATE config_cmlib)
+foreach(Length 100 32766 32768 65530 65532 65534 65536 65538 66000 131072 200000)
+    add_test(NAME config.key_name_${Length} COMMAND config_key_name ${Length})
+    set_tests_properties(config.key_name_${Length} PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+endforeach()
 endif()
 
 if(HOST_TEST_CONFIG)
