@@ -124,11 +124,13 @@ static int Delete(PCWSTR Name)
     return 0;
 }
 
-static VOID ReadPassword(PWSTR Password, DWORD Chars)
+/* FALSE for a password that does not fit: one that is cut would be saved as another password */
+static BOOL ReadPassword(PWSTR Password, DWORD Chars)
 {
     HANDLE Input = GetStdHandle(STD_INPUT_HANDLE);
-    char Line[CREDUI_MAX_PASSWORD_LENGTH + 1];
+    char Line[3 * CREDUI_MAX_PASSWORD_LENGTH + 2];
     DWORD Mode, Length = 0, Got;
+    BOOL Whole = TRUE;
 
     if (GetConsoleMode(Input, &Mode))
     {
@@ -141,16 +143,22 @@ static VOID ReadPassword(PWSTR Password, DWORD Chars)
     {
         while (Length < sizeof(Line) && ReadFile(Input, Line + Length, 1, &Got, NULL) && Got == 1 && Line[Length] != '\n')
             Length++;
-        Length = Length != 0 ? MultiByteToWideChar(GetConsoleCP(), 0, Line, Length, Password, Chars - 1) : 0;
+        if (Length != 0)
+        {
+            Whole = Length < sizeof(Line);
+            Length = MultiByteToWideChar(GetConsoleCP(), 0, Line, Length, Password, Chars - 1);
+            Whole = Whole && Length != 0;
+        }
         SecureZeroMemory(Line, sizeof(Line));
     }
     Password[Length] = UNICODE_NULL;
     Password[wcscspn(Password, L"\r\n")] = UNICODE_NULL;
+    return Whole && wcslen(Password) <= CREDUI_MAX_PASSWORD_LENGTH;
 }
 
 static int Add(DWORD Type, PCWSTR Name)
 {
-    WCHAR Typed[CREDUI_MAX_PASSWORD_LENGTH + 1] = L"";
+    WCHAR Typed[CREDUI_MAX_PASSWORD_LENGTH + 4] = L"";
     PCWSTR Password = Values[SwitchPass];
     BOOL Ask = Given[SwitchPass] && Password == NULL;
     CREDENTIALW Credential = { 0 };
@@ -167,7 +175,11 @@ static int Add(DWORD Type, PCWSTR Name)
     if (Ask)
     {
         ConResPrintf(StdOut, IDS_PASSWORD, Values[SwitchUser], Name);
-        ReadPassword(Typed, ARRAYSIZE(Typed));
+        if (!ReadPassword(Typed, ARRAYSIZE(Typed)))
+        {
+            SecureZeroMemory(Typed, sizeof(Typed));
+            return Fail(ERROR_INVALID_PARAMETER);
+        }
     }
     if (Password == NULL)
         Password = Typed;

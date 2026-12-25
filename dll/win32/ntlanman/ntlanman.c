@@ -97,23 +97,18 @@ NpAnnounceLetter(PCWSTR Local, BOOL Removed)
         WARN("%s: %lu\n", debugstr_w(Local), GetLastError());
 }
 
-/* the share is opened once the mapping exists, as the redirector does: a share that cannot be
- * reached (missing, wrong account) undoes the mapping and its error is the answer */
+/* the share is opened before the mapping exists: one that cannot be reached (missing, wrong account) leaves the
+ * mapping that somebody made before as it is */
 static
 DWORD
-NpCheckShare(PCWSTR Remote, PCWSTR Local)
+NpCheckShare(PCWSTR Remote)
 {
-    WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
     DWORD Error;
 
     /* a server's IPC$ is no folder: the logon has said all there is to say */
     if (_wcsicmp(Remote + wcslen(Remote) - 5, L"\\IPC$") == 0 || GetFileAttributesW(Remote) != INVALID_FILE_ATTRIBUTES)
         return WN_SUCCESS;
     Error = GetLastError();
-    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|1", SMBC_CTL_CMD_UNMAP, Local[0] != 0 ? Local : Remote);
-    Request[ARRAYSIZE(Request) - 1] = 0;
-    if (NpExecute(Request, Reply) == WN_SUCCESS)
-        NpReplyStatus(Reply);
     switch (Error)
     {
         case ERROR_BAD_NET_NAME:
@@ -409,6 +404,8 @@ NpConnect(PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags
     BOOL Deferred = (Flags & CONNECT_DEFERRED) != 0;
     DWORD Error = Deferred ? WN_SUCCESS : NpLogOn(Remote, User, Password);
 
+    if (Error == WN_SUCCESS && !Deferred)
+        Error = NpCheckShare(Remote);
     if (Error != WN_SUCCESS)
         return Error;
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote,
@@ -418,8 +415,6 @@ NpConnect(PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags
     Error = NpExecute(Request, Reply);
     if (Error == WN_SUCCESS)
         Error = NpReplyStatus(Reply);
-    if (Error == WN_SUCCESS && !Deferred)
-        Error = NpCheckShare(Remote, Local);
     if (Error == WN_SUCCESS && Local[0] != 0)
         NpAnnounceLetter(Local, FALSE);
     return Error;
@@ -688,12 +683,7 @@ NPGetConnection(LPWSTR lpLocalName,
         return Error;
 
     Chars = (DWORD)wcslen(Fields[1]) + 1;
-    if (lpRemoteName == NULL)
-    {
-        *lpBufferSize = Chars;
-        return WN_SUCCESS;
-    }
-    if (*lpBufferSize < Chars)
+    if (lpRemoteName == NULL || *lpBufferSize < Chars)
     {
         *lpBufferSize = Chars;
         return WN_MORE_DATA;
@@ -830,7 +820,7 @@ NPGetUniversalName(LPCWSTR lpLocalPath,
 {
     UNIVERSAL_NAME_INFOW *Info = (UNIVERSAL_NAME_INFOW *)lpBuffer;
     WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS];
-    WCHAR Request[64], Reply[NP_REPLY_CHARS], Text[NP_REPLY_CHARS], Universal[MAX_PATH + 1];
+    WCHAR Request[64], Reply[NP_REPLY_CHARS], Text[NP_REPLY_CHARS];
     WCHAR *Fields[6];
     PCWSTR Rest;
     DWORD Error, Chars;
@@ -860,20 +850,22 @@ NPGetUniversalName(LPCWSTR lpLocalPath,
     Rest = lpLocalPath + 2;
     if (*Rest == L'\\')
         Rest++;
-    if (*Rest == 0)
-        wcsncpy(Universal, Remote, ARRAYSIZE(Universal));
-    else
-        _snwprintf(Universal, ARRAYSIZE(Universal) - 1, L"%s\\%s", Remote, Rest);
-    Universal[ARRAYSIZE(Universal) - 1] = 0;
-
-    Chars = sizeof(UNIVERSAL_NAME_INFOW) + ((DWORD)wcslen(Universal) + 1) * sizeof(WCHAR);
+    Chars = (DWORD)wcslen(Remote) + 1;
+    if (*Rest != 0)
+        Chars += (DWORD)wcslen(Rest) + 1;
+    Chars = sizeof(UNIVERSAL_NAME_INFOW) + Chars * sizeof(WCHAR);
     if (lpBuffer == NULL || *lpBufferSize < Chars)
     {
         *lpBufferSize = Chars;
         return WN_MORE_DATA;
     }
     Info->lpUniversalName = (LPWSTR)(Info + 1);
-    wcscpy(Info->lpUniversalName, Universal);
+    wcscpy(Info->lpUniversalName, Remote);
+    if (*Rest != 0)
+    {
+        wcscat(Info->lpUniversalName, L"\\");
+        wcscat(Info->lpUniversalName, Rest);
+    }
     *lpBufferSize = Chars;
     return WN_SUCCESS;
 }

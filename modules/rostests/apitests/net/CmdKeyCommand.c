@@ -126,8 +126,10 @@ static VOID Save(PCWSTR Name, DWORD Persist, PCWSTR User)
 
 START_TEST(CmdKeyCommand)
 {
+    static char Long[300];
     static const char *const Everything[] = { "/add", "/generic", "/smartcard", "/user", "/pass", "/delete", "/ras", "/list" };
     PCREDENTIALW Credential;
+    BOOL Piped = FALSE;
     DWORD Code;
     ULONG i;
 
@@ -164,6 +166,34 @@ START_TEST(CmdKeyCommand)
         ok(!lstrcmpW(Credential->UserName, L"erin"), "The user is \"%ls\"\n", Credential->UserName);
         ok((Credential->CredentialBlobSize == 12 && !memcmp(Credential->CredentialBlob, L"Typed1", 12)) ||
            broken(Credential->CredentialBlobSize == 0), "The password has %lu bytes\n", Credential->CredentialBlobSize);
+        Piped = Credential->CredentialBlobSize != 0;
+        CredFree(Credential);
+    }
+    else
+        ok(FALSE, "Error %lu\n", GetLastError());
+    /* a password that is too long is not saved as another one */
+    memset(Long, 'p', 257);
+    strcpy(Long + 257, "\r\n");
+    Input = Long;
+    Code = Run("/generic:lnt-key2 /user:frank /pass");
+    ok(Code != 0 || broken(!Piped), "Ended with %lu\n", Code);
+    if (CredReadW(L"lnt-key2", CRED_TYPE_GENERIC, 0, &Credential))
+    {
+        ok(!lstrcmpW(Credential->UserName, L"erin") || broken(!Piped),
+           "\"%ls\" is saved with %lu bytes\n", Credential->UserName, Credential->CredentialBlobSize);
+        CredFree(Credential);
+    }
+    else
+        ok(FALSE, "Error %lu\n", GetLastError());
+    strcpy(Long + 256, "\r\n");
+    Code = Run("/generic:lnt-key2 /user:frank /pass");
+    Input = "";
+    ok(Code == 0, "Ended with %lu\n", Code);
+    if (CredReadW(L"lnt-key2", CRED_TYPE_GENERIC, 0, &Credential))
+    {
+        ok(!lstrcmpW(Credential->UserName, L"frank"), "The user is \"%ls\"\n", Credential->UserName);
+        ok(Credential->CredentialBlobSize == 512 || broken(!Piped),
+           "The password has %lu bytes\n", Credential->CredentialBlobSize);
         CredFree(Credential);
     }
     else

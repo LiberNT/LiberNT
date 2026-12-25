@@ -497,6 +497,10 @@ NPAddConnection3(
     ServerName[0] = L'\\';
     i = 1;
     for(;;) {
+        if (i == MAX_PATH) {
+            Status = WN_BAD_NETNAME;
+            goto out;
+        }
         /* convert servername ending unix slash to windows slash */
         if (p[i] == L'/')
             p[i] = L'\\';

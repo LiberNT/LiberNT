@@ -9,6 +9,7 @@ list(APPEND SOURCE
     WNetFormatNetworkName.c
     WNetGetResourceParentW.c
     WNetGetUser.c
+    WNetNames.c
     WNetRestoreSingleConnectionW.c
     WNetSetConnection.c
     testlist.c)

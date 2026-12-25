@@ -82,20 +82,6 @@ typedef struct _WNetProviderTable
     WNetProvider     table[1];
 } WNetProviderTable, *PWNetProviderTable;
 
-/* the last connection error a provider answered, for WNetGetLastError: no provider of this
- * table exports NPGetLastError, so the code itself is the extended error and the text is the
- * system message of that code */
-static DWORD g_LastProviderError = ERROR_SUCCESS;
-static WCHAR g_LastProviderName[64] = {0};
-
-static void wnet_remember_provider_error( DWORD ret, const WNetProvider *provider )
-{
-    if (ret == WN_SUCCESS || provider == NULL || provider->name == NULL)
-        return;
-    g_LastProviderError = ret;
-    lstrcpynW( g_LastProviderName, provider->name, ARRAY_SIZE( g_LastProviderName ) );
-}
-
 /* how much a provider's failure says about the resource: "not my kind of name" answers rank
  * lowest, an answer about the resource itself (missing share, refused logon) highest */
 static int wnet_error_rank( DWORD err )
@@ -1885,7 +1871,13 @@ DWORD WINAPI WNetGetResourceParentA( LPNETRESOURCEA lpNetResource,
             ret = WNetGetResourceParentW( &resource, parent, &size );
         else
             ret = WN_OUT_OF_MEMORY;
-        if (ret == WN_SUCCESS)
+        /* a character is at most two bytes in a code page of Windows, so the wide size is enough */
+        if (ret == WN_SUCCESS && *lpBufferSize <= size)
+        {
+            *lpBufferSize = size + 1;
+            ret = WN_MORE_DATA;
+        }
+        else if (ret == WN_SUCCESS)
             ret = _thunkNetResourceArrayWToA( parent, &count, lpBuffer, lpBufferSize );
     }
     free( parent );
@@ -2051,27 +2043,45 @@ static void use_connection_set_accessnameW(struct use_connection_context *ctxt, 
         lstrcpyW(accessname, ctxt->resource->lpRemoteName);
 }
 
+/* the first free letter from the given one down */
+static BOOL wnet_free_letter( WCHAR *letter )
+{
+    DWORD drives = GetLogicalDrives();
+
+    while (*letter >= 'C' && (drives & (1 << (*letter - 'A'))))
+        *letter -= 1;
+    return *letter >= 'C';
+}
+
 static DWORD wnet_use_provider( struct use_connection_context *ctxt, NETRESOURCEW * netres, WNetProvider *provider, BOOLEAN redirect )
 {
-    DWORD caps, ret;
+    NETRESOURCEW own = *netres;
+    DWORD caps, ret, len;
 
     caps = provider->getCaps(WNNC_CONNECTION);
     if (!(caps & (WNNC_CON_ADDCONNECTION | WNNC_CON_ADDCONNECTION3)))
         return ERROR_BAD_PROVIDER;
 
+    /* a provider may write into the name, and one of them does so behind its end */
+    len = lstrlenW( netres->lpRemoteName );
+    if (!(own.lpRemoteName = calloc( len + 2, sizeof(WCHAR) )))
+        return WN_OUT_OF_MEMORY;
+    memcpy( own.lpRemoteName, netres->lpRemoteName, len * sizeof(WCHAR) );
+
     ret = WN_ACCESS_DENIED;
     do
     {
         if ((caps & WNNC_CON_ADDCONNECTION3) && provider->addConnection3)
-            ret = provider->addConnection3(ctxt->hwndOwner, netres, ctxt->password, ctxt->userid, ctxt->flags);
+            ret = provider->addConnection3(ctxt->hwndOwner, &own, ctxt->password, ctxt->userid, ctxt->flags);
         else if ((caps & WNNC_CON_ADDCONNECTION) && provider->addConnection)
-            ret = provider->addConnection(netres, ctxt->password, ctxt->userid);
+            ret = provider->addConnection(&own, ctxt->password, ctxt->userid);
 
-        if (ret == WN_ALREADY_CONNECTED && redirect)
-            netres->lpLocalName[0] -= 1;
-    } while (redirect && ret == WN_ALREADY_CONNECTED && netres->lpLocalName[0] >= 'C');
+        if (ret != WN_ALREADY_CONNECTED || !redirect)
+            break;
+        netres->lpLocalName[0] -= 1;
+    } while (wnet_free_letter( netres->lpLocalName ));
+    free( own.lpRemoteName );
 
-    wnet_remember_provider_error( ret, provider );
 
     if (ret == WN_SUCCESS && ctxt->accessname)
         ctxt->set_accessname(ctxt, netres->lpLocalName);
@@ -2168,6 +2178,10 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
         return ERROR_INVALID_PARAMETER;
 #endif
     netres = *ctxt->resource;
+    if (!netres.lpRemoteName)
+        return ERROR_INVALID_PARAMETER;
+    if (netres.lpLocalName && !netres.lpLocalName[0])
+        netres.lpLocalName = NULL;
 
     if (!netres.lpLocalName && (ctxt->flags & CONNECT_REDIRECT))
     {
@@ -2182,6 +2196,8 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
 
         redirect = TRUE;
         netres.lpLocalName = letter;
+        if (!wnet_free_letter( letter ))
+            return ERROR_NO_MORE_DEVICES;
     }
 
 #ifndef __LIBERNT__
@@ -2364,6 +2380,8 @@ DWORD WINAPI WNetUseConnectionA( HWND hwndOwner, NETRESOURCEA *resource,
     ret = wnet_use_connection(&ctxt);
 
     free_netresourceW(&resourceW);
+    if (ctxt.password)
+        SecureZeroMemory(ctxt.password, lstrlenW(ctxt.password) * sizeof(WCHAR));
     free(ctxt.password);
     free(ctxt.userid);
 
@@ -2421,7 +2439,6 @@ DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce 
                     ret = providerTable->table[index].cancelConnection((LPWSTR)lpName, fForce);
                 else
                     ret = WN_NO_NETWORK;
-                wnet_remember_provider_error( ret, providerTable->table + index );
                 if (ret == WN_SUCCESS || ret == WN_OPEN_FILES)
                     break;
                 if (wnet_error_rank(ret) > wnet_error_rank(best))
@@ -2507,7 +2524,6 @@ static DWORD wnet_restore_drive( HWND owner, WCHAR letter, DWORD flags )
         ret = provider->addConnection( &resource, NULL, drive.user[0] ? drive.user : NULL );
     else
         ret = WN_BAD_PROVIDER;
-    wnet_remember_provider_error( ret, provider );
     return ret;
 }
 
@@ -2639,9 +2655,11 @@ DWORD WINAPI WNetGetConnectionA( LPCSTR lpLocalName,
                          &wideRemoteSize);
                         if (ret == WN_SUCCESS)
                         {
+                            len = WideCharToMultiByte(CP_ACP, 0, wideRemote,
+                             -1, NULL, 0, NULL, NULL);
                             if (len <= *lpBufferSize)
                             {
-                                WideCharToMultiByte(CP_ACP, 0, wideRemoteStatic,
+                                WideCharToMultiByte(CP_ACP, 0, wideRemote,
                                  -1, lpRemoteName, *lpBufferSize, NULL, NULL);
                                 ret = WN_SUCCESS;
                             }
@@ -2891,52 +2909,67 @@ DWORD WINAPI WNetSetConnectionW( LPCWSTR lpName, DWORD dwProperty,
 DWORD WINAPI WNetGetUniversalNameA ( LPCSTR lpLocalPath, DWORD dwInfoLevel,
                                      LPVOID lpBuffer, LPDWORD lpBufferSize )
 {
-    DWORD err, size;
+    REMOTE_NAME_INFOA *info = lpBuffer;
+    REMOTE_NAME_INFOW *infoW = NULL;
+    const WCHAR *names[3];
+    DWORD err, sizeW = 0, needed, len, count, i;
+    LPWSTR path;
+    char *next;
 
-    FIXME( "(%s, 0x%08lX, %p, %p): stub\n",
+    TRACE( "(%s, 0x%08lX, %p, %p)\n",
            debugstr_a(lpLocalPath), dwInfoLevel, lpBuffer, lpBufferSize);
 
-#ifdef __LIBERNT__
-    if (!lpBufferSize)
+    if (!lpBufferSize || !lpLocalPath)
     {
         SetLastError(WN_BAD_POINTER);
         return WN_BAD_POINTER;
     }
-
-#endif
-    switch (dwInfoLevel)
+    if (!(path = strdupAtoW( lpLocalPath )))
     {
-    case UNIVERSAL_NAME_INFO_LEVEL:
+        SetLastError(WN_OUT_OF_MEMORY);
+        return WN_OUT_OF_MEMORY;
+    }
+    while ((err = WNetGetUniversalNameW( path, dwInfoLevel, infoW, &sizeW )) == WN_MORE_DATA)
     {
-        LPUNIVERSAL_NAME_INFOA info = lpBuffer;
-
-        if (GetDriveTypeA(lpLocalPath) != DRIVE_REMOTE)
+        free( infoW );
+        if (!(infoW = malloc( sizeW )))
         {
-            err = ERROR_NOT_CONNECTED;
+            err = WN_OUT_OF_MEMORY;
             break;
         }
-
-        size = sizeof(*info) + lstrlenA(lpLocalPath) + 1;
-        if (*lpBufferSize < size)
+    }
+    if (err == WN_NO_ERROR)
+    {
+        count = dwInfoLevel == REMOTE_NAME_INFO_LEVEL ? 3 : 1;
+        needed = count * sizeof(char *);
+        names[0] = infoW->lpUniversalName;
+        if (count == 3)
         {
+            names[1] = infoW->lpConnectionName;
+            names[2] = infoW->lpRemainingPath;
+        }
+        for (i = 0; i < count; i++)
+            needed += WideCharToMultiByte( CP_ACP, 0, names[i], -1, NULL, 0, NULL, NULL );
+        if (*lpBufferSize < needed || !info)
+        {
+            *lpBufferSize = needed;
             err = WN_MORE_DATA;
-            break;
         }
-        info->lpUniversalName = (char *)info + sizeof(*info);
-        lstrcpyA(info->lpUniversalName, lpLocalPath);
-        err = WN_NO_ERROR;
-        break;
+        else
+        {
+            next = (char *)info + count * sizeof(char *);
+            for (i = 0; i < count; i++)
+            {
+                len = WideCharToMultiByte( CP_ACP, 0, names[i], -1, next, needed, NULL, NULL );
+                ((char **)info)[i] = next;
+                next += len;
+            }
+        }
     }
-    case REMOTE_NAME_INFO_LEVEL:
-        err = WN_NOT_CONNECTED;
-        break;
-
-    default:
-        err = WN_BAD_VALUE;
-        break;
-    }
-
-    SetLastError(err);
+    free( infoW );
+    free( path );
+    if (err != WN_NO_ERROR)
+        SetLastError(err);
     return err;
 }
 
@@ -2946,8 +2979,8 @@ DWORD WINAPI WNetGetUniversalNameA ( LPCSTR lpLocalPath, DWORD dwInfoLevel,
 DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
                                      LPVOID lpBuffer, LPDWORD lpBufferSize )
 {
-    WCHAR local[3], remote[MAX_PATH];
-    DWORD err, size, remote_len, rest_len, remote_size;
+    WCHAR local[3], *remote;
+    DWORD err, size, remote_len, rest_len, remote_size = 0;
     LPCWSTR rest;
 
     TRACE( "(%s, 0x%08lX, %p, %p)\n",
@@ -2960,8 +2993,8 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
     }
     if (dwInfoLevel != UNIVERSAL_NAME_INFO_LEVEL && dwInfoLevel != REMOTE_NAME_INFO_LEVEL)
     {
-        SetLastError(WN_BAD_VALUE);
-        return WN_BAD_VALUE;
+        SetLastError(WN_BAD_LEVEL);
+        return WN_BAD_LEVEL;
     }
     if (!lpLocalPath[0] || lpLocalPath[1] != ':')
     {
@@ -2982,10 +3015,21 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
             return WN_NOT_CONNECTED;
         }
     }
-    remote_size = ARRAY_SIZE(remote);
-    err = WNetGetConnectionW(local, remote, &remote_size);
+    remote = NULL;
+    while ((err = WNetGetConnectionW(local, remote, &remote_size)) == WN_MORE_DATA)
+    {
+        free(remote);
+        if (!(remote = malloc(remote_size * sizeof(WCHAR))))
+        {
+            err = WN_OUT_OF_MEMORY;
+            break;
+        }
+    }
+    if (err == WN_SUCCESS && !remote)
+        err = WN_BAD_PROVIDER;
     if (err != WN_SUCCESS)
     {
+        free(remote);
         SetLastError(err);
         return err;
     }
@@ -3003,6 +3047,7 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
         if (*lpBufferSize < size || !info)
         {
             *lpBufferSize = size;
+            free(remote);
             SetLastError(WN_MORE_DATA);
             return WN_MORE_DATA;
         }
@@ -3020,6 +3065,7 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
         if (*lpBufferSize < size || !info)
         {
             *lpBufferSize = size;
+            free(remote);
             SetLastError(WN_MORE_DATA);
             return WN_MORE_DATA;
         }
@@ -3034,6 +3080,7 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
         info->lpRemainingPath = p;
         lstrcpyW(p, rest);
     }
+    free(remote);
     return WN_NO_ERROR;
 }
 
@@ -3298,8 +3345,16 @@ DWORD WINAPI WNetDisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct )
     return MPR_DisconnectDialog1W( lpDiscDlgStruct );
 }
 
-static DWORD wnet_get_last_error( LPDWORD lpError, LPWSTR lpErrorBuf, DWORD nErrorBufSize,
-                                  LPWSTR lpNameBuf, DWORD nNameBufSize );
+/* no provider of this table has an error of its own to tell: what it answers is a system error */
+static DWORD wnet_get_last_error( LPDWORD lpError, BOOL bad_sizes )
+{
+    if (lpError == NULL)
+        return WN_BAD_POINTER;
+    if (bad_sizes)
+        return WN_BAD_VALUE;
+    *lpError = ERROR_SUCCESS;
+    return WN_SUCCESS;
+}
 
 /*********************************************************************
  * WNetGetLastErrorA [MPR.@]
@@ -3308,19 +3363,13 @@ DWORD WINAPI WNetGetLastErrorA( LPDWORD lpError,
                                 LPSTR lpErrorBuf, DWORD nErrorBufSize,
                                 LPSTR lpNameBuf, DWORD nNameBufSize )
 {
-    WCHAR text[256], name[ARRAY_SIZE( g_LastProviderName )];
-    DWORD ret;
+    DWORD ret = wnet_get_last_error( lpError, (lpErrorBuf && !nErrorBufSize) || (lpNameBuf && !nNameBufSize) );
 
-    ret = wnet_get_last_error( lpError, text, ARRAY_SIZE( text ), name, ARRAY_SIZE( name ) );
-    if (ret != WN_SUCCESS)
-        return ret;
-    if (lpErrorBuf != NULL && nErrorBufSize > 0 &&
-        !WideCharToMultiByte( CP_ACP, 0, text, -1, lpErrorBuf, nErrorBufSize, NULL, NULL ))
-        return WN_BAD_VALUE;
-    if (lpNameBuf != NULL && nNameBufSize > 0 &&
-        !WideCharToMultiByte( CP_ACP, 0, name, -1, lpNameBuf, nNameBufSize, NULL, NULL ))
-        return WN_BAD_VALUE;
-    return WN_SUCCESS;
+    if (ret == WN_SUCCESS && lpErrorBuf)
+        lpErrorBuf[0] = 0;
+    if (ret == WN_SUCCESS && lpNameBuf)
+        lpNameBuf[0] = 0;
+    return ret;
 }
 
 /*********************************************************************
@@ -3328,44 +3377,15 @@ DWORD WINAPI WNetGetLastErrorA( LPDWORD lpError,
  */
 DWORD WINAPI WNetGetLastErrorW( LPDWORD lpError,
                                 LPWSTR lpErrorBuf, DWORD nErrorBufSize,
-                         LPWSTR lpNameBuf, DWORD nNameBufSize )
+                                LPWSTR lpNameBuf, DWORD nNameBufSize )
 {
-    return wnet_get_last_error( lpError, lpErrorBuf, nErrorBufSize, lpNameBuf, nNameBufSize );
-}
+    DWORD ret = wnet_get_last_error( lpError, (lpErrorBuf && !nErrorBufSize) || (lpNameBuf && !nNameBufSize) );
 
-static DWORD wnet_get_last_error( LPDWORD lpError, LPWSTR lpErrorBuf, DWORD nErrorBufSize,
-                                  LPWSTR lpNameBuf, DWORD nNameBufSize )
-{
-    if (lpError == NULL)
-        return WN_BAD_POINTER;
-    if (lpErrorBuf != NULL && nErrorBufSize == 0)
-        return WN_BAD_VALUE;
-    if (lpNameBuf != NULL && nNameBufSize == 0)
-        return WN_BAD_VALUE;
-    *lpError = g_LastProviderError;
-    if (lpErrorBuf != NULL)
-    {
-        DWORD len;
-
+    if (ret == WN_SUCCESS && lpErrorBuf)
         lpErrorBuf[0] = 0;
-        if (g_LastProviderError != ERROR_SUCCESS)
-        {
-            len = FormatMessageW( FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-                                  g_LastProviderError, 0, lpErrorBuf, nErrorBufSize, NULL );
-            if (len == 0)
-                return WN_BAD_VALUE;
-            while (len > 0 && (lpErrorBuf[len - 1] == L'\r' || lpErrorBuf[len - 1] == L'\n'))
-                lpErrorBuf[--len] = 0;
-        }
-    }
-    if (lpNameBuf != NULL)
-    {
-        if (g_LastProviderName[0] == 0)
-            lpNameBuf[0] = 0;
-        else if (!lstrcpynW( lpNameBuf, g_LastProviderName, nNameBufSize ))
-            return WN_MORE_DATA;
-    }
-    return WN_SUCCESS;
+    if (ret == WN_SUCCESS && lpNameBuf)
+        lpNameBuf[0] = 0;
+    return ret;
 }
 
 /*********************************************************************

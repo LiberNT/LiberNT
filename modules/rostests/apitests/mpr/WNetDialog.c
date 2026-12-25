@@ -395,6 +395,30 @@ TestLetterInText(VOID)
     WNetCancelConnection2W(Letter, 0, TRUE);
 }
 
+/* who closed the window that asked for a drive is not asked for an account any more */
+static
+VOID
+TestGoneOwner(VOID)
+{
+    WCHAR Share[MAX_PATH];
+    NETRESOURCEW Resource;
+    HWND Owner;
+    DWORD Error;
+
+    if (!UncShareRoot(Share, _countof(Share)))
+        return;
+    ZeroMemory(&Resource, sizeof(Resource));
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpRemoteName = Share;
+    Owner = CreateWindowExW(0, L"Static", L"", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(Owner != NULL && DestroyWindow(Owner), "no window: %lu\n", GetLastError());
+    AnswerWith(0);
+    Error = WNetAddConnection3W(Owner, &Resource, NULL, NULL, CONNECT_INTERACTIVE | CONNECT_PROMPT | CONNECT_TEMPORARY);
+    ok(Error != NO_ERROR, "connected\n");
+    trace("%lu\n", Error);
+    ok(Question.Asked == 0, "%u windows\n", Question.Asked);
+}
+
 START_TEST(WNetDialog)
 {
     Hook = SetWindowsHookExW(WH_CBT, AnswerHook, NULL, GetCurrentThreadId());
@@ -406,5 +430,6 @@ START_TEST(WNetDialog)
     TestOpenFiles();
     TestList();
     TestLetterInText();
+    TestGoneOwner();
     UnhookWindowsHookEx(Hook);
 }
