@@ -266,6 +266,7 @@ enum
     SignalPaths,
     MappingBurst,
     ReopenWindow,
+    ResidualWindow,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -869,6 +870,19 @@ ExercisePaths(unsigned Scenario)
         ok(!tcp_nagle_disabled(Client) && !tcp_nagle_disabled(Sibling), "socket Nagle setting changed\n");
         goto Cleanup;
     }
+    if (Scenario == ResidualWindow)
+    {
+        Client->snd_wnd = sizeof(Data);
+        Sibling->cwnd = 0;
+        REQUIRE(tcp_write(Client, Data, 240, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 1);
+        REQUIRE(tcp_write(Client, Data, sizeof(Data), TCP_WRITE_FLAG_COPY) == ERR_OK);
+        Deliver(0);
+        REQUIRE(Count && Option(Count - 1, 2, 12));
+        Deliver(Count - 1);
+        ok(Count == 1 && Option(0, 2, 26), "split one write into %u mappings for residual window\n", Count);
+        goto Cleanup;
+    }
     if (Scenario == ReopenWindow)
     {
         Client->snd_wnd = 1;
@@ -1117,6 +1131,7 @@ TestMptcpPackets(void)
     ExercisePaths(CorruptPrefix);
     ExercisePaths(MappingBurst);
     ExercisePaths(ReopenWindow);
+    ExercisePaths(ResidualWindow);
     ExercisePaths(LostInfinite);
     InterlockedExchange(&Busy, 0);
 }

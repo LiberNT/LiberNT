@@ -1140,8 +1140,7 @@ MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t 
     MP_TX *First = NULL, *Last = NULL;
     u32_t Offset = 0, Bytes = 0;
     u16_t Limit;
-    MP_SUBFLOW Flows[MP_PATH_COUNT];
-    u32_t Available;
+    u32_t Window = 0;
 
     if (Leg && !Leg->Root->Paths && Size)
     {
@@ -1168,12 +1167,15 @@ MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t 
         return 1;
     Retire(Leg->Root);
     Limit = Pcb->mss > 40 ? Pcb->mss - 40 : 1;
-    Measure(Leg->Root, Flows, 1);
-    Available = 0;
     for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
-        Available = LWIP_MAX(Available, Flows[i].Credit);
-    if (Available && Available < Limit && (Size + Available - 1) / Available <= 1024)
-        Limit = (u16_t)Available;
+    {
+        const MP_LEG *Path = &Leg->Root->Leg[i];
+
+        if (Path->Pcb && !Path->Down && Paths->Flow[i].State == MpEstablished)
+            Window = LWIP_MAX(Window, LWIP_MIN(Path->Pcb->snd_wnd, Path->Pcb->cwnd));
+    }
+    if (Window && Window < Limit && (Size + Window - 1) / Window <= 1024)
+        Limit = (u16_t)Window;
     *Result = ERR_MEM;
     while (Offset < Size)
     {
