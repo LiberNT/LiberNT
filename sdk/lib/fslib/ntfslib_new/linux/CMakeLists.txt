@@ -325,9 +325,11 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_executable(ntfslib_extent_teardown_test tests/extent_teardown.cpp)
         target_compile_features(ntfslib_extent_teardown_test PRIVATE cxx_std_17)
         target_include_directories(ntfslib_extent_teardown_test PRIVATE
+            "${NTFSLIB_ROOT}/include/internal")
         target_link_libraries(ntfslib_extent_teardown_test PRIVATE ntfslib_linux)
         target_link_options(ntfslib_extent_teardown_test PRIVATE -Wl,--wrap=NtfsAllocatePoolWithTag)
         add_test(NAME ntfslib_linux_extent_teardown COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_extent_teardown_test>" "${MKNTFS_EXECUTABLE}")
         add_executable(ntfslib_rename_rollback_test tests/rename_rollback.cpp)
         target_compile_features(ntfslib_rename_rollback_test PRIVATE cxx_std_17)
