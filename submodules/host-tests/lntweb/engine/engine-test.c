@@ -163,6 +163,39 @@ Evaluate(JSContext *Context, const char *Script, int Flags)
     return JS_Eval(Context, Script, strlen(Script), "test", Flags);
 }
 
+static int
+Interrupt(JSContext *Context, void *Opaque)
+{
+    (void)Context;
+    (void)Opaque;
+    return 1;
+}
+
+static void
+TestInterruptedFind(JSContext *Context)
+{
+    static const char *const Scripts[] = {"items.find(Array.isArray)", "isNaN(0), items.find(Array.isArray)"};
+    JSRuntime *Runtime = JS_GetRuntime(Context);
+    JSValue Value;
+    size_t i;
+
+    Value = Evaluate(Context, "var items = Array.from({length: 30000}, () => ({}));", JS_EVAL_TYPE_GLOBAL);
+    CHECK(!JS_IsException(Value));
+    JS_FreeValue(Context, Value);
+    /* find and the call of its callback both poll: the extra call moves the interrupt to the other one */
+    for (i = 0; i < sizeof(Scripts) / sizeof(Scripts[0]); i++)
+    {
+        JS_SetInterruptHandler(Runtime, Interrupt, NULL);
+        Value = Evaluate(Context, Scripts[i], JS_EVAL_TYPE_GLOBAL);
+        JS_SetInterruptHandler(Runtime, NULL, NULL);
+        CHECK(JS_IsException(Value));
+        JS_FreeValue(Context, JS_GetException(Context));
+    }
+    Value = Evaluate(Context, "items.every(item => typeof item === 'object')", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_ToBool(Context, Value) == 1);
+    JS_FreeValue(Context, Value);
+}
+
 static void
 TestPendingModule(JSContext *Context)
 {
@@ -181,6 +214,7 @@ TestApi(const char *Name)
         const char *Name;
         void (*Run)(JSContext *);
     } Tests[] = {
+        {"TestInterruptedFind", TestInterruptedFind},
         {"TestPendingModule", TestPendingModule},
     };
     size_t i;
