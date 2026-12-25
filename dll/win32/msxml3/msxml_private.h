@@ -511,6 +511,10 @@ extern HRESULT variant_get_int_property(const VARIANT *v, int *ret);
 #include <libxslt/documents.h>
 extern xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int options,
     void *_ctxt, xsltLoadType type);
+#ifdef __LIBERNT__
+extern void xslt_init_security(void);
+extern void xslt_cleanup_security(void);
+#endif
 
 static inline BSTR bstr_from_xmlChar(const xmlChar *str)
 {

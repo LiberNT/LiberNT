@@ -36,6 +36,9 @@
 #include <libxslt/xsltInternals.h>
 #include <libxslt/documents.h>
 #include <libxslt/extensions.h>
+#ifdef __LIBERNT__
+#include <libxslt/security.h>
+#endif
 #include <libxslt/xsltInternals.h>
 
 #include "windef.h"
@@ -3529,6 +3532,50 @@ static HRESULT msxsl_create_script_site(IXMLDOMDocument *doc, IActiveScriptSite 
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+struct xslt_access
+{
+    HRESULT hr;
+};
+
+static xsltSecurityPrefsPtr xslt_security_prefs;
+
+static int xslt_refuse_output(xsltSecurityPrefsPtr prefs, xsltTransformContextPtr ctxt, const char *value)
+{
+    struct xslt_access *access = ctxt->_private;
+
+    WARN("Refused to write %s.\n", debugstr_a(value));
+
+    access->hr = E_FAIL;
+    ctxt->state = XSLT_STATE_STOPPED;
+    return 0;
+}
+
+void xslt_init_security(void)
+{
+    xsltSecurityPrefsPtr prefs;
+
+    if (!(prefs = xsltNewSecurityPrefs()))
+        return;
+
+    if (xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_FILE, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_CREATE_DIRECTORY, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_NETWORK, xslt_refuse_output))
+    {
+        xsltFreeSecurityPrefs(prefs);
+        return;
+    }
+
+    xslt_security_prefs = prefs;
+}
+
+void xslt_cleanup_security(void)
+{
+    xsltFreeSecurityPrefs(xslt_security_prefs);
+    xslt_security_prefs = NULL;
+}
+#endif
+
 static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDocument *owner_doc,
         xmlDocPtr sheet, struct xsl_scripts *scripts)
 {
@@ -3661,11 +3708,19 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     xsltStylesheetPtr xsltSS;
     xmlNodePtr xmlnode;
     HRESULT hr = S_OK;
+#ifdef __LIBERNT__
+    struct xslt_access access = { S_OK };
+#endif
 
     if (!stylesheet || (!p && !stream))
         return E_INVALIDARG;
 
     if (p) *p = NULL;
+
+#ifdef __LIBERNT__
+    if (!xslt_security_prefs)
+        return E_OUTOFMEMORY;
+#endif
 
     if (FAILED(IXMLDOMNode_QueryInterface(stylesheet, &IID_IXMLDOMDocument, (void **)&owner_doc)))
     {
@@ -3712,6 +3767,10 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
 
         ctxt = xsltNewTransformContext(xsltSS, node_doc);
+#ifdef __LIBERNT__
+        ctxt->_private = &access;
+        xsltSetCtxtSecurityPrefs(xslt_security_prefs, ctxt);
+#endif
 
         node_transform_bind_scripts(ctxt, owner_doc, sheet_doc, &scripts);
         ctxt->userData = &scripts;
@@ -3741,6 +3800,15 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         ctxt->userData = NULL;
         xsltFreeTransformContext(ctxt);
 
+#ifdef __LIBERNT__
+        hr = access.hr;
+        if (result && FAILED(hr))
+        {
+            xmlFreeDoc(result);
+            result = NULL;
+        }
+#endif
+
         if (result)
         {
             if (stream)
@@ -3757,7 +3825,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
 
     xmlFreeDoc(node_doc);
 
+#ifdef __LIBERNT__
+    if (p && !*p && SUCCEEDED(hr)) *p = SysAllocStringLen(NULL, 0);
+#else
     if (p && !*p) *p = SysAllocStringLen(NULL, 0);
+#endif
 
     IXMLDOMDocument_Release(owner_doc);
 

@@ -12,6 +12,7 @@ list(APPEND SOURCE
     SchemaWordBoundary.c
     SelectionRemoveAll.c
     TextNodeValue.c
+    XsltOutput.c
     testlist.c)
 
 add_executable(msxml3_apitest ${SOURCE})

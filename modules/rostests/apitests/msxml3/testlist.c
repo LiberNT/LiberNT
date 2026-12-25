@@ -13,6 +13,7 @@ extern void func_SchemaUtf16Patterns(void);
 extern void func_SchemaWordBoundary(void);
 extern void func_SelectionRemoveAll(void);
 extern void func_TextNodeValue(void);
+extern void func_XsltOutput(void);
 
 const struct test winetest_testlist[] =
 {
@@ -28,5 +29,6 @@ const struct test winetest_testlist[] =
     { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "SelectionRemoveAll", func_SelectionRemoveAll },
     { "TextNodeValue", func_TextNodeValue },
+    { "XsltOutput", func_XsltOutput },
     { 0, 0 }
 };
