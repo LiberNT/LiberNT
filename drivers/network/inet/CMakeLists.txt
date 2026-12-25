@@ -11,6 +11,7 @@ add_library(tcpip MODULE
     endpoint.c
     mptcp.c
     mptcp_cng.c
+    mptcp_wire.c
     exports.c
     tcpip.rc
     ${CMAKE_CURRENT_BINARY_DIR}/tcpip.def)

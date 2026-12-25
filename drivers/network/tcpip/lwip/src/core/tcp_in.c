@@ -88,6 +88,17 @@ static struct pbuf *recv_data;
 struct tcp_pcb *tcp_input_pcb;
 
 /* Forward declarations. */
+static u32_t
+tcp_unmatched_syn_option(void)
+{
+#ifdef LWIP_HOOK_TCP_UNMATCHED_SYN
+  if (tcphdr_optlen && ((flags & (TCP_SYN | TCP_ACK | TCP_RST | TCP_FIN)) == TCP_SYN)) {
+    return LWIP_HOOK_TCP_UNMATCHED_SYN((const u8_t *)(tcphdr + 1), tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen);
+  }
+#endif
+  return 0;
+}
+
 static err_t tcp_process(struct tcp_pcb *pcb);
 static void tcp_receive(struct tcp_pcb *pcb);
 static void tcp_parseopt(struct tcp_pcb *pcb);
@@ -603,7 +614,7 @@ aborted:
       TCP_STATS_INC(tcp.proterr);
       TCP_STATS_INC(tcp.drop);
       tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
-              ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+                    ip_current_src_addr(), tcphdr->dest, tcphdr->src, tcp_unmatched_syn_option());
     }
     pbuf_free(p);
   }
@@ -673,8 +684,14 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
        RST. */
     LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_listen_input: ACK in LISTEN, sending reset\n"));
     tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
-            ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+                  ip_current_src_addr(), tcphdr->dest, tcphdr->src, 0);
   } else if (flags & TCP_SYN) {
+    u32_t reason = tcp_unmatched_syn_option();
+    if (reason) {
+      tcp_rst_netif(ip_data.current_input_netif, 0, seqno + tcplen, ip_current_dest_addr(),
+                    ip_current_src_addr(), tcphdr->dest, tcphdr->src, reason);
+      return;
+    }
     LWIP_DEBUGF(TCP_DEBUG, ("TCP connection request %"U16_F" -> %"U16_F".\n", tcphdr->src, tcphdr->dest));
 #if TCP_LISTEN_BACKLOG
     if (pcb->accepts_pending >= pcb->backlog) {

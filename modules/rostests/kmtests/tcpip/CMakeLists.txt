@@ -5,6 +5,7 @@ list(APPEND TCPIP_TEST_DRV_SOURCE
     ../kmtest_drv/kmtest_standalone.c
     ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp.c
     ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp_cng.c
+    ${REACTOS_SOURCE_DIR}/drivers/network/inet/mptcp_wire.c
     multipath.c
     cancel.c
     connect.c

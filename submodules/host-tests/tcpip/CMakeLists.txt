@@ -24,6 +24,18 @@ target_compile_definitions(tcpip_initial_rto PRIVATE
 target_compile_features(tcpip_initial_rto PRIVATE c_std_11)
 add_test(NAME tcpip.initial_rto COMMAND tcpip_initial_rto)
 
+add_executable(tcpip_join_wire join-wire.c "${tcpip}/../inet/mptcp_wire.c"
+    "${tcpip}/ip/stream/initial-rto.c"
+    "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
+    "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+target_include_directories(tcpip_join_wire PRIVATE stream "${tcpip}/../inet"
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hooks.h"
+    NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+    MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_compile_features(tcpip_join_wire PRIVATE c_std_11)
+add_test(NAME tcpip.join_wire COMMAND tcpip_join_wire)
+
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/nldef.h" CONTENT "")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/tcpip_undoc.h" CONTENT "")
 add_library(tcpip_route_common OBJECT ipv4/route-fixture.c "${tcpip}/ip/ipv4/route.c" "${tcpip}/ip/ipv4/source.c")

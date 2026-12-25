@@ -8,6 +8,7 @@
 #pragma once
 
 #include "lwip/err.h"
+#include "../../../inet/mptcp.h"
 
 struct tcp_pcb;
 struct tcp_hdr;
@@ -31,4 +32,5 @@ void LibIP6PathOutput(struct netif *Netif, const ip6_addr_t *Source, const ip6_a
                       struct pbuf *p);
 void TiSignalChange(void);
 err_t LibTCPWfpInPacket(struct tcp_pcb *pcb, struct tcp_hdr *hdr);
+#define LWIP_HOOK_TCP_UNMATCHED_SYN MpUnmatchedSyn
 void LibTCPInitialRto(struct tcp_pcb *pcb);

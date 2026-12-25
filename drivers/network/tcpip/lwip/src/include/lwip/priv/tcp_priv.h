@@ -481,7 +481,7 @@ void tcp_rst(const struct tcp_pcb* pcb, u32_t seqno, u32_t ackno,
        u16_t local_port, u16_t remote_port);
 void tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-                   u16_t local_port, u16_t remote_port);
+                   u16_t local_port, u16_t remote_port, u32_t reset_option);
 
 u32_t tcp_next_iss(struct tcp_pcb *pcb);
 

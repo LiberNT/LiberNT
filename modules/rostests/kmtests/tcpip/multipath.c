@@ -49,7 +49,12 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(Client->SendUna == Client->SendNext);
     Flows[1].LocalId = 1;
     STEP(MpJoin(Client, &Flows[1], NULL, &Syn));
-    STEP(MpJoin(Server, &Peer, &Syn, &Reply));
+    for (USHORT Split = 0; Split <= Syn.Size; Split++)
+    {
+        STEP(MpFindOption(Syn.Bytes, Split, Syn.Bytes + Split, Syn.Size, 1, &Retry));
+        STEP(Retry.Size == Syn.Size && RtlEqualMemory(Retry.Bytes, Syn.Bytes, Syn.Size));
+    }
+    STEP(MpJoin(Server, &Peer, &Retry, &Reply));
     Invalid = Flows[1];
     Retry = Reply;
     Retry.Bytes[4] ^= 1;

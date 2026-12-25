@@ -1993,7 +1993,7 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
 static struct pbuf *
 tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
                const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-               u16_t local_port, u16_t remote_port)
+               u16_t local_port, u16_t remote_port, u32_t reset_option)
 {
   struct pbuf *p;
   u16_t wnd;
@@ -2002,7 +2002,7 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
   LWIP_ASSERT("tcp_rst: invalid local_ip", local_ip != NULL);
   LWIP_ASSERT("tcp_rst: invalid remote_ip", remote_ip != NULL);
 
-  optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
+  optlen = reset_option ? 4 : LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
 
 #if LWIP_WND_SCALE
   wnd = PP_HTONS(((TCP_WND >> TCP_RCV_SCALE) & 0xFFFF));
@@ -2016,7 +2016,12 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
     LWIP_DEBUGF(TCP_DEBUG, ("tcp_rst: could not allocate memory for pbuf\n"));
     return NULL;
   }
-  tcp_output_fill_options(pcb, p, 0, 0);
+  if (reset_option) {
+    u32_t option = lwip_htonl(reset_option);
+    MEMCPY((u8_t *)p->payload + TCP_HLEN, &option, sizeof(option));
+  } else {
+    tcp_output_fill_options(pcb, p, 0, 0);
+  }
 
   MIB2_STATS_INC(mib2.tcpoutrsts);
 
@@ -2051,7 +2056,7 @@ tcp_rst(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
 {
   struct pbuf *p;
   
-  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
+  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port, 0);
   if (p != NULL) {
     tcp_output_control_segment(pcb, p, local_ip, remote_ip);
   }
@@ -2079,10 +2084,10 @@ tcp_rst(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
 void
 tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
               const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-              u16_t local_port, u16_t remote_port)
+              u16_t local_port, u16_t remote_port, u32_t reset_option)
 {
   if (netif) {
-    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
+    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port, reset_option);
     if (p != NULL) {
       tcp_output_control_segment_netif(NULL, p, local_ip, remote_ip, netif);
     }
