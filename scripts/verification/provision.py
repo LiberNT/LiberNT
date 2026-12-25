@@ -66,9 +66,9 @@ ARTIFACTS = {
         "license": "MIT (per upstream repository)",
     },
     "traffic": {
-        "kind": "source-msvc",
+        "kind": "binary-repo",
         "url": "https://github.com/microsoft/ctsTraffic/archive/refs/tags/v2.0.3.2.zip",
-        "sha256": "",
+        "sha256": "3b3f907f1b22ec36b838d6bde533b59c4657b5d88cd805848af2e51bb3b905df",
         "version": "2.0.3.2",
         "provides": "ctsTraffic.exe",
         "license": "MIT (per upstream repository)",
@@ -86,7 +86,7 @@ TOOLS = {
     "fio": {"provides": "fio.exe", "pipeline": "binary-msi"},
     "sqlite": {"provides": "mptester.exe", "pipeline": "zig-crossbuild"},
     "fs": {"provides": "FileSystemTest.exe", "pipeline": "zig-crossbuild-fs"},
-    "traffic": {"provides": "ctsTraffic.exe", "pipeline": "source-msvc"},
+    "traffic": {"provides": "ctsTraffic.exe", "pipeline": "binary-repo"},
 }
 
 
@@ -998,6 +998,23 @@ for /r %%f in (ctsTraffic.exe) do copy /y "%%f" ..\ctsTraffic.exe
 """
 
 
+def provision_traffic(kit, work):
+    """Microsoft ships compiled ctsTraffic binaries in the repository itself
+    under Releases/<version>/<arch>/, so the lane needs no toolchain at all:
+    download the pinned source zip and extract the official x64 exe.
+    """
+    blob, source_hash = fetch_pinned("traffic", work)
+    exe_member = "ctsTraffic-2.0.3.2/Releases/2.0.3.2/x64/ctsTraffic.exe"
+    with zipfile.ZipFile(blob) as zf:
+        names = zf.namelist()
+        if exe_member not in names:
+            raise ValueError(f"{exe_member} missing from the ctsTraffic archive; upstream layout changed")
+        target = kit / "ctsTraffic.exe"
+        with zf.open(exe_member) as src, target.open("wb") as out:
+            shutil.copyfileobj(src, out)
+    return {"binary": str(target), "source_sha256": source_hash, "method": "official-binary"}
+
+
 def provision_source_msvc(tool, kit, work):
     blob, source_hash = fetch_pinned(tool, work)
     stage = kit / ("stage-" + tool)
@@ -1041,6 +1058,8 @@ def provision(tool, kit, cache):
             return provision_sqlite(kit, work, cache)
         if pipeline == "zig-crossbuild-fs":
             return provision_fs_zig(kit, work, cache)
+        if pipeline == "binary-repo":
+            return provision_traffic(kit, work)
         return provision_source_msvc(tool, kit, work)
 
 

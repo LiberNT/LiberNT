@@ -1052,5 +1052,96 @@ class BlkdebugOracleTest(unittest.TestCase):
 
 
 
+class TrafficOracleTest(unittest.TestCase):
+    """The samples mirror the real Windows 11 capture format byte for byte."""
+
+    REAL_FAILURE = """[2.050] ConnectEx failed (10061) connection refused
+  Configured Settings
+-----------------------
+\tProtocol: TCP
+[2.050] TCP connection failed with the error 10061: refused : [ - ] [] : SendBytes[0]  RecvBytes[0]
+
+  Historic Connection Statistics (all connections over the complete lifetime)
+-------------------------------------------------------------------------------
+  SuccessfulConnections [0]   NetworkErrors [2]   ProtocolErrors [0]
+
+  Total Bytes Recv : 0
+  Total Bytes Sent : 0
+  Total Time : 2064 ms.
+"""
+
+    REAL_SUCCESS = """  Configured Settings
+-----------------------
+\tProtocol: TCP
+
+  Historic Connection Statistics (all connections over the complete lifetime)
+-------------------------------------------------------------------------------
+  SuccessfulConnections [2]   NetworkErrors [0]   ProtocolErrors [0]
+
+  Total Bytes Recv : 2097152
+  Total Bytes Sent : 2097152
+  Total Time : 4501 ms.
+"""
+
+    def _stage(self, root, client_text, server_text="server-listening", marker=b"EXIT_ZERO"):
+        adapter = root / "adapter"
+        run = adapter / "harvested" / "run-t-traffic-loopback"
+        run.mkdir(parents=True)
+        if client_text is not None:
+            (run / "client.txt").write_bytes(client_text.encode())
+        if server_text is not None:
+            (run / "server.txt").write_bytes(server_text.encode())
+        (run / "loopback.status").write_bytes(marker)
+        return adapter
+
+    def test_failed_on_real_connection_refused_capture(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), self.REAL_FAILURE, marker=b"FAILED")
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "failed")
+
+    def test_failed_counters_when_zero_connections_despite_zero_exit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), self.REAL_FAILURE)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("zero successful connections", verdict[1])
+
+    def test_passed_on_verified_exchange(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), self.REAL_SUCCESS)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "passed")
+            self.assertIn("2 successful connections", verdict[1])
+
+    def test_incomplete_without_client_evidence(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), None)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "incomplete")
+
+    def test_failed_fastfail_serial_evidence(self):
+        import tempfile
+        serial_line = "(ntos\\ke\\excdispatch.c:272) Kill ctsTraffic.exe, ExceptionCode: c0000409, ExceptionAddress: 00007FF8BA780DD8\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "", server_text="")
+            (adapter / "serial.log").write_text(serial_line)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("winsock extension", verdict[1])
+
+    def test_failed_on_client_crash(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), "unhandled exception c0000005\n" + self.REAL_SUCCESS)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "failed")
+
+
 if __name__ == "__main__":
     unittest.main()

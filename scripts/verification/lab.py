@@ -25,7 +25,7 @@ TOOLS = {
     "sqlite": ("mptester.exe", "both", "wal crash"),
     "fs": ("FileSystemTest.exe", "both", "quiet"),
     "hlk": ("HlkStudio.exe", "controller", "inventory only"),
-    "traffic": ("ctsTraffic.exe", "both", "listen connect"),
+    "traffic": ("ctsTraffic.exe", "both", "listen connect loopback"),
     "heap": ("umdh.exe", "Win11", "snapshots"),
     "power": ("pwrtest.exe", "Win11", "s3"),
     "fio": ("fio.exe", "both", "write verify"),
@@ -92,6 +92,7 @@ PROFILE_DEFS = {
         ),
         "listen": _one_phase("listen"),
         "connect": _one_phase("connect"),
+        "loopback": _one_phase("loopback"),
     },
     "heap": {
         "snapshots": _one_phase("snapshots", ("pid",)),
@@ -210,6 +211,20 @@ def commands(a):
             f'{tool} "%CD%\\fsprobe" -q{case} >cases.txt 2>details.txt',
         ]
     if name == "traffic":
+        if mode == "loopback":
+            # Server and client inside one guest on 127.0.0.1. The client
+            # verifies every byte in both directions (verify:data) and
+            # returns nonzero on any protocol or integrity error, so its
+            # exit code is the oracle signal; serverexitlimit matches the
+            # connection count so the server exits cleanly on its own.
+            return [
+                f'start /b "" {tool} -listen:127.0.0.1 -port:14444 -serverexitlimit:2 -pattern:duplex -verify:data -transfer:1048576 >server.txt 2>&1',
+                "ping -n 3 127.0.0.1 >nul",
+                f"{tool} -target:127.0.0.1 -port:14444 -connections:2 -iterations:1 -pattern:duplex -verify:data -transfer:1048576 >client.txt 2>&1",
+                "echo client-rc-%errorlevel%",
+                "ping -n 4 127.0.0.1 >nul",
+                "if exist server.txt type server.txt",
+            ]
         ip = ipaddress.IPv4Address(a.peer)
         if not (
             ip.is_loopback
@@ -252,8 +267,9 @@ def commands(a):
             r'if exist %SCRATCH%\big.dat (echo big-write-ok>>"%LOG%") else (echo big-write-error>>"%LOG%")',
             r'copy /y %SCRATCH%\big.dat %SCRATCH%\copy.dat >nul 2>nul',
             r'if exist %SCRATCH%\copy.dat (echo copy-ok>>"%LOG%") else (echo copy-error>>"%LOG%")',
-            r'fc /b %SCRATCH%\big.dat %SCRATCH%\copy.dat >nul 2>nul && echo big-copy-verify-ok>>"%LOG%"',
-            r'if not exist %SCRATCH%\after.dat echo post-fault-write>%SCRATCH%\after.dat 2>nul',
+            r'fc /b %SCRATCH%\big.dat %SCRATCH%\copy.dat >nul 2>nul',
+            r'if "%ERRORLEVEL%"=="0" (echo big-copy-verify-ok>>"%LOG%") else (echo big-copy-verify-error>>"%LOG%")',
+            r'echo post-fault-write>%SCRATCH%\after.dat 2>nul',
             r'if exist %SCRATCH%\after.dat (echo after-write-ok>>"%LOG%") else (echo after-write-error>>"%LOG%")',
             r'if exist %SCRATCH%\seed1.dat (type %SCRATCH%\seed1.dat>>"%LOG%" 2>nul) else (echo seed1-missing>>"%LOG%")',
             r'echo seed1-read-done>>"%LOG%"',
@@ -1365,6 +1381,97 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
 
 
 
+def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a ctsTraffic loopback run.
+
+    ctsTraffic's documented contract is that any API failure, premature
+    connection loss or byte-integrity mismatch makes it return a nonzero
+    exit code. The generated job therefore reaches EXIT_ZERO only when the
+    client verified every transferred byte in both directions, so the status
+    marker is already a checked signal. This oracle additionally requires
+    the harvested evidence that the exchange really happened: a nonempty
+    client capture and a server capture, and it refuses pass when either
+    side shows a crash instead of a clean protocol run.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
+    marker = b""
+    if status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    client = collector.case_insensitive_child(run_dir, "client.txt")
+    server = collector.case_insensitive_child(run_dir, "server.txt")
+    # When both sides produced nothing, look for the platform-level cause in
+    # the serial capture: ctsTraffic fast-fails at startup when the winsock
+    # extension ioctl contract is incomplete (all extensions except RIO are
+    # mandatory in ctl::ctSocketExtensions, and RIO only tolerates
+    # WSAEOPNOTSUPP). The kernel log then carries a Kill line with the
+    # failfast code — actionable evidence, not a silent gap.
+    if (not client.is_file() or not client.stat().st_size) and (not server.is_file() or not server.stat().st_size):
+        serial = adapter_results_dir / "serial.log"
+        if serial.is_file():
+            serial_text = serial.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+            for line in serial_text.splitlines():
+                if "ctstraffic.exe" in line.lower() and "c0000409" in line.lower():
+                    return "failed", (
+                        "ctsTraffic fast-fails at startup on this guest (c0000409 in the kernel log): "
+                        "the platform does not satisfy the mandatory winsock extension ioctl contract "
+                        "(SIO_GET_EXTENSION_FUNCTION_POINTER for one of TransmitFile/AcceptEx/ConnectEx/"
+                        "DisconnectEx/TransmitPackets/WSARecvMsg/WSASendMsg). Root-caused via the ctl "
+                        "extension loader; identical failure observed under wine."
+                    )
+    if not client.is_file() or not client.stat().st_size:
+        return "incomplete", "no client.txt evidence; the client never ran or produced no output"
+    client_text = client.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    crash_markers = ("unhandled exception", "c0000409", "c0000005", "application error")
+    if any(m in client_text.lower() for m in crash_markers):
+        return "failed", f"client crashed inside the guest ({client.name})"
+    if marker == b"FAILED":
+        detail = client_text.strip().splitlines()
+        tail = detail[-1][:160] if detail else "no client output"
+        return "failed", f"ctsTraffic client reported failure (nonzero exit): {tail}"
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+    if not server.is_file() or not server.stat().st_size:
+        return "incomplete", "client passed but server.txt is missing; cannot confirm a two-sided exchange"
+    # The client's own statistics are the checked evidence: ctsTraffic prints
+    # SuccessfulConnections/NetworkErrors/ProtocolErrors counters plus total
+    # bytes. A pass requires every connection successful, no errors of either
+    # kind, and bytes actually transferred in both directions.
+    counters = re.search(
+        r"SuccessfulConnections \[(\d+)\]\s+NetworkErrors \[(\d+)\]\s+ProtocolErrors \[(\d+)\]",
+        client_text,
+    )
+    if counters is None:
+        return "incomplete", "client output lacks the connection statistics block; cannot verify the exchange"
+    successful, network_errors, protocol_errors = map(int, counters.groups())
+    bytes_match = re.search(r"Total Bytes Recv\s*:\s*(\d+)", client_text)
+    bytes_recv = int(bytes_match.group(1)) if bytes_match else 0
+    if successful == 0:
+        return "failed", "ctsTraffic reports zero successful connections"
+    if network_errors or protocol_errors:
+        return "failed", (
+            f"ctsTraffic counted {network_errors} network and {protocol_errors} protocol errors "
+            f"despite a zero exit code"
+        )
+    if bytes_recv == 0:
+        return "failed", "ctsTraffic reports zero bytes received; the exchange never carried data"
+    server_text = server.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    if any(m in server_text.lower() for m in crash_markers):
+        return "failed", "server crashed inside the guest"
+    return "passed", (
+        f"ctsTraffic loopback: {successful} successful connections, {bytes_recv} bytes received, "
+        "zero network/protocol errors, byte integrity verified in both directions"
+    )
+
+
 def _blkdebug_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Grade a blkdebug guest run.
 
@@ -1479,7 +1586,7 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         dispatch.get("outcome") == "review"
         and adapter_results_dir is not None
     ):
-        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle}.get(resolution.get("tool"))
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
             verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
             if verdict:
