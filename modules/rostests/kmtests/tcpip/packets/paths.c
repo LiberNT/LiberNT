@@ -108,9 +108,13 @@ void MpTcpReleasePort(struct tcp_pcb *Child, u16_t Port)
 
 int MpTcpPromote(struct tcp_pcb *Owner, struct tcp_pcb *Child)
 {
-    if (Owner != Client)
+    if (Owner == Client)
+        Client = Child;
+    else if (Owner == Server)
+        Server = Child;
+    else
         return 0;
-    Client = Child;
+    tcp_recv(Child, Owner->recv);
     return 1;
 }
 
@@ -184,19 +188,15 @@ Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
 
 #define REQUIRE(expr) do { int Passed = !!(expr); ok(Passed, "%s failed\n", #expr); if (!Passed) goto Cleanup; } while (0)
 
-void
-TestMptcpPackets(void)
+static void
+ExercisePaths(int FailPrimary)
 {
     struct tcp_pcb *Listener = NULL, *Bound = NULL, *Sibling = NULL, *Other = NULL, *Pcb;
     ip_addr_t Local, Remote;
     char Data[256] = {0};
     u16_t Port;
 
-    if (InterlockedCompareExchange(&Busy, 1, 0))
-    {
-        ok(FALSE, "packet fixture is in use\n");
-        return;
-    }
+    ASSERT(Busy);
     Accepted = Received = 0;
     Link.mtu = 1500;
     ip_data.current_input_netif = ip_data.current_netif = &Link;
@@ -267,7 +267,37 @@ TestMptcpPackets(void)
     Deliver(0);
     Deliver(0);
     REQUIRE(!Count && !Client->unacked && !Sibling->unacked);
-    Client->snd_wnd = Sibling->snd_wnd = 32;
+    if (!FailPrimary)
+        Sibling->snd_wnd = 32;
+    else
+    {
+        tcpwnd_size_t Window = Sibling->snd_wnd;
+
+        Sibling->snd_wnd = 0;
+        REQUIRE(tcp_write(Client, "lmnop", 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 1 && Option(0, 2, 26));
+        REQUIRE(((struct tcp_hdr *)Wire[0].Packet->payload)->src == lwip_htons(Port));
+        pbuf_free(Wire[--Count].Packet);
+        Sibling->snd_wnd = Window;
+        Client->nrtx = Server->nrtx = TCP_MAXRTX;
+        tcp_slowtmr();
+        REQUIRE(Client == Sibling && Server == Other && Accepted == 1);
+        REQUIRE(MpTcpPort(Client, 0) == Port && MpTcpPort(Server, 1) == Port);
+        REQUIRE(MpTcpPort(Client, 1) == 443 && MpTcpPort(Server, 0) == 443);
+        REQUIRE(MpTcpEstablished(Client) && MpTcpEstablished(Server) && Ports == 1);
+        tcp_fasttmr();
+        REQUIRE(Count == 1 && Option(0, 2, 26));
+        REQUIRE(((struct tcp_hdr *)Wire[0].Packet->payload)->src == lwip_htons(Sibling->local_port));
+        Deliver(0);
+        REQUIRE(Received == 16 && RtlEqualMemory(Bytes, "abcdefghijklmnop", 16));
+        if (!Count)
+            REQUIRE(tcp_send_empty_ack(Server) == ERR_OK);
+        REQUIRE(Count == 1 && Option(0, 2, 12));
+        Deliver(0);
+        REQUIRE(!Count && !Client->unacked && !MpTcpDeferFin(Client));
+        REQUIRE(Server->rcv_wnd == TCP_WND_MAX(Server));
+    }
+    Client->snd_wnd = 32;
     REQUIRE(tcp_write(Client, Data, sizeof(Data), TCP_WRITE_FLAG_COPY) == ERR_OK);
     ok(Count != 0, "no progress with a short receive window\n");
 Cleanup:
@@ -275,7 +305,7 @@ Cleanup:
         pbuf_free(Wire[--Count].Packet);
     if (Bound)
         tcp_abandon(Bound, 0);
-    if (Client && Client->state == CLOSED)
+    if (!Sibling && Client && Client->state == CLOSED)
         tcp_abandon(Client, 0);
     while (tcp_active_pcbs)
         tcp_abandon(tcp_active_pcbs, 0);
@@ -286,5 +316,17 @@ Cleanup:
     Client = Server = NULL;
     ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
     ok(!Allocations, "%u live allocations\n", Allocations);
+}
+
+void
+TestMptcpPackets(void)
+{
+    if (InterlockedCompareExchange(&Busy, 1, 0))
+    {
+        ok(FALSE, "packet fixture is in use\n");
+        return;
+    }
+    ExercisePaths(0);
+    ExercisePaths(1);
     InterlockedExchange(&Busy, 0);
 }
