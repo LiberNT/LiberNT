@@ -11,7 +11,12 @@ def prepare(args):
     jobs = {"query": generate(argparse.Namespace(tool="query"))}
     common = {"os": "libernt", "disposable": False, "case": None}
     for profile in args.portable:
-        tool, mode = ("fs", "quiet") if profile == "fs" else ("sqlite", profile)
+        if profile == "fs":
+            tool, mode = "fs", "quiet"
+        elif profile == "traffic":
+            tool, mode = "traffic", "loopback"
+        else:
+            tool, mode = "sqlite", profile
         jobs[profile] = generate(
             argparse.Namespace(tool=tool, mode=mode, run_id=profile, **common)
         )
@@ -52,7 +57,7 @@ def prepare(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("directory", type=Path, help="a new kit directory")
-    ap.add_argument("--portable", nargs="+", choices=["wal", "crash", "fs"], default=[])
+    ap.add_argument("--portable", nargs="+", choices=["wal", "crash", "fs", "traffic"], default=[])
     ap.add_argument("--apps", nargs="+", default=[], help="Win11 self-testing EXEs")
     ap.add_argument("--layer", choices=["basics", "lowres", "cuzz"], default="basics")
     ap.add_argument("--disposable", action="store_true")
