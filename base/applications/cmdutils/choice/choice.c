@@ -54,8 +54,8 @@ typedef struct _KEY_READER
 static WCHAR
 FoldKey(_In_ WCHAR Key)
 {
-    if (!Options[OptionCase].Present)
-        CharUpperBuffW(&Key, 1);
+    if (!Options[OptionCase].Present && Key >= L'a' && Key <= L'z')
+        Key -= L'a' - L'A';
     return Key;
 }
 
@@ -76,7 +76,8 @@ FindKey(_In_ WCHAR Key)
 static BOOL
 IsKeyAllowed(_In_ WCHAR Key)
 {
-    return (Key >= L'a' && Key <= L'z') || (Key >= L'A' && Key <= L'Z') || (Key >= L'0' && Key <= L'9') || Key >= 128;
+    return (Key >= L'a' && Key <= L'z') || (Key >= L'A' && Key <= L'Z') || (Key >= L'0' && Key <= L'9') ||
+           (Key >= 0x7f && Key != 0xa0);
 }
 
 static BOOL
@@ -119,9 +120,13 @@ CheckTimeout(_Out_ PLONG Seconds)
     if (!Options[OptionTimeout].Present)
         return Fail(IDS_DEFAULT_ALONE, TRUE);
 
+    Text += wcsspn(Text, L" \t");
+    if (!*Text)
+        return Fail(IDS_TIMEOUT_EMPTY, FALSE);
+
     _set_errno(0);
     *Seconds = wcstol(Text, &End, 10);
-    if (End == Text || *End || errno == ERANGE)
+    if (End == Text || errno == ERANGE || End[wcsspn(End, L" \t")])
         return Fail(IDS_TIMEOUT_INVALID, FALSE);
     if (*Seconds < 0 || *Seconds > MAX_SECONDS)
         return Fail(IDS_TIMEOUT_RANGE, TRUE);

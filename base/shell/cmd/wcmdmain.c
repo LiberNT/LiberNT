@@ -2632,6 +2632,25 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     WCMD_parse(parms_start, quals, param1, param2);
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_BREAK)
+    {
+        const WCHAR *p;
+        BOOL quoted = FALSE;
+
+        for (p = parms_start; *p; ++p)
+        {
+            if (*p == L'"')
+                quoted = !quoted;
+            else if (!quoted && *p == L'/' && p[1 + wcsspn(p + 1, L" \t")] == L'?')
+            {
+                WCMD_output_asis(WCMD_LoadMessage(WCMD_BREAK));
+                return ERROR_INVALID_FUNCTION;
+            }
+        }
+        return NO_ERROR;
+    }
+#endif
     if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
     {
         /* this is a help request for a builtin program */
@@ -2699,11 +2718,6 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     case WCMD_REM:
         return_code = NO_ERROR;
         break;
-#ifdef __LIBERNT__
-    case WCMD_BREAK:
-        return_code = NO_ERROR;
-        break;
-#endif
     case WCMD_REN:
     case WCMD_RENAME:
         return_code = WCMD_rename();
@@ -2753,7 +2767,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_pushd(parms_start);
         break;
     case WCMD_POPD:
-        return_code = WCMD_popd();
+        return_code = WCMD_popd(parms_start);
         break;
     case WCMD_ASSOC:
         return_code = WCMD_assoc(parms_start, TRUE);

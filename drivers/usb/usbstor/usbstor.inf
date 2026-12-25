@@ -53,6 +53,7 @@ GenericBulkOnlyTransport.DeviceDesc = "USB Storage device"
 [Strings.0404]
 GenericMfg = "（標準 USB 裝置）"
 GenericBulkOnlyTransport.DeviceDesc = "USB 儲存裝置"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 GenericMfg = "(Generická USB zařízení)"
@@ -109,6 +110,7 @@ GenericBulkOnlyTransport.DeviceDesc = "USB atminties įrenginys"
 [Strings.0804]
 GenericMfg = "（通用 USB 设备）"
 GenericBulkOnlyTransport.DeviceDesc = "USB 存储设备"
+ReactOS = "LiberNT 项目"
 
 [Strings.0c04]
 GenericMfg = "（標準 USB 裝置）"

@@ -88,17 +88,36 @@ FinishTool(PPROCESS_INFORMATION Process)
     return Result;
 }
 
-DWORD
-RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
+static DWORD
+RunToolWithStdinFlags(PCWSTR Tool, PCWSTR Arguments, HANDLE Input, DWORD Flags)
 {
     HANDLE Out = CreateStream(NULL), Error = CreateStream(NULL);
     PROCESS_INFORMATION Process;
     DWORD Result = MAXDWORD;
 
-    if (StartTool(Tool, Arguments, Input, Out, Error, CREATE_NO_WINDOW, &Process))
+    if (StartTool(Tool, Arguments, Input, Out, Error, Flags, &Process))
         Result = FinishTool(&Process);
     OutputLength = ReadStream(Out, Output, sizeof(Output));
     ReadStream(Error, Errors, sizeof(Errors));
+    return Result;
+}
+
+DWORD
+RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
+{
+    return RunToolWithStdinFlags(Tool, Arguments, Input, CREATE_NO_WINDOW);
+}
+
+DWORD
+RunToolBytesWithFlags(PCWSTR Tool, const VOID *Input, DWORD Size, DWORD Flags)
+{
+    HANDLE In = CreateStreamBytes(Input, Size);
+    DWORD Result;
+
+    if (In == INVALID_HANDLE_VALUE)
+        return MAXDWORD;
+    Result = RunToolWithStdinFlags(Tool, L"", In, Flags);
+    CloseHandle(In);
     return Result;
 }
 

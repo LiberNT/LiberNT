@@ -10,6 +10,10 @@
 
 #define RTL_REVISION_8139_CPLUS 0x20
 #define RTL_TX_REPEAT 100
+#define RTL_TX_WAIT_STALLS 10000
+
+C_ASSERT(RTL_TX_REPEAT > 0);
+C_ASSERT(RTL_TX_REPEAT < RTL_TX_WAIT_STALLS);
 
 static
 UCHAR
@@ -878,7 +882,7 @@ RtlShutdownController(
     PRTL_ADAPTER Adapter = Context;
     ULONG i, Index;
 
-    for (i = 0; i < 10000; i++)
+    for (i = 0; i < RTL_TX_WAIT_STALLS; i++)
     {
         for (Index = 0; Index < RTL_TX_COUNT; Index++)
         {
@@ -889,9 +893,9 @@ RtlShutdownController(
         if (Index == RTL_TX_COUNT)
             break;
 
-        RtlStall(10);
-        if (i % RTL_TX_REPEAT == RTL_TX_REPEAT - 1)
+        if (i && i % RTL_TX_REPEAT == 0)
             RtlRequestTransmit(Adapter);
+        RtlStall(10);
     }
 
     RtlWrite8(Adapter, RTL_REG_CR, 0);
@@ -1011,17 +1015,17 @@ RtlSendTxPacket(
     if (Handle & TRANSMIT_ASYNC)
         return STATUS_SUCCESS;
 
-    for (i = 0; i < 10000; i++)
+    for (i = 0; i < RTL_TX_WAIT_STALLS; i++)
     {
         if (!(Adapter->TxRing[Index].Flags & RTL_DESC_OWN))
             return STATUS_SUCCESS;
 
-        RtlStall(10);
-        if (i % RTL_TX_REPEAT == RTL_TX_REPEAT - 1)
+        if (i && i % RTL_TX_REPEAT == 0)
             RtlRequestTransmit(Adapter);
+        RtlStall(10);
     }
 
-    return STATUS_IO_TIMEOUT;
+    return (Adapter->TxRing[Index].Flags & RTL_DESC_OWN) ? STATUS_IO_TIMEOUT : STATUS_SUCCESS;
 }
 
 PVOID

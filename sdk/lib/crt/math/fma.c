@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <errno.h>
 #include <float.h>
 #include <math.h>
 #include "libm.h"
@@ -22,6 +23,66 @@ static inline int a_clz_64(uint64_t x)
 
 #define ASUINT64(x) ((union {double f; uint64_t i;}){x}).i
 #define ZEROINFNAN (0x7ff-0x3ff-52-1)
+#ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
+#define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
+#endif
+#ifndef FMA_USE_FMA3_HARDWARE_STATE
+#define FMA_USE_FMA3_HARDWARE_STATE 0
+#endif
+#ifndef FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+#define FMA_HARDWARE_ABSENT_NAN_UNQUIETED 0
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+extern int __use_fma3_lib;
+static inline int fma_second_quiet_nan_precedence(void)
+{
+	return __use_fma3_lib != 0;
+}
+#else
+static inline int fma_second_quiet_nan_precedence(void)
+{
+	return 0;
+}
+#endif
+#if !FMA_USE_RUNTIME_FMA3_PRECEDENCE && FMA_USE_FMA3_HARDWARE_STATE
+extern int __fma3_is_available;
+static inline int fma_hardware_fma3_absent(void)
+{
+	return __fma3_is_available == 0;
+}
+#elif !FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_hardware_fma3_absent(void)
+{
+	return 0;
+}
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_fma3_fallback(void)
+{
+	return __use_fma3_lib == 0;
+}
+#else
+static inline int fma_fma3_fallback(void)
+{
+	return fma_hardware_fma3_absent();
+}
+#endif
+
+static inline int fma_quiet_nan(double x)
+{
+	uint64_t u = ASUINT64(x);
+	return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+		(u & 0x000fffffffffffffULL) != 0 &&
+		(u & 0x0008000000000000ULL) != 0;
+}
+
+static inline int fma_signaling_nan(double x)
+{
+	uint64_t u = ASUINT64(x);
+	return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+		(u & 0x000fffffffffffffULL) != 0 &&
+		(u & 0x0008000000000000ULL) == 0;
+}
 
 struct num { uint64_t m; int e; int sign; };
 
@@ -64,19 +125,60 @@ double __cdecl fma(double x, double y, double z)
 {
 	/* normalize so top 10bits and last bit are 0 */
 	struct num nx, ny, nz;
+#if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+	if (fma_fma3_fallback()) {
+		if (isnan(x))
+			return x;
+		if (isnan(y))
+			return y;
+		if (isnan(z))
+			return z;
+	}
+#endif
 	nx = normalize(x);
 	ny = normalize(y);
 	nz = normalize(z);
 
 	if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) {
-		double r = x * y + z;
-		if (!isnan(x) && !isnan(y) && !isnan(z) && isnan(r)) errno = EDOM;
-		return r;
+		if (fma_quiet_nan(x) && fma_quiet_nan(y)) {
+			if (fma_signaling_nan(z))
+				fp_force_eval(z + 0.0);
+			return fma_second_quiet_nan_precedence() ? y : x;
+		}
+		if (fma_quiet_nan(z) && !fma_signaling_nan(x) && !fma_signaling_nan(y) &&
+			((isinf(x) && y == 0.0) || (x == 0.0 && isinf(y))))
+			return z;
+		double xy = x * y;
+		if (isnan(xy)) {
+			/* A NaN multiplicand already chose xy; do not let z replace it. */
+			if (isnan(x) || isnan(y)) {
+				if (fma_signaling_nan(z))
+					fp_force_eval(z + 0.0);
+				return xy;
+			}
+			/* Windows propagates z's NaN over the invalid product's NaN on every
+			 * architecture; select it explicitly rather than depending on the
+			 * compiled operand order of x*y+z. */
+			if (isnan(z))
+				return z + 0.0;
+			if (fma_fma3_fallback()) {
+				fp_force_eval(xy);
+				errno = EDOM;
+				return __DOUBLE_FROM_BITS(0x7ff8000000000000ULL);
+			}
+		}
+		double sum = xy + z;
+		if (fma_fma3_fallback() && isinf(xy) && isinf(z) &&
+			signbit(xy) != signbit(z)) {
+			fp_force_eval(sum);
+			errno = EDOM;
+			return __DOUBLE_FROM_BITS(0x7ff8000000000000ULL);
+		}
+		return sum;
 	}
 	if (nz.e >= ZEROINFNAN) {
 		if (nz.e > ZEROINFNAN) { /* z==0 */
 			double r = x * y;
-			if (!isnan(x) && !isnan(y) && isnan(r)) errno = EDOM;
 			if (r == 0.0 && x != 0.0 && y != 0.0 && isfinite(x) && isfinite(y))
 				return r;
 			return r + z;

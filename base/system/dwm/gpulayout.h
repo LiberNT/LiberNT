@@ -52,3 +52,11 @@ DwmGpuOutputNeedsSoftwareRenderer(BOOL AdapterTypeKnown, BOOL RenderSupported, B
 {
     return !HasDriver || (AdapterTypeKnown && !RenderSupported);
 }
+
+static __inline const char *
+DwmGpuBackendName(BOOL Software, BOOL RenderSupported)
+{
+    if (Software)
+        return "software";
+    return RenderSupported ? "hardware" : "unknown";
+}

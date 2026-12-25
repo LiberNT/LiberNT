@@ -44,6 +44,9 @@ WsNcEntryDelete(IN PNSCATALOG_ENTRY CatalogEntry)
         CatalogEntry->Provider = NULL;
     }
 
+    if (CatalogEntry->ProviderName)
+        HeapFree(WsSockHeap, 0, CatalogEntry->ProviderName);
+
     /* Delete us */
     HeapFree(WsSockHeap, 0, CatalogEntry);
 }

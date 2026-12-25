@@ -58,3 +58,13 @@ NDISUIO_HelpText = "A driver that supports the NDIS Usermode I/O Protocol."
 [Strings.0409]
 NDISUIO_DisplayName = "NDIS Benutzermodus E/A Protokoll"
 NDISUIO_HelpText = "Ein Treiber, der das NDIS Benutzermodus E/A Protokoll unterstützt."
+
+[Strings.0804]
+ReactOS = "LiberNT 项目"
+NDISUIO_DisplayName = "NDIS 用户模式 I/O 协议"
+NDISUIO_HelpText = "支持 NDIS 用户模式 I/O 协议的驱动程序。"
+
+[Strings.0404]
+ReactOS = "LiberNT 專案"
+NDISUIO_DisplayName = "NDIS 使用者模式 I/O 通訊協定"
+NDISUIO_HelpText = "支援 NDIS 使用者模式 I/O 通訊協定的驅動程式。"

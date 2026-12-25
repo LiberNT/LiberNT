@@ -32,6 +32,7 @@ LegacyDriverClassName = "Non-Plug and Play Drivers"
 
 [Strings.0404]
 LegacyDriverClassName = "非隨插即用驅動程式"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 LegacyDriverClassName = "Zařízení nepodporující Plug and Play"
@@ -59,3 +60,7 @@ LegacyDriverClassName = "Controladores incompativeis com PnP"
 
 [Strings.0C04]
 LegacyDriverClassName = "非隨插即用驅動程式"
+
+[Strings.0804]
+ReactOS = "LiberNT 项目"
+LegacyDriverClassName = "非即插即用驱动程序"
