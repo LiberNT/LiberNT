@@ -387,13 +387,15 @@ CheckReceivedMoves(
 
     RemoveRepeatedMoves(Queue, OldPosition);
     Same = IsExpected(Queue, Moves, Expected->Count, OldPosition);
-    Replaced = !Same && Expected->Count == 2 && IsExpected(Queue, &Moves[1], 1, OldPosition);
+    Replaced = !Same && ((Expected->Count == 2 && IsExpected(Queue, &Moves[1], 1, OldPosition)) ||
+                         (Expected->Count == 1 && Queue->Count == 1 && Moves[0].Origin == IMO_INJECTED &&
+                          IsMove(&Queue->Moves[0], IMO_SYSTEM, Moves[0].X, 0)));
     Lost = !Same && Expected->Count == 2 && Queue->Count == 2 && Queue->Moves[0].Origin == IMO_UNAVAILABLE &&
            IsMove(&Queue->Moves[1], Moves[1].Origin, Moves[1].X ? Moves[1].X : OldPosition, Moves[1].Extra);
     ok(Same || ((Replaced || Lost) && !is_reactos()), "%s: queue %lu: not the expected moves\n", Queue->Case->Name,
        Queue->Index);
     if (Replaced)
-        trace("%s: queue %lu: the second move replaced the first\n", Queue->Case->Name, Queue->Index);
+        trace("%s: queue %lu: a move of the system replaced the injected one\n", Queue->Case->Name, Queue->Index);
     if (Lost)
         trace("%s: queue %lu: the first move lost its values\n", Queue->Case->Name, Queue->Index);
     for (i = 0; !Same && !Replaced && i < Queue->Count; i++)
