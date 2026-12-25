@@ -12,6 +12,10 @@
 #define NDEBUG
 #include <debug.h>
 
+/* Allow for slow entry and clock granularity well beyond the 25 ms poll.
+ * This limits the age of a suspect readout, not the time spent waiting. */
+#define PCI_RECENT_POWER_DOWN_100NS (100ULL * 10000)
+
 /**
  * @brief Set the PCI PM capability D-state for a device.
  *
@@ -52,6 +56,9 @@ PciSetPowerLevel(
     Pmcsr = (Pmcsr & ~(USHORT)0x3) | DStateBits;
 
     PciWriteDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
+
+    if (DeviceState != PowerDeviceD0)
+        Device->LowPowerWriteTime = KeQueryInterruptTime();
 
     DPRINT("PciSetPowerLevel: Bus %lu Dev %lu Func %lu -> D%d (PMCSR=0x%04x)\n",
            Device->BusNumber,
@@ -116,7 +123,7 @@ PciGetPowerLevel(
  * is about to enter D3, in which case I/O and memory decoding are disabled and
  * the BAR windows the start is about to program can never be reached.
  *
- * For a tracked low-power state, wait for entry to become visible before
+ * For a recent low-power write, wait for entry to become visible before
  * requesting platform D0. Otherwise _PS0 could restore D0 and erase the
  * evidence that entry completed. If platform power alone restores D0,
  * refresh the configuration without another write. Otherwise request D0
@@ -143,6 +150,7 @@ PciPdoEnsureD0ForStart(
     NTSTATUS AcpiStatus;
     BOOLEAN TrackedLow;
     BOOLEAN WasLow;
+    ULONGLONG ReadTime;
     ULONG Attempt;
 
     *Woke = FALSE;
@@ -152,8 +160,13 @@ PciPdoEnsureD0ForStart(
     TrackedLow = TrackedPowerState == PowerDeviceD1 ||
                  TrackedPowerState == PowerDeviceD2 ||
                  TrackedPowerState == PowerDeviceD3;
+    /* A disabled PDO can retain D3 across system sleep even though the
+     * function came back in D0. Sample time before reading PMCSR so that
+     * preemption after the read cannot age a transient D0 into a real one. */
+    ReadTime = KeQueryInterruptTime();
     HwState = PciGetPowerLevel(Device);
-    if (Device->PmCapability && TrackedLow && HwState == PowerDeviceD0)
+    if (Device->PmCapability && TrackedLow && HwState == PowerDeviceD0 &&
+        ReadTime - Device->LowPowerWriteTime < PCI_RECENT_POWER_DOWN_100NS)
     {
         /* The bus driver powered this device down and the readout still
          * reports D0: the entry into the low-power state is either still in
@@ -224,7 +237,8 @@ PciPdoEnsureD0ForStart(
     HwState = PciGetPowerLevel(Device);
     if (HwState == PowerDeviceD0)
     {
-        *Woke = WasLow;
+        /* A reset during sleep can invalidate the cached header too. */
+        *Woke = TrackedLow || WasLow;
         return STATUS_SUCCESS;
     }
 

@@ -32,6 +32,11 @@
 
 static uint64_t g_VtimeUs;
 
+static ULONGLONG KeQueryInterruptTime(void)
+{
+    return g_VtimeUs * 10;
+}
+
 /* ---------- emulated PCI configuration space ---------- */
 
 #define PM_CAP_OFFSET 0x50
@@ -536,8 +541,58 @@ static void TestPlatformWake(uint64_t StartUs)
           "wait only for pending D3 entry, never for D3 after platform wake");
 }
 
+/* A disabled device can lose power during sleep and return in D0
+ * without the PDO receiving a device power IRP to update tracked D3. */
+static void TestResumeInD0(uint64_t AgeUs)
+{
+    BOOLEAN Woke;
+    uint64_t StartUs;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_VtimeUs = 500000000;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs += AgeUs;
+    EmuAdvance();
+    CHECK(EmuHwDState() == EMU_D3 && g_PendingDState == -1, "D3 completed before resume");
+    g_CurrentDState = EMU_D0;
+    StartUs = g_VtimeUs;
+
+    Woke = CheckedWake(PowerDeviceD3);
+    CHECK(Woke, "refresh configuration after a reset during sleep");
+    CHECK(g_VtimeUs == StartUs, "do not wait for stale D3 after resume");
+    CHECK(g_AcpiCalls == 1 && g_AcpiFlags == ACPI_PCI_SET_POWER_FLAG_FORCE,
+          "restore platform power despite the D0 readout");
+    CHECK(!g_D0WriteCount, "no redundant D0 write after resume");
+}
+
+static void TestRecentPowerDownAfterResume(void)
+{
+    BOOLEAN Woke;
+
+    EmuReset();
+    EmuSetupDevice();
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs += 60000000;
+    EmuAdvance();
+    CHECK(CheckedWake(PowerDeviceD3), "old D3 still needs a wake when hardware remains low");
+    CHECK(g_D0WriteCount == 1, "wake settled D3 through PMCSR");
+
+    g_EntryTimeUs = 150000;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs += 99000;
+    EmuAdvance();
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
+          "a new power-down renews the entry guard even at high uptime");
+    CHECK(!Woke && g_AcpiCalls == 1 && g_D0WriteCount == 1,
+          "do not wake over the second pending entry");
+}
+
 int main(void)
 {
+    TestResumeInD0(60000000);
+    TestResumeInD0(100000);
+    TestRecentPowerDownAfterResume();
     TestPlatformWake(10000);
     TestPlatformWake(1000);
     TestInFlightPowerDown();
