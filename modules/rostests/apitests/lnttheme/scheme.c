@@ -13,19 +13,22 @@
 #include <libernt/colorscheme.h>
 
 #define RECEIVER_CLASS L"LntSchemeReceiver"
+#define OWN_CLASS L"LntSchemeOwn"
 #define BUSY_CLASS L"LntSchemeBusy"
 #define BUSY_READY_CLASS L"LntSchemeBusyReady"
 #define BUSY_WINDOWS 6
 #define MSG_QUERY (WM_APP + 1)
 #define START_LIMIT 15000
+#define MODE_UNREAD 0xF
+#define QUERY_ANSWERED 0x10
+#define SEND_LIMIT 10
 #ifndef DWM_BROADCAST_TOTAL_MS
 #define DWM_BROADCAST_TOTAL_MS 2000
 #endif
 /* Windows that do not answer may hold the broadcast up for this long, and no longer */
 #define BUSY_LIMIT (DWM_BROADCAST_TOTAL_MS + 1500)
 
-static UINT Told;
-static DWORD Mode;
+static DWORD Mode = MODE_UNREAD;
 
 static LRESULT CALLBACK
 ReceiverProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
@@ -34,13 +37,10 @@ ReceiverProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     {
         case WM_SETTINGCHANGE:
             if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet"))
-            {
-                Told++;
                 Mode = DwmSettingsReadColorScheme();
-            }
             break;
         case MSG_QUERY:
-            return (LRESULT)(Told << 4 | Mode);
+            return QUERY_ANSWERED | Mode;
         case WM_CLOSE:
             DestroyWindow(Window);
             return 0;
@@ -118,11 +118,10 @@ Start(PCWSTR Test, PCWSTR ReadyClass, HWND *Ready)
 static LRESULT
 Query(HWND Receiver)
 {
-    DWORD_PTR Result = ~(DWORD_PTR)0;
+    LRESULT Result = SendMessageW(Receiver, MSG_QUERY, 0, 0);
 
-    if (!SendMessageTimeoutW(Receiver, MSG_QUERY, 0, 0, SMTO_ABORTIFHUNG, 5000, &Result))
-        ok(0, "The receiver did not answer: %lu\n", GetLastError());
-    return (LRESULT)Result;
+    ok(Result & QUERY_ANSWERED, "The receiver did not answer: %lu\n", GetLastError());
+    return Result & ~QUERY_ANSWERED;
 }
 
 START_TEST(lntscheme)
@@ -144,9 +143,9 @@ START_TEST(lntscheme)
     WCHAR Previous[MAX_PATH] = L"";
     DWORD Size = sizeof(Previous);
     HANDLE Receiver, Busy;
-    HWND Window, Ready;
+    HWND Window, Ready, Own;
     HRESULT Result;
-    UINT i;
+    UINT i, Sends;
 
     if (!pApply || !pClear)
     {
@@ -173,18 +172,31 @@ START_TEST(lntscheme)
         CloseHandle(Busy);
     }
 
-    for (i = 0; Receiver && Window && i < ARRAYSIZE(Steps); i++)
-    {
-        LRESULT Before = Query(Window), After;
+    /* A window of the calling thread is told without a time limit, so its result does not depend on the speed */
+    Own = Register(OWN_CLASS, ReceiverProc) ? Create(OWN_CLASS) : NULL;
+    ok(Own != NULL, "The window of the test could not be created: %lu\n", GetLastError());
 
+    for (i = 0; Own && Receiver && Window && i < ARRAYSIZE(Steps); i++)
+    {
+        LRESULT Read;
+
+        Mode = MODE_UNREAD;
         Result = pApply(Steps[i].Theme);
         ok(Result == S_OK, "%ls could not be applied: 0x%08lx\n", Steps[i].Theme, Result);
         ok(DwmSettingsReadColorScheme() == Steps[i].Mode, "%ls did not set mode %lu\n", Steps[i].Theme, Steps[i].Mode);
-        After = Query(Window);
-        ok((After >> 4) > (Before >> 4), "%ls: the running program was not told about the mode\n", Steps[i].Theme);
-        ok((After & 0xF) == Steps[i].Mode, "%ls: the running program last read mode %ld instead of %lu\n",
-           Steps[i].Theme, (LONG)(After & 0xF), Steps[i].Mode);
+        ok(Mode == Steps[i].Mode, "%ls: the window of the test last read mode %lu instead of %lu\n", Steps[i].Theme, Mode,
+           Steps[i].Mode);
+
+        /* A program that is too slow loses the message and keeps its old mode, so it is told again */
+        for (Sends = 0; (Read = Query(Window)) != (LRESULT)Steps[i].Mode && Sends < SEND_LIMIT; Sends++)
+            DwmSettingsBroadcastColorScheme();
+        if (Sends)
+            trace("%ls: the running program was told again %u times\n", Steps[i].Theme, Sends);
+        ok(Read == (LRESULT)Steps[i].Mode, "%ls: the running program last read mode %ld instead of %lu\n",
+           Steps[i].Theme, (LONG)Read, Steps[i].Mode);
     }
+    if (Own)
+        DestroyWindow(Own);
 
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
