@@ -108,7 +108,10 @@ struct lwip_callback_msg
 
 unsigned int HostChecks, HostCheckFailures;
 const ip_addr_t ip_addr_any = {0};
+#ifndef REAL_TCP_INPUT
 struct tcp_pcb *tcp_input_pcb;
+void tcp_trigger_input_pcb_close(void) { abort(); }
+#endif
 static int QueueEntryLookasideList;
 static WFP_SHIM_STREAM_ACTION Answer;
 static int Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
@@ -181,7 +184,6 @@ static void ExFreeToNPagedLookasideList(int *List, PVOID Entry)
 
 struct netif *ip4_route(const ip4_addr_t *Address) { return NULL; }
 struct netif *netif_get_by_index(u8_t Index) { return NULL; }
-void tcp_trigger_input_pcb_close(void) { abort(); }
 void tcp_timer_needed(void) { }
 void LibTCPInitialRto(struct tcp_pcb *Pcb) { }
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
