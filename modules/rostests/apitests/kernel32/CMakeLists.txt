@@ -213,6 +213,7 @@ list(APPEND SOURCE
     SharedMemoryTransfer.c
     MapFlush.c
     StarvationBoost.c
+    DeleteTimerQueueTimer.c
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
