@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    Contracts.c
     CorBindToRuntimeEx.c
     Mono.c
     Runtime.c

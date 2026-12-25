@@ -2205,6 +2205,23 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
         }
     }
 
+#ifdef __LIBERNT__
+    pathA = NULL;
+    if (libernt_find_contract(assemblyname, culture, have_token ? tokenW : NULL, private_path,
+                              assemblies_path, path, ARRAY_SIZE(path)))
+        pathA = WtoA(path);
+    if (pathA)
+    {
+        result = mono_assembly_open(pathA, &stat);
+        free(pathA);
+        if (result)
+        {
+            *flags |= WINE_PRELOAD_SET_GAC;
+            goto done;
+        }
+    }
+#endif
+
     if ((search_flags & ASSEMBLY_SEARCH_PRIVATEPATH) == 0)
     {
         TRACE("skipping AppDomain search path due to override setting\n");
