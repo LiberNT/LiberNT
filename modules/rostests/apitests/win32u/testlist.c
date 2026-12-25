@@ -46,6 +46,8 @@ extern void func_SetDIBitsFormats(void);
 //extern void func_NtUserCallNoParam(void);
 //extern void func_NtUserCallOneParam(void);
 extern void func_ClassWindowBytes(void);
+extern void func_DesktopWindowCalls(void);
+extern void func_DesktopWindowCallsChild(void);
 extern void func_MenuWindowCalls(void);
 extern void func_MenuWindowProcChange(void);
 extern void func_NotifyWinEventCall(void);
@@ -126,6 +128,8 @@ const struct test winetest_testlist[] =
     //{ "NtUserCallNoParam", func_NtUserCallNoParam },
     //{ "NtUserCallOneParam", func_NtUserCallOneParam },
     { "ClassWindowBytes", func_ClassWindowBytes },
+    { "DesktopWindowCalls", func_DesktopWindowCalls },
+    { "DesktopWindowCallsChild", func_DesktopWindowCallsChild },
     { "MenuWindowCalls", func_MenuWindowCalls },
     { "MenuWindowProcChange", func_MenuWindowProcChange },
     { "NotifyWinEventCall", func_NotifyWinEventCall },
