@@ -30,7 +30,7 @@ add_library(lnttheme MODULE
 
 set_property(TARGET lnttheme PROPERTY CXX_STANDARD 17)
 set_property(TARGET lnttheme PROPERTY CXX_STANDARD_REQUIRED ON)
-set_target_cpp_properties(lnttheme WITH_EXCEPTIONS WITH_RTTI)
+set_target_cpp_properties(lnttheme WITH_EXCEPTIONS WITH_RTTI WITH_UCRT)
 set_module_type(lnttheme win32dll UNICODE)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(lnttheme PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libstdcxx_libernt.h>")

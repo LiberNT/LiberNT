@@ -785,7 +785,9 @@ extern _CRTIMP int _commode;
     _Inout_ FILE *_File);
 
   _Check_return_
+#ifndef __cplusplus
   _CRTIMP
+#endif
   wint_t
   __cdecl
   getwchar(void);
@@ -799,7 +801,9 @@ extern _CRTIMP int _commode;
     _Inout_ FILE *_File);
 
   _Check_return_opt_
+#ifndef __cplusplus
   _CRTIMP
+#endif
   wint_t
   __cdecl
   putwchar(

@@ -20,6 +20,10 @@
 #ifdef __BORLANDC__
 #include <fstream.h>
 #else
+#include <cstdlib>
+#if defined(_LIBCPP_VERSION) && defined(DEFINED_localeinfo_struct)
+extern "C" _CRTIMP float __cdecl _strtof_l(const char *, char **, _locale_t);
+#endif
 #include <fstream>
 #endif
 
