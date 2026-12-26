@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="240" viewBox="0 0 960 240">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#35d0ba"/><stop offset="1" stop-color="#2878d8"/></linearGradient></defs>
+  <rect width="960" height="240" rx="28" fill="#101a2b"/>
+  <rect x="32" y="32" width="176" height="176" rx="34" fill="#172840"/>
+  <path d="M76 64h30v92h76v30H76z" fill="url(#g)"/><path d="M135 64h47v30h-47z" fill="#f2f6fc"/>
+  <text x="250" y="139" font-family="Arial,sans-serif" font-size="92" font-weight="700" fill="#f2f6fc">Long<tspan fill="#35d0ba">Os</tspan></text>
+  <text x="258" y="184" font-family="Arial,sans-serif" font-size="24" letter-spacing="5" fill="#a9bbd2">AN INDEPENDENT NT OPERATING SYSTEM</text>
+</svg>
