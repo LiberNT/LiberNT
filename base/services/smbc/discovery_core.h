@@ -547,19 +547,19 @@ SmbcWsdProbeStart(SMBC_WSD_PROBE *Probe, const char *MessageId)
 static inline void
 SmbcWsdProbeEnd(SMBC_WSD_PROBE *Probe)
 {
-    Probe->State = Probe->Count != 0 ? SMBC_WSD_RESOLVING : SMBC_WSD_DONE;
-    Probe->Next = 0;
+    Probe->State = Probe->Next < Probe->Count ? SMBC_WSD_RESOLVING : SMBC_WSD_DONE;
 }
 
 /* the next match to send the Get for; 1 with *Match, 0 when the cycle is done */
 static inline int
 SmbcWsdProbeNext(SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH **Match)
 {
-    if (Probe->State != SMBC_WSD_RESOLVING)
+    if (Probe->State != SMBC_WSD_PROBING && Probe->State != SMBC_WSD_RESOLVING)
         return 0;
     if (Probe->Next >= Probe->Count)
     {
-        Probe->State = SMBC_WSD_DONE;
+        if (Probe->State == SMBC_WSD_RESOLVING)
+            Probe->State = SMBC_WSD_DONE;
         return 0;
     }
     *Match = &Probe->Matches[Probe->Next++];

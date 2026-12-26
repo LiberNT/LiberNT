@@ -64,6 +64,14 @@ SmbcCallCurrent(VOID)
     return g_CallSlot != TLS_OUT_OF_INDEXES ? TlsGetValue(g_CallSlot) : NULL;
 }
 
+BOOL
+SmbcCallOver(VOID)
+{
+    PSMBC_CALL Call = SmbcCallCurrent();
+
+    return Call != NULL && ReadAcquire((const LONG volatile *)&Call->Cancelled);
+}
+
 VOID
 SmbcWorkerEnter(VOID)
 {
@@ -527,7 +535,6 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     g_CallSlot = TlsAlloc();
     if (g_CallSlot == TLS_OUT_OF_INDEXES || !SmbcEngineStart())
         goto out;
-    SmbcDiscoveryStart();
     SmbcLinkStart();   /* the interface change notifications */
 
     SmbcLog("smbc: starting the redirector, protocol version %lu\n", Version);
@@ -548,10 +555,10 @@ out:
     ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 5000);
     SmbcStopRedirector();
     SmbcLinkStop();
+    SmbcDiscoveryStop();
     SmbcWorkersStop();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
-    SmbcDiscoveryStop();
     SmbcEngineStop();
     if (g_Device != INVALID_HANDLE_VALUE)
     {

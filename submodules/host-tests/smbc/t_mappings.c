@@ -211,6 +211,10 @@ static ULONG CountAll(const LUID *LogonId, ULONG Expected)
     }
 }
 
+static ULONG Searches;
+
+VOID SmbcDiscoverySearch(VOID) { Searches++; }
+
 int main(void)
 {
     WCHAR Command[600];
@@ -317,6 +321,10 @@ int main(void)
     }
     HOST_CHECK(CountAll(&Alice, 300) == 300);
     HOST_CHECK(CountAll(&Bob, 0) == 0);
+
+    CHECK(Alice, L"SEARCH", L"OK|0");
+    HOST_CHECK(Searches == 1);
+    HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"SEARCH", 14));
 
     CHECK(Alice, L"TRAFFIC|NAS", L"TRAFFIC|78187493530|7");
     CHECK(Alice, L"TRAFFIC|other", L"ERR|2250");

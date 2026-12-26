@@ -545,8 +545,12 @@ private:
 
     static BOOL IsSlowFolder(PCIDLIST_ABSOLUTE Pidl)
     {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> Network;
         CComHeapPtr<WCHAR> Name;
 
+        /* the list of the servers waits for a search */
+        if (SUCCEEDED(SHGetFolderLocation(NULL, CSIDL_NETWORK, NULL, 0, &Network)) && ILIsEqual(Pidl, Network))
+            return TRUE;
         return SUCCEEDED(SHGetNameFromIDList(Pidl, SIGDN_DESKTOPABSOLUTEPARSING, &Name)) && LntIsSlowPath(Name);
     }
 

@@ -705,6 +705,7 @@ NPOpenEnum(DWORD dwScope,
     BOOL Servers = FALSE;
     PCWSTR Container = lpNetResource != NULL ? lpNetResource->lpRemoteName : NULL;
     DWORD Error, Total, Resume = 0;
+    ULONG ReplyChars;
 
     if (lphEnum == NULL)
         return WN_BAD_POINTER;
@@ -744,7 +745,11 @@ NPOpenEnum(DWORD dwScope,
     }
     Enum->Servers = Servers;
     if (Servers)
+    {
+        /* without a search the list has what is known already */
+        SmbcCtlExecute(SMBC_CTL_CMD_SEARCH, Enum->Reply, NP_REPLY_CHARS, &ReplyChars);
         Enum->ServerCount = SmbcServersSnapshot(Enum->ServerList, NP_SERVER_LIMIT, &Enum->ServerCount);
+    }
     *lphEnum = (HANDLE)Enum;
     return WN_SUCCESS;
 }

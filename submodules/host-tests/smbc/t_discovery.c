@@ -30,11 +30,14 @@
 
 /* the network: what waits to be read, and a clock that only a wait moves */
 static ULONGLONG Clock;
-static int OpenSockets, Datagrams, Unreachable;
+static int OpenSockets, Datagrams, Unreachable, Deaf;
 static char Datagram[2][4096], Request[8192], Response[8192];
 static size_t ResponseLength, ResponseRead, Piece;
 static BOOL Connecting, Mute;
 
+static BOOL CallOver;
+static ULONGLONG OverAt;
+BOOL SmbcCallOver(VOID) { return CallOver; }
 VOID SmbcLog(const char *Format, ...) { UNREFERENCED_PARAMETER(Format); }
 ULONG WINAPI GetTickCount(VOID) { return (ULONG)Clock; }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
@@ -131,13 +134,15 @@ int WSAAPI select(int Count, fd_set *Read, fd_set *Write, fd_set *Except, const 
     UNREFERENCED_PARAMETER(Count);
     UNREFERENCED_PARAMETER(Except);
     if (Write != NULL)
-        Ready = !Unreachable;
+        Ready = !Unreachable && !Deaf;
     else if (Read->fd_array[0] == PROBE_SOCKET)
         Ready = Datagrams != 0;
     else
         Ready = !Mute;
     if (!Ready)
         Clock += Timeout->tv_sec * 1000 + Timeout->tv_usec / 1000;
+    if (OverAt != 0 && Clock >= OverAt)
+        CallOver = TRUE;
     return Ready;
 }
 
@@ -149,6 +154,8 @@ static void MessageIdOf(const char *Envelope, char *Id)
     memcpy(Id, Start, SMBC_WSD_MESSAGE_ID_SIZE - 1);
     Id[SMBC_WSD_MESSAGE_ID_SIZE - 1] = 0;
 }
+
+static ULONG Probes;
 
 int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, const struct sockaddr *To, int ToLength)
 {
@@ -165,6 +172,7 @@ int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, cons
     /* one names this computer, and the other a name that is somebody else */
     snprintf(Datagram[1], sizeof(Datagram[1]), ANSWER, Id, "127.0.0.1", "nas-two");
     Datagrams = Mute ? 0 : 2;
+    Probes++;
     return Length;
 }
 
@@ -472,12 +480,14 @@ static void TestRemember(void)
         { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "192.0.2.7:5357", L"OFFICE-PC|192.0.2.7|-" },
         { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[2001:db8::7]:5357", L"OFFICE-PC|2001:db8::7|-" },
         { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[fe80::7]:5357", L"OFFICE-PC|-|-" },
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[fe80::7%12]:5357", L"OFFICE-PC|fe80::7%12|-" },
         { ExampleGetResponse, "192.0.2.8:5357", L"NAS-BOX|192.0.2.8|-" },
         { WINDOWS_RESPONSE(""), "192.0.2.9:5357", L"" },
         /* such a name is asked of DNS, and is nothing that a device of the network can claim */
         { WINDOWS_RESPONSE("files.example.com/Domain:EXAMPLE"), "192.0.2.9:5357", L"" },
         { WINDOWS_RESPONSE("192.0.2.1/Workgroup:WORKGROUP"), "192.0.2.9:5357", L"" },
     };
+    SMBC_WSD_SEARCH Search = { NULL, FALSE };
     SMBC_WSD_DEVICE Device;
     size_t i;
 
@@ -486,15 +496,16 @@ static void TestRemember(void)
         Remembered[0] = 0;
         HOST_CHECK(SmbcWsdParseGetResponse(Cases[i].Reply, strlen(Cases[i].Reply), EXAMPLE_ID, &Device) == 0);
         strcpy(Device.Address, Cases[i].Address);
-        SmbcWsdFeed(&Device, NULL);
+        HOST_CHECK(!SmbcWsdFeed(&Device, &Search));
         HOST_CHECK(wcscmp(Remembered, Cases[i].Remembered) == 0);
     }
 }
 
-static void Collect(const SMBC_WSD_DEVICE *Device, void *Context)
+static BOOL Collect(const SMBC_WSD_DEVICE *Device, void *Context)
 {
     HOST_CHECK(Context == Found);
     snprintf(Found + strlen(Found), sizeof(Found) - strlen(Found), "%s=%s;", Device->Computer, Device->Address);
+    return FALSE;
 }
 
 static int Cycle(size_t Bytes, BOOL Silent, ULONG Now)
@@ -511,7 +522,7 @@ static int Cycle(size_t Bytes, BOOL Silent, ULONG Now)
     Clock = Now;
     Datagrams = 0;
     Found[0] = 0;
-    Result = SmbcDiscoveryCycle(&Target, 1, 2000, Collect, Found);
+    Result = SmbcDiscoveryCycle(&Target, 1, 2000, Clock + 7000, FALSE, Collect, Found);
     HOST_CHECK(OpenSockets == 0);
     return Result;
 }
@@ -531,6 +542,138 @@ static void TestCycle(void)
     HOST_CHECK(Cycle(8192, FALSE, (ULONG)-1000) == 2);
 }
 
+static BOOL NoNetwork, Disabled, Locked, OtherAsks;
+
+LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR SubKey, DWORD Options, REGSAM Access, PHKEY Result)
+{
+    HOST_CHECK(Key == HKEY_LOCAL_MACHINE && wcscmp(SubKey, SMBC_DISCOVERY_KEY) == 0);
+    return Disabled ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
+LSTATUS WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
+{
+    if (wcscmp(Name, L"Enabled"))
+        return ERROR_FILE_NOT_FOUND;
+    *(DWORD *)Data = 0;
+    *Size = sizeof(DWORD);
+    return ERROR_SUCCESS;
+}
+
+LSTATUS WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
+
+/* the other one that asks at the same time is the first to get the lock */
+VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock)
+{
+    if (OtherAsks)
+    {
+        OtherAsks = FALSE;
+        SmbcDiscoverySearch();
+    }
+    HOST_CHECK(!Locked);
+    Locked = TRUE;
+}
+
+VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { HOST_CHECK(Locked); Locked = FALSE; }
+
+ULONG WINAPI GetAdaptersAddresses(ULONG Family, ULONG Flags, PVOID Reserved, PIP_ADAPTER_ADDRESSES List, PULONG Size)
+{
+    static struct sockaddr_in Own;
+    static IP_ADAPTER_UNICAST_ADDRESS Unicast;
+
+    HOST_CHECK(*Size >= sizeof(*List));
+    Own.sin_family = AF_INET;
+    Own.sin_addr.s_addr = htonl(0xC0000202);
+    Unicast.Address.lpSockaddr = (LPSOCKADDR)&Own;
+    Unicast.Address.iSockaddrLength = sizeof(Own);
+    memset(List, 0, sizeof(*List));
+    List->OperStatus = NoNetwork ? IfOperStatusDown : IfOperStatusUp;
+    List->IfType = IF_TYPE_ETHERNET_CSMACD;
+    List->FirstUnicastAddress = &Unicast;
+    return ERROR_SUCCESS;
+}
+
+static ULONG Search(ULONG Now, BOOL Twice)
+{
+    Clock = Now;
+    Probes = 0;
+    OtherAsks = Twice;
+    SmbcDiscoverySearch();
+    HOST_CHECK(OpenSockets == 0 && !Locked && !OtherAsks);
+    return Probes;
+}
+
+static ULONG Find(PCWSTR Name, ULONGLONG Now, ULONG Most)
+{
+    Clock = Now;
+    Probes = 0;
+    Remembered[0] = 0;
+    SmbcDiscoveryFind(Name);
+    HOST_CHECK(OpenSockets == 0 && !Locked);
+    HOST_CHECK_MSG(Clock - Now <= Most, "%u ms", (ULONG)(Clock - Now));
+    return Probes;
+}
+
+/* a server that nothing else knows: found at once, and a name that is nowhere holds nobody up for long */
+static void TestFind(void)
+{
+    ULONGLONG Start = Clock + SMBC_WSD_FRESH_MS;
+
+    HOST_CHECK(Find(L"nas-one", Start, 0) == 1);
+    HOST_CHECK(wcscmp(Remembered, L"NAS-ONE|192.0.2.7|-") == 0);
+    HOST_CHECK(Find(L"NAS-one", Clock, 0) == 0);
+    /* that was not the whole list */
+    HOST_CHECK(Search(Clock, FALSE) == 1);
+    HOST_CHECK(Find(L"nas-two", Clock, 0) == 0);
+    /* such names are asked of DNS */
+    Start = Clock + SMBC_WSD_FRESH_MS;
+    HOST_CHECK(Find(L"files.example.com", Start, 0) == 0 && Find(L"fd77::10", Start, 0) == 0);
+    HOST_CHECK(Find(L"nowhere", Start, 1000) == 1);
+    HOST_CHECK(Find(L"nowhere", Clock, 0) == 0);
+    /* a device that answers later is still for the list */
+    HOST_CHECK(Search(Clock, FALSE) == 1 && Search(Clock, FALSE) == 0);
+    /* devices that say nothing more */
+    Deaf = TRUE;
+    HOST_CHECK(Find(L"nas-one", Clock + SMBC_WSD_FRESH_MS, SMBC_WSD_FIND_MS) == 1);
+    HOST_CHECK(Find(L"nas-one", Clock, 0) == 0);
+    Deaf = FALSE;
+    /* nobody waits any more: the next one gets a search of their own */
+    Mute = TRUE;
+    CallOver = TRUE;
+    HOST_CHECK(Find(L"nas-one", Clock + SMBC_WSD_FRESH_MS, 0) == 0);
+    CallOver = FALSE;
+    OverAt = Clock + 300;
+    HOST_CHECK(Find(L"nas-one", Clock, 300 + SMBC_WSD_SLICE_MS) == 1);
+    CallOver = FALSE;
+    OverAt = 0;
+    Mute = FALSE;
+    HOST_CHECK(Find(L"nas-one", Clock, 0) == 1 && Remembered[0] != 0);
+}
+
+/* the network is asked when somebody wants the list, and once for all who want it */
+static void TestSearch(void)
+{
+    Piece = 8192;
+    Mute = TRUE;
+    NoNetwork = TRUE;
+    HOST_CHECK(Search(100000, FALSE) == 0);
+    /* the network is there now, and nothing was found out before */
+    NoNetwork = FALSE;
+    HOST_CHECK(Search(100001, TRUE) == 1);
+    HOST_CHECK(Search(Clock, FALSE) == 0);
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS - 1, TRUE) == 0);
+    HOST_CHECK(Search(Clock + 1, TRUE) == 1);
+    Disabled = TRUE;
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 0);
+    Disabled = FALSE;
+    Mute = FALSE;
+    Remembered[0] = 0;
+    HOST_CHECK(Search(Clock, FALSE) == 1);
+    HOST_CHECK(wcscmp(Remembered, L"NAS-TWO|192.0.2.7|-") == 0);
+    TestFind();
+    SmbcDiscoveryStop();
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 0);
+}
+
 int main(void)
 {
     TestProbeRecord();
@@ -540,5 +683,6 @@ int main(void)
     TestEveryPrefix();
     TestCycle();
     TestRemember();
+    TestSearch();
     return HOST_CHECK_DONE();
 }

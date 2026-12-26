@@ -379,7 +379,7 @@ BOOL
 SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length)
 {
     static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, SMBC_LOGON_CHECK_COMMAND, L"SHARES|", SMBC_CTL_CMD_UNMAP L"|",
-                                       SMBC_CTL_CMD_ACCOUNT L"|" };
+                                       SMBC_CTL_CMD_ACCOUNT L"|", SMBC_CTL_CMD_SEARCH };
     ULONG i, Bytes;
 
     for (i = 0; i < ARRAYSIZE(Commands); i++)
@@ -484,6 +484,13 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
             ReplyChars = MappingFormatStatus(Reply, ARRAYSIZE(Reply), ERROR_INVALID_PARAMETER);
         else
             ReplyChars = SmbcSharesControl(&Upcall->LogonId, Fields[1], Start, Reply, ARRAYSIZE(Reply));
+        goto finish;
+    }
+
+    if (_wcsicmp(Fields[0], SMBC_CTL_CMD_SEARCH) == 0 && Count == 1)
+    {
+        SmbcDiscoverySearch();
+        ReplyChars = MappingFormatStatus(Reply, ARRAYSIZE(Reply), NO_ERROR);
         goto finish;
     }
 

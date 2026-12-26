@@ -68,6 +68,7 @@ typedef struct _SMBC_CTL_ECHO_REPLY {
 #define SMBC_CTL_CMD_LIST         L"LIST"
 #define SMBC_CTL_CMD_ACCOUNT      L"ACCOUNT"   /* |server: the account in use there */
 #define SMBC_CTL_CMD_TRAFFIC      L"TRAFFIC"   /* |server: the bytes received and sent */
+#define SMBC_CTL_CMD_SEARCH       L"SEARCH"    /* the known servers are to be up to date */
 #define SMBC_CTL_REPLY_OK         L"OK"
 #define SMBC_CTL_REPLY_ERR        L"ERR"
 #define SMBC_CTL_REPLY_NEXT       L"NEXT"

@@ -193,6 +193,17 @@ int WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWCH Wide, int Wide
     return 0;
 }
 
+/* the last resort: a server that answers a search only */
+static ULONG Finds;
+static PCWSTR FoundAt;
+
+VOID SmbcDiscoveryFind(PCWSTR Name)
+{
+    Finds++;
+    if (FoundAt != NULL)
+        HOST_CHECK(SmbcServersRemember(Name, FoundAt, L"wsd", NULL));
+}
+
 static VOID
 Reached(PCWSTR Name, PCWSTR At, const char *Expected)
 {
@@ -257,10 +268,12 @@ int main(void)
 {
     WCHAR Plain[SMBC_SERVER_NAME_MAX];
     SMBC_SERVER_ENTRY Entry;
-    char Small[8];
+    char Small[8], Host[766];
     ULONG Total;
 
+    Resolves = TRUE;
     Reached(L"nas", NULL, "nas");
+    Resolves = FALSE;
     /* the last address is for a name that nobody knows any more */
     Reached(L"nas", L"192.168.1.10", "192.168.1.10");
     Resolves = TRUE;
@@ -285,9 +298,32 @@ int main(void)
     HOST_CHECK(SmbcServersAddress(L"nas", Plain, ARRAYSIZE(Plain), NULL) && wcscmp(Plain, L"fd77::10") == 0);
 
     /* a name that is too long for the cache is still the whole name */
+    Resolves = TRUE;
     Reached(L"storage-of-the-second-floor.building-seven.campus.example.internal", NULL,
             "storage-of-the-second-floor.building-seven.campus.example.internal");
     HOST_CHECK(!SmbcResolveServer(L"a-long-name", Small, sizeof(Small)));
+    Resolves = FALSE;
+
+    /* a search is for the names that nothing else knows, and its answer goes before an old address */
+    Finds = 0;
+    Resolves = TRUE;
+    FoundAt = L"192.0.2.77";
+    Reached(L"nas", NULL, "nas");
+    Reached(L"nas", L"192.168.1.10", "nas");
+    ReachedByHand(L"192.168.1.10", "192.168.1.10");
+    Resolves = FALSE;
+    ReachedByHand(L"192.168.1.10", "192.168.1.10");
+    HOST_CHECK(Finds == 0);
+    Reached(L"nas", NULL, "192.0.2.77");
+    Reached(L"nas", L"192.168.1.10", "192.0.2.77");
+    HOST_CHECK(Finds == 2);
+    FoundAt = NULL;
+    /* whoever connects by a name that is nowhere would ask for it all over again */
+    memset(Servers, 0, sizeof(Servers));
+    Asked = 0;
+    HOST_CHECK(!SmbcResolveServer(L"nowhere", Host, sizeof(Host)) && Asked == 1 && Finds == 3);
+    memset(Servers, 0, sizeof(Servers));
+    SmbcServersRemember(L"nas", L"fd77::10", L"connect", NULL);
 
     /* a server that was not seen for a week may have another address by now */
     Seconds += 8 * 86400;

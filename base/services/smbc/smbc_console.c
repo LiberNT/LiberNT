@@ -120,7 +120,7 @@ SmbcSharesList(const LUID *LogonId, PCWSTR Server, struct smb2_context **Ctx, st
         if (SmbcResolveServer(Server, Host, sizeof(Host)))
             *Ctx = SmbcSharesConnect(Host, &Account, Sign, &Status);
         else
-            Status = SMBC_STATUS_INVALID_PARAMETER;
+            Status = SMBC_STATUS_BAD_NETWORK_PATH;
     }
     SecureZeroMemory(&Account, sizeof(Account));
     if (*Ctx == NULL)

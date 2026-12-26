@@ -73,7 +73,7 @@ SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitM
     NTSTATUS Status;
 
     if (!SmbcResolveServer(Session->Server, Target, sizeof(Target)))
-        return SMBC_STATUS_INVALID_PARAMETER;
+        return SMBC_STATUS_BAD_NETWORK_PATH;
     SmbcPolicyLoad(Session->Server, &Policy);
     Sign = Policy.Sign;
     Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);

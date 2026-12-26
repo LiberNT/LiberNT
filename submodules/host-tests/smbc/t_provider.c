@@ -32,8 +32,9 @@ static DWORD Reasons[8], ServerError, ShareError, LastError;
 static WCHAR PromptServer[64], MapRequest[256], SavedUser[64], SavedPassword[64], SavedTarget[64];
 static PCWSTR UsedShare;
 static PCWSTR Mapping;                      /* the engine's answer for Z: */
-static BOOL LastHadUser, LastHadPassword, EngineAttached, GiveUpLate;
+static BOOL LastHadUser, LastHadPassword, EngineAttached, GiveUpLate, NewServer;
 static LONG KnownInUse;
+static ULONG Searches;
 
 /* the server knows nasuser with the password "right" */
 static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars, ULONG TimeoutMs)
@@ -41,6 +42,8 @@ static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PU
     static SMBC_LOGON Logon;
     DWORD Error = NO_ERROR;
 
+    if (!wcscmp(Request, L"SEARCH"))
+        Searches++;
     if (!EngineAttached)
         return ERROR_NO_NETWORK;
     if (SmbcLogonIsCommand(Request))
@@ -61,6 +64,8 @@ static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PU
     }
     else if (!wcsncmp(Request, L"UNMAP|", 6))
         Unmaps++;
+    else if (!wcscmp(Request, L"SEARCH"))
+        NewServer = TRUE;
     else if (!wcsncmp(Request, L"GET|", 4))
     {
         if (Mapping != NULL && (Mapping[0] == L'|' || !wcscmp(Request, L"GET|Z:")))
@@ -210,7 +215,9 @@ ULONG SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Max, PULONG Total)
 {
     wcscpy(Entries[0].Name, L"NAS");
     wcscpy(Entries[0].Comment, L"");
-    return *Total = 1;
+    if (NewServer)
+        wcscpy(Entries[1].Name, L"FOUND");
+    return *Total = NewServer ? 2 : 1;
 }
 
 NET_API_STATUS WINAPI NetShareEnum(LMSTR Server, DWORD Level, LPBYTE *Buffer, DWORD Preferred, LPDWORD Read, LPDWORD Total,
@@ -270,6 +277,26 @@ static void CheckShares(DWORD Type, PCWSTR Expected)
     HOST_CHECK_MSG(!wcscmp(Seen, Expected), "type %u lists other shares", (unsigned)Type);
     NPCloseEnum(Enum);
     HOST_CHECK(ShareBuffers == 0 && Enumerations == 0);
+}
+
+/* what the search finds is in the list that asked for it; without the engine the list has what was known */
+static void CheckServers(BOOL Attached, ULONG Expected)
+{
+    BYTE Buffer[1024 + 4 * sizeof(NETRESOURCEW)];
+    HANDLE Enum = NULL;
+    DWORD Count = (DWORD)-1, Size = sizeof(Buffer);
+    BOOL Before = EngineAttached;
+
+    EngineAttached = Attached;
+    NewServer = FALSE;
+    Searches = 0;
+    HOST_CHECK(NPOpenEnum(RESOURCE_GLOBALNET, RESOURCETYPE_DISK, 0, NULL, &Enum) == WN_SUCCESS);
+    HOST_CHECK(Searches == 1);
+    HOST_CHECK(NPEnumResource(Enum, &Count, Buffer, &Size) == WN_SUCCESS && Count == Expected);
+    NPCloseEnum(Enum);
+    HOST_CHECK(Searches == 1 && Enumerations == 0);
+    EngineAttached = Before;
+    NewServer = FALSE;
 }
 
 static DWORD ConnectServer(DWORD Flags, const TYPED *Answers, ULONG Count)
@@ -533,5 +560,9 @@ int main(void)
     HOST_CHECK(Error == WN_NO_NETWORK);
     Error = Connect(NULL, NULL, CONNECT_INTERACTIVE, Right, 1);
     HOST_CHECK(Error == WN_NO_NETWORK && Prompts == 0);
+    /* nothing above wanted the list of the servers */
+    HOST_CHECK(Searches == 0);
+    CheckServers(TRUE, 2);
+    CheckServers(FALSE, 1);
     return HOST_CHECK_DONE();
 }

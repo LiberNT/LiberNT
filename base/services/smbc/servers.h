@@ -19,8 +19,8 @@
 extern "C" {
 #endif
 
-/* the configuration of the discovery thread: HKLM\SOFTWARE\LiberNT\SmbClient\Discovery
- * (Enabled DWORD, ProbeHost SZ "host[:port]", IntervalSeconds DWORD, WindowMs DWORD) */
+/* the configuration of the discovery: HKLM\SOFTWARE\LiberNT\SmbClient\Discovery
+ * (Enabled DWORD, ProbeHost SZ "host[:port]", WindowMs DWORD) */
 #define SMBC_DISCOVERY_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Discovery"
 
 /* the servers the client learned: HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<name>, one subkey
@@ -60,8 +60,8 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars, PBOOL ByHand)
 
 /* ---- the resolver (resolve.c) ------------------------------------------------------------------ */
 
-/* what libsmb2 is told to connect to, in UTF-8: the address somebody wrote for the name, or the name, or the last known
- * address when the name does not resolve */
+/* what libsmb2 is told to connect to, in UTF-8: the address somebody wrote for the name, or the name, or when the name
+ * does not resolve the address where a search finds the server, or the last known one */
 BOOL
 SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size);
 
@@ -85,11 +85,16 @@ SmbcServersConsole(int argc, char **argv, int *Result);
 
 /* ---- WS-Discovery (discovery.c) ---------------------------------------------------------------- */
 
-/* the thread of the probe cycles: one at the start, then every interval (nothing when the
- * configuration disables it); FALSE when the thread could not be made */
-BOOL
-SmbcDiscoveryStart(VOID);
+/* somebody wants the list of the servers: searches the network, unless that was just done */
+VOID
+SmbcDiscoverySearch(VOID);
 
+/* somebody opens the server Name, which nothing else knows: searches for it, unless that was just done, and until it is
+ * found, the time is up or the caller's call is called off. Nothing but these two sends a Probe */
+VOID
+SmbcDiscoveryFind(const WCHAR *Name);
+
+/* ends a search that runs, and allows no other */
 VOID
 SmbcDiscoveryStop(VOID);
 

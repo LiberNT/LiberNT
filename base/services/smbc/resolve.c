@@ -16,17 +16,22 @@ SmbcResolveServer(PCWSTR Name, PSTR Host, ULONG Size)
     WCHAR Address[1 + SMBC_SERVER_NAME_MAX + 1] = L"[";
     PCWSTR Target = Address + 1, Colon;
     struct addrinfo *Found = NULL;
-    BOOL ByHand;
+    BOOL ByHand = FALSE, Known;
 
     if (WideCharToMultiByte(CP_UTF8, 0, Name, -1, Host, Size, NULL, NULL) == 0)
         return FALSE;
-    if (!SmbcServersAddress(Name, Address + 1, SMBC_SERVER_NAME_MAX, &ByHand))
-        return TRUE;
+    Known = SmbcServersAddress(Name, Address + 1, SMBC_SERVER_NAME_MAX, &ByHand);
     /* the address may be the one of another computer by now: it is for a name that DNS and LLMNR do not know */
-    if (!ByHand && getaddrinfo(Host, NULL, NULL, &Found) == 0)
+    if (!Known || !ByHand)
     {
-        freeaddrinfo(Found);
-        return TRUE;
+        if (getaddrinfo(Host, NULL, NULL, &Found) == 0)
+        {
+            freeaddrinfo(Found);
+            return TRUE;
+        }
+        SmbcDiscoveryFind(Name);
+        if (!SmbcServersAddress(Name, Address + 1, SMBC_SERVER_NAME_MAX, &ByHand))
+            return FALSE;
     }
     Colon = wcschr(Target, L':');
     /* libsmb2 takes what follows a colon for the port, so an IPv6 address goes in brackets */

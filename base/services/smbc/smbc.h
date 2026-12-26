@@ -87,6 +87,8 @@ typedef struct _SMBC_RING_ENTRY {
 VOID SmbcLogOpen(VOID);
 VOID SmbcLogClose(VOID);
 VOID SmbcLog(const char *Format, ...);
+/* service.c: nobody waits for what the running thread does any more */
+BOOL SmbcCallOver(VOID);
 HANDLE SmbcLogCreateFile(PCWSTR Path, DWORD Access, DWORD Disposition);
 VOID SmbcWorkerEnter(VOID);
 VOID SmbcWorkerLeave(VOID);
