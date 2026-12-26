@@ -55,6 +55,13 @@ static void FreeThreadObject(
     IntDereferenceThreadInfo(pti);
 }
 
+static void FreeEventObject(
+    _In_ PVOID Object)
+{
+    IntFreeEvent(Object);
+    FreeThreadObject(Object);
+}
+
 _Success_(return!=NULL)
 static PVOID AllocDeskThreadObject(
     _In_ PDESKTOP pDesk,
@@ -315,7 +322,7 @@ static const struct
     { AllocSysObject,           /*UserMonitorCleanup*/NULL, FreeSysObject },        /* TYPE_MONITOR */
     { AllocSysObject,           /*UserKbdLayoutCleanup*/NULL,FreeSysObject },       /* TYPE_KBDLAYOUT */
     { AllocSysObject,           /*UserKbdFileCleanup*/NULL, FreeSysObject },        /* TYPE_KBDFILE */
-    { AllocThreadObject,        IntRemoveEvent,             FreeThreadObject },     /* TYPE_WINEVENTHOOK */
+    { AllocThreadObject,        IntRemoveEvent,             FreeEventObject },      /* TYPE_WINEVENTHOOK */
     { AllocOwnedObject,         UserDestroyTimer,           FreeSysObject },        /* TYPE_TIMER */
     { AllocInputContextObject,  UserDestroyInputContext,    UserFreeInputContext }, /* TYPE_INPUTCONTEXT */
     { NULL,                     NULL,                       NULL },                 /* TYPE_HIDDATA */
