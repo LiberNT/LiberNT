@@ -443,6 +443,19 @@ config RDPSERVER_FROM_SOURCE
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
 
+config ENABLE_PRECALL
+    prompt "PreCall desktop capture service"
+    type bool
+    default n
+    depends TOOLCHAIN!=msvc
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Build the PreCall capture client and its capability probe, an
+      optional component like Windows Recall: off unless enabled. The
+      binaries are installed to system32; the service is registered only
+      when the user enrolls the machine with a capture server
+      (precall-client install-service).
+
 config ENABLE_WINUI
     prompt "WinUI 3 source (not built yet)"
     type bool

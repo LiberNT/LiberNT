@@ -171,6 +171,13 @@ Used Version: ??? (Imported on 2017.06.18-19: 4008c7e (r75096), 42e5eee (r75105)
 License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
 URL: http://www.citi.umich.edu/projects/nfsv4/windows/readme.html
 
+Title: PreCall
+Path: base/services/precall
+Used Version: git commit 7222118 (PreCall port/libernt)
+License: GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later.html)
+URL: https://github.com/erkinalp/PreCall
+Modifications: server tier included (store, broker, API, SCM host); ENABLE_PRECALL build glue, precall_reg.inf services, the built web UI, and this tree's loopback defaults (broker and API on 127.0.0.1, agent endpoint 127.0.0.1:3390, 3000 ms cadence, certificate-file pinning, loopback-open broker)
+
 Title: Microsoft fastfat File System Driver
 Path: drivers/filesystems/fastfat
 Used Version: git commit 16022c5

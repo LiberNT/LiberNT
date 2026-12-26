@@ -1,0 +1,34 @@
+; PreCall: the single-machine default.
+;
+; Broker, API and capture agent run on loopback. The broker generates its
+; self-signed certificate under its data root on first start; the agent pins
+; that file (--pin-cert) and the broker, bound to 127.0.0.1 with no PSK
+; configured, accepts this machine's user. The API serves the bundled web UI
+; on http://127.0.0.1:8080/ over the same data root.
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","DisplayName",0x00000000,"PreCall capture broker"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","Description",0x00000000,"Receives desktop captures from the PreCall agent over TLS and stores them for the query API."
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","ImagePath",0x00020000,"%SystemRoot%\system32\precall-broker.exe serve --as-service --self-signed --listen 127.0.0.1:3390 --data-root %SystemDrive%\Precall\broker"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallBroker","Type",0x00010001,0x00000010
+
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","DisplayName",0x00000000,"PreCall query API"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","Description",0x00000000,"Timeline and search API over the captures the broker stored, and the bundled web UI."
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","DependOnService",0x00010000,"PrecallBroker"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","ImagePath",0x00020000,"%SystemRoot%\system32\precall-api.exe --as-service --listen 127.0.0.1:8080 --data-root %SystemDrive%\Precall\broker --web-root %SystemRoot%\system32\precall\web"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\PrecallApi","Type",0x00010001,0x00000010
+
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","DisplayName",0x00000000,"PreCall capture agent"
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","Description",0x00000000,"Captures this machine's desktop and streams it to the local PreCall broker."
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","DependOnService",0x00010000,"PrecallBroker"
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","ImagePath",0x00020000,"%SystemRoot%\system32\precall-client.exe run --as-service --server 127.0.0.1:3390 --pin-cert %SystemDrive%\Precall\broker\dev-cert.pem"
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\Precall","Type",0x00010001,0x00000010

@@ -282,6 +282,10 @@ cmake_dependent_option(RDPSERVER_FROM_SOURCE
                        "Build OpenSSL and FreeRDP from the openssl and freerdp feeds instead of using the LiberNT release payload." OFF
                        "ENABLE_RDPSERVER" OFF)
 
+cmake_dependent_option(ENABLE_PRECALL
+                       "Build the PreCall desktop capture service and its capability probe" OFF
+                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;NOT MSVC" OFF)
+
 # TODO: build WinUI 3; its compositor, input and messaging libraries have no LiberNT version
 cmake_dependent_option(ENABLE_WINUI
                        "Whether to take the WinUI 3 source from the winui feed; nothing is built from it yet" OFF
