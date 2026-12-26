@@ -220,6 +220,8 @@ DispEchoRequest(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         Input->OptionsOffset < sizeof(*Input) || Input->OptionsOffset > Length ||
         Input->OptionsSize > Length - Input->OptionsOffset)))
         return STATUS_INVALID_PARAMETER;
+    if (!Input->Address)
+        return STATUS_INVALID_ADDRESS_WILDCARD;
     if (!Irp->UserBuffer || Capacity < EchoReplyHeaderSize(Narrow) + Input->DataSize)
         return STATUS_BUFFER_TOO_SMALL;
     Size = sizeof(*Message) + Input->DataSize;
@@ -252,6 +254,7 @@ DispEchoRequest(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
     Echo->Output.Free = Echo->Length = Capacity;
     Echo->Output.Is32Bit = Narrow;
     Echo->Destination = Input->Address;
+    ASSERT(Echo->Destination);
     Address.Address[0].Address[0].in_addr = Input->Address;
     Info.RemoteAddress = &Address;
     Info.RemoteAddressLength = sizeof(Address);

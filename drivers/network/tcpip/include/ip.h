@@ -291,7 +291,9 @@ struct _IP4_INTERFACE_INFO;
 
 NTSTATUS IPQueryInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info,
-    BOOLEAN Extended);
+    ULONG Size);
+
+VOID IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors);
 
 NTSTATUS IPSetInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info);
