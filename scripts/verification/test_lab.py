@@ -1628,12 +1628,12 @@ class PowerOracleTest(unittest.TestCase):
 
     def test_nonzero_rc_is_failed_with_states(self):
         with tempfile.TemporaryDirectory() as tmp:
-            verdict = lab._power_log_oracle(self._stage(Path(tmp), out="err\npwrtest-rc=5\n"), "s3")
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), out="SystemS3StateSupported = 1\nerr\npwrtest-rc=5\n"), "s3")
             self.assertEqual("failed", verdict[0])
 
     def test_nonzero_rc_no_states_is_unsupported(self):
         with tempfile.TemporaryDirectory() as tmp:
-            verdict = lab._power_log_oracle(self._stage(Path(tmp), states=self.STATES_NONE, out="err\npwrtest-rc=1\n"), "s3")
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), out="SystemS3StateSupported = 0\nerr\npwrtest-rc=1\n"), "s3")
             self.assertEqual("unsupported", verdict[0])
 
     def test_missing_states_is_incomplete(self):
