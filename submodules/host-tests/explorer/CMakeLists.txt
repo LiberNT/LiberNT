@@ -25,6 +25,15 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/utils.cpp
+             FUNCTIONS SHFindComputer)
+add_executable(shell32_findcomputer_activation t_shellfind.cpp ${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc)
+target_compile_features(shell32_findcomputer_activation PRIVATE cxx_std_11)
+target_compile_definitions(shell32_findcomputer_activation PRIVATE __LIBERNT__)
+target_include_directories(shell32_findcomputer_activation PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME shell32.findcomputer_activation COMMAND shell32_findcomputer_activation)
+
 add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
 target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
 target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
