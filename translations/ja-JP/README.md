@@ -5,7 +5,7 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT は活発に開発中です。[Releases](https://github.com/LiberNT/LiberNT/releases) ページのビルドはテスト用の Debug プレリリースです。仮想マシンや予備のハードウェアで実行し、普段使いのコンピューターでは実行しないでください。
+> LiberNT は活発に開発中です。[LiberNT ダウンロード](https://libernt.com/download) ページと [Releases](https://github.com/LiberNT/LiberNT/releases) ページのビルドはテスト用のプレリリースです。仮想マシンや予備のハードウェアで実行し、普段使いのコンピューターでは実行しないでください。
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -105,7 +105,7 @@ LiberNT は最新のハードウェアとプラットフォームを NT アー�
 | **amd64** | ✓ | ✓ | Clang（既定）または GCC |
 | **arm64** | ✓ | ✓ | Raspberry Pi のサポートを含む |
 | **riscv64** | ✓ | ✓ | JH7110 ボード用に別のイメージをビルド |
-| **i386** | | ✓ | 32 ビット x86 |
+| **i386** | ✓ | ✓ | 32 ビット x86 |
 
 リリースビルドには PowerPC イメージも含まれます。
 
@@ -115,21 +115,23 @@ LiberNT は最新のハードウェアとプラットフォームを NT アー�
 
 ### ステップ 1: ビルドをダウンロードする
 
-[Releases](https://github.com/LiberNT/LiberNT/releases) ページの各ビルドは、イメージとアーキテクチャごとに 1 つの ZIP ファイルで提供されます。
+[LiberNT ダウンロード](https://libernt.com/download) ページまたは [Releases](https://github.com/LiberNT/LiberNT/releases) ページで、使用するアーキテクチャのセットアップ CD かプリインストール済みディスクイメージを選びます。
 
 | ファイル | 内容 |
 | --- | --- |
-| `LiberNT-…-<arch>-….iso` | `LiberNT.iso`。LiberNT を実行するか、LiberNT セットアップを起動する CD イメージ |
-| `LiberNT-img-…-<arch>-…zip` | `LiberNT.img`。LiberNT がインストール済みのディスク |
+| `.iso`（`bootcd-iso-….zip` としてダウンロードされることもあります） | LiberNT を実行するか、LiberNT セットアップを起動する CD イメージ |
+| `LiberNT-img-….zip` | LiberNT がインストール済みのディスク `LiberNT.img` を含む ZIP ファイル |
 
 > [!NOTE]
 > これらは、GitHub Actions が `master` ブランチから作成した Clang の Debug ビルドです。
+
+ダウンロードしたファイルが `.zip` で終わる場合は、一度だけ展開します。Windows では ZIP を右クリックして **すべて展開** を選びます。Linux では `unzip` がインストールされていれば、実際のファイル名を使って `unzip "name-of-your-download.zip"` を実行します。以降の手順では、展開されたイメージファイルを使います。
 
 ### ステップ 2: 起動する
 
 LiberNT を最も手早く試せるのは、プリインストール済みディスクです。
 
-1. `LiberNT.img`（または `LiberNT.vhd`）を展開します
+1. プリインストール済みディスクイメージ（`LiberNT.img`、`LiberNT.vhd`、または `LiberNT.vhdx`）を用意します。
 2. **QEMU** などの仮想マシンで起動するか、VHD を **VirtualBox** または **Hyper-V** 第 1 世代の仮想マシンで使います。Hyper-V 第 2 世代は `LiberNT.vhdx` しか受け付けず、セキュアブートを無効にする必要があります
 3. または、`LiberNT.img` を USB ドライブや SD カードに書き込み、そこからマシンを起動します。UEFI と BIOS のどちらでも起動します
 
@@ -138,7 +140,7 @@ LiberNT を最も手早く試せるのは、プリインストール済みディ
 
 ### ステップ 3: LiberNT をインストールする
 
-仮想マシンまたは PC で `LiberNT.iso` を起動し、**LiberNT セットアップ**の指示に従います。
+仮想マシンでは、破損していない `.iso` ファイルを仮想 CD/DVD ドライブに割り当て、そこから起動します。PC では、ISO から作成したメディアから起動します。**LiberNT セットアップ**の指示に従います。
 
 プリインストール済みディスクにも LiberNT セットアップが入っています。実行中のシステムから別のディスクに LiberNT をインストールするには、`C:\<アーキテクチャ>\libernt.exe`（たとえば `C:\arm64\libernt.exe`）を実行します。
 
@@ -146,6 +148,10 @@ LiberNT を最も手早く試せるのは、プリインストール済みディ
 > セットアップはパーティションを削除・フォーマットできます。インストールの前に、インストール先ディスクの大切なデータをバックアップしてください。
 
 インストール手順の詳細は [INSTALL.md](INSTALL.md) を参照してください。
+
+オプション コンポーネントのインストーラーが失敗した場合、検証済みのダウンロードはトラブルシューティング用に `%TEMP%\LiberNT Components` に残されます。ダウンロードしたパッケージは、インストールが成功したとき、または検証に失敗したときに削除されます。
+
+オプション コンポーネントは、インストール済みの Visual C++ ランタイムを、各アーキテクチャの `Installed` レジストリ フラグによって、どちらのレジストリ ビューでも認識します。カタログのエントリでは `DetectVCRuntime = arm64`、`x64`、`x86` のいずれかを使います。ほかのコンポーネントは、引き続きファイルに基づく `Detect` チェックを使います。
 
 ---
 
@@ -217,6 +223,10 @@ Linux カーネルのものによく似たメニューが開き、ターゲッ�
 cd output-Clang-amd64-debug
 ninja liberntimg
 ```
+
+ARM64 で FEX を有効にすると、イメージのターゲットは x86 と x64 の両方のエミュレーター DLL をビルドして含めます。これらはその構成に必須です。
+
+ARM64EC バックエンドは、ローダーとコンテキストについてネイティブの NTDLL インポートを維持します。そのネイティブ インポート ライブラリは `DbgPrint` と `sprintf` を除外しており、これらは `__chkstk_arm64ec` とともに `ntdll_chpe.dll` にバインドされます。ネイティブ インポート ライブラリはブリッジより前に置いてください。バックエンドのローダー検索をブリッジ経由にリダイレクトすると、初期化が失敗します。この分割は、別個の [ARM64EC ABI](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions) に従ったものです。
 
 | コマンド | 作成されるもの | 用途 |
 | --- | --- | --- |
@@ -298,16 +308,18 @@ LiberNT は [GNU GPL 3.0](../../COPYING) でライセンスされています。
 
 LiberNT で加えられた変更の著作権は Copyright © 2026 LiberNT コントリビューターに帰属します。引き継いだコードやサードパーティのコードは、作者の著作権表示を維持します。[CREDITS.md](../../CREDITS.md) を参照してください。
 
+GPL が対象とするのはコードであり、ブランドではありません。LiberNT™ と LiberNT のロゴはプロジェクトの商標であり、`media/graphics/branding` のアートワークの著作権は作者に帰属し、すべての権利が留保されています。許可なしに行えること（プロジェクトへの言及、公式ビルドを変更せずに再配布すること、このプロジェクトへのリンク）は [TRADEMARK.md](../../TRADEMARK.md) に記載されています。変更したビルドには独自の名前が必要です。
+
 LiberNT は独立したプロジェクトです。Microsoft との提携はなく、Microsoft による承認や後援も受けていません。Windows® は Microsoft Corporation の登録商標です。
 
 ---
 
 ## このプロジェクトについて
 
-LiberNT は **LiberNT コントリビューター**によって開発されており、[Ahmed Arif](https://github.com/ahmedarif193) が立ち上げ、[Ahmed Arif](https://github.com/ahmedarif193)、[Ostap Brehin](https://github.com/osbre)、[Vivyy](https://github.com/enginelesscc) がメンテナンスしています。
+LiberNT は **LiberNT コントリビューター**によって開発されており、[Ahmed Arif](https://github.com/ahmedarif193) が立ち上げ、[Ahmed Arif](https://github.com/ahmedarif193)、[Ostap Brehin](https://github.com/osbre)、[Vivyy](https://github.com/enginelesscc)、[mikuta0407](https://github.com/mikuta0407) がメンテナンスしています。
 
 - [LiberNT オーガニゼーションを見る](https://github.com/LiberNT)
 - [ウェブサイト](https://libernt.com)
-- [最新のビルドをダウンロード](https://github.com/LiberNT/LiberNT/releases)
+- [最新のビルドをダウンロード](https://libernt.com/download)
 - [Wiki](https://github.com/LiberNT/LiberNT/wiki)
 - [Discord](https://discord.gg/ETvp4kxHDZ) または [Matrix](https://matrix.to/#/#libernt:matrix.org) でチャット
