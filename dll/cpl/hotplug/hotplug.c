@@ -358,6 +358,7 @@ SafeRemovalDlgProc(
                 if (pHotplugData->hPopupMenu != NULL)
                     DestroyMenu(pHotplugData->hPopupMenu);
 
+                TreeView_SetImageList(pHotplugData->hwndDeviceTree, NULL, TVSIL_NORMAL);
                 SetupDiDestroyClassImageList(&pHotplugData->ImageListData);
 
                 if (pHotplugData->hIconSm)
