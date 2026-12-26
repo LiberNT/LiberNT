@@ -85,8 +85,9 @@ RtlGetAce(PACL Acl, ULONG Index, PVOID *Ace)
 NTSTATUS NTAPI
 ObpLookupObjectName(HANDLE Root, PUNICODE_STRING Name, ULONG Attributes, POBJECT_TYPE ObjectType, KPROCESSOR_MODE Mode,
                     PVOID ParseContext, PSECURITY_QUALITY_OF_SERVICE Qos, PVOID InsertObject, PACCESS_STATE State,
-                    POBP_LOOKUP_CONTEXT Context, PVOID *Found)
+                    POBP_LOOKUP_CONTEXT Context, PVOID *Found, PBOOLEAN AccessChecked)
 {
+    *AccessChecked = FALSE;
     HOST_CHECK(Name == &Object.Name.Name && InsertObject == &Object.Header.Body);
     Lookups++;
     *Found = InsertObject;

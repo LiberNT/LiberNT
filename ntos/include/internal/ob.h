@@ -425,7 +425,8 @@ ObpLookupObjectName(
     _In_opt_ PVOID InsertObject,
     _Inout_ PACCESS_STATE AccessState,
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject);
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked);
 
 VOID
 NTAPI
