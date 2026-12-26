@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check ownership of the serialized icon when IPicture regenerates its cache
+ * PURPOSE:     Check ownership of serialized icons and bitmaps when IPicture regenerates its cache
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -43,8 +43,8 @@ TrackHeapFree(void *Data)
 #undef HeapFree
 #undef free
 
-int
-main(void)
+static int
+CheckSave(UINT Type)
 {
     static const BYTE Mask[] = {0x80, 0, 0x40, 0};
     static const DWORD Pixels[] = {0xff0000, 0x00ff00, 0x0000ff, 0xffffff};
@@ -55,9 +55,18 @@ main(void)
     HRESULT Result;
     int Failed = 1;
 
-    Picture.desc.picType = PICTYPE_ICON;
-    Picture.desc.icon.hicon = CreateIcon(NULL, 2, 2, 1, 32, Mask, (const BYTE *)Pixels);
-    if (!Picture.desc.icon.hicon) return 1;
+    CrtFrees = HeapFrees = 0;
+    Picture.desc.picType = Type;
+    if (Type == PICTYPE_ICON)
+    {
+        Picture.desc.icon.hicon = CreateIcon(NULL, 2, 2, 1, 32, Mask, (const BYTE *)Pixels);
+        if (!Picture.desc.icon.hicon) return 1;
+    }
+    else
+    {
+        Picture.desc.bmp.hbitmap = CreateBitmap(1, 1, 1, 1, Mask);
+        if (!Picture.desc.bmp.hbitmap) return 1;
+    }
     if (CreateStreamOnHGlobal(NULL, TRUE, &Stream) != S_OK) goto done;
 
     Result = OLEPictureImpl_SaveAsFile(&Picture.IPicture_iface, Stream, TRUE, &Size);
@@ -77,13 +86,27 @@ main(void)
         goto done;
     if (IStream_Stat(Stream, &Stat, STATFLAG_NONAME) != S_OK || Stat.cbSize.QuadPart != 3 * (ULONGLONG)Size)
         goto done;
-    printf("Icon cache released by free %u times, HeapFree %u times\n", CrtFrees, HeapFrees);
+    printf("%s cache released by free %u times, HeapFree %u times\n",
+           Type == PICTYPE_ICON ? "Icon" : "Bitmap", CrtFrees, HeapFrees);
     Failed = CrtFrees != 1 || HeapFrees != 0;
 
 done:
     if (Picture.data != Cached) free(Picture.data);
     free(Cached);
+    Cached = NULL;
     if (Stream) IStream_Release(Stream);
-    DestroyIcon(Picture.desc.icon.hicon);
+    if (Type == PICTYPE_ICON)
+        DestroyIcon(Picture.desc.icon.hicon);
+    else
+        DeleteObject(Picture.desc.bmp.hbitmap);
     return Failed;
+}
+
+int
+main(void)
+{
+    int Failures = CheckSave(PICTYPE_ICON);
+    Failures += CheckSave(PICTYPE_BITMAP);
+    printf("Picture cache: 2 checks, %d failures\n", Failures);
+    return Failures;
 }

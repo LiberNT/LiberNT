@@ -2416,7 +2416,11 @@ static HRESULT WINAPI OLEPictureImpl_SaveAsFile(IPicture *iface,
                 return E_NOTIMPL;
             }
 
+#ifdef __LIBERNT__
+            free(This->data);
+#else
             HeapFree(GetProcessHeap(), 0, This->data);
+#endif
             This->data = data;
             This->datalen = data_size;
         }
