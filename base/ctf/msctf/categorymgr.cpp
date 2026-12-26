@@ -558,15 +558,8 @@ STDMETHODIMP CCategoryMgr::GetGUIDDWORD(
     return E_NOTIMPL;
 }
 
-STDMETHODIMP CCategoryMgr::RegisterGUID(
-    _In_ REFGUID rguid,
-    _Out_ TfGuidAtom *pguidatom)
+static HRESULT RegisterGuidAtom(REFGUID rguid, TfGuidAtom *pguidatom)
 {
-    TRACE("%p -> (%s, %p)\n", this, debugstr_guid(&rguid), pguidatom);
-
-    if (!pguidatom)
-        return E_INVALIDARG;
-
     DWORD dwCookieId = 0, dwEnumIndex = 0;
     do
     {
@@ -593,6 +586,22 @@ STDMETHODIMP CCategoryMgr::RegisterGUID(
 
     *pguidatom = dwCookieId;
     return S_OK;
+}
+
+STDMETHODIMP CCategoryMgr::RegisterGUID(
+    _In_ REFGUID rguid,
+    _Out_ TfGuidAtom *pguidatom)
+{
+    TRACE("%p -> (%s, %p)\n", this, debugstr_guid(&rguid), pguidatom);
+
+    if (!pguidatom)
+        return E_INVALIDARG;
+
+    static SRWLOCK s_lock = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&s_lock);
+    HRESULT hr = RegisterGuidAtom(rguid, pguidatom);
+    ReleaseSRWLockExclusive(&s_lock);
+    return hr;
 }
 
 STDMETHODIMP CCategoryMgr::GetGUID(
