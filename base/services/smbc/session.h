@@ -254,6 +254,7 @@ VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);
 VOID SmbcOpenLocksDone(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
 BOOL SmbcOpenLocksHere(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
 ULONG SmbcOpenLocksTake(PSMBC_OPEN Open, struct _SMB2_LOCK_ELEMENT *Elements);
+ULONG SmbcOpenLocksGive(PSMBC_OPEN Open, struct _SMB2_LOCK_ELEMENT *Elements);
 PSMBC_OPEN SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey, PCWSTR Share, PCSTR Path);
 BOOL SmbcOpensLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR LeaseKey);
 BOOL SmbcOpensOthers(PSMBC_OPEN Open);
@@ -275,6 +276,7 @@ DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
 /* locks.c: the caller holds Session->Lock */
 struct smb2_lease_break_acknowledgement;
 NTSTATUS SmbcLocksSend(PSMBC_OPEN Open, DWORD TimeoutMs);
+VOID SmbcLocksReturn(PSMBC_OPEN Open);
 NTSTATUS SmbcLocksYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
 BOOL SmbcLocksBreak(PSMBC_OPEN Open, const struct smb2_lease_break_acknowledgement *Answer);
 VOID SmbcLeaseAnswer(PSMBC_SESSION Session, UINT32 TreeId, const struct smb2_lease_break_acknowledgement *Answer);
