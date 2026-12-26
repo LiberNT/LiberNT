@@ -2130,7 +2130,12 @@ static BOOL serializeIcon(HICON hIcon, void ** ppBuffer, unsigned int * pLength)
 			}
 */
             GetDIBits(hDC, infoIcon.hbmMask, 0, 0, NULL, pInfoBitmap, DIB_RGB_COLORS);
+#ifdef __LIBERNT__
+            GetDIBits(hDC, infoIcon.hbmMask, 0, pIconBitmapHeader->biHeight / 2,
+                      pIconData + iOffsetMaskData, pInfoBitmap, DIB_RGB_COLORS);
+#else
             GetDIBits(hDC, infoIcon.hbmMask, 0, pIconEntry->bHeight, pIconData + iOffsetMaskData, pInfoBitmap, DIB_RGB_COLORS);
+#endif
 
 			/* Write out everything produced so far to the stream */
 			*ppBuffer = pIconData; *pLength = iDataSize;
