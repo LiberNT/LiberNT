@@ -12,6 +12,7 @@
 #include <activscp.h>
 
 static const CLSID CLSID_JScriptTest = {0xf414c260,0x6ac0,0x11cf,{0xb6,0xd1,0x00,0xaa,0x00,0xbb,0xbb,0x58}};
+static const CLSID CLSID_JScriptEncodeTest = {0xf414c262,0x6ac0,0x11cf,{0xb6,0xd1,0x00,0xaa,0x00,0xbb,0xbb,0x58}};
 
 static HRESULT WINAPI Site_QueryInterface(IActiveScriptSite *iface, REFIID riid, void **ppv)
 {
@@ -116,7 +117,30 @@ static const struct
     { FUNCTION("256"), "error", TRUE },
 };
 
-static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
+static const struct
+{
+    const char *Text;
+    ULONG Padding;
+    const char *Expected;
+} EncodedTests[] =
+{
+    { "#@~^BwAAAA==vmB~3P8SwEAAA==^#~@", 0, "a1" },
+    { "#@~^BwAAAA==vmB~3P8SwEAAA==^#~@ + 'b'", 0, "a1b" },
+    { "#@~^CAAAAA==vmB~3P8SwEAAA==^#~@", 0, NULL },
+    { "#@~^BgAAAA==vmB~3P8SwEAAA==^#~@", 0, NULL },
+    { "#@~^BwAAAA==vmB~3P8", 0, NULL },
+    { "#@~^BwAAAA==vmB~3P", 0, NULL },
+    { "#@~^BwAAAA==vmB~3@", 0, NULL },
+    { "#@~^BwAAAA==", 0, NULL },
+    { "#@~^BwAA", 0, NULL },
+    { "#@~^////AA==vmB~3P8SwEAAA==^#~@", 0, NULL },
+    { "#@~^/////w==vmB~3P8SwEAAA==^#~@", 0, NULL },
+    { "#@~^////fw==", 100000, NULL },
+    { "#@~^////fw==", 1000000, NULL },
+    { "#@~^////fw==", 3000000, NULL },
+};
+
+static void Evaluate(const CLSID *Engine, const WCHAR *Code, const char *Name, const char *Expected)
 {
     IActiveScriptParse *Parse;
     IActiveScript *Script;
@@ -126,7 +150,7 @@ static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
     HRESULT hr;
 
     CoInitialize(NULL);
-    hr = CoCreateInstance(&CLSID_JScriptTest, NULL, CLSCTX_INPROC_SERVER, &IID_IActiveScript, (void **)&Script);
+    hr = CoCreateInstance(Engine, NULL, CLSCTX_INPROC_SERVER, &IID_IActiveScript, (void **)&Script);
     ok(hr == S_OK, "CoCreateInstance returned 0x%08lx\n", hr);
     if (FAILED(hr))
         return;
@@ -141,11 +165,18 @@ static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
     VariantInit(&Result);
     memset(&ExcepInfo, 0, sizeof(ExcepInfo));
     hr = Parse->lpVtbl->ParseScriptText(Parse, Code, NULL, NULL, NULL, 0, 0, SCRIPTTEXT_ISEXPRESSION, &Result, &ExcepInfo);
-    MultiByteToWideChar(CP_ACP, 0, Expected, -1, ExpectedW, _countof(ExpectedW));
-    ok(hr == S_OK, "%s: hr 0x%08lx\n", Name, hr);
-    ok(V_VT(&Result) == VT_BSTR, "%s: vt %u\n", Name, V_VT(&Result));
-    if (V_VT(&Result) == VT_BSTR)
-        ok(!wcscmp(V_BSTR(&Result), ExpectedW), "%s: got %ls, expected %s\n", Name, V_BSTR(&Result), Expected);
+    if (Expected)
+    {
+        MultiByteToWideChar(CP_ACP, 0, Expected, -1, ExpectedW, _countof(ExpectedW));
+        ok(hr == S_OK, "%s: hr 0x%08lx\n", Name, hr);
+        ok(V_VT(&Result) == VT_BSTR, "%s: vt %u\n", Name, V_VT(&Result));
+        if (V_VT(&Result) == VT_BSTR)
+            ok(!wcscmp(V_BSTR(&Result), ExpectedW), "%s: got %ls, expected %s\n", Name, V_BSTR(&Result), Expected);
+    }
+    else
+    {
+        ok(FAILED(hr), "%s: hr 0x%08lx\n", Name, hr);
+    }
     VariantClear(&Result);
     SysFreeString(ExcepInfo.bstrSource);
     SysFreeString(ExcepInfo.bstrDescription);
@@ -158,12 +189,26 @@ static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
 
 static void RunCase(ULONG Index)
 {
-    ULONG Length = strlen(Tests[Index].Expression);
+    ULONG Length, Padding;
     PWSTR Code;
 
-    Code = calloc(Length + 1, sizeof(WCHAR));
-    MultiByteToWideChar(CP_ACP, 0, Tests[Index].Expression, Length, Code, Length);
-    Evaluate(Code, Tests[Index].Expression, Tests[Index].Expected);
+    if (Index < _countof(Tests))
+    {
+        Length = strlen(Tests[Index].Expression);
+        Code = calloc(Length + 1, sizeof(WCHAR));
+        MultiByteToWideChar(CP_ACP, 0, Tests[Index].Expression, Length, Code, Length);
+        Evaluate(&CLSID_JScriptTest, Code, Tests[Index].Expression, Tests[Index].Expected);
+        free(Code);
+        return;
+    }
+
+    Index -= _countof(Tests);
+    Length = strlen(EncodedTests[Index].Text);
+    Code = calloc(Length + EncodedTests[Index].Padding + 1, sizeof(WCHAR));
+    MultiByteToWideChar(CP_ACP, 0, EncodedTests[Index].Text, Length, Code, Length);
+    for (Padding = 0; Padding < EncodedTests[Index].Padding; Padding++)
+        Code[Length + Padding] = 'a';
+    Evaluate(&CLSID_JScriptEncodeTest, Code, EncodedTests[Index].Text, EncodedTests[Index].Expected);
     free(Code);
 }
 
@@ -183,7 +228,7 @@ START_TEST(ScriptLimits)
     }
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     GetModuleFileNameA(NULL, Path, _countof(Path));
-    for (Index = 0; Index < _countof(Tests); Index++)
+    for (Index = 0; Index < _countof(Tests) + _countof(EncodedTests); Index++)
     {
         sprintf(CommandLine, "\"%s\" ScriptLimits %lu", Path, Index);
         ok(CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process),
@@ -191,7 +236,7 @@ START_TEST(ScriptLimits)
         ok(WaitForSingleObject(Process.hProcess, 120000) == WAIT_OBJECT_0, "Case %lu does not end\n", Index);
         TerminateProcess(Process.hProcess, 1);
         GetExitCodeProcess(Process.hProcess, &ExitCode);
-        ok(ExitCode == 0 || broken(ExitCode == ENGINE_OUT_OF_MEMORY && Tests[Index].OutOfMemory),
+        ok(ExitCode == 0 || broken(ExitCode == ENGINE_OUT_OF_MEMORY && Index < _countof(Tests) && Tests[Index].OutOfMemory),
            "Case %lu ended with 0x%08lx\n", Index, ExitCode);
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
