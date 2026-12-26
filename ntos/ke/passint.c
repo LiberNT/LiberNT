@@ -206,6 +206,9 @@ KiConnectPassiveInterruptLocked(
         ASSERT(Passive->Link.Blink->Flink == &Passive->Link);
         RemoveEntryList(&Passive->Link);
         KiReleasePassiveInterruptList(OldIrql);
+        KeRemoveQueueDpc(&Passive->Dpc);
+        KeFlushQueuedDpcs();
+        ExWaitForRundownProtectionRelease(&Passive->Rundown);
         ExFreePoolWithTag(Passive, TAG_PASSIVE_INTERRUPT);
         return FALSE;
     }
