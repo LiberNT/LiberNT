@@ -156,6 +156,37 @@ TestMalformedInput(DWORD InputLength, const char *Name)
     closesocket(Socket);
 }
 
+/* An invalid output buffer does not test provider support. Windows 11
+ * returns WSAEFAULT and the legacy LiberNT helper returns WSAEINVAL. */
+static void
+TestMalformedOutput(void)
+{
+    RIO_EXTENSION_FUNCTION_TABLE Table;
+    GUID Guid = WSAID_MULTIPLE_RIO;
+    SOCKET Socket = MakeSocket(SOCK_DGRAM);
+    DWORD Bytes;
+    int Result, Error;
+
+    if (Socket == INVALID_SOCKET)
+        return;
+
+    ZeroMemory(&Table, sizeof(Table));
+    Table.cbSize = sizeof(Table);
+    Result = WSAIoctl(Socket, SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER,
+                      &Guid, sizeof(Guid), &Table, sizeof(Table) - 1, &Bytes, NULL, NULL);
+    Error = WSAGetLastError();
+    ok(Result == SOCKET_ERROR && (Error == WSAEFAULT || Error == WSAEINVAL),
+       "short output returned %d, error %d\n", Result, Error);
+
+    Result = WSAIoctl(Socket, SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER,
+                      &Guid, sizeof(Guid), NULL, 0, &Bytes, NULL, NULL);
+    Error = WSAGetLastError();
+    ok(Result == SOCKET_ERROR && (Error == WSAEFAULT || Error == WSAEINVAL),
+       "missing output returned %d, error %d\n", Result, Error);
+
+    closesocket(Socket);
+}
+
 START_TEST(RioQuery)
 {
     WSADATA WsaData;
@@ -199,6 +230,7 @@ START_TEST(RioQuery)
     }
 
     TestForeignGuid();
+    TestMalformedOutput();
     TestMalformedInput(0, "input-0");
     TestMalformedInput(8, "input-8");
 
