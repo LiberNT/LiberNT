@@ -470,6 +470,17 @@ UnloadKbdFile(_In_ PKBDFILE pkf)
     UserDeleteObject(UserHMGetHandle(pkf), TYPE_KBDFILE);
 }
 
+static VOID
+IntFreeKbl(_In_ PKL pKl)
+{
+    UnloadKbdFile(pKl->spkf);
+    if (pKl->piiex)
+    {
+        ExFreePoolWithTag(pKl->piiex, USERTAG_IME);
+    }
+    UserDeleteObject(UserHMGetHandle(pKl), TYPE_KBDLAYOUT);
+}
+
 /*
  * UserUnloadKbl
  *
@@ -502,12 +513,7 @@ UserUnloadKbl(PKL pKl)
     /* Unload the layout */
     pKl->pklPrev->pklNext = pKl->pklNext;
     pKl->pklNext->pklPrev = pKl->pklPrev;
-    UnloadKbdFile(pKl->spkf);
-    if (pKl->piiex)
-    {
-        ExFreePoolWithTag(pKl->piiex, USERTAG_IME);
-    }
-    UserDeleteObject(UserHMGetHandle(pKl), TYPE_KBDLAYOUT);
+    IntFreeKbl(pKl);
     return TRUE;
 }
 
@@ -677,6 +683,8 @@ IntImmActivateLayout(
         hImeWnd = UserHMGetHandle(pImeWnd);
         co_IntSendMessage(hImeWnd, WM_IME_SYSTEM, IMS_ACTIVATELAYOUT, (LPARAM)pKL->hkl);
         UserDerefObjectCo(pImeWnd);
+        if (pti->TIF_flags & TIF_INCLEANUP)
+            return;
     }
     else
     {
@@ -725,6 +733,7 @@ static VOID co_IntSetKeyboardLayoutForProcess(PPROCESSINFO ppi, PKL pKL)
             pClientInfo->hKL = pKL->hkl;
         }
 
+        ptiNext = (ptiNode->TIF_flags & TIF_INCLEANUP) ? ppi->ptiList : ptiNode->ptiSibling;
         IntDereferenceThreadInfo(ptiNode);
     }
 }
@@ -752,7 +761,7 @@ co_UserActivateKeyboardLayout(
     PTHREADINFO pti = GetW32ThreadInfo();
     PWND pTargetWnd, pImeWnd;
     HWND hTargetWnd, hImeWnd;
-    USER_REFERENCE_ENTRY Ref1, Ref2;
+    USER_REFERENCE_ENTRY Ref0, Ref1, Ref2;
     PCLIENTINFO ClientInfo;
     BOOL bSetForProcess = !!(uFlags & KLF_SETFORPROCESS);
 
@@ -774,6 +783,7 @@ co_UserActivateKeyboardLayout(
         return hOldKL;
     }
 
+    UserRefObjectCo(pKL, &Ref0);
     pKL->wchDiacritic = UNICODE_NULL;
 
     if (pOldKL)
@@ -854,6 +864,7 @@ co_UserActivateKeyboardLayout(
 
     if (pOldKL)
         UserDerefObjectCo(pOldKL);
+    UserDerefObjectCo(pKL);
 
     IntDereferenceThreadInfo(pti);
     return hOldKL;
@@ -1003,7 +1014,8 @@ co_IntLoadKeyboardLayoutEx(
     IN HKL hNewKL,
     IN UINT Flags)
 {
-    PKL pOldKL = NULL, pNewKL;
+    PKL pOldKL = NULL, pNewKL, pLoadedKL;
+    USER_REFERENCE_ENTRY OldRef;
 
     UNREFERENCED_PARAMETER(hSafeFile);
 
@@ -1013,6 +1025,8 @@ co_IntLoadKeyboardLayoutEx(
     /* If hOldKL is specified, unload it and load new layput as default */
     if (hOldKL && hOldKL != hNewKL)
         pOldKL = UserHklToKbl(hOldKL);
+    if (pOldKL)
+        UserRefObjectCo(pOldKL, &OldRef);
 
     /* FIXME: It seems KLF_RESET is only supported for WINLOGON */
 
@@ -1023,9 +1037,20 @@ co_IntLoadKeyboardLayoutEx(
         /* It wasn't, so load it. */
         pNewKL = co_UserLoadKbdLayout(puszSafeKLID, hNewKL, TRUE);
         if (!pNewKL)
+        {
+            if (pOldKL)
+                UserDerefObjectCo(pOldKL);
             return NULL;
+        }
+        pNewKL->piiex = co_UserImmLoadLayout(hNewKL);
 
-        if (pOldKL)
+        pLoadedKL = UserHklToKbl(hNewKL);
+        if (pLoadedKL)
+        {
+            IntFreeKbl(pNewKL);
+            pNewKL = pLoadedKL;
+        }
+        else if (pOldKL)
         {
             pNewKL->pklNext = pOldKL;
             pNewKL->pklPrev = pOldKL->pklPrev;
@@ -1054,15 +1079,16 @@ co_IntLoadKeyboardLayoutEx(
             pNewKL->pklPrev = pNewKL;
             gspklBaseLayout = pNewKL;
         }
-
-        pNewKL->piiex = co_UserImmLoadLayout(hNewKL);
     }
 
     /* If this layout was prepared to unload, undo it */
     pNewKL->dwKL_Flags &= ~KL_UNLOAD;
 
     if (pOldKL)
+    {
+        UserDerefObjectCo(pOldKL);
         UserUnloadKbl(pOldKL);
+    }
 
     /* Reorder if necessary */
     if (Flags & KLF_REORDER)
