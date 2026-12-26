@@ -883,7 +883,7 @@ SepAnswerAboutToken(
 
         case TokenElevation:
             ((PTOKEN_ELEVATION)Buffer)->TokenIsElevated =
-                SeTokenIsAdmin(Token) ? 1 : 0;
+                SepTokenIsElevated(Token) ? 1 : 0;
             break;
 
         case TokenLinkedToken:
