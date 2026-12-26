@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Greek resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_GREEK, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Επιλογή χρηστών"
+    IDS_SELECT_GROUPS "Επιλογή ομάδων"
+    IDS_SELECT_BOTH "Επιλογή χρηστών ή ομάδων"
+    IDS_SELECT_USER "Επιλογή χρήστη"
+    IDS_SELECT_GROUP "Επιλογή ομάδας"
+    IDS_SELECT_ONE "Επιλογή χρήστη ή ομάδας"
+    IDS_ADVANCED_TITLE "%1 (Για προχωρημένους)"
+    IDS_NOT_FOUND_TITLE "Το όνομα δεν βρέθηκε"
+    IDS_MULTIPLE_TITLE "Βρέθηκαν πολλά ονόματα"
+    IDS_TYPES_TITLE "Τύποι αντικειμένων"
+    IDS_LOCATIONS_TITLE "Θέσεις"
+    IDS_KINDS + 1 "Χρήστες"
+    IDS_KINDS + 2 "Ομάδες"
+    IDS_KINDS + 3 "Χρήστες ή Ομάδες"
+    IDS_KINDS + 4 "Ενσωματωμένες αρχές ασφαλείας"
+    IDS_KINDS + 5 "Χρήστες ή Ενσωματωμένες αρχές ασφαλείας"
+    IDS_KINDS + 6 "Ομάδες ή Ενσωματωμένες αρχές ασφαλείας"
+    IDS_KINDS + 7 "Χρήστες, Ομάδες ή Ενσωματωμένες αρχές ασφαλείας"
+    IDS_LABEL_TYPES "&Επιλέξτε τον τύπο αντικειμένου:"
+    IDS_LABEL_LOCATION "&Από αυτήν τη θέση:"
+    IDS_LABEL_NAMES "Ε&ισαγάγετε τα ονόματα των αντικειμένων:"
+    IDS_LABEL_NAME "Ε&ισαγάγετε το όνομα του αντικειμένου:"
+    IDS_BUTTON_TYPES "&Τύποι αντικειμένων..."
+    IDS_BUTTON_LOCATIONS "&Θέσεις..."
+    IDS_BUTTON_CHECK "Έ&λεγχος ονομάτων"
+    IDS_BUTTON_ADVANCED "Για &προχωρημένους..."
+    IDS_BUTTON_FIND "Εύ&ρεση τώρα"
+    IDS_BUTTON_STOP "&Διακοπή"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Άκυρο"
+    IDS_BUTTON_CLOSE "Κλείσιμο"
+    IDS_CORRECT "Διόρ&θωση των πληροφοριών του αντικειμένου και νέα αναζήτηση"
+    IDS_REMOVE "&Κατάργηση του ""%1"" από την επιλογή"
+    IDS_MATCHES "&Ονόματα που ταιριάζουν:"
+    IDS_RESULTS "Αποτελέσματα α&ναζήτησης:"
+    IDS_TYPES_TOP "Επιλέξτε τους τύπους αντικειμένων που θέλετε να βρείτε."
+    IDS_TYPES_LIST "&Τύποι αντικειμένων:"
+    IDS_LOCATIONS_TOP "Επιλέξτε τη θέση στην οποία θέλετε να γίνει αναζήτηση."
+    IDS_LOCATIONS_LIST "&Θέση:"
+    IDS_COLUMN_NAME "Όνομα"
+    IDS_COLUMN_FOLDER "Στον φάκελο"
+    IDS_NOT_FOUND "Δεν βρέθηκε αντικείμενο με το όνομα ""%1"". Ελέγξτε τους τύπους αντικειμένων, τη θέση και την ορθογραφία του ονόματος ή καταργήστε το αντικείμενο από την επιλογή."
+    IDS_OTHER_PLACE "Το παρακάτω αντικείμενο δεν προέρχεται από την επιλεγμένη θέση και επομένως δεν είναι έγκυρο:\n%1"
+    IDS_MULTIPLE "Περισσότερα από ένα αντικείμενα ταιριάζουν με το όνομα ""%1"". Επιλέξτε ένα ή περισσότερα ονόματα από τη λίστα ή πληκτρολογήστε ξανά το όνομα."
+    IDS_ONE_NAME "Μπορεί να εισαχθεί μόνο ένα όνομα, το οποίο δεν μπορεί να περιέχει ερωτηματικό. Εισαγάγετε ένα έγκυρο όνομα."
+    IDS_CHECKING "Έλεγχος ονομάτων..."
+    IDS_SEARCHING "Αναζήτηση..."
+    IDS_FOUND "Βρέθηκαν: %1!Iu!"
+    IDS_NO_ANSWER "Δεν ήταν δυνατός ο έλεγχος των ονομάτων στο %1.\n%2"
+    IDS_CANNOT_LIST "Το %1 δεν εμφανίζει όλους τους χρήστες και τις ομάδες. Μπορείτε να πληκτρολογήσετε ένα όνομα.\n%2"
+    IDS_NO_MEMORY "Δεν υπάρχει αρκετή μνήμη για την αναζήτηση."
+END

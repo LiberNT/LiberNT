@@ -1030,8 +1030,12 @@ MiPfnSetModified(
     _Inout_ PMI_PFN_DATABASE Db,
     _In_ ULONG Frame)
 {
+    PMI_PFN Entry = &Db->Pfn[Frame];
+
     MiPfnExecCleanClear(Db, Frame);
-    MI_ATOMIC_OR8(&Db->Pfn[Frame].Flags, MI_PFN_FLAG_MODIFIED);
+    /* The flag comes first, and the epoch moves even if it was set: another CPU may have set it and not moved it yet */
+    if (MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_MODIFIED) & MI_PFN_FLAG_PROTOTYPE)
+        MI_ATOMIC_ADD64(MiPfnModifiedEpoch(Db, Entry->PteAddress), 1);
 }
 
 ULONG

@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Turkish resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Kullanıcıları Seç"
+    IDS_SELECT_GROUPS "Grupları Seç"
+    IDS_SELECT_BOTH "Kullanıcıları veya Grupları Seç"
+    IDS_SELECT_USER "Kullanıcı Seç"
+    IDS_SELECT_GROUP "Grup Seç"
+    IDS_SELECT_ONE "Kullanıcı veya Grup Seç"
+    IDS_ADVANCED_TITLE "%1 (Gelişmiş)"
+    IDS_NOT_FOUND_TITLE "Ad Bulunamadı"
+    IDS_MULTIPLE_TITLE "Birden Çok Ad Bulundu"
+    IDS_TYPES_TITLE "Nesne Türleri"
+    IDS_LOCATIONS_TITLE "Konumlar"
+    IDS_KINDS + 1 "Kullanıcılar"
+    IDS_KINDS + 2 "Gruplar"
+    IDS_KINDS + 3 "Kullanıcılar veya Gruplar"
+    IDS_KINDS + 4 "Yerleşik güvenlik sorumluları"
+    IDS_KINDS + 5 "Kullanıcılar veya Yerleşik güvenlik sorumluları"
+    IDS_KINDS + 6 "Gruplar veya Yerleşik güvenlik sorumluları"
+    IDS_KINDS + 7 "Kullanıcılar, Gruplar veya Yerleşik güvenlik sorumluları"
+    IDS_LABEL_TYPES "Bu &nesne türünü seçin:"
+    IDS_LABEL_LOCATION "&Bu konumdan:"
+    IDS_LABEL_NAMES "Seçilecek nesne adlarını &girin:"
+    IDS_LABEL_NAME "Nesne adını &girin:"
+    IDS_BUTTON_TYPES "Nesne &Türleri..."
+    IDS_BUTTON_LOCATIONS "&Konumlar..."
+    IDS_BUTTON_CHECK "A&dları Denetle"
+    IDS_BUTTON_ADVANCED "G&elişmiş..."
+    IDS_BUTTON_FIND "Şimdi &Bul"
+    IDS_BUTTON_STOP "D&urdur"
+    IDS_BUTTON_OK "Tamam"
+    IDS_BUTTON_CANCEL "İptal"
+    IDS_BUTTON_CLOSE "Kapat"
+    IDS_CORRECT "Bu nesne bilgilerini &düzelt ve yeniden ara"
+    IDS_REMOVE """%1"" adını seçimden k&aldır"
+    IDS_MATCHES "Eşleşen &adlar:"
+    IDS_RESULTS "Arama &sonuçları:"
+    IDS_TYPES_TOP "Bulmak istediğiniz nesne türlerini seçin."
+    IDS_TYPES_LIST "Nesne &türleri:"
+    IDS_LOCATIONS_TOP "Aramak istediğiniz konumu seçin."
+    IDS_LOCATIONS_LIST "&Konum:"
+    IDS_COLUMN_NAME "Ad"
+    IDS_COLUMN_FOLDER "Klasör"
+    IDS_NOT_FOUND """%1"" adlı nesne bulunamadı. Nesne türlerini, konumu ve adın doğru yazıldığını denetleyin veya bu nesneyi seçimden kaldırın."
+    IDS_OTHER_PLACE "Aşağıdaki nesne seçilen konuma ait olmadığından geçerli değil:\n%1"
+    IDS_MULTIPLE """%1"" adıyla birden çok nesne eşleşiyor. Bu listeden bir veya daha fazla ad seçin veya adı yeniden girin."
+    IDS_ONE_NAME "Yalnızca bir ad girilebilir ve ad noktalı virgül içeremez. Geçerli bir ad girin."
+    IDS_CHECKING "Adlar denetleniyor..."
+    IDS_SEARCHING "Aranıyor..."
+    IDS_FOUND "Bulunan: %1!Iu!"
+    IDS_NO_ANSWER "Adlar %1 üzerinde denetlenemedi.\n%2"
+    IDS_CANNOT_LIST "%1 tüm kullanıcılarını ve gruplarını göstermiyor. Yine de bir ad yazabilirsiniz.\n%2"
+    IDS_NO_MEMORY "Arama için yeterli bellek yok."
+END

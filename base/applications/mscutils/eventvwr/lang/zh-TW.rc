@@ -157,7 +157,7 @@ STRINGTABLE
 BEGIN
     IDS_COPYRIGHT "版權所有 (C) 2007 Marc Piulachs (marc.piulachs@codexchange.net)"
     IDS_APP_TITLE "事件檢視器"
-    IDS_APP_TITLE_EX "%s - %s Log on \\\\"
+    IDS_APP_TITLE_EX "%s - %s 記錄於 \\\\"
     IDS_STATUS_MSG "%s 有 %lu 個事件（已列出：%lu）"
     IDS_LOADING_WAIT "正在載入記錄。請稍候..."
     IDS_NO_ITEMS "這個檢視沒有可顯示項目。" // "No events in this log."
@@ -167,9 +167,9 @@ BEGIN
     IDS_SAVE_FILTER "事件記錄檔 (*.evt)\0*.evt\0"
     IDS_CLEAREVENTS_MSG "您要在清除之前儲存此事件記錄嗎？"
     IDS_RESTOREDEFAULTS "您要這個記錄的所有設定還原至預設值嗎？"
-    IDS_EVENTSTRINGIDNOTFOUND "找不到來源（%s）中的事件 ID（%lu）的描述。本地電腦可能沒有顯示來自遠端電腦消息所必需的註冊表資訊或消息 DLL 檔。\n\n下列資訊是部分事件︰\n\n"
-    IDS_CONTFROMBEGINNING "You have reached the end of the event log. Do you want to continue from the beginning?"
-    IDS_CONTFROMEND "You have reached the beginning of the event log. Do you want to continue from the end?"
+    IDS_EVENTSTRINGIDNOTFOUND "找不到事件 ID (%lu)（來源 %s）的描述。本地電腦可能沒有顯示來自遠端電腦訊息所必需的登錄資訊或訊息 DLL 檔案。\n\n下列資訊是部分事件︰\n\n"
+    IDS_CONTFROMBEGINNING "已到達事件記錄檔的結尾。要從頭繼續嗎？"
+    IDS_CONTFROMEND "已到達事件記錄檔的開頭。要從結尾繼續嗎？"
 END
 
 STRINGTABLE

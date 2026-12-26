@@ -24,37 +24,46 @@ static UNICODE_STRING LdrpDllDirectory;
 static LIST_ENTRY LdrpUserDllDirectories = { &LdrpUserDllDirectories, &LdrpUserDllDirectories };
 static ULONG LdrpDefaultDllDirectories;
 static LONG LdrpSafeDllSearchMode = -1;
+static LONG LdrpProcessSearchMode = -1;
+
+static
+BOOLEAN
+LdrpReadSearchMode(PUNICODE_STRING ValueName, BOOLEAN DefaultMode)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Session Manager");
+    OBJECT_ATTRIBUTES ObjectAttributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&KeyName, OBJ_CASE_INSENSITIVE);
+    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    BOOLEAN Mode = DefaultMode;
+    HANDLE Key;
+    ULONG Length;
+
+    if (NT_SUCCESS(NtOpenKey(&Key, KEY_QUERY_VALUE, &ObjectAttributes)))
+    {
+        if (NT_SUCCESS(NtQueryValueKey(Key, ValueName, KeyValuePartialInformation, Buffer, sizeof(Buffer), &Length)) &&
+            Information->Type == REG_DWORD && Information->DataLength == sizeof(ULONG))
+        {
+            Mode = *(PULONG)Information->Data != 0;
+        }
+        NtClose(Key);
+    }
+
+    return Mode;
+}
 
 static
 BOOLEAN
 LdrpSafeDllSearch(VOID)
 {
-    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Session Manager");
-    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"SafeDllSearchMode");
-    OBJECT_ATTRIBUTES ObjectAttributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&KeyName, OBJ_CASE_INSENSITIVE);
-    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)];
-    PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
-    LONG Mode = LdrpSafeDllSearchMode;
-    HANDLE Key;
-    ULONG Length;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"SafeDllSearchMode");
+    LONG Mode = InterlockedCompareExchange(&LdrpSafeDllSearchMode, -1, -1);
 
-    if (Mode >= 0)
-        return Mode != 0;
-
-    Mode = 1;
-    if (NT_SUCCESS(NtOpenKey(&Key, KEY_QUERY_VALUE, &ObjectAttributes)))
+    if (Mode < 0)
     {
-        if (NT_SUCCESS(NtQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Buffer, sizeof(Buffer), &Length)) &&
-            Information->Type == REG_DWORD && Information->DataLength == sizeof(ULONG) &&
-            *(PULONG)Information->Data == 0)
-        {
-            Mode = 0;
-        }
-        NtClose(Key);
+        Mode = LdrpReadSearchMode(&Name, TRUE);
+        InterlockedCompareExchange(&LdrpSafeDllSearchMode, Mode, -1);
     }
-
-    InterlockedCompareExchange(&LdrpSafeDllSearchMode, Mode, -1);
-    return LdrpSafeDllSearchMode != 0;
+    return Mode != 0;
 }
 
 static
@@ -493,13 +502,49 @@ LdrGetDllPath(
     return Status;
 }
 
-/* FIXME: Windows 11 puts the current directory after the system directories here; whether RtlSetSearchPathMode changes that is not known */
+/* SearchPath has a per-process override independent of DLL loading. */
+NTSTATUS
+NTAPI
+RtlSetSearchPathMode(
+    _In_ ULONG Flags)
+{
+    LONG Previous;
+
+    switch (Flags)
+    {
+        case BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE:
+        case BASE_SEARCH_PATH_DISABLE_SAFE_SEARCHMODE:
+            break;
+
+        case BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE | BASE_SEARCH_PATH_PERMANENT:
+            InterlockedExchange(&LdrpProcessSearchMode, Flags);
+            return STATUS_SUCCESS;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    do
+    {
+        Previous = InterlockedCompareExchange(&LdrpProcessSearchMode, -1, -1);
+        if (Previous != -1 && (Previous & BASE_SEARCH_PATH_PERMANENT))
+            return STATUS_ACCESS_DENIED;
+    } while (InterlockedCompareExchange(&LdrpProcessSearchMode, Flags, Previous) != Previous);
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 RtlGetSearchPath(
     _Outptr_ PWSTR *Path)
 {
-    return LdrpBuildLoadPath(NtCurrentPeb()->ProcessParameters->ImagePathName.Buffer, NULL, TRUE, FALSE, Path);
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"SafeProcessSearchMode");
+    LONG Mode = InterlockedCompareExchange(&LdrpProcessSearchMode, -1, -1);
+    BOOLEAN Safe = Mode < 0 ? LdrpReadSearchMode(&Name, FALSE)
+                            : (Mode & BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE) != 0;
+
+    return LdrpBuildLoadPath(NtCurrentPeb()->ProcessParameters->ImagePathName.Buffer, NULL, Safe, FALSE, Path);
 }
 
 NTSTATUS

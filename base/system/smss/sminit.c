@@ -390,6 +390,9 @@ SmpConfigureMemoryMgmt(IN PWSTR ValueName,
                        IN PVOID Context,
                        IN PVOID EntryContext)
 {
+    if (!ValueData || ValueLength < sizeof(WCHAR) || *(PWSTR)ValueData == UNICODE_NULL)
+        return STATUS_SUCCESS;
+
     /* Save the value into the list */
     return SmpSaveRegistryValue(EntryContext, ValueData, NULL, TRUE);
 }
@@ -924,11 +927,14 @@ SmpTranslateSystemPartitionInformation(VOID)
                              sizeof(ValueBuffer),
                              &Length);
     NtClose(KeyHandle);
-    if (!NT_SUCCESS(Status) ||
-        ((PartialInfo->Type != REG_SZ) && (PartialInfo->Type != REG_EXPAND_SZ)))
+    if (!NT_SUCCESS(Status))
     {
-        DPRINT1("SMSS: Cannot query SystemPartition value (Type %lu, Status 0x%x)\n",
-                PartialInfo->Type, Status);
+        DPRINT1("SMSS: Cannot query SystemPartition value: 0x%x\n", Status);
+        return;
+    }
+    if (PartialInfo->Type != REG_SZ && PartialInfo->Type != REG_EXPAND_SZ)
+    {
+        DPRINT1("SMSS: Unexpected SystemPartition value type %lu\n", PartialInfo->Type);
         return;
     }
 

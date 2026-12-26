@@ -1,6 +1,8 @@
 LanguageNames=(English=0x409:MSG00409
                Polish=0x415:MSG00415
-               Romanian=0x418:MSG00418)
+               Romanian=0x418:MSG00418
+               Chinese=0x804:MSG00804
+               Taiwanese=0x404:MSG00404)
 
 MessageId=0
 SymbolicName=NONE
@@ -12,6 +14,12 @@ Urządzenie PCI
 .
 Language=Romanian
 Dispozitiv PCI
+.
+Language=Chinese
+PCI 设备
+.
+Language=Taiwanese
+PCI 裝置
 .
 
 MessageId=1
@@ -25,6 +33,12 @@ Urządzenie VGA
 Language=Romanian
 Dispozitiv VGA
 .
+Language=Chinese
+VGA 设备
+.
+Language=Taiwanese
+VGA 裝置
+.
 
 MessageId=256
 SymbolicName=NONE
@@ -36,6 +50,12 @@ Kontroler SCSI
 .
 Language=Romanian
 Dispozitiv de control SCSI
+.
+Language=Chinese
+SCSI 控制器
+.
+Language=Taiwanese
+SCSI 控制器
 .
 
 MessageId=257
@@ -49,6 +69,12 @@ Kontroler IDE
 Language=Romanian
 Dispozitiv de control IDE
 .
+Language=Chinese
+IDE 控制器
+.
+Language=Taiwanese
+IDE 控制器
+.
 
 MessageId=258
 SymbolicName=NONE
@@ -60,6 +86,12 @@ Kontroler dyskietek
 .
 Language=Romanian
 Dispozitiv de control pentru dischete
+.
+Language=Chinese
+软盘控制器
+.
+Language=Taiwanese
+軟碟控制器
 .
 
 MessageId=259
@@ -73,6 +105,12 @@ Kontroler IPI
 Language=Romanian
 Dispozitiv de control IPI
 .
+Language=Chinese
+IPI 控制器
+.
+Language=Taiwanese
+IPI 控制器
+.
 
 MessageId=260
 SymbolicName=NONE
@@ -84,6 +122,12 @@ Kontroler RAID
 .
 Language=Romanian
 Dispozitiv de control RAID
+.
+Language=Chinese
+RAID 控制器
+.
+Language=Taiwanese
+RAID 控制器
 .
 
 MessageId=261
@@ -97,6 +141,12 @@ Kontroler ATA
 Language=Romanian
 Dispozitiv de control ATA
 .
+Language=Chinese
+ATA 控制器
+.
+Language=Taiwanese
+ATA 控制器
+.
 
 MessageId=262
 SymbolicName=NONE
@@ -108,6 +158,12 @@ Kontroler Serial ATA
 .
 Language=Romanian
 Dispozitiv de control Serial ATA
+.
+Language=Chinese
+Serial ATA 控制器
+.
+Language=Taiwanese
+Serial ATA 控制器
 .
 
 MessageId=263
@@ -121,6 +177,12 @@ Kontroler SAS
 Language=Romanian
 Dispozitiv de control SAS
 .
+Language=Chinese
+SAS 控制器
+.
+Language=Taiwanese
+SAS 控制器
+.
 
 MessageId=384
 SymbolicName=NONE
@@ -132,6 +194,12 @@ Kontroler pamięci masowej
 .
 Language=Romanian
 Dispozitiv de control de stocare în masă
+.
+Language=Chinese
+大容量存储控制器
+.
+Language=Taiwanese
+大量儲存控制器
 .
 
 MessageId=512
@@ -145,6 +213,12 @@ Kontroler Ethernet
 Language=Romanian
 Dispozitiv de control de Ethernet
 .
+Language=Chinese
+以太网控制器
+.
+Language=Taiwanese
+乙太網路控制器
+.
 
 MessageId=513
 SymbolicName=NONE
@@ -156,6 +230,12 @@ Kontroler sieci typu Token Ring
 .
 Language=Romanian
 Dispozitiv de control de rețea Token Ring
+.
+Language=Chinese
+令牌环网络控制器
+.
+Language=Taiwanese
+權杖環網路控制器
 .
 
 MessageId=514
@@ -169,6 +249,12 @@ Kontroler sieci typu FDDI
 Language=Romanian
 Dispozitiv de control de rețea FDDI
 .
+Language=Chinese
+FDDI 网络控制器
+.
+Language=Taiwanese
+FDDI 網路控制器
+.
 
 MessageId=515
 SymbolicName=NONE
@@ -180,6 +266,12 @@ Kontroler sieci typu ATM
 .
 Language=Romanian
 Dispozitiv de control de rețea ATM
+.
+Language=Chinese
+ATM 网络控制器
+.
+Language=Taiwanese
+ATM 網路控制器
 .
 
 MessageId=516
@@ -193,6 +285,12 @@ Kontroler ISDN
 Language=Romanian
 Dispozitiv de control ISDN
 .
+Language=Chinese
+ISDN 控制器
+.
+Language=Taiwanese
+ISDN 控制器
+.
 
 MessageId=517
 SymbolicName=NONE
@@ -204,6 +302,12 @@ Kontroler WorldFip
 .
 Language=Romanian
 Dispozitiv de control WorldFip
+.
+Language=Chinese
+WorldFip 控制器
+.
+Language=Taiwanese
+WorldFip 控制器
 .
 
 MessageId=640
@@ -217,6 +321,12 @@ Kontroler sieci
 Language=Romanian
 Dispozitiv de control de rețea
 .
+Language=Chinese
+网络控制器
+.
+Language=Taiwanese
+網路控制器
+.
 
 MessageId=768
 SymbolicName=NONE
@@ -228,6 +338,12 @@ Kontroler wideo (zgodny z VGA)
 .
 Language=Romanian
 Dispozitiv de control video (compatibil cu VGA)
+.
+Language=Chinese
+视频控制器（VGA 兼容）
+.
+Language=Taiwanese
+視訊控制器（VGA 相容）
 .
 
 MessageId=769
@@ -241,6 +357,12 @@ Kontroler wideo (zgodny z VGA)
 Language=Romanian
 Dispozitiv de control video (compatibil cu VGA)
 .
+Language=Chinese
+视频控制器（VGA 兼容）
+.
+Language=Taiwanese
+視訊控制器（VGA 相容）
+.
 
 MessageId=770
 SymbolicName=NONE
@@ -252,6 +374,12 @@ Kontroler wideo 3W
 .
 Language=Romanian
 Dispozitiv de control video 3D
+.
+Language=Chinese
+3D 视频控制器
+.
+Language=Taiwanese
+3D 視訊控制器
 .
 
 MessageId=896
@@ -265,6 +393,12 @@ Kontroler wideo
 Language=Romanian
 Dispozitiv de control video
 .
+Language=Chinese
+视频控制器
+.
+Language=Taiwanese
+視訊控制器
+.
 
 MessageId=1024
 SymbolicName=NONE
@@ -276,6 +410,12 @@ Kontroler multimediów wideo
 .
 Language=Romanian
 Dispozitiv de control video multimedia
+.
+Language=Chinese
+多媒体视频控制器
+.
+Language=Taiwanese
+多媒體視訊控制器
 .
 
 MessageId=1025
@@ -289,6 +429,12 @@ Kontroler multimediów audio
 Language=Romanian
 Dispozitiv de control audio multimedia
 .
+Language=Chinese
+多媒体音频控制器
+.
+Language=Taiwanese
+多媒體音訊控制器
+.
 
 MessageId=1026
 SymbolicName=NONE
@@ -300,6 +446,12 @@ Komputerowe urządzenie telefoniczne
 .
 Language=Romanian
 Dispozitiv de telefonie computerizată
+.
+Language=Chinese
+计算机电话设备
+.
+Language=Taiwanese
+電腦電話裝置
 .
 
 MessageId=1152
@@ -313,6 +465,12 @@ Kontroler multimediów
 Language=Romanian
 Dispozitiv de control multimedia
 .
+Language=Chinese
+多媒体控制器
+.
+Language=Taiwanese
+多媒體控制器
+.
 
 MessageId=1280
 SymbolicName=NONE
@@ -324,6 +482,12 @@ Pamięć PCI
 .
 Language=Romanian
 Memorie PCI
+.
+Language=Chinese
+PCI 内存
+.
+Language=Taiwanese
+PCI 記憶體
 .
 
 MessageId=1281
@@ -337,6 +501,12 @@ Pamięć PCI FLASH
 Language=Romanian
 Memorie PCI Flash
 .
+Language=Chinese
+PCI 闪存
+.
+Language=Taiwanese
+PCI 快閃記憶體
+.
 
 MessageId=1408
 SymbolicName=NONE
@@ -348,6 +518,12 @@ Kontroler pamięci PCI
 .
 Language=Romanian
 Dispozitiv de control de memorie PCI
+.
+Language=Chinese
+PCI 内存控制器
+.
+Language=Taiwanese
+PCI 記憶體控制器
 .
 
 MessageId=1536
@@ -361,6 +537,12 @@ Mostek PCI HOST
 Language=Romanian
 Punte PCI HOST
 .
+Language=Chinese
+PCI 主机桥
+.
+Language=Taiwanese
+PCI 主機橋接器
+.
 
 MessageId=1537
 SymbolicName=NONE
@@ -372,6 +554,12 @@ Mostek PCI do ISA
 .
 Language=Romanian
 Punte PCI la ISA
+.
+Language=Chinese
+PCI 到 ISA 桥
+.
+Language=Taiwanese
+PCI 對 ISA 橋接器
 .
 
 MessageId=1538
@@ -385,6 +573,12 @@ Mostek PCI do EISA
 Language=Romanian
 Punte PCI la EISA
 .
+Language=Chinese
+PCI 到 EISA 桥
+.
+Language=Taiwanese
+PCI 對 EISA 橋接器
+.
 
 MessageId=1539
 SymbolicName=NONE
@@ -396,6 +590,12 @@ Mostek PCI do Micro Channel
 .
 Language=Romanian
 Punte PCI la Micro Channel
+.
+Language=Chinese
+PCI 到微通道桥
+.
+Language=Taiwanese
+PCI 對微通道橋接器
 .
 
 MessageId=1540
@@ -409,6 +609,12 @@ Mostek PCI do PCI
 Language=Romanian
 Punte PCI la PCI
 .
+Language=Chinese
+PCI 到 PCI 桥
+.
+Language=Taiwanese
+PCI 對 PCI 橋接器
+.
 
 MessageId=1541
 SymbolicName=NONE
@@ -420,6 +626,12 @@ Mostek PCI do PCMCIA
 .
 Language=Romanian
 Punte PCI la PCMCIA
+.
+Language=Chinese
+PCI 到 PCMCIA 桥
+.
+Language=Taiwanese
+PCI 對 PCMCIA 橋接器
 .
 
 MessageId=1542
@@ -433,6 +645,12 @@ Mostek PCI do NUBUS
 Language=Romanian
 Punte PCI la NUBUS
 .
+Language=Chinese
+PCI 到 NUBUS 桥
+.
+Language=Taiwanese
+PCI 對 NUBUS 橋接器
+.
 
 MessageId=1543
 SymbolicName=NONE
@@ -444,6 +662,12 @@ Mostek PCI do CARDBUS
 .
 Language=Romanian
 Punte PCI la CARDBUS
+.
+Language=Chinese
+PCI 到 CARDBUS 桥
+.
+Language=Taiwanese
+PCI 對 CARDBUS 橋接器
 .
 
 MessageId=1544
@@ -457,6 +681,12 @@ Mostek PCI-RACEway
 Language=Romanian
 Punte PCI la RACEway
 .
+Language=Chinese
+PCI 到 RACEway 桥
+.
+Language=Taiwanese
+PCI 對 RACEway 橋接器
+.
 
 MessageId=1545
 SymbolicName=NONE
@@ -468,6 +698,12 @@ Półprzeźroczysty mostek PCI do PCI
 .
 Language=Romanian
 Punte semi-transparentă PCI la PCI
+.
+Language=Chinese
+半透明 PCI 到 PCI 桥
+.
+Language=Taiwanese
+半透明 PCI 對 PCI 橋接器
 .
 
 MessageId=1546
@@ -481,6 +717,12 @@ Mostek Infiniband do hosta PCI
 Language=Romanian
 Punte Infiniband PCI la gazdă
 .
+Language=Chinese
+Infiniband 到 PCI 主机桥
+.
+Language=Taiwanese
+Infiniband 對 PCI 主機橋接器
+.
 
 MessageId=1664
 SymbolicName=NONE
@@ -492,6 +734,12 @@ Inne urządzenie typu mostek PCI
 .
 Language=Romanian
 Alt dispozitiv de punte PCI
+.
+Language=Chinese
+其他 PCI 桥设备
+.
+Language=Taiwanese
+其他 PCI 橋接器裝置
 .
 
 MessageId=1792
@@ -505,6 +753,12 @@ Port szeregowy PCI
 Language=Romanian
 Port serial PCI
 .
+Language=Chinese
+PCI 串行端口
+.
+Language=Taiwanese
+PCI 序列埠
+.
 
 MessageId=1793
 SymbolicName=NONE
@@ -516,6 +770,12 @@ Port równoległy PCI
 .
 Language=Romanian
 Port paralel PCI
+.
+Language=Chinese
+PCI 并行端口
+.
+Language=Taiwanese
+PCI 平行埠
 .
 
 MessageId=1794
@@ -529,6 +789,12 @@ Wieloportowy kontroler szeregowy PCI
 Language=Romanian
 Dispozitiv de control serial multiport PCI
 .
+Language=Chinese
+PCI 多端口串行控制器
+.
+Language=Taiwanese
+PCI 多埠序列控制器
+.
 
 MessageId=1795
 SymbolicName=NONE
@@ -540,6 +806,12 @@ Modem PCI
 .
 Language=Romanian
 Modem PCI
+.
+Language=Chinese
+PCI 调制解调器
+.
+Language=Taiwanese
+PCI 數據機
 .
 
 MessageId=1796
@@ -553,6 +825,12 @@ Kontroler PCI GBIB
 Language=Romanian
 Dispozitiv de control PCI GBIB
 .
+Language=Chinese
+PCI GBIB 控制器
+.
+Language=Taiwanese
+PCI GBIB 控制器
+.
 
 MessageId=1797
 SymbolicName=NONE
@@ -564,6 +842,12 @@ Karta inteligentna PCI
 .
 Language=Romanian
 Card inteligent PCI
+.
+Language=Chinese
+PCI 智能卡
+.
+Language=Taiwanese
+PCI 智慧卡
 .
 
 MessageId=1920
@@ -577,6 +861,12 @@ Kontroler PCI Simple Communications
 Language=Romanian
 Dispozitiv de control PCI pentru comunicații simple
 .
+Language=Chinese
+PCI 简易通讯控制器
+.
+Language=Taiwanese
+PCI 簡易通訊控制器
+.
 
 MessageId=2048
 SymbolicName=NONE
@@ -588,6 +878,12 @@ Kontroler przerwań systemowych
 .
 Language=Romanian
 Dispozitiv de control de întrerupere a sistemului
+.
+Language=Chinese
+系统中断控制器
+.
+Language=Taiwanese
+系統中斷控制器
 .
 
 MessageId=2049
@@ -601,6 +897,12 @@ Kontroler systemowy DMA
 Language=Romanian
 Dispozitiv de control DMA de sistem
 .
+Language=Chinese
+系统 DMA 控制器
+.
+Language=Taiwanese
+系統 DMA 控制器
+.
 
 MessageId=2050
 SymbolicName=NONE
@@ -612,6 +914,12 @@ Czasomierz systemowy
 .
 Language=Romanian
 Cronometru de sistem
+.
+Language=Chinese
+系统计时器
+.
+Language=Taiwanese
+系統計時器
 .
 
 MessageId=2051
@@ -625,6 +933,12 @@ Zegar czasu rzeczywistego
 Language=Romanian
 Ceas în timp real
 .
+Language=Chinese
+实时时钟
+.
+Language=Taiwanese
+即時時鐘
+.
 
 MessageId=2052
 SymbolicName=NONE
@@ -636,6 +950,12 @@ Rodzajowy kontroler PCI Hot-Plug
 .
 Language=Romanian
 Dispozitiv de control generic PCI Hot-Plug
+.
+Language=Chinese
+通用 PCI 热插拔控制器
+.
+Language=Taiwanese
+一般 PCI 熱插拔控制器
 .
 
 MessageId=2053
@@ -649,6 +969,12 @@ Kontroler hosta SD
 Language=Romanian
 Dispozitiv de control de gazdă SD
 .
+Language=Chinese
+SD 主控制器
+.
+Language=Taiwanese
+SD 主機控制器
+.
 
 MessageId=2173
 SymbolicName=NONE
@@ -660,6 +986,12 @@ Podstawowe urządzenie systemowe
 .
 Language=Romanian
 Dispozitiv de sistem de bază
+.
+Language=Chinese
+基本系统设备
+.
+Language=Taiwanese
+基本系統裝置
 .
 
 MessageId=2304
@@ -673,6 +1005,12 @@ Kontroler klawiatury PCI
 Language=Romanian
 Dispozitiv de control de tastatură PCI
 .
+Language=Chinese
+PCI 键盘控制器
+.
+Language=Taiwanese
+PCI 鍵盤控制器
+.
 
 MessageId=2305
 SymbolicName=NONE
@@ -684,6 +1022,12 @@ Dyskretyzator PCI
 .
 Language=Romanian
 Digitizor PCI
+.
+Language=Chinese
+PCI 数字化仪
+.
+Language=Taiwanese
+PCI 數位板
 .
 
 MessageId=2306
@@ -697,6 +1041,12 @@ Kontroler myszy PCI
 Language=Romanian
 Dispozitiv de control de mouse PCI
 .
+Language=Chinese
+PCI 鼠标控制器
+.
+Language=Taiwanese
+PCI 滑鼠控制器
+.
 
 MessageId=2307
 SymbolicName=NONE
@@ -708,6 +1058,12 @@ Kontroler skanera PCI
 .
 Language=Romanian
 Dispozitiv de control dispozitivelor de scanare PCI
+.
+Language=Chinese
+PCI 扫描仪控制器
+.
+Language=Taiwanese
+PCI 掃描器控制器
 .
 
 MessageId=2308
@@ -721,6 +1077,12 @@ Kontroler portu gier PCI
 Language=Romanian
 Dispozitiv de control PCI pentru port de joc
 .
+Language=Chinese
+PCI 游戏端口控制器
+.
+Language=Taiwanese
+PCI 遊戲連接埠控制器
+.
 
 MessageId=2432
 SymbolicName=NONE
@@ -732,6 +1094,12 @@ Urządzenie wejściowe PCI
 .
 Language=Romanian
 Dispozitiv de intrare PCI
+.
+Language=Chinese
+PCI 输入设备
+.
+Language=Taiwanese
+PCI 輸入裝置
 .
 
 MessageId=2560
@@ -745,6 +1113,12 @@ Stacja dokująca
 Language=Romanian
 Sistem de andocare
 .
+Language=Chinese
+扩展坞
+.
+Language=Taiwanese
+擴充基座
+.
 
 MessageId=2688
 SymbolicName=NONE
@@ -756,6 +1130,12 @@ Stacja dokująca (nieznanego typu)
 .
 Language=Romanian
 Sistem de andocare (de tip necunoscut)
+.
+Language=Chinese
+扩展坞（未知类型）
+.
+Language=Taiwanese
+擴充座（未知類型）
 .
 
 MessageId=2816
@@ -769,6 +1149,12 @@ Procesor 386
 Language=Romanian
 Procesor 386
 .
+Language=Chinese
+386 处理器
+.
+Language=Taiwanese
+386 處理器
+.
 
 MessageId=2817
 SymbolicName=NONE
@@ -780,6 +1166,12 @@ Procesor 486
 .
 Language=Romanian
 Procesor 486
+.
+Language=Chinese
+486 处理器
+.
+Language=Taiwanese
+486 處理器
 .
 
 MessageId=2818
@@ -793,6 +1185,12 @@ Procesor Pentium
 Language=Romanian
 Procesor Pentium
 .
+Language=Chinese
+Pentium 处理器
+.
+Language=Taiwanese
+Pentium 處理器
+.
 
 MessageId=2832
 SymbolicName=NONE
@@ -804,6 +1202,12 @@ Procesor ALPHA
 .
 Language=Romanian
 Procesor ALPHA
+.
+Language=Chinese
+ALPHA 处理器
+.
+Language=Taiwanese
+ALPHA 處理器
 .
 
 MessageId=2848
@@ -817,6 +1221,12 @@ Procesor PowerPC
 Language=Romanian
 Procesor PowerPC
 .
+Language=Chinese
+PowerPC 处理器
+.
+Language=Taiwanese
+PowerPC 處理器
+.
 
 MessageId=2880
 SymbolicName=NONE
@@ -828,6 +1238,12 @@ Koprocesor
 .
 Language=Romanian
 Coprocesor
+.
+Language=Chinese
+协处理器
+.
+Language=Taiwanese
+輔助處理器
 .
 
 MessageId=3072
@@ -841,6 +1257,12 @@ Kontroler IEEE 1394
 Language=Romanian
 Dispozitiv de control IEEE 1394
 .
+Language=Chinese
+IEEE 1394 控制器
+.
+Language=Taiwanese
+IEEE 1394 控制器
+.
 
 MessageId=3073
 SymbolicName=NONE
@@ -852,6 +1274,12 @@ Kontroler magistrali ACCESS
 .
 Language=Romanian
 Dispozitiv de control de magistrală ACCESS
+.
+Language=Chinese
+ACCESS 总线控制器
+.
+Language=Taiwanese
+ACCESS 匯流排控制器
 .
 
 MessageId=3074
@@ -865,6 +1293,12 @@ Kontroler SSA
 Language=Romanian
 Dispozitiv de control SSA
 .
+Language=Chinese
+SSA 控制器
+.
+Language=Taiwanese
+SSA 控制器
+.
 
 MessageId=3075
 SymbolicName=NONE
@@ -876,6 +1310,12 @@ Kontroler uniwersalnej magistrali szeregowej (USB)
 .
 Language=Romanian
 Dispozitiv de control universal de magistrală serială (USB)
+.
+Language=Chinese
+通用串行总线（USB）控制器
+.
+Language=Taiwanese
+通用序列匯流排（USB）控制器
 .
 
 MessageId=3076
@@ -889,6 +1329,12 @@ Kontroler Fibre Channel
 Language=Romanian
 Dispozitiv de control Fibre Channel
 .
+Language=Chinese
+光纤通道控制器
+.
+Language=Taiwanese
+光纖通道控制器
+.
 
 MessageId=3077
 SymbolicName=NONE
@@ -900,6 +1346,12 @@ Kontroler magistrali zarządzania systemem
 .
 Language=Romanian
 Dispozitiv de control de magistrală de management al sistemului
+.
+Language=Chinese
+SM 总线控制器
+.
+Language=Taiwanese
+SM 匯流排控制器
 .
 
 MessageId=3078
@@ -913,6 +1365,12 @@ Kontroler Infiniband
 Language=Romanian
 Dispozitiv de control Infiniband
 .
+Language=Chinese
+Infiniband 控制器
+.
+Language=Taiwanese
+Infiniband 控制器
+.
 
 MessageId=3079
 SymbolicName=NONE
@@ -924,6 +1382,12 @@ Interfejs IPMI
 .
 Language=Romanian
 Interfață IPMI
+.
+Language=Chinese
+IPMI 接口
+.
+Language=Taiwanese
+IPMI 介面
 .
 
 MessageId=3080
@@ -937,6 +1401,12 @@ Interfejs SERCOS
 Language=Romanian
 Interfață SERCOS
 .
+Language=Chinese
+SERCOS 接口
+.
+Language=Taiwanese
+SERCOS 介面
+.
 
 MessageId=3081
 SymbolicName=NONE
@@ -948,6 +1418,12 @@ Kontroler CANbus
 .
 Language=Romanian
 Dispozitiv de control CANbus
+.
+Language=Chinese
+CANbus 控制器
+.
+Language=Taiwanese
+CANbus 控制器
 .
 
 MessageId=3328
@@ -961,6 +1437,12 @@ Kontroler zgodny z iRDA
 Language=Romanian
 Dispozitiv de control compatibil iRDA
 .
+Language=Chinese
+iRDA 兼容控制器
+.
+Language=Taiwanese
+iRDA 相容控制器
+.
 
 MessageId=3329
 SymbolicName=NONE
@@ -972,6 +1454,12 @@ Kontroler Consumer IR
 .
 Language=Romanian
 Dispozitiv de control de infraroșu (IR) pentru consum
+.
+Language=Chinese
+消费类红外控制器
+.
+Language=Taiwanese
+消費性紅外線控制器
 .
 
 MessageId=3344
@@ -985,6 +1473,12 @@ Kontroler częstotliwości radiowej
 Language=Romanian
 Dispozitiv de control de radiofrecvență
 .
+Language=Chinese
+RF 控制器
+.
+Language=Taiwanese
+RF 控制器
+.
 
 MessageId=3345
 SymbolicName=NONE
@@ -996,6 +1490,12 @@ Kontroler Bluetooth
 .
 Language=Romanian
 Dispozitiv de control Bluetooth
+.
+Language=Chinese
+蓝牙控制器
+.
+Language=Taiwanese
+藍牙控制器
 .
 
 MessageId=3346
@@ -1009,6 +1509,12 @@ Kontroler szerokopasmowy
 Language=Romanian
 Dispozitiv de control de bandă largă
 .
+Language=Chinese
+宽带控制器
+.
+Language=Taiwanese
+寬頻控制器
+.
 
 MessageId=3360
 SymbolicName=NONE
@@ -1020,6 +1526,12 @@ Kontroler Ethernet 802.11a
 .
 Language=Romanian
 Dispozitiv de control de Ethernet 802.11a
+.
+Language=Chinese
+以太网 802.11a 控制器
+.
+Language=Taiwanese
+乙太網路 802.11a 控制器
 .
 
 MessageId=3361
@@ -1033,6 +1545,12 @@ Kontroler Ethernet 802.11b
 Language=Romanian
 Dispozitiv de control de Ethernet 802.11b
 .
+Language=Chinese
+以太网 802.11b 控制器
+.
+Language=Taiwanese
+乙太網路 802.11b 控制器
+.
 
 MessageId=3456
 SymbolicName=NONE
@@ -1044,6 +1562,12 @@ Kontroler bezprzewodowy PCI
 .
 Language=Romanian
 Dispozitiv de control wireless PCI
+.
+Language=Chinese
+PCI 无线控制器
+.
+Language=Taiwanese
+PCI 無線控制器
 .
 
 MessageId=3584
@@ -1057,6 +1581,12 @@ Kontroler We/Wy Intelligent (I2O)
 Language=Romanian
 Dispozitiv de control inteligent I/O (I2O).
 .
+Language=Chinese
+智能 I/O（I2O）控制器
+.
+Language=Taiwanese
+智慧型 I/O（I2O）控制器
+.
 
 MessageId=3841
 SymbolicName=NONE
@@ -1068,6 +1598,12 @@ Kontroler telewizji dla komunikacji satelitarnej
 .
 Language=Romanian
 Dispozitiv de control de televiziune pentru comunicații prin satelit
+.
+Language=Chinese
+卫星通信电视控制器
+.
+Language=Taiwanese
+衛星通訊電視控制器
 .
 
 MessageId=3842
@@ -1081,6 +1617,12 @@ Kontroler audio dla komunikacji satelitarnej
 Language=Romanian
 Dispozitiv de control audio pentru comunicații prin satelit
 .
+Language=Chinese
+卫星通信音频控制器
+.
+Language=Taiwanese
+衛星通訊音訊控制器
+.
 
 MessageId=3843
 SymbolicName=NONE
@@ -1092,6 +1634,12 @@ Kontroler głosu dla komunikacji satelitarnej
 .
 Language=Romanian
 Dispozitiv de control de voce pentru comunicații prin satelit
+.
+Language=Chinese
+卫星通信语音控制器
+.
+Language=Taiwanese
+衛星通訊語音控制器
 .
 
 MessageId=3844
@@ -1105,6 +1653,12 @@ Kontroler danych dla komunikacji satelitarnej
 Language=Romanian
 Dispozitiv de control de date pentru comunicații prin satelit
 .
+Language=Chinese
+卫星通信数据控制器
+.
+Language=Taiwanese
+衛星通訊資料控制器
+.
 
 MessageId=4096
 SymbolicName=NONE
@@ -1116,6 +1670,12 @@ Kontroler szyfrowania/odszyfrowywania danych sieciowych i komputerowych
 .
 Language=Romanian
 Dispozitiv de control de criptare/decriptare de rețea și de calcul
+.
+Language=Chinese
+网络和计算加密/解密控制器
+.
+Language=Taiwanese
+網路與運算加密/解密控制器
 .
 
 MessageId=4112
@@ -1129,6 +1689,12 @@ Kontroler szyfrowania/odszyfrowywania rozrywki
 Language=Romanian
 Dispozitiv de control de criptare/decriptare de divertisment
 .
+Language=Chinese
+娱乐加密/解密控制器
+.
+Language=Taiwanese
+娛樂加密/解密控制器
+.
 
 MessageId=4224
 SymbolicName=NONE
@@ -1140,6 +1706,12 @@ Kontroler szyfrowania/odszyfrowywania PCI
 .
 Language=Romanian
 Dispozitiv de control PCI de criptare/decriptare
+.
+Language=Chinese
+PCI 加密/解密控制器
+.
+Language=Taiwanese
+PCI 加密/解密控制器
 .
 
 MessageId=4352
@@ -1153,6 +1725,12 @@ Moduł DPIO
 Language=Romanian
 Modul DPIO
 .
+Language=Chinese
+DPIO 模块
+.
+Language=Taiwanese
+DPIO 模組
+.
 
 MessageId=4353
 SymbolicName=NONE
@@ -1164,6 +1742,12 @@ Liczniki wydajności
 .
 Language=Romanian
 Contoare de performanță
+.
+Language=Chinese
+性能计数器
+.
+Language=Taiwanese
+效能計數器
 .
 
 MessageId=4368
@@ -1177,6 +1761,12 @@ Kontroler PCI synchronizacji komunikacji oraz testowania/pomiaru czasu i często
 Language=Romanian
 Dispozitiv de control pentru sincronizarea comunicațiilor PCI și pentru testarea/măsurarea timpului și a frecvenței
 .
+Language=Chinese
+PCI 通信同步以及时间和频率测试/测量控制器
+.
+Language=Taiwanese
+PCI 通訊同步及時間與頻率測試/測量控制器
+.
 
 MessageId=4384
 SymbolicName=NONE
@@ -1189,6 +1779,12 @@ Karta zarządzania
 Language=Romanian
 Card de administrare
 .
+Language=Chinese
+管理卡
+.
+Language=Taiwanese
+管理卡
+.
 
 MessageId=4480
 SymbolicName=NONE
@@ -1200,4 +1796,10 @@ Kontroler PCI gromadzenia danych i przetwarzania sygnałów
 .
 Language=Romanian
 Dispozitiv de control PCI pentru achiziție de date și procesare a semnalului
+.
+Language=Chinese
+PCI 数据采集和信号处理控制器
+.
+Language=Taiwanese
+PCI 資料擷取與訊號處理控制器
 .

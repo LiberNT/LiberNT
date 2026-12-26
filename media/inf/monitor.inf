@@ -98,6 +98,8 @@ MonitorClassName = "顯示器"
 StdMfg = "(標準顯示器類型)"
 DefaultMonitor.DeviceDesc = "預設顯示器"
 PnPMonitor.DeviceDesc = "隨插即用顯示器"
+ReactOS = "LiberNT 專案"
+Monitor.SvcDesc = "監視器類別功能驅動程式服務"
 
 [Strings.0405]
 MonitorClassName = "Monitory"
@@ -153,6 +155,8 @@ MonitorClassName = "监视器"
 StdMfg = "(标准监视器类型)"
 DefaultMonitor.DeviceDesc = "默认监视器"
 PnPMonitor.DeviceDesc = "即插即用监视器"
+ReactOS = "LiberNT 项目"
+Monitor.SvcDesc = "监视器类功能驱动程序服务"
 
 [Strings.0816]
 MonitorClassName = "Monitores"

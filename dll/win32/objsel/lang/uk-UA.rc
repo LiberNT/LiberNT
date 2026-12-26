@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Вибір користувачів"
+    IDS_SELECT_GROUPS "Вибір груп"
+    IDS_SELECT_BOTH "Вибір користувачів або груп"
+    IDS_SELECT_USER "Вибір користувача"
+    IDS_SELECT_GROUP "Вибір групи"
+    IDS_SELECT_ONE "Вибір користувача або групи"
+    IDS_ADVANCED_TITLE "%1 (додатково)"
+    IDS_NOT_FOUND_TITLE "Ім'я не знайдено"
+    IDS_MULTIPLE_TITLE "Знайдено кілька імен"
+    IDS_TYPES_TITLE "Типи об'єктів"
+    IDS_LOCATIONS_TITLE "Розташування"
+    IDS_KINDS + 1 "Користувачі"
+    IDS_KINDS + 2 "Групи"
+    IDS_KINDS + 3 "Користувачі або Групи"
+    IDS_KINDS + 4 "Вбудовані суб'єкти безпеки"
+    IDS_KINDS + 5 "Користувачі або Вбудовані суб'єкти безпеки"
+    IDS_KINDS + 6 "Групи або Вбудовані суб'єкти безпеки"
+    IDS_KINDS + 7 "Користувачі, Групи або Вбудовані суб'єкти безпеки"
+    IDS_LABEL_TYPES "&Виберіть тип об'єкта:"
+    IDS_LABEL_LOCATION "&У цьому розташуванні:"
+    IDS_LABEL_NAMES "Введіть &імена об'єктів:"
+    IDS_LABEL_NAME "Введіть &ім'я об'єкта:"
+    IDS_BUTTON_TYPES "Типи &об'єктів..."
+    IDS_BUTTON_LOCATIONS "&Розташування..."
+    IDS_BUTTON_CHECK "&Перевірити імена"
+    IDS_BUTTON_ADVANCED "&Додатково..."
+    IDS_BUTTON_FIND "&Знайти"
+    IDS_BUTTON_STOP "&Зупинити"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Скасувати"
+    IDS_BUTTON_CLOSE "Закрити"
+    IDS_CORRECT "Виправити &відомості про цей об'єкт і повторити пошук"
+    IDS_REMOVE "Ви&далити ""%1"" із вибраних"
+    IDS_MATCHES "Відповідні &імена:"
+    IDS_RESULTS "&Результати пошуку:"
+    IDS_TYPES_TOP "Виберіть типи об'єктів, які потрібно знайти."
+    IDS_TYPES_LIST "Типи &об'єктів:"
+    IDS_LOCATIONS_TOP "Виберіть розташування для пошуку."
+    IDS_LOCATIONS_LIST "&Розташування:"
+    IDS_COLUMN_NAME "Ім'я"
+    IDS_COLUMN_FOLDER "У папці"
+    IDS_NOT_FOUND "Не вдалося знайти об'єкт з ім'ям ""%1"". Перевірте типи об'єктів, розташування та правильність введення імені або видаліть цей об'єкт із вибраних."
+    IDS_OTHER_PLACE "Цей об'єкт не належить до вибраного розташування, тому він неприпустимий:\n%1"
+    IDS_MULTIPLE "Імені ""%1"" відповідає кілька об'єктів. Виберіть одне або кілька імен зі списку чи введіть ім'я ще раз."
+    IDS_ONE_NAME "Можна ввести лише одне ім'я, і воно не може містити крапку з комою. Введіть припустиме ім'я."
+    IDS_CHECKING "Перевірка імен..."
+    IDS_SEARCHING "Пошук..."
+    IDS_FOUND "Знайдено: %1!Iu!"
+    IDS_NO_ANSWER "Не вдалося перевірити імена на %1.\n%2"
+    IDS_CANNOT_LIST "%1 показує не всіх користувачів і не всі групи. Ви все одно можете ввести ім'я.\n%2"
+    IDS_NO_MEMORY "Недостатньо пам'яті для пошуку."
+END

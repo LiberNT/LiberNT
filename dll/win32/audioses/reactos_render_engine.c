@@ -830,6 +830,26 @@ notify_render_client(struct local_render_endpoint *endpoint, UINT32 index)
 }
 
 static void
+notify_started_clients(struct local_render_endpoint *endpoint)
+{
+    UINT32 client_index;
+
+    if (!lock_endpoint(endpoint))
+        return;
+    if (owner_is_current_process_locked(endpoint))
+    {
+        for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
+        {
+            const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
+
+            if (slot->occupied && slot->started)
+                notify_render_client(endpoint, client_index);
+        }
+    }
+    unlock_endpoint(endpoint);
+}
+
+static void
 retire_completed_chunks(struct local_render_endpoint *endpoint)
 {
     UINT64 completed_frames, completed_qpc, remaining;
@@ -1185,6 +1205,8 @@ render_worker(void *parameter)
             if (!mix_one_chunk(endpoint))
                 break;
         }
+        if (!submits && wait == WAIT_OBJECT_0 + 2)
+            notify_started_clients(endpoint);
     }
 
     stop_and_destroy_transport(endpoint);

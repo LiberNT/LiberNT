@@ -733,6 +733,7 @@ ReportFinish(
     WCHAR Text[2048];
     WCHAR Line[512];
     ULONG Index;
+    BOOL RestartRequired = FALSE;
 
     if (AccountError != NERR_Success)
     {
@@ -744,19 +745,24 @@ ReportFinish(
     Text[0] = UNICODE_NULL;
     for (Index = 0; Index < OobeAppCount; Index++)
     {
-        POOBE_APP Substitute = OobeApps[Index].Substitute;
+        POOBE_APP App = &OobeApps[Index];
+        POOBE_APP Substitute = App->Substitute;
 
-        if (!OobeApps[Index].Selected || OobeApps[Index].Result == ERROR_SUCCESS)
+        if (!App->Selected)
+            continue;
+        if (App->RestartRequired || (Substitute && Substitute->RestartRequired))
+            RestartRequired = TRUE;
+        if (App->Result == ERROR_SUCCESS)
             continue;
         if (Substitute && Substitute->Result == ERROR_SUCCESS)
         {
-            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_SUBSTITUTED, OobeApps[Index].Name, Substitute->Name);
+            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_SUBSTITUTED, App->Name, Substitute->Name);
         }
         else
         {
             WCHAR Message[256], Code[16];
-            OobeResultText(OobeApps[Index].Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
-            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_FAILED, OobeApps[Index].Name, Message, Code);
+            OobeResultText(App->Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
+            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_FAILED, App->Name, Message, Code);
         }
         StringCchCatW(Text, ARRAYSIZE(Text), Line);
         StringCchCatW(Text, ARRAYSIZE(Text), L"\n");
@@ -766,6 +772,11 @@ ReportFinish(
     {
         SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
                      MAKEINTRESOURCEW(IDS_OOBE_APPS_FAILED), Text);
+    }
+    if (RestartRequired)
+    {
+        SetupMessage(GetParent(hwndDlg), TD_INFORMATION_ICON, TDCBF_OK_BUTTON, IDOK,
+                     MAKEINTRESOURCEW(IDS_OOBE_RESTART_REQUIRED), NULL);
     }
 }
 

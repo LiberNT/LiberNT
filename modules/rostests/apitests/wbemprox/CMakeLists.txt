@@ -16,6 +16,7 @@ list(APPEND SOURCE
     ObjectPath.c
     PhysicalMemory.c
     PnPEntity.c
+    DeviceClasses.c
     ProcessCommandLine.c
     ProcessMethod.c
     ProcessProperty.c

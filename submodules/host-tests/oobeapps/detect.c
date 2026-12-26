@@ -19,6 +19,8 @@ static char Lines[MAX_LINES][MAX_LINE];
 static int LineCount;
 static int Failures;
 
+static void CheckIcu(const char *Arch, const char *Marker, const char *Version);
+
 static char *
 Trim(char *Text)
 {
@@ -388,6 +390,9 @@ main(int argc, char **argv)
         printf("no components found\n");
         Failures++;
     }
+    CheckIcu("ICU.amd64", "%10%\\3rdParty\\ICU-LICENSE", "%11%\\icu.dll\", 72");
+    CheckIcu("ICU.arm64", "%10%\\3rdParty\\ICU-LICENSE", "%11%\\icu.dll\", 72");
+    CheckIcu("ICU.x86", "%10%\\3rdParty\\ICU-LICENSE-x86", "%16425%\\icu.dll\", 72");
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
     CheckDotNetChoice();
@@ -399,4 +404,17 @@ main(int argc, char **argv)
     CheckPowerShell("Apps.x86", "PowerShell.x86", "ICU.x86", "PowerShell-7.6.11-win-x86.msi");
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
+}
+
+static void
+CheckIcu(const char *Arch, const char *Marker, const char *Version)
+{
+    int Section = FindSection(Arch);
+
+    if (Section < 0 || !FieldEquals(Section, "Detect", Marker) ||
+        !FieldEquals(Section, "DetectFileVersion", Version))
+    {
+        printf("%s: ICU detection must check its license and DLL version\n", Arch);
+        Failures++;
+    }
 }

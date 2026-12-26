@@ -11,13 +11,19 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 STRINGTABLE
 BEGIN
     IDS_HELP "顯示或修改文件的存取控制串列\n\n\
-CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
+CACLS filename [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]]\n\
                [/P user:perm [...]] [/D user [...]]\n\
    filename      顯示 ACLs。\n\
    /T            更改目前目錄及其所有子目錄\n\
                  指定文件的 ACL。\n\
    /E            編輯 ACL 而不替換。\n\
    /C            在出現拒絕存取錯誤時繼續。\n\
+   /M            對掛接在資料夾中的磁碟區進行操作。\n\
+   /L            對符號連結本身而非其目標進行操作。\n\
+   /S            以 SDDL 字串顯示 ACL。\n\
+   /S:SDDL       以 SDDL 字串中的 ACL 取代現有 ACL\n\
+                 （不能與 /E, /G, /R, /P, /D 一起使用）。\n\
    /G user:perm  賦予指定使用者存取權限。\n\
                  perm 可以是: R  讀取\n\
                               W  寫入\n\
@@ -39,16 +45,18 @@ CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
    OI - 對象繼承。\n\
         ACE 會由文件繼承。\n\
    IO - 只繼承。\n\
-        ACE 不適用於目前文件/目錄。\n"
+        ACE 不適用於目前文件/目錄。\n\
+   NP - 不傳播。\n\
+        只有直接子項目繼承 ACE。\n\
+   ID - 已繼承。\n\
+        ACE 來自上層目錄。\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(特殊存取:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -77,4 +85,12 @@ CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<找不到帳戶網域>"
+    IDS_NO_ACL "未設定權限。所有使用者都擁有完全控制權限。"
+    IDS_PROCESSED_FILE "已處理的檔案: "
+    IDS_PROCESSED_DIR "已處理的目錄: "
+    IDS_ARE_YOU_SURE "您確定嗎 (Y/N)?"
+    IDS_INVALID_ARGUMENTS "引數無效。"
 END

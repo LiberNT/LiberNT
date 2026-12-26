@@ -20,6 +20,48 @@ DEBUG_CHANNEL(kernel32file);
 /* FUNCTIONS ****************************************************************/
 
 
+#define COPY_BUFFER_SIZE 0x100000
+
+static ULONG
+BasepGetReadAlignment(
+    HANDLE FileHandleSource)
+{
+    FILE_FS_SIZE_INFORMATION SizeInformation;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtQueryVolumeInformationFile(FileHandleSource,
+                                          &IoStatusBlock,
+                                          &SizeInformation,
+                                          sizeof(SizeInformation),
+                                          FileFsSizeInformation);
+    if (!NT_SUCCESS(Status) ||
+        SizeInformation.BytesPerSector == 0 ||
+        SizeInformation.BytesPerSector > COPY_BUFFER_SIZE ||
+        (SizeInformation.BytesPerSector & (SizeInformation.BytesPerSector - 1)) != 0)
+    {
+        return PAGE_SIZE;
+    }
+    return SizeInformation.BytesPerSector;
+}
+
+static BOOL
+BasepIsFileEnd(
+    HANDLE FileHandle,
+    LONGLONG Offset)
+{
+    FILE_STANDARD_INFORMATION FileStandard;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(FileHandle,
+                                    &IoStatusBlock,
+                                    &FileStandard,
+                                    sizeof(FileStandard),
+                                    FileStandardInformation);
+    return NT_SUCCESS(Status) && FileStandard.EndOfFile.QuadPart <= Offset;
+}
+
 static NTSTATUS
 CopyLoop (
     HANDLE			FileHandleSource,
@@ -28,17 +70,19 @@ CopyLoop (
     LPPROGRESS_ROUTINE	lpProgressRoutine,
     LPVOID			lpData,
     BOOL			*pbCancel,
-    BOOL                 *KeepDest
+    BOOL                 *KeepDest,
+    ULONG                ReadAlignment
 )
 {
     NTSTATUS errCode;
     IO_STATUS_BLOCK IoStatusBlock;
     UCHAR *lpBuffer = NULL;
-    SIZE_T RegionSize = 0x100000;
+    SIZE_T RegionSize = COPY_BUFFER_SIZE;
     FILE_END_OF_FILE_INFORMATION EndOfFile;
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
     DWORD ProgressResult;
+    BOOL SourceEnded = FALSE;
     ULONG BytesToRead;
     BOOL EndOfFileFound;
 
@@ -104,7 +148,7 @@ CopyLoop (
             }
             if (NT_SUCCESS(errCode))
             {
-                if (BytesCopied.QuadPart >= SourceFileSize.QuadPart)
+                if (SourceEnded || BytesCopied.QuadPart >= SourceFileSize.QuadPart)
                 {
                     EndOfFileFound = TRUE;
                     break;
@@ -112,6 +156,9 @@ CopyLoop (
                 BytesToRead = (ULONG)RegionSize;
                 if (SourceFileSize.QuadPart - BytesCopied.QuadPart < (LONGLONG)RegionSize)
                     BytesToRead = (ULONG)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+                /* an unbuffered handle takes whole sectors only */
+                BytesToRead = (BytesToRead + ReadAlignment - 1) / ReadAlignment * ReadAlignment;
+                ASSERT(BytesToRead <= RegionSize);
 
                 errCode = NtReadFile(FileHandleSource,
                                      NULL,
@@ -128,6 +175,13 @@ CopyLoop (
                 if (NT_SUCCESS(errCode) && IoStatusBlock.Information == 0)
                 {
                     errCode = STATUS_END_OF_FILE;
+                }
+                if (NT_SUCCESS(errCode) && ReadAlignment > 1)
+                {
+                    if ((LONGLONG)IoStatusBlock.Information >= SourceFileSize.QuadPart - BytesCopied.QuadPart)
+                        IoStatusBlock.Information = (ULONG_PTR)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+                    else if (IoStatusBlock.Information % ReadAlignment != 0)
+                        SourceEnded = BasepIsFileEnd(FileHandleSource, BytesCopied.QuadPart + IoStatusBlock.Information);
                 }
                 if (NT_SUCCESS(errCode) && (NULL == pbCancel || ! *pbCancel))
                 {
@@ -220,9 +274,39 @@ SetLastWriteTime(
 }
 
 static BOOL
+BasepIsStreamName(
+    LPCWSTR Name,
+    ULONG Length)
+{
+    while (Length > 2 && Name[Length - 1] != L'\\' && Name[Length - 1] != L':')
+        Length--;
+    return Length > 2 && Name[Length - 1] == L':';
+}
+
+static BOOL
+BasepIsStreamOpen(
+    HANDLE FileHandle)
+{
+    PFILE_NAME_INFORMATION Name = NULL;
+    SIZE_T Size = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + UNICODE_STRING_MAX_BYTES;
+    IO_STATUS_BLOCK IoStatusBlock;
+    BOOL IsStream = TRUE;
+
+    if (!NT_SUCCESS(NtAllocateVirtualMemory(NtCurrentProcess(), (PVOID *)&Name, 0, &Size,
+                                            MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
+        return TRUE;
+    if (NT_SUCCESS(NtQueryInformationFile(FileHandle, &IoStatusBlock, Name, (ULONG)Size, FileNameInformation)))
+        IsStream = BasepIsStreamName(Name->FileName, Name->FileNameLength / sizeof(WCHAR));
+    Size = 0;
+    NtFreeVirtualMemory(NtCurrentProcess(), (PVOID *)&Name, &Size, MEM_RELEASE);
+    return IsStream;
+}
+
+static BOOL
 BasepIsSameDestination(
     HANDLE FileHandleSource,
-    LPCWSTR lpNewFileName)
+    LPCWSTR lpNewFileName,
+    BOOL IsStream)
 {
     FILE_INTERNAL_INFORMATION SourceId, DestId;
     ULONG SourceVolumeBuffer[(sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)) / sizeof(ULONG)];
@@ -258,7 +342,21 @@ BasepIsSameDestination(
     }
 
     NtClose(FileHandleDest);
-    return SameFile;
+    if (!SameFile || IsStream)
+        return SameFile;
+
+    /* a snapshot has the numbers of its file, but the open source does not keep others from opening the file */
+    FileHandleDest = CreateFileW(lpNewFileName,
+                                 GENERIC_READ,
+                                 FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 NULL,
+                                 OPEN_EXISTING,
+                                 0,
+                                 NULL);
+    if (FileHandleDest == INVALID_HANDLE_VALUE)
+        return TRUE;
+    NtClose(FileHandleDest);
+    return FALSE;
 }
 
 BOOL
@@ -280,18 +378,33 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
     BOOL RC = FALSE;
     BOOL KeepDestOnError = FALSE;
     BOOL NoDeleteAccess = FALSE;
+    BOOL SourceIsWritten = FALSE;
+    BOOL IsStream;
     DWORD SystemError;
 
     FileHandleSource = CreateFileW(lpExistingFileName,
                                    GENERIC_READ,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   FILE_SHARE_READ | FILE_SHARE_DELETE,
                                    NULL,
                                    OPEN_EXISTING,
                                    FILE_ATTRIBUTE_NORMAL |
                                    ((dwCopyFlags & COPY_FILE_NO_BUFFERING) ? FILE_FLAG_NO_BUFFERING : 0),
                                    NULL);
+    if (FileHandleSource == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION)
+    {
+        SourceIsWritten = TRUE;
+        FileHandleSource = CreateFileW(lpExistingFileName,
+                                       GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       NULL,
+                                       OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL |
+                                       ((dwCopyFlags & COPY_FILE_NO_BUFFERING) ? FILE_FLAG_NO_BUFFERING : 0),
+                                       NULL);
+    }
     if (INVALID_HANDLE_VALUE != FileHandleSource)
     {
+        IsStream = BasepIsStreamOpen(FileHandleSource) || BasepIsStreamName(lpNewFileName, (ULONG)wcslen(lpNewFileName));
         errCode = NtQueryInformationFile(FileHandleSource,
                                          &IoStatusBlock,
                                          &FileStandard,
@@ -313,8 +426,10 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                 TRACE("Status 0x%08x obtaining FileBasicInformation for source\n", errCode);
                 BaseSetLastNTError(errCode);
             }
+            /* a source that others may write to, or another stream of the destination, does not keep the copy from emptying it */
             else if (!(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
-                     BasepIsSameDestination(FileHandleSource, lpNewFileName))
+                     (SourceIsWritten || IsStream) &&
+                     BasepIsSameDestination(FileHandleSource, lpNewFileName, IsStream))
             {
                 SetLastError(ERROR_SHARING_VIOLATION);
             }
@@ -322,11 +437,21 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
             {
                 FileHandleDest = CreateFileW(lpNewFileName,
                                              GENERIC_WRITE | DELETE,
-                                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                             0,
                                              NULL,
                                              (dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
                                              FileBasic.FileAttributes,
                                              NULL);
+                if (INVALID_HANDLE_VALUE == FileHandleDest && GetLastError() == ERROR_SHARING_VIOLATION)
+                {
+                    FileHandleDest = CreateFileW(lpNewFileName,
+                                                 GENERIC_WRITE | DELETE,
+                                                 FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                 NULL,
+                                                 (dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
+                                                 FileBasic.FileAttributes,
+                                                 NULL);
+                }
                 if (INVALID_HANDLE_VALUE == FileHandleDest && GetLastError() == ERROR_SHARING_VIOLATION)
                 {
                     NoDeleteAccess = TRUE;
@@ -348,7 +473,8 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                                        lpProgressRoutine,
                                        lpData,
                                        pbCancel,
-                                       &KeepDestOnError);
+                                       &KeepDestOnError,
+                                       (dwCopyFlags & COPY_FILE_NO_BUFFERING) ? BasepGetReadAlignment(FileHandleSource) : 1);
                     if (!NT_SUCCESS(errCode))
                     {
                         BaseSetLastNTError(errCode);

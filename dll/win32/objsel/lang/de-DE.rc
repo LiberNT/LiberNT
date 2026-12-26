@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     German (Germany) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Benutzer auswählen"
+    IDS_SELECT_GROUPS "Gruppen auswählen"
+    IDS_SELECT_BOTH "Benutzer oder Gruppen auswählen"
+    IDS_SELECT_USER "Benutzer auswählen"
+    IDS_SELECT_GROUP "Gruppe auswählen"
+    IDS_SELECT_ONE "Benutzer oder Gruppe auswählen"
+    IDS_ADVANCED_TITLE "%1 (Erweitert)"
+    IDS_NOT_FOUND_TITLE "Name nicht gefunden"
+    IDS_MULTIPLE_TITLE "Mehrere Namen gefunden"
+    IDS_TYPES_TITLE "Objekttypen"
+    IDS_LOCATIONS_TITLE "Pfade"
+    IDS_KINDS + 1 "Benutzer"
+    IDS_KINDS + 2 "Gruppen"
+    IDS_KINDS + 3 "Benutzer oder Gruppen"
+    IDS_KINDS + 4 "Integrierte Sicherheitsprinzipale"
+    IDS_KINDS + 5 "Benutzer oder Integrierte Sicherheitsprinzipale"
+    IDS_KINDS + 6 "Gruppen oder Integrierte Sicherheitsprinzipale"
+    IDS_KINDS + 7 "Benutzer, Gruppen oder Integrierte Sicherheitsprinzipale"
+    IDS_LABEL_TYPES "&Objekttyp:"
+    IDS_LABEL_LOCATION "&Suchpfad:"
+    IDS_LABEL_NAMES "&Zu verwendende Objektnamen eingeben:"
+    IDS_LABEL_NAME "&Objektname eingeben:"
+    IDS_BUTTON_TYPES "Ob&jekttypen..."
+    IDS_BUTTON_LOCATIONS "&Pfade..."
+    IDS_BUTTON_CHECK "&Namen überprüfen"
+    IDS_BUTTON_ADVANCED "&Erweitert..."
+    IDS_BUTTON_FIND "Jetzt s&uchen"
+    IDS_BUTTON_STOP "S&topp"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Abbrechen"
+    IDS_BUTTON_CLOSE "Schließen"
+    IDS_CORRECT "Objektinformationen &korrigieren und erneut suchen"
+    IDS_REMOVE """%1"" aus der Auswahl &entfernen"
+    IDS_MATCHES "Ü&bereinstimmende Namen:"
+    IDS_RESULTS "Suche&rgebnisse:"
+    IDS_TYPES_TOP "Wählen Sie die Typen der Objekte aus, die Sie suchen möchten."
+    IDS_TYPES_LIST "&Objekttypen:"
+    IDS_LOCATIONS_TOP "Wählen Sie den Ort aus, der durchsucht werden soll."
+    IDS_LOCATIONS_LIST "&Pfad:"
+    IDS_COLUMN_NAME "Name"
+    IDS_COLUMN_FOLDER "Ordner"
+    IDS_NOT_FOUND "Das Objekt ""%1"" wurde nicht gefunden. Überprüfen Sie die ausgewählten Objekttypen, den Pfad und die Schreibweise des Namens, oder entfernen Sie das Objekt aus der Auswahl."
+    IDS_OTHER_PLACE "Das folgende Objekt stammt nicht vom ausgewählten Ort und ist daher ungültig:\n%1"
+    IDS_MULTIPLE "Mehrere Objekte entsprechen dem Namen ""%1"". Wählen Sie einen oder mehrere Namen aus der Liste aus, oder geben Sie den Namen erneut ein."
+    IDS_ONE_NAME "Es kann nur ein Name eingegeben werden, und der Name darf kein Semikolon enthalten. Geben Sie einen gültigen Namen ein."
+    IDS_CHECKING "Namen werden überprüft..."
+    IDS_SEARCHING "Suche läuft..."
+    IDS_FOUND "Gefunden: %1!Iu!"
+    IDS_NO_ANSWER "Die Namen konnten auf %1 nicht überprüft werden.\n%2"
+    IDS_CANNOT_LIST "%1 zeigt nicht alle Benutzer und Gruppen an. Sie können trotzdem einen Namen eingeben.\n%2"
+    IDS_NO_MEMORY "Es ist nicht genügend Speicher für die Suche vorhanden."
+END

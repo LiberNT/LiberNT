@@ -580,6 +580,7 @@ NTSTATUS TCPDisconnect
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
     PTDI_BUCKET Bucket;
     LARGE_INTEGER ActualTimeout;
+    err_t Error;
 
     TI_DbgPrint(DEBUG_TCP,("[IP, TCPDisconnect] Called\n"));
 
@@ -593,7 +594,9 @@ NTSTATUS TCPDisconnect
             {
                 ReferenceObject(Connection);
                 UnlockObject(Connection);
-                Status = TCPTranslateError(LibTCPShutdown(Connection, 0, 1));
+                Error = LibTCPShutdown(Connection, 0, 1);
+                /* Only a filter that refuses the end aborts the connection here */
+                Status = (Error == ERR_ABRT) ? STATUS_ACCESS_DENIED : TCPTranslateError(Error);
                 LockObject(Connection);
                 DereferenceObject(Connection);
 

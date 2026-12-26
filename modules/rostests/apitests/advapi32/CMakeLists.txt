@@ -96,6 +96,7 @@ list(APPEND SOURCE
     WaitChain.c
     SaferLevels.c
     SaferRules.c
+    SddlNullAcl.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
     SecurityInheritance.c
@@ -116,6 +117,7 @@ list(APPEND SOURCE
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
     TriggerInfo.c
     TokenBnoIsolation.c

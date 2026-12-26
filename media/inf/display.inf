@@ -40,6 +40,7 @@ DisplayClassName = "Display adapters"
 
 [Strings.0404]
 DisplayClassName = "顯示介面卡"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 DisplayClassName = "Grafické adaptéry"
@@ -85,6 +86,7 @@ DisplayClassName = "Vaizdo adapteriai"
 
 [Strings.0804]
 DisplayClassName = "显示适配器"
+ReactOS = "LiberNT 项目"
 
 [Strings.0816]
 DisplayClassName = "Adaptadores de vídeo"

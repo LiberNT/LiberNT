@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Polish resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Wybieranie: Użytkownicy"
+    IDS_SELECT_GROUPS "Wybieranie: Grupy"
+    IDS_SELECT_BOTH "Wybieranie: Użytkownicy lub grupy"
+    IDS_SELECT_USER "Wybieranie: Użytkownik"
+    IDS_SELECT_GROUP "Wybieranie: Grupa"
+    IDS_SELECT_ONE "Wybieranie: Użytkownik lub grupa"
+    IDS_ADVANCED_TITLE "%1 (Zaawansowane)"
+    IDS_NOT_FOUND_TITLE "Nie znaleziono nazwy"
+    IDS_MULTIPLE_TITLE "Znaleziono wiele nazw"
+    IDS_TYPES_TITLE "Typy obiektów"
+    IDS_LOCATIONS_TITLE "Lokalizacje"
+    IDS_KINDS + 1 "Użytkownicy"
+    IDS_KINDS + 2 "Grupy"
+    IDS_KINDS + 3 "Użytkownicy lub Grupy"
+    IDS_KINDS + 4 "Wbudowane podmioty zabezpieczeń"
+    IDS_KINDS + 5 "Użytkownicy lub Wbudowane podmioty zabezpieczeń"
+    IDS_KINDS + 6 "Grupy lub Wbudowane podmioty zabezpieczeń"
+    IDS_KINDS + 7 "Użytkownicy, Grupy lub Wbudowane podmioty zabezpieczeń"
+    IDS_LABEL_TYPES "&Wybierz ten typ obiektu:"
+    IDS_LABEL_LOCATION "Z &tej lokalizacji:"
+    IDS_LABEL_NAMES "Wprowadź &nazwy obiektów do wybrania:"
+    IDS_LABEL_NAME "Wprowadź &nazwę obiektu:"
+    IDS_BUTTON_TYPES "Typy &obiektów..."
+    IDS_BUTTON_LOCATIONS "&Lokalizacje..."
+    IDS_BUTTON_CHECK "&Sprawdź nazwy"
+    IDS_BUTTON_ADVANCED "&Zaawansowane..."
+    IDS_BUTTON_FIND "Z&najdź teraz"
+    IDS_BUTTON_STOP "Za&trzymaj"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Anuluj"
+    IDS_BUTTON_CLOSE "Zamknij"
+    IDS_CORRECT "&Popraw informacje o tym obiekcie i wyszukaj ponownie"
+    IDS_REMOVE "&Usuń ""%1"" z zaznaczenia"
+    IDS_MATCHES "Pasujące &nazwy:"
+    IDS_RESULTS "Wyniki wys&zukiwania:"
+    IDS_TYPES_TOP "Wybierz typy obiektów, które chcesz znaleźć."
+    IDS_TYPES_LIST "Typy &obiektów:"
+    IDS_LOCATIONS_TOP "Wybierz lokalizację, którą chcesz przeszukać."
+    IDS_LOCATIONS_LIST "&Lokalizacja:"
+    IDS_COLUMN_NAME "Nazwa"
+    IDS_COLUMN_FOLDER "W folderze"
+    IDS_NOT_FOUND "Nie można odnaleźć obiektu o nazwie ""%1"". Sprawdź typy obiektów, lokalizację i pisownię nazwy albo usuń ten obiekt z zaznaczenia."
+    IDS_OTHER_PLACE "Następujący obiekt nie pochodzi z wybranej lokalizacji i dlatego jest nieprawidłowy:\n%1"
+    IDS_MULTIPLE "Więcej niż jeden obiekt pasuje do nazwy ""%1"". Wybierz co najmniej jedną nazwę z listy lub wprowadź nazwę ponownie."
+    IDS_ONE_NAME "Można wprowadzić tylko jedną nazwę i nie może ona zawierać średnika. Wprowadź prawidłową nazwę."
+    IDS_CHECKING "Sprawdzanie nazw..."
+    IDS_SEARCHING "Wyszukiwanie..."
+    IDS_FOUND "Znaleziono: %1!Iu!"
+    IDS_NO_ANSWER "Nie można sprawdzić nazw na %1.\n%2"
+    IDS_CANNOT_LIST "%1 nie pokazuje wszystkich użytkowników i grup. Nadal możesz wpisać nazwę.\n%2"
+    IDS_NO_MEMORY "Za mało pamięci do wyszukiwania."
+END

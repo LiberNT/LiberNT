@@ -151,6 +151,50 @@ CheckResults(LPWSTR *Names, ULONG Count, LPCWSTR What)
 }
 
 static void
+TestSearchVisibility(IShellItem *Results)
+{
+    CComPtr<IShellFolder> Folder;
+    WCHAR Path[MAX_PATH];
+    const DWORD Attributes[] = { FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM,
+                                 FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM };
+    const DWORD Flags[] = { 0, SHCONTF_INCLUDEHIDDEN, SHCONTF_INCLUDESUPERHIDDEN,
+                            SHCONTF_INCLUDEHIDDEN | SHCONTF_INCLUDESUPERHIDDEN };
+    HRESULT hr = Results->BindToHandler(NULL, BHID_SFObject, IID_PPV_ARG(IShellFolder, &Folder));
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    wsprintfW(Path, L"%s\\needle_one.txt", g_Dir);
+    for (DWORD Attr : Attributes)
+    {
+        ok(SetFileAttributesW(Path, Attr), "setting attributes %#lx failed\n", Attr);
+        for (DWORD Flag : Flags)
+        {
+            CComPtr<IEnumIDList> Enum;
+            hr = Folder->EnumObjects(NULL, SHCONTF_NONFOLDERS | Flag, &Enum);
+            ok_hr(hr, S_OK);
+            if (FAILED(hr) || !Enum)
+                continue;
+            ULONG Count = 0;
+            PITEMID_CHILD Child;
+            while (Enum->Next(1, &Child, NULL) == S_OK)
+            {
+                ++Count;
+                CoTaskMemFree(Child);
+            }
+            /* The visible nested match must occur exactly once. */
+            DWORD Required = SHCONTF_INCLUDEHIDDEN;
+            if (Attr & FILE_ATTRIBUTE_SYSTEM)
+                Required |= SHCONTF_INCLUDESUPERHIDDEN;
+            ULONG Expected = (!(Attr & FILE_ATTRIBUTE_HIDDEN) || (Flag & Required) == Required) ? 2 : 1;
+            ok(Count == Expected, "attributes %#lx flags %#lx: got %lu, expected %lu\n",
+               Attr, Flag, Count, Expected);
+        }
+    }
+    ok(SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL), "resetting attributes failed\n");
+}
+
+static void
 TestSearchFolder(void)
 {
     CComPtr<ISearchFolderItemFactory> Search;
@@ -192,6 +236,36 @@ TestSearchFolder(void)
     }
     Count = Enumerate(Results, Names, _countof(Names));
     CheckResults(Names, Count, L"search folder");
+
+    TestSearchVisibility(Results);
+
+    WCHAR Sub[MAX_PATH];
+    wsprintfW(Sub, L"%s\\sub", g_Dir);
+    PIDLIST_ABSOLUTE Parent = ILCreateFromPathW(g_Dir);
+    PIDLIST_ABSOLUTE Nested = ILCreateFromPathW(Sub);
+    PCIDLIST_ABSOLUTE Roots[] = { Parent, Nested };
+    CComPtr<IShellItemArray> Overlap;
+    ok(Parent && Nested, "missing scope PIDLs\n");
+    if (Parent && Nested)
+    {
+        hr = SHCreateShellItemArrayFromIDLists(_countof(Roots), Roots, &Overlap);
+        ok_hr(hr, S_OK);
+        if (SUCCEEDED(hr))
+        {
+            ok_hr(Search->SetScope(Overlap), S_OK);
+            Results.Release();
+            hr = Search->GetShellItem(IID_PPV_ARG(IShellItem, &Results));
+            ok_hr(hr, S_OK);
+            if (SUCCEEDED(hr))
+            {
+                Count = Enumerate(Results, Names, _countof(Names));
+                ok(Count == 2, "overlapping scopes returned %lu matches\n", Count);
+                CheckResults(Names, Count, L"overlapping scopes");
+            }
+        }
+    }
+    ILFree(Parent);
+    ILFree(Nested);
 
     hr = Search->GetIDList(&Pidl);
     ok_hr(hr, S_OK);

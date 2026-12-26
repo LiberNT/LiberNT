@@ -433,6 +433,8 @@ MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
      * records and therefore must not invent semantic timestamp updates.
      */
 
+    if (NT_SUCCESS(WriteStatus))
+        File->SettleAttributeList(TRUE);
     return WriteStatus;
 }
 

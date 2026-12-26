@@ -1,8 +1,10 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_activation(void);
 extern void func_attrib(void);
 extern void func_block(void);
+extern void func_break(void);
 extern void func_cd(void);
 extern void func_chcp(void);
 extern void func_confirm(void);
@@ -13,6 +15,7 @@ extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
 extern void func_fc(void);
+extern void func_longcommand(void);
 extern void func_mklink(void);
 extern void func_mode(void);
 extern void func_more(void);
@@ -21,6 +24,7 @@ extern void func_movevolume(void);
 extern void func_pushd(void);
 extern void func_redirect(void);
 extern void func_script(void);
+extern void func_setp(void);
 extern void func_time(void);
 extern void func_title(void);
 extern void func_tree(void);
@@ -29,8 +33,10 @@ extern void func_where(void);
 
 const struct test winetest_testlist[] =
 {
+    { "activation", func_activation },
     { "attrib", func_attrib },
     { "block", func_block },
+    { "break", func_break },
     { "cd", func_cd },
     { "chcp", func_chcp },
     { "confirm", func_confirm },
@@ -41,6 +47,7 @@ const struct test winetest_testlist[] =
     { "echo", func_echo },
     { "exit", func_exit },
     { "fc", func_fc },
+    { "longcommand", func_longcommand },
     { "mklink", func_mklink },
     { "mode", func_mode },
     { "more", func_more },
@@ -49,6 +56,7 @@ const struct test winetest_testlist[] =
     { "pushd", func_pushd },
     { "redirect", func_redirect },
     { "script", func_script },
+    { "setp", func_setp },
     { "time", func_time },
     { "title", func_title },
     { "tree", func_tree },

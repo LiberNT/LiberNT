@@ -15,6 +15,6 @@ STRINGTABLE
     STRING_ALIAS_NOT_FOUND, "錯誤: 找不到別名\n"
     STRING_INVALID_QUERY, "錯誤: 無效的查詢\n"
     STRING_INVALID_PATH, "錯誤: 無效的 PATH 命令語法\n"
-    STRING_USAGE, "Supply a command\n"
-    STRING_HELP, "Example usage: wmic ALIAS get PROPERTY[,PROPERTY2,...]\n"
+    STRING_USAGE, "請提供命令\n"
+    STRING_HELP, "使用範例：wmic ALIAS get PROPERTY[,PROPERTY2,...]\n"
 }

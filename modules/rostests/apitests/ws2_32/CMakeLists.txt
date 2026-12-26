@@ -18,6 +18,7 @@ list(APPEND SOURCE
     AcceptNullAddress.c
     Wsock32Options.c
     SocketCreateFails.c
+    SocketTimeouts.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -39,6 +40,7 @@ list(APPEND SOURCE
     helpers.c
     loopback_pingpong.c
     LoopbackRange.c
+    memory.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c

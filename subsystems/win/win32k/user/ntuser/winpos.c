@@ -1353,6 +1353,7 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
    if ((WinPos->flags & (SWP_FRAMECHANGED | SWP_NOSIZE)) != SWP_NOSIZE)
    {
       NCCALCSIZE_PARAMS params;
+      POINT ParentOrigin = {0, 0};
       WINDOWPOS winposCopy;
 
       params.rgrc[0] = *WindowRect;      // new coordinates of a window that has been moved or resized
@@ -1362,6 +1363,8 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
       Parent = Window->spwndParent;
       if (0 != (Window->style & WS_CHILD) && Parent)
       {
+         ParentOrigin.x = Parent->rcClient.left;
+         ParentOrigin.y = Parent->rcClient.top;
          RECTL_vOffsetRect(&(params.rgrc[0]), - Parent->rcClient.left, - Parent->rcClient.top);
          RECTL_vOffsetRect(&(params.rgrc[1]), - Parent->rcClient.left, - Parent->rcClient.top);
          RECTL_vOffsetRect(&(params.rgrc[2]), - Parent->rcClient.left, - Parent->rcClient.top);
@@ -1391,6 +1394,14 @@ co_WinPosDoNCCALCSize(PWND Window, PWINDOWPOS WinPos, RECTL* WindowRect, RECTL* 
       *ClientRect = params.rgrc[0]; // First rectangle contains the coordinates of the new client rectangle resulting from the move or resize
       if ((Window->style & WS_CHILD) && Parent)
       {
+         if (!IntIsWindow(WinPos->hwnd) || !Window->spwndParent)
+            return WVR_REDRAW;
+         if (Window->spwndParent == Parent)
+         {
+            RECTL_vOffsetRect(WindowRect, Parent->rcClient.left - ParentOrigin.x,
+                              Parent->rcClient.top - ParentOrigin.y);
+         }
+         Parent = Window->spwndParent;
          RECTL_vOffsetRect(ClientRect, Parent->rcClient.left, Parent->rcClient.top);
       }
 
@@ -1554,6 +1565,8 @@ typedef struct _WINPOS_ENTRY
    HWND hwndReportedAfter;
    WINDOWPOS WinPos;
    RECTL NewWindowRect;
+   HWND ParentHandle;
+   POINT ParentOrigin;
    RECTL NewClientRect;
    ULONG WvrFlags;
    HRGN hrgnClip;
@@ -2654,6 +2667,15 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                            CHILDID_SELF, WEF_SETBYWNDPTI);
    }
 
+   if (Entry->ParentHandle && Window->spwndParent &&
+       Entry->ParentHandle == UserHMGetHandle(Window->spwndParent))
+   {
+      LONG dx = Window->spwndParent->rcClient.left - Entry->ParentOrigin.x;
+      LONG dy = Window->spwndParent->rcClient.top - Entry->ParentOrigin.y;
+      RECTL_vOffsetRect(&NewWindowRect, dx, dy);
+      RECTL_vOffsetRect(&NewClientRect, dx, dy);
+   }
+
    OldWindowRect = Window->rcWindow;
    OldClientRect = Window->rcClient;
 
@@ -3456,6 +3478,14 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
       }
 
       Entry->WvrFlags = co_WinPosDoNCCALCSize(Entry->Window, &Entry->WinPos, &Entry->NewWindowRect, &Entry->NewClientRect, ValidRects);
+      if (IntIsWindow(Entry->WinPos.hwnd) && (Entry->Window->style & WS_CHILD) &&
+          Entry->Window->spwndParent)
+      {
+         PWND Parent = Entry->Window->spwndParent;
+         Entry->ParentHandle = UserHMGetHandle(Parent);
+         Entry->ParentOrigin.x = Parent->rcClient.left;
+         Entry->ParentOrigin.y = Parent->rcClient.top;
+      }
    }
 
    for (i = 0; i < Batch->Count; i++)

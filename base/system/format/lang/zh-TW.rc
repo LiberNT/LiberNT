@@ -44,7 +44,5 @@ BEGIN
     STRING_NO_LABEL "無法為磁碟區新增標籤"
     STRING_FREE_SPACE "\n%I64d 位元組總磁碟空間。\n%I64d 位元組可用。\n"
     STRING_SERIAL_NUMBER "\n磁碟區的序列號是 %04X-%04X\n"
-    STRING_FORCE_DISMOUNT "\nThe volume is in use by another process. It can be formatted once it is\n\
-dismounted, which makes every open handle to it invalid.\n\
-Force a dismount of this volume (Y/N)? "
+    STRING_FORCE_DISMOUNT "\n另一個處理程序正在使用這個磁碟區。卸載這個磁碟區\n之後即可進行格式化，但所有已開啟的控制代碼將會無效。\n是否強制卸載這個磁碟區 (Y/N)? "
 END

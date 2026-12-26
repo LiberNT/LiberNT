@@ -93,6 +93,8 @@ typedef struct _WND_REDIRECT
     ULONG     DxSourceY;
     ULONG     DxSourceWidth;
     ULONG     DxSourceHeight;
+    ULONG     DxRotation;
+    ULONG     DxColorSpace;
     LONG      DxLayerX;
     LONG      DxLayerY;
     RECTL     DxLayerClip;
@@ -135,7 +137,10 @@ VOID IntCompositionUnload(VOID);
 NTSTATUS IntCompositionDwmGetFrame(_In_ PVOID pUser);
 NTSTATUS IntCompositionDwmFlush(VOID);
 NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
-PSURFACE IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing);
+VOID IntCompositionDropChrome(_In_ PWND Wnd);
+PSURFACE IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
+                                  _In_ BOOL FullContent, _Out_ PSURFACE *Backing);
+BOOL IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd);
 NTSTATUS IntCompositionDwmPresented(_In_ DWORD_PTR Param);
 
 /* Open a window FRONT section into dwm's process (ONEPARAM_ROUTINE_

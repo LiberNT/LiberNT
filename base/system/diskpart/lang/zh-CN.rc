@@ -27,71 +27,71 @@ END
 /* ACTIVE command strings */
 STRINGTABLE
 BEGIN
-    IDS_ACTIVE_FAIL "\nDiskPart was unable to mark the partition active.\nMake sure the partition is valid.\n"
-    IDS_ACTIVE_SUCCESS "\nDiskPart marked the current partition as active.\n"
-    IDS_ACTIVE_ALREADY "\nThe current partition is already marked as active.\n"
-    IDS_ACTIVE_NO_MBR "\nThe selected disk is not an MBR disk.\nThe ACTIVE command can only be used on an MBR disk.\n"
+    IDS_ACTIVE_FAIL "\nDiskPart 无法将该分区标记为活动。\n请确保该分区有效。\n"
+    IDS_ACTIVE_SUCCESS "\nDiskPart 已将当前分区标记为活动。\n"
+    IDS_ACTIVE_ALREADY "\n当前分区已标记为活动。\n"
+    IDS_ACTIVE_NO_MBR "\n所选磁盘不是 MBR 磁盘。\nACTIVE 命令只能用于 MBR 磁盘。\n"
 END
 
 /* ASSIGN command strings */
 STRINGTABLE
 BEGIN
-    IDS_ASSIGN_FAIL "\nDiskPart could not assign the drive letter or mount point.\nMake sure the drive letter or mount point is valid.\n"
-    IDS_ASSIGN_SUCCESS "\nDiskPart successfully assigned the drive letter or mount point.\n"
-    IDS_ASSIGN_ALREADY_ASSIGNED "\nThe specified letter has already been assigned to this drive.\n"
-    IDS_ASSIGN_INVALID_LETTER "\nThe letter you specified is not a valid volume letter.\n"
-    IDS_ASSIGN_NO_MORE_LETTER "\nThere are no free drive letters to assign to this volume.\nPlease free up a drive letter and try again.\n"
-    IDS_ASSIGN_SYSTEM_VOLUME "\nDiskPart cannot reassign the drive letter on a system, boot or pagefile volume.\n"
+    IDS_ASSIGN_FAIL "\nDiskPart 无法分配驱动器号或装入点。\n请确保驱动器号或装入点有效。\n"
+    IDS_ASSIGN_SUCCESS "\nDiskPart 成功地分配了驱动器号或装载点。\n"
+    IDS_ASSIGN_ALREADY_ASSIGNED "\n指定的驱动器号已分配给此驱动器。\n"
+    IDS_ASSIGN_INVALID_LETTER "\n您指定的字母不是有效的卷字母。\n"
+    IDS_ASSIGN_NO_MORE_LETTER "\n没有可用的空闲驱动器号可以分配给此卷。\n请释放一个驱动器号，然后重试。\n"
+    IDS_ASSIGN_SYSTEM_VOLUME "\nDiskPart 无法重新分配系统卷、启动卷或页面文件卷上的驱动器号。\n"
 END
 
 /* AUTOMOUNT command strings */
 STRINGTABLE
 BEGIN
-    IDS_AUTOMOUNT_ENABLED "\nAutomatic mounting of new volumes enabled.\n"
-    IDS_AUTOMOUNT_DISABLED "\nAutomatic mounting of new volumes disabled.\n"
-    IDS_AUTOMOUNT_SCRUBBED "\nDiskPart successfully scrubbed the mount point settings in the system.\n"
+    IDS_AUTOMOUNT_ENABLED "\n已启用新卷的自动装载。\n"
+    IDS_AUTOMOUNT_DISABLED "\n已禁用新卷的自动装载。\n"
+    IDS_AUTOMOUNT_SCRUBBED "\nDiskPart 成功清除了系统中的装载点设置。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_CLEAN_FAIL "\nDiskPart was unable to clean the disk.\nThe data on this disk may be unrecoverable.\n"
-    IDS_CLEAN_SUCCESS "\nDiskPart succeeded in cleaning the disk.\n"
-    IDS_CLEAN_SYSTEM "\nThe selected disk is necessary to the operation of your computer, and may not be cleaned.\n"
+    IDS_CLEAN_FAIL "\nDiskPart 无法清除磁盘。\n此磁盘上的数据可能无法恢复。\n"
+    IDS_CLEAN_SUCCESS "\nDiskPart 成功清除了磁盘。\n"
+    IDS_CLEAN_SYSTEM "\n所选磁盘是计算机运行所必需的，不能清除。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_CONVERT_GPT_ALREADY "\nThe selected Disk can not be converted because it has already been GPT formatted.\n"
+    IDS_CONVERT_GPT_ALREADY "\n无法转换所选磁盘，因为它已经是 GPT 格式。\n"
     IDS_CONVERT_GPT_NOT_EMPTY "\nThe selected Disk can not be converted to the GPT format.\nSelect an empty MBR Disk for conversion.\n"
-    IDS_CONVERT_GPT_SUCCESS "\nThe selected Disk was successfully converted to the GPT format.\n"
-    IDS_CONVERT_MBR_ALREADY "\nThe selected Disk can not be converted because it has already been MBR formatted.\n"
+    IDS_CONVERT_GPT_SUCCESS "\n已将所选磁盘成功转换为 GPT 格式。\n"
+    IDS_CONVERT_MBR_ALREADY "\n无法转换所选磁盘，因为它已经是 MBR 格式。\n"
     IDS_CONVERT_MBR_NOT_EMPTY "\nThe selected Disk can not be converted to the MBR format.\nSelect an empty GPT Disk for conversion.\n"
-    IDS_CONVERT_MBR_SUCCESS "\nThe selected Disk was successfully converted to the MBR format.\n"
+    IDS_CONVERT_MBR_SUCCESS "\n已将所选磁盘成功转换为 MBR 格式。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_CREATE_PARTITION_FAIL "\nDiskPart was unable to create the specified partition.\n"
-    IDS_CREATE_PARTITION_SUCCESS "\nDiskPart succeeded in creating the specified partition.\n"
-    IDS_CREATE_PARTITION_INVALID_STYLE "\nLogical or extended partitions can not be created on a GPT disk.\nCreate a primary partition on a GPT disk instead.\n"
+    IDS_CREATE_PARTITION_FAIL "\nDiskPart 无法创建指定的分区。\n"
+    IDS_CREATE_PARTITION_SUCCESS "\nDiskPart 成功创建了指定的分区。\n"
+    IDS_CREATE_PARTITION_INVALID_STYLE "\n无法在 GPT 磁盘上创建逻辑分区或扩展分区。\n请改为在 GPT 磁盘上创建主分区。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_DELETE_PARTITION_FAIL "\nDiskPart failed to delete the selected partition.\nPlease make sure the selected partition is valid to delete.\n"
-    IDS_DELETE_PARTITION_SUCCESS "\nDiskPart successfully deleted the selected partition.\n"
-    IDS_DELETE_PARTITION_SYSTEM "\nThe selected partition may be necessary to the operation of your computer, and may not be deleted.\n"
+    IDS_DELETE_PARTITION_FAIL "\nDiskPart 未能删除所选分区。\n请确保所选分区为可删除的有效分区。\n"
+    IDS_DELETE_PARTITION_SUCCESS "\nDiskPart 成功删除了所选分区。\n"
+    IDS_DELETE_PARTITION_SYSTEM "\n所选分区可能是计算机运行所必需的，不能删除。\n"
 END
 
 /* Disk Information Labels */
 STRINGTABLE
 BEGIN
     IDS_DETAIL_DISK_DESCRIPTION "%s\n"
-    IDS_DETAIL_DISK_ID "Disk ID: %s\n"
+    IDS_DETAIL_DISK_ID "磁盘 ID: %s\n"
     IDS_DETAIL_DISK_TYPE "类型     : %s\n"
     IDS_DETAIL_DISK_STATUS "状态     : %s\n"
-    IDS_DETAIL_INFO_PATH   "Path   : %hu\n"
-    IDS_DETAIL_INFO_TARGET "Target : %hu\n"
+    IDS_DETAIL_INFO_PATH   "路径   : %hu\n"
+    IDS_DETAIL_INFO_TARGET "目标   : %hu\n"
     IDS_DETAIL_INFO_LUN_ID "Lun ID : %hu\n"
     IDS_DETAIL_INFO_LOC_PATH "位置路径: %s\n"
     IDS_DETAIL_INFO_CURR_RO_STATE "当前的只读状态: %s\n"
@@ -101,38 +101,38 @@ BEGIN
     IDS_DETAIL_INFO_HIBER_FILE_DSK "休眠文件磁盘: %s\n"
     IDS_DETAIL_INFO_CRASH_DSK "故障转储磁盘: %s\n"
     IDS_DETAIL_INFO_CLST_DSK "群集的磁盘: %s\n"
-    IDS_DETAIL_PARTITION_NUMBER "Partition %lu\n"
-    IDS_DETAIL_PARTITION_TYPE   "Type          : %s\n"
-    IDS_DETAIL_PARTITION_HIDDEN "Hidden        : %s\n"
-    IDS_DETAIL_PARTITION_ACTIVE "Active        : %s\n"
-    IDS_DETAIL_PARTITION_OFFSET "Offset in Byte: %I64u\n"
-    IDS_DETAIL_PARTITION_REQUIRED "Required      : %s\n"
-    IDS_DETAIL_PARTITION_ATTRIBUTE "Attributes    : %016I64x\n"
-    IDS_DETAIL_NO_DISKS "\nThere are no disks attached to this volume.\n"
-    IDS_DETAIL_NO_VOLUME "\nThere is no volume associated with this partition.\n"
+    IDS_DETAIL_PARTITION_NUMBER "分区 %lu\n"
+    IDS_DETAIL_PARTITION_TYPE   "类型          : %s\n"
+    IDS_DETAIL_PARTITION_HIDDEN "隐藏          : %s\n"
+    IDS_DETAIL_PARTITION_ACTIVE "活动          : %s\n"
+    IDS_DETAIL_PARTITION_OFFSET "字节偏移量    : %I64u\n"
+    IDS_DETAIL_PARTITION_REQUIRED "必需          : %s\n"
+    IDS_DETAIL_PARTITION_ATTRIBUTE "属性          : %016I64x\n"
+    IDS_DETAIL_NO_DISKS "\n没有磁盘附加到此卷。\n"
+    IDS_DETAIL_NO_VOLUME "\n没有卷与此分区关联。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_FILESYSTEMS_CURRENT "Current Filesystem\n"
-    IDS_FILESYSTEMS_FORMATTING "Filesystems available for formatting\n"
+    IDS_FILESYSTEMS_CURRENT "当前文件系统\n"
+    IDS_FILESYSTEMS_FORMATTING "可用于格式化的文件系统\n"
     IDS_FILESYSTEMS_TYPE "  Type         : %s\n"
     IDS_FILESYSTEMS_CLUSTERSIZE "  Cluster size : %s\n"
     IDS_FILESYSTEMS_SERIAL_NUMBER "  Serial number: %08lx\n"
-    IDS_FILESYSTEMS_DEFAULT " (Default)"
+    IDS_FILESYSTEMS_DEFAULT " (默认)"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_FORMAT_FAIL "\nDiskPart failed to format the selected volume.\n"
-    IDS_FORMAT_SUCCESS "\nDiskPart successfully formatted the selected volume.\n"
-    IDS_FORMAT_PROGRESS "\r  %3lu percent completed"
+    IDS_FORMAT_FAIL "\nDiskPart 未能格式化所选卷。\n"
+    IDS_FORMAT_SUCCESS "\nDiskPart 已成功格式化所选卷。\n"
+    IDS_FORMAT_PROGRESS "\r  已完成百分之 %3lu"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_GPT_FAIL "\nDiskPart failed to assign atttributes to the selected GPT partition.\n"
-    IDS_GPT_SUCCESS "\nDiskPart successfully assigned the attributes the selected GPT partition.\n"
+    IDS_GPT_FAIL "\nDiskPart 未能为所选 GPT 分区分配属性。\n"
+    IDS_GPT_SUCCESS "\nDiskPart 已成功为所选 GPT 分区分配属性。\n"
 END
 
 STRINGTABLE
@@ -142,10 +142,10 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_INACTIVE_FAIL "\nDiskPart was unable to mark the partition inactive.\nMake sure the partition is valid.\n"
-    IDS_INACTIVE_SUCCESS "\nDiskPart marked the current partition as inactive.\n"
-    IDS_INACTIVE_ALREADY "\nThe current partition is already marked as inactive.\n"
-    IDS_INACTIVE_NO_MBR "\nThe selected disk is not an MBR disk.\nThe INACTIVE command can only be used on an MBR disk.\n"
+    IDS_INACTIVE_FAIL "\nDiskPart 无法将该分区标记为非活动。\n请确保该分区有效。\n"
+    IDS_INACTIVE_SUCCESS "\nDiskPart 已将当前分区标记为非活动。\n"
+    IDS_INACTIVE_ALREADY "\n当前分区已标记为非活动。\n"
+    IDS_INACTIVE_NO_MBR "\n所选磁盘不是 MBR 磁盘。\nINACTIVE 命令只能用于 MBR 磁盘。\n"
 END
 
 /* Detail header titles */
@@ -158,8 +158,8 @@ BEGIN
     IDS_LIST_PARTITION_LINE "  -------------  ----------------  -------  -------\n"
     IDS_LIST_PARTITION_FORMAT "%c Partition %2lu   %-16s  %-7s  %-7s\n"
     IDS_LIST_PARTITION_NO_DISK "\n这里没有要列出分区的磁盘。\n请选择一个磁盘，再试一次。\n\n"
-    IDS_LIST_PARTITION_NONE "\nThere are no partitions on this disk to show.\n"
-    IDS_LIST_VOLUME_HEAD "  Volume ###  Ltr  Label        FS     Type        Size     Status     Info\n"
+    IDS_LIST_PARTITION_NONE "\n此磁盘上没有要显示的分区。\n"
+    IDS_LIST_VOLUME_HEAD "  卷 ###      Ltr  标签         FS     类型        大小     状态       信息\n"
     IDS_LIST_VOLUME_LINE "  ----------  ---  -----------  -----  ----------  -------  ---------  --------\n"
     IDS_LIST_VOLUME_FORMAT "%c  Volume %-3lu   %c   %-11.11s  %-5.5s  %-10.10s  %-7.7s  %-9.9s  %-8.8s\n"
 END
@@ -167,10 +167,10 @@ END
 /* REMOVE command strings */
 STRINGTABLE
 BEGIN
-    IDS_REMOVE_FAIL "\nDiskPart could not remove the drive letter or mount point.\nMake sure the drive letter or mount point is valid.\n"
-    IDS_REMOVE_SUCCESS "\nDiskPart successfully removed the drive letter or mount point.\n"
-    IDS_REMOVE_NO_LETTER "\nThe selected volume has no letter or mount point to remove.\n"
-    IDS_REMOVE_WRONG_LETTER "\nThe letter you specified is not assigned to that volume.\n"
+    IDS_REMOVE_FAIL "\nDiskPart 无法删除驱动器号或装入点。\n请确保驱动器号或装入点有效。\n"
+    IDS_REMOVE_SUCCESS "\nDiskPart 已成功删除驱动器号或装入点。\n"
+    IDS_REMOVE_NO_LETTER "\n所选卷没有可删除的驱动器号或装入点。\n"
+    IDS_REMOVE_WRONG_LETTER "\n指定的驱动器号未分配给该卷。\n"
 END
 
 /* RESCAN command strings */
@@ -183,43 +183,43 @@ END
 /* Select command strings */
 STRINGTABLE
 BEGIN
-    IDS_SHRINK_QUERYMAX "\nThe maximum number of reclaimable bytes is: %4I64u %s\n"
-    IDS_SHRINK_SUCCESS "\nDiskPart successfully shrunk the volume by: %4I64u %s\n"
-    IDS_SHRINK_FS_NOT_SUPPORTED "\nVirtual Disk Service error:\nThe volume cannot be shrunk because the file system does not support it.\n\n"
-    IDS_SHRINK_TOO_BIG "\nVirtual Disk Service error:\nThe specified shrink size is too big and will cause the volume to be \nsmaller than the minimum volume size.\n\n"
-    IDS_SHRINK_TOO_SMALL "\nVirtual Disk Service error:\nThe specified shrink size is less than then minimum shrink size allowed.\n\n"
-    IDS_SHRINK_NO_VOLUME "\nThere is no volume in focus.\nSelect a volume and try again.\n"
-    IDS_EXTEND_SUCCESS "\nDiskPart successfully extended the volume.\n"
-    IDS_EXTEND_FS_SUCCESS "\nDiskPart successfully extended the file system on the volume.\n"
-    IDS_EXTEND_NO_SPACE "\nThere is not enough usable free space on specified disk(s) to extend the\nvolume.\n"
-    IDS_EXTEND_NOT_ENOUGH "\nVirtual Disk Service error:\nThere is not enough usable space for this operation.\n\n"
-    IDS_EXTEND_FS_NOT_SUPPORTED "\nVirtual Disk Service error:\nThe volume cannot be extended because the file system does not support it.\n\n"
-    IDS_RESIZE_INVALID_PARAMETER "\nDiskPart has encountered an error: The parameter is incorrect.\nSee the System Event Log for more information.\n\n"
+    IDS_SHRINK_QUERYMAX "\n最大可回收字节数为：%4I64u %s\n"
+    IDS_SHRINK_SUCCESS "\nDiskPart 成功地将卷压缩了：%4I64u %s\n"
+    IDS_SHRINK_FS_NOT_SUPPORTED "\n虚拟磁盘服务错误：\n无法压缩卷，因为文件系统不支持此操作。\n\n"
+    IDS_SHRINK_TOO_BIG "\n虚拟磁盘服务错误：\n指定的压缩大小太大，会导致卷小于\n最小卷大小。\n\n"
+    IDS_SHRINK_TOO_SMALL "\n虚拟磁盘服务错误：\n指定的压缩大小小于允许的最小压缩大小。\n\n"
+    IDS_SHRINK_NO_VOLUME "\n没有焦点卷。\n请选择一个卷，然后重试。\n"
+    IDS_EXTEND_SUCCESS "\nDiskPart 成功地扩展了卷。\n"
+    IDS_EXTEND_FS_SUCCESS "\nDiskPart 成功扩展了卷上的文件系统。\n"
+    IDS_EXTEND_NO_SPACE "\n指定的磁盘上没有足够的可用空闲空间来扩展\n该卷。\n"
+    IDS_EXTEND_NOT_ENOUGH "\n虚拟磁盘服务错误:\n没有足够的可用空间用于此操作。\n\n"
+    IDS_EXTEND_FS_NOT_SUPPORTED "\n虚拟磁盘服务错误:\n因为文件系统不支持，所以无法扩展卷。\n\n"
+    IDS_RESIZE_INVALID_PARAMETER "\nDiskPart 遇到错误：参数不正确。\n有关详细信息，请参阅系统事件日志。\n\n"
     IDS_SELECT_NO_DISK "\n没有当前选择的磁盘。\nP请选择一个磁盘，再试一次。\n\n"
     IDS_SELECT_DISK "\n磁盘 %lu 现在是所选的磁盘。\n\n"
     IDS_SELECT_DISK_INVALID "\n无效的磁盘。\n\n"
-    IDS_SELECT_DISK_ENUM_NO_START "\nNo disk enumeration started yet.\n\nNo disk is currently selected.\n\n"
-    IDS_SELECT_DISK_ENUM_FINISHED "\nThe last disk has been enumerated.\n\nNo disk is currently selected.\n\n"
+    IDS_SELECT_DISK_ENUM_NO_START "\n尚未开始磁盘枚举。\n\n当前未选择任何磁盘。\n\n"
+    IDS_SELECT_DISK_ENUM_FINISHED "\n已枚举最后一个磁盘。\n\n当前未选择任何磁盘。\n\n"
     IDS_SELECT_NO_PARTITION "\n有是没有当前选定的分区。\n请选择一个磁盘，再试一次。\n\n"
     IDS_SELECT_PARTITION "\n分区 %lu 现在是所选的分区。\n\n"
     IDS_SELECT_PARTITION_NO_DISK "\n没有一个选择是有分区的磁盘。\n请选择一个磁盘，再试一次。\n\n"
     IDS_SELECT_PARTITION_INVALID "\n无效的分区。\n\n"
     IDS_SELECT_NO_VOLUME "\n没有当前所选的卷。\n请选择一个磁盘，再试一次。\n\n"
     IDS_SELECT_VOLUME "\n卷 %lu 现在是所选的卷。\n\n"
-    IDS_SELECT_VOLUME_INVALID "\nInvalid volume.\n\n"
+    IDS_SELECT_VOLUME_INVALID "\n无效的卷。\n\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_SETID_FAIL "\nDiskPart was unable to change the partition type.\n"
-    IDS_SETID_SUCCESS "\nThe partition type was changed successfully.\n"
-    IDS_SETID_INVALID_FORMAT "\nThe format of the partition type is invalid.\n"
-    IDS_SETID_INVALID_TYPE "\nThe partition type is invalid.\n"
+    IDS_SETID_FAIL "\nDiskPart 无法更改分区类型。\n"
+    IDS_SETID_SUCCESS "\n已成功更改分区类型。\n"
+    IDS_SETID_INVALID_FORMAT "\n分区类型的格式无效。\n"
+    IDS_SETID_INVALID_TYPE "\n分区类型无效。\n"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_UNIQUID_DISK_INVALID_STYLE "\nThe selected disk is neither a GPT disk nor an MBR disk.\nSelect a GPT disk or an MBR disk.\n"
+    IDS_UNIQUID_DISK_INVALID_STYLE "\n所选磁盘既不是 GPT 磁盘，也不是 MBR 磁盘。\n请选择 GPT 磁盘或 MBR 磁盘。\n"
 END
 
 /* Disk Status */
@@ -233,8 +233,8 @@ BEGIN
     IDS_STATUS_ONLINE "联机"
     IDS_STATUS_OFFLINE "脱机"
     IDS_STATUS_NO_MEDIA "没有媒体"
-    IDS_INFO_BOOT "Boot"
-    IDS_INFO_SYSTEM "System"
+    IDS_INFO_BOOT "启动"
+    IDS_INFO_SYSTEM "系统"
 END
 
 /* CMD Messages for commands */
@@ -257,30 +257,30 @@ BEGIN
     IDS_HELP_COMPACT                   "尝试减少文件的物理大小。\n"
 
     IDS_HELP_CONVERT                   "在不同的磁盘格式之间进行转换。\n"
-    IDS_HELP_CONVERT_GPT               "Converts an MBR disk to the GPT format.\n"
-    IDS_HELP_CONVERT_MBR               "Converts a GPT disk to the MBR format.\n"
+    IDS_HELP_CONVERT_GPT               "将 MBR 磁盘转换为 GPT 格式。\n"
+    IDS_HELP_CONVERT_MBR               "将 GPT 磁盘转换为 MBR 格式。\n"
 
     IDS_HELP_CREATE                    "创建卷、分区或虚拟磁盘。\n"
-    IDS_HELP_CREATE_PARTITION          "Create a partition.\n"
-    IDS_HELP_CREATE_PARTITION_EFI      "Create an EFI system partition.\n"
-    IDS_HELP_CREATE_PARTITION_EXTENDED "Create an extended partition.\n"
-    IDS_HELP_CREATE_PARTITION_LOGICAL  "Create a logical drive.\n"
-    IDS_HELP_CREATE_PARTITION_MSR      "Create an MSR partition.\n"
-    IDS_HELP_CREATE_PARTITION_PRIMARY  "Create a primary partition.\n"
-    IDS_HELP_CREATE_VOLUME             "Create a volume.\n"
-    IDS_HELP_CREATE_VDISK              "Create a virtual disk file.\n"
+    IDS_HELP_CREATE_PARTITION          "创建一个分区。\n"
+    IDS_HELP_CREATE_PARTITION_EFI      "创建一个 EFI 系统分区。\n"
+    IDS_HELP_CREATE_PARTITION_EXTENDED "创建一个扩展分区。\n"
+    IDS_HELP_CREATE_PARTITION_LOGICAL  "创建一个逻辑驱动器。\n"
+    IDS_HELP_CREATE_PARTITION_MSR      "创建一个 MSR 分区。\n"
+    IDS_HELP_CREATE_PARTITION_PRIMARY  "创建一个主分区。\n"
+    IDS_HELP_CREATE_VOLUME             "创建一个卷。\n"
+    IDS_HELP_CREATE_VDISK              "创建一个虚拟磁盘文件。\n"
 
     IDS_HELP_DELETE                    "删除对象。\n"
-    IDS_HELP_DELETE_DISK               "Delete a disk.\n"
-    IDS_HELP_DELETE_PARTITION          "Delete a partition.\n"
-    IDS_HELP_DELETE_VOLUME             "Delete a volume.\n"
+    IDS_HELP_DELETE_DISK               "删除一个磁盘。\n"
+    IDS_HELP_DELETE_PARTITION          "删除一个分区。\n"
+    IDS_HELP_DELETE_VOLUME             "删除一个卷。\n"
 
     IDS_HELP_DETACH                    "分离虚拟磁盘文件。\n"
 
     IDS_HELP_DETAIL                    "提供有关对象的详细信息。\n"
-    IDS_HELP_DETAIL_DISK               "Print disk details.\n"
-    IDS_HELP_DETAIL_PARTITION          "Print partition details.\n"
-    IDS_HELP_DETAIL_VOLUME             "Print volume details.\n"
+    IDS_HELP_DETAIL_DISK               "打印磁盘详细信息。\n"
+    IDS_HELP_DETAIL_PARTITION          "打印分区详细信息。\n"
+    IDS_HELP_DETAIL_VOLUME             "打印卷详细信息。\n"
 
     IDS_HELP_EXIT                      "退出 DiskPart。\n"
     IDS_HELP_EXPAND                    "扩展虚拟磁盘上的可用的最大大小。\n"
@@ -293,10 +293,10 @@ BEGIN
     IDS_HELP_INACTIVE                  "将所选分区标记为非活动状态。\n"
 
     IDS_HELP_LIST                      "显示对象列表。\n"
-    IDS_HELP_LIST_DISK                 "List disks.\n"
-    IDS_HELP_LIST_PARTITION            "List partitions.\n"
-    IDS_HELP_LIST_VOLUME               "List volumes.\n"
-    IDS_HELP_LIST_VDISK                "List virtual disk files.\n"
+    IDS_HELP_LIST_DISK                 "列出磁盘。\n"
+    IDS_HELP_LIST_PARTITION            "列出分区。\n"
+    IDS_HELP_LIST_VOLUME               "列出卷。\n"
+    IDS_HELP_LIST_VDISK                "列出虚拟磁盘文件。\n"
 
     IDS_HELP_MERGE                     "将子磁盘与父磁盘合并。\n"
     IDS_HELP_OFFLINE                   "将当前标记为脱机的磁盘设置为联机。\n"
@@ -310,10 +310,10 @@ BEGIN
     IDS_HELP_SAN                       "显示或设置当前引导 OS 的 SAN 策略。\n"
 
     IDS_HELP_SELECT                    "将焦点转移到一个对象。\n"
-    IDS_HELP_SELECT_DISK               "Moves the focus to the disk.\n"
-    IDS_HELP_SELECT_PARTITION          "Moves the focus to the partition.\n"
-    IDS_HELP_SELECT_VOLUME             "Moves the focus to the volume.\n"
-    IDS_HELP_SELECT_VDISK              "Moves the focus to the virtual disk.\n"
+    IDS_HELP_SELECT_DISK               "将焦点转移到磁盘。\n"
+    IDS_HELP_SELECT_PARTITION          "将焦点转移到分区。\n"
+    IDS_HELP_SELECT_VOLUME             "将焦点转移到卷。\n"
+    IDS_HELP_SELECT_VDISK              "将焦点转移到虚拟磁盘。\n"
 
     IDS_HELP_SETID                     "更改分区类型。\n"
     IDS_HELP_SHRINK                    "减小所选卷的大小。\n"
@@ -328,19 +328,19 @@ BEGIN
     IDS_ERROR_MSG_NO_SCRIPT "打开脚本时出错：%s\n"
     IDS_ERROR_MSG_BAD_ARG "处理参数时出错：%s\n"
     IDS_ERROR_INVALID_ARGS "无效的参数\n"
-    IDS_ERROR_NO_MEDIUM "No medium in device.\n"
+    IDS_ERROR_NO_MEDIUM "设备中没有介质。\n"
 END
 
 /* Bus type */
 STRINGTABLE
 BEGIN
-    IDS_BUSTYPE_UNKNOWN "Unknown"
+    IDS_BUSTYPE_UNKNOWN "未知"
     IDS_BUSTYPE_SCSI    "SCSI"
     IDS_BUSTYPE_ATAPI   "ATAPI"
     IDS_BUSTYPE_ATA     "ATA"
     IDS_BUSTYPE_1394    "1394"
     IDS_BUSTYPE_SSA     "SSA"
-    IDS_BUSTYPE_FIBRE   "FibreChannel"
+    IDS_BUSTYPE_FIBRE   "光纤通道"
     IDS_BUSTYPE_USB     "USB"
     IDS_BUSTYPE_RAID    "RAID"
     IDS_BUSTYPE_ISCSI   "iSCSI"
@@ -348,33 +348,33 @@ BEGIN
     IDS_BUSTYPE_SATA    "SATA"
     IDS_BUSTYPE_SD      "SD"
     IDS_BUSTYPE_MMC     "MMC"
-    IDS_BUSTYPE_VIRTUAL "Virtual"
-    IDS_BUSTYPE_FBV     "FileBackedVirtual"
-    IDS_BUSTYPE_SPACES  "StorageSpaces"
+    IDS_BUSTYPE_VIRTUAL "虚拟"
+    IDS_BUSTYPE_FBV     "文件支持的虚拟"
+    IDS_BUSTYPE_SPACES  "存储空间"
     IDS_BUSTYPE_NVME    "NVME"
     IDS_BUSTYPE_SCM     "SCM"
     IDS_BUSTYPE_UFS     "UFS"
     IDS_BUSTYPE_NVMEOF  "NVMEOF"
-    IDS_BUSTYPE_OTHER   "Other"
+    IDS_BUSTYPE_OTHER   "其他"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_PARTITION_TYPE_EXTENDED "Extended"
-    IDS_PARTITION_TYPE_LOGICAL "Logical"
-    IDS_PARTITION_TYPE_PRIMARY "Primary"
-    IDS_PARTITION_TYPE_RESERVED "Reserved"
-    IDS_PARTITION_TYPE_SYSTEM "System"
-    IDS_PARTITION_TYPE_UNKNOWN "Unknown"
-    IDS_PARTITION_TYPE_UNUSED "Unused"
+    IDS_PARTITION_TYPE_EXTENDED "扩展"
+    IDS_PARTITION_TYPE_LOGICAL "逻辑"
+    IDS_PARTITION_TYPE_PRIMARY "主要"
+    IDS_PARTITION_TYPE_RESERVED "保留"
+    IDS_PARTITION_TYPE_SYSTEM "系统"
+    IDS_PARTITION_TYPE_UNKNOWN "未知"
+    IDS_PARTITION_TYPE_UNUSED "未使用"
 END
 
 STRINGTABLE
 BEGIN
     IDS_VOLUME_TYPE_DVD "DVD"
-    IDS_VOLUME_TYPE_PARTITION "Partition"
-    IDS_VOLUME_TYPE_REMOVABLE "Removable"
-    IDS_VOLUME_TYPE_UNKNOWN "Unknown"
+    IDS_VOLUME_TYPE_PARTITION "分区"
+    IDS_VOLUME_TYPE_REMOVABLE "可移动"
+    IDS_VOLUME_TYPE_UNKNOWN "未知"
 END
 
 STRINGTABLE
@@ -384,4 +384,30 @@ BEGIN
     IDS_UNIT_MB    "MB"
     IDS_UNIT_KB    "KB"
     IDS_UNIT_B     "B"
+    IDS_VDISK_ATTACHED "\nDiskPart 成功附加了虚拟磁盘文件。\n"
+    IDS_VDISK_ATTACH_FAILED "无法附加虚拟磁盘。\n"
+    IDS_VDISK_CREATED "\n  已完成百分之 100\n\nDiskPart 成功创建了虚拟磁盘文件。\n"
+    IDS_VDISK_CREATE_FAILED "无法创建虚拟磁盘文件。\n"
+    IDS_VDISK_DETACHED "\nDiskPart 成功分离了虚拟磁盘文件。\n"
+    IDS_VDISK_DEVICE_TYPE "\n设备类型 ID：%lu (%s)\n"
+    IDS_VDISK_DISK "关联的磁盘编号：%lu\n"
+    IDS_VDISK_FILENAME "文件名：%s\n"
+    IDS_VDISK_INVALID_ARGS "为此命令指定的参数无效。\n"
+    IDS_VDISK_IS_CHILD "是否为子级：%s\n"
+    IDS_VDISK_NONE_SELECTED "没有选择虚拟磁盘。\n"
+    IDS_VDISK_NOT_ATTACHED "虚拟磁盘未附加。\n"
+    IDS_VDISK_NOT_FOUND "找不到虚拟磁盘文件，或不支持该文件。\n"
+    IDS_VDISK_NO_DISK "关联的磁盘编号：找不到。\n"
+    IDS_VDISK_OPEN_FAILED "无法打开虚拟磁盘文件。\n"
+    IDS_VDISK_PARENT "父级文件名：%s\n"
+    IDS_VDISK_PHYSICAL_SIZE "物理大小：%s\n"
+    IDS_VDISK_SELECTED "\nDiskPart 成功选择了虚拟磁盘文件。\n"
+    IDS_VDISK_STATE "状态：%s\n"
+    IDS_VDISK_STATE_ADDED "已添加"
+    IDS_VDISK_STATE_ATTACHED "已附加但未打开"
+    IDS_VDISK_UNKNOWN "未知"
+    IDS_VDISK_VENDOR "供应商 ID：%s (%s)\n"
+    IDS_VDISK_VENDOR_MICROSOFT "Microsoft Corporation"
+    IDS_VDISK_VIRTUAL_SIZE "虚拟大小：%s\n"
+    IDS_VDISK_YES "是"
 END

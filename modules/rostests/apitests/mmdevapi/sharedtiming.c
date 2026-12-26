@@ -22,6 +22,10 @@ static const PROPERTYKEY DeviceFormatKey =
 static const PROPERTYKEY OEMFormatKey =
     { { 0xe4870e26, 0x3cc5, 0x4cd2, { 0xba, 0x46, 0xca, 0x0a, 0x9a, 0x70, 0xed, 0x04 } }, 3 };
 
+#define IDLE_SETTLE 20
+#define IDLE_EVENTS 60
+#define IDLE_SPAN 10
+
 static KSAUDIO_PACKETSIZE_CONSTRAINTS packet_constraints;
 static BOOL have_packet_constraints;
 
@@ -364,6 +368,60 @@ static IAudioClient *initialize_exclusive(IMMDevice *device, const WAVEFORMATEX 
     return client;
 }
 
+static void test_idle_cadence(IMMDevice *device)
+{
+    LARGE_INTEGER frequency, stamps[IDLE_EVENTS + 1];
+    IAudioClient *client = activate_client(device);
+    REFERENCE_TIME period = 0;
+    WAVEFORMATEX *format = NULL;
+    LONGLONG span, shortest = MAXLONGLONG;
+    HANDLE event = NULL;
+    unsigned events = 0;
+    UINT32 padding = ~0u;
+    HRESULT hr;
+
+    if (!client) return;
+    QueryPerformanceFrequency(&frequency);
+    hr = IAudioClient_GetDevicePeriod(client, &period, NULL);
+    ok(hr == S_OK && period, "GetDevicePeriod %#lx, %I64d\n", hr, period);
+    hr = IAudioClient_GetMixFormat(client, &format);
+    ok(hr == S_OK, "GetMixFormat %#lx\n", hr);
+    if (FAILED(hr) || !period) goto done;
+    hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format, NULL);
+    ok(hr == S_OK, "Initialize %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hr = IAudioClient_SetEventHandle(client, event);
+    ok(hr == S_OK, "SetEventHandle %#lx\n", hr);
+    hr = IAudioClient_Start(client);
+    ok(hr == S_OK, "Start %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    for (events = 0; events <= IDLE_EVENTS; ++events)
+    {
+        if (WaitForSingleObject(event, 1000) != WAIT_OBJECT_0) break;
+        QueryPerformanceCounter(&stamps[events]);
+        if (events < IDLE_SETTLE + IDLE_SPAN) continue;
+        span = stamps[events].QuadPart - stamps[events - IDLE_SPAN].QuadPart;
+        shortest = min(shortest, span);
+    }
+    hr = IAudioClient_GetCurrentPadding(client, &padding);
+    ok(hr == S_OK && !padding, "GetCurrentPadding %#lx, %u\n", hr, padding);
+    IAudioClient_Stop(client);
+    ok(events == IDLE_EVENTS + 1, "an idle stream got %u events\n", events);
+    if (events == IDLE_EVENTS + 1)
+    {
+        shortest = shortest * 10000000 / frequency.QuadPart;
+        trace("%u events of an idle stream in %I64d hns, period %I64d\n", IDLE_SPAN, shortest, period);
+        ok(shortest < period * IDLE_SPAN * 3 / 2, "%u events of an idle stream took %I64d hns, period %I64d\n",
+           IDLE_SPAN, shortest, period);
+    }
+
+done:
+    if (event) CloseHandle(event);
+    CoTaskMemFree(format);
+    IAudioClient_Release(client);
+}
+
 static void test_exclusive_cadence(IMMDevice *device)
 {
     IAudioClient *client;
@@ -515,6 +573,7 @@ START_TEST(sharedtiming)
     test_periods(device, eRender);
     test_buffer_sizes(device, eRender);
     test_event_cadence(device);
+    test_idle_cadence(device);
     test_exclusive_cadence(device);
     IMMDevice_Release(device);
     device = NULL;
