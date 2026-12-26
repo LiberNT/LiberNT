@@ -13,6 +13,7 @@ extern void func_protectedfile(void);
 extern void func_reboot(void);
 extern void func_textcolor(void);
 extern void func_uiphase(void);
+extern void func_upgradereboot(void);
 
 const struct test winetest_testlist[] =
 {
@@ -28,5 +29,6 @@ const struct test winetest_testlist[] =
     { "reboot", func_reboot },
     { "textcolor", func_textcolor },
     { "uiphase", func_uiphase },
+    { "upgradereboot", func_upgradereboot },
     { 0, 0 }
 };
