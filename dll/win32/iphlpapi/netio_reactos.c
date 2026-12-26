@@ -403,7 +403,7 @@ DWORD WINAPI CreateIpForwardEntry2(const MIB_IPFORWARD_ROW2 *Row)
         if (GetIpForwardEntry2(&Existing) == NO_ERROR)
             return ERROR_OBJECT_ALREADY_EXISTS;
         fill_ipv4_route(&Route, Index, Row);
-        Error = CreateIpForwardEntry(&Route);
+        Error = createIpForwardRoute(&Route);
         if (Error == NO_ERROR && Row->ValidLifetime != 0xFFFFFFFF)
             ip4_route_set_lifetime(&Route, Row->ValidLifetime);
         return Error;

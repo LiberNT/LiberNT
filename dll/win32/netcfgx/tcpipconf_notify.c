@@ -1,8 +1,10 @@
 #include "precomp.h"
 
 #include <winnls.h>
-#include <winsock.h>
+#include <winsock2.h>
+#include <ws2ipdef.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <dhcpcsdk.h>
 #include <dhcpcapi.h>
 
@@ -3381,6 +3383,93 @@ NameServersChanged(
     return Changed;
 }
 
+static
+DWORD
+ReadRoutes(
+    MIB_IPFORWARDTABLE **ppTable)
+{
+    MIB_IPFORWARDTABLE *pTable = NULL;
+    DWORD Error, Size = 0;
+
+    *ppTable = NULL;
+    while ((Error = GetIpForwardTable(pTable, &Size, FALSE)) == ERROR_INSUFFICIENT_BUFFER)
+    {
+        CoTaskMemFree(pTable);
+        pTable = CoTaskMemAlloc(Size);
+        if (!pTable)
+            return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Error == NO_ERROR)
+    {
+        *ppTable = pTable;
+        return NO_ERROR;
+    }
+    CoTaskMemFree(pTable);
+    return Error == ERROR_NO_DATA ? NO_ERROR : Error;
+}
+
+static
+DWORD
+ReplaceDefaultRoute(
+    const AdapterSettings *pAdapter,
+    DWORD *pRestoreError)
+{
+    MIB_IPFORWARDTABLE *pTable;
+    MIB_IPFORWARDROW Route = {0}, *pRow;
+    MIB_IPINTERFACE_ROW Interface;
+    DWORD Index, Count, Deleted = 0, Error, RouteError;
+
+    *pRestoreError = NO_ERROR;
+    if (pAdapter->NewGw)
+    {
+        InitializeIpInterfaceEntry(&Interface);
+        Interface.Family = AF_INET;
+        Interface.InterfaceIndex = pAdapter->Index;
+        Error = GetIpInterfaceEntry(&Interface);
+        if (Error != NO_ERROR)
+            return Error;
+    }
+
+    Error = ReadRoutes(&pTable);
+    if (Error != NO_ERROR)
+        return Error;
+
+    Count = pTable ? pTable->dwNumEntries : 0;
+    for (Index = 0; Index < Count && Error == NO_ERROR; Index++)
+    {
+        pRow = &pTable->table[Index];
+        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
+            continue;
+        Error = DeleteIpForwardEntry(pRow);
+        if (Error == NO_ERROR)
+            pTable->table[Deleted++] = *pRow;
+        else if (Error == ERROR_NOT_FOUND)
+            Error = NO_ERROR;
+    }
+
+    if (Error == NO_ERROR && pAdapter->NewGw)
+    {
+        /* TODO: Add the other gateways too */
+        Route.dwForwardMetric1 = Interface.Metric + 1;
+        Route.dwForwardIfIndex = pAdapter->Index;
+        Route.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
+        Error = CreateIpForwardEntry(&Route);
+    }
+
+    for (Index = 0; Index < Deleted && Error != NO_ERROR; Index++)
+    {
+        pRow = &pTable->table[Index];
+        if (pRow->u1.dwForwardType == MIB_IPROUTE_TYPE_DIRECT)
+            pRow->dwForwardNextHop = 0;
+        RouteError = CreateIpForwardEntry(pRow);
+        if (*pRestoreError == NO_ERROR)
+            *pRestoreError = RouteError;
+    }
+
+    CoTaskMemFree(pTable);
+    return Error;
+}
+
 /***************************************************************
  * INetCfgComponentPropertyUi interface
  */
@@ -4519,8 +4608,9 @@ INetCfgComponentControl_fnApplyPnpChanges(
 {
     ULONG NTEInstance;
     DWORD DhcpApiVersion;
-    DWORD dwSize;
+    DWORD Error, RestoreError;
     AdapterSettings *pAdapter;
+    HRESULT hr = S_OK;
 
     TRACE("INetCfgComponentControl_fnApplyPnpChanges()\n");
 
@@ -4577,41 +4667,14 @@ INetCfgComponentControl_fnApplyPnpChanges(
             IpAddressesChanged(pAdapter) ||
             GatewaysChanged(pAdapter))
         {
-            /* Delete all default routes for this adapter */
-            dwSize = 0;
-            if (GetIpForwardTable(NULL, &dwSize, FALSE) == ERROR_INSUFFICIENT_BUFFER)
+            Error = ReplaceDefaultRoute(pAdapter, &RestoreError);
+            if (Error != NO_ERROR)
+                ERR("Cannot replace the default route of adapter %lu, error %lu\n", pAdapter->Index, Error);
+            if (RestoreError != NO_ERROR)
             {
-                DWORD Index;
-                PMIB_IPFORWARDTABLE pIpForwardTable = (PMIB_IPFORWARDTABLE)CoTaskMemAlloc(dwSize);
-                if (pIpForwardTable)
-                {
-                    if (GetIpForwardTable(pIpForwardTable, &dwSize, FALSE) == NO_ERROR)
-                    {
-                        for (Index = 0; Index < pIpForwardTable->dwNumEntries; Index++)
-                        {
-                            if (pIpForwardTable->table[Index].dwForwardIfIndex == pAdapter->Index &&
-                                pIpForwardTable->table[Index].dwForwardDest == 0)
-                            {
-                                DeleteIpForwardEntry(&pIpForwardTable->table[Index]);
-                            }
-                        }
-                    }
-                    CoTaskMemFree(pIpForwardTable);
-                }
-            }
-
-            if (pAdapter->NewGw)
-            {
-                MIB_IPFORWARDROW RouterMib;
-                ZeroMemory(&RouterMib, sizeof(MIB_IPFORWARDROW));
-
-                RouterMib.dwForwardMetric1 = 1;
-                RouterMib.dwForwardIfIndex = pAdapter->Index;
-                RouterMib.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
-
-                //TODO
-                // add multiple gw addresses when required
-                CreateIpForwardEntry(&RouterMib);
+                ERR("Cannot restore the default route of adapter %lu, error %lu\n", pAdapter->Index, RestoreError);
+                if (SUCCEEDED(hr))
+                    hr = HRESULT_FROM_WIN32(RestoreError);
             }
         }
 
@@ -4658,7 +4721,7 @@ INetCfgComponentControl_fnApplyPnpChanges(
         pAdapter = pAdapter->pNext;
     }
 
-    return S_OK;
+    return hr;
 }
 
 HRESULT

@@ -89,9 +89,31 @@ static DWORD writeIpForwardEntry(PMIB_IPFORWARDROW pRoute, DWORD infoClass) {
 	return RtlNtStatusToDosError(status);
 }
 
-DWORD createIpForwardEntry(PMIB_IPFORWARDROW pRoute)
+DWORD createIpForwardRoute(PMIB_IPFORWARDROW pRoute)
 {
     return writeIpForwardEntry(pRoute, INFO_CLASS_PROTOCOL);
+}
+
+DWORD createIpForwardEntry(PMIB_IPFORWARDROW pRoute)
+{
+    MIB_IPINTERFACE_ROW iface = {0};
+    MIB_IPFORWARDROW route;
+    DWORD error;
+
+    if (!pRoute)
+        return ERROR_INVALID_PARAMETER;
+    iface.Family = AF_INET;
+    iface.InterfaceIndex = pRoute->dwForwardIfIndex;
+    error = GetIpInterfaceEntry(&iface);
+    if (error == ERROR_NOT_FOUND)
+        return ERROR_FILE_NOT_FOUND;
+    if (error)
+        return error;
+    if (pRoute->dwForwardMetric1 < iface.Metric)
+        return ERROR_BAD_ARGUMENTS;
+    route = *pRoute;
+    route.dwForwardMetric1 -= iface.Metric;
+    return createIpForwardRoute(&route);
 }
 
 DWORD setIpForwardMetric(PMIB_IPFORWARDROW pRoute)
