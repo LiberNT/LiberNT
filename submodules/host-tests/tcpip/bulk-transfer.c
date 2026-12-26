@@ -17,6 +17,7 @@ typedef struct { PUCHAR Data; ULONG Size; } MDL, *PMDL;
 #define MmGetMdlByteCount(m) ((m)->Size)
 #define MmGetSystemAddressForMdlSafe(m,p) ((m)->Data)
 #define MAXUSHORT UINT16_MAX
+#include "input-join.h"
 #define TDI_RECEIVE_PEEK 0x80
 #define STATUS_RECEIVE_EXPEDITED ((NTSTATUS)0x40000010)
 #define STATUS_DATA_ERROR ((NTSTATUS)0xC000003E)
@@ -279,6 +280,177 @@ CheckLocalDelivery(unsigned Case)
     ClosePcb(Rx);
 }
 
+static void
+SetChecksums(struct pbuf *Packet)
+{
+    struct ip_hdr *Ip = Packet->payload;
+    struct tcp_hdr *Tcp = (struct tcp_hdr *)(Ip + 1);
+    ip4_addr_t Source = { Ip->src.addr }, Destination = { Ip->dest.addr };
+
+    Ip->_chksum = 0;
+    Ip->_chksum = inet_chksum(Ip, IP_HLEN);
+    HOST_CHECK(!pbuf_remove_header(Packet, IP_HLEN));
+    Tcp->chksum = 0;
+    Tcp->chksum = inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, &Source, &Destination);
+    HOST_CHECK(!pbuf_add_header(Packet, IP_HLEN));
+}
+
+static struct pbuf *
+Segment(PTCP_PCB Pcb, unsigned Offset, unsigned Size, unsigned Flags)
+{
+    struct pbuf *Packet = pbuf_alloc(PBUF_RAW, IP_HLEN + TCP_HLEN + Size, PBUF_RAM);
+    struct ip_hdr *Ip;
+    struct tcp_hdr *Tcp;
+
+    if (!Packet)
+        abort();
+    Ip = Packet->payload;
+    Tcp = (struct tcp_hdr *)(Ip + 1);
+    memset(Ip, 0, IP_HLEN + TCP_HLEN);
+    IPH_VHL_SET(Ip, 4, 5);
+    IPH_LEN_SET(Ip, lwip_htons(Packet->len));
+    IPH_PROTO_SET(Ip, IP_PROTO_TCP);
+    IPH_TTL_SET(Ip, 64);
+    Ip->src.addr = ip_2_ip4(&Pcb->remote_ip)->addr;
+    Ip->dest.addr = ip_2_ip4(&Pcb->local_ip)->addr;
+    Tcp->src = lwip_htons(Pcb->remote_port);
+    Tcp->dest = lwip_htons(Pcb->local_port);
+    Tcp->seqno = lwip_htonl(Pcb->rcv_nxt + Offset);
+    Tcp->ackno = lwip_htonl(Pcb->lastack);
+    Tcp->wnd = lwip_htons(8192);
+    TCPH_HDRLEN_FLAGS_SET(Tcp, 5, Flags);
+    memcpy(Tcp + 1, Data + Offset, Size);
+    SetChecksums(Packet);
+    return Packet;
+}
+
+static void
+CheckJoinedChecksum(void)
+{
+    CONNECTION_ENDPOINT Receiver;
+    PTCP_PCB Pcb = Open(&Receiver, ESTABLISHED);
+    struct netif Interface = {0};
+    static const unsigned Sizes[] = {2, 1, 3, 1460, 1459, 1460, 7, 9, 31745, 29349};
+    struct pbuf *Head;
+    unsigned Length = Sizes[0];
+
+    Pcb->local_port = 445;
+    Pcb->remote_port = 54321;
+    Pcb->rcv_nxt = UINT32_MAX - 1000;
+    Pcb->rcv_wnd = TCP_WND;
+    StreamActive = FALSE;
+    Head = Segment(Pcb, 0, Length, TCP_ACK);
+    for (unsigned i = 1; i < sizeof(Sizes) / sizeof(Sizes[0]); ++i)
+    {
+        unsigned Flags = TCP_ACK | (i + 1 == sizeof(Sizes) / sizeof(Sizes[0]) ? TCP_PSH : 0);
+        struct pbuf *Next = Segment(Pcb, Length, Sizes[i], Flags);
+        HOST_CHECK(JoinInputSegments(&Interface, Head, Next));
+        Length += Sizes[i];
+        HOST_CHECK(Head->tot_len == IP_HLEN + TCP_HLEN + Length);
+        HOST_CHECK(!InputTcpChecksum(Head));
+    }
+    HOST_CHECK(Head->tot_len == MAXUSHORT);
+    FinishInputSegments(Head);
+    HOST_CHECK(!inet_chksum(Head->payload, IP_HLEN) && !InputTcpChecksum(Head));
+    HOST_CHECK(pbuf_free(Head) == sizeof(Sizes) / sizeof(Sizes[0]));
+    ClosePcb(Pcb);
+}
+
+static void
+CheckInputJoin(unsigned Case)
+{
+    CONNECTION_ENDPOINT Receiver, Other;
+    PTCP_PCB Recent = NULL;
+    PTCP_PCB Pcb = Open(&Receiver, ESTABLISHED);
+    struct netif Interface = {0};
+    struct pbuf *Head, *Next;
+    struct ip_hdr *Ip;
+    struct tcp_hdr *Tcp;
+    UCHAR Output[4096], Before[1600];
+    unsigned Size = Case == 18 ? 33000 : 1459;
+    BOOLEAN Joined;
+
+    Pcb->local_port = 445;
+    Pcb->remote_port = 54321;
+    Pcb->flags = TF_WND_SCALE;
+    Pcb->rcv_nxt = UINT32_MAX - 1000;
+    Pcb->rcv_wnd = TCP_WND;
+    StreamActive = FALSE;
+    Head = Segment(Pcb, 0, Size, TCP_ACK);
+    Next = Segment(Pcb, Size, Size, TCP_ACK);
+    Ip = Next->payload;
+    Tcp = (struct tcp_hdr *)(Ip + 1);
+    switch (Case)
+    {
+        case 1: Tcp->seqno = lwip_htonl(Pcb->rcv_nxt + Size - 1); break;
+        case 2: Tcp->seqno = lwip_htonl(Pcb->rcv_nxt + Size + 1); break;
+        case 3: Tcp->dest++; break;
+        case 4: Tcp->ackno++; break;
+        case 5: Tcp->wnd++; break;
+        case 6: TCPH_SET_FLAG(Tcp, TCP_FIN); break;
+        case 7: TCPH_HDRLEN_SET(Tcp, 8); break;
+        case 8: IPH_OFFSET_SET(Ip, lwip_htons(IP_MF)); break;
+        case 9: IPH_VHL_SET(Ip, 4, 6); break;
+        case 10: Ip->src.addr++; break;
+        case 11: IPH_TOS_SET(Ip, 1); break;
+        case 12: Pcb->rcv_wnd = Size * 2 - 1; break;
+        case 13: StreamActive = TRUE; break;
+        case 14: Pcb->rcv_nxt++; break;
+        case 19: IPH_LEN_SET(Ip, lwip_htons(Next->len - 1)); break;
+        case 20: Pcb->netif_idx = 2; break;
+        case 21: TCPH_SET_FLAG(Tcp, TCP_RST); break;
+        case 22: TCPH_SET_FLAG(Tcp, TCP_URG); break;
+        case 23:
+            Recent = Open(&Other, ESTABLISHED);
+            Recent->local_port = Pcb->local_port;
+            Recent->remote_port = Pcb->remote_port + 1;
+            HOST_CHECK(tcp_active_pcbs == Recent && Recent->next == Pcb);
+            break;
+        default: HOST_CHECK(Case == 0 || (Case >= 15 && Case <= 18)); break;
+    }
+    SetChecksums(Next);
+    if (Case == 15) Ip->_chksum ^= 1;
+    if (Case == 16) ((UCHAR *)Next->payload)[Next->len - 1] ^= 1;
+    if (Case == 17) ((UCHAR *)Head->payload)[Head->len - 1] ^= 1;
+    if (Next->len <= sizeof(Before))
+        memcpy(Before, Next->payload, Next->len);
+    Joined = JoinInputSegments(&Interface, Head, Next);
+    HOST_CHECK_MSG(Joined == (Case == 0 || Case == 23), "case %u", Case);
+    if (!Joined)
+    {
+        HOST_CHECK(!Head->next && Head->tot_len == IP_HLEN + TCP_HLEN + Size);
+        HOST_CHECK(!Next->next && Next->tot_len == IP_HLEN + TCP_HLEN + Size);
+        HOST_CHECK(Next->payload == Ip && Next->ref == 1 && Head->ref == 1);
+        if (Next->len <= sizeof(Before))
+            HOST_CHECK(!memcmp(Before, Next->payload, Next->len));
+        pbuf_free(Next);
+    }
+    else
+    {
+        struct pbuf *Last = Segment(Pcb, Size * 2, 1, TCP_ACK | TCP_PSH);
+        struct pbuf *After = Segment(Pcb, Size * 2 + 1, 23, TCP_ACK);
+        HOST_CHECK(JoinInputSegments(&Interface, Head, Last));
+        HOST_CHECK(!JoinInputSegments(&Interface, Head, After));
+        pbuf_free(After);
+        FinishInputSegments(Head);
+        Ip = Head->payload;
+        Tcp = (struct tcp_hdr *)(Ip + 1);
+        HOST_CHECK(Head->tot_len == IP_HLEN + TCP_HLEN + Size * 2 + 1);
+        HOST_CHECK(lwip_ntohs(IPH_LEN(Ip)) == Head->tot_len);
+        HOST_CHECK(!inet_chksum(Ip, IP_HLEN) && !InputTcpChecksum(Head));
+        HOST_CHECK(TCPH_FLAGS(Tcp) == (TCP_ACK | TCP_PSH));
+        HOST_CHECK(pbuf_copy_partial(Head, Output, sizeof(Output), IP_HLEN + TCP_HLEN) == Size * 2 + 1);
+        HOST_CHECK(!memcmp(Output, Data, Size * 2 + 1));
+    }
+    HOST_CHECK(pbuf_free(Head) == (Joined ? 3 : 1));
+    if (Recent)
+    {
+        HOST_CHECK(tcp_active_pcbs == Recent && Recent->next == Pcb);
+        ClosePcb(Recent);
+    }
+    ClosePcb(Pcb);
+}
+
 int main(void)
 {
     for (unsigned i = 0; i < sizeof(Data); ++i)
@@ -295,5 +467,8 @@ int main(void)
     CheckWrite(10, sizeof(Data), 0, FALSE, -1, 65535);
     for (unsigned i = 0; i <= 10; ++i)
         CheckLocalDelivery(i);
+    for (unsigned i = 0; i <= 23; ++i)
+        CheckInputJoin(i);
+    CheckJoinedChecksum();
     return HOST_CHECK_DONE();
 }

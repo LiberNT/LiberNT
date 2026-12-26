@@ -22,6 +22,13 @@
 #define LWIP_IPV6                       1
 
 #define LWIP_NETIF_LOOPBACK             1
+/* Bound work under the TCP core lock. Never wait to fill a batch. */
+#define LWIP_TCPIP_INPUT_BATCH          128
+struct tcpip_msg;
+struct pbuf;
+int LibIPMergeInput(struct tcpip_msg *Head, struct pbuf *Next);
+#define LWIP_HOOK_TCPIP_MERGE_INPUT     LibIPMergeInput
+#define LWIP_HOOK_TCPIP_APPEND_INPUT    LibIPAppendInput
 
 #define LWIP_HAVE_LOOPIF                0
 

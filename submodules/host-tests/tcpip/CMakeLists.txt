@@ -99,6 +99,17 @@ target_compile_definitions(tcpip_pool PRIVATE NO_SYS=1 LWIP_IPV6=1 LWIP_DONT_PRO
 target_compile_features(tcpip_pool PRIVATE c_std_11)
 add_test(NAME tcpip.pool COMMAND tcpip_pool)
 
+set(worker "${CMAKE_CURRENT_BINARY_DIR}/tcpip-thread.h")
+host_extract("${worker}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread)
+set(append_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-append.h")
+host_extract("${append_input}" SOURCE "${tcpip}/ip/lwip_glue/input.c" FUNCTIONS LibIPAppendInput)
+set(dispatch_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-dispatch.h")
+host_extract("${dispatch_input}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread_input)
+add_executable(tcpip_input_batch input-batch.c "${worker}" "${append_input}" "${dispatch_input}")
+target_include_directories(tcpip_input_batch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(tcpip_input_batch PRIVATE -UNDEBUG)
+add_test(NAME tcpip.input_batch COMMAND tcpip_input_batch)
+
 foreach(header precomp.h lwip/tcpip.h lwip/priv/tcp_priv.h)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/requests/${header}" CONTENT "")
 endforeach()
@@ -188,7 +199,10 @@ endforeach()
 target_sources(tcpip_input_drop PRIVATE "${core}/tcp_in.c")
 set(stream_read "${CMAKE_CURRENT_BINARY_DIR}/stream-read.h")
 host_extract("${stream_read}" SOURCE "${tcpip}/ip/stream/data.c" FUNCTIONS FreeInput ReadStream)
-target_sources(tcpip_bulk_transfer PRIVATE "${stream_read}")
+set(input_join "${CMAKE_CURRENT_BINARY_DIR}/input-join.h")
+host_extract("${input_join}" SOURCE "${tcpip}/ip/lwip_glue/input.c"
+    FUNCTIONS InputTcpChecksum InputSegmentValid JoinedChecksum JoinInputSegments FinishInputSegments)
+target_sources(tcpip_bulk_transfer PRIVATE "${stream_read}" "${input_join}")
 target_compile_definitions(tcpip_bulk_transfer PRIVATE LWIP_WND_SCALE=1 TCP_RCV_SCALE=4
     "TCP_WND=(512*1024)" "TCP_SND_BUF=(512*1024)" LWIP_TCP_TIMESTAMPS=1)
 target_compile_definitions(tcpip_input_drop PRIVATE
