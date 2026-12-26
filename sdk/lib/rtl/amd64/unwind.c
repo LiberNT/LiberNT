@@ -1532,5 +1532,12 @@ RtlRestoreContext(
         }
     }
 
+    /* The restore below only knows the legacy state. ZwContinue restores all of it. */
+    if (((ContextRecord->ContextFlags & (CONTEXT_FULL | CONTEXT_XSTATE)) == (CONTEXT_FULL | CONTEXT_XSTATE)) &&
+        ((ContextRecord->SegCs & 3) != 0))
+    {
+        ZwContinue(ContextRecord, FALSE);
+    }
+
     RtlpRestoreContextInternal(ContextRecord);
 }

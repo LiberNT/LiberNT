@@ -108,6 +108,7 @@ extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
+extern void func_RtlRestoreContextXState(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
@@ -490,6 +491,7 @@ const struct test winetest_testlist[] =
     { "NullGsSelector",                 func_NullGsSelector },
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
+    { "RtlRestoreContextXState",        func_RtlRestoreContextXState },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
