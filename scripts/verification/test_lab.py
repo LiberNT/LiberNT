@@ -1614,7 +1614,8 @@ class PowerOracleTest(unittest.TestCase):
     def _stage(self, root, status="EXIT_ZERO", states=STATES_S3, out="some output\npwrtest-rc=0\n"):
         run = root / "harvested" / "run-powertest"
         run.mkdir(parents=True)
-        (run / "s3.status").write_text(status)
+        for state_mode in ("s1", "s2", "s3", "s4"):
+            (run / (state_mode + ".status")).write_text(status)
         if states is not None:
             (run / "powercfg-states.txt").write_text(states)
         if out is not None:
@@ -1625,6 +1626,14 @@ class PowerOracleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             verdict = lab._power_log_oracle(self._stage(Path(tmp)), "s3")
             self.assertEqual("review", verdict[0])
+
+    def test_rc0_with_completion_marker_passes(self):
+        import tempfile
+        from pathlib import Path
+        import lab
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), out="No.1 of 1 Transition -- Complete\npwrtest-rc=0\n"), "s4")
+            self.assertEqual(verdict[0], "passed")
 
     def test_nonzero_rc_is_failed_with_states(self):
         with tempfile.TemporaryDirectory() as tmp:
