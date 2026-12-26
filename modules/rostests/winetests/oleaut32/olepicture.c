@@ -1391,6 +1391,87 @@ static void test_load_save_bmp(void)
     IPicture_Release(pic);
 }
 
+#ifdef __LIBERNT__
+static void test_save_256_icon(void)
+{
+    static DWORD pixels[256][256];
+    static BYTE mask[256][32];
+    PICTDESC desc = {sizeof(desc), PICTYPE_ICON};
+    ICONINFO info = {TRUE};
+    BITMAPINFOHEADER header;
+    DWORD palette[16], offset;
+    const BYTE *data, *row;
+    IPicture *picture = NULL;
+    IStream *stream = NULL;
+    HGLOBAL memory;
+    HRESULT hr;
+    const LONG expected = 22 + sizeof(header) + sizeof(palette) + 256 * (128 + 32);
+    SIZE_T available;
+    LONG size = -1;
+    unsigned int x, y, index;
+
+    for (y = 0; y < 256; ++y)
+    {
+        mask[y][y / 8] = 0x80 >> (y % 8);
+        pixels[y][255 - y] = y & 1 ? 0xff0000 : 0x00ff00;
+    }
+    info.hbmMask = CreateBitmap(256, 256, 1, 1, mask);
+    info.hbmColor = CreateBitmap(256, 256, 1, 32, pixels);
+    desc.icon.hicon = info.hbmMask && info.hbmColor ? CreateIconIndirect(&info) : NULL;
+    if (info.hbmMask) DeleteObject(info.hbmMask);
+    if (info.hbmColor) DeleteObject(info.hbmColor);
+    ok(!!desc.icon.hicon, "Failed to create a 256x256 icon.\n");
+    if (!desc.icon.hicon) return;
+
+    hr = OleCreatePictureIndirect(&desc, &IID_IPicture, FALSE, (void **)&picture);
+    ok(hr == S_OK, "OleCreatePictureIndirect returned %#lx.\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal returned %#lx.\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IPicture_SaveAsFile(picture, stream, TRUE, &size);
+    ok(hr == S_OK, "SaveAsFile returned %#lx.\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = GetHGlobalFromStream(stream, &memory);
+    ok(hr == S_OK, "GetHGlobalFromStream returned %#lx.\n", hr);
+    if (FAILED(hr)) goto done;
+    ok(size == expected, "Unexpected size %ld.\n", size);
+    if (size != expected) goto done;
+    available = GlobalSize(memory);
+    ok(available >= (SIZE_T)size, "Truncated icon stream.\n");
+    if (available < (SIZE_T)size) goto done;
+    data = GlobalLock(memory);
+    ok(!!data, "GlobalLock failed.\n");
+    if (!data) goto done;
+
+    ok(!memcmp(data, "\0\0\1\0\1\0\0\0", 8), "Unexpected icon directory or dimensions.\n");
+    memcpy(&offset, data + 18, sizeof(offset));
+    ok(offset == 22, "Unexpected DIB offset %lu.\n", offset);
+    memcpy(&header, data + 22, sizeof(header));
+    ok(header.biWidth == 256 && header.biHeight == 512 && header.biBitCount == 4,
+       "Unexpected DIB %ldx%ld, %u bpp.\n", header.biWidth, header.biHeight, header.biBitCount);
+    memcpy(palette, data + 22 + sizeof(header), sizeof(palette));
+    for (y = 0; y < 256; ++y)
+    {
+        row = data + 22 + sizeof(header) + sizeof(palette) + (255 - y) * 128;
+        for (x = 0; x < 256; ++x)
+        {
+            index = x & 1 ? row[x / 2] & 15 : row[x / 2] >> 4;
+            if ((palette[index] & 0xffffff) != pixels[y][x]) break;
+        }
+        ok(x == 256, "Unexpected color at (%u, %u).\n", x, y);
+        row = data + size - (y + 1) * sizeof(mask[y]);
+        ok(!memcmp(row, mask[y], sizeof(mask[y])), "Unexpected mask row %u.\n", y);
+    }
+    GlobalUnlock(memory);
+
+done:
+    if (stream) IStream_Release(stream);
+    if (picture) IPicture_Release(picture);
+    DestroyIcon(desc.icon.hicon);
+}
+#endif
+
 static void test_load_save_icon(void)
 {
     IPicture *pic;
@@ -1839,6 +1920,9 @@ START_TEST(olepicture)
     test_load_save_bmp();
     test_load_save_dib();
     test_load_save_icon();
+#ifdef __LIBERNT__
+    test_save_256_icon();
+#endif
     test_load_save_empty_picture();
     test_load_save_emf();
 }

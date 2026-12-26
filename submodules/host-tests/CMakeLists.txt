@@ -554,6 +554,10 @@ if(BUILD_TESTING AND HOST_TEST_WIMEXTRACT AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(wimextract)
 endif()
 
+if(BUILD_TESTING AND CMAKE_HOST_WIN32)
+    add_subdirectory(oleaut32/icon-rows)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_WINMM)
     add_subdirectory(winmm)
 endif()
