@@ -2306,6 +2306,7 @@ NtSetSystemInformation(
             {
                 SECURITY_SUBJECT_CONTEXT Subject;
                 BOOLEAN Administrator;
+                PTOKEN Token;
 
                 if (Length != sizeof(ULONG))
                 {
@@ -2317,7 +2318,8 @@ NtSetSystemInformation(
                 {
                     SeCaptureSubjectContext(&Subject);
                     SeLockSubjectContext(&Subject);
-                    Administrator = SeTokenIsAdmin(SeQuerySubjectContextToken(&Subject));
+                    Token = SepQueryDecidingToken(&Subject);
+                    Administrator = Token != NULL && SeTokenIsAdmin(Token);
                     SeUnlockSubjectContext(&Subject);
                     SeReleaseSubjectContext(&Subject);
                     if (!Administrator)
