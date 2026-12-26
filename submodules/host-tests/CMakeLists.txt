@@ -26,6 +26,7 @@ if(BUILD_TESTING)
 endif()
 
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
+option(HOST_TEST_MM_STACK "Build native memory-manager stack tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
 option(HOST_TEST_CMFLUSHER "Build native registry lazy flusher tests" ON)
 option(HOST_TEST_CONFIG "Build native configuration manager tests" ON)
@@ -492,6 +493,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMCC)
     add_subdirectory(mmcc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MM_STACK)
+    add_subdirectory(mm/stackreserve)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NTDLL)
