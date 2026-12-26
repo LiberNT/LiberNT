@@ -917,9 +917,13 @@ IntCreateWindowStation(
                                 (PVOID*)&hWinSta);
     if (NT_SUCCESS(Status))
     {
-        TRACE("IntCreateWindowStation opened window station '%wZ'\n",
-              ObjectAttributes->ObjectName);
+        TRACE("IntCreateWindowStation opened window station 0x%p\n", hWinSta);
         *phWinSta = hWinSta;
+        return Status;
+    }
+    if (Status == STATUS_ACCESS_DENIED)
+    {
+        SetLastNtError(Status);
         return Status;
     }
 
@@ -949,8 +953,7 @@ IntCreateWindowStation(
                             (PVOID*)&WindowStation);
     if (!NT_SUCCESS(Status))
     {
-        ERR("ObCreateObject failed for window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("ObCreateObject failed for the window station, Status 0x%08lx\n", Status);
         SetLastNtError(Status);
         return Status;
     }
@@ -967,8 +970,7 @@ IntCreateWindowStation(
     Status = RtlCreateAtomTable(37, &WindowStation->AtomTable);
     if (!NT_SUCCESS(Status))
     {
-        ERR("RtlCreateAtomTable failed for window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("RtlCreateAtomTable failed for the window station, Status 0x%08lx\n", Status);
         ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
@@ -1001,6 +1003,7 @@ IntCreateWindowStation(
         }
     }
 
+    ObReferenceObject(WindowStation);
     Status = ObInsertObject(WindowStation,
                             NULL,
                             dwDesiredAccess,
@@ -1011,15 +1014,24 @@ IntCreateWindowStation(
     {
         ERR("ObInsertObject failed for window station, Status 0x%08lx\n", Status);
         /* WindowStation is dereferenced on ObInsertObject() failure */
+        ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
+    }
+    if (Status != STATUS_SUCCESS)
+    {
+        TRACE("Another window station has this name, Status 0x%08lx\n", Status);
+        ObDereferenceObject(WindowStation);
+        *phWinSta = hWinSta;
+        SetLastNtError(STATUS_SUCCESS);
+        return STATUS_SUCCESS;
     }
 
     if (DefaultSecurity && Session && Session->WinStaDir)
     {
         Status = IntInheritWinstaSecurity(WindowStation, Session->WinStaDir);
         if (!NT_SUCCESS(Status))
-            ERR("Failed to give window station %p its inherited security, Status 0x%08lx\n", ObjectAttributes->ObjectName, Status);
+            ERR("Failed to give window station %p its inherited security, Status 0x%08lx\n", WindowStation, Status);
     }
 
     // FIXME! TODO: Add this new window station to a linked list
@@ -1044,9 +1056,9 @@ IntCreateWindowStation(
         UserEnterCo();
     }
 
-    TRACE("IntCreateWindowStation created window station '%wZ' object 0x%p handle 0x%p\n",
-          ObjectAttributes->ObjectName, WindowStation, hWinSta);
+    TRACE("IntCreateWindowStation created window station object 0x%p handle 0x%p\n", WindowStation, hWinSta);
 
+    ObDereferenceObject(WindowStation);
     *phWinSta = hWinSta;
     SetLastNtError(STATUS_SUCCESS);
     return STATUS_SUCCESS;
