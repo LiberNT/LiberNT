@@ -2310,31 +2310,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (Class->spicn && !Class->spicnSm)
    {
-       HICON IconSmHandle = NULL;
-       if((Class->spicn->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-               == (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-       {
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               LR_COPYFROMRESOURCE);
-       }
-       if (!IconSmHandle)
-       {
-           /* Retry without copying from resource */
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               0);
-       }
+       PCURICON_OBJECT SmallIcon = co_IntCreateClassSmallIcon(Class->spicn);
 
-       if (IconSmHandle)
+       if (SmallIcon && Class->spicnSm)
        {
-           Class->spicnSm = UserGetCurIconObject(IconSmHandle);
+           IntReleaseClassSmallIcon(SmallIcon);
+       }
+       else if (SmallIcon)
+       {
+           Class->spicnSm = SmallIcon;
            Class->CSF_flags |= CSF_CACHEDSMICON;
        }
    }

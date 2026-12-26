@@ -55,6 +55,14 @@ BOOL
 IntCheckProcessDesktopClasses(IN PDESKTOP Desktop,
                               IN BOOL FreeOnFailure);
 
+PCURICON_OBJECT
+co_IntCreateClassSmallIcon(
+    _In_ PCURICON_OBJECT Icon);
+
+VOID
+IntReleaseClassSmallIcon(
+    _In_ PCURICON_OBJECT SmallIcon);
+
 ULONG_PTR FASTCALL UserGetCPD(PVOID,GETCPD,ULONG_PTR);
 ULONG_PTR FASTCALL UserGetClassLongPtr(IN PWND Window, IN INT Index, IN BOOL Ansi);
 WORD FASTCALL UserGetClassWord(IN PWND Window, IN INT Index);
