@@ -2487,6 +2487,8 @@ BuildDesktopNameList(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    UserEnterShared();
+
     ReturnLength = USER_NAME_LIST_HEADER_SIZE;
     EntryCount = 0;
     for (DesktopEntry = WindowStation->DesktopListHead.Flink;
@@ -2498,6 +2500,7 @@ BuildDesktopNameList(
         NameBytes = DesktopName.Length + sizeof(WCHAR);
         if (ReturnLength > MAXULONG - NameBytes)
         {
+            UserLeave();
             ObDereferenceObject(WindowStation);
             return STATUS_INTEGER_OVERFLOW;
         }
@@ -2508,6 +2511,7 @@ BuildDesktopNameList(
     NameList = ExAllocatePoolWithTag(PagedPool, ReturnLength, TAG_WINSTA);
     if (!NameList)
     {
+        UserLeave();
         ObDereferenceObject(WindowStation);
         return STATUS_NO_MEMORY;
     }
@@ -2525,6 +2529,8 @@ BuildDesktopNameList(
         *Name++ = UNICODE_NULL;
     }
     *Name = UNICODE_NULL;
+
+    UserLeave();
 
     Status = CopyUserNameList(NameList,
                               ReturnLength,
