@@ -9,7 +9,11 @@
 #include <apitest.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <mmsystem.h>
 
+#define WAVE_BUFFERS 4
+#define WAVE_FRAMES 512
+#define WAVE_WRITES 200
 #define WAIT_MILLISECONDS 2000
 #define PERIODS 30
 
@@ -18,6 +22,8 @@ typedef struct _HEARD
     UINT32 frames;
     UINT32 holes;
     UINT32 silent;
+    UINT32 stretch;
+    UINT32 longest;
     BOOL sounding;
 } HEARD;
 
@@ -42,12 +48,15 @@ static void follow_sound(IAudioCaptureClient *capture, const WAVEFORMATEX *forma
             {
                 trace("%u silent frames after %u frames of sound\n", heard->silent, heard->frames);
                 ++heard->holes;
+                heard->stretch = 0;
             }
             if (!silent)
             {
                 heard->sounding = TRUE;
                 heard->silent = 0;
                 ++heard->frames;
+                ++heard->stretch;
+                heard->longest = max(heard->longest, heard->stretch);
             }
             else if (heard->sounding)
             {
@@ -207,6 +216,150 @@ static void test_lead(IMMDevice *device)
     CloseHandle(event);
 }
 
+static IAudioCaptureClient *open_loopback(IMMDevice *device, IAudioClient **loopback, WAVEFORMATEX **format)
+{
+    IAudioCaptureClient *capture = NULL;
+    HRESULT hr;
+
+    hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)loopback);
+    if (hr == S_OK)
+        hr = IAudioClient_GetMixFormat(*loopback, format);
+    if (hr == S_OK)
+        hr = IAudioClient_Initialize(*loopback, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 10000000, 0, *format, NULL);
+    if (hr == S_OK)
+        hr = IAudioClient_GetService(*loopback, &IID_IAudioCaptureClient, (void **)&capture);
+    if (hr == S_OK)
+        hr = IAudioClient_Start(*loopback);
+    ok(hr == S_OK, "loopback %#lx\n", hr);
+    return capture;
+}
+
+/* Each buffer is written again as soon as it comes back */
+static void test_wave_buffers(IMMDevice *device, UINT32 buffers, UINT32 length)
+{
+    WAVEFORMATEX wave = { WAVE_FORMAT_PCM, 1, 0, 0, sizeof(SHORT), 16, 0 };
+    static SHORT data[WAVE_BUFFERS][WAVE_FRAMES];
+    HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    WAVEHDR headers[WAVE_BUFFERS] = { { 0 } };
+    IAudioCaptureClient *capture;
+    IAudioClient *loopback = NULL;
+    WAVEFORMATEX *format = NULL;
+    HEARD heard = { 0 };
+    HWAVEOUT out = NULL;
+    MMRESULT result;
+    UINT32 i;
+
+    capture = open_loopback(device, &loopback, &format);
+    if (!capture)
+        goto done;
+    wave.nSamplesPerSec = format->nSamplesPerSec;
+    wave.nAvgBytesPerSec = wave.nSamplesPerSec * wave.nBlockAlign;
+    result = waveOutOpen(&out, WAVE_MAPPER, &wave, (DWORD_PTR)event, 0, CALLBACK_EVENT);
+    ok(result == MMSYSERR_NOERROR, "waveOutOpen %u\n", result);
+    if (result != MMSYSERR_NOERROR)
+        goto done;
+    for (i = 0; i < buffers * WAVE_FRAMES; ++i)
+        data[i / WAVE_FRAMES][i % WAVE_FRAMES] = 4096;
+    for (i = 0; i < buffers; ++i)
+    {
+        headers[i].lpData = (char *)data[i];
+        headers[i].dwBufferLength = length * sizeof(data[i][0]);
+        result = waveOutPrepareHeader(out, &headers[i], sizeof(headers[i]));
+        ok(result == MMSYSERR_NOERROR, "waveOutPrepareHeader %u\n", result);
+        headers[i].dwFlags |= WHDR_DONE;
+    }
+    for (i = 0; i < WAVE_WRITES; ++i)
+    {
+        WAVEHDR *header = &headers[i % buffers];
+
+        while (!(*(volatile DWORD *)&header->dwFlags & WHDR_DONE))
+        {
+            if (WaitForSingleObject(event, WAIT_MILLISECONDS) == WAIT_OBJECT_0)
+                continue;
+            ok(FALSE, "buffer %u does not come back\n", i);
+            goto done;
+        }
+        header->dwFlags &= ~WHDR_DONE;
+        result = waveOutWrite(out, header, sizeof(*header));
+        if (result != MMSYSERR_NOERROR)
+            break;
+        follow_sound(capture, format, &heard);
+    }
+    ok(i == WAVE_WRITES, "write %u: %u\n", i, result);
+    trace("%u buffers of %u frames: heard %u frames with %u holes, up to %u without one\n", buffers, length,
+          heard.frames, heard.holes, heard.longest);
+    ok(heard.frames >= (WAVE_WRITES - 2 * buffers) * length, "only %u frames of sound\n", heard.frames);
+    /* A busy machine can be late for a buffer now and then */
+    ok(heard.longest >= WAVE_WRITES / 10 * length, "at most %u frames without a hole\n", heard.longest);
+
+done:
+    if (out)
+    {
+        waveOutReset(out);
+        waveOutClose(out);
+    }
+    if (loopback) IAudioClient_Stop(loopback);
+    if (capture) IAudioCaptureClient_Release(capture);
+    if (loopback) IAudioClient_Release(loopback);
+    CoTaskMemFree(format);
+    CloseHandle(event);
+}
+
+/* A started stream that is given no data plays silence, and loopback hears all of it */
+static void test_idle_loopback(IMMDevice *device)
+{
+    HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    IAudioClient *client = NULL, *loopback = NULL;
+    UINT32 packet, frames, period, total = 0, i;
+    REFERENCE_TIME duration = 0;
+    IAudioCaptureClient *capture;
+    WAVEFORMATEX *format = NULL;
+    DWORD flags;
+    BYTE *bytes;
+    HRESULT hr;
+
+    capture = open_loopback(device, &loopback, &format);
+    if (!capture)
+        goto done;
+    hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client);
+    if (hr == S_OK)
+        hr = IAudioClient_GetDevicePeriod(client, &duration, NULL);
+    if (hr == S_OK)
+        hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format, NULL);
+    if (hr == S_OK)
+        hr = IAudioClient_SetEventHandle(client, event);
+    if (hr == S_OK)
+        hr = IAudioClient_Start(client);
+    ok(hr == S_OK, "the stream does not start %#lx\n", hr);
+    if (FAILED(hr))
+        goto done;
+    period = (UINT32)(duration * format->nSamplesPerSec / 10000000);
+    for (i = 0; i < 2 * PERIODS; ++i)
+    {
+        ok(WaitForSingleObject(event, WAIT_MILLISECONDS) == WAIT_OBJECT_0, "period %u: no event\n", i);
+        if (i == PERIODS)
+            total = 0;
+        while (IAudioCaptureClient_GetNextPacketSize(capture, &packet) == S_OK && packet)
+        {
+            if (IAudioCaptureClient_GetBuffer(capture, &bytes, &frames, &flags, NULL, NULL) != S_OK)
+                break;
+            total += frames;
+            IAudioCaptureClient_ReleaseBuffer(capture, frames);
+        }
+    }
+    trace("loopback heard %u frames in %u periods of %u\n", total, PERIODS, period);
+    ok(total >= (PERIODS - 3) * period, "loopback heard %u frames in %u periods of %u\n", total, PERIODS, period);
+    IAudioClient_Stop(client);
+
+done:
+    if (loopback) IAudioClient_Stop(loopback);
+    if (capture) IAudioCaptureClient_Release(capture);
+    if (client) IAudioClient_Release(client);
+    if (loopback) IAudioClient_Release(loopback);
+    CoTaskMemFree(format);
+    CloseHandle(event);
+}
+
 START_TEST(streamstart)
 {
     IMMDeviceEnumerator *enumerator = NULL;
@@ -224,6 +377,8 @@ START_TEST(streamstart)
         test_lead(device);
         test_start(device, 500000);
         test_start(device, 1000000);
+        test_wave_buffers(device, WAVE_BUFFERS, WAVE_FRAMES);
+        test_idle_loopback(device);
         IMMDevice_Release(device);
     }
     else

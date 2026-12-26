@@ -926,11 +926,33 @@ retire_completed_chunks(struct local_render_endpoint *endpoint)
 }
 
 static BOOL
+get_cyclic_room(struct local_render_endpoint *endpoint, UINT32 *room)
+{
+    UINT32 silent;
+    BOOL record;
+
+    if (!endpoint->transport_ops.cyclic_frames ||
+        !endpoint->transport_ops.cyclic_frames(endpoint->transport, room, &silent))
+        return FALSE;
+    if (!silent || !endpoint->loopback_sink || !lock_endpoint(endpoint))
+        return TRUE;
+    record = any_started_clients_locked(endpoint) && ensure_mix_buffer(endpoint, silent);
+    unlock_endpoint(endpoint);
+    if (record)
+    {
+        ZeroMemory(endpoint->loopback_buffer,
+                   (SIZE_T)silent * endpoint->format.Format.nChannels * sizeof(*endpoint->loopback_buffer));
+        reactos_shared_capture_write(endpoint->loopback_sink, (const BYTE *)endpoint->loopback_buffer, silent);
+    }
+    return TRUE;
+}
+
+static BOOL
 mix_one_chunk(struct local_render_endpoint *endpoint)
 {
     struct pending_consumption consumed[RENDER_CLIENT_CAPACITY];
-    UINT32 writable, period, frames;
-    BOOL started = FALSE, has_data = FALSE;
+    UINT32 writable, period, frames, available = 0;
+    BOOL started = FALSE, cyclic;
     UINT32 frame, client_index;
     WORD sample_size, channel, channels;
     float gain, volumes[RENDER_MAX_CHANNELS];
@@ -939,8 +961,10 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     period = endpoint->transport_ops.period_frames(endpoint->transport);
     if (!period)
         period = 1;
-    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
-    if (writable < period)
+    cyclic = get_cyclic_room(endpoint, &writable);
+    if (!cyclic)
+        writable = endpoint->transport_ops.writable_frames(endpoint->transport);
+    if (writable < (cyclic ? 1 : period))
         return FALSE;
 
     if (!lock_endpoint(endpoint))
@@ -959,16 +983,12 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
         if (!slot->occupied || !slot->started)
             continue;
         started = TRUE;
-        if (slot->queued_frames)
-        {
-            has_data = TRUE;
-            break;
-        }
+        available = max(available, slot->queued_frames);
     }
 
-    frames = period;
-    if (!started ||
-        (!has_data && endpoint->pending_chunk_count > endpoint->transport_ops.lead_periods(endpoint->transport)) ||
+    frames = cyclic ? min(writable, available) : period;
+    if (!started || !frames ||
+        (!available && endpoint->pending_chunk_count > endpoint->transport_ops.lead_periods(endpoint->transport)) ||
         !ensure_mix_buffer(endpoint, frames))
     {
         unlock_endpoint(endpoint);
