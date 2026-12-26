@@ -20,7 +20,10 @@ host_c_test(NAME config.key_name SOURCE t_key_name.c COMPONENT ntoskrnl
     CASES 100 32766 32768 65530 65532 65534 65536 65538 66000 131072 200000)
 
 file(GLOB CONFIG_COPY_CMLIB CONFIGURE_DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib/*.c)
-host_c_test(NAME config.copy_key SOURCE t_copy_key.c COMPONENT ntoskrnl INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib
-    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmmerge.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/copy_key_walk.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeycache.c
+    FUNCTIONS CmpIsDescendantKcb CmpGetDeepestDescendantLevel)
+host_c_test(NAME config.copy_key SOURCE t_copy_key.c COMPONENT ntoskrnl
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/copy_key_walk.h ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmmerge.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
             ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmsecurecache.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbackend.c
             ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c ${CONFIG_COPY_CMLIB})
