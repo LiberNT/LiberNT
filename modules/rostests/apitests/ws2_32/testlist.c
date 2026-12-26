@@ -21,6 +21,7 @@ extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
+extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -90,6 +91,7 @@ const struct test winetest_testlist[] =
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
     { "SocketTimeouts", func_SocketTimeouts },
+    { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },

@@ -31,12 +31,37 @@ typedef struct _INET_BINDING
 static LIST_ENTRY Reservations = {&Reservations, &Reservations};
 static ULONG64 Publication;
 
-static BOOLEAN
-Overlaps(PINET_BINDING Left, PINET_BINDING Right)
+static NTSTATUS
+CheckSharing(PINET_BINDING First, PINET_BINDING Second)
 {
-    if (!(Left->V4 && Right->V4) && !(Left->V6 && Right->V6))
-        return FALSE;
-    return AddrIsUnspecified(&Left->Local) || AddrIsUnspecified(&Right->Local) || AddrIsEqual(&Left->Local, &Right->Local);
+    BOOLEAN AnyFirst, AnySecond;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&AddressFileListLock));
+    ASSERT(First->File.Protocol == Second->File.Protocol);
+    if (First->Local.Type != Second->Local.Type)
+    {
+        if (First->File.DualStack && First->File.Exclusive)
+            return STATUS_ACCESS_DENIED;
+        if (Second->File.DualStack && Second->File.Exclusive)
+            return STATUS_ADDRESS_ALREADY_EXISTS;
+        return STATUS_SUCCESS;
+    }
+    AnyFirst = AddrIsUnspecified(&First->Local);
+    AnySecond = AddrIsUnspecified(&Second->Local);
+    if (AnyFirst != AnySecond)
+    {
+        if (AnyFirst && First->File.Exclusive)
+            return STATUS_ACCESS_DENIED;
+        if (AnySecond && Second->File.Exclusive)
+            return STATUS_ADDRESS_ALREADY_EXISTS;
+        return STATUS_SUCCESS;
+    }
+    if (!AnyFirst && !AddrIsEqual(&First->Local, &Second->Local))
+        return STATUS_SUCCESS;
+    if (!Second->File.Reuse)
+        return STATUS_ADDRESS_ALREADY_EXISTS;
+    return First->File.Reuse ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
 
 static NTSTATUS
@@ -48,13 +73,15 @@ Reserve(PINET_BINDING Binding, USHORT Requested)
     UINT Port = Requested;
     KIRQL Irql;
     PLIST_ENTRY Entry;
-    NTSTATUS Status = STATUS_ADDRESS_ALREADY_EXISTS;
+    NTSTATUS Status;
 
     ASSERT(!File->Raw);
     Binding->Local = File->Address;
-    Binding->V6 = File->Address.Type == IP_ADDRESS_V6;
-    /* Only dual-stack UDP needs the IPv4 demultiplexer for explicit IPv6 binds. */
-    Binding->V4 = !Binding->V6 || (!Tcp && File->DualStack);
+    /* UDP shares a single port bitmap across address families. */
+    Binding->V6 = Tcp && File->Address.Type == IP_ADDRESS_V6;
+    Binding->V4 = !Binding->V6 || File->DualStack;
+    ASSERT(!File->DualStack || AddrIsUnspecified(&Binding->Local));
+    ASSERT(!File->Exclusive || !File->Reuse);
     KeAcquireSpinLock(&AddressFileListLock, &Irql);
     if (Requested)
     {
@@ -64,8 +91,12 @@ Reserve(PINET_BINDING Binding, USHORT Requested)
 
             if (Other->File.Protocol != File->Protocol || Other->File.Port != Requested)
                 continue;
-            if (Overlaps(Binding, Other) && (!File->Reuse || File->Exclusive || Other->File.Exclusive))
-                goto Done;
+            Status = CheckSharing(Other, Binding);
+            if (!NT_SUCCESS(Status))
+            {
+                KeReleaseSpinLock(&AddressFileListLock, Irql);
+                return Status;
+            }
             Have4 |= Other->V4;
             Have6 |= Other->V6;
         }
@@ -74,9 +105,12 @@ Reserve(PINET_BINDING Binding, USHORT Requested)
     {
         Port = Tcp ? TCPAllocatePort(Port) : UDPAllocatePort(Port);
         if (Port == MAXULONG)
-            goto Done;
+        {
+            KeReleaseSpinLock(&AddressFileListLock, Irql);
+            return STATUS_ADDRESS_ALREADY_EXISTS;
+        }
     }
-    if (Tcp && Binding->V6 && !Have6)
+    if (Binding->V6 && !Have6)
     {
         UINT Selected = TCPAllocatePortForAddress(&Binding->Local, Port);
 
@@ -84,17 +118,16 @@ Reserve(PINET_BINDING Binding, USHORT Requested)
         {
             if (Binding->V4 && !Have4)
                 TCPFreePort(Port);
-            goto Done;
+            KeReleaseSpinLock(&AddressFileListLock, Irql);
+            return STATUS_ADDRESS_ALREADY_EXISTS;
         }
         Port = Selected;
     }
     ASSERT(Port && Port <= MAXUSHORT);
     File->Port = (USHORT)Port;
     InsertTailList(&Reservations, &Binding->Reservation);
-    Status = STATUS_SUCCESS;
-Done:
     KeReleaseSpinLock(&AddressFileListLock, Irql);
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 static VOID
@@ -184,12 +217,9 @@ BindTransport(PINET_BINDING Binding, USHORT Requested)
         File->HeaderIncl = File->Protocol == IPPROTO_RAW;
         return STATUS_SUCCESS;
     }
-    if (File->Protocol == IPPROTO_TCP || !V6 || File->DualStack)
-    {
-        Status = Reserve(Binding, Requested);
-        if (!NT_SUCCESS(Status))
-            return Status;
-    }
+    Status = Reserve(Binding, Requested);
+    if (!NT_SUCCESS(Status))
+        return Status;
     if (File->Protocol == IPPROTO_UDP)
     {
         File->Send = File->Family == TDI_ADDRESS_TYPE_IP6 ? LibUDPSendDatagram : UDPSendDatagram;
@@ -197,11 +227,9 @@ BindTransport(PINET_BINDING Binding, USHORT Requested)
         {
             USHORT Port;
 
-            Status = LibUDPOpen(File, File->DualStack ? File->Port : Requested, &Port);
+            Status = LibUDPOpen(File, File->Port, &Port);
             if (!NT_SUCCESS(Status))
                 return Status;
-            if (!File->DualStack)
-                File->Port = Port;
             ASSERT(File->Port == Port);
         }
     }

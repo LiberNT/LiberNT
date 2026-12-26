@@ -278,8 +278,9 @@ LibUDPOpenCallback(void *arg)
         return;
     }
 
-    if (msg->AddrFile->Reuse)
-        pcb->so_options |= SOF_REUSEADDR;
+    /* The address file has already reserved this port for both native and dual-stack UDP. */
+    ASSERT(msg->Port);
+    pcb->so_options |= SOF_REUSEADDR;
 
     msg->Error = udp_bind(pcb, &msg->IpAddress, msg->Port);
     if (msg->Error != ERR_OK)

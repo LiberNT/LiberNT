@@ -22,3 +22,6 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "res/calc.exe.manifest"
 
 #pragma code_page(65001)
 #include "lang/en-US.rc"
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif
