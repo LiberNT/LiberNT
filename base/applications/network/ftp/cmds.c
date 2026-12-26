@@ -639,11 +639,43 @@ mabort()
 #endif
 
 /*
+ * Take the file name out of a name that the server sent.
+ */
+static const char *
+localname(const char *name)
+{
+	static const char *devices[] = { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$" };
+	const char *cp;
+	size_t i, len;
+
+	for (cp = name; *cp; cp++) {
+		if (*cp == '/' || *cp == '\\' || *cp == ':')
+			name = cp + 1;
+		else if ((unsigned char)*cp < ' ' || strchr("|<>\"*?", *cp))
+			return (NULL);
+	}
+	len = cp - name;
+	if (len == 0 || name[len - 1] == '.' || name[len - 1] == ' ' || !strcmp(name, "-"))
+		return (NULL);
+	len = strcspn(name, ".");
+	while (len && name[len - 1] == ' ')
+		len--;
+	for (i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+		if (len == strlen(devices[i]) && !_strnicmp(name, devices[i], len))
+			return (NULL);
+	}
+	if (len == 4 && isdigit((unsigned char)name[3]) &&
+	    (!_strnicmp(name, "COM", 3) || !_strnicmp(name, "LPT", 3)))
+		return (NULL);
+	return (name);
+}
+
+/*
  * Get multiple files.
  */
 void mget(int argc, const char *argv[])
 {
-	const char *cp, *tp;
+	const char *cp, *tp, *first;
     char *tp2, tmpbuf[MAXPATHLEN];
 	int ointer;
 	extern jmp_buf jabort;
@@ -673,13 +705,18 @@ void mget(int argc, const char *argv[])
 			continue;
 		}
 		if (mflag && confirm(argv[0], cp)) {
-			tp = cp;
+			tp = first = doglob ? localname(cp) : cp;
+			if (tp == NULL) {
+				printf("%s: not a local file name, skipped\n", cp);
+				(void) fflush(stdout);
+				continue;
+			}
 			if (mcase) {
 				while (*tp && !islower(*tp)) {
 					tp++;
 				}
 				if (!*tp) {
-					tp = cp;
+					tp = first;
 					tp2 = tmpbuf;
 					while ((*tp2 = *tp)) {
 						if (isupper(*tp2)) {
@@ -766,13 +803,19 @@ remglob(const char *argv[], int doswitch)
 			return (NULL);
 		}
 	}
-	if (fgets(buf, sizeof (buf), ftemp) == NULL) {
-		(void) fclose(ftemp), ftemp = NULL;
-		return (NULL);
+	for (;;) {
+		if (fgets(buf, sizeof (buf), ftemp) == NULL) {
+			(void) fclose(ftemp), ftemp = NULL;
+			return (NULL);
+		}
+		if ((terminator = index(buf, '\n')) != NULL)
+			*terminator = '\0';
+		for (cp = buf; *cp && (unsigned char)*cp >= ' '; cp++);
+		if (!*cp)
+			return (buf);
+		printf("skipped a file whose name has control characters\n");
+		(void) fflush(stdout);
 	}
-	if ((terminator = index(buf, '\n')) != NULL)
-		*terminator = '\0';
-	return (buf);
 }
 
 static const char *
@@ -1917,6 +1960,13 @@ void setnmap(int argc, const char *argv[])
 	(void) strncpy(mapout, cp, MAXPATHLEN - 1);
 }
 
+static void
+addchar(char **cpp, const char *end, char c)
+{
+	if (*cpp < end)
+		*(*cpp)++ = c;
+}
+
 const char *
 domap(const char *name)
 {
@@ -1975,7 +2025,7 @@ domap(const char *name)
 		switch (*cp2) {
 			case '\\':
 				if (*(cp2 + 1)) {
-					*cpn++ = *++cp2;
+					addchar(&cpn, new + sizeof(new) - 1, *++cp2);
 				}
 				break;
 			case '[':
@@ -1985,7 +2035,7 @@ LOOP:
 						const char *cp3 = name;
 
 						while (*cp3) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 						match = 1;
 					}
@@ -1993,7 +2043,7 @@ LOOP:
 						const char *cp3 = tp[toknum];
 
 						while (cp3 != te[toknum]) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 						match = 1;
 					}
@@ -2010,7 +2060,7 @@ LOOP:
 							   const char *cp3 = name;
 
 							   while (*cp3) {
-								*cpn++ = *cp3++;
+								addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 							   }
 							}
 							else if (toks[toknum =
@@ -2019,12 +2069,12 @@ LOOP:
 
 							   while (cp3 !=
 								  te[toknum]) {
-								*cpn++ = *cp3++;
+								addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 							   }
 							}
 						}
 						else if (*cp2) {
-							*cpn++ = *cp2++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp2++);
 						}
 					}
 					if (!*cp2) {
@@ -2064,24 +2114,29 @@ LOOP:
 						const char *cp3 = name;
 
 						while (*cp3) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 					}
 					else if (toks[toknum = *cp2 - '1']) {
 						const char *cp3 = tp[toknum];
 
 						while (cp3 != te[toknum]) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 					}
 					break;
 				}
 				/* intentional drop through */
 			default:
-				*cpn++ = *cp2;
+				addchar(&cpn, new + sizeof(new) - 1, *cp2);
 				break;
 		}
 		cp2++;
+	}
+	if (cpn == new + sizeof(new) - 1) {
+		printf("nmap: the name is too long\n");
+		(void) fflush(stdout);
+		return(name);
 	}
 	*cpn = '\0';
 	if (!*new) {

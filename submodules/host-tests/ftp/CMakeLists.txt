@@ -25,3 +25,6 @@ endfunction()
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/socket.h" SOURCE ${FTP_SOURCE_DIR}/fake.c FUNCTIONS fprintfSocket fputsSocket)
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/command.h" SOURCE ${FTP_SOURCE_DIR}/ftp.c FUNCTIONS command)
 ftp_test(command "${CMAKE_CURRENT_BINARY_DIR}/socket.h" "${CMAKE_CURRENT_BINARY_DIR}/command.h")
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/names.h" SOURCE ${FTP_SOURCE_DIR}/cmds.c FUNCTIONS localname addchar domap)
+ftp_test(names "${CMAKE_CURRENT_BINARY_DIR}/names.h")
