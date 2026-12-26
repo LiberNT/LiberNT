@@ -276,6 +276,169 @@ TestUnicode(VOID)
        Visible(0, Bytes, Length == MAXDWORD ? 0 : Length));
 }
 
+static VOID
+CheckRecordResult(ULONG Index, PCWSTR Arguments, DWORD Result, DWORD ExpectedResult, const VOID *Expected,
+                  DWORD Length, PCSTR ExpectedErrors)
+{
+    ok(Result == ExpectedResult, "record delimiters %lu: sort %ls returned %lu, expected %lu\n",
+       Index, Arguments, Result, ExpectedResult);
+    ok(OutputLength == Length && !memcmp(Output, Expected, Length),
+       "record delimiters %lu: sort %ls wrote %lu bytes '%s', expected %lu\n",
+       Index, Arguments, OutputLength, Visible(0, Output, OutputLength), Length);
+    ok(!IsEnglish() || !strcmp(Errors, ExpectedErrors), "record delimiters %lu: sort %ls reported '%s'\n",
+       Index, Arguments, Visible(0, Errors, (DWORD)strlen(Errors)));
+}
+
+#define RECORD_CASE(Input, Expected) { Input, sizeof(Input) - 1, Expected }
+
+static VOID
+TestRecordDelimiters(VOID)
+{
+    static const struct
+    {
+        PCSTR Input;
+        DWORD Size;
+        PCSTR Expected;
+    } Cases[] =
+    {
+        RECORD_CASE("bravo\0alpha\r\ncharlie\0", "alpha\r\nbravo\r\ncharlie\r\n"),
+        RECORD_CASE("bravo\0alpha", "alpha\r\nbravo\r\n"),
+        RECORD_CASE("bravo\0\0alpha\r\ncharlie\0\0", "\r\n\r\nalpha\r\nbravo\r\ncharlie\r\n"),
+        RECORD_CASE("\0bravo\r\nalpha\0charlie", "\r\nalpha\r\nbravo\r\ncharlie\r\n"),
+        RECORD_CASE("bravo\r\nalpha\0charlie\0", "alpha\r\nbravo\r\ncharlie\r\n"),
+        RECORD_CASE("bravo\0alpha\0z", "alpha\r\nbravo\r\nz\r\n"),
+        RECORD_CASE("bravo\r\0alpha\r\n", "alpha\r\nbravo\r\n"),
+        RECORD_CASE("bravo\0\r\nalpha\0", "\r\nalpha\r\nbravo\r\n"),
+        RECORD_CASE("bravo\0alpha\x1a" "char lie\0", "alpha\r\nbravo\r\n"),
+        RECORD_CASE("bravo\r\nalpha\r\n", "alpha\r\nbravo\r\n"),
+    };
+    static const BYTE BigEndian[] = { 0xFE, 0xFF, 0, 'b', 0, 'a', 0, '\r', 0, '\n' };
+    static const CHAR BigEndianExpected[] = "\r\n\r\na\r\nb\r\n\xfe\xff\r\n";
+    WCHAR Wide[64];
+    CHAR Long[132], ExpectedLong[131];
+    DWORD Index, Character, Length, Result;
+    BOOL Completed;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        WriteBytes(L"nul.txt", Cases[Index].Input, Cases[Index].Size);
+        Length = (DWORD)strlen(Cases[Index].Expected);
+        Result = RunTool(L"sort", L"nul.txt", NULL);
+        CheckRecordResult(Index, L"nul.txt", Result, 0, Cases[Index].Expected, Length, "");
+        for (Character = 0; Character < Length; ++Character)
+            Wide[Character] = (UCHAR)Cases[Index].Expected[Character];
+        Result = RunTool(L"sort", L"/U nul.txt", NULL);
+        CheckRecordResult(Index, L"/U nul.txt", Result, 0, Wide, Length * sizeof(WCHAR), "");
+    }
+
+    if (GetOEMCP() == 437)
+    {
+        WriteBytes(L"nul.txt", BigEndian, sizeof(BigEndian));
+        Result = RunTool(L"sort", L"/L C nul.txt", NULL);
+        CheckRecordResult(Index, L"/L C nul.txt", Result, 0, BigEndianExpected, sizeof(BigEndianExpected) - 1, "");
+    }
+    else
+    {
+        skip("OEM code page 437 is required for the big-endian record control\n");
+    }
+
+    Completed = RunToolBoundedBytes(L"sort", L"/U", Cases[0].Input, Cases[0].Size, &Result);
+    ok(Completed, "sort /U did not capture redirected input and output\n");
+    if (Completed)
+    {
+        static const WCHAR Expected[] = L"alpha\r\nbravo\r\ncharlie\r\n";
+        CheckRecordResult(Index, L"/U (stdin)", Result, 0, Expected, sizeof(Expected) - sizeof(WCHAR), "");
+    }
+
+    memset(Long, 'x', 126);
+    memcpy(Long + 126, "\r\0b\r\n", 5);
+    memcpy(ExpectedLong, "b\r\n", 3);
+    memset(ExpectedLong + 3, 'x', 126);
+    memcpy(ExpectedLong + 129, "\r\n", 2);
+    WriteBytes(L"nul.txt", Long, 131);
+    Result = RunTool(L"sort", L"/REC 128 nul.txt", NULL);
+    CheckRecordResult(Index, L"/REC 128 nul.txt (126)", Result, 0, ExpectedLong, sizeof(ExpectedLong), "");
+
+    memset(Long, 'x', 127);
+    memcpy(Long + 127, "\r\0b\r\n", 5);
+    WriteBytes(L"nul.txt", Long, sizeof(Long));
+    Result = RunTool(L"sort", L"/REC 128 nul.txt", NULL);
+    CheckRecordResult(Index, L"/REC 128 nul.txt (127)", Result, 1, "", 0, LONG_RECORD);
+}
+
+#undef RECORD_CASE
+
+static VOID
+CheckRecordCount(ULONG Index, BOOL Unicode, DWORD Expected)
+{
+    static const CHAR NarrowEnd[] = { '\r', '\n' };
+    static const WCHAR WideEnd[] = { '\r', '\n' };
+    const VOID *End = Unicode ? (const VOID *)WideEnd : NarrowEnd;
+    DWORD Unit = Unicode ? sizeof(WCHAR) : sizeof(CHAR);
+    DWORD Position, Count = 0;
+
+    for (Position = 0; Position + 2 * Unit <= OutputLength; Position += Unit)
+    {
+        if (!memcmp(Output + Position, End, 2 * Unit))
+            ++Count;
+    }
+    ok(Count == Expected, "decoded delimiters %lu: %lu records, expected %lu\n", Index, Count, Expected);
+}
+
+static VOID
+TestDecodedRecordDelimiters(VOID)
+{
+    static const BYTE Nulls[4] = { 0 };
+    static const DWORD Sizes[] = { 1, 2, 4 };
+    static const CHAR EmptyLines[] = "\r\n\r\n\r\n\r\n";
+    static const WCHAR WideEmptyLines[] = L"\r\n\r\n\r\n\r\n";
+    WCHAR Input[309], WideExpected[309];
+    CHAR Expected[309];
+    DWORD Index, Character, Result, Size;
+
+    Input[0] = 0xFEFF;
+    for (Character = 1; Character <= 300; ++Character)
+        Input[Character] = L'z';
+    Input[301] = UNICODE_NULL;
+    memcpy(Input + 302, L"alpha\r\n", 7 * sizeof(WCHAR));
+    memcpy(Expected, "alpha\r\n", 7);
+    memset(Expected + 7, 'z', 300);
+    memcpy(Expected + 307, "\r\n", 2);
+    for (Character = 0; Character < ARRAYSIZE(Expected); ++Character)
+        WideExpected[Character] = (UCHAR)Expected[Character];
+
+    ok(IsTextUnicode(Input, sizeof(Input), NULL), "The decoded record fixture was not detected as UTF-16\n");
+    WriteBytes(L"decoded.txt", Input, sizeof(Input));
+    Result = RunTool(L"sort", L"decoded.txt", NULL);
+    CheckRecordResult(0, L"decoded.txt", Result, 0, Expected, sizeof(Expected), "");
+    CheckRecordCount(0, FALSE, 2);
+    Result = RunTool(L"sort", L"/U decoded.txt", NULL);
+    CheckRecordResult(0, L"/U decoded.txt", Result, 0, WideExpected, sizeof(WideExpected), "");
+    CheckRecordCount(0, TRUE, 2);
+
+    Size = 302 * sizeof(WCHAR);
+    ok(IsTextUnicode(Input, Size, NULL), "The trailing delimiter fixture was not detected as UTF-16\n");
+    WriteBytes(L"decoded.txt", Input, Size);
+    Result = RunTool(L"sort", L"decoded.txt", NULL);
+    CheckRecordResult(1, L"decoded.txt", Result, 0, Expected + 7, sizeof(Expected) - 7, "");
+    CheckRecordCount(1, FALSE, 1);
+    Result = RunTool(L"sort", L"/U decoded.txt", NULL);
+    CheckRecordResult(1, L"/U decoded.txt", Result, 0, WideExpected + 7, sizeof(WideExpected) - 7 * sizeof(WCHAR), "");
+    CheckRecordCount(1, TRUE, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Sizes); ++Index)
+    {
+        Size = Sizes[Index];
+        WriteBytes(L"nullsonly.txt", Nulls, Size);
+        Result = RunTool(L"sort", L"nullsonly.txt", NULL);
+        CheckRecordResult(Size, L"nullsonly.txt", Result, 0, EmptyLines, Size * 2, "");
+        CheckRecordCount(Size, FALSE, Size);
+        Result = RunTool(L"sort", L"/U nullsonly.txt", NULL);
+        CheckRecordResult(Size, L"/U nullsonly.txt", Result, 0, WideEmptyLines, Size * 2 * sizeof(WCHAR), "");
+        CheckRecordCount(Size, TRUE, Size);
+    }
+}
+
 START_TEST(sort)
 {
     static const SORT_TEST Tests[] =
@@ -440,6 +603,8 @@ START_TEST(sort)
     TestOutputFile();
     TestReadFailure();
     TestUnicode();
+    TestRecordDelimiters();
+    TestDecodedRecordDelimiters();
 
     LeaveTestFolder();
     DeleteTestFolder(Folder);
