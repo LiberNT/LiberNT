@@ -435,6 +435,16 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
             return E_INVALIDARG;
         break;
 
+    case UIAutomationType_Int:
+        if (V_VT(&val) != VT_I4)
+            return E_INVALIDARG;
+        break;
+
+    case UIAutomationType_String:
+        if (V_VT(&val) != VT_BSTR)
+            return E_INVALIDARG;
+        break;
+
     case UIAutomationType_IntArray:
         if (V_VT(&val) != (VT_I4 | VT_ARRAY))
             return E_INVALIDARG;
@@ -1602,7 +1612,7 @@ static HRESULT create_uia_element_array_iface(IUIAutomationElementArray **iface,
     element_arr->IUIAutomationElementArray_iface.lpVtbl = &uia_element_array_vtbl;
     element_arr->ref = 1;
     element_arr->elements_count = elements_count;
-    if (!(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
+    if (!(element_arr->elements = calloc(elements_count ? elements_count : 1, sizeof(*element_arr->elements))))
     {
         free(element_arr);
         return E_OUTOFMEMORY;
@@ -1876,8 +1886,14 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
 
     sa = offsets = tree_structs = NULL;
     hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
-    if (FAILED(hr) || !sa)
+    if (FAILED(hr))
         goto exit;
+
+    if (!sa)
+    {
+        hr = create_uia_element_array_iface(found, 0);
+        goto exit;
+    }
 
     hr = get_safearray_bounds(tree_structs, &lbound_tree_structs, &elems_count);
     if (FAILED(hr))
@@ -2123,12 +2139,677 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+struct uia_pattern
+{
+    HUIANODE node;
+    IWineUiaPatternProvider *prov;
+    DWORD git_cookie;
+};
+
+static void uia_pattern_init(struct uia_pattern *pattern, HUIANODE node, IWineUiaPatternProvider *prov,
+        DWORD git_cookie)
+{
+    IWineUiaNode_AddRef((IWineUiaNode *)node);
+    pattern->node = node;
+    pattern->prov = prov;
+    pattern->git_cookie = git_cookie;
+}
+
+static void uia_pattern_release_prov(IWineUiaPatternProvider *prov, DWORD git_cookie)
+{
+    if (git_cookie)
+        unregister_interface_in_git(git_cookie);
+    if (prov)
+        IWineUiaPatternProvider_Release(prov);
+}
+
+static void uia_pattern_cleanup(struct uia_pattern *pattern)
+{
+    uia_pattern_release_prov(pattern->prov, pattern->git_cookie);
+    UiaNodeRelease(pattern->node);
+}
+
+static HRESULT uia_pattern_call_action(struct uia_pattern *pattern, enum uia_pattern_action action,
+        const VARIANT *arg1, const VARIANT *arg2)
+{
+    IWineUiaPatternProvider *prov = pattern->prov;
+    VARIANT empty;
+    HRESULT hr;
+
+    if (pattern->git_cookie)
+    {
+        hr = get_interface_in_git(&IID_IWineUiaPatternProvider, pattern->git_cookie, (IUnknown **)&prov);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    VariantInit(&empty);
+    hr = IWineUiaPatternProvider_call_action(prov, action, arg1 ? *arg1 : empty, arg2 ? *arg2 : empty);
+    if (pattern->git_cookie)
+        IWineUiaPatternProvider_Release(prov);
+
+    return hr;
+}
+
+/* A property the provider doesn't support has its default value. */
+static HRESULT uia_pattern_get_bool(struct uia_pattern *pattern, PROPERTYID prop_id, BOOL default_val, BOOL *ret_val)
+{
+    VARIANT v;
+    HRESULT hr;
+
+    TRACE("%p, %d, %p\n", pattern, prop_id, ret_val);
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = UiaGetPropertyValue(pattern->node, prop_id, &v);
+    if (FAILED(hr))
+        return hr;
+
+    *ret_val = V_VT(&v) == VT_BOOL ? V_BOOL(&v) == VARIANT_TRUE : default_val;
+    VariantClear(&v);
+    return S_OK;
+}
+
+static HRESULT uia_pattern_get_double(struct uia_pattern *pattern, PROPERTYID prop_id, double default_val,
+        double *ret_val)
+{
+    VARIANT v;
+    HRESULT hr;
+
+    TRACE("%p, %d, %p\n", pattern, prop_id, ret_val);
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = UiaGetPropertyValue(pattern->node, prop_id, &v);
+    if (FAILED(hr))
+        return hr;
+
+    *ret_val = V_VT(&v) == VT_R8 ? V_R8(&v) : default_val;
+    VariantClear(&v);
+    return S_OK;
+}
+
+struct uia_value_pattern
+{
+    IUIAutomationValuePattern IUIAutomationValuePattern_iface;
+    LONG ref;
+
+    struct uia_pattern pattern;
+};
+
+static inline struct uia_value_pattern *impl_from_IUIAutomationValuePattern(IUIAutomationValuePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_value_pattern, IUIAutomationValuePattern_iface);
+}
+
+static HRESULT WINAPI uia_value_pattern_QueryInterface(IUIAutomationValuePattern *iface, REFIID riid, void **ppv)
+{
+    TRACE("%p, %p\n", iface, ppv);
+
+    if (!ppv)
+        return E_POINTER;
+
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationValuePattern))
+        *ppv = iface;
+    else
+    {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    IUnknown_AddRef((IUnknown *)*ppv);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_value_pattern_AddRef(IUIAutomationValuePattern *iface)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    ULONG ref = InterlockedIncrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    return ref;
+}
+
+static ULONG WINAPI uia_value_pattern_Release(IUIAutomationValuePattern *iface)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    if (!ref)
+    {
+        uia_pattern_cleanup(&pattern->pattern);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_value_pattern_SetValue(IUIAutomationValuePattern *iface, BSTR val)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    BOOL read_only;
+    HRESULT hr;
+    VARIANT v;
+
+    TRACE("%p, %s\n", iface, debugstr_w(val));
+
+    hr = uia_pattern_get_bool(&pattern->pattern, UIA_ValueIsReadOnlyPropertyId, TRUE, &read_only);
+    if (FAILED(hr))
+        return hr;
+
+    if (read_only)
+        return UIA_E_INVALIDOPERATION;
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = val;
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_VALUE_SET_VALUE, &v, NULL);
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CurrentValue(IUIAutomationValuePattern *iface, BSTR *ret_val)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    VARIANT v;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, ret_val);
+
+    if (!ret_val)
+        return E_POINTER;
+
+    *ret_val = NULL;
+    hr = UiaGetPropertyValue(pattern->pattern.node, UIA_ValueValuePropertyId, &v);
+    if (FAILED(hr))
+        return hr;
+
+    if (V_VT(&v) == VT_BSTR)
+    {
+        *ret_val = V_BSTR(&v);
+        return S_OK;
+    }
+
+    VariantClear(&v);
+    *ret_val = SysAllocString(L"");
+    return *ret_val ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CurrentIsReadOnly(IUIAutomationValuePattern *iface, BOOL *ret_val)
+{
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+
+    return uia_pattern_get_bool(&pattern->pattern, UIA_ValueIsReadOnlyPropertyId, TRUE, ret_val);
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CachedValue(IUIAutomationValuePattern *iface, BSTR *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_value_pattern_get_CachedIsReadOnly(IUIAutomationValuePattern *iface, BOOL *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static const IUIAutomationValuePatternVtbl uia_value_pattern_vtbl = {
+    uia_value_pattern_QueryInterface,
+    uia_value_pattern_AddRef,
+    uia_value_pattern_Release,
+    uia_value_pattern_SetValue,
+    uia_value_pattern_get_CurrentValue,
+    uia_value_pattern_get_CurrentIsReadOnly,
+    uia_value_pattern_get_CachedValue,
+    uia_value_pattern_get_CachedIsReadOnly,
+};
+
+static HRESULT create_uia_value_pattern(HUIANODE node, IWineUiaPatternProvider *prov, DWORD git_cookie,
+        IUnknown **out_pattern)
+{
+    struct uia_value_pattern *pattern;
+
+    pattern = calloc(1, sizeof(*pattern));
+    if (!pattern)
+        return E_OUTOFMEMORY;
+
+    uia_pattern_init(&pattern->pattern, node, prov, git_cookie);
+    pattern->IUIAutomationValuePattern_iface.lpVtbl = &uia_value_pattern_vtbl;
+    pattern->ref = 1;
+    *out_pattern = (IUnknown *)&pattern->IUIAutomationValuePattern_iface;
+    return S_OK;
+}
+
+struct uia_scroll_pattern
+{
+    IUIAutomationScrollPattern IUIAutomationScrollPattern_iface;
+    LONG ref;
+
+    struct uia_pattern pattern;
+};
+
+static inline struct uia_scroll_pattern *impl_from_IUIAutomationScrollPattern(IUIAutomationScrollPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_scroll_pattern, IUIAutomationScrollPattern_iface);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_QueryInterface(IUIAutomationScrollPattern *iface, REFIID riid, void **ppv)
+{
+    TRACE("%p, %p\n", iface, ppv);
+
+    if (!ppv)
+        return E_POINTER;
+
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationScrollPattern))
+        *ppv = iface;
+    else
+    {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    IUnknown_AddRef((IUnknown *)*ppv);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_scroll_pattern_AddRef(IUIAutomationScrollPattern *iface)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    ULONG ref = InterlockedIncrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    return ref;
+}
+
+static ULONG WINAPI uia_scroll_pattern_Release(IUIAutomationScrollPattern *iface)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    if (!ref)
+    {
+        uia_pattern_cleanup(&pattern->pattern);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_Scroll(IUIAutomationScrollPattern *iface, enum ScrollAmount h_amount,
+        enum ScrollAmount v_amount)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    VARIANT h, v;
+
+    TRACE("%p, %d, %d\n", iface, h_amount, v_amount);
+
+    V_VT(&h) = V_VT(&v) = VT_I4;
+    V_I4(&h) = h_amount;
+    V_I4(&v) = v_amount;
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_SCROLL_SCROLL, &h, &v);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_SetScrollPercent(IUIAutomationScrollPattern *iface, double h_percent,
+        double v_percent)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    VARIANT h, v;
+
+    TRACE("%p, %f, %f\n", iface, h_percent, v_percent);
+
+    V_VT(&h) = V_VT(&v) = VT_R8;
+    V_R8(&h) = h_percent;
+    V_R8(&v) = v_percent;
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_SCROLL_SET_SCROLL_PERCENT, &h, &v);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentHorizontalScrollPercent(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_double(&pattern->pattern, UIA_ScrollHorizontalScrollPercentPropertyId, 0.0, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentVerticalScrollPercent(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_double(&pattern->pattern, UIA_ScrollVerticalScrollPercentPropertyId, 0.0, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentHorizontalViewSize(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_double(&pattern->pattern, UIA_ScrollHorizontalViewSizePropertyId, 100.0, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentVerticalViewSize(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_double(&pattern->pattern, UIA_ScrollVerticalViewSizePropertyId, 100.0, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentHorizontallyScrollable(IUIAutomationScrollPattern *iface,
+        BOOL *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_bool(&pattern->pattern, UIA_ScrollHorizontallyScrollablePropertyId, FALSE, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CurrentVerticallyScrollable(IUIAutomationScrollPattern *iface,
+        BOOL *ret_val)
+{
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+
+    return uia_pattern_get_bool(&pattern->pattern, UIA_ScrollVerticallyScrollablePropertyId, FALSE, ret_val);
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedHorizontalScrollPercent(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedVerticalScrollPercent(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedHorizontalViewSize(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedVerticalViewSize(IUIAutomationScrollPattern *iface,
+        double *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedHorizontallyScrollable(IUIAutomationScrollPattern *iface,
+        BOOL *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_scroll_pattern_get_CachedVerticallyScrollable(IUIAutomationScrollPattern *iface,
+        BOOL *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static const IUIAutomationScrollPatternVtbl uia_scroll_pattern_vtbl = {
+    uia_scroll_pattern_QueryInterface,
+    uia_scroll_pattern_AddRef,
+    uia_scroll_pattern_Release,
+    uia_scroll_pattern_Scroll,
+    uia_scroll_pattern_SetScrollPercent,
+    uia_scroll_pattern_get_CurrentHorizontalScrollPercent,
+    uia_scroll_pattern_get_CurrentVerticalScrollPercent,
+    uia_scroll_pattern_get_CurrentHorizontalViewSize,
+    uia_scroll_pattern_get_CurrentVerticalViewSize,
+    uia_scroll_pattern_get_CurrentHorizontallyScrollable,
+    uia_scroll_pattern_get_CurrentVerticallyScrollable,
+    uia_scroll_pattern_get_CachedHorizontalScrollPercent,
+    uia_scroll_pattern_get_CachedVerticalScrollPercent,
+    uia_scroll_pattern_get_CachedHorizontalViewSize,
+    uia_scroll_pattern_get_CachedVerticalViewSize,
+    uia_scroll_pattern_get_CachedHorizontallyScrollable,
+    uia_scroll_pattern_get_CachedVerticallyScrollable,
+};
+
+static HRESULT create_uia_scroll_pattern(HUIANODE node, IWineUiaPatternProvider *prov, DWORD git_cookie,
+        IUnknown **out_pattern)
+{
+    struct uia_scroll_pattern *pattern;
+
+    pattern = calloc(1, sizeof(*pattern));
+    if (!pattern)
+        return E_OUTOFMEMORY;
+
+    uia_pattern_init(&pattern->pattern, node, prov, git_cookie);
+    pattern->IUIAutomationScrollPattern_iface.lpVtbl = &uia_scroll_pattern_vtbl;
+    pattern->ref = 1;
+    *out_pattern = (IUnknown *)&pattern->IUIAutomationScrollPattern_iface;
+    return S_OK;
+}
+
+struct uia_selection_item_pattern
+{
+    IUIAutomationSelectionItemPattern IUIAutomationSelectionItemPattern_iface;
+    LONG ref;
+
+    struct uia_pattern pattern;
+};
+
+static inline struct uia_selection_item_pattern *impl_from_IUIAutomationSelectionItemPattern(
+        IUIAutomationSelectionItemPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_selection_item_pattern, IUIAutomationSelectionItemPattern_iface);
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_QueryInterface(IUIAutomationSelectionItemPattern *iface, REFIID riid,
+        void **ppv)
+{
+    TRACE("%p, %p\n", iface, ppv);
+
+    if (!ppv)
+        return E_POINTER;
+
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationSelectionItemPattern))
+        *ppv = iface;
+    else
+    {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    IUnknown_AddRef((IUnknown *)*ppv);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_selection_item_pattern_AddRef(IUIAutomationSelectionItemPattern *iface)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+    ULONG ref = InterlockedIncrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    return ref;
+}
+
+static ULONG WINAPI uia_selection_item_pattern_Release(IUIAutomationSelectionItemPattern *iface)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    TRACE("%p, refcount %ld\n", pattern, ref);
+    if (!ref)
+    {
+        uia_pattern_cleanup(&pattern->pattern);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_Select(IUIAutomationSelectionItemPattern *iface)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+
+    TRACE("%p\n", iface);
+
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_SELECTION_ITEM_SELECT, NULL, NULL);
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_AddToSelection(IUIAutomationSelectionItemPattern *iface)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+
+    TRACE("%p\n", iface);
+
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_SELECTION_ITEM_ADD_TO_SELECTION, NULL, NULL);
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_RemoveFromSelection(IUIAutomationSelectionItemPattern *iface)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+
+    TRACE("%p\n", iface);
+
+    return uia_pattern_call_action(&pattern->pattern, PATTERN_ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION, NULL, NULL);
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_get_CurrentIsSelected(IUIAutomationSelectionItemPattern *iface,
+        BOOL *ret_val)
+{
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+
+    return uia_pattern_get_bool(&pattern->pattern, UIA_SelectionItemIsSelectedPropertyId, FALSE, ret_val);
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_get_CurrentSelectionContainer(
+        IUIAutomationSelectionItemPattern *iface, IUIAutomationElement **ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_get_CachedIsSelected(IUIAutomationSelectionItemPattern *iface,
+        BOOL *ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI uia_selection_item_pattern_get_CachedSelectionContainer(
+        IUIAutomationSelectionItemPattern *iface, IUIAutomationElement **ret_val)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+
+static const IUIAutomationSelectionItemPatternVtbl uia_selection_item_pattern_vtbl = {
+    uia_selection_item_pattern_QueryInterface,
+    uia_selection_item_pattern_AddRef,
+    uia_selection_item_pattern_Release,
+    uia_selection_item_pattern_Select,
+    uia_selection_item_pattern_AddToSelection,
+    uia_selection_item_pattern_RemoveFromSelection,
+    uia_selection_item_pattern_get_CurrentIsSelected,
+    uia_selection_item_pattern_get_CurrentSelectionContainer,
+    uia_selection_item_pattern_get_CachedIsSelected,
+    uia_selection_item_pattern_get_CachedSelectionContainer,
+};
+
+static HRESULT create_uia_selection_item_pattern(HUIANODE node, IWineUiaPatternProvider *prov, DWORD git_cookie,
+        IUnknown **out_pattern)
+{
+    struct uia_selection_item_pattern *pattern;
+
+    pattern = calloc(1, sizeof(*pattern));
+    if (!pattern)
+        return E_OUTOFMEMORY;
+
+    uia_pattern_init(&pattern->pattern, node, prov, git_cookie);
+    pattern->IUIAutomationSelectionItemPattern_iface.lpVtbl = &uia_selection_item_pattern_vtbl;
+    pattern->ref = 1;
+    *out_pattern = (IUnknown *)&pattern->IUIAutomationSelectionItemPattern_iface;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
+        IUnknown **out_pattern)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    IWineUiaPatternProvider *prov;
+    DWORD git_cookie;
+    HRESULT hr;
+
+    TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
+
+    if (!out_pattern)
+        return E_POINTER;
+
+    *out_pattern = NULL;
+    if (!uia_pattern_info_from_id(pattern_id))
+        return E_INVALIDARG;
+
+    hr = uia_node_get_pattern(element->node, pattern_id, &prov, &git_cookie);
+    if (FAILED(hr) || (!prov && !git_cookie))
+        return hr;
+
+    switch (pattern_id)
+    {
+    case UIA_ValuePatternId:
+        hr = create_uia_value_pattern(element->node, prov, git_cookie, out_pattern);
+        break;
+
+    case UIA_ScrollPatternId:
+        hr = create_uia_scroll_pattern(element->node, prov, git_cookie, out_pattern);
+        break;
+
+    case UIA_SelectionItemPatternId:
+        hr = create_uia_selection_item_pattern(element->node, prov, git_cookie, out_pattern);
+        break;
+
+    default:
+        FIXME("%p: pattern %d stub\n", iface, pattern_id);
+        hr = E_NOTIMPL;
+        break;
+    }
+
+    if (FAILED(hr))
+        uia_pattern_release_prov(prov, git_cookie);
+
+    return hr;
+}
+
+static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
+        REFIID riid, void **out_pattern)
+{
+    IUnknown *unk = NULL;
+    HRESULT hr;
+
+    TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
+
+    if (!out_pattern)
+        return E_POINTER;
+
+    *out_pattern = NULL;
+    hr = uia_element_GetCurrentPattern(iface, pattern_id, &unk);
+    if (FAILED(hr) || !unk)
+        return hr;
+
+    hr = IUnknown_QueryInterface(unk, riid, out_pattern);
+    IUnknown_Release(unk);
+    return hr;
+}
+#else
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
 {
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
@@ -2137,12 +2818,14 @@ static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *ifac
     return E_NOTIMPL;
 }
 
+#ifndef __LIBERNT__
 static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown **out_pattern)
 {
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown **patternObject)

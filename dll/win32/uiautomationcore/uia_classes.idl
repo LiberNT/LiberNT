@@ -79,6 +79,19 @@ library UIA_wine_private
         HRESULT raise_event([in]VARIANT in_node, [in]VARIANT in_nav_start_node);
     }
 
+#ifdef __LIBERNT__
+    [
+        object,
+        uuid(4d3f0a5e-7c1b-4b52-9a0e-6f2d8c9b1e37),
+        pointer_default(unique),
+        oleautomation,
+    ]
+    interface IWineUiaPatternProvider : IUnknown
+    {
+        HRESULT call_action([in]int action, [in]VARIANT arg1, [in]VARIANT arg2);
+    }
+#endif
+
     [
         object,
         uuid(57865755-6c05-4522-98df-4ca658b768ef),
@@ -96,6 +109,9 @@ library UIA_wine_private
         HRESULT respond_to_win_event([in]DWORD win_event, [in]ULONG hwnd, [in]LONG obj_id, [in]LONG child_id,
                                     [in]IProxyProviderWinEventSink *sink);
         HRESULT create_node_from_prov([in]long flags, [out, retval]VARIANT *ret_val);
+#ifdef __LIBERNT__
+        HRESULT get_pattern_prov([in]int pattern_id, [out, retval]IWineUiaPatternProvider **out_prov);
+#endif
     }
 
     [
@@ -111,5 +127,8 @@ library UIA_wine_private
         HRESULT disconnect();
         HRESULT get_hwnd([out, retval]ULONG *out_hwnd);
         HRESULT attach_event([in]long proc_id, [in]long event_cookie, [out, retval]IWineUiaEvent **ret_event);
+#ifdef __LIBERNT__
+        HRESULT get_pattern_prov([in]int pattern_id, [out, retval]IWineUiaPatternProvider **out_prov);
+#endif
     }
 }
