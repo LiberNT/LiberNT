@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ArrayLifetime.c
+    BuiltinArguments.c
     ObjectLifetime.c
     PropertyValue.c
     testlist.c)
