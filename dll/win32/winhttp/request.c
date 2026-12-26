@@ -1743,7 +1743,11 @@ static BOOL do_authorization( struct request *request, DWORD target, DWORD schem
         {
             int len = lstrlenW( ++p );
             in.cbBuffer = decode_base64( p, len, NULL );
+#ifdef __LIBERNT__
+            if ((len && !in.cbBuffer) || !(in.pvBuffer = malloc( in.cbBuffer ))) {
+#else
             if (!(in.pvBuffer = malloc( in.cbBuffer ))) {
+#endif
                 destroy_authinfo( authinfo );
                 *auth_ptr = NULL;
                 return FALSE;

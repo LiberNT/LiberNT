@@ -22,6 +22,13 @@ static const CHALLENGE Challenges[] =
 {
     { "no token", "NTLM", 0, -1 },
     { "empty token", "NTLM ", 0, -1 },
+    { "valid token", "NTLM ", 1200, -1 },
+    { "short token", "NTLM ", 3, -1 },
+    { "bad size", "NTLM ", 1202, -1 },
+    { "invalid start", "NTLM ", 1200, 0 },
+    { "invalid middle", "NTLM ", 1200, 600 },
+    { "invalid end", "NTLM ", 1200, 1199 },
+    { "negotiate, invalid end", "Negotiate ", 1200, 1199 },
 };
 
 static SOCKET Listener;
