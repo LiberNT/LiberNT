@@ -191,6 +191,21 @@ out:
     return Success || Server->TransferCount != 0;
 }
 
+static BOOL FormatPath(PSTR Path, DWORD PathSize, PCSTR Format, ...)
+{
+    va_list Args;
+    INT Length;
+
+    va_start(Args, Format);
+    Length = _vsnprintf(Path, PathSize, Format, Args);
+    va_end(Args);
+    if (Length >= 0 && (DWORD)Length < PathSize)
+        return TRUE;
+    if (PathSize)
+        Path[0] = ANSI_NULL;
+    return FALSE;
+}
+
 static BOOL CreateWorkDirectory(PSTR Path, DWORD PathSize)
 {
     CHAR TempPath[MAX_PATH];
@@ -203,11 +218,42 @@ static BOOL CreateWorkDirectory(PSTR Path, DWORD PathSize)
 
     for (Attempt = 0; Attempt < 100; Attempt++)
     {
-        sprintf(Path, "%slntftp%lu%u", TempPath, GetCurrentProcessId(), Attempt);
-        if (lstrlenA(Path) + 1 < (INT)PathSize && CreateDirectoryA(Path, NULL))
+        if (!FormatPath(Path, PathSize, "%slntftp%lu%u", TempPath, GetCurrentProcessId(), Attempt))
+            return FALSE;
+        if (CreateDirectoryA(Path, NULL))
             return TRUE;
     }
     return FALSE;
+}
+
+static VOID TestPathLimit(VOID)
+{
+    CHAR Directory[MAX_PATH + 1], Path[MAX_PATH + 16], TempPath[MAX_PATH];
+    DWORD Length, NameLength = lstrlenA("\\" FTP_LOCAL_NAME);
+    BOOL Fits;
+
+    for (Length = MAX_PATH - 2; Length <= MAX_PATH + 1; Length++)
+    {
+        FillMemory(Directory, Length - NameLength, 'd');
+        Directory[Length - NameLength] = ANSI_NULL;
+        FillMemory(Path, sizeof(Path), '#');
+        Fits = FormatPath(Path, MAX_PATH, "%s\\%s", Directory, FTP_LOCAL_NAME);
+        ok(Fits == (Length < MAX_PATH), "a path of %lu characters: %d\n", Length, Fits);
+        ok(lstrlenA(Path) == (Fits ? (INT)Length : 0), "a path of %lu characters became '%s'\n", Length, Path);
+        ok(Path[MAX_PATH] == '#', "a path of %lu characters was written behind its buffer\n", Length);
+    }
+
+    Length = GetTempPathA(ARRAYSIZE(TempPath), TempPath);
+    ok(Length != 0 && Length < ARRAYSIZE(TempPath), "GetTempPathA returned %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(TempPath))
+        return;
+    FillMemory(Path, sizeof(Path), '#');
+    Fits = CreateWorkDirectory(Path, Length + 4);
+    ok(!Fits, "the directory '%s' was created\n", Path);
+    ok(Path[0] == ANSI_NULL, "the path is '%s'\n", Path);
+    ok(Path[Length + 4] == '#', "the path was written behind its buffer\n");
+    if (Fits)
+        RemoveDirectoryA(Path);
 }
 
 START_TEST(CaseMapping)
@@ -222,9 +268,12 @@ START_TEST(CaseMapping)
     CHAR FileData[64];
     HANDLE File;
     DWORD BytesRead = 0;
+    BOOL PathFits;
     BOOL Started = FALSE;
     BOOL ServerOk = FALSE;
     BOOL FileOk = FALSE;
+
+    TestPathLimit();
 
     if (WSAStartup(MAKEWORD(2, 2), &WsaData) != 0)
     {
@@ -246,11 +295,14 @@ START_TEST(CaseMapping)
 
     sprintf(Input, "open 127.0.0.1 %u\ncase\nget %s\nquit\n",
             Server.ControlPort, FTP_REMOTE_NAME);
-    sprintf(LocalPath, "%s\\%s", WorkDirectory, FTP_LOCAL_NAME);
-    DeleteFileA(LocalPath);
-
-    Started = StartFtpChild(Input, strlen(Input), WorkDirectory, &Child);
-    ok(Started, "failed to start ftp.exe for case mapping\n");
+    PathFits = FormatPath(LocalPath, sizeof(LocalPath), "%s\\%s", WorkDirectory, FTP_LOCAL_NAME);
+    ok(PathFits, "the path of the downloaded file is too long\n");
+    if (PathFits)
+    {
+        DeleteFileA(LocalPath);
+        Started = StartFtpChild(Input, strlen(Input), WorkDirectory, &Child);
+        ok(Started, "failed to start ftp.exe for case mapping\n");
+    }
     if (Started)
     {
         ServerOk = RunFakeFtpServer(&Server);
@@ -277,10 +329,10 @@ START_TEST(CaseMapping)
             CloseHandle(File);
         }
         ok(FileOk, "downloaded lowercase file content mismatch, bytes %lu\n", BytesRead);
-
-        DeleteFileA(LocalPath);
-        RemoveDirectoryA(WorkDirectory);
     }
+    if (PathFits)
+        DeleteFileA(LocalPath);
+    ok(RemoveDirectoryA(WorkDirectory), "the work directory was not removed, error %lu\n", GetLastError());
 
 out:
     if (Server.ControlListen != INVALID_SOCKET)
