@@ -2428,13 +2428,6 @@ MiMapViewOfSectionInProcess(
                               AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare), LowestAddress,
                               HighestEndingAddress);
 
-    if (NT_SUCCESS(Status) && !(AllocationType & MEM_REPLACE_PLACEHOLDER))
-    {
-        Process->VirtualSize += *ViewSize;
-        if (Process->VirtualSize > Process->PeakVirtualSize)
-            Process->PeakVirtualSize = Process->VirtualSize;
-    }
-
     if (Attached)
         KeUnstackDetachProcess(&ApcState);
 

@@ -26,6 +26,8 @@ typedef struct _MI_VAD_ROOT
 {
     PMI_VAD_NODE Root;
     ULONG NodeCount;
+    volatile LONG64 PageCount;
+    volatile LONG64 PeakPageCount;
     ULONG64 LowestVpn;
     ULONG64 HighestVpn;
 } MI_VAD_ROOT, *PMI_VAD_ROOT;

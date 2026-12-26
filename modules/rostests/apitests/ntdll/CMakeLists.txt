@@ -261,6 +261,7 @@ list(APPEND SOURCE
     RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
+    ProcessVirtualSize.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
