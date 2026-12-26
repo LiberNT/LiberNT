@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "tempclean.h"
 #include "arrange.h"
 #ifdef SYSTEMSETTINGS_OPENH264
 #include <openh264.h>
@@ -1440,45 +1441,6 @@ TempFolders()
     return folders;
 }
 
-static ULONGLONG
-FolderBytes(const std::wstring &folder, bool remove)
-{
-    WIN32_FIND_DATAW data;
-    HANDLE find = FindFirstFileW((folder + L"\\*").c_str(), &data);
-    ULONGLONG total = 0;
-
-    if (find == INVALID_HANDLE_VALUE)
-        return 0;
-    do
-    {
-        std::wstring path = folder + L"\\" + data.cFileName;
-        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L".."))
-            continue;
-        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-            continue;
-        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-        {
-            total += FolderBytes(path, remove);
-            if (remove)
-                RemoveDirectoryW(path.c_str());
-            continue;
-        }
-        if (remove)
-        {
-            if (data.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
-                SetFileAttributesW(path.c_str(), data.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
-            if (!DeleteFileW(path.c_str()))
-                total += ((ULONGLONG)data.nFileSizeHigh << 32) | data.nFileSizeLow;
-        }
-        else
-        {
-            total += ((ULONGLONG)data.nFileSizeHigh << 32) | data.nFileSizeLow;
-        }
-    } while (FindNextFileW(find, &data));
-    FindClose(find);
-    return total;
-}
-
 static void
 ScanTemp(SettingsHost *host, bool remove)
 {
@@ -1489,7 +1451,7 @@ ScanTemp(SettingsHost *host, bool remove)
                  {
                      std::vector<std::wstring> folders = TempFolders();
                      for (size_t i = 0; i < folders.size(); i++)
-                         *result += FolderBytes(folders[i], remove);
+                         *result += CleanTempFolder(folders[i].c_str(), remove);
                  },
                  [host, result]()
                  {
