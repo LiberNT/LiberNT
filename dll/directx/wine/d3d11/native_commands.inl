@@ -135,7 +135,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
                 && levels[i] != D3D_FEATURE_LEVEL_11_0 && levels[i] != D3D_FEATURE_LEVEL_11_1
                 && levels[i] != D3D_FEATURE_LEVEL_12_0 && levels[i] != D3D_FEATURE_LEVEL_12_1) continue;
         if (d3d10 && levels[i] > D3D_FEATURE_LEVEL_10_1) continue;
-        if (levels[i] <= feature_level) { selected = levels[i]; break; }
+        if (levels[i] <= GetFeatureLevel()) { selected = levels[i]; break; }
     }
     if (!selected) return E_INVALIDARG;
     if (out)
