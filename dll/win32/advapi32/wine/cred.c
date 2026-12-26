@@ -1773,7 +1773,11 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
             SetLastError(ret);
             return FALSE;
         }
-        if (ret == ERROR_SUCCESS) return TRUE;
+        if (ret == ERROR_SUCCESS)
+        {
+            SetLastError(ERROR_SUCCESS);
+            return TRUE;
+        }
     }
 
     ret = open_cred_mgr_key(&hkeyMgr, FALSE);
@@ -1817,6 +1821,7 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
         SetLastError(ret);
         return FALSE;
     }
+    SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 

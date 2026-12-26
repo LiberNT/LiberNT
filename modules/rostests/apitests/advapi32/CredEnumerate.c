@@ -138,7 +138,10 @@ START_TEST(CredEnumerate)
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Saved); i++)
+    {
         ok(Write(Saved[i].Name, Saved[i].Type, Saved[i].Persist, Saved[i].User), "%lu: error %lu\n", i, GetLastError());
+        ok(GetLastError() == ERROR_SUCCESS, "%lu: error %lu after a credential was saved\n", i, GetLastError());
+    }
 
     CheckList(NULL, 0, L"lnt-enum-both|lnt-enum-both|lnt-enum-session|lnt-enum-plain|");
     CheckList(L"lnt-enum-*", 0, L"lnt-enum-both|lnt-enum-both|lnt-enum-session|lnt-enum-plain|");
