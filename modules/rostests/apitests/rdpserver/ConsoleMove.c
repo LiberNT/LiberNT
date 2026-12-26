@@ -558,8 +558,10 @@ START_TEST(RemoteContention)
 {
     RDP_TEST_SETUP Setup;
     RDP_CLIENT Client;
+    RDP_SESSION_SET Before;
     WCHAR User[128];
-    DWORD Console, Asked, Wait;
+    DWORD Console, Asked, Wait, Contender = 0;
+    LONG Index;
 
     if (!LoadSessionFunctions())
     {
@@ -576,12 +578,18 @@ START_TEST(RemoteContention)
         return;
     if (RdpTestAddUser(L"" CONTENDER))
     {
+        ok(RdpTestSessions(&Before), "the sessions before %s connected could not be listed\n", CONTENDER);
         RdpClientStart(&Client, CONTENDER, NULL);
         ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", CONTENDER, Client.Error);
         ok(RdpClientWaitNotify(&Client, LOGON_MSG_BUMP_OPTIONS, 60000), "%s was not offered to bump the console user\n",
            CONTENDER);
-        trace("%ld notifications, first 0x%08x data %u\n", Client.NotifyCount, Client.NotifyType[0],
-              Client.NotifyData[0]);
+        for (Index = 0; Index < Client.NotifyCount && !Contender; Index++)
+        {
+            if (Client.NotifyType[Index] == LOGON_MSG_BUMP_OPTIONS)
+                Contender = Client.NotifyData[Index];
+        }
+        ok(RdpTestNewSession(&Before, Contender), "%s was offered to bump in session %lu, which is not its own\n",
+           CONTENDER, Contender);
         Sleep(3000);
         ok(!Client.Disconnected, "%s was disconnected while asked: 0x%x\n", CONTENDER, Client.ErrorInfo);
         CheckConsoleKept(Console, User);
@@ -591,6 +599,12 @@ START_TEST(RemoteContention)
         ok(Client.Disconnected, "%s stayed connected after declining\n", CONTENDER);
         ok(RdpClientWaitNotify(&Client, LOGON_MSG_SESSION_TERMINATE, 0), "%s was not told the session ends\n",
            CONTENDER);
+        for (Index = 0; Index < Client.NotifyCount; Index++)
+        {
+            if (Client.NotifyType[Index] == LOGON_MSG_SESSION_TERMINATE)
+                ok(Client.NotifyData[Index] == Contender, "the end is told for session %u, not %lu\n",
+                   Client.NotifyData[Index], Contender);
+        }
         trace("declined: error info 0x%x\n", Client.ErrorInfo);
         TraceNotifications(&Client);
         RdpClientStop(&Client);

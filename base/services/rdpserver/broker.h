@@ -29,7 +29,7 @@ void BrokerClose(void);
 void BrokerStop(void);
 void BrokerSetConsoleSession(DWORD session);
 AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user);
-AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice, UINT32 data);
+AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice);
 void BrokerDisconnect(AGENT *agent);
 
 BOOL AgentEnter(AGENT *agent, LONG owner);
@@ -41,7 +41,7 @@ BOOL AgentBusy(AGENT *agent);
 ULONG AgentBusyMinutes(AGENT *agent);
 BOOL AgentSignInBegin(AGENT *agent);
 void AgentSignInEnd(AGENT *agent, BOOL began);
-void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 data, UINT32 info);
+void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 info);
 BOOL AgentOwnedBy(AGENT *agent, LONG owner);
 BOOL AgentBroken(AGENT *agent);
 DWORD AgentSession(AGENT *agent);
