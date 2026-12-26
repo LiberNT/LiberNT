@@ -400,7 +400,7 @@ r = "abc &1 123".replace(/(\&(\d))/g, "$11");
 ok(r === "abc &11 123", "r = '" + r + "' expected 'abc &11 123'");
 
 r = "abc &1 123".replace(/(\&(\d))/g, "$0");
-ok(r === "abc $0 123", "r = '" + r + "' expected 'abc $0 123'");
+ok(r === "abc &1 123", "r = '" + r + "' expected 'abc &1 123'");
 
 r = "abc &1 123".replace(/(\&(\d))/g, "%$2");
 ok(r === "abc %1 123", "r = '" + r + "' expected 'abc %1 123'");

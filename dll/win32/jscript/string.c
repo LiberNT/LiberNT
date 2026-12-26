@@ -857,7 +857,11 @@ static HRESULT String_replace(script_ctx_t *ctx, jsval_t vthis, WORD flags, unsi
                         if(is_digit(ptr2[2]) && idx*10 + (ptr2[2]-'0') <= match->paren_count) {
                             idx = idx*10 + (ptr2[2]-'0');
                             ptr = ptr2+3;
+#ifdef __LIBERNT__
+                        }else if(idx <= match->paren_count) {
+#else
                         }else if(idx && idx <= match->paren_count) {
+#endif
                             ptr = ptr2+2;
                         }else {
                             hres = strbuf_append(&ret, ptr2, 1);
@@ -865,6 +869,12 @@ static HRESULT String_replace(script_ctx_t *ctx, jsval_t vthis, WORD flags, unsi
                             break;
                         }
 
+#ifdef __LIBERNT__
+                        if(!idx) {
+                            hres = strbuf_append(&ret, match->cp-match->match_len, match->match_len);
+                            break;
+                        }
+#endif
                         if(match->parens[idx-1].index != -1)
                             hres = strbuf_append(&ret, str+match->parens[idx-1].index,
                                     match->parens[idx-1].length);
