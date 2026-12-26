@@ -1153,7 +1153,7 @@ static VOID NtfsGetFirstNameFromPath(PCHAR Buffer, PCSTR Path)
     Buffer[i] = 0;
 }
 
-static BOOLEAN NtfsLookupFile(PNTFS_VOLUME_INFO Volume, PCSTR FileName, PNTFS_MFT_RECORD MftRecord, PNTFS_FILE_HANDLE FileHandle)
+static BOOLEAN NtfsWalkPath(PNTFS_VOLUME_INFO Volume, PCSTR FileName, PULONGLONG MftIndex)
 {
     ULONG NumberOfPathParts;
     ULONG i;
@@ -1184,6 +1184,19 @@ static BOOLEAN NtfsLookupFile(PNTFS_VOLUME_INFO Volume, PCSTR FileName, PNTFS_MF
         }
     }
 
+    *MftIndex = CurrentMFTIndex;
+    return TRUE;
+}
+
+static BOOLEAN NtfsLookupFile(PNTFS_VOLUME_INFO Volume, PCSTR FileName, PNTFS_MFT_RECORD MftRecord, PNTFS_FILE_HANDLE FileHandle)
+{
+    ULONGLONG CurrentMFTIndex;
+
+    if (!NtfsWalkPath(Volume, FileName, &CurrentMFTIndex))
+    {
+        return FALSE;
+    }
+
     if (!NtfsReadMftRecord(Volume, CurrentMFTIndex, MftRecord))
     {
         return FALSE;
@@ -1196,6 +1209,16 @@ static BOOLEAN NtfsLookupFile(PNTFS_VOLUME_INFO Volume, PCSTR FileName, PNTFS_MF
     }
 
     return TRUE;
+}
+
+BOOLEAN
+NtfsPathExists(
+    _In_ PNTFS_VOLUME_INFO Volume,
+    _In_ PCSTR Path)
+{
+    ULONGLONG MftIndex;
+
+    return NtfsWalkPath(Volume, Path, &MftIndex);
 }
 
 PVOID
