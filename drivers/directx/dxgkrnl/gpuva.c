@@ -1494,6 +1494,16 @@ GpuVaLevelShift(
 
 FORCEINLINE
 ULONG
+GpuVaTableShift(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ CONST DXGKRNL_GPUVA_PAGE_TABLE *Table)
+{
+    ASSERT(!Table->Is64KTable || Table->Level == 0);
+    return Table->Is64KTable ? 16 : GpuVaLevelShift(Adapter, Table->Level);
+}
+
+FORCEINLINE
+ULONG
 GpuVaPteIndexFor(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONGLONG Va,
@@ -1574,15 +1584,11 @@ GpuVaSnapshotCapacity(
     return max(2 * Process->GpuVaChangedTableCount, 1);
 }
 
-/*
- * GpuVaAllocPageTable
- * Allocate one software page table plus its tracking object and link it
- * on the process page-table list.  Caller MUST hold GpuVaLock.
- */
 static PDXGKRNL_GPUVA_PAGE_TABLE
-GpuVaAllocPageTable(
+GpuVaAllocTable(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ ULONG Level,
+    _In_ BOOLEAN Is64KTable,
     _In_ ULONGLONG CoverageBase,
     _In_opt_ PDXGKRNL_GPUVA_PAGE_TABLE Parent,
     _In_ ULONG ParentIndex)
@@ -1595,9 +1601,11 @@ GpuVaAllocPageTable(
     PDXGKRNL_ADAPTER Adapter = Process->Adapter;
     ULONG TableBytes;
     ULONG EntryCount;
+    ULONG Halves = Process->DualPageTables && Level == 1 ? 2 : 1;
     ULONG SegmentId;
     ULONGLONG Charge;
 
+    ASSERT(!Is64KTable || (Level == 0 && Process->DualPageTables));
     if (Process->GpuVaPageTableCount == MAXULONG)
         return NULL;
     if (Adapter == NULL || !Adapter->PageTableLevelsValid || Level >= GpuVaLevelCount(Adapter))
@@ -1621,12 +1629,12 @@ GpuVaAllocPageTable(
             SegmentId = 0;
     }
 
-    TableBytes = GpuVaTableBytes(Adapter, Level);
-    EntryCount = (ULONG)GpuVaEntriesPerTable(Adapter, Level);
-    if ((SIZE_T)EntryCount > MAXULONG_PTR / sizeof(*Table->Entries))
+    TableBytes = Is64KTable ? (ULONG)ROUND_TO_PAGES(Adapter->GpuMmuCaps.LeafPageTableSizeFor64KPagesInBytes) : GpuVaTableBytes(Adapter, Level);
+    EntryCount = Is64KTable ? DXGKP_GPU_64K_PER_LEAF : (ULONG)GpuVaEntriesPerTable(Adapter, Level);
+    if ((SIZE_T)EntryCount > MAXULONG_PTR / (2 * sizeof(*Table->Entries)))
         return NULL;
     Charge = sizeof(*Table) + (ULONGLONG)TableBytes +
-             (ULONGLONG)EntryCount * sizeof(*Table->Entries);
+             (ULONGLONG)EntryCount * Halves * sizeof(*Table->Entries);
     if (Level > 0)
         Charge += (ULONGLONG)EntryCount * sizeof(*Table->Children);
     if (Charge > Process->GpuVaPageTableBudget ||
@@ -1669,7 +1677,7 @@ GpuVaAllocPageTable(
 
     Table->Entries = (DXGK_PTE *)ExAllocatePoolWithTag(
                          NonPagedPool,
-                         (SIZE_T)EntryCount * sizeof(*Table->Entries),
+                         (SIZE_T)EntryCount * Halves * sizeof(*Table->Entries),
                          TAG_DXGK_GPUVA_PT);
     if (Table->Entries == NULL)
     {
@@ -1680,7 +1688,9 @@ GpuVaAllocPageTable(
         return NULL;
     }
     RtlZeroMemory(Table->Entries,
-                  (SIZE_T)EntryCount * sizeof(*Table->Entries));
+                  (SIZE_T)EntryCount * Halves * sizeof(*Table->Entries));
+    Table->Entries64KB = Halves == 2 ? Table->Entries + EntryCount : NULL;
+    Table->Is64KTable = Is64KTable;
 
     if (Level > 0)
     {
@@ -1725,6 +1735,22 @@ GpuVaAllocPageTable(
 }
 
 /*
+ * GpuVaAllocPageTable
+ * Allocate one software page table plus its tracking object and link it
+ * on the process page-table list.  Caller MUST hold GpuVaLock.
+ */
+static PDXGKRNL_GPUVA_PAGE_TABLE
+GpuVaAllocPageTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ ULONG Level,
+    _In_ ULONGLONG CoverageBase,
+    _In_opt_ PDXGKRNL_GPUVA_PAGE_TABLE Parent,
+    _In_ ULONG ParentIndex)
+{
+    return GpuVaAllocTable(Process, Level, FALSE, CoverageBase, Parent, ParentIndex);
+}
+
+/*
  * GpuVaTableSegmentOffset
  * Address of the table relative to the segment it was placed in.
  *
@@ -1742,18 +1768,84 @@ GpuVaTableSegmentOffset(
     return Table->PlacementPending ? 0ULL : Table->SegmentOffset;
 }
 
+static VOID
+GpuVaPointEntry(
+    _Out_ DXGK_PTE *Entry,
+    _In_opt_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ ULONGLONG PageSize)
+{
+    Entry->Flags = 0;
+    Entry->PageTableAddress = 0;
+    if (Table == NULL || Table->PlacementPending)
+        return;
+    Entry->Valid = 1;
+    Entry->Segment = Table->SegmentId;
+    Entry->PageTablePageSize = PageSize;
+    Entry->PageTableAddress = GpuVaPteAddress(GpuVaTableSegmentOffset(Table));
+}
+
+static BOOLEAN
+GpuVaSegmentHas64KPages(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SegmentId)
+{
+    if (SegmentId == 0 || Adapter->Segments == NULL || SegmentId > Adapter->SegmentCount)
+        return FALSE;
+    return (BOOLEAN)((PDXGKRNL_SEGMENT)Adapter->Segments)[SegmentId - 1].Flags.Use64KBPages;
+}
+
+/* Both halves of the level-1 entry of a leaf: only the tables that are used, or the large page itself. */
+static BOOLEAN
+GpuVaLinkDualLeaf(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Leaf)
+{
+    DXGK_PTE *Entry = &Leaf->Parent->Entries[Leaf->ParentIndex];
+    DXGK_PTE *Entry64KB = &Leaf->Parent->Entries64KB[Leaf->ParentIndex];
+    DXGK_PTE New, New64KB;
+    BOOLEAN Changed;
+
+    ASSERT(Leaf->Level == 0 && !Leaf->Is64KTable);
+    ASSERT(Leaf->Slots64K == 0 || Leaf->Table64K != NULL);
+    GpuVaPointEntry(&New, Leaf->Uses4K ? Leaf : NULL, DXGK_PTE_PAGE_TABLE_PAGE_4KB);
+    GpuVaPointEntry(&New64KB, Leaf->Slots64K != 0 ? Leaf->Table64K : NULL, DXGK_PTE_PAGE_TABLE_PAGE_64KB);
+    if (Leaf->LargePage)
+    {
+        BOOLEAN In64KHalf = GpuVaSegmentHas64KPages(Adapter, (ULONG)Leaf->Entries[0].Segment);
+        DXGK_PTE *Large = In64KHalf ? &New64KB : &New;
+
+        GpuVaPointEntry(In64KHalf ? &New : &New64KB, NULL, 0);
+        *Large = Leaf->Entries[0];
+        Large->LargePage = 1;
+    }
+    Changed = Entry->Flags != New.Flags || Entry->PageTableAddress != New.PageTableAddress ||
+              Entry64KB->Flags != New64KB.Flags || Entry64KB->PageTableAddress != New64KB.PageTableAddress;
+    *Entry = New;
+    *Entry64KB = New64KB;
+    return Changed;
+}
+
 /*
  * GpuVaLinkChildEntry
  * Write the parent entry that points at Child.  Caller MUST hold GpuVaLock.
  */
 static VOID
 GpuVaLinkChildEntry(
+    _In_ PDXGKRNL_PROCESS Process,
     _In_ PDXGKRNL_GPUVA_PAGE_TABLE Parent,
     _In_ ULONG Index,
     _In_ PDXGKRNL_GPUVA_PAGE_TABLE Child)
 {
     ULONGLONG Address = GpuVaTableSegmentOffset(Child);
 
+    if (Process->DualPageTables && Child->Level == 0)
+    {
+        PDXGKRNL_GPUVA_PAGE_TABLE Leaf = Child->Is64KTable ? Parent->Children[Index] : Child;
+
+        ASSERT(Leaf != NULL && Leaf->Parent == Parent && Leaf->ParentIndex == Index);
+        (VOID)GpuVaLinkDualLeaf(Process->Adapter, Leaf);
+        return;
+    }
     /* Windows preserves the miniport-declared page-table segment in the PDE
      * and writes the child allocation's offset within that segment. */
     Parent->Entries[Index].Flags = 0;
@@ -1774,10 +1866,40 @@ GpuVaMarkChunkPage(
 {
     if (Index >= DXGKP_GPU_PAGES_PER_LEAF)
         return;
+    Leaf->ChunkLarge[Index / 32] &= ~(1UL << (Index % 32));
     if (Chunked)
         Leaf->Chunk64K[Index / 32] |= 1UL << (Index % 32);
     else
         Leaf->Chunk64K[Index / 32] &= ~(1UL << (Index % 32));
+}
+
+/* Windows 11 picks the page size per allocation, from its segment, its alignment and its size. */
+static VOID
+GpuVaMarkAllocationPage(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGKRNL_GPUVA_PAGE_TABLE Leaf,
+    _In_ ULONG Index,
+    _In_opt_ CONST DXGKVMM_ALLOCATION *Allocation,
+    _In_ ULONG SegmentId)
+{
+    if (Allocation == NULL)
+    {
+        ASSERT(SegmentId == 0);
+        GpuVaMarkChunkPage(Leaf, Index, FALSE);
+        return;
+    }
+    if (!Process->DualPageTables || SegmentId == 0)
+    {
+        GpuVaMarkChunkPage(Leaf, Index, (BOOLEAN)(Allocation->SysMem64KBacking && Allocation->SystemMemory != NULL && SegmentId == 0));
+        return;
+    }
+    ASSERT(Allocation->Alignment != 0);
+    GpuVaMarkChunkPage(Leaf,
+                       Index,
+                       (BOOLEAN)(GpuVaSegmentHas64KPages(Process->Adapter, SegmentId) &&
+                                 (Allocation->Alignment | Allocation->Size) % DXGKP_GPU_PAGE_64K == 0));
+    if (Index < DXGKP_GPU_PAGES_PER_LEAF && Allocation->Alignment % DXGKP_GPU_LARGE_PAGE == 0)
+        Leaf->ChunkLarge[Index / 32] |= 1UL << (Index % 32);
 }
 
 static BOOLEAN
@@ -1844,6 +1966,150 @@ GpuVaLeafHolds64KPages(
         Any = TRUE;
     }
     return Any;
+}
+
+static NTSTATUS
+GpuVaNotifyPageTableUpdate(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ ULONG StartIndex,
+    _In_ ULONG Count,
+    _In_ ULONGLONG FirstVirtualAddress);
+
+static BOOLEAN
+GpuVaDualPageTablesUsable(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG SegmentId;
+
+    if (!GpuVaDualPte(Adapter) ||
+        Adapter->GpuMmuCaps.LeafPageTableSizeFor64KPagesInBytes == 0 ||
+        GpuVaLevelCount(Adapter) < 2 ||
+        GpuVaEntriesPerTable(Adapter, 0) != DXGKP_GPU_PAGES_PER_LEAF ||
+        GpuVaLevelShift(Adapter, 0) != PAGE_SHIFT)
+    {
+        return FALSE;
+    }
+    for (SegmentId = 1; SegmentId <= Adapter->SegmentCount; SegmentId++)
+    {
+        if (GpuVaSegmentHas64KPages(Adapter, SegmentId))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Count pages that one entry can map: consecutive pages of a segment, or pages that all read zero. */
+static BOOLEAN
+GpuVaPagesAreOne(
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Leaf,
+    _In_ ULONG Start,
+    _In_ ULONG Count,
+    _In_ CONST ULONG *Allowed)
+{
+    CONST DXGK_PTE *First = &Leaf->Entries[Start];
+    ULONG Page;
+
+    ASSERT(Start + Count <= Leaf->EntryCount);
+    if (!First->Valid || (!First->Zero && First->PageAddress % Count != 0))
+        return FALSE;
+    for (Page = 0; Page < Count; Page++)
+    {
+        CONST DXGK_PTE *Entry = &Leaf->Entries[Start + Page];
+
+        if (Entry->Flags != First->Flags || Entry->PageAddress != First->PageAddress + (First->Zero ? 0 : Page))
+            return FALSE;
+        if (!First->Zero && !(Allowed[(Start + Page) / 32] & (1UL << ((Start + Page) % 32))))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* An update names the driver protection once, so the pages of one entry must share it. */
+static BOOLEAN
+GpuVaHasOneProtection(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ D3DGPU_VIRTUAL_ADDRESS Start,
+    _In_ ULONGLONG Size)
+{
+    PLIST_ENTRY Entry = GpuVaFirstRangeEntry(Process, Start);
+    ULONGLONG DriverProtection = 0;
+    BOOLEAN Found = FALSE;
+
+    for (; Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
+    {
+        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
+
+        if (Range->GpuVirtualAddress >= Start + Size)
+            break;
+        if (Range->State != GpuVaStateMapped)
+            continue;
+        if (Found && Range->DriverProtection != DriverProtection)
+            return FALSE;
+        Found = TRUE;
+        DriverProtection = Range->DriverProtection;
+    }
+    return TRUE;
+}
+
+/*
+ * GpuVaChoosePageSizes
+ * Decide which pages of a changed leaf the GPU reads as 64 KB pages or as
+ * one large page, and queue what the decision changes.  Leaf->Entries stays
+ * the 4 KB view of every page.  Caller MUST hold GpuVaLock.
+ */
+static VOID
+GpuVaChoosePageSizes(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Leaf)
+{
+    PDXGKRNL_ADAPTER Adapter = Process->Adapter;
+    BOOLEAN OneProtection = GpuVaHasOneProtection(Process, Leaf->CoverageBase, DXGKP_GPU_LARGE_PAGE);
+    ULONG Slot, Page;
+    ULONG Last;
+
+    ASSERT(Process->DualPageTables);
+    ASSERT(Leaf->Level == 0 && !Leaf->Is64KTable && Leaf->Parent != NULL);
+    ASSERT(Leaf->DirtyStartIndex < Leaf->DirtyEndIndex && Leaf->DirtyEndIndex <= DXGKP_GPU_PAGES_PER_LEAF);
+
+    Last = (Leaf->DirtyEndIndex - 1) / DXGKP_GPU_PAGES_PER_64K;
+    for (Slot = Leaf->DirtyStartIndex / DXGKP_GPU_PAGES_PER_64K; Slot <= Last; Slot++)
+    {
+        ULONG First = Slot * DXGKP_GPU_PAGES_PER_64K;
+        ULONGLONG Address = Leaf->CoverageBase + (ULONGLONG)Slot * DXGKP_GPU_PAGE_64K;
+        BOOLEAN Was64K = (Leaf->Slots64K & (1UL << Slot)) != 0;
+        BOOLEAN Is64K = GpuVaPagesAreOne(Leaf, First, DXGKP_GPU_PAGES_PER_64K, Leaf->Chunk64K) &&
+                        (OneProtection || GpuVaHasOneProtection(Process, Address, DXGKP_GPU_PAGE_64K));
+
+        if (Is64K && Leaf->Table64K == NULL)
+        {
+            Leaf->Table64K = GpuVaAllocTable(Process, 0, TRUE, Leaf->CoverageBase, Leaf->Parent, Leaf->ParentIndex);
+            Is64K = Leaf->Table64K != NULL;
+        }
+        if (!Is64K && !Was64K)
+            continue;
+        ASSERT(Leaf->Table64K != NULL);
+        if (Is64K)
+        {
+            Leaf->Table64K->Entries[Slot] = Leaf->Entries[First];
+            Leaf->Slots64K |= 1UL << Slot;
+        }
+        else
+        {
+            RtlZeroMemory(&Leaf->Table64K->Entries[Slot], sizeof(Leaf->Table64K->Entries[Slot]));
+            Leaf->Slots64K &= ~(1UL << Slot);
+        }
+        (VOID)GpuVaNotifyPageTableUpdate(Process, Leaf->Table64K, Slot, 1, Address);
+        if (Is64K != Was64K)
+            (VOID)GpuVaNotifyPageTableUpdate(Process, Leaf, First, DXGKP_GPU_PAGES_PER_64K, Address);
+    }
+
+    Leaf->Uses4K = FALSE;
+    for (Page = 0; Page < DXGKP_GPU_PAGES_PER_LEAF && !Leaf->Uses4K; Page++)
+        Leaf->Uses4K = Leaf->Entries[Page].Flags != 0 && !(Leaf->Slots64K & (1UL << (Page / DXGKP_GPU_PAGES_PER_64K)));
+    Leaf->LargePage = Adapter->GpuMmuCaps.LargePageSupported && OneProtection && !Leaf->Entries[0].Zero &&
+                      GpuVaPagesAreOne(Leaf, 0, DXGKP_GPU_PAGES_PER_LEAF, Leaf->ChunkLarge);
+    if (GpuVaLinkDualLeaf(Adapter, Leaf) || Leaf->LargePage)
+        (VOID)GpuVaNotifyPageTableUpdate(Process, Leaf->Parent, Leaf->ParentIndex, 1, Leaf->CoverageBase);
 }
 
 /*
@@ -1998,6 +2264,7 @@ GpuVaEnsureRootPageTable(
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
+    Process->DualPageTables = !Process->PagingProcess && GpuVaDualPageTablesUsable(Adapter);
     Root = GpuVaAllocPageTable(Process, RootLevel, 0, NULL, 0);
     if (Root == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -2038,7 +2305,7 @@ GpuVaNotifyPageTableUpdate(
     if (!DxgkPagingOperationSupported(Adapter, DxgkPagingOpUpdatePageTable))
         return STATUS_SUCCESS;
 
-    Coverage = (ULONGLONG)Count << GpuVaLevelShift(Adapter, Table->Level);
+    Coverage = (ULONGLONG)Count << GpuVaTableShift(Adapter, Table);
     if (Coverage == 0 || FirstVirtualAddress > MAXULONGLONG - Coverage)
         return STATUS_INTEGER_OVERFLOW;
     if (Table->DirtyEndIndex == 0)
@@ -2530,7 +2797,7 @@ DxgkGpuVaPlacePendingPageTables(
         GpuVaSettleTable(Process, Table);
         if (Table->Parent != NULL)
         {
-            GpuVaLinkChildEntry(Table->Parent, Table->ParentIndex, Table);
+            GpuVaLinkChildEntry(Process, Table->Parent, Table->ParentIndex, Table);
             (VOID)GpuVaNotifyPageTableUpdate(Process,
                                              Table->Parent,
                                              Table->ParentIndex,
@@ -2610,6 +2877,262 @@ GpuVaHoldAddressSpace(
     Status = VidSchIdleAddressSpace(Adapter, Process);
     *Held = NT_SUCCESS(Status);
     return Status;
+}
+
+static VOID
+GpuVaDescribeTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ HANDLE PagingMiniportDevice,
+    _In_ BOOLEAN PagingProcessInit,
+    _Out_ PDXGKRNL_PAGING_OP Op)
+{
+    RtlZeroMemory(Op, sizeof(*Op));
+    Op->Type = DxgkPagingOpUpdatePageTable;
+    Op->hMiniportDevice = PagingMiniportDevice;
+    Op->hMiniportProcess = Process->hMiniportProcess;
+    Op->PageTableLevel = Table->Level;
+    Op->Use64KBPages = Table->Is64KTable;
+    Op->UpdateMode = (DXGK_PAGETABLEUPDATEMODE)DxgkGpuVaCoreTableUpdateMode(Process->Adapter->GpuMmuCaps.PageTableUpdateMode,
+                                                                            Table->PagingVa != 0,
+                                                                            PagingProcessInit);
+    if (Op->UpdateMode == DXGK_PAGETABLEUPDATE_GPU_PHYSICAL)
+    {
+        Op->PageTableAddress.GpuPhysical.SegmentId = Table->SegmentId;
+        Op->PageTableAddress.GpuPhysical.SegmentOffset =
+            Table->SegmentId != 0 ? Table->SegmentOffset : (ULONGLONG)Table->Physical.QuadPart;
+    }
+    else if (Op->UpdateMode == DXGK_PAGETABLEUPDATE_GPU_VIRTUAL)
+    {
+        Op->PageTableAddress.GpuVirtual = Table->PagingVa;
+    }
+    else
+    {
+        Op->PageTableAddress.CpuVirtual = Table->KernelVa;
+    }
+}
+
+static BOOLEAN
+GpuVaSnapshotEntryIsLarge(
+    _In_ CONST DXGKP_GPUVA_TABLE_SNAPSHOT *Snapshot,
+    _In_ ULONG Index)
+{
+    return Snapshot->Entries[Index].LargePage || (Snapshot->Entries64KB != NULL && Snapshot->Entries64KB[Index].LargePage);
+}
+
+static BOOLEAN
+GpuVaSnapshotHasLargePage(
+    _In_ CONST DXGKP_GPUVA_TABLE_SNAPSHOT *Snapshot)
+{
+    ULONG Index;
+
+    if (Snapshot->Table->Entries64KB == NULL)
+        return FALSE;
+    for (Index = 0; Index < Snapshot->EndIndex - Snapshot->StartIndex; Index++)
+    {
+        if (GpuVaSnapshotEntryIsLarge(Snapshot, Index))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Entries that map pages, one operation per allocation. An entry belongs to the allocation at its first page. */
+static NTSTATUS
+GpuVaAppendMappedEntries(
+    _In_ CONST DXGKP_GPUVA_TABLE_SNAPSHOT *Snapshot,
+    _In_ ULONG First,
+    _In_ ULONG Count,
+    _In_ ULONGLONG EntryCoverage,
+    _In_ PDXGKP_GPUVA_MAP_SPAN Spans,
+    _In_ ULONG SpanCount,
+    _In_ CONST DXGKRNL_PAGING_OP *Template,
+    _Inout_ PDXGKRNL_PAGING_OP *Operations,
+    _Inout_ PULONG OperationCount,
+    _Inout_ PULONG OperationCapacity)
+{
+    ULONGLONG Base = Snapshot->Table->CoverageBase + (ULONGLONG)(Snapshot->StartIndex + First) * EntryCoverage;
+    ULONGLONG Limit = Base + (ULONGLONG)Count * EntryCoverage;
+    ULONGLONG Cursor = Base;
+    ULONG SpanIndex = 0;
+
+    while (Cursor < Limit)
+    {
+        DXGKRNL_PAGING_OP Op = *Template;
+        PDXGKP_GPUVA_MAP_SPAN Span;
+        ULONGLONG PieceEnd;
+        ULONG Covering;
+        ULONG PieceFirst;
+        ULONG PieceLimit;
+        NTSTATUS Status;
+
+        if (!DxgkGpuVaCoreNextMapPiece(Spans, SpanCount, sizeof(*Spans), Cursor, Limit, &SpanIndex, &PieceEnd, &Covering))
+            return STATUS_DATA_ERROR;
+        PieceFirst = (ULONG)((Cursor - Base + EntryCoverage - 1) / EntryCoverage);
+        PieceLimit = (ULONG)((PieceEnd - Base + EntryCoverage - 1) / EntryCoverage);
+        Cursor = PieceEnd;
+        if (PieceFirst >= PieceLimit)
+            continue;
+        Span = Covering != MAXULONG ? &Spans[Covering] : NULL;
+        Op.PageTableEntries = Snapshot->Entries + First + PieceFirst;
+        Op.PageTableEntries64KB = Snapshot->Entries64KB != NULL ? Snapshot->Entries64KB + First + PieceFirst : NULL;
+        Op.StartIndex = Snapshot->StartIndex + First + PieceFirst;
+        Op.NumPageTableEntries = PieceLimit - PieceFirst;
+        Op.StartVirtualAddress = Base + (ULONGLONG)PieceFirst * EntryCoverage;
+        if (Span != NULL)
+        {
+            Op.hMiniportAllocation = Span->MiniportHandle;
+            Op.AllocationOffsetInBytes = Span->MiniportHandle != NULL ? Span->AllocationOffset + (Op.StartVirtualAddress - Span->Start) : 0;
+            Op.DriverProtection = Span->DriverProtection;
+        }
+        Status = GpuVaAppendPagingOperation(Operations, OperationCount, OperationCapacity, &Op);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return STATUS_SUCCESS;
+}
+
+typedef enum _DXGKP_GPUVA_UPDATE_PASS
+{
+    GpuVaPassLeafMapped,
+    GpuVaPassLeafCleared,
+    GpuVaPassDirectories,
+} DXGKP_GPUVA_UPDATE_PASS;
+
+static NTSTATUS
+GpuVaAppendDualTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ HANDLE PagingMiniportDevice,
+    _In_ CONST DXGKP_GPUVA_TABLE_SNAPSHOT *Snapshot,
+    _In_ DXGKP_GPUVA_UPDATE_PASS Pass,
+    _In_ PDXGKP_GPUVA_MAP_SPAN Spans,
+    _In_ ULONG SpanCount,
+    _In_ DXGK_PTE *ZeroPte,
+    _Inout_ PDXGKRNL_PAGING_OP *Operations,
+    _Inout_ PULONG OperationCount,
+    _Inout_ PULONG OperationCapacity)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Snapshot->Table;
+    ULONGLONG EntryCoverage = 1ULL << GpuVaTableShift(Process->Adapter, Table);
+    ULONG Count = Snapshot->EndIndex - Snapshot->StartIndex;
+    ULONG First = 0;
+    ULONG Run;
+    DXGKRNL_PAGING_OP Template;
+    DXGKRNL_PAGING_OP Op;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT((Table->Level == 0) == (Pass != GpuVaPassDirectories));
+    GpuVaDescribeTable(Process, Table, PagingMiniportDevice, FALSE, &Template);
+    if (Snapshot->InitialUpdatePending)
+    {
+        if (Pass == GpuVaPassLeafCleared)
+            return STATUS_SUCCESS;
+        Op = Template;
+        Op.PageTableEntries = ZeroPte;
+        Op.PageTableEntries64KB = ZeroPte;
+        Op.NumPageTableEntries = Table->EntryCount;
+        Op.Repeat = TRUE;
+        Op.InitialUpdate = TRUE;
+        Op.StartVirtualAddress = Table->CoverageBase;
+        Status = GpuVaAppendPagingOperation(Operations, OperationCount, OperationCapacity, &Op);
+    }
+
+    while (NT_SUCCESS(Status) && First < Count)
+    {
+        ULONG Start = First;
+        ULONG Limit;
+
+        if (!DxgkGpuVaCoreNextWriteRun((const ULONGLONG *)Snapshot->Entries,
+                                       (const ULONGLONG *)Snapshot->Entries64KB,
+                                       Count,
+                                       (BOOLEAN)(Table->Level == 0 || Snapshot->InitialUpdatePending),
+                                       &First,
+                                       &Run))
+        {
+            First = Count;
+            Run = 0;
+        }
+        Limit = First + Run;
+        ASSERT(Start <= First && Limit <= Count);
+        if (Pass == GpuVaPassLeafMapped)
+        {
+            if (Run != 0)
+            {
+                Status = GpuVaAppendMappedEntries(Snapshot, First, Run, EntryCoverage, Spans, SpanCount, &Template,
+                                                  Operations, OperationCount, OperationCapacity);
+            }
+        }
+        else if (Pass == GpuVaPassLeafCleared)
+        {
+            if (Start < First)
+            {
+                Op = Template;
+                Op.PageTableEntries = ZeroPte;
+                Op.PageTableEntries64KB = ZeroPte;
+                Op.StartIndex = Snapshot->StartIndex + Start;
+                Op.NumPageTableEntries = First - Start;
+                Op.Repeat = TRUE;
+                Op.StartVirtualAddress = Table->CoverageBase + (ULONGLONG)Op.StartIndex * EntryCoverage;
+                Status = GpuVaAppendPagingOperation(Operations, OperationCount, OperationCapacity, &Op);
+            }
+        }
+        else
+        {
+            while (NT_SUCCESS(Status) && First < Limit)
+            {
+                BOOLEAN Large = GpuVaSnapshotEntryIsLarge(Snapshot, First);
+
+                for (Run = 1; First + Run < Limit && GpuVaSnapshotEntryIsLarge(Snapshot, First + Run) == Large; Run++) ;
+                Status = GpuVaAppendMappedEntries(Snapshot, First, Run, EntryCoverage, Spans, Large ? SpanCount : 0, &Template,
+                                                  Operations, OperationCount, OperationCapacity);
+                First += Run;
+            }
+        }
+        First = Limit;
+    }
+    return Status;
+}
+
+/*
+ * GpuVaAppendDualUpdates
+ * Describe the changed tables from the leaves up.  The GPU keeps reading the
+ * unchanged pages while they are written, so an old entry is cleared only
+ * after the directories point at the table that has the new one.
+ */
+static NTSTATUS
+GpuVaAppendDualUpdates(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ HANDLE PagingMiniportDevice,
+    _In_ CONST DXGKP_GPUVA_TABLE_SNAPSHOT *Tables,
+    _In_ ULONG TableCount,
+    _In_ PDXGKP_GPUVA_MAP_SPAN Spans,
+    _In_ ULONG SpanCount,
+    _In_ DXGK_PTE *ZeroPte,
+    _Inout_ PDXGKRNL_PAGING_OP *Operations,
+    _Inout_ PULONG OperationCount,
+    _Inout_ PULONG OperationCapacity)
+{
+    ULONG LevelCount = GpuVaLevelCount(Process->Adapter);
+    ULONG Step;
+    ULONG TableIndex;
+    NTSTATUS Status;
+
+    ASSERT(Process->DualPageTables && !Process->PagingProcess);
+    for (Step = 0; Step <= LevelCount; Step++)
+    {
+        ULONG Level = Step % LevelCount;
+        DXGKP_GPUVA_UPDATE_PASS Pass = Step == 0 ? GpuVaPassLeafMapped : Step < LevelCount ? GpuVaPassDirectories : GpuVaPassLeafCleared;
+
+        for (TableIndex = 0; TableIndex < TableCount; TableIndex++)
+        {
+            if (Tables[TableIndex].Table->Level != Level)
+                continue;
+            Status = GpuVaAppendDualTable(Process, PagingMiniportDevice, &Tables[TableIndex], Pass,
+                                          Spans, SpanCount, ZeroPte, Operations, OperationCount, OperationCapacity);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -2789,6 +3312,11 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
 
         ExAcquireFastMutex(&Process->GpuVaLock);
         ResendSpan = Process->PageTableResendSpan;
+        for (Table = GpuVaNextTable(Process, FALSE, NULL); Process->DualPageTables && Table != NULL; Table = GpuVaNextTable(Process, FALSE, Table))
+        {
+            if (Table->Level == 0 && !Table->Is64KTable && Table->DirtyEndIndex != 0)
+                GpuVaChoosePageSizes(Process, Table);
+        }
         for (Table = GpuVaNextTable(Process, ResendSpan, NULL); Table != NULL && !AwaitPlacement; Table = GpuVaNextTable(Process, ResendSpan, Table))
         {
             AwaitPlacement = DxgkGpuVaCoreTableSnapshot(Table->PlacementPending,
@@ -2831,7 +3359,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             if (Holds64K == Leaf->Pages64K)
                 continue;
             Leaf->Pages64K = Holds64K;
-            GpuVaLinkChildEntry(Leaf->Parent, Leaf->ParentIndex, Leaf);
+            GpuVaLinkChildEntry(Process, Leaf->Parent, Leaf->ParentIndex, Leaf);
             (VOID)GpuVaNotifyPageTableUpdate(Process,
                                              Leaf->Parent,
                                              Leaf->ParentIndex,
@@ -2856,7 +3384,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             if (TableCount >= TableCapacity)
                 break;
             Next = GpuVaNextTable(Process, ResendSpan, Table);
-            EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
+            EntryCoverage = 1ULL << GpuVaTableShift(Adapter, Table);
             if (Table->EntryCount > MAXULONGLONG / EntryCoverage ||
                 Table->CoverageBase > MAXULONGLONG -
                                       Table->EntryCount * EntryCoverage)
@@ -2930,7 +3458,20 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             if (DualHalf)
             {
                 Tables[TableCount].Entries64KB = Tables[TableCount].Entries + EntryCount;
-                RtlZeroMemory(Tables[TableCount].Entries64KB, (SIZE_T)EntryCount * sizeof(DXGK_PTE));
+                if (Table->Entries64KB != NULL)
+                    RtlCopyMemory(Tables[TableCount].Entries64KB, Table->Entries64KB + StartIndex, (SIZE_T)EntryCount * sizeof(DXGK_PTE));
+                else
+                    RtlZeroMemory(Tables[TableCount].Entries64KB, (SIZE_T)EntryCount * sizeof(DXGK_PTE));
+            }
+            if (Table->Slots64K != 0)
+            {
+                ULONG Page;
+
+                for (Page = StartIndex; Page < EndIndex; Page++)
+                {
+                    if (Table->Slots64K & (1UL << (Page / DXGKP_GPU_PAGES_PER_64K)))
+                        RtlZeroMemory(&Tables[TableCount].Entries[Page - StartIndex], sizeof(DXGK_PTE));
+                }
             }
             Tables[TableCount].Table = Table;
             Tables[TableCount].StartIndex = StartIndex;
@@ -2955,9 +3496,9 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
                 PDXGKRNL_GPUVA_PAGE_TABLE Table = Tables[TableIndex].Table;
                 ULONG LeafShift;
 
-                if (Table->Level != 0)
+                if (Table->Level != 0 && !GpuVaSnapshotHasLargePage(&Tables[TableIndex]))
                     continue;
-                LeafShift = GpuVaLevelShift(Adapter, 0);
+                LeafShift = GpuVaTableShift(Adapter, Table);
                 LeafStart = min(LeafStart, Table->CoverageBase + ((ULONGLONG)Tables[TableIndex].StartIndex << LeafShift));
                 LeafEnd = max(LeafEnd, Table->CoverageBase + ((ULONGLONG)Tables[TableIndex].EndIndex << LeafShift));
             }
@@ -3031,7 +3572,22 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * A table is never removed before process teardown, and the caller holds
      * the process throughout this transaction. */
     RtlZeroMemory(&ZeroPte, sizeof(ZeroPte));
-    for (TableIndex = 0; TableIndex < TableCount; ++TableIndex)
+    if (Process->DualPageTables)
+    {
+        Status = GpuVaAppendDualUpdates(Process,
+                                        PagingMiniportDevice,
+                                        Tables,
+                                        TableCount,
+                                        Spans,
+                                        SpanCount,
+                                        &ZeroPte,
+                                        &Operations,
+                                        &OperationCount,
+                                        &OperationCapacity);
+        if (!NT_SUCCESS(Status))
+            goto Requeue;
+    }
+    for (TableIndex = 0; TableIndex < TableCount && !Process->DualPageTables; ++TableIndex)
     {
         PDXGKP_GPUVA_TABLE_SNAPSHOT Snapshot = &Tables[TableIndex];
         PDXGKRNL_GPUVA_PAGE_TABLE Table = Snapshot->Table;
@@ -3039,28 +3595,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
 
         EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
 
-        RtlZeroMemory(&Op, sizeof(Op));
-        Op.Type = DxgkPagingOpUpdatePageTable;
-        Op.hMiniportDevice = PagingMiniportDevice;
-        Op.hMiniportProcess = Process->hMiniportProcess;
-        Op.PageTableLevel = Table->Level;
-        Op.UpdateMode = (DXGK_PAGETABLEUPDATEMODE)DxgkGpuVaCoreTableUpdateMode(Adapter->GpuMmuCaps.PageTableUpdateMode,
-                                                                               Table->PagingVa != 0,
-                                                                               PagingProcessInit);
-        if (Op.UpdateMode == DXGK_PAGETABLEUPDATE_GPU_PHYSICAL)
-        {
-            Op.PageTableAddress.GpuPhysical.SegmentId = Table->SegmentId;
-            Op.PageTableAddress.GpuPhysical.SegmentOffset =
-                Table->SegmentId != 0 ? Table->SegmentOffset : (ULONGLONG)Table->Physical.QuadPart;
-        }
-        else if (Op.UpdateMode == DXGK_PAGETABLEUPDATE_GPU_VIRTUAL)
-        {
-            Op.PageTableAddress.GpuVirtual = Table->PagingVa;
-        }
-        else
-        {
-            Op.PageTableAddress.CpuVirtual = Table->KernelVa;
-        }
+        GpuVaDescribeTable(Process, Table, PagingMiniportDevice, PagingProcessInit, &Op);
         if (Snapshot->InitialUpdatePending)
         {
             /* InitialUpdate describes the whole implicit table and cannot
@@ -3470,7 +4005,7 @@ GpuVaEnsureChildTable(
             return NULL;
     }
     Table->Children[Index] = Child;
-    GpuVaLinkChildEntry(Table, Index, Child);
+    GpuVaLinkChildEntry(Process, Table, Index, Child);
     if (!NT_SUCCESS(GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, CoverageBase)))
     {
         if (Zero)
@@ -3866,10 +4401,7 @@ GpuVaWritePteSpan(
             ULONG Index = GpuVaPteIndexFor(Process->Adapter, Address + Offset, 0);
 
             Leaf->Entries[Index] = Pte;
-            GpuVaMarkChunkPage(Leaf,
-                               Index,
-                               (BOOLEAN)(Allocation != NULL && Allocation->SysMem64KBacking &&
-                                         Allocation->SystemMemory != NULL && Pte.Segment == 0));
+            GpuVaMarkAllocationPage(Process, Leaf, Index, Allocation, (ULONG)Pte.Segment);
             if (!NT_SUCCESS(GpuVaNotifyPageTableUpdate(Process,
                                                        Leaf,
                                                        Index,
@@ -7252,7 +7784,7 @@ GpuVaVerifyTable(
     (*Tables)++;
     for (i = 0; i < Table->EntryCount; i++)
     {
-        BOOLEAN Ours = Table->Entries[i].Valid != 0;
+        BOOLEAN Ours = Table->Entries[i].Valid != 0 && !(Table->Slots64K & (1UL << (i / DXGKP_GPU_PAGES_PER_64K % 32)));
         ULONGLONG Raw = GpuVaRawEntry(Table, i);
 
         if (Ours)
@@ -7361,7 +7893,8 @@ DxgkGpuVaAuditMappings(
         {
             ULONG Index = GpuVaPteIndexFor(Adapter, Va, Level);
 
-            if (Index >= Table->EntryCount || !Table->Entries[Index].Valid)
+            if (Index >= Table->EntryCount ||
+                (!Table->Entries[Index].Valid && (Table->Entries64KB == NULL || !Table->Entries64KB[Index].Valid)))
             {
                 BadLevel = Level;
                 break;
