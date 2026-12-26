@@ -5,7 +5,9 @@ list(APPEND SOURCE
     category.cpp
     compartment.cpp
     composition.cpp
+    ctfmon.cpp
     editsession.cpp
+    hotkeychange.cpp
     inputmode.cpp
     inputmodefocus.cpp
     keyroute.cpp
@@ -36,7 +38,7 @@ add_executable(msctf_apitest
 
 target_link_libraries(msctf_apitest wine uuid cpprt)
 set_module_type(msctf_apitest win32cui)
-add_importlibs(msctf_apitest imm32 ole32 oleaut32 advapi32 user32 msvcrt kernel32)
+add_importlibs(msctf_apitest imm32 ole32 oleaut32 advapi32 shell32 user32 msvcrt kernel32)
 add_pch(msctf_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET msctf_apitest)
 

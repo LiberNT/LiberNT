@@ -7,7 +7,6 @@
 
 #include "precomp.h"
 #include "CRegWatcher.h"
-#include <ime/indicml.h>
 
 // The event handles to use in watching
 HANDLE CRegWatcher::s_ahWatchEvents[WI_REGEVTS_MAX] = { NULL };
@@ -18,7 +17,6 @@ WATCHENTRY CRegWatcher::s_WatchEntries[WI_REGEVTS_MAX] =
     { HKEY_CURRENT_USER,  TEXT("Keyboard Layout\\Toggle")                           }, // WI_TOGGLE
     { HKEY_LOCAL_MACHINE, TEXT("SOFTWARE\\Microsoft\\CTF\\TIP")                     }, // WI_MACHINE_TIF
     { HKEY_CURRENT_USER,  TEXT("Keyboard Layout\\Preload")                          }, // WI_PRELOAD
-    { HKEY_CURRENT_USER,  TEXT("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run") }, // WI_RUN
     { HKEY_CURRENT_USER,  TEXT("SOFTWARE\\Microsoft\\CTF\\TIP")                     }, // WI_USER_TIF
     { HKEY_CURRENT_USER,  TEXT("SOFTWARE\\Microsoft\\Speech")                       }, // WI_USER_SPEECH
     { HKEY_CURRENT_USER,  TEXT("Control Panel\\Appearance")                         }, // WI_APPEARANCE
@@ -40,21 +38,12 @@ typedef HRESULT (WINAPI* FN_TF_CreateLangProfileUtil)(ITfFnLangProfileUtil**);
 BOOL
 CRegWatcher::Init()
 {
-    // NOTE: We don't support Win95/98/Me
-#ifdef SUPPORT_WIN9X
-    if (!(g_dwOsInfo & CIC_OSINFO_NT))
-        s_WatchEntries[WI_RUN].hRootKey = HKEY_LOCAL_MACHINE;
-#endif
-
     // Create some nameless events and initialize them
     for (SIZE_T iEvent = 0; iEvent < _countof(s_ahWatchEvents); ++iEvent)
     {
         s_ahWatchEvents[iEvent] = ::CreateEvent(NULL, TRUE, FALSE, NULL);
         InitEvent(iEvent, FALSE);
     }
-
-    // Internat.exe is an enemy of ctfmon.exe
-    KillInternat();
 
     UpdateSpTip();
 
@@ -195,26 +184,6 @@ CRegWatcher::UpdateSpTip()
         ::FreeLibrary(hSPTIP);
 }
 
-VOID
-CRegWatcher::KillInternat()
-{
-    HKEY hKey;
-    WATCHENTRY& entry = s_WatchEntries[WI_RUN];
-
-    // Delete internat.exe from registry "Run" key
-    LSTATUS error = ::RegOpenKeyEx(entry.hRootKey, entry.pszSubKey, 0, KEY_ALL_ACCESS, &hKey);
-    if (error == ERROR_SUCCESS)
-    {
-        ::RegDeleteValue(hKey, TEXT("internat.exe"));
-        ::RegCloseKey(hKey);
-    }
-
-    // Kill the "Indicator" window (that internat.exe creates)
-    HWND hwndInternat = ::FindWindow(INDICATOR_CLASS, NULL);
-    if (hwndInternat)
-        ::PostMessage(hwndInternat, WM_CLOSE, 0, 0);
-}
-
 // Post message 0x8002 to every "SapiTipWorkerClass" window.
 // Called from CRegWatcher::UpdateSpTip
 BOOL CALLBACK
@@ -311,7 +280,7 @@ CRegWatcher::KbdToggleTimerProc(
         s_nKbdToggleTimerId = 0;
     }
 
-    TF_PostAllThreadMsg(11, 16);
+    ::SystemParametersInfo(SPI_SETLANGTOGGLE, 0, NULL, 0);
 }
 
 VOID
@@ -353,11 +322,6 @@ CRegWatcher::OnEvent(
                 s_nRegImxTimerId = 0;
             }
             s_nRegImxTimerId = ::SetTimer(NULL, 0, 200, RegImxTimerProc);
-            break;
-        }
-        case WI_RUN: // The "Run" key is changed
-        {
-            KillInternat(); // Deny internat.exe the right to live
             break;
         }
         case WI_USER_SPEECH:

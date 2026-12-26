@@ -24,7 +24,6 @@ struct CRegWatcher
     static VOID Uninit();
     static BOOL InitEvent(_In_ SIZE_T iEvent, _In_ BOOL bResetEvent);
     static VOID UpdateSpTip();
-    static VOID KillInternat();
     static VOID StartSysColorChangeTimer();
     static VOID OnEvent(_In_ SIZE_T iEvent);
 

@@ -25,7 +25,7 @@ BOOL CLoaderWnd::Init()
     wc.hInstance        = g_hInst;
     wc.hCursor          = LoadCursor(NULL, IDC_ARROW);
     wc.lpfnWndProc      = WindowProc;
-    wc.lpszClassName    = TEXT("CiCTipBarClass");
+    wc.lpszClassName    = TEXT("CicLoaderWndClass");
     if (!::RegisterClassEx(&wc))
         return FALSE;
 
@@ -35,7 +35,7 @@ BOOL CLoaderWnd::Init()
 
 HWND CLoaderWnd::CreateWnd()
 {
-    m_hWnd = ::CreateWindowEx(0, TEXT("CiCTipBarClass"), NULL, WS_DISABLED,
+    m_hWnd = ::CreateWindowEx(0, TEXT("CicLoaderWndClass"), NULL, WS_DISABLED,
                               0, 0, 0, 0, NULL, NULL, g_hInst, NULL);
     return m_hWnd;
 }
@@ -57,7 +57,6 @@ CLoaderWnd::WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 #ifdef SUPPORT_WIN9X
             if (!(g_dwOsInfo & CIC_OSINFO_NT) && (!g_fWinLogon || (lParam & ENDSESSION_LOGOFF)))
             {
-                ClosePopupTipbar();
                 TF_UninitSystem();
                 CLoaderWnd::s_bUninitedSystem = TRUE;
             }
@@ -79,9 +78,6 @@ CLoaderWnd::WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             {
                 // Re-initialize
                 TF_InitSystem();
-                if (!g_bOnWow64)
-                    GetPopupTipbar(hwnd, !!g_fWinLogon);
-
                 s_bUninitedSystem = FALSE;
             }
             break;
