@@ -27,7 +27,7 @@ TOOLS = {
     "hlk": ("HlkStudio.exe", "controller", "inventory only"),
     "traffic": ("ctsTraffic.exe", "both", "listen connect loopback"),
     "heap": ("umdh.exe", "Win11", "snapshots"),
-    "power": ("pwrtest.exe", "Win11", "s3"),
+    "power": ("pwrtest.exe", "Win11", "s1 s2 s3 s4"),
     "fio": ("fio.exe", "both", "write verify"),
 }
 
@@ -106,7 +106,7 @@ PROFILE_DEFS = {
         "snapshots": _one_phase("snapshots"),
     },
     "power": {
-        "sleep-resume": {"implemented": True, "phases": (("sleep-resume", "s3"),), "required": (), "reason": ""},
+        "sleep-resume": {"implemented": True, "phases": (("sleep-resume", "s4"),), "required": (), "reason": ""},
     },
     "fio": {
         "persist": {
@@ -407,10 +407,14 @@ def commands(a):
         # powercfg /a first: the sleep-state inventory is the difference
         # between a lane failure and a documented platform boundary — a
         # guest that exposes no S-states cannot sleep no matter what the
-        # tool does, and the oracle reads exactly that distinction
+        # tool does, and the oracle reads exactly that distinction. The
+        # mode carries the target state: qemu advertises no S3 in its FADT
+        # (measured through SYSTEM_POWER_CAPABILITIES) but hibernate plus
+        # RTC wake, so the validating profile drives s4.
+        state = mode if mode in ("s1", "s2", "s3", "s4") else "s4"
         return [
             "powercfg /a >powercfg-states.txt 2>&1",
-            f"{tool} /sleep /s:3 /c:1 /d:10 /p:60 >pwrtest-out.txt 2>&1",
+            f"{tool} /sleep /s:{state[1]} /c:1 /d:10 /p:60 >pwrtest-out.txt 2>&1",
             "echo pwrtest-rc=%ERRORLEVEL% >>pwrtest-out.txt",
         ]
     options = (
@@ -1862,22 +1866,20 @@ def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
         return "incomplete", "pwrtest never reported its exit code; the capture is truncated"
     rc = int(rc_match.group(1))
     if rc != 0:
-        # distinguish platform boundary from lane failure where the evidence
-        # allows: no usable S-states means the machine cannot sleep at all
-        # powercfg /a prints the available states first and the unavailable
-        # ones after a "not available" header; only tokens in the available
-        # section mean the platform can sleep. Localized headers make exact
-        # parsing impossible, so the marker is positional: text before the
-        # first "not available" line, or the whole capture when unmarked.
-        lowered = states_text.lower()
-        avail = states_text[: lowered.index("not available")] if "not available" in lowered else states_text
-        if "S3" not in avail and "S0" not in avail:
+        # distinguish platform boundary from lane failure. The authority is
+        # the SYSTEM_POWER_CAPABILITIES dump pwrtest itself prints in
+        # language-independent English before failing — the powercfg capture
+        # is localized and unparseable as measured on the Russian image. A
+        # platform that does not support the target state is a boundary;
+        # failing on a platform that advertises it is a lane failure.
+        digit = mode[1] if mode in ("s1", "s2", "s3", "s4") else "4"
+        caps = re.search(rf"SystemS{digit}StateSupported\s*=\s*(\d)", out_text)
+        if caps is not None and caps.group(1) == "0":
             return "unsupported", (
-                f"pwrtest exited {rc} and the sleep-state inventory names no usable "
-                "standby states: this platform cannot exercise sleep-resume — "
-                "a boundary, not a lane defect"
+                f"the guest platform does not support S{digit} (pwrtest capability dump); "
+                "the lane cannot validate sleep-resume here — evidence is the boundary itself"
             )
-        return "failed", f"pwrtest exited {rc} on a platform advertising sleep states; inspect pwrtest-out.txt"
+        return "failed", f"pwrtest exited {rc} on a platform advertising the target sleep state; inspect pwrtest-out.txt"
     return "review", (
         "pwrtest exited 0; positive cycle evidence is not calibrated yet, so this "
         "run earns review, not pass — inspect pwrtest-out.txt for the cycle shape"
