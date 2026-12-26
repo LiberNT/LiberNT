@@ -24,6 +24,66 @@ NtfsCheckVolumeOpen(
     return Create->TargetDirectory ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+NtfsHoldsManageVolume(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    PTOKEN_PRIVILEGES Held;
+    BOOLEAN Enabled = FALSE;
+    ULONG Index;
+
+    if (!NT_SUCCESS(SeQueryInformationToken(SeQuerySubjectContextToken(Subject), TokenPrivileges, (PVOID *)&Held)))
+        return FALSE;
+    for (Index = 0; Index < Held->PrivilegeCount && !Enabled; Index++)
+    {
+        Enabled = RtlEqualLuid(&Held->Privileges[Index].Luid, &SeExports->SeManageVolumePrivilege) &&
+                  (Held->Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED);
+    }
+    ExFreePool(Held);
+    return Enabled;
+}
+
+static
+BOOLEAN
+NtfsMayManageVolume(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _In_ PACCESS_STATE AccessState,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PSECURITY_SUBJECT_CONTEXT Subject = &AccessState->SubjectSecurityContext;
+    PSECURITY_DESCRIPTOR Descriptor;
+    ACCESS_MASK GrantedAccess;
+    BOOLEAN Allocated, Allowed;
+    NTSTATUS Status;
+
+    if (AccessMode == KernelMode)
+        return TRUE;
+
+    if (NtfsHoldsManageVolume(Subject))
+        return TRUE;
+
+    ASSERT(VolumeDeviceObject->Vpb != NULL);
+    ASSERT(VolumeDeviceObject->Vpb->RealDevice != NULL);
+    Status = ObGetObjectSecurity(VolumeDeviceObject->Vpb->RealDevice, &Descriptor, &Allocated);
+    if (!NT_SUCCESS(Status) || !Descriptor)
+        return FALSE;
+    SeLockSubjectContext(Subject);
+    Allowed = SeAccessCheck(Descriptor,
+                            Subject,
+                            TRUE,
+                            FILE_READ_DATA | FILE_WRITE_DATA,
+                            0,
+                            NULL,
+                            IoGetFileObjectGenericMapping(),
+                            AccessMode,
+                            &GrantedAccess,
+                            &Status);
+    SeUnlockSubjectContext(Subject);
+    ObReleaseObjectSecurity(Descriptor, Allocated);
+    return Allowed;
+}
+
 /* The caller holds VolumeStateMutex, which also orders volume locks and dismounts */
 static
 NTSTATUS
@@ -66,6 +126,8 @@ NtfsOpenVolume(
     if (AccessState)
         FileCB->DesiredAccess |= AccessState->PreviouslyGrantedAccess;
     FileCB->MaximumAccess = FileCB->DesiredAccess;
+    ASSERT(AccessState != NULL);
+    FileCB->ManageVolumeAccess = NtfsMayManageVolume(Create->IrpSp->DeviceObject, AccessState, Create->AccessMode);
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
     Status = NtfsShareVolume(Create, FileCB->DesiredAccess);
