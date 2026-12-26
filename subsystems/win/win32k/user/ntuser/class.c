@@ -599,6 +599,11 @@ UserGetClassLongPtr(IN PWND Window,
             break;
 
         case GCLP_WNDPROC:
+            if (Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+            {
+                Ret = (ULONG_PTR)Class->lpfnWndProc;
+                break;
+            }
             Ret = (ULONG_PTR)IntGetClassWndProc(Class, Ansi);
             break;
 
