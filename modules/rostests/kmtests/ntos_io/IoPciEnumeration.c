@@ -54,6 +54,31 @@ ReadProperty(PDEVICE_OBJECT Pdo, DEVICE_REGISTRY_PROPERTY Property, PULONG Size)
     return Buffer;
 }
 
+/* What the registers of a function in D1 to D3 read as is up to the function */
+static
+BOOLEAN
+Sleeps(
+    _In_ ULONG Bus,
+    _In_ PCI_SLOT_NUMBER Slot,
+    _In_ PPCI_COMMON_HEADER Header)
+{
+    PCI_PM_CAPABILITY Power;
+    UCHAR Offset;
+
+    if (!(Header->Status & PCI_STATUS_CAPABILITIES_LIST) || PCI_CONFIGURATION_TYPE(Header) > PCI_BRIDGE_TYPE)
+        return FALSE;
+    Offset = Header->u.type0.CapabilitiesPtr & ~3;
+    for (ULONG Left = 48; Offset >= PCI_COMMON_HDR_LENGTH && Left; --Left)
+    {
+        if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &Power, Offset, sizeof(Power)) != sizeof(Power))
+            return FALSE;
+        if (Power.Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
+            return Power.PMCSR.ControlStatus.PowerState != 0;
+        Offset = Power.Header.Next & ~3;
+    }
+    return FALSE;
+}
+
 static VOID
 CheckBars(PDEVICE_OBJECT Pdo, ULONG Bus, ULONG Address)
 {
@@ -121,7 +146,7 @@ CheckBars(PDEVICE_OBJECT Pdo, ULONG Bus, ULONG Address)
                 Sizes[Index] = RtlIoDecodeMemIoResource(Tag - 1, NULL, NULL, NULL);
         }
     }
-    for (ULONG I = 0; I < Bars && (Started || Debugger); ++I)
+    for (ULONG I = 0; I < Bars && (Started || Debugger) && !Sleeps(Bus, Slot, &Header); ++I)
     {
         ULONG Index = I, Value = Header.u.type0.BaseAddresses[I], J;
         BOOLEAN Port = !!(Value & PCI_ADDRESS_IO_SPACE);
