@@ -90,10 +90,10 @@ PCHKDSK Chkdsk;
 //----------------------------------------------------------------------
 static VOID PrintWin32Error(UINT Message, DWORD ErrorCode)
 {
-    ConResPuts(StdErr, Message);
-    ConMsgPuts(StdErr, FORMAT_MESSAGE_FROM_SYSTEM,
+    ConResPuts(StdOut, Message);
+    ConMsgPuts(StdOut, FORMAT_MESSAGE_FROM_SYSTEM,
                NULL, ErrorCode, LANG_USER_DEFAULT);
-    ConPuts(StdErr, L"\n");
+    ConPuts(StdOut, L"\n");
 }
 
 
@@ -138,29 +138,34 @@ Usage(PWCHAR ProgramName)
 //
 //----------------------------------------------------------------------
 static int
-ParseCommandLine(int argc, WCHAR *argv[])
+ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 {
     int i;
+    int driveIndex = 0;
+    int extraOperand = 0;
     BOOLEAN gotFix = FALSE;
     BOOLEAN gotVerbose = FALSE;
+    BOOLEAN gotScan = FALSE;
     BOOLEAN gotClean = FALSE;
-    // BOOLEAN gotScan = FALSE;
 
+    *ShowUsage = FALSE;
     for (i = 1; i < argc; i++)
     {
         switch (argv[i][0])
         {
-            case L'-': case L'/':
+            case L'/':
+
+                if (argv[i][1] == L'?' && argv[i][2] == UNICODE_NULL)
+                {
+                    *ShowUsage = TRUE;
+                    break;
+                }
 
                 switch (argv[i][1])
                 {
-                    // case L'?':
-                        // Usage(argv[0]);
-                        // return i;
-
                     case L'F': case L'f':
                     {
-                        if (gotFix) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotFix) return i;
                         FixErrors = TRUE;
                         gotFix = TRUE;
                         break;
@@ -168,7 +173,7 @@ ParseCommandLine(int argc, WCHAR *argv[])
 
                     case L'V': case L'v':
                     {
-                        if (gotVerbose) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotVerbose) return i;
                         Verbose = TRUE;
                         gotVerbose = TRUE;
                         break;
@@ -176,15 +181,15 @@ ParseCommandLine(int argc, WCHAR *argv[])
 
                     case L'R': case L'r':
                     {
-                        if (gotFix) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotScan) return i;
                         ScanSectors = TRUE;
-                        gotFix = TRUE;
+                        gotScan = TRUE;
                         break;
                     }
 
                     case L'C': case L'c':
                     {
-                        if (gotClean) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotClean) return i;
                         SkipClean = TRUE;
                         gotClean = TRUE;
                         break;
@@ -197,14 +202,42 @@ ParseCommandLine(int argc, WCHAR *argv[])
 
             default:
             {
-                if (Drive) return i;
-                if (argv[i][1] != L':') return i;
-
-                Drive = argv[i];
+                if (Drive)
+                {
+                    if (!extraOperand)
+                        extraOperand = i;
+                }
+                else
+                {
+                    Drive = argv[i];
+                    driveIndex = i;
+                }
                 break;
             }
         }
     }
+
+    if (*ShowUsage)
+    {
+        if (extraOperand)
+            return extraOperand;
+        return 0;
+    }
+
+    if (Drive)
+    {
+        size_t length = wcslen(Drive);
+        BOOLEAN driveLetter = (Drive[0] >= L'A' && Drive[0] <= L'Z') ||
+                              (Drive[0] >= L'a' && Drive[0] <= L'z');
+
+        if (length < 2 || length >= ARRAYSIZE(CurrentDirectory) ||
+            !driveLetter || Drive[1] != L':')
+        {
+            return driveIndex;
+        }
+    }
+    if (extraOperand)
+        return extraOperand;
     return 0;
 }
 
@@ -362,6 +395,7 @@ int
 wmain(int argc, WCHAR *argv[])
 {
     int badArg;
+    BOOL showUsage;
     HANDLE volumeHandle;
     WCHAR  fileSystem[1024];
     WCHAR  volumeName[1024];
@@ -387,12 +421,16 @@ wmain(int argc, WCHAR *argv[])
     //
     // Parse command line
     //
-    badArg = ParseCommandLine(argc, argv);
+    badArg = ParseCommandLine(argc, argv, &showUsage);
     if (badArg)
     {
         ConResPrintf(StdOut, IDS_BAD_ARGUMENT, argv[badArg]);
+        return 3;
+    }
+    if (showUsage)
+    {
         Usage(argv[0]);
-        return -1;
+        return 3;
     }
 
     //
@@ -403,7 +441,7 @@ wmain(int argc, WCHAR *argv[])
         if (!GetCurrentDirectoryW(ARRAYSIZE(CurrentDirectory), CurrentDirectory))
         {
             PrintWin32Error(IDS_NO_CURRENT_DIR, GetLastError());
-            return -1;
+            return 3;
         }
     }
     else
@@ -428,7 +466,7 @@ wmain(int argc, WCHAR *argv[])
                                ARRAYSIZE(fileSystem)))
     {
         PrintWin32Error(IDS_NO_QUERY_VOL, GetLastError());
-        return -1;
+        return 3;
     }
 
     //
