@@ -612,7 +612,7 @@ IPLocateInterfaceByIndex(ULONG Index)
 }
 
 NTSTATUS
-IPQueryInterfaceV4(PIP4_INTERFACE_INFO Info, BOOLEAN Extended)
+IPQueryInterfaceV4(PIP4_INTERFACE_INFO Info, ULONG Size)
 {
     PIP_INTERFACE Interface = IPLocateInterfaceByIndex(Info->Index);
 
@@ -637,7 +637,7 @@ IPQueryInterfaceV4(PIP4_INTERFACE_INFO Info, BOOLEAN Extended)
     Info->DisableDefaultRoutes = Interface->DisableDefaultRoutes;
     Info->AdvertiseDefaultRoute = Interface->AdvertiseDefaultRoute;
     Info->DhcpRouterDiscovery = Interface->DhcpRouterDiscovery;
-    if (Extended)
+    if (Size >= sizeof(IP4_INTERFACE_INFO_EX))
     {
         PIP4_INTERFACE_INFO_EX Result = (PIP4_INTERFACE_INFO_EX)Info;
         C_ASSERT(FIELD_OFFSET(IP4_INTERFACE_INFO_EX, InOctets) == sizeof(IP4_INTERFACE_INFO));
@@ -645,6 +645,12 @@ IPQueryInterfaceV4(PIP4_INTERFACE_INFO Info, BOOLEAN Extended)
         C_ASSERT(FIELD_OFFSET(IP_INTERFACE, Stats.OutBytes) % 8 == 0);
         Result->InOctets = InterlockedCompareExchange64(&Interface->Stats.InBytes, 0, 0);
         Result->OutOctets = InterlockedCompareExchange64(&Interface->Stats.OutBytes, 0, 0);
+    }
+    if (Size >= sizeof(IP4_INTERFACE_STATISTICS))
+    {
+        PIP4_INTERFACE_STATISTICS Statistics = (PIP4_INTERFACE_STATISTICS)Info;
+        C_ASSERT(FIELD_OFFSET(IP4_INTERFACE_STATISTICS, InErrors) == sizeof(IP4_INTERFACE_INFO_EX));
+        IPQueryInterfaceErrors(Interface, &Statistics->InErrors, &Statistics->OutErrors);
     }
     IPDereferenceInterface(Interface);
     return STATUS_SUCCESS;
