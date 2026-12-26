@@ -492,12 +492,6 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
         WriteNew = FALSE;
     }
 
-    /* If has GUID, it makes one more link */
-    if (HasGuid)
-    {
-        (*SymLinkCount)++;
-    }
-
     if (WriteNew)
     {
         /* Write link */
@@ -524,6 +518,12 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
             *SymLinkCount = 0;
             return STATUS_NOT_FOUND;
         }
+    }
+
+    /* If has GUID, it makes one more link */
+    if (HasGuid)
+    {
+        (*SymLinkCount)++;
     }
 
     /* Not links found? */

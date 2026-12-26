@@ -10,6 +10,7 @@ list(APPEND SOURCE
     devclass.c
     DeviceClassName.c
     DeviceDescription.c
+    DeviceDisableScope.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
@@ -75,6 +76,7 @@ list(APPEND SOURCE
     PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
+    ServiceFilterDrivers.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c
     SysButtonDevices.c

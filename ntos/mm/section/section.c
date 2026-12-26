@@ -69,6 +69,7 @@ MiSegmentChunkPages(
 typedef struct _MI_SEGMENT_NODE
 {
     PVOID volatile Slot[MI_SEGMENT_NODE_SLOTS];
+    ULONG64 CleanEpoch[MI_SEGMENT_NODE_SLOTS];
 } MI_SEGMENT_NODE, *PMI_SEGMENT_NODE;
 
 C_ASSERT(((MI_MAXIMUM_SEGMENT_PAGES >> MI_SEGMENT_CHUNK_SHIFT) >> (MI_SEGMENT_HEIGHT_MASK * MI_SEGMENT_NODE_SHIFT)) == 0);
@@ -579,6 +580,23 @@ MiSegmentFileChanged(
 
 static
 VOID
+MiSegmentForgetWriteLocks(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG Frame)
+{
+    PMI_PFN_DATABASE Db = &Segment->System->Pfn;
+    KIRQL OldIrql = MiPfnLock(Db, Frame);
+
+    if ((MI_PFN_FLAGS(&Db->Pfn[Frame]) & MI_PFN_FLAG_PROTOTYPE) && Db->Pfn[Frame].WriteLocks != 0)
+    {
+        Db->Pfn[Frame].WriteLocks = 0;
+        MiAdjustSegmentCount(&Segment->WriteLockedPages, -1);
+    }
+    MiPfnUnlock(Db, Frame, OldIrql);
+}
+
+static
+VOID
 MiSegmentDiscardPage(
     _Inout_ PMI_SEGMENT Segment,
     _Inout_ PMI_PTE Proto)
@@ -616,6 +634,7 @@ MiSegmentDiscardPage(
         else
             MiArchPteWrite(Proto, OriginalPte);
 
+        MiSegmentForgetWriteLocks(Segment, Frame);
         MiReleasePageBacking(System, Frame);
         MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
         return;
@@ -1411,19 +1430,14 @@ MiSegmentTrimUnused(
 
 static
 PMI_SEGMENT
-MiSegmentFromPrototype(
-    _Inout_ PMI_SYSTEM System,
+MiSegmentFindPrototypeLocked(
+    _In_ PMI_SYSTEM System,
     _In_ ULONG64 PteAddress,
     _Out_ PULONG64 Page)
 {
-    PMI_SEGMENT Found = NULL;
-    PLIST_ENTRY Bucket;
+    PLIST_ENTRY Bucket = MiSegmentChunkBucket(System, PteAddress >> PAGE_SHIFT);
     PLIST_ENTRY Link;
-    KIRQL OldIrql;
 
-    MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
-
-    Bucket = MiSegmentChunkBucket(System, PteAddress >> PAGE_SHIFT);
     for (Link = Bucket->Flink; Link != Bucket; Link = Link->Flink)
     {
         PMI_CHUNK_INDEX Index = CONTAINING_RECORD(Link, MI_CHUNK_LINK, Link)->Index;
@@ -1431,14 +1445,89 @@ MiSegmentFromPrototype(
         if (PteAddress >= Index->Base && PteAddress < Index->Base + MiSegmentChunkPages(Index->Number) * sizeof(MI_PTE))
         {
             *Page = MiSegmentChunkFirstPage(Index->Number) + (PteAddress - Index->Base) / sizeof(MI_PTE);
-            Index->Segment->ActiveWriters++;
-            Found = Index->Segment;
-            break;
+            return Index->Segment;
         }
     }
 
+    *Page = 0;
+    return NULL;
+}
+
+static
+PMI_SEGMENT
+MiSegmentFromPrototype(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG64 PteAddress,
+    _Out_ PULONG64 Page)
+{
+    PMI_SEGMENT Found;
+    KIRQL OldIrql;
+
+    MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
+    Found = MiSegmentFindPrototypeLocked(System, PteAddress, Page);
+    if (Found != NULL)
+        Found->ActiveWriters++;
     MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
     return Found;
+}
+
+VOID
+MiSegmentWriteLockFrame(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    PMI_SEGMENT Segment;
+    ULONG64 Page;
+    KIRQL OldIrql;
+
+    MI_ASSERT(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_LOCK);
+    MI_ASSERT(Entry->ReferenceCount != 0);
+
+    if ((MI_PFN_FLAGS(Entry) & (MI_PFN_FLAG_PROTOTYPE | MI_PFN_FLAG_DELETED)) != MI_PFN_FLAG_PROTOTYPE)
+        return;
+
+    if (Entry->WriteLocks != 0)
+    {
+        Entry->WriteLocks++;
+        MI_ASSERT(Entry->WriteLocks <= Entry->ReferenceCount);
+        return;
+    }
+
+    MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
+    Segment = MiSegmentFindPrototypeLocked(System, Entry->PteAddress, &Page);
+    if (Segment != NULL)
+    {
+        Entry->WriteLocks = 1;
+        MiAdjustSegmentCount(&Segment->WriteLockedPages, 1);
+    }
+    MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
+}
+
+VOID
+MiSegmentWriteUnlockFrame(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    PMI_SEGMENT Segment;
+    ULONG64 Page;
+    KIRQL OldIrql;
+
+    MI_ASSERT(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_LOCK);
+    MI_ASSERT(Entry->ReferenceCount != 0);
+
+    if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) || Entry->WriteLocks == 0)
+        return;
+
+    if (--Entry->WriteLocks != 0)
+        return;
+
+    MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
+    Segment = MiSegmentFindPrototypeLocked(System, Entry->PteAddress, &Page);
+    if (Segment != NULL)
+        MiAdjustSegmentCount(&Segment->WriteLockedPages, -1);
+    MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
 }
 
 static
@@ -3215,6 +3304,8 @@ MiDetachMappedView(
     MiAdjustSegmentCount(&Segment->MappedViews, -1);
     if (!Vad->CacheView)
         MiAdjustTruncationViews(Segment, -1);
+    if (MiViewWritesFile(Vad))
+        MiAdjustSegmentCount(&Segment->WritableViews, -1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, -1);
     return Segment;
@@ -3493,6 +3584,8 @@ MiMapViewInternal(
 
     if (!CacheView)
         MiAdjustTruncationViews(Segment, 1);
+    if (MiViewWritesFile(Vad))
+        MiAdjustSegmentCount(&Segment->WritableViews, 1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, 1);
 
@@ -4086,11 +4179,95 @@ MiSegmentPageUnwritten(
     _In_ PMI_SYSTEM System,
     _In_ ULONG Frame)
 {
-    KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
-    UCHAR Flags = MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]);
+    UCHAR Flags;
+    KIRQL OldIrql;
 
-    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+    MI_ASSERT(MiPfnTracked(&System->Pfn, Frame));
+    Flags = MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]);
+    if (Flags & MI_PFN_FLAG_LOCK)
+    {
+        OldIrql = MiPfnLock(&System->Pfn, Frame);
+        Flags = MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]);
+        MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+    }
+
     return (BOOLEAN)((Flags & (MI_PFN_FLAG_MODIFIED | MI_PFN_FLAG_IN_FLIGHT)) != 0);
+}
+
+static
+ULONG64
+MiSegmentChunkEpoch(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Number,
+    _In_ PMI_PTE Chunk)
+{
+    PMI_PFN_DATABASE Db = &Segment->System->Pfn;
+    ULONG64 First = (ULONG64)(ULONG_PTR)Chunk;
+    ULONG64 Last = First + MiSegmentChunkPages(Number) * sizeof(MI_PTE) - 1;
+    ULONG64 Epoch = (ULONG64)MI_ATOMIC_READ64(MiPfnModifiedEpoch(Db, First)) + 1;
+
+    MI_ASSERT((Last >> PAGE_SHIFT) - (First >> PAGE_SHIFT) <= 1);
+    if ((First >> PAGE_SHIFT) != (Last >> PAGE_SHIFT))
+        Epoch += (ULONG64)MI_ATOMIC_READ64(MiPfnModifiedEpoch(Db, Last));
+
+    MI_ASSERT(Epoch != 0);
+    return Epoch;
+}
+
+static
+ULONG64
+MiSegmentSkipClean(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG64 Last)
+{
+    while (Page < Last)
+    {
+        ULONG64 Number = MiSegmentChunkNumber(Page);
+        ULONG64 First = MiSegmentChunkFirstPage(Number);
+        ULONG64 Next = MiSegmentNextChunkPage(Page);
+        ULONG64 End = (Next < Last) ? Next : Last;
+        ULONG Index = (ULONG)(Number & (MI_SEGMENT_NODE_SLOTS - 1));
+        PVOID volatile *Slot = MiSegmentChunkSlot(Segment, Number, FALSE, NULL);
+        PMI_PTE Chunk = (Slot != NULL) ? MI_ATOMIC_READ_POINTER(Slot) : NULL;
+        PMI_SEGMENT_NODE Node;
+        BOOLEAN Whole;
+        ULONG64 Epoch;
+        PMI_PTE Proto;
+
+        if (Chunk == NULL)
+        {
+            Page = MiSegmentSkipAbsent(Segment, Page);
+            continue;
+        }
+
+        Node = CONTAINING_RECORD(Slot - Index, MI_SEGMENT_NODE, Slot);
+        Epoch = MiSegmentChunkEpoch(Segment, Number, Chunk);
+        MI_ASSERT(Node->CleanEpoch[Index] <= Epoch);
+        if (Node->CleanEpoch[Index] == Epoch)
+        {
+            Page = End;
+            continue;
+        }
+
+        Whole = (BOOLEAN)(Page == First && (End == Next || End == MiSegmentPages(Segment)));
+        for (Proto = &Chunk[Page - First]; Page < End; Page++, Proto++)
+        {
+            MI_PTE Pte = MiArchPteRead(Proto);
+            MI_SOFT_KIND Kind = MiSoftKind(Pte);
+
+            if ((Kind == MiSoftResident || Kind == MiSoftTransition) &&
+                MiSegmentPageUnwritten(Segment->System, (ULONG)MiSoftValue(Pte)))
+            {
+                return Page;
+            }
+        }
+
+        if (Whole)
+            Node->CleanEpoch[Index] = Epoch;
+    }
+
+    return Last;
 }
 
 NTSTATUS
@@ -4119,7 +4296,7 @@ MiSegmentFlush(
     if (Last > MiSegmentPages(Segment))
         Last = MiSegmentPages(Segment);
 
-    for (Page = First; Page < Last;)
+    for (Page = MiSegmentSkipClean(Segment, First, Last); Page < Last; Page = MiSegmentSkipClean(Segment, Page, Last))
     {
         ULONG Frames[MI_MAX_FILE_FLUSH_PAGES];
         ULONG Count = 0;
@@ -4140,11 +4317,7 @@ MiSegmentFlush(
             ULONG Frame;
 
             if (Proto == NULL)
-            {
-                if (Count == 0)
-                    Page = MiSegmentSkipAbsent(Segment, Page) - 1;
                 break;
-            }
 
             Pte = MiArchPteRead(Proto);
             Kind = MiSoftKind(Pte);
@@ -4336,6 +4509,39 @@ MiSegmentPurgeTruncation(
     BOOLEAN Preserved;
 
     return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE, &Preserved);
+}
+
+VOID
+MiSegmentZeroPageTail(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset)
+{
+    ULONG64 Page = Offset >> PAGE_SHIFT;
+    ULONG Kept = (ULONG)(Offset & (PAGE_SIZE - 1));
+    PMI_PTE Proto;
+    PUCHAR Mapping;
+    ULONG Frame;
+
+    MI_ASSERT(Segment->Kind == MiSegmentDataFile);
+    if (Kept == 0)
+        return;
+
+    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    Proto = (Page < MiSegmentPages(Segment)) ? MiSegmentProtoPresent(Segment, Page) : NULL;
+    if (Proto != NULL)
+    {
+        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+
+        if ((Kind == MiSoftResident || Kind == MiSoftTransition) &&
+            MiSegmentAcquirePage(Segment, Page, Proto, FALSE, &Frame) == STATUS_SUCCESS)
+        {
+            Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
+            RtlZeroMemory(Mapping + Kept, PAGE_SIZE - Kept);
+            MiPfnUnmapFrame(&Segment->System->Pfn, Mapping);
+            MiSegmentReleasePage(Segment, Proto, Frame);
+        }
+    }
+    MI_MUTEX_RELEASE(&Segment->Lock);
 }
 
 BOOLEAN

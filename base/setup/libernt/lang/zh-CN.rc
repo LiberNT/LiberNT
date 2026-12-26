@@ -490,6 +490,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT 更新"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT 正在查找更新的版本。"
     IDS_UPDATE_CHECKING "正在检查更新..."
+    IDS_UPDATE_UNKNOWNBUILD "由于已安装的内部版本号未知，LiberNT 无法检查更新。"
     IDS_UPDATE_UPTODATE "LiberNT 已是最新版本(内部版本 %lu)。"
     IDS_UPDATE_CHECKFAILED "LiberNT 无法检查更新(错误 0x%08lx)。请检查网络连接，稍后再试。"
     IDS_UPDATE_TITLE "有可用的 LiberNT 更新"

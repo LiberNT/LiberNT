@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     POSIX-semantics delete must not be gated by data or image views
+ * PURPOSE:     POSIX-semantics delete must be gated by image views but not by data views
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Contract basis: MS-FSCC 2.4.12 (updated 2025-11-21):
@@ -13,8 +13,10 @@
  *   deleted even if it has an image section."
  * Measured on Windows 11 10.0.26300.9457: DeleteFileW, whose kernel32 path
  * requests POSIX semantics, succeeds with a live read-only data mapping and
- * the name disappears at once, while a plain FileDispositionInfo is denied -
- * so the data/image view gates apply only outside POSIX semantics.
+ * the name disappears at once, while a plain FileDispositionInfo is denied.
+ * Measured on Windows 11 10.0.26200.9974: a running program or a loaded DLL
+ * is refused with STATUS_CANNOT_DELETE with and without the forced check, in
+ * contrast to the text above. POSIX semantics only lift the data view gate.
  *
  * NtfsSetDisposition is extracted verbatim from the production fileinfo.c at
  * build time (host_extract); this file supplies only the shim types and the
@@ -50,7 +52,7 @@ typedef void VOID;
 #define FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE 0x10u
 #define DELETE 0x10000u
 #define FILE_ATTRIBUTE_READONLY 0x1u
-#define MmFlushForDelete 1
+typedef enum { MmFlushForDelete, MmFlushForWrite } MMFLUSH_TYPE;
 #define TypeData 0x80u
 #define FILE_DELETE_ON_CLOSE 0x1000u
 #define NTAPI
@@ -99,7 +101,7 @@ static BOOLEAN MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS SectionObjectPointe
     return MockCanTruncate;
 }
 
-static BOOLEAN MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionObjectPointers, int FlushType)
+static BOOLEAN MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionObjectPointers, MMFLUSH_TYPE FlushType)
 {
     (void)SectionObjectPointers;
     if (FlushType == MmFlushForDelete && !MockCanTruncate)
@@ -200,11 +202,11 @@ int main(void)
     Expect("plain delete, nothing mapped",
            Run(FILE_DISPOSITION_DELETE, TRUE, TRUE, 0), STATUS_SUCCESS);
 
-    /* POSIX rows: data views never gate; images gate only when forced. */
+    /* POSIX rows: images always gate; data views gate only when forced. */
     Expect("posix delete, live data view",
            Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS, FALSE, TRUE, 0), STATUS_SUCCESS);
     Expect("posix delete, image section",
-           Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS, TRUE, FALSE, 0), STATUS_SUCCESS);
+           Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS, TRUE, FALSE, 0), STATUS_CANNOT_DELETE);
     Expect("posix+force delete, image section",
            Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
                FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK, TRUE, FALSE, 0), STATUS_CANNOT_DELETE);
@@ -229,6 +231,6 @@ int main(void)
         fprintf(stderr, "ntfs_set_disposition: %d failure(s)\n", Failures);
         return 1;
     }
-    printf("PASS: disposition semantics match MS-FSCC 2.4.12 and the Windows 11 measurements\n");
+    printf("PASS: disposition semantics match the Windows 11 measurements\n");
     return 0;
 }

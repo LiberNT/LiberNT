@@ -40,6 +40,7 @@ list(APPEND SOURCE
     helpers.c
     loopback_pingpong.c
     LoopbackRange.c
+    memory.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c

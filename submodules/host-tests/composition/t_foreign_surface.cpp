@@ -27,7 +27,9 @@ static const LUID Own = {10, 0}, Other = {11, 0};
 static LUID ShareLuid = Own;
 static BOOL LuidKnown = TRUE, RefreshFails, LockFails;
 static PICTURE SharedPixels, CachedPixels;
-static int Snapshots, LuidQueries, Opens, RefusedOpens, UploadedRows, Locked, Textures, HeapBlocks;
+static int Snapshots, LuidQueries, Opens, RefusedOpens, UploadedRows, Locked, Textures, HeapBlocks, Mapped, Answers;
+static DWM_CHROME_COPY Answer;
+static PICTURE AnswerPixels;
 
 /* An object of any interface: a texture has pixels, a view has the texture it shows. Methods without a role here do nothing. */
 struct FakeObject
@@ -150,6 +152,16 @@ static void CopyTexture(FakeObject *Context, FakeObject *To, FakeObject *From)
 {
     memcpy(To->Pixels, From->Shared != NULL ? *From->Shared : From->Pixels, sizeof(To->Pixels));
 }
+
+static HRESULT MapTexture(FakeObject *Context, FakeObject *Texture, UINT Subresource, D3D11_MAP Type, UINT Flags, D3D11_MAPPED_SUBRESOURCE *Map)
+{
+    Mapped++;
+    Map->pData = Texture->Pixels;
+    Map->RowPitch = RowPitch;
+    return S_OK;
+}
+
+static void UnmapTexture(FakeObject *Context, FakeObject *Texture, UINT Subresource) { Mapped--; }
 
 static void ClearTarget(FakeObject *Context, FakeObject *Target, const FLOAT *Color)
 {
@@ -300,6 +312,8 @@ static void SetMethods(void)
     SetMethod(DeviceMethods, &ID3D11Device::OpenSharedResource, (void *)OpenShared);
     SetMethod(ContextMethods, &ID3D11DeviceContext::UpdateSubresource, (void *)Upload);
     SetMethod(ContextMethods, &ID3D11DeviceContext::CopyResource, (void *)CopyTexture);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Map, (void *)MapTexture);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Unmap, (void *)UnmapTexture);
     SetMethod(ContextMethods, &ID3D11DeviceContext::ClearRenderTargetView, (void *)ClearTarget);
     SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShaderResources, (void *)BindSources);
     SetMethod(ContextMethods, &ID3D11DeviceContext::OMSetRenderTargets, (void *)BindTarget);
@@ -379,6 +393,16 @@ NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *Lock)
 }
 
 NTSTATUS APIENTRY D3DKMTUnlock(const D3DKMT_UNLOCK *Unlock) { Locked--; return STATUS_SUCCESS; }
+
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+{
+    HOST_CHECK(Routine == DWM_ROUTINE_CHROME);
+    Answers++;
+    Answer = *(const DWM_CHROME_COPY *)Param;
+    if (Answer.Pixels != 0)
+        memcpy(AnswerPixels, (const void *)(ULONG_PTR)Answer.Pixels, sizeof(AnswerPixels));
+    return STATUS_SUCCESS;
+}
 
 HANDLE WINAPI GetProcessHeap(void) { return &TheDevice; }
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes) { HeapBlocks++; return calloc(1, Bytes); }
@@ -582,6 +606,70 @@ static void TestClient(const char *Case, DWM_WIN *Window, ULONG LayerFlags, ULON
     Window->LayerFlags = Window->AnimFlags = 0;
 }
 
+enum ANSWER { NoAnswer, NoPicture, Picture };
+
+/* An application reads the window's pixels, as dwm.c asks for them before it draws a frame */
+static void Read(const char *Case, const DWM_WIN *Window, BOOL Client, ANSWER Expected)
+{
+    int TexturesBefore = Textures;
+    static ULONGLONG Request;
+
+    Answers = 0;
+    Answer = {};
+    ZeroMemory(AnswerPixels, sizeof(AnswerPixels));
+    State.WorkPending = FALSE;
+    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0);
+    HOST_CHECK_MSG(Answered == (Expected != NoAnswer), "%s: result %d", Case, Answered);
+    HOST_CHECK_MSG(Answers == (Expected != NoAnswer), "%s: %d answers", Case, Answers);
+    HOST_CHECK_MSG(Expected == NoAnswer || Answer.Request == Request, "%s: the answer is for request %llu", Case, Answer.Request);
+    HOST_CHECK_MSG((Answer.Pixels != 0) == (Expected == Picture), "%s: %s picture", Case, Answer.Pixels ? "a" : "no");
+    HOST_CHECK_MSG(Expected != Picture || !Client || !memcmp(AnswerPixels, SharedPixels, sizeof(AnswerPixels)), "%s: another picture", Case);
+    HOST_CHECK_MSG(Textures == TexturesBefore && Mapped == 0 && Locked <= 1, "%s: %d textures, %d maps and %d locks left", Case,
+                   Textures - TexturesBefore, Mapped, Locked);
+}
+
+static void TestRead(DWM_WIN *Window)
+{
+    Window->DxUpdateId++;
+    Publish(Window, 2000, 0, Size);
+    Draw("read", Window);
+    Read("read of the shown picture", Window, TRUE, Picture);
+
+    Window->DxUpdateId++;
+    Publish(Window, 2001, 0, Size);
+    LockFails = TRUE;
+    Read("read of a late picture", Window, TRUE, NoAnswer);
+    Repeated("frame after the read of a late picture", Window);
+    Read("read of a picture that is still late", Window, TRUE, NoAnswer);
+    LockFails = FALSE;
+    Read("read once the late picture is there", Window, TRUE, Picture);
+    Draw("frame once the late picture is there", Window);
+
+    Window->DxUpdateId++;
+    Publish(Window, 2002, 0, Size);
+    LockFails = TRUE;
+    Repeated("frame of a late picture", Window);
+    Window->ChromeFlags = DWM_CHROME_DWM_CAPTION;
+    Read("read of the caption over a late picture", Window, FALSE, Picture);
+    Window->ChromeFlags = 0;
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "a picture that never comes stops the desktop");
+    Read("read of a picture that never comes", Window, TRUE, NoPicture);
+    Read("second read of a picture that never comes", Window, TRUE, NoPicture);
+    LockFails = FALSE;
+    Read("read after the failure", Window, TRUE, Picture);
+    Draw("frame after the failure", Window);
+
+    Window->DxAdapterLuid = Own;
+    ShareLuid = Other;
+    Window->DxGlobalShare++;
+    Window->DxUpdateId++;
+    Read("read of a picture the device refuses", Window, TRUE, NoPicture);
+    RefusedOpens = 0;
+    Window->DxGlobalShare--;
+    ShareLuid = Own;
+    Window->DxAdapterLuid = Other;
+}
+
 int main(void)
 {
     DWM_WIN Window = {};
@@ -616,6 +704,7 @@ int main(void)
     TestClient("client", &Window, 0, 0);
     TestClient("client of a shaped window", &Window, DWM_WINDOW_SHAPED, 0);
     TestClient("client in an animation", &Window, 0, DWM_ANIM_RESTORE);
+    TestRead(&Window);
     Window.DxGlobalShare = 0;
 
     Recreate(&Window, 100, Other);

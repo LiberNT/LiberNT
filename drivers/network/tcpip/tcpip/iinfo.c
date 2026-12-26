@@ -195,7 +195,16 @@ TDI_STATUS InfoTdiQueryGetInterfaceMIB(TDIEntityID ID,
         memcpy(OutData->if_physaddr, Interface->Address, Interface->AddressLength);
         TI_DbgPrint(DEBUG_INFO, ("Got HWAddr\n"));
 
-        memcpy(&OutData->if_inoctets, &Interface->Stats, sizeof(SEND_RECV_STATS));
+        /* IFEntry has 32-bit counters even when the internal totals are wider. */
+        OutData->if_inoctets = (ULONG)InterlockedCompareExchange64(&Interface->Stats.InBytes, 0, 0);
+        OutData->if_inucastpkts = Interface->Stats.InUnicast;
+        OutData->if_innucastpkts = Interface->Stats.InNUnicast;
+        OutData->if_indiscards = Interface->Stats.InDiscarded;
+        OutData->if_inunknownprotos = Interface->Stats.InDiscardedUnknownProto;
+        OutData->if_outoctets = (ULONG)InterlockedCompareExchange64(&Interface->Stats.OutBytes, 0, 0);
+        OutData->if_outucastpkts = Interface->Stats.OutUnicast;
+        OutData->if_outnucastpkts = Interface->Stats.OutNUnicast;
+        OutData->if_outdiscards = Interface->Stats.OutDiscarded;
 
         NdisStatus = NDISCall(IF,
                               NdisRequestQueryInformation,

@@ -17,6 +17,7 @@
 #include <wincrypt.h>
 #include <bcrypt.h>
 #include <msi.h>
+#include <winver.h>
 
 #include <libernt/pkgqueue.h>
 
@@ -57,6 +58,33 @@ GetArchitectureName(VOID)
 }
 
 static BOOL
+IsInstalledFileVersion(
+    _In_ PCWSTR Path,
+    _In_ WORD MinimumMajor)
+{
+    DWORD Size = GetFileVersionInfoSizeW(Path, NULL);
+    PVOID Data, Value;
+    UINT Length;
+    const VS_FIXEDFILEINFO *Version;
+    BOOL Match = FALSE;
+
+    if (!Size)
+        return FALSE;
+    Data = HeapAlloc(ProcessHeap, 0, Size);
+    if (!Data)
+        return FALSE;
+    if (GetFileVersionInfoW(Path, 0, Size, Data) &&
+        VerQueryValueW(Data, L"\\", &Value, &Length) && Length >= sizeof(*Version))
+    {
+        Version = Value;
+        Match = Version->dwSignature == VS_FFI_SIGNATURE &&
+                HIWORD(Version->dwFileVersionMS) >= MinimumMajor;
+    }
+    HeapFree(ProcessHeap, 0, Data);
+    return Match;
+}
+
+static BOOL
 GetInfString(
     _In_ HINF hInf,
     _In_ PCWSTR Section,
@@ -82,6 +110,7 @@ IsOobeAppPresent(
     WCHAR Value[64];
     INFCONTEXT Context;
     DWORD Index, Installed, Size, Type;
+    INT MinimumMajor;
     HKEY Key;
     LSTATUS Status;
 
@@ -123,7 +152,14 @@ IsOobeAppPresent(
         for (Index = 1; SetupGetStringFieldW(&Context, Index, Path, ARRAYSIZE(Path), NULL) &&
                         GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES; ++Index);
         if (Index > SetupGetFieldCount(&Context) && Index > 1)
-            return TRUE;
+        {
+            if (!SetupFindFirstLineW(hInf, Section, L"DetectFileVersion", &Context))
+                return TRUE;
+            return SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) &&
+                   SetupGetIntField(&Context, 2, &MinimumMajor) &&
+                   MinimumMajor > 0 && MinimumMajor <= MAXWORD &&
+                   IsInstalledFileVersion(Path, (WORD)MinimumMajor);
+        }
     }
 
     if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
@@ -941,14 +977,19 @@ FileSignedBy(
     return Match;
 }
 
-static BOOL
-IsInstallSuccess(
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
     _In_ DWORD Code)
 {
-    return Code == ERROR_SUCCESS ||
-           Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
-           Code == ERROR_SUCCESS_REBOOT_INITIATED ||
-           Code == ERROR_PRODUCT_VERSION;
+    if (Code == ERROR_SUCCESS_REBOOT_REQUIRED)
+        App->RestartRequired = TRUE;
+
+    if (Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
+        Code == ERROR_SUCCESS_REBOOT_INITIATED ||
+        Code == ERROR_PRODUCT_VERSION)
+        return ERROR_SUCCESS;
+    return Code;
 }
 
 static DWORD
@@ -1012,7 +1053,8 @@ RemoveReplacedProducts(
         MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
         Error = MsiConfigureProductExW(Product, INSTALLLEVEL_DEFAULT, INSTALLSTATE_ABSENT, L"REBOOT=ReallySuppress");
         DPRINT1("Product %S, which %S replaces, was removed with result %lu\n", Product, App->Name, Error);
-        if (!IsInstallSuccess(Error))
+        Error = OobeNormalizeInstallResult(App, Error);
+        if (Error != ERROR_SUCCESS)
             return Error;
         App->ProductsRemoved = TRUE;
     }
@@ -1187,13 +1229,12 @@ InstallDownloadedOobeApp(
     if (Error)
         return App->Result = Error;
 
-    App->Result = RunPackage(App, Path, Notify);
+    App->Result = OobeNormalizeInstallResult(App, RunPackage(App, Path, Notify));
 
-    if (IsInstallSuccess(App->Result))
+    if (App->Result == ERROR_SUCCESS)
     {
         PkgqCacheDiscard(Path);
         DPRINT1("Component %S installed\n", App->Name);
-        App->Result = ERROR_SUCCESS;
     }
     else
     {

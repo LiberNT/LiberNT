@@ -17,6 +17,9 @@
 #define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC000026E)
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define min(a, b) ((a) < (b) ? (a) : (b))
+#define PASSIVE_LEVEL 0
+#define MAXULONGLONG (~(ULONGLONG)0)
+#define ASSERT(Condition) do { if (!(Condition)) { std::fprintf(stderr, "assertion: %s\n", #Condition); std::abort(); } } while (0)
 
 struct Rundown { bool Closed; int References; };
 struct Volume
@@ -50,6 +53,8 @@ using PIRP = Irp*;
 static std::string Events, FailAt, RemoveAt;
 static Volume *ActiveVolume;
 static int Failures;
+static LONGLONG FlushedOffset;
+static ULONG FlushedLength;
 static Attribute Stream;
 static NtfsRetrievalExtent Mapping;
 static NTSTATUS MappingStatus;
@@ -86,6 +91,7 @@ static bool ExAcquireRundownProtection(Rundown *Gate)
     return true;
 }
 static void ExReleaseRundownProtection(Rundown *Gate) { --Gate->References; }
+static int KeGetCurrentIrql() { return PASSIVE_LEVEL; }
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
 static void NtfsAcquireMetadata(Volume*) {}
@@ -93,7 +99,12 @@ static void NtfsReleaseMetadata(Volume*) {}
 static File *NtfsGetMainResource(File *F) { return F; }
 static void ExAcquireResourceExclusiveLite(File*, BOOLEAN) {}
 static void ExReleaseResourceLite(File*) {}
-static void CcFlushCache(void*, void*, ULONG, IO_STATUS_BLOCK *Io) { Io->Status = Record("pages"); }
+static void CcFlushCache(void*, PLARGE_INTEGER Offset, ULONG Length, IO_STATUS_BLOCK *Io)
+{
+    FlushedOffset = Offset ? Offset->QuadPart : -1;
+    FlushedLength = Length;
+    Io->Status = Record("pages");
+}
 static NTSTATUS NtfsPersistPendingSize(Volume*, File*, BOOLEAN) { return Record("size"); }
 static LONG ReadAcquire(LONG *Value) { return *Value; }
 static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Value) { return *Value; }
@@ -107,6 +118,10 @@ static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
         return Record("mft");
     if (Offset == 200 * 4096 && Length == 4096)
         return Record("data");
+    if (Offset == 201 * 4096 && Length == 4096)
+        return Record("second");
+    if (Offset == 200 * 4096 && Length == 2 * 4096)
+        return Record("both");
     return Record("unexpected-range");
 }
 
@@ -175,6 +190,25 @@ static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS Ex
     }
 }
 
+static void ExpectRange(File &F, const char *Label, LONGLONG Offset, ULONG Length, const char *Expected,
+                        NTSTATUS ExpectedStatus = STATUS_SUCCESS, const char *Failure = "")
+{
+    Volume V = {512, (PNtfsVolume)&F, &F};
+    FileObject Object = {&F, &F};
+    LARGE_INTEGER ByteOffset;
+    ByteOffset.QuadPart = Offset;
+    Events.clear();
+    FailAt = Failure;
+    NTSTATUS Status = NtfsFlushFileRange(&V, &F, &Object, &ByteOffset, Length);
+    if (Status != ExpectedStatus || Events != Expected || FlushedOffset != Offset || FlushedLength != Length)
+    {
+        std::fprintf(stderr, "%s: status=%08x range=%lld+%u events=[%s], expected %08x [%s]\n",
+                     Label, (unsigned)Status, (long long)FlushedOffset, (unsigned)FlushedLength, Events.c_str(),
+                     (unsigned)ExpectedStatus, Expected);
+        ++Failures;
+    }
+}
+
 int main()
 {
     File F = {};
@@ -230,6 +264,21 @@ int main()
     Expect(F, "sparse hole", "pages size map mft media");
     Mapping.Lcn = 200;
     Stream.NonResident.AllocatedSize = 8192;
+    Mapping.NextVcn = 2;
+    ExpectRange(F, "first cluster", 0, 4096, "pages size map data mft media");
+    ExpectRange(F, "one byte of the second cluster", 8191, 1, "pages size map second mft media");
+    ExpectRange(F, "bytes on both sides of a cluster boundary", 4095, 2, "pages size map both mft media");
+    ExpectRange(F, "range that ends past the allocation", 4096, 0xffffffff, "pages size map second mft media");
+    ExpectRange(F, "range past the allocation", 8192, 1, "pages size mft media");
+    ExpectRange(F, "range cache failure", 0, 1, "pages", IoError, "pages");
+    ExpectRange(F, "range size failure", 0, 1, "pages size", IoError, "size");
+    ExpectRange(F, "range data failure", 4096, 1, "pages size map second", IoError, "second");
+    ExpectRange(F, "range record failure", 0, 1, "pages size map data mft", IoError, "mft");
+    ExpectRange(F, "range media failure", 0, 1, "pages size map data mft media", STATUS_SUCCESS, "media");
+    Stream.Flags = ATTR_COMPRESSED;
+    ExpectRange(F, "compressed data lies at the start of its unit", 4096, 1, "pages size map both mft media");
+    Stream.Flags = 0;
+    Mapping.NextVcn = 1;
     Stream.NonResident.CompressedDataSize = 4096;
     Stream.Flags = ATTR_SPARSE;
     SparsePrefix = true;
@@ -238,6 +287,7 @@ int main()
     Stream = {};
     Stream.IsNonResident = FALSE;
     Expect(F, "resident stream", "pages size mft media");
+    ExpectRange(F, "range of a resident stream", 0, 1, "pages size mft media");
     RecordNumber = 3;
     Expect(F, "last of four mirrored records", "pages size blocks media");
     RecordNumber = 4;

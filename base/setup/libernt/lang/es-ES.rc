@@ -483,6 +483,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "Actualización de LiberNT"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT busca una versión más reciente."
     IDS_UPDATE_CHECKING "Buscando actualizaciones..."
+    IDS_UPDATE_UNKNOWNBUILD "LiberNT no puede buscar actualizaciones porque se desconoce el número de compilación instalado."
     IDS_UPDATE_UPTODATE "LiberNT está actualizado (compilación %lu)."
     IDS_UPDATE_CHECKFAILED "LiberNT no pudo buscar actualizaciones (error 0x%08lx). Compruebe la conexión de red y vuelva a intentarlo más tarde."
     IDS_UPDATE_TITLE "Hay una actualización de LiberNT disponible"

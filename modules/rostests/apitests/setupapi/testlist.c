@@ -13,6 +13,7 @@ extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
+extern void func_DeviceDisableScope(void);
 extern void func_DeviceExtension(void);
 extern void func_DeviceInterfaceAlias(void);
 extern void func_DeviceSecurityAlias(void);
@@ -68,6 +69,7 @@ extern void func_SetupInstallServicesFromInfSectionEx(void);
 extern void func_SetupOpenAppendInfFile(void);
 extern void func_RamdiskBus(void);
 extern void func_ReenumerateFlags(void);
+extern void func_ServiceFilterDrivers(void);
 extern void func_ServiceFilterNoLegacyNode(void);
 extern void func_SoftwareComponent(void);
 extern void func_SetupCommitFileQueue(void);
@@ -99,6 +101,7 @@ const struct test winetest_testlist[] =
     { "devclass", func_devclass },
     { "DeviceClassName", func_DeviceClassName },
     { "DeviceDescription", func_DeviceDescription },
+    { "DeviceDisableScope", func_DeviceDisableScope },
     { "DeviceExtension", func_DeviceExtension },
     { "DeviceInterfaceAlias", func_DeviceInterfaceAlias },
     { "DeviceSecurityAlias", func_DeviceSecurityAlias },
@@ -154,6 +157,7 @@ const struct test winetest_testlist[] =
     { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
     { "RamdiskBus", func_RamdiskBus },
     { "ReenumerateFlags", func_ReenumerateFlags },
+    { "ServiceFilterDrivers", func_ServiceFilterDrivers },
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },
     { "SoftwareComponent", func_SoftwareComponent },
     { "SetupCommitFileQueue", func_SetupCommitFileQueue },

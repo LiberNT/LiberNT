@@ -1119,3 +1119,14 @@ NtfsTxfNextDirectoryEntry(_In_ PVolumeContextBlock VolCB,
                           _Out_writes_bytes_(*Length) PVOID Buffer,
                           _Inout_ PULONG Length,
                           _Out_ PULONG EntrySize);
+
+/* A cached write may use up the allocation of a stream. Each write to a compressed one needs new clusters, so what is
+ * reserved behind its end is not for the cache. */
+FORCEINLINE
+LONGLONG
+NtfsGetCachedAllocation(_In_ PAttribute Attribute)
+{
+    ASSERT(Attribute->IsNonResident);
+    return (LONGLONG)((Attribute->Flags & ATTR_COMPRESSION_MASK) ? Attribute->NonResident.DataSize
+                                                                 : NtfsAttributeGetPhysicalAllocationSize(Attribute));
+}

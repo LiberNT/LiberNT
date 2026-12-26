@@ -214,8 +214,8 @@ TCPFinEventHandler(void *arg, const err_t err)
    if (err == ERR_RST)
        Status = IsListEmpty(&Connection->ConnectRequest) ? STATUS_CONNECTION_RESET : STATUS_CONNECTION_REFUSED;
 
-   if (err == ERR_CLSD)
-       CompleteShutdownRequestsInState(Connection, STATUS_SUCCESS);
+   /* Their FIN is out, whatever ends the connection now */
+   CompleteShutdownRequestsInState(Connection, STATUS_SUCCESS);
 
    /* Complete all outstanding requests now */
    FlushAllQueues(Connection, Status);

@@ -206,6 +206,11 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
         }
         DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType,
                                                    FileCB->RequestedStream);
+        if (DataAttribute && DataAttribute->IsNonResident && (DataAttribute->Flags & ATTR_COMPRESSION_MASK))
+        {
+            NtfsReleaseMetadata(VolCB);
+            return FALSE;
+        }
         if (EndOffset <= PAGE_SIZE &&
             (Allocation == 0 || (DataAttribute && !DataAttribute->IsNonResident)))
         {
@@ -345,7 +350,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
             Status = NtfsFileRecordSetWriteSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream,
                                                 (ULONGLONG)FileSize, Trim ? 0 : DataAttribute->NonResident.AllocatedSize);
         }
-        else if (Trim && !DataAttribute->Flags && DataAttribute->NonResident.AllocatedSize > (ULONGLONG)FileSize &&
+        else if (Trim && !(DataAttribute->Flags & ~ATTR_COMPRESSED) && DataAttribute->NonResident.AllocatedSize > (ULONGLONG)FileSize &&
                  DataAttribute->NonResident.AllocatedSize - FileSize >=
                      (ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume))
         {
@@ -354,7 +359,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
         }
         DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
         if (NT_SUCCESS(Status) && DataAttribute)
-            Allocation = DataAttribute->IsNonResident ? (LONGLONG)NtfsAttributeGetPhysicalAllocationSize(DataAttribute)
+            Allocation = DataAttribute->IsNonResident ? NtfsGetCachedAllocation(DataAttribute)
                                                       : DataAttribute->Resident.DataLength;
         if (NT_SUCCESS(Status))
             InterlockedIncrement(&VolCB->DirGeneration);
@@ -407,13 +412,22 @@ NtfsApplyPendingArchive(_In_ PVolumeContextBlock VolCB,
 
 static
 BOOLEAN
+NtfsIsStreamCached(_In_ PFILE_OBJECT FileObject)
+{
+    PSECTION_OBJECT_POINTERS Sections = FileObject->SectionObjectPointer;
+
+    return Sections != NULL && (Sections->SharedCacheMap != NULL || Sections->DataSectionObject != NULL);
+}
+
+static
+BOOLEAN
 NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 _In_ PFileContextBlock FileCB,
                 _In_ PFILE_OBJECT FileObj,
                 _In_ PIRP Irp,
                 _In_ PVOID Buffer,
                 _In_ ULONG Length,
-                _In_ PLARGE_INTEGER ByteOffset,
+                _Inout_ PLARGE_INTEGER ByteOffset,
                 _Out_ PNTSTATUS Status)
 {
     PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(FileCB);
@@ -490,8 +504,6 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
             InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
             InterlockedExchange(&FileCB->ArchivePending, TRUE);
-            if (FileObj->Flags & FO_SYNCHRONOUS_IO)
-                FileObj->CurrentByteOffset.QuadPart = Offset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
         }
     }
@@ -524,6 +536,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     }
 
     KeLeaveCriticalRegion();
+    if (Handled)
+        *ByteOffset = Offset;
     if (Handled && NT_SUCCESS(*Status))
         NtfsUsnPostChange(VolCB, FileCB, NtfsUsnWriteReason(FileCB, Offset.QuadPart, Length, OldSize), NULL);
     return Handled;
@@ -995,12 +1009,18 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     WriteThrough = !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
                    (BooleanFlagOn(FileObj->Flags, FO_WRITE_THROUGH) || BooleanFlagOn(IrpSp->Flags, SL_WRITE_THROUGH));
     if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO | IRP_NOCACHE) &&
-        !WriteThrough && !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
+        (!WriteThrough || NtfsIsStreamCached(FileObj)) && !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
         Length != 0 &&
         RequestedType == TypeData &&
         FileObj->SectionObjectPointer != NULL &&
         NtfsCachedWrite(VolCB, FileCB, FileObj, Irp, Buffer, Length, &ByteOffset, &Status))
     {
+        if (WriteThrough && NT_SUCCESS(Status))
+            Status = NtfsFlushFileRange(VolCB, FileCB, FileObj, &ByteOffset, Length);
+        if (!NT_SUCCESS(Status))
+            Irp->IoStatus.Information = 0;
+        else if (BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
+            FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
         goto Complete;
     }
 
@@ -1060,9 +1080,7 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Length = (ULONG)(FileSize - ByteOffset.QuadPart);
     }
     else if (Length != 0 &&
-             FileObj->SectionObjectPointer != NULL &&
-             (FileObj->SectionObjectPointer->SharedCacheMap != NULL ||
-              FileObj->SectionObjectPointer->DataSectionObject != NULL))
+             NtfsIsStreamCached(FileObj))
     {
         IO_STATUS_BLOCK FlushStatus;
         LARGE_INTEGER FlushOffset = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength;

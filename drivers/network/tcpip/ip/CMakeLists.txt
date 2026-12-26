@@ -9,6 +9,8 @@ list(APPEND SOURCE
     lwip_glue/memory.c
     lwip_glue/sys_arch.c
     lwip_glue/tcp.c
+    lwip_glue/wfpreceive.c
+    lwip_glue/wfpsend.c
     network/address.c
     network/arp.c
     network/checksum.c

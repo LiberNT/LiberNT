@@ -26,9 +26,24 @@ list(APPEND SOURCE
     fpflags.c
     trig_x87.c
     startup_command_line.c
+    runtime_app_type.c
+    runtime_fmode.c
+    runtime_maxstdio.c
+    runtime_printf_count.c
+    runtime_new_handler.c
     startup_argv_config.c
     startup_environment.c
+    lowio_get_osfhandle.c
+    lowio_open_osfhandle.c
+    lowio_position.c
+    lowio_resize.c
+    lowio_open.c
+    lowio_locking.c
+    lowio_state.c
     lowio_create.c
+    locking_modes.c
+    locking_regions.c
+    locking_validation.c
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
@@ -44,8 +59,12 @@ list(APPEND SOURCE
     mbstring_ncopy.c
     mbstring_plainncopy.c
     mbstring_ncat.c
+    math_nan.c
     memset.c
     runtime_fma3.c
+    thread_begin.c
+    thread_beginex.c
+    thread_beginex_suspend.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
@@ -90,11 +109,20 @@ list(APPEND SOURCE
     wstring_collate.c
     string_xfrm.c
     wstring_xfrm.c
+    mbstring_count.c
+    mbstring_plaincount.c
+    mbstring_plainlength.c
+    mbstring_plainnlength.c
     mbstring_to_mbc.c
     mbstring_to_mbb.c
     mbstring_plaincharconv.c
     wcsupr_s.c
     complex_math.c
+    math_scale.c
+    math_internal_longdouble.c
+    math_poly_log.c
+    math_trig_internal.c
+    math_dint.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
@@ -132,6 +160,11 @@ search_lfind.c
     wctype_space_print_l.c
     wctype_mask_symbol_l.c
     wctype_case_ascii_l.c
+    ctype_symbol.c
+    ctype_isctype.c
+    ctype_locale.c
+    ctype_case.c
+    ctype_classify.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -213,6 +246,14 @@ search_lfind.c
     ../crt/_ultoa.c
     ../crt/_ltoa.c
     ../crt/_itoa.c
+    intstring_narrow32.c
+    intstring_narrow64.c
+    intstring_wide32.c
+    intstring_wide64.c
+    ../crt/fpcontrol.c
+    fpcontrol_set.c
+    fpcontrol_reset.c
+    fpcontrol_native.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
@@ -243,6 +284,9 @@ search_lfind.c
     byteswap_ushort.c
     byteswap_ulong.c
     byteswap_uint64.c
+    bit_rotate64.c
+    bit_lrotate.c
+    bit_rotate32.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
@@ -288,6 +332,10 @@ search_lfind.c
     locale_info.c
     locale_create.c
     locale_accessors.c
+    thread_locale_config.c
+    thread_locale_lock.c
+    thread_locale_current.c
+    thread_locale_wide.c
     stdio_fdopen.c
     stdio_fdopen_append.c
     stdio_fdopen_translation.c
@@ -337,6 +385,10 @@ search_lfind.c
     round_mode.c
     _ismbbtrail_l.c
     difftime64.c
+    time_measure_clock.c
+    time_measure_timespec.c
+    time_measure_ftime.c
+    time_measure_time.c
     time_mktime64.c
     time_mktime_zone.c
     time_mktime32_invalid.c
@@ -360,6 +412,10 @@ search_lfind.c
     asinh_range.c
     _ismbbgraph_l.c
     wcsicmp.c
+    wstring_casecmp.c
+    wstring_casecmp_locale.c
+    wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     nextafter.c
     strlwr_s.c
     strupr_s.c
@@ -387,6 +443,9 @@ search_lfind.c
     makepath.c
     fullpath.c
     searchenv.c
+    filesearch_narrow.c
+    filesearch_wide.c
+    filesearch_variants.c
     cwd.c
     directory.c
     environment.c
@@ -396,6 +455,10 @@ search_lfind.c
     stdio_wide_transfer.c
     stdio_buffering.c
     stdio_file_reopen.c
+    stdio_nolock_narrow.c
+    stdio_nolock_wide.c
+    stdio_nolock_fileops.c
+    stdio_lock_file.c
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
@@ -422,6 +485,15 @@ search_lfind.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdio_secure_vformat_out.c
+    stdio_secure_vformat_in.c
+    stdio_secure_counted_in.c
+    stdio_secure_vformat_out_locale.c
+    stdio_secure_vformat_in_locale.c
+    stdio_secure_counted_in_locale.c
+    stdlib_integer_locale.c
+    stdlib_numeric_locale.c
+    stdlib_simple_numeric.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c

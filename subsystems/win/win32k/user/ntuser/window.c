@@ -5466,6 +5466,7 @@ IntSetWindowDisplayAffinity(
         UserRemoveProp(pWnd, AtomDisplayAffinity, TRUE);
         return TRUE;
     }
+    IntCompositionDropChrome(pWnd);
     return UserSetProp(pWnd, AtomDisplayAffinity, (HANDLE)(ULONG_PTR)dwAffinity, TRUE);
 }
 

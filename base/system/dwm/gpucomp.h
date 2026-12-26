@@ -23,7 +23,8 @@ typedef enum _DWM_GPU_RESULT
 #ifdef __cplusplus
 extern "C"
 #endif
-void DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request);
+BOOL DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request, ULONG Content,
+                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
 BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);

@@ -17,6 +17,8 @@ typedef struct _COMPONENT_LINE
 static const COMPONENT_LINE Inf[];
 static const ULONG InfLines;
 static PCWSTR Files[3];
+static PCWSTR VersionedFile;
+static VS_FIXEDFILEINFO FixedVersion;
 HANDLE ProcessHeap;
 
 VOID WINAPI GetNativeSystemInfo(LPSYSTEM_INFO Info) { Info->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64; }
@@ -48,6 +50,35 @@ BOOL WINAPI SetupGetStringFieldW(PINFCONTEXT Context, DWORD Field, PWSTR Buffer,
     if (Field > SetupGetFieldCount(Context))
         return FALSE;
     wcscpy(Buffer, Field ? Inf[Context->Line].Fields[Field - 1] : Inf[Context->Line].Key);
+    return TRUE;
+}
+BOOL WINAPI SetupGetIntField(PINFCONTEXT Context, DWORD Field, PINT Value)
+{
+    WCHAR Text[16];
+
+    if (!SetupGetStringFieldW(Context, Field, Text, ARRAYSIZE(Text), NULL) ||
+        wcscmp(Text, L"72"))
+        return FALSE;
+    *Value = 72;
+    return TRUE;
+}
+DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR Path, LPDWORD Handle)
+{
+    return VersionedFile && !wcscmp(Path, VersionedFile) ? sizeof(FixedVersion) : 0;
+}
+BOOL WINAPI GetFileVersionInfoW(LPCWSTR Path, DWORD Handle, DWORD Size, LPVOID Data)
+{
+    if (Size != GetFileVersionInfoSizeW(Path, NULL))
+        return FALSE;
+    memcpy(Data, &FixedVersion, Size);
+    return TRUE;
+}
+BOOL WINAPI VerQueryValueW(LPCVOID Data, LPCWSTR Entry, LPVOID *Value, PUINT Size)
+{
+    if (wcscmp(Entry, L"\\"))
+        return FALSE;
+    *Value = (LPVOID)Data;
+    *Size = sizeof(FixedVersion);
     return TRUE;
 }
 DWORD WINAPI GetFileAttributesW(LPCWSTR Path)

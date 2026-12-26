@@ -20,6 +20,8 @@ ULONG IopNumberDeviceNodes = 0;
 LIST_ENTRY PpDeviceReferenceTable;
 KGUARDED_MUTEX PpDeviceReferenceTableLock;
 
+#define PI_MAX_SERVICE_NAME 256
+
 /* PRIVATE DATA ***************************************************************/
 
 static const CHAR *IopDevNodeStateNames[] =
@@ -370,10 +372,11 @@ PiClearSafeRemovalRequired(
     ZwClose(InstanceKey);
 }
 
+static
 VOID
-NTAPI
-PiUpdateServiceEnum(
-    _In_ PDEVICE_NODE DeviceNode,
+PiUpdateServiceEnumEntry(
+    _In_ PCUNICODE_STRING ServiceName,
+    _In_ PCUNICODE_STRING InstancePath,
     _In_ BOOLEAN Add)
 {
     static const WCHAR ServicesPath[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
@@ -387,20 +390,21 @@ PiUpdateServiceEnum(
 
     PAGED_CODE();
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(DeviceNode != NULL);
+    ASSERT((ServiceName->Length % sizeof(WCHAR)) == 0);
+    ASSERT((InstancePath->Length % sizeof(WCHAR)) == 0);
 
-    if (DeviceNode->ServiceName.Length == 0 || DeviceNode->InstancePath.Length == 0) return;
+    if (ServiceName->Length == 0 || ServiceName->Length > PI_MAX_SERVICE_NAME * sizeof(WCHAR) || InstancePath->Length == 0) return;
 
-    KeyName.MaximumLength = (USHORT)(sizeof(ServicesPath) + DeviceNode->ServiceName.Length + sizeof(L"\\Enum"));
+    KeyName.MaximumLength = (USHORT)(sizeof(ServicesPath) + ServiceName->Length + sizeof(L"\\Enum"));
     KeyName.Length = 0;
     KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyName.MaximumLength, TAG_IO);
     if (KeyName.Buffer == NULL) return;
     RtlAppendUnicodeToString(&KeyName, ServicesPath);
-    RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->ServiceName);
+    RtlAppendUnicodeStringToString(&KeyName, ServiceName);
     RtlAppendUnicodeToString(&KeyName, L"\\Enum");
 
-    for (i = 0; i < DeviceNode->ServiceName.Length / sizeof(WCHAR); i++)
-        Hash = Hash * 31 + RtlUpcaseUnicodeChar(DeviceNode->ServiceName.Buffer[i]);
+    for (i = 0; i < ServiceName->Length / sizeof(WCHAR); i++)
+        Hash = Hash * 31 + RtlUpcaseUnicodeChar(ServiceName->Buffer[i]);
     Lock = &IopServiceEnumLocks[Hash % IOP_SERVICE_ENUM_LOCK_COUNT];
     KeWaitForSingleObject(Lock, Executive, KernelMode, FALSE, NULL);
 
@@ -434,7 +438,7 @@ PiUpdateServiceEnum(
             while (Listed.Length >= sizeof(WCHAR) && Listed.Buffer[Listed.Length / sizeof(WCHAR) - 1] == UNICODE_NULL)
                 Listed.Length -= sizeof(WCHAR);
             Listed.MaximumLength = Listed.Length;
-            if (RtlEqualUnicodeString(&Listed, &DeviceNode->InstancePath, TRUE)) Found = Index;
+            if (RtlEqualUnicodeString(&Listed, InstancePath, TRUE)) Found = Index;
         }
         ExFreePool(Information);
     }
@@ -446,8 +450,8 @@ PiUpdateServiceEnum(
     {
         RtlStringCbPrintfW(IndexBuffer, sizeof(IndexBuffer), L"%lu", Count);
         RtlInitUnicodeString(&ValueName, IndexBuffer);
-        Status = ZwSetValueKey(EnumKey, &ValueName, 0, REG_SZ, DeviceNode->InstancePath.Buffer,
-                               DeviceNode->InstancePath.Length + sizeof(WCHAR));
+        Status = ZwSetValueKey(EnumKey, &ValueName, 0, REG_SZ, InstancePath->Buffer,
+                               InstancePath->Length + sizeof(WCHAR));
         if (NT_SUCCESS(Status))
         {
             Count++;
@@ -478,6 +482,64 @@ PiUpdateServiceEnum(
 
     ZwClose(EnumKey);
     KeReleaseMutex(Lock, FALSE);
+}
+
+static
+VOID
+PiUpdateFilterEnum(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ PCUNICODE_STRING InstancePath,
+    _In_ BOOLEAN Add)
+{
+    PKEY_VALUE_FULL_INFORMATION Information = NULL;
+    PUNICODE_STRING Filters = NULL;
+    ULONG FilterCount = 0, Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = IopGetRegistryValue(Key, (PWSTR)ValueName, &Information);
+    if (!NT_SUCCESS(Status)) return;
+
+    Status = PnpRegMultiSzToUnicodeStrings(Information, &Filters, &FilterCount);
+    ExFreePool(Information);
+    if (!NT_SUCCESS(Status)) return;
+
+    for (Index = 0; Index < FilterCount; Index++)
+        PiUpdateServiceEnumEntry(&Filters[Index], InstancePath, Add);
+
+    PnpFreeUnicodeStringList(Filters, FilterCount);
+}
+
+/* A device is listed below every driver of its stack, the filters as well as the function driver */
+VOID
+NTAPI
+PiUpdateServiceEnum(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN Add)
+{
+    HANDLE InstanceKey, ClassKey;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode != NULL);
+
+    PiUpdateServiceEnumEntry(&DeviceNode->ServiceName, &DeviceNode->InstancePath, Add);
+
+    if (DeviceNode->PhysicalDeviceObject == NULL) return;
+    if (!NT_SUCCESS(PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_READ))) return;
+
+    PiUpdateFilterEnum(InstanceKey, L"LowerFilters", &DeviceNode->InstancePath, Add);
+    PiUpdateFilterEnum(InstanceKey, L"UpperFilters", &DeviceNode->InstancePath, Add);
+
+    ClassKey = PiOpenDeviceClassKey(InstanceKey);
+    if (ClassKey != NULL)
+    {
+        PiUpdateFilterEnum(ClassKey, L"LowerFilters", &DeviceNode->InstancePath, Add);
+        PiUpdateFilterEnum(ClassKey, L"UpperFilters", &DeviceNode->InstancePath, Add);
+        ZwClose(ClassKey);
+    }
+    ZwClose(InstanceKey);
 }
 
 PNP_DEVNODE_STATE

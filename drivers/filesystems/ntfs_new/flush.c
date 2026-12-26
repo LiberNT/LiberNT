@@ -114,7 +114,9 @@ NtfsCommitFileRange(_In_ PVolumeContextBlock VolCB,
 static
 NTSTATUS
 NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
-                      _Inout_ PFileContextBlock FileCB)
+                      _Inout_ PFileContextBlock FileCB,
+                      _In_ ULONGLONG DataOffset,
+                      _In_ ULONGLONG DataLength)
 {
     ULONGLONG Allocation = 0;
     ULONGLONG Offset = 0;
@@ -138,9 +140,19 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
                                                               FileCB->RequestedType,
                                                               FileCB->RequestedStream);
             if (!Attribute)
+            {
                 Length = 0;
+            }
             else if (Attribute->IsNonResident)
+            {
                 StreamBytes = Attribute->NonResident.AllocatedSize;
+                /* The clusters of a compressed range are at the start of its compression unit */
+                if (Attribute->Flags & ATTR_COMPRESSION_MASK)
+                {
+                    DataOffset = 0;
+                    DataLength = StreamBytes;
+                }
+            }
         }
         else
         {
@@ -153,7 +165,9 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
         return STATUS_VOLUME_DISMOUNTED;
     if (Length)
     {
-        Status = NtfsFlushStatus(VolCB, NtfsCommitFileRange(VolCB, FileCB, 0, StreamBytes));
+        Status = DataOffset >= StreamBytes ? STATUS_SUCCESS :
+                 NtfsCommitFileRange(VolCB, FileCB, DataOffset, min(DataLength, StreamBytes - DataOffset));
+        Status = NtfsFlushStatus(VolCB, Status);
         if (!NT_SUCCESS(Status))
             return Status;
         return NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, Length);
@@ -164,6 +178,52 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
     {
         FileCB->RecordFlushArmed = TRUE;
         FileCB->FlushedAllocation = Allocation;
+    }
+    return Status;
+}
+
+/* The data of the range, or of the whole file without one, and everything that is needed to find it on the disk */
+NTSTATUS
+NtfsFlushFileRange(_In_ PVolumeContextBlock VolCB,
+                   _Inout_ PFileContextBlock FileCB,
+                   _In_ PFILE_OBJECT FileObject,
+                   _In_opt_ PLARGE_INTEGER Offset,
+                   _In_ ULONG Length)
+{
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Offset || (Offset->QuadPart >= 0 && Length != 0));
+
+    /* Hold the file still so no new data lands while its pages are written. */
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+
+    Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && FileObject->SectionObjectPointer)
+    {
+        CcFlushCache(FileObject->SectionObjectPointer, Offset, Offset ? Length : 0, &IoStatus);
+        Status = NtfsFlushStatus(VolCB, IoStatus.Status);
+    }
+    if (NT_SUCCESS(Status))
+        Status = NtfsFlushStatus(VolCB, NtfsPersistPendingSize(VolCB, FileCB, FALSE));
+    if (NT_SUCCESS(Status) && ReadAcquire(&FileCB->ArchivePending))
+        Status = NtfsFlushStatus(VolCB, NtfsApplyPendingArchive(VolCB, FileCB));
+
+    /* Metadata the library is holding back has to reach the disk too. */
+    if (NT_SUCCESS(Status))
+        Status = NtfsFlushFileMetadata(VolCB, FileCB, Offset ? Offset->QuadPart : 0, Offset ? Length : MAXULONGLONG);
+
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    KeLeaveCriticalRegion();
+    Status = NtfsFlushStatus(VolCB, Status);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+        /* A write-through write succeeds on Windows 11 when only the disk refuses to empty its cache */
+        if (Offset && !NT_SUCCESS(Status))
+            Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
     }
     return Status;
 }
@@ -183,8 +243,6 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
     PVolumeContextBlock VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    IO_STATUS_BLOCK IoStatus;
-    BOOLEAN WriteAcquired = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
     if (!FileCB)
@@ -205,6 +263,9 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         KeEnterCriticalRegion();
         Status = NtfsFlushVolume(VolCB, FALSE);
         KeLeaveCriticalRegion();
+        Status = NtfsFlushStatus(VolCB, Status);
+        if (NT_SUCCESS(Status))
+            Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
         goto Complete;
     }
 
@@ -214,36 +275,10 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_VOLUME_DISMOUNTED;
         goto Complete;
     }
-    WriteAcquired = TRUE;
-
-    /* Hold the file still so no new data lands while its pages are written. */
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-
-    Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status) && FileObject->SectionObjectPointer)
-    {
-        CcFlushCache(FileObject->SectionObjectPointer, NULL, 0, &IoStatus);
-        Status = NtfsFlushStatus(VolCB, IoStatus.Status);
-    }
-    if (NT_SUCCESS(Status))
-        Status = NtfsFlushStatus(VolCB, NtfsPersistPendingSize(VolCB, FileCB, FALSE));
-    if (NT_SUCCESS(Status) && ReadAcquire(&FileCB->ArchivePending))
-        Status = NtfsFlushStatus(VolCB, NtfsApplyPendingArchive(VolCB, FileCB));
-
-    /* Metadata the library is holding back has to reach the disk too. */
-    if (NT_SUCCESS(Status))
-        Status = NtfsFlushFileMetadata(VolCB, FileCB);
-
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
+    Status = NtfsFlushFileRange(VolCB, FileCB, FileObject, NULL, 0);
+    ExReleaseRundownProtection(&VolCB->FileWrites);
 
 Complete:
-    Status = NtfsFlushStatus(VolCB, Status);
-    if (NT_SUCCESS(Status))
-        Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
-    if (WriteAcquired)
-        ExReleaseRundownProtection(&VolCB->FileWrites);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);

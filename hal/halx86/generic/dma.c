@@ -1364,6 +1364,61 @@ typedef struct _SCATTER_GATHER_CONTEXT {
 // FIXME: This value needs to be calculated at runtime
 #define MAX_SG_ELEMENTS 0x30
 
+/* CurrentVa selects the first byte. Subsequent MDLs need not be adjacent. */
+static PMDL
+HalpSgStart(PMDL Mdl, PUCHAR CurrentVa)
+{
+    while (Mdl)
+    {
+        ULONG_PTR Offset = (ULONG_PTR)CurrentVa - (ULONG_PTR)MmGetMdlVirtualAddress(Mdl);
+        if (Offset < MmGetMdlByteCount(Mdl))
+            break;
+        Mdl = Mdl->Next;
+    }
+    return Mdl;
+}
+
+static ULONG
+HalpSgRemaining(PMDL Mdl, PUCHAR CurrentVa)
+{
+    ULONG_PTR Offset = (ULONG_PTR)CurrentVa - (ULONG_PTR)MmGetMdlVirtualAddress(Mdl);
+
+    ASSERT(Offset < MmGetMdlByteCount(Mdl));
+    return MmGetMdlByteCount(Mdl) - (ULONG)Offset;
+}
+
+/* Replay the same MDL and register boundaries when flushing the list. */
+static VOID
+HalpSgAdvance(PMDL *Mdl, PUCHAR *CurrentVa, PVOID *MapRegisterBase, ULONG Bytes)
+{
+    ULONG Remaining = HalpSgRemaining(*Mdl, *CurrentVa);
+
+    ASSERT(Bytes > 0 && Bytes <= Remaining);
+    if ((ULONG_PTR)*MapRegisterBase & MAP_BASE_SW_SG)
+    {
+        /* Software S/G can consume the whole span in one bounce buffer.
+         * Its counter is a sentinel in that case, not a running offset. */
+        ULONG Pages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(*CurrentVa, Bytes);
+        PROS_MAP_REGISTER_ENTRY Base = (PROS_MAP_REGISTER_ENTRY)
+            ((ULONG_PTR)*MapRegisterBase & ~MAP_BASE_SW_SG);
+
+        *MapRegisterBase = (PVOID)((ULONG_PTR)(Base + Pages) | MAP_BASE_SW_SG);
+    }
+
+    if (Bytes < Remaining)
+    {
+        *CurrentVa += Bytes;
+        return;
+    }
+
+    do
+    {
+        *Mdl = (*Mdl)->Next;
+    } while (*Mdl && !MmGetMdlByteCount(*Mdl));
+    if (*Mdl)
+        *CurrentVa = MmGetMdlVirtualAddress(*Mdl);
+}
+
 IO_ALLOCATION_ACTION
 NTAPI
 HalpScatterGatherAdapterControl(IN PDEVICE_OBJECT DeviceObject,
@@ -1377,6 +1432,7 @@ HalpScatterGatherAdapterControl(IN PDEVICE_OBJECT DeviceObject,
 	PSCATTER_GATHER_ELEMENT TempElements;
 	ULONG ElementCount = 0, RemainingLength = AdapterControlContext->Length;
 	PUCHAR CurrentVa = AdapterControlContext->CurrentVa;
+    PMDL Mdl = AdapterControlContext->Mdl;
     ULONG Est_SG_Elements = max(AdapterControlContext->MapRegisterCount, 1);
 
 	/* Store the map register base for later in HalPutScatterGatherList */
@@ -1395,14 +1451,15 @@ HalpScatterGatherAdapterControl(IN PDEVICE_OBJECT DeviceObject,
 
 	while (RemainingLength > 0 && ElementCount < Est_SG_Elements)
 	{
-	    TempElements[ElementCount].Length = RemainingLength;
-		TempElements[ElementCount].Reserved = 0;
-	    TempElements[ElementCount].Address = IoMapTransfer(AdapterObject,
-		                                                   AdapterControlContext->Mdl,
-														   MapRegisterBase,
-														   CurrentVa + (AdapterControlContext->Length - RemainingLength),
-														   &TempElements[ElementCount].Length,
-														   AdapterControlContext->WriteToDevice);
+        ULONG Available = HalpSgRemaining(Mdl, CurrentVa);
+        TempElements[ElementCount].Length = min(Available, RemainingLength);
+        TempElements[ElementCount].Reserved = 0;
+        TempElements[ElementCount].Address = IoMapTransfer(AdapterObject,
+                                                          Mdl,
+                                                          MapRegisterBase,
+                                                          CurrentVa,
+                                                          &TempElements[ElementCount].Length,
+                                                          AdapterControlContext->WriteToDevice);
 		if (TempElements[ElementCount].Length == 0)
 			break;
 
@@ -1411,7 +1468,9 @@ HalpScatterGatherAdapterControl(IN PDEVICE_OBJECT DeviceObject,
 				TempElements[ElementCount].Length);
 
 		ASSERT(TempElements[ElementCount].Length <= RemainingLength);
-		RemainingLength -= TempElements[ElementCount].Length;
+        RemainingLength -= TempElements[ElementCount].Length;
+        if (RemainingLength)
+            HalpSgAdvance(&Mdl, &CurrentVa, &MapRegisterBase, TempElements[ElementCount].Length);
 		ElementCount++;
 	}
 
@@ -1554,6 +1613,9 @@ HalpFindMapRegisterEntryForLogicalAddress(
 						 IN BOOLEAN WriteToDevice)
 {
     PSCATTER_GATHER_CONTEXT AdapterControlContext = (PSCATTER_GATHER_CONTEXT)ScatterGather->Reserved;
+    PMDL Mdl = AdapterControlContext->Mdl;
+    PUCHAR CurrentVa = AdapterControlContext->CurrentVa;
+    PVOID MapRegisterBase = AdapterControlContext->MapRegisterBase;
     PROS_MAP_REGISTER_ENTRY RealMapRegisterBase;
     ULONG_PTR MapRegisterFlags;
 	ULONG i;
@@ -1566,7 +1628,7 @@ HalpFindMapRegisterEntryForLogicalAddress(
 
 	for (i = 0; i < ScatterGather->NumberOfElements; i++)
 	{
-        PVOID FlushMapRegisterBase = AdapterControlContext->MapRegisterBase;
+        PVOID FlushMapRegisterBase = MapRegisterBase;
 
         if (!(MapRegisterFlags & MAP_BASE_SW_SG) &&
             RealMapRegisterBase != NULL &&
@@ -1584,13 +1646,14 @@ HalpFindMapRegisterEntryForLogicalAddress(
             }
         }
 
-		 IoFlushAdapterBuffers(AdapterObject,
-		                       AdapterControlContext->Mdl,
-							   FlushMapRegisterBase,
-							   AdapterControlContext->CurrentVa,
-							   ScatterGather->Elements[i].Length,
-							   AdapterControlContext->WriteToDevice);
-		 AdapterControlContext->CurrentVa += ScatterGather->Elements[i].Length;
+        IoFlushAdapterBuffers(AdapterObject,
+                              Mdl,
+                              FlushMapRegisterBase,
+                              CurrentVa,
+                              ScatterGather->Elements[i].Length,
+                              AdapterControlContext->WriteToDevice);
+        if (i + 1 < ScatterGather->NumberOfElements)
+            HalpSgAdvance(&Mdl, &CurrentVa, &MapRegisterBase, ScatterGather->Elements[i].Length);
 	}
 
 	IoFreeMapRegisters(AdapterObject,
@@ -1623,39 +1686,25 @@ HalCalculateScatterGatherListSize(
 
     if (Mdl != NULL)
     {
-        /* Worst-case page span from CurrentVa across the MDL chain */
-        PMDL CurrentMdl = Mdl;
-        ULONG Remaining = Length;
-        ULONG_PTR Va = (ULONG_PTR)CurrentVa;
-        ULONG_PTR MdlVa;
-        ULONG MdlBytes;
+        PUCHAR Va = CurrentVa;
+        PVOID NoRegisters = NULL;
 
+        Mdl = HalpSgStart(Mdl, Va);
         NumberOfMapRegisters = 0;
-        while (CurrentMdl != NULL && Remaining != 0)
+        while (Length)
         {
-            MdlVa = (ULONG_PTR)MmGetMdlVirtualAddress(CurrentMdl);
-            MdlBytes = MmGetMdlByteCount(CurrentMdl);
+            ULONG Bytes;
 
-            if (Va >= MdlVa && Va < MdlVa + MdlBytes)
-            {
-                ULONG ByteCount = MdlBytes - (ULONG)(Va - MdlVa);
-
-                if (ByteCount > Remaining) ByteCount = Remaining;
-                NumberOfMapRegisters +=
-                    (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(Va, ByteCount);
-                Remaining -= ByteCount;
-                Va = 0; /* continue at the start of the next MDL */
-            }
-
-            CurrentMdl = CurrentMdl->Next;
-            if (CurrentMdl != NULL && Va == 0)
-                Va = (ULONG_PTR)MmGetMdlVirtualAddress(CurrentMdl);
+            if (!Mdl)
+                return STATUS_INVALID_PARAMETER;
+            Bytes = HalpSgRemaining(Mdl, Va);
+            if (Bytes > Length)
+                Bytes = Length;
+            NumberOfMapRegisters += (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(Va, Bytes);
+            Length -= Bytes;
+            if (Length)
+                HalpSgAdvance(&Mdl, &Va, &NoRegisters, Bytes);
         }
-
-        /* Unmatched CurrentVa or short chain: fall back to a flat estimate */
-        if (Remaining != 0)
-            NumberOfMapRegisters +=
-                (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(CurrentVa, Remaining);
     }
     else
     {
@@ -1724,6 +1773,10 @@ HalBuildScatterGatherList(
     ULONG SgSize, NumberOfMapRegisters;
     PSCATTER_GATHER_CONTEXT ScatterGatherContext;
     BOOLEAN UsingUserBuffer;
+
+    Mdl = HalpSgStart(Mdl, CurrentVa);
+    if (!Mdl || !Length)
+        return STATUS_INVALID_PARAMETER;
 
     Status = HalCalculateScatterGatherListSize(AdapterObject,
                                                Mdl,

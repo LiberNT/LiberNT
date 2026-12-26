@@ -100,13 +100,13 @@ int fgetcSocket(int s)
        if (total == SOCKET_ERROR)
      {
        total = 0;
-       return ERROR;
+       return EOF;
      }
 
        if (total == 0)
      return EOF;
      }
-   return buffer[index++];
+   return (unsigned char)buffer[index++];
 }
 
 #endif

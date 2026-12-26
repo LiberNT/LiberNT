@@ -68,6 +68,10 @@ extern "C" int WINAPI GetDateFormatW(LCID Locale, DWORD Flags, const SYSTEMTIME 
     return 0;
 }
 
+VOID PlasmaClock_UpdateDate(const SYSTEMTIME &)
+{
+}
+
 UINT TrayNotifications_GetUnread(VOID)
 {
     return 0;

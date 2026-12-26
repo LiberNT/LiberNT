@@ -3126,17 +3126,22 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
         if (!nAreas)
             rcAreas[nAreas++] = rcClient;
 
-        RECT requested = rcBounds;
-        OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
-        for (UINT i = 0; i < nAreas; ++i)
+        /* A free point can snap onto an occupied cell. Only free positioning
+         * can use the drop coordinates without checking the grid below. */
+        if (_GetSnapToGrid() != S_OK)
         {
-            const RECT &area = rcAreas[i];
-            if (requested.left >= area.left && requested.top >= area.top &&
-                requested.right <= area.right && requested.bottom <= area.bottom)
+            RECT requested = rcBounds;
+            OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
+            for (UINT i = 0; i < nAreas; ++i)
             {
-                POINT position = *desired;
-                m_ListView.SetItemPosition(nItem, &position);
-                return;
+                const RECT &area = rcAreas[i];
+                if (requested.left >= area.left && requested.top >= area.top &&
+                    requested.right <= area.right && requested.bottom <= area.bottom)
+                {
+                    POINT position = *desired;
+                    m_ListView.SetItemPosition(nItem, &position);
+                    return;
+                }
             }
         }
 

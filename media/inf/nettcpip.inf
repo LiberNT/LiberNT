@@ -581,6 +581,7 @@ DNSCLIENT_DESC = "快取本地 DNS 查詢的服務"
 DHCPCLIENT_NAME = "DHCP 用戶端"
 DHCPCLIENT_DESC = "嘗試從可用的 DHCP 伺服器中自動取得網路設定"
 TCPIP_DEF = "傳輸控制協議 / 互聯網協議"
+ReactOS = "LiberNT 專案"
 
 [Strings.040c]
 MS_TCPIP.DisplayName = "Protocole Internet Version 4 (TCP/IPv4)"
@@ -616,11 +617,12 @@ TCPIP_DEF = "Aktarım Denetim Protokolü/Genel Ağ Protokolü"
 
 [Strings.0804]
 MS_TCPIP.DisplayName = "Internet 协议版本 4 (TCP/IPv4)"
-DNSCLIENT_NAME = "DNS Client"
+DNSCLIENT_NAME = "DNS 客户端"
 DNSCLIENT_DESC = "本地 DNS 查询缓存服务"
-DHCPCLIENT_NAME = "DHCP Client"
+DHCPCLIENT_NAME = "DHCP 客户端"
 DHCPCLIENT_DESC = "尝试从可用的 DHCP 服务器自动获取网络设置"
 TCPIP_DEF = "传输控制协议 / Internet 协议"
+ReactOS = "LiberNT 项目"
 
 [Strings.0816]
 MS_TCPIP.DisplayName = "Internet Protocol Version 4 (TCP/IPv4)"

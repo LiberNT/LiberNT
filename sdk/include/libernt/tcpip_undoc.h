@@ -116,6 +116,14 @@ typedef struct _IP4_INTERFACE_INFO
     ULONG PhysicalMedium;
 } IP4_INTERFACE_INFO, *PIP4_INTERFACE_INFO;
 
+/* Optional IOCTL_IP_QUERY_INTERFACE output. The input and SET layout stay unchanged. */
+typedef struct _IP4_INTERFACE_INFO_EX
+{
+    IP4_INTERFACE_INFO Base;
+    ULONG64 InOctets;
+    ULONG64 OutOctets;
+} IP4_INTERFACE_INFO_EX, *PIP4_INTERFACE_INFO_EX;
+
 typedef struct _IP_BEST_SOURCE
 {
     ULONG Destination;

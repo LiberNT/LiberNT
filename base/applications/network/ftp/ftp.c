@@ -373,10 +373,13 @@ getreply(int expecteof)
 			if (dig > 4 && pflag == 1 && isdigit(c))
 				pflag = 2;
 			if (pflag == 2) {
-				if (c != '\r' && c != ')')
-					*pt++ = c;
-				else {
+				if (c == '\r' || c == ')') {
 					*pt = '\0';
+					pflag = 3;
+				} else if (pt < &pasv[sizeof(pasv) - 1]) {
+					*pt++ = c;
+				} else {
+					pasv[0] = '\0';
 					pflag = 3;
 				}
 			}
@@ -389,6 +392,10 @@ getreply(int expecteof)
 				n = c;
 			if (cp < &reply_string[sizeof(reply_string) - 1])
 				*cp++ = c;
+		}
+		if (pflag == 2) {
+			*pt = '\0';
+			pflag = 3;
 		}
 		if (verbose > 0 || (verbose > -1 && n == '5')) {
 			(void) putchar(c);

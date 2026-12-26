@@ -1572,6 +1572,59 @@ static LSTATUS matches_device_property( HKEY hkey, struct device *dev, const DEV
     return wcsicmp( buffer, value ) ? ERROR_NO_MATCH : ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* ERROR_NO_MATCH when neither filter list of the key names the service */
+static LSTATUS matches_filters( HKEY hkey, const WCHAR *service )
+{
+    static const WCHAR *const values[] = { L"UpperFilters", L"LowerFilters" };
+
+    for (UINT i = 0; i < ARRAY_SIZE(values); i++)
+    {
+        WCHAR *list = NULL, *name;
+        DWORD size = 0;
+        LSTATUS err;
+
+        while ((!(err = RegGetValueW( hkey, NULL, values[i], RRF_RT_REG_MULTI_SZ, NULL, list, &size )) && !list) || err == ERROR_MORE_DATA)
+        {
+            free( list );
+            if (!(list = calloc( 1, size + 2 * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+        }
+
+        if (!err && list)
+        {
+            for (name = list; *name; name += wcslen( name ) + 1)
+            {
+                if (wcsicmp( name, service )) continue;
+                free( list );
+                return ERROR_SUCCESS;
+            }
+        }
+        free( list );
+    }
+
+    return ERROR_NO_MATCH;
+}
+
+/* a device belongs to its function driver and to every filter driver registered for it or for its class */
+static LSTATUS matches_device_service( HKEY hkey, struct device *dev, const WCHAR *service )
+{
+    WCHAR guid[39];
+    DWORD size = sizeof(guid);
+    HKEY root, class_key;
+    LSTATUS err;
+
+    if ((err = matches_device_property( hkey, dev, &DEVPKEY_Device_Service, service )) != ERROR_NO_MATCH) return err;
+    if ((err = matches_filters( hkey, service )) != ERROR_NO_MATCH) return err;
+    if (RegGetValueW( hkey, NULL, L"ClassGUID", RRF_RT_REG_SZ, NULL, guid, &size )) return ERROR_NO_MATCH;
+
+    root = cache_root_key( HKEY_LOCAL_MACHINE, control_classW, NULL );
+    if (root == (HKEY)-1 || open_key( root, guid, KEY_QUERY_VALUE, TRUE, &class_key )) return ERROR_NO_MATCH;
+    err = matches_filters( class_key, service );
+    RegCloseKey( class_key );
+    return err;
+}
+#endif
+
 static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPROPKEY *key, const WCHAR *value,
                                       BOOL all, enum_objects_cb callback, void *context )
 {
@@ -1582,7 +1635,12 @@ static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPR
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, dev->instance, ARRAY_SIZE(dev->instance) )); i++)
     {
         if ((err = open_key( root, dev->instance, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, TRUE, &hkey ))) break;
+#ifdef __LIBERNT__
+        err = key == &DEVPKEY_Device_Service ? matches_device_service( hkey, dev, value ) : matches_device_property( hkey, dev, key, value );
+        if (err == ERROR_NO_MATCH) err = ERROR_SUCCESS;
+#else
         if ((err = matches_device_property( hkey, dev, key, value )) == ERROR_NO_MATCH) err = ERROR_SUCCESS;
+#endif
         else if (!err)
         {
             WCHAR path[MAX_PATH];
