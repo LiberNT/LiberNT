@@ -336,6 +336,10 @@ if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
 endif()
 
+if(BUILD_TESTING AND CMAKE_HOST_WIN32)
+    add_subdirectory(oleaut32/icon-cache)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_MSADO15)
     add_subdirectory(msado15)
 endif()

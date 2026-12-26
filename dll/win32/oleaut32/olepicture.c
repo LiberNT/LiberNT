@@ -2379,7 +2379,11 @@ static HRESULT WINAPI OLEPictureImpl_SaveAsFile(IPicture *iface,
         {
             if (!serializeIcon(This->desc.icon.hicon, &data, &data_size))
                 return E_FAIL;
+#ifdef __LIBERNT__
+            free(This->data);
+#else
             HeapFree(GetProcessHeap(), 0, This->data);
+#endif
             This->data = data;
             This->datalen = data_size;
         }
