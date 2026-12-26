@@ -32,7 +32,7 @@ Arm64EnsureEl1EntryState:
     mrs x0, CurrentEL
     lsr x0, x0, #2
     cmp x0, #1
-    b.eq 2f
+    b.eq .Lloader_el1_fp
     cmp x0, #2
     b.ne 1f
 
@@ -118,6 +118,34 @@ el2_common:
 .Lloader_cptr_e2h0:
     msr cptr_el2, x1
     msr hstr_el2, xzr
+
+    /*
+     * Base FP/SIMD is part of the EL1 ABI. Enable CPACR_EL1.FPEN=0b11 and
+     * clear ZEN/SMEN at EL1 even when firmware left FPEN=0.
+     *
+     * At EL2 with HCR_EL2.E2H=1 (the VHE path above), CPACR_EL1 accesses
+     * CPTR_EL2 instead of the real EL1 register. Use CPACR_EL12 via its
+     * encoding for the actual CPACR_EL1 in that case.
+     */
+.Lloader_cpacr_start:
+    mov x1, #3
+    tbnz x5, #34, .Lloader_cpacr_e2h
+    mrs x2, cpacr_el1
+    orr x2, x2, x1, lsl #20
+    bic x2, x2, x1, lsl #16
+    bic x2, x2, x1, lsl #24
+    msr cpacr_el1, x2
+    b .Lloader_cpacr_done
+.Lloader_cpacr_e2h:
+    mrs x2, S3_5_C1_C0_2
+    orr x2, x2, x1, lsl #20
+    bic x2, x2, x1, lsl #16
+    bic x2, x2, x1, lsl #24
+    msr S3_5_C1_C0_2, x2
+.Lloader_cpacr_done:
+    isb
+.Lloader_cpacr_end:
+
     tbz x5, #34, .Lloader_vm_timer_done
     mrs x4, midr_el1
     ubfx x4, x4, #24, #8
@@ -151,6 +179,22 @@ el2_common:
     msr elr_el2, x1
     isb
     eret
+
+/*
+ * Direct EL1 entry: the loader can be entered at EL1 (for example as a UEFI
+ * application on firmware that runs at EL1). Apply the same base FP/SIMD
+ * guarantee here so a firmware FPEN=0 cannot trap the first NEON instruction.
+ */
+.Lloader_el1_fp:
+    mov x1, #3
+    mrs x2, cpacr_el1
+    orr x2, x2, x1, lsl #20
+    bic x2, x2, x1, lsl #16
+    bic x2, x2, x1, lsl #24
+    msr cpacr_el1, x2
+    isb
+.Lloader_el1_fp_end:
+    b 2f
 
 1:
     /* Unsupported EL (e.g. EL3) – just align stack and return */
