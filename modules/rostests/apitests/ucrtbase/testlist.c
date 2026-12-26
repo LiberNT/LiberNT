@@ -54,17 +54,21 @@ extern void func_filemeta_fstat(void);
 extern void func_filemeta_access(void);
 extern void func_filemeta_chmod(void);
 extern void func_stdio_format_out(void);
+extern void func_stdio_printf(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
 extern void func_stdio_fdopen_translation(void);
 extern void func_printfa(void);
 extern void func_stdio_wformat_out(void);
+extern void func_stdio_wprintf(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
 extern void func_stdio_secure_vformat_out(void);
+extern void func_stdio_printf_secure(void);
 extern void func_stdio_secure_vformat_in(void);
+extern void func_stdio_wprintf_secure(void);
 extern void func_stdio_secure_counted_in(void);
 extern void func_stdio_secure_vformat_out_locale(void);
 extern void func_stdio_secure_vformat_in_locale(void);
@@ -1064,14 +1068,18 @@ const struct test winetest_testlist[] =
     { "filemeta_access", func_filemeta_access },
     { "filemeta_chmod", func_filemeta_chmod },
     { "stdio_format_out", func_stdio_format_out },
+    { "stdio_printf", func_stdio_printf },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
     { "stdio_wformat_out", func_stdio_wformat_out },
+    { "stdio_wprintf", func_stdio_wprintf },
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
     { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
+    { "stdio_printf_secure", func_stdio_printf_secure },
     { "stdio_secure_vformat_in", func_stdio_secure_vformat_in },
+    { "stdio_wprintf_secure", func_stdio_wprintf_secure },
     { "stdio_secure_counted_in", func_stdio_secure_counted_in },
     { "stdio_secure_vformat_out_locale", func_stdio_secure_vformat_out_locale },
     { "stdio_secure_vformat_in_locale", func_stdio_secure_vformat_in_locale },

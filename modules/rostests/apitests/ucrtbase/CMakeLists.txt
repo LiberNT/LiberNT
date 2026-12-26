@@ -479,14 +479,18 @@ search_lfind.c
     filemeta_access.c
     filemeta_chmod.c
     stdio_format_out.c
+    stdio_printf.c
     stdio_format_in.c
     printfa.c
     stdio_wformat_out.c
+    stdio_wprintf.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
     stdio_secure_vformat_out.c
+    stdio_printf_secure.c
     stdio_secure_vformat_in.c
+    stdio_wprintf_secure.c
     stdio_secure_counted_in.c
     stdio_secure_vformat_out_locale.c
     stdio_secure_vformat_in_locale.c
