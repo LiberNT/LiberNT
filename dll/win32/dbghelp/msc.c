@@ -4235,10 +4235,46 @@ typedef struct _FPO_DATA
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void msc_copy_debug_name(WCHAR* target, unsigned count, const void* name, DWORD size, BOOL unicode)
+{
+    memset(target, 0, count * sizeof(target[0]));
+    if (unicode)
+    {
+        const WCHAR* source = name;
+        unsigned i;
+
+        for (i = 0; i < count - 1 && i < size / sizeof(source[0]) && source[i]; i++)
+            target[i] = source[i];
+    }
+    else
+    {
+        const char* end = memchr(name, '\0', size);
+        DWORD length = end ? end - (const char*)name : size;
+        WCHAR converted[4 * (MAX_PATH + 1)];
+        unsigned used = 0;
+
+        if (length)
+            used = MultiByteToWideChar(CP_ACP, 0, name, min(length, ARRAY_SIZE(converted)), converted, ARRAY_SIZE(converted));
+        if (used > count - 1) used = count - 1;
+        if (used && IS_HIGH_SURROGATE(converted[used - 1])) used--;
+        memcpy(target, converted, used * sizeof(converted[0]));
+    }
+}
+
+DWORD msc_get_file_indexinfo(void* image, DWORD size, const IMAGE_DEBUG_DIRECTORY* debug_dir, DWORD num_dir, SYMSRV_INDEX_INFOW* info)
+#else
 DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir, DWORD num_dir, SYMSRV_INDEX_INFOW* info)
+#endif
 {
     DWORD i;
     unsigned num_misc_records = 0;
+#ifdef __LIBERNT__
+    ULONG_PTR dir_offset = (ULONG_PTR)debug_dir - (ULONG_PTR)image;
+
+    if (num_dir && (dir_offset > size || num_dir > (size - dir_offset) / sizeof(*debug_dir)))
+        num_dir = 0;
+#endif
 
     info->age = 0;
     memset(&info->guid, 0, sizeof(info->guid));
@@ -4248,6 +4284,38 @@ DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir
 
     for (i = 0; i < num_dir; i++)
     {
+#ifdef __LIBERNT__
+        DWORD available = debug_dir[i].PointerToRawData < size ? size - debug_dir[i].PointerToRawData : 0;
+
+        if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_CODEVIEW)
+        {
+            const CODEVIEW_PDB_DATA* data = (const CODEVIEW_PDB_DATA*)((char*)image + debug_dir[i].PointerToRawData);
+            const OMFSignatureRSDS* rsds_data = (const OMFSignatureRSDS*)data;
+            if (available >= FIELD_OFFSET(CODEVIEW_PDB_DATA, name) && !memcmp(data->Signature, "NB10", 4))
+            {
+                info->age = data->age;
+                info->sig = data->timestamp;
+                msc_copy_debug_name(info->pdbfile, ARRAY_SIZE(info->pdbfile), data->name,
+                                    available - FIELD_OFFSET(CODEVIEW_PDB_DATA, name), FALSE);
+            }
+            if (available >= FIELD_OFFSET(OMFSignatureRSDS, name) && !memcmp(rsds_data->Signature, "RSDS", 4))
+            {
+                info->age = rsds_data->age;
+                info->guid = rsds_data->guid;
+                msc_copy_debug_name(info->pdbfile, ARRAY_SIZE(info->pdbfile), rsds_data->name,
+                                    available - FIELD_OFFSET(OMFSignatureRSDS, name), FALSE);
+            }
+        }
+        else if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_MISC && info->stripped &&
+                 available >= FIELD_OFFSET(IMAGE_DEBUG_MISC, Data))
+        {
+            const IMAGE_DEBUG_MISC* misc = (const IMAGE_DEBUG_MISC*)
+                ((const char*)image + debug_dir[i].PointerToRawData);
+            msc_copy_debug_name(info->dbgfile, ARRAY_SIZE(info->dbgfile), misc->Data,
+                                available - FIELD_OFFSET(IMAGE_DEBUG_MISC, Data), misc->Unicode);
+            num_misc_records++;
+        }
+#else
         if (debug_dir[i].Type == IMAGE_DEBUG_TYPE_CODEVIEW)
         {
             const CODEVIEW_PDB_DATA* data = (const CODEVIEW_PDB_DATA*)((char*)image + debug_dir[i].PointerToRawData);
@@ -4275,6 +4343,7 @@ DWORD msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* debug_dir
                 MultiByteToWideChar(CP_ACP, 0, (const char*)misc->Data, -1, info->dbgfile, ARRAY_SIZE(info->dbgfile));
             num_misc_records++;
         }
+#endif
     }
     return (!num_dir || (info->stripped && !num_misc_records)) ? ERROR_BAD_EXE_FORMAT : ERROR_SUCCESS;
 }
@@ -4306,7 +4375,11 @@ DWORD dbg_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info)
                                    header->ExportedNamesSize);
     num_directories = header->DebugDirectorySize / sizeof(IMAGE_DEBUG_DIRECTORY);
 
+#ifdef __LIBERNT__
+    return msc_get_file_indexinfo(image, size, dbg, num_directories, info);
+#else
     return msc_get_file_indexinfo(image, dbg, num_directories, info);
+#endif
 }
 
 BOOL old_pdb_virtual_unwind(struct cpu_stack_walk *csw, DWORD_PTR ip, union ctx *context)
