@@ -13,4 +13,5 @@ VOID Ip4StartReassembly(ULONGLONG Limit);
 VOID Ip4FlushReassembly(PIP_INTERFACE Interface);
 VOID IPDatagramReassemblyTimeout(VOID);
 BOOLEAN Ip4Reassemble(PIP_INTERFACE Interface, PIP_PACKET Packet);
+BOOLEAN IPTryReceiveTcp(PIP_INTERFACE Interface, PVOID Data, UINT Length);
 VOID IPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet);

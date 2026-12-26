@@ -11,13 +11,12 @@
 C_ASSERT(sizeof(IPv4_HEADER) == 20);
 
 static BOOLEAN
-TransportValid(PIP_PACKET Packet)
+TransportValid(PIP_PACKET Packet, UCHAR Protocol)
 {
-    PIPv4_HEADER Header = Packet->Header;
     UINT Length = Packet->TotalSize - Packet->HeaderSize;
     PUCHAR Data = Packet->Data;
 
-    switch (Header->Protocol)
+    switch (Protocol)
     {
         case IPPROTO_UDP:
             if (Length < 8)
@@ -100,50 +99,86 @@ Done:
     NBDereferenceNeighbor(Neighbor);
 }
 
-static VOID
+/* FALSE requests deferred delivery with an owned packet. Invalid frames
+ * are consumed here and must never be resubmitted. */
+static BOOLEAN
 ReceiveV4(PIP_INTERFACE Interface, PIP_PACKET Packet, UINT Available)
 {
-    PIPv4_HEADER Header = Packet->Header;
+    IPv4_HEADER Snapshot;
+    PIPv4_HEADER Header = &Snapshot;
     UINT Length, Size;
     USHORT Flags;
     BOOLEAN Forward, Fragment;
     PUCHAR Data;
 
     if (Available < sizeof(*Header))
-        return;
+        return TRUE;
+    /* Ethernet does not guarantee natural alignment for IPv4. */
+    RtlCopyMemory(Header, Packet->Header, sizeof(*Header));
+    Flags = WN2H(Header->FlagsFragOfs);
+    if (!Packet->NdisPacket && (Header->VerIHL != 0x45 || Header->Protocol != IPPROTO_TCP ||
+                                (Flags & ~IPv4_DF_MASK)))
+        return FALSE;
     Size = (Header->VerIHL & 15) * 4;
     Length = WN2H(Header->TotalLength);
     if (Size < sizeof(*Header) || Length < Size || Length > Available ||
-        !IPv4CorrectChecksum(Header, Size))
-        return;
+        !IPv4CorrectChecksum(Packet->Header, Size))
+        return TRUE;
     if (Interface != Loopback && ((DN2H(Header->DstAddr) >> 24) == 127 || (DN2H(Header->SrcAddr) >> 24) == 127))
-        return;
-    Flags = WN2H(Header->FlagsFragOfs);
+        return TRUE;
     Fragment = !!(Flags & (IPv4_MF_MASK | IPv4_FRAGOFS_MASK));
     if (Fragment && ((Length == Size) || ((Flags & IPv4_MF_MASK) && ((Length - Size) & 7)) ||
                      ((Flags & IPv4_FRAGOFS_MASK) * 8 + Length > 65535)))
-        return;
+        return TRUE;
     Packet->Type = IP_ADDRESS_V4;
     Packet->TotalSize = Length;
     Packet->Position = Packet->HeaderSize = Size;
-    Packet->Data = Data = (PUCHAR)Header + Size;
+    Packet->Data = Data = (PUCHAR)Packet->Header + Size;
     AddrInitIPv4(&Packet->SrcAddr, Header->SrcAddr);
     AddrInitIPv4(&Packet->DstAddr, Header->DstAddr);
     if (!IPv4AcceptDestination(Interface, &Packet->DstAddr, &Forward))
     {
         if (Forward)
         {
+            if (!Packet->NdisPacket)
+                return FALSE;
             IPv4Forward(Interface, Packet);
-            return;
+            return TRUE;
         }
         if (Fragment || Header->Protocol != IPPROTO_UDP || Length - Size < 8 ||
             Data[2] != 0 || Data[3] != IP_DHCP_CLIENT_PORT)
-            return;
+            return TRUE;
     }
     if (Fragment && !Ip4Reassemble(Interface, Packet))
-        return;
-    if (TransportValid(Packet))
-        IPDispatchProtocol(Interface, Packet);
+        return TRUE;
+    if (TransportValid(Packet, Header->Protocol))
+        return IPDispatchProtocol(Interface, Packet, Header->Protocol);
+    return TRUE;
+}
+
+/* Receive holds interface rundown and owns the frame until we return.
+ * Only the TCP handler may borrow it. LibIPInsertPacket copies into its
+ * own pbuf before publishing to the TCP worker. */
+BOOLEAN
+IPTryReceiveTcp(PIP_INTERFACE Interface, PVOID Data, UINT Length)
+{
+    IP_PACKET Packet;
+    BOOLEAN Consumed;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Interface && Data);
+    if (Length < sizeof(IPv4_HEADER) + 20 || Length > MAXUSHORT ||
+        !ReadBooleanAcquire(&Interface->Registered))
+        return FALSE;
+
+    IPInitializePacket(&Packet, IP_ADDRESS_V4);
+    Packet.Header = Data;
+    Packet.MappedHeader = TRUE;
+    Consumed = ReceiveV4(Interface, &Packet, Length);
+    ASSERT(Packet.Header == Data && Packet.MappedHeader);
+    ASSERT(!Packet.NdisPacket);
+    Packet.Free(&Packet);
+    return Consumed;
 }
 
 VOID
@@ -153,7 +188,8 @@ IPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet)
     PCHAR Data;
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
-    ASSERT(Interface && Packet && Packet->NdisPacket);
+    ASSERT(Interface && Packet);
+    ASSERT(Packet->NdisPacket);
     if (Packet->Position >= Packet->TotalSize)
         goto Done;
     Available = Packet->TotalSize - Packet->Position;
