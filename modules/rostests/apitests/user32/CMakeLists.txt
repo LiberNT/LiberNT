@@ -268,6 +268,7 @@ list(APPEND SOURCE
     TrackPopupMenuPlacement.c
     TransformPoint.c
     UiStateDefault.c
+    UipiLowIntegrity.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c

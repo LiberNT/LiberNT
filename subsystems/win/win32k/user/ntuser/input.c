@@ -1788,6 +1788,14 @@ NtUserAttachThreadInput(
      goto Exit;
   }
 
+  if (fAttach &&
+      (IntGetProcessIntegrity(gptiCurrent->ppi->peProcess) < IntGetProcessIntegrity(pti->ppi->peProcess) ||
+       IntGetProcessIntegrity(gptiCurrent->ppi->peProcess) < IntGetProcessIntegrity(ptiTo->ppi->peProcess)))
+  {
+     EngSetLastError(ERROR_ACCESS_DENIED);
+     goto Exit;
+  }
+
   Status = UserAttachThreadInput( pti, ptiTo, fAttach);
   if (!NT_SUCCESS(Status))
   {
@@ -1879,13 +1887,16 @@ NtUserSendInput(
         switch (SafeInput.type)
         {
             case INPUT_MOUSE:
+                /* TODO: drop mouse input aimed at a window of higher integrity */
                 if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
                     gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
                 if (UserSendMouseInput(&SafeInput.mi, TRUE))
                     uRet++;
                 break;
             case INPUT_KEYBOARD:
-                if (UserSendKeyboardInput(&SafeInput.ki, TRUE))
+                if (!IntUipiInputAllowed(pti->ppi))
+                    uRet++;
+                else if (UserSendKeyboardInput(&SafeInput.ki, TRUE))
                     uRet++;
                 break;
             default:
