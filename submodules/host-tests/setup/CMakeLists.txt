@@ -6,6 +6,8 @@ host_c_test(NAME setup.compositor_start SOURCE t_compositor_start.c COMPONENT wi
 host_c_test(NAME setup.volatile_appdata SOURCE t_volatile_appdata.c COMPONENT winlogon)
 host_c_test(NAME setup.windows_license SOURCE t_windows_license.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.efi_drivers SOURCE t_efi_drivers.c COMPONENT setuplib_static)
+host_c_test(NAME setup.unicode_codepage SOURCE t_unicode_codepage.c COMPONENT setuplib_static
+    DEFINES LANGUAGE_EN_US LANGUAGE_RU_RU LANGUAGE_HY_AM LANGUAGE_KA_GE LANGUAGE_BN_IN LANGUAGE_TA_IN)
 host_c_test(NAME setup.component_list SOURCE t_component_list.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.dotnet_choice SOURCE t_dotnet_choice.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.publisher_terms SOURCE t_publisher_terms.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)

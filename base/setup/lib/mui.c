@@ -479,10 +479,20 @@ AddCodePage(
 {
     ULONG lngIndex = 0;
 
+    ASSERT(LanguageId);
+
     while (MUILanguageList[lngIndex].LanguageID != NULL)
     {
         if (_wcsicmp(MUILanguageList[lngIndex].LanguageID, LanguageId) == 0)
         {
+            /* A Unicode-only language has no system code page: keep the installed ones */
+            if (MUILanguageList[lngIndex].ACPage == 0)
+            {
+                ASSERT(MUILanguageList[lngIndex].OEMCPage == 1);
+                ASSERT(MUILanguageList[lngIndex].MACCPage == 2);
+                return TRUE;
+            }
+
             return AddCodepageToRegistry(MUILanguageList[lngIndex].ACPage,
                                          MUILanguageList[lngIndex].OEMCPage,
                                          MUILanguageList[lngIndex].MACCPage);
