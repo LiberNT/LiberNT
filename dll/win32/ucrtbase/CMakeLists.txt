@@ -15,6 +15,7 @@ add_compile_definitions(
 
 add_library(ucrtbase SHARED
     complex.c
+    except1_common.c
     printf.c
     scalbf.c
     stubs.c
@@ -97,6 +98,7 @@ endif()
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
         amd64/dllmain.c
+        amd64/except1.c
         amd64/fabs.c
         amd64/fmod.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
@@ -112,6 +114,11 @@ else()
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
     )
+    if(ARCH STREQUAL "i386")
+        target_sources(ucrtbase PRIVATE except1.c)
+    else()
+        target_sources(ucrtbase PRIVATE amd64/except1.c)
+    endif()
 endif()
 
 if(NOT ARCH STREQUAL "amd64" AND NOT ARCH STREQUAL "i386")
