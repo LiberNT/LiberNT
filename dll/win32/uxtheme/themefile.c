@@ -93,8 +93,17 @@ static LPWSTR
 LoadNames(HMODULE Module, LPCWSTR Type)
 {
     HRSRC Resource = FindResourceW(Module, MAKEINTRESOURCEW(1), Type);
+    LPWSTR Names = Resource ? LoadResource(Module, Resource) : NULL;
+    DWORD Count = Names ? SizeofResource(Module, Resource) / sizeof(WCHAR) : 0;
+    BOOL EntryStart = TRUE;
 
-    return Resource ? LoadResource(Module, Resource) : NULL;
+    for (DWORD i = 0; i < Count; i++)
+    {
+        if (!Names[i] && EntryStart)
+            return Names;
+        EntryStart = !Names[i];
+    }
+    return NULL;
 }
 
 HRESULT
