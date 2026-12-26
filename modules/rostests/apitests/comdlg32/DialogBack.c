@@ -27,40 +27,31 @@ static const struct { STEP Step; PCWSTR Folder; } Steps[] =
     { StepOpened, Local }, { StepTyped, Share }, { StepTyped, Other }, { StepBack, Share }, { StepBack, Local },
 };
 
+/* the toolbar with the button for Back, of LiberNT or of Windows */
 static BOOL CALLBACK FindBack(HWND Window, LPARAM Parameter)
 {
-    WCHAR Class[32];
+    WCHAR Class[32], Above[32];
 
     if (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || wcscmp(Class, TOOLBARCLASSNAMEW) ||
-        SendMessageW(Window, TB_COMMANDTOINDEX, LNT_BACK, 0) != 0)
+        !GetClassNameW(GetParent(Window), Above, ARRAYSIZE(Above)))
         return TRUE;
-    *(BOOL *)Parameter = TRUE;
+    if (SendMessageW(Window, TB_COMMANDTOINDEX, LNT_BACK, 0) != 0 && wcscmp(Above, L"TravelBand"))
+        return TRUE;
+    *(HWND *)Parameter = Window;
     return FALSE;
-}
-
-static VOID PressKey(WORD Key, DWORD Flags)
-{
-    INPUT Input = { INPUT_KEYBOARD };
-
-    Input.ki.wVk = Key;
-    Input.ki.dwFlags = Flags;
-    ok(SendInput(1, &Input, sizeof(Input)) == 1, "SendInput failed with error %lu\n", GetLastError());
 }
 
 static VOID GoBack(VOID)
 {
-    BOOL Ours = FALSE;
+    HWND Toolbar = NULL;
+    RECT Button = { 0 };
+    LPARAM Point;
 
-    EnumChildWindows(Dialog, FindBack, (LPARAM)&Ours);
-    if (Ours)
-    {
-        PostMessageW(Dialog, WM_COMMAND, LNT_BACK, 0);
-        return;
-    }
-    PressKey(VK_MENU, 0);
-    PressKey(VK_LEFT, KEYEVENTF_EXTENDEDKEY);
-    PressKey(VK_LEFT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
-    PressKey(VK_MENU, KEYEVENTF_KEYUP);
+    EnumChildWindows(Dialog, FindBack, (LPARAM)&Toolbar);
+    ok(Toolbar != NULL && SendMessageW(Toolbar, TB_GETITEMRECT, 0, (LPARAM)&Button), "no button for Back\n");
+    Point = MAKELPARAM((Button.left + Button.right) / 2, (Button.top + Button.bottom) / 2);
+    PostMessageW(Toolbar, WM_LBUTTONDOWN, MK_LBUTTON, Point);
+    PostMessageW(Toolbar, WM_LBUTTONUP, 0, Point);
 }
 
 static HRESULT STDMETHODCALLTYPE Events_QueryInterface(IFileDialogEvents *This, REFIID Iid, void **Object)
@@ -95,6 +86,7 @@ static HRESULT STDMETHODCALLTYPE Events_OnFolderChange(IFileDialogEvents *This, 
         IShellItem_GetDisplayName(Folder, SIGDN_FILESYSPATH, &Name);
         IShellItem_Release(Folder);
     }
+    trace("step %lu shows \"%ls\"\n", Next, Name ? Name : L"");
     ok(Name && !lstrcmpiW(Name, Steps[Next].Folder), "step %lu shows \"%ls\" instead of \"%ls\"\n", Next, Name ? Name : L"", Steps[Next].Folder);
     CoTaskMemFree(Name);
     if (++Next == ARRAYSIZE(Steps))
