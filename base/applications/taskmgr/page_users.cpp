@@ -269,7 +269,10 @@ struct UsersPage : Page, ITreeListOwner
                 { 1, L"End task", p->pid > 4 ? 0u : MIF_DISABLED, NULL, 0 },
                 { 2, L"Go to details", 0, NULL, 0 },
             };
+            const ProcTarget target(*p);
             UINT cmd = Menu_Show(hwnd, scr, items, _countof(items));
+            p = target.Resolve();
+            if (!p) return;
             if (cmd == 1) Action_EndTask(hwnd, p, FALSE);
             if (cmd == 2) Frame_SwitchToDetails(p->pid);
         }

@@ -432,13 +432,12 @@ BOOL Dlg_RunTask(HWND owner, WCHAR* cmd, int cch, BOOL* adminOut)
 
 struct AffinityDlg : Dlg
 {
-    ULONG pid;
     DWORD_PTR mask, sysMask;
     int nCpu;
     RECT rcAll;
     BOOL hotIdx;
 
-    AffinityDlg() : pid(0), mask(0), sysMask(0), nCpu(0), hotIdx(FALSE)
+    AffinityDlg() : mask(0), sysMask(0), nCpu(0), hotIdx(FALSE)
     { SetRectEmpty(&rcAll); }
 
     void OnCreate()
@@ -530,11 +529,11 @@ struct AffinityDlg : Dlg
     }
 };
 
-BOOL Dlg_Affinity(HWND owner, ULONG pid)
+BOOL Dlg_Affinity(HWND owner, const ProcTarget& target)
 {
     AffinityDlg d;
-    d.pid = pid;
-    if (!Data::GetAffinity(pid, &d.mask, &d.sysMask))
+    const ProcRow* p = target.Resolve();
+    if (!p || !Data::GetAffinity(target.pid, &d.mask, &d.sysMask))
         return FALSE;
     d.nCpu = 0;
     for (DWORD_PTR m = d.sysMask; m; m >>= 1)
@@ -542,14 +541,12 @@ BOOL Dlg_Affinity(HWND owner, ULONG pid)
     if (d.nCpu > 32) d.nCpu = 32;
 
     WCHAR t[96];
-    ProcRow* p = Data::FindProc(pid);
-    StringCchPrintfW(t, _countof(t), L"Processor affinity: %s",
-                     p ? p->image : L"process");
+    StringCchPrintfW(t, _countof(t), L"Processor affinity: %s", p->image);
     StringCchCopyW(d.title, _countof(d.title), t);
 
     int w = S(18) * 2 + 4 * S(92) + S(10);
     int h = d.TitleH() + d.BodyHeight() + S(56) + S(8);
-    if (RunDlg(&d, owner, w, h) == 1 && d.mask)
-        return Data::SetAffinity(pid, d.mask);
+    if (RunDlg(&d, owner, w, h) == 1 && d.mask && target.Resolve())
+        return Data::SetAffinity(target.pid, d.mask);
     return FALSE;
 }

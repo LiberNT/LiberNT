@@ -221,7 +221,10 @@ struct DetailsPage : Page, ITreeListOwner
             { 8, L"Properties", (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
         };
 
+        const ProcTarget target(*p);
         UINT cmd = Menu_Show(hwnd, scr, items, _countof(items));
+        p = target.Resolve();
+        if (!p) return;
         switch (cmd)
         {
         case 1: Action_EndTask(hwnd, p, TRUE); break;
@@ -234,11 +237,11 @@ struct DetailsPage : Page, ITreeListOwner
                 p->image);
             ConfirmOpts o = { L"End process tree",
                               body, L"End process tree", L"Cancel", NULL, NULL, TRUE };
-            if (Dlg_Confirm(hwnd, o))
-                Data::KillProcess(p->pid, TRUE);
+            if (Dlg_Confirm(hwnd, o) && target.Resolve())
+                Data::KillProcess(target.pid, TRUE);
             break;
         }
-        case 4: Dlg_Affinity(g_app.hFrame, p->pid); break;
+        case 4: Dlg_Affinity(g_app.hFrame, target); break;
         case 5: Action_ToggleEfficiency(hwnd, p); break;
         case 6: Data::OpenFileLocation(*p); break;
         case 7: Data::SearchOnline(p->image); break;
@@ -259,7 +262,7 @@ struct DetailsPage : Page, ITreeListOwner
                 p->image);
             ConfirmOpts o = { L"Change priority",
                               body, L"Change priority", L"Cancel", NULL, NULL, FALSE };
-            if (Dlg_Confirm(hwnd, o) && !Data::SetPriClass(p->pid, want))
+            if (Dlg_Confirm(hwnd, o) && target.Resolve() && !Data::SetPriClass(target.pid, want))
             {
                 ConfirmOpts e = { L"Change priority",
                                   L"Unable to change priority.\nAccess is denied.",
