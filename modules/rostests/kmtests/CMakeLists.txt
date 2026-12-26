@@ -444,6 +444,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmSection.c
     ntos_mm/MmSystemViewCache.c
     ntos_mm/MmSystemViewSpace.c
+    ntos_mm/MmUnloadedDrivers.c
     ntos_mm/MmWddm.c
     ntos_mm/MmPhysicalAddressRace.c
     ntos_mm/ZwAllocateVirtualMemory.c
@@ -987,6 +988,7 @@ add_dependencies(kmtest_drivers
     ioswdeviceinuse_drv
     kernel32_drv
     mmmaplockedpagesspecifycache_drv
+    mmunload_drv
     ntcreatesection_drv
     batteryclassnotify_drv
     kspin_drv
