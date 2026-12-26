@@ -61,6 +61,21 @@ list(APPEND SOURCE
     mbstring_ncat.c
     math_nan.c
     memset.c
+    runtime_error_mode.c
+    runtime_abort_behavior.c
+    runtime_handlers.c
+    runtime_fpreset.c
+    runtime_onexit.c
+    runtime_controlfp_secure.c
+    runtime_handler_state.c
+    runtime_terminate.c
+    runtime_se_translator.c
+    runtime_assert.c
+    runtime_resetstkoflw.c
+    runtime_fpieee.c
+    runtime_watson.c
+    runtime_terminate_invoke.c
+    runtime_purecall.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
