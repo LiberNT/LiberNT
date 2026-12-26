@@ -602,6 +602,7 @@ NtGdiAlphaBlend(
     PREGION prgnExcluded = UserCaptureExcludedRegion(hDCSrc);
     BOOL Ret;
 
+    IntCompositionMergeRect(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest);
     Ret = IntGdiAlphaBlend(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest,
                            hDCSrc, XOriginSrc, YOriginSrc, WidthSrc, HeightSrc, BlendFunc, hcmXform);
     if (prgnExcluded != NULL)
@@ -628,6 +629,7 @@ NtGdiBitBlt(
     IN FLONG fl)
 {
 
+    IntCompositionMergeRect(hDCDest, XDest, YDest, Width, Height);
     IntCompositionPrepareScreenRead(hDCSrc);
 
     BOOL bRtl = FALSE;
@@ -825,6 +827,7 @@ NtGdiTransparentBlt(
     PREGION prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
     BOOL Ret;
 
+    IntCompositionMergeRect(hdcDst, xDst, yDst, cxDst, cyDst);
     Ret = IntGdiTransparentBlt(hdcDst, xDst, yDst, cxDst, cyDst, hdcSrc, xSrc, ySrc, cxSrc, cySrc, TransColor);
     if (prgnExcluded != NULL)
     {
@@ -835,7 +838,7 @@ NtGdiTransparentBlt(
     return Ret;
 }
 
-static VOID
+VOID
 IntGdiCompositeChrome(PSURFACE Chrome, PSURFACE Backing, const POINTL *Origin)
 {
     SURFOBJ *Dst = &Chrome->SurfObj;
@@ -1160,6 +1163,7 @@ NtGdiMaskBlt(
     DWORD dwRop4,
     IN DWORD crBackColor)
 {
+    IntCompositionMergeRect(hdcDest, nXDest, nYDest, nWidth, nHeight);
     PREGION prgnExcluded = NULL;
     BOOL Ret;
 
@@ -1181,7 +1185,7 @@ NtGdiMaskBlt(
     {
         BOOL Known = IntGdiGetSourceArea(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc, &Area);
 
-        Chrome = IntCompositionReadChrome(hdcSrc, NULL, Known ? &Area : NULL, FALSE, &Backing);
+        Chrome = IntCompositionReadChrome(hdcSrc, NULL, Known ? &Area : NULL, FALSE, &Backing, NULL);
     }
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
                         hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
@@ -1228,7 +1232,7 @@ BOOL
 FASTCALL
 IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
 {
-    PSURFACE Backing, Content = IntCompositionReadChrome(hdcSrc, NULL, NULL, TRUE, &Backing);
+    PSURFACE Backing, Content = IntCompositionReadChrome(hdcSrc, NULL, NULL, TRUE, &Backing, NULL);
     BOOL Ret;
 
     if (!Content)
@@ -1555,6 +1559,7 @@ NtGdiPlgBlt(
     }
     _SEH2_END;
 
+    IntCompositionMergeFrame(hdcTrg);
     prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
     if (prgnExcluded != NULL && cxSrc > 0 && cySrc > 0)
     {
@@ -2063,6 +2068,7 @@ IntGdiStretchBlt(
     PSURFACE Chrome = NULL, Backing = NULL;
     BOOL Ret;
 
+    IntCompositionMergeRect(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest);
     IntCompositionPrepareScreenRead(hDCSrc);
     if (IntRop3UsesSource(dwRop3 & 0x00FF0000))
         prgnExcluded = UserCaptureExcludedRegion(hDCSrc);
@@ -2070,7 +2076,7 @@ IntGdiStretchBlt(
     dwRop3 = dwRop3 & ~(NOMIRRORBITMAP|CAPTUREBLT);
 
     if (Kind != GdiCopyStretch && hDCSrc && hDCSrc != hDCDest && (dwRop3 & 0x00FFFFFF) == SRCCOPY)
-        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, FALSE, &Backing);
+        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, FALSE, &Backing, NULL);
 
     Ret = GreStretchBltMask(
                 hDCDest,
@@ -2313,6 +2319,7 @@ NtGdiPatBlt(
         return FALSE;
     }
 
+    IntCompositionMergeRect(hdcDest, x, y, cx, cy);
     /* Lock the DC */
     pdc = DC_LockDc(hdcDest);
     if (pdc == NULL)
@@ -2353,6 +2360,8 @@ NtGdiPolyPatBlt(
     PPATRECT rb = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOL Ret;
+    RECTL Bounds = {0, 0, 0, 0};
+    DWORD i;
 
     if ((ULONG_PTR)cRects > MAXULONG_PTR / sizeof(PATRECT))
     {
@@ -2391,6 +2400,15 @@ NtGdiPolyPatBlt(
         }
     }
 
+    for (i = 0; i < cRects; ++i)
+    {
+        RECTL Rect = {rb[i].r.left, rb[i].r.top, rb[i].r.left + rb[i].r.right, rb[i].r.top + rb[i].r.bottom};
+
+        RECTL_vMakeWellOrdered(&Rect);
+        RECTL_bUnionRect(&Bounds, &Bounds, &Rect);
+    }
+    if (cRects > 0)
+        IntCompositionMergeFrameEx(hDC, &Bounds, FALSE);
     Ret = IntGdiPolyPatBlt(hDC, dwRop, rb, cRects, Mode);
 
     if (cRects > 0)
@@ -2619,6 +2637,7 @@ NtGdiFillRgn(
     PBRUSH pbrFill;
     BOOL bResult;
 
+    IntCompositionMergeFrame(hdc);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (pdc == NULL)
@@ -2698,6 +2717,7 @@ NtGdiInvertRgn(
     PDC pdc;
     PREGION prgn;
 
+    IntCompositionMergeFrame(hdc);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (pdc == NULL)
@@ -2751,6 +2771,7 @@ NtGdiSetPixel(
     EXLATEOBJ exlo;
     POINTL ptl;
 
+    IntCompositionMergeRect(hdc, x, y, 1, 1);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (!pdc)
@@ -2861,7 +2882,7 @@ IntGdiGetPixel(
 
     ptlSrc.x = x;
     ptlSrc.y = y;
-    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, NULL, FALSE, &Backing);
+    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, NULL, FALSE, &Backing, NULL);
     IntCompositionPrepareScreenRead(hdc);
 
     /* Lock the DC */

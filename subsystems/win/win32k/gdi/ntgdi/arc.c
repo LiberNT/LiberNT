@@ -337,6 +337,7 @@ NtGdiAngleArc(
   KFLOATING_SAVE FloatSave;
   NTSTATUS status;
 
+  IntCompositionMergeFrame(hDC);
   pDC = DC_LockDc (hDC);
   if(!pDC)
   {
@@ -386,6 +387,7 @@ NtGdiArcInternal(
   KFLOATING_SAVE FloatSave;
   NTSTATUS status;
 
+  IntCompositionMergeFrame(hDC);
   dc = DC_LockDc (hDC);
   if(!dc)
   {

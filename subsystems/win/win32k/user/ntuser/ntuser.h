@@ -67,6 +67,7 @@ extern ATOM AtomDwmCaptionMinimize;
 extern ATOM AtomDwmCaptionRow;
 extern ATOM AtomDwmCaptionState;
 extern ATOM AtomDwmSheetOfGlass;
+extern ATOM AtomDwmDirectPresent;
 extern ATOM AtomDwmCornerRadius;
 extern ATOM AtomDwmBackdropGlass;
 extern ATOM AtomDwmCornerPreference;

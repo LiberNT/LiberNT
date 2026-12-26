@@ -19,6 +19,7 @@ add_executable(dxgi_apitest
     held_frame.c
     no_compositor.c
     removed_state.cpp
+    gdi_over_frame.cpp
     nt_open_bundle.cpp
     adapter_flags.cpp
     status_events.cpp

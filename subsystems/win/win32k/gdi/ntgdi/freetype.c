@@ -10179,6 +10179,7 @@ NtGdiExtTextOutW(
     if (fuOptions & ~ValidOptions)
         return FALSE;
 
+    IntCompositionMergeFrame(hDC);
     /* Check if String is valid */
     if ((Count > 0xFFFF) || (Count > 0 && UnsafeString == NULL))
     {
