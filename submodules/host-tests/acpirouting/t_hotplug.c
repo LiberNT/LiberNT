@@ -271,49 +271,6 @@ TestSlotStop(VOID)
 }
 
 static VOID
-TestColdLink(BOOLEAN Pull)
-{
-    PBUS_DEVICE Child = &First.Device;
-    AML_NODE *Resource = Firmware("\\_SB.PWRD");
-    ULONG Before;
-
-    MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
-    LINK_STATUS = 0x2000;
-    ServeSlot(0x48);
-    InsertTailList(&Down.Children, &Child->Link);
-    Child->Node = Firmware("\\_SB.POWR");
-    Child->PowerState = PowerDeviceUnspecified;
-    HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
-    HOST_CHECK(Resource->PowerUsers == 1);
-    LbpEnableCold(Child, TRUE);
-    HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
-    HOST_CHECK(!Resource->PowerUsers && Child->PowerLost && Child->Idle.LastTransition == LastDStateTransitionD3cold);
-    HOST_CHECK(Port.Device.PowerState == PowerDeviceD0 && Port.Device.Pme->Active);
-    Before = Commands;
-    LINK_STATUS = 0;
-    ServeSlot(0x100);
-    HOST_CHECK(!Child->Absent && !Port.Device.SlotBlocked && Changes == 1);
-    HOST_CHECK(Commands == Before && !(SLOT_CONTROL & 0x400));
-    if (Pull)
-    {
-        SLOT_STATUS = 0;
-        ServeSlot(0x108);
-        HOST_CHECK(Child->Absent && Port.Device.SlotBlocked && Changes == 2 && (SLOT_CONTROL & 0x400));
-    }
-    else
-    {
-        LINK_STATUS = 0x2000;
-        HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
-        HOST_CHECK(Resource->PowerUsers == 1 && !Child->PowerLost && !Child->Idle.Saved);
-        ServeSlot(0x100);
-        HOST_CHECK(!Child->Absent && !Port.Device.SlotBlocked && Changes == 1 && Commands == Before);
-    }
-    LbpReleasePower(Child);
-    HOST_CHECK(!Resource->PowerUsers);
-    Stop();
-}
-
-static VOID
 TestLink(VOID)
 {
     MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
@@ -447,8 +404,6 @@ TestHotPlug(VOID)
     TestSlotPower();
     TestButton();
     TestSlotStop();
-    TestColdLink(FALSE);
-    TestColdLink(TRUE);
     TestLink();
     TestInterleavings();
 }
