@@ -221,7 +221,9 @@ SampRemoveMemberFromAllAliases(IN PSAM_DB_OBJECT DomainObject,
 
     TRACE("(%p %p)\n", DomainObject, MemberSid);
 
-    ConvertSidToStringSidW(MemberSid, &MemberSidString);
+    Status = SampConvertSidToString(MemberSid, &MemberSidString);
+    if (!NT_SUCCESS(Status))
+        return Status;
     TRACE("Member SID: %S\n", MemberSidString);
 
     Status = SampRegOpenKey(DomainObject->KeyHandle,
@@ -290,7 +292,7 @@ SampRemoveMemberFromAllAliases(IN PSAM_DB_OBJECT DomainObject,
     }
 
     if (MemberSidString != NULL)
-        LocalFree(MemberSidString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberSidString);
 
     return Status;
 }
