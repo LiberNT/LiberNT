@@ -1783,15 +1783,12 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              goto Cleanup; // Return NULL
           }
 
-          if ( (ptiHook->TIF_flags & (TIF_CSRSSTHREAD|TIF_SYSTEMTHREAD)) &&
-               (HookId == WH_GETMESSAGE ||
-                HookId == WH_CALLWNDPROC ||
-                HookId == WH_CBT ||
-                HookId == WH_HARDWARE ||
-                HookId == WH_DEBUG ||
-                HookId == WH_SHELL ||
-                HookId == WH_FOREGROUNDIDLE ||
-                HookId == WH_CALLWNDPROCRET) )
+          if (!IntUipiCheckChange(ptiHook->ppi, NULL))
+          {
+             goto Cleanup; // Return NULL
+          }
+
+          if (ptiHook->TIF_flags & (TIF_CSRSSTHREAD|TIF_SYSTEMTHREAD))
           {
              EngSetLastError(ERROR_HOOK_TYPE_NOT_ALLOWED);
              goto Cleanup; // Return NULL

@@ -4487,6 +4487,11 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
       return 0;
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      return 0;
+   }
+
    UserRefObjectCo(Window, &Ref);
 
    if ((INT)Index >= 0)
@@ -4863,6 +4868,11 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      goto Exit; // Return 0
+   }
+
    if (Index == GWLP_USERDATA)
    {
       Ret = LOWORD(Window->dwUserData);
@@ -5207,6 +5217,12 @@ NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
    UserEnterExclusive();
 
    if(!(Wnd = UserGetWindowObject(hWnd)))
+   {
+      UserLeave();
+      return FALSE;
+   }
+
+   if (!IntUipiCheckChange(Wnd->head.pti->ppi, Wnd))
    {
       UserLeave();
       return FALSE;

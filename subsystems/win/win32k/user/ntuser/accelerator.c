@@ -359,7 +359,11 @@ NtUserDestroyAcceleratorTable(
     UserEnterExclusive();
 
     Accel = UserGetAccelObject(hAccel);
-    if (Accel)
+    if (Accel && Accel->head.ppi != PsGetCurrentProcessWin32Process())
+    {
+        EngSetLastError(ERROR_INVALID_ACCEL_HANDLE);
+    }
+    else if (Accel)
     {
         Ret = UserDestroyAccelTable(Accel);
     }

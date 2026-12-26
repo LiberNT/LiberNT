@@ -3143,6 +3143,20 @@ IntUipiFindFilter(PPROCESSINFO ppi, HWND hwnd, UINT Msg)
 }
 
 BOOL FASTCALL
+IntUipiCheckChange(PPROCESSINFO ppiTarget, PWND Window)
+{
+    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+
+    if (!ppi || ppi == ppiTarget ||
+        IntGetProcessIntegrity(ppi->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window))
+    {
+        return TRUE;
+    }
+    EngSetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+BOOL FASTCALL
 IntUipiIsAllowed(PPROCESSINFO ppiSender, PPROCESSINFO ppiTarget, PWND Window, UINT Msg)
 {
     ULONG i;
@@ -4102,6 +4116,10 @@ NtUserMessageCall( HWND hWnd,
         /* Validate input */
         Window = UserGetWindowObject(hWnd);
         if (!Window)
+        {
+            break;
+        }
+        if (!IntUipiCheckWindow(hWnd, Msg))
         {
             break;
         }
