@@ -328,12 +328,24 @@ static HRESULT SAFEARRAY_DestroyData(SAFEARRAY *psa, ULONG ulStartCell)
     {
       LPUNKNOWN *lpUnknown = (LPUNKNOWN *)psa->pvData + ulStartCell;
 
+#ifdef __LIBERNT__
+      while(ulCellCount--)
+      {
+        IUnknown *unk = *lpUnknown;
+
+        *lpUnknown = NULL;
+        if (unk)
+          IUnknown_Release(unk);
+        lpUnknown++;
+      }
+#else
       while(ulCellCount--)
       {
         if (*lpUnknown)
           IUnknown_Release(*lpUnknown);
         lpUnknown++;
       }
+#endif
     }
     else if (psa->fFeatures & FADF_RECORD)
     {
@@ -1306,7 +1318,13 @@ HRESULT WINAPI SafeArrayDestroyData(SAFEARRAY *psa)
     return DISP_E_ARRAYISLOCKED; /* Can't delete a locked array */
 
   /* Delete the actual item data */
+#ifdef __LIBERNT__
+  psa->cLocks++;
   hr = SAFEARRAY_DestroyData(psa, 0);
+  psa->cLocks--;
+#else
+  hr = SAFEARRAY_DestroyData(psa, 0);
+#endif
   if (FAILED(hr))
     return hr;
 
