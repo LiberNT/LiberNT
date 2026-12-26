@@ -146,6 +146,7 @@ AcpiPmFinishWake(VOID)
 
     AcpiLeaveSleepStatePrep(SleepState);
     AcpiLeaveSleepState(SleepState);
+    acpi_pci_link_resume();
 }
 
 NTSTATUS

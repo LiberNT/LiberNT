@@ -113,6 +113,7 @@ NTSTATUS
 NTAPI
 WmipQueryKernelDataBlock(
     _In_ LPCGUID Guid,
+    _In_opt_ PCUNICODE_STRING InstanceName,
     _Inout_ PULONG InOutBufferSize,
     _Out_writes_bytes_opt_(*InOutBufferSize) PVOID OutBuffer);
 

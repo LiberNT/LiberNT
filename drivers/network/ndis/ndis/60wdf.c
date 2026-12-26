@@ -575,7 +575,7 @@ NdisWdfPnpPowerEventHandler(
 
         case NdisWdfActionPnpSurpriseRemove:
             Ext->WdfSurpriseRemoved = TRUE;
-            Ndis6NotifyMiniportDevicePnPEvent(Ext, NdisDevicePnPEventSurpriseRemoved);
+            Ndis6NotifyMiniportDevicePnPEvent(Ext, NdisDevicePnPEventSurpriseRemoved, NULL, 0);
             (VOID)Ndis6PauseDriverStack(Adapter);
             return STATUS_SUCCESS;
 

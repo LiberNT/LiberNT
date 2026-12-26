@@ -578,10 +578,11 @@ Ndis6FilterTerminalCancelSend(
      * the notification. */
     if (Ext->DriverBlock != NULL &&
         Ext->DriverBlock->Characteristics.CancelSendHandler != NULL &&
-        Ext->MiniportAdapterContext != NULL)
+        Ndis6AcquireMiniport(Ext))
     {
         Ext->DriverBlock->Characteristics.CancelSendHandler(
             Ext->MiniportAdapterContext, CancelId);
+        Ndis6ReleaseMiniport(Ext);
     }
 
     /* Also walk the bridge's in-flight list and mark any wrapper NBL

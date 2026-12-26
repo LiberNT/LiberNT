@@ -34,6 +34,7 @@ list(APPEND SOURCE
     LsaPolicyAccess.c
     SechostExports.c
     WmiInstanceName.c
+    WmiOpenBlock.c
     ServiceDynamic.c
     ServiceWait.c
     TraceEnable.c

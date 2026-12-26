@@ -399,6 +399,22 @@ KiTakeElapsedTicks(
     return Ticks;
 }
 
+static
+VOID
+KiAdvanceTickCount(
+    _In_ ULONGLONG Ticks)
+{
+    LARGE_INTEGER Tick;
+
+    Tick = KiReadSystemTime(&KeTickCount);
+    Tick.QuadPart += Ticks;
+    KiWriteSystemTime(&KeTickCount, Tick);
+    KiPublishSharedTime(FIELD_OFFSET(KUSER_SHARED_DATA, TickCount), Tick);
+
+    if (MmWriteableSharedUserData != NULL)
+        MmWriteableSharedUserData->TickCountLowDeprecated = Tick.LowPart;
+}
+
 /*
  * Told by the platform what its clock can do. The system runs at the longest
  * period until something asks for a finer one, because every tick costs an
@@ -693,7 +709,7 @@ KiUpdateSharedTime(
     _In_ BOOLEAN UpdateSystem,
     _In_opt_ PLARGE_INTEGER TickCounter)
 {
-    LARGE_INTEGER Interrupt, System, Tick;
+    LARGE_INTEGER Interrupt, System;
     ULONGLONG InterruptTime;
     ULONG Ticks;
     KIRQL OldIrql;
@@ -735,13 +751,7 @@ KiUpdateSharedTime(
     {
         KiTickPhase = (ULONG)(InterruptTime % KeMaximumIncrement);
 
-        Tick = KiReadSystemTime(&KeTickCount);
-        Tick.QuadPart += Ticks;
-        KiWriteSystemTime(&KeTickCount, Tick);
-        KiPublishSharedTime(FIELD_OFFSET(KUSER_SHARED_DATA, TickCount), Tick);
-
-        if (MmWriteableSharedUserData != NULL)
-            MmWriteableSharedUserData->TickCountLowDeprecated = Tick.LowPart;
+        KiAdvanceTickCount(Ticks);
     }
 
     return InterruptTime;
@@ -1525,6 +1535,7 @@ KiResumeClockTime(
     LARGE_INTEGER Interrupt, System;
 
     ASSERT(KeGetCurrentIrql() >= IPI_LEVEL);
+    ASSERT(KeMaximumIncrement != 0);
 
     /* The sleep is added here, so the clock owner measures its next period from the wake */
     KiClockCatchUpCounter = 0;
@@ -1540,7 +1551,12 @@ KiResumeClockTime(
     KiPublishSystemTimeWithBaseline(Interrupt, System);
     KxReleaseSpinLock(&KiSystemTimeLock);
 
+    KiAdvanceTickCount(SleepTime / KeMaximumIncrement +
+                       KiTakeElapsedTicks(&KiTickOffset, (ULONG)(SleepTime % KeMaximumIncrement)));
+
     KiInterruptTimeBias += SleepTime;
+    if (MmWriteableSharedUserData != NULL)
+        MmWriteableSharedUserData->InterruptTimeBias = KiInterruptTimeBias;
     InterlockedIncrement(&KiClockStopCount);
     KiInterruptTimeFrozen = FALSE;
 }

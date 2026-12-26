@@ -157,6 +157,32 @@ WmipIoControlOpenBlock(
     return STATUS_SUCCESS;
 }
 
+/* An error would not carry a size back to the caller, so a buffer that is too small gets the size as a warning */
+static
+NTSTATUS
+WmipFinishQuery(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ NTSTATUS Status,
+    _In_ ULONG Size)
+{
+    if (Status == STATUS_BUFFER_TOO_SMALL &&
+        Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(ULONG))
+    {
+        *(PULONG)Irp->AssociatedIrp.SystemBuffer = Size;
+        Size = sizeof(ULONG);
+        Status = STATUS_BUFFER_OVERFLOW;
+    }
+
+    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW)
+    {
+        ASSERT(Size <= Stack->Parameters.DeviceIoControl.OutputBufferLength);
+        Irp->IoStatus.Information = Size;
+    }
+
+    return Status;
+}
+
 /* Answers a request for every instance of one data block */
 static
 NTSTATUS
@@ -182,18 +208,18 @@ WmipIoControlQueryAllData(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQueryAllData(&GuidObject->Guid,
-                              &Size,
-                              Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, NULL, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQueryAllData(&GuidObject->Guid, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
-    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        Irp->IoStatus.Information = Size;
-    }
-
-    return Status;
+    return WmipFinishQuery(Irp, Stack, Status, Size);
 }
 
 /* Answers a request for one named instance of one data block */
@@ -230,19 +256,18 @@ WmipIoControlSingleInstance(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQuerySingleInstance(&GuidObject->Guid,
-                                     &InstanceName,
-                                     &Size,
-                                     Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQuerySingleInstance(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
-    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        Irp->IoStatus.Information = Size;
-    }
-
-    return Status;
+    return WmipFinishQuery(Irp, Stack, Status, Size);
 }
 
 /* Changes a whole instance, or one item of it */
@@ -722,6 +747,7 @@ WmipSystemControl(
             Size = Stack->Parameters.WMI.BufferSize;
 
             Status = WmipQueryKernelDataBlock((LPCGUID)Stack->Parameters.WMI.DataPath,
+                                              NULL,
                                               &Size,
                                               Stack->Parameters.WMI.Buffer);
             Irp->IoStatus.Information = Size;

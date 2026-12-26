@@ -31,10 +31,29 @@ static PPRT_MAP_ENTRY PrtCache;
 static ULONG PrtCacheCount;
 static ULONG PrtCacheCapacity;
 
+typedef struct _PRT_LINK
+{
+    struct _PRT_LINK *Next;
+    ACPI_HANDLE Handle;
+    ACPI_BUFFER Resources;
+} PRT_LINK, *PPRT_LINK;
+
+/* The interrupt links in use, with the settings that the routes above rely on */
+static PPRT_LINK PrtLinks;
+
 static
 VOID
 AcpiPrtResetCache(VOID)
 {
+    PPRT_LINK Link;
+
+    while ((Link = PrtLinks) != NULL)
+    {
+        PrtLinks = Link->Next;
+        ACPI_FREE(Link->Resources.Pointer);
+        ExFreePoolWithTag(Link, ACPI_PRT_POOL_TAG);
+    }
+
     if (PrtCache)
     {
         ExFreePoolWithTag(PrtCache, ACPI_PRT_POOL_TAG);
@@ -148,6 +167,38 @@ AcpiPrtInsertOrUpdate(
     PrtCache[PrtCacheCount++] = *Entry;
 }
 
+/* Takes over the resources when it returns TRUE */
+static
+BOOLEAN
+AcpiPrtRememberLink(
+    _In_ ACPI_HANDLE Handle,
+    _In_ const ACPI_BUFFER *Resources)
+{
+    PPRT_LINK Link;
+
+    ASSERT(Handle != NULL);
+    ASSERT(Resources->Pointer != NULL);
+
+    for (Link = PrtLinks; Link; Link = Link->Next)
+    {
+        if (Link->Handle == Handle)
+            return FALSE;
+    }
+
+    Link = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Link), ACPI_PRT_POOL_TAG);
+    if (!Link)
+    {
+        DPRINT1("ACPI: PCI link %p will not get its interrupt back after a sleep\n", Handle);
+        return FALSE;
+    }
+
+    Link->Handle = Handle;
+    Link->Resources = *Resources;
+    Link->Next = PrtLinks;
+    PrtLinks = Link;
+    return TRUE;
+}
+
 static
 BOOLEAN
 AcpiPrtResolveLink(
@@ -219,7 +270,8 @@ AcpiPrtResolveLink(
         }
     }
 
-    ACPI_FREE(ResourceBuffer.Pointer);
+    if (!Resolved || Entry->Gsi == 0 || !AcpiPrtRememberLink(LinkHandle, &ResourceBuffer))
+        ACPI_FREE(ResourceBuffer.Pointer);
     return Resolved;
 }
 
@@ -628,6 +680,23 @@ acpi_pci_link_init(VOID)
             PrtCacheCount);
 
     return 0;
+}
+
+/* The chipset forgets the settings of its interrupt links in S3 and S4 */
+void
+acpi_pci_link_resume(VOID)
+{
+    PPRT_LINK Link;
+    ACPI_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    for (Link = PrtLinks; Link; Link = Link->Next)
+    {
+        Status = BuspSetCurrentResources(Link->Handle, &Link->Resources);
+        if (ACPI_FAILURE(Status) && Status != AE_NOT_FOUND)
+            DPRINT1("ACPI: _SRS of PCI interrupt link %p failed after a sleep (0x%X)\n", Link->Handle, Status);
+    }
 }
 
 void

@@ -80,6 +80,9 @@ static NDIS_OID SupportedOidList[] =
     OID_PNP_SET_POWER,
     OID_PNP_QUERY_POWER,
     OID_PNP_ENABLE_WAKE_UP,
+    OID_PM_PARAMETERS,
+    OID_PM_ADD_WOL_PATTERN,
+    OID_PM_REMOVE_WOL_PATTERN,
 };
 
 
@@ -435,9 +438,9 @@ E1000QueryInformation(
             {
                 PNDIS_PNP_CAPABILITIES PmCaps = (PNDIS_PNP_CAPABILITIES)InfoBuffer;
                 NdisZeroMemory(PmCaps, sizeof(NDIS_PNP_CAPABILITIES));
-                PmCaps->WakeUpCapabilities.MinMagicPacketWakeUp = NdisDeviceStateD3;
+                PmCaps->WakeUpCapabilities.MinMagicPacketWakeUp = E1000WakesFromD3(Adapter) ? NdisDeviceStateD3 : NdisDeviceStateUnspecified;
                 PmCaps->WakeUpCapabilities.MinPatternWakeUp = NdisDeviceStateUnspecified;
-                PmCaps->WakeUpCapabilities.MinLinkChangeWakeUp = NdisDeviceStateD3;
+                PmCaps->WakeUpCapabilities.MinLinkChangeWakeUp = PmCaps->WakeUpCapabilities.MinMagicPacketWakeUp;
                 *BytesWritten = sizeof(NDIS_PNP_CAPABILITIES);
             }
             return Status;
@@ -609,6 +612,50 @@ E1000SetInformation(
                 Adapter->WakeOnMagicPacket = (WakeFlags & NDIS_PNP_WAKE_UP_MAGIC_PACKET) ? TRUE : FALSE;
                 Adapter->WakeOnPattern = (WakeFlags & NDIS_PNP_WAKE_UP_PATTERN_MATCH) ? TRUE : FALSE;
                 Adapter->WakeOnLinkChange = (WakeFlags & NDIS_PNP_WAKE_UP_LINK_CHANGE) ? TRUE : FALSE;
+                *BytesRead = sizeof(ULONG);
+            }
+            break;
+
+        case OID_PM_PARAMETERS:
+            if (InfoBufferLength < NDIS_SIZEOF_NDIS_PM_PARAMETERS_REVISION_1)
+            {
+                *BytesNeeded = NDIS_SIZEOF_NDIS_PM_PARAMETERS_REVISION_1;
+                Status = NDIS_STATUS_INVALID_LENGTH;
+            }
+            else
+            {
+                PNDIS_PM_PARAMETERS Parameters = (PNDIS_PM_PARAMETERS)InfoBuffer;
+                Adapter->WakeOnMagicPacket = (Parameters->EnabledWoLPacketPatterns & NDIS_PM_WOL_MAGIC_PACKET_ENABLED) != 0;
+                Adapter->WakeOnPattern = FALSE;
+                Adapter->WakeOnLinkChange = (Parameters->WakeUpFlags & NDIS_PM_WAKE_ON_LINK_CHANGE_ENABLED) != 0;
+                *BytesRead = InfoBufferLength;
+            }
+            break;
+
+        case OID_PM_ADD_WOL_PATTERN:
+            if (InfoBufferLength < NDIS_SIZEOF_NDIS_PM_WOL_PATTERN_REVISION_1)
+            {
+                *BytesNeeded = NDIS_SIZEOF_NDIS_PM_WOL_PATTERN_REVISION_1;
+                Status = NDIS_STATUS_INVALID_LENGTH;
+            }
+            else if (((PNDIS_PM_WOL_PATTERN)InfoBuffer)->WoLPacketType != NdisPMWoLPacketMagicPacket)
+            {
+                Status = NDIS_STATUS_NOT_SUPPORTED;
+            }
+            else
+            {
+                *BytesRead = InfoBufferLength;
+            }
+            break;
+
+        case OID_PM_REMOVE_WOL_PATTERN:
+            if (InfoBufferLength < sizeof(ULONG))
+            {
+                *BytesNeeded = sizeof(ULONG);
+                Status = NDIS_STATUS_INVALID_LENGTH;
+            }
+            else
+            {
                 *BytesRead = sizeof(ULONG);
             }
             break;

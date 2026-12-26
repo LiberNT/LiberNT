@@ -157,12 +157,11 @@ Ndis6OidForward(
     return Status;
 }
 
-/* Notify an NDIS 6 miniport of the device D-state selected by the power
- * manager. Pause/Restart only gates network traffic; OID_PNP_SET_POWER is
- * the operation that tells the driver to save or restore hardware state. */
-NDIS_STATUS
-Ndis6SetMiniportDevicePowerState(
+static NDIS_STATUS
+Ndis6SendMiniportPowerOid(
     _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS_REQUEST_TYPE RequestType,
+    _In_ NDIS_OID Oid,
     _In_ DEVICE_POWER_STATE DevicePowerState)
 {
     NDIS_DEVICE_POWER_STATE NdisPowerState;
@@ -193,12 +192,64 @@ Ndis6SetMiniportDevicePowerState(
     }
 
     RtlZeroMemory(&Request, sizeof(Request));
-    Request.RequestType = NdisRequestSetInformation;
-    Request.DATA.SET_INFORMATION.Oid = OID_PNP_SET_POWER;
-    Request.DATA.SET_INFORMATION.InformationBuffer = &NdisPowerState;
-    Request.DATA.SET_INFORMATION.InformationBufferLength = sizeof(NdisPowerState);
+    Request.RequestType = RequestType;
+    if (RequestType == NdisRequestSetInformation)
+    {
+        Request.DATA.SET_INFORMATION.Oid = Oid;
+        Request.DATA.SET_INFORMATION.InformationBuffer = &NdisPowerState;
+        Request.DATA.SET_INFORMATION.InformationBufferLength = sizeof(NdisPowerState);
+    }
+    else
+    {
+        ASSERT(RequestType == NdisRequestQueryInformation);
+        Request.DATA.QUERY_INFORMATION.Oid = Oid;
+        Request.DATA.QUERY_INFORMATION.InformationBuffer = &NdisPowerState;
+        Request.DATA.QUERY_INFORMATION.InformationBufferLength = sizeof(NdisPowerState);
+    }
 
     return Ndis6OidForward(Ext, &Request);
+}
+
+NDIS_STATUS
+Ndis6SetMiniportInformation(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS_OID Oid,
+    _In_reads_bytes_(Length) PVOID Information,
+    _In_ ULONG Length)
+{
+    NDIS_REQUEST Request;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Ext->MiniportAdapterContext == NULL)
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.RequestType = NdisRequestSetInformation;
+    Request.DATA.SET_INFORMATION.Oid = Oid;
+    Request.DATA.SET_INFORMATION.InformationBuffer = Information;
+    Request.DATA.SET_INFORMATION.InformationBufferLength = Length;
+    return Ndis6OidForward(Ext, &Request);
+}
+
+/* Notify an NDIS 6 miniport of the device D-state selected by the power
+ * manager. Pause/Restart only gates network traffic; OID_PNP_SET_POWER is
+ * the operation that tells the driver to save or restore hardware state. */
+NDIS_STATUS
+Ndis6SetMiniportDevicePowerState(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ DEVICE_POWER_STATE DevicePowerState)
+{
+    return Ndis6SendMiniportPowerOid(Ext, NdisRequestSetInformation, OID_PNP_SET_POWER, DevicePowerState);
+}
+
+NDIS_STATUS
+Ndis6QueryMiniportDevicePowerState(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ DEVICE_POWER_STATE DevicePowerState)
+{
+    ASSERT(DevicePowerState > PowerDeviceD0 && DevicePowerState <= PowerDeviceD3);
+    return Ndis6SendMiniportPowerOid(Ext, NdisRequestQueryInformation, OID_PNP_QUERY_POWER, DevicePowerState);
 }
 
 /* ============================================================================
@@ -226,6 +277,7 @@ Ndis6CallResetHandlerEx(
     _Out_ BOOLEAN* AddressingReset)
 {
     PNDIS6_ADAPTER_EXT Ext;
+    NDIS_STATUS Status;
 
     if (AddressingReset != NULL)
         *AddressingReset = FALSE;
@@ -240,8 +292,11 @@ Ndis6CallResetHandlerEx(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    return Ext->DriverBlock->Characteristics.ResetHandlerEx(
-        Ext->MiniportAdapterContext, AddressingReset);
+    if (!Ndis6AcquireMiniport(Ext))
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+    Status = Ext->DriverBlock->Characteristics.ResetHandlerEx(Ext->MiniportAdapterContext, AddressingReset);
+    Ndis6ReleaseMiniport(Ext);
+    return Status;
 }
 
 BOOLEAN
@@ -703,10 +758,11 @@ NdisMCancelOidRequest(
      * OID processing tied to this RequestId. */
     if (Ext->DriverBlock != NULL &&
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler != NULL &&
-        Ext->MiniportAdapterContext != NULL)
+        Ndis6AcquireMiniport(Ext))
     {
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler(
             Ext->MiniportAdapterContext, RequestId);
+        Ndis6ReleaseMiniport(Ext);
     }
 
     /* Walk the waiter list and signal any entry whose OID request

@@ -1,0 +1,95 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the DHCP service holds its lock while it takes in a new adapter
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef int BOOL;
+typedef void *HANDLE;
+#define TRUE 1
+enum { S_INIT, S_STATIC };
+typedef struct { int unused; } LIST_ENTRY;
+struct client_state { int state; int discover_cycle; };
+struct interface_info { struct interface_info *next; char *name; int rfdesc; struct client_state *client; };
+struct protocol { int unused; };
+typedef struct
+{
+    LIST_ENTRY ListEntry;
+    struct interface_info DhclientInfo;
+    struct client_state DhclientState;
+} DHCP_ADAPTER, *PDHCP_ADAPTER;
+
+static HANDLE hAdapterStateChangedEvent;
+static LIST_ENTRY AdapterList;
+static int lock_depth, listed, readers, inits, signals, next_state;
+static unsigned checks, failures;
+
+#define CHECK(condition) \
+    do { checks++; if (!(condition)) { failures++; printf("line %d: %s\n", __LINE__, #condition); } } while (0)
+
+static void ApiLock(void) { CHECK(lock_depth == 0); lock_depth++; }
+static void ApiUnlock(void) { CHECK(lock_depth == 1); lock_depth--; }
+static BOOL PrepareAdapterForService(PDHCP_ADAPTER adapter) { adapter->DhclientState.state = next_state; return TRUE; }
+static void read_client_conf(struct interface_info *info) { (void)info; }
+static void got_one(struct protocol *proto) { (void)proto; }
+static BOOL SetEvent(HANDLE event) { (void)event; signals++; return TRUE; }
+static void FreeAdapter(PDHCP_ADAPTER adapter) { (void)adapter; }
+
+static void InsertTailList(LIST_ENTRY *list, LIST_ENTRY *entry)
+{
+    CHECK(list == &AdapterList && entry != NULL);
+    CHECK(lock_depth == 1);
+    listed++;
+}
+
+static void add_protocol(char *name, int fd, void (*handler)(struct protocol *), void *local)
+{
+    (void)name; (void)fd;
+    CHECK(handler == got_one && local != NULL);
+    CHECK(lock_depth == 1);
+    readers++;
+}
+
+/* The first DISCOVER goes out in here: on the socket all adapters share, and its answer is looked up in the list */
+static void state_init(void *info)
+{
+    CHECK(info != NULL);
+    CHECK(lock_depth == 1);
+    CHECK(listed == 1);
+    CHECK(readers == 1);
+    inits++;
+}
+
+static void add_adapter(PDHCP_ADAPTER Adapter)
+{
+    struct interface_info *ifi = NULL;
+
+@implementation@
+    (void)ifi;
+}
+
+int main(void)
+{
+    DHCP_ADAPTER adapter;
+
+    for (next_state = S_INIT; next_state <= S_STATIC; next_state++)
+    {
+        memset(&adapter, 0, sizeof(adapter));
+        adapter.DhclientInfo.client = &adapter.DhclientState;
+        adapter.DhclientState.discover_cycle = 5;
+        listed = readers = inits = signals = 0;
+        add_adapter(&adapter);
+        CHECK(lock_depth == 0);
+        CHECK(listed == 1);
+        CHECK(signals == 1);
+        CHECK(readers == (next_state == S_INIT));
+        CHECK(inits == (next_state == S_INIT));
+        CHECK(adapter.DhclientState.discover_cycle == (next_state == S_INIT ? 0 : 5));
+    }
+    printf("%u checks, %u failures\n", checks, failures);
+    return failures != 0;
+}

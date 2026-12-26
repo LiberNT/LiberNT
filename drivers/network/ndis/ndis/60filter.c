@@ -1281,9 +1281,19 @@ Ndis6FilterIssueSynchronousOidRequest(
         MINIPORT_SYNCHRONOUS_OID_REQUEST_HANDLER Handler =
             Ext->DriverBlock->Characteristics.SynchronousOidRequestHandler;
 
-        Status = Handler != NULL
-            ? Handler(Ext->MiniportAdapterContext, OidRequest)
-            : NDIS_STATUS_NOT_SUPPORTED;
+        if (Handler == NULL)
+        {
+            Status = NDIS_STATUS_NOT_SUPPORTED;
+        }
+        else if (Ndis6AcquireMiniport(Ext))
+        {
+            Status = Handler(Ext->MiniportAdapterContext, OidRequest);
+            Ndis6ReleaseMiniport(Ext);
+        }
+        else
+        {
+            Status = NDIS_STATUS_ADAPTER_NOT_READY;
+        }
         if (Status == NDIS_STATUS_PENDING ||
             Status == NDIS_STATUS_REQUEST_ABORTED ||
             Status == NDIS_STATUS_ALREADY_COMPLETE)
@@ -1461,6 +1471,7 @@ typedef struct _NDIS6_FILTER_OID_CONTEXT
     BOOLEAN OriginCancelIssued;
     BOOLEAN MiniportCancelIssued;
     BOOLEAN Completing;
+    volatile LONG MiniportHeld;
 } NDIS6_FILTER_OID_CONTEXT, *PNDIS6_FILTER_OID_CONTEXT;
 
 #define NDIS6_FILTER_OID_CONTEXT_SIGNATURE 'oFNn'
@@ -2018,6 +2029,15 @@ Ndis6FilterDispatchOidRequest(
     return Status;
 }
 
+static VOID
+Ndis6FilterLetMiniportGo(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _Inout_ PNDIS6_FILTER_OID_CONTEXT Context)
+{
+    if (InterlockedExchange(&Context->MiniportHeld, FALSE) != FALSE)
+        Ndis6ReleaseMiniport(Ext);
+}
+
 static
 BOOLEAN
 Ndis6QueryCachedMediumOid(
@@ -2062,6 +2082,29 @@ Ndis6QueryCachedMediumOid(
     return TRUE;
 }
 
+/* The miniport must not go away before it is done with the request, however late that is */
+static NDIS_STATUS
+Ndis6FilterCallMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ MINIPORT_OID_REQUEST_HANDLER Handler,
+    _In_ PNDIS_OID_REQUEST OidRequest)
+{
+    PNDIS6_FILTER_OID_CONTEXT Context = Ndis6FilterOidGetContext(OidRequest);
+    NDIS_STATUS Status;
+    LONG Held;
+
+    ASSERT(Context != NULL);
+    if (!Ndis6AcquireMiniport(Ext))
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+
+    Held = InterlockedExchange(&Context->MiniportHeld, TRUE);
+    ASSERT(Held == FALSE);
+    Status = Handler(Ext->MiniportAdapterContext, OidRequest);
+    if (Status != NDIS_STATUS_PENDING)
+        Ndis6FilterLetMiniportGo(Ext, Context);
+    return Status;
+}
+
 NDIS_STATUS
 Ndis6FilterTerminalOidRequest(
     _In_ PLOGICAL_ADAPTER  Adapter,
@@ -2080,13 +2123,13 @@ Ndis6FilterTerminalOidRequest(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized)
         return NDIS_STATUS_ADAPTER_NOT_READY;
 
     if (Ndis6QueryCachedMediumOid(Ext, OidRequest, &Status))
         return Status;
 
-    return Ext->DriverBlock->Characteristics.OidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+    return Ndis6FilterCallMiniport(Ext, Ext->DriverBlock->Characteristics.OidRequestHandler, OidRequest);
 }
 
 BOOLEAN
@@ -2109,6 +2152,7 @@ Ndis6FilterCompleteOidFromMiniport(
     }
 
     Ndis6FilterOidReferenceContext(Context);
+    Ndis6FilterLetMiniportGo(NDIS6_EXT(Adapter), Context);
     if (!Ndis6FilterOidBeginCompletion(Context, OidRequest))
     {
         Ndis6FilterOidDereferenceContext(Context);
@@ -2136,10 +2180,10 @@ Ndis6FilterTerminalDirectOidRequest(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized)
         return NDIS_STATUS_ADAPTER_NOT_READY;
 
-    return Ext->DriverBlock->Characteristics.DirectOidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+    return Ndis6FilterCallMiniport(Ext, Ext->DriverBlock->Characteristics.DirectOidRequestHandler, OidRequest);
 }
 
 NDIS_STATUS
@@ -2216,6 +2260,7 @@ Ndis6FilterCompleteDirectOidFromMiniport(
     }
 
     Ndis6FilterOidReferenceContext(Context);
+    Ndis6FilterLetMiniportGo(NDIS6_EXT(Adapter), Context);
     if (!Ndis6FilterOidBeginCompletion(Context, OidRequest))
     {
         Ndis6FilterOidDereferenceContext(Context);
@@ -2669,7 +2714,7 @@ Ndis6FilterOidCancelContext(
         return;
 
     Ext = NDIS6_EXT(Context->Adapter);
-    if (Ext == NULL || Ext->DriverBlock == NULL)
+    if (Ext == NULL || Ext->DriverBlock == NULL || !Ndis6AcquireMiniport(Ext))
         return;
 
     if (DirectRequest)
@@ -2683,6 +2728,7 @@ Ndis6FilterOidCancelContext(
     {
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler(Ext->MiniportAdapterContext, RequestId);
     }
+    Ndis6ReleaseMiniport(Ext);
 }
 
 static PNDIS6_FILTER_OID_CONTEXT
