@@ -208,6 +208,47 @@ HRESULT vbdisp_get_id(vbdisp_t *This, BSTR name, vbdisp_invoke_type_t invoke_typ
     return DISP_E_UNKNOWNNAME;
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD flags, VARIANT *v, BOOL *is_owned)
+{
+    IDispatch *disp;
+    HRESULT hres;
+    unsigned i;
+
+    for(i=0; i < dp->cNamedArgs; i++) {
+        if(dp->rgdispidNamedArgs[i] == DISPID_PROPERTYPUT)
+            break;
+    }
+    if(i == dp->cNamedArgs) {
+        WARN("no value to set\n");
+        return DISP_E_PARAMNOTOPTIONAL;
+    }
+
+    V_VT(v) = VT_EMPTY;
+    hres = VariantCopyInd(v, dp->rgvarg + i);
+    if(FAILED(hres))
+        return hres;
+    *is_owned = TRUE;
+
+    if(V_VT(v) == VT_DISPATCH) {
+        if(!(flags & DISPATCH_PROPERTYPUTREF)) {
+            disp = V_DISPATCH(v);
+            V_VT(v) = VT_EMPTY;
+            hres = get_disp_value(ctx, disp, v);
+            if(disp)
+                IDispatch_Release(disp);
+            if(FAILED(hres))
+                return hres;
+        }
+    }else if(!(flags & DISPATCH_PROPERTYPUT)) {
+        WARN("%s can't be assigned without DISPATCH_PROPERTYPUT flag\n", debugstr_variant(v));
+        VariantClear(v);
+        return DISP_E_EXCEPTION;
+    }
+
+    return S_OK;
+}
+#else
 static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD flags, VARIANT *v, BOOL *is_owned)
 {
     unsigned i;
@@ -243,6 +284,7 @@ static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD fla
 
     return S_OK;
 }
+#endif
 
 static HRESULT get_array_from_variant(VARIANT *v, SAFEARRAY **array)
 {
@@ -393,6 +435,9 @@ static HRESULT invoke_vbdisp(vbdisp_t *This, DISPID id, DWORD flags, BOOL extern
             func = This->desc->funcs[id].entries[(flags & DISPATCH_PROPERTYPUTREF) ? VBDISP_SET : VBDISP_LET];
             if(!func) {
                 FIXME("no letter/setter\n");
+#ifdef __LIBERNT__
+                VariantClear(dp.rgvarg);
+#endif
                 if(dp.rgvarg != buf)
                     free(dp.rgvarg);
                 return DISP_E_MEMBERNOTFOUND;
