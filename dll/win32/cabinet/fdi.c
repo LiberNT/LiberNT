@@ -2861,6 +2861,9 @@ BOOL __cdecl FDICopy(
           }
           break;
         }
+#ifdef __LIBERNT__
+        ZeroMemory(&decomp_state->methods, sizeof(decomp_state->methods));
+#endif
 
         CAB(decomp_cab) = NULL;
         CAB(fdi)->seek(CAB(cabhf), fol->offset, SEEK_SET);
