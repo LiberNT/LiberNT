@@ -6164,6 +6164,15 @@ LxXattrOpenNode(
                           FILE_OPEN, 0, 0, Handle);
 }
 
+static
+BOOLEAN
+LxEaUnsupported(
+    _In_ NTSTATUS Status)
+{
+    return (Status == STATUS_EAS_NOT_SUPPORTED) || (Status == STATUS_INVALID_DEVICE_REQUEST) ||
+           (Status == STATUS_NOT_SUPPORTED);
+}
+
 LONG
 LxXattrRead(
     _In_ HANDLE Handle,
@@ -6196,7 +6205,7 @@ LxXattrRead(
         RtlCopyMemory(Buffer, (PUCHAR)Entry->EaName + Entry->EaNameLength + 1, *Length);
     }
     else if (!NT_SUCCESS(Status) && (Status != STATUS_NO_EAS_ON_FILE) && (Status != STATUS_NONEXISTENT_EA_ENTRY) &&
-             (Status != STATUS_EAS_NOT_SUPPORTED))
+             !LxEaUnsupported(Status))
     {
         LxFree(Entry);
         return -LxStatusToErrno(Status);
@@ -6230,7 +6239,7 @@ LxXattrWrite(
     LxFree(Entry);
     if (Status == STATUS_EA_TOO_LARGE)
         return -LX_ENOSPC;
-    if (Status == STATUS_EAS_NOT_SUPPORTED)
+    if (LxEaUnsupported(Status))
         return -LX_EOPNOTSUPP;
     return NT_SUCCESS(Status) ? 0 : -LxStatusToErrno(Status);
 }
