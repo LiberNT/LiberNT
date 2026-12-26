@@ -4899,12 +4899,18 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
  */
 
   BOOL   rc = FALSE;
+#ifdef __LIBERNT__
+  WCHAR *host;
+  DWORD host_len;
+  INTERNET_PORT port;
+#else
   static const CHAR ping[] = "ping -c 1 ";
   static const CHAR redirect[] = " >/dev/null 2>/dev/null";
   WCHAR *host;
   DWORD len, host_len;
   INTERNET_PORT port;
   int status = -1;
+#endif
 
   FIXME("(%s %lx %lx)\n", debugstr_w(lpszUrl), dwFlags, dwReserved);
 
@@ -4938,7 +4944,9 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
      TRACE("host name: %s port: %d\n",debugstr_wn(host, host_len), port);
   }
 
+#ifndef __LIBERNT__
   if (dwFlags & FLAG_ICC_FORCE_CONNECTION)
+#endif
   {
       struct server_addr *addr;
       WCHAR *host_z;
@@ -4953,7 +4961,11 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       if(!addr)
           goto End;
       init_winsock();
+#ifdef __LIBERNT__
+      fd = create_connect_socket(addr, AF_UNSPEC, (dwFlags & FLAG_ICC_FORCE_CONNECTION) ? INFINITE : 5000, NULL, 0);
+#else
       fd = create_connect_socket(addr, AF_UNSPEC, INFINITE, NULL, 0);
+#endif
       if (fd != -1)
       {
           rc = TRUE;
@@ -4961,6 +4973,7 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       }
       free(addr);
   }
+#ifndef __LIBERNT__
   else
   {
       /*
@@ -4992,6 +5005,7 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       if (status == 0)
          rc = TRUE;
   }
+#endif
 
 End:
   if (rc == FALSE)
