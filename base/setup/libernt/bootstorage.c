@@ -18,43 +18,84 @@
 #define NDEBUG
 #include <debug.h>
 
-static BOOL
+static DWORD
 MatchesBootDisk(
     _In_ PCWSTR InterfacePath,
-    _In_ ULONG DiskNumber)
+    _In_ ULONG DiskNumber,
+    _Out_ BOOL *Matches)
 {
     STORAGE_DEVICE_NUMBER Number;
-    DWORD Length;
-    BOOL Matches;
+    DWORD Length, Error;
     HANDLE Disk = CreateFileW(InterfacePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             NULL, OPEN_EXISTING, 0, NULL);
+                              NULL, OPEN_EXISTING, 0, NULL);
 
     if (Disk == INVALID_HANDLE_VALUE)
-        return FALSE;
-    Matches = DeviceIoControl(Disk, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0,
-                              &Number, sizeof(Number), &Length, NULL) &&
-              Length == sizeof(Number) && Number.DeviceType == FILE_DEVICE_DISK &&
-              Number.DeviceNumber == DiskNumber;
+        return GetLastError();
+    if (DeviceIoControl(Disk, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0,
+                        &Number, sizeof(Number), &Length, NULL))
+    {
+        Error = Length == sizeof(Number) ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+    }
+    else
+    {
+        Error = GetLastError();
+    }
     CloseHandle(Disk);
-    return Matches;
+    if (Error == ERROR_SUCCESS)
+        *Matches = Number.DeviceType == FILE_DEVICE_DISK && Number.DeviceNumber == DiskNumber;
+    return Error;
 }
 
 static DWORD
+MatchDiskInterface(
+    _In_ HDEVINFO Devices,
+    _In_ PSP_DEVICE_INTERFACE_DATA Interface,
+    _Inout_ PSP_DEVINFO_DATA Device,
+    _In_ ULONG DiskNumber,
+    _Out_ BOOL *Matches)
+{
+    PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail;
+    DWORD Size = 0, Error;
+
+    if (SetupDiGetDeviceInterfaceDetailW(Devices, Interface, NULL, 0, &Size, NULL))
+        return ERROR_INVALID_DATA;
+    Error = GetLastError();
+    if (Error != ERROR_INSUFFICIENT_BUFFER)
+        return Error;
+    if (Size < sizeof(*Detail))
+        return ERROR_INVALID_DATA;
+
+    Detail = HeapAlloc(ProcessHeap, 0, Size);
+    if (!Detail)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Detail->cbSize = sizeof(*Detail);
+    if (SetupDiGetDeviceInterfaceDetailW(Devices, Interface, Detail, Size, NULL, Device))
+        Error = MatchesBootDisk(Detail->DevicePath, DiskNumber, Matches);
+    else
+        Error = GetLastError();
+    HeapFree(ProcessHeap, 0, Detail);
+    return Error;
+}
+
+static CONFIGRET
 ReadDeviceService(
     _In_ DEVINST Node,
     _Out_writes_(ServiceSize) PWSTR Service,
     _In_ DWORD ServiceSize)
 {
     ULONG Type, Size = ServiceSize * sizeof(WCHAR);
+    CONFIGRET Result;
 
-    if (CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_SERVICE, &Type, Service, &Size, 0) != CR_SUCCESS ||
-        Type != REG_SZ || Size < sizeof(WCHAR) || Size > ServiceSize * sizeof(WCHAR) ||
+    Result = CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_SERVICE, &Type, Service, &Size, 0);
+    if (Result != CR_SUCCESS)
+        return Result;
+    if (Type != REG_SZ || Size < sizeof(WCHAR) || Size > ServiceSize * sizeof(WCHAR) ||
         Size % sizeof(WCHAR) || Service[Size / sizeof(WCHAR) - 1] != UNICODE_NULL ||
-        wcspbrk(Service, L"\\/:"))
+        !*Service || wcspbrk(Service, L"\\/:"))
     {
-        return ERROR_NOT_FOUND;
+        return CR_INVALID_PROPERTY;
     }
-    return ERROR_SUCCESS;
+    return CR_SUCCESS;
 }
 
 static DWORD
@@ -83,50 +124,56 @@ FindBootDiskDriver(
 {
     SP_DEVICE_INTERFACE_DATA Interface = { sizeof(Interface) };
     SP_DEVINFO_DATA Device = { sizeof(Device) };
-    PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail;
     HDEVINFO Devices;
-    DWORD Index, Size, Error;
+    DWORD Index, InterfaceError, Error = ERROR_SUCCESS;
     BOOL Matches;
     DEVINST Node, Parent;
+    CONFIGRET Result;
 
     Devices = SetupDiGetClassDevsW(&GUID_DEVINTERFACE_DISK, NULL, NULL,
                                    DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (Devices == INVALID_HANDLE_VALUE)
         return GetLastError();
 
-    Error = ERROR_NOT_FOUND;
-    for (Index = 0; SetupDiEnumDeviceInterfaces(Devices, NULL, &GUID_DEVINTERFACE_DISK,
-                                               Index, &Interface); Index++)
+    for (Index = 0; ; Index++)
     {
-        Size = 0;
-        SetupDiGetDeviceInterfaceDetailW(Devices, &Interface, NULL, 0, &Size, NULL);
-        if (Size < sizeof(*Detail))
+        if (!SetupDiEnumDeviceInterfaces(Devices, NULL, &GUID_DEVINTERFACE_DISK, Index, &Interface))
+        {
+            InterfaceError = GetLastError();
+            if (Error == ERROR_SUCCESS)
+                Error = InterfaceError == ERROR_NO_MORE_ITEMS ? ERROR_NOT_FOUND : InterfaceError;
+            break;
+        }
+        InterfaceError = MatchDiskInterface(Devices, &Interface, &Device, DiskNumber, &Matches);
+        if (InterfaceError != ERROR_SUCCESS)
+        {
+            if (Error == ERROR_SUCCESS)
+                Error = InterfaceError;
             continue;
-        Detail = HeapAlloc(ProcessHeap, 0, Size);
-        if (!Detail)
-        {
-            Error = ERROR_NOT_ENOUGH_MEMORY;
-            break;
         }
-        Detail->cbSize = sizeof(*Detail);
-        Matches = SetupDiGetDeviceInterfaceDetailW(Devices, &Interface, Detail, Size, NULL, &Device) &&
-                  MatchesBootDisk(Detail->DevicePath, DiskNumber);
-        HeapFree(ProcessHeap, 0, Detail);
-        if (Matches)
+        if (!Matches)
+            continue;
+
+        Node = Device.DevInst;
+        for (;;)
         {
-            Node = Device.DevInst;
-            while (CM_Get_Parent(&Parent, Node, 0) == CR_SUCCESS)
+            Result = CM_Get_Parent(&Parent, Node, 0);
+            if (Result == CR_NO_SUCH_DEVNODE)
             {
-                Node = Parent;
-                if (ReadDeviceService(Node, Service, ServiceSize) == ERROR_SUCCESS)
-                {
-                    *DevInst = Node;
-                    Error = ERROR_SUCCESS;
-                    break;
-                }
+                Service[0] = UNICODE_NULL;
+                Result = CR_SUCCESS;
+                break;
             }
-            break;
+            if (Result != CR_SUCCESS)
+                break;
+            Node = Parent;
+            Result = ReadDeviceService(Node, Service, ServiceSize);
+            if (Result != CR_NO_SUCH_VALUE)
+                break;
         }
+        *DevInst = Node;
+        Error = CM_MapCrToWin32Err(Result, ERROR_GEN_FAILURE);
+        break;
     }
 
     SetupDiDestroyDeviceInfoList(Devices);
@@ -459,10 +506,10 @@ InstallBootDiskDriver(
     DEVINST DevInst;
 
     Error = FindBootDiskDriver(Disk->DiskNumber, Service, ARRAYSIZE(Service), &DevInst);
-    if (Error == ERROR_NOT_FOUND)
-        return ERROR_SUCCESS;
     if (Error != ERROR_SUCCESS)
         return Error;
+    if (!*Service)
+        return ERROR_SUCCESS;
     if (FAILED(StringCchPrintfW(ServicePath, ARRAYSIZE(ServicePath),
                                 L"CurrentControlSet\\Services\\%s", Service)))
         return ERROR_BUFFER_OVERFLOW;

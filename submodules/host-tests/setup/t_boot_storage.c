@@ -36,6 +36,7 @@
 #define ERROR_BUFFER_OVERFLOW 111
 #define ERROR_FILE_NOT_FOUND 2
 #define ERROR_INVALID_DATA 13
+#define ERROR_INSUFFICIENT_BUFFER 122
 #define ERROR_NOT_FOUND 1168
 #define ERROR_NO_MORE_ITEMS 259
 #define ERROR_LINE_NOT_FOUND 0xe0000102u
@@ -67,7 +68,12 @@
 #define CM_DRP_SERVICE 0x00000005
 #define CM_REGISTRY_SOFTWARE 0x00000001
 #define CR_SUCCESS 0
+#define CR_INVALID_DEVNODE 0x05
+#define CR_NO_SUCH_DEVNODE 0x0d
 #define CR_FAILURE 0x13
+#define CR_NO_SUCH_VALUE 0x25
+#define CR_ACCESS_DENIED 0x33
+#define CR_INVALID_PROPERTY 0x35
 #define KEY_QUERY_VALUE 1
 #define RegDisposition_OpenExisting 1
 #define FILE_DEVICE_DISK 7
@@ -133,6 +139,7 @@ typedef struct { struct { PCWSTR DeviceName; } Info; } VOLENTRY;
 
 static const GUID GUID_DEVINTERFACE_DISK = { 0x53f56307, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b } };
 static const WCHAR InterfacePath[] = L"\\\\?\\scsi#disk&vendor#0";
+static const WCHAR OtherInterfacePath[] = L"\\\\?\\scsi#disk&vendor#1";
 
 typedef struct { int Id; int Parent; PCWSTR Service; PCWSTR Inf; } DEV_NODE;
 typedef struct { PCWSTR Name; DWORD Type; DWORD Start; BOOL Present; } SERVICE_INFO;
@@ -318,7 +325,8 @@ static void SetChain(const DEV_NODE *Chain, unsigned Count)
 
 static void SetVirtioChain(void)
 {
-    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, L"vioscsi", Inf } };
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 30, L"vioscsi", Inf },
+                                      { 30, 0, L"pci", NULL } };
     SetChain(Chain, ARRAYSIZE(Chain));
 }
 
@@ -389,13 +397,27 @@ static NTSTATUS NtOpenFile(HANDLE *File, DWORD Access, const OBJECT_ATTRIBUTES *
 }
 
 enum { Devices = 100, DiskHandle, DriverKey };
+static DWORD EnumError, DetailSizeError, DetailError, OpenDiskError, IoctlError;
+static DWORD InterfaceDiskNumber;
+static BOOL UnreadableInterfaceFirst;
+static CONFIGRET ParentError, ServiceError;
+
 static HANDLE CreateFileW(PCWSTR Path, DWORD Access, DWORD Share, void *Security,
                           DWORD Creation, DWORD Flags, void *Template)
 {
     (void)Access; (void)Share; (void)Security; (void)Flags; (void)Template;
     assert(Creation == OPEN_EXISTING);
-    if (wcscmp(Path, InterfacePath))
+    if (!wcscmp(Path, OtherInterfacePath))
+    {
+        LastError = ERROR_ACCESS_DENIED;
         return INVALID_HANDLE_VALUE;
+    }
+    assert(!wcscmp(Path, InterfacePath));
+    if (OpenDiskError)
+    {
+        LastError = OpenDiskError;
+        return INVALID_HANDLE_VALUE;
+    }
     return Open(DiskHandle);
 }
 
@@ -406,8 +428,13 @@ static BOOL DeviceIoControl(HANDLE Handle, DWORD Code, void *Input, DWORD InputL
     (void)Input; (void)InputLength; (void)Overlap;
     assert(Handle == DiskHandle && Code == IOCTL_STORAGE_GET_DEVICE_NUMBER &&
            OutputLength >= sizeof(*Number));
+    if (IoctlError)
+    {
+        LastError = IoctlError;
+        return FALSE;
+    }
     Number->DeviceType = FILE_DEVICE_DISK;
-    Number->DeviceNumber = Disk.DiskNumber;
+    Number->DeviceNumber = InterfaceDiskNumber;
     Number->PartitionNumber = 0;
     if (Returned)
         *Returned = sizeof(*Number);
@@ -426,10 +453,14 @@ static BOOL SetupDiEnumDeviceInterfaces(HDEVINFO DevicesHandle, PSP_DEVINFO_DATA
                                         PSP_DEVICE_INTERFACE_DATA Interface)
 {
     assert(DevicesHandle == Devices && !DeviceInfo && ClassGuid == &GUID_DEVINTERFACE_DISK);
-    if (Index)
+    if (EnumError || Index > (DWORD)UnreadableInterfaceFirst)
+    {
+        LastError = EnumError ? EnumError : ERROR_NO_MORE_ITEMS;
         return FALSE;
+    }
     Interface->cbSize = sizeof(*Interface);
     Interface->InterfaceClassGuid = *ClassGuid;
+    Interface->Reserved = Index;
     return TRUE;
 }
 
@@ -437,16 +468,26 @@ static BOOL SetupDiGetDeviceInterfaceDetailW(HDEVINFO DevicesHandle, PSP_DEVICE_
                                              PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail, DWORD Size,
                                              DWORD *RequiredSize, PSP_DEVINFO_DATA Device)
 {
+    PCWSTR Path = UnreadableInterfaceFirst && !Interface->Reserved ? OtherInterfacePath : InterfacePath;
+    DWORD Needed = sizeof(*Detail) + (wcslen(Path) + 1) * sizeof(WCHAR);
+
     assert(DevicesHandle == Devices && Interface->cbSize == sizeof(*Interface));
     if (!Detail)
     {
         assert(!Device);
-        *RequiredSize = sizeof(*Detail) + (wcslen(InterfacePath) + 1) * sizeof(WCHAR);
+        LastError = DetailSizeError ? DetailSizeError : ERROR_INSUFFICIENT_BUFFER;
+        if (!DetailSizeError)
+            *RequiredSize = Needed;
         return FALSE;
     }
-    assert(Size >= sizeof(*Detail) + (wcslen(InterfacePath) + 1) * sizeof(WCHAR));
+    assert(Size >= Needed);
     assert(Detail->cbSize == sizeof(*Detail));
-    wcscpy(Detail->DevicePath, InterfacePath);
+    if (DetailError)
+    {
+        LastError = DetailError;
+        return FALSE;
+    }
+    wcscpy(Detail->DevicePath, Path);
     Device->cbSize = sizeof(*Device);
     Device->DevInst = 10;
     return TRUE;
@@ -462,9 +503,13 @@ static CONFIGRET CM_Get_Parent(PDEVINST Parent, DEVINST Node, ULONG Flags)
 {
     const DEV_NODE *Entry;
     (void)Flags;
+    if (Node == 10 && ParentError)
+        return ParentError;
     Entry = FindNode(Node);
-    if (!Entry || !Entry->Parent)
-        return CR_FAILURE;
+    if (!Entry)
+        return CR_INVALID_DEVNODE;
+    if (!Entry->Parent)
+        return CR_NO_SUCH_DEVNODE;
     *Parent = Entry->Parent;
     return CR_SUCCESS;
 }
@@ -476,15 +521,33 @@ static CONFIGRET CM_Get_DevNode_Registry_PropertyW(DEVINST Node, ULONG Property,
     SIZE_T Length;
     (void)Flags;
     assert(Property == CM_DRP_SERVICE);
+    if (Node == 20 && ServiceError)
+        return ServiceError;
     Entry = FindNode(Node);
-    if (!Entry || !Entry->Service)
-        return CR_FAILURE;
+    if (!Entry)
+        return CR_INVALID_DEVNODE;
+    if (!Entry->Service)
+        return CR_NO_SUCH_VALUE;
     Length = (wcslen(Entry->Service) + 1) * sizeof(WCHAR);
     assert(*Size >= Length);
     wcscpy(Buffer, Entry->Service);
     *Size = (ULONG)Length;
     *Type = REG_SZ;
     return CR_SUCCESS;
+}
+
+static DWORD CM_MapCrToWin32Err(CONFIGRET Result, DWORD Fallback)
+{
+    switch (Result)
+    {
+        case CR_SUCCESS: return ERROR_SUCCESS;
+        case CR_NO_SUCH_DEVNODE:
+        case CR_NO_SUCH_VALUE: return ERROR_NOT_FOUND;
+        case CR_ACCESS_DENIED: return ERROR_ACCESS_DENIED;
+        case CR_INVALID_DEVNODE:
+        case CR_INVALID_PROPERTY: return ERROR_INVALID_DATA;
+    }
+    return Fallback;
 }
 
 static CONFIGRET CM_Open_DevNode_Key(DEVINST Node, DWORD Access, ULONG Profile, DWORD Disposition,
@@ -833,6 +896,10 @@ static DWORD RunSetup(BOOL Upgrade)
 static void ResetTarget(void)
 {
     SetVirtioChain();
+    EnumError = DetailSizeError = DetailError = OpenDiskError = IoctlError = ERROR_SUCCESS;
+    ParentError = ServiceError = CR_SUCCESS;
+    InterfaceDiskNumber = Disk.DiskNumber;
+    UnreadableInterfaceFirst = FALSE;
     CurrentTargetService = L"vioscsi";
     CurrentLiveService = NULL;
     CurrentDriverNodeInf = NULL;
@@ -848,6 +915,25 @@ static void ResetTarget(void)
 
 int main(void)
 {
+    static const struct
+    {
+        CONFIGRET ParentError, ServiceError;
+        PCWSTR ServiceName;
+        DWORD Error;
+        const char *Message;
+    } AncestorFailures[] =
+    {
+        { CR_ACCESS_DENIED, CR_SUCCESS, L"vioscsi", ERROR_ACCESS_DENIED,
+          "fresh Setup swallowed a parent lookup error" },
+        { CR_SUCCESS, CR_ACCESS_DENIED, L"vioscsi", ERROR_ACCESS_DENIED,
+          "fresh Setup fell back to PCI after the controller service query failed" },
+        { CR_NO_SUCH_VALUE, CR_SUCCESS, L"vioscsi", ERROR_NOT_FOUND,
+          "fresh Setup treated a missing value as the end of the parent chain" },
+        { CR_SUCCESS, CR_NO_SUCH_DEVNODE, L"vioscsi", ERROR_NOT_FOUND,
+          "fresh Setup treated a missing node as an absent service property" },
+        { CR_SUCCESS, CR_SUCCESS, L"vioscsi\\invalid", ERROR_INVALID_DATA,
+          "fresh Setup treated a malformed controller service as an absent property" }
+    };
     DWORD Error;
 
     ResetTarget();
@@ -948,6 +1034,66 @@ int main(void)
     Error = RunSetup(FALSE);
     Check(!Error && !ServiceExists && !PackageCopied && Configured == 1 && Secured == 1,
           "fresh Setup failed when no ancestor had a service");
+
+    for (SIZE_T Index = 0; Index < ARRAYSIZE(AncestorFailures); Index++)
+    {
+        ResetTarget();
+        ParentError = AncestorFailures[Index].ParentError;
+        ServiceError = AncestorFailures[Index].ServiceError;
+        Nodes[1].Service = AncestorFailures[Index].ServiceName;
+        CurrentTargetService = L"pci";
+        TargetStart = SERVICE_BOOT_START;
+        wcscpy(TargetImage, L"existing-pci.sys");
+        ServiceExists = TRUE;
+        Error = RunSetup(FALSE);
+        Check(Error == AncestorFailures[Index].Error && ServiceExists && !InfCopied && !PackageCopied &&
+              !wcscmp(TargetImage, L"existing-pci.sys") && !Configured && !Secured,
+              AncestorFailures[Index].Message);
+    }
+
+    ResetTarget();
+    EnumError = ERROR_ACCESS_DENIED;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_ACCESS_DENIED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup swallowed a disk-interface enumeration error");
+
+    ResetTarget();
+    DetailSizeError = ERROR_ACCESS_DENIED;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_ACCESS_DENIED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup swallowed an interface detail size query error");
+
+    ResetTarget();
+    DetailError = ERROR_ACCESS_DENIED;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_ACCESS_DENIED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup swallowed an interface detail read error");
+
+    ResetTarget();
+    OpenDiskError = ERROR_ACCESS_DENIED;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_ACCESS_DENIED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup swallowed a disk interface open error");
+
+    ResetTarget();
+    IoctlError = ERROR_ACCESS_DENIED;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_ACCESS_DENIED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup swallowed a disk number query error");
+
+    ResetTarget();
+    InterfaceDiskNumber++;
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_NOT_FOUND && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup succeeded without identifying the target disk");
+
+    ResetTarget();
+    UnreadableInterfaceFirst = TRUE;
+    Error = RunSetup(FALSE);
+    Check(!Error && ServiceExists && TargetStart == SERVICE_BOOT_START &&
+          !wcscmp(TargetImage, Image) && InfCopied && PackageCopied && TargetMapping == LiveMapping &&
+          Configured == 1 && Secured == 1,
+          "fresh Setup did not register the target driver after an unrelated interface failed");
 
     ResetTarget();
     ExtraService = TRUE;
