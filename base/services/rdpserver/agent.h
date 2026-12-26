@@ -99,7 +99,8 @@ typedef struct AGENT_FRAME_REPLY
     ULONG MoveCount;
     RDPVDD_MOVE Moves[RDPVDD_FRAME_MAX_MOVES];
     ULONG ClipboardSerial;
-    BOOL ClipboardText, ClipboardRender;
+    ULONG ClipboardFormat;
+    BOOL ClipboardRender;
 } AGENT_FRAME_REPLY;
 
 typedef struct AGENT_CLIPBOARD_MESSAGE

@@ -57,6 +57,7 @@ static DEBUG_PRINT DebugPrint;
 static HANDLE StopEvent;
 static volatile LONG ClientCount, RemoteAllowed = TRUE;
 static char Certificate[MAX_PATH], PrivateKey[MAX_PATH];
+static BOOL ClipboardFiles;
 static WCHAR TransferRoot[MAX_PATH];
 static SERVICE_STATUS_HANDLE ServiceHandle;
 static SERVICE_STATUS ServiceState;
@@ -91,6 +92,7 @@ typedef struct DESKTOP_CONTEXT
     BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
     char NlaUser[128], NlaDomain[256], NlaPassword[256];
     BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    HANDLE NlaToken;
     int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
@@ -391,7 +393,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     {
         ctx->NlaLogon = RemoteLogonAllowed(token) && TokenUserSid(token, ctx->NlaSid, sizeof(ctx->NlaSid));
         if (!ctx->NlaLogon) SetLastError(ERROR_LOGON_TYPE_NOT_GRANTED);
-        CloseHandle(token);
+        if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
+        ctx->NlaToken = ctx->NlaLogon ? token : NULL;
+        if (!ctx->NlaLogon) CloseHandle(token);
     }
     if (ctx->NlaLogon)
     {
@@ -519,7 +523,7 @@ static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
     return ctx->Transfer != NULL;
 }
 
-static BOOL OfferClipboard(void *context, BOOL text)
+static BOOL OfferClipboard(void *context, UINT format)
 {
     DESKTOP_CONTEXT *ctx = context;
     AGENT_CLIPBOARD_MESSAGE *message = ctx->ClipboardMessage;
@@ -527,14 +531,14 @@ static BOOL OfferClipboard(void *context, BOOL text)
     if (!ctx->Agent || !AgentEnter(ctx->Agent, ctx->Owner)) return FALSE;
     message->Code = AGENT_CLIPBOARD;
     message->Operation = AGENT_CLIPBOARD_OFFER;
-    message->Total = text;
+    message->Total = format;
     message->Length = 0;
     ok = AgentWrite(ctx->Agent, message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data));
     AgentLeave(ctx->Agent);
     return ok;
 }
 
-static BOOL ReadClipboard(void *context, BYTE **data, UINT32 *size)
+static BOOL ReadClipboard(void *context, UINT format, BYTE **data, UINT32 *size)
 {
     DESKTOP_CONTEXT *ctx = context;
     AGENT_CLIPBOARD_MESSAGE *message = ctx->ClipboardMessage;
@@ -547,7 +551,8 @@ static BOOL ReadClipboard(void *context, BYTE **data, UINT32 *size)
     if (!ctx->Agent || !AgentEnter(ctx->Agent, ctx->Owner)) return FALSE;
     message->Code = AGENT_CLIPBOARD;
     message->Operation = AGENT_CLIPBOARD_READ;
-    message->Total = message->Length = 0;
+    message->Total = format;
+    message->Length = 0;
     ok = AgentWrite(ctx->Agent, message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data));
     while (ok)
     {
@@ -621,7 +626,8 @@ static BOOL FailClipboard(void *context)
 
 static void StartClipboard(DESKTOP_CONTEXT *ctx)
 {
-    CLIPBOARD_SESSION session = {ctx, OfferClipboard, ReadClipboard, DeliverClipboard, FailClipboard};
+    CLIPBOARD_SESSION session = {ctx, OfferClipboard, ReadClipboard, DeliverClipboard, FailClipboard,
+                                 ClipboardFiles ? ctx->NlaToken : NULL};
     if (!WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "cliprdr")) return;
     ctx->ClipboardMessage = malloc(sizeof(*ctx->ClipboardMessage));
     if (ctx->ClipboardMessage) ctx->Clipboard = ClipboardOpen(ctx->Vcm, &ctx->rdp, &session, Log);
@@ -1114,7 +1120,7 @@ static BOOL CaptureAgent(DESKTOP_CONTEXT *ctx, BOOL frame)
     if (ok && frame && reply->Status != AGENT_FRAME_GONE && !MapSurface(ctx, reply)) ok = FALSE;
     AgentLeave(ctx->Agent);
     if (!ok || !shown) return FALSE;
-    if (ctx->Clipboard && !ClipboardPoll(ctx->Clipboard, reply->ClipboardSerial, reply->ClipboardText, reply->ClipboardRender))
+    if (ctx->Clipboard && !ClipboardPoll(ctx->Clipboard, reply->ClipboardSerial, reply->ClipboardFormat, reply->ClipboardRender))
     {
         Log("Clipboard redirection stopped");
         StopClipboard(ctx);
@@ -1157,6 +1163,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     TransferStop(ctx->Transfer);
     StopClipboard(ctx);
     free(ctx->ClipboardMessage);
+    if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);
@@ -1627,6 +1634,7 @@ static BOOL ReadTransferRoot(const char *config)
 {
     char root[MAX_PATH];
     if (!*config) return TRUE;
+    ClipboardFiles = GetPrivateProfileIntA("server", "clipboard_files", 0, config) == 1;
     GetPrivateProfileStringA("server", "transfer_root", "", root, sizeof(root), config);
     return !*root || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, root, -1, TransferRoot, MAX_PATH);
 }

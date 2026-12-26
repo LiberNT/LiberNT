@@ -63,7 +63,7 @@ static AGENT_POINTER_REPLY PointerReply;
 static HANDLE ClipboardThread, ClipboardRendered;
 static HWND ClipboardWindow;
 static CRITICAL_SECTION ClipboardLock;
-static volatile LONG ClipboardSerial, ClipboardText;
+static volatile LONG ClipboardSerial, ClipboardFormat;
 static BOOL ClipboardRender, ClipboardFailed;
 static BYTE *ClipboardData;
 static ULONG ClipboardTotal, ClipboardFilled;
@@ -845,7 +845,7 @@ static void HandleInput(const AGENT_INPUT_REQUEST *request)
     else if (request->Kind == AGENT_MOUSE) DesktopMouse(&Input, Width, Height, request->Flags, request->X, request->Y);
 }
 
-static void RenderClipboardText(void)
+static void RenderClipboardFormat(UINT format)
 {
     BYTE *data = NULL;
     ULONG total = 0;
@@ -858,7 +858,7 @@ static void RenderClipboardText(void)
     ClipboardRender = TRUE;
     ResetEvent(ClipboardRendered);
     LeaveCriticalSection(&ClipboardLock);
-    WaitForSingleObject(ClipboardRendered, 10000);
+    WaitForSingleObject(ClipboardRendered, format == CF_HDROP ? 25000 : 10000);
     EnterCriticalSection(&ClipboardLock);
     ClipboardRender = FALSE;
     if (!ClipboardFailed && ClipboardData && ClipboardFilled == ClipboardTotal)
@@ -873,12 +873,19 @@ static void RenderClipboardText(void)
     if (memory)
     {
         BYTE *text = GlobalLock(memory);
+        if (!text) { GlobalFree(memory); free(data); return; }
         memcpy(text, data, total);
         memset(text + total, 0, sizeof(WCHAR));
         GlobalUnlock(memory);
-        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+        if (!SetClipboardData(format, memory)) GlobalFree(memory);
     }
     free(data);
+}
+
+static LONG CurrentClipboardFormat(void)
+{
+    if (IsClipboardFormatAvailable(CF_HDROP)) return CF_HDROP;
+    return IsClipboardFormatAvailable(CF_UNICODETEXT) ? CF_UNICODETEXT : 0;
 }
 
 static LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -888,7 +895,7 @@ static LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wp
         case WM_CLIPBOARDUPDATE:
             if (GetClipboardOwner() != window)
             {
-                InterlockedExchange(&ClipboardText, IsClipboardFormatAvailable(CF_UNICODETEXT));
+                InterlockedExchange(&ClipboardFormat, CurrentClipboardFormat());
                 InterlockedIncrement(&ClipboardSerial);
             }
             return 0;
@@ -896,12 +903,12 @@ static LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wp
             if (OpenClipboard(window))
             {
                 EmptyClipboard();
-                if (wparam) SetClipboardData(CF_UNICODETEXT, NULL);
+                if (wparam == CF_UNICODETEXT || wparam == CF_HDROP) SetClipboardData((UINT)wparam, NULL);
                 CloseClipboard();
             }
             return 0;
         case WM_RENDERFORMAT:
-            if (wparam == CF_UNICODETEXT) RenderClipboardText();
+            if (wparam == CF_UNICODETEXT || wparam == CF_HDROP) RenderClipboardFormat((UINT)wparam);
             return 0;
         case WM_RENDERALLFORMATS:
             if (OpenClipboard(window))
@@ -935,7 +942,7 @@ static DWORD WINAPI ClipboardMain(void *parameter)
         SetEvent((HANDLE)parameter);
         return 1;
     }
-    InterlockedExchange(&ClipboardText, IsClipboardFormatAvailable(CF_UNICODETEXT));
+    InterlockedExchange(&ClipboardFormat, CurrentClipboardFormat());
     SetEvent((HANDLE)parameter);
     while (GetMessageW(&message, NULL, 0, 0) > 0) DispatchMessageW(&message);
     ClipboardWindow = NULL;
@@ -965,21 +972,28 @@ static void StopClipboard(void)
     DeleteCriticalSection(&ClipboardLock);
 }
 
-static BOOL SendClipboardText(AGENT_CLIPBOARD_MESSAGE *message)
+static BOOL SendClipboardFormat(AGENT_CLIPBOARD_MESSAGE *message)
 {
     BYTE *data = NULL;
     ULONG total = 0, offset = 0;
     DWORD start = GetTickCount();
-    while (!OpenClipboard(NULL))
+    BOOL opened;
+    while (!(opened = OpenClipboard(NULL)) && GetTickCount() - start <= 1000) Sleep(20);
+    if (opened)
     {
-        if (GetTickCount() - start > 1000) break;
-        Sleep(20);
-    }
-    if (GetTickCount() - start <= 1000)
-    {
-        HANDLE memory = GetClipboardOwner() != ClipboardWindow ? GetClipboardData(CF_UNICODETEXT) : NULL;
+        HANDLE memory = GetClipboardOwner() != ClipboardWindow ? GetClipboardData(message->Total) : NULL;
         const WCHAR *text = memory ? GlobalLock(memory) : NULL;
-        if (text)
+        if (text && message->Total == CF_HDROP)
+        {
+            SIZE_T bytes = GlobalSize(memory);
+            if (bytes && bytes <= AGENT_CLIPBOARD_MAX && (data = malloc(bytes)) != NULL)
+            {
+                memcpy(data, text, bytes);
+                total = (ULONG)bytes;
+            }
+            GlobalUnlock(memory);
+        }
+        else if (text)
         {
             SIZE_T chars = wcsnlen(text, GlobalSize(memory) / sizeof(WCHAR));
             total = (ULONG)min((chars + 1) * sizeof(WCHAR), AGENT_CLIPBOARD_MAX);
@@ -1049,10 +1063,11 @@ static BOOL ServeClipboard(AGENT_CLIPBOARD_MESSAGE *message, DWORD size)
     switch (message->Operation)
     {
         case AGENT_CLIPBOARD_OFFER:
-            if (ClipboardWindow) PostMessageW(ClipboardWindow, WM_CLIPBOARD_OFFER, message->Total != 0, 0);
+            if (ClipboardWindow) PostMessageW(ClipboardWindow, WM_CLIPBOARD_OFFER, message->Total, 0);
             return TRUE;
         case AGENT_CLIPBOARD_READ:
-            return SendClipboardText(message);
+            if (message->Total != CF_UNICODETEXT && message->Total != CF_HDROP) return FALSE;
+            return SendClipboardFormat(message);
         case AGENT_CLIPBOARD_DATA:
         case AGENT_CLIPBOARD_FAIL:
             TakeClipboardData(message);
@@ -1089,7 +1104,7 @@ static BOOL Serve(BYTE *message, DWORD size)
             if (size != sizeof(AGENT_CAPTURE_REQUEST)) return FALSE;
             reply.Code = AGENT_FRAME;
             reply.ClipboardSerial = (ULONG)InterlockedCompareExchange(&ClipboardSerial, 0, 0);
-            reply.ClipboardText = InterlockedCompareExchange(&ClipboardText, 0, 0) != 0;
+            reply.ClipboardFormat = InterlockedCompareExchange(&ClipboardFormat, 0, 0);
             if (ClipboardThread)
             {
                 EnterCriticalSection(&ClipboardLock);

@@ -6,6 +6,7 @@ extern void func_BitmapUpdate(void);
 extern void func_ClearCodec(void);
 extern void func_ConsoleContention(void);
 extern void func_Clipboard(void);
+extern void func_ClipboardFiles(void);
 extern void func_ConsoleMove(void);
 extern void func_ConsoleReturn(void);
 extern void func_ConsoleTakeover(void);
@@ -49,6 +50,7 @@ const struct test winetest_testlist[] =
     { "ClearCodec", func_ClearCodec },
     { "ConsoleContention", func_ConsoleContention },
     { "Clipboard", func_Clipboard },
+    { "ClipboardFiles", func_ClipboardFiles },
     { "ConsoleMove", func_ConsoleMove },
     { "ConsoleReturn", func_ConsoleReturn },
     { "ConsoleTakeover", func_ConsoleTakeover },

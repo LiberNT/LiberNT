@@ -15,14 +15,15 @@ typedef void (*CLIPBOARD_LOG)(const char *, ...);
 typedef struct CLIPBOARD_SESSION
 {
     void *Context;
-    BOOL (*Offer)(void *context, BOOL text);
-    BOOL (*Read)(void *context, BYTE **data, UINT32 *size);
+    BOOL (*Offer)(void *context, UINT format);
+    BOOL (*Read)(void *context, UINT format, BYTE **data, UINT32 *size);
     BOOL (*Deliver)(void *context, const BYTE *data, UINT32 size);
     BOOL (*Fail)(void *context);
+    HANDLE FileToken;
 } CLIPBOARD_SESSION;
 
 RDP_CLIPBOARD *ClipboardOpen(HANDLE vcm, rdpContext *rdp, const CLIPBOARD_SESSION *session, CLIPBOARD_LOG log);
 void ClipboardClose(RDP_CLIPBOARD *clipboard);
 HANDLE ClipboardEventHandle(const RDP_CLIPBOARD *clipboard);
 BOOL ClipboardHandleMessages(RDP_CLIPBOARD *clipboard);
-BOOL ClipboardPoll(RDP_CLIPBOARD *clipboard, ULONG serial, BOOL text, BOOL render);
+BOOL ClipboardPoll(RDP_CLIPBOARD *clipboard, ULONG serial, UINT format, BOOL render);

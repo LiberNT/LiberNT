@@ -80,18 +80,29 @@ expired or either file is missing.
 
 ## Configuration
 
-`rdpserver.ini` only holds the optional file transfer root. The in-tree file
-leaves it out; to set it, keep a private directory outside the source tree
+To configure file transfers, keep a private directory outside the source tree
 with an `rdpserver.ini` and point the build at it with
-`-DRDPSERVER_CONFIG_DIR=/path/to/private/rdpserver`:
+`-DRDPSERVER_CONFIG_DIR=/path/to/private/rdpserver`.
 
 ```ini
 [server]
+clipboard_files=0
 transfer_root=C:\
 ```
 
 `transfer_root` enables file transfers below that local directory after
-authentication. Leave it out to disable transfers.
+authentication. Omit it to disable that transfer channel.
+
+Set `clipboard_files=1` to allow copying files and folders in either direction
+over the RDP clipboard. This option is off by default and works independently
+of `transfer_root`. Enable clipboard redirection on the client and reconnect
+after restarting the server. The client must support clipboard file streaming.
+
+Each copy can contain up to 128 entries, including directories, and 8 MiB
+of file data in total. The server only exports files under the signed-in
+user's local profile. Incoming files are staged under that user's local
+application data directory. Paste them into their destination before replacing
+the clipboard contents or disconnecting.
 
 Authentication, the first frame and disconnects are logged as `RDPTEST`
 lines on the kernel debugger and on stdout. An idle server captures nothing;
