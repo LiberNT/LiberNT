@@ -55,6 +55,7 @@ add_executable(dxgi_apitest
     wait_vblank.cpp
     window_cloak.cpp
     window_frames.cpp
+    child_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
