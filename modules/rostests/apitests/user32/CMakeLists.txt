@@ -284,6 +284,7 @@ list(APPEND SOURCE
     WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
+    WindowProcRegisters.c
     WndProc.c
     wsprintf.c)
 
