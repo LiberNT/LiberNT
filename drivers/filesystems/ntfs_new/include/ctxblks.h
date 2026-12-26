@@ -1097,12 +1097,27 @@ NtfsTxfSetDisposition(_In_ PVolumeContextBlock VolCB,
                       _Out_ PBOOLEAN Handled);
 
 NTSTATUS
+NtfsTxfResolveParent(_In_ PFileContextBlock FileCB,
+                     _Out_ PUNICODE_STRING Physical);
+
+NTSTATUS
 NtfsTxfRename(_In_ PVolumeContextBlock VolCB,
               _Inout_ PFileContextBlock FileCB,
               _In_opt_ PFileContextBlock TargetFileCB,
+              _In_ PUNICODE_STRING ParentName,
               _In_ PCUNICODE_STRING LeafName,
-              _In_ BOOLEAN ReplaceIfExists,
+              _In_ ULONG RenameFlags,
+              _In_ KPROCESSOR_MODE AccessMode,
               _In_ BOOLEAN Link);
+
+NTSTATUS
+NtfsCheckReplacedName(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB,
+                      _In_ PUNICODE_STRING ParentName,
+                      _In_ PCUNICODE_STRING ReplacedName,
+                      _In_ ULONG RenameFlags,
+                      _In_ BOOLEAN Link,
+                      _In_ KPROCESSOR_MODE AccessMode);
 
 NTSTATUS
 NtfsTxfCheckNewName(_In_ PVolumeContextBlock VolCB,
