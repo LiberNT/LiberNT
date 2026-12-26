@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <browseui_undoc.h>
+#include <inputswitch_undoc.h>
 
 #define WINLOGON_KEY L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
 
@@ -197,6 +198,7 @@ RunShell(VOID)
     ShellDDEInit(TRUE);
     RegisterShellWindows();
     SignalShellReady();
+    StartInputIndicator();
     Autostart_Begin();
 
     TrayMessageLoop(Tray);
