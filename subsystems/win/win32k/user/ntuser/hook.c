@@ -14,7 +14,7 @@ DBG_DEFAULT_CHANNEL(UserHook);
 
 typedef struct _HOOKPACK
 {
-  PHOOK pHk;
+  HHOOK hHook;
   LPARAM lParam;
   PVOID pHookStructs;
 } HOOKPACK, *PHOOKPACK;
@@ -257,7 +257,7 @@ co_IntCallLowLevelHook(PHOOK Hook,
     pHP = ExAllocatePoolWithTag(NonPagedPool, sizeof(HOOKPACK), TAG_HOOK);
     if (!pHP) return 0;
 
-    pHP->pHk = Hook;
+    pHP->hHook = UserHMGetHandle(Hook);
     pHP->lParam = lParam;
     pHP->pHookStructs = NULL;
 
@@ -376,8 +376,11 @@ co_CallHook( INT HookId,
     LRESULT Result = 0;
     PHOOK phk;
     PHOOKPACK pHP = (PHOOKPACK)lParam;
+    USER_REFERENCE_ENTRY Ref;
 
-    phk = pHP->pHk;
+    phk = UserGetObjectNoErr(gHandleTable, pHP->hHook, TYPE_HOOK);
+    if (phk && UserObjectInDestroy(pHP->hHook))
+        phk = NULL;
     lParam = pHP->lParam;
 
     switch(HookId)
@@ -392,13 +395,13 @@ co_CallHook( INT HookId,
           break;
     }
 
-    if (!UserObjectInDestroy(UserHMGetHandle(phk)) &&
-        (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL))
+    if (phk && (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL))
     {
        Result = co_HOOK_CallLowLevelChain(phk, Code, wParam, lParam);
     }
-    else if (!UserObjectInDestroy(UserHMGetHandle(phk))) //// Fix CORE-10549.
+    else if (phk) //// Fix CORE-10549.
     {
+    UserRefObjectCo(phk, &Ref);
     /* The odds are high for this to be a Global call. */
     Result = co_IntCallHookProc( HookId,
                                  Code,
@@ -409,6 +412,7 @@ co_CallHook( INT HookId,
                                  phk->offPfn,
                                  phk->Ansi,
                                 &phk->ModuleName);
+    UserDerefObjectCo(phk);
     }
     /* The odds so high, no one is waiting for the results. */
     if (pHP->pHookStructs) ExFreePoolWithTag(pHP->pHookStructs, TAG_HOOK);
