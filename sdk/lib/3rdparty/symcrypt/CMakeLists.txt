@@ -246,8 +246,8 @@ target_compile_definitions(symcrypt_km PRIVATE
 if(NOT ARCH MATCHES "^(i386|amd64|arm|arm64)$")
     # SymCrypt has no optimized backend for the other targets. Select its architecture-neutral
     # C implementation for both the library and every consumer of its layouts.
-    target_compile_definitions(symcrypt PUBLIC SYMCRYPT_IGNORE_PLATFORM)
-    target_compile_definitions(symcrypt_km PUBLIC SYMCRYPT_IGNORE_PLATFORM)
+    target_compile_definitions(symcrypt PUBLIC SYMCRYPT_IGNORE_PLATFORM=)
+    target_compile_definitions(symcrypt_km PUBLIC SYMCRYPT_IGNORE_PLATFORM=)
 endif()
 target_include_directories(symcrypt
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc
