@@ -4,7 +4,7 @@ LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
 
 IDD_SETUPFRAME DIALOGEX 0, 0, 420, 240
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "إعداد LiberNT"
+CAPTION "إعداد LongOs"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_FRAME_TITLE, 120, 10, 290, 14, SS_NOPREFIX
@@ -92,7 +92,7 @@ BEGIN
     LTEXT "المنطقة ال&زمنية:", IDC_STATIC, 0, 96, 95, 9
     COMBOBOX IDC_TIMEZONELIST, 100, 94, 190, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX "الضبط التلقائي لل&توقيت الصيفي", IDC_AUTODAYLIGHT, 100, 111, 190, 10, WS_TABSTOP
-    LTEXT "هذا الحساب عضو في مجموعة Administrators. إذا تركت كلمة المرور فارغة، يسجّل LiberNT الدخول إليه تلقائيًا.", IDC_STATIC, 0, 130, 290, 26
+    LTEXT "هذا الحساب عضو في مجموعة Administrators. إذا تركت كلمة المرور فارغة، يسجّل LongOs الدخول إليه تلقائيًا.", IDC_STATIC, 0, 130, 290, 26
 END
 
 IDD_READYPAGE DIALOGEX 0, 0, 290, 160
@@ -100,7 +100,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT قيد التطوير النشط. استخدمه للتقييم والاختبار، وليس كنظام التشغيل الرئيسي لديك. قد يؤدي إلى تلف بياناتك أو إتلاف أجهزتك.", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "LongOs قيد التطوير النشط. استخدمه للتقييم والاختبار، وليس كنظام التشغيل الرئيسي لديك. قد يؤدي إلى تلف بياناتك أو إتلاف أجهزتك.", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "أ&فهم ذلك، وقد نسخت احتياطيًا البيانات التي أريد الاحتفاظ بها.", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -160,14 +160,14 @@ BEGIN
     IDS_EXTEND_BUTTON "&توسيع"
     IDS_RESIZE_PENDING "هناك تغييرات على الأقسام بانتظار التطبيق. يسري التقليص والتوسيع فورًا، لذا قم بهما قبل إنشاء الأقسام أو حذفها أو تهيئتها."
     IDS_RESIZE_FAILED "تعذّر تغيير حجم القسم."
-    IDS_CAPTION "إعداد LiberNT"
-    IDS_DRIVETITLE "أين تريد تثبيت LiberNT؟"
-    IDS_PROCESSTITLE "جارٍ تثبيت LiberNT"
-    IDS_PROCESSSUBTITLE "يجهّز برنامج الإعداد القرص وينسخ الملفات ويكوّن LiberNT ويثبّت محمّل الإقلاع. قد يستغرق ذلك بضع دقائق."
-    IDS_ABORTSETUP "لم يتم تثبيت LiberNT بالكامل على الكمبيوتر. إذا أنهيت الإعداد الآن، فستحتاج إلى تشغيله مرة أخرى لتثبيت LiberNT. هل تريد الإنهاء فعلاً؟"
+    IDS_CAPTION "إعداد LongOs"
+    IDS_DRIVETITLE "أين تريد تثبيت LongOs؟"
+    IDS_PROCESSTITLE "جارٍ تثبيت LongOs"
+    IDS_PROCESSSUBTITLE "يجهّز برنامج الإعداد القرص وينسخ الملفات ويكوّن LongOs ويثبّت محمّل الإقلاع. قد يستغرق ذلك بضع دقائق."
+    IDS_ABORTSETUP "لم يتم تثبيت LongOs بالكامل على الكمبيوتر. إذا أنهيت الإعداد الآن، فستحتاج إلى تشغيله مرة أخرى لتثبيت LongOs. هل تريد الإنهاء فعلاً؟"
     IDS_ABORTSETUP2 "إلغاء التثبيت؟"
     IDS_NO_TXTSETUP_SIF "تعذّر العثور على 'txtsetup.sif'.\nلا يمكن لبرنامج الإعداد المتابعة."
-    IDS_FINISH_NO_REBOOT "أعد تشغيل الكمبيوتر لبدء LiberNT. لا تقم بالإقلاع من وسائط التثبيت مرة أخرى.\n\nانقر فوق إعادة التشغيل لإعادة تشغيل الكمبيوتر الآن.\nانقر فوق تأجيل لإنهاء برنامج التثبيت وإعادة تشغيل الكمبيوتر لاحقًا."
+    IDS_FINISH_NO_REBOOT "أعد تشغيل الكمبيوتر لبدء LongOs. لا تقم بالإقلاع من وسائط التثبيت مرة أخرى.\n\nانقر فوق إعادة التشغيل لإعادة تشغيل الكمبيوتر الآن.\nانقر فوق تأجيل لإنهاء برنامج التثبيت وإعادة تشغيل الكمبيوتر لاحقًا."
     IDS_ABORT_NO_REBOOT "انقر فوق إعادة التشغيل لإعادة تشغيل الكمبيوتر الآن.\nانقر فوق إغلاق لإنهاء برنامج التثبيت."
     IDS_INSTALLBTN "ت&ثبيت"
     IDS_RESTARTBTN "إعادة ال&تشغيل"
@@ -179,12 +179,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_DISKSUBTITLE "حدد قسمًا أو مساحة غير مخصصة. باستثناء التقليص والتوسيع، لا يغيّر الإعداد أقراصك إلا بعد النقر فوق تثبيت."
-    IDS_ACCOUNTZONESUBTITLE "تسجّل الدخول إلى LiberNT بهذا الحساب. يعرض LiberNT وقت المنطقة الزمنية التي تحددها."
+    IDS_ACCOUNTZONESUBTITLE "تسجّل الدخول إلى LongOs بهذا الحساب. يعرض LongOs وقت المنطقة الزمنية التي تحددها."
     IDS_READYTITLE "جاهز للتثبيت"
     IDS_READYSUBTITLE "راجع اختياراتك. يبدأ الإعداد في تغيير أقراصك عند النقر فوق تثبيت."
-    IDS_DONETITLE "تم تثبيت LiberNT"
-    IDS_ABORTTITLE "لم يتم تثبيت LiberNT"
-    IDS_DONE_REBOOT "ستتم إعادة تشغيل الكمبيوتر خلال ثوانٍ لبدء LiberNT. لا تقم بالإقلاع من وسائط التثبيت مرة أخرى.\n\nانقر فوق إعادة التشغيل لإعادة التشغيل الآن."
+    IDS_DONETITLE "تم تثبيت LongOs"
+    IDS_ABORTTITLE "لم يتم تثبيت LongOs"
+    IDS_DONE_REBOOT "ستتم إعادة تشغيل الكمبيوتر خلال ثوانٍ لبدء LongOs. لا تقم بالإقلاع من وسائط التثبيت مرة أخرى.\n\nانقر فوق إعادة التشغيل لإعادة التشغيل الآن."
     IDS_ABORT_REBOOT "لم يكتمل الإعداد. ستتم إعادة تشغيل الكمبيوتر خلال ثوانٍ.\n\nانقر فوق إعادة التشغيل لإعادة التشغيل الآن."
     IDS_BACKBTN "&السابق"
     IDS_NEXTBTN "ال&تالي"
@@ -216,24 +216,24 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DISK_SELECT "حدد مكان تثبيت LiberNT."
+    IDS_DISK_SELECT "حدد مكان تثبيت LongOs."
     IDS_DISK_NO_REGION "هذه المساحة صغيرة جدًا لاستيعاب قسم جديد."
-    IDS_DISK_NOT_BASIC "لا يمكن تثبيت LiberNT على هذا القسم. حدد قسمًا أساسيًا أو مساحة غير مخصصة."
-    IDS_DISK_TOO_SMALL "هذا القسم صغير جدًا لتثبيت LiberNT."
-    IDS_DISK_MBR_ON_UEFI "لا يمكن تثبيت LiberNT على محرك الأقراص هذا. يحتوي محرك الأقراص المحدد على جدول أقسام MBR. على أنظمة EFI، لا يمكن تثبيت LiberNT إلا على محركات أقراص GPT."
-    IDS_DISK_GPT_ON_BIOS "لا يمكن تثبيت LiberNT على محرك الأقراص هذا. يستخدم محرك الأقراص المحدد نمط أقسام GPT."
-    IDS_DISK_NOT_FIRMWARE "لا يرى البرنامج الثابت لهذا الكمبيوتر محرك الأقراص المحدد، لذا قد لا يبدأ LiberNT منه.\n\nانقر فوق موافق لاستخدامه على أي حال."
-    IDS_DISK_NEW_SYSTEM "للتأكد من عمل جميع ميزات LiberNT بشكل صحيح، ينشئ برنامج الإعداد أيضًا أقسامًا لملفات النظام."
+    IDS_DISK_NOT_BASIC "لا يمكن تثبيت LongOs على هذا القسم. حدد قسمًا أساسيًا أو مساحة غير مخصصة."
+    IDS_DISK_TOO_SMALL "هذا القسم صغير جدًا لتثبيت LongOs."
+    IDS_DISK_MBR_ON_UEFI "لا يمكن تثبيت LongOs على محرك الأقراص هذا. يحتوي محرك الأقراص المحدد على جدول أقسام MBR. على أنظمة EFI، لا يمكن تثبيت LongOs إلا على محركات أقراص GPT."
+    IDS_DISK_GPT_ON_BIOS "لا يمكن تثبيت LongOs على محرك الأقراص هذا. يستخدم محرك الأقراص المحدد نمط أقسام GPT."
+    IDS_DISK_NOT_FIRMWARE "لا يرى البرنامج الثابت لهذا الكمبيوتر محرك الأقراص المحدد، لذا قد لا يبدأ LongOs منه.\n\nانقر فوق موافق لاستخدامه على أي حال."
+    IDS_DISK_NEW_SYSTEM "للتأكد من عمل جميع ميزات LongOs بشكل صحيح، ينشئ برنامج الإعداد أيضًا أقسامًا لملفات النظام."
     IDS_DISK_FORMAT_WARN "إذا قمت بتهيئة هذا القسم، فستُفقد كل البيانات المخزنة عليه. انسخ احتياطيًا أولاً أي ملفات تريد الاحتفاظ بها."
-    IDS_DISK_FORMAT_NTFS "يُثبَّت LiberNT على NTFS. يهيّئ برنامج الإعداد هذا القسم، وستُفقد كل البيانات المخزنة عليه."
-    IDS_DISK_FORMAT_EXISTING "يحتوي هذا القسم بالفعل على تثبيت Windows أو LiberNT. يهيّئه برنامج الإعداد، وستُفقد كل البيانات المخزنة عليه. حدد قسمًا آخر للاحتفاظ به."
+    IDS_DISK_FORMAT_NTFS "يُثبَّت LongOs على NTFS. يهيّئ برنامج الإعداد هذا القسم، وستُفقد كل البيانات المخزنة عليه."
+    IDS_DISK_FORMAT_EXISTING "يحتوي هذا القسم بالفعل على تثبيت Windows أو LongOs. يهيّئه برنامج الإعداد، وستُفقد كل البيانات المخزنة عليه. حدد قسمًا آخر للاحتفاظ به."
     IDS_DISK_ERASE_WARN "تُحذف كل الأقسام على محرك الأقراص %lu، وكل البيانات المخزنة عليها، عند بدء التثبيت."
     IDS_NEWPART_RANGE "ال&حجم بالميغابايت (حتى %I64u):"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_READY_TARGET "يُثبَّت LiberNT على %s (%s)."
+    IDS_READY_TARGET "يُثبَّت LongOs على %s (%s)."
     IDS_READY_ERASE "يُمسح محرك الأقراص %lu."
     IDS_READY_DELETE "يُحذف %s."
     IDS_READY_CREATE "يُنشأ %s (%s) ويُهيّأ بنظام %s."
@@ -245,25 +245,25 @@ BEGIN
     IDS_READY_LANGUAGE "اللغة والمنطقة: %s"
     IDS_READY_KEYBOARD "لوحة المفاتيح: %s"
     IDS_LANGUAGETITLE "اختر اللغة ولوحة المفاتيح"
-    IDS_LANGUAGESUBTITLE "يستخدم برنامج الإعداد وLiberNT هذه اللغة وتنسيقها للتواريخ والأوقات والأرقام والعملة."
+    IDS_LANGUAGESUBTITLE "يستخدم برنامج الإعداد وLongOs هذه اللغة وتنسيقها للتواريخ والأوقات والأرقام والعملة."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_INSTALL_FAILED "تعذّر تثبيت LiberNT"
+    IDS_INSTALL_FAILED "تعذّر تثبيت LongOs"
     IDS_INSTALL_STEP_FAILED "%s\nفشلت الخطوة بالحالة 0x%08lx."
     IDS_FORMAT_FAILED "تعذّر على برنامج الإعداد تهيئة %s بنظام %s.\n%s"
     IDS_CHECK_FAILED "عثر برنامج الإعداد على أخطاء في %s تعذّر إصلاحها (الحالة 0x%08lx). يستمر الإعداد."
     IDS_SETUPLIB_MISSING "لا يستطيع برنامج الإعداد تحميل %s. شغّل libernt.exe من المجلد الذي يحتوي على مجلد system32 الخاص به وعلى txtsetup.sif."
-    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
+    IDS_SETUP_ON_LIBERNT "LongOs is running on this computer. To install LongOs, start the computer from the LongOs image. To upgrade this installation, use LongOs Update."
 END
 
 STRINGTABLE
 BEGIN
     IDS_OOBE_REGIONTITLE "اختر اللغة ولوحة المفاتيح"
-    IDS_OOBE_REGIONSUBTITLE "يستخدم LiberNT هذه اللغة وتنسيقها للتواريخ والأوقات والأرقام والعملة، ولوحة المفاتيح هذه للكتابة."
+    IDS_OOBE_REGIONSUBTITLE "يستخدم LongOs هذه اللغة وتنسيقها للتواريخ والأوقات والأرقام والعملة، ولوحة المفاتيح هذه للكتابة."
     IDS_APPSTITLE "احصل على المكونات التي تحتاجها معظم البرامج"
-    IDS_APPSSUBTITLE "ينزّلها LiberNT من ناشريها ويثبّتها لكل الحسابات."
+    IDS_APPSSUBTITLE "ينزّلها LongOs من ناشريها ويثبّتها لكل الحسابات."
     IDS_APPS_COL_NAME "المكوّن"
     IDS_APPS_COL_SOURCE "مصدر التنزيل"
     IDS_APPS_INSTALLED "%s (مثبت)"
@@ -277,7 +277,7 @@ BEGIN
     IDS_PKGQ_CANCELLED "Skipped"
     IDS_PKGQ_SUMMARY "%lu of %lu installed"
     IDS_PKGQ_ACTIVE "%lu in progress"
-    IDS_OOBE_FINISHTITLE "جارٍ تجهيز LiberNT"
+    IDS_OOBE_FINISHTITLE "جارٍ تجهيز LongOs"
     IDS_OOBE_FINISHSUBTITLE "قد يستغرق ذلك بضع دقائق. أبقِ الكمبيوتر قيد التشغيل."
     IDS_OOBE_APPLY_REGION "جارٍ تطبيق اللغة ولوحة المفاتيح..."
     IDS_OOBE_APPLY_TIMEZONE "جارٍ تعيين المنطقة الزمنية..."
@@ -287,12 +287,12 @@ BEGIN
     IDS_OOBE_INSTALLING "جارٍ تثبيت %s..."
     IDS_OOBE_APP_FAILED "%s: %s (%s)"
     IDS_OOBE_APPS_FAILED "لم يتم تثبيت بعض المكونات"
-    IDS_OOBE_ACCOUNT_FAILED "تعذّر على LiberNT إنشاء حسابك (الخطأ %lu). يسجّل LiberNT الدخول إلى حساب User المضمّن بدلاً من ذلك."
+    IDS_OOBE_ACCOUNT_FAILED "تعذّر على LongOs إنشاء حسابك (الخطأ %lu). يسجّل LongOs الدخول إلى حساب User المضمّن بدلاً من ذلك."
     IDS_OOBE_UNKNOWN_ERROR "خطأ غير معروف"
     IDS_OOBE_STORAGETITLE "استخدم كل مساحة التخزين"
-    IDS_OOBE_STORAGESUBTITLE "يمكن لـ LiberNT توسيع محرك الأقراص C: ليملأ جهاز التخزين الذي يعمل منه."
+    IDS_OOBE_STORAGESUBTITLE "يمكن لـ LongOs توسيع محرك الأقراص C: ليملأ جهاز التخزين الذي يعمل منه."
     IDS_OOBE_STORAGE_INFO "حجم محرك الأقراص C: هو %I64u ميغابايت منها %I64u ميغابايت حرة. بقية جهاز التخزين غير مستخدمة بعد."
-    IDS_OOBE_EXPAND_FAILED "تعذّر على LiberNT توسيع محرك الأقراص C: (رمز خروج lntexpandstorage هو %lu). يستمر الإعداد؛ يمكنك المحاولة لاحقًا باستخدام lntexpandstorage في موجه الأوامر."
+    IDS_OOBE_EXPAND_FAILED "تعذّر على LongOs توسيع محرك الأقراص C: (رمز خروج lntexpandstorage هو %lu). يستمر الإعداد؛ يمكنك المحاولة لاحقًا باستخدام lntexpandstorage في موجه الأوامر."
     IDS_OOBE_APPS_SPACE "تحتاج المكونات المحددة إلى نحو %lu ميغابايت. يحتوي محرك الأقراص C: على %I64u ميغابايت حرة."
     IDS_OOBE_APPS_NOSPACE "لا توجد مساحة حرة كافية للمكونات المحددة"
     IDS_OOBE_APPS_NOSPACE_TEXT "تحتاج إلى نحو %lu ميغابايت، ويحتوي محرك الأقراص C: على %I64u ميغابايت حرة. ألغِ تحديد بعض المربعات للمتابعة. لتثبيتها لاحقًا، وسّع محرك الأقراص C: باستخدام lntexpandstorage في موجه الأوامر، ثم شغّل %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
@@ -349,7 +349,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_ACCOUNTTITLE "سمِّ الكمبيوتر وأنشئ حسابك"
-    IDS_CONFIGURE_SYSTEM "جارٍ تكوين LiberNT..."
+    IDS_CONFIGURE_SYSTEM "جارٍ تكوين LongOs..."
     IDS_CONFIG_FOLDERS "جارٍ إنشاء مجلدات النظام وملفات التعريف"
     IDS_CONFIG_DEVICES "جارٍ تثبيت فئات الأجهزة"
     IDS_CONFIG_NETWORK "جارٍ تثبيت بروتوكولات الشبكة"
@@ -390,7 +390,7 @@ BEGIN
     LTEXT "", IDC_TYPE_WINSIZE, 12, 57, 136, 9, SS_NOPREFIX
     RTEXT "", IDC_TYPE_LNTSIZE, 148, 57, 136, 9, SS_NOPREFIX
     LTEXT "البدء افتراضيًا:", IDC_TYPE_DEFAULT_LABEL, 12, 73, 62, 9
-    AUTORADIOBUTTON "&LiberNT", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&LongOs", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_TYPE_DEFAULT_WINDOWS, 150, 72, 120, 10
     ICON "", IDC_TYPE_WARNICON, 12, 87, 10, 10, SS_ICON | SS_REALSIZEIMAGE
     LTEXT "", IDC_TYPE_WARNING, 28, 87, 262, 36, SS_NOPREFIX
@@ -400,23 +400,23 @@ END
 STRINGTABLE
 BEGIN
     IDS_TYPETITLE "نوع التثبيت"
-    IDS_TYPESUBTITLE "اختر كيف يتشارك LiberNT هذا الكمبيوتر."
+    IDS_TYPESUBTITLE "اختر كيف يتشارك LongOs هذا الكمبيوتر."
     IDS_TYPE_FOUND "يحتوي هذا الكمبيوتر على %s في %s."
-    IDS_TYPE_ALONGSIDE "تثبيت LiberNT &بجانب %s"
+    IDS_TYPE_ALONGSIDE "تثبيت LongOs &بجانب %s"
     IDS_TYPE_SPLITSIZE "%s: %s"
     IDS_TYPE_SHRINKNOTE "اسحب شريط التمرير لتقسيم المساحة. يحتفظ %s ببرامجه وملفاته. يتقلص قسمه بمجرد تحديد التالي."
     IDS_TYPE_HIBERNATED "%s في وضع الإسبات أو تم إيقاف تشغيله باستخدام بدء التشغيل السريع، لذا لا يمكن تغيير حجم قسمه بأمان. ابدأ %s، واختر إعادة التشغيل من قائمة البدء، ثم ابدأ الإعداد مرة أخرى. يمكنك أيضًا إيقاف بدء التشغيل السريع في لوحة التحكم > خيارات الطاقة."
-    IDS_TYPE_NOSPACE "لا يحتوي %s على مساحة حرة كافية لإفساح المجال لـ LiberNT، الذي يحتاج إلى %I64u غيغابايت على الأقل. حرّر بعض المساحة فيه، أو اختر خيار آخر."
-    IDS_TYPE_NORESIZE "لا يمكن تغيير حجم قسم %s. اختر خيار آخر لاختيار مكان آخر لـ LiberNT."
-    IDS_TYPE_PLANNED "تم تغيير حجم %s إلى %s. سيتم تثبيت LiberNT في القسم الجديد بحجم %s."
-    IDS_TYPE_WARNING "يبدأ %s افتراضيًا. لبدء LiberNT، افتح قائمة الإقلاع في الكمبيوتر أثناء بدء تشغيله، عادةً باستخدام F12 أو F11 أو F9 أو Esc، واختر LiberNT Boot Manager. في Windows يمكنك أيضًا استخدام الإعدادات > النظام > الاسترداد > بدء التشغيل المتقدم > استخدام جهاز."
+    IDS_TYPE_NOSPACE "لا يحتوي %s على مساحة حرة كافية لإفساح المجال لـ LongOs، الذي يحتاج إلى %I64u غيغابايت على الأقل. حرّر بعض المساحة فيه، أو اختر خيار آخر."
+    IDS_TYPE_NORESIZE "لا يمكن تغيير حجم قسم %s. اختر خيار آخر لاختيار مكان آخر لـ LongOs."
+    IDS_TYPE_PLANNED "تم تغيير حجم %s إلى %s. سيتم تثبيت LongOs في القسم الجديد بحجم %s."
+    IDS_TYPE_WARNING "يبدأ %s افتراضيًا. لبدء LongOs، افتح قائمة الإقلاع في الكمبيوتر أثناء بدء تشغيله، عادةً باستخدام F12 أو F11 أو F9 أو Esc، واختر LongOs Boot Manager. في Windows يمكنك أيضًا استخدام الإعدادات > النظام > الاسترداد > بدء التشغيل المتقدم > استخدام جهاز."
     IDS_TYPE_CONFIRM_TITLE "تغيير حجم %s الآن؟"
-    IDS_TYPE_CONFIRM "يتقلص %s من %s إلى %s على الفور، قبل بقية التثبيت، ويحصل LiberNT على %s. تأكد من نسخ الملفات التي تريد الاحتفاظ بها احتياطيًا."
+    IDS_TYPE_CONFIRM "يتقلص %s من %s إلى %s على الفور، قبل بقية التثبيت، ويحصل LongOs على %s. تأكد من نسخ الملفات التي تريد الاحتفاظ بها احتياطيًا."
     IDS_TYPE_WINDOWS11 "Windows 11"
     IDS_TYPE_WINDOWS10 "Windows 10"
     IDS_TYPE_WINDOWS "Windows"
     IDS_READY_DEFAULTOS "يبدأ افتراضيًا: %s"
-    IDS_TYPE_LIBERNT "LiberNT"
+    IDS_TYPE_LIBERNT "LongOs"
 END
 
 IDD_UPGRADEPAGE DIALOGEX 0, 0, 290, 160
@@ -428,29 +428,29 @@ BEGIN
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
     LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 44, SS_NOPREFIX
     LTEXT "البدء افتراضيًا:", IDC_UPGRADE_DEFAULT_LABEL, 0, 105, 74, 9
-    AUTORADIOBUTTON "&LiberNT", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&LongOs", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_DEFAULT_WINDOWS, 150, 104, 140, 10
     LTEXT "", IDC_UPGRADE_WARNING, 0, 118, 290, 40, SS_NOPREFIX
 END
 
 STRINGTABLE
 BEGIN
-    IDS_UPGRADETITLE "ترقية LiberNT"
-    IDS_UPGRADESUBTITLE "LiberNT مثبّت بالفعل على هذا الكمبيوتر."
-    IDS_UPGRADE_NEW_INSTALL "&مخصص: ثبّت نسخة جديدة من LiberNT (متقدم)"
-    IDS_UPGRADE_NEW_COPY "&عدم الترقية: قم بإعداد هذه النسخة من LiberNT بدلاً من ذلك"
+    IDS_UPGRADETITLE "ترقية LongOs"
+    IDS_UPGRADESUBTITLE "LongOs مثبّت بالفعل على هذا الكمبيوتر."
+    IDS_UPGRADE_NEW_INSTALL "&مخصص: ثبّت نسخة جديدة من LongOs (متقدم)"
+    IDS_UPGRADE_NEW_COPY "&عدم الترقية: قم بإعداد هذه النسخة من LongOs بدلاً من ذلك"
     IDS_UPGRADE_ENTRY "%s - %s"
-    IDS_UPGRADE_EARLIER "إصدار سابق من LiberNT"
-    IDS_UPGRADE_NOTE "تستبدل الترقية ملفات نظام LiberNT بهذا الإصدار، وتحتفظ بملفاتك والتطبيقات التي ثبّتها وحسابات المستخدمين والإعدادات.\n\nهذا الإصدار: %s"
-    IDS_UPGRADE_HIBERNATED "LiberNT على %s في وضع الإسبات، لذا لا يمكن ترقيته بأمان. ابدأ تشغيله، ثم أوقف تشغيله بالكامل، ثم ابدأ الإعداد مرة أخرى."
+    IDS_UPGRADE_EARLIER "إصدار سابق من LongOs"
+    IDS_UPGRADE_NOTE "تستبدل الترقية ملفات نظام LongOs بهذا الإصدار، وتحتفظ بملفاتك والتطبيقات التي ثبّتها وحسابات المستخدمين والإعدادات.\n\nهذا الإصدار: %s"
+    IDS_UPGRADE_HIBERNATED "LongOs على %s في وضع الإسبات، لذا لا يمكن ترقيته بأمان. ابدأ تشغيله، ثم أوقف تشغيله بالكامل، ثم ابدأ الإعداد مرة أخرى."
     IDS_UPGRADE_READYTITLE "جاهز للترقية"
-    IDS_UPGRADE_READYSUBTITLE "راجع اختيارك. يبدأ الإعداد في ترقية LiberNT عند النقر فوق ترقية."
+    IDS_UPGRADE_READYSUBTITLE "راجع اختيارك. يبدأ الإعداد في ترقية LongOs عند النقر فوق ترقية."
     IDS_UPGRADEBTN "&ترقية"
-    IDS_READY_UPGRADE "تتم ترقية LiberNT على %s من %s إلى %s."
-    IDS_READY_UPGRADE_KEEP "يتم الاحتفاظ بملفاتك وتطبيقاتك وحسابات المستخدمين والإعدادات. يتم استبدال ملفات نظام LiberNT وإدخالات السجل الخاصة بالنظام ومحمّل الإقلاع. لا يتم إنشاء أي قسم أو حذفه أو تهيئته."
-    IDS_UPGRADE_PROCESSTITLE "جارٍ ترقية LiberNT"
+    IDS_READY_UPGRADE "تتم ترقية LongOs على %s من %s إلى %s."
+    IDS_READY_UPGRADE_KEEP "يتم الاحتفاظ بملفاتك وتطبيقاتك وحسابات المستخدمين والإعدادات. يتم استبدال ملفات نظام LongOs وإدخالات السجل الخاصة بالنظام ومحمّل الإقلاع. لا يتم إنشاء أي قسم أو حذفه أو تهيئته."
+    IDS_UPGRADE_PROCESSTITLE "جارٍ ترقية LongOs"
     IDS_UPGRADE_PROCESSSUBTITLE "يستبدل الإعداد ملفات النظام، ويحدّث السجل، ويثبّت محمّل الإقلاع. يتم الاحتفاظ بملفاتك وتطبيقاتك وإعداداتك. قد يستغرق ذلك بضع دقائق."
-    IDS_UPGRADE_DONETITLE "تمت ترقية LiberNT"
+    IDS_UPGRADE_DONETITLE "تمت ترقية LongOs"
 END
 
 IDD_UPDATECHECKPAGE DIALOGEX 0, 0, 290, 160
@@ -480,19 +480,19 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_UPDATE_CHECKTITLE "تحديث LiberNT"
-    IDS_UPDATE_CHECKSUBTITLE "يبحث LiberNT عن إصدار أحدث."
+    IDS_UPDATE_CHECKTITLE "تحديث LongOs"
+    IDS_UPDATE_CHECKSUBTITLE "يبحث LongOs عن إصدار أحدث."
     IDS_UPDATE_CHECKING "جارٍ البحث عن تحديثات..."
-    IDS_UPDATE_UNKNOWNBUILD "يتعذر على LiberNT البحث عن تحديثات لأن رقم الإصدار المثبّت غير معروف."
-    IDS_UPDATE_UPTODATE "LiberNT محدّث (الإصدار %lu)."
-    IDS_UPDATE_CHECKFAILED "تعذّر على LiberNT البحث عن تحديثات (الخطأ 0x%08lx). تحقق من الاتصال بالشبكة وحاول مرة أخرى لاحقًا."
-    IDS_UPDATE_TITLE "يتوفر تحديث لـ LiberNT"
+    IDS_UPDATE_UNKNOWNBUILD "يتعذر على LongOs البحث عن تحديثات لأن رقم الإصدار المثبّت غير معروف."
+    IDS_UPDATE_UPTODATE "LongOs محدّث (الإصدار %lu)."
+    IDS_UPDATE_CHECKFAILED "تعذّر على LongOs البحث عن تحديثات (الخطأ 0x%08lx). تحقق من الاتصال بالشبكة وحاول مرة أخرى لاحقًا."
+    IDS_UPDATE_TITLE "يتوفر تحديث لـ LongOs"
     IDS_UPDATE_SUBTITLE "%s (التحديث %lu)"
     IDS_UPDATE_SIZE "حجم التنزيل: %s"
     IDS_UPDATE_DOWNLOADBTN "&تنزيل"
     IDS_UPDATE_LATERBTN "إعادة التشغيل &لاحقًا"
     IDS_UPDATE_DOWNLOADTITLE "جارٍ تجهيز التحديث"
-    IDS_UPDATE_DOWNLOADSUBTITLE "يمكنك متابعة استخدام الكمبيوتر بينما ينزّل LiberNT التحديث ويجهّزه."
+    IDS_UPDATE_DOWNLOADSUBTITLE "يمكنك متابعة استخدام الكمبيوتر بينما ينزّل LongOs التحديث ويجهّزه."
     IDS_UPDATE_DOWNLOADING "جارٍ تنزيل %s"
     IDS_UPDATE_DOWNLOADED "%s من %s"
     IDS_UPDATE_VERIFYING "جارٍ التحقق من تنزيل %s"
@@ -500,81 +500,81 @@ BEGIN
     IDS_UPDATE_PREPARING "جارٍ التحضير لإعادة التشغيل إلى الإعداد من أجل %s"
     IDS_UPDATE_STAGEFAILED "تعذّر تجهيز التحديث (الخطأ 0x%08lx)."
     IDS_UPDATE_READYTITLE "أعد التشغيل لتثبيت التحديث"
-    IDS_UPDATE_READYSUBTITLE "يثبّت LiberNT التحديث أثناء إعادة التشغيل."
-    IDS_UPDATE_READYTEXT "%s جاهز. عند إعادة تشغيل الكمبيوتر، يثبّته LiberNT قبل أن يبدأ، ويحتفظ بملفاتك وتطبيقاتك وإعداداتك، ثم يعيد التشغيل مرة أخرى للإنهاء. يستغرق ذلك بضع دقائق.\n\nاحفظ عملك قبل إعادة التشغيل."
-    IDS_UPDATE_NOTIFYTITLE "يتوفر تحديث لـ LiberNT"
+    IDS_UPDATE_READYSUBTITLE "يثبّت LongOs التحديث أثناء إعادة التشغيل."
+    IDS_UPDATE_READYTEXT "%s جاهز. عند إعادة تشغيل الكمبيوتر، يثبّته LongOs قبل أن يبدأ، ويحتفظ بملفاتك وتطبيقاتك وإعداداتك، ثم يعيد التشغيل مرة أخرى للإنهاء. يستغرق ذلك بضع دقائق.\n\nاحفظ عملك قبل إعادة التشغيل."
+    IDS_UPDATE_NOTIFYTITLE "يتوفر تحديث لـ LongOs"
     IDS_UPDATE_NOTIFYTEXT "%s متوفر. حدد هذا الإشعار لمعرفة الجديد وتنزيله."
     IDS_UPDATE_NOTIFYSTAGED "%s جاهز للتثبيت. أعد تشغيل الكمبيوتر لتثبيته."
-    IDS_UPDATE_COMPLETETITLE "جارٍ إنهاء تحديث LiberNT"
+    IDS_UPDATE_COMPLETETITLE "جارٍ إنهاء تحديث LongOs"
     IDS_UPDATE_COMPLETESUBTITLE "يتم الاحتفاظ بملفاتك وتطبيقاتك وإعداداتك. ستتم إعادة تشغيل الكمبيوتر عند الانتهاء."
     IDS_UPDATE_COMPLETE_REGISTRY "جارٍ تحديث إعدادات النظام"
     IDS_UPDATE_COMPLETE_COMPONENTS "جارٍ تكوين مكونات النظام"
     IDS_UPDATE_COMPLETE_CLEANUP "جارٍ التنظيف"
-    IDS_UPDATE_COMPLETE_FAILED "تعذّر تثبيت %s. يحتفظ LiberNT بالإصدار الذي كان لديك."
-    IDS_UPDATE_COMPLETE_RETRYBOOT "تعذّر على LiberNT إنهاء تثبيت %s. سيحاول مرة أخرى عند إعادة تشغيل الكمبيوتر."
-    IDS_UPDATE_COMPLETE_RETRYLOGON "تعذّر على LiberNT إنهاء إعداد %s. سيحاول مرة أخرى في المرة التالية التي يسجّل فيها أحد المسؤولين الدخول."
-    IDS_UPDATE_COMPLETE_NOSPACE "تعذّر تثبيت %s لأن محرك أقراص النظام لا يحتوي على مساحة حرة كافية. يحتفظ LiberNT بالإصدار الذي كان لديك ويعرض التحديث مرة أخرى."
-    IDS_UPDATE_COMPLETE_DAMAGED "تعذّر تثبيت %s لأن النسخة التي تم تنزيلها تالفة. يحتفظ LiberNT بالإصدار الذي كان لديك وينزّل التحديث مرة أخرى."
+    IDS_UPDATE_COMPLETE_FAILED "تعذّر تثبيت %s. يحتفظ LongOs بالإصدار الذي كان لديك."
+    IDS_UPDATE_COMPLETE_RETRYBOOT "تعذّر على LongOs إنهاء تثبيت %s. سيحاول مرة أخرى عند إعادة تشغيل الكمبيوتر."
+    IDS_UPDATE_COMPLETE_RETRYLOGON "تعذّر على LongOs إنهاء إعداد %s. سيحاول مرة أخرى في المرة التالية التي يسجّل فيها أحد المسؤولين الدخول."
+    IDS_UPDATE_COMPLETE_NOSPACE "تعذّر تثبيت %s لأن محرك أقراص النظام لا يحتوي على مساحة حرة كافية. يحتفظ LongOs بالإصدار الذي كان لديك ويعرض التحديث مرة أخرى."
+    IDS_UPDATE_COMPLETE_DAMAGED "تعذّر تثبيت %s لأن النسخة التي تم تنزيلها تالفة. يحتفظ LongOs بالإصدار الذي كان لديك وينزّل التحديث مرة أخرى."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_HOST_STARTTITLE "تثبيت LiberNT أو ترقيته"
-    IDS_HOST_STARTSUBTITLE "LiberNT مثبّت بالفعل على هذا الكمبيوتر."
-    IDS_HOST_INSTALLNEW "&تثبيت نسخة جديدة من LiberNT بجانب %s"
-    IDS_HOST_UPGRADENOTE "تستبدل الترقية ملفات نظام LiberNT بهذا الإصدار، وتحتفظ بملفاتك والتطبيقات التي ثبّتها وحسابات المستخدمين والإعدادات. تتم إعادة تشغيل الكمبيوتر، ويثبّت LiberNT الترقية أثناء بدء التشغيل.\n\nهذا الإصدار: %s"
-    IDS_HOST_INSTALLNOTE "يمنح %s جزءًا من مساحته لقسم جديد، وتتم إعادة تشغيل الكمبيوتر إلى إعداد LiberNT، الذي يثبّت LiberNT هناك.\n\nهذا الإصدار: %s"
+    IDS_HOST_STARTTITLE "تثبيت LongOs أو ترقيته"
+    IDS_HOST_STARTSUBTITLE "LongOs مثبّت بالفعل على هذا الكمبيوتر."
+    IDS_HOST_INSTALLNEW "&تثبيت نسخة جديدة من LongOs بجانب %s"
+    IDS_HOST_UPGRADENOTE "تستبدل الترقية ملفات نظام LongOs بهذا الإصدار، وتحتفظ بملفاتك والتطبيقات التي ثبّتها وحسابات المستخدمين والإعدادات. تتم إعادة تشغيل الكمبيوتر، ويثبّت LongOs الترقية أثناء بدء التشغيل.\n\nهذا الإصدار: %s"
+    IDS_HOST_INSTALLNOTE "يمنح %s جزءًا من مساحته لقسم جديد، وتتم إعادة تشغيل الكمبيوتر إلى إعداد LongOs، الذي يثبّت LongOs هناك.\n\nهذا الإصدار: %s"
     IDS_HOST_SHRINKNOTE "اسحب شريط التمرير لتقسيم المساحة. يحتفظ %s ببرامجه وملفاته. يقلّص Windows قسمه عند بدء التثبيت."
-    IDS_HOST_NOSPACE "لا يحتوي %s على مساحة حرة كافية لإفساح المجال لـ LiberNT، الذي يحتاج إلى %I64u غيغابايت على الأقل. حرّر بعض المساحة في %s، ثم ابدأ الإعداد مرة أخرى."
-    IDS_HOST_NORESIZE "لا يستطيع Windows تحديد المقدار الذي يمكن تقليص قسم %s به (الخطأ 0x%08lx)، لذا لا يستطيع الإعداد إفساح المجال لـ LiberNT."
+    IDS_HOST_NOSPACE "لا يحتوي %s على مساحة حرة كافية لإفساح المجال لـ LongOs، الذي يحتاج إلى %I64u غيغابايت على الأقل. حرّر بعض المساحة في %s، ثم ابدأ الإعداد مرة أخرى."
+    IDS_HOST_NORESIZE "لا يستطيع Windows تحديد المقدار الذي يمكن تقليص قسم %s به (الخطأ 0x%08lx)، لذا لا يستطيع الإعداد إفساح المجال لـ LongOs."
     IDS_HOST_READYSUBTITLE "راجع اختياراتك. يبدأ الإعداد في تغيير القرص عند النقر فوق تثبيت."
     IDS_HOST_READY_SHRINK "يتقلص %s (%s) من %s إلى %s."
-    IDS_HOST_READY_CREATE "يتم إنشاء قسم جديد بحجم %s لـ LiberNT بعده."
-    IDS_HOST_READY_PREPARED "يتم تثبيت LiberNT في القسم بحجم %s الذي جهّزه الإعداد سابقًا."
-    IDS_HOST_READY_RESTART "ينسخ الإعداد صورة LiberNT ‏(%s) إلى ذلك القسم، ثم يعيد تشغيل الكمبيوتر إلى إعداد LiberNT، الذي يثبّت LiberNT هناك. حتى ذلك الحين، لا يتغير أي شيء آخر."
-    IDS_HOST_READY_UPGRADE "ينسخ الإعداد صورة LiberNT ‏(%s) إلى قسم LiberNT ويعيد تشغيل الكمبيوتر. يثبّت LiberNT الترقية أثناء بدء التشغيل، وينهيها عندما يسجّل أحد المسؤولين الدخول."
-    IDS_HOST_PROCESSTITLE "جارٍ تجهيز إعداد LiberNT"
+    IDS_HOST_READY_CREATE "يتم إنشاء قسم جديد بحجم %s لـ LongOs بعده."
+    IDS_HOST_READY_PREPARED "يتم تثبيت LongOs في القسم بحجم %s الذي جهّزه الإعداد سابقًا."
+    IDS_HOST_READY_RESTART "ينسخ الإعداد صورة LongOs ‏(%s) إلى ذلك القسم، ثم يعيد تشغيل الكمبيوتر إلى إعداد LongOs، الذي يثبّت LongOs هناك. حتى ذلك الحين، لا يتغير أي شيء آخر."
+    IDS_HOST_READY_UPGRADE "ينسخ الإعداد صورة LongOs ‏(%s) إلى قسم LongOs ويعيد تشغيل الكمبيوتر. يثبّت LongOs الترقية أثناء بدء التشغيل، وينهيها عندما يسجّل أحد المسؤولين الدخول."
+    IDS_HOST_PROCESSTITLE "جارٍ تجهيز إعداد LongOs"
     IDS_HOST_PROCESSSUBTITLE "يجهّز الإعداد القرص وقائمة الإقلاع. ستتم إعادة تشغيل الكمبيوتر عند الانتهاء."
     IDS_HOST_STEP_SHRINK "جارٍ تقليص %s..."
-    IDS_HOST_STEP_CREATE "جارٍ إنشاء قسم LiberNT..."
-    IDS_HOST_STEP_FORMAT "جارٍ تهيئة قسم LiberNT..."
-    IDS_HOST_STEP_COPY "جارٍ نسخ صورة LiberNT..."
+    IDS_HOST_STEP_CREATE "جارٍ إنشاء قسم LongOs..."
+    IDS_HOST_STEP_FORMAT "جارٍ تهيئة قسم LongOs..."
+    IDS_HOST_STEP_COPY "جارٍ نسخ صورة LongOs..."
     IDS_HOST_STEP_CHECK "جارٍ التحقق من الصورة المنسوخة..."
-    IDS_HOST_STEP_BOOT "جارٍ إضافة إعداد LiberNT إلى قائمة الإقلاع..."
+    IDS_HOST_STEP_BOOT "جارٍ إضافة إعداد LongOs إلى قائمة الإقلاع..."
     IDS_HOST_STEP_STAGE "جارٍ تجهيز الترقية..."
     IDS_HOST_PROGRESS "%I64u ميغابايت من %I64u ميغابايت"
-    IDS_HOST_DONETITLE "إعداد LiberNT جاهز"
-    IDS_HOST_DONE "جهّز الإعداد التثبيت. ستتم إعادة تشغيل الكمبيوتر إلى إعداد LiberNT خلال ثوانٍ. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها يبدأ إعداد LiberNT في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
+    IDS_HOST_DONETITLE "إعداد LongOs جاهز"
+    IDS_HOST_DONE "جهّز الإعداد التثبيت. ستتم إعادة تشغيل الكمبيوتر إلى إعداد LongOs خلال ثوانٍ. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها يبدأ إعداد LongOs في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
     IDS_HOST_UPGRADEDONETITLE "الترقية جاهزة"
-    IDS_HOST_UPGRADEDONE "جهّز الإعداد الترقية. ستتم إعادة تشغيل الكمبيوتر خلال ثوانٍ، ويثبّت LiberNT الترقية أثناء بدء التشغيل. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها تبدأ الترقية في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
-    IDS_HOST_FAILEDTITLE "تعذّر على الإعداد تجهيز LiberNT"
+    IDS_HOST_UPGRADEDONE "جهّز الإعداد الترقية. ستتم إعادة تشغيل الكمبيوتر خلال ثوانٍ، ويثبّت LongOs الترقية أثناء بدء التشغيل. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها تبدأ الترقية في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
+    IDS_HOST_FAILEDTITLE "تعذّر على الإعداد تجهيز LongOs"
     IDS_HOST_FAILED "توقف الإعداد عند هذه الخطوة: %s\n\nالخطأ %lu ‏(0x%08lx)."
-    IDS_HOST_CANNOTTITLE "لا يمكن تثبيت LiberNT من Windows"
-    IDS_HOST_NOTMEDIA "ابدأ الإعداد من صورة LiberNT: افتح ملف LiberNT بصيغة ‎.iso في مستكشف الملفات، ثم شغّل setup.exe من محرك الأقراص الذي يفتح."
-    IDS_HOST_WRONGARCH "صورة LiberNT هذه مصممة لبنية معالج غير بنية هذا الكمبيوتر. نزّل صورة LiberNT المصممة لهذا الكمبيوتر."
-    IDS_HOST_NOUEFI "بدأ Windows تشغيل هذا الكمبيوتر في وضع BIOS القديم. يمكن للإعداد تثبيت LiberNT من Windows فقط على أجهزة الكمبيوتر التي تبدأ في وضع UEFI. ابدأ تشغيل الكمبيوتر من صورة LiberNT بدلاً من ذلك."
-    IDS_HOST_NOGPT "يوجد Windows على قرص لا يستخدم نمط أقسام GPT. يمكن للإعداد تثبيت LiberNT من Windows فقط على أقراص GPT. ابدأ تشغيل الكمبيوتر من صورة LiberNT بدلاً من ذلك."
+    IDS_HOST_CANNOTTITLE "لا يمكن تثبيت LongOs من Windows"
+    IDS_HOST_NOTMEDIA "ابدأ الإعداد من صورة LongOs: افتح ملف LongOs بصيغة ‎.iso في مستكشف الملفات، ثم شغّل setup.exe من محرك الأقراص الذي يفتح."
+    IDS_HOST_WRONGARCH "صورة LongOs هذه مصممة لبنية معالج غير بنية هذا الكمبيوتر. نزّل صورة LongOs المصممة لهذا الكمبيوتر."
+    IDS_HOST_NOUEFI "بدأ Windows تشغيل هذا الكمبيوتر في وضع BIOS القديم. يمكن للإعداد تثبيت LongOs من Windows فقط على أجهزة الكمبيوتر التي تبدأ في وضع UEFI. ابدأ تشغيل الكمبيوتر من صورة LongOs بدلاً من ذلك."
+    IDS_HOST_NOGPT "يوجد Windows على قرص لا يستخدم نمط أقسام GPT. يمكن للإعداد تثبيت LongOs من Windows فقط على أقراص GPT. ابدأ تشغيل الكمبيوتر من صورة LongOs بدلاً من ذلك."
     IDS_HOST_NOESP "لا يستطيع الإعداد العثور على قسم نظام EFI الذي يبدأ تشغيل Windows (الخطأ %lu)."
-    IDS_HOST_ESPFULL "يحتاج قسم نظام EFI إلى %s من المساحة الحرة لملفات إقلاع إعداد LiberNT."
+    IDS_HOST_ESPFULL "يحتاج قسم نظام EFI إلى %s من المساحة الحرة لملفات إقلاع إعداد LongOs."
     IDS_HOST_SECUREBOOT_TITLE "أوقف تشغيل التمهيد الآمن أولاً"
-    IDS_HOST_SECUREBOOT "التمهيد الآمن قيد التشغيل. محمّل إقلاع LiberNT غير موقّع للتمهيد الآمن، لذا سيرفض هذا الكمبيوتر تشغيله. أوقف تشغيل التمهيد الآمن في إعدادات البرنامج الثابت، وابدأ Windows، ثم ابدأ الإعداد مرة أخرى."
+    IDS_HOST_SECUREBOOT "التمهيد الآمن قيد التشغيل. محمّل إقلاع LongOs غير موقّع للتمهيد الآمن، لذا سيرفض هذا الكمبيوتر تشغيله. أوقف تشغيل التمهيد الآمن في إعدادات البرنامج الثابت، وابدأ Windows، ثم ابدأ الإعداد مرة أخرى."
     IDS_HOST_FIRMWAREBTN "إعادة التشغيل إلى إعدادات البرنامج الثابت"
-    IDS_HOST_PENDING_TITLE "إعداد LiberNT جاهز للمتابعة"
-    IDS_HOST_PENDING "جهّز الإعداد بالفعل قسمًا بحجم %s لـ LiberNT على هذا الكمبيوتر. تابع لنسخ الصورة مرة أخرى وإعادة التشغيل إلى إعداد LiberNT، أو تراجع عن التجهيز لإعادة المساحة إلى %s."
+    IDS_HOST_PENDING_TITLE "إعداد LongOs جاهز للمتابعة"
+    IDS_HOST_PENDING "جهّز الإعداد بالفعل قسمًا بحجم %s لـ LongOs على هذا الكمبيوتر. تابع لنسخ الصورة مرة أخرى وإعادة التشغيل إلى إعداد LongOs، أو تراجع عن التجهيز لإعادة المساحة إلى %s."
     IDS_HOST_CONTINUEBTN "متابعة التثبيت"
     IDS_HOST_UNDOBTN "التراجع عن التجهيز"
     IDS_HOST_UNDONE "تم التراجع عن التجهيز، واستعاد %s مساحته."
-    IDS_HOST_UNDOFAILED "تعذّر التراجع عن التجهيز بالكامل (الخطأ %lu، 0x%08lx). استخدم إدارة الأقراص لحذف قسم LiberNT ولتوسيع %s."
-    IDS_HOST_INUSE "لم تنتهِ ترقية LiberNT على %s. ابدأ LiberNT لإنهائها أو للتراجع عنها، ثم ابدأ الإعداد مرة أخرى."
-    IDS_HOST_NOSTORE "لا يستطيع الإعداد العثور على تكوين الإقلاع لتثبيت LiberNT على %s، لذا لا يمكنه ترقيته من Windows. ابدأ LiberNT وقم بترقيته باستخدام تحديث LiberNT، أو ابدأ تشغيل الكمبيوتر من صورة LiberNT."
+    IDS_HOST_UNDOFAILED "تعذّر التراجع عن التجهيز بالكامل (الخطأ %lu، 0x%08lx). استخدم إدارة الأقراص لحذف قسم LongOs ولتوسيع %s."
+    IDS_HOST_INUSE "لم تنتهِ ترقية LongOs على %s. ابدأ LongOs لإنهائها أو للتراجع عنها، ثم ابدأ الإعداد مرة أخرى."
+    IDS_HOST_NOSTORE "لا يستطيع الإعداد العثور على تكوين الإقلاع لتثبيت LongOs على %s، لذا لا يمكنه ترقيته من Windows. ابدأ LongOs وقم بترقيته باستخدام تحديث LongOs، أو ابدأ تشغيل الكمبيوتر من صورة LongOs."
     IDS_HOST_NOTADMIN "يحتاج الإعداد إلى صلاحيات المسؤول. ابدأه مرة أخرى ووافق على مطالبة المسؤول."
-    IDS_HOST_LOWSPACE "يحتاج قسم LiberNT على %s إلى %s من المساحة الحرة لصورة الترقية."
+    IDS_HOST_LOWSPACE "يحتاج قسم LongOs على %s إلى %s من المساحة الحرة لصورة الترقية."
     IDS_HOST_VOLUMEERRORS "يحتوي %s على أخطاء في نظام الملفات، لذا لا يستطيع Windows تقليصه. شغّل ""chkdsk %s /f"" كمسؤول، وأعد تشغيل الكمبيوتر ليصلح Windows محرك الأقراص، ثم ابدأ الإعداد مرة أخرى."
-    IDS_HOST_CHECKINGSIZE "يتحقق Windows من مقدار المساحة التي يمكن أن يمنحها %s لـ LiberNT..."
-    IDS_HOST_IMAGENOTE "يمنح %s جزءًا من مساحته لقسم جديد، ويثبّت الإعداد LiberNT هناك من هذه الصورة. ثم تتم إعادة تشغيل الكمبيوتر إلى LiberNT.\n\nهذا الإصدار: %s"
-    IDS_HOST_READY_IMAGE "يثبّت الإعداد LiberNT من الصورة (%s) في ذلك القسم ويضيفه إلى قائمة الإقلاع، ثم يعيد تشغيل الكمبيوتر إلى LiberNT."
-    IDS_HOST_IMAGEPROCESSTITLE "جارٍ تثبيت LiberNT"
-    IDS_HOST_STEP_INSTALLBOOT "جارٍ إضافة LiberNT إلى قائمة الإقلاع..."
-    IDS_HOST_INSTALLEDTITLE "تم تثبيت LiberNT"
-    IDS_HOST_INSTALLED "ثبّت الإعداد LiberNT. ستتم إعادة تشغيل الكمبيوتر إلى LiberNT خلال ثوانٍ. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها يبدأ LiberNT في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
+    IDS_HOST_CHECKINGSIZE "يتحقق Windows من مقدار المساحة التي يمكن أن يمنحها %s لـ LongOs..."
+    IDS_HOST_IMAGENOTE "يمنح %s جزءًا من مساحته لقسم جديد، ويثبّت الإعداد LongOs هناك من هذه الصورة. ثم تتم إعادة تشغيل الكمبيوتر إلى LongOs.\n\nهذا الإصدار: %s"
+    IDS_HOST_READY_IMAGE "يثبّت الإعداد LongOs من الصورة (%s) في ذلك القسم ويضيفه إلى قائمة الإقلاع، ثم يعيد تشغيل الكمبيوتر إلى LongOs."
+    IDS_HOST_IMAGEPROCESSTITLE "جارٍ تثبيت LongOs"
+    IDS_HOST_STEP_INSTALLBOOT "جارٍ إضافة LongOs إلى قائمة الإقلاع..."
+    IDS_HOST_INSTALLEDTITLE "تم تثبيت LongOs"
+    IDS_HOST_INSTALLED "ثبّت الإعداد LongOs. ستتم إعادة تشغيل الكمبيوتر إلى LongOs خلال ثوانٍ. احفظ عملك في التطبيقات الأخرى أولاً، أو حدد تأجيل: عندها يبدأ LongOs في المرة التالية التي تتم فيها إعادة تشغيل الكمبيوتر."
 END
