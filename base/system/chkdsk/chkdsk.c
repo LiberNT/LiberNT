@@ -145,8 +145,8 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
     int extraOperand = 0;
     BOOLEAN gotFix = FALSE;
     BOOLEAN gotVerbose = FALSE;
+    BOOLEAN gotScan = FALSE;
     BOOLEAN gotClean = FALSE;
-    // BOOLEAN gotScan = FALSE;
 
     *ShowUsage = FALSE;
     for (i = 1; i < argc; i++)
@@ -181,9 +181,9 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 
                     case L'R': case L'r':
                     {
-                        if (argv[i][2] != UNICODE_NULL || gotFix) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotScan) return i;
                         ScanSectors = TRUE;
-                        gotFix = TRUE;
+                        gotScan = TRUE;
                         break;
                     }
 
@@ -218,7 +218,11 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
     }
 
     if (*ShowUsage)
+    {
+        if (extraOperand)
+            return extraOperand;
         return 0;
+    }
 
     if (Drive)
     {
