@@ -73,6 +73,21 @@ HalpIsCmosRtcPresent(VOID)
     return !(Fadt->boot_arch & CMOS_RTC_NOT_PRESENT);
 }
 
+VOID
+NTAPI
+HalpAcpiEnterAcpiMode(VOID)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!HalpAcpiEnterAcpiModeFromFadt(Fadt))
+    {
+        DPRINT1("HAL: firmware did not enter ACPI mode (SMI_CMD %lx, ACPI_ENABLE %x)\n",
+                Fadt->smi_cmd_io_port, Fadt->acpi_on_value);
+    }
+}
+
 BOOLEAN
 NTAPI
 HalpGetPmTimer(OUT PULONG Port,
