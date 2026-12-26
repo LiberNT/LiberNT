@@ -176,7 +176,7 @@ KiIpiServiceRoutine(
                 ASSERT(Arrival > 0 && Arrival < MAXIMUM_PROCESSORS);
                 KiArm64IpiWakeWaiters();
 
-                while (KiArm64IpiPacket.Release == 0)
+                while (ReadAcquire(&KiArm64IpiPacket.Release) == 0)
                     KiArm64IpiSpinWait(&SpinCount);
 
                 /* Hardware IPI entry masks IRQs; generic-call workers execute
@@ -293,7 +293,7 @@ KeIpiGenericCall(
     {
         SpinCount = 0;
 
-        while (KiArm64IpiPacket.Arrived != TargetCount)
+        while (ReadAcquire(&KiArm64IpiPacket.Arrived) != TargetCount)
         {
             KiArm64IpiSpinWait(&SpinCount);
 
@@ -325,7 +325,7 @@ KeIpiGenericCall(
     {
         SpinCount = 0;
 
-        while (KiArm64IpiPacket.TargetCount != 0)
+        while (ReadAcquire(&KiArm64IpiPacket.TargetCount) != 0)
         {
             KiArm64IpiSpinWait(&SpinCount);
 
