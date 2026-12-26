@@ -49,27 +49,12 @@ static const FIND_EX_CASE TestCases[] =
 static
 BOOL
 CreateTestFile(
-    _In_ PCWSTR Path)
+    _In_ PCWSTR Path,
+    _In_ PCSTR Data,
+    _In_ DWORD Length)
 {
     HANDLE File;
-    DWORD Written;
-
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW(%S) failed with %lu\n", Path, GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return FALSE;
-    WriteFile(File, "x", 1, &Written, NULL);
-    CloseHandle(File);
-    return TRUE;
-}
-
-static
-BOOL
-WriteCollisionFile(
-    _In_ PCWSTR Path)
-{
-    HANDLE File;
-    DWORD Written;
+    DWORD Written = 0;
     BOOL Success;
 
     File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -77,11 +62,17 @@ WriteCollisionFile(
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
 
-    Success = WriteFile(File, COLLISION_FILE_TEXT, sizeof(COLLISION_FILE_TEXT) - 1, &Written, NULL) &&
-              Written == sizeof(COLLISION_FILE_TEXT) - 1;
+    Success = WriteFile(File, Data, Length, &Written, NULL);
     ok(Success, "WriteFile(%S) failed with %lu\n", Path, GetLastError());
+    if (Success)
+        ok(Written == Length, "Wrote %lu of %lu bytes to %S\n", Written, Length, Path);
     ok(CloseHandle(File), "CloseHandle(%S) failed with %lu\n", Path, GetLastError());
-    return Success;
+    if (!Success || Written != Length)
+    {
+        ok(DeleteFileW(Path), "DeleteFileW(%S) failed with %lu\n", Path, GetLastError());
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static
@@ -310,7 +301,8 @@ START_TEST(FindFirstFileExFlags)
                                            CollisionDirectory, COLLISION_FILE_NAME);
         ok(SUCCEEDED(HrCollisionFile), "formatting the collision file failed with 0x%lx\n", HrCollisionFile);
         if (SUCCEEDED(HrCollisionFile))
-            HaveCollisionFile = WriteCollisionFile(CollisionFilePath);
+            HaveCollisionFile = CreateTestFile(CollisionFilePath, COLLISION_FILE_TEXT,
+                                               sizeof(COLLISION_FILE_TEXT) - 1);
     }
 
     if (HaveCollisionFile)
@@ -351,9 +343,9 @@ START_TEST(FindFirstFileExFlags)
 
         if (SUCCEEDED(HrPathA) && SUCCEEDED(HrPathB) && SUCCEEDED(HrPattern))
         {
-            HaveFileA = CreateTestFile(PathA);
+            HaveFileA = CreateTestFile(PathA, "x", 1);
             if (HaveFileA)
-                HaveFileB = CreateTestFile(PathB);
+                HaveFileB = CreateTestFile(PathB, "x", 1);
         }
     }
 
