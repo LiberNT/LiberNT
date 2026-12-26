@@ -1467,10 +1467,18 @@ static BOOL strbuf_ensure_size(strbuf_t *buf, unsigned len)
 
 static HRESULT strbuf_append(strbuf_t *buf, const WCHAR *str, DWORD len)
 {
+#ifdef __LIBERNT__
+    static const DWORD max_len = (~0u - sizeof(DWORD) - sizeof(WCHAR)) / sizeof(WCHAR);
+
+#endif
     if(!len)
         return S_OK;
 
+#ifdef __LIBERNT__
+    if(len > max_len - buf->len || !strbuf_ensure_size(buf, buf->len+len))
+#else
     if(!strbuf_ensure_size(buf, buf->len+len))
+#endif
         return E_OUTOFMEMORY;
 
     memcpy(buf->buf+buf->len, str, len*sizeof(WCHAR));
