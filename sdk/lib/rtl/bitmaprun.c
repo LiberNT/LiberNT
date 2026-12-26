@@ -18,7 +18,7 @@ RtlpRunMask(
     _In_ ULONG Bits)
 {
     ASSERT(Bits != 0 && Shift + Bits <= 32);
-    return ((Bits == 32) ? MAXULONG : ((1UL << Bits) - 1)) << Shift;
+    return ((Bits == 32) ? MAXULONG : (((ULONG)1 << Bits) - 1)) << Shift;
 }
 
 static
