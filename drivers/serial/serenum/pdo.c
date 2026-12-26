@@ -67,8 +67,8 @@ SerenumPdoQueryId(
 		}
 		default:
 			WARN_(SERENUM, "IRP_MJ_PNP / IRP_MN_QUERY_ID / unknown query id type 0x%lx\n", IdType);
-			ASSERT(FALSE);
-			return STATUS_NOT_SUPPORTED;
+			*Information = Irp->IoStatus.Information;
+			return Irp->IoStatus.Status;
 	}
 
 	Status = DuplicateUnicodeString(
@@ -166,8 +166,8 @@ SerenumPdoPnp(
 				{
 					WARN_(SERENUM, "IRP_MJ_PNP / IRP_MN_QUERY_DEVICE_RELATIONS / Unknown type 0x%lx\n",
 						Stack->Parameters.QueryDeviceRelations.Type);
-					ASSERT(FALSE);
-					Status = STATUS_NOT_IMPLEMENTED;
+					Information = Irp->IoStatus.Information;
+					Status = Irp->IoStatus.Status;
 					break;
 				}
 			}
@@ -261,8 +261,8 @@ SerenumPdoPnp(
 				{
 					WARN_(SERENUM, "IRP_MJ_PNP / IRP_MN_QUERY_DEVICE_TEXT / unknown type 0x%lx\n",
 						Stack->Parameters.QueryDeviceText.DeviceTextType);
-					ASSERT(FALSE);
-					Status = STATUS_NOT_SUPPORTED;
+					Information = Irp->IoStatus.Information;
+					Status = Irp->IoStatus.Status;
 				}
 			}
 			break;
@@ -303,7 +303,6 @@ SerenumPdoPnp(
 			/* We can't forward request to the lower driver, because
 			 * we are a Pdo, so we don't have lower driver... */
 			WARN_(SERENUM, "IRP_MJ_PNP / unknown minor function 0x%lx\n", MinorFunction);
-			ASSERT(FALSE);
 			Information = Irp->IoStatus.Information;
 			Status = Irp->IoStatus.Status;
 		}
