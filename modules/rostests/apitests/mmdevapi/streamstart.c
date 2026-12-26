@@ -10,12 +10,14 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <mmsystem.h>
+#include <math.h>
 
 #define WAVE_BUFFERS 4
 #define WAVE_FRAMES 512
 #define WAVE_WRITES 200
 #define WAIT_MILLISECONDS 2000
 #define PERIODS 30
+#define QUIET (1.0f / 65536.0f)
 
 typedef struct _HEARD
 {
@@ -44,7 +46,7 @@ static void follow_sound(IAudioCaptureClient *capture, const WAVEFORMATEX *forma
         data = (const float *)bytes;
         for (i = 0; i < frames; ++i, data += format->nChannels)
         {
-            silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || data[0] == 0.0f;
+            silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || fabsf(data[0]) <= 2 * QUIET;
             if (!silent && heard->sounding && heard->silent)
             {
                 trace("%u silent frames after %u frames of sound\n", heard->silent, heard->frames);
@@ -69,7 +71,7 @@ static void follow_sound(IAudioCaptureClient *capture, const WAVEFORMATEX *forma
     }
 }
 
-static HRESULT write_sound(IAudioRenderClient *render, UINT32 frames, const WAVEFORMATEX *format)
+static HRESULT write_level(IAudioRenderClient *render, UINT32 frames, const WAVEFORMATEX *format, float level)
 {
     HRESULT hr;
     BYTE *data;
@@ -79,8 +81,13 @@ static HRESULT write_sound(IAudioRenderClient *render, UINT32 frames, const WAVE
     if (hr != S_OK)
         return hr;
     for (i = 0; i < frames * format->nChannels; ++i)
-        ((float *)data)[i] = 0.125f;
+        ((float *)data)[i] = level;
     return IAudioRenderClient_ReleaseBuffer(render, frames, 0);
+}
+
+static HRESULT write_sound(IAudioRenderClient *render, UINT32 frames, const WAVEFORMATEX *format)
+{
+    return write_level(render, frames, format, 0.125f);
 }
 
 static void test_start(IMMDevice *device, REFERENCE_TIME duration)
@@ -236,6 +243,63 @@ static IAudioCaptureClient *open_loopback(IMMDevice *device, IAudioClient **loop
     return capture;
 }
 
+typedef struct _BACKGROUND
+{
+    IMMDevice *device;
+    HANDLE ready;
+    HANDLE stop;
+    HRESULT hr;
+    UINT32 refills;
+} BACKGROUND;
+
+/* A second stream, too quiet to count as sound, whose buffer is filled at every event */
+static DWORD WINAPI background_thread(void *parameter)
+{
+    HANDLE handles[2] = { NULL, CreateEventW(NULL, FALSE, FALSE, NULL) };
+    BACKGROUND *background = parameter;
+    IAudioRenderClient *render = NULL;
+    UINT32 capacity = 0, padding;
+    IAudioClient *client = NULL;
+    WAVEFORMATEX *format = NULL;
+    HRESULT hr;
+
+    handles[0] = background->stop;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = IMMDevice_Activate(background->device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client);
+    if (hr == S_OK)
+        hr = IAudioClient_GetMixFormat(client, &format);
+    if (hr == S_OK)
+        hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format, NULL);
+    if (hr == S_OK)
+        hr = IAudioClient_SetEventHandle(client, handles[1]);
+    if (hr == S_OK)
+        hr = IAudioClient_GetBufferSize(client, &capacity);
+    if (hr == S_OK)
+        hr = IAudioClient_GetService(client, &IID_IAudioRenderClient, (void **)&render);
+    if (hr == S_OK)
+        hr = write_level(render, capacity, format, QUIET);
+    if (hr == S_OK)
+        hr = IAudioClient_Start(client);
+    background->hr = hr;
+    SetEvent(background->ready);
+    while (hr == S_OK && WaitForMultipleObjects(2, handles, FALSE, WAIT_MILLISECONDS) == WAIT_OBJECT_0 + 1)
+    {
+        hr = IAudioClient_GetCurrentPadding(client, &padding);
+        if (hr != S_OK || padding >= capacity)
+            continue;
+        hr = write_level(render, capacity - padding, format, QUIET);
+        ++background->refills;
+    }
+    background->hr = hr;
+    if (client) IAudioClient_Stop(client);
+    if (render) IAudioRenderClient_Release(render);
+    if (client) IAudioClient_Release(client);
+    CoTaskMemFree(format);
+    CloseHandle(handles[1]);
+    CoUninitialize();
+    return 0;
+}
+
 /* Each buffer is written again as soon as it comes back */
 static void test_wave_buffers(IMMDevice *device, UINT32 buffers, UINT32 length)
 {
@@ -308,6 +372,33 @@ done:
     if (loopback) IAudioClient_Release(loopback);
     CoTaskMemFree(format);
     CloseHandle(event);
+}
+
+/* A stream that keeps its buffer full does not make the data of another one wait longer */
+static void test_wave_with_background(IMMDevice *device)
+{
+    BACKGROUND background = { device };
+    HANDLE thread;
+
+    background.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    background.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    thread = CreateThread(NULL, 0, background_thread, &background, 0, NULL);
+    ok(thread != NULL, "CreateThread %lu\n", GetLastError());
+    if (thread)
+    {
+        SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
+        WaitForSingleObject(background.ready, INFINITE);
+        ok(background.hr == S_OK, "the background stream does not start %#lx\n", background.hr);
+        if (background.hr == S_OK)
+            test_wave_buffers(device, 1, 480);
+        SetEvent(background.stop);
+        WaitForSingleObject(thread, INFINITE);
+        ok(background.hr == S_OK, "the background stream ends with %#lx\n", background.hr);
+        ok(background.refills >= WAVE_WRITES, "the background stream was filled only %u times\n", background.refills);
+        CloseHandle(thread);
+    }
+    CloseHandle(background.stop);
+    CloseHandle(background.ready);
 }
 
 /* A started stream that is given no data plays silence, and loopback hears all of it */
@@ -384,6 +475,7 @@ START_TEST(streamstart)
         test_start(device, 1000000);
         test_wave_buffers(device, WAVE_BUFFERS, WAVE_FRAMES);
         test_wave_buffers(device, 1, 480);
+        test_wave_with_background(device);
         test_idle_loopback(device);
         IMMDevice_Release(device);
     }

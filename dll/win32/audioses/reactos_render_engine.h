@@ -26,9 +26,11 @@ struct reactos_render_transport_ops
     BOOL (*software_gains)(void *transport, float *gains, WORD channels);
     /* Optional: has the audio service play the endpoint for a program that may not open the device itself */
     HRESULT (*request_host)(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format);
-    /* Optional: TRUE if the device plays its buffer in a circle, silence where nothing was queued. Gets how many frames
-     * the period it plays next still takes, and how many silent ones it has come to since the last call. */
-    BOOL (*cyclic_frames)(void *transport, UINT32 *room, UINT32 *silent);
+    /* Optional: TRUE if the device plays its buffer in a circle, silence where nothing was written. Gets the number of
+     * the next period that data can go into. */
+    BOOL (*open_period)(void *transport, UINT64 *number);
+    /* Writes the first frames of that period, in place of those it has. FALSE if the device may have got to it. */
+    BOOL (*write_period)(void *transport, UINT64 number, const BYTE *data, UINT32 frames);
 };
 
 /* The float format the clients of a shared endpoint write and its loopback clients read */

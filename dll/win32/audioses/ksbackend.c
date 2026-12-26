@@ -124,7 +124,7 @@ struct audio_stream
     UINT32 rt_period_index;
     UINT32 rt_capture_frame;
     BOOL rt_refill_ready;
-    UINT32 rt_silent_frames;
+    BOOL rt_next_writable;
     BOOL rt_client_writes;
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
@@ -1749,6 +1749,7 @@ static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_waver
     UINT32 completed_frames, offset;
     BOOL event_set;
 
+    stream->rt_next_writable = FALSE;
     if (!stream->rt_enabled || stream->rt_packet_mode || !stream->started ||
         !query_wavert_position(stream, &position))
         return FALSE;
@@ -1762,6 +1763,7 @@ static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_waver
                                         stream->rt_period_index, wake, event_set, position.PlayOffset,
                                         position.WriteOffset, &stream->rt_signals, &progress))
         return FALSE;
+    stream->rt_next_writable = progress.writable;
     stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size,
                                                     stream->device_format.Format.nSamplesPerSec, progress.playing,
                                                     position.PlayOffset);
@@ -1775,8 +1777,6 @@ static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_waver
         stream->position_qpc_100ns = query_performance_time_100ns();
         stream->padding -= min(stream->padding, completed_frames);
         stream->rt_period_index = progress.playing;
-        if (stream->rt_refill_ready)
-            stream->rt_silent_frames += stream->rt_period_frames - stream->rt_period_queued_frames[progress.playing];
         stream->rt_refill_ready = TRUE;
     }
 
@@ -1809,7 +1809,6 @@ static BOOL prime_wavert_buffer(struct audio_stream *stream)
     stream->rt_period_index = 0;
     ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
-    stream->rt_silent_frames = 0;
     stream->rt_next_packet_number = 0;
     return TRUE;
 }
@@ -2547,23 +2546,56 @@ static UINT32 shared_render_transport_lead_periods(void *transport)
     return stream->rt_enabled ? 0 : REACTOS_PACKET_QUEUE_PERIODS - 1;
 }
 
-static BOOL shared_render_transport_cyclic_frames(void *transport, UINT32 *room, UINT32 *silent)
+/* Until the device has left the first half once, both are silent and the data waits in the ring */
+static UINT64 next_cyclic_period(const struct audio_stream *stream)
+{
+    return stream->position / stream->rt_period_frames + (stream->rt_refill_ready ? 1 : 2);
+}
+
+static BOOL shared_render_transport_open_period(void *transport, UINT64 *number)
 {
     struct audio_stream *stream = transport;
-    UINT32 used;
 
     if (!stream->rt_enabled || stream->rt_packet_mode)
         return FALSE;
 
     EnterCriticalSection(&stream->lock);
-    used = stream->rt_refill_ready ?
-               stream->rt_period_queued_frames[(stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT] +
-                   stream->render_ring_frames : stream->padding;
-    *room = used < stream->rt_period_frames ? stream->rt_period_frames - used : 0;
-    *silent = stream->rt_silent_frames;
-    stream->rt_silent_frames = 0;
+    *number = next_cyclic_period(stream);
     LeaveCriticalSection(&stream->lock);
     return TRUE;
+}
+
+static BOOL shared_render_transport_write_period(void *transport, UINT64 number, const BYTE *data, UINT32 frames)
+{
+    struct audio_stream *stream = transport;
+    UINT32 half, *queued;
+    BOOL advanced, written = FALSE;
+    BYTE *destination;
+
+    EnterCriticalSection(&stream->lock);
+    advanced = refill_cyclic_period(stream, REACTOS_WAVERT_WAKE_PRODUCER);
+    half = (stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT;
+    queued = stream->rt_refill_ready ? &stream->rt_period_queued_frames[half] : &stream->render_ring_frames;
+    if (stream->started && !stream->render_error && number == next_cyclic_period(stream) &&
+        (stream->rt_next_writable || !stream->rt_refill_ready) && frames >= *queued && frames <= stream->rt_period_frames)
+    {
+        destination = stream->rt_refill_ready ? rt_period_data(stream, half) : stream->render_ring;
+        CopyMemory(destination, data, (SIZE_T)frames * stream->device_frame_size);
+        MemoryBarrier();
+        if (!stream->rt_refill_ready)
+        {
+            stream->render_ring_read_frame = 0;
+            stream->render_ring_write_frame = frames % stream->buffer_frames;
+        }
+        stream->padding += frames - *queued;
+        *queued = frames;
+        written = TRUE;
+    }
+    LeaveCriticalSection(&stream->lock);
+
+    if (advanced && stream->event)
+        SetEvent(stream->event);
+    return written;
 }
 
 static BOOL shared_render_transport_completed_frames(
@@ -2701,7 +2733,8 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
     request_shared_render_host,
-    shared_render_transport_cyclic_frames,
+    shared_render_transport_open_period,
+    shared_render_transport_write_period,
 };
 
 static const struct reactos_render_transport_ops hosted_render_transport_ops =
@@ -2717,7 +2750,8 @@ static const struct reactos_render_transport_ops hosted_render_transport_ops =
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
     NULL,
-    shared_render_transport_cyclic_frames,
+    shared_render_transport_open_period,
+    shared_render_transport_write_period,
 };
 
 HRESULT WINAPI ReactOSAudioEngineHost(DWORD session_id, const AUDIO_ENGINE_HOST_REQUEST *request, HANDLE ready_event)
