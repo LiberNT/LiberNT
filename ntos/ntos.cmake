@@ -305,6 +305,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/schedule.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/syncobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/thrdctrl.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/triagedump.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c

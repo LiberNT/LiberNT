@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <mm/include/miarch.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
 #define NDEBUG
@@ -190,6 +191,7 @@ KdpPublishVersion(
     KdDebuggerDataBlock.KernBase = KdVersionBlock.KernBase;
     KdDebuggerDataBlock.BreakpointWithStatus =
         ULPTR64_VALUE(DbgBreakPointWithStatus);
+    KdDebuggerDataBlock.PteBase = ULPTR64_VALUE(MiArchDescribe()->RecursiveMapBase);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
