@@ -425,6 +425,36 @@ PreFsControl(
     return NoPostCallback(LastFsctrlResult);
 }
 
+static PFILE_OBJECT CopySource, CopyDestination;
+static LONG CopyReadBytes, CopyWriteBytes;
+
+static VOID
+CheckCopyInformation(PFLT_CALLBACK_DATA Data, PFILE_OBJECT Target, BOOLEAN Read)
+{
+    COPY_INFORMATION Info;
+    NTSTATUS Status;
+    LARGE_INTEGER Offset;
+    ULONG Length;
+    LONG Position;
+
+    if (Target == NULL || Target != (Read ? CopySource : CopyDestination))
+        return;
+
+    ok(FLT_IS_IRP_OPERATION(Data), "copy did not issue an IRP\n");
+    ok_eq_int(Data->RequestorMode, KernelMode);
+    Status = FltGetCopyInformationFromCallbackData(Data, &Info);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Offset = Read ? Data->Iopb->Parameters.Read.ByteOffset : Data->Iopb->Parameters.Write.ByteOffset;
+    Length = Read ? Data->Iopb->Parameters.Read.Length : Data->Iopb->Parameters.Write.Length;
+    Position = InterlockedExchangeAdd(Read ? &CopyReadBytes : &CopyWriteBytes, Length);
+    ok_eq_pointer(Info.SourceFileObject, CopySource);
+    ok(Info.SourceFileOffset == PAGE_SIZE + Position, "source offset %I64d\n", Info.SourceFileOffset);
+    ok(Offset.QuadPart == (Read ? PAGE_SIZE : 2 * PAGE_SIZE) + Position, "target offset %I64d\n", Offset.QuadPart);
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -433,7 +463,7 @@ PreWrite(
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
-    UNREFERENCED_PARAMETER(FltObjects);
+    CheckCopyInformation(Data, FltObjects->FileObject, FALSE);
 
     *CompletionContext = NULL;
     if (OplockMode == OPLOCK_MODE_OFF || !IsTestFile(Data))
@@ -577,6 +607,7 @@ PreRead(
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
+    CheckCopyInformation(Data, FltObjects->FileObject, TRUE);
     *CompletionContext = NULL;
     if (QocMode && IsTestFile(Data))
     {
@@ -2353,6 +2384,99 @@ TestQueryOnCreate(VOID)
     ZwClose(File);
 }
 
+typedef struct {
+    HANDLE Handle;
+    PFILE_OBJECT Object;
+} COPY_TEST_SOURCE;
+
+static VOID NTAPI
+TestCopyInformation(PVOID Context)
+{
+    COPY_TEST_SOURCE *Source = Context;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras-copy.tmp");
+    UNICODE_STRING Routine = RTL_CONSTANT_STRING(L"NtCopyFileChunk");
+    NTSTATUS (NTAPI *Copy)(HANDLE, HANDLE, HANDLE, PIO_STATUS_BLOCK, ULONG, PLARGE_INTEGER,
+                           PLARGE_INTEGER, PULONG, PULONG, ULONG);
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io = {0};
+    LARGE_INTEGER From, To;
+    HANDLE Destination;
+    PFILE_OBJECT FileObject;
+    PUCHAR Buffer;
+    ULONG Index;
+    const ULONG Length = 33 * PAGE_SIZE;
+    NTSTATUS Status;
+
+    Copy = (PVOID)MmGetSystemRoutineAddress(&Routine);
+    if (skip(Copy != NULL, "NtCopyFileChunk unavailable\n"))
+        goto done;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&Destination, FILE_READ_DATA | FILE_WRITE_DATA | DELETE | SYNCHRONIZE,
+                          &Attributes, &Io, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_CREATE,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_DELETE_ON_CLOSE | FILE_NO_INTERMEDIATE_BUFFERING,
+                          NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        goto done;
+    Status = ObReferenceObjectByHandle(Destination, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        goto close;
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Length, 'xEtF');
+    ok(Buffer != NULL, "no copy buffer\n");
+    if (Buffer == NULL)
+        goto dereference;
+    From.QuadPart = PAGE_SIZE;
+    To.QuadPart = 2 * PAGE_SIZE;
+    for (Index = 0; Index < Length; Index++)
+        Buffer[Index] = (UCHAR)(Index * 17 + Index / PAGE_SIZE);
+    Status = ZwWriteFile(Source->Handle, NULL, NULL, NULL, &Io, Buffer, Length, &From, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Io.Information, Length);
+    if (NT_SUCCESS(Status) && Io.Information == Length)
+    {
+        CopyReadBytes = CopyWriteBytes = 0;
+        CopySource = Source->Object;
+        CopyDestination = FileObject;
+        Status = Copy(Source->Handle, Destination, NULL, &Io, Length, &From, &To, NULL, NULL, 0);
+        if (Status == STATUS_PENDING)
+        {
+            Status = ZwWaitForSingleObject(Destination, FALSE, NULL);
+            if (NT_SUCCESS(Status))
+                Status = Io.Status;
+        }
+        CopySource = CopyDestination = NULL;
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Io.Information, Length);
+        ok_eq_long(CopyReadBytes, (LONG)Length);
+        ok_eq_long(CopyWriteBytes, (LONG)Length);
+        for (ULONG Which = 0; Which < 2; Which++)
+        {
+            HANDLE VerifyFile = Which == 0 ? Source->Handle : Destination;
+            PLARGE_INTEGER Offset = Which == 0 ? &From : &To;
+            RtlFillMemory(Buffer, Length, 0xef);
+            Status = ZwReadFile(VerifyFile, NULL, NULL, NULL, &Io, Buffer, Length, Offset, NULL);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            ok_eq_ulongptr(Io.Information, Length);
+            if (!NT_SUCCESS(Status) || Io.Information != Length)
+                continue;
+            for (Index = 0; Index < Length; Index++)
+                if (Buffer[Index] != (UCHAR)(Index * 17 + Index / PAGE_SIZE))
+                    break;
+            ok(Index == Length, "%s content differs at byte %lu\n",
+               Which == 0 ? "source" : "destination", Index);
+        }
+    }
+    ExFreePoolWithTag(Buffer, 'xEtF');
+dereference:
+    ObDereferenceObject(FileObject);
+close:
+    ZwClose(Destination);
+done:
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
 static
 VOID
 TestRun(VOID)
@@ -2441,6 +2565,20 @@ TestRun(VOID)
                 }
                 FltObjectDereference(OwnInstance);
                 OwnInstance = NULL;
+            }
+            {
+                COPY_TEST_SOURCE Source = { File, FileObject };
+                HANDLE Thread;
+                OBJECT_ATTRIBUTES ThreadAttributes;
+                InitializeObjectAttributes(&ThreadAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+                Status = PsCreateSystemThread(&Thread, SYNCHRONIZE, &ThreadAttributes, NULL, NULL,
+                                              TestCopyInformation, &Source);
+                ok_eq_hex(Status, STATUS_SUCCESS);
+                if (NT_SUCCESS(Status))
+                {
+                    ZwWaitForSingleObject(Thread, FALSE, NULL);
+                    ZwClose(Thread);
+                }
             }
             TestThreadAndFile(FileObject);
             ObDereferenceObject(FileObject);

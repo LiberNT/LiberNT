@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include "../ioint.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -17,6 +18,8 @@ static
 NTSTATUS
 IopTransferChunk(
     _In_ PFILE_OBJECT FileObject,
+    _In_ PFILE_OBJECT SourceFileObject,
+    _In_ LONGLONG SourceFileOffset,
     _In_ UCHAR MajorFunction,
     _Inout_updates_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length,
@@ -26,6 +29,7 @@ IopTransferChunk(
 {
     PDEVICE_OBJECT DeviceObject = IoGetRelatedDeviceObject(FileObject);
     PIO_STACK_LOCATION Stack;
+    PIOP_IRP_EXTENSION Extension;
     IO_STATUS_BLOCK IoStatus;
     KEVENT Event;
     PIRP Irp;
@@ -36,6 +40,16 @@ IopTransferChunk(
     Irp = IoBuildSynchronousFsdRequest(MajorFunction, DeviceObject, Buffer, Length, Offset, &Event, &IoStatus);
     if (Irp == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+
+    Extension = IopGetIrpExtension(Irp, TRUE);
+    if (!Extension)
+    {
+        IopCleanupIrp(Irp, NULL);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Extension->CopyInformation.SourceFileObject = SourceFileObject;
+    Extension->CopyInformation.SourceFileOffset = SourceFileOffset;
+    Extension->TypesAllocated |= IOP_IRP_EXTENSION_COPY_INFORMATION;
 
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->FileObject = FileObject;
@@ -53,7 +67,11 @@ IopTransferChunk(
         Status = IoStatus.Status;
     }
     if (NT_SUCCESS(Status))
+    {
+        if (IoStatus.Information > Length)
+            return STATUS_DEVICE_DATA_ERROR;
         *Transferred = (ULONG)IoStatus.Information;
+    }
     return Status;
 }
 
@@ -207,7 +225,8 @@ NtCopyFileChunk(
     {
         ULONG Want = min(Length - Copied, IOP_COPY_CHUNK_BUFFER), Read = 0, Written = 0;
 
-        Status = IopTransferChunk(Source, IRP_MJ_READ, Buffer, Want, &ReadOffset, ReadKey, &Read);
+        Status = IopTransferChunk(Source, Source, ReadOffset.QuadPart, IRP_MJ_READ, Buffer, Want,
+                                  &ReadOffset, ReadKey, &Read);
         if (Status == STATUS_END_OF_FILE && Copied != 0)
         {
             Status = STATUS_SUCCESS;
@@ -215,7 +234,8 @@ NtCopyFileChunk(
         }
         if (!NT_SUCCESS(Status) || Read == 0)
             break;
-        Status = IopTransferChunk(Dest, IRP_MJ_WRITE, Buffer, Read, &WriteOffset, WriteKey, &Written);
+        Status = IopTransferChunk(Dest, Source, ReadOffset.QuadPart, IRP_MJ_WRITE, Buffer, Read,
+                                  &WriteOffset, WriteKey, &Written);
         if (!NT_SUCCESS(Status))
             break;
         ASSERT(Written <= Read);
