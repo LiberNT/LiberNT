@@ -95,6 +95,8 @@ host_c_test(NAME dxgkrnl.periodic_fence_level SOURCE t_periodic_fence_level.c CO
     SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.address_space_idle SOURCE t_address_space_idle.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.submit_during_reset SOURCE t_submit_during_reset.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.submit_validated_once SOURCE t_submit_validated_once.c COMPONENT dxgkrnl
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/vidsch.c)
 host_c_test(NAME dxgkrnl.reset_end_kick SOURCE t_reset_end_kick.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.flip_during_reset SOURCE t_flip_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.flip_old_mode SOURCE t_flip_old_mode.c COMPONENT dxgkrnl)
