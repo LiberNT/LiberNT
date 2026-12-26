@@ -1262,7 +1262,7 @@ class AppJobGenerationTest(unittest.TestCase):
     def test_gui_harness_launches_detached_then_kills(self):
         lines = self._generate({"gui": "1", "path": r"C:\lnt\probe.exe", "treecopy": "1"})
         text = "\n".join(lines)
-        self.assertIn('start "" "C:\lnt\probe.exe"', text)
+        self.assertIn(r'start "" "C:\lnt\probe.exe"', text)
         self.assertIn("timeout /t 15 /nobreak", text)
         self.assertIn("taskkill /im probe.exe /f", text)
         self.assertIn("LNTTREE.MRK", text)
@@ -1270,8 +1270,8 @@ class AppJobGenerationTest(unittest.TestCase):
     def test_treecopy_prelude_probes_payload_drive(self):
         lines = self._generate({"treecopy": "1"})
         text = "\n".join(lines)
-        self.assertIn("for %%d in (d e f g h) do if exist %%d:\LNTTREE.MRK", text)
-        self.assertIn('xcopy "%TREE%\\sys32" C:\lnt\ /s /e /q /y', text)
+        self.assertIn(r"for %%d in (d e f g h) do if exist %%d:\LNTTREE.MRK", text)
+        self.assertIn(r'xcopy "%TREE%\sys32" C:\lnt\ /s /e /q /y', text)
 
     def test_rc_capture_not_aborting(self):
         text = "\n".join(self._generate())
