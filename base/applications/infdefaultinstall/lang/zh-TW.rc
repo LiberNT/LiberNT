@@ -1,0 +1,18 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_SUCCESS "操作順利完成。"
+    IDS_FAILED "安裝失敗。"
+    IDS_UNSUPPORTED "您選取的 INF 檔案不支援這種安裝方法"
+    IDS_USAGE "用法: InfDefaultInstall.exe <INF 檔案>"
+    IDS_NO_SECTION "在 INF 中找不到所需的區段。"
+    IDS_ERROR_TITLE "錯誤"
+    IDS_INSTALL_ERROR "安裝錯誤"
+END

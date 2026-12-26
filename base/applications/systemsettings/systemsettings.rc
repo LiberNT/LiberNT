@@ -38,3 +38,6 @@ IDI_EASEOFACCESS ICON "res/easeofaccess.ico"
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"
 #endif
+#ifdef LANGUAGE_ZH_TW
+    #include "lang/zh-TW.rc"
+#endif

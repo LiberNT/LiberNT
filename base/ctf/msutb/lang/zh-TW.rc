@@ -1,0 +1,80 @@
+/*
+ * PROJECT:     ReactOS msutb.dll
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * TRANSLATOR:  Copyright 2023-2024 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
+ * TRANSLATOR:  Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_OK               "確定"
+    IDS_CANCEL           "取消"
+    IDS_ABORT            "中止(&A)"
+    IDS_RETRY            "重試(&R)"
+    IDS_IGNORE           "忽略(&I)"
+    IDS_YES              "是(&Y)"
+    IDS_NO               "&No"
+
+    IDS_SETTINGS         "設定(&E)..."
+    IDS_RESTORELANGBAR   "還原語言列"
+    IDS_LANGUAGE         "語言"
+    IDS_LANGUAGEBUTTON   "語言按鈕"
+    IDS_TRANSPARENCY     "透明度(&T)"
+    IDS_TEXTLABELS       "文字標籤(&T)"
+    IDS_MINIMIZE         "最小化(&M)"
+    IDS_CLOSELANGBAR     "關閉語言列(&C)"
+    IDS_EXTRAICONS       "在工作列中顯示其他圖示(&A)"
+    IDS_LANGUAGEBAR      "語言列"
+    IDS_RESTORELANGBAR2  "還原語言列(&R)"
+    IDS_MENUWND          "功能表視窗"
+    IDS_VERTICAL         "垂直(&V)"
+    IDS_ADJUSTLANGBAND   "調整語言區位置(&A)"
+    IDS_LEFTCLICK        "按一下左鍵"
+END
+
+IDD_CLOSELANGBARNOBAND DIALOGEX 0, 0, 200, 105
+CAPTION "語言列"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 9, "MS Shell Dlg"
+{
+    LTEXT "您已經關閉語言列。\r\n\r\n如果以後要使用語言列，請在「文字服務」控制台的「語言列設定」對話方塊中，勾選「在桌面上顯示語言列」。", -1, 5, 5, 190, 60
+    AUTOCHECKBOX "不要再顯示這個訊息(&D)", IDC_CLOSELANGBAR_CHECK, 5, 70, 145, 10
+    DEFPUSHBUTTON "確定", IDOK, 80, 85, 55, 15
+    PUSHBUTTON "取消", IDCANCEL, 140, 85, 55, 15
+}
+
+IDD_CLOSELANGBAR DIALOGEX 0, 0, 200, 105
+CAPTION "語言列"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 9, "MS Shell Dlg"
+{
+    LTEXT "您已經關閉語言列。\r\n\r\n如果以後要使用語言列，請在「地區及語言選項」控制台的「語言列設定」對話方塊中，勾選「在桌面上顯示語言列」。", -1, 5, 5, 190, 60
+    AUTOCHECKBOX "不要再顯示這個訊息(&D)", IDC_CLOSELANGBAR_CHECK, 5, 70, 145, 10
+    DEFPUSHBUTTON "確定", IDOK, 80, 85, 55, 15
+    PUSHBUTTON "取消", IDCANCEL, 140, 85, 55, 15
+}
+
+IDD_MINIMIZELANGBARNOBAND DIALOGEX 0, 0, 205, 124
+CAPTION "語言列"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 9, "MS Shell Dlg"
+{
+    LTEXT "您已經將語言列最小化。若要還原它，只要按一下語言列圖示（位於時鐘旁），然後從快顯功能表中選取「還原語言列」即可。", -1, 5, 5, 190, 50
+    CONTROL IDB_BITMAP154, -1, "STATIC", SS_BITMAP, 72, 63, 60, 60, WS_EX_STATICEDGE
+    AUTOCHECKBOX "不要再顯示這個訊息", IDC_MINIMIZELANGBAR_CHECK, 5, 95, 142, 10
+    DEFPUSHBUTTON "確定", IDOK, 140, 105, 60, 15
+}
+
+IDD_MINIMIZELANGBAR DIALOGEX 0, 0, 205, 124
+CAPTION "語言列"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 9, "MS Shell Dlg"
+{
+    LTEXT "您已經將語言列最小化。若要還原它，只要按一下語言列圖示（位於時鐘旁），然後從快顯功能表中選取「還原語言列」即可。", -1, 5, 5, 190, 50
+    CONTROL IDB_BITMAP155, -1, "STATIC", SS_BITMAP, 53, 67, 60, 60, WS_EX_STATICEDGE
+    AUTOCHECKBOX "不要再顯示這個訊息", IDC_MINIMIZELANGBAR_CHECK, 5, 95, 142, 10
+    DEFPUSHBUTTON "確定", IDOK, 140, 105, 60, 15
+}

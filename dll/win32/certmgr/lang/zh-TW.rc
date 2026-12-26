@@ -1,0 +1,24 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_SNAPIN_NAME          "憑證"
+    IDS_SNAPIN_DESCRIPTION   "瀏覽為您的使用者帳戶儲存的憑證。"
+    IDS_SNAPIN_PROVIDER      "LiberNT"
+    IDS_ROOT_CURRENT_USER    "憑證 - 目前的使用者"
+    IDS_COLUMN_ISSUED_TO     "簽發對象"
+    IDS_COLUMN_ISSUED_BY     "簽發者"
+    IDS_COLUMN_EXPIRATION    "到期日"
+    IDS_COLUMN_PURPOSES      "預定用途"
+    IDS_COLUMN_FRIENDLY_NAME "易記名稱"
+    IDS_COLUMN_OBJECT_TYPE   "物件類型"
+    IDS_FOLDER_CERTIFICATES  "憑證"
+    IDS_PURPOSES_ALL         "<全部>"
+    IDS_FRIENDLY_NAME_NONE   "<無>"
+END

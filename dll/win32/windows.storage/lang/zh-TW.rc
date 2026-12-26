@@ -48,6 +48,6 @@ BEGIN
     IDS_SHORTCUT_INFOTIP_LOCATION "位置: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_QUICKACCESS_NAME "Home"
-    IDS_PINTOHOME "Pin to &Quick access"
-    IDS_UNPINFROMHOME "Unpin from &Quick access"
+    IDS_PINTOHOME "釘選到「快速存取」(&Q)"
+    IDS_UNPINFROMHOME "從「快速存取」取消釘選(&Q)"
 END

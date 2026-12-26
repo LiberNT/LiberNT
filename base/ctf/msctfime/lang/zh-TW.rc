@@ -1,0 +1,24 @@
+/*
+ * PROJECT:     ReactOS msctfime.ime
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * TRANSLATOR:  Copyright 2023 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
+ * TRANSLATOR:  Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_OK               "確定"
+    IDS_CANCEL           "取消"
+    IDS_ABORT            "中止(&A)"
+    IDS_RETRY            "重試(&R)"
+    IDS_IGNORE           "忽略(&I)"
+    IDS_YES              "是(&Y)"
+    IDS_NO               "&No"
+
+    IDS_ENTER            "輸入"
+    IDS_FINALIZE_STRING  "確定字串"
+    IDS_CONVERSION       "轉換"
+END

@@ -1,0 +1,16 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    100 "相機"
+    101 "正在尋找攝影機..."
+    102 "找不到攝影機。請連接攝影機。"
+    103 "攝影機已停止傳送視訊。"
+    104 "格式(&F)"
+END

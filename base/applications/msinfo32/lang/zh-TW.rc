@@ -1,0 +1,56 @@
+/*
+ * PROJECT:     LiberNT System Information
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDM_MAIN MENU
+BEGIN
+    POPUP "檔案(&F)"
+    BEGIN
+        MENUITEM "結束(&X)", IDM_EXIT
+    END
+    POPUP "檢視(&V)"
+    BEGIN
+        MENUITEM "重新整理(&R)\tF5", IDM_REFRESH
+    END
+    POPUP "說明(&H)"
+    BEGIN
+        MENUITEM "關於系統資訊(&A)", IDM_ABOUT
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "系統資訊"
+    IDS_COLUMN_ITEM "項目"
+    IDS_COLUMN_VALUE "值"
+    IDS_OS_NAME "作業系統名稱"
+    IDS_VERSION "版本"
+    IDS_VERSION_FORMAT "%lu.%lu.%lu 組建 %lu"
+    IDS_SYSTEM_NAME "系統名稱"
+    IDS_MANUFACTURER "系統製造商"
+    IDS_MODEL "系統型號"
+    IDS_SYSTEM_TYPE "系統類型"
+    IDS_TYPE_X86 "x86 型電腦"
+    IDS_TYPE_X64 "x64 型電腦"
+    IDS_TYPE_ARM64 "ARM64 型電腦"
+    IDS_TYPE_RISCV64 "RISC-V64 型電腦"
+    IDS_PROCESSOR "處理器"
+    IDS_PROCESSOR_FORMAT "%s，%lu 個邏輯處理器"
+    IDS_BIOS "BIOS 版本/日期"
+    IDS_WINDOWS_DIRECTORY "Windows 目錄"
+    IDS_SYSTEM_DIRECTORY "系統目錄"
+    IDS_LOCALE "地區設定"
+    IDS_USER_NAME "使用者名稱"
+    IDS_TIME_ZONE "時區"
+    IDS_TOTAL_PHYSICAL "實體記憶體總計"
+    IDS_AVAILABLE_PHYSICAL "可用實體記憶體"
+    IDS_TOTAL_VIRTUAL "虛擬記憶體總計"
+    IDS_AVAILABLE_VIRTUAL "可用虛擬記憶體"
+    IDS_PAGE_FILE "分頁檔空間"
+END
