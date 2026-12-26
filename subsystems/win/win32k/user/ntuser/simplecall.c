@@ -1719,8 +1719,7 @@ GetWindowLongExit:
             DWORD ret = FALSE;
 
             UserEnterExclusive();
-            Window = UserGetWindowObject(hWnd);
-            if (!Window || IntUipiCheckChange(Window->head.pti->ppi, Window))
+            if (IntGetTimerWindow(hWnd, &Window))
                 ret = IntKillTimer(Window, (UINT_PTR)Param, TRUE);
             UserLeave();
             return ret;
