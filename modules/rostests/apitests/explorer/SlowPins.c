@@ -17,11 +17,14 @@
 #include <libernt/taskbarpinnotify.h>
 #include <libernt/startpins.h>
 #include "../include/heldserver.h"
+#include "../include/waitlimit.h"
 
 #define RECENT_KEY L"Software\\ReactOS\\StartMenu2\\RecentApps\\Executables"
 #define OPEN_START (WM_USER + 260)
+#define TASKBAND_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband"
+#define PIN_ORDER_VALUE L"ReactOSPinOrder"
 
-static HWND TaskWindow, Toolbar, Tray;
+static HWND TaskWindow, Tray;
 
 static BOOL CALLBACK FindTaskWindow(HWND Window, LPARAM Param)
 {
@@ -64,6 +67,56 @@ static void SyncPins(void)
     SendMessageW(TaskWindow, RegisterWindowMessageW(TASKBAR_PIN_CHANGED_MESSAGE), 0, 0);
 }
 
+static PWSTR ReadPinOrder(DWORD *Size)
+{
+    PWSTR Order;
+
+    *Size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, TASKBAND_KEY, PIN_ORDER_VALUE, RRF_RT_REG_MULTI_SZ, NULL, NULL, Size) != ERROR_SUCCESS)
+        return NULL;
+    Order = LocalAlloc(LPTR, *Size);
+    if (Order && RegGetValueW(HKEY_CURRENT_USER, TASKBAND_KEY, PIN_ORDER_VALUE, RRF_RT_REG_MULTI_SZ, NULL, Order, Size) != ERROR_SUCCESS)
+        Order = LocalFree(Order);
+    return Order;
+}
+
+/* The taskbar notes the pins among its buttons each time that it reads the pins. The number of its buttons says less:
+ * another program may open or close a window meanwhile. */
+static BOOL HasPinButton(PCWSTR Target)
+{
+    DWORD Size;
+    PWSTR Order = ReadPinOrder(&Size), Entry;
+    BOOL Found = FALSE;
+
+    for (Entry = Order; Entry && *Entry && !Found; Entry += wcslen(Entry) + 1)
+        Found = !lstrcmpiW(Entry, Target);
+    LocalFree(Order);
+    return Found;
+}
+
+/* The taskbar puts the pins off while it asks a window for its icon, and writes the note when it has read them */
+static BOOL AwaitPinButton(PCWSTR Target, BOOL Wanted)
+{
+    HANDLE Written = CreateEventW(NULL, FALSE, FALSE, NULL);
+    BOOL Has = !Wanted;
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, TASKBAND_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        SyncPins();
+        while (RegNotifyChangeKeyValue(Key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, Written, TRUE) == ERROR_SUCCESS)
+        {
+            Has = HasPinButton(Target);
+            /* only a test that fails waits this long */
+            if (Has == Wanted || WaitForSingleObject(Written, WAIT_LIMIT) != WAIT_OBJECT_0)
+                break;
+        }
+        RegCloseKey(Key);
+    }
+    CloseHandle(Written);
+    return Has == Wanted;
+}
+
 static BOOL StartCase(HELD_SERVER *Server, UCHAR Number, PWSTR Target, UINT Chars)
 {
     if (!StartHeldServer(Server))
@@ -77,11 +130,11 @@ static BOOL StartCase(HELD_SERVER *Server, UCHAR Number, PWSTR Target, UINT Char
 
 static void TestTaskbar(void)
 {
-    WCHAR Target[MAX_PATH], Shortcut[MAX_PATH];
-    LRESULT Before, After;
+    WCHAR Target[MAX_PATH], Shortcut[MAX_PATH], Local[MAX_PATH], LocalShortcut[MAX_PATH];
     HELD_SERVER Server;
-    PWSTR Folder;
+    PWSTR Folder, Order;
     HRESULT Result;
+    DWORD Size;
 
     Result = SHGetKnownFolderPath(&FOLDERID_UserPinned, KF_FLAG_CREATE, NULL, &Folder);
     ok(Result == S_OK, "No folder for pins: 0x%08lx\n", Result);
@@ -90,27 +143,36 @@ static void TestTaskbar(void)
     StringCchPrintfW(Shortcut, ARRAYSIZE(Shortcut), L"%s\\TaskBar", Folder);
     CoTaskMemFree(Folder);
     SHCreateDirectoryExW(NULL, Shortcut, NULL);
+    StringCchCopyW(LocalShortcut, ARRAYSIZE(LocalShortcut), Shortcut);
+    PathAppendW(LocalShortcut, L"lntlocalpin.lnk");
     PathAppendW(Shortcut, L"lntslowpin.lnk");
+    GetSystemDirectoryW(Local, ARRAYSIZE(Local));
+    PathAppendW(Local, L"notepad.exe");
     if (!StartCase(&Server, 161, Target, ARRAYSIZE(Target)))
         return;
-    SyncPins();
-    Before = SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
+    Order = ReadPinOrder(&Size);
+    MakeShortcut(LocalShortcut, Local);
+    ok(AwaitPinButton(Local, TRUE), "The taskbar has no button for %S\n", Local);
+    ok(!HasPinButton(Target), "The taskbar has a button for %S before the pin\n", Target);
     if (MakeShortcut(Shortcut, Target))
     {
-        SyncPins();
-        SendMessageW(TaskWindow, WM_NULL, 0, 0);
-        After = SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
+        ok(AwaitPinButton(Target, TRUE), "The taskbar has no button for %S\n", Target);
         ok(!EndHeldServer(&Server), "The taskbar waited until the client gave up on the server\n");
-        ok(After == Before + 1, "The taskbar has %d buttons and had %d before the pin\n", (int)After, (int)Before);
     }
     else
     {
         EndHeldServer(&Server);
     }
     ok(DeleteFileW(Shortcut), "%S stays, error %lu\n", Shortcut, GetLastError());
+    ok(AwaitPinButton(Target, FALSE), "The taskbar has a button for %S after the pin has gone\n", Target);
+    ok(HasPinButton(Local), "The taskbar has no button for %S any more\n", Local);
+    ok(DeleteFileW(LocalShortcut), "%S stays, error %lu\n", LocalShortcut, GetLastError());
     SyncPins();
-    After = SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
-    ok(After == Before, "The taskbar has %d buttons after the pin has gone and had %d before\n", (int)After, (int)Before);
+    if (Order)
+        RegSetKeyValueW(HKEY_CURRENT_USER, TASKBAND_KEY, PIN_ORDER_VALUE, REG_MULTI_SZ, Order, Size);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, TASKBAND_KEY, PIN_ORDER_VALUE);
+    LocalFree(Order);
 }
 
 static void CheckStart(HELD_SERVER *Server, const char *Name)
@@ -185,8 +247,7 @@ START_TEST(SlowPins)
     Tray = FindWindowW(L"Shell_TrayWnd", NULL);
     if (Tray)
         EnumChildWindows(Tray, FindTaskWindow, 0);
-    Toolbar = TaskWindow ? FindWindowExW(TaskWindow, NULL, TOOLBARCLASSNAMEW, NULL) : NULL;
-    if (!Toolbar || !FindWindowW(L"StartMenu2", NULL))
+    if (!TaskWindow || !FindWindowW(L"StartMenu2", NULL))
     {
         skip("Requires the taskbar and the Start menu of LiberNT\n");
         return;
