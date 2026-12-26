@@ -435,7 +435,11 @@ static HRESULT array_to_args(script_ctx_t *ctx, IDispatch *disp, unsigned *argc,
     if(length < 0)
         return JS_E_ARRAY_OR_ARGS_EXPECTED;
 
+#ifdef __LIBERNT__
+    argv = calloc(length, sizeof(*argv));
+#else
     argv = malloc(length * sizeof(*argv));
+#endif
     if(!argv)
         return E_OUTOFMEMORY;
 

@@ -49,11 +49,19 @@ static IActiveScriptSite Site = { &SiteVtbl };
 #define TEST(Expression, Text, Index) \
     "(function () { var r = " Expression ", m; r.lastIndex = " Index "; m = r.test('" Text "');" \
     " return m + '|' + r.lastIndex; })()"
+#define ENGINE_OUT_OF_MEMORY 0x40010004
+#define APPLY(Length) \
+    "(function () { var a = [1, 2]; a.length = " Length "; try { (function () { }).apply(null, a); return 'called'; }" \
+    " catch (e) { return 'error'; } })()"
+#define APPLY_NATIVE(Length) \
+    "(function () { var a = [1, 2]; a.length = " Length "; try { Math.max.apply(null, a); return 'called'; }" \
+    " catch (e) { return 'error'; } })()"
 
 static const struct
 {
     const char *Expression;
     const char *Expected;
+    BOOL OutOfMemory;
 } Tests[] =
 {
     { "'abc'.replace(/(b)/, 'x$1')", "axbc" },
@@ -88,6 +96,15 @@ static const struct
     { EXEC("/[\\s\\S]/", "abc", "0x7fffffff"), "0:a|1" },
     { TEST("/[\\s\\S]/g", "abc", "4"), "false|0" },
     { TEST("/[\\s\\S]/g", "abc", "0x7fffffff"), "false|0" },
+    { "'' + (function () { return arguments.length; }).apply(null, [])", "0" },
+    { "'' + (function () { return arguments.length; }).apply(null, [1, 2, 3])", "3" },
+    { "'' + (function () { return arguments.length; }).apply(null, new Array(5000))", "5000" },
+#ifndef _WIN64
+    { APPLY("0x20000000"), "error", TRUE },
+    { APPLY("0x20000001"), "error", TRUE },
+    { APPLY_NATIVE("0x20000001"), "error", TRUE },
+#endif
+    { APPLY("0x7fffffff"), "error", TRUE },
 };
 
 static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
@@ -165,7 +182,8 @@ START_TEST(ScriptLimits)
         ok(WaitForSingleObject(Process.hProcess, 120000) == WAIT_OBJECT_0, "Case %lu does not end\n", Index);
         TerminateProcess(Process.hProcess, 1);
         GetExitCodeProcess(Process.hProcess, &ExitCode);
-        ok(ExitCode == 0, "Case %lu ended with 0x%08lx\n", Index, ExitCode);
+        ok(ExitCode == 0 || broken(ExitCode == ENGINE_OUT_OF_MEMORY && Tests[Index].OutOfMemory),
+           "Case %lu ended with 0x%08lx\n", Index, ExitCode);
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
     }
