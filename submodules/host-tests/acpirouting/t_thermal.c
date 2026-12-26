@@ -45,6 +45,9 @@ VOID LbpSignalWake(PBUS_DEVICE Device) { HOST_CHECK(!Device->Fdo); }
 NTSTATUS LbpWaitWake(PBUS_DEVICE Device, PIRP Irp) { HOST_CHECK(0); return STATUS_NOT_SUPPORTED; }
 static VOID LbpNotifyButton(PBUS_DEVICE Device, ULONG Code) { HOST_CHECK(0); }
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
+static ULONG Messages;
+#undef DPRINT1
+#define DPRINT1(...) ((void)++Messages)
 #include "thermal_module.h"
 #include "ntos/bus/acpiids.c"
 #include "ntos/bus/bus.c"
@@ -388,7 +391,7 @@ static VOID
 TestNotifications(VOID)
 {
     REQUEST Request, Second;
-    ULONG Stamp, Code;
+    ULONG Stamp, Code, Logged = Messages;
 
     HOST_CHECK(Query(&Request, "\\_SB.TZ00", 0) == STATUS_SUCCESS);
     Stamp = Request.Buffer.Info.ThermalStamp;
@@ -420,6 +423,7 @@ TestNotifications(VOID)
     HOST_CHECK(Query(&Request, "\\_SB.TZ03", Request.Buffer.Info.ThermalStamp) == STATUS_PENDING);
     HOST_CHECK(Request.Irp && IoCancelIrp(Request.Irp) && Finish(&Request) == STATUS_CANCELLED);
     Notify("\\_SB.TZ03", 0x80);
+    HOST_CHECK(Messages == Logged);
 }
 
 /* An embedded controller that does not answer for a while: every answer has the last temperature, none is an error */
