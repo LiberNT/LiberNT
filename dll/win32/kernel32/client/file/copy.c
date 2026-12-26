@@ -251,7 +251,8 @@ BasepIsStreamOpen(
 static BOOL
 BasepIsSameDestination(
     HANDLE FileHandleSource,
-    LPCWSTR lpNewFileName)
+    LPCWSTR lpNewFileName,
+    BOOL IsStream)
 {
     FILE_INTERNAL_INFORMATION SourceId, DestId;
     ULONG SourceVolumeBuffer[(sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)) / sizeof(ULONG)];
@@ -287,7 +288,21 @@ BasepIsSameDestination(
     }
 
     NtClose(FileHandleDest);
-    return SameFile;
+    if (!SameFile || IsStream)
+        return SameFile;
+
+    /* a snapshot has the numbers of its file, but the open source does not keep others from opening the file */
+    FileHandleDest = CreateFileW(lpNewFileName,
+                                 GENERIC_READ,
+                                 FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 NULL,
+                                 OPEN_EXISTING,
+                                 0,
+                                 NULL);
+    if (FileHandleDest == INVALID_HANDLE_VALUE)
+        return TRUE;
+    NtClose(FileHandleDest);
+    return FALSE;
 }
 
 BOOL
@@ -310,6 +325,7 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
     BOOL KeepDestOnError = FALSE;
     BOOL NoDeleteAccess = FALSE;
     BOOL SourceIsWritten = FALSE;
+    BOOL IsStream;
     DWORD SystemError;
 
     FileHandleSource = CreateFileW(lpExistingFileName,
@@ -334,6 +350,7 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
     }
     if (INVALID_HANDLE_VALUE != FileHandleSource)
     {
+        IsStream = BasepIsStreamOpen(FileHandleSource) || BasepIsStreamName(lpNewFileName, (ULONG)wcslen(lpNewFileName));
         errCode = NtQueryInformationFile(FileHandleSource,
                                          &IoStatusBlock,
                                          &FileStandard,
@@ -357,9 +374,8 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
             }
             /* a source that others may write to, or another stream of the destination, does not keep the copy from emptying it */
             else if (!(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
-                     (SourceIsWritten || BasepIsStreamOpen(FileHandleSource) ||
-                      BasepIsStreamName(lpNewFileName, (ULONG)wcslen(lpNewFileName))) &&
-                     BasepIsSameDestination(FileHandleSource, lpNewFileName))
+                     (SourceIsWritten || IsStream) &&
+                     BasepIsSameDestination(FileHandleSource, lpNewFileName, IsStream))
             {
                 SetLastError(ERROR_SHARING_VIOLATION);
             }
