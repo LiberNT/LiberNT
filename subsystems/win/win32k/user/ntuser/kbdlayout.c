@@ -984,6 +984,40 @@ IntUnloadKeyboardLayout(_Inout_ PWINSTATION_OBJECT pWinSta, _In_ HKL hKL)
     return co_IntUnloadKeyboardLayoutEx(pWinSta, pKL, 0);
 }
 
+static BOOL
+IntGetImeFileName(
+    _In_ HKL hKL,
+    _Out_writes_bytes_(cbName) PWSTR pszName,
+    _In_ ULONG cbName)
+{
+    WCHAR szKey[128];
+    HKEY hKey;
+    NTSTATUS Status;
+    ULONG cbValue = cbName;
+
+    RtlZeroMemory(pszName, cbName);
+    if (IS_IME_HKL(hKL))
+    {
+        RtlStringCbPrintfW(szKey, sizeof(szKey),
+                           L"\\REGISTRY\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%08lX",
+                           HandleToUlong(hKL));
+    }
+    else
+    {
+        RtlStringCbCopyW(szKey, sizeof(szKey),
+                         L"\\REGISTRY\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\IMM");
+    }
+
+    Status = RegOpenKey(szKey, &hKey);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = RegQueryValue(hKey, L"IME File", REG_SZ, pszName, &cbValue);
+    ZwClose(hKey);
+
+    return NT_SUCCESS(Status) && !pszName[cbName / sizeof(WCHAR) - 1] &&
+           pszName[0] && !wcspbrk(pszName, L":\\/");
+}
+
 /// Invokes imm32!ImmLoadLayout and returns PIMEINFOEX
 PIMEINFOEX FASTCALL co_UserImmLoadLayout(_In_ HKL hKL)
 {
@@ -996,12 +1030,15 @@ PIMEINFOEX FASTCALL co_UserImmLoadLayout(_In_ HKL hKL)
     if (!piiex)
         return NULL;
 
-    if (!co_ClientImmLoadLayout(hKL, piiex))
+    if (!co_ClientImmLoadLayout(hKL, piiex) ||
+        !IntGetImeFileName(hKL, piiex->wszImeFile, sizeof(piiex->wszImeFile)))
     {
         ExFreePoolWithTag(piiex, USERTAG_IME);
         return NULL;
     }
 
+    piiex->hkl = hKL;
+    piiex->fLoadFlag = 0;
     return piiex;
 }
 
