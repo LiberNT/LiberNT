@@ -22,7 +22,7 @@ static struct
 } Device;
 static UCHAR Record[SMB2_RDR_MAX_RECORD], Source[MAX_WRITE], File[MAX_WRITE + 8];
 static UNICODE_STRING Server = RTL_CONSTANT_STRING(L"server");
-static ULONG EngineLimit, End;
+static ULONG EngineLimit, End, Asked, FailAt;
 
 PVOID RxNewMapUserBuffer(PRX_CONTEXT RxContext)
 {
@@ -54,13 +54,18 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
     HOST_CHECK_MSG(Write->ByteOffset.QuadPart + Write->Length == End || Write->Length % PAGE_SIZE == 0,
                    "a part of a write has %u bytes", (unsigned)Write->Length);
     Count = Write->Length < EngineLimit ? Write->Length : EngineLimit;
+    if (++Asked == FailAt)
+    {
+        HOST_CHECK(Smb2ChannelComplete(&Device.Extension.Channel, Header->Xid, STATUS_DISK_FULL, 0, NULL, 0) == STATUS_SUCCESS);
+        return STATUS_SUCCESS;
+    }
     RtlCopyMemory(File + Write->ByteOffset.QuadPart, Record + Header->Data.Offset, Count);
     HOST_CHECK(Smb2ChannelComplete(&Device.Extension.Channel, Header->Xid, STATUS_SUCCESS, Count, &Count,
                                    sizeof(Count)) == STATUS_SUCCESS);
     return STATUS_SUCCESS;
 }
 
-static VOID Write(ULONG Length, ULONG Expected)
+static VOID WriteAs(BOOLEAN Paging, ULONG Fail, ULONG Length, NTSTATUS ExpectedStatus, ULONG Expected)
 {
     static FILE_OBJECT FileObject;
     static IO_STACK_LOCATION Stack;
@@ -76,13 +81,24 @@ static VOID Write(ULONG Length, ULONG Expected)
     Context.pRelevantSrvOpen = (PMRX_SRV_OPEN)&SrvOpen;
     Context.LowIoContext.ParamsFor.ReadWrite.ByteCount = Length;
     Context.LowIoContext.ParamsFor.ReadWrite.ByteOffset = 5;
+    Context.LowIoContext.ParamsFor.ReadWrite.Flags = Paging ? LOWIO_READWRITEFLAG_PAGING_IO : 0;
+    Asked = 0;
+    FailAt = Fail;
     End = 5 + Length;
     Status = MrxsmbWrite(&Context);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Context.IoStatusBlock.Information == Expected,
+    HOST_CHECK_MSG(Status == ExpectedStatus && (Status != STATUS_SUCCESS || Context.IoStatusBlock.Information == Expected),
                    "a write of %u bytes returned 0x%08X and %u bytes", (unsigned)Length, (unsigned)Status,
                    (unsigned)Context.IoStatusBlock.Information);
+    if (Status != STATUS_SUCCESS)
+        return;
     HOST_CHECK_MSG(!memcmp(File + 5, Source, Expected) && File[4] == 0 && File[5 + Expected] == 0,
                    "a write of %u bytes left other bytes in the file", (unsigned)Length);
+}
+
+static VOID Write(ULONG Length, ULONG Expected)
+{
+    WriteAs(FALSE, 0, Length, STATUS_SUCCESS, Expected);
+    WriteAs(TRUE, 0, Length, STATUS_SUCCESS, Expected);
 }
 
 int main(void)
@@ -97,7 +113,17 @@ int main(void)
     for (i = 0; i < RTL_NUMBER_OF(Lengths); i++)
         Write(Lengths[i], Lengths[i]);
     EngineLimit = 2;
-    Write(3, 2);
+    Write(3, 3);
+    EngineLimit = PAGE_SIZE;
+    Write(SMB2_RDR_MAX_DATA + 1, SMB2_RDR_MAX_DATA + 1);
+    /* a program is told how much was written; the memory manager would take the rest of the pages for clean */
+    WriteAs(FALSE, 3, SMB2_RDR_MAX_DATA, STATUS_SUCCESS, 2 * PAGE_SIZE);
+    WriteAs(TRUE, 3, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 0);
+    WriteAs(FALSE, 1, SMB2_RDR_MAX_DATA, STATUS_DISK_FULL, 0);
+    /* a server that takes nothing and calls that a success */
+    EngineLimit = 0;
+    WriteAs(FALSE, 0, 3, STATUS_INVALID_NETWORK_RESPONSE, 0);
+    WriteAs(TRUE, 0, 3, STATUS_INVALID_NETWORK_RESPONSE, 0);
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
     return HOST_CHECK_DONE();
 }

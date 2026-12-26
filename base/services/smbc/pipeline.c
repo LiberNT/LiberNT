@@ -107,6 +107,7 @@ PipeCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *Priv
     const struct smb2_read_reply *Reply = CommandData;
     SMBC_PIPE_REQUEST *Request = PrivateData;
     SMBC_PIPE *Pipe = Request->Pipe;
+    ULONG Length;
 
     UNREFERENCED_PARAMETER(Ctx);
     if (Pipe == NULL)
@@ -118,8 +119,11 @@ PipeCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *Priv
     SmbcRaWindowDone(&Pipe->Window, Request->Slot, Request->Serial, Status,
                      Status == 0 && Reply != NULL ? Reply->data_length : 0);
     if (Status == 0 && Reply != NULL && Pipe->Open->Create.EndOfFile.QuadPart <= SMBC_DATA_STREAM)
-        SmbcDataKeep(Pipe->Open, Request->Slot->Offset, Request->Data, Request->Slot->Requested,
-                     min(Reply->data_length, Request->Slot->Requested));
+    {
+        Length = min(Reply->data_length, Request->Slot->Requested);
+        SmbcDataKeep(Pipe->Open, Request->Slot->Offset, Request->Data,
+                     SmbcOpenEndsAt(Pipe->Open, Request->Slot->Offset + Length) ? Request->Slot->Requested : Length, Length);
+    }
     WakeAllConditionVariable(&Pipe->Open->Landed);
 }
 

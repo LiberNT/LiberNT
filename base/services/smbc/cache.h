@@ -56,6 +56,7 @@ PSMBC_DATA SmbcDataCreate(PSMBC_SESSION Session);
 PSMBC_DATA SmbcDataReference(PSMBC_DATA Data);
 VOID SmbcDataDrop(PSMBC_DATA *Link);
 BOOL SmbcDataServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PULONG Returned);
+BOOL SmbcOpenEndsAt(PSMBC_OPEN Open, ULONGLONG Offset);
 VOID SmbcDataKeep(PSMBC_OPEN Open, ULONGLONG Offset, const UCHAR *Bytes, ULONG Asked, ULONG Length);
 
 /* names.c: the caller holds Session->Lock */

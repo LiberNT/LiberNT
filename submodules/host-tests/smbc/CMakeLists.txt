@@ -17,6 +17,7 @@ host_c_test(NAME smbc.wait SOURCE t_wait.c INCLUDES ${SmbIncludes}
 host_c_test(NAME smbc.channel SOURCE t_channel.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.shutdown SOURCE t_shutdown.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.rdbss SOURCE t_rdbss.c COMPONENT rdbsslib)
+host_c_test(NAME smbc.read SOURCE t_read.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.write SOURCE t_write.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.volume SOURCE t_volume.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.security SOURCE t_security.c COMPONENT mrxsmb)

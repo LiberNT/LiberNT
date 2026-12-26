@@ -146,6 +146,13 @@ SmbcDataServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PU
     return TRUE;
 }
 
+/* the file ended there when it was opened */
+BOOL
+SmbcOpenEndsAt(PSMBC_OPEN Open, ULONGLONG Offset)
+{
+    return Offset == (ULONGLONG)Open->Create.EndOfFile.QuadPart;
+}
+
 /* the server's answer to a question for Asked bytes: with fewer the file ends there */
 VOID
 SmbcDataKeep(PSMBC_OPEN Open, ULONGLONG Offset, const UCHAR *Bytes, ULONG Asked, ULONG Length)
