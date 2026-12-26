@@ -278,4 +278,8 @@ extern void runtimehost_uninit(void);
 extern void CDECL mono_print_handler_fn(const char *string, INT is_stdout);
 extern void CDECL mono_log_handler_fn(const char *log_domain, const char *log_level, const char *message, INT fatal, void *user_data);
 
+extern BOOL libernt_find_contract(const char *name, const char *culture, const WCHAR *token,
+                                  WCHAR *const *private_path, char *const *assemblies_path,
+                                  WCHAR *path, DWORD count);
+
 #endif   /* __MONOHOST_H__ */
