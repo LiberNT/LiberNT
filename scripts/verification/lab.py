@@ -258,7 +258,9 @@ def commands(a):
                 f"taskkill /im {target} /f >taskkill.txt 2>&1",
             ]
         else:
-            invocation = [f'"{exe_ref}"{target_args}']
+            # @rcap marks the step whose errorlevel is the target process rc —
+            # only a direct invocation has one worth capturing
+            invocation = ["@rcap " + f'"{exe_ref}"{target_args}']
         lines += [
             f'if not exist "{exe_ref}" exit /b 2',
             f"{tool} -enable {layer} -for {target}",
@@ -508,23 +510,35 @@ def generate(a):
             lines.append(step)
             continue
         stream = "" if ">" in step else ' >>"%LOG%" 2>&1'
-        lines.append(step + stream)
+        emit_step = step[len("@rcap "):] if step.startswith("@rcap ") else step
+        lines.append(emit_step + stream)
         if a.tool == "blkdebug":
             # the matrix must run to completion; the oracle grades outcomes
             continue
-        if a.tool == "app" and i == 3:
-            lines.append('set "APP_RC=%ERRORLEVEL%"')
-        elif a.tool == "app" and i in (2, 4, 5):
-            # query/export/disable are supporting evidence or cleanup around
-            # the evidence-producing run: never abort the job on them, record
-            # the rc for the oracle instead. The export contract is unproven
-            # (an empty log may mean no export file at all), so a nonzero rc
-            # is evidence, not a verdict.
-            rcfile = {2: "query-rc.txt", 4: "export-rc.txt", 5: "disable-rc.txt"}[i]
-            lines.append(f'>"{rcfile}" echo %ERRORLEVEL%')
+        if a.tool == "app":
+            # Dispositions are content-keyed, never positional: the detached
+            # harness spans a variable number of steps, so indexes lie.
+            if step.startswith(("start ", "timeout ", "taskkill ")):
+                # harness lifecycle noise: start's rc is meaningless, a
+                # self-exited target makes taskkill fail, and neither is
+                # evidence — the verifier log is. Never abort on them.
+                pass
+            elif step.startswith("@rcap "):
+                lines.append('set "APP_RC=%ERRORLEVEL%"')
+            elif " -query " in step:
+                lines.append('>"query-rc.txt" echo %ERRORLEVEL%')
+            elif " -export " in step:
+                lines.append('>"export-rc.txt" echo %ERRORLEVEL%')
+            elif " -disable " in step:
+                lines.append('>"disable-rc.txt" echo %ERRORLEVEL%')
+            else:
+                lines.append('if not "%ERRORLEVEL%"=="0" goto failed')
         else:
             lines.append('if not "%ERRORLEVEL%"=="0" goto failed')
-    if a.tool == "app":
+    extra = getattr(a, "arguments", None) or {}
+    if a.tool == "app" and not extra.get("gui"):
+        # only a direct invocation yields a meaningful process rc; under the
+        # detached harness the last rc is taskkill's, which is lifecycle noise
         lines.append('if not "%APP_RC%"=="0" goto failed')
     if a.tool == "fio" and a.mode == "write":
         lines.append("echo ready>fio-written.ok")

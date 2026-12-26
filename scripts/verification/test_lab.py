@@ -1260,6 +1260,27 @@ class AppJobGenerationTest(unittest.TestCase):
         self.assertIn('>"export-rc.txt" echo %ERRORLEVEL%', text)
         self.assertIn('>"disable-rc.txt" echo %ERRORLEVEL%', text)
 
+    def test_harness_lifecycle_noise_never_aborts(self):
+        # measured on the lane: a target that exits on its own before the
+        # timeout makes taskkill fail, and the positional gate chain then
+        # aborted the job before the export — losing the verifier log, the
+        # only evidence that matters. start/timeout/taskkill must carry no
+        # errorlevel gate at all.
+        lines = self._generate({"gui": "1", "path": "C:\\lnt\\probe.exe", "treecopy": "1"})
+        for i, line in enumerate(lines):
+            if line.startswith(("start ", "timeout ", "taskkill ")):
+                follow = lines[i + 1] if i + 1 < len(lines) else ""
+                self.assertNotIn("goto failed", follow, f"harness line gated: {line}")
+
+    def test_gui_mode_has_no_process_rc_gate(self):
+        # under the detached harness the captured rc is taskkill's, which is
+        # lifecycle noise — the final APP_RC gate must only exist for direct
+        # invocations
+        gui_text = "\n".join(self._generate({"gui": "1", "path": "C:\\lnt\\probe.exe"}))
+        self.assertNotIn('if not "%APP_RC%"=="0" goto failed', gui_text)
+        direct_text = "\n".join(self._generate())
+        self.assertIn('if not "%APP_RC%"=="0" goto failed', direct_text)
+
 
 class DriverRebootJobTest(unittest.TestCase):
     def _generate(self, mode="standard"):
