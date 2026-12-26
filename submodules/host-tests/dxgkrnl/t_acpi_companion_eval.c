@@ -1,0 +1,258 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     ATPX and ATRM evaluations fall back to the companion display adapter when the adapter's own ACPI node lacks them
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "drivers/directx/dxgkrnl/adapter.c"
+#include <hostrt.h>
+
+KSPIN_LOCK DxgkAdapterGlobalListLock;
+LIST_ENTRY DxgkAdapterGlobalListHead;
+
+#define COMPANION_MARKER 0x5A5A1234UL
+#define OUTPUT_STORAGE_SIZE 4116
+
+static UCHAR PrimaryDevice;
+static UCHAR CompanionDevice;
+static NTSTATUS PrimaryStatus;
+static NTSTATUS CompanionStatus;
+static ULONG PrimaryCalls;
+static ULONG CompanionCalls;
+static PVOID LastOutput;
+static ULONG LastOutputSize;
+static PIO_STATUS_BLOCK LastIoStatus;
+static UCHAR FakeIrp[128];
+static UCHAR OutputStorage[OUTPUT_STORAGE_SIZE];
+static DXGKRNL_ADAPTER PrimaryAdapter;
+static DXGKRNL_ADAPTER CompanionAdapter;
+
+static VOID
+FillCompanionOutput(VOID)
+{
+    PACPI_EVAL_OUTPUT_BUFFER Output = LastOutput;
+    PACPI_METHOD_ARGUMENT Argument;
+
+    if (Output == NULL || LastOutputSize < sizeof(ACPI_EVAL_OUTPUT_BUFFER) + sizeof(ACPI_METHOD_ARGUMENT))
+        return;
+    RtlZeroMemory(Output, LastOutputSize);
+    Output->Signature = ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE;
+    Output->Length = sizeof(ACPI_EVAL_OUTPUT_BUFFER) + sizeof(ACPI_METHOD_ARGUMENT);
+    Output->Count = 1;
+    Argument = Output->Argument;
+    ACPI_METHOD_SET_ARGUMENT_INTEGER(Argument, COMPANION_MARKER);
+    if (LastIoStatus != NULL)
+        LastIoStatus->Information = Output->Length;
+}
+
+PIRP
+NTAPI
+IoBuildDeviceIoControlRequest(
+    ULONG IoControlCode,
+    PDEVICE_OBJECT DeviceObject,
+    PVOID InputBuffer,
+    ULONG InputBufferLength,
+    PVOID OutputBuffer,
+    ULONG OutputBufferLength,
+    BOOLEAN InternalDeviceIoControl,
+    PKEVENT Event,
+    PIO_STATUS_BLOCK IoStatusBlock)
+{
+    (VOID)InternalDeviceIoControl;
+    (VOID)Event;
+    HOST_CHECK_MSG(IoControlCode == IOCTL_ACPI_EVAL_METHOD, "the evaluation sent IOCTL %#lx", IoControlCode);
+    HOST_CHECK_MSG(InputBuffer != NULL && InputBufferLength >= sizeof(ACPI_EVAL_INPUT_BUFFER_COMPLEX),
+                   "the evaluation sent no input buffer");
+    HOST_CHECK_MSG(DeviceObject == (PDEVICE_OBJECT)&PrimaryDevice || DeviceObject == (PDEVICE_OBJECT)&CompanionDevice,
+                   "the evaluation targeted an unknown device");
+    LastOutput = OutputBuffer;
+    LastOutputSize = OutputBufferLength;
+    LastIoStatus = IoStatusBlock;
+    if (IoStatusBlock != NULL)
+        IoStatusBlock->Information = 0;
+    RtlZeroMemory(FakeIrp, sizeof(FakeIrp));
+    return (PIRP)FakeIrp;
+}
+
+NTSTATUS
+NTAPI
+IoCallDriver(
+    PDEVICE_OBJECT DeviceObject,
+    PIRP Irp)
+{
+    HOST_CHECK_MSG(Irp == (PIRP)FakeIrp, "IoCallDriver received an IRP that was not built for it");
+
+    if (DeviceObject == (PDEVICE_OBJECT)&PrimaryDevice)
+    {
+        PrimaryCalls++;
+        return PrimaryStatus;
+    }
+    if (DeviceObject == (PDEVICE_OBJECT)&CompanionDevice)
+    {
+        CompanionCalls++;
+        if (NT_SUCCESS(CompanionStatus))
+            FillCompanionOutput();
+        return CompanionStatus;
+    }
+    HOST_CHECK_MSG(FALSE, "IoCallDriver received an unknown device object");
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static VOID
+ResetRule(VOID)
+{
+    PrimaryStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    CompanionStatus = STATUS_SUCCESS;
+    PrimaryCalls = 0;
+    CompanionCalls = 0;
+    LastOutput = NULL;
+    LastOutputSize = 0;
+    LastIoStatus = NULL;
+    RtlZeroMemory(OutputStorage, sizeof(OutputStorage));
+}
+
+static VOID
+InitializeAdapters(VOID)
+{
+    RtlZeroMemory(&PrimaryAdapter, sizeof(PrimaryAdapter));
+    RtlZeroMemory(&CompanionAdapter, sizeof(CompanionAdapter));
+    PrimaryAdapter.PhysicalDeviceObject = (PDEVICE_OBJECT)&PrimaryDevice;
+    CompanionAdapter.PhysicalDeviceObject = (PDEVICE_OBJECT)&CompanionDevice;
+    KeInitializeSpinLock(&DxgkAdapterGlobalListLock);
+    InitializeListHead(&DxgkAdapterGlobalListHead);
+    InsertTailList(&DxgkAdapterGlobalListHead, &PrimaryAdapter.GlobalAdapterListEntry);
+    InsertTailList(&DxgkAdapterGlobalListHead, &CompanionAdapter.GlobalAdapterListEntry);
+}
+
+static NTSTATUS
+Evaluate(
+    ULONG Signature,
+    const CHAR *Method)
+{
+    UCHAR InputStorage[64];
+    PACPI_EVAL_INPUT_BUFFER_COMPLEX Input = (PACPI_EVAL_INPUT_BUFFER_COMPLEX)InputStorage;
+    PACPI_METHOD_ARGUMENT Argument;
+    ULONG Index;
+
+    RtlZeroMemory(InputStorage, sizeof(InputStorage));
+    RtlZeroMemory(OutputStorage, sizeof(OutputStorage));
+    Input->Signature = Signature;
+    RtlCopyMemory(Input->MethodName, Method, 4);
+    Input->ArgumentCount = 2;
+    Argument = Input->Argument;
+    for (Index = 0; Index < Input->ArgumentCount; Index++)
+    {
+        ACPI_METHOD_SET_ARGUMENT_INTEGER(Argument, Index * 0x1000);
+        Argument = ACPI_METHOD_NEXT_ARGUMENT(Argument);
+    }
+    Input->Size = (ULONG)((PUCHAR)Argument - InputStorage);
+
+    return DxgkCbEvalAcpiMethod((HANDLE)&PrimaryAdapter,
+                                DISPLAY_ADAPTER_HW_ID,
+                                Input,
+                                Input->Size,
+                                (PACPI_EVAL_OUTPUT_BUFFER)OutputStorage,
+                                sizeof(OutputStorage));
+}
+
+static VOID
+TestAtpxFallsBackToTheCompanion(VOID)
+{
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PACPI_EVAL_OUTPUT_BUFFER)OutputStorage;
+    NTSTATUS Status;
+
+    ResetRule();
+    Status = Evaluate(DXGK_ACPI_PASS_ARGS_TO_CHILDREN, "ATPX");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "ATPX did not fall back to the companion adapter: 0x%08lx", Status);
+    HOST_CHECK_MSG(PrimaryCalls == 1, "ATPX was tried on the adapter %lu times instead of once", PrimaryCalls);
+    HOST_CHECK_MSG(CompanionCalls == 1, "ATPX was tried on the companion adapter %lu times instead of once", CompanionCalls);
+    HOST_CHECK_MSG(Output->Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE && Output->Count == 1 &&
+                   Output->Argument[0].Argument == COMPANION_MARKER, "the companion's answer did not come back");
+}
+
+static VOID
+TestAtrmFallsBackToTheCompanion(VOID)
+{
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PACPI_EVAL_OUTPUT_BUFFER)OutputStorage;
+    NTSTATUS Status;
+
+    ResetRule();
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "ATRM did not fall back to the companion adapter: 0x%08lx", Status);
+    HOST_CHECK_MSG(PrimaryCalls == 1 && CompanionCalls == 1, "ATRM was not tried once on each adapter");
+    HOST_CHECK_MSG(Output->Argument[0].Argument == COMPANION_MARKER, "the companion's answer did not come back");
+}
+
+static VOID
+TestOtherMethodsStayOnTheAdapter(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "_DOD");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND, "a missing _DOD did not fail as before: 0x%08lx", Status);
+    HOST_CHECK_MSG(PrimaryCalls == 1 && CompanionCalls == 0,
+                   "a method other than ATPX/ATRM reached the companion adapter (%lu calls)", CompanionCalls);
+}
+
+static VOID
+TestOwnNodeMethodLeavesTheCompanionAlone(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    PrimaryStatus = STATUS_SUCCESS;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "an ATRM found on the adapter's own node failed: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0, "the companion adapter was asked although the adapter itself answered");
+}
+
+static VOID
+TestOtherErrorsOnTheAdapterDoNotFallBack(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    PrimaryStatus = STATUS_INVALID_PARAMETER;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "the adapter's own error changed: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 0, "an error other than not-found reached the companion adapter");
+}
+
+static VOID
+TestCompanionNotFoundKeepsTheOriginalFailure(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    CompanionStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_OBJECT_NAME_NOT_FOUND, "a companion without ATRM changed the result: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 1, "the companion adapter was asked %lu times", CompanionCalls);
+}
+
+static VOID
+TestCompanionOverflowIsReported(VOID)
+{
+    NTSTATUS Status;
+
+    ResetRule();
+    CompanionStatus = STATUS_BUFFER_OVERFLOW;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_BUFFER_OVERFLOW, "a size probe answered by the companion was not returned: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionCalls == 1, "the companion adapter was asked %lu times", CompanionCalls);
+}
+
+int main(void)
+{
+    InitializeAdapters();
+    TestAtpxFallsBackToTheCompanion();
+    TestAtrmFallsBackToTheCompanion();
+    TestOtherMethodsStayOnTheAdapter();
+    TestOwnNodeMethodLeavesTheCompanionAlone();
+    TestOtherErrorsOnTheAdapterDoNotFallBack();
+    TestCompanionNotFoundKeepsTheOriginalFailure();
+    TestCompanionOverflowIsReported();
+    return HOST_CHECK_DONE();
+}
