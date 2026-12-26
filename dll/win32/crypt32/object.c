@@ -2565,6 +2565,29 @@ static BOOL WINAPI CRYPT_FormatUnicodeString(DWORD dwCertEncodingType,
     if ((ret = CryptDecodeObjectEx(dwCertEncodingType, X509_UNICODE_ANY_STRING,
      pbEncoded, cbEncoded, CRYPT_DECODE_ALLOC_FLAG, NULL, &value, &size)))
     {
+#ifdef __LIBERNT__
+        DWORD chars = value->Value.cbData ? lstrlenW((LPCWSTR)value->Value.pbData) : 0;
+        DWORD bytesNeeded = (chars + 1) * sizeof(WCHAR);
+
+        if (!pbFormat)
+            *pcbFormat = bytesNeeded;
+        else if (*pcbFormat < bytesNeeded)
+        {
+            *pcbFormat = bytesNeeded;
+            SetLastError(ERROR_MORE_DATA);
+            ret = FALSE;
+        }
+        else
+        {
+            LPWSTR str = pbFormat;
+
+            *pcbFormat = bytesNeeded;
+            if (chars)
+                memcpy(str, value->Value.pbData, chars * sizeof(WCHAR));
+            str[chars] = 0;
+        }
+        LocalFree(value);
+#else
         if (!pbFormat)
             *pcbFormat = value->Value.cbData;
         else if (*pcbFormat < value->Value.cbData)
@@ -2580,6 +2603,7 @@ static BOOL WINAPI CRYPT_FormatUnicodeString(DWORD dwCertEncodingType,
             *pcbFormat = value->Value.cbData;
             lstrcpyW(str, (LPWSTR)value->Value.pbData);
         }
+#endif
     }
     return ret;
 }
