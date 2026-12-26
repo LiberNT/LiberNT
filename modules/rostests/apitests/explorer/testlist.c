@@ -29,6 +29,7 @@ extern void func_FilesSelectionBreeze(void);
 extern void func_FilesSelectionLiberNT(void);
 extern void func_FilesSelectionOxygen(void);
 extern void func_EarzuListHeader(void);
+extern void func_FilesSecondClick(void);
 extern void func_FilesNavSelection(void);
 extern void func_FilesNavigation(void);
 extern void func_FolderIcons(void);
@@ -44,6 +45,7 @@ extern void func_RunOnceCommand(void);
 extern void func_RunOnceEntries(void);
 extern void func_RunOnceLogon(void);
 extern void func_RunOnceSetup(void);
+extern void func_SecondClickQueue(void);
 extern void func_SecondaryClockPanel(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
@@ -61,10 +63,12 @@ extern void func_TaskIconWait(void);
 extern void func_TaskbarAutoHide(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
+extern void func_TaskbarSecondClick(void);
 extern void func_SecondaryTaskbarFollows(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayNotifyRegistry(void);
 extern void func_TrayContextMenu(void);
+extern void func_TrayIconSecondClick(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
@@ -99,6 +103,7 @@ const struct test winetest_testlist[] =
     { "FilesSelectionLiberNT", func_FilesSelectionLiberNT },
     { "FilesSelectionOxygen", func_FilesSelectionOxygen },
     { "EarzuListHeader", func_EarzuListHeader },
+    { "FilesSecondClick", func_FilesSecondClick },
     { "FilesNavSelection", func_FilesNavSelection },
     { "FilesNavigation", func_FilesNavigation },
     { "FolderIcons", func_FolderIcons },
@@ -114,6 +119,7 @@ const struct test winetest_testlist[] =
     { "RunOnceEntries", func_RunOnceEntries },
     { "RunOnceLogon", func_RunOnceLogon },
     { "RunOnceSetup", func_RunOnceSetup },
+    { "SecondClickQueue", func_SecondClickQueue },
     { "SecondaryClockPanel", func_SecondaryClockPanel },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
@@ -131,10 +137,12 @@ const struct test winetest_testlist[] =
     { "TaskbarAutoHide", func_TaskbarAutoHide },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TaskbarPlaces", func_TaskbarPlaces },
+    { "TaskbarSecondClick", func_TaskbarSecondClick },
     { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayNotifyRegistry", func_TrayNotifyRegistry },
     { "TrayContextMenu", func_TrayContextMenu },
+    { "TrayIconSecondClick", func_TrayIconSecondClick },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },

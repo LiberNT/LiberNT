@@ -1096,7 +1096,7 @@ static VOID TaskPreview_ShowEx(IN HWND hwndOwner, IN const RECT *prcAnchor,
                                IN INT_PTR nGroupId, IN BOOL bHover)
 {
     if (nGroupId == g_TpDismissGroup &&
-        GetTickCount64() - g_TpDismissTick < TFY_REOPEN_GUARD_MS)
+        ShellClosedByPress(g_TpDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     TaskPreview_Hide();
@@ -3610,7 +3610,7 @@ VOID TrayCalendar_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
     if (!StartMenu2_DockDesign() && PlasmaClock_Toggle(prcAnchor))
         return;
-    if (GetTickCount64() - g_CalDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_CalDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pTrayCalendar && g_pTrayCalendar->IsWindow())
@@ -6537,7 +6537,7 @@ VOID TrayVolume_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
     if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_AUDIO))
         return;
-    if (GetTickCount64() - g_VolDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_VolDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pTrayVolume && g_pTrayVolume->IsWindow())
@@ -7171,8 +7171,10 @@ public:
         ClientToScreen(&pt);
         m_bMenu = TRUE;
         InvalidateRect(NULL, FALSE);
-        int cmd = TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
-                                   pt.x, pt.y, m_hWnd, NULL);
+        RECT rcButton = m_rcDevLabel;
+        ::MapWindowPoints(m_hWnd, NULL, (POINT *)&rcButton, 2);
+        int cmd = LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                     pt.x, pt.y, m_hWnd, NULL, &rcButton);
         m_bMenu = FALSE;
         DestroyMenu(hMenu);
         if (cmd > 0 && (SIZE_T)cmd <= m_Devices.GetCount() && !m_Devices[cmd - 1].bDefault)
@@ -7563,7 +7565,7 @@ VOID CVolumeMixerWnd::FadeOut()
 
 VOID TrayMixer_Open(const RECT *prcAnchor)
 {
-    if (GetTickCount64() - g_MixerDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_MixerDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pVolumeMixer && g_pVolumeMixer->IsWindow())
@@ -10206,7 +10208,7 @@ TfyNetworkToggle(HWND hwndOwner, const RECT *prcAnchor, BOOL bWiredSettings)
 {
     BOOL bHasWlan, bRadioOn;
 
-    if (GetTickCount64() - g_NetDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_NetDismissTick, TFY_REOPEN_GUARD_MS))
         return;
     if (g_pTrayNetwork && g_pTrayNetwork->IsWindow())
     {
@@ -10727,7 +10729,7 @@ VOID TrayPower_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
     if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_POWER))
         return;
-    if (GetTickCount64() - g_PowerDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_PowerDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pTrayPower && g_pTrayPower->IsWindow())
@@ -11154,7 +11156,7 @@ VOID CTrayOverflowWnd::FadeOut()
 
 VOID TrayOverflow_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor, IN HWND hwndPager)
 {
-    if (GetTickCount64() - g_OverflowDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_OverflowDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pTrayOverflow && g_pTrayOverflow->IsWindow())
@@ -13081,9 +13083,12 @@ public:
     {
         POINT pt = { m_rcPaneTiles[iTile].right, m_rcPaneTiles[iTile].top };
 
+        RECT rcButton = m_rcPaneTiles[iTile];
+
         ClientToScreen(&pt);
-        return (UINT)TrackPopupMenuEx(hMenu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
-                                      pt.x, pt.y, m_hWnd, NULL);
+        ::MapWindowPoints(m_hWnd, NULL, (POINT *)&rcButton, 2);
+        return (UINT)LntTrackButtonMenu(hMenu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                        pt.x, pt.y, m_hWnd, NULL, &rcButton);
     }
 
     VOID PaneNotificationsMenu()
@@ -13951,7 +13956,7 @@ VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
     if (!StartMenu2_DockDesign() && PlasmaTray_Toggle(hwndOwner, prcAnchor))
         return;
-    if (GetTickCount64() - g_QuickSettingsDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_QuickSettingsDismissTick, TFY_REOPEN_GUARD_MS))
         return;
 
     if (g_pTrayQuickSettings && g_pTrayQuickSettings->IsWindow())
@@ -14365,7 +14370,7 @@ VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
     if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_BLUETOOTH))
         return;
-    if (GetTickCount64() - g_BtDismissTick < TFY_REOPEN_GUARD_MS)
+    if (ShellClosedByPress(g_BtDismissTick, TFY_REOPEN_GUARD_MS))
         return;
     if (g_pTrayBluetooth && g_pTrayBluetooth->IsWindow())
     {

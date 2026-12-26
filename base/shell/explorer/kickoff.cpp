@@ -1714,10 +1714,12 @@ public:
         AppendMenuW(hMenu, MF_STRING, KO_LOCK, szText);
         LoadStringW(hExplorerInstance, IDS_KO_LOGOUT, szText, _countof(szText));
         AppendMenuW(hMenu, MF_STRING, KO_LOGOUT, szText);
+        RECT rcButton = m_rcOverflow;
+        ::MapWindowPoints(m_hWnd, NULL, (POINT *)&rcButton, 2);
         ClientToScreen(&pt);
         m_bInMenu = TRUE;
-        uCmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_NONOTIFY, pt.x, pt.y, 0,
-                              m_hWnd, NULL);
+        uCmd = LntTrackButtonMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_NONOTIFY, pt.x, pt.y,
+                                  m_hWnd, NULL, &rcButton);
         m_bInMenu = FALSE;
         DestroyMenu(hMenu);
         if (!uCmd)
@@ -2333,7 +2335,7 @@ public:
         POINT ptRef = { prcBtn->left, prcBtn->top };
         INT x, y;
 
-        if (IsWindowVisible() || (bFromClick && GetTickCount64() - m_LastDismiss < 300))
+        if (IsWindowVisible() || (bFromClick && ShellClosedByPress(m_LastDismiss, 300)))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;

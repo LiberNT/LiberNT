@@ -897,7 +897,7 @@ public:
             Hide();
             return;
         }
-        if (GetTickCount64() - m_LastDismiss < 300)
+        if (ShellClosedByPress(m_LastDismiss, 300))
         {
             ShellClosePlasmaStyle(&Style);
             return;

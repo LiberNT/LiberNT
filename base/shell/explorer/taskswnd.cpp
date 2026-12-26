@@ -4080,8 +4080,8 @@ public:
 
         GetCursorPos(&pt);
         SetForegroundWindow(m_hWnd);
-        cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-                               pt.x, pt.y, m_hWnd, NULL);
+        cmd = LntTrackButtonMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                                 pt.x, pt.y, m_hWnd, NULL, NULL);
         PostMessageW(WM_NULL, 0, 0);
         return cmd;
     }
