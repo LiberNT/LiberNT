@@ -10,16 +10,15 @@
 
 **Built out of love for the NT architecture. Windows® 11 compatible, for amd64, arm64 and riscv64.**
 
-[![Build](https://img.shields.io/github/actions/workflow/status/LongOs/LongOs/build.yml?branch=master&label=Build&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/yusufemir3166/LongOsBeta)
+[![Build](https://img.shields.io/github/actions/workflow/status/yusufemir3166/LongOsBeta/build.yml?branch=master&label=Build&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/yusufemir3166/LongOsBeta)
 [![License: GPL 3.0](https://img.shields.io/badge/License-GPL_3.0-0161B6?style=for-the-badge&logo=gnu&logoColor=white)](#license)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/ETvp4kxHDZ)
-[![Matrix](https://img.shields.io/badge/Matrix-%23libernt-000000?style=for-the-badge&logo=matrix&logoColor=white)](https://matrix.to/#/#libernt:matrix.org)
 
-<img src="https://img.shields.io/github/repo-size/LongOs/LongOs?style=flat-square&color=blue" alt="Repo Size">
-<img src="https://img.shields.io/github/stars/LongOs/LongOs?style=flat-square&color=yellow" alt="Stars">
-<img src="https://img.shields.io/github/forks/LongOs/LongOs?style=flat-square&color=lightgrey" alt="Forks">
-<img src="https://img.shields.io/github/last-commit/LongOs/LongOs/master?style=flat-square&color=green" alt="Last Commit">
-<img src="https://img.shields.io/github/issues/LongOs/LongOs?style=flat-square&color=orange" alt="Issues">
+<img src="https://img.shields.io/github/repo-size/yusufemir3166/LongOsBeta?style=flat-square&color=blue" alt="Repo Size">
+<img src="https://img.shields.io/github/stars/yusufemir3166/LongOsBeta?style=flat-square&color=yellow" alt="Stars">
+<img src="https://img.shields.io/github/forks/yusufemir3166/LongOsBeta?style=flat-square&color=lightgrey" alt="Forks">
+<img src="https://img.shields.io/github/last-commit/yusufemir3166/LongOsBeta/master?style=flat-square&color=green" alt="Last Commit">
+<img src="https://img.shields.io/github/issues/yusufemir3166/LongOsBeta?style=flat-square&color=orange" alt="Issues">
 
 <br>
 
@@ -147,7 +146,7 @@ LongOs builds with RosBE, a cross-build toolchain. The steps below work on Linux
 You need Git, CMake, Ninja and a C/C++ compiler for your own machine. RosBE adds the compilers that build LongOs.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LongOs/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
 ```
 
 > [!TIP]
@@ -234,7 +233,7 @@ Each target builds everything it needs first, and the files are written to the o
 | **macOS** Intel / Apple Silicon | Clang | RosBE has no GCC build for macOS |
 | **Windows** | Clang and GCC | Through WSL2, following the Linux steps |
 
-On every host, install Git, CMake, Ninja, Flex and Bison from your package manager. RosBE provides only the cross compilers. Prebuilt toolchains live in [LongOs/libernt-build-toolchain](https://github.com/LongOs/libernt-build-toolchain).
+On every host, install Git, CMake, Ninja, Flex and Bison from your package manager. RosBE provides only the cross compilers. Prebuilt toolchains live in [LongOs/libernt-build-toolchain](https://github.com/LiberNT/libernt-build-toolchain).
 
 ---
 
