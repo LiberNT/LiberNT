@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Btrfs
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Read and update the Btrfs DOS archive attribute
+ * PURPOSE:     Read and update the Btrfs DOS attributes
  * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
  */
 
@@ -71,7 +71,7 @@ BtrfsFindDosRecord(
 }
 
 NTSTATUS
-BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes)
+BtrfsReadDosAttributes(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes)
 {
     BTRFS_KEY Key = BtrfsDosKey(Inode);
     BTRFS_PATH Path;
@@ -86,7 +86,7 @@ BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLON
 
         Status = Data ? BtrfsFindDosRecord(Data, Size, &Offset, &Length, &Value) : STATUS_FILE_CORRUPT_ERROR;
         if (NT_SUCCESS(Status) && Length)
-            *Attributes = (*Attributes & ~FILE_ATTRIBUTE_ARCHIVE) | (Value & FILE_ATTRIBUTE_ARCHIVE);
+            *Attributes = (*Attributes & ~BTRFS_DOS_ATTRIBUTES) | (Value & BTRFS_DOS_ATTRIBUTES);
     }
     BtrfsReleasePath(Vcb, &Path);
     BtrfsReleaseTree(Vcb);
@@ -94,7 +94,7 @@ BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLON
 }
 
 NTSTATUS
-BtrfsWriteArchive(_In_ PBTRFS_FCB Fcb, _In_ BOOLEAN Archive)
+BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes)
 {
     static const CHAR Hex[] = "0123456789abcdef";
     PBTRFS_VCB Vcb = Fcb->Vcb;
@@ -137,7 +137,7 @@ BtrfsWriteArchive(_In_ PBTRFS_FCB Fcb, _In_ BOOLEAN Archive)
         RtlCopyMemory(Buffer + Offset + RecordSize, Data + Offset + Length, Size - Offset - Length);
     BtrfsReleasePath(Vcb, &Path);
 
-    Value = (Value & ~(FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NORMAL)) | (Archive ? FILE_ATTRIBUTE_ARCHIVE : 0);
+    Value = (Value & ~(BTRFS_DOS_ATTRIBUTES | FILE_ATTRIBUTE_NORMAL)) | (Attributes & BTRFS_DOS_ATTRIBUTES);
     Record = (PBTRFS_DIR_ITEM)(Buffer + Offset);
     RtlZeroMemory(Record, BTRFS_DIR_ITEM_FIXED_SIZE);
     Record->TransId = Vcb->TransId;

@@ -174,7 +174,7 @@ BtrfsNextListed(
     Listed->FileId = BtrfsFileId(&Root, Inode);
     Listed->Directory = ((Listed->Inode.Mode & BTRFS_S_IFMT) == BTRFS_S_IFDIR);
     Listed->Attributes = BtrfsInodeAttributes(&Listed->Inode, &Listed->Name, &Listed->ReparseTag);
-    Status = BtrfsReadArchive(Vcb, &Root, Inode, &Listed->Attributes);
+    Status = BtrfsReadDosAttributes(Vcb, &Root, Inode, &Listed->Attributes);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Listed->Name.Buffer, TAG_BTRFS);

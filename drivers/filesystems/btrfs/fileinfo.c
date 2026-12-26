@@ -336,8 +336,8 @@ BtrfsSetBasicInformation(
     Status = BtrfsStartTransaction(Vcb);
     if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     if (NT_SUCCESS(Status) && Info->FileAttributes &&
-        ((Info->FileAttributes ^ Fcb->Attributes) & FILE_ATTRIBUTE_ARCHIVE))
-        Status = BtrfsWriteArchive(Fcb, BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_ARCHIVE));
+        ((Info->FileAttributes ^ Fcb->Attributes) & BTRFS_DOS_ATTRIBUTES))
+        Status = BtrfsWriteDosAttributes(Fcb, Info->FileAttributes);
     if (NT_SUCCESS(Status))
     {
         if (Info->CreationTime.QuadPart > 0) Item.CreateTime = BtrfsFromNtTime(Info->CreationTime);
@@ -355,8 +355,8 @@ BtrfsSetBasicInformation(
     {
         Fcb->InodeItem = Item;
         if (Info->FileAttributes)
-            Fcb->Attributes = (Fcb->Attributes & ~FILE_ATTRIBUTE_ARCHIVE) |
-                              (Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
+            Fcb->Attributes = (Fcb->Attributes & ~BTRFS_DOS_ATTRIBUTES) |
+                              (Info->FileAttributes & BTRFS_DOS_ATTRIBUTES);
         if (Info->LastWriteTime.QuadPart > 0) Fcb->Modified = FALSE;
     }
     return Status;
@@ -678,8 +678,8 @@ BtrfsRenameOrLink(
     Ccb->AllocatedName = FullName.Buffer;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
-    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~FILE_ATTRIBUTE_ARCHIVE) |
-                      (Fcb->Attributes & FILE_ATTRIBUTE_ARCHIVE);
+    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~BTRFS_DOS_ATTRIBUTES) |
+                      (Fcb->Attributes & BTRFS_DOS_ATTRIBUTES);
     return STATUS_SUCCESS;
 }
 
