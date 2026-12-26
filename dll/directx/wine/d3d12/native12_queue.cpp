@@ -257,9 +257,10 @@ Native12CommandQueue::~Native12CommandQueue()
     }
 }
 
-void Native12CommandQueue::AddContext(HANDLE context)
+void Native12CommandQueue::AddContext(HANDLE context, UINT node)
 {
     AcquireSRWLockExclusive(&context_lock);
+    if (!context_count) clock_node = node;
     if (context_count < ARRAYSIZE(contexts))
     {
         contexts[context_count] = context;
@@ -291,9 +292,9 @@ UINT Native12CommandQueue::WaitContexts(HANDLE *out)
     return count;
 }
 
-void Native12QueueAddContext(HANDLE queue, HANDLE context)
+void Native12QueueAddContext(HANDLE queue, HANDLE context, UINT node)
 {
-    if (queue) static_cast<Native12CommandQueue *>(queue)->AddContext(context);
+    if (queue) static_cast<Native12CommandQueue *>(queue)->AddContext(context, node);
 }
 
 void Native12QueueRemoveContext(HANDLE queue, HANDLE context)
@@ -516,22 +517,41 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Wait(ID3D12Fence *fence, UINT64 
     return hr;
 }
 
+HRESULT Native12CommandQueue::QueryClock(DXGK_GPUCLOCKDATA *clock)
+{
+    D3DKMT_QUERYCLOCKCALIBRATION query = {};
+    query.hAdapter = device->km_adapter;
+    AcquireSRWLockShared(&context_lock);
+    query.NodeOrdinal = clock_node;
+    ReleaseSRWLockShared(&context_lock);
+    NTSTATUS status = D3DKMTQueryClockCalibration(&query);
+    if (status < 0)
+    {
+        WARN("queue %p, node %u, no clock, status %#lx.\n", this, query.NodeOrdinal, status);
+        return E_FAIL;
+    }
+    *clock = query.ClockData;
+    return S_OK;
+}
+
 HRESULT STDMETHODCALLTYPE Native12CommandQueue::GetTimestampFrequency(UINT64 *frequency)
 {
-    LARGE_INTEGER counter;
+    DXGK_GPUCLOCKDATA clock;
+    HRESULT hr;
     if (!frequency) return E_INVALIDARG;
-    QueryPerformanceFrequency(&counter);
-    *frequency = counter.QuadPart;
+    if (FAILED(hr = QueryClock(&clock))) return hr;
+    *frequency = clock.GpuFrequency;
     return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE Native12CommandQueue::GetClockCalibration(UINT64 *gpu_timestamp, UINT64 *cpu_timestamp)
 {
-    LARGE_INTEGER counter;
+    DXGK_GPUCLOCKDATA clock;
+    HRESULT hr;
     if (!gpu_timestamp || !cpu_timestamp) return E_INVALIDARG;
-    QueryPerformanceCounter(&counter);
-    *gpu_timestamp = counter.QuadPart;
-    *cpu_timestamp = counter.QuadPart;
+    if (FAILED(hr = QueryClock(&clock))) return hr;
+    *gpu_timestamp = clock.GpuClockCounter;
+    *cpu_timestamp = clock.CpuClockCounter;
     return S_OK;
 }
 

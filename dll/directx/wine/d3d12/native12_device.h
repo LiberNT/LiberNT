@@ -389,7 +389,7 @@ public:
 };
 
 Native12Device *Native12QueueDevice(HANDLE queue);
-void Native12QueueAddContext(HANDLE queue, HANDLE context);
+void Native12QueueAddContext(HANDLE queue, HANDLE context, UINT node);
 void Native12QueueRemoveContext(HANDLE queue, HANDLE context);
 void Native12SetCommandListErrorObject(HANDLE list, HRESULT hr);
 void Native12SetCommandListTableObject(HANDLE list, HANDLE table);
