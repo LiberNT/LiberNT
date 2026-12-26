@@ -22,6 +22,8 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
+LIST_ENTRY gWindowStationList;
+EX_PUSH_LOCK gWindowStationListLock;
 
 /* Full path to WindowStations directory */
 
@@ -166,6 +168,8 @@ InitWindowStationImpl(VOID)
                                                 WINSTA_EXECUTE,
                                                 WINSTA_ACCESS_ALL};
 
+    InitializeListHead(&gWindowStationList);
+
     /* Set Winsta Object Attributes */
 #ifdef _WIN64
     ExWindowStationObjectType->TypeInfo.DefaultNonPagedPoolCharge = 272;
@@ -247,6 +251,12 @@ IntWinStaObjectDelete(
     TRACE("Deleting window station 0x%p\n", WinSta);
 
     WinSta->Flags |= WSS_DYING;
+
+    KeEnterCriticalRegion();
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    RemoveEntryList(&WinSta->StationListEntry);
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
+    KeLeaveCriticalRegion();
 
     if (Session && WinSta == Session->InputWindowStation)
     {
@@ -945,6 +955,9 @@ IntCreateWindowStation(
         return Status;
     }
     RtlZeroMemory(WindowStation, sizeof(WINSTATION_OBJECT));
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    InsertTailList(&gWindowStationList, &WindowStation->StationListEntry);
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
 
     /* Assign the session ID to the window station */
     WindowStation->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId

@@ -539,19 +539,29 @@ IntRemoveDelayedFormats(PWINSTATION_OBJECT pWinStaObj)
     return TRUE;
 }
 
-/* UserClipboardRelease is called from IntSendDestroyMsg in window.c */
-VOID FASTCALL
-UserClipboardRelease(PWND pWindow)
+static PWINSTATION_OBJECT
+IntNextOwnedWindowStation(PWND pWindow, PWINSTATION_OBJECT Previous)
 {
-    PWINSTATION_OBJECT pWinStaObj;
+    PWINSTATION_OBJECT pWinStaObj, Found = NULL;
+    PLIST_ENTRY pEntry;
 
-    if (!pWindow)
-        return;
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    pEntry = Previous ? Previous->StationListEntry.Flink : gWindowStationList.Flink;
+    for (; !Found && pEntry != &gWindowStationList; pEntry = pEntry->Flink)
+    {
+        pWinStaObj = CONTAINING_RECORD(pEntry, WINSTATION_OBJECT, StationListEntry);
+        if (pWinStaObj->spwndClipOwner == pWindow && ObReferenceObjectSafeWithTag(pWinStaObj, 'tlfD'))
+            Found = pWinStaObj;
+    }
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
+    if (Previous)
+        ObDereferenceObject(Previous);
+    return Found;
+}
 
-    pWinStaObj = IntGetWinStaForCbAccess();
-    if (!pWinStaObj)
-        return;
-
+static VOID
+IntReleaseClipboardOwner(PWINSTATION_OBJECT pWinStaObj, PWND pWindow)
+{
     co_IntSendMessage(UserHMGetHandle(pWinStaObj->spwndClipOwner), WM_RENDERALLFORMATS, 0, 0);
 
     /* If the window being destroyed is the current clipboard owner... */
@@ -583,8 +593,19 @@ UserClipboardRelease(PWND pWindow)
         }
         IntNotifyClipboardFormatListeners(pWinStaObj);
     }
+}
 
-    ObDereferenceObject(pWinStaObj);
+/* UserClipboardRelease is called from IntSendDestroyMsg in window.c */
+VOID FASTCALL
+UserClipboardRelease(PWND pWindow)
+{
+    PWINSTATION_OBJECT pWinStaObj = NULL;
+
+    if (!pWindow)
+        return;
+
+    while ((pWinStaObj = IntNextOwnedWindowStation(pWindow, pWinStaObj)) != NULL)
+        IntReleaseClipboardOwner(pWinStaObj, pWindow);
 }
 
 /* UserClipboardFreeWindow is called from co_UserFreeWindow in window.c */
@@ -592,31 +613,59 @@ VOID FASTCALL
 UserClipboardFreeWindow(PWND pWindow)
 {
     PWINSTATION_OBJECT pWinStaObj;
+    PLIST_ENTRY pEntry;
 
-    pWinStaObj = IntGetWinStaForCbAccess();
-    if (!pWinStaObj)
-        return;
+    ASSERT(UserIsEnteredExclusive());
 
-    if (pWindow == pWinStaObj->spwndClipOwner)
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    for (pEntry = gWindowStationList.Flink; pEntry != &gWindowStationList; pEntry = pEntry->Flink)
     {
-        /* The owner window was destroyed */
-        pWinStaObj->spwndClipOwner = NULL;
-    }
+        pWinStaObj = CONTAINING_RECORD(pEntry, WINSTATION_OBJECT, StationListEntry);
 
-    /* Check if clipboard is not locked by this window, if yes, unlock it */
-    if (pWindow == pWinStaObj->spwndClipOpen)
+        if (pWindow == pWinStaObj->spwndClipOwner)
+        {
+            /* The owner window was destroyed */
+            pWinStaObj->spwndClipOwner = NULL;
+        }
+
+        /* Check if clipboard is not locked by this window, if yes, unlock it */
+        if (pWindow == pWinStaObj->spwndClipOpen)
+        {
+            /* The window that opens the clipboard was destroyed */
+            pWinStaObj->spwndClipOpen = NULL;
+            pWinStaObj->ptiClipLock = NULL;
+        }
+        /* Remove window from window chain */
+        if (pWindow == pWinStaObj->spwndClipViewer)
+            pWinStaObj->spwndClipViewer = NULL;
+
+        IntRemoveClipboardFormatListener(pWinStaObj, pWindow);
+    }
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
+}
+
+VOID FASTCALL
+UserClipboardEndThread(PTHREADINFO pti)
+{
+    PWINSTATION_OBJECT pWinStaObj;
+    PLIST_ENTRY pEntry;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    ExfAcquirePushLockExclusive(&gWindowStationListLock);
+    for (pEntry = gWindowStationList.Flink; pEntry != &gWindowStationList; pEntry = pEntry->Flink)
     {
-        /* The window that opens the clipboard was destroyed */
-        pWinStaObj->spwndClipOpen = NULL;
-        pWinStaObj->ptiClipLock = NULL;
+        pWinStaObj = CONTAINING_RECORD(pEntry, WINSTATION_OBJECT, StationListEntry);
+
+        if (pWinStaObj->ptiClipLock == pti)
+        {
+            pWinStaObj->spwndClipOpen = NULL;
+            pWinStaObj->ptiClipLock = NULL;
+        }
+        if (pWinStaObj->ptiDrawingClipboard == pti)
+            pWinStaObj->ptiDrawingClipboard = NULL;
     }
-    /* Remove window from window chain */
-    if (pWindow == pWinStaObj->spwndClipViewer)
-        pWinStaObj->spwndClipViewer = NULL;
-
-    IntRemoveClipboardFormatListener(pWinStaObj, pWindow);
-
-    ObDereferenceObject(pWinStaObj);
+    ExfReleasePushLockExclusive(&gWindowStationListLock);
 }
 
 UINT APIENTRY
