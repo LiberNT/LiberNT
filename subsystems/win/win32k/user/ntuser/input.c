@@ -140,8 +140,7 @@ typedef struct _INPUT_REQUEST
 typedef struct _INPUT_DEVICE
 {
     HANDLE Handle;
-    HANDLE EventHandle;
-    PKEVENT ReadEvent;
+    INPUT_READ Read;
     IO_STATUS_BLOCK Iosb;
     BOOLEAN Keyboard;
     BOOLEAN ReadPending;
@@ -297,7 +296,6 @@ InputDeviceClose(
     _In_ ULONG Index)
 {
     PINPUT_DEVICE Device = State->Devices[Index];
-    IO_STATUS_BLOCK Iosb;
     HANDLE Handle;
 
     UserEnterExclusive();
@@ -316,15 +314,9 @@ InputDeviceClose(
     InputDeviceUnlock(State);
 
     if (Handle)
-    {
-        if (Device->ReadPending)
-            (void)ZwCancelIoFile(Handle, &Iosb);
         ObCloseHandle(Handle, KernelMode);
-    }
-    if (Device->ReadPending)
-        KeWaitForSingleObject(Device->ReadEvent, Executive, KernelMode, FALSE, NULL);
-    ObDereferenceObject(Device->ReadEvent);
-    ObCloseHandle(Device->EventHandle, KernelMode);
+    InputReadWait(&Device->Read);
+    InputReadFree(&Device->Read);
     ExFreePoolWithTag(Device, USERTAG_DEVICEINFO);
 }
 
@@ -368,7 +360,7 @@ InputQueueRequest(
 }
 
 /* The device is closed before its removal goes on, reopened if the removal is cancelled and forgotten once it is
- * gone (handling-a-guid-target-device-*-event). The handle closes here, without the raw input thread: that thread
+ * gone (handling-a-guid-target-device-*-event). The file closes here, without the raw input thread: that thread
  * may be waiting for the USER lock, whose holder may be waiting for this removal. */
 static
 NTSTATUS
@@ -379,7 +371,8 @@ InputTargetNotification(
 {
     PTARGET_DEVICE_REMOVAL_NOTIFICATION Notification = NotificationStructure;
     PINPUT_TARGET Target = Context;
-    HANDLE Handle = NULL;
+    PFILE_OBJECT FileObject = NULL;
+    PINPUT_DEVICE Device;
 
     if (!Target)
         return STATUS_SUCCESS;
@@ -387,14 +380,18 @@ InputTargetNotification(
     if (IsEqualGUID(&Notification->Event, &InputTargetQueryRemove))
     {
         InputDeviceLock(Target->State);
-        if (Target->Device)
+        Device = Target->Device;
+        if (Device && Device->Handle)
         {
-            Handle = Target->Device->Handle;
-            Target->Device->Handle = NULL;
+            ASSERT(Device->Target == Target);
+            ObCloseHandle(Device->Handle, KernelMode);
+            Device->Handle = NULL;
+            InputReadWait(&Device->Read);
+            FileObject = InputReadDetach(&Device->Read);
         }
         InputDeviceUnlock(Target->State);
-        if (Handle)
-            ObCloseHandle(Handle, KernelMode);
+        if (FileObject)
+            ObDereferenceObject(FileObject);
     }
     else if (IsEqualGUID(&Notification->Event, &InputTargetRemoveCancelled))
     {
@@ -680,7 +677,7 @@ InputDeviceAttach(
     _In_ PINPUT_DEVICE_STATE State,
     _In_ PINPUT_ARRIVAL Arrival)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes, EventAttributes;
+    OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK Iosb;
     PINPUT_DEVICE Device;
     HANDLE Handle;
@@ -718,16 +715,7 @@ InputDeviceAttach(
     Status = ZwOpenFile(&Device->Handle, FILE_ALL_ACCESS, &ObjectAttributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
     if (NT_SUCCESS(Status))
     {
-        /* Reads complete on an event of the device's own: a removal closes the file without the raw input thread */
-        InitializeObjectAttributes(&EventAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-        Status = ZwCreateEvent(&Device->EventHandle, EVENT_ALL_ACCESS, &EventAttributes, NotificationEvent, FALSE);
-        if (NT_SUCCESS(Status))
-        {
-            Status = ObReferenceObjectByHandle(Device->EventHandle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode,
-                                               (PVOID *)&Device->ReadEvent, NULL);
-            if (!NT_SUCCESS(Status))
-                ObCloseHandle(Device->EventHandle, KernelMode);
-        }
+        Status = InputReadOpen(&Device->Read, Device->Handle);
         if (!NT_SUCCESS(Status))
             ObCloseHandle(Device->Handle, KernelMode);
     }
@@ -789,7 +777,6 @@ InputDevicesPrepareWait(
     _Inout_ PULONG WaitCount)
 {
     PINPUT_DEVICE_STATE State = gInputDevices;
-    LARGE_INTEGER ByteOffset;
     PINPUT_DEVICE Device;
     ULONG Index, Expected = 0;
     NTSTATUS Status;
@@ -801,7 +788,6 @@ InputDevicesPrepareWait(
     WaitObjects[(*WaitCount)++] = &State->ArrivalEvent;
     Expected++;
 
-    ByteOffset.QuadPart = 0;
     for (Index = 0; Index < INPUT_MAX_DEVICES; Index++)
     {
         Device = State->Devices[Index];
@@ -814,15 +800,10 @@ InputDevicesPrepareWait(
             Status = STATUS_FILE_CLOSED;
             if (Device->Handle)
             {
-                Status = ZwReadFile(Device->Handle,
-                                    Device->EventHandle,
-                                    NULL,
-                                    NULL,
-                                    &Device->Iosb,
-                                    &Device->Data,
-                                    Device->Keyboard ? sizeof(KEYBOARD_INPUT_DATA) : sizeof(Device->Data.Mouse),
-                                    &ByteOffset,
-                                    NULL);
+                Status = InputReadStart(&Device->Read,
+                                        &Device->Iosb,
+                                        &Device->Data,
+                                        Device->Keyboard ? sizeof(KEYBOARD_INPUT_DATA) : sizeof(Device->Data.Mouse));
             }
             InputDeviceUnlock(State);
             if (Status == STATUS_PENDING)
@@ -836,7 +817,7 @@ InputDevicesPrepareWait(
             }
         }
         if (Device->ReadPending)
-            WaitObjects[(*WaitCount)++] = Device->ReadEvent;
+            WaitObjects[(*WaitCount)++] = &Device->Read.Done;
     }
     return Expected;
 }
@@ -858,7 +839,7 @@ InputDevicesSignaled(
     for (Index = 0; Index < INPUT_MAX_DEVICES; Index++)
     {
         Device = State->Devices[Index];
-        if (Device && Device->ReadPending && Object == Device->ReadEvent)
+        if (Device && Device->ReadPending && Object == &Device->Read.Done)
         {
             Device->ReadPending = FALSE;
             Device->ReadDone = TRUE;

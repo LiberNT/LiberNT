@@ -53,6 +53,7 @@ list(APPEND SOURCE
     DisplayDcAfterShrink.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    InputDeviceRemoval.c
     DisplayReturn.c
     DisplayOrientation.c
     DisplayTopology.c

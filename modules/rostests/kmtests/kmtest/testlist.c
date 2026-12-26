@@ -96,6 +96,7 @@ KMT_TESTFUNC Test_IoRemoveChild;
 KMT_TESTFUNC Test_IoClassRemove;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
+KMT_TESTFUNC Test_IoSwDeviceQueryRemoveClosed;
 KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmLoadedImageFile;
@@ -245,6 +246,7 @@ const KMT_TEST TestList[] =
     { "IoClassRemove",                Test_IoClassRemove },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
+    { "IoSwDeviceQueryRemoveClosed",  Test_IoSwDeviceQueryRemoveClosed },
     { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmLoadedImageFile",            Test_MmLoadedImageFile },
