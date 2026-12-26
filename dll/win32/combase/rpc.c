@@ -646,7 +646,11 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     {
         TRACE("No value for DllSurrogate key\n");
 
+#ifdef __LIBERNT__
+        if (is_opposite && opposite == KEY_WOW64_32KEY)
+#else
         if ((sizeof(void *) == 8 || is_wow64) && opposite == KEY_WOW64_32KEY)
+#endif
             GetSystemWow64DirectoryW(command, MAX_PATH - ARRAY_SIZE(L"\\dllhost.exe"));
         else
             GetSystemDirectoryW(command, MAX_PATH - ARRAY_SIZE(L"\\dllhost.exe"));

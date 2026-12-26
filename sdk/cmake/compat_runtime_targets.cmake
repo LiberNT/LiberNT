@@ -41,6 +41,7 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    comsvcs
     concrt140
     credui
     crypt32
