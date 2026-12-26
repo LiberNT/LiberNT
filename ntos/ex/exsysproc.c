@@ -537,23 +537,28 @@ ExpQuerySessionProcessInformation(
     _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION Information,
     _Out_ PULONG ReturnLength)
 {
+    SYSTEM_SESSION_PROCESS_INFORMATION Captured = *(volatile SYSTEM_SESSION_PROCESS_INFORMATION *)Information;
     NTSTATUS Status;
     ULONG Used = 0;
 
     PAGED_CODE();
 
-    if (Information->Buffer == NULL)
+    if (Captured.Buffer == NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (ExGetPreviousMode() != KernelMode)
+    {
+        ProbeForWrite(Captured.Buffer, Captured.SizeOfBuf, sizeof(ULONG));
+    }
 
     /* TODO: whether the session form carries the per-process extension is not known */
-    Status = ExpQueryProcessInformation(Information->Buffer,
-                                        Information->SizeOfBuf,
+    Status = ExpQueryProcessInformation(Captured.Buffer,
+                                        Captured.SizeOfBuf,
                                         &Used,
                                         FALSE,
                                         FALSE,
-                                        Information->SessionId,
+                                        Captured.SessionId,
                                         TRUE);
 
     Information->SizeOfBuf = Used;
