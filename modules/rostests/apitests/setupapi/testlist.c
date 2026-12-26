@@ -4,6 +4,7 @@
 
 extern void func_ClassAddProperty(void);
 extern void func_AcpiDeviceCapabilities(void);
+extern void func_AcpiDeviceNames(void);
 extern void func_CfgMgr32EnumSubkeys(void);
 extern void func_ClassDriverId(void);
 extern void func_ClassInstallParams(void);
@@ -11,6 +12,7 @@ extern void func_CM_Set_DevNode_Registry_Property(void);
 extern void func_CopyFilesRenameList(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
+extern void func_DeviceBusText(void);
 extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceExtension(void);
@@ -91,6 +93,7 @@ const struct test winetest_testlist[] =
 {
     { "ClassAddProperty", func_ClassAddProperty },
     { "AcpiDeviceCapabilities", func_AcpiDeviceCapabilities },
+    { "AcpiDeviceNames", func_AcpiDeviceNames },
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
     { "ClassDriverId", func_ClassDriverId },
     { "ClassInstallParams", func_ClassInstallParams },
@@ -98,6 +101,7 @@ const struct test winetest_testlist[] =
     { "CopyFilesRenameList", func_CopyFilesRenameList },
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
+    { "DeviceBusText", func_DeviceBusText },
     { "DeviceClassName", func_DeviceClassName },
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceExtension", func_DeviceExtension },

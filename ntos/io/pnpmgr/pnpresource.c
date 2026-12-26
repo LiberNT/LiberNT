@@ -12,9 +12,11 @@
 #include <libernt/drivers/cmreslist.h>
 #define NDEBUG
 #include <debug.h>
+#include "pnporder.h"
 
 /* PRIVATE DATA ***************************************************************/
 
+PVOID IopWindowOrders[2];
 static ULONG IopNextOneCloseProcessor;
 
 #define IOP_RAW_LINE_INTERRUPT_AFFINITY ((KAFFINITY)0xFFFFFFFF)
@@ -659,7 +661,7 @@ IopPickBootSetting(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _In_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
     _Inout_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
@@ -667,7 +669,10 @@ IopPickBootSetting(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Partial;
     CM_PARTIAL_RESOURCE_DESCRIPTOR Candidate;
     PCM_FULL_RESOURCE_DESCRIPTOR Full;
-    ULONGLONG Alignment;
+    ULONGLONG Alignment = 0;
+    ULONGLONG Minimum = 0;
+    ULONGLONG Maximum = 0;
+    ULONGLONG Length;
     ULONGLONG Start;
     ULONG ListIndex;
     ULONG Index;
@@ -675,15 +680,15 @@ IopPickBootSetting(
     PAGED_CODE();
     ASSERT(Descriptor->Type == Requirement->Type);
 
-    /* TODO: a boot interrupt, DMA channel, bus number or window of 4 GB and more is not tried before the search */
-    if (Boot == NULL ||
-        Requirement->u.Generic.Length == 0 ||
-        (Requirement->Type != CmResourceTypePort && Requirement->Type != CmResourceTypeMemory))
-    {
+    /* TODO: a boot interrupt, DMA channel or bus number is not tried before the search */
+    if (Boot == NULL)
         return FALSE;
-    }
 
-    Alignment = Requirement->u.Generic.Alignment ? Requirement->u.Generic.Alignment : 1;
+    Length = RtlIoDecodeMemIoResource(Requirement, &Alignment, &Minimum, &Maximum);
+    if (Length == 0)
+        return FALSE;
+    if (Alignment == 0)
+        Alignment = 1;
 
     Full = &Boot->List[0];
     for (ListIndex = 0; ListIndex < Boot->Count; ListIndex++)
@@ -691,14 +696,11 @@ IopPickBootSetting(
         Partial = &Full->PartialResourceList.PartialDescriptors[0];
         for (Index = 0; Index < Full->PartialResourceList.Count; Index++)
         {
-            Start = (ULONGLONG)Partial->u.Generic.Start.QuadPart;
             if (Partial->Type == Requirement->Type &&
-                Partial->u.Generic.Length == Requirement->u.Generic.Length &&
-                Start >= (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart &&
+                RtlCmDecodeMemIoResource(Partial, &Start) == Length &&
+                Start >= Minimum &&
                 (Start % Alignment) == 0 &&
-                IopRangeFits(Start,
-                             Requirement->u.Generic.Length,
-                             (ULONGLONG)Requirement->u.Generic.MaximumAddress.QuadPart))
+                IopRangeFits(Start, Length, Maximum))
             {
                 Candidate = *Descriptor;
                 Candidate.u.Generic.Start.QuadPart = (LONGLONG)Start;
@@ -791,7 +793,7 @@ IopSearchDownward(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _In_opt_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
     _Inout_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
@@ -846,17 +848,18 @@ IopWindowBounds(
  */
 static
 NTSTATUS
-IopSearchInsideWindows(
+IopSearchWindowRange(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _In_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
     _In_reads_(WindowCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Windows,
     _In_ ULONG WindowCount,
+    _In_ BOOLEAN Highest,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
-    BOOLEAN Prefetchable;
+    BOOLEAN Prefetchable, Found = FALSE;
     ULONGLONG Minimum;
     ULONGLONG Maximum;
     ULONG Pass;
@@ -878,6 +881,7 @@ IopSearchInsideWindows(
         {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR Window = &Windows[Index];
             IO_RESOURCE_DESCRIPTOR Clamped;
+            CM_PARTIAL_RESOURCE_DESCRIPTOR Candidate;
             ULONGLONG First, Last;
             BOOLEAN WindowPrefetchable;
 
@@ -894,6 +898,8 @@ IopSearchInsideWindows(
 
             First = max(First, Minimum);
             Last = min(Last, Maximum);
+            if (Found && Last <= (ULONGLONG)Descriptor->u.Generic.Start.QuadPart)
+                continue;
             if (First > Last)
                 continue;
 
@@ -901,15 +907,106 @@ IopSearchInsideWindows(
             Clamped.u.Generic.MinimumAddress.QuadPart = (LONGLONG)First;
             Clamped.u.Generic.MaximumAddress.QuadPart = (LONGLONG)Last;
 
-            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, Descriptor)))
+            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, &Candidate)))
                 continue;
 
-            if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
-                return STATUS_SUCCESS;
+            if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, &Candidate) &&
+                (!Found || (ULONGLONG)Candidate.u.Generic.Start.QuadPart > (ULONGLONG)Descriptor->u.Generic.Start.QuadPart))
+            {
+                *Descriptor = Candidate;
+                if (!Highest)
+                    return STATUS_SUCCESS;
+                Found = TRUE;
+            }
         }
+        if (Found)
+            return STATUS_SUCCESS;
     }
 
     return STATUS_CONFLICTING_ADDRESSES;
+}
+
+static NTSTATUS
+IopSearchInsideWindows(PIO_RESOURCE_DESCRIPTOR Requirement, PDEVICE_NODE DeviceNode, PVOID Claimant,
+                       PCM_FULL_RESOURCE_DESCRIPTOR Chosen, ULONG ChosenCount, PCM_PARTIAL_RESOURCE_DESCRIPTOR Windows,
+                       ULONG Count, PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
+{
+    const IOP_WINDOW_ORDER *Order = ReadPointerAcquire(&IopWindowOrders[Chosen && Chosen->InterfaceType == PCIBus]);
+    IOP_WINDOW_SEARCH Search = {0, MAXULONGLONG, FALSE};
+    IO_RESOURCE_DESCRIPTOR Range;
+
+    PAGED_CODE();
+    while (Order && IopNextOrderedRange(&Search, Order, Requirement, &Range))
+    {
+        if (NT_SUCCESS(IopSearchWindowRange(&Range, DeviceNode, Claimant, Chosen, ChosenCount, Windows, Count, TRUE, Descriptor)))
+            return STATUS_SUCCESS;
+    }
+    return IopSearchWindowRange(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Windows, Count, Search.Ordered, Descriptor);
+}
+
+static NTSTATUS
+IopPickBusRange(
+    PIO_RESOURCE_DESCRIPTOR Requirement,
+    PDEVICE_NODE DeviceNode,
+    PVOID Claimant,
+    PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
+    ULONG ChosenCount,
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
+{
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Local[8];
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Windows = Local;
+    ULONG Capacity = RTL_NUMBER_OF(Local), Count, I;
+    BOOLEAN Decodes;
+    NTSTATUS Status = STATUS_CONFLICTING_ADDRESSES;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode != NULL);
+    for (;;)
+    {
+        Decodes = IopResDbGetDecodingWindows(DeviceNode, Requirement->Type, Windows, Capacity, &Count);
+        if (Count < Capacity)
+            break;
+        if (Windows != Local)
+            ExFreePoolWithTag(Windows, TAG_IO_RESOURCE);
+        if (Capacity > MAXULONG / sizeof(*Windows) / 2)
+            return STATUS_INTEGER_OVERFLOW;
+        Capacity *= 2;
+        Windows = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Windows), TAG_IO_RESOURCE);
+        if (!Windows)
+        {
+            DPRINT1("PnP: cannot copy %lu decoding windows above %wZ\n", Capacity, &DeviceNode->InstancePath);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
+    if (IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+    {
+        ULONGLONG Start, First, Last, Length = RtlCmDecodeMemIoResource(Descriptor, &Start);
+
+        ASSERT(Length != 0);
+        if (!Decodes)
+            Status = STATUS_SUCCESS;
+        for (I = 0; I < Count; ++I)
+        {
+            if (IopWindowBounds(&Windows[I], &First, &Last) && Start >= First && IopRangeFits(Start, Length, Last))
+            {
+                Status = STATUS_SUCCESS;
+                break;
+            }
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        if (Decodes)
+            Status = IopSearchInsideWindows(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Windows, Count, Descriptor);
+        else if (IopSearchDownward(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+            Status = STATUS_SUCCESS;
+    }
+    if (Windows != Local)
+        ExFreePoolWithTag(Windows, TAG_IO_RESOURCE);
+    if (!NT_SUCCESS(Status))
+        IopReportNoSetting(Requirement, DeviceNode);
+    return Status;
 }
 
 static
@@ -918,7 +1015,7 @@ IopPickOneDescriptor(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _In_opt_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
@@ -961,28 +1058,12 @@ IopPickOneDescriptor(
         return STATUS_SUCCESS;
     }
 
-    /* TODO: a boot setting outside the windows of the bus above the device is still taken when it is free */
-    if (DeviceNode != NULL &&
-        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
-    {
-        return STATUS_SUCCESS;
-    }
-
     if (DeviceNode != NULL &&
         (Requirement->Type == CmResourceTypeMemory ||
          Requirement->Type == CmResourceTypeMemoryLarge ||
          Requirement->Type == CmResourceTypePort))
     {
-        CM_PARTIAL_RESOURCE_DESCRIPTOR Windows[16];
-        ULONG WindowCount;
-
-        if (IopResDbGetDecodingWindows(DeviceNode, Requirement->Type, Windows, RTL_NUMBER_OF(Windows), &WindowCount))
-        {
-            Status = IopSearchInsideWindows(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Windows, WindowCount, Descriptor);
-            if (!NT_SUCCESS(Status))
-                IopReportNoSetting(Requirement, DeviceNode);
-            return Status;
-        }
+        return IopPickBusRange(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor);
     }
 
     if (IopSearchDownward(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
@@ -1081,14 +1162,28 @@ IopFixupResourceListWithRequirements(
             Status = STATUS_CONFLICTING_ADDRESSES;
             for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
             {
-                Status = IopPickOneDescriptor(&List->Descriptors[Choice],
+                PIO_RESOURCE_DESCRIPTOR Request = &List->Descriptors[Choice];
+
+                if (PipIsProducer(RequirementsList->InterfaceType, NULL, Request, List->Count - Choice))
+                {
+                    Status = IopDescribeFromRequirement(Request, &Partial[Count]);
+                    continue;
+                }
+                Status = IopPickOneDescriptor(Request,
                                               DeviceNode,
                                               Claimant,
-                                              Partial,
+                                              Allocated->List,
                                               Count,
                                               &Partial[Count]);
             }
 
+            if (Status == STATUS_CONFLICTING_ADDRESSES && RequirementsList->InterfaceType == PCIBus &&
+                IopCanOmitPort(DeviceNode, List, Next - 1))
+            {
+                RtlZeroMemory(&Partial[Count], sizeof(Partial[Count]));
+                Partial[Count].Type = CmResourceTypeNull;
+                Status = STATUS_SUCCESS;
+            }
             if (!NT_SUCCESS(Status)) break;
 
             Count++;
@@ -1430,9 +1525,14 @@ IopAssignDeviceResources(
         Status = PiIrpQueryResources(DeviceNode, &Boot);
         if (NT_SUCCESS(Status) && Boot != NULL)
         {
+            Status = IopResDbReserveBoot(DeviceNode, Boot);
+            if (!NT_SUCCESS(Status))
+            {
+                ExFreePool(Boot);
+                return Status;
+            }
             DeviceNode->BootResources = Boot;
             PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-            IopResDbReserveBoot(DeviceNode, Boot);
         }
     }
 
@@ -1456,27 +1556,25 @@ IopAssignDeviceResources(
 
     if (DeviceNode->ResourceRequirements == NULL)
     {
+        ULONG Size;
+
         if (DeviceNode->BootResources == NULL)
         {
             PiSetDevNodeFlag(DeviceNode, DNF_NO_RESOURCE_REQUIRED);
             return STATUS_SUCCESS;
         }
 
-        Status = IopResDbReserve(DeviceNode,
-                                 DeviceNode->BootResources,
-                                 &Conflict);
-        if (!NT_SUCCESS(Status)) return Status;
-
-        Assigned = ExAllocatePoolZero(
-            PagedPool,
-            PnpDetermineResourceListSize(DeviceNode->BootResources),
-            TAG_IO_RESOURCE);
-        if (Assigned == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-        RtlCopyMemory(Assigned,
-                      DeviceNode->BootResources,
-                      PnpDetermineResourceListSize(
-                          DeviceNode->BootResources));
+        Size = PnpDetermineResourceListSize(DeviceNode->BootResources);
+        Assigned = ExAllocatePoolZero(PagedPool, Size, TAG_IO_RESOURCE);
+        if (!Assigned)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RtlCopyMemory(Assigned, DeviceNode->BootResources, Size);
+        Status = IopResDbReserve(DeviceNode, Assigned, &Conflict);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+            return Status;
+        }
 
         Status = IopSetDeviceResources(DeviceNode, Assigned);
         if (!NT_SUCCESS(Status))
@@ -1503,6 +1601,7 @@ IopAssignDeviceResources(
         Status = IopResDbReserve(DeviceNode, Assigned, &Conflict);
         if (!NT_SUCCESS(Status))
         {
+            IopReleaseMessageTokens(Assigned);
             ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
             Assigned = NULL;
         }

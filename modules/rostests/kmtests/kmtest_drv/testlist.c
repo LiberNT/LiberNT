@@ -282,6 +282,7 @@ KMT_TESTFUNC Test_HalBusData;
 KMT_TESTFUNC Test_HalMessageState;
 KMT_TESTFUNC Test_HalPortIo;
 #endif
+KMT_TESTFUNC Test_HalAcpiCache;
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
 KMT_TESTFUNC Test_HdAudBusInterface;
@@ -628,6 +629,7 @@ KMT_TESTFUNC Test_PoThermalZonePolicy;
 KMT_TESTFUNC Test_PoThermalZoneHot;
 KMT_TESTFUNC Test_PoThermalZoneCritical;
 KMT_TESTFUNC Test_PoThermalZonePassive;
+KMT_TESTFUNC Test_PoThermalZoneFailedRead;
 KMT_TESTFUNC Test_PoEffectivePowerMode;
 KMT_TESTFUNC Test_PoEnergySaver;
 KMT_TESTFUNC Test_PoLockConsoleOnWake;
@@ -666,10 +668,18 @@ KMT_TESTFUNC Test_MmPrivatePages;
 KMT_TESTFUNC Test_IoSafeBootPolicy;
 KMT_TESTFUNC Test_IoStackKM;
 KMT_TESTFUNC Test_IoActivityId;
-KMT_TESTFUNC Test_IoAcpiCmosRegion;
 KMT_TESTFUNC Test_IoI8042Hook;
 KMT_TESTFUNC Test_IoI8042Sync;
+KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
+KMT_TESTFUNC Test_IoAcpiOsc;
+KMT_TESTFUNC Test_IoAcpiResources;
+KMT_TESTFUNC Test_IoAcpiRoots;
+KMT_TESTFUNC Test_IoAcpiTableHandle;
+KMT_TESTFUNC Test_IoAcpiWake;
+KMT_TESTFUNC Test_IoBusDeviceText;
+KMT_TESTFUNC Test_IoDeviceTextReference;
+KMT_TESTFUNC Test_IoPciWake;
 KMT_TESTFUNC Test_IoErrorLogEntry;
 KMT_TESTFUNC Test_IoPciPdoPnp;
 KMT_TESTFUNC Test_IoRamdiskPnp;
@@ -677,12 +687,17 @@ KMT_TESTFUNC Test_IoPciBusFdo;
 KMT_TESTFUNC Test_IoPciRemoveUnstarted;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciD3Cold;
+KMT_TESTFUNC Test_IoPciDevicePresent;
+KMT_TESTFUNC Test_IoPciPowerState;
 KMT_TESTFUNC Test_IoPciDeviceReset;
 KMT_TESTFUNC Test_IoPciExpressInterfaces;
+KMT_TESTFUNC Test_IoPciInterfaceVersion;
 KMT_TESTFUNC Test_IoPciEnumeration;
 KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
+KMT_TESTFUNC Test_IoPciRanges;
 KMT_TESTFUNC Test_IoPciRom;
+KMT_TESTFUNC Test_IoPciStartCommand;
 KMT_TESTFUNC Test_IoStackLimits;
 KMT_TESTFUNC Test_IoStartPacket;
 KMT_TESTFUNC Test_IoTargetChangeAsync;
@@ -903,6 +918,7 @@ const KMT_TEST TestList[] =
     { "-HalMessageState",                   Test_HalMessageState },
     { "HalPortIo",                          Test_HalPortIo },
 #endif
+    { "-HalAcpiCache",                       Test_HalAcpiCache },
     { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
@@ -1075,10 +1091,18 @@ const KMT_TEST TestList[] =
     { "IoMdl",                              Test_IoMdl },
     { "IoModern",                           Test_IoModern },
     { "IoActivityId",                       Test_IoActivityId },
-    { "IoAcpiCmosRegion",                   Test_IoAcpiCmosRegion },
     { "IoI8042Hook",                        Test_IoI8042Hook },
     { "IoI8042Sync",                        Test_IoI8042Sync },
+    { "IoAcpiFaults",                       Test_IoAcpiFaults },
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
+    { "IoAcpiOsc",                          Test_IoAcpiOsc },
+    { "IoAcpiResources",                    Test_IoAcpiResources },
+    { "IoAcpiRoots",                        Test_IoAcpiRoots },
+    { "IoAcpiTableHandle",                  Test_IoAcpiTableHandle },
+    { "IoAcpiWake",                         Test_IoAcpiWake },
+    { "IoBusDeviceText",                    Test_IoBusDeviceText },
+    { "IoDeviceTextReference",              Test_IoDeviceTextReference },
+    { "IoPciWake",                          Test_IoPciWake },
     { "IoErrorLogEntry",                    Test_IoErrorLogEntry },
     { "IoPciPdoPnp",                        Test_IoPciPdoPnp },
     { "IoRamdiskPnp",                       Test_IoRamdiskPnp },
@@ -1086,12 +1110,17 @@ const KMT_TEST TestList[] =
     { "IoPciRemoveUnstarted",               Test_IoPciRemoveUnstarted },
     { "-IoPciOrphanPdo",                    Test_IoPciOrphanPdo },
     { "IoPciD3Cold",                        Test_IoPciD3Cold },
+    { "IoPciDevicePresent",                 Test_IoPciDevicePresent },
+    { "IoPciPowerState",                    Test_IoPciPowerState },
     { "IoPciDeviceReset",                   Test_IoPciDeviceReset },
     { "IoPciExpressInterfaces",             Test_IoPciExpressInterfaces },
+    { "IoPciInterfaceVersion",              Test_IoPciInterfaceVersion },
     { "IoPciEnumeration",                   Test_IoPciEnumeration },
     { "IoPciBridgeWindow",                  Test_IoPciBridgeWindow },
     { "IoPciMaxPayload",                    Test_IoPciMaxPayload },
+    { "IoPciRanges",                        Test_IoPciRanges },
     { "IoPciRom",                           Test_IoPciRom },
+    { "IoPciStartCommand",                  Test_IoPciStartCommand },
     { "IoPciMessageEnable",                 Test_IoPciMessageEnable },
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
@@ -1298,6 +1327,7 @@ const KMT_TEST TestList[] =
     { "PoThermalZoneHot",                   Test_PoThermalZoneHot },
     { "PoThermalZoneCritical",              Test_PoThermalZoneCritical },
     { "PoThermalZonePassive",               Test_PoThermalZonePassive },
+    { "PoThermalZoneFailedRead",            Test_PoThermalZoneFailedRead },
     { "PoEffectivePowerMode",               Test_PoEffectivePowerMode },
     { "PoEnergySaver",                      Test_PoEnergySaver },
     { "PoLockConsoleOnWake",                Test_PoLockConsoleOnWake },

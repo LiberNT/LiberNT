@@ -25,22 +25,18 @@ endif()
 if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
     # The HAL is part of the kernel.
     add_definitions(-D_NTHALDLL_)
-endif()
-
-if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
+    set(_hal_generic_dir ${REACTOS_SOURCE_DIR}/ntos/hal/generic)
     set(_arm_hal_common_dir ${REACTOS_SOURCE_DIR}/ntos/hal/armcommon)
     set(_arm_hal_arch_dir ${REACTOS_SOURCE_DIR}/ntos/hal/${ARCH})
     set(_arm_hal_sources
         ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/halacpi.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/halpnpdd.c
-        ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/tables.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/acpival.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/acpi/acpifault.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/display.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/efi.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/fdtpnp.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/inttarget.c
-        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/memory.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/misc.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/secondary.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/sysinfo_stubs.c
@@ -55,7 +51,6 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/timer.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
-        ${_arm_hal_arch_dir}/firmware.c
         ${_arm_hal_arch_dir}/psci.c
         ${_arm_hal_arch_dir}/start.c
         ${_arm_hal_common_dir}/kernstubs.c
@@ -65,7 +60,17 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gic_redist.c
         ${_arm_hal_common_dir}/gic/gicv2.c
         ${_arm_hal_common_dir}/gic/gicv3.c
-        ${_arm_hal_common_dir}/pciconfig.c)
+        ${_hal_generic_dir}/acpi/phase0.c
+        ${_hal_generic_dir}/acpi/tables.c
+        ${_hal_generic_dir}/pci/roots.c
+        ${_hal_generic_dir}/pci/names.c
+        ${_hal_generic_dir}/pci/ecam.c
+        ${_hal_generic_dir}/pci/pciconfig.c)
+    if(ARCH STREQUAL "arm")
+        list(APPEND _arm_hal_sources ${_arm_hal_arch_dir}/firmware.c)
+    else()
+        list(APPEND _arm_hal_sources ${_hal_generic_dir}/firmware.c)
+    endif()
     set_property(SOURCE ${_arm_hal_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY COMPILE_DEFINITIONS _NTHAL_)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY INCLUDE_DIRECTORIES
@@ -75,9 +80,44 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic
         ${REACTOS_SOURCE_DIR}/hal/arch/common/include
         ${REACTOS_BINARY_DIR}/hal/arch/common)
-    set_source_files_properties(${_arm_hal_common_dir}/acpi/halacpi.c PROPERTIES
+    list(APPEND _arm_hal_sources ${_hal_generic_dir}/memory.c)
+    set_source_files_properties(${_hal_generic_dir}/pci/names.c PROPERTIES
         OBJECT_DEPENDS "${REACTOS_BINARY_DIR}/hal/arch/common/pci_classes.h;${REACTOS_BINARY_DIR}/hal/arch/common/pci_vendors.h")
 endif()
+
+set(_bus_sources
+    ${REACTOS_SOURCE_DIR}/ntos/bus/aml.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/acpi.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/osc.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/acpievent.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/acpiids.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/ec.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/event.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/firmres.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/choices.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/assign.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/links.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/regmap.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/sleep.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/slot.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/wake.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/devtext.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/message.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pci.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pcicap.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pcifunc.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pciids.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pcirange.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pciwindow.c)
+if(NOT _arm_hal_sources)
+    list(APPEND _bus_sources ${REACTOS_SOURCE_DIR}/ntos/bus/dispatchtables.c)
+endif()
+set_source_files_properties(${_bus_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+list(APPEND SOURCE ${_bus_sources})
 
 list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/config/cmboot.c
@@ -255,6 +295,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnptext.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpregutil.c

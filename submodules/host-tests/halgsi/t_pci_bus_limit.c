@@ -10,6 +10,7 @@
 
 #include "hal/halx86/legacy/bus/pciroot.c"
 #include <hostrt.h>
+#include "pci_write.h"
 
 ULONG HalpMinPciBus, HalpMaxPciBus;
 BUS_HANDLER HalpFakePciBusHandler;
@@ -37,9 +38,23 @@ VOID NTAPI HalpReadPCIConfig(PBUS_HANDLER BusHandler, PCI_SLOT_NUMBER Slot, PVOI
     }
 }
 
+static BUS_HANDLER Handler;
+static PCIPBUSDATA BusData;
+static SUPPORTED_RANGES Ranges;
+
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) { return malloc(Size); }
+VOID NTAPI ExFreePoolWithTag(PVOID Memory, ULONG Tag) { free(Memory); }
+
+BOOLEAN NTAPI
+HalpTranslateBusAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
+{
+    *Cpu = Address;
+    return TRUE;
+}
+
 static PBUS_HANDLER FASTCALL NoHandler(INTERFACE_TYPE InterfaceType, ULONG BusNumber)
 {
-    return NULL;
+    return Handler.BusData ? &Handler : NULL;
 }
 
 HAL_PRIVATE_DISPATCH HalPrivateDispatchTable;
@@ -83,9 +98,55 @@ static void Expect(const char *What, ULONG Limit, ULONG Expected)
     HOST_CHECK_MSG(Limit == Expected, "%s: the last bus is %u, not %u", What, (unsigned)Limit, (unsigned)Expected);
 }
 
+BOOLEAN HalpPCIConfigInitialized = TRUE;
+static BOOLEAN Refuse;
+
+ULONG NTAPI
+HalpSetPCIData(PBUS_HANDLER Handler, PBUS_HANDLER Root, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    HOST_CHECK(Handler == Root && Handler->BusNumber == Present[0].Bus && Slot == 1);
+    HOST_CHECK(Offset == FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.PrimaryBus) && Length == sizeof(ULONG));
+    if (!Refuse)
+    {
+        Present[0].Secondary = ((PUCHAR)Buffer)[1];
+        Present[0].Subordinate = ((PUCHAR)Buffer)[2];
+    }
+    return Length;
+}
+
+static VOID
+TestPublish(VOID)
+{
+    const ULONG Offset = FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.PrimaryBus);
+    UCHAR Buses[] = {0, 130, 131, 0};
+
+    HalpMaxPciBus = 4;
+    Add(0, 1, 0, PCI_BRIDGE_TYPE, 0, 0);
+    Refuse = TRUE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("refused", HalpMaxPciBus, 4);
+    Refuse = FALSE;
+    Present[0].HeaderType = PCI_DEVICE_TYPE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("BAR2", HalpMaxPciBus, 4);
+    Present[0].HeaderType = PCI_BRIDGE_TYPE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("new bridge", HalpMaxPciBus, 131);
+    Buses[1] = Buses[2] = 5;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("another bridge below the limit", HalpMaxPciBus, 131);
+    Present[0].Bus = Buses[0] = 5;
+    Buses[1] = 132;
+    Buses[2] = 133;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 5, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("primary hard-wired to zero", HalpMaxPciBus, 133);
+    Count = 0;
+}
+
 int main(void)
 {
     HalHandlerForBus = NoHandler;
+    TestPublish();
 
     Expect("no device", Configure(0, 0xFF, 0), 0);
 
@@ -128,5 +189,54 @@ int main(void)
     Add(0, 1, 0, 0x01, 1, 0x30);
     Expect("root of another segment", ConfigureRoot(1, 0, 0, 0xFF, 6), 6);
     HOST_CHECK_MSG(Reads == 0, "the first segment is read for a root of another one");
+    HAL_ACPI_PCI_WINDOW Windows[42] = {0};
+    HAL_ACPI_PCI_ROOT_INFO Info = {.WindowCount = RTL_NUMBER_OF(Windows), .Windows = Windows, .BusEnd = 5, .BusRangePresent = TRUE};
+    PHYSICAL_ADDRESS Address, Cpu;
+    ULONG Space = 0;
+
+    Handler.BusData = &BusData;
+    Handler.BusAddresses = &Ranges;
+    HalPciTranslateBusAddress = HalpTranslateBusAddress;
+    for (ULONG I = 0; I < Info.WindowCount; ++I)
+    {
+        Windows[I].Base = 0x1000ULL * I;
+        Windows[I].Limit = Windows[I].Base + 0xfff;
+        Windows[I].Translation = 0x400000000;
+        Windows[I].Io = I % 3 == 0;
+        Windows[I].Prefetchable = I % 3 == 2;
+        Windows[I].TypeTranslation = I == 3 || I == 6;
+        if (!I)
+            Windows[I].Translation = 0x1000;
+        if (I == 6)
+            Windows[I].Translation = 0;
+    }
+    HalpConfigurePciRootBridge(&Info);
+    HalpConfigurePciRootBridge(&Info);
+    RtlZeroMemory(Windows, sizeof(Windows));
+    HOST_CHECK(Ranges.NoIO == 14 && Ranges.NoMemory == 14 && Ranges.NoPrefetchMemory == 14);
+    PSUPPORTED_RANGE Range = &Ranges.Memory;
+    for (ULONG I = 0; I < 14; ++I)
+    {
+        HOST_CHECK(Range && Range->Base == 0x1000LL * (I * 3 + 1) && Range->Limit == Range->Base + 0xfff);
+        if (!Range)
+            break;
+        Range = Range->Next;
+    }
+    HOST_CHECK(!Range);
+    Space = 1;
+    Address.QuadPart = 0x40;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x1040 && Space == 1);
+    HOST_CHECK(Ranges.IO.SystemAddressSpace == 1 && Ranges.IO.SystemBase == 0x1000);
+    Space = 1;
+    Address.QuadPart = 0x30ff;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x4000030ff && !Space);
+    Space = 1;
+    Address.QuadPart = 0x6001;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x6001 && !Space);
+    HOST_CHECK(Ranges.IO.Next && !Ranges.IO.Next->SystemAddressSpace && Ranges.IO.Next->Next && !Ranges.IO.Next->Next->SystemAddressSpace);
+    Space = 0;
+    Address.QuadPart = 0x29ffe;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x400029ffe && !Space);
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 6, Address, &Space, &Cpu) && Cpu.QuadPart == Address.QuadPart);
     return HOST_CHECK_DONE();
 }

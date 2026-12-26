@@ -18,6 +18,7 @@
  */
 
 #include "cfgmgr32_private.h"
+#include "devtext.h"
 #include "initguid.h"
 #include "devpkey.h"
 #ifdef __LIBERNT__
@@ -179,7 +180,10 @@ static LSTATUS query_property( HKEY root, const WCHAR *prefix, DEVPROPTYPE type,
 
     if (!(err = open_key( root, propkey_string( &prop->key, prefix, path, ARRAY_SIZE(path) ), KEY_QUERY_VALUE, TRUE, &hkey )))
     {
-        err = RegQueryValueExW( hkey, NULL, NULL, &reg_type, prop->buffer, prop->size );
+        if (!memcmp( &prop->key, &DEVPKEY_Device_BusReportedDeviceDesc, sizeof(prop->key) ))
+            err = LntQueryDeviceText( hkey, NULL, FALSE, &reg_type, prop->buffer, prop->size );
+        else
+            err = RegQueryValueExW( hkey, NULL, NULL, &reg_type, prop->buffer, prop->size );
         if (type == DEVPROP_TYPE_EMPTY) type = reg_type & 0xffff;
         RegCloseKey( hkey );
     }
@@ -199,7 +203,9 @@ static LSTATUS query_named_property( HKEY hkey, const WCHAR *nameW, DEVPROPTYPE 
 #endif
     LSTATUS err;
 
-    if (prop->flags & PROP_FLAG_ANSI)
+    if (nameW && (!wcscmp( nameW, L"DeviceDesc" ) || !wcscmp( nameW, L"LocationInformation" )))
+        err = LntQueryDeviceText( hkey, nameW, prop->flags & PROP_FLAG_ANSI, reg_type, prop->buffer, prop->size );
+    else if (prop->flags & PROP_FLAG_ANSI)
     {
         char nameA[MAX_PATH];
         if (nameW) WideCharToMultiByte( CP_ACP, 0, nameW, -1, nameA, sizeof(nameA), NULL, NULL );

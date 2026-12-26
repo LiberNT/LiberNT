@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT HAL
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     ACPI sleep states S1-S3 for the x86 ACPI HALs
+ * PURPOSE:     ACPI sleep states and power-off for the x86 ACPI HALs
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -106,6 +106,7 @@ KeSaveStateForHibernate(
 
 static PM_DISPATCH_TABLE HalpPmDispatchTable = { ACPI_PM_DISPATCH_SIGNATURE, ACPI_PM_DISPATCH_VERSION, { NULL } };
 static HALP_SLEEP_STATE HalpSleepStates[4];
+static HALP_SLEEP_STATE HalpPowerOffState;
 static PHALP_SLEEP_PROCESSOR HalpSleepProcessors;
 static ULONG HalpSleepProcessorCount;
 static BOOLEAN HalpSleepInitialized;
@@ -225,11 +226,10 @@ HalpSleepWriteRegister(
 
 static
 BOOLEAN
-HalpSleepMapPlatform(VOID)
+HalpSleepMapFacs(VOID)
 {
     PFADT Fadt = &HalpFixedAcpiDescTable;
     PHYSICAL_ADDRESS FacsAddress;
-    UCHAR StatusWidth;
     BOOLEAN HaveExtended;
 
     HaveExtended = Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_gp1_blk);
@@ -249,6 +249,19 @@ HalpSleepMapPlatform(VOID)
         DPRINT1("ACPI sleep: no valid FACS at %I64x\n", FacsAddress.QuadPart);
         return FALSE;
     }
+
+    return TRUE;
+}
+
+static
+BOOLEAN
+HalpSleepMapRegisters(VOID)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+    UCHAR StatusWidth;
+    BOOLEAN HaveExtended;
+
+    HaveExtended = Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_gp1_blk);
 
     if (HalpSleepHwReduced)
     {
@@ -773,6 +786,54 @@ ResumeProcessors:
     return Status;
 }
 
+/* The devices are off and the other processors frozen: the caller has nothing left to run after this */
+static
+NTSTATUS
+NTAPI
+HalpAcpiPowerOffHandler(
+    _In_opt_ PVOID Context,
+    _In_opt_ PENTER_STATE_SYSTEM_HANDLER SystemHandler,
+    _In_opt_ PVOID SystemContext,
+    _In_ LONG NumberProcessors,
+    _In_opt_ LONG volatile *Number)
+{
+    UNREFERENCED_PARAMETER(SystemHandler);
+    UNREFERENCED_PARAMETER(SystemContext);
+    UNREFERENCED_PARAMETER(NumberProcessors);
+    UNREFERENCED_PARAMETER(Number);
+
+    ASSERT(Context == &HalpPowerOffState);
+    ASSERT(HalpPowerOffState.SystemState == PowerSystemShutdown);
+
+    _disable();
+    HalpSleepEnterState(Context);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+HalpRegisterPowerOff(
+    _In_ PACPI_PM_GET_SLEEP_TYPE GetSleepType)
+{
+    POWER_STATE_HANDLER Handler;
+    NTSTATUS Status;
+
+    HalpPowerOffState.SystemState = PowerSystemShutdown;
+    Status = GetSleepType(PowerSystemShutdown, &HalpPowerOffState.SleepTypeA, &HalpPowerOffState.SleepTypeB);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    RtlZeroMemory(&Handler, sizeof(Handler));
+    Handler.Type = PowerStateShutdownOff;
+    Handler.Handler = HalpAcpiPowerOffHandler;
+    Handler.Context = &HalpPowerOffState;
+    Status = ZwPowerInformation(SystemPowerStateHandler, &Handler, sizeof(Handler), NULL, 0);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("ACPI sleep: registering the power-off failed: 0x%08lx\n", Status);
+    else
+        DPRINT1("ACPI power-off available (SLP_TYP %u/%u)\n", HalpPowerOffState.SleepTypeA, HalpPowerOffState.SleepTypeB);
+}
+
 static
 VOID
 HalpSleepRegisterState(
@@ -836,7 +897,11 @@ HalpInitPowerManagement(
         DPRINT1("ACPI sleep: the platform is low-power S0 idle capable, S1-S3 are not offered\n");
 
     HalpSleepHwReduced = (HalpFixedAcpiDescTable.flags & ACPI_FADT_HW_REDUCED) != 0;
-    if (!HalpSleepMapPlatform())
+    if (!HalpSleepMapRegisters())
+        return STATUS_NOT_SUPPORTED;
+
+    HalpRegisterPowerOff(GetSleepType);
+    if (!HalpSleepMapFacs())
         return STATUS_NOT_SUPPORTED;
 
     HalpSleepDetectProcessorFeatures();

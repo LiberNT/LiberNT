@@ -3699,3 +3699,8 @@
 @ stdcall -arch=arm,arm64 HalWheaHandleSea(ptr)
 @ stdcall -arch=arm,arm64 HalWheaHandleSei(ptr)
 @ stdcall -arch=arm,arm64 HalWheaUpdateCmciPolicy(ptr)
+
+@ stdcall LntAcpiDriverEntry(ptr ptr)
+@ stdcall LntPciDriverEntry(ptr ptr)
+@ cdecl LntAcpiDeRegisterOpRegionHandler(ptr ptr)
+@ cdecl LntAcpiRegisterOpRegionHandler(ptr long long ptr ptr long ptr)

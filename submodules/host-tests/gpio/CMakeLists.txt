@@ -11,16 +11,6 @@ target_compile_options(gpio_tegragpio_acpi_resources PRIVATE -std=gnu11 -g -Wall
 target_include_directories(gpio_tegragpio_acpi_resources PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME gpio.tegragpio_acpi_resources COMMAND gpio_tegragpio_acpi_resources)
 
-set(OPREGION ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/opregion.c)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_region_helpers.h SOURCE ${OPREGION}
-    FUNCTIONS AcpiOpRegionNtStatusToAcpiStatus AcpiOpRegionAcpiStatusToNtStatus AcpiOpRegionGetDeviceData)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_region.h SOURCE ${OPREGION} FROM "#define ACPI_GPIO_REGION_TAG")
-add_executable(gpio_acpi_gpio_region t_acpi_gpio_region.c
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_region_helpers.h ${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_region.h)
-target_compile_options(gpio_acpi_gpio_region PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-variable)
-target_include_directories(gpio_acpi_gpio_region PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME gpio.acpi_gpio_region COMMAND gpio_acpi_gpio_region)
-
 set(GPIOCLX ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/wdf/cx/gpioclx.c)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_defines.h SOURCE ${GPIOCLX}
     BLOCKS "#define GPIOCLX_ACPI_GPIO_TAG" "#define GPIOCLX_ACPI_INT_POLARITY_BOTH")
@@ -42,9 +32,14 @@ target_compile_options(gpio_gpioclx_region PRIVATE -std=gnu11 -g -Wall -Wno-unus
 target_include_directories(gpio_gpioclx_region PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME gpio.gpioclx_region COMMAND gpio_gpioclx_region)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_dependency.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/buspdo.c
-    FUNCTIONS BuspFindAcpiPdoByHandle BuspIsDependencyReady BuspAreDependenciesReady)
-add_executable(gpio_acpi_gpio_dependency t_acpi_gpio_dependency.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_gpio_dependency.h)
-target_compile_options(gpio_acpi_gpio_dependency PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-variable)
-target_include_directories(gpio_acpi_gpio_dependency PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME gpio.acpi_gpio_dependency COMMAND gpio_acpi_gpio_dependency)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_events.h SOURCE ${GPIOCLX}
+    FUNCTIONS GpioCxLowestPin GpioCxEventParameters GpioCxServiceBank GpioCxEvtInterruptIsr
+              GpioCxEvtInterruptWorkItem GpioCxEnableEvents GpioCxDisableEvents
+              GpioCxEvtPreD0EntryPostHardwareEnabled GpioCxEvtPreD0ExitPreHardwareDisabled)
+add_executable(gpio_gpioclx_events t_gpioclx_events.c
+    ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_defines.h ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_events.h)
+target_include_directories(gpio_gpioclx_events PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(gpio_gpioclx_events PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(gpio_gpioclx_events PRIVATE -fsanitize=address,undefined)
+add_test(NAME gpio.gpioclx_events COMMAND gpio_gpioclx_events)

@@ -59,6 +59,10 @@ typedef struct _RH_CONNECTION_ENTRY
     UCHAR Class;
     UCHAR Type;
     BOOLEAN Allocated;
+    BOOLEAN Temporary;
+    BOOLEAN ReferencedController;
+    PFILE_OBJECT Owner;
+    ULONG InterruptVector;
     PDEVICE_OBJECT ControllerDevice;
     ULONG PropertiesLength;
     UCHAR Properties[ANYSIZE_ARRAY];
@@ -136,7 +140,8 @@ RhFindConnectionLocked(
     {
         PRH_CONNECTION_ENTRY Entry = CONTAINING_RECORD(Link, RH_CONNECTION_ENTRY, ListEntry);
 
-        if (!Entry->Deleted && Entry->ConnectionId.QuadPart == ConnectionId.QuadPart)
+        if (!Entry->Deleted && (Entry->ConnectionId.QuadPart == ConnectionId.QuadPart ||
+            (Entry->InterruptVector && RH_SECONDARY_INTERRUPT_CONNECTION_ID(Entry->InterruptVector) == (ULONGLONG)ConnectionId.QuadPart)))
             return Entry;
     }
     return NULL;
@@ -264,6 +269,50 @@ RhReparseToController(
     return STATUS_REPARSE;
 }
 
+static VOID
+RhDestroyConnection(PRH_CONNECTION_ENTRY Entry)
+{
+    ASSERT(!Entry->ReferenceCount);
+    if (Entry->ReferencedController)
+        ObDereferenceObject(Entry->ControllerDevice);
+    ExFreePoolWithTag(Entry, RH_TAG);
+}
+
+static VOID
+RhReleaseConnection(PRH_CONNECTION_ENTRY Entry, PFILE_OBJECT Owner)
+{
+    BOOLEAN Free;
+    LONG References;
+
+    ASSERT(!!Entry != !!Owner);
+    ExAcquireFastMutex(&RhConnectionLock);
+    if (Owner)
+    {
+        ASSERT(!Owner->FsContext);
+        Entry = Owner->FsContext2;
+        if (!Entry)
+        {
+            ExReleaseFastMutex(&RhConnectionLock);
+            return;
+        }
+        ASSERT(Entry->Temporary || Entry->Owner == Owner);
+        ASSERT(!Entry->Deleted);
+        ASSERT(!Entry->Allocated);
+        ASSERT(Entry->ReferencedController == (Entry->ControllerDevice != NULL));
+        ASSERT(!Entry->Temporary || Entry->ReferencedController);
+        Entry->Owner = NULL;
+        Owner->FsContext2 = NULL;
+        RemoveEntryList(&Entry->ListEntry);
+        Entry->Deleted = TRUE;
+    }
+    References = InterlockedDecrement(&Entry->ReferenceCount);
+    ASSERT(References >= 0);
+    Free = !References && Entry->Deleted;
+    ExReleaseFastMutex(&RhConnectionLock);
+    if (Free)
+        RhDestroyConnection(Entry);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -295,16 +344,23 @@ RhCreateClose(
             Context->ControllerIndex = MAXULONG;
             ExAcquireFastMutex(&RhConnectionLock);
             Entry = RhFindConnectionLocked(ConnectionId);
+            if (Entry && Entry->Owner && !Entry->ControllerDevice)
+            {
+                Status = STATUS_DEVICE_NOT_CONNECTED;
+                Entry = NULL;
+            }
+            if (Entry && Entry->Temporary && Irp->RequestorMode != KernelMode)
+                Entry = NULL;
             if (Entry)
-                InterlockedIncrement(&Entry->ReferenceCount);
+            {
+                LONG References = InterlockedIncrement(&Entry->ReferenceCount);
+                ASSERT(References > 0);
+            }
             ExReleaseFastMutex(&RhConnectionLock);
             if (Entry && RhShouldReparse(Entry))
             {
                 Status = RhReparseToController(FileObject, Entry);
-                ExAcquireFastMutex(&RhConnectionLock);
-                if (InterlockedDecrement(&Entry->ReferenceCount) == 0 && Entry->Deleted)
-                    ExFreePoolWithTag(Entry, RH_TAG);
-                ExReleaseFastMutex(&RhConnectionLock);
+                RhReleaseConnection(Entry, NULL);
                 ExFreePoolWithTag(Context, RH_TAG);
                 if (Status == STATUS_REPARSE)
                 {
@@ -322,7 +378,8 @@ RhCreateClose(
             }
             else
             {
-                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                if (NT_SUCCESS(Status))
+                    Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 ExFreePoolWithTag(Context, RH_TAG);
             }
         }
@@ -335,12 +392,11 @@ RhCreateClose(
         RhReleaseAllI2cLocks(Context);
         if (Context->I2cFileObject)
             ObDereferenceObject(Context->I2cFileObject);
-        ExAcquireFastMutex(&RhConnectionLock);
-        if (InterlockedDecrement(&Entry->ReferenceCount) == 0 && Entry->Deleted)
-            ExFreePoolWithTag(Entry, RH_TAG);
-        ExReleaseFastMutex(&RhConnectionLock);
+        RhReleaseConnection(Entry, NULL);
         ExFreePoolWithTag(Context, RH_TAG);
     }
+    else if (IrpStack->MajorFunction == IRP_MJ_CLOSE)
+        RhReleaseConnection(NULL, FileObject);
 
 Complete:
     Irp->IoStatus.Status = Status;
@@ -360,16 +416,35 @@ RhRegisterConnection(
     PRH_CONNECTION_ENTRY OldEntry;
     ULONG InputLength = IrpStack->Parameters.DeviceIoControl.InputBufferLength;
     ULONG RequiredLength;
-    ULONG EntryLength;
+    ULONG EntryLength, Header;
+    PUCHAR Properties;
+    BOOLEAN Firmware;
     BOOLEAN FreeOld = FALSE;
+    PFILE_OBJECT File = IrpStack->FileObject;
+    PRH_ALLOCATE_CONNECTION_OUTPUT_BUFFER Output = Irp->AssociatedIrp.SystemBuffer;
 
+    if (Irp->RequestorMode != KernelMode)
+        return STATUS_ACCESS_DENIED;
     if (InputLength < FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) || !Input)
         return STATUS_BUFFER_TOO_SMALL;
-    if ((Input->Version != 1 && Input->Version != RH_REGISTER_CONNECTION_VERSION) || !Input->ConnectionId.QuadPart || !Input->PropertiesLength)
+    Firmware = Input->Version == RH_REGISTER_FIRMWARE_VERSION;
+    if ((!Firmware && Input->Version != 1 && Input->Version != RH_REGISTER_CONNECTION_VERSION) || !Input->PropertiesLength)
         return STATUS_INVALID_PARAMETER;
-    if (Input->PropertiesLength > MAXULONG - FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties))
+    if (Firmware && (!File || File->FileName.Length || Input->ConnectionId.QuadPart <= 0))
+        return STATUS_INVALID_PARAMETER;
+    if (!Input->ConnectionId.QuadPart)
+    {
+        if (Input->Version != RH_REGISTER_CONNECTION_VERSION || !File || File->FileName.Length ||
+            !Input->ControllerDevice || Input->Class != CM_RESOURCE_CONNECTION_CLASS_SERIAL ||
+            Input->Type != CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C)
+            return STATUS_INVALID_PARAMETER;
+        if (IrpStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Output))
+            return STATUS_BUFFER_TOO_SMALL;
+    }
+    Header = Firmware ? FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Firmware.Properties) : FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties);
+    if (Input->PropertiesLength > MAXULONG - Header)
         return STATUS_INTEGER_OVERFLOW;
-    RequiredLength = FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + Input->PropertiesLength;
+    RequiredLength = Header + Input->PropertiesLength;
     if (InputLength < RequiredLength)
         return STATUS_BUFFER_TOO_SMALL;
     if (Input->PropertiesLength > MAXULONG - FIELD_OFFSET(RH_CONNECTION_ENTRY, Properties))
@@ -385,10 +460,69 @@ RhRegisterConnection(
     NewEntry->Type = Input->Type;
     NewEntry->ControllerDevice = Input->Version >= 2 ? Input->ControllerDevice : NULL;
     NewEntry->PropertiesLength = Input->PropertiesLength;
-    RtlCopyMemory(NewEntry->Properties, Input->Properties, Input->PropertiesLength);
+    Properties = Firmware ? Input->Firmware.Properties : Input->Properties;
+    RtlCopyMemory(NewEntry->Properties, Properties, Input->PropertiesLength);
 
     ExAcquireFastMutex(&RhConnectionLock);
+    if (!Input->ConnectionId.QuadPart)
+    {
+        if (File->FsContext || File->FsContext2)
+        {
+            ExReleaseFastMutex(&RhConnectionLock);
+            ExFreePoolWithTag(NewEntry, RH_TAG);
+            return STATUS_INVALID_DEVICE_STATE;
+        }
+        do
+        {
+            NewEntry->ConnectionId.QuadPart = (LONGLONG)RhNextAllocatedConnectionId++;
+        } while (!NewEntry->ConnectionId.QuadPart || RhFindConnectionLocked(NewEntry->ConnectionId));
+        ObReferenceObject(NewEntry->ControllerDevice);
+        NewEntry->ReferencedController = TRUE;
+        NewEntry->Temporary = TRUE;
+        NewEntry->ReferenceCount = 1;
+        File->FsContext2 = NewEntry;
+        InsertTailList(&RhConnectionList, &NewEntry->ListEntry);
+        RtlZeroMemory(Output, sizeof(*Output));
+        Output->Version = RH_ALLOCATE_CONNECTION_OUTPUT_VERSION;
+        Output->ConnectionId = NewEntry->ConnectionId;
+        Irp->IoStatus.Information = sizeof(*Output);
+        ExReleaseFastMutex(&RhConnectionLock);
+        return STATUS_SUCCESS;
+    }
     OldEntry = RhFindConnectionLocked(Input->ConnectionId);
+    if (Firmware)
+    {
+        LARGE_INTEGER Alias;
+
+        Alias.QuadPart = (LONGLONG)RH_SECONDARY_INTERRUPT_CONNECTION_ID(Input->Firmware.InterruptVector);
+        if (OldEntry || (Input->Firmware.InterruptVector && RhFindConnectionLocked(Alias)))
+        {
+            ExReleaseFastMutex(&RhConnectionLock);
+            ExFreePoolWithTag(NewEntry, RH_TAG);
+            return STATUS_OBJECT_NAME_COLLISION;
+        }
+        if (File->FsContext || File->FsContext2)
+        {
+            ExReleaseFastMutex(&RhConnectionLock);
+            ExFreePoolWithTag(NewEntry, RH_TAG);
+            return STATUS_INVALID_DEVICE_STATE;
+        }
+        NewEntry->InterruptVector = Input->Firmware.InterruptVector;
+        NewEntry->Owner = File;
+        NewEntry->ReferenceCount = 1;
+        File->FsContext2 = NewEntry;
+        if (NewEntry->ControllerDevice)
+        {
+            ObReferenceObject(NewEntry->ControllerDevice);
+            NewEntry->ReferencedController = TRUE;
+        }
+    }
+    if (OldEntry && (OldEntry->Temporary || OldEntry->Owner))
+    {
+        ExReleaseFastMutex(&RhConnectionLock);
+        ExFreePoolWithTag(NewEntry, RH_TAG);
+        return STATUS_OBJECT_NAME_COLLISION;
+    }
     if (OldEntry && OldEntry->Class == Input->Class && OldEntry->Type == Input->Type && OldEntry->ControllerDevice == NewEntry->ControllerDevice && OldEntry->PropertiesLength == Input->PropertiesLength && RtlCompareMemory(OldEntry->Properties, Input->Properties, Input->PropertiesLength) == Input->PropertiesLength)
     {
         ExReleaseFastMutex(&RhConnectionLock);
@@ -404,7 +538,7 @@ RhRegisterConnection(
     InsertTailList(&RhConnectionList, &NewEntry->ListEntry);
     ExReleaseFastMutex(&RhConnectionLock);
     if (FreeOld)
-        ExFreePoolWithTag(OldEntry, RH_TAG);
+        RhDestroyConnection(OldEntry);
     return STATUS_SUCCESS;
 }
 
@@ -426,12 +560,16 @@ RhQueryConnection(
     if (!Input || InputLength < sizeof(*Input))
         return STATUS_BUFFER_TOO_SMALL;
     InputCopy = *Input;
-    if (InputCopy.Version != RH_QUERY_CONNECTION_PROPERTIES_INPUT_VERSION || InputCopy.QueryType != ConnectionIdType)
+    if (InputCopy.Version != RH_QUERY_CONNECTION_PROPERTIES_INPUT_VERSION)
+        return STATUS_INVALID_PARAMETER;
+    if (InputCopy.QueryType == InterruptVectorType)
+        InputCopy.u.ConnectionId.QuadPart = (LONGLONG)RH_SECONDARY_INTERRUPT_CONNECTION_ID(InputCopy.u.InterruptVector);
+    else if (InputCopy.QueryType != ConnectionIdType)
         return STATUS_INVALID_PARAMETER;
 
     ExAcquireFastMutex(&RhConnectionLock);
     Entry = RhFindConnectionLocked(InputCopy.u.ConnectionId);
-    if (!Entry)
+    if (!Entry || (Entry->Temporary && Irp->RequestorMode != KernelMode))
     {
         ExReleaseFastMutex(&RhConnectionLock);
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -618,6 +756,8 @@ RhCopyPatchedEntry(
         ExFreePoolWithTag(Entry, RH_TAG);
         return Status;
     }
+    if (Entry->ReferencedController)
+        ObReferenceObject(Entry->ControllerDevice);
     *NewEntry = Entry;
     return STATUS_SUCCESS;
 }
@@ -657,10 +797,15 @@ RhAllocateUpdateConnection(
 
     ExAcquireFastMutex(&RhConnectionLock);
     Template = RhFindConnectionLocked(ConnectionId);
-    if (!Template)
+    if (!Template || Template->Temporary)
     {
         ExReleaseFastMutex(&RhConnectionLock);
         return STATUS_NOT_FOUND;
+    }
+    if (Template->Owner && !Template->ControllerDevice)
+    {
+        ExReleaseFastMutex(&RhConnectionLock);
+        return STATUS_DEVICE_NOT_CONNECTED;
     }
     if (!RhConnectionMatchesType(Template, Input.ConnectionType))
     {
@@ -679,21 +824,34 @@ RhAllocateUpdateConnection(
         {
             NewEntry->ConnectionId.QuadPart = (LONGLONG)RhNextAllocatedConnectionId++;
         } while (RhFindConnectionLocked(NewEntry->ConnectionId) || NewEntry->ConnectionId.QuadPart == 0);
+        NewEntry->Owner = NULL;
+        NewEntry->InterruptVector = 0;
         NewEntry->Allocated = TRUE;
         InsertTailList(&RhConnectionList, &NewEntry->ListEntry);
         ConnectionId = NewEntry->ConnectionId;
     }
     else
     {
+        LONG References = Template->ReferenceCount;
+
         ASSERT(NewEntry->ConnectionId.QuadPart == Template->ConnectionId.QuadPart);
+        if (Template->Owner)
+        {
+            ASSERT(Template->Owner->FsContext2 == Template);
+            NewEntry->ReferenceCount = 1;
+            Template->Owner->FsContext2 = NewEntry;
+            Template->Owner = NULL;
+            References = InterlockedDecrement(&Template->ReferenceCount);
+            ASSERT(References >= 0);
+        }
         RemoveEntryList(&Template->ListEntry);
         Template->Deleted = TRUE;
-        FreeOld = Template->ReferenceCount == 0;
+        FreeOld = References == 0;
         InsertTailList(&RhConnectionList, &NewEntry->ListEntry);
     }
     ExReleaseFastMutex(&RhConnectionLock);
     if (FreeOld)
-        ExFreePoolWithTag(Template, RH_TAG);
+        RhDestroyConnection(Template);
 
     if (Allocate)
     {
@@ -745,7 +903,7 @@ RhFreeConnection(
     FreeEntry = Entry->ReferenceCount == 0;
     ExReleaseFastMutex(&RhConnectionLock);
     if (FreeEntry)
-        ExFreePoolWithTag(Entry, RH_TAG);
+        RhDestroyConnection(Entry);
 
     if (IrpStack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(*Output))
     {
@@ -833,6 +991,8 @@ RhParseI2cConnection(
     *AddressMode = (RhReadUshort(Properties + RH_AML_SERIAL_TYPE_FLAGS) & 1) ? INTELI2C_ADDRESS_MODE_10BIT : INTELI2C_ADDRESS_MODE_7BIT;
     if (NT_SUCCESS(RhQueryI2cControllerIndex(Entry->ControllerDevice, ControllerIndex)))
         return STATUS_SUCCESS;
+    if (Entry->ReferencedController)
+        return STATUS_DEVICE_NOT_CONNECTED;
     for (Index = ResourceSourceOffset; Index + 3 < DescriptorLength; Index++)
     {
         if (RtlUpcaseUnicodeChar((WCHAR)Properties[Index]) == L'I' && Properties[Index + 1] == '2' && RtlUpcaseUnicodeChar((WCHAR)Properties[Index + 2]) == L'C' && Properties[Index + 3] >= '0' && Properties[Index + 3] <= '5')
@@ -848,6 +1008,7 @@ static
 NTSTATUS
 RhOpenIntelI2c(
     _In_ ULONG ControllerIndex,
+    _In_opt_ PDEVICE_OBJECT ControllerPdo,
     _Out_ PFILE_OBJECT *FileObject,
     _Out_ PDEVICE_OBJECT *DeviceObject);
 
@@ -873,8 +1034,8 @@ RhPrepareI2cContext(
         return Status;
     for (Retry = 0;; Retry++)
     {
-        Status = RhOpenIntelI2c(ControllerIndex, &FileObject, &DeviceObject);
-        if (Status != STATUS_DEVICE_NOT_CONNECTED || KeGetCurrentIrql() != PASSIVE_LEVEL || Retry >= 100)
+        Status = RhOpenIntelI2c(ControllerIndex, Context->Connection->ReferencedController ? Context->Connection->ControllerDevice : NULL, &FileObject, &DeviceObject);
+        if (Context->Connection->ReferencedController || Status != STATUS_DEVICE_NOT_CONNECTED || KeGetCurrentIrql() != PASSIVE_LEVEL || Retry >= 100)
             break;
         if (!(Retry % 10))
             DPRINT1("RESHUB: waiting for I2C controller %lu, retry %lu\n", ControllerIndex, Retry);
@@ -1034,6 +1195,7 @@ static
 NTSTATUS
 RhOpenIntelI2c(
     _In_ ULONG ControllerIndex,
+    _In_opt_ PDEVICE_OBJECT ControllerPdo,
     _Out_ PFILE_OBJECT *FileObject,
     _Out_ PDEVICE_OBJECT *DeviceObject)
 {
@@ -1043,7 +1205,7 @@ RhOpenIntelI2c(
 
     *FileObject = NULL;
     *DeviceObject = NULL;
-    Status = IoGetDeviceInterfaces(&GUID_DEVINTERFACE_INTEL_I2C, NULL, 0, &InterfaceList);
+    Status = IoGetDeviceInterfaces(&GUID_DEVINTERFACE_INTEL_I2C, ControllerPdo, 0, &InterfaceList);
     if (!NT_SUCCESS(Status))
         return Status;
     Status = STATUS_DEVICE_NOT_CONNECTED;
@@ -1634,7 +1796,9 @@ RhUnload(
         PLIST_ENTRY Link = RemoveHeadList(&RhConnectionList);
         PRH_CONNECTION_ENTRY Entry = CONTAINING_RECORD(Link, RH_CONNECTION_ENTRY, ListEntry);
 
-        ExFreePoolWithTag(Entry, RH_TAG);
+        ASSERT(!Entry->Temporary);
+        ASSERT(!Entry->Owner);
+        RhDestroyConnection(Entry);
     }
     if (RhDeviceObject)
         IoDeleteDevice(RhDeviceObject);

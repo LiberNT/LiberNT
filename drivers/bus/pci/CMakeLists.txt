@@ -1,22 +1,6 @@
-
-include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
-
-list(APPEND SOURCE
-    arb.c
-    config.c
-    fdo.c
-    hookhal.c
-    intrconn.c
-    pci.c
-    pciids.c
-    pdo.c
-    pdopower.c
-    pci.h)
-
-add_library(pci MODULE ${SOURCE} pci.rc)
+add_message_headers(UNICODE RESOURCE_ONLY pcitext.mc)
+add_library(pci MODULE entry.c pci.rc ${CMAKE_CURRENT_BINARY_DIR}/pcitext.rc)
+add_dependencies(pci pcitext_message_resources)
 set_module_type(pci kernelmodedriver)
-target_link_libraries(pci wdmguid)
-add_importlibs(pci ntoskrnl hal)
-add_pch(pci pci.h SOURCE)
+add_importlibs(pci ntoskrnl)
 add_cd_file(TARGET pci DESTINATION reactos/system32/drivers NO_CAB FOR all)

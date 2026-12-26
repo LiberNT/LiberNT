@@ -356,21 +356,6 @@ HalpArm64CommonBufferIsCached(
  */
 PHAL_ACPI_PCI_ROUTE_QUERY HalpArm64PciRouteQueryCallback = NULL;
 
-#define HAL_ARM64_MAX_PCI_ROOT_BRIDGES 16
-
-typedef struct _HALP_ARM64_PCI_ROOT_BRIDGE
-{
-    BOOLEAN Present;
-    UCHAR BusStart;
-    UCHAR BusEnd;
-    USHORT Segment;
-    BOOLEAN ConfigSpaceBasePresent;
-    UCHAR Reserved[3];
-    ULONGLONG ConfigSpaceBase;
-} HALP_ARM64_PCI_ROOT_BRIDGE, *PHALP_ARM64_PCI_ROOT_BRIDGE;
-
-static HALP_ARM64_PCI_ROOT_BRIDGE HalpArm64PciRootBridges[HAL_ARM64_MAX_PCI_ROOT_BRIDGES];
-static ULONG HalpArm64PciRootBridgeCount = 0;
 
 /* Tags for memory allocation */
 #define TAG_DMA_MAP  'PMAD'
@@ -611,309 +596,17 @@ WRITE_PORT_ULONG(
 WRITE_REGISTER_ULONG(Port, Value);
 }
 
-KSPIN_LOCK HalpPCIConfigLock;
-
-static
-PHALP_ARM64_PCI_ROOT_BRIDGE
-HalpArm64FindPciRootBridge(
-    _In_ USHORT Segment,
-    _In_ UCHAR BusNumber)
+BOOLEAN
+NTAPI
+HalpArm64HasPciConfigSpaceBackend(VOID)
 {
-    PHALP_ARM64_PCI_ROOT_BRIDGE Match = NULL;
-    ULONG Index;
-    ULONG RootCount;
-
-    RootCount = HalpArm64PciRootBridgeCount;
-    if (RootCount > HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
-    {
-        RootCount = HAL_ARM64_MAX_PCI_ROOT_BRIDGES;
-    }
-
-    for (Index = 0; Index < RootCount; Index++)
-    {
-        PHALP_ARM64_PCI_ROOT_BRIDGE Root = &HalpArm64PciRootBridges[Index];
-
-        if (!Root->Present || !Root->ConfigSpaceBasePresent)
-        {
-            continue;
-        }
-
-        if (BusNumber < Root->BusStart || BusNumber > Root->BusEnd)
-        {
-            continue;
-        }
-
-        if ((Segment != HALP_ACPI_SEGMENT_ANY) &&
-            (Root->Segment != Segment))
-        {
-            continue;
-        }
-
-        if (Segment != HALP_ACPI_SEGMENT_ANY)
-        {
-            return Root;
-        }
-
-        if (!Match)
-        {
-            Match = Root;
-        }
-    }
-
-    return Match;
-}
-
-static
-USHORT
-HalpArm64ResolvePciSegment(
-    _In_ UCHAR BusNumber)
-{
-    PHALP_ARM64_PCI_ROOT_BRIDGE Root;
-
-    Root = HalpArm64FindPciRootBridge(HALP_ACPI_SEGMENT_ANY, BusNumber);
-    if (!Root)
-    {
-        return 0;
-    }
-
-    return Root->Segment;
+    return HalpArm64PciConfigBackend || (HalpAcpiMcfgAllocations && HalpAcpiMcfgAllocationCount) ||
+           HalpPciQueryRootBusRange(NULL, NULL);
 }
 
 BOOLEAN
 NTAPI
-HalpArm64HasPciConfigSpaceBackend(
-    VOID)
-{
-    ULONG Index;
-    ULONG RootCount;
-
-    /*
-     * Platform-registered config-space backend (e.g. the BCM2711 indirect
-     * CFG_INDEX/CFG_DATA accessor on RPi4).  Report as available — actual
-     * MMIO mapping is deferred to the first config access, but the early
-     * scan works because HalpPhase0GetPciDataByOffsetArm64 calls through
-     * our dispatch which triggers the backend's lazy init at that point.
-     */
-    if (HalpArm64PciConfigBackend)
-    {
-        return TRUE;
-    }
-
-    if (HalpAcpiMcfgAllocations && HalpAcpiMcfgAllocationCount)
-    {
-        return TRUE;
-    }
-
-    RootCount = HalpArm64PciRootBridgeCount;
-    if (RootCount > HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
-    {
-        RootCount = HAL_ARM64_MAX_PCI_ROOT_BRIDGES;
-    }
-
-    for (Index = 0; Index < RootCount; Index++)
-    {
-        if (HalpArm64PciRootBridges[Index].Present &&
-            HalpArm64PciRootBridges[Index].ConfigSpaceBasePresent)
-        {
-            return TRUE;
-        }
-    }
-
-    return FALSE;
-}
-
-BOOLEAN
-NTAPI
-HalpArm64QueryPciRootBusRange(
-    _Out_opt_ PULONG MinBus,
-    _Out_opt_ PULONG MaxBus)
-{
-    ULONG Index;
-    ULONG RootCount;
-    ULONG GlobalMinBus = 0xFF;
-    ULONG GlobalMaxBus = 0;
-    BOOLEAN FoundRoot = FALSE;
-
-    RootCount = HalpArm64PciRootBridgeCount;
-    if (RootCount > HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
-    {
-        RootCount = HAL_ARM64_MAX_PCI_ROOT_BRIDGES;
-    }
-
-    for (Index = 0; Index < RootCount; Index++)
-    {
-        PHALP_ARM64_PCI_ROOT_BRIDGE Root = &HalpArm64PciRootBridges[Index];
-
-        if (!Root->Present || !Root->ConfigSpaceBasePresent)
-        {
-            continue;
-        }
-
-        if (Root->BusStart < GlobalMinBus)
-        {
-            GlobalMinBus = Root->BusStart;
-        }
-
-        if (Root->BusEnd > GlobalMaxBus)
-        {
-            GlobalMaxBus = Root->BusEnd;
-        }
-
-        FoundRoot = TRUE;
-    }
-
-    if (!FoundRoot)
-    {
-        if (MinBus)
-        {
-            *MinBus = 0;
-        }
-        if (MaxBus)
-        {
-            *MaxBus = 0;
-        }
-        return FALSE;
-    }
-
-    if (MinBus)
-    {
-        *MinBus = GlobalMinBus;
-    }
-    if (MaxBus)
-    {
-        *MaxBus = GlobalMaxBus;
-    }
-
-    return TRUE;
-}
-
-static
-BOOLEAN
-HalpArm64AccessPciConfigByAddress(
-    _In_ BOOLEAN Write,
-    _In_ PHYSICAL_ADDRESS Address,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Length)
-{
-    PHYSICAL_ADDRESS PageBase;
-    PVOID Mapping;
-    ULONG PageOffset;
-    ULONG CurrentOffset;
-    ULONG Remaining;
-    PUCHAR ByteBuffer;
-
-    if (!Buffer || Length == 0)
-    {
-        return FALSE;
-    }
-
-    PageBase.QuadPart = Address.QuadPart & ~((ULONGLONG)PAGE_SIZE - 1);
-    PageOffset = (ULONG)(Address.QuadPart - PageBase.QuadPart);
-    if ((ULONGLONG)PageOffset + Length > PAGE_SIZE)
-    {
-        return FALSE;
-    }
-
-    Mapping = HalpArchMapConfigSpace(PageBase);
-    if (!Mapping)
-    {
-        return FALSE;
-    }
-
-    CurrentOffset = PageOffset;
-    Remaining = Length;
-    ByteBuffer = Buffer;
-
-    while (Remaining)
-    {
-        ULONG AlignedOffset;
-        ULONG ByteInDword;
-        ULONG TransferLength;
-        volatile ULONG *Register;
-        ULONG Dword;
-
-        AlignedOffset = CurrentOffset & ~3u;
-        ByteInDword = CurrentOffset & 3u;
-        TransferLength = 4 - ByteInDword;
-        if (TransferLength > Remaining)
-        {
-            TransferLength = Remaining;
-        }
-
-        Register = (volatile ULONG *)((PUCHAR)Mapping + AlignedOffset);
-
-        if (Write)
-        {
-            if ((TransferLength == sizeof(ULONG)) && (ByteInDword == 0))
-            {
-                RtlCopyMemory(&Dword, ByteBuffer, sizeof(ULONG));
-                WRITE_REGISTER_ULONG((PULONG)Register, Dword);
-            }
-            else
-            {
-                Dword = READ_REGISTER_ULONG((PULONG)Register);
-                RtlCopyMemory(((PUCHAR)&Dword) + ByteInDword,
-                              ByteBuffer,
-                              TransferLength);
-                WRITE_REGISTER_ULONG((PULONG)Register, Dword);
-            }
-        }
-        else
-        {
-            Dword = READ_REGISTER_ULONG((PULONG)Register);
-            RtlCopyMemory(ByteBuffer,
-                          ((PUCHAR)&Dword) + ByteInDword,
-                          TransferLength);
-        }
-
-        CurrentOffset += TransferLength;
-        ByteBuffer += TransferLength;
-        Remaining -= TransferLength;
-    }
-
-    HalpArchUnmapConfigSpace(Mapping);
-    return TRUE;
-}
-
-static
-BOOLEAN
-HalpArm64AccessPciRootConfigSpace(
-    _In_ BOOLEAN Write,
-    _In_ USHORT Segment,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Offset,
-    _In_ ULONG Length)
-{
-    PHALP_ARM64_PCI_ROOT_BRIDGE Root;
-    PHYSICAL_ADDRESS Address;
-
-    if (BusNumber > 0xFF ||
-        Offset >= 0x1000 ||
-        (ULONGLONG)Offset + Length > 0x1000)
-    {
-        return FALSE;
-    }
-
-    Root = HalpArm64FindPciRootBridge(Segment, (UCHAR)BusNumber);
-    if (!Root || !Root->ConfigSpaceBasePresent)
-    {
-        return FALSE;
-    }
-
-    Address.QuadPart = Root->ConfigSpaceBase;
-    Address.QuadPart += ((ULONGLONG)BusNumber << 20);
-    Address.QuadPart += ((ULONGLONG)Slot.u.bits.DeviceNumber << 15);
-    Address.QuadPart += ((ULONGLONG)Slot.u.bits.FunctionNumber << 12);
-    Address.QuadPart += Offset;
-
-    return HalpArm64AccessPciConfigByAddress(Write, Address, Buffer, Length);
-}
-
-BOOLEAN
-NTAPI
-HalpArm64AccessPciConfigSpace(
+HalpArchAccessPciConfigSpace(
     _In_ BOOLEAN Write,
     _In_ USHORT Segment,
     _In_ ULONG BusNumber,
@@ -928,35 +621,8 @@ HalpArm64AccessPciConfigSpace(
      * indirect accessor on RPi4).  The pointer is set once during the
      * platform probe — zero overhead elsewhere.
      */
-    if (HalpArm64PciConfigBackend &&
-        HalpArm64PciConfigBackend->AccessConfigSpace(Write, Segment,
-                                                     BusNumber, Slot,
-                                                     Buffer, Offset, Length))
-    {
-        return TRUE;
-    }
-
-    /* Try _CBA-based config access (per-root-bridge ECAM base) */
-    if ((!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount) &&
-        HalpArm64AccessPciRootConfigSpace(Write,
-                                          Segment,
-                                          BusNumber,
-                                          Slot,
-                                          Buffer,
-                                          Offset,
-                                          Length))
-    {
-        return TRUE;
-    }
-
-    /* Fall back to MCFG-based ECAM */
-    return HalpAcpiAccessConfigEcam(Write,
-                                    Segment,
-                                    BusNumber,
-                                    Slot,
-                                    Buffer,
-                                    Offset,
-                                    Length);
+    return HalpArm64PciConfigBackend &&
+           HalpArm64PciConfigBackend->AccessConfigSpace(Write, Segment, BusNumber, Slot, Buffer, Offset, Length);
 }
 
 /*
@@ -977,7 +643,7 @@ HalpPciLogEcamCoverage(VOID)
 {
     LONG Flags;
 
-    Flags = HalpAcpiEcamCoverageFlags;
+    Flags = ReadAcquire(&HalpAcpiEcamCoverageFlags);
     if (Flags == 0)
     {
         DbgPrint("HAL: ARM64 PCI ECAM path not exercised.\n");
@@ -1202,7 +868,7 @@ HalQueryPciBusRange(
 
     if (!HalpAcpiMcfgAllocations || HalpAcpiMcfgAllocationCount == 0)
     {
-        return HalpArm64QueryPciRootBusRange(MinBus, MaxBus);
+        return HalpPciQueryRootBusRange(MinBus, MaxBus);
     }
 
     /*
@@ -1465,220 +1131,6 @@ HalpSetAcpiInterruptShape(
     UNREFERENCED_PARAMETER(Gsi);
     UNREFERENCED_PARAMETER(Polarity);
     UNREFERENCED_PARAMETER(TriggerMode);
-}
-
-static
-VOID
-HalpArm64AddPciWindow(
-    _In_ ULONG FirstBus,
-    _In_ ULONG LastBus,
-    _In_ ULONG64 BusBase,
-    _In_ ULONG64 CpuBase,
-    _In_ ULONG64 Size,
-    _In_ BOOLEAN Io)
-{
-    ULONG Count = HalpArm64PciWindowCount;
-    ULONG Index;
-    PHALP_ARM64_PCI_WINDOW Window;
-
-    ASSERT(Size != 0);
-    ASSERT(FirstBus <= LastBus);
-    ASSERT(LastBus <= 255);
-    ASSERT(Count <= HALP_ARM64_MAX_PCI_WINDOWS);
-    ASSERT(Size - 1 <= (ULONG64)-1 - BusBase);
-    ASSERT(Size - 1 <= (ULONG64)-1 - CpuBase);
-
-    for (Index = 0; Index < Count; ++Index)
-    {
-        Window = &HalpArm64PciWindows[Index];
-        if (Window->Io == Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
-        {
-            if (Window->CpuBase != CpuBase || Window->Size != Size)
-            {
-                DPRINT1("[arm64][PCI] Conflicting %s window at 0x%I64x for buses %lu-%lu\n",
-                        Io ? "I/O" : "memory", BusBase, FirstBus, LastBus);
-            }
-            return;
-        }
-    }
-    if (Count >= HALP_ARM64_MAX_PCI_WINDOWS)
-    {
-        DPRINT1("[arm64][PCI] No room for the %s window of buses %lu-%lu\n",
-                Io ? "I/O" : "memory", FirstBus, LastBus);
-        return;
-    }
-
-    Window = &HalpArm64PciWindows[Count];
-    Window->FirstBus = FirstBus;
-    Window->LastBus = LastBus;
-    Window->BusBase = BusBase;
-    Window->CpuBase = CpuBase;
-    Window->Size = Size;
-    Window->Io = Io;
-    WriteRelease((volatile LONG *)&HalpArm64PciWindowCount, (LONG)(Count + 1));
-    DPRINT1("[arm64][PCI]   %s 0x%I64x+0x%I64x decode at CPU 0x%I64x\n",
-            Io ? "I/O ports" : "Memory", BusBase, Size, CpuBase);
-}
-
-VOID
-NTAPI
-HalpConfigurePciRootBridge(
-    _In_ const HAL_ACPI_PCI_ROOT_INFO *Info)
-{
-    PHALP_ARM64_PCI_ROOT_BRIDGE Root = NULL;
-    ULONG Index;
-    ULONG RootCount;
-    const HAL_ACPI_PCI_WINDOW *Windows[3];
-
-    if (!Info)
-        return;
-
-    if (Info->BusStart > Info->BusEnd || Info->BusEnd > 255)
-    {
-        DPRINT1("[arm64][PCI] Invalid root bridge bus range %lu-%lu\n", Info->BusStart, Info->BusEnd);
-        return;
-    }
-
-    RootCount = HalpArm64PciRootBridgeCount;
-    if (RootCount > HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
-    {
-        RootCount = HAL_ARM64_MAX_PCI_ROOT_BRIDGES;
-    }
-
-    for (Index = 0; Index < RootCount; Index++)
-    {
-        PHALP_ARM64_PCI_ROOT_BRIDGE Current = &HalpArm64PciRootBridges[Index];
-
-        if (!Current->Present)
-        {
-            continue;
-        }
-
-        if (Current->Segment == (USHORT)Info->Segment &&
-            Current->BusStart == (UCHAR)Info->BusStart &&
-            Current->BusEnd == (UCHAR)Info->BusEnd)
-        {
-            Root = Current;
-            break;
-        }
-    }
-
-    if (!Root)
-    {
-        if (RootCount >= HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
-        {
-            DPRINT1("[arm64][PCI] Too many ACPI PCI root bridges; dropping segment %lu bus %lu-%lu\n",
-                    Info->Segment,
-                    Info->BusStart,
-                    Info->BusEnd);
-        }
-        else
-        {
-            Root = &HalpArm64PciRootBridges[RootCount];
-            RtlZeroMemory(Root, sizeof(*Root));
-            Root->Present = TRUE;
-            Root->Segment = (USHORT)Info->Segment;
-            Root->BusStart = (UCHAR)Info->BusStart;
-            Root->BusEnd = (UCHAR)Info->BusEnd;
-            Root->ConfigSpaceBasePresent = Info->ConfigSpaceBasePresent;
-            Root->ConfigSpaceBase = Info->ConfigSpaceBase;
-            KeMemoryBarrier();
-            HalpArm64PciRootBridgeCount = RootCount + 1;
-        }
-    }
-    else
-    {
-        Root->Present = TRUE;
-        Root->Segment = (USHORT)Info->Segment;
-        Root->BusStart = (UCHAR)Info->BusStart;
-        Root->BusEnd = (UCHAR)Info->BusEnd;
-        Root->ConfigSpaceBasePresent = Info->ConfigSpaceBasePresent;
-        Root->ConfigSpaceBase = Info->ConfigSpaceBase;
-    }
-
-    Windows[0] = &Info->IoWindow;
-    Windows[1] = &Info->MemoryWindow;
-    Windows[2] = &Info->PrefetchWindow;
-    for (Index = 0; Index < RTL_NUMBER_OF(Windows); ++Index)
-    {
-        const HAL_ACPI_PCI_WINDOW *Window = Windows[Index];
-        ULONG64 Size;
-        ULONG64 CpuBase;
-
-        if (!Window->Present || !Window->HasTranslation)
-            continue;
-
-        Size = Window->Limit - Window->Base + 1;
-        CpuBase = Window->Base + Window->Translation;
-        if (Window->Limit < Window->Base || Size == 0 || Size - 1 > (ULONG64)-1 - CpuBase)
-        {
-            DPRINT1("[arm64][PCI] Invalid address window 0x%I64x-0x%I64x translation 0x%I64x\n",
-                    Window->Base, Window->Limit, Window->Translation);
-            continue;
-        }
-
-        HalpArm64AddPciWindow(Info->BusStart,
-                             Info->BusEnd,
-                             Window->Base,
-                             CpuBase,
-                             Size,
-                             Index == 0);
-    }
-
-    /*
-     * Log the PCI root bridge configuration received from ACPI.
-     * This confirms that ACPI PCI enumeration is working on ARM64.
-     */
-    DPRINT1("[arm64][PCI] ACPI PCI Root Bridge: Segment=%lu Bus=%lu BusRange=[%lu-%lu]\n",
-            Info->Segment,
-            Info->Bus,
-            Info->BusStart,
-            Info->BusEnd);
-
-    if (Info->ConfigSpaceBasePresent)
-    {
-        DPRINT1("[arm64][PCI]   Config Space Base: 0x%I64x (_CBA)\n",
-                Info->ConfigSpaceBase);
-    }
-    else if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
-    {
-        DPRINT1("[arm64][PCI]   No MCFG or _CBA config-space base published for this root bridge.\n");
-    }
-
-    if (Info->IoWindow.Present)
-    {
-        DPRINT1("[arm64][PCI]   IO Window: [0x%I64x - 0x%I64x]\n",
-                Info->IoWindow.Base,
-                Info->IoWindow.Limit);
-    }
-
-    if (Info->MemoryWindow.Present)
-    {
-        DPRINT1("[arm64][PCI]   Memory Window: [0x%I64x - 0x%I64x]\n",
-                Info->MemoryWindow.Base,
-                Info->MemoryWindow.Limit);
-    }
-
-    if (Info->PrefetchWindow.Present)
-    {
-        DPRINT1("[arm64][PCI]   Prefetch Window: [0x%I64x - 0x%I64x]\n",
-                Info->PrefetchWindow.Base,
-                Info->PrefetchWindow.Limit);
-    }
-
-    if (Info->Osc.Evaluated)
-    {
-        DPRINT1("[arm64][PCI]   _OSC: Status=0x%lx Control=0x%lx Grant=0x%lx %s\n",
-                Info->Osc.StatusFlags,
-                Info->Osc.ControlRequest,
-                Info->Osc.ControlGranted,
-                Info->Osc.Failed ? "(FAILED)" : "(OK)");
-    }
-
-    if (Info->ConfigSpaceBasePresent)
-    {
-        DPRINT1("[arm64][PCI]   ARM64 HAL will use _CBA for config-space access while MCFG is unavailable.\n");
-    }
 }
 
 VOID
@@ -2106,35 +1558,7 @@ HalQueryPciMsiSupport(
      * hardcodes BusSegment=0 but the firmware reports _SEG=1.
      */
     if (EffectiveSegment)
-    {
-        USHORT EffSeg = (USHORT)Segment;
-        if (Segment == 0)
-        {
-            PHALP_ARM64_PCI_ROOT_BRIDGE Root;
-            Root = HalpArm64FindPciRootBridge(0, Bus);
-            if (!Root)
-            {
-                /* Try finding any root bridge that covers this bus */
-                ULONG Index;
-                for (Index = 0; Index < HalpArm64PciRootBridgeCount; Index++)
-                {
-                    PHALP_ARM64_PCI_ROOT_BRIDGE Candidate = &HalpArm64PciRootBridges[Index];
-                    if (Candidate->Present &&
-                        Bus >= Candidate->BusStart &&
-                        Bus <= Candidate->BusEnd)
-                    {
-                        EffSeg = Candidate->Segment;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                EffSeg = Root->Segment;
-            }
-        }
-        *EffectiveSegment = EffSeg;
-    }
+        *EffectiveSegment = Segment ? (USHORT)Segment : HalpPciResolveSegment(Bus, FALSE);
 
     return MsiSupported;
 }
@@ -2949,7 +2373,6 @@ HalInitSystem(
 
     /* The kernel enables PMR-backed IRQL transitions after HAL phase 1. */
 
-    KeInitializeSpinLock(&HalpPCIConfigLock);
     KeInitializeSpinLock(&HalpGicItsLock);
     HalpInitializeEfiRuntime(LoaderBlock);
     Status = HalpSetupAcpiPhase0(LoaderBlock);
@@ -5730,118 +5153,66 @@ HalGetPciConfigDataByOffset(
 {
     PCI_SLOT_NUMBER PciSlot;
 
-    /* Validate parameters */
-    if (Buffer == NULL || Length == 0)
-    {
-        return 0;
-    }
-
-    /* Validate bus number (0-255) */
-    if (BusNumber > 0xFF)
-    {
-        DPRINT1("[arm64][HAL] HalGetPciConfigDataByOffset: invalid bus %lu\n", BusNumber);
-        RtlFillMemory(Buffer, Length, 0xFF);
-        return Length;
-    }
-
-    /* Validate offset (0-4095 for PCIe extended config space) */
-    if (Offset >= 0x1000)
-    {
-        DPRINT1("[arm64][HAL] HalGetPciConfigDataByOffset: invalid offset 0x%lx\n", Offset);
-        RtlFillMemory(Buffer, Length, 0xFF);
-        return Length;
-    }
-
-    /* Clamp length to not exceed config space boundary */
-    if ((Offset + Length) > 0x1000)
-    {
-        Length = 0x1000 - Offset;
-    }
-
-    /* Convert SlotNumber to PCI_SLOT_NUMBER union */
     PciSlot.u.AsULONG = SlotNumber;
+    Length = HalpPciTransferConfig(FALSE, Segment, BusNumber, PciSlot, Buffer, Offset, Length);
 
     /*
-     * Use the firmware-published memory-mapped config-space backend.
-     * Prefer MCFG when present, otherwise use ACPI root-bridge _CBA.
+     * ARM64 FIX: Apply ACPI _PRT interrupt routing translation.
+     *
+     * On ARM64 with ACPI, firmware often does not program the InterruptLine
+     * field in PCI config space (leaving it as 0x00 or 0xFF). The actual
+     * interrupt routing is described by ACPI _PRT tables.
+     *
+     * If we read the PCI common header (offset 0, length >= 0x40), we need
+     * to check if InterruptLine is unassigned and look up the correct GSI
+     * from the ACPI _PRT callback registered by the ACPI driver.
+     *
+     * This is critical for VirtIO and other PCI devices to work on ARM64.
      */
-    if (HalpArm64AccessPciConfigSpace(FALSE,                  /* Read */
-                                      Segment,
-                                      BusNumber,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
+    if (Offset == 0 && Length >= PCI_COMMON_HDR_LENGTH && HalpArm64PciRouteQueryCallback)
     {
-        /*
-         * ARM64 FIX: Apply ACPI _PRT interrupt routing translation.
-         *
-         * On ARM64 with ACPI, firmware often does not program the InterruptLine
-         * field in PCI config space (leaving it as 0x00 or 0xFF). The actual
-         * interrupt routing is described by ACPI _PRT tables.
-         *
-         * If we read the PCI common header (offset 0, length >= 0x40), we need
-         * to check if InterruptLine is unassigned and look up the correct GSI
-         * from the ACPI _PRT callback registered by the ACPI driver.
-         *
-         * This is critical for VirtIO and other PCI devices to work on ARM64.
-         */
-        if (Offset == 0 && Length >= PCI_COMMON_HDR_LENGTH && HalpArm64PciRouteQueryCallback)
+        PPCI_COMMON_CONFIG PciConfig = (PPCI_COMMON_CONFIG)Buffer;
+        UCHAR Pin = PciConfig->u.type0.InterruptPin;
+        UCHAR Line = PciConfig->u.type0.InterruptLine;
+
+        /* Check if device has an interrupt pin but InterruptLine is unassigned */
+        if (Pin != 0 && Pin <= 4 && (Line == 0 || Line == 0xFF))
         {
-            PPCI_COMMON_CONFIG PciConfig = (PPCI_COMMON_CONFIG)Buffer;
-            UCHAR Pin = PciConfig->u.type0.InterruptPin;
-            UCHAR Line = PciConfig->u.type0.InterruptLine;
+            ULONG Gsi;
+            UCHAR Polarity;
+            UCHAR Trigger;
 
-            /* Check if device has an interrupt pin but InterruptLine is unassigned */
-            if (Pin != 0 && Pin <= 4 && (Line == 0 || Line == 0xFF))
+            /* Query ACPI _PRT for the correct GSI, answering from the
+             * cache when this function's routing has been resolved before. */
+            if (HalpArm64QueryPciRouteCached(
+                    Segment,
+                    (UCHAR)BusNumber,
+                    (UCHAR)PciSlot.u.bits.DeviceNumber,
+                    (UCHAR)PciSlot.u.bits.FunctionNumber,
+                    Pin,
+                    &Gsi,
+                    &Polarity,
+                    &Trigger))
             {
-                ULONG Gsi;
-                UCHAR Polarity;
-                UCHAR Trigger;
-                USHORT RouteSegment;
+                /*
+                 * Found a _PRT entry. Update InterruptLine with the GSI.
+                 * Note: InterruptLine is 8-bit, so clamp GSI if needed.
+                 */
+                UCHAR NewLine = (Gsi <= 0xFF) ? (UCHAR)Gsi : 0xFF;
+                PciConfig->u.type0.InterruptLine = NewLine;
 
-                RouteSegment = (Segment == HALP_ACPI_SEGMENT_ANY) ?
-                    HalpArm64ResolvePciSegment((UCHAR)BusNumber) : Segment;
-
-                /* Query ACPI _PRT for the correct GSI, answering from the
-                 * cache when this function's routing has been resolved before. */
-                if (HalpArm64QueryPciRouteCached(
-                        RouteSegment,
-                        (UCHAR)BusNumber,
-                        (UCHAR)PciSlot.u.bits.DeviceNumber,
-                        (UCHAR)PciSlot.u.bits.FunctionNumber,
-                        Pin,
-                        &Gsi,
-                        &Polarity,
-                        &Trigger))
-                {
-                    /*
-                     * Found a _PRT entry. Update InterruptLine with the GSI.
-                     * Note: InterruptLine is 8-bit, so clamp GSI if needed.
-                     */
-                    UCHAR NewLine = (Gsi <= 0xFF) ? (UCHAR)Gsi : 0xFF;
-                    PciConfig->u.type0.InterruptLine = NewLine;
-
-                    DPRINT("[arm64][PCI] Bus=%lu Dev=%lu Func=%lu Pin=%c: "
-                            "_PRT GSI=%lu -> InterruptLine=0x%02X\n",
-                            BusNumber,
-                            (ULONG)PciSlot.u.bits.DeviceNumber,
-                            (ULONG)PciSlot.u.bits.FunctionNumber,
-                            (CHAR)('A' + Pin - 1),
-                            Gsi,
-                            NewLine);
-                }
+                DPRINT("[arm64][PCI] Bus=%lu Dev=%lu Func=%lu Pin=%c: "
+                        "_PRT GSI=%lu -> InterruptLine=0x%02X\n",
+                        BusNumber,
+                        (ULONG)PciSlot.u.bits.DeviceNumber,
+                        (ULONG)PciSlot.u.bits.FunctionNumber,
+                        (CHAR)('A' + Pin - 1),
+                        Gsi,
+                        NewLine);
             }
         }
-
-        return Length;
     }
 
-    /*
-     * ECAM access failed. Fill buffer with 0xFF to indicate no device present.
-     * This is consistent with PCI spec behavior for non-existent devices.
-     */
-    RtlFillMemory(Buffer, Length, 0xFF);
     return Length;
 }
 
@@ -5862,12 +5233,7 @@ HalGetBusDataByOffset(
         return 0;
     }
 
-    return HalGetPciConfigDataByOffset(HALP_ACPI_SEGMENT_ANY,
-                                       BusNumber,
-                                       SlotNumber,
-                                       Buffer,
-                                       Offset,
-                                       Length);
+    return HalGetPciConfigDataByOffset(HalpPciDefaultSegment(BusNumber), BusNumber, SlotNumber, Buffer, Offset, Length);
 }
 
 ARC_STATUS
@@ -6944,48 +6310,6 @@ HalSweepIcache(VOID)
 
 BOOLEAN
 NTAPI
-HalpTranslateBusAddress(
-    _In_ INTERFACE_TYPE InterfaceType,
-    _In_ ULONG BusNumber,
-    _In_ PHYSICAL_ADDRESS BusAddress,
-    _Inout_ PULONG AddressSpace,
-    _Out_ PPHYSICAL_ADDRESS TranslatedAddress)
-{
-    ULONG Index;
-    ULONG WindowCount;
-    BOOLEAN Io;
-
-    if (TranslatedAddress)
-    {
-        TranslatedAddress->QuadPart = BusAddress.QuadPart;
-    }
-    if (InterfaceType != PCIBus || !TranslatedAddress)
-        return TRUE;
-    Io = (AddressSpace && *AddressSpace == 1);
-    if (AddressSpace && *AddressSpace != 0 && !Io)
-        return TRUE;
-
-    WindowCount = ReadAcquire((volatile LONG *)&HalpArm64PciWindowCount);
-    for (Index = 0; Index < WindowCount; ++Index)
-    {
-        PHALP_ARM64_PCI_WINDOW Window = &HalpArm64PciWindows[Index];
-
-        if (Window->Io == Io &&
-            BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus &&
-            (ULONG64)BusAddress.QuadPart >= Window->BusBase &&
-            (ULONG64)BusAddress.QuadPart - Window->BusBase < Window->Size)
-        {
-            TranslatedAddress->QuadPart = (LONGLONG)(Window->CpuBase + ((ULONG64)BusAddress.QuadPart - Window->BusBase));
-            if (Io)
-                *AddressSpace = 0;
-            return TRUE;
-        }
-    }
-    return !Io;
-}
-
-BOOLEAN
-NTAPI
 HalpFindBusAddressTranslation(
     _In_ PHYSICAL_ADDRESS BusAddress,
     _Inout_ PULONG AddressSpace,
@@ -7012,22 +6336,6 @@ HalpFindBusAddressTranslation(
 
     *Context = 1;
     return TRUE;
-}
-
-BOOLEAN
-NTAPI
-HalTranslateBusAddress(
-    _In_ INTERFACE_TYPE InterfaceType,
-    _In_ ULONG BusNumber,
-    _In_ PHYSICAL_ADDRESS BusAddress,
-    _Inout_ PULONG AddressSpace,
-    _Out_ PPHYSICAL_ADDRESS TranslatedAddress)
-{
-    return HalpTranslateBusAddress(InterfaceType,
-                                   BusNumber,
-                                   BusAddress,
-                                   AddressSpace,
-                                   TranslatedAddress);
 }
 
 /*
@@ -7599,54 +6907,8 @@ HalSetPciConfigDataByOffset(
 {
     PCI_SLOT_NUMBER PciSlot;
 
-    /* Validate parameters */
-    if (Buffer == NULL || Length == 0)
-    {
-        return 0;
-    }
-
-    /* Validate bus number (0-255) */
-    if (BusNumber > 0xFF)
-    {
-        DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: invalid bus %lu\n", BusNumber);
-        return 0;
-    }
-
-    /* Validate offset (0-4095 for PCIe extended config space) */
-    if (Offset >= 0x1000)
-    {
-        DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: invalid offset 0x%lx\n", Offset);
-        return 0;
-    }
-
-    /* Clamp length to not exceed config space boundary */
-    if ((Offset + Length) > 0x1000)
-    {
-        Length = 0x1000 - Offset;
-    }
-
-    /* Convert SlotNumber to PCI_SLOT_NUMBER union */
     PciSlot.u.AsULONG = SlotNumber;
-
-    /*
-     * Use the firmware-published memory-mapped config-space backend.
-     * Prefer MCFG when present, otherwise use ACPI root-bridge _CBA.
-     */
-    if (HalpArm64AccessPciConfigSpace(TRUE,                  /* Write */
-                                      Segment,
-                                      BusNumber,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed */
-    DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: ECAM write failed segment=%u bus=%lu dev=%u func=%u offset=0x%lx\n",
-            Segment, BusNumber, PciSlot.u.bits.DeviceNumber, PciSlot.u.bits.FunctionNumber, Offset);
-    return 0;
+    return HalpPciTransferConfig(TRUE, Segment, BusNumber, PciSlot, Buffer, Offset, Length);
 }
 
 ULONG
@@ -7666,12 +6928,7 @@ HalSetBusDataByOffset(
         return 0;
     }
 
-    return HalSetPciConfigDataByOffset(HALP_ACPI_SEGMENT_ANY,
-                                       BusNumber,
-                                       SlotNumber,
-                                       Buffer,
-                                       Offset,
-                                       Length);
+    return HalSetPciConfigDataByOffset(HalpPciDefaultSegment(BusNumber), BusNumber, SlotNumber, Buffer, Offset, Length);
 }
 
 VOID

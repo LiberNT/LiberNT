@@ -21,6 +21,17 @@ enum { RAN, WAITED_FOR_SIGN_IN, REACHED_QUEUE };
 static jmp_buf Stop;
 static BOOL SetupRunning, SetupReady, ListedDevices;
 static int SetupWaits;
+static DWORD Problem, Flags;
+HKEY hEnumKey;
+
+BOOL IsRootDeviceInstanceID(PWSTR Instance) { return FALSE; }
+
+DWORD WINAPI PNP_GetDeviceStatus(handle_t Binding, LPWSTR Instance, DWORD *Status, DWORD *Code, DWORD Options)
+{
+    *Status = Flags;
+    *Code = Problem;
+    return CR_SUCCESS;
+}
 
 LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR name, DWORD options, REGSAM access, PHKEY result)
 {
@@ -94,6 +105,16 @@ static int Run(const char *name, BOOL setupRunning)
 
 int main(void)
 {
+    scenario = "controller dependency";
+    Problem = CM_PROB_WAITING_ON_DEPENDENCY;
+    Flags = DN_HAS_PROBLEM;
+    CHECK(GetDeviceInstallState(L"ACPI\\TEST0001\\0") == DeviceInstallComplete);
+    Flags = 0;
+    CHECK(GetDeviceInstallState(L"ACPI\\TEST0001\\0") == DeviceInstallRequired);
+    Flags = DN_HAS_PROBLEM;
+    Problem = CM_PROB_FAILED_INSTALL;
+    CHECK(GetDeviceInstallState(L"ACPI\\TEST0001\\0") == DeviceInstallRequired);
+
     CHECK(Run("no user has signed in since the boot", FALSE) == REACHED_QUEUE);
     CHECK(ListedDevices);
 

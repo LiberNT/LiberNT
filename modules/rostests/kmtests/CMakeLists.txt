@@ -140,6 +140,7 @@ list(APPEND KMTEST_DRV_SOURCE
     example/KernelType.c
     hal/AcpiPciLinkRouting.c
     hal/HalBusData.c
+    hal/HalAcpiCache.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
     hal/HalRealTimeClock.c
@@ -308,10 +309,17 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoSafeBootPolicy.c
     ntos_io/IoStackKM.c
     ntos_io/IoActivityId.c
+    ntos_io/IoAcpiFaults.c
     ntos_io/IoAcpiIoctl.c
+    ntos_io/IoAcpiOsc.c
+    ntos_io/IoAcpiResources.c
+    ntos_io/IoAcpiRoots.c
+    ntos_io/IoAcpiTableHandle.c
+    ntos_io/IoAcpiWake.c
+    ntos_io/IoBusDeviceText.c
+    ntos_io/IoDeviceTextReference.c
     ntos_io/IoPciPdoPnp.c
     ntos_io/IoRamdiskPnp.c
-    ntos_io/IoAcpiCmosRegion.c
     ntos_io/IoI8042Hook.c
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
@@ -319,12 +327,16 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciRemoveUnstarted.c
     ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
+    ntos_io/IoPciDevicePresent.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
+    ntos_io/IoPciInterfaceVersion.c
     ntos_io/IoPciEnumeration.c
     ntos_io/IoPciBridgeWindow.c
     ntos_io/IoPciMaxPayload.c
+    ntos_io/IoPciRanges.c
     ntos_io/IoPciRom.c
+    ntos_io/IoPciStartCommand.c
     ntos_io/IoStackLimits.c
     ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c
@@ -558,7 +570,6 @@ list(APPEND KMTEST_DRV_SOURCE
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
 
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
@@ -690,7 +701,6 @@ endif()
 
 add_library(kmtest_drv MODULE ${KMTEST_DRV_SOURCE})
 target_include_directories(kmtest_drv PRIVATE
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2

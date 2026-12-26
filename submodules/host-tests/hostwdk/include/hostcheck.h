@@ -19,8 +19,8 @@ extern unsigned int HostChecks, HostCheckFailures;
 #ifdef __cplusplus
 }
 #endif
-#define HOST_CHECK(e) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
-#define HOST_CHECK_MSG(e, ...) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define HOST_CHECK(e) do { __atomic_fetch_add(&HostChecks, 1, __ATOMIC_RELAXED); if (!(e)) { __atomic_fetch_add(&HostCheckFailures, 1, __ATOMIC_RELAXED); fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
+#define HOST_CHECK_MSG(e, ...) do { __atomic_fetch_add(&HostChecks, 1, __ATOMIC_RELAXED); if (!(e)) { __atomic_fetch_add(&HostCheckFailures, 1, __ATOMIC_RELAXED); fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 #define HOST_CHECK_DONE() (printf("%u checks, %u failures\n", HostChecks, HostCheckFailures), HostCheckFailures ? 1 : 0)
 
 #endif

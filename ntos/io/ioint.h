@@ -494,6 +494,10 @@ NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG
                                     _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
                                     _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
+DEVPROPTYPE PiPrepareDeviceText(PWSTR *Text, PULONG Size);
+DEVPROPTYPE PiDeviceTextType(PCWSTR Text, ULONG Count);
+NTSTATUS PiReadDeviceText(PKEY_VALUE_FULL_INFORMATION Information, PVOID Buffer, PULONG Length);
+
 /* pnpregutil.c */
 
 NTSTATUS IopGetParentIdPrefix(_In_ PDEVICE_NODE DeviceNode, _Out_ PUNICODE_STRING Prefix);

@@ -17,3 +17,14 @@ NTAPI
 PipDumpCmResourceDescriptor(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor,
     _In_ ULONG DebugLevel);
+
+BOOLEAN
+PipIsProducer(
+    _In_ INTERFACE_TYPE InterfaceType,
+    _In_opt_ const CM_PARTIAL_RESOURCE_DESCRIPTOR *Resource,
+    _In_opt_ const IO_RESOURCE_DESCRIPTOR *Request,
+    _In_ ULONG Remaining);
+
+BOOLEAN
+LbpWaitingForController(
+    _In_ PDEVICE_OBJECT Object);

@@ -385,6 +385,19 @@ PopGetHibernateHandler(
     return Found;
 }
 
+BOOLEAN
+NTAPI
+PopGetPowerOffHandler(
+    _Out_ PPOWER_STATE_HANDLER Handler)
+{
+    PAGED_CODE();
+
+    KeAcquireGuardedMutex(&PopStateHandlerLock);
+    *Handler = PopStateHandlers[PowerStateShutdownOff];
+    KeReleaseGuardedMutex(&PopStateHandlerLock);
+    return Handler->Handler != NULL;
+}
+
 static
 SYSTEM_POWER_STATE
 PopChooseSleepState(

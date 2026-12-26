@@ -20,6 +20,7 @@
  */
 
 #include "setupapi_private.h"
+#include "../cfgmgr32/devtext.h"
 
 #include <pseh/pseh2.h>
 #include <devpkey.h>
@@ -3936,7 +3937,10 @@ static DWORD get_device_reg_property(HKEY base_key, const DEVPROPKEY *prop_key,
     if (!(error = RegOpenKeyExW(base_key, prop_path, 0, KEY_QUERY_VALUE, &property)))
     {
         size = buf_size;
-        error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
+        if (IsEqualDevPropKey(*prop_key, DEVPKEY_Device_BusReportedDeviceDesc))
+            error = LntQueryDeviceText(property, NULL, FALSE, &value_type, buf, &size);
+        else
+            error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
         RegCloseKey(property);
     }
 
@@ -4285,6 +4289,13 @@ static DWORD get_device_property(struct DeviceInfo *device, HDEVINFO devinfo,
     if (flags)
         return ERROR_INVALID_FLAGS;
 
+    if (IsEqualDevPropKey(*prop_key, DEVPKEY_NAME))
+    {
+        error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf, buf_size, req_size, flags);
+        if (error == ERROR_NOT_FOUND)
+            error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf, buf_size, req_size, flags);
+        return error;
+    }
     if (IsEqualGUID(&prop_key->fmtid, &DEVPKEY_Device_DeviceDesc.fmtid) && prop_key->pid >= 2)
     {
         DWORD reg_prop = prop_key->pid - 2, size, type;
@@ -4803,8 +4814,10 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(
             hKey = SETUPDI_OpenDeviceClassKey(set->HKLM, hKey);
         if (hKey != NULL)
         {
-            lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW,
-                     NULL, PropertyRegDataType, PropertyBuffer, &size);
+            if (Property == SPDRP_DEVICEDESC || Property == SPDRP_LOCATION_INFORMATION)
+                lError = LntQueryDeviceText(hKey, PropertyMap[Property].nameW, FALSE, PropertyRegDataType, PropertyBuffer, &size);
+            else
+                lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW, NULL, PropertyRegDataType, PropertyBuffer, &size);
             RegCloseKey(hKey);
         }
         else

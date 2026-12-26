@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include "../pnpio.h"
 #include <libernt/drivers/cmreslist.h>
 #define NDEBUG
 #include <debug.h>
@@ -26,6 +27,8 @@ typedef struct _PI_RES_ENTRY
     PDEVICE_NODE Owner;
     PVOID Claimant;
     CM_PARTIAL_RESOURCE_DESCRIPTOR Desc;
+    PI_RES_CLASS Class;
+    BOOLEAN Producer;
 } PI_RES_ENTRY, *PPI_RES_ENTRY;
 
 typedef struct _PI_RES_BUCKET
@@ -117,7 +120,7 @@ IopResDbLast(_In_ UINT64 Start, _In_ UINT64 Length)
     return (Length - 1 > MAXULONGLONG - Start) ? MAXULONGLONG : Start + (Length - 1);
 }
 
-/* A window holds a range inside it that belongs to its owner or to a device below it; a nested bridge's window may equal its parent's */
+/* A bridge forwards its children's ranges, but decodes its own BARs on the primary side. */
 static
 BOOLEAN
 IopResDbWindowHolds(
@@ -135,7 +138,7 @@ IopResDbWindowHolds(
 
     if (!(Window->Flags & WindowFlag) || WindowStart > Start || WindowLast < Last)
         return FALSE;
-    return WindowOwner == NULL || Owner == NULL || IopResDbIsAncestorOrSelf(WindowOwner, Owner);
+    return WindowOwner == NULL || Owner == NULL || (WindowOwner != Owner && IopResDbIsAncestorOrSelf(WindowOwner, Owner));
 }
 
 static
@@ -212,34 +215,70 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
     }
 }
 
+BOOLEAN
+PipIsProducer(
+    _In_ INTERFACE_TYPE InterfaceType,
+    _In_opt_ const CM_PARTIAL_RESOURCE_DESCRIPTOR *Resource,
+    _In_opt_ const IO_RESOURCE_DESCRIPTOR *Request,
+    _In_ ULONG Remaining)
+{
+    UCHAR Type;
+    ULONG Last, I;
+
+    ASSERT(!!Resource != !!Request);
+    ASSERT(Remaining != 0);
+    if (InterfaceType != PNPBus || (Resource ? Resource->ShareDisposition : Request->ShareDisposition) != CmResourceShareShared)
+        return FALSE;
+    Type = Resource ? Resource->Type : Request->Type;
+    if (Type == CmResourceTypeBusNumber)
+        Last = 1;
+    else if (Type == CmResourceTypeMemory || Type == CmResourceTypeMemoryLarge || Type == CmResourceTypePort)
+        Last = 2;
+    else
+        return FALSE;
+    if (Remaining <= Last)
+        return FALSE;
+    for (I = 1; I <= Last; ++I)
+    {
+        if ((Resource ? Resource[I].Type : Request[I].Type) != CmResourceTypeDevicePrivate)
+            return FALSE;
+        if ((Resource ? Resource[I].Flags : Request[I].Flags) != (I == Last ? 1 : 0x6000))
+            return FALSE;
+        if (I != Last && (Resource ? Resource[I].u.DevicePrivate.Data[0] : Request[I].u.DevicePrivate.Data[0]) != Type)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID IopResDbReleaseOwnerClaim(PDEVICE_NODE DeviceNode, PVOID Claimant);
+static VOID IopResDbReleaseClaim(PVOID Claimant);
+
 /* Conflicts are logged but still recorded (non-enforcing). */
 static
 NTSTATUS
 IopResDbReserveList(_In_opt_ PDEVICE_NODE DeviceNode, _In_opt_ PVOID Claimant, _In_opt_ PCM_RESOURCE_LIST ResourceList, _In_ BOOLEAN SkipInternalInterrupts, _In_ BOOLEAN AddressesOnly, _Out_opt_ PBOOLEAN Conflict)
 {
     PCM_FULL_RESOURCE_DESCRIPTOR full;
+    LIST_ENTRY Pending;
+    PPI_RES_ENTRY entry;
+    PI_RES_CLASS cls;
     ULONG i, j;
 
     if (Conflict)
         *Conflict = FALSE;
-    if (!IopResDbReady || ResourceList == NULL || ResourceList->Count == 0)
+    if (!IopResDbReady)
         return STATUS_SUCCESS;
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
 
-    KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
-    full = &ResourceList->List[0];
-    for (i = 0; i < ResourceList->Count; i++)
+    InitializeListHead(&Pending);
+    full = ResourceList ? ResourceList->List : NULL;
+    for (i = 0; ResourceList && i < ResourceList->Count; i++)
     {
         PCM_PARTIAL_RESOURCE_LIST partial = &full->PartialResourceList;
         PCM_PARTIAL_RESOURCE_DESCRIPTOR desc = &partial->PartialDescriptors[0];
 
         for (j = 0; j < partial->Count; j++, desc = CmiGetNextPartialDescriptor(desc))
         {
-            PI_RES_CLASS cls;
-            PPI_RES_ENTRY entry, existing;
-            PLIST_ENTRY le;
-            KIRQL irql;
-            BOOLEAN Conflicted = FALSE;
-
             if (!IopResClassFromType(desc->Type, &cls))
                 continue;
             if (AddressesOnly && cls != PiResClassMemory && cls != PiResClassPort)
@@ -248,36 +287,66 @@ IopResDbReserveList(_In_opt_ PDEVICE_NODE DeviceNode, _In_opt_ PVOID Claimant, _
                 continue;
 
             entry = ExAllocatePoolWithTag(NonPagedPool, sizeof(*entry), TAG_IO);
-            if (entry == NULL)
-                continue;
+            if (!entry)
+            {
+                while (!IsListEmpty(&Pending))
+                {
+                    PLIST_ENTRY Link = RemoveHeadList(&Pending);
+
+                    ExFreePoolWithTag(CONTAINING_RECORD(Link, PI_RES_ENTRY, ListEntry), TAG_IO);
+                }
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
             entry->Owner = DeviceNode;
             entry->Claimant = Claimant;
             entry->Desc = *desc;
-
-            KeAcquireSpinLock(&IopResBuckets[cls].Lock, &irql);
-            for (le = IopResBuckets[cls].List.Flink; le != &IopResBuckets[cls].List; le = le->Flink)
-            {
-                existing = CONTAINING_RECORD(le, PI_RES_ENTRY, ListEntry);
-                if (existing->Owner == DeviceNode)
-                    continue;
-                if (IopResDbConflict(desc, DeviceNode, &existing->Desc, existing->Owner))
-                {
-                    if (Conflict)
-                        *Conflict = TRUE;
-                    Conflicted = TRUE;
-                    break;
-                }
-            }
-            InsertTailList(&IopResBuckets[cls].List, &entry->ListEntry);
-            KeReleaseSpinLock(&IopResBuckets[cls].Lock, irql);
-
-            if (Conflicted && DeviceNode)
-                DPRINT("PnP: resource conflict (type %u) involving %wZ\n", desc->Type, &DeviceNode->InstancePath);
+            entry->Class = cls;
+            entry->Producer = PipIsProducer(full->InterfaceType, desc, NULL, partial->Count - j);
+            InsertTailList(&Pending, &entry->ListEntry);
         }
-
         full = CmiGetNextResourceDescriptor(full);
     }
 
+    KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(IopResourceAssignmentLock.OwnerThread == KeGetCurrentThread());
+    if (DeviceNode && (!Claimant || Claimant == &IopResDbBootClaim))
+        IopResDbReleaseOwnerClaim(DeviceNode, &IopResDbBootClaim);
+    else if (Claimant && Claimant != &IopResDbHalReport)
+        IopResDbReleaseClaim(Claimant);
+
+    while (!IsListEmpty(&Pending))
+    {
+        PLIST_ENTRY le = RemoveHeadList(&Pending);
+        KIRQL irql;
+        BOOLEAN Conflicted = FALSE;
+        UCHAR Type;
+
+        entry = CONTAINING_RECORD(le, PI_RES_ENTRY, ListEntry);
+        cls = entry->Class;
+        ASSERT(cls < PiResClassMax);
+        Type = entry->Desc.Type;
+        UNREFERENCED_PARAMETER(Type);
+        KeAcquireSpinLock(&IopResBuckets[cls].Lock, &irql);
+        for (le = IopResBuckets[cls].List.Flink; !entry->Producer && le != &IopResBuckets[cls].List; le = le->Flink)
+        {
+            PPI_RES_ENTRY existing = CONTAINING_RECORD(le, PI_RES_ENTRY, ListEntry);
+
+            if (existing->Producer || existing->Owner == DeviceNode)
+                continue;
+            if (IopResDbConflict(&entry->Desc, DeviceNode, &existing->Desc, existing->Owner))
+            {
+                if (Conflict)
+                    *Conflict = TRUE;
+                Conflicted = TRUE;
+                break;
+            }
+        }
+        InsertTailList(&IopResBuckets[cls].List, &entry->ListEntry);
+        KeReleaseSpinLock(&IopResBuckets[cls].Lock, irql);
+
+        if (Conflicted && DeviceNode)
+            DPRINT("PnP: resource conflict (type %u) involving %wZ\n", Type, &DeviceNode->InstancePath);
+    }
     KeReleaseMutex(&IopResourceAssignmentLock, FALSE);
     return STATUS_SUCCESS;
 }
@@ -316,34 +385,18 @@ IopResDbReleaseOwnerClaim(_In_ PDEVICE_NODE DeviceNode, _In_ PVOID Claimant)
 NTSTATUS
 IopResDbReserve(_In_ PDEVICE_NODE DeviceNode, _In_opt_ PCM_RESOURCE_LIST ResourceList, _Out_opt_ PBOOLEAN Conflict)
 {
-    NTSTATUS Status;
-
     ASSERT(DeviceNode != NULL);
-    if (!IopResDbReady)
-        return IopResDbReserveList(DeviceNode, NULL, ResourceList, FALSE, FALSE, Conflict);
-
-    KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
-    IopResDbReleaseOwnerClaim(DeviceNode, &IopResDbBootClaim);
-    Status = IopResDbReserveList(DeviceNode, NULL, ResourceList, FALSE, FALSE, Conflict);
-    KeReleaseMutex(&IopResourceAssignmentLock, FALSE);
-    return Status;
+    return IopResDbReserveList(DeviceNode, NULL, ResourceList, FALSE, FALSE, Conflict);
 }
 
 /* The firmware's addresses for a device are held from its enumeration until it gets its own, so a sibling started first cannot take them */
 NTSTATUS
 IopResDbReserveBoot(_In_ PDEVICE_NODE DeviceNode, _In_opt_ PCM_RESOURCE_LIST BootResources)
 {
-    NTSTATUS Status;
-
     ASSERT(DeviceNode != NULL);
-    if (!IopResDbReady || BootResources == NULL)
+    if (!BootResources)
         return STATUS_SUCCESS;
-
-    KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
-    IopResDbReleaseOwnerClaim(DeviceNode, &IopResDbBootClaim);
-    Status = IopResDbReserveList(DeviceNode, &IopResDbBootClaim, BootResources, FALSE, TRUE, NULL);
-    KeReleaseMutex(&IopResourceAssignmentLock, FALSE);
-    return Status;
+    return IopResDbReserveList(DeviceNode, &IopResDbBootClaim, BootResources, FALSE, TRUE, NULL);
 }
 
 /* Check one candidate descriptor against the database; returns the conflicting entry. */
@@ -384,7 +437,7 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
     for (le = IopResBuckets[cls].List.Flink; le != &IopResBuckets[cls].List; le = le->Flink)
     {
         PPI_RES_ENTRY entry = CONTAINING_RECORD(le, PI_RES_ENTRY, ListEntry);
-        if (CandidateOwner != NULL && entry->Owner == CandidateOwner)
+        if (entry->Producer || (CandidateOwner != NULL && entry->Owner == CandidateOwner))
             continue;
         if (Claimant != NULL && entry->Claimant == Claimant)
             continue;
@@ -477,7 +530,6 @@ IopResDbGetDecodingWindows(
     PDEVICE_NODE Ancestor;
     PI_RES_CLASS Wanted;
     BOOLEAN Decodes = FALSE;
-    BOOLEAN Truncated = FALSE;
     ULONG Index;
 
     ASSERT(DeviceNode != NULL);
@@ -504,7 +556,7 @@ IopResDbGetDecodingWindows(
             {
                 PPI_RES_ENTRY entry = CONTAINING_RECORD(le, PI_RES_ENTRY, ListEntry);
 
-                if (entry->Owner != Ancestor || entry->Claimant == &IopResDbBootClaim || !IopResDbIsWindow(&entry->Desc))
+                if (entry->Owner != Ancestor || entry->Claimant == &IopResDbBootClaim || (!entry->Producer && !IopResDbIsWindow(&entry->Desc)))
                     continue;
 
                 Decodes = TRUE;
@@ -512,15 +564,10 @@ IopResDbGetDecodingWindows(
                     continue;
                 if (*WindowCount < MaxWindows)
                     Windows[(*WindowCount)++] = entry->Desc;
-                else
-                    Truncated = TRUE;
             }
             KeReleaseSpinLock(&IopResBuckets[cls].Lock, irql);
         }
     }
-
-    if (Truncated)
-        DPRINT1("PnP: more than %lu windows above %wZ, the rest are not searched\n", MaxWindows, &DeviceNode->InstancePath);
 
     ASSERT(*WindowCount <= MaxWindows);
     ASSERT(Decodes || *WindowCount == 0);
@@ -531,7 +578,7 @@ BOOLEAN
 IopResDbConflictsWithChosen(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
+    _In_opt_ PCM_FULL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount)
 {
     ULONG Index;
@@ -541,8 +588,12 @@ IopResDbConflictsWithChosen(
 
     for (Index = 0; Index < ChosenCount; Index++)
     {
-        ASSERT(&Chosen[Index] != Candidate);
-        if (IopResDbConflict(Candidate, CandidateOwner, &Chosen[Index], CandidateOwner))
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &Chosen->PartialResourceList.PartialDescriptors[Index];
+
+        ASSERT(Item != Candidate);
+        ASSERT(ChosenCount <= Chosen->PartialResourceList.Count);
+        if (!PipIsProducer(Chosen->InterfaceType, Item, NULL, ChosenCount - Index) &&
+            IopResDbConflict(Candidate, CandidateOwner, Item, CandidateOwner))
             return TRUE;
     }
 
@@ -567,7 +618,8 @@ IopResDbCheckList(_In_opt_ PCM_RESOURCE_LIST ResourceList)
 
         for (j = 0; j < partial->Count; j++, desc = CmiGetNextPartialDescriptor(desc))
         {
-            if (IopResDbCheckDescriptor(desc, NULL, NULL, NULL))
+            if (!PipIsProducer(full->InterfaceType, desc, NULL, partial->Count - j) &&
+                IopResDbCheckDescriptor(desc, NULL, NULL, NULL))
                 return TRUE;
         }
 
@@ -583,6 +635,7 @@ IopResDbReleaseClaim(_In_ PVOID Claimant)
 {
     ULONG cls;
 
+    ASSERT(IopResourceAssignmentLock.OwnerThread == KeGetCurrentThread());
     ASSERT(Claimant != NULL);
     for (cls = 0; cls < PiResClassMax; cls++)
     {
@@ -609,13 +662,7 @@ NTSTATUS
 IopResDbReplaceClaim(_In_opt_ PDEVICE_NODE DeviceNode, _In_ PVOID Claimant, _In_ PCM_RESOURCE_LIST ResourceList)
 {
     ASSERT(Claimant != NULL);
-    if (!IopResDbReady)
-        return STATUS_SUCCESS;
-    KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
-    IopResDbReleaseClaim(Claimant);
-    IopResDbReserveList(DeviceNode, Claimant, ResourceList, FALSE, FALSE, NULL);
-    KeReleaseMutex(&IopResourceAssignmentLock, FALSE);
-    return STATUS_SUCCESS;
+    return IopResDbReserveList(DeviceNode, Claimant, ResourceList, FALSE, FALSE, NULL);
 }
 
 VOID
@@ -769,7 +816,11 @@ IopResDbSeedFromRegistry(VOID)
                 /* Only raw lists; skip translated copies */
                 list = (PCM_RESOURCE_LIST)value->Data;
                 if (wcsstr(valueName->Name, L".Translated") == NULL && value->Type == REG_RESOURCE_LIST && IopIsResourceListValid(list, value->DataLength) && list->Count != 0)
-                    IopResDbReserveList(NULL, halKey ? &IopResDbHalReport : NULL, list, halKey, FALSE, NULL);
+                {
+                    status = IopResDbReserveList(NULL, halKey ? &IopResDbHalReport : NULL, list, halKey, FALSE, NULL);
+                    if (!NT_SUCCESS(status))
+                        DPRINT1("PnP: cannot reserve resource map entry %ws (%lx)\n", valueName->Name, status);
+                }
 
                 ExFreePoolWithTag(valueName, TAG_IO);
                 ExFreePoolWithTag(value, TAG_IO);

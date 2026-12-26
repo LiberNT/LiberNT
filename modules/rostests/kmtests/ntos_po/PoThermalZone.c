@@ -8,6 +8,7 @@
 #include <kmt_test.h>
 #include <acpiioct.h>
 #include <poclass.h>
+#include <libernt/drivers/acpi/acpithermal.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -81,18 +82,28 @@ EvaluateInteger(
 
 static
 NTSTATUS
-SetTemperature(
+EvaluateWithInteger(
     _In_ PDEVICE_OBJECT Zone,
-    _In_ ULONG Temperature)
+    _In_ ULONG Method,
+    _In_ ULONG Value)
 {
     UCHAR Buffer[sizeof(ACPI_EVAL_OUTPUT_BUFFER) + 16];
     ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER Input;
 
     Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER_SIGNATURE;
-    Input.MethodNameAsUlong = 'PMTS';
-    Input.IntegerArgument = Temperature;
+    Input.MethodNameAsUlong = Method;
+    Input.IntegerArgument = Value;
     RtlZeroMemory(Buffer, sizeof(Buffer));
     return Send(Zone, &Input, sizeof(Input), Buffer, sizeof(Buffer));
+}
+
+static
+NTSTATUS
+SetTemperature(
+    _In_ PDEVICE_OBJECT Zone,
+    _In_ ULONG Temperature)
+{
+    return EvaluateWithInteger(Zone, 'PMTS', Temperature);
 }
 
 static
@@ -378,5 +389,100 @@ START_TEST(PoThermalZonePassive)
           (Hot - Before) & 0xFF, (Cooled - Hot) & 0xFF, (After - Cooled) & 0xFF);
     ok(((Hot - Before) & 0xFF) >= 2000 / (Period * 100) - 1, "The zone was not sampled every _TSP above _PSV\n");
     ok(((After - Cooled) & 0xFF) <= 1, "The zone was still sampled after it cooled down\n");
+    ObDereferenceObject(Zone);
+}
+
+static KEVENT QueryEvent;
+static IO_STATUS_BLOCK QueryStatus;
+static ACPI_THERMAL_INFORMATION_EX QueryInformation;
+
+/* The query of a zone that was never read, whose answer goes to the static data above */
+static
+NTSTATUS
+QueryZone(
+    _In_ PDEVICE_OBJECT Zone)
+{
+    PIRP Irp;
+
+    RtlZeroMemory(&QueryInformation, sizeof(QueryInformation));
+    KeInitializeEvent(&QueryEvent, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_THERMAL_QUERY_INFORMATION, Zone, &QueryInformation, sizeof(ULONG),
+                                        &QueryInformation, sizeof(QueryInformation), FALSE, &QueryEvent, &QueryStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    return IoCallDriver(Zone, Irp);
+}
+
+/* STATUS_TIMEOUT while the query has no answer */
+static
+NTSTATUS
+WaitQuery(
+    _In_ ULONG Milliseconds)
+{
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+
+    Timeout.QuadPart = -(LONGLONG)Milliseconds * 10000;
+    Status = KeWaitForSingleObject(&QueryEvent, Executive, KernelMode, FALSE, &Timeout);
+    return Status == STATUS_SUCCESS ? QueryStatus.Status : Status;
+}
+
+/* Milliseconds until _TMP was read again, or MAXULONG */
+static
+ULONG
+WaitRead(
+    _In_ PDEVICE_OBJECT Zone,
+    _In_ ULONG Before)
+{
+    ULONG Waited, Counts;
+
+    for (Waited = 0; Waited <= TZ_WAIT_MS; Waited += TZ_STEP_MS)
+    {
+        if (NT_SUCCESS(EvaluateInteger(Zone, 'TNCG', &Counts)) && (((Counts ^ Before) & 0xFF) != 0))
+            return Waited;
+        Sleep(TZ_STEP_MS);
+    }
+    return MAXULONG;
+}
+
+/* An embedded controller that does not answer once must not leave the machine without its fan */
+START_TEST(PoThermalZoneFailedRead)
+{
+    PDEVICE_OBJECT Zone;
+    ULONG Before, Waited;
+    NTSTATUS Status;
+
+    Zone = FindZone();
+    if (!Zone)
+    {
+        skip(FALSE, "No test thermal zone\n");
+        return;
+    }
+
+    ok_eq_hex(SetTemperature(Zone, TZ_COLD), STATUS_SUCCESS);
+    ok(WaitFan(Zone, 0) != MAXULONG, "The fan of _AL0 stayed on below _AC0\n");
+    Sleep(200);
+    ok_eq_hex(EvaluateInteger(Zone, 'TNCG', &Before), STATUS_SUCCESS);
+
+    ok_eq_hex(EvaluateWithInteger(Zone, 'LAFS', 1), STATUS_SUCCESS);
+    Waited = WaitRead(Zone, Before);
+    ok(Waited != MAXULONG, "The failing _TMP was not read\n");
+    Sleep(200);
+    Status = QueryZone(Zone);
+    ok(NT_SUCCESS(Status), "The query failed with 0x%lx while _TMP fails\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_hex(WaitQuery(TZ_WAIT_MS), STATUS_SUCCESS);
+        ok_eq_ulong(QueryInformation.CurrentTemperature, (ULONG)TZ_COLD);
+    }
+
+    ok_eq_hex(EvaluateWithInteger(Zone, 'LAFS', 0), STATUS_SUCCESS);
+    ok_eq_hex(SetTemperature(Zone, TZ_HOT), STATUS_SUCCESS);
+    Waited = WaitFan(Zone, 1);
+    trace("above _AC0 after a failed read: fan on after %lu ms\n", Waited);
+    ok(Waited != MAXULONG, "The zone is no longer cooled after a failed read of _TMP\n");
+
+    ok_eq_hex(SetTemperature(Zone, TZ_COLD), STATUS_SUCCESS);
+    ok(WaitFan(Zone, 0) != MAXULONG, "The fan of _AL0 stayed on below _AC0\n");
     ObDereferenceObject(Zone);
 }

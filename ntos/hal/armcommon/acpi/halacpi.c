@@ -22,6 +22,9 @@
 #define NDEBUG
 #include <debug.h>
 #include "../devtree.h"
+#include <halfdtpci.h>
+#include "../../generic/pci/names.h"
+#include "../../generic/acpi/phase0.h"
 
 extern VOID HalpPciLogEcamCoverage(VOID);
 
@@ -29,31 +32,6 @@ NTSYSAPI NTSTATUS NTAPI NtShutdownSystem(_In_ SHUTDOWN_ACTION Action);
 
 
 /* GLOBALS ********************************************************************/
-
-PHALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocations;
-ULONG HalpAcpiMcfgAllocationCount;
-HALP_ARM64_PCI_WINDOW HalpArm64PciWindows[HALP_ARM64_MAX_PCI_WINDOWS];
-ULONG HalpArm64PciWindowCount;
-#define HALP_ACPI_MAX_MCFG_ALLOCATIONS 32
-static HALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocationStorage[HALP_ACPI_MAX_MCFG_ALLOCATIONS];
-volatile LONG HalpAcpiEcamCoverageFlags;
-
-static
-LONG
-HalpAcpiRecordEcamEvent(
-    _In_ ULONG Flag,
-    _In_opt_z_ PCSTR Message)
-{
-    LONG PreviousFlags;
-
-    PreviousFlags = InterlockedOr(&HalpAcpiEcamCoverageFlags, Flag);
-    if (Message && !(PreviousFlags & Flag))
-    {
-        DPRINT1("%s\n", Message);
-    }
-
-    return PreviousFlags;
-}
 
 static
 BOOLEAN
@@ -80,172 +58,6 @@ HalpPciVendorIdLooksSane(
     }
 
     return TRUE;
-}
-
-static __inline ULONGLONG
-HalpAcpiEcamOffsetInAllocation(
-    _In_ const HALP_ACPI_MCFG_ALLOCATION *Allocation,
-    _In_ UCHAR BusNumber,
-    _In_ UCHAR DeviceNumber,
-    _In_ UCHAR FunctionNumber,
-    _In_ ULONG RegisterOffset)
-{
-    ULONGLONG Offset;
-
-    Offset = ((ULONGLONG)BusNumber << 20);
-    Offset += ((ULONGLONG)DeviceNumber << 15);
-    Offset += ((ULONGLONG)FunctionNumber << 12);
-    Offset += RegisterOffset;
-
-    return Offset;
-}
-
-static
-VOID
-HalpAcpiReadEcamBytes(
-    _In_ const HALP_ACPI_MCFG_ALLOCATION *Allocation,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _In_ ULONG Offset,
-    _Out_writes_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Length)
-{
-    PVOID tempMapping;
-    PUCHAR deviceBase;
-    ULONGLONG deviceOffset;
-    ULONGLONG physAddr;
-    PHYSICAL_ADDRESS phys;
-    ULONG currentOffset;
-    ULONG remaining;
-    PUCHAR out;
-
-    deviceOffset = HalpAcpiEcamOffsetInAllocation(Allocation,
-                                                  (UCHAR)BusNumber,
-                                                  Slot.u.bits.DeviceNumber,
-                                                  Slot.u.bits.FunctionNumber,
-                                                  0);
-
-    physAddr = Allocation->BaseAddress + deviceOffset;
-    phys.QuadPart = physAddr & ~((ULONGLONG)PAGE_SIZE - 1);
-
-    tempMapping = HalpArchMapConfigSpace(phys);
-    if (!tempMapping)
-    {
-        RtlFillMemory(Buffer, Length, 0xFF);
-        return;
-    }
-
-    deviceBase = (PUCHAR)tempMapping + (ULONG)(physAddr - phys.QuadPart);
-
-    currentOffset = Offset;
-    remaining = Length;
-    out = Buffer;
-
-    while (remaining)
-    {
-        ULONG alignedOffset;
-        ULONG byteInDword;
-        ULONG toCopy;
-        ULONG dword;
-        volatile ULONG *reg;
-
-        alignedOffset = currentOffset & ~3u;
-        byteInDword = currentOffset & 3u;
-        toCopy = 4 - byteInDword;
-        if (toCopy > remaining)
-        {
-            toCopy = remaining;
-        }
-
-        reg = (volatile ULONG *)(deviceBase + alignedOffset);
-        dword = READ_REGISTER_ULONG((PULONG)reg);
-
-        RtlCopyMemory(out, ((PUCHAR)&dword) + byteInDword, toCopy);
-
-        currentOffset += toCopy;
-        out += toCopy;
-        remaining -= toCopy;
-    }
-
-    HalpArchUnmapConfigSpace(tempMapping);
-}
-
-static
-VOID
-HalpAcpiWriteEcamBytes(
-    _In_ const HALP_ACPI_MCFG_ALLOCATION *Allocation,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _In_reads_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Offset,
-    _In_ ULONG Length)
-{
-    PVOID tempMapping;
-    PUCHAR deviceBase;
-    ULONGLONG deviceOffset;
-    ULONGLONG physAddr;
-    PHYSICAL_ADDRESS phys;
-    ULONG currentOffset;
-    ULONG remaining;
-    PUCHAR in;
-
-    deviceOffset = HalpAcpiEcamOffsetInAllocation(Allocation,
-                                                  (UCHAR)BusNumber,
-                                                  Slot.u.bits.DeviceNumber,
-                                                  Slot.u.bits.FunctionNumber,
-                                                  0);
-
-    physAddr = Allocation->BaseAddress + deviceOffset;
-    phys.QuadPart = physAddr & ~((ULONGLONG)PAGE_SIZE - 1);
-
-    tempMapping = HalpArchMapConfigSpace(phys);
-    if (!tempMapping)
-    {
-        return;
-    }
-
-    deviceBase = (PUCHAR)tempMapping + (ULONG)(physAddr - phys.QuadPart);
-
-    currentOffset = Offset;
-    remaining = Length;
-    in = Buffer;
-
-    while (remaining)
-    {
-        ULONG alignedOffset;
-        ULONG byteInDword;
-        ULONG toWrite;
-        volatile ULONG *reg;
-        ULONG dword;
-
-        alignedOffset = currentOffset & ~3u;
-        byteInDword = currentOffset & 3u;
-        toWrite = 4 - byteInDword;
-        if (toWrite > remaining)
-        {
-            toWrite = remaining;
-        }
-
-        reg = (volatile ULONG *)(deviceBase + alignedOffset);
-
-        if ((toWrite == 4) && (byteInDword == 0))
-        {
-            RtlCopyMemory(&dword, in, sizeof(ULONG));
-            WRITE_REGISTER_ULONG((PULONG)reg, dword);
-        }
-        else
-        {
-            dword = READ_REGISTER_ULONG((PULONG)reg);
-            RtlCopyMemory(((PUCHAR)&dword) + byteInDword, in, toWrite);
-            WRITE_REGISTER_ULONG((PULONG)reg, dword);
-        }
-
-        currentOffset += toWrite;
-        in += toWrite;
-        remaining -= toWrite;
-    }
-
-    HalpArchUnmapConfigSpace(tempMapping);
 }
 
 PHYSICAL_ADDRESS HalpFacsPhysicalAddress;
@@ -802,166 +614,17 @@ HaliAcpiTimerInit(IN ULONG TimerPort,
 }
 
 CODE_SEG("INIT")
-NTSTATUS
-NTAPI
-HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
+VOID
+HalpArchInitializeAcpi(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
+    _In_ PFADT Fixed)
 {
-    NTSTATUS Status;
-    PFADT Fadt;
-    ULONG TableLength;
-
-    /* Only do this once */
-    if (HalpProcessedACPIPhase0) return STATUS_SUCCESS;
-
-    /* Setup the ACPI table cache */
-    Status = HalpAcpiTableCacheInit(LoaderBlock);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    /* Grab the FADT */
-    Fadt = HalAcpiGetTable(LoaderBlock, FADT_SIGNATURE);
-    if (!Fadt)
-    {
-        /* Fail */
-        DPRINT1("HAL: Didn't find the FACP\n");
-        return STATUS_NOT_FOUND;
-    }
-
-    /* Assume typical size, otherwise whatever the descriptor table says */
-    TableLength = sizeof(FADT);
-    if (Fadt->Header.Length < sizeof(FADT)) TableLength = Fadt->Header.Length;
-
-    /* Copy it in the HAL static buffer */
-    RtlCopyMemory(&HalpFixedAcpiDescTable, Fadt, TableLength);
-
-    /* Resolve key ACPI pointers that may reside above 4GB */
-    HalpFacsPhysicalAddress = HalpAcpiSelectFadtPointer(Fadt->facs,
-                                                       Fadt->x_firmware_ctrl);
-    HalpAcpiInitializePmTimerBlock(Fadt);
-    HalpAcpiInitializePmIoBlocks(Fadt);
-
-    /* Anything special this HAL needs to do? */
-    HalpAcpiDetectMachineSpecificActions(LoaderBlock, &HalpFixedAcpiDescTable);
-
-    /* Get the debug table for KD */
-    HalpDebugPortTable = HalAcpiGetTable(LoaderBlock, DBGP_SIGNATURE);
-
-    /* Cache the PCI Express MMCONFIG information if present */
-    {
-        PHALP_ACPI_MCFG Mcfg;
-
-        HalpAcpiMcfgAllocations = NULL;
-        HalpAcpiMcfgAllocationCount = 0;
-
-        Mcfg = HalAcpiGetTable(LoaderBlock, MCFG_SIGNATURE);
-        if (Mcfg)
-        {
-            ULONG EntryBytes;
-            ULONG EntryCount;
-            ULONG Remainder;
-            if (Mcfg->Header.Length < sizeof(*Mcfg))
-            {
-                DPRINT1("HAL: ACPI MCFG length %lu is smaller than header\n",
-                        Mcfg->Header.Length);
-            }
-            else
-            {
-                EntryBytes = Mcfg->Header.Length - sizeof(*Mcfg);
-                EntryCount = EntryBytes / sizeof(HALP_ACPI_MCFG_ALLOCATION);
-                Remainder = EntryBytes % sizeof(HALP_ACPI_MCFG_ALLOCATION);
-
-                if (Remainder != 0)
-                {
-                    DPRINT1("HAL: ACPI MCFG length %lu leaves %lu leftover bytes\n",
-                            Mcfg->Header.Length,
-                            Remainder);
-                }
-
-                if (EntryCount != 0)
-                {
-                    ULONG Index;
-
-                    PHALP_ACPI_MCFG_ALLOCATION SourceAllocations;
-                    ULONG CopyCount;
-
-                    SourceAllocations =
-                        (PHALP_ACPI_MCFG_ALLOCATION)((PUCHAR)Mcfg + sizeof(*Mcfg));
-                    CopyCount = min(EntryCount, HALP_ACPI_MAX_MCFG_ALLOCATIONS);
-
-                    RtlCopyMemory(HalpAcpiMcfgAllocationStorage,
-                                  SourceAllocations,
-                                  CopyCount * sizeof(HALP_ACPI_MCFG_ALLOCATION));
-
-                    HalpAcpiMcfgAllocations = HalpAcpiMcfgAllocationStorage;
-                    HalpAcpiMcfgAllocationCount = CopyCount;
-
-                    if (EntryCount > HALP_ACPI_MAX_MCFG_ALLOCATIONS)
-                    {
-                        DPRINT1("HAL: ACPI MCFG has %lu allocations; using first %lu\n",
-                                EntryCount,
-                                CopyCount);
-                    }
-
-                    for (Index = 0; Index < CopyCount; ++Index)
-                    {
-                        const HALP_ACPI_MCFG_ALLOCATION *Allocation =
-                            &HalpAcpiMcfgAllocations[Index];
-
-                        DPRINT1("HAL: ACPI MCFG[%lu] Segment %u Buses %u-%u Base %I64x\n",
-                                Index,
-                                Allocation->PciSegment,
-                                Allocation->StartBusNumber,
-                                Allocation->EndBusNumber,
-                                Allocation->BaseAddress);
-                    }
-                }
-                else
-                {
-                    DPRINT1("HAL: ACPI MCFG present but contains no allocations\n");
-                }
-            }
-        }
-    }
-
-    /* Ensure legacy PCI handlers are ready when MMCONFIG is unavailable */
-    /* Initialize NUMA through the SRAT */
-    HalpNumaInitializeStaticConfiguration(LoaderBlock);
-
-    /* Initialize hotplug through the SRAT */
-    HalpDynamicSystemResourceConfiguration(LoaderBlock);
-    if (HalpAcpiSrat)
-    {
-        DPRINT1("Your machine has a SRAT, but NUMA/HotPlug are not supported!\n");
-    }
-
-    /* Can there be memory higher than 4GB? */
-    if (HalpMaxHotPlugMemoryAddress.HighPart >= 1)
-    {
-        /* We'll need this for DMA later */
-        HalpPhysicalMemoryMayAppearAbove4GB = TRUE;
-    }
-
-    /* Setup the ACPI timer */
+    HalpFacsPhysicalAddress = HalpAcpiSelectFadtPointer(Fixed->facs, Fixed->x_firmware_ctrl);
+    HalpAcpiInitializePmTimerBlock(Fixed);
+    HalpAcpiInitializePmIoBlocks(Fixed);
     HaliAcpiTimerInit(0, 0);
-
-    /* Don't do this again */
-    HalpProcessedACPIPhase0 = TRUE;
-
     HalpAcpiDiscoverArm64Tables(LoaderBlock);
-
-    /* Setup the boot table */
-    HalpInitBootTable(LoaderBlock);
-
-    /* Log some ACPI data */
-    HalpAcpiLogTables(Fadt);
-
-    /*
-     * Identify the ACPI HAL flavor more accurately based on architecture.
-     * This is user-visible via HalReportResourceUsage().
-     */
-    /* ARM64 always uses GIC (Generic Interrupt Controller) */
     HalName = L"ACPI ARM64-based PC";
-    /* Return success */
-    return STATUS_SUCCESS;
 }
 
 static
@@ -1017,178 +680,6 @@ ShowSize(ULONGLONG Size, PCHAR Buffer, SIZE_T BufferSize)
         HalpAppendFormatA(Buffer, BufferSize, "%I64u", Size);
     }
     HalpAppendFormatA(Buffer, BufferSize, "]");
-}
-
-static PHALP_ACPI_MCFG_ALLOCATION
-HalpAcpiFindMcfgAllocation(
-    _In_ USHORT Segment,
-    _In_ UCHAR BusNumber
-    );
-
-BOOLEAN
-NTAPI
-HalpAcpiAccessConfigEcam(
-    _In_ BOOLEAN Write,
-    _In_ USHORT Segment,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Offset,
-    _In_ ULONG Length)
-{
-    PHALP_ACPI_MCFG_ALLOCATION Allocation;
-    ULONGLONG BusCount;
-    ULONGLONG WindowLength;
-    ULONGLONG AccessOffset;
-
-    if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_NO_TABLE,
-            "HAL: PCI Express MMCONFIG unavailable because the ACPI MCFG table is missing or empty.");
-        return FALSE;
-    }
-
-    if (BusNumber > 0xFF)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_BUS_TOO_HIGH,
-            "HAL: PCI Express MMCONFIG request exceeded the maximum bus number (0xFF); using legacy configuration space.");
-        return FALSE;
-    }
-
-    if (Offset >= 0x1000)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_OFFSET_TOO_HIGH,
-            "HAL: PCI Express MMCONFIG offset went past the 4KB configuration window.");
-        return FALSE;
-    }
-
-    if (Length == 0)
-    {
-        HalpAcpiRecordEcamEvent(HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH, NULL);
-        return TRUE;
-    }
-
-    if ((ULONGLONG)Offset + Length > 0x1000)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_RANGE_OVERRUN,
-            "HAL: PCI Express MMCONFIG request crossed a 4KB boundary; reverting to legacy configuration space.");
-        return FALSE;
-    }
-
-    if (Segment == HALP_ACPI_SEGMENT_ANY)
-    {
-        HalpAcpiRecordEcamEvent(HALP_ACPI_ECAM_COVERAGE_SEGMENT_ANY, NULL);
-    }
-
-    Allocation = HalpAcpiFindMcfgAllocation(Segment, (UCHAR)BusNumber);
-    if (!Allocation)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_NO_ALLOCATION,
-            "HAL: PCI Express MMCONFIG has no allocation that covers the requested bus; using legacy configuration space.");
-        return FALSE;
-    }
-
-    BusCount = (ULONGLONG)(Allocation->EndBusNumber - Allocation->StartBusNumber + 1);
-    WindowLength = BusCount << 20;
-    if (!BusCount || !WindowLength)
-    {
-        HalpAcpiRecordEcamEvent(HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH, NULL);
-        return FALSE;
-    }
-
-    AccessOffset = HalpAcpiEcamOffsetInAllocation(Allocation,
-                                                  (UCHAR)BusNumber,
-                                                  Slot.u.bits.DeviceNumber,
-                                                  Slot.u.bits.FunctionNumber,
-                                                  Offset);
-
-    AccessOffset -= ((ULONGLONG)Allocation->StartBusNumber << 20);
-
-    if ((AccessOffset + Length) > WindowLength)
-    {
-        HalpAcpiRecordEcamEvent(
-            HALP_ACPI_ECAM_COVERAGE_RANGE_OVERRUN,
-            "HAL: PCI Express MMCONFIG request exceeded the allocation window; using legacy configuration space.");
-        return FALSE;
-    }
-
-    if (Write)
-    {
-        HalpAcpiWriteEcamBytes(Allocation,
-                               BusNumber,
-                               Slot,
-                               Buffer,
-                               Offset,
-                               Length);
-        HalpAcpiRecordEcamEvent(HALP_ACPI_ECAM_COVERAGE_USED, NULL);
-        return TRUE;
-    }
-
-    HalpAcpiReadEcamBytes(Allocation,
-                          BusNumber,
-                          Slot,
-                          Offset,
-                          Buffer,
-                          Length);
-
-    if (Allocation->PciSegment == 0 &&
-        Offset == 0 &&
-        Length >= sizeof(USHORT) &&
-        (UCHAR)BusNumber == Allocation->StartBusNumber &&
-        Slot.u.AsULONG == 0)
-    {
-        USHORT Vendor = *(UNALIGNED PUSHORT)Buffer;
-        if (Vendor == 0xFFFF || Vendor == 0x0000)
-        {
-            DPRINT1("HAL: PCI ECAM anchor vendor all-ones/zero seg=%u bus=%02lu\n",
-                    Allocation->PciSegment,
-                    BusNumber);
-            return FALSE;
-        }
-    }
-
-    HalpAcpiRecordEcamEvent(HALP_ACPI_ECAM_COVERAGE_USED, NULL);
-    return TRUE;
-}
-
-static PHALP_ACPI_MCFG_ALLOCATION
-HalpAcpiFindMcfgAllocation(
-    _In_ USHORT Segment,
-    _In_ UCHAR BusNumber)
-{
-    ULONG Index;
-
-    if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
-    {
-        return NULL;
-    }
-
-    for (Index = 0; Index < HalpAcpiMcfgAllocationCount; ++Index)
-    {
-        PHALP_ACPI_MCFG_ALLOCATION Allocation;
-
-        Allocation = &HalpAcpiMcfgAllocations[Index];
-        if ((Segment != HALP_ACPI_SEGMENT_ANY) &&
-            (Allocation->PciSegment != Segment))
-        {
-            continue;
-        }
-
-        if (BusNumber < Allocation->StartBusNumber ||
-            BusNumber > Allocation->EndBusNumber)
-        {
-            continue;
-        }
-
-        return Allocation;
-    }
-
-    return NULL;
 }
 
 ULONG
@@ -1251,31 +742,7 @@ HalpPhase0GetPciDataByOffsetArm64(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    /*
-     * ARM64 has no legacy PCI configuration mechanism (CF8/CFC ports).
-     * All PCI configuration space access must use a firmware-published
-     * memory-mapped config-space base (MCFG or ACPI root-bridge _CBA).
-     */
-    if (Length == 0)
-    {
-        return 0;
-    }
-
-    /* The early diagnostic scan is restricted to QEMU's segment zero. */
-    if (HalpArm64AccessPciConfigSpace(FALSE,
-                                      0,
-                                      Bus,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed - fill with 0xFF (device not present) */
-    RtlFillMemory(Buffer, Length, 0xFF);
-    return Length;
+    return HalpPciTransferConfig(FALSE, 0, Bus, PciSlot, Buffer, Offset, Length);
 }
 
 /* ARM64-specific Phase0 PCI config write using ECAM only */
@@ -1289,30 +756,7 @@ HalpPhase0SetPciDataByOffsetArm64(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    /*
-     * ARM64 has no legacy PCI configuration mechanism (CF8/CFC ports).
-     * All PCI configuration space access must use a firmware-published
-     * memory-mapped config-space base (MCFG or ACPI root-bridge _CBA).
-     */
-    if (Length == 0)
-    {
-        return 0;
-    }
-
-    /* Use the same explicit segment as the diagnostic reads. */
-    if (HalpArm64AccessPciConfigSpace(TRUE,
-                                      0,
-                                      Bus,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed */
-    return 0;
+    return HalpPciTransferConfig(TRUE, 0, Bus, PciSlot, Buffer, Offset, Length);
 }
 
 /*
@@ -1349,11 +793,6 @@ HalpPciDescribeGsi(
 #define HalpGetNMICrashFlag() HalpGetNMICrashFlagArm64()
 #define HalpPhase0GetPciDataByOffset HalpPhase0GetPciDataByOffsetArm64
 #define HalpPhase0SetPciDataByOffset HalpPhase0SetPciDataByOffsetArm64
-
-/* These includes provide the PCI device/vendor lookup tables */
-#define NEWLINE "\n"
-#include "pci_classes.h"
-#include "pci_vendors.h"
 
 CODE_SEG("INIT")
 static
@@ -1659,165 +1098,30 @@ HalpDebugPciDumpBusAcpi(
     IN PCI_SLOT_NUMBER PciSlot,
     IN PPCI_COMMON_CONFIG PciData)
 {
-    PCHAR p, ClassName, Boundary, SubClassName, VendorName, ProductName, SubVendorName;
-    UCHAR HeaderType;
-    ULONG Length;
-    CHAR LookupString[16] = "";
-    CHAR bSubClassName[64] = "Unknown";
-    CHAR bVendorName[64] = "";
-    CHAR bProductName[128] = "Unknown device";
-    CHAR bSubVendorName[128] = "Unknown";
-    BOOLEAN HasSubsystemIds;
-    ULONG b;
-    ULONG OriginalBar, PciBar;
+    HALP_PCI_NAMES Names;
+    UCHAR HeaderType = PciData->HeaderType & ~PCI_MULTIFUNCTION;
+    ULONG b, OriginalBar, PciBar;
 
-    HeaderType = (PciData->HeaderType & ~PCI_MULTIFUNCTION);
-    HasSubsystemIds = TRUE;
-
-    /* Isolate the class name */
-    sprintf(LookupString, "C %02x  ", PciData->BaseClass);
-    ClassName = strstr((PCHAR)ClassTable, LookupString);
-    if (ClassName)
-    {
-        /* Isolate the subclass name */
-        ClassName += strlen("C 00  ");
-        Boundary = strstr(ClassName, NEWLINE "C ");
-        sprintf(LookupString, NEWLINE "\t%02x  ", PciData->SubClass);
-        SubClassName = strstr(ClassName, LookupString);
-        if (Boundary && SubClassName > Boundary)
-        {
-            SubClassName = NULL;
-        }
-        if (!SubClassName)
-        {
-            SubClassName = ClassName;
-        }
-        else
-        {
-            SubClassName += strlen(NEWLINE "\t00  ");
-        }
-        /* Copy the subclass into our buffer */
-        p = strpbrk(SubClassName, NEWLINE);
-        if (p)
-        {
-            Length = p - SubClassName;
-            Length = min(Length, sizeof(bSubClassName) - 1);
-            strncpy(bSubClassName, SubClassName, Length);
-            bSubClassName[Length] = '\0';
-        }
-    }
-
-    /* Isolate the vendor name */
-    sprintf(LookupString, NEWLINE "%04x  ", PciData->VendorID);
-    VendorName = strstr((PCHAR)VendorTable, LookupString);
-    if (VendorName)
-    {
-        /* Copy the vendor name into our buffer */
-        VendorName += strlen(NEWLINE "0000  ");
-        p = strpbrk(VendorName, NEWLINE);
-        if (p)
-        {
-            Length = p - VendorName;
-            Length = min(Length, sizeof(bVendorName) - 1);
-            strncpy(bVendorName, VendorName, Length);
-            bVendorName[Length] = '\0';
-            p += strlen(NEWLINE);
-            while (*p == '\t' || *p == '#')
-            {
-                p = strpbrk(p, NEWLINE);
-                if (!p) break;
-                p += strlen(NEWLINE);
-            }
-            Boundary = p;
-
-            /* Isolate the product name */
-            sprintf(LookupString, "\t%04x  ", PciData->DeviceID);
-            ProductName = strstr(VendorName, LookupString);
-            if (Boundary && ProductName >= Boundary)
-            {
-                ProductName = NULL;
-            }
-            if (ProductName)
-            {
-                /* Copy the product name into our buffer */
-                ProductName += strlen("\t0000  ");
-                p = strpbrk(ProductName, NEWLINE);
-                if (p)
-                {
-                    Length = p - ProductName;
-                    Length = min(Length, sizeof(bProductName) - 1);
-                    strncpy(bProductName, ProductName, Length);
-                    bProductName[Length] = '\0';
-                    p += strlen(NEWLINE);
-                    while ((*p == '\t' && *(p + 1) == '\t') || *p == '#')
-                    {
-                        p = strpbrk(p, NEWLINE);
-                        if (!p) break;
-                        p += strlen(NEWLINE);
-                    }
-                    Boundary = p;
-            SubVendorName = NULL;
-
-            if (HeaderType == PCI_DEVICE_TYPE)
-            {
-                if ((PciData->u.type0.SubVendorID == 0) &&
-                    (PciData->u.type0.SubSystemID == 0))
-                {
-                    HasSubsystemIds = FALSE;
-                }
-
-                /* Isolate the subvendor and subsystem name */
-                if (HasSubsystemIds)
-                {
-                    sprintf(LookupString,
-                            "\t\t%04x %04x  ",
-                            PciData->u.type0.SubVendorID,
-                            PciData->u.type0.SubSystemID);
-                    SubVendorName = strstr(ProductName, LookupString);
-                    if (Boundary && SubVendorName >= Boundary)
-                    {
-                        SubVendorName = NULL;
-                    }
-                }
-            }
-            if (SubVendorName)
-            {
-                /* Copy the subvendor name into our buffer */
-                        SubVendorName += strlen("\t\t0000 0000  ");
-                        p = strpbrk(SubVendorName, NEWLINE);
-                        if (p)
-                        {
-                            Length = p - SubVendorName;
-                            Length = min(Length, sizeof(bSubVendorName) - 1);
-                            strncpy(bSubVendorName, SubVendorName, Length);
-                            bSubVendorName[Length] = '\0';
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /* Print out the device information */
+    HalpPciLookupNames(PciData, &Names);
     DbgPrint("%02x:%02x.%x %s [%02x%02x]: %s %s [%04x:%04x] (rev %02x)\n",
              BusNumber,
              PciSlot.u.bits.DeviceNumber,
              PciSlot.u.bits.FunctionNumber,
-             bSubClassName,
+             Names.Class,
              PciData->BaseClass,
              PciData->SubClass,
-             bVendorName,
-             bProductName,
+             Names.Vendor,
+             Names.Product,
              PciData->VendorID,
              PciData->DeviceID,
              PciData->RevisionID);
 
     if (HeaderType == PCI_DEVICE_TYPE)
     {
-        if (HasSubsystemIds)
+        if (PciData->u.type0.SubVendorID || PciData->u.type0.SubSystemID)
         {
             DbgPrint("\tSubsystem: %s [%04x:%04x]\n",
-                     bSubVendorName,
+                     Names.Subsystem,
                      PciData->u.type0.SubVendorID,
                      PciData->u.type0.SubSystemID);
         }
@@ -2314,27 +1618,22 @@ HalpAcpiMcfgFromDeviceTree(
 {
     static const PCSTR Compatibles[] = { "pci-host-ecam-generic", "apple,t6020-pcie", "apple,pcie" };
     FDT Fdt;
-    ULONG Node, Parent, Match, Length, FirstBus = 0, LastBus = 255, Segment, ParentCells, Unused, Entry, Flags;
-    ULONG64 Address, Size, BusAddress, CpuAddress, WindowSize;
-    const VOID *Property;
+    ULONG Node, Parent, Match, FirstBus, LastBus, Segment;
+    ULONG64 Address, Size;
+    HALP_FDT_PCI_RANGES Ranges;
+    HALP_FDT_PCI_WINDOW Window;
 
     if ((HalpAcpiMcfgAllocations && HalpAcpiMcfgAllocationCount) || !HalpArm64OpenDeviceTree(LoaderBlock, &Fdt) ||
         !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match) ||
         !FdtReadReg(&Fdt, Node, Parent, 0, &Address, &Size) || !Address)
         return;
-    Property = FdtGetProperty(&Fdt, Node, "bus-range", &Length);
-    if (Property && Length == 2 * sizeof(ULONG))
-    {
-        FirstBus = FdtReadBigEndian32(Property);
-        LastBus = FdtReadBigEndian32((const UCHAR *)Property + sizeof(ULONG));
-    }
-    if (FirstBus > LastBus || LastBus > 255 || Size < (1ULL << 20))
+    if (!HalpFdtOpenPciRanges(&Fdt, Node, Parent, &FirstBus, &LastBus, &Ranges) || Size < (1ULL << 20))
         return;
     if (Size < ((ULONG64)(LastBus - FirstBus + 1) << 20))
         LastBus = FirstBus + (ULONG)(Size >> 20) - 1;
     if (!FdtReadU32(&Fdt, Node, "linux,pci-domain", &Segment) || Segment > MAXUSHORT)
         Segment = 0;
-    HalpAcpiMcfgAllocationStorage[0].BaseAddress = Address - ((ULONG64)FirstBus << 20);
+    HalpAcpiMcfgAllocationStorage[0].BaseAddress = Address;
     HalpAcpiMcfgAllocationStorage[0].PciSegment = (USHORT)Segment;
     HalpAcpiMcfgAllocationStorage[0].StartBusNumber = (UCHAR)FirstBus;
     HalpAcpiMcfgAllocationStorage[0].EndBusNumber = (UCHAR)LastBus;
@@ -2343,28 +1642,6 @@ HalpAcpiMcfgFromDeviceTree(
     HalpAcpiMcfgAllocationCount = 1;
     DPRINT1("HAL: device tree ECAM segment %lu buses %lu-%lu at 0x%I64x\n", Segment, FirstBus, LastBus, Address);
 
-    FdtGetCellCounts(&Fdt, Parent, &ParentCells, &Unused);
-    Property = FdtGetProperty(&Fdt, Node, "ranges", &Length);
-    for (Entry = 0; Property && ParentCells <= 2 && (Entry + 1) * (5 + ParentCells) * sizeof(ULONG) <= Length &&
-         HalpArm64PciWindowCount < HALP_ARM64_MAX_PCI_WINDOWS; ++Entry)
-    {
-        ULONG Base = Entry * (5 + ParentCells);
-
-        Flags = FdtReadBigEndian32((const UCHAR *)Property + Base * sizeof(ULONG));
-        if (!FdtReadCells(Property, Length, Base + 1, 2, &BusAddress) ||
-            !FdtReadCells(Property, Length, Base + 3, ParentCells, &CpuAddress) ||
-            !FdtReadCells(Property, Length, Base + 3 + ParentCells, 2, &WindowSize))
-            break;
-        if (((Flags >> 24) & 3) == 0 || !WindowSize)
-            continue;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].Io = (((Flags >> 24) & 3) == 1);
-        HalpArm64PciWindows[HalpArm64PciWindowCount].FirstBus = FirstBus;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].LastBus = LastBus;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].BusBase = BusAddress;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].CpuBase = CpuAddress;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].Size = WindowSize;
-        HalpArm64PciWindowCount++;
-        DPRINT1("HAL: PCI buses %lu-%lu window 0x%I64x+0x%I64x at CPU 0x%I64x\n", FirstBus, LastBus, BusAddress,
-                WindowSize, CpuAddress);
-    }
+    while (HalpFdtNextPciWindow(&Ranges, &Window))
+        HalpPciAddBootWindow(FirstBus, LastBus, Window.BusAddress, Window.ParentAddress, Window.Size, Window.Io);
 }

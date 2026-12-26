@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include "../pnpio.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
 #include <devpkey.h>
@@ -367,9 +368,16 @@ PiReserveBootConfiguration(
 
     if (NT_SUCCESS(PiIrpQueryResources(DeviceNode, &BootResources)) && BootResources != NULL)
     {
+        NTSTATUS Status = IopResDbReserveBoot(DeviceNode, BootResources);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("PnP: cannot reserve boot configuration for %p (%lx)\n", DeviceNode->PhysicalDeviceObject, Status);
+            ExFreePool(BootResources);
+            return;
+        }
         DeviceNode->BootResources = BootResources;
         PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-        IopResDbReserveBoot(DeviceNode, BootResources);
     }
 }
 
@@ -1045,6 +1053,12 @@ PiAttachDeviceDrivers(
         return STATUS_SUCCESS;
     }
 
+    if (LbpWaitingForController(DeviceNode->PhysicalDeviceObject))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_WAITING_ON_DEPENDENCY);
+        return STATUS_SUCCESS;
+    }
+
     RtlZeroMemory(&List, sizeof(List));
     List.FunctionIndex = MAXULONG;
 
@@ -1065,6 +1079,17 @@ PiAttachDeviceDrivers(
         (List.FunctionIndex == MAXULONG) &&
         !(PiGetDwordValue(InstanceKey, L"Capabilities", 0) & PI_CAPABILITY_RAW_DEVICE_OK))
     {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+        ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+        if (!DeviceNode->ResourceRequirements &&
+            NT_SUCCESS(PiIrpQueryResourceRequirements(DeviceNode, &Requirements)) && Requirements)
+        {
+            ASSERT(Requirements->ListSize >= FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List));
+            DeviceNode->ResourceRequirements = Requirements;
+            PiSetDevNodeFlag(DeviceNode, DNF_RESOURCE_REQUIREMENTS_NEED_FILTERED);
+        }
+
         ConfigFlags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
 
         /* Configured with a null driver (AddService = ,2): Windows 11 leaves it down, without a problem */
