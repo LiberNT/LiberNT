@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Copy a snapshot of a file over the file, but not a file over itself
+ * PURPOSE:     CopyFileEx over the file that is copied, and without buffering
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -24,12 +24,13 @@ static const struct { PCWSTR Name; CONTENT *Of; PCWSTR Opened; } Names[] =
 };
 static OPENED Opens[4];
 static DWORD LastError;
+static ULONG Sector, ShortRead, Deletes;
 
 DWORD WINAPI GetLastError(VOID) { return LastError; }
 VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 DWORD WINAPI BaseSetLastNTError(NTSTATUS Status) { return LastError = ERROR_GEN_FAILURE; }
 BOOL WINAPI SetFileAttributesW(LPCWSTR Name, DWORD Attributes) { return TRUE; }
-BOOL WINAPI DeleteFileW(LPCWSTR Name) { HOST_CHECK(FALSE); return FALSE; }
+BOOL WINAPI DeleteFileW(LPCWSTR Name) { Deletes++; return TRUE; }
 
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
                           DWORD Flags, HANDLE Template)
@@ -100,6 +101,11 @@ NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb
                                             FS_INFORMATION_CLASS Class)
 {
     memset(Buffer, 0, Length);
+    if (Class == FileFsSizeInformation)
+    {
+        ((PFILE_FS_SIZE_INFORMATION)Buffer)->BytesPerSector = Sector;
+        return STATUS_SUCCESS;
+    }
     if (Class == FileFsDeviceInformation)
     {
         ((PFILE_FS_DEVICE_INFORMATION)Buffer)->DeviceType = FILE_DEVICE_DISK;
@@ -127,6 +133,16 @@ NTSTATUS NTAPI NtReadFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc, PVOI
     OPENED *Opened = Handle;
     ULONG Left = (ULONG)strlen(Opened->Of->Data) - Opened->At;
 
+    HOST_CHECK_MSG(Length <= 0x100000, "sector %u: a read of %u bytes into the buffer of the copy", Sector, Length);
+    HOST_CHECK_MSG(Sector == 0 || Sector <= 8 || Length % 512 == 0, "sector %u: a read of %u bytes", Sector, Length);
+    /* without buffering, a read starts on a sector */
+    if (Sector != 0 && Sector <= 8 && Opened->At % Sector != 0)
+        return STATUS_INVALID_PARAMETER;
+    if (ShortRead != 0 && Left > ShortRead)
+    {
+        Left = ShortRead;
+        ShortRead = 0;
+    }
     Iosb->Information = Length < Left ? Length : Left;
     memcpy(Buffer, Opened->Of->Data + Opened->At, Iosb->Information);
     Opened->At += (ULONG)Iosb->Information;
@@ -144,6 +160,22 @@ NTSTATUS NTAPI NtWriteFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc, PVO
     Opened->Of->Data[Opened->At] = 0;
     Iosb->Information = Length;
     return STATUS_SUCCESS;
+}
+
+static void CopyUnbuffered(ULONG BytesPerSector, ULONG First, BOOL Expected)
+{
+    BOOL Copied;
+
+    Sector = BytesPerSector;
+    ShortRead = First;
+    Deletes = 0;
+    File = (CONTENT){ 42, 7, "yesterday" };
+    Other = (CONTENT){ 43, 7, "other" };
+    Copied = CopyFileExW(L"file", L"other", NULL, NULL, NULL, COPY_FILE_NO_BUFFERING);
+    HOST_CHECK_MSG(Copied == Expected, "sector %u, first read %u: copied %d", BytesPerSector, First, Copied);
+    HOST_CHECK_MSG(!Expected || strcmp(Other.Data, File.Data) == 0, "sector %u, first read %u: the destination is '%s'",
+                   BytesPerSector, First, Other.Data);
+    HOST_CHECK_MSG(Deletes == !Expected, "sector %u, first read %u: %u deletes", BytesPerSector, First, Deletes);
 }
 
 int main(void)
@@ -178,6 +210,18 @@ int main(void)
         { L"file:s", L"other", .Copied = TRUE }, { L"other", L"file:s", .Copied = TRUE }, { L"symlink", L"other", .Copied = TRUE },
     };
     ULONG i, j;
+
+    /* the sector size is what the disk or the server says */
+    CopyUnbuffered(512, 0, TRUE);
+    CopyUnbuffered(4096, 0, TRUE);
+    CopyUnbuffered(0, 0, TRUE);
+    CopyUnbuffered(3000, 0, TRUE);
+    CopyUnbuffered(0x200000, 0, TRUE);
+    CopyUnbuffered(0xFFFFFFFF, 0, TRUE);
+    /* a read that stops between two sectors, with more of the file behind it, is not the end of the file */
+    CopyUnbuffered(4, 4, TRUE);
+    CopyUnbuffered(4, 3, FALSE);
+    Sector = ShortRead = Deletes = 0;
 
     for (i = 0; i < ARRAYSIZE(Cases); i++)
     {
