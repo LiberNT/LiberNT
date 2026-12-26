@@ -871,7 +871,8 @@ IntCloneMenuItems(PMENU Destination, PMENU Source)
          NewMenuItem->lpstr.Buffer = DesktopHeapAlloc(Destination->head.rpdesk, MenuItem->lpstr.MaximumLength);
          if (!NewMenuItem->lpstr.Buffer)
          {
-             DesktopHeapFree(Destination->head.rpdesk, NewMenuItem);
+             NewMenuItem->lpstr.MaximumLength = 0;
+             Destination->cItems = i + 1;
              break;
          }
          RtlCopyUnicodeString(&NewMenuItem->lpstr, &MenuItem->lpstr);
@@ -1195,13 +1196,10 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
       {
          UNICODE_STRING Source;
 
-         if (!NT_VERIFY(lpmii->cch <= UNICODE_STRING_MAX_CHARS))
-         {
-             return FALSE;
-         }
-
-         Source.Length = Source.MaximumLength = (USHORT)(lpmii->cch * sizeof(WCHAR));
-         Source.Buffer = lpmii->dwTypeData;
+         Source.Length = (USHORT)(min(min(lpmii->cch, lpstr->Length / sizeof(WCHAR)),
+                                      UNICODE_STRING_MAX_CHARS - 1) * sizeof(WCHAR));
+         Source.MaximumLength = Source.Length;
+         Source.Buffer = lpstr->Buffer;
 
          MenuItem->lpstr.Buffer = DesktopHeapAlloc( MenuObject->head.rpdesk, Source.Length + sizeof(WCHAR));
          if(MenuItem->lpstr.Buffer != NULL)
