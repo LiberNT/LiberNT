@@ -315,3 +315,187 @@ START_TEST(setx)
     TestFile();
     TestLocalSystem();
 }
+
+static VOID
+CheckFileCases(const TOOL_TEST *Tests, ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const TOOL_TEST *Test = &Tests[Index];
+        DWORD Result = RunTool(L"setx", Test->Arguments, NULL);
+        size_t Length = strlen(Test->Output);
+
+        ok(Result == Test->Result, "%lu: setx returned %lu, expected %lu\n", Index, Result, Test->Result);
+        ok(OutputLength == Length, "%lu: output length %lu, expected %Iu\n", Index, OutputLength, Length);
+        ok(OutputLength == Length && !memcmp(Output, Test->Output, Length), "%lu: output '%s'\n", Index, Output);
+        if (IsEnglish())
+            ok(!strcmp(Errors, Test->Errors), "%lu: errors '%s'\n", Index, Errors);
+    }
+}
+
+START_TEST(setx_file_delimiters)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/f items.txt /x", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d \"\"", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d:", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /d \"\" /x", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d \" \"", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d ,", 0, "\r\n(0,0 one)(0,1 two)(0,2 three)\r\n", "" },
+        { L"/f items.txt /x /d ,,", 0, "\r\n(0,0 one)(0,1 two)(0,2 three)\r\n", "" },
+        { L"/f items.txt /x /d", 1, "", "ERROR: Invalid syntax. Value expected for '/d'.\r\n" HINT },
+        { L"/f items.txt /x /d aaaaaaaaaaa", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d aaaaaaaaaaaa", 1, "", "ERROR: Too many delimiters specified (aaaaaaaaaaaa) ! - Maximum is 15.\r\n" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"items.txt", "one,two three\r\n");
+    EnterTestFolder(Folder);
+    CheckFileCases(Tests, ARRAYSIZE(Tests));
+
+    Result = RunTool(L"setx", VARIABLE L" /f items.txt /a 0,0 /d \"\"", NULL);
+    ok(Result == 0, "empty delimiter extraction returned %lu\n", Result);
+    if (IsEnglish())
+    {
+        ok(!strcmp(Output, "\r\nExtracted value: one,two.\r\n\r\n" SAVED), "output '%s'\n", Output);
+        ok(!Errors[0], "errors '%s'\n", Errors);
+    }
+    CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"one,two");
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
+
+static BOOL
+CreateFileBytes(PCWSTR Folder, PCWSTR Name, const BYTE *Data, DWORD Size)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Written = 0;
+    BOOL Made;
+
+    _snwprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Folder, Name);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Made = File != INVALID_HANDLE_VALUE && WriteFile(File, Data, Size, &Written, NULL) && Written == Size;
+    if (File != INVALID_HANDLE_VALUE)
+        Made = CloseHandle(File) && Made;
+    ok(Made, "cannot write %ls: %lu\n", Name, GetLastError());
+    return Made;
+}
+
+START_TEST(setx_file_encoding)
+{
+    static const BYTE Utf8[] = { 0xef, 0xbb, 0xbf, 'a', ' ', 'b', '\r', '\n', 'c', ' ', 'd' };
+    static const BYTE Utf16Le[] = { 0xff, 0xfe, 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd', 0 };
+    static const BYTE Utf16Be[] = { 0xfe, 0xff, 0, 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd' };
+    static const BYTE Utf16NoBom[] = { 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd', 0 };
+    static const TOOL_TEST Cases[] =
+    {
+        { L"/f plain.txt /x", 0, "\r\n(0,0 a)(0,1 b)\r\n(1,0 c)(1,1 d)\r\n", "" },
+        { L"/f u16n.txt /x", 0, "\r\n(0,0 a)\r\n\r\n", "" },
+    };
+    static const TOOL_TEST Encoded[] =
+    {
+        { L"/f u8.txt /x", 0, "\r\n(0,0 \x8b\xaf\xa8" "a)(0,1 b)\r\n(1,0 c)(1,1 d)\r\n", "" },
+        { L"/f u16le.txt /x", 0, "\r\n(0,0 \x98_a)\r\n\r\n", "" },
+        { L"/f u16be.txt /x", 0, "\r\n(0,0 _\x98)\r\n\r\n", "" },
+        { L"/f u8empty.txt /x", 0, "\r\n(0,0 \x8b\xaf\xa8)\r\n", "" },
+        { L"/f u16empty.txt /x", 0, "\r\n(0,0 \x98_)\r\n", "" },
+        { L"/f ansi.txt /x", 0, "\r\n(0,0 caf\x82)(0,1 na\x8b" "ve)\r\n", "" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"plain.txt", "a b\r\nc d");
+    CreateTestFile(Folder, L"ansi.txt", "caf\xe9 na\xefve\r\n");
+    if (!CreateFileBytes(Folder, L"u8.txt", Utf8, sizeof(Utf8)) ||
+        !CreateFileBytes(Folder, L"u16le.txt", Utf16Le, sizeof(Utf16Le)) ||
+        !CreateFileBytes(Folder, L"u16be.txt", Utf16Be, sizeof(Utf16Be)) ||
+        !CreateFileBytes(Folder, L"u16n.txt", Utf16NoBom, sizeof(Utf16NoBom)) ||
+        !CreateFileBytes(Folder, L"u8empty.txt", Utf8, 3) ||
+        !CreateFileBytes(Folder, L"u16empty.txt", Utf16Le, 2))
+    {
+        DeleteTestFolder(Folder);
+        return;
+    }
+
+    EnterTestFolder(Folder);
+    CheckFileCases(Cases, ARRAYSIZE(Cases));
+    if (GetACP() == 1252 && GetOEMCP() == 437)
+    {
+        CheckFileCases(Encoded, ARRAYSIZE(Encoded));
+        Result = RunTool(L"setx", VARIABLE L" /f u8.txt /a 0,0", NULL);
+        ok(Result == 0, "encoded extraction returned %lu\n", Result);
+        if (IsEnglish())
+        {
+            ok(!strcmp(Output, "\r\nExtracted value: \x8b\xaf\xa8" "a.\r\n\r\n" SAVED), "output '%s'\n", Output);
+            ok(!Errors[0], "errors '%s'\n", Errors);
+        }
+        CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"\x00ef\x00bb\x00bf" L"a");
+    }
+    else
+        skip("encoded output fixtures require ANSI code page 1252 and OEM code page 437\n");
+
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
+
+START_TEST(setx_file_eof)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/f dosend.txt /x", 0, "\r\n(0,0 first)(0,1 row)\r\n", "" },
+        { L"/f dosmid.txt /x", 0, "\r\n(0,0 one)\r\n", "" },
+        { L"/f dosonly.txt /x", 0, "\r\n", "" },
+        { L"/f dosfinal.txt /x", 0, "\r\n(0,0 one)(0,1 two)\r\n", "" },
+        { L"/f plain.txt /x", 0, "\r\n(0,0 first)(0,1 row)\r\n(1,0 second)(1,1 row)\r\n", "" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+    HKEY Key;
+    LONG Error;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"dosend.txt", "first row\r\n\x1a" "second row\r\n");
+    CreateTestFile(Folder, L"dosmid.txt", "one\x1a" "two three\r\nlast row\r\n");
+    CreateTestFile(Folder, L"dosonly.txt", "\x1a");
+    CreateTestFile(Folder, L"dosfinal.txt", "one two\x1a");
+    CreateTestFile(Folder, L"plain.txt", "first row\r\nsecond row\r\n");
+    EnterTestFolder(Folder);
+    CheckFileCases(Tests, ARRAYSIZE(Tests));
+
+    Result = RunTool(L"setx", VARIABLE L" /f dosmid.txt /a 0,0", NULL);
+    ok(Result == 0, "DOS EOF extraction returned %lu\n", Result);
+    if (IsEnglish())
+    {
+        ok(!strcmp(Output, "\r\nExtracted value: one.\r\n\r\n" SAVED), "output '%s'\n", Output);
+        ok(!Errors[0], "errors '%s'\n", Errors);
+    }
+    CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"one");
+
+    Result = RunTool(L"setx", VARIABLE L" /f dosend.txt /a 1,0", NULL);
+    ok(Result == 1, "row beyond DOS EOF returned %lu\n", Result);
+    ok(!OutputLength, "output '%s'\n", Output);
+    if (IsEnglish())
+        ok(!strcmp(Errors, "ERROR: Coordinates (1,0) do not exist.\r\n"), "errors '%s'\n", Errors);
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_SET_VALUE, &Key);
+    ok(Error == ERROR_SUCCESS, "cannot open the test value's key: %ld\n", Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegDeleteValueW(Key, VARIABLE);
+        ok(Error == ERROR_FILE_NOT_FOUND, "failed extraction left a value: %ld\n", Error);
+        RegCloseKey(Key);
+    }
+
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
