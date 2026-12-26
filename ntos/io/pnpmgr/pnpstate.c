@@ -785,7 +785,6 @@ PiCollectFunctionDriver(
     return STATUS_SUCCESS;
 }
 
-static
 HANDLE
 PiOpenDeviceClassKey(
     _In_ HANDLE InstanceKey)
