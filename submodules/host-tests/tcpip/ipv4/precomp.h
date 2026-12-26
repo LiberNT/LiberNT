@@ -70,7 +70,7 @@ VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK);
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK);
 VOID KeReleaseSpinLock(PKSPIN_LOCK, KIRQL);
 typedef int64_t LONG64;
-typedef uint64_t ULONG64, ULONGLONG, LARGE_INTEGER;
+typedef uint64_t ULONG64, *PULONG64, ULONGLONG, LARGE_INTEGER;
 typedef uint16_t USHORT, *PUSHORT;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
 typedef char CHAR, *PCHAR;
@@ -170,8 +170,21 @@ VOID LibIPInsertPacket(PVOID Context, const void *Data, ULONG Size);
 VOID Ip4SendTimeExceeded(PIP_INTERFACE If, PIP_PACKET Packet);
 VOID ICMPSendFragmentationNeeded(PIP_INTERFACE If, PIP_PACKET Packet, ULONG Mtu);
 VOID ICMPSendDestinationUnreachable(PIP_INTERFACE If, PIP_PACKET Packet, PVOID Transport, UCHAR Code, ULONG Mtu);
+#ifdef TCPIP_ECHO_TEST
+typedef UCHAR UINT8;
+typedef USHORT UINT16;
+typedef PVOID PIO_STACK_LOCATION, PTDI_CONNECTION_INFORMATION;
+typedef struct { USHORT Protocol; } *PADDRESS_FILE;
+#define NDIS_STATUS_SUCCESS STATUS_SUCCESS
+#include <icmp.h>
+ULONG Random(VOID);
+BOOLEAN RawIpReceive(PIP_INTERFACE Interface, PIP_PACKET Packet);
+NTSTATUS RawIPSendDatagram(PADDRESS_FILE File, PTDI_CONNECTION_INFORMATION Info, PCHAR Data, ULONG Size, PULONG Sent);
+VOID UDPReceiveUnreachable(PIP_INTERFACE Interface, PIP_PACKET Packet);
+#else
 #define ICMP_CODE_DU_NET_UNREACH 0
 typedef struct { UCHAR Data[8]; } ICMP_HEADER;
+#endif
 
 #define ARP_ENTRY_INVALID 2
 #define ARP_ENTRY_DYNAMIC 3

@@ -87,6 +87,15 @@ target_include_directories(tcpip_packet PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR
 target_compile_features(tcpip_packet PRIVATE c_std_11)
 add_test(NAME tcpip.packet COMMAND tcpip_packet)
 
+add_executable(tcpip_echo ipv4/echo.c "${tcpip}/ip/ipv4/input.c" "${tcpip}/ip/ipv4/destination.c"
+    "${tcpip}/ip/ipv4/icmp.c" "${tcpip}/ip/ipv4/output.c" "${tcpip}/ip/ipv4/checksum.c"
+    "${tcpip}/tcpip/chksum.c" "${core}/inet_chksum.c" "${core}/def.c")
+target_compile_definitions(tcpip_echo PRIVATE TCPIP_ECHO_TEST NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0
+    LWIP_SOCKET=0 LWIP_NETCONN=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_include_directories(tcpip_echo PRIVATE ipv4 "${tcpip}/include" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_link_libraries(tcpip_echo PRIVATE tcpip_route_common)
+add_test(NAME tcpip.echo COMMAND tcpip_echo)
+
 add_executable(tcpip_neighbor ipv4/neighbor.c "${tcpip}/ip/ipv4/neighbor.c" "${tcpip}/ip/ipv4/arp.c")
 target_include_directories(tcpip_neighbor PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
 target_compile_features(tcpip_neighbor PRIVATE c_std_11)

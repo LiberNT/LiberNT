@@ -48,9 +48,11 @@ ICMPReply(PIP_INTERFACE Interface, PIP_PACKET Request, UCHAR Type, UCHAR Code)
         (DN2H(Request->SrcAddr.Address.IPv4Address) >> 28) >= 14)
         return;
 
-    Neighbor = RouterGetRoute(&Request->SrcAddr);
+    Neighbor = RouteGetRouteToDestination(&Request->SrcAddr);
     if (!Neighbor)
         return;
+    ASSERT(Neighbor->Interface);
+    ASSERT(Neighbor->Address.Type == IP_ADDRESS_V4);
     if (IsInterfaceAddress(Interface, &Request->DstAddr))
         Source = Request->DstAddr;
     else if (!GetInterfaceSourceAddress(Neighbor->Interface, &Request->SrcAddr, &Neighbor->Address, &Source))
