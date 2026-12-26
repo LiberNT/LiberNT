@@ -94,15 +94,19 @@ BtrfsReadDosAttributes(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ UL
 }
 
 NTSTATUS
-BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes)
+BtrfsWriteDosAttributesInode(
+    _In_ PBTRFS_VCB Vcb,
+    _In_ const BTRFS_ROOT *Root,
+    _In_ ULONGLONG Inode,
+    _In_ ULONG BaseAttributes,
+    _In_ ULONG Attributes)
 {
     static const CHAR Hex[] = "0123456789abcdef";
-    PBTRFS_VCB Vcb = Fcb->Vcb;
-    PBTRFS_LIVE_ROOT Live = BtrfsLiveRoot(Vcb, Fcb->Root.Id);
-    BTRFS_KEY Key = BtrfsDosKey(Fcb->Inode);
+    PBTRFS_LIVE_ROOT Live = BtrfsLiveRoot(Vcb, Root->Id);
+    BTRFS_KEY Key = BtrfsDosKey(Inode);
     BTRFS_PATH Path;
     const UCHAR *Data = NULL;
-    ULONG Size = 0, Offset = 0, Length = 0, Value = Fcb->Attributes, Index;
+    ULONG Size = 0, Offset = 0, Length = 0, Value = BaseAttributes, Index;
     ULONG RecordSize = BTRFS_DIR_ITEM_FIXED_SIZE + sizeof(DosName) - 1 + 10;
     PBTRFS_DIR_ITEM Record;
     PUCHAR Buffer;
@@ -111,7 +115,7 @@ BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes)
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->TreeLock));
     if (Live == NULL) return STATUS_FILE_CORRUPT_ERROR;
 
-    Status = BtrfsSearch(Vcb, &Fcb->Root, &Key, &Path);
+    Status = BtrfsSearch(Vcb, Root, &Key, &Path);
     if (NT_SUCCESS(Status) && BtrfsCompareKeys(&BtrfsPathItem(&Path)->Key, &Key) == 0)
     {
         ULONG Stored;
@@ -156,4 +160,10 @@ BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes)
         Status = BtrfsInsertItem(Vcb, Live, &Key, Buffer, RecordSize, NULL);
     ExFreePoolWithTag(Buffer, TAG_BTRFS);
     return Status;
+}
+
+NTSTATUS
+BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes)
+{
+    return BtrfsWriteDosAttributesInode(Fcb->Vcb, &Fcb->Root, Fcb->Inode, Fcb->Attributes, Attributes);
 }

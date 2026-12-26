@@ -298,6 +298,7 @@ VOID BtrfsFreeDirEntry(_Inout_ PBTRFS_DIR_ENTRY Entry);
 
 NTSTATUS BtrfsReadDosAttributes(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes);
 NTSTATUS BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes);
+NTSTATUS BtrfsWriteDosAttributesInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _In_ ULONG BaseAttributes, _In_ ULONG Attributes);
 ULONG BtrfsInodeAttributes(_In_ const BTRFS_INODE_ITEM *Item, _In_opt_ PCUNICODE_STRING Name, _Out_opt_ PULONG ReparseTag);
 LARGE_INTEGER BtrfsTime(_In_ const BTRFS_TIME *Time);
 ULONGLONG BtrfsFileId(_In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode);
@@ -405,7 +406,7 @@ NTSTATUS BtrfsWriteLogical(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Logical, _In_read
 
 /* modify.c */
 NTSTATUS BtrfsWriteInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _In_ const BTRFS_INODE_ITEM *Item);
-NTSTATUS BtrfsCreateEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IsDirectory, _Out_ PULONGLONG Inode);
+NTSTATUS BtrfsCreateEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IsDirectory, _In_ ULONG FileAttributes, _Out_ PULONGLONG Inode);
 NTSTATUS BtrfsUnlinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode);
 NTSTATUS BtrfsLinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode, _In_ UCHAR Type);
 NTSTATUS BtrfsWriteFileData(_In_ PBTRFS_FCB Fcb, _In_ ULONGLONG Offset, _In_reads_bytes_(Length) const UCHAR *Buffer, _In_ ULONG Length);
