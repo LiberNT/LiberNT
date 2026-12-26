@@ -48,6 +48,7 @@ int main(void)
     static DEVICE_OBJECT RootDevice;
     static DXGKRNL_MINIPORT_CONTEXT RenderContext, DisplayContext, FallbackContext;
     static DXGKRNL_ADAPTER Render, RootDisplay, Fallback;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Resource = {0};
     BOOLEAN RenderIsPost;
 
     RenderContext.IsBasicRenderAdapter = TRUE;
@@ -60,6 +61,22 @@ int main(void)
     Fallback.MiniportContext = &FallbackContext;
     Fallback.IsBasicDisplayFallback = TRUE;
     Fallback.PhysicalDeviceObject = &RootDevice;
+
+    Resource.Type = CmResourceTypeInterrupt;
+    Resource.u.Interrupt.Vector = 28;
+    Resource.u.Interrupt.Level = 5;
+    HOST_CHECK_MSG(!DxgkpIsMiniportInterrupt(&FallbackContext, &Resource),
+                   "PCI Basic Display claimed the firmware display interrupt");
+    HOST_CHECK_MSG(DxgkpIsMiniportInterrupt(&DisplayContext, &Resource),
+                   "a hardware miniport lost its line interrupt");
+    Resource.Flags = CM_RESOURCE_INTERRUPT_MESSAGE;
+    HOST_CHECK_MSG(!DxgkpIsMiniportInterrupt(&RenderContext, &Resource),
+                   "Basic Render claimed a PCI message interrupt");
+    HOST_CHECK_MSG(DxgkpIsMiniportInterrupt(&DisplayContext, &Resource),
+                   "a hardware miniport lost its message interrupt");
+    Resource.Type = CmResourceTypeMemory;
+    HOST_CHECK_MSG(!DxgkpIsMiniportInterrupt(&DisplayContext, &Resource),
+                   "a memory BAR was treated as an interrupt");
 
     RenderIsPost = DxgkpIsPostDisplayDevice(&Render);
     HOST_CHECK_MSG(!RenderIsPost, "the render-only Basic Render adapter was taken for the firmware display device");
