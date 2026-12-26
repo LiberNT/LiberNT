@@ -608,6 +608,7 @@ ExtTextOutW(
     pdcattr = GdiGetDcAttr(hdc);
     if (!(fuOptions & (ETO_GLYPH_INDEX | ETO_IGNORELANGUAGE)) &&
         (!pdcattr ||
+         (fuOptions & ETO_RTLREADING) ||
          (pdcattr->dwLayout & LAYOUT_RTL) ||
          (pdcattr->lTextAlign & TA_RTLREADING) ||
          !is_simple_ltr_text(lpString, cwc)))

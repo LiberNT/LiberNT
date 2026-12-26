@@ -1,0 +1,202 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Keep one row set per IP provider when enumeration order changes
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint32_t DWORD, ULONG, ULONG32;
+typedef uintptr_t ULONG_PTR;
+typedef void *PVOID;
+typedef size_t SIZE_T;
+typedef int BOOL, NTSTATUS, HANDLE;
+#include <tdiinfo.h>
+
+#define STATUS_SUCCESS 0
+#define STATUS_UNSUCCESSFUL (-1)
+#define NT_SUCCESS(s) ((s) >= 0)
+#define FIELD_OFFSET(t, f) offsetof(t, f)
+#define MAXDWORD UINT32_MAX
+#define MAXSIZE_T SIZE_MAX
+#define ASSERT assert
+#define TRACE(...) ((void)0)
+#define ERR(...) ((void)0)
+
+@route_types@
+@ip_route_type@
+
+static unsigned handles, buffers, snapshots, queries, allocations;
+static unsigned fail_query, fail_alloc;
+static int fail_open, fail_list, empty_list;
+static DWORD rows[2] = {1, 1};
+
+static NTSTATUS openTcpFile(HANDLE *file, DWORD access)
+{
+    if (fail_open)
+        return STATUS_UNSUCCESSFUL;
+    assert(!handles && !access);
+    *file = 1;
+    handles++;
+    return STATUS_SUCCESS;
+}
+
+static void closeTcpFile(HANDLE file)
+{
+    assert(file == 1 && handles == 1);
+    handles--;
+}
+
+static void *allocate(void *old, size_t bytes)
+{
+    void *p;
+
+    if (++allocations == fail_alloc)
+        return NULL;
+    if (!old)
+        buffers++;
+    p = realloc(old, bytes);
+    assert(p);
+    return p;
+}
+
+static void release(void *p)
+{
+    assert(p && buffers);
+    buffers--;
+    free(p);
+}
+
+#define HeapAlloc(heap, flags, bytes) allocate(NULL, bytes)
+#define HeapReAlloc(heap, flags, p, bytes) allocate(p, bytes)
+#define HeapFree(heap, flags, p) release(p)
+#define tdiFreeThingSet release
+
+static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, DWORD *count)
+{
+    TDIEntityID providers[] = {{CL_NL_ENTITY, 1}, {IF_ENTITY, 7}, {CL_NL_ENTITY, 2}};
+
+    assert(file == 1 && handles);
+    if (fail_list)
+        return STATUS_UNSUCCESSFUL;
+    if (snapshots++ % 2)
+    {
+        providers[0].tei_instance = 2;
+        providers[2].tei_instance = 1;
+    }
+    *count = empty_list ? 0 : sizeof(providers) / sizeof(providers[0]);
+    *set = malloc(sizeof(providers));
+    assert(*set);
+    buffers++;
+    memcpy(*set, providers, sizeof(providers));
+    return STATUS_SUCCESS;
+}
+
+typedef struct { DWORD dwNumRoutes; } MIB_IPSTATS;
+static NTSTATUS tdiGetMibForIpEntity(HANDLE file, TDIEntityID *entity, MIB_IPSTATS *stats)
+{
+    stats->dwNumRoutes = rows[entity->tei_instance - 1];
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS tdiGetRoutesForIpEntity(HANDLE file, TDIEntityID *entity, IPRouteEntry **set, DWORD *count)
+{
+    DWORD i, id = entity->tei_instance;
+
+    assert(file == 1 && handles && entity->tei_entity == CL_NL_ENTITY);
+    assert(id == 1 || id == 2);
+    if (++queries == fail_query)
+        return STATUS_UNSUCCESSFUL;
+    *count = rows[id - 1];
+    *set = calloc(*count ? *count : 1, sizeof(**set));
+    assert(*set);
+    buffers++;
+    for (i = 0; i < *count; i++)
+    {
+        (*set)[i].ire_dest = id * 10 + i + 1;
+        (*set)[i].ire_index = id;
+        (*set)[i].ire_mask = 100 + id;
+        (*set)[i].ire_gw = 200 + id;
+        (*set)[i].ire_metric1 = 300 + id;
+    }
+    return STATUS_SUCCESS;
+}
+
+@entities@
+@count_routes@
+@routes@
+
+static void check_table(int failure)
+{
+    DWORD i, j, index = 0;
+    RouteTable *table;
+
+    snapshots = queries = allocations = 0;
+    table = getRouteTable();
+    assert(!handles);
+    if (failure)
+    {
+        assert(!table && !buffers);
+        return;
+    }
+    assert(table && table->numRoutes == (empty_list ? 0 : rows[0] + rows[1]));
+    if (snapshots > 1 && table->numRoutes == 2)
+        fprintf(stderr, "collected %u,%u\n", table->routes[0].dest, table->routes[1].dest);
+    for (i = 1; !empty_list && i <= 2; i++)
+    {
+        for (j = 0; j < rows[i - 1]; j++)
+        {
+            RouteEntry *row;
+            assert(index < table->numRoutes);
+            row = &table->routes[index++];
+            if (row->dest != i * 10 + j + 1)
+                fprintf(stderr, "row %u: expected %u, got %u after %u snapshots\n", index, i * 10 + j + 1, row->dest, snapshots);
+            assert(row->dest == i * 10 + j + 1);
+            assert(row->mask == 100 + i && row->gateway == 200 + i);
+            assert(row->ifIndex == i && row->metric == 300 + i);
+        }
+    }
+    assert(index == table->numRoutes);
+    assert(snapshots == 1 && queries == (empty_list ? 0 : 2));
+    release(table);
+    assert(!buffers);
+}
+
+int main(void)
+{
+    check_table(0);
+    rows[0] = 0;
+    rows[1] = 3;
+    check_table(0);
+    rows[1] = 0;
+    check_table(0);
+    rows[0] = 2;
+    rows[1] = 1;
+    check_table(0);
+    empty_list = 1;
+    check_table(0);
+    fail_alloc = 1;
+    check_table(1);
+    empty_list = 0;
+    for (fail_alloc = 1; fail_alloc <= 2; fail_alloc++)
+        check_table(1);
+    fail_alloc = 0;
+    for (fail_query = 1; fail_query <= 2; fail_query++)
+        check_table(1);
+    fail_query = 0;
+    fail_list = 1;
+    check_table(1);
+    fail_list = 0;
+    fail_open = 1;
+    check_table(1);
+    fail_open = 0;
+    check_table(0);
+    return 0;
+}

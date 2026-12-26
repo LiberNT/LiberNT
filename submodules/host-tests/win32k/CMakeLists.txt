@@ -31,3 +31,11 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
+    FUNCTIONS FindBestFontFromList)
+add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
+target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.font_match_replay COMMAND font_replay)

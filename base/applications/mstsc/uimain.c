@@ -53,15 +53,15 @@ int pal_entries[256];
 
 /* Session Directory redirection */
 RD_BOOL g_redirect = False;
-char g_redirect_server[256];
+char * g_redirect_server = NULL;
 uint32 g_redirect_server_len;
-char g_redirect_domain[256];
+char * g_redirect_domain = NULL;
 uint32 g_redirect_domain_len;
-char g_redirect_username[256];
+char * g_redirect_username = NULL;
 uint32 g_redirect_username_len;
-uint8 g_redirect_lb_info[256];
+uint8 * g_redirect_lb_info = NULL;
 uint32 g_redirect_lb_info_len;
-uint8 g_redirect_cookie[256];
+uint8 * g_redirect_cookie = NULL;
 uint32 g_redirect_cookie_len;
 uint32 g_redirect_flags = 0;
 uint32 g_redirect_session_id = 0;
@@ -69,6 +69,7 @@ uint32 g_redirect_session_id = 0;
 extern int g_tcp_port_rdp;
 
 static int g_deactivated = 0;
+static int g_surface = 0;
 static uint32 g_ext_disc_reason = 0;
 
 RDP_VERSION g_rdp_version = RDP_V5;	/* Default to version 5 */
@@ -90,6 +91,7 @@ struct bitmap
   uint8 * data;
   uint32 width;
   uint32 height;
+  int Bpp;
 };
 
 /* in ui specific file eg win32.c, qt.c, df.c, ... */
@@ -147,6 +149,10 @@ ui_invalidate(int x, int y, int cx, int cy)
   {
     cx = (cx + 3) & ~3;
     data = (char *) xmalloc(cx * cy * 4);
+    if (data == 0)
+    {
+      return;
+    }
     bs_copy_box(data, x, y, cx, cy, cx * ((g_server_depth + 7) / 8));
     mi_paint_rect(data, cx, cy, x, y, cx, cy);
     xfree(data);
@@ -274,17 +280,18 @@ ui_destroy_glyph(void * glyph)
 
 /*****************************************************************************/
 void *
-ui_create_bitmap(int width, int height, uint8 * data)
+ui_create_bitmap(int width, int height, uint8 * data, int Bpp)
 {
   struct bitmap * b;
   int size;
 
-  size = width * height * ((g_server_depth + 7) / 8);
+  size = width * height * Bpp;
   b = (struct bitmap *) xmalloc(sizeof(struct bitmap));
   b->data = (uint8 *) xmalloc(size);
   memcpy(b->data, data, size);
   b->width = width;
   b->height = height;
+  b->Bpp = Bpp;
   return b;
 }
 
@@ -305,13 +312,14 @@ ui_destroy_bitmap(void * bmp)
 /*****************************************************************************/
 void
 ui_paint_bitmap(int x, int y, int cx, int cy,
-                int width, int height, uint8 * data)
+                int width, int height, uint8 * data, int Bpp)
 {
   struct bitmap b;
 
   b.width = width;
   b.height = height;
   b.data = data;
+  b.Bpp = Bpp;
   ui_memblt(12, x, y, cx, cy, &b, 0, 0);
 }
 
@@ -366,13 +374,13 @@ draw_glyph(int x, int y, void * glyph, int fgcolor)
 }
 
 /*****************************************************************************/
-#define DO_GLYPH(ttext,idx) \
+#define DO_GLYPH(ttext,idx,tlen) \
 { \
   glyph = cache_get_font(font, ttext[idx]); \
-  if (!(flags & TEXT2_IMPLICIT_X)) \
+  if (!(flags & TEXT2_IMPLICIT_X) && idx + 1 < tlen) \
   { \
     xyoffset = ttext[++idx]; \
-    if (xyoffset & 0x80) \
+    if ((xyoffset & 0x80) && idx + 2 < tlen) \
     { \
       if (flags & TEXT2_VERTICAL) \
       { \
@@ -444,12 +452,16 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
       case 0xff:
         if (i + 2 < length)
         {
-          cache_put_text(text[i + 1], text, text[i + 2]);
+          if (text[i + 2] <= i)
+          {
+            cache_put_text(text[i + 1], text, text[i + 2]);
+          }
         }
         else
         {
           error("this shouldn't be happening\n");
-          exit(1);
+          length = 0;
+          break;
         }
         /* this will move pointer from start to first character after */
         /* FF command */
@@ -458,10 +470,11 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         i = 0;
         break;
       case 0xfe:
-        entry = cache_get_text(text[i + 1]);
-        if (entry != NULL)
+        entry = (i + 1 < length) ? cache_get_text(text[i + 1]) : NULL;
+        if (entry != NULL && entry->data != NULL)
         {
-          if ((((uint8 *) (entry->data))[1] == 0) &&
+          if (i + 2 < length && entry->size > 1 &&
+                              (((uint8 *) (entry->data))[1] == 0) &&
                               (!(flags & TEXT2_IMPLICIT_X)))
           {
             if (flags & TEXT2_VERTICAL)
@@ -475,7 +488,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
           }
           for (j = 0; j < entry->size; j++)
           {
-            DO_GLYPH(((uint8 *) (entry->data)), j);
+            DO_GLYPH(((uint8 *) (entry->data)), j, entry->size);
           }
         }
         if (i + 2 < length)
@@ -484,7 +497,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         }
         else
         {
-          i += 2;
+          i = length;
         }
         length -= i;
         /* this will move pointer from start to first character after */
@@ -493,7 +506,7 @@ ui_draw_text(uint8 font, uint8 flags, uint8 opcode, int mixmode,
         i = 0;
         break;
       default:
-        DO_GLYPH(text, i);
+        DO_GLYPH(text, i, length);
         i++;
         break;
     }
@@ -551,6 +564,10 @@ ui_memblt(uint8 opcode, int x, int y, int cx, int cy,
   struct bitmap* b;
 
   b = (struct bitmap*)src;
+  if (b->Bpp != (g_server_depth + 7) / 8)
+  {
+    return;
+  }
   bs_memblt(opcode, x, y, cx, cy, b->data, b->width, b->height,
             srcx, srcy);
   ui_invalidate(x, y, cx, cy);
@@ -650,6 +667,11 @@ ui_set_modifier_state(int code)
 void
 ui_resize_window(void)
 {
+  if (g_surface && !bs_init(g_width, g_height, g_server_depth))
+  {
+    error("no memory for a %dx%dx%d desktop\n", g_width, g_height, g_server_depth);
+    g_network_error = True;
+  }
 }
 
 /*****************************************************************************/
@@ -744,7 +766,7 @@ xrealloc(void * in, size_t size)
 
 /*****************************************************************************/
 void *
-xmalloc(int size)
+xmalloc(size_t size)
 {
   if (size < 1)
   {
@@ -964,7 +986,11 @@ ui_main(void)
     return 0;
   }
   /* init backingstore */
-  bs_init(g_width, g_height, g_server_depth);
+  if (!bs_init(g_width, g_height, g_server_depth))
+  {
+    return 0;
+  }
+  g_surface = 1;
   /* create the window */
   if (!mi_create_window())
   {

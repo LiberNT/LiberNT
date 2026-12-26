@@ -19,7 +19,8 @@ list(APPEND SOURCE
     cmdStop.c
     cmdUse.c
     cmdUser.c
-    net.h)
+    net.h
+    startwait.h)
 
 add_executable(net ${SOURCE} net.rc)
 add_pch(net net.h SOURCE)

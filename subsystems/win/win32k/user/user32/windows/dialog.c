@@ -913,10 +913,17 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             /* We convert the size to pixels and then make it -ve.  This works
              * for both +ve and -ve template.pointSize */
             int pixels = MulDiv(template.pointSize, GetDeviceCaps(dc , LOGPIXELSY), 72);
+            LPCWSTR faceName = template.faceName;
+
+            if (template.dialogEx && (template.style & DS_SHELLFONT) == DS_SHELLFONT &&
+                !lstrcmpiW(faceName, L"MS Shell Dlg"))
+            {
+                faceName = L"MS Shell Dlg 2";
+            }
             hUserFont = CreateFontW( -pixels, 0, 0, 0, template.weight,
                                               template.italic, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
                                               PROOF_QUALITY, FF_DONTCARE,
-                                              template.faceName );
+                                              faceName );
         }
 
         if (hUserFont)

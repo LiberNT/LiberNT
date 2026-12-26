@@ -10,6 +10,7 @@
 #include <shdispid.h>
 #include <strsafe.h>
 #include <shellutils.h>
+#include <versionhelpers.h>
 
 static const PCWSTR FileNames[] = { L"a.txt", L"b.txt", L"c.txt" };
 
@@ -176,6 +177,125 @@ TestSelectItem(IFolderView *View, IShellFolder *Folder)
     ok_int(SelectedCount(View), 1);
 }
 
+static VOID
+TestProfileChanges(IFolderView *View, PCWSTR Directory)
+{
+    WCHAR Name[64], Path[MAX_PATH];
+    GUID Id;
+    CComPtr<IShellFolder> Folder;
+    HRESULT hr = View->GetFolder(IID_PPV_ARG(IShellFolder, &Folder));
+    ok_hex(hr, S_OK);
+    if (!Folder)
+        return;
+
+    hr = CoCreateGuid(&Id);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    StringFromGUID2(Id, Name, _countof(Name));
+    StringCchCatW(Name, _countof(Name), L".txt");
+    hr = StringCchPrintfW(Path, _countof(Path), L"%s\\%s", Directory, Name);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Profile file creation failed, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    CloseHandle(File);
+
+    PIDLIST_ABSOLUTE Item = ILCreateFromPathW(Path);
+    ok(Item != NULL, "No PIDL for the profile file\n");
+    if (Item)
+    {
+        SHChangeNotify(SHCNE_CREATE, SHCNF_IDLIST | SHCNF_FLUSH, Item, NULL);
+        int Index = FindItem(View, Folder, Name);
+        if (IsReactOS())
+            ok(Index >= 0, "Profile file missing after create notification\n");
+        else
+            trace("Profile file index immediately after create: %d\n", Index);
+    }
+
+    BOOL Deleted = DeleteFileW(Path);
+    ok(Deleted, "Profile file deletion failed, error %lu\n", GetLastError());
+    if (Item && Deleted)
+    {
+        SHChangeNotify(SHCNE_DELETE, SHCNF_IDLIST | SHCNF_FLUSH, Item, NULL);
+        int Count = 0;
+        ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
+        int Index = FindItem(View, Folder, Name);
+        if (IsReactOS())
+            ok_int(Index, -1);
+        else
+            trace("Profile file index immediately after delete: %d\n", Index);
+    }
+    ILFree(Item);
+}
+
+static VOID
+TestProfileView()
+{
+    CHostBrowser Browser;
+    PIDLIST_ABSOLUTE Root = NULL, Profile = NULL, Parent = NULL;
+    IShellFolder *Folder = NULL;
+    IShellView *ShellView = NULL;
+    IFolderView *View = NULL;
+    IPersistFolder2 *Persist = NULL;
+    FOLDERSETTINGS Settings = { FVM_DETAILS, 0 };
+    RECT rc = { 0, 0, 300, 200 };
+    HWND Window = NULL;
+
+    WCHAR Path[MAX_PATH];
+    HRESULT hr = SHParseDisplayName(L"::{59031a47-3f72-44a7-89c5-5595fe6b30ee}", NULL, &Root, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, SHGFP_TYPE_CURRENT, Path);
+    if (SUCCEEDED(hr))
+        hr = SHParseDisplayName(Path, NULL, &Profile, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHBindToObject(NULL, Root, NULL, IID_PPV_ARGS(&Folder));
+    if (SUCCEEDED(hr))
+    {
+        CComPtr<IPersistFolder2> Outer;
+        PIDLIST_ABSOLUTE Current = NULL;
+        HRESULT Result = Folder->QueryInterface(IID_PPV_ARG(IPersistFolder2, &Outer));
+        if (SUCCEEDED(Result))
+            Result = Outer->GetCurFolder(&Current);
+        ok_hex(Result, S_OK);
+        ok(Current && ILIsEqual(Current, Root), "Outer folder lost its namespace root\n");
+        ILFree(Current);
+        hr = Folder->CreateViewObject(Browser.m_hwnd, IID_PPV_ARGS(&ShellView));
+    }
+    if (SUCCEEDED(hr))
+        hr = ShellView->CreateViewWindow(NULL, &Settings, &Browser, &rc, &Window);
+    if (SUCCEEDED(hr))
+        hr = ShellView->QueryInterface(IID_PPV_ARGS(&View));
+    if (SUCCEEDED(hr))
+        hr = View->GetFolder(IID_PPV_ARGS(&Persist));
+    if (SUCCEEDED(hr))
+        hr = Persist->GetCurFolder(&Parent);
+    ok_hex(hr, S_OK);
+    ok(Parent != NULL, "View returned a null parent\n");
+    if (Parent)
+        ok(ILIsEqual(Parent, Profile), "View uses a different parent from profile notifications\n");
+    if (SUCCEEDED(hr) && View && Parent)
+        TestProfileChanges(View, Path);
+    ILFree(Parent);
+    if (Persist)
+        Persist->Release();
+    if (View)
+        View->Release();
+    if (Window)
+        ShellView->DestroyViewWindow();
+    if (ShellView)
+        ShellView->Release();
+    if (Folder)
+        Folder->Release();
+    ILFree(Profile);
+    ILFree(Root);
+}
+
+
 START_TEST(FolderViewSelectItem)
 {
     WCHAR Dir[MAX_PATH], Path[MAX_PATH];
@@ -280,5 +400,6 @@ START_TEST(FolderViewSelectItem)
         DeleteFileW(Path);
     }
     RemoveDirectoryW(Dir);
+    TestProfileView();
     CoUninitialize();
 }

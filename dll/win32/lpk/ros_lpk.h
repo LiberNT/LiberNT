@@ -10,6 +10,7 @@
 #define _LPK_H
 
 #include <stdarg.h>
+#include <math.h>
 
 #define WIN32_NO_STATUS
 #include <windef.h>

@@ -267,13 +267,88 @@ TreeNextArgument(
     return Argument;
 }
 
+static BOOL
+TreeParseArguments(
+    _Inout_ PWSTR Cursor,
+    _Out_ PCWSTR *Argument)
+{
+    enum { Files, Ascii, Help };
+    struct
+    {
+        PCWSTR Name;
+        BOOL Present;
+        PCWSTR Malformed;
+    } Options[] = { { L"/F" }, { L"/A" }, { L"/?" } };
+    PCWSTR Invalid = NULL;
+    PWSTR Token;
+    UINT i;
+
+    *Argument = NULL;
+    TreeNextArgument(&Cursor);
+    while ((Token = TreeNextArgument(&Cursor)) != NULL)
+    {
+        if (Token[0] == L'/')
+        {
+            for (i = 0; i < _countof(Options); i++)
+            {
+                if (_wcsnicmp(Token, Options[i].Name, 2) == 0)
+                    break;
+            }
+
+            if (i < _countof(Options) && !Token[2] && !Options[i].Present)
+                Options[i].Present = TRUE;
+            else if (i < _countof(Options) && !Options[i].Malformed)
+                Options[i].Malformed = Token;
+            else if (!Invalid)
+                Invalid = Token;
+            else
+            {
+                TreeMessage(IDS_TOO_MANY_PARAMETERS, Token);
+                return FALSE;
+            }
+        }
+        else if (*Argument != NULL)
+        {
+            TreeMessage(IDS_TOO_MANY_PARAMETERS, Token);
+            return FALSE;
+        }
+        else
+        {
+            *Argument = Token;
+        }
+    }
+
+    /* Windows reports unknown switches first, then format errors in /F, /A, /? order. */
+    if (Invalid)
+    {
+        TreeMessage(IDS_INVALID_SWITCH, Invalid);
+        return FALSE;
+    }
+    for (i = 0; i < _countof(Options); i++)
+    {
+        if (Options[i].Malformed)
+        {
+            TreeMessage(IDS_PARAMETER_FORMAT, Options[i].Malformed);
+            return FALSE;
+        }
+    }
+    if (Options[Help].Present)
+    {
+        TreeMessage(IDS_USAGE);
+        return FALSE;
+    }
+    TreeShowFiles = Options[Files].Present;
+    TreeGlyphs = Options[Ascii].Present ? &TreeAsciiGlyphs : &TreeUnicodeGlyphs;
+    return TRUE;
+}
+
 int
 wmain(
     int argc,
     WCHAR *argv[])
 {
-    PCWSTR Argument = NULL;
-    PWSTR Path, Prefix, CommandLine, Cursor, Token;
+    PCWSTR Argument;
+    PWSTR Path, Prefix, CommandLine;
     WCHAR Root[MAX_PATH], Label[MAX_PATH + 1], Display[MAX_PATH + 3], FileSystem[MAX_PATH + 1];
     DWORD Mode, Serial = 0, Attributes, Length;
     BOOL CdfsRoot;
@@ -288,41 +363,10 @@ wmain(
     if (CommandLine == NULL)
         return 1;
     wcscpy(CommandLine, GetCommandLineW());
-    Cursor = CommandLine;
-    TreeNextArgument(&Cursor);
-
-    while ((Token = TreeNextArgument(&Cursor)) != NULL)
+    if (!TreeParseArguments(CommandLine, &Argument))
     {
-        if (Token[0] == L'/')
-        {
-            if (_wcsicmp(Token, L"/F") == 0)
-            {
-                TreeShowFiles = TRUE;
-            }
-            else if (_wcsicmp(Token, L"/A") == 0)
-            {
-                TreeGlyphs = &TreeAsciiGlyphs;
-            }
-            else if (wcscmp(Token, L"/?") == 0)
-            {
-                TreeMessage(IDS_USAGE);
-                return 0;
-            }
-            else
-            {
-                TreeMessage(IDS_INVALID_SWITCH, Token);
-                return 0;
-            }
-        }
-        else if (Argument != NULL)
-        {
-            TreeMessage(IDS_TOO_MANY_PARAMETERS, Token);
-            return 0;
-        }
-        else
-        {
-            Argument = Token;
-        }
+        HeapFree(GetProcessHeap(), 0, CommandLine);
+        return 0;
     }
 
     Path = HeapAlloc(GetProcessHeap(), 0, TREE_PATH_CHARS * sizeof(WCHAR));

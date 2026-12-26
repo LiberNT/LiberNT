@@ -131,6 +131,7 @@ extern void func_ServiceWait(void);
 extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
 extern void func_CredProtect(void);
+extern void func_SddlNullAcl(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
@@ -262,6 +263,7 @@ const struct test winetest_testlist[] =
     { "TraceEnable", func_TraceEnable },
     { "TraceQueryInformation", func_TraceQueryInformation },
     { "CredProtect", func_CredProtect },
+    { "SddlNullAcl", func_SddlNullAcl },
     { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
 };

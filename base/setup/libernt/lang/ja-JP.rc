@@ -490,6 +490,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT Update"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT の新しいバージョンを確認しています。"
     IDS_UPDATE_CHECKING "更新プログラムを確認しています..."
+    IDS_UPDATE_UNKNOWNBUILD "インストール済みのビルド番号が不明なため、LiberNT は更新プログラムを確認できません。"
     IDS_UPDATE_UPTODATE "LiberNT は最新の状態です (ビルド %lu)。"
     IDS_UPDATE_CHECKFAILED "更新プログラムを確認できませんでした (エラー 0x%08lx)。ネットワーク接続を確認して、後でもう一度お試しください。"
     IDS_UPDATE_TITLE "LiberNT の更新プログラムを利用できます"

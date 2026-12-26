@@ -79,8 +79,8 @@ BEGIN
     RTEXT "日期：", IDC_STATIC, 275, 30, 55, 10
     RTEXT "WHQL 签名：", IDC_STATIC, 275, 40, 55, 10
     RTEXT "DDI 版本：", IDC_STATIC, 262, 50, 68, 10
-    RTEXT "Feature Levels:", IDC_STATIC, 262, 60, 68, 10
-    RTEXT "Driver Model:", IDC_STATIC, 262, 70, 68, 10
+    RTEXT "功能级别：", IDC_STATIC, 262, 60, 68, 10
+    RTEXT "驱动程序模型：", IDC_STATIC, 262, 70, 68, 10
     EDITTEXT IDC_STATIC_ADAPTER_DRIVER, 335, 10, 120, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
     EDITTEXT IDC_STATIC_ADAPTER_VERSION, 335, 20, 120, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
     EDITTEXT IDC_STATIC_ADAPTER_DATE, 335, 30, 120, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
@@ -249,11 +249,11 @@ BEGIN
     IDS_FORMAT_ADAPTER_MEM "%u MB"
     IDS_FORMAT_ADAPTER_MODE "%d x %d（%u bit）（%uHz）"
     IDS_OPTION_NO "否"
-    IDS_D3DTEST_BENCHMARK "%s: %lu.%lu frames per second (%u frames in %lu ms)"
-    IDS_D3DTEST_FAILED "%s: the test failed at %S (0x%08lX)"
-    IDS_DDTEST_WINDOWED "DirectDraw in a window"
-    IDS_DDTEST_FULLSCREEN "DirectDraw in full screen"
-    IDS_OS_VERSION "%s %s (%d.%d, Build %d)"
+    IDS_D3DTEST_BENCHMARK "%s: %lu.%lu 帧/秒（%u 帧，用时 %lu 毫秒）"
+    IDS_D3DTEST_FAILED "%s：测试在 %S 处失败（0x%08lX）"
+    IDS_DDTEST_WINDOWED "窗口模式 DirectDraw"
+    IDS_DDTEST_FULLSCREEN "全屏 DirectDraw"
+    IDS_OS_VERSION "%s %s（%d.%d，内部版本 %d）"
     IDS_DMUSIC_DESC "描述"
     IDS_DMUSIC_TYPE "类型"
     IDS_DMUSIC_KERNEL "内核模式"

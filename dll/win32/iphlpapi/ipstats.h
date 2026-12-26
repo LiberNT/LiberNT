@@ -58,8 +58,6 @@ DWORD getUDPStats(HANDLE tcpFile, MIB_UDPSTATS *stats);
 
 /* Route table functions */
 
-DWORD getNumRoutes(void);
-
 /* Minimalist route entry, only has the fields I can actually fill in.  How
  * these map to the different windows route data structures is up to you.
  */

@@ -14,19 +14,18 @@
 #include <ntfs_linux.h>
 
 static PNtfsVolume Volume;
-static bool InjectArrayAllocationFailure;
+static size_t FailAllocationSize;
 static unsigned ArrayAllocationFailures;
 
 extern "C" void* __real_NtfsAllocatePoolWithTag(POOL_TYPE PoolType, size_t Size, ULONG Tag);
 extern "C" void*
 __wrap_NtfsAllocatePoolWithTag(POOL_TYPE PoolType, size_t Size, ULONG Tag)
 {
-    if (InjectArrayAllocationFailure &&
-        Size == 8 * sizeof(ULONGLONG) &&
+    if (FailAllocationSize && Size == FailAllocationSize &&
         Tag == (ULONG)'$MFT')
     {
         ++ArrayAllocationFailures;
-        InjectArrayAllocationFailure = false;
+        FailAllocationSize = 0;
         return nullptr;
     }
     return __real_NtfsAllocatePoolWithTag(PoolType, Size, Tag);
@@ -247,20 +246,25 @@ main(int argc, char** argv)
     std::printf("target spans %u extension records over %u named streams\n", Extents, StreamCount);
     NtfsFileRecordDestroy(File);
 
-    InjectArrayAllocationFailure = true;
-    NTSTATUS InjectedStatus = DeleteStatus(Target);
-    if (InjectedStatus != STATUS_INSUFFICIENT_RESOURCES)
+    /* Fail the reference array, then the scratch space for record pointers. */
+    for (size_t Size : {8 * sizeof(ULONGLONG), Extents * sizeof(PNtfsFileRecord)})
     {
-        std::fprintf(stderr, "extent_teardown: injected-delete status 0x%lx, extents %u\n",
-                     (unsigned long)InjectedStatus, Extents);
-        std::exit(1);
+        FailAllocationSize = Size;
+        ArrayAllocationFailures = 0;
+        NTSTATUS InjectedStatus = DeleteStatus(Target);
+        if (InjectedStatus != STATUS_INSUFFICIENT_RESOURCES)
+        {
+            std::fprintf(stderr, "extent_teardown: injected-delete status 0x%lx, extents %u\n",
+                         (unsigned long)InjectedStatus, Extents);
+            std::exit(1);
+        }
+        Check(ArrayAllocationFailures == 1, "extent-array allocation injection did not fire");
+        File = TryLookup(Target);
+        Check(File != nullptr, "allocation failure removed the file name");
+        NtfsFileRecordDestroy(File);
+        Check(CountExtentsOffline(ImageFd, TargetReference, ImageLength) == Extents,
+              "allocation failure partially tore down extension records");
     }
-    Check(ArrayAllocationFailures == 1, "extent-array allocation injection did not fire");
-    File = TryLookup(Target);
-    Check(File != nullptr, "allocation failure removed the file name");
-    NtfsFileRecordDestroy(File);
-    Check(CountExtentsOffline(ImageFd, TargetReference, ImageLength) == Extents,
-          "allocation failure partially tore down extension records");
 
     Delete(Target);
     Check(TryLookup(Target) == nullptr, "the file is gone after the delete");

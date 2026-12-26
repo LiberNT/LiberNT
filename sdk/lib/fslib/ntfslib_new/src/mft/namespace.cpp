@@ -1189,10 +1189,23 @@ struct ExtentReferenceCollection
     PULONGLONG References = NULL;
     ULONG Count = 0;
 
+    PFileRecord* Records = NULL;
+
+    /* Reserve scratch space before unlinking. Count is bounded by the
+       ULONGLONG array already allocated for the references. */
+    NTSTATUS AllocateRecords()
+    {
+        if (!Count)
+            return STATUS_SUCCESS;
+
+        Records = new(PagedPool, TAG_MFT) PFileRecord[Count];
+        return Records ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     ~ExtentReferenceCollection()
     {
-        if (References)
-            delete[] References;
+        delete[] Records;
+        delete[] References;
     }
 };
 }
@@ -1307,6 +1320,8 @@ MasterFileTable::DeleteChild(
             Child,
             &Extents.References,
             &Extents.Count);
+        if (NT_SUCCESS(Status))
+            Status = Extents.AllocateRecords();
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -1387,6 +1402,7 @@ MasterFileTable::DeleteChild(
         ChildReference,
         RecordDeleted,
         Extents.References,
+        Extents.Records,
         Extents.Count);
 }
 
@@ -1396,6 +1412,7 @@ MasterFileTable::ReleaseFileRecordSet(
     _In_ ULONGLONG FileReference,
     _Out_opt_ PBOOLEAN RecordDeleted,
     _In_reads_opt_(ExtentCount) PULONGLONG ExtentReferences,
+    _Out_opt_ PFileRecord* Extents,
     _In_ ULONG ExtentCount)
 {
     PDataRun ReleaseRuns = NULL;
@@ -1407,7 +1424,7 @@ MasterFileTable::ReleaseFileRecordSet(
     NTSTATUS Status;
 
     ASSERT(File != NULL);
-    ASSERT(ExtentCount == 0 || ExtentReferences != NULL);
+    ASSERT(ExtentCount == 0 || (ExtentReferences && Extents));
 
     HasObjectId = NT_SUCCESS(File->ReadObjectId(&ObjectId));
 
@@ -1432,16 +1449,24 @@ MasterFileTable::ReleaseFileRecordSet(
          NT_SUCCESS(Status) && Index < ExtentCount;
          Index++)
     {
-        PFileRecord Extent =
+        Extents[Index] =
             File->GetExtentRecord(
                 ExtentReferences[Index]);
-
-        Status = Extent
-            ? DeallocateExtensionFileRecord(Extent)
-            : STATUS_FILE_CORRUPT_ERROR;
+        if (!Extents[Index])
+            Status = STATUS_FILE_CORRUPT_ERROR;
     }
+    /* The runs to release hold the attribute list too. */
+    File->ForgetAttributeListRuns();
+    /* The base record goes first: no file may name a record that is free. */
     if (NT_SUCCESS(Status))
         Status = DeallocateBaseFileRecord(File);
+    for (ULONG Index = 0;
+         NT_SUCCESS(Status) && Index < ExtentCount;
+         Index++)
+    {
+        Status = DeallocateExtensionFileRecord(
+            Extents[Index]);
+    }
     if (NT_SUCCESS(Status))
     {
         if (RecordDeleted)
@@ -1525,6 +1550,8 @@ MasterFileTable::DeleteUnlinkedFile(
             File,
             &Extents.References,
             &Extents.Count);
+        if (NT_SUCCESS(Status))
+            Status = Extents.AllocateRecords();
     }
     if (NT_SUCCESS(Status))
     {
@@ -1533,6 +1560,7 @@ MasterFileTable::DeleteUnlinkedFile(
             FileReference,
             RecordDeleted,
             Extents.References,
+            Extents.Records,
             Extents.Count);
     }
     delete File;

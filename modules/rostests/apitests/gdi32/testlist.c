@@ -27,12 +27,15 @@ extern void func_CreateIconIndirect(void);
 extern void func_CreatePen(void);
 extern void func_CreateRectRgn(void);
 extern void func_DPtoLP(void);
+extern void func_DrawTextShortcut(void);
 extern void func_EngAcquireSemaphore(void);
 extern void func_EngCreateSemaphore(void);
 extern void func_EngReleaseSemaphore(void);
 extern void func_EnumFontFamilies(void);
 extern void func_FontFolder(void);
 extern void func_FontLinkBaseline(void);
+extern void func_FontFallback(void);
+extern void func_FontFallbackModes(void);
 extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
@@ -70,6 +73,7 @@ extern void func_GetStockObject(void);
 extern void func_GetTextExtentExPoint(void);
 extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
+extern void func_ItemizeSpaces(void);
 extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
 extern void func_MaskBlt(void);
@@ -102,6 +106,7 @@ extern void func_SetPixel(void);
 extern void func_SetSysColors(void);
 extern void func_SetWindowExtEx(void);
 extern void func_SetWorldTransform(void);
+extern void func_TextReadingOrder(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
@@ -137,12 +142,15 @@ const struct test winetest_testlist[] =
     { "CreatePen", func_CreatePen },
     { "CreateRectRgn", func_CreateRectRgn },
     { "DPtoLP", func_DPtoLP },
+    { "DrawTextShortcut", func_DrawTextShortcut },
     { "EngAcquireSemaphore", func_EngAcquireSemaphore },
     { "EngCreateSemaphore", func_EngCreateSemaphore },
     { "EngReleaseSemaphore", func_EngReleaseSemaphore },
     { "EnumFontFamilies", func_EnumFontFamilies },
     { "FontFolder", func_FontFolder },
     { "FontLinkBaseline", func_FontLinkBaseline },
+    { "FontFallback", func_FontFallback },
+    { "FontFallbackModes", func_FontFallbackModes },
     { "FontLinkCjk", func_FontLinkCjk },
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
@@ -180,6 +188,7 @@ const struct test winetest_testlist[] =
     { "GetTextExtentExPoint", func_GetTextExtentExPoint },
     { "GetTextMetrics", func_GetTextMetrics },
     { "GetTextFace", func_GetTextFace },
+    { "ItemizeSpaces", func_ItemizeSpaces },
     { "LPtoDP", func_LPtoDP },
     { "LongFamilyName", func_LongFamilyName },
     { "MaskBlt", func_MaskBlt },
@@ -212,6 +221,7 @@ const struct test winetest_testlist[] =
     { "SetSysColors", func_SetSysColors },
     { "SetWindowExtEx", func_SetWindowExtEx },
     { "SetWorldTransform", func_SetWorldTransform },
+    { "TextReadingOrder", func_TextReadingOrder },
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
