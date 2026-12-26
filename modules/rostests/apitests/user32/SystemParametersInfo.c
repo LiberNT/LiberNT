@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <winreg.h>
+#include <winnls.h>
 
 static HWND hWnd1, hWnd2;
 
@@ -443,4 +444,55 @@ START_TEST(SystemParametersInfo)
     DestroyWindow(hWnd1);
     DestroyWindow(hWnd2);
     UnregisterClassW(L"sysparamstest", 0);
+}
+
+typedef struct
+{
+    HIGHCONTRASTW Wide;
+    HIGHCONTRASTA Ansi;
+} CONTRAST_SCHEMES;
+
+static DWORD WINAPI
+QueryContrastSchemes(void *Parameter)
+{
+    CONTRAST_SCHEMES *Schemes = Parameter;
+
+    Schemes->Wide.cbSize = sizeof(Schemes->Wide);
+    Schemes->Ansi.cbSize = sizeof(Schemes->Ansi);
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(Schemes->Wide), &Schemes->Wide, 0) &&
+           SystemParametersInfoA(SPI_GETHIGHCONTRAST, sizeof(Schemes->Ansi), &Schemes->Ansi, 0);
+}
+
+START_TEST(HighContrastScheme)
+{
+    static CONTRAST_SCHEMES Other;
+    CONTRAST_SCHEMES First = {0}, Again = {0};
+    CHAR Name[MAX_PATH * 4];
+    DWORD Result = 0;
+    HANDLE Thread;
+
+    ok(QueryContrastSchemes(&First), "Initial contrast queries failed\n");
+    ok(First.Wide.lpszDefaultScheme && First.Ansi.lpszDefaultScheme, "Missing scheme name\n");
+    if (!First.Wide.lpszDefaultScheme || !First.Ansi.lpszDefaultScheme)
+        return;
+    ok(WideCharToMultiByte(CP_ACP, 0, First.Wide.lpszDefaultScheme, -1, Name, sizeof(Name), NULL, NULL) &&
+       !strcmp(Name, First.Ansi.lpszDefaultScheme), "ANSI and Unicode scheme names differ\n");
+    ok(First.Wide.dwFlags == First.Ansi.dwFlags, "ANSI and Unicode flags differ\n");
+
+    ok(QueryContrastSchemes(&Again), "Repeated contrast queries failed\n");
+    ok(First.Wide.lpszDefaultScheme == Again.Wide.lpszDefaultScheme, "New Unicode buffer on repeat\n");
+    ok(First.Ansi.lpszDefaultScheme == Again.Ansi.lpszDefaultScheme, "New ANSI buffer on repeat\n");
+
+    Thread = CreateThread(NULL, 0, QueryContrastSchemes, &Other, 0, NULL);
+    ok(Thread != NULL, "Cannot start contrast query thread\n");
+    if (!Thread)
+        return;
+    WaitForSingleObject(Thread, INFINITE);
+    GetExitCodeThread(Thread, &Result);
+    CloseHandle(Thread);
+    ok(Result == TRUE, "Worker contrast queries failed\n");
+    if (Result != TRUE)
+        return;
+    ok(First.Wide.lpszDefaultScheme == Other.Wide.lpszDefaultScheme, "Unicode buffer is thread-local\n");
+    ok(First.Ansi.lpszDefaultScheme == Other.Ansi.lpszDefaultScheme, "ANSI buffer is thread-local\n");
 }

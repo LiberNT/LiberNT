@@ -267,6 +267,7 @@ extern void func_ShowWindow(void);
 extern void func_SwitchDesktopActivate(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
+extern void func_HighContrastScheme(void);
 extern void func_SystemParametersInfo(void);
 extern void func_SystemTimerDispatch(void);
 extern void func_WorkAreaMaximized(void);
@@ -565,6 +566,7 @@ const struct test winetest_testlist[] =
     { "SystemMenu", func_SystemMenu },
     { "SystemMenuDestroy", func_SystemMenuDestroy },
     { "SwissCapsLock", func_SwissCapsLock },
+    { "HighContrastScheme", func_HighContrastScheme },
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "SystemTimerDispatch", func_SystemTimerDispatch },
     { "WorkAreaMaximized", func_WorkAreaMaximized },

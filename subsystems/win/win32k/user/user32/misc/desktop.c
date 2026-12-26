@@ -296,30 +296,42 @@ BOOL WINAPI SetDeskWallpaper(LPCSTR filename)
 	return SystemParametersInfoA(SPI_SETDESKWALLPAPER,0,(PVOID)filename,TRUE);
 }
 
+/* Windows reuses one scheme buffer per encoding across calls and threads. */
+static RTL_SRWLOCK HighContrastLock = RTL_SRWLOCK_INIT;
+static WCHAR HighContrastSchemeW[MAX_PATH];
+static CHAR HighContrastSchemeA[MAX_PATH * 4];
+
+static BOOL
+QueryHighContrast(UINT uiParam, UINT fWinIni, HIGHCONTRASTW *Request, WCHAR *Scheme)
+{
+    Request->cbSize = sizeof(*Request);
+    Request->dwFlags = 0;
+    Request->lpszDefaultScheme = Scheme;
+    Scheme[0] = UNICODE_NULL;
+    if (!NtUserSystemParametersInfo(SPI_GETHIGHCONTRAST, uiParam, Request, fWinIni))
+        return FALSE;
+    Scheme[MAX_PATH - 1] = UNICODE_NULL;
+    return TRUE;
+}
+
 static BOOL
 GetHighContrastW(UINT uiParam, LPHIGHCONTRASTW HighContrast, UINT fWinIni)
 {
     HIGHCONTRASTW Request;
     WCHAR Scheme[MAX_PATH];
-    SIZE_T Size;
-    LPWSTR Copy;
 
     if (!HighContrast || HighContrast->cbSize != sizeof(HIGHCONTRASTW))
         return NtUserSystemParametersInfo(SPI_GETHIGHCONTRAST, uiParam, HighContrast, fWinIni);
-    Request.cbSize = sizeof(Request);
-    Request.dwFlags = 0;
-    Request.lpszDefaultScheme = Scheme;
-    Scheme[0] = UNICODE_NULL;
-    if (!NtUserSystemParametersInfo(SPI_GETHIGHCONTRAST, uiParam, &Request, fWinIni))
+    if (!QueryHighContrast(uiParam, fWinIni, &Request, Scheme))
         return FALSE;
-    Scheme[MAX_PATH - 1] = UNICODE_NULL;
-    Size = (wcslen(Scheme) + 1) * sizeof(WCHAR);
-    Copy = LocalAlloc(LMEM_FIXED, Size);
-    if (!Copy)
-        return FALSE;
-    RtlCopyMemory(Copy, Scheme, Size);
+
+    RtlAcquireSRWLockExclusive(&HighContrastLock);
+    if (wcscmp(HighContrastSchemeW, Scheme))
+        RtlCopyMemory(HighContrastSchemeW, Scheme, (wcslen(Scheme) + 1) * sizeof(WCHAR));
+    RtlReleaseSRWLockExclusive(&HighContrastLock);
+
     HighContrast->dwFlags = Request.dwFlags;
-    HighContrast->lpszDefaultScheme = Copy;
+    HighContrast->lpszDefaultScheme = HighContrastSchemeW;
     return TRUE;
 }
 
@@ -620,28 +632,28 @@ RealSystemParametersInfoA(UINT uiAction,
       {
           LPHIGHCONTRASTA HighContrast = (LPHIGHCONTRASTA)pvParam;
           HIGHCONTRASTW Wide;
-          UNICODE_STRING Scheme;
-          ANSI_STRING AnsiScheme;
+          WCHAR Scheme[MAX_PATH];
+          CHAR AnsiScheme[sizeof(HighContrastSchemeA)];
+          int Length;
 
           if (!HighContrast || HighContrast->cbSize != sizeof(HIGHCONTRASTA))
           {
               SetLastError(ERROR_INVALID_PARAMETER);
               return FALSE;
           }
-          Wide.cbSize = sizeof(Wide);
-          if (!GetHighContrastW(sizeof(Wide), &Wide, fWinIni))
+          if (!QueryHighContrast(sizeof(Wide), fWinIni, &Wide, Scheme))
               return FALSE;
-          RtlInitUnicodeString(&Scheme, Wide.lpszDefaultScheme);
-          AnsiScheme.Length = 0;
-          AnsiScheme.MaximumLength = (USHORT)RtlUnicodeStringToAnsiSize(&Scheme);
-          AnsiScheme.Buffer = LocalAlloc(LMEM_FIXED, AnsiScheme.MaximumLength);
-          if (AnsiScheme.Buffer)
-              RtlUnicodeStringToAnsiString(&AnsiScheme, &Scheme, FALSE);
-          LocalFree(Wide.lpszDefaultScheme);
-          if (!AnsiScheme.Buffer)
+          Length = WideCharToMultiByte(CP_ACP, 0, Scheme, -1, AnsiScheme, sizeof(AnsiScheme), NULL, NULL);
+          if (!Length)
               return FALSE;
+
+          RtlAcquireSRWLockExclusive(&HighContrastLock);
+          if (strcmp(HighContrastSchemeA, AnsiScheme))
+              RtlCopyMemory(HighContrastSchemeA, AnsiScheme, Length);
+          RtlReleaseSRWLockExclusive(&HighContrastLock);
+
           HighContrast->dwFlags = Wide.dwFlags;
-          HighContrast->lpszDefaultScheme = AnsiScheme.Buffer;
+          HighContrast->lpszDefaultScheme = HighContrastSchemeA;
           return TRUE;
       }
 

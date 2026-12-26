@@ -114,8 +114,6 @@ Theme::Update(HWND hwnd)
 
     m_HighContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
                      (contrast.dwFlags & HCF_HIGHCONTRASTON);
-    if (contrast.lpszDefaultScheme)
-        LocalFree(contrast.lpszDefaultScheme);
     window = GetSysColor(COLOR_WINDOW);
     m_HighContrastDark = GetRValue(window) * 299 + GetGValue(window) * 587 + GetBValue(window) * 114 < 128000;
     m_Dark = m_DarkPreference >= 0 ? m_DarkPreference != 0 : m_FollowSystem ? m_HighContrastDark : !light;
