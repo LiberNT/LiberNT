@@ -59,6 +59,9 @@ struct ifproxy
     IID iid;                 /* interface ID (RO) */
     IRpcProxyBuffer *proxy;  /* interface proxy (RO) */
     ULONG refs;              /* imported (public) references (LOCK) */
+#ifdef __LIBERNT__
+    BOOL pending;
+#endif
     IRpcChannelBuffer *chan; /* channel to object (CS parent->cs) */
 };
 
@@ -1294,6 +1297,9 @@ HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid,
 static HRESULT proxy_manager_get_remunknown(struct proxy_manager * This, IRemUnknown **remunk);
 static void proxy_manager_destroy(struct proxy_manager * This);
 static HRESULT proxy_manager_find_ifproxy(struct proxy_manager * This, REFIID riid, struct ifproxy ** ifproxy_found);
+#ifdef __LIBERNT__
+static HRESULT proxy_manager_copy_ipid(struct proxy_manager *This, IPID *ipid);
+#endif
 static HRESULT proxy_manager_query_local_interface(struct proxy_manager * This, REFIID riid, void ** ppv);
 
 static HRESULT WINAPI ClientIdentity_QueryInterface(IMultiQI * iface, REFIID riid, void ** ppv)
@@ -1391,11 +1397,20 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
         IRemUnknown *remunk;
         HRESULT hr;
         IPID *ipid;
+#ifdef __LIBERNT__
+        IPID first_ipid;
+#endif
 
         /* get the ipid of the first entry */
         /* FIXME: should we implement ClientIdentity on the ifproxies instead
          * of the proxy_manager so we use the correct ipid here? */
+#ifdef __LIBERNT__
+        ipid = &first_ipid;
+        hr = proxy_manager_copy_ipid(This, ipid);
+        if (hr == S_OK)
+#else
         ipid = &LIST_ENTRY(list_head(&This->interfaces), struct ifproxy, entry)->stdobjref.ipid;
+#endif
 
         /* get IRemUnknown proxy so we can communicate with the remote object */
         hr = proxy_manager_get_remunknown(This, &remunk);
@@ -1611,11 +1626,20 @@ static HRESULT WINAPI Proxy_MarshalInterface(
         IPID *ipid;
         REMQIRESULT *qiresults = NULL;
         IID iid = *riid;
+#ifdef __LIBERNT__
+        IPID first_ipid;
+#endif
 
         /* get the ipid of the first entry */
         /* FIXME: should we implement ClientIdentity on the ifproxies instead
          * of the proxy_manager so we use the correct ipid here? */
+#ifdef __LIBERNT__
+        ipid = &first_ipid;
+        hr = proxy_manager_copy_ipid(This, ipid);
+        if (hr == S_OK)
+#else
         ipid = &LIST_ENTRY(list_head(&This->interfaces), struct ifproxy, entry)->stdobjref.ipid;
+#endif
 
         /* get IRemUnknown proxy so we can communicate with the remote object */
         hr = proxy_manager_get_remunknown(This, &remunk);
@@ -1899,6 +1923,9 @@ static HRESULT WINAPI ProxyCliSec_CopyProxy(IClientSecurity *iface,
         hr = proxy_manager_create_ifproxy(This, &source->stdobjref, &source->iid, chan, &copy);
     if (hr == S_OK)
     {
+        EnterCriticalSection(&This->cs);
+        copy->pending = FALSE;
+        LeaveCriticalSection(&This->cs);
         *ppCopy = copy->iface;
         IUnknown_AddRef(*ppCopy);
     }
@@ -2112,7 +2139,12 @@ static HRESULT ifproxy_get_public_ref(struct ifproxy * This)
             if (hr == S_OK && hrref == S_OK)
                 InterlockedExchangeAdd((LONG *)&This->refs, NORMALEXTREFS);
             else
+            {
                 ERR("IRemUnknown_RemAddRef returned with %#lx, hrref = %#lx\n", hr, hrref);
+#ifdef __LIBERNT__
+                if (SUCCEEDED(hr)) hr = FAILED(hrref) ? hrref : E_FAIL;
+#endif
+            }
         }
     }
     ReleaseMutex(This->parent->remoting_mutex);
@@ -2463,6 +2495,9 @@ static HRESULT proxy_manager_create_ifproxy(
     ifproxy->iid = *riid;
     ifproxy->refs = 0;
     ifproxy->proxy = NULL;
+#ifdef __LIBERNT__
+    ifproxy->pending = TRUE;
+#endif
 
     assert(channel);
     ifproxy->chan = channel; /* FIXME: we should take the binding strings and construct the channel in this function */
@@ -2521,7 +2556,11 @@ static HRESULT proxy_manager_find_ifproxy(struct proxy_manager * This, REFIID ri
     EnterCriticalSection(&This->cs);
     LIST_FOR_EACH_ENTRY(ifproxy, &This->interfaces, struct ifproxy, entry)
     {
+#ifdef __LIBERNT__
+        if (!ifproxy->pending && IsEqualIID(riid, &ifproxy->iid))
+#else
         if (IsEqualIID(riid, &ifproxy->iid))
+#endif
         {
             *ifproxy_found = ifproxy;
             hr = S_OK;
@@ -2532,6 +2571,28 @@ static HRESULT proxy_manager_find_ifproxy(struct proxy_manager * This, REFIID ri
 
     return hr;
 }
+
+#ifdef __LIBERNT__
+static HRESULT proxy_manager_copy_ipid(struct proxy_manager *This, IPID *ipid)
+{
+    HRESULT hr = CO_E_OBJNOTCONNECTED;
+    struct ifproxy *ifproxy;
+
+    EnterCriticalSection(&This->cs);
+    LIST_FOR_EACH_ENTRY(ifproxy, &This->interfaces, struct ifproxy, entry)
+    {
+        if (!ifproxy->pending)
+        {
+            *ipid = ifproxy->stdobjref.ipid;
+            hr = S_OK;
+            break;
+        }
+    }
+    LeaveCriticalSection(&This->cs);
+
+    return hr;
+}
+#endif
 
 static void proxy_manager_disconnect(struct proxy_manager * This)
 {
@@ -3002,6 +3063,9 @@ HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHC
     if (hr == S_OK)
     {
         struct ifproxy * ifproxy;
+#ifdef __LIBERNT__
+        BOOL created = FALSE;
+#endif
 
         proxy_manager_set_context(proxy_manager, dest_context, dest_context_data);
 
@@ -3014,6 +3078,9 @@ HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHC
                     proxy_manager->dest_context_data, &chanbuf, apt);
             if (hr == S_OK)
                 hr = proxy_manager_create_ifproxy(proxy_manager, stdobjref, riid, chanbuf, &ifproxy);
+#ifdef __LIBERNT__
+            created = hr == S_OK;
+#endif
         }
         else
             IUnknown_AddRef((IUnknown *)ifproxy->iface);
@@ -3041,8 +3108,30 @@ HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHC
             InterlockedExchangeAdd((LONG *)&ifproxy->refs, stdobjref->cPublicRefs);
             /* get at least one external reference to the object to keep it alive */
             hr = ifproxy_get_public_ref(ifproxy);
+#ifdef __LIBERNT__
+            if (hr != S_OK)
+            {
+                IUnknown_Release((IUnknown *)ifproxy->iface);
+                if (created)
+                {
+                    EnterCriticalSection(&proxy_manager->cs);
+                    list_remove(&ifproxy->entry);
+                    list_init(&ifproxy->entry);
+                    LeaveCriticalSection(&proxy_manager->cs);
+                    ifproxy_destroy(ifproxy);
+                }
+                if (SUCCEEDED(hr)) hr = CO_E_OBJNOTCONNECTED;
+            }
+            else if (created)
+            {
+                EnterCriticalSection(&proxy_manager->cs);
+                ifproxy->pending = FALSE;
+                LeaveCriticalSection(&proxy_manager->cs);
+            }
+#else
             if (FAILED(hr))
                 ifproxy_destroy(ifproxy);
+#endif
         }
 
         if (hr == S_OK)
