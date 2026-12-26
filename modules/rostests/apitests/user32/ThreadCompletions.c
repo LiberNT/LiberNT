@@ -12,12 +12,11 @@
 #include <ndk/iofuncs.h>
 #include <ndk/rtlfuncs.h>
 
-#define TEB_DISPATCHER_RECORD   0x9E8
 #define WM_ASK                  (WM_APP + 3)
 #define WM_ANSWER               (WM_APP + 4)
 
 static HANDLE (WINAPI *pInitThreadCompletions)(HWND, DWORD *);
-static ULONG_PTR (WINAPI *pDrainThreadCompletions)(HWND, PVOID, ULONG);
+static ULONG_PTR (WINAPI *pDrainThreadCompletions)(HWND);
 static ULONG_PTR (WINAPI *pScheduleDispatchNotification)(HWND);
 static NTSTATUS (NTAPI *pNtSetIoCompletion)(HANDLE, PVOID, PVOID, NTSTATUS, ULONG_PTR);
 static NTSTATUS (NTAPI *pNtRemoveIoCompletion)(HANDLE, PVOID *, PVOID *, PIO_STATUS_BLOCK, PLARGE_INTEGER);
@@ -28,21 +27,43 @@ static HWND Window, Other, Foreign;
 static HANDLE Port;
 static char Events[4096];
 
-typedef struct
-{
-    PVOID Callback;
-    PSINGLE_LIST_ENTRY List;
-    ULONG_PTR Unused[14];
-} RECORD;
+/* A 32-bit thread of a 64-bit system keeps its record in its 64-bit TEB, with pointers of 64 bits */
+static BOOL Wide;
+static PVOID Slot;
+static ULONG64 Record[16];
+static ULONG64 Nodes[6][8];
 
-typedef struct
+static ULONG64 ReadPointer(const void *Address, UINT Index)
 {
-    SINGLE_LIST_ENTRY Entry;
-    ULONG_PTR Data[7];
-} NODE;
+    return Wide ? ((const ULONG64 *)Address)[Index] : ((const ULONG *)Address)[Index];
+}
 
-static RECORD Record;
-static NODE Nodes[6];
+static void WritePointer(void *Address, UINT Index, ULONG64 Value)
+{
+    if (Wide)
+        ((ULONG64 *)Address)[Index] = Value;
+    else
+        ((ULONG *)Address)[Index] = (ULONG)Value;
+}
+
+static ULONG64 SetRecord(ULONG64 Value)
+{
+    ULONG64 Old = ReadPointer(Slot, 0);
+
+    WritePointer(Slot, 0, Value);
+    return Old;
+}
+
+static void FindSlot(void)
+{
+    PTEB Teb = NtCurrentTeb();
+    BYTE *Base = (BYTE *)Teb;
+
+    Wide = sizeof(PVOID) == sizeof(ULONG64) || Teb->WowTebOffset != 0;
+    if (sizeof(PVOID) == sizeof(ULONG))
+        Base += Teb->WowTebOffset;
+    Slot = Base + (Wide ? 0x9E8 : 0x7C0);
+}
 
 static void Log(const char *Format, ...)
 {
@@ -86,7 +107,7 @@ static void Drain(void)
     ULONG_PTR Result;
 
     SetLastError(0xbeef);
-    Result = pDrainThreadCompletions(Window, NULL, 0);
+    Result = pDrainThreadCompletions(Window);
     ok(Result == 1, "the drain returned %Ix\n", (UINT_PTR)Result);
     ok(GetLastError() == 0xbeef, "error %lu\n", GetLastError());
 }
@@ -99,7 +120,7 @@ static void Remove(void)
     PVOID Key, Apc;
 
     while (pNtRemoveIoCompletion(Port, &Key, &Apc, &Block, &Now) == STATUS_SUCCESS)
-        Log("left(%I64x,%I64x) ", (ULONG64)(ULONG_PTR)Key, (ULONG64)(ULONG_PTR)Apc);
+        Log("left(%I64x,%I64x) ", (ULONG64)(LONG_PTR)Key, (ULONG64)(LONG_PTR)Apc);
 }
 
 static void Peek(void)
@@ -125,18 +146,18 @@ static void Get(void)
 
 static void List(void)
 {
-    PSINGLE_LIST_ENTRY Entry;
+    ULONG64 Entry;
     UINT Count = 0;
 
     Log("list");
-    for (Entry = Record.List; Entry && Count++ < 8; Entry = Entry->Next)
-        Log(":%d", (int)(CONTAINING_RECORD(Entry, NODE, Entry) - Nodes));
+    for (Entry = ReadPointer(Record, 1); Entry && Count++ < 8; Entry = ReadPointer((PVOID)(ULONG_PTR)Entry, 0))
+        Log(":%d", (int)((Entry - (ULONG_PTR)Nodes) / sizeof(Nodes[0])));
     Log(" ");
 }
 
 static void Clear(void)
 {
-    Record.List = NULL;
+    WritePointer(Record, 1, 0);
     memset(Nodes, 0, sizeof(Nodes));
 }
 
@@ -152,9 +173,8 @@ static void WINAPI RecordCallback(ULONG_PTR a, ULONG_PTR b, PVOID c)
 
 static void Test_NoRecord(void)
 {
-    PVOID *Slot = (PVOID *)((BYTE *)NtCurrentTeb() + TEB_DISPATCHER_RECORD), Old = *Slot;
+    ULONG64 Old = SetRecord(0);
 
-    *Slot = NULL;
     Drain();
     Events[0] = 0;
     Set(0x111, 0);
@@ -200,7 +220,7 @@ static void Test_NoRecord(void)
     Remove();
     CheckEvents("proc60(8,221) left(2,222) left(0,ffffffff80000001) ");
 
-    *Slot = Old;
+    SetRecord(Old);
 }
 
 static void Test_WaitPackets(void)
@@ -233,11 +253,11 @@ static void Test_WaitPackets(void)
 
 static void Test_Record(void)
 {
-    PVOID *Slot = (PVOID *)((BYTE *)NtCurrentTeb() + TEB_DISPATCHER_RECORD), Old = *Slot;
+    ULONG64 Old;
 
-    Record.Callback = RecordCallback;
-    Record.List = NULL;
-    *Slot = &Record;
+    WritePointer(Record, 0, (ULONG_PTR)RecordCallback);
+    WritePointer(Record, 1, 0);
+    Old = SetRecord((ULONG_PTR)Record);
     Clear();
     Drain();
     Events[0] = 0;
@@ -314,26 +334,26 @@ static void Test_Record(void)
     CheckEvents("list:2:0 ");
     Clear();
 
-    *Slot = (PVOID)0x10;
+    SetRecord(0x10);
     SetNode(0);
     Drain();
     Peek();
     CheckEvents("proc60(3,0) ");
-    *Slot = &Record;
+    SetRecord((ULONG_PTR)Record);
     List();
     CheckEvents("list ");
 
-    Record.Callback = NULL;
+    WritePointer(Record, 0, 0);
     SetNode(0);
     Drain();
     List();
     Peek();
     CheckEvents("list:0 ");
-    Record.Callback = RecordCallback;
+    WritePointer(Record, 0, (ULONG_PTR)RecordCallback);
     Clear();
 
     Test_WaitPackets();
-    *Slot = Old;
+    SetRecord(Old);
     Drain();
     Events[0] = 0;
 }
@@ -456,11 +476,10 @@ static void Test_DrainingCalls(void)
         { WAIT, QS_SENDMESSAGE, 0, TRUE },
         { WAIT, QS_ALLINPUT, MWMO_INPUTAVAILABLE, TRUE },
     };
-    PVOID *Slot = (PVOID *)((BYTE *)NtCurrentTeb() + TEB_DISPATCHER_RECORD), Old = *Slot;
+    ULONG64 Old = SetRecord(0);
     UINT i, j;
     MSG Msg;
 
-    *Slot = NULL;
     Drain();
     Peek();
     Events[0] = 0;
@@ -490,7 +509,7 @@ static void Test_DrainingCalls(void)
             winetest_pop_context();
         }
     }
-    *Slot = Old;
+    SetRecord(Old);
 }
 
 static DWORD WINAPI ForeignThread(PVOID Ready)
@@ -513,11 +532,10 @@ static DWORD WINAPI CompletingThread(PVOID Parameter)
 
 static void Test_Waits(void)
 {
-    PVOID *Slot = (PVOID *)((BYTE *)NtCurrentTeb() + TEB_DISPATCHER_RECORD), Old = *Slot;
+    ULONG64 Old = SetRecord(0);
     HANDLE Event = CreateEventW(NULL, FALSE, FALSE, NULL), Thread;
     DWORD Result;
 
-    *Slot = NULL;
     Drain();
     Remove();
     Events[0] = 0;
@@ -578,7 +596,7 @@ static void Test_Waits(void)
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
     CloseHandle(Event);
-    *Slot = Old;
+    SetRecord(Old);
 }
 
 static void Test_Arguments(void)
@@ -595,10 +613,10 @@ static void Test_Arguments(void)
     Handle = pInitThreadCompletions(GetDesktopWindow(), &Flags);
     ok(Handle == NULL && GetLastError() == ERROR_ACCESS_DENIED, "got %p, error %lu\n", Handle, GetLastError());
     SetLastError(0xbeef);
-    Result = pDrainThreadCompletions(NULL, NULL, 0);
+    Result = pDrainThreadCompletions(NULL);
     ok(Result == 0 && GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "got %Ix, error %lu\n", (UINT_PTR)Result, GetLastError());
     SetLastError(0xbeef);
-    Result = pDrainThreadCompletions(GetDesktopWindow(), NULL, 0);
+    Result = pDrainThreadCompletions(GetDesktopWindow());
     ok(Result == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "got %Ix, error %lu\n", (UINT_PTR)Result, GetLastError());
     SetLastError(0xbeef);
     Result = pScheduleDispatchNotification(GetDesktopWindow());
@@ -620,7 +638,7 @@ static void Test_Arguments(void)
     Second = CreateWindowExW(0, L"ThreadCompletions", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
     Handle = pInitThreadCompletions(Second, &Flags);
     ok(Handle == Port, "got %p, expected %p\n", Handle, Port);
-    Result = pDrainThreadCompletions(Second, NULL, 0);
+    Result = pDrainThreadCompletions(Second);
     ok(Result == 1, "got %Ix\n", (UINT_PTR)Result);
     DestroyWindow(Second);
     Events[0] = 0;
@@ -630,11 +648,27 @@ static void Test_Arguments(void)
     CheckEvents("proc60(3,0) ");
 }
 
+static DWORD WINAPI ConvertedThread(PVOID Parameter)
+{
+    FindSlot();
+    WritePointer(Record, 0, (ULONG_PTR)RecordCallback);
+    WritePointer(Record, 1, 0);
+    SetRecord((ULONG_PTR)Record);
+    ok(IsGUIThread(TRUE) == TRUE, "error %lu\n", GetLastError());
+    ok(ReadPointer(Slot, 0) == (ULONG_PTR)Record, "the slot holds %I64x\n", ReadPointer(Slot, 0));
+    SetRecord(0);
+    CheckEvents("callback ");
+    return 0;
+}
+
 static DWORD WINAPI TestThread(PVOID Parameter)
 {
     DWORD Flags = 0xbeef;
 
+    FindSlot();
+    ok(ReadPointer(Slot, 0) == 0, "the slot holds %I64x\n", ReadPointer(Slot, 0));
     Window = CreateWindowExW(0, L"ThreadCompletions", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
+    ok(ReadPointer(Slot, 0) == 0, "the slot holds %I64x\n", ReadPointer(Slot, 0));
     Other = CreateWindowExW(0, L"ThreadCompletions", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
     ok(Window && Other, "CreateWindowEx failed, error %lu\n", GetLastError());
     Port = pInitThreadCompletions(Window, &Flags);
@@ -673,6 +707,9 @@ START_TEST(ThreadCompletions)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"ThreadCompletions";
     ok(RegisterClassW(&Class) != 0, "RegisterClass failed, error %lu\n", GetLastError());
+    Thread = CreateThread(NULL, 0, ConvertedThread, NULL, 0, NULL);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
     Thread = CreateThread(NULL, 0, TestThread, NULL, 0, NULL);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);

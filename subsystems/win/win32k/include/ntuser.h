@@ -347,13 +347,13 @@ typedef struct _CLIENTINFO
     MSG msgDbcsCB;
     LPDWORD lpdwRegisteredClasses;
     INPUT_MESSAGE_SOURCE MsgSource;
-    ULONG Win32ClientInfo3[24];
+    ULONG Win32ClientInfo3[23];
 /* It's just a pointer reference not to be used w the structure in user space. */
     struct _PROCESSINFO *ppi;
 } CLIENTINFO, *PCLIENTINFO;
 
 /* Make sure it fits into the TEB */
-C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo));
+C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo) - sizeof(PVOID));
 
 typedef VOID (WINAPI *PFN_DISPATCHERCALLBACK)(UINT Notification, UINT Count, PVOID Context);
 
@@ -363,16 +363,20 @@ typedef struct _DISPATCHERRECORD
     SINGLE_LIST_ENTRY Completions;
 } DISPATCHERRECORD, *PDISPATCHERRECORD;
 
-#ifdef _WIN64
-
-C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo) - sizeof(PVOID));
-
 /*
  * The last slot of Win32ClientInfo belongs to the message dispatcher of the thread, which stores the address of its
- * record there. The names are private, the layout and the behavior were seen on Windows 11.
+ * record there. A 32-bit thread of a 64-bit system uses the slot and the layout of its 64-bit TEB.
+ * The names are private, the layout and the behavior were seen on Windows 11.
  */
 #define GetTebDispatcherRecord(pTeb) \
     (*(PDISPATCHERRECORD *)&(pTeb)->Win32ClientInfo[RTL_NUMBER_OF((pTeb)->Win32ClientInfo) - 1])
+
+#define TEB64_DISPATCHER_RECORD 0x9E8
+
+#ifdef _WIN64
+
+C_ASSERT(FIELD_OFFSET(TEB, Win32ClientInfo) + sizeof(((PTEB)0)->Win32ClientInfo) - sizeof(PVOID) ==
+         TEB64_DISPATCHER_RECORD);
 
 typedef struct _CALLBACKWND32
 {
@@ -420,15 +424,15 @@ typedef struct _CLIENTINFO32
     CLIENTMSG32 msgDbcsCB;
     ULONG lpdwRegisteredClasses;
     INPUT_MESSAGE_SOURCE MsgSource;
-    ULONG Win32ClientInfo3[24];
+    ULONG Win32ClientInfo3[23];
     ULONG ppi;
 } CLIENTINFO32, *PCLIENTINFO32;
 
 C_ASSERT(offsetof(CLIENTINFO32, pDeskInfo) == 0x18);
 C_ASSERT(offsetof(CLIENTINFO32, pClientThreadInfo) == 0x3c);
 C_ASSERT(offsetof(CLIENTINFO32, msgDbcsCB) == 0x6c);
-C_ASSERT(offsetof(CLIENTINFO32, ppi) == 0xf4);
-C_ASSERT(sizeof(CLIENTINFO32) == sizeof(((PTEB32)0)->Win32ClientInfo));
+C_ASSERT(offsetof(CLIENTINFO32, ppi) == 0xf0);
+C_ASSERT(sizeof(CLIENTINFO32) == sizeof(((PTEB32)0)->Win32ClientInfo) - sizeof(ULONG));
 
 #endif
 
@@ -2957,9 +2961,7 @@ NtUserInitThreadCoreMessagingIocp2(
 BOOL
 NTAPI
 NtUserDrainThreadCoreMessagingCompletions2(
-    _In_ HWND hWnd,
-    _In_opt_ PVOID Context,
-    _In_ DWORD Count);
+    _In_ HWND hWnd);
 
 #define COMPOSITION_INPUT_KINDS 5
 
@@ -3003,11 +3005,7 @@ NtCloseCompositionInputSink(
 DWORD
 NTAPI
 NtUserScheduleDispatchNotification(
-    _In_ HWND hWnd,
-    _In_ LPARAM lParam,
-    _In_ DWORD Flags,
-    _In_ DWORD Reserved,
-    _In_ DWORD Type);
+    _In_ HWND hWnd);
 
 BOOL
 NTAPI

@@ -116,20 +116,18 @@ CoreMsgWindowDestroyed(PWND Window)
     if (Item)
     {
         if (RemoveEntryList(&Item->Entry))
-            pti->pClientInfo->CI_flags &= ~CI_ROS_COMPLETIONS;
+            UserSetClientInfoFlag(pti, CI_ROS_COMPLETIONS, FALSE);
         ExFreePoolWithTag(Item, TAG_COREMSG);
     }
 }
 
-/* TODO: where a 32-bit thread keeps its record is not known */
 static PDISPATCHERRECORD
 CoreMsgGetRecord(VOID)
 {
     PDISPATCHERRECORD Record = NULL;
-#ifdef _WIN64
     PTEB Teb = NtCurrentTeb();
 
-    if (!Teb || PsGetCurrentProcessWow64Process())
+    if (!Teb)
         return NULL;
 
     _SEH2_TRY
@@ -141,7 +139,6 @@ CoreMsgGetRecord(VOID)
         Record = NULL;
     }
     _SEH2_END;
-#endif
     return Record;
 }
 
@@ -385,7 +382,7 @@ NtUserInitThreadCoreMessagingIocp2(
 
     Item->hWnd = hWnd;
     InsertTailList(&pti->CompletionWindows, &Item->Entry);
-    pti->pClientInfo->CI_flags |= CI_ROS_COMPLETIONS;
+    UserSetClientInfoFlag(pti, CI_ROS_COMPLETIONS, TRUE);
     Result = pti->hCompletionPortClient;
 
 Exit:
@@ -397,15 +394,10 @@ Exit:
 BOOL
 APIENTRY
 NtUserDrainThreadCoreMessagingCompletions2(
-    _In_ HWND hWnd,
-    _In_opt_ PVOID Context,
-    _In_ DWORD Count)
+    _In_ HWND hWnd)
 {
     PTHREADINFO pti;
     BOOL Result = FALSE;
-
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Count);
 
     UserEnterExclusive();
 
@@ -433,25 +425,15 @@ Exit:
     return Result;
 }
 
-/* TODO: the flags and the last two arguments are accepted without effect, as far as Windows 11 shows one */
 DWORD
 APIENTRY
 NtUserScheduleDispatchNotification(
-    _In_ HWND hWnd,
-    _In_ LPARAM lParam,
-    _In_ DWORD Flags,
-    _In_ DWORD Reserved,
-    _In_ DWORD Type)
+    _In_ HWND hWnd)
 {
     PCOREMSG_WINDOW Item;
     PTHREADINFO pti;
     PWND Window;
     DWORD Result = 0;
-
-    UNREFERENCED_PARAMETER(lParam);
-    UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(Reserved);
-    UNREFERENCED_PARAMETER(Type);
 
     UserEnterExclusive();
 
