@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Camera
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    100 "相机"
+    101 "正在查找相机..."
+    102 "未找到相机。请连接相机。"
+    103 "相机已停止发送视频。"
+    104 "格式(&F)"
+END
