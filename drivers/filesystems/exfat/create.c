@@ -190,6 +190,36 @@ ExFatCompleteDelete(
     }
 }
 
+/* The volume and FatFs resources still protect this newly created name. */
+static FRESULT
+ExFatSetCreationAttributes(
+    PEXFAT_VCB Vcb,
+    const TCHAR *Path,
+    FIL *File,
+    BYTE Attributes)
+{
+    FRESULT Result, Cleanup;
+
+    Result = f_chmod(Path, Attributes, AM_RDO | AM_HID | AM_SYS | AM_ARC);
+    if (Result == FR_OK)
+        return FR_OK;
+
+    /* A failed sync can leave the read-only bit on the new entry. */
+    if (File)
+        f_close(File);
+    Cleanup = f_unlink(Path);
+    if (Cleanup == FR_DENIED && (Attributes & AM_RDO) && f_chmod(Path, 0, AM_RDO) == FR_OK)
+        Cleanup = f_unlink(Path);
+    if (Cleanup != FR_OK)
+    {
+        /* The new entry may still exist. Discard both cached absence results. */
+        Vcb->NamespaceGeneration++;
+        ExFatDropDirIndexes(Vcb);
+    }
+
+    return Result;
+}
+
 NTSTATUS
 ExFatCreate(
     PDEVICE_OBJECT DeviceObject,
@@ -210,8 +240,8 @@ ExFatCreate(
     FILINFO Information;
     ACCESS_MASK DesiredAccess;
     ULONG Options;
-    ULONG Disposition;    ULONG CreateAttributes;
-
+    ULONG Disposition;
+    ULONG CreateAttributes;
     ULONG CreateInformation = 0;
     BYTE OpenMode;
     FRESULT Result;
@@ -438,13 +468,8 @@ ExFatCreate(
                 goto Failure;
             ExFatAcquireFatFs(Vcb);
             Result = f_mkdir(FatPath);
-            if (Result == FR_OK && (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
-                                                        FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)))
-            {
-                /* The creation-time attributes land with the creation, the way NTFS applies them */
-                Result = f_chmod(FatPath, ExFatNtAttributesToFat(CreateAttributes),
-                                 AM_RDO | AM_HID | AM_SYS | AM_ARC);
-            }
+            if (Result == FR_OK && ExFatNtAttributesToFat(CreateAttributes))
+                Result = ExFatSetCreationAttributes(Vcb, FatPath, NULL, ExFatNtAttributesToFat(CreateAttributes));
             ExFatReleaseFatFs(Vcb);
             if (Result != FR_OK)
             {
@@ -572,17 +597,10 @@ ExFatCreate(
             Result = Fcb ? ExFatCloseFcbFile(Fcb) : FR_OK;
             if (Result == FR_OK)
                 Result = f_open(&NewFile, FatPath, OpenMode);
-            if (Result == FR_OK && (CreateInformation == FILE_CREATED) &&
-                (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
-                                     FILE_ATTRIBUTE_SYSTEM)))
-            {
-                /* The creation-time attributes land with the creation, the way NTFS applies them.
-                   Archive needs no write: creation carries it already */
-                FRESULT ChmodResult = f_chmod(FatPath, ExFatNtAttributesToFat(CreateAttributes),
-                                              AM_RDO | AM_HID | AM_SYS | AM_ARC);
-                if (ChmodResult != FR_OK)
-                    Result = ChmodResult;
-            }
+            /* FatFs already sets archive on new files. */
+            if (Result == FR_OK && CreateInformation == FILE_CREATED &&
+                (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+                Result = ExFatSetCreationAttributes(Vcb, FatPath, &NewFile, ExFatNtAttributesToFat(CreateAttributes));
             if (Result == FR_OK)
             {
                 NewFileOpen = TRUE;
