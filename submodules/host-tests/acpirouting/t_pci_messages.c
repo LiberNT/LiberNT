@@ -5,6 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntos/bus/bus.h"
+
+static VOID WriteTable(volatile ULONG *Register, ULONG Value);
+#define WRITE_REGISTER_ULONG WriteTable
 #include "ntos/bus/message.c"
 #include "ntos/bus/pcicap.c"
 #include <hostrt.h>
@@ -22,6 +26,15 @@ static MSIX_ENTRY Table[8];
 static BOOLEAN PolicySet, RouteFails, Debugger;
 static ULONG Policy, PolicyLimit, PolicyType = REG_DWORD, PolicySize = sizeof(ULONG), References, Mapped;
 static BUS_DEVICE Device;
+
+static VOID
+WriteTable(volatile ULONG *Register, ULONG Value)
+{
+    ULONG_PTR Offset = (ULONG_PTR)Register - (ULONG_PTR)Table;
+
+    HOST_CHECK(Mapped && Offset <= sizeof(Table) - sizeof(Value) && !(Offset % sizeof(Value)));
+    __atomic_store_n(Register, Value, __ATOMIC_SEQ_CST);
+}
 
 BOOLEAN
 LbpConfig(PBUS_DEVICE Target, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write)

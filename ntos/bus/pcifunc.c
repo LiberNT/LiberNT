@@ -96,7 +96,7 @@ LbpCopyRom(PBUS_DEVICE Device, ULONG Window, PVOID Buffer, ULONG Offset, ULONG L
     PUCHAR Rom;
 
     Bus.QuadPart = (ULONGLONG)Window + Offset;
-    if (!HalTranslateBusAddress(PCIBus, Device->BusNumber, Bus, &Space, &Address) || Space)
+    if (!HalTranslateBusAddress(PCIBus, PciHalBusNumber(Device->Segment, Device->BusNumber), Bus, &Space, &Address) || Space)
         return 0;
     Rom = MmMapIoSpace(Address, Length, MmNonCached);
     if (!Rom)

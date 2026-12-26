@@ -69,16 +69,21 @@ HalpPublishPciWindows(HALP_PCI_MAP *Map)
 }
 
 static BOOLEAN
-HalpMapPciAddress(ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu, BOOLEAN MemoryMappedIo)
+HalpMapPciAddress(ULONG Number, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu, BOOLEAN MemoryMappedIo)
 {
-    const HALP_PCI_MAP *Map;
-    ULONG I;
+    const HALP_PCI_MAP *Head, *Map;
+    ULONG Segment = Number >> 8, Bus = (UCHAR)Number, I;
+    BOOLEAN Exact = Segment != 0;
 
     if (!Cpu || (Space && *Space > 1))
         return FALSE;
-    for (Map = ReadPointerAcquire(&HalpPciMaps); Map; Map = Map->Next)
+    Head = ReadPointerAcquire(&HalpPciMaps);
+    /* A bare bus number also reaches a bus that only another segment has */
+    for (Map = Head; Map && !Exact; Map = Map->Next)
+        Exact = !Map->Segment && Bus >= Map->FirstBus && Bus <= Map->LastBus;
+    for (Map = Head; Map; Map = Map->Next)
     {
-        if (Bus < Map->FirstBus || Bus > Map->LastBus)
+        if ((Exact && Segment != Map->Segment) || Bus < Map->FirstBus || Bus > Map->LastBus)
             continue;
         for (I = 0; I < Map->Count; ++I)
         {

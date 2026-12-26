@@ -28,6 +28,7 @@ C_ASSERT(FIELD_OFFSET(HALP_PCI_ROOT, ConfigBase) % sizeof(LONG64) == 0);
 
 typedef struct _HALP_PCI_WINDOW
 {
+    ULONG Segment;
     ULONG FirstBus;
     ULONG LastBus;
     ULONG64 BusBase;
@@ -120,6 +121,7 @@ HalpPciQueryRootBusRange(
 static
 BOOLEAN
 HalpInstallPciWindow(
+    _In_ ULONG Segment,
     _In_ ULONG FirstBus,
     _In_ ULONG LastBus,
     _In_ ULONGLONG BusBase,
@@ -130,6 +132,7 @@ HalpInstallPciWindow(
     LONG Index, Count = HalpPciWindowCount;
     PHALP_PCI_WINDOW Window;
 
+    ASSERT(Segment <= MAXUSHORT);
     ASSERT(FirstBus <= LastBus);
     ASSERT(LastBus <= 255);
     ASSERT(Count >= 0);
@@ -139,12 +142,13 @@ HalpInstallPciWindow(
     for (Index = 0; Index < Count; ++Index)
     {
         Window = &HalpPciWindows[Index];
-        if (Window->Io == Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
+        if (Window->Segment == Segment && Window->Io == Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
             return Window->CpuBase == CpuBase && Window->Size == Size;
     }
     if (Count >= HALP_MAX_PCI_WINDOWS)
         return FALSE;
     Window = &HalpPciWindows[Count];
+    Window->Segment = Segment;
     Window->FirstBus = FirstBus;
     Window->LastBus = LastBus;
     Window->BusBase = BusBase;
@@ -157,6 +161,7 @@ HalpInstallPciWindow(
 
 VOID
 HalpPciAddBootWindow(
+    _In_ ULONG Segment,
     _In_ ULONG FirstBus,
     _In_ ULONG LastBus,
     _In_ ULONGLONG BusBase,
@@ -165,7 +170,7 @@ HalpPciAddBootWindow(
     _In_ BOOLEAN Io)
 {
     ASSERT(ReadAcquire(&HalpPciRootCount) == 0);
-    if (!HalpInstallPciWindow(FirstBus, LastBus, BusBase, CpuBase, Size, Io))
+    if (!HalpInstallPciWindow(Segment, FirstBus, LastBus, BusBase, CpuBase, Size, Io))
         DPRINT1("HAL: Cannot register PCI window at 0x%I64x for buses %lu-%lu\n", BusBase, FirstBus, LastBus);
 }
 
@@ -270,8 +275,8 @@ HalpTranslateBusAddress(
     _Out_ PPHYSICAL_ADDRESS TranslatedAddress)
 {
     ULONG Index;
-    ULONG WindowCount;
-    BOOLEAN Io;
+    ULONG WindowCount, Segment = BusNumber >> 8;
+    BOOLEAN Io, Exact = Segment != 0;
 
     if (TranslatedAddress)
     {
@@ -286,13 +291,20 @@ HalpTranslateBusAddress(
     /* Some ARM64 firmware omits _TTP on I/O windows translated to memory. */
     if (HalpMapPciAddress(BusNumber, BusAddress, AddressSpace, TranslatedAddress, TRUE))
         return TRUE;
+    BusNumber = (UCHAR)BusNumber;
     WindowCount = ReadAcquire(&HalpPciWindowCount);
     ASSERT(WindowCount <= HALP_MAX_PCI_WINDOWS);
+    for (Index = 0; Index < WindowCount && !Exact; ++Index)
+    {
+        const HALP_PCI_WINDOW *Window = &HalpPciWindows[Index];
+
+        Exact = !Window->Segment && BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus;
+    }
     for (Index = 0; Index < WindowCount; ++Index)
     {
         const HALP_PCI_WINDOW *Window = &HalpPciWindows[Index];
 
-        if (Window->Io == Io &&
+        if ((!Exact || Window->Segment == Segment) && Window->Io == Io &&
             BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus &&
             (ULONG64)BusAddress.QuadPart >= Window->BusBase &&
             (ULONG64)BusAddress.QuadPart - Window->BusBase < Window->Size)

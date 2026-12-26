@@ -1643,5 +1643,5 @@ HalpAcpiMcfgFromDeviceTree(
     DPRINT1("HAL: device tree ECAM segment %lu buses %lu-%lu at 0x%I64x\n", Segment, FirstBus, LastBus, Address);
 
     while (HalpFdtNextPciWindow(&Ranges, &Window))
-        HalpPciAddBootWindow(FirstBus, LastBus, Window.BusAddress, Window.ParentAddress, Window.Size, Window.Io);
+        HalpPciAddBootWindow(Segment, FirstBus, LastBus, Window.BusAddress, Window.ParentAddress, Window.Size, Window.Io);
 }

@@ -9,6 +9,14 @@
 
 #include <libernt/hal/acpi_pci.h>
 
+/* PCI_SEGMENT_BUS_NUMBER in the bus number argument shared with the HAL. */
+static __inline ULONG
+PciHalBusNumber(USHORT Segment, ULONG Bus)
+{
+    ASSERT(Bus <= MAXUCHAR);
+    return ((ULONG)Segment << 8) | Bus;
+}
+
 static __inline
 ULONG
 PciHalReadConfig(

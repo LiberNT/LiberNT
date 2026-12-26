@@ -26,6 +26,7 @@ HalpPciQueryRootBusRange(
 
 VOID
 HalpPciAddBootWindow(
+    _In_ ULONG Segment,
     _In_ ULONG FirstBus,
     _In_ ULONG LastBus,
     _In_ ULONGLONG BusBase,

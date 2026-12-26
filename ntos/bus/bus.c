@@ -635,7 +635,9 @@ LbpTranslate(PVOID Context, PHYSICAL_ADDRESS Address, ULONG Length, PULONG Space
 {
     PBUS_DEVICE Device = Context;
     UNREFERENCED_PARAMETER(Length);
-    return HalTranslateBusAddress(Device->Pci ? PCIBus : Internal, Device->BusNumber, Address, Space, Cpu);
+    if (Device->Pci)
+        return HalTranslateBusAddress(PCIBus, PciHalBusNumber(Device->Segment, Device->BusNumber), Address, Space, Cpu);
+    return HalTranslateBusAddress(Internal, Device->BusNumber, Address, Space, Cpu);
 }
 
 static PDMA_ADAPTER NTAPI

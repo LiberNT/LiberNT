@@ -77,8 +77,29 @@ CompetingWriter(void)
     ULONG Io = 1;
 
     CHECK(HalpPciResolveSegment(0x80, TRUE) == 3);
-    CHECK(HalpTranslateBusAddress(PCIBus, 0x80, Address, &Io, &Result) && !Io && Result.QuadPart == 0x800010ff);
+    CHECK(HalpTranslateBusAddress(PCIBus, 0x380, Address, &Io, &Result) && !Io && Result.QuadPart == 0x800010ff);
     HalpConfigurePciRootBridge(&Second);
+}
+
+static void
+TestSegments(void)
+{
+    HAL_ACPI_PCI_WINDOW Window = {.Base = 0x1000, .Limit = 0x1fff, .Translation = 0x100000};
+    HAL_ACPI_PCI_ROOT_INFO Root = {.Windows = &Window, .WindowCount = 1};
+    PHYSICAL_ADDRESS Address = {0x1fff}, Result;
+    ULONG Space = 0;
+
+    HalpConfigurePciRootBridge(&Root);
+    Root.Segment = MAXUSHORT;
+    Window.Translation = 0x200000;
+    HalpConfigurePciRootBridge(&Root);
+    CHECK(HalTranslateBusAddress(PCIBus, 0, Address, &Space, &Result) && Result.QuadPart == 0x101fff);
+    CHECK(HalTranslateBusAddress(PCIBus, 0xffff00, Address, &Space, &Result) && Result.QuadPart == 0x201fff);
+    CHECK(HalTranslateBusAddress(PCIBus, 0x100, Address, &Space, &Result) && Result.QuadPart == Address.QuadPart);
+    Address.QuadPart = 0x4000;
+    CHECK(HalTranslateBusAddress(PCIBus, 0, Address, &Space, &Result) && Result.QuadPart == 0x2000);
+    CHECK(HalTranslateBusAddress(PCIBus, 0xffff00, Address, &Space, &Result) && Result.QuadPart == Address.QuadPart);
+    CHECK(HalTranslateBusAddress(PCIBus, 0x900, Address, &Space, &Result) && Result.QuadPart == 0x9000);
 }
 
 int main(void)
@@ -91,9 +112,19 @@ int main(void)
     ULONGLONG Base;
 
     CHECK(!HalpPciQueryRootBusRange(&Min, &Max) && !Min && !Max);
-    HalpPciAddBootWindow(0, 0x7f, 0x4000, 0x2000, 0x2000, FALSE);
-    HalpPciAddBootWindow(0, 0x7f, 0, MAXULONGLONG, 2, FALSE);
-    CHECK(HalpPciWindowCount == 1);
+    HalpPciAddBootWindow(0, 0, 0x7f, 0x4000, 0x2000, 0x2000, FALSE);
+    HalpPciAddBootWindow(0, 0, 0x7f, 0, MAXULONGLONG, 2, FALSE);
+    HalpPciAddBootWindow(9, 0, 0x7f, 0x4000, 0x9000, 0x2000, FALSE);
+    HalpPciAddBootWindow(9, 0xc0, 0xcf, 0x4000, 0xb000, 0x2000, FALSE);
+    CHECK(HalpPciWindowCount == 3);
+    BusAddress.QuadPart = 0x4000;
+    Io = 0;
+    CHECK(HalpTranslateBusAddress(PCIBus, 0xc1, BusAddress, &Io, &Physical) && Physical.QuadPart == 0xb000);
+    CHECK(HalpTranslateBusAddress(PCIBus, 1, BusAddress, &Io, &Physical) && Physical.QuadPart == 0x2000);
+    CHECK(HalpTranslateBusAddress(PCIBus, 0x9c1, BusAddress, &Io, &Physical) && Physical.QuadPart == 0xb000);
+    CHECK(HalpTranslateBusAddress(PCIBus, 0x8c1, BusAddress, &Io, &Physical) && Physical.QuadPart == 0x4000);
+    BusAddress.QuadPart = 0x10ff;
+    Io = 1;
 
     Info.Windows = Windows;
     Info.WindowCount = RTL_NUMBER_OF(Windows);
@@ -114,22 +145,28 @@ int main(void)
     CHECK(HalpPciQueryRootBusRange(&Min, &Max) && Min == 0x80 && Max == 0xaf);
     CHECK(HalpPciResolveSegment(0x80, TRUE) == 3);
     CHECK(HalpPciResolveSegment(0xaf, TRUE) == 4);
+    CHECK(HalpTranslateBusAddress(PCIBus, 0x388, BusAddress, &Io, &Physical));
+    CHECK(!Io && Physical.QuadPart == 0x800010ff);
+    Io = 1;
     CHECK(HalpTranslateBusAddress(PCIBus, 0x88, BusAddress, &Io, &Physical));
     CHECK(!Io && Physical.QuadPart == 0x800010ff);
     Io = 1;
     BusAddress.QuadPart++;
-    CHECK(!HalpTranslateBusAddress(PCIBus, 0x88, BusAddress, &Io, &Physical));
+    CHECK(!HalpTranslateBusAddress(PCIBus, 0x388, BusAddress, &Io, &Physical));
     CHECK(Io && Physical.QuadPart == BusAddress.QuadPart);
     CHECK(HalpPciFindRoot(3, 0x80, NULL, &Base) && Base == Info.ConfigSpaceBase);
     CHECK(!HalpPciFindRoot(MAXUSHORT, 0x80, NULL, &Base));
     Info.ConfigSpaceBase = 0x200000000;
     HalpConfigurePciRootBridge(&Info);
-    CHECK(HalpPciRootCount == 2 && HalpPciWindowCount == 1);
+    CHECK(HalpPciRootCount == 2 && HalpPciWindowCount == 3);
     memset(Windows, 0, sizeof(Windows));
     for (ULONG I = 0; I < Info.WindowCount; ++I)
     {
         Io = !(I & 1);
         BusAddress.QuadPart = 0x10ff + I * 0x200;
+        CHECK(HalpTranslateBusAddress(PCIBus, 0x4a2, BusAddress, &Io, &Physical));
+        CHECK(!Io && (ULONGLONG)Physical.QuadPart == 0x800010ffULL + ((ULONGLONG)I << 32) + I * 0x200ULL);
+        Io = !(I & 1);
         CHECK(HalpTranslateBusAddress(PCIBus, 0xa2, BusAddress, &Io, &Physical));
         CHECK(!Io && (ULONGLONG)Physical.QuadPart == 0x800010ffULL + ((ULONGLONG)I << 32) + I * 0x200ULL);
     }
@@ -146,6 +183,7 @@ int main(void)
     Info.BusStart = Info.BusEnd = 1;
     HalpConfigurePciRootBridge(&Info);
     CHECK(!HalpPciResolveSegment(1, TRUE));
+    TestSegments();
     for (ULONG i = 0; i < HALP_MAX_PCI_ROOTS; ++i)
     {
         Info.Segment = i;

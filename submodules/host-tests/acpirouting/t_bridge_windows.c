@@ -196,6 +196,10 @@ ManyWindows(VOID)
 static DEVICE_NODE Peripheral;
 static DEVICE_OBJECT Pdo;
 static BOOLEAN FailTranslation;
+const GUID GUID_BUS_INTERFACE_STANDARD = {3};
+static DEVICE_OBJECT BusPdo;
+static ULONG BusReferences, BusQueries, BusTranslations, PlainTranslations;
+static BOOLEAN BusMissing, BusRefuses, BusSilent;
 
 NTSTATUS
 IopUpdateResourceMap(PDEVICE_NODE Node, PWSTR First, PWSTR Second, PCM_RESOURCE_LIST Resources)
@@ -211,15 +215,45 @@ PCM_PARTIAL_RESOURCE_DESCRIPTOR NTAPI
 PipGetNextCmPartialDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Item)
 {
     HOST_CHECK(Item->Type == CmResourceTypeMemory || Item->Type == CmResourceTypeInterrupt ||
-               Item->Type == CmResourceTypePort || Item->Type == CmResourceTypeDevicePrivate);
+               Item->Type == CmResourceTypePort || Item->Type == CmResourceTypeMemoryLarge ||
+               Item->Type == CmResourceTypeDevicePrivate);
     return Item + 1;
 }
 
 BOOLEAN NTAPI
 HalTranslateBusAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
 {
+    if (Type == PCIBus)
+    {
+        HOST_CHECK(Bus == 1);
+        ++PlainTranslations;
+        Cpu->QuadPart = Address.QuadPart + 0x100000000;
+        return TRUE;
+    }
     HOST_CHECK(Type == PNPBus && !Bus && !*Space && Address.QuadPart == 0xcf200000);
     *Cpu = Address;
+    return TRUE;
+}
+
+static VOID NTAPI ReferenceBus(PVOID Context) { ++BusReferences; }
+
+static VOID NTAPI
+DereferenceBus(PVOID Context)
+{
+    HOST_CHECK(Context == &BusReferences && BusReferences == 1);
+    --BusReferences;
+}
+
+static BOOLEAN NTAPI
+TranslateOnBus(PVOID Context, PHYSICAL_ADDRESS Address, ULONG Length, PULONG Space, PPHYSICAL_ADDRESS Cpu)
+{
+    HOST_CHECK(Context == &BusReferences && BusReferences == 1);
+    ++BusTranslations;
+    HOST_CHECK(Length == (*Space ? 0x20 : Address.QuadPart == 0x2000 ? 0x1000 : MAXULONG));
+    if (BusRefuses)
+        return FALSE;
+    Cpu->QuadPart = Address.QuadPart + 0x1f00000000;
+    *Space = 0;
     return TRUE;
 }
 
@@ -239,6 +273,25 @@ IopSynchronousCall(PDEVICE_OBJECT Object, PIO_STACK_LOCATION Stack, PVOID *Infor
     PCM_RESOURCE_LIST Cpu = Stack->Parameters.StartDevice.AllocatedResourcesTranslated;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR A, B;
 
+    if (Stack->MinorFunction == IRP_MN_QUERY_INTERFACE)
+    {
+        PBUS_INTERFACE_STANDARD Interface = (PVOID)Stack->Parameters.QueryInterface.Interface;
+
+        HOST_CHECK(Object == &BusPdo && Stack->MajorFunction == IRP_MJ_PNP);
+        HOST_CHECK(IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD));
+        HOST_CHECK(Stack->Parameters.QueryInterface.Size == sizeof(*Interface) && Stack->Parameters.QueryInterface.Version == 1);
+        ++BusQueries;
+        if (BusMissing)
+            return STATUS_NOT_SUPPORTED;
+        Interface->Size = sizeof(*Interface);
+        Interface->Version = 1;
+        Interface->Context = &BusReferences;
+        Interface->InterfaceReference = ReferenceBus;
+        Interface->InterfaceDereference = DereferenceBus;
+        Interface->TranslateBusAddress = BusSilent ? NULL : TranslateOnBus;
+        ReferenceBus(Interface->Context);
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Object == &Pdo && Stack->MajorFunction == IRP_MJ_PNP && Stack->MinorFunction == IRP_MN_START_DEVICE);
     HOST_CHECK(Raw && Cpu && Raw != Cpu && Raw == Peripheral.ResourceList && Cpu == Peripheral.ResourceListTranslated);
     if (!Raw || !Cpu)
@@ -325,6 +378,57 @@ SecondaryStart(VOID)
     else
         HOST_CHECK(FALSE);
     HOST_CHECK(!Allocated);
+}
+
+/* The bus number in a resource list does not say which PCI segment it is on, the device's own bus does */
+static VOID
+SegmentTranslation(VOID)
+{
+    static DEVICE_NODE Device;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item;
+    PCM_RESOURCE_LIST Raw;
+    LIST Source = {0};
+    NTSTATUS Status;
+    ULONG Mode, I;
+
+    Add(&Source, CmResourceTypePort, 0, 0x1000, 0x20);
+    Add(&Source, CmResourceTypeMemory, 0, 0x2000, 0x1000);
+    Add(&Source, CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE_40, 0x200000000, 0x200000000);
+    Source.List.List->InterfaceType = PCIBus;
+    Source.List.List->BusNumber = 1;
+    for (Mode = 0; Mode < 6; ++Mode)
+    {
+        BusQueries = BusTranslations = PlainTranslations = 0;
+        BusMissing = Mode == 1;
+        BusRefuses = Mode == 2;
+        BusSilent = Mode == 4;
+        Device.PhysicalDeviceObject = Mode == 3 ? NULL : &BusPdo;
+        Device.ChildInterfaceType = Mode == 5 ? Internal : PCIBus;
+        Raw = ExAllocatePoolZero(PagedPool, sizeof(Source), TAG_IO_RESOURCE);
+        HOST_CHECK(Raw != NULL);
+        RtlCopyMemory(Raw, &Source, sizeof(Source));
+        Status = IopSetDeviceResources(&Device, Raw);
+        HOST_CHECK(BusQueries == (Mode != 3 && Mode != 5) && !BusReferences);
+        if (Mode == 2)
+        {
+            HOST_CHECK(Status == STATUS_UNSUCCESSFUL && BusTranslations == 1 && !PlainTranslations && !Allocated);
+            continue;
+        }
+        HOST_CHECK(Status == STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            continue;
+        HOST_CHECK(BusTranslations == (Mode ? 0 : 3) && PlainTranslations == (Mode ? 3 : 0));
+        HOST_CHECK(!memcmp(Device.ResourceList, &Source, sizeof(Source)));
+        Item = Device.ResourceListTranslated->List->PartialResourceList.PartialDescriptors;
+        for (I = 0; I < 3; ++I)
+            HOST_CHECK(Item[I].u.Generic.Start.QuadPart ==
+                       Source.List.List->PartialResourceList.PartialDescriptors[I].u.Generic.Start.QuadPart + (Mode ? 0x100000000 : 0x1f00000000));
+        HOST_CHECK(Item[0].Type == (Mode ? CmResourceTypePort : CmResourceTypeMemory));
+        ExFreePoolWithTag(Device.ResourceList, TAG_IO_RESOURCE);
+        ExFreePoolWithTag(Device.ResourceListTranslated, TAG_IO_RESOURCE);
+        Device.ResourceList = Device.ResourceListTranslated = NULL;
+        HOST_CHECK(!Allocated);
+    }
 }
 
 static BOOLEAN
@@ -829,6 +933,7 @@ int main(void)
     ProducerOrder(CmResourceTypePort, 0, 0xcf8);
     ProducerOrder(CmResourceTypeBusNumber, 0, 0x40);
     SecondaryStart();
+    SegmentTranslation();
     BridgeBar();
     ExhaustedPorts();
     ManyWindows();

@@ -138,6 +138,7 @@ static VOID NTAPI Reference(PVOID Context) { }
 BOOLEAN NTAPI
 HalTranslateBusAddress(INTERFACE_TYPE Type, ULONG Number, PHYSICAL_ADDRESS Address, PULONG AddressSpace, PPHYSICAL_ADDRESS Translated)
 {
+    HOST_CHECK(Type == PCIBus && Number == 0x123405 && !*AddressSpace);
     *Translated = Address;
     return TRUE;
 }
@@ -405,6 +406,8 @@ TestRom(VOID)
     ULONG I, Register, Value;
 
     Prepare();
+    Devices[0].Segment = 0x1234;
+    Devices[0].BusNumber = 5;
     for (I = 0; I < sizeof(Rom); ++I)
         Rom[I] = (UCHAR)(I ^ I >> 8);
     LONGWORD(0, REG(u.type0.ROMBaseAddress)) = 0;

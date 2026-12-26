@@ -1336,11 +1336,61 @@ IopLineAffinity(
     return Active;
 }
 
+/* A list names the bus but not the PCI segment it is on, which the device's own bus knows */
+static
+BOOLEAN
+IopQueryPciTranslation(
+    _In_ PDEVICE_NODE DeviceNode,
+    _Out_ PBUS_INTERFACE_STANDARD Bus)
+{
+    IO_STACK_LOCATION Stack;
+    PVOID Information;
+
+    PAGED_CODE();
+
+    if (DeviceNode->PhysicalDeviceObject == NULL || DeviceNode->ChildInterfaceType != PCIBus)
+        return FALSE;
+
+    RtlZeroMemory(Bus, sizeof(*Bus));
+    RtlZeroMemory(&Stack, sizeof(Stack));
+    Stack.MajorFunction = IRP_MJ_PNP;
+    Stack.MinorFunction = IRP_MN_QUERY_INTERFACE;
+    Stack.Parameters.QueryInterface.InterfaceType = &GUID_BUS_INTERFACE_STANDARD;
+    Stack.Parameters.QueryInterface.Size = sizeof(*Bus);
+    Stack.Parameters.QueryInterface.Version = 1;
+    Stack.Parameters.QueryInterface.Interface = (PINTERFACE)Bus;
+    if (!NT_SUCCESS(IopSynchronousCall(DeviceNode->PhysicalDeviceObject, &Stack, &Information)))
+        return FALSE;
+    ASSERT(Bus->InterfaceDereference != NULL);
+    if (Bus->TranslateBusAddress != NULL)
+        return TRUE;
+    Bus->InterfaceDereference(Bus->Context);
+    return FALSE;
+}
+
+static
+BOOLEAN
+IopTranslateAddress(
+    _In_opt_ PBUS_INTERFACE_STANDARD Bus,
+    _In_ PCM_FULL_RESOURCE_DESCRIPTOR Full,
+    _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor,
+    _Inout_ PULONG AddressSpace,
+    _Out_ PPHYSICAL_ADDRESS Address)
+{
+    ULONGLONG Length;
+
+    if (Bus == NULL || Full->InterfaceType != PCIBus)
+        return HalTranslateBusAddress(Full->InterfaceType, Full->BusNumber, Descriptor->u.Generic.Start, AddressSpace, Address);
+    Length = RtlCmDecodeMemIoResource(Descriptor, NULL);
+    return Bus->TranslateBusAddress(Bus->Context, Descriptor->u.Generic.Start, (ULONG)min(Length, MAXULONG), AddressSpace, Address);
+}
+
 /* Turns the bus-relative list into the one the processor uses, a copy of its own */
 static
 NTSTATUS
 IopTranslateResourceList(
     _In_ PDEVICE_NODE DeviceNode,
+    _In_opt_ PBUS_INTERFACE_STANDARD Bus,
     _Inout_ PCM_RESOURCE_LIST Raw,
     _Out_ PCM_RESOURCE_LIST *Translated)
 {
@@ -1441,11 +1491,7 @@ IopTranslateResourceList(
                 case CmResourceTypeMemoryLarge:
                     AddressSpace = (Descriptor->Type == CmResourceTypePort) ? 1 : 0;
 
-                    if (!HalTranslateBusAddress(Full->InterfaceType,
-                                                Full->BusNumber,
-                                                Descriptor->u.Generic.Start,
-                                                &AddressSpace,
-                                                &Address))
+                    if (!IopTranslateAddress(Bus, Full, Descriptor, &AddressSpace, &Address))
                     {
                         ExFreePoolWithTag(List, TAG_IO_RESOURCE);
                         return STATUS_UNSUCCESSFUL;
@@ -1483,11 +1529,16 @@ IopSetDeviceResources(
     _In_ PCM_RESOURCE_LIST Raw)
 {
     PCM_RESOURCE_LIST Translated;
+    BUS_INTERFACE_STANDARD Bus;
+    BOOLEAN Known;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    Status = IopTranslateResourceList(DeviceNode, Raw, &Translated);
+    Known = IopQueryPciTranslation(DeviceNode, &Bus);
+    Status = IopTranslateResourceList(DeviceNode, Known ? &Bus : NULL, Raw, &Translated);
+    if (Known)
+        Bus.InterfaceDereference(Bus.Context);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Raw, TAG_IO_RESOURCE);
