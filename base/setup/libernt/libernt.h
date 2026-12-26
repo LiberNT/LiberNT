@@ -149,6 +149,11 @@ extern SETUPDATA SetupData;
 extern PPARTENTRY InstallPartition;
 extern PPARTENTRY SystemPartition;
 
+DWORD
+InstallBootDiskDriver(
+    _In_ const DISKENTRY *Disk,
+    _In_ PCUNICODE_STRING TargetRoot);
+
 /**
  * @brief   Data structure stored when a partition/volume needs to be formatted.
  **/
