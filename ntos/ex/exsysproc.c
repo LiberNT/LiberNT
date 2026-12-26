@@ -272,12 +272,14 @@ ExpWriteProcessInformation(
     Info->PageFaultCount = Vm->PageFaultCount;
     Info->PeakWorkingSetSize = (SIZE_T)Vm->PeakWorkingSetSize << PAGE_SHIFT;
     Info->WorkingSetSize = (SIZE_T)Vm->WorkingSetSize << PAGE_SHIFT;
-    Info->QuotaPeakPagedPoolUsage = 0;
-    Info->QuotaPagedPoolUsage = 0;
-    Info->QuotaPeakNonPagedPoolUsage = 0;
-    Info->QuotaNonPagedPoolUsage = 0;
+    Info->QuotaPagedPoolUsage = ReadULongPtrAcquire(&Process->ProcessQuotaUsage[1]);
+    Info->QuotaPeakPagedPoolUsage =
+        max(Info->QuotaPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[1]));
+    Info->QuotaNonPagedPoolUsage = ReadULongPtrAcquire(&Process->ProcessQuotaUsage[0]);
+    Info->QuotaPeakNonPagedPoolUsage =
+        max(Info->QuotaNonPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[0]));
     Info->PagefileUsage = Process->CommitCharge << PAGE_SHIFT;
-    Info->PeakPagefileUsage = Info->PagefileUsage;
+    Info->PeakPagefileUsage = max(Process->CommitCharge, Process->CommitChargePeak) << PAGE_SHIFT;
     Info->PrivatePageCount = Process->CommitCharge << PAGE_SHIFT;
 
     Info->ReadOperationCount = Process->ReadOperationCount;

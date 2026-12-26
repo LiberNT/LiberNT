@@ -192,11 +192,28 @@ static DWORD SOFTPUB_GetMessageFromFile(CRYPT_PROVIDER_DATA *data, HANDLE file,
     LPBYTE buf = NULL;
     DWORD size = 0;
 
+#ifdef __LIBERNT__
+    data->pPDSip->psSipSubjectInfo =
+     data->psPfns->pfnAlloc(sizeof(SIP_SUBJECTINFO) + sizeof(MS_ADDINFO_BLOB));
+#else
     data->pPDSip->psSipSubjectInfo =
      data->psPfns->pfnAlloc(sizeof(SIP_SUBJECTINFO));
+#endif
     if (!data->pPDSip->psSipSubjectInfo)
         return ERROR_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    if (data->pWintrustData->dwUnionChoice == WTD_CHOICE_BLOB)
+    {
+        MS_ADDINFO_BLOB *blob = (MS_ADDINFO_BLOB *)(data->pPDSip->psSipSubjectInfo + 1);
+
+        blob->cbStruct = sizeof(*blob);
+        blob->cbMemObject = data->pWintrustData->pBlob->cbMemObject;
+        blob->pbMemObject = data->pWintrustData->pBlob->pbMemObject;
+        data->pPDSip->psSipSubjectInfo->dwUnionChoice = MSSIP_ADDINFO_BLOB;
+        data->pPDSip->psSipSubjectInfo->psBlob = blob;
+    }
+#endif
     data->pPDSip->psSipSubjectInfo->cbSize = sizeof(SIP_SUBJECTINFO);
     data->pPDSip->psSipSubjectInfo->pgSubjectType = &data->pPDSip->gSubject;
     data->pPDSip->psSipSubjectInfo->hFile = file;
@@ -212,6 +229,10 @@ static DWORD SOFTPUB_GetMessageFromFile(CRYPT_PROVIDER_DATA *data, HANDLE file,
 #endif
         return TRUST_E_NOSIGNATURE;
     }
+#ifdef __LIBERNT__
+    if (!size)
+        return TRUST_E_NOSIGNATURE;
+#endif
 
     buf = data->psPfns->pfnAlloc(size);
     if (!buf)
@@ -661,7 +682,11 @@ static DWORD SOFTPUB_LoadBlobMessage(CRYPT_PROVIDER_DATA *data)
         return err;
     if ((err = SOFTPUB_CreateStoreFromMessage(data)))
         return err;
-    return SOFTPUB_DecodeInnerContent(data);
+    if ((err = SOFTPUB_DecodeInnerContent(data)))
+        return err;
+    if (SOFTPUB_HasIndirectData(data))
+        return SOFTPUB_VerifySubjectHash(data);
+    return SOFTPUB_IsCatalogSubject(data) ? ERROR_SUCCESS : TRUST_E_BAD_DIGEST;
 }
 
 #define SOFTPUB_SHA1_HASH_SIZE 20
@@ -1205,6 +1230,8 @@ static DWORD SOFTPUB_SelectSecondarySignature(CRYPT_PROVIDER_DATA *data, DWORD i
     if (!err && data->pWintrustData->dwUnionChoice == WTD_CHOICE_FILE &&
      data->pWintrustData->pFile)
         err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
+    else if (!err && data->pWintrustData->dwUnionChoice == WTD_CHOICE_BLOB)
+        err = SOFTPUB_VerifySubjectHash(data);
     return err;
 }
 #endif

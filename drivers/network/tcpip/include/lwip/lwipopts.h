@@ -67,6 +67,7 @@
 
 #define LWIP_HOOK_IP6_WEAK_SEND(src) LibIP6WeakSend(src)
 
+#define LWIP_TCP_PCB_NUM_EXT_ARGS       1
 #define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) LibTCPWfpInPacket(pcb, hdr)
 #define LWIP_HOOK_TCP_INITIAL_RTO(pcb) LibTCPInitialRto(pcb)
 
@@ -80,8 +81,11 @@
 
 unsigned int Random(void);
 #define LWIP_RAND() ((u32_t)Random())
-#define LWIP_HOOK_IP4_PATH_MTU(dest, netif) LibIP4PathMtu(dest, netif)
+#define LWIP_HOOK_IP4_PATH_MTU(pcb, netif) LibIP4PathMtu(pcb, netif)
 #define LWIP_TCP_PCB_BASE_MSS           1
+#define LWIP_PBUF_CUSTOM_DATA           u64_t path_id;
+#define LWIP_PBUF_INIT_CUSTOM_DATA(p)   ((p)->path_id = 0)
+#define LWIP_HOOK_TCP_SEGMENT_ACKED(pcb, p) LibTCPConfirmV4(pcb, p)
 
 #define ETH_PAD_SIZE                    2
 

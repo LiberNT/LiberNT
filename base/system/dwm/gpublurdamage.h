@@ -124,19 +124,34 @@ DwmGpuServableCapture(const DWM_WIN *Window, const RECTL *BlurRects, ULONG BlurR
     return DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, Width, Height, Capture);
 }
 
+static inline const RECTL *
+DwmGpuWindowBlurRects(const DWM_WIN *Window, const RECTL *Rects, ULONG Count)
+{
+    if (!Rects || !Window->BlurRectCount || Window->BlurRectBase >= Count ||
+        Window->BlurRectCount > Count - Window->BlurRectBase)
+        return NULL;
+    return Rects + Window->BlurRectBase;
+}
+
 /* The canvas areas a window's backdrop reads, at most one for its frame and one for its client */
 static inline ULONG
 DwmGpuWindowCaptures(const DWM_WIN *Window, LONG Width, LONG Height, LONG OriginX, LONG OriginY, ULONG BlurRadius,
-                     RECT Captures[2])
+                     const RECTL *BlurRects, RECT Captures[2])
 {
     DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
-    ULONG CaptureRadius = 0, Count = 0;
+    DWM_BACKDROP_PLAN Plan;
+    ULONG Count = 0;
     LONG Radius;
 
-    if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, &CaptureRadius) ||
+    DwmBackdropEvaluatePlan(Window, BlurRadius, &Plan);
+    if (Plan.Policy != DwmBackdropPolicyFullBlur || Plan.Source != DwmBackdropSourceLowerScene ||
+        Plan.BlurRadius == 0 ||
         !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
         return 0;
-    Radius = (LONG)CaptureRadius;
+    if (BlurRects && Plan.Effect == DwmBackdropEffectBlurBehind &&
+        Window->AnimFlags == 0 && Window->DCompTargetFlags == 0)
+        return DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, Width, Height, &Captures[0]);
+    Radius = (LONG)Plan.BlurRadius;
     if (DwmGpuDamageBounds(&Captures[Count], Width, Height,
             Geometry.Left - Radius, Geometry.Top - Radius,
             Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
@@ -177,7 +192,7 @@ DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
              * frame, so drawing it does not sample the composition buffer. */
             if (CachedCapture != NULL && CachedCapture[Index])
                 continue;
-            CaptureCount = DwmGpuWindowCaptures(&Windows[Index], Width, Height, OriginX, OriginY, BlurRadius, Captures);
+            CaptureCount = DwmGpuWindowCaptures(&Windows[Index], Width, Height, OriginX, OriginY, BlurRadius, NULL, Captures);
             for (Capture = 0; Capture < CaptureCount; ++Capture)
                 Changed |= DwmGpuDamageIncludeCapture(Damage, &Captures[Capture]);
         }

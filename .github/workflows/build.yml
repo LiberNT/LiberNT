@@ -164,7 +164,6 @@ jobs:
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
-        [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64) FLAGS="$FLAGS -DMESA_SOFTGPU_D3D=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
@@ -401,6 +400,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1 ${{ matrix.arch == 'amd64' && '-DBOOTLOADER_WIM_RAMDISK=ON' || '' }}
+        if errorlevel 1 exit /b 1
         echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules

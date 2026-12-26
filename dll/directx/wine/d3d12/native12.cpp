@@ -7,6 +7,7 @@
 
 #include "native12.h"
 #include "../d3d11/nativeerror.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <assert.h>
@@ -276,7 +277,7 @@ void Native12Device::ReportError(HRESULT hr)
     for (creation = creation_errors; creation && creation->thread != thread; creation = creation->next);
     if (creation && SUCCEEDED(creation->error)) creation->error = hr;
     ReleaseSRWLockShared(&creation_lock);
-    if (hr != E_OUTOFMEMORY)
+    if (hr != E_OUTOFMEMORY && SUCCEEDED(RefreshRemovedReason()))
         InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), hr, S_OK);
 }
 
@@ -655,13 +656,11 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     luid = desc.AdapterLuid;
+    render_luid = luid;
     d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
     configuration_flags = d3d12_device_configuration_flags();
 
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = desc.AdapterLuid;
-    if (FAILED(hr = Native12StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return DXGI_ERROR_UNSUPPORTED;
-    km_adapter = open.hAdapter;
+    if (FAILED(NativeOpenRenderAdapter(&render_luid, &km_adapter))) return DXGI_ERROR_UNSUPPORTED;
 
     D3DKMT_UMDFILENAMEINFO name = {};
     name.Version = KMTUMDVERSION_DX12;
@@ -876,8 +875,8 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     QueryCaps(D3D12DDICAPS_TYPE_GPUVA_CAPS, &node, &gpuva, sizeof(gpuva));
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0098)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0098, NULL, &gpu_upload, sizeof(gpu_upload));
-    else
-        gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
+    /* GPU upload heaps of a UMA adapter are in L0. */
+    if (memory.UMA) gpu_upload.L1MemoryFullyCpuAccessible = TRUE;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
     if (FAILED(QueryCaps(D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT, NULL, &layouts, sizeof(layouts))))
@@ -889,7 +888,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
     validation.sample_positions_tier = options.ProgrammableSamplePositionsTier;
     validation.tiled_resources_tier = options.TiledResourcesTier;
-    FillFormatSupport();
+    FillFormatSupport(&initial_formats);
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0091)
     {
         D3D12DDI_OPTIONS_DATA_0091 relaxed = {};
@@ -1078,8 +1077,8 @@ HRESULT Native12Device::RefreshRemovedReason()
         state.hDevice = km_device;
         state.StateType = D3DKMT_DEVICESTATE_EXECUTION;
         state.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
-        D3DKMTGetDeviceState(&state);
-        if (state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
+        NTSTATUS status = D3DKMTGetDeviceState(&state);
+        if (status == STATUS_DEVICE_REMOVED || state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
             InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), DXGI_ERROR_DEVICE_REMOVED, S_OK);
     }
     return removed_reason;
@@ -1460,14 +1459,15 @@ HRESULT Native12Device::GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps
             !!options.OutputMergerLogicOp, options.TiledResourcesTier != 0, SamplerFeedbackTier() != D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED, video);
 }
 
-void Native12Device::FillFormatSupport()
+void Native12Device::FillFormatSupport(struct d3d12_runtime_formats *formats)
 {
-    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(validation.format_support); ++format)
+    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(formats->support1); ++format)
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT caps = { static_cast<DXGI_FORMAT>(format) };
 
-        validation.format_support[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
+        formats->support1[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
     }
+    d3d12_runtime_set_formats(&validation, formats);
 }
 
 D3D12_COMMAND_LIST_SUPPORT_FLAGS Native12Device::ImmediateWriteLists() const

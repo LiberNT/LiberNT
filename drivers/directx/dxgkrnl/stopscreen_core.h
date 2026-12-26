@@ -138,7 +138,11 @@ DxgkStopScreenCoreOrigin(
     _In_ ULONG SourceExtent,
     _In_ ULONG DisplayExtent)
 {
-    return (LONG)(((LONGLONG)DisplayExtent - (LONGLONG)SourceExtent) / 2);
+    /* A display that cannot show the whole screen shows its top left corner, where the text starts */
+    if (SourceExtent >= DisplayExtent)
+        return 0;
+
+    return (LONG)((DisplayExtent - SourceExtent) / 2);
 }
 
 FORCEINLINE

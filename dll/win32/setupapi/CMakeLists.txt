@@ -17,11 +17,14 @@ list(APPEND SOURCE
     classprop.c
     devclass.c
     devinst.c
+    devstate.c
+    devrecord.c
     dialog.c
     dirid.c
     diskspace.c
     driver.c
     drvstore.c
+    infusers.c
     install.c
     interface.c
     misc.c

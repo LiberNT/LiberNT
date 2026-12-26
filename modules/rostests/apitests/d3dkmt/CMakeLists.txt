@@ -9,6 +9,11 @@ set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
     ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
 
 list(APPEND SOURCE
+    device_error.c
+    lost_device_memory.c
+    offer_flags.c
+    lost_device_submit.c
+    offer_state.c
     eventcancel.c
     d3dkmt_adapter.c
     d3dkmt_device.c
@@ -21,6 +26,7 @@ list(APPEND SOURCE
     d3dkmt_residency.c
     d3dkmt_gpummucaps.c
     d3dkmt_gpuva.c
+    d3dkmt_gpuva_update.c
     d3dkmt_softgpu_lifetime.c
     d3dkmt_softgpu_occlusion.c
     d3dkmt_softgpu_tdr.c

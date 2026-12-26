@@ -833,15 +833,6 @@ LoadModule(LPCSTR lpModuleName,
 /*
  * @unimplemented
  */
-FARPROC WINAPI DelayLoadFailureHook(LPCSTR pszDllName, LPCSTR pszProcName)
-{
-    STUB;
-    return NULL;
-}
-
-/*
- * @unimplemented
- */
 BOOL WINAPI UTRegister( HMODULE hModule, LPSTR lpsz16BITDLL,
                         LPSTR lpszInitName, LPSTR lpszProcName,
                         FARPROC *ppfn32Thunk, FARPROC pfnUT32CallBack,

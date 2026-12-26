@@ -1,0 +1,79 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A power setting defined in the registry reaches a kernel callback with the value of its active index
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <kmt_test.h>
+
+static const GUID WirelessPowerSavingMode = {0x12bbebe6, 0x58d6, 0x4636, {0x95, 0xbb, 0x32, 0x17, 0xef, 0x86, 0x7c, 0x1a}};
+
+static const GUID WirelessPowerSavingModes[] =
+{
+    {0xc1ab164f, 0x834f, 0x463d, {0x85, 0x44, 0xa4, 0x0e, 0x93, 0xab, 0x54, 0x72}},
+    {0x787cbccb, 0xcd4b, 0x4776, {0x8b, 0xe5, 0x5f, 0x8a, 0xe4, 0x72, 0x6f, 0x2b}},
+    {0x6728e412, 0x40d1, 0x4ab0, {0x8d, 0x15, 0xf3, 0xc5, 0x6f, 0x30, 0x3e, 0xb5}},
+    {0xe012dc0f, 0x8397, 0x46b5, {0xa0, 0x60, 0x0d, 0xe8, 0x4f, 0x96, 0x38, 0x8e}}
+};
+
+typedef struct _DEFINED_SETTING_CONTEXT
+{
+    volatile LONG Calls;
+    ULONG Length;
+    GUID Value;
+} DEFINED_SETTING_CONTEXT, *PDEFINED_SETTING_CONTEXT;
+
+static
+NTSTATUS
+NTAPI
+DefinedSettingCallback(
+    _In_ LPCGUID SettingGuid,
+    _In_reads_bytes_(ValueLength) PVOID Value,
+    _In_ ULONG ValueLength,
+    _Inout_opt_ PVOID Context)
+{
+    PDEFINED_SETTING_CONTEXT Setting = Context;
+
+    ok_irql(PASSIVE_LEVEL);
+    ok(Setting != NULL, "no context\n");
+    if (Setting == NULL)
+        return STATUS_INVALID_PARAMETER;
+    ok(RtlCompareMemory(SettingGuid, &WirelessPowerSavingMode, sizeof(GUID)) == sizeof(GUID), "callback for another setting\n");
+    Setting->Length = ValueLength;
+    if (Value != NULL && ValueLength == sizeof(GUID))
+        RtlCopyMemory(&Setting->Value, Value, sizeof(GUID));
+    InterlockedIncrement(&Setting->Calls);
+    return STATUS_SUCCESS;
+}
+
+START_TEST(PoDefinedPowerSetting)
+{
+    DEFINED_SETTING_CONTEXT Context;
+    PVOID Handle = NULL;
+    NTSTATUS Status;
+    ULONG Index;
+    BOOLEAN Known = FALSE;
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Status = PoRegisterPowerSettingCallback(NULL, &WirelessPowerSavingMode, DefinedSettingCallback, &Context, &Handle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok(Handle != NULL, "no registration handle\n");
+
+    ok_eq_long(Context.Calls, 1);
+    ok_eq_ulong(Context.Length, sizeof(GUID));
+    for (Index = 0; Index < RTL_NUMBER_OF(WirelessPowerSavingModes); Index++)
+    {
+        if (RtlCompareMemory(&Context.Value, &WirelessPowerSavingModes[Index], sizeof(GUID)) == sizeof(GUID))
+            Known = TRUE;
+    }
+    ok(Known, "the value is none of the setting's possible values\n");
+
+    if (Handle != NULL)
+    {
+        Status = PoUnregisterPowerSettingCallback(Handle);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+}

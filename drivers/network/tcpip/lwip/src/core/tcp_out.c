@@ -309,6 +309,11 @@ tcp_write_checks(struct tcp_pcb *pcb, u16_t len)
 {
   LWIP_ASSERT("tcp_write_checks: invalid pcb", pcb != NULL);
 
+#ifdef LWIP_HOOK_TCP_HANDSHAKE_PENDING
+  if ((pcb->state == SYN_SENT || pcb->state == SYN_RCVD) && LWIP_HOOK_TCP_HANDSHAKE_PENDING(pcb)) {
+    return ERR_CONN;
+  }
+#endif
   /* connection is in invalid state for data transmission? */
   if ((pcb->state != ESTABLISHED) &&
       (pcb->state != CLOSE_WAIT) &&
@@ -432,6 +437,11 @@ tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
   LWIP_ERROR("tcp_write: arg == NULL (programmer violates API)",
              arg != NULL, return ERR_ARG;);
 
+#ifdef LWIP_HOOK_TCP_PATH_WRITE
+  if (LWIP_HOOK_TCP_PATH_WRITE(pcb, arg, len, apiflags, &err)) {
+    return err;
+  }
+#endif
   err = tcp_write_checks(pcb, len);
   if (err != ERR_OK) {
     return err;
@@ -444,14 +454,16 @@ tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
        agreed about it with the remote host. */
     optflags = TF_SEG_OPTS_TS;
     optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(TF_SEG_OPTS_TS, pcb);
-    /* ensure that segments can hold at least one data byte... */
-    mss_local = LWIP_MAX(mss_local, LWIP_TCP_OPT_LEN_TS + 1);
   } else
 #endif /* LWIP_TCP_TIMESTAMPS */
   {
     optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
   }
-
+  if (pcb->mss <= optlen) {
+    return ERR_VAL;
+  }
+  mss_local = LWIP_MAX(mss_local, optlen + 1);
+  LWIP_ASSERT("tcp_write payload budget", mss_local > optlen);
 
   /*
    * TCP segmentation is done in three phases with increasing complexity:
@@ -881,7 +893,7 @@ tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split)
   /* Remove since checksum is not stored until after tcp_create_segment() */
   optflags &= ~TF_SEG_DATA_CHECKSUMMED;
 #endif /* TCP_CHECKSUM_ON_COPY */
-  optlen = LWIP_TCP_OPT_LENGTH(optflags);
+  optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb);
   remainder = useg->len - split;
 
   /* Create new pbuf for the remainder of the split */
@@ -1014,6 +1026,16 @@ tcp_send_fin(struct tcp_pcb *pcb)
 {
   LWIP_ASSERT("tcp_send_fin: invalid pcb", pcb != NULL);
 
+#ifdef LWIP_HOOK_TCP_PATH_DEFER_FIN
+  if (LWIP_HOOK_TCP_PATH_DEFER_FIN(pcb)) {
+    return ERR_MEM;
+  }
+#endif
+#ifdef LWIP_HOOK_TCP_SEPARATE_FIN
+  if (LWIP_HOOK_TCP_SEPARATE_FIN(pcb)) {
+    return tcp_enqueue_flags(pcb, TCP_FIN);
+  }
+#endif
   /* first, try to add the fin to the last unsent segment */
   if (pcb->unsent != NULL) {
     struct tcp_seg *last_unsent;
@@ -1356,6 +1378,10 @@ tcp_output(struct tcp_pcb *pcb)
      *   RST is no sent using tcp_write/tcp_output.
      */
     if ((tcp_do_output_nagle(pcb) == 0) &&
+#ifdef LWIP_HOOK_TCP_PATH_PAIRED
+        /* The mapping queue cannot append to an unsent DSS segment. */
+        !(seg->len && LWIP_HOOK_TCP_PATH_PAIRED(pcb)) &&
+#endif
         ((pcb->flags & (TF_NAGLEMEMERR | TF_FIN)) == 0)) {
       break;
     }
@@ -1512,7 +1538,7 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
   if (seg->flags & TF_SEG_OPTS_MSS) {
     u16_t mss;
 #if TCP_CALCULATE_EFF_SEND_MSS
-    mss = tcp_eff_send_mss_netif(TCP_MSS, netif, &pcb->remote_ip);
+    mss = tcp_eff_send_mss_netif(TCP_MSS, netif, pcb);
 #else /* TCP_CALCULATE_EFF_SEND_MSS */
     mss = TCP_MSS;
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
@@ -1575,6 +1601,9 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
 
 #ifdef LWIP_HOOK_TCP_OUT_ADD_TCPOPTS
   opts = LWIP_HOOK_TCP_OUT_ADD_TCPOPTS(seg->p, seg->tcphdr, pcb, opts);
+  if (!opts) {
+    return ERR_MEM;
+  }
 #endif
   LWIP_ASSERT("options not filled", (u8_t *)opts == ((u8_t *)(seg->tcphdr + 1)) + LWIP_TCP_OPT_LENGTH_SEGMENT(seg->flags, pcb));
 
@@ -1622,6 +1651,11 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
   err = ip_output_if(seg->p, &pcb->local_ip, &pcb->remote_ip, pcb->ttl,
                      pcb->tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
+#ifdef LWIP_HOOK_TCP_SENT_SEGMENT
+  if (err == ERR_OK) {
+    LWIP_HOOK_TCP_SENT_SEGMENT(pcb, lwip_ntohl(seg->tcphdr->seqno), seg->len);
+  }
+#endif
 
 #if TCP_CHECKSUM_ON_COPY
   if (seg_chksum_was_swapped) {
@@ -1921,7 +1955,7 @@ tcp_output_fill_options(const struct tcp_pcb *pcb, struct pbuf *p, u8_t optflags
 
   LWIP_UNUSED_ARG(pcb);
   LWIP_UNUSED_ARG(sacks_len);
-  LWIP_ASSERT("options not filled", (u8_t *)opts == ((u8_t *)(tcphdr + 1)) + sacks_len * 4 + LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb));
+  LWIP_ASSERT("options not filled", (u8_t *)opts == (u8_t *)tcphdr + TCPH_HDRLEN_BYTES(tcphdr));
   LWIP_UNUSED_ARG(optflags); /* for LWIP_NOASSERT */
   LWIP_UNUSED_ARG(opts); /* for LWIP_NOASSERT */
 }
@@ -1985,6 +2019,11 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
 #endif
   err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
+#ifdef LWIP_HOOK_TCP_SENT_SEGMENT
+  if (pcb != NULL && err == ERR_OK) {
+    LWIP_HOOK_TCP_SENT_SEGMENT(pcb, 0, 0);
+  }
+#endif
 
   pbuf_free(p);
   return err;
@@ -1993,7 +2032,7 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
 static struct pbuf *
 tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
                const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-               u16_t local_port, u16_t remote_port)
+               u16_t local_port, u16_t remote_port, u32_t reset_option)
 {
   struct pbuf *p;
   u16_t wnd;
@@ -2002,7 +2041,7 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
   LWIP_ASSERT("tcp_rst: invalid local_ip", local_ip != NULL);
   LWIP_ASSERT("tcp_rst: invalid remote_ip", remote_ip != NULL);
 
-  optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
+  optlen = reset_option ? 4 : LWIP_TCP_OPT_LENGTH_SEGMENT(0, pcb);
 
 #if LWIP_WND_SCALE
   wnd = PP_HTONS(((TCP_WND >> TCP_RCV_SCALE) & 0xFFFF));
@@ -2016,7 +2055,12 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
     LWIP_DEBUGF(TCP_DEBUG, ("tcp_rst: could not allocate memory for pbuf\n"));
     return NULL;
   }
-  tcp_output_fill_options(pcb, p, 0, 0);
+  if (reset_option) {
+    u32_t option = lwip_htonl(reset_option);
+    MEMCPY((u8_t *)p->payload + TCP_HLEN, &option, sizeof(option));
+  } else {
+    tcp_output_fill_options(pcb, p, 0, 0);
+  }
 
   MIB2_STATS_INC(mib2.tcpoutrsts);
 
@@ -2051,7 +2095,7 @@ tcp_rst(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
 {
   struct pbuf *p;
   
-  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
+  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port, 0);
   if (p != NULL) {
     tcp_output_control_segment(pcb, p, local_ip, remote_ip);
   }
@@ -2079,10 +2123,10 @@ tcp_rst(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
 void
 tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
               const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-              u16_t local_port, u16_t remote_port)
+              u16_t local_port, u16_t remote_port, u32_t reset_option)
 {
   if (netif) {
-    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
+    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port, reset_option);
     if (p != NULL) {
       tcp_output_control_segment_netif(NULL, p, local_ip, remote_ip, netif);
     }
@@ -2111,7 +2155,11 @@ tcp_send_empty_ack(struct tcp_pcb *pcb)
     optflags = TF_SEG_OPTS_TS;
   }
 #endif
+#ifdef LWIP_HOOK_TCP_ACK_LENGTH
+  optlen = LWIP_HOOK_TCP_ACK_LENGTH(pcb, LWIP_TCP_OPT_LENGTH(optflags));
+#else
   optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb);
+#endif
 
 #if LWIP_TCP_SACK_OUT
   /* For now, SACKs are only sent with empty ACKs */
@@ -2247,7 +2295,7 @@ tcp_zero_window_probe(struct tcp_pcb *pcb)
     TCPH_FLAGS_SET(tcphdr, TCP_ACK | TCP_FIN);
   } else {
     /* Data segment, copy in one byte from the head of the unacked queue */
-    char *d = ((char *)p->payload + TCP_HLEN);
+    char *d = ((char *)p->payload + TCP_HLEN + optlen);
     /* Depending on whether the segment has already been sent (unacked) or not
        (unsent), seg->p->payload points to the IP header or TCP header.
        Ensure we copy the first TCP data byte: */

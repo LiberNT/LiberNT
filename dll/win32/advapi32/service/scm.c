@@ -268,6 +268,10 @@ ChangeServiceConfig2A(SC_HANDLE hService,
             Info.psfa = lpInfo;
             break;
 
+        case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+            Info.psda = lpInfo;
+            break;
+
         case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
             Info.psfaf = lpInfo;
             break;
@@ -332,6 +336,10 @@ ChangeServiceConfig2W(SC_HANDLE hService,
 
         case SERVICE_CONFIG_FAILURE_ACTIONS:
             Info.psfa = lpInfo;
+            break;
+
+        case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+            Info.psda = lpInfo;
             break;
 
         case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
@@ -1066,6 +1074,8 @@ DeleteService(SC_HANDLE hService)
 }
 
 
+#define MAX_ENUM_BUFFER (256 * 1024)
+
 static LPBYTE
 ScmAllocEnumWireBuffer(LPVOID lpServices,
                        DWORD cbBufSize,
@@ -1135,6 +1145,89 @@ ScmExpandEnumBuffer(LPBYTE lpWire,
 }
 
 
+static BOOL
+ScmEnumDependentServices(SC_HANDLE hService,
+                         DWORD dwServiceState,
+                         LPVOID lpServices,
+                         DWORD cbBufSize,
+                         LPDWORD pcbBytesNeeded,
+                         LPDWORD lpServicesReturned,
+                         BOOL bUnicode)
+{
+    const SIZE_T WireSize = sizeof(ENUM_SERVICE_STATUS_WIRE), NativeSize = sizeof(ENUM_SERVICE_STATUSW);
+    DWORD dwWireSize, dwError, dwUsed, i;
+    LPENUM_SERVICE_STATUS_WIRE lpWire;
+
+    C_ASSERT(sizeof(ENUM_SERVICE_STATUSA) == sizeof(ENUM_SERVICE_STATUSW));
+    C_ASSERT(sizeof(ENUM_SERVICE_STATUSW) >= sizeof(ENUM_SERVICE_STATUS_WIRE));
+
+    dwWireSize = lpServices != NULL ? min(cbBufSize, MAX_ENUM_BUFFER) : 0;
+    lpWire = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, max(dwWireSize, (DWORD)WireSize));
+    if (lpWire == NULL)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    RpcTryExcept
+    {
+        if (bUnicode)
+            dwError = REnumDependentServicesW((SC_RPC_HANDLE)hService, dwServiceState, (LPBYTE)lpWire,
+                                              dwWireSize, pcbBytesNeeded, lpServicesReturned);
+        else
+            dwError = REnumDependentServicesA((SC_RPC_HANDLE)hService, dwServiceState, (LPBYTE)lpWire,
+                                              dwWireSize, pcbBytesNeeded, lpServicesReturned);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
+    }
+    RpcEndExcept;
+
+    if (dwError == ERROR_SUCCESS && *lpServicesReturned != 0)
+    {
+        dwUsed = *lpServicesReturned * (DWORD)WireSize;
+        for (i = 0; i < *lpServicesReturned; i++)
+        {
+            LPBYTE lpDisplayName = (LPBYTE)lpWire + lpWire[i].dwDisplayNameOffset;
+            LPBYTE lpServiceName = (LPBYTE)lpWire + lpWire[i].dwServiceNameOffset;
+
+            if (bUnicode)
+                dwUsed += (DWORD)((wcslen((LPCWSTR)lpDisplayName) + wcslen((LPCWSTR)lpServiceName) + 2) * sizeof(WCHAR));
+            else
+                dwUsed += (DWORD)(strlen((LPCSTR)lpDisplayName) + strlen((LPCSTR)lpServiceName) + 2);
+        }
+        ASSERT(dwUsed <= dwWireSize);
+
+        if (dwUsed + *lpServicesReturned * (NativeSize - WireSize) > cbBufSize)
+        {
+            /* TODO: Return the services that fit */
+            *pcbBytesNeeded = dwUsed;
+            *lpServicesReturned = 0;
+            dwError = ERROR_MORE_DATA;
+        }
+        else
+        {
+            ScmExpandEnumBuffer((LPBYTE)lpWire, lpServices, *lpServicesReturned, WireSize, NativeSize,
+                                FIELD_OFFSET(ENUM_SERVICE_STATUSW, ServiceStatus), sizeof(SERVICE_STATUS), bUnicode);
+        }
+    }
+
+    HeapFree(GetProcessHeap(), 0, lpWire);
+
+    if (dwError != ERROR_SUCCESS)
+    {
+        if (dwError == ERROR_MORE_DATA)
+            *pcbBytesNeeded = (DWORD)((ULONGLONG)*pcbBytesNeeded * NativeSize / WireSize);
+        TRACE("Listing the dependent services failed (Error %lu)\n", dwError);
+        SetLastError(dwError);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+
 /**********************************************************************
  *  EnumDependentServicesA
  *
@@ -1148,57 +1241,12 @@ EnumDependentServicesA(SC_HANDLE hService,
                        LPDWORD pcbBytesNeeded,
                        LPDWORD lpServicesReturned)
 {
-    LPBYTE lpWire;
-    DWORD dwWireSize;
-    DWORD dwError = 0;
-
     TRACE("EnumDependentServicesA(%p %lu %p %lu %p %p)\n",
           hService, dwServiceState, lpServices, cbBufSize,
           pcbBytesNeeded, lpServicesReturned);
 
-    lpWire = ScmAllocEnumWireBuffer(lpServices, cbBufSize, sizeof(ENUM_SERVICE_STATUSA), sizeof(ENUM_SERVICE_STATUS_WIRE), &dwWireSize);
-    if (lpWire == NULL)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-
-    RpcTryExcept
-    {
-        dwError = REnumDependentServicesA((SC_RPC_HANDLE)hService,
-                                          dwServiceState,
-                                          lpWire,
-                                          dwWireSize,
-                                          pcbBytesNeeded,
-                                          lpServicesReturned);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwError == ERROR_SUCCESS || dwError == ERROR_MORE_DATA)
-    {
-        *pcbBytesNeeded = ScmEnumNativeBytesNeeded(*pcbBytesNeeded, sizeof(ENUM_SERVICE_STATUSA), sizeof(ENUM_SERVICE_STATUS_WIRE));
-        if (lpServices != NULL)
-            ScmExpandEnumBuffer(lpWire, (LPBYTE)lpServices, *lpServicesReturned,
-                                sizeof(ENUM_SERVICE_STATUS_WIRE), sizeof(ENUM_SERVICE_STATUSA),
-                                FIELD_OFFSET(ENUM_SERVICE_STATUSA, ServiceStatus), sizeof(SERVICE_STATUS), FALSE);
-    }
-
-    HeapFree(GetProcessHeap(), 0, lpWire);
-
-    if (dwError != ERROR_SUCCESS)
-    {
-        TRACE("REnumDependentServicesA() failed (Error %lu)\n", dwError);
-        SetLastError(dwError);
-        return FALSE;
-    }
-
-    TRACE("EnumDependentServicesA() done\n");
-
-    return TRUE;
+    return ScmEnumDependentServices(hService, dwServiceState, lpServices, cbBufSize,
+                                    pcbBytesNeeded, lpServicesReturned, FALSE);
 }
 
 
@@ -1215,57 +1263,12 @@ EnumDependentServicesW(SC_HANDLE hService,
                        LPDWORD pcbBytesNeeded,
                        LPDWORD lpServicesReturned)
 {
-    LPBYTE lpWire;
-    DWORD dwWireSize;
-    DWORD dwError = 0;
-
     TRACE("EnumDependentServicesW(%p %lu %p %lu %p %p)\n",
           hService, dwServiceState, lpServices, cbBufSize,
           pcbBytesNeeded, lpServicesReturned);
 
-    lpWire = ScmAllocEnumWireBuffer(lpServices, cbBufSize, sizeof(ENUM_SERVICE_STATUSW), sizeof(ENUM_SERVICE_STATUS_WIRE), &dwWireSize);
-    if (lpWire == NULL)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-
-    RpcTryExcept
-    {
-        dwError = REnumDependentServicesW((SC_RPC_HANDLE)hService,
-                                          dwServiceState,
-                                          lpWire,
-                                          dwWireSize,
-                                          pcbBytesNeeded,
-                                          lpServicesReturned);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwError == ERROR_SUCCESS || dwError == ERROR_MORE_DATA)
-    {
-        *pcbBytesNeeded = ScmEnumNativeBytesNeeded(*pcbBytesNeeded, sizeof(ENUM_SERVICE_STATUSW), sizeof(ENUM_SERVICE_STATUS_WIRE));
-        if (lpServices != NULL)
-            ScmExpandEnumBuffer(lpWire, (LPBYTE)lpServices, *lpServicesReturned,
-                                sizeof(ENUM_SERVICE_STATUS_WIRE), sizeof(ENUM_SERVICE_STATUSW),
-                                FIELD_OFFSET(ENUM_SERVICE_STATUSW, ServiceStatus), sizeof(SERVICE_STATUS), TRUE);
-    }
-
-    HeapFree(GetProcessHeap(), 0, lpWire);
-
-    if (dwError != ERROR_SUCCESS)
-    {
-        TRACE("REnumDependentServicesW() failed (Error %lu)\n", dwError);
-        SetLastError(dwError);
-        return FALSE;
-    }
-
-    TRACE("EnumDependentServicesW() done\n");
-
-    return TRUE;
+    return ScmEnumDependentServices(hService, dwServiceState, lpServices, cbBufSize,
+                                    pcbBytesNeeded, lpServicesReturned, TRUE);
 }
 
 
@@ -2843,6 +2846,7 @@ QueryServiceConfig2A(SC_HANDLE hService,
 {
     SERVICE_DESCRIPTIONA ServiceDescription;
     SERVICE_FAILURE_ACTIONSA ServiceFailureActions;
+    SERVICE_DELAYED_AUTO_START_INFO DelayedAutoStart;
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
     LPBYTE lpTempBuffer;
@@ -2872,6 +2876,15 @@ QueryServiceConfig2A(SC_HANDLE hService,
             {
                 lpTempBuffer = (LPBYTE)&ServiceFailureActions;
                 dwBufferSize = sizeof(SERVICE_FAILURE_ACTIONSA);
+                bUseTempBuffer = TRUE;
+            }
+            break;
+
+        case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+            if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_DELAYED_AUTO_START_INFO)))
+            {
+                lpTempBuffer = (LPBYTE)&DelayedAutoStart;
+                dwBufferSize = sizeof(SERVICE_DELAYED_AUTO_START_INFO);
                 bUseTempBuffer = TRUE;
             }
             break;
@@ -2987,6 +3000,7 @@ QueryServiceConfig2W(SC_HANDLE hService,
 {
     SERVICE_DESCRIPTIONW ServiceDescription;
     SERVICE_FAILURE_ACTIONSW ServiceFailureActions;
+    SERVICE_DELAYED_AUTO_START_INFO DelayedAutoStart;
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
     SERVICE_SID_INFO ServiceSidInfo;
@@ -3017,6 +3031,15 @@ QueryServiceConfig2W(SC_HANDLE hService,
             {
                 lpTempBuffer = (LPBYTE)&ServiceFailureActions;
                 dwBufferSize = sizeof(SERVICE_FAILURE_ACTIONSW);
+                bUseTempBuffer = TRUE;
+            }
+            break;
+
+        case SERVICE_CONFIG_DELAYED_AUTO_START_INFO:
+            if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_DELAYED_AUTO_START_INFO)))
+            {
+                lpTempBuffer = (LPBYTE)&DelayedAutoStart;
+                dwBufferSize = sizeof(SERVICE_DELAYED_AUTO_START_INFO);
                 bUseTempBuffer = TRUE;
             }
             break;

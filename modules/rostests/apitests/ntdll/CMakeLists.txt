@@ -88,6 +88,7 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
@@ -101,6 +102,7 @@ list(APPEND SOURCE
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -127,6 +129,7 @@ list(APPEND SOURCE
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
+    NtAllocateVirtualMemoryProtect.c
     NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
@@ -273,6 +276,7 @@ list(APPEND SOURCE
     RtlDoesFileExists.c
     RtlDosApplyFileIsolationRedirection_Ustr.c
     RtlDosPathNameToNtPathName_U.c
+    RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
     RtlExitUserProcess.c
@@ -293,6 +297,7 @@ list(APPEND SOURCE
     RtlHeapApis.c
     RtlGetProductInfo.c
     RtlGetThreadErrorMode.c
+    RtlSetSearchPathMode.c
     RtlPlaceholderCompatibilityMode.c
     RtlGetUnloadEventTrace.c
     RtlTryAcquirePebLock.c
@@ -346,6 +351,8 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c

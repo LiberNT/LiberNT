@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests that a started device is asked for its state before it is asked for its children
+ * PURPOSE:     Tests that a started device is asked for its state before its children, and opens only once it started
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,10 +11,38 @@
 #include <setupapi.h>
 #include <newdev.h>
 #include <cfgmgr32.h>
+#include <strsafe.h>
 
 static const GUID TestClass = {0x4d36e97d, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 static const WCHAR DeviceIds[] = L"ROOT\\KMTESTSTARTSTATE\0";
 static const WCHAR ResultsKey[] = L"SYSTEM\\CurrentControlSet\\Services\\KmtestStartState\\Results";
+
+static const struct
+{
+    PCWSTR Name;
+    BOOL Started;
+} Phases[] =
+{
+    { L"Unattached", FALSE }, { L"Attached", FALSE }, { L"Before", FALSE }, { L"Start", FALSE }, { L"After", TRUE },
+};
+
+static const struct
+{
+    PCWSTR Name;
+    NTSTATUS Refused;
+    NTSTATUS Started;
+} Kinds[] =
+{
+    { L"Function", STATUS_NO_SUCH_DEVICE, STATUS_SUCCESS },
+    { L"Physical", STATUS_NO_SUCH_DEVICE, STATUS_SUCCESS },
+    { L"Data", STATUS_NO_SUCH_DEVICE, STATUS_SUCCESS },
+    { L"Path", STATUS_NO_SUCH_DEVICE, STATUS_SUCCESS },
+    { L"Thread", STATUS_NO_SUCH_DEVICE, STATUS_SUCCESS },
+    { L"Interface", STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SUCCESS },
+    { L"Control", STATUS_SUCCESS, STATUS_SUCCESS },
+    { L"Relative", STATUS_SUCCESS, STATUS_SUCCESS },
+    { L"Initializing", STATUS_NO_SUCH_DEVICE, STATUS_NO_SUCH_DEVICE },
+};
 
 static DWORD ReadResult(PCWSTR Name)
 {
@@ -48,6 +76,10 @@ static VOID CheckOrder(PCWSTR Instance)
 {
     DEVINST Device;
     ULONG Status = 0, Problem = 0;
+    ULONG Phase, Kind;
+    WCHAR Name[64];
+    NTSTATUS Expected;
+    DWORD Result;
     CONFIGRET Cr;
 
     Cr = CM_Locate_DevNodeW(&Device, (DEVINSTID_W)Instance, CM_LOCATE_DEVNODE_NORMAL);
@@ -64,6 +96,18 @@ static VOID CheckOrder(PCWSTR Instance)
     ok_eq_ulong(Cr, CR_SUCCESS);
 
     ok_eq_ulong(ReadResult(L"StateFirst"), 1UL);
+
+    /* The PnP manager fails create requests until the start request completes (design guidelines for starting devices) */
+    for (Phase = 0; Phase < RTL_NUMBER_OF(Phases); Phase++)
+    {
+        for (Kind = 0; Kind < RTL_NUMBER_OF(Kinds); Kind++)
+        {
+            StringCbPrintfW(Name, sizeof(Name), L"%s%s", Phases[Phase].Name, Kinds[Kind].Name);
+            Result = ReadResult(Name);
+            Expected = Phases[Phase].Started ? Kinds[Kind].Started : Kinds[Kind].Refused;
+            ok(Result == (DWORD)Expected, "%S is 0x%08lx, expected 0x%08lx\n", Name, Result, Expected);
+        }
+    }
 }
 
 START_TEST(IoStartStateOrder)

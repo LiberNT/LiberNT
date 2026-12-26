@@ -80,7 +80,7 @@ if(NOT OldKey STREQUAL MirrorKey)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
 # Sources also include mirrored headers by their SDK directory, as <psdk/winnt.h> or <ndk/rtlfuncs.h>
-foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk)
+foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk ${Root}/sdk/include/libernt)
     get_filename_component(Sub ${Dir} NAME)
     file(GLOB Headers RELATIVE ${Dir} ${Dir}/*.h)
     foreach(Header IN LISTS Headers)

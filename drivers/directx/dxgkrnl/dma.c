@@ -984,7 +984,7 @@ DxgkpOpenWindowBltShare(
         Open.pPrivateRuntimeData = RuntimeData;
         Open.pResourcePrivateDriverData = ResourceData;
         Open.pTotalPrivateDriverDataBuffer = TotalData;
-        Status = DxgkOpenResource(&Open);
+        Status = DxgkOpenResourceOnDevice(&Open, FALSE);
         if (NT_SUCCESS(Status))
         {
             Device->WindowBltShare = GlobalShare;

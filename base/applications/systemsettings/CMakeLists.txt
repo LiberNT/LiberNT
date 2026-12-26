@@ -5,6 +5,8 @@ list(APPEND SOURCE
     page_system.cpp
     arrangectl.c
     arrangeacc.c
+    scrollmotion.c
+    scrollpage.c
     page_sound.cpp
     page_devices.cpp
     page_network.cpp
@@ -46,7 +48,7 @@ if(_systemsettings_openh264)
     target_include_directories(systemsettings PRIVATE ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
     target_link_libraries(systemsettings bzip2)
 endif()
-add_importlibs(systemsettings advapi32 user32 gdi32 gdiplus shell32 shlwapi comctl32 comdlg32 dwmapi uxtheme ole32 oleacc
+add_importlibs(systemsettings msi advapi32 user32 gdi32 gdiplus shell32 shlwapi comctl32 comdlg32 dwmapi uxtheme ole32 oleacc
                oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis setupapi cfgmgr32 winspool winmm
                version bcrypt winhttp msvcrt kernel32 ntdll)
 add_cd_file(TARGET systemsettings DESTINATION reactos/ImmersiveControlPanel FOR all)

@@ -63,6 +63,8 @@ typedef struct _IP4_ROUTE_INFO
 
 #define IOCTL_IP_SET_ADDRESS _TCP_CTL_CODE(0x812, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+#define IOCTL_LIBERNT_TCP_IS_MPTCP _TCP_CTL_CODE(0x813, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 typedef struct _IP_MEMBERSHIP_REQUEST
 {
     ULONG Family;
@@ -115,6 +117,14 @@ typedef struct _IP4_INTERFACE_INFO
     BOOLEAN Reserved;
     ULONG PhysicalMedium;
 } IP4_INTERFACE_INFO, *PIP4_INTERFACE_INFO;
+
+/* Optional IOCTL_IP_QUERY_INTERFACE output. The input and SET layout stay unchanged. */
+typedef struct _IP4_INTERFACE_INFO_EX
+{
+    IP4_INTERFACE_INFO Base;
+    ULONG64 InOctets;
+    ULONG64 OutOctets;
+} IP4_INTERFACE_INFO_EX, *PIP4_INTERFACE_INFO_EX;
 
 typedef struct _IP_BEST_SOURCE
 {

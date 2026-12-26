@@ -263,14 +263,22 @@ static BOOLEAN CantReadMore( PAFD_FCB FCB ) {
 }
 
 static NTSTATUS TryToSatisfyRecvRequestFromBuffer( PAFD_FCB FCB,
+                                                   PIRP Irp,
                                                    PAFD_RECV_INFO RecvReq,
-                                                   PUINT TotalBytesCopied ) {
+                                                   PULONG_PTR TotalBytesCopied ) {
     UINT i, BytesToCopy = 0, FcbBytesCopied = FCB->Recv.BytesUsed,
         BytesAvailable =
         FCB->Recv.Content - FCB->Recv.BytesUsed;
+    UINT BufferOffset;
+    ULONG_PTR BytesAlreadyCopied;
+    ULONG64 RequestLength = 0;
     PAFD_MAPBUF Map;
-    *TotalBytesCopied = 0;
 
+    BytesAlreadyCopied = Irp->IoStatus.Information;
+    for (i = 0; i < RecvReq->BufferCount; i++)
+        RequestLength += RecvReq->BufferArray[i].len;
+    ASSERT(BytesAlreadyCopied <= RequestLength);
+    *TotalBytesCopied = BytesAlreadyCopied;
 
     AFD_DbgPrint(MID_TRACE,("Called, BytesAvailable = %u\n", BytesAvailable));
 
@@ -287,8 +295,19 @@ static NTSTATUS TryToSatisfyRecvRequestFromBuffer( PAFD_FCB FCB,
              BytesAvailable &&
              i < RecvReq->BufferCount;
          i++ ) {
+        if (BytesAlreadyCopied >= RecvReq->BufferArray[i].len)
+        {
+            BytesAlreadyCopied -= RecvReq->BufferArray[i].len;
+            continue;
+        }
+
+        ASSERT(BytesAlreadyCopied <= RecvReq->BufferArray[i].len);
+        BufferOffset = (UINT)BytesAlreadyCopied;
+        BytesAlreadyCopied = 0;
         BytesToCopy =
-            MIN( RecvReq->BufferArray[i].len, BytesAvailable );
+            MIN( RecvReq->BufferArray[i].len - BufferOffset, BytesAvailable );
+        if (!BytesToCopy)
+            continue;
 
         if( Map[i].Mdl ) {
             Map[i].BufferAddress = MmMapLockedPages( Map[i].Mdl, KernelMode );
@@ -298,7 +317,7 @@ static NTSTATUS TryToSatisfyRecvRequestFromBuffer( PAFD_FCB FCB,
                                     Map[i].BufferAddress,
                                     BytesToCopy));
 
-            RtlCopyMemory( Map[i].BufferAddress,
+            RtlCopyMemory( (PUCHAR)Map[i].BufferAddress + BufferOffset,
                            FCB->Recv.Window + FcbBytesCopied,
                            BytesToCopy );
 
@@ -313,10 +332,18 @@ static NTSTATUS TryToSatisfyRecvRequestFromBuffer( PAFD_FCB FCB,
         }
     }
 
+    ASSERT(*TotalBytesCopied <= RequestLength);
+    Irp->IoStatus.Information = *TotalBytesCopied;
+
     /* Issue another receive IRP to keep the buffer well stocked */
     RefillSocketBuffer(FCB);
 
-    return STATUS_SUCCESS;
+    if (!(RecvReq->AfdFlags & AFD_WAITALL) ||
+        *TotalBytesCopied == RequestLength ||
+        CantReadMore(FCB))
+        return STATUS_SUCCESS;
+
+    return STATUS_PENDING;
 }
 
 VOID AfdSatisfyAcceptData( PAFD_FCB FCB ) {
@@ -356,7 +383,7 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
     PIRP NextIrp;
     PIO_STACK_LOCATION NextIrpSp;
     PAFD_RECV_INFO RecvReq;
-    UINT TotalBytesCopied = 0;
+    ULONG_PTR TotalBytesCopied = 0;
     NTSTATUS Status = STATUS_SUCCESS, RetStatus = STATUS_PENDING;
 
     AFD_DbgPrint(MID_TRACE,("%p %p\n", FCB, Irp));
@@ -387,7 +414,7 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
             RecvReq = GetLockedData(NextIrp, NextIrpSp);
 
             AFD_DbgPrint(MID_TRACE,("Completing recv %p (%u)\n", NextIrp,
-                                    TotalBytesCopied));
+                                    (UINT)TotalBytesCopied));
             UnlockBuffers( RecvReq->BufferArray,
                            RecvReq->BufferCount, FALSE );
 
@@ -396,7 +423,8 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
                                           : FCB->LastReceiveStatus;
 
             NextIrp->IoStatus.Status = Status;
-            NextIrp->IoStatus.Information = 0;
+            if (Status != STATUS_SUCCESS || !(RecvReq->AfdFlags & AFD_WAITALL))
+                NextIrp->IoStatus.Information = 0;
             if( NextIrp == Irp ) RetStatus = Status;
             if( NextIrp->MdlAddress ) UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
             (void)IoSetCancelRoutine(NextIrp, NULL);
@@ -422,7 +450,7 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
             AFD_DbgPrint(MID_TRACE,("RecvReq @ %p\n", RecvReq));
 
             Status = TryToSatisfyRecvRequestFromBuffer
-            ( FCB, RecvReq, &TotalBytesCopied );
+            ( FCB, NextIrp, RecvReq, &TotalBytesCopied );
 
             if( Status == STATUS_PENDING ) {
                 AFD_DbgPrint(MID_TRACE,("Ran out of data for %p\n", NextIrp));
@@ -431,7 +459,7 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
                 break;
             } else {
                 AFD_DbgPrint(MID_TRACE,("Completing recv %p (%u)\n", NextIrp,
-                                        TotalBytesCopied));
+                                        (UINT)TotalBytesCopied));
                 UnlockBuffers( RecvReq->BufferArray,
                                RecvReq->BufferCount, FALSE );
                 NextIrp->IoStatus.Status = Status;
@@ -850,7 +878,7 @@ AfdFastConnectedSocketReadData(
     UINT BytesAvailable, BytesCopied = 0, BytesToCopy, i;
 
     if (!AfdCaptureRecvRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &RecvReq) ||
-        (RecvReq.AfdFlags & (AFD_OVERLAPPED | AFD_SKIP_FIO)) ||
+        (RecvReq.AfdFlags & (AFD_OVERLAPPED | AFD_SKIP_FIO | AFD_WAITALL)) ||
         RecvReq.TdiFlags != TDI_RECEIVE_NORMAL ||
         !RecvReq.BufferArray || !RecvReq.BufferCount ||
         RecvReq.BufferCount > ARRAYSIZE(Buffers))

@@ -25,6 +25,7 @@ typedef enum _PLACE
 static DECLSPEC_ALIGN(16) UCHAR Backing[TABLE_BYTES], Local[TABLE_BYTES];
 static DXGKRNL_SEGMENT Segment;
 static DXGKRNL_ADAPTER Adapter;
+static DXGKP_GPUVA_TABLE_POOL Pool;
 static DXGKRNL_DEVICE PagingDevice;
 static DXGKRNL_PROCESS Process;
 static PDXGKRNL_GPUVA_PAGE_TABLE Shared;
@@ -245,9 +246,11 @@ Create(ULONG SegmentId, PLACE Where)
     Adapter.PageTableLevels[0].PageTableSizeInBytes = TABLE_BYTES;
     Adapter.PageTableLevels[0].PageTableSegmentId = SegmentId;
     Adapter.PagingSystemDevice = &PagingDevice;
-    Adapter.PageTablePoolVa = Where == PlacePool ? POOL_VA : 0;
+    Pool.Size = 1024 * PAGE_SIZE;
+    Pool.PagingVa = POOL_VA;
+    Pool.Bitmap.SizeOfBitMap = 1024;
+    Adapter.PageTablePools = Where == PlacePool ? &Pool : NULL;
     Adapter.PageTablePoolSegmentId = 1;
-    Adapter.PageTablePoolBitmap.SizeOfBitMap = 1024;
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPageTableList);

@@ -11,6 +11,7 @@ typedef struct _OOBE_APP
 {
     WCHAR Section[64];
     WCHAR ReplacedBy[64];
+    WCHAR Requires[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -18,6 +19,7 @@ typedef struct _OOBE_APP
     WCHAR Extract[64];
     WCHAR Package[64];
     WCHAR WindowsLicense[64];
+    WCHAR Terms[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -25,7 +27,9 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL TermsAccepted;
     BOOL SoftwareGraphics;
+    BOOL RestartRequired;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
@@ -71,6 +75,35 @@ FindOobeAppSubstitute(
     _In_ ULONG Count,
     _In_ const OOBE_APP* App);
 
+POOBE_APP
+FindOobeAppRequirement(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+ULONG
+DropOobeAppsWithoutRequirement(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+VOID
+SelectOobeAppRequirements(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+BOOL
+IsOobeAppChosen(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ ULONG Index,
+    _In_ BOOL UnattendedOnly);
+
+BOOL
+IsOobeAppRequirementMet(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
 BOOL
 GetSystemDriveSpace(
     _Out_opt_ PULONGLONG TotalMb,
@@ -96,6 +129,8 @@ typedef struct _OOBE_LICENSE
     PCWSTR Name;
     PCWSTR Folder;
     PCWSTR File;
+    UINT IntroText;
+    UINT ConfirmText;
     BOOL Accepted;
 } OOBE_LICENSE, *POOBE_LICENSE;
 
@@ -112,6 +147,13 @@ AskLicense(
     _In_ HWND hwndOwner,
     _Inout_ POOBE_LICENSE License);
 
+/* FALSE when the user declined the terms of a chosen component, which is then no longer chosen. */
+BOOL
+AskOobeAppTerms(
+    _In_ HWND hwndOwner,
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
 /* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD
 InstallOobeApps(
@@ -119,6 +161,11 @@ InstallOobeApps(
     _In_ ULONG Count,
     _In_ BOOL UnattendedOnly,
     _In_opt_ HWND Notify);
+
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
+    _In_ DWORD Code);
 
 VOID
 OobeResultText(

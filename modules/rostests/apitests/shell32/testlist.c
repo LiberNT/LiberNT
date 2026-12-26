@@ -80,6 +80,7 @@ extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewDuplicateItems(void);
+extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -100,6 +101,7 @@ extern void func_SHGetFolderPathToken(void);
 extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
 extern void func_RealShellExecuteEx(void);
+extern void func_ScriptFiles(void);
 extern void func_RegItemDisplayName(void);
 extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
@@ -121,6 +123,7 @@ extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
+extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
 extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
@@ -170,6 +173,7 @@ extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
 extern void func_QuickAccessPin(void);
 extern void func_QuickAccessPins(void);
+extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
@@ -267,6 +271,7 @@ const struct test winetest_testlist[] =
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
+    { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
@@ -287,6 +292,7 @@ const struct test winetest_testlist[] =
     { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
+    { "ScriptFiles", func_ScriptFiles },
     { "RegItemDisplayName", func_RegItemDisplayName },
     { "RegItemParse", func_RegItemParse },
     { "SHAppBarMessage", func_SHAppBarMessage },
@@ -308,6 +314,7 @@ const struct test winetest_testlist[] =
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
+    { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },
     { "ShellExecuteUrlExe", func_ShellExecuteUrlExe },
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows
@@ -315,6 +322,7 @@ const struct test winetest_testlist[] =
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
     { "ShellState", func_ShellState },
     { "ShellStateDefaults", func_ShellStateDefaults },
+    { "RunFileDlgHistorySpaces", func_RunFileDlgHistorySpaces },
     { "SHGetAttributesFromDataObject", func_SHGetAttributesFromDataObject },
     { "SHFileOperationRename", func_SHFileOperationRename },
     { "SHOpenFolderAndSelectItems", func_SHOpenFolderAndSelectItems },

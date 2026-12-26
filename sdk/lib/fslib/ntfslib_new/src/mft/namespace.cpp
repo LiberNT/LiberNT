@@ -1295,6 +1295,7 @@ MasterFileTable::ReleaseFileRecordSet(
 {
     PDataRun ReleaseRuns = NULL;
     ULONGLONG ExtentReferences[64];
+    PFileRecord Extents[RTL_NUMBER_OF(ExtentReferences)];
     ULONG ExtentCount = 0;
     BOOLEAN HasReparseTag = FALSE;
     BOOLEAN HasObjectId;
@@ -1334,16 +1335,24 @@ MasterFileTable::ReleaseFileRecordSet(
          NT_SUCCESS(Status) && Index < ExtentCount;
          Index++)
     {
-        PFileRecord Extent =
+        Extents[Index] =
             File->GetExtentRecord(
                 ExtentReferences[Index]);
-
-        Status = Extent
-            ? DeallocateExtensionFileRecord(Extent)
-            : STATUS_FILE_CORRUPT_ERROR;
+        if (!Extents[Index])
+            Status = STATUS_FILE_CORRUPT_ERROR;
     }
+    /* The runs to release hold the attribute list too. */
+    File->ForgetAttributeListRuns();
+    /* The base record goes first: no file may name a record that is free. */
     if (NT_SUCCESS(Status))
         Status = DeallocateBaseFileRecord(File);
+    for (ULONG Index = 0;
+         NT_SUCCESS(Status) && Index < ExtentCount;
+         Index++)
+    {
+        Status = DeallocateExtensionFileRecord(
+            Extents[Index]);
+    }
     if (NT_SUCCESS(Status))
     {
         if (RecordDeleted)

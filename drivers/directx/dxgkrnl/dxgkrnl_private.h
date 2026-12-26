@@ -1403,6 +1403,8 @@ struct _DXGKRNL_ADAPTER
     /* Set when an OS-handled timed operation expires: the next TDR pass
      * resets the adapter whether or not a submission is stuck. */
     volatile LONG               TdrResetRequested;
+    /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
+    volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
@@ -1441,6 +1443,7 @@ struct _DXGKRNL_ADAPTER
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
@@ -1462,6 +1465,7 @@ struct _DXGKRNL_ADAPTER
      */
     D3DDDI_VIDEO_PRESENT_TARGET_ID CommittedTargetIds[DXGKP_MAX_COMMITTED_TARGETS];
     ULONG                       CommittedTargetCount;
+    BOOLEAN                     CommittedLinkFailed[DXGKP_MAX_COMMITTED_TARGETS];
 
     /* Multisampling methods the miniport assigned to each source of the
      * committed VidPN (pfnAssignMultisamplingMethodSet), for
@@ -1581,12 +1585,8 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_CONTEXT            PagingSystemContext;
 
     FAST_MUTEX                  PageTablePoolLock;
-    RTL_BITMAP                  PageTablePoolBitmap;
-    PULONG                      PageTablePoolBitmapBuffer;
+    struct _DXGKP_GPUVA_TABLE_POOL * volatile PageTablePools;
     ULONG                       PageTablePoolSegmentId;
-    ULONGLONG                   PageTablePoolOffset;
-    ULONGLONG                   PageTablePoolSize;
-    D3DGPU_VIRTUAL_ADDRESS      PageTablePoolVa;
     BOOLEAN                     PagingProcessInitializing;
     volatile LONG               PagingVirtualReady;
     volatile LONG               PagingApertureReady;
@@ -1672,6 +1672,14 @@ typedef struct _DXGKRNL_GPUVA_UPDATE_QUEUE
     BOOLEAN Applying;
     KEVENT Room;
 } DXGKRNL_GPUVA_UPDATE_QUEUE, *PDXGKRNL_GPUVA_UPDATE_QUEUE;
+
+/* Linked on DXGKRNL_PROCESS->GpuVaPendingUpdateList, all fields protected by GpuVaLock while it is. */
+typedef struct _DXGKRNL_GPUVA_PENDING_UPDATE
+{
+    LIST_ENTRY Link;
+    D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations;
+    UINT NumOperations;
+} DXGKRNL_GPUVA_PENDING_UPDATE, *PDXGKRNL_GPUVA_PENDING_UPDATE;
 
 struct _DXGKRNL_DEVICE
 {
@@ -1778,6 +1786,9 @@ struct _DXGKRNL_DEVICE
     volatile LONG               StreamWakeQueued;
     WORK_QUEUE_ITEM             StreamWakeWorkItem;
 
+    /* Queued once, by the transition from active into an error state. */
+    WORK_QUEUE_ITEM             FailureWorkItem;
+
     /*
      * List of D3DKMT_SYNCHRONIZATIONOBJECT handles created against this
      * device.  Protected by DeviceMutex.
@@ -1794,6 +1805,9 @@ struct _DXGKRNL_DEVICE
     ULONG                       WindowBltShare;
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
+
+    /* Device on the paired BasicRender that owns what this display-only device opened there. */
+    volatile LONG               RenderPartner;
 
     /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
      * The event is set on every change; the device stays until no batch is admitted. */
@@ -2362,6 +2376,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPinList;
+    /* Updates that wait for their fence (DXGKRNL_GPUVA_PENDING_UPDATE). Protected by GpuVaLock. */
+    LIST_ENTRY                  GpuVaPendingUpdateList;
     /* High-water mark for new GPU VA assignments: freed ranges are not
      * reused while untouched space remains, so a stale translation of a
      * freed range can never alias a live mapping. */
@@ -2913,6 +2929,14 @@ DxgkpReadBlockList(
     _In_ BOOLEAN Kernel);
 
 BOOLEAN
+DxgkReserveKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkReleaseReservedKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
 DxgkAcquireKmdCall(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -3314,18 +3338,21 @@ DxgkGpuVaFindAllocationMapping(
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
-DxgkGpuVaValidateUpdate(
+DxgkGpuVaTrackUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
+
+VOID
+DxgkGpuVaForgetUpdate(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaApplyUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaMapFencePage(
@@ -3659,6 +3686,10 @@ DxgkD3dkmtDeviceCleanup(
 
 NTSTATUS
 DxgkSharedObjectsInitialize(VOID);
+
+ULONG
+DxgkRevokeSharedResources(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
 DxgkSwapChainInitialize(VOID);
@@ -4252,6 +4283,16 @@ BOOLEAN
 DxgkAdapterHasUserModeDriver(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+PDXGKRNL_ADAPTER
+DxgkReferenceBasicRender(
+    _In_ const LUID *DisplayLuid);
+
+NTSTATUS
+DxgkReferenceRenderPartner(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN Create,
+    _Out_ PDXGKRNL_DEVICE *Partner);
+
 BOOLEAN
 DxgkIsDisplayAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4365,6 +4406,11 @@ NTSTATUS
 NTAPI
 DxgkQueryResourceInfo(
     _Inout_ D3DKMT_QUERYRESOURCEINFO *pQueryResourceInfo);
+
+NTSTATUS
+DxgkOpenResourceOnDevice(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_ BOOLEAN AllowRenderPartner);
 
 NTSTATUS
 NTAPI
@@ -4494,6 +4540,16 @@ DxgkDisplayDispatchPnp(
     _In_ PIRP           Irp,
     _Out_ PNTSTATUS     Status);
 
+VOID
+DxgkDisplaySetLinkFailed(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _In_ BOOLEAN Failed);
+
+VOID
+DxgkDisplayMarkLinksLost(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkDisplayCommitVidPn(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4514,6 +4570,10 @@ DxgkDisplayNotifyMonitorEvent(
 VOID
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
+DxgkDisplayRepaintDesktop(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayWin32kProcessCleanup(
@@ -4887,6 +4947,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DDDI_FLIPINTERVAL_TYPE          FlipInterval;
     PDXGKRNL_DMA_BUFFER             DmaBuffer;
     PDXGKRNL_DEVICE                 Device;
+    BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
@@ -5227,6 +5288,7 @@ DxgkPagingAllocationReadyForSubmission(
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork);
 
 NTSTATUS
@@ -5294,6 +5356,10 @@ DxgkProcessPlaceWorkMarkers(
 
 VOID
 DxgkDeviceBeginDestroy(
+    _In_ PDXGKRNL_DEVICE Device);
+
+BOOLEAN
+DxgkDeviceMemoryAvailable(
     _In_ PDXGKRNL_DEVICE Device);
 
 VOID

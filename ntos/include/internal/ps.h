@@ -140,6 +140,11 @@ extern BOOLEAN PspReaping;
 
 extern PEPROCESS PsIdleProcess;
 
+VOID
+NTAPI
+PspMoveSystemCreateTime(
+    _In_ LONGLONG Difference);
+
 extern LIST_ENTRY PsActiveProcessHead;
 
 extern EX_PUSH_LOCK PspActiveProcessLock;

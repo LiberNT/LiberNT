@@ -124,6 +124,10 @@ ZwOpenPartition(
 
 extern NTKERNELAPI POBJECT_TYPE PsPartitionType;
 
+BOOLEAN
+NTAPI
+InbvIsBootDriverInstalled(VOID);
+
 typedef struct _TEST_VIRTUAL_FRAME_BUFFER
 {
     PVOID Buffer;
@@ -1011,6 +1015,11 @@ TestBootGraphicsInformation(VOID)
 
     RtlFillMemory(&Graphics, sizeof(Graphics), 0xA5);
     Status = ZwQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
+    if (skip(Status != STATUS_UNSUCCESSFUL, "the firmware left no display\n"))
+    {
+        ok_eq_ulong(Graphics.Width, 0xA5A5A5A5UL);
+        return;
+    }
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_ulong(Length, (ULONG)sizeof(Graphics));
     ok(Graphics.FrameBuffer.QuadPart != 0, "no boot framebuffer address\n");
@@ -1476,11 +1485,16 @@ static
 VOID
 TestModernInbvState(VOID)
 {
+    SYSTEM_BOOT_GRAPHICS_INFORMATION Graphics;
+    BOOLEAN Display;
     NTSTATUS Status;
+
+    Status = ZwQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), NULL);
+    Display = NT_SUCCESS(Status) || InbvIsBootDriverInstalled();
 
     Status = InbvSetVirtualFrameBuffer(NULL);
     trace("InbvSetVirtualFrameBuffer(NULL) returned 0x%08lx\n", Status);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Status, Display ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED);
 }
 
 static
@@ -1499,6 +1513,8 @@ TestVirtualFrameBuffer(VOID)
 
     Status = ZwQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
     if (skip(NT_SUCCESS(Status) && Graphics.Height != 0 && Graphics.PixelStride != 0, "no boot frame buffer\n"))
+        return;
+    if (skip(InbvIsBootDriverInstalled(), "the boot display is no longer in use\n"))
         return;
 
     Size = (SIZE_T)Graphics.Height * Graphics.PixelStride * sizeof(ULONG);

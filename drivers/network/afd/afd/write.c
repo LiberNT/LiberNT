@@ -724,8 +724,8 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         {
             FCB->PollState &= ~AFD_EVENT_SEND;
 
-            /* Non-overlapped sockets will fail if we can send nothing */
-            if (!(SendReq->AfdFlags & AFD_OVERLAPPED))
+            /* Immediate sends fail if we can send nothing */
+            if (Immediate)
             {
                 FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
                 UnlockBuffers( SendReq->BufferArray, SendReq->BufferCount, FALSE );
@@ -733,7 +733,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             }
             else
             {
-                /* Overlapped sockets just pend */
+                /* Blocking and overlapped sends wait for buffer space */
                 return LeaveIrpUntilLater(FCB, Irp, FUNCTION_SEND);
             }
         }

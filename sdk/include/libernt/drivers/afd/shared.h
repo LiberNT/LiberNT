@@ -260,6 +260,7 @@ typedef struct _AFD_TDI_HANDLE_DATA
 #define AFD_SKIP_FIO			0x1L
 #define AFD_OVERLAPPED			0x2L
 #define AFD_IMMEDIATE                   0x4L
+#define AFD_WAITALL                     0x8L
 
 /* IOCTL Generation */
 #define FSCTL_AFD_BASE                  FILE_DEVICE_NETWORK

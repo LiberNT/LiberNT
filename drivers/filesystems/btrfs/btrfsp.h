@@ -286,6 +286,8 @@ NTSTATUS BtrfsResolveLocation(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Parent
 NTSTATUS BtrfsLookupName(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IgnoreCase, _Out_ PBTRFS_KEY Location, _Out_ PUCHAR Type);
 NTSTATUS BtrfsReadDirEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ ULONGLONG FromIndex, _Out_ PBTRFS_DIR_ENTRY Entry);
 VOID BtrfsFreeDirEntry(_Inout_ PBTRFS_DIR_ENTRY Entry);
+NTSTATUS BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes);
+NTSTATUS BtrfsWriteArchive(_In_ PBTRFS_FCB Fcb, _In_ BOOLEAN Archive);
 ULONG BtrfsInodeAttributes(_In_ const BTRFS_INODE_ITEM *Item, _In_opt_ PCUNICODE_STRING Name, _Out_opt_ PULONG ReparseTag);
 LARGE_INTEGER BtrfsTime(_In_ const BTRFS_TIME *Time);
 ULONGLONG BtrfsFileId(_In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode);

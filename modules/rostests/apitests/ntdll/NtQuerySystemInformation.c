@@ -144,6 +144,11 @@ TestBootGraphics(VOID)
     RtlFillMemory(&Graphics, sizeof(Graphics), 0xA5);
     Length = 0;
     Status = NtQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
+    if (Status == STATUS_UNSUCCESSFUL)
+    {
+        skip("the machine booted without a display\n");
+        return;
+    }
     ok_hex(Status, STATUS_SUCCESS);
     ok_long(Length, sizeof(Graphics));
     ok(Graphics.FrameBuffer.QuadPart == 0, "user mode was given the framebuffer address\n");

@@ -49,6 +49,7 @@ list(APPEND SOURCE
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
+    FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
@@ -67,6 +68,7 @@ list(APPEND SOURCE
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
@@ -94,6 +96,7 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
     ShellExecuteUrlExe.cpp

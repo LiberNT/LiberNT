@@ -1,6 +1,9 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
 add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/pnp.idl ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/pnpsw.idl ${REACTOS_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
+
+# Named so the host-native umpnpmgr test can order its build against these generated headers
+add_custom_target(umpnpmgr_rpc_headers DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/pnp_s.h ${CMAKE_CURRENT_BINARY_DIR}/pnpsw_s.h ${CMAKE_CURRENT_BINARY_DIR}/plugplay_s.h)
 spec2def(umpnpmgr.dll umpnpmgr.spec ADD_IMPORTLIB)
 
 add_library(umpnpmgr MODULE

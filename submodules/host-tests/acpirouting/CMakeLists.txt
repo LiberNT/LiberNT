@@ -12,3 +12,11 @@ target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parame
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
 
 host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+
+set(notify "${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h")
+host_extract("${notify}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/thermal.c"
+    FUNCTIONS AcpiThermalNotify)
+add_executable(acpi_thermal_notify t_thermal_notify.c "${notify}")
+target_include_directories(acpi_thermal_notify PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(acpi_thermal_notify PRIVATE -Wall -Wextra -Werror)
+add_test(NAME acpi.thermal_notify COMMAND acpi_thermal_notify)

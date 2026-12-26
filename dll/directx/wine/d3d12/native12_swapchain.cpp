@@ -7,6 +7,7 @@
 
 #define INITGUID
 #include "native12.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <d3d11.h>
@@ -135,6 +136,8 @@ public:
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
     DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -389,7 +392,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -543,7 +546,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor)
@@ -614,13 +617,19 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
     {
-        return DxgiCheckRotation(desc.SwapEffect, rotation);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr != S_OK) return hr;
+        AcquireSRWLockExclusive(&lock);
+        this->rotation = rotation;
+        ReleaseSRWLockExclusive(&lock);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override
     {
-        if (!out) return DXGI_ERROR_INVALID_CALL;
-        *out = DXGI_MODE_ROTATION_IDENTITY;
-        return S_OK;
+        AcquireSRWLockShared(&lock);
+        HRESULT hr = DxgiGetRotation(desc.SwapEffect, rotation, out);
+        ReleaseSRWLockShared(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
@@ -672,13 +681,17 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        AcquireSRWLockExclusive(&lock);
+        HRESULT hr = DxgiIsColorSpaceSupported(desc, composition, color_space) ? S_OK : E_INVALIDARG;
+        if (hr == S_OK) this->color_space = color_space;
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
             const UINT *node_masks, IUnknown *const *queues) override
@@ -1330,7 +1343,7 @@ HRESULT Native12SwapChain::ConvertReadBack(ID3D12Resource *readback, UINT width_
     UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
     DXGI_FORMAT format = readback_layout.Footprint.Format;
     if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     if (width_limit && height_limit && (width_limit < width || height_limit < height))
     {
         width = width_limit;
@@ -1405,13 +1418,10 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
     }
     if (!DxgiIsFlipFormat(desc.Format)) return DXGI_ERROR_UNSUPPORTED;
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update);
     /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
     if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
         return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
@@ -1597,9 +1607,7 @@ HRESULT Native12SwapChain::WaitForQueue()
 HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
 {
     Native12PresentRecord &record = records[slot];
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
+    HRESULT hr = S_OK;
     record.composition = composition;
     if (composition)
     {
@@ -1610,7 +1618,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
-        req.AdapterLuid = adapter_desc.AdapterLuid;
+        req.AdapterLuid = device->render_luid;
         req.GlobalShare = HandleToULong(shares[buffer]);
         req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
@@ -1632,7 +1640,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.StructSize = sizeof(exchange);
         exchange.Action = DWM_DX_SURFACE_PUBLISH;
         exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-        exchange.AdapterLuid = adapter_desc.AdapterLuid;
+        exchange.AdapterLuid = device->render_luid;
         exchange.GlobalShare = HandleToULong(shares[buffer]);
         exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
@@ -1641,14 +1649,18 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.Info.Format = desc.Format;
         exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
         {
             exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
             exchange.SourceWidth = source_width;
             exchange.SourceHeight = source_height;
         }
+        if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+        exchange.Rotation = rotation;
+        exchange.ColorSpace = DwmDxColorSpaceSupported(desc.Format, color_space) ? color_space : 0;
         exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
+        /* TODO: only the dirty rectangles; DWM shows the whole buffer */
         exchange.UpdateRect.right = desc.Width;
         exchange.UpdateRect.bottom = desc.Height;
     }
@@ -1925,6 +1937,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }

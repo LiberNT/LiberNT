@@ -2419,6 +2419,15 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 			break;
 		}
 
+#ifdef __LIBERNT__
+		if (vcpu->vcpu->HaltInGuest) {
+			/* What ended the wait is over already, and the guest has nothing to take: it stays halted */
+			enable_gintr();
+			handled = 1;
+			continue;
+		}
+#endif
+
 		/*
 		 * #VMEXIT resumes the host with the guest LDTR, so
 		 * save the current LDT selector so it can be restored

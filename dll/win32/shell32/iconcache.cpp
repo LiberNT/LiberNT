@@ -23,6 +23,7 @@ typedef struct
     DWORD dwListIndex;    /* index within the iconlist */
     DWORD dwFlags;        /* GIL_* flags */
     DWORD dwAccessTime;
+    HICON hSource;        /* what new sizes are made from where the file is slow, or NULL */
 } SIC_ENTRY, * LPSIC_ENTRY;
 
 enum { SicEmpty, SicInitializing, SicReady, SicStopping };
@@ -381,16 +382,149 @@ fail:
     return NULL;
 }
 
+#define SIC_SOURCE_SIZE 256
+
 static BOOL s_ClassicIcons;
 
+/* The sizes of an icon that a new entry needs, read from its file while nobody waits for SHELL32_SicCS */
+class CIconSizes
+{
+public:
+    CIconSizes(LPCWSTR file, INT index) : m_File(file), m_Index(index), m_Classic(FALSE), m_Failed(FALSE) {}
+    ~CIconSizes() { Clear(); }
+    BOOL Need();
+    void Load();
+    BOOL Copy(LPCWSTR file, INT index, INT size, HICON *icon) const;
+
+private:
+    struct SIZED
+    {
+        INT size;
+        BOOL loaded;
+        HICON icon;
+    };
+    void Clear();
+    BOOL Add(INT size);
+
+    LPCWSTR m_File;
+    INT m_Index;
+    BOOL m_Classic;
+    BOOL m_Failed;
+    CSimpleArray<SIZED> m_Sizes;
+};
+
+static const CIconSizes *s_NewIcon;
+
 static UINT
-SIC_ExtractIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
+SIC_ReadIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
 {
     INT classic = s_ClassicIcons ? SHELL32_ClassicIconIndex(file, index) : 0;
 
     if (classic)
         return PrivateExtractIconsW(swShell32Name, classic, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
     return PrivateExtractIconsW(file, index, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
+}
+
+void CIconSizes::Clear()
+{
+    for (INT i = 0; i < m_Sizes.GetSize(); i++)
+    {
+        if (m_Sizes[i].icon)
+            DestroyIcon(m_Sizes[i].icon);
+    }
+    m_Sizes.RemoveAll();
+    m_Failed = FALSE;
+}
+
+BOOL CIconSizes::Add(INT size)
+{
+    SIZED sized = { size, FALSE, NULL };
+
+    for (INT i = 0; i < m_Sizes.GetSize(); i++)
+    {
+        if (m_Sizes[i].size == size)
+            return FALSE;
+    }
+    return m_Sizes.Add(sized);
+}
+
+/* under SHELL32_SicCS: whether sizes are missing, which Load then reads without it */
+BOOL CIconSizes::Need()
+{
+    const HIMAGELIST lists[] = { ShellSmallIconList, ShellBigIconList, ShellExtraLargeIconList, ShellJumboIconList };
+    BOOL missing = FALSE;
+    INT cx, cy;
+
+    if (m_Classic != s_ClassicIcons)
+        Clear();
+    m_Classic = s_ClassicIcons;
+    missing |= Add(ShellSmallIconSize);
+    missing |= Add(ShellLargeIconSize);
+    for (HIMAGELIST list : lists)
+    {
+        if (list && ImageList_GetIconSize(list, &cx, &cy))
+            missing |= Add(cx);
+    }
+    for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+    {
+        if (!list->base && ImageList_GetIconSize(list->icons, &cx, &cy))
+            missing |= Add(cx);
+    }
+    if (PathIsNetworkPathW(m_File))
+        missing |= Add(SIC_SOURCE_SIZE);
+    return missing && !m_Failed;
+}
+
+void CIconSizes::Load()
+{
+    for (INT i = 0; i < m_Sizes.GetSize() && !m_Failed; i++)
+    {
+        SIZED &sized = m_Sizes[i];
+
+        if (sized.loaded)
+            continue;
+        sized.loaded = TRUE;
+        SIC_ReadIcon(m_File, m_Index, sized.size, sized.size, &sized.icon);
+        m_Failed = !sized.icon;
+    }
+}
+
+BOOL CIconSizes::Copy(LPCWSTR file, INT index, INT size, HICON *icon) const
+{
+    if (index != m_Index || wcscmp(file, m_File))
+        return FALSE;
+    for (INT i = 0; i < m_Sizes.GetSize(); i++)
+    {
+        if (m_Sizes[i].size == size)
+        {
+            *icon = m_Sizes[i].icon ? CopyIcon(m_Sizes[i].icon) : NULL;
+            return TRUE;
+        }
+    }
+    return m_Failed;
+}
+
+static UINT
+SIC_ExtractIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
+{
+    *icon = NULL;
+    if (s_NewIcon && s_NewIcon->Copy(file, index, cx, icon))
+        return *icon != NULL;
+    if (sic_hdpa && PathIsNetworkPathW(file))
+    {
+        for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
+        {
+            const SIC_ENTRY *entry = (const SIC_ENTRY *)DPA_FastGetPtr(sic_hdpa, i);
+
+            if (entry->hSource && (INT)entry->dwSourceIndex == index && !lstrcmpiW(entry->sSourceFile, file))
+            {
+                *icon = (HICON)CopyImage(entry->hSource, IMAGE_ICON, cx, cy, 0);
+                return *icon != NULL;
+            }
+        }
+        return 0;
+    }
+    return SIC_ReadIcon(file, index, cx, cy, icon);
 }
 
 static HICON
@@ -602,6 +736,7 @@ static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallI
 
     lpsice->dwSourceIndex = dwSourceIndex;
     lpsice->dwFlags = dwFlags;
+    lpsice->hSource = NULL;
 
     EnterCriticalSection(&SHELL32_SicCS);
 
@@ -640,6 +775,8 @@ static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallI
         /* What to do ???? */
     }
     lpsice->dwListIndex = index;
+    if (s_NewIcon && PathIsNetworkPathW(path))
+        s_NewIcon->Copy(sSourceFile, dwSourceIndex, SIC_SOURCE_SIZE, &lpsice->hSource);
     ret = lpsice->dwListIndex;
 
 leave:
@@ -707,6 +844,11 @@ static INT SIC_LoadIcon (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags)
     DestroyIcon(hiconSmall);
     return ret;
 }
+static INT SIC_FindEntry(SIC_ENTRY *entry)
+{
+    return DPA_GetPtr(sic_hdpa, 0) ? DPA_Search(sic_hdpa, entry, 0, SIC_CompareEntries, 0, DPAS_SORTED) : INVALID_INDEX;
+}
+
 /*****************************************************************************
  * SIC_GetIconIndex            [internal]
  *
@@ -723,6 +865,7 @@ INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags )
     SIC_ENTRY sice;
     INT ret, index = INVALID_INDEX;
     WCHAR path[MAX_PATH];
+    CIconSizes sizes(sSourceFile, dwSourceIndex);
 
     TRACE("%s %i\n", debugstr_w(sSourceFile), dwSourceIndex);
 
@@ -746,15 +889,21 @@ INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags )
     EnterCriticalSection(&SHELL32_SicCS);
     SIC_SyncTheme();
 
-    if (NULL != DPA_GetPtr (sic_hdpa, 0))
+    index = SIC_FindEntry(&sice);
+    while (INVALID_INDEX == index && wcscmp(sSourceFile, L"*") && sizes.Need())
     {
-      /* search linear from position 0*/
-      index = DPA_Search (sic_hdpa, &sice, 0, SIC_CompareEntries, 0, DPAS_SORTED);
+        LeaveCriticalSection(&SHELL32_SicCS);
+        sizes.Load();
+        EnterCriticalSection(&SHELL32_SicCS);
+        SIC_SyncTheme();
+        index = SIC_FindEntry(&sice);
     }
 
     if ( INVALID_INDEX == index )
     {
+          s_NewIcon = &sizes;
           ret = SIC_LoadIcon (sSourceFile, dwSourceIndex, dwFlags);
+          s_NewIcon = NULL;
     }
     else
     {
@@ -893,6 +1042,8 @@ VOID SIC_ThemeChanged(VOID)
  */
 static INT CALLBACK sic_free( LPVOID ptr, LPVOID lparam )
 {
+    if (((LPSIC_ENTRY)ptr)->hSource)
+        DestroyIcon(((LPSIC_ENTRY)ptr)->hSource);
     HeapFree(GetProcessHeap(), 0, ((LPSIC_ENTRY)ptr)->sSourceFile);
     SHFree(ptr);
     return TRUE;
@@ -1036,7 +1187,7 @@ BOOL PidlToSicIndex (
       {
         if (INVALID_INDEX == iShortcutDefaultIndex)
         {
-          iShortcutDefaultIndex = SIC_LoadIcon(swShell32Name, 0, GIL_FORSHORTCUT);
+          iShortcutDefaultIndex = SIC_GetIconIndex(swShell32Name, 0, GIL_FORSHORTCUT);
         }
         *pIndex = (INVALID_INDEX != iShortcutDefaultIndex ? iShortcutDefaultIndex : 0);
       }
