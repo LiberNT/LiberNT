@@ -4042,6 +4042,14 @@ NtUserMessageCall( HWND hWnd,
             return FALSE;
         }
         break;
+    case FNID_BROADCASTSYSTEMMESSAGE:
+        if (Msg & ~WM_MAXIMUM)
+        {
+            EngSetLastError(ERROR_INVALID_PARAMETER);
+            UserLeave();
+            return FALSE;
+        }
+        break;
     default:
         break;
     }
