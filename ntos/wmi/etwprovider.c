@@ -136,7 +136,7 @@ EtwpListenerWants(
     if (ReadULongAcquire(&Provider->Listeners[Index].LoggerId) == 0) return FALSE;
 
     /* A session that named no level takes every level */
-    Wanted = ReadULongNoFence(&Provider->Listeners[Index].Level);
+    Wanted = (ULONG)ReadULongNoFence(&Provider->Listeners[Index].Level);
     if (Wanted != 0 && Level != 0 && Level > (UCHAR)Wanted) return FALSE;
 
     /* An event that names no keyword is not filtered by keyword */
