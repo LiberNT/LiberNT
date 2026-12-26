@@ -587,6 +587,11 @@ ObInitSystem(VOID);
 
 VOID
 NTAPI
+ObpForgetDriveLetters(
+    _In_ PDEVICE_MAP DeviceMap);
+
+VOID
+NTAPI
 ObpCreateSymbolicLinkName(
     _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
 
