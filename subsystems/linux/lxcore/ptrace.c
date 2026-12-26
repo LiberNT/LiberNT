@@ -776,6 +776,32 @@ LxPtraceTracedBy(
 }
 
 BOOLEAN
+LxPtraceExecUnsafe(
+    _In_ PLX_PROCESS Process,
+    _In_ PLX_THREAD Thread)
+{
+    PLX_PTRACE Ptrace;
+    PLX_PROCESS Tracer = NULL;
+    BOOLEAN Unsafe;
+
+    if (Thread->Ptrace == NULL)
+        return FALSE;
+    ExAcquireFastMutex(&LxPtraceLock);
+    Ptrace = Thread->Ptrace;
+    if (Ptrace != NULL)
+    {
+        Tracer = Ptrace->Tracer;
+        LxProcessReference(Tracer);
+    }
+    ExReleaseFastMutex(&LxPtraceLock);
+    if (Tracer == NULL)
+        return FALSE;
+    Unsafe = !LxNsCapable(Tracer, LxCredUserNs(Process), LX_CAP_SYS_PTRACE);
+    LxProcessDereference(Tracer);
+    return Unsafe;
+}
+
+BOOLEAN
 LxPtraceWaitFind(
     _In_ PLX_PROCESS Tracer,
     _In_ ULONG Type,
@@ -1135,7 +1161,7 @@ LxPtraceAccessMemory(
 
     if (!NT_SUCCESS(PsLookupProcessByProcessId(ULongToHandle(Target->Mm->NtPid), &EProcess)))
         return -LX_ESRCH;
-    Result = LxMmForceAccess(Target, EProcess, Address, Buffer, Length, Write);
+    Result = LxMmForceAccess(Target, EProcess, Address, Buffer, Length, Write, NULL);
     ObDereferenceObject(EProcess);
     return Result;
 }
