@@ -802,7 +802,7 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
 
             FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-            FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+            AfdReenableEventSelect(FCB, AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
             FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
             FCB->SharedData.State = SOCKET_STATE_CONNECTING;
 
@@ -974,7 +974,7 @@ AfdStreamSocketSuperConnect(
         FCB->ConnectCallInfo->Options = FCB->ConnectOptions;
         FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
         FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
-        FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+        AfdReenableEventSelect(FCB, AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
         FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
         FCB->SharedData.State = SOCKET_STATE_CONNECTING;
 
