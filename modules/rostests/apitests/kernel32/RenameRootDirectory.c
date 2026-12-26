@@ -44,7 +44,7 @@ static const TEST_CASE Cases[] =
 
 static const FILE_INFO_BY_HANDLE_CLASS Classes[] = { FileRenameInfo, FileRenameInfoEx };
 
-static WCHAR TestDirectory[MAX_PATH];
+static WCHAR TestDirectory[MAX_PATH - 20];
 
 static BOOL
 FileExists(
@@ -117,13 +117,24 @@ START_TEST(RenameRootDirectory)
     WCHAR Temp[MAX_PATH];
     BOOL Wow64 = FALSE;
     HANDLE Directory;
+    DWORD Length;
     ULONG i;
+    BOOL Ret;
 
     ok(IsWow64Process(GetCurrentProcess(), &Wow64), "IsWow64Process failed, error %lu\n", GetLastError());
-    GetTempPathW(RTL_NUMBER_OF(Temp), Temp);
-    StringCchPrintfW(TestDirectory, RTL_NUMBER_OF(TestDirectory), L"%sRenameRootDirectory%lu", Temp,
-                     GetCurrentProcessId());
-    ok(CreateDirectoryW(TestDirectory, NULL), "CreateDirectoryW failed, error %lu\n", GetLastError());
+    Length = GetTempPathW(RTL_NUMBER_OF(Temp), Temp);
+    ok(Length && Length < RTL_NUMBER_OF(Temp), "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
+    if (!Length || Length >= RTL_NUMBER_OF(Temp))
+        return;
+    Ret = SUCCEEDED(StringCchPrintfW(TestDirectory, RTL_NUMBER_OF(TestDirectory), L"%sRenameRootDirectory%lu", Temp,
+                                     GetCurrentProcessId()));
+    ok(Ret, "The path of the temporary directory is too long\n");
+    if (!Ret)
+        return;
+    Ret = CreateDirectoryW(TestDirectory, NULL);
+    ok(Ret, "CreateDirectoryW failed, error %lu\n", GetLastError());
+    if (!Ret)
+        return;
     Directory = CreateFileW(TestDirectory, FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
