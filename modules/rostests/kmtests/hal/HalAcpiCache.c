@@ -38,7 +38,11 @@ CheckTable(
     Match = HalGetCachedAcpiTable(Signature, NULL, Id);
     ok_eq_pointer(Match, Table);
     Oem[sizeof(Table->OEMID)] = 'X';
+    Match = HalGetCachedAcpiTable(Signature, Oem, NULL);
+    ok_eq_pointer(Match, Table);
     Id[sizeof(Table->OEMTableID)] = 'Y';
+    Match = HalGetCachedAcpiTable(Signature, NULL, Id);
+    ok_eq_pointer(Match, Table);
     Match = HalGetCachedAcpiTable(Signature, Oem, Id);
     ok_eq_pointer(Match, Table);
     if (Oem[sizeof(Table->OEMID) - 1] == ' ')
@@ -60,7 +64,47 @@ CheckTable(
     ok_eq_pointer(Match, NULL);
     Match = HalGetCachedAcpiTable(Signature, NULL, NULL);
     ok_eq_pointer(Match, Table);
-    trace("Cached %.4s, %lu bytes\n", (PCSTR)&Signature, Table->Length);
+    Id[0] = Id[0] == 'A' ? 'B' : 'A';
+    Match = HalGetCachedAcpiTable(Signature, NULL, Id);
+    ok_eq_pointer(Match, NULL);
+}
+
+static
+VOID
+CheckSecondaryTables(VOID)
+{
+    PDESCRIPTION_HEADER First, Second, Third;
+
+    First = HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, NULL);
+    if (skip(First && RtlEqualMemory(First->OEMTableID, "HALCACHE", sizeof(First->OEMTableID)),
+             "Load HalAcpiCache, IoAcpiBlocking and IoAcpiResources in that order\n"))
+        return;
+
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, "LBRNT1", "HALCACHE"), First);
+    Second = HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "BLOCKING");
+    ok(Second && Second != First && Second->Signature == SSDT_SIGNATURE &&
+       RtlEqualMemory(Second->OEMTableID, "BLOCKING", sizeof(Second->OEMTableID)), "Second SSDT %p\n", Second);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, "LBRNT0", NULL), Second);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, "LBRNT0X", "BLOCKINGY"), Second);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, "LBRNT1", "BLOCKING"), NULL);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "blocking"), NULL);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "BLOCKIN"), NULL);
+    Third = HalGetCachedAcpiTable(SSDT_SIGNATURE, "LBRNT0", "RESLIST");
+    ok(Third && Third != First && Third != Second && Third->Signature == SSDT_SIGNATURE &&
+       RtlEqualMemory(Third->OEMTableID, "RESLIST", sizeof(Third->OEMTableID)), "Third SSDT %p\n", Third);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "RESLIST "), NULL);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "RESLIST"), Third);
+    ok_eq_pointer(HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, NULL), First);
+
+    First = HalGetCachedAcpiTable('1MEO', NULL, NULL);
+    if (First && RtlEqualMemory(First->OEMTableID, "HANDLED", sizeof(First->OEMTableID)) &&
+        HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, "FAULT19"))
+    {
+        Second = HalGetCachedAcpiTable('1MEO', "LBRNT0", "FAULT20");
+        ok(Second && Second != First && Second->Signature == '1MEO' &&
+           RtlEqualMemory(Second->OEMTableID, "FAULT20", sizeof(Second->OEMTableID)), "Second OEM1 %p\n", Second);
+        ok_eq_pointer(HalGetCachedAcpiTable('1MEO', NULL, NULL), First);
+    }
 }
 
 START_TEST(HalAcpiCache)
@@ -70,5 +114,6 @@ START_TEST(HalAcpiCache)
     CheckTable(FADT_SIGNATURE, TRUE);
     CheckTable(APIC_SIGNATURE, TRUE);
     CheckTable(MCFG_SIGNATURE, FALSE);
-    CheckTable(DSDT_SIGNATURE, FALSE);
+    CheckTable(DSDT_SIGNATURE, TRUE);
+    CheckSecondaryTables();
 }

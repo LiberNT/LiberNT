@@ -9,6 +9,7 @@
 #include <acpifault.h>
 #include <acpival.h>
 #include <debug.h>
+#include <acpilookup.h>
 
 C_ASSERT(sizeof(DESCRIPTION_HEADER) == HALP_ACPI_HEADER_SIZE);
 
@@ -41,39 +42,6 @@ HalpAcpiSelectFadtPointer(
     return ExtendedPointer;
 }
 
-static
-BOOLEAN
-HalpAcpiMatchId(
-    _In_reads_bytes_(Size) const UCHAR *Field,
-    _In_ SIZE_T Size,
-    _In_opt_ PCSTR Id)
-{
-    ASSERT(Field != NULL);
-    ASSERT(Size == sizeof(((PDESCRIPTION_HEADER)0)->OEMID) || Size == sizeof(((PDESCRIPTION_HEADER)0)->OEMTableID));
-    return !Id || strncmp((PCSTR)Field, Id, Size) == 0;
-}
-
-static
-PDESCRIPTION_HEADER
-HalpFindTable(
-    _In_ ULONG Signature,
-    _In_opt_ PCSTR OemId,
-    _In_opt_ PCSTR OemTableId)
-{
-    PLIST_ENTRY Head = &HalpAcpiTableCacheList, Link;
-
-    for (Link = Head->Flink; Link != Head; Link = Link->Flink)
-    {
-        PDESCRIPTION_HEADER Table = &CONTAINING_RECORD(Link, ACPI_CACHED_TABLE, Links)->Header;
-
-        if (Table->Signature == Signature &&
-            HalpAcpiMatchId(Table->OEMID, sizeof(Table->OEMID), OemId) &&
-            HalpAcpiMatchId(Table->OEMTableID, sizeof(Table->OEMTableID), OemTableId))
-            return Table;
-    }
-    return NULL;
-}
-
 PVOID
 NTAPI
 HaliGetCachedAcpiTable(
@@ -100,8 +68,7 @@ HalpAcpiFirmwareDescribesDevices(VOID)
 {
     PDESCRIPTION_HEADER Fixed = HalpAcpiGetCachedTable(FADT_SIGNATURE);
 
-    return Fixed && !(HalpAcpiMatchId(Fixed->OEMID, sizeof(Fixed->OEMID), "LBRNT ") &&
-                      HalpAcpiMatchId(Fixed->OEMTableID, sizeof(Fixed->OEMTableID), "DTPLATFM"));
+    return Fixed && !HalpAcpiMatchesIds(Fixed, "LBRNT ", "DTPLATFM");
 }
 
 VOID

@@ -144,6 +144,9 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_map.h SOURCE ${HAL_GENERIC}/pci/pci
     FROM "#define HALP_ECAM_BUS_SIZE")
 hal_generic_test(pci_map pci_map.h)
 
+host_c_test(NAME halext.acpi_lookup SOURCE t_acpi_lookup.c COMPONENT lib_hal_smp
+            SOURCES ${HALEXT_EFI}/acpi/acpival.c ${HALEXT_EFI}/acpi/lookup.c)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_cache.h SOURCE ${HAL_GENERIC}/acpi/tables.c
     FROM "C_ASSERT(sizeof(DESCRIPTION_HEADER)")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_desc.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/acpi/acpi.h

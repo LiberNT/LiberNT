@@ -187,6 +187,8 @@ HalInitSystem(
     }
     else if (BootPhase == 1)
     {
+        HalpAcpiCompleteTableCache(LoaderBlock);
+
         /* Initialize bus handlers */
         HalpInitBusHandlers();
 

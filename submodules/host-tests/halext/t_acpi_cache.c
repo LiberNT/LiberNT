@@ -153,6 +153,8 @@ VOID HalpAcpiRecordFault(ULONG Signature, ULONG Reason, ULONG Type, ULONG Offset
 
 VOID DbgPrint(PCSTR Format, ...) { (void)Format; }
 
+extern LIST_ENTRY HalpAcpiTableCacheList;
+#include <acpilookup.h>
 #include "acpi_cache.h"
 
 static PVOID HalpProbeReader(void) { return HalAcpiGetTable(NULL, XSDT_SIGNATURE); }
