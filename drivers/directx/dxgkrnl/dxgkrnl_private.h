@@ -2135,6 +2135,8 @@ typedef struct _DXGKRNL_GPUVA_PIN
 #define DXGKP_GPU_PAGE_64K          0x10000UL
 #define DXGKP_GPU_PAGES_PER_64K     (DXGKP_GPU_PAGE_64K / PAGE_SIZE)
 #define DXGKP_GPU_PAGES_PER_LEAF    512
+#define DXGKP_GPU_64K_PER_LEAF      (DXGKP_GPU_PAGES_PER_LEAF / DXGKP_GPU_PAGES_PER_64K)
+#define DXGKP_GPU_LARGE_PAGE        (DXGKP_GPU_PAGES_PER_LEAF * PAGE_SIZE)
 
 typedef struct _DXGKVMM_HOST_APERTURE_RUN
 {
@@ -2202,6 +2204,17 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 
     BOOLEAN                     Pages64K;
     ULONG                       Chunk64K[DXGKP_GPU_PAGES_PER_LEAF / 32];
+    ULONG                       ChunkLarge[DXGKP_GPU_PAGES_PER_LEAF / 32];
+
+    /* With dual page tables a leaf has a second table for its 64 KB pages. Slots64K are the pages the GPU reads from there. */
+    struct _DXGKRNL_GPUVA_PAGE_TABLE *Table64K;
+    ULONG                       Slots64K;
+    BOOLEAN                     Is64KTable;
+    BOOLEAN                     Uses4K;
+    BOOLEAN                     LargePage;
+
+    /* The 64 KB half of a level-1 table with dual page tables, else NULL. */
+    DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
 
@@ -2230,6 +2243,8 @@ struct _DXGKRNL_PROCESS
     PDXGKRNL_ADAPTER            Adapter;
     /* The adapter's paging process: same EPROCESS as the System record, own GPU VA space. */
     BOOLEAN                     PagingProcess;
+    /* 4 KB, 64 KB and large pages are mixed as each allocation allows. */
+    BOOLEAN                     DualPageTables;
 
     /*
      * Shared adapter-handle/device ownership and serialized KMD process DDI
