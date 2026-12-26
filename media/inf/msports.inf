@@ -70,7 +70,9 @@ serenum.sys
 [ComPort_AddReg.NT]
 HKR, , "EnumPropPages32", 0, "msports.dll,SerialPortPropPageProvider"
 HKR, , "PortSubClass", 1, 01
-HKR, , "UpperFilters", 0x00010000, "serenum"
+
+[ComPort_Inst.NT.HW]
+AddReg = ComPort.NT.HW.AddReg
 
 [ComPort_Inst.NT.Services]
 AddService = serial, 0x00000002, serial_Service_Inst
