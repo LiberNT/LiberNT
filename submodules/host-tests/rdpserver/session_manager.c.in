@@ -1,0 +1,189 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the session manager pipe keeps serving after a client that closed before it was served
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int BOOL;
+typedef unsigned char BYTE, UCHAR;
+typedef uint16_t WCHAR;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSECURITY_DESCRIPTOR;
+
+typedef struct { DWORD nLength; PSECURITY_DESCRIPTOR lpSecurityDescriptor; BOOL bInheritHandle; } SECURITY_ATTRIBUTES;
+typedef struct
+{
+    ULONG Code;
+    ULONG Status;
+    ULONG Session;
+    UCHAR Sid[68];
+    WCHAR User[514];
+    ULONG Notice;
+    ULONG NoticeData;
+    ULONG Flags;
+} SESSION_MANAGER_MESSAGE;
+
+#define WINAPI
+#define TRUE 1
+#define FALSE 0
+#define WAIT_OBJECT_0 0u
+#define WAIT_TIMEOUT 258u
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define SDDL_REVISION_1 1
+#define PIPE_ACCESS_DUPLEX 0x3u
+#define FILE_FLAG_FIRST_PIPE_INSTANCE 0x00080000u
+#define PIPE_TYPE_MESSAGE 0x4u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define PIPE_WAIT 0x0u
+#define ERROR_BROKEN_PIPE 109u
+#define ERROR_NO_DATA 232u
+#define ERROR_PIPE_CONNECTED 535u
+#define SESSION_MANAGER_CONSOLE_SIGNIN 1
+#define SESSION_MANAGER_CONSOLE_BUMP 2
+#define SESSION_MANAGER_REMOTE_SIGNIN 3
+#define SESSION_MANAGER_DROP_CLIENT 4
+#define SESSION_MANAGER_PIPE L"\\\\.\\pipe\\LiberNT-SessionManager"
+
+enum { Closed, Good, Clients };
+
+static HANDLE BrokerStopEvent = (HANDLE)1;
+static const HANDLE Pipe = (HANDLE)2;
+static DWORD LastError;
+static int Client;
+static int Requests[Clients], Served[Clients], Disconnects[Clients];
+
+static void SetLastError(DWORD error) { LastError = error; }
+static DWORD GetLastError(void) { return LastError; }
+static void Log(const char *format, ...) { (void)format; }
+static BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR sddl, DWORD revision, PSECURITY_DESCRIPTOR *sd, void *size)
+{
+    (void)sddl; (void)revision; (void)size;
+    *sd = NULL;
+    return TRUE;
+}
+static void *LocalFree(void *memory) { (void)memory; return NULL; }
+static HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open, DWORD mode, DWORD instances, DWORD out, DWORD in, DWORD timeout,
+                               SECURITY_ATTRIBUTES *attributes)
+{
+    (void)name; (void)open; (void)mode; (void)instances; (void)out; (void)in; (void)timeout; (void)attributes;
+    return Pipe;
+}
+static BOOL CloseHandle(HANDLE handle) { assert(handle == Pipe); return TRUE; }
+
+static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout)
+{
+    assert(handle == BrokerStopEvent);
+    assert(timeout == 0);
+    return Client == Clients ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+}
+
+static BOOL ConnectNamedPipe(HANDLE pipe, void *overlapped)
+{
+    assert(pipe == Pipe);
+    assert(!overlapped);
+    assert(Client < Clients);
+    SetLastError(Client == Closed ? ERROR_NO_DATA : ERROR_PIPE_CONNECTED);
+    return FALSE;
+}
+
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    SESSION_MANAGER_MESSAGE *message = buffer;
+    assert(pipe == Pipe);
+    assert(!overlapped);
+    assert(Client == Good);
+    assert(size == sizeof(*message));
+    if (Requests[Client]++)
+    {
+        SetLastError(ERROR_BROKEN_PIPE);
+        return FALSE;
+    }
+    memset(message, 0, sizeof(*message));
+    message->Code = SESSION_MANAGER_DROP_CLIENT;
+    message->Session = 3;
+    *done = size;
+    return TRUE;
+}
+
+static BOOL GetNamedPipeClientProcessId(HANDLE pipe, DWORD *client)
+{
+    assert(pipe == Pipe);
+    *client = 1000;
+    return TRUE;
+}
+static BOOL ProcessIsSystem(DWORD process, DWORD session, LPCWSTR image)
+{
+    (void)image;
+    return process == 1000 && session == 3;
+}
+static BOOL IsValidSid(const void *sid) { (void)sid; abort(); }
+static DWORD GetLengthSid(const void *sid) { (void)sid; abort(); }
+static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message) { (void)pipe; (void)message; abort(); }
+static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message) { (void)pipe; (void)message; abort(); }
+static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message) { (void)pipe; (void)message; abort(); }
+static void DropClient(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
+{
+    assert(pipe == Pipe);
+    assert(message->Session == 3);
+    ++Served[Client];
+}
+
+static BOOL FlushFileBuffers(HANDLE pipe)
+{
+    assert(pipe == Pipe);
+    return TRUE;
+}
+
+static BOOL DisconnectNamedPipe(HANDLE pipe)
+{
+    assert(pipe == Pipe);
+    ++Disconnects[Client];
+    ++Client;
+    return TRUE;
+}
+
+static int Checks, Failures;
+
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (!passed)
+    {
+        Failures++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+static int Report(void)
+{
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}
+
+@implementation@
+
+int main(void)
+{
+    DWORD result;
+
+    result = SessionManagerMain(NULL);
+    assert(result == 0);
+    Check(Client != Closed, "the session manager pipe stops serving after a client that closed before it was served");
+    if (Client == Closed)
+        return Report();
+    Check(Client == Clients, "not every client reached the pipe");
+    Check(Disconnects[Closed] == 1, "the client that closed early was not disconnected once");
+    Check(Disconnects[Good] == 1, "the regular client was not disconnected once");
+    Check(Served[Closed] == 0, "the client that closed early was served");
+    Check(Served[Good] == 1, "the regular client was not served once");
+    return Report();
+}
