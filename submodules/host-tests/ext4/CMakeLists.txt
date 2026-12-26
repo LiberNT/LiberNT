@@ -30,6 +30,11 @@ foreach(LAYOUT default bs1k smalljournal)
 endforeach()
 
 host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)
+host_c_test(NAME ext4.readonly_delete SOURCE t_readonly_delete.c COMPONENT ext4)
+# fcb.c passes ULONGLONG* where the core takes uint64_t*: identical width on the host, a warning the kernel build never sees
+if(TARGET ext4_readonly_delete)
+    target_compile_options(ext4_readonly_delete PRIVATE -Wno-error=incompatible-pointer-types)
+endif()
 
 # The trusted.libernt.dosattrib round-trip on a real image: files and directories, remount persistence, the explicit all-clear
 add_executable(ext4_dosattrib t_dosattrib.c ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE})

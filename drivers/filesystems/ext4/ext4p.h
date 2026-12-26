@@ -209,7 +209,7 @@ NTSTATUS Ext4SetFileSize(_In_ PEXT4_FCB Fcb, _In_opt_ PFILE_OBJECT FileObject, _
 NTSTATUS Ext4AllocateRange(_In_ PEXT4_FCB Fcb, _In_ ULONGLONG Offset, _In_ ULONGLONG Length, _In_ ULONGLONG FileSize);
 
 /* fileinfo.c */
-NTSTATUS Ext4MarkDeletePending(_In_ PEXT4_FCB Fcb, _In_ PEXT4_CCB Ccb, _In_ PFILE_OBJECT FileObject, _In_ BOOLEAN Delete);
+NTSTATUS Ext4MarkDeletePending(_In_ PEXT4_FCB Fcb, _In_ PEXT4_CCB Ccb, _In_ PFILE_OBJECT FileObject, _In_ BOOLEAN Delete, _In_ BOOLEAN IgnoreReadOnly);
 VOID Ext4FillStatLx(_In_ PEXT4_FCB Fcb, _Out_ PFILE_STAT_LX_INFORMATION Stat);
 
 /* ea.c */

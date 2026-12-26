@@ -310,7 +310,8 @@ Ext4MarkDeletePending(
     _In_ PEXT4_FCB Fcb,
     _In_ PEXT4_CCB Ccb,
     _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Delete)
+    _In_ BOOLEAN Delete,
+    _In_ BOOLEAN IgnoreReadOnly)
 {
     PEXT4_VCB Vcb = Fcb->Vcb;
 
@@ -326,6 +327,11 @@ Ext4MarkDeletePending(
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
     if (Ccb->ParentInode == 0 || Ccb->NameLength == 0) return STATUS_CANNOT_DELETE;
+
+    /* The read-only attribute is the attribute that says the object stays, as the NTFS driver enforces */
+    if (!IgnoreReadOnly &&
+        (Ext4FileAttributes(&Fcb->Attr, Ccb->Name, Ccb->NameLength, NULL) & FILE_ATTRIBUTE_READONLY))
+        return STATUS_CANNOT_DELETE;
 
     if (Fcb->Directory)
     {
@@ -797,7 +803,7 @@ Ext4SetInformationWorker(
 
         case FileDispositionInformation:
             if (Length < sizeof(FILE_DISPOSITION_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
-            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile);
+            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile, FALSE);
 
         case FileDispositionInformationEx:
         {
@@ -812,7 +818,8 @@ Ext4SetInformationWorker(
             }
             if ((Flags & FILE_DISPOSITION_DELETE) && (Flags & FILE_DISPOSITION_POSIX_SEMANTICS))
                 return Ext4PosixDelete(Fcb, Ccb);
-            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE));
+            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE),
+                                         BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE));
         }
 
         case FileRenameInformation:
