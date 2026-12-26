@@ -2857,6 +2857,55 @@ BOOL WINAPI InternetCrackUrlW(const WCHAR *lpszUrl, DWORD dwUrlLength, DWORD dwF
         if (lpUC->dwUrlPathLength && lpUC->lpszUrlPath &&
                 lpUC->nScheme == INTERNET_SCHEME_FILE)
         {
+#ifdef __LIBERNT__
+            DWORD size = dwUrlLength + 4;
+            WCHAR *tmppath = NULL;
+            BOOL ret;
+
+            if (dwUrlLength < MAXDWORD / sizeof(WCHAR) - 4)
+                tmppath = malloc(size * sizeof(WCHAR));
+            if (!tmppath)
+            {
+                SetLastError(ERROR_OUTOFMEMORY);
+                return FALSE;
+            }
+            if (*lpszcp == '/')
+            {
+                WCHAR *url = strndupW(lpszUrl, dwUrlLength);
+                HRESULT hr = E_OUTOFMEMORY;
+
+                len = size - 1;
+                if (url)
+                    hr = PathCreateFromUrlW(url, tmppath, &len, 0);
+                free(url);
+                if (FAILED(hr))
+                {
+                    free(tmppath);
+                    SetLastError(hr == E_OUTOFMEMORY ? ERROR_OUTOFMEMORY : ERROR_INSUFFICIENT_BUFFER);
+                    return FALSE;
+                }
+            }
+            else
+            {
+                DWORD i;
+
+                for (i = 0; i < len; i++)
+                    tmppath[i] = lpszcp[i] == '/' ? '\\' : lpszcp[i];
+                tmppath[len] = 0;
+            }
+            /* if ends in \. or \.. append a backslash */
+            if (len >= 2 && tmppath[len - 1] == '.' &&
+                    (tmppath[len - 2] == '\\' ||
+                     (len >= 3 && tmppath[len - 2] == '.' && tmppath[len - 3] == '\\')))
+            {
+                tmppath[len++] = '\\';
+                tmppath[len] = 0;
+            }
+            ret = set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, tmppath, len);
+            free(tmppath);
+            if (!ret)
+                return FALSE;
+#else
             WCHAR tmppath[MAX_PATH];
             if (*lpszcp == '/')
             {
@@ -2890,6 +2939,7 @@ BOOL WINAPI InternetCrackUrlW(const WCHAR *lpszUrl, DWORD dwUrlLength, DWORD dwF
             }
             if(!set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, tmppath, len))
                 return FALSE;
+#endif
         }
         else if(!set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, lpszcp, len))
             return FALSE;
