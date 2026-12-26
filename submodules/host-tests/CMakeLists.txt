@@ -120,6 +120,7 @@ option(HOST_TEST_WIN32K "Build native win32k tests" ON)
 option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 option(HOST_TEST_PCIIDEX "Build native IDE controller driver tests" ON)
 option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
+option(HOST_TEST_STORPORT "Build native storage port driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
@@ -406,6 +407,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SCSIPORT)
     add_subdirectory(scsiport)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_STORPORT)
+    add_subdirectory(storport)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BLUETOOTH)

@@ -268,10 +268,46 @@ typedef struct _PORT_SRBEX_REQUEST
     };
 } PORT_SRBEX_REQUEST, *PPORT_SRBEX_REQUEST;
 
+static ULONG
+PortAllocateSrbExtensions(
+    _In_ PFDO_DEVICE_EXTENSION FdoExtension,
+    _In_ ULONG Size,
+    _In_ ULONG Count)
+{
+    ULONG Allocated = 0, Block, Index;
+    PHYSICAL_ADDRESS Address;
+    PUCHAR Buffer;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Size != 0);
+    ASSERT(BYTE_OFFSET(Size) == 0);
+    ASSERT(Count != 0);
+    ASSERT(Count <= MAXULONG / Size);
+
+    Block = max(PORT_SRB_EXTENSION_BLOCK / Size, 1);
+    while (Allocated < Count)
+    {
+        Block = min(Block, Count - Allocated);
+        Buffer = PortAllocateDmaBuffer(FdoExtension, Block * Size, FALSE, &Address);
+        if (!Buffer)
+        {
+            if (Block == 1)
+                break;
+            Block /= 2;
+            continue;
+        }
+        ASSERT(((ULONG_PTR)Buffer & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+        for (Index = 0; Index < Block; Index++)
+            InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions, (PSLIST_ENTRY)(Buffer + Index * Size));
+        Allocated += Block;
+    }
+    ASSERT(Allocated <= Count);
+    return Allocated;
+}
+
 NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
 {
     ULONG MaximumPages, Size, Count, Index;
-    PHYSICAL_ADDRESS Address;
 
     if (FdoExtension->RequestPoolsReady)
         return STATUS_SUCCESS;
@@ -291,16 +327,23 @@ NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
         if (Count > MAXULONG / Size)
             return STATUS_INVALID_PARAMETER;
         if (FdoExtension->Miniport.PortConfig.VirtualDevice)
+        {
             FdoExtension->SrbExtensionPool = ExAllocatePoolWithTag(NonPagedPool, Count * Size, TAG_SRB_EXTENSION);
+            if (!FdoExtension->SrbExtensionPool)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            for (Index = 0; Index < Count; Index++)
+                InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions,
+                    (PSLIST_ENTRY)((PUCHAR)FdoExtension->SrbExtensionPool + Index * Size));
+            FdoExtension->RequestLimit = Count;
+        }
         else
-            FdoExtension->SrbExtensionPool = PortAllocateDmaBuffer(
-                FdoExtension, Count * Size, FALSE, &Address);
-        if (!FdoExtension->SrbExtensionPool)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        for (Index = 0; Index < Count; Index++)
-            InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions,
-                (PSLIST_ENTRY)((PUCHAR)FdoExtension->SrbExtensionPool + Index * Size));
-        FdoExtension->RequestLimit = Count;
+        {
+            FdoExtension->RequestLimit = PortAllocateSrbExtensions(FdoExtension, Size, Count);
+            if (!FdoExtension->RequestLimit)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            if (FdoExtension->RequestLimit < Count)
+                DPRINT1("Storport: memory for %lu of %lu requests\n", FdoExtension->RequestLimit, Count);
+        }
     }
     else if (FdoExtension->Miniport.PortConfig.MaxNumberOfIO != SP_UNINITIALIZED_VALUE)
     {
