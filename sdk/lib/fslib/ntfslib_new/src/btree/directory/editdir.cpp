@@ -1362,7 +1362,8 @@ Directory::PushDownRoot(
     _In_ ULONG ListBytes,
     _In_ BOOLEAN ListInternal,
     _In_ ULONG RecordSize,
-    _In_ ULONGLONG AllocationUnit)
+    _In_ ULONGLONG AllocationUnit,
+    _Out_opt_ PBOOLEAN PublishAttempted)
 {
     PAttribute IndexAllocationAttribute;
     PAttribute BitmapAttribute;
@@ -1377,6 +1378,10 @@ Directory::PushDownRoot(
     ULONGLONG RecordOrdinal = 0;
     ULONG RootValueLength;
     NTSTATUS Status;
+
+    /* First promotion can publish as part of attribute creation. */
+    if (PublishAttempted)
+        *PublishAttempted = TRUE;
 
     /*
      * The record mutations below may relocate attribute values; keep the
@@ -1531,6 +1536,10 @@ Directory::PushDownRoot(
     }
     else
     {
+        /* With an existing allocation the old root is authoritative
+           until we attempt to switch it to the new index block. */
+        if (PublishAttempted)
+            *PublishAttempted = FALSE;
         Status = SelectIndexRecordSlot(
             DirectoryFile,
             IndexName,
@@ -1592,6 +1601,8 @@ Directory::PushDownRoot(
         &RootValueLength);
     if (!NT_SUCCESS(Status))
         goto Done;
+    if (PublishAttempted)
+        *PublishAttempted = TRUE;
     Status = ReplaceIndexRootValue(
         DiskVolume,
         DirectoryFile,
@@ -2204,7 +2215,8 @@ Directory::SplitAndPromote(
                 ListBytes,
                 TRUE,
                 RecordSize,
-                AllocationUnit);
+                AllocationUnit,
+                &PublishAttempted);
         }
     }
 

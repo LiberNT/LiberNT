@@ -338,6 +338,17 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_delete_child COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_delete_child_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_split_compensation_test tests/split_compensation.cpp)
+        target_compile_features(ntfslib_split_compensation_test PRIVATE cxx_std_17)
+        target_include_directories(ntfslib_split_compensation_test PRIVATE
+            "${NTFSLIB_ROOT}/include/internal")
+        target_link_libraries(ntfslib_split_compensation_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_split_compensation_test PRIVATE
+            -Wl,--wrap=NtfsWriteVolumeContext
+            -Wl,--wrap=NtfsAllocatePoolWithTag)
+        add_test(NAME ntfslib_linux_split_compensation COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/split_compensation.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_split_compensation_test>" "${MKNTFS_EXECUTABLE}")
         add_executable(ntfslib_many_streams_test tests/many_streams.cpp)
         target_compile_features(ntfslib_many_streams_test PRIVATE cxx_std_17)
         target_link_libraries(ntfslib_many_streams_test PRIVATE ntfslib_linux)
