@@ -1000,12 +1000,14 @@ RxAllocateCanonicalNameBuffer(
     return STATUS_SUCCESS;
 }
 
-/* The first notify request of the FOBX, or else of the V_NET_ROOT, that is not cancelled yet. With Cancel it is marked as
- * cancelled, which the mini-redirector respects even when it has not seen the request yet, and referenced.
+/* The first notify request of the FOBX, or else of the V_NET_ROOT, that is not cancelled yet, or with IRP_MJ_LOCK_CONTROL the
+ * first lock of the FOBX that waits for its range. With Cancel it is marked as cancelled, which the mini-redirector respects
+ * even when it has not seen the request yet, and referenced.
  */
 static
 PRX_CONTEXT
-RxFindNotifyChangeDirectoryRequest(
+RxFindWaitingRequest(
+    UCHAR MajorFunction,
     PFOBX Fobx,
     PV_NET_ROOT VNetRoot,
     BOOLEAN Cancel)
@@ -1013,13 +1015,16 @@ RxFindNotifyChangeDirectoryRequest(
     KIRQL OldIrql;
     PLIST_ENTRY Entry;
     PRX_CONTEXT Context, Found = NULL;
+    const BOOLEAN Locks = MajorFunction == IRP_MJ_LOCK_CONTROL;
+
+    ASSERT(MajorFunction == IRP_MJ_DIRECTORY_CONTROL || (Locks && Fobx != NULL));
 
     KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
     for (Entry = RxActiveContexts.Flink; Entry != &RxActiveContexts; Entry = Entry->Flink)
     {
         Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-        if (Context->MajorFunction != IRP_MJ_DIRECTORY_CONTROL ||
-            Context->MinorFunction != IRP_MN_NOTIFY_CHANGE_DIRECTORY ||
+        if (Context->MajorFunction != MajorFunction ||
+            Context->MinorFunction != (Locks ? IRP_MN_LOCK : IRP_MN_NOTIFY_CHANGE_DIRECTORY) ||
             BooleanFlagOn(Context->Flags, RX_CONTEXT_FLAG_CANCELLED))
         {
             continue;
@@ -1027,6 +1032,11 @@ RxFindNotifyChangeDirectoryRequest(
 
         if (Fobx != NULL ? (PFOBX)Context->pFobx != Fobx
                          : (Context->pFcb == NULL || (PV_NET_ROOT)Context->NotifyChangeDirectory.pVNetRoot != VNetRoot))
+        {
+            continue;
+        }
+
+        if (Locks && BooleanFlagOn(Context->CurrentIrpSp->Flags, SL_FAIL_IMMEDIATELY))
         {
             continue;
         }
@@ -1046,13 +1056,14 @@ RxFindNotifyChangeDirectoryRequest(
 
 static
 VOID
-RxCancelNotifyChangeDirectoryRequests(
+RxCancelWaitingRequests(
+    UCHAR MajorFunction,
     PFOBX Fobx,
     PV_NET_ROOT VNetRoot)
 {
     PRX_CONTEXT Context;
 
-    while ((Context = RxFindNotifyChangeDirectoryRequest(Fobx, VNetRoot, TRUE)) != NULL)
+    while ((Context = RxFindWaitingRequest(MajorFunction, Fobx, VNetRoot, TRUE)) != NULL)
     {
         /* Pairs with the mini-redirector, which sets its routine before it looks at the flag */
         KeMemoryBarrier();
@@ -1072,7 +1083,16 @@ RxCancelNotifyChangeDirectoryRequestsForFobx(
    PFOBX Fobx)
 {
     ASSERT(Fobx != NULL);
-    RxCancelNotifyChangeDirectoryRequests(Fobx, NULL);
+    RxCancelWaitingRequests(IRP_MJ_DIRECTORY_CONTROL, Fobx, NULL);
+}
+
+static
+VOID
+RxCancelWaitingLocksForFobx(
+    PFOBX Fobx)
+{
+    ASSERT(Fobx != NULL);
+    RxCancelWaitingRequests(IRP_MJ_LOCK_CONTROL, Fobx, NULL);
 }
 
 /*
@@ -1086,10 +1106,10 @@ RxCancelNotifyChangeDirectoryRequestsForVNetRoot(
     ASSERT(VNetRoot != NULL);
     if (!ForceFilesClosed)
     {
-        return RxFindNotifyChangeDirectoryRequest(NULL, VNetRoot, FALSE) != NULL ? STATUS_FILES_OPEN : STATUS_SUCCESS;
+        return RxFindWaitingRequest(IRP_MJ_DIRECTORY_CONTROL, NULL, VNetRoot, FALSE) != NULL ? STATUS_FILES_OPEN : STATUS_SUCCESS;
     }
 
-    RxCancelNotifyChangeDirectoryRequests(NULL, VNetRoot);
+    RxCancelWaitingRequests(IRP_MJ_DIRECTORY_CONTROL, NULL, VNetRoot);
     return STATUS_SUCCESS;
 }
 
@@ -2071,6 +2091,8 @@ RxCommonCleanup(
     FcbAcquired = TRUE;
 
     Fobx->AssociatedFileObject = NULL;
+
+    RxCancelWaitingLocksForFobx(Fobx);
 
     /* In case it was already orphaned */
     if (BooleanFlagOn(Fcb->FcbState, FCB_STATE_ORPHANED))
@@ -7752,6 +7774,11 @@ RxLowIoLockControlShellCompletion(
     DPRINT("RxLowIoLockControlShellCompletion(%p), Status: %lx\n", RxContext, Status);
 
     Irp = RxContext->CurrentIrp;
+    if (Status == STATUS_CANCELLED && BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED) && !Irp->Cancel)
+    {
+        /* its file was closed */
+        Status = STATUS_RANGE_NOT_LOCKED;
+    }
     Irp->IoStatus.Information = 0;
     Irp->IoStatus.Status = Status;
 

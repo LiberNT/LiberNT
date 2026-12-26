@@ -240,6 +240,48 @@ Test_Overlapped(
     CloseHandle(Overlapped.hEvent);
 }
 
+/* A lock that waits ends with the last handle of its file, and nobody gets the range */
+static
+void
+Test_Closed(
+    _In_ PCWSTR Path,
+    _In_ BOOL Duplicate)
+{
+    OVERLAPPED Overlapped = { 0 };
+    HANDLE Owner, Waiter, Other = NULL;
+    DWORD Error, Wait;
+    BOOL Result;
+
+    Owner = OpenShared(Path, 0);
+    Waiter = OpenShared(Path, FILE_FLAG_OVERLAPPED);
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = LockFileEx(Waiter, LOCKFILE_EXCLUSIVE_LOCK, 0, LOCK_LENGTH, 0, &Overlapped);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_IO_PENDING, "an overlapped lock: %d, error %lu\n", Result, Error);
+    if (Duplicate)
+    {
+        ok(DuplicateHandle(GetCurrentProcess(), Waiter, GetCurrentProcess(), &Other, 0, FALSE, DUPLICATE_SAME_ACCESS),
+           "DuplicateHandle failed: %lu\n", GetLastError());
+        ok(CloseHandle(Waiter), "CloseHandle failed: %lu\n", GetLastError());
+        Waiter = Other;
+        /* the server answers this one after it has the other */
+        ok(!UnlockRange(Owner, 100, LOCK_LENGTH), "UnlockFileEx of an unlocked range succeeded\n");
+        ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_TIMEOUT, "the lock ended while a handle was open\n");
+    }
+    ok(CloseHandle(Waiter), "CloseHandle failed: %lu\n", GetLastError());
+    /* only a test that fails waits this long */
+    Wait = Error == ERROR_IO_PENDING ? WaitForSingleObject(Overlapped.hEvent, 300000) : WAIT_OBJECT_0;
+    ok(Wait == WAIT_OBJECT_0, "the lock of a closed file waits on: %lu\n", Wait);
+    ok(Overlapped.Internal == (ULONG)STATUS_RANGE_NOT_LOCKED, "the lock of a closed file ended with %lx\n", (ULONG)Overlapped.Internal);
+    ok(UnlockRange(Owner, 0, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "the lock of a closed file was given: error %lu\n", GetLastError());
+    CloseHandle(Owner);
+    if (Wait == WAIT_OBJECT_0)
+        CloseHandle(Overlapped.hEvent);
+}
+
 START_TEST(UncLockFileEx)
 {
     static const struct { DWORD Offset, Length; BOOL Expected; } Reads[] =
@@ -440,5 +482,7 @@ START_TEST(UncLockFileEx)
     Test_Waiting(Path, FALSE);
     Test_Waiting(Path, TRUE);
     Test_Overlapped(Path);
+    Test_Closed(Path, FALSE);
+    Test_Closed(Path, TRUE);
     DeleteFileW(Path);
 }

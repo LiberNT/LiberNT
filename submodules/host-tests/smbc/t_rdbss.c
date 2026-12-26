@@ -119,6 +119,53 @@ static VOID CheckFolder(VOID)
     HOST_CHECK_MSG(Count == RTL_NUMBER_OF(Contexts), "%u requests in the list", (unsigned)Count);
 }
 
+/* closing a file ends its own locks that wait, and no lock that the server answers at once, nor an unlock */
+static VOID CheckLocks(VOID)
+{
+    static RX_CONTEXT Contexts[6];
+    static IO_STACK_LOCATION Stacks[RTL_NUMBER_OF(Contexts)];
+    static IRP Irps[RTL_NUMBER_OF(Contexts)];
+    static FOBX File, Other;
+    ULONG i;
+
+    InitializeListHead(&RxActiveContexts);
+    for (i = 0; i < RTL_NUMBER_OF(Contexts); i++)
+    {
+        Stacks[i].Flags = i == 2 ? SL_FAIL_IMMEDIATELY | SL_EXCLUSIVE_LOCK : i == 0 ? SL_EXCLUSIVE_LOCK : 0;
+        Contexts[i].CurrentIrp = &Irps[i];
+        Contexts[i].CurrentIrpSp = &Stacks[i];
+        Contexts[i].SerialNumber = i;
+        Contexts[i].ReferenceCount = 1;
+        Contexts[i].MajorFunction = IRP_MJ_LOCK_CONTROL;
+        Contexts[i].MinorFunction = i == 3 ? IRP_MN_UNLOCK_SINGLE : IRP_MN_LOCK;
+        Contexts[i].pFobx = (PMRX_FOBX)(i == 1 ? &Other : &File);
+        Contexts[i].MRxCancelRoutine = i == 4 ? NULL : End;
+        InsertTailList(&RxActiveContexts, &Contexts[i].ContextListEntry);
+    }
+    Ended = 0;
+    Irql = PASSIVE_LEVEL;
+    RxCancelNotifyChangeDirectoryRequestsForFobx(&File);
+    HOST_CHECK(Ended == 0);
+    RxCancelWaitingLocksForFobx(&File);
+    HOST_CHECK_MSG(Ended == 0x21, "ended %x", (unsigned)Ended);
+    for (i = 0; i < RTL_NUMBER_OF(Contexts); i++)
+    {
+        HOST_CHECK(Contexts[i].ReferenceCount == 1);
+        HOST_CHECK_MSG(BooleanFlagOn(Contexts[i].Flags, RX_CONTEXT_FLAG_CANCELLED) == (i == 0 || i >= 4), "request %u", (unsigned)i);
+    }
+
+    /* the caller hears that nothing was locked, or that it took the lock back itself, or that it has the lock */
+    Contexts[0].IoStatusBlock.Status = STATUS_CANCELLED;
+    HOST_CHECK(RxLowIoLockControlShellCompletion(&Contexts[0]) == STATUS_RANGE_NOT_LOCKED && Irps[0].IoStatus.Status == STATUS_RANGE_NOT_LOCKED);
+    Irps[4].Cancel = TRUE;
+    Contexts[4].IoStatusBlock.Status = STATUS_CANCELLED;
+    HOST_CHECK(RxLowIoLockControlShellCompletion(&Contexts[4]) == STATUS_CANCELLED && Irps[4].IoStatus.Status == STATUS_CANCELLED);
+    Contexts[5].IoStatusBlock.Status = STATUS_SUCCESS;
+    HOST_CHECK(RxLowIoLockControlShellCompletion(&Contexts[5]) == STATUS_SUCCESS && Irps[5].IoStatus.Status == STATUS_SUCCESS);
+    Contexts[1].IoStatusBlock.Status = STATUS_CANCELLED;
+    HOST_CHECK(RxLowIoLockControlShellCompletion(&Contexts[1]) == STATUS_CANCELLED);
+}
+
 VOID NTAPI RxAssert(PVOID Assert, PVOID File, ULONG Line, PVOID Message)
 {
     HOST_CHECK_MSG(FALSE, "assertion %s, line %u", (char *)Assert, (unsigned)Line);
@@ -386,6 +433,7 @@ int main(void)
         }
     }
     CheckFolder();
+    CheckLocks();
     CheckShare();
     CheckParts();
     CheckSeparators();
