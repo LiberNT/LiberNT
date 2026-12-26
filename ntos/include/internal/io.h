@@ -1338,6 +1338,10 @@ PiUpdateServiceEnum(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ BOOLEAN Add);
 
+HANDLE
+PiOpenDeviceClassKey(
+    _In_ HANDLE InstanceKey);
+
 PDEVICE_NODE
 PipAllocateDeviceNode(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject);
