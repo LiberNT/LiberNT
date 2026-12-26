@@ -193,6 +193,7 @@ typedef struct _HDGFX_ADAPTER
     WORK_QUEUE_ITEM HotplugWork;
     ULONG BacklightMaximum;
     ULONG BacklightMinimum;
+    BOOLEAN BacklightPchOnly;
     EX_RUNDOWN_REF Rundown;
     PVOID RingMemory;
     PVOID StatusPage;

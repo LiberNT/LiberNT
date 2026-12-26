@@ -332,6 +332,17 @@ MonitorBrightnessFromAcpi(
     if (Brightness->LevelCount == 0)
         return FALSE;
 
+    /* ACPI _BCM(0) turns the panel backlight completely off on many laptops.
+     * Drop level 0 when at least one non-zero visible level is reported so
+     * dragging the slider to minimum never blacks out the screen. */
+    if (Brightness->LevelCount > 1 && Brightness->Levels[0] == 0)
+    {
+        RtlMoveMemory(&Brightness->Levels[0],
+                      &Brightness->Levels[1],
+                      (Brightness->LevelCount - 1) * sizeof(Brightness->Levels[0]));
+        Brightness->LevelCount--;
+    }
+
     Brightness->Source = MonitorBrightnessAcpi;
     Brightness->Ac = (UCHAR)min(Values[0], 100);
     Brightness->Dc = (UCHAR)min(Values[1], 100);
