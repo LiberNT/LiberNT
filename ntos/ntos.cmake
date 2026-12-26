@@ -350,6 +350,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c
+    ${REACTOS_SOURCE_DIR}/ntos/mm/nt/ntunloaded.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/va/varegion.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapcore.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapseg.c
