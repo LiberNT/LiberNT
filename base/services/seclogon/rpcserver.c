@@ -103,7 +103,7 @@ SeclTakeCallerToken(
         hCallerProcess = OpenProcess(PROCESS_DUP_HANDLE, FALSE, pRequest->dwProcessId);
         bTaken = hCallerProcess != NULL &&
                  DuplicateHandle(hCallerProcess,
-                                 (HANDLE)pRequest->hToken,
+                                 (HANDLE)(ULONG_PTR)pRequest->hToken,
                                  GetCurrentProcess(),
                                  &hCallerToken,
                                  0,
@@ -218,9 +218,9 @@ SeclCreateTokenProcess(
     if (pRequest->dwStartupFlags & STARTF_USESTDHANDLES)
     {
         StartupInfo.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
-        StartupInfo.StartupInfo.hStdInput = (HANDLE)pRequest->hStdInput;
-        StartupInfo.StartupInfo.hStdOutput = (HANDLE)pRequest->hStdOutput;
-        StartupInfo.StartupInfo.hStdError = (HANDLE)pRequest->hStdError;
+        StartupInfo.StartupInfo.hStdInput = (HANDLE)(ULONG_PTR)pRequest->hStdInput;
+        StartupInfo.StartupInfo.hStdOutput = (HANDLE)(ULONG_PTR)pRequest->hStdOutput;
+        StartupInfo.StartupInfo.hStdError = (HANDLE)(ULONG_PTR)pRequest->hStdError;
         ahInherit[0] = StartupInfo.StartupInfo.hStdInput;
         ahInherit[1] = StartupInfo.StartupInfo.hStdOutput;
         ahInherit[2] = StartupInfo.StartupInfo.hStdError;

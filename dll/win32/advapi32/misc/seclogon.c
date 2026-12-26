@@ -241,9 +241,9 @@ SeclCreateProcess(
     if (lpStartupInfo->dwFlags & STARTF_USESTDHANDLES)
     {
         Request->dwStartupFlags = STARTF_USESTDHANDLES;
-        Request->hStdInput = (DWORD_PTR)lpStartupInfo->hStdInput;
-        Request->hStdOutput = (DWORD_PTR)lpStartupInfo->hStdOutput;
-        Request->hStdError = (DWORD_PTR)lpStartupInfo->hStdError;
+        Request->hStdInput = (LONG_PTR)lpStartupInfo->hStdInput;
+        Request->hStdOutput = (LONG_PTR)lpStartupInfo->hStdOutput;
+        Request->hStdError = (LONG_PTR)lpStartupInfo->hStdError;
     }
 
     Request->ApplicationName = (LPWSTR)lpApplicationName;
@@ -268,8 +268,8 @@ SeclCreateProcess(
         return FALSE;
     }
 
-    lpProcessInformation->hProcess = (HANDLE)Response.hProcess;
-    lpProcessInformation->hThread = (HANDLE)Response.hThread;
+    lpProcessInformation->hProcess = (HANDLE)(ULONG_PTR)Response.hProcess;
+    lpProcessInformation->hThread = (HANDLE)(ULONG_PTR)Response.hThread;
     lpProcessInformation->dwProcessId = Response.dwProcessId;
     lpProcessInformation->dwThreadId = Response.dwThreadId;
 
@@ -376,7 +376,7 @@ CreateProcessWithTokenW(
         Request.Domain = Domain;
     }
 
-    Request.hToken = (DWORD_PTR)hToken;
+    Request.hToken = (LONG_PTR)hToken;
 
     return SeclCreateProcess(&Request, dwLogonFlags, lpApplicationName, lpCommandLine, dwCreationFlags,
                              lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
