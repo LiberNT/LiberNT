@@ -109,12 +109,7 @@ unsigned int Random(void);
 
 #define SO_REUSE_RXTOALL                1
 
-/* FIXME: These MSS and TCP Window definitions assume an MTU
- * of 1500. We need to add some code to lwIP which would allow us
- * to change these values based upon the interface we are
- * using. Currently ReactOS only supports Ethernet so we're
- * fine for now but it does need to be fixed later when we
- * add support for other transport mediums */
+#define LWIP_LOOPBACK_MTU               65535
 #define TCP_MSS                         1460
 
 #define LWIP_WND_SCALE                  1

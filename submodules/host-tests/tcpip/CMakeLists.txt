@@ -7,7 +7,7 @@ set(tcpip "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip")
 set(core "${tcpip}/lwip/src/core")
 set(options "${tcpip}/include/lwip/lwipopts.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${options}")
-file(STRINGS "${options}" timers REGEX "^#define (ETH_PAD_SIZE |MEM_ALIGNMENT |TCP_MSS |TCP_TMR_INTERVAL |TCP_MAXRTX |TCP_SYNMAXRTX |LWIP_HOOK_TCP_INITIAL_RTO\\()")
+file(STRINGS "${options}" timers REGEX "^#define (ETH_PAD_SIZE |MEM_ALIGNMENT |TCP_MSS |LWIP_LOOPBACK_MTU |TCP_TMR_INTERVAL |TCP_MAXRTX |TCP_SYNMAXRTX |LWIP_HOOK_TCP_INITIAL_RTO\\()")
 string(REPLACE ";" "\n" timers "${timers}")
 file(STRINGS "${options}" path_data REGEX "^#define LWIP_PBUF_(CUSTOM_DATA |INIT_CUSTOM_DATA\\()")
 foreach(line IN LISTS path_data)
@@ -35,6 +35,7 @@ add_executable(tcpip_join_wire join-wire.c "${tcpip}/../inet/mptcp_wire.c"
 target_include_directories(tcpip_join_wire PRIVATE stream "${tcpip}/../inet"
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
 target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hooks.h"
+    LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)"
     NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
     MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_join_wire PRIVATE c_std_11)
