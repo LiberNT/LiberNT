@@ -37,5 +37,11 @@ START_TEST(hypotf_range)
     Result = _hypotf(Maximum, Maximum);
     Error = errno;
     ok(Result == INFINITY, "_hypotf(FLT_MAX, FLT_MAX) returned %.9g\n", Result);
+#if defined(_M_IX86)
+    /* Measured on Windows 11 WoW64: the 32-bit ucrtbase raises the overflow
+       and inexact exceptions for the float overflow but does not set errno */
+    ok(Error == -1, "_hypotf(FLT_MAX, FLT_MAX) set errno to %d\n", Error);
+#else
     ok(Error == ERANGE, "_hypotf(FLT_MAX, FLT_MAX) set errno to %d\n", Error);
+#endif
 }

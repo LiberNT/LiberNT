@@ -19,29 +19,12 @@ double __cdecl __acrt_report_math_error(int type, char const* name, double arg1,
 #pragma function(_hypot)
 #endif
 
-#if defined(__FLT_EVAL_METHOD__) && (__FLT_EVAL_METHOD__ == 2) && (LDBL_MANT_DIG == 64)
-#define SPLIT (0x1p32 + 1)
-#else
-#define SPLIT (0x1p27 + 1)
-#endif
-
-static void sq(double_t *hi, double_t *lo, double x)
-{
-    double_t xh, xl, xc;
-
-    xc = (double_t)x * SPLIT;
-    xh = x - xc + xc;
-    xl = x - xh;
-    *hi = (double_t)x * x;
-    *lo = xh * xh - *hi + 2 * xh * xl + xl * xl;
-}
-
 double
 _hypot(double x, double y)
 {
     union { double f; uint64_t i; } ux = { x }, uy = { y }, ut;
     int ex, ey;
-    double_t hx, lx, hy, ly, z;
+    double_t z;
     double result, argx = x, argy = y;
 
     ux.i &= -1ULL >> 1;
@@ -63,19 +46,8 @@ _hypot(double x, double y)
     if (ex - ey > 64)
         return x + y;
 
-    z = 1;
-    if (ex > 0x3ff + 510) {
-        z = 0x1p700;
-        x *= 0x1p-700;
-        y *= 0x1p-700;
-    } else if (ey < 0x3ff - 450) {
-        z = 0x1p-700;
-        x *= 0x1p700;
-        y *= 0x1p700;
-    }
-    sq(&hx, &lx, x);
-    sq(&hy, &ly, y);
-    result = z * sqrt(ly + lx + hy + hx);
+    z = y / x;
+    result = x * sqrt(z * z + 1.0);
     if (isinf(result))
         return __acrt_report_math_error(_OVERFLOW, "_hypot", argx, argy, result, ERANGE);
     return result;
