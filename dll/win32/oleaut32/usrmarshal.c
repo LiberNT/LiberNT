@@ -1539,6 +1539,13 @@ HRESULT __RPC_STUB IDispatch_Invoke_Stub(
   memset(pExcepInfo, 0, sizeof(*pExcepInfo));
   *pArgErr = 0;
 
+#ifdef __LIBERNT__
+  if (cVarRef > pDispParams->cArgs) return E_INVALIDARG;
+  for (u = 0; u < cVarRef; u++) {
+    if (rgVarRefIdx[u] >= pDispParams->cArgs) return E_INVALIDARG;
+  }
+#endif
+
   /* let the real Invoke operate on a copy of the in parameters,
    * so we don't risk losing pointers to allocated memory */
   rgvarg = pDispParams->rgvarg;
