@@ -1,0 +1,72 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Налаштування системних пристроїв.\n\n\
+Стан пристрою:     MODE [пристрій] [/STATUS]\n\
+Послідовний порт:  MODE COMm[:] [BAUD=b] [PARITY=p] [DATA=d] [STOP=s]\n\
+                                [to=on|off] [xon=on|off] [odsr=on|off]\n\
+                                [octs=on|off] [dtr=on|off|hs]\n\
+                                [rts=on|off|hs|tg] [idsr=on|off]\n\
+Переспрям. друку:  MODE LPTn[:]=COMm[:]\n\
+Кодова сторінка:   MODE CON[:] CP SELECT=yyy\n\
+Стан код. стор.:   MODE CON[:] CP [/STATUS]\n\
+Режим екрана:      MODE CON[:] [COLS=c] [LINES=n]\n\
+Швидкість клав.:   MODE CON[:] [RATE=r DELAY=d]\n"
+
+    IDS_QUERY_SERIAL_FOUND "Знайдено послідовний пристрій - %s\n"
+    IDS_QUERY_PRINTER_FOUND "Знайдено принтер - %s\n"
+    IDS_QUERY_PARALLEL_FOUND "Знайдено паралельний пристрій - %s\n"
+    IDS_QUERY_DOSDEV_FOUND "Знайдено пристрій DOS - %s\n"
+    // IDS_QUERY_MISC_FOUND "Знайдено інший пристрій - %s\n"
+
+    // IDS_QUERY_DEVICE_FOUND "Знайдено %s пристрій - %s\n"
+    // IDS_SERIAL  "послідовний"
+    // IDS_PRINTER "паралельний"
+    // IDS_OTHER   "інший"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DEVICE_STATUS_HEADER "Стан пристрою %s:"
+
+    IDS_COM_STATUS_BAUD             "    Швидкість:        %ld\n"
+    IDS_COM_STATUS_PARITY           "    Парність:         %s\n"
+    IDS_COM_STATUS_DATA_BITS        "    Біти даних:       %d\n"
+    IDS_COM_STATUS_STOP_BITS        "    Стоп-біти:        %s\n"
+    IDS_COM_STATUS_TIMEOUT          "    Час очікування:   %s\n"
+    IDS_COM_STATUS_XON_XOFF         "    XON/XOFF:         %s\n"
+    IDS_COM_STATUS_CTS_HANDSHAKING  "    Узгодження CTS:   %s\n"
+    IDS_COM_STATUS_DSR_HANDSHAKING  "    Узгодження DSR:   %s\n"
+    IDS_COM_STATUS_DSR_SENSITIVITY  "    Чутливість DSR:   %s\n"
+    IDS_COM_STATUS_DTR_CIRCUIT      "    Лінія DTR:        %s\n"
+    IDS_COM_STATUS_RTS_CIRCUIT      "    Лінія RTS:        %s\n"
+
+    IDS_CONSOLE_STATUS_LINES    "    Рядки:            %d\n"
+    IDS_CONSOLE_STATUS_COLS     "    Стовпці:          %d\n"
+    IDS_CONSOLE_KBD_RATE        "    Частота клав.:    %ld\n"
+    IDS_CONSOLE_KBD_DELAY       "    Затримка клав.:   %ld\n"
+    IDS_CONSOLE_CODEPAGE        "    Кодова сторінка:  %d\n"
+
+    IDS_PRINTER_OUTPUT_NOT_REROUTED     "    Вивід принтера не переспрямовується.\n"
+    IDS_PRINTER_OUTPUT_REROUTED_SERIAL  "    Вивід принтера переспрямовується на послідовний порт %s.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ERROR_QUERY_DEVICES "ПОМИЛКА: не вдалося опитати пристрої DOS (0x%lx).\n"
+    IDS_ERROR_QUERY_DEVICES_FORM "    QueryDosDeviceW(%s) повернула невідому форму %s.\n"
+    IDS_ERROR_SET_PARALLEL_STATE "ПОМИЛКА: SetParallelState(%d) - DefineDosDevice(%s) (0x%lx)\n"
+    IDS_ERROR_INVALID_PARAMETER "Неприпустимий параметр - %s\n"
+    IDS_ERROR_ILLEGAL_DEVICE_NAME "Неприпустиме ім’я пристрою - %s (0x%lx)\n"
+    IDS_ERROR_DEVICE_NOT_AVAILABLE "Пристрій %s зараз недоступний.\n"
+    IDS_ERROR_STATUS_GET_DEVICE "Не вдалося отримати стан пристрою %s:\n"
+    IDS_ERROR_STATUS_SET_DEVICE "Не вдалося встановити стан пристрою %s:\n"
+    IDS_ERROR_TIMEOUT_GET_DEVICE "Не вдалося отримати час очікування для пристрою %s:\n"
+    IDS_ERROR_TIMEOUT_SET_DEVICE "Не вдалося встановити час очікування для пристрою %s:\n"
+    IDS_ERROR_INVALID_PARITY_BITS "ПОМИЛКА: неприпустиме значення бітів парності %d:\n"
+    IDS_ERROR_INVALID_STOP_BITS "ПОМИЛКА: неприпустиме значення стоп-бітів %d:\n"
+    IDS_ERROR_NO_MEMORY "ПОМИЛКА: недостатньо пам’яті.\n"
+    IDS_ERROR_SCREEN_LINES_COL "Не вдалося встановити вказану кількість рядків і стовпців екрана.\n"
+    IDS_ERROR_INVALID_CODEPAGE "Указана кодова сторінка неприпустима.\n"
+END
