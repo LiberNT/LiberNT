@@ -37,6 +37,7 @@ endif()
 
 add_asm_files(lib_hal_acpi_asm ${HAL_ACPI_ASM_SOURCE})
 add_library(lib_hal_acpi OBJECT ${HAL_ACPI_SOURCE} ${lib_hal_acpi_asm})
+target_compile_definitions(lib_hal_acpi PRIVATE CONFIG_SMP)
 # pcidiscovery.c names devices from the shared PCI tables
 target_include_directories(lib_hal_acpi PRIVATE $<TARGET_PROPERTY:halcommon,INTERFACE_INCLUDE_DIRECTORIES>)
 add_dependencies(lib_hal_acpi halcommon asm)

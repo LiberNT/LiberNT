@@ -8,6 +8,7 @@
 file(GLOB CC_SOURCES engine/*.c api/*.c backing/*.c)
 
 add_library(cc_neutral STATIC ${CC_SOURCES})
+target_compile_definitions(cc_neutral PRIVATE CONFIG_SMP)
 
 target_include_directories(cc_neutral PRIVATE
     ${REACTOS_SOURCE_DIR}/ntos

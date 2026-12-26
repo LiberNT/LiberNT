@@ -12,6 +12,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#define AP_START_WAIT_TIME (5 * 10000000ULL)
+
 typedef struct _APINFO
 {
     DECLSPEC_ALIGN(PAGE_SIZE) KIDTENTRY Idt[256];
@@ -30,6 +32,26 @@ typedef struct _AP_SETUP_STACK
     PVOID KxLoaderBlock;
 } AP_SETUP_STACK, *PAP_SETUP_STACK;
 
+static
+CODE_SEG("INIT")
+VOID
+KiInitializeApTaskTss(
+    _Out_ PKTSS Tss,
+    _In_ PVOID Stack,
+    _In_ VOID (__cdecl *Handler)(VOID))
+{
+    KiInitializeTSS(Tss);
+    Tss->CR3 = __readcr3();
+    Tss->Esp0 = PtrToUlong(Stack);
+    Tss->Esp = PtrToUlong(Stack);
+    Tss->Eip = PtrToUlong(Handler);
+    Tss->Cs = KGDT_R0_CODE;
+    Tss->Fs = KGDT_R0_PCR;
+    Tss->Ss = KGDT_R0_DATA;
+    Tss->Es = KGDT_R3_DATA | RPL_MASK;
+    Tss->Ds = KGDT_R3_DATA | RPL_MASK;
+}
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -37,8 +59,9 @@ KeStartAllProcessors(VOID)
 {
     PVOID KernelStack = NULL, DPCStack = NULL;
     PAPINFO APInfo = NULL;
-    ULONG ProcessorCount;
+    ULONG ProcessorCount, Index;
     ULONG MaximumProcessors;
+    ULONG64 StartTime;
 
     /* NOTE: NT6+ HAL exports HalEnumerateProcessors() and
      * HalQueryMaximumProcessorCount() that help determining
@@ -92,12 +115,11 @@ KeStartAllProcessors(VOID)
         KiSetGdtDescriptorBase(KiGetGdtEntry(&APInfo->Gdt, KGDT_TSS), (ULONG_PTR)&APInfo->Tss);
 
         KiGetGdtEntry(&APInfo->Gdt, KGDT_TSS)->HighWord.Bits.Type = I386_TSS;
+        KiInitializeTSS2(&APInfo->Tss, KiGetGdtEntry(&APInfo->Gdt, KGDT_TSS));
+        KiInitializeTSS(&APInfo->Tss);
 
-        APInfo->TssDoubleFault.Esp0 = (ULONG_PTR)&APInfo->NMIStackData;
-        APInfo->TssDoubleFault.Esp = (ULONG_PTR)&APInfo->NMIStackData;
-
-        APInfo->TssNMI.Esp0 = (ULONG_PTR)&APInfo->NMIStackData;
-        APInfo->TssNMI.Esp = (ULONG_PTR)&APInfo->NMIStackData;
+        KiInitializeApTaskTss(&APInfo->TssDoubleFault, &APInfo->NMIStackData[DOUBLE_FAULT_STACK_SIZE], KiTrap08);
+        KiInitializeApTaskTss(&APInfo->TssNMI, &APInfo->NMIStackData[DOUBLE_FAULT_STACK_SIZE], KiTrap02);
 
         PKPROCESSOR_STATE ProcessorState = &APInfo->Pcr.Prcb->ProcessorState;
         RtlZeroMemory(ProcessorState, sizeof(*ProcessorState));
@@ -128,25 +150,59 @@ KeStartAllProcessors(VOID)
         ApStack->KxLoaderBlock = KeLoaderBlock;
         ApStack->ReturnAddr = NULL;
 
+        ASSERT(KeLoaderBlock->Prcb == 0);
         KeLoaderBlock->KernelStack = (ULONG_PTR)KernelStack;
-        KeLoaderBlock->Prcb = (ULONG_PTR)&APInfo->Pcr.Prcb;
-        KeLoaderBlock->Thread = (ULONG_PTR)&APInfo->Pcr.Prcb->IdleThread;
+        KeLoaderBlock->Prcb = (ULONG_PTR)APInfo->Pcr.Prcb;
+        KeLoaderBlock->Thread = (ULONG_PTR)&APInfo->Thread;
 
         DPRINT("Attempting to Start a CPU with number: %lu\n", ProcessorCount);
         if (!HalStartNextProcessor(KeLoaderBlock, ProcessorState))
         {
+            KeLoaderBlock->Prcb = 0;
             break;
         }
 
+        StartTime = KeQueryInterruptTime();
         while (KeLoaderBlock->Prcb != 0)
         {
-            //TODO: Add a time out so we don't wait forever
+            if ((KeQueryInterruptTime() - StartTime) >= AP_START_WAIT_TIME)
+            {
+                KeBugCheckEx(CLOCK_WATCHDOG_TIMEOUT,
+                             (ULONG_PTR)(AP_START_WAIT_TIME / KeMaximumIncrement),
+                             0,
+                             (ULONG_PTR)APInfo->Pcr.Prcb,
+                             ProcessorCount);
+            }
+
+            KeMemoryBarrier();
+            YieldProcessor();
+        }
+
+        APInfo = NULL;
+        KernelStack = NULL;
+        DPCStack = NULL;
+    }
+
+    ProcessorCount--;
+
+    StartTime = KeQueryInterruptTime();
+    for (Index = 1; Index <= ProcessorCount; Index++)
+    {
+        while (!KiIsProcessorInSet(KeActiveProcessors.Bitmap, Index))
+        {
+            if ((KeQueryInterruptTime() - StartTime) >= AP_START_WAIT_TIME)
+            {
+                KeBugCheckEx(CLOCK_WATCHDOG_TIMEOUT,
+                             (ULONG_PTR)(AP_START_WAIT_TIME / KeMaximumIncrement),
+                             0,
+                             (ULONG_PTR)KiProcessorBlock[Index],
+                             Index);
+            }
+
             KeMemoryBarrier();
             YieldProcessor();
         }
     }
-
-    ProcessorCount--;
 
     if (APInfo)
         ExFreePoolWithTag(APInfo, TAG_KERNEL);
