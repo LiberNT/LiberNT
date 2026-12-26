@@ -92,6 +92,11 @@ CmpDoFlushNextHive(
     if (DirtyCount != NULL) *DirtyCount = 0;
 
     CmpLockRegistry();
+    if (!ForceFlush && HvShutdownComplete)
+    {
+        CmpUnlockRegistry();
+        return FALSE;
+    }
 
     ExAcquirePushLockShared(&CmpHiveListHeadLock);
 
@@ -204,6 +209,15 @@ CmpLazyFlushWorker(
     UNREFERENCED_PARAMETER(Parameter);
 
     InterlockedExchange(&CmpLazyFlushPending, 0);
+
+    CmpLockRegistry();
+    if (HvShutdownComplete)
+    {
+        CmpUnlockRegistry();
+        InterlockedExchange(&CmpLazyWorkItemActive, 0);
+        return;
+    }
+    CmpUnlockRegistry();
 
     CmpFlushSelfHealQueue();
 
