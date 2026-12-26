@@ -37,12 +37,24 @@ WINE_DEFAULT_DEBUG_CHANNEL(msado15);
 
 struct connection;
 
+#ifdef __LIBERNT__
+struct connection_sink
+{
+    IUnknown *iface;
+    BOOL dispatch;
+};
+#endif
+
 struct connection_point
 {
     IConnectionPoint   IConnectionPoint_iface;
     struct connection *conn;
     const IID         *riid;
+#ifdef __LIBERNT__
+    struct connection_sink *sinks;
+#else
     IUnknown          **sinks;
+#endif
     ULONG              sinks_size;
 };
 
@@ -63,6 +75,8 @@ struct connection
 #ifdef __LIBERNT__
     IsolationLevelEnum        isolation;
     LONG                      attributes;
+    ULONG                     transaction_level;
+    Errors                    *errors;
 #endif
     IUnknown                 *session;
     BOOL                      dso_initialized;
@@ -101,6 +115,90 @@ static ULONG WINAPI connection_AddRef( _Connection *iface )
     return InterlockedIncrement( &connection->refs );
 }
 
+#ifdef __LIBERNT__
+enum { adXactCommitRetaining = 0x20000, adXactAbortRetaining = 0x40000 };
+
+static HRESULT connection_get_transaction( struct connection *connection, ITransactionLocal **transaction )
+{
+    HRESULT hr;
+
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!connection->session) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IUnknown_QueryInterface( connection->session, &IID_ITransactionLocal, (void **)transaction );
+    if (hr == E_NOINTERFACE) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    return hr;
+}
+
+static void connection_disconnect( struct connection *connection )
+{
+    ITransactionLocal *transaction;
+
+    if (connection->transaction_level && SUCCEEDED(connection_get_transaction( connection, &transaction )))
+    {
+        while (connection->transaction_level &&
+               SUCCEEDED(ITransactionLocal_Abort( transaction, NULL, FALSE, FALSE )))
+            --connection->transaction_level;
+        ITransactionLocal_Release( transaction );
+    }
+    connection->transaction_level = 0;
+    if (connection->session)
+    {
+        IUnknown_Release( connection->session );
+        connection->session = NULL;
+    }
+    if (connection->dso)
+    {
+        if (connection->dso_initialized)
+            IDBInitialize_Uninitialize( connection->dso );
+        IDBInitialize_Release( connection->dso );
+        connection->dso = NULL;
+    }
+
+    connection->state = adStateClosed;
+}
+
+static HRESULT notify_disconnect( struct connection *connection )
+{
+    enum { DISPID_CONNECTION_DISCONNECT = 8 };
+    static const IID null_iid;
+    struct connection_point *point = &connection->cp_connev;
+    _Connection *iface = &connection->Connection_iface;
+    HRESULT hr = S_OK;
+    ULONG i;
+
+    _Connection_AddRef( iface );
+    for (i = 0; i < point->sinks_size && SUCCEEDED(hr); ++i)
+    {
+        struct connection_sink sink = point->sinks[i];
+
+        if (!sink.iface) continue;
+        IUnknown_AddRef( sink.iface );
+        if (sink.dispatch)
+        {
+            LONG status = adStatusOK;
+            VARIANT args[2] = {0};
+            DISPPARAMS params = {args, NULL, ARRAY_SIZE(args), 0};
+
+            V_VT(&args[0]) = VT_UNKNOWN;
+            V_UNKNOWN(&args[0]) = (IUnknown *)iface;
+            V_VT(&args[1]) = VT_I4 | VT_BYREF;
+            V_I4REF(&args[1]) = &status;
+            hr = IDispatch_Invoke( (IDispatch *)sink.iface, DISPID_CONNECTION_DISCONNECT, &null_iid,
+                                   LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &params, NULL, NULL, NULL );
+        }
+        else
+        {
+            EventStatusEnum status = adStatusOK;
+            hr = ConnectionEventsVt_Disconnect( (ConnectionEventsVt *)sink.iface, &status, iface );
+        }
+        IUnknown_Release( sink.iface );
+    }
+    _Connection_Release( iface );
+    return FAILED(hr) ? hr : S_OK;
+}
+#endif
+
 static ULONG WINAPI connection_Release( _Connection *iface )
 {
     struct connection *connection = impl_from_Connection( iface );
@@ -111,10 +209,20 @@ static ULONG WINAPI connection_Release( _Connection *iface )
         TRACE( "destroying %p\n", connection );
         for (i = 0; i < connection->cp_connev.sinks_size; ++i)
         {
+#ifdef __LIBERNT__
+            if (connection->cp_connev.sinks[i].iface)
+                IUnknown_Release( connection->cp_connev.sinks[i].iface );
+#else
             if (connection->cp_connev.sinks[i])
                 IUnknown_Release( connection->cp_connev.sinks[i] );
+#endif
         }
+#ifdef __LIBERNT__
+        connection_disconnect( connection );
+        if (connection->errors) Errors_Release( connection->errors );
+#else
         _Connection_Close( iface );
+#endif
         free( connection->cp_connev.sinks );
         free( connection->provider );
         free( connection->datasource );
@@ -304,7 +412,11 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
     TRACE( "%p\n", connection );
 
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-
+#ifdef __LIBERNT__
+    if (connection->transaction_level) return MAKE_ADO_HRESULT( adErrInTransaction );
+    connection_disconnect( connection );
+    return notify_disconnect( connection );
+#else
     if (connection->session)
     {
         IUnknown_Release( connection->session );
@@ -317,10 +429,120 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
         IDBInitialize_Release( connection->dso );
         connection->dso = NULL;
     }
-
     connection->state = adStateClosed;
     return S_OK;
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT connection_ensure_errors( struct connection *connection )
+{
+    if (connection->errors) return S_OK;
+    return Errors_create( &connection->errors );
+}
+
+static HRESULT connection_capture_error( struct connection *connection, HRESULT result, BOOL synthesize )
+{
+    IErrorInfo *info = NULL;
+
+    if (GetErrorInfo( 0, &info ) != S_OK && (!synthesize || SUCCEEDED(result))) return result;
+    if (SUCCEEDED(connection_ensure_errors( connection )))
+    {
+        HRESULT reported = Errors_record( connection->errors, result, info );
+        if (FAILED(result)) result = reported;
+    }
+    if (info)
+    {
+        SetErrorInfo( 0, info );
+        IErrorInfo_Release( info );
+    }
+    return result;
+}
+
+static HRESULT connection_execute_without_records( struct connection *connection, BSTR command,
+        VARIANT *affected, LONG options )
+{
+    static const IID null_iid;
+    const LONG async_options = adAsyncExecute | adAsyncFetch | adAsyncFetchNonBlocking;
+    const LONG command_types = adCmdText | adCmdStoredProc | adCmdUnknown;
+    LONG command_type = options & command_types;
+    ICommandProperties *properties = NULL;
+    ICommandText *text = NULL;
+    ICommand *provider = NULL;
+    IUnknown *session = connection->session, *rowset = NULL;
+    IDBCreateCommand *factory = NULL;
+    DBROWCOUNT rows = -1;
+    DBPROP prop = {0};
+    DBPROPSET set = {&prop, 1, DBPROPSET_ROWSET};
+    HRESULT hr;
+
+    if (connection->errors) Errors_Clear( connection->errors );
+    SetErrorInfo( 0, NULL );
+    if ((options & ~(command_types | async_options | adExecuteNoRecords)) ||
+            (command_type && (command_type & (command_type - 1))))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!session) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    IUnknown_AddRef( session );
+    hr = IUnknown_QueryInterface( session, &IID_IDBCreateCommand, (void **)&factory );
+    if (FAILED(hr)) goto report;
+
+    hr = IDBCreateCommand_CreateCommand( factory, NULL, &IID_ICommand, (IUnknown **)&provider );
+    if (FAILED(hr)) goto report;
+    if (!provider)
+    {
+        hr = E_UNEXPECTED;
+        goto report;
+    }
+    hr = ICommand_QueryInterface( provider, &IID_ICommandProperties, (void **)&properties );
+    if (FAILED(hr)) goto report;
+    prop.dwPropertyID = DBPROP_COMMANDTIMEOUT;
+    prop.dwOptions = DBPROPOPTIONS_OPTIONAL;
+    prop.colid = DB_NULLID;
+    V_VT(&prop.vValue) = VT_I4;
+    V_I4(&prop.vValue) = 30;
+    hr = ICommandProperties_SetProperties( properties, 1, &set );
+    if (FAILED(hr)) goto report;
+    prop.dwStatus = 0;
+    V_I4(&prop.vValue) = connection->timeout;
+    hr = ICommandProperties_SetProperties( properties, 1, &set );
+    if (FAILED(hr)) goto report;
+    if (options & async_options)
+    {
+        hr = MAKE_ADO_HRESULT( (options & (adAsyncFetch | adAsyncFetchNonBlocking)) ?
+                               adErrInvalidArgument : adErrFeatureNotAvailable );
+        goto release;
+    }
+
+    hr = ICommand_QueryInterface( provider, &IID_ICommandText, (void **)&text );
+    if (FAILED(hr)) goto report;
+    hr = ICommandText_SetCommandText( text, &DBGUID_DEFAULT, SysStringLen(command) ? command : NULL );
+    if (FAILED(hr)) goto report;
+    if (connection->state == adStateClosed || connection->session != session)
+    {
+        hr = MAKE_ADO_HRESULT( adErrObjectClosed );
+        goto release;
+    }
+    hr = ICommand_Execute( provider, NULL, &null_iid, NULL, &rows, &rowset );
+
+report:
+    hr = connection_capture_error( connection, hr, TRUE );
+release:
+    if (rowset) IUnknown_Release( rowset );
+    if (text) ICommandText_Release( text );
+    if (properties) ICommandProperties_Release( properties );
+    if (provider) ICommand_Release( provider );
+    if (factory) IDBCreateCommand_Release( factory );
+    IUnknown_Release( session );
+    if (FAILED(hr)) return hr;
+    if (affected)
+    {
+        V_VT(affected) = VT_I4;
+        V_I4(affected) = (LONG)rows;
+    }
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARIANT *records_affected,
                                           LONG options, _Recordset **record_set )
@@ -334,6 +556,13 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     FIXME( "%p, %s, %p, 0x%08lx, %p Semi-stub\n", iface, debugstr_w(command), records_affected, options, record_set );
 
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#ifdef __LIBERNT__
+    if (options != adOptionUnspecified && (options & adExecuteNoRecords))
+    {
+        if (record_set) *record_set = NULL;
+        return connection_execute_without_records( connection, command, records_affected, options );
+    }
+#endif
 
     hr = Recordset_create( (void**)&recordset);
     if (FAILED(hr))
@@ -356,7 +585,13 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     V_VT(&active) = VT_DISPATCH;
     V_DISPATCH(&active) = dispatch;
 
+#ifdef __LIBERNT__
+    SetErrorInfo( 0, NULL );
+#endif
     hr = _Recordset_Open(recordset, source, active, adOpenDynamic, adLockPessimistic, 0);
+#ifdef __LIBERNT__
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr, FALSE );
+#endif
     VariantClear(&active);
     if (FAILED(hr))
     {
@@ -377,6 +612,67 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transaction_level )
+{
+    struct connection *connection = impl_from_Connection( iface );
+    ITransactionLocal *transaction;
+    ULONG level = 0;
+    HRESULT hr;
+
+    if (!transaction_level) return E_POINTER;
+    *transaction_level = 0;
+    hr = connection_get_transaction( connection, &transaction );
+    if (FAILED(hr)) return hr;
+
+    SetErrorInfo( 0, NULL );
+    hr = ITransactionLocal_StartTransaction( transaction, connection->isolation, 0, NULL, &level );
+    if (SUCCEEDED(hr))
+    {
+        *transaction_level = level;
+        connection->transaction_level = level;
+    }
+    else hr = connection_capture_error( connection, hr, FALSE );
+    ITransactionLocal_Release( transaction );
+    return hr;
+}
+
+static HRESULT connection_finish_transaction( struct connection *connection, BOOL commit )
+{
+    ITransactionLocal *transaction;
+    BOOL retaining;
+    HRESULT hr = connection_get_transaction( connection, &transaction );
+
+    if (FAILED(hr)) return hr;
+
+    SetErrorInfo( 0, NULL );
+    if (commit)
+    {
+        retaining = !!(connection->attributes & adXactCommitRetaining);
+        hr = ITransactionLocal_Commit( transaction, retaining, 0, 0 );
+    }
+    else
+    {
+        retaining = !!(connection->attributes & adXactAbortRetaining);
+        hr = ITransactionLocal_Abort( transaction, NULL, retaining, FALSE );
+    }
+
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr, FALSE );
+    else if (!retaining && connection->transaction_level) --connection->transaction_level;
+    ITransactionLocal_Release( transaction );
+    return hr;
+}
+
+static HRESULT WINAPI connection_CommitTrans( _Connection *iface )
+{
+    return connection_finish_transaction( impl_from_Connection(iface), TRUE );
+}
+
+static HRESULT WINAPI connection_RollbackTrans( _Connection *iface )
+{
+    return connection_finish_transaction( impl_from_Connection(iface), FALSE );
+}
+#else
 static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transaction_level )
 {
     FIXME( "%p, %p\n", iface, transaction_level );
@@ -394,6 +690,7 @@ static HRESULT WINAPI connection_RollbackTrans( _Connection *iface )
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI connection_Open( _Connection *iface, BSTR connect_str, BSTR userid, BSTR password,
                                        LONG options )
@@ -415,11 +712,21 @@ static HRESULT WINAPI connection_Open( _Connection *iface, BSTR connect_str, BST
     if (connection->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
     if (!connect_str) return E_FAIL;
 
+#ifdef __LIBERNT__
+    hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
+                           (void **)&datainit );
+    if (hr == REGDB_E_CLASSNOTREG) return MAKE_ADO_HRESULT( adErrProviderNotFound );
+    if (hr != S_OK) return hr;
+#else
     if ((hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
                                 (void **)&datainit )) != S_OK) return hr;
+#endif
     hr = IDataInitialize_GetDataSource( datainit, NULL, CLSCTX_INPROC_SERVER, connect_str,
                                         &IID_IDBInitialize, (IUnknown **)&dso);
     IDataInitialize_Release( datainit );
+#ifdef __LIBERNT__
+    if (hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING) hr = MAKE_ADO_HRESULT( adErrProviderNotFound );
+#endif
     if (hr != S_OK) goto done;
 
     if ((hr = IDBInitialize_Initialize( dso )) != S_OK) goto done;
@@ -452,8 +759,24 @@ done:
 
 static HRESULT WINAPI connection_get_Errors( _Connection *iface, Errors **obj )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", iface, obj );
+
+    if (!obj) return E_POINTER;
+    *obj = NULL;
+    hr = connection_ensure_errors( connection );
+    if (FAILED(hr)) return hr;
+
+    *obj = connection->errors;
+    Errors_AddRef( *obj );
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, obj );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI connection_get_DefaultDatabase( _Connection *iface, BSTR *str )
@@ -522,8 +845,6 @@ static HRESULT WINAPI connection_get_Attributes( _Connection *iface, LONG *attr 
 
 static HRESULT WINAPI connection_put_Attributes( _Connection *iface, LONG attr )
 {
-    /* XactAttributeEnum from the Windows SDK msado15_Backcompat.idl. */
-    enum { adXactCommitRetaining = 0x20000, adXactAbortRetaining = 0x40000 };
     struct connection *connection = impl_from_Connection( iface );
 
     connection->attributes = attr & (adXactCommitRetaining | adXactAbortRetaining);
@@ -642,22 +963,165 @@ static HRESULT WINAPI connection_get_State( _Connection *iface, LONG *state )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static const GUID schema_cubes = {0xc8b522d8, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_dimensions = {0xc8b522d9, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_hierarchies = {0xc8b522da, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_levels = {0xc8b522db, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_measures = {0xc8b522dc, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_properties = {0xc8b522dd, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_members = {0xc8b522de, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_trustees = {0xc8b522ef, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_functions = {0xa07ccd07, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_actions = {0xa07ccd08, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_commands = {0xa07ccd09, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_sets = {0xa07ccd0b, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+
+static HRESULT connection_schema_guid(SchemaEnum schema, VARIANT schema_id, GUID *guid)
+{
+    static const GUID *const schemas[] =
+    {
+        [adSchemaAsserts] = &DBSCHEMA_ASSERTIONS,
+        [adSchemaCatalogs] = &DBSCHEMA_CATALOGS,
+        [adSchemaCharacterSets] = &DBSCHEMA_CHARACTER_SETS,
+        [adSchemaCollations] = &DBSCHEMA_COLLATIONS,
+        [adSchemaColumns] = &DBSCHEMA_COLUMNS,
+        [adSchemaCheckConstraints] = &DBSCHEMA_CHECK_CONSTRAINTS,
+        [adSchemaConstraintColumnUsage] = &DBSCHEMA_CONSTRAINT_COLUMN_USAGE,
+        [adSchemaConstraintTableUsage] = &DBSCHEMA_CONSTRAINT_TABLE_USAGE,
+        [adSchemaKeyColumnUsage] = &DBSCHEMA_KEY_COLUMN_USAGE,
+        [adSchemaReferentialConstraints] = &DBSCHEMA_REFERENTIAL_CONSTRAINTS,
+        [adSchemaTableConstraints] = &DBSCHEMA_TABLE_CONSTRAINTS,
+        [adSchemaColumnsDomainUsage] = &DBSCHEMA_COLUMN_DOMAIN_USAGE,
+        [adSchemaIndexes] = &DBSCHEMA_INDEXES,
+        [adSchemaColumnPrivileges] = &DBSCHEMA_COLUMN_PRIVILEGES,
+        [adSchemaTablePrivileges] = &DBSCHEMA_TABLE_PRIVILEGES,
+        [adSchemaUsagePrivileges] = &DBSCHEMA_USAGE_PRIVILEGES,
+        [adSchemaProcedures] = &DBSCHEMA_PROCEDURES,
+        [adSchemaSchemata] = &DBSCHEMA_SCHEMATA,
+        [adSchemaSQLLanguages] = &DBSCHEMA_SQL_LANGUAGES,
+        [adSchemaStatistics] = &DBSCHEMA_STATISTICS,
+        [adSchemaTables] = &DBSCHEMA_TABLES,
+        [adSchemaTranslations] = &DBSCHEMA_TRANSLATIONS,
+        [adSchemaProviderTypes] = &DBSCHEMA_PROVIDER_TYPES,
+        [adSchemaViews] = &DBSCHEMA_VIEWS,
+        [adSchemaViewColumnUsage] = &DBSCHEMA_VIEW_COLUMN_USAGE,
+        [adSchemaViewTableUsage] = &DBSCHEMA_VIEW_TABLE_USAGE,
+        [adSchemaProcedureParameters] = &DBSCHEMA_PROCEDURE_PARAMETERS,
+        [adSchemaForeignKeys] = &DBSCHEMA_FOREIGN_KEYS,
+        [adSchemaPrimaryKeys] = &DBSCHEMA_PRIMARY_KEYS,
+        [adSchemaProcedureColumns] = &DBSCHEMA_PROCEDURE_COLUMNS,
+        [adSchemaCubes] = &schema_cubes,
+        [adSchemaDimensions] = &schema_dimensions,
+        [adSchemaHierarchies] = &schema_hierarchies,
+        [adSchemaLevels] = &schema_levels,
+        [adSchemaMeasures] = &schema_measures,
+        [adSchemaProperties] = &schema_properties,
+        [adSchemaMembers] = &schema_members,
+        [adSchemaTrustees] = &schema_trustees,
+        [adSchemaFunctions] = &schema_functions,
+        [adSchemaActions] = &schema_actions,
+        [adSchemaCommands] = &schema_commands,
+        [adSchemaSets] = &schema_sets,
+    };
+
+    if (schema == adSchemaProviderSpecific)
+    {
+        if (V_VT(&schema_id) != VT_BSTR || SysStringLen(V_BSTR(&schema_id)) != 38 ||
+            FAILED(IIDFromString(V_BSTR(&schema_id), guid)))
+            return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        return S_OK;
+    }
+
+    if (V_VT(&schema_id) != VT_ERROR || V_ERROR(&schema_id) != DISP_E_PARAMNOTFOUND ||
+        schema < adSchemaAsserts || schema > adSchemaSets)
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
+    if (!schemas[schema]) return E_NOTIMPL;
+    *guid = *schemas[schema];
+    return S_OK;
+}
+
+static HRESULT connection_get_schema_rowset(struct connection *connection, SchemaEnum schema,
+                                            VARIANT restrictions, VARIANT schema_id, IUnknown **rowset)
+{
+    IDBSchemaRowset *schema_rowset;
+    VARIANT *values = NULL;
+    SAFEARRAY *array = NULL;
+    ULONG count = 0;
+    GUID guid;
+    HRESULT hr;
+
+    if (connection->errors) Errors_Clear(connection->errors);
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT(adErrObjectClosed);
+
+    hr = connection_schema_guid(schema, schema_id, &guid);
+    if (FAILED(hr)) return hr;
+
+    if (V_VT(&restrictions) == (VT_ARRAY | VT_VARIANT))
+    {
+        array = V_ARRAY(&restrictions);
+        if (!array || SafeArrayGetDim(array) != 1) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        count = array->rgsabound[0].cElements;
+    }
+    else if (V_VT(&restrictions) != VT_ERROR || V_ERROR(&restrictions) != DISP_E_PARAMNOTFOUND)
+    {
+        count = 1;
+        values = &restrictions;
+    }
+
+    hr = IUnknown_QueryInterface(connection->session, &IID_IDBSchemaRowset, (void **)&schema_rowset);
+    if (FAILED(hr)) return MAKE_ADO_HRESULT(adErrFeatureNotAvailable);
+
+    if (array && count)
+    {
+        hr = SafeArrayAccessData(array, (void **)&values);
+        if (FAILED(hr))
+        {
+            IDBSchemaRowset_Release(schema_rowset);
+            return hr;
+        }
+    }
+
+    SetErrorInfo(0, NULL);
+    hr = IDBSchemaRowset_GetRowset(schema_rowset, NULL, &guid, count, values, &IID_IUnknown, 0, NULL, rowset);
+    if (FAILED(hr)) hr = connection_capture_error(connection, hr, FALSE);
+    if (array && count) SafeArrayUnaccessData(array);
+    IDBSchemaRowset_Release(schema_rowset);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum schema, VARIANT restrictions,
                                              VARIANT schema_id, _Recordset **record_set )
 {
     struct connection *connection = impl_from_Connection( iface );
     ADORecordsetConstruction *construct;
+#ifdef __LIBERNT__
+    _Recordset *recordset;
+    VARIANT conn;
+    IUnknown *rowset;
+#else
     IDBSchemaRowset *schema_rowset;
     _Recordset *recordset;
     VARIANT *restr, conn;
     ULONG restr_count;
     IUnknown *rowset;
     const GUID *guid;
+#endif
     HRESULT hr;
 
     TRACE( "%p, %d, %s, %s, %p\n", iface, schema, debugstr_variant(&restrictions),
            debugstr_variant(&schema_id), record_set );
 
+#ifdef __LIBERNT__
+    if (!record_set) return E_POINTER;
+    *record_set = NULL;
+    rowset = NULL;
+    hr = connection_get_schema_rowset(connection, schema, restrictions, schema_id, &rowset);
+    if (FAILED(hr)) return hr;
+    if (!rowset) return E_UNEXPECTED;
+#else
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (V_VT(&schema_id) != VT_ERROR || V_ERROR(&schema_id) != DISP_E_PARAMNOTFOUND)
     {
@@ -715,6 +1179,7 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
     if (restr) SafeArrayUnaccessData( V_ARRAY(&restrictions) );
     IDBSchemaRowset_Release( schema_rowset );
     if (FAILED(hr)) return hr;
+#endif
 
     hr = Recordset_create( (void **)&recordset );
     if (FAILED(hr))
@@ -735,6 +1200,9 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
         ADORecordsetConstruction_Release( construct );
     }
     IUnknown_Release( rowset );
+#ifdef __LIBERNT__
+    if (FAILED(hr)) _Recordset_Release(recordset);
+#endif
     if (FAILED(hr)) return hr;
 
     *record_set = recordset;
@@ -743,6 +1211,13 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
 
 static HRESULT WINAPI connection_Cancel( _Connection *iface )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+
+    TRACE( "%p\n", iface );
+
+    if (connection->state == adStateClosed || connection->state == adStateOpen) return S_OK;
+#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
@@ -910,18 +1385,90 @@ static ULONG WINAPI connpoint_Release( IConnectionPoint *iface )
 static HRESULT WINAPI connpoint_GetConnectionInterface( IConnectionPoint *iface, IID *iid )
 {
     struct connection_point *connpoint = impl_from_IConnectionPoint( iface );
+#ifdef __LIBERNT__
+    if (!iid) return E_POINTER;
+    *iid = *connpoint->riid;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", connpoint, iid );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI connpoint_GetConnectionPointContainer( IConnectionPoint *iface,
         IConnectionPointContainer **container )
 {
     struct connection_point *connpoint = impl_from_IConnectionPoint( iface );
+#ifdef __LIBERNT__
+    if (!container) return E_POINTER;
+    *container = &connpoint->conn->IConnectionPointContainer_iface;
+    IConnectionPointContainer_AddRef( *container );
+    return S_OK;
+#else
     FIXME( "%p, %p\n", connpoint, container );
     return E_NOTIMPL;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT WINAPI connpoint_Advise( IConnectionPoint *iface, IUnknown *unk_sink, DWORD *cookie )
+{
+    struct connection_point *point = impl_from_IConnectionPoint( iface );
+    struct connection_sink sink = {0};
+    ULONG index;
+    SIZE_T size;
+    HRESULT hr;
+
+    TRACE( "%p, %p, %p\n", iface, unk_sink, cookie );
+
+    if (!unk_sink || !cookie) return E_FAIL;
+    *cookie = 0;
+    hr = IUnknown_QueryInterface( unk_sink, &IID_ConnectionEventsVt, (void **)&sink.iface );
+    if (FAILED(hr))
+    {
+        hr = IUnknown_QueryInterface( unk_sink, &DIID_ConnectionEvents, (void **)&sink.iface );
+        if (FAILED(hr)) return E_FAIL;
+        sink.dispatch = TRUE;
+    }
+
+    for (index = 0; index < point->sinks_size; ++index)
+        if (!point->sinks[index].iface) break;
+    if (index == point->sinks_size)
+    {
+        struct connection_sink *sinks = NULL;
+
+        size = point->sinks_size ? (SIZE_T)point->sinks_size * 2 : 1;
+        if (size > point->sinks_size && size <= MAXDWORD && size <= SIZE_MAX / sizeof(*sinks))
+            sinks = realloc( point->sinks, size * sizeof(*sinks) );
+        if (!sinks)
+        {
+            IUnknown_Release( sink.iface );
+            return E_OUTOFMEMORY;
+        }
+        memset( sinks + index, 0, (size - index) * sizeof(*sinks) );
+        point->sinks = sinks;
+        point->sinks_size = size;
+    }
+    point->sinks[index] = sink;
+    *cookie = index + 1;
+    return S_OK;
+}
+
+static HRESULT WINAPI connpoint_Unadvise( IConnectionPoint *iface, DWORD cookie )
+{
+    struct connection_point *point = impl_from_IConnectionPoint( iface );
+    IUnknown *sink;
+
+    TRACE( "%p, %lu\n", iface, cookie );
+    if (!cookie || cookie > point->sinks_size) return E_FAIL;
+    sink = point->sinks[cookie - 1].iface;
+    if (!sink) return E_FAIL;
+
+    point->sinks[cookie - 1].iface = NULL;
+    IUnknown_Release( sink );
+    return S_OK;
+}
+#else
 static HRESULT WINAPI connpoint_Advise( IConnectionPoint *iface, IUnknown *unk_sink,
         DWORD *cookie )
 {
@@ -983,6 +1530,7 @@ static HRESULT WINAPI connpoint_Unadvise( IConnectionPoint *iface, DWORD cookie 
     connpoint->sinks[cookie - 1] = NULL;
     return S_OK;
 }
+#endif
 
 static HRESULT WINAPI connpoint_EnumConnections( IConnectionPoint *iface,
         IEnumConnections **points )
