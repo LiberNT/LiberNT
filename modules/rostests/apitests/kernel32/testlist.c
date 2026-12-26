@@ -308,6 +308,7 @@ extern void func_TimeZonePanelDisabledDst(void);
 extern void func_TimeZonePanelLegacySelection(void);
 extern void func_TimeZonePanelSelection(void);
 extern void func_TimeZoneKeyNameType(void);
+extern void func_TimeZoneLocalizedNames(void);
 extern void func_FileTimeOrdering(void);
 extern void func_CalendarInfoOutput(void);
 extern void func_LocalFileTimeConversion(void);
@@ -663,6 +664,7 @@ const struct test winetest_testlist[] =
     { "TimeZonePanelLegacySelection", func_TimeZonePanelLegacySelection },
     { "TimeZonePanelSelection",      func_TimeZonePanelSelection },
     { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
+    { "TimeZoneLocalizedNames",      func_TimeZoneLocalizedNames },
     { "FileTimeOrdering",             func_FileTimeOrdering },
     { "FragmentedFileGrowth", func_FragmentedFileGrowth },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },

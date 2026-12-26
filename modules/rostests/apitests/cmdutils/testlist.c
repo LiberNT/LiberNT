@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_where_option_errors(void);
+extern void func_tzutil_list_names(void);
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_choice_extended_keys(void);
@@ -52,6 +53,7 @@ extern void func_where_match_order(void);
 const struct test winetest_testlist[] =
 {
     { "where_option_errors", func_where_option_errors },
+    { "tzutil_list_names", func_tzutil_list_names },
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "choice_extended_keys", func_choice_extended_keys },

@@ -442,3 +442,13 @@ STRINGTABLE
   26289 "Yukon Daylight Time"
   26290 "(UTC-07:00) Yukon"
 }
+
+#pragma code_page(65001)
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+  16240 "東京 (標準時)"
+  16241 "東京 (夏時間)"
+}
