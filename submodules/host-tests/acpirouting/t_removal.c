@@ -107,6 +107,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpSetSystemState(device,state) SetSystemState(device, state)
 #define LbpSetFunctionSystem(device,state) SetFunctionSystem(device, state)
 #define PoCallDriver(lower,irp) CallLowerPower(lower, irp)
+#define LbpFreeConnections(device) ((void)0)
 #define LbpFreeMessages(device) ((void)0)
 #define LbpAnnounceSlot(bus) HOST_CHECK((bus)->Lock.OwnerThread == KeGetCurrentThread())
 #define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())

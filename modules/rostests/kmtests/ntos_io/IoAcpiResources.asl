@@ -223,6 +223,7 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "RESLIST", 1)
         Device (LR20)
         {
             Name (_HID, "LBR0220")
+            Name (_CID, EisaId ("PNP0A06"))
             Name (_STA, 0x0F)
             Name (_CRS, ResourceTemplate ()
             {
@@ -496,13 +497,225 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "RESLIST", 1)
             Name (SENT, Buffer () { 0 })
             Method (RLOG) { Return (SENT) }
         }
+        Device (LR45)
+        {
+            Name (_HID, "LBR0245")
+            Name (_CRS, ResourceTemplate ()
+            {
+                I2cSerialBusV2 (0x4A, ControllerInitiated, 400000, AddressingMode7Bit,
+                                "\\_SB.LBG0", 0, ResourceConsumer, , Exclusive, )
+                GpioIo (Shared, PullUp, 0, 0, IoRestrictionInputOnly, "\\_SB.LBG0", 0, ResourceConsumer, , ) { 0x11, 0x12 }
+                SpiSerialBusV2 (1, PolarityLow, FourWireMode, 8, ControllerInitiated, 1000000,
+                                ClockPolarityLow, ClockPhaseFirst, "\\_SB.LBG0", 0, ResourceConsumer, , Exclusive, )
+                UartSerialBusV2 (115200, DataBitsEight, StopBitsOne, 3, LittleEndian, ParityTypeNone,
+                                 FlowControlNone, 16, 16, "\\_SB.LBG0", 0, ResourceConsumer, , Exclusive, )
+                GpioInt (Edge, ActiveHigh, SharedAndWake, PullDown, 0, "\\_SB.LBG0", 0, ResourceConsumer, , ) { 0x14 }
+            })
+        }
+        Device (LR46)
+        {
+            Name (_HID, "LBR0246")
+            Name (_CRS, ResourceTemplate ()
+            {
+                GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionNone, "\\_SB.LBG0", 0, ResourceConsumer, , ) { 0x13 }
+                I2cSerialBus (0x4B, ControllerInitiated, 100000, AddressingMode7Bit,
+                              "\\_SB.LBG0", 0, ResourceConsumer, , )
+            })
+        }
+        Device (LR47)
+        {
+            Name (_HID, "LBR0247")
+            Name (_CRS, ResourceTemplate ()
+            {
+                I2cSerialBusV2 (0x4C, ControllerInitiated, 400000, AddressingMode7Bit,
+                                "\\_SB.LBG0", 0, ResourceConsumer, , Shared, )
+                GpioInt (Level, ActiveLow, Shared, PullUp, 0, "\\_SB.LBG0", 0, ResourceConsumer, , ) { 0x15 }
+            })
+        }
+        Device (LR48)
+        {
+            Name (_HID, "LBR0248")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF480000, 0x1000)
+                GpioInt (Level, ActiveLow, Exclusive, PullUp, 0, "\\_SB.LBXX", 0, ResourceConsumer, , ) { 0x24 }
+            })
+        }
+        Device (LR49)
+        {
+            Name (_HID, "LBR0249")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF490000, 0x1000)
+                GpioInt (Level, ActiveLow, Exclusive, PullUp, 0, "\\_SB.LBG1", 0, ResourceConsumer, , ) { 0x24 }
+            })
+        }
+        Device (LR50)
+        {
+            Name (_HID, "LBR0250")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF500000, 0x1000)
+                I2cSerialBus (0x4D, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.LBXX", 0, ResourceConsumer, , )
+            })
+        }
+        Device (LR51)
+        {
+            Name (_HID, "LBR0251")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF510000, 0x1000)
+                I2cSerialBus (0x4D, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.LBG1", 0, ResourceConsumer, , )
+            })
+        }
+        Device (LBG1) { Name (_HID, "LBR0252") Name (_STA, Zero) }
         Device (LBG0) { Name (_HID, "LBR0240") }
     }
     External (\_SB.PCI0, DeviceObj)
     Method (\_SB.PCI0._SRS, 1) { CopyObject (Arg0, \_SB.LR33.SENT) }
+    Scope (\_SB.PCI0)
+    {
+        Device (LR62)
+        {
+            Name (_HID, EisaId ("PNP0A06"))
+            Name (_UID, "LR62")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xFF620000, 0x1000)
+            })
+        }
+        Device (LR63)
+        {
+            Name (_HID, EisaId ("PNP0A06"))
+            Name (_UID, "LR63")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF630000, 0x1000)
+            })
+        }
+        Device (LR53)
+        {
+            Name (_HID, EisaId ("PNP0C01"))
+            Name (_UID, "LR53")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xE0000000, 0x10000000)
+            })
+        }
+        Device (LR56)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR56")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xCF560000, 0x1000)
+            })
+        }
+        Device (LR57)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR57")
+            Name (_CRS, ResourceTemplate ()
+            {
+                DWordIO (ResourceConsumer, MinFixed, MaxFixed, PosDecode, EntireRange, 0, 0x10000, 0x10007, 0, 8)
+            })
+        }
+        Device (LR58)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR58")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xFF580000, 0x1000)
+            })
+        }
+        Device (LR59)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR59")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xFF580000, 0x1000)
+            })
+        }
+        Device (LR60)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR60")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xFEBFF000, 0x2000)
+            })
+        }
+        Device (LR61)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR61")
+            Name (_CRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0xCF8, 0xCF8, 1, 8)
+            })
+        }
+    }
+    External (\_SB.PCI0.S90, DeviceObj)
+    Scope (\_SB.PCI0.S90)
+    {
+        OperationRegion (RBRC, PCI_Config, 0x10, 4)
+        Field (RBRC, DWordAcc, NoLock, Preserve) { BAR0, 32 }
+        Device (LR68)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR68")
+            Name (RSRC, ResourceTemplate () { Memory32Fixed (ReadWrite, 0, 0x1000, RBAR) })
+            CreateDWordField (RSRC, RBAR._BAS, BASE)
+            Method (_CRS, 0, Serialized)
+            {
+                BASE = (\_SB.PCI0.S90.BAR0 & 0xFFFFFFF0)
+                Return (RSRC)
+            }
+        }
+        Device (LR55)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR55")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0xFF550000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF552000, 0x1000)
+            })
+        }
+    }
     External (\_SB.PCI0.SF8, DeviceObj)
     Scope (\_SB.PCI0.SF8)
     {
+        Device (LR54)
+        {
+            Name (_HID, EisaId ("PNP0C02"))
+            Name (_UID, "LR54")
+            Name (_CRS, ResourceTemplate ()
+            {
+                IO (Decode16, 0x1600, 0x1600, 1, 4)
+                IO (Decode16, 0x1608, 0x1608, 1, 4)
+                IO (Decode16, 0x1610, 0x1610, 1, 4)
+                IO (Decode16, 0x1618, 0x1618, 1, 4)
+                IO (Decode16, 0x1620, 0x1620, 1, 4)
+                IO (Decode16, 0x1628, 0x1628, 1, 4)
+                IO (Decode16, 0x1630, 0x1630, 1, 4)
+                IO (Decode16, 0x1638, 0x1638, 1, 4)
+                IO (Decode16, 0x1640, 0x1640, 1, 4)
+                IO (Decode16, 0x1648, 0x1648, 1, 4)
+                IO (Decode16, 0x1650, 0x1650, 1, 4)
+                IO (Decode16, 0x1658, 0x1658, 1, 4)
+                Memory32Fixed (ReadWrite, 0xFF100000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF102000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF104000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF106000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF108000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF10A000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF10C000, 0x1000)
+                Memory32Fixed (ReadWrite, 0xFF10E000, 0x1000)
+            })
+        }
         Device (LR36)
         {
             Name (_HID, EisaId ("PNP0501"))

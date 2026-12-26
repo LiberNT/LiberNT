@@ -167,6 +167,7 @@ LbpCleanup(PBUS_DEVICE Device)
         RtlFreeUnicodeString(&Device->SystemInterface);
     }
     LbpFreeMessages(Device);
+    LbpFreeConnections(Device);
     if (Device->Names)
         ExFreePoolWithTag(Device->Names, BUS_TAG);
     if (Device->Resources)
@@ -449,6 +450,53 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         *Information = 0;
         return STATUS_SUCCESS;
     }
+    if (Device->Connections)
+    {
+        BUS_CONNECTION *Entry = Device->Connections;
+        SIZE_T Width = Requirements ? sizeof(*Request) : sizeof(*Resource);
+        ULONG Header = Requirements ? LBP_REQUEST_HEADER : FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors);
+        PUCHAR Source = Requirements ? (PVOID)Device->FirmwareRequirements : (PVOID)Boot;
+        PUCHAR Result;
+
+        ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+        ASSERT(Boot && Boot->Count == 1);
+        ASSERT(Device->FirmwareRequirements && Device->FirmwareRequirements->AlternativeLists == 1);
+        ASSERT(Count == Device->FirmwareRequirements->List->Count);
+        ASSERT(Count <= (MAXULONG - Header) / Width);
+        Result = ExAllocatePoolWithTag(PagedPool, Header + Count * Width, BUS_TAG);
+        if (!Result)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RtlCopyMemory(Result, Source, Header);
+        for (I = 0; I < Count; ++I)
+        {
+            if (Entry && Entry->Index == I)
+            {
+                BOOLEAN Published = Entry->Hub != NULL;
+
+                Entry = Entry->Next;
+                if (!Published)
+                    continue;
+            }
+            RtlCopyMemory(Result + Header + Filled * Width, Source + Header + I * Width, Width);
+            ++Filled;
+        }
+        ASSERT(!Entry);
+        if (!Filled)
+        {
+            ExFreePoolWithTag(Result, BUS_TAG);
+            Result = NULL;
+        }
+        else if (Requirements)
+        {
+            Resources = (PVOID)Result;
+            Resources->ListSize = (ULONG)(Header + Filled * Width);
+            Resources->List->Count = Filled;
+        }
+        else
+            ((PCM_RESOURCE_LIST)Result)->List->PartialResourceList.Count = Filled;
+        *Information = (ULONG_PTR)Result;
+        return STATUS_SUCCESS;
+    }
     if (!Requirements)
     {
         ASSERT(Boot != NULL);
@@ -650,7 +698,9 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
             /* A start puts the ranges somewhere else */
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
-            Status = LbpQueryResources(Device, Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS, Information);
+            Status = Device->Connections ? LbpPublishConnections(Device) : STATUS_SUCCESS;
+            if (NT_SUCCESS(Status))
+                Status = LbpQueryResources(Device, Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS, Information);
             KeReleaseMutex(&Device->Lock, FALSE);
             return Status;
         case IRP_MN_QUERY_CAPABILITIES:

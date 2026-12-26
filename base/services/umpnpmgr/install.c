@@ -29,6 +29,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "precomp.h"
+#include "installdep.h"
 #include <exfuncs.h>
 
 #define NDEBUG
@@ -189,7 +190,8 @@ GetDeviceInstallState(PCWSTR DeviceInstance)
                                        &DeviceStatus,
                                        &DeviceProblem,
                                        0);
-    if (StatusResult == CR_NO_SUCH_DEVINST)
+    if (StatusResult == CR_NO_SUCH_DEVINST ||
+        (StatusResult == CR_SUCCESS && PnpWaitingForDependency(DeviceStatus, DeviceProblem)))
     {
         return DeviceInstallComplete;
     }

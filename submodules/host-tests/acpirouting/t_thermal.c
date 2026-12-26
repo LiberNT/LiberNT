@@ -31,6 +31,7 @@ PBUS_DEVICE LbpController(AML_NODE *Node) { return Node->Binding; }
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device) { return FALSE; }
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp) { return STATUS_NOT_SUPPORTED; }
 VOID LbpFreeMessages(PBUS_DEVICE Device) { }
+VOID LbpFreeConnections(PBUS_DEVICE Device) { HOST_CHECK(!Device->Connections); }
 VOID LbpAnnounceSlot(PBUS_DEVICE Bus) { }
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State) { return State; }

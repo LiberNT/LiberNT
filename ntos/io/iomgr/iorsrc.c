@@ -169,7 +169,8 @@ IopDetectResourceConflict(
         {
             Conflict = ConflictingDescriptor;
 
-            Conflicted = IopResDbCheckDescriptor(Descriptor, NULL, Claimant, Conflict);
+            Conflicted = !PipIsProducer(Full->InterfaceType, Descriptor, NULL, Full->PartialResourceList.Count - Index) &&
+                         IopResDbCheckDescriptor(Descriptor, NULL, Claimant, Conflict);
             if (Conflicted)
             {
                 if (!Silent)
@@ -556,7 +557,7 @@ IoReportResourceUsage(
         if (OverrideConflict) Status = STATUS_SUCCESS;
     }
 
-    if (NT_SUCCESS(Status)) IopResDbReplaceClaim(DeviceNode, Claimant, ResourceList);
+    if (NT_SUCCESS(Status)) Status = IopResDbReplaceClaim(DeviceNode, Claimant, ResourceList);
 
     KeReleaseMutex(&IopResourceAssignmentLock, FALSE);
 

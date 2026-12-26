@@ -52,6 +52,16 @@ typedef struct _BUS_CONTROLLER_INFO
     USHORT Gpe;
     BOOLEAN Locked;
 } BUS_CONTROLLER_INFO;
+typedef struct _BUS_CONNECTION
+{
+    struct _BUS_CONNECTION *Next;
+    LARGE_INTEGER Id;
+    HANDLE Hub;
+    BOOLEAN Unbound;
+    ULONG Index, Source, SourceLength, Size;
+    UCHAR Bytes[ANYSIZE_ARRAY];
+} BUS_CONNECTION;
+
 typedef struct _BUS_MESSAGES
 {
     USHORT Msi, Msix;
@@ -155,6 +165,8 @@ struct _BUS_DEVICE
     BOOLEAN Ejectable, Removable, Hidden, FirmwareDisabled;
     PCM_RESOURCE_LIST Resources;
     PIO_RESOURCE_REQUIREMENTS_LIST FirmwareRequirements;
+    BUS_CONNECTION *Connections;
+    BOOLEAN ConnectionWarning;
     BUS_MESSAGES Messages;
     BUS_BUTTON Button;
     BUS_THERMAL Thermal;
@@ -256,12 +268,22 @@ typedef struct
 {
     PIO_RESOURCE_REQUIREMENTS_LIST Requests;
     ULONG Count, Capacity;
+    BUS_CONNECTION **Tail;
 } BUS_TEMPLATE;
+
+FORCEINLINE BOOLEAN
+LbpConfigPorts(UCHAR Type, const uint8_t *Data, ULONG Size)
+{
+    return Type == 0x40 && Size == 7 && LbpLittle(Data + 1, 2) == 0xcf8 && LbpLittle(Data + 3, 2) == 0xcf8 && Data[6] == 8;
+}
 
 BOOLEAN LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, HAL_ACPI_PCI_ROOT_INFO *Root, PBUS_DEVICE Device, ULONG Index);
 NTSTATUS LbpDecodeChoices(const AML_VALUE *Template, PBUS_DEVICE Device);
 NTSTATUS LbpPreferBoot(PBUS_DEVICE Device, PULONG_PTR Information);
 NTSTATUS LbpAssignResources(PBUS_DEVICE Device, PCM_RESOURCE_LIST Assigned);
+VOID LbpIdentifyConnection(BUS_CONNECTION *Entry, PIO_RESOURCE_DESCRIPTOR Request);
+VOID LbpFreeConnections(PBUS_DEVICE Device);
+NTSTATUS LbpPublishConnections(PBUS_DEVICE Device);
 NTSTATUS LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root);
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);

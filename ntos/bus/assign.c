@@ -136,9 +136,8 @@ LbpSetAddress(PUCHAR Data, ULONG Width, const CM_PARTIAL_RESOURCE_DESCRIPTOR *It
     }
     else
     {
-        ASSERT(Item->Type == (Data[0] ? CmResourceTypePort : CmResourceTypeMemory));
-        Base = Item->u.Generic.Start.QuadPart;
-        Length = Item->u.Generic.Length;
+        ASSERT(Data[0] ? Item->Type == CmResourceTypePort : Item->Type == CmResourceTypeMemory || Item->Type == CmResourceTypeMemoryLarge);
+        Length = RtlCmDecodeMemIoResource((PCM_PARTIAL_RESOURCE_DESCRIPTOR)Item, &Base);
     }
     Maximum = Width == 2 ? MAXUSHORT : Width == 4 ? MAXULONG : MAXULONGLONG;
     if (!Length || Length > Maximum || Base > Maximum - (Length - 1))
@@ -157,15 +156,15 @@ static BOOLEAN
 LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEAN Root)
 {
     const uint8_t *At = Settings->Bytes, *End = At + Settings->Size, *Data;
-    ULONG Size, I, Index, Used = 0, Secondary = 0, Next[CmResourceTypeBusNumber + 1] = {0};
+    ULONG Size, I, Index, Used = 0, Secondary = 0, Connection = 0, Next[CmResourceTypeBusNumber + 1] = {0};
     const CM_PARTIAL_RESOURCE_DESCRIPTOR *Item;
     UCHAR Type, Kind;
 
     ASSERT(Settings->Kind == AmlBuffer);
     ASSERT(Settings->Size != 0);
-    if (Raw->Count > LBP_TEMPLATE_LIMIT * 3)
+    if (!Root && Raw->Count > LBP_TEMPLATE_LIMIT * 3)
         return FALSE;
-    for (I = 0; I < LBP_TEMPLATE_LIMIT && LbpDescriptor(&At, End, &Type, &Size, &Data); ++I)
+    for (I = 0; (Root || I < LBP_TEMPLATE_LIMIT) && LbpDescriptor(&At, End, &Type, &Size, &Data); ++I)
     {
         ULONG Width = 0;
 
@@ -184,7 +183,7 @@ LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEA
             Kind = CmResourceTypeDma;
         else if (Type == 0x40 || Type == 0x48)
         {
-            if (Size == (Type == 0x40 ? 7u : 3u) && !Data[Size - 1])
+            if ((Root && LbpConfigPorts(Type, Data, Size)) || (Size == (Type == 0x40 ? 7u : 3u) && !Data[Size - 1]))
                 continue;
             Kind = CmResourceTypePort;
         }
@@ -205,7 +204,7 @@ LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEA
                 continue;
             if (Data[0] == 2 && Root)
                 Kind = CmResourceTypeBusNumber;
-            else if (Data[0] > 1 || (Root && !(Data[1] & 1)))
+            else if (Data[0] > 1)
                 continue;
             else
                 Kind = Data[0] ? CmResourceTypePort : CmResourceTypeMemory;
@@ -224,6 +223,22 @@ LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEA
             }
             continue;
         }
+        else if ((Type == 0x8c && Size >= 20 && Data[1] == 1) || (Type == 0x8e && Size >= 9))
+        {
+            while (Connection < Raw->Count && Raw->PartialDescriptors[Connection].Type != CmResourceTypeConnection)
+                ++Connection;
+            if (Connection < Raw->Count)
+            {
+                Item = &Raw->PartialDescriptors[Connection];
+                if (Item->u.Connection.Class == (Type == 0x8c ? CM_RESOURCE_CONNECTION_CLASS_GPIO : CM_RESOURCE_CONNECTION_CLASS_SERIAL) &&
+                    Item->u.Connection.Type == (Type == 0x8c ? CM_RESOURCE_CONNECTION_TYPE_GPIO_IO : Data[2]))
+                {
+                    ++Connection;
+                    ++Used;
+                }
+            }
+            continue;
+        }
         else if (Type == 0x30 || Type == 0x38)
             return FALSE;
         else
@@ -234,6 +249,8 @@ LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEA
         for (; Index < Raw->Count; ++Index)
         {
             Item = &Raw->PartialDescriptors[Index];
+            if (Width && Kind == CmResourceTypeMemory && Item->Type == CmResourceTypeMemoryLarge)
+                break;
             if (Item->Type == Kind && (Kind != CmResourceTypeInterrupt || !(Item->Flags & CM_RESOURCE_INTERRUPT_SECONDARY_INTERRUPT)))
                 break;
         }
@@ -253,8 +270,11 @@ LbpFillSettings(AML_VALUE *Settings, const CM_PARTIAL_RESOURCE_LIST *Raw, BOOLEA
         {
             if (!LbpSetAddress((PUCHAR)Data, Width, Item))
                 return FALSE;
-            if (Index + 1 < Raw->Count && Item[1].Type == CmResourceTypeDevicePrivate &&
-                Item[1].Flags == 0x6000 && Item[1].u.DevicePrivate.Data[0] == Kind)
+            if (Kind == CmResourceTypeBusNumber && !(Data[1] & 1) && Index + 1 < Raw->Count &&
+                Item[1].Type == CmResourceTypeDevicePrivate && Item[1].Flags == 1)
+                ++Used;
+            else if (Index + 1 < Raw->Count && Item[1].Type == CmResourceTypeDevicePrivate &&
+                     Item[1].Flags == 0x6000 && Item[1].u.DevicePrivate.Data[0] == Item->Type)
             {
                 ++Used;
                 if (!(Data[1] & 1) && Index + 2 < Raw->Count && Item[2].Type == CmResourceTypeDevicePrivate && Item[2].Flags == 1)

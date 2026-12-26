@@ -43,7 +43,16 @@ typedef struct
 typedef int FAST_MUTEX;
 
 enum { FALSE, TRUE, PASSIVE_LEVEL = 0, APC_LEVEL, KernelMode = 0, UserMode, IRP_MJ_CREATE, IRP_MJ_CLOSE,
-       IO_REPARSE, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C };
+       IO_REPARSE, CM_RESOURCE_CONNECTION_CLASS_GPIO = 1, CM_RESOURCE_CONNECTION_CLASS_SERIAL = 2,
+       CM_RESOURCE_CONNECTION_TYPE_GPIO_IO = 2, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C = 1,
+       CM_RESOURCE_CONNECTION_TYPE_SERIAL_SPI = 2, CM_RESOURCE_CONNECTION_TYPE_SERIAL_UART = 3,
+       INTELI2C_ADDRESS_MODE_7BIT = 0, INTELI2C_ADDRESS_MODE_10BIT = 1 };
+typedef USHORT *PUSHORT;
+typedef ULONG *PULONG;
+#define _In_reads_bytes_(n)
+#define _Inout_updates_bytes_(n)
+#define RtlUpcaseUnicodeChar(w) (w)
+#define RhQueryI2cControllerIndex(p,i) STATUS_NOT_FOUND
 #define _In_
 #define _Out_
 #define _Inout_
@@ -110,8 +119,10 @@ static const uint8_t I2c[] = {
     0x8e,25,0,2,0,1,2,0,0,1,6,0,0x80,0x1a,6,0,0x4a,0,'\\','_','S','B','.','I','2','C','1',0
 };
 
+static BOOLEAN Unbound;
+
 static NTSTATUS
-Register(LARGE_INTEGER *Id, int Mode, unsigned OutputSize)
+RegisterVersion(LARGE_INTEGER *Id, int Mode, unsigned OutputSize, ULONG Version)
 {
     uint64_t Storage[16] = {0};
     PRH_REGISTER_CONNECTION_INPUT Input = (PVOID)Storage;
@@ -119,16 +130,20 @@ Register(LARGE_INTEGER *Id, int Mode, unsigned OutputSize)
     IRP Irp = {0};
     NTSTATUS Status;
 
-    Input->Version = RH_REGISTER_CONNECTION_VERSION;
+    Input->Version = Version;
     Input->ConnectionId = *Id;
-    Input->ControllerDevice = &Pdo;
+    Input->ControllerDevice = Unbound ? NULL : &Pdo;
     Input->Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
     Input->Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C;
     Input->PropertiesLength = sizeof(I2c);
-    memcpy(Input->Properties, I2c, sizeof(I2c));
+    if (Version == RH_REGISTER_FIRMWARE_VERSION)
+        memcpy(Input->Firmware.Properties, I2c, sizeof(I2c));
+    else
+        memcpy(Input->Properties, I2c, sizeof(I2c));
     Irp.RequestorMode = Mode;
     Irp.Stack.FileObject = &Hub;
-    Irp.Stack.Parameters.DeviceIoControl.InputBufferLength = FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + sizeof(I2c);
+    Irp.Stack.Parameters.DeviceIoControl.InputBufferLength = sizeof(I2c) + (Version == RH_REGISTER_FIRMWARE_VERSION ?
+        FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Firmware.Properties) : FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties));
     Irp.Stack.Parameters.DeviceIoControl.OutputBufferLength = OutputSize;
     Irp.AssociatedIrp.SystemBuffer = Storage;
     Status = RhRegisterConnection(&Irp, &Irp.Stack);
@@ -138,6 +153,12 @@ Register(LARGE_INTEGER *Id, int Mode, unsigned OutputSize)
         *Id = Output->ConnectionId;
     }
     return Status;
+}
+
+static NTSTATUS
+Register(LARGE_INTEGER *Id, int Mode, unsigned OutputSize)
+{
+    return RegisterVersion(Id, Mode, OutputSize, RH_REGISTER_CONNECTION_VERSION);
 }
 
 static NTSTATUS
@@ -191,6 +212,62 @@ Close(PFILE_OBJECT File)
     Irp.Stack.MajorFunction = IRP_MJ_CLOSE;
     HOST_CHECK(RhCreateClose(NULL, &Irp) == STATUS_SUCCESS);
     HOST_CHECK(!File->FsContext && !File->FsContext2 && !RhConnectionLock);
+}
+
+static void
+TestFirmware(void)
+{
+    LARGE_INTEGER Id = {.QuadPart = 12};
+    NTSTATUS Status;
+
+    Unbound = TRUE;
+    Status = RegisterVersion(&Id, KernelMode, 0, RH_REGISTER_FIRMWARE_VERSION);
+    HOST_CHECK(Status == STATUS_SUCCESS && !Pdo.References);
+    if (NT_SUCCESS(Status))
+    {
+        HOST_CHECK(Query(Id, KernelMode) == STATUS_SUCCESS);
+        HOST_CHECK(Open(Id, KernelMode) == STATUS_DEVICE_NOT_CONNECTED);
+        Close(&Hub);
+        HOST_CHECK(Query(Id, KernelMode) == STATUS_OBJECT_NAME_NOT_FOUND && !Blocks);
+    }
+    Unbound = FALSE;
+    Status = RegisterVersion(&Id, KernelMode, 0, RH_REGISTER_FIRMWARE_VERSION);
+
+    HOST_CHECK(Status == STATUS_SUCCESS && Pdo.References == 1);
+    if (!NT_SUCCESS(Status))
+        return;
+    LARGE_INTEGER Second = {0};
+    ULONG Index = 0, Speed = 0;
+    USHORT Address = 0, Mode = 0;
+    RH_ALLOCATE_UPDATE_CONNECTION_INPUT_BUFFER Input = {0};
+    IRP Irp = {0};
+
+    HOST_CHECK(Register(&Second, KernelMode, sizeof(RH_ALLOCATE_CONNECTION_OUTPUT_BUFFER)) == STATUS_INVALID_DEVICE_STATE);
+    HOST_CHECK(Register(&Id, KernelMode, 0) == STATUS_OBJECT_NAME_COLLISION);
+    HOST_CHECK(Query(Id, UserMode) == STATUS_SUCCESS);
+    HOST_CHECK(Open(Id, KernelMode) == STATUS_SUCCESS);
+    if (Target.FsContext)
+    {
+        PRH_FILE_CONTEXT Context = Target.FsContext;
+
+        HOST_CHECK(RhParseI2cConnection(Context->Connection, &Index, &Speed, &Address, &Mode) == STATUS_DEVICE_NOT_CONNECTED);
+        HOST_CHECK(Speed == 400000 && Address == 0x4a && Mode == INTELI2C_ADDRESS_MODE_7BIT);
+    }
+    Input.Version = RH_UPDATE_CONNECTION_PROPERTIES_INPUT_VERSION;
+    Input.ConnectionType = I2cConnectionType;
+    Input.u.I2cConnection.ConnectionId = Id;
+    Input.u.I2cConnection.ConnectionSpeed = 400000;
+    Input.u.I2cConnection.SlaveAddress = 0x4a;
+    Irp.Stack.Parameters.DeviceIoControl.InputBufferLength = sizeof(Input);
+    Irp.AssociatedIrp.SystemBuffer = &Input;
+    HOST_CHECK(RhAllocateUpdateConnection(&Irp, &Irp.Stack, FALSE) == STATUS_SUCCESS);
+    HOST_CHECK(Query(Id, KernelMode) == STATUS_SUCCESS);
+    HOST_CHECK(Pdo.References == 2 && Blocks == 3);
+    Close(&Hub);
+    HOST_CHECK(Query(Id, KernelMode) == STATUS_OBJECT_NAME_NOT_FOUND);
+    HOST_CHECK(Pdo.References == 1 && Blocks == 2);
+    Close(&Target);
+    HOST_CHECK(!Blocks && !Pdo.References);
 }
 
 static void
@@ -400,6 +477,7 @@ TestTransport(void)
 int main(void)
 {
     RhConnectionList.Flink = RhConnectionList.Blink = &RhConnectionList;
+    TestFirmware();
     TestLifetime();
     TestTransport();
     HOST_CHECK(!Blocks && !Pdo.References && !RhConnectionLock && RhConnectionList.Flink == &RhConnectionList);

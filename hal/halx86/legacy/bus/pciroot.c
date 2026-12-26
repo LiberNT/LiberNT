@@ -9,6 +9,7 @@
 #include <libernt/hal/acpi_pci.h>
 #define NDEBUG
 #include <debug.h>
+#include <libernt/hal/pciwindows.h>
 
 /* The highest bus that a bridge below the root leads to. The range of the root also has the numbers that no bridge has, and an empty slot has a bus without devices */
 static
@@ -56,6 +57,80 @@ HalpGetPciBusLimit(
     return max(RootBus, min(Limit, BusEnd));
 }
 
+static BOOLEAN NTAPI
+HalpTranslateRootAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
+{
+    if (Type == PCIBus && HalpMapPciAddress(Bus, Address, Space, Cpu, FALSE))
+        return TRUE;
+    return HalpTranslateBusAddress(Type, Bus, Address, Space, Cpu);
+}
+
+static VOID
+HalpRootRanges(PPCIPBUSDATA BusData, PSUPPORTED_RANGES Ranges, const HAL_ACPI_PCI_ROOT_INFO *Info)
+{
+    PSUPPORTED_RANGE Extra, Tail[3] = {NULL};
+    ULONG I, Used = 0;
+
+    ASSERT(Info->WindowCount);
+    ASSERT(Info->Windows != NULL);
+    if (BusData->ResourcesInitialized)
+        return;
+    Extra = ExAllocatePoolWithTag(NonPagedPool, Info->WindowCount * sizeof(*Extra), 'wPcH');
+    if (!Extra)
+    {
+        DPRINT1("HAL: Cannot store PCI ranges for bus %lu\n", Info->Bus);
+        return;
+    }
+    for (I = 0; I < Info->WindowCount; ++I)
+    {
+        const HAL_ACPI_PCI_WINDOW *Window = &Info->Windows[I];
+        ULONG Kind = Window->Io ? 0 : Window->Prefetchable ? 2 : 1;
+        PULONG Count = Window->Io ? &Ranges->NoIO : Window->Prefetchable ? &Ranges->NoPrefetchMemory : &Ranges->NoMemory;
+        PSUPPORTED_RANGE Range;
+
+        if (Tail[Kind])
+        {
+            ASSERT(Used < Info->WindowCount);
+            Range = &Extra[Used++];
+        }
+        else
+        {
+            *Count = 0;
+            if (Window->Io)
+            {
+                Range = &Ranges->IO;
+                BusData->IoWindowBase = BusData->IoBase = BusData->IoNext = Window->Base;
+                BusData->IoWindowLimit = BusData->IoLimit = Window->Limit;
+            }
+            else if (Window->Prefetchable)
+            {
+                Range = &Ranges->PrefetchMemory;
+                BusData->PrefetchWindowBase = Window->Base;
+                BusData->PrefetchWindowLimit = Window->Limit;
+            }
+            else
+            {
+                Range = &Ranges->Memory;
+                BusData->MemoryWindowBase = BusData->MemoryBase = BusData->MemoryNext = Window->Base;
+                BusData->MemoryWindowLimit = BusData->MemoryLimit = Window->Limit;
+            }
+        }
+        Range->Base = Window->Base;
+        Range->Limit = Window->Limit;
+        Range->SystemBase = Window->Translation;
+        Range->SystemAddressSpace = Window->Io && !Window->TypeTranslation;
+        Range->Next = NULL;
+        if (Tail[Kind])
+            WritePointerRelease((PVOID volatile *)&Tail[Kind]->Next, Range);
+        Tail[Kind] = Range;
+        ++*Count;
+    }
+    if (!Used)
+        ExFreePoolWithTag(Extra, 'wPcH');
+    Ranges->Sorted = FALSE;
+    BusData->ResourcesInitialized = TRUE;
+}
+
 VOID
 NTAPI
 HalpConfigurePciRootBridge(
@@ -63,7 +138,7 @@ HalpConfigurePciRootBridge(
 {
     PBUS_HANDLER Bus;
     PPCIPBUSDATA BusData;
-    PSUPPORTED_RANGES Ranges;
+    HALP_PCI_MAP *Map;
     ULONG BusStart;
     ULONG BusEnd;
     ULONG BusLimit;
@@ -95,6 +170,25 @@ HalpConfigurePciRootBridge(
             HalpMaxPciBus = BusLimit;
     }
 
+    Map = HalpCopyPciWindows(Info);
+    if (Info->WindowCount && !Map)
+    {
+        DPRINT1("HAL: Incomplete PCI translation windows for buses %lu-%lu\n", BusStart, BusEnd);
+        return;
+    }
+    DPRINT1("[PCI] ACPI PCI Root Bridge: Segment=%lu Bus=%lu BusRange=[%lu-%lu]\n", Info->Segment, Info->Bus, BusStart, BusEnd);
+    for (ULONG Slot = 0; Slot < Info->WindowCount; ++Slot)
+    {
+        const HAL_ACPI_PCI_WINDOW *Window = &Info->Windows[Slot];
+
+        DPRINT1("[PCI]   %s Window: [0x%I64x - 0x%I64x]\n", Window->Io ? "IO" : Window->Prefetchable ? "Prefetch" : "Memory",
+                Window->Base, Window->Limit);
+    }
+    if (Map && !HalpPublishPciWindows(Map))
+        ExFreePoolWithTag(Map, 'wPcH');
+    if (Info->WindowCount)
+        InterlockedCompareExchangePointer((PVOID volatile *)&HalPciTranslateBusAddress, (PVOID)HalpTranslateRootAddress, (PVOID)HalpTranslateBusAddress);
+
     Bus = HalHandlerForBus(PCIBus, Info->Bus);
     if (!Bus || !Bus->BusData)
     {
@@ -111,73 +205,6 @@ HalpConfigurePciRootBridge(
     BusData->BusNumberEnd = (UCHAR)BusEnd;
     BusData->BusNumbersConfigured = TRUE;
 
-    if (Info->IoWindow.Present)
-    {
-        BusData->IoWindowBase = Info->IoWindow.Base;
-        BusData->IoWindowLimit = Info->IoWindow.Limit;
-        BusData->IoBase = Info->IoWindow.Base;
-        BusData->IoLimit = Info->IoWindow.Limit;
-        BusData->IoNext = Info->IoWindow.Base;
-    }
-
-    if (Info->MemoryWindow.Present)
-    {
-        BusData->MemoryWindowBase = Info->MemoryWindow.Base;
-        BusData->MemoryWindowLimit = Info->MemoryWindow.Limit;
-        BusData->MemoryBase = Info->MemoryWindow.Base;
-        BusData->MemoryLimit = Info->MemoryWindow.Limit;
-        BusData->MemoryNext = Info->MemoryWindow.Base;
-    }
-
-    if (Info->PrefetchWindow.Present)
-    {
-        BusData->PrefetchWindowBase = Info->PrefetchWindow.Base;
-        BusData->PrefetchWindowLimit = Info->PrefetchWindow.Limit;
-    }
-
-    BusData->ResourcesInitialized = TRUE;
-
-    Ranges = Bus->BusAddresses;
-    if (!Ranges)
-    {
-        return;
-    }
-
-    Ranges->Sorted = TRUE;
-    Ranges->IO.Next = NULL;
-    Ranges->Memory.Next = NULL;
-    Ranges->PrefetchMemory.Next = NULL;
-
-    if (Info->IoWindow.Present)
-    {
-        Ranges->NoIO = 1;
-        Ranges->IO.Base = Info->IoWindow.Base;
-        Ranges->IO.Limit = Info->IoWindow.Limit;
-        Ranges->IO.SystemBase = Info->IoWindow.HasTranslation ?
-                                (LONGLONG)(Info->IoWindow.Base + Info->IoWindow.Translation) :
-                                0;
-        Ranges->IO.SystemAddressSpace = 1;
-    }
-
-    if (Info->MemoryWindow.Present)
-    {
-        Ranges->NoMemory = 1;
-        Ranges->Memory.Base = Info->MemoryWindow.Base;
-        Ranges->Memory.Limit = Info->MemoryWindow.Limit;
-        Ranges->Memory.SystemBase = Info->MemoryWindow.HasTranslation ?
-                                    (LONGLONG)(Info->MemoryWindow.Base + Info->MemoryWindow.Translation) :
-                                    0;
-        Ranges->Memory.SystemAddressSpace = 0;
-    }
-
-    if (Info->PrefetchWindow.Present)
-    {
-        Ranges->NoPrefetchMemory = 1;
-        Ranges->PrefetchMemory.Base = Info->PrefetchWindow.Base;
-        Ranges->PrefetchMemory.Limit = Info->PrefetchWindow.Limit;
-        Ranges->PrefetchMemory.SystemBase = Info->PrefetchWindow.HasTranslation ?
-                                            (LONGLONG)(Info->PrefetchWindow.Base + Info->PrefetchWindow.Translation) :
-                                            0;
-        Ranges->PrefetchMemory.SystemAddressSpace = 0;
-    }
+    if (Info->WindowCount && Bus->BusAddresses)
+        HalpRootRanges(BusData, Bus->BusAddresses, Info);
 }

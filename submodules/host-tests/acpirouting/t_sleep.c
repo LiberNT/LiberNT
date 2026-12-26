@@ -86,6 +86,7 @@ static LONG LbpRouteCount;
 static pHalInitPowerManagement HalInitPowerManagement;
 #include "ntos/bus/sleep.c"
 #include "ntos/bus/links.c"
+#include "memio.h"
 #include "ntos/bus/assign.c"
 
 BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return FALSE; }

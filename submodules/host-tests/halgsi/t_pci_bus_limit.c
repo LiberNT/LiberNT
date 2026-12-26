@@ -37,9 +37,23 @@ VOID NTAPI HalpReadPCIConfig(PBUS_HANDLER BusHandler, PCI_SLOT_NUMBER Slot, PVOI
     }
 }
 
+static BUS_HANDLER Handler;
+static PCIPBUSDATA BusData;
+static SUPPORTED_RANGES Ranges;
+
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) { return malloc(Size); }
+VOID NTAPI ExFreePoolWithTag(PVOID Memory, ULONG Tag) { free(Memory); }
+
+BOOLEAN NTAPI
+HalpTranslateBusAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
+{
+    *Cpu = Address;
+    return TRUE;
+}
+
 static PBUS_HANDLER FASTCALL NoHandler(INTERFACE_TYPE InterfaceType, ULONG BusNumber)
 {
-    return NULL;
+    return Handler.BusData ? &Handler : NULL;
 }
 
 HAL_PRIVATE_DISPATCH HalPrivateDispatchTable;
@@ -128,5 +142,54 @@ int main(void)
     Add(0, 1, 0, 0x01, 1, 0x30);
     Expect("root of another segment", ConfigureRoot(1, 0, 0, 0xFF, 6), 6);
     HOST_CHECK_MSG(Reads == 0, "the first segment is read for a root of another one");
+    HAL_ACPI_PCI_WINDOW Windows[42] = {0};
+    HAL_ACPI_PCI_ROOT_INFO Info = {.WindowCount = RTL_NUMBER_OF(Windows), .Windows = Windows, .BusEnd = 5, .BusRangePresent = TRUE};
+    PHYSICAL_ADDRESS Address, Cpu;
+    ULONG Space = 0;
+
+    Handler.BusData = &BusData;
+    Handler.BusAddresses = &Ranges;
+    HalPciTranslateBusAddress = HalpTranslateBusAddress;
+    for (ULONG I = 0; I < Info.WindowCount; ++I)
+    {
+        Windows[I].Base = 0x1000ULL * I;
+        Windows[I].Limit = Windows[I].Base + 0xfff;
+        Windows[I].Translation = 0x400000000;
+        Windows[I].Io = I % 3 == 0;
+        Windows[I].Prefetchable = I % 3 == 2;
+        Windows[I].TypeTranslation = I == 3 || I == 6;
+        if (!I)
+            Windows[I].Translation = 0x1000;
+        if (I == 6)
+            Windows[I].Translation = 0;
+    }
+    HalpConfigurePciRootBridge(&Info);
+    HalpConfigurePciRootBridge(&Info);
+    RtlZeroMemory(Windows, sizeof(Windows));
+    HOST_CHECK(Ranges.NoIO == 14 && Ranges.NoMemory == 14 && Ranges.NoPrefetchMemory == 14);
+    PSUPPORTED_RANGE Range = &Ranges.Memory;
+    for (ULONG I = 0; I < 14; ++I)
+    {
+        HOST_CHECK(Range && Range->Base == 0x1000LL * (I * 3 + 1) && Range->Limit == Range->Base + 0xfff);
+        if (!Range)
+            break;
+        Range = Range->Next;
+    }
+    HOST_CHECK(!Range);
+    Space = 1;
+    Address.QuadPart = 0x40;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x1040 && Space == 1);
+    HOST_CHECK(Ranges.IO.SystemAddressSpace == 1 && Ranges.IO.SystemBase == 0x1000);
+    Space = 1;
+    Address.QuadPart = 0x30ff;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x4000030ff && !Space);
+    Space = 1;
+    Address.QuadPart = 0x6001;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x6001 && !Space);
+    HOST_CHECK(Ranges.IO.Next && !Ranges.IO.Next->SystemAddressSpace && Ranges.IO.Next->Next && !Ranges.IO.Next->Next->SystemAddressSpace);
+    Space = 0;
+    Address.QuadPart = 0x29ffe;
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 4, Address, &Space, &Cpu) && Cpu.QuadPart == 0x400029ffe && !Space);
+    HOST_CHECK(HalPciTranslateBusAddress(PCIBus, 6, Address, &Space, &Cpu) && Cpu.QuadPart == Address.QuadPart);
     return HOST_CHECK_DONE();
 }

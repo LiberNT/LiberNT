@@ -9,9 +9,17 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-typedef void VOID;
+typedef void VOID, *PVOID;
+#define ExAllocatePoolWithTag(pool, size, tag) malloc(size)
+#define ExFreePoolWithTag(p, tag) free(p)
+#define RtlCopyMemory memcpy
+#define ReadPointerAcquire(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
+#define InterlockedCompareExchangePointer(p, val, old) __sync_val_compare_and_swap(p, old, val)
+#define ANYSIZE_ARRAY 1
+#define SIZE_T size_t
 typedef uint8_t UCHAR, BOOLEAN, KIRQL;
 typedef uint16_t USHORT, *PUSHORT;
 typedef uint32_t ULONG, *PULONG, KSPIN_LOCK, INTERFACE_TYPE;
@@ -48,15 +56,16 @@ typedef struct { LONGLONG QuadPart; } PHYSICAL_ADDRESS, *PPHYSICAL_ADDRESS;
 #define KeGetCurrentIrql() 0
 #define KeAcquireSpinLock(p, old) do { assert(!*(p)); *(p) = 1; *(old) = 0; } while (0)
 #define KeReleaseSpinLock(p, old) do { assert(*(p) && !(old)); *(p) = 0; CompetingWriter(); } while (0)
-#define CHECK(x) do { if (!(x)) { ++Failures; printf("Failed line %d: %s\n", __LINE__, #x); } } while (0)
+#define CHECK(x) do { ++Checks; if (!(x)) { ++Failures; printf("Failed line %d: %s\n", __LINE__, #x); } } while (0)
 
 #include "root_types.h"
+#include "../../../sdk/include/libernt/hal/pciwindows.h"
 static void CompetingWriter(void);
 #include "roots.h"
 
 static HAL_ACPI_PCI_ROOT_INFO Second;
 static BOOLEAN Pending;
-static ULONG Failures;
+static ULONG Failures, Checks;
 
 static void
 CompetingWriter(void)
@@ -64,14 +73,20 @@ CompetingWriter(void)
     if (!Pending)
         return;
     Pending = FALSE;
+    PHYSICAL_ADDRESS Address = {0x10ff}, Result;
+    ULONG Io = 1;
+
+    CHECK(HalpPciResolveSegment(0x80, TRUE) == 3);
+    CHECK(HalpTranslateBusAddress(PCIBus, 0x80, Address, &Io, &Result) && !Io && Result.QuadPart == 0x800010ff);
     HalpConfigurePciRootBridge(&Second);
 }
 
 int main(void)
 {
-    HAL_ACPI_PCI_ROOT_INFO Info = {.Segment = 3, .BusStart = 0x80, .BusEnd = 0x8f,
+    HAL_ACPI_PCI_ROOT_INFO Info = {.Segment = 3, .BusRangePresent = TRUE, .BusStart = 0x80, .BusEnd = 0x8f,
                                    .ConfigSpaceBase = 0x100000000, .ConfigSpaceBasePresent = TRUE};
     PHYSICAL_ADDRESS BusAddress = {0x10ff}, Physical;
+    HAL_ACPI_PCI_WINDOW Windows[40] = {0};
     ULONG Min, Max, Io = 1;
     ULONGLONG Base;
 
@@ -80,10 +95,15 @@ int main(void)
     HalpPciAddBootWindow(0, 0x7f, 0, MAXULONGLONG, 2, FALSE);
     CHECK(HalpPciWindowCount == 1);
 
-    Info.IoWindow.Present = Info.IoWindow.HasTranslation = TRUE;
-    Info.IoWindow.Base = 0x1000;
-    Info.IoWindow.Limit = 0x10ff;
-    Info.IoWindow.Translation = 0x80000000;
+    Info.Windows = Windows;
+    Info.WindowCount = RTL_NUMBER_OF(Windows);
+    for (ULONG I = 0; I < Info.WindowCount; ++I)
+    {
+        Windows[I].Io = !(I & 1);
+        Windows[I].Base = 0x1000 + I * 0x200;
+        Windows[I].Limit = Windows[I].Base + 0xff;
+        Windows[I].Translation = 0x80000000ULL + ((ULONGLONG)I << 32);
+    }
     Second = Info;
     Second.Segment = 4;
     Second.BusStart = 0xa0;
@@ -104,7 +124,17 @@ int main(void)
     CHECK(!HalpPciFindRoot(MAXUSHORT, 0x80, NULL, &Base));
     Info.ConfigSpaceBase = 0x200000000;
     HalpConfigurePciRootBridge(&Info);
-    CHECK(HalpPciRootCount == 2 && HalpPciWindowCount == 3);
+    CHECK(HalpPciRootCount == 2 && HalpPciWindowCount == 1);
+    memset(Windows, 0, sizeof(Windows));
+    for (ULONG I = 0; I < Info.WindowCount; ++I)
+    {
+        Io = !(I & 1);
+        BusAddress.QuadPart = 0x10ff + I * 0x200;
+        CHECK(HalpTranslateBusAddress(PCIBus, 0xa2, BusAddress, &Io, &Physical));
+        CHECK(!Io && (ULONGLONG)Physical.QuadPart == 0x800010ffULL + ((ULONGLONG)I << 32) + I * 0x200ULL);
+    }
+    Info.Windows = NULL;
+    Info.WindowCount = 0;
     CHECK(HalpPciFindRoot(3, 0x8f, NULL, &Base) && Base == Info.ConfigSpaceBase);
     Info.ConfigSpaceBasePresent = FALSE;
     HalpConfigurePciRootBridge(&Info);
@@ -116,7 +146,6 @@ int main(void)
     Info.BusStart = Info.BusEnd = 1;
     HalpConfigurePciRootBridge(&Info);
     CHECK(!HalpPciResolveSegment(1, TRUE));
-    Info.IoWindow.Present = FALSE;
     for (ULONG i = 0; i < HALP_MAX_PCI_ROOTS; ++i)
     {
         Info.Segment = i;
@@ -125,5 +154,6 @@ int main(void)
     CHECK(HalpPciRootCount == HALP_MAX_PCI_ROOTS && !HalpPciRootLock);
     CHECK(!HalpPciFindRoot(HALP_MAX_PCI_ROOTS - 1, 1, NULL, &Base));
     CHECK(HalpPciFindRoot(0, 1, NULL, &Base));
+    printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

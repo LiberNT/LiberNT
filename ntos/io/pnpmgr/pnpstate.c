@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include "../pnpio.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
 #include <devpkey.h>
@@ -367,9 +368,16 @@ PiReserveBootConfiguration(
 
     if (NT_SUCCESS(PiIrpQueryResources(DeviceNode, &BootResources)) && BootResources != NULL)
     {
+        NTSTATUS Status = IopResDbReserveBoot(DeviceNode, BootResources);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("PnP: cannot reserve boot configuration for %p (%lx)\n", DeviceNode->PhysicalDeviceObject, Status);
+            ExFreePool(BootResources);
+            return;
+        }
         DeviceNode->BootResources = BootResources;
         PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-        IopResDbReserveBoot(DeviceNode, BootResources);
     }
 }
 
@@ -1043,6 +1051,12 @@ PiAttachDeviceDrivers(
     if (PiGetDwordValue(InstanceKey, L"ConfigFlags", 0) & CONFIGFLAG_DISABLED)
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_DISABLED);
+        return STATUS_SUCCESS;
+    }
+
+    if (LbpWaitingForController(DeviceNode->PhysicalDeviceObject))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_WAITING_ON_DEPENDENCY);
         return STATUS_SUCCESS;
     }
 

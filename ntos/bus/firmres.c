@@ -6,6 +6,7 @@
  */
 
 #include "bus.h"
+#include <reshub.h>
 
 C_ASSERT((SIZE_T)LBP_TEMPLATE_LIMIT * 256 <= (MAXULONG - sizeof(IO_RESOURCE_REQUIREMENTS_LIST)) / sizeof(IO_RESOURCE_DESCRIPTOR));
 
@@ -22,9 +23,11 @@ LbpAppendRequest(BUS_TEMPLATE *List, const IO_RESOURCE_DESCRIPTOR *Request)
     ASSERT(!!List->Capacity == !!List->Requests);
     if (List->Count == List->Capacity)
     {
+        if (List->Capacity > (MAXULONG - LBP_REQUEST_HEADER) / sizeof(*Request) / 2)
+            return FALSE;
         Capacity = List->Capacity ? List->Capacity * 2 : 4;
         ASSERT(Capacity > List->Capacity);
-        ASSERT(Capacity <= LBP_TEMPLATE_LIMIT * 256);
+        ASSERT(Capacity <= (MAXULONG - LBP_REQUEST_HEADER) / sizeof(*Request));
         Larger = ExAllocatePoolWithTag(PagedPool, LBP_REQUEST_HEADER + Capacity * sizeof(*Request), BUS_TAG);
         if (!Larger)
             return FALSE;
@@ -41,6 +44,116 @@ LbpAppendRequest(BUS_TEMPLATE *List, const IO_RESOURCE_DESCRIPTOR *Request)
     ASSERT(List->Requests != NULL);
     List->Requests->List->Descriptors[List->Count++] = *Request;
     return TRUE;
+}
+
+static DECLSPEC_ALIGN(8) volatile LONG64 LbpConnectionId;
+
+VOID
+LbpFreeConnections(PBUS_DEVICE Device)
+{
+    BUS_CONNECTION *Entry;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    while ((Entry = Device->Connections) != NULL)
+    {
+        Device->Connections = Entry->Next;
+        if (Entry->Hub)
+            ZwClose(Entry->Hub);
+        ExFreePoolWithTag(Entry, BUS_TAG);
+    }
+}
+
+VOID
+LbpIdentifyConnection(BUS_CONNECTION *Entry, PIO_RESOURCE_DESCRIPTOR Request)
+{
+    ASSERT(!Entry->Id.QuadPart);
+    Entry->Id.QuadPart = InterlockedIncrement64(&LbpConnectionId);
+    ASSERT(Entry->Id.QuadPart > 0);
+    if (Request->Type == CmResourceTypeConnection)
+    {
+        Request->u.Connection.IdLowPart = Entry->Id.LowPart;
+        Request->u.Connection.IdHighPart = Entry->Id.HighPart;
+    }
+}
+
+static BOOLEAN
+LbpConnection(BUS_TEMPLATE *List, const uint8_t *Bytes, ULONG Size, AML_NODE *Scope)
+{
+    static const UCHAR Minimum[] = {0, 6, 9, 10};
+    IO_RESOURCE_DESCRIPTOR Request = {0};
+    BUS_CONNECTION *Entry;
+    ULONG Source, End = Size, Pins, Length;
+
+    ASSERT(List->Tail != NULL);
+    ASSERT(!*List->Tail);
+    ASSERT(Size >= 3);
+    ASSERT(Size <= MAXUSHORT + 3u);
+    Request.Type = CmResourceTypeConnection;
+    if (Bytes[0] == SERIAL_BUS_DESCRIPTOR)
+    {
+        const PNP_SERIAL_BUS_DESCRIPTOR *Serial = (const VOID *)Bytes;
+
+        if (Size < sizeof(*Serial) || (Serial->RevisionId != SERIAL_BUS_DESCRIPTOR_REVISION && Serial->RevisionId != SERIAL_BUS_DESCRIPTOR_REVISION_V2) ||
+            !Serial->SerialBusType || Serial->SerialBusType >= RTL_NUMBER_OF(Minimum) || Serial->TypeDataLength < Minimum[Serial->SerialBusType])
+            return TRUE;
+        Source = sizeof(*Serial) + Serial->TypeDataLength;
+        Request.u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
+        Request.u.Connection.Type = Serial->SerialBusType;
+        if (Serial->RevisionId == SERIAL_BUS_DESCRIPTOR_REVISION_V2)
+            Request.ShareDisposition = (Serial->GeneralFlags & SERIAL_BUS_FLAG_SHARED_DESCRIPTOR) ? CmResourceShareShared : CmResourceShareDeviceExclusive;
+    }
+    else
+    {
+        const PNP_GPIO_INTERRUPT_IO_DESCRIPTOR *Gpio = (const VOID *)Bytes;
+
+        ASSERT(Bytes[0] == GPIO_INTERRUPT_IO_DESCRIPTOR);
+        if (Size < sizeof(*Gpio) || Gpio->Revision != PNP_GPIO_IRQ_DESCRIPTOR_REVISION || Gpio->DescriptorType > PNP_GPIO_IRQ_DESCRIPTOR_TYPE_IO)
+            return TRUE;
+        Pins = Gpio->PinTableOffset;
+        Source = Gpio->ResourceSourceOffset;
+        End = Gpio->VendorDataOffset;
+        Length = Gpio->VendorDataLength;
+        if (!End && !Length)
+            End = Size;
+        if (Pins < sizeof(*Gpio) || Source <= Pins || ((Source - Pins) & 1) || End + Length != Size)
+            return TRUE;
+        if (Gpio->DescriptorType == PNP_GPIO_IRQ_DESCRIPTOR_TYPE_IO)
+        {
+            Request.u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_GPIO;
+            Request.u.Connection.Type = CM_RESOURCE_CONNECTION_TYPE_GPIO_IO;
+        }
+        else
+        {
+            if (Source - Pins != sizeof(USHORT))
+                return TRUE;
+            Request.Type = CmResourceTypeInterrupt;
+            Request.ShareDisposition = (Gpio->InterruptIoFlags & PNP_GPIO_IRQ_SHARED) ? CmResourceShareShared : CmResourceShareDeviceExclusive;
+            Request.Flags = CM_RESOURCE_INTERRUPT_SECONDARY_INTERRUPT;
+            if (Gpio->InterruptIoFlags & PNP_GPIO_IRQ_MODE_EDGE)
+                Request.Flags |= CM_RESOURCE_INTERRUPT_LATCHED;
+            if (Gpio->InterruptIoFlags & PNP_GPIO_IRQ_WAKE_HINT)
+                Request.Flags |= CM_RESOURCE_INTERRUPT_WAKE_HINT;
+            if ((Gpio->InterruptIoFlags & PNP_GPIO_IRQ_POLARITY) == PNP_GPIO_IRQ_POLARITY_LOW)
+                Request.u.Interrupt.AffinityPolicy = IrqPolicyOneCloseProcessor;
+        }
+    }
+    if (Source + 2 > End || Bytes[End - 1] || memchr(Bytes + Source, 0, End - Source - 1))
+        return TRUE;
+    Entry = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_CONNECTION, Bytes) + Size, BUS_TAG);
+    if (!Entry)
+        return FALSE;
+    RtlZeroMemory(Entry, FIELD_OFFSET(BUS_CONNECTION, Bytes));
+    if (AmlResourceSource(Scope, Bytes + Source, End - Source))
+        LbpIdentifyConnection(Entry, &Request);
+    Entry->Index = List->Count;
+    Entry->Source = Source;
+    Entry->SourceLength = End - Source;
+    Entry->Size = Size;
+    RtlCopyMemory(Entry->Bytes, Bytes, Size);
+    *List->Tail = Entry;
+    List->Tail = &Entry->Next;
+    return LbpAppendRequest(List, &Request);
 }
 
 static BOOLEAN
@@ -164,23 +277,37 @@ LbpLegacyRange(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size)
     return LbpAppendRequest(List, &Request);
 }
 
-static VOID
+static BOOLEAN
 LbpRootWindow(HAL_ACPI_PCI_ROOT_INFO *Root, BOOLEAN Port, UCHAR Flags, ULONGLONG Base, ULONGLONG Limit, ULONGLONG Translation)
 {
     PHAL_ACPI_PCI_WINDOW Window;
+    ULONG Count = Root->WindowCount;
 
     ASSERT(Base <= Limit);
-    Window = Port ? &Root->IoWindow : (Flags & 6) == 6 ? &Root->PrefetchWindow : &Root->MemoryWindow;
-    if (Window->Present && !Port && !Root->PrefetchWindow.Present)
-        Window = &Root->PrefetchWindow;
-    if (!Window->Present)
+    ASSERT(Translation <= MAXULONGLONG - Limit);
+    ASSERT(!!Count == !!Root->Windows);
+    if (!Count || !(Count & (Count - 1)))
     {
-        Window->Present = TRUE;
-        Window->HasTranslation = Translation != 0;
-        Window->Base = Base;
-        Window->Limit = Limit;
-        Window->Translation = Translation;
+        if (Count > MAXULONG / sizeof(*Window) / 2)
+            return FALSE;
+        Window = ExAllocatePoolWithTag(NonPagedPool, (Count ? Count * 2 : 1) * sizeof(*Window), BUS_TAG);
+        if (!Window)
+            return FALSE;
+        if (Count)
+        {
+            RtlCopyMemory(Window, Root->Windows, Count * sizeof(*Window));
+            ExFreePoolWithTag(Root->Windows, BUS_TAG);
+        }
+        Root->Windows = Window;
     }
+    Window = &Root->Windows[Root->WindowCount++];
+    Window->Io = Port;
+    Window->TypeTranslation = Port && (Flags & 0x10);
+    Window->Prefetchable = !Port && (Flags & 6) == 6;
+    Window->Base = Base;
+    Window->Limit = Limit;
+    Window->Translation = Translation;
+    return TRUE;
 }
 
 static BOOLEAN
@@ -204,22 +331,18 @@ LbpAddressRange(BUS_TEMPLATE *List, const uint8_t *Data, ULONG Width, HAL_ACPI_P
         Root->BusStart = (ULONG)Base;
         Root->BusEnd = (ULONG)Limit;
         Request.Type = CmResourceTypeBusNumber;
-        Request.ShareDisposition = CmResourceShareDeviceExclusive;
+        Request.ShareDisposition = Producer ? CmResourceShareShared : CmResourceShareDeviceExclusive;
         Request.u.BusNumber.MinBusNumber = (ULONG)Base;
         Request.u.BusNumber.MaxBusNumber = (ULONG)Limit;
         Request.u.BusNumber.Length = (ULONG)Length;
-        return LbpAppendRequest(List, &Request);
+        if (!LbpAppendRequest(List, &Request))
+            return FALSE;
+        Private.Type = CmResourceTypeDevicePrivate;
+        Private.Flags = 1;
+        return !Producer || LbpAppendRequest(List, &Private);
     }
-    if (Data[0] > 1)
+    if (Data[0] > 1 || Translation > MAXULONGLONG - Limit)
         return TRUE;
-    if (Producer && Root)
-    {
-        LbpRootWindow(Root, Port, Data[2], Base, Limit, Translation);
-        return TRUE;
-    }
-    if (Length > MAXULONG || Translation > MAXULONGLONG - Limit)
-        return TRUE;
-
     Request.Type = Port ? CmResourceTypePort : CmResourceTypeMemory;
     Request.ShareDisposition = Producer ? CmResourceShareShared : CmResourceShareDeviceExclusive;
     if (Port)
@@ -227,7 +350,20 @@ LbpAddressRange(BUS_TEMPLATE *List, const uint8_t *Data, ULONG Width, HAL_ACPI_P
     else
         Request.Flags = Cache[(Data[2] >> 1) & 3] | ((Data[2] & 1) ? CM_RESOURCE_MEMORY_READ_WRITE : CM_RESOURCE_MEMORY_READ_ONLY);
     Request.u.Generic.Alignment = 1;
-    Request.u.Generic.Length = (ULONG)Length;
+    if (Length > MAXULONG)
+    {
+        CM_PARTIAL_RESOURCE_DESCRIPTOR Encoded = {0};
+
+        if (!Root || !Producer || !NT_SUCCESS(RtlCmEncodeMemIoResource(&Encoded, Request.Type, Length, Base)))
+            return TRUE;
+        Request.Type = Encoded.Type;
+        Request.Flags |= Encoded.Flags;
+        Request.u.Generic.Length = Encoded.u.Generic.Length;
+    }
+    else
+        Request.u.Generic.Length = (ULONG)Length;
+    if (Root && Producer && !LbpRootWindow(Root, Port, Data[2], Base, Limit, Translation))
+        return FALSE;
     Request.u.Generic.MinimumAddress.QuadPart = (LONGLONG)Base;
     Request.u.Generic.MaximumAddress.QuadPart = (LONGLONG)Limit;
     if (!LbpAppendRequest(List, &Request))
@@ -256,6 +392,9 @@ LbpBootDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Boot, const IO_RESOURCE_DESCRI
     Boot->Flags = Request->Flags;
     switch (Request->Type)
     {
+        case CmResourceTypeConnection:
+            RtlCopyMemory(&Boot->u.Connection, &Request->u.Connection, sizeof(Boot->u.Connection));
+            break;
         case CmResourceTypeBusNumber:
             Boot->u.BusNumber.Start = Request->u.BusNumber.MinBusNumber;
             Boot->u.BusNumber.Length = Request->u.BusNumber.Length;
@@ -264,6 +403,8 @@ LbpBootDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Boot, const IO_RESOURCE_DESCRI
             ASSERT(Request->u.Interrupt.MinimumVector == Request->u.Interrupt.MaximumVector);
             Boot->u.Interrupt.Level = Boot->u.Interrupt.Vector = Request->u.Interrupt.MinimumVector;
             Boot->u.Interrupt.Affinity = MAXULONG;
+            if (Boot->Flags & CM_RESOURCE_INTERRUPT_SECONDARY_INTERRUPT)
+                break;
             HalpSetAcpiInterruptShape(Boot->u.Interrupt.Vector,
                                        Request->u.Interrupt.AffinityPolicy == IrqPolicyOneCloseProcessor ? HAL_ACPI_POLARITY_LOW : HAL_ACPI_POLARITY_HIGH,
                                        (Boot->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? HAL_ACPI_TRIGGER_EDGE : HAL_ACPI_TRIGGER_LEVEL);
@@ -282,7 +423,7 @@ LbpBootDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Boot, const IO_RESOURCE_DESCRI
             RtlCopyMemory(Boot->u.DevicePrivate.Data, Request->u.DevicePrivate.Data, sizeof(Boot->u.DevicePrivate.Data));
             break;
         default:
-            ASSERT(Request->Type == CmResourceTypeMemory || Request->Type == CmResourceTypePort);
+            ASSERT(Request->Type == CmResourceTypeMemory || Request->Type == CmResourceTypeMemoryLarge || Request->Type == CmResourceTypePort);
             Boot->u.Generic.Start = Request->u.Generic.MinimumAddress;
             Boot->u.Generic.Length = Request->u.Generic.Length;
             break;
@@ -296,9 +437,12 @@ LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, H
 
     ASSERT(List != NULL);
     ASSERT(Data != NULL);
-    ASSERT(Index < LBP_TEMPLATE_LIMIT);
+    ASSERT(Root || Index < LBP_TEMPLATE_LIMIT);
     switch (Type)
     {
+        case GPIO_INTERRUPT_IO_DESCRIPTOR:
+        case SERIAL_BUS_DESCRIPTOR:
+            return !List->Tail || LbpConnection(List, Data - 3, Size + 3, Device->Node);
         case 0x20:
         case 0x89:
             return LbpInterrupts(List, Type, Data, Size);
@@ -310,7 +454,7 @@ LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, H
         case 0x81:
         case 0x85:
         case 0x86:
-            return LbpLegacyRange(List, Type, Data, Size);
+            return (Root && LbpConfigPorts(Type, Data, Size)) || LbpLegacyRange(List, Type, Data, Size);
         case 0x87:
         case 0x88:
         case 0x8a:
@@ -326,7 +470,6 @@ LbpDecodeItem(BUS_TEMPLATE *List, UCHAR Type, const uint8_t *Data, ULONG Size, H
     }
 }
 
-/* TODO: GPIO and serial bus connections, more than one window of a kind per PCI root */
 NTSTATUS
 LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root)
 {
@@ -350,11 +493,17 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
     ASSERT(!Device->Fdo);
     ASSERT(!Device->Resources);
     ASSERT(!Device->FirmwareRequirements);
+    ASSERT(!Device->Connections);
+    List.Tail = &Device->Connections;
     if (Root)
+    {
+        ASSERT(!Root->WindowCount);
+        ASSERT(!Root->Windows);
         Bridge = *Root;
+    }
     At = Template->Bytes;
     End = Template->Size ? At + Template->Size : At;
-    for (Index = 0; Index < LBP_TEMPLATE_LIMIT && At != End && LbpDescriptor(&At, End, &Type, &Size, &Data); ++Index)
+    for (Index = 0; (Root || Index < LBP_TEMPLATE_LIMIT) && At != End && LbpDescriptor(&At, End, &Type, &Size, &Data); ++Index)
     {
         ASSERT(At <= End);
         if (Type == 0x78)
@@ -369,9 +518,12 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
     Requests = List.Requests;
     if (Success && !Ended)
         DPRINT1("ACPI: _CRS of %.4s has no end, its first %lu descriptors count\n", Device->Node->Name, Index);
-    Boot = Success ? LbpResources(List.Count, Root ? PCIBus : PNPBus, Device->BusNumber) : NULL;
+    Boot = Success ? LbpResources(List.Count, PNPBus, Device->BusNumber) : NULL;
     if (!Boot)
     {
+        LbpFreeConnections(Device);
+        if (Root && Bridge.Windows)
+            ExFreePoolWithTag(Bridge.Windows, BUS_TAG);
         if (Requests)
             ExFreePoolWithTag(Requests, BUS_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -388,7 +540,13 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
         Requests->List->Version = Requests->List->Revision = 1;
         Requests->List->Count = List.Count;
         for (Index = 0; Index < List.Count; ++Index)
-            LbpBootDescriptor(&Boot->List->PartialResourceList.PartialDescriptors[Index], &Requests->List->Descriptors[Index]);
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = &Requests->List->Descriptors[Index];
+
+            LbpBootDescriptor(&Boot->List->PartialResourceList.PartialDescriptors[Index], Request);
+            if (Root && Request->Type == CmResourceTypeMemory && Request->ShareDisposition == CmResourceShareShared)
+                Request->Flags |= CM_RESOURCE_MEMORY_COMPAT_FOR_INACCESSIBLE_RANGE;
+        }
         Boot->List->PartialResourceList.Count = List.Count;
     }
     if (Root)

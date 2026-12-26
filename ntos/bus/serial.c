@@ -148,3 +148,235 @@ Free:
     ExFreePoolWithTag(Request, BUS_TAG);
     return Status;
 }
+
+static NTSTATUS
+LbpSecondaryVector(PDEVICE_OBJECT Pdo, const BUS_CONNECTION *Entry, PULONG Vector)
+{
+    struct
+    {
+        OBJECT_NAME_INFORMATION Info;
+        WCHAR Buffer[64];
+    } Name;
+    CHAR Bytes[64];
+    ANSI_STRING Owner = {0, sizeof(Bytes), Bytes};
+    ULONG Needed;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!*Vector);
+    if (!HalAllocateGsivForSecondaryInterrupt)
+        return STATUS_NOT_SUPPORTED;
+    if (!Pdo)
+    {
+        ASSERT(Entry->SourceLength >= 2);
+        ASSERT(Entry->SourceLength - 1 <= MAXUSHORT);
+        return HalAllocateGsivForSecondaryInterrupt((PCCHAR)(Entry->Bytes + Entry->Source), (USHORT)(Entry->SourceLength - 1), Vector);
+    }
+    Status = ObQueryNameString(Pdo, &Name.Info, sizeof(Name), &Needed);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!Name.Info.Name.Length)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    Status = RtlUnicodeStringToAnsiString(&Owner, &Name.Info.Name, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return HalAllocateGsivForSecondaryInterrupt(Owner.Buffer, Owner.Length, Vector);
+}
+
+static NTSTATUS
+LbpConnectionController(PBUS_DEVICE Device, const BUS_CONNECTION *Entry, PDEVICE_OBJECT *Pdo, PBOOLEAN Absent)
+{
+    AML_NODE *Node;
+    PBUS_DEVICE Controller;
+
+    ASSERT(LbpAmlOwned());
+    ASSERT(Entry->Source < Entry->Size);
+    ASSERT(Entry->SourceLength <= Entry->Size - Entry->Source);
+    *Pdo = NULL;
+    if (!Device->Node || AmlNodeRetired(Device->Node))
+        return STATUS_NO_SUCH_DEVICE;
+    Node = AmlResourceSource(Device->Node, Entry->Bytes + Entry->Source, Entry->SourceLength);
+    if (!Node)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (Absent)
+        *Absent = Node->Absent;
+    Controller = LbpController(Node);
+    if (!Node->Absent && Controller && !Controller->AmlStopping)
+        *Pdo = Controller->Self;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+LbpRegisterConnection(PBUS_DEVICE Device, BUS_CONNECTION *Entry, PDEVICE_OBJECT Pdo, HANDLE Hub)
+{
+    PCM_PARTIAL_RESOURCE_LIST Boot = &Device->Resources->List->PartialResourceList;
+    PIO_RESOURCE_LIST Requests = Device->FirmwareRequirements->List;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item;
+    PIO_RESOURCE_DESCRIPTOR Request;
+    PRH_REGISTER_CONNECTION_INPUT Input;
+    ULONG Length, Vector = 0;
+    IO_STATUS_BLOCK Io;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Device->FirmwareRequirements->AlternativeLists == 1);
+    ASSERT(Entry->Index < Requests->Count);
+    ASSERT(Entry->Index < Boot->Count);
+    ASSERT(Entry->Size <= MAXUSHORT + 3u);
+    Item = &Boot->PartialDescriptors[Entry->Index];
+    Request = &Requests->Descriptors[Entry->Index];
+    ASSERT(Request->Type == Item->Type);
+    if (!Entry->Id.QuadPart)
+    {
+        LbpIdentifyConnection(Entry, Request);
+        if (Item->Type == CmResourceTypeConnection)
+            RtlCopyMemory(&Item->u.Connection, &Request->u.Connection, sizeof(Item->u.Connection));
+    }
+    if (Item->Type == CmResourceTypeInterrupt)
+    {
+        ASSERT(Item->Flags & CM_RESOURCE_INTERRUPT_SECONDARY_INTERRUPT);
+        ASSERT(Request->Type == CmResourceTypeInterrupt);
+        if (Entry->Unbound == !Pdo)
+            Vector = Item->u.Interrupt.Vector;
+        if (!Vector)
+        {
+            Status = LbpSecondaryVector(Pdo, Entry, &Vector);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            ASSERT(Vector != 0);
+            Item->u.Interrupt.Level = Item->u.Interrupt.Vector = Vector;
+            Request->u.Interrupt.MinimumVector = Request->u.Interrupt.MaximumVector = Vector;
+        }
+    }
+    Entry->Unbound = !Pdo;
+    Length = FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Firmware.Properties) + Entry->Size;
+    Input = ExAllocatePoolWithTag(PagedPool, Length, BUS_TAG);
+    if (!Input)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Input, FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Firmware.Properties));
+    Input->Version = RH_REGISTER_FIRMWARE_VERSION;
+    Input->ConnectionId = Entry->Id;
+    Input->ControllerDevice = Pdo;
+    Input->Class = Vector ? CM_RESOURCE_CONNECTION_CLASS_GPIO : Item->u.Connection.Class;
+    Input->Type = Vector ? 0 : Item->u.Connection.Type;
+    Input->Firmware.InterruptVector = Vector;
+    Input->PropertiesLength = Entry->Size;
+    RtlCopyMemory(Input->Firmware.Properties, Entry->Bytes, Entry->Size);
+    Status = ZwDeviceIoControlFile(Hub, NULL, NULL, NULL, &Io, IOCTL_RH_REGISTER_CONNECTION, Input, Length, NULL, 0);
+    ASSERT(Status != STATUS_PENDING);
+    ExFreePoolWithTag(Input, BUS_TAG);
+    return Status;
+}
+
+static NTSTATUS
+LbpPublishConnection(PBUS_DEVICE Device, BUS_CONNECTION *Entry, PDEVICE_OBJECT Pdo)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(RESOURCE_HUB_DEVICE_NAME);
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io;
+    HANDLE Hub;
+    PDEVICE_OBJECT Current;
+    NTSTATUS Status;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(!Entry->Hub);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Hub, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &Attributes, &Io, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = LbpRegisterConnection(Device, Entry, Pdo, Hub);
+    LbpAcquireAml();
+    if (!NT_SUCCESS(LbpConnectionController(Device, Entry, &Current, NULL)) || Current != Pdo)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &Device->Resources->List->PartialResourceList.PartialDescriptors[Entry->Index];
+
+        if (Item->Type == CmResourceTypeInterrupt)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = &Device->FirmwareRequirements->List->Descriptors[Entry->Index];
+
+            Item->u.Interrupt.Level = Item->u.Interrupt.Vector = 0;
+            Request->u.Interrupt.MinimumVector = Request->u.Interrupt.MaximumVector = 0;
+        }
+        Status = STATUS_NO_SUCH_DEVICE;
+    }
+    if (NT_SUCCESS(Status))
+        Entry->Hub = Hub;
+    LbpReleaseAml();
+    if (!NT_SUCCESS(Status))
+        ZwClose(Hub);
+    return Status;
+}
+
+NTSTATUS
+LbpPublishConnections(PBUS_DEVICE Device)
+{
+    BUS_CONNECTION *Entry;
+    PDEVICE_OBJECT Pdo;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(!Device->Pci);
+    ASSERT(!Device->Fdo);
+    for (Entry = Device->Connections; Entry; Entry = Entry->Next)
+    {
+        if (Entry->Hub && !Entry->Unbound)
+            continue;
+        LbpAcquireAml();
+        Status = LbpConnectionController(Device, Entry, &Pdo, NULL);
+        if (Pdo)
+            ObReferenceObject(Pdo);
+        LbpReleaseAml();
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Entry->Hub)
+        {
+            ASSERT(Entry->Unbound);
+            if (!Pdo)
+                continue;
+            ZwClose(Entry->Hub);
+            Entry->Hub = NULL;
+        }
+        Status = LbpPublishConnection(Device, Entry, Pdo);
+        if (Pdo)
+            ObDereferenceObject(Pdo);
+        if (!NT_SUCCESS(Status) && !Device->ConnectionWarning)
+        {
+            DPRINT1("ACPI: cannot publish connection to %s (%lx), retaining other resources\n", Entry->Bytes + Entry->Source, Status);
+            Device->ConnectionWarning = TRUE;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+LbpWaitingForController(PDEVICE_OBJECT Object)
+{
+    PBUS_DEVICE Device = LbpOurDevice(Object);
+    BUS_CONNECTION *Entry;
+    BOOLEAN Waiting = FALSE;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Device || Device->Pci || Device->Fdo || !NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Waiting)))
+        return FALSE;
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    for (Entry = Device->Connections; Entry; Entry = Entry->Next)
+    {
+        PDEVICE_OBJECT Pdo;
+        BOOLEAN Absent;
+
+        if (!Entry->Unbound || !Entry->Hub)
+            continue;
+        LbpAcquireAml();
+        Waiting = NT_SUCCESS(LbpConnectionController(Device, Entry, &Pdo, &Absent)) && Absent;
+        LbpReleaseAml();
+        if (Waiting)
+            break;
+    }
+    KeReleaseMutex(&Device->Lock, FALSE);
+    IoReleaseRemoveLock(&Device->RemoveLock, &Waiting);
+    return Waiting;
+}

@@ -7,6 +7,7 @@
 
 #define AML_HOST_NOTIFICATIONS
 #include "aml_host.h"
+#include "memio.h"
 #include "event.h"
 #include <wdmguid.h>
 #include <poclass.h>

@@ -8,6 +8,7 @@
 #include <hal.h>
 #include <debug.h>
 #include "roots.h"
+#include <libernt/hal/pciwindows.h>
 
 #define HALP_MAX_PCI_ROOTS 16
 #define HALP_PCI_ANY_SEGMENT MAXULONG
@@ -173,12 +174,11 @@ NTAPI
 HalpConfigurePciRootBridge(
     _In_ const HAL_ACPI_PCI_ROOT_INFO *Info)
 {
-    const HAL_ACPI_PCI_WINDOW *Windows[3];
     KIRQL OldIrql;
     LONG Index, Count;
     HALP_PCI_ROOT *Root;
+    HALP_PCI_MAP *Map;
     ULONGLONG Base;
-    BOOLEAN Complete = TRUE;
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     if (!Info || Info->Segment > MAXUSHORT || Info->BusStart > Info->BusEnd || Info->BusEnd > 255)
@@ -186,10 +186,12 @@ HalpConfigurePciRootBridge(
     Base = Info->ConfigSpaceBasePresent ? Info->ConfigSpaceBase : HALP_NO_CONFIG_BASE;
     if (Info->ConfigSpaceBasePresent && (Base & (PCI_EXTENDED_CONFIG_LENGTH - 1)))
         Base = HALP_NO_CONFIG_BASE;
-    Windows[0] = &Info->IoWindow;
-    Windows[1] = &Info->MemoryWindow;
-    Windows[2] = &Info->PrefetchWindow;
-
+    Map = HalpCopyPciWindows(Info);
+    if (Info->WindowCount && !Map)
+    {
+        DPRINT1("HAL: Incomplete PCI translation windows for buses %lu-%lu\n", Info->BusStart, Info->BusEnd);
+        return;
+    }
     KeAcquireSpinLock(&HalpPciRootLock, &OldIrql);
     Count = HalpPciRootCount;
     ASSERT(Count >= 0);
@@ -203,6 +205,8 @@ HalpConfigurePciRootBridge(
     if (Index == HALP_MAX_PCI_ROOTS)
     {
         KeReleaseSpinLock(&HalpPciRootLock, OldIrql);
+        if (Map)
+            ExFreePoolWithTag(Map, 'wPcH');
         DPRINT1("HAL: PCI root limit reached for segment %lu buses %lu-%lu\n", Info->Segment, Info->BusStart, Info->BusEnd);
         return;
     }
@@ -213,23 +217,14 @@ HalpConfigurePciRootBridge(
         Root->FirstBus = (UCHAR)Info->BusStart;
         Root->LastBus = (UCHAR)Info->BusEnd;
     }
-    for (ULONG Slot = 0; Slot < RTL_NUMBER_OF(Windows); ++Slot)
-    {
-        const HAL_ACPI_PCI_WINDOW *Window = Windows[Slot];
-
-        if (!Window->Present || !Window->HasTranslation)
-            continue;
-        if (Window->Limit < Window->Base ||
-            !HalpInstallPciWindow(Info->BusStart, Info->BusEnd, Window->Base, Window->Base + Window->Translation,
-                                  Window->Limit - Window->Base + 1, Slot == 0))
-            Complete = FALSE;
-    }
+    if (Map && HalpPublishPciWindows(Map))
+        Map = NULL;
     WriteRelease64(&Root->ConfigBase, (LONG64)Base);
     if (Index == Count)
         WriteRelease(&HalpPciRootCount, Count + 1);
     KeReleaseSpinLock(&HalpPciRootLock, OldIrql);
-    if (!Complete)
-        DPRINT1("HAL: Incomplete PCI translation windows for buses %lu-%lu\n", Info->BusStart, Info->BusEnd);
+    if (Map)
+        ExFreePoolWithTag(Map, 'wPcH');
 
     DPRINT1("[PCI] ACPI PCI Root Bridge: Segment=%lu Bus=%lu BusRange=[%lu-%lu]\n",
             Info->Segment,
@@ -247,25 +242,12 @@ HalpConfigurePciRootBridge(
         DPRINT1("[PCI]   No MCFG or _CBA config-space base published for this root bridge.\n");
     }
 
-    if (Info->IoWindow.Present)
+    for (ULONG Slot = 0; Info->Windows && Slot < Info->WindowCount; ++Slot)
     {
-        DPRINT1("[PCI]   IO Window: [0x%I64x - 0x%I64x]\n",
-                Info->IoWindow.Base,
-                Info->IoWindow.Limit);
-    }
+        const HAL_ACPI_PCI_WINDOW *Window = &Info->Windows[Slot];
 
-    if (Info->MemoryWindow.Present)
-    {
-        DPRINT1("[PCI]   Memory Window: [0x%I64x - 0x%I64x]\n",
-                Info->MemoryWindow.Base,
-                Info->MemoryWindow.Limit);
-    }
-
-    if (Info->PrefetchWindow.Present)
-    {
-        DPRINT1("[PCI]   Prefetch Window: [0x%I64x - 0x%I64x]\n",
-                Info->PrefetchWindow.Base,
-                Info->PrefetchWindow.Limit);
+        DPRINT1("[PCI]   %s Window: [0x%I64x - 0x%I64x]\n", Window->Io ? "IO" : Window->Prefetchable ? "Prefetch" : "Memory",
+                Window->Base, Window->Limit);
     }
 
     if (Info->Osc.Evaluated)
@@ -301,6 +283,9 @@ HalpTranslateBusAddress(
     if (AddressSpace && *AddressSpace != 0 && !Io)
         return TRUE;
 
+    /* Some ARM64 firmware omits _TTP on I/O windows translated to memory. */
+    if (HalpMapPciAddress(BusNumber, BusAddress, AddressSpace, TranslatedAddress, TRUE))
+        return TRUE;
     WindowCount = ReadAcquire(&HalpPciWindowCount);
     ASSERT(WindowCount <= HALP_MAX_PCI_WINDOWS);
     for (Index = 0; Index < WindowCount; ++Index)

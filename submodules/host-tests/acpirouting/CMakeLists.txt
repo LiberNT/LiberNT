@@ -122,9 +122,11 @@ add_test(NAME acpi.eval_retained_values COMMAND acpi_eval retained)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h
     BLOCKS "#define IOCTL_RH_REGISTER_CONNECTION" "} RH_REGISTER_CONNECTION_INPUT, *PRH_REGISTER_CONNECTION_INPUT;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c
-    BLOCKS "#define RH_ALLOCATED_CONNECTION_ID_BASE" "} RH_FILE_CONTEXT, *PRH_FILE_CONTEXT;"
+    BLOCKS "#define RH_AML_LARGE_HEADER_LENGTH" "} RH_FILE_CONTEXT, *PRH_FILE_CONTEXT;"
            "static LIST_ENTRY RhConnectionList" "static ULONGLONG RhNextAllocatedConnectionId"
-    FUNCTIONS RhFindConnectionLocked RhParseConnectionId RhReleaseConnection RhCreateClose RhRegisterConnection RhQueryConnection RhFreeConnection)
+    FUNCTIONS RhFindConnectionLocked RhParseConnectionId RhDestroyConnection RhReleaseConnection RhCreateClose RhRegisterConnection RhQueryConnection RhFreeConnection
+        RhReadUshort RhReadUlong RhParseI2cConnection RhWriteUshort RhWriteUlong RhConnectionMatchesType RhSerialBusTypeMatches
+        RhApplyConnectionParameters RhInputConnectionId RhCopyPatchedEntry RhAllocateUpdateConnection)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/serial_io.h SOURCE ${BUS_DIR}/serial.c
     FUNCTIONS LbpTransferSerial)
 add_executable(acpi_serial_io t_serial_io.c ${CMAKE_CURRENT_BINARY_DIR}/rh_types.h
@@ -255,8 +257,11 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmres.h SOURCE ${BUS_DIR}/acpi.c
 host_c_test(NAME acpi.firmware_resources SOURCE t_firmres.c COMPONENT ntoskrnl
     SOURCES ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h ${CMAKE_CURRENT_BINARY_DIR}/firmres.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_device.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpquery.c FUNCTIONS PiIrpStartDevice)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/iorsrc.c
+    FUNCTIONS PnpDetermineResourceListSize IopIsResourceListValid IopDetectResourceConflict IoReportResourceUsage IoReportResourceForDetection)
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelations LbpResources LbpQueryResources)
 host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -294,7 +299,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -p ${SLEEP_AML} ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl VERBATIM)
     host_c_test(NAME acpi.sleep SOURCE t_sleep.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
             ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h ${SLEEP_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLEEP_AML}.aml\"")
 
@@ -353,7 +358,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -p ${FAULTY_AML} ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl VERBATIM)
     host_c_test(NAME acpi.faulty_devices SOURCE t_faulty_devices.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
 
@@ -367,7 +372,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -D LOADED -p ${UNLOAD_AML}1 ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl VERBATIM)
     host_c_test(NAME acpi.table_unload SOURCE t_table_unload.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload_controller.h
             ${CMAKE_CURRENT_BINARY_DIR}/table_unload_events.h ${UNLOAD_AML}0.aml ${UNLOAD_AML}1.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BUS_DIR}

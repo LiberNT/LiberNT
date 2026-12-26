@@ -1925,7 +1925,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     }
     else if (AmlChild(Node, "_CRS"))
         DPRINT1("ACPI: %.4s has no resources, its _CRS could not be read, error %u\n", Node->Name, Context->Error);
-    if (!Pci && AmlChild(Node, "_PRS"))
+    if (!Pci && !Device->Connections && AmlChild(Node, "_PRS"))
     {
         if (LbpValue(Context, Node, "_PRS", &Value) && Value.Kind == AmlBuffer)
             Status = LbpDecodeChoices(&Value, Device);
@@ -1943,6 +1943,8 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
         LbpPciOsc(Context, Node, &Root.Osc);
         Device->NativeExpress = !!(Root.Osc.ControlGranted & HAL_ACPI_OSC_CONTROL_EXPRESS_CAP);
         HalpConfigurePciRootBridge(&Root);
+        if (Root.Windows)
+            ExFreePoolWithTag(Root.Windows, BUS_TAG);
     }
     return STATUS_SUCCESS;
 }

@@ -43,10 +43,9 @@ extern "C" {
 /* PCI resource window (IO, Memory, or Prefetchable). ReactOS-specific. */
 typedef struct _HAL_ACPI_PCI_WINDOW
 {
-    BOOLEAN Present;
-    BOOLEAN HasTranslation;
-    UCHAR TranslationType;
-    UCHAR Reserved;
+    BOOLEAN Io;
+    BOOLEAN Prefetchable;
+    BOOLEAN TypeTranslation;
     ULONGLONG Base;
     ULONGLONG Limit;
     ULONGLONG Translation;
@@ -75,9 +74,8 @@ typedef struct _HAL_ACPI_PCI_ROOT_INFO
     BOOLEAN ConfigSpaceBasePresent;
     UCHAR Reserved0[3];
     ULONGLONG ConfigSpaceBase;
-    HAL_ACPI_PCI_WINDOW IoWindow;
-    HAL_ACPI_PCI_WINDOW MemoryWindow;
-    HAL_ACPI_PCI_WINDOW PrefetchWindow;
+    ULONG WindowCount;
+    PHAL_ACPI_PCI_WINDOW Windows;
     ULONG MaxGsi;
     HAL_ACPI_PCI_OSC_INFO Osc;
 } HAL_ACPI_PCI_ROOT_INFO, *PHAL_ACPI_PCI_ROOT_INFO;

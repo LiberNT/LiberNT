@@ -6,6 +6,7 @@
  */
 
 #include "aml_host.h"
+#include "memio.h"
 #include <wdmguid.h>
 #include <poclass.h>
 

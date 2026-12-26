@@ -7,6 +7,10 @@
 
 #include <kmt_test.h>
 #include <acpiioct.h>
+#include <cfg.h>
+#include <initguid.h>
+#include <devpkey.h>
+#include <reshub.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -26,6 +30,7 @@ typedef struct
 #define DMA(Flags, Channel) {CmResourceTypeDma, 1, Flags, Channel}
 #define FIXED_DMA(Channel, Line, Width) {CmResourceTypeDma, 1, CM_RESOURCE_DMA_V3, Channel, Line, Width}
 #define TRANSLATED(Type, Base) {CmResourceTypeDevicePrivate, 0, 0x6000, Base, Type}
+#define CONNECTION(Share, Class, Type, Id) {CmResourceTypeConnection, Share, 0, Id, Class, Type}
 #define PRODUCER {CmResourceTypeDevicePrivate, 0, 1}
 
 static const struct
@@ -57,7 +62,11 @@ static const struct
     {L"ACPI\\LBR0214", 9, {{CmResourceTypeMemory, 3, 0, 0xcf140000, 0xcf140fff, 0x1000, 1}, TRANSLATED(3, 0xcf140000), PRODUCER,
                            {CmResourceTypeMemory, 3, 4, 0xcf142000, 0xcf142fff, 0x1000, 1}, TRANSLATED(3, 0xcf143000), PRODUCER,
                            MEM(0x21, 0xcf144000, 0x1000, 1, 0xcf144fff), TRANSLATED(3, 0xcf144000), PORT(0x11, 0x844, 4, 0)}},
-    {L"ACPI\\LBR0215", 4, {IRQ(3, 0x20, 22, 2, 0), IRQ(3, 0, 9, 2, 0), DMA(0x4c, 6), FIXED_DMA(7, 0x123, 3)}}
+    {L"ACPI\\LBR0215", 4, {IRQ(3, 0x20, 22, 2, 0), IRQ(3, 0, 9, 2, 0), DMA(0x4c, 6), FIXED_DMA(7, 0x123, 3)}},
+    {L"ACPI\\LBR0245", 5, {CONNECTION(1, 2, 1, 2), CONNECTION(0, 1, 2, 3), CONNECTION(1, 2, 2, 4), CONNECTION(1, 2, 3, 5), IRQ(3, 0x31, 0x401, 0, 0)}},
+    {L"ACPI\\LBR0246", 2, {CONNECTION(0, 1, 2, 7), CONNECTION(0, 2, 1, 8)}},
+    {L"ACPI\\LBR0247", 2, {CONNECTION(3, 2, 1, 9), IRQ(3, 0x10, 0x402, 2, 0)}},
+    {L"ACPI\\LBR0220", 2, {MEM(0, 0xcf200000, 0x1000, 1, 0xcf200fff), IRQ(1, 0x10, 0x400, 2, 0)}}
 };
 
 static BOOLEAN
@@ -73,6 +82,11 @@ BootMatches(PCM_PARTIAL_RESOURCE_DESCRIPTOR D, const EXPECTED *Item)
         return FALSE;
     switch (D->Type)
     {
+        case CmResourceTypeConnection:
+            return D->u.Connection.Class == Item->Maximum && D->u.Connection.Type == Item->Length &&
+                   D->u.Connection.IdLowPart == Item->Base && !D->u.Connection.IdHighPart;
+        case CmResourceTypeBusNumber:
+            return D->u.BusNumber.Start == Item->Base && D->u.BusNumber.Length == Item->Length;
         case CmResourceTypeInterrupt:
             return D->u.Interrupt.Level == Item->Base && D->u.Interrupt.Vector == Item->Base && D->u.Interrupt.Affinity == MAXULONG;
         case CmResourceTypeDma:
@@ -93,6 +107,11 @@ RequestMatches(PIO_RESOURCE_DESCRIPTOR D, const EXPECTED *Item)
         return FALSE;
     switch (D->Type)
     {
+        case CmResourceTypeConnection:
+            return D->u.Connection.Class == Item->Maximum && D->u.Connection.Type == Item->Length &&
+                   D->u.Connection.IdLowPart == Item->Base && !D->u.Connection.IdHighPart;
+        case CmResourceTypeBusNumber:
+            return D->u.BusNumber.MinBusNumber == Item->Base && D->u.BusNumber.MaxBusNumber == Item->Maximum && D->u.BusNumber.Length == Item->Length;
         case CmResourceTypeInterrupt:
             return D->u.Interrupt.MinimumVector == Item->Base && D->u.Interrupt.MaximumVector == Item->Base &&
                    D->u.Interrupt.AffinityPolicy == Item->Alignment && !D->u.Interrupt.TargetedProcessors;
@@ -109,15 +128,16 @@ RequestMatches(PIO_RESOURCE_DESCRIPTOR D, const EXPECTED *Item)
     }
 }
 
+static VOID CheckSecondary(PDEVICE_OBJECT Device, PCM_RESOURCE_LIST Raw, ULONG Length);
+
 static VOID
-CheckResources(PDEVICE_OBJECT Device, ULONG Index)
+CheckResources(PDEVICE_OBJECT Device, PCWSTR Id, const EXPECTED *Items, ULONG Count, BOOLEAN Secondary)
 {
-    ULONGLONG Buffer[64];
+    ULONGLONG Buffer[96];
     PCM_RESOURCE_LIST Boot = (PVOID)Buffer;
     PCM_PARTIAL_RESOURCE_LIST Partial = &Boot->List[0].PartialResourceList;
     PIO_RESOURCE_REQUIREMENTS_LIST Requests = (PVOID)Buffer;
-    ULONG Count = Devices[Index].Count, I, Length = 0, Bytes;
-    PCWSTR Id = Devices[Index].Id;
+    ULONG I, Length = 0, Bytes;
     NTSTATUS Status;
 
     Bytes = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
@@ -128,7 +148,7 @@ CheckResources(PDEVICE_OBJECT Device, ULONG Index)
         ok(Boot->Count == 1 && Boot->List->InterfaceType == PNPBus && !Boot->List->BusNumber &&
            Partial->Version == 1 && Partial->Revision == 1 && Partial->Count == Count, "%ls boot header\n", Id);
         for (I = 0; I < Count; ++I)
-            ok(BootMatches(&Partial->PartialDescriptors[I], &Devices[Index].Items[I]), "%ls boot entry %lu\n", Id, I);
+            ok(BootMatches(&Partial->PartialDescriptors[I], &Items[I]), "%ls boot entry %lu\n", Id, I);
     }
 
     Bytes = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Count * sizeof(IO_RESOURCE_DESCRIPTOR);
@@ -140,10 +160,13 @@ CheckResources(PDEVICE_OBJECT Device, ULONG Index)
            Requests->AlternativeLists == 1 && Requests->List->Version == 1 && Requests->List->Revision == 1 && Requests->List->Count == Count,
            "%ls requirements header\n", Id);
         for (I = 0; I < Count; ++I)
-            ok(RequestMatches(&Requests->List->Descriptors[I], &Devices[Index].Items[I]), "%ls request %lu\n", Id, I);
+            ok(RequestMatches(&Requests->List->Descriptors[I], &Items[I]), "%ls request %lu\n", Id, I);
     }
     Status = IoGetDeviceProperty(Device, DevicePropertyAllocatedResources, sizeof(Buffer), Buffer, &Length);
-    ok(Status == STATUS_SUCCESS && !Length, "%ls allocation %lx length %lu\n", Id, Status, Length);
+    if (Secondary && Status == STATUS_SUCCESS)
+        CheckSecondary(Device, Boot, Length);
+    else
+        ok(Status == STATUS_SUCCESS && !Length, "%ls allocation %lx length %lu\n", Id, Status, Length);
 }
 
 static NTSTATUS
@@ -486,11 +509,561 @@ CheckStart(PDEVICE_OBJECT Device, ULONG Index)
        "%ls _SRS, %lu bytes expected %lu\n", Id, Length, Starts[Index].Size);
 }
 
+static VOID
+CheckRoot(PDEVICE_OBJECT Device)
+{
+    static const EXPECTED Entries[] =
+    {
+        {CmResourceTypeBusNumber, 3, 0, 0, 255, 256}, PRODUCER,
+        {CmResourceTypePort, 3, 0x20, 0, 0xcf7, 0xcf8, 1}, TRANSLATED(1, 0), PRODUCER,
+        {CmResourceTypePort, 3, 0x20, 0xd00, 0xffff, 0xf300, 1}, TRANSLATED(1, 0xd00), PRODUCER,
+        {CmResourceTypeMemory, 3, 0x20, 0xa0000, 0xbffff, 0x20000, 1}, TRANSLATED(3, 0xa0000), PRODUCER,
+        {CmResourceTypeMemory, 3, 0, 0x40000000, 0xdfffffff, 0xa0000000, 1}, TRANSLATED(3, 0x40000000), PRODUCER,
+        {CmResourceTypeMemory, 3, 0, 0xf0000000, 0xfebfffff, 0xec00000, 1}, TRANSLATED(3, 0xf0000000), PRODUCER,
+        {CmResourceTypeMemoryLarge, 3, 0x220, 0x380000000000, 0x3807ffffffff, 0x8000000, 1}, TRANSLATED(7, 0x380000000000), PRODUCER
+    };
+    ULONGLONG Buffer[180];
+    PCM_RESOURCE_LIST Boot = (PVOID)Buffer;
+    PCM_PARTIAL_RESOURCE_LIST Partial = &Boot->List->PartialResourceList;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests = (PVOID)Buffer;
+    PIO_RESOURCE_LIST List;
+    ULONG I, J, Length, Count = RTL_NUMBER_OF(Entries), Bytes;
+    NTSTATUS Status;
+
+    Bytes = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+    Status = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && Length == Bytes, "q35 boot %lx, %lu bytes expected %lu\n", Status, Length, Bytes);
+    if (Status == STATUS_SUCCESS && Length == Bytes)
+    {
+        ok(Boot->Count == 1 && Boot->List->InterfaceType == PNPBus && !Boot->List->BusNumber &&
+           Partial->Version == 1 && Partial->Revision == 1 && Partial->Count == Count, "q35 boot header\n");
+        for (I = 0; I < Count; ++I)
+            ok(BootMatches(&Partial->PartialDescriptors[I], &Entries[I]), "q35 boot entry %lu\n", I);
+    }
+    Bytes = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List) + 2 * FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors) +
+            (2 * Count + 1) * sizeof(IO_RESOURCE_DESCRIPTOR);
+    Status = IoGetDeviceProperty(Device, DevicePropertyResourceRequirements, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && Length == Bytes, "q35 requirements %lx, %lu bytes expected %lu\n", Status, Length, Bytes);
+    if (Status != STATUS_SUCCESS || Length != Bytes)
+        return;
+    ok(Requests->ListSize == Bytes && Requests->InterfaceType == PNPBus && !Requests->BusNumber &&
+       Requests->AlternativeLists == 2, "q35 requirements header\n");
+    List = Requests->List;
+    for (J = 0; J < 2; ++J)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = List->Descriptors;
+
+        ok(List->Version == 1 && List->Revision == 1 && List->Count == Count + !J, "q35 list %lu\n", J);
+        if (!J)
+        {
+            ok(Request->Type == CmResourceTypeConfigData && Request->ShareDisposition == CmResourceShareShared &&
+               Request->Option == IO_RESOURCE_PREFERRED && Request->u.ConfigData.Priority == LCPRI_BOOTCONFIG, "q35 boot priority\n");
+            ++Request;
+        }
+        for (I = 0; I < Count; ++I)
+        {
+            EXPECTED Item = Entries[I];
+
+            if (!J && Item.Type != CmResourceTypeDevicePrivate)
+                Item.Option = IO_RESOURCE_PREFERRED;
+            if (Item.Type == CmResourceTypeMemory)
+                Item.Flags |= CM_RESOURCE_MEMORY_COMPAT_FOR_INACCESSIBLE_RANGE;
+            ok(RequestMatches(&Request[I], &Item), "q35 list %lu request %lu\n", J, I);
+        }
+        List = (PVOID)&Request[Count];
+    }
+}
+
+static ULONG DeviceProblem(PDEVICE_OBJECT Device);
+
+static VOID
+CheckState(PDEVICE_OBJECT Device, PCWSTR Id, ULONG Problem, ULONG State)
+{
+    DEVPROPTYPE Type;
+    ULONG Length, Flags = 0, Code = DeviceProblem(Device);
+    NTSTATUS Status = IoGetDevicePropertyData(Device, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(Flags), &Flags, &Length, &Type);
+
+    ok(Code == Problem, "%ls problem %lu expected %lu\n", Id, Code, Problem);
+    ok(Status == STATUS_SUCCESS && Type == DEVPROP_TYPE_UINT32 && Length == sizeof(Flags) &&
+       (Flags & (DN_STARTED | DN_HAS_PROBLEM)) == State, "%ls status %lx flags %lx\n", Id, Status, Flags);
+}
+
+static VOID
+CheckPortBar(PDEVICE_OBJECT Device, ULONGLONG Base, DEVICE_REGISTRY_PROPERTY Property)
+{
+    ULONGLONG Buffer[64];
+    PCM_RESOURCE_LIST Raw = (PVOID)Buffer;
+    PCM_PARTIAL_RESOURCE_LIST List = &Raw->List->PartialResourceList;
+    ULONG Length, I, Offset = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors);
+    NTSTATUS Status = IoGetDeviceProperty(Device, Property, sizeof(Buffer), Buffer, &Length);
+
+    ok(Status == STATUS_SUCCESS && Length >= sizeof(CM_RESOURCE_LIST), "root port property %u status %lx length %lu\n", Property, Status, Length);
+    if (Status != STATUS_SUCCESS || Length < sizeof(CM_RESOURCE_LIST))
+        return;
+    ok(Raw->Count && Raw->List->InterfaceType == PCIBus && !Raw->List->BusNumber &&
+       List->Count && List->Count <= (Length - Offset) / sizeof(*List->PartialDescriptors), "root port header %u\n", Property);
+    if (List->Count > (Length - Offset) / sizeof(*List->PartialDescriptors))
+        return;
+    for (I = 0; I < List->Count; ++I)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR D = &List->PartialDescriptors[I];
+
+        if (D->Type == CmResourceTypeMemory && D->u.Memory.Start.QuadPart == Base && D->u.Memory.Length == 0x1000)
+            break;
+    }
+    ok(I < List->Count, "root port property %u missing BAR %I64x\n", Property, Base);
+}
+
+static VOID
+CheckChild(ULONGLONG Base)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\pci");
+    PDRIVER_OBJECT Driver;
+    PDEVICE_OBJECT *List;
+    ULONG I, Count = 0, Length, Bytes;
+    WCHAR Id[256];
+    NTSTATUS Status;
+    BOOLEAN Found = FALSE, Port = FALSE;
+
+    Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
+    Bytes = (Count + 16) * sizeof(*List);
+    List = ExAllocatePoolWithTag(NonPagedPool, Bytes, 'rApK');
+    Status = List ? IoEnumerateDeviceObjectList(Driver, List, Bytes, &Count) : STATUS_NO_MEMORY;
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    for (I = 0; NT_SUCCESS(Status) && I < Count; ++I)
+    {
+        PDEVICE_OBJECT Device = List[I];
+
+        if (!(Device->Flags & DO_BUS_ENUMERATED_DEVICE) ||
+            !NT_SUCCESS(IoGetDeviceProperty(Device, DevicePropertyHardwareID, sizeof(Id), Id, &Length)))
+        {
+            ObDereferenceObject(Device);
+            continue;
+        }
+        if (!_wcsnicmp(Id, L"PCI\\VEN_1B36&DEV_000C", 21))
+        {
+            Port = TRUE;
+            CheckState(Device, Id, 0, DN_STARTED);
+            CheckPortBar(Device, Base, DevicePropertyBootConfiguration);
+            CheckPortBar(Device, Base, DevicePropertyAllocatedResources);
+        }
+        if (!_wcsnicmp(Id, L"PCI\\VEN_1B36&DEV_0005", 21))
+        {
+            ULONGLONG Buffer[32];
+            PCM_RESOURCE_LIST Boot = (PVOID)Buffer;
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Bar = Boot->List->PartialResourceList.PartialDescriptors;
+            NTSTATUS Result = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Buffer, &Length);
+
+            Found = TRUE;
+            ok(Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[3]),
+               "pci-testdev boot %lx, %lu bytes\n", Result, Length);
+            if (Result == STATUS_SUCCESS && Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[3]))
+            {
+                ok(Boot->Count == 1 && Boot->List->InterfaceType == PCIBus && !Boot->List->BusNumber &&
+                   Boot->List->PartialResourceList.Count == 3, "pci-testdev header\n");
+                ok(Bar[0].Type == CmResourceTypeMemory && Bar[0].u.Memory.Length == 0x1000 &&
+                   Bar[0].u.Memory.Start.QuadPart >= 0x40000000 && Bar[0].u.Memory.Start.QuadPart <= 0xdffff000, "second memory window\n");
+                ok(Bar[1].Type == CmResourceTypePort && Bar[1].u.Port.Length == 0x100 &&
+                   Bar[1].u.Port.Start.QuadPart >= 0xd00 && Bar[1].u.Port.Start.QuadPart <= 0xff00, "second port window\n");
+                ok(Bar[2].Type == CmResourceTypeMemoryLarge && Bar[2].Flags == 0x284 && Bar[2].u.Memory.Length == 0x2000000 &&
+                   Bar[2].u.Memory.Start.QuadPart == 0x380000000000, "high memory window\n");
+            }
+        }
+        ObDereferenceObject(Device);
+    }
+    if (List)
+        ExFreePoolWithTag(List, 'rApK');
+    ObDereferenceObject(Driver);
+    ok(Port, "requires -device pcie-root-port,addr=12.0,chassis=13,slot=13,hotplug=off\n");
+    skip(Found, "requires -device pci-testdev,membar=8G\n");
+}
+
+static VOID
+CheckHub(VOID)
+{
+    static const struct
+    {
+        ULONG Vector, Size;
+        UCHAR Bytes[37];
+    } Properties[] =
+    {
+        {0x400, 35, {0x8c, 0x20, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x23, 0x00, 0x5c, 0x5f, 0x53,
+                   0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 28, {0x8e, 0x19, 0x00, 0x02, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x06, 0x00, 0x80, 0x1a,
+                   0x06, 0x00, 0x4a, 0x00, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 37, {0x8c, 0x22, 0x00, 0x01, 0x01, 0x01, 0x00, 0x09, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x1b, 0x00, 0x25, 0x00, 0x00, 0x00, 0x11, 0x00, 0x12, 0x00, 0x5c,
+                   0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 31, {0x8e, 0x1c, 0x00, 0x02, 0x00, 0x02, 0x02, 0x00, 0x00, 0x01, 0x09, 0x00, 0x40, 0x42,
+                   0x0f, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42,
+                   0x47, 0x30, 0x00}},
+        {0, 32, {0x8e, 0x1d, 0x00, 0x02, 0x00, 0x03, 0x02, 0x34, 0x00, 0x01, 0x0a, 0x00, 0x00, 0xc2,
+                   0x01, 0x00, 0x10, 0x00, 0x10, 0x00, 0x00, 0x03, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c,
+                   0x42, 0x47, 0x30, 0x00}},
+        {0x401, 35, {0x8c, 0x20, 0x00, 0x01, 0x00, 0x01, 0x00, 0x19, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x14, 0x00, 0x5c, 0x5f, 0x53,
+                   0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 35, {0x8c, 0x20, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x13, 0x00, 0x5c, 0x5f, 0x53,
+                   0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 28, {0x8e, 0x19, 0x00, 0x01, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x06, 0x00, 0xa0, 0x86,
+                   0x01, 0x00, 0x4b, 0x00, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0, 28, {0x8e, 0x19, 0x00, 0x02, 0x00, 0x01, 0x06, 0x00, 0x00, 0x01, 0x06, 0x00, 0x80, 0x1a,
+                   0x06, 0x00, 0x4c, 0x00, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0x402, 35, {0x8c, 0x20, 0x00, 0x01, 0x00, 0x01, 0x00, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x15, 0x00, 0x5c, 0x5f, 0x53,
+                   0x42, 0x2e, 0x4c, 0x42, 0x47, 0x30, 0x00}},
+        {0x403, 35, {0x8c, 0x20, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+                   0x17, 0x00, 0x00, 0x19, 0x00, 0x23, 0x00, 0x00, 0x00, 0x24, 0x00, 0x5c, 0x5f, 0x53,
+                   0x42, 0x2e, 0x4c, 0x42, 0x47, 0x31, 0x00}},
+        {0, 28, {0x8e, 0x19, 0x00, 0x01, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x06, 0x00, 0xa0, 0x86,
+                   0x01, 0x00, 0x4d, 0x00, 0x5c, 0x5f, 0x53, 0x42, 0x2e, 0x4c, 0x42, 0x47, 0x31, 0x00}},
+    };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(RESOURCE_HUB_DEVICE_NAME);
+    RH_QUERY_CONNECTION_PROPERTIES_INPUT_BUFFER Input = {0};
+    ULONG Block[32];
+    PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER Output = (PVOID)Block;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io = {0};
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG I, J, Header = FIELD_OFFSET(RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER, ConnectionProperties);
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Handle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &Attributes, &Io, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Input.Version = RH_QUERY_CONNECTION_PROPERTIES_INPUT_VERSION;
+    for (I = 0; I < RTL_NUMBER_OF(Properties); ++I)
+    {
+        for (J = 0; J < 2; ++J)
+        {
+            Input.QueryType = J && Properties[I].Vector ? InterruptVectorType : ConnectionIdType;
+            Input.u.ConnectionId.QuadPart = I + 1;
+            if (Input.QueryType == InterruptVectorType)
+                Input.u.InterruptVector = Properties[I].Vector;
+            RtlZeroMemory(Block, sizeof(Block));
+            Status = ZwDeviceIoControlFile(Handle, NULL, NULL, NULL, &Io, IOCTL_RH_QUERY_CONNECTION_PROPERTIES, &Input, sizeof(Input), Output, Header);
+            ok(Status == STATUS_BUFFER_TOO_SMALL, "short query %lu/%lu status %lx\n", I + 1, J, Status);
+            Status = ZwDeviceIoControlFile(Handle, NULL, NULL, NULL, &Io, IOCTL_RH_QUERY_CONNECTION_PROPERTIES, &Input, sizeof(Input), Output, sizeof(Block));
+            ok(Status == STATUS_SUCCESS && Io.Information == Header + Properties[I].Size &&
+               Output->Version == RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_VERSION && Output->PropertiesLength == Properties[I].Size &&
+               RtlCompareMemory(Output->ConnectionProperties, Properties[I].Bytes, Properties[I].Size) == Properties[I].Size,
+               "properties %lu/%lu status %lx length %lu\n", I + 1, J, Status, Output->PropertiesLength);
+        }
+    }
+    ZwClose(Handle);
+}
+
+static
+NTSTATUS
+Query(
+    _In_ PDEVICE_OBJECT Device,
+    _In_ UCHAR Minor,
+    _Out_ PVOID *Answer)
+{
+    IO_STATUS_BLOCK IoStatus;
+    PIO_STACK_LOCATION Stack;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    *Answer = NULL;
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Device, NULL, 0, NULL, &Event, &IoStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MinorFunction = Minor;
+    Status = IoCallDriver(Device, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (NT_SUCCESS(Status))
+        *Answer = (PVOID)IoStatus.Information;
+    return Status;
+}
+
+static ULONG
+DeviceProblem(PDEVICE_OBJECT Device)
+{
+    DEVPROPTYPE Type;
+    ULONG Length, Problem = MAXULONG;
+    NTSTATUS Status = IoGetDevicePropertyData(Device, &DEVPKEY_Device_ProblemCode, LOCALE_NEUTRAL, 0, sizeof(Problem), &Problem, &Length, &Type);
+
+    ok(Status == STATUS_SUCCESS && Length == sizeof(Problem) && Type == DEVPROP_TYPE_UINT32, "problem property %lx\n", Status);
+    return Problem;
+}
+
+static BOOLEAN NTAPI
+SecondaryIsr(PKINTERRUPT Interrupt, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    InterlockedIncrement((PLONG)Context);
+    return FALSE;
+}
+
+static VOID
+CheckSecondary(PDEVICE_OBJECT Device, PCM_RESOURCE_LIST Raw, ULONG Length)
+{
+    IO_CONNECT_INTERRUPT_PARAMETERS Connect = {0};
+    IO_DISCONNECT_INTERRUPT_PARAMETERS Disconnect = {0};
+    PKINTERRUPT Interrupt = NULL;
+    ULONG Problem = DeviceProblem(Device);
+    UCHAR Bytes[64];
+    ULONG Size = ReadSettings(Device, Bytes, sizeof(Bytes));
+    LONG Calls = 0;
+    NTSTATUS Status;
+
+    if (!Length)
+    {
+        ok(Problem == CM_PROB_WAITING_ON_DEPENDENCY && Size == 1 && !Bytes[0], "LR20 waiting, problem %lu setter %lu\n", Problem, Size);
+        return;
+    }
+    ok(!Problem && Size == Starts[0].Size && RtlCompareMemory(Bytes, Starts[0].Bytes, Size) == Size,
+       "LR20 automatic start, problem %lu setter %lu\n", Problem, Size);
+    ok(Length == FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]) &&
+       Raw->Count == 1 && Raw->List->PartialResourceList.Count == 2 &&
+       BootMatches(Raw->List->PartialResourceList.PartialDescriptors, &Devices[RTL_NUMBER_OF(Devices) - 1].Items[0]) &&
+       BootMatches(&Raw->List->PartialResourceList.PartialDescriptors[1], &Devices[RTL_NUMBER_OF(Devices) - 1].Items[1]),
+       "LR20 assigned %lu bytes\n", Length);
+    Connect.Version = CONNECT_LINE_BASED;
+    Connect.LineBased.PhysicalDeviceObject = Device;
+    Connect.LineBased.InterruptObject = &Interrupt;
+    Connect.LineBased.ServiceRoutine = SecondaryIsr;
+    Connect.LineBased.ServiceContext = &Calls;
+    Status = IoConnectInterruptEx(&Connect);
+    ok(NT_SUCCESS(Status) ? Interrupt != NULL : Interrupt == NULL, "LR20 connect %lx object %p\n", Status, Interrupt);
+    if (NT_SUCCESS(Status) && Interrupt)
+    {
+        Disconnect.Version = CONNECT_LINE_BASED;
+        Disconnect.ConnectionContext.InterruptObject = Interrupt;
+        IoDisconnectInterruptEx(&Disconnect);
+    }
+    ok(!Calls, "LR20 received %ld interrupts without a GPIO driver\n", Calls);
+}
+
+static const struct
+{
+    PCWSTR Id;
+    BOOLEAN Present;
+    EXPECTED Items[2];
+} Controllers[] =
+{
+    {L"ACPI\\LBR0248", FALSE, {MEM(0, 0xcf480000, 0x1000, 1, 0xcf480fff)}},
+    {L"ACPI\\LBR0249", TRUE, {MEM(0, 0xcf490000, 0x1000, 1, 0xcf490fff), IRQ(1, 0x10, 0x403, 2, 0)}},
+    {L"ACPI\\LBR0250", FALSE, {MEM(0, 0xcf500000, 0x1000, 1, 0xcf500fff)}},
+    {L"ACPI\\LBR0251", TRUE, {MEM(0, 0xcf510000, 0x1000, 1, 0xcf510fff), CONNECTION(0, 2, 1, 12)}}
+};
+
+static VOID
+CheckController(PDEVICE_OBJECT Device, ULONG Index)
+{
+    ULONGLONG Buffer[32];
+    PCM_RESOURCE_LIST Raw = (PVOID)Buffer;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Raw->List->PartialResourceList.PartialDescriptors;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests = NULL;
+    PCM_RESOURCE_LIST Boot = NULL;
+    PCWSTR Id = Controllers[Index].Id;
+    const EXPECTED *Items = Controllers[Index].Items;
+    BOOLEAN Present = Controllers[Index].Present;
+    ULONG Length, Problem = DeviceProblem(Device);
+    ULONG Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]);
+    NTSTATUS Status, Expected = Present ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+
+    ok(Problem == (Present ? CM_PROB_WAITING_ON_DEPENDENCY : CM_PROB_FAILED_INSTALL), "%ls problem %lu\n", Id, Problem);
+    Status = IoGetDeviceProperty(Device, DevicePropertyAllocatedResources, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && !Length, "%ls allocation %lx length %lu\n", Id, Status, Length);
+    Status = IoGetDeviceProperty(Device, DevicePropertyResourceRequirements, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && !Length, "%ls cached requests %lx length %lu\n", Id, Status, Length);
+    Status = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Buffer, &Length);
+    ok(Status == Expected, "%ls boot %lx\n", Id, Status);
+    if (NT_SUCCESS(Status))
+        ok(Length == Size && Raw->Count == 1 && Raw->List->PartialResourceList.Count == 2 &&
+           BootMatches(Item, Items) && BootMatches(Item + 1, Items + 1), "%ls boot entries %lu bytes\n", Id, Length);
+
+    Status = Query(Device, IRP_MN_QUERY_RESOURCES, (PVOID *)&Boot);
+    ok(Status == Expected && !!Boot == Present, "%ls query boot %lx\n", Id, Status);
+    if (Boot)
+    {
+        if (Boot->Count == 1 && Boot->List->PartialResourceList.Count == 2 &&
+            BootMatches(Boot->List->PartialResourceList.PartialDescriptors, Items) &&
+            BootMatches(&Boot->List->PartialResourceList.PartialDescriptors[1], Items + 1))
+            ok_eq_hex(StartRaw(Device, Boot), STATUS_SUCCESS);
+        else
+            ok(FALSE, "%ls direct boot entries\n", Id);
+        ExFreePool(Boot);
+    }
+    Status = Query(Device, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, (PVOID *)&Requests);
+    ok(Status == Expected && !!Requests == Present, "%ls query requests %lx\n", Id, Status);
+    if (Requests)
+    {
+        ok(Requests->ListSize == FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors[2]) &&
+           Requests->AlternativeLists == 1 && Requests->List->Count == 2 &&
+           RequestMatches(Requests->List->Descriptors, Items) && RequestMatches(&Requests->List->Descriptors[1], Items + 1),
+           "%ls request entries\n", Id);
+        ExFreePool(Requests);
+    }
+
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Raw->Count = 1;
+    Raw->List->InterfaceType = PNPBus;
+    Raw->List->PartialResourceList.Count = 1;
+    Raw->List->PartialResourceList.Version = Raw->List->PartialResourceList.Revision = 1;
+    Item->Type = CmResourceTypeMemory;
+    Item->ShareDisposition = CmResourceShareDeviceExclusive;
+    Item->u.Memory.Start.QuadPart = Items->Base;
+    Item->u.Memory.Length = Items->Length;
+    ok_eq_hex(StartRaw(Device, Raw), STATUS_SUCCESS);
+    if (!Present)
+        ok_eq_hex(StartRaw(Device, NULL), STATUS_SUCCESS);
+}
+
+static const struct
+{
+    PCWSTR Id;
+    ULONG Count;
+    EXPECTED Items[20];
+} BoardDevices[] =
+{
+    {L"ACPI\\PNP0C01\\LR53", 1, {MEM(0, 0xe0000000, 0x10000000, 1, 0xefffffff)}},
+    {L"ACPI\\PNP0C02\\LR54", 20,
+     {PORT(0x11, 0x1600, 4, 1), PORT(0x11, 0x1608, 4, 1), PORT(0x11, 0x1610, 4, 1), PORT(0x11, 0x1618, 4, 1),
+      PORT(0x11, 0x1620, 4, 1), PORT(0x11, 0x1628, 4, 1), PORT(0x11, 0x1630, 4, 1), PORT(0x11, 0x1638, 4, 1),
+      PORT(0x11, 0x1640, 4, 1), PORT(0x11, 0x1648, 4, 1), PORT(0x11, 0x1650, 4, 1), PORT(0x11, 0x1658, 4, 1),
+      MEM(0, 0xff100000, 0x1000, 1, 0xff100fff), MEM(0, 0xff102000, 0x1000, 1, 0xff102fff),
+      MEM(0, 0xff104000, 0x1000, 1, 0xff104fff), MEM(0, 0xff106000, 0x1000, 1, 0xff106fff),
+      MEM(0, 0xff108000, 0x1000, 1, 0xff108fff), MEM(0, 0xff10a000, 0x1000, 1, 0xff10afff),
+      MEM(0, 0xff10c000, 0x1000, 1, 0xff10cfff), MEM(0, 0xff10e000, 0x1000, 1, 0xff10efff)}},
+    {L"ACPI\\PNP0C02\\LR55", 2, {MEM(0, 0xff550000, 0x1000, 1, 0xff550fff), MEM(0, 0xff552000, 0x1000, 1, 0xff552fff)}},
+    {L"ACPI\\PNP0C02\\LR56", 1, {MEM(0, 0xcf560000, 0x1000, 1, 0xcf560fff)}},
+    {L"ACPI\\PNP0C02\\LR57", 2, {PORT(0x20, 0x10000, 8, 1), TRANSLATED(1, 0x10000)}},
+    {L"ACPI\\PNP0C02\\LR58", 1, {MEM(0, 0xff580000, 0x1000, 1, 0xff580fff)}},
+    {L"ACPI\\PNP0C02\\LR59", 1, {MEM(0, 0xff580000, 0x1000, 1, 0xff580fff)}},
+    {L"ACPI\\PNP0C02\\LR60", 1, {MEM(0, 0xfebff000, 0x2000, 1, 0xfec00fff)}},
+    {L"ACPI\\PNP0C02\\LR61", 1, {PORT(0x11, 0xcf8, 8, 1)}}
+};
+
+static const struct
+{
+    PCWSTR Id;
+    EXPECTED Item;
+    BOOLEAN Inside;
+} Containers[] =
+{
+    {L"ACPI\\PNP0A06\\LR62", MEM(0, 0xff620000, 0x1000, 1, 0xff620fff), FALSE},
+    {L"ACPI\\PNP0A06\\LR63", MEM(0, 0xcf630000, 0x1000, 1, 0xcf630fff), TRUE}
+};
+
+static VOID
+CheckContainer(PDEVICE_OBJECT Device, ULONG Index)
+{
+    ULONGLONG Buffer[16];
+    PCM_RESOURCE_LIST Raw = (PVOID)Buffer;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests = NULL;
+    PCWSTR Id = Containers[Index].Id;
+    const EXPECTED *Item = &Containers[Index].Item;
+    BOOLEAN Inside = Containers[Index].Inside;
+    ULONG Length;
+    NTSTATUS Status;
+
+    CheckState(Device, Id, Inside ? 0 : CM_PROB_NORMAL_CONFLICT, Inside ? DN_STARTED : DN_HAS_PROBLEM);
+    Status = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && Length == sizeof(CM_RESOURCE_LIST) && Raw->Count == 1 &&
+       Raw->List->InterfaceType == PNPBus && Raw->List->PartialResourceList.Count == 1 &&
+       BootMatches(Raw->List->PartialResourceList.PartialDescriptors, Item), "%ls boot %lx length %lu\n", Id, Status, Length);
+    Status = Query(Device, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, (PVOID *)&Requests);
+    ok(Status == STATUS_SUCCESS && Requests && Requests->ListSize == sizeof(*Requests) && Requests->InterfaceType == PNPBus &&
+       Requests->AlternativeLists == 1 && Requests->List->Count == 1 && RequestMatches(Requests->List->Descriptors, Item),
+       "%ls query requirements %lx\n", Id, Status);
+    if (Requests)
+        ExFreePool(Requests);
+    Status = IoGetDeviceProperty(Device, DevicePropertyAllocatedResources, sizeof(Buffer), Buffer, &Length);
+    ok(Status == STATUS_SUCCESS && (Inside ? Length >= sizeof(CM_RESOURCE_LIST) && Raw->Count == 1 &&
+       Raw->List->InterfaceType == PNPBus && Raw->List->PartialResourceList.Count == 1 &&
+       BootMatches(Raw->List->PartialResourceList.PartialDescriptors, Item) : !Length),
+       "%ls allocation %lx length %lu\n", Id, Status, Length);
+}
+
+static ULONGLONG
+CheckOverlap(PDEVICE_OBJECT Device, PCWSTR Id)
+{
+    CM_RESOURCE_LIST Boot;
+    ULONG Length;
+    ULONGLONG Base;
+    NTSTATUS Status = IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Boot), &Boot, &Length);
+
+    CheckState(Device, Id, 0, 0);
+    ok(Status == STATUS_SUCCESS && Length == sizeof(Boot), "%ls boot %lx length %lu\n", Id, Status, Length);
+    if (Status != STATUS_SUCCESS || Length != sizeof(Boot))
+        return 0;
+    Base = Boot.List->PartialResourceList.PartialDescriptors->u.Memory.Start.QuadPart;
+    ok(Base >= 0x40000000 && Base <= 0xdffff000 && !(Base & 0xfff), "%ls BAR %I64x\n", Id, Base);
+    {
+        EXPECTED Item = MEM(0, Base, 0x1000, 1, Base + 0xfff);
+
+        CheckResources(Device, Id, &Item, 1, FALSE);
+    }
+    return Base;
+}
+
+static VOID
+CheckFixedDevice(PDEVICE_OBJECT Device, PBOOLEAN Board, PBOOLEAN Raw, PULONGLONG Base)
+{
+    WCHAR Instance[128] = {0};
+    DEVPROPTYPE Type;
+    ULONG Length, I;
+    NTSTATUS Status = IoGetDevicePropertyData(Device, &DEVPKEY_Device_InstanceId, LOCALE_NEUTRAL, 0, sizeof(Instance) - sizeof(WCHAR), Instance, &Length, &Type);
+
+    if (Status != STATUS_SUCCESS || Type != DEVPROP_TYPE_STRING)
+        return;
+    if (!_wcsicmp(Instance, L"ACPI\\PNP0C02\\LR68"))
+    {
+        ok(!*Base, "%ls duplicate\n", Instance);
+        *Base = CheckOverlap(Device, Instance);
+        return;
+    }
+    for (I = 0; I < RTL_NUMBER_OF(BoardDevices); ++I)
+    {
+        if (_wcsicmp(Instance, BoardDevices[I].Id) != 0)
+            continue;
+        ok(!Board[I], "%ls duplicate\n", Instance);
+        Board[I] = TRUE;
+        CheckState(Device, Instance, 0, 0);
+        CheckResources(Device, Instance, BoardDevices[I].Items, BoardDevices[I].Count, FALSE);
+        return;
+    }
+    for (I = 0; I < RTL_NUMBER_OF(Containers); ++I)
+    {
+        if (_wcsicmp(Instance, Containers[I].Id) != 0)
+            continue;
+        ok(!Raw[I], "%ls duplicate\n", Instance);
+        Raw[I] = TRUE;
+        CheckContainer(Device, I);
+        return;
+    }
+}
+
 START_TEST(IoAcpiResources)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
+    PDEVICE_OBJECT Root = NULL;
+    ULONGLONG Base = 0;
+    BOOLEAN Board[RTL_NUMBER_OF(BoardDevices)] = {0};
+    BOOLEAN Raw[RTL_NUMBER_OF(Containers)] = {0};
     BOOLEAN Found[RTL_NUMBER_OF(Devices)] = {0};
     BOOLEAN Seen[RTL_NUMBER_OF(Choices)] = {0};
+    BOOLEAN Matched[RTL_NUMBER_OF(Controllers)] = {0};
     BOOLEAN Started[RTL_NUMBER_OF(Starts)] = {0};
     PDRIVER_OBJECT Driver;
     PDEVICE_OBJECT *List;
@@ -517,12 +1090,42 @@ START_TEST(IoAcpiResources)
         {
             for (Id = Ids; *Id; Id += wcslen(Id) + 1)
             {
+                if (!_wcsicmp(Id, L"ACPI\\PNP0C01") || !_wcsicmp(Id, L"ACPI\\PNP0C02") || !_wcsicmp(Id, L"ACPI\\PNP0A06"))
+                {
+                    CheckFixedDevice(Device, Board, Raw, &Base);
+                    break;
+                }
+                for (I = 0; I < RTL_NUMBER_OF(Controllers); ++I)
+                {
+                    if (!_wcsicmp(Id, Controllers[I].Id))
+                    {
+                        ok(!Matched[I], "%ls duplicate\n", Id);
+                        Matched[I] = TRUE;
+                        CheckController(Device, I);
+                        break;
+                    }
+                }
+                if (I != RTL_NUMBER_OF(Controllers))
+                    break;
+                if (!Root && !_wcsicmp(Id, L"ACPI\\PNP0A08"))
+                {
+                    Root = Device;
+                    ObReferenceObject(Root);
+                    break;
+                }
                 for (I = 0; I < RTL_NUMBER_OF(Starts); ++I)
                 {
                     if (!_wcsicmp(Id, Starts[I].Id))
                     {
                         ok(!Started[I], "%ls duplicate\n", Id);
                         Started[I] = TRUE;
+                        if (Starts[I].Action == KeepGpio)
+                        {
+                            ULONG Last = RTL_NUMBER_OF(Devices) - 1;
+
+                            Found[Last] = TRUE;
+                            CheckResources(Device, Id, Devices[Last].Items, Devices[Last].Count, TRUE);
+                        }
                         CheckStart(Device, I);
                         break;
                     }
@@ -548,7 +1151,7 @@ START_TEST(IoAcpiResources)
                         ok(!Found[I], "%ls duplicate\n", Id);
                         Found[I] = TRUE;
                         ++Checked;
-                        CheckResources(Device, I);
+                        CheckResources(Device, Id, Devices[I].Items, Devices[I].Count, FALSE);
                         break;
                     }
                 }
@@ -563,6 +1166,18 @@ START_TEST(IoAcpiResources)
     ObDereferenceObject(Driver);
     if (!skip(Checked != 0, "IoAcpiResources.asl is missing\n"))
     {
+        ok(Root != NULL, "q35 PCI root missing\n");
+        if (Root)
+            CheckRoot(Root);
+        ok(Base != 0, "root port overlap missing\n");
+        CheckChild(Base);
+        CheckHub();
+        for (I = 0; I < RTL_NUMBER_OF(BoardDevices); ++I)
+            ok(Board[I], "%ls missing\n", BoardDevices[I].Id);
+        for (I = 0; I < RTL_NUMBER_OF(Containers); ++I)
+            ok(Raw[I], "%ls missing\n", Containers[I].Id);
+        for (I = 0; I < RTL_NUMBER_OF(Controllers); ++I)
+            ok(Matched[I], "%ls missing\n", Controllers[I].Id);
         for (I = 0; I < RTL_NUMBER_OF(Starts); ++I)
             ok(Started[I], "%ls missing\n", Starts[I].Id);
         for (I = 0; I < RTL_NUMBER_OF(Choices); ++I)
@@ -570,4 +1185,6 @@ START_TEST(IoAcpiResources)
         for (I = 0; I < RTL_NUMBER_OF(Devices); ++I)
             ok(Found[I], "%ls missing\n", Devices[I].Id);
     }
+    if (Root)
+        ObDereferenceObject(Root);
 }

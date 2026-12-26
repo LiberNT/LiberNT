@@ -227,7 +227,7 @@ LbpPreferBoot(PBUS_DEVICE Device, PULONG_PTR Information)
     PIO_RESOURCE_LIST List;
     PIO_RESOURCE_DESCRIPTOR Request;
     SIZE_T Size, Extra, Header = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List);
-    BOOLEAN KeepOriginal;
+    BOOLEAN KeepOriginal, Root;
     ULONG I, At = 0;
 
     PAGED_CODE();
@@ -240,11 +240,12 @@ LbpPreferBoot(PBUS_DEVICE Device, PULONG_PTR Information)
     if (!Boot->Count)
         return STATUS_NOT_SUPPORTED;
     List = Current->List;
+    Root = Device->Names && LbpPciRoot(Device);
     /* Windows keeps only the boot list when the sole choice is the IRQ. */
-    KeepOriginal = Current->AlternativeLists > 1;
+    KeepOriginal = Root || Current->AlternativeLists > 1;
     for (I = 0; I < Current->AlternativeLists; ++I)
     {
-        if (LbpMatchesBoot(List, Boot, &KeepOriginal))
+        if ((Root && List->Count == Boot->Count) || (!Root && LbpMatchesBoot(List, Boot, &KeepOriginal)))
             break;
         List = (PVOID)(List->Descriptors + List->Count);
     }
@@ -267,10 +268,21 @@ LbpPreferBoot(PBUS_DEVICE Device, PULONG_PTR Information)
     Request->Type = CmResourceTypeConfigData;
     Request->Option = IO_RESOURCE_PREFERRED;
     Request->u.ConfigData.Priority = LCPRI_BOOTCONFIG;
+    if (Root)
+        Request->ShareDisposition = CmResourceShareShared;
     for (I = 0; I < Boot->Count; ++I)
     {
         const CM_PARTIAL_RESOURCE_DESCRIPTOR *Item = &Boot->PartialDescriptors[I];
 
+        if (Root)
+        {
+            ++Request;
+            *Request = List->Descriptors[I];
+            if (Request->Type != CmResourceTypeDevicePrivate)
+                Request->Option = IO_RESOURCE_PREFERRED;
+            ++At;
+            continue;
+        }
         ASSERT(At < List->Count);
         ++Request;
         *Request = List->Descriptors[At];

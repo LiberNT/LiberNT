@@ -237,6 +237,21 @@ IoReportDetectedDevice(
         Created = TRUE;
     }
 
+    if (ResourceAssigned && ResourceList)
+    {
+        Status = IopResDbReserve(Node, ResourceList, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            if (Created)
+            {
+                IopFreeDeviceNode(Node);
+                PnpRootRetireDevice(Pdo);
+                IoDeleteDevice(Pdo);
+            }
+            return Status;
+        }
+    }
+
     Node->InterfaceType = LegacyBusType;
     Node->BusNumber = BusNumber;
     Node->ChildInterfaceType = LegacyBusType;
@@ -279,8 +294,6 @@ IoReportDetectedDevice(
     if (ResourceAssigned && ResourceList != NULL)
     {
         PCM_RESOURCE_LIST Raw;
-
-        IopResDbReserve(Node, ResourceList, NULL);
 
         Size = PnpDetermineResourceListSize(ResourceList);
 

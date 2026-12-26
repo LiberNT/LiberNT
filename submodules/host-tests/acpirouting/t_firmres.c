@@ -16,6 +16,24 @@
 
 static ULONG Live, Calls, FailAt, Hints;
 static AML_NODE Node = {.Name = "FRES"};
+static PBUS_DEVICE Protected;
+
+NTSTATUS NTAPI
+KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    HOST_CHECK(Object == (Protected ? &Protected->Lock : &IopResourceAssignmentLock));
+    HOST_CHECK(!((PKMUTEX)Object)->OwnerThread);
+    ((PKMUTEX)Object)->OwnerThread = KeGetCurrentThread();
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI
+KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
+{
+    HOST_CHECK(Mutex->OwnerThread == KeGetCurrentThread());
+    Mutex->OwnerThread = NULL;
+    return 0;
+}
 
 PVOID NTAPI
 ExAllocatePoolWithTag(POOL_TYPE Pool, SIZE_T Size, ULONG Tag)
@@ -39,6 +57,7 @@ ExFreePoolWithTag(PVOID Memory, ULONG Tag)
 
 VOID NTAPI ExFreePool(PVOID Memory) { ExFreePoolWithTag(Memory, BUS_TAG); }
 
+BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return Device->Names != NULL; }
 NTSTATUS LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Count) { HOST_CHECK(0); return STATUS_UNSUCCESSFUL; }
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requests) { HOST_CHECK(0); return STATUS_UNSUCCESSFUL; }
 
@@ -62,6 +81,7 @@ HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger)
 static VOID
 Release(PBUS_DEVICE Device)
 {
+    LbpFreeConnections(Device);
     if (Device->FirmwareRequirements)
         ExFreePoolWithTag(Device->FirmwareRequirements, BUS_TAG);
     if (Device->Resources)
@@ -195,9 +215,171 @@ CheckBounds(VOID)
     Release(&Device);
     HOST_CHECK(Decode(&Device, Overflow, sizeof(Overflow), NULL) == STATUS_SUCCESS && !Count(&Device));
     Release(&Device);
-    HOST_CHECK(Decode(&Device, Windows, sizeof(Windows), &Root) == STATUS_SUCCESS && Count(&Device) == 1);
+    HOST_CHECK(Decode(&Device, Windows, sizeof(Windows), &Root) == STATUS_SUCCESS && Count(&Device) == 5);
     HOST_CHECK(Device.LastBus == 0x8f && Root.BusRangePresent && Root.BusStart == 0x80 && Root.BusEnd == 0x8f);
-    HOST_CHECK(Root.IoWindow.Present && Root.IoWindow.Base == 0x820 && Root.IoWindow.Limit == 0x827 && Root.IoWindow.Translation == 0x1000);
+    HOST_CHECK(Root.WindowCount == 1 && Root.Windows[0].Io && Root.Windows[0].Base == 0x820 &&
+               Root.Windows[0].Limit == 0x827 && Root.Windows[0].Translation == 0x1000);
+    HOST_CHECK(Root.WindowCount && !Root.Windows[0].TypeTranslation);
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
+    Release(&Device);
+    RtlZeroMemory(&Root, sizeof(Root));
+    Windows[21] |= 0x10;
+    HOST_CHECK(Decode(&Device, Windows, sizeof(Windows), &Root) == STATUS_SUCCESS);
+    HOST_CHECK(Root.WindowCount == 1 && Root.Windows[0].TypeTranslation);
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
+    Release(&Device);
+}
+
+static VOID
+CheckRootWindows(VOID)
+{
+    static const ULONGLONG Bases[] = {0x400000, 0x300000, 0x301000, 0x300800, 0x300400, 0x100000000, 0x380000000000};
+    UCHAR Data[46 * (RTL_NUMBER_OF(Bases) + 2) + 2] = {0};
+    UCHAR Copy[sizeof(Data)];
+    HAL_ACPI_PCI_ROOT_INFO Root = {0};
+    BUS_DEVICE Device;
+    AML_VALUE Template = {.Kind = AmlBuffer, .Size = sizeof(Data), .Bytes = Copy};
+    PCM_PARTIAL_RESOURCE_LIST List;
+    ULONG I, Total;
+
+    for (I = 0; I < RTL_NUMBER_OF(Bases) + 2; ++I)
+    {
+        PUCHAR At = Data + (SIZE_T)I * 46;
+        ULONGLONG Base = I < RTL_NUMBER_OF(Bases) ? Bases[I] : MAXULONGLONG - 0xfff;
+        ULONGLONG Length = I == 4 ? 0x400 : I == 6 ? 0x800000000 : I == 7 ? 0 : 0x1000;
+        ULONGLONG Limit = Base + Length - 1;
+        ULONGLONG Translation = I == 5 || I == 8 ? 0x100000000 : 0;
+
+        At[0] = 0x8a;
+        At[1] = 43;
+        At[4] = 12;
+        At[5] = I == 1 || I == 5 ? 7 : 1;
+        memcpy(At + 14, &Base, 8);
+        memcpy(At + 22, &Limit, 8);
+        memcpy(At + 30, &Translation, 8);
+        memcpy(At + 38, &Length, 8);
+    }
+    Data[sizeof(Data) - 2] = 0x79;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), &Root) == STATUS_SUCCESS);
+    Total = Calls;
+    HOST_CHECK(Root.WindowCount == RTL_NUMBER_OF(Bases));
+    for (I = 0; I < Root.WindowCount && I < RTL_NUMBER_OF(Bases); ++I)
+    {
+        HOST_CHECK(!Root.Windows[I].Io && Root.Windows[I].Base == Bases[I]);
+        HOST_CHECK(Root.Windows[I].Prefetchable == (I == 1 || I == 5));
+        HOST_CHECK(Root.Windows[I].Translation == (I == 5 ? 0x100000000 : 0));
+    }
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
+    HOST_CHECK(Count(&Device) == 3 * RTL_NUMBER_OF(Bases));
+    if (Count(&Device) == 3 * RTL_NUMBER_OF(Bases))
+    {
+        List = &Device.Resources->List->PartialResourceList;
+        for (I = 0; I < RTL_NUMBER_OF(Bases); ++I)
+        {
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[(SIZE_T)3 * I];
+            ULONGLONG Start;
+            ULONGLONG Size = RtlCmDecodeMemIoResource(Item, &Start);
+
+            HOST_CHECK(Start == Bases[I] && Size == (I == 4 ? 0x400 : I == 6 ? 0x800000000 : 0x1000));
+            HOST_CHECK(!!(Item->Flags & CM_RESOURCE_MEMORY_PREFETCHABLE) == (I == 1 || I == 5));
+            HOST_CHECK(Item[1].Type == CmResourceTypeDevicePrivate && Item[1].Flags == 0x6000 &&
+                       Item[1].u.DevicePrivate.Data[0] == Item->Type && Item[1].u.DevicePrivate.Data[1] == (ULONG)Start &&
+                       Item[1].u.DevicePrivate.Data[2] == (Start >> 32) + (I == 5));
+            HOST_CHECK(Item[2].Type == CmResourceTypeDevicePrivate && Item[2].Flags == 1);
+        }
+        memcpy(Copy, Data, sizeof(Data));
+        Template.Size -= 46;
+        Copy[Template.Size - 2] = 0x79;
+        HOST_CHECK(LbpFillSettings(&Template, List, TRUE));
+        HOST_CHECK(!memcmp(Copy, Data, Template.Size - 2));
+    }
+    Release(&Device);
+    for (FailAt = 1; FailAt <= Total; ++FailAt)
+    {
+        HAL_ACPI_PCI_ROOT_INFO Empty = {0};
+
+        HOST_CHECK(Decode(&Device, Data, sizeof(Data), &Empty) == STATUS_INSUFFICIENT_RESOURCES);
+        HOST_CHECK(!Empty.WindowCount && !Empty.Windows);
+        HOST_CHECK(!Device.Resources && !Device.FirmwareRequirements);
+        Release(&Device);
+    }
+    FailAt = 0;
+}
+
+static VOID
+CheckRootPlacement(VOID)
+{
+    static DEVICE_NODE RootNode, Child;
+    HAL_ACPI_PCI_ROOT_INFO Root = {0};
+    UCHAR Data[] = {0x88, 13, 0, 1, 12, 3, 0, 0, 0, 0, 0xf7, 0xc, 0, 0, 0xf8, 0xc,
+                    0x47, 1, 0xf8, 0xc, 0xf8, 0xc, 1, 8,
+                    0x88, 13, 0, 1, 12, 3, 0, 0, 0, 0xd, 0xff, 0xff, 0, 0, 0, 0xf3, 0x79, 0};
+    BUS_DEVICE Device;
+    IO_RESOURCE_DESCRIPTOR Request = {0};
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Answer;
+    PCM_RESOURCE_LIST Assigned = NULL;
+    BOOLEAN Conflict;
+    UCHAR Copy[sizeof(Data)];
+    AML_VALUE Settings = {.Kind = AmlBuffer, .Bytes = Copy, .Size = sizeof(Copy)};
+
+    IopResDbInitialize();
+    Child.Parent = &RootNode;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), &Root) == STATUS_SUCCESS);
+    HOST_CHECK(Count(&Device) == 6);
+    HOST_CHECK(Root.WindowCount == 2 && Root.Windows[0].Io && !Root.Windows[0].Base && Root.Windows[1].Io && Root.Windows[1].Base == 0xd00);
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
+    RootNode.BootResources = Device.Resources;
+    HOST_CHECK(IopFixupResourceListWithRequirements(Device.FirmwareRequirements, &Assigned, &RootNode, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        ULONG Before = Live;
+
+        FailAt = Calls + 2;
+        HOST_CHECK(IopResDbReserveList(&RootNode, NULL, Assigned, FALSE, FALSE, &Conflict) == STATUS_INSUFFICIENT_RESOURCES);
+        HOST_CHECK(Live == Before);
+        FailAt = 0;
+        IopResDbRelease(&RootNode);
+        HOST_CHECK(IopResDbReserveList(&RootNode, NULL, Assigned, FALSE, FALSE, &Conflict) == STATUS_SUCCESS && !Conflict);
+        Request.Type = CmResourceTypePort;
+        Request.Flags = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_BAR;
+        Request.ShareDisposition = CmResourceShareDeviceExclusive;
+        Request.u.Port.Alignment = Request.u.Port.Length = 0x100;
+        Request.u.Port.MinimumAddress.QuadPart = 0xd00;
+        Request.u.Port.MaximumAddress.QuadPart = MAXULONG;
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, &Answer) == STATUS_SUCCESS && Answer.u.Port.Start.QuadPart == 0xff00);
+        Request.u.Port.MinimumAddress.QuadPart = 0xcf8;
+        Request.u.Port.MaximumAddress.QuadPart = 0xcff;
+        Request.u.Port.Alignment = Request.u.Port.Length = 8;
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, &Answer) == STATUS_CONFLICTING_ADDRESSES);
+        memcpy(Copy, Data, sizeof(Copy));
+        HOST_CHECK(LbpFillSettings(&Settings, &Assigned->List->PartialResourceList, TRUE) && !memcmp(Data, Copy, sizeof(Data)));
+        IopResDbRelease(&RootNode);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    RootNode.BootResources = NULL;
+    Release(&Device);
+}
+
+static VOID
+CheckManyWindows(VOID)
+{
+    static UCHAR Data[16 * (LBP_TEMPLATE_LIMIT + 1) + 2];
+    static const UCHAR Range[16] = {0x88, 13, 0, 1, 12, 3, 0, 0, 0, 0x40, 0xff, 0x40, 0, 0, 0, 1};
+    BUS_DEVICE Device;
+    HAL_ACPI_PCI_ROOT_INFO Root = {0};
+    ULONG I;
+
+    for (I = 0; I <= LBP_TEMPLATE_LIMIT; ++I)
+        memcpy(Data + I * sizeof(Range), Range, sizeof(Range));
+    Data[sizeof(Data) - 2] = 0x79;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), &Root) == STATUS_SUCCESS);
+    HOST_CHECK(Root.WindowCount == LBP_TEMPLATE_LIMIT + 1 && Count(&Device) == Root.WindowCount * 3);
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
     Release(&Device);
 }
 
@@ -543,6 +725,275 @@ CheckEmptyMasks(VOID)
 }
 
 static VOID
+CheckConnections(VOID)
+{
+    UCHAR Data[] = {0x8e, 25, 0, 2, 0, 1, 2, 0, 0, 1, 6, 0, 0x80, 0x1a, 6, 0, 0x4a, 0, '\\', '_', 'S', 'B', '.', 'L', 'B', 'G', '0', 0,
+                    0x8c, 32, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 25, 0, 35, 0, 0, 0, 19, 0, '\\', '_', 'S', 'B', '.', 'L', 'B', 'G', '0', 0, 0x79, 0};
+    UCHAR Copy[sizeof(Data)];
+    AML_VALUE Template = {.Kind = AmlBuffer, .Bytes = Data, .Size = sizeof(Data)};
+    BUS_DEVICE Device;
+    ULONG Total, I;
+
+    memcpy(Copy, Data, sizeof(Data));
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
+    Total = Calls;
+    HOST_CHECK(Count(&Device) == 2);
+    if (Count(&Device) == 2)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Device.Resources->List->PartialResourceList;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = List->PartialDescriptors;
+        PIO_RESOURCE_DESCRIPTOR Request = Device.FirmwareRequirements->List->Descriptors;
+
+        HOST_CHECK(Item[0].Type == CmResourceTypeConnection && Item[0].u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL);
+        HOST_CHECK(Item[1].Type == CmResourceTypeConnection && Item[1].u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_GPIO_IO);
+        HOST_CHECK(Item[0].u.Connection.IdLowPart && Item[0].u.Connection.IdLowPart != Item[1].u.Connection.IdLowPart);
+        HOST_CHECK(Item[1].u.Connection.IdLowPart == Request[1].u.Connection.IdLowPart);
+        HOST_CHECK(LbpFillSettings(&Template, List, FALSE));
+        List->Count = 1;
+        Item[0] = Item[1];
+        HOST_CHECK(LbpFillSettings(&Template, List, FALSE));
+        Item->u.Connection.Type = 0xff;
+        HOST_CHECK(!LbpFillSettings(&Template, List, FALSE));
+        HOST_CHECK(!memcmp(Data, Copy, sizeof(Data)));
+    }
+    Release(&Device);
+    for (I = 1; I <= Total; ++I)
+    {
+        FailAt = I;
+        HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_INSUFFICIENT_RESOURCES);
+        HOST_CHECK(!Live && !Device.Resources && !Device.FirmwareRequirements);
+        FailAt = 0;
+    }
+    Data[10] = 0xff;
+    Data[28 + 17] = 24;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS && !Count(&Device));
+    Release(&Device);
+    Data[10] = 6;
+    Data[27] = 'x';
+    Data[28 + 17] = 25;
+    Data[28 + 21] = 1;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS && !Count(&Device));
+    Release(&Device);
+}
+
+#include "ntos/bus/serial.c"
+
+HAL_PRIVATE_DISPATCH HalPrivateDispatchTable;
+static DEVICE_OBJECT Provider;
+static BUS_DEVICE Controller = {.Self = &Provider};
+static AML_NODE Source = {.Name = "LBG0", .Binding = &Controller};
+static BOOLEAN Missing, Offline, Refuse, Remove, Locked;
+static LONG Handles, References;
+static ULONG Submissions, SecondaryLines;
+
+static NTSTATUS NTAPI
+AllocateSecondary(PCCHAR Owner, USHORT Length, PULONG Vector)
+{
+    HOST_CHECK(!Locked && Length == 9 && !memcmp(Owner, "\\_SB.LBG0", 9));
+    *Vector = 0x400 + SecondaryLines++;
+    return STATUS_SUCCESS;
+}
+
+PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object) { return Object->DeviceExtension; }
+
+NTSTATUS NTAPI
+IoAcquireRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, PCSTR File, ULONG Line, ULONG Size)
+{
+    HOST_CHECK(!Protected && !Locked);
+    Protected = CONTAINING_RECORD(Lock, BUS_DEVICE, RemoveLock);
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI
+IoReleaseRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, ULONG Size)
+{
+    HOST_CHECK(Protected && Lock == &Protected->RemoveLock && !Protected->Lock.OwnerThread && !Locked);
+    Protected = NULL;
+}
+
+VOID LbpAcquireAml(VOID) { HOST_CHECK(!Locked); Locked = TRUE; }
+VOID LbpReleaseAml(VOID) { HOST_CHECK(Locked); Locked = FALSE; }
+BOOLEAN LbpAmlOwned(VOID) { return Locked; }
+int AmlNodeRetired(const AML_NODE *Object) { return 0; }
+PBUS_DEVICE LbpController(AML_NODE *Object) { HOST_CHECK(Locked && Object == &Source); return Source.Binding; }
+AML_NODE *AmlResourceSource(AML_NODE *Scope, const uint8_t *Path, unsigned Length) { return Missing ? NULL : &Source; }
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { HOST_CHECK(Locked && Object == &Provider); return ++References; }
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { HOST_CHECK(!Locked && Object == &Provider); return --References; }
+
+NTSTATUS NTAPI
+ZwOpenFile(PHANDLE File, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, PIO_STATUS_BLOCK Io, ULONG Share, ULONG Options)
+{
+    HOST_CHECK(!Locked);
+    if (Offline)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    *File = &Handles;
+    ++Handles;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ZwClose(HANDLE File)
+{
+    HOST_CHECK(File == &Handles && !Locked && Handles > 0);
+    --Handles;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ZwDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Routine, PVOID Context, PIO_STATUS_BLOCK Io,
+                      ULONG Code, PVOID Input, ULONG Length, PVOID Output, ULONG Capacity)
+{
+    PRH_REGISTER_CONNECTION_INPUT Request = Input;
+
+    HOST_CHECK(!Locked && File == &Handles && Code == IOCTL_RH_REGISTER_CONNECTION);
+    HOST_CHECK(Request->ControllerDevice == (Source.Binding ? &Provider : NULL) && References == !!Source.Binding);
+    HOST_CHECK(Request->ConnectionId.QuadPart && Request->Version == RH_REGISTER_FIRMWARE_VERSION);
+    if (Request->Firmware.InterruptVector)
+    {
+        HOST_CHECK(Request->PropertiesLength == 35 && Request->Firmware.Properties[0] == 0x8c);
+        HOST_CHECK(Request->Firmware.InterruptVector == 0x400 && Request->Class == CM_RESOURCE_CONNECTION_CLASS_GPIO);
+    }
+    else
+        HOST_CHECK(Request->PropertiesLength == 28 && Request->Firmware.Properties[0] == 0x8e);
+    ++Submissions;
+    if (Remove)
+        Source.Binding = NULL;
+    return Refuse && (Request->Firmware.InterruptVector || Request->Firmware.Properties[16] == 0x4a) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+}
+
+static VOID
+CheckPublication(PBUS_DEVICE Device, ULONG Count)
+{
+    ULONG_PTR Result = 0;
+    PCM_RESOURCE_LIST Boot;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+
+    HOST_CHECK(LbpPublishConnections(Device) == STATUS_SUCCESS);
+    HOST_CHECK(!References && !Locked && Handles == (LONG)Count - 1);
+    HOST_CHECK(LbpQueryResources(Device, FALSE, &Result) == STATUS_SUCCESS && Result);
+    Boot = (PVOID)Result;
+    if (Boot)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Boot->List->PartialResourceList.PartialDescriptors;
+
+        HOST_CHECK(Boot->List->PartialResourceList.Count == Count && Item->Type == CmResourceTypeMemory && Item->u.Memory.Start.QuadPart == 0xcf200000);
+        if (Count > 1 && Boot->List->PartialResourceList.Count == Count)
+        {
+            if (Device->Connections->Next)
+                HOST_CHECK(Item[Count - 1].u.Connection.IdLowPart == Device->Connections->Next->Id.LowPart);
+            else
+                HOST_CHECK(Item[1].Type == CmResourceTypeInterrupt && Item[1].u.Interrupt.Vector == 0x400);
+        }
+        ExFreePool(Boot);
+    }
+    Result = 0;
+    HOST_CHECK(LbpQueryResources(Device, TRUE, &Result) == STATUS_SUCCESS && Result);
+    Requests = (PVOID)Result;
+    if (Requests)
+    {
+        HOST_CHECK(Requests->List->Count == Count && Requests->ListSize == LBP_REQUEST_HEADER + Count * sizeof(IO_RESOURCE_DESCRIPTOR));
+        HOST_CHECK(Requests->List->Descriptors->u.Memory.MinimumAddress.QuadPart == 0xcf200000);
+        if (Count > 1 && Requests->List->Count == Count && !Device->Connections->Next)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = &Requests->List->Descriptors[1];
+
+            HOST_CHECK(Request->Type == CmResourceTypeInterrupt && Request->u.Interrupt.MinimumVector == 0x400 && Request->u.Interrupt.MaximumVector == 0x400);
+        }
+        ExFreePool(Requests);
+    }
+}
+
+static VOID
+CheckLateController(VOID)
+{
+    UCHAR Data[] = {0x86, 9, 0, 1, 0, 0, 0x20, 0xcf, 0, 0x10, 0, 0,
+                    0x8e, 25, 0, 2, 0, 1, 2, 0, 0, 1, 6, 0, 0x80, 0x1a, 6, 0, 0x4a, 0, 92, '_', 'S', 'B', '.', 'L', 'B', 'G', '0', 0,
+                    0x8e, 25, 0, 2, 0, 1, 2, 0, 0, 1, 6, 0, 0x80, 0x1a, 6, 0, 0x4b, 0, 92, '_', 'S', 'B', '.', 'L', 'B', 'G', '0', 0, 0x79, 0};
+    BUS_DEVICE Device;
+    ULONG Before;
+    DEVICE_OBJECT Object = {.DeviceExtension = &Device};
+
+    Missing = TRUE;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
+    Device.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(LbpPublishConnections(&Device) == STATUS_OBJECT_NAME_NOT_FOUND && !Handles);
+    Missing = FALSE;
+    Offline = TRUE;
+    CheckPublication(&Device, 1);
+    Offline = FALSE;
+    Refuse = TRUE;
+    CheckPublication(&Device, 2);
+    Refuse = FALSE;
+    CheckPublication(&Device, 3);
+    Before = Submissions;
+    CheckPublication(&Device, 3);
+    HOST_CHECK(Submissions == Before);
+    Release(&Device);
+    HOST_CHECK(!Handles && !References);
+
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
+    Device.Lock.OwnerThread = KeGetCurrentThread();
+    Remove = TRUE;
+    CheckPublication(&Device, 2);
+    Remove = FALSE;
+    Source.Binding = &Controller;
+    CheckPublication(&Device, 3);
+    Release(&Device);
+    HOST_CHECK(!Handles && !References);
+
+    Source.Binding = NULL;
+    Source.Absent = TRUE;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
+    Device.Lock.OwnerThread = KeGetCurrentThread();
+    CheckPublication(&Device, 3);
+    Before = Submissions;
+    Device.Lock.OwnerThread = NULL;
+    HOST_CHECK(LbpWaitingForController(&Object));
+    Source.Absent = FALSE;
+    HOST_CHECK(!LbpWaitingForController(&Object));
+    Device.Lock.OwnerThread = KeGetCurrentThread();
+    Source.Binding = &Controller;
+    CheckPublication(&Device, 3);
+    HOST_CHECK(Submissions == Before + 2);
+    Release(&Device);
+    HOST_CHECK(!Handles && !References);
+}
+
+static VOID
+CheckGpioRetry(VOID)
+{
+    UCHAR Data[] = {0x86, 9, 0, 1, 0, 0, 0x20, 0xcf, 0, 0x10, 0, 0,
+                    0x8c, 32, 0, 1, 0, 1, 0, 2, 0, 1, 0, 0, 0, 0, 23, 0, 0, 25, 0, 35, 0, 0, 0,
+                    35, 0, 92, '_', 'S', 'B', '.', 'L', 'B', 'G', '0', 0, 0x79, 0};
+    BUS_DEVICE Device;
+    ULONG Before = Submissions;
+
+    Source.Binding = NULL;
+    Source.Absent = TRUE;
+    HalAllocateGsivForSecondaryInterrupt = AllocateSecondary;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
+    Device.Lock.OwnerThread = KeGetCurrentThread();
+    Offline = TRUE;
+    CheckPublication(&Device, 1);
+    HOST_CHECK(Device.ConnectionWarning && !SecondaryLines);
+    Offline = FALSE;
+    FailAt = Calls + 1;
+    CheckPublication(&Device, 1);
+    FailAt = 0;
+    HOST_CHECK(SecondaryLines == 1 && Before == Submissions);
+    Refuse = TRUE;
+    CheckPublication(&Device, 1);
+    Refuse = FALSE;
+    CheckPublication(&Device, 2);
+    HOST_CHECK(SecondaryLines == 1 && Submissions == Before + 2);
+    Release(&Device);
+    HOST_CHECK(!Handles && !References);
+    Source.Absent = FALSE;
+    Source.Binding = &Controller;
+    HalAllocateGsivForSecondaryInterrupt = NULL;
+}
+
+static VOID
 CheckGpioInterrupt(VOID)
 {
     UCHAR Data[] = {0x8c, 0x20, 0, 1, 0, 1, 0, 2, 0, 1, 0, 0, 0, 0, 0x17, 0, 0, 0x19, 0, 0x23,
@@ -608,6 +1059,9 @@ main(void)
     CheckPrefixes();
     CheckMixed();
     CheckBounds();
+    CheckManyWindows();
+    CheckRootWindows();
+    CheckRootPlacement();
     CheckChoices();
     CheckPortChoice();
     CheckBootChoice(FALSE);
@@ -615,6 +1069,9 @@ main(void)
     CheckContainedBoot();
     CheckSingleChoice();
     CheckEmptyMasks();
+    CheckConnections();
+    CheckLateController();
+    CheckGpioRetry();
     CheckGpioInterrupt();
     CheckSettings();
     return HOST_CHECK_DONE();
