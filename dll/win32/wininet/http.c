@@ -5579,6 +5579,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
 {
     server_t *server;
     netconn_t *netconn = NULL;
+#ifdef __LIBERNT__
+    netconn_t *iter, *next;
+#endif
     DWORD res;
 
     if (request->netconn)
@@ -5609,9 +5612,11 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
     EnterCriticalSection(&connection_pool_cs);
 
 #ifdef __LIBERNT__
-    server = request->proxy ? request->proxy : request->server;
-    while(!list_empty(&server->conn_pool)) {
-        netconn = LIST_ENTRY(list_head(&server->conn_pool), netconn_t, pool_entry);
+    server = request->proxy && !(request->hdr.dwFlags & INTERNET_FLAG_SECURE) ? request->proxy : request->server;
+    LIST_FOR_EACH_ENTRY_SAFE(iter, next, &server->conn_pool, netconn_t, pool_entry) {
+        if(iter->proxy != request->proxy)
+            continue;
+        netconn = iter;
 #else
     while(!list_empty(&request->server->conn_pool)) {
         netconn = LIST_ENTRY(list_head(&request->server->conn_pool), netconn_t, pool_entry);
@@ -5647,6 +5652,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
         return res;
     }
 
+#ifdef __LIBERNT__
+    netconn->proxy = request->proxy;
+#endif
     request->netconn = netconn;
     *reusing = FALSE;
     TRACE("Created connection to %s: %p\n", debugstr_w(request->server->name), netconn);

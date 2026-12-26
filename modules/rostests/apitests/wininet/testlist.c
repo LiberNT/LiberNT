@@ -7,6 +7,7 @@ extern void func_InternetOpen(void);
 extern void func_KeepAliveQuery(void);
 
 extern void func_MiscExports(void);
+extern void func_ProxyTunnel(void);
 extern void func_UrlCacheSyncTime(void);
 const struct test winetest_testlist[] =
 {
@@ -15,6 +16,7 @@ const struct test winetest_testlist[] =
     { "KeepAliveQuery", func_KeepAliveQuery },
 
     { "MiscExports", func_MiscExports },
+    { "ProxyTunnel", func_ProxyTunnel },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
     { 0, 0 }
 };
