@@ -11,6 +11,7 @@
 #include "kdbpriv.h"
 #include "../kd/kdterminal.h"
 #include "../kd64/kdpriv.h"
+#include "../ke/keprivate.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -2772,10 +2773,16 @@ KdbpCmdReboot(
     ULONG Argc,
     PCHAR Argv[])
 {
+    KIRQL OldIrql;
+
     UNREFERENCED_PARAMETER(Argc);
     UNREFERENCED_PARAMETER(Argv);
 
     KdbPuts("Restarting the machine\n");
+
+    /* A network card can go on receiving through the reset and write into the memory of the next start */
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KiDoBugCheckCallbacks();
     HalReturnToFirmware(HalRebootRoutine);
 
     return TRUE;
