@@ -1405,7 +1405,12 @@ static HRESULT create_bind_function(script_ctx_t *ctx, FunctionInstance *target,
 static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *argv, IDispatch **ret)
 {
     WCHAR *str = NULL, *ptr;
+#ifdef __LIBERNT__
+    UINT64 len = 0;
+    unsigned i = 0;
+#else
     unsigned len = 0, i = 0;
+#endif
     bytecode_t *code;
     jsdisp_t *function;
     jsstr_t **params = NULL;
@@ -1422,7 +1427,11 @@ static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *arg
             return E_OUTOFMEMORY;
 
         if(argc > 2)
+#ifdef __LIBERNT__
+            len = ((UINT64)argc-2)*2; /* separating commas */
+#else
             len = (argc-2)*2; /* separating commas */
+#endif
         for(i=0; i < argc; i++) {
             hres = to_string(ctx, argv[i], params+i);
             if(FAILED(hres))
@@ -1433,7 +1442,12 @@ static HRESULT construct_function(script_ctx_t *ctx, unsigned argc, jsval_t *arg
 
     if(SUCCEEDED(hres)) {
         len += ARRAY_SIZE(function_anonymousW) + ARRAY_SIZE(function_beginW) + ARRAY_SIZE(function_endW) - 2;
+#ifdef __LIBERNT__
+        if(len <= JSSTR_MAX_LENGTH)
+            str = malloc(len*sizeof(WCHAR));
+#else
         str = malloc(len*sizeof(WCHAR));
+#endif
         if(str) {
             memcpy(str, function_anonymousW, sizeof(function_anonymousW));
             ptr = str + ARRAY_SIZE(function_anonymousW) - 1;

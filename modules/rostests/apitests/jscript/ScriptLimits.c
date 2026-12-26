@@ -56,6 +56,9 @@ static IActiveScriptSite Site = { &SiteVtbl };
 #define APPLY_NATIVE(Length) \
     "(function () { var a = [1, 2]; a.length = " Length "; try { Math.max.apply(null, a); return 'called'; }" \
     " catch (e) { return 'error'; } })()"
+#define FUNCTION(Count) \
+    "(function () { var s = 'x', a = [], i; for (i = 0; i < 24; i++) s += s; for (i = 0; i < " Count "; i++) a[i] = s;" \
+    " a[i] = ''; try { Function.apply(null, a); return 'called'; } catch (e) { return 'error'; } })()"
 
 static const struct
 {
@@ -105,6 +108,12 @@ static const struct
     { APPLY_NATIVE("0x20000001"), "error", TRUE },
 #endif
     { APPLY("0x7fffffff"), "error", TRUE },
+    { "'' + Function('a', 'b', 'return a + b')(1, 2)", "3" },
+    { "'' + Function('a, b', 'return a + b')(1, 2)", "3" },
+    { "'' + Function()()", "undefined" },
+    { FUNCTION("64"), "error", TRUE },
+    { FUNCTION("128"), "error", TRUE },
+    { FUNCTION("256"), "error", TRUE },
 };
 
 static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
