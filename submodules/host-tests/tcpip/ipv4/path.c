@@ -13,7 +13,6 @@ unsigned int HostChecks, HostCheckFailures;
 
 #define ARRAYSIZE RTL_NUMBER_OF
 #define FIELD_OFFSET(t, f) offsetof(t, f)
-#define STATUS_BUFFER_TOO_SMALL (-10)
 #define STATUS_BUFFER_OVERFLOW (-11)
 #define IGMPIsJoined(i, a) FALSE
 #define LibTCPPathMtuExceeded(...) abort()
@@ -43,15 +42,6 @@ typedef struct
     ULONG NumEntries, Reserved;
     IP_PATH_ROW Rows[1];
 } IP_PATH_TABLE, *PIP_PATH_TABLE;
-
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
-{
-    PLIST_ENTRY Entry = Head->Flink;
-
-    ASSERT(Entry != Head);
-    RemoveEntryList(Entry);
-    return Entry;
-}
 
 static BOOLEAN Removing;
 VOID PmtuFlushInterface(PIP_INTERFACE Interface);

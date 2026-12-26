@@ -17,6 +17,45 @@ ULONG Allocations;
 BOOLEAN Fail;
 ULONGLONG TestClock;
 
+static KSPIN_LOCK CancelLock;
+
+VOID KeAcquireSpinLock(PKSPIN_LOCK Lock, KIRQL *Irql)
+{
+    TcpipAcquireSpinLock(Lock, Irql);
+}
+
+VOID KeReleaseSpinLock(PKSPIN_LOCK Lock, KIRQL Irql)
+{
+    TcpipReleaseSpinLock(Lock, Irql);
+}
+
+VOID IoAcquireCancelSpinLock(KIRQL *Irql)
+{
+    KeAcquireSpinLock(&CancelLock, Irql);
+}
+
+VOID IoReleaseCancelSpinLock(KIRQL Irql)
+{
+    KeReleaseSpinLock(&CancelLock, Irql);
+}
+
+PDRIVER_CANCEL IoSetCancelRoutine(PIRP Irp, PDRIVER_CANCEL Routine)
+{
+    PDRIVER_CANCEL Old = Irp->CancelRoutine;
+
+    ASSERT(CancelLock);
+    Irp->CancelRoutine = Routine;
+    return Old;
+}
+
+VOID IoCompleteRequest(PIRP Irp, int Boost)
+{
+    ASSERT(Irp->Pending && !Irp->Completed);
+    ASSERT(!CancelLock && !Irp->CancelRoutine);
+    ASSERT(Boost == (Irp->Cancel ? IO_NO_INCREMENT : IO_NETWORK_INCREMENT));
+    Irp->Completed = TRUE;
+}
+
 PVOID TestAllocate(UINT Size)
 {
     if (Fail) return NULL;
@@ -123,6 +162,9 @@ int main(void)
     IP_ADDRESS Address = {0};
     IPARP_ENTRY Row;
     UCHAR Mac[8];
+    IRP Query = {0}, Cancel = {0};
+    PDRIVER_CANCEL Routine;
+    NTSTATUS Status;
 
     Link.Registered = TRUE;
     Link.Address = Local;
@@ -147,10 +189,29 @@ int main(void)
     Fail = FALSE;
     ASSERT(NBQueuePacket(Entry, Frame, Complete, &Link));
     ASSERT(!Completed && Arp == 2 && Entry->Pending == 1);
+    Query.AssociatedIrp.SystemBuffer = Mac;
+    Query.Parameters.DeviceIoControl.OutputBufferLength = sizeof(Mac);
+    Query.Tail.Overlay.DriverContext[0] = &Link;
+    Cancel = Query;
+    Status = NBResolveAddress(Entry, &Query);
+    ASSERT(Status == STATUS_PENDING && Query.Pending && Entry->Pending == 2);
+    Status = NBResolveAddress(Entry, &Cancel);
+    ASSERT(Status == STATUS_PENDING && Cancel.Pending && Entry->Pending == 3);
+    IoAcquireCancelSpinLock(&Cancel.CancelIrql);
+    Cancel.Cancel = TRUE;
+    Routine = IoSetCancelRoutine(&Cancel, NULL);
+    ASSERT(Routine);
+    Routine(NULL, &Cancel);
+    ASSERT(Cancel.Completed && Cancel.IoStatus.Status == STATUS_CANCELLED);
+    ASSERT(Cancel.Tail.Overlay.DriverContext[0] == &Link);
+    ASSERT(!Query.Completed && Entry->Pending == 2);
     Receive(Address.Address.IPv4Address, 5);
     ASSERT(!Conflicts && !Completed);
     Receive(Address.Address.IPv4Address, 6);
     ASSERT(Conflicts == 1 && Completed == 1 && Data == 1 && Arp == 3 && Wire[7] == 2);
+    ASSERT(Query.Completed && Query.IoStatus.Status == STATUS_SUCCESS);
+    ASSERT(Query.IoStatus.Information == 6 && !memcmp(Mac, Remote, 6));
+    ASSERT(Query.Tail.Overlay.DriverContext[0] == &Link);
     ASSERT(NBCopyLinkAddress(Entry, Mac) && !memcmp(Mac, Remote, 6));
     ASSERT(NBCopyNeighbors(&Link, &Row, 1) == 1 && Row.Type == ARP_ENTRY_DYNAMIC);
     ASSERT(!AllocatePacketWithBuffer(&Frame, NULL, 64));

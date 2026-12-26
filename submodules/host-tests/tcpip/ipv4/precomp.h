@@ -75,9 +75,45 @@ typedef uint16_t USHORT, *PUSHORT;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
 typedef char CHAR, *PCHAR;
 typedef void *PVOID, *PKDPC, *PUNICODE_STRING, *UNICODE_STRING;
+typedef PVOID PDEVICE_OBJECT;
+typedef struct _IRP *PIRP;
+typedef VOID (*PDRIVER_CANCEL)(PDEVICE_OBJECT, PIRP);
+typedef struct _IRP
+{
+    BOOLEAN Cancel, Pending, Completed;
+    KIRQL CancelIrql;
+    PDRIVER_CANCEL CancelRoutine;
+    struct { struct { PVOID DriverContext[4]; } Overlay; } Tail;
+    struct { PVOID SystemBuffer; } AssociatedIrp;
+    struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus;
+    struct { struct { ULONG OutputBufferLength; } DeviceIoControl; } Parameters;
+} IRP;
+
+#define STATUS_BUFFER_TOO_SMALL (-10)
+#define STATUS_PENDING 259
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120L)
+#define STATUS_HOST_UNREACHABLE ((NTSTATUS)0xC000023DL)
+#define IO_NO_INCREMENT 0
+#define IO_NETWORK_INCREMENT 2
+#define IoGetCurrentIrpStackLocation(Irp) (Irp)
+#define IoMarkIrpPending(Irp) ((Irp)->Pending = TRUE)
+VOID IoAcquireCancelSpinLock(KIRQL *Irql);
+VOID IoReleaseCancelSpinLock(KIRQL Irql);
+PDRIVER_CANCEL IoSetCancelRoutine(PIRP Irp, PDRIVER_CANCEL Routine);
+VOID IoCompleteRequest(PIRP Irp, int Boost);
+
 typedef struct { ULONG Index, AddrSize; UCHAR PhysAddr[8]; ULONG LogAddr, Type; } IPARP_ENTRY, *PIPARP_ENTRY;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct { unsigned char ProtocolReserved[128]; UINT Size; UCHAR Data[]; } *PNDIS_PACKET;
+
+static inline PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
+{
+    PLIST_ENTRY Entry = Head->Flink;
+
+    ASSERT(Entry != Head);
+    RemoveEntryList(Entry);
+    return Entry;
+}
 
 #include <ip.h>
 #include <router.h>
