@@ -5006,7 +5006,10 @@ static int main_loop( struct console *console, HANDLE signal )
             {
                 BOOL translated = FALSE;
                 if (msg.message == WM_QUIT) return 0;
-                if (is_key_message( &msg ) && msg.wParam == VK_PROCESSKEY)
+                if ((is_key_message( &msg ) && msg.wParam == VK_PROCESSKEY) ||
+                    (msg.hwnd == console->win && msg.message == WM_SYSKEYDOWN && msg.wParam == VK_SPACE &&
+                     (HIWORD(msg.lParam) & KF_ALTDOWN) && !(GetKeyState( VK_CONTROL ) & 0x8000) &&
+                     !(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)))
                     translated = TranslateMessage( &msg );
                 if (!translated || msg.hwnd != console->win)
                     DispatchMessageW( &msg );
