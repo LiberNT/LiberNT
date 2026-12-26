@@ -474,6 +474,7 @@ KMT_TESTFUNC Test_KeDeferredReady;
 KMT_TESTFUNC Test_KeIdleSteal;
 KMT_TESTFUNC Test_KeCacheInvalidation;
 KMT_TESTFUNC Test_KeCrashDumpHeader;
+KMT_TESTFUNC Test_KePersistentThreadState;
 KMT_TESTFUNC Test_KeClockHeldOff;
 KMT_TESTFUNC Test_KeClockKeepAlive;
 KMT_TESTFUNC Test_KeClockWatchdog;
@@ -1182,6 +1183,7 @@ const KMT_TEST TestList[] =
     { "KeIdleSteal",                        Test_KeIdleSteal },
     { "KeCacheInvalidation",                Test_KeCacheInvalidation },
     { "KeCrashDumpHeader",                  Test_KeCrashDumpHeader },
+    { "KePersistentThreadState",            Test_KePersistentThreadState },
     { "KeClockHeldOff",                     Test_KeClockHeldOff },
     { "KeClockKeepAlive",                   Test_KeClockKeepAlive },
     { "KeCycleTime",                        Test_KeCycleTime },

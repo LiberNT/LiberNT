@@ -1757,35 +1757,4 @@ KeFindNextRightSetAffinity(
     return (UCHAR)Bit;
 }
 
-/*
- * Writes the state a crash dump reader needs to find this thread again into a
- * page the caller supplies.
- *
- * FIXME: only the thread and processor pointers are recorded; the triage
- * layout a dump reader expects is not published in any header available here,
- * so the rest of the page is left as the caller passed it.
- */
-VOID
-NTAPI
-KeCapturePersistentThreadState(
-    _In_ PVOID CurrentThread,
-    _In_ ULONG Setting1,
-    _In_ ULONG Setting2,
-    _In_ ULONG Setting3,
-    _In_ ULONG Setting4,
-    _In_ ULONG Setting5,
-    _In_ PVOID DataPage)
-{
-    UNREFERENCED_PARAMETER(Setting1);
-    UNREFERENCED_PARAMETER(Setting2);
-    UNREFERENCED_PARAMETER(Setting3);
-    UNREFERENCED_PARAMETER(Setting4);
-    UNREFERENCED_PARAMETER(Setting5);
-
-    if (DataPage == NULL)
-        return;
-
-    DPRINT1("Persistent thread state for %p not captured\n", CurrentThread);
-}
-
 /* EOF */

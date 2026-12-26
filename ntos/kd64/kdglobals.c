@@ -211,8 +211,8 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .OffsetPrcbIdleThread = FIELD_OFFSET(KPRCB, IdleThread),
     .OffsetPrcbDpcStack = FIELD_OFFSET(KPRCB, DpcStack),
     .OffsetKThreadWaitReason = FIELD_OFFSET(KTHREAD, WaitReason)
-    /* TODO: the GDT selectors, the triage data blocks, the ETW debugger data,
-     * the retpoline stub table and PteBase have no LiberNT counterpart yet */
+    /* TODO: the GDT selectors, the triage data blocks, the ETW debugger data
+     * and the retpoline stub table have no LiberNT counterpart yet */
 };
 
 /* DEBUG FILTER STATE **********************************************************/
