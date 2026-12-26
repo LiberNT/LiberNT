@@ -75,6 +75,7 @@ extern void func_SetupInstallServicesFromInfSectionEx(void);
 extern void func_SetupOpenAppendInfFile(void);
 extern void func_RamdiskBus(void);
 extern void func_ReenumerateFlags(void);
+extern void func_SerialPortName(void);
 extern void func_ServiceFilterDrivers(void);
 extern void func_ServiceFilterNoLegacyNode(void);
 extern void func_SoftwareComponent(void);
@@ -169,6 +170,7 @@ const struct test winetest_testlist[] =
     { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
     { "RamdiskBus", func_RamdiskBus },
     { "ReenumerateFlags", func_ReenumerateFlags },
+    { "SerialPortName", func_SerialPortName },
     { "ServiceFilterDrivers", func_ServiceFilterDrivers },
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },
     { "SoftwareComponent", func_SoftwareComponent },
