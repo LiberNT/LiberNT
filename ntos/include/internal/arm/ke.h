@@ -11,6 +11,7 @@
 
 #define KI_EMULATED_USER_MACHINE 0
 #define KI_EMPTY_YIELD_STALL_NS 700
+#define EX_PUSH_LOCK_SPIN_COUNT 1024
 #define KiEmulationProcessorArchitecture(Process) KeProcessorArchitecture
 
 #define KI_USER_MODE_CALLBACK_ENTRY KiArmCallUserMode
