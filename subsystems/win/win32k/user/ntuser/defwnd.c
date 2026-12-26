@@ -269,6 +269,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
             pwndPopUP = co_IntFindChildWindowToOwner(UserGetDesktopWindow(), pWnd);
             if (pwndPopUP)
             {
+               UserRefObjectCo(pwndPopUP, &Ref);
                // Not a child pop up from desktop.
                if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
                {
@@ -277,14 +278,16 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
-                  UserRefObjectCo(pwndPopUP, &Ref);
                   //UserSetActiveWindow(pwndPopUP);
-                  co_IntSetForegroundWindow(pwndPopUP); // HACK
-                  UserDerefObjectCo(pwndPopUP);
+                  if (!(pwndPopUP->state2 & WNDS2_INDESTROY))
+                     co_IntSetForegroundWindow(pwndPopUP); // HACK
 
                   // If the change was made, break out.
                   if (pwndOrigActive != (gpqForeground ? gpqForeground->spwndActive : NULL))
+                  {
+                     UserDerefObjectCo(pwndPopUP);
                      break;
+                  }
                }
             }
          }
@@ -292,7 +295,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
          if (Msg == WM_LBUTTONDOWN || Msg == WM_MBUTTONDOWN ||
              Msg == WM_RBUTTONDOWN || Msg == WM_XBUTTONDOWN)
          {
-             if (pwndPopUP)
+             if (pwndPopUP && !(pwndPopUP->state2 & WNDS2_INDESTROY))
              {
                  FLASHWINFO fwi =
                     {sizeof(FLASHWINFO),
@@ -306,6 +309,8 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
              }
              UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0);
          }
+         if (pwndPopUP)
+             UserDerefObjectCo(pwndPopUP);
          break;
       }
 
