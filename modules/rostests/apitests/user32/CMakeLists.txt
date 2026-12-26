@@ -8,6 +8,7 @@ list(APPEND SOURCE
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
+    RegisterLogonProcess.c
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c

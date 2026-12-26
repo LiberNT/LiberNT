@@ -37,6 +37,13 @@ co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
     PEPROCESS Process;
     PUSER_SESSION Session;
 
+    if (ProcessId != PsGetCurrentProcessId() ||
+        !SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_TCB_PRIVILEGE), UserMode))
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
     Status = PsLookupProcessByProcessId(ProcessId, &Process);
     if (!NT_SUCCESS(Status))
     {
