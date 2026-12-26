@@ -46,6 +46,7 @@
 #include <regstr.h>
 #include <sddl.h>
 #include <setupapi.h>
+#include <libernt/processorarch.h>
 #include <softpub.h>
 #include <mscat.h>
 #include <lzexpand.h>

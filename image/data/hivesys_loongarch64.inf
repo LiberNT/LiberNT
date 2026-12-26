@@ -1,0 +1,9 @@
+; PROJECT:     LiberNT LoongArch64 system hive
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Register the native LoongArch64 print processor environment
+; COPYRIGHT:   Copyright 2026 Zhou Ji Yang <yinglanxing@gmail.com>
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\loongarch64","Directory",,"loongarch64"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\loongarch64\Print Processors",,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\loongarch64\Print Processors\winprint","Driver",,"winprint.dll"
