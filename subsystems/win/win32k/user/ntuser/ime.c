@@ -1209,7 +1209,12 @@ UserSetImeInfoEx(
         }
 
         if (!pkl->piiex->fLoadFlag)
-            *pkl->piiex = *pImeInfoEx;
+        {
+            pkl->piiex->ImeInfo = pImeInfoEx->ImeInfo;
+            RtlCopyMemory(pkl->piiex->wszUIClass, pImeInfoEx->wszUIClass, sizeof(pkl->piiex->wszUIClass));
+            pkl->piiex->wszUIClass[RTL_NUMBER_OF(pkl->piiex->wszUIClass) - 1] = UNICODE_NULL;
+            pkl->piiex->fLoadFlag = pImeInfoEx->fLoadFlag;
+        }
 
         return TRUE;
     } while (pkl != pklHead);
