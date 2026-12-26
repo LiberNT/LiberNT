@@ -139,9 +139,18 @@ struct reactos_shared_render_client
     HANDLE event;
 };
 
+struct render_slot_queue
+{
+    UINT32 capacity_frames;
+    UINT32 read_frame;
+    UINT32 write_frame;
+    UINT32 queued_frames;
+};
+
 struct pending_consumption
 {
     DWORD token;
+    UINT32 capacity_frames;
     UINT32 read_frame;
     UINT32 frames;
 };
@@ -470,6 +479,18 @@ find_client_slot_locked(const struct reactos_shared_render_client *client)
         return NULL;
 
     return slot;
+}
+
+static BOOL
+read_slot_queue(const struct shared_render_slot *slot, struct render_slot_queue *queue)
+{
+    queue->capacity_frames = *(const volatile UINT32 *)&slot->capacity_frames;
+    queue->read_frame = *(const volatile UINT32 *)&slot->read_frame;
+    queue->write_frame = *(const volatile UINT32 *)&slot->write_frame;
+    queue->queued_frames = *(const volatile UINT32 *)&slot->queued_frames;
+    return queue->capacity_frames && queue->capacity_frames <= RENDER_RING_FRAMES &&
+           queue->read_frame < queue->capacity_frames && queue->write_frame < queue->capacity_frames &&
+           queue->queued_frames <= queue->capacity_frames;
 }
 
 static HRESULT
@@ -1008,7 +1029,7 @@ add_clients_locked(struct local_render_endpoint *endpoint, const struct pending_
         for (frame = 0; frame < consumed[client_index].frames; ++frame)
         {
             float *destination = samples + (SIZE_T)(offset + frame) * channels;
-            UINT32 source_frame = (consumed[client_index].read_frame + frame) % slot->capacity_frames;
+            UINT32 source_frame = (consumed[client_index].read_frame + frame) % consumed[client_index].capacity_frames;
 
             for (channel = 0; channel < channels; ++channel)
             {
@@ -1054,16 +1075,18 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     {
         const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
         UINT32 offset = cyclic ? endpoint->period_client_frames[client_index] : 0;
+        struct render_slot_queue queue;
 
         if (!slot->occupied || !slot->started)
             continue;
         started = TRUE;
-        if (!slot->queued_frames || offset >= period)
+        if (!read_slot_queue(slot, &queue) || !queue.queued_frames || offset >= period)
             continue;
         available = TRUE;
         consumed[client_index].token = slot->token;
-        consumed[client_index].read_frame = slot->read_frame;
-        consumed[client_index].frames = min(period - offset, slot->queued_frames);
+        consumed[client_index].capacity_frames = queue.capacity_frames;
+        consumed[client_index].read_frame = queue.read_frame;
+        consumed[client_index].frames = min(period - offset, queue.queued_frames);
         frames = max(frames, offset + consumed[client_index].frames);
     }
 
@@ -1137,7 +1160,7 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
                 ZeroMemory(&chunk->clients[client_index], sizeof(chunk->clients[client_index]));
             chunk->clients[client_index].token = entry->token;
             chunk->clients[client_index].frames += entry->frames;
-            slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
+            slot->read_frame = (entry->read_frame + entry->frames) % entry->capacity_frames;
             slot->queued_frames -= entry->frames;
             slot->pending_frames += entry->frames;
         }
@@ -1918,6 +1941,7 @@ HRESULT
 reactos_shared_render_write(struct reactos_shared_render_client *client, const BYTE *data, UINT32 frames)
 {
     struct shared_render_slot *slot;
+    struct render_slot_queue queue;
     UINT32 first_frames;
     WORD frame_size;
 
@@ -1929,18 +1953,17 @@ reactos_shared_render_write(struct reactos_shared_render_client *client, const B
         unlock_endpoint(client->endpoint);
         return AUDCLNT_E_DEVICE_INVALIDATED;
     }
-    if (slot->queued_frames > slot->capacity_frames ||
-        frames > slot->capacity_frames - slot->queued_frames)
+    if (!read_slot_queue(slot, &queue) || frames > queue.capacity_frames - queue.queued_frames)
     {
         unlock_endpoint(client->endpoint);
         return AUDCLNT_E_BUFFER_TOO_LARGE;
     }
 
     frame_size = client->endpoint->format.Format.nChannels * sizeof(float);
-    first_frames = min(frames, slot->capacity_frames - slot->write_frame);
+    first_frames = min(frames, queue.capacity_frames - queue.write_frame);
     if (first_frames)
     {
-        CopyMemory(slot->data + (SIZE_T)slot->write_frame * frame_size, data, (SIZE_T)first_frames * frame_size);
+        CopyMemory(slot->data + (SIZE_T)queue.write_frame * frame_size, data, (SIZE_T)first_frames * frame_size);
     }
     if (frames > first_frames)
     {
@@ -1948,8 +1971,8 @@ reactos_shared_render_write(struct reactos_shared_render_client *client, const B
     }
     if (frames)
     {
-        slot->write_frame = (slot->write_frame + frames) % slot->capacity_frames;
-        slot->queued_frames += frames;
+        slot->write_frame = (queue.write_frame + frames) % queue.capacity_frames;
+        slot->queued_frames = queue.queued_frames + frames;
     }
     unlock_endpoint(client->endpoint);
     if (frames)
