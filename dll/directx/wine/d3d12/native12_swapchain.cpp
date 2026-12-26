@@ -1492,13 +1492,16 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
         UINT i = n < requested.BufferCount ? n : NATIVE12_SWAPCHAIN_BUFFERS + n - requested.BufferCount;
-        created[i] = new Native12Resource(device);
+        Native12ResourcePlan plan;
+        hr = plan.Committed(device, &properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL, NULL);
+        if (FAILED(hr)) break;
+        created[i] = Native12Resource::Allocate(device, plan.sizes.Resource);
         if (!created[i])
         {
             hr = E_OUTOFMEMORY;
             break;
         }
-        hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+        hr = created[i]->Initialize(plan, NULL);
         if (FAILED(hr)) break;
         hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;

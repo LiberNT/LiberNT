@@ -27,6 +27,7 @@ extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
+extern void func_driver_parts(void);
 extern void func_evict_queued(void);
 extern void func_dred(void);
 extern void func_emptyclient(void);
@@ -139,6 +140,7 @@ const struct test winetest_testlist[] =
     { "descheap", func_descheap },
     { "device", func_device },
     { "devlevel", func_devlevel },
+    { "driver_parts", func_driver_parts },
     { "evict_queued", func_evict_queued },
     { "dred", func_dred },
     { "emptyclient", func_emptyclient },
