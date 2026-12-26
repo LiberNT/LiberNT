@@ -20,6 +20,7 @@ typedef struct _LSA_SAM_PWD_DATA
        FALSE: LmPwd and NtPwd is filled */
     BOOL IsNetwork;
     BOOL TrustedClient;
+    BOOL ConsoleLogon;
     PUNICODE_STRING PlainPwd;
 
     /* Input (IsNetwork = TRUE) */

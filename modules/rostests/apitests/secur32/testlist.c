@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BlankPassword(void);
 extern void func_AppDllNames(void);
 extern void func_LocalGroupsBounds(void);
 extern void func_LogonAliasGroups(void);
@@ -16,6 +17,7 @@ extern void func_UnboundRequests(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BlankPassword", func_BlankPassword },
     { "AppDllNames", func_AppDllNames },
     { "LocalGroupsBounds", func_LocalGroupsBounds },
     { "LogonAliasGroups", func_LogonAliasGroups },
