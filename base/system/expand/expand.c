@@ -42,6 +42,59 @@ static int WINAPIV myprintf(const char* format, ...)
     return w;
 }
 
+static BOOL has_parent_folder( LPCSTR name )
+{
+    for (;; name++)
+    {
+        size_t len = strcspn( name, "\\/" );
+
+        if (len == 2 && name[0] == '.' && name[1] == '.')
+            return TRUE;
+        name += len;
+        if (!*name)
+            return FALSE;
+    }
+}
+
+static BOOL full_path( LPCSTR name, char *path, DWORD size, char **file )
+{
+#ifdef __LIBERNT__
+    DWORD len = GetFullPathNameA( name, size, path, file );
+
+    return len && len < size && (!file || *file);
+#else
+    GetFullPathNameA( name, size, path, file );
+    return TRUE;
+#endif
+}
+
+#ifdef __LIBERNT__
+struct original_name
+{
+    char name[MAX_PATH];
+    UINT members;
+    BOOL refused;
+};
+
+static UINT CALLBACK set_outfile( PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2 )
+{
+    FILE_IN_CABINET_INFO_A *info = (FILE_IN_CABINET_INFO_A *)param1;
+    struct original_name *original = context;
+    char buffer[MAX_PATH];
+    char *basename = NULL;
+
+    if (notification != SPFILENOTIFY_FILEINCABINET)
+        return NO_ERROR;
+
+    original->members++;
+    if (has_parent_folder( info->NameInCabinet ) ||
+        !full_path( info->NameInCabinet, buffer, sizeof(buffer), &basename ))
+        original->refused = TRUE;
+    else
+        strcpy( original->name, basename );
+    return FILEOP_SKIP;
+}
+#else
 static UINT CALLBACK set_outfile( PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2 )
 {
     FILE_IN_CABINET_INFO_A *info = (FILE_IN_CABINET_INFO_A *)param1;
@@ -65,6 +118,7 @@ static UINT CALLBACK set_outfile( PVOID context, UINT notification, UINT_PTR par
     default: return NO_ERROR;
     }
 }
+#endif
 
 static UINT CALLBACK extract_callback( PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2 )
 {
@@ -117,6 +171,7 @@ struct extract_files
     LPCSTR destination; /* folder; NULL only lists them (-D) */
     BOOL flat;          /* -I: ignore the cabinet's folders */
     UINT count;
+    BOOL failed;
 };
 
 static void create_parents( LPSTR path )
@@ -135,22 +190,44 @@ static UINT CALLBACK extract_files_callback( PVOID context, UINT notification, U
 {
     FILE_IN_CABINET_INFO_A *info = (FILE_IN_CABINET_INFO_A *)param1;
     struct extract_files *files = context;
-    LPCSTR name, base;
+    LPCSTR name, base, separator;
 
+#ifdef __LIBERNT__
+    if (notification == SPFILENOTIFY_FILEEXTRACTED)
+    {
+        if (!((const FILEPATHS_A *)param1)->Win32Error)
+            files->count++;
+        return NO_ERROR;
+    }
+#endif
     if (notification != SPFILENOTIFY_FILEINCABINET)
         return NO_ERROR;
     name = info->NameInCabinet;
-    base = strrchr( name, '\\' ) ? strrchr( name, '\\' ) + 1 : name;
+    for (base = name; (separator = strpbrk( base, "\\/" )); base = separator + 1);
     if (!match_pattern( base, files->pattern ) && !match_pattern( name, files->pattern ))
         return FILEOP_SKIP;
+    if (files->destination && !files->flat && has_parent_folder( name ))
+    {
+        files->failed = TRUE;
+        return FILEOP_SKIP;
+    }
+#ifdef __LIBERNT__
+    if (!files->destination)
+        files->count++;
+#else
     files->count++;
+#endif
     if (!files->destination)
     {
         printf( "%s\n", name );
         return FILEOP_SKIP;
     }
-    if (_snprintf( info->FullTargetName, MAX_PATH, "%s\\%s", files->destination, files->flat ? base : name ) < 0)
+    if (strlen( files->destination ) + strlen( files->flat ? base : name ) + 1 >= MAX_PATH)
+    {
+        files->failed = TRUE;
         return FILEOP_SKIP;
+    }
+    sprintf( info->FullTargetName, "%s\\%s", files->destination, files->flat ? base : name );
     create_parents( info->FullTargetName );
     return FILEOP_DOIT;
 }
@@ -159,7 +236,7 @@ static UINT CALLBACK extract_files_callback( PVOID context, UINT notification, U
 /* TODO: wildcard source names (expand *.dl_ destination) and -R over several files */
 static int expand_cabinet_files( int argc, char *argv[] )
 {
-    struct extract_files files = { "*", NULL, FALSE, 0 };
+    struct extract_files files = { "*", NULL, FALSE, 0, FALSE };
     char source[MAX_PATH], destination[MAX_PATH];
     LPCSTR positional[2] = { NULL, NULL };
     BOOL list = FALSE;
@@ -184,10 +261,14 @@ static int expand_cabinet_files( int argc, char *argv[] )
         myprintf( "%s: a cabinet and %s are needed\n", argv[0], list ? "-D" : "a destination folder" );
         return 1;
     }
-    GetFullPathNameA( positional[0], sizeof(source), source, NULL );
+    if (!full_path( positional[0], source, sizeof(source), NULL ) ||
+        (!list && !full_path( positional[1], destination, sizeof(destination), NULL )))
+    {
+        myprintf( "%s: the path is too long\n", argv[0] );
+        return 1;
+    }
     if (!list)
     {
-        GetFullPathNameA( positional[1], sizeof(destination), destination, NULL );
         CreateDirectoryA( destination, NULL );
         files.destination = destination;
     }
@@ -198,6 +279,11 @@ static int expand_cabinet_files( int argc, char *argv[] )
     }
     if (!list)
         printf( "%u file(s) expanded\n", files.count );
+    if (files.failed)
+    {
+        myprintf( "%s: one or more files could not be expanded\n", argv[0] );
+        return 1;
+    }
     return 0;
 }
 
@@ -234,10 +320,12 @@ int __cdecl main(int argc, char *argv[])
     if (has_files_option( argc, argv ))
         return expand_cabinet_files( argc, argv );
 
-    if (argc == 3 && (option_equal(argv[1], "R") || option_equal(argv[1], "r")))
-        GetFullPathNameA( argv[2], sizeof(infile), infile, NULL );
-    else
-        GetFullPathNameA( argv[1], sizeof(infile), infile, NULL );
+    if (!full_path( argv[(option_equal(argv[1], "R") || option_equal(argv[1], "r")) && argc == 3 ? 2 : 1],
+                    infile, sizeof(infile), NULL ))
+    {
+        myprintf( "%s: the path is too long\n", argv[0] );
+        return 1;
+    }
 
     if (!SetupGetFileCompressionInfoExA( infile, actual_name, sizeof(actual_name), NULL, NULL, NULL, &comp ))
     {
@@ -250,26 +338,67 @@ int __cdecl main(int argc, char *argv[])
         switch (comp)
         {
         case FILE_COMPRESSION_MSZIP:
+#ifdef __LIBERNT__
+        {
+            struct original_name original = { "", 0, FALSE };
+
+            if (!SetupIterateCabinetA( infile, 0, set_outfile, &original ) ||
+                !original.members || (original.members == 1 && original.refused))
+            {
+                myprintf( "%s: can't determine original name\n", argv[0] );
+                return 1;
+            }
+            if (original.members > 1)
+            {
+                myprintf( "%s: a destination folder is needed for a cabinet of several files\n", argv[0] );
+                return 0;
+            }
+            strcpy( outfile_basename, original.name );
+        }
+#else
             outfile_basename[0] = 0;
             if (!SetupIterateCabinetA( infile, 0, set_outfile, outfile_basename ))
             {
                 myprintf( "%s: can't determine original name\n", argv[0] );
                 return 1;
             }
-            GetFullPathNameA( infile, sizeof(outfile), outfile, &basename_index );
+#endif
+            if (!full_path( infile, outfile, sizeof(outfile), &basename_index ))
+            {
+                myprintf( "%s: can't determine original name\n", argv[0] );
+                return 1;
+            }
             *basename_index = 0;
+#ifdef __LIBERNT__
+            if (!outfile_basename[0] || strlen( outfile ) + strlen( outfile_basename ) >= sizeof(outfile))
+            {
+                myprintf( "%s: can't determine original name\n", argv[0] );
+                return 1;
+            }
+#endif
             strcat( outfile, outfile_basename );
             break;
         case FILE_COMPRESSION_WINLZA:
+#ifdef __LIBERNT__
+            if (GetExpandedNameA( infile, outfile ) != 1)
+            {
+                myprintf( "%s: can't determine original name\n", argv[0] );
+                return 1;
+            }
+#else
             GetExpandedNameA( infile, outfile_basename );
+#endif
             break;
         default:
             myprintf( "%s: can't determine original\n", argv[0] );
             return 1;
         }
     }
-    else
-        GetFullPathNameA( argv[2], sizeof(outfile), outfile, NULL );
+    else if (!full_path( argv[2], outfile, sizeof(outfile), NULL ))
+    {
+        myprintf( "%s: the path is too long\n", argv[0] );
+        return 1;
+    }
 
     if (!lstrcmpiA( infile, outfile ))
     {

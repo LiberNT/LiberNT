@@ -62,7 +62,11 @@ static UINT WINAPI ExtCabCallback(PVOID Context, UINT Notification, UINT_PTR Par
             {
                 FILETIME ft;
                 SYSTEMTIME st;
+#ifdef __LIBERNT__
+                CHAR date[12], time[12], buf[4 * MAX_PATH];
+#else
                 CHAR date[12], time[12], buf[2 * MAX_PATH];
+#endif
                 int count;
                 DWORD dummy;
 
@@ -82,6 +86,13 @@ static UINT WINAPI ExtCabCallback(PVOID Context, UINT Notification, UINT_PTR Par
             }
             else
             {
+#ifdef __LIBERNT__
+                if (lstrlenW((LPCWSTR)Context) + lstrlenW(pInfo->NameInCabinet) >= MAX_PATH)
+                {
+                    WINE_ERR("The path of %s is too long\n", wine_dbgstr_w(pInfo->NameInCabinet));
+                    return FILEOP_SKIP;
+                }
+#endif
                 lstrcpyW(pInfo->FullTargetName, (LPCWSTR)Context);
                 lstrcatW(pInfo->FullTargetName, pInfo->NameInCabinet);
                 /* SetupIterateCabinet() doesn't create full path to target by itself,
@@ -274,8 +285,13 @@ int PASCAL wWinMain(HINSTANCE hInstance, HINSTANCE prev, LPWSTR cmdline, int sho
                 break;
             case 'L':
                 if ((i + 1) >= argc) return 0;
+#ifdef __LIBERNT__
+                if (GetFullPathNameW(argv[++i], MAX_PATH, path, NULL) - 1 >= MAX_PATH - 1)
+                    return 1;
+#else
                 if (!GetFullPathNameW(argv[++i], MAX_PATH, path, NULL))
                     return 0;
+#endif
                 break;
             case 'C':
             case 'E':
@@ -294,17 +310,31 @@ int PASCAL wWinMain(HINSTANCE hInstance, HINSTANCE prev, LPWSTR cmdline, int sho
     if (cmd == 'C')
     {
         if ((i + 1) != argc) return 0;
+#ifdef __LIBERNT__
+        if (GetFullPathNameW(argv[i], MAX_PATH, path, NULL) - 1 >= MAX_PATH - 1)
+            return 1;
+#else
         if (!GetFullPathNameW(argv[i], MAX_PATH, path, NULL))
             return 0;
+#endif
     }
     else if (!cmd)
         /* Use extraction by default if names of required files presents */
         cmd = i < argc ? 'E' : 'D';
 
+#ifdef __LIBERNT__
+    if (cmd == 'E' && !path[0] && GetCurrentDirectoryW(MAX_PATH, path) - 1 >= MAX_PATH - 1)
+        return 1;
+
+    if (lstrlenW(path) >= MAX_PATH - 1 && path[MAX_PATH - 2] != '\\')
+        return 1;
+    PathAddBackslashW(path);
+#else
     if (cmd == 'E' && !path[0])
         GetCurrentDirectoryW(MAX_PATH, path);
 
     PathAddBackslashW(path);
+#endif
 
     /* Execute the specified command */
     switch(cmd)
