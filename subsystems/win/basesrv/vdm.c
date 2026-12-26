@@ -1399,6 +1399,7 @@ CSR_API(BaseSrvGetVDMCurDirs)
     NTSTATUS Status;
     PBASE_GETSET_VDM_CURDIRS VDMCurrentDirsRequest = &((PBASE_API_MESSAGE)ApiMessage)->Data.VDMCurrentDirsRequest;
     PVDM_CONSOLE_RECORD ConsoleRecord;
+    ULONG BufferLength = VDMCurrentDirsRequest->cchCurDirs;
 
     /* Validate the output buffer */
     if (!CsrValidateMessageBuffer(ApiMessage,
@@ -1420,7 +1421,7 @@ CSR_API(BaseSrvGetVDMCurDirs)
     VDMCurrentDirsRequest->cchCurDirs = ConsoleRecord->CurDirsLength;
 
     /* Check if the buffer is large enough */
-    if (VDMCurrentDirsRequest->cchCurDirs < ConsoleRecord->CurDirsLength)
+    if (BufferLength < ConsoleRecord->CurDirsLength)
     {
         Status = STATUS_BUFFER_TOO_SMALL;
         goto Cleanup;
