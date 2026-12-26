@@ -68,7 +68,7 @@ static const unsigned int message_pointer_flags[] =
     /* 0x60 - 0x7f */
     SET(WM_STYLECHANGING) | SET(WM_STYLECHANGED),
     /* 0x80 - 0x9f */
-    SET(WM_NCCREATE) | SET(WM_NCCALCSIZE) | SET(WM_GETDLGCODE),
+    SET(WM_NCCREATE) | SET(WM_NCCALCSIZE) | SET(WM_GETDLGCODE) | SET(WM_KLUDGEMINRECT),
     /* 0xa0 - 0xbf */
     SET(EM_GETSEL) | SET(EM_GETRECT) | SET(EM_SETRECT) | SET(EM_SETRECTNP),
     /* 0xc0 - 0xdf */
@@ -111,7 +111,7 @@ static const unsigned int message_pointer_flags[] =
     /* 0x2c0 - 0x2df */
     0,
     /* 0x2e0 - 0x2ff */
-    0,
+    SET(WM_DPICHANGED),
     /* 0x300 - 0x31f */
     SET(WM_ASKCBFORMATNAME),
     /* 0x320 - 0x33f */
@@ -2625,6 +2625,8 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     if(!(Message = AllocateUserMessage(FALSE)))
     {
         ERR("Failed to allocate message\n");
+        if (lParamPacked != lParam)
+            ExFreePool((PVOID)lParamPacked);
         goto Cleanup; // Return FALSE
     }
 
@@ -2641,7 +2643,7 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     Message->CompletionCallback = CompletionCallback;
     Message->CompletionCallbackContext = CompletionCallbackContext;
     Message->HookMessage = MSQ_NORMAL;
-    Message->HasPackedLParam = (lParamBufferSize > 0);
+    Message->HasPackedLParam = (lParamPacked != lParam);
     Message->QS_Flags = QS_SENDMESSAGE;
     Message->flags = SMF_RECEIVERFREE;
 
