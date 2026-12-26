@@ -184,16 +184,28 @@ struct UsersPage : Page, ITreeListOwner
 
     void TLOnSelChanged(void) { Frame_UpdateCommandStates(); }
 
+    static BOOL SessionPresent(const UserRow& target)
+    {
+        Vec<UserRow>& users = Data::Users();
+        for (int i = 0; i < users.n; ++i)
+        {
+            if (users[i].sessionId == target.sessionId)
+                return lstrcmpW(users[i].user, target.user) == 0;
+        }
+        return FALSE;
+    }
+
     void DoDisconnect(UserRow* u)
     {
-        if (!u) return;
+        if (!u || !SessionPresent(*u)) return;
+        const UserRow target = *u;
         WCHAR body[256];
         StringCchPrintfW(body, _countof(body),
             L"%s's session will be disconnected and any unsaved work may be "
-            L"lost. Do you want to continue?", u->user);
+            L"lost. Do you want to continue?", target.user);
         ConfirmOpts o = { L"Disconnect user", body, L"Disconnect user",
                           L"Cancel", NULL, NULL, TRUE };
-        if (Dlg_Confirm(hwnd, o) && !Data::UserDisconnect(u->sessionId))
+        if (Dlg_Confirm(hwnd, o) && SessionPresent(target) && !Data::UserDisconnect(target.sessionId))
         {
             ConfirmOpts e = { L"Disconnect user",
                               L"The session could not be disconnected on this system.",
@@ -204,14 +216,15 @@ struct UsersPage : Page, ITreeListOwner
 
     void DoLogoff(UserRow* u)
     {
-        if (!u) return;
+        if (!u || !SessionPresent(*u)) return;
+        const UserRow target = *u;
         WCHAR body[256];
         StringCchPrintfW(body, _countof(body),
             L"%s's unsaved data might be lost if you sign them out. "
-            L"Do you want to continue?", u->user);
+            L"Do you want to continue?", target.user);
         ConfirmOpts o = { L"Sign out user", body, L"Sign out user",
                           L"Cancel", NULL, NULL, TRUE };
-        if (Dlg_Confirm(hwnd, o) && !Data::UserLogoff(u->sessionId))
+        if (Dlg_Confirm(hwnd, o) && SessionPresent(target) && !Data::UserLogoff(target.sessionId))
         {
             ConfirmOpts e = { L"Sign out user",
                               L"The session could not be signed out on this system.",
@@ -225,9 +238,11 @@ struct UsersPage : Page, ITreeListOwner
         UserRow* u = User(data);
         if (u)
         {
+            /* The menu dispatches timer messages that can replace the rows. */
+            UserRow target = *u;
             MItem items[] =
             {
-                { 1, IsExpanded(u->sessionId) ? L"Collapse" : L"Expand", 0, NULL, 0 },
+                { 1, IsExpanded(target.sessionId) ? L"Collapse" : L"Expand", 0, NULL, 0 },
                 { 0, NULL, MIF_SEP, NULL, 0 },
                 { 2, L"Disconnect", 0, NULL, 0 },
                 { 3, L"Sign out", 0, NULL, 0 },
@@ -236,11 +251,12 @@ struct UsersPage : Page, ITreeListOwner
             switch (cmd)
             {
             case 1:
-                SetExpanded(u->sessionId, !IsExpanded(u->sessionId));
+                if (!SessionPresent(target)) break;
+                SetExpanded(target.sessionId, !IsExpanded(target.sessionId));
                 Rebuild();
                 break;
-            case 2: DoDisconnect(u); break;
-            case 3: DoLogoff(u); break;
+            case 2: DoDisconnect(&target); break;
+            case 3: DoLogoff(&target); break;
             }
             return;
         }

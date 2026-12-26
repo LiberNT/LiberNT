@@ -123,6 +123,7 @@
 944 stdcall RtlGetFunctionTableListHead() ChpeRtlGetFunctionTableListHead
 947 stdcall RtlGetLastNtStatus() ChpeRtlGetLastNtStatus
 948 stdcall RtlGetLastWin32Error() ChpeRtlGetLastWin32Error
+2065 stdcall -version=0x601+ RtlSetSearchPathMode(long) ChpeRtlSetSearchPathMode
 927 stdcall RtlGetCurrentProcessorNumber() ChpeRtlGetCurrentProcessorNumber
 928 stdcall -version=0x601+ RtlGetCurrentProcessorNumberEx(ptr) ChpeRtlGetCurrentProcessorNumberEx
 961 stdcall -version=0x600+ RtlGetProductInfo(long long long long ptr) ChpeRtlGetProductInfo

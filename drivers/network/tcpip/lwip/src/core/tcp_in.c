@@ -423,11 +423,12 @@ tcp_input(struct pbuf *p, struct netif *inp)
 
     /* If there is data which was previously "refused" by upper layer */
     if (pcb->refused_data != NULL) {
-      if ((tcp_process_refused_data(pcb) == ERR_ABRT) ||
+      err = tcp_process_refused_data(pcb);
+      if ((err == ERR_ABRT) ||
           ((pcb->refused_data != NULL) && (tcplen > 0))) {
-        /* pcb has been aborted or refused data is still refused and the new
-           segment contains data */
-        if (pcb->rcv_ann_wnd == 0) {
+        /* pcb has been aborted and is gone, or refused data is still refused
+           and the new segment contains data */
+        if ((err != ERR_ABRT) && (pcb->rcv_ann_wnd == 0)) {
           /* this is a zero-window probe, we respond to it with current RCV.NXT
           and drop the data segment */
           tcp_send_empty_ack(pcb);
@@ -481,6 +482,10 @@ tcp_input(struct pbuf *p, struct netif *inp)
 #endif
             TCP_EVENT_SENT(pcb, (u16_t)acked16, err);
             if (err == ERR_ABRT) {
+              /* The receive callback has not taken the data over yet */
+              if (recv_data != NULL) {
+                pbuf_free(recv_data);
+              }
               goto aborted;
             }
           }

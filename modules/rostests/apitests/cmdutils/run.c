@@ -88,17 +88,36 @@ FinishTool(PPROCESS_INFORMATION Process)
     return Result;
 }
 
-DWORD
-RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
+static DWORD
+RunToolWithStdinFlags(PCWSTR Tool, PCWSTR Arguments, HANDLE Input, DWORD Flags)
 {
     HANDLE Out = CreateStream(NULL), Error = CreateStream(NULL);
     PROCESS_INFORMATION Process;
     DWORD Result = MAXDWORD;
 
-    if (StartTool(Tool, Arguments, Input, Out, Error, CREATE_NO_WINDOW, &Process))
+    if (StartTool(Tool, Arguments, Input, Out, Error, Flags, &Process))
         Result = FinishTool(&Process);
     OutputLength = ReadStream(Out, Output, sizeof(Output));
     ReadStream(Error, Errors, sizeof(Errors));
+    return Result;
+}
+
+DWORD
+RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
+{
+    return RunToolWithStdinFlags(Tool, Arguments, Input, CREATE_NO_WINDOW);
+}
+
+DWORD
+RunToolBytesWithFlags(PCWSTR Tool, const VOID *Input, DWORD Size, DWORD Flags)
+{
+    HANDLE In = CreateStreamBytes(Input, Size);
+    DWORD Result;
+
+    if (In == INVALID_HANDLE_VALUE)
+        return MAXDWORD;
+    Result = RunToolWithStdinFlags(Tool, L"", In, Flags);
+    CloseHandle(In);
     return Result;
 }
 
@@ -623,5 +642,55 @@ CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count)
         Shown[To] = 0;
         ok(!strcmp(Errors, Tests[Index].Errors), "closed %lu: %ls %ls reported '%s'\n", Index, Tool,
            Tests[Index].Arguments, Shown);
+    }
+}
+
+VOID
+CheckRedirectedInput(PCWSTR Tool, const REDIRECT_TEST *Tests, ULONG Count)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    ULONG Index;
+    DWORD Written, Result;
+    HANDLE Read, Write;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const REDIRECT_TEST *Test = &Tests[Index];
+
+        if (!CreatePipe(&Read, &Write, &Security, Test->Size))
+        {
+            ok(FALSE, "Cannot create pipe for %ls: %lu\n", Tool, GetLastError());
+            return;
+        }
+        if (Test->Size && (!WriteFile(Write, Test->Input, Test->Size, &Written, NULL) || Written != Test->Size))
+        {
+            ok(FALSE, "Cannot write pipe for %ls: %lu\n", Tool, GetLastError());
+            CloseHandle(Write);
+            CloseHandle(Read);
+            return;
+        }
+        CloseHandle(Write);
+        Result = RunToolWithStdin(Tool, Test->Arguments, Read);
+        CloseHandle(Read);
+        ok(Result == Test->PipeResult, "%lu: %ls pipe returned %lu, expected %lu\n", Index, Tool, Result, Test->PipeResult);
+        if (Test->PipeErrors && !IsEnglish())
+            ok(Errors[0], "%lu: %ls pipe did not report an error\n", Index, Tool);
+        else
+            ok(!strcmp(Errors, Test->PipeErrors ? Test->PipeErrors : ""), "%lu: %ls pipe reported '%s'\n", Index, Tool, Errors);
+        ok(OutputLength == strlen(Test->PipeOutput) && !memcmp(Output, Test->PipeOutput, OutputLength),
+           "%lu: %ls pipe wrote %lu bytes '%s', expected '%s'\n", Index, Tool, OutputLength, Output, Test->PipeOutput);
+
+        Read = CreateStreamBytes(Test->Input, Test->Size);
+        if (Read == INVALID_HANDLE_VALUE)
+        {
+            ok(FALSE, "Cannot create file for %ls: %lu\n", Tool, GetLastError());
+            return;
+        }
+        Result = RunToolWithStdin(Tool, Test->Arguments, Read);
+        CloseHandle(Read);
+        ok(Result == Test->FileResult, "%lu: %ls file returned %lu, expected %lu\n", Index, Tool, Result, Test->FileResult);
+        ok(!Errors[0], "%lu: %ls file reported '%s'\n", Index, Tool, Errors);
+        ok(OutputLength == strlen(Test->FileOutput) && !memcmp(Output, Test->FileOutput, OutputLength),
+           "%lu: %ls file wrote %lu bytes '%s', expected '%s'\n", Index, Tool, OutputLength, Output, Test->FileOutput);
     }
 }

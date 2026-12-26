@@ -82,7 +82,7 @@ BEGIN
     IDS_DEV_FAILED_INSTALL "這個裝置的驅動程式尚未安裝。"
     IDS_DEV_HARDWARE_DISABLED "這個裝置已停用，因為該裝置的 BIOS 沒有給它任何資源。"
     IDS_DEV_CANT_SHARE_IRQ "這個裝置正在使用另一個裝置使用中的插斷請求（IRQ）資源。\n您必須更改衝突的設定，或刪除造成衝突的真實模式驅動程式。"
-    IDS_DEV_FAILED_ADD "This device is not working properly because LiberNT cannot load the drivers required for this device."
+    IDS_DEV_FAILED_ADD "這個裝置無法正常運作，因為 LiberNT 無法載入這個裝置所需的驅動程式。"
     IDS_DEV_DISABLED_SERVICE "LiberNT 無法安裝這個裝置的驅動程式，因為它不能訪問已安裝檔案的驅動器或網路上的位置。"
     IDS_DEV_TRANSLATION_FAILED "這個裝置沒有對其驅動程式回應。"
     IDS_DEV_NO_SOFTCONFIG "LiberNT 無法判定這個裝置的設定值。請參考隨這個裝置附送的檔案，使用資源索引標籤來進行設定。"
@@ -97,7 +97,7 @@ BEGIN
     IDS_DEV_FAILED_POST_START "LiberNT 已停止這個裝置，因為它發生了問題。"
     IDS_DEV_HALTED "有應用程式或服務關閉了這個硬體裝置。"
     IDS_DEV_PHANTOM "這個硬體裝置目前未連接到電腦。"
-    IDS_DEV_PHANTOM_RESOLUTION "To fix this problem, reconnect this hardware device to the computer."
+    IDS_DEV_PHANTOM_RESOLUTION "若要修正這個問題，請將此硬體裝置重新連線至電腦。"
     IDS_DEV_SYSTEM_SHUTDOWN "LiberNT 無法存取這個硬體裝置，因為作業系統正在關閉。"
     IDS_DEV_HELD_FOR_EJECT "LiberNT 無法使用這個硬體裝置，因為它已準備安全移除，但尚未從電腦拔除。"
     IDS_DEV_DRIVER_BLOCKED "這個裝置的軟體已經被阻止啟動，因為它已知會在 LiberNT 出現問題。 請與硬體供應商聯繫並取得新的驅動程式。"
@@ -325,11 +325,11 @@ END
 
 STRINGTABLE
 BEGIN
-  IDS_TYPE_MEMORY           "Memory"
-  IDS_TYPE_PORT             "Input/output (IO)"
-  IDS_TYPE_DMA              "Direct Memory Access (DMA)"
-  IDS_TYPE_IRQ              "Interrupt request (IRQ)"
-  IDS_TYPE_LARGEMEMORY      "Large Memory"
+  IDS_TYPE_MEMORY           "記憶體"
+  IDS_TYPE_PORT             "輸入/輸出 (IO)"
+  IDS_TYPE_DMA              "直接記憶體存取 (DMA)"
+  IDS_TYPE_IRQ              "中斷要求 (IRQ)"
+  IDS_TYPE_LARGEMEMORY      "大型記憶體"
 END
 
 /* Hints */

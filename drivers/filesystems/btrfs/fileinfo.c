@@ -325,12 +325,9 @@ BtrfsSetBasicInformation(
     if (Fcb->Volume) return STATUS_INVALID_PARAMETER;
     if ((Info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !Fcb->Directory) return STATUS_INVALID_PARAMETER;
     if ((Info->FileAttributes & FILE_ATTRIBUTE_TEMPORARY) && Fcb->Directory) return STATUS_INVALID_PARAMETER;
-    if (Info->CreationTime.QuadPart <= 0 && Info->LastAccessTime.QuadPart <= 0 &&
-        Info->LastWriteTime.QuadPart <= 0 && Info->ChangeTime.QuadPart <= 0)
-    {
-        /* TODO: DOS attributes are not stored on the volume */
-        return STATUS_SUCCESS;
-    }
+    if (Info->FileAttributes == 0 && Info->CreationTime.QuadPart <= 0 &&
+        Info->LastAccessTime.QuadPart <= 0 && Info->LastWriteTime.QuadPart <= 0 &&
+        Info->ChangeTime.QuadPart <= 0) return STATUS_SUCCESS;
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
 
@@ -338,6 +335,9 @@ BtrfsSetBasicInformation(
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
     if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
+    if (NT_SUCCESS(Status) && Info->FileAttributes &&
+        ((Info->FileAttributes ^ Fcb->Attributes) & FILE_ATTRIBUTE_ARCHIVE))
+        Status = BtrfsWriteArchive(Fcb, BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_ARCHIVE));
     if (NT_SUCCESS(Status))
     {
         if (Info->CreationTime.QuadPart > 0) Item.CreateTime = BtrfsFromNtTime(Info->CreationTime);
@@ -354,6 +354,9 @@ BtrfsSetBasicInformation(
     if (NT_SUCCESS(Status))
     {
         Fcb->InodeItem = Item;
+        if (Info->FileAttributes)
+            Fcb->Attributes = (Fcb->Attributes & ~FILE_ATTRIBUTE_ARCHIVE) |
+                              (Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
         if (Info->LastWriteTime.QuadPart > 0) Fcb->Modified = FALSE;
     }
     return Status;
@@ -675,7 +678,8 @@ BtrfsRenameOrLink(
     Ccb->AllocatedName = FullName.Buffer;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
-    Fcb->Attributes = BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL);
+    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~FILE_ATTRIBUTE_ARCHIVE) |
+                      (Fcb->Attributes & FILE_ATTRIBUTE_ARCHIVE);
     return STATUS_SUCCESS;
 }
 

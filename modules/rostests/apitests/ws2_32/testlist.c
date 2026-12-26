@@ -20,6 +20,7 @@ extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
+extern void func_SocketTimeouts(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -39,6 +40,7 @@ extern void func_getnameinfo(void);
 extern void func_getservbyname(void);
 extern void func_getservbyport(void);
 extern void func_ioctlsocket(void);
+extern void func_memory(void);
 extern void func_nonblocking(void);
 extern void func_nostartup(void);
 extern void func_open_osfhandle(void);
@@ -86,6 +88,7 @@ const struct test winetest_testlist[] =
     { "AcceptNullAddress", func_AcceptNullAddress },
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
+    { "SocketTimeouts", func_SocketTimeouts },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
@@ -105,6 +108,7 @@ const struct test winetest_testlist[] =
     { "getservbyname", func_getservbyname },
     { "getservbyport", func_getservbyport },
     { "ioctlsocket", func_ioctlsocket },
+    { "memory", func_memory },
     { "nonblocking", func_nonblocking },
     { "nostartup", func_nostartup },
     { "open_osfhandle", func_open_osfhandle },

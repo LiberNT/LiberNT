@@ -483,6 +483,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT-Update"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT sucht nach einer neueren Version."
     IDS_UPDATE_CHECKING "Es wird nach Updates gesucht..."
+    IDS_UPDATE_UNKNOWNBUILD "LiberNT kann nicht nach Updates suchen, weil die installierte Buildnummer unbekannt ist."
     IDS_UPDATE_UPTODATE "LiberNT ist auf dem neuesten Stand (Build %lu)."
     IDS_UPDATE_CHECKFAILED "LiberNT konnte nicht nach Updates suchen (Fehler 0x%08lx). Überprüfen Sie die Netzwerkverbindung, und versuchen Sie es später erneut."
     IDS_UPDATE_TITLE "Ein LiberNT-Update ist verfügbar"

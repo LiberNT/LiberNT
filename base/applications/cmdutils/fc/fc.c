@@ -537,7 +537,10 @@ NextCharacter(PFC_FILE File, PWCHAR Character)
     if (File->Unicode)
     {
         if (!NextByte(File, &High))
-            return FALSE;
+        {
+            *Character = UNICODE_NULL;
+            return !File->Failed;
+        }
         *Character = (WCHAR)(Low | (High << 8));
         return TRUE;
     }
@@ -570,6 +573,11 @@ ReadPiece(PFC_OPTIONS Options, PFC_FILE File, size_t *Length)
 
     while (Used < FC_LINE_LIMIT && NextCharacter(File, &Character))
     {
+        if (!Any && !File->Number && File->Unicode && Character == 0xFEFF)
+        {
+            Any = TRUE;
+            continue;
+        }
         Any = TRUE;
         if (Character == L'\n' || Character == UNICODE_NULL)
             break;
@@ -611,25 +619,39 @@ Duplicate(PCWSTR Text, size_t Length)
     return Copy;
 }
 
-/* Each run of blanks is kept as its last blank, and blanks at the start and the end are dropped. */
-static PWSTR
-Compress(PCWSTR Text)
+static BOOL
+IsTextSpace(WCHAR Character)
 {
-    PWSTR Key = malloc((wcslen(Text) + 1) * sizeof(WCHAR));
-    size_t Used = 0;
+    WORD Type;
 
-    if (!Key)
-        return NULL;
-    while (IsBlank(*Text))
-        ++Text;
+    if (Character < 0x80)
+        return Character == L' ' || (Character >= L'\t' && Character <= L'\r');
+    if (Character == 0x180E)
+        return TRUE;
+    return Character != 0x0085 &&
+           GetStringTypeW(CT_CTYPE1, &Character, 1, &Type) && (Type & C1_SPACE);
+}
+
+static size_t
+Compress(PCWSTR Text, PWSTR Key)
+{
+    size_t Used = 0;
+    WCHAR Space = UNICODE_NULL;
+
     for (; *Text; ++Text)
     {
-        if (IsBlank(*Text) && (IsBlank(Text[1]) || !Text[1]))
+        if (IsTextSpace(*Text))
+        {
+            Space = *Text;
             continue;
+        }
+        if (Used && Space)
+            Key[Used++] = Space;
         Key[Used++] = *Text;
+        Space = UNICODE_NULL;
     }
     Key[Used] = UNICODE_NULL;
-    return Key;
+    return Used;
 }
 
 static VOID
@@ -644,24 +666,33 @@ FreeLine(PFC_LINE Line)
 }
 
 static PFC_LINE
-ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
+ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory, PULONG Remaining)
 {
     PFC_LINE Line;
-    size_t Length;
+    WCHAR Key[FC_LINE_LIMIT + 1];
+    size_t Length, KeyLength = 0;
+    BOOL IgnoreWhitespace = (Options->Seen & FC_SEEN_W) != 0;
 
-    if (!ReadPiece(Options, File, &Length))
-        return NULL;
+    do
+    {
+        if (!*Remaining || !ReadPiece(Options, File, &Length))
+            return NULL;
+        --*Remaining;
+        ++File->Number;
+        if (IgnoreWhitespace)
+            KeyLength = Compress(Raw, Key);
+    } while (IgnoreWhitespace && !KeyLength);
     Line = calloc(1, sizeof(*Line));
     if (!Line)
     {
         *NoMemory = TRUE;
         return NULL;
     }
-    Line->Number = ++File->Number;
+    Line->Number = File->Number;
     Line->Text = Duplicate(Raw, Length);
     Line->Key = Line->Text;
-    if (Line->Text && (Options->Seen & FC_SEEN_W))
-        Line->Key = Compress(Line->Text);
+    if (Line->Text && IgnoreWhitespace)
+        Line->Key = Duplicate(Key, KeyLength);
     else if (Line->Text && (Options->Seen & FC_SEEN_C))
         Line->Key = Duplicate(Line->Text, wcslen(Line->Text));
     if (!Line->Text || !Line->Key)
@@ -678,9 +709,11 @@ ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 static BOOL
 FillLines(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 {
-    while (File->Count < (ULONG)Options->Buffer)
+    ULONG Remaining = (ULONG)Options->Buffer - File->Count;
+
+    while (Remaining)
     {
-        PFC_LINE Line = ReadLine(Options, File, NoMemory);
+        PFC_LINE Line = ReadLine(Options, File, NoMemory, &Remaining);
 
         if (!Line)
             return !*NoMemory;
@@ -797,6 +830,7 @@ static int
 CompareText(PFC_OPTIONS Options)
 {
     BOOL Different = FALSE, NoMemory = FALSE;
+    BOOL IgnoreWhitespace = (Options->Seen & FC_SEEN_W) != 0;
     ULONG Matched, Index1, Index2;
 
     for (;;)
@@ -814,15 +848,20 @@ CompareText(PFC_OPTIONS Options)
         {
             DropLines(&Files[0], Matched);
             DropLines(&Files[1], Matched);
-            continue;
+            if (!IgnoreWhitespace || (!Files[0].Count && !Files[1].Count))
+                continue;
+            Matched = 0;
         }
         Different = TRUE;
         if (Matched)
         {
             DropLines(&Files[0], Matched - 1);
             DropLines(&Files[1], Matched - 1);
-            if (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory))
-                break;
+        }
+        if ((Matched || IgnoreWhitespace) &&
+            (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory)))
+        {
+            break;
         }
         if (FindResync(Options, &Index1, &Index2))
         {
@@ -938,13 +977,6 @@ OpenSide(PFC_FILE File, PCWSTR Path, PCWSTR Shown, BOOL Unicode)
     return FALSE;
 }
 
-static VOID
-SkipByteOrderMark(PFC_FILE File)
-{
-    if (Fill(File) && File->Filled >= 2 && File->Buffer[0] == 0xFF && File->Buffer[1] == 0xFE)
-        File->Used = 2;
-}
-
 static int
 CompareOpened(PFC_OPTIONS Options, BOOL Binary)
 {
@@ -965,8 +997,6 @@ CompareOpened(PFC_OPTIONS Options, BOOL Binary)
             Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
             return FC_ERROR;
         }
-        if (Files[Index].Unicode)
-            SkipByteOrderMark(&Files[Index]);
     }
     return CompareText(Options);
 }

@@ -8,6 +8,12 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_dtest.c
     math/_dpcomp.c
     math/_dnorm.c
+    math/_dpoly.c
+    math/_dscale.c
+    math/_dsin.c
+    math/_dlog.c
+    math/_dunscale.c
+    math/_d_int.c
     math/_fdclass.c
     math/_fdsign.c
     math/_fdtest.c
@@ -24,6 +30,7 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/fmin.c
     math/labs.c
     math/nextafter.c
+    math/nan.c
     math/nextafterf.c
     math/nexttowardf.c
     math/scalbn.c
@@ -47,6 +54,7 @@ if(ARCH STREQUAL "i386")
         math/i386/libm_sse2.c
         math/i386/set_statfp.c
         math/libm_sse2/_handle_error.c
+        math/libm_sse2/fma3_available.c
         math/libm_sse2/acos.c
         math/libm_sse2/asin.c
         math/libm_sse2/atan.c
@@ -328,6 +336,21 @@ list(APPEND CRT_MATH_SOURCE
     math/powf.c
 )
 list(REMOVE_DUPLICATES CRT_MATH_SOURCE)
+
+if(ARCH STREQUAL "amd64")
+    set(fma_use_runtime_fma3_precedence "1")
+    set(fma_hardware_absent_nan_unquieted "1")
+else()
+    set(fma_use_runtime_fma3_precedence "0")
+    set(fma_hardware_absent_nan_unquieted "0")
+endif()
+if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
+    set(fma_use_fma3_hardware_state "1")
+else()
+    set(fma_use_fma3_hardware_state "0")
+endif()
+set_source_files_properties(math/fma.c math/fmaf.c
+    PROPERTIES COMPILE_DEFINITIONS "FMA_USE_RUNTIME_FMA3_PRECEDENCE=${fma_use_runtime_fma3_precedence};FMA_USE_FMA3_HARDWARE_STATE=${fma_use_fma3_hardware_state};FMA_HARDWARE_ABSENT_NAN_UNQUIETED=${fma_hardware_absent_nan_unquieted}")
 
 list(APPEND CRT_MATH_ASM_SOURCE
     ${LIBCNTPR_MATH_ASM_SOURCE}

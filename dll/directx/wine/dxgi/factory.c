@@ -426,6 +426,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
 
     if (!dxgi_validate_swapchain_desc(desc))
         return DXGI_ERROR_INVALID_CALL;
+#ifdef __LIBERNT__
+    if (desc->Scaling == DXGI_SCALING_ASPECT_RATIO_STRETCH || desc->AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED
+            || desc->AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+    {
+        WARN("Scaling %#x or alpha mode %#x requires a composition swapchain.\n", desc->Scaling, desc->AlphaMode);
+        return DXGI_ERROR_INVALID_CALL;
+    }
+#endif
 
     if (!fullscreen_desc || !dxgi_validate_swapchain_fullscreen_desc(fullscreen_desc))
     {

@@ -11,13 +11,19 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 STRINGTABLE
 BEGIN
     IDS_HELP "显示或者修改文件的访问控制表\n\n\
-CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
+CACLS filename [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]]\n\
                [/P user:perm [...]] [/D user [...]]\n\
    filename      显示访问控制表。\n\
    /T            更改当前目录及其所有子目录中\n\
                  指定文件的 ACL。\n\
    /E            编辑访问控制表而不替换。\n\
    /C            在出现拒绝访问错误时继续。\n\
+   /M            对装载在文件夹中的卷进行操作。\n\
+   /L            对符号链接本身而不是其目标进行操作。\n\
+   /S            以 SDDL 字符串显示 ACL。\n\
+   /S:SDDL       用 SDDL 字符串中的 ACL 替换现有 ACL\n\
+                 （不能与 /E, /G, /R, /P, /D 一起使用）。\n\
    /G user:perm  赋予指定用户访问权限。\n\
                  perm 可以是：R  读取\n\
                               W  写入\n\
@@ -39,18 +45,20 @@ CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
    OI - 对象继承。\n\
         ACE 会由文件继承。\n\
    IO - 只继承。\n\
-        ACE 不适用于当前文件/目录。\n"
+        ACE 不适用于当前文件/目录。\n\
+   NP - 不传播。\n\
+        只有直接子项继承 ACE。\n\
+   ID - 已继承。\n\
+        ACE 来自父目录。\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
-    IDS_SPECIAL_ACCESS "(special access:)"
+    IDS_SPECIAL_ACCESS "(特殊访问:)"
     IDS_GENERIC_READ "GENERIC_READ"
     IDS_GENERIC_WRITE "GENERIC_WRITE"
     IDS_GENERIC_EXECUTE "GENERIC_EXECUTE"
@@ -77,4 +85,12 @@ CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<找不到帐户域>"
+    IDS_NO_ACL "未设置权限。所有用户都具有完全控制权限。"
+    IDS_PROCESSED_FILE "处理的文件: "
+    IDS_PROCESSED_DIR "处理的目录: "
+    IDS_ARE_YOU_SURE "是否确定(Y/N)?"
+    IDS_INVALID_ARGUMENTS "参数无效。"
 END

@@ -143,25 +143,25 @@ END
 
 IDD_SELECTDRIVERPAGE DIALOGEX 0, 0, 317, 143
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "Add Hardware Wizard"
+CAPTION "添加硬件向导"
 FONT 8, "MS Shell Dlg"
 BEGIN
     ICON "", IDC_SELDRVICON, 14, 8, 20, 20
-    LTEXT "Select the manufacturer and model of your hardware device and then click Next. If you have a disk that contains the driver you want to install, click Have Disk.", IDC_STATUSTEXT, 44, 8, 266, 26
+    LTEXT "选择您的硬件设备的制造商和型号，然后单击“下一步”。如果您有包含要安装的驱动程序的磁盘，请单击“从磁盘安装”。", IDC_STATUSTEXT, 44, 8, 266, 26
     CONTROL "", IDC_MFGLIST, "SysListView32", WS_BORDER | WS_GROUP | WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING, 7, 40, 112, 76
     CONTROL "", IDC_MODELLIST, "SysListView32", WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | LVS_SHAREIMAGELISTS, 125, 40, 185, 76
-    PUSHBUTTON "&Have Disk...", IDC_HAVEDISK, 240, 122, 70, 14
+    PUSHBUTTON "从磁盘安装(&H)...", IDC_HAVEDISK, 240, 122, 70, 14
 END
 
 IDD_READYPAGE DIALOGEX 0, 0, 317, 143
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "Add Hardware Wizard"
+CAPTION "添加硬件向导"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "Hardware to install:", -1, 21, 8, 275, 8
+    LTEXT "要安装的硬件：", -1, 21, 8, 275, 8
     ICON "", IDC_READYICON, 28, 24, 20, 20
     LTEXT "", IDC_READYDEVICE, 58, 30, 238, 8, SS_NOPREFIX
-    LTEXT "To start installing your new hardware, click Next.", IDC_STATUSTEXT, 21, 60, 275, 8
+    LTEXT "要开始安装您的新硬件，请单击“下一步”。", IDC_STATUSTEXT, 21, 60, 275, 8
 END
 
 STRINGTABLE
@@ -174,14 +174,14 @@ BEGIN
     IDS_PROBELISTTITLE "以下硬件已安装在您的计算机上"
     IDS_ADDNEWDEVICE "添加新硬件设备"
     IDS_SELECTWAYTITLE "此向导可以帮助您安装其它硬件"
-    IDS_NOTFOUNDTITLE "The wizard did not find any new hardware on your computer"
-    IDS_NOTFOUNDTEXT "If you know the specific hardware model you want to install, click Next to select it from a list."
-    IDS_FOUNDTITLE "The wizard found the following hardware on your computer"
-    IDS_SELECTDRIVERTITLE "Select the device driver you want to install for this hardware."
-    IDS_READYTITLE "The wizard is ready to install your hardware"
-    IDS_SHOWALLDEVICES "Show All Devices"
-    IDS_MANUFACTURER "Manufacturer"
-    IDS_MODEL "Model"
-    IDS_INFFILTER "Setup Information (*.inf)"
+    IDS_NOTFOUNDTITLE "向导在您的计算机上未找到任何新硬件"
+    IDS_NOTFOUNDTEXT "如果您知道要安装的特定硬件型号，请单击“下一步”从列表中选择它。"
+    IDS_FOUNDTITLE "向导在您的计算机上找到了下列硬件"
+    IDS_SELECTDRIVERTITLE "选择要为此硬件安装的设备驱动程序。"
+    IDS_READYTITLE "向导已准备好安装您的硬件"
+    IDS_SHOWALLDEVICES "显示所有设备"
+    IDS_MANUFACTURER "制造商"
+    IDS_MODEL "型号"
+    IDS_INFFILTER "安装信息 (*.inf)"
     IDS_HDTYPESTITLE "从以下列表，选择要安装的硬件类型"
 END

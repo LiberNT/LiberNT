@@ -96,6 +96,7 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
     ShellExecuteUrlExe.cpp

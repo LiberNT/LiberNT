@@ -417,6 +417,10 @@ Ext4SetBasicInformation(
         BOOLEAN ReadOnly = BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_READONLY);
         BOOLEAN IsReadOnly = (Attr.Mode & 0222) == 0;
 
+        Attr.ArchiveCleared = !(Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
+        if (Fcb->ArchiveDirty || Attr.ArchiveCleared != Fcb->Attr.ArchiveCleared)
+            Mask |= E4_SET_ARCHIVE;
+
         /* The read-only attribute stands for a file nobody may write; clearing it lets the owner write again */
         if (ReadOnly != IsReadOnly)
         {
@@ -432,6 +436,7 @@ Ext4SetBasicInformation(
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Mask & E4_SET_MODIFY) Fcb->TimesDirty = FALSE;
+    if (Mask & E4_SET_ARCHIVE) Fcb->ArchiveDirty = FALSE;
     Ext4MarkCoreDirty(Vcb);
     Status = Ext4RefreshFcb(Fcb);
     Ext4NotifyChange(Vcb, &Ccb->FullName, FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_ACTION_MODIFIED);

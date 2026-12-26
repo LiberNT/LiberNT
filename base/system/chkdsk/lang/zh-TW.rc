@@ -36,5 +36,5 @@ BEGIN
     IDS_NO_CURRENT_DIR "無法獲得目前的目錄。錯誤碼: "
     IDS_NO_QUERY_VOL "無法查詢磁碟區。錯誤碼: "
     IDS_VOLUME_IN_USE_PROC "Chkdsk 無法執行，因為該磁碟區正被另一個處理程序所使用。\n\n"
-    IDS_RUN_AGAIN "It may be possible to fix this by running chkdsk again.\n\n"
+    IDS_RUN_AGAIN "再次執行 chkdsk 也許可以修正此問題。\n\n"
 END
