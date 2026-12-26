@@ -2388,6 +2388,7 @@ struct _DXGKRNL_PROCESS
     D3DGPU_VIRTUAL_ADDRESS      LastBindingTablePoolBase;
     FAST_MUTEX                  GpuVaLock;
     ULONG                       GpuVaRangeCount;
+    ULONG                       GpuVaRangeLimit;
 
     /*
      * Total bytes of GPU VA space reserved or mapped by this process.

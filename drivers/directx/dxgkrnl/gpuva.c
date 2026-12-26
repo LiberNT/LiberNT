@@ -74,10 +74,12 @@ GpuVaPteAddress(
     return Address >> PAGE_SHIFT;
 }
 
-/* A fixed per-process node cap bounds user-controlled NonPagedPool growth.
+/* A per-process node cap bounds user-controlled NonPagedPool growth to 1/64 of
+ * installed RAM, between 16384 and 1048576 nodes.
  * Validation is serialized by GpuVaLock; clone/replacement amplification is
  * separately bounded to at most three capped lists plus two split nodes. */
-#define GPUVA_MAX_PROCESS_RANGES    16384UL
+#define GPUVA_MIN_PROCESS_RANGES    16384UL
+#define GPUVA_MAX_PROCESS_RANGES    1048576UL
 
 /* Residency references, paging packets, and allocation destruction now share
  * one completion-driven state machine (paging.c). */
@@ -473,6 +475,9 @@ GpuVaInitializeRanges(
     RtlZeroMemory(&Process->GpuVaLowestGap, sizeof(Process->GpuVaLowestGap));
     RtlZeroMemory(Process->GpuVaGapTrees, sizeof(Process->GpuVaGapTrees));
     Process->GpuVaRangeCount = 0;
+    Process->GpuVaRangeLimit = (ULONG)min(GPUVA_MAX_PROCESS_RANGES,
+        max(GPUVA_MIN_PROCESS_RANGES,
+            ((ULONGLONG)SharedUserData->NumberOfPhysicalPages << PAGE_SHIFT) / 64 / sizeof(DXGKRNL_GPUVA_RANGE)));
     GpuVaJoinGap(Process, &Process->GpuVaRangeList, &Process->GpuVaRangeList);
 }
 
@@ -774,7 +779,7 @@ GpuVaSpanFits(
     Count = Process->GpuVaRangeCount - ReplacedCount;
     for (Entry = ListHead->Flink; Entry != ListHead; Entry = Entry->Flink)
     {
-        if (Count >= GPUVA_MAX_PROCESS_RANGES)
+        if (Count >= Process->GpuVaRangeLimit)
             return FALSE;
         Count++;
     }
@@ -1258,7 +1263,7 @@ GpuVaApplyMapOperation(
             AllocationSize = Size;
         if (AllocationSize > Size || Size % AllocationSize != 0)
             return STATUS_INVALID_PARAMETER;
-        if (Size / AllocationSize > GPUVA_MAX_PROCESS_RANGES)
+        if (Size / AllocationSize > Process->GpuVaRangeLimit)
             return STATUS_QUOTA_EXCEEDED;
         if (AllocationHandle == 0 || AllocationOffset > MAXULONGLONG - AllocationSize)
             return STATUS_INVALID_PARAMETER;
@@ -4363,7 +4368,7 @@ DxgkGpuVaReserve(
 
     ExAcquireFastMutex(&Process->GpuVaLock);
 
-    if (Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
+    if (Process->GpuVaRangeCount >= Process->GpuVaRangeLimit)
     {
         ExReleaseFastMutex(&Process->GpuVaLock);
         GpuVaFreeRange(Range);
@@ -5463,7 +5468,7 @@ DxgkGpuVaMap(
          (Allocation->Size & GPUVA_PAGE_MASK) != 0))
         return STATUS_INVALID_PARAMETER;
     if (Allocation != NULL &&
-        (SizeInBytes - 1) / (Allocation->Size - AllocationOffset) >= GPUVA_MAX_PROCESS_RANGES)
+        (SizeInBytes - 1) / (Allocation->Size - AllocationOffset) >= Process->GpuVaRangeLimit)
         return STATUS_QUOTA_EXCEEDED;
 
     *OutAddress = 0;
@@ -5614,8 +5619,9 @@ DxgkGpuVaMap(
                                        AllocationOffset, ActualAddress, SizeInBytes,
                                        ActualAddress, SizeInBytes, Protection,
                                        DriverProtection, &RangeCount);
+        ASSERT(Process->GpuVaRangeCount <= Process->GpuVaRangeLimit);
         if (NT_SUCCESS(Status) &&
-            RangeCount > GPUVA_MAX_PROCESS_RANGES - Process->GpuVaRangeCount)
+            RangeCount > Process->GpuVaRangeLimit - Process->GpuVaRangeCount)
             Status = STATUS_QUOTA_EXCEEDED;
         if (NT_SUCCESS(Status))
         {
@@ -5770,7 +5776,7 @@ DxgkGpuVaMapFencePage(
 
     ExAcquireFastMutex(&Process->GpuVaLock);
 
-    if (Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
+    if (Process->GpuVaRangeCount >= Process->GpuVaRangeLimit)
     {
         ExReleaseFastMutex(&Process->GpuVaLock);
         GpuVaFreeRange(Range);
@@ -7581,7 +7587,7 @@ DxgkGpuVaReserveDriverRange(
         return STATUS_NO_MEMORY;
 
     ExAcquireFastMutex(&Process->GpuVaLock);
-    if (Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
+    if (Process->GpuVaRangeCount >= Process->GpuVaRangeLimit)
     {
         ExReleaseFastMutex(&Process->GpuVaLock);
         GpuVaFreeRange(Range);
