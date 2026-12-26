@@ -18,6 +18,11 @@ HKCU,"Keyboard Layout\Toggle","Hotkey",0x00000000,"1"
 HKCU,"Keyboard Layout\Toggle","Language Hotkey",0x00000000,"1"
 HKCU,"Keyboard Layout\Toggle","Layout Hotkey",0x00000000,"2"
 
+; The time service is started by hand only. The live session keeps the UTC placeholder zone of
+; hivesys.inf, so a synchronization here would store UTC in a hardware clock that is kept in local
+; time, and the system installed from this session would read that clock as local time.
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Start",0x00010001,0x00000003
+
 ; Cdrom class driver
 HKLM,"SYSTEM\CurrentControlSet\Services\Cdrom","Start",0x00010001,0x00000000
 
