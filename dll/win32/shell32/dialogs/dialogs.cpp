@@ -792,6 +792,14 @@ static void FillList(HWND hCb, LPWSTR pszLatest, UINT cchStr, BOOL fShowDefault)
         cchStr = 0;
     }
 
+    DWORD TrackPrograms;
+    DWORD Size = sizeof(TrackPrograms);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                     L"Start_TrackProgs", RRF_RT_REG_DWORD, NULL, &TrackPrograms, &Size) == ERROR_SUCCESS &&
+        TrackPrograms == 0)
+        return;
+
     SendMessageW(hCb, CB_RESETCONTENT, 0, 0);
 
     lRet = RegCreateKeyExW(HKEY_CURRENT_USER,
