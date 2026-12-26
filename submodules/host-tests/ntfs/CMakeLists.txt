@@ -43,6 +43,17 @@ host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOUR
 host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
 host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
 
+enable_language(CXX)
+set(dirty_header "${CMAKE_CURRENT_BINARY_DIR}/dirty_index.h")
+host_extract("${dirty_header}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp"
+    BLOCKS "#define NTFS_CACHE_BLOCK_SHIFT" "static ULONG NtfsCacheDirtyCount"
+           "static ULONGLONG NtfsCacheWriteVersion" "static ULONGLONG NtfsCacheWriteVersion"
+    FUNCTIONS NtfsCacheDiscardAll NtfsCacheSetDirtyLocked NtfsCacheNextDirtyLocked
+              NtfsCacheProbe NtfsCacheInvalidateRange NtfsCacheFlushSome NtfsCacheFlushAll)
+add_executable(ntfs_dirty_index t_dirty_index.cpp "${dirty_header}")
+target_include_directories(ntfs_dirty_index PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME ntfs.dirty_index COMMAND ntfs_dirty_index)
+
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
     BLOCKS "START_TEST(SettableAttributes)" "}")
