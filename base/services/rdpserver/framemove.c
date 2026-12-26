@@ -25,10 +25,29 @@ BOOL FrameMoveClip(FRAME_MOVE *move, LONG width, LONG height)
     return TRUE;
 }
 
+/* A missed change falls back to dirty tiles. Skip one tile of border on each side. */
+static BOOL MoveChangesInterior(const BYTE *previous, const BYTE *current, UINT32 stride, const RECT *dest)
+{
+    const LONG margin = 64, rowStep = 16;
+    LONG width = dest->right - dest->left, height = dest->bottom - dest->top;
+    LONG row;
+    size_t bytes;
+
+    if (width < 4 * margin || height < 4 * margin) return TRUE;
+    bytes = (size_t)(width - 2 * margin) * 4;
+    for (row = dest->top + margin; row < dest->bottom - margin; row += rowStep)
+    {
+        size_t offset = (size_t)row * stride + (size_t)(dest->left + margin) * 4;
+        if (memcmp(previous + offset, current + offset, bytes) != 0) return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL FrameMoveMatches(const BYTE *previous, const BYTE *current, UINT32 stride, const FRAME_MOVE *move)
 {
     LONG row, height = move->Dest.bottom - move->Dest.top, matching = 0;
     size_t bytes = (size_t)(move->Dest.right - move->Dest.left) * 4;
+    if (!MoveChangesInterior(previous, current, stride, &move->Dest)) return FALSE;
     for (row = 0; row < height; ++row)
         if (!memcmp(previous + (size_t)(move->SourceTop + row) * stride + (size_t)move->SourceLeft * 4,
                     current + (size_t)(move->Dest.top + row) * stride + (size_t)move->Dest.left * 4, bytes))

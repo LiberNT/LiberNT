@@ -76,6 +76,7 @@ extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_idle_update(void);
 extern void func_mode_switch(void);
+extern void func_move_region(void);
 extern void func_monitor_power(void);
 extern void func_open_transition(void);
 extern void func_maximized_bounds(void);
@@ -165,6 +166,7 @@ const struct test winetest_testlist[] =
     { "idle_cost", func_idle_cost },
     { "idle_update", func_idle_update },
     { "mode_switch", func_mode_switch },
+    { "move_region", func_move_region },
     { "monitor_power", func_monitor_power },
     { "open_transition", func_open_transition },
     { "maximized_bounds", func_maximized_bounds },

@@ -7285,6 +7285,8 @@ DxgkpCopyCrossAdapterPresent(
                                           Entry->SourceAllocation->Size,
                                           Entry->DstSubRects,
                                           Entry->DstSubRectCount,
+                                          Entry->CrossAdapterMoves,
+                                          Entry->CrossAdapterMoveCount,
                                           Entry->CompositorGeneration);
 }
 
@@ -7423,6 +7425,9 @@ DxgkPresentCrossAdapter(
     if (NT_SUCCESS(Status))
     {
         Action = DxgkPresentCrossAdapterAction(FlipInterval, DxgkpSourceVBlankDelivered(DisplayAdapter, VidPnSourceId));
+        /* DWM already paces remote moves on the synchronous fallback path. */
+        if (Action == DxgkCrossPresentCopyThenWait && Entry->CrossAdapterMoveCount != 0)
+            Action = DxgkCrossPresentCopy;
         if (Action == DxgkCrossPresentQueue)
             Status = DxgkpEnqueueCrossAdapterPresent(DisplayAdapter, Queue, Entry);
         else

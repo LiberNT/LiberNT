@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include <libernt/dwmframe.h>
 #include "present_contract_core.h"
 #include "present_dma_core.h"
 
@@ -254,6 +255,9 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
      * queue whose single cross-adapter slot this entry owns, and the size of
      * the output registered under CompositorGeneration. */
     struct _DXGKRNL_PRESENT_QUEUE  *CrossAdapterQueue;
+    /* The submitter's move buffer expires before a queued frame is displayed. */
+    DWM_MOVE_RECT                   CrossAdapterMoves[DWM_PRESENT_MAX_MOVES];
+    ULONG                           CrossAdapterMoveCount;
     ULONG                           CrossAdapterWidth;
     ULONG                           CrossAdapterHeight;
 
