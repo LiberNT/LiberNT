@@ -548,6 +548,11 @@ VOID SockProcessQueuedAsyncSelect(
 	PIO_STATUS_BLOCK IoStatusBlock
 );
 
+PSOCKET_INFORMATION
+SockFindAndReferenceSocket(
+    SOCKET Handle
+);
+
 VOID
 SockDereferenceSocket(
 	PSOCKET_INFORMATION Socket

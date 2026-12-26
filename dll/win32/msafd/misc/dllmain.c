@@ -4208,7 +4208,7 @@ SendToHelper:
     return (Errno == NO_ERROR) ? NO_ERROR : SOCKET_ERROR;
 }
 
-static PSOCKET_INFORMATION
+PSOCKET_INFORMATION
 SockFindAndReferenceSocket(SOCKET Handle)
 {
     PSOCKET_INFORMATION Socket;

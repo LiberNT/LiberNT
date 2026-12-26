@@ -36,6 +36,14 @@ target_include_directories(afd_packets PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(afd_packets PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.packet_completion_bytes COMMAND afd_packets)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/packets-shutdown.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msafd/misc/stubs.c
+    FUNCTIONS WSPTransmitPackets)
+add_executable(afd_packets_shutdown afd/packets-shutdown-test.c ${CMAKE_CURRENT_BINARY_DIR}/packets-shutdown.h)
+target_include_directories(afd_packets_shutdown PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_packets_shutdown PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.packet_disconnect_status COMMAND afd_packets_shutdown)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-send.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/main.c
     FUNCTIONS AfdFastIoDeviceControl)

@@ -352,7 +352,11 @@ WSPTransmitPackets(
     NTSTATUS Status;
     DWORD i;
 
-    Socket = GetSocketStructure(hSocket);
+    /* The synchronous path can wait while another thread closes the socket.
+     * GetSocketStructure also adopts inherited sockets on first use. */
+    Socket = SockFindAndReferenceSocket(hSocket);
+    if (!Socket && GetSocketStructure(hSocket))
+        Socket = SockFindAndReferenceSocket(hSocket);
     if (!Socket)
     {
         SetLastError(WSAENOTSOCK);
@@ -362,12 +366,14 @@ WSPTransmitPackets(
     if (!(Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) &&
         Socket->SharedData->State != SocketConnected)
     {
+        SockDereferenceSocket(Socket);
         SetLastError(WSAENOTCONN);
         return FALSE;
     }
 
     if (!lpPacketArray || !nElementCount || nElementCount > 256)
     {
+        SockDereferenceSocket(Socket);
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -375,6 +381,7 @@ WSPTransmitPackets(
     Elements = RtlAllocateHeap(RtlGetProcessHeap(), 0, nElementCount * sizeof(*Elements));
     if (!Elements)
     {
+        SockDereferenceSocket(Socket);
         SetLastError(WSAENOBUFS);
         return FALSE;
     }
@@ -418,14 +425,11 @@ WSPTransmitPackets(
         if (!NT_SUCCESS(Status))
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, Elements);
+            SockDereferenceSocket(Socket);
             SetLastError(TranslateNtStatusError(Status));
             return FALSE;
         }
     }
-
-    /* TODO: TP_REUSE_SOCKET does not yet return the socket to a state AcceptEx and ConnectEx accept */
-    if (dwFlags & TP_DISCONNECT)
-        Socket->SharedData->SendShutdown = TRUE;
 
     IOSB->Status = STATUS_PENDING;
     IOSB->Information = 0;
@@ -452,7 +456,16 @@ WSPTransmitPackets(
         }
         NtClose(Event);
     }
-    else if (Status == STATUS_SUCCESS)
+
+    /* AFD performs the disconnect after the final send. A rejected request
+     * or an outstanding overlapped operation has not confirmed shutdown. */
+    if (Status == STATUS_SUCCESS && (dwFlags & TP_DISCONNECT))
+        Socket->SharedData->SendShutdown = TRUE;
+
+    SockDereferenceSocket(Socket);
+
+    /* TODO: TP_REUSE_SOCKET still needs AcceptEx/ConnectEx reuse support. */
+    if (lpOverlapped && Status == STATUS_SUCCESS)
     {
         Status = STATUS_PENDING;
     }
