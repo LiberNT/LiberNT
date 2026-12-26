@@ -55,10 +55,12 @@ Invoke(IDispatch *Stream, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 static void
 CheckLong(IDispatch *Stream, PWSTR Name, LONG Expected)
 {
+    BOOL ByteCount = !wcscmp(Name, L"Size") || !wcscmp(Name, L"Position");
     VARIANT Result;
     VariantInit(&Result);
     Invoke(Stream, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
-    ok(V_VT(&Result) == VT_I4 || V_VT(&Result) == VT_I8, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    ok(V_VT(&Result) == VT_I4 || (!ByteCount && V_VT(&Result) == VT_I8),
+       "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
     if (V_VT(&Result) == VT_I4)
         ok(V_I4(&Result) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Result), Expected);
     else if (V_VT(&Result) == VT_I8)
@@ -686,40 +688,63 @@ TestSkipLine(IDispatch *Stream)
 static void
 TestNarrowText(IDispatch *Stream)
 {
-    static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'};
-    static const BYTE Cp1252[] = {'A', 0xe9, '\r', '\n', 'B'};
     static const struct
     {
         PCWSTR Charset;
-        const BYTE *Bytes;
-        LONG Length, MarkLength, AfterLine;
+        WCHAR Input, Output;
+        BYTE Bytes[9];
+        LONG Length, MarkLength;
     } Cases[] =
     {
-        {L"UtF-8", Utf8, sizeof(Utf8), 3, 8},
-        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0, 4},
+        {L"UtF-8", 0x00e9, 0x00e9, {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'}, 9, 3},
+        {L"Windows-1250", 0x0104, 0x0104, {'A', 0xa5, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1251", 0x0416, 0x0416, {'A', 0xc6, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1252", 0x00e9, 0x00e9, {'A', 0xe9, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1253", 0x03a9, 0x03a9, {'A', 0xd9, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1254", 0x011e, 0x011e, {'A', 0xd0, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1255", 0x05d0, 0x05d0, {'A', 0xe0, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1256", 0x0627, 0x0627, {'A', 0xc7, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1257", 0x017d, 0x017d, {'A', 0xde, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1258", 0x0102, 0x0102, {'A', 0xc3, '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-1", 0x20ac, L'?', {'A', '?', '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-2", 0x0104, 0x0104, {'A', 0xa1, '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-5", 0x0416, 0x0416, {'A', 0xb6, '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-7", 0x03a9, 0x03a9, {'A', 0xd9, '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-15", 0x20ac, 0x20ac, {'A', 0xa4, '\r', '\n', 'B'}, 5, 0},
+        {L"US-ASCII", 0x00e9, L'e', {'A', 'e', '\r', '\n', 'B'}, 5, 0},
+        {L"IBM437", 0x00e9, 0x00e9, {'A', 0x82, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-874", 0x0e01, 0x0e01, {'A', 0xa1, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-874", 0x20ac, 0x20ac, {'A', 0x80, '\r', '\n', 'B'}, 5, 0},
+        {L"TIS-620", 0x0e01, 0x0e01, {'A', 0xa1, '\r', '\n', 'B'}, 5, 0},
+        {L"TIS-620", 0x20ac, 0x20ac, {'A', 0x80, '\r', '\n', 'B'}, 5, 0},
     };
     UINT Index;
 
     for (Index = 0; Index < ARRAY_SIZE(Cases); Index++)
     {
+        WCHAR Text[] = {L'A', Cases[Index].Input, 0};
+        WCHAR Expected[] = {Cases[Index].Output, 0};
+
+        winetest_push_context("charset %s", wine_dbgstr_w(Cases[Index].Charset));
         SetLong(Stream, L"Type", 2);
         SetCharset(Stream, Cases[Index].Charset, S_OK);
         Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
         WriteText(Stream, L"", 0, S_OK);
         CheckLong(Stream, L"Position", Cases[Index].MarkLength);
-        WriteText(Stream, L"A\x00e9", 1, S_OK);
+        WriteText(Stream, Text, 1, S_OK);
         WriteText(Stream, L"B", 0, S_OK);
         CheckLong(Stream, L"Size", Cases[Index].Length);
         SetLong(Stream, L"Position", 0);
         CheckText(Stream, 1, L"A", S_OK);
         CheckLong(Stream, L"Position", Cases[Index].MarkLength + 1);
-        CheckText(Stream, -2, L"\x00e9", S_OK);
-        CheckLong(Stream, L"Position", Cases[Index].AfterLine);
+        CheckText(Stream, -2, Expected, S_OK);
+        CheckLong(Stream, L"Position", Cases[Index].Length - 1);
         CheckText(Stream, -1, L"B", S_OK);
         SetLong(Stream, L"Position", 0);
         SetLong(Stream, L"Type", 1);
         CheckStreamBytes(Stream, Cases[Index].Bytes, Cases[Index].Length);
         Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
     }
 
     SetLong(Stream, L"Type", 2);
@@ -742,6 +767,173 @@ TestNarrowText(IDispatch *Stream)
     CheckLong(Stream, L"Position", 9);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     SetCharset(Stream, L"Unicode", S_OK);
+}
+
+static void
+TestDoubleByteText(IDispatch *Stream)
+{
+    static const struct
+    {
+        PCWSTR Charset;
+        WCHAR Character;
+        BYTE Bytes[6];
+    } Cases[] =
+    {
+        {L"Shift_JIS",      0x3042, {'A', 0x82, 0xa0, '\r', '\n', 'B'}},
+        {L"GB2312",         0x4e2d, {'A', 0xd6, 0xd0, '\r', '\n', 'B'}},
+        {L"Big5",           0x4e2d, {'A', 0xa4, 0xa4, '\r', '\n', 'B'}},
+        {L"ks_c_5601-1987", 0xac00, {'A', 0xb0, 0xa1, '\r', '\n', 'B'}},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        WCHAR Text[] = {L'A', Cases[i].Character, 0};
+
+        winetest_push_context("charset %s", wine_dbgstr_w(Cases[i].Charset));
+        SetLong(Stream, L"Type", 2);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, Text, 1, S_OK);
+        WriteText(Stream, L"B", 0, S_OK);
+        CheckLong(Stream, L"Size", sizeof(Cases[i].Bytes));
+
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckLong(Stream, L"Position", 1);
+        CheckText(Stream, 1, Text + 1, S_OK);
+        CheckLong(Stream, L"Position", 3);
+        CheckText(Stream, -2, L"", S_OK);
+        CheckLong(Stream, L"Position", 5);
+        CheckText(Stream, -1, L"B", S_OK);
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, sizeof(Cases[i].Bytes));
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+}
+
+static void
+TestUtf16ByteOrder(IDispatch *Stream)
+{
+    static const BYTE LittleEndian[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0, 'B', 0};
+    static const BYTE BigEndian[] = {0, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0, 'B'};
+    static const BYTE BigEndianCRLF[] = {0, 'A', 0, 0xe9, '\r', '\n', 0, 'B'};
+    static const BYTE BigEndianCR[] = {0, 'A', 0, 0xe9, '\r', 0, 'B'};
+    static const BYTE BigEndianLF[] = {0, 'A', 0, 0xe9, '\n', 0, 'B'};
+    static const struct
+    {
+        PCWSTR Charset;
+        LONG Separator, WriteOption;
+        PCWSTR Input, Line, Tail;
+        const BYTE *Bytes;
+        LONG Length, MarkLength, AfterLine;
+    } Cases[] =
+    {
+        {L"UTF-16LE", -1, 1, L"A\u00e9", L"", L"B", LittleEndian, sizeof(LittleEndian), 2, 10},
+        {L"UTF-16BE", -1, 1, L"A\u00e9", L"\u0d0aB", L"", BigEndianCRLF, sizeof(BigEndianCRLF), 0, 8},
+        {L"UTF-16BE", 13, 1, L"A\u00e9", NULL, NULL, BigEndianCR, sizeof(BigEndianCR), 0, 0},
+        {L"UTF-16BE", 10, 1, L"A\u00e9", NULL, NULL, BigEndianLF, sizeof(BigEndianLF), 0, 0},
+        {L"UTF-16BE", -1, 0, L"A\u00e9\r\n", L"", L"B", BigEndian, sizeof(BigEndian), 0, 8},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("charset %s, separator %ld, write option %ld", wine_dbgstr_w(Cases[i].Charset),
+                              Cases[i].Separator, Cases[i].WriteOption);
+        SetLong(Stream, L"Type", 2);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        SetLong(Stream, L"LineSeparator", Cases[i].Separator);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, L"", 0, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength);
+        WriteText(Stream, Cases[i].Input, Cases[i].WriteOption, S_OK);
+        WriteText(Stream, L"B", 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[i].Length);
+
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength + 2);
+        CheckText(Stream, 1, L"\u00e9", S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength + 4);
+        if (Cases[i].Line)
+        {
+            CheckText(Stream, -2, Cases[i].Line, S_OK);
+            CheckLong(Stream, L"Position", Cases[i].AfterLine);
+            CheckText(Stream, -1, Cases[i].Tail, S_OK);
+        }
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, Cases[i].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+}
+
+static void
+TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
+{
+    static const struct
+    {
+        LONG Start, Count, Position;
+        VARIANT_BOOL Eos;
+        HRESULT Status;
+        PCWSTR Text;
+    } Cases[] =
+    {
+        {0, 1, 2, VARIANT_FALSE, S_OK, L"A"},
+        {0, -1, 3, VARIANT_TRUE, S_OK, L"A"},
+        {0, 2, 3, VARIANT_TRUE, S_OK, L"A"},
+        {0, -2, 3, VARIANT_TRUE, E_INVALIDARG, NULL},
+        {2, -1, 3, VARIANT_TRUE, S_OK, L""},
+        {2, 1, 3, VARIANT_TRUE, S_OK, L""},
+    };
+    static const BYTE Bytes[] = {0, 'A', '\r'};
+    static const LONG SkipPositions[] = {0, 2};
+    UINT i;
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-16BE", S_OK);
+    SetLong(Stream, L"LineSeparator", '\r');
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, L"A", 1, S_OK);
+    CheckLong(Stream, L"Size", sizeof(Bytes));
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        VARIANT Result = {0};
+
+        winetest_push_context("UTF-16BE ReadText(%ld) at %ld", Cases[i].Count, Cases[i].Start);
+        SetLong(Stream, L"Position", Cases[i].Start);
+        CheckText(Stream, Cases[i].Count, Cases[i].Text, Cases[i].Status);
+        CheckLong(Stream, L"Position", Cases[i].Position);
+        Invoke(Stream, L"EOS", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+        ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_BOOL)
+            ok(V_BOOL(&Result) == Cases[i].Eos, "EOS is %d, expected %d\n", V_BOOL(&Result), Cases[i].Eos);
+        VariantClear(&Result);
+        winetest_pop_context();
+    }
+    for (i = 0; i < ARRAY_SIZE(SkipPositions); ++i)
+    {
+        VARIANT Result = {0};
+
+        winetest_push_context("UTF-16BE SkipLine at %ld", SkipPositions[i]);
+        SetLong(Stream, L"Position", SkipPositions[i]);
+        Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, E_INVALIDARG);
+        CheckLong(Stream, L"Position", sizeof(Bytes));
+        Invoke(Stream, L"EOS", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+        ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_BOOL)
+            ok(V_BOOL(&Result) == VARIANT_TRUE, "EOS is %d\n", V_BOOL(&Result));
+        VariantClear(&Result);
+        winetest_pop_context();
+    }
+    SetLong(Stream, L"Position", 0);
+    SetLong(Stream, L"Type", 1);
+    CheckStreamBytes(Stream, Bytes, sizeof(Bytes));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 
 static void
@@ -895,6 +1087,52 @@ TestLoadText(IDispatch *Stream)
     }
     SetCharset(Stream, L"Unicode", S_OK);
     DeleteFileW(Path);
+}
+
+static void
+TestLoadMarkedUtf16(IDispatch *Stream)
+{
+    static const BYTE LittleEndian[] = {0xff, 0xfe, 'A', 0, 0xe9, 0};
+    static const BYTE BigEndian[] = {0xfe, 0xff, 0, 'A', 0, 0xe9};
+    static const BYTE LittleEndianOdd[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, 0x42};
+    static const BYTE BigEndianOdd[] = {0xfe, 0xff, 0, 'A', 0, 0xe9, 0x42};
+    static const struct
+    {
+        PCWSTR Charset, Text;
+        const BYTE *Input, *Output;
+        LONG Length;
+    } Cases[] =
+    {
+        {L"Unicode", L"A\u00e9", BigEndian, LittleEndian, sizeof(BigEndian)},
+        {L"UTF-16LE", L"A\u00e9", BigEndian, LittleEndian, sizeof(BigEndian)},
+        {L"UTF-16BE", L"\ufeffA\u00e9", BigEndian, BigEndian, sizeof(BigEndian)},
+        {L"UTF-16LE", NULL, BigEndianOdd, LittleEndianOdd, sizeof(BigEndianOdd)},
+        {L"UTF-16LE", L"", BigEndian, LittleEndian, 2},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT i;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("loading charset %s", wine_dbgstr_w(Cases[i].Charset));
+        WriteFixture(Path, Cases[i].Input, Cases[i].Length);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", Cases[i].Length);
+        if (Cases[i].Text)
+            CheckText(Stream, -1, Cases[i].Text, S_OK);
+        FileOperation(Stream, L"SaveToFile", Path, 2, S_OK);
+        CheckFile(Path, Cases[i].Output, Cases[i].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+    DeleteFileW(Path);
+    SetCharset(Stream, L"Unicode", S_OK);
 }
 
 static void
@@ -1182,9 +1420,13 @@ START_TEST(Stream)
         TestTextLines(Stream);
         TestSkipLine(Stream);
         TestNarrowText(Stream);
+        TestDoubleByteText(Stream);
+        TestUtf16ByteOrder(Stream);
+        TestUtf16BigEndianReadPastLastCharacter(Stream);
         TestSaveText(Stream);
         TestUtf8IncompleteTail(Stream);
         TestLoadText(Stream);
+        TestLoadMarkedUtf16(Stream);
         TestCopyText(Stream);
         TestLocalTextPosition(Stream);
         TestCopyToSelf(Stream);

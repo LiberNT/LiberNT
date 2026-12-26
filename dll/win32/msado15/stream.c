@@ -129,6 +129,9 @@ static HRESULT WINAPI stream_GetIDsOfNames( _Stream *iface, REFIID riid, LPOLEST
 static HRESULT WINAPI stream_Invoke( _Stream *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_STREAM_SIZE = 1, DISPID_STREAM_POSITION = 3 };
+#endif
     struct stream *stream = impl_from_Stream( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -144,6 +147,11 @@ static HRESULT WINAPI stream_Invoke( _Stream *iface, DISPID member, REFIID riid,
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8 &&
+            (member == DISPID_STREAM_SIZE || member == DISPID_STREAM_POSITION))
+        return VariantChangeType(result, result, 0, VT_I4);
+#endif
     return hr;
 }
 
@@ -587,15 +595,41 @@ struct stream_encoding
     LONG unit_size;
     const BYTE *bom;
     LONG bom_size;
+    BOOL dbcs;
 };
 
 static const BYTE stream_unicode_bom[] = {0xff, 0xfe};
+static const BYTE stream_utf16be_bom[] = {0xfe, 0xff};
 static const BYTE stream_utf8_bom[] = {0xef, 0xbb, 0xbf};
+enum { STREAM_UTF16LE = 1200, STREAM_UTF16BE = 1201 };
 static const struct stream_encoding stream_encodings[] =
 {
-    { L"Unicode",      1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom) },
-    { L"UTF-8",        CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom) },
-    { L"Windows-1252", 1252,    1,             NULL,               0 },
+    { L"Unicode",        STREAM_UTF16LE, sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
+    { L"UTF-16LE",       STREAM_UTF16LE, sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
+    { L"UTF-16BE",       STREAM_UTF16BE, sizeof(WCHAR), NULL,         0, FALSE },
+    { L"UTF-8",          CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom),    FALSE },
+    { L"Windows-1250",   1250,    1,             NULL,               0, FALSE },
+    { L"Windows-1251",   1251,    1,             NULL,               0, FALSE },
+    { L"Windows-1252",   1252,    1,             NULL,               0, FALSE },
+    { L"Windows-1253",   1253,    1,             NULL,               0, FALSE },
+    { L"Windows-1254",   1254,    1,             NULL,               0, FALSE },
+    { L"Windows-1255",   1255,    1,             NULL,               0, FALSE },
+    { L"Windows-1256",   1256,    1,             NULL,               0, FALSE },
+    { L"Windows-1257",   1257,    1,             NULL,               0, FALSE },
+    { L"Windows-1258",   1258,    1,             NULL,               0, FALSE },
+    { L"ISO-8859-1",     28591,   1,             NULL,               0, FALSE },
+    { L"ISO-8859-2",     28592,   1,             NULL,               0, FALSE },
+    { L"ISO-8859-5",     28595,   1,             NULL,               0, FALSE },
+    { L"ISO-8859-7",     28597,   1,             NULL,               0, FALSE },
+    { L"ISO-8859-15",    28605,   1,             NULL,               0, FALSE },
+    { L"US-ASCII",       20127,   1,             NULL,               0, FALSE },
+    { L"IBM437",         437,     1,             NULL,               0, FALSE },
+    { L"Windows-874",    874,     1,             NULL,               0, FALSE },
+    { L"TIS-620",        874,     1,             NULL,               0, FALSE },
+    { L"Shift_JIS",      932,     1,             NULL,               0, TRUE },
+    { L"GB2312",         936,     1,             NULL,               0, TRUE },
+    { L"Big5",           950,     1,             NULL,               0, TRUE },
+    { L"ks_c_5601-1987", 949,     1,             NULL,               0, TRUE },
 };
 
 static const struct stream_encoding *stream_get_encoding( const struct stream *stream )
@@ -610,6 +644,20 @@ static BOOL stream_has_bom( const struct stream_encoding *encoding, const BYTE *
 {
     return data && encoding->bom_size && size >= encoding->bom_size &&
            !memcmp( data, encoding->bom, encoding->bom_size );
+}
+
+static void stream_swap_utf16( BYTE *out, const BYTE *in, LONG size )
+{
+    LONG i;
+
+    for (i = 0; i + 1 < size; i += sizeof(WCHAR))
+    {
+        BYTE first = in[i];
+
+        out[i] = in[i + 1];
+        out[i + 1] = first;
+    }
+    if (i < size) out[i] = in[i];
 }
 #endif
 
@@ -657,6 +705,10 @@ static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
     CloseHandle( file );
 
 #ifdef __LIBERNT__
+    if (SUCCEEDED( hr ) && encoding && encoding->codepage == STREAM_UTF16LE &&
+        size.QuadPart >= (LONG)sizeof(stream_utf16be_bom) && !memcmp( buffer, stream_utf16be_bom, sizeof(stream_utf16be_bom) ))
+        stream_swap_utf16( buffer, buffer, (LONG)size.QuadPart );
+
     if (SUCCEEDED( hr ) && encoding && encoding->bom_size && !stream_has_bom( encoding, buffer, (LONG)size.QuadPart ))
     {
         if (size.QuadPart > LONG_MAX - encoding->bom_size) hr = E_OUTOFMEMORY;
@@ -688,17 +740,25 @@ static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
 
 #ifdef __LIBERNT__
 static LONG stream_line_separator( const struct stream *stream, const struct stream_encoding *encoding,
-                                   BYTE separator[4] )
+                                   BOOL writing, BYTE separator[4] )
 {
+    LONG unit_size = encoding->unit_size, low_byte = 0;
+
+    if (encoding->codepage == STREAM_UTF16BE)
+    {
+        if (writing) unit_size = 1;
+        else low_byte = 1;
+    }
+
     memset( separator, 0, 4 );
     if (stream->sep == adCRLF)
     {
-        separator[0] = '\r';
-        separator[encoding->unit_size] = '\n';
-        return 2 * encoding->unit_size;
+        separator[low_byte] = '\r';
+        separator[unit_size + low_byte] = '\n';
+        return 2 * unit_size;
     }
-    separator[0] = stream->sep;
-    return encoding->unit_size;
+    separator[low_byte] = stream->sep;
+    return unit_size;
 }
 
 static LONG stream_text_offset( const struct stream *stream, const struct stream_encoding *encoding )
@@ -756,6 +816,20 @@ static LONG stream_utf8_prefix( const BYTE *text, LONG size, LONG units, BOOL *s
     return bytes;
 }
 
+static LONG stream_dbcs_prefix( UINT codepage, const BYTE *text, LONG size, LONG units )
+{
+    LONG bytes = 0;
+
+    while (bytes < size && units > 0)
+    {
+        if (size - bytes > 1 && IsDBCSLeadByteEx( codepage, text[bytes] ))
+            ++bytes;
+        ++bytes;
+        --units;
+    }
+    return bytes;
+}
+
 static HRESULT stream_decode_text( const struct stream_encoding *encoding, const BYTE *data, LONG size,
                                    LONG limit, DWORD flags, BSTR *ret )
 {
@@ -774,7 +848,8 @@ static HRESULT stream_decode_text( const struct stream_encoding *encoding, const
     if (!text) return E_OUTOFMEMORY;
     if (size)
     {
-        if (encoding->unit_size == sizeof(WCHAR)) memcpy( text, data, size );
+        if (encoding->codepage == STREAM_UTF16BE) stream_swap_utf16( (BYTE *)text, data, size );
+        else if (encoding->unit_size == sizeof(WCHAR)) memcpy( text, data, size );
         else if (!MultiByteToWideChar( encoding->codepage, flags, (const char *)data, size, text, chars ))
         {
             SysFreeString( text );
@@ -811,23 +886,35 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
     remaining = stream->size - pos;
     remaining -= remaining % encoding->unit_size;
     data = remaining ? stream->buf + pos : NULL;
-    if (!remaining) bytes = consumed = 0;
-    else if (len == adReadLine)
+    if (len == adReadLine)
     {
         BYTE separator[4];
-        LONG separator_size = stream_line_separator( stream, encoding, separator );
+        LONG separator_size = stream_line_separator( stream, encoding, FALSE, separator );
 
         for (bytes = 0; remaining - bytes >= separator_size; bytes += encoding->unit_size)
             if (!memcmp( data + bytes, separator, separator_size )) break;
         if (remaining - bytes >= separator_size) consumed = bytes + separator_size;
-        else bytes = consumed = remaining;
+        else
+        {
+            bytes = remaining;
+            consumed = encoding->codepage == STREAM_UTF16BE ? stream->size - pos : remaining;
+            if (consumed != bytes)
+            {
+                stream->pos = stream->size;
+                return E_INVALIDARG;
+            }
+        }
     }
     else
     {
-        if (len == adReadAll) bytes = remaining;
+        if (!remaining || len == adReadAll) bytes = remaining;
         else if (encoding->codepage == CP_UTF8) bytes = stream_utf8_prefix( data, remaining, len, &split_pair );
+        else if (encoding->dbcs) bytes = stream_dbcs_prefix( encoding->codepage, data, remaining, len );
         else bytes = min( len, remaining / encoding->unit_size ) * encoding->unit_size;
         consumed = bytes;
+        if (encoding->codepage == STREAM_UTF16BE &&
+            (len == adReadAll || len > remaining / encoding->unit_size))
+            consumed = stream->size - pos;
     }
 
     if (ret)
@@ -925,7 +1012,8 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     if (!stream_can_write( stream )) return STG_E_ACCESSDENIED;
     encoding = stream_get_encoding( stream );
     if (!encoding) return E_NOTIMPL;
-    if (options == adWriteLine) separator_size = stream_line_separator( stream, encoding, separator );
+    if (options == adWriteLine)
+        separator_size = stream_line_separator( stream, encoding, TRUE, separator );
 
     new_stream = !stream->size;
     pos = new_stream ? encoding->bom_size : stream_text_offset( stream, encoding );
@@ -940,11 +1028,13 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     }
     if (separator_size > LONG_MAX - pos || size > LONG_MAX - pos - separator_size) return E_OUTOFMEMORY;
 
-    if (size && encoding->unit_size == 1)
+    if (size && (encoding->unit_size == 1 || encoding->codepage == STREAM_UTF16BE))
     {
         temp = malloc( size );
         if (!temp) return E_OUTOFMEMORY;
-        if (!WideCharToMultiByte( encoding->codepage, 0, data, len, (char *)temp, size, NULL, NULL ))
+        if (encoding->codepage == STREAM_UTF16BE)
+            stream_swap_utf16( temp, bytes, size );
+        else if (!WideCharToMultiByte( encoding->codepage, 0, data, len, (char *)temp, size, NULL, NULL ))
         {
             free( temp );
             return E_INVALIDARG;
