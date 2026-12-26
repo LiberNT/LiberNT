@@ -43,6 +43,7 @@ import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -493,6 +494,164 @@ def copy_stage_to_fat(fs, stage):
     return manifest
 
 
+MULTIFS_FILESYSTEMS = ("ntfs", "ext4", "exfat", "btrfs")
+
+
+def find_mkfs_exfat():
+    """Locate mkfs.exfat, provisioning it from the distro package when absent.
+
+    exfatprogs is not part of minimal host installs, unlike the other mkfs
+    tools. Host formatting tools are unpinned system inputs in this pipeline
+    by design (mkfs.vfat, mkntfs, mkfs.btrfs all come from the host), so the
+    distro's own package fetched with apt download and extracted without root
+    is consistent provisioning; the formatted output, not the tool build, is
+    the test input. Raises ValpipeError when the host cannot provide it.
+    """
+    try:
+        return find_tool("mkfs.exfat")
+    except ValpipeError:
+        pass
+    cache = DEFAULT_WORKDIR / "host-tools"
+    cached = cache / "mkfs.exfat"
+    if cached.is_file() and os.access(cached, os.X_OK):
+        return str(cached)
+    cache.mkdir(parents=True, exist_ok=True)
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        proc = subprocess.run(
+            ["apt", "download", "exfatprogs"], cwd=tmp, capture_output=True, text=True, check=False
+        )
+        debs = list(tmp_path.glob("exfatprogs_*.deb"))
+        if proc.returncode or not debs:
+            raise ValpipeError(
+                "mkfs.exfat missing on the host and exfatprogs could not be fetched "
+                f"with apt download: {(proc.stderr or proc.stdout).strip()[:160]}"
+            )
+        extract = tmp_path / "x"
+        proc = subprocess.run(
+            ["dpkg-deb", "-x", str(debs[0]), str(extract)], capture_output=True, text=True, check=False
+        )
+        candidates = list(extract.rglob("mkfs.exfat"))
+        if proc.returncode or not candidates:
+            raise ValpipeError("exfatprogs package carried no mkfs.exfat binary")
+        shutil.copy2(candidates[0], cached)
+        cached.chmod(0o755)
+    return str(cached)
+
+
+def make_fs_piece(path, size_mb, kind):
+    """Format a raw file of size_mb as the given filesystem, quiet and forced."""
+    with open(path, "wb") as handle:
+        handle.truncate(size_mb << 20)
+    if kind == "ntfs":
+        cmd = [find_tool("mkntfs"), "-Q", "-F", "-L", "LNTNTFS", str(path)]
+    elif kind == "ext4":
+        cmd = [find_tool("mkfs.ext4"), "-q", "-F", "-L", "LNTEXT4", str(path)]
+    elif kind == "exfat":
+        cmd = [find_mkfs_exfat(), "-L", "LNTEXFAT", str(path)]
+    elif kind == "btrfs":
+        cmd = [find_tool("mkfs.btrfs"), "-f", "-q", "-L", "LNTBTRFS", str(path)]
+    else:
+        raise ValpipeError(f"unknown multifs filesystem kind: {kind}")
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode:
+        raise ValpipeError(
+            f"{kind} format failed ({proc.returncode}): {(proc.stderr or proc.stdout).strip()[:200]}"
+        )
+
+
+def write_mbr_entry(handle, ptype, start, count):
+    """Write one MBR partition entry at the handle's current position."""
+    handle.write(bytes([0x00]) + b"\xfe\xff\xff" + bytes([ptype]) + b"\xfe\xff\xff" + struct.pack("<II", start, count))
+
+
+def write_ebr(image, lba, entries):
+    """Write an extended boot record with up to two entries, terminator included."""
+    with open(image, "r+b") as handle:
+        handle.seek(lba * 512 + 0x1BE)
+        for ptype, start_rel, count in entries:
+            write_mbr_entry(handle, ptype, start_rel, count)
+        handle.write(b"\x00" * (64 - 16 * len(entries)))
+        handle.seek(lba * 512 + 0x1FE)
+        handle.write(b"\x55\xaa")
+
+
+def create_multifs_layout(image, fat_start, fat_secs):
+    """Lay the test filesystems next to the FAT32 kit partition so one guest
+    boot mounts every writable filesystem the tree ships.
+
+    Geometry is measurement-driven, not symmetric: btrfs never mounted as a
+    logical volume inside the extended chain while the same superblock content
+    mounted fine as a primary, so btrfs holds a primary slot; exFAT is proven
+    in the first logical position. Layout, 1 MiB alignment everywhere:
+      p1 FAT32 kit carrier (primary) — size adaptive to the kit
+      p2 NTFS 64 MiB (primary)
+      p3 btrfs 128 MiB (primary; btrfs cannot format below ~109 MiB)
+      p4 extended: logical p5 exFAT 64 MiB, logical p6 ext4 64 MiB
+    Returns the layout description for the result notes.
+    """
+    align = 2048
+    part_mb = 64
+    btrfs_mb = 128
+
+    ntfs_start = fat_start + fat_secs + align
+    ntfs_secs = part_mb << 11
+    btrfs_start = ntfs_start + ntfs_secs + align
+    btrfs_secs = btrfs_mb << 11
+    ext_start = btrfs_start + btrfs_secs + align
+    exfat_start = ext_start + align
+    exfat_secs = part_mb << 11
+    ebr2_lba = exfat_start + exfat_secs
+    ext4_start = ebr2_lba + align
+    ext4_secs = part_mb << 11
+    ext_secs = ext4_start + ext4_secs - ext_start
+    total_lba = ext_start + ext_secs + align
+
+    with open(image, "w+b") as handle:
+        handle.truncate(total_lba * 512)
+
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        pieces = {
+            "ntfs": (part_mb, ntfs_start),
+            "btrfs": (btrfs_mb, btrfs_start),
+            "exfat": (part_mb, exfat_start),
+            "ext4": (part_mb, ext4_start),
+        }
+        for kind, (size_mb, start) in pieces.items():
+            piece = tmp / f"{kind}.img"
+            make_fs_piece(piece, size_mb, kind)
+            with open(piece, "rb") as src, open(image, "r+b") as dst:
+                dst.seek(start * 512)
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+
+    with open(image, "r+b") as handle:
+        handle.seek(0x1BE)
+        write_mbr_entry(handle, 0x0C, fat_start, fat_secs)
+        write_mbr_entry(handle, 0x07, ntfs_start, ntfs_secs)
+        write_mbr_entry(handle, 0x83, btrfs_start, btrfs_secs)
+        write_mbr_entry(handle, 0x05, ext_start, ext_secs)
+        handle.write(b"\x55\xaa")
+    write_ebr(image, ext_start, [
+        (0x07, align, exfat_secs),
+        (0x05, ebr2_lba - ext_start, ext4_secs + align),
+    ])
+    write_ebr(image, ebr2_lba, [
+        (0x83, align, ext4_secs),
+    ])
+    return {
+        "ntfs_lba": ntfs_start, "btrfs_lba": btrfs_start,
+        "exfat_lba": exfat_start, "ext4_lba": ext4_start,
+        "total_mb": (total_lba * 512) >> 20,
+    }
+
+
 def create_payload(stage, image, manifest_path):
     total = 0
     files = 0
@@ -507,27 +666,68 @@ def create_payload(stage, image, manifest_path):
         raise ValpipeError(
             f"kit needs a payload larger than {PAYLOAD_MAX_SIZE // (1024 * 1024)} MiB"
         )
+    multifs = os.environ.get("VALPIPE_MULTIFS") == "1"
     image.unlink(missing_ok=True)
-    with image.open("wb") as handle:
-        handle.truncate(size)
-    write_mbr(image, size)
-    label = "LNTKIT"
-    command = [
-        find_tool("mkfs.vfat"),
-        "--offset",
-        str(START_LBA),
-        "-F",
-        "32",
-        "-n",
-        label,
-        str(image),
-    ]
-    proc = subprocess.run(command, capture_output=True, text=True, check=False)
-    if proc.returncode:
-        raise ValpipeError(
-            "mkfs.vfat failed "
-            f"({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
-        )
+    if multifs:
+        # the fs lane opts in through VALPIPE_MULTIFS: the payload keeps the
+        # kit FAT32 in partition 1 at the standard offset and gains the test
+        # filesystem volumes. The FAT is formatted as a piece file sized to
+        # the kit and then written into the image: formatting in place would
+        # size the filesystem to the whole image remainder and its tables
+        # would claim the neighboring partitions.
+        fat_mb = max(64, (estimated + (1 << 20) - 1) // (1 << 20) + 8)
+        fat_mb = (fat_mb + 15) // 16 * 16
+        fat_secs = fat_mb << 11
+        layout = create_multifs_layout(image, START_LBA, fat_secs)
+        import tempfile as _tempfile
+        with _tempfile.TemporaryDirectory() as tmp:
+            fat_piece = Path(tmp) / "fat.img"
+            with open(fat_piece, "wb") as handle:
+                handle.truncate(fat_mb << 20)
+            command = [
+                find_tool("mkfs.vfat"), "-F", "32", "-n", "LNTKIT", str(fat_piece),
+            ]
+            proc = subprocess.run(command, capture_output=True, text=True, check=False)
+            if proc.returncode:
+                raise ValpipeError(
+                    "mkfs.vfat piece failed "
+                    f"({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+                )
+            with open(fat_piece, "rb") as src, open(image, "r+b") as dst:
+                dst.seek(PART_OFFSET)
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+            # a standalone-formatted piece carries hidden-sectors=0, but the
+            # volume sits at START_LBA — the boot sector field must say so,
+            # exactly what mkfs.vfat --offset produces in the in-place flow
+            with open(image, "r+b") as dst:
+                dst.seek(PART_OFFSET + 0x1C)
+                dst.write(struct.pack("<I", START_LBA))
+    else:
+        layout = None
+        with image.open("wb") as handle:
+            handle.truncate(size)
+        write_mbr(image, size)
+        label = "LNTKIT"
+        command = [
+            find_tool("mkfs.vfat"),
+            "--offset",
+            str(START_LBA),
+            "-F",
+            "32",
+            "-n",
+            label,
+            str(image),
+        ]
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
+        if proc.returncode:
+            raise ValpipeError(
+                "mkfs.vfat failed "
+                f"({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+            )
     if PyFatFS is None:
         raise ValpipeError(f"python3-pyfatfs is unavailable: {PYFATFS_ERROR}")
     try:
@@ -548,7 +748,8 @@ def create_payload(stage, image, manifest_path):
         "format": 1,
         "partition_offset": PART_OFFSET,
         "partition_lba": START_LBA,
-        "image_size": size,
+        "image_size": layout["total_mb"] << 20 if multifs else size,
+        "multifs": layout if multifs else None,
         "files": manifest,
     }
     manifest_path.write_text(json.dumps(manifest_document, indent=2) + "\n")

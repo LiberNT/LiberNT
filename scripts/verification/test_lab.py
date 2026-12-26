@@ -1005,7 +1005,65 @@ class FsOracleTest(unittest.TestCase):
             adapter = self._stage(root, "(Case 00001) OK [x]\n")
             verdict = lab._fs_log_oracle(adapter, "quiet", root / "nokit")
             self.assertEqual(verdict[0], "review")
-            self.assertIn("no Windows reference baseline", verdict[1])
+            self.assertIn("no Windows baseline", verdict[1])
+
+    def _stage_multifs(self, root, letters, volumes_text, marker=b"EXIT_ZERO"):
+        run = root / "adapter" / "harvested" / "run-t-fs-quiet"
+        run.mkdir(parents=True)
+        for letter, cases_text in letters.items():
+            (run / f"cases-{letter}.txt").write_bytes(cases_text.encode())
+        (run / "volumes.txt").write_bytes(volumes_text.encode())
+        (run / "quiet.status").write_bytes(marker)
+        return root / "adapter"
+
+    def test_multifs_per_fs_verdicts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage_multifs(
+                root,
+                {"C": "(Case 00001) OK [x]\n", "G": "(Case 00001) OK [x]\n"},
+                "C fs=NTFS label=System serial=1\nG fs=BTRFS label=LNTBTRFS serial=2\n",
+            )
+            kit = root / "kit"
+            kit.mkdir()
+            (kit / "fs-baseline-cases-ntfs.txt").write_text("(Case 00001) OK [x]\n")
+            verdict = lab._fs_log_oracle(adapter, "quiet", kit)
+            self.assertEqual(verdict[0], "passed")
+            self.assertIn("BTRFS", verdict[1])
+
+    def test_multifs_regression_in_one_fs_fails(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage_multifs(
+                root,
+                {"C": "(Case 00001) KO [x]\n", "E": "(Case 00001) OK [x]\n"},
+                "C fs=NTFS label=System serial=1\nE fs=FAT32 label=LNTKIT serial=2\n",
+            )
+            kit = root / "kit"
+            kit.mkdir()
+            (kit / "fs-baseline-cases-ntfs.txt").write_text("(Case 00001) OK [x]\n")
+            verdict = lab._fs_log_oracle(adapter, "quiet", kit)
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("NTFS", verdict[1])
+
+    def test_multifs_no_reference_is_review_not_fail(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage_multifs(
+                root,
+                {"G": "(Case 00001) KO [x]\n"},
+                "G fs=EXT4 label=LNTEXT4 serial=1\n",
+            )
+            verdict = lab._fs_log_oracle(adapter, "quiet", root / "nokit")
+            self.assertEqual(verdict[0], "review")
+            self.assertIn("no Windows reference", verdict[1])
+
+    def test_parse_volumes(self):
+        volumes = lab.parse_fs_volumes("E fs=FAT32 label=LNTKIT serial=6401121a\nG fs=Btrfs label=X serial=2\nnoise\n")
+        self.assertEqual(volumes, {"E": "FAT32", "G": "BTRFS"})
 
     def test_regression_detected(self):
         import tempfile

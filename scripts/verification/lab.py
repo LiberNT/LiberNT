@@ -285,9 +285,30 @@ def commands(a):
         ]
     if name == "fs":
         case = "" if a.case is None else f" -c {positive(a.case)}"
+        # Every mounted filesystem is exercised, not only the payload volume:
+        # the adapter ships a multi-partition payload (NTFS/ext4 primaries,
+        # exFAT/btrfs logical volumes — the multifs sidecar opts in), so one
+        # guest boot exposes every writable filesystem the tree ships. The job
+        # scans letters with a non-empty volume query, labels each with the
+        # API-reported filesystem type through the kit fsvol tool, and runs the
+        # test once per volume into per-letter output files. Per-filesystem
+        # parity is graded per-letter by the oracle against the per-fs Windows
+        # baselines; a volume whose filesystem has no baseline is still
+        # executed and its matrix harvested as evidence.
         return [
-            "mkdir fsprobe",
-            f'{tool} "%CD%\\fsprobe" -q{case} >cases.txt 2>details.txt',
+            "echo scanning-volumes",
+            "fsvol.exe > volumes.txt 2>&1",
+            # drive the scan off the fsvol capture itself: only volumes that
+            # answered the API query are probed, no letter guessing, and the
+            # harvest carries exactly the set the guest saw
+            'for /f "tokens=1" %%L in (volumes.txt) do call :fstest %%L',
+            "goto :fsdone",
+            ":fstest",
+            r'mkdir "%1:\fsprobe" 2>nul',
+            f'{tool} "%1:\\fsprobe" -q{case} >cases-%1.txt 2>details-%1.txt',
+            'echo rc-%errorlevel% >> cases-%1.txt',
+            "exit /b 0",
+            ":fsdone",
         ]
     if name == "traffic":
         if mode == "loopback":
@@ -1569,16 +1590,83 @@ def parse_fs_cases(text):
     return cases
 
 
-def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
-    """Apply the per-case comparison oracle to a harvested FileSystemTest run.
+def parse_fs_volumes(text):
+    """Parse fsvol output into a letter->filesystem map.
 
-    A positive verdict is never "the binary ran". It is: the job reached its
-    EXIT_ZERO marker, the cases log is complete, and no case that the Windows
-    reference baseline records as OK is KO here. The baseline is the harvested
-    CASES.TXT of a Windows run, copied to fs-baseline-cases.txt in the kit.
-    Without a baseline the most this oracle can say is review: per AGENTS.md
-    methodology, LiberNT results mean nothing until compared per-check with
-    Windows 11.
+    Lines look like "E fs=FAT32 label=LNTKIT serial=b9d132b1". Anything that
+    does not carry an fs= field is ignored, so noise in the capture degrades
+    the coverage instead of inventing filesystems.
+    """
+    volumes = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[0]) == 1 and parts[1].startswith("fs="):
+            volumes[parts[0].upper()] = parts[1][3:].upper()
+    return volumes
+
+
+def _compare_fs_cases(cases, baseline):
+    """Compare one per-case matrix against its baseline.
+
+    Returns (verdict, detail) where verdict is passed/failed/review/incomplete.
+    """
+    if not cases:
+        return "incomplete", "no parseable case lines"
+    ok = sum(1 for v in cases.values() if v == "OK")
+    ko = sum(1 for v in cases.values() if v == "KO")
+    stats = f"{ok} OK / {ko} KO of {len(cases)} cases"
+    if baseline is None:
+        return "review", f"{stats}; no Windows baseline for this filesystem"
+    regressions = sorted(c for c, v in baseline.items() if v == "OK" and cases.get(c) == "KO")
+    missing = sorted(c for c in baseline if c not in cases)
+    improvements = sorted(c for c, v in baseline.items() if v == "KO" and cases.get(c) == "OK")
+    detail = f"{stats}; regressions={len(regressions)} improvements={len(improvements)} missing={len(missing)}"
+    if len(cases) < len(baseline) * 0.9:
+        return "incomplete", f"only {len(cases)} of {len(baseline)} baseline cases executed"
+    if regressions:
+        return "failed", f"regressions vs Windows baseline ({detail}); first: Case {regressions[0]}"
+    if missing:
+        return "review", f"no regressions but {len(missing)} baseline cases absent ({detail})"
+    return "passed", f"per-case parity with Windows baseline ({detail})"
+
+
+def _load_fs_baselines(kit_dir):
+    """Load per-filesystem Windows baselines from the kit.
+
+    Baselines are named fs-baseline-cases-<fs>.txt (lowercase fs type) and are
+    harvested from Windows runs of this same lane. The legacy single-file
+    fs-baseline-cases.txt is the NTFS baseline of the pre-multifs lane and is
+    still honored for NTFS when the per-fs file is absent.
+    """
+    baselines = {}
+    if kit_dir is None:
+        return baselines
+    kit_dir = Path(kit_dir)
+    for candidate in kit_dir.glob("fs-baseline-cases-*.txt"):
+        fsname = candidate.stem.rsplit("-", 1)[-1].upper()
+        baselines[fsname] = parse_fs_cases(
+            candidate.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        )
+    legacy = kit_dir / "fs-baseline-cases.txt"
+    if "NTFS" not in baselines and legacy.is_file():
+        baselines["NTFS"] = parse_fs_cases(
+            legacy.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        )
+    return baselines
+
+
+def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a multi-filesystem FileSystemTest run per filesystem.
+
+    The lane job runs FileSystemTest once per mounted volume into cases-<L>.txt
+    and captures fsvol's API-reported filesystem types in volumes.txt. The
+    verdict is the aggregate of per-filesystem comparisons: each filesystem
+    type with a Windows baseline is compared per-case (a regression in any one
+    filesystem fails the lane), and filesystems without a reference — ext4 and
+    btrfs have no Windows 11 counterpart by definition — still execute and
+    harvest their full matrices as evidence, contributing review notes rather
+    than verdicts. A pre-multifs harvest with a single cases.txt still grades
+    against the NTFS baseline exactly as before.
     """
     import collect as collector
 
@@ -1588,45 +1676,82 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
     run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
     if not run_dirs:
         return None
-    cases_file = collector.case_insensitive_child(run_dirs[0], "cases.txt")
-    if cases_file is None or not cases_file.is_file():
-        return "incomplete", "no harvested cases.txt from FileSystemTest run"
-    status = collector.case_insensitive_child(run_dirs[0], mode + ".status")
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
     if status is None or not status.is_file():
         return "incomplete", "FileSystemTest run has no status marker"
     marker = status.read_bytes().replace(b"\x00", b"").strip()
-    text = cases_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
-    cases = parse_fs_cases(text)
     if marker == b"FAILED":
         return "failed", "FileSystemTest job marked FAILED"
     if marker != b"EXIT_ZERO":
         return "incomplete", f"FileSystemTest status marker is {marker!r}, not EXIT_ZERO"
-    if not cases:
-        return "incomplete", "cases.txt carries no parseable case lines"
-    ok = sum(1 for v in cases.values() if v == "OK")
-    ko = sum(1 for v in cases.values() if v == "KO")
-    stats = f"{ok} OK / {ko} KO of {len(cases)} cases"
-    baseline = None
-    if kit_dir is not None:
-        candidate = Path(kit_dir) / "fs-baseline-cases.txt"
-        if candidate.is_file():
-            baseline = parse_fs_cases(candidate.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
-    if baseline is None:
-        return "review", (
-            f"FileSystemTest executed: {stats}; no Windows reference baseline "
-            "(kit/fs-baseline-cases.txt) to compare per-case, so no pass is asserted"
-        )
-    regressions = sorted(c for c, v in baseline.items() if v == "OK" and cases.get(c) == "KO")
-    missing = sorted(c for c in baseline if c not in cases)
-    improvements = sorted(c for c, v in baseline.items() if v == "KO" and cases.get(c) == "OK")
-    detail = f"{stats}; regressions={len(regressions)} improvements={len(improvements)} missing={len(missing)}"
-    if len(cases) < len(baseline) * 0.9:
-        return "incomplete", f"only {len(cases)} of {len(baseline)} baseline cases executed"
-    if regressions:
-        return "failed", f"per-case regressions vs Windows baseline ({detail}); first: Case {regressions[0]}"
-    if missing:
-        return "review", f"no regressions but {len(missing)} baseline cases absent here ({detail})"
-    return "passed", f"per-case parity with Windows baseline ({detail})"
+
+    volumes = {}
+    volumes_file = collector.case_insensitive_child(run_dir, "volumes.txt")
+    if volumes_file is not None and volumes_file.is_file():
+        volumes = parse_fs_volumes(volumes_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+
+    per_letter = {}
+    for entry in sorted(run_dir.iterdir()):
+        name = entry.name.lower()
+        if entry.is_file() and name.startswith("cases-") and name.endswith(".txt") and len(name) == len("cases-x.txt"):
+            letter = entry.name[6].upper()
+            per_letter[letter] = parse_fs_cases(entry.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+
+    baselines = _load_fs_baselines(kit_dir)
+
+    if not per_letter:
+        # pre-multifs harvest shape: a single cases.txt on whatever volume the
+        # payload was — grade exactly like the legacy lane did
+        cases_file = collector.case_insensitive_child(run_dir, "cases.txt")
+        if cases_file is None or not cases_file.is_file():
+            return "incomplete", "no harvested cases files from FileSystemTest run"
+        cases = parse_fs_cases(cases_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+        verdict, detail = _compare_fs_cases(cases, baselines.get("NTFS"))
+        return verdict, f"legacy single-volume shape: {detail}"
+
+    groups = {}
+    for letter, cases in per_letter.items():
+        fsname = volumes.get(letter, "UNKNOWN")
+        groups.setdefault(fsname, []).append((letter, cases))
+
+    verdicts = {}
+    notes = []
+    for fsname in sorted(groups):
+        entries = groups[fsname]
+        # same-fs volumes must agree with each other; divergent letters are
+        # evidence of volume-dependent behavior and never merge silently
+        first_letter, first_cases = entries[0]
+        consistent = all(cases == first_cases for _, cases in entries)
+        letters = "+".join(letter for letter, _ in entries)
+        if fsname in baselines:
+            verdict, detail = _compare_fs_cases(first_cases, baselines[fsname])
+        else:
+            ok = sum(1 for v in first_cases.values() if v == "OK")
+            ko = sum(1 for v in first_cases.values() if v == "KO")
+            verdict, detail = "review", f"{ok} OK / {ko} KO of {len(first_cases)} cases; no Windows reference exists for {fsname}, matrix harvested as evidence"
+        if not consistent:
+            detail += f"; WARNING: volumes {letters} of type {fsname} diverge from each other"
+            if verdict == "passed":
+                verdict = "review"
+        verdicts[fsname] = verdict
+        notes.append(f"{fsname}({letters}): {verdict} — {detail}")
+
+    summary = "; ".join(notes)
+    if not volumes:
+        summary = "volumes.txt missing or empty — filesystem types unknown; " + summary
+    if any(v == "incomplete" for v in verdicts.values()):
+        return "incomplete", summary
+    if any(v == "failed" for v in verdicts.values()):
+        return "failed", summary
+    if "UNKNOWN" in verdicts:
+        return "incomplete", summary
+    graded = [v for fs, v in verdicts.items() if fs in baselines]
+    if graded and all(v == "passed" for v in graded):
+        return "passed", summary
+    if not graded:
+        return "review", "no filesystem carried a Windows baseline; " + summary
+    return "review", summary
 
 
 
@@ -2213,6 +2338,13 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     machine_env = machine.get("env")
     if isinstance(machine_env, dict) and machine_env:
         env_extra = {str(k): str(v) for k, v in machine_env.items()}
+    if resolution.get("tool") == "fs":
+        # multi-filesystem coverage is the lane default: the adapter ships a
+        # multi-partition payload so one guest boot exposes every writable
+        # filesystem the tree ships, and the job probes each mounted volume
+        if env_extra is None:
+            env_extra = {}
+        env_extra["VALPIPE_MULTIFS"] = "1"
     if resolution.get("tool") == "blkdebug":
         import blkdebug as _blkdebug
 

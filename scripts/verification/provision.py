@@ -1043,14 +1043,15 @@ def provision_canaries(kit, work, cache):
 
     avcanary.exe is the application-verifier positive control (proves the
     verifier chain loaded in-process); leakcanary.exe is the umdh positive
-    control (leaks a recognizable allocation stream on a timer). Both are
-    kit-owned sources, so the build is a plain zig cc invocation with no
-    patching or shims.
+    control (leaks a recognizable allocation stream on a timer); fsvol.exe
+    labels every mounted volume with its API-reported filesystem type for the
+    per-filesystem fs lane. All are kit-owned sources, so the build is a plain
+    zig cc invocation with no patching or shims.
     """
     zig = zig_compiler(cache)
     here = Path(__file__).resolve().parent
     built = {}
-    for name in ("avcanary", "leakcanary"):
+    for name in ("avcanary", "leakcanary", "fsvol"):
         src_file = here / (name + ".c")
         if not src_file.is_file():
             raise ValueError(f"canary source missing: {src_file}")
