@@ -29,6 +29,17 @@ target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/af
 target_compile_options(afd_sendwindow PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.send_window_lifetime COMMAND afd_sendwindow)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-send.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/main.c
+    FUNCTIONS AfdFastIoDeviceControl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-write.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/write.c
+    FUNCTIONS AfdFastConnectedSocketWriteData)
+add_executable(afd_fast_send afd/fast-send-test.c ${CMAKE_CURRENT_BINARY_DIR}/fast-send.h ${CMAKE_CURRENT_BINARY_DIR}/fast-write.h)
+target_include_directories(afd_fast_send PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_fast_send PRIVATE -UNDEBUG)
+add_test(NAME afd.fast_send COMMAND afd_fast_send)
+
 add_executable(tcpip_udpqueue t_udpqueue.c)
 target_include_directories(tcpip_udpqueue PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip/include)
 add_test(NAME tcpip.udp_receive_queue COMMAND tcpip_udpqueue)

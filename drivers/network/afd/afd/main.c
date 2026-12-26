@@ -1870,6 +1870,9 @@ AfdFastIoDeviceControl(
     if (IoControlCode == IOCTL_AFD_RECV)
         return AfdFastConnectedSocketReadData(FileObject, InputBuffer, InputBufferLength, IoStatus);
 
+    if (Wait && IoControlCode == IOCTL_AFD_SEND)
+        return AfdFastConnectedSocketWriteData(FileObject, InputBuffer, InputBufferLength, IoStatus);
+
     return FALSE;
 }
 

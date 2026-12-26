@@ -878,7 +878,7 @@ AfdFastConnectedSocketReadData(
     AFD_WSABUF Buffers[8];
     UINT BytesAvailable, BytesCopied = 0, BytesToCopy, i;
 
-    if (!AfdCaptureRecvRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &RecvReq) ||
+    if (!AfdCaptureStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &RecvReq) ||
         (RecvReq.AfdFlags & (AFD_OVERLAPPED | AFD_SKIP_FIO | AFD_WAITALL)) ||
         RecvReq.TdiFlags != TDI_RECEIVE_NORMAL ||
         !RecvReq.BufferArray || !RecvReq.BufferCount ||
