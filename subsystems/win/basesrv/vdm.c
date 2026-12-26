@@ -253,7 +253,12 @@ NTSTATUS BaseSrvCreatePairWaitHandles(PHANDLE ServerEvent, PHANDLE ClientEvent)
                                0,
                                DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_SAME_ACCESS);
 
-    if (!NT_SUCCESS(Status)) NtClose(*ServerEvent);
+    if (!NT_SUCCESS(Status))
+    {
+        NtClose(*ServerEvent);
+        *ServerEvent = NULL;
+        *ClientEvent = NULL;
+    }
     return Status;
 }
 
