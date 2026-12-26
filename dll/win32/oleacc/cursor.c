@@ -22,6 +22,7 @@ struct cursor_object
     IAccessible IAccessible_iface;
     IAccIdentity IAccIdentity_iface;
     LONG ref;
+    HWND caret_window;
 };
 
 static const struct
@@ -74,6 +75,29 @@ static void cursor_get_info(CURSORINFO *info)
     info->cbSize = sizeof(*info);
     if (!GetCursorInfo(info))
         memset(info, 0, sizeof(*info));
+}
+
+static BOOL caret_get_info(HWND hwnd, GUITHREADINFO *info)
+{
+    DWORD thread = GetWindowThreadProcessId(hwnd, NULL);
+
+    info->cbSize = sizeof(*info);
+    return thread && GetGUIThreadInfo(thread, info) && info->hwndCaret == hwnd;
+}
+
+static BOOL caret_get_bounds(HWND hwnd, RECT *bounds)
+{
+    GUITHREADINFO info;
+
+    if (!caret_get_info(hwnd, &info))
+        return FALSE;
+
+    SetLastError(ERROR_SUCCESS);
+    if (!MapWindowPoints(hwnd, NULL, (POINT *)&info.rcCaret, 2) && GetLastError())
+        return FALSE;
+
+    *bounds = info.rcCaret;
+    return TRUE;
 }
 
 static HRESULT WINAPI cursor_QueryInterface(IAccessible *iface, REFIID riid, void **ppv)
@@ -149,9 +173,14 @@ static HRESULT WINAPI cursor_Invoke(IAccessible *iface, DISPID dispid, REFIID ri
 
 static HRESULT WINAPI cursor_get_accParent(IAccessible *iface, IDispatch **parent)
 {
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
+
     TRACE("%p, %p\n", iface, parent);
 
     *parent = NULL;
+    if (cursor->caret_window && IsWindow(cursor->caret_window))
+        return create_window_object(cursor->caret_window, &IID_IDispatch, (void **)parent);
+
     return S_FALSE;
 }
 
@@ -173,6 +202,7 @@ static HRESULT WINAPI cursor_get_accChild(IAccessible *iface, VARIANT child_id, 
 
 static HRESULT WINAPI cursor_get_accName(IAccessible *iface, VARIANT child_id, BSTR *name)
 {
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
     CURSORINFO info;
     UINT id = IDS_CURSOR_UNKNOWN;
     unsigned int i;
@@ -182,6 +212,9 @@ static HRESULT WINAPI cursor_get_accName(IAccessible *iface, VARIANT child_id, B
     *name = NULL;
     if (!cursor_valid_child(&child_id))
         return E_INVALIDARG;
+
+    if (cursor->caret_window)
+        return acc_load_string(IDS_CURSOR_EDIT, name);
 
     cursor_get_info(&info);
     for (i = 0; i < ARRAY_SIZE(cursor_names); i++)
@@ -216,6 +249,8 @@ static HRESULT WINAPI cursor_get_accDescription(IAccessible *iface, VARIANT chil
 
 static HRESULT WINAPI cursor_get_accRole(IAccessible *iface, VARIANT child_id, VARIANT *role)
 {
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
+
     TRACE("%p, %s, %p\n", iface, debugstr_variant(&child_id), role);
 
     V_VT(role) = VT_EMPTY;
@@ -223,12 +258,13 @@ static HRESULT WINAPI cursor_get_accRole(IAccessible *iface, VARIANT child_id, V
         return E_INVALIDARG;
 
     V_VT(role) = VT_I4;
-    V_I4(role) = ROLE_SYSTEM_CURSOR;
+    V_I4(role) = cursor->caret_window ? ROLE_SYSTEM_CARET : ROLE_SYSTEM_CURSOR;
     return S_OK;
 }
 
 static HRESULT WINAPI cursor_get_accState(IAccessible *iface, VARIANT child_id, VARIANT *state)
 {
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
     CURSORINFO info;
 
     TRACE("%p, %s, %p\n", iface, debugstr_variant(&child_id), state);
@@ -236,6 +272,16 @@ static HRESULT WINAPI cursor_get_accState(IAccessible *iface, VARIANT child_id, 
     V_VT(state) = VT_EMPTY;
     if (!cursor_valid_child(&child_id))
         return E_INVALIDARG;
+
+    if (cursor->caret_window)
+    {
+        GUITHREADINFO gui;
+        BOOL available = caret_get_info(cursor->caret_window, &gui);
+
+        V_VT(state) = VT_I4;
+        V_I4(state) = available && (gui.flags & GUI_CARETBLINKING) ? 0 : STATE_SYSTEM_INVISIBLE;
+        return available ? S_OK : S_FALSE;
+    }
 
     cursor_get_info(&info);
     V_VT(state) = VT_I4;
@@ -298,6 +344,7 @@ static HRESULT WINAPI cursor_accSelect(IAccessible *iface, LONG flags, VARIANT c
 static HRESULT WINAPI cursor_accLocation(IAccessible *iface, LONG *left, LONG *top, LONG *width, LONG *height,
         VARIANT child_id)
 {
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
     CURSORINFO info;
 
     TRACE("%p, %p, %p, %p, %p, %s\n", iface, left, top, width, height, debugstr_variant(&child_id));
@@ -305,6 +352,20 @@ static HRESULT WINAPI cursor_accLocation(IAccessible *iface, LONG *left, LONG *t
     *left = *top = *width = *height = 0;
     if (!cursor_valid_child(&child_id))
         return E_INVALIDARG;
+
+    if (cursor->caret_window)
+    {
+        RECT bounds;
+
+        if (!caret_get_bounds(cursor->caret_window, &bounds))
+            return S_FALSE;
+
+        *left = bounds.left;
+        *top = bounds.top;
+        *width = bounds.right - bounds.left;
+        *height = bounds.bottom - bounds.top;
+        return S_OK;
+    }
 
     cursor_get_info(&info);
     *left = info.ptScreenPos.x;
@@ -324,14 +385,27 @@ static HRESULT WINAPI cursor_accNavigate(IAccessible *iface, LONG dir, VARIANT s
 
 static HRESULT WINAPI cursor_accHitTest(IAccessible *iface, LONG left, LONG top, VARIANT *child_id)
 {
-    CURSORINFO info;
+    struct cursor_object *cursor = impl_from_IAccessible(iface);
 
     TRACE("%p, %ld, %ld, %p\n", iface, left, top, child_id);
 
     V_VT(child_id) = VT_EMPTY;
-    cursor_get_info(&info);
-    if (left != info.ptScreenPos.x || top != info.ptScreenPos.y)
-        return S_FALSE;
+    if (cursor->caret_window)
+    {
+        RECT bounds;
+        POINT point = {left, top};
+
+        if (!caret_get_bounds(cursor->caret_window, &bounds) || !PtInRect(&bounds, point))
+            return S_FALSE;
+    }
+    else
+    {
+        CURSORINFO info;
+
+        cursor_get_info(&info);
+        if (left != info.ptScreenPos.x || top != info.ptScreenPos.y)
+            return S_FALSE;
+    }
 
     V_VT(child_id) = VT_I4;
     V_I4(child_id) = CHILDID_SELF;
@@ -406,9 +480,12 @@ static ULONG WINAPI cursor_identity_Release(IAccIdentity *iface)
 static HRESULT WINAPI cursor_identity_GetIdentityString(IAccIdentity *iface, DWORD child_id, BYTE **str,
         DWORD *len)
 {
+    struct cursor_object *cursor = impl_from_IAccIdentity(iface);
+
     TRACE("%p, %lu, %p, %p\n", iface, child_id, str, len);
 
-    return acc_compose_hwnd_identity(NULL, OBJID_CURSOR, child_id, str, len);
+    return acc_compose_hwnd_identity(cursor->caret_window, cursor->caret_window ? OBJID_CARET : OBJID_CURSOR,
+                                     child_id, str, len);
 }
 
 static const IAccIdentityVtbl cursor_identity_vtbl =
@@ -419,7 +496,7 @@ static const IAccIdentityVtbl cursor_identity_vtbl =
     cursor_identity_GetIdentityString,
 };
 
-HRESULT create_cursor_object(const IID *riid, void **obj)
+static HRESULT create_cursor_or_caret_object(HWND caret_window, const IID *riid, void **obj)
 {
     struct cursor_object *cursor;
     HRESULT hr;
@@ -432,8 +509,22 @@ HRESULT create_cursor_object(const IID *riid, void **obj)
     cursor->IAccessible_iface.lpVtbl = &cursor_vtbl;
     cursor->IAccIdentity_iface.lpVtbl = &cursor_identity_vtbl;
     cursor->ref = 1;
+    cursor->caret_window = caret_window;
 
     hr = IAccessible_QueryInterface(&cursor->IAccessible_iface, riid, obj);
     IAccessible_Release(&cursor->IAccessible_iface);
     return hr;
+}
+
+HRESULT create_cursor_object(const IID *riid, void **obj)
+{
+    return create_cursor_or_caret_object(NULL, riid, obj);
+}
+
+HRESULT create_caret_object(HWND hwnd, const IID *riid, void **obj)
+{
+    if (!IsWindow(hwnd))
+        return E_FAIL;
+
+    return create_cursor_or_caret_object(hwnd, riid, obj);
 }
