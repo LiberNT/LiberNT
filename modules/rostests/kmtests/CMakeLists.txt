@@ -356,6 +356,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdChangeOption.c
     ntos_kd/KdBootDebugger.c
     ntos_kd/KdComPortInUse.c
+    ntos_kd/KdDebuggerDataBlock.c
     ntos_kd/KdDebuggerPresent.c
     ntos_kd/KdPrintComponent.c
     ntos_kd/KdPrintStatus.c
