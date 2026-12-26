@@ -39,7 +39,7 @@ IntLoadHookModule(int iHookID, HHOOK hHook, BOOL Unload)
     /* Check if this is the api hook */
     if(iHookID == WH_APIHOOK)
     {
-        if(!Unload && !(ppi->W32PF_flags & W32PF_APIHOOKLOADED))
+        if(!Unload && (gpsi->dwSRVIFlags & SRVINFO_APIHOOK) && !(ppi->W32PF_flags & W32PF_APIHOOKLOADED))
         {
             /* A callback in user mode can trigger UserLoadApiHook to be called and
                as a result IntLoadHookModule will be called recursively.
@@ -1975,6 +1975,12 @@ NtUserRegisterUserApiHook(
     UNICODE_STRING strDllNameSafe;
     UNICODE_STRING strFuncNameSafe;
     NTSTATUS Status;
+
+    if (!SeSinglePrivilegeCheck(RtlConvertUlongToLuid(SE_TCB_PRIVILEGE), UserMode))
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
 
     /* Probe and capture parameters */
     Status = ProbeAndCaptureUnicodeString(&strDllNameSafe, UserMode, m_dllname1);
