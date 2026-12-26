@@ -4182,6 +4182,7 @@ LSTATUS WINAPI RegLoadAppKeyW(const WCHAR *file, HKEY *result, REGSAM sam, DWORD
     }
     if (status)
         return RtlNtStatusToDosError( status );
+    time.QuadPart += 0x01B21DD213814000ULL;
 
     swprintf( name, ARRAY_SIZE(name),
               L"\\REGISTRY\\A\\{%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}",
