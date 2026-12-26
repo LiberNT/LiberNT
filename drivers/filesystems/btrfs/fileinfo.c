@@ -259,7 +259,8 @@ BtrfsMarkDeletePending(
     _In_ PBTRFS_FCB Fcb,
     _In_ PBTRFS_CCB Ccb,
     _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Delete)
+    _In_ BOOLEAN Delete,
+    _In_ BOOLEAN IgnoreReadOnly)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
     UNICODE_STRING Name, Copy;
@@ -276,6 +277,7 @@ BtrfsMarkDeletePending(
     }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
+    if ((Fcb->Attributes & FILE_ATTRIBUTE_READONLY) && !IgnoreReadOnly) return STATUS_CANNOT_DELETE;
     if (Fcb->DeletePending)
     {
         FileObject->DeletePending = TRUE;
@@ -786,7 +788,7 @@ BtrfsDispatchSetInformation(
             break;
 
         case FileDispositionInformation:
-            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile);
+            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile, FALSE);
             break;
 
         case FileDispositionInformationEx:
@@ -800,7 +802,8 @@ BtrfsDispatchSetInformation(
             }
             else
             {
-                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE));
+                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE),
+                                                   BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE));
             }
             break;
         }
