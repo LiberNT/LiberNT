@@ -684,21 +684,27 @@ BOOL dxgi_wddm_adapter_is_software_render(LUID luid)
 
 BOOL dxgi_wddm_adapter_has_d3d11_umd(LUID luid)
 {
+    static const KMTUMDVERSION versions[] = {KMTUMDVERSION_DX11, KMTUMDVERSION_DX10};
     D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
     D3DKMT_CLOSEADAPTER close_adapter;
-    D3DKMT_QUERYADAPTERINFO query = {0};
-    D3DKMT_UMDFILENAMEINFO name = {0};
-    BOOL found;
+    BOOL found = FALSE;
+    unsigned int i;
 
     open_adapter.AdapterLuid = luid;
     if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open_adapter)))
         return FALSE;
-    name.Version = KMTUMDVERSION_DX11;
-    query.hAdapter = open_adapter.hAdapter;
-    query.Type = KMTQAITYPE_UMDRIVERNAME;
-    query.pPrivateDriverData = &name;
-    query.PrivateDriverDataSize = sizeof(name);
-    found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && name.UmdFileName[0];
+    for (i = 0; i < ARRAY_SIZE(versions) && !found; ++i)
+    {
+        D3DKMT_QUERYADAPTERINFO query = {0};
+        D3DKMT_UMDFILENAMEINFO name = {0};
+
+        name.Version = versions[i];
+        query.hAdapter = open_adapter.hAdapter;
+        query.Type = KMTQAITYPE_UMDRIVERNAME;
+        query.pPrivateDriverData = &name;
+        query.PrivateDriverDataSize = sizeof(name);
+        found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && name.UmdFileName[0];
+    }
     close_adapter.hAdapter = open_adapter.hAdapter;
     D3DKMTCloseAdapter(&close_adapter);
     return found;

@@ -1,0 +1,8 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Resource embedding the mock D3D10/10.1 DDI software adapter DLL
+ * COPYRIGHT:   Copyright 2026 LiberNT WDDM Team
+ */
+
+D3D10MOCK RCDATA "d3d10_ddi_mock.dll"
