@@ -180,7 +180,7 @@ int sqliteGetToken(const WCHAR *z, int *tokenType, int *skip){
       return i;
     case '-':
       if( z[1]==0 ) return -1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if( !isDigit(z[1]) && isIdChar[z[1]] ){
         for(i=1; isIdChar[z[i]]; i++){}
         *tokenType = TK_ID;
@@ -263,10 +263,8 @@ int sqliteGetToken(const WCHAR *z, int *tokenType, int *skip){
       *tokenType = TK_ID;
       return i;
     default:
-      if( !isIdChar[*z] ){
-        break;
-      }
-      for(i=1; isIdChar[z[i]]; i++){}
+      if (*z < sizeof(isIdChar) && !isIdChar[*z] ) break;
+      for (i = 1; z[i] < sizeof(isIdChar) && isIdChar[z[i]]; i++) {}
       *tokenType = sqliteKeywordCode(z, i);
       if( *tokenType == TK_ID && z[i] == '`' ) *skip = 1;
       return i;

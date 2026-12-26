@@ -303,6 +303,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "لدي ترخيص Windows وأوافق على هذه الشروط"
     IDS_LICENSE_ACCEPT "موافق"
     IDS_LICENSE_DECLINE "غير موافق"
+    IDS_TERMS_INTRO "اقرأ شروط ترخيص الناشر ووافق عليها لتثبيت: %s"
+    IDS_TERMS_CONFIRM "أوافق على هذه الشروط"
     IDS_OOBE_APP_SUBSTITUTED "لم يتم تثبيت %s. تم تثبيت %s بدلاً منه."
 END
 
@@ -481,6 +483,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "تحديث LiberNT"
     IDS_UPDATE_CHECKSUBTITLE "يبحث LiberNT عن إصدار أحدث."
     IDS_UPDATE_CHECKING "جارٍ البحث عن تحديثات..."
+    IDS_UPDATE_UNKNOWNBUILD "يتعذر على LiberNT البحث عن تحديثات لأن رقم الإصدار المثبّت غير معروف."
     IDS_UPDATE_UPTODATE "LiberNT محدّث (الإصدار %lu)."
     IDS_UPDATE_CHECKFAILED "تعذّر على LiberNT البحث عن تحديثات (الخطأ 0x%08lx). تحقق من الاتصال بالشبكة وحاول مرة أخرى لاحقًا."
     IDS_UPDATE_TITLE "يتوفر تحديث لـ LiberNT"

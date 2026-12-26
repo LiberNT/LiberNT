@@ -23,7 +23,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #include "dcomp_private.h"
 #include "libernt/dwmframe.h"
@@ -1856,7 +1856,8 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, IUnknown *rende
     NTSTATUS status;
     HRESULT hr;
 
-    /* FIXME: Windows 11 refuses the sRGB formats with E_INVALIDARG */
+    if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+        return E_INVALIDARG;
     if (!(surface = calloc(1, sizeof(*surface))))
         return E_OUTOFMEMORY;
     surface->IDCompositionSurface_iface.lpVtbl = &dcomp_surface_vtbl;
@@ -3978,7 +3979,7 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
     return dcomp_create_device(rendering_device, iid, device);
 }
 
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 
 HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device)
 {
@@ -3998,7 +3999,7 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
     return E_NOTIMPL;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 HRESULT WINAPI DllCanUnloadNow(void)
 {
@@ -4022,7 +4023,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "dcomptypes.h"
 #include "winternl.h"
 #include <libernt/ntdcomp.h>

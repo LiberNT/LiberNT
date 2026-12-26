@@ -30,7 +30,8 @@ MmCanFileBeTruncated(
         return TRUE;
 
     if (MI_ATOMIC_READ32(&Control->Segment->TruncationViews) != 0 ||
-        MI_ATOMIC_READ32(&Control->Segment->SectionObjects) != 0)
+        MI_ATOMIC_READ32(&Control->Segment->SectionObjects) != 0 ||
+        MI_ATOMIC_READ32(&Control->Segment->WriteLockedPages) != 0)
     {
         ULONG64 NewSize = (NewFileSize != NULL) ? (ULONG64)NewFileSize->QuadPart : 0;
 
@@ -39,7 +40,7 @@ MmCanFileBeTruncated(
     }
 
     if (Allowed && NewFileSize != NULL)
-        MiSegmentPurge(Control->Segment, (ULONG64)NewFileSize->QuadPart, 0);
+        MiSegmentPurgeTruncation(Control->Segment, (ULONG64)NewFileSize->QuadPart, 0);
 
     MiDereferenceControlArea(Control);
     return Allowed;
@@ -57,7 +58,8 @@ MiCanFileBeDeleted(
         return TRUE;
 
     Allowed = (BOOLEAN)(MI_ATOMIC_READ32(&Control->Segment->TruncationViews) == 0 &&
-                        MI_ATOMIC_READ32(&Control->Segment->SectionObjects) == 0);
+                        MI_ATOMIC_READ32(&Control->Segment->SectionObjects) == 0 &&
+                        MI_ATOMIC_READ32(&Control->Segment->WriteLockedPages) == 0);
     MiDereferenceControlArea(Control);
     return Allowed;
 }

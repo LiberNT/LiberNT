@@ -12,22 +12,6 @@
 #define TEGRA_CAR_CLK_OUT_ENB_L         0x010
 #define TEGRA_CAR_DISP1                 (1u << 27)
 
-#define TEGRA_DC_BASE                   0x54200000
-#define TEGRA_DC_WINDOW_HEADER          0x042
-#define TEGRA_DC_WINDOW_A_SELECT        (1u << 4)
-#define TEGRA_DC_DISP_ACTIVE            0x409
-#define TEGRA_DC_WIN_OPTIONS            0x700
-#define TEGRA_DC_WIN_BYTE_SWAP          0x701
-#define TEGRA_DC_WIN_COLOR_DEPTH        0x703
-#define TEGRA_DC_WIN_POSITION           0x704
-#define TEGRA_DC_WIN_SIZE               0x705
-#define TEGRA_DC_WIN_PRESCALED_SIZE     0x706
-#define TEGRA_DC_WIN_DDA_INCREMENT      0x709
-#define TEGRA_DC_WIN_LINE_STRIDE        0x70A
-#define TEGRA_DC_WINBUF_START_ADDR      0x800
-#define TEGRA_DC_WINBUF_ADDR_H_OFFSET   0x806
-#define TEGRA_DC_WINBUF_ADDR_V_OFFSET   0x808
-
 #define TEGRAFB_MANAGER_PATH L"\\EFI\\LiberNT\\Boot\\bootmgfw.efi"
 
 static EFI_GUID TegraFbAcpi20Guid = EFI_ACPI_20_TABLE_GUID;
@@ -88,29 +72,10 @@ TegraFbRead(
 }
 
 static
-VOID
-TegraFbWrite(
-    _In_ ULONG Address,
-    _In_ ULONG Value)
-{
-    *(volatile ULONG*)(ULONG_PTR)Address = Value;
-}
-
-static
-ULONG
-TegraFbReadDc(
-    _In_ ULONG Register)
-{
-    return TegraFbRead(TEGRA_DC_BASE + Register * sizeof(ULONG));
-}
-
-static
 BOOLEAN
 TegraFbReadWindowA(
     _Out_ PTEGRA_DC_WINDOW Window)
 {
-    ULONG Header;
-
     RtlZeroMemory(Window, sizeof(*Window));
 
     if (!(TegraFbRead(TEGRA_CAR_BASE + TEGRA_CAR_CLK_OUT_ENB_L) & TEGRA_CAR_DISP1) ||
@@ -119,23 +84,7 @@ TegraFbReadWindowA(
         return FALSE;
     }
 
-    Header = TegraFbReadDc(TEGRA_DC_WINDOW_HEADER);
-    TegraFbWrite(TEGRA_DC_BASE + TEGRA_DC_WINDOW_HEADER * sizeof(ULONG), TEGRA_DC_WINDOW_A_SELECT);
-
-    Window->DisplayActive = TegraFbReadDc(TEGRA_DC_DISP_ACTIVE);
-    Window->Options = TegraFbReadDc(TEGRA_DC_WIN_OPTIONS);
-    Window->ByteSwap = TegraFbReadDc(TEGRA_DC_WIN_BYTE_SWAP);
-    Window->ColorDepth = TegraFbReadDc(TEGRA_DC_WIN_COLOR_DEPTH);
-    Window->Position = TegraFbReadDc(TEGRA_DC_WIN_POSITION);
-    Window->Size = TegraFbReadDc(TEGRA_DC_WIN_SIZE);
-    Window->PrescaledSize = TegraFbReadDc(TEGRA_DC_WIN_PRESCALED_SIZE);
-    Window->DdaIncrement = TegraFbReadDc(TEGRA_DC_WIN_DDA_INCREMENT);
-    Window->LineStride = TegraFbReadDc(TEGRA_DC_WIN_LINE_STRIDE);
-    Window->StartAddress = TegraFbReadDc(TEGRA_DC_WINBUF_START_ADDR);
-    Window->HorizontalOffset = TegraFbReadDc(TEGRA_DC_WINBUF_ADDR_H_OFFSET);
-    Window->VerticalOffset = TegraFbReadDc(TEGRA_DC_WINBUF_ADDR_V_OFFSET);
-
-    TegraFbWrite(TEGRA_DC_BASE + TEGRA_DC_WINDOW_HEADER * sizeof(ULONG), Header);
+    TegraDcReadWindowA((volatile ULONG*)(ULONG_PTR)TEGRA_DC_A_BASE, Window);
     return TRUE;
 }
 

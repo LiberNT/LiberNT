@@ -41,7 +41,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
 
 #define SB_HEAP_ALIGN 16
 
-#if defined(__REACTOS__) && defined(MSVCRT_ARCH_PROCESS_HEAP)
+#if defined(__LIBERNT__) && defined(MSVCRT_ARCH_PROCESS_HEAP)
 #define MSVCRT_PRIVATE_HEAP 0
 #else
 #define MSVCRT_PRIVATE_HEAP (_MSVCR_VER <= 100)
@@ -586,6 +586,12 @@ void * CDECL _aligned_offset_malloc(size_t size, size_t alignment, size_t offset
     if (alignment < sizeof(void *))
         alignment = sizeof(void *);
 
+    if (size > (size_t)-1 - alignment - sizeof(void *))
+    {
+        *_errno() = ENOMEM;
+        return NULL;
+    }
+
     /* allocate enough space for void pointer and alignment */
     temp = malloc(size + alignment + sizeof(void *));
 
@@ -668,6 +674,12 @@ void * CDECL _aligned_offset_realloc(void *memblock, size_t size,
         return NULL;
     }
     old_size -= old_padding;
+
+    if (size > (size_t)-1 - alignment - sizeof(void *))
+    {
+        *_errno() = ENOMEM;
+        return NULL;
+    }
 
     /* Ensure data is preserved if padding block is shrinked */
     if (alignment + sizeof(void *) < old_padding)

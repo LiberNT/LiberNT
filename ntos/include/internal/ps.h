@@ -140,6 +140,11 @@ extern BOOLEAN PspReaping;
 
 extern PEPROCESS PsIdleProcess;
 
+VOID
+NTAPI
+PspMoveSystemCreateTime(
+    _In_ LONGLONG Difference);
+
 extern LIST_ENTRY PsActiveProcessHead;
 
 extern EX_PUSH_LOCK PspActiveProcessLock;
@@ -206,7 +211,9 @@ extern PKWIN32_JOB_CALLOUT PspW32JobCallout;
 
 #define PSP_SIDE_CHANNEL_ISOLATION_POLICY 14
 
-#define PSP_EXTENDED_POLICY_COUNT 16
+#define PSP_REDIRECTION_TRUST_POLICY 16
+
+#define PSP_EXTENDED_POLICY_COUNT 17
 
 #define PSP_PROCESS_POWER_THROTTLING_VALID_FLAGS 0x7
 

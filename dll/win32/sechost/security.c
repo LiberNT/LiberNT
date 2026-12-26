@@ -26,7 +26,7 @@
 #include "winbase.h"
 #include "sddl.h"
 #include "iads.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winternl.h"
 #include "ntsecapi.h"
 #endif
@@ -149,7 +149,7 @@ well_known_sids[] =
     { {'H','I'}, WinHighLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_HIGH_RID } } },
     { {'S','I'}, WinSystemLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_SYSTEM_RID } } },
     { {'A','C'}, WinBuiltinAnyPackageSid, { SID_REVISION, 2, { SECURITY_APP_PACKAGE_AUTHORITY }, { SECURITY_APP_PACKAGE_BASE_RID, SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE } } },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { {'U','D'}, WinUserModeDriversSid, { SID_REVISION, SECURITY_USERMODEDRIVERHOST_ID_RID_COUNT, { SECURITY_NT_AUTHORITY }, { SECURITY_USERMODEDRIVERHOST_ID_BASE_RID, 0, 0, 0, 0, 0 } } },
 #endif
 };
@@ -321,7 +321,7 @@ static void print_rights(DWORD mask, WCHAR **pwptr, ULONG *plen)
     /* then check if it can be built from bit names */
     for (i = 0; i < 32; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((mask & (1u << i)) && !bit_names[i])
 #else
         if ((mask & (1 << i)) && !bit_names[i])
@@ -336,7 +336,7 @@ static void print_rights(DWORD mask, WCHAR **pwptr, ULONG *plen)
 
     /* build from bit names */
     for (i = 0; i < 32; i++)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (mask & (1u << i))
 #else
         if (mask & (1 << i))
@@ -350,7 +350,7 @@ static inline BOOL is_object_ace(BYTE type)
     {
     case ACCESS_ALLOWED_OBJECT_ACE_TYPE:
     case ACCESS_DENIED_OBJECT_ACE_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case SYSTEM_AUDIT_OBJECT_ACE_TYPE:
     case SYSTEM_ALARM_OBJECT_ACE_TYPE:
 #else
@@ -437,6 +437,10 @@ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static const WCHAR null_aclW[] = L"NO_ACCESS_CONTROL";
+#endif
+
 static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR_CONTROL control)
 {
     WORD count;
@@ -450,7 +454,14 @@ static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR
         print_string(L"AI", -1, pwptr, plen);
 
     if (pacl == NULL)
+#ifdef __LIBERNT__
+    {
+        print_string(null_aclW, -1, pwptr, plen);
         return TRUE;
+    }
+#else
+        return TRUE;
+#endif
 
     if (!IsValidAcl(pacl))
         return FALSE;
@@ -541,12 +552,16 @@ static BOOL print_sacl(PSECURITY_DESCRIPTOR sd, WCHAR **pwptr, ULONG *plen)
         return TRUE;
 
     print_string(L"S:", -1, pwptr, plen);
+#ifdef __LIBERNT__
+    if (!print_acl(pacl, pwptr, plen, control >> 1))
+#else
     if (!print_acl(pacl, pwptr, plen, control))
+#endif
         return FALSE;
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL print_label(PSECURITY_DESCRIPTOR sd, WCHAR **pwptr, ULONG *plen)
 {
     SECURITY_DESCRIPTOR_CONTROL control;
@@ -632,7 +647,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertSecurityDescriptorToStringSecurityDescripto
         return FALSE;
     if ((flags & SACL_SECURITY_INFORMATION) && !print_sacl(sd, NULL, &len))
         return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) == LABEL_SECURITY_INFORMATION &&
         !print_label(sd, NULL, &len))
         return FALSE;
@@ -659,7 +674,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertSecurityDescriptorToStringSecurityDescripto
         LocalFree(wstr);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) == LABEL_SECURITY_INFORMATION &&
         !print_label(sd, &wptr, NULL))
     {
@@ -675,7 +690,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertSecurityDescriptorToStringSecurityDescripto
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct sddl_domain_context
 {
     struct max_sid sid[2];
@@ -788,7 +803,7 @@ static BOOL parse_token( const WCHAR *string, const WCHAR **end, DWORD *result )
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD get_sid_size( struct sddl_domain_context *context, const WCHAR *string, const WCHAR **end )
 #else
 static DWORD get_sid_size( const WCHAR *string, const WCHAR **end )
@@ -827,7 +842,7 @@ static DWORD get_sid_size( const WCHAR *string, const WCHAR **end )
         {
             if (!wcsnicmp( well_known_rids[i].str, string, 2 ))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SID *domain = get_domain_sid( context, well_known_rids[i].type );
                 if (!domain) return 0;
                 return GetSidLengthRequired( domain->SubAuthorityCount + 1 );
@@ -843,7 +858,7 @@ static DWORD get_sid_size( const WCHAR *string, const WCHAR **end )
     return GetSidLengthRequired( 0 );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL parse_sid( struct sddl_domain_context *context, const WCHAR *string, const WCHAR **end,
                        SID *pisid, DWORD *size )
 #else
@@ -853,7 +868,7 @@ static BOOL parse_sid( const WCHAR *string, const WCHAR **end, SID *pisid, DWORD
     while (*string == ' ')
         string++;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *size = get_sid_size( context, string, end );
     if (!*size) return FALSE;
 #else
@@ -872,7 +887,7 @@ static BOOL parse_sid( const WCHAR *string, const WCHAR **end, SID *pisid, DWORD
         parse_token( string, &string, &token );
         pisid->Revision = token;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (token && pisid->Revision != SDDL_REVISION)
 #else
         if (pisid->Revision != SDDL_REVISION)
@@ -940,7 +955,7 @@ static BOOL parse_sid( const WCHAR *string, const WCHAR **end, SID *pisid, DWORD
         {
             if (!wcsnicmp(well_known_rids[i].str, string, 2))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SID *domain = get_domain_sid( context, well_known_rids[i].type );
                 if (!domain) return FALSE;
                 memcpy( pisid, domain, GetLengthSid( domain ) );
@@ -964,7 +979,7 @@ static BOOL parse_sid( const WCHAR *string, const WCHAR **end, SID *pisid, DWORD
  */
 BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID *sid )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct sddl_domain_context context = {0};
     SID *parsed_sid;
     DWORD error;
@@ -986,7 +1001,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID 
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!parse_sid( &context, string, &string_end, NULL, &size ))
 #else
     if (!parse_sid( string, &string_end, NULL, &size ))
@@ -999,7 +1014,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID 
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     parsed_sid = LocalAlloc( 0, size );
     if (!parsed_sid)
     {
@@ -1028,6 +1043,51 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID 
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL parse_acl_flags( const WCHAR **string_ptr, DWORD *flags, BOOL *null )
+{
+    const WCHAR *string = *string_ptr;
+
+    *flags = 0;
+    *null = FALSE;
+    while (*string && *string != '(')
+    {
+        if (*null) goto err;
+        if (*string == 'P')
+        {
+            *flags |= SE_DACL_PROTECTED;
+            string++;
+        }
+        else if (string[0] == 'A' && string[1] == 'R')
+        {
+            *flags |= SE_DACL_AUTO_INHERIT_REQ;
+            string += 2;
+        }
+        else if (string[0] == 'A' && string[1] == 'I')
+        {
+            *flags |= SE_DACL_AUTO_INHERITED;
+            string += 2;
+        }
+        else if (!wcsncmp( string, null_aclW, ARRAY_SIZE(null_aclW) - 1 ))
+        {
+            *null = TRUE;
+            string += ARRAY_SIZE(null_aclW) - 1;
+        }
+        else if (*string == ' ')
+            string++;
+        else
+            goto err;
+    }
+    if (*null && *string) goto err;
+
+    *string_ptr = string;
+    return TRUE;
+
+err:
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+#else
 static DWORD parse_acl_flags( const WCHAR **string_ptr )
 {
     DWORD flags = 0;
@@ -1053,6 +1113,7 @@ static DWORD parse_acl_flags( const WCHAR **string_ptr )
     *string_ptr = string;
     return flags;
 }
+#endif
 
 static BYTE parse_ace_type( const WCHAR **string_ptr )
 {
@@ -1180,7 +1241,7 @@ static DWORD parse_ace_rights( const WCHAR **string_ptr )
     return rights;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL parse_acl( struct sddl_domain_context *context, const WCHAR *string, DWORD *flags,
                        ACL *acl, DWORD *ret_size )
 #else
@@ -1193,6 +1254,9 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
     DWORD acesize = 0;
     DWORD acecount = 0;
     ACCESS_ALLOWED_ACE *ace = NULL; /* pointer to current ACE */
+#ifdef __LIBERNT__
+    BOOL null;
+#endif
 
     TRACE("%s\n", debugstr_w(string));
 
@@ -1200,7 +1264,17 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         ace = (ACCESS_ALLOWED_ACE *)(acl + 1);
 
     /* Parse ACL flags */
+#ifdef __LIBERNT__
+    if (!parse_acl_flags( &string, flags, &null ))
+        return FALSE;
+    if (null)
+    {
+        *ret_size = 0;
+        return TRUE;
+    }
+#else
     *flags = parse_acl_flags( &string );
+#endif
 
     /* Parse ACE */
     while (*string == '(')
@@ -1255,7 +1329,7 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         string++;
 
         /* Parse ACE account sid */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!parse_sid( context, string, &string, ace ? (SID *)&ace->SidStart : NULL, &sidlen ))
             return FALSE;
         if (ace && !IsValidSid( &ace->SidStart ))
@@ -1312,7 +1386,7 @@ err:
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL parse_sd( struct sddl_domain_context *context, const WCHAR *string,
                       SECURITY_DESCRIPTOR_RELATIVE *sd, DWORD *size )
 #else
@@ -1372,7 +1446,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
             {
                 DWORD bytes;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!parse_sid( context, tok, NULL, (SID *)next, &bytes ))
 #else
                 if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
@@ -1394,7 +1468,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
             {
                 DWORD bytes;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!parse_sid( context, tok, NULL, (SID *)next, &bytes ))
 #else
                 if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
@@ -1417,7 +1491,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 DWORD flags;
                 DWORD bytes;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!parse_acl( context, tok, &flags, (ACL *)next, &bytes ))
 #else
                 if (!parse_acl( tok, &flags, (ACL *)next, &bytes ))
@@ -1427,7 +1501,11 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 if (sd)
                 {
                     sd->Control |= SE_DACL_PRESENT | flags;
+#ifdef __LIBERNT__
+                    sd->Dacl = bytes ? next - (BYTE *)sd : 0;
+#else
                     sd->Dacl = next - (BYTE *)sd;
+#endif
                     next += bytes; /* Advance to next token */
                 }
 
@@ -1441,7 +1519,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 DWORD flags;
                 DWORD bytes;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!parse_acl( context, tok, &flags, (ACL *)next, &bytes ))
 #else
                 if (!parse_acl( tok, &flags, (ACL *)next, &bytes ))
@@ -1450,12 +1528,16 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
 
                 if (sd)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     sd->Control |= SE_SACL_PRESENT | (flags << 1);
 #else
                     sd->Control |= SE_SACL_PRESENT | flags;
 #endif
+#ifdef __LIBERNT__
+                    sd->Sacl = bytes ? next - (BYTE *)sd : 0;
+#else
                     sd->Sacl = next - (BYTE *)sd;
+#endif
                     next += bytes; /* Advance to next token */
                 }
 
@@ -1486,7 +1568,7 @@ out:
 BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSecurityDescriptorToSecurityDescriptorW(
         const WCHAR *string, DWORD revision, PSECURITY_DESCRIPTOR *sd, ULONG *ret_size )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct sddl_domain_context context = {0};
     DWORD error;
 #endif
@@ -1510,19 +1592,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSecurityDescriptorToSecurityDescripto
         SetLastError(ERROR_UNKNOWN_REVISION);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret_size) *ret_size = 0;
 #endif
 
     /* Compute security descriptor length */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!parse_sd( &context, string, NULL, &size ))
 #else
     if (!parse_sd( string, NULL, &size ))
 #endif
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     psd = LocalAlloc( GMEM_ZEROINIT, size );
 #else
     psd = *sd = LocalAlloc( GMEM_ZEROINIT, size );
@@ -1536,7 +1618,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSecurityDescriptorToSecurityDescripto
     psd->Revision = SID_REVISION;
     psd->Control |= SE_SELF_RELATIVE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!parse_sd( &context, string, (SECURITY_DESCRIPTOR_RELATIVE *)psd, &size ))
     {
         error = GetLastError();
@@ -1558,7 +1640,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSecurityDescriptorToSecurityDescripto
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI LookupAccountSidLocalA( PSID sid, char *name, DWORD *name_len, char *domain,
                                     DWORD *domain_len, SID_NAME_USE *use )
 {

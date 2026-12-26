@@ -112,6 +112,41 @@ KMT_TESTFUNC Test_ExFastMutexExtra;
 KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExProbeForWrite;
+KMT_TESTFUNC Test_ExAutoExpandPushLock;
+KMT_TESTFUNC Test_IoGenericIrpExtension;
+KMT_TESTFUNC Test_ExTryQueueWorkItem;
+KMT_TESTFUNC Test_ExUnblockPushLock;
+KMT_TESTFUNC Test_KeCalloutStack;
+KMT_TESTFUNC Test_SeQuerySecurityAttributes;
+KMT_TESTFUNC Test_SeAccessCheckVariants;
+KMT_TESTFUNC Test_PoCoalescingCallback;
+KMT_TESTFUNC Test_IoMiniCompletionPacket;
+KMT_TESTFUNC Test_KeSweepLocalCaches;
+KMT_TESTFUNC Test_PsSiloIdentifier;
+KMT_TESTFUNC Test_ExCacheAwarePushLock;
+KMT_TESTFUNC Test_EmErrataManager;
+KMT_TESTFUNC Test_HalFlushIoBuffers;
+KMT_TESTFUNC Test_ExPushLockConvert;
+KMT_TESTFUNC Test_RtlInterlockedBitRun;
+KMT_TESTFUNC Test_KdPowerHandler;
+KMT_TESTFUNC Test_IoActivityTracing;
+KMT_TESTFUNC Test_RtlProcessTrustLabelAce;
+KMT_TESTFUNC Test_ExFastResource;
+KMT_TESTFUNC Test_KeTimer2;
+KMT_TESTFUNC Test_RtlKernelExtras2;
+KMT_TESTFUNC Test_SeKernelExtras2;
+KMT_TESTFUNC Test_SeStringSid2;
+KMT_TESTFUNC Test_SeLinkedToken2;
+KMT_TESTFUNC Test_SeAccessInformation2;
+KMT_TESTFUNC Test_PsKernelExtras2;
+KMT_TESTFUNC Test_IoKernelExtras2;
+KMT_TESTFUNC Test_FsRtlNotifyLite;
+KMT_TESTFUNC Test_IoBoostAndBootDevice;
+KMT_TESTFUNC Test_PoFxDeviceRelation;
+KMT_TESTFUNC Test_SeStringSidNames2;
+KMT_TESTFUNC Test_WheaFatalReport;
+KMT_TESTFUNC Test_IoStartDependencyReserve;
+KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -317,6 +352,7 @@ KMT_TESTFUNC Test_PcMidi;
 KMT_TESTFUNC Test_PcPorts;
 KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
+KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
@@ -361,6 +397,7 @@ KMT_TESTFUNC Test_ZwWriteFileAppend;
 KMT_TESTFUNC Test_IoFilesystem;
 KMT_TESTFUNC Test_IoInterrupt;
 KMT_TESTFUNC Test_IoIommu;
+KMT_TESTFUNC Test_IoIommuDma;
 KMT_TESTFUNC Test_InbvVirtualFrameBuffer;
 KMT_TESTFUNC Test_IoIrp;
 KMT_TESTFUNC Test_IoWaitCompletionPacket;
@@ -424,6 +461,7 @@ KMT_TESTFUNC Test_KeApcScheduling;
 KMT_TESTFUNC Test_KeApcQueueTransitions;
 KMT_TESTFUNC Test_KeDpcQueueTransitions;
 #ifdef _M_AMD64
+KMT_TESTFUNC Test_KeSaveDebugRegisters;
 KMT_TESTFUNC Test_KeSwitchReaper;
 KMT_TESTFUNC Test_KeXState;
 KMT_TESTFUNC Test_KeSwitchSelfWake;
@@ -555,6 +593,7 @@ KMT_TESTFUNC Test_NdisWdiStationCaps;
 KMT_TESTFUNC Test_NdisProcessorGroup;
 KMT_TESTFUNC Test_NdisLegacyHelpers;
 KMT_TESTFUNC Test_NdisMiniportCharacteristics;
+KMT_TESTFUNC Test_NdisWriteEventLogEntry;
 KMT_TESTFUNC Test_NpfsConnect;
 KMT_TESTFUNC Test_NpfsCreate;
 KMT_TESTFUNC Test_NpfsFileInfo;
@@ -582,6 +621,7 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
+KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
@@ -788,6 +828,41 @@ const KMT_TEST TestList[] =
     { "ExFastMutexExtra",                   Test_ExFastMutexExtra },
     { "ExPoolExtra",                        Test_ExPoolExtra },
     { "ExProbeForWrite",                    Test_ExProbeForWrite },
+    { "ExAutoExpandPushLock",          Test_ExAutoExpandPushLock },
+    { "IoGenericIrpExtension",         Test_IoGenericIrpExtension },
+    { "ExTryQueueWorkItem",            Test_ExTryQueueWorkItem },
+    { "ExUnblockPushLock",             Test_ExUnblockPushLock },
+    { "KeCalloutStack",                Test_KeCalloutStack },
+    { "SeQuerySecurityAttributes",     Test_SeQuerySecurityAttributes },
+    { "SeAccessCheckVariants",         Test_SeAccessCheckVariants },
+    { "PoCoalescingCallback",          Test_PoCoalescingCallback },
+    { "IoMiniCompletionPacket",        Test_IoMiniCompletionPacket },
+    { "KeSweepLocalCaches",            Test_KeSweepLocalCaches },
+    { "PsSiloIdentifier",              Test_PsSiloIdentifier },
+    { "ExCacheAwarePushLock",          Test_ExCacheAwarePushLock },
+    { "EmErrataManager",               Test_EmErrataManager },
+    { "HalFlushIoBuffers",             Test_HalFlushIoBuffers },
+    { "ExPushLockConvert",             Test_ExPushLockConvert },
+    { "RtlInterlockedBitRun",          Test_RtlInterlockedBitRun },
+    { "KdPowerHandler",                Test_KdPowerHandler },
+    { "IoActivityTracing",             Test_IoActivityTracing },
+    { "RtlProcessTrustLabelAce",       Test_RtlProcessTrustLabelAce },
+    { "ExFastResource",                Test_ExFastResource },
+    { "KeTimer2",                      Test_KeTimer2 },
+    { "RtlKernelExtras2",              Test_RtlKernelExtras2 },
+    { "SeKernelExtras2",               Test_SeKernelExtras2 },
+    { "SeStringSid2",                  Test_SeStringSid2 },
+    { "SeLinkedToken2",                Test_SeLinkedToken2 },
+    { "SeAccessInformation2",          Test_SeAccessInformation2 },
+    { "PsKernelExtras2",               Test_PsKernelExtras2 },
+    { "IoKernelExtras2",               Test_IoKernelExtras2 },
+    { "FsRtlNotifyLite",               Test_FsRtlNotifyLite },
+    { "IoBoostAndBootDevice",          Test_IoBoostAndBootDevice },
+    { "PoFxDeviceRelation",            Test_PoFxDeviceRelation },
+    { "SeStringSidNames2",             Test_SeStringSidNames2 },
+    { "-WheaFatalReport",              Test_WheaFatalReport },
+    { "-IoStartDependencyReserve",     Test_IoStartDependencyReserve },
+    { "-IoStartDependencyResolve",     Test_IoStartDependencyResolve },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
@@ -910,6 +985,7 @@ const KMT_TEST TestList[] =
     { "PcPorts",                            Test_PcPorts },
     { "PcAdapter",                          Test_PcAdapter },
     { "PcForward",                          Test_PcForward },
+    { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
@@ -954,6 +1030,7 @@ const KMT_TEST TestList[] =
     { "IoFilesystem",                       Test_IoFilesystem },
     { "IoInterrupt",                        Test_IoInterrupt },
     { "IoIommu",                            Test_IoIommu },
+    { "IoIommuDma",                         Test_IoIommuDma },
     { "InbvVirtualFrameBuffer",              Test_InbvVirtualFrameBuffer },
     { "IoIrp",                              Test_IoIrp },
     { "IoWaitCompletionPacket",             Test_IoWaitCompletionPacket },
@@ -1060,6 +1137,7 @@ const KMT_TEST TestList[] =
     { "KeApcQueueTransitions",              Test_KeApcQueueTransitions },
     { "KeDpcQueueTransitions",              Test_KeDpcQueueTransitions },
 #ifdef _M_AMD64
+    { "KeSaveDebugRegisters",               Test_KeSaveDebugRegisters },
     { "KeSwitchReaper",                     Test_KeSwitchReaper },
     { "KeXState",                           Test_KeXState },
     { "KeSwitchSelfWake",                   Test_KeSwitchSelfWake },
@@ -1181,6 +1259,7 @@ const KMT_TEST TestList[] =
     { "NdisProcessorGroup",                 Test_NdisProcessorGroup },
     { "NdisLegacyHelpers",                  Test_NdisLegacyHelpers },
     { "NdisMiniportCharacteristics",        Test_NdisMiniportCharacteristics },
+    { "NdisWriteEventLogEntry",             Test_NdisWriteEventLogEntry },
     { "NpfsConnect",                        Test_NpfsConnect },
     { "NpfsCreate",                         Test_NpfsCreate },
     { "NpfsFileInfo",                       Test_NpfsFileInfo },
@@ -1212,6 +1291,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",              Test_PoRequestPowerIrpIrql },
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
+    { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },

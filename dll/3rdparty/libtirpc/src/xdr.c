@@ -44,12 +44,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 #include <rpc/rpc.h>
 #endif
 #include <rpc/types.h>
 #include <rpc/xdr.h>
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 #include <rpc/rpc_com.h>
 #endif
 
@@ -61,7 +61,7 @@ typedef u_quad_t        u_longlong_t;   /* ANSI unsigned long long type */
  */
 #define XDR_FALSE	((long) 0)
 #define XDR_TRUE	((long) 1)
-#ifndef __REACTOS__ // CVE-2017-8779
+#ifndef __LIBERNT__ // CVE-2017-8779
 #define LASTUNSIGNED	((u_int) 0-1)
 #endif
 
@@ -541,7 +541,7 @@ xdr_bytes(xdrs, cpp, sizep, maxsize)
 {
 	char *sp = *cpp;  /* sp is the actual string pointer */
 	u_int nodesize;
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 	bool_t ret, allocated = FALSE;
 #endif
 
@@ -567,7 +567,7 @@ xdr_bytes(xdrs, cpp, sizep, maxsize)
 		}
 		if (sp == NULL) {
 			*cpp = sp = mem_alloc(nodesize);
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 			allocated = TRUE;
 #endif
 		}
@@ -578,7 +578,7 @@ xdr_bytes(xdrs, cpp, sizep, maxsize)
 		/* FALLTHROUGH */
 
 	case XDR_ENCODE:
-#ifndef __REACTOS__ // CVE-2017-8779
+#ifndef __LIBERNT__ // CVE-2017-8779
 		return (xdr_opaque(xdrs, sp, nodesize));
 #else
 		ret = xdr_opaque(xdrs, sp, nodesize);
@@ -683,7 +683,7 @@ xdr_string(xdrs, cpp, maxsize)
 	char *sp = *cpp;  /* sp is the actual string pointer */
 	u_int size;
 	u_int nodesize;
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 	bool_t ret, allocated = FALSE;
 #endif
 
@@ -725,7 +725,7 @@ xdr_string(xdrs, cpp, maxsize)
 	switch (xdrs->x_op) {
 
 	case XDR_DECODE:
-#ifndef __REACTOS__ // CVE-2017-8779
+#ifndef __LIBERNT__ // CVE-2017-8779
 		if (sp == NULL)
 			*cpp = sp = mem_alloc(nodesize);
 #else
@@ -742,7 +742,7 @@ xdr_string(xdrs, cpp, maxsize)
 		/* FALLTHROUGH */
 
 	case XDR_ENCODE:
-#ifndef __REACTOS__ // CVE-2017-8779
+#ifndef __LIBERNT__ // CVE-2017-8779
 		return (xdr_opaque(xdrs, sp, size));
 #else
 		ret = xdr_opaque(xdrs, sp, size);
@@ -773,7 +773,7 @@ xdr_wrapstring(xdrs, cpp)
 	XDR *xdrs;
 	char **cpp;
 {
-#ifdef __REACTOS__ // CVE-2017-8779
+#ifdef __LIBERNT__ // CVE-2017-8779
 	return xdr_string(xdrs, cpp, RPC_MAXDATASIZE);
 #else
 	return xdr_string(xdrs, cpp, LASTUNSIGNED);

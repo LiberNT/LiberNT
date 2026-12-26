@@ -26,6 +26,7 @@ static WCHAR HostDowncase(WCHAR c);
 
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
+BOOLEAN SmpDbgEnabled WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
 _Thread_local ULONG64 HostCr8;
@@ -543,8 +544,10 @@ WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber
 WEAK KAFFINITY KeQueryActiveProcessors(VOID) { return ((KAFFINITY)1 << KeNumberProcessors) - 1; }
 WEAK ULONG KeQueryMaximumProcessorCount(VOID) { return (ULONG)KeNumberProcessors; }
 WEAK ULONG KeQueryMaximumProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
-WEAK VOID KeEnterCriticalRegion(VOID) { }
-WEAK VOID KeLeaveCriticalRegion(VOID) { }
+static _Thread_local LONG HostCriticalRegions;
+WEAK VOID KeEnterCriticalRegion(VOID) { HostCriticalRegions++; }
+WEAK VOID KeLeaveCriticalRegion(VOID) { HostCriticalRegions--; }
+WEAK BOOLEAN KeAreApcsDisabled(VOID) { return HostCriticalRegions != 0 || KeGetCurrentIrql() >= APC_LEVEL; }
 WEAK VOID KeEnterGuardedRegion(VOID) { }
 WEAK VOID KeLeaveGuardedRegion(VOID) { }
 WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return KeGetCurrentIrql() >= APC_LEVEL; }
@@ -877,11 +880,15 @@ WEAK VOID IoReuseIrp(PIRP Irp, NTSTATUS Status)
     Irp->AllocationFlags = AllocationFlags;
     Irp->IoStatus.Status = Status;
 }
+/* The type of a packet the runtime has completed, until IoInitializeIrp makes a packet of it again */
+#define HOST_IRP_COMPLETED ((CSHORT)(IO_TYPE_IRP | 0x4000))
 WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
     if (Irp->CurrentLocation <= 1)
         HostFail("IRP %p has no stack location left", (void *)Irp);
+    if (Irp->Type == HOST_IRP_COMPLETED)
+        HostFail("IRP %p was sent after its completion", (void *)Irp);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->DeviceObject = DeviceObject;
@@ -898,7 +905,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
         HostFail("IRP %p completed with STATUS_PENDING", (void *)Irp);
     if (Irp->CancelRoutine)
         HostFail("IRP %p completed with a cancel routine set", (void *)Irp);
-    if (Irp->CurrentLocation > Irp->StackCount + 1)
+    if (Irp->Type == HOST_IRP_COMPLETED || Irp->CurrentLocation > Irp->StackCount + 1)
         HostFail("IRP %p completed twice", (void *)Irp);
     for (Stack = IoGetCurrentIrpStackLocation(Irp); Irp->CurrentLocation <= Irp->StackCount; Stack++)
     {
@@ -920,6 +927,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
             IoMarkIrpPending(Irp);
         }
     }
+    Irp->Type = HOST_IRP_COMPLETED; /* One a completion routine held keeps its type and is completed from where it stopped */
     HostCompletedIrps++;
     if (Irp->UserIosb)
         *Irp->UserIosb = Irp->IoStatus;
@@ -1564,7 +1572,7 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
     /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { WCHAR HostPutChar = (WCHAR)(c); if (Out < Count) Buffer[Out] = HostPutChar; Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;
@@ -1743,6 +1751,7 @@ WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredSt
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+unsigned long long _strtoui64(const char *String, char **End, int Base) { return strtoull(String, End, Base); }
 int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
 WCHAR *_wcsupr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostUpcase(*p); return s; }
 WCHAR *_wcslwr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostDowncase(*p); return s; }

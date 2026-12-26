@@ -94,3 +94,19 @@ RamdiskBus.Desc = "Контроллер RAM-диска"
 RamdiskVolume.Desc = "Устройство RAM-диска (том)"
 RamdiskRoot.Desc = "Загрузочное устройство RAM-диска"
 Ramdisk.ServiceDesc = "Драйвер RAM-диска ReactOS"
+
+[Strings.0804]
+ReactOS = "LiberNT 项目"
+RamdiskClassName = "RAM 磁盘"
+RamdiskBus.Desc = "RAM 磁盘控制器"
+RamdiskVolume.Desc = "RAM 磁盘设备（卷）"
+RamdiskRoot.Desc = "RAM 磁盘启动设备"
+Ramdisk.ServiceDesc = "LiberNT RAM 磁盘驱动程序"
+
+[Strings.0404]
+ReactOS = "LiberNT 專案"
+RamdiskClassName = "RAM 磁碟"
+RamdiskBus.Desc = "RAM 磁碟控制器"
+RamdiskVolume.Desc = "RAM 磁碟裝置（磁碟區）"
+RamdiskRoot.Desc = "RAM 磁碟開機裝置"
+Ramdisk.ServiceDesc = "LiberNT RAM 磁碟驅動程式"

@@ -3,14 +3,21 @@
 
 extern void func_AddAccountMembership(void);
 extern void func_DefaultAppPage(void);
+extern void func_DefaultFileChoice(void);
 extern void func_BackgroundGallery(void);
 extern void func_BootloaderPage(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
+extern void func_InstalledApps(void);
+extern void func_InstalledAppIcon(void);
+extern void func_AppWatch(void);
 extern void func_ArrangeControl(void);
 extern void func_ArrangeLayout(void);
 extern void func_DisplayArrangement(void);
+extern void func_EaseOfAccessLink(void);
+extern void func_PageScroll(void);
 extern void func_RemoteDesktopPage(void);
+extern void func_ScrollMotion(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
 extern void func_SettingsBroadcast(void);
@@ -25,6 +32,8 @@ extern void func_SettingsEarzuText(void);
 extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
+extern void func_SettingsNavText(void);
+extern void func_SettingsNetwork(void);
 extern void func_SettingsRows(void);
 extern void func_SettingsShadow(void);
 extern void func_ThemeChoice(void);
@@ -38,14 +47,21 @@ const struct test winetest_testlist[] =
 {
     { "AddAccountMembership", func_AddAccountMembership },
     { "DefaultAppPage", func_DefaultAppPage },
+    { "DefaultFileChoice", func_DefaultFileChoice },
     { "BackgroundGallery", func_BackgroundGallery },
     { "BootloaderPage", func_BootloaderPage },
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
+    { "InstalledApps", func_InstalledApps },
+    { "InstalledAppIcon", func_InstalledAppIcon },
+    { "AppWatch", func_AppWatch },
     { "ArrangeControl", func_ArrangeControl },
     { "ArrangeLayout", func_ArrangeLayout },
     { "DisplayArrangement", func_DisplayArrangement },
+    { "EaseOfAccessLink", func_EaseOfAccessLink },
+    { "PageScroll", func_PageScroll },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
+    { "ScrollMotion", func_ScrollMotion },
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },
     { "SettingsBroadcast", func_SettingsBroadcast },
@@ -60,6 +76,8 @@ const struct test winetest_testlist[] =
     { "SettingsHero", func_SettingsHero },
     { "SettingsControls", func_SettingsControls },
     { "SettingsNavSelection", func_SettingsNavSelection },
+    { "SettingsNavText", func_SettingsNavText },
+    { "SettingsNetwork", func_SettingsNetwork },
     { "SettingsRows", func_SettingsRows },
     { "SettingsShadow", func_SettingsShadow },
     { "ThemeChoice", func_ThemeChoice },

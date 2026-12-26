@@ -7,14 +7,20 @@ add_executable(rpi_pwm_clock_test rpi-pwm-clock-test.cpp)
 add_test(NAME audio.rpi_pwm_clock COMMAND rpi_pwm_clock_test)
 add_executable(wavert_refill_test wavert-refill-test.cpp)
 add_test(NAME audio.wavert_refill COMMAND wavert_refill_test)
-foreach(MMDEVAPI_TEST early_position limiter oem_format padding software_volume)
-    host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT mmdevapi
+foreach(MMDEVAPI_TEST early_position limiter mute_channels oem_format padding render_gap reset_timer session_read software_volume)
+    host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)
 endforeach()
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
-host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT mmdevapi
+host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT audioses
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
-host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT mmdevapi)
+host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT audioses)
 host_c_test(NAME audio.ks_bus_children SOURCE t_ks_bus_children.c COMPONENT ks)
+host_c_test(NAME audio.hdaudio_stream_states SOURCE t_hdaudio_stream_states.cpp COMPONENT hdaudio)
+host_c_test(NAME audio.hdaudio_levels SOURCE t_hdaudio_levels.cpp COMPONENT hdaudio LIBS pthread)
+host_c_test(NAME audio.hdaudbus_striping SOURCE t_hdaudbus_striping.cpp COMPONENT hdaudbus)
+host_c_test(NAME audio.hdaudbus_device_information SOURCE t_hdaudbus_device_information.cpp COMPONENT hdaudbus)
+host_c_test(NAME audio.hdaudbus_control_memory SOURCE t_hdaudbus_control_memory.cpp COMPONENT hdaudbus)
+host_c_test(NAME audio.portcls_queued_start SOURCE t_portcls_queued_start.cpp COMPONENT portcls)

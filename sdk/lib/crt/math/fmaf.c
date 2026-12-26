@@ -25,6 +25,7 @@
  * SUCH DAMAGE.
  */
 
+#include <errno.h>
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
@@ -40,6 +41,71 @@
 #ifdef _MSC_VER
 #pragma function(fmaf)
 #endif
+#ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
+#define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
+#endif
+#ifndef FMA_USE_FMA3_HARDWARE_STATE
+#define FMA_USE_FMA3_HARDWARE_STATE 0
+#endif
+#ifndef FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+#define FMA_HARDWARE_ABSENT_NAN_UNQUIETED 0
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+extern int __use_fma3_lib;
+static inline int fmaf_second_quiet_nan_precedence(void)
+{
+	return __use_fma3_lib != 0;
+}
+#else
+static inline int fmaf_second_quiet_nan_precedence(void)
+{
+	return 0;
+}
+#endif
+#if !FMA_USE_RUNTIME_FMA3_PRECEDENCE && FMA_USE_FMA3_HARDWARE_STATE
+extern int __fma3_is_available;
+static inline int fma_hardware_fma3_absent(void)
+{
+	return __fma3_is_available == 0;
+}
+#elif !FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_hardware_fma3_absent(void)
+{
+	return 0;
+}
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_fma3_fallback(void)
+{
+	return __use_fma3_lib == 0;
+}
+#else
+static inline int fma_fma3_fallback(void)
+{
+	return fma_hardware_fma3_absent();
+}
+#endif
+
+static inline int fmaf_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return (u & 0x7f800000U) == 0x7f800000U &&
+		(u & 0x007fffffU) != 0;
+}
+
+static inline int fmaf_quiet_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return fmaf_nan(x) && (u & 0x00400000U) != 0;
+}
+
+static inline int fmaf_signaling_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return (u & 0x7f800000U) == 0x7f800000U &&
+		(u & 0x007fffffU) != 0 &&
+		(u & 0x00400000U) == 0;
+}
 
 float __cdecl fmaf(float x, float y, float z)
 {
@@ -47,8 +113,50 @@ float __cdecl fmaf(float x, float y, float z)
 	union {double f; uint64_t i;} u;
 	int e;
 
+#if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+	if (fma_fma3_fallback()) {
+		if (fmaf_nan(x))
+			return x;
+		if (fmaf_nan(y))
+			return y;
+		if (fmaf_nan(z))
+			return z;
+	}
+#endif
+	if (fmaf_quiet_nan(x) && fmaf_quiet_nan(y)) {
+		if (fmaf_signaling_nan(z))
+			fp_force_evalf(z + 0.0f);
+		return fmaf_second_quiet_nan_precedence() ? y : x;
+	}
+	if (fmaf_quiet_nan(z) && !fmaf_signaling_nan(x) && !fmaf_signaling_nan(y) &&
+		((isinf(x) && y == 0.0f) || (x == 0.0f && isinf(y))))
+		return z;
 	xy = (double)x * y;
+	if (isnan(xy)) {
+		/* A NaN multiplicand already chose xy; do not let z replace it. */
+		if (isnan(x) || isnan(y)) {
+			if (fmaf_signaling_nan(z))
+				fp_force_evalf(z + 0.0f);
+			return xy;
+		}
+		/* Windows propagates z's NaN over the invalid product's NaN on every
+		 * architecture; select it explicitly rather than depending on the
+		 * compiled operand order of xy+z. */
+		if (isnan(z))
+			return z + 0.0f;
+		if (fma_fma3_fallback()) {
+			fp_force_eval(xy);
+			errno = EDOM;
+			return __FLOAT_FROM_BITS(0x7fc00000U);
+		}
+	}
 	result = xy + z;
+	if (fma_fma3_fallback() && isinf(xy) && isinf(z) &&
+		signbit(xy) != signbit(z)) {
+		fp_force_eval(result);
+		errno = EDOM;
+		return __FLOAT_FROM_BITS(0x7fc00000U);
+	}
 	u.f = result;
 	e = u.i>>52 & 0x7ff;
 	/* Common case: The double precision result is fine. */
@@ -57,7 +165,6 @@ float __cdecl fmaf(float x, float y, float z)
 		(result - xy == z && result - z == xy) || /* exact */
 		fegetround() != FE_TONEAREST)       /* not round-to-nearest */
 	{
-		if (!isnan(x) && !isnan(y) && !isnan(z) && isnan(u.f)) errno = EDOM;
 		/*
 		underflow may not be raised correctly, example:
 		fmaf(0x1p-120f, 0x1p-120f, 0x1p-149f)

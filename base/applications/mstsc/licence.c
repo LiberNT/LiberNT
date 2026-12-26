@@ -165,6 +165,8 @@ licence_process_request(STREAM s)
 	void * crypt_key;
 
 	/* Retrieve the server random from the incoming packet */
+	if (!s_check_rem(s, SEC_RANDOM_SIZE))
+		return;
 	in_uint8p(s, server_random, SEC_RANDOM_SIZE);
 
 	/* We currently use null client keys. This is a bit naughty but, hey,
@@ -237,7 +239,7 @@ licence_parse_platform_challenge(STREAM s, uint8 ** token, uint8 ** signature)
 	in_uint8s(s, 6);	/* unknown: f8 3d 15 00 04 f6 */
 
 	in_uint16_le(s, tokenlen);
-	if (tokenlen != LICENCE_TOKEN_SIZE)
+	if (tokenlen != LICENCE_TOKEN_SIZE || !s_check_rem(s, tokenlen + LICENCE_SIGNATURE_SIZE))
 	{
 		error("token len %d\n", tokenlen);
 		return False;
@@ -262,6 +264,8 @@ licence_process_platform_challenge(STREAM s)
 
 	/* Parse incoming packet and save the encrypted token */
 	licence_parse_platform_challenge(s, &in_token, &in_sig);
+	if (in_token == NULL)
+		return;
 	memcpy(out_token, in_token, LICENCE_TOKEN_SIZE);
 
 	/* Decrypt the token. It should read TEST in Unicode. */

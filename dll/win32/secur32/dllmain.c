@@ -11,6 +11,8 @@
 
 VOID LsapInitLsaPort(VOID);
 VOID LsapCloseLsaPort(VOID);
+VOID MbedTlsThreadingInitialize(VOID);
+VOID MbedTlsThreadingUninitialize(VOID);
 
 /* GLOBALS *******************************************************************/
 
@@ -18,7 +20,7 @@ HANDLE Secur32Heap;
 
 /* FUNCTIONS *****************************************************************/
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // See sspi.c
 extern void SECUR32_freeProviders(void);
 #endif
@@ -37,14 +39,19 @@ DllMain(HINSTANCE hInstance,
             {
                 return FALSE;
             }
+            MbedTlsThreadingInitialize();
             LsapInitLsaPort();
             break;
 
         case DLL_PROCESS_DETACH:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SECUR32_freeProviders();
 #endif
             LsapCloseLsaPort();
+            if (!Reserved)
+            {
+                MbedTlsThreadingUninitialize();
+            }
             if (!RtlDestroyHeap(Secur32Heap))
             {
                 return FALSE;

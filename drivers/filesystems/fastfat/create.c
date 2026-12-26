@@ -2252,7 +2252,7 @@ Return Value:
                         //  just free what we got.
                         //
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                         InterlockedCompareExchangePointer( &FatReserveMdl, ReserveMdl, NULL );
 #else
                         InterlockedCompareExchangePointer( (void * volatile*)&FatReserveMdl, ReserveMdl, NULL );
@@ -2329,7 +2329,7 @@ Return Value:
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
     PIO_STACK_LOCATION IrpSp;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IO_STATUS_BLOCK Iosb = {0,0};
 #else
     IO_STATUS_BLOCK Iosb = {{0}};
@@ -2397,7 +2397,10 @@ Return Value:
             //  Force Mm to get rid of its referenced file objects.
             //
 
-            FatFlushFat( IrpContext, Vcb );
+            Status = FatFlushFat( IrpContext, Vcb );
+            if (!NT_SUCCESS(Status)) {
+                try_return( NOTHING );
+            }
 
             FatPurgeReferencedFileObjects( IrpContext, Vcb->RootDcb, Flush );
 
@@ -2458,7 +2461,8 @@ Return Value:
         if (CleanedVolume &&
             FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) &&
             !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY ) &&
-            !CcIsThereDirtyData(Vcb->Vpb)) {
+            !CcIsThereDirtyData(Vcb->Vpb) &&
+            NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject ))) {
 
             //
             //  Cancel any pending clean volumes.
@@ -5077,7 +5081,7 @@ Return Value:
                                       DirentByteOffset,
                                       sizeof(DIRENT),
                                       &DirentBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                       &Dirent,
 #else
                                       (PVOID *)&Dirent,
@@ -5111,7 +5115,7 @@ Return Value:
                                           SecondPageOffset,
                                           sizeof(DIRENT),
                                           &SecondPageBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                           &SecondPageDirent,
 #else
                                           (PVOID *)&SecondPageDirent,
@@ -5885,7 +5889,7 @@ Return Value:
                                       DirentByteOffset,
                                       sizeof(DIRENT),
                                       &DirentBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                       &Dirent,
 #else
                                       (PVOID *)&Dirent,
@@ -5921,7 +5925,7 @@ Return Value:
                                           SecondPageOffset,
                                           sizeof(DIRENT),
                                           &SecondPageBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                           &SecondPageDirent,
 #else
                                           (PVOID *)&SecondPageDirent,

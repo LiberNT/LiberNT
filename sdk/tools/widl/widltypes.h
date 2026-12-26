@@ -176,7 +176,7 @@ enum attr_type
     ATTR_STRING,
     ATTR_SWITCHIS,
     ATTR_SWITCHTYPE,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ATTR_SYSTEMHANDLE,
 #endif
     ATTR_THREADING,
@@ -571,6 +571,9 @@ struct _var_t {
   expr_t *eval;
 
   unsigned int typestring_offset;
+#ifdef __LIBERNT__
+  unsigned int union_typestring_offset;  /* the union that this parameter points to, with its own switch */
+#endif
 
   /* fields specific to functions */
   unsigned int procstring_offset, func_idx;
@@ -665,7 +668,7 @@ struct _statement_t {
     unsigned int is_defined : 1;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct _system_handle_attr_t
 {
     unsigned char handle_type;

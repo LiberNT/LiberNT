@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/apps.c
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/license.c
     Choice.c
+    InstallResult.c
     License.c
     testlist.c)
 
@@ -17,5 +18,5 @@ add_executable(oobe_unittest ${SOURCE} oobe_unittest.rc)
 target_compile_definitions(oobe_unittest PRIVATE UNICODE _UNICODE)
 set_module_type(oobe_unittest win32cui)
 target_link_libraries(oobe_unittest uuid pkgqueue)
-add_importlibs(oobe_unittest advapi32 gdi32 user32 comctl32 setupapi ole32 msi wintrust crypt32 bcrypt msvcrt kernel32 ntdll)
+add_importlibs(oobe_unittest advapi32 gdi32 user32 comctl32 setupapi ole32 msi wintrust crypt32 bcrypt version msvcrt kernel32 ntdll)
 add_rostests_file(TARGET oobe_unittest)

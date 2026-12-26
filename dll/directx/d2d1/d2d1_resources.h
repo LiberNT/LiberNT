@@ -144,6 +144,8 @@ struct d2d_brush
             D2D1_EXTEND_MODE extend_mode_x;
             D2D1_EXTEND_MODE extend_mode_y;
             D2D1_INTERPOLATION_MODE interpolation_mode;
+            float cleartype_offset;
+            float cleartype_level;
         } bitmap;
         struct
         {

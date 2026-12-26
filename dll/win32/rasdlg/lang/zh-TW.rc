@@ -72,7 +72,7 @@ BEGIN
     AUTOCHECKBOX "未加密的密碼 (PAP)(&U)", 1491, 28, 105, 215, 10, BS_TOP | BS_MULTILINE | WS_GROUP
     AUTOCHECKBOX "Shiva 密碼身份驗證協定 (SPAP)(&S)", 1496, 28, 119, 214, 10, BS_TOP | BS_MULTILINE
     AUTOCHECKBOX "Challenge Handshake 身份驗證協定 (CHAP)(&C)", 1494, 28, 133, 215, 10, BS_TOP | BS_MULTILINE
-    AUTOCHECKBOX "&MS CHAP (MS-CHAP)", 1493, 28, 148, 212, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "MS CHAP (MS-CHAP)(&M)", 1493, 28, 148, 212, 10, BS_TOP | BS_MULTILINE
     AUTOCHECKBOX "允許在 Win 95 伺服器使用舊的 MS-CHAP 版本(&W)", 200, 46, 162, 198, 10, BS_TOP | BS_MULTILINE
     AUTOCHECKBOX "微軟 CHAP 版本 2 (MS-CHAP v2)(&I)", 1492, 28, 176, 200, 10, BS_TOP | BS_MULTILINE
     CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 28, 189, 208, 1
@@ -2171,7 +2171,7 @@ BEGIN
     588 "條目名稱以句點開頭，或包含無效字符。\n請選擇另一個名稱。\0"
     589 "內容\0"
     1512 "通訊埠\0"
-    1523 " channel\0"
+    1523 " 通道\0"
     1526 "智能卡\0"
     1527 "您可以在這個連線使用您的智能卡。\0"
     1528 "直接連線\0"

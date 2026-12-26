@@ -57,13 +57,13 @@
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 #endif
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __WINESRC__
 #endif
 
@@ -276,7 +276,7 @@ struct FileLog /* HSPFILELOG */
 };
 
 extern HINSTANCE hInstance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SETUPAPI_hInstance hInstance
 #endif
 extern OSVERSIONINFOEXW OsVersionInfo;
@@ -415,6 +415,11 @@ SETUPAPI_GetDriverPackageId(
     OUT PWSTR PackageId,
     IN DWORD PackageIdSize);
 
+BOOL
+SETUPAPI_IsDriverPackageRecorded(
+    IN PCWSTR PublishedInfFileName,
+    IN PCWSTR SourceInfFileName);
+
 VOID
 SETUPAPI_RecordPublishedDriverPackage(
     IN PCWSTR PublishedInfFileName,
@@ -450,6 +455,14 @@ SETUPAPI_GetCatalogSignerScore(
 VOID
 SETUPAPI_DeleteDriverDatabasePackage(
     IN PCWSTR PublishedName);
+
+BOOL
+SETUPAPI_IsInfInUse(
+    IN PCWSTR InfFileName);
+
+DWORD
+SETUPAPI_DetachInf(
+    IN PCWSTR InfFileName);
 
 VOID
 SETUPAPI_InstallFilters(

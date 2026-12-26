@@ -484,6 +484,50 @@ DxgkSyncWaitCoreCancelObject(
     DxgkpSyncWaitCompleteList(&CompletionList);
 }
 
+static VOID
+DxgkpSyncWaitCancelAdmittedLocked(
+    _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
+    _In_ PLIST_ENTRY List,
+    _In_ PDXGK_SYNC_WAIT_CORE_ADMISSION AdmissionRoutine,
+    _In_ NTSTATUS Status,
+    _Inout_ PLIST_ENTRY CompletionList)
+{
+    PLIST_ENTRY Entry = List->Flink;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    while (Entry != List)
+    {
+        PDXGK_SYNC_WAIT_CORE_REQUEST Request = CONTAINING_RECORD(Entry, DXGK_SYNC_WAIT_CORE_REQUEST, RegistryEntry);
+
+        Entry = Entry->Flink;
+        if (Request->AdmissionRoutine == AdmissionRoutine)
+            DxgkpSyncWaitMoveCompletedLocked(Registry, Request, Status, CompletionList);
+    }
+}
+
+/* Ends the waits one kind of waiter registered and leaves the registry open. */
+VOID
+DxgkSyncWaitCoreCancelAdmitted(
+    _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
+    _In_ PDXGK_SYNC_WAIT_CORE_ADMISSION AdmissionRoutine,
+    _In_ NTSTATUS Status)
+{
+    LIST_ENTRY CompletionList;
+    KIRQL OldIrql;
+    ULONG BucketIndex;
+
+    ASSERT(Registry != NULL);
+    ASSERT(AdmissionRoutine != NULL);
+    ASSERT(!NT_SUCCESS(Status));
+    InitializeListHead(&CompletionList);
+    KeAcquireSpinLock(&Registry->Lock, &OldIrql);
+    for (BucketIndex = 0; BucketIndex < DXGK_SYNC_WAIT_CORE_BUCKETS; ++BucketIndex)
+        DxgkpSyncWaitCancelAdmittedLocked(Registry, &Registry->SingleBuckets[BucketIndex], AdmissionRoutine, Status, &CompletionList);
+    DxgkpSyncWaitCancelAdmittedLocked(Registry, &Registry->RequestList, AdmissionRoutine, Status, &CompletionList);
+    KeReleaseSpinLock(&Registry->Lock, OldIrql);
+    DxgkpSyncWaitCompleteList(&CompletionList);
+}
+
 VOID
 DxgkSyncWaitCoreCancelAll(
     _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,

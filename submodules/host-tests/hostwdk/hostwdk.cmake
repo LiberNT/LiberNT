@@ -80,7 +80,7 @@ if(NOT OldKey STREQUAL MirrorKey)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
 # Sources also include mirrored headers by their SDK directory, as <psdk/winnt.h> or <ndk/rtlfuncs.h>
-foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk)
+foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk ${Root}/sdk/include/libernt)
     get_filename_component(Sub ${Dir} NAME)
     file(GLOB Headers RELATIVE ${Dir} ${Dir}/*.h)
     foreach(Header IN LISTS Headers)
@@ -101,7 +101,7 @@ function(hostwdk_flags TARGET)
         list(APPEND After "SHELL:-idirafter ${Dir}")
     endforeach()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
-    target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
+    target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
     target_compile_options(${TARGET} PRIVATE
         $<$<COMPILE_LANGUAGE:C>:-std=gnu11> "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17;-fno-exceptions;-fno-rtti;-fpermissive>"

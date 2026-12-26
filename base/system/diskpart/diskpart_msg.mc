@@ -222,26 +222,23 @@ Example:
     ACTIVE
 .
 Language=Chinese
-    On disks with master boot record (MBR) disk formatting, marks
-    the partition with focus as active.
+    在具有主引导记录 (MBR) 磁盘格式的磁盘上，
+    将具有焦点的分区标记为活动。
 
-Syntax:  ACTIVE
+语法：ACTIVE
 
-    Writes a value to the disk which is read by the basic input/output
-    system (BIOS) at boot. This value specifies that the partition is
-    a valid system partition.
+    将值写入磁盘，该值将在启动时由基本输入/输出系统 (BIOS) 读取。
+    此值指定该分区为有效的系统分区。
 
-    A partition must be selected for this operation to succeed.
+    必须先选择一个分区，此操作才能成功。
 
-    Caution:
+    注意：
 
-        DiskPart verifies only that the partition is capable of containing the
-        operating system startup files. DiskPart does not check the contents of
-        the partition. If you mistakenly mark a partition as active and it does
-        not contain the operating system startup files, your computer might not
-        start.
+        DiskPart 仅验证该分区是否能够包含操作系统启动文件。
+        DiskPart 不会检查该分区的内容。如果您误将某个分区标记为活动，
+        而该分区又未包含操作系统启动文件，则您的计算机可能无法启动。
 
-Example:
+示例：
 
     ACTIVE
 .
@@ -298,10 +295,10 @@ Language=Turkish
 <Add ADD command help text here>
 .
 Language=Chinese
-<Add ADD command help text here>
+<在此添加 ADD 命令帮助文本>
 .
 Language=Taiwanese
-<Add ADD command help text here>
+<在此新增 ADD 命令說明文字>
 .
 
 
@@ -595,72 +592,62 @@ Example:
     ASSIGN LETTER=D
 .
 Language=Chinese
-    Assigns a drive letter or mounted folder pathname to the volume with focus.
+    将驱动器号或装入的文件夹路径名分配给具有焦点的卷。
 
-Syntax:  ASSIGN [LETTER=<D> | MOUNT=<PATH>] [NOERR]
+语法：  ASSIGN [LETTER=<D> | MOUNT=<PATH>] [NOERR]
 
-    LETTER=<D>  The drive letter to assign to the volume.
+    LETTER=<D>  要分配给卷的驱动器号。
 
     MOUNT=<PATH>
-                The mounted folder pathname to assign to the volume.
+                要分配给卷的装入的文件夹路径名。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                就像未发生错误一样。如果不使用 NOERR 参数，
+                发生错误会导致 DiskPart 退出并返回错误代码。
 
-    If no drive letter or mounted folder is specified, the next available drive
-    letter is assigned. If the drive letter or mounted folder is already in use,
-    an error is generated.
+    如果未指定驱动器号或装入的文件夹，则分配下一个可用的驱动器号。
+    如果该驱动器号或装入的文件夹已在使用中，则会生成错误。
 
-    By using the ASSIGN command, you can change the drive letter associated
-    with a removable drive.
+    通过使用 ASSIGN 命令，可以更改与可移动驱动器关联的驱动器号。
 
-    You cannot assign drive letters to boot volumes or
-    volumes that contain the paging file. In addition, you cannot assign
-    a drive letter to an Original Equipment Manufacturer (OEM) partition
-    unless booted to Windows PE, or any GUID Partition Table (GPT) partition
-    other than a basic data partition, an ESP partition or a recovery
-    partition.
+    不能为启动卷或包含页面文件的卷分配驱动器号。
+    此外，除非已启动到 Windows PE，否则不能将驱动器号分配给
+    原始设备制造商 (OEM) 分区，也不能分配给除基本数据分区、
+    ESP 分区或恢复分区之外的任何 GUID 分区表 (GPT) 分区。
 
-    A volume must be selected for this operation to succeed.
+    必须选择一个卷，此操作才能成功。
 
-Example:
+示例：
 
     ASSIGN LETTER=D
 .
 Language=Taiwanese
-    Assigns a drive letter or mounted folder pathname to the volume with focus.
+    將磁碟機代號或掛接資料夾路徑名稱指派給具有焦點的磁碟區。
 
-Syntax:  ASSIGN [LETTER=<D> | MOUNT=<PATH>] [NOERR]
+語法：  ASSIGN [LETTER=<D> | MOUNT=<PATH>] [NOERR]
 
-    LETTER=<D>  The drive letter to assign to the volume.
+    LETTER=<D>  要指派給磁碟區的磁碟機代號。
 
     MOUNT=<PATH>
-                The mounted folder pathname to assign to the volume.
+                要指派給磁碟區的掛接資料夾路徑名稱。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅供指令碼使用。發生錯誤時，DiskPart 會繼續處理命令，
+                就如同未發生錯誤一般。若未使用 NOERR 參數，
+                發生錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    If no drive letter or mounted folder is specified, the next available drive
-    letter is assigned. If the drive letter or mounted folder is already in use,
-    an error is generated.
+    若未指定磁碟機代號或掛接的資料夾，則會指派下一個可用的磁碟機代號。
+    如果該磁碟機代號或掛接的資料夾已在使用中，則會產生錯誤。
 
-    By using the ASSIGN command, you can change the drive letter associated
-    with a removable drive.
+    您可以使用 ASSIGN 命令變更與卸除式磁碟機相關聯的磁碟機代號。
 
-    You cannot assign drive letters to boot volumes or
-    volumes that contain the paging file. In addition, you cannot assign
-    a drive letter to an Original Equipment Manufacturer (OEM) partition
-    unless booted to Windows PE, or any GUID Partition Table (GPT) partition
-    other than a basic data partition, an ESP partition or a recovery
-    partition.
+    您無法將磁碟機代號指派給開機磁碟區或包含分頁檔的磁碟區。
+    此外，除非已開機至 Windows PE，否則無法將磁碟機代號指派給
+    原始設備製造商 (OEM) 磁碟分割，或除基本資料磁碟分割、
+    ESP 磁碟分割或復原磁碟分割以外的任何 GUID 磁碟分割表格 (GPT) 磁碟分割。
 
-    A volume must be selected for this operation to succeed.
+    必須選取磁碟區，此作業才能成功。
 
-Example:
+範例：
 
     ASSIGN LETTER=D
 .
@@ -695,10 +682,10 @@ Language=Turkish
 <Add ATTACH command help text here>
 .
 Language=Chinese
-<Add ATTACH command help text here>
+<在此添加 ATTACH 命令帮助文本>
 .
 Language=Taiwanese
-<Add ATTACH command help text here>
+<在此新增 ATTACH 命令說明文字>
 .
 
 
@@ -731,10 +718,10 @@ Language=Turkish
 <Add ATTRIBUTES command help text here>
 .
 Language=Chinese
-<Add ATTRIBUTES command help text here>
+<在此添加 ATTRIBUTES 命令帮助文本>
 .
 Language=Taiwanese
-<Add ATTRIBUTES command help text here>
+<在此新增 ATTRIBUTES 命令說明文字>
 .
 
 
@@ -1035,72 +1022,57 @@ Example:
     AUTOMOUNT DISABLE
 .
 Language=Chinese
-    Enables or disables the automount feature.
+    启用或禁用自动装入功能。
 
-Syntax:  AUTOMOUNT [ENABLE] [DISABLE] [SCRUB] [NOERR]
+语法：  AUTOMOUNT [ENABLE] [DISABLE] [SCRUB] [NOERR]
 
-    ENABLE      Enables LiberNT to automatically assign drive letters
-                to volumes that are added to the system.
+    ENABLE      允许 LiberNT 为添加到系统的卷自动分配驱动器号。
 
-    DISABLE     Prevents LiberNT from automatically assigning drive letters
-                to volumes that are added to the system.
+    DISABLE     阻止 LiberNT 为添加到系统的卷自动分配驱动器号。
 
-    SCRUB       Removes mounted folder pathnames, drive letters, mounted
-                folder directories, and registry settings, for volumes that
-                are no longer in the system. This prevents volumes that were
-                previously in the system from being automatically assigned
-                their former drive letters and mounted folder pathnames when
-                they are reintroduced to the system.
+    SCRUB       删除不再位于系统中的卷的装入文件夹路径名、驱动器号、
+                装入文件夹目录和注册表设置。这可防止以前在系统中的卷
+                在重新引入系统时被自动分配以前的驱动器号和装入文件夹路径名。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                就像未发生错误一样。如果不使用 NOERR 参数，
+                发生错误会导致 DiskPart 退出并返回错误代码。
 
-    When the AutoMount feature is enabled, LiberNT automatically brings the
-    volume online and assigns a drive letter and a volume GUID pathname to
-    the volume, when the volume is added to the system. In storage area network
-    (SAN) configurations, disabling AutoMount prevents LiberNT from automatically
-    onlining the volume and assigning drive letters or volume GUID pathnames
-    to any new volumes that are visible to the system.
+    启用自动装入功能后，在将卷添加到系统时，LiberNT 会自动使卷联机，
+    并为该卷分配驱动器号和卷 GUID 路径名。在存储区域网络 (SAN)
+    配置中，禁用自动装入可防止 LiberNT 自动使卷联机，
+    并防止为系统可见的任何新卷分配驱动器号或卷 GUID 路径名。
 
-Example:
+示例：
 
     AUTOMOUNT
     AUTOMOUNT ENABLE
     AUTOMOUNT DISABLE
 .
 Language=Taiwanese
-    Enables or disables the automount feature.
+    啟用或停用自動掛接功能。
 
-Syntax:  AUTOMOUNT [ENABLE] [DISABLE] [SCRUB] [NOERR]
+語法：  AUTOMOUNT [ENABLE] [DISABLE] [SCRUB] [NOERR]
 
-    ENABLE      Enables LiberNT to automatically assign drive letters
-                to volumes that are added to the system.
+    ENABLE      讓 LiberNT 自動將磁碟機代號指派給新增至系統的磁碟區。
 
-    DISABLE     Prevents LiberNT from automatically assigning drive letters
-                to volumes that are added to the system.
+    DISABLE     防止 LiberNT 自動將磁碟機代號指派給新增至系統的磁碟區。
 
-    SCRUB       Removes mounted folder pathnames, drive letters, mounted
-                folder directories, and registry settings, for volumes that
-                are no longer in the system. This prevents volumes that were
-                previously in the system from being automatically assigned
-                their former drive letters and mounted folder pathnames when
-                they are reintroduced to the system.
+    SCRUB       移除系統中已不存在之磁碟區的掛接資料夾路徑名稱、磁碟機代號、
+                掛接資料夾目錄及登錄設定。這可避免先前曾在系統中的磁碟區
+                在重新引入系統時，被自動指派先前的磁碟機代號與掛接資料夾路徑名稱。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅供指令碼使用。發生錯誤時，DiskPart 會繼續處理命令，
+                就如同未發生錯誤一般。若未使用 NOERR 參數，
+                發生錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    When the AutoMount feature is enabled, LiberNT automatically brings the
-    volume online and assigns a drive letter and a volume GUID pathname to
-    the volume, when the volume is added to the system. In storage area network
-    (SAN) configurations, disabling AutoMount prevents LiberNT from automatically
-    onlining the volume and assigning drive letters or volume GUID pathnames
-    to any new volumes that are visible to the system.
+    啟用 AutoMount 功能時，在磁碟區新增至系統後，LiberNT 會自動使磁碟區上線，
+    並將磁碟機代號和磁碟區 GUID 路徑名稱指派給該磁碟區。
+    在存放區域網路 (SAN) 設定中，停用 AutoMount 可防止 LiberNT
+    自動將磁碟區上線，並防止將磁碟機代號或磁碟區 GUID 路徑名稱
+    指派給系統可見的任何新磁碟區。
 
-Example:
+範例：
 
     AUTOMOUNT
     AUTOMOUNT ENABLE
@@ -1137,10 +1109,10 @@ Language=Turkish
 <Add BREAK command help text here>
 .
 Language=Chinese
-<Add BREAK command help text here>
+<在此添加 BREAK 命令帮助文本>
 .
 Language=Taiwanese
-<Add BREAK command help text here>
+<在此新增 BREAK 命令說明文字>
 .
 
 
@@ -1320,23 +1292,20 @@ Example:
     CLEAN
 .
 Language=Chinese
-    Removes any and all partition or volume formatting from the disk with
-    focus.
+    从具有焦点的磁盘中删除所有分区或卷格式化。
 
-Syntax:  CLEAN [ALL]
+语法：  CLEAN [ALL]
 
-    ALL         Specifies that each and every byte\sector on the disk is set to
-                zero, which completely deletes all data contained on the disk.
+    ALL         指定将磁盘上的每个字节/扇区都设置为零，
+                这将完全删除磁盘上包含的所有数据。
 
-    On master boot record (MBR) disks, only the MBR partitioning information
-    and hidden sector information are overwritten. On GUID partition table
-    (GPT) disks, the GPT partitioning information, including the Protective
-    MBR, is overwritten. If the ALL parameter is not used, the first 1MB
-    and the last 1MB of the disk are zeroed. This erases any disk formatting 
-    that had been previously applied to the disk. The disk's state after 
-    cleaning the disk is 'UNINITIALIZED'.
+    在主引导记录 (MBR) 磁盘上，仅覆盖 MBR 分区信息和隐藏扇区信息。
+    在 GUID 分区表 (GPT) 磁盘上，将覆盖 GPT 分区信息（包括保护性 MBR）。
+    如果不使用 ALL 参数，则将磁盘的前 1MB 和后 1MB 清零。
+    这会清除先前应用于磁盘的任何磁盘格式。
+    清除磁盘后，磁盘的状态为“未初始化”。
 
-Example:
+示例：
 
     CLEAN
 .
@@ -1390,10 +1359,10 @@ Language=Turkish
 <Add COMPACT command help text here>
 .
 Language=Chinese
-<Add COMPACT command help text here>
+<在此添加 COMPACT 命令帮助文本>
 .
 Language=Taiwanese
-<Add COMPACT command help text here>
+<在此新增 COMPACT 命令說明文字>
 .
 
 
@@ -1581,47 +1550,45 @@ Example:
     CONVERT GPT
 .
 Language=Chinese
-    Converts a disk with an MBR (Master Boot Record) partition table
-    into a disk with a GPT (GUID partititon table) partititon table.
+    将带有 MBR（主引导记录）分区表的磁盘转换为
+    带有 GPT（GUID 分区表）分区表的磁盘。
 
-Syntax:  CONVERT GPT [NOERR]
+语法：  CONVERT GPT [NOERR]
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                就像未发生错误一样。如果不使用 NOERR 参数，
+                发生错误会导致 DiskPart 退出并返回错误代码。
 
-    An MBR disk must be selected for this operation to succeed.
+    必须选择一个 MBR 磁盘，此操作才能成功。
 
-    The disk must have a minimum size of 128 MB.
+    磁盘的最小大小必须为 128 MB。
 
-    Important:
-        Only empty disks can be converted to GPT. Backup all data and delete all
-        partitions or volumes before you convert the disk.
+    重要提示：
+        只有空磁盘才能转换为 GPT。转换磁盘之前，
+        请备份所有数据并删除所有分区或卷。
 
-Example:
+示例：
     CONVERT GPT
 .
 Language=Taiwanese
-    Converts a disk with an MBR (Master Boot Record) partition table
-    into a disk with a GPT (GUID partititon table) partititon table.
+    將具有 MBR（主開機記錄）磁碟分割表格的磁碟轉換為
+    具有 GPT（GUID 磁碟分割表格）磁碟分割表格的磁碟。
 
-Syntax:  CONVERT GPT [NOERR]
+語法：  CONVERT GPT [NOERR]
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅供指令碼使用。發生錯誤時，DiskPart 會繼續處理命令，
+                就如同未發生錯誤一般。若未使用 NOERR 參數，
+                發生錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    An MBR disk must be selected for this operation to succeed.
+    必須選取 MBR 磁碟，此作業才能成功。
 
-    The disk must have a minimum size of 128 MB.
+    磁碟大小必須至少為 128 MB。
 
-    Important:
-        Only empty disks can be converted to GPT. Backup all data and delete all
-        partitions or volumes before you convert the disk.
+    重要：
+        只有空白磁碟才能轉換為 GPT。轉換磁碟前，
+        請備份所有資料並刪除所有磁碟分割或磁碟區。
 
-Example:
+範例：
     CONVERT GPT
 .
 
@@ -1794,43 +1761,41 @@ Example:
     CONVERT MBR
 .
 Language=Chinese
-    Converts a disk with a GPT (GUID partititon table) partition table
-    into a disk with an MBR (Master Boot Record) partititon table.
+    将带有 GPT（GUID 分区表）分区表的磁盘转换为带有 MBR（主启动记录）
+    分区表的磁盘。
 
-Syntax:  CONVERT MBR [NOERR]
+语法：CONVERT MBR [NOERR]
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    A GPT disk must be selected for this operation to succeed.
+    必须先选择一个 GPT 磁盘，此操作才能成功。
 
-    Important:
-        Only empty disks can be converted to MBR. Backup all data and delete all
-        partitions or volumes before you convert the disk.
+    重要：
+        只有空磁盘才能转换为 MBR。在转换磁盘之前，请备份所有数据
+        并删除所有分区或卷。
 
-Example:
+示例：
     CONVERT MBR
 .
 Language=Taiwanese
-    Converts a disk with a GPT (GUID partititon table) partition table
-    into a disk with an MBR (Master Boot Record) partititon table.
+    將具有 GPT (GUID 磁碟分割表格) 磁碟分割表格的磁碟轉換為具有 MBR
+    (主開機記錄) 磁碟分割表格的磁碟。
 
-Syntax:  CONVERT MBR [NOERR]
+語法：CONVERT MBR [NOERR]
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅限指令碼。當發生錯誤時，DiskPart 會繼續處理命令，
+                如同沒有發生任何錯誤一樣。如果沒有使用 NOERR 參數，
+                錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    A GPT disk must be selected for this operation to succeed.
+    必須先選擇一個 GPT 磁碟，這個操作才能成功。
 
-    Important:
-        Only empty disks can be converted to MBR. Backup all data and delete all
-        partitions or volumes before you convert the disk.
+    重要：
+        只有空的磁碟才能轉換為 MBR。轉換磁碟前，請先備份所有資料並刪除
+        所有磁碟分割或磁碟區。
 
-Example:
+範例：
     CONVERT MBR
 .
 
@@ -2066,58 +2031,48 @@ Example:
     CREATE PARTITION EFI SIZE=1000
 .
 Language=Chinese
-    Creates an Extensible Firmware Interface (EFI) system partition on a GUID
-    partition table (GPT) disk.
+    在 GUID 分区表（GPT）磁盘上创建可扩展固件接口（EFI）系统分区。
 
-Syntax:  CREATE PARTITION EFI [SIZE=<N>] [OFFSET=<N>] [NOERR]
+语法：CREATE PARTITION EFI [SIZE=<N>] [OFFSET=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). If no size is
-                given, the partition continues until there is no more free
-                space in the current region.
+    SIZE=<N>    分区的大小（以 MB 为单位）。如果未指定大小，
+                分区将一直延伸，直到当前区域中没有更多可用空间为止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is
-                created. If no offset is given, the partition is placed in the
-                first disk extent that is large enough to hold it.
+    OFFSET=<N>  创建分区所在的偏移量（以 KB 为单位）。如果未指定偏移量，
+                分区将放置在第一个足够容纳它的磁盘盘区中。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    After the partition has been created, the focus is given to the new
-    partition.
+    创建分区后，焦点将赋予新分区。
 
-    A basic GPT disk must be selected for this operation to succeed.
+    必须先选择一个基本 GPT 磁盘，此操作才能成功。
 
-Example:
+示例：
 
     CREATE PARTITION EFI SIZE=1000
 .
 Language=Taiwanese
-    Creates an Extensible Firmware Interface (EFI) system partition on a GUID
-    partition table (GPT) disk.
+    在 GUID 磁碟分割表格 (GPT) 磁碟上建立可延伸韌體介面 (EFI) 系統磁碟分割。
 
-Syntax:  CREATE PARTITION EFI [SIZE=<N>] [OFFSET=<N>] [NOERR]
+語法：CREATE PARTITION EFI [SIZE=<N>] [OFFSET=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). If no size is
-                given, the partition continues until there is no more free
-                space in the current region.
+    SIZE=<N>    磁碟分割大小 (單位為 MB)。如果沒有提供大小，
+                磁碟分割會繼續延伸，直到目前區域中沒有任何可用空間為止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is
-                created. If no offset is given, the partition is placed in the
-                first disk extent that is large enough to hold it.
+    OFFSET=<N>  建立磁碟分割所在的位移 (單位為 KB)。如果沒有指定位移，
+                磁碟分割會放在第一個足夠容納它的磁碟區段中。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅限指令碼。當發生錯誤時，DiskPart 會繼續處理命令，
+                如同沒有發生任何錯誤一樣。如果沒有使用 NOERR 參數，
+                錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    After the partition has been created, the focus is given to the new
-    partition.
+    在磁碟分割建立完成後，焦點會移至新的磁碟分割。
 
-    A basic GPT disk must be selected for this operation to succeed.
+    必須先選擇一個基本 GPT 磁碟，這個操作才能成功。
 
-Example:
+範例：
 
     CREATE PARTITION EFI SIZE=1000
 .
@@ -2436,39 +2391,32 @@ Example:
     CREATE PARTITION EXTENDED SIZE=1000
 .
 Language=Chinese
-    Creates an extended partition on the disk with focus.
-    Applies to master boot record (MBR) disks only.
+    在具有焦点的磁盘上创建扩展分区。
+    仅适用于主启动记录（MBR）磁盘。
 
-Syntax:  CREATE PARTITION EXTENDED [SIZE=<N>] [OFFSET=<N>] [ALIGN=<N>] [NOERR]
+语法：CREATE PARTITION EXTENDED [SIZE=<N>] [OFFSET=<N>] [ALIGN=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). If no size is
-                given, the partition continues until there is no more free
-                space in the extended partition.
+    SIZE=<N>    分区的大小（以 MB 为单位）。如果未指定大小，
+                分区将一直延伸，直到扩展分区中没有更多可用空间为止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is
-                created. If no offset is given, the partition will start
-                at the beginning of the first free space on the disk that
-                is large enough to hold the new partition.
+    OFFSET=<N>  创建分区所在的偏移量（以 KB 为单位）。如果未指定偏移量，
+                分区将从磁盘上第一个足够容纳新分区的可用空间的开头开始。
 
-    ALIGN=<N>   Typically used with hardware RAID Logical Unit Number (LUN)
-                arrays to improve performance. The partition offset will be
-                a multiple of <N>. If the OFFSET parameter is specified, it
-                will be rounded to the closest multiple of <N>.
+    ALIGN=<N>   通常与硬件 RAID 逻辑单元号（LUN）阵列配合使用以提高性能。
+                分区偏移量将是 <N> 的倍数。如果指定了 OFFSET 参数，
+                它将舍入到最接近的 <N> 的倍数。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    After the partition has been created, the focus automatically shifts to the
-    new partition. Only one extended partition can be created per disk. This
-    command fails if you attempt to create an extended partition within another
-    extended partition. You must create an extended partition before you can
-    create logical partitions.
+    创建分区后，焦点会自动移至新分区。每个磁盘只能创建一个扩展分区。
+    如果尝试在另一个扩展分区中创建扩展分区，此命令将会失败。
+    必须先创建扩展分区，然后才能创建逻辑分区。
 
-    A basic MBR disk must be selected for this operation to succeed.
+    必须先选择一个基本 MBR 磁盘，此操作才能成功。
 
-Example:
+示例：
 
     CREATE PARTITION EXTENDED SIZE=1000
 .
@@ -2805,38 +2753,32 @@ Example:
     CREATE PARTITION LOGICAL SIZE=1000
 .
 Language=Chinese
-    Creates a logical partition in an extended partition.
-    Applies to master boot record (MBR) disks only.
+    在扩展分区中创建逻辑分区。
+    仅适用于主启动记录（MBR）磁盘。
 
-Syntax:  CREATE PARTITION LOGICAL [SIZE=<N>] [OFFSET=<N>] [ALIGN=<N>] [NOERR]
+语法：CREATE PARTITION LOGICAL [SIZE=<N>] [OFFSET=<N>] [ALIGN=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). The partition is
-                at least as big in bytes as the number specified by N. If you
-                specify a size for the logical partition, it must be smaller
-                than the extended partition. If no size is given, the partition
-                continues until there is no more free space in the extended
-                partition.
+    SIZE=<N>    分区的大小（以 MB 为单位）。分区的字节大小至少为 N 指定的
+                数值。如果为逻辑分区指定大小，则该大小必须小于扩展分区。
+                如果未指定大小，分区将一直延伸，直到扩展分区中没有更多
+                可用空间为止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is created.
-                If no offset is given, the partition is placed in the first disk
-                extent that is large enough to hold it.
+    OFFSET=<N>  创建分区所在的偏移量（以 KB 为单位）。如果未指定偏移量，
+                分区将放置在第一个足够容纳它的磁盘盘区中。
 
-    ALIGN=<N>   Typically used with hardware RAID Logical Unit Number (LUN)
-                arrays to improve performance. The partition offset will be
-                a multiple of <N>. If the OFFSET parameter is specified, it
-                will be rounded to the closest multiple of <N>.
+    ALIGN=<N>   通常与硬件 RAID 逻辑单元号（LUN）阵列配合使用以提高性能。
+                分区偏移量将是 <N> 的倍数。如果指定了 OFFSET 参数，
+                它将舍入到最接近的 <N> 的倍数。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    After the partition has been created, the focus automatically shifts to the
-    new logical partition.
+    创建分区后，焦点会自动移至新的逻辑分区。
 
-    A basic MBR disk must be selected for this operation to succeed.
+    必须先选择一个基本 MBR 磁盘，此操作才能成功。
 
-Example:
+示例：
 
     CREATE PARTITION LOGICAL SIZE=1000
 .
@@ -3195,80 +3137,69 @@ Example:
     CREATE PARTITION MSR SIZE=1000
 .
 Language=Chinese
-    Creates a Microsoft Reserved (MSR) partition on a GUID partition table
-    (GPT) disk.
+    在 GUID 分区表（GPT）磁盘上创建 Microsoft 保留（MSR）分区。
 
-Syntax:  CREATE PARTITION MSR [SIZE=<N>] [OFFSET=<N>] [NOERR]
+语法：CREATE PARTITION MSR [SIZE=<N>] [OFFSET=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). The partition is
-                at least as big in bytes as the number specified by N. If no
-                size is given, the partition continues until there is no more
-                free space in the current region.
+    SIZE=<N>    分区的大小（以 MB 为单位）。分区的字节大小至少为 N 指定的
+                数值。如果未指定大小，分区将一直延伸，直到当前区域中
+                没有更多可用空间为止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is
-                created. If no offset is given, the partition is placed in the
-                first disk extent that is large enough to hold it.
+    OFFSET=<N>  创建分区所在的偏移量（以 KB 为单位）。如果未指定偏移量，
+                分区将放置在第一个足够容纳它的磁盘盘区中。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    A basic GPT disk must be selected for this operation to succeed.
+    必须先选择一个基本 GPT 磁盘，此操作才能成功。
 
-    Caution:
+    注意：
 
-        Be very careful when using this command. Because GPT disks require a
-        specific partition layout, creating Microsoft Reserved partitions could
-        cause the disk to become unreadable. On GPT disks that are used to boot
-        LiberNT, the EFI System partition is the first partition on the disk,
-        followed by the Microsoft Reserved partition. GPT disks used only for
-        data storage do not have an EFI System partition, in which case the
-        Microsoft Reserved partition is the first partition.
+        使用此命令时请务必格外小心。由于 GPT 磁盘需要特定的分区布局，
+        创建 Microsoft 保留分区可能会导致磁盘无法读取。在用于启动
+        LiberNT 的 GPT 磁盘上，EFI 系统分区是磁盘上的第一个分区，
+        其次是 Microsoft 保留分区。仅用于数据存储的 GPT 磁盘没有
+        EFI 系统分区，在这种情况下，Microsoft 保留分区是第一个分区。
 
-    LiberNT does not online Microsoft Reserved partitions. You cannot store data
-    on them and you cannot delete them.
+    LiberNT 不会使 Microsoft 保留分区联机。您无法在其中存储数据，
+    也无法将其删除。
 
-Example:
+示例：
 
     CREATE PARTITION MSR SIZE=1000
 .
 Language=Taiwanese
-    Creates a Microsoft Reserved (MSR) partition on a GUID partition table
-    (GPT) disk.
+    在 GUID 磁碟分割表格 (GPT) 磁碟上建立 Microsoft 保留 (MSR) 磁碟分割。
 
-Syntax:  CREATE PARTITION MSR [SIZE=<N>] [OFFSET=<N>] [NOERR]
+語法：CREATE PARTITION MSR [SIZE=<N>] [OFFSET=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). The partition is
-                at least as big in bytes as the number specified by N. If no
-                size is given, the partition continues until there is no more
-                free space in the current region.
+    SIZE=<N>    磁碟分割大小 (單位為 MB)。磁碟分割的大小至少為 N 所指定的
+                大小 (位元組)。如果沒有提供大小，磁碟分割會繼續延伸，
+                直到目前區域中沒有任何可用空間為止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is
-                created. If no offset is given, the partition is placed in the
-                first disk extent that is large enough to hold it.
+    OFFSET=<N>  建立磁碟分割所在的位移 (單位為 KB)。如果沒有指定位移，
+                磁碟分割會放在第一個足夠容納它的磁碟區段中。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅限指令碼。當發生錯誤時，DiskPart 會繼續處理命令，
+                如同沒有發生任何錯誤一樣。如果沒有使用 NOERR 參數，
+                錯誤會導致 DiskPart 結束並傳回錯誤碼。
 
-    A basic GPT disk must be selected for this operation to succeed.
+    必須先選擇一個基本 GPT 磁碟，這個操作才能成功。
 
-    Caution:
+    注意：
 
-        Be very careful when using this command. Because GPT disks require a
-        specific partition layout, creating Microsoft Reserved partitions could
-        cause the disk to become unreadable. On GPT disks that are used to boot
-        LiberNT, the EFI System partition is the first partition on the disk,
-        followed by the Microsoft Reserved partition. GPT disks used only for
-        data storage do not have an EFI System partition, in which case the
-        Microsoft Reserved partition is the first partition.
+        使用這個命令時請務必非常小心。因為 GPT 磁碟需要特定的磁碟分割
+        配置，建立 Microsoft 保留磁碟分割可能會導致磁碟無法讀取。
+        在用來啟動 LiberNT 的 GPT 磁碟上，EFI 系統磁碟分割是磁碟上的
+        第一個磁碟分割，其次是 Microsoft 保留磁碟分割。僅用於資料儲存的
+        GPT 磁碟沒有 EFI 系統磁碟分割，在這種情況下，Microsoft 保留
+        磁碟分割就是第一個磁碟分割。
 
-    LiberNT does not online Microsoft Reserved partitions. You cannot store data
-    on them and you cannot delete them.
+    LiberNT 不會讓 Microsoft 保留磁碟分割連線。您無法在其中儲存資料，
+    也無法將其刪除。
 
-Example:
+範例：
 
     CREATE PARTITION MSR SIZE=1000
 .
@@ -4150,105 +4081,94 @@ Example:
     CREATE PARTITION PRIMARY SIZE=10000 ID=DE
 .
 Language=Chinese
-    Creates a primary partition on the basic disk with focus.
+    在具有焦点的基本磁盘上创建主分区。
 
-Syntax:  CREATE PARTITION PRIMARY [SIZE=<N>] [OFFSET=<N>] [ID={<BYTE> | <GUID>}]
+语法：CREATE PARTITION PRIMARY [SIZE=<N>] [OFFSET=<N>] [ID={<BYTE> | <GUID>}]
             [ALIGN=<N>] [NOERR]
 
-    SIZE=<N>    The size of the partition in megabytes (MB). If no size is
-                given, the partition continues until there is no more
-                unallocated space in the current region.
+    SIZE=<N>    分区的大小（以 MB 为单位）。如果未指定大小，
+                分区将一直延伸，直到当前区域中没有更多未分配空间为止。
 
-    OFFSET=<N>  The offset, in kilobytes (KB), at which the partition is created.
-                If no offset is given, the partition is placed in the first disk
-                extent that is large enough to hold it.
+    OFFSET=<N>  创建分区所在的偏移量（以 KB 为单位）。如果未指定偏移量，
+                分区将放置在第一个足够容纳它的磁盘盘区中。
 
     ID={<BYTE> | <GUID>}
 
-                Specifies the partition type.
+                指定分区类型。
 
-                Intended for Original Equipment Manufacturer (OEM) use only.
+                仅供原始设备制造商（OEM）使用。
 
-                For master boot record (MBR) disks, you can specify a partition
-                type byte, in hexadecimal form, for the partition. If this
-                parameter is not specified for an MBR disk, the command creates
-                a partition of type 0x06 (specifies no file system is installed).
+                对于主启动记录（MBR）磁盘，您可以为分区指定十六进制格式的
+                分区类型字节。如果未为 MBR 磁盘指定此参数，命令将创建
+                类型为 0x06 的分区（指定未安装任何文件系统）。
 
-                    LDM data partition:
+                    LDM 数据分区：
                         0x42
 
-                    Recovery partition:
+                    恢复分区：
                         0x27
 
-                    Recognized OEM Ids:
+                    可识别的 OEM ID：
                         0x12
                         0x84
                         0xDE
                         0xFE
                         0xA0
 
-                For GUID partition table (GPT) disks you can specify a
-                partition type GUID for the partition you want to create.
-                Recognized GUIDs include:
+                对于 GUID 分区表（GPT）磁盘，您可以为要创建的分区指定
+                分区类型 GUID。可识别的 GUID 包括：
 
-                    EFI System partition:
+                    EFI 系统分区：
                         c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 
-                    Microsoft Reserved partition:
+                    Microsoft 保留分区：
                         e3c9e316-0b5c-4db8-817d-f92df00215ae
 
-                    Basic data partition:
+                    基本数据分区：
                         ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 
-                    LDM Metadata partition on a dynamic disk:
+                    动态磁盘上的 LDM 元数据分区：
                         5808c8aa-7e8f-42e0-85d2-e1e90434cfb3
 
-                    LDM Data partition on a dynamic disk:
+                    动态磁盘上的 LDM 数据分区：
                         af9b60a0-1431-4f62-bc68-3311714a69ad
 
-                    Recovery partition:
+                    恢复分区：
                         de94bba4-06d1-4d40-a16a-bfd50179d6ac
 
-                If this parameter is not specified for a GPT disk, the command
-                creates a basic data partition.
+                如果未为 GPT 磁盘指定此参数，命令将创建基本数据分区。
 
-                Any partition type byte or GUID can be specified with this
-                parameter. DiskPart does not check the partition type for
-                validity except to ensure that it is a byte in hexadecimal form
-                or a GUID.
+                可以使用此参数指定任何分区类型字节或 GUID。
+                除确保它是十六进制格式的字节或 GUID 之外，DiskPart 不会检查
+                分区类型的有效性。
 
-                Caution:
+                注意：
 
-                    Creating partitions with this parameter might cause your
-                    computer to fail or be unable to start up. Unless you are
-                    an OEM or an IT professional experienced with GPT disks, do
-                    not create partitions on GPT disks using this parameter.
-                    Instead, always use the CREATE PARTITION EFI command to
-                    create EFI System partitions, the CREATE PARTITION MSR
-                    command to create Microsoft Reserved partitions, and the
-                    CREATE PARTITION PRIMARY command without this parameter to
-                    create primary partitions on GPT disks.
+                    使用此参数创建分区可能会导致计算机出现故障或无法启动。
+                    除非您是 OEM 或熟悉 GPT 磁盘的 IT 专业人员，否则请勿
+                    使用此参数在 GPT 磁盘上创建分区。相反，应始终使用
+                    CREATE PARTITION EFI 命令创建 EFI 系统分区，使用
+                    CREATE PARTITION MSR 命令创建 Microsoft 保留分区，并
+                    使用不带此参数的 CREATE PARTITION PRIMARY 命令在
+                    GPT 磁盘上创建主分区。
 
-    ALIGN=<N>   Typically used with hardware RAID Logical Unit Number (LUN)
-                arrays to improve performance. The partition offset will be
-                a multiple of <N>. If the OFFSET parameter is specified, it
-                will be rounded to the closest multiple of <N>.
+    ALIGN=<N>   通常与硬件 RAID 逻辑单元号（LUN）阵列配合使用以提高性能。
+                分区偏移量将是 <N> 的倍数。如果指定了 OFFSET 参数，
+                它将舍入到最接近的 <N> 的倍数。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    After you create the partition, the focus automatically shifts to the new
-    partition. The partition does not receive a drive letter. You must use the
-    assign command to assign a drive letter to the partition.
+    创建分区后，焦点会自动移至新分区。该分区不会收到驱动器号。
+    您必须使用 assign 命令为该分区分配驱动器号。
 
-    A basic disk must be selected for this operation to succeed.
+    必须先选择一个基本磁盘，此操作才能成功。
 
-    If a partition type is not specified, the disk is uninitialized and disk
-    size is greater than 2TB, it will be initialized to GPT.
+    如果未指定分区类型、磁盘尚未初始化且磁盘大小大于 2TB，
+    磁盘将被初始化为 GPT。
 
-Example:
+示例：
 
     CREATE PARTITION PRIMARY SIZE=1000
     CREATE PARTITION PRIMARY SIZE=128 ID=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
@@ -4385,10 +4305,10 @@ Language=Turkish
 <Add DELETE DISK command help text here>
 .
 Language=Chinese
-<Add DELETE DISK command help text here>
+<在此添加 DELETE DISK 命令帮助文本>
 .
 Language=Taiwanese
-<Add DELETE DISK command help text here>
+<在此新增 DELETE DISK 命令說明文字>
 .
 
 
@@ -4610,28 +4530,25 @@ Example:
     DELETE PARTITION
 .
 Language=Chinese
-Deletes the partition with focus.
+删除具有焦点的分区。
 
-Syntax:  DELETE PARTITION [NOERR] [OVERRIDE]
+语法：DELETE PARTITION [NOERR] [OVERRIDE]
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 将继续处理命令，
+                如同未发生错误一样。如果未使用 NOERR 参数，
+                遇到错误会导致 DiskPart 退出并返回错误代码。
 
-    OVERRIDE    Enables DiskPart to delete any partition regardless of type.
-                Typically, DiskPart only permits you to delete known data
-                partitions.
+    OVERRIDE    使 DiskPart 能够删除任何类型的分区。
+                通常，DiskPart 仅允许您删除已知的数据分区。
 
-    You cannot delete the system partition, boot partition, or any partition
-    that contains the active paging file or crash dump (memory dump) filed.
+    您不能删除系统分区、启动分区，或包含活动页面文件或故障转储
+    （内存转储）文件的任何分区。
 
-    A partition must be selected for this operation to succeed.
+    必须先选择一个分区，此操作才能成功。
 
-    Partitions cannot be deleted from dynamic disks or created on dynamic
-    disks.
+    无法从动态磁盘中删除分区，也无法在动态磁盘上创建分区。
 
-Example:
+示例：
 
     DELETE PARTITION
 .
@@ -4689,10 +4606,10 @@ Language=Turkish
 <Add DELETE VOLUME command help text here>
 .
 Language=Chinese
-<Add DELETE VOLUME command help text here>
+<在此添加 DELETE VOLUME 命令帮助文本>
 .
 Language=Taiwanese
-<Add DELETE VOLUME command help text here>
+<在此新增 DELETE VOLUME 命令說明文字>
 .
 
 
@@ -4798,14 +4715,13 @@ Example:
     DETAIL DISK
 .
 Language=Chinese
-    Displays the properties of the selected disk and the list of volumes on
-    the disk.
+    显示所选磁盘的属性以及该磁盘上的卷列表。
 
-Syntax:  DETAIL DISK
+语法：DETAIL DISK
 
-    A disk must be selected for this operation to succeed.
+    必须选择一个磁盘，此操作才能成功。
 
-Example:
+示例：
 
     DETAIL DISK
 .
@@ -4916,13 +4832,13 @@ Example:
     DETAIL PARTITION
 .
 Language=Chinese
-    Displays the properties for the selected partition.
+    显示所选分区的属性。
 
-Syntax:  DETAIL PARTITION
+语法：DETAIL PARTITION
 
-    A partition must be selected for this operation to succeed.
+    必须选择一个分区，此操作才能成功。
 
-Example:
+示例：
 
     DETAIL PARTITION
 .
@@ -5040,14 +4956,13 @@ Example:
     DETAIL VOLUME
 .
 Language=Chinese
-    Displays the properties for the selected volume and the list of disks on
-    which the volume resides.
+    显示所选卷的属性以及该卷所在的磁盘列表。
 
-Syntax:  DETAIL VOLUME
+语法：DETAIL VOLUME
 
-    A volume must be selected for this operation to succeed.
+    必须选择一个卷，此操作才能成功。
 
-Example:
+示例：
 
     DETAIL VOLUME
 .
@@ -5093,10 +5008,10 @@ Language=Turkish
 <Add DETACH command help text here>
 .
 Language=Chinese
-<Add DETACH command help text here>
+<在此添加 DETACH 命令帮助文本>
 .
 Language=Taiwanese
-<Add DETACH command help text here>
+<在此新增 DETACH 命令說明文字>
 .
 
 
@@ -5177,11 +5092,11 @@ Example:
     EXIT
 .
 Language=Chinese
-    Exits the DiskPart command interpreter.
+    退出 DiskPart 命令解释器。
 
-Syntax:  EXIT
+语法：EXIT
 
-Example:
+示例：
 
     EXIT
 .
@@ -5225,10 +5140,10 @@ Language=Turkish
 <Add EXPAND command help text here>
 .
 Language=Chinese
-<Add EXPAND command help text here>
+<在此添加 EXPAND 命令帮助文本>
 .
 Language=Taiwanese
-<Add EXPAND command help text here>
+<在此新增 EXPAND 命令說明文字>
 .
 
 
@@ -5261,10 +5176,10 @@ Language=Turkish
 <Add EXTEND command help text here>
 .
 Language=Chinese
-<Add EXTEND command help text here>
+<在此添加 EXTEND 命令帮助文本>
 .
 Language=Taiwanese
-<Add EXTEND command help text here>
+<在此新增 EXTEND 命令說明文字>
 .
 
 
@@ -5372,14 +5287,14 @@ Example:
     FILESYSTEMS
 .
 Language=Chinese
-    Displays information about the current file system for the selected
-    volume, and the supported file systems for formatting the volume.
+    显示所选卷的当前文件系统信息，
+    以及支持用于格式化该卷的文件系统。
 
-Syntax:  FILESYSTEMS
+语法：FILESYSTEMS
 
-    A volume must be selected for this operation to succeed.
+    必须选择一个卷，此操作才能成功。
 
-Example:
+示例：
 
     FILESYSTEMS
 .
@@ -5933,66 +5848,56 @@ Examples:
     FORMAT RECOMMENDED OVERRIDE
 .
 Language=Chinese
-    Formats the specified volume for use with LiberNT.
+    格式化指定的卷以供 LiberNT 使用。
 
-Syntax:  FORMAT [[FS=<FS>] [REVISION=<X.XX>] | RECOMMENDED] [LABEL=<"label">]
+语法：  FORMAT [[FS=<FS>] [REVISION=<X.XX>] | RECOMMENDED] [LABEL=<"label">]
                 [UNIT=<N>] [QUICK] [COMPRESS] [OVERRIDE] [DUPLICATE] [NOWAIT]
                 [NOERR]
 
-    FS=<FS>     Specifies the type of file system. If no file system is given,
-                the default file system displayed by the FILESYSTEMS command is
-                used.
+    FS=<FS>     指定文件系统的类型。如果未提供文件系统，则使用 FILESYSTEMS
+                命令显示的默认文件系统。
 
     REVISION=<X.XX>
 
-                Specifies the file system revision (if applicable).
+                指定文件系统修订版本（如适用）。
 
-    RECOMMENDED If specified, use the recommended file system and revision
-                instead of the default if a recommendation exists. The
-                recommended file system (if one exists) is displayed by the
-                FILESYSTEMS command.
+    RECOMMENDED 如果指定此参数，当存在建议设置时，将使用建议的文件系统和
+                修订版本取代默认值。FILESYSTEMS 命令可显示建议的文件系统
+                （如果存在建议设置）。
 
     LABEL=<"label">
 
-                Specifies the volume label.
+                指定卷标。
 
-    UNIT=<N>    Overrides the default allocation unit size. Default settings
-                are strongly recommended for general use. The default
-                allocation unit size for a particular file system is displayed
-                by the FILESYSTEMS command.
+    UNIT=<N>    覆盖默认的分配单元大小。对于常规使用，强烈建议使用默认
+                设置。FILESYSTEMS 命令可显示特定文件系统的默认分配单元
+                大小。
 
-                NTFS compression is not supported for allocation unit sizes
-                above 4096.
+                对于超过 4096 的分配单元大小，不支持 NTFS 压缩。
 
-    QUICK       Performs a quick format.
+    QUICK       执行快速格式化。
 
-    COMPRESS    NTFS only: Files created on the new volume will be compressed
-                by default.
+    COMPRESS    仅限 NTFS：默认情况下，在新卷上创建的文件将被压缩。
 
-    OVERRIDE    Forces the file system to dismount first if necessary. All
-                opened handles to the volume would no longer be valid.
+    OVERRIDE    必要时强制先卸载文件系统。该卷上所有已打开的句柄都将
+                不再有效。
 
-    DUPLICATE   UDF Only: This flag applies to UDF format, version 2.5 or
-                higher.
-                This flag instructs the format operation to duplicate the file
-                system meta-data to a second set of sectors on the disk. The
-                duplicate meta-data is used by applications, for example repair
-                or recovery applications. If the primary meta-data sectors are
-                found to be corrupted, the file system meta-data will be read
-                from the duplicate sectors.
+    DUPLICATE   仅限 UDF：此标志适用于 2.5 或更高版本的 UDF 格式。
+                此标志指示格式化操作将文件系统元数据复制到磁盘上的第二组
+                扇区。复制的元数据可供修复或恢复应用程序等应用程序使用。
+                如果发现主元数据扇区损坏，系统将从复制的扇区读取文件系统
+                元数据。
 
-    NOWAIT      Forces the command to return immediately while the format
-                process is still in progress. If NOWAIT is not specified,
-                DiskPart will display format progress in percentage.
+    NOWAIT      强制命令在格式化过程仍在进行时立即返回。如果未指定
+                NOWAIT，DiskPart 将以百分比显示格式化进度。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅限脚本。遇到错误时，DiskPart 会继续处理命令，就好像未发生
+                错误一样。如果不使用 NOERR 参数，错误会导致 DiskPart 退出
+                并返回错误代码。
 
-    A volume must be selected for this operation to succeed.
+    必须先选择一个卷，此操作才能成功。
 
-Examples:
+示例：
 
     FORMAT FS=NTFS LABEL="New Volume" QUICK COMPRESS
     FORMAT RECOMMENDED OVERRIDE
@@ -6674,155 +6579,127 @@ Example:
     GPT ATTRIBUTES=0xF000000000000001
 .
 Language=Chinese
-    On basic GUID partition table (GPT) disks, assigns the GPT attribute(s) to
-    the partition with focus.
+    在基本 GUID 分区表 (GPT) 磁盘上，将 GPT 属性分配给具有焦点的分区。
 
-Syntax:  GPT ATTRIBUTES=<N>
+语法：  GPT ATTRIBUTES=<N>
 
     ATTRIBUTES=<N>
 
-                The hexadecimal value indicating the attributes to apply to the
-                partition with focus. The GPT attribute field is a 64-bit field
-                that contains two subfields. The higher field is interpreted
-                only in the context of a particular partition type GUID, while
-                the lower field is common to all partition types.
+                指示要应用于具有焦点的分区的属性的十六进制值。GPT 属性
+                字段是一个 64 位字段，包含两个子字段。高位字段仅在特定
+                分区类型 GUID 的上下文中解释，而低位字段对所有分区类型
+                通用。
 
-                The following attribute can be set on any partition:
+                可以在任何分区上设置以下属性：
 
-                0x0000000000000001 marks the partition as required. This
-                indicates to all disk management utilities that the partition
-                should not be deleted. The EFI System partition contains only
-                those binaries necessary to start the operating system. This
-                makes it easy for original equipment manufacturer (OEM) or
-                operating system-specific binaries to be placed in other
-                partitions.
+                0x0000000000000001 将分区标记为必需。这会向所有磁盘管理
+                实用工具指示不应删除该分区。EFI 系统分区仅包含启动操作
+                系统所需的二进制文件。这使得原始设备制造商 (OEM) 或特定
+                于操作系统的二进制文件可以轻松放置在其他分区中。
 
-                For basic data partitions, the following attributes are defined:
+                对于基本数据分区，定义了以下属性：
 
                 0x8000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER
-                Prevents the partition from having a drive
-                letter automatically assigned. By default, each partition is
-                assigned a new drive letter and a volume GUID pathname. Both
-                the drive letter and the volume GUID pathname can be used to
-                open the volume using Win32 APIs. Setting this attribute ensures
-                that when a disk is moved to a new computer, a new drive letter
-                will not be automatically generated. Instead, the user can
-                manually assign drive letters.
+                防止自动为分区分配驱动器号。默认情况下，每个分区都会
+                分配一个新的驱动器号和一个卷 GUID 路径名。驱动器号和
+                卷 GUID 路径名都可用于通过 Win32 API 打开卷。设置此属性
+                可确保将磁盘移动到新计算机时，不会自动生成新的驱动器号。
+                用户可以改为手动分配驱动器号。
 
                 0x4000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
-                Defines the partition's volume as hidden.
-                Setting this attribute specifies that the volume will not be
-                assigned a drive letter or a volume GUID pathname. Both
-                the drive letter and the volume GUID pathname can be used to
-                open the volume using Win32 APIs. A hidden partition's
-                volume is not reported by Win32 APIs such as FindFirstVolume
-                and FindNextVolume.
+                将分区的卷定义为隐藏。设置此属性表示不会为该卷分配
+                驱动器号或卷 GUID 路径名。驱动器号和卷 GUID 路径名都可
+                用于通过 Win32 API 打开卷。FindFirstVolume 和
+                FindNextVolume 等 Win32 API 不会报告隐藏分区的卷。
 
                 0x2000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY
-                Defines the partition as being a Volume Snapshot Service
-                shadow copy volume. Fle system filters use this flag to
-                prevent the filter from attaching to the volume.
+                将分区定义为卷影复制服务卷影副本卷。文件系统筛选器使用
+                此标志防止筛选器附加到该卷。
 
                 0x1000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_READ_ONLY
-                Prevents the volume from being written to.
+                防止向卷写入数据。
 
-                Other attributes may be added at any time.
+                其他属性可随时添加。
 
-    GPT partition attributes give additional information about the use of the
-    partition.
+    GPT 分区属性提供有关分区用途的附加信息。
 
-    A basic GPT partition must be selected for this operation to succeed.
+    必须先选择一个基本 GPT 分区，此操作才能成功。
 
-    Caution:
+    注意：
 
-        Changing the GPT attributes might cause your basic data volumes to
-        fail to be assigned drive letters, or prevent the file system from
-        mounting. Unless you are an original equipment manufacturer (OEM)
-        or an IT professional experienced with GPT disks, do not change GPT
-        attributes.
+        更改 GPT 属性可能会导致基本数据卷无法分配驱动器号，或阻止
+        文件系统装入。除非您是原始设备制造商 (OEM) 或熟悉 GPT 磁盘
+        的 IT 专业人员，否则请勿更改 GPT 属性。
 
-Example:
+示例：
 
     GPT ATTRIBUTES=0x8000000000000000
     GPT ATTRIBUTES=0xF000000000000001
 .
 Language=Taiwanese
-    On basic GUID partition table (GPT) disks, assigns the GPT attribute(s) to
-    the partition with focus.
+    在基本 GUID 磁碟分割表格 (GPT) 磁碟上，將 GPT 屬性指派給
+    具有焦點的磁碟分割。
 
-Syntax:  GPT ATTRIBUTES=<N>
+語法：  GPT ATTRIBUTES=<N>
 
     ATTRIBUTES=<N>
 
-                The hexadecimal value indicating the attributes to apply to the
-                partition with focus. The GPT attribute field is a 64-bit field
-                that contains two subfields. The higher field is interpreted
-                only in the context of a particular partition type GUID, while
-                the lower field is common to all partition types.
+                指出要套用到具有焦點之磁碟分割的屬性的十六進位值。
+                GPT 屬性欄位是一個 64 位元欄位，包含兩個子欄位。高位元
+                欄位僅在特定磁碟分割類型 GUID 的內容中解譯，而低位元
+                欄位則適用於所有磁碟分割類型。
 
-                The following attribute can be set on any partition:
+                下列屬性可設定於任何磁碟分割：
 
-                0x0000000000000001 marks the partition as required. This
-                indicates to all disk management utilities that the partition
-                should not be deleted. The EFI System partition contains only
-                those binaries necessary to start the operating system. This
-                makes it easy for original equipment manufacturer (OEM) or
-                operating system-specific binaries to be placed in other
-                partitions.
+                0x0000000000000001 會將磁碟分割標記為必要。這會向所有
+                磁碟管理公用程式指出不應刪除此磁碟分割。EFI 系統磁碟分割
+                僅包含啟動作業系統所需的二進位檔案。這使得原始設備製造商
+                (OEM) 或作業系統專用的二進位檔案能輕鬆放置於其他磁碟分割中。
 
-                For basic data partitions, the following attributes are defined:
+                針對基本資料磁碟分割，已定義下列屬性：
 
                 0x8000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER
-                Prevents the partition from having a drive
-                letter automatically assigned. By default, each partition is
-                assigned a new drive letter and a volume GUID pathname. Both
-                the drive letter and the volume GUID pathname can be used to
-                open the volume using Win32 APIs. Setting this attribute ensures
-                that when a disk is moved to a new computer, a new drive letter
-                will not be automatically generated. Instead, the user can
-                manually assign drive letters.
+                防止系統自動指派磁碟機代號給該磁碟分割。依預設，系統會
+                為每個磁碟分割指派新的磁碟機代號及磁碟區 GUID 路徑名稱。
+                磁碟機代號與磁碟區 GUID 路徑名稱皆可用於透過 Win32 API
+                開啟磁碟區。設定此屬性可確保當磁碟移至新電腦時，系統不會
+                自動產生新的磁碟機代號。使用者可改為手動指派磁碟機代號。
 
                 0x4000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
-                Defines the partition's volume as hidden.
-                Setting this attribute specifies that the volume will not be
-                assigned a drive letter or a volume GUID pathname. Both
-                the drive letter and the volume GUID pathname can be used to
-                open the volume using Win32 APIs. A hidden partition's
-                volume is not reported by Win32 APIs such as FindFirstVolume
-                and FindNextVolume.
+                將磁碟分割的磁碟區定義為隱藏。設定此屬性表示系統不會為該
+                磁碟區指派磁碟機代號或磁碟區 GUID 路徑名稱。磁碟機代號與
+                磁碟區 GUID 路徑名稱皆可用於透過 Win32 API 開啟磁碟區。
+                諸如 FindFirstVolume 與 FindNextVolume 等 Win32 API 不會
+                回報隱藏磁碟分割的磁碟區。
 
                 0x2000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY
-                Defines the partition as being a Volume Snapshot Service
-                shadow copy volume. Fle system filters use this flag to
-                prevent the filter from attaching to the volume.
+                將磁碟分割定義為磁碟區陰影複製服務陰影複製磁碟區。檔案
+                系統篩選器使用此旗標防止篩選器附加至該磁碟區。
 
                 0x1000000000000000
                 GPT_BASIC_DATA_ATTRIBUTE_READ_ONLY
-                Prevents the volume from being written to.
+                防止寫入資料至該磁碟區。
 
-                Other attributes may be added at any time.
+                系統隨時可能新增其他屬性。
 
-    GPT partition attributes give additional information about the use of the
-    partition.
+    GPT 磁碟分割屬性提供有關磁碟分割用途的額外資訊。
 
-    A basic GPT partition must be selected for this operation to succeed.
+    您必須先選取一個基本 GPT 磁碟分割，才能順利完成此操作。
 
-    Caution:
+    注意：
 
-        Changing the GPT attributes might cause your basic data volumes to
-        fail to be assigned drive letters, or prevent the file system from
-        mounting. Unless you are an original equipment manufacturer (OEM)
-        or an IT professional experienced with GPT disks, do not change GPT
-        attributes.
+        變更 GPT 屬性可能會導致基本資料磁碟區無法指派磁碟機代號，
+        或使檔案系統無法掛接。除非您是原始設備製造商 (OEM) 或熟悉
+        GPT 磁碟的 IT 專業人員，否則請勿變更 GPT 屬性。
 
-Example:
+範例：
 
     GPT ATTRIBUTES=0x8000000000000000
     GPT ATTRIBUTES=0xF000000000000001
@@ -6959,16 +6836,15 @@ Example:
     HELP CREATE PARTITION PRIMARY
 .
 Language=Chinese
-    Displays a list of the available commands or detailed help information for a
-    specified command.
+    显示可用命令列表，或指定命令的详细帮助信息。
 
-Syntax:  HELP [<COMMAND>]
+语法：  HELP [<COMMAND>]
 
-    <COMMAND>   The command for which to display detail help.
+    <COMMAND>   要显示其详细帮助的命令。
 
-    If no command is specified, HELP will display all possible commands.
+    如果未指定命令，HELP 将显示所有可用命令。
 
-Example:
+示例：
 
     HELP
     HELP CREATE PARTITION PRIMARY
@@ -7018,10 +6894,10 @@ Language=Turkish
 <Add IMPORT command help text here>
 .
 Language=Chinese
-<Add IMPORT command help text here>
+<在此添加 IMPORT 命令帮助文本>
 .
 Language=Taiwanese
-<Add IMPORT command help text here>
+<在此新增 IMPORT 命令說明文字>
 .
 
 
@@ -7220,25 +7096,24 @@ Example:
     INACTIVE
 .
 Language=Chinese
-    On disks with master boot record (MBR) disk formatting, marks
-    the partition with focus as inactive.
+    在采用主引导记录 (MBR) 磁盘格式的磁盘上，将具有焦点的分区
+    标记为非活动。
 
-Syntax:  INACTIVE
+语法：  INACTIVE
 
-    The computer may start from the next option specified in the BIOS such as a
-    CD-ROM drive or a Pre-Boot eXecution Environment (PXE)-based boot
-    environment (such as Remote Installation Services (RIS)) when you restart
-    the computer.
+    重新启动计算机时，计算机可能会从 BIOS 中指定的下一个选项启动，
+    例如 CD-ROM 驱动器或基于预启动执行环境 (PXE) 的启动环境
+    （例如远程安装服务 (RIS)）。
 
-    A partition must be selected for this operation to succeed.
+    必须先选择一个分区，此操作才能成功。
 
-    Caution:
+    注意：
 
-        Your computer might not start without an active partition. Do not mark
-        a system or boot partition as inactive unless you are an experienced
-        user with a thorough understanding of LiberNT storage management.
+        如果没有活动分区，您的计算机可能无法启动。除非您是充分
+        了解 LiberNT 存储管理的经验丰富的用户，否则请勿将系统分区
+        或启动分区标记为非活动。
 
-Example:
+示例：
 
     INACTIVE
 .
@@ -7474,27 +7349,23 @@ Example:
     LIST DISK
 .
 Language=Chinese
-    Displays a list of disks.
+    显示磁盘列表。
 
-Syntax:  LIST DISK
+语法：  LIST DISK
 
-    Displays a list of disks and information about them, such as their
-    size, amount of available free space, whether the disk is a basic
-    or dynamic disk, and whether the disk uses the master boot record
-    (MBR) or GUID partition table (GPT) partition style. The disk marked
-    with an asterisk (*) has focus.
+    显示磁盘列表及其相关信息，例如磁盘大小、可用空闲空间大小、
+    磁盘是基本磁盘还是动态磁盘，以及磁盘使用的是主引导记录 (MBR)
+    还是 GUID 分区表 (GPT) 分区样式。标有星号 (*) 的磁盘具有焦点。
 
-    Note that the FREE column does not display the total amount of free
-    space on the disk, but rather the amount of usable free space left
-    on the disk. For example, if you have a 10GB disk with 4 primary
-    partitions covering 5GB, there is no usable free space left (no
-    more partitions may be created). Another example would be you have
-    a 10GB disk with 3 primary partitions and an extended partition
-    covering 8GB. The exended partition is of size 3GB with one logical
-    drive of size 2GB. The disk will show only 1GB as free - the
-    1GB of free space in the extended partition.
+    请注意，“可用”列显示的不是磁盘上的空闲空间总量，而是磁盘上
+    剩余的可用空闲空间量。例如，如果您有一个 10GB 的磁盘，其中
+    包含 4 个共占用 5GB 的主分区，则没有剩余的可用空闲空间（无法
+    再创建更多分区）。又例如，您有一个 10GB 的磁盘，其中包含 3 个
+    主分区和 1 个共占用 8GB 的扩展分区。该扩展分区大小为 3GB，其中
+    包含一个大小为 2GB 的逻辑驱动器。此时磁盘将只显示 1GB 可用空间
+    ——即扩展分区中的 1GB 空闲空间。
 
-Example:
+示例：
 
     LIST DISK
 .
@@ -7650,17 +7521,16 @@ Example:
     LIST PARTITION
 .
 Language=Chinese
-    Displays a list of partitions in the partition table for the selected disk.
+    显示所选磁盘分区表中的分区列表。
 
-Syntax:  LIST PARTITION
+语法：  LIST PARTITION
 
-    On dynamic disks, the partitions do not neccessarily correspond to the
-    dynamic volumes on the disk. Partitions may not be created or deleted
-    on dynamic disks.
+    在动态磁盘上，分区不一定对应于磁盘上的动态卷。在动态磁盘上
+    无法创建或删除分区。
 
-    A disk must be selected for this operation to succeed.
+    必须先选择一个磁盘，此操作才能成功。
 
-Example:
+示例：
 
     LIST PARTITION
 .
@@ -7765,12 +7635,11 @@ Example:
     LIST VOLUME
 .
 Language=Chinese
-    Displays a list of basic and dynamic volumes which are installed on the local
-    machine.
+    显示本地计算机上安装的基本卷和动态卷列表。
 
-Syntax:  LIST VOLUME
+语法：  LIST VOLUME
 
-Example:
+示例：
 
     LIST VOLUME
 .
@@ -7814,10 +7683,10 @@ Language=Turkish
 <Add LIST VDISK command help text here>
 .
 Language=Chinese
-<Add LIST VDISK command help text here>
+<在此添加 LIST VDISK 命令帮助文本>
 .
 Language=Taiwanese
-<Add LIST VDISK command help text here>
+<在此新增 LIST VDISK 命令說明文字>
 .
 
 
@@ -7850,10 +7719,10 @@ Language=Turkish
 <Add MERGE command help text here>
 .
 Language=Chinese
-<Add MERGE command help text here>
+<在此添加 MERGE 命令帮助文本>
 .
 Language=Taiwanese
-<Add MERGE command help text here>
+<在此新增 MERGE 命令說明文字>
 .
 
 
@@ -7886,10 +7755,10 @@ Language=Turkish
 <Add OFFLINE command help text here>
 .
 Language=Chinese
-<Add OFFLINE command help text here>
+<在此添加 OFFLINE 命令帮助文本>
 .
 Language=Taiwanese
-<Add OFFLINE command help text here>
+<在此新增 OFFLINE 命令說明文字>
 .
 
 
@@ -7922,10 +7791,10 @@ Language=Turkish
 <Add ONLINE command help text here>
 .
 Language=Chinese
-<Add ONLINE command help text here>
+<在此添加 ONLINE 命令帮助文本>
 .
 Language=Taiwanese
-<Add ONLINE command help text here>
+<在此新增 ONLINE 命令說明文字>
 .
 
 
@@ -7958,10 +7827,10 @@ Language=Turkish
 <Add RECOVER command help text here>
 .
 Language=Chinese
-<Add RECOVER command help text here>
+<在此添加 RECOVER 命令帮助文本>
 .
 Language=Taiwanese
-<Add RECOVER command help text here>
+<在此新增 RECOVER 命令說明文字>
 .
 
 
@@ -8122,16 +7991,15 @@ Example:
     ASSIGN f:
 .
 Language=Chinese
-    Provides a way to add comments to a script.
+    提供向脚本添加注释的方法。
 
-Syntax:  REM
+语法：  REM
 
-Example:
+示例：
 
-    In this example script, REM is used to provide a comment about what the
-    script does.
+    在此示例脚本中，REM 用于提供有关该脚本作用的注释。
 
-    REM These commands set up 3 drives.
+    REM 这些命令设置 3 个驱动器。
     CREATE PARTITION PRIMARY SIZE=2048
     ASSIGN d:
     CREATE PARTITION EXTEND
@@ -8574,103 +8442,86 @@ Example:
     REMOVE ALL DISMOUNT
 .
 Language=Chinese
-    Removes a drive letter or mounted folder pathname from the volume
-    with focus.
+    从具有焦点的卷中删除驱动器号或装入的文件夹路径名。
 
-Syntax:  REMOVE [LETTER=<D> | MOUNT=<PATH> | ALL] [DISMOUNT] [NOERR]
+语法：  REMOVE [LETTER=<D> | MOUNT=<PATH> | ALL] [DISMOUNT] [NOERR]
 
-    LETTER=<D>  The drive letter to be removed.
+    LETTER=<D>  要删除的驱动器号。
 
     MOUNT=<PATH>
-                The mounted folder path to be removed.
+                要删除的装入的文件夹路径。
 
-    ALL         Removes all current drive letters and mounted folder paths.
+    ALL         删除所有当前的驱动器号和装入的文件夹路径。
 
-    DISMOUNT    This parameter may be used if 1) all drive letters and
-                mounted folder paths have been removed from the volume, or
-                2) the ALL parameter is specified.  This parameter
-                specifies that the file system is to be dismounted and
-                the volume taken offline. If other processes are using
-                the volume, DiskPart closes any open handles before
-                dismounting the file system and taking the volume offline.
-                You can bring the volume online by assigning it a driver
-                letter, by creating a mounted folder path to the volume, or
-                by using the ONLINE command. DISMOUNT will fail if used
-                on a volume that has any remaining drive letters or mounted
-                folder paths. For scripting, using REMOVE ALL DISMOUNT is
-                recommended.
+    DISMOUNT    如果满足以下条件，则可以使用此参数：1) 已从卷中删除所有
+                驱动器号和装入的文件夹路径，或者 2) 指定了 ALL 参数。
+                此参数指定要卸载文件系统并使卷脱机。如果有其他进程正在
+                使用该卷，DiskPart 将在卸载文件系统并使卷脱机之前关闭所有
+                打开的句柄。可以通过为卷分配驱动器号、创建指向该卷的装入的
+                文件夹路径，或使用 ONLINE 命令来使卷联机。如果对仍有任何
+                驱动器号或装入的文件夹路径的卷使用 DISMOUNT，将会失败。
+                对于脚本编写，建议使用 REMOVE ALL DISMOUNT。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本编写。遇到错误时，DiskPart 将继续处理命令，
+                就像未发生错误一样。如果不使用 NOERR 参数，发生错误时
+                将导致 DiskPart 退出并返回错误代码。
 
-    If no drive letter or mounted folder path is specified, DiskPart removes
-    the first drive letter or mounted folder path it encounters. If the ALL
-    parameter is used, all current drive letters and mounted folder paths
-    are removed. If the DISMOUNT parameter is used, DiskPart closes all open
-    handles to the volume and then dismounts the volume and takes it offline.
+    如果未指定驱动器号或装入的文件夹路径，DiskPart 将删除遇到的第一个
+    驱动器号或装入的文件夹路径。如果使用 ALL 参数，则会删除所有当前的
+    驱动器号和装入的文件夹路径。如果使用 DISMOUNT 参数，DiskPart 将关闭
+    该卷的所有打开句柄，然后卸载该卷并使其脱机。
 
-    The REMOVE command can be used to change the drive letter associated with a
-    removable drive. You cannot remove the drive letters on boot or
-    paging volumes.
+    REMOVE 命令可用于更改与可移动驱动器关联的驱动器号。无法删除
+    启动卷或页面文件卷上的驱动器号。
 
-    A volume must be selected for this operation to succeed.
+    必须选择一个卷，此操作才能成功。
 
-Example:
+示例：
 
     REMOVE LETTER=K
-    REMOVE MOUNT=G:\\MountH
+    REMOVE MOUNT=G:\MountH
     REMOVE ALL DISMOUNT
 .
 Language=Taiwanese
-    Removes a drive letter or mounted folder pathname from the volume
-    with focus.
+    從具有焦點的磁碟區中移除磁碟機代號或掛接的資料夾路徑名稱。
 
-Syntax:  REMOVE [LETTER=<D> | MOUNT=<PATH> | ALL] [DISMOUNT] [NOERR]
+語法：  REMOVE [LETTER=<D> | MOUNT=<PATH> | ALL] [DISMOUNT] [NOERR]
 
-    LETTER=<D>  The drive letter to be removed.
+    LETTER=<D>  要移除的磁碟機代號。
 
     MOUNT=<PATH>
-                The mounted folder path to be removed.
+                要移除的掛接資料夾路徑。
 
-    ALL         Removes all current drive letters and mounted folder paths.
+    ALL         移除所有目前的磁碟機代號與掛接資料夾路徑。
 
-    DISMOUNT    This parameter may be used if 1) all drive letters and
-                mounted folder paths have been removed from the volume, or
-                2) the ALL parameter is specified.  This parameter
-                specifies that the file system is to be dismounted and
-                the volume taken offline. If other processes are using
-                the volume, DiskPart closes any open handles before
-                dismounting the file system and taking the volume offline.
-                You can bring the volume online by assigning it a driver
-                letter, by creating a mounted folder path to the volume, or
-                by using the ONLINE command. DISMOUNT will fail if used
-                on a volume that has any remaining drive letters or mounted
-                folder paths. For scripting, using REMOVE ALL DISMOUNT is
-                recommended.
+    DISMOUNT    如果符合下列條件，即可使用此參數：1) 已從磁碟區移除所有
+                磁碟機代號與掛接資料夾路徑，或 2) 已指定 ALL 參數。
+                此參數會指定要卸除檔案系統並使磁碟區離線。如果有其他
+                處理程序正在使用該磁碟區，DiskPart 會在卸除檔案系統並
+                使磁碟區離線前，關閉所有開啟的控制代碼。您可以透過指派
+                磁碟機代號、建立指向該磁碟區的掛接資料夾路徑，或使用
+                ONLINE 命令，來使該磁碟區連線。如果磁碟區上仍有任何
+                磁碟機代號或掛接資料夾路徑，使用 DISMOUNT 將會失敗。
+                若要編寫指令碼，建議使用 REMOVE ALL DISMOUNT。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       僅供指令碼使用。遇到錯誤時，DiskPart 會繼續處理命令，
+                如同未發生錯誤一般。若不使用 NOERR 參數，發生錯誤時
+                會導致 DiskPart 結束並傳回錯誤碼。
 
-    If no drive letter or mounted folder path is specified, DiskPart removes
-    the first drive letter or mounted folder path it encounters. If the ALL
-    parameter is used, all current drive letters and mounted folder paths
-    are removed. If the DISMOUNT parameter is used, DiskPart closes all open
-    handles to the volume and then dismounts the volume and takes it offline.
+    如果未指定磁碟機代號或掛接資料夾路徑，DiskPart 會移除遇到的第一個
+    磁碟機代號或掛接資料夾路徑。如果使用 ALL 參數，會移除所有目前的
+    磁碟機代號與掛接資料夾路徑。如果使用 DISMOUNT 參數，DiskPart 會關閉
+    該磁碟區的所有開啟控制代碼，然後卸除該磁碟區並使其離線。
 
-    The REMOVE command can be used to change the drive letter associated with a
-    removable drive. You cannot remove the drive letters on boot or
-    paging volumes.
+    REMOVE 命令可用來變更與卸除式磁碟機相關聯的磁碟機代號。您無法移除
+    開機或分頁磁碟區上的磁碟機代號。
 
-    A volume must be selected for this operation to succeed.
+    必須選取磁碟區，此操作才能成功。
 
-Example:
+範例：
 
     REMOVE LETTER=K
-    REMOVE MOUNT=G:\\MountH
+    REMOVE MOUNT=G:\MountH
     REMOVE ALL DISMOUNT
 .
 
@@ -8704,10 +8555,10 @@ Language=Turkish
 <Add REPAIR command help text here>
 .
 Language=Chinese
-<Add REPAIR command help text here>
+<在此添加 REPAIR 命令帮助文本>
 .
 Language=Taiwanese
-<Add REPAIR command help text here>
+<在此新增 REPAIR 命令說明文字>
 .
 
 
@@ -8789,11 +8640,11 @@ Example:
     RESCAN
 .
 Language=Chinese
-    Locates new disks that may have been added to the computer.
+    查找可能已添加到计算机的新磁盘。
 
-Syntax:  RESCAN
+语法：  RESCAN
 
-Example:
+示例：
 
     RESCAN
 .
@@ -8837,10 +8688,10 @@ Language=Turkish
 <Add RETAIN command help text here>
 .
 Language=Chinese
-<Add RETAIN command help text here>
+<在此添加 RETAIN 命令帮助文本>
 .
 Language=Taiwanese
-<Add RETAIN command help text here>
+<在此新增 RETAIN 命令說明文字>
 .
 
 
@@ -8873,10 +8724,10 @@ Language=Turkish
 <Add SAN command help text here>
 .
 Language=Chinese
-<Add SAN command help text here>
+<在此添加 SAN 命令帮助文本>
 .
 Language=Taiwanese
-<Add SAN command help text here>
+<在此新增 SAN 命令說明文字>
 .
 
 
@@ -9222,40 +9073,35 @@ Example:
     SELECT DISK=PCIROOT(0)#PCI(0100)#ATA(C00T00L01)
 .
 Language=Chinese
-    Selects the specified disk and shifts the focus to it.
+    选择指定的磁盘并将焦点转移到该磁盘。
 
-Syntax:  SELECT DISK=<N>
+语法：   SELECT DISK=<N>
          SELECT DISK=SYSTEM
          SELECT DISK=NEXT
          SELECT DISK=<Path>
 
     DISK=<N>
-                The DiskPart disk index number of the disk to receive
-                focus.
+                要接收焦点的磁盘的 DiskPart 磁盘索引号。
 
     DISK=<Path>
-                The location path of the disk to receive focus.
+                要接收焦点的磁盘的位置路径。
 
     DISK=SYSTEM
-                On BIOS machines, BIOS disk 0 will receive focus.
-                On EFI machines, the disk containing the ESP partition
-                used for the current boot will receive focus. On EFI
-                machines, if there is no ESP, or there is more than
-                one ESP present, or the machine is booted from Windows PE,
-                the command will fail.
+                在 BIOS 计算机上，BIOS 磁盘 0 将接收焦点。
+                在 EFI 计算机上，包含用于当前启动的 ESP 分区的磁盘
+                将接收焦点。在 EFI 计算机上，如果没有 ESP 分区，
+                或者存在多个 ESP 分区，或者计算机是从 Windows PE 启动的，
+                该命令将失败。
 
     DISK=NEXT
-                Once a disk is selected, this command is used to iterate
-                over all disks in the disk list. The next disk in the list
-                will receive focus. If the next disk is the start of the
-                enumeration, the command will fail and no disk will have
-                focus.
+                选择磁盘后，此命令用于遍历磁盘列表中的所有磁盘。
+                列表中的下一个磁盘将接收焦点。如果下一个磁盘是
+                枚举的起始磁盘，该命令将失败且没有任何磁盘具有焦点。
 
-    If no options are specified, the select command lists the disk that
-    currently has the focus. You can view the DiskPart index numbers
-    for all disks on the computer by using the LIST DISK command.
+    如果未指定任何选项，select 命令会列出当前具有焦点的磁盘。
+    您可以使用 LIST DISK 命令查看计算机上所有磁盘的 DiskPart 索引号。
 
-Example:
+示例：
 
     SELECT DISK=1
     SELECT DISK=SYSTEM
@@ -9473,23 +9319,21 @@ Example:
     SELECT PARTITION=1
 .
 Language=Chinese
-    Selects the specified partition and shifts the focus to it.
+    选择指定的分区并将焦点转移到该分区。
 
-Syntax:  SELECT PARTITION=<N>
+语法：  SELECT PARTITION=<N>
 
     PARTITION=<N>
 
-                The number of the partition to receive the focus.
+                要接收焦点的分区号。
 
-    If no partition is specified, the select command lists the current
-    partition with focus. You can specify the partition by its number. You can
-    view the numbers of all partitions on the current disk by using the list
-    partition command.
+    如果未指定分区，select 命令会列出当前具有焦点的分区。您可以通过
+    分区号指定分区。您可以使用 list partition 命令查看当前磁盘上
+    所有分区的编号。
 
-    You must first select a disk using the DiskPart select disk command before
-    you can select a partition.
+    在选择分区之前，必须先使用 DiskPart 的 select disk 命令选择一个磁盘。
 
-Example:
+示例：
 
     SELECT PARTITION=1
 .
@@ -9700,26 +9544,24 @@ Example:
     SELECT VOLUME=C:\\MountH
 .
 Language=Chinese
-    Selects the specified volume and shifts the focus to it.
+    选择指定的卷并将焦点转移到该卷。
 
-Syntax:  SELECT VOLUME={<N> | <D>}
+语法：  SELECT VOLUME={<N> | <D>}
 
-    VOLUME=<N>  The number of the volume to receive the focus.
+    VOLUME=<N>  要接收焦点的卷号。
 
-    VOLUME=<D>  The drive letter or mounted folder path of the volume
-                to receive the focus.
+    VOLUME=<D>  要接收焦点的卷的驱动器号或装入的文件夹路径。
 
-    If no volume is specified, the select command lists the current volume with
-    focus. You can specify the volume by number, drive letter, or mounted folder
-    path. On a basic disk, selecting a volume also gives the corresponding
-    partition focus. You can view the numbers of all volumes on the computer by
-    using the list volume command.
+    如果未指定卷，select 命令会列出当前具有焦点的卷。您可以通过
+    卷号、驱动器号或装入的文件夹路径来指定卷。在基本磁盘上，选择卷
+    也会使相应的分区获得焦点。您可以使用 list volume 命令查看计算机上
+    所有卷的编号。
 
-Example:
+示例：
 
     SELECT VOLUME=1
     SELECT VOLUME=C
-    SELECT VOLUME=C:\\MountH
+    SELECT VOLUME=C:\\\\MountH
 .
 Language=Taiwanese
     選取指定的磁碟區，並將焦點移到該磁碟區。
@@ -9772,10 +9614,10 @@ Language=Turkish
 <Add SELECT VDISK command help text here>
 .
 Language=Chinese
-<Add SELECT VDISK command help text here>
+<在此添加 SELECT VDISK 命令帮助文本>
 .
 Language=Taiwanese
-<Add SELECT VDISK command help text here>
+<在此新增 SELECT VDISK 命令說明文字>
 .
 
 
@@ -10464,84 +10306,73 @@ Example:
     SET ID=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 .
 Language=Chinese
-    Changes the partition type field for the partition with focus.
+    更改具有焦点的分区的分区类型字段。
 
-Syntax:  SET ID={<BYTE> | <GUID>} [OVERRIDE] [NOERR]
+语法：  SET ID={<BYTE> | <GUID>} [OVERRIDE] [NOERR]
 
     ID={<BYTE> | <GUID>}
 
-                Specifies the new partition type.
-                For master boot record (MBR) disks, you can specify a partition
-                type byte, in hexadecimal form, for the partition. Any
-                partition type byte can be specified with this parameter except
-                for type 0x42 (LDM partition). Note that the leading '0x' is 
-                omitted when specifying the hexadecimal partition type.
+                指定新的分区类型。
+                对于主启动记录（MBR）磁盘，您可以以十六进制格式为分区
+                指定分区类型字节。此参数可指定除类型 0x42（LDM 分区）
+                以外的任何分区类型字节。请注意，在指定十六进制分区类型时，
+                应省略开头的 '0x'。
 
-                For GUID partition table (GPT) disks you can specify a
-                partition type GUID for the partition. Recognized GUIDs
-                include:
+                对于 GUID 分区表（GPT）磁盘，您可以为分区指定分区类型
+                GUID。可识别的 GUID 包括：
 
-                    EFI System partition:
+                    EFI 系统分区：
                         c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 
-                    Basic data partition:
+                    基本数据分区：
                         ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 
-                Any partition type GUID can be specified with this parameter
-                except for the following:
+                此参数可指定除以下类型以外的任何分区类型 GUID：
 
-                    Microsoft Reserved partition:
+                    Microsoft 保留分区：
                         e3c9e316-0b5c-4db8-817d-f92df00215a
 
-                    LDM Metadata partition on a dynamic disk:
+                    动态磁盘上的 LDM 元数据分区：
                         5808c8aa-7e8f-42e0-85d2-e1e90434cfb3
 
-                    LDM Data partition on a dynamic disk:
+                    动态磁盘上的 LDM 数据分区：
                         af9b60a0-1431-4f62-bc68-3311714a69ad
 
-                    Cluster Metadata partition:
+                    群集元数据分区：
                         db97dba9-0840-4bae-97f0-ffb9a327c7e1
 
 
-                Other than the limitations mentioned, DiskPart otherwise does
-                not check the partition type for validity except to ensure that
-                it is a byte in hexadecimal form or a GUID.
+                除了上述限制之外，DiskPart 不会检查分区类型的有效性，
+                仅确保它是十六进制格式的字节或 GUID。
 
-    OVERRIDE    Enables DiskPart to force the file system on the volume to
-                dismount before changing the partition type. When changing
-                the partition type, DiskPart will attempt to lock and dismount
-                the file system on the volume. If this parameter is not specified,
-                and the call to lock the file system fails, (because some other
-                application has an open handle to the volume), the entire
-                operation will fail. When this parameter is specified, the
-                dismount is forced even if the call to lock the file system
-                fails. When a file system is dismounted, all opened handles to
-                the volume will become invalid.
+    OVERRIDE    使 DiskPart 在更改分区类型之前强制卸载卷上的文件系统。
+                更改分区类型时，DiskPart 将尝试锁定并卸载卷上的文件系统。
+                如果未指定此参数，并且锁定文件系统的调用失败（因为其他
+                应用程序持有该卷的打开句柄），则整个操作将失败。
+                指定此参数后，即使锁定文件系统的调用失败，也会强制执行
+                卸载。卸载文件系统后，该卷的所有打开句柄都将无效。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 会继续处理命令，
+                就像未发生错误一样。如果不使用 NOERR 参数，发生错误时
+                DiskPart 将退出并返回错误代码。
 
-    Intended for Original Equipment Manufacturer (OEM) use only.
+    仅供原始设备制造商（OEM）使用。
 
-    A partition must be selected for this operation to succeed.
+    必须先选择一个分区，此操作才能成功。
 
-    Caution:
+    注意：
 
-        Changing partition type fields with this parameter might cause your
-        computer to fail or be unable to start up. Unless you are an OEM or an
-        IT professional experienced with GPT disks, do not change partition
-        type fields on GPT disks using this parameter. Instead, always use the
-        CREATE PARTITION EFI command to create EFI System partitions, the
-        CREATE PARTITION MSR command to create Microsoft Reserved partitions,
-        and the CREATE PARTITION PRIMARY command without the ID parameter to
-        create primary partitions on GPT disks.
+        使用此参数更改分区类型字段可能会导致您的计算机出现故障或
+        无法启动。除非您是熟悉 GPT 磁盘的 OEM 或 IT 专业人员，否则
+        请勿使用此参数更改 GPT 磁盘上的分区类型字段。相反，应始终使用
+        CREATE PARTITION EFI 命令创建 EFI 系统分区，使用
+        CREATE PARTITION MSR 命令创建 Microsoft 保留分区，以及在
+        不使用 ID 参数的情况下使用 CREATE PARTITION PRIMARY 命令
+        在 GPT 磁盘上创建主分区。
 
-    This command does not work on dynamic disks nor on Microsoft Reserved
-    partitions.
+    此命令不适用于动态磁盘，也不适用于 Microsoft 保留分区。
 
-Example:
+示例：
     SET ID=07 OVERRIDE
     SET ID=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 .
@@ -10648,10 +10479,10 @@ Language=Turkish
 <Add SHRINK command help text here>
 .
 Language=Chinese
-<Add SHRINK command help text here>
+<在此添加 SHRINK 命令帮助文本>
 .
 Language=Taiwanese
-<Add SHRINK command help text here>
+<在此新增 SHRINK 命令說明文字>
 .
 
 
@@ -10881,27 +10712,26 @@ Example:
     UNIQUEID DISK ID=baf784e7-6bbd-4cfb-aaac-e86c96e166ee
 .
 Language=Chinese
-    Displays or sets the GUID partition table (GPT) identifier or master boot
-    record (MBR) signature for the disk with focus.
+    显示或设置焦点所在磁盘的 GUID 分区表 (GPT) 标识符或主启动记录
+    (MBR) 签名。
 
-Syntax:  UNIQUEID DISK [ID={<DWORD> | <GUID>}]  [NOERR]
+语法：  UNIQUEID DISK [ID={<DWORD> | <GUID>}]  [NOERR]
 
     ID={<DWORD> | <GUID>}
 
-                For MBR disks, you can specify a four-byte (DWORD) value in
-                hexadecimal form for the signature.
+                对于 MBR 磁盘，可以用十六进制形式为签名指定一个
+                四字节 (DWORD) 值。
 
-                For GPT disks, specify a GUID for the identifier.
+                对于 GPT 磁盘，请为标识符指定一个 GUID。
 
-    NOERR       For scripting only. When an error is encountered, DiskPart
-                continues to process commands as if the error did not occur.
-                Without the NOERR parameter, an error causes DiskPart to exit
-                with an error code.
+    NOERR       仅用于脚本。遇到错误时，DiskPart 会继续处理命令，
+                就像未发生错误一样。如果没有 NOERR 参数，
+                错误会导致 DiskPart 退出并返回错误代码。
 
-    A disk must be selected for this operation to succeed.  This command works
-    on basic and dynamic disks.
+    必须选择一个磁盘，此操作才能成功。此命令适用于
+    基本磁盘和动态磁盘。
 
-Example:
+示例：
 
     UNIQUEID DISK
     UNIQUEID DISK ID=5f1b2c36

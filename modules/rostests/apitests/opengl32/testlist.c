@@ -11,6 +11,7 @@ extern void func_wgl_fence_readback(void);
 extern void func_wgl_hidden_present(void);
 extern void func_wgl_context_rebind(void);
 extern void func_wgl_icd_adapter(void);
+extern void func_wgl_registered_icd(void);
 extern void func_wgl_flat_shading(void);
 extern void func_wgl_font_bitmaps(void);
 extern void func_wgl_font_outlines(void);
@@ -29,6 +30,8 @@ extern void func_wgl_window_offset(void);
 extern void func_wgl_resize(void);
 extern void func_wgl_compose_present(void);
 extern void func_wgl_share_lists(void);
+extern void func_wgl_swap_layers(void);
+extern void func_wgl_core_profile(void);
 
 const struct test winetest_testlist[] =
 {
@@ -41,6 +44,7 @@ const struct test winetest_testlist[] =
     { "wgl_hidden_present", func_wgl_hidden_present },
     { "wgl_context_rebind", func_wgl_context_rebind },
     { "wgl_icd_adapter", func_wgl_icd_adapter },
+    { "wgl_registered_icd", func_wgl_registered_icd },
     { "wgl_flat_shading", func_wgl_flat_shading },
     { "wgl_font_bitmaps", func_wgl_font_bitmaps },
     { "wgl_font_outlines", func_wgl_font_outlines },
@@ -59,6 +63,8 @@ const struct test winetest_testlist[] =
     { "wgl_resize", func_wgl_resize },
     { "wgl_compose_present", func_wgl_compose_present },
     { "wgl_share_lists", func_wgl_share_lists },
+    { "wgl_swap_layers", func_wgl_swap_layers },
+    { "wgl_core_profile", func_wgl_core_profile },
 
     { 0, 0 }
 };

@@ -9,10 +9,15 @@ add_executable(dxgi_apitest
     composition_source.cpp
     hwnd_source.cpp
     hwnd_damage.cpp
+    window_read.cpp
+    print_content.cpp
+    print_state.cpp
     frameless_present.c
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
+    held_frame.c
+    no_compositor.c
     removed_state.cpp
     nt_open_bundle.cpp
     adapter_flags.cpp
@@ -41,29 +46,35 @@ add_executable(dxgi_apitest
     d3d10_create.cpp
     copy_regions.cpp
     adapter_outputs.cpp
+    control_over_frame.cpp
     counters.cpp
     query_order.cpp
     buffer_copy.cpp
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_cloak.cpp
+    window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
     umd_version.cpp
     software_adapter.cpp
     render_only.cpp
+    render_stop.cpp
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
+    present_options.cpp
     tearing_present.cpp
     factory_media.cpp
     present_interval.cpp
+    window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
-add_importlibs(dxgi_apitest user32 gdi32 advapi32 cfgmgr32 msvcrt kernel32)
+add_importlibs(dxgi_apitest user32 gdi32 advapi32 setupapi cfgmgr32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dxgi_apitest)

@@ -333,7 +333,7 @@ NTSTATUS TCPTranslateError(const err_t err)
         case ERR_OK: Status = STATUS_SUCCESS; return Status; //0
         case ERR_MEM: Status = STATUS_INSUFFICIENT_RESOURCES; break; //-1
         case ERR_BUF: Status = STATUS_BUFFER_TOO_SMALL; break; //-2
-        case ERR_TIMEOUT: Status = STATUS_TIMEOUT; break; // -3
+        case ERR_TIMEOUT: Status = STATUS_IO_TIMEOUT; break; // -3
         case ERR_RTE: Status = STATUS_NETWORK_UNREACHABLE; break; //-4
         case ERR_INPROGRESS: Status = STATUS_PENDING; return Status; //-5
         case ERR_VAL: Status = STATUS_INVALID_PARAMETER; break; //-6
@@ -580,6 +580,7 @@ NTSTATUS TCPDisconnect
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
     PTDI_BUCKET Bucket;
     LARGE_INTEGER ActualTimeout;
+    err_t Error;
 
     TI_DbgPrint(DEBUG_TCP,("[IP, TCPDisconnect] Called\n"));
 
@@ -593,7 +594,9 @@ NTSTATUS TCPDisconnect
             {
                 ReferenceObject(Connection);
                 UnlockObject(Connection);
-                Status = TCPTranslateError(LibTCPShutdown(Connection, 0, 1));
+                Error = LibTCPShutdown(Connection, 0, 1);
+                /* Only a filter that refuses the end aborts the connection here */
+                Status = (Error == ERR_ABRT) ? STATUS_ACCESS_DENIED : TCPTranslateError(Error);
                 LockObject(Connection);
                 DereferenceObject(Connection);
 

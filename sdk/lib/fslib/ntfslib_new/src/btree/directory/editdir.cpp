@@ -1204,15 +1204,31 @@ Directory::PlaceIndexAllocationInExtension(
     PFileRecord RootOwner;
     PAttribute IndexRootAttribute;
     PAttribute NewAttribute = NULL;
+    PDataRun IndexRuns = NULL;
+    PUCHAR OldList;
+    ULONG OldListLength;
+    PUCHAR RootBackup = NULL;
     BOOLEAN Referenced = FALSE;
+    NTSTATUS RestoreStatus = STATUS_SUCCESS;
     NTSTATUS Status;
 
     ASSERT(DirectoryFile->FindAttributeInRecord(TypeAttributeList, NULL, NULL));
+    Status = DirectoryFile->LoadAttributeList();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    OldListLength = DirectoryFile->AttributeListLength;
+    if (!OldListLength || !DirectoryFile->AttributeListData)
+        return STATUS_FILE_CORRUPT_ERROR;
+    OldList = new(PagedPool, TAG_FILE_RECORD) UCHAR[OldListLength];
+    if (!OldList)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(OldList, DirectoryFile->AttributeListData, OldListLength);
+
     Status = DiskVolume->MFT->AllocateExtensionFileRecord(
         MakeFileReference(DirectoryFile),
         &Extension);
     if (!NT_SUCCESS(Status))
-        return Status;
+        goto Done;
     Status = Extension->SetAutomaticTimestampMask(0);
     if (NT_SUCCESS(Status))
     {
@@ -1243,8 +1259,13 @@ Directory::PlaceIndexAllocationInExtension(
             RecordSize,
             0,
             RecordSize,
-            RecordSize);
+            RecordSize,
+            NULL,
+            NULL,
+            &IndexRuns);
     }
+    if (NT_SUCCESS(Status))
+        Status = DiskVolume->MFT->WriteFileRecordToMFT(Extension);
     for (ULONG Index = 0;
          NT_SUCCESS(Status) && Index < RTL_NUMBER_OF(Published);
          Index++)
@@ -1266,15 +1287,9 @@ Directory::PlaceIndexAllocationInExtension(
         Referenced = Referenced || OwnerReferenced;
     }
     if (!NT_SUCCESS(Status))
-    {
-        /* FIXME: clusters a successful promotion allocated stay allocated on this failure. */
-        if (!Referenced)
-            (void)DiskVolume->MFT->DeallocateExtensionFileRecord(Extension);
-        delete Extension;
-        return Status;
-    }
-    delete Extension;
+        goto Rollback;
 
+    ASSERT(Referenced && IndexRuns != NULL);
     IndexRootAttribute = DirectoryFile->GetAttribute(
         TypeIndexRoot,
         const_cast<PWSTR>(IndexName));
@@ -1282,14 +1297,59 @@ Directory::PlaceIndexAllocationInExtension(
         ? DirectoryFile->GetAttributeOwner(IndexRootAttribute)
         : NULL;
     if (!RootOwner || IndexRootAttribute->IsNonResident)
-        return STATUS_FILE_CORRUPT_ERROR;
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Rollback;
+    }
+    RootBackup = new(PagedPool, TAG_FILE_RECORD) UCHAR[RootOwner->RecordBufferSize];
+    if (!RootBackup)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Rollback;
+    }
+    RtlCopyMemory(RootBackup, RootOwner->Data, RootOwner->RecordBufferSize);
     Status = RootOwner->ReplaceResidentData(
         IndexRootAttribute,
         RootValue,
         RootValueLength);
     if (NT_SUCCESS(Status))
+    {
         Status = DiskVolume->MFT->WriteFileRecordToMFT(RootOwner);
-    return Status;
+        if (NT_SUCCESS(Status))
+            goto Done;
+        RtlCopyMemory(RootOwner->Data, RootBackup, RootOwner->RecordBufferSize);
+        RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(RootOwner);
+        if (!NT_SUCCESS(RestoreStatus))
+        {
+            RootOwner->DurableStateUnknown = TRUE;
+            DirectoryFile->DurableStateUnknown = TRUE;
+            goto Done;
+        }
+    }
+
+Rollback:
+    ASSERT(!NT_SUCCESS(Status));
+    if (Referenced)
+    {
+        RestoreStatus = DirectoryFile->ReplaceAttributeList(OldList, OldListLength);
+        if (NT_SUCCESS(RestoreStatus))
+            RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
+        if (!NT_SUCCESS(RestoreStatus))
+        {
+            DirectoryFile->DurableStateUnknown = TRUE;
+            goto Done;
+        }
+    }
+    RestoreStatus = DiskVolume->MFT->DeallocateExtensionFileRecord(Extension);
+    if (NT_SUCCESS(RestoreStatus) && IndexRuns)
+        RestoreStatus = DiskVolume->ReleaseClusters(IndexRuns);
+
+Done:
+    delete[] RootBackup;
+    delete[] OldList;
+    FreeDataRun(IndexRuns);
+    delete Extension;
+    return NT_SUCCESS(RestoreStatus) ? Status : RestoreStatus;
 }
 
 NTSTATUS
@@ -1359,10 +1419,8 @@ Directory::PushDownRoot(
          */
         PAttribute IndexRootAttribute;
         PAttribute NewAttribute;
-        PFileRecord RootOwner;
-        PUCHAR BaseBackup = NULL;
-        PUCHAR OwnerBackup = NULL;
-        BOOLEAN BaseListed;
+        PDataRun IndexRuns = NULL;
+        PUCHAR BaseBackup;
         UCHAR InitialBitmap[8] = { 1 };
 
         Status = BuildIndexBufferImage(
@@ -1403,200 +1461,72 @@ Directory::PushDownRoot(
         if (!NT_SUCCESS(Status))
             goto Done;
 
-        for (ULONG Attempt = 0;; Attempt++)
+        if (!DirectoryFile->FindAttributeInRecord(TypeAttributeList, NULL, NULL))
         {
-            OwnerBackup = NULL;
-            BaseBackup = NULL;
-            IndexRootAttribute =
-                DirectoryFile->GetAttribute(
-                    TypeIndexRoot,
-                    const_cast<PWSTR>(IndexName));
-            if (!IndexRootAttribute ||
-                IndexRootAttribute->IsNonResident)
+            IndexRootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+            if (!IndexRootAttribute || IndexRootAttribute->IsNonResident ||
+                DirectoryFile->GetAttributeOwner(IndexRootAttribute) != DirectoryFile)
             {
                 Status = STATUS_FILE_CORRUPT_ERROR;
                 goto Done;
             }
-            RootOwner =
-                DirectoryFile->GetAttributeOwner(
-                    IndexRootAttribute);
-            if (!RootOwner)
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-                goto Done;
-            }
-
-            BaseBackup =
-                new(PagedPool, TAG_FILE_RECORD)
-                    UCHAR[DirectoryFile->
-                        RecordBufferSize];
+            BaseBackup = new(PagedPool, TAG_FILE_RECORD) UCHAR[DirectoryFile->RecordBufferSize];
             if (!BaseBackup)
             {
-                Status =
-                    STATUS_INSUFFICIENT_RESOURCES;
+                Status = STATUS_INSUFFICIENT_RESOURCES;
                 goto Done;
             }
-            RtlCopyMemory(
-                BaseBackup,
-                DirectoryFile->Data,
-                DirectoryFile->RecordBufferSize);
-            BaseListed =
-                DirectoryFile->FindAttributeInRecord(
-                    TypeAttributeList, NULL, NULL) != NULL;
-            if (RootOwner != DirectoryFile)
-            {
-                OwnerBackup =
-                    new(PagedPool, TAG_FILE_RECORD)
-                        UCHAR[RootOwner->
-                            RecordBufferSize];
-                if (!OwnerBackup)
-                {
-                    delete[] BaseBackup;
-                    Status =
-                        STATUS_INSUFFICIENT_RESOURCES;
-                    goto Done;
-                }
-                RtlCopyMemory(
-                    OwnerBackup,
-                    RootOwner->Data,
-                    RootOwner->RecordBufferSize);
-            }
+            RtlCopyMemory(BaseBackup, DirectoryFile->Data, DirectoryFile->RecordBufferSize);
 
-            Status = RootOwner->ReplaceResidentData(
-                IndexRootAttribute,
-                RootValue,
-                RootValueLength);
+            Status = DirectoryFile->ReplaceResidentData(IndexRootAttribute, RootValue, RootValueLength);
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        InsertResidentAttribute(
-                            TypeBitmap,
-                            const_cast<PWSTR>(
-                                IndexName),
-                            &NewAttribute);
+                Status = DirectoryFile->InsertResidentAttribute(TypeBitmap, const_cast<PWSTR>(IndexName),
+                                                                &NewAttribute);
+            }
+            if (NT_SUCCESS(Status))
+                Status = DirectoryFile->ReplaceResidentData(NewAttribute, InitialBitmap, sizeof(InitialBitmap));
+            if (NT_SUCCESS(Status))
+            {
+                Status = DirectoryFile->InsertResidentAttribute(TypeIndexAllocation, const_cast<PWSTR>(IndexName),
+                                                                &NewAttribute);
             }
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        ReplaceResidentData(
-                            NewAttribute,
-                            InitialBitmap,
-                            sizeof(InitialBitmap));
+                Status = DirectoryFile->PromoteResidentData(NewAttribute, Image, RecordSize, 0, RecordSize, RecordSize,
+                                                            NULL, NULL, &IndexRuns);
             }
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        InsertResidentAttribute(
-                            TypeIndexAllocation,
-                            const_cast<PWSTR>(
-                                IndexName),
-                            &NewAttribute);
-            }
-            if (NT_SUCCESS(Status))
-            {
-                Status =
-                    DirectoryFile->
-                        PromoteResidentData(
-                            NewAttribute,
-                            Image,
-                            RecordSize,
-                            0,
-                            RecordSize,
-                            RecordSize);
-                if (NT_SUCCESS(Status) &&
-                    DirectoryFile->FindAttributeInRecord(
-                        TypeAttributeList, NULL, NULL))
-                {
-                    const AttributeType Published[] =
-                        { TypeIndexAllocation, TypeBitmap };
-
-                    for (ULONG Index = 0;
-                         NT_SUCCESS(Status) &&
-                             Index < RTL_NUMBER_OF(Published);
-                         Index++)
-                    {
-                        PAttribute Listed =
-                            DirectoryFile->FindAttributeInRecord(
-                                Published[Index],
-                                const_cast<PWSTR>(IndexName),
-                                NULL);
-                        BOOLEAN OwnerReferenced;
-
-                        Status = Listed
-                            ? DirectoryFile->InsertAttributeListEntry(
-                                  Listed,
-                                  DirectoryFile,
-                                  0,
-                                  FALSE,
-                                  &OwnerReferenced)
-                            : STATUS_FILE_CORRUPT_ERROR;
-                    }
-                }
-            }
-            if (NT_SUCCESS(Status) &&
-                RootOwner != DirectoryFile)
-            {
-                Status = DiskVolume->MFT->
-                    WriteFileRecordToMFT(RootOwner);
+                ASSERT(IndexRuns != NULL);
+                Status = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
             }
             if (!NT_SUCCESS(Status))
             {
-                ASSERT(BaseListed ||
-                       !DirectoryFile->FindAttributeInRecord(
-                           TypeAttributeList, NULL, NULL));
-                RtlCopyMemory(
-                    DirectoryFile->Data,
-                    BaseBackup,
-                    DirectoryFile->
-                        RecordBufferSize);
-                DirectoryFile->Header =
-                    reinterpret_cast<
-                        PFileRecordHeader>(
-                            DirectoryFile->Data);
+                NTSTATUS RestoreStatus = STATUS_SUCCESS;
+
+                RtlCopyMemory(DirectoryFile->Data, BaseBackup, DirectoryFile->RecordBufferSize);
+                DirectoryFile->Header = reinterpret_cast<PFileRecordHeader>(DirectoryFile->Data);
                 DirectoryFile->ClearDataRunCache();
-                if (OwnerBackup)
-                {
-                    RtlCopyMemory(
-                        RootOwner->Data,
-                        OwnerBackup,
-                        RootOwner->RecordBufferSize);
-                    RootOwner->Header =
-                        reinterpret_cast<
-                            PFileRecordHeader>(
-                                RootOwner->Data);
-                    RootOwner->ClearDataRunCache();
-                }
+                if (IndexRuns)
+                    RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
+                if (!NT_SUCCESS(RestoreStatus))
+                    DirectoryFile->DurableStateUnknown = TRUE;
+                else if (IndexRuns)
+                    (void)DiskVolume->ReleaseClusters(IndexRuns);
             }
-            delete[] OwnerBackup;
+            FreeDataRun(IndexRuns);
             delete[] BaseBackup;
-            if (Status == STATUS_BUFFER_TOO_SMALL &&
-                Attempt == 0 &&
-                !DirectoryFile->FindAttributeInRecord(
-                    TypeAttributeList, NULL, NULL))
-            {
-                /* A full base without a list first moves attributes into an extension. */
-                Status = DirectoryFile->CreateInitialAttributeList();
-                if (NT_SUCCESS(Status))
-                    continue;
-            }
-            else if (Status == STATUS_BUFFER_TOO_SMALL &&
-                     DirectoryFile->FindAttributeInRecord(
-                         TypeAttributeList, NULL, NULL))
-            {
-                Status = PlaceIndexAllocationInExtension(
-                    DiskVolume,
-                    DirectoryFile,
-                    IndexName,
-                    Image,
-                    RecordSize,
-                    RootValue,
-                    RootValueLength);
-            }
-            break;
+            if (Status != STATUS_BUFFER_TOO_SMALL)
+                goto Done;
+            /* A full base without a list first moves attributes into an extension. */
+            Status = DirectoryFile->CreateInitialAttributeList();
+            if (!NT_SUCCESS(Status))
+                goto Done;
         }
+        /* The record and the list cannot name the new attributes in one write, so they go to a record of their own. */
+        Status = PlaceIndexAllocationInExtension(DiskVolume, DirectoryFile, IndexName, Image, RecordSize, RootValue,
+                                                 RootValueLength);
         goto Done;
     }
     else
@@ -1945,6 +1875,9 @@ Directory::SplitAndPromote(
     ULONG Level = PathDepth;
     BOOLEAN Retarget = FALSE;
     ULONGLONG RetargetVcn = 0;
+    ULONGLONG* NewVcns = NULL;
+    ULONG NewCount = 0;
+    BOOLEAN PublishAttempted = FALSE;
     NTSTATUS Status;
 
     /* One node's entry list (<= RecordSize) plus one pending entry. */
@@ -1956,7 +1889,10 @@ Directory::SplitAndPromote(
     SideImage =
         new(PagedPool, TAG_BTREE)
             UCHAR[RecordSize];
-    if (!Scratch || !SideImage)
+    NewVcns =
+        new(PagedPool, TAG_BTREE)
+            ULONGLONG[2 * PathDepth];
+    if (!Scratch || !SideImage || !NewVcns)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Done;
@@ -1972,6 +1908,7 @@ Directory::SplitAndPromote(
         ULONGLONG NodeVcn =
             PathVcns[Level - 1];
         ULONGLONG NewVcn;
+        ULONGLONG LeftVcn;
         ULONGLONG NewOrdinal;
         ULONG ListBytes;
         ULONG LeftBytes;
@@ -2013,6 +1950,7 @@ Directory::SplitAndPromote(
             Header->TotalIndexSize =
                 Header->IndexOffset +
                 ListBytes;
+            PublishAttempted = TRUE;
             Status = WriteIndexNode(
                 DiskVolume,
                 DirectoryFile,
@@ -2045,8 +1983,9 @@ Directory::SplitAndPromote(
             goto Done;
 
         /*
-         * Publish the right node first: until the parent link switches,
-         * it stays unreachable and a failure leaves the previous tree.
+         * Both halves go to new nodes, which stay unreachable until one
+         * write of the parent switches to them: a failure leaves the
+         * previous tree.
          */
         Status = BuildIndexBufferImage(
             SideImage,
@@ -2082,12 +2021,24 @@ Directory::SplitAndPromote(
             TRUE);
         if (!NT_SUCCESS(Status))
             goto Done;
+        NewVcns[NewCount++] = NewVcn;
+
+        Status = SelectIndexRecordSlot(
+            DirectoryFile,
+            IndexName,
+            RecordSize,
+            AllocationUnit,
+            &LeftVcn,
+            &NewOrdinal);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+        ASSERT(LeftVcn != NewVcn && LeftVcn != NodeVcn);
 
         Status = BuildPromotedEntry(
             Scratch + MedianOffset,
             MedianLength,
             Internal,
-            NodeVcn,
+            LeftVcn,
             &Promoted,
             &PendingLength);
         if (!NT_SUCCESS(Status))
@@ -2097,7 +2048,7 @@ Directory::SplitAndPromote(
             SideImage,
             RecordSize,
             DiskVolume->FixupStride ? DiskVolume->FixupStride : DiskVolume->BytesPerSector,
-            NodeVcn,
+            LeftVcn,
             Internal,
             Scratch,
             LeftBytes,
@@ -2115,12 +2066,23 @@ Directory::SplitAndPromote(
             DiskVolume,
             DirectoryFile,
             IndexName,
-            NodeVcn,
+            LeftVcn,
             AllocationUnit,
             RecordSize,
             SideImage);
         if (!NT_SUCCESS(Status))
             goto Done;
+        Status = SetIndexRecordBitmapBit(
+            DiskVolume,
+            DirectoryFile,
+            IndexName,
+            RecordSize,
+            AllocationUnit,
+            LeftVcn,
+            TRUE);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+        NewVcns[NewCount++] = LeftVcn;
 
         if (Pending != FirstPending)
             NtfsFreePool(Pending);
@@ -2219,6 +2181,7 @@ Directory::SplitAndPromote(
             &RootValueLength);
         if (!NT_SUCCESS(Status))
             goto Done;
+        PublishAttempted = TRUE;
         Status = ReplaceIndexRootValue(
             DiskVolume,
             DirectoryFile,
@@ -2246,6 +2209,25 @@ Directory::SplitAndPromote(
     }
 
 Done:
+    ASSERT(!NT_SUCCESS(Status) || (PublishAttempted && NewCount == 2 * (PathDepth - Level)));
+    if (NT_SUCCESS(Status) || !PublishAttempted)
+    {
+        const ULONGLONG* Unused = NT_SUCCESS(Status) ? PathVcns + Level : NewVcns;
+        ULONG UnusedCount = NT_SUCCESS(Status) ? PathDepth - Level : NewCount;
+
+        while (UnusedCount--)
+        {
+            (void)SetIndexRecordBitmapBit(
+                DiskVolume,
+                DirectoryFile,
+                IndexName,
+                RecordSize,
+                AllocationUnit,
+                Unused[UnusedCount],
+                FALSE);
+        }
+    }
+    delete[] NewVcns;
     if (Pending && Pending != FirstPending)
         NtfsFreePool(Pending);
     if (Promoted)
@@ -2868,358 +2850,6 @@ BuildKeyOnlyEntry(
     return STATUS_SUCCESS;
 }
 
-/*
- * Frees the $I30 bitmap bits of a subtree that holds no keys at all: a
- * straight chain of END-only nodes left behind by removals.
- */
-static NTSTATUS
-ReleaseEndOnlyChain(
-    _In_ PVolume DiskVolume,
-    _In_ PFileRecord DirectoryFile,
-    _In_ PCWSTR IndexName,
-    _In_ ULONG RecordSize,
-    _In_ ULONGLONG AllocationUnit,
-    _In_ ULONGLONG ChainVcn)
-{
-    PUCHAR Image;
-    ULONG Depth = 0;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    Image =
-        new(PagedPool, TAG_BTREE)
-            UCHAR[RecordSize];
-    if (!Image)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    for (;;)
-    {
-        PIndexBuffer NodeBuffer;
-        PIndexEntry Entry;
-        BOOLEAN Internal;
-
-        if (Depth++ > 64)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            break;
-        }
-        Status = ReadIndexNode(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            RecordSize,
-            AllocationUnit,
-            ChainVcn,
-            Image);
-        if (!NT_SUCCESS(Status))
-            break;
-        NodeBuffer =
-            reinterpret_cast<PIndexBuffer>(Image);
-        Entry =
-            reinterpret_cast<PIndexEntry>(
-                reinterpret_cast<PUCHAR>(
-                    &NodeBuffer->IndexHeader) +
-                NodeBuffer->
-                    IndexHeader.IndexOffset);
-        if (!NtfsIsDirectoryIndexEntryValid(
-                Entry,
-                NodeBuffer->
-                    IndexHeader.TotalIndexSize -
-                NodeBuffer->
-                    IndexHeader.IndexOffset) ||
-            !(Entry->Flags & INDEX_ENTRY_END))
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            break;
-        }
-        Internal =
-            !!(Entry->Flags & INDEX_ENTRY_NODE);
-
-        Status = SetIndexRecordBitmapBit(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            RecordSize,
-            AllocationUnit,
-            ChainVcn,
-            FALSE);
-        if (!NT_SUCCESS(Status))
-            break;
-        if (!Internal)
-            break;
-        ChainVcn = *GetSubnodeVCN(Entry);
-    }
-
-    delete[] Image;
-    return Status;
-}
-
-/*
- * Removes and returns the collation maximum of one subtree as a key-only
- * entry. When the subtree carries no keys at all, Found stays FALSE and
- * nothing is modified; the caller releases the chain. An internal node
- * whose END subtree runs dry donates its own last entry and adopts that
- * entry's child as the new rightmost subtree.
- */
-static NTSTATUS
-RemoveMaxFromSubtree(
-    _In_ PVolume DiskVolume,
-    _In_ PFileRecord DirectoryFile,
-    _In_ PCWSTR IndexName,
-    _In_ ULONG RecordSize,
-    _In_ ULONGLONG AllocationUnit,
-    _In_ ULONGLONG Vcn,
-    _In_ ULONG Depth,
-    _In_ BOOLEAN ViewIndex,
-    _Outptr_result_maybenull_
-        PIndexEntry* KeyEntry,
-    _Out_ PULONG KeyLength,
-    _Out_ PBOOLEAN Found,
-    _Out_ PBOOLEAN LeafEmptied)
-{
-    PIndexBuffer NodeBuffer;
-    PIndexEntry Entry;
-    PIndexEntry LastReal = NULL;
-    PIndexEntry EndEntry = NULL;
-    PUCHAR Image = NULL;
-    ULONG_PTR End;
-    ULONG LastRealOffset = 0;
-    BOOLEAN Internal;
-    NTSTATUS Status;
-
-    *KeyEntry = NULL;
-    *KeyLength = 0;
-    *Found = FALSE;
-    *LeafEmptied = FALSE;
-    if (Depth > 64)
-        return STATUS_FILE_CORRUPT_ERROR;
-
-    Image =
-        new(PagedPool, TAG_BTREE)
-            UCHAR[RecordSize];
-    if (!Image)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Status = ReadIndexNode(
-        DiskVolume,
-        DirectoryFile,
-        IndexName,
-        RecordSize,
-        AllocationUnit,
-        Vcn,
-        Image);
-    if (!NT_SUCCESS(Status))
-        goto Done;
-    NodeBuffer =
-        reinterpret_cast<PIndexBuffer>(Image);
-
-    Entry =
-        reinterpret_cast<PIndexEntry>(
-            reinterpret_cast<PUCHAR>(
-                &NodeBuffer->IndexHeader) +
-            NodeBuffer->IndexHeader.IndexOffset);
-    End =
-        reinterpret_cast<ULONG_PTR>(
-            &NodeBuffer->IndexHeader) +
-        NodeBuffer->IndexHeader.TotalIndexSize;
-    while (reinterpret_cast<ULONG_PTR>(Entry) <
-           End)
-    {
-        if (!IsIndexEntryValid(
-                Entry,
-                (ULONG)(End -
-                    reinterpret_cast<ULONG_PTR>(
-                        Entry)),
-                ViewIndex))
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Done;
-        }
-        if (Entry->Flags & INDEX_ENTRY_END)
-        {
-            EndEntry = Entry;
-            break;
-        }
-        LastReal = Entry;
-        LastRealOffset =
-            (ULONG)(
-                reinterpret_cast<PUCHAR>(Entry) -
-                reinterpret_cast<PUCHAR>(
-                    &NodeBuffer->IndexHeader));
-        Entry =
-            reinterpret_cast<PIndexEntry>(
-                reinterpret_cast<PUCHAR>(Entry) +
-                Entry->EntryLength);
-    }
-    if (!EndEntry)
-    {
-        Status = STATUS_FILE_CORRUPT_ERROR;
-        goto Done;
-    }
-    Internal =
-        !!(NodeBuffer->IndexHeader.Flags &
-           NTFS_INDEX_HEADER_LARGE);
-
-    if (Internal)
-    {
-        ULONGLONG RightVcn =
-            *GetSubnodeVCN(EndEntry);
-
-        Status = RemoveMaxFromSubtree(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            RecordSize,
-            AllocationUnit,
-            RightVcn,
-            Depth + 1,
-            ViewIndex,
-            KeyEntry,
-            KeyLength,
-            Found,
-            LeafEmptied);
-        if (!NT_SUCCESS(Status) || *Found)
-            goto Done;
-
-        if (!LastReal)
-        {
-            /* This level holds no key either. */
-            goto Done;
-        }
-
-        /*
-         * The rightmost subtree is a bare END chain: free it, donate the
-         * last entry's key upward, and let its child become the new
-         * rightmost subtree.
-         */
-        Status = ReleaseEndOnlyChain(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            RecordSize,
-            AllocationUnit,
-            RightVcn);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        Status = BuildKeyOnlyEntry(
-            LastReal,
-            KeyEntry,
-            KeyLength);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        {
-            ULONGLONG DonatedChild =
-                *GetSubnodeVCN(LastReal);
-            ULONG CutLength =
-                LastReal->EntryLength;
-
-            CutEntryInNodeHeader(
-                &NodeBuffer->IndexHeader,
-                LastRealOffset,
-                CutLength);
-            EndEntry =
-                reinterpret_cast<PIndexEntry>(
-                    reinterpret_cast<PUCHAR>(
-                        &NodeBuffer->
-                            IndexHeader) +
-                    NodeBuffer->
-                        IndexHeader.
-                            TotalIndexSize -
-                    (FIELD_OFFSET(IndexEntry,
-                                  IndexStream) +
-                     sizeof(ULONGLONG)));
-            *GetSubnodeVCN(EndEntry) =
-                DonatedChild;
-        }
-        Status = WriteIndexNode(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            Vcn,
-            AllocationUnit,
-            RecordSize,
-            Image);
-        if (NT_SUCCESS(Status))
-            *Found = TRUE;
-        goto Done;
-    }
-
-    if (!LastReal)
-        goto Done;
-    Status = BuildKeyOnlyEntry(
-        LastReal,
-        KeyEntry,
-        KeyLength);
-    if (!NT_SUCCESS(Status))
-        goto Done;
-    CutEntryInNodeHeader(
-        &NodeBuffer->IndexHeader,
-        LastRealOffset,
-        LastReal->EntryLength);
-    *LeafEmptied =
-        LastRealOffset ==
-            NodeBuffer->IndexHeader.IndexOffset;
-    Status = WriteIndexNode(
-        DiskVolume,
-        DirectoryFile,
-        IndexName,
-        Vcn,
-        AllocationUnit,
-        RecordSize,
-        Image);
-    if (NT_SUCCESS(Status))
-        *Found = TRUE;
-
-Done:
-    if (!NT_SUCCESS(Status) || !*Found)
-    {
-        if (*KeyEntry)
-        {
-            NtfsFreePool(*KeyEntry);
-            *KeyEntry = NULL;
-            *KeyLength = 0;
-        }
-    }
-    delete[] Image;
-    return Status;
-}
-
-static NTSTATUS
-BuildChildlessEntry(
-    _In_ PIndexEntry Source,
-    _Outptr_result_bytebuffer_(*EntryLength)
-        PIndexEntry* NewEntry,
-    _Out_ PULONG EntryLength)
-{
-    PIndexEntry Entry;
-    ULONG Length = Source->EntryLength;
-
-    *NewEntry = NULL;
-    *EntryLength = 0;
-    if (Source->Flags & INDEX_ENTRY_NODE)
-    {
-        if (Length <
-            FIELD_OFFSET(IndexEntry, IndexStream) +
-                sizeof(ULONGLONG))
-        {
-            return STATUS_FILE_CORRUPT_ERROR;
-        }
-        Length -= sizeof(ULONGLONG);
-    }
-    Entry =
-        reinterpret_cast<PIndexEntry>(
-            NtfsAllocatePoolWithTag(
-                PagedPool,
-                Length,
-                TAG_BTREE));
-    if (!Entry)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    RtlCopyMemory(Entry, Source, Length);
-    Entry->EntryLength = (USHORT)Length;
-    Entry->Flags &= ~INDEX_ENTRY_NODE;
-    *NewEntry = Entry;
-    *EntryLength = Length;
-    return STATUS_SUCCESS;
-}
-
 static NTSTATUS
 FindTrailingIndexEntries(
     _In_ PIndexNodeHeader Header,
@@ -3278,486 +2908,908 @@ FindTrailingIndexEntries(
     return STATUS_FILE_CORRUPT_ERROR;
 }
 
-static void
-MakeEntrySearchKey(
-    _In_ ULONG CollationRule,
-    _In_ PIndexEntry Entry,
-    _Out_ PUNICODE_STRING NameStorage,
-    _Out_ IndexSearchKey* Key)
+/* The way down the last links of a subtree, and the one node of it that gives up its last key. */
+typedef struct IndexSubtreeMaximum
 {
-    Key->CollationRule = CollationRule;
-    Key->Name = NULL;
-    Key->Value = NULL;
-    Key->ValueLength = 0;
-    Key->CaseSensitive = FALSE;
-    if (CollationRule == ATTRDEF_COLLATION_FILENAME)
-    {
-        PFileNameEx IndexedName =
-            reinterpret_cast<PFileNameEx>(
-                Entry->IndexStream);
+    ULONGLONG Path[64];
+    ULONGLONG Fresh[64];
+    ULONG PathCount;
+    ULONG ChangedLevel;
+    ULONG FreshCount;
+    BOOLEAN Found;
+    BOOLEAN LeafEmptied;
+} IndexSubtreeMaximum;
 
-        *NameStorage =
-            NtfsMakeCountedUnicodeString(
-                IndexedName->Name,
-                IndexedName->NameLength *
-                    sizeof(WCHAR));
-        Key->Name = NameStorage;
-    }
-    else
+/*
+ * Finds the collation maximum of one subtree and writes nothing. Image
+ * becomes the node at ChangedLevel without that key. The nodes below it
+ * hold no key at all, and neither does any node when Found is FALSE.
+ */
+static NTSTATUS
+FindSubtreeMaximum(
+    _In_ PVolume DiskVolume,
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_ ULONGLONG Vcn,
+    _In_ BOOLEAN ViewIndex,
+    _Out_writes_bytes_(RecordSize) PUCHAR Image,
+    _Out_ IndexSubtreeMaximum* Maximum,
+    _Outptr_result_maybenull_ PIndexEntry* KeyEntry,
+    _Out_ PULONG KeyLength)
+{
+    PIndexNodeHeader Header = &reinterpret_cast<PIndexBuffer>(Image)->IndexHeader;
+    const ULONG HeaderBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
+    PIndexEntry LastReal, EndEntry;
+    NTSTATUS Status;
+
+    *KeyEntry = NULL;
+    *KeyLength = 0;
+    RtlZeroMemory(Maximum, sizeof(*Maximum));
+    for (;;)
     {
-        Key->Value = Entry->IndexStream;
-        Key->ValueLength = Entry->StreamLength;
+        if (Maximum->PathCount == RTL_NUMBER_OF(Maximum->Path))
+            return STATUS_FILE_CORRUPT_ERROR;
+        for (ULONG Index = 0; Index < Maximum->PathCount; Index++)
+        {
+            if (Maximum->Path[Index] == Vcn)
+                return STATUS_FILE_CORRUPT_ERROR;
+        }
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Vcn, Image);
+        if (NT_SUCCESS(Status))
+            Status = FindTrailingIndexEntries(Header, HeaderBytes, ViewIndex, &LastReal, &EndEntry);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (LastReal)
+        {
+            Maximum->ChangedLevel = Maximum->PathCount;
+            Maximum->Found = TRUE;
+        }
+        Maximum->Path[Maximum->PathCount++] = Vcn;
+        if (!(EndEntry->Flags & INDEX_ENTRY_NODE))
+            break;
+        Vcn = *GetSubnodeVCN(EndEntry);
+    }
+    if (!Maximum->Found)
+        return STATUS_SUCCESS;
+
+    if (!LastReal)
+    {
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit,
+                               Maximum->Path[Maximum->ChangedLevel], Image);
+        if (NT_SUCCESS(Status))
+            Status = FindTrailingIndexEntries(Header, HeaderBytes, ViewIndex, &LastReal, &EndEntry);
+        if (NT_SUCCESS(Status) && !LastReal)
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Status = BuildKeyOnlyEntry(LastReal, KeyEntry, KeyLength);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (LastReal->Flags & INDEX_ENTRY_NODE)
+        *GetSubnodeVCN(EndEntry) = *GetSubnodeVCN(LastReal);
+    CutEntryInNodeHeader(Header, (ULONG)(reinterpret_cast<PUCHAR>(LastReal) - reinterpret_cast<PUCHAR>(Header)),
+                         LastReal->EntryLength);
+    Status = FindTrailingIndexEntries(Header, HeaderBytes, ViewIndex, &LastReal, &EndEntry);
+    if (NT_SUCCESS(Status))
+        Maximum->LeafEmptied = !LastReal && !(EndEntry->Flags & INDEX_ENTRY_NODE);
+    return Status;
+}
+
+static void
+ReleaseIndexNodes(
+    _In_ PVolume DiskVolume,
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_reads_(Count) const ULONGLONG* Vcns,
+    _In_ ULONG Count)
+{
+    while (Count--)
+    {
+        NTSTATUS Status = SetIndexRecordBitmapBit(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit,
+                                                  Vcns[Count], FALSE);
+
+        if (!NT_SUCCESS(Status))
+            DPRINT1("Index buffer %I64u stays allocated: 0x%lx.\n", Vcns[Count], Status);
     }
 }
 
-NTSTATUS
-Directory::ReleaseEmptyIndexNode(
+/*
+ * Writes the changed node and the nodes above it in the subtree to new
+ * places. Nothing links to them before the caller writes TopVcn into
+ * the entry above, so a failure leaves the index as it was.
+ */
+static NTSTATUS
+CopySubtreePath(
+    _In_ PVolume DiskVolume,
     _In_ PFileRecord DirectoryFile,
     _In_ PCWSTR IndexName,
-    _In_ ULONG IndexedAttributeType,
-    _In_ const IndexSearchKey* PathKey,
-    _In_ ULONG IndexRecordSize,
-    _In_ ULONGLONG AllocationUnit)
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_ BOOLEAN ViewIndex,
+    _Inout_updates_bytes_(RecordSize) PUCHAR Image,
+    _Inout_ IndexSubtreeMaximum* Maximum,
+    _Out_ PULONGLONG TopVcn)
 {
-    const ULONG RootPrefix =
-        FIELD_OFFSET(IndexRootEx, Header);
-    const ULONG NodePrefix =
-        FIELD_OFFSET(IndexBuffer, IndexHeader);
-    const BOOLEAN ViewIndex =
-        PathKey->CollationRule !=
-            ATTRDEF_COLLATION_FILENAME;
-    IndexSearchKey ReinsertKey;
-    UNICODE_STRING ReinsertName;
-    PAttribute RootAttribute;
-    PIndexRootEx IndexRoot;
-    PIndexNodeHeader ParentHeader;
-    PIndexEntry Entry;
-    PIndexEntry Link;
-    PIndexEntry LastReal;
-    PIndexEntry EndEntry;
-    PIndexEntry Reinsert = NULL;
-    PUCHAR NodeImage = NULL;
-    PUCHAR ParentBackup = NULL;
-    PUCHAR RootValue = NULL;
-    PUCHAR RootBackup = NULL;
-    ULONGLONG Path[64];
-    ULONGLONG ChildVcn;
-    ULONG PathCount = 0;
-    ULONG Level;
-    ULONG LinkOffset;
-    ULONG ReinsertLength = 0;
-    ULONG RootBackupLength = 0;
+    PIndexBuffer Buffer = reinterpret_cast<PIndexBuffer>(Image);
+    ULONG Level = Maximum->ChangedLevel;
+    ULONGLONG Ordinal;
+    NTSTATUS Status;
+
+    ASSERT(Maximum->Found && Level < Maximum->PathCount && Maximum->FreshCount == 0);
+    for (;;)
+    {
+        Status = SelectIndexRecordSlot(DirectoryFile, IndexName, RecordSize, AllocationUnit, TopVcn, &Ordinal);
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(*TopVcn != Maximum->Path[Level]);
+        Buffer->VCN = *TopVcn;
+        Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, *TopVcn, AllocationUnit, RecordSize, Image);
+        if (NT_SUCCESS(Status))
+        {
+            Status = SetIndexRecordBitmapBit(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit,
+                                             *TopVcn, TRUE);
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        Maximum->Fresh[Maximum->FreshCount++] = *TopVcn;
+        if (Level-- == 0)
+            return STATUS_SUCCESS;
+
+        {
+            PIndexEntry LastReal, EndEntry;
+
+            Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit,
+                                   Maximum->Path[Level], Image);
+            if (NT_SUCCESS(Status))
+            {
+                Status = FindTrailingIndexEntries(&Buffer->IndexHeader,
+                                                  RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader), ViewIndex,
+                                                  &LastReal, &EndEntry);
+            }
+            if (!NT_SUCCESS(Status))
+                break;
+            ASSERT(EndEntry->Flags & INDEX_ENTRY_NODE);
+            *GetSubnodeVCN(EndEntry) = *TopVcn;
+        }
+    }
+    ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Maximum->Fresh,
+                      Maximum->FreshCount);
+    Maximum->FreshCount = 0;
+    return Status;
+}
+
+/* A node with at most one name must not lose it: Windows 11 does not list the names behind a node that has none. */
+static BOOLEAN
+IsLastIndexEntry(
+    _In_ PIndexNodeHeader Header,
+    _In_opt_ PIndexEntry LastReal)
+{
+    return !LastReal || reinterpret_cast<PUCHAR>(LastReal) == reinterpret_cast<PUCHAR>(Header) + Header->IndexOffset;
+}
+
+static PIndexEntry
+NextIndexEntry(_In_ PIndexEntry Entry)
+{
+    ASSERT(!(Entry->Flags & INDEX_ENTRY_END));
+    return reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Entry) + Entry->EntryLength);
+}
+
+/* The nodes from the root down to the leaf that holds PathKey, or the name right before it. */
+NTSTATUS
+Directory::FindIndexLeafPath(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ const IndexSearchKey* PathKey,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _Out_writes_bytes_(RecordSize) PUCHAR Image,
+    _Out_writes_bytes_(PathCapacity * sizeof(ULONGLONG)) ULONGLONG* Path,
+    _In_ ULONG PathCapacity,
+    _Out_ PULONG PathCount)
+{
+    const BOOLEAN ViewIndex = PathKey->CollationRule != ATTRDEF_COLLATION_FILENAME;
+    PAttribute RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+    PIndexNodeHeader Header;
+    PIndexEntry LastReal, EndEntry;
+    ULONG HeaderBytes;
+    ULONG Offset;
+    ULONGLONG ChildVcn = 0;
     BOOLEAN Descend;
     BOOLEAN FoundExact;
     BOOLEAN Rightmost = FALSE;
-    BOOLEAN ParentIsRoot;
-    NTSTATUS BitmapStatus;
     NTSTATUS Status;
 
-    RootAttribute =
-        DirectoryFile->GetAttribute(
-            TypeIndexRoot,
-            const_cast<PWSTR>(IndexName));
-    if (!RootAttribute ||
-        RootAttribute->IsNonResident ||
-        RootAttribute->Resident.DataLength <
-            RootPrefix + sizeof(IndexNodeHeader))
+    *PathCount = 0;
+    if (!RootAttribute || RootAttribute->IsNonResident ||
+        RootAttribute->Resident.DataLength < FIELD_OFFSET(IndexRootEx, Header) + sizeof(IndexNodeHeader))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
-    IndexRoot =
-        reinterpret_cast<PIndexRootEx>(
-            GetResidentDataPointer(RootAttribute));
-    Status = NtfsFindIndexInsertionPoint(
-        DiskVolume,
-        &IndexRoot->Header,
-        RootAttribute->Resident.DataLength -
-            RootPrefix,
-        PathKey,
-        &LinkOffset,
-        &ChildVcn,
-        &Descend,
-        &FoundExact);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (FoundExact)
-    {
-        Entry =
-            reinterpret_cast<PIndexEntry>(
-                reinterpret_cast<PUCHAR>(
-                    &IndexRoot->Header) +
-                LinkOffset);
-        if (!(Entry->Flags & INDEX_ENTRY_NODE))
-            return STATUS_SUCCESS;
-        ChildVcn = *GetSubnodeVCN(Entry);
-        Rightmost = TRUE;
-    }
-    else if (!Descend)
-    {
-        return STATUS_SUCCESS;
-    }
-
-    NodeImage =
-        new(PagedPool, TAG_BTREE)
-            UCHAR[IndexRecordSize];
-    if (!NodeImage)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    Header = &reinterpret_cast<PIndexRootEx>(GetResidentDataPointer(RootAttribute))->Header;
+    HeaderBytes = RootAttribute->Resident.DataLength - FIELD_OFFSET(IndexRootEx, Header);
 
     for (;;)
     {
-        PIndexNodeHeader Header;
-
-        if (PathCount == RTL_NUMBER_OF(Path))
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Done;
-        }
-        for (ULONG Index = 0;
-             Index < PathCount;
-             Index++)
-        {
-            if (Path[Index] == ChildVcn)
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-                goto Done;
-            }
-        }
-        Path[PathCount++] = ChildVcn;
-
-        Status = ReadIndexNode(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            IndexRecordSize,
-            AllocationUnit,
-            ChildVcn,
-            NodeImage);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        Header =
-            &reinterpret_cast<PIndexBuffer>(
-                NodeImage)->IndexHeader;
         if (Rightmost)
         {
-            Status = FindTrailingIndexEntries(
-                Header,
-                IndexRecordSize - NodePrefix,
-                ViewIndex,
-                &LastReal,
-                &EndEntry);
+            Status = FindTrailingIndexEntries(Header, HeaderBytes, ViewIndex, &LastReal, &EndEntry);
             if (!NT_SUCCESS(Status))
-                goto Done;
-            if (!(EndEntry->Flags & INDEX_ENTRY_NODE))
-                break;
-            ChildVcn = *GetSubnodeVCN(EndEntry);
-            continue;
-        }
-        Status = NtfsFindIndexInsertionPoint(
-            DiskVolume,
-            Header,
-            IndexRecordSize - NodePrefix,
-            PathKey,
-            &LinkOffset,
-            &ChildVcn,
-            &Descend,
-            &FoundExact);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        if (FoundExact)
-        {
-            Entry =
-                reinterpret_cast<PIndexEntry>(
-                    reinterpret_cast<PUCHAR>(Header) +
-                    LinkOffset);
-            if (!(Entry->Flags & INDEX_ENTRY_NODE))
-                goto Done;
-            ChildVcn = *GetSubnodeVCN(Entry);
-            Rightmost = TRUE;
-            continue;
-        }
-        if (!Descend)
-            break;
-    }
-
-    Status = FindTrailingIndexEntries(
-        &reinterpret_cast<PIndexBuffer>(
-            NodeImage)->IndexHeader,
-        IndexRecordSize - NodePrefix,
-        ViewIndex,
-        &LastReal,
-        &EndEntry);
-    if (!NT_SUCCESS(Status) || LastReal ||
-        (EndEntry->Flags & INDEX_ENTRY_NODE))
-    {
-        goto Done;
-    }
-
-    Level = PathCount - 1;
-    for (;;)
-    {
-        ParentIsRoot = Level == 0;
-        if (ParentIsRoot)
-        {
-            RootAttribute =
-                DirectoryFile->GetAttribute(
-                    TypeIndexRoot,
-                    const_cast<PWSTR>(IndexName));
-            if (!RootAttribute ||
-                RootAttribute->IsNonResident ||
-                RootAttribute->Resident.DataLength <
-                    RootPrefix +
-                        sizeof(IndexNodeHeader))
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-                goto Done;
-            }
-            RootBackupLength =
-                RootAttribute->Resident.DataLength;
-            RootBackup =
-                new(PagedPool, TAG_BTREE)
-                    UCHAR[RootBackupLength];
-            RootValue =
-                new(PagedPool, TAG_BTREE)
-                    UCHAR[RootBackupLength];
-            if (!RootBackup || !RootValue)
-            {
-                Status =
-                    STATUS_INSUFFICIENT_RESOURCES;
-                goto Done;
-            }
-            RtlCopyMemory(
-                RootBackup,
-                GetResidentDataPointer(RootAttribute),
-                RootBackupLength);
-            RtlCopyMemory(RootValue,
-                          RootBackup,
-                          RootBackupLength);
-            ParentHeader =
-                &reinterpret_cast<PIndexRootEx>(
-                    RootValue)->Header;
-            Status = FindTrailingIndexEntries(
-                ParentHeader,
-                RootBackupLength - RootPrefix,
-                ViewIndex,
-                &LastReal,
-                &EndEntry);
+                return Status;
+            Descend = !!(EndEntry->Flags & INDEX_ENTRY_NODE);
+            if (Descend)
+                ChildVcn = *GetSubnodeVCN(EndEntry);
         }
         else
         {
-            Status = ReadIndexNode(
-                DiskVolume,
-                DirectoryFile,
-                IndexName,
-                IndexRecordSize,
-                AllocationUnit,
-                Path[Level - 1],
-                NodeImage);
+            Status = NtfsFindIndexInsertionPoint(DiskVolume, Header, HeaderBytes, PathKey, &Offset, &ChildVcn,
+                                                 &Descend, &FoundExact);
             if (!NT_SUCCESS(Status))
-                goto Done;
-            ParentHeader =
-                &reinterpret_cast<PIndexBuffer>(
-                    NodeImage)->IndexHeader;
-            Status = FindTrailingIndexEntries(
-                ParentHeader,
-                IndexRecordSize - NodePrefix,
-                ViewIndex,
-                &LastReal,
-                &EndEntry);
+                return Status;
+            if (FoundExact)
+            {
+                PIndexEntry Entry = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Header) + Offset);
+
+                Descend = !!(Entry->Flags & INDEX_ENTRY_NODE);
+                if (Descend)
+                    ChildVcn = *GetSubnodeVCN(Entry);
+                Rightmost = TRUE;
+            }
         }
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        Status = FindChildLinkOffset(
-            ParentHeader,
-            Path[Level],
-            &LinkOffset,
-            ViewIndex);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        Link =
-            reinterpret_cast<PIndexEntry>(
-                reinterpret_cast<PUCHAR>(
-                    ParentHeader) +
-                LinkOffset);
-        if (!(Link->Flags & INDEX_ENTRY_END) ||
-            LastReal || ParentIsRoot)
+        if (!Descend)
+            return STATUS_SUCCESS;
+
+        if (*PathCount == PathCapacity)
+            return STATUS_FILE_CORRUPT_ERROR;
+        for (ULONG Index = 0; Index < *PathCount; Index++)
         {
-            break;
+            if (Path[Index] == ChildVcn)
+                return STATUS_FILE_CORRUPT_ERROR;
         }
-        Level--;
+        Path[(*PathCount)++] = ChildVcn;
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, ChildVcn, Image);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Header = &reinterpret_cast<PIndexBuffer>(Image)->IndexHeader;
+        HeaderBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
     }
+}
 
-    if (!ParentIsRoot)
+/* Puts one entry, or none, in the place of the one at Offset of a parent. The link behind it then points to NextVcn. */
+NTSTATUS
+Directory::ReplaceIndexSeparator(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ BOOLEAN ViewIndex,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_reads_(ParentLevel) const ULONGLONG* Path,
+    _In_ ULONG ParentLevel,
+    _Inout_ PUCHAR Parent,
+    _In_ ULONG Offset,
+    _In_opt_ PIndexEntry Replacement,
+    _In_ ULONG ReplacementLength,
+    _In_ ULONGLONG NextVcn)
+{
+    PIndexNodeHeader Header = ParentLevel == 0
+        ? &reinterpret_cast<PIndexRootEx>(Parent)->Header
+        : &reinterpret_cast<PIndexBuffer>(Parent)->IndexHeader;
+    PIndexEntry Entry = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Header) + Offset);
+    PAttribute RootAttribute;
+    PIndexRootEx Root;
+    PUCHAR List;
+    PUCHAR RootValue = NULL;
+    ULONG RootLength;
+    ULONG ListBytes;
+    NTSTATUS Status;
+
+    CutEntryInNodeHeader(Header, Offset, Entry->EntryLength);
+    ASSERT(Entry->Flags & INDEX_ENTRY_NODE);
+    *GetSubnodeVCN(Entry) = NextVcn;
+    if (ParentLevel != 0)
     {
-        ParentBackup =
-            new(PagedPool, TAG_BTREE)
-                UCHAR[IndexRecordSize];
-        if (!ParentBackup)
+        if (Replacement)
         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Done;
+            return SplitAndPromote(DiskVolume, DirectoryFile, IndexName, ViewIndex, RecordSize, AllocationUnit, Path,
+                                   ParentLevel, Parent, Offset, Replacement, ReplacementLength);
         }
-        RtlCopyMemory(ParentBackup,
-                      NodeImage,
-                      IndexRecordSize);
+        return WriteIndexNode(DiskVolume, DirectoryFile, IndexName, Path[ParentLevel - 1], AllocationUnit, RecordSize,
+                              Parent);
     }
 
-    if (!(Link->Flags & INDEX_ENTRY_END))
+    RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+    if (!RootAttribute || RootAttribute->IsNonResident)
+        return STATUS_FILE_CORRUPT_ERROR;
+    Root = reinterpret_cast<PIndexRootEx>(GetResidentDataPointer(RootAttribute));
+    ListBytes = Header->TotalIndexSize - Header->IndexOffset;
+    List = new(PagedPool, TAG_BTREE) UCHAR[ListBytes + ReplacementLength];
+    if (!List)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Replacement)
     {
-        Status = BuildChildlessEntry(
-            Link,
-            &Reinsert,
-            &ReinsertLength);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        CutEntryInNodeHeader(ParentHeader,
-                             LinkOffset,
-                             Link->EntryLength);
-    }
-    else if (LastReal)
-    {
-        ULONGLONG DonatedChild =
-            *GetSubnodeVCN(LastReal);
-
-        Status = BuildChildlessEntry(
-            LastReal,
-            &Reinsert,
-            &ReinsertLength);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        CutEntryInNodeHeader(
-            ParentHeader,
-            (ULONG)(
-                reinterpret_cast<PUCHAR>(LastReal) -
-                reinterpret_cast<PUCHAR>(
-                    ParentHeader)),
-            LastReal->EntryLength);
-        EndEntry =
-            reinterpret_cast<PIndexEntry>(
-                reinterpret_cast<PUCHAR>(
-                    ParentHeader) +
-                ParentHeader->TotalIndexSize -
-                (FIELD_OFFSET(IndexEntry,
-                              IndexStream) +
-                 sizeof(ULONGLONG)));
-        *GetSubnodeVCN(EndEntry) = DonatedChild;
+        Status = ComposeEntryList(Header, Offset, Replacement, ReplacementLength, FALSE, 0, List, &ListBytes);
     }
     else
     {
-        EndEntry->EntryLength =
-            FIELD_OFFSET(IndexEntry, IndexStream);
-        EndEntry->Flags = INDEX_ENTRY_END;
-        ParentHeader->TotalIndexSize -=
-            sizeof(ULONGLONG);
-        ParentHeader->Flags &=
-            ~NTFS_INDEX_HEADER_LARGE;
+        RtlCopyMemory(List, reinterpret_cast<PUCHAR>(Header) + Header->IndexOffset, ListBytes);
+        Status = STATUS_SUCCESS;
+    }
+    if (NT_SUCCESS(Status))
+        Status = BuildRootValueFromList(Root, List, ListBytes, TRUE, &RootValue, &RootLength);
+    if (NT_SUCCESS(Status))
+        Status = ReplaceIndexRootValue(DiskVolume, DirectoryFile, IndexName, RootValue, RootLength);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+    {
+        Status = PushDownRoot(DiskVolume, DirectoryFile, IndexName, Root, List, ListBytes, TRUE, RecordSize,
+                              AllocationUnit);
+    }
+    delete[] RootValue;
+    delete[] List;
+    return Status;
+}
+
+/*
+ * Shares the names out so that the shortest possible one goes up to the
+ * parent, where it has the best chance to fit. It comes from behind the old
+ * separator at KeepOffset, or from before it, so that this one goes down.
+ */
+static NTSTATUS
+SplitAtShortestEntry(
+    _In_reads_bytes_(ListBytes) PUCHAR List,
+    _In_ ULONG ListBytes,
+    _In_ ULONG KeepOffset,
+    _In_ BOOLEAN Before,
+    _In_ BOOLEAN Behind,
+    _In_ BOOLEAN Internal,
+    _In_ ULONG RecordSize,
+    _In_ ULONG Stride,
+    _In_reads_(2) const ULONGLONG* Vcns,
+    _Out_writes_bytes_(RecordSize) PUCHAR LeftImage,
+    _Out_writes_bytes_(RecordSize) PUCHAR RightImage,
+    _Out_ PULONG MedianOffset,
+    _Out_ PULONG MedianLength)
+{
+    ULONG LastLength = 0;
+    ULONG LastOffset = 0;
+
+    for (;;)
+    {
+        ULONG BestLength = MAXULONG;
+        ULONG BestOffset = 0;
+        ULONG Offset = 0;
+        PIndexEntry Entry = reinterpret_cast<PIndexEntry>(List);
+        NTSTATUS Status;
+
+        while (!(Entry->Flags & INDEX_ENTRY_END))
+        {
+            const ULONG Length = Entry->EntryLength;
+            const BOOLEAN Last = !!(NextIndexEntry(Entry)->Flags & INDEX_ENTRY_END);
+
+            ASSERT(Length != 0);
+            ASSERT(Offset + Length < ListBytes);
+            if (Offset != 0 && !Last && ((Before && Offset < KeepOffset) || (Behind && Offset > KeepOffset)) &&
+                (Length > LastLength || (Length == LastLength && Offset > LastOffset)) && Length < BestLength)
+            {
+                BestLength = Length;
+                BestOffset = Offset;
+            }
+            Offset += Length;
+            Entry = NextIndexEntry(Entry);
+        }
+        if (BestLength == MAXULONG)
+            return STATUS_DISK_FULL;
+
+        Entry = reinterpret_cast<PIndexEntry>(List + BestOffset);
+        Status = BuildIndexBufferImage(RightImage, RecordSize, Stride, Vcns[1], Internal,
+                                       List + BestOffset + BestLength, ListBytes - BestOffset - BestLength, FALSE, 0);
+        if (NT_SUCCESS(Status))
+        {
+            Status = BuildIndexBufferImage(LeftImage, RecordSize, Stride, Vcns[0], Internal, List, BestOffset, TRUE,
+                                           Internal ? *GetSubnodeVCN(Entry) : 0);
+        }
+        if (Status != STATUS_BUFFER_TOO_SMALL)
+        {
+            *MedianOffset = BestOffset;
+            *MedianLength = BestLength;
+            return Status;
+        }
+        LastLength = BestLength;
+        LastOffset = BestOffset;
+    }
+}
+
+/*
+ * Joins the node Path[Level] with the one next to it, or shares their names
+ * out when one node cannot hold them all. The new nodes go to free places,
+ * and one write of the parent switches to them. Without a free place the
+ * node that gets more names is written first, then the parent, and then the
+ * node that has fewer: a name is there twice for a moment, and never missing.
+ * With MoveSeparator the name between the two nodes always leaves the parent.
+ */
+NTSTATUS
+Directory::JoinIndexNodes(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ BOOLEAN ViewIndex,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_reads_(Level + 1) const ULONGLONG* Path,
+    _In_ ULONG Level,
+    _In_ ULONG ParentBytes,
+    _Inout_ PUCHAR Parent,
+    _In_ BOOLEAN MoveSeparator)
+{
+    const ULONG NodeBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
+    const ULONG Stride = DiskVolume->FixupStride ? DiskVolume->FixupStride : DiskVolume->BytesPerSector;
+    PIndexNodeHeader ParentHeader = Level == 0
+        ? &reinterpret_cast<PIndexRootEx>(Parent)->Header
+        : &reinterpret_cast<PIndexBuffer>(Parent)->IndexHeader;
+    PIndexNodeHeader LeftHeader, RightHeader;
+    PIndexEntry Separator, LastReal, EndEntry;
+    PIndexEntry Key = NULL;
+    PIndexEntry Middle = NULL;
+    PIndexEntry Promoted = NULL;
+    PUCHAR Buffer;
+    PUCHAR Left, Right, NewLeft, NewRight, Image, List;
+    ULONGLONG OldVcns[2];
+    ULONGLONG NewVcns[2] = {};
+    ULONGLONG LeftEnd = 0;
+    ULONGLONG Ordinal;
+    ULONG SeparatorOffset;
+    ULONG KeyLength = 0;
+    ULONG MiddleLength = 0;
+    ULONG PromotedLength = 0;
+    ULONG LeftBytes, RightBytes, ListBytes;
+    ULONG LeftPart, MedianOffset, MedianLength;
+    ULONG NewCount = 0;
+    ULONG Count;
+    ULONG Small;
+    ULONG Grown;
+    BOOLEAN Internal;
+    BOOLEAN InPlace = FALSE;
+    BOOLEAN GrownWritten = FALSE;
+    NTSTATUS Status;
+
+    Buffer = new(PagedPool, TAG_BTREE) UCHAR[7 * RecordSize + MAXUSHORT + 1];
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Left = Buffer;
+    Right = Left + RecordSize;
+    NewLeft = Right + RecordSize;
+    NewRight = NewLeft + RecordSize;
+    Image = NewRight + RecordSize;
+    List = Image + RecordSize;
+
+    Status = FindChildLinkOffset(ParentHeader, Path[Level], &SeparatorOffset, ViewIndex);
+    if (NT_SUCCESS(Status))
+        Status = FindTrailingIndexEntries(ParentHeader, ParentBytes, ViewIndex, &LastReal, &EndEntry);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    ASSERT(LastReal);
+    Separator = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(ParentHeader) + SeparatorOffset);
+    Small = 0;
+    if (Separator->Flags & INDEX_ENTRY_END)
+    {
+        Separator = LastReal;
+        SeparatorOffset = (ULONG)(reinterpret_cast<PUCHAR>(Separator) - reinterpret_cast<PUCHAR>(ParentHeader));
+        Small = 1;
+    }
+    Grown = Small;
+    if (!(Separator->Flags & NextIndexEntry(Separator)->Flags & INDEX_ENTRY_NODE))
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Done;
+    }
+    OldVcns[0] = *GetSubnodeVCN(Separator);
+    OldVcns[1] = *GetSubnodeVCN(NextIndexEntry(Separator));
+    if (OldVcns[Small] != Path[Level] || OldVcns[0] == OldVcns[1])
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Done;
     }
 
-    if (ParentIsRoot)
+    Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, OldVcns[0], Left);
+    if (NT_SUCCESS(Status))
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, OldVcns[1], Right);
+    LeftHeader = &reinterpret_cast<PIndexBuffer>(Left)->IndexHeader;
+    RightHeader = &reinterpret_cast<PIndexBuffer>(Right)->IndexHeader;
+    if (NT_SUCCESS(Status))
+        Status = FindTrailingIndexEntries(RightHeader, NodeBytes, ViewIndex, &LastReal, &EndEntry);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    Internal = !!(EndEntry->Flags & INDEX_ENTRY_NODE);
+    Status = FindTrailingIndexEntries(LeftHeader, NodeBytes, ViewIndex, &LastReal, &EndEntry);
+    if (NT_SUCCESS(Status) && Internal != !!(EndEntry->Flags & INDEX_ENTRY_NODE))
+        Status = STATUS_FILE_CORRUPT_ERROR;
+    if (NT_SUCCESS(Status))
+        Status = BuildKeyOnlyEntry(Separator, &Key, &KeyLength);
+    if (NT_SUCCESS(Status) && Internal)
     {
-        ParentHeader->AllocatedSize =
-            ParentHeader->TotalIndexSize;
-        Status = ReplaceIndexRootValue(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            RootValue,
-            RootPrefix +
-                ParentHeader->TotalIndexSize);
-    }
-    else
-    {
-        Status = WriteIndexNode(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            Path[Level - 1],
-            AllocationUnit,
-            IndexRecordSize,
-            NodeImage);
+        LeftEnd = *GetSubnodeVCN(EndEntry);
+        Status = BuildPromotedEntry(reinterpret_cast<PUCHAR>(Key), KeyLength, FALSE, LeftEnd, &Middle, &MiddleLength);
     }
     if (!NT_SUCCESS(Status))
         goto Done;
 
-    BitmapStatus = STATUS_SUCCESS;
-    for (ULONG Index = Level;
-         Index < PathCount;
-         Index++)
-    {
-        NTSTATUS ClearStatus =
-            SetIndexRecordBitmapBit(
-                DiskVolume,
-                DirectoryFile,
-                IndexName,
-                IndexRecordSize,
-                AllocationUnit,
-                Path[Index],
-                FALSE);
+    /* the names of both nodes in their order, with the separator between them */
+    LeftBytes = (ULONG)(reinterpret_cast<PUCHAR>(EndEntry) - reinterpret_cast<PUCHAR>(LeftHeader)) -
+                LeftHeader->IndexOffset;
+    RightBytes = RightHeader->TotalIndexSize - RightHeader->IndexOffset;
+    ListBytes = LeftBytes + (Internal ? MiddleLength : KeyLength) + RightBytes;
+    ASSERT(ListBytes <= 2 * RecordSize + MAXUSHORT + 1);
+    RtlCopyMemory(List, reinterpret_cast<PUCHAR>(LeftHeader) + LeftHeader->IndexOffset, LeftBytes);
+    RtlCopyMemory(List + LeftBytes, Internal ? Middle : Key, Internal ? MiddleLength : KeyLength);
+    RtlCopyMemory(List + ListBytes - RightBytes, reinterpret_cast<PUCHAR>(RightHeader) + RightHeader->IndexOffset,
+                  RightBytes);
 
-        if (!NT_SUCCESS(ClearStatus))
-            BitmapStatus = ClearStatus;
-    }
-
-    if (Reinsert)
+    Count = 1;
+    Status = BuildIndexBufferImage(NewRight, RecordSize, Stride, OldVcns[1 - Small], Internal, List, ListBytes, FALSE,
+                                   0);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
     {
-        MakeEntrySearchKey(PathKey->CollationRule,
-                           Reinsert,
-                           &ReinsertName,
-                           &ReinsertKey);
-        ReinsertKey.CaseSensitive = PathKey->CaseSensitive;
-        Status = AddIndexEntry(
-            DirectoryFile,
-            IndexName,
-            IndexedAttributeType,
-            &ReinsertKey,
-            Reinsert,
-            ReinsertLength);
-        if (!NT_SUCCESS(Status))
+        Count = 2;
+        if (MoveSeparator)
         {
-            for (ULONG Index = Level;
-                 Index < PathCount;
-                 Index++)
+            Status = SplitAtShortestEntry(List, ListBytes, LeftBytes, TRUE, TRUE, Internal, RecordSize, Stride, OldVcns,
+                                          NewLeft, NewRight, &MedianOffset, &MedianLength);
+            Grown = NT_SUCCESS(Status) && MedianOffset < LeftBytes ? 1 : 0;
+        }
+        else
+        {
+            Status = SplitEntryList(List, ListBytes, &LeftPart, &MedianOffset, &MedianLength, ViewIndex);
+            if (NT_SUCCESS(Status))
             {
-                (void)SetIndexRecordBitmapBit(
-                    DiskVolume,
-                    DirectoryFile,
-                    IndexName,
-                    IndexRecordSize,
-                    AllocationUnit,
-                    Path[Index],
-                    TRUE);
+                Status = BuildIndexBufferImage(NewRight, RecordSize, Stride, OldVcns[1], Internal,
+                                               List + MedianOffset + MedianLength,
+                                               ListBytes - MedianOffset - MedianLength, FALSE, 0);
             }
-            if (ParentIsRoot)
+            if (NT_SUCCESS(Status))
             {
-                (void)ReplaceIndexRootValue(
-                    DiskVolume,
-                    DirectoryFile,
-                    IndexName,
-                    RootBackup,
-                    RootBackupLength);
+                Status = BuildIndexBufferImage(NewLeft, RecordSize, Stride, OldVcns[0], Internal, List, LeftPart, TRUE,
+                                               Internal
+                                                   ? *GetSubnodeVCN(reinterpret_cast<PIndexEntry>(List + MedianOffset))
+                                                   : 0);
             }
-            else
-            {
-                (void)WriteIndexNode(
-                    DiskVolume,
-                    DirectoryFile,
-                    IndexName,
-                    Path[Level - 1],
-                    AllocationUnit,
-                    IndexRecordSize,
-                    ParentBackup);
-            }
-            goto Done;
         }
     }
-    Status = BitmapStatus;
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    while (NewCount < Count)
+    {
+        ULONGLONG Vcn;
+
+        Status = SelectIndexRecordSlot(DirectoryFile, IndexName, RecordSize, AllocationUnit, &Vcn, &Ordinal);
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(Vcn != OldVcns[0]);
+        ASSERT(Vcn != OldVcns[1]);
+        /* A written image has the update sequence in it and cannot be written again. */
+        RtlCopyMemory(Image, NewCount == 0 ? NewRight : NewLeft, RecordSize);
+        reinterpret_cast<PIndexBuffer>(Image)->VCN = Vcn;
+        Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, Vcn, AllocationUnit, RecordSize, Image);
+        if (NT_SUCCESS(Status))
+        {
+            Status = SetIndexRecordBitmapBit(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Vcn,
+                                             TRUE);
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        NewVcns[NewCount++] = Vcn;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, NewVcns, NewCount);
+        NewCount = 0;
+        if (Status != STATUS_DISK_FULL && Status != STATUS_BUFFER_TOO_SMALL)
+            goto Done;
+
+        if (Count == 2 && !MoveSeparator)
+        {
+            Status = SplitAtShortestEntry(List, ListBytes, LeftBytes, Small == 1, Small == 0, Internal, RecordSize,
+                                          Stride, OldVcns, NewLeft, NewRight, &MedianOffset, &MedianLength);
+            if (!NT_SUCCESS(Status))
+                goto Done;
+        }
+        if (Count == 1)
+            Grown = 1 - Small;
+        InPlace = TRUE;
+        NewVcns[0] = Count == 1 ? OldVcns[Grown] : OldVcns[1];
+        NewVcns[1] = OldVcns[0];
+        reinterpret_cast<PIndexBuffer>(NewRight)->VCN = NewVcns[0];
+        GrownWritten = TRUE;
+        RtlCopyMemory(Image, Count == 1 || Grown == 1 ? NewRight : NewLeft, RecordSize);
+        Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, OldVcns[Grown], AllocationUnit, RecordSize,
+                                Image);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+    }
+
+    if (Count == 2)
+    {
+        Status = BuildPromotedEntry(List + MedianOffset, MedianLength, Internal, NewVcns[1], &Promoted,
+                                    &PromotedLength);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        ULONG ParentLevel = Level;
+        ULONG Offset = SeparatorOffset;
+
+        if (Count == 1 && Level != 0 && IsLastIndexEntry(ParentHeader, Separator) &&
+            (NextIndexEntry(Separator)->Flags & INDEX_ENTRY_END))
+        {
+            /* The parent would have no name left, and neither has any node above it: the root links to the new node. */
+            PAttribute RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+            PIndexRootEx Root;
+            PIndexEntry Link;
+
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            if (RootAttribute && !RootAttribute->IsNonResident)
+            {
+                const ULONG RootLength = RootAttribute->Resident.DataLength;
+                PUCHAR RootValue = new(PagedPool, TAG_BTREE) UCHAR[RootLength];
+
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                if (RootValue)
+                {
+                    RtlCopyMemory(RootValue, GetResidentDataPointer(RootAttribute), RootLength);
+                    Root = reinterpret_cast<PIndexRootEx>(RootValue);
+                    Status = FindChildLinkOffset(&Root->Header, Path[0], &Offset, ViewIndex);
+                    if (NT_SUCCESS(Status))
+                    {
+                        Link = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(&Root->Header) + Offset);
+                        ASSERT(Link->Flags & INDEX_ENTRY_END);
+                        ASSERT(Offset == Root->Header.IndexOffset);
+                        *GetSubnodeVCN(Link) = NewVcns[0];
+                        Status = ReplaceIndexRootValue(DiskVolume, DirectoryFile, IndexName, RootValue, RootLength);
+                    }
+                    delete[] RootValue;
+                }
+            }
+            if (NT_SUCCESS(Status))
+            {
+                ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Path, Level);
+            }
+        }
+        else
+        {
+            Status = ReplaceIndexSeparator(DirectoryFile, IndexName, ViewIndex, RecordSize, AllocationUnit, Path,
+                                           ParentLevel, Parent, Offset, Promoted, PromotedLength, NewVcns[0]);
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        /* These errors come before the write that switches over. After another one the new nodes may be in use. */
+        if (Status == STATUS_DISK_FULL || Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_INSUFFICIENT_RESOURCES)
+        {
+            ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, NewVcns, NewCount);
+            if (GrownWritten)
+            {
+                (void)WriteIndexNode(DiskVolume, DirectoryFile, IndexName, OldVcns[Grown], AllocationUnit, RecordSize,
+                                     Grown == 0 ? Left : Right);
+            }
+            if (Status == STATUS_BUFFER_TOO_SMALL)
+                Status = STATUS_DISK_FULL;
+        }
+        goto Done;
+    }
+
+    if (!InPlace)
+    {
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, OldVcns, 2);
+    }
+    else if (Count == 1)
+    {
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, OldVcns + Small, 1);
+    }
+    else
+    {
+        Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, OldVcns[1 - Grown], AllocationUnit, RecordSize,
+                                Grown == 1 ? NewLeft : NewRight);
+    }
 
 Done:
-    if (Reinsert)
-        NtfsFreePool(Reinsert);
-    delete[] RootBackup;
+    if (Key)
+        NtfsFreePool(Key);
+    if (Middle)
+        NtfsFreePool(Middle);
+    if (Promoted)
+        NtfsFreePool(Promoted);
+    delete[] Buffer;
+    return Status;
+}
+
+/*
+ * Makes sure that the leaf with PathKey keeps a name when it loses one.
+ * Joined is TRUE when the index has changed, which takes one step at a time.
+ * OnlyNode is TRUE when this name is the last one of the whole index.
+ */
+NTSTATUS
+Directory::PrepareIndexLeafRemoval(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ const IndexSearchKey* PathKey,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _Out_ PBOOLEAN Joined,
+    _Out_ PBOOLEAN OnlyNode)
+{
+    const BOOLEAN ViewIndex = PathKey->CollationRule != ATTRDEF_COLLATION_FILENAME;
+    const ULONG RootPrefix = FIELD_OFFSET(IndexRootEx, Header);
+    const ULONG NodeBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
+    PIndexNodeHeader Header;
+    PIndexEntry LastReal, EndEntry;
+    PAttribute RootAttribute;
+    PUCHAR Parent = NULL;
+    PUCHAR Image;
+    ULONGLONG Path[64];
+    ULONG ParentBytes;
+    ULONG PathCount;
+    BOOLEAN ParentHasNames;
+    NTSTATUS Status;
+
+    *Joined = FALSE;
+    *OnlyNode = FALSE;
+    Image = new(PagedPool, TAG_BTREE) UCHAR[RecordSize];
+    if (!Image)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = FindIndexLeafPath(DirectoryFile, IndexName, PathKey, RecordSize, AllocationUnit, Image, Path,
+                               RTL_NUMBER_OF(Path), &PathCount);
+    if (!NT_SUCCESS(Status) || PathCount == 0)
+        goto Done;
+
+    RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+    ParentBytes = RootAttribute->Resident.DataLength;
+    Parent = new(PagedPool, TAG_BTREE) UCHAR[ParentBytes > RecordSize ? ParentBytes : RecordSize];
+    if (!Parent)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    RtlCopyMemory(Parent, GetResidentDataPointer(RootAttribute), ParentBytes);
+    ParentBytes -= RootPrefix;
+    Status = FindTrailingIndexEntries(&reinterpret_cast<PIndexRootEx>(Parent)->Header, ParentBytes, ViewIndex,
+                                      &LastReal, &EndEntry);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    ParentHasNames = LastReal != NULL;
+    *OnlyNode = !ParentHasNames;
+
+    for (ULONG Level = 0; Level < PathCount; Level++)
+    {
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Path[Level], Image);
+        Header = &reinterpret_cast<PIndexBuffer>(Image)->IndexHeader;
+        if (NT_SUCCESS(Status))
+            Status = FindTrailingIndexEntries(Header, NodeBytes, ViewIndex, &LastReal, &EndEntry);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+        if (ParentHasNames && IsLastIndexEntry(Header, LastReal))
+        {
+            *OnlyNode = FALSE;
+            Status = JoinIndexNodes(DirectoryFile, IndexName, ViewIndex, RecordSize, AllocationUnit, Path, Level,
+                                    ParentBytes, Parent, FALSE);
+            *Joined = NT_SUCCESS(Status);
+            goto Done;
+        }
+        ParentHasNames = LastReal != NULL;
+        if (Level + 1 < PathCount && ParentHasNames)
+            *OnlyNode = FALSE;
+        RtlCopyMemory(Parent, Image, RecordSize);
+        ParentBytes = NodeBytes;
+    }
+
+Done:
+    if (!NT_SUCCESS(Status))
+        *OnlyNode = FALSE;
+    delete[] Parent;
+    delete[] Image;
+    return Status;
+}
+
+/*
+ * Without a free place a name of an upper node can only go when the name that
+ * takes its place fits there. This moves it one level down instead, and a
+ * short name up.
+ */
+NTSTATUS
+Directory::MoveIndexSeparatorDown(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ const IndexSearchKey* SearchKey)
+{
+    const ULONG RecordSize = BytesPerIndexRecord(DiskVolume);
+    const ULONG ClusterSize = BytesPerCluster(DiskVolume);
+    const ULONGLONG AllocationUnit = RecordSize < ClusterSize ? DiskVolume->BytesPerSector : ClusterSize;
+    const BOOLEAN ViewIndex = SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME;
+    PAttribute RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+    PIndexNodeHeader Header;
+    PIndexEntry Entry;
+    PUCHAR Parent;
+    ULONGLONG Path[64];
+    ULONGLONG ChildVcn;
+    ULONG HeaderBytes;
+    ULONG Offset;
+    ULONG Level;
+    BOOLEAN Descend;
+    BOOLEAN FoundExact;
+    NTSTATUS Status;
+
+    if (!RootAttribute || RootAttribute->IsNonResident ||
+        RootAttribute->Resident.DataLength < FIELD_OFFSET(IndexRootEx, Header) + sizeof(IndexNodeHeader))
+    {
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+    HeaderBytes = RootAttribute->Resident.DataLength;
+    Parent = new(PagedPool, TAG_BTREE) UCHAR[HeaderBytes > RecordSize ? HeaderBytes : RecordSize];
+    if (!Parent)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(Parent, GetResidentDataPointer(RootAttribute), HeaderBytes);
+    HeaderBytes -= FIELD_OFFSET(IndexRootEx, Header);
+    Header = &reinterpret_cast<PIndexRootEx>(Parent)->Header;
+
+    Status = STATUS_FILE_CORRUPT_ERROR;
+    for (Level = 0; Level < RTL_NUMBER_OF(Path); Level++)
+    {
+        Status = NtfsFindIndexInsertionPoint(DiskVolume, Header, HeaderBytes, SearchKey, &Offset, &ChildVcn, &Descend,
+                                             &FoundExact);
+        if (!NT_SUCCESS(Status))
+            break;
+        Entry = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Header) + Offset);
+        if (FoundExact ? !(Entry->Flags & INDEX_ENTRY_NODE) : !Descend)
+        {
+            Status = STATUS_DISK_FULL;
+            break;
+        }
+        Path[Level] = FoundExact ? *GetSubnodeVCN(Entry) : ChildVcn;
+        if (FoundExact)
+        {
+            Status = JoinIndexNodes(DirectoryFile, IndexName, ViewIndex, RecordSize, AllocationUnit, Path, Level,
+                                    HeaderBytes, Parent, TRUE);
+            break;
+        }
+        Status = ReadIndexNode(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, ChildVcn, Parent);
+        if (!NT_SUCCESS(Status))
+            break;
+        Header = &reinterpret_cast<PIndexBuffer>(Parent)->IndexHeader;
+        HeaderBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
+        Status = STATUS_FILE_CORRUPT_ERROR;
+    }
+    delete[] Parent;
+    return Status;
+}
+
+/* The last name of an index with nodes goes: one write leaves an empty root, and then the nodes are freed. */
+NTSTATUS
+Directory::EmptyIndexRoot(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_reads_(PathCount) const ULONGLONG* Path,
+    _In_ ULONG PathCount)
+{
+    PAttribute RootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+    UCHAR List[FIELD_OFFSET(IndexEntry, IndexStream)] = {};
+    PIndexEntry EndEntry = reinterpret_cast<PIndexEntry>(List);
+    PUCHAR RootValue;
+    ULONG RootLength;
+    NTSTATUS Status;
+
+    if (!RootAttribute || RootAttribute->IsNonResident)
+        return STATUS_FILE_CORRUPT_ERROR;
+    EndEntry->EntryLength = sizeof(List);
+    EndEntry->Flags = INDEX_ENTRY_END;
+    Status = BuildRootValueFromList(reinterpret_cast<PIndexRootEx>(GetResidentDataPointer(RootAttribute)), List,
+                                    sizeof(List), FALSE, &RootValue, &RootLength);
+    if (NT_SUCCESS(Status))
+        Status = ReplaceIndexRootValue(DiskVolume, DirectoryFile, IndexName, RootValue, RootLength);
+    if (NT_SUCCESS(Status))
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, RecordSize, AllocationUnit, Path, PathCount);
     delete[] RootValue;
-    delete[] ParentBackup;
-    delete[] NodeImage;
     return Status;
 }
 
@@ -3791,10 +3843,36 @@ Directory::RemoveIndexEntry(
     _In_ const IndexSearchKey* SearchKey,
     _In_ ULONGLONG FileReference)
 {
+    BOOLEAN Joined;
+    NTSTATUS Status;
+
+    /* Each round that joins nodes leaves fewer of them or names enough in both, so a few rounds do on a sound index. */
+    for (ULONG Round = 0; Round < 256; Round++)
+    {
+        Status = RemoveIndexEntryOnce(DirectoryFile, IndexName, IndexedAttributeType, SearchKey, FileReference,
+                                      &Joined);
+        ASSERT(!Joined || NT_SUCCESS(Status));
+        if (Joined)
+            continue;
+        if (Status != STATUS_DISK_FULL && Status != STATUS_BUFFER_TOO_SMALL)
+            return Status;
+        Status = MoveIndexSeparatorDown(DirectoryFile, IndexName, SearchKey);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return STATUS_FILE_CORRUPT_ERROR;
+}
+
+NTSTATUS
+Directory::RemoveIndexEntryOnce(
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ ULONG IndexedAttributeType,
+    _In_ const IndexSearchKey* SearchKey,
+    _In_ ULONGLONG FileReference,
+    _Out_ PBOOLEAN Joined)
+{
     IndexSearchKey Key = *SearchKey;
-    IndexSearchKey MaxSearchKey;
-    const IndexSearchKey* ReleaseKey = NULL;
-    UNICODE_STRING MaxName;
     PAttribute IndexRootAttribute;
     PIndexRootEx IndexRoot;
     PIndexEntry Matched;
@@ -3803,6 +3881,8 @@ Directory::RemoveIndexEntry(
     PUCHAR NodeImage = NULL;
     PUCHAR RootValue = NULL;
     PUCHAR Scratch = NULL;
+    IndexSubtreeMaximum* Maximum = NULL;
+    PUCHAR MaximumImage = NULL;
     PNtfsLookupSlot Pinned = NULL;
     ULONG MatchOffset;
     ULONG MaxKeyLength = 0;
@@ -3811,19 +3891,19 @@ Directory::RemoveIndexEntry(
     ULONG VisitedCount = 0;
     ULONGLONG ChildVcn;
     ULONGLONG RemovedChild;
+    ULONGLONG ReplacementChild;
     ULONGLONG VisitedVcns[64];
     ULONGLONG AllocationUnit;
     BOOLEAN Descend;
     BOOLEAN FoundExact = FALSE;
     BOOLEAN MatchedInRoot;
     BOOLEAN MatchedInternal;
-    BOOLEAN MaxFound = FALSE;
-    BOOLEAN LeafEmptied = FALSE;
     BOOLEAN EntryCommitted = FALSE;
+    BOOLEAN OnlyNode = FALSE;
     NTSTATUS TimestampStatus;
-    NTSTATUS ReleaseStatus;
     NTSTATUS Status;
 
+    *Joined = FALSE;
     if (!DiskVolume || !DirectoryFile ||
         !DirectoryFile->Header ||
         !DirectoryFile->Data ||
@@ -4033,24 +4113,25 @@ Directory::RemoveIndexEntry(
                 reinterpret_cast<PIndexBuffer>(
                     NodeImage);
 
-            CutEntryInNodeHeader(
-                &NodeBuffer->IndexHeader,
-                MatchOffset,
-                Matched->EntryLength);
-            if (MatchOffset ==
-                    NodeBuffer->IndexHeader.IndexOffset &&
-                (Matched->Flags & INDEX_ENTRY_END))
+            if (MatchOffset == NodeBuffer->IndexHeader.IndexOffset &&
+                (NextIndexEntry(Matched)->Flags & INDEX_ENTRY_END))
             {
-                ReleaseKey = &Key;
+                Status = PrepareIndexLeafRemoval(DirectoryFile, IndexName, &Key, IndexRecordSize, AllocationUnit,
+                                                 Joined, &OnlyNode);
+                if (*Joined || !NT_SUCCESS(Status))
+                    goto Done;
             }
-            Status = WriteIndexNode(
-                DiskVolume,
-                DirectoryFile,
-                IndexName,
-                VisitedVcns[VisitedCount - 1],
-                AllocationUnit,
-                IndexRecordSize,
-                NodeImage);
+            if (OnlyNode)
+            {
+                Status = EmptyIndexRoot(DirectoryFile, IndexName, IndexRecordSize, AllocationUnit, VisitedVcns,
+                                        VisitedCount);
+            }
+            else
+            {
+                CutEntryInNodeHeader(&NodeBuffer->IndexHeader, MatchOffset, Matched->EntryLength);
+                Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, VisitedVcns[VisitedCount - 1],
+                                        AllocationUnit, IndexRecordSize, NodeImage);
+            }
         }
         if (!NT_SUCCESS(Status))
             goto Done;
@@ -4063,54 +4144,52 @@ Directory::RemoveIndexEntry(
      * subtree as the replacement key. A keyless subtree is released
      * whole and the entry simply disappears.
      */
-    Status = RemoveMaxFromSubtree(
-        DiskVolume,
-        DirectoryFile,
-        IndexName,
-        IndexRecordSize,
-        AllocationUnit,
-        RemovedChild,
-        0,
-        SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME,
-        &MaxKey,
-        &MaxKeyLength,
-        &MaxFound,
-        &LeafEmptied);
+    Maximum = new(PagedPool, TAG_BTREE) IndexSubtreeMaximum;
+    MaximumImage = new(PagedPool, TAG_BTREE) UCHAR[IndexRecordSize];
+    if (!Maximum || !MaximumImage)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    Status = FindSubtreeMaximum(DiskVolume, DirectoryFile, IndexName, IndexRecordSize, AllocationUnit, RemovedChild,
+                                SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME, MaximumImage, Maximum,
+                                &MaxKey, &MaxKeyLength);
     if (!NT_SUCCESS(Status))
         goto Done;
-    if (MaxFound)
+    if (!Maximum->Found || Maximum->LeafEmptied)
     {
-        if (LeafEmptied)
+        Status = PrepareIndexLeafRemoval(DirectoryFile, IndexName, &Key, IndexRecordSize, AllocationUnit, Joined,
+                                         &OnlyNode);
+        if (*Joined || !NT_SUCCESS(Status))
+            goto Done;
+        ASSERT(!OnlyNode);
+    }
+    if (Maximum->Found)
+    {
+        Status = CopySubtreePath(DiskVolume, DirectoryFile, IndexName, IndexRecordSize, AllocationUnit,
+                                 SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME, MaximumImage, Maximum,
+                                 &ReplacementChild);
+        if (Status == STATUS_DISK_FULL || Status == STATUS_BUFFER_TOO_SMALL)
         {
-            MakeEntrySearchKey(Key.CollationRule,
-                               MaxKey,
-                               &MaxName,
-                               &MaxSearchKey);
-            MaxSearchKey.CaseSensitive = Key.CaseSensitive;
-            ReleaseKey = &MaxSearchKey;
+            /* Without a free place the key is for a moment in both nodes, and never in none. */
+            NtfsFreePool(MaxKey);
+            MaxKey = NULL;
+            Status = FindSubtreeMaximum(DiskVolume, DirectoryFile, IndexName, IndexRecordSize, AllocationUnit,
+                                        RemovedChild, SearchKey->CollationRule != ATTRDEF_COLLATION_FILENAME,
+                                        MaximumImage, Maximum, &MaxKey, &MaxKeyLength);
+            ReplacementChild = RemovedChild;
         }
+        if (!NT_SUCCESS(Status))
+            goto Done;
         Status = BuildPromotedEntry(
             reinterpret_cast<PUCHAR>(MaxKey),
             MaxKeyLength,
             FALSE,
-            RemovedChild,
+            ReplacementChild,
             &Replacement,
             &ReplacementLength);
         if (!NT_SUCCESS(Status))
             goto Done;
-    }
-    else
-    {
-        Status = ReleaseEndOnlyChain(
-            DiskVolume,
-            DirectoryFile,
-            IndexName,
-            IndexRecordSize,
-            AllocationUnit,
-            RemovedChild);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-        ReleaseKey = &Key;
     }
 
     if (MatchedInRoot)
@@ -4277,28 +4356,27 @@ Directory::RemoveIndexEntry(
             goto Done;
     }
     EntryCommitted = TRUE;
+    {
+        ULONG FirstUnused = 0;
+
+        if (Maximum->Found && Maximum->FreshCount == 0)
+        {
+            FirstUnused = Maximum->ChangedLevel + 1;
+            Status = WriteIndexNode(DiskVolume, DirectoryFile, IndexName, Maximum->Path[Maximum->ChangedLevel],
+                                    AllocationUnit, IndexRecordSize, MaximumImage);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("Index entry was removed but its replacement is still below it too: 0x%lx.\n", Status);
+                FirstUnused = Maximum->PathCount;
+            }
+        }
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, IndexRecordSize, AllocationUnit,
+                          Maximum->Path + FirstUnused, Maximum->PathCount - FirstUnused);
+    }
 
 TouchDirectory:
     if (EntryCommitted)
     {
-        if (ReleaseKey)
-        {
-            ReleaseStatus = ReleaseEmptyIndexNode(
-                DirectoryFile,
-                IndexName,
-                IndexedAttributeType,
-                ReleaseKey,
-                IndexRecordSize,
-                AllocationUnit);
-            if (!NT_SUCCESS(ReleaseStatus))
-            {
-                DPRINT1(
-                    "Index entry was removed but "
-                    "the emptied index buffer was "
-                    "not released: 0x%lx.\n",
-                    ReleaseStatus);
-            }
-        }
         TimestampStatus =
             Key.CollationRule == ATTRDEF_COLLATION_FILENAME
             ? DirectoryFile->TouchDirectory()
@@ -4316,6 +4394,14 @@ TouchDirectory:
 Done:
     if (Pinned)
         DiskVolume->ReleaseLookupSlot(Pinned);
+    if (!EntryCommitted && Maximum && (Status == STATUS_DISK_FULL || Status == STATUS_BUFFER_TOO_SMALL))
+    {
+        /* These come before the write that would link the new nodes, so nothing names them. */
+        ReleaseIndexNodes(DiskVolume, DirectoryFile, IndexName, IndexRecordSize, AllocationUnit, Maximum->Fresh,
+                          Maximum->FreshCount);
+    }
+    delete Maximum;
+    delete[] MaximumImage;
     if (MaxKey)
         NtfsFreePool(MaxKey);
     if (Replacement)

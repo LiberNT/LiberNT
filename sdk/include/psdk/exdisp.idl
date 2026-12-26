@@ -652,7 +652,7 @@ interface IShellWindows : IDispatch
 }
 
 [
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     threading(apartment),
 #endif
     uuid(9ba05972-f6a8-11cf-a442-00a0c90a8f39)
@@ -926,7 +926,7 @@ coclass CScriptErrorList {
     [default] interface IScriptErrorList;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 [
     uuid(60890160-69f0-11d1-b758-00a0c90564fe),
     hidden

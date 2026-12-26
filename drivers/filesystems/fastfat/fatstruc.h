@@ -19,7 +19,7 @@ Abstract:
 
 typedef PVOID PBCB;     //**** Bcb's are now part of the cache module
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __volatile
 #define __volatile volatile
 #endif
@@ -101,13 +101,6 @@ typedef struct _FAT_DATA {
     BOOLEAN AsyncCloseActive:1;
 
     //
-    //  The following BOOLEAN says shutdown has started on FAT.  It
-    //  instructs FspClose to not keep the Vcb resources anymore.
-    //
-
-    BOOLEAN ShutdownStarted:1;
-
-    //
     //  The following flag tells us if we are going to generate LFNs
     //  for valid 8.3 names with extended characters.
     //
@@ -121,6 +114,8 @@ typedef struct _FAT_DATA {
 
     BOOLEAN HighAsync:1;
     BOOLEAN HighDelayed:1;
+
+    volatile LONG ShutdownStarted;
 
 
     //
@@ -1373,7 +1368,7 @@ typedef struct _CCB {
     //  Define a 24bit wide field for Flags, but a UCHAR for Wild Cards Present
     //  since it is used so often.  Line these up on byte boundaries for grins.
     //
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG Flags; // Due to https://developercommunity.visualstudio.com/t/Broken-runtime-checks-with-CL-19293013/1503629
     // Note: the following BOOLEAN will not be packed anyway!
 #else

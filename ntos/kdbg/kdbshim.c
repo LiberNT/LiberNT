@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdb.h"
 #include "kdbpriv.h"
+#include "../kd/kdterminal.h"
 
 /*
  * Inside this file both halves are needed: the names below are what the engine
@@ -125,7 +126,7 @@ KdbgSendPacket(
                 }
                 else
                 {
-                    if (!KdbgPromptActive)
+                    if (!KdbgPromptActive && KdpTerminalHasAnswered())
                     {
                         KdbgPromptActive = TRUE;
                         KbdDisableMouse();
@@ -133,6 +134,8 @@ KdbgSendPacket(
                     }
 
                     KdbPutsN(MessageData->Buffer, MessageData->Length);
+                    if (KdbgPromptActive)
+                        KdpScreenHoldOutput(FALSE);
                 }
             }
 

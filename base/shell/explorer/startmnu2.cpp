@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "starttools.h"
 #include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
@@ -1331,6 +1332,7 @@ public:
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
     CAtlArray<SM2ITEM*> m_RecentExecutables;
+    HINF m_hSystemTools;
     SM2ITEM *m_pCommand;
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
@@ -1402,7 +1404,8 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
-        m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
+        m_hSystemTools(NULL), m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0),
+        m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
@@ -2033,6 +2036,13 @@ public:
         else
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
+            if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
+            {
+                if (!m_hSystemTools)
+                    m_hSystemTools = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+                return m_hSystemTools != INVALID_HANDLE_VALUE &&
+                       StartFindSystemTool(m_hSystemTools, pszQuery, pszPath, cchPath);
+            }
             if (!cch || cch >= cchPath)
                 return FALSE;
         }
@@ -4336,6 +4346,9 @@ public:
         ClearRecentExecutables();
         ClearRecentFiles();
         FreeBuffers();
+        if (m_hSystemTools && m_hSystemTools != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(m_hSystemTools);
+        m_hSystemTools = NULL;
         delete m_pCommand;
         m_pCommand = NULL;
         ClearPinItems();
@@ -4733,6 +4746,13 @@ VOID StartMenu2_Hide(VOID)
 BOOL StartMenu2_IsVisible(VOID)
 {
     return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
+}
+
+VOID StartMenu2_ClearHistory(VOID)
+{
+    SHAddToRecentDocs(SHARD_PIDL, NULL);
+    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ReactOS\\StartMenu2\\RecentApps");
+    /* TODO: clear the jump lists too, as the policy that calls this documents */
 }
 
 VOID StartMenu2_RecordUsage(IN HWND hWnd)

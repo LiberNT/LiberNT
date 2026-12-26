@@ -27,7 +27,9 @@ static const LUID Own = {10, 0}, Other = {11, 0};
 static LUID ShareLuid = Own;
 static BOOL LuidKnown = TRUE, RefreshFails, LockFails;
 static PICTURE SharedPixels, CachedPixels;
-static int Snapshots, LuidQueries, Opens, RefusedOpens, UploadedRows, Locked, Textures, HeapBlocks;
+static int Snapshots, LuidQueries, Opens, RefusedOpens, UploadedRows, Locked, Textures, HeapBlocks, Mapped, Answers;
+static DWM_CHROME_COPY Answer;
+static PICTURE AnswerPixels;
 
 /* An object of any interface: a texture has pixels, a view has the texture it shows. Methods without a role here do nothing. */
 struct FakeObject
@@ -43,7 +45,8 @@ struct FakeObject
 enum { MethodCount = 160 };
 static void *ObjectMethods[MethodCount], *DeviceMethods[MethodCount], *ContextMethods[MethodCount];
 static FakeObject TheDevice = {DeviceMethods, 1}, TheContext = {ContextMethods, 1};
-static FakeObject *BoundSource, *BoundTarget;
+static FakeObject *BoundSource, *BoundBackdrop, *BoundTarget;
+static Constants Uploaded;
 static D3D11_RECT Scissor;
 
 template<class Method> static void SetMethod(void **Methods, Method Slot, void *Function)
@@ -126,6 +129,8 @@ static HRESULT CreateView(FakeObject *Device, FakeObject *Resource, const void *
 
 static HRESULT CreateBuffer(FakeObject *Device, const D3D11_BUFFER_DESC *Desc, const D3D11_SUBRESOURCE_DATA *Initial, FakeObject **Buffer)
 {
+    if (Initial && Desc->ByteWidth == sizeof(Uploaded))
+        memcpy(&Uploaded, Initial->pSysMem, sizeof(Uploaded));
     *Buffer = NewObject(0, 0, NULL);
     return S_OK;
 }
@@ -148,6 +153,16 @@ static void CopyTexture(FakeObject *Context, FakeObject *To, FakeObject *From)
     memcpy(To->Pixels, From->Shared != NULL ? *From->Shared : From->Pixels, sizeof(To->Pixels));
 }
 
+static HRESULT MapTexture(FakeObject *Context, FakeObject *Texture, UINT Subresource, D3D11_MAP Type, UINT Flags, D3D11_MAPPED_SUBRESOURCE *Map)
+{
+    Mapped++;
+    Map->pData = Texture->Pixels;
+    Map->RowPitch = RowPitch;
+    return S_OK;
+}
+
+static void UnmapTexture(FakeObject *Context, FakeObject *Texture, UINT Subresource) { Mapped--; }
+
 static void ClearTarget(FakeObject *Context, FakeObject *Target, const FLOAT *Color)
 {
     ZeroMemory(Target->Shown->Pixels, sizeof(Target->Shown->Pixels));
@@ -156,6 +171,7 @@ static void ClearTarget(FakeObject *Context, FakeObject *Target, const FLOAT *Co
 static void BindSources(FakeObject *Context, UINT Start, UINT Count, FakeObject *const *Views)
 {
     BoundSource = Views[0] != NULL ? Views[0]->Shown : NULL;
+    BoundBackdrop = Count > 1 && Views[1] != NULL ? Views[1]->Shown : NULL;
 }
 
 static void BindTarget(FakeObject *Context, UINT Count, FakeObject *const *Views, void *Depth)
@@ -174,6 +190,114 @@ static void DrawQuad(FakeObject *Context, UINT Vertices, UINT Start)
             BoundTarget->Pixels[y][x] = BoundSource != NULL && BoundSource->Width == Size ? BoundSource->Pixels[y][x] : 0;
 }
 
+static ULONG PipelineDraws;
+
+static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
+{
+    if (PipelineDraws >= ARRAYSIZE(FramePipelines))
+    {
+        HOST_CHECK(FALSE);
+        return;
+    }
+    const auto &Pipeline = FramePipelines[PipelineDraws++];
+    const Constants &Data = Uploaded;
+    const FLOAT W = Data.TargetSize[0], H = Data.TargetSize[1];
+    HOST_CHECK(Vertices == 4 && Start == 0 && Scissor.left == 0 && Scissor.top == 0 &&
+               Scissor.right == 1 && Scissor.bottom == 1 && W > 1 && H > 1);
+    HOST_CHECK(BoundSource && (BoundSource != Fake(State.EmptyTexture.Resource)) == Pipeline.Source);
+    HOST_CHECK(BoundBackdrop && (BoundBackdrop != Fake(State.EmptyTexture.Resource)) == Pipeline.Backdrop);
+    HOST_CHECK(PlainVariant(Pipeline.Program, Data) == Pipeline.Program);
+    if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
+        HOST_CHECK(Data.SampleExtent[0] == 1 && Data.SampleExtent[1] == 1 &&
+                   Data.SampleOrigin[2] == 0.5f / W && Data.SampleOrigin[3] == 0.5f / H);
+    switch (Pipeline.Program)
+    {
+        case DwmShaderSolid:
+            HOST_CHECK(Data.Brush[3] > 0);
+            break;
+        case DwmShaderFilter:
+        case DwmShaderFilterInner:
+        case DwmShaderKawase:
+        {
+            const bool Kawase = Pipeline.Program == DwmShaderKawase;
+            HOST_CHECK(Data.Flags[0] == (Pipeline.Program == DwmShaderFilter));
+            HOST_CHECK(Data.Filter[0] > 0 && (!Kawase || Data.Filter[1] > 0));
+            HOST_CHECK(Data.Filter[2] > 1 && Data.Filter[2] <= ARRAYSIZE(Data.Taps));
+            FLOAT Weight = 0;
+            for (ULONG i = 0; i < ARRAYSIZE(Data.Taps) && i < Data.Filter[2]; ++i)
+                Weight += Kawase ? Data.Taps[i][2] : Data.Taps[i][0] * (i ? 2 : 1);
+            HOST_CHECK(fabsf(Weight - 1.0f) < 1e-5f);
+            break;
+        }
+        case DwmShaderProgressive:
+        {
+            LONG First, End;
+            HOST_CHECK(Data.Extra[0] == H && Data.CaptureRect[1] == 0);
+            DwmProgressiveLayerRows((ULONG)Data.Extra[2], (LONG)H, Data.Extra[1] != 0, &First, &End);
+            HOST_CHECK(First == 0 && End > 0);
+            break;
+        }
+        case DwmShaderVisual:
+            HOST_CHECK(Data.WorldMatrix[0] == 1 && Data.WorldMatrix[5] == 1 && Data.WorldMatrix[15] == 1);
+            HOST_CHECK(Data.SourceSize[0] == W && Data.SourceSize[1] == H && Data.SourceSize[2] > 0);
+            HOST_CHECK(Data.Flags[0] == (Pipeline.Source ? 0 : 2) && Data.Flags[2] == Pipeline.Backdrop);
+            if (Pipeline.Source)
+                HOST_CHECK(Data.SourceScale[0] == 1 && Data.SourceScale[1] == 1 && Data.Extra[3] == 1);
+            else if (Pipeline.Backdrop)
+                HOST_CHECK(Data.ClientRect[2] == W && Data.ClientRect[3] == H && Data.Extra[1] == 1);
+            else
+                HOST_CHECK(Data.Brush[3] > 0);
+            break;
+        case DwmShaderBackdrop:
+        case DwmShaderBackdropPlain:
+            HOST_CHECK(Data.ClientRect[0] == W / 2 && Data.ClientRect[1] == H / 2 &&
+                       Data.ClientRect[2] == W / 2 && Data.ClientRect[3] == H / 2);
+            HOST_CHECK(Data.SourceSize[2] * Data.Extra[3] > 0);
+            if (Pipeline.Source)
+                HOST_CHECK(Data.CaptureRect[2] == 1 / W && Data.CaptureRect[3] == 1 / H);
+            else
+                HOST_CHECK(Data.Brush[3] == 1);
+            break;
+        case DwmShaderBorder:
+        case DwmShaderChrome:
+            HOST_CHECK(Data.ClientRect[2] == W && Data.ClientRect[3] == H && Data.SourceSize[2] > 0);
+            if (Pipeline.Program == DwmShaderBorder)
+                HOST_CHECK(Data.Brush[3] > 0 && Data.SourceSize[3] == 0);
+            break;
+        case DwmShaderShadow:
+            HOST_CHECK(BoundSource && BoundSource->Height == 2 && BoundSource->Width >= max(W, H));
+            break;
+        case DwmShaderPointerSprite:
+            break;
+        default:
+            HOST_CHECK_MSG(Data.SourceSize[2] > 0, "shader %u has zero opacity", Pipeline.Program);
+            break;
+    }
+}
+
+static HRESULT CompleteQuery(FakeObject *Context, void *Query, void *Data, UINT Bytes, UINT Flags)
+{
+    if (!Data || Bytes != sizeof(BOOL))
+        return E_INVALIDARG;
+    *(BOOL *)Data = TRUE;
+    return S_OK;
+}
+
+static void TestFramePipelines(void)
+{
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)CheckPipeline);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)CompleteQuery);
+    State.InvertBlend = (ID3D11BlendState *)&TheDevice;
+    HOST_CHECK(DrawFramePipelines() && !State.WorkPending);
+    HOST_CHECK(PipelineDraws == ARRAYSIZE(FramePipelines));
+    for (const auto &Pipeline : FramePipelines)
+        HOST_CHECK_MSG(State.Drawn[Pipeline.Program][Pipeline.Blend][Pipeline.Exact],
+                       "missed shader %u blend %u exact %d", Pipeline.Program, Pipeline.Blend, Pipeline.Exact);
+    State.InvertBlend = NULL;
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)Nothing);
+}
+
 static void SetMethods(void)
 {
     for (int Index = 0; Index < MethodCount; Index++)
@@ -188,6 +312,8 @@ static void SetMethods(void)
     SetMethod(DeviceMethods, &ID3D11Device::OpenSharedResource, (void *)OpenShared);
     SetMethod(ContextMethods, &ID3D11DeviceContext::UpdateSubresource, (void *)Upload);
     SetMethod(ContextMethods, &ID3D11DeviceContext::CopyResource, (void *)CopyTexture);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Map, (void *)MapTexture);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Unmap, (void *)UnmapTexture);
     SetMethod(ContextMethods, &ID3D11DeviceContext::ClearRenderTargetView, (void *)ClearTarget);
     SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShaderResources, (void *)BindSources);
     SetMethod(ContextMethods, &ID3D11DeviceContext::OMSetRenderTargets, (void *)BindTarget);
@@ -268,10 +394,24 @@ NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *Lock)
 
 NTSTATUS APIENTRY D3DKMTUnlock(const D3DKMT_UNLOCK *Unlock) { Locked--; return STATUS_SUCCESS; }
 
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+{
+    HOST_CHECK(Routine == DWM_ROUTINE_CHROME);
+    Answers++;
+    Answer = *(const DWM_CHROME_COPY *)Param;
+    if (Answer.Pixels != 0)
+        memcpy(AnswerPixels, (const void *)(ULONG_PTR)Answer.Pixels, sizeof(AnswerPixels));
+    return STATUS_SUCCESS;
+}
+
 HANDLE WINAPI GetProcessHeap(void) { return &TheDevice; }
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes) { HeapBlocks++; return calloc(1, Bytes); }
 BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { HeapBlocks--; free(Block); return TRUE; }
 VOID WINAPI OutputDebugStringA(LPCSTR Text) { }
+DWORD WINAPI GetTickCount(void) { return 0; }
+BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *Value) { Value->QuadPart = 1000; return TRUE; }
+BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *Value) { Value->QuadPart = 0; return TRUE; }
+void DwmPresentTraceGpuWait(DPT_SCOPE Scope, DWM_GPU_WAIT_TIMING *Timing, BOOL Complete) { }
 void DwmGpuLog(const char *Text) { }
 LONG DwmPublishLatePipelines(HKEY Root, DWORD Count) { return 0; }
 void DwmBackdropNotifyWallpaperUpdated(ULONG Color) { }
@@ -466,6 +606,70 @@ static void TestClient(const char *Case, DWM_WIN *Window, ULONG LayerFlags, ULON
     Window->LayerFlags = Window->AnimFlags = 0;
 }
 
+enum ANSWER { NoAnswer, NoPicture, Picture };
+
+/* An application reads the window's pixels, as dwm.c asks for them before it draws a frame */
+static void Read(const char *Case, const DWM_WIN *Window, BOOL Client, ANSWER Expected)
+{
+    int TexturesBefore = Textures;
+    static ULONGLONG Request;
+
+    Answers = 0;
+    Answer = {};
+    ZeroMemory(AnswerPixels, sizeof(AnswerPixels));
+    State.WorkPending = FALSE;
+    BOOL Answered = DwmGpuComposeReadChrome(Window, ++Request, Client, 0, 0);
+    HOST_CHECK_MSG(Answered == (Expected != NoAnswer), "%s: result %d", Case, Answered);
+    HOST_CHECK_MSG(Answers == (Expected != NoAnswer), "%s: %d answers", Case, Answers);
+    HOST_CHECK_MSG(Expected == NoAnswer || Answer.Request == Request, "%s: the answer is for request %llu", Case, Answer.Request);
+    HOST_CHECK_MSG((Answer.Pixels != 0) == (Expected == Picture), "%s: %s picture", Case, Answer.Pixels ? "a" : "no");
+    HOST_CHECK_MSG(Expected != Picture || !Client || !memcmp(AnswerPixels, SharedPixels, sizeof(AnswerPixels)), "%s: another picture", Case);
+    HOST_CHECK_MSG(Textures == TexturesBefore && Mapped == 0 && Locked <= 1, "%s: %d textures, %d maps and %d locks left", Case,
+                   Textures - TexturesBefore, Mapped, Locked);
+}
+
+static void TestRead(DWM_WIN *Window)
+{
+    Window->DxUpdateId++;
+    Publish(Window, 2000, 0, Size);
+    Draw("read", Window);
+    Read("read of the shown picture", Window, TRUE, Picture);
+
+    Window->DxUpdateId++;
+    Publish(Window, 2001, 0, Size);
+    LockFails = TRUE;
+    Read("read of a late picture", Window, TRUE, NoAnswer);
+    Repeated("frame after the read of a late picture", Window);
+    Read("read of a picture that is still late", Window, TRUE, NoAnswer);
+    LockFails = FALSE;
+    Read("read once the late picture is there", Window, TRUE, Picture);
+    Draw("frame once the late picture is there", Window);
+
+    Window->DxUpdateId++;
+    Publish(Window, 2002, 0, Size);
+    LockFails = TRUE;
+    Repeated("frame of a late picture", Window);
+    Window->ChromeFlags = DWM_CHROME_DWM_CAPTION;
+    Read("read of the caption over a late picture", Window, FALSE, Picture);
+    Window->ChromeFlags = 0;
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "a picture that never comes stops the desktop");
+    Read("read of a picture that never comes", Window, TRUE, NoPicture);
+    Read("second read of a picture that never comes", Window, TRUE, NoPicture);
+    LockFails = FALSE;
+    Read("read after the failure", Window, TRUE, Picture);
+    Draw("frame after the failure", Window);
+
+    Window->DxAdapterLuid = Own;
+    ShareLuid = Other;
+    Window->DxGlobalShare++;
+    Window->DxUpdateId++;
+    Read("read of a picture the device refuses", Window, TRUE, NoPicture);
+    RefusedOpens = 0;
+    Window->DxGlobalShare--;
+    ShareLuid = Own;
+    Window->DxAdapterLuid = Other;
+}
+
 int main(void)
 {
     DWM_WIN Window = {};
@@ -474,9 +678,10 @@ int main(void)
     State.Device = (ID3D11Device *)&TheDevice;
     State.Context = (ID3D11DeviceContext *)&TheContext;
     State.AdapterLuid = Own;
-    State.Active = TRUE;
     State.Width = State.Height = Size;
     HOST_CHECK(CreateTexture(State.Canvas, Size, Size, TRUE) && CreateTexture(State.EmptyTexture, 1, 1, FALSE));
+    TestFramePipelines();
+    State.Active = TRUE;
     HOST_CHECK_MSG(DwmGpuComposeAbort() == DWM_GPU_FAILED, "a failed frame is repeated without a reason");
 
     Window.SurfaceId = 3;
@@ -499,6 +704,7 @@ int main(void)
     TestClient("client", &Window, 0, 0);
     TestClient("client of a shaped window", &Window, DWM_WINDOW_SHAPED, 0);
     TestClient("client in an animation", &Window, 0, DWM_ANIM_RESTORE);
+    TestRead(&Window);
     Window.DxGlobalShare = 0;
 
     Recreate(&Window, 100, Other);

@@ -9,6 +9,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wine/test.h>
+#include "software_adapter.h"
 
 #define DROP(p) do { if (p) { (p)->Release(); (p) = NULL; } } while (0)
 #define BLOCKS 8
@@ -56,6 +57,8 @@ static const BYTE Ends[][2] =
     { 5, 5 }, { 130, 130 }, { 250, 3 }, { 3, 250 }, { 60, 61 }, { 61, 60 }, { 140, 150 }, { 150, 140 },
 };
 
+static BOOL Software;
+
 static UINT Random(UINT &State)
 {
     State = State * 1103515245 + 12345;
@@ -74,6 +77,8 @@ static void MakeRamp(BYTE *Block, UINT Pair, BOOL Signed, double Absolute, UINT 
     const BYTE *End = Ends[Pair % ARRAYSIZE(Ends)];
     const int First = Signed ? (signed char)End[0] : End[0], Second = Signed ? (signed char)End[1] : End[1];
     const double Scale = Signed ? 127 : 255;
+    /* -128 and -127 are both -1: hardware compares the values, the software adapter the bytes. */
+    const BOOL Eight = Software || !Signed ? First > Second : max(First, -127) > max(Second, -127);
     const double A = max(First / Scale, -1.0), B = max(Second / Scale, -1.0);
     ULONGLONG Codes = 0;
 
@@ -87,7 +92,7 @@ static void MakeRamp(BYTE *Block, UINT Pair, BOOL Signed, double Absolute, UINT 
         Codes |= (ULONGLONG)Code << (Index * 3);
         if (Code < 2)
             Value = Code ? B : A;
-        else if (First > Second)
+        else if (Eight)
             Value = ((8 - Code) * A + (Code - 1) * B) / 7;
         else if (Code < 6)
             Value = ((6 - Code) * A + (Code - 1) * B) / 5;
@@ -272,6 +277,7 @@ START_TEST(block_precision)
     ok(Hr == S_OK, "device: %#lx\n", Hr);
     if (FAILED(Hr))
         return;
+    Software = IsSoftwareDevice(Device);
     Hr = D3DCompile(Source, sizeof(Source) - 1, NULL, NULL, NULL, "cs", "cs_5_0", 0, 0, &Code, NULL);
     ok(Hr == S_OK, "compile: %#lx\n", Hr);
     if (Code)

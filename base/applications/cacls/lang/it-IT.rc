@@ -4,13 +4,19 @@ STRINGTABLE
 BEGIN
     IDS_HELP "Visualizza o modifica le liste di controllo di accesso ai file.\n\
 (access control lists ACLs)\n\n\
-CACLS nomefile [/T] [/E] [/C] [/G utente:perm [...]] [/R utente [...]]\n\
+CACLS nomefile [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G utente:perm [...]] [/R utente [...]]\n\
                [/P utente:perm [...]] [/D utente [...]]\n\
    nomefile        Visualizza ACLs.\n\
    /T              Modifica la ACLs dei file specificati nella\n\
                    cartella corrente e in tutte le sottocartelle.\n\
    /E              Modifica ACL invece di sostituirla.\n\
    /C              Prosegue in caso di errori di accesso negato.\n\
+   /M              Opera sui volumi montati in cartelle.\n\
+   /L              Opera sul collegamento simbolico stesso, non sulla destinazione.\n\
+   /S              Visualizza gli ACL come stringhe SDDL.\n\
+   /S:SDDL         Sostituisce gli ACL con quello della stringa SDDL\n\
+                   (non insieme a /E, /G, /R, /P, /D).\n\
    /G utente:perm  Assegna i diritti di accesso per l'utente specificato.\n\
                    Perm vale: R  Lettura\n\
                               W  Scrittura\n\
@@ -32,16 +38,18 @@ Abbreviazioni:\n\
    OI - Oggetto eredita.\n\
         ACE verrà ereditato dai file.\n\
    IO - Solo eredi.\n\
-        ACE non è applicato ai file/cartelle correnti.\n"
+        ACE non è applicato ai file/cartelle correnti.\n\
+   NP - Nessuna propagazione.\n\
+        Solo i figli diretti ereditano l'ACE.\n\
+   ID - Ereditato.\n\
+        L'ACE proviene dalla directory superiore.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -70,4 +78,12 @@ Abbreviazioni:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Dominio dell'account non trovato>"
+    IDS_NO_ACL "Nessuna autorizzazione impostata. Tutti gli utenti hanno il controllo completo."
+    IDS_PROCESSED_FILE "file elaborato: "
+    IDS_PROCESSED_DIR "directory elaborata: "
+    IDS_ARE_YOU_SURE "Continuare (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Argomenti non validi."
 END

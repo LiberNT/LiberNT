@@ -65,27 +65,42 @@ CheckCommand(HKEY Root, PCWSTR Key)
     ok(GetFileAttributesW(Program) != INVALID_FILE_ATTRIBUTES, "%ls: \"%ls\" is missing\n", Key, Program);
 }
 
+static BOOL
+IsFolder(PCWSTR Value, PCWSTR Program)
+{
+    WCHAR Folder[MAX_PATH];
+
+    StringCchCopyW(Folder, ARRAYSIZE(Folder), Program);
+    PathRemoveFileSpecW(Folder);
+    StringCchCatW(Folder, ARRAYSIZE(Folder), L";");
+    return !_wcsicmp(Value, Folder);
+}
+
 START_TEST(Registration)
 {
-    WCHAR Value[MAX_PATH * 2], Folder[MAX_PATH], Expected[MAX_PATH];
+    WCHAR Value[MAX_PATH * 2], Expected[MAX_PATH], Native[MAX_PATH];
     DWORD Size = ARRAYSIZE(Value);
+    BOOL IsWow64 = FALSE;
     HRESULT hr;
 
     ok(ExpandEnvironmentStringsW(L"%ProgramFiles%\\Internet Explorer\\iexplore.exe", Expected, ARRAYSIZE(Expected)),
        "ExpandEnvironmentStrings failed\n");
     ok(GetFileAttributesW(Expected) != INVALID_FILE_ATTRIBUTES, "\"%ls\" is missing\n", Expected);
 
+    /* Windows 11 gives a WoW64 process the native folder in App Paths */
+    StringCchCopyW(Native, ARRAYSIZE(Native), Expected);
+    if (IsWow64Process(GetCurrentProcess(), &IsWow64) && IsWow64)
+        ExpandEnvironmentStringsW(L"%ProgramW6432%\\Internet Explorer\\iexplore.exe", Native, ARRAYSIZE(Native));
+
     ok(ReadValue(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\IEXPLORE.EXE", NULL, Value,
                  ARRAYSIZE(Value)),
        "App Paths has no IEXPLORE.EXE\n");
-    ok(!_wcsicmp(Value, Expected), "App Paths points to \"%ls\", expected \"%ls\"\n", Value, Expected);
+    ok(!_wcsicmp(Value, Expected) || !_wcsicmp(Value, Native), "App Paths points to \"%ls\", expected \"%ls\"\n", Value, Expected);
     ok(ReadValue(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\IEXPLORE.EXE", L"Path",
                  Value, ARRAYSIZE(Value)),
        "App Paths has no Path for IEXPLORE.EXE\n");
-    StringCchCopyW(Folder, ARRAYSIZE(Folder), Expected);
-    PathRemoveFileSpecW(Folder);
-    StringCchCatW(Folder, ARRAYSIZE(Folder), L";");
-    ok(!_wcsicmp(Value, Folder), "App Paths Path is \"%ls\", expected \"%ls\"\n", Value, Folder);
+    ok(IsFolder(Value, Expected) || IsFolder(Value, Native), "App Paths Path is \"%ls\", expected the folder of \"%ls\"\n",
+       Value, Expected);
 
     CheckCommand(HKEY_CLASSES_ROOT, L"IE.HTTP\\shell\\open\\command");
     CheckCommand(HKEY_CLASSES_ROOT, L"IE.HTTPS\\shell\\open\\command");

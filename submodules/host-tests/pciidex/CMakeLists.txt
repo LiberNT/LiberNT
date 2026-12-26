@@ -8,3 +8,5 @@ set(PCIIDEX ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/ide/pciidex)
 host_c_test(NAME pciidex.set_transfer_mode SOURCE t_set_transfer_mode.c COMPONENT pciidex)
 host_c_test(NAME pciidex.ahci_polling_detach SOURCE t_ahci_polling_detach.c COMPONENT pciidex
     SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/chipset/ahci_hw.c LIBS pthread TIMEOUT 20)
+host_c_test(NAME pciidex.pata_polling_abort SOURCE t_pata_polling_abort.c COMPONENT pciidex
+    SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/chipset/ahci_hw.c)

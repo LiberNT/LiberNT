@@ -3,13 +3,12 @@ Signature = "$Windows NT$"
 
 [Apps.amd64]
 FFmpeg.amd64
-LLVMpipe.amd64
 ICU.amd64
 ICU.x86
+PowerShell.x64
 VCRedist.x64
 VCRedist.x86
 WineMono.x86
-NETFramework.x64
 Chrome.x64
 Firefox.x64
 Steam.x64
@@ -17,9 +16,9 @@ GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
-LLVMpipe.arm64
 ICU.arm64
 ICU.x86
+PowerShell.arm64
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
@@ -32,6 +31,7 @@ GJI.x64
 
 [Apps.x86]
 ICU.x86
+PowerShell.x86
 VCRedist.x86
 WineMono.x86
 Chrome.x86
@@ -43,6 +43,7 @@ Name = "Microsoft Visual C++ Redistributable (x64)"
 Url = "https://aka.ms/vc14/vc_redist.x64.exe"
 File = "vc_redist.x64.exe"
 Type = "exe"
+Terms = "vcredist.rtf"
 Space = 62
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
@@ -54,6 +55,7 @@ Name = "Microsoft Visual C++ Redistributable (x86)"
 Url = "https://aka.ms/vc14/vc_redist.x86.exe"
 File = "vc_redist.x86.exe"
 Type = "exe"
+Terms = "vcredist.rtf"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
@@ -79,18 +81,7 @@ Sha256 = "b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f"
 Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
 
 [NETFramework.x64]
-Name = "Microsoft .NET Framework 4.8 (needs Windows license)"
-Url = "https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe"
-File = "NDP48-x86-x64-AllOS-ENU.exe"
-Type = "msi"
-Extract = "/q /x:"
-Package = "netfx_Full_x64.msi"
-WindowsLicense = "eula.rtf"
-Preselected = no
-Space = 3300
-Sha256 = "0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40"
 Detect = "%10%\Microsoft.NET\Framework64\v4.0.30319\clr.dll", "%10%\Microsoft.NET\Framework64\v4.0.30319\mscoreei.dll"
-Removes = "{DE624609-C6B5-486A-9274-EF0B854F6BC5}", "{DF105CC2-8FA2-4367-B1D3-95C63C0941FC}"
 
 [FFmpeg.amd64]
 Name = "FFmpeg codecs for H.264 and AAC (x64)"
@@ -110,26 +101,6 @@ Space = 10
 Sha256 = "bd5e871ca61186a13684e4e0970720b7fd928f6e5236cbc11d6a9f2fca0bf7aa"
 Detect = "%11%\avcodec-62.dll"
 
-[LLVMpipe.amd64]
-Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (x64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-5/libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
-Type = "msi"
-Space = 535
-Sha256 = "49f722e9c09e25487a7f20f702c053971b1e73960bd87174cbe92b2969bef5d2"
-Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
-SoftwareGraphics = yes
-
-[LLVMpipe.arm64]
-Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
-Type = "msi"
-Space = 575
-Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
-Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
-SoftwareGraphics = yes
-
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-amd64.msi"
@@ -138,6 +109,7 @@ Type = "msi"
 Space = 100
 Sha256 = "7f99053d78c36513efac3df8bc67912e26b0f73bdc74f226cd84a37c6417c2d0"
 Detect = "%10%\3rdParty\ICU-LICENSE"
+DetectFileVersion = "%11%\icu.dll", 72
 
 [ICU.arm64]
 Name = "ICU Unicode support for .NET and Qt programs (ARM64)"
@@ -147,6 +119,7 @@ Type = "msi"
 Space = 100
 Sha256 = "4d4a8f40b28a75d89f04c15ab3dc1cc7f773f25881bf50e0d3871917e8f1d71e"
 Detect = "%10%\3rdParty\ICU-LICENSE"
+DetectFileVersion = "%11%\icu.dll", 72
 
 [ICU.x86]
 Name = "ICU Unicode support for .NET and Qt programs (x86)"
@@ -156,6 +129,40 @@ Type = "msi"
 Space = 100
 Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
+DetectFileVersion = "%16425%\icu.dll", 72
+
+[PowerShell.x64]
+Name = "PowerShell 7 (x64)"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi"
+File = "PowerShell-7.6.11-win-x64.msi"
+Type = "msi"
+Space = 640
+Sha256 = "630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87"
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383 USE_MU=0 ENABLE_MU=0"
+Requires = ICU.amd64
+Detect = "%16422%\PowerShell\7\pwsh.exe"
+
+[PowerShell.arm64]
+Name = "PowerShell 7 (ARM64)"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-arm64.msi"
+File = "PowerShell-7.6.11-win-arm64.msi"
+Type = "msi"
+Space = 640
+Sha256 = "acb5b9c62d4ee060a62421e6fb1e862707a34ae1e850f989691f0fc3477aa72b"
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383 USE_MU=0 ENABLE_MU=0"
+Requires = ICU.arm64
+Detect = "%16422%\PowerShell\7\pwsh.exe"
+
+[PowerShell.x86]
+Name = "PowerShell 7 (x86)"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x86.msi"
+File = "PowerShell-7.6.11-win-x86.msi"
+Type = "msi"
+Space = 600
+Sha256 = "adcc6560d7367c7c09880d1e41856859785edffcf3f9f5cd39985bfda74401d6"
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383 USE_MU=0 ENABLE_MU=0"
+Requires = ICU.x86
+Detect = "%16422%\PowerShell\7\pwsh.exe"
 
 [VCRedist.arm64]
 DetectVCRuntime = arm64
@@ -163,6 +170,7 @@ Name = "Microsoft Visual C++ Redistributable (ARM64)"
 Url = "https://aka.ms/vc14/vc_redist.arm64.exe"
 File = "vc_redist.arm64.exe"
 Type = "exe"
+Terms = "vcredist.rtf"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"

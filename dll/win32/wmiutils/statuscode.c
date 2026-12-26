@@ -92,6 +92,11 @@ static HRESULT WINAPI status_code_GetErrorCodeText(
     LONG flags,
     BSTR *text )
 {
+#ifdef __LIBERNT__
+    TRACE("%p, %#lx, %#lx, %#lx, %p\n", iface, res, lcid, flags, text);
+
+    return WmiStatusText(res, lcid, flags, text);
+#else
     WCHAR msg[32];
 
     FIXME("%p, %#lx, %#lx, %#lx, %p\n", iface, res, lcid, flags, text);
@@ -99,6 +104,7 @@ static HRESULT WINAPI status_code_GetErrorCodeText(
     swprintf(msg, ARRAY_SIZE(msg), L"Error code: 0x%08x", res);
     *text = SysAllocString(msg);
     return WBEM_S_NO_ERROR;
+#endif
 }
 
 static HRESULT WINAPI status_code_GetFacilityCodeText(
@@ -108,6 +114,11 @@ static HRESULT WINAPI status_code_GetFacilityCodeText(
     LONG flags,
     BSTR *text )
 {
+#ifdef __LIBERNT__
+    TRACE("%p, %#lx, %#lx, %#lx, %p\n", iface, res, lcid, flags, text);
+
+    return WmiFacilityText(res, lcid, flags, text);
+#else
     WCHAR msg[32];
 
     FIXME("%p, %#lx, %#lx, %#lx, %p\n", iface, res, lcid, flags, text);
@@ -115,6 +126,7 @@ static HRESULT WINAPI status_code_GetFacilityCodeText(
     swprintf(msg, ARRAY_SIZE(msg), L"Facility code: 0x%08x", res);
     *text = SysAllocString(msg);
     return WBEM_S_NO_ERROR;
+#endif
 }
 
 static const struct IWbemStatusCodeTextVtbl status_code_vtbl =

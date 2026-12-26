@@ -19,6 +19,7 @@ typedef struct _TIMEZONE_ENTRY
     WCHAR Description[128]; /* 'Display' */
     WCHAR StandardName[33]; /* 'Std' */
     WCHAR DaylightName[33]; /* 'Dlt' */
+    WCHAR KeyName[128];
     REG_TZI_FORMAT TimezoneInfo; /* 'TZI' */
 } TIMEZONE_ENTRY, *PTIMEZONE_ENTRY;
 
@@ -113,6 +114,7 @@ GetLargerTimeZoneEntry(
 static LONG
 RetrieveTimeZone(
     IN HKEY hZoneKey,
+    IN PCWSTR KeyName,
     IN PVOID Context)
 {
     LONG lError;
@@ -126,6 +128,12 @@ RetrieveTimeZone(
     if (Entry == NULL)
     {
         return ERROR_NOT_ENOUGH_MEMORY;
+    }
+
+    if (FAILED(StringCchCopyW(Entry->KeyName, ARRAYSIZE(Entry->KeyName), KeyName)))
+    {
+        HeapFree(GetProcessHeap(), 0, Entry);
+        return ERROR_INVALID_DATA;
     }
 
     DescriptionSize  = sizeof(Entry->Description);
@@ -221,11 +229,17 @@ DestroyTimeZoneList(VOID)
 static VOID
 ShowTimeZoneList(HWND hwnd)
 {
+    DYNAMIC_TIME_ZONE_INFORMATION DynamicInfo;
     TIME_ZONE_INFORMATION TimeZoneInfo;
     PTIMEZONE_ENTRY Entry;
     DWORD dwCount;
     DWORD dwIndex = 0;
+    DWORD dwKeyIndex = CB_ERR;
+    BOOL bHasKey;
     BOOL bFound = FALSE;
+
+    bHasKey = GetDynamicTimeZoneInformation(&DynamicInfo) != TIME_ZONE_ID_INVALID &&
+              DynamicInfo.TimeZoneKeyName[0] != UNICODE_NULL;
 
     if (GetTimeZoneInformation(&TimeZoneInfo) == TIME_ZONE_ID_INVALID)
     {
@@ -241,6 +255,9 @@ ShowTimeZoneList(HWND hwnd)
                                (LPARAM)Entry->Description);
         if (dwCount == CB_ERR || dwCount == CB_ERRSPACE)
             continue;
+
+        if (bHasKey && !_wcsicmp(Entry->KeyName, DynamicInfo.TimeZoneKeyName))
+            dwKeyIndex = dwCount;
 
         /* If the time-zone was found in the list, skip the tests */
         if (bFound)
@@ -272,39 +289,71 @@ ShowTimeZoneList(HWND hwnd)
 
     SendMessageW(hwnd,
                  CB_SETCURSEL,
-                 (WPARAM)dwIndex,
+                 (WPARAM)(dwKeyIndex == CB_ERR ? dwIndex : dwKeyIndex),
                  0);
 }
 
 
-static VOID
-SetLocalTimeZone(HWND hwnd)
+static BOOL
+ApplyDynamicTimeZone(const DYNAMIC_TIME_ZONE_INFORMATION *TimeZoneInformation)
 {
-    TIME_ZONE_INFORMATION TimeZoneInformation;
+    TOKEN_PRIVILEGES Privileges, Previous;
+    DWORD Size;
+    HANDLE Token;
+    BOOL Applied = FALSE;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &Token))
+        return FALSE;
+
+    Privileges.PrivilegeCount = 1;
+    Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(NULL, SE_TIME_ZONE_NAME, &Privileges.Privileges[0].Luid) &&
+        AdjustTokenPrivileges(Token, FALSE, &Privileges, sizeof(Previous), &Previous, &Size) &&
+        GetLastError() == ERROR_SUCCESS)
+    {
+        Applied = SetDynamicTimeZoneInformation(TimeZoneInformation);
+        if (Previous.PrivilegeCount)
+            AdjustTokenPrivileges(Token, FALSE, &Previous, 0, NULL, NULL);
+    }
+
+    CloseHandle(Token);
+    return Applied;
+}
+
+static BOOL
+SetLocalTimeZone(HWND hwnd, BOOL bAutoDaylight)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION TimeZoneInformation = { 0 };
     PTIMEZONE_ENTRY Entry;
 
     Entry = GetSelectedTimeZoneEntry(hwnd);
     if (Entry == NULL)
-        return;
+        return FALSE;
 
     wcscpy(TimeZoneInformation.StandardName,
            Entry->StandardName);
     wcscpy(TimeZoneInformation.DaylightName,
            Entry->DaylightName);
+    wcscpy(TimeZoneInformation.TimeZoneKeyName,
+           Entry->KeyName);
 
     TimeZoneInformation.Bias = Entry->TimezoneInfo.Bias;
     TimeZoneInformation.StandardBias = Entry->TimezoneInfo.StandardBias;
     TimeZoneInformation.DaylightBias = Entry->TimezoneInfo.DaylightBias;
 
-    memcpy(&TimeZoneInformation.StandardDate,
-           &Entry->TimezoneInfo.StandardDate,
-           sizeof(SYSTEMTIME));
-    memcpy(&TimeZoneInformation.DaylightDate,
-           &Entry->TimezoneInfo.DaylightDate,
-           sizeof(SYSTEMTIME));
+    TimeZoneInformation.DynamicDaylightTimeDisabled = HasDaylightSaving(Entry) && !bAutoDaylight;
+    if (!TimeZoneInformation.DynamicDaylightTimeDisabled)
+    {
+        TimeZoneInformation.StandardDate = Entry->TimezoneInfo.StandardDate;
+        TimeZoneInformation.DaylightDate = Entry->TimezoneInfo.DaylightDate;
+    }
+    else
+    {
+        TimeZoneInformation.DaylightBias = TimeZoneInformation.StandardBias;
+        wcscpy(TimeZoneInformation.DaylightName, TimeZoneInformation.StandardName);
+    }
 
-    /* Set time zone information */
-    SetTimeZoneInformation(&TimeZoneInformation);
+    return ApplyDynamicTimeZone(&TimeZoneInformation);
 }
 
 
@@ -387,10 +436,11 @@ TimeZonePageProc(HWND hwndDlg,
             {
                 case PSN_APPLY:
                 {
-                    SetAutoDaylight(SendDlgItemMessage(hwndDlg, IDC_AUTODAYLIGHT,
-                                                       BM_GETCHECK, 0, 0) != BST_UNCHECKED);
-                    SetLocalTimeZone(GetDlgItem(hwndDlg, IDC_TIMEZONELIST));
-                    SetWindowLongPtr(hwndDlg, DWLP_MSGRESULT, PSNRET_NOERROR);
+                    BOOL bAutoDaylight = IsDlgButtonChecked(hwndDlg, IDC_AUTODAYLIGHT) == BST_CHECKED;
+                    BOOL bApplied = SetLocalTimeZone(GetDlgItem(hwndDlg, IDC_TIMEZONELIST), bAutoDaylight);
+
+                    SetWindowLongPtr(hwndDlg, DWLP_MSGRESULT,
+                                     bApplied ? PSNRET_NOERROR : PSNRET_INVALID_NOCHANGEPAGE);
                     return TRUE;
                 }
 

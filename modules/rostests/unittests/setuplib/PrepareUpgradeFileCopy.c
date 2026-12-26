@@ -56,6 +56,12 @@ static const PCSTR TestSif =
     "[SystemTrees.Preserve]\r\n"
     "\"Windows\\keep.ini\" = 1\r\n"
     "\"Windows\\fresh.ini\" = 1\r\n"
+    "\"Windows\\package.dll\" = 1, \"3rdParty\\package-license\"\r\n"
+    "\"Windows\\unowned.dll\" = 1, \"3rdParty\\missing-license\"\r\n"
+    "\"Windows\\directory-marker.dll\" = 1, \"3rdParty\\directory-license\"\r\n"
+    "\"Windows\\missing-payload.dll\" = 1, \"3rdParty\\package-license\"\r\n"
+    "\"Windows\\owned-obsolete.dll\" = 1, \"3rdParty\\package-license\"\r\n"
+    "\"Windows\\unowned-obsolete.dll\" = 1, \"3rdParty\\missing-license\"\r\n"
     "\r\n"
     "[Files.Upgrade.Remove]\r\n"
     "removed.dll\r\n"
@@ -71,6 +77,10 @@ static const PCSTR NewInventory =
     "Windows\\emptydir\\\n"
     "Windows\\fresh.ini\n"
     "Windows\\keep.ini\n"
+    "Windows\\package.dll\n"
+    "Windows\\unowned.dll\n"
+    "Windows\\directory-marker.dll\n"
+    "Windows\\missing-payload.dll\n"
     "Windows\\newdir\\b.dll\n"
     "Windows\\servicing\\\n"
     "Windows\\servicing\\LiberNT.files\n"
@@ -79,6 +89,11 @@ static const PCSTR NewInventory =
 #define OLD_INVENTORY_ENTRIES \
     "WINDOWS\\A.DLL\r\n" \
     "Windows\\keep.ini\r\n" \
+    "Windows\\package.dll\r\n" \
+    "Windows\\unowned.dll\r\n" \
+    "Windows\\directory-marker.dll\r\n" \
+    "Windows\\owned-obsolete.dll\r\n" \
+    "Windows\\unowned-obsolete.dll\r\n" \
     "Windows\\obsolete.dll\r\n" \
     "Windows\\olddir\\\r\n" \
     "Windows\\olddir2\\\r\n" \
@@ -349,6 +364,10 @@ BuildTestTrees(
         L"src\\Windows\\a.dll",
         L"src\\Windows\\fresh.ini",
         L"src\\Windows\\keep.ini",
+        L"src\\Windows\\package.dll",
+        L"src\\Windows\\unowned.dll",
+        L"src\\Windows\\directory-marker.dll",
+        L"src\\Windows\\missing-payload.dll",
         L"src\\Windows\\newdir\\b.dll",
         L"src\\Windows\\system32\\config\\system",
     };
@@ -364,6 +383,13 @@ BuildTestTrees(
 
     ok(WriteTestFile(L"dst\\Windows\\a.dll", "old"), "old a.dll not written\n");
     ok(WriteTestFile(L"dst\\Windows\\keep.ini", "user"), "keep.ini not written\n");
+    ok(WriteTestFile(L"dst\\Windows\\3rdParty\\package-license", "license"), "Package marker not written\n");
+    ok(CreateTestDirectory(L"dst\\Windows\\3rdParty\\directory-license"), "Marker directory not created\n");
+    ok(WriteTestFile(L"dst\\Windows\\package.dll", "installed"), "package.dll not written\n");
+    ok(WriteTestFile(L"dst\\Windows\\unowned.dll", "installed"), "unowned.dll not written\n");
+    ok(WriteTestFile(L"dst\\Windows\\directory-marker.dll", "installed"), "directory-marker.dll not written\n");
+    ok(WriteTestFile(L"dst\\Windows\\owned-obsolete.dll", "installed"), "owned-obsolete.dll not written\n");
+    ok(WriteTestFile(L"dst\\Windows\\unowned-obsolete.dll", "installed"), "unowned-obsolete.dll not written\n");
     ok(WriteTestFile(L"dst\\Windows\\obsolete.dll", "old"), "obsolete.dll not written\n");
     ok(WriteTestFile(L"dst\\Windows\\user.txt", "user"), "user.txt not written\n");
     /* Neither inventory names these: only [Files.Upgrade.Remove] can reach them */
@@ -436,6 +462,13 @@ START_TEST(PrepareUpgradeFileCopy)
     ok(TestFileStartsWith(L"dst\\Program Files\\App\\app.exe", "new"), "second system tree not copied\n");
     ok(TestFileStartsWith(L"dst\\Windows\\keep.ini", "user"), "preserved file overwritten\n");
     ok(TestFileStartsWith(L"dst\\Windows\\fresh.ini", "new"), "missing preserved file not copied\n");
+    ok(TestFileStartsWith(L"dst\\Windows\\package.dll", "installed"), "Installed package was overwritten\n");
+    ok(TestFileStartsWith(L"dst\\Windows\\unowned.dll", "new"), "Unowned file was preserved\n");
+    ok(TestFileStartsWith(L"dst\\Windows\\directory-marker.dll", "new"), "Directory recognized as a package marker\n");
+    ok(TestFileStartsWith(L"dst\\Windows\\missing-payload.dll", "new"), "Missing package file was not restored\n");
+    ok(TestFileStartsWith(L"dst\\Windows\\owned-obsolete.dll", "installed"), "Installed package file was removed\n");
+    ok(GetTestAttributes(L"dst\\Windows\\unowned-obsolete.dll") == INVALID_FILE_ATTRIBUTES,
+       "Obsolete file without a marker was preserved\n");
     ok(TestFileStartsWith(L"dst\\Windows\\system32\\config\\system", "hive"), "excluded file overwritten\n");
     ok(TestFileStartsWith(L"dst\\Windows\\user.txt", "user"), "file outside the inventories touched\n");
     ok(TestFileStartsWith(L"dst\\Windows\\olddir2\\data.txt", "user"), "file in an obsolete directory touched\n");

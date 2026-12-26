@@ -149,6 +149,7 @@ START_TEST(index_fetch)
 
     if (Init(&Test))
     {
+        IndexHardware = IndexListCutsOpen = !d3d12_test_is_software(Test.Context.device);
         for (UINT Number = 0; IndexNext(Number, &Case); Number++)
             Check(&Test, &Case, Number);
         ok(Test.Context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Context.device->GetDeviceRemovedReason());

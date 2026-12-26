@@ -56,6 +56,7 @@ FileRecord::RefreshFrom(_In_ const FileRecord& Record)
     delete[] AttributeListData;
     AttributeListData = NULL;
     AttributeListLength = 0;
+    ForgetAttributeListRuns();
     InvalidateWofCompression();
     RtlCopyMemory(Data, Record.Data, RecordBufferSize);
     Header = reinterpret_cast<PFileRecordHeader>(Data);
@@ -70,6 +71,7 @@ FileRecord::~FileRecord()
     ClearExtentCache();
     if (AttributeListData)
         delete[] AttributeListData;
+    ForgetAttributeListRuns();
     if (Data)
     {
         BOOLEAN Pooled = FALSE;

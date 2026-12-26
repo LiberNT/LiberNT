@@ -889,9 +889,11 @@ PopSleepSystem(
         Call.Number = 0;
         Call.Status = STATUS_UNSUCCESSFUL;
         InterlockedExchange64(&PopLastSleepTime, (LONG64)KeQueryInterruptTime());
+        IopSleepIommu();
         KdpDebugLink->Save(TRUE);
         KeIpiGenericCall(PopSleepIpiWorker, (ULONG_PTR)&Call);
         KdpDebugLink->Restore(TRUE);
+        IopWakeIommu();
         Status = Call.Status;
         if (NT_SUCCESS(Status))
         {

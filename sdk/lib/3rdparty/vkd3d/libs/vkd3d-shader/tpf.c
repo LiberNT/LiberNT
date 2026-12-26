@@ -3550,7 +3550,15 @@ static void sm4_write_dst_register(const struct tpf_compiler *tpf, const struct 
     unsigned int j;
 
     token = sm4_encode_register(tpf, &dst->reg, VKD3D_SM4_SWIZZLE_NONE, dst->write_mask);
-    put_u32(buffer, token);
+    if (dst->reg.non_uniform)
+    {
+        put_u32(buffer, token | VKD3D_SM4_EXTENDED_OPERAND);
+        put_u32(buffer, VKD3D_SM4_REGISTER_NON_UNIFORM_MASK | VKD3D_SM4_EXTENDED_OPERAND_MODIFIER);
+    }
+    else
+    {
+        put_u32(buffer, token);
+    }
 
     for (j = 0; j < dst->reg.idx_count; ++j)
         sm4_write_register_index(tpf, &dst->reg, j);
@@ -3592,7 +3600,10 @@ static void sm4_write_src_register(struct tpf_compiler *tpf, const struct vsir_s
             break;
     }
 
-    if (src->modifiers)
+    if (src->reg.non_uniform)
+        mod_token |= VKD3D_SM4_REGISTER_NON_UNIFORM_MASK | VKD3D_SM4_EXTENDED_OPERAND_MODIFIER;
+
+    if (mod_token)
     {
         token |= VKD3D_SM4_EXTENDED_OPERAND;
         put_u32(buffer, token);
@@ -4247,7 +4258,11 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SGV:
+#ifdef __LIBERNT__
+            tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, ins->flags);
+#else
             tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, 0);
+#endif
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SIV:

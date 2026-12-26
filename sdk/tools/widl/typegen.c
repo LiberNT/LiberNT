@@ -321,7 +321,7 @@ static int is_user_type(const type_t *t)
     return get_user_type(t, NULL) != NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int is_system_handle_type(const type_t *t)
 {
     return is_aliaschain_attr(t, ATTR_SYSTEMHANDLE);
@@ -330,7 +330,7 @@ static int is_system_handle_type(const type_t *t)
 #endif
 enum typegen_type typegen_detect_type(const type_t *type, const attr_list_t *attrs, unsigned int flags)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_system_handle_type(type))
         return TGT_SYSTEM_HANDLE;
 #endif
@@ -460,7 +460,7 @@ static unsigned int get_stack_size( const var_t *var, unsigned int *stack_align,
     case TGT_STRUCT:
     case TGT_UNION:
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         stack_size = type_memsize_and_alignment( var->declspec.type, &align );
@@ -502,7 +502,7 @@ static unsigned char get_contexthandle_flags( const type_t *iface, const attr_li
     int is_out;
 
     if (is_attr(iface->attrs, ATTR_STRICTCONTEXTHANDLE)) flags |= NDR_STRICT_CONTEXT_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         const type_t *t = type;
 
@@ -552,7 +552,7 @@ static unsigned int get_rpc_flags( const attr_list_t *attrs )
     return flags;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int struct_has_correlated_pointer(const type_t *type)
 {
     const var_list_t *fields = type_struct_get_fields(type);
@@ -627,7 +627,7 @@ unsigned char get_struct_fc(const type_t *type)
     {
     case TGT_USER_TYPE:
     case TGT_IFACE_POINTER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         return FC_BOGUS_STRUCT;
@@ -676,7 +676,7 @@ unsigned char get_struct_fc(const type_t *type)
             break;
 
         case FC_PSTRUCT:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (struct_has_correlated_pointer(t))
                 return FC_BOGUS_STRUCT;
 #endif
@@ -755,7 +755,7 @@ static unsigned char get_array_fc(const type_t *type, const attr_list_t *attrs)
     switch (typegen_detect_type(elem_type, attrs, TDT_IGNORE_STRINGS))
     {
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         fc = FC_BOGUS_ARRAY;
@@ -816,7 +816,7 @@ static int type_has_pointers(const type_t *type, const attr_list_t *attrs)
     switch (typegen_detect_type(type, attrs, TDT_IGNORE_STRINGS))
     {
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         return FALSE;
@@ -900,7 +900,7 @@ static int type_has_full_pointer_recurse(const type_t *type, const attr_list_t *
     switch (typegen_detect_type(type, attrs, TDT_IGNORE_STRINGS))
     {
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         return FALSE;
@@ -1017,7 +1017,7 @@ static int is_embedded_complex(const type_t *type, const attr_list_t *attrs)
     switch (typegen_detect_type(type, attrs, TDT_IGNORE_STRINGS))
     {
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
     case TGT_STRUCT:
@@ -1179,7 +1179,7 @@ static unsigned char get_parameter_fc( const var_t *var, int is_return, unsigned
     case TGT_STRUCT:
     case TGT_UNION:
     case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
 #endif
         *flags |= MustFree | (is_byval ? IsByValue : IsSimpleRef);
@@ -1243,11 +1243,14 @@ static unsigned char get_parameter_fc( const var_t *var, int is_return, unsigned
             case TGT_UNION:
             case TGT_USER_TYPE:
             case TGT_RANGE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case TGT_SYSTEM_HANDLE:
 #endif
                 *flags |= MustFree | IsSimpleRef;
                 *typestring_offset = ref->typestring_offset;
+#ifdef __LIBERNT__
+                if (var->union_typestring_offset) *typestring_offset = var->union_typestring_offset;
+#endif
                 if (!is_in && is_out) server_size = type_memsize( ref );
                 break;
             case TGT_ARRAY:
@@ -2477,7 +2480,7 @@ static unsigned int write_nonsimple_pointer(FILE *file, const attr_list_t *attrs
     out_attr = is_attr(attrs, ATTR_OUT);
     if (!in_attr && !out_attr) in_attr = 1;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!current_func || !is_interpreted_func(current_iface, current_func))
 #else
     if (!is_interpreted_func(current_iface, current_func))
@@ -2565,7 +2568,7 @@ static unsigned int write_simple_pointer(FILE *file, const attr_list_t *attrs, i
     else
         fc = get_basic_fc(ref);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!current_func || !is_interpreted_func(current_iface, current_func))
 #else
     if (!is_interpreted_func(current_iface, current_func))
@@ -2710,7 +2713,7 @@ static unsigned int write_user_tfs(FILE *file, type_t *type, unsigned int *tfsof
     return start;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static unsigned int write_system_handle_tfs(FILE *file, type_t *type, unsigned int *tfsoff)
 {
     const system_handle_attr_t *sh = get_aliaschain_attrp(type, ATTR_SYSTEMHANDLE);
@@ -2856,7 +2859,7 @@ static int write_pointer_description_offsets(
 {
     int written = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_system_handle_type(type))
         return 0;
 #endif
@@ -2959,7 +2962,7 @@ static int write_no_repeat_pointer_descriptions(
 {
     int written = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_system_handle_type(type))
         return 0;
 #endif
@@ -3989,7 +3992,7 @@ static unsigned int write_type_tfs(FILE *file, const attr_list_t *attrs, int top
         return write_contexthandle_tfs(file, attrs, type, context, typeformat_offset);
     case TGT_USER_TYPE:
         return write_user_tfs(file, type, typeformat_offset);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
         return write_system_handle_tfs(file, type, typeformat_offset);
 #endif
@@ -4103,6 +4106,17 @@ static void process_tfs_iface(type_t *iface, FILE *file, int indent, unsigned in
                 current_arg = var;
                 var->typestring_offset = write_type_tfs( file, var->attrs, TRUE, var->declspec.type, var->name,
                                                          TYPE_CONTEXT_TOPLEVELPARAM, offset );
+#ifdef __LIBERNT__
+                /* The next parameter with this union overwrites the offset in the type */
+                var->union_typestring_offset = 0;
+                if (is_ptr( var->declspec.type ))
+                {
+                    const type_t *ref = type_pointer_get_ref_type( var->declspec.type );
+
+                    if (typegen_detect_type( ref, var->attrs, TDT_ALL_TYPES ) == TGT_UNION)
+                        var->union_typestring_offset = ref->typestring_offset;
+                }
+#endif
             }
             break;
 
@@ -4559,7 +4573,7 @@ void write_parameter_conf_or_var_exprs(FILE *file, int indent, const char *local
             continue;
         case TGT_INVALID:
         case TGT_USER_TYPE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case TGT_SYSTEM_HANDLE:
 #endif
         case TGT_CTXT_HANDLE:
@@ -4660,7 +4674,7 @@ static void write_remoting_arg(FILE *file, int indent, const var_t *func, const 
     case TGT_USER_TYPE:
         print_phase_function(file, indent, "UserMarshal", local_var_prefix, phase, var, start_offset);
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case TGT_SYSTEM_HANDLE:
         error("%s: system_handle parameters need interpreted stubs\n", var->name);
         break;
@@ -4896,7 +4910,11 @@ static void write_remoting_arg(FILE *file, int indent, const var_t *func, const 
                 else if (type_get_type(ref) == TYPE_ENCAPSULATED_UNION)
                     type_str = "EncapsulatedUnion";
 
+#ifdef __LIBERNT__
+                start_offset = var->union_typestring_offset ? var->union_typestring_offset : ref->typestring_offset;
+#else
                 start_offset = ref->typestring_offset;
+#endif
             }
 
             print_phase_function(file, indent, type_str, local_var_prefix,
@@ -4912,7 +4930,7 @@ static void write_remoting_arg(FILE *file, int indent, const var_t *func, const 
 
             print_phase_function(file, indent, type_str, local_var_prefix, phase, var, start_offset);
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case TGT_SYSTEM_HANDLE:
             error("%s: system_handle parameters need interpreted stubs\n", var->name);
             break;
@@ -5138,7 +5156,7 @@ void assign_stub_out_args( FILE *file, int indent, const var_t *func, const char
                 case TGT_POINTER:
                 case TGT_RANGE:
                 case TGT_IFACE_POINTER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 case TGT_SYSTEM_HANDLE:
 #endif
                     print_file(file, indent, "%s_W%u = 0;\n", local_var_prefix, i);

@@ -12,13 +12,14 @@
 
 /* Looks for endpoints again. An endpoint keeps its index for the life of the process, also when its device is gone. */
 void ks_refresh_endpoints(void);
+BOOL ks_interfaces_changed(void);
 
 UINT ks_endpoint_count(EDataFlow flow);
 BOOL ks_find_endpoint(EDataFlow flow, const char *id, DWORD *index);
 BOOL ks_endpoint_id(EDataFlow flow, DWORD index, char *id, size_t size);
 DWORD ks_endpoint_state(EDataFlow flow, DWORD index);
 
-/* The caller frees the path: of the filter that streams, or of the filter with the connector */
+/* The caller frees the path: of the filter that streams, which may be absent, or of the filter with the connector */
 WCHAR *ks_wave_filter(EDataFlow flow, DWORD index, ULONG *pin);
 WCHAR *ks_connector_filter(EDataFlow flow, DWORD index, ULONG *pin);
 

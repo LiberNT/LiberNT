@@ -50,7 +50,7 @@ static const struct ICLRRuntimeInfoVtbl CLRRuntimeInfoVtbl;
 #define NUM_RUNTIMES 4
 
 static struct CLRRuntimeInfo runtimes[NUM_RUNTIMES] = {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {{&CLRRuntimeInfoVtbl}, 1, 0, 3705, 0, STARTUP_CONCURRENT_GC, NULL},
     {{&CLRRuntimeInfoVtbl}, 1, 1, 4322, 0, STARTUP_CONCURRENT_GC, NULL},
     {{&CLRRuntimeInfoVtbl}, 2, 0, 50727, 0, STARTUP_CONCURRENT_GC, NULL},
@@ -90,7 +90,7 @@ static BOOL is_mono_shutdown;
 typedef struct _MonoProfilerDesc *MonoProfilerHandle;
 
 typedef void (CDECL *MonoProfilerRuntimeShutdownBeginCallback) (MonoProfiler *prof);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef void (CDECL *MonoProfilerDomainUnloadingCallback) (MonoProfiler *prof, MonoDomain *domain);
 
 static LONG clr_disabled_notified;
@@ -110,7 +110,7 @@ static void (CDECL *mono_config_parse)(const char *filename);
 MonoDomain* (CDECL *mono_domain_get)(void);
 MonoDomain* (CDECL *mono_domain_get_by_id)(int id);
 void (CDECL *mono_domain_set_config)(MonoDomain *domain,const char *base_dir,const char *config_file_name);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void (CDECL *mono_free)(void *);
 #else
 static void (CDECL *mono_free)(void *);
@@ -131,7 +131,7 @@ void* (CDECL *mono_object_unbox)(MonoObject *obj);
 static MonoProfilerHandle (CDECL *mono_profiler_create)(MonoProfiler *prof);
 static void (CDECL *mono_profiler_install)(MonoProfiler *prof, MonoProfileFunc shutdown_callback);
 static void (CDECL *mono_profiler_set_runtime_shutdown_begin_callback)(MonoProfilerHandle handle, MonoProfilerRuntimeShutdownBeginCallback cb);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void (CDECL *mono_profiler_set_domain_unloading_callback)(MonoProfilerHandle handle, MonoProfilerDomainUnloadingCallback cb);
 int (CDECL *mono_domain_get_id)(MonoDomain *domain);
 static const char* (CDECL *mono_assembly_name_get_pubkeytoken)(MonoAssemblyName *aname);
@@ -150,7 +150,7 @@ static void (CDECL *mono_set_crash_chaining)(BOOL chain_signals);
 static void (CDECL *mono_set_dirs)(const char *assembly_dir, const char *config_dir);
 static void (CDECL *mono_set_verbose_level)(DWORD level);
 MonoString* (CDECL *mono_string_new)(MonoDomain *domain, const char *str);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 char* (CDECL *mono_string_to_utf8)(MonoString *string_obj);
 #endif
 static char* (CDECL *mono_stringify_assembly_name)(MonoAssemblyName *aname);
@@ -171,7 +171,7 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_fn(MonoAssemblyName *
 static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyName *aname, char **assemblies_path, int *flags, void *user_data);
 
 static void CDECL mono_shutdown_callback_fn(MonoProfiler *prof);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void CDECL mono_domain_unloading_callback_fn(MonoProfiler *prof, MonoDomain *domain);
 #endif
 
@@ -269,7 +269,7 @@ static HRESULT load_mono(LPCWSTR mono_path)
         LOAD_MONO_FUNCTION(mono_set_verbose_level);
         LOAD_MONO_FUNCTION(mono_stringify_assembly_name);
         LOAD_MONO_FUNCTION(mono_string_new);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         LOAD_MONO_FUNCTION(mono_string_to_utf8);
 #endif
         LOAD_MONO_FUNCTION(mono_thread_manage);
@@ -291,7 +291,7 @@ static HRESULT load_mono(LPCWSTR mono_path)
         LOAD_OPT_MONO_FUNCTION(mono_profiler_create, NULL);
         LOAD_OPT_MONO_FUNCTION(mono_profiler_install, NULL);
         LOAD_OPT_MONO_FUNCTION(mono_profiler_set_runtime_shutdown_begin_callback, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         LOAD_OPT_MONO_FUNCTION(mono_profiler_set_domain_unloading_callback, NULL);
         LOAD_OPT_MONO_FUNCTION(mono_domain_get_id, NULL);
         LOAD_OPT_MONO_FUNCTION(mono_assembly_name_get_pubkeytoken, NULL);
@@ -318,7 +318,7 @@ static HRESULT load_mono(LPCWSTR mono_path)
             /* Profiler API v2 */
             MonoProfilerHandle handle = mono_profiler_create(NULL);
             mono_profiler_set_runtime_shutdown_begin_callback(handle, mono_shutdown_callback_fn);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (mono_profiler_set_domain_unloading_callback && mono_domain_get_id)
                 mono_profiler_set_domain_unloading_callback(handle, mono_domain_unloading_callback_fn);
 #endif
@@ -383,7 +383,7 @@ static HRESULT load_mono(LPCWSTR mono_path)
         {
             mono_set_verbose_level(verbose_setting[0] - '0');
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             HMODULE self;
 
@@ -448,13 +448,13 @@ MonoDomain* get_root_domain(void)
 static void CDECL mono_shutdown_callback_fn(MonoProfiler *prof)
 {
     is_mono_shutdown = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!InterlockedExchange(&clr_disabled_notified, TRUE))
         RuntimeHost_NotifyEvent(Event_ClrDisabled, NULL);
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void CDECL mono_domain_unloading_callback_fn(MonoProfiler *prof, MonoDomain *domain)
 {
     RuntimeHost_NotifyEvent(Event_DomainUnload, (void *)(DWORD_PTR)mono_domain_get_id(domain));
@@ -499,7 +499,7 @@ static HRESULT CLRRuntimeInfo_GetRuntimeHost(CLRRuntimeInfo *This, RuntimeHost *
         return hr;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = load_mono(mono_path);
 
     if (SUCCEEDED(hr))
@@ -531,7 +531,7 @@ void expect_no_runtimes(void)
 {
     if (mono_handle && is_mono_started && !is_mono_shutdown)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!InterlockedExchange(&clr_disabled_notified, TRUE))
             RuntimeHost_NotifyEvent(Event_ClrDisabled, NULL);
 #endif
@@ -731,7 +731,7 @@ static HRESULT WINAPI CLRRuntimeInfo_IsLoadable(ICLRRuntimeInfo* iface,
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT store_startup_flags(struct CLRRuntimeInfo *This, DWORD flags, BOOL set_config, LPCWSTR host_config_file)
 {
     WCHAR *config = NULL;
@@ -764,7 +764,7 @@ HRESULT set_startup_flags(ICLRRuntimeInfo *iface, DWORD flags, BOOL set_config, 
 static HRESULT WINAPI CLRRuntimeInfo_SetDefaultStartupFlags(ICLRRuntimeInfo* iface,
     DWORD dwStartupFlags, LPCWSTR pwzHostConfigFile)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct CLRRuntimeInfo *This = impl_from_ICLRRuntimeInfo(iface);
     HRESULT hr;
 
@@ -788,7 +788,7 @@ static HRESULT WINAPI CLRRuntimeInfo_SetDefaultStartupFlags(ICLRRuntimeInfo* ifa
 static HRESULT WINAPI CLRRuntimeInfo_GetDefaultStartupFlags(ICLRRuntimeInfo* iface,
     DWORD *pdwStartupFlags, LPWSTR pwzHostConfigFile, DWORD *pcchHostConfigFile)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct CLRRuntimeInfo *This = impl_from_ICLRRuntimeInfo(iface);
     HRESULT hr = S_OK;
     DWORD size;
@@ -1007,7 +1007,7 @@ static BOOL get_mono_path_datadir(LPWSTR path)
     if (!wcsncmp( data_dir, L"\\??\\unix", 8 )) return FALSE;
     data_dir += 4;  /* skip \??\ prefix */
     package_dir = malloc((wcslen(data_dir) + wcslen(suffix) + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!package_dir)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1882,7 +1882,7 @@ static MonoAssembly* mono_assembly_try_load(WCHAR *path)
     return result;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void set_app_assembly_bindings(struct list *bindings, const WCHAR *base_dir, SIZE_T base_dir_size)
 {
     WCHAR *dir;
@@ -2046,7 +2046,7 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
     int i;
     static const WCHAR dotdllW[] = {'.','d','l','l',0};
     static const WCHAR dotexeW[] = {'.','e','x','e',0};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR tokenW[32] = {0}, *nameW;
     int nameW_size;
     BOOL have_token = FALSE;
@@ -2069,7 +2069,7 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
     if (!stringname || !assemblyname) return NULL;
 
     search_flags = get_assembly_search_flags(aname);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mono_assembly_name_get_pubkeytoken)
     {
         const char *token = mono_assembly_name_get_pubkeytoken(aname);
@@ -2129,7 +2129,7 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
                 if (result) break;
             }
             free(stringnameW);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (result && have_token && !assembly_version_matches(result, version))
             {
                 WARN("%s has a different version than %u.%u.%u.%u\n", debugstr_w(path),

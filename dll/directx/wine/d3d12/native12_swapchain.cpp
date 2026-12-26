@@ -7,6 +7,7 @@
 
 #define INITGUID
 #include "native12.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <d3d11.h>
@@ -17,9 +18,6 @@
 #include <math.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
-
-static const GUID Native12LegacyShareGuid =
-    { 0xb76833be, 0x2939, 0x4a19, { 0x81, 0x2a, 0xc4, 0xd6, 0xb4, 0x80, 0x1a, 0x6c } };
 
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
@@ -138,12 +136,14 @@ public:
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
     DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
     Native12PrivateData private_data;
     Native12Resource *buffers[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE release_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     DWM_DX_SURFACE_EXCHANGE publication = {};
     HANDLE completion = NULL;
@@ -387,13 +387,12 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput *output) override
     {
-        if (composition || (!fullscreen && output) || (desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
-            return DXGI_ERROR_INVALID_CALL;
+        if (composition || (!fullscreen && output)) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen && (static_cast<UINT>(fullscreen_desc.ScanlineOrdering) > DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -547,7 +546,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor)
@@ -618,13 +617,19 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
     {
-        return DxgiCheckRotation(desc.SwapEffect, rotation);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr != S_OK) return hr;
+        AcquireSRWLockExclusive(&lock);
+        this->rotation = rotation;
+        ReleaseSRWLockExclusive(&lock);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override
     {
-        if (!out) return DXGI_ERROR_INVALID_CALL;
-        *out = DXGI_MODE_ROTATION_IDENTITY;
-        return S_OK;
+        AcquireSRWLockShared(&lock);
+        HRESULT hr = DxgiGetRotation(desc.SwapEffect, rotation, out);
+        ReleaseSRWLockShared(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
@@ -676,13 +681,17 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        AcquireSRWLockExclusive(&lock);
+        HRESULT hr = DxgiIsColorSpaceSupported(desc, composition, color_space) ? S_OK : E_INVALIDARG;
+        if (hr == S_OK) this->color_space = color_space;
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
             const UINT *node_masks, IUnknown *const *queues) override
@@ -856,7 +865,8 @@ void Native12SwapChain::ReleaseBuffers()
     {
         if (buffers[i]) buffers[i]->Release();
         buffers[i] = NULL;
-        shares[i] = 0;
+        if (shares[i]) CloseHandle(shares[i]);
+        shares[i] = NULL;
         if (release_events[i]) CloseHandle(release_events[i]);
         release_events[i] = NULL;
     }
@@ -1333,7 +1343,7 @@ HRESULT Native12SwapChain::ConvertReadBack(ID3D12Resource *readback, UINT width_
     UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
     DXGI_FORMAT format = readback_layout.Footprint.Format;
     if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     if (width_limit && height_limit && (width_limit < width || height_limit < height))
     {
         width = width_limit;
@@ -1408,13 +1418,10 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
     }
     if (!DxgiIsFlipFormat(desc.Format)) return DXGI_ERROR_UNSUPPORTED;
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update);
     /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
     if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
         return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
@@ -1456,7 +1463,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
 {
     foreign_known = false;
     Native12Resource *created[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE created_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HRESULT hr = S_OK;
 
@@ -1481,19 +1488,6 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     texture.SampleDesc.Count = 1;
     texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
-    NativeSharedTextureData shared = {};
-    shared.signature = native_shared_texture_signature;
-    shared.version = 1;
-    shared.desc.Width = requested.Width;
-    shared.desc.Height = requested.Height;
-    shared.desc.MipLevels = 1;
-    shared.desc.ArraySize = 1;
-    shared.desc.Format = requested.Format;
-    shared.desc.SampleDesc.Count = 1;
-    shared.desc.Usage = D3D11_USAGE_DEFAULT;
-    shared.desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    shared.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-
     UINT tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? NATIVE12_SWAPCHAIN_TEARING : 0;
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
@@ -1504,15 +1498,9 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
             hr = E_OUTOFMEMORY;
             break;
         }
-        created[i]->shared_data = &shared;
-        created[i]->shared_data_size = sizeof(shared);
         hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
-        created[i]->shared_data = NULL;
         if (FAILED(hr)) break;
-        hr = device->get_resource_handles(device->runtime_device, created[i]->identity, NULL, &created_shares[i]);
-        if (SUCCEEDED(hr) && !created_shares[i]) hr = E_FAIL;
-        if (SUCCEEDED(hr))
-            hr = created[i]->SetPrivateData(Native12LegacyShareGuid, sizeof(created_shares[i]), &created_shares[i]);
+        hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;
         created_events[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
         if (!created_events[i]) hr = HRESULT_FROM_WIN32(GetLastError());
@@ -1524,6 +1512,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_SURFACES; ++i)
         {
             if (created[i]) created[i]->Release();
+            if (created_shares[i]) CloseHandle(created_shares[i]);
             if (created_events[i]) CloseHandle(created_events[i]);
         }
         return hr;
@@ -1537,7 +1526,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         buffers[i] = created[i];
         shares[i] = created_shares[i];
         release_events[i] = created_events[i];
-        TRACE("Surface %u: resource %p, share %#x.\n", i, buffers[i], shares[i]);
+        TRACE("Surface %u: resource %p, share %p.\n", i, buffers[i], shares[i]);
     }
     desc = requested;
     source_width = desc.Width;
@@ -1618,9 +1607,7 @@ HRESULT Native12SwapChain::WaitForQueue()
 HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
 {
     Native12PresentRecord &record = records[slot];
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
+    HRESULT hr = S_OK;
     record.composition = composition;
     if (composition)
     {
@@ -1631,8 +1618,8 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
-        req.AdapterLuid = adapter_desc.AdapterLuid;
-        req.GlobalShare = shares[buffer];
+        req.AdapterLuid = device->render_luid;
+        req.GlobalShare = HandleToULong(shares[buffer]);
         req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
         req.Info.Width = desc.Width;
@@ -1640,7 +1627,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.Info.Format = desc.Format;
         req.SourceWidth = source_width;
         req.SourceHeight = source_height;
-        req.Flags = DWM_DCOMP_SURFACE_RETAINED;
+        req.Flags = DWM_DCOMP_SURFACE_RETAINED | DWM_DCOMP_SURFACE_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
             req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
         else if (desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
@@ -1653,23 +1640,27 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.StructSize = sizeof(exchange);
         exchange.Action = DWM_DX_SURFACE_PUBLISH;
         exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-        exchange.AdapterLuid = adapter_desc.AdapterLuid;
-        exchange.GlobalShare = shares[buffer];
+        exchange.AdapterLuid = device->render_luid;
+        exchange.GlobalShare = HandleToULong(shares[buffer]);
         exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
         exchange.Info.Width = desc.Width;
         exchange.Info.Height = desc.Height;
         exchange.Info.Format = desc.Format;
-        exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+        exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
         {
             exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
             exchange.SourceWidth = source_width;
             exchange.SourceHeight = source_height;
         }
+        if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+        exchange.Rotation = rotation;
+        exchange.ColorSpace = DwmDxColorSpaceSupported(desc.Format, color_space) ? color_space : 0;
         exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
+        /* TODO: only the dirty rectangles; DWM shows the whole buffer */
         exchange.UpdateRect.right = desc.Width;
         exchange.UpdateRect.bottom = desc.Height;
     }
@@ -1905,7 +1896,11 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         return DXGI_ERROR_INVALID_CALL;
     if (FocusLost())
     {
-        if (!(flags & DXGI_PRESENT_TEST)) SetFullscreenState(FALSE, NULL);
+        if (!(flags & DXGI_PRESENT_TEST))
+        {
+            SetFullscreenState(FALSE, NULL);
+            if (latency) ReleaseSemaphore(latency, 1, NULL);
+        }
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
@@ -1942,6 +1937,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }
