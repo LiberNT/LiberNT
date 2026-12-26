@@ -501,6 +501,10 @@ NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
 
 NTSTATUS NTAPI
 AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
+
+NTSTATUS
+NTAPI
+AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
 VOID AfdApplySendWindow(PAFD_FCB FCB);
 
 /* write.c */

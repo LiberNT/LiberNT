@@ -174,6 +174,31 @@ C_ASSERT(sizeof(AFD_TRANSMIT_FILE_INFO) == 56);
 #define AFD_TF_DISCONNECT		0x01
 #define AFD_TF_REUSE_SOCKET		0x02
 
+/* Canonical transmit-packet element: fixed-width fields, the same layout for 32-bit
+ * and 64-bit callers. msafd converts the caller's TRANSMIT_PACKETS_ELEMENT array. */
+typedef struct _AFD_TRANSMIT_PACKET_ELEMENT_INFO {
+    ULONGLONG				Address;
+    LARGE_INTEGER			FileOffset;
+    ULONG				Length;
+    ULONG				Flags;
+} AFD_TRANSMIT_PACKET_ELEMENT_INFO, *PAFD_TRANSMIT_PACKET_ELEMENT_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_PACKET_ELEMENT_INFO) == 24);
+
+#define AFD_TP_ELEMENT_MEMORY		0x01
+#define AFD_TP_ELEMENT_FILE		0x02
+#define AFD_TP_ELEMENT_EOP		0x04
+
+typedef struct _AFD_TRANSMIT_PACKETS_INFO {
+    ULONGLONG				Elements;
+    ULONG				ElementCount;
+    ULONG				SendPacketLength;
+    ULONG				Flags;
+    ULONG				Reserved;
+} AFD_TRANSMIT_PACKETS_INFO, *PAFD_TRANSMIT_PACKETS_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_PACKETS_INFO) == 24);
+
 typedef struct _AFD_DISCONNECT_INFO {
     ULONG				DisconnectType;
     LARGE_INTEGER			Timeout;
@@ -308,6 +333,7 @@ typedef struct _AFD_TDI_HANDLE_DATA
 #define AFD_SUPER_ACCEPT                32
 #define AFD_SUPER_CONNECT 49
 #define AFD_TRANSMIT_FILE 50
+#define AFD_TRANSMIT_PACKETS 51
 
 /* AFD IOCTLs */
 
@@ -391,6 +417,8 @@ typedef struct _AFD_TDI_HANDLE_DATA
   _AFD_CONTROL_CODE(AFD_SUPER_ACCEPT, METHOD_NEITHER)
 #define IOCTL_AFD_TRANSMIT_FILE \
   _AFD_CONTROL_CODE(AFD_TRANSMIT_FILE, METHOD_BUFFERED)
+#define IOCTL_AFD_TRANSMIT_PACKETS \
+  _AFD_CONTROL_CODE(AFD_TRANSMIT_PACKETS, METHOD_BUFFERED)
 
 typedef struct _AFD_SOCKET_INFORMATION {
     BOOL CommandChannel;

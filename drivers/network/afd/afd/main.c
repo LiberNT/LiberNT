@@ -1470,6 +1470,9 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case IOCTL_AFD_TRANSMIT_FILE:
             return AfdTransmitFile(DeviceObject, Irp, IrpSp);
 
+        case IOCTL_AFD_TRANSMIT_PACKETS:
+            return AfdTransmitPackets(DeviceObject, Irp, IrpSp);
+
         case IOCTL_AFD_SEND_DATAGRAM:
             return AfdPacketSocketWriteData( DeviceObject, Irp, IrpSp );
 

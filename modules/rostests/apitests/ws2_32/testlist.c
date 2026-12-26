@@ -55,6 +55,7 @@ extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
 extern void func_TransmitFile(void);
+extern void func_TransmitPackets(void);
 extern void func_udp_connreset(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
@@ -131,6 +132,7 @@ const struct test winetest_testlist[] =
     { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
     { "TransmitFile", func_TransmitFile },
+    { "TransmitPackets", func_TransmitPackets },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },
     { "WSABufferArray", func_WSABufferArray },
