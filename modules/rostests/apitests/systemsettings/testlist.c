@@ -21,6 +21,7 @@ extern void func_ScrollMotion(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
 extern void func_SettingsBroadcast(void);
+extern void func_RegionalFormat(void);
 extern void func_SettingsChoiceCommit(void);
 extern void func_SettingsChrome(void);
 extern void func_SettingsColdFocus(void);
@@ -65,6 +66,7 @@ const struct test winetest_testlist[] =
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },
     { "SettingsBroadcast", func_SettingsBroadcast },
+    { "RegionalFormat", func_RegionalFormat },
     { "SettingsChoiceCommit", func_SettingsChoiceCommit },
     { "SettingsChrome", func_SettingsChrome },
     { "SettingsColdFocus", func_SettingsColdFocus },
