@@ -19,6 +19,20 @@
 #include "present_list_core.h"
 #include "init_data_core.h"
 
+static VOID
+TestLinkedDeviceAbi(VOID)
+{
+#ifdef _WIN64
+    ok_eq_ulong(FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiLinkDevice), 0x1E0);
+#else
+    ok_eq_ulong(FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiLinkDevice), 0xF0);
+#endif
+    ok_eq_ulong(sizeof(LINKED_DEVICE), 12);
+    ok_eq_ulong(FIELD_OFFSET(LINKED_DEVICE, ChainUid), 0);
+    ok_eq_ulong(FIELD_OFFSET(LINKED_DEVICE, NumberOfLinksInChain), 4);
+    ok_eq_ulong(FIELD_OFFSET(LINKED_DEVICE, LeadLink), 8);
+}
+
 typedef struct _DXGK_TEST_RESOURCE_LIST
 {
     CM_RESOURCE_LIST Resources;
@@ -582,6 +596,7 @@ TestInitDataOracle(VOID)
 
 START_TEST(DxgkWddmAbi)
 {
+    TestLinkedDeviceAbi();
     TestPresentAllocationListBinding();
     TestStartCapsValidation();
     TestMapMemoryContractCore();

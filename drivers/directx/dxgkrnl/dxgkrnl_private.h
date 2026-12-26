@@ -743,6 +743,9 @@ struct _DXGKRNL_ADAPTER
      */
     PVOID                       MiniportDeviceContext;
 
+    /* Result of the optional WDDM DxgkDdiLinkDevice callback. */
+    LINKED_DEVICE               LinkedDevice;
+
     /* Closed immediately before the final DxgkDdiRemoveDevice callback.
      * Teardown paths must release OS tracking without calling the miniport
      * once this gate is closed. */
