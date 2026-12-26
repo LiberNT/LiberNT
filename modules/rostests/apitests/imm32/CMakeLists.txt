@@ -6,6 +6,7 @@ list(APPEND SOURCE
     CompositionKeepsAcrossLayouts.c
     cuas.cpp
     cuascompwnd.cpp
+    cuaspreservedkey.cpp
     ../msctf/testtip.cpp
     himc.c
     ImeProperty.c
@@ -20,7 +21,7 @@ list(APPEND SOURCE
     testlist.c
     resource.rc)
 
-set_source_files_properties(cuas.cpp ../msctf/testtip.cpp PROPERTIES COMPILE_DEFINITIONS INITGUID)
+set_source_files_properties(cuas.cpp cuaspreservedkey.cpp ../msctf/testtip.cpp PROPERTIES COMPILE_DEFINITIONS INITGUID)
 add_executable(imm32_apitest ${SOURCE})
 target_link_libraries(imm32_apitest wine uuid cpprt ${PSEH_LIB})
 set_module_type(imm32_apitest win32cui)

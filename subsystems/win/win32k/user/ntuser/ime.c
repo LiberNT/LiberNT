@@ -702,6 +702,13 @@ IntImmProcessKey(
 
             default:
             {
+                if (LOWORD(pKL->hkl) == LANGID_JAPANESE &&
+                    (uVirtualKey == VK_KANJI || uVirtualKey == VK_CONVERT ||
+                     (uVirtualKey >= VK_DBE_ALPHANUMERIC && uVirtualKey <= VK_DBE_DBCSCHAR)))
+                {
+                    break;
+                }
+
                 if (uMsg == WM_SYSKEYDOWN || uMsg == WM_SYSKEYUP)
                 {
                     if (uVirtualKey != VK_MENU && uVirtualKey != VK_F10)
