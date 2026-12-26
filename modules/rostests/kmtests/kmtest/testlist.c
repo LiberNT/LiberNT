@@ -86,6 +86,7 @@ KMT_TESTFUNC Test_ExHandleListChurn;
 KMT_TESTFUNC Test_PsThreadCpuSets;
 KMT_TESTFUNC Test_KdBreakRequest;
 KMT_TESTFUNC Test_KdDebugService;
+KMT_TESTFUNC Test_KdCrashDumpFile;
 KMT_TESTFUNC Test_KdLiveDump;
 KMT_TESTFUNC Test_KdPullRemoteFile;
 KMT_TESTFUNC Test_KsBusNotify;
@@ -238,6 +239,7 @@ const KMT_TEST TestList[] =
     { "PsThreadCpuSets",              Test_PsThreadCpuSets },
     { "-KdBreakRequest",              Test_KdBreakRequest },
     { "KdDebugService",               Test_KdDebugService },
+    { "-KdCrashDumpFile",             Test_KdCrashDumpFile },
     { "KdLiveDump",                   Test_KdLiveDump },
     { "KdPullRemoteFile",             Test_KdPullRemoteFile },
     { "KsBusNotify",                  Test_KsBusNotify },
