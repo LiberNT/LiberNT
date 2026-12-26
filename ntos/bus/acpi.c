@@ -1961,6 +1961,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
             Device->BusNumber = Root.Bus = Root.BusStart;
         LbpPciOsc(Context, Node, &Root.Osc);
         Device->NativeExpress = !!(Root.Osc.ControlGranted & HAL_ACPI_OSC_CONTROL_EXPRESS_CAP);
+        Device->NativePme = !!(Root.Osc.ControlGranted & HAL_ACPI_OSC_CONTROL_NATIVE_PME);
         HalpConfigurePciRootBridge(&Root);
         if (Root.Windows)
             ExFreePoolWithTag(Root.Windows, BUS_TAG);

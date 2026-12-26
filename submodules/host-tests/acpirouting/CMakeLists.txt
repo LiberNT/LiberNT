@@ -314,6 +314,9 @@ if(ACPI_IASL)
     host_c_test(NAME acpi.wake SOURCE t_wake.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h ${WAKE_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${WAKE_AML}.aml\"")
+    host_c_test(NAME acpi.pme SOURCE t_pme.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h ${WAKE_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${WAKE_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/slot_integer.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpInteger)
     set(SLOT_AML ${CMAKE_CURRENT_BINARY_DIR}/slot)

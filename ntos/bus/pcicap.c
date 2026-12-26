@@ -158,16 +158,12 @@ LbpAwaitFunction(PBUS_DEVICE Device)
 }
 
 /* A function without the capability, or without the state, stays in D0 as far as the bus is concerned */
-BOOLEAN
-LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
+static BOOLEAN
+LbpChangeState(PBUS_DEVICE Device, USHORT Offset, DEVICE_POWER_STATE State, PBOOLEAN Changed)
 {
-    USHORT Offset, Control, Next = (USHORT)(State - PowerDeviceD0);
+    USHORT Control, Next = (USHORT)(State - PowerDeviceD0);
     PCI_PM_CAPABILITY Capability;
 
-    ASSERT(State >= PowerDeviceD0 && State <= PowerDeviceD3);
-    *Changed = FALSE;
-    if (!LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset))
-        return TRUE;
     if (!LbpConfig(Device, Offset, &Capability, sizeof(Capability), FALSE))
         return FALSE;
     Control = Capability.PMCSR.AsUSHORT;
@@ -180,9 +176,28 @@ LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
     Control = (Control & ~(PCI_PMCSR_STATE | PCI_PMCSR_STATUS)) | Next;
     if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR), &Control, sizeof(Control), TRUE))
         return FALSE;
-    LbpWaitForFunction(PCI_D3HOT_EXIT_MS);
     *Changed = TRUE;
     return TRUE;
+}
+
+BOOLEAN
+LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
+{
+    USHORT Offset;
+    BOOLEAN Success;
+    KIRQL Irql;
+
+    ASSERT(State >= PowerDeviceD0 && State <= PowerDeviceD3);
+    *Changed = FALSE;
+    if (!LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset))
+        return TRUE;
+    Irql = Device->Wake.Pmcsr ? LbpLockPme() : PASSIVE_LEVEL;
+    Success = LbpChangeState(Device, Offset, State, Changed);
+    if (Device->Wake.Pmcsr)
+        LbpUnlockPme(Irql);
+    if (*Changed)
+        LbpWaitForFunction(PCI_D3HOT_EXIT_MS);
+    return Success;
 }
 
 VOID
@@ -194,15 +209,22 @@ LbpReadPowerAbility(PBUS_DEVICE Device)
     if (!LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset) ||
         !LbpConfig(Device, Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMC), &Device->PowerAbility, sizeof(Device->PowerAbility), FALSE))
         Device->PowerAbility = 0;
+    else if (Device->NativePme && Offset <= sizeof(PCI_COMMON_CONFIG) - sizeof(PCI_PM_CAPABILITY))
+        Device->Wake.Pmcsr = Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
 }
 
 static BOOLEAN
 LbpReadSignal(PBUS_DEVICE Device, PUSHORT Offset, PUSHORT Control)
 {
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
-    if (!Device->PowerAbility || !LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, Offset))
-        return FALSE;
-    *Offset += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    if (Device->Wake.Pmcsr)
+        *Offset = Device->Wake.Pmcsr;
+    else
+    {
+        if (!Device->PowerAbility || !LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, Offset))
+            return FALSE;
+        *Offset += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    }
     return LbpConfig(Device, *Offset, Control, sizeof(*Control), FALSE) && *Control != MAXUSHORT;
 }
 
@@ -211,11 +233,19 @@ VOID
 LbpSwitchSignal(PBUS_DEVICE Device, BOOLEAN Enable, BOOLEAN Clear)
 {
     USHORT Offset, Control;
+    BOOLEAN Success = TRUE;
+    KIRQL Irql = Device->Wake.Pmcsr ? LbpLockPme() : PASSIVE_LEVEL;
 
-    if (!LbpReadSignal(Device, &Offset, &Control))
-        return;
-    Control = (Control & ~(PCI_PMCSR_SIGNAL | PCI_PMCSR_STATUS)) | (Enable ? PCI_PMCSR_SIGNAL : 0) | (Clear ? PCI_PMCSR_STATUS : 0);
-    if (!LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE))
+    if (Enable && Device->Wake.Pmcsr && Device->Wake.Signals)
+        Enable = LbpPmeAllowed(Device);
+    if (LbpReadSignal(Device, &Offset, &Control))
+    {
+        Control = (Control & ~(PCI_PMCSR_SIGNAL | PCI_PMCSR_STATUS)) | (Enable ? PCI_PMCSR_SIGNAL : 0) | (Clear ? PCI_PMCSR_STATUS : 0);
+        Success = LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE);
+    }
+    if (Device->Wake.Pmcsr)
+        LbpUnlockPme(Irql);
+    if (!Success)
         DPRINT1("PCI: %02lx:%02x.%u keeps its wake signal as it was\n", Device->BusNumber,
                 Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber);
 }
@@ -225,13 +255,17 @@ BOOLEAN
 LbpTakeSignal(PBUS_DEVICE Device, BOOLEAN Named)
 {
     USHORT Offset, Control;
+    KIRQL Irql = Device->Wake.Pmcsr ? LbpLockPme() : PASSIVE_LEVEL;
 
-    if (!LbpReadSignal(Device, &Offset, &Control))
-        return Named;
-    if (!(Control & PCI_PMCSR_STATUS))
-        return FALSE;
-    (void)LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE);
-    return TRUE;
+    if (LbpReadSignal(Device, &Offset, &Control))
+    {
+        Named = !!(Control & PCI_PMCSR_STATUS);
+        if (Named)
+            (void)LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE);
+    }
+    if (Device->Wake.Pmcsr)
+        LbpUnlockPme(Irql);
+    return Named;
 }
 
 /* A function is started in D0, whatever state its last driver or the firmware left it in */
@@ -363,7 +397,13 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
     if (State == PowerDeviceD0)
         Status = LbpResumeFunction(Device);
     else
+    {
+        if (Device->Pme && Action == PowerActionNone)
+            LbpPowerPme(Device, FALSE);
         Status = LbpSuspendFunction(Device, State, State == PowerDeviceD3 && Device->Idle.ColdEnabled && Action == PowerActionNone);
+    }
+    if (Device->Pme && (State == PowerDeviceD0 ? NT_SUCCESS(Status) : !NT_SUCCESS(Status)))
+        LbpPowerPme(Device, TRUE);
     ASSERT(!NT_SUCCESS(Status) || State != PowerDeviceD0 || (!Device->Idle.Saved && !Device->PowerLost));
     KeReleaseMutex(&Device->Lock, FALSE);
     return Status;
@@ -379,7 +419,11 @@ LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
     ASSERT(Device->Pci && !Device->Fdo);
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
     if (State == PowerSystemWorking)
+    {
         Status = LbpReturnFunction(Device);
+        if (Device->Pme && NT_SUCCESS(Status) && !Device->Idle.Saved)
+            LbpPowerPme(Device, TRUE);
+    }
     else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate)
         LbpHoldFunction(Device);
     KeReleaseMutex(&Device->Lock, FALSE);

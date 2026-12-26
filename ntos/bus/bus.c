@@ -64,6 +64,7 @@ LbpAttach(PDRIVER_OBJECT Driver, PDEVICE_OBJECT Physical, BOOLEAN Pci)
         ASSERT(!Parent->Fdo);
         Bus->Node = Parent->Node;
         Bus->NativeExpress = Parent->NativeExpress;
+        Bus->NativePme = Parent->NativePme;
         Bus->Segment = Parent->Segment;
         Bus->BusNumber = Parent->BusNumber;
         Bus->LastBus = Parent->LastBus;
@@ -122,6 +123,7 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
     Device->Segment = Bus->Segment;
     Device->Bridge = Bus->Bridge;
     Device->NativeExpress = Bus->NativeExpress;
+    Device->NativePme = Bus->NativePme;
     Object->Flags |= DO_BUS_ENUMERATED_DEVICE;
     InsertTailList(&Bus->Children, &Device->Link);
     *Child = Device;
@@ -279,6 +281,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         Status = LbpConnectLink(Device, Stack->Parameters.StartDevice.AllocatedResources);
         if (NT_SUCCESS(Status))
             Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
+        if (NT_SUCCESS(Status) && Device->NativePme && Device->Messages.Root)
+            LbpConnectPme(Device, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
         if (NT_SUCCESS(Status))
             PoSetPowerState(Device->Self, DevicePowerState, State);
     }
@@ -1012,7 +1016,8 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     ASSERT(Device->Self == Object);
     if (Stack->MajorFunction == IRP_MJ_PNP)
     {
-        if (!Device->Fdo && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
+        if (!Device->Fdo && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL ||
+            (Device->Pci && Stack->MinorFunction == IRP_MN_STOP_DEVICE)))
             LbpStopWake(Device);
         if (Device->Node && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE ||
             Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL || Stack->MinorFunction == IRP_MN_STOP_DEVICE))

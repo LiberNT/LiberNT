@@ -40,12 +40,23 @@ VOID
 LbpFindMessages(PBUS_DEVICE Device)
 {
     BUS_MESSAGES *Messages = &Device->Messages;
-    USHORT Control;
+    USHORT Control, Offset;
+    PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
     ULONG Table;
+    BOOLEAN Bridge = PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE;
 
     PAGED_CODE();
     ASSERT(!Messages->Msi && !Messages->Msix);
-    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE)
+    if (Device->NativePme && LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) &&
+        Offset <= sizeof(PCI_COMMON_CONFIG) - FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, RootStatus) - sizeof(ULONG) &&
+        LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
+    {
+        Device->Wake.ExpressType = Kind.DeviceType;
+        if ((Bridge && Kind.DeviceType == PciExpressRootPort) ||
+            (!Bridge && Kind.DeviceType == PciExpressRootComplexEventCollector))
+            Messages->Root = Offset;
+    }
+    if (!Messages->Root && PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE)
         return;
     if (LbpFindCapability(Device, PCI_CAPABILITY_ID_MSI, &Messages->Msi))
     {
@@ -58,7 +69,7 @@ LbpFindMessages(PBUS_DEVICE Device)
     {
         if (LbpConfig(Device, Messages->Msix + MSIX_CONTROL, &Control, sizeof(Control), FALSE) &&
             LbpConfig(Device, Messages->Msix + MSIX_TABLE, &Table, sizeof(Table), FALSE) &&
-            (Table & 7) < PCI_TYPE0_ADDRESSES)
+            (Table & 7) < (Bridge ? PCI_TYPE1_ADDRESSES : PCI_TYPE0_ADDRESSES))
         {
             Messages->Entries = (Control & MSIX_ENTRIES) + 1;
             Messages->Bar = Table & 7;
@@ -141,6 +152,20 @@ LbpDefaultMessages(PPCI_COMMON_CONFIG Config)
            (Config->SubClass == PCI_SUBCLASS_MSC_NVM_CTLR && Config->ProgIf == 2);
 }
 
+BOOLEAN
+LbpOwnsPort(PBUS_DEVICE Device)
+{
+    PDEVICE_OBJECT Top;
+    BOOLEAN Owned;
+
+    PAGED_CODE();
+    ASSERT(Device->Messages.Root != 0);
+    Top = IoGetAttachedDeviceReference(Device->Self);
+    Owned = LbpOurDevice(Top) != NULL;
+    ObDereferenceObject(Top);
+    return Owned;
+}
+
 /* Returns the most messages the function may ask for, zero for none. */
 static ULONG
 LbpMessageLimit(PBUS_DEVICE Device)
@@ -160,7 +185,7 @@ LbpMessageLimit(PBUS_DEVICE Device)
     if (!Found)
         Found = LbpServicePolicy(Device, &Allowed, &Limit);
     if (!Found)
-        Allowed = LbpDefaultMessages(&Device->PciConfig);
+        Allowed = Device->Messages.Root ? LbpOwnsPort(Device) : LbpDefaultMessages(&Device->PciConfig);
     if (!Allowed)
         return 0;
     return Limit ? Limit : MAXULONG;
@@ -276,7 +301,7 @@ LbpTableAddress(PBUS_DEVICE Device, PPHYSICAL_ADDRESS Address)
     if (!LbpConfig(Device, Offset, &Low, sizeof(Low), FALSE) || (Low & PCI_ADDRESS_IO_SPACE))
         return FALSE;
     if ((Low & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT &&
-        (Device->Messages.Bar + 1 >= PCI_TYPE0_ADDRESSES ||
+        (Device->Messages.Bar + 1 >= (PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : PCI_TYPE0_ADDRESSES) ||
          !LbpConfig(Device, Offset + sizeof(ULONG), &High, sizeof(High), FALSE)))
         return FALSE;
     Low &= PCI_ADDRESS_MEMORY_ADDRESS_MASK;

@@ -144,17 +144,19 @@ CheckOsc(VOID)
         BOOLEAN Failed;
     } Cases[] =
     {
-        {2, 0, 16, 16, FALSE},
+        {2, 0, 20, 20, FALSE},
         {2, 16, 0, 0, FALSE},
-        {1, 3, 16, 0, TRUE},
-        {1, 0, 16, 0, TRUE},
-        {2, 4, 16, 0, TRUE},
-        {2, 8, 16, 0, TRUE},
-        {2, 0, 16, 0, TRUE},
-        {2, 0, 16, 0, TRUE},
-        {2, 16, 16, 0, FALSE},
+        {1, 3, 20, 0, TRUE},
+        {1, 0, 20, 0, TRUE},
+        {2, 4, 20, 0, TRUE},
+        {2, 8, 20, 0, TRUE},
+        {2, 0, 20, 0, TRUE},
+        {2, 0, 20, 0, TRUE},
+        {2, 16, 20, 0, FALSE},
+        {2, 0, 20, 20, FALSE},
+        {2, 0, 20, 0, TRUE},
+        {2, 16, 20, 16, FALSE},
         {2, 0, 16, 16, FALSE},
-        {2, 0, 16, 0, TRUE},
     };
     AML_NODE *Mode = Firmware("\\_SB.PCIF.MODE"), *Calls = Firmware("\\_SB.PCIF.CALL");
     ULONG I;
@@ -172,7 +174,8 @@ CheckOsc(VOID)
         HOST_CHECK(Osc->StatusFlags == Cases[I].Status);
         HOST_CHECK(Osc->ControlRequest == Cases[I].Requested);
         HOST_CHECK(Osc->ControlGranted == Cases[I].Granted);
-        HOST_CHECK(((PBUS_DEVICE)Firmware("\\_SB.PCIF")->Binding)->NativeExpress == !!Cases[I].Granted);
+        HOST_CHECK(((PBUS_DEVICE)Firmware("\\_SB.PCIF")->Binding)->NativeExpress == !!(Cases[I].Granted & HAL_ACPI_OSC_CONTROL_EXPRESS_CAP));
+        HOST_CHECK(((PBUS_DEVICE)Firmware("\\_SB.PCIF")->Binding)->NativePme == !!(Cases[I].Granted & HAL_ACPI_OSC_CONTROL_NATIVE_PME));
         HOST_CHECK(Scan() == STATUS_SUCCESS && RootCount == 2);
         HOST_CHECK(Calls->Value.Number == Cases[I].Calls);
         Forget();

@@ -54,6 +54,95 @@ ReadLog(PDEVICE_OBJECT Device, OSC_LOG *Log)
     return TRUE;
 }
 
+static BOOLEAN
+ReadPort(PDEVICE_OBJECT Device, PPCI_COMMON_CONFIG Config)
+{
+    IO_STATUS_BLOCK IoStatus = {0};
+    PIO_STACK_LOCATION Stack;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Device, NULL, 0, NULL, &Event, &IoStatus);
+    if (!Irp)
+        return FALSE;
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MinorFunction = IRP_MN_READ_CONFIG;
+    Stack->Parameters.ReadWriteConfig.WhichSpace = PCI_WHICHSPACE_CONFIG;
+    Stack->Parameters.ReadWriteConfig.Buffer = Config;
+    Stack->Parameters.ReadWriteConfig.Offset = 0;
+    Stack->Parameters.ReadWriteConfig.Length = sizeof(*Config);
+    Status = IoCallDriver(Device, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    return NT_SUCCESS(Status) && IoStatus.Information == sizeof(*Config);
+}
+
+static VOID
+CheckRootControl(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
+    PDRIVER_OBJECT Driver;
+    PDEVICE_OBJECT *List;
+    PCI_COMMON_CONFIG Config = {0};
+    ULONG Bus, Address, Count = 0, Size, I, J, At;
+    NTSTATUS Status;
+    BOOLEAN Seen = FALSE;
+
+    Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
+    if (skip(NT_SUCCESS(Status), "PCI driver status %lx\n", Status))
+        return;
+    IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
+    Size = (Count + 16) * sizeof(*List);
+    List = (PDEVICE_OBJECT *)ExAllocatePoolWithTag(NonPagedPool, Size, 'csOK');
+    if (List)
+    {
+        Status = IoEnumerateDeviceObjectList(Driver, List, Size, &Count);
+        for (I = 0; NT_SUCCESS(Status) && I < Count; ++I)
+        {
+            PDEVICE_OBJECT Device = List[I];
+            ULONG Length;
+
+            if ((Device->Flags & DO_BUS_ENUMERATED_DEVICE) &&
+                NT_SUCCESS(IoGetDeviceProperty(Device, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Length)) && !Bus &&
+                NT_SUCCESS(IoGetDeviceProperty(Device, DevicePropertyAddress, sizeof(Address), &Address, &Length)) && Address == 0x140000 &&
+                ReadPort(Device, &Config) && Config.VendorID == 0x1b36 && Config.DeviceID == 0xc)
+            {
+                Seen = TRUE;
+                At = Config.u.type1.CapabilitiesPtr & ~3;
+                for (J = 0; J < 48 && At >= PCI_COMMON_HDR_LENGTH; ++J)
+                {
+                    PCI_CAPABILITIES_HEADER *Header = (PVOID)((PUCHAR)&Config + At);
+
+                    if (Header->CapabilityID == PCI_CAPABILITY_ID_PCI_EXPRESS)
+                        break;
+                    At = Header->Next & ~3;
+                }
+                if (J < 48 && At >= PCI_COMMON_HDR_LENGTH && At + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, RootStatus) <= sizeof(Config))
+                {
+                    PCI_EXPRESS_CAPABILITY *Port = (PVOID)((PUCHAR)&Config + At);
+
+                    ok(Port->ExpressCapabilities.DeviceType == PciExpressRootPort, "Port type %u\n", Port->ExpressCapabilities.DeviceType);
+                    /* QEMU's generic root port masks writes to PME Interrupt Enable. */
+                    ok(!Port->RootControl.PMEInterruptEnable, "Root Control %x\n", Port->RootControl.AsUSHORT);
+                    trace("PCIe offset %lx Root Control %x\n", At, Port->RootControl.AsUSHORT);
+                }
+                else
+                    ok(FALSE, "Missing PCIe capability at %lx\n", At);
+            }
+            ObDereferenceObject(Device);
+        }
+        ExFreePoolWithTag((PVOID)List, 'csOK');
+    }
+    ObDereferenceObject(Driver);
+    skip(Seen, "Add pcie-root-port at 00:14.0\n");
+}
+
 START_TEST(IoAcpiOsc)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
@@ -86,6 +175,7 @@ START_TEST(IoAcpiOsc)
     ObDereferenceObject(Driver);
     if (skip(Found, "Load IoAcpiOsc.asl\n"))
         return;
+    CheckRootControl();
     Full = Log[0].Call[0].Support == 0x2cde75;
     for (I = 0; I < RTL_NUMBER_OF(Log); ++I)
     {
@@ -101,7 +191,7 @@ START_TEST(IoAcpiOsc)
             OSC_CALL *Call = &Log[I].Call[J];
 
             Support = I ? (Full ? 0x1f : 0x11) : (Full ? 0x2cde75 : 0x804);
-            Control = I ? (Full ? 0x9d : 0x10) : 0;
+            Control = I ? (Full ? 0x9d : 0x14) : 0;
             if (J && I == 2)
                 Control = 0;
             if (J && I == 5)

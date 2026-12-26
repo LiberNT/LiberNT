@@ -64,7 +64,7 @@ typedef struct _BUS_CONNECTION
 
 typedef struct _BUS_MESSAGES
 {
-    USHORT Msi, Msix;
+    USHORT Msi, Msix, Root;
     ULONG MsiCount, Entries, Bar, Offset, Active;
     BOOLEAN Extended, Offered, SavedValid;
     PVOID Routes, Table, Saved;
@@ -93,6 +93,11 @@ typedef struct _BUS_WAKE
     WORK_QUEUE_ITEM Work;
     BOOLEAN Queued, Signalled, Removed, Reset, Prepared, Signals, Armed, Sleeping;
     PBUS_DEVICE Source;
+    PBUS_DEVICE Port;
+    USHORT Pmcsr, ProxyId, SecondaryId;
+    UCHAR ExpressType;
+    BOOLEAN PmePending, Proxy;
+    SYSTEM_POWER_STATE PmeSleep;
     BUS_WAKE_EVENT Event, Mask;
     DEVICE_POWER_STATE State;
     PBUS_POWER_SET Power;
@@ -144,7 +149,8 @@ struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, PciRoot, Bridge, NextFunction;
-    BOOLEAN Fdo, Pci, NativeExpress, Started, Absent, Reported, Missing, Rescan, AmlStopping;
+    struct _BUS_PME_PORT *Pme;
+    BOOLEAN Fdo, Pci, NativeExpress, NativePme, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;
@@ -267,6 +273,7 @@ ULONG LbpReadRom(PBUS_DEVICE Device, PVOID Buffer, ULONG Offset, ULONG Length);
 NTSTATUS LbpQueryFunction(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 NTSTATUS LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 VOID LbpFindMessages(PBUS_DEVICE Device);
+BOOLEAN LbpOwnsPort(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated);
@@ -334,6 +341,11 @@ NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 ULONGLONG LbpInteger(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, ULONGLONG Default);
 NTSTATUS LbpHoldPower(AML_CONTEXT *Context, PBUS_DEVICE Device, PBUS_POWER_SET *Pointer);
 BOOLEAN LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final);
+KIRQL LbpLockPme(VOID);
+VOID LbpUnlockPme(KIRQL Irql);
+BOOLEAN LbpPmeAllowed(PBUS_DEVICE Device);
+VOID LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated);
+VOID LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered);
 VOID LbpInitializeWake(VOID);
 VOID LbpCreateWake(PBUS_DEVICE Device);
 VOID LbpStartWake(PBUS_DEVICE Device);

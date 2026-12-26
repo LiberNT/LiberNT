@@ -88,11 +88,10 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
     Osc->SupportSet = HAL_ACPI_OSC_SUPPORT_EXTENDED_CONFIG | HAL_ACPI_OSC_SUPPORT_MSI;
     /* TODO: Control bit 0 needs native PCIe hot plug. */
     /* TODO: Control bit 1 needs the standard hot plug controller. */
-    /* TODO: Control bit 2 needs native PME delivery at root ports. */
     /* TODO: Control bit 3 needs advanced error reporting. */
     /* TODO: Control bit 5 needs latency tolerance reporting. */
     /* TODO: Control bit 7 needs downstream port containment. */
-    Osc->ControlRequest = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP;
+    Osc->ControlRequest = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP | HAL_ACPI_OSC_CONTROL_NATIVE_PME;
     Words[0] = OSC_QUERY;
     Words[1] = Osc->SupportSet;
     Words[2] = Osc->ControlRequest;
