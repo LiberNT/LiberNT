@@ -14,6 +14,7 @@ extern void func_CategoryDescription(void);
 extern void func_ClassLoadError(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
+extern void func_ElevationMoniker(void);
 extern void func_BitmapMarshal(void);
 extern void func_GlobalInterfaceTable(void);
 extern void func_HandleMarshal(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "ClassLoadError", func_ClassLoadError },
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "ElevationMoniker", func_ElevationMoniker },
     { "MtaCallTeardown", func_MtaCallTeardown },
     { "ObjectCollectionMta", func_ObjectCollectionMta },
     { "BitmapMarshal", func_BitmapMarshal },

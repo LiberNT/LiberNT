@@ -52,11 +52,40 @@ struct registered_class
     unsigned int single_use : 1;
 #ifdef __LIBERNT__
     HANDLE process;
+    unsigned int surrogate : 1;
+    unsigned int elevated : 1;
 #endif
 };
 
 static CRITICAL_SECTION registered_classes_cs = { NULL, -1, 0, 0, 0, 0 };
 static struct list registered_classes = LIST_INIT(registered_classes);
+
+#ifdef __LIBERNT__
+/* A client whose rights cannot be read counts as one without administrator rights */
+static BOOL client_is_elevated(handle_t h)
+{
+    TOKEN_ELEVATION elevation = {0};
+    HANDLE token;
+    DWORD size;
+
+    if (RpcImpersonateClient(h) != RPC_S_OK)
+        return FALSE;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &token))
+    {
+        if (!GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size))
+            elevation.TokenIsElevated = 0;
+        CloseHandle(token);
+    }
+    RpcRevertToSelf();
+    return elevation.TokenIsElevated != 0;
+}
+
+/* TODO: apply LaunchPermission and AccessPermission of the application ID to every class */
+static BOOL class_is_for_client(const struct registered_class *_class, BOOL elevated)
+{
+    return !_class->surrogate || !!_class->elevated == !!elevated;
+}
+#endif
 
 HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned int flags,
         PMInterfacePointer object, unsigned int *cookie)
@@ -87,6 +116,8 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
             entry->process = OpenProcess(SYNCHRONIZE, FALSE, pid);
             RpcRevertToSelf();
         }
+        entry->surrogate = !!(flags & REGCLS_SURROGATE);
+        entry->elevated = client_is_elevated(h);
     }
 #endif
 
@@ -133,6 +164,7 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
     struct registered_class *cur;
 #ifdef __LIBERNT__
     struct registered_class *next;
+    BOOL elevated = client_is_elevated(h);
 #endif
 
     *object = NULL;
@@ -150,7 +182,11 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
 
     LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
     {
+#ifdef __LIBERNT__
+        if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)) && class_is_for_client(cur, elevated))
+#else
         if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)))
+#endif
         {
             *object = MIDL_user_allocate(FIELD_OFFSET(MInterfacePointer, abData[cur->object->ulCntData]));
             if (*object)

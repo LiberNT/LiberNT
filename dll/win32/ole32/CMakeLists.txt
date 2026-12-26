@@ -32,6 +32,7 @@ list(APPEND SOURCE
     datacache.c
     defaulthandler.c
     dictionary.c
+    elevation.c
     filelockbytes.c
     filemoniker.c
     ftmarshal.c

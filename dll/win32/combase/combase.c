@@ -3628,6 +3628,11 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID rclsid, IUnknown *object, DWORD cl
             return hr;
         }
 
+#ifdef __LIBERNT__
+        if (flags & REGCLS_SURROGATE)
+            surrogate_class_ready();
+
+#endif
         hr = rpc_register_local_server(&newclass->clsid, marshal_stream, flags, &newclass->rpcss_cookie);
         IStream_Release(marshal_stream);
     }
@@ -3983,6 +3988,7 @@ HRESULT WINAPI CoResumeClassObjects(void)
     return S_OK;
 }
 
+#ifndef __LIBERNT__
 /***********************************************************************
  *           CoRegisterSurrogate    (combase.@)
  */
@@ -3992,6 +3998,7 @@ HRESULT WINAPI CoRegisterSurrogate(ISurrogate *surrogate)
 
     return E_NOTIMPL;
 }
+#endif
 
 /***********************************************************************
  *           CoRegisterSurrogateEx  (combase.@)
