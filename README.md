@@ -26,7 +26,7 @@
 
 </div>
 
-LongOs is a free NT operating system. The name says it: *liber* is Latin for **free**. It targets **Windows® 11 compatibility**, with room for freestyle and experimental features.
+LongOs is an independent NT operating system project. It targets **Windows® 11 compatibility**, with room for freestyle and experimental features.
 
 LongOs brings extensive work on kernel-space components and drivers, aimed at stability and modern hardware, and it focuses on 64-bit platforms: **amd64, arm64 and riscv64**.
 
