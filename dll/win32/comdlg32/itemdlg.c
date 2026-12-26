@@ -829,10 +829,27 @@ static void place_gate(FileDialogImpl *This)
     IOleWindow_Release(window);
 }
 
-/* TRUE where the folder is reached in the background, and folder_reached is called for it */
+static void WINAPI folder_reached(void *context, PCIDLIST_ABSOLUTE folder);
+
+/* TODO: without it a server that does not answer keeps the dialog waiting, as it did before */
+static BOOL create_gate(FileDialogImpl *This)
+{
+    HMODULE frame;
+    PLNT_CREATE_FOLDER_GATE create;
+
+    if (This->gate_hwnd)
+        return TRUE;
+    frame = LoadLibraryW(L"explorerframe.dll");
+    create = frame ? (void *)GetProcAddress(frame, LNT_CREATE_FOLDER_GATE_ENTRY) : NULL;
+    if (create)
+        This->gate_hwnd = create(This->dlg_hwnd, folder_reached, This);
+    return This->gate_hwnd != NULL;
+}
+
+/* For a folder of another computer only. TRUE where it is reached in the background, and folder_reached is called for it */
 static BOOL reach_folder(FileDialogImpl *This, PCIDLIST_ABSOLUTE pidl, LPCWSTR path)
 {
-    if (!This->gate_hwnd)
+    if (!create_gate(This))
         return FALSE;
     place_gate(This);
     This->reach_flags = This->browse_flags;
@@ -2380,17 +2397,6 @@ static void update_layout(FileDialogImpl *This)
     return;
 }
 
-/* TODO: without it a server that does not answer keeps the dialog waiting, as it did before */
-static void create_gate(FileDialogImpl *This)
-{
-    HMODULE frame = LoadLibraryW(L"explorerframe.dll");
-    PLNT_CREATE_FOLDER_GATE create = frame ? (void *)GetProcAddress(frame, LNT_CREATE_FOLDER_GATE_ENTRY) : NULL;
-
-    This->browse_flags = SBSP_ABSOLUTE;
-    if (create)
-        This->gate_hwnd = create(This->dlg_hwnd, folder_reached, This);
-}
-
 HRESULT FILEDLG_SetSlowFolder(IFileDialog *dialog, LPCWSTR folder)
 {
     FileDialogImpl *This = CONTAINING_RECORD((IFileDialog2 *)dialog, FileDialogImpl, IFileDialog2_iface);
@@ -2457,7 +2463,7 @@ static HRESULT init_explorerbrowser(FileDialogImpl *This)
             ERR("SetSite failed, 0x%08lx\n", hr);
     }
 
-    create_gate(This);
+    This->browse_flags = SBSP_ABSOLUTE;
 
     /* Browse somewhere */
     psi_folder = This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder;
