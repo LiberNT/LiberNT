@@ -553,6 +553,8 @@ HRESULT WINAPI CNetFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFlags,
 
     if (!strRet || !Name)
         return E_INVALIDARG;
+    if (!_ILIsPidlSimple(pidl))
+        return SHELL32_GetDisplayNameOfChild(this, pidl, dwFlags, strRet);
     Leaf = NetItemLeaf(Name);
     if (dwFlags & SHGDN_INFOLDER)
         return SHSetStrRet(strRet, NetIsServerName(Name) && (dwFlags & SHGDN_FORPARSING) ? Name : Leaf);

@@ -63,6 +63,7 @@ list(APPEND SOURCE
     ItemIDListLongName.cpp
     NamespaceTreeSlow.cpp
     NetworkFolder.cpp
+    NetworkItemNames.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
     PathIsEqualOrSubFolder.cpp
     PathIsSlow.cpp
