@@ -5240,9 +5240,15 @@ static RETURN_CODE spawn_pipe_sub_command(CMD_NODE *node, HANDLE *child)
     case CMD_SINGLE:
         {
             struct search_command sc;
+#ifdef __LIBERNT__
+            lstrcpynW(cmd_string, node->command, ARRAY_SIZE(cmd_string));
+            handleExpansion(cmd_string, TRUE);
+            return_code = search_command(cmd_string, &sc, TRUE);
+#else
 
             /* command isn't delayed expanded... */
             return_code = search_command(node->command, &sc, TRUE);
+#endif
             if (return_code != NO_ERROR && sc.cmd_index == WCMD_EXIT + 1)
                 return RETURN_CODE_CANT_LAUNCH;
             if ((sc.cmd_index <= WCMD_EXIT && (return_code != NO_ERROR || (!sc.has_path && !sc.has_extension))) ||
@@ -5261,7 +5267,11 @@ static RETURN_CODE spawn_pipe_sub_command(CMD_NODE *node, HANDLE *child)
                     return ERROR_INVALID_FUNCTION;
                 }
 
+#ifdef __LIBERNT__
+                return_code = spawn_external_full_path(sc.path, cmd_string, child, NULL);
+#else
                 return_code = spawn_external_full_path(sc.path, node->command, child, NULL);
+#endif
                 pop_std_redirections(saved);
                 return return_code;
             }
