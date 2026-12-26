@@ -32,12 +32,13 @@ POBJECT_DIRECTORY
 ObpGetShadowDirectory(
     _In_ POBJECT_DIRECTORY Directory)
 {
-    PDEVICE_MAP DeviceMap = Directory->DeviceMap;
+    PDEVICE_MAP DeviceMap = ReadPointerNoFence((PVOID *)&Directory->DeviceMap);
+    PDEVICE_MAP SystemMap = ObSystemDeviceMap;
 
-    if (DeviceMap == NULL) return NULL;
-    if (DeviceMap == ObSystemDeviceMap) return NULL;
+    /* The directory's own map can be freed at any time and is only compared */
+    if (DeviceMap == NULL || SystemMap == NULL || DeviceMap == SystemMap) return NULL;
 
-    return DeviceMap->GlobalDosDevicesDirectory;
+    return SystemMap->DosDevicesDirectory;
 }
 
 /* Points the context at the directory it is about to search, moving the lock
