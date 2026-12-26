@@ -1731,23 +1731,24 @@ MiCopyChunk(
 
             while (Done < Length)
             {
-                SIZE_T Piece = PAGE_SIZE - (((ULONG_PTR)ProcessAddress + Done) & (PAGE_SIZE - 1));
+                const SIZE_T Offset = Done;
+                SIZE_T Piece = PAGE_SIZE - (((ULONG_PTR)ProcessAddress + Offset) & (PAGE_SIZE - 1));
 
-                if (Piece > Length - Done)
-                    Piece = Length - Done;
-                if (Remote && !MI_IS_SYSTEM_VA((PUCHAR)ProcessAddress + Done))
+                if (Piece > Length - Offset)
+                    Piece = Length - Offset;
+                if (Remote && !MI_IS_SYSTEM_VA((PUCHAR)ProcessAddress + Offset))
                 {
                     Status = MiCopyAddressSpace(MiSpaceOfProcess(Process),
-                                                (PUCHAR)ProcessAddress + Done,
-                                                (PUCHAR)Bounce + Done, (ULONG)Piece, Mode != KernelMode, TRUE);
+                                                (PUCHAR)ProcessAddress + Offset,
+                                                (PUCHAR)Bounce + Offset, (ULONG)Piece, Mode != KernelMode, TRUE);
                     if (!NT_SUCCESS(Status))
                         ExRaiseStatus(Status);
                 }
                 else
                 {
-                    RtlCopyMemory((PUCHAR)ProcessAddress + Done, (PUCHAR)Bounce + Done, Piece);
+                    RtlCopyMemory((PUCHAR)ProcessAddress + Offset, (PUCHAR)Bounce + Offset, Piece);
                 }
-                Done += Piece;
+                Done = Offset + Piece;
             }
         }
     }

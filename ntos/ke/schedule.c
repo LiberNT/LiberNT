@@ -773,7 +773,7 @@ KiStealReadyThread(
 {
     ULONG Offset, Index;
     ULONG Count = KeProcessorCount;
-    ULONG Floor = ~(PRIORITY_MASK(MinimumPriority) - 1);
+    ULONG Floor = (ULONG)~(PRIORITY_MASK(MinimumPriority) - 1);
 
     /* TODO: search by topology distance and keep a summary of processors with queued work instead of visiting every one */
     for (Offset = 1; Offset < Count; Offset++)
