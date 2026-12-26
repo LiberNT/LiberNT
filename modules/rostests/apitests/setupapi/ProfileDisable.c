@@ -64,6 +64,8 @@ static void TestRemovedDevice(HDEVINFO Set, PSP_DEVINFO_DATA Device, DWORD Scope
         Error = GetLastError();
         ok(Key == INVALID_HANDLE_VALUE, "scope %lu type %lu: opened %p\n", Scope, Tests[Index].Type, Key);
         ok(Error == Tests[Index].Error, "scope %lu type %lu: open error 0x%lx\n", Scope, Tests[Index].Type, Error);
+        if (Key != INVALID_HANDLE_VALUE)
+            RegCloseKey(Key);
         SetLastError(0xdeadbeef);
         Key = SetupDiCreateDevRegKeyW(Set, Device, Scope, 0, Tests[Index].Type, NULL, NULL);
         Error = GetLastError();
