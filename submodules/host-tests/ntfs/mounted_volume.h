@@ -416,7 +416,12 @@ NTSTATUS NtfsTxfCheckOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO
     return Kernel.TxfCheckStatus;
 }
 
-VOID NtfsTxfReleaseOpen(PNTFS_TXF_OPEN Open)
+NTSTATUS NtfsTxfCheckOutsideOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO_STACK_LOCATION IrpSp)
+{
+    return STATUS_SUCCESS;
+}
+
+VOID NtfsTxfReleaseOpen(PVolumeContextBlock VolCB, PNTFS_TXF_OPEN Open, BOOLEAN Opened)
 {
     if (Open->LogicalName.Buffer)
         ExFreePool(Open->LogicalName.Buffer);
