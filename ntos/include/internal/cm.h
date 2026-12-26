@@ -1542,6 +1542,7 @@ CmpInitNotify(VOID);
 NTSTATUS
 NTAPI
 CmpNotifyChangeKey(
+    HANDLE KeyHandle,
     PCM_KEY_BODY KeyBody,
     PCM_KEY_BODY SlaveKeyBody,
     PKEVENT Event,

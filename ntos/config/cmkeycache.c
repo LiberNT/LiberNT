@@ -943,6 +943,14 @@ CmpReleaseTwoKcbLockByKey(
     ULONG Index1 = GET_HASH_INDEX(ConvKey1);
     ULONG Index2 = GET_HASH_INDEX(ConvKey2);
 
+    /* The lower bucket was locked first, so it is given back last */
+    if (Index1 < Index2)
+    {
+        CmpReleaseKcbLockByIndex(Index2);
+        CmpReleaseKcbLockByIndex(Index1);
+        return;
+    }
+
     CmpReleaseKcbLockByIndex(Index1);
     if (Index1 != Index2) CmpReleaseKcbLockByIndex(Index2);
 }
