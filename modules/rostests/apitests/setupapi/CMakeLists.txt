@@ -38,6 +38,7 @@ list(APPEND SOURCE
     DeviceSurpriseRemoval.c
     GenericButtonStart.c
     HostBridgeStart.c
+    IncludedClassInstall.c
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c

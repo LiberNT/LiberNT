@@ -7771,13 +7771,20 @@ InstallDriverClass(
     IN DWORD InstallFlags)
 {
     WCHAR SectionName[MAX_PATH];
+    BOOL HasClassSection;
+    HINF hInf;
 
     ASSERT(SelectedDriver != NULL);
     ASSERT(SelectedDriver->InfFileDetails != NULL);
 
-    if (!SetupDiGetActualSectionToInstallW(SelectedDriver->InfFileDetails->hInf, L"ClassInstall32", SectionName,
-                                           ARRAYSIZE(SectionName), NULL, NULL) ||
-        SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
+    hInf = SetupOpenInfFileW(SelectedDriver->Details.InfFileName, NULL, INF_STYLE_WIN4, NULL);
+    if (hInf == INVALID_HANDLE_VALUE)
+        return FALSE;
+    HasClassSection = SetupDiGetActualSectionToInstallW(hInf, L"ClassInstall32", SectionName,
+                                                        ARRAYSIZE(SectionName), NULL, NULL) &&
+                      SetupGetLineCountW(hInf, SectionName) != -1;
+    SetupCloseInfFile(hInf);
+    if (!HasClassSection)
     {
         /* TODO: name the class key of a package whose class is not installed and that has no ClassInstall32 */
         return TRUE;
