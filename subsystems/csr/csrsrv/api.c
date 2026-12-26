@@ -846,7 +846,8 @@ CsrApiRequestThread(IN PVOID Parameter)
                 ReplyPort = CsrApiPort;
                 ReplyMsg->Status = Status;
             }
-            else if (MessageType == LPC_DATAGRAM)
+            else if (MessageType == LPC_DATAGRAM &&
+                     ReceiveMsg.Header.ClientId.UniqueProcess == Teb->ClientId.UniqueProcess)
             {
                 /* This is an API call, get the Server ID */
                 ServerId = CSR_API_NUMBER_TO_SERVER_ID(ReceiveMsg.ApiNumber);
@@ -897,6 +898,7 @@ CsrApiRequestThread(IN PVOID Parameter)
 
                 /* Assume success */
                 ReceiveMsg.Status = STATUS_SUCCESS;
+                ReceiveMsg.CsrCaptureData = NULL;
 
                 /* Validation complete, start SEH */
                 _SEH2_TRY
