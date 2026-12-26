@@ -2104,8 +2104,13 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
       /* we shouldn't get blocks over CAB_INPUTMAX in size */
       data = CAB(inbuf) + inlen;
       len = EndGetI16(buf+cfdata_CompressedSize);
+#ifdef __LIBERNT__
+      if (len > CAB_INPUTMAX - inlen) return DECR_INPUT;
+      inlen += len;
+#else
       inlen += len;
       if (inlen > CAB_INPUTMAX) return DECR_INPUT;
+#endif
       if (CAB(fdi)->read(cab->cabhf, data, len) != len)
         return DECR_INPUT;
 
