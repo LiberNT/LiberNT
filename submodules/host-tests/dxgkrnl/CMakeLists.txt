@@ -84,6 +84,8 @@ host_c_test(NAME dxgkrnl.failed_device_fences SOURCE t_failed_device_fences.c CO
 host_c_test(NAME dxgkrnl.lost_device_escape SOURCE t_lost_device_escape.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.periodic_fence_level SOURCE t_periodic_fence_level.c COMPONENT dxgkrnl
     SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.monitored_fence_completion SOURCE t_monitored_fence_completion.c COMPONENT dxgkrnl
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.address_space_idle SOURCE t_address_space_idle.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.submit_during_reset SOURCE t_submit_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.reset_end_kick SOURCE t_reset_end_kick.c COMPONENT dxgkrnl)
