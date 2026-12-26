@@ -293,6 +293,7 @@ set(COMPAT_RUNTIME_MODULES
     netplwiz
     netprofm
     netsetupshim
+    netshell
     netutils
     newdev
     nfs41_np

@@ -760,6 +760,7 @@ windows/system32/netcfgx.dll
 windows/system32/netevent.dll
 windows/system32/netid.dll
 windows/system32/netlogon.dll
+windows/system32/netman.dll
 windows/system32/netmsg.dll
 windows/system32/netplwiz.dll
 windows/system32/netprofm.dll
@@ -1349,6 +1350,7 @@ windows/syswow64/netplwiz.dll
 windows/syswow64/netprofm.dll
 windows/syswow64/netsetupshim.dll
 windows/syswow64/netsh.exe
+windows/syswow64/netshell.dll
 windows/syswow64/netstat.exe
 windows/syswow64/netutils.dll
 windows/syswow64/newdev.dll

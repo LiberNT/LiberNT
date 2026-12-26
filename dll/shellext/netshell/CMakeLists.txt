@@ -2,7 +2,7 @@
 project(SHELL)
 
 add_definitions(-D_NETSHELL_)
-spec2def(netshell.dll netshell.spec)
+spec2def(netshell.dll netshell.spec ADD_IMPORTLIB)
 add_rpcproxy_files(netshell_netcon.idl)
 generate_idl_iids(netshell_netcon.idl)
 

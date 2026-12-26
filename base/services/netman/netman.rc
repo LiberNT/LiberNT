@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "Network Connections"
+#define REACTOS_STR_INTERNAL_NAME     "netman"
+#define REACTOS_STR_ORIGINAL_FILENAME "netman.dll"
+#include <libernt/version.rc>

@@ -325,6 +325,7 @@ CLanStatus::CLanStatus() :
     m_lpNetMan(NULL),
     m_pHead(NULL),
     m_hwndWatch(NULL),
+    m_Enumerating(FALSE),
     m_hInterfaceNotify(NULL)
 {
 }
@@ -336,6 +337,18 @@ NetShellConnectionsChanged(PVOID CallerContext, PMIB_IPINTERFACE_ROW Row, MIB_NO
 
     if (NotificationType == MibAddInstance || NotificationType == MibDeleteInstance)
         PostMessageW((HWND)CallerContext, WM_NETCONNECTIONSCHANGED, 0, 0);
+}
+
+static
+VOID
+RefreshConnectionsFolder()
+{
+    PIDLIST_ABSOLUTE Folder;
+
+    if (SHGetSpecialFolderLocation(NULL, CSIDL_CONNECTIONS, &Folder) != S_OK)
+        return;
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, Folder, NULL);
+    ILFree(Folder);
 }
 
 LRESULT CALLBACK
@@ -366,7 +379,10 @@ CLanStatus::WatchWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
         case WM_TIMER:
             if (wParam == NETSHELL_REFRESH_TIMER)
+            {
                 KillTimer(hwnd, NETSHELL_REFRESH_TIMER);
+                RefreshConnectionsFolder();
+            }
             pThis->InitializeNetTaskbarNotifications();
             return 0;
     }
@@ -399,7 +415,16 @@ CLanStatus::InitializeNetTaskbarNotifications()
     HRESULT hr;
 
     StartWatch();
+    if (m_Enumerating)
+    {
+        if (m_hwndWatch)
+            SetTimer(m_hwndWatch, NETSHELL_REFRESH_TIMER, NETSHELL_REFRESH_DELAY, NULL);
+        return S_OK;
+    }
+
+    m_Enumerating = TRUE;
     hr = EnumerateTrayConnections();
+    m_Enumerating = FALSE;
     if (!m_pHead)
     {
         TRACE("LanStatus: no network connections enumerated (hr %08x), retrying later\n", hr);
@@ -545,6 +570,11 @@ UpdateLanStatus(HWND hwndDlg, LANSTATUSUI_CONTEXT * pContext)
         return;
     }
     pContext->dwIfType = IfEntry.dwType;
+    if (pContext->dwOperStatus != IfEntry.dwOperStatus)
+    {
+        pContext->dwOperStatus = IfEntry.dwOperStatus;
+        RefreshConnectionsFolder();
+    }
 
     if (pContext->Status == (UINT)-1)
     {
@@ -1113,6 +1143,31 @@ LANStatusUiDlg(
     return FALSE;
 }
 
+static
+BOOL
+GetAdapterIndexFromNetCfgInstanceId(PIP_ADAPTER_INFO pAdapterInfo, LPWSTR szNetCfg, PDWORD pIndex)
+{
+    WCHAR szBuffer[50];
+    IP_ADAPTER_INFO * pCurrentAdapter;
+
+    pCurrentAdapter = pAdapterInfo;
+    while (pCurrentAdapter)
+    {
+        szBuffer[0] = L'\0';
+        if (MultiByteToWideChar(CP_ACP, 0, pCurrentAdapter->AdapterName, -1, szBuffer, sizeof(szBuffer)/sizeof(szBuffer[0])))
+        {
+            szBuffer[(sizeof(szBuffer)/sizeof(WCHAR))-1] = L'\0';
+        }
+        if (!_wcsicmp(szBuffer, szNetCfg))
+        {
+            *pIndex = pCurrentAdapter->Index;
+            return TRUE;
+        }
+        pCurrentAdapter = pCurrentAdapter->Next;
+    }
+    return FALSE;
+}
+
 VOID
 InitializePropertyDialog(
     LANSTATUSUI_CONTEXT * pContext,
@@ -1280,9 +1335,7 @@ VOID ShowNetworkIconContextMenu(
     HRESULT hr = pContext->pNet->GetProperties(&pProps);
     if (SUCCEEDED(hr) && pProps)
     {
-        if (pProps->Status == NCS_HARDWARE_DISABLED ||
-            pProps->Status == NCS_MEDIA_DISCONNECTED ||
-            pProps->Status == NCS_DISCONNECTED)
+        if (pProps->Status == NCS_HARDWARE_DISABLED || pProps->Status == NCS_DISCONNECTED)
         {
             MenuItems[0].uID = IDS_NET_ACTIVATE;
             MenuItems[0].uFlags = MF_ENABLED | MFS_DEFAULT;
@@ -1401,9 +1454,9 @@ NetShellCancelNotify(PHANDLE phNotify)
     }
 }
 
+static
 INT_PTR
-CALLBACK
-LANStatusDlg(
+HandleLanStatusMessage(
     HWND hwndDlg,
     UINT uMsg,
     WPARAM wParam,
@@ -1569,6 +1622,26 @@ LANStatusDlg(
     return FALSE;
 }
 
+INT_PTR
+CALLBACK
+LANStatusDlg(
+    HWND hwndDlg,
+    UINT uMsg,
+    WPARAM wParam,
+    LPARAM lParam)
+{
+    LANSTATUSUI_CONTEXT *pContext = (LANSTATUSUI_CONTEXT *)GetWindowLongPtrW(hwndDlg, DWLP_USER);
+    INT_PTR Result;
+
+    if (!pContext)
+        return HandleLanStatusMessage(hwndDlg, uMsg, wParam, lParam);
+
+    pContext->Busy++;
+    Result = HandleLanStatusMessage(hwndDlg, uMsg, wParam, lParam);
+    pContext->Busy--;
+    return Result;
+}
+
 NOTIFICATION_ITEM *
 CLanStatus::FindTrayConnection(const GUID *pGuid)
 {
@@ -1607,6 +1680,12 @@ CLanStatus::RemoveTrayConnection(NOTIFICATION_ITEM *pItem)
     pContext = reinterpret_cast<LANSTATUSUI_CONTEXT *>(GetWindowLongPtrW(pItem->hwndDlg, DWLP_USER));
     if (pContext && pContext->hwndDlg)
         return FALSE;
+    if (pContext && pContext->Busy)
+    {
+        if (m_hwndWatch)
+            SetTimer(m_hwndWatch, NETSHELL_REFRESH_TIMER, NETSHELL_REFRESH_DELAY, NULL);
+        return FALSE;
+    }
 
     ZeroMemory(&nid, sizeof(nid));
     nid.cbSize = sizeof(nid);
@@ -1641,7 +1720,7 @@ CLanStatus::EnumerateTrayConnections()
         pItem->Seen = FALSE;
 
     /* get an instance to of IConnectionManager */
-    hr = CNetConnectionManager_CreateInstance(IID_PPV_ARG(INetConnectionManager, &pNetConMan));
+    hr = CreateConnectionManager(&pNetConMan);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
@@ -1656,8 +1735,13 @@ CLanStatus::EnumerateTrayConnections()
         if (hr != S_OK)
             break;
 
-        if (FAILED(pNetCon->GetProperties(&pProps)))
+        if (FAILED(AllowImpersonation(pNetCon)) || FAILED(pNetCon->GetProperties(&pProps)))
             continue;
+        if (pProps->Status == NCS_DISCONNECTED)
+        {
+            NcFreeNetconProperties(pProps);
+            continue;
+        }
 
         pItem = FindTrayConnection(&pProps->guidId);
         if (pItem)

@@ -18,7 +18,6 @@ public:
 
 BEGIN_OBJECT_MAP(ObjectMap)
     OBJECT_ENTRY(CLSID_NetworkConnections, CNetworkConnections)
-    OBJECT_ENTRY(CLSID_ConnectionManager, CNetConnectionManager)
     OBJECT_ENTRY(CLSID_LanConnectionUi, CNetConnectionPropertyUi)
     OBJECT_ENTRY(CLSID_ConnectionTray, CLanStatus)
 END_OBJECT_MAP()
