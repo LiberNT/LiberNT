@@ -48,6 +48,7 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderTreeDrop.cpp
     FolderViewDuplicateItems.cpp
     FolderViewIconLoading.cpp
     FolderViewResize.cpp

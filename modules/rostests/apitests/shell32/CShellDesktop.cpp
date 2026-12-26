@@ -565,6 +565,30 @@ START_TEST(DesktopProperties)
     CoUninitialize();
 }
 
+static void TestDesktopDropTarget(IShellFolder *Desktop)
+{
+    CComPtr<IDropTarget> Target;
+    CComPtr<IShellItem> Item;
+    ITEMIDLIST Empty = { { 0 } };
+    PCUITEMID_CHILD Child = &Empty;
+    HRESULT hr;
+
+    hr = Desktop->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &Target));
+    ok(hr == S_OK && Target, "CreateViewObject(IDropTarget) returned 0x%lx\n", hr);
+    Target.Release();
+
+    hr = Desktop->GetUIObjectOf(NULL, 1, &Child, IID_IDropTarget, NULL, reinterpret_cast<void **>(&Target));
+    ok(hr == S_OK && Target, "GetUIObjectOf(self, IDropTarget) returned 0x%lx\n", hr);
+    Target.Release();
+
+    hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &Item));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Item->BindToHandler(NULL, BHID_SFUIObject, IID_PPV_ARG(IDropTarget, &Target));
+    ok(hr == S_OK && Target, "BindToHandler(BHID_SFUIObject, IDropTarget) returned 0x%lx\n", hr);
+}
+
 START_TEST(CShellDesktop)
 {
     HRESULT hr;
@@ -601,6 +625,7 @@ START_TEST(CShellDesktop)
     TestDesktopFolder(psf2);
     TestCompareIDList(psf);
     TestInitialize(psf);
+    TestDesktopDropTarget(psf);
 }
 
 static void TestDesktopNamespaceMenu(IShellFolder *Desktop, PCWSTR Path, UINT Kind)
