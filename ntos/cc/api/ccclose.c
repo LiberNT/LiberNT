@@ -123,19 +123,7 @@ PCC_NT_MAP
 CcNtReferenceFileMap(
     _In_ PFILE_OBJECT FileObject)
 {
-    PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
-    PCC_NT_MAP NtMap;
-
-    if (Pointers == NULL || FileObject->PrivateCacheMap == NULL)
-        return CcNtReferenceMap(Pointers);
-
-    NtMap = Pointers->SharedCacheMap;
-    if (NtMap == NULL)
-        return CcNtReferenceMap(Pointers);
-
-    ASSERT(!NtMap->Closing);
-    CC_ATOMIC_ADD32(&NtMap->ReferenceCount, 1);
-    return NtMap;
+    return CcNtReferenceMap(FileObject->SectionObjectPointer);
 }
 
 static

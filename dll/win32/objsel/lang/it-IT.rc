@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Italian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Seleziona utenti"
+    IDS_SELECT_GROUPS "Seleziona gruppi"
+    IDS_SELECT_BOTH "Seleziona utenti o gruppi"
+    IDS_SELECT_USER "Seleziona utente"
+    IDS_SELECT_GROUP "Seleziona gruppo"
+    IDS_SELECT_ONE "Seleziona utente o gruppo"
+    IDS_ADVANCED_TITLE "%1 (Avanzate)"
+    IDS_NOT_FOUND_TITLE "Nome non trovato"
+    IDS_MULTIPLE_TITLE "Trovati più nomi"
+    IDS_TYPES_TITLE "Tipi di oggetto"
+    IDS_LOCATIONS_TITLE "Percorsi"
+    IDS_KINDS + 1 "Utenti"
+    IDS_KINDS + 2 "Gruppi"
+    IDS_KINDS + 3 "Utenti o Gruppi"
+    IDS_KINDS + 4 "Entità di sicurezza predefinite"
+    IDS_KINDS + 5 "Utenti o Entità di sicurezza predefinite"
+    IDS_KINDS + 6 "Gruppi o Entità di sicurezza predefinite"
+    IDS_KINDS + 7 "Utenti, Gruppi o Entità di sicurezza predefinite"
+    IDS_LABEL_TYPES "&Selezionare questo tipo di oggetto:"
+    IDS_LABEL_LOCATION "&Da questo percorso:"
+    IDS_LABEL_NAMES "&Immettere i nomi degli oggetti da selezionare:"
+    IDS_LABEL_NAME "&Immettere il nome dell'oggetto:"
+    IDS_BUTTON_TYPES "Tipi di &oggetto..."
+    IDS_BUTTON_LOCATIONS "&Percorsi..."
+    IDS_BUTTON_CHECK "&Controlla nomi"
+    IDS_BUTTON_ADVANCED "&Avanzate..."
+    IDS_BUTTON_FIND "&Trova"
+    IDS_BUTTON_STOP "Inte&rrompi"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Annulla"
+    IDS_BUTTON_CLOSE "Chiudi"
+    IDS_CORRECT "&Correggi le informazioni su questo oggetto e ripeti la ricerca"
+    IDS_REMOVE "&Rimuovi ""%1"" dalla selezione"
+    IDS_MATCHES "&Nomi corrispondenti:"
+    IDS_RESULTS "Ris&ultati della ricerca:"
+    IDS_TYPES_TOP "Selezionare i tipi di oggetto da trovare."
+    IDS_TYPES_LIST "Tipi di &oggetto:"
+    IDS_LOCATIONS_TOP "Selezionare il percorso in cui eseguire la ricerca."
+    IDS_LOCATIONS_LIST "&Percorso:"
+    IDS_COLUMN_NAME "Nome"
+    IDS_COLUMN_FOLDER "Nella cartella"
+    IDS_NOT_FOUND "Impossibile trovare l'oggetto ""%1"". Verificare i tipi di oggetto, il percorso e che il nome sia corretto, oppure rimuovere l'oggetto dalla selezione."
+    IDS_OTHER_PLACE "L'oggetto seguente non proviene dal percorso selezionato e quindi non è valido:\n%1"
+    IDS_MULTIPLE "Più oggetti corrispondono al nome ""%1"". Selezionare uno o più nomi dall'elenco oppure immettere di nuovo il nome."
+    IDS_ONE_NAME "È possibile immettere un solo nome, che non può contenere punti e virgola. Immettere un nome valido."
+    IDS_CHECKING "Controllo dei nomi..."
+    IDS_SEARCHING "Ricerca in corso..."
+    IDS_FOUND "Trovati: %1!Iu!"
+    IDS_NO_ANSWER "Impossibile controllare i nomi in %1.\n%2"
+    IDS_CANNOT_LIST "%1 non mostra tutti gli utenti e i gruppi. È comunque possibile digitare un nome.\n%2"
+    IDS_NO_MEMORY "Memoria insufficiente per la ricerca."
+END

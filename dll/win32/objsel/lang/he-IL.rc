@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Hebrew (Israel) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "1"
+    IDS_SELECT_USERS "בחירת משתמשים"
+    IDS_SELECT_GROUPS "בחירת קבוצות"
+    IDS_SELECT_BOTH "בחירת משתמשים או קבוצות"
+    IDS_SELECT_USER "בחירת משתמש"
+    IDS_SELECT_GROUP "בחירת קבוצה"
+    IDS_SELECT_ONE "בחירת משתמש או קבוצה"
+    IDS_ADVANCED_TITLE "%1 (מתקדם)"
+    IDS_NOT_FOUND_TITLE "השם לא נמצא"
+    IDS_MULTIPLE_TITLE "נמצאו כמה שמות"
+    IDS_TYPES_TITLE "סוגי אובייקטים"
+    IDS_LOCATIONS_TITLE "מיקומים"
+    IDS_KINDS + 1 "משתמשים"
+    IDS_KINDS + 2 "קבוצות"
+    IDS_KINDS + 3 "משתמשים או קבוצות"
+    IDS_KINDS + 4 "ישויות אבטחה מוכללות"
+    IDS_KINDS + 5 "משתמשים או ישויות אבטחה מוכללות"
+    IDS_KINDS + 6 "קבוצות או ישויות אבטחה מוכללות"
+    IDS_KINDS + 7 "משתמשים, קבוצות או ישויות אבטחה מוכללות"
+    IDS_LABEL_TYPES "&בחר את סוג האובייקט:"
+    IDS_LABEL_LOCATION "&מהמיקום הבא:"
+    IDS_LABEL_NAMES "&הזן את שמות האובייקטים לבחירה:"
+    IDS_LABEL_NAME "&הזן את שם האובייקט:"
+    IDS_BUTTON_TYPES "סוגי &אובייקטים..."
+    IDS_BUTTON_LOCATIONS "מי&קומים..."
+    IDS_BUTTON_CHECK "ב&דוק שמות"
+    IDS_BUTTON_ADVANCED "מת&קדם..."
+    IDS_BUTTON_FIND "&חפש עכשיו"
+    IDS_BUTTON_STOP "&עצור"
+    IDS_BUTTON_OK "אישור"
+    IDS_BUTTON_CANCEL "ביטול"
+    IDS_BUTTON_CLOSE "סגור"
+    IDS_CORRECT "&תקן את פרטי האובייקט וחפש שוב"
+    IDS_REMOVE "ה&סר את ""%1"" מהבחירה"
+    IDS_MATCHES "&שמות תואמים:"
+    IDS_RESULTS "&תוצאות חיפוש:"
+    IDS_TYPES_TOP "בחר את סוגי האובייקטים שברצונך למצוא."
+    IDS_TYPES_LIST "סוגי &אובייקטים:"
+    IDS_LOCATIONS_TOP "בחר את המיקום שבו ברצונך לחפש."
+    IDS_LOCATIONS_LIST "&מיקום:"
+    IDS_COLUMN_NAME "שם"
+    IDS_COLUMN_FOLDER "בתיקיה"
+    IDS_NOT_FOUND "לא ניתן למצוא אובייקט בשם ""%1"". בדוק את סוגי האובייקטים, את המיקום ואת איות השם, או הסר את האובייקט מהבחירה."
+    IDS_OTHER_PLACE "האובייקט הבא אינו מהמיקום שנבחר ולכן אינו חוקי:\n%1"
+    IDS_MULTIPLE "יותר מאובייקט אחד תואם לשם ""%1"". בחר שם אחד או יותר מהרשימה, או הזן את השם מחדש."
+    IDS_ONE_NAME "ניתן להזין שם אחד בלבד, והשם אינו יכול להכיל נקודה-פסיק. הזן שם חוקי."
+    IDS_CHECKING "בודק שמות..."
+    IDS_SEARCHING "מחפש..."
+    IDS_FOUND "נמצאו: %1!Iu!"
+    IDS_NO_ANSWER "לא היתה אפשרות לבדוק את השמות ב-%1.\n%2"
+    IDS_CANNOT_LIST "%1 אינו מציג את כל המשתמשים והקבוצות. עדיין ניתן להקליד שם.\n%2"
+    IDS_NO_MEMORY "אין מספיק זיכרון לביצוע החיפוש."
+END

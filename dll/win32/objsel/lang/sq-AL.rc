@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Albanian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Zgjidhni përdorues"
+    IDS_SELECT_GROUPS "Zgjidhni grupe"
+    IDS_SELECT_BOTH "Zgjidhni përdorues ose grupe"
+    IDS_SELECT_USER "Zgjidhni përdorues"
+    IDS_SELECT_GROUP "Zgjidhni grup"
+    IDS_SELECT_ONE "Zgjidhni përdorues ose grup"
+    IDS_ADVANCED_TITLE "%1 (Të avancuara)"
+    IDS_NOT_FOUND_TITLE "Emri nuk u gjet"
+    IDS_MULTIPLE_TITLE "U gjetën disa emra"
+    IDS_TYPES_TITLE "Llojet e objekteve"
+    IDS_LOCATIONS_TITLE "Vendndodhjet"
+    IDS_KINDS + 1 "Përdorues"
+    IDS_KINDS + 2 "Grupe"
+    IDS_KINDS + 3 "Përdorues ose Grupe"
+    IDS_KINDS + 4 "Subjekte sigurie të integruara"
+    IDS_KINDS + 5 "Përdorues ose Subjekte sigurie të integruara"
+    IDS_KINDS + 6 "Grupe ose Subjekte sigurie të integruara"
+    IDS_KINDS + 7 "Përdorues, Grupe ose Subjekte sigurie të integruara"
+    IDS_LABEL_TYPES "&Zgjidhni këtë lloj objekti:"
+    IDS_LABEL_LOCATION "&Nga kjo vendndodhje:"
+    IDS_LABEL_NAMES "&Shkruani emrat e objekteve për të zgjedhur:"
+    IDS_LABEL_NAME "&Shkruani emrin e objektit:"
+    IDS_BUTTON_TYPES "Llojet e &objekteve..."
+    IDS_BUTTON_LOCATIONS "&Vendndodhjet..."
+    IDS_BUTTON_CHECK "&Kontrollo emrat"
+    IDS_BUTTON_ADVANCED "Të &avancuara..."
+    IDS_BUTTON_FIND "K&ërko tani"
+    IDS_BUTTON_STOP "N&dalo"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Anulo"
+    IDS_BUTTON_CLOSE "Mbyll"
+    IDS_CORRECT "Korrigjo të &dhënat e këtij objekti dhe kërko përsëri"
+    IDS_REMOVE "&Hiq ""%1"" nga zgjedhja"
+    IDS_MATCHES "Emrat që për&puthen:"
+    IDS_RESULTS "&Rezultatet e kërkimit:"
+    IDS_TYPES_TOP "Zgjidhni llojet e objekteve që doni të gjeni."
+    IDS_TYPES_LIST "Llojet e &objekteve:"
+    IDS_LOCATIONS_TOP "Zgjidhni vendndodhjen ku doni të kërkoni."
+    IDS_LOCATIONS_LIST "&Vendndodhja:"
+    IDS_COLUMN_NAME "Emri"
+    IDS_COLUMN_FOLDER "Në dosjen"
+    IDS_NOT_FOUND "Nuk u gjet një objekt me emrin ""%1"". Kontrolloni llojet e objekteve, vendndodhjen dhe nëse emri është shkruar saktë, ose hiqeni këtë objekt nga zgjedhja."
+    IDS_OTHER_PLACE "Objekti i mëposhtëm nuk është nga vendndodhja e zgjedhur, prandaj nuk është i vlefshëm:\n%1"
+    IDS_MULTIPLE "Më shumë se një objekt përputhet me emrin ""%1"". Zgjidhni një ose më shumë emra nga lista ose shkruajeni përsëri emrin."
+    IDS_ONE_NAME "Mund të shkruhet vetëm një emër dhe ai nuk mund të përmbajë pikëpresje. Shkruani një emër të vlefshëm."
+    IDS_CHECKING "Po kontrollohen emrat..."
+    IDS_SEARCHING "Po kërkohet..."
+    IDS_FOUND "U gjetën: %1!Iu!"
+    IDS_NO_ANSWER "Emrat nuk mund të kontrolloheshin në %1.\n%2"
+    IDS_CANNOT_LIST "%1 nuk i shfaq të gjithë përdoruesit dhe grupet. Gjithsesi mund të shkruani një emër.\n%2"
+    IDS_NO_MEMORY "Nuk ka kujtesë të mjaftueshme për kërkimin."
+END

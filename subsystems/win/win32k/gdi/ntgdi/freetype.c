@@ -1005,8 +1005,9 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
 {
     NTSTATUS Status;
     HKEY hKey;
-    DWORD cchName, cbData, dwType;
-    WCHAR szName[LF_FACESIZE], szzFontLink[300];
+    DWORD cchName, cbData, dwType, cchFontLink = 512;
+    WCHAR szName[LF_FACESIZE];
+    PWSTR pszzFontLink;
 
     // Open the registry key
     Status = RegOpenKey(
@@ -1015,22 +1016,36 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    for (DWORD dwIndex = 0;; ++dwIndex)
+    pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+    for (DWORD dwIndex = 0; pszzFontLink; ++dwIndex)
     {
+        const DWORD cbMax = (cchFontLink - 2) * sizeof(WCHAR);
+
         cchName = _countof(szName);
-        cbData = sizeof(szzFontLink);
-        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, szzFontLink, &cbData);
+        cbData = cbMax;
+        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, pszzFontLink, &cbData);
+        if (Status == STATUS_BUFFER_OVERFLOW && cbData > cbMax)
+        {
+            ExFreePoolWithTag(pszzFontLink, TAG_FONT);
+            cchFontLink = cbData / sizeof(WCHAR) + 3;
+            pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+            --dwIndex;
+            continue;
+        }
+        if (Status == STATUS_BUFFER_OVERFLOW)
+            continue;
         if (!NT_SUCCESS(Status))
             break;
         if (dwType != REG_MULTI_SZ)
             continue;
 
-        // Ensure double-NUL-terminated
-        szzFontLink[_countof(szzFontLink) - 1] = UNICODE_NULL;
-        szzFontLink[_countof(szzFontLink) - 2] = UNICODE_NULL;
-
-        FontLink_AddEntry(szName, szzFontLink);
+        ASSERT(cbData <= cbMax);
+        pszzFontLink[cbData / sizeof(WCHAR)] = UNICODE_NULL;
+        pszzFontLink[cbData / sizeof(WCHAR) + 1] = UNICODE_NULL;
+        FontLink_AddEntry(szName, pszzFontLink);
     }
+    if (pszzFontLink)
+        ExFreePoolWithTag(pszzFontLink, TAG_FONT);
 
     ZwClose(hKey); // Close the registry key
     return STATUS_SUCCESS;
@@ -9640,8 +9655,8 @@ IntExtTextOutW(
                           IntGetFontRenderMode(plf) == FT_RENDER_MODE_NORMAL);
 
     /* Is there no transformation? */
-    bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
-                    (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    bNoTransform = ((Cache.Hashed.matTransform.xy == 0) && (Cache.Hashed.matTransform.yx == 0) &&
+                    (Cache.Hashed.matTransform.xx == (1 << 16)) && (Cache.Hashed.matTransform.yy == (1 << 16)));
     /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
     bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
                   ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||

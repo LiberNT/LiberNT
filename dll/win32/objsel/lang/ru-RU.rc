@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Russian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Выбор: ""Пользователи"""
+    IDS_SELECT_GROUPS "Выбор: ""Группы"""
+    IDS_SELECT_BOTH "Выбор: ""Пользователи"" или ""Группы"""
+    IDS_SELECT_USER "Выбор: ""Пользователь"""
+    IDS_SELECT_GROUP "Выбор: ""Группа"""
+    IDS_SELECT_ONE "Выбор: ""Пользователь"" или ""Группа"""
+    IDS_ADVANCED_TITLE "%1 (дополнительно)"
+    IDS_NOT_FOUND_TITLE "Имя не найдено"
+    IDS_MULTIPLE_TITLE "Найдено несколько имен"
+    IDS_TYPES_TITLE "Типы объектов"
+    IDS_LOCATIONS_TITLE "Размещение"
+    IDS_KINDS + 1 "Пользователи"
+    IDS_KINDS + 2 "Группы"
+    IDS_KINDS + 3 "Пользователи или Группы"
+    IDS_KINDS + 4 "Встроенные субъекты безопасности"
+    IDS_KINDS + 5 "Пользователи или Встроенные субъекты безопасности"
+    IDS_KINDS + 6 "Группы или Встроенные субъекты безопасности"
+    IDS_KINDS + 7 "Пользователи, Группы или Встроенные субъекты безопасности"
+    IDS_LABEL_TYPES "&Выберите тип объекта:"
+    IDS_LABEL_LOCATION "&В следующем месте:"
+    IDS_LABEL_NAMES "Введите &имена выбираемых объектов:"
+    IDS_LABEL_NAME "Введите &имя объекта:"
+    IDS_BUTTON_TYPES "Типы &объектов..."
+    IDS_BUTTON_LOCATIONS "&Размещение..."
+    IDS_BUTTON_CHECK "&Проверить имена"
+    IDS_BUTTON_ADVANCED "&Дополнительно..."
+    IDS_BUTTON_FIND "П&оиск"
+    IDS_BUTTON_STOP "&Стоп"
+    IDS_BUTTON_OK "ОК"
+    IDS_BUTTON_CANCEL "Отмена"
+    IDS_BUTTON_CLOSE "Закрыть"
+    IDS_CORRECT "&Исправить сведения об этом объекте и повторить поиск"
+    IDS_REMOVE "&Удалить ""%1"" из выбранных"
+    IDS_MATCHES "Подходящие &имена:"
+    IDS_RESULTS "&Результаты поиска:"
+    IDS_TYPES_TOP "Выберите типы объектов, которые требуется найти."
+    IDS_TYPES_LIST "Типы &объектов:"
+    IDS_LOCATIONS_TOP "Выберите место, в котором следует выполнить поиск."
+    IDS_LOCATIONS_LIST "&Размещение:"
+    IDS_COLUMN_NAME "Имя"
+    IDS_COLUMN_FOLDER "В папке"
+    IDS_NOT_FOUND "Не удается найти объект с именем ""%1"". Проверьте типы объектов, размещение и правильность ввода имени либо удалите этот объект из выбранных."
+    IDS_OTHER_PLACE "Следующий объект не относится к выбранному размещению и поэтому недопустим:\n%1"
+    IDS_MULTIPLE "Имени ""%1"" соответствует несколько объектов. Выберите одно или несколько имен из списка или введите имя заново."
+    IDS_ONE_NAME "Можно ввести только одно имя, и оно не должно содержать точку с запятой. Введите допустимое имя."
+    IDS_CHECKING "Проверка имен..."
+    IDS_SEARCHING "Поиск..."
+    IDS_FOUND "Найдено: %1!Iu!"
+    IDS_NO_ANSWER "Не удалось проверить имена на %1.\n%2"
+    IDS_CANNOT_LIST "%1 показывает не всех пользователей и не все группы. Имя можно ввести вручную.\n%2"
+    IDS_NO_MEMORY "Недостаточно памяти для поиска."
+END

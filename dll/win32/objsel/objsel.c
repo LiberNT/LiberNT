@@ -20,18 +20,29 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#define COBJMACROS
-#include "objidl.h"
-#include "objsel.h"
+#include "picker.h"
 
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(objsel);
 
+HINSTANCE PickerInstance;
+
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
+{
+    if (fdwReason == DLL_PROCESS_ATTACH)
+    {
+        PickerInstance = hinstDLL;
+        DisableThreadLibraryCalls(hinstDLL);
+    }
+    return TRUE;
+}
+
 typedef struct
 {
     IDsObjectPicker IDsObjectPicker_iface;
     LONG ref;
+    PICKER Picker;
 } IDsObjectPickerImpl;
 
 /**********************************************************************
@@ -39,6 +50,7 @@ typedef struct
  */
 static VOID OBJSEL_IDsObjectPicker_Destroy(IDsObjectPickerImpl *This)
 {
+    PickerClear(&This->Picker);
     HeapFree(GetProcessHeap(),
              0,
              This);
@@ -114,8 +126,9 @@ static HRESULT WINAPI OBJSEL_IDsObjectPicker_Initialize(
     IDsObjectPicker * iface,
     PDSOP_INIT_INFO pInitInfo)
 {
-    FIXME("stub!\n");
-    return S_OK;
+    TRACE("%p\n", pInitInfo);
+
+    return PickerInitialize(&impl_from_IDsObjectPicker(iface)->Picker, pInitInfo);
 }
 
 
@@ -127,8 +140,9 @@ static HRESULT WINAPI OBJSEL_IDsObjectPicker_InvokeDialog(
     HWND hwndParent,
     IDataObject** ppdoSelections)
 {
-    FIXME("stub!\n");
-    return S_FALSE;
+    TRACE("%p, %p\n", hwndParent, ppdoSelections);
+
+    return PickerInvoke(&impl_from_IDsObjectPicker(iface)->Picker, hwndParent, ppdoSelections);
 }
 
 

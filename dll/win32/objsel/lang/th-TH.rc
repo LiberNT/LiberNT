@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Thai resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_THAI, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "เลือกผู้ใช้"
+    IDS_SELECT_GROUPS "เลือกกลุ่ม"
+    IDS_SELECT_BOTH "เลือกผู้ใช้หรือกลุ่ม"
+    IDS_SELECT_USER "เลือกผู้ใช้"
+    IDS_SELECT_GROUP "เลือกกลุ่ม"
+    IDS_SELECT_ONE "เลือกผู้ใช้หรือกลุ่ม"
+    IDS_ADVANCED_TITLE "%1 (ขั้นสูง)"
+    IDS_NOT_FOUND_TITLE "ไม่พบชื่อ"
+    IDS_MULTIPLE_TITLE "พบหลายชื่อ"
+    IDS_TYPES_TITLE "ชนิดวัตถุ"
+    IDS_LOCATIONS_TITLE "ตำแหน่งที่ตั้ง"
+    IDS_KINDS + 1 "ผู้ใช้"
+    IDS_KINDS + 2 "กลุ่ม"
+    IDS_KINDS + 3 "ผู้ใช้ หรือ กลุ่ม"
+    IDS_KINDS + 4 "ตัวตนความปลอดภัยที่มีอยู่แล้วภายใน"
+    IDS_KINDS + 5 "ผู้ใช้ หรือ ตัวตนความปลอดภัยที่มีอยู่แล้วภายใน"
+    IDS_KINDS + 6 "กลุ่ม หรือ ตัวตนความปลอดภัยที่มีอยู่แล้วภายใน"
+    IDS_KINDS + 7 "ผู้ใช้, กลุ่ม หรือ ตัวตนความปลอดภัยที่มีอยู่แล้วภายใน"
+    IDS_LABEL_TYPES "เลือกชนิดวัตถุนี้(&S):"
+    IDS_LABEL_LOCATION "จากตำแหน่งที่ตั้งนี้(&F):"
+    IDS_LABEL_NAMES "ป้อนชื่อวัตถุที่จะเลือก(&E):"
+    IDS_LABEL_NAME "ป้อนชื่อวัตถุ(&E):"
+    IDS_BUTTON_TYPES "ชนิดวัตถุ(&O)..."
+    IDS_BUTTON_LOCATIONS "ตำแหน่งที่ตั้ง(&L)..."
+    IDS_BUTTON_CHECK "ตรวจสอบชื่อ(&C)"
+    IDS_BUTTON_ADVANCED "ขั้นสูง(&A)..."
+    IDS_BUTTON_FIND "ค้นหาทันที(&N)"
+    IDS_BUTTON_STOP "หยุด(&T)"
+    IDS_BUTTON_OK "ตกลง"
+    IDS_BUTTON_CANCEL "ยกเลิก"
+    IDS_BUTTON_CLOSE "ปิด"
+    IDS_CORRECT "แก้ไขข้อมูลวัตถุนี้แล้วค้นหาอีกครั้ง(&C)"
+    IDS_REMOVE "เอา ""%1"" ออกจากการเลือก(&R)"
+    IDS_MATCHES "ชื่อที่ตรงกัน(&M):"
+    IDS_RESULTS "ผลลัพธ์การค้นหา(&U):"
+    IDS_TYPES_TOP "เลือกชนิดของวัตถุที่คุณต้องการค้นหา"
+    IDS_TYPES_LIST "ชนิดวัตถุ(&O):"
+    IDS_LOCATIONS_TOP "เลือกตำแหน่งที่ตั้งที่คุณต้องการค้นหา"
+    IDS_LOCATIONS_LIST "ตำแหน่งที่ตั้ง(&L):"
+    IDS_COLUMN_NAME "ชื่อ"
+    IDS_COLUMN_FOLDER "ในโฟลเดอร์"
+    IDS_NOT_FOUND "ไม่พบวัตถุที่ชื่อ ""%1"" ตรวจสอบชนิดวัตถุ ตำแหน่งที่ตั้ง และการสะกดชื่อ หรือเอาวัตถุนี้ออกจากการเลือก"
+    IDS_OTHER_PLACE "วัตถุต่อไปนี้ไม่ได้มาจากตำแหน่งที่ตั้งที่เลือก จึงไม่ถูกต้อง:\n%1"
+    IDS_MULTIPLE "มีวัตถุมากกว่าหนึ่งรายการตรงกับชื่อ ""%1"" เลือกหนึ่งชื่อหรือมากกว่าจากรายการนี้ หรือป้อนชื่ออีกครั้ง"
+    IDS_ONE_NAME "ป้อนได้เพียงหนึ่งชื่อเท่านั้น และชื่อต้องไม่มีเครื่องหมายอัฒภาค ป้อนชื่อที่ถูกต้อง"
+    IDS_CHECKING "กำลังตรวจสอบชื่อ..."
+    IDS_SEARCHING "กำลังค้นหา..."
+    IDS_FOUND "พบ: %1!Iu!"
+    IDS_NO_ANSWER "ไม่สามารถตรวจสอบชื่อบน %1 ได้\n%2"
+    IDS_CANNOT_LIST "%1 ไม่ได้แสดงผู้ใช้และกลุ่มทั้งหมด คุณยังคงพิมพ์ชื่อได้\n%2"
+    IDS_NO_MEMORY "หน่วยความจำไม่เพียงพอสำหรับการค้นหา"
+END

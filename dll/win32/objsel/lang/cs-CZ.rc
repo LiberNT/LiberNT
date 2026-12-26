@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Czech resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CZECH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Vybrat uživatele"
+    IDS_SELECT_GROUPS "Vybrat skupiny"
+    IDS_SELECT_BOTH "Vybrat uživatele nebo skupiny"
+    IDS_SELECT_USER "Vybrat uživatele"
+    IDS_SELECT_GROUP "Vybrat skupinu"
+    IDS_SELECT_ONE "Vybrat uživatele nebo skupinu"
+    IDS_ADVANCED_TITLE "%1 (Upřesnit)"
+    IDS_NOT_FOUND_TITLE "Název nebyl nalezen"
+    IDS_MULTIPLE_TITLE "Bylo nalezeno více názvů"
+    IDS_TYPES_TITLE "Typy objektů"
+    IDS_LOCATIONS_TITLE "Umístění"
+    IDS_KINDS + 1 "Uživatelé"
+    IDS_KINDS + 2 "Skupiny"
+    IDS_KINDS + 3 "Uživatelé nebo Skupiny"
+    IDS_KINDS + 4 "Předdefinované objekty zabezpečení"
+    IDS_KINDS + 5 "Uživatelé nebo Předdefinované objekty zabezpečení"
+    IDS_KINDS + 6 "Skupiny nebo Předdefinované objekty zabezpečení"
+    IDS_KINDS + 7 "Uživatelé, Skupiny nebo Předdefinované objekty zabezpečení"
+    IDS_LABEL_TYPES "&Vyberte typ objektu:"
+    IDS_LABEL_LOCATION "&Z tohoto umístění:"
+    IDS_LABEL_NAMES "Za&dejte názvy objektů k výběru:"
+    IDS_LABEL_NAME "Za&dejte název objektu:"
+    IDS_BUTTON_TYPES "Typy &objektů..."
+    IDS_BUTTON_LOCATIONS "&Umístění..."
+    IDS_BUTTON_CHECK "&Kontrola názvů"
+    IDS_BUTTON_ADVANCED "U&přesnit..."
+    IDS_BUTTON_FIND "&Najít"
+    IDS_BUTTON_STOP "Zas&tavit"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Storno"
+    IDS_BUTTON_CLOSE "Zavřít"
+    IDS_CORRECT "&Opravit informace o objektu a hledat znovu"
+    IDS_REMOVE "O&debrat ""%1"" z výběru"
+    IDS_MATCHES "Odpovídající &názvy:"
+    IDS_RESULTS "Výsledky &hledání:"
+    IDS_TYPES_TOP "Vyberte typy objektů, které chcete najít."
+    IDS_TYPES_LIST "Typy &objektů:"
+    IDS_LOCATIONS_TOP "Vyberte umístění, které chcete prohledat."
+    IDS_LOCATIONS_LIST "&Umístění:"
+    IDS_COLUMN_NAME "Název"
+    IDS_COLUMN_FOLDER "Ve složce"
+    IDS_NOT_FOUND "Objekt s názvem ""%1"" nebyl nalezen. Zkontrolujte vybrané typy objektů, umístění a správnost názvu, nebo objekt odeberte z výběru."
+    IDS_OTHER_PLACE "Následující objekt není z vybraného umístění, a proto není platný:\n%1"
+    IDS_MULTIPLE "Názvu ""%1"" odpovídá více objektů. Vyberte jeden nebo více názvů ze seznamu nebo zadejte název znovu."
+    IDS_ONE_NAME "Lze zadat pouze jeden název a název nesmí obsahovat středník. Zadejte platný název."
+    IDS_CHECKING "Kontrola názvů..."
+    IDS_SEARCHING "Hledání..."
+    IDS_FOUND "Nalezeno: %1!Iu!"
+    IDS_NO_ANSWER "Názvy se na %1 nepodařilo zkontrolovat.\n%2"
+    IDS_CANNOT_LIST "%1 nezobrazuje všechny uživatele a skupiny. Název můžete přesto zadat.\n%2"
+    IDS_NO_MEMORY "Pro hledání není dostatek paměti."
+END

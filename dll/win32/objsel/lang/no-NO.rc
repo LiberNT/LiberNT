@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Norwegian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Velg brukere"
+    IDS_SELECT_GROUPS "Velg grupper"
+    IDS_SELECT_BOTH "Velg brukere eller grupper"
+    IDS_SELECT_USER "Velg bruker"
+    IDS_SELECT_GROUP "Velg gruppe"
+    IDS_SELECT_ONE "Velg bruker eller gruppe"
+    IDS_ADVANCED_TITLE "%1 (Avansert)"
+    IDS_NOT_FOUND_TITLE "Finner ikke navnet"
+    IDS_MULTIPLE_TITLE "Fant flere navn"
+    IDS_TYPES_TITLE "Objekttyper"
+    IDS_LOCATIONS_TITLE "Plasseringer"
+    IDS_KINDS + 1 "Brukere"
+    IDS_KINDS + 2 "Grupper"
+    IDS_KINDS + 3 "Brukere eller Grupper"
+    IDS_KINDS + 4 "Innebygde sikkerhetsobjekter"
+    IDS_KINDS + 5 "Brukere eller Innebygde sikkerhetsobjekter"
+    IDS_KINDS + 6 "Grupper eller Innebygde sikkerhetsobjekter"
+    IDS_KINDS + 7 "Brukere, Grupper eller Innebygde sikkerhetsobjekter"
+    IDS_LABEL_TYPES "&Velg denne objekttypen:"
+    IDS_LABEL_LOCATION "&Fra denne plasseringen:"
+    IDS_LABEL_NAMES "Skriv &inn objektnavnene som skal velges:"
+    IDS_LABEL_NAME "Skriv &inn objektnavnet:"
+    IDS_BUTTON_TYPES "&Objekttyper..."
+    IDS_BUTTON_LOCATIONS "&Plasseringer..."
+    IDS_BUTTON_CHECK "&Kontroller navn"
+    IDS_BUTTON_ADVANCED "&Avansert..."
+    IDS_BUTTON_FIND "&Søk nå"
+    IDS_BUTTON_STOP "S&topp"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Avbryt"
+    IDS_BUTTON_CLOSE "Lukk"
+    IDS_CORRECT "&Rett opplysningene om dette objektet og søk på nytt"
+    IDS_REMOVE "Fj&ern ""%1"" fra utvalget"
+    IDS_MATCHES "Navn som &samsvarer:"
+    IDS_RESULTS "Søker&esultater:"
+    IDS_TYPES_TOP "Velg objekttypene du vil finne."
+    IDS_TYPES_LIST "&Objekttyper:"
+    IDS_LOCATIONS_TOP "Velg plasseringen du vil søke i."
+    IDS_LOCATIONS_LIST "&Plassering:"
+    IDS_COLUMN_NAME "Navn"
+    IDS_COLUMN_FOLDER "I mappe"
+    IDS_NOT_FOUND "Finner ikke et objekt med navnet ""%1"". Kontroller objekttypene, plasseringen og at navnet er riktig skrevet, eller fjern objektet fra utvalget."
+    IDS_OTHER_PLACE "Følgende objekt er ikke fra den valgte plasseringen og er derfor ikke gyldig:\n%1"
+    IDS_MULTIPLE "Flere objekter samsvarer med navnet ""%1"". Velg ett eller flere navn fra listen, eller skriv inn navnet på nytt."
+    IDS_ONE_NAME "Bare ett navn kan skrives inn, og navnet kan ikke inneholde semikolon. Skriv inn et gyldig navn."
+    IDS_CHECKING "Kontrollerer navn..."
+    IDS_SEARCHING "Søker..."
+    IDS_FOUND "Funnet: %1!Iu!"
+    IDS_NO_ANSWER "Kan ikke kontrollere navnene på %1.\n%2"
+    IDS_CANNOT_LIST "%1 viser ikke alle brukerne og gruppene. Du kan likevel skrive inn et navn.\n%2"
+    IDS_NO_MEMORY "Det er ikke nok minne til å søke."
+END

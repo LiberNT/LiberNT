@@ -50,6 +50,9 @@ typedef struct _DWM_CHROME_COPY
     ULONG Height;
 } DWM_CHROME_COPY;
 
+#define DWM_READ_CLIENT  0x00000001u /* the client's DirectX or OpenGL frame */
+#define DWM_READ_VISUALS 0x00000002u /* the DirectComposition visuals */
+
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
 
@@ -646,7 +649,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
-    ULONG ChromeClient;       /* out: ChromeRequest also wants the client's DirectX or OpenGL frame */
+    ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

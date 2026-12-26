@@ -1,0 +1,18 @@
+/*
+ * PROJECT:     LiberNT Security Shell Extension
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) strings
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_FULL_CONTROL "Full control"
+    IDS_MODIFY "Modify"
+    IDS_READ_EXECUTE "Read & execute"
+    IDS_LIST_FOLDER "List folder contents"
+    IDS_READ "Read"
+    IDS_WRITE "Write"
+END

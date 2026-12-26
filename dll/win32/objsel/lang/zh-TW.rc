@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "選取使用者"
+    IDS_SELECT_GROUPS "選取群組"
+    IDS_SELECT_BOTH "選取使用者或群組"
+    IDS_SELECT_USER "選取使用者"
+    IDS_SELECT_GROUP "選取群組"
+    IDS_SELECT_ONE "選取使用者或群組"
+    IDS_ADVANCED_TITLE "%1 (進階)"
+    IDS_NOT_FOUND_TITLE "找不到名稱"
+    IDS_MULTIPLE_TITLE "找到多個名稱"
+    IDS_TYPES_TITLE "物件類型"
+    IDS_LOCATIONS_TITLE "位置"
+    IDS_KINDS + 1 "使用者"
+    IDS_KINDS + 2 "群組"
+    IDS_KINDS + 3 "使用者 或 群組"
+    IDS_KINDS + 4 "內建安全性主體"
+    IDS_KINDS + 5 "使用者 或 內建安全性主體"
+    IDS_KINDS + 6 "群組 或 內建安全性主體"
+    IDS_KINDS + 7 "使用者、群組 或 內建安全性主體"
+    IDS_LABEL_TYPES "選取這個物件類型(&S):"
+    IDS_LABEL_LOCATION "從這個位置(&F):"
+    IDS_LABEL_NAMES "輸入要選取的物件名稱(&E):"
+    IDS_LABEL_NAME "輸入物件名稱(&E):"
+    IDS_BUTTON_TYPES "物件類型(&O)..."
+    IDS_BUTTON_LOCATIONS "位置(&L)..."
+    IDS_BUTTON_CHECK "檢查名稱(&C)"
+    IDS_BUTTON_ADVANCED "進階(&A)..."
+    IDS_BUTTON_FIND "立即尋找(&N)"
+    IDS_BUTTON_STOP "停止(&T)"
+    IDS_BUTTON_OK "確定"
+    IDS_BUTTON_CANCEL "取消"
+    IDS_BUTTON_CLOSE "關閉"
+    IDS_CORRECT "更正此物件資訊並再次搜尋(&C)"
+    IDS_REMOVE "從選取範圍移除「%1」(&R)"
+    IDS_MATCHES "符合的名稱(&M):"
+    IDS_RESULTS "搜尋結果(&U):"
+    IDS_TYPES_TOP "選取您要尋找的物件類型。"
+    IDS_TYPES_LIST "物件類型(&O):"
+    IDS_LOCATIONS_TOP "選取您要搜尋的位置。"
+    IDS_LOCATIONS_LIST "位置(&L):"
+    IDS_COLUMN_NAME "名稱"
+    IDS_COLUMN_FOLDER "所在資料夾"
+    IDS_NOT_FOUND "找不到名為「%1」的物件。請檢查選取的物件類型和位置是否正確，並確定物件名稱輸入正確，或從選取範圍移除此物件。"
+    IDS_OTHER_PLACE "下列物件不屬於選取的位置，因此無效:\n%1"
+    IDS_MULTIPLE "有多個物件符合名稱「%1」。請從清單中選取一或多個名稱，或重新輸入名稱。"
+    IDS_ONE_NAME "只能輸入一個名稱，且名稱不可包含分號。請輸入有效的名稱。"
+    IDS_CHECKING "正在檢查名稱..."
+    IDS_SEARCHING "正在搜尋..."
+    IDS_FOUND "已找到: %1!Iu!"
+    IDS_NO_ANSWER "無法在 %1 上檢查名稱。\n%2"
+    IDS_CANNOT_LIST "%1 不會顯示其所有使用者和群組。您仍可輸入名稱。\n%2"
+    IDS_NO_MEMORY "記憶體不足，無法搜尋。"
+END

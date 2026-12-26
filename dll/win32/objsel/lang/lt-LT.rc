@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Lithuanian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_LITHUANIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Vartotojų pasirinkimas"
+    IDS_SELECT_GROUPS "Grupių pasirinkimas"
+    IDS_SELECT_BOTH "Vartotojų arba grupių pasirinkimas"
+    IDS_SELECT_USER "Vartotojo pasirinkimas"
+    IDS_SELECT_GROUP "Grupės pasirinkimas"
+    IDS_SELECT_ONE "Vartotojo arba grupės pasirinkimas"
+    IDS_ADVANCED_TITLE "%1 (Išsamiau)"
+    IDS_NOT_FOUND_TITLE "Vardas nerastas"
+    IDS_MULTIPLE_TITLE "Rasti keli vardai"
+    IDS_TYPES_TITLE "Objektų tipai"
+    IDS_LOCATIONS_TITLE "Vietos"
+    IDS_KINDS + 1 "Vartotojai"
+    IDS_KINDS + 2 "Grupės"
+    IDS_KINDS + 3 "Vartotojai arba Grupės"
+    IDS_KINDS + 4 "Įtaisytieji saugos subjektai"
+    IDS_KINDS + 5 "Vartotojai arba Įtaisytieji saugos subjektai"
+    IDS_KINDS + 6 "Grupės arba Įtaisytieji saugos subjektai"
+    IDS_KINDS + 7 "Vartotojai, Grupės arba Įtaisytieji saugos subjektai"
+    IDS_LABEL_TYPES "&Pasirinkite objekto tipą:"
+    IDS_LABEL_LOCATION "&Iš šios vietos:"
+    IDS_LABEL_NAMES "Įveskite pasirenkamų objektų &vardus:"
+    IDS_LABEL_NAME "Įveskite objekto &vardą:"
+    IDS_BUTTON_TYPES "&Objektų tipai..."
+    IDS_BUTTON_LOCATIONS "Vi&etos..."
+    IDS_BUTTON_CHECK "&Tikrinti vardus"
+    IDS_BUTTON_ADVANCED "I&šsamiau..."
+    IDS_BUTTON_FIND "I&eškoti"
+    IDS_BUTTON_STOP "&Stabdyti"
+    IDS_BUTTON_OK "Gerai"
+    IDS_BUTTON_CANCEL "Atšaukti"
+    IDS_BUTTON_CLOSE "Uždaryti"
+    IDS_CORRECT "Pataisyti objekto &duomenis ir ieškoti dar kartą"
+    IDS_REMOVE "Pa&šalinti ""%1"" iš pasirinkimo"
+    IDS_MATCHES "Atitinkantys &vardai:"
+    IDS_RESULTS "Paieškos &rezultatai:"
+    IDS_TYPES_TOP "Pasirinkite objektų, kuriuos norite rasti, tipus."
+    IDS_TYPES_LIST "&Objektų tipai:"
+    IDS_LOCATIONS_TOP "Pasirinkite vietą, kurioje norite ieškoti."
+    IDS_LOCATIONS_LIST "&Vieta:"
+    IDS_COLUMN_NAME "Vardas"
+    IDS_COLUMN_FOLDER "Aplanke"
+    IDS_NOT_FOUND "Objektas ""%1"" nerastas. Patikrinkite objektų tipus, vietą ir ar teisingai įvedėte vardą, arba pašalinkite šį objektą iš pasirinkimo."
+    IDS_OTHER_PLACE "Šis objektas nėra iš pasirinktos vietos, todėl netinka:\n%1"
+    IDS_MULTIPLE "Vardą ""%1"" atitinka keli objektai. Pasirinkite vieną ar kelis vardus iš sąrašo arba įveskite vardą iš naujo."
+    IDS_ONE_NAME "Galima įvesti tik vieną vardą ir jame negali būti kabliataškio. Įveskite tinkamą vardą."
+    IDS_CHECKING "Tikrinami vardai..."
+    IDS_SEARCHING "Ieškoma..."
+    IDS_FOUND "Rasta: %1!Iu!"
+    IDS_NO_ANSWER "Nepavyko patikrinti vardų kompiuteryje %1.\n%2"
+    IDS_CANNOT_LIST "%1 rodo ne visus vartotojus ir grupes. Vis tiek galite įvesti vardą.\n%2"
+    IDS_NO_MEMORY "Paieškai nepakanka atminties."
+END

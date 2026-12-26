@@ -1,0 +1,43 @@
+HKCR
+{
+    NoRemove CLSID
+    {
+        ForceRemove {1f2e5c40-9550-11ce-99d2-00aa006e086c} = s 'Security Shell Extension'
+        {
+            InprocServer32 = e '%%SystemRoot%%\system32\rshx32.dll'
+            {
+                val ThreadingModel = s 'Apartment'
+            }
+        }
+    }
+    NoRemove *
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {1f2e5c40-9550-11ce-99d2-00aa006e086c}
+            }
+        }
+    }
+    NoRemove Directory
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {1f2e5c40-9550-11ce-99d2-00aa006e086c}
+            }
+        }
+    }
+    NoRemove Drive
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {1f2e5c40-9550-11ce-99d2-00aa006e086c}
+            }
+        }
+    }
+}
