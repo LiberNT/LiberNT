@@ -7,6 +7,7 @@
 
 #include "settings.h"
 #include "appwatch.h"
+#include "appreg.h"
 #include <algorithm>
 
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -65,29 +66,6 @@ struct InstalledApp
 
 static int SortOrder;
 
-static std::wstring
-KeyString(HKEY key, LPCWSTR value)
-{
-    WCHAR data[2048];
-    DWORD size = sizeof(data), type;
-
-    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)data, &size) != ERROR_SUCCESS ||
-        (type != REG_SZ && type != REG_EXPAND_SZ))
-        return std::wstring();
-    data[min(size / sizeof(WCHAR), (DWORD)_countof(data) - 1)] = UNICODE_NULL;
-    return data;
-}
-
-static DWORD
-KeyDword(HKEY key, LPCWSTR value, DWORD fallback)
-{
-    DWORD data, size = sizeof(data), type;
-
-    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)&data, &size) != ERROR_SUCCESS || type != REG_DWORD)
-        return fallback;
-    return data;
-}
-
 static void
 CollectApps(HKEY root, REGSAM view, std::vector<InstalledApp> &apps)
 {
@@ -118,7 +96,7 @@ CollectApps(HKEY root, REGSAM view, std::vector<InstalledApp> &apps)
         }
         app.Publisher = KeyString(key, L"Publisher");
         app.Version = KeyString(key, L"DisplayVersion");
-        app.Icon = KeyString(key, L"DisplayIcon");
+        app.Icon = InstalledAppIcon(key, name);
         app.Uninstall = KeyDword(key, L"NoRemove", 0) ? std::wstring() : KeyString(key, L"UninstallString");
         app.Modify = KeyString(key, L"ModifyPath");
         if (KeyDword(key, L"NoModify", 0))
