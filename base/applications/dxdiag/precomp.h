@@ -101,6 +101,7 @@ extern HINSTANCE hInst;
 
 /* theming hack */
 BOOL EnableDialogTheme(HWND hwnd);
+VOID SaveDiagnosticReport(HWND hwnd);
 
 /* dialog wnd proc */
 INT_PTR CALLBACK SystemPageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
