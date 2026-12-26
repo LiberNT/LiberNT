@@ -73,6 +73,116 @@ static const CHAR BlankFramePage[] =
     "    document.title = log.join(\",\");\n"
     "}\n"
     "</script></head><body><iframe src=\"about:blank\" onload=\"checks(this)\"></iframe></body></html>";
+#define VB_HEAD "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=10\"><title>start</title>"
+#define VB_NOTE \
+    "Dim log, loc\n" \
+    "log = \"0\"\n" \
+    "Sub note(tag, value)\n" \
+    "    Dim number\n" \
+    "    number = Err.Number\n" \
+    "    If number <> 0 And (tag = \"contentDocument\" Or tag = \"location string\") Then number = 70\n" \
+    "    If number = 70 Or number = -2147024891 Then\n" \
+    "        value = \"denied\"\n" \
+    "    ElseIf number <> 0 Then\n" \
+    "        value = \"error \" & number\n" \
+    "    End If\n" \
+    "    Err.Clear\n" \
+    "    log = log & \",\" & tag & \" \" & value\n" \
+    "End Sub\n"
+
+static const CHAR VbParentPage[] =
+    VB_HEAD "<script type=\"text/vbscript\">\n" VB_NOTE
+    "Sub checks(tag, frame)\n"
+    "    On Error Resume Next\n"
+    "    Dim w, s\n"
+    "    Set w = frame.contentWindow\n"
+    "    note tag & \" window\", \"ok\"\n"
+    "    s = w.document.title\n"
+    "    note \"document\", s\n"
+    "    s = \"\"\n"
+    "    s = frame.contentDocument.title\n"
+    "    note \"contentDocument\", s\n"
+    "    w.execScript \"document.title = 'changed'\", \"JavaScript\"\n"
+    "    note \"execScript\", \"ok\"\n"
+    "    s = \"\"\n"
+    "    s = w.document.title\n"
+    "    note \"title\", s\n"
+    "    s = \"\"\n"
+    "    s = w.pageValue\n"
+    "    note \"global\", s\n"
+    "    w.pageValue = 2\n"
+    "    note \"global put\", \"ok\"\n"
+    "    w.scrollTo 0, 0\n"
+    "    note \"scrollTo\", \"ok\"\n"
+    "    s = \"\"\n"
+    "    s = w.location.pathname\n"
+    "    note \"pathname\", s\n"
+    "    s = \"\"\n"
+    "    s = CStr(w.location)\n"
+    "    note \"location string\", s\n"
+    "    s = \"\"\n"
+    "    s = \"\" & w.location\n"
+    "    note \"location value\", s\n"
+    "    s = \"\"\n"
+    "    s = w.length\n"
+    "    note \"length\", s\n"
+    "    s = \"\"\n"
+    "    s = w.top Is window.top\n"
+    "    note \"top\", s\n"
+    "End Sub\n"
+    "Sub start()\n"
+    "    checks \"other\", document.getElementById(\"other\")\n"
+    "    checks \"same\", document.getElementById(\"same\")\n"
+    "    document.title = log\n"
+    "End Sub\n"
+    "</script></head><body>"
+    "<iframe id=\"other\" src=\"http://other/vbpage.html\"></iframe>"
+    "<iframe id=\"same\" src=\"http://winetest/vbpage.html\" onload=\"start()\"></iframe>"
+    "</body></html>";
+static const CHAR VbBlankPage[] =
+    VB_HEAD "<script type=\"text/vbscript\">\n" VB_NOTE
+    "Sub checks()\n"
+    "    On Error Resume Next\n"
+    "    Dim s\n"
+    "    s = document.getElementById(\"blank\").contentWindow.document.body.tagName\n"
+    "    note \"blank\", s\n"
+    "    document.title = log\n"
+    "End Sub\n"
+    "</script></head><body><iframe id=\"blank\" src=\"about:blank\" onload=\"checks()\"></iframe></body></html>";
+static const CHAR VbOuterPage[] =
+    VB_HEAD "<script>\n"
+    "window.addEventListener('message', function (e) { document.title = e.data; }, false);\n"
+    "</script></head><body><iframe id=\"inner\" src=\"http://other/vbinner.html\"></iframe></body></html>";
+static const CHAR VbOuterSamePage[] =
+    VB_HEAD "<script>\n"
+    "window.addEventListener('message', function (e) { document.title = e.data; }, false);\n"
+    "</script></head><body><iframe id=\"inner\" src=\"http://winetest/vbinner.html\"></iframe></body></html>";
+static const CHAR VbInnerPage[] =
+    VB_HEAD "<script type=\"text/vbscript\">\n" VB_NOTE
+    "Sub checks()\n"
+    "    On Error Resume Next\n"
+    "    Dim s\n"
+    "    s = window.parent.document.title\n"
+    "    note \"parent\", s\n"
+    "    s = \"\"\n"
+    "    s = window.top.document.title\n"
+    "    note \"top\", s\n"
+    "    s = \"\"\n"
+    "    s = window.parent.location.pathname\n"
+    "    note \"location\", s\n"
+    "    s = \"\"\n"
+    "    s = window.frameElement.id\n"
+    "    note \"frameElement\", s\n"
+    "    s = \"\"\n"
+    "    s = window.frameElement.ownerDocument.title\n"
+    "    note \"frame document\", s\n"
+    "    document.title = log\n"
+    "    window.execScript \"parent.postMessage(document.title, '*')\", \"JavaScript\"\n"
+    "End Sub\n"
+    "</script></head><body onload=\"checks()\">inner</body></html>";
+static const CHAR VbPage[] =
+    "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=10\"><title>page</title>"
+    "<script>var pageValue = 1;</script></head><body>page</body></html>";
 static const CHAR OtherPage[] = "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\"></head><body>other</body></html>";
 static const CHAR SamePage[] = "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\"></head><body>same</body></html>";
 
@@ -244,6 +354,12 @@ static HRESULT WINAPI ProtocolStartEx(IInternetProtocolEx *iface, IUri *Uri, IIn
         return E_PENDING;
     }
     This->Data = !Url ? OtherPage
+               : wcsstr(Url, L"vbparent.html") ? VbParentPage
+               : wcsstr(Url, L"vbblank.html") ? VbBlankPage
+               : wcsstr(Url, L"vbouter.html") ? VbOuterPage
+               : wcsstr(Url, L"vboutersame.html") ? VbOuterSamePage
+               : wcsstr(Url, L"vbinner.html") ? VbInnerPage
+               : wcsstr(Url, L"vbpage.html") ? VbPage
                : wcsstr(Url, L"parent.html") ? ParentPage
                : wcsstr(Url, L"blankframe.html") ? BlankFramePage
                : wcsstr(Url, L"other.example.org") ? OtherPage
@@ -424,6 +540,30 @@ START_TEST(FrameOrigin)
                  L"0,frame saw http://winetest.example.org/blankframe.html,frame document object,frame call done");
         TestReplacedLoad(FALSE);
         TestReplacedLoad(TRUE);
+    }
+    UnregisterFakeHttp(Session);
+    CoUninitialize();
+}
+
+START_TEST(FrameOriginVBScript)
+{
+    IInternetSession *Session;
+
+    CoInitialize(NULL);
+    Session = RegisterFakeHttp();
+    if (Session)
+    {
+        TestPage(L"http://winetest/vbparent.html",
+                 L"0,other window ok,document denied,contentDocument denied,execScript denied,title denied,global denied,"
+                 L"global put denied,scrollTo denied,pathname denied,location string denied,location value denied,length 0,top True,"
+                 L"same window ok,document page,contentDocument page,execScript ok,title changed,global 1,global put ok,"
+                 L"scrollTo ok,pathname /vbpage.html,location string http://winetest/vbpage.html,"
+                 L"location value http://winetest/vbpage.html,length 0,top True");
+        TestPage(L"http://winetest/vbblank.html", L"0,blank BODY");
+        TestPage(L"http://winetest/vboutersame.html",
+                 L"0,parent start,top start,location /vboutersame.html,frameElement inner,frame document start");
+        TestPage(L"http://winetest/vbouter.html",
+                 L"0,parent denied,top denied,location denied,frameElement denied,frame document denied");
     }
     UnregisterFakeHttp(Session);
     CoUninitialize();

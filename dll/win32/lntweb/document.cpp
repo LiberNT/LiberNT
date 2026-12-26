@@ -1259,6 +1259,8 @@ STDMETHODIMP
 ScriptObject::InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                        IServiceProvider *Caller)
 {
+    if (m_Owner->RefusesCaller(Caller))
+        return PermissionDenied(Exception);
     if (std::find(m_PluginIds.begin(), m_PluginIds.end(), Id) != m_PluginIds.end())
     {
         PluginHost *Plugin = m_Owner->FindPlugin(m_Handle);
@@ -3759,6 +3761,7 @@ Document::External(ExternalCall &Call)
     IUnknown *Object = nullptr;
     IDispatch *Target = nullptr;
     DISPID Id = DISPID_UNKNOWN;
+    bool Refused = false;
     HRESULT hr;
 
     AddRef();
@@ -3956,7 +3959,8 @@ Document::External(ExternalCall &Call)
             DWORD Ensure = 0;
 
             /* a put on a window, a document or a node of another document may make a new member of it, as a page may in IE */
-            if (Call.Operation == ExternalOperation::Put && IsPagePart(Target))
+            Refused = Call.Operation == ExternalOperation::Put && CrossOriginRefused(Target, Call);
+            if (Call.Operation == ExternalOperation::Put && !Refused && IsPagePart(Target))
                 Ensure = fdexNameEnsure;
             hr = Text ? Ex->GetDispID(Text, fdexNameCaseSensitive | Ensure, &Id) : E_OUTOFMEMORY;
             SysFreeString(Text);
@@ -3965,9 +3969,7 @@ Document::External(ExternalCall &Call)
         else
             hr = Target->GetIDsOfNames(IID_NULL, Names, 1, LOCALE_USER_DEFAULT, &Id);
     }
-    bool Refused;
-
-    Refused = SUCCEEDED(hr) && CrossOriginRefused(Target, Call);
+    Refused = Refused || (SUCCEEDED(hr) && CrossOriginRefused(Target, Call));
     if (Call.Operation == ExternalOperation::Describe && Call.Name.empty())
     {
         /* a window, a document or a node is never called */
@@ -3984,7 +3986,7 @@ Document::External(ExternalCall &Call)
         Trace("external describe " + Call.Name + " -> " + NumberLiteral(Call.Result.Number));
         goto Done;
     }
-    if (FAILED(hr))
+    if (FAILED(hr) && !Refused)
     {
         Trace("external." + Call.Name + ": unknown name");
         Call.Result.Text = "Object doesn't support property or method '" + Call.Name + "'";
@@ -4194,6 +4196,8 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
         Trace("external." + Call.Name + " (flags " + std::to_string(Flags) + "): " + Text);
         Call.Result.Type = ScriptValue::Kind::Error;
         Call.Result.Text = Exception.bstrDescription ? WideToUtf8(Exception.bstrDescription) : Text;
+        if (hr == DISP_E_EXCEPTION && Exception.scode == (SCODE)0x800A0046)
+            Call.Result.Number = static_cast<double>(Exception.scode);
     }
     SysFreeString(Exception.bstrSource);
     SysFreeString(Exception.bstrDescription);

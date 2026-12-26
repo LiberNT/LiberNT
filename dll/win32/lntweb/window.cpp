@@ -16,11 +16,13 @@ Window::Window(Document *Owner) : BridgeImplIHTMLWindow2(this), m_Owner(Owner)
 Window::~Window()
 {
     VariantClear(&m_Performance);
-    if (m_Location)
+    for (LocationProxy **Proxy : { &m_Location, &m_RestrictedLocation })
     {
-        LocationProxy *Location = m_Location;
+        LocationProxy *Location = *Proxy;
 
-        m_Location = nullptr;
+        if (!Location)
+            continue;
+        *Proxy = nullptr;
         Location->Detach();
         Location->Release();
     }
@@ -35,21 +37,27 @@ Window::~Window()
         m_Owner->WindowGone();
 }
 
-STDMETHODIMP
-Window::get_location(IHTMLLocation **Value)
+HRESULT
+Window::Location(LocationProxy **Proxy, bool Restricted, IHTMLLocation **Value)
 {
     if (!Value)
         return E_POINTER;
     *Value = nullptr;
-    if (!m_Location)
+    if (!*Proxy)
     {
-        m_Location = new (std::nothrow) LocationProxy(this);
-        if (!m_Location)
+        *Proxy = new (std::nothrow) LocationProxy(this, Restricted);
+        if (!*Proxy)
             return E_OUTOFMEMORY;
     }
-    m_Location->AddRef();
-    *Value = m_Location;
+    (*Proxy)->AddRef();
+    *Value = *Proxy;
     return S_OK;
+}
+
+STDMETHODIMP
+Window::get_location(IHTMLLocation **Value)
+{
+    return Location(&m_Location, false, Value);
 }
 
 HRESULT
@@ -327,7 +335,7 @@ PostMessageSource(IServiceProvider *Caller, bool Legacy, IHTMLWindow2 **Source)
         }
     }
     if (!Target)
-        return E_FAIL;
+        return E_NOINTERFACE;
     VariantInit(&Window);
     hr = Target->Exec(&CGID_ScriptSite, CMDID_SCRIPTSITE_SECURITY_WINDOW, 0, nullptr, &Window);
     Target->Release();
@@ -338,6 +346,79 @@ PostMessageSource(IServiceProvider *Caller, bool Legacy, IHTMLWindow2 **Source)
     hr = V_DISPATCH(&Window)->QueryInterface(IID_IHTMLWindow2, (void **)Source);
     V_DISPATCH(&Window)->Release();
     return hr;
+}
+
+HRESULT
+PermissionDenied(EXCEPINFO *Exception)
+{
+    if (!Exception)
+        return E_ACCESSDENIED;
+    Exception->scode = (SCODE)0x800A0046;
+    Exception->bstrDescription = SysAllocString(L"Permission denied");
+    return DISP_E_EXCEPTION;
+}
+
+bool
+Document::RefusesCaller(IServiceProvider *Caller)
+{
+    IHTMLWindow2 *Source = nullptr, *Known = nullptr;
+    Document *Asking = nullptr;
+    HRESULT hr;
+
+    if (!Caller)
+        return false;
+    hr = PostMessageSource(Caller, false, &Source);
+    if (hr == E_NOINTERFACE)
+        return false;
+    if (hr == S_OK && Source && SUCCEEDED(Source->QueryInterface(IID_LntWebWindow, (void **)&Known)) && Known)
+        Asking = static_cast<Window *>(Known)->Owner();
+    if (Known)
+        Known->Release();
+    if (Source)
+        Source->Release();
+    return Asking != this && (!Asking || Asking->OtherOrigin(this));
+}
+
+bool
+LocationRefusesCaller(BridgeImplIHTMLWindow2 *Source, IServiceProvider *Caller)
+{
+    Document *Owner = Source ? static_cast<Window *>(Source)->Owner() : nullptr;
+
+    return Owner && Owner->RefusesCaller(Caller);
+}
+
+HRESULT
+Window::InvokeForeign(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
+                      IServiceProvider *Caller)
+{
+    static const DISPID Allowed[] = {
+        DISPID_IHTMLWINDOW2_WINDOW, DISPID_IHTMLWINDOW2_SELF, DISPID_IHTMLWINDOW2_LOCATION, DISPID_IHTMLWINDOW2_CLOSE,
+        DISPID_IHTMLWINDOW2_CLOSED, DISPID_IHTMLWINDOW2_FOCUS, DISPID_IHTMLWINDOW2_BLUR, DISPID_IHTMLWINDOW2_FRAMES,
+        DISPID_IHTMLFRAMESCOLLECTION2_LENGTH, DISPID_IHTMLWINDOW2_TOP, DISPID_IHTMLWINDOW2_PARENT,
+        DISPID_IHTMLWINDOW2_OPENER, DISPID_IHTMLWINDOW6_POSTMESSAGE
+    };
+    const bool Put = Flags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF);
+
+    if (std::find(std::begin(Allowed), std::end(Allowed), Id) == std::end(Allowed) ||
+        (Put && Id != DISPID_IHTMLWINDOW2_LOCATION))
+        return PermissionDenied(Exception);
+    if (Id == DISPID_IHTMLWINDOW2_LOCATION && !Put && (!Params || !Params->cArgs))
+    {
+        IHTMLLocation *Value;
+        HRESULT hr = Location(&m_RestrictedLocation, true, &Value);
+
+        if (FAILED(hr))
+            return hr;
+        if (Result)
+        {
+            V_VT(Result) = VT_DISPATCH;
+            V_DISPATCH(Result) = Value;
+        }
+        else
+            Value->Release();
+        return S_OK;
+    }
+    return InvokeCaller(Id, Flags, Params, Result, Exception, nullptr, Caller);
 }
 
 static BSTR
@@ -721,6 +802,8 @@ STDMETHODIMP
 WindowDispatchEx::InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                            IServiceProvider *Caller)
 {
+    if (m_Owner->Owner() && m_Owner->Owner()->RefusesCaller(Caller))
+        return m_Owner->InvokeForeign(Id, Flags, Params, Result, Exception, Caller);
     if (Id >= LNTWEB_DISPID_FOREIGN && (size_t)(Id - LNTWEB_DISPID_FOREIGN) < m_Foreign.size())
     {
         const ForeignName &Entry = m_Foreign[Id - LNTWEB_DISPID_FOREIGN];
