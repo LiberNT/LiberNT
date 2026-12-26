@@ -2056,6 +2056,40 @@ static DWORD secure_failure_flag( DWORD error )
 }
 #endif
 
+#ifdef __LIBERNT__
+static INTERNET_PORT get_target_port( const struct connect *connect )
+{
+    return connect->hostport ? connect->hostport : INTERNET_DEFAULT_HTTPS_PORT;
+}
+
+static BOOL set_connection_policy( struct netconn *netconn, const struct request *request )
+{
+    if (!(netconn->target_host = wcsdup( request->connect->hostname ))) return FALSE;
+    netconn->target_port = get_target_port( request->connect );
+    netconn->session_id = request->connect->session->id;
+    netconn->security_flags = request->security_flags;
+    netconn->secure_protocols = request->connect->session->secure_protocols;
+    netconn->check_revocation = request->check_revocation;
+    if (request->client_cert) netconn->client_cert = CertDuplicateCertificateContext( request->client_cert );
+    return TRUE;
+}
+
+static BOOL match_connection_policy( const struct netconn *netconn, const struct request *request )
+{
+    const CERT_CONTEXT *cert = request->client_cert;
+
+    if (!netconn->secure) return TRUE;
+    if (netconn->target_port != get_target_port( request->connect ) ||
+        wcsicmp( netconn->target_host, request->connect->hostname )) return FALSE;
+    if (netconn->session_id == request->connect->session->id) return TRUE;
+    if (netconn->security_flags & ~request->security_flags) return FALSE;
+    if (request->check_revocation && !netconn->check_revocation) return FALSE;
+    if (netconn->secure_protocols != request->connect->session->secure_protocols) return FALSE;
+    if (!cert || !netconn->client_cert) return cert == netconn->client_cert;
+    return CertCompareCertificate( X509_ASN_ENCODING, cert->pCertInfo, netconn->client_cert->pCertInfo );
+}
+#endif
+
 static DWORD open_connection( struct request *request )
 {
     BOOL is_secure = request->hdr.flags & WINHTTP_FLAG_SECURE;
@@ -2066,6 +2100,7 @@ static DWORD open_connection( struct request *request )
     INTERNET_PORT port;
     DWORD ret, len;
 #ifdef __LIBERNT__
+    struct netconn *next;
     DWORD secure_failure;
 #endif
 
@@ -2113,11 +2148,21 @@ static DWORD open_connection( struct request *request )
     for (;;)
     {
         EnterCriticalSection( &connection_pool_cs );
+#ifdef __LIBERNT__
+        LIST_FOR_EACH_ENTRY( next, &host->connections, struct netconn, entry )
+        {
+            if (!match_connection_policy( next, request )) continue;
+            netconn = next;
+            list_remove( &netconn->entry );
+            break;
+        }
+#else
         if (!list_empty( &host->connections ))
         {
             netconn = LIST_ENTRY( list_head( &host->connections ), struct netconn, entry );
             list_remove( &netconn->entry );
         }
+#endif
         LeaveCriticalSection( &connection_pool_cs );
         if (!netconn) break;
 
@@ -2211,6 +2256,15 @@ static DWORD open_connection( struct request *request )
 #endif
                 return ret;
             }
+#ifdef __LIBERNT__
+            if (!set_connection_policy( netconn, request ))
+            {
+                request->netconn = NULL;
+                free( addressW );
+                netconn_release( netconn );
+                return ERROR_OUTOFMEMORY;
+            }
+#endif
         }
 
         send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER, addressW, lstrlenW(addressW) + 1 );

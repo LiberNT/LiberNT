@@ -307,6 +307,10 @@ void netconn_release( struct netconn *conn )
     release_host( conn->host );
     if (conn->port)
         CloseHandle( conn->port );
+#ifdef __LIBERNT__
+    free( conn->target_host );
+    CertFreeCertificateContext( conn->client_cert );
+#endif
     free(conn);
 }
 
