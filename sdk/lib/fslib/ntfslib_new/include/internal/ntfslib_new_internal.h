@@ -2498,8 +2498,7 @@ private:
     NTSTATUS
     CollectDistinctExtentReferences(
         _In_ PFileRecord File,
-        _Out_ PULONGLONG ExtentReferences,
-        _In_ ULONG Capacity,
+        _Out_ PULONGLONG* ExtentReferences,
         _Out_ PULONG ExtentCount);
 
     NTSTATUS
@@ -2525,7 +2524,10 @@ private:
     ReleaseFileRecordSet(
         _Inout_ PFileRecord File,
         _In_ ULONGLONG FileReference,
-        _Out_opt_ PBOOLEAN RecordDeleted);
+        _Out_opt_ PBOOLEAN RecordDeleted,
+        _In_reads_opt_(ExtentCount) PULONGLONG ExtentReferences,
+        _Out_opt_ PFileRecord* Extents,
+        _In_ ULONG ExtentCount);
 
     PVolume DiskVolume;
     UINT64 MFTLCN;
