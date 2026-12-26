@@ -11,6 +11,16 @@ host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COM
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_progid.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             FUNCTIONS CQueryAssociations::CQueryAssociations
+                       CQueryAssociations::CloseKeys? CQueryAssociations::Init)
+add_executable(windows_storage_association_progid t_association_progid.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/association_progid.inc)
+target_compile_features(windows_storage_association_progid PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_association_progid PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_association_progid PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.association_progid COMMAND windows_storage_association_progid)
 
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
