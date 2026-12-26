@@ -627,6 +627,14 @@ CSR_API(BaseSrvCheckVDM)
                                      CheckVdmRequest->CurDirectoryLen,
                                      sizeof(*CheckVdmRequest->CurDirectory))
         || !CsrValidateMessageBuffer(ApiMessage,
+                                     (PVOID*)&CheckVdmRequest->Env,
+                                     CheckVdmRequest->EnvLen,
+                                     sizeof(*CheckVdmRequest->Env))
+        || !CsrValidateMessageBuffer(ApiMessage,
+                                     (PVOID*)&CheckVdmRequest->StartupInfo,
+                                     1,
+                                     sizeof(STARTUPINFOA))
+        || !CsrValidateMessageBuffer(ApiMessage,
                                      (PVOID*)&CheckVdmRequest->Desktop,
                                      CheckVdmRequest->DesktopLen,
                                      sizeof(*CheckVdmRequest->Desktop))
