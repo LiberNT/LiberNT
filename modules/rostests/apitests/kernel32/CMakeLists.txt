@@ -117,6 +117,7 @@ list(APPEND SOURCE
     DeleteFileOpenHandle.c
     DeviceIoControl.c
     DiskAttributes.c
+    DiskDumpRequests.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c

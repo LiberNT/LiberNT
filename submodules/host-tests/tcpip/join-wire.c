@@ -204,6 +204,71 @@ Close:
     Mapped = NULL;
 }
 
+static void CheckMss(unsigned Network, u16_t Mtu, u16_t Offer, u16_t Advertised, u16_t Accepted)
+{
+    unsigned char Options[] = {2, 4, (unsigned char)(Offer >> 8), (unsigned char)Offer};
+    struct tcp_pcb *Server = tcp_new();
+    struct tcp_pcb *Listener;
+    err_t Result;
+
+    HOST_CHECK(Server != NULL);
+    if (!Server)
+        return;
+    Link.mtu = Mtu;
+    IP_ADDR4(ip_current_src_addr(), Network, 0, 0, 2);
+    IP_ADDR4(ip_current_dest_addr(), Network, 0, 0, 1);
+    Result = tcp_bind(Server, ip_current_dest_addr(), 443);
+    HOST_CHECK(Result == ERR_OK);
+    Listener = Result == ERR_OK ? tcp_listen(Server) : NULL;
+    HOST_CHECK(Listener != NULL);
+    if (!Listener)
+    {
+        tcp_close(Server);
+        return;
+    }
+    Deliver(Options, sizeof(Options), 3, 443);
+    HOST_CHECK(TCPH_FLAGS(&Response) == (TCP_SYN | TCP_ACK));
+    HOST_CHECK(Wire[0] == 2 && Wire[1] == 4);
+    HOST_CHECK(((Wire[2] << 8) | Wire[3]) == Advertised);
+    HOST_CHECK(tcp_active_pcbs && tcp_active_pcbs->mss == Accepted);
+    if (tcp_active_pcbs)
+        tcp_abandon(tcp_active_pcbs, 0);
+    Result = tcp_close(Listener);
+    HOST_CHECK(Result == ERR_OK);
+    HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs);
+}
+
+static void CheckWindowUpdate(void)
+{
+    struct tcp_pcb *Pcb = tcp_new();
+
+    if (!Pcb)
+        abort();
+    Pcb->state = ESTABLISHED;
+    Pcb->local_ip = *ip_current_dest_addr();
+    Pcb->remote_ip = *ip_current_src_addr();
+    Pcb->flags |= TF_WND_SCALE;
+    Pcb->rcv_scale = TCP_RCV_SCALE;
+    Pcb->mss = TCP_MSS;
+    Pcb->rcv_nxt = 0xfffc0000U;
+    Pcb->rcv_wnd = Pcb->rcv_ann_wnd = TCP_WND * 3 / 4;
+    Pcb->rcv_ann_right_edge = Pcb->rcv_nxt + Pcb->rcv_wnd;
+    TCP_REG_ACTIVE(Pcb);
+    Responses = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        tcp_recved(Pcb, TCP_WND / 32);
+    HOST_CHECK(Responses == 1);
+    HOST_CHECK(Pcb->rcv_wnd == TCP_WND);
+    HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND >> TCP_RCV_SCALE);
+    Pcb->rcv_wnd = Pcb->rcv_ann_wnd = 0;
+    Pcb->rcv_ann_right_edge = Pcb->rcv_nxt;
+    Responses = 0;
+    tcp_recved(Pcb, TCP_WND_UPDATE_THRESHOLD);
+    HOST_CHECK(Responses == 1);
+    HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND_UPDATE_THRESHOLD >> TCP_RCV_SCALE);
+    tcp_abandon(Pcb, 0);
+}
+
 int main(void)
 {
     static const unsigned char Ordinary[] = {2, 4, 5, 180};
@@ -248,5 +313,13 @@ int main(void)
     Result = tcp_close(Server);
     HOST_CHECK(Result == ERR_OK);
     HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs);
+    CheckMss(127, 65535, 65535, 65495, 65495);
+    CheckMss(127, 16384, 65535, 16344, 16344);
+    CheckMss(127, 16384, 1200, 16344, 1200);
+    CheckMss(127, 16384, 0, 16344, 1460);
+    CheckMss(127, 1280, 65535, 1240, 1240);
+    CheckMss(10, 16384, 65535, 1460, 1460);
+    CheckMss(10, 1500, 0, 1460, 1460);
+    CheckWindowUpdate();
     return HOST_CHECK_DONE();
 }

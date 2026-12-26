@@ -287,18 +287,29 @@ Deliver(PVOID Context)
 }
 
 static PINET_RECEIVE
-CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
+CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer, BOOLEAN AllowInline)
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(Buffer);
     PINET_RECEIVE Item;
-    PETH_HEADER Header;
+    PUCHAR Frame;
     UINT Available;
     PCHAR Data;
-    USHORT Type;
-    UINT Offset = sizeof(*Header);
+    USHORT Type = 0;
+    UINT Offset = sizeof(ETH_HEADER);
 
     if (Length <= Offset || Length > Interface->LinkMTU + Offset + 4)
         goto Drop;
+    Frame = NdisGetDataBuffer(Buffer, Length, NULL, 1, 0);
+    if (Frame)
+        RtlCopyMemory(&Type, Frame + FIELD_OFFSET(ETH_HEADER, EType), sizeof(Type));
+    /* Do not overtake an earlier frame awaiting delivery in this batch. */
+    if (AllowInline && Frame && Type == ETYPE_IPv4 &&
+        IPTryReceiveTcp(Interface, Frame + Offset, Length - Offset))
+    {
+        Item = NULL;
+        goto Count;
+    }
+
     Item = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Item), PACKET_BUFFER_TAG);
     if (!Item)
         goto Drop;
@@ -308,13 +319,13 @@ CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
     GetDataPtr(Item->Packet.NdisPacket, 0, &Data, &Available);
     if (!Data || Available < Length)
         goto Free;
-    Header = NdisGetDataBuffer(Buffer, Length, Data, 1, 0);
-    if (!Header)
+    if (!Frame)
+        Frame = NdisGetDataBuffer(Buffer, Length, Data, 1, 0);
+    if (!Frame)
         goto Free;
-    if ((PCHAR)Header != Data)
-        RtlCopyMemory(Data, Header, Length);
-    Header = (PETH_HEADER)Data;
-    Type = Header->EType;
+    if ((PCHAR)Frame != Data)
+        RtlCopyMemory(Data, Frame, Length);
+    RtlCopyMemory(&Type, Data + FIELD_OFFSET(ETH_HEADER, EType), sizeof(Type));
     if (Type == WH2N(0x8100) && Length > Offset + 4)
     {
         RtlCopyMemory(&Type, Data + Offset + 2, sizeof(Type));
@@ -339,8 +350,10 @@ CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
     Item->Packet.Type = Type == ETYPE_IPv6 ? IP_ADDRESS_V6 : IP_ADDRESS_V4;
     Item->Packet.TotalSize = Length;
     Item->Packet.Position = Offset;
+
+Count:
     InterlockedAdd64(&Interface->Stats.InBytes, Length);
-    if (Header->DstAddr[0] & 1)
+    if (Frame[FIELD_OFFSET(ETH_HEADER, DstAddr)] & 1)
         InterlockedIncrement((PLONG)&Interface->Stats.InNUnicast);
     else
         InterlockedIncrement((PLONG)&Interface->Stats.InUnicast);
@@ -376,7 +389,7 @@ Receive(NDIS_HANDLE Context, PNET_BUFFER_LIST Lists, NDIS_PORT_NUMBER Port, ULON
 
             for (Buffer = NET_BUFFER_LIST_FIRST_NB(List); Buffer; Buffer = NET_BUFFER_NEXT_NB(Buffer))
             {
-                PINET_RECEIVE Item = CaptureFrame(Interface, Buffer);
+                PINET_RECEIVE Item = CaptureFrame(Interface, Buffer, !Batch);
 
                 if (Item)
                 {

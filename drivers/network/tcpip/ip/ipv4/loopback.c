@@ -88,7 +88,7 @@ LoopRegisterAdapter(PNDIS_STRING Name, PLAN_ADAPTER *Adapter)
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(!Loopback);
-    Bind.MTU = 16384;
+    Bind.MTU = LWIP_LOOPBACK_MTU;
     Bind.Transmit = SendLocal;
     Loopback = IPCreateInterface(&Bind);
     if (!Loopback)

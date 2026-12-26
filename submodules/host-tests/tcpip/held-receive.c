@@ -153,7 +153,9 @@ static void RefusedSegment(int Pieces, int Left, int NoPool)
     {
         HOST_CHECK(Entries == 0);
         AllocationsLeft = -1;
+        Acquisitions = 0;
         HOST_CHECK(StreamReceive(&Connection, Pcb, Packet, ERR_OK) == ERR_OK);
+        HOST_CHECK(Acquisitions == 1 && !Connection.Locked && RecvEvents == 1);
         HOST_CHECK(Classified == 1);
         HOST_CHECK(Queued(&Connection) == Packet->tot_len);
     }

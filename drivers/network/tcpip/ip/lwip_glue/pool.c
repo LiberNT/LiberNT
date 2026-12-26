@@ -6,6 +6,8 @@
  */
 
 #include "precomp.h"
+#include <lwip/prot/ip4.h>
+#include <lwip/prot/tcp.h>
 
 typedef union _NET_ALLOCATION
 {
@@ -16,6 +18,38 @@ typedef union _NET_ALLOCATION
 C_ASSERT(sizeof(NET_ALLOCATION) == MEMORY_ALLOCATION_ALIGNMENT);
 C_ASSERT(MEMORY_ALLOCATION_ALIGNMENT % MEM_ALIGNMENT == 0);
 
+/* Full send and receive pbufs differ in headroom. Allow for the largest
+ * pbuf layer, including the alignment padding applied by pbuf_alloc. */
+#define FULL_PACKET_SIZE (LWIP_MEM_ALIGN_SIZE(sizeof(struct pbuf)) + \
+                          LWIP_MEM_ALIGN_SIZE(PBUF_TRANSPORT) + LWIP_MEM_ALIGN_SIZE(LWIP_LOOPBACK_MTU))
+
+/* PBUF_RAW reserves no link or transport headroom. Cache a separate
+ * allocation class for a full TCP data segment from an Ethernet link. */
+#define RX_PACKET_SIZE (LWIP_MEM_ALIGN_SIZE(sizeof(struct pbuf)) + \
+                        LWIP_MEM_ALIGN_SIZE(IP_HLEN + TCP_HLEN + TCP_MSS))
+C_ASSERT(RX_PACKET_SIZE < LWIP_LOOPBACK_MTU);
+static NPAGED_LOOKASIDE_LIST FullPackets, ReceivePackets;
+
+void
+LibIPPoolInit(void)
+{
+    ExInitializeNPagedLookasideList(&ReceivePackets, NULL, NULL, 0, sizeof(NET_ALLOCATION) + RX_PACKET_SIZE, LWIP_TAG, 0);
+    ExInitializeNPagedLookasideList(&FullPackets, NULL, NULL, 0, sizeof(NET_ALLOCATION) + FULL_PACKET_SIZE, LWIP_TAG, 0);
+}
+
+void
+LibIPPoolShutdown(void)
+{
+    ExDeleteNPagedLookasideList(&FullPackets);
+    ExDeleteNPagedLookasideList(&ReceivePackets);
+}
+
+static int
+FullPacket(size_t Size)
+{
+    return Size >= LWIP_LOOPBACK_MTU && Size <= FULL_PACKET_SIZE;
+}
+
 void *
 malloc(size_t Size)
 {
@@ -24,7 +58,12 @@ malloc(size_t Size)
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     if (!Size || Size > MAXULONG_PTR - sizeof(*Allocation))
         return NULL;
-    Allocation = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Allocation) + Size, LWIP_TAG);
+    if (Size == RX_PACKET_SIZE)
+        Allocation = ExAllocateFromNPagedLookasideList(&ReceivePackets);
+    else if (FullPacket(Size))
+        Allocation = ExAllocateFromNPagedLookasideList(&FullPackets);
+    else
+        Allocation = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Allocation) + Size, LWIP_TAG);
     if (!Allocation)
         return NULL;
     Allocation->Size = Size;
@@ -36,7 +75,17 @@ free(void *Data)
 {
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     if (Data)
-        ExFreePoolWithTag((PNET_ALLOCATION)Data - 1, LWIP_TAG);
+    {
+        PNET_ALLOCATION Allocation = (PNET_ALLOCATION)Data - 1;
+
+        ASSERT(Allocation->Size > 0);
+        if (Allocation->Size == RX_PACKET_SIZE)
+            ExFreeToNPagedLookasideList(&ReceivePackets, Allocation);
+        else if (FullPacket(Allocation->Size))
+            ExFreeToNPagedLookasideList(&FullPackets, Allocation);
+        else
+            ExFreePoolWithTag(Allocation, LWIP_TAG);
+    }
 }
 
 void *

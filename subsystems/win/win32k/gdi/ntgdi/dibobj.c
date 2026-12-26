@@ -36,6 +36,13 @@ static const RGBQUAD DefLogPaletteQuads[20] =   /* Copy of Default Logical Palet
     { 0xff, 0xff, 0xff, 0x00 }
 };
 
+static BOOL
+IntIsDibBitCount(WORD BitCount)
+{
+    return BitCount == 1 || BitCount == 4 || BitCount == 8 ||
+           BitCount == 16 || BitCount == 24 || BitCount == 32;
+}
+
 PPALETTE
 NTAPI
 CreateDIBPalette(
@@ -939,6 +946,12 @@ NtGdiSetDIBitsToDeviceInternal(
     }
     else
     {
+        if (!IntIsDibBitCount(bmi->bmiHeader.biBitCount))
+        {
+            ret = 0;
+            goto Exit;
+        }
+
         cjNeeded = (((ULONGLONG)(ULONG)bmi->bmiHeader.biWidth * bmi->bmiHeader.biBitCount + 31) & ~31ULL) >> 3;
         cjNeeded *= (ULONG)lBandHeight;
     }
@@ -982,7 +995,7 @@ NtGdiSetDIBitsToDeviceInternal(
                                       BitmapFormat(bmi->bmiHeader.biBitCount,
                                                    bmi->bmiHeader.biCompression),
                                       bTopDown ? BMF_TOPDOWN : 0,
-                                      bCompressed ? (ULONG)cjNeeded : bmi->bmiHeader.biSizeImage,
+                                      (ULONG)cjNeeded,
                                       Bits,
                                       0);
 
@@ -1117,6 +1130,7 @@ GreGetDIBitsInternal(
     WORD planes, bpp;
     DWORD compr, size ;
     USHORT i;
+    ULONG cColors;
     int bitmap_type;
     RGBQUAD* rgbQuads;
     BOOLEAN SourceColorTable = FALSE;
@@ -1263,7 +1277,8 @@ GreGetDIBitsInternal(
     case 8:
         /* Windows leaves biClrUsed as 0 here, while still returning the
            full color table and reporting its size in biClrImportant */
-        Info->bmiHeader.biClrImportant = 1 << bpp;
+        cColors = 1 << bpp;
+        Info->bmiHeader.biClrImportant = cColors;
 
         /* If the bitmap is a DIB section and has the same format as what
          * is requested, go ahead! */
@@ -1273,7 +1288,7 @@ GreGetDIBitsInternal(
         {
             if(Usage == DIB_RGB_COLORS)
             {
-                ULONG colors = min(psurf->ppal->NumColors, 256);
+                ULONG colors = min(psurf->ppal->NumColors, cColors);
                 SourceColorTable = TRUE;
                 for(i = 0; i < colors; i++)
                 {
@@ -1282,21 +1297,21 @@ GreGetDIBitsInternal(
                     rgbQuads[i].rgbBlue = psurf->ppal->IndexedColors[i].peBlue;
                     rgbQuads[i].rgbReserved = 0;
                 }
-                if (colors < (1UL << bpp))
+                if (colors < cColors)
                     RtlZeroMemory(&rgbQuads[colors],
-                                  ((1UL << bpp) - colors) * sizeof(RGBQUAD));
+                                  (cColors - colors) * sizeof(RGBQUAD));
             }
             else if (psurf->ppal->flFlags & PAL_BRUSHHACK)
             {
-                ULONG colors = min(psurf->ppal->NumColors, 256);
+                ULONG colors = min(psurf->ppal->NumColors, cColors);
                 for(i = 0; i < colors; i++)
                     ((WORD*)rgbQuads)[i] = (WORD)PALETTE_ulGetRGBColorFromIndex(psurf->ppal, i);
-                for(; i < 256; i++)
+                for(; i < cColors; i++)
                     ((WORD*)rgbQuads)[i] = 0;
             }
             else
             {
-                for(i = 0; i < 256; i++)
+                for(i = 0; i < cColors; i++)
                     ((WORD*)rgbQuads)[i] = i;
             }
         }
@@ -1304,7 +1319,7 @@ GreGetDIBitsInternal(
         {
             if(Usage == DIB_PAL_COLORS)
             {
-                for(i = 0; i < 256; i++)
+                for(i = 0; i < cColors; i++)
                 {
                     ((WORD*)rgbQuads)[i] = i;
                 }
@@ -1320,7 +1335,7 @@ GreGetDIBitsInternal(
                     ScanLines = 0 ;
                     goto done ;
                 }
-                for (i = 0; i < pDcPal->NumColors; i++)
+                for (i = 0; i < min(pDcPal->NumColors, cColors); i++)
                 {
                     rgbQuads[i].rgbRed      = pDcPal->IndexedColors[i].peRed;
                     rgbQuads[i].rgbGreen    = pDcPal->IndexedColors[i].peGreen;
@@ -2191,6 +2206,9 @@ IntCreateDIBitmap(
     BOOL fColor;
     ULONG BmpFormat = 0;
 
+    if ((init & CBM_CREATDIB) && !IntIsDibBitCount(bpp))
+        return NULL;
+
     if (planes && bpp)
         BmpFormat = BitmapFormat(planes * bpp, compression);
 
@@ -2225,7 +2243,7 @@ IntCreateDIBitmap(
             PPALETTE Palette;
 
             /* Undocumented flag which creates a DDB of the format specified by the bitmap info. */
-            handle = IntCreateCompatibleBitmap(Dc, width, height, planes, bpp);
+            handle = IntCreateCompatibleBitmap(Dc, width, height, 1, bpp);
             if (!handle)
             {
                 DPRINT1("IntCreateCompatibleBitmap() failed!\n");
@@ -2742,8 +2760,15 @@ DIB_CreateDIBSection(
     }
 
     if ((bi->biWidth <= 0) || (bi->biHeight == 0) ||
-        (bi->biHeight == LONG_MIN) || (bi->biBitCount == 0))
+        (bi->biHeight == LONG_MIN) || (bi->biPlanes == 0) ||
+        !IntIsDibBitCount(bi->biBitCount))
     {
+        return (HBITMAP)NULL;
+    }
+
+    if (bi->biPlanes != 1)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
         return (HBITMAP)NULL;
     }
 
@@ -2838,7 +2863,7 @@ DIB_CreateDIBSection(
     res = GreCreateBitmapEx(bm.bmWidth,
                             abs(bm.bmHeight),
                             bm.bmWidthBytes,
-                            BitmapFormat(bi->biBitCount * bi->biPlanes, bi->biCompression),
+                            BitmapFormat(bi->biBitCount, bi->biCompression),
                             BMF_DONTCACHE | BMF_USERMEM | BMF_NOZEROINIT |
                             ((bi->biHeight < 0) ? BMF_TOPDOWN : 0),
                             totalSize,

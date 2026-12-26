@@ -29,6 +29,17 @@ target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/af
 target_compile_options(afd_sendwindow PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.send_window_lifetime COMMAND afd_sendwindow)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-send.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/main.c
+    FUNCTIONS AfdFastIoDeviceControl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-write.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/write.c
+    FUNCTIONS AfdFastConnectedSocketWriteData)
+add_executable(afd_fast_send afd/fast-send-test.c ${CMAKE_CURRENT_BINARY_DIR}/fast-send.h ${CMAKE_CURRENT_BINARY_DIR}/fast-write.h)
+target_include_directories(afd_fast_send PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_fast_send PRIVATE -UNDEBUG)
+add_test(NAME afd.fast_send COMMAND afd_fast_send)
+
 add_executable(tcpip_udpqueue t_udpqueue.c)
 target_include_directories(tcpip_udpqueue PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip/include)
 add_test(NAME tcpip.udp_receive_queue COMMAND tcpip_udpqueue)
@@ -53,6 +64,22 @@ add_executable(ndis_terminal_return t_terminal_return.c ${CMAKE_CURRENT_BINARY_D
 target_compile_options(ndis_terminal_return PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(ndis_terminal_return PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ndis.terminal_return_chain COMMAND ndis_terminal_return)
+
+set(rx_source "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-types.h SOURCE ${rx_source}/60thunk_rx.c
+    BLOCKS "#define NDIS6_RX_PARENT_CONTEXT_MAGIC" "} NDIS6_RX_NATIVE_CONTEXT, *PNDIS6_RX_NATIVE_CONTEXT")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-terminal.h SOURCE ${rx_source}/60thunk_rx.c
+    FUNCTIONS Ndis6RxAllocateParentContext Ndis6RxReleaseParentContext Ndis6RxAllocateNativeClone
+              Ndis6RxAllocateResourcesClone Ndis6RxReleaseChain? Ndis6RxReturnNativeNetBufferList
+              Ndis6RxFrameType? Ndis6RxAcceptsType? Ndis6RxBindingWantsFrame Ndis6RxIndicateChain? Ndis6FilterTerminalReceive)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-return.h SOURCE ${rx_source}/60protodata.c
+    FUNCTIONS NdisReturnNetBufferLists)
+add_executable(ndis_receive_chain t_receive_chain.c ${CMAKE_CURRENT_BINARY_DIR}/rx-types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/rx-terminal.h ${CMAKE_CURRENT_BINARY_DIR}/rx-return.h)
+target_include_directories(ndis_receive_chain PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(ndis_receive_chain PRIVATE -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(ndis_receive_chain PRIVATE -fsanitize=address,undefined)
+add_test(NAME ndis.receive_chain COMMAND ndis_receive_chain)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ndis_uptime_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis/60util.c
     FUNCTIONS NdisGetSystemUpTimeEx)

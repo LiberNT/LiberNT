@@ -80,6 +80,9 @@ typedef struct {
     VARIANT *v;
     VARIANT store;
     BOOL owned;
+#ifdef __LIBERNT__
+    SAFEARRAY *array;
+#endif
 } variant_val_t;
 
 static BOOL lookup_dynamic_vars(dynamic_var_t *var, const WCHAR *name, ref_t *ref)
@@ -423,6 +426,71 @@ static inline HRESULT stack_push_null(exec_ctx_t *ctx)
     return stack_push(ctx, &v);
 }
 
+#ifdef __LIBERNT__
+static inline BOOL is_variant_ref(const VARIANT *v)
+{
+    return V_VT(v) == (VT_BYREF|VT_VARIANT);
+}
+
+static void set_variant_ref(VARIANT *v, VARIANT *ref, SAFEARRAY *array)
+{
+    V_VT(v) = VT_BYREF|VT_VARIANT;
+    V_VARIANTREF(v) = ref;
+    V_RECORDINFO(v) = (IRecordInfo*)array;
+}
+
+static SAFEARRAY *take_ref_array(VARIANT *v)
+{
+    SAFEARRAY *array;
+
+    if(!is_variant_ref(v))
+        return NULL;
+    array = (SAFEARRAY*)V_RECORDINFO(v);
+    V_RECORDINFO(v) = NULL;
+    return array;
+}
+
+static inline void unlock_array(SAFEARRAY *array)
+{
+    if(array)
+        SafeArrayUnlock(array);
+}
+
+static void clear_stack_val(VARIANT *v)
+{
+    unlock_array(take_ref_array(v));
+    VariantClear(v);
+}
+
+static void stack_popn(exec_ctx_t *ctx, unsigned n)
+{
+    while(n--)
+        clear_stack_val(stack_pop(ctx));
+}
+
+static void stack_pop_deref(exec_ctx_t *ctx, variant_val_t *r)
+{
+    VARIANT *v;
+
+    v = stack_pop(ctx);
+    r->array = take_ref_array(v);
+    if(is_variant_ref(v)) {
+        r->owned = FALSE;
+        r->v = V_VARIANTREF(v);
+    }else {
+        r->owned = TRUE;
+        r->v = v;
+    }
+}
+
+static inline void release_val(variant_val_t *v)
+{
+    if(v->owned)
+        VariantClear(v->v);
+    unlock_array(v->array);
+    v->array = NULL;
+}
+#else
 static void stack_popn(exec_ctx_t *ctx, unsigned n)
 {
     while(n--)
@@ -448,6 +516,7 @@ static inline void release_val(variant_val_t *v)
     if(v->owned)
         VariantClear(v->v);
 }
+#endif
 
 static HRESULT stack_pop_val(exec_ctx_t *ctx, variant_val_t *r)
 {
@@ -456,9 +525,21 @@ static HRESULT stack_pop_val(exec_ctx_t *ctx, variant_val_t *r)
     if(V_VT(r->v) == VT_DISPATCH) {
         HRESULT hres;
 
+#ifdef __LIBERNT__
+        IDispatch *disp = V_DISPATCH(r->v);
+
+        if(!r->owned && disp)
+            IDispatch_AddRef(disp);
+        hres = get_disp_value(ctx->script, disp, &r->store);
+        if(disp)
+            IDispatch_Release(disp);
+        unlock_array(r->array);
+        r->array = NULL;
+#else
         hres = get_disp_value(ctx->script, V_DISPATCH(r->v), &r->store);
         if(r->owned && V_DISPATCH(r->v))
             IDispatch_Release(V_DISPATCH(r->v));
+#endif
         if(FAILED(hres))
             return hres;
 
@@ -476,9 +557,15 @@ static HRESULT stack_assume_val(exec_ctx_t *ctx, unsigned n)
 
     if(V_VT(v) == (VT_BYREF|VT_VARIANT)) {
         VARIANT *ref = V_VARIANTREF(v);
+#ifdef __LIBERNT__
+        SAFEARRAY *array = take_ref_array(v);
+#endif
 
         V_VT(v) = VT_EMPTY;
         hres = VariantCopy(v, ref);
+#ifdef __LIBERNT__
+        unlock_array(array);
+#endif
         if(FAILED(hres))
             return hres;
     }
@@ -487,6 +574,9 @@ static HRESULT stack_assume_val(exec_ctx_t *ctx, unsigned n)
         IDispatch *disp;
 
         disp = V_DISPATCH(v);
+#ifdef __LIBERNT__
+        V_VT(v) = VT_EMPTY;
+#endif
         hres = get_disp_value(ctx->script, disp, v);
         if(disp)
             IDispatch_Release(disp);
@@ -509,9 +599,15 @@ static HRESULT stack_pop_bool(exec_ctx_t *ctx, BOOL *b)
     switch(V_VT(val.v)) {
     case VT_BOOL:
         *b = !!V_BOOL(val.v);
+#ifdef __LIBERNT__
+        release_val(&val);
+#endif
         break;
     case VT_NULL:
         *b = FALSE;
+#ifdef __LIBERNT__
+        release_val(&val);
+#endif
         break;
     default: {
         VARIANT v;
@@ -530,6 +626,9 @@ static HRESULT stack_pop_bool(exec_ctx_t *ctx, BOOL *b)
 static HRESULT stack_pop_disp(exec_ctx_t *ctx, IDispatch **ret)
 {
     VARIANT *v = stack_pop(ctx);
+#ifdef __LIBERNT__
+    SAFEARRAY *array;
+#endif
 
     if(V_VT(v) == VT_DISPATCH) {
         *ret = V_DISPATCH(v);
@@ -542,6 +641,21 @@ static HRESULT stack_pop_disp(exec_ctx_t *ctx, IDispatch **ret)
         return MAKE_VBSERROR(VBSE_OBJECT_REQUIRED);
     }
 
+#ifdef __LIBERNT__
+    array = take_ref_array(v);
+    v = V_BYREF(v);
+    if(V_VT(v) != VT_DISPATCH) {
+        WARN("not disp %s\n", debugstr_variant(v));
+        unlock_array(array);
+        return MAKE_VBSERROR(VBSE_OBJECT_REQUIRED);
+    }
+
+    if(V_DISPATCH(v))
+        IDispatch_AddRef(V_DISPATCH(v));
+    *ret = V_DISPATCH(v);
+    unlock_array(array);
+    return S_OK;
+#else
     v = V_BYREF(v);
     if(V_VT(v) != VT_DISPATCH) {
         WARN("not disp %s\n", debugstr_variant(v));
@@ -552,11 +666,15 @@ static HRESULT stack_pop_disp(exec_ctx_t *ctx, IDispatch **ret)
         IDispatch_AddRef(V_DISPATCH(v));
     *ret = V_DISPATCH(v);
     return S_OK;
+#endif
 }
 
 static HRESULT stack_assume_disp(exec_ctx_t *ctx, unsigned n, IDispatch **disp)
 {
     VARIANT *v = stack_top(ctx, n), *ref;
+#ifdef __LIBERNT__
+    SAFEARRAY *array;
+#endif
 
     if(V_VT(v) != VT_DISPATCH && (disp || V_VT(v) != VT_UNKNOWN)) {
         if(V_VT(v) != (VT_VARIANT|VT_BYREF)) {
@@ -568,10 +686,16 @@ static HRESULT stack_assume_disp(exec_ctx_t *ctx, unsigned n, IDispatch **disp)
             return MAKE_VBSERROR(VBSE_OBJECT_REQUIRED);
         }
 
+#ifdef __LIBERNT__
+        array = take_ref_array(v);
+#endif
         V_VT(v) = V_VT(ref);
         V_UNKNOWN(v) = V_UNKNOWN(ref);
         if(V_UNKNOWN(v))
             IUnknown_AddRef(V_UNKNOWN(v));
+#ifdef __LIBERNT__
+        unlock_array(array);
+#endif
     }
 
     if(disp)
@@ -645,7 +769,12 @@ HRESULT array_access(SAFEARRAY *array, DISPPARAMS *dp, VARIANT **ret)
     }
 
     hres = SafeArrayPtrOfIndex(array, indices, (void**)ret);
+#ifdef __LIBERNT__
+    if(FAILED(hres))
+        SafeArrayUnlock(array);
+#else
     SafeArrayUnlock(array);
+#endif
     free(indices);
     return hres;
 }
@@ -685,10 +814,15 @@ static HRESULT variant_call(exec_ctx_t *ctx, VARIANT *v, unsigned arg_cnt, VARIA
 
     vbstack_to_dp(ctx, arg_cnt, FALSE, &dp);
     hres = array_access(array, &dp, &v);
+#ifdef __LIBERNT__
+    if(SUCCEEDED(hres))
+        set_variant_ref(res, v, array);
+#else
     if(SUCCEEDED(hres)) {
         V_VT(res) = VT_BYREF|VT_VARIANT;
         V_BYREF(res) = v;
     }
+#endif
 
     stack_popn(ctx, arg_cnt);
     return hres;
@@ -720,8 +854,12 @@ static HRESULT do_icall(exec_ctx_t *ctx, VARIANT *res, BSTR identifier, unsigned
             return MAKE_VBSERROR(VBSE_TYPE_MISMATCH);
         }
 
+#ifdef __LIBERNT__
+        set_variant_ref(res, is_variant_ref(ref.u.v) ? V_VARIANTREF(ref.u.v) : ref.u.v, NULL);
+#else
         V_VT(res) = VT_BYREF|VT_VARIANT;
         V_BYREF(res) = V_VT(ref.u.v) == (VT_VARIANT|VT_BYREF) ? V_VARIANTREF(ref.u.v) : ref.u.v;
+#endif
         break;
     case REF_DISP:
         vbstack_to_dp(ctx, arg_cnt, FALSE, &dp);
@@ -756,8 +894,12 @@ static HRESULT do_icall(exec_ctx_t *ctx, VARIANT *res, BSTR identifier, unsigned
             hres = add_dynamic_var(ctx, identifier, FALSE, &new);
             if(FAILED(hres))
                 return hres;
+#ifdef __LIBERNT__
+            set_variant_ref(res, new, NULL);
+#else
             V_VT(res) = VT_BYREF|VT_VARIANT;
             V_BYREF(res) = new;
+#endif
             break;
         }
         if(ctx->func->code_ctx->option_explicit)
@@ -816,10 +958,17 @@ static HRESULT interp_vcall(exec_ctx_t *ctx)
         VARIANT tmp;
         V_VT(&tmp) = VT_EMPTY;
         hres = VariantCopyInd(&tmp, &res);
+#ifdef __LIBERNT__
+        unlock_array(take_ref_array(&res));
+#endif
         if(SUCCEEDED(hres))
             res = tmp;
     }
+#ifdef __LIBERNT__
+    clear_stack_val(v);
+#else
     VariantClear(v);
+#endif
     if(FAILED(hres))
         return hres;
 
@@ -836,7 +985,11 @@ static HRESULT interp_vcallv(exec_ctx_t *ctx)
 
     v = stack_pop(ctx);
     hres = variant_call(ctx, v, arg_cnt, NULL);
+#ifdef __LIBERNT__
+    clear_stack_val(v);
+#else
     VariantClear(v);
+#endif
     return hres;
 }
 
@@ -938,8 +1091,12 @@ static HRESULT interp_local(exec_ctx_t *ctx)
     if(V_VT(v) == (VT_BYREF|VT_VARIANT))
         v = V_VARIANTREF(v);
 
+#ifdef __LIBERNT__
+    set_variant_ref(&r, v, NULL);
+#else
     V_VT(&r) = VT_BYREF|VT_VARIANT;
     V_BYREF(&r) = v;
+#endif
     return stack_push(ctx, &r);
 }
 
@@ -953,8 +1110,12 @@ static HRESULT interp_local_prop(exec_ctx_t *ctx)
 
     TRACE("%s\n", debugstr_variant(v));
 
+#ifdef __LIBERNT__
+    set_variant_ref(&r, v, NULL);
+#else
     V_VT(&r) = VT_BYREF|VT_VARIANT;
     V_BYREF(&r) = v;
+#endif
     return stack_push(ctx, &r);
 }
 
@@ -968,8 +1129,12 @@ static HRESULT interp_ident(exec_ctx_t *ctx)
 
     if((ctx->func->type == FUNC_FUNCTION || ctx->func->type == FUNC_PROPGET)
        && !vbs_wcsicmp(identifier, ctx->func->name)) {
+#ifdef __LIBERNT__
+        set_variant_ref(&v, &ctx->ret_val, NULL);
+#else
         V_VT(&v) = VT_BYREF|VT_VARIANT;
         V_BYREF(&v) = &ctx->ret_val;
+#endif
         return stack_push(ctx, &v);
     }
 
@@ -980,6 +1145,53 @@ static HRESULT interp_ident(exec_ctx_t *ctx)
     return stack_push(ctx, &v);
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_assigned_value(exec_ctx_t *ctx, VARIANT *src, WORD flags, VARIANT *ret)
+{
+    HRESULT hres;
+
+    V_VT(ret) = VT_EMPTY;
+    hres = VariantCopyInd(ret, src);
+    unlock_array(take_ref_array(src));
+    if(FAILED(hres))
+        return hres;
+
+    if(V_VT(ret) == VT_DISPATCH && !(flags & DISPATCH_PROPERTYPUTREF)) {
+        IDispatch *disp = V_DISPATCH(ret);
+
+        V_VT(ret) = VT_EMPTY;
+        hres = get_disp_value(ctx->script, disp, ret);
+        if(disp)
+            IDispatch_Release(disp);
+        if(FAILED(hres))
+            return hres;
+    }
+
+    return S_OK;
+}
+
+static HRESULT assign_value(exec_ctx_t *ctx, VARIANT *dst, VARIANT *src, WORD flags, SAFEARRAY *array)
+{
+    VARIANT value, old;
+    HRESULT hres;
+
+    hres = get_assigned_value(ctx, src, flags, &value);
+    if(SUCCEEDED(hres) && is_array_in_use(dst)) {
+        VariantClear(&value);
+        hres = MAKE_VBSERROR(VBSE_ARRAY_LOCKED);
+    }
+    if(FAILED(hres)) {
+        unlock_array(array);
+        return hres;
+    }
+
+    old = *dst;
+    *dst = value;
+    unlock_array(array);
+    VariantClear(&old);
+    return S_OK;
+}
+#else
 static HRESULT assign_value(exec_ctx_t *ctx, VARIANT *dst, VARIANT *src, WORD flags)
 {
     VARIANT value;
@@ -1005,6 +1217,7 @@ static HRESULT assign_value(exec_ctx_t *ctx, VARIANT *dst, VARIANT *src, WORD fl
     *dst = value;
     return S_OK;
 }
+#endif
 
 static HRESULT assign_local_var(exec_ctx_t *ctx, VARIANT *v, WORD flags, DISPPARAMS *dp)
 {
@@ -1042,12 +1255,19 @@ static HRESULT assign_local_var(exec_ctx_t *ctx, VARIANT *v, WORD flags, DISPPAR
         hres = array_access(array, dp, &v);
         if(FAILED(hres))
             return hres;
+#ifdef __LIBERNT__
+        return assign_value(ctx, v, dp->rgvarg, flags, array);
+#endif
     }else if(V_VT(v) == (VT_ARRAY|VT_BYREF|VT_VARIANT)) {
         FIXME("non-array assign\n");
         return E_NOTIMPL;
     }
 
+#ifdef __LIBERNT__
+    return assign_value(ctx, v, dp->rgvarg, flags, NULL);
+#else
     return assign_value(ctx, v, dp->rgvarg, flags);
+#endif
 }
 
 static HRESULT assign_ident(exec_ctx_t *ctx, BSTR name, WORD flags, DISPPARAMS *dp)
@@ -1087,7 +1307,11 @@ static HRESULT assign_ident(exec_ctx_t *ctx, BSTR name, WORD flags, DISPPARAMS *
         TRACE("creating variable %s\n", debugstr_w(name));
         hres = add_dynamic_var(ctx, name, FALSE, &new_var);
         if(SUCCEEDED(hres))
+#ifdef __LIBERNT__
+            hres = assign_value(ctx, new_var, dp->rgvarg, flags, NULL);
+#else
             hres = assign_value(ctx, new_var, dp->rgvarg, flags);
+#endif
     }
     }
 
@@ -1291,11 +1515,21 @@ static HRESULT interp_set_member(exec_ctx_t *ctx)
 static HRESULT variant_propput(exec_ctx_t *ctx, unsigned arg_cnt, WORD flags)
 {
     VARIANT *v;
+#ifdef __LIBERNT__
+    VARIANT tmp;
+#endif
     SAFEARRAY *array = NULL;
     DISPPARAMS dp;
     HRESULT hres;
 
     TRACE("%u\n", arg_cnt);
+
+#ifdef __LIBERNT__
+    v = stack_top(ctx, arg_cnt);
+    tmp = *v;
+    *v = *stack_top(ctx, arg_cnt + 1);
+    *stack_top(ctx, arg_cnt + 1) = tmp;
+#endif
 
     /* Stack: target | value | arg1 | ... | argN */
     v = stack_top(ctx, arg_cnt + 1);
@@ -1336,7 +1570,11 @@ static HRESULT variant_propput(exec_ctx_t *ctx, unsigned arg_cnt, WORD flags)
     if(FAILED(hres))
         return hres;
 
+#ifdef __LIBERNT__
+    hres = assign_value(ctx, v, stack_top(ctx, arg_cnt), flags, array);
+#else
     hres = assign_value(ctx, v, stack_top(ctx, arg_cnt), flags);
+#endif
     if(FAILED(hres))
         return hres;
 
@@ -1401,6 +1639,9 @@ static HRESULT interp_val(exec_ctx_t *ctx)
     if(!val.owned) {
         V_VT(&v) = VT_EMPTY;
         hres = VariantCopy(&v, val.v);
+#ifdef __LIBERNT__
+        release_val(&val);
+#endif
         if(FAILED(hres))
             return hres;
     }
@@ -1421,6 +1662,9 @@ static HRESULT interp_numval(exec_ctx_t *ctx)
         return hres;
 
     if(V_VT(val.v) == VT_EMPTY) {
+#ifdef __LIBERNT__
+        release_val(&val);
+#endif
         V_VT(&v) = VT_I2;
         V_I2(&v) = 0;
         return stack_push(ctx, &v);
@@ -1428,16 +1672,26 @@ static HRESULT interp_numval(exec_ctx_t *ctx)
 
     if (V_VT(val.v) == VT_BSTR) {
         V_VT(&v) = VT_EMPTY;
+#ifdef __LIBERNT__
+        hres = VariantChangeType(&v, val.v, 0, VT_R8);
+        release_val(&val);
+        if(FAILED(hres))
+            return hres;
+#else
         hres = VariantChangeType(&v, val.v, 0, VT_R8);
         if(FAILED(hres))
             return hres;
         release_val(&val);
+#endif
         return stack_push(ctx, &v);
     }
 
     if(!val.owned) {
         V_VT(&v) = VT_EMPTY;
         hres = VariantCopy(&v, val.v);
+#ifdef __LIBERNT__
+        release_val(&val);
+#endif
         if(FAILED(hres))
             return hres;
     }
@@ -1471,6 +1725,13 @@ static HRESULT interp_stack(exec_ctx_t *ctx)
     hres = VariantCopy(&v, ctx->stack + n);
     if(FAILED(hres))
         return hres;
+#ifdef __LIBERNT__
+    if(is_variant_ref(&v) && V_RECORDINFO(&v)) {
+        hres = SafeArrayLock((SAFEARRAY*)V_RECORDINFO(&v));
+        if(FAILED(hres))
+            return hres;
+    }
+#endif
 
     return stack_push(ctx, &v);
 }
@@ -1487,8 +1748,15 @@ static HRESULT interp_deref(exec_ctx_t *ctx)
 
     V_VT(&copy) = VT_EMPTY;
     hres = VariantCopy(&copy, V_VARIANTREF(v));
+#ifdef __LIBERNT__
+    if(SUCCEEDED(hres)) {
+        unlock_array(take_ref_array(v));
+        *v = copy;
+    }
+#else
     if(SUCCEEDED(hres))
         *v = copy;
+#endif
     return hres;
 }
 
@@ -1625,7 +1893,13 @@ static HRESULT array_bounds_from_stack(exec_ctx_t *ctx, unsigned dim_cnt, SAFEAR
         return E_OUTOFMEMORY;
 
     for(i = 0; i < dim_cnt; i++) {
+#ifdef __LIBERNT__
+        hres = stack_assume_val(ctx, dim_cnt - i - 1);
+        if(SUCCEEDED(hres))
+            hres = to_int(stack_top(ctx, dim_cnt - i - 1), &dim);
+#else
         hres = to_int(stack_top(ctx, dim_cnt - i - 1), &dim);
+#endif
         if(FAILED(hres)) {
             free(bounds);
             return hres;
@@ -1647,6 +1921,9 @@ static HRESULT interp_redim(exec_ctx_t *ctx)
     VARIANT *v;
     SAFEARRAYBOUND *bounds;
     SAFEARRAY *array;
+#ifdef __LIBERNT__
+    VARIANT old;
+#endif
     ref_t ref;
     HRESULT hres;
 
@@ -1688,12 +1965,69 @@ static HRESULT interp_redim(exec_ctx_t *ctx)
     if(!array)
         return E_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    if(is_array_in_use(v)) {
+        SafeArrayDestroy(array);
+        return MAKE_VBSERROR(VBSE_ARRAY_LOCKED);
+    }
+
+    old = *v;
+    V_VT(v) = VT_EMPTY;
+    VariantClear(&old);
+
+    old = *v;
+    V_VT(v) = VT_ARRAY|VT_VARIANT;
+    V_ARRAY(v) = array;
+    VariantClear(&old);
+#else
     VariantClear(v);
     V_VT(v) = VT_ARRAY|VT_VARIANT;
     V_ARRAY(v) = array;
+#endif
 
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static HRESULT resize_last_dimension(SAFEARRAY *array, SAFEARRAYBOUND *bound)
+{
+    size_t cells = 1, first, count = 0, i;
+    VARIANT *data, *removed = NULL;
+    HRESULT hres;
+
+    if((array->fFeatures & FADF_FIXEDSIZE) || array->cLocks)
+        return MAKE_VBSERROR(VBSE_ARRAY_LOCKED);
+
+    if((array->fFeatures & FADF_VARIANT) && array->pvData && bound->cElements < array->rgsabound[0].cElements) {
+        for(i = 1; i < array->cDims; i++)
+            cells *= array->rgsabound[i].cElements;
+        first = cells * bound->cElements;
+        count = cells * array->rgsabound[0].cElements - first;
+        if(count) {
+            removed = malloc(count * sizeof(*removed));
+            if(!removed)
+                return E_OUTOFMEMORY;
+            data = (VARIANT*)array->pvData + first;
+            memcpy(removed, data, count * sizeof(*removed));
+            memset(data, 0, count * sizeof(*data));
+        }
+    }
+
+    hres = SafeArrayRedim(array, bound);
+
+    for(i = 0; i < count; i++)
+        VariantClear(removed + i);
+    free(removed);
+    return hres;
+}
+
+static SAFEARRAY *get_variable_array(VARIANT *v)
+{
+    if(!(V_VT(v) & VT_ARRAY))
+        return NULL;
+    return V_ISBYREF(v) ? *V_ARRAYREF(v) : V_ARRAY(v);
+}
+#endif
 
 static HRESULT interp_redim_preserve(exec_ctx_t *ctx)
 {
@@ -1730,11 +2064,31 @@ static HRESULT interp_redim_preserve(exec_ctx_t *ctx)
         return E_FAIL;
     }
 
+#ifdef __LIBERNT__
+    array = get_variable_array(v);
+    if(array) {
+        hres = SafeArrayLock(array);
+        if(FAILED(hres))
+            return hres;
+    }
+
+    hres = array_bounds_from_stack(ctx, dim_cnt, &bounds);
+    unlock_array(array);
+    if(FAILED(hres))
+        return hres;
+
+    if(!(V_VT(v) & VT_ARRAY)) {
+        free(bounds);
+        return MAKE_VBSERROR(VBSE_TYPE_MISMATCH);
+    }
+    array = get_variable_array(v);
+#else
     array = V_ISBYREF(v) ? *V_ARRAYREF(v) : V_ARRAY(v);
 
     hres = array_bounds_from_stack(ctx, dim_cnt, &bounds);
     if(FAILED(hres))
         return hres;
+#endif
 
     if(array == NULL || array->cDims == 0) {
         /* can initially allocate the array */
@@ -1759,8 +2113,13 @@ static HRESULT interp_redim_preserve(exec_ctx_t *ctx)
                 break;
             }
         }
+#ifdef __LIBERNT__
+        if(SUCCEEDED(hres))
+            hres = resize_last_dimension(array, &bounds[dim_cnt-1]);
+#else
         if(SUCCEEDED(hres))
             hres = SafeArrayRedim(array, &bounds[dim_cnt-1]);
+#endif
     }
     free(bounds);
     return hres;
@@ -1771,6 +2130,9 @@ static HRESULT interp_erase(exec_ctx_t *ctx)
     const BSTR identifier = ctx->instr->arg1.bstr;
     VARIANT *v;
     SAFEARRAY *array;
+#ifdef __LIBERNT__
+    unsigned attempt;
+#endif
     ref_t ref;
     HRESULT hres;
 
@@ -1813,17 +2175,39 @@ static HRESULT interp_erase(exec_ctx_t *ctx)
 
         hres = SafeArrayAccessData(array, (void**)&data);
         if(SUCCEEDED(hres)) {
+#ifdef __LIBERNT__
+            for(i = 0; i < element_cnt; i++) {
+                VARIANT old = data[i];
+
+                V_VT(&data[i]) = VT_EMPTY;
+                VariantClear(&old);
+            }
+#else
             for(i = 0; i < element_cnt; i++)
                 VariantClear(&data[i]);
+#endif
             SafeArrayUnaccessData(array);
         }
     }else {
         /* Dynamic array: deallocate it. */
+#ifdef __LIBERNT__
+        for(attempt = 0; attempt < 2 && array && !(array->fFeatures & FADF_FIXEDSIZE); attempt++) {
+            if(array->cLocks)
+                return MAKE_VBSERROR(VBSE_ARRAY_LOCKED);
+            if(V_ISBYREF(v))
+                *V_ARRAYREF(v) = NULL;
+            else
+                V_ARRAY(v) = NULL;
+            SafeArrayDestroy(array);
+            array = get_variable_array(v);
+        }
+#else
         SafeArrayDestroy(array);
         if(V_ISBYREF(v))
             *V_ARRAYREF(v) = NULL;
         else
             V_ARRAY(v) = NULL;
+#endif
     }
 
     return hres;
@@ -1963,6 +2347,9 @@ static HRESULT interp_newenum(exec_ctx_t *ctx)
         IEnumVARIANT *iter;
 
         hres = create_safearray_iter(V_ISBYREF(v.v) ? *V_ARRAYREF(v.v) : V_ARRAY(v.v), v.owned && !V_ISBYREF(v.v), &iter);
+#ifdef __LIBERNT__
+        unlock_array(v.array);
+#endif
         if(FAILED(hres))
             return hres;
 
@@ -2077,11 +2464,30 @@ static HRESULT interp_retval(exec_ctx_t *ctx)
 {
     variant_val_t val;
     HRESULT hres;
+#ifdef __LIBERNT__
+    VARIANT old;
+#endif
 
     TRACE("\n");
 
     stack_pop_deref(ctx, &val);
 
+#ifdef __LIBERNT__
+    old = ctx->ret_val;
+    if(val.owned) {
+        ctx->ret_val = *val.v;
+    }
+    else {
+        V_VT(&ctx->ret_val) = VT_EMPTY;
+        hres = VariantCopy(&ctx->ret_val, val.v);
+        release_val(&val);
+        if(FAILED(hres)) {
+            VariantClear(&old);
+            return hres;
+        }
+    }
+    VariantClear(&old);
+#else
     if(val.owned) {
         VariantClear(&ctx->ret_val);
         ctx->ret_val = *val.v;
@@ -2091,6 +2497,7 @@ static HRESULT interp_retval(exec_ctx_t *ctx)
         if(FAILED(hres))
             return hres;
     }
+#endif
 
     return S_OK;
 }
@@ -2762,7 +3169,11 @@ static HRESULT interp_is(exec_ctx_t *ctx)
     }else if(V_UNKNOWN(v.v)) {
         hres = IUnknown_QueryInterface(V_UNKNOWN(v.v), &IID_IUnknown, (void**)&r);
     }
+#ifdef __LIBERNT__
+    release_val(&v);
+#else
     if(v.owned) VariantClear(v.v);
+#endif
     if(FAILED(hres))
         return hres;
 
@@ -2773,7 +3184,11 @@ static HRESULT interp_is(exec_ctx_t *ctx)
     }else if(V_UNKNOWN(v.v)) {
         hres = IUnknown_QueryInterface(V_UNKNOWN(v.v), &IID_IUnknown, (void**)&l);
     }
+#ifdef __LIBERNT__
+    release_val(&v);
+#else
     if(v.owned) VariantClear(v.v);
+#endif
 
     if(SUCCEEDED(hres)) {
         VARIANT res;
@@ -3019,14 +3434,23 @@ static HRESULT interp_neg(exec_ctx_t *ctx)
 static HRESULT do_incc(exec_ctx_t *ctx, VARIANT *v)
 {
     VARIANT tmp;
+#ifdef __LIBERNT__
+    VARIANT old;
+#endif
     HRESULT hres;
 
     hres = VarAdd(stack_top(ctx, 0), v, &tmp);
     if(FAILED(hres))
         return hres;
 
+#ifdef __LIBERNT__
+    old = *v;
+    *v = tmp;
+    VariantClear(&old);
+#else
     VariantClear(v);
     *v = tmp;
+#endif
     return S_OK;
 }
 
@@ -3059,6 +3483,30 @@ static HRESULT interp_incc_local(exec_ctx_t *ctx)
     return do_incc(ctx, ref < 0 ? ctx->args - ref - 1 : ctx->vars + ref);
 }
 
+#ifdef __LIBERNT__
+static HRESULT interp_with(exec_ctx_t *ctx)
+{
+    VARIANT *v = stack_top(ctx, 0), *ref = v;
+    SAFEARRAY *array;
+
+    TRACE("\n");
+
+    if(is_variant_ref(v))
+        ref = V_VARIANTREF(v);
+    if(V_VT(ref) != VT_DISPATCH && V_VT(ref) != VT_UNKNOWN)
+        return MAKE_VBSERROR(VBSE_OBJECT_REQUIRED);
+
+    if(ref != v) {
+        array = take_ref_array(v);
+        V_VT(v) = V_VT(ref);
+        V_UNKNOWN(v) = V_UNKNOWN(ref);
+        if(V_UNKNOWN(v))
+            IUnknown_AddRef(V_UNKNOWN(v));
+        unlock_array(array);
+    }
+    return S_OK;
+}
+#else
 static HRESULT interp_with(exec_ctx_t *ctx)
 {
     VARIANT *v;
@@ -3072,6 +3520,7 @@ static HRESULT interp_with(exec_ctx_t *ctx)
         return MAKE_VBSERROR(VBSE_OBJECT_REQUIRED);
     return S_OK;
 }
+#endif
 
 static HRESULT interp_catch(exec_ctx_t *ctx)
 {
@@ -3357,6 +3806,10 @@ HRESULT exec_script(script_ctx_t *ctx, BOOL extern_caller, function_t *func, vbd
     if(SUCCEEDED(hres) && res) {
         *res = exec.ret_val;
         V_VT(&exec.ret_val) = VT_EMPTY;
+#ifdef __LIBERNT__
+        if(is_variant_ref(res))
+            V_RECORDINFO(res) = NULL;
+#endif
     }
 
     ctx->current_named_item = prev_named_item;

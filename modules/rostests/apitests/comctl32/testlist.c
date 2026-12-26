@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_EditMirroring(void);
+extern void func_AnimateFrameSize(void);
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
 extern void func_DSA_DeleteItem(void);
@@ -70,6 +71,7 @@ extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AnimateFrameSize", func_AnimateFrameSize },
     { "EditMirroring", func_EditMirroring },
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },

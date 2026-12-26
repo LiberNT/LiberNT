@@ -1005,11 +1005,12 @@ tcp_recved(struct tcp_pcb *pcb, u16_t len)
 
   wnd_inflation = tcp_update_rcv_ann_wnd(pcb);
 
-  /* If the change in the right edge of window is significant (default
-   * watermark is TCP_WND/4), then send an explicit update now.
-   * Otherwise wait for a packet to be sent in the normal course of
-   * events (or more window to be available later) */
-  if (wnd_inflation >= TCP_WND_UPDATE_THRESHOLD) {
+  /* When the peer still has more than half a scaled window, let the
+   * next regular ACK carry small increases. Keep the low-window update
+   * threshold for a sender running out of space, including zero windows. */
+  if (wnd_inflation >= TCP_WND_UPDATE_THRESHOLD &&
+      (TCP_WND_MAX(pcb) <= 0xffffU || wnd_inflation >= TCP_WND_MAX(pcb) / 4 ||
+       TCP_SEQ_LEQ(pcb->rcv_ann_right_edge, pcb->rcv_nxt + TCP_WND_MAX(pcb) / 2))) {
     tcp_ack_now(pcb);
     tcp_output(pcb);
   }
