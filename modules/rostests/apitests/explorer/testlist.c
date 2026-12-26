@@ -63,6 +63,7 @@ extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
 extern void func_SecondaryTaskbarFollows(void);
 extern void func_TrayChevronRestart(void);
+extern void func_TrayClockFont(void);
 extern void func_TrayNotifyRegistry(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
@@ -133,6 +134,7 @@ const struct test winetest_testlist[] =
     { "TaskbarPlaces", func_TaskbarPlaces },
     { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },
     { "TrayChevronRestart", func_TrayChevronRestart },
+    { "TrayClockFont", func_TrayClockFont },
     { "TrayNotifyRegistry", func_TrayNotifyRegistry },
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
