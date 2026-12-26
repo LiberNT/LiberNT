@@ -1,0 +1,6 @@
+add_library(lsspi MODULE lsspi.c transfer.c lsspi.rc)
+set_module_type(lsspi kmdfdriver)
+target_link_libraries(lsspi spbcxstubs wdmguid libcntpr ${PSEH_LIB})
+add_importlibs(lsspi ntoskrnl hal)
+add_cd_file(TARGET lsspi DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(lsspi lsspi.inf)
