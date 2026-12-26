@@ -43,7 +43,7 @@ BroadcastToWindow(
         return TRUE;
     }
 
-    if (!co_IntSendMessageTimeout(Window, Msg, wParam, lParam, State->SendFlags, State->Timeout, &Reply))
+    if (!co_IntSendBroadcastMessage(Window, Msg, wParam, lParam, State->SendFlags, State->Timeout, &Reply))
     {
         if ((State->Parm.flags & BSF_QUERY) && !(State->Parm.flags & BSF_FORCEIFHUNG) &&
             EngGetLastError() == ERROR_TIMEOUT)

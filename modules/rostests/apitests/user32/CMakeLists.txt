@@ -153,6 +153,7 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    ListTextLength.c
     ListTextReply.c
     LntMenuMetrics.c
     LntScrollMetrics.c

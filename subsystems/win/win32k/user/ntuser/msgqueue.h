@@ -204,6 +204,8 @@ co_IntSendMessageTimeout(HWND hWnd,
 BOOL FASTCALL UserSendNotifyMessage( HWND hWnd,UINT Msg,WPARAM wParam,LPARAM lParam );
 BOOL FASTCALL UserSendNotifyMessageToDesktop( PWND DesktopWindow,UINT Msg,WPARAM wParam,LPARAM lParam );
 LRESULT FASTCALL co_UserBroadcastSystemMessage(UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR ResultInfo);
+LRESULT FASTCALL co_IntSendBroadcastMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam,
+                                            UINT uFlags, UINT uTimeout, ULONG_PTR *uResult);
 LRESULT FASTCALL co_IntSendMessageNoWait(HWND hWnd,
                         UINT Msg,
                         WPARAM wParam,

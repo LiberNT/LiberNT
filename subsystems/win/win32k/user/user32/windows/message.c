@@ -122,6 +122,24 @@ static BOOL FASTCALL listbox_has_strings( HWND hwnd )
     return (!(style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (style & LBS_HASSTRINGS));
 }
 
+static UINT list_length_message( UINT message )
+{
+    return message == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN;
+}
+
+/* Holds the text of a list item in either character set, with up to 4 bytes for each character */
+static PVOID alloc_list_text( LRESULT length )
+{
+    if (length >= MAXLONG / 4) return NULL;
+    return RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)max( length + 1, 1024 ) * 4 );
+}
+
+static LRESULT get_list_text_length( HWND hwnd, UINT message, WPARAM item )
+{
+    if (hwnd == HWND_BROADCAST || hwnd == HWND_TOPMOST) return 0;
+    return SendMessageW( hwnd, list_length_message( message ), item, 0 );
+}
+
 /* DDE message exchange
  *
  * - Session initialization
@@ -558,32 +576,16 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
         if (!AnsiMsg->lParam || !listbox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, LB_GETTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        UnicodeMsg->lParam = (LPARAM) alloc_list_text( get_list_text_length( AnsiMsg->hwnd, AnsiMsg->message, AnsiMsg->wParam ) );
         if (!UnicodeMsg->lParam) return FALSE;
         break;
       }
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
         if (!AnsiMsg->lParam || !combobox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, CB_GETLBTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        UnicodeMsg->lParam = (LPARAM) alloc_list_text( get_list_text_length( AnsiMsg->hwnd, AnsiMsg->message, AnsiMsg->wParam ) );
         if (!UnicodeMsg->lParam) return FALSE;
         break;
       }
@@ -1081,32 +1083,16 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024;
         if (!UnicodeMsg->lParam || !listbox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, LB_GETTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        AnsiMsg->lParam = (LPARAM) alloc_list_text( get_list_text_length( UnicodeMsg->hwnd, UnicodeMsg->message, UnicodeMsg->wParam ) );
         if (!AnsiMsg->lParam) return FALSE;
         break;
       }
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024;
         if (!UnicodeMsg->lParam || !combobox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, CB_GETLBTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        AnsiMsg->lParam = (LPARAM) alloc_list_text( get_list_text_length( UnicodeMsg->hwnd, UnicodeMsg->message, UnicodeMsg->wParam ) );
         if (!AnsiMsg->lParam) return FALSE;
         break;
       }
@@ -2919,6 +2905,31 @@ SendMessageCallbackW(
                           FALSE);
 }
 
+static LRESULT
+SendListTextTimeoutA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, UINT fuFlags, UINT uTimeout, PDWORD_PTR lpdwResult)
+{
+  DWORD_PTR Length, Answer = 0;
+  LRESULT Sent;
+  LPWSTR Text;
+  ULONG Bytes;
+
+  if (lpdwResult) *lpdwResult = 0;
+  if (!SendMessageTimeoutW(hWnd, list_length_message(Msg), wParam, 0, fuFlags, uTimeout, &Length))
+      return 0;
+  Text = alloc_list_text((LRESULT)Length);
+  if (!Text)
+      return 0;
+  Sent = SendMessageTimeoutW(hWnd, Msg, wParam, (LPARAM)Text, fuFlags, uTimeout, &Answer);
+  if (Sent && (LRESULT)Answer >= 0)
+  {
+      RtlUnicodeToMultiByteN((PSTR)lParam, ~0u, &Bytes, Text, (strlenW(Text) + 1) * sizeof(WCHAR));
+      Answer = Bytes - 1;
+  }
+  RtlFreeHeap(GetProcessHeap(), 0, Text);
+  if (lpdwResult) *lpdwResult = Answer;
+  return Sent;
+}
+
 /*
  * @implemented
  */
@@ -2942,6 +2953,10 @@ SendMessageTimeoutA(
      SetLastError( ERROR_INVALID_PARAMETER );
      return 0;
   }
+
+  if (lParam && hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST &&
+      ((Msg == LB_GETTEXT && listbox_has_strings(hWnd)) || (Msg == CB_GETLBTEXT && combobox_has_strings(hWnd))))
+      return SendListTextTimeoutA(hWnd, Msg, wParam, lParam, fuFlags, uTimeout, lpdwResult);
 
   if (lpdwResult) *lpdwResult = 0;
 

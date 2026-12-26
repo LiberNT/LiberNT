@@ -133,7 +133,7 @@ static inline int is_pointer_message( UINT message, WPARAM wparam )
 #define MMS_SIZE_LPARAMSZ    -3
 #define MMS_SIZE_SPECIAL     -4
 #define MMS_SIZE_EM_GETLINE  -5
-#define MMS_SIZE_1K_WCHARS   -6
+#define MMS_SIZE_LIST_TEXT   -6
 #define MMS_SIZE_WPARAM_DWORDS -7
 #define MMS_FLAG_READ        LPARAM_MEMORY_READ
 #define MMS_FLAG_WRITE       LPARAM_MEMORY_WRITE
@@ -189,11 +189,11 @@ static MSGMEMORY g_MsgMemory[] =
     { CB_GETEDITSEL, sizeof(DWORD), MMS_FLAG_READWRITE },
     { CB_FINDSTRING, MMS_SIZE_LPARAMSZ, MMS_FLAG_READ },
     { CB_FINDSTRINGEXACT, MMS_SIZE_LPARAMSZ, MMS_FLAG_READ },
-    { CB_GETLBTEXT, MMS_SIZE_1K_WCHARS, MMS_FLAG_WRITE },
+    { CB_GETLBTEXT, MMS_SIZE_LIST_TEXT, MMS_FLAG_WRITE },
     { CB_GETDROPPEDCONTROLRECT, sizeof(RECT), MMS_FLAG_WRITE },
     { CB_GETCOMBOBOXINFO, sizeof(COMBOBOXINFO), MMS_FLAG_READWRITE },
     { EM_GETLINE, MMS_SIZE_EM_GETLINE, MMS_FLAG_READWRITE },
-    { LB_GETTEXT, MMS_SIZE_1K_WCHARS, MMS_FLAG_WRITE },
+    { LB_GETTEXT, MMS_SIZE_LIST_TEXT, MMS_FLAG_WRITE },
     { LB_GETSELITEMS, MMS_SIZE_WPARAM_DWORDS, MMS_FLAG_WRITE },
     { LB_SETTABSTOPS, MMS_SIZE_WPARAM_DWORDS, MMS_FLAG_READ },
     { LB_GETITEMRECT, sizeof(RECT), MMS_FLAG_READWRITE },
@@ -217,6 +217,25 @@ FindMsgMemory(UINT Msg)
     }
 
     return NULL;
+}
+
+#define LIST_TEXT_MINIMUM 1024
+
+/* A buffer for the text of a list item starts as an empty text and holds its own size until the text arrives */
+typedef struct _LIST_TEXT_BUFFER
+{
+    WCHAR Empty[2];
+    ULONG Characters;
+} LIST_TEXT_BUFFER, *PLIST_TEXT_BUFFER;
+
+static VOID
+IntInitializeListText(PVOID Buffer, ULONG Characters)
+{
+    PLIST_TEXT_BUFFER Text = Buffer;
+
+    ASSERT(Characters >= LIST_TEXT_MINIMUM);
+    RtlZeroMemory(Text->Empty, sizeof(Text->Empty));
+    Text->Characters = Characters;
 }
 
 static UINT FASTCALL
@@ -257,9 +276,12 @@ MsgMemorySize(PMSGMEMORY MsgMemoryEntry, WPARAM wParam, LPARAM lParam)
         {
             Size = lParam ? max(*(WORD *)lParam, 1) * sizeof(WCHAR) : 0;
         }
-        else if (MMS_SIZE_1K_WCHARS == MsgMemoryEntry->Size)
+        else if (MMS_SIZE_LIST_TEXT == MsgMemoryEntry->Size)
         {
-            Size = 1024 * sizeof(WCHAR);
+            Size = LIST_TEXT_MINIMUM;
+            if ((ULONG_PTR)lParam >= MmUserProbeAddress)
+                Size = max(Size, ((PLIST_TEXT_BUFFER)lParam)->Characters);
+            Size *= sizeof(WCHAR);
         }
         else if (MMS_SIZE_WPARAM_DWORDS == MsgMemoryEntry->Size)
         {
@@ -384,7 +406,7 @@ BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam)
         case LB_GETSELITEMS:
             return wParam != 0;
     }
-    return MsgMemoryEntry->Size != MMS_SIZE_LPARAMSZ && MsgMemoryEntry->Size != MMS_SIZE_1K_WCHARS;
+    return MsgMemoryEntry->Size != MMS_SIZE_LPARAMSZ && MsgMemoryEntry->Size != MMS_SIZE_LIST_TEXT;
 }
 
 NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize)
@@ -874,6 +896,8 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
         }
         KernelModeMsg->lParam = (LPARAM) KernelMem;
         *CapturedSize = Size;
+        if (MsgMemoryEntry->Size == MMS_SIZE_LIST_TEXT)
+            IntInitializeListText(KernelMem, Size / sizeof(WCHAR));
 
         /* Copy data if required */
         if (0 != (MsgMemoryEntry->Flags & MMS_FLAG_READ))
@@ -1018,6 +1042,27 @@ IntIsListTextMessage(UINT Msg)
     return Msg == CB_GETLBTEXT || Msg == LB_GETTEXT;
 }
 
+static UINT
+IntListLengthMessage(UINT Msg)
+{
+    ASSERT(IntIsListTextMessage(Msg));
+    return Msg == CB_GETLBTEXT ? CB_GETLBTEXTLEN : LB_GETTEXTLEN;
+}
+
+static PWSTR
+IntAllocateListText(LRESULT Length, PULONG Characters)
+{
+    PWSTR Buffer;
+
+    if (Length >= (LRESULT)(MAXLONG / sizeof(WCHAR)))
+        return NULL;
+    *Characters = (ULONG)max(Length + 1, LIST_TEXT_MINIMUM);
+    Buffer = ExAllocatePoolZero(PagedPool, *Characters * sizeof(WCHAR), TAG_MSG);
+    if (Buffer)
+        IntInitializeListText(Buffer, *Characters);
+    return Buffer;
+}
+
 static BOOL
 IntListHasStrings(PWND Window, UINT Msg)
 {
@@ -1059,13 +1104,13 @@ IntListValueReplySize(PVOID Reply, BOOL OtherThread, BOOL Ansi)
 }
 
 static SIZE_T
-IntListReplySize(PWSTR Reply, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRESULT Result)
+IntListReplySize(PWSTR Reply, SIZE_T Characters, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRESULT Result)
 {
     if (Result < 0)
         return 0;
     if (!HasStrings)
         return IntListValueReplySize(Reply, OtherThread, Ansi);
-    return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
+    return min(wcsnlen(Reply, Characters) + 1, Characters) * sizeof(WCHAR);
 }
 
 static NTSTATUS FASTCALL
@@ -2389,6 +2434,42 @@ Cleanup:
     return Ret;
 }
 
+/* Every window writes its text into a buffer of its own, as the shared one no longer holds its size after the first */
+LRESULT FASTCALL
+co_IntSendBroadcastMessage(HWND hWnd,
+                           UINT Msg,
+                           WPARAM wParam,
+                           LPARAM lParam,
+                           UINT uFlags,
+                           UINT uTimeout,
+                           ULONG_PTR *uResult)
+{
+    LRESULT Length = 0, Ret;
+    ULONG Characters;
+    PWSTR Buffer;
+
+    ASSERT(hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST);
+    if (!IntIsListTextMessage(Msg) || !lParam)
+        return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+
+    ASSERT((ULONG_PTR)lParam >= MmUserProbeAddress);
+    if (!co_IntSendMessageTimeoutSingle(hWnd, IntListLengthMessage(Msg), wParam, 0, uFlags, uTimeout,
+                                        (PULONG_PTR)&Length))
+        return FALSE;
+    Buffer = IntAllocateListText(Length, &Characters);
+    if (!Buffer)
+        return FALSE;
+    ASSERT(Characters >= LIST_TEXT_MINIMUM);
+    Ret = co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, (LPARAM)Buffer, uFlags, uTimeout, uResult);
+    if (Ret)
+    {
+        RtlCopyMemory((PVOID)lParam, Buffer, LIST_TEXT_MINIMUM * sizeof(WCHAR));
+        ((PWSTR)lParam)[LIST_TEXT_MINIMUM - 1] = UNICODE_NULL;
+    }
+    ExFreePoolWithTag(Buffer, TAG_MSG);
+    return Ret;
+}
+
 LRESULT FASTCALL
 co_IntSendMessageTimeout( HWND hWnd,
                           UINT Msg,
@@ -2419,7 +2500,7 @@ co_IntSendMessageTimeout( HWND hWnd,
     if (hWnd != HWND_TOPMOST)
     {
        /* Send message to the desktop window too! */
-       co_IntSendMessageTimeoutSingle(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult);
+       co_IntSendBroadcastMessage(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult);
     }
 
     Children = IntWinListChildren(DesktopWindow);
@@ -2437,7 +2518,7 @@ co_IntSendMessageTimeout( HWND hWnd,
              pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
            continue;
 
-        co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+        co_IntSendBroadcastMessage(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult);
     }
 
     ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
@@ -2787,6 +2868,17 @@ co_IntDoSendMessage( HWND hWnd,
     BOOL Capture, HasStrings = TRUE;
     UINT CapturedSize = 0;
     SIZE_T ReplySize;
+    LRESULT ListLength = 0;
+    ULONG Characters;
+
+    if (IntIsListTextMessage(Msg) && lParam && hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
+    {
+        if (!dsm)
+            ListLength = co_IntSendMessage(hWnd, IntListLengthMessage(Msg), wParam, 0);
+        else if (!co_IntSendMessageTimeout(hWnd, IntListLengthMessage(Msg), wParam, 0, dsm->uFlags, dsm->uTimeout,
+                                           (PULONG_PTR)&ListLength))
+            return 0;
+    }
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
@@ -2823,7 +2915,17 @@ co_IntDoSendMessage( HWND hWnd,
        UserModeMsg.message = Msg;
        UserModeMsg.wParam  = wParam;
        UserModeMsg.lParam  = lParam;
-       Status = CopyMsgToKernelMem(&KernelModeMsg, &UserModeMsg, MsgMemoryEntry, &CapturedSize);
+       if (IntIsListTextMessage(Msg) && (ULONG_PTR)lParam < MmUserProbeAddress)
+       {
+          KernelModeMsg = UserModeMsg;
+          KernelModeMsg.lParam = (LPARAM)IntAllocateListText(ListLength, &Characters);
+          Status = KernelModeMsg.lParam ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+          CapturedSize = KernelModeMsg.lParam ? Characters * sizeof(WCHAR) : 0;
+       }
+       else
+       {
+          Status = CopyMsgToKernelMem(&KernelModeMsg, &UserModeMsg, MsgMemoryEntry, &CapturedSize);
+       }
        if (!NT_SUCCESS(Status))
        {
           EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -2862,6 +2964,7 @@ co_IntDoSendMessage( HWND hWnd,
        if (CapturedSize && IntIsListTextMessage(Msg))
        {
           ReplySize = dsm && !Result ? 0 : IntListReplySize((PWSTR)KernelModeMsg.lParam,
+                                                            CapturedSize / sizeof(WCHAR),
                                                             HasStrings,
                                                             ptiSendTo != NULL,
                                                             Ansi,
@@ -3682,7 +3785,7 @@ IntSendGetLbText(
     _In_ BOOLEAN Ansi)
 {
     LRESULT Length, Result;
-    ULONG CopyCharacters, Bytes = 0;
+    ULONG Characters, CopyCharacters, Bytes = 0;
     PWSTR Buffer;
     NTSTATUS Status;
     BOOL HasStrings, OtherThread;
@@ -3694,17 +3797,13 @@ IntSendGetLbText(
     HasStrings = IntListHasStrings(Window, Msg);
     OtherThread = Window != NULL && IntSendTo(Window, gptiCurrent, Msg) != NULL;
 
-    Length = co_IntSendMessage(hWnd,
-                               Msg == CB_GETLBTEXT ? CB_GETLBTEXTLEN : LB_GETTEXTLEN,
-                               Index,
-                               0);
+    Length = co_IntSendMessage(hWnd, IntListLengthMessage(Msg), Index, 0);
     if (Length == CB_ERR)
         return CB_ERR;
 
-    Buffer = ExAllocatePoolWithTag(PagedPool, 1024 * sizeof(WCHAR), TAG_MSG);
+    Buffer = IntAllocateListText(Window ? Length : 0, &Characters);
     if (!Buffer)
         return CB_ERRSPACE;
-    RtlZeroMemory(Buffer, 1024 * sizeof(WCHAR));
 
     Result = co_IntSendMessage(hWnd, Msg, Index, (LPARAM)Buffer);
     if (Result < 0)
@@ -3713,8 +3812,8 @@ IntSendGetLbText(
         return Result;
     }
 
-    CopyCharacters = (ULONG)wcsnlen(Buffer, 1024) + 1;
-    CopyCharacters = min(CopyCharacters, min((ULONG)Length + 1, 1024));
+    CopyCharacters = (ULONG)wcsnlen(Buffer, Characters) + 1;
+    CopyCharacters = min(CopyCharacters, min((ULONG)Length + 1, Characters));
 
     if (!HasStrings)
     {
