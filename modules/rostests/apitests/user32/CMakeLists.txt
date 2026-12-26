@@ -78,6 +78,7 @@ list(APPEND SOURCE
     DestroyWindow.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
+    DialogShellFont.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
