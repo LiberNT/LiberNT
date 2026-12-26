@@ -10,7 +10,7 @@
 #define PGP_CLASS L"TM11PageProcs"
 
 /* column ids */
-enum { PC_NAME = 0, PC_STATUS = 1, PC_CPU = 2, PC_MEM = 3, PC_DISK = 4, PC_NET = 5 };
+enum { PC_NAME = 0, PC_STATUS = 1, PC_CPU = 2, PC_MEM = 3, PC_IO = 4, PC_NET = 5 };
 
 /* row cookie: low 3 bits = subtype, rest = pid (or category) */
 #define RK_PROC(pid)      (((LONGLONG)(pid) << 3) | 0)
@@ -206,8 +206,7 @@ struct ProcessesPage : Page, ITreeListOwner
         {
         case PC_CPU:  d = pa->grpCpuPct - pb->grpCpuPct; break;
         case PC_MEM:  d = (double)pa->grpMemBytes - (double)pb->grpMemBytes; break;
-        case PC_DISK: d = pa->grpDiskBps - pb->grpDiskBps; break;
-        case PC_NET:  d = pa->netBps - pb->netBps; break;
+        case PC_IO: d = pa->grpIoBps - pb->grpIoBps; break;
         case PC_STATUS:
         {
             int sa = (pa->flags & (PF_SUSPENDED | PF_EFFICIENCY | PF_HUNG)) ? 1 : 0;
@@ -369,7 +368,7 @@ struct ProcessesPage : Page, ITreeListOwner
         {
             byPid[i]->grpCpuPct = byPid[i]->cpuPct;
             byPid[i]->grpMemBytes = byPid[i]->memBytes;
-            byPid[i]->grpDiskBps = byPid[i]->diskBps;
+            byPid[i]->grpIoBps = byPid[i]->ioBps;
         }
         if (children.n > 1)
             qsort(children.p, children.n, sizeof(ProcRow*), CmpChild);
@@ -383,7 +382,7 @@ struct ProcessesPage : Page, ITreeListOwner
                     continue;
                 parent->grpCpuPct += child->cpuPct;
                 parent->grpMemBytes += child->memBytes;
-                parent->grpDiskBps += child->diskBps;
+                parent->grpIoBps += child->ioBps;
             }
         }
 
@@ -510,14 +509,14 @@ struct ProcessesPage : Page, ITreeListOwner
         case PC_MEM:
             FmtMemMB(p->grpMemBytes, buf, cch);
             break;
-        case PC_DISK:
+        case PC_IO:
         {
-            double mbs = p->grpDiskBps / (1024.0 * 1024.0);
+            double mbs = p->grpIoBps / (1024.0 * 1024.0);
             StringCchPrintfW(buf, cch, L"%.1f MB/s", mbs < 0.05 ? 0.0 : mbs);
             break;
         }
         case PC_NET:
-            StringCchPrintfW(buf, cch, L"0 Mbps");
+            StringCchCopyW(buf, cch, L"N/A");
             break;
         }
     }
@@ -531,8 +530,8 @@ struct ProcessesPage : Page, ITreeListOwner
         case PC_CPU:  return p->grpCpuPct / 100.0;
         case PC_MEM:  return Data::g.memTotal ?
                              (double)p->grpMemBytes * 4.0 / Data::g.memTotal : 0;
-        case PC_DISK: return p->grpDiskBps / (100.0 * 1024.0 * 1024.0);
-        case PC_NET:  return 0.0;
+        case PC_IO: return p->grpIoBps / (100.0 * 1024.0 * 1024.0);
+        case PC_NET:  return -1.0;
         }
         return -1.0;
     }
@@ -544,7 +543,7 @@ struct ProcessesPage : Page, ITreeListOwner
         case PC_CPU:  return Data::g.cpuTotalPct / 100.0;
         case PC_MEM:  return Data::g.memTotal ?
                              (double)Data::g.memInUse / Data::g.memTotal : 0;
-        case PC_DISK: return (Data::g.diskReadBps + Data::g.diskWriteBps) /
+        case PC_IO: return (Data::g.ioReadBps + Data::g.ioWriteBps) /
                              (100.0 * 1024.0 * 1024.0);
         case PC_NET:  return (Data::g.netRecvBps + Data::g.netSendBps) /
                              (12.5 * 1024.0 * 1024.0);
@@ -564,9 +563,9 @@ struct ProcessesPage : Page, ITreeListOwner
             FmtPct(Data::g.memTotal ? 100.0 * Data::g.memInUse / Data::g.memTotal : 0,
                    buf, cch);
             break;
-        case PC_DISK:
+        case PC_IO:
             StringCchPrintfW(buf, cch, L"%.1f MB/s",
-                (Data::g.diskReadBps + Data::g.diskWriteBps) / (1024.0 * 1024.0));
+                (Data::g.ioReadBps + Data::g.ioWriteBps) / (1024.0 * 1024.0));
             break;
         case PC_NET:
             FmtMbps(Data::g.netRecvBps + Data::g.netSendBps, buf, cch);
@@ -811,12 +810,12 @@ HWND ProcessesPage::Create(HWND parent)
     cols[3].id = PC_MEM;    StringCchCopyW(cols[3].title, 48, L"Memory");
     cols[3].width = S(110); cols[3].minWidth = S(80);
     cols[3].flags = TLC_RIGHT | TLC_HEAT;
-    cols[4].id = PC_DISK;   StringCchCopyW(cols[4].title, 48, L"Disk");
+    cols[4].id = PC_IO;   StringCchCopyW(cols[4].title, 48, L"I/O");
     cols[4].width = S(100); cols[4].minWidth = S(80);
     cols[4].flags = TLC_RIGHT | TLC_HEAT;
     cols[5].id = PC_NET;    StringCchCopyW(cols[5].title, 48, L"Network");
     cols[5].width = S(100); cols[5].minWidth = S(80);
-    cols[5].flags = TLC_RIGHT | TLC_HEAT;
+    cols[5].flags = TLC_RIGHT | TLC_HEAT | TLC_NOSORT;
     TL_SetColumns(tl, cols, 6);
     TL_SetSort(tl, PC_NAME, FALSE);
     TL_SetEmptyText(tl, L"No matching processes");
