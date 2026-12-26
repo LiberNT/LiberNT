@@ -2833,6 +2833,54 @@ HRESULT WINAPI SHRevokeDragDrop(HWND hWnd)
  * SEE ALSO
  *     DoDragDrop, SHLoadOLE
  */
+#ifdef __LIBERNT__
+static HRESULT WINAPI DefaultDropSource_QueryInterface(IDropSource *iface, REFIID riid, void **ppvObj)
+{
+    if (IsEqualIID(riid, &IID_IDropSource) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *ppvObj = iface;
+        return S_OK;
+    }
+    *ppvObj = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI DefaultDropSource_AddRef(IDropSource *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI DefaultDropSource_Release(IDropSource *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI DefaultDropSource_QueryContinueDrag(IDropSource *iface, BOOL fEscapePressed, DWORD grfKeyState)
+{
+    if (fEscapePressed)
+        return DRAGDROP_S_CANCEL;
+    if (!(grfKeyState & (MK_LBUTTON | MK_RBUTTON)))
+        return DRAGDROP_S_DROP;
+    return S_OK;
+}
+
+static HRESULT WINAPI DefaultDropSource_GiveFeedback(IDropSource *iface, DWORD dwEffect)
+{
+    return DRAGDROP_S_USEDEFAULTCURSORS;
+}
+
+static const IDropSourceVtbl DefaultDropSourceVtbl =
+{
+    DefaultDropSource_QueryInterface,
+    DefaultDropSource_AddRef,
+    DefaultDropSource_Release,
+    DefaultDropSource_QueryContinueDrag,
+    DefaultDropSource_GiveFeedback
+};
+
+static IDropSource DefaultDropSource = { &DefaultDropSourceVtbl };
+#endif
+
 HRESULT WINAPI SHDoDragDrop(
 	HWND hWnd,
 	LPDATAOBJECT lpDataObject,
@@ -2840,9 +2888,14 @@ HRESULT WINAPI SHDoDragDrop(
 	DWORD dwOKEffect,
 	LPDWORD pdwEffect)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p %p %p 0x%08lx %p)\n", hWnd, lpDataObject, lpDropSource, dwOKEffect, pdwEffect);
+    return DoDragDrop(lpDataObject, lpDropSource ? lpDropSource : &DefaultDropSource, dwOKEffect, pdwEffect);
+#else
     FIXME("(%p %p %p 0x%08x %p):stub.\n",
     hWnd, lpDataObject, lpDropSource, dwOKEffect, pdwEffect);
 	return DoDragDrop(lpDataObject, lpDropSource, dwOKEffect, pdwEffect);
+#endif
 }
 
 /*************************************************************************

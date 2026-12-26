@@ -48,6 +48,7 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderTreeDrop.cpp
     FolderViewDuplicateItems.cpp
     FolderViewIconLoading.cpp
     FolderViewResize.cpp
@@ -82,6 +83,7 @@ list(APPEND SOURCE
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
+    SHDoDragDrop.cpp
     SHEvaluateSystemCommandTemplate.cpp
     SHGetComputerDisplayNameW.cpp
     SHGetUnreadMailCountW.cpp

@@ -79,6 +79,7 @@ extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderTreeDrop(void);
 extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
@@ -115,6 +116,7 @@ extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
 extern void func_SHDefExtractIcon(void);
+extern void func_SHDoDragDrop(void);
 extern void func_SHEnumerateUnreadMailAccountsW(void);
 extern void func_SHEvaluateSystemCommandTemplate(void);
 extern void func_She(void);
@@ -270,6 +272,7 @@ const struct test winetest_testlist[] =
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderTreeDrop", func_FolderTreeDrop },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
@@ -306,6 +309,7 @@ const struct test winetest_testlist[] =
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },
     { "SHDefExtractIcon", func_SHDefExtractIcon },
+    { "SHDoDragDrop", func_SHDoDragDrop },
     { "SHEnumerateUnreadMailAccountsW", func_SHEnumerateUnreadMailAccountsW },
     { "SHEvaluateSystemCommandTemplate", func_SHEvaluateSystemCommandTemplate },
     { "She", func_She },
