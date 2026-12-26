@@ -562,7 +562,6 @@ MmCleanProcessAddressSpace(
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
     Process->Vm.Instance.WorkingSetPrivateSize = 0;
-    Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
 

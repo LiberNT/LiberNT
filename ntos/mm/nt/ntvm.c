@@ -189,8 +189,6 @@ MiSyncProcessCounters(
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);
-    Process->VirtualSize = (SIZE_T)(MI_ATOMIC_READ64(&Native->Space.VadRoot.PageCount) << PAGE_SHIFT);
-    Process->PeakVirtualSize = (SIZE_T)(MI_ATOMIC_READ64(&Native->Space.VadRoot.PeakPageCount) << PAGE_SHIFT);
 
     if (Process->CommitCharge > Process->CommitChargePeak)
         Process->CommitChargePeak = Process->CommitCharge;
@@ -202,6 +200,22 @@ MmUpdateProcessCounters(
     _Inout_ PEPROCESS Process)
 {
     MiSyncProcessCounters(Process);
+}
+
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    ULONG64 Size = 0, Peak = 0;
+
+    if (Native != NULL)
+        MiProcessQueryVirtualSize(Native, &Size, &Peak);
+    *VirtualSize = (SIZE_T)Size;
+    *PeakVirtualSize = (SIZE_T)Peak;
 }
 
 static

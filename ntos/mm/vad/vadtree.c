@@ -189,24 +189,10 @@ MiVadRootInitialize(
 {
     Tree->Root = NULL;
     Tree->NodeCount = 0;
-    MI_ATOMIC_WRITE64(&Tree->PageCount, 0);
-    MI_ATOMIC_WRITE64(&Tree->PeakPageCount, 0);
+    Tree->PageCount = 0;
+    Tree->PeakPageCount = 0;
     Tree->LowestVpn = LowestVpn;
     Tree->HighestVpn = HighestVpn;
-}
-
-static
-VOID
-MiVadCountPages(
-    _Inout_ PMI_VAD_ROOT Tree,
-    _In_ LONG64 Pages)
-{
-    LONG64 Total = MI_ATOMIC_READ64(&Tree->PageCount) + Pages;
-
-    MI_ASSERT(Total >= 0);
-    MI_ATOMIC_WRITE64(&Tree->PageCount, Total);
-    if (Total > MI_ATOMIC_READ64(&Tree->PeakPageCount))
-        MI_ATOMIC_WRITE64(&Tree->PeakPageCount, Total);
 }
 
 BOOLEAN
@@ -252,7 +238,9 @@ MiVadInsert(
         Parent->Right = Node;
 
     Tree->NodeCount++;
-    MiVadCountPages(Tree, (LONG64)(Node->EndingVpn - Node->StartingVpn + 1));
+    Tree->PageCount += Node->EndingVpn - Node->StartingVpn + 1;
+    if (Tree->PageCount > Tree->PeakPageCount)
+        Tree->PeakPageCount = Tree->PageCount;
     MiVadRebalance(Tree, Parent);
     MI_ASSERT(Tree->Root != NULL && Tree->Root->Parent == NULL);
     return TRUE;
@@ -282,7 +270,8 @@ MiVadRemove(
     MI_ASSERT(Node->Parent != NULL ? Node->Parent->Left == Node || Node->Parent->Right == Node : Tree->Root == Node);
     MI_ASSERT(Node->Left == NULL || Node->Left->Parent == Node);
     MI_ASSERT(Node->Right == NULL || Node->Right->Parent == Node);
-    MiVadCountPages(Tree, -(LONG64)(Node->EndingVpn - Node->StartingVpn + 1));
+    MI_ASSERT(Tree->PageCount >= Node->EndingVpn - Node->StartingVpn + 1);
+    Tree->PageCount -= Node->EndingVpn - Node->StartingVpn + 1;
     if (Node->Left == NULL || Node->Right == NULL)
     {
         Start = Node->Parent;
@@ -516,7 +505,7 @@ MiVadCheckNode(
     _In_ PMI_VAD_NODE Parent,
     _Inout_ PULONG Errors,
     _Inout_ PULONG64 Count,
-    _Inout_ LONG64 *Pages)
+    _Inout_ PULONG64 Pages)
 {
     ULONG Left, Right;
     LONG Balance;
@@ -557,7 +546,7 @@ MiVadCheckNode(
     }
 
     (*Count)++;
-    *Pages += (LONG64)(Node->EndingVpn - Node->StartingVpn + 1);
+    *Pages += Node->EndingVpn - Node->StartingVpn + 1;
     return 1 + (Left > Right ? Left : Right);
 }
 
@@ -567,13 +556,13 @@ MiVadCheck(
 {
     ULONG Errors = 0;
     ULONG64 Count = 0;
-    LONG64 Pages = 0;
+    ULONG64 Pages = 0;
 
     MiVadCheckNode(Tree->Root, NULL, &Errors, &Count, &Pages);
 
     if (Count != Tree->NodeCount)
         Errors++;
-    if (Pages != MI_ATOMIC_READ64(&Tree->PageCount) || Pages > MI_ATOMIC_READ64(&Tree->PeakPageCount))
+    if (Pages != Tree->PageCount || Pages > Tree->PeakPageCount)
         Errors++;
 
     return Errors;
