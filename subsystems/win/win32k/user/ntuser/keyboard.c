@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <ime.h>
 DBG_DEFAULT_CHANNEL(UserKbd);
 
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
@@ -794,6 +795,13 @@ NtUserGetAsyncKeyState(INT Key)
     return wRet;
 }
 
+BOOL FASTCALL
+UserIsInputModeKey(_In_ WORD wVk)
+{
+    return (wVk >= VK_DBE_ALPHANUMERIC && wVk <= VK_DBE_NOROMAN) ||
+           wVk == VK_DBE_CODEINPUT || wVk == VK_DBE_NOCODEINPUT;
+}
+
 /*
  * UpdateAsyncKeyState
  *
@@ -813,7 +821,11 @@ UpdateAsyncKeyState(WORD wVk, BOOL bIsDown)
         gafAsyncKeyStateRecentDown[wVk / 8] |= (1 << (wVk % 8));
     }
     else
+    {
         SET_KEY_DOWN(gafAsyncKeyState, wVk, FALSE);
+        if (UserIsInputModeKey(wVk))
+            SET_KEY_LOCKED(gafAsyncKeyState, wVk, FALSE);
+    }
 }
 
 /*
@@ -1309,18 +1321,6 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     /* Get virtual key without shifts (VK_(L|R)* -> VK_*) */
     wSimpleVk = IntSimplifyVk(wVk);
 
-    if (PRIMARYLANGID(gusLanguageID) == LANG_JAPANESE)
-    {
-        /* Japanese special! */
-        if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
-        {
-            if (wSimpleVk == VK_OEM_ATTN)
-                wSimpleVk = VK_CAPITAL;
-            else if (wSimpleVk == VK_OEM_COPY)
-                wSimpleVk = VK_OEM_FINISH;
-        }
-    }
-
     /* Handle Alt+Numpad character composition */
     if (IntHandleAltNumpad(wSimpleVk, bIsDown, dwTime))
         return TRUE;
@@ -1562,6 +1562,143 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     return TRUE;
 }
 
+static BOOL
+IntToggleInputMode(
+    _In_ WORD wVkOn,
+    _In_ WORD wVkOff,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    BOOL bOn = IS_KEY_DOWN(gafAsyncKeyState, wVkOn);
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    ProcessKeyEvent(bOn ? wVkOn : wVkOff, wScanCode, dwFlags | KEYEVENTF_KEYUP, bInjected, dwTime, dwExtraInfo);
+    return ProcessKeyEvent(bOn ? wVkOff : wVkOn, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static BOOL
+IntSelectInputMode(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    WORD wVkOther;
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    for (wVkOther = VK_DBE_ALPHANUMERIC; wVkOther <= VK_DBE_HIRAGANA; ++wVkOther)
+    {
+        if (wVkOther != wVk && IS_KEY_DOWN(gafAsyncKeyState, wVkOther))
+            ProcessKeyEvent(wVkOther, wScanCode, dwFlags | KEYEVENTF_KEYUP, bInjected, dwTime, dwExtraInfo);
+    }
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static VK_FPARAM
+IntGetNlsFunction(
+    _Inout_ PKBDFILE pkf,
+    _In_ const VK_F *pVkToF,
+    _In_ BOOL bIsDown)
+{
+    PULONG pfAlternate = &pkf->afNlsAlternate[pVkToF->Vk / 32];
+    ULONG fMask = 1UL << (pVkToF->Vk % 32);
+    UINT iModifiers = 0;
+    BOOL bAlternate;
+
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
+        iModifiers |= KBDSHIFT;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_CONTROL))
+        iModifiers |= KBDCTRL;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_MENU))
+        iModifiers |= KBDALT;
+
+    if (pVkToF->NLSFEProcType == KBDNLS_TYPE_TOGGLE && bIsDown && (pVkToF->NLSFEProcSwitch & (1 << iModifiers)))
+        *pfAlternate |= fMask;
+
+    bAlternate = (*pfAlternate & fMask) != 0;
+    if (!bIsDown)
+        *pfAlternate &= ~fMask;
+
+    return bAlternate ? pVkToF->NLSFEProcAlt[iModifiers] : pVkToF->NLSFEProc[iModifiers];
+}
+
+static BOOL
+IntProcessNlsKeyEvent(
+    _Inout_ PKBDFILE pkf,
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    PKBDNLSTABLES pKbdNlsTbl = pkf->pKbdNlsTbl;
+    VK_FPARAM Function = { KBDNLS_SEND_BASE_VK, 0 };
+    UINT i;
+
+    if (pKbdNlsTbl && !(dwFlags & KEYEVENTF_UNICODE))
+    {
+        for (i = 0; i < pKbdNlsTbl->NumOfVkToF; ++i)
+        {
+            if (pKbdNlsTbl->pVkToF[i].Vk == wVk)
+            {
+                Function = IntGetNlsFunction(pkf, &pKbdNlsTbl->pVkToF[i], !(dwFlags & KEYEVENTF_KEYUP));
+                break;
+            }
+        }
+    }
+
+    switch (Function.NLSFEProcIndex)
+    {
+        case KBDNLS_NULL:
+        case KBDNLS_NOEVENT:
+            return TRUE;
+
+        case KBDNLS_SEND_PARAM_VK:
+            wVk = (WORD)Function.NLSFEProcParam;
+            break;
+
+        case KBDNLS_KANALOCK:
+            wVk = VK_KANA;
+            break;
+
+        case KBDNLS_ALPHANUM:
+            return IntSelectInputMode(VK_DBE_ALPHANUMERIC, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_HIRAGANA:
+            return IntSelectInputMode(VK_DBE_HIRAGANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_KATAKANA:
+            return IntSelectInputMode(VK_DBE_KATAKANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_SBCSDBCS:
+            return IntToggleInputMode(VK_DBE_DBCSCHAR, VK_DBE_SBCSCHAR, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_ROMAN:
+            return IntToggleInputMode(VK_DBE_ROMAN, VK_DBE_NOROMAN, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_CODEINPUT:
+            return IntToggleInputMode(VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        default:
+            break;
+    }
+
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
 BOOL NTAPI
 UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected)
 {
@@ -1647,7 +1784,8 @@ UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected)
     }
 
     /* Finally process this key */
-    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, pKbdInput->dwExtraInfo);
+    return IntProcessNlsKeyEvent(pKl->spkf, wVk, wScanCode, dwFlags,
+                                 bInjected, dwTime, pKbdInput->dwExtraInfo);
 }
 
 /*

@@ -347,7 +347,11 @@ UpdateKeyState(PUSER_MESSAGE_QUEUE MessageQueue, WORD wVk, BOOL bIsDown)
         MessageQueue->afKeyRecentDown[wVk / 8] |= (1 << (wVk % 8));
     }
     else
+    {
         SET_KEY_DOWN(MessageQueue->afKeyState, wVk, FALSE);
+        if (UserIsInputModeKey(wVk))
+            SET_KEY_LOCKED(MessageQueue->afKeyState, wVk, FALSE);
+    }
 }
 
 /* update the input key state for a keyboard message */

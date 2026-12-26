@@ -251,9 +251,10 @@ DumpKbdLayout(
 static BOOL
 UserLoadKbdDll(WCHAR *pwszLayoutPath,
                HANDLE *phModule,
-               PKBDTABLES *pKbdTables)
+               PKBDTABLES *pKbdTables,
+               PKBDNLSTABLES *pKbdNlsTables)
 {
-    PFN_KBDLAYERDESCRIPTOR pfnKbdLayerDescriptor;
+    PFN_KBDLAYERDESCRIPTOR pfnKbdLayerDescriptor, pfnKbdNlsLayerDescriptor;
 
     /* Load keyboard layout DLL */
     TRACE("Loading Keyboard DLL %ws\n", pwszLayoutPath);
@@ -282,6 +283,9 @@ UserLoadKbdDll(WCHAR *pwszLayoutPath,
         EngUnloadImage(*phModule);
         return FALSE;
     }
+
+    pfnKbdNlsLayerDescriptor = EngFindImageProcAddress(*phModule, "KbdNlsLayerDescriptor");
+    *pKbdNlsTables = pfnKbdNlsLayerDescriptor ? pfnKbdNlsLayerDescriptor() : NULL;
 
 #if 0 && DBG
     /* Dump keyboard layout */
@@ -342,7 +346,7 @@ UserLoadKbdFile(PUNICODE_STRING pwszKLID)
     }
 
     /* Load keyboard file now */
-    if (!UserLoadKbdDll(wszLayoutPath, &pkf->hBase, &pkf->pKbdTbl))
+    if (!UserLoadKbdDll(wszLayoutPath, &pkf->hBase, &pkf->pKbdTbl, &pkf->pKbdNlsTbl))
     {
         ERR("Failed to load %ws dll!\n", wszLayoutPath);
         goto cleanup;

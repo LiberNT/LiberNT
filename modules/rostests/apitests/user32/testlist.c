@@ -150,6 +150,7 @@ extern void func_InvalidHandles(void);
 extern void func_IsThreadDesktopComposited(void);
 extern void func_IsTopLevelWindow(void);
 extern void func_IsServerSideWindow(void);
+extern void func_JapaneseKeyboard(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
 extern void func_LargeMessageBuffers(void);
@@ -446,6 +447,7 @@ const struct test winetest_testlist[] =
     { "IsThreadDesktopComposited", func_IsThreadDesktopComposited },
     { "IsTopLevelWindow", func_IsTopLevelWindow },
     { "IsServerSideWindow", func_IsServerSideWindow },
+    { "JapaneseKeyboard", func_JapaneseKeyboard },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
