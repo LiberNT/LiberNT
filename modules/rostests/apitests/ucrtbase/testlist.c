@@ -11,6 +11,7 @@ extern void func_makepath(void);
 extern void func_makepath_invalid(void);
 extern void func_makepath_dbcs(void);
 extern void func_fullpath(void);
+extern void func_gamma_fp(void);
 extern void func_wfullpath(void);
 extern void func_searchenv(void);
 extern void func_filesearch_narrow(void);
@@ -1025,6 +1026,7 @@ const struct test winetest_testlist[] =
     { "makepath_invalid", func_makepath_invalid },
     { "makepath_dbcs", func_makepath_dbcs },
     { "fullpath", func_fullpath },
+    { "gamma_fp", func_gamma_fp },
     { "wfullpath", func_wfullpath },
     { "searchenv", func_searchenv },
     { "filesearch_narrow", func_filesearch_narrow },
