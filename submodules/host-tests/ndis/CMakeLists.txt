@@ -19,6 +19,13 @@ target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/af
 target_compile_options(afd_sendwindow PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.send_window_lifetime COMMAND afd_sendwindow)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/afd_packets.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/transmit.c
+    FUNCTIONS AfdTransmitSend AfdTransmitPacketsThread)
+add_executable(afd_packets afd/packets-test.c ${CMAKE_CURRENT_BINARY_DIR}/afd_packets.h)
+target_include_directories(afd_packets PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_packets PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.packet_completion_bytes COMMAND afd_packets)
+
 add_executable(tcpip_udpqueue t_udpqueue.c)
 target_include_directories(tcpip_udpqueue PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip/include)
 add_test(NAME tcpip.udp_receive_queue COMMAND tcpip_udpqueue)

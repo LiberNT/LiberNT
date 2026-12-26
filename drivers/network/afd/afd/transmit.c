@@ -776,9 +776,7 @@ AfdTransmitPacketsThread(PVOID Parameter)
         {
             if (MessageLength)
             {
-                ULONG_PTR Sent = 0;
-                Status = AfdTransmitSend(Context, Message, MessageLength, &Sent);
-                Total += MessageLength;
+                Status = AfdTransmitSend(Context, Message, MessageLength, &Total);
                 if (!NT_SUCCESS(Status))
                     break;
             }
