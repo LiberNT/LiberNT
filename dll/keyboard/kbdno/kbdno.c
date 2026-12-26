@@ -75,8 +75,13 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Oddities, and the remaining standard F-Keys */
   VK_EMPTY,     VK_OEM_102,   VK_F11,       VK_F12,
   /* - 59 - */
+#ifdef KBDSAMI
+  VK_CLEAR,      VK_OEM_WSCTRL, VK_OEM_FINISH, VK_OEM_JUMP, VK_EREOF,
+  VK_OEM_BACKTAB,VK_OEM_AUTO,   VK_EMPTY,      VK_EMPTY,    VK_ZOOM,
+#else
   VK_CLEAR,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* EREOF */
   VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* ZOOM */
+#endif
   VK_HELP,
   /* - 64 - */
   /* Even more F-Keys (for example, NCR keyboards from the early 90's) */
@@ -84,15 +89,24 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F21, VK_F22, VK_F23,
   /* - 6f - */
   /* Not sure who uses these codes */
+#ifdef KBDSAMI
+  VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
+  VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
+#else
   VK_EMPTY, VK_EMPTY, VK_EMPTY,
   /* - 72 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
+#endif
   /* - 76 - */
   /* One more f-key */
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
+#ifdef KBDSAMI
+  VK_OEM_PA1, VK_TAB, VK_EMPTY, 0xc2,
+#else
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY, /* PA1 */
+#endif
 };
 
 ROSDATA VSC_VK extcode0_to_vk[] = {
@@ -142,6 +156,9 @@ ROSDATA VSC_VK extcode1_to_vk[] = {
   { 0, 0 },
 };
 
+#ifdef KBDSAMI
+#include "../kbdsami.h"
+#else
 ROSDATA VK_TO_BIT modifier_keys[] = {
   { VK_SHIFT,   KBDSHIFT },
   { VK_CONTROL, KBDCTRL },
@@ -168,8 +185,8 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { VK_OEM_3,	     CAPLOK,   {0xf8,     0xd8} }, /* Ø */
   { VK_OEM_7,	     CAPLOK,   {0xe6,     0xc6} }, /* Æ */
 
-  { VK_OEM_COMMA,  CAPLOK,   {',',      ';'} },
-  { VK_OEM_PERIOD, CAPLOK,   {'.',      ':'} },
+  { VK_OEM_COMMA,  0,   {',',      ';'} },
+  { VK_OEM_PERIOD, 0,   {'.',      ':'} },
   { VK_OEM_2,	     0, {'\'',     '*'} },
 
   { VK_DECIMAL,    0, {',',      ','} },
@@ -277,6 +294,7 @@ ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
   vk_master(1, keypad_numbers),
   { 0,0,0 }
 };
+#endif
 
 ROSDATA VSC_LPWSTR key_names[] = {
   { 0x00, L"" },
@@ -370,6 +388,7 @@ ROSDATA DEADKEY_LPWSTR dead_key_names[] = {
     NULL
 };
 
+#ifndef KBDSAMI
 #undef DEADTRANS
 #define DEADTRANS(ch, accent, comp, flags) MAKELONG(ch, accent), comp, flags
 
@@ -439,6 +458,7 @@ ROSDATA DEADKEY dead_key[] = {
   { DEADTRANS(0x0020, 0x0060, 0x0060, 0x0000) },
   { 0, 0 }
 };
+#endif
 
 /* Finally, the master table */
 ROSDATA KBDTABLES keyboard_layout_table = {

@@ -1,5 +1,35 @@
 #define REACTOS_VERSION_DLL
+#if defined(KBDUS_CHEROKEE_NATION)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Cherokee Nation Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdcher"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdcher.dll"
+#elif defined(KBDUS_CHEROKEE_PHONETIC)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Cherokee Nation Phonetic Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdcherp"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdcherp.dll"
+#elif defined(KBDUS_INUKTITUT_LATIN)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Inuktitut - Latin Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdiulat"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdiulat.dll"
+#elif defined(KBDUS_INUKTITUT_NAQITTAUT)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Inuktitut - Naqittaut Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdinuk2"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdinuk2.dll"
+#elif defined(KBDUS_INUKTITUT_NATTILIK)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Inuktitut - Nattilik Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdinuk3"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdinuk3.dll"
+#elif defined(KBDUS_HAWAIIAN)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Hawaiian Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdhaw"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdhaw.dll"
+#elif defined(KBDUS_AOTEAROA)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT NZ Aotearoa Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdnzl"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdnzl.dll"
+#else
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT United States Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdus"
 #define REACTOS_STR_ORIGINAL_FILENAME "kbdus.dll"
+#endif
 #include <libernt/version.rc>
