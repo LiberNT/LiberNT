@@ -4,10 +4,13 @@ set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_ -Oicf)
 add_rpc_files(client embedded.idl clientlocal.idl)
 add_rpc_files(server embedded.idl clientlocal.idl)
+add_rpc_file(client allocate.idl ACF allocate.acf)
+add_rpc_file(server allocate.idl ACF allocate.acf)
 add_rpc_files(client pickle.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
+    AllocateAllNodes.c
     AsyncCall.c
     CertPrincipal.c
     ClientLocal.c
@@ -26,6 +29,8 @@ list(APPEND SOURCE
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/embedded_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/embedded_s.c
+    ${CMAKE_CURRENT_BINARY_DIR}/allocate_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/allocate_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/pickle_c.c)

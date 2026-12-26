@@ -3,4 +3,5 @@
 ]
 interface dssetup
 {
+    typedef [allocate(all_nodes)] PDSROLER_PRIMARY_DOMAIN_INFORMATION;
 }
