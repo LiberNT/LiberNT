@@ -6,6 +6,7 @@
 add_rc_deps(calc.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/calcres.h
     ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-CN.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/calc.ico
     ${CMAKE_CURRENT_SOURCE_DIR}/res/calc.exe.manifest)
 add_executable(calc
