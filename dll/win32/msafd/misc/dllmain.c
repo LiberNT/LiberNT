@@ -3324,6 +3324,7 @@ WSPIoctl(IN  SOCKET Handle,
                 GUID RecvMsgGUID = WSAID_WSARECVMSG;
                 GUID SendMsgGUID = WSAID_WSASENDMSG;
                 GUID TransmitFileGUID = WSAID_TRANSMITFILE;
+                GUID TransmitPacketsGUID = WSAID_TRANSMITPACKETS;
 
                 if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
                 {
@@ -3374,9 +3375,15 @@ WSPIoctl(IN  SOCKET Handle,
                     Errno = NO_ERROR;
                     Ret = NO_ERROR;
                 }
+                else if (IsEqualGUID(&TransmitPacketsGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitPackets;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
                 else
                 {
-                    /* TODO: WSAID_TRANSMITPACKETS needs an AFD transmit request for packet arrays; it fails with WSAEOPNOTSUPP. */
                     ERR("Querying unknown extension function: %x\n", ((GUID*)lpvInBuffer)->Data1);
                     Errno = WSAEOPNOTSUPP;
                 }
