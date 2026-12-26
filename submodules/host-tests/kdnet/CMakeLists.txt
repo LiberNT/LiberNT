@@ -16,3 +16,4 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/kd_enable_extracted.h SOURCE ${LIBERNT_
     FUNCTIONS KdEnableDebuggerWithLock KdDisableDebuggerWithLock)
 host_c_test(NAME kdnet.poll_disabled SOURCE t_poll_disabled.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kd_enable_extracted.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME kdnet.realtek_identify SOURCE t_realtek_identify.c COMPONENT basicnic)
