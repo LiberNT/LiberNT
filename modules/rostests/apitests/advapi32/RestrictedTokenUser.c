@@ -472,6 +472,84 @@ TestRestrictedSource(HANDLE Restricted, PSID User, PSID Everyone, PSID Authentic
 }
 
 static VOID
+TestWriteRestrictedAccess(HANDLE Process, PSID RestrictingSid)
+{
+    static const WCHAR Descriptor[] = L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(A;;FA;;;WD)";
+    static const struct
+    {
+        ACCESS_MASK Mask;
+        BOOL WriteRestrictedAllows;
+    } Cases[] =
+    {
+        { FILE_READ_DATA, TRUE },
+        { FILE_WRITE_DATA, FALSE },
+        { FILE_EXECUTE, TRUE },
+        { FILE_READ_ATTRIBUTES, TRUE },
+        { FILE_WRITE_ATTRIBUTES, FALSE },
+        { FILE_GENERIC_READ, TRUE },
+        { FILE_GENERIC_WRITE, FALSE },
+        { FILE_READ_DATA | FILE_WRITE_DATA, FALSE },
+    };
+    static const struct
+    {
+        PCWSTR Dacl;
+        ACCESS_MASK Requested;
+        ACCESS_MASK Expected;
+    } Boundaries[] =
+    {
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(D;;0x1;;;WD)(A;;FA;;;WD)",
+          FILE_READ_DATA, 0 },
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(D;;0x2;;;WD)(A;;FA;;;WD)(A;;0x2;;;S-1-5-21-1-2-3-4)",
+          FILE_WRITE_DATA, 0 },
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(A;;FR;;;WD)(A;;0x2;;;S-1-5-21-1-2-3-4)",
+          FILE_WRITE_DATA, 0 },
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(A;;FA;;;WD)(A;;0x2;;;S-1-5-21-1-2-3-4)",
+          FILE_READ_DATA | FILE_WRITE_DATA, FILE_READ_DATA | FILE_WRITE_DATA },
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(A;;FA;;;WD)(A;;0x2;;;S-1-5-21-1-2-3-4)",
+          MAXIMUM_ALLOWED, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_DELETE_CHILD | FILE_WRITE_DATA },
+        { L"O:" FOREIGN_OWNER L"G:" FOREIGN_OWNER L"D:(D;;FA;;;WD)(A;;FA;;;WD)",
+          MAXIMUM_ALLOWED, 0 },
+        { Descriptor, MAXIMUM_ALLOWED, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_DELETE_CHILD },
+    };
+    SID_AND_ATTRIBUTES Limit = { RestrictingSid, 0 };
+    HANDLE Token;
+    ACCESS_MASK Granted;
+    ULONG Mode, Index;
+
+    for (Mode = 0; Mode < 3; ++Mode)
+    {
+        Token = Process;
+        if (Mode && !CreateRestrictedToken(Process, Mode == 2 ? WRITE_RESTRICTED : 0,
+                                           0, NULL, 0, NULL, 1, &Limit, &Token))
+        {
+            ok(FALSE, "CreateRestrictedToken mode %lu failed with %lu\n", Mode, GetLastError());
+            continue;
+        }
+
+        for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+        {
+            BOOL Expected = Mode == 0 || (Mode == 2 && Cases[Index].WriteRestrictedAllows);
+            BOOL Allowed = CheckAccess(Token, Descriptor, Cases[Index].Mask, &Granted);
+            ok(Allowed == Expected, "Mode %lu mask %#lx expected %d, got %d\n",
+               Mode, Cases[Index].Mask, Expected, Allowed);
+        }
+        if (Mode == 2)
+        {
+            for (Index = 0; Index < ARRAYSIZE(Boundaries); ++Index)
+            {
+                BOOL Allowed = CheckAccess(Token, Boundaries[Index].Dacl, Boundaries[Index].Requested, &Granted);
+                ACCESS_MASK Expected = Boundaries[Index].Expected;
+                ok(Allowed == (Expected != 0) && Granted == Expected,
+                   "Case %lu requested %#lx expected %#lx, got %d/%#lx\n",
+                   Index, Boundaries[Index].Requested, Expected, Allowed, Granted);
+            }
+        }
+        if (Mode)
+            CloseHandle(Token);
+    }
+}
+
+static VOID
 TestRestrictingSids(HANDLE Process, PSID User)
 {
     PSID Everyone = StringSid(L"S-1-1-0");
@@ -505,6 +583,9 @@ TestRestrictingSids(HANDLE Process, PSID User)
         ok(IsMember(Restricted, Everyone) == FALSE, "Everyone is a member outside the restricting SIDs\n");
         CloseHandle(Restricted);
     }
+
+    if (Foreign.Groups[0].Sid)
+        TestWriteRestrictedAccess(Process, Foreign.Groups[0].Sid);
 
     LocalFree(Foreign.Groups[0].Sid);
     LocalFree(Everyone);
