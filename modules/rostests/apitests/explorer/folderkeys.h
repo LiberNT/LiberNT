@@ -23,12 +23,12 @@ static void CALLBACK OnFocus(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG 
 
 /* the address had the focus before, and the list of the folder gets it after the title has changed. The window reads
  * a folder of this computer itself, between its messages, and the icons when it draws them, so the drive has to stay
- * until every item is there and drawn. */
+ * until every item is there and drawn. The first item gets the focus when the window has read the rest too. */
 static BOOL WaitForList(HWND Window, int Items)
 {
     GUITHREADINFO Focus = { sizeof(Focus) };
     WCHAR Class[64];
-    LRESULT Count;
+    LRESULT Count, Item = -1;
     ULONGLONG Start;
 
     for (;;)
@@ -47,12 +47,14 @@ static BOOL WaitForList(HWND Window, int Items)
     }
     /* only a test that fails goes on this long */
     Start = GetTickCount64();
-    while ((Count = SendMessageW(Focus.hwndFocus, LVM_GETITEMCOUNT, 0, 0)) < Items && IsWindow(Focus.hwndFocus) &&
-           GetTickCount64() - Start < WINDOW_LIMIT)
+    while (((Count = SendMessageW(Focus.hwndFocus, LVM_GETITEMCOUNT, 0, 0)) < Items ||
+            (Item = SendMessageW(Focus.hwndFocus, LVM_GETNEXTITEM, -1, LVNI_FOCUSED)) < 0) &&
+           IsWindow(Focus.hwndFocus) && GetTickCount64() - Start < WINDOW_LIMIT)
         SwitchToThread();
     ok(Count >= Items, "The list has %d items instead of %d\n", (int)Count, Items);
+    ok(Item >= 0, "No item has the focus\n");
     ok(RedrawWindow(Focus.hwndFocus, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW), "RedrawWindow failed\n");
-    return Count >= Items;
+    return Count >= Items && Item >= 0;
 }
 
 static void PressAll(const WORD *Keys, UINT Count)

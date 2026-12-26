@@ -11,7 +11,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <strsafe.h>
-#include "folderwindow.h"
+#include "folderkeys.h"
 #include "../include/heldserver.h"
 #include "../include/waitlimit.h"
 
@@ -41,17 +41,7 @@ static BOOL GiveDriveAway(PCWSTR Drive, UCHAR Number, PWSTR Target, UINT Chars)
     return DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM, Drive, Target);
 }
 
-static void PressShortcut(WORD Modifier, WORD Key)
-{
-    if (Modifier)
-        PressKey(Modifier, 0, 0);
-    PressKey(Key, 0, 0);
-    PressKey(Key, 0, KEYEVENTF_KEYUP);
-    if (Modifier)
-        PressKey(Modifier, 0, KEYEVENTF_KEYUP);
-}
-
-static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Modifier, WORD Key, PCWSTR Other, const char *Name)
+static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Key, PCWSTR Other, const char *Name)
 {
     HELD_SERVER Server;
     WCHAR Target[MAX_PATH];
@@ -66,7 +56,7 @@ static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Modifie
         return;
     }
     ok(GiveDriveAway(Drive, Number, Target, ARRAYSIZE(Target)), "%s: the drive stays, error %lu\n", Name, GetLastError());
-    PressShortcut(Modifier, Key);
+    PressAll(&Key, 1);
     Result = WaitWithEvents(&Server.Asked, 1);
     ok(Result == WAIT_OBJECT_0, "%s: the server was not asked, %lu\n", Name, Result);
 
@@ -98,8 +88,10 @@ static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Modifie
 START_TEST(DriveGone)
 {
     WCHAR Temp[MAX_PATH], Local[MAX_PATH], Other[MAX_PATH], Target[MAX_PATH], Folder[MAX_PATH], Drive[] = L"X:";
-    HWINEVENTHOOK Hook;
+    WCHAR File[MAX_PATH];
+    HWINEVENTHOOK Hook, FocusHook;
     WSADATA Data;
+    HANDLE Handle;
     HWND Window;
 
     ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
@@ -109,6 +101,10 @@ START_TEST(DriveGone)
     StringCchPrintfW(Other, ARRAYSIZE(Other), L"%s%s", Temp, OTHER_NAME);
     CreateDirectoryW(Local, NULL);
     CreateDirectoryW(Other, NULL);
+    StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\file.txt", Local);
+    Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "no file, error %lu\n", GetLastError());
+    CloseHandle(Handle);
     Drive[0] = FreeDrive();
     if (Drive[0] == UNICODE_NULL)
     {
@@ -125,21 +121,29 @@ START_TEST(DriveGone)
     Hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_NAMECHANGE, NULL, OnWindowEvent, 0, 0,
                            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     ok(Hook != NULL, "SetWinEventHook failed with error %lu\n", GetLastError());
-    Window = Hook ? OpenFolderWindow(Folder, FOLDER_NAME) : NULL;
-    if (Window)
+    FocusEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    FocusHook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, OnFocus, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    ok(FocusHook != NULL, "SetWinEventHook failed with error %lu\n", GetLastError());
+    Window = Hook && FocusHook ? OpenFolderWindow(Folder, FOLDER_NAME) : NULL;
+    if (Window && WaitForList(Window, 1))
     {
-        CheckGoneDrive(Window, Drive, 91, 0, VK_F5, Other, "refresh");
-        CheckGoneDrive(Window, Drive, 92, VK_MENU, VK_LEFT, Other, "back");
-        PostMessageW(Window, WM_CLOSE, 0, 0);
+        CheckGoneDrive(Window, Drive, 91, VK_F5, Other, "refresh");
+        CheckGoneDrive(Window, Drive, 92, ALT | VK_LEFT, Other, "back");
     }
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
     if (Hook)
         UnhookWinEvent(Hook);
+    if (FocusHook)
+        UnhookWinEvent(FocusHook);
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM, Drive, Target),
        "the drive stays, error %lu\n", GetLastError());
     CloseHandle(TitleEvent);
     CloseHandle(FrontEvent);
+    CloseHandle(FocusEvent);
 
 Cleanup:
+    DeleteFileW(File);
     RemoveDirectoryW(Local);
     RemoveDirectoryW(Other);
     WSACleanup();
