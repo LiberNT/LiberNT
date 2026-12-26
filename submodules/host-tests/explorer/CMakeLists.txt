@@ -22,6 +22,19 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
+             FROM "#else /* __LIBERNT__ */")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom.inc
+             SOURCE ${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
+             FUNCTIONS SHGetNameFromIDList)
+add_executable(windows_storage_pidl_oom t_pidl_oom.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pidl_oom.inc)
+target_compile_features(windows_storage_pidl_oom PRIVATE c_std_11)
+target_compile_definitions(windows_storage_pidl_oom PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_pidl_oom PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.pidl_oom COMMAND windows_storage_pidl_oom)
+
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
