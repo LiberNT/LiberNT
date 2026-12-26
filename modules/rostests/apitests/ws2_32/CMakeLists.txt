@@ -49,6 +49,7 @@ list(APPEND SOURCE
     recv.c
     send.c
     sendto_neighbor.c
+    mptcp.c
     tcp_connected_options.c
     tcp_failover.c
     tcp_keepalive.c

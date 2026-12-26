@@ -1144,10 +1144,14 @@ CmpDereferenceSecurityCell(
 #if !defined(CMLIB_HOST) && !defined(_BLDR_)
 VOID NTAPI CmpLockHiveSecurity(IN PHHIVE Hive);
 VOID NTAPI CmpUnlockHiveSecurity(IN PHHIVE Hive);
+VOID NTAPI CmpLockHiveSecurityShared(IN PHHIVE Hive);
+VOID NTAPI CmpUnlockHiveSecurityShared(IN PHHIVE Hive);
 VOID NTAPI CmpRemoveFromSecurityCache(IN PHHIVE Hive, IN HCELL_INDEX SecurityCell);
 #else
 #define CmpLockHiveSecurity(Hive) ((void)(Hive))
 #define CmpUnlockHiveSecurity(Hive) ((void)(Hive))
+#define CmpLockHiveSecurityShared(Hive) ((void)(Hive))
+#define CmpUnlockHiveSecurityShared(Hive) ((void)(Hive))
 #define CmpRemoveFromSecurityCache(Hive, SecurityCell) ((void)(Hive), (void)(SecurityCell))
 #endif
 

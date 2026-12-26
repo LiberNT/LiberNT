@@ -34,8 +34,8 @@ typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
 #define NonPagedPool 0
 #define PACKET_BUFFER_TAG 0
 #define LibTCPCoreHeld() 1
-#define LibTCPConfirmPath(pcb) ((void)(pcb))
-#define LibTCPPathMtuSync(pcb) ((void)(pcb))
+void LibTCPConfirmPath(PTCP_PCB Pcb) { (void)Pcb; }
+void StreamSyncMtu(PTCP_PCB Pcb) { (void)Pcb; }
 #define NTAPI
 #define _In_
 #define _In_reads_bytes_opt_(n)
@@ -86,25 +86,19 @@ typedef struct _CONNECTION_ENDPOINT
     BOOLEAN WfpSendFinQueued;
     BOOLEAN WfpLingering;
     BOOLEAN WfpReceiveFinHeld;
-    LONG PendingRecvCredit;
-    LONG CreditFlushQueued;
     int References;
     int Locked;
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
 
-struct lwip_callback_msg
-{
-    union {
-        struct { PCONNECTION_ENDPOINT Connection; int Callback; } Close;
-        struct { PCONNECTION_ENDPOINT Connection; int shut_rx; int shut_tx; } Shutdown;
-        struct { PCONNECTION_ENDPOINT Connection; void *Data; u32_t DataLength; ULONG Flags; } Send;
-    } Input;
-    union {
-        struct { err_t Error; } Close;
-        struct { err_t Error; } Shutdown;
-        struct { err_t Error; ULONG Information; } Send;
-    } Output;
-};
+typedef void *PIO_WORKITEM;
+typedef ULONG *PULONG;
+typedef int NPAGED_LOOKASIDE_LIST;
+typedef void (*PTCP_COMPLETION_ROUTINE)(PVOID, NTSTATUS, ULONG);
+#define STATUS_INVALID_USER_BUFFER ((NTSTATUS)0xC00000E8L)
+#define STATUS_INVALID_CONNECTION ((NTSTATUS)0xC0000140L)
+#define ASSERT_TCPIP_OBJECT_LOCKED(c) HOST_CHECK((c)->Locked)
+#define UNREFERENCED_PARAMETER(x) ((void)(x))
+#include "stream.h"
 
 unsigned int HostChecks, HostCheckFailures;
 const ip_addr_t ip_addr_any = {0};
@@ -112,7 +106,7 @@ const ip_addr_t ip_addr_any = {0};
 struct tcp_pcb *tcp_input_pcb;
 void tcp_trigger_input_pcb_close(void) { abort(); }
 #endif
-static int QueueEntryLookasideList;
+int QueueEntryLookasideList;
 static WFP_SHIM_STREAM_ACTION Answer;
 static int Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
 static ULONG ClassifiedFlags;
@@ -148,12 +142,8 @@ static BOOLEAN RemoveEntryList(PLIST_ENTRY Entry)
 #define UnlockObject(o) do { HOST_CHECK((o)->Locked); (o)->Locked = 0; } while (0)
 #define ReferenceObject(o) ((void)(o)->References++)
 #define DereferenceObject(o) do { HOST_CHECK((o)->References > 1); (o)->References--; } while (0)
-static LONG InterlockedExchange(LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
-#define DbgPrint(...) ((void)0)
-
-/* The linker sends every malloc of lwIP here */
-void *__real_malloc(size_t Size);
-void *__wrap_malloc(size_t Size) { return Poor ? NULL : __real_malloc(Size); }
+/* Only fail allocations in the TCP core, including on linkers without --wrap. */
+void *WfpTestMalloc(size_t Size) { return Poor ? NULL : malloc(Size); }
 
 static PVOID Allocate(size_t Size)
 {
@@ -201,9 +191,9 @@ static WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Fl
     return Answer;
 }
 
-static void TCPRecvEventHandler(void *arg) { RecvEvents++; }
+void TCPRecvEventHandler(void *arg) { RecvEvents++; }
 
-static void TCPFinEventHandler(void *arg, const err_t err)
+void TCPFinEventHandler(void *arg, const err_t err)
 {
     PCONNECTION_ENDPOINT Connection = arg;
 
@@ -212,35 +202,37 @@ static void TCPFinEventHandler(void *arg, const err_t err)
     EndError = err;
 }
 
-static void TCPConnectEventHandler(void *arg, const err_t err) { }
 static NTSTATUS TCPTranslateError(const err_t err) { return err == ERR_OK ? STATUS_SUCCESS : STATUS_FILE_CLOSED; }
-static void LibTCPAbortPendingAccepts(PCONNECTION_ENDPOINT Connection) { }
 static PCONNECTION_ENDPOINT Current;
 static PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId)
 {
     ReferenceObject(Current);
     return Current;
 }
-static void LibTCPSendCallback(void *arg);
 static int SendWaiting;
 static UCHAR WaitingData[100];
-static void TCPSendEventHandler(void *arg, const u16_t space)
+err_t TCPSendEventHandler(void *arg, const u16_t space)
 {
-    struct lwip_callback_msg Message = {.Input.Send = {arg, WaitingData, SendWaiting, 0}};
+    PCONNECTION_ENDPOINT Connection = arg;
+    ULONG Sent;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     SendEvents++;
-    if (SendWaiting != 0)
-        LibTCPSendCallback(&Message);
+    if (SendWaiting)
+    {
+        LockObject(Connection);
+        Status = WriteStream(Connection, WaitingData, SendWaiting, 0, &Sent);
+        UnlockObject(Connection);
+    }
+    return Status == STATUS_CONNECTION_ABORTED ? ERR_ABRT : ERR_OK;
 }
 
-static VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
-VOID LibTCPRetrySend(struct tcp_pcb *Pcb);
-
+VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
 static void (*Posted)(void *);
 static void *Argument;
 static int FailPost, FailWrite;
 
-static err_t tcpip_callback(void (*Callback)(void *), void *Context)
+static err_t tcpip_try_callback(void (*Callback)(void *), void *Context)
 {
     HOST_CHECK(!Posted);
     if (FailPost)
@@ -266,8 +258,40 @@ static err_t Write(struct tcp_pcb *Pcb, const void *Data, u16_t Length, u8_t Fla
 }
 
 #define tcp_write Write
-#include "wfp-glue-code.h"
+#include "wfpreceive.c"
+#include "wfpsend.c"
+#include "filter.c"
+#include "inject.c"
 #undef tcp_write
+
+static void CloseStream(PCONNECTION_ENDPOINT Connection)
+{
+    LockObject(Connection);
+    Connection->Closing = TRUE;
+    StreamCloseSocket(Connection);
+    UnlockObject(Connection);
+}
+
+static NTSTATUS ShutdownSend(PCONNECTION_ENDPOINT Connection)
+{
+    NTSTATUS Status;
+
+    LockObject(Connection);
+    Status = HalfClose(Connection);
+    UnlockObject(Connection);
+    return Status;
+}
+
+static void FreeReceived(PCONNECTION_ENDPOINT Connection)
+{
+    while (!IsListEmpty(&Connection->PacketQueue))
+    {
+        PQUEUE_ENTRY Entry = CONTAINING_RECORD(RemoveHeadList(&Connection->PacketQueue), QUEUE_ENTRY, ListEntry);
+
+        pbuf_free(Entry->p);
+        ExFreeToNPagedLookasideList(&QueueEntryLookasideList, Entry);
+    }
+}
 
 static VOID Complete(PVOID Context, NTSTATUS Status)
 {
@@ -335,7 +359,7 @@ static struct tcp_pcb *Open(PCONNECTION_ENDPOINT Connection, enum tcp_state Stat
     InitializeListHead(&Connection->WfpInjectQueue);
     Connection->SocketContext = Pcb;
     tcp_arg(Pcb, Connection);
-    tcp_sent(Pcb, InternalSendEventHandler);
+    tcp_sent(Pcb, StreamSent);
     IP_ADDR4(&Pcb->local_ip, 127, 0, 0, 1);
     IP_ADDR4(&Pcb->remote_ip, 127, 0, 0, 2);
     Pcb->state = State;

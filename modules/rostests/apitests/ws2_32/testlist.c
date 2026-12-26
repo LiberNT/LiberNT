@@ -50,6 +50,7 @@ extern void func_LoopbackRange(void);
 extern void func_recv(void);
 extern void func_send(void);
 extern void func_sendto_neighbor(void);
+extern void func_mptcp(void);
 extern void func_tcp_connected_options(void);
 extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
@@ -118,6 +119,7 @@ const struct test winetest_testlist[] =
     { "recv", func_recv },
     { "send", func_send },
     { "sendto_neighbor", func_sendto_neighbor },
+    { "mptcp", func_mptcp },
     { "tcp_connected_options", func_tcp_connected_options },
     { "tcp_failover", func_tcp_failover },
     { "tcp_keepalive", func_tcp_keepalive },

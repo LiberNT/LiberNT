@@ -12,6 +12,7 @@ list(APPEND SOURCE
     DeviceBusText.c
     DeviceClassName.c
     DeviceDescription.c
+    DeviceDisableScope.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
