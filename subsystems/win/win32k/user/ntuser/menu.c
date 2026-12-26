@@ -729,6 +729,13 @@ IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
     FreeMenuText(pMenu,item);
     if (item->spSubMenu)
        IntReleaseSubMenu(item->spSubMenu, bRecurse);
+    if (pMenu->iItem != NO_SELECTED_ITEM)
+    {
+        if (pMenu->iItem == (INT)nPos)
+            pMenu->iItem = NO_SELECTED_ITEM;
+        else if (pMenu->iItem > (INT)nPos)
+            pMenu->iItem--;
+    }
     ////// Use cAlloced with inc's of 8's....
     if (--pMenu->cItems == 0)
     {
@@ -803,6 +810,8 @@ ITEM *MENU_InsertItem( PMENU menu, UINT pos, UINT flags, PMENU *submenu, UINT *n
     }
     menu->rgItems = newItems;
     menu->cItems++;
+    if (menu->iItem != NO_SELECTED_ITEM && menu->iItem >= (INT)pos)
+        menu->iItem++;
     RtlZeroMemory( &newItems[pos], sizeof(*newItems) );
     menu->cyMenu = 0; /* force size recalculate */
     return &newItems[pos];
@@ -1670,6 +1679,8 @@ static UINT FASTCALL MENU_FindItemByKey(PWND WndOwner, PMENU menu,
      UserRefObjectCo(menu, &Ref);
      MenuChar = co_IntSendMessage( UserHMGetHandle(WndOwner), WM_MENUCHAR,
                               MAKEWPARAM(Key, Flags), (LPARAM) UserHMGetHandle(menu));
+     if (HIWORD(MenuChar) == MNC_EXECUTE && !MENU_ItemAt(menu, LOWORD(MenuChar)))
+        MenuChar = 0;
      IntDerefMenuObjectCo(menu);
      if (HIWORD(MenuChar) == MNC_EXECUTE) return LOWORD(MenuChar);
      if (HIWORD(MenuChar) == MNC_CLOSE) return (UINT)(-2);
@@ -6024,20 +6035,27 @@ IntHiliteMenuItem(PWND WindowObject,
 {
    PITEM MenuItem;
    UINT uItem = uItemHilite;
+   USER_REFERENCE_ENTRY Ref;
 
    if (!(MenuItem = MENU_FindItem( &MenuObject, &uItem, uHilite ))) return TRUE;
 
-   if (uHilite & MF_HILITE)
-   {
-      MenuItem->fState |= MF_HILITE;
-   }
-   else
+   if (!(uHilite & MF_HILITE))
    {
       MenuItem->fState &= ~MF_HILITE;
+      if (MenuObject->iItem != (INT)uItem) return TRUE;
+      UserRefObjectCo(MenuObject, &Ref);
+      MENU_HideSubPopups( WindowObject, MenuObject, FALSE, 0 );
+      MENU_SelectItem( WindowObject, MenuObject, NO_SELECTED_ITEM, FALSE, 0 );
+      MenuObject->iItem = NO_SELECTED_ITEM;
+      IntDerefMenuObjectCo(MenuObject);
+      return TRUE;
    }
-   if (MenuObject->iItem == uItemHilite) return TRUE;
+   MenuItem->fState |= MF_HILITE;
+   if (MenuObject->iItem == (INT)uItem) return TRUE;
+   UserRefObjectCo(MenuObject, &Ref);
    MENU_HideSubPopups( WindowObject, MenuObject, FALSE, 0 );
-   MENU_SelectItem( WindowObject, MenuObject, uItemHilite, TRUE, 0 );
+   MENU_SelectItem( WindowObject, MenuObject, uItem, TRUE, 0 );
+   IntDerefMenuObjectCo(MenuObject);
 
    return TRUE; // Always returns true!!!!
 }
