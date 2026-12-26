@@ -637,6 +637,83 @@ static void TestParentAfterDrawing(void)
     Settle();
 }
 
+static void CheckChildFrame(const char *Name, COLORREF Expected)
+{
+    POINT Point = {115, 25};
+    HDC Screen = GetDC(NULL);
+    COLORREF Color;
+
+    ClientToScreen(Window, &Point);
+    Color = GetPixel(Screen, Point.x, Point.y);
+    ok(Color == Expected, "%s: the screen shows %06lx for the child, expected %06lx\n", Name, Color, Expected);
+    ReleaseDC(NULL, Screen);
+}
+
+/* The window and its child both have a frame, and GDI draws over the one of the window */
+static void TestBesideChildFrame(void)
+{
+    const BOOL NoTransition = TRUE;
+    DXGI_SWAP_CHAIN_DESC1 Desc = {};
+    IDXGISwapChain1 *Chains[2] = {};
+    HWND Child;
+    HRESULT Hr;
+    HDC Dc;
+
+    trace("window with a child frame\n");
+    Flip = FALSE;
+    KeepBackground = TRUE;
+    Top = Window = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                   100, 100, 300, 300, NULL, NULL, NULL, NULL);
+    SetAttribute(Top, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    Child = CreateWindowExW(0, L"GdiOverFrame", L"", WS_CHILD | WS_VISIBLE, 100, 10, 30, 30, Top, NULL, NULL, NULL);
+    ShowWindow(Top, SW_SHOW);
+    UpdateWindow(Top);
+    Settle();
+    Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc.BufferCount = 1;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Hr = Factory->CreateSwapChainForHwnd(Device, Top, &Desc, NULL, NULL, &Chains[0]);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx for the window\n", Hr);
+    Hr = Factory->CreateSwapChainForHwnd(Device, Child, &Desc, NULL, NULL, &Chains[1]);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx for the child\n", Hr);
+    if (Chains[0] && Chains[1])
+    {
+        Dc = GetDC(Top);
+        Chain = Chains[1];
+        Present(Blue);
+        Chain = Chains[0];
+        Restore();
+        Check("two frames", "GGGGGGGG");
+        CheckChildFrame("two frames", Blue);
+        FillRed(Dc, 50, 50, 100, 100);
+        Check("FillRect beside a child frame", "GRRRRGGG");
+        CheckChildFrame("FillRect beside a child frame", Blue);
+        Chain = Chains[1];
+        Present(White);
+        Chain = Chains[0];
+        Check("present of the child after FillRect", "GRRRRGGG");
+        CheckChildFrame("present of the child after FillRect", White);
+        Restore();
+        Check("present after FillRect beside a child frame", "GGGGGGGG");
+        CheckChildFrame("present after FillRect beside a child frame", White);
+        FillRed(Dc, 0, 0, 200, 200);
+        Check("FillRect around a child frame", "RRRRRRRR");
+        CheckChildFrame("FillRect around a child frame", White);
+        ReleaseDC(Top, Dc);
+    }
+    for (UINT Index = 0; Index < ARRAYSIZE(Chains); ++Index)
+    {
+        if (Chains[Index])
+            Chains[Index]->Release();
+    }
+    Chain = NULL;
+    Context->ClearState();
+    Context->Flush();
+    DestroyWindow(Top);
+    Settle();
+}
+
 START_TEST(gdi_over_frame)
 {
     HMODULE Dwm = LoadLibraryW(L"dwmapi.dll"), Runtime = LoadLibraryW(L"d3d11.dll"), Image = LoadLibraryW(L"msimg32.dll");
@@ -669,6 +746,7 @@ START_TEST(gdi_over_frame)
         TestKind("layered window", WS_EX_LAYERED, WS_POPUP, FALSE, DXGI_SWAP_EFFECT_DISCARD);
         TestKind("flip window", 0, WS_OVERLAPPEDWINDOW, FALSE, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL);
         TestParentAfterDrawing();
+        TestBesideChildFrame();
         UnregisterClassW(L"GdiOverFrame", NULL);
     }
     if (Adapter)

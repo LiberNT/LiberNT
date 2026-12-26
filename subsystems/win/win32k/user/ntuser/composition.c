@@ -3335,9 +3335,9 @@ Copy:
             ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
         if (FrameWnd && IntCompositionTopLevel(FrameWnd) == Wnd)
             IntCompositionClearCovered(Wnd, FrameWnd, &Point, Image);
-        if (FrameUpdateId)
-            *FrameUpdateId = ShownUpdateId;
     }
+    if (FrameUpdateId && Image && Client)
+        *FrameUpdateId = ShownUpdateId;
 Exit:
     if (Enter)
         UserLeave();
