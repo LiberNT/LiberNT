@@ -743,6 +743,7 @@ typedef struct _MI_SEGMENT
     volatile LONG MappedViews;
     volatile LONG TruncationViews;
     volatile LONG TruncationViewChanges;
+    volatile LONG WritableViews;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
     volatile LONG WritableSections;
@@ -805,6 +806,14 @@ MiAdjustTruncationViews(_Inout_ PMI_SEGMENT Segment, _In_ LONG Delta)
 {
     MiAdjustSegmentCount(&Segment->TruncationViews, Delta);
     MI_ATOMIC_ADD32(&Segment->TruncationViewChanges, 1);
+}
+
+FORCEINLINE
+BOOLEAN
+MiViewWritesFile(_In_ PMI_VAD Vad)
+{
+    return (BOOLEAN)(!Vad->CacheView && !MI_VAD_IS_DIRECT(Vad) && !Vad->CopyOnWrite &&
+                     MI_PROT_IS_WRITABLE(Vad->Protection));
 }
 
 #define MI_IMAGE_WINDOW_MAXIMUM_SLOTS 0x100000ULL

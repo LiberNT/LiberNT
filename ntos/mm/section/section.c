@@ -3304,6 +3304,8 @@ MiDetachMappedView(
     MiAdjustSegmentCount(&Segment->MappedViews, -1);
     if (!Vad->CacheView)
         MiAdjustTruncationViews(Segment, -1);
+    if (MiViewWritesFile(Vad))
+        MiAdjustSegmentCount(&Segment->WritableViews, -1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, -1);
     return Segment;
@@ -3582,6 +3584,8 @@ MiMapViewInternal(
 
     if (!CacheView)
         MiAdjustTruncationViews(Segment, 1);
+    if (MiViewWritesFile(Vad))
+        MiAdjustSegmentCount(&Segment->WritableViews, 1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, 1);
 

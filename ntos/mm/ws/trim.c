@@ -308,7 +308,7 @@ MiVisitSegmentViewsLocked(
         Views++;
         if (Search)
             break;
-        if (MI_VAD_IS_DIRECT(Vad) || (!Release && (Vad->CopyOnWrite || !MI_PROT_IS_WRITABLE(Vad->Protection))))
+        if (Release ? MI_VAD_IS_DIRECT(Vad) : !MiViewWritesFile(Vad))
             continue;
 
         ViewStart = Vad->SegmentPageOffset << PAGE_SHIFT;
