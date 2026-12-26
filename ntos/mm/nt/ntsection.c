@@ -1987,7 +1987,7 @@ MiCreateSectionWithMode(
         {
             /* An image section that cannot execute gets no signature check. */
             if (!(AllocationAttributes & SEC_NOCACHE))
-                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+                Status = MiValidateImageSigningPolicy(File, &Control->SigningState, PreviousMode);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
