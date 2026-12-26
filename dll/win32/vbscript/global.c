@@ -3627,7 +3627,13 @@ done:
 static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, VARIANT *res)
 {
     BSTR free_delimiter = NULL, output = NULL, str = NULL, *str_array = NULL;
+#ifdef __LIBERNT__
+    static const size_t max_len = (~0u - sizeof(DWORD) - sizeof(WCHAR)) / sizeof(WCHAR);
+    UINT delimiter_len = 1, str_len;
+    size_t total_len = 0;
+#else
     UINT total_len = 0, delimiter_len = 1, str_len;
+#endif
     const WCHAR *delimiter = L" ";
     LONG lbound, ubound, count;
     WCHAR *output_ptr;
@@ -3727,6 +3733,12 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
         total_len += SysStringLen(str);
         if (i)
             total_len += delimiter_len;
+#ifdef __LIBERNT__
+        if (total_len > max_len) {
+            hres = MAKE_VBSERROR(VBSE_OUT_OF_STRING_SPACE);
+            goto cleanup_data;
+        }
+#endif
     }
 
     output = SysAllocStringLen(NULL, total_len);
