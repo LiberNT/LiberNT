@@ -96,6 +96,7 @@ list(APPEND SOURCE
     MirroredScrollLook.c
     MirroredScrollBar.c
     EnableScrollBar.c
+    FrameChangedErase.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
     ForegroundLockClick.c

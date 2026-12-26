@@ -3164,9 +3164,38 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                             PREGION DcRgnObj = REGION_LockRgn(DcRgn);
                             TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",pwnd, DcRgn);
                             IntGdiCombineRgn(DcRgnObj, VisBefore, NULL, RGN_COPY);
+                            REGION_bOffsetRgn(DcRgnObj, Window->rcWindow.left, Window->rcWindow.top);
+                            if (pwnd == Window)
+                            {
+                                PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+                                if (ClientRgn)
+                                {
+                                    IntGdiCombineRgn(DcRgnObj, DcRgnObj, ClientRgn, RGN_DIFF);
+                                    REGION_Delete(ClientRgn);
+                                }
+                            }
                             REGION_UnlockRgn(DcRgnObj);
                             ForceNCPaintErase(pwnd, DcRgn, DcRgnObj);
                             GreDeleteObject(DcRgn);
+                        }
+
+                        if (pwnd != Window && VisBefore != NULL)
+                        {
+                            PREGION FrameRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
+                            PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+
+                            ASSERT(pwnd == Window->spwndParent);
+                            if (FrameRgn && ClientRgn &&
+                                IntGdiCombineRgn(FrameRgn, VisBefore, NULL, RGN_COPY) != ERROR)
+                            {
+                                REGION_bOffsetRgn(FrameRgn, Window->rcWindow.left, Window->rcWindow.top);
+                                if (IntGdiCombineRgn(FrameRgn, FrameRgn, ClientRgn, RGN_DIFF) != ERROR)
+                                    IntInvalidateWindows(pwnd, FrameRgn, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                            }
+                            if (ClientRgn)
+                                REGION_Delete(ClientRgn);
+                            if (FrameRgn)
+                                REGION_Delete(FrameRgn);
                         }
                     }
                 }
