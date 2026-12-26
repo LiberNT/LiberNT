@@ -112,7 +112,7 @@ Ext4DispatchCleanup(
     if (!Fcb->Directory && !Fcb->Volume) FsRtlFastUnlockAll(&Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
 
     if (Ccb->DeleteOnClose && !Fcb->Volume && !Fcb->Orphaned && !Vcb->Dismounted)
-        Ext4MarkDeletePending(Fcb, Ccb, FileObject, TRUE, FALSE);
+        Ext4MarkDeletePending(Fcb, Ccb, FileObject, TRUE, Ccb->IgnoreReadOnlyOnClose);
 
     IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
 

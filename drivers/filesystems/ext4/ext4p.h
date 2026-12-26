@@ -138,6 +138,7 @@ typedef struct _EXT4_CCB
     ULONG NameLength;
     CHAR Name[EXT4_NAME_BYTES];
     BOOLEAN DeleteOnClose;
+    BOOLEAN IgnoreReadOnlyOnClose;
     BOOLEAN SearchStarted;
     BOOLEAN PatternHasWildcards;
     BOOLEAN MatchAll;

@@ -6,6 +6,7 @@
  */
 
 #include "drivers/filesystems/ext4/ext4p.h"
+#include "drivers/filesystems/ext4/fcb.c"
 #include "drivers/filesystems/ext4/fileinfo.c"
 #include "drivers/filesystems/ext4/write.c"
 #include <hostrt.h>

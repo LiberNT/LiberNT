@@ -28,6 +28,13 @@ BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionPointer, MMFLU
 }
 
 static EXT4_VCB Vcb;
+static ULONG Unlinks;
+
+NTSTATUS Ext4UnlinkName(PEXT4_FCB Fcb, ULONG ParentInode, const CHAR *Name, ULONG NameLength)
+{
+    Unlinks++;
+    return STATUS_IO_DEVICE_ERROR;
+}
 
 static NTSTATUS Run(ULONG Flags)
 {
@@ -74,11 +81,25 @@ static NTSTATUS Run(ULONG Flags)
 
     Status = Ext4DispatchSetInformation(&Device, Irp);
     HOST_CHECK_MSG(!Vcb.Resource.ActiveCount && !Fcb.MainResource.ActiveCount, "disposition leaves a resource held");
+    if (Flags & FILE_DISPOSITION_ON_CLOSE)
+    {
+        HOST_CHECK_MSG(NT_SUCCESS(Status) && Ccb.DeleteOnClose && Ccb.IgnoreReadOnlyOnClose, "deferred override lost");
+        DispositionEx.Flags = FILE_DISPOSITION_ON_CLOSE;
+        Status = Ext4DispatchSetInformation(&Device, Irp);
+        HOST_CHECK_MSG(NT_SUCCESS(Status) && !Ccb.DeleteOnClose && !Ccb.IgnoreReadOnlyOnClose,
+                       "cancelling delete retained the override");
+        DispositionEx.Flags |= FILE_DISPOSITION_DELETE;
+        Status = Ext4DispatchSetInformation(&Device, Irp);
+        HOST_CHECK_MSG(NT_SUCCESS(Status) && Ccb.DeleteOnClose && !Ccb.IgnoreReadOnlyOnClose,
+                       "plain delete inherited the override");
+    }
+    IoFreeIrp(Irp);
     return Status;
 }
 
 int main(void)
 {
+    E4_ATTR Attr = {0};
     NTSTATUS Status;
 
     Status = Run(FILE_DISPOSITION_DELETE);
@@ -86,6 +107,27 @@ int main(void)
 
     Status = Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "ignore-readonly delete-pending returned 0x%08X", (unsigned)Status);
+
+    Status = Run(FILE_DISPOSITION_ON_CLOSE | FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "deferred delete returned 0x%08X", (unsigned)Status);
+
+    Status = Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS);
+    HOST_CHECK_MSG(Status == STATUS_CANNOT_DELETE && Unlinks == 0, "read-only POSIX delete reached unlink");
+    Status = Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+    HOST_CHECK_MSG(Status == STATUS_IO_DEVICE_ERROR && Unlinks == 1, "POSIX override lost the unlink error");
+
+    Attr.Mode = E4_S_IFREG | 0644;
+    Attr.HasNtAttrs = TRUE;
+    Attr.NtAttrs = FILE_ATTRIBUTE_HIDDEN;
+    Attr.ArchiveCleared = true;
+    HOST_CHECK_MSG(Ext4FileAttributes(&Attr, NULL, 0, NULL) == FILE_ATTRIBUTE_HIDDEN, "archive clear lost");
+    Attr.ArchiveCleared = false;
+    HOST_CHECK_MSG(Ext4FileAttributes(&Attr, NULL, 0, NULL) == (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE),
+                   "stored attributes hide the archive bit after a write");
+    Attr.Mode = E4_S_IFDIR | 0755;
+    Attr.NtAttrs = FILE_ATTRIBUTE_ARCHIVE;
+    HOST_CHECK_MSG(Ext4FileAttributes(&Attr, NULL, 0, NULL) == (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_ARCHIVE),
+                   "directory archive bit lost");
 
     return HOST_CHECK_DONE();
 }

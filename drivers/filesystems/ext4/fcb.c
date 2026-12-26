@@ -115,7 +115,7 @@ Ext4LookupName(
 {
     CHAR Utf8[EXT4_NAME_BYTES * 4];
     EXT4_CASE_SEARCH Search;
-    ULONGLONG Offset = 0;
+    uint64_t Offset = 0;
     uint32_t Found = 0;
     uint8_t FoundType = 0;
     NTSTATUS Status;
@@ -244,7 +244,14 @@ Ext4FileAttributes(
        directories have no other channel for read-only at all: their unix mode cannot express it, because deleting
        a unix directory tests the parent's write permission, not its own */
     if (Attr->HasNtAttrs)
-        Attributes = (Attributes & ~EXT4_NTFS_ATTRIBUTES) | (Attr->NtAttrs & EXT4_NTFS_ATTRIBUTES);
+    {
+        ULONG Mask = EXT4_NTFS_ATTRIBUTES;
+
+        /* Writes restore the archive bit through the regular file's archive marker. */
+        if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG)
+            Mask &= ~FILE_ATTRIBUTE_ARCHIVE;
+        Attributes = (Attributes & ~Mask) | (Attr->NtAttrs & Mask);
+    }
     if (ReparseTag != NULL) *ReparseTag = Tag;
     return Attributes;
 }
