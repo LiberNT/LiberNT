@@ -4368,6 +4368,11 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
 
         case SIGDN_FILESYSPATH:
             *ppszName = CoTaskMemAlloc(sizeof(WCHAR)*MAX_PATH);
+            if (!*ppszName)
+            {
+                ret = E_OUTOFMEMORY;
+                break;
+            }
             if(SHGetPathFromIDListW(pidl, *ppszName))
             {
                 TRACE("Got string %s\n", debugstr_w(*ppszName));
