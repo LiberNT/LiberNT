@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AuthChallenge(void);
 extern void func_AutologonPolicy(void);
 extern void func_ConnectionHeaders(void);
 extern void func_FailedResponse(void);
@@ -16,6 +17,7 @@ extern void func_WinHttpOpen(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AuthChallenge", func_AuthChallenge },
     { "AutologonPolicy", func_AutologonPolicy },
     { "ConnectionHeaders", func_ConnectionHeaders },
     { "FailedResponse", func_FailedResponse },
