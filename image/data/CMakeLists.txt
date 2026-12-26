@@ -5,10 +5,12 @@ add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DEST
 add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DESTINATION ${ARCH} NAME_ON_CD txtsetup.sif FOR preinstall)
 
 # f2fsnt work: the F2FS file-system driver and the fmifs-shaped provider the
-# wizard loads are built out of tree (f2fsnt, nt-shim/usit).  The service is
-# registered boot-start in hivesys.inf ("system32\drivers\f2fs.sys"), so the
-# binaries have to ride in the installed-image tree of the medium, the same way
-# a driver built in-tree would (see drivers/filesystems/ntfs).
+# wizard loads are built out of tree; their source is the GPL-2.0 repository
+# https://github.com/erkinalp/f2fsnt (f2fs.sys from 1949719, usit.dll from
+# b683820).  The service is registered boot-start in hivesys_f2fs.inf
+# ("system32\drivers\f2fs.sys"), so the binaries have to ride in the
+# installed-image tree of the medium, the same way a driver built in-tree would
+# (see drivers/filesystems/ntfs).
 set(F2FSNT_F2FS_SYS "" CACHE FILEPATH
     "f2fs.sys from f2fsnt/target/<triple>/release (empty: do not carry it)")
 set(F2FSNT_USIT_DLL "" CACHE FILEPATH
