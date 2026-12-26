@@ -2154,6 +2154,7 @@ def run_job(args, result):
         power_state = {"pid": pid, "relaunch_budget": 1}
 
         def alive_or_relaunch():
+            nonlocal pid
             if process_alive(power_state["pid"]):
                 return True
             if not job_started or power_state["relaunch_budget"] <= 0:
@@ -2172,6 +2173,9 @@ def run_job(args, result):
                 return False
             lock.adopt_qemu(power_state["pid"])
             result["qemu_pid"] = power_state["pid"]
+            # keep the cleanup owner in sync: the finally block stops whatever
+            # pid variable names, and a relaunched guest must never leak
+            pid = power_state["pid"]
             transcript.event(f"qemu relaunched pid={power_state['pid']}")
             return True
 
