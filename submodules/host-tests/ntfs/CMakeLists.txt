@@ -5,6 +5,15 @@
 
 find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
+enable_language(CXX)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/eviction.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp
+    BLOCKS "#define NTFS_CACHE_BLOCK_SHIFT" "static ULONG NtfsCacheDirtyCount" "static ULONGLONG NtfsCacheWriteVersion" "static ULONGLONG NtfsCacheWriteVersion"
+    FUNCTIONS NtfsCacheProbe NtfsCacheVictim NtfsCacheWriteBackOne NtfsCacheInstall)
+add_executable(ntfs_eviction t_eviction.cpp ${CMAKE_CURRENT_BINARY_DIR}/eviction.h)
+target_include_directories(ntfs_eviction PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.eviction COMMAND ntfs_eviction)
+
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
