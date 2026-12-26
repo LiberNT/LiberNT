@@ -125,6 +125,8 @@ option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
+option(HOST_TEST_SCM "Build service control manager host tests" ON)
+option(HOST_TEST_SC "Build service control client host tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 option(HOST_TEST_SHELL32 "Build native shell tests" ON)
@@ -421,6 +423,14 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BTRFS)
     add_subdirectory(btrfs)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SCM)
+    add_subdirectory(scm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SC)
+    add_subdirectory(sc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDBSS)

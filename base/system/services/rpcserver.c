@@ -1076,8 +1076,10 @@ ScmCanonDriverImagePath(DWORD dwStartType,
     Result = ScmConvertToBootPathName(*lpCanonName, &RelativeName);
     if (Result)
     {
-        /* There is a problem, free name and return */
+        /* There is a problem, free name and return. The output stays
+           NULL on failure so the caller does not release it again. */
         HeapFree(GetProcessHeap(), 0, *lpCanonName);
+        *lpCanonName = NULL;
         DPRINT("Error converting named\n");
         return Result;
     }
