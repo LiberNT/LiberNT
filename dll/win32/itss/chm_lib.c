@@ -1341,6 +1341,13 @@ static Int64 _chm_decompress_region(struct chmFile *h,
     {
         h->lzx_last_block = -1;
         h->lzx_state = LZXinit(h->window_size);
+#ifdef __LIBERNT__
+        if (!h->lzx_state)
+        {
+            CHM_RELEASE_LOCK(h->lzx_mutex);
+            return 0;
+        }
+#endif
     }
 
     /* decompress some data */

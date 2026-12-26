@@ -48,6 +48,16 @@ static const HELP_FILE_CASE HelpFileCases[] =
     CASE("only block of 1 MB", ContentRaw, 1, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, 0x100000, 0x100000, FRAME_SIZE, 0),
     CASE("only block of 4 GB and 100 bytes", ContentRaw, 1, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, 0x100000064ULL, 0, FRAME_SIZE, 0),
     CASE("never reset", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 0, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+
+    CASE("a match over the end of the window", ContentMatch, 1, FRAME_SIZE - 2, 8, 1, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, 0),
+    CASE("a match over the end of the block", ContentMatch, 1, FRAME_SIZE - 2, 8, 1, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, 0),
+    CASE("an offset of 2 GB", ContentMatch, 1, 16, 0x7fff8008, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+    CASE("an offset of nearly 4 GB", ContentMatch, 1, 16, 0xffff8010, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+    CASE("window of 48 KB", ContentRaw, 2, 0, 1, 0, 1, 0xc000, 0xc000, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("window of 16 KB", ContentRaw, 2, 0, 1, 0, 1, 0x4000, 0x4000, 28, 1, 0x1c, 0x4000, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("window of 4 MB", ContentRaw, 2, 0, 1, 0, 2, 64, 128, 50, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("codes that end too early", ContentLiterals, 1, 100, 1, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, 0),
+    CASE("codes that end with the buffer", ContentLiterals, 1, 19000, 1, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, FRAME_SIZE + 6144, 0x1000, FRAME_SIZE, 0),
 };
 
 static BOOL
