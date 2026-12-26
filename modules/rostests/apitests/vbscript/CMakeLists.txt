@@ -1,5 +1,7 @@
 
 list(APPEND SOURCE
+    ArrayLifetime.c
+    ObjectLifetime.c
     PropertyValue.c
     testlist.c)
 
