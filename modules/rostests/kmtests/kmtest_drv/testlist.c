@@ -580,6 +580,7 @@ KMT_TESTFUNC Test_MmSection;
 KMT_TESTFUNC Test_MmSectionPartition;
 KMT_TESTFUNC Test_MmSystemViewCache;
 KMT_TESTFUNC Test_MmSystemViewSpace;
+KMT_TESTFUNC Test_MmUnloadedDrivers;
 KMT_TESTFUNC Test_MmWddmRanges;
 KMT_TESTFUNC Test_MmPhysicalAddressRace;
 KMT_TESTFUNC Test_MmWddmRotate;
@@ -1244,6 +1245,7 @@ const KMT_TEST TestList[] =
     { "MmSectionPartition",                 Test_MmSectionPartition },
     { "MmSystemViewCache",                  Test_MmSystemViewCache },
     { "MmSystemViewSpace",                  Test_MmSystemViewSpace },
+    { "MmUnloadedDrivers",                  Test_MmUnloadedDrivers },
     { "MmWddmRanges",                       Test_MmWddmRanges },
     { "MmPhysicalAddressRace",              Test_MmPhysicalAddressRace },
     { "MmWddmRotate",                       Test_MmWddmRotate },
