@@ -1763,7 +1763,11 @@ static BOOL WINAPI CRYPT_FormatAuthorityInfoAccess(DWORD dwCertEncodingType,
                     bytesNeeded += lstrlenW(ocsp) * sizeof(WCHAR);
                 else if (!strcmp(info->rgAccDescr[i].pszAccessMethod,
                  szOID_PKIX_CA_ISSUERS))
+#ifdef __LIBERNT__
+                    bytesNeeded += lstrlenW(caIssuers) * sizeof(WCHAR);
+#else
                     bytesNeeded += lstrlenW(caIssuers) * sizeof(caIssuers);
+#endif
                 else
                     bytesNeeded += lstrlenW(unknown) * sizeof(WCHAR);
                 bytesNeeded += sizeof(WCHAR); /* space */
@@ -1784,6 +1788,13 @@ static BOOL WINAPI CRYPT_FormatAuthorityInfoAccess(DWORD dwCertEncodingType,
                 /* Need extra delimiter between access method entries */
                 if (i < info->cAccDescr - 1)
                     bytesNeeded += lstrlenW(accessMethodSep) * sizeof(WCHAR);
+#ifdef __LIBERNT__
+                if (ret && bytesNeeded > MAXLONG)
+                {
+                    SetLastError(CRYPT_E_ASN1_LARGE);
+                    ret = FALSE;
+                }
+#endif
             }
             if (ret)
             {
