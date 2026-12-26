@@ -1,0 +1,51 @@
+; PROJECT:     LiberNT USB print monitor
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Bind conventional USB printer interfaces to the inbox WinUSB transport
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = USBDevice
+ClassGuid = {88BAE032-5A81-49F0-BC3D-A4FF138216D6}
+Provider = %Provider%
+DriverVer = 12/23/2026,10.0.26100.1
+
+[Manufacturer]
+%Provider% = Models
+
+[Models]
+%Printer% = UsbPrinter, USB\Class_07&SubClass_01&Prot_01
+%Printer% = UsbPrinter, USB\Class_07&SubClass_01&Prot_02
+
+[UsbPrinter.NT]
+CopyFiles = @winusb.sys
+
+[UsbPrinter.NT.HW]
+AddReg = Interfaces
+
+[Interfaces]
+HKR,,DeviceInterfaceGUIDs,0x00010000,"{536897d7-d789-48ee-8eb3-7c01e7e48f8b}"
+
+[UsbPrinter.NT.Services]
+AddService = WINUSB,0x00000002,Transport
+
+[Transport]
+DisplayName = %Service%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\winusb.sys
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Provider%,,,
+
+[SourceDisksFiles]
+winusb.sys = 1
+
+[Strings]
+Provider = "LiberNT"
+Printer = "USB Printing Support"
+Service = "WinUSB Driver"

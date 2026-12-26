@@ -1899,6 +1899,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments",,0x00000010
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors",,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors\Local Port","Driver",,"localmon.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Monitor","Driver",,"usbmon.dll"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Providers",,0x00000010
 
