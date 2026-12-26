@@ -17,6 +17,7 @@ list(APPEND SOURCE
     classprop.c
     devclass.c
     devinst.c
+    devstate.c
     dialog.c
     dirid.c
     diskspace.c

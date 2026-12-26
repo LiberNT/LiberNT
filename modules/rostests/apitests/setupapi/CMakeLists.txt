@@ -10,6 +10,7 @@ list(APPEND SOURCE
     devclass.c
     DeviceClassName.c
     DeviceDescription.c
+    DeviceDisableScope.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
