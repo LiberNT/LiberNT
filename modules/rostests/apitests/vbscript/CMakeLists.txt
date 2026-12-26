@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ArrayLifetime.c
     BuiltinArguments.c
+    EngineClose.c
     JoinLength.c
     ObjectLifetime.c
     PropertyValue.c

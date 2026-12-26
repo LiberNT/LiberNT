@@ -494,7 +494,11 @@ static HRESULT invoke_vbdisp(vbdisp_t *This, DISPID id, DWORD flags, BOOL extern
     return invoke_variant_prop(This->desc->ctx, This->props+(id-This->desc->func_cnt), flags, is_call, params, res);
 }
 
+#ifdef __LIBERNT__
+static BOOL run_terminator(vbdisp_t *This, BOOL extern_caller)
+#else
 static BOOL run_terminator(vbdisp_t *This)
+#endif
 {
     DISPPARAMS dp = {0};
 
@@ -506,8 +510,13 @@ static BOOL run_terminator(vbdisp_t *This)
         return TRUE;
 
     This->ref++;
+#ifdef __LIBERNT__
+    exec_script(This->desc->ctx, extern_caller, This->desc->funcs[This->desc->class_terminate_id].entries[VBDISP_CALLGET],
+            This, &dp, NULL);
+#else
     exec_script(This->desc->ctx, FALSE, This->desc->funcs[This->desc->class_terminate_id].entries[VBDISP_CALLGET],
             This, &dp, NULL);
+#endif
     return !--This->ref;
 }
 
@@ -574,7 +583,11 @@ static ULONG WINAPI DispatchEx_Release(IDispatchEx *iface)
 
     TRACE("(%p) ref=%ld\n", This, ref);
 
+#ifdef __LIBERNT__
+    if(!ref && run_terminator(This, FALSE)) {
+#else
     if(!ref && run_terminator(This)) {
+#endif
         clean_props(This);
         list_remove(&This->entry);
         free(This->arrays);
@@ -1556,6 +1569,11 @@ HRESULT create_vbdisp(const class_desc_t *desc, vbdisp_t **ret)
     vbdisp_t *vbdisp;
     HRESULT hres = S_OK;
 
+#ifdef __LIBERNT__
+    if(desc->ctx->releasing_objects)
+        return MAKE_VBSERROR(VBSE_PERMISSION_DENIED);
+
+#endif
     vbdisp = calloc( 1, FIELD_OFFSET( vbdisp_t, props[desc->prop_cnt] ));
     if(!vbdisp)
         return E_OUTOFMEMORY;
@@ -2751,8 +2769,27 @@ void collect_objects(script_ctx_t *ctx)
 {
     vbdisp_t *iter, *iter2;
 
+#ifdef __LIBERNT__
+    struct list *head;
+
+    ctx->releasing_objects = TRUE;
+    head = list_head(&ctx->objects);
+    iter = head ? LIST_ENTRY(head, vbdisp_t, entry) : NULL;
+    if(iter)
+        IDispatchEx_AddRef(&iter->IDispatchEx_iface);
+    while(iter) {
+        run_terminator(iter, TRUE);
+        head = list_next(&ctx->objects, &iter->entry);
+        iter2 = head ? LIST_ENTRY(head, vbdisp_t, entry) : NULL;
+        if(iter2)
+            IDispatchEx_AddRef(&iter2->IDispatchEx_iface);
+        IDispatchEx_Release(&iter->IDispatchEx_iface);
+        iter = iter2;
+    }
+#else
     LIST_FOR_EACH_ENTRY_SAFE(iter, iter2, &ctx->objects, vbdisp_t, entry)
         run_terminator(iter);
+#endif
 
     while(!list_empty(&ctx->objects)) {
         iter = LIST_ENTRY(list_head(&ctx->objects), vbdisp_t, entry);
@@ -2764,6 +2801,9 @@ void collect_objects(script_ctx_t *ctx)
         list_init(&iter->entry);
         IDispatchEx_Release(&iter->IDispatchEx_iface);
     }
+#ifdef __LIBERNT__
+    ctx->releasing_objects = FALSE;
+#endif
 }
 
 HRESULT disp_get_id(IDispatch *disp, BSTR name, vbdisp_invoke_type_t invoke_type, BOOL search_private, DISPID *id)

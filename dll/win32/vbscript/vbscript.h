@@ -268,6 +268,9 @@ struct _script_ctx_t {
     unsigned error_loc_offset;
 
     struct list objects;
+#ifdef __LIBERNT__
+    BOOL releasing_objects;
+#endif
     struct list code_list;
     struct list named_items;
 
