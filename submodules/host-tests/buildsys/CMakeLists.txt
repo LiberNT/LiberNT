@@ -87,3 +87,11 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
+
+if(BUILDSYS_NINJA AND NOT CMAKE_HOST_WIN32)
+    add_test(NAME buildsys.idl_header_dependency
+        COMMAND ${CMAKE_COMMAND} -DSUPPORT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/widl-support.cmake
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/idl-header-dependency -DNINJA=${BUILDSYS_NINJA}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/idl_header_dependency.cmake)
+    set_tests_properties(buildsys.idl_header_dependency PROPERTIES TIMEOUT 60)
+endif()

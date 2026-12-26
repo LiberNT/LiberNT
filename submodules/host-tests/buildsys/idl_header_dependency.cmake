@@ -1,0 +1,86 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Incremental builds generate RPC stubs again when a file their IDL file includes changes, and only then
+# COPYRIGHT:   Copyright 2026 LiberNT
+#
+# cmake -DSUPPORT=<sdk/cmake/widl-support.cmake> -DWORK=<directory> -DNINJA=<ninja> -P idl_header_dependency.cmake
+
+file(REMOVE_RECURSE ${WORK}/project)
+file(WRITE ${WORK}/project/CMakeLists.txt "cmake_minimum_required(VERSION 3.17)
+project(idl_header_dependency NONE)
+set(ARCH amd64)
+set(REACTOS_SOURCE_DIR \${CMAKE_CURRENT_SOURCE_DIR})
+set(REACTOS_BINARY_DIR \${CMAKE_CURRENT_BINARY_DIR})
+include_directories(sdk/include/psdk)
+function(get_includes Out)
+    set(\${Out} \"\" PARENT_SCOPE)
+endfunction()
+function(get_defines Out)
+    set(\${Out} \"\" PARENT_SCOPE)
+endfunction()
+add_executable(native-widl IMPORTED)
+set_target_properties(native-widl PROPERTIES IMPORTED_LOCATION \${CMAKE_CURRENT_SOURCE_DIR}/widl.sh)
+include(${SUPPORT})
+add_rpc_files(client test.idl)
+add_rpc_files(server test.idl)
+add_subdirectory(sub)
+add_custom_target(stubs ALL DEPENDS \${CMAKE_CURRENT_BINARY_DIR}/test_c.c \${CMAKE_CURRENT_BINARY_DIR}/test_s.c)
+")
+file(WRITE ${WORK}/project/sub/CMakeLists.txt "add_rpc_files(client ../test.idl)
+add_custom_target(sub_stubs DEPENDS \${CMAKE_CURRENT_BINARY_DIR}/test_c.c)
+")
+file(WRITE ${WORK}/project/test.idl "#include \"local.h\"\n#include <system.h>\n#include \"other.idl\"\n")
+set(Included local.h sdk/include/psdk/system.h other.idl)
+set(NotIncluded unrelated.h system.h sub/local.h)
+foreach(Name ${Included} ${NotIncluded})
+    file(WRITE ${WORK}/project/${Name} "\n")
+endforeach()
+file(WRITE ${WORK}/project/widl.sh "#!/bin/sh
+while [ $# -gt 1 ]; do
+    [ \"$1\" = -o ] && echo \"$2\" >> '${WORK}/project/runs' && : > \"$2\"
+    shift
+done
+")
+execute_process(COMMAND chmod +x ${WORK}/project/widl.sh COMMAND_ERROR_IS_FATAL ANY)
+
+function(build Label Target Expected)
+    file(WRITE ${WORK}/project/runs "")
+    execute_process(COMMAND ${NINJA} -C ${WORK}/project/build ${Target} OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS ${WORK}/project/runs Runs)
+    list(LENGTH Runs Count)
+    if(Count EQUAL Expected)
+        message(STATUS "${Label}: ${Count} files generated")
+    else()
+        message(SEND_ERROR "${Label}: ${Count} files generated, expected ${Expected}")
+    endif()
+endfunction()
+
+foreach(Changed ${Included} ${NotIncluded})
+    file(REMOVE_RECURSE ${WORK}/project/build)
+    execute_process(COMMAND touch -t 202001010000 ${Included} ${NotIncluded} test.idl widl.sh
+        WORKING_DIRECTORY ${WORK}/project COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND ${CMAKE_COMMAND} -G Ninja -DCMAKE_MAKE_PROGRAM=${NINJA} -S ${WORK}/project -B ${WORK}/project/build
+        OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+    build("${Changed}: first build" stubs 4)
+    build("${Changed}: first build in sub" sub_stubs 2)
+    build("${Changed}: nothing changed" stubs 0)
+    build("${Changed}: nothing changed in sub" sub_stubs 0)
+    execute_process(COMMAND touch -t 203701010000 ${WORK}/project/${Changed} COMMAND_ERROR_IS_FATAL ANY)
+    if(Changed IN_LIST NotIncluded)
+        build("${Changed}: changed" stubs 0)
+        build("${Changed}: changed, in sub" sub_stubs 0)
+    else()
+        build("${Changed}: changed" stubs 4)
+        build("${Changed}: changed, in sub" sub_stubs 2)
+    endif()
+endforeach()
+
+file(WRITE ${WORK}/project/added.h "\n")
+file(APPEND ${WORK}/project/test.idl "#include \"added.h\"\n")
+build("test.idl: include added" stubs 4)
+build("test.idl: include added, in sub" sub_stubs 2)
+build("test.idl: nothing changed" stubs 0)
+build("test.idl: nothing changed in sub" sub_stubs 0)
+file(APPEND ${WORK}/project/added.h "\n")
+build("added.h: changed" stubs 4)
+build("added.h: changed, in sub" sub_stubs 2)
