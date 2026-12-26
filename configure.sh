@@ -27,44 +27,6 @@ lntconfig_migrate_dir() {
 			mv "$1/.lntconfig/overrides.cmake.new" "$1/.lntconfig/overrides.cmake"
 	fi
 }
-lntconfig_migrate_dir "$REACTOS_SOURCE_DIR"
-lntconfig_migrate_dir "$REACTOS_START_DIR"
-
-# RosBE installation precedence:
-#   1. ROSBE_DOCKER_ACTIVE=1 (set by `rosbe enable` from the docker bootstrap):
-#      use the rosbe-builder container, paths at /opt/rosbe/*. The output
-#      dir gets a "-docker" suffix as a reminder that this build tree only
-#      works in an `rosbe enable`-d shell.
-#   2. ~/.local/opt/rosbe (the host-installed bootstrap):
-#      use local toolchain, validate -x as before.
-#   3. Neither: print install instructions and exit.
-ROSBE_OUTPUT_SUFFIX=""
-if [ "${ROSBE_DOCKER_ACTIVE:-0}" = "1" ]; then
-	ROSBE_ROOT="/opt/rosbe"
-	ROSBE_SKIP_HOST_CHECK=1
-	ROSBE_OUTPUT_SUFFIX="-docker"
-elif [ -d "$HOME/.local/opt/rosbe/llvm" ] || [ -d "$HOME/.local/opt/rosbe/mingw-gcc" ]; then
-	ROSBE_ROOT="$HOME/.local/opt/rosbe"
-	ROSBE_SKIP_HOST_CHECK=0
-else
-	cat >&2 <<'NO_ROSBE'
-configure.sh: no RosBE installation found.
-
-Install one of:
-
-  - Local RosBE (compiles run on the host):
-      curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
-
-  - Docker RosBE (compiles run in a rootless container):
-      curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-linux-docker-bootstrap.sh | sh
-      # then open a new shell and:
-      rosbe enable
-
-Then re-run configure.sh.
-NO_ROSBE
-	exit 1
-fi
-ROSBE_LLVM_ROOT="$ROSBE_ROOT/llvm"
 
 CMAKE_GENERATOR="Ninja"
 USE_CLANG=1
@@ -94,7 +56,7 @@ usage() {
 	echo "  --no-feeds-update    Do not fetch the source feeds declared in feeds.conf;"
 	echo "                       components whose feed is not checked out are skipped"
 	echo "  -D<var>=<val>        Pass option to CMake"
-	exit 1
+	exit "${1:-1}"
 }
 
 fail() {
@@ -477,7 +439,7 @@ remember_cmake_arg() {
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--help|-h)
-			usage
+			usage 0
 			;;
 		--clang|clang|Clang)
 			USE_CLANG=1
@@ -490,11 +452,11 @@ while [ $# -gt 0 ]; do
 		-a|--arch)
 			shift
 			[ $# -gt 0 ] || fail "missing architecture after -a/--arch"
-			ARCH=$(normalize_arch "$1")
+			ARCH=$(normalize_arch "$1") || exit 1
 			USER_ARCH=1
 			;;
 		--arch=*)
-			ARCH=$(normalize_arch "${1#--arch=}")
+			ARCH=$(normalize_arch "${1#--arch=}") || exit 1
 			USER_ARCH=1
 			;;
 		--no-feeds-update)
@@ -535,6 +497,45 @@ while [ $# -gt 0 ]; do
 
 	shift
 done
+
+lntconfig_migrate_dir "$REACTOS_SOURCE_DIR"
+lntconfig_migrate_dir "$REACTOS_START_DIR"
+
+# RosBE installation precedence:
+#   1. ROSBE_DOCKER_ACTIVE=1 (set by `rosbe enable` from the docker bootstrap):
+#      use the rosbe-builder container, paths at /opt/rosbe/*. The output
+#      dir gets a "-docker" suffix as a reminder that this build tree only
+#      works in an `rosbe enable`-d shell.
+#   2. ~/.local/opt/rosbe (the host-installed bootstrap):
+#      use local toolchain, validate -x as before.
+#   3. Neither: print install instructions and exit.
+ROSBE_OUTPUT_SUFFIX=""
+if [ "${ROSBE_DOCKER_ACTIVE:-0}" = "1" ]; then
+	ROSBE_ROOT="/opt/rosbe"
+	ROSBE_SKIP_HOST_CHECK=1
+	ROSBE_OUTPUT_SUFFIX="-docker"
+elif [ -d "$HOME/.local/opt/rosbe/llvm" ] || [ -d "$HOME/.local/opt/rosbe/mingw-gcc" ]; then
+	ROSBE_ROOT="$HOME/.local/opt/rosbe"
+	ROSBE_SKIP_HOST_CHECK=0
+else
+	cat >&2 <<'NO_ROSBE'
+configure.sh: no RosBE installation found.
+
+Install one of:
+
+  - Local RosBE (compiles run on the host):
+      curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
+
+  - Docker RosBE (compiles run in a rootless container):
+      curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-linux-docker-bootstrap.sh | sh
+      # then open a new shell and:
+      rosbe enable
+
+Then re-run configure.sh.
+NO_ROSBE
+	exit 1
+fi
+ROSBE_LLVM_ROOT="$ROSBE_ROOT/llvm"
 
 # When configure.sh is launched from an existing output tree, use that tree's
 # identity as the default. Command-line target flags still win. No source-wide
