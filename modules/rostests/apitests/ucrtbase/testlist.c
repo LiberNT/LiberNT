@@ -376,6 +376,18 @@ extern void func_wstring_copy(void);
 extern void func_string_duplicate(void);
 extern void func_string_set(void);
 extern void func_wstring_set(void);
+extern void func_mbstring_context_class(void);
+extern void func_mbstring_locale_search(void);
+extern void func_mbstring_span_dup(void);
+extern void func_mbstring_direct(void);
+extern void func_mbstring_direct_ops(void);
+extern void func_mbstring_plainjis(void);
+extern void func_mbstring_context_class_child(void);
+extern void func_mbstring_direct_child(void);
+extern void func_mbstring_direct_ops_child(void);
+extern void func_mbstring_locale_search_child(void);
+extern void func_mbstring_span_dup_child(void);
+extern void func_mbstring_plainjis_child(void);
 extern void func_mbstring_length(void);
 extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
@@ -844,6 +856,18 @@ const struct test winetest_testlist[] =
     { "string_duplicate", func_string_duplicate },
     { "string_set", func_string_set },
     { "wstring_set", func_wstring_set },
+    { "mbstring_context_class", func_mbstring_context_class },
+    { "mbstring_locale_search", func_mbstring_locale_search },
+    { "mbstring_span_dup", func_mbstring_span_dup },
+    { "mbstring_direct", func_mbstring_direct },
+    { "mbstring_direct_ops", func_mbstring_direct_ops },
+    { "mbstring_plainjis", func_mbstring_plainjis },
+    { "mbstring_context_class_child", func_mbstring_context_class_child },
+    { "mbstring_direct_child", func_mbstring_direct_child },
+    { "mbstring_direct_ops_child", func_mbstring_direct_ops_child },
+    { "mbstring_locale_search_child", func_mbstring_locale_search_child },
+    { "mbstring_span_dup_child", func_mbstring_span_dup_child },
+    { "mbstring_plainjis_child", func_mbstring_plainjis_child },
     { "mbstring_length", func_mbstring_length },
     { "mbstring_span", func_mbstring_span },
     { "mbstring_fill", func_mbstring_fill },
