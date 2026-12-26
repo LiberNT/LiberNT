@@ -3569,6 +3569,31 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER:
+            /* Registered I/O is not implemented. A well-formed WSAID_MULTIPLE_RIO
+             * query must not fall through to the helper, whose WSAEINVAL makes
+             * loaders that tolerate a missing optional extension (ctl::ctSocketExtensions
+             * in Microsoft ctsTraffic, wil::socket_extension_function_table_t) fail
+             * instead: they accept exactly WSAEOPNOTSUPP, the documented error for an
+             * unsupported operation. Malformed or foreign queries keep the legacy
+             * behavior: the helper has no case for this ioctl at all, so its answer
+             * for them is exactly the WSAEINVAL written here. The answer is unfolded
+             * rather than chained through default so this case can sit ahead of
+             * SIO_TCP_INITIAL_RTO, whose own deliberate fall-through must reach the
+             * helper below untouched. */
+            if (lpvInBuffer != NULL &&
+                cbInBuffer >= sizeof(GUID))
+            {
+                GUID MultipleRioGUID = WSAID_MULTIPLE_RIO;
+
+                if (IsEqualGUID(&MultipleRioGUID, lpvInBuffer))
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+            }
+            Errno = WSAEINVAL;
+            break;
         case SIO_TCP_INITIAL_RTO:
             if (Socket->SharedData->SocketType == SOCK_STREAM &&
                 (Socket->SharedData->State == SocketConnected ||
