@@ -134,6 +134,7 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
             HeadED->Type == OHCI_STATIC_ED_TYPE_BULK)
         {
             ED->HwED.NextED = READ_REGISTER_ULONG(HeadED->pNextED);
+            KeMemoryBarrier();
             WRITE_REGISTER_ULONG(HeadED->pNextED, ED->PhysicalAddress);
         }
         else if (HeadED->Type == OHCI_STATIC_ED_TYPE_INTERRUPT)
@@ -1800,7 +1801,7 @@ OHCI_GetEndpointState(IN PVOID ohciExtension,
 
     ED = OhciEndpoint->HcdED;
 
-    if (ED->Flags & OHCI_HCD_TD_FLAG_NOT_ACCESSED)
+    if (ED->Flags & OHCI_HCD_ED_FLAG_NOT_ACCESSED)
         return USBPORT_ENDPOINT_REMOVE;
 
     if (ED->HwED.EndpointControl.sKip)
@@ -1882,6 +1883,7 @@ OHCI_SetEndpointState(IN PVOID ohciExtension,
         case USBPORT_ENDPOINT_REMOVE:
             ED->HwED.EndpointControl.sKip = 1;
             ED->Flags |= OHCI_HCD_ED_FLAG_NOT_ACCESSED;
+            KeMemoryBarrier();
             OHCI_RemoveEndpointFromSchedule(OhciEndpoint);
             break;
 
