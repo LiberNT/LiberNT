@@ -306,6 +306,8 @@ QueryIdleAndSystemKernelTime(
     {
         if (Info->UniqueProcessId == NULL)
         {
+            ok(Info->UserTime.QuadPart == 0, "Idle process charged %I64d in user mode\n",
+               Info->UserTime.QuadPart);
             *IdleTime = Info->KernelTime.QuadPart;
             Found |= 1;
         }

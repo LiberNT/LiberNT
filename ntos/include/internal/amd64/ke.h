@@ -273,6 +273,8 @@ KiUserTrap(
     return (BOOLEAN)((TrapFrame->SegCs & MODE_MASK) != 0);
 }
 
+#define KiIsUserModeTrap(TrapFrame) KiUserTrap(TrapFrame)
+
 FORCEINLINE
 PKEXCEPTION_FRAME
 KiEnterServiceException(

@@ -801,6 +801,9 @@ extern VOID __cdecl ReadBatch(VOID);
 
 #include "trap_x.h"
 
+#define KiIsUserModeTrap(TrapFrame) \
+    (KiUserTrap(TrapFrame) || ((TrapFrame)->EFlags & EFLAGS_V86_MASK) != 0)
+
 FORCEINLINE
 PFX_SAVE_AREA
 KiGetThreadNpxArea(IN PKTHREAD Thread)
