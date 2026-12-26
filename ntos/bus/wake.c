@@ -6,6 +6,7 @@
  */
 
 #include "bus.h"
+#include "port.h"
 
 #define BUS_PMC_D1          0x0200
 #define BUS_PMC_D2          0x0400
@@ -29,17 +30,6 @@ static KMUTEX LbpWakeSetup;
 
 static WORKER_THREAD_ROUTINE LbpWakeWorker, LbpWaitWorker;
 static DRIVER_CANCEL LbpCancelWake;
-
-typedef struct _BUS_PME_PORT
-{
-    LIST_ENTRY Link;
-    PBUS_DEVICE Device;
-    PKINTERRUPT Interrupt;
-    KDPC Dpc;
-    ULONG Bitmap;
-    UCHAR FirstBus, LastBus;
-    BOOLEAN Collector, Powered, Enabled;
-} BUS_PME_PORT;
 
 static LIST_ENTRY LbpPmePorts = {&LbpPmePorts, &LbpPmePorts};
 static SYSTEM_POWER_STATE LbpPmeSleep;
@@ -66,6 +56,29 @@ LbpUnlockPme(KIRQL Irql)
     KeLowerIrql(Irql);
 }
 
+VOID
+LbpReferencePort(BUS_PME_PORT *Port)
+{
+    LONG Count = InterlockedIncrement(&Port->References);
+
+    ASSERT(Count > 1);
+    UNREFERENCED_PARAMETER(Count);
+}
+
+VOID
+LbpReleasePort(BUS_PME_PORT *Port)
+{
+    LONG Count = InterlockedDecrement(&Port->References);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Count >= 0);
+    if (!Count)
+    {
+        ObDereferenceObject(Port->Device->Self);
+        ExFreePoolWithTag(Port, BUS_TAG);
+    }
+}
+
 static USHORT
 LbpRequester(PBUS_DEVICE Device)
 {
@@ -77,7 +90,7 @@ LbpPmeBelow(BUS_PME_PORT *Port, PBUS_DEVICE Device)
 {
     PBUS_DEVICE Root = Port->Device;
 
-    if (!Device->NativePme || !Device->Wake.Pmcsr || Device->Segment != Root->Segment)
+    if (Port->Downstream || !Device->NativePme || !Device->Wake.Pmcsr || Device->Segment != Root->Segment)
         return FALSE;
     if (Device == Root)
         return TRUE;
@@ -127,7 +140,7 @@ LbpUpdatePort(BUS_PME_PORT *Port, BOOLEAN Restore)
     BOOLEAN Enable = LbpPmeSleep == PowerSystemUnspecified;
 
     ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
-    if (!Port->Powered)
+    if (!Port->Powered || Port->Downstream)
         return;
     for (Link = LbpArmed.Flink; !Enable && Link != &LbpArmed; Link = Link->Flink)
     {
@@ -169,13 +182,19 @@ LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered)
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
     ASSERT(Port != NULL);
     ASSERT(Port->Device == Device);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Powered && Port->Caps.HotPlugCapable)
+        LbpPowerSlot(Port, FALSE);
     Irql = LbpLockPme();
     if (!Powered && Port->Enabled)
         LbpPmeControl(Port, FALSE);
     Port->Powered = Powered;
     if (Powered)
         LbpUpdatePort(Port, TRUE);
+    Powered = Powered && !Port->Sleeping;
     LbpUnlockPme(Irql);
+    if (Powered && Port->Caps.HotPlugCapable)
+        LbpPowerSlot(Port, TRUE);
 }
 
 static VOID NTAPI
@@ -186,6 +205,10 @@ LbpPmeDpc(PKDPC Dpc, PVOID Context, PVOID First, PVOID Second)
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT(Dpc == &Port->Dpc);
+    if (Port->Caps.HotPlugCapable)
+        LbpQueueSlot(Port);
+    if (Port->Downstream)
+        return;
     KeAcquireSpinLockAtDpcLevel(&LbpWakeLock);
     for (Link = LbpArmed.Flink; Link != &LbpArmed; Link = Link->Flink)
     {
@@ -242,6 +265,10 @@ LbpPmeInterrupt(PKINTERRUPT Interrupt, PVOID Context)
     ULONG I;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    if (Port->Caps.HotPlugCapable)
+        Handled = LbpSlotInterrupt(Port);
+    if (Port->Downstream)
+        return Handled;
     Ack.PMEStatus = 1;
     for (I = 0; I < 32; ++I)
     {
@@ -340,7 +367,8 @@ LbpPmeVector(BUS_PME_PORT *Port, PCM_PARTIAL_RESOURCE_LIST List, ULONG Number)
         Level = (KIRQL)Item->u.Interrupt.Level;
         Mode = (Item->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched : LevelSensitive;
         Irql = LbpLockPme();
-        LbpPmeControl(Port, FALSE);
+        if (!Port->Downstream)
+            LbpPmeControl(Port, FALSE);
         LbpUnlockPme(Irql);
         return IoConnectInterrupt(&Port->Interrupt, LbpPmeInterrupt, Port, NULL, Vector, Level, Level, Mode, Shared, Item->u.Interrupt.Affinity, FALSE);
     }
@@ -367,6 +395,10 @@ LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated)
         return;
     Port->Device = Device;
     Port->Collector = Kind.DeviceType == PciExpressRootComplexEventCollector;
+    Port->Downstream = Kind.DeviceType == PciExpressDownstreamSwitchPort;
+    Port->Caps = Device->Messages.Slot;
+    if (Port->Caps.HotPlugCapable)
+        LbpInitializeSlot(Port);
     if (Port->Collector)
         LbpCollectorFunctions(Port);
     KeInitializeDpc(&Port->Dpc, LbpPmeDpc, Port);
@@ -377,12 +409,14 @@ LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated)
         ExFreePoolWithTag(Port, BUS_TAG);
         return;
     }
+    ObReferenceObject(Device->Self);
+    Port->References = 1;
     Device->Pme = Port;
     Irql = LbpLockPme();
     InsertTailList(&LbpPmePorts, &Port->Link);
-    Port->Powered = TRUE;
-    LbpUpdatePort(Port, TRUE);
+    Port->Sleeping = LbpPmeSleep != PowerSystemUnspecified;
     LbpUnlockPme(Irql);
+    LbpPowerPme(Device, TRUE);
 }
 
 static VOID
@@ -394,8 +428,8 @@ LbpDisconnectPme(PBUS_DEVICE Device)
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
-    KeAcquireSpinLock(&LbpWakeLock, &Irql);
     LbpPowerPme(Device, FALSE);
+    KeAcquireSpinLock(&LbpWakeLock, &Irql);
     Level = LbpLockPme();
     RemoveEntryList(&Port->Link);
     LbpUnlockPme(Level);
@@ -408,10 +442,17 @@ LbpDisconnectPme(PBUS_DEVICE Device)
     }
     KeReleaseSpinLock(&LbpWakeLock, Irql);
     IoDisconnectInterrupt(Port->Interrupt);
+    if (Port->Caps.HotPlugCapable)
+    {
+        WriteRelease(&Device->NativeSlot, FALSE);
+        Device->SlotBlocked = FALSE;
+        KeCancelTimer(&Port->Timer);
+        KeRemoveQueueDpc(&Port->ButtonDpc);
+    }
     KeRemoveQueueDpc(&Port->Dpc);
     KeFlushQueuedDpcs();
     Device->Pme = NULL;
-    ExFreePoolWithTag(Port, BUS_TAG);
+    LbpReleasePort(Port);
 }
 
 VOID
@@ -1172,10 +1213,38 @@ static VOID
 LbpSleepPme(SYSTEM_POWER_STATE State)
 {
     PBUS_DEVICE Device;
+    BOOLEAN Sleeping = State != PowerSystemUnspecified;
     KIRQL Irql = LbpLockPme();
 
     LbpUpdatePorts(NULL, State);
-    LbpUnlockPme(Irql);
+    for (;;)
+    {
+        PLIST_ENTRY Link;
+        BUS_PME_PORT *Port = NULL;
+
+        for (Link = LbpPmePorts.Flink; Link != &LbpPmePorts; Link = Link->Flink)
+        {
+            BUS_PME_PORT *Next = CONTAINING_RECORD(Link, BUS_PME_PORT, Link);
+
+            if (Next->Caps.HotPlugCapable && Next->Sleeping != Sleeping)
+            {
+                Port = Next;
+                Port->Sleeping = Sleeping;
+                LbpReferencePort(Port);
+                break;
+            }
+        }
+        LbpUnlockPme(Irql);
+        if (!Port)
+            break;
+        Device = Port->Device;
+        KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+        if (Device->Pme == Port && Port->Powered && (Sleeping || !Device->Idle.Saved))
+            LbpPowerSlot(Port, !Sleeping);
+        KeReleaseMutex(&Device->Lock, FALSE);
+        LbpReleasePort(Port);
+        Irql = LbpLockPme();
+    }
     for (Device = LbpNextArmed(NULL); Device; Device = LbpNextArmed(Device))
     {
         if (!Device->Wake.Pmcsr)

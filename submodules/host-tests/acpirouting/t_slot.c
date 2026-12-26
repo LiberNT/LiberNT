@@ -102,6 +102,7 @@ main(void)
     Physical[1].Flags = 0;
     Pci.Physical = Host->Self;
     Behind.Physical = Port->Self;
+    KeInitializeMutex(&Behind.Lock, 0);
 
     for (ULONG I = 1; I < 8; ++I)
         if (Devices[I].Pci)
@@ -145,14 +146,29 @@ main(void)
     CheckNotify("\\_SB.PCI0.PORT.CARD", 3, NULL, NULL);
     Card->Missing = FALSE;
 
+    Card->Bridge = Port;
+    Port->Messages.Slot.PowerControllerPresent = TRUE;
+    WriteRelease(&Port->NativeSlot, TRUE);
+    LbpReadSlot(Card);
+    CheckNotify("\\_SB.PCI0.PORT.CARD", 1, NULL, NULL);
+    CheckNotify("\\_SB.PCI0.PORT.CARD", 3, NULL, NULL);
+    CheckNotify("\\_SB.PCI0.PORT", 0, NULL, NULL);
+    CheckNotify("\\_SB.PCI0.DOCK", 0, Host, NULL);
+    WriteRelease(&Port->NativeSlot, FALSE);
+    Card->NativeEject = FALSE;
+    Card->Bridge = NULL;
+
     /* Off the bus, with the bus told to look; still there although the method ran; still there for the firmware */
     Lists = 0;
     Gone = TRUE;
     HOST_CHECK(LbpEject(Card) == STATUS_SUCCESS && Ejected() == 0x101 && Lists == 1 && Listed == Port->Self);
+    HOST_CHECK(Card->Absent && !Card->Missing);
+    Card->Absent = FALSE;
     Gone = FALSE;
     HOST_CHECK(LbpEject(Card) == STATUS_UNSUCCESSFUL && Ejected() == 0x101 && Lists == 2);
     Gone = TRUE;
     HOST_CHECK(LbpEject(Keep) == STATUS_UNSUCCESSFUL && Ejected() == 0x201 && Lists == 3);
+    HOST_CHECK(!Card->Absent && !Keep->Absent);
     HOST_CHECK(!Checks);
     HOST_CHECK(LbpEject(Bays) == STATUS_SUCCESS && Ejected() == 0x301 && Lists == 3 && Checks == 1);
     HOST_CHECK(!LbpAmlOwned());

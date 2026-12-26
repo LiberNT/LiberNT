@@ -82,16 +82,14 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
         return;
 
     Osc->Evaluated = TRUE;
-    /* TODO: Support bit 1 needs active state power management. */
-    /* TODO: Support bit 2 needs clock power management. */
     /* TODO: Support bit 3 needs configuration access to every segment. */
+    /* TODO: Some firmware withholds hot plug until we manage ASPM and clock PM and can set support bits 1 and 2. */
     Osc->SupportSet = HAL_ACPI_OSC_SUPPORT_EXTENDED_CONFIG | HAL_ACPI_OSC_SUPPORT_MSI;
-    /* TODO: Control bit 0 needs native PCIe hot plug. */
     /* TODO: Control bit 1 needs the standard hot plug controller. */
     /* TODO: Control bit 3 needs advanced error reporting. */
     /* TODO: Control bit 5 needs latency tolerance reporting. */
     /* TODO: Control bit 7 needs downstream port containment. */
-    Osc->ControlRequest = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP | HAL_ACPI_OSC_CONTROL_NATIVE_PME;
+    Osc->ControlRequest = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP | HAL_ACPI_OSC_CONTROL_NATIVE_PME | HAL_ACPI_OSC_CONTROL_NATIVE_HOTPLUG;
     Words[0] = OSC_QUERY;
     Words[1] = Osc->SupportSet;
     Words[2] = Osc->ControlRequest;
@@ -101,14 +99,15 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
         Osc->StatusFlags = Words[0];
         return;
     }
-    Osc->ControlRequest &= Words[2];
+    if ((Words[2] & Osc->ControlRequest) != Osc->ControlRequest)
+        Osc->ControlRequest = 0;
     Words[0] = 0;
     Words[1] = Osc->SupportSet;
     Words[2] = Osc->ControlRequest;
     Osc->Failed = !LbpCallOsc(Context, Method, &Id, RTL_NUMBER_OF(Words), Words);
     Osc->StatusFlags = Words[0];
-    if (!Osc->Failed)
-        Osc->ControlGranted = Words[2] & Osc->ControlRequest;
+    if (!Osc->Failed && (Words[2] & Osc->ControlRequest) == Osc->ControlRequest)
+        Osc->ControlGranted = Osc->ControlRequest;
     ASSERT(!(Osc->ControlGranted & ~Osc->ControlRequest));
     ASSERT(!Osc->Failed || !Osc->ControlGranted);
 }

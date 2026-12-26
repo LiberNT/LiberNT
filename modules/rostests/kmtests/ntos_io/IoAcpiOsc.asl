@@ -9,14 +9,44 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
 {
     Scope (\_SB)
     {
-        Name (OLOG, Buffer (476) {})
+        Name (OLOG, Buffer (680) {})
         Name (OPHS, Zero)
         Method (_INI) { OPHS = One }
         Device (OSCT)
         {
             Name (_HID, "LNTO0001")
-            Method (OSLG) { Return (OLOG) }
-            Method (_INI) { OPHS = 2 }
+            Method (OSLG)
+            {
+#ifdef PLUG_TEST
+#ifdef REPLUG_TEST
+                OLOG[1] = 3
+#else
+                OLOG[1] = 2
+#endif
+#endif
+                Return (OLOG)
+            }
+            Method (_INI)
+            {
+                OPHS = 2
+#ifdef NATIVE_SLOT
+                OLOG[2] = One
+#endif
+#ifdef FIRMWARE_SLOT
+                OLOG[2] = 2
+#endif
+            }
+#ifdef PLUG_TEST
+            OperationRegion (DREG, SystemIO, 0x505, 1)
+            Field (DREG, ByteAcc, NoLock, Preserve) { DBUG, 8 }
+            Name (NUMB, Zero)
+            Method (STEP, 0, Serialized)
+            {
+                NUMB++
+                DBUG = NUMB
+                Return (OLOG)
+            }
+#endif
         }
 
         Method (OSAV, 5, Serialized)
@@ -50,6 +80,9 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
                     CTRL = CDW3
                     If (Arg4 == 2 && CDW3) { CDW3 = Zero CDW1 |= 0x10 }
                     If (Arg4 == 3) { CDW1 |= 2 }
+                    If (Arg4 == 7) { CDW3 &= 0x14 CDW1 |= 0x10 }
+                    If (Arg4 == 8) { CDW3 &= 0x11 CDW1 |= 0x10 }
+                    If (Arg4 == 9) { CDW3 &= 0x05 CDW1 |= 0x10 }
                     If (Arg4 == 5) { If (CDW3 != (CDW3 & 0x15)) { CDW3 &= 0x15 CDW1 |= 0x10 } }
                 }
             }
@@ -150,6 +183,51 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
                 Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xC5, 0xC5, 0, 1) })
             }
             Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 5)) }
+        }
+
+        Device (ORB7)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xC7)
+            Name (_BBN, 0xC7)
+            Method (_INI) { OMRK (7, One) }
+            Method (_CRS)
+            {
+                OMRK (7, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xC7, 0xC7, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 7)) }
+        }
+
+        Device (ORB8)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xC8)
+            Name (_BBN, 0xC8)
+            Method (_INI) { OMRK (8, One) }
+            Method (_CRS)
+            {
+                OMRK (8, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xC8, 0xC8, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 8)) }
+        }
+
+        Device (ORB9)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xC9)
+            Name (_BBN, 0xC9)
+            Method (_INI) { OMRK (9, One) }
+            Method (_CRS)
+            {
+                OMRK (9, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xC9, 0xC9, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 9)) }
         }
 
         Device (ORB6)

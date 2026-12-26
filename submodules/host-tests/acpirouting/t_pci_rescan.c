@@ -11,6 +11,7 @@
 #include <hostrt.h>
 #include "memio.h"
 #include "rescan_bus.h"
+#include "empty_slot.h"
 
 #define BUS 3
 #define DECODES (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE)
@@ -31,6 +32,14 @@ static BUS_DEVICE Bus, Bridge;
 static DEVICE_OBJECT BusObject;
 static ULONG Writes, Deleted, Asked, References;
 static BOOLEAN Awake;
+static ULONG Retries, Delays;
+
+VOID
+LbpWaitForFunction(ULONG Milliseconds)
+{
+    HOST_CHECK(Milliseconds == 10 && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ++Delays;
+}
 
 static FUNCTION *
 Find(ULONG Slot)
@@ -60,6 +69,12 @@ HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
     {
         Function->LoseBusRead = FALSE;
         return 0;
+    }
+    if (Number == BUS && !Slot && !Offset && Length == sizeof(ULONG) && Retries)
+    {
+        --Retries;
+        *(PULONG)Buffer = 0xffff0001;
+        return Length;
     }
     if (Function && Function->Present)
         memcpy(Buffer, (PUCHAR)&Function->Config + Offset, Length);
@@ -346,6 +361,46 @@ TestPort(PCI_EXPRESS_DEVICE_TYPE Type)
     Plug(0, 7, ID(2));
     HOST_CHECK(Relations() == ((1ULL << 56) | 0x81));
     HOST_CHECK(Child(7, 0, FALSE) != Child(0, 0, FALSE));
+    StopBus();
+}
+
+static VOID
+TestSlotBounce(VOID)
+{
+    PBUS_DEVICE Old;
+
+    StartBus();
+    Plug(0, 0, ID(1));
+    Discover();
+    HOST_CHECK(Relations() == 1);
+    Old = Child(0, 0, FALSE);
+    Bus.Lock.OwnerThread = KeGetCurrentThread();
+    LbpEmptySlot(&Bus);
+    Bus.Lock.OwnerThread = NULL;
+    HOST_CHECK(Old && Old->Absent && !Old->Missing);
+    HOST_CHECK(!Relations() && Old->Missing && Bus.Rescan);
+    Remove(Old);
+    HOST_CHECK(Asked == 1 && Deleted == 1 && !Bus.Rescan);
+    HOST_CHECK(Relations() == 1 && Child(0, 0, FALSE));
+    StopBus();
+
+    StartBus();
+    Plug(0, 0, ID(1));
+    Discover();
+    Bus.Lock.OwnerThread = KeGetCurrentThread();
+    LbpEmptySlot(&Bus);
+    Bus.Lock.OwnerThread = NULL;
+    HOST_CHECK(Deleted == 1 && IsListEmpty(&Bus.Children));
+    Bridge.SlotBlocked = TRUE;
+    HOST_CHECK(!Relations());
+    WriteRelease(&Bridge.NativeSlot, TRUE);
+    Discover();
+    HOST_CHECK(IsListEmpty(&Bus.Children));
+    Bridge.SlotBlocked = FALSE;
+    Retries = 3;
+    HOST_CHECK(Relations() == 1);
+    HOST_CHECK(!Retries && Delays == 3);
+    Retries = Delays = 0;
     StopBus();
 }
 
@@ -1398,6 +1453,7 @@ main(void)
     TestPort(PciExpressDownstreamSwitchPort);
     TestPort(PciExpressToPciXBridge);
     TestPlug();
+    TestSlotBounce();
     TestSilence();
     TestBroken();
     TestOffer();

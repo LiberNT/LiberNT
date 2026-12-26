@@ -72,6 +72,9 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "FAULTDEV", 1)
                 If (MODE == 2) { STAT |= 2 }
                 If (MODE == 3) { Return (Buffer (8) {}) }
                 If (MODE == 12 && (STAT & One)) { CTRL &= 0x10 STAT |= 0x10 }
+                If (MODE == 13 && (STAT & One)) { CTRL &= 0x14 STAT |= 0x10 }
+                If (MODE == 14 && (STAT & One)) { CTRL &= 0x11 STAT |= 0x10 }
+                If (MODE == 15 && (STAT & One)) { CTRL &= 0x05 STAT |= 0x10 }
                 If (!(STAT & One))
                 {
                     If (MODE == 4) { STAT |= 4 }
@@ -81,6 +84,7 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "FAULTDEV", 1)
                     If (MODE == 8) { CTRL = Zero STAT |= 0x10 }
                     If (MODE == 9) { CTRL = Ones }
                     If (MODE == 10) { Return (Buffer (16) {}) }
+                    If (MODE == 16) { CTRL &= 0x14 STAT |= 0x10 }
                     If (MODE == 11) { CTRL &= 0x10 STAT |= 0x10 }
                 }
                 Return (Arg3)

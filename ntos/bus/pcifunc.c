@@ -6,6 +6,7 @@
  */
 
 #include "bus.h"
+#include "port.h"
 #include <wdmguid.h>
 
 #define PCI_DECODES             (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)
@@ -43,6 +44,29 @@ LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed)
     KeReleaseMutex(&LbpPciBusLock, FALSE);
     if (!Listed)
         InitializeListHead(&Bus->Link);
+}
+
+PBUS_DEVICE
+LbpReferenceSlotBus(PBUS_DEVICE Device)
+{
+    PBUS_DEVICE Found = NULL;
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    ASSERT(Device->Lock.OwnerThread != KeGetCurrentThread());
+    KeWaitForSingleObject(&LbpPciBusLock, Executive, KernelMode, FALSE, NULL);
+    for (Link = LbpPciBuses.Flink; Link != &LbpPciBuses; Link = Link->Flink)
+    {
+        PBUS_DEVICE Bus = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        if (Bus->Bridge == Device && NT_SUCCESS(IoAcquireRemoveLock(&Bus->RemoveLock, Device)))
+        {
+            Found = Bus;
+            break;
+        }
+    }
+    KeReleaseMutex(&LbpPciBusLock, FALSE);
+    return Found;
 }
 
 /* A function without a driver that put it to sleep is awake; its lock is held */
@@ -164,6 +188,37 @@ LbpExpressType(PBUS_DEVICE Device, PUSHORT Offset)
         !LbpConfig(Device, *Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
         return MAXUCHAR;
     return Kind.DeviceType;
+}
+
+VOID
+LbpPublishExpressType(PBUS_DEVICE Device)
+{
+    /* pciprop.h assigns different numbers to PCIe functions operating as PCI. */
+    static const DEVPROPKEY DEVPKEY_PciDevice_DeviceType = {{0x3ab22e31, 0x8264, 0x4b4e, {0x9a, 0xf5, 0xa8, 0xd2, 0xd8, 0xe3, 0x3e, 0x62}}, 1};
+    static const UCHAR Types[] =
+    {
+        [PciExpressEndpoint] = 2,
+        [PciExpressLegacyEndpoint] = 3,
+        [PciExpressRootPort] = 8,
+        [PciExpressUpstreamSwitchPort] = 9,
+        [PciExpressDownstreamSwitchPort] = 10,
+        [PciExpressToPciXBridge] = 11,
+        [PciXToExpressBridge] = 12,
+        [PciExpressRootComplexIntegratedEndpoint] = 4,
+        [PciExpressRootComplexEventCollector] = 14
+    };
+    UCHAR Kind = Device->Wake.ExpressType;
+    ULONG Type;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    if (Kind >= RTL_NUMBER_OF(Types) || !Types[Kind] || !PsIsSystemThread(PsGetCurrentThread()))
+        return;
+    Type = Device->NativeExpress ? Types[Kind] : PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE ? 13 : 5;
+    Status = IoSetDevicePropertyData(Device->Self, &DEVPKEY_PciDevice_DeviceType, LOCALE_NEUTRAL, 0, DEVPROP_TYPE_UINT32, sizeof(Type), &Type);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("PCI: cannot publish device type for %02lx:%lx, 0x%08lx\n", Device->BusNumber, Device->Address, Status);
 }
 
 static BOOLEAN

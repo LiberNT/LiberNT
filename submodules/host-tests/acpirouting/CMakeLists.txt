@@ -265,9 +265,10 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${REACTOS_HOS
     FUNCTIONS PnpDetermineResourceListSize IopIsResourceListValid IopDetectResourceConflict IoReportResourceUsage IoReportResourceForDetection)
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h SOURCE ${BUS_DIR}/slot.c FUNCTIONS LbpEmptySlot)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelations LbpResources LbpQueryResources)
 host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -317,6 +318,8 @@ if(ACPI_IASL)
     host_c_test(NAME acpi.pme SOURCE t_pme.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h ${WAKE_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${WAKE_AML}.aml\"")
+
+    add_test(NAME acpi.hotplug COMMAND acpi_pme hotplug)
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/slot_integer.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpInteger)
     set(SLOT_AML ${CMAKE_CURRENT_BINARY_DIR}/slot)

@@ -7,6 +7,11 @@
 
 #include <kmt_test.h>
 #include <acpiioct.h>
+#include <wdmguid.h>
+#include <initguid.h>
+#include <usbiodef.h>
+
+#define OSC_SCOPES 10
 
 #define NDEBUG
 #include <debug.h>
@@ -24,18 +29,18 @@ typedef struct
 } OSC_LOG;
 
 static BOOLEAN
-ReadLog(PDEVICE_OBJECT Device, OSC_LOG *Log)
+ReadLog(PDEVICE_OBJECT Device, OSC_LOG *Log, BOOLEAN Step)
 {
     ACPI_EVAL_INPUT_BUFFER Input;
-    UCHAR Buffer[640];
+    UCHAR Buffer[768];
     PACPI_EVAL_OUTPUT_BUFFER Output = (PVOID)Buffer;
-    IO_STATUS_BLOCK IoStatus;
+    IO_STATUS_BLOCK IoStatus = {0};
     KEVENT Event;
     NTSTATUS Status;
     PIRP Irp;
 
     Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
-    RtlCopyMemory(Input.MethodName, "OSLG", 4);
+    RtlCopyMemory(Input.MethodName, Step ? "STEP" : "OSLG", 4);
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoBuildDeviceIoControlRequest(IOCTL_ACPI_EVAL_METHOD, Device, &Input, sizeof(Input), Buffer, sizeof(Buffer), FALSE, &Event, &IoStatus);
     if (!Irp)
@@ -46,11 +51,11 @@ ReadLog(PDEVICE_OBJECT Device, OSC_LOG *Log)
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
     }
-    if (Status != STATUS_SUCCESS || IoStatus.Information < FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument[0].Data) + 7 * sizeof(*Log) ||
+    if (Status != STATUS_SUCCESS || IoStatus.Information < FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument[0].Data) + OSC_SCOPES * sizeof(*Log) ||
         Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count != 1 ||
-        Output->Argument[0].Type != ACPI_METHOD_ARGUMENT_BUFFER || Output->Argument[0].DataLength != 7 * sizeof(*Log))
+        Output->Argument[0].Type != ACPI_METHOD_ARGUMENT_BUFFER || Output->Argument[0].DataLength != OSC_SCOPES * sizeof(*Log))
         return FALSE;
-    RtlCopyMemory(Log, Output->Argument[0].Data, 7 * sizeof(*Log));
+    RtlCopyMemory(Log, Output->Argument[0].Data, OSC_SCOPES * sizeof(*Log));
     return TRUE;
 }
 
@@ -83,8 +88,8 @@ ReadPort(PDEVICE_OBJECT Device, PPCI_COMMON_CONFIG Config)
     return NT_SUCCESS(Status) && IoStatus.Information == sizeof(*Config);
 }
 
-static VOID
-CheckRootControl(VOID)
+static BOOLEAN
+CheckRootControl(UCHAR Mode, BOOLEAN Present)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
     PDRIVER_OBJECT Driver;
@@ -92,11 +97,11 @@ CheckRootControl(VOID)
     PCI_COMMON_CONFIG Config = {0};
     ULONG Bus, Address, Count = 0, Size, I, J, At;
     NTSTATUS Status;
-    BOOLEAN Seen = FALSE;
+    BOOLEAN Seen = FALSE, Ready = FALSE;
 
     Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
     if (skip(NT_SUCCESS(Status), "PCI driver status %lx\n", Status))
-        return;
+        return FALSE;
     IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
     Size = (Count + 16) * sizeof(*List);
     List = (PDEVICE_OBJECT *)ExAllocatePoolWithTag(NonPagedPool, Size, 'csOK');
@@ -130,7 +135,20 @@ CheckRootControl(VOID)
                     ok(Port->ExpressCapabilities.DeviceType == PciExpressRootPort, "Port type %u\n", Port->ExpressCapabilities.DeviceType);
                     /* QEMU's generic root port masks writes to PME Interrupt Enable. */
                     ok(!Port->RootControl.PMEInterruptEnable, "Root Control %x\n", Port->RootControl.AsUSHORT);
-                    trace("PCIe offset %lx Root Control %x\n", At, Port->RootControl.AsUSHORT);
+                    if (Mode)
+                    {
+                        ok(Port->ExpressCapabilities.SlotImplemented && Port->SlotCapabilities.HotPlugCapable, "Slot %lx\n", Port->SlotCapabilities.AsULONG);
+                        ok(Port->SlotControl.HotPlugInterruptEnable == (Mode == 1), "Interrupt enable %x\n", Port->SlotControl.AsUSHORT);
+                        ok(Port->SlotControl.PresenceDetectEnable == (Mode == 1), "Presence enable %x\n", Port->SlotControl.AsUSHORT);
+                        Ready = Port->SlotControl.HotPlugInterruptEnable == (Mode == 1) && Port->SlotControl.PresenceDetectEnable == (Mode == 1);
+                        if (Mode == 1)
+                        {
+                            ok(Port->SlotControl.AttentionButtonEnable, "Button enable %x\n", Port->SlotControl.AsUSHORT);
+                            ok(Port->SlotControl.CommandCompletedEnable, "Completion enable %x\n", Port->SlotControl.AsUSHORT);
+                            ok(Port->SlotStatus.PresenceDetectState == Present, "Presence %x\n", Port->SlotStatus.AsUSHORT);
+                            ok(Port->SlotControl.PowerControllerControl == !Present, "Power %x\n", Port->SlotControl.AsUSHORT);
+                        }
+                    }
                 }
                 else
                     ok(FALSE, "Missing PCIe capability at %lx\n", At);
@@ -140,7 +158,67 @@ CheckRootControl(VOID)
         ExFreePoolWithTag((PVOID)List, 'csOK');
     }
     ObDereferenceObject(Driver);
-    skip(Seen, "Add pcie-root-port at 00:14.0\n");
+    if (Mode)
+        ok(Seen, "No test port at 00:14.0\n");
+    else
+        skip(Seen, "Add pcie-root-port at 00:14.0\n");
+    return Ready;
+}
+
+typedef struct
+{
+    KEVENT Changed;
+    volatile LONG Arrivals, Removals;
+} SLOT_TEST;
+
+static NTSTATUS NTAPI
+SlotChanged(PVOID Notification, PVOID Context)
+{
+    PDEVICE_INTERFACE_CHANGE_NOTIFICATION Change = Notification;
+    SLOT_TEST *Test = Context;
+
+    if (IsEqualGUID(&Change->Event, &GUID_DEVICE_INTERFACE_ARRIVAL))
+        InterlockedIncrement(&Test->Arrivals);
+    else if (IsEqualGUID(&Change->Event, &GUID_DEVICE_INTERFACE_REMOVAL))
+        InterlockedIncrement(&Test->Removals);
+    else
+        return STATUS_SUCCESS;
+    KeSetEvent(&Test->Changed, IO_NO_INCREMENT, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+CheckSlotEvents(PDEVICE_OBJECT Device, OSC_LOG *Log)
+{
+    SLOT_TEST Test = {0};
+    PVOID Cookie;
+    NTSTATUS Status;
+    ULONG I, Steps = Log->Init;
+
+    KeInitializeEvent(&Test.Changed, SynchronizationEvent, FALSE);
+    Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange, 0, (PVOID)&GUID_DEVINTERFACE_USB_HOST_CONTROLLER, KmtDriverObject, SlotChanged, &Test, &Cookie);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (I = 0; I < Steps; ++I)
+    {
+        LONG Arrivals, Removals;
+
+        if (!ReadLog(Device, Log, TRUE))
+        {
+            ok(FALSE, "Cannot signal slot step %lu\n", I);
+            break;
+        }
+        KeWaitForSingleObject(&Test.Changed, Executive, KernelMode, FALSE, NULL);
+        Arrivals = InterlockedCompareExchange(&Test.Arrivals, 0, 0);
+        Removals = InterlockedCompareExchange(&Test.Removals, 0, 0);
+        ok(Arrivals == (I == 2 ? 2 : 1), "Step %lu arrivals %ld\n", I, Arrivals);
+        ok(Removals == (I == 0 ? 0 : 1), "Step %lu removals %ld\n", I, Removals);
+        if (I != 1)
+            CheckRootControl(Log->Resources, TRUE);
+    }
+    Status = IoUnregisterPlugPlayNotificationEx(Cookie);
+    ok_eq_hex(Status, STATUS_SUCCESS);
 }
 
 START_TEST(IoAcpiOsc)
@@ -148,34 +226,39 @@ START_TEST(IoAcpiOsc)
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
     PDRIVER_OBJECT Driver;
     PDEVICE_OBJECT *List;
-    static const UCHAR Calls[] = {1, 2, 2, 1, 1, 2, 0};
+    static const UCHAR Calls[] = {1, 2, 2, 1, 1, 2, 0, 2, 2, 2};
     ULONG Count = 0, Size, I, J, Support, Control;
     BOOLEAN Full;
     NTSTATUS Status;
-    OSC_LOG Log[RTL_NUMBER_OF(Calls)];
-    BOOLEAN Found = FALSE;
+    OSC_LOG Log[RTL_NUMBER_OF(Calls)] = {0};
+    PDEVICE_OBJECT Fixture = NULL;
+
+    C_ASSERT(RTL_NUMBER_OF(Calls) == OSC_SCOPES);
 
     Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
     if (skip(NT_SUCCESS(Status), "ACPI driver status %lx\n", Status))
         return;
     IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
     Size = (Count + 16) * sizeof(*List);
-    List = ExAllocatePoolWithTag(NonPagedPool, Size, 'csOK');
+    List = (PDEVICE_OBJECT *)ExAllocatePoolWithTag(NonPagedPool, Size, 'csOK');
     if (List)
     {
         Status = IoEnumerateDeviceObjectList(Driver, List, Size, &Count);
         for (I = 0; NT_SUCCESS(Status) && I < Count; ++I)
         {
-            if (!Found && (List[I]->Flags & DO_BUS_ENUMERATED_DEVICE))
-                Found = ReadLog(List[I], Log);
-            ObDereferenceObject(List[I]);
+            if (!Fixture && (List[I]->Flags & DO_BUS_ENUMERATED_DEVICE) && ReadLog(List[I], Log, FALSE))
+                Fixture = List[I];
+            else
+                ObDereferenceObject(List[I]);
         }
-        ExFreePoolWithTag(List, 'csOK');
+        ExFreePoolWithTag((PVOID)List, 'csOK');
     }
     ObDereferenceObject(Driver);
-    if (skip(Found, "Load IoAcpiOsc.asl\n"))
+    if (skip(Fixture != NULL, "Load IoAcpiOsc.asl\n"))
         return;
-    CheckRootControl();
+    if (CheckRootControl(Log->Resources, FALSE) && (Log->Init == 2 || Log->Init == 3))
+        CheckSlotEvents(Fixture, Log);
+    ObDereferenceObject(Fixture);
     Full = Log[0].Call[0].Support == 0x2cde75;
     for (I = 0; I < RTL_NUMBER_OF(Log); ++I)
     {
@@ -191,8 +274,8 @@ START_TEST(IoAcpiOsc)
             OSC_CALL *Call = &Log[I].Call[J];
 
             Support = I ? (Full ? 0x1f : 0x11) : (Full ? 0x2cde75 : 0x804);
-            Control = I ? (Full ? 0x9d : 0x14) : 0;
-            if (J && I == 2)
+            Control = I ? (Full ? 0x9d : 0x15) : 0;
+            if (J && (I == 2 || I >= 7))
                 Control = 0;
             if (J && I == 5)
                 Control &= 0x15;

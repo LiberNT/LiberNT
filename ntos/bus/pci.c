@@ -439,6 +439,24 @@ LbpFindChild(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *Gon
     return NULL;
 }
 
+static BOOLEAN
+LbpReadFunctionId(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, PCI_COMMON_HEADER *Header)
+{
+    ULONG I;
+
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    for (I = 0; ; ++I)
+    {
+        if (PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, Header, 0, sizeof(ULONG)) != sizeof(ULONG))
+            return FALSE;
+        if (Header->VendorID != PCI_RETRY_VENDORID || !Bus->Bridge || !ReadAcquire(&Bus->Bridge->NativeSlot))
+            return Header->VendorID && Header->VendorID != PCI_INVALID_VENDORID;
+        if (I == PCI_READY_MS / PCI_READY_POLL_MS)
+            return FALSE;
+        LbpWaitForFunction(PCI_READY_POLL_MS);
+    }
+}
+
 /* Adds the functions that have no device yet */
 static NTSTATUS
 LbpScanSlots(PBUS_DEVICE Bus)
@@ -459,8 +477,7 @@ LbpScanSlots(PBUS_DEVICE Bus)
             Child = LbpFindChild(Bus, Slot, NULL);
             if (Child)
                 Type = Child->PciConfig.HeaderType;
-            else if (PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, &Header, 0, sizeof(ULONG)) != sizeof(ULONG) ||
-                     !Header.VendorID || Header.VendorID == PCI_INVALID_VENDORID ||
+            else if (!LbpReadFunctionId(Bus, Slot, &Header) ||
                      PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, &Header, 0, sizeof(Header)) != sizeof(Header) ||
                      Header.VendorID == PCI_INVALID_VENDORID)
             {
@@ -510,6 +527,16 @@ LbpDiscoverPci(PBUS_DEVICE Bus)
     if (Bus->BusNumber > Bus->LastBus || Bus->LastBus > MAXUCHAR ||
         (Bus->Bridge && Bus->BusNumber <= Bus->Bridge->BusNumber))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (Bus->Bridge && ReadAcquire(&Bus->Bridge->NativeSlot))
+    {
+        BOOLEAN Blocked;
+
+        KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+        Blocked = Bus->Bridge->SlotBlocked;
+        KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
+        if (Blocked)
+            return STATUS_SUCCESS;
+    }
     return LbpScanPci(Bus);
 }
 
@@ -540,7 +567,7 @@ VOID
 LbpRefreshPci(PBUS_DEVICE Bus)
 {
     PLIST_ENTRY Last, Link, Next;
-    BOOLEAN Awake = TRUE;
+    BOOLEAN Awake = TRUE, Blocked = FALSE;
 
     PAGED_CODE();
     ASSERT(Bus->Pci && Bus->Fdo && Bus->Started);
@@ -549,10 +576,11 @@ LbpRefreshPci(PBUS_DEVICE Bus)
     {
         KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
         Awake = LbpAwake(Bus->Bridge);
+        Blocked = Bus->Bridge->SlotBlocked;
         KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
     }
     /* Nothing answers behind a bridge that sleeps */
-    if (!Awake)
+    if (!Awake || Blocked)
         return;
     for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Next)
     {

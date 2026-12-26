@@ -6,12 +6,10 @@
  */
 
 #include "bus.h"
+#include "port.h"
 
 #define PCI_D3HOT_EXIT_MS   10
 #define PCI_D3COLD_EXIT_MS  100
-#define PCI_READY_MS        1000
-#define PCI_READY_POLL_MS   10
-#define PCI_RETRY_VENDORID  0x0001
 #define PCI_PMCSR_STATE     0x0003
 #define PCI_PMCSR_SIGNAL    0x0100
 #define PCI_PMCSR_STATUS    0x8000
@@ -400,6 +398,8 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
     {
         if (Device->Pme && Action == PowerActionNone)
             LbpPowerPme(Device, FALSE);
+        else if (Device->Pme && Device->Pme->Caps.HotPlugCapable)
+            LbpPowerSlot(Device->Pme, FALSE);
         Status = LbpSuspendFunction(Device, State, State == PowerDeviceD3 && Device->Idle.ColdEnabled && Action == PowerActionNone);
     }
     if (Device->Pme && (State == PowerDeviceD0 ? NT_SUCCESS(Status) : !NT_SUCCESS(Status)))

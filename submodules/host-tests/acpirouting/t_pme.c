@@ -35,6 +35,8 @@ static ULONG Vector, Disconnects, Acks, Clears, Pending, Expected;
 static BOOLEAN Fail, Share, FailClear, PendingOnly;
 static DEVICE_OBJECT Upper;
 
+static BOOLEAN WriteSlot(ULONG Offset, USHORT Value);
+
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
 AML_NODE *LbpFirmwareRoot(VOID) { return LbpNamespace; }
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object) { return Object ? Object->DeviceExtension : NULL; }
@@ -85,6 +87,8 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
             Pending = 0;
         }
     }
+    else if (Function == &Port && Size == 2 && WriteSlot(Offset, *(PUSHORT)Data))
+        return TRUE;
     else if (Offset == STATUS_REG)
     {
         HOST_CHECK(Function == &Port && Size == 4 && *(PULONG)Data == 0x10000);
@@ -173,6 +177,7 @@ VOID NTAPI KeFlushQueuedDpcs(VOID) { HOST_CHECK(!Handler); Drain(); }
 #include "ntos/bus/pcicap.c"
 #include "ntos/bus/message.c"
 #include "ntos/bus/wake.c"
+#include "ntos/bus/slot.c"
 #include "acpi_start.h"
 
 static VOID
@@ -542,13 +547,21 @@ TestCollector(VOID)
     Stop();
 }
 
+#include "t_hotplug.c"
+
 int
-main(void)
+main(int Count, char **Arguments)
 {
     REQUEST A, B;
 
     LoadFirmware(TEST_AML);
     LbpInitializeWake();
+    if (Count == 2 && !strcmp(Arguments[1], "hotplug"))
+    {
+        TestHotPlug();
+        LbpFreeHeap(&LbpNamespaceHeap);
+        return HOST_CHECK_DONE();
+    }
     Init(&Port, 0, 4, NULL, PciExpressRootPort);
     HOST_CHECK(Port.Device.Messages.MsiCount == 4 && Port.Device.Messages.Entries == 4);
     HOST_CHECK(LbpMessageLimit(&Port.Device) >= 4);

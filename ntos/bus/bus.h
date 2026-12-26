@@ -20,6 +20,10 @@
 
 #define BUS_TAG 'suBL'
 
+#define PCI_READY_MS        1000
+#define PCI_READY_POLL_MS   10
+#define PCI_RETRY_VENDORID  0x0001
+
 /* A bridge has one window for I/O, one for memory and one for prefetchable memory */
 #define LBP_MAX_WINDOWS 3
 #define LBP_MEMORY_WINDOW_UNIT 0x100000
@@ -67,6 +71,7 @@ typedef struct _BUS_MESSAGES
     USHORT Msi, Msix, Root;
     ULONG MsiCount, Entries, Bar, Offset, Active;
     BOOLEAN Extended, Offered, SavedValid;
+    PCI_EXPRESS_SLOT_CAPABILITIES_REGISTER Slot;
     PVOID Routes, Table, Saved;
     PULONG Numbers;
 } BUS_MESSAGES;
@@ -150,6 +155,8 @@ struct _BUS_DEVICE
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, PciRoot, Bridge, NextFunction;
     struct _BUS_PME_PORT *Pme;
+    volatile LONG NativeSlot;
+    BOOLEAN SlotBlocked, NativeEject;
     BOOLEAN Fdo, Pci, NativeExpress, NativePme, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
@@ -272,6 +279,7 @@ VOID LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed);
 ULONG LbpReadRom(PBUS_DEVICE Device, PVOID Buffer, ULONG Offset, ULONG Length);
 NTSTATUS LbpQueryFunction(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 NTSTATUS LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
+VOID LbpPublishExpressType(PBUS_DEVICE Device);
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpOwnsPort(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);

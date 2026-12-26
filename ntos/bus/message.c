@@ -43,16 +43,27 @@ LbpFindMessages(PBUS_DEVICE Device)
     USHORT Control, Offset;
     PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
     ULONG Table;
+    BOOLEAN Express;
     BOOLEAN Bridge = PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE;
 
     PAGED_CODE();
     ASSERT(!Messages->Msi && !Messages->Msix);
-    if (Device->NativePme && LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) &&
-        Offset <= sizeof(PCI_COMMON_CONFIG) - FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, RootStatus) - sizeof(ULONG) &&
-        LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
+    Express = LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) &&
+              LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE);
+    Device->Wake.ExpressType = Express ? Kind.DeviceType : MAXUCHAR;
+    if (Express && Device->NativePme &&
+        Offset <= sizeof(PCI_COMMON_CONFIG) - FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, RootStatus) - sizeof(ULONG))
     {
-        Device->Wake.ExpressType = Kind.DeviceType;
-        if ((Bridge && Kind.DeviceType == PciExpressRootPort) ||
+        if (Bridge && Kind.SlotImplemented &&
+            (Kind.DeviceType == PciExpressRootPort || Kind.DeviceType == PciExpressDownstreamSwitchPort))
+        {
+            PCI_EXPRESS_SLOT_CAPABILITIES_REGISTER Caps;
+
+            if (LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, SlotCapabilities), &Caps, sizeof(Caps), FALSE) &&
+                Caps.AsULONG != MAXULONG && Caps.HotPlugCapable)
+                Messages->Slot = Caps;
+        }
+        if (Messages->Slot.HotPlugCapable || (Bridge && Kind.DeviceType == PciExpressRootPort) ||
             (!Bridge && Kind.DeviceType == PciExpressRootComplexEventCollector))
             Messages->Root = Offset;
     }

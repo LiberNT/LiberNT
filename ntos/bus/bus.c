@@ -733,6 +733,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             Bus = ExAllocatePoolWithTag(PagedPool, sizeof(*Bus), BUS_TAG);
             if (!Bus)
                 return STATUS_INSUFFICIENT_RESOURCES;
+            if (Device->Pci)
+                LbpPublishExpressType(Device);
             Bus->BusTypeGuid = Device->Pci ? GUID_BUS_TYPE_PCI : GUID_BUS_TYPE_ACPI;
             Bus->LegacyBusType = Device->Pci ? PCIBus : Internal;
             Bus->BusNumber = Device->BusNumber;

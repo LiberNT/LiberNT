@@ -144,19 +144,23 @@ CheckOsc(VOID)
         BOOLEAN Failed;
     } Cases[] =
     {
-        {2, 0, 20, 20, FALSE},
+        {2, 0, 21, 21, FALSE},
         {2, 16, 0, 0, FALSE},
-        {1, 3, 20, 0, TRUE},
-        {1, 0, 20, 0, TRUE},
-        {2, 4, 20, 0, TRUE},
-        {2, 8, 20, 0, TRUE},
-        {2, 0, 20, 0, TRUE},
-        {2, 0, 20, 0, TRUE},
-        {2, 16, 20, 0, FALSE},
-        {2, 0, 20, 20, FALSE},
-        {2, 0, 20, 0, TRUE},
-        {2, 16, 20, 16, FALSE},
-        {2, 0, 16, 16, FALSE},
+        {1, 3, 21, 0, TRUE},
+        {1, 0, 21, 0, TRUE},
+        {2, 4, 21, 0, TRUE},
+        {2, 8, 21, 0, TRUE},
+        {2, 0, 21, 0, TRUE},
+        {2, 0, 21, 0, TRUE},
+        {2, 16, 21, 0, FALSE},
+        {2, 0, 21, 21, FALSE},
+        {2, 0, 21, 0, TRUE},
+        {2, 16, 21, 0, FALSE},
+        {2, 0, 0, 0, FALSE},
+        {2, 0, 0, 0, FALSE},
+        {2, 0, 0, 0, FALSE},
+        {2, 0, 0, 0, FALSE},
+        {2, 16, 21, 0, FALSE},
     };
     AML_NODE *Mode = Firmware("\\_SB.PCIF.MODE"), *Calls = Firmware("\\_SB.PCIF.CALL");
     ULONG I;
