@@ -353,6 +353,9 @@ search_lfind.c
     mbtowc.c
     splitpath_s.c
     strcat_s.c
+    strncnt_narrow.c
+    strncnt_wide.c
+    strncnt_edges.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
