@@ -31,7 +31,7 @@ RunScript(
     script = _wfopen(filename, L"r");
     if (script == NULL)
     {
-        ConResPrintf(StdErr, IDS_OPEN_FAILED, filename);
+        ConResPrintf(StdOut, IDS_OPEN_FAILED, filename);
         return ERROR_FILE_NOT_FOUND;
     }
 
@@ -107,6 +107,7 @@ wmain(
 
     /* Initialize the Console Standard Streams */
     ConInitStdStreams();
+    ConStreamSetMode(StdOut, UTF8Text, CP_UTF8);
 
     /* FIXME: Init code goes here */
     InitAliases();
@@ -598,19 +599,19 @@ PrintError(
 
     if (hModule)
     {
-        Length = ConResMsgPrintfExV(StdErr, hModule, 0, dwErrId,
+        Length = ConResMsgPrintfExV(StdOut, hModule, 0, dwErrId,
                                     LANG_USER_DEFAULT, &ap);
     }
     else
     {
         if ((dwErrId > NETSH_ERROR_BASE) && (dwErrId < NETSH_ERROR_END))
         {
-            Length = ConResMsgPrintfExV(StdErr, g_hModule, 0, dwErrId,
+            Length = ConResMsgPrintfExV(StdOut, g_hModule, 0, dwErrId,
                                         LANG_USER_DEFAULT, &ap);
         }
         else
         {
-            Length = ConMsgPrintfV(StdErr, FORMAT_MESSAGE_FROM_SYSTEM,
+            Length = ConMsgPrintfV(StdOut, FORMAT_MESSAGE_FROM_SYSTEM,
                                    NULL, dwErrId,
                                    LANG_USER_DEFAULT, &ap);
         }
