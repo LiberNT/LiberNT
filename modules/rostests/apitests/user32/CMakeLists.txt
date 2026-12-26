@@ -103,6 +103,7 @@ list(APPEND SOURCE
     FindWindowExBadName.c
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
+    ForegroundEventWake.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
@@ -269,6 +270,8 @@ list(APPEND SOURCE
     TrackPopupMenuPlacement.c
     TransformPoint.c
     UiStateDefault.c
+    UipiHooks.c
+    UipiLowIntegrity.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
@@ -304,6 +307,15 @@ add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32
 add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
+
+spec2def(user32_apitest_uipihook.dll user32_apitest_uipihook.spec)
+add_library(user32_apitest_uipihook MODULE
+    user32_apitest_uipihook.c
+    ${CMAKE_CURRENT_BINARY_DIR}/user32_apitest_uipihook.def)
+set_module_type(user32_apitest_uipihook win32dll)
+add_importlibs(user32_apitest_uipihook user32 msvcrt kernel32)
+add_dependencies(user32_apitest user32_apitest_uipihook)
+add_rostests_file(TARGET user32_apitest_uipihook)
 
 add_executable(user32_apitest_layeredchild user32_apitest_layeredchild.c user32_apitest_layeredchild.rc)
 target_link_libraries(user32_apitest_layeredchild wine ${PSEH_LIB})

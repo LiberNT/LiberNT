@@ -1158,6 +1158,28 @@ IntRemoveHook(PVOID Object)
 /*
   Win32k Kernel Space Hook Caller.
  */
+static BOOL FASTCALL
+IntUipiHookAllowed(INT HookId, PTHREADINFO ptiHook, PTHREADINFO pti, LPARAM lParam)
+{
+    PMSLLHOOKSTRUCT Mouse;
+
+    ASSERT(ptiHook->ppi);
+    ASSERT(pti->ppi);
+    switch (HookId)
+    {
+        case WH_KEYBOARD_LL:
+            return IntUipiInputAllowed(ptiHook->ppi);
+        case WH_MOUSE_LL:
+            Mouse = (PMSLLHOOKSTRUCT)lParam;
+            ASSERT(Mouse);
+            return MsqUipiPointerHookAllowed(ptiHook->ppi, Mouse->pt.x, Mouse->pt.y);
+        default:
+            if (ptiHook->ppi == pti->ppi)
+                return TRUE;
+            return IntGetProcessIntegrity(ptiHook->ppi->peProcess) >= IntGetProcessIntegrity(pti->ppi->peProcess);
+    }
+}
+
 LRESULT
 APIENTRY
 co_HOOK_CallHooks( INT HookId,
@@ -1323,6 +1345,8 @@ co_HOOK_CallHooks( INT HookId,
              TRACE("Next Hook %p, %p\n", ptiHook->rpdesk, pdo);
              continue;
           }
+          if (!IntUipiHookAllowed(HookId, ptiHook, pti, lParam))
+             continue;
           UserRefObjectCo(Hook, &Ref);
 
           if (ptiHook != pti )
@@ -1335,6 +1359,7 @@ co_HOOK_CallHooks( INT HookId,
                   HookId == WH_KEYBOARD_LL     || //   0   |   300
                   HookId == WH_MOUSE_LL )         //   0   |   300
              {
+                /* TODO: call WH_KEYBOARD and WH_MOUSE in the hooked process by loading the hook module there */
                 TRACE("\nGlobal Hook posting to another Thread! %d\n",HookId );
                 Result = co_IntCallLowLevelHook(Hook, Code, wParam, lParam);
              }

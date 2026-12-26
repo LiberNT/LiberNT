@@ -94,6 +94,8 @@ BroadcastToDesktop(
             continue;
         if ((State->Parm.flags & BSF_IGNORECURRENTTASK) && Window->head.pti == gptiCurrent)
             continue;
+        if (!IntUipiIsAllowed(gptiCurrent->ppi, Window->head.pti->ppi, Window, Msg))
+            continue;
         Continue = BroadcastToWindow(State, List[Index], Msg, wParam, lParam);
     }
     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
