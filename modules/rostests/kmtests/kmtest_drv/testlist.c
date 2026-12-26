@@ -683,6 +683,8 @@ KMT_TESTFUNC Test_IoPciEnumeration;
 KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
 KMT_TESTFUNC Test_IoPciRom;
+KMT_TESTFUNC Test_IoSerialControl;
+KMT_TESTFUNC Test_IoSerialResources;
 KMT_TESTFUNC Test_IoStackLimits;
 KMT_TESTFUNC Test_IoStartPacket;
 KMT_TESTFUNC Test_IoTargetChangeAsync;
@@ -1092,6 +1094,8 @@ const KMT_TEST TestList[] =
     { "IoPciBridgeWindow",                  Test_IoPciBridgeWindow },
     { "IoPciMaxPayload",                    Test_IoPciMaxPayload },
     { "IoPciRom",                           Test_IoPciRom },
+    { "-IoSerialControl",                   Test_IoSerialControl },
+    { "IoSerialResources",                  Test_IoSerialResources },
     { "IoPciMessageEnable",                 Test_IoPciMessageEnable },
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },

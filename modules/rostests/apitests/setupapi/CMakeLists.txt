@@ -77,6 +77,7 @@ list(APPEND SOURCE
     PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
+    SerialPortName.c
     ServiceFilterDrivers.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c

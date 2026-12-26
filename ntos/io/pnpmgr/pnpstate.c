@@ -374,6 +374,40 @@ PiReserveBootConfiguration(
 }
 
 static
+VOID
+PiSaveBootConfiguration(
+    _In_ HANDLE InstanceKey,
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status;
+    ULONG Size;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(InstanceKey != NULL);
+    ASSERT(DeviceNode != NULL);
+
+    if (!DeviceNode->BootResources)
+        return;
+
+    ASSERT(DeviceNode->Flags & DNF_HAS_BOOT_CONFIG);
+    Size = PnpDetermineResourceListSize(DeviceNode->BootResources);
+    ASSERT(Size >= FIELD_OFFSET(CM_RESOURCE_LIST, List));
+    RtlInitUnicodeString(&Name, L"LogConf");
+    Status = IopCreateRegistryKeyEx(&Key, InstanceKey, &Name, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, L"BootConfig");
+        Status = ZwSetValueKey(Key, &Name, 0, REG_RESOURCE_LIST, DeviceNode->BootResources, Size);
+        ZwClose(Key);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("PnP: cannot save boot configuration for %wZ (%lx)\n", &DeviceNode->InstancePath, Status);
+}
+
+static
 NTSTATUS
 PiQueryAndSaveIds(
     _In_ PDEVICE_NODE DeviceNode,
@@ -499,8 +533,8 @@ PiQueryAndSaveIds(
 
     PiQueryBusInformation(DeviceNode);
 
-    /* TODO: publish the boot configuration as LogConf\BootConfig under the instance key */
     PiReserveBootConfiguration(DeviceNode);
+    PiSaveBootConfiguration(EnumKey, DeviceNode);
 
     /* The capability query came before the bus was known */
     if (HaveCapabilities) PiUpdateRemovalPolicy(DeviceNode, (BOOLEAN)Capabilities.Removable);
