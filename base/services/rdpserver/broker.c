@@ -13,6 +13,8 @@
 #include <ws2tcpip.h>
 #include <wtsapi32.h>
 #include <cfgmgr32.h>
+#include <setupapi.h>
+#include <newdev.h>
 #include <swdevice.h>
 #include <stdio.h>
 #include <assert.h>
@@ -129,6 +131,7 @@ typedef struct DISPLAY_CREATION
 {
     LONG References;
     HANDLE Ready;
+    HSWDEVICE AbandonedDisplay;
     HRESULT Result;
     WCHAR Instance[MAX_DEVICE_ID_LEN];
 } DISPLAY_CREATION;
@@ -136,15 +139,42 @@ typedef struct DISPLAY_CREATION
 static void ReleaseCreation(DISPLAY_CREATION *creation)
 {
     if (InterlockedDecrement(&creation->References)) return;
+    if (creation->AbandonedDisplay) SwDeviceClose(creation->AbandonedDisplay);
     if (creation->Ready) CloseHandle(creation->Ready);
     HeapFree(GetProcessHeap(), 0, creation);
+}
+
+static void InstallRemoteDisplay(const WCHAR *instance)
+{
+    static const WCHAR id[] = L"RdpVdd_RemoteDisplay\0";
+    SP_DEVINFO_DATA device = {sizeof(device)};
+    HDEVINFO set;
+    ULONG status, problem;
+    WCHAR hardware[ARRAYSIZE(id)];
+    DWORD type, size;
+
+    set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (set == INVALID_HANDLE_VALUE) return;
+    if (SetupDiOpenDeviceInfoW(set, instance, NULL, 0, &device) &&
+        CM_Get_DevNode_Status(&status, &problem, device.DevInst, 0) == CR_SUCCESS &&
+        !(status & (ULONG)DN_STARTED) && problem == CM_PROB_FAILED_INSTALL &&
+        SetupDiGetDeviceRegistryPropertyW(set, &device, SPDRP_HARDWAREID, &type,
+                                          (BYTE *)hardware, sizeof(hardware), &size) &&
+        type == REG_MULTI_SZ && size == sizeof(id) && !memcmp(hardware, id, sizeof(id)) &&
+        !DiInstallDevice(NULL, set, &device, NULL, 0, NULL))
+        Log("Cannot install the remote display %ls: %lu", instance, GetLastError());
+    SetupDiDestroyDeviceInfoList(set);
 }
 
 static VOID WINAPI DisplayCreated(HSWDEVICE device, HRESULT result, PVOID context, PCWSTR instance)
 {
     DISPLAY_CREATION *creation = context;
     (void)device;
-    if (SUCCEEDED(result) && instance) lstrcpynW(creation->Instance, instance, ARRAYSIZE(creation->Instance));
+    if (SUCCEEDED(result) && instance)
+    {
+        lstrcpynW(creation->Instance, instance, ARRAYSIZE(creation->Instance));
+        InstallRemoteDisplay(instance);
+    }
     creation->Result = SUCCEEDED(result) && !instance ? E_UNEXPECTED : result;
     SetEvent(creation->Ready);
     ReleaseCreation(creation);
@@ -228,9 +258,18 @@ static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user, BOOL question)
         Log("Cannot create the display of a new session");
         goto failed;
     }
-    created = WaitForSingleObject(creation->Ready, 15000) == WAIT_OBJECT_0 && SUCCEEDED(creation->Result);
-    if (created) lstrcpynW(agent->DisplayInstance, creation->Instance, ARRAYSIZE(agent->DisplayInstance));
-    else Log("Cannot create the display of a new session: 0x%08lx", creation->Result);
+    wait = WaitForSingleObject(creation->Ready, 15000);
+    created = wait == WAIT_OBJECT_0 && SUCCEEDED(creation->Result);
+    if (created)
+        lstrcpynW(agent->DisplayInstance, creation->Instance, ARRAYSIZE(agent->DisplayInstance));
+    else if (wait == WAIT_OBJECT_0)
+        Log("Cannot create the display of a new session: 0x%08lx", creation->Result);
+    else
+    {
+        creation->AbandonedDisplay = agent->Display;
+        agent->Display = NULL;
+        Log("Waiting for the new session display failed: 0x%08lx", wait);
+    }
     ReleaseCreation(creation);
     if (!created) goto failed;
     for (wait = 0; wait < 150 && !DisplayStarted(agent->DisplayInstance); ++wait) Sleep(100);
