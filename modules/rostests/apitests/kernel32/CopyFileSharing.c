@@ -143,6 +143,51 @@ static void TestItself(PCWSTR From, PCWSTR To)
     ok(Holds(Source, "source"), "the file has changed\n");
 }
 
+static DWORD CALLBACK Cancel(LARGE_INTEGER Size, LARGE_INTEGER Done, LARGE_INTEGER StreamSize, LARGE_INTEGER StreamDone,
+                             DWORD Stream, DWORD Reason, HANDLE From, HANDLE To, PVOID Data)
+{
+    return PROGRESS_CANCEL;
+}
+
+/* Windows 11 begins these copies and loses the data */
+static void TestStreamsOfTheFile(void)
+{
+    WCHAR Stream[MAX_PATH + 8], LinkStream[MAX_PATH + 8];
+    const struct { PCSTR Way; PCWSTR From, To; } Copies[] =
+    {
+        { "stream over its file", Stream, Source }, { "stream over a link of its file", Stream, Link },
+        { "stream of a link over the file", LinkStream, Source }, { "file over its stream", Source, Stream },
+    };
+    DWORD Copy, Canceled, Error;
+    BOOL Copied;
+
+    swprintf(Stream, _countof(Stream), L"%ls:s", Source);
+    swprintf(LinkStream, _countof(LinkStream), L"%ls:s", Link);
+    for (Copy = 0; Copy < _countof(Copies); Copy++)
+    {
+        for (Canceled = 0; Canceled <= 1; Canceled++)
+        {
+            winetest_push_context("%s, canceled %lu", Copies[Copy].Way, Canceled);
+            DeleteFileW(Link);
+            DeleteFileW(Source);
+            if (!Fill(Source, "source") || !Fill(Stream, "stream") || !CreateHardLinkW(Link, Source, NULL))
+            {
+                skip("no streams or no hard links here, error %lu\n", GetLastError());
+                winetest_pop_context();
+                return;
+            }
+            SetLastError(NO_ERROR);
+            Copied = CopyFileExW(Copies[Copy].From, Copies[Copy].To, Canceled ? Cancel : NULL, NULL, NULL, 0);
+            Error = GetLastError();
+            ok(!Copied && Error == ERROR_SHARING_VIOLATION, "copied %d, error %lu\n", Copied, Error);
+            ok(Holds(Source, "source"), "the file has changed\n");
+            ok(Holds(Stream, "stream"), "the stream has changed\n");
+            ok(Holds(Link, "source"), "the link has changed\n");
+            winetest_pop_context();
+        }
+    }
+}
+
 START_TEST(CopyFileSharing)
 {
     WCHAR Folder[MAX_PATH - 20];
@@ -188,6 +233,7 @@ START_TEST(CopyFileSharing)
     {
         ok(FALSE, "the files cannot be written, error %lu\n", GetLastError());
     }
+    TestStreamsOfTheFile();
     DeleteFileW(Link);
     DeleteFileW(Source);
     DeleteFileW(Destination);

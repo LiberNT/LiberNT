@@ -13,13 +13,14 @@
 #define ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
 typedef struct { LONGLONG Number; ULONG Serial; char Data[16]; } CONTENT;
-typedef struct { CONTENT *Of; DWORD Needs, Share; ULONG At; } OPENED;
+typedef struct { CONTENT *Of; DWORD Needs, Share; ULONG At; PCWSTR Name; } OPENED;
 
-/* a snapshot has the numbers of the file it was taken of */
-static CONTENT File, Snapshot, Other, New;
-static const struct { PCWSTR Name; CONTENT *Of; } Names[] =
+/* a snapshot has the numbers of the file it was taken of, and so has a stream of the file */
+static CONTENT File, Stream, Snapshot, Other, New;
+static const struct { PCWSTR Name; CONTENT *Of; PCWSTR Opened; } Names[] =
 {
     { L"file", &File }, { L"link", &File }, { L"snapshot", &Snapshot }, { L"other", &Other }, { L"new", &New },
+    { L"file:s", &Stream }, { L"link:s", &Stream }, { L"symlink", &Stream, L"\\folder\\file:s" },
 };
 static OPENED Opens[4];
 static DWORD LastError;
@@ -39,8 +40,14 @@ HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_AT
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Names); i++)
+    {
         if (wcscmp(Names[i].Name, Name) == 0)
+        {
             Of = Names[i].Of;
+            Name = Names[i].Opened ? Names[i].Opened : Names[i].Name;
+            break;
+        }
+    }
     HOST_CHECK(Of != NULL && (Disposition == OPEN_EXISTING || Disposition == CREATE_ALWAYS));
     LastError = ERROR_SHARING_VIOLATION;
     for (i = 0; i < ARRAYSIZE(Opens); i++)
@@ -51,7 +58,7 @@ HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_AT
         Of->Data[0] = 0;
     for (i = 0; Opens[i].Of != NULL; i++)
         ;
-    Opens[i] = (OPENED){ Of, Needs, Share, 0 };
+    Opens[i] = (OPENED){ Of, Needs, Share, 0, Name };
     return &Opens[i];
 }
 
@@ -69,6 +76,14 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb, PVOI
         ((PFILE_INTERNAL_INFORMATION)Buffer)->IndexNumber.QuadPart = ((OPENED *)Handle)->Of->Number;
     else if (Class == FileStandardInformation)
         ((PFILE_STANDARD_INFORMATION)Buffer)->EndOfFile.QuadPart = strlen(((OPENED *)Handle)->Of->Data);
+    else if (Class == FileNameInformation)
+    {
+        PFILE_NAME_INFORMATION Name = Buffer;
+
+        Name->FileNameLength = (ULONG)(wcslen(((OPENED *)Handle)->Name) * sizeof(WCHAR));
+        HOST_CHECK(FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + Name->FileNameLength <= Length);
+        memcpy(Name->FileName, ((OPENED *)Handle)->Name, Name->FileNameLength);
+    }
     else
         HOST_CHECK(Class == FileBasicInformation);
     return STATUS_SUCCESS;
@@ -154,6 +169,10 @@ int main(void)
         { L"file", L"link", L"file", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FALSE },
         { L"link", L"file", L"file", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FALSE },
         { L"file", L"link", L"file", GENERIC_READ, ALL, FALSE },
+        /* emptying a file takes its streams away, and so does deleting it after a copy that fails */
+        { L"file:s", L"file" }, { L"file:s", L"link" }, { L"link:s", L"file" }, { L"symlink", L"file" }, { L"file", L"file:s" },
+        { L"file:s", L"file", L"file:s", GENERIC_READ, ALL, FALSE }, { L"file:s", L"file", L"file:s", GENERIC_WRITE, ALL, FALSE },
+        { L"file:s", L"other", .Copied = TRUE }, { L"other", L"file:s", .Copied = TRUE }, { L"symlink", L"other", .Copied = TRUE },
     };
     ULONG i, j;
 
@@ -165,6 +184,7 @@ int main(void)
         BOOL Copied;
 
         File = (CONTENT){ 42, 7, "today" };
+        Stream = (CONTENT){ 42, 7, "stream" };
         Snapshot = (CONTENT){ 42, 7, "yesterday" };
         Other = (CONTENT){ 43, 7, "other" };
         New = (CONTENT){ 44, 7, "" };
