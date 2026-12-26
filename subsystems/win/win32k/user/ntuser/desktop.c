@@ -270,6 +270,7 @@ co_IntDestroyDesktopWindow(_Inout_ PWND *WindowLink)
 
     ASSERT(pwnd->head.pti == pti);
     *WindowLink = NULL;
+    ObReferenceObject(pwnd->head.rpdesk);
     co_UserFreeWindow(pwnd, pti->ppi, pti, FALSE);
     UserDereferenceObject(pwnd);
 }
@@ -330,6 +331,7 @@ co_IntDestroyPendingDesktops(_In_ PUSER_SESSION Session)
     while ((pdesk = IntRemoveUnusedDesktop(Session)) != NULL)
     {
         ASSERT(pdesk->pDeskInfo->spwnd == NULL || pdesk->pDeskInfo->spwnd->spwndChild == NULL);
+        UserDestroyObjectsForDesktop(gHandleTable, pdesk);
         co_IntDestroyDesktopWindow(&pdesk->pDeskInfo->spwnd);
         co_IntDestroyDesktopWindow(&pdesk->spwndMessage);
         ObDereferenceObject(pdesk);
@@ -368,8 +370,7 @@ IntReleaseDestroyedDesktopWindow(_Inout_ PWND *WindowLink)
     if (!UserObjectInDestroy(UserHMGetHandle(pwnd)))
         return FALSE;
     *WindowLink = NULL;
-    UserDereferenceObject(pwnd);
-    return TRUE;
+    return UserDereferenceObject(pwnd);
 }
 
 NTSTATUS
@@ -384,6 +385,7 @@ IntDesktopObjectDelete(
     TRACE("Deleting desktop object 0x%p\n", pdesk);
 
     UserEnterExclusive();
+    pdesk->dwDTFlags |= DF_DESTROYED;
     if (pdesk->pDeskInfo)
         WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->pDeskInfo->spwnd);
     WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->spwndMessage) && WindowsGone;
@@ -2180,6 +2182,31 @@ BOOL IntDeRegisterShellHookWindow(HWND hWnd)
     return FALSE;
 }
 
+static BOOL
+IntThreadOwnsHooks(_In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Chain, Entry;
+    PHOOK Hook;
+    INT i;
+
+    if (pti->fsHooks)
+        return TRUE;
+    if (!pti->rpdesk)
+        return FALSE;
+
+    for (i = 0; i < NB_HOOKS; i++)
+    {
+        Chain = &pti->rpdesk->pDeskInfo->aphkStart[i];
+        for (Entry = Chain->Flink; Entry != Chain; Entry = Entry->Flink)
+        {
+            Hook = CONTAINING_RECORD(Entry, HOOK, Chain);
+            if (Hook->head.pti == pti && !UserObjectInDestroy(UserHMGetHandle(Hook)))
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static VOID
 IntFreeDesktopHeap(IN OUT PDESKTOP Desktop)
 {
@@ -3299,6 +3326,7 @@ IntCreateDesktop(
     /* Assign the desktop window to the desktop */
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
     pdesk->pDeskInfo->spwnd = pWnd;
+    ObDereferenceObject(pdesk);
     ASSERT(pWnd->head.pti != NULL);
     IntSetStyle(pWnd, WS_VISIBLE, 0);
 
@@ -3332,6 +3360,7 @@ IntCreateDesktop(
 
     /* Assign the message window to the desktop */
     pdesk->spwndMessage = pWnd;
+    ObDereferenceObject(pdesk);
 
     /* Now...
        if !(WinStaObject->Flags & WSF_NOIO) is (not set) for desktop input output mode (see wiki)
@@ -4155,6 +4184,14 @@ IntSetThreadDesktop(IN HDESK hDesktop,
         if (!NT_SUCCESS(Status))
         {
             ERR("Validation of desktop handle 0x%p failed\n", hDesktop);
+            return FALSE;
+        }
+
+        if (IntThreadOwnsHooks(pti))
+        {
+            ObDereferenceObject(pdesk);
+            WARN("Attempted to change thread desktop although the thread has hooks!\n");
+            EngSetLastError(ERROR_BUSY);
             return FALSE;
         }
 
