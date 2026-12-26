@@ -71,7 +71,11 @@ typedef struct _MI_PFN
         MI_PTE OriginalPte;
         struct _MI_ADDRESS_SPACE *PageTableOwner;
     };
-    ULONG PteFrame;
+    union
+    {
+        ULONG PteFrame;
+        ULONG WriteLocks; /* Prototype PFNs only. */
+    };
     union
     {
         volatile LONG UsedEntries; /* Page-table PFNs only. */

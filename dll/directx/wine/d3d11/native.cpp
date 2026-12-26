@@ -8429,6 +8429,8 @@ public:
     RECT layer_clip = {};
     bool layer_has_clip = false;
     UINT source_width = 0, source_height = 0;
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     /* The overlay planes of the compositor output's present in progress. */
     UINT overlay_count = 0;
     D3DKMT_MULTIPLANE_OVERLAY overlays[DWM_MAX_OVERLAY_PLANES] = {};
@@ -8882,8 +8884,14 @@ public:
     HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **out) override { if (!out) return DXGI_ERROR_INVALID_CALL; *out = NULL; return S_OK; }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *value) override { if (FAILED(DxgiCheckBackgroundColor(value))) return DXGI_ERROR_INVALID_CALL; NativeLock guard(device); background = *value; return S_OK; }
     HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *out) override { if (!out) return DXGI_ERROR_INVALID_CALL; NativeLock guard(device); *out = background; return S_OK; }
-    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override { return DxgiCheckRotation(desc.SwapEffect, rotation); }
-    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override { if (!out || !DxgiIsFlipEffect(desc.SwapEffect)) return DXGI_ERROR_INVALID_CALL; *out = DXGI_MODE_ROTATION_IDENTITY; return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
+    {
+        NativeLock guard(device);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr == S_OK) this->rotation = rotation;
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override { NativeLock guard(device); return DxgiGetRotation(desc.SwapEffect, rotation, out); }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
         NativeLock guard(device);
@@ -8948,14 +8956,16 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        /* The current compositor and scanout path interpret RGB as SDR. */
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        NativeLock guard(device);
+        if (!DxgiIsColorSpaceSupported(desc, composition, color_space)) return E_INVALIDARG;
+        this->color_space = color_space;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT, UINT, UINT, DXGI_FORMAT, UINT flags,
             const UINT *, IUnknown *const *) override
@@ -9505,38 +9515,60 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
         device->context->ResolveSubresource(resolved, 0, buffers[0], 0, desc.Format);
         source = resolved;
     }
-    if (NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format))
+    /* A blt chain leaves everything outside its dirty rectangles on screen */
+    const bool partial = desc.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL && transport && parameters && parameters->DirtyRectsCount;
+    const bool convert = NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format);
+    NativeTexture2D *converted = NULL;
+    if (convert)
     {
         if (!device->dxgi_functions.pfnBlt) return DXGI_ERROR_UNSUPPORTED;
+        if (partial)
+        {
+            ID3D11Texture2D *created = NULL;
+            D3D11_TEXTURE2D_DESC converted_desc = target->desc;
+            converted_desc.MiscFlags = 0;
+            HRESULT hr = device->CreateTexture(&converted_desc, NULL, &created);
+            if (FAILED(hr)) return hr;
+            converted = static_cast<NativeTexture2D *>(created);
+        }
         DXGI_DDI_ARG_BLT blt = {};
         blt.hDevice = reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate);
-        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(target->handle.pDrvPrivate);
+        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>((converted ? converted : target)->handle.pDrvPrivate);
         blt.DstRight = desc.Width;
         blt.DstBottom = desc.Height;
         blt.hSrcResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(source->handle.pDrvPrivate);
         blt.Flags.Convert = 1;
         blt.Rotate = DXGI_DDI_MODE_ROTATION_IDENTITY;
         HRESULT hr = device->dxgi_functions.pfnBlt(&blt);
-        if (FAILED(hr)) return hr;
-    }
-    else if (EqualRect(&older, &full) || EqualRect(&damage, &full))
-    {
-        /* A stereo frame shows its left eye on a mono desktop. */
-        if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
-        else device->context->CopyResource(target, source);
-    }
-    else
-    {
-        const RECT *rects = parameters->pDirtyRects;
-        for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+        if (FAILED(hr))
         {
-            const RECT &r = i < parameters->DirtyRectsCount ? rects[i] : older;
-            if (IsRectEmpty(&r)) continue;
-            D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
-                            static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
-            device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, source, 0, &box);
+            if (converted) converted->Release();
+            return hr;
+        }
+        if (converted) source = converted;
+    }
+    if (!convert || partial)
+    {
+        if (!partial && (EqualRect(&older, &full) || EqualRect(&damage, &full)))
+        {
+            /* A stereo frame shows its left eye on a mono desktop. */
+            if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
+            else device->context->CopyResource(target, source);
+        }
+        else
+        {
+            const RECT *rects = parameters->pDirtyRects;
+            for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+            {
+                const RECT &r = i ? rects[i - 1] : older;
+                if (IsRectEmpty(&r)) continue;
+                D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
+                                static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
+                device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, partial && !i ? transport : source, 0, &box);
+            }
         }
     }
+    if (converted) converted->Release();
     if (FAILED(device->operation_error)) return device->operation_error;
     transport_fills = frame;
     transport_frame[index] = frame;
@@ -9798,6 +9830,11 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
         exchange.SourceWidth = source_width;
         exchange.SourceHeight = source_height;
     }
+    if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+    exchange.Rotation = rotation;
+    /* The transport of a linear chain already holds sRGB pixels */
+    if (desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT && DwmDxColorSpaceSupported(desc.Format, color_space))
+        exchange.ColorSpace = color_space;
     exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
     /* A transport retains undamaged pixels across Present1 calls, and a flip
      * buffer holds a complete frame, so the whole image is published. */

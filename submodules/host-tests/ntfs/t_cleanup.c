@@ -11,7 +11,8 @@
 
 static StreamContextBlock Stream;
 static VolumeContextBlock Volume;
-static ULONG References, Purges, Deletes;
+static ULONG References, Truncations, Purges, Deletes;
+static BOOLEAN Mapped;
 static enum { Mounted, BeforeDelete, AfterLookup, DuringPurge } Dismount;
 
 BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
@@ -50,6 +51,14 @@ VOID NtfsDereferenceStreamContext(PVolumeContextBlock VolCB, PStreamContextBlock
     Item->ReferenceCount--;
 }
 
+BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Size)
+{
+    HOST_CHECK(Section == &Stream.SectionObjectPointers && !Size);
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+    Truncations++;
+    return !Mapped;
+}
+
 BOOLEAN NTAPI CcPurgeCacheSection(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Offset, ULONG Length, ULONG Flags)
 {
     HOST_CHECK(Section == &Stream.SectionObjectPointers && Stream.Deleted);
@@ -80,7 +89,7 @@ static VOID CheckFinalDelete(VOID)
 
     Volume.DiskVolume = (PNtfsVolume)&Disk;
     Volume.Dismounted = Dismount == BeforeDelete;
-    References = Purges = Deletes = 0;
+    References = Truncations = Purges = Deletes = 0;
     Stream.Unlinked = TRUE;
     Stream.Deleted = Stream.DeletePending = FALSE;
     File.StreamCB = &Stream;
@@ -92,10 +101,12 @@ static VOID CheckFinalDelete(VOID)
     NtfsFinalizePendingDelete(&Volume, &File, &Object, FALSE);
     HOST_CHECK(Volume.Dismounted == (Dismount != Mounted));
     HOST_CHECK(References == (Dismount != BeforeDelete));
-    HOST_CHECK(Purges == (Dismount == Mounted || Dismount == DuringPurge));
-    HOST_CHECK(Deletes == (Dismount == Mounted));
+    HOST_CHECK(Truncations == (Dismount == Mounted || Dismount == DuringPurge));
+    HOST_CHECK(Purges == (Truncations && !Mapped));
+    HOST_CHECK(!Stream.FinalizingDelete);
+    HOST_CHECK(Deletes == (Dismount == Mounted && !Mapped));
     HOST_CHECK(Volume.DirGeneration == Generation + Deletes);
-    HOST_CHECK(Stream.Deleted == (Dismount == Mounted) && Stream.ReferenceCount == 1);
+    HOST_CHECK(Stream.Deleted == (Dismount == Mounted && !Mapped) && Stream.ReferenceCount == 1);
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Stream.MainResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Stream.PagingIoResource));
@@ -165,6 +176,9 @@ int main(void)
     InitializeListHead(NtfsStreamHashBucket(&Volume, Stream.FileReference));
     InsertTailList(NtfsStreamHashBucket(&Volume, Stream.FileReference), &Stream.HashEntry);
     Dismount = Mounted;
+    Mapped = TRUE;
+    CheckFinalDelete();
+    Mapped = FALSE;
     CheckFinalDelete();
     Dismount = BeforeDelete;
     CheckFinalDelete();

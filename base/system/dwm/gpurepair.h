@@ -164,7 +164,8 @@ DwmRepairAdd(DWM_REPAIR_SET *Set, RECT Rect)
  * this frame does not draw again. */
 static inline void
 DwmRepairExpandBlur(DWM_REPAIR_SET *Set, LONG Width, LONG Height, const DWM_WIN *Windows, ULONG Count,
-                    LONG OriginX, LONG OriginY, ULONG BlurRadius, const BOOL *CachedCapture)
+                    LONG OriginX, LONG OriginY, ULONG BlurRadius, const RECTL *BlurRects,
+                    ULONG BlurRectCount, const BOOL *CachedCapture)
 {
     BOOL Changed;
     ULONG Index, Capture;
@@ -176,10 +177,13 @@ DwmRepairExpandBlur(DWM_REPAIR_SET *Set, LONG Width, LONG Height, const DWM_WIN 
         {
             RECT Captures[2];
             ULONG CaptureCount;
+            const DWM_WIN *Window = &Windows[Index];
+            const RECTL *Rects;
 
             if (CachedCapture != NULL && CachedCapture[Index])
                 continue;
-            CaptureCount = DwmGpuWindowCaptures(&Windows[Index], Width, Height, OriginX, OriginY, BlurRadius, Captures);
+            Rects = DwmGpuWindowBlurRects(Window, BlurRects, BlurRectCount);
+            CaptureCount = DwmGpuWindowCaptures(Window, Width, Height, OriginX, OriginY, BlurRadius, Rects, Captures);
             for (Capture = 0; Capture < CaptureCount; ++Capture)
             {
                 LONGLONG Held = DwmRepairHeld(Set, &Captures[Capture]);

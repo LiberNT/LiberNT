@@ -71,6 +71,7 @@ START_TEST(remainder_special)
         double Result;
         unsigned int Status;
         unsigned long long Expected = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
+                                      || system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64
                                       ? 0x7ff8000000000000ULL : Cases[Index].Expected;
 
         errno = 0;

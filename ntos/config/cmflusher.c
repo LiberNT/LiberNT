@@ -244,7 +244,9 @@ CmpLazyFlushDpcRoutine(
 
     if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0)
     {
+        InterlockedExchange(&CmpLazyFlushPending, 0);
         KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+        CmpLazyFlush();
         return;
     }
 

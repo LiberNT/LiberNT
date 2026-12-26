@@ -20,3 +20,13 @@ add_executable(sdbus_adma2_tegra t_adma2_tegra.c ${CMAKE_CURRENT_BINARY_DIR}/sdb
 target_compile_options(sdbus_adma2_tegra PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(sdbus_adma2_tegra PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
 add_test(NAME sdbus.adma2_tegra COMMAND sdbus_adma2_tegra)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_amd_emmc_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/hardware.c
+    FUNCTIONS SdBusAmdEmmcGetSlotCapabilities SdBusStringContainsId SdBusStringEqualsId SdBusMultiSzContainsAnyId
+              SdBusDevicePropertyContainsAnyId SdBusDeviceMatchesAnyId SdBusDeviceMatchesAnyExactId
+              SdBusHardwareGetSlotCapabilities SdBusHardwareAttachOps SdBusHardwareAttach
+    BLOCKS "static const SDBUS_HARDWARE_OPS SdBusAmdEmmcOps" "};")
+add_executable(sdbus_amd_emmc t_amd_emmc.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_amd_emmc_code.h)
+target_compile_options(sdbus_amd_emmc PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
+target_include_directories(sdbus_amd_emmc PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+add_test(NAME sdbus.amd_emmc COMMAND sdbus_amd_emmc)

@@ -97,6 +97,7 @@ static WCHAR Second[COMP_PATH_LENGTH];
 static WCHAR Pattern[COMP_PATH_LENGTH];
 static WCHAR Name1[COMP_PATH_LENGTH];
 static WCHAR Name2[COMP_PATH_LENGTH];
+static WCHAR CaseFold[256];
 static COMP_READER Reader1;
 static COMP_READER Reader2;
 
@@ -278,12 +279,38 @@ NextByte(PCOMP_READER Reader)
     return Reader->Buffer[Reader->Used++];
 }
 
-static int
-FoldCase(const COMP_OPTIONS *Options, int Byte)
+static VOID
+PrepareCaseFold(VOID)
 {
-    if (Options->IgnoreCase && Byte >= 'a' && Byte <= 'z')
-        return Byte - ('a' - 'A');
-    return Byte;
+    static BOOL Prepared;
+    BOOL FoldExtended;
+    UINT Byte;
+
+    if (Prepared)
+        return;
+
+    FoldExtended = GetOEMCP() == 437;
+    for (Byte = 0; Byte < ARRAYSIZE(CaseFold); ++Byte)
+    {
+        WCHAR Key = (WCHAR)Byte;
+
+        if (Byte >= 'a' && Byte <= 'z')
+            Key -= 'a' - 'A';
+        else if (FoldExtended && Byte > 0x7F)
+        {
+            CHAR Character = (CHAR)Byte;
+            WCHAR Wide;
+
+            if (MultiByteToWideChar(CP_OEMCP, MB_ERR_INVALID_CHARS, &Character, 1, &Wide, 1) == 1 &&
+                Wide > 0xFF)
+            {
+                CharUpperBuffW(&Wide, 1);
+                Key = Wide;
+            }
+        }
+        CaseFold[Byte] = Key;
+    }
+    Prepared = TRUE;
 }
 
 static VOID
@@ -343,6 +370,9 @@ CompareContents(const COMP_OPTIONS *Options)
     ULONG Mismatches = 0;
     int Byte1, Byte2;
 
+    if (Options->IgnoreCase)
+        PrepareCaseFold();
+
     for (;;)
     {
         Byte1 = NextByte(&Reader1);
@@ -370,7 +400,8 @@ CompareContents(const COMP_OPTIONS *Options)
             PrintLineTotal(Byte1 == COMP_BYTE_END ? IDS_FILE1_SHORT : IDS_FILE2_SHORT, Line);
             return COMP_FAILED;
         }
-        if (FoldCase(Options, Byte1) != FoldCase(Options, Byte2))
+        if (Byte1 != Byte2 &&
+            (!Options->IgnoreCase || CaseFold[Byte1] != CaseFold[Byte2]))
         {
             ReportMismatch(Options, Offset, Line, Byte1, Byte2);
             if (++Mismatches == COMP_MISMATCH_LIMIT)

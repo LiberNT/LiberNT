@@ -925,3 +925,68 @@ START_TEST(comp)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(comp_oem_case)
+{
+    static const COMP_FILE Files[] =
+    {
+        { L"sig1.bin", "\345" },
+        { L"sig2.bin", "\344" },
+        { L"phi1.bin", "\355" },
+        { L"phi2.bin", "\350" },
+        { L"dia1.bin", "\201" },
+        { L"dia2.bin", "\232" },
+        { L"ascii1.bin", "a" },
+        { L"ascii2.bin", "A" },
+        { L"latin.bin", "S" },
+    };
+    static const COMP_TEST AsciiTests[] =
+    {
+        { L"ascii1.bin ascii2.bin /M /C", NULL, 0,
+          "Comparing ascii1.bin and ascii2.bin...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"ascii1.bin ascii2.bin /M", NULL, 1,
+          "Comparing ascii1.bin and ascii2.bin...\r\n"
+          "Compare error at OFFSET 0\r\nfile1 = 61\r\nfile2 = 41\r\n", "" },
+    };
+    static const COMP_TEST OemTests[] =
+    {
+        { L"sig1.bin sig2.bin /M /C", NULL, 0,
+          "Comparing sig1.bin and sig2.bin...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"sig1.bin sig2.bin /M /C /A", NULL, 0,
+          "Comparing sig1.bin and sig2.bin...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"sig1.bin sig2.bin /M /A", NULL, 1,
+          "Comparing sig1.bin and sig2.bin...\r\n"
+          "Compare error at OFFSET 0\r\nfile1 = s\r\nfile2 = S\r\n", "" },
+        { L"sig1.bin sig2.bin /M", NULL, 1,
+          "Comparing sig1.bin and sig2.bin...\r\n"
+          "Compare error at OFFSET 0\r\nfile1 = E5\r\nfile2 = E4\r\n", "" },
+        { L"phi1.bin phi2.bin /M /C", NULL, 0,
+          "Comparing phi1.bin and phi2.bin...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"sig1.bin latin.bin /M /C", NULL, 1,
+          "Comparing sig1.bin and latin.bin...\r\n"
+          "Compare error at OFFSET 0\r\nfile1 = E5\r\nfile2 = 53\r\n", "" },
+        { L"dia1.bin dia2.bin /M /C", NULL, 1,
+          "Comparing dia1.bin and dia2.bin...\r\n"
+          "Compare error at OFFSET 0\r\nfile1 = 81\r\nfile2 = 9A\r\n", "" },
+    };
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
+    if (Entered && MakeFiles(Files, ARRAYSIZE(Files)))
+    {
+        RunCases(AsciiTests, ARRAYSIZE(AsciiTests));
+        if (GetACP() == 1252 && GetOEMCP() == 437)
+            RunCases(OemTests, ARRAYSIZE(OemTests));
+        else
+            skip("OEM case tests require ANSI 1252 and OEM 437, found %u and %u\n", GetACP(), GetOEMCP());
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}

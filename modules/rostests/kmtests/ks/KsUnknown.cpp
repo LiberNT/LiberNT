@@ -54,6 +54,20 @@ struct BASE_UNKNOWN
     PVOID Outer;
 };
 
+#if defined(__GNUC__) && !defined(__clang__)
+#ifdef _M_IX86
+#define IMPORT_PREFIX "__imp__"
+#else
+#define IMPORT_PREFIX "__imp_"
+#endif
+__asm__(".set " IMPORT_PREFIX "BaseConstruct, \"__imp_" BASE_CONSTRUCT "\"");
+__asm__(".set " IMPORT_PREFIX "BaseConstructClass, \"__imp_" BASE_CONSTRUCT_CLASS "\"");
+#undef BASE_CONSTRUCT
+#undef BASE_CONSTRUCT_CLASS
+#define BASE_CONSTRUCT "BaseConstruct"
+#define BASE_CONSTRUCT_CLASS "BaseConstructClass"
+#endif
+
 extern "C" DECLSPEC_IMPORT PVOID BASE_CALL BaseConstruct(PVOID Object, PVOID Outer) __asm__(BASE_CONSTRUCT);
 extern "C" DECLSPEC_IMPORT PVOID BASE_CALL BaseConstructClass(PVOID Object, const GUID *ClassId, PVOID Outer) __asm__(BASE_CONSTRUCT_CLASS);
 

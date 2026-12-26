@@ -195,7 +195,7 @@ static DWORD finish_enumeration(struct nsi_enumerate_all_ex *params, UINT_PTR to
 
 static ULONG64 interface_speed(UINT index);
 
-static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info);
+static ULONG_PTR ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info, ULONG size);
 
 static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw *rw,
                             struct nsi_ndis_ifinfo_dynamic *dynamic, struct nsi_ndis_ifinfo_static *stat)
@@ -207,12 +207,15 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
     char description[MAXLEN_IFDESCR + 1];
     WCHAR alias[IF_MAX_STRING_SIZE + 1], driver[IF_MAX_STRING_SIZE + 1];
     BOOL found, has_alias = FALSE, has_driver = FALSE;
-    IP4_INTERFACE_INFO medium;
+    IP4_INTERFACE_INFO_EX medium;
+    ULONG_PTR returned = 0;
     GUID guid;
 
     memset(&row, 0, sizeof(row));
     row.dwIndex = index;
     found = !getInterfaceEntryByIndex(index, &row);
+    if (dynamic || stat)
+        returned = ip4_query_interface(index, &medium.Base, sizeof(medium));
     if (found)
     {
         type = row.dwType;
@@ -259,10 +262,10 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         dynamic->rcv_speed = dynamic->xmit_speed;
         dynamic->in_discards = row.dwInDiscards;
         dynamic->in_errors = row.dwInErrors;
-        dynamic->in_octets = row.dwInOctets;
+        dynamic->in_octets = returned >= sizeof(medium) ? medium.InOctets : row.dwInOctets;
         dynamic->in_ucast_pkts = row.dwInUcastPkts;
         dynamic->in_mcast_pkts = row.dwInNUcastPkts;
-        dynamic->out_octets = row.dwOutOctets;
+        dynamic->out_octets = returned >= sizeof(medium) ? medium.OutOctets : row.dwOutOctets;
         dynamic->out_ucast_pkts = row.dwOutUcastPkts;
         dynamic->out_mcast_pkts = row.dwOutNUcastPkts;
         dynamic->out_errors = row.dwOutErrors;
@@ -284,8 +287,8 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         stat->perm_phys_addr.Length = physical_length;
         memcpy(stat->perm_phys_addr.Address, physical, stat->perm_phys_addr.Length);
         stat->flags.hw = type != MIB_IF_TYPE_LOOPBACK;
-        if (ip4_query_interface(index, &medium))
-            stat->phys_medium_type = medium.PhysicalMedium;
+        if (returned >= sizeof(medium.Base))
+            stat->phys_medium_type = medium.Base.PhysicalMedium;
     }
     return found;
 }
@@ -352,7 +355,7 @@ static void fill_zone_indices(ULONG *zones, UINT index, BOOL loopback)
     zones[ScopeLevelGlobal] = 0;
 }
 
-static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info)
+static ULONG_PTR ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info, ULONG size)
 {
     UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Ip");
     OBJECT_ATTRIBUTES attr;
@@ -367,9 +370,9 @@ static BOOL ip4_query_interface(UINT index, IP4_INTERFACE_INFO *info)
                         FILE_SYNCHRONOUS_IO_NONALERT);
     if (!NT_SUCCESS(status)) return FALSE;
     status = NtDeviceIoControlFile(file, NULL, NULL, NULL, &iosb, IOCTL_IP_QUERY_INTERFACE,
-                                   info, sizeof(*info), info, sizeof(*info));
+                                   info, sizeof(*info), info, size);
     NtClose(file);
-    return NT_SUCCESS(status);
+    return NT_SUCCESS(status) ? iosb.Information : 0;
 }
 
 static void ip4_address_info(UINT index, DWORD address, struct nsi_ip_unicast_dynamic *dynamic,
@@ -414,7 +417,7 @@ static void fill_ip_interface(UINT index, struct nsi_ip_interface_key *key, stru
     DWORD mtu = 0, status = 0;
     BOOL loopback = interface_type(index) == MIB_IF_TYPE_LOOPBACK;
     IP4_INTERFACE_INFO info;
-    BOOL have_info = ip4_query_interface(index, &info);
+    BOOL have_info = ip4_query_interface(index, &info, sizeof(info)) >= sizeof(info);
 
     getInterfaceMtuByIndex(index, &mtu);
     getInterfaceStatusByIndex(index, &status);

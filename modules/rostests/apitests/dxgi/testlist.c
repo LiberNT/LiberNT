@@ -54,6 +54,7 @@ extern void func_frameless_present(void);
 extern void func_window_cloak(void);
 extern void func_window_frames(void);
 extern void func_hwnd_damage(void);
+extern void func_window_read(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
 extern void func_multisample(void);
@@ -70,6 +71,7 @@ extern void func_software_adapter(void);
 extern void func_first_adapter(void);
 extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
+extern void func_present_options(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
 extern void func_present_interval(void);
@@ -130,6 +132,7 @@ const struct test winetest_testlist[] =
     { "window_cloak", func_window_cloak },
     { "window_frames", func_window_frames },
     { "hwnd_damage", func_hwnd_damage },
+    { "window_read", func_window_read },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },
     { "multisample", func_multisample },
@@ -146,6 +149,7 @@ const struct test winetest_testlist[] =
     { "first_adapter", func_first_adapter },
     { "adapter_topology", func_adapter_topology },
     { "swapchain_upload", func_swapchain_upload },
+    { "present_options", func_present_options },
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
     { "present_interval", func_present_interval },

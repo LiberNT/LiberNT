@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_EditMirroring(void);
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
 extern void func_DSA_DeleteItem(void);
@@ -26,6 +27,7 @@ extern void func_ListViewGroups(void);
 extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
+extern void func_ListViewTextMetrics(void);
 extern void func_ListViewLabelEdit(void);
 extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
@@ -66,6 +68,7 @@ extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
 {
+    { "EditMirroring", func_EditMirroring },
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
     { "DSA_DeleteItem", func_DSA_DeleteItem },
@@ -91,6 +94,7 @@ const struct test winetest_testlist[] =
     { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
+    { "ListViewTextMetrics", func_ListViewTextMetrics },
     { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewListMode", func_ListViewListMode },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },

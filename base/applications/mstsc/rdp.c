@@ -47,23 +47,6 @@ uint32 g_rdp_shareid;
 
 extern RDPCOMP g_mppc_dict;
 
-/* Session Directory support */
-extern RD_BOOL g_redirect;
-extern char *g_redirect_server;
-extern uint32 g_redirect_server_len;
-extern char *g_redirect_domain;
-extern uint32 g_redirect_domain_len;
-extern char *g_redirect_username;
-extern uint32 g_redirect_username_len;
-extern uint8 *g_redirect_lb_info;
-extern uint32 g_redirect_lb_info_len;
-extern uint8 *g_redirect_cookie;
-extern uint32 g_redirect_cookie_len;
-extern uint32 g_redirect_flags;
-extern uint32 g_redirect_session_id;
-
-/* END Session Directory support */
-
 extern uint32 g_reconnect_logonid;
 extern char g_reconnect_random[16];
 extern time_t g_reconnect_random_ts;
@@ -121,6 +104,11 @@ rdp_recv(uint8 * type)
 		g_next_packet += 8;
 		*type = 0;
 		return rdp_s;
+	}
+	if (length < 4)
+	{
+		error("share control length %d\n", length);
+		return NULL;
 	}
 	in_uint16_le(rdp_s, pdu_type);
 	in_uint8s(rdp_s, 2);	/* userid */
@@ -265,8 +253,8 @@ void
 rdp_in_unistr(STREAM s, int in_len, char **string, uint32 * str_size)
 {
 	/* Dynamic allocate of destination string if not provided */
-	*string = xmalloc(in_len * 2);
-	*str_size = in_len * 2;
+	*string = xmalloc(in_len * 2 + 1);
+	*str_size = in_len * 2 + 1;
 
 #ifdef HAVE_ICONV
 	size_t ibl = in_len, obl = *str_size - 1;
@@ -314,25 +302,17 @@ rdp_in_unistr(STREAM s, int in_len, char **string, uint32 * str_size)
 	else
 #endif
 	{
-		int i = 0;
-		int rem = 0;
+		uint32 i;
 		uint32 len = in_len / 2;
 
-		if (len > *str_size - 1)
+		for (i = 0; i < len; i++)
 		{
-			warning("server sent an unexpectedly long string, truncating\n");
-			len = *str_size - 1;
-			rem = in_len - 2 * len;
-		}
-
-		while (i < len)
-		{
-			in_uint8a(s, &string[i++], 1);
+			in_uint8(s, (*string)[i]);
 			in_uint8s(s, 1);
 		}
 
-		in_uint8s(s, rem);
-		string[len] = 0;
+		in_uint8s(s, in_len % 2);
+		(*string)[len] = 0;
 		*str_size = len;
 	}
 }
@@ -991,10 +971,11 @@ rdp_process_general_caps(STREAM s)
 }
 
 /* Process a bitmap capability set */
-static void
+static RD_BOOL
 rdp_process_bitmap_caps(STREAM s)
 {
 	uint16 width, height, depth;
+	RD_BOOL changed;
 
 	in_uint16_le(s, depth);
 	in_uint8s(s, 6);
@@ -1003,6 +984,15 @@ rdp_process_bitmap_caps(STREAM s)
 	in_uint16_le(s, height);
 
 	DEBUG(("setting desktop size and depth to: %dx%dx%d\n", width, height, depth));
+
+	if ((depth != 8 && depth != 15 && depth != 16 && depth != 24 && depth != 32) ||
+	    width < 1 || width > RDP_MAX_DESKTOP_SIZE ||
+	    height < 1 || height > RDP_MAX_DESKTOP_SIZE)
+	{
+		error("unsupported desktop %dx%dx%d\n", width, height, depth);
+		return False;
+	}
+	changed = (g_server_depth != depth || g_width != width || g_height != height);
 
 	/*
 	 * The server may limit depth and change the size of the desktop (for
@@ -1020,12 +1010,14 @@ rdp_process_bitmap_caps(STREAM s)
 			width, height);
 		g_width = width;
 		g_height = height;
-		ui_resize_window();
 	}
+	if (changed)
+		ui_resize_window();
+	return True;
 }
 
 /* Process server capabilities */
-static void
+static RD_BOOL
 rdp_process_server_caps(STREAM s, uint16 length)
 {
 	int n;
@@ -1040,7 +1032,7 @@ rdp_process_server_caps(STREAM s, uint16 length)
 	for (n = 0; n < ncapsets; n++)
 	{
 		if (s->p > start + length)
-			return;
+			return True;
 
 		in_uint16_le(s, capset_type);
 		in_uint16_le(s, capset_length);
@@ -1054,16 +1046,18 @@ rdp_process_server_caps(STREAM s, uint16 length)
 				break;
 
 			case RDP_CAPSET_BITMAP:
-				rdp_process_bitmap_caps(s);
+				if (!rdp_process_bitmap_caps(s))
+					return False;
 				break;
 		}
 
 		s->p = next;
 	}
+	return True;
 }
 
 /* Respond to a demand active PDU */
-static void
+static RD_BOOL
 process_demand_active(STREAM s)
 {
 	uint8 type;
@@ -1075,7 +1069,8 @@ process_demand_active(STREAM s)
 	in_uint8s(s, len_src_descriptor);
 
 	DEBUG(("DEMAND_ACTIVE(id=0x%x)\n", g_rdp_shareid));
-	rdp_process_server_caps(s, len_combined_caps);
+	if (!rdp_process_server_caps(s, len_combined_caps))
+		return False;
 
 	rdp_send_confirm_active();
 	rdp_send_synchronise();
@@ -1100,6 +1095,7 @@ process_demand_active(STREAM s)
 
 	rdp_recv(&type);	/* RDP_PDU_UNKNOWN 0x28 (Fonts?) */
 	reset_order_state();
+	return True;
 }
 
 /* Process a colour pointer PDU */
@@ -1107,6 +1103,7 @@ static void
 process_colour_pointer_common(STREAM s, int bpp)
 {
 	uint16 width, height, cache_idx, masklen, datalen;
+	uint32 rowlen;
 	uint16 x, y;
 	uint8 *mask;
 	uint8 *data;
@@ -1119,6 +1116,13 @@ process_colour_pointer_common(STREAM s, int bpp)
 	in_uint16_le(s, height);
 	in_uint16_le(s, masklen);
 	in_uint16_le(s, datalen);
+	rowlen = (bpp == 1) ? (width + 7) / 8 : width * ((bpp + 7) / 8);
+	if (!s_check_rem(s, datalen + masklen) || datalen < rowlen * height ||
+	    masklen < (width + 7) / 8 * height)
+	{
+		warning("colour pointer data %d, mask %d\n", datalen, masklen);
+		return;
+	}
 	in_uint8p(s, data, datalen);
 	in_uint8p(s, mask, masklen);
 	if ((width != 32) || (height != 32))
@@ -1250,16 +1254,26 @@ process_bitmap_updates(STREAM s)
 		DEBUG(("BITMAP_UPDATE(l=%d,t=%d,r=%d,b=%d,w=%d,h=%d,Bpp=%d,cmp=%d)\n",
 		       left, top, right, bottom, width, height, Bpp, compress));
 
+		if (Bpp < 1 || Bpp > 4 || width > RDP_MAX_DESKTOP_SIZE || height > RDP_MAX_DESKTOP_SIZE)
+		{
+			error("bitmap update %dx%dx%d\n", width, height, bpp);
+			return;
+		}
+
 		if (!compress)
 		{
 			int y;
+			if (!s_check_rem(s, width * height * Bpp))
+				return;
 			bmpdata = (uint8 *) xmalloc(width * height * Bpp);
+			if (bmpdata == NULL)
+				return;
 			for (y = 0; y < height; y++)
 			{
 				in_uint8a(s, &bmpdata[(height - y - 1) * (width * Bpp)],
 					  width * Bpp);
 			}
-			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata);
+			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata, Bpp);
 			xfree(bmpdata);
 			continue;
 		}
@@ -1275,11 +1289,15 @@ process_bitmap_updates(STREAM s)
 			in_uint16_le(s, size);
 			in_uint8s(s, 4);	/* line_size, final_size */
 		}
+		if (!s_check_rem(s, size))
+			return;
 		in_uint8p(s, data, size);
 		bmpdata = (uint8 *) xmalloc(width * height * Bpp);
+		if (bmpdata == NULL)
+			return;
 		if (bitmap_decompress(bmpdata, width, height, data, size, Bpp))
 		{
-			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata);
+			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata, Bpp);
 		}
 		else
 		{
@@ -1433,10 +1451,18 @@ process_data_pdu(STREAM s, uint32 * ext_disc_reason)
 
 	if (ctype & RDP_MPPC_COMPRESSED)
 	{
+		if (!s_check_rem(s, clen))
+		{
+			error("compressed packet length %d\n", clen);
+			return False;
+		}
 		if (len > RDP_MPPC_DICT_SIZE)
 			error("error decompressed packet size exceeds max\n");
 		if (mppc_expand(s->p, clen, ctype, &roff, &rlen) == -1)
+		{
 			error("error while decompressing packet\n");
+			return False;
+		}
 
 		/* len -= 18; */
 
@@ -1501,6 +1527,18 @@ process_data_pdu(STREAM s, uint32 * ext_disc_reason)
 	return False;
 }
 
+static RD_BOOL
+rdp_in_redirect_length(STREAM s, uint32 * length)
+{
+	in_uint32_le(s, *length);
+	if (s_check_rem(s, *length))
+		return True;
+
+	error("redirection field length %u\n", *length);
+	g_redirect = False;
+	return False;
+}
+
 /* Process redirect PDU from Session Directory */
 static RD_BOOL
 process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_reason */ )
@@ -1550,7 +1588,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_TARGET_NET_ADDRESS)
 	{
 		/* read length of ip string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read ip string */
 		rdp_in_unistr(s, len, &g_redirect_server, &g_redirect_server_len);
@@ -1559,7 +1598,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_LOAD_BALANCE_INFO)
 	{
 		/* read length of load balance info blob */
-		in_uint32_le(s, g_redirect_lb_info_len);
+		if (!rdp_in_redirect_length(s, &g_redirect_lb_info_len))
+			return False;
 
 		/* reallocate a loadbalance info blob */
 		if (g_redirect_lb_info != NULL)
@@ -1568,13 +1608,14 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		g_redirect_lb_info = xmalloc(g_redirect_lb_info_len);
 
 		/* read load balance info blob */
-		in_uint8p(s, g_redirect_lb_info, g_redirect_lb_info_len);
+		in_uint8a(s, g_redirect_lb_info, g_redirect_lb_info_len);
 	}
 
 	if (g_redirect_flags & LB_USERNAME)
 	{
 		/* read length of username string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read username string */
 		rdp_in_unistr(s, len, &g_redirect_username, &g_redirect_username_len);
@@ -1583,7 +1624,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_DOMAIN)
 	{
 		/* read length of domain string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read domain string */
 		rdp_in_unistr(s, len, &g_redirect_domain, &g_redirect_domain_len);
@@ -1595,7 +1637,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		   should be passed though as blob and not parsed as a unicode string */
 
 		/* read blob length */
-		in_uint32_le(s, g_redirect_cookie_len);
+		if (!rdp_in_redirect_length(s, &g_redirect_cookie_len))
+			return False;
 
 		/* reallocate cookie blob */
 		if (g_redirect_cookie != NULL)
@@ -1604,7 +1647,7 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		g_redirect_cookie = xmalloc(g_redirect_cookie_len);
 
 		/* read cookie as is */
-		in_uint8p(s, g_redirect_cookie, g_redirect_cookie_len);
+		in_uint8a(s, g_redirect_cookie, g_redirect_cookie_len);
 	}
 
 	if (g_redirect_flags & LB_DONTSTOREUSERNAME)
@@ -1626,7 +1669,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 
 	if (g_redirect_flags & LB_TARGET_FQDN)
 	{
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* Let target fqdn replace target ip address */
 		if (g_redirect_server)
@@ -1706,7 +1750,8 @@ rdp_loop(RD_BOOL * deactivated, uint32 * ext_disc_reason)
 		switch (type)
 		{
 			case RDP_PDU_DEMAND_ACTIVE:
-				process_demand_active(s);
+				if (!process_demand_active(s))
+					return False;
 				*deactivated = False;
 				break;
 			case RDP_PDU_DEACTIVATE:
