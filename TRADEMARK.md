@@ -1,7 +1,7 @@
 # LongOs name and branding
 
 LongOs is the name used by this independent fork maintained at
-[ yusufemir3166/LongOsBeta ](https://github.com/yusufemir3166/LongOsBeta).
+[yusufemir3166/LongOsBeta](https://github.com/yusufemir3166/LongOsBeta).
 
 ## Project identity
 
