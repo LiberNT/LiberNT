@@ -8,6 +8,7 @@ extern void func_BootloaderPage(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
 extern void func_InstalledApps(void);
+extern void func_InstalledAppIcon(void);
 extern void func_AppWatch(void);
 extern void func_ArrangeControl(void);
 extern void func_ArrangeLayout(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
     { "InstalledApps", func_InstalledApps },
+    { "InstalledAppIcon", func_InstalledAppIcon },
     { "AppWatch", func_AppWatch },
     { "ArrangeControl", func_ArrangeControl },
     { "ArrangeLayout", func_ArrangeLayout },
