@@ -204,6 +204,7 @@ extern void func_NextDlgItem(void);
 extern void func_NonClientPaint(void);
 extern void func_NonClientUpdate(void);
 extern void func_OccludedPageSwitch(void);
+extern void func_OwnedWindowAttach(void);
 extern void func_OwnedZOrder(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
@@ -500,6 +501,7 @@ const struct test winetest_testlist[] =
     { "NonClientPaint", func_NonClientPaint },
     { "NonClientUpdate", func_NonClientUpdate },
     { "OccludedPageSwitch", func_OccludedPageSwitch },
+    { "OwnedWindowAttach", func_OwnedWindowAttach },
     { "OwnedZOrder", func_OwnedZOrder },
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
