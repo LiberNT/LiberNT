@@ -119,6 +119,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveSizeCapture.c
     GuiThreadConversion.c

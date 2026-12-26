@@ -85,6 +85,12 @@ typedef struct _USER_MESSAGE_QUEUE
   /* Extra information of the last pointer message retrieved, naming its pointer frame */
   LPARAM PointerExtraInfo;
 
+  /* Mouse move that is not in the list of hardware messages yet, valid with QF_MOUSEMOVED */
+  POINT ptMouseMove;
+  DWORD MouseMoveTime;
+  ULONG_PTR MouseMoveExtraInfo;
+  INPUT_MESSAGE_SOURCE MouseMoveSource;
+
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
   BYTE afKeyState[256 * 2 / 8]; // 2 bits per key
@@ -228,6 +234,9 @@ co_MsqSendMessageAsync(PTHREADINFO ptiReceiver,
                        INT HookMessage);
 
 VOID FASTCALL IntCoalesceMouseMove(PTHREADINFO);
+VOID FASTCALL MsqCancelMouseMove(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL MsqMoveMouseMessages(_Inout_ PUSER_MESSAGE_QUEUE OldQueue, _Inout_ PUSER_MESSAGE_QUEUE NewQueue,
+                                   _In_ PTHREADINFO pti);
 LRESULT FASTCALL IntDispatchMessage(MSG* Msg);
 BOOL FASTCALL IntTranslateKbdMessage(LPMSG lpMsg, UINT flags);
 BOOL FASTCALL co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook);
