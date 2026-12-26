@@ -2,6 +2,8 @@
 spec2def(winprint.dll winprint.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    jobstate.c
+    jobstate.h
     main.c
     raw.c
     precomp.h)

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 /**
  * @name PrintRawJob
@@ -30,7 +31,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     DWORD cbRead;
     DWORD cbWritten;
     DWORD dwErrorCode;
-    HANDLE hPrintJob;
+    HANDLE hPrintJob = NULL;
     HANDLE hPrintMonitor = NULL;
     PBYTE pBuffer = NULL;
 
@@ -77,24 +78,27 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     // Loop as long as data is available.
     while (ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead) && cbRead)
     {
+        if (LntWinprintJobCancelledAfterPause(pHandle))
+            break;
+
         // Write it to the Print Monitor.
         WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten);
     }
 
-    dwErrorCode = ERROR_SUCCESS;
+    dwErrorCode = LntWinprintJobResult(pHandle);
 
 Cleanup:
     if (pBuffer)
         DllFreeSplMem(pBuffer);
+
+    if (hPrintJob)
+        ClosePrinter(hPrintJob);
 
     if (bStartedDoc)
         EndDocPrinter(hPrintMonitor);
 
     if (hPrintMonitor)
         ClosePrinter(hPrintMonitor);
-
-    if (hPrintJob)
-        ClosePrinter(hPrintJob);
 
     return dwErrorCode;
 }

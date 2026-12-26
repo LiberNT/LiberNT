@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 // Global Variables
 SKIPLIST GlobalJobList;
@@ -271,7 +272,7 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     TRACE("CreateJob(%p)\n", pPrinterHandle);
 
     // Create a new job.
-    pJob = DllAllocSplMem(sizeof(LOCAL_JOB));
+    pJob = LntAllocateJobWithState();
     if (!pJob)
     {
         dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
@@ -363,7 +364,7 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 
 Cleanup:
     if (pJob)
-        DllFreeSplMem(pJob);
+        LntFreeJobWithState(pJob);
 
     if (pwszMachineName)
         RpcStringFreeW(&pwszMachineName);
@@ -804,20 +805,20 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     }
 
     // Check if the status flags have changed.
-    if (pJob->dwStatus != pJobInfo->Status)
+    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            pJob->dwStatus |= JOB_STATUS_PAUSED;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            pJob->dwStatus |= JOB_STATUS_ERROR;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            pJob->dwStatus |= JOB_STATUS_OFFLINE;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -950,20 +951,20 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     }
 
     // Check if the status flags have changed.
-    if (pJob->dwStatus != pJobInfo->Status)
+    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            pJob->dwStatus |= JOB_STATUS_PAUSED;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            pJob->dwStatus |= JOB_STATUS_ERROR;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            pJob->dwStatus |= JOB_STATUS_OFFLINE;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -977,6 +978,7 @@ Cleanup:
 BOOL WINAPI
 LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command)
 {
+    BOOL bJobStateLockHeld = FALSE;
     DWORD dwErrorCode = ERROR_SUCCESS;
     DWORD dwFields = 0;
     PLOCAL_HANDLE pHandle;
@@ -995,6 +997,9 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     }
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+
+    LntEnterJobStateLock();
+    bJobStateLockHeld = TRUE;
 
     // Get the desired job.
     pJob = LookupElementSkiplist(&GlobalJobList, &JobId, NULL);
@@ -1030,35 +1035,21 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
         if (Command == JOB_CONTROL_SENT_TO_PRINTER)
         {
             // This indicates the end of the Print Job.
-
-            // Cancel the Job at the Print Processor.
-            if (pJob->hPrintProcessor)
-                pJob->pPrintProcessor->pfnControlPrintProcessor(pJob->hPrintProcessor, JOB_CONTROL_CANCEL);
-
             FreeJob(pJob);
 
             // TODO: All open handles associated with the job need to be invalidated.
             // This certainly needs handle tracking...
         }
-        else if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
-        {
-            // The job goes away when it is scheduled or when the printing thread is done with it.
-            if (!(pJob->dwStatus & JOB_STATUS_DELETING))
-            {
-                pJob->dwStatus |= JOB_STATUS_DELETING;
-                NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
-            }
-
-            if (pJob->hPrintProcessor)
-                pJob->pPrintProcessor->pfnControlPrintProcessor(pJob->hPrintProcessor, JOB_CONTROL_CANCEL);
-        }
-        else
+        else if (!LntControlJobState(pJob, Command))
         {
             ERR("Unimplemented SetJob Command: %lu!\n", Command);
         }
     }
 
 Cleanup:
+    if (bJobStateLockHeld)
+        LntLeaveJobStateLock();
+
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
@@ -1163,9 +1154,9 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 
     ASSERT(pJob);
 
-    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    if (LntJobIsDeleting(pJob))
     {
-        DeleteSpooledJob(pJob);
+        LntDeleteSpooledJob(pJob);
         return ERROR_SUCCESS;
     }
 
@@ -1175,7 +1166,7 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
     if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
         return ERROR_SPOOL_FILE_NOT_FOUND;
 
-    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
+    InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_SPOOLING);
 
     wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
     WriteJobShadowFile(wszFullPath, pJob);
@@ -1197,6 +1188,7 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 BOOL WINAPI
 LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
 {
+    BOOL bJobStateLockHeld = FALSE;
     DWORD dwErrorCode;
     PLOCAL_JOB pJob;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
@@ -1212,6 +1204,9 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+
+    LntEnterJobStateLock();
+    bJobStateLockHeld = TRUE;
 
     // Check if the Job ID is valid.
     pJob = LookupElementSkiplist(&GlobalJobList, &dwJobID, NULL);
@@ -1238,6 +1233,9 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
 Cleanup:
+    if (bJobStateLockHeld)
+        LntLeaveJobStateLock();
+
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
@@ -1308,7 +1306,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     }
 
     // Create a new job structure and copy over the relevant fields.
-    pJob = DllAllocSplMem(sizeof(LOCAL_JOB));
+    pJob = LntAllocateJobWithState();
     if (!pJob)
     {
         ERR("DllAllocSplMem failed for file \"%S\"!\n", pwszFilePath);
@@ -1508,34 +1506,30 @@ Cleanup:
 }
 
 void
-DeleteSpooledJob(PLOCAL_JOB pJob)
-{
-    WCHAR wszFullPath[MAX_PATH];
-
-    GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
-    DeleteFileW(wszFullPath);
-
-    FreeJob(pJob);
-}
-
-void
 FreeJob(PLOCAL_JOB pJob)
 {
     PWSTR pwszSHDFile;
 
     TRACE("FreeJob(%p)\n", pJob);
 
+    LntEnterJobStateLock();
+
+    pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
+    if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
+    {
+        DeleteFileW(pwszSHDFile);
+        wcscpy(wcsrchr(pwszSHDFile, L'.'), L".SPL");
+        DeleteFileW(pwszSHDFile);
+    }
+
+    if (pwszSHDFile)
+        DllFreeSplMem(pwszSHDFile);
+
     // Remove the Job from both Job Lists.
     DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
     DeleteElementSkiplist(&GlobalJobList, pJob);
 
-    pJob->dwStatus |= JOB_STATUS_DELETED;
-    NotifyChange(PRINTER_CHANGE_DELETE_JOB | PRINTER_CHANGE_SET_PRINTER, pJob->pPrinter, NOTIFY_JOB_COUNT, pJob, NOTIFY_JOB_STATUS);
-
-    // Try to delete the corresponding .SHD file.
-    pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
-    if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
-        DeleteFileW(pwszSHDFile);
+    LntMarkJobDeleted(pJob);
 
     // Free memory for the mandatory fields.
     DllFreeSplMem(pJob->pDevMode);
@@ -1556,5 +1550,7 @@ FreeJob(PLOCAL_JOB pJob)
         DllFreeSplStr(pJob->pwszStatus);
 
     // Finally free the job structure itself.
-    DllFreeSplMem(pJob);
+    LntFreeJobWithState(pJob);
+
+    LntLeaveJobStateLock();
 }
