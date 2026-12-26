@@ -171,6 +171,7 @@ extern void func_SearchFolder(void);
 extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
+extern void func_RunFileDlgDirectory(void);
 extern void func_QuickAccessPin(void);
 extern void func_QuickAccessPins(void);
 extern void func_RunFileDlgHistorySpaces(void);
@@ -187,6 +188,7 @@ const struct test winetest_testlist[] =
     { "RecentDocs", func_RecentDocs },
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
+    { "RunFileDlgDirectory", func_RunFileDlgDirectory },
     { "QuickAccessPin", func_QuickAccessPin },
     { "QuickAccessPins", func_QuickAccessPins },
     { "WindowPropertyStore", func_WindowPropertyStore },
