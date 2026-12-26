@@ -107,7 +107,7 @@ HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *Handle);
 BOOL WINAPI IsShellManagedWindow(HWND Window);
 
 #define DECLARE_MISSING(Name) \
-static HRESULT __cdecl Name(void) \
+static HRESULT WINAPI Name(void) \
 { \
     DPRINT1(#Name " is not implemented\n"); \
     return E_NOTIMPL; \
@@ -142,7 +142,7 @@ GetCoreApplication(ICoreApplicationPrivate **Application)
     return RoGetActivationFactory(Class, &IID_ICoreApplicationPrivate, (void **)Application);
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 FinalUnhandledErrorDetected_RegisterHandler(IUnknown *Handler, EventRegistrationToken *Token)
 {
     ICoreApplicationPrivate *Application;
@@ -156,7 +156,7 @@ FinalUnhandledErrorDetected_RegisterHandler(IUnknown *Handler, EventRegistration
     return hr;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 FinalUnhandledErrorDetected_UnregisterHandler(EventRegistrationToken *Token)
 {
     ICoreApplicationPrivate *Application;
@@ -171,7 +171,7 @@ FinalUnhandledErrorDetected_UnregisterHandler(EventRegistrationToken *Token)
 }
 
 /* TODO: there is no diagnostics host that could connect to the port, so the callback never runs */
-static HRESULT __cdecl
+static HRESULT WINAPI
 VisualDiagnosticsPort_Register(PCWSTR Name, HRESULT (__cdecl *Callback)(void *, const void *, int), void *Context)
 {
     UNREFERENCED_PARAMETER(Name);
@@ -180,13 +180,13 @@ VisualDiagnosticsPort_Register(PCWSTR Name, HRESULT (__cdecl *Callback)(void *, 
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 VisualDiagnosticsPort_Unregister(void)
 {
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 ResourceManager_GetDefaultResourcePathForPackageFullName(PCWSTR Package, PWSTR *Path)
 {
     static const WCHAR File[] = L"\\resources.pri";
@@ -213,14 +213,14 @@ ResourceManager_GetDefaultResourcePathForPackageFullName(PCWSTR Package, PWSTR *
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Mui_PropagateApplicationLanguages(void)
 {
     return S_OK;
 }
 
 /* FIXME: only the language itself is returned, its fallback languages are left out */
-static HRESULT __cdecl
+static HRESULT WINAPI
 Mui_GetFontFallbackLanguageList(PCWSTR Language, SIZE_T Size, PWSTR Buffer, SIZE_T *Needed)
 {
     SIZE_T Length = wcslen(Language) + 1;
@@ -233,7 +233,7 @@ Mui_GetFontFallbackLanguageList(PCWSTR Language, SIZE_T Size, PWSTR Buffer, SIZE
 }
 
 /* The first strong character decides, as in rules P2 and P3 of the Unicode Bidirectional Algorithm */
-static HRESULT __cdecl
+static HRESULT WINAPI
 TextAnalysis_GetContentReadingDirection(IUnknown *Analyzer, ITextFormatCallbacks *Callbacks, UINT32 Position, UINT32 Length,
                                         INT *Direction, BOOL *Ambiguous)
 {
@@ -272,7 +272,7 @@ TextAnalysis_GetContentReadingDirection(IUnknown *Analyzer, ITextFormatCallbacks
 
 /* The callbacks derive from IDWriteTextAnalysisSource */
 /* FIXME: font fallback does not see the list of locales, only the first one */
-static HRESULT __cdecl
+static HRESULT WINAPI
 TextAnalysis_CreateDWritePrivateTextAnalysisSourceProxy(ITextFormatCallbacks *Callbacks, void **Source)
 {
     static const GUID IID_TextAnalysisSource = {0x688e1a58, 0x5094, 0x47c8, {0xad, 0xc8, 0xfb, 0xce, 0xa6, 0x0a, 0xe9, 0x2b}};
@@ -281,7 +281,7 @@ TextAnalysis_CreateDWritePrivateTextAnalysisSourceProxy(ITextFormatCallbacks *Ca
 }
 
 /* FIXME: the text keeps the locale its format was created with */
-static HRESULT __cdecl
+static HRESULT WINAPI
 TextAnalysis_SetLocaleNameList(IUnknown *Format, PCWSTR Locales)
 {
     UNREFERENCED_PARAMETER(Format);
@@ -289,55 +289,55 @@ TextAnalysis_SetLocaleNameList(IUnknown *Format, PCWSTR Locales)
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetWindowIdFromWindow(HWND Window, UINT64 *Id)
 {
     *Id = (ULONG_PTR)Window;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetWindowFromWindowId(UINT64 Id, HWND *Window)
 {
     *Window = (HWND)(ULONG_PTR)Id;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetDisplayIdFromMonitor(HMONITOR Monitor, UINT64 *Id)
 {
     *Id = (ULONG_PTR)Monitor;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetMonitorFromDisplayId(UINT64 Id, HMONITOR *Monitor)
 {
     *Monitor = (HMONITOR)(ULONG_PTR)Id;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetIconIdFromIcon(HICON Icon, UINT64 *Id)
 {
     *Id = (ULONG_PTR)Icon;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 Windowing_GetIconFromIconId(UINT64 Id, HICON *Icon)
 {
     *Icon = (HICON)(ULONG_PTR)Id;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_CreateSharedVisualHandle(HANDLE *Handle)
 {
     return DCompositionCreateSharedVisualHandle(Handle);
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_ResizeDCompositionSurface(IUnknown *Surface, UINT Width, UINT Height)
 {
     ILiberNTCompositionSurface *Private;
@@ -351,7 +351,7 @@ DCompPrivates_ResizeDCompositionSurface(IUnknown *Surface, UINT Width, UINT Heig
     return hr;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_OpenSharedDCompositionObject(IUnknown *Device, HANDLE Handle, REFIID Iid, void **Object)
 {
     IDCompositionDesktopDevicePartner *Partner;
@@ -367,7 +367,7 @@ DCompPrivates_OpenSharedDCompositionObject(IUnknown *Device, HANDLE Handle, REFI
 }
 
 /* FIXME: visuals have no size of their own, they are as large as what they show */
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_SetVisualRelativeSize(IUnknown *Visual, FLOAT Width, FLOAT Height)
 {
     UNREFERENCED_PARAMETER(Visual);
@@ -376,7 +376,7 @@ DCompPrivates_SetVisualRelativeSize(IUnknown *Visual, FLOAT Width, FLOAT Height)
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_SetVisualSize(IUnknown *Visual, FLOAT Width, FLOAT Height)
 {
     return DCompPrivates_SetVisualRelativeSize(Visual, Width, Height);
@@ -440,7 +440,7 @@ static const ICompositionBatchQueryVtbl BatchQueryVtbl =
     BatchQuery_GetLastConfirmedBatchId
 };
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 DCompPrivates_CreateCompositionBatchQuery(IUnknown *Device, ICompositionBatchQuery **Object)
 {
     BATCH_QUERY *Query;
@@ -462,14 +462,14 @@ DCompPrivates_CreateCompositionBatchQuery(IUnknown *Device, ICompositionBatchQue
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 InputPrivates_IsShellManagedHwnd(HWND Window, BOOLEAN *Managed)
 {
     *Managed = IsShellManagedWindow(Window) != FALSE;
     return S_OK;
 }
 
-static HRESULT __cdecl
+static HRESULT WINAPI
 AutomationExtension_IsUiaEndpointsSupported(BOOLEAN *Supported)
 {
     *Supported = FALSE;

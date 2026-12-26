@@ -19,8 +19,14 @@
 
 static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}};
 
-#define CALL(Object, Slot, ...) \
-    ((HRESULT (STDMETHODCALLTYPE *)(void *, ...))(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
+typedef HRESULT (STDMETHODCALLTYPE *PLAIN_CALL)(void *);
+typedef HRESULT (STDMETHODCALLTYPE *OBJECT_CALL)(void *, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_VISUAL)(void *, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_TARGET)(void *, HWND, BOOL, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_SURFACE)(void *, UINT, UINT, DXGI_FORMAT, UINT, void *);
+typedef HRESULT (STDMETHODCALLTYPE *BEGIN_DRAW)(void *, const RECT *, REFIID, void *, POINT *);
+
+#define CALL(Type, Object, Slot, ...) ((Type)(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
 
 enum { DeviceCommit = 3, DeviceWait = 4, DeviceCreateTarget = 6, DeviceCreateVisual = 7, DeviceCreateSurface = 8 };
 enum { TargetSetRoot = 3, SurfaceBeginDraw = 3, SurfaceEndDraw = 4, VisualSetContent = 15 };
@@ -42,7 +48,7 @@ static HRESULT Fill(void *Surface, int X, int Y, int Width, int Height, DWORD Co
     HRESULT hr;
     int i;
 
-    hr = CALL(Surface, SurfaceBeginDraw, &Rect, &IID_ID3D11Texture2D, &Texture, &Offset);
+    hr = CALL(BEGIN_DRAW, Surface, SurfaceBeginDraw, &Rect, &IID_ID3D11Texture2D, &Texture, &Offset);
     if (FAILED(hr))
         return hr;
     Pixels = HeapAlloc(GetProcessHeap(), 0, Width * Height * sizeof(*Pixels));
@@ -57,7 +63,7 @@ static HRESULT Fill(void *Surface, int X, int Y, int Width, int Height, DWORD Co
     ID3D11DeviceContext_UpdateSubresource(Context, (ID3D11Resource *)Texture, 0, &Box, Pixels, Width * sizeof(*Pixels), 0);
     HeapFree(GetProcessHeap(), 0, Pixels);
     ID3D11Texture2D_Release(Texture);
-    return CALL(Surface, SurfaceEndDraw);
+    return CALL(PLAIN_CALL, Surface, SurfaceEndDraw);
 }
 
 static void FillCell(void *Surface, int Column, int Row, DWORD Color)
@@ -70,7 +76,7 @@ static void FillCell(void *Surface, int Column, int Row, DWORD Color)
 
 static void Commit(void)
 {
-    HRESULT hr = CALL(Device, DeviceCommit);
+    HRESULT hr = CALL(PLAIN_CALL, Device, DeviceCommit);
 
     ok(hr == S_OK, "got 0x%08lx\n", hr);
 }
@@ -83,7 +89,7 @@ static void Check(const char *Case, int Columns, int Rows)
     DWORD Want;
     POINT Pt;
 
-    CALL(Device, DeviceWait);
+    CALL(PLAIN_CALL, Device, DeviceWait);
     pDwmFlush();
     pDwmFlush();
     for (Row = 0; Row < Rows; Row++)
@@ -178,7 +184,7 @@ static void Test_Resize(void *Surface)
 {
     const void *const *(WINAPI *pGetFunctionTableById)(ULONG, ULONG *, ULONG *);
     HMODULE Module = LoadLibraryW(L"Microsoft.Internal.FrameworkUdk.System.dll");
-    HRESULT (__cdecl *pResize)(void *, UINT, UINT);
+    HRESULT (WINAPI *pResize)(void *, UINT, UINT);
     ULONG Size, Version;
     HRESULT hr;
 
@@ -242,7 +248,7 @@ static HRESULT FillWithGdi(void *Surface, int X, int Y, int Width, int Height, D
 
     for (i = 0; i < Width * Height; i++)
         Pixels[i] = 0xff000000 | Color;
-    hr = CALL(Surface, SurfaceBeginDraw, &Rect, &IID_IDXGISurface1, &Dxgi, &Offset);
+    hr = CALL(BEGIN_DRAW, Surface, SurfaceBeginDraw, &Rect, &IID_IDXGISurface1, &Dxgi, &Offset);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
     if (FAILED(hr))
         return hr;
@@ -256,7 +262,7 @@ static HRESULT FillWithGdi(void *Surface, int X, int Y, int Width, int Height, D
         ok(hr == S_OK, "got 0x%08lx\n", hr);
     }
     IDXGISurface1_Release(Dxgi);
-    hrEnd = CALL(Surface, SurfaceEndDraw);
+    hrEnd = CALL(PLAIN_CALL, Surface, SurfaceEndDraw);
     ok(hrEnd == S_OK, "got 0x%08lx\n", hrEnd);
     return hr;
 }
@@ -290,7 +296,7 @@ static void Test_Gdi(void *Surface)
 
     for (i = 0; i < ARRAYSIZE(Formats); i++)
     {
-        hr = CALL(Device, DeviceCreateSurface, (UINT)CELL, (UINT)CELL, (UINT)Formats[i].Format, (UINT)1, &Other);
+        hr = CALL(CREATE_SURFACE, Device, DeviceCreateSurface, CELL, CELL, Formats[i].Format, 1, &Other);
         ok(hr == S_OK, "format %d: got 0x%08lx\n", Formats[i].Format, hr);
         if (FAILED(hr))
             continue;
@@ -350,14 +356,14 @@ START_TEST(surface_update)
     ok(hr == S_OK, "got 0x%08lx\n", hr);
     if (FAILED(hr))
         return;
-    hr = CALL(Device, DeviceCreateTarget, Window, (BOOL)TRUE, &Target);
+    hr = CALL(CREATE_TARGET, Device, DeviceCreateTarget, Window, TRUE, &Target);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    hr = CALL(Device, DeviceCreateVisual, &Visual);
+    hr = CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Visual);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    hr = CALL(Device, DeviceCreateSurface, (UINT)SIDE, (UINT)SIDE, (UINT)DXGI_FORMAT_B8G8R8A8_UNORM, (UINT)1, &Surface);
+    hr = CALL(CREATE_SURFACE, Device, DeviceCreateSurface, SIDE, SIDE, DXGI_FORMAT_B8G8R8A8_UNORM, 1, &Surface);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    CALL(Visual, VisualSetContent, Surface);
-    CALL(Target, TargetSetRoot, Visual);
+    CALL(OBJECT_CALL, Visual, VisualSetContent, Surface);
+    CALL(OBJECT_CALL, Target, TargetSetRoot, Visual);
 
     Test_PartialUpdates(Surface);
     Test_Gdi(Surface);

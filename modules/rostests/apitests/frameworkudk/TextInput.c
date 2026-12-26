@@ -16,7 +16,7 @@
 
 static const GUID IID_TextAnalysisSource = { 0x688e1a58, 0x5094, 0x47c8, { 0xad, 0xc8, 0xfb, 0xce, 0xa6, 0x0a, 0xe9, 0x2b } };
 
-static HRESULT (WINAPI *pSetTextPrediction)(HWND, INT);
+static HRESULT (WINAPI *pSetTextPrediction)(HWND);
 static HRESULT (WINAPI *pSetKeyboardSkin)(INT, HWND);
 
 typedef struct TEXT_SOURCE TEXT_SOURCE;
@@ -177,26 +177,26 @@ START_TEST(TextInput)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     Window = CreateWindowExW(0, L"STATIC", NULL, WS_OVERLAPPEDWINDOW, 0, 0, 99, 99, NULL, NULL, NULL, NULL);
     Child = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD, 0, 0, 9, 9, Window, NULL, NULL, NULL);
+    hr = pSetTextPrediction(Window);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    hr = pSetTextPrediction(Child);
+    ok(hr == S_OK, "got 0x%08lx for a child\n", hr);
     for (i = 0; i < ARRAYSIZE(Values); i++)
     {
-        hr = pSetTextPrediction(Window, Values[i]);
-        ok(hr == S_OK, "%d: got 0x%08lx\n", Values[i], hr);
-        hr = pSetTextPrediction(Child, Values[i]);
-        ok(hr == S_OK, "%d for a child: got 0x%08lx\n", Values[i], hr);
         hr = pSetKeyboardSkin(Values[i], Window);
         ok(hr == ((UINT)Values[i] <= 1 ? S_OK : E_INVALIDARG), "skin %d: got 0x%08lx\n", Values[i], hr);
         hr = pSetKeyboardSkin(Values[i], NULL);
         ok(hr == ((UINT)Values[i] <= 1 ? S_OK : E_INVALIDARG), "skin %d without a window: got 0x%08lx\n",
            Values[i], hr);
     }
-    hr = pSetTextPrediction(NULL, TRUE);
+    hr = pSetTextPrediction(NULL);
     ok(hr == S_OK, "got 0x%08lx without a window\n", hr);
-    hr = pSetTextPrediction((HWND)(ULONG_PTR)0x1234, TRUE);
+    hr = pSetTextPrediction((HWND)(ULONG_PTR)0x1234);
     ok(hr == S_OK, "got 0x%08lx for a bad window\n", hr);
-    hr = pSetTextPrediction(GetDesktopWindow(), TRUE);
+    hr = pSetTextPrediction(GetDesktopWindow());
     ok(hr == S_OK, "got 0x%08lx for the desktop\n", hr);
     DestroyWindow(Window);
-    hr = pSetTextPrediction(Window, TRUE);
+    hr = pSetTextPrediction(Window);
     ok(hr == S_OK, "got 0x%08lx for a destroyed window\n", hr);
     CoUninitialize();
 }
