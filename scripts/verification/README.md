@@ -154,7 +154,7 @@ Guest exit codes are 0 for completed commands, 1 for command failure and 2 for m
 ## Generate a batch
 
 ```sh
-python3 batch.py storage-kit --portable wal crash fs
+python3 batch.py storage-kit --portable wal crash fs --disposable
 python3 batch.py app-kit --apps first-probe.exe second-probe.exe --disposable --layer basics
 ```
 
@@ -193,8 +193,8 @@ Supply-chain rules: every download URL is pinned in the script with its SHA-256;
 ## Portable workloads
 
 ```sh
-python3 lab.py fs quiet --run-id fs --output kit/fs.cmd
-python3 lab.py fs quiet --case 42 --run-id fs42 --output kit/case42.cmd
+python3 lab.py fs quiet --disposable --run-id fs --output kit/fs.cmd
+python3 lab.py fs quiet --disposable --case 42 --run-id fs42 --output kit/case42.cmd
 python3 lab.py compare --logs reference/run-fs/cases.txt candidate/run-fs/cases.txt
 python3 lab.py traffic listen --peer 192.168.50.2 --run-id listen --output kit/listen.cmd
 python3 lab.py traffic connect --peer 192.168.50.2 --run-id client --output kit/client.cmd
@@ -210,15 +210,17 @@ Traffic lane status, measured: on Windows 11 the loopback profile passes (2 conn
 
 ## Per-case, per-filesystem comparison against Windows 11
 
+Use a disposable guest with only test media attached. Disconnect network drives and host shares first. The job scans all responding drive letters, including the system drive. Each volume must allow a fresh `\fsprobe-<run-id>` directory. The job stops if creation fails. Stage `fsvol.exe` in the kit alongside the generated command file.
+
 FileSystemTest prints one `(Case NNNNN) OK|KO` line per check, which makes per-check comparison possible instead of totals. The fs lane exercises **every mounted filesystem by default**, not only the payload volume: the job scans drive letters, labels each volume with its API-reported filesystem type through the kit `fsvol.exe` tool into `volumes.txt`, and runs the full case matrix once per volume into per-letter `cases-<L>.txt` files. On LiberNT the valpipe adapter ships a multi-partition payload for this lane (the `VALPIPE_MULTIFS` opt-in the runner sets automatically): the kit FAT32 stays in partition 1 at the standard offset, and NTFS, btrfs primaries plus exFAT and ext4 logical volumes join it, so one guest boot mounts every writable filesystem the tree ships. The partition geometry is measurement-driven — btrfs never mounted as a logical volume while the same content mounted as a primary, so btrfs holds a primary slot; exFAT is proven in the first logical position.
 
-The oracle aggregates per filesystem, never across filesystems: the correct outcome of many cases is filesystem-dependent, so each filesystem type is compared per case against its own Windows 11 baseline — `fs-baseline-cases-<fstype>.txt` in the kit, harvested from a Windows 11 run of this same lane (the legacy single `fs-baseline-cases.txt` still applies to NTFS). Filesystems with no Windows counterpart — ext4 and btrfs, by definition — still execute their full matrix and harvest it as evidence, contributing `review` notes rather than verdicts. The lane verdict is `failed` when any baselined filesystem regresses per-case, `passed` when every baselined filesystem is at parity, and `review`/`incomplete` otherwise. Same-type volumes must agree with each other; divergent letters of one filesystem type are evidence of volume-dependent behavior and never merge silently.
+The oracle checks each drive letter against its own filesystem baseline. Missing or empty results for any reported volume prevent a pass. A confirmed regression takes precedence over a missing result on another drive. The correct outcome of many cases is filesystem-dependent, so each filesystem type is compared per case against its own Windows 11 baseline — `fs-baseline-cases-<fstype>.txt` in the kit, harvested from a Windows 11 run of this same lane (the legacy single `fs-baseline-cases.txt` still applies to NTFS). Filesystems with no Windows counterpart — ext4 and btrfs, by definition — still execute their full matrix and harvest it as evidence, contributing `review` notes rather than verdicts. The lane verdict is `failed` when any baselined filesystem regresses per-case, `passed` when every baselined filesystem is at parity, and `review`/`incomplete` otherwise. Same-type volumes must agree with each other; divergent letters of one filesystem type are evidence of volume-dependent behavior and never merge silently.
 
 * A case KO on Windows but OK on LiberNT, or KO on both, is not a failure: the test author's expectation does not match Windows 11 either.
 * A case OK on Windows but KO on LiberNT is a regression — a real behavioral divergence — and the verdict is `failed` with the diverging filesystem and first case number in the reason.
 * Without a baseline for a filesystem the most the oracle reports for it is a `review` note, never a pass.
 
-Typical workflow: run `fs quiet` on the windows target first — the Windows job probes its own mounted volumes the same way — copy each harvested `cases-<L>.txt` into the LiberNT kit as `fs-baseline-cases-<fstype>.txt` named after the filesystem `volumes.txt` reported for that letter, then run `fs quiet` on the libernt target.
+Typical workflow: run `fs quiet --disposable` on the windows target first — the Windows job probes its own mounted volumes the same way — copy each harvested `cases-<L>.txt` into the LiberNT kit as `fs-baseline-cases-<fstype>.txt` named after the filesystem `volumes.txt` reported for that letter, then run `fs quiet --disposable` on the libernt target.
 
 ## blkdebug guest orchestration
 

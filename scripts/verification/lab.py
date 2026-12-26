@@ -171,7 +171,7 @@ def commands(a):
         raise ValueError("choose a runnable mode from list")
     if lane == "Win11" and a.os != "win11":
         raise ValueError("this profile requires --os win11")
-    mutates = name in ("app", "power", "heap") or (name == "driver" and mode != "query")
+    mutates = name in ("app", "power", "heap", "fs") or (name == "driver" and mode != "query")
     if mutates and not a.disposable:
         raise ValueError("requires --disposable on a fresh test VM")
     # The generated job sets TOOL to the absolute executable path before cd.
@@ -285,30 +285,23 @@ def commands(a):
         ]
     if name == "fs":
         case = "" if a.case is None else f" -c {positive(a.case)}"
-        # Every mounted filesystem is exercised, not only the payload volume:
-        # the adapter ships a multi-partition payload (NTFS/ext4 primaries,
-        # exFAT/btrfs logical volumes — the multifs sidecar opts in), so one
-        # guest boot exposes every writable filesystem the tree ships. The job
-        # scans letters with a non-empty volume query, labels each with the
-        # API-reported filesystem type through the kit fsvol tool, and runs the
-        # test once per volume into per-letter output files. Per-filesystem
-        # parity is graded per-letter by the oracle against the per-fs Windows
-        # baselines; a volume whose filesystem has no baseline is still
-        # executed and its matrix harvested as evidence.
         return [
-            "echo scanning-volumes",
-            "fsvol.exe > volumes.txt 2>&1",
-            # drive the scan off the fsvol capture itself: only volumes that
-            # answered the API query are probed, no letter guessing, and the
-            # harvest carries exactly the set the guest saw
-            'for /f "tokens=1" %%L in (volumes.txt) do call :fstest %%L',
-            "goto :fsdone",
-            ":fstest",
-            r'mkdir "%1:\fsprobe" 2>nul',
-            f'{tool} "%1:\\fsprobe" -q{case} >cases-%1.txt 2>details-%1.txt',
-            'echo rc-%errorlevel% >> cases-%1.txt',
-            "exit /b 0",
-            ":fsdone",
+            'if not exist "%KIT%fsvol.exe" (echo MISSING fsvol.exe & exit /b 2)',
+            '"%KIT%fsvol.exe" > volumes.txt 2>scan-errors.txt || goto failed',
+            'set "FS_RAN="',
+            'for /f "tokens=1" %%L in (volumes.txt) do (',
+            '    call :fstest %%L || goto failed',
+            ')',
+            'if not defined FS_RAN goto failed',
+            'goto :fsdone',
+            ':fstest',
+            rf'mkdir "%1:\fsprobe-{a.run_id}" || exit /b 1',
+            rf'{tool} "%1:\fsprobe-{a.run_id}" -q{case} >cases-%1.txt 2>details-%1.txt',
+            'set "FS_RC=%ERRORLEVEL%"',
+            'echo rc-%FS_RC% >> cases-%1.txt',
+            'set "FS_RAN=1"',
+            'exit /b %FS_RC%',
+            ':fsdone',
         ]
     if name == "traffic":
         if mode == "loopback":
@@ -581,7 +574,7 @@ def generate(a):
     if a.tool == "driver" and a.mode in ("standard", "systematic"):
         return _driver_reboot_job(lines, a, steps, folder)
     for i, step in enumerate(steps):
-        if step.startswith("if "):
+        if a.tool == "fs" or step.startswith("if "):
             lines.append(step)
             continue
         stream = "" if ">" in step else ' >>"%LOG%" 2>&1'
@@ -1605,7 +1598,7 @@ def parse_fs_volumes(text):
     return volumes
 
 
-def _compare_fs_cases(cases, baseline):
+def _compare_fs_cases(cases, baseline, fsname=None):
     """Compare one per-case matrix against its baseline.
 
     Returns (verdict, detail) where verdict is passed/failed/review/incomplete.
@@ -1616,7 +1609,11 @@ def _compare_fs_cases(cases, baseline):
     ko = sum(1 for v in cases.values() if v == "KO")
     stats = f"{ok} OK / {ko} KO of {len(cases)} cases"
     if baseline is None:
+        if fsname:
+            return "review", f"{stats}; no Windows reference for {fsname}"
         return "review", f"{stats}; no Windows baseline for this filesystem"
+    if not baseline:
+        return "incomplete", "no parseable cases in Windows baseline"
     regressions = sorted(c for c, v in baseline.items() if v == "OK" and cases.get(c) == "KO")
     missing = sorted(c for c in baseline if c not in cases)
     improvements = sorted(c for c, v in baseline.items() if v == "KO" and cases.get(c) == "OK")
@@ -1700,7 +1697,7 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
 
     baselines = _load_fs_baselines(kit_dir)
 
-    if not per_letter:
+    if not per_letter and not volumes_file.exists():
         # pre-multifs harvest shape: a single cases.txt on whatever volume the
         # payload was — grade exactly like the legacy lane did
         cases_file = collector.case_insensitive_child(run_dir, "cases.txt")
@@ -1710,50 +1707,39 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
         verdict, detail = _compare_fs_cases(cases, baselines.get("NTFS"))
         return verdict, f"legacy single-volume shape: {detail}"
 
-    groups = {}
-    for letter, cases in per_letter.items():
-        fsname = volumes.get(letter, "UNKNOWN")
-        groups.setdefault(fsname, []).append((letter, cases))
+    if not volumes:
+        return "incomplete", "volumes.txt missing or empty"
 
-    verdicts = {}
     notes = []
-    for fsname in sorted(groups):
-        entries = groups[fsname]
-        # same-fs volumes must agree with each other; divergent letters are
-        # evidence of volume-dependent behavior and never merge silently
-        first_letter, first_cases = entries[0]
-        consistent = all(cases == first_cases for _, cases in entries)
-        letters = "+".join(letter for letter, _ in entries)
-        if fsname in baselines:
-            verdict, detail = _compare_fs_cases(first_cases, baselines[fsname])
-        else:
-            ok = sum(1 for v in first_cases.values() if v == "OK")
-            ko = sum(1 for v in first_cases.values() if v == "KO")
-            verdict, detail = "review", f"{ok} OK / {ko} KO of {len(first_cases)} cases; no Windows reference exists for {fsname}, matrix harvested as evidence"
-        if not consistent:
-            detail += f"; WARNING: volumes {letters} of type {fsname} diverge from each other"
+    graded = []
+    first = {}
+    incomplete = False
+    for letter in sorted(volumes.keys() | per_letter.keys()):
+        fsname = volumes.get(letter)
+        cases = per_letter.get(letter)
+        if not fsname or not cases:
+            incomplete = True
+            reason = "missing filesystem type" if not fsname else "missing or empty case results"
+            notes.append(f"{letter}: {reason}")
+            continue
+        verdict, detail = _compare_fs_cases(cases, baselines.get(fsname), fsname)
+        first_letter, first_cases = first.setdefault(fsname, (letter, cases))
+        if cases != first_cases:
+            detail += f"; results differ from volume {first_letter}"
             if verdict == "passed":
                 verdict = "review"
-        verdicts[fsname] = verdict
-        notes.append(f"{fsname}({letters}): {verdict} — {detail}")
+        if fsname in baselines:
+            graded.append(verdict)
+        notes.append(f"{fsname}({letter}): {verdict} — {detail}")
 
     summary = "; ".join(notes)
-    if not volumes:
-        summary = "volumes.txt missing or empty — filesystem types unknown; " + summary
-    if any(v == "incomplete" for v in verdicts.values()):
-        return "incomplete", summary
-    if any(v == "failed" for v in verdicts.values()):
+    if "failed" in graded:
         return "failed", summary
-    if "UNKNOWN" in verdicts:
+    if incomplete or "incomplete" in graded:
         return "incomplete", summary
-    graded = [v for fs, v in verdicts.items() if fs in baselines]
-    if graded and all(v == "passed" for v in graded):
-        return "passed", summary
     if not graded:
         return "review", "no filesystem carried a Windows baseline; " + summary
-    return "review", summary
-
-
+    return ("passed" if all(v == "passed" for v in graded) else "review"), summary
 
 
 def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):

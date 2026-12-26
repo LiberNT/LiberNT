@@ -51,7 +51,6 @@ class Jobs(unittest.TestCase):
         for tool, mode, arg in [
             ("sqlite", "wal", "multiwrite01.test"),
             ("sqlite", "crash", "crash01.test"),
-            ("fs", "quiet", "fsprobe"),
             ("traffic", "listen", "-serverexitlimit:2"),
             ("traffic", "connect", "-target:127.0.0.1"),
             ("fio", "write", "--end_fsync=1"),
@@ -60,11 +59,29 @@ class Jobs(unittest.TestCase):
             self.assertIn(arg, script)
             self.assertLess(script.index('mkdir "run-test"'), script.index("EXIT_ZERO"))
             self.assertIn("exit /b 2", script)
-        self.assertIn("-c 42", self.cli("fs", "quiet", "--case", "42"))
+        self.assertIn("-c 42", self.cli("fs", "quiet", "--case", "42", "--disposable"))
         script = self.cli("fio", "verify")
         self.assertIn("fio-written.ok", script)
         self.assertIn("--verify_only=1", script)
         self.assertNotIn("mkdir", script)
+
+    def test_fs_needs_disposable_guest(self):
+        self.cli("fs", "quiet", code=2)
+
+    def test_fs_job_uses_kit_scanner_and_fresh_directories(self):
+        script = self.cli("fs", "quiet", "--disposable", "--run-id", "sample")
+        self.assertIn('"%KIT%fsvol.exe" > volumes.txt', script)
+        self.assertIn(r'mkdir "%1:\fsprobe-sample" || exit /b 1', script)
+        self.assertIn("call :fstest %%L || goto failed", script)
+        self.assertIn(":fstest", script.splitlines())
+
+    def test_fs_batch_requires_disposable(self):
+        root = self.root / "fs-batch"
+        cmd = [sys.executable, str(HERE / "batch.py"), str(root), "--portable", "fs"]
+        self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
+        self.assertFalse(root.exists())
+        subprocess.run([*cmd, "--disposable"], check=True)
+        self.assertIn('"%KIT%fsvol.exe"', (root / "fs.cmd").read_text())
 
     def test_reject_unsafe_or_unsupported_jobs(self):
         for args in [
@@ -74,7 +91,7 @@ class Jobs(unittest.TestCase):
             ["hlk", "inventory"],
             ["sqlite", "wal", "--run-id", "../old"],
             ["traffic", "listen", "--peer", "0.0.0.0"],
-            ["fs", "quiet", "--case", "-4"],
+            ["fs", "quiet", "--case", "-4", "--disposable"],
         ]:
             self.cli(*args, code=2)
         for target in ("pci.sys", "*.sys", "a & b.sys", "../demo.sys"):
@@ -1015,6 +1032,43 @@ class FsOracleTest(unittest.TestCase):
         (run / "volumes.txt").write_bytes(volumes_text.encode())
         (run / "quiet.status").write_bytes(marker)
         return root / "adapter"
+
+    def test_multifs_rejects_unparseable_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fs-baseline-cases-ntfs.txt").write_text("no cases")
+            adapter = self._stage_multifs(root, {"C": "(Case 00001) OK [x]\n"}, "C fs=NTFS\n")
+            self.assertEqual(lab._fs_log_oracle(adapter, "quiet", root)[0], "incomplete")
+
+    def test_multifs_requires_all_reported_volumes(self):
+        import tempfile
+        passed = "(Case 00001) OK [x]\n"
+        for label, additional, expected in (
+            ("missing", {}, "incomplete"),
+            ("empty", {"G": ""}, "incomplete"),
+            ("regression", {"G": "(Case 00001) KO [x]\n"}, "failed"),
+            ("match", {"G": passed}, "passed"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                adapter = self._stage_multifs(
+                    root, {"C": passed, **additional}, "C fs=NTFS\nG fs=NTFS\n"
+                )
+                (root / "fs-baseline-cases-ntfs.txt").write_text(passed)
+                verdict, reason = lab._fs_log_oracle(adapter, "quiet", root)
+                self.assertEqual(verdict, expected, reason)
+                self.assertIn("G", reason)
+
+    def test_multifs_empty_unbaselined_volume_is_incomplete(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            passed = "(Case 00001) OK [x]\n"
+            adapter = self._stage_multifs(
+                root, {"C": passed, "G": "rc-1\n"}, "C fs=NTFS\nG fs=BTRFS\n"
+            )
+            (root / "fs-baseline-cases-ntfs.txt").write_text(passed)
+            self.assertEqual(lab._fs_log_oracle(adapter, "quiet", root)[0], "incomplete")
 
     def test_multifs_per_fs_verdicts(self):
         import tempfile

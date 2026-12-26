@@ -9,7 +9,7 @@ from lab import filename, generate
 
 def prepare(args):
     jobs = {"query": generate(argparse.Namespace(tool="query"))}
-    common = {"os": "libernt", "disposable": False, "case": None}
+    common = {"os": "libernt", "disposable": args.disposable, "case": None}
     for profile in args.portable:
         if profile == "fs":
             tool, mode = "fs", "quiet"
