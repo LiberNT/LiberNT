@@ -43,6 +43,13 @@ static IActiveScriptSiteVtbl SiteVtbl =
 
 static IActiveScriptSite Site = { &SiteVtbl };
 
+#define EXEC(Expression, Text, Index) \
+    "(function () { var r = " Expression ", m; r.lastIndex = " Index "; m = r.exec('" Text "');" \
+    " return (m ? m.index + ':' + m[0] : 'none') + '|' + r.lastIndex; })()"
+#define TEST(Expression, Text, Index) \
+    "(function () { var r = " Expression ", m; r.lastIndex = " Index "; m = r.test('" Text "');" \
+    " return m + '|' + r.lastIndex; })()"
+
 static const struct
 {
     const char *Expression;
@@ -67,6 +74,20 @@ static const struct
     { "'0123456789a'.replace(/(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)/, 'x$09')", "x8a" },
     { "'0123456789a'.replace(/(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)/, 'x$11')", "x01a" },
     { "'0123456789a'.replace(/(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)/, 'x$00')", "x0123456789a" },
+    { EXEC("/a/g", "aba", "1"), "2:a|3" },
+    { "(function () { var r = /$/g; r.lastIndex = 3; return '' + r.exec('abc').index; })()", "3" },
+    { EXEC("/[\\s\\S]/g", "abc", "3"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "4"), "none|0" },
+    { EXEC("/$/g", "abc", "4"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "0x3fffffff"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "0x40000000"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "0x40000001"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "0x7ffffffc"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "0x7fffffff"), "none|0" },
+    { EXEC("/[\\s\\S]/g", "abc", "-1"), "none|0" },
+    { EXEC("/[\\s\\S]/", "abc", "0x7fffffff"), "0:a|1" },
+    { TEST("/[\\s\\S]/g", "abc", "4"), "false|0" },
+    { TEST("/[\\s\\S]/g", "abc", "0x7fffffff"), "false|0" },
 };
 
 static void Evaluate(const WCHAR *Code, const char *Name, const char *Expected)
