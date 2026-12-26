@@ -45,6 +45,7 @@
 #include "transfer.h"
 #include "gfx.h"
 #include "broker.h"
+#include "bitmaprect.h"
 #include "agent.h"
 #include "desktop.h"
 #include "openh264.h"
@@ -106,6 +107,8 @@ typedef struct DESKTOP_CONTEXT
     AGENT_POINTER_REPLY *PointerReply;
     BOOL PointerSent;
     BYTE Tile[TILE_BYTES];
+    BYTE BitmapPayload[64 * 1024];
+    BITMAP_DATA BitmapRects[128];
     BITMAP_PLANAR_CONTEXT *Planar;
     ULONGLONG Frames, Updates, Inputs;
     HANDLE Vcm;
@@ -787,6 +790,15 @@ static BOOL BitmapsHeld(DESKTOP_CONTEXT *ctx)
            WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) != DRDYNVC_STATE_FAILED;
 }
 
+static BOOL FlushBitmapRects(DESKTOP_CONTEXT *ctx, BITMAP_UPDATE *update)
+{
+    if (!update->number) return TRUE;
+    if (!ctx->rdp.update->BitmapUpdate(&ctx->rdp, update)) return FALSE;
+    ctx->Updates += update->number;
+    update->number = 0;
+    return TRUE;
+}
+
 static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
 {
     int x, y, row, width, height;
@@ -812,7 +824,12 @@ static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
         if (!ctx->Refresh) moves = ApplyMoves(ctx);
     }
     ctx->MoveCount = 0;
-    update.number = 1; update.rectangles = &rectangle; update.skipCompression = TRUE;
+    UINT32 used = 0;
+    /* Leave space for the update header within the negotiated reassembly limit. */
+    UINT32 limit = gfx ? 0 : freerdp_settings_get_uint32(ctx->rdp.settings, FreeRDP_MultifragMaxRequestSize);
+    UINT32 budget = BitmapBudget(limit, sizeof(ctx->BitmapPayload));
+    update.rectangles = ctx->BitmapRects;
+    update.skipCompression = TRUE;
     rectangle.bitsPerPixel = 32; rectangle.compressed = TRUE;
     for (y = 0; y < ctx->Height; y += TILE_HEIGHT)
         for (x = 0; x < ctx->Width; x += TILE_WIDTH)
@@ -837,19 +854,42 @@ static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
             }
             else
             {
+                int cropX, cropWidth;
+                int cropY = changed.top;
+                int cropHeight = changed.bottom - cropY;
+                BitmapStrip(x, width, changed.left, changed.right, &cropX, &cropWidth);
                 rectangle.bitmapLength = 0;
                 rectangle.bitmapDataStream = freerdp_bitmap_compress_planar(ctx->Planar,
-                    ctx->Pixels + ((size_t)y * ctx->Width + x) * 4, PIXEL_FORMAT_BGRX32, width, height,
+                    ctx->Pixels + ((size_t)cropY * ctx->Width + cropX) * 4, PIXEL_FORMAT_BGRX32, cropWidth, cropHeight,
                     ctx->Width * 4, ctx->Tile, &rectangle.bitmapLength);
                 if (!rectangle.bitmapDataStream) return FALSE;
-                rectangle.destLeft = x; rectangle.destTop = y;
-                rectangle.destRight = x + width - 1; rectangle.destBottom = y + height - 1;
-                rectangle.width = width; rectangle.height = height;
-                rectangle.cbScanWidth = width * 4;
-                rectangle.cbUncompressedSize = width * height * 4;
+                rectangle.destLeft = cropX; rectangle.destTop = cropY;
+                rectangle.destRight = cropX + cropWidth - 1; rectangle.destBottom = cropY + cropHeight - 1;
+                rectangle.width = cropWidth; rectangle.height = cropHeight;
+                rectangle.cbScanWidth = cropWidth * 4;
+                rectangle.cbUncompressedSize = cropWidth * cropHeight * 4;
                 rectangle.cbCompMainBodySize = rectangle.bitmapLength;
-                if (!ctx->rdp.update->BitmapUpdate(&ctx->rdp, &update)) return FALSE;
-                ++ctx->Updates;
+                /* Allow for the compressed bitmap header of each rectangle. */
+                UINT32 len = rectangle.bitmapLength;
+                if (update.number >= ARRAYSIZE(ctx->BitmapRects) ||
+                    !BitmapFits(used, update.number, len, budget))
+                {
+                    if (!FlushBitmapRects(ctx, &update)) return FALSE;
+                    used = 0;
+                }
+                if (!BitmapFits(0, 0, len, budget))
+                {
+                    ctx->BitmapRects[0] = rectangle;
+                    update.number = 1;
+                    if (!FlushBitmapRects(ctx, &update)) return FALSE;
+                }
+                else
+                {
+                    memcpy(ctx->BitmapPayload + used, rectangle.bitmapDataStream, len);
+                    rectangle.bitmapDataStream = ctx->BitmapPayload + used;
+                    used += len;
+                    ctx->BitmapRects[update.number++] = rectangle;
+                }
             }
             for (row = 0; row < height; ++row)
             {
@@ -857,6 +897,7 @@ static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
                 memcpy(ctx->Previous + offset, ctx->Pixels + offset, (size_t)width * 4);
             }
         }
+    if (!gfx && !FlushBitmapRects(ctx, &update)) return FALSE;
     SetRectEmpty(&ctx->RefreshRect);
     if (gfx)
     {
