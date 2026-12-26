@@ -1880,9 +1880,14 @@ def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
                 "the lane cannot validate sleep-resume here — evidence is the boundary itself"
             )
         return "failed", f"pwrtest exited {rc} on a platform advertising the target sleep state; inspect pwrtest-out.txt"
+    if "of 1 Transition -- Complete" in out_text:
+        return "passed", (
+            "pwrtest sleep-resume cycle completed: the tool reports the transition "
+            "complete with resume telemetry in pwrtest-out.txt"
+        )
     return "review", (
-        "pwrtest exited 0; positive cycle evidence is not calibrated yet, so this "
-        "run earns review, not pass — inspect pwrtest-out.txt for the cycle shape"
+        "pwrtest exited 0 but the transition completion marker is absent — review "
+        "the evidence in pwrtest-out.txt before trusting the pass"
     )
 
 def _driver_reboot_oracle(run_dir, mode, marker, collector):

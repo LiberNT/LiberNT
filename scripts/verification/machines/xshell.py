@@ -778,6 +778,13 @@ def build_qemu_command(overlay, vars_copy, serial, monitor, pidfile, memory, smp
         "qemu-system-x86_64",
         "-machine",
         "q35,accel=kvm",
+        # enable S3: q35 ships with it disabled (disable_s3 defaults set),
+        # and the power lane needs a sleep state the platform can actually
+        # enter — qemu implements the S3 wake through the cmos resume path
+        # and honors the RTC alarm pwrtest programs, so the whole cycle
+        # runs hands-free inside one VM lifetime
+        "-global",
+        "ICH9-LPC.disable_s3=0",
         "-cpu",
         "host",
         "-smp",
@@ -2144,7 +2151,31 @@ def run_job(args, result):
         job_started_offset = time.monotonic() - qemu_started_monotonic
         result["channel"]["job_started_seconds"] = round(job_started_offset, 3)
         transcript.event("job start issued")
-        poll = poll_guest_job(xs, job_deadline, transcript, alive=lambda: process_alive(pid))
+        power_state = {"pid": pid, "relaunch_budget": 1}
+
+        def alive_or_relaunch():
+            if process_alive(power_state["pid"]):
+                return True
+            if not job_started or power_state["relaunch_budget"] <= 0:
+                return False
+            power_state["relaunch_budget"] -= 1
+            transcript.event(
+                "qemu exited after the job started — relaunching the same machine: "
+                "a guest hibernation powers off and terminates qemu by design, and the "
+                "documented resume is booting the same machine again"
+            )
+            time.sleep(2.0)
+            try:
+                power_state["pid"] = start_guest(command, pidfile, launch_log)
+            except XshellAdapterError as exc:
+                transcript.event(f"relaunch failed: {exc}")
+                return False
+            lock.adopt_qemu(power_state["pid"])
+            result["qemu_pid"] = power_state["pid"]
+            transcript.event(f"qemu relaunched pid={power_state['pid']}")
+            return True
+
+        poll = poll_guest_job(xs, job_deadline, transcript, alive=alive_or_relaunch)
         result["channel"]["job_poll"] = {
             "done": poll["done"],
             "timeout": poll["timeout"],
