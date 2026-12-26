@@ -245,6 +245,7 @@ extern void func_OpenFileModes(void);
 extern void func_LoaderLock(void);
 extern void func_PagingFileOpen(void);
 extern void func_PrivMoveFileIdentityW(void);
+extern void func_ProfileWait(void);
 extern void func_RenameAsyncHandle(void);
 extern void func_RenameDirectoryOldPath(void);
 extern void func_RenameReplaceRestore(void);
@@ -689,6 +690,7 @@ const struct test winetest_testlist[] =
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
     { "ProcessPowerThrottling",      func_ProcessPowerThrottling },
+    { "ProfileWait",                 func_ProfileWait },
     { "TransactedFileApis",          func_TransactedFileApis },
     { "ProcessorEfficiency",         func_ProcessorEfficiency },
     { "TunnelCache",                 func_TunnelCache },

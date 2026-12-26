@@ -319,6 +319,7 @@ list(APPEND SOURCE
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
     ProcessPowerThrottling.c
+    ProfileWait.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
     TransactedFileApis.c
