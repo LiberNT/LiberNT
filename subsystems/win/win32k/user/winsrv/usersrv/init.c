@@ -134,7 +134,15 @@ UserPowerRequestThread(PVOID pParam)
 /* API_NUMBER: UserpCreateSystemThreads */
 CSR_API(SrvCreateSystemThreads)
 {
-    NTSTATUS Status = CsrExecServerThread(CreateSystemThreads, 0);
+    NTSTATUS Status;
+
+    if (!(ApiMessage->Header.u2.s2.Type & LPC_KERNELMODE_MESSAGE) &&
+        ApiMessage->Header.ClientId.UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+
+    Status = CsrExecServerThread(CreateSystemThreads, 0);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Cannot start system thread!\n");
