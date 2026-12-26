@@ -4,6 +4,7 @@ add_executable(dcomp_apitest
     composition_present.c
     dwm_exports.c
     noredirection.c
+    shared_resource.c
     shared_visual_handle.c
     surface_handle.c
     surface_update.c

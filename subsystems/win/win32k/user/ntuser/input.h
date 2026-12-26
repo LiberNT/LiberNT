@@ -210,6 +210,16 @@ BOOLEAN FASTCALL co_PointerMouseToSink(PWND TopLevel, PWND Window, const MSG *Ms
 BOOL FASTCALL PointerGetInputTransform(UINT32 PointerId, INPUT_TRANSFORM *Transform);
 BOOLEAN FASTCALL PointerHasFrame(PTHREADINFO pti, UINT32 PointerId);
 BOOLEAN FASTCALL PointerSeenByWindow(PTHREADINFO pti, const MSG *Msg, LONG_PTR ExtraInfo, BOOLEAN Remove);
+
+/* The objects of ExCompositionObjectType start with their kind */
+typedef enum _COMPOSITION_OBJECT_KIND
+{
+    CompositionObjectInputSink = 1,
+    CompositionObjectSharedPair
+} COMPOSITION_OBJECT_KIND;
+
+NTSTATUS CompositionObjectReference(_In_ HANDLE Handle, _In_ ACCESS_MASK Access, _In_ COMPOSITION_OBJECT_KIND Kind,
+                                    _Out_ PVOID *Object);
 NTSTATUS InputSinkReference(_In_ HANDLE SinkHandle, _Out_ PVOID *Sink);
 HWND InputSinkGetMouseWindow(_In_ PVOID Object);
 BOOL FASTCALL PointerGetTouchInfoList(UINT32 PointerId, ULONG PointerType, SIZE_T EntrySize, PULONG EntriesCount,

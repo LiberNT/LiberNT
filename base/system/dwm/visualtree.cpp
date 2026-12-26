@@ -221,6 +221,17 @@ struct DCompSurfaceEntry
     BOOL HasRetained;
     BOOL Destroyed;
     ULONGLONG PendingReleaseUpdateId;
+
+    /* The window that is the source, and its state when it was last captured */
+    ULONGLONG Window;
+    BOOL Stale;
+    BOOL Captured;
+    BOOL HasTargets;
+    ULONG WindowSurfaceId;
+    ULONG WindowGeneration;
+    ULONGLONG WindowBaseId;
+    ULONGLONG WindowClientId;
+    LONG WindowBounds[6];
 };
 
 struct VisualTreeState
@@ -523,6 +534,13 @@ void ApplySurfaceUpdate(const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec)
         S->PendingReleaseUpdateId = Rec->UpdateId ? Rec->UpdateId : (S->HasData ? S->Desc.UpdateId : 0);
         S->HasData = FALSE;
         S->HasRetained = FALSE;
+        return;
+    }
+
+    if (Rec->Flags & DWM_DCOMP_SURFACE_WINDOW)
+    {
+        S->Window = Rec->Window;
+        S->Desc.UpdateId = Rec->UpdateId;
         return;
     }
 
@@ -1685,6 +1703,100 @@ DwmVisualTreePull(ULONGLONG *OutBatchSeq, BOOL *OutTreeChanged, BOOL *OutAnimati
     if (OutBatchSeq) *OutBatchSeq = LastSeq;
     if (OutTreeChanged) *OutTreeChanged = Changed;
     if (OutAnimating) *OutAnimating = Animating;
+    return TRUE;
+}
+
+extern "C" BOOL
+DwmVisualTreeUpdateSources(const DWM_WIN *Windows, ULONG Count, BOOL TreeChanged)
+{
+    BOOL Changed = FALSE;
+
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+    {
+        DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
+        const DWM_WIN *Window = NULL;
+
+        if (S->Window == 0 || S->Destroyed)
+            continue;
+        for (ULONG w = 0; w < Count && Window == NULL; ++w)
+            if (Windows[w].WindowHandle == S->Window)
+                Window = &Windows[w];
+        if (Window == NULL)
+        {
+            /* FIXME: a hidden window with both a bitmap and visuals loses its bitmap too */
+            S->Stale = FALSE;
+            if (S->HasRetained && (!S->Captured || S->HasTargets || !IsWindow((HWND)(ULONG_PTR)S->Window)))
+            {
+                S->HasRetained = FALSE;
+                S->Captured = FALSE;
+                Changed = TRUE;
+            }
+            continue;
+        }
+
+        LONG Bounds[6] = {Window->cx, Window->cy, Window->ClientX, Window->ClientY,
+                          Window->ClientWidth, Window->ClientHeight};
+        BOOL HasTargets = Window->DCompTargetFlags != 0;
+        if (!S->Captured || S->HasTargets != HasTargets || (HasTargets && TreeChanged) ||
+            S->WindowSurfaceId != Window->SurfaceId || S->WindowGeneration != Window->Generation ||
+            S->WindowBaseId != Window->BaseUpdateId || S->WindowClientId != Window->DxUpdateId ||
+            memcmp(S->WindowBounds, Bounds, sizeof(Bounds)) != 0 ||
+            (S->HasRetained && !DwmD3dVisualHasCapture(S->Desc.SurfaceToken)))
+        {
+            S->Stale = TRUE;
+            Changed = TRUE;
+        }
+    }
+    return Changed;
+}
+
+extern "C" BOOL
+DwmVisualTreeWantsSource(const DWM_WIN *Window)
+{
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+    {
+        const DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
+        if (S->Window != 0 && S->Window == Window->WindowHandle && S->Stale && !S->Destroyed)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+extern "C" BOOL
+DwmVisualTreeCaptureSource(const DWM_WIN *Window, const BYTE *Pixels)
+{
+    LONG Bounds[6] = {Window->cx, Window->cy, Window->ClientX, Window->ClientY,
+                      Window->ClientWidth, Window->ClientHeight};
+    BOOL Resized = FALSE;
+
+    for (ULONG i = 0; i < g_Tree.SurfaceCount; ++i)
+    {
+        DCompSurfaceEntry *S = &g_Tree.Surfaces[i];
+        if (S->Window == 0 || S->Window != Window->WindowHandle || !S->Stale || S->Destroyed)
+            continue;
+
+        BOOL Visible = Window->ClientWidth > 0 && Window->ClientHeight > 0;
+        S->HasRetained = FALSE;
+        if (Visible && !DwmD3dVisualCaptureWindow(S->Desc.SurfaceToken, Window, Pixels))
+            return FALSE;
+        Resized = Resized || S->Desc.SourceWidth != (ULONG)Window->ClientWidth ||
+                  S->Desc.SourceHeight != (ULONG)Window->ClientHeight;
+        S->Desc.Width = S->Desc.SourceWidth = (ULONG)Window->ClientWidth;
+        S->Desc.Height = S->Desc.SourceHeight = (ULONG)Window->ClientHeight;
+        S->Desc.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+        S->Desc.Flags = DWM_DCOMP_SURFACE_PREMULTIPLIED;
+        S->HasRetained = Visible;
+        S->HasTargets = Window->DCompTargetFlags != 0;
+        S->WindowSurfaceId = Window->SurfaceId;
+        S->WindowGeneration = Window->Generation;
+        S->WindowBaseId = Window->BaseUpdateId;
+        S->WindowClientId = Window->DxUpdateId;
+        memcpy(S->WindowBounds, Bounds, sizeof(Bounds));
+        S->Captured = TRUE;
+        S->Stale = FALSE;
+    }
+    if (Resized)
+        PublishInputRegions();
     return TRUE;
 }
 
