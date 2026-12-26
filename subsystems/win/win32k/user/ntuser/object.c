@@ -186,6 +186,13 @@ void FreeProcMarkObject(
     IntDereferenceProcessInfo(ppi);
 }
 
+static void FreeAccelObject(
+    _In_ PVOID Object)
+{
+    UserFreeAccelTable(Object);
+    FreeProcMarkObject(Object);
+}
+
 _Success_(return!=NULL)
 static PVOID AllocOwnedObject(
     _In_ PDESKTOP pDesk,
@@ -301,7 +308,7 @@ static const struct
     { AllocDeskThreadObject,    IntRemoveHook,              FreeDeskThreadObject }, /* TYPE_HOOK */
     { AllocSysObjectCB,         /*UserClipDataCleanup*/NULL,FreeSysObjectCB },      /* TYPE_CLIPDATA */
     { AllocDeskProcObject,      DestroyCallProc,            FreeDeskProcObject },   /* TYPE_CALLPROC */
-    { AllocProcMarkObject,      UserDestroyAccelTable,      FreeProcMarkObject },   /* TYPE_ACCELTABLE */
+    { AllocProcMarkObject,      UserDestroyAccelTable,      FreeAccelObject },      /* TYPE_ACCELTABLE */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDEACCESS */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDECONV */
     { NULL,                     NULL,                       NULL },                 /* TYPE_DDEXACT */
