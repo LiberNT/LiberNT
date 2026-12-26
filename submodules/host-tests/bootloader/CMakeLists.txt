@@ -199,3 +199,16 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
     add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
 endif()
+
+set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
+set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
+set(RAMDISK_MEDIUM_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/ramdisk-medium.c.in)
+set(RAMDISK_MEDIUM_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/make-ramdisk-medium.cmake)
+add_custom_command(OUTPUT ${RAMDISK_MEDIUM_TEST}
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${RAMDISK_MEDIUM_SOURCE} -DFIXTURE=${RAMDISK_MEDIUM_FIXTURE}
+            -DOUTPUT=${RAMDISK_MEDIUM_TEST} -P ${RAMDISK_MEDIUM_GENERATOR}
+    DEPENDS ${RAMDISK_MEDIUM_SOURCE} ${RAMDISK_MEDIUM_FIXTURE} ${RAMDISK_MEDIUM_GENERATOR}
+    VERBATIM)
+add_executable(bootloader_ramdisk_medium ${RAMDISK_MEDIUM_TEST})
+target_compile_features(bootloader_ramdisk_medium PRIVATE c_std_11)
+add_test(NAME bootloader.ramdisk_medium COMMAND bootloader_ramdisk_medium)
