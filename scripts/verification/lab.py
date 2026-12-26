@@ -103,7 +103,7 @@ PROFILE_DEFS = {
         "loopback": _one_phase("loopback"),
     },
     "heap": {
-        "snapshots": _one_phase("snapshots", ("pid",)),
+        "snapshots": _one_phase("snapshots"),
     },
     "power": {
         "sleep-resume": {"implemented": True, "phases": (("sleep-resume", "s3"),), "required": (), "reason": ""},
@@ -171,7 +171,7 @@ def commands(a):
         raise ValueError("choose a runnable mode from list")
     if lane == "Win11" and a.os != "win11":
         raise ValueError("this profile requires --os win11")
-    mutates = name in ("app", "power") or (name == "driver" and mode != "query")
+    mutates = name in ("app", "power", "heap") or (name == "driver" and mode != "query")
     if mutates and not a.disposable:
         raise ValueError("requires --disposable on a fresh test VM")
     # The generated job sets TOOL to the absolute executable path before cd.
@@ -354,15 +354,65 @@ def commands(a):
             r'echo seed1-read-done>>"%LOG%"',
         ]
     if name == "heap":
-        pid = positive(a.pid)
+        # Self-contained positive control: the kit carries leakcanary.exe, a
+        # binary that leaks a recognizable memory stream in two timed bursts.
+        # UMDH only records allocation stacks for processes created after
+        # +ust is armed on their image name (gflags writes the IFEO entry),
+        # so the sequence is: arm, launch, snapshot, let the second burst
+        # land, snapshot, diff. The delta must show the leaked growth — a
+        # lane that cannot surface this leak cannot claim usable. --target
+        # substitutes another kit-local exe for real hunts.
+        target = filename(a.target, "exe") if a.target else "leakcanary.exe"
+        extra = getattr(a, "arguments", None) or {}
+        target_args = " " + str(extra["args"]) if extra.get("args") else ""
         return [
-            f"{tool} -p:{pid} -f:before.txt",
-            'call "%KIT%workload.cmd"',
-            f"{tool} -p:{pid} -f:after.txt",
-            f"{tool} before.txt after.txt >delta.txt",
+            'set "GFLAGS=%KIT%gflags.exe"',
+            'if not exist "%GFLAGS%" exit /b 2',
+            f'if not exist "%KIT%{target}" exit /b 2',
+            f'"%GFLAGS%" /i {target} +ust >gflags-arm.txt 2>&1',
+            # force the legacy NT heap: on current Windows 11 builds a plain
+            # desktop process can land on the segment heap, whose allocations
+            # the umdh heap walk cannot enumerate — measured on the lane: a
+            # canary provably leaking 400 blocks showed zero of them in the
+            # snapshots. FrontEndHeapDebugOptions bit 0x04 is the documented
+            # (Windows Internals) per-image segment-heap opt-out.
+            f'reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{target}" /v FrontEndHeapDebugOptions /t REG_DWORD /d 4 /f >>gflags-arm.txt 2>&1',
+            # powershell hands back the exact pid at launch; tasklist parsing
+            # would race other same-name instances
+            f"powershell -NoProfile -c \"(Start-Process -PassThru -FilePath '%KIT%{target}' -RedirectStandardOutput '%CD%\\canary-out.txt').Id\" >pidraw.txt 2>piderr.txt",
+            'set /p TPID=<pidraw.txt',
+            # umdh walks the heap manager's private structures through ntdll
+            # symbols, not export symbols: without a working symbol path the
+            # snapshot degrades to a partial initial-segment listing — the
+            # measured symptom was every burst allocation missing while
+            # startup entries appeared. The cache lands in the run dir and is
+            # harvested as evidence of what the capture actually resolved.
+            'set "_NT_SYMBOL_PATH=SRV*%CD%\\sym*https://msdl.microsoft.com/download/symbols"',
+            'echo target-pid=%TPID% >pid.txt',
+            'ping -n 3 127.0.0.1 >nul',
+            f"{tool} -p:%TPID% -f:before.txt >snap1.txt 2>&1",
+            'echo snap1-rc=%ERRORLEVEL% >>snap1.txt',
+            # the canary fires its second allocation burst ~12s after launch;
+            # the wait brackets real growth between the two snapshots
+            'ping -n 12 127.0.0.1 >nul',
+            f"{tool} -p:%TPID% -f:after.txt >snap2.txt 2>&1",
+            'echo snap2-rc=%ERRORLEVEL% >>snap2.txt',
+            f"{tool} before.txt after.txt >delta.txt 2>delta-err.txt",
+            'echo delta-rc=%ERRORLEVEL% >>delta.txt',
+            f'"%GFLAGS%" /i {target} -ust >>gflags-arm.txt 2>&1',
+            f'reg delete "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{target}" /v FrontEndHeapDebugOptions /f >>gflags-arm.txt 2>&1',
+            f'taskkill /im {target} /f >taskkill.txt 2>&1',
         ]
     if name == "power":
-        return [tool + " /sleep /s:3 /c:1 /d:10 /p:60"]
+        # powercfg /a first: the sleep-state inventory is the difference
+        # between a lane failure and a documented platform boundary — a
+        # guest that exposes no S-states cannot sleep no matter what the
+        # tool does, and the oracle reads exactly that distinction
+        return [
+            "powercfg /a >powercfg-states.txt 2>&1",
+            f"{tool} /sleep /s:3 /c:1 /d:10 /p:60 >pwrtest-out.txt 2>&1",
+            "echo pwrtest-rc=%ERRORLEVEL% >>pwrtest-out.txt",
+        ]
     options = (
         "--name=persist --filename=payload.bin --size=32M --bs=4k "
         "--rw=write --ioengine=windowsaio --verify=crc32c --verify_fatal=1"
@@ -512,7 +562,7 @@ def generate(a):
         stream = "" if ">" in step else ' >>"%LOG%" 2>&1'
         emit_step = step[len("@rcap "):] if step.startswith("@rcap ") else step
         lines.append(emit_step + stream)
-        if a.tool == "blkdebug":
+        if a.tool in ("blkdebug", "heap", "power"):
             # the matrix must run to completion; the oracle grades outcomes
             continue
         if a.tool == "app":
@@ -1660,6 +1710,179 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):
     )
 
 
+
+def _heap_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a UMDH heap-delta run.
+
+    The lane is built around a positive control: leakcanary.exe leaks a
+    recognizable stream in two timed bursts, and the before/after snapshots
+    bracket the second one. The pass bar is therefore not "the tools ran" but
+    "the delta surfaces the leaked growth" — a lane that cannot show this
+    leak cannot claim usable. The control is leak-shaped by construction, so
+    growth evidence in the delta can only come from the capture pipeline
+    working end to end: +ust armed before launch, the exact pid captured,
+    both snapshots written, the diff computed.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    if len(run_dirs) != 1:
+        return "incomplete", (
+            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
+            "ambiguous and no verdict can be earned from it"
+        )
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
+    marker = b""
+    if status is not None and status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    if marker == b"FAILED":
+        return "failed", "heap job chain failed before completion; inspect the harvested snapshots.log"
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+
+    pid_file = collector.case_insensitive_child(run_dir, "pid.txt")
+    pid_text = ""
+    if pid_file is not None and pid_file.is_file():
+        pid_text = pid_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    pid_match = re.search(r"target-pid=(\d+)", pid_text)
+    if not pid_match:
+        return "incomplete", "no target pid captured: the positive-control process never launched"
+    pid = pid_match.group(1)
+
+    missing = [
+        name
+        for name in ("before.txt", "after.txt", "delta.txt")
+        if not (
+            (child := collector.case_insensitive_child(run_dir, name)) is not None
+            and child.is_file()
+            and child.stat().st_size
+        )
+    ]
+    if missing:
+        return "incomplete", f"snapshot pipeline incomplete: missing or empty {', '.join(missing)}"
+
+    # control-execution proof: the canary reports its own bursts, and without
+    # that report a flat-or-growing delta says nothing — the leak may never
+    # have happened. Runs against custom targets lack the report by design;
+    # there the delta alone carries the verdict.
+    canary = collector.case_insensitive_child(run_dir, "canary-out.txt")
+    canary_text = ""
+    if canary is not None and canary.is_file():
+        canary_text = canary.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    control_proven = "burst2 done" in canary_text
+
+    delta = collector.case_insensitive_child(run_dir, "delta.txt")
+    delta_text = delta.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    # UMDH diff output marks growth entries with a leading + and byte counts,
+    # and totals them in increase summary lines; allocation stacks carry
+    # BackTrace identities. Either surface is capture-pipeline evidence, but
+    # the pass requires growth specifically: the control leaks ~800KB between
+    # snapshots, so a flat delta means the capture lied somewhere upstream.
+    # strip // comment lines first: the format legend inside every delta
+    # speaks of "increase" and would false-positive a bare keyword match
+    body = "\n".join(
+        line for line in delta_text.splitlines() if not line.lstrip().startswith("//")
+    )
+    growth = re.findall(r"^\+\s+[0-9a-fA-F]+.*allocs", body, re.MULTILINE)
+    backtraces = len({bt for bt in re.findall(r"BackTrace[0-9A-Fa-f]+", body) if bt != "BackTrace0"})
+    if growth and backtraces:
+        if canary_text and not control_proven:
+            return "incomplete", (
+                "the positive control never reported its second burst, so the growth "
+                "in the delta cannot be attributed to the control — inspect canary-out.txt"
+            )
+        return "passed", (
+            f"umdh heap lane: positive-control leak surfaced in the delta "
+            f"(pid {pid}, {len(growth)} growth entries across {backtraces} distinct backtraces) — "
+            "capture pipeline proven end to end"
+        )
+    if control_proven:
+        return "failed", (
+            "the positive control provably leaked (burst reports present) yet the umdh "
+            "delta shows no allocation growth: the capture pipeline cannot be trusted — "
+            "inspect before.txt/after.txt/snap rc captures"
+        )
+    return "failed", (
+        "umdh delta shows no allocation growth although the positive-control target "
+        "leaks by construction: the capture pipeline cannot be trusted — inspect "
+        "before.txt/after.txt/snap rc captures"
+    )
+
+
+def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a pwrtest sleep-resume run.
+
+    Deliberately conservative pending lane calibration: the negative grades
+    are firm (missing evidence, tool failure) but positive completion stays
+    at review until the first real capture shows what a successful cycle
+    looks like on the lane — a pass asserted on an uncalibrated shape would
+    be the hollow kind this kit exists to prevent. The sleep-state inventory
+    is graded first because a platform without S3 is a boundary, not a lane
+    failure.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    if len(run_dirs) != 1:
+        return "incomplete", (
+            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
+            "ambiguous and no verdict can be earned from it"
+        )
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
+    marker = b""
+    if status is not None and status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    if marker == b"FAILED":
+        return "failed", "power job chain failed before completion; inspect the harvested sleep-resume.log"
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+
+    states = collector.case_insensitive_child(run_dir, "powercfg-states.txt")
+    if states is None or not states.is_file() or not states.stat().st_size:
+        return "incomplete", "no powercfg /a capture: the sleep-state inventory is missing"
+    states_text = states.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    out = collector.case_insensitive_child(run_dir, "pwrtest-out.txt")
+    out_text = ""
+    if out is not None and out.is_file():
+        out_text = out.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    rc_match = re.search(r"pwrtest-rc=(-?\d+)", out_text)
+    if not rc_match:
+        return "incomplete", "pwrtest never reported its exit code; the capture is truncated"
+    rc = int(rc_match.group(1))
+    if rc != 0:
+        # distinguish platform boundary from lane failure where the evidence
+        # allows: no usable S-states means the machine cannot sleep at all
+        # powercfg /a prints the available states first and the unavailable
+        # ones after a "not available" header; only tokens in the available
+        # section mean the platform can sleep. Localized headers make exact
+        # parsing impossible, so the marker is positional: text before the
+        # first "not available" line, or the whole capture when unmarked.
+        lowered = states_text.lower()
+        avail = states_text[: lowered.index("not available")] if "not available" in lowered else states_text
+        if "S3" not in avail and "S0" not in avail:
+            return "unsupported", (
+                f"pwrtest exited {rc} and the sleep-state inventory names no usable "
+                "standby states: this platform cannot exercise sleep-resume — "
+                "a boundary, not a lane defect"
+            )
+        return "failed", f"pwrtest exited {rc} on a platform advertising sleep states; inspect pwrtest-out.txt"
+    return "review", (
+        "pwrtest exited 0; positive cycle evidence is not calibrated yet, so this "
+        "run earns review, not pass — inspect pwrtest-out.txt for the cycle shape"
+    )
+
 def _driver_reboot_oracle(run_dir, mode, marker, collector):
     """Grade the two-phase arm/reboot/verify driver-verifier run.
 
@@ -2014,7 +2237,7 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         dispatch.get("outcome") == "review"
         and adapter_results_dir is not None
     ):
-        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle, "app": _app_log_oracle}.get(resolution.get("tool"))
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle, "app": _app_log_oracle, "heap": _heap_log_oracle, "power": _power_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
             verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
             if verdict:
