@@ -22,6 +22,18 @@ host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+set(win32 "${REACTOS_HOST_SOURCE_ROOT}/dll/win32")
+host_extract(enum_node.inc SOURCE "${win32}/shell32/CEnumIDListBase.h" BLOCKS "struct ENUMLIST" "}")
+host_extract(enum_list.inc SOURCE "${win32}/shell32/CEnumIDListBase.cpp"
+    FUNCTIONS CEnumIDListBase::CEnumIDListBase CEnumIDListBase::~CEnumIDListBase CEnumIDListBase::AddToEnumList CEnumIDListBase::DeleteList)
+host_extract(drive_init.inc SOURCE "${win32}/windows.storage/folders/CDrivesFolder.cpp"
+    BLOCKS "        HRESULT WINAPI Initialize(HWND hwndOwner, DWORD dwFlags, IEnumIDList*" "        }")
+add_executable(storage_drive_enum t_drive_enum.cpp enum_node.inc enum_list.inc drive_init.inc)
+target_include_directories(storage_drive_enum PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${HOSTWDK_DIR}/include")
+target_compile_definitions(storage_drive_enum PRIVATE __LIBERNT__)
+target_compile_options(storage_drive_enum PRIVATE -Wall -Wextra -Werror)
+add_test(NAME windows.storage.drive_enum COMMAND storage_drive_enum)
+
 host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS

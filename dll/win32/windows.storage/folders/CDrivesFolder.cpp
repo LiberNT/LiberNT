@@ -841,7 +841,20 @@ class CDrivesFolderEnum :
                 for (; wszDriveName[0] <= 'Z'; wszDriveName[0]++)
                 {
                     if ((dwDrivemap & 1) && folder->ShouldEnumDrive(wszDriveName))
+#ifdef __LIBERNT__
+                    {
+                        PIDLIST_RELATIVE pidl = _ILCreateDrive(wszDriveName);
+                        if (!pidl)
+                            return E_OUTOFMEMORY;
+                        if (!AddToEnumList(pidl))
+                        {
+                            ILFree(pidl);
+                            return E_OUTOFMEMORY;
+                        }
+                    }
+#else
                         AddToEnumList(_ILCreateDrive(wszDriveName));
+#endif
                     dwDrivemap >>= 1;
                 }
             }
