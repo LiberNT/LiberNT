@@ -45,6 +45,7 @@ NOT: Bu araç, arama başarılı olursa 0, dosya bulunamazsa 1 ve bir hata\n\
     IDS_NOT_FOUND "BİLGİ: Verilen kalıp(lar) için dosyalar bulunamadı.\n"
     IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "HATA: '%ls' seçeneğinin değeri boş olamaz.\n"
+    IDS_MISSING_DEFAULT "HATA: Geçersiz sözdizimi. Varsayılan bağımsız değişken eksik.\n"
     IDS_EMPTY_DEFAULT "HATA: Varsayılan seçeneğin değeri boş olamaz.\n"
     IDS_WANT_VALUE "HATA: Geçersiz sözdizimi. '%ls' için değer bekleniyor.\n"
     IDS_TYPE_HELP "Kullanım yardımı için ""WHERE /?"" yazın.\n"

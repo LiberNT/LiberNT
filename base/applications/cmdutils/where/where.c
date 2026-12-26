@@ -136,33 +136,44 @@ ReportError(UINT Id)
         ConResPuts(StdErr, Id);
 }
 
-/* Returns the directory spelled as it is on disk, or NULL when it cannot be opened. */
 static PWSTR
-CanonicalDirectory(PCWSTR Directory)
+CanonicalDirectory(PCWSTR Directory, BOOL Recursive)
 {
     PWSTR Full, Final;
-    HANDLE Handle;
-    DWORD Length;
+    DWORD Length, Size;
 
-    Length = GetFullPathNameW(Directory, 0, NULL, NULL);
-    if (!Length)
+    Size = GetFullPathNameW(Directory, 0, NULL, NULL);
+    if (!Size)
         return NULL;
-    Full = malloc(Length * sizeof(WCHAR));
+    Full = malloc(Size * sizeof(WCHAR));
     if (!Full)
         return NULL;
-    if (!GetFullPathNameW(Directory, Length, Full, NULL))
+    Length = GetFullPathNameW(Directory, Size, Full, NULL);
+    if (!Length || Length >= Size)
     {
         free(Full);
         return NULL;
     }
 
-    Handle = CreateFileW(Full, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (Handle == INVALID_HANDLE_VALUE)
-        return Full;
     Final = malloc(WHERE_MAX_PATH * sizeof(WCHAR));
-    Length = Final ? GetFinalPathNameByHandleW(Handle, Final, WHERE_MAX_PATH, VOLUME_NAME_DOS) : 0;
-    CloseHandle(Handle);
+    if (!Final)
+        return Full;
+    if (Recursive)
+    {
+        Length = GetLongPathNameW(Full, Final, WHERE_MAX_PATH);
+    }
+    else
+    {
+        HANDLE Handle = CreateFileW(Full, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+
+        Length = 0;
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            Length = GetFinalPathNameByHandleW(Handle, Final, WHERE_MAX_PATH, VOLUME_NAME_DOS);
+            CloseHandle(Handle);
+        }
+    }
     if (!Length || Length >= WHERE_MAX_PATH)
     {
         free(Final);
@@ -434,7 +445,7 @@ SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
 
     if (CurrentFirst)
     {
-        Directory = CanonicalDirectory(L".");
+        Directory = CanonicalDirectory(L".", FALSE);
         if (!Directory)
             return FALSE;
         Success = SearchDirectory(Directory, Pattern);
@@ -451,7 +462,7 @@ SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
             *Next++ = UNICODE_NULL;
         if (!*Entry)
             continue;
-        Directory = CanonicalDirectory(Entry);
+        Directory = CanonicalDirectory(Entry, FALSE);
         if (!Directory)
             continue;
         Success = SearchDirectory(Directory, Pattern);
@@ -662,7 +673,7 @@ SearchPattern(PWSTR Pattern, BOOL *Reported)
 
     if (RecursiveRoot)
     {
-        PWSTR Root = CanonicalDirectory(RecursiveRoot);
+        PWSTR Root = CanonicalDirectory(RecursiveRoot, TRUE);
         BOOL Success;
 
         if (!Root)
@@ -704,10 +715,16 @@ RunWhere(INT argc, WCHAR **argv)
 
     if (!CheckArgumentValues(argc, argv) || !ParseArguments(argc, argv, &Help))
         return WhereFailed;
-    if (Help || !Patterns.Count)
+    if (Help || argc == 1)
     {
         ConResPuts(StdOut, IDS_USAGE);
         return Help ? WhereFound : WhereFailed;
+    }
+    if (!Patterns.Count)
+    {
+        ConResPuts(StdErr, IDS_MISSING_DEFAULT);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return WhereFailed;
     }
     if (RecursiveRoot && !CheckRecursiveRoot())
         return WhereFailed;

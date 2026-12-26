@@ -43,6 +43,7 @@ BEGIN
     IDS_NOT_FOUND "情報: 指定されたパターンのファイルが見つかりませんでした。\n"
     IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "エラー: オプション '%ls' の値を空にすることはできません。\n"
+    IDS_MISSING_DEFAULT "エラー: 構文が無効です。既定の引数がありません。\n"
     IDS_EMPTY_DEFAULT "エラー: 既定のオプションの値を空にすることはできません。\n"
     IDS_WANT_VALUE "エラー: 構文が無効です。'%ls' には値が必要です。\n"
     IDS_TYPE_HELP "使用法を表示するには ""WHERE /?"" と入力してください。\n"

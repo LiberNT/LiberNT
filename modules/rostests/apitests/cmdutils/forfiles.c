@@ -174,3 +174,53 @@ START_TEST(forfiles)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(forfiles_masks)
+{
+#define ARGS(Folder, Mask) L"/p " Folder L" /m " Mask L" /c \"cmd /d /c echo @file\""
+#define HIT(Folder, Mask, Name) { ARGS(Folder, Mask), 0, "\r\n\"" Name "\"\r\n", "" }
+#define MISS(Folder, Mask) { ARGS(Folder, Mask), 1, "", "ERROR: Files of type \"" Mask "\" not found. \r\n" }
+    static const TOOL_TEST Tests[] =
+    {
+        MISS("bare", "*.*"),
+        MISS("bare", "*."),
+        MISS("bare", "*og?"),
+        MISS("bare", "l?g."),
+        MISS("bare", "????"),
+        MISS("bare", "l*o*o*g"),
+        HIT("bare", "???", "log"),
+        HIT("bare", "l?G", "log"),
+        HIT("bare", "l*o*G", "log"),
+        HIT("bare", "*?*g", "log"),
+        MISS("one", "??.txt"),
+        MISS("one", "*.????"),
+        MISS("one", "*.*.*"),
+        HIT("one", "*.*", "A.txt"),
+        HIT("one", "?.txt", "A.txt"),
+        HIT("one", "?????", "A.txt"),
+        HIT("one", "A?txt", "A.txt"),
+        HIT("one", "**.t*t", "A.txt"),
+        HIT("one", "a.TxT", "A.txt"),
+        HIT("one", "*.???", "A.txt"),
+        HIT("one", "a?*t", "A.txt"),
+        { L"/p tree /s /m ?????", 0, "\r\n\"A.txt\"\r\n", "" },
+    };
+#undef MISS
+#undef HIT
+#undef ARGS
+    WCHAR Folder[MAX_PATH];
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"bare", NULL);
+    CreateTestFile(Folder, L"bare\\log", "");
+    CreateTestFile(Folder, L"one", NULL);
+    CreateTestFile(Folder, L"one\\A.txt", "");
+    CreateTestFile(Folder, L"tree", NULL);
+    CreateTestFile(Folder, L"tree\\sub", NULL);
+    CreateTestFile(Folder, L"tree\\sub\\A.txt", "");
+    EnterTestFolder(Folder);
+    CheckTool(L"forfiles", Tests, ARRAYSIZE(Tests));
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}

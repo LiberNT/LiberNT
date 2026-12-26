@@ -48,6 +48,7 @@ Esempi:\n\
     IDS_NOT_FOUND "INFO: Impossibile trovare i file per i criteri specificati.\n"
     IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "ERRORE: Il valore dell'opzione '%ls' non può essere vuoto.\n"
+    IDS_MISSING_DEFAULT "ERRORE: Sintassi non valida. Manca l'argomento predefinito.\n"
     IDS_EMPTY_DEFAULT "ERRORE: Il valore dell'opzione predefinita non può essere vuoto.\n"
     IDS_WANT_VALUE "ERRORE: Sintassi non valida. Valore previsto per '%ls'.\n"
     IDS_TYPE_HELP "Digitare ""WHERE /?"" per la guida di utilizzo.\n"

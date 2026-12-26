@@ -1181,7 +1181,7 @@ NtGdiMaskBlt(
     {
         BOOL Known = IntGdiGetSourceArea(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc, &Area);
 
-        Chrome = IntCompositionReadChrome(hdcSrc, NULL, Known ? &Area : NULL, &Backing);
+        Chrome = IntCompositionReadChrome(hdcSrc, NULL, Known ? &Area : NULL, FALSE, &Backing);
     }
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
                         hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
@@ -1198,6 +1198,49 @@ NtGdiMaskBlt(
                                    hdcSrc, nXSrc, nYSrc, nWidth, nHeight, prgnExcluded);
         REGION_Delete(prgnExcluded);
     }
+    return Ret;
+}
+
+BOOL
+NTAPI
+GreStretchBltMask(
+    HDC hDCDest,
+    INT XOriginDest,
+    INT YOriginDest,
+    INT WidthDest,
+    INT HeightDest,
+    HDC hDCSrc,
+    INT XOriginSrc,
+    INT YOriginSrc,
+    INT WidthSrc,
+    INT HeightSrc,
+    DWORD dwRop4,
+    IN DWORD dwBackColor,
+    HDC hDCMask,
+    INT XOriginMask,
+    INT YOriginMask,
+    BOOL bNoMirror,
+    GDI_COPY_KIND Kind,
+    PSURFACE Chrome,
+    PSURFACE Backing);
+
+BOOL
+FASTCALL
+IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
+{
+    PSURFACE Backing, Content = IntCompositionReadChrome(hdcSrc, NULL, NULL, TRUE, &Backing);
+    BOOL Ret;
+
+    if (!Content)
+        return FALSE;
+    if (IntIsMirroredDC(hdcSrc))
+        Ret = GreStretchBltMask(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, cx, cy, MAKEROP4(SRCCOPY, SRCCOPY), CLR_INVALID,
+                                NULL, 0, 0, FALSE, GdiCopyBitBlt, Content, Backing);
+    else
+        Ret = IntGdiMaskBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, NULL, 0, 0, SRCCOPY, CLR_INVALID, Content,
+                            Backing);
+    SURFACE_ShareUnlockSurface(Content);
+    GDIOBJ_vDereferenceObject(&Backing->BaseObject);
     return Ret;
 }
 
@@ -2027,7 +2070,7 @@ IntGdiStretchBlt(
     dwRop3 = dwRop3 & ~(NOMIRRORBITMAP|CAPTUREBLT);
 
     if (Kind != GdiCopyStretch && hDCSrc && hDCSrc != hDCDest && (dwRop3 & 0x00FFFFFF) == SRCCOPY)
-        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, &Backing);
+        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, FALSE, &Backing);
 
     Ret = GreStretchBltMask(
                 hDCDest,
@@ -2818,7 +2861,7 @@ IntGdiGetPixel(
 
     ptlSrc.x = x;
     ptlSrc.y = y;
-    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, NULL, &Backing);
+    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, NULL, FALSE, &Backing);
     IntCompositionPrepareScreenRead(hdc);
 
     /* Lock the DC */

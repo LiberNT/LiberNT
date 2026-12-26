@@ -1711,7 +1711,7 @@ IntCompositionTopLevel(_In_ PWND Wnd)
     return ancestor;
 }
 
-static BOOL
+BOOL
 IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd)
 {
     ASSERT(TopWnd != NULL);
@@ -2579,7 +2579,7 @@ typedef struct _DWM_CHROME_PICTURE
     LONG DxClientX, DxClientY;
     ULONG DxDrawWidth, DxDrawHeight;
     ULONGLONG LastRead;
-    BOOLEAN Client;
+    ULONG Content;
     ULONG Pixels[ANYSIZE_ARRAY];
 } DWM_CHROME_PICTURE;
 
@@ -2647,7 +2647,7 @@ IntCompositionDropOldChrome(VOID)
         return;
     Wnd = ValidateHwndNoErr(Picture->Window);
     Entry = Wnd ? IntCompositionFind(Wnd) : NULL;
-    if (!Entry || !Picture->Client || !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
+    if (!Entry || !(Picture->Content & DWM_READ_CLIENT) || !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
         !IntIsWindowVisible(Wnd) || (Wnd->style & WS_MINIMIZE) ||
         KeQueryInterruptTime() - Picture->LastRead > DWM_CHROME_KEEP_TIME)
     {
@@ -2673,7 +2673,8 @@ IntCompositionChromeIsCurrent(_In_ const WND_REDIRECT *Redirect, _In_ HWND Windo
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Client || !InsideFrame);
-    if (!Picture || Picture->Window != Window || (Client && !Picture->Client) ||
+    ASSERT(!Picture || !(Picture->Content & DWM_READ_VISUALS));
+    if (!Picture || Picture->Window != Window || (Client && !(Picture->Content & DWM_READ_CLIENT)) ||
         !IntCompositionChromeHasFrame(Redirect, Picture))
         return FALSE;
     return (InsideFrame && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)) ||
@@ -2691,7 +2692,8 @@ IntCompositionCompleteChrome(DWM_CHROME_READ *Read, BOOLEAN Ready)
     RemoveEntryList(&Read->Link);
     InitializeListHead(&Read->Link);
     Read->Ready = Ready;
-    Wnd = Ready ? ValidateHwndNoErr(Read->Picture->Window) : NULL;
+    /* A picture with DirectComposition visuals is never kept: a commit is not known here until dwm takes it */
+    Wnd = Ready && !(Read->Picture->Content & DWM_READ_VISUALS) ? ValidateHwndNoErr(Read->Picture->Window) : NULL;
     if (Wnd && IntGetWindowDisplayAffinity(Wnd) == WDA_NONE)
     {
         IntCompositionKeepChrome(Read->Picture);
@@ -2894,7 +2896,7 @@ IntCompositionCopyChrome(_In_ const DWM_CHROME_PICTURE *Picture, _In_ const POIN
  * caller needs of it, in pixels. */
 PSURFACE
 IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
-                         _Out_ PSURFACE *Backing)
+                         _In_ BOOL FullContent, _Out_ PSURFACE *Backing)
 {
     DWM_CHROME_READ Read = {0};
     DWM_FLUSH_CLOCK Clock;
@@ -2909,7 +2911,9 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     HWND Owner;
     POINTL Point = {0};
     BOOLEAN Frame, Client, InsideFrame;
+    ULONG Content = 0;
 
+    ASSERT(!FullContent || !Pixel);
     *Backing = NULL;
     if (!g_DwmAttached || IntCompositionIsAttachedProcess() || UserIsEnteredShared() ||
         ExGetPreviousMode() != UserMode || KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -2942,16 +2946,20 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     if (!Entry)
         goto Exit;
     Window = UserHMGetHandle(Wnd);
-    Client = IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL);
+    if (FullContent)
+        Content = DWM_READ_VISUALS | (Entry->Redirect.DxPublishedUpdateId != 0 ? DWM_READ_CLIENT : 0);
+    else if (IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL))
+        Content = DWM_READ_CLIENT;
+    Client = (Content & DWM_READ_CLIENT) != 0;
     Frame = IntWindowFromDCEx(Source, DCX_WINDOW) == Window && (Wnd->style & WS_CAPTION) == WS_CAPTION &&
             !IntCompositionWindowNcDisabled(Wnd) && (!Pixel || IntCompositionInFrame(Wnd, &Point));
-    if ((!Frame && !Client) || !Entry->Redirect.psurf ||
+    if ((!Frame && !Content) || !Entry->Redirect.psurf ||
         !IntCompositionGetBufferSize(Entry->Redirect.cx, Entry->Redirect.cy, &Stride, &Bytes) ||
         (Pixel && (Point.x < 0 || Point.y < 0 || Point.x >= Entry->Redirect.cx || Point.y >= Entry->Redirect.cy)))
         goto Exit;
     ASSERT(Stride == (ULONG)Entry->Redirect.cx * sizeof(ULONG));
     InsideFrame = Client && (Pixel ? !Frame : Area && IntCompositionInsideFrame(&Entry->Redirect, Area));
-    if (IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Client, InsideFrame))
+    if (!FullContent && IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Client, InsideFrame))
     {
         Read.Picture = g_ChromeKept;
         ++Read.Picture->References;
@@ -2975,7 +2983,7 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     Read.Picture->DxClientY = Entry->Redirect.DxClientY;
     Read.Picture->DxDrawWidth = Entry->Redirect.DxDrawWidth;
     Read.Picture->DxDrawHeight = Entry->Redirect.DxDrawHeight;
-    Read.Picture->Client = Client;
+    Read.Picture->Content = Content;
     *Backing = Entry->Redirect.psurf;
     GDIOBJ_vReferenceObjectByPointer(&(*Backing)->BaseObject);
     Read.Request = ++g_ChromeSequence;
@@ -3018,7 +3026,7 @@ Copy:
     else if (Client)
     {
         Entry = IntCompositionFind(Wnd);
-        FrameWnd = Entry && Entry->Redirect.DxWindow ?
+        FrameWnd = Entry && Entry->Redirect.DxWindow && !(Entry->Redirect.DxFlags & DWM_DX_PUBLISH_FLIP) ?
             ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
         if (FrameWnd && IntCompositionTopLevel(FrameWnd) == Wnd)
             IntCompositionClearCovered(Wnd, FrameWnd, &Point, Image);
@@ -5966,7 +5974,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         DWM_CHROME_READ *Read = CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link);
         Frame.ChromeRequest = Read->Request;
         Frame.ChromeWindow = (ULONGLONG)(ULONG_PTR)Read->Picture->Window;
-        Frame.ChromeClient = Read->Picture->Client;
+        Frame.ChromeContent = Read->Picture->Content;
     }
     Frame.DmgL = rcDmg.left;
     Frame.DmgT = rcDmg.top;

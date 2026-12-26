@@ -106,3 +106,55 @@ START_TEST(where_relative)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(where_recursive_case)
+{
+    static const struct
+    {
+        PCWSTR Arguments;
+        PCSTR Match;
+    } Tests[] =
+    {
+        { L"/r MIXEDCASE one.whr", "MIXEDCASE\\One.whr" },
+        { L"/r MIXEDCAS two.whr", "MixedCas\\Two.whr" },
+        { L"/r mixedcase one.whr", "mixedcase\\One.whr" },
+        { L"/r MIXEDCAS.TXT one.whr", "MixedCas.txt\\One.whr" },
+        { L"/r MIXEDCASE.A one.whr", "MIXEDCASE.A\\One.whr" },
+        { L"/r MIXED.XYZW one.whr", "MIXED.XYZW\\One.whr" },
+        { L"/r \"SUB DIR\" one.whr", "Sub Dir\\One.whr" },
+        { L"/r MIXEDCASE\\MIXEDCAS two.whr", "MIXEDCASE\\MixedCas\\Two.whr" },
+        { L"/r MIXEDCASE two.whr", "MIXEDCASE\\MixedCas\\Two.whr" },
+    };
+    WCHAR Folder[MAX_PATH];
+    CHAR Expected[4 * MAX_PATH + 64];
+    ULONG Index;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"MixedCase", NULL);
+    CreateTestFile(Folder, L"MixedCase\\One.whr", "");
+    CreateTestFile(Folder, L"MixedCas", NULL);
+    CreateTestFile(Folder, L"MixedCas\\Two.whr", "");
+    CreateTestFile(Folder, L"MixedCas.txt", NULL);
+    CreateTestFile(Folder, L"MixedCas.txt\\One.whr", "");
+    CreateTestFile(Folder, L"MixedCase.a", NULL);
+    CreateTestFile(Folder, L"MixedCase.a\\One.whr", "");
+    CreateTestFile(Folder, L"Mixed.xyzw", NULL);
+    CreateTestFile(Folder, L"Mixed.xyzw\\One.whr", "");
+    CreateTestFile(Folder, L"Sub Dir", NULL);
+    CreateTestFile(Folder, L"Sub Dir\\One.whr", "");
+    CreateTestFile(Folder, L"MixedCase\\MixedCas", NULL);
+    CreateTestFile(Folder, L"MixedCase\\MixedCas\\Two.whr", "");
+    EnterTestFolder(Folder);
+    for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+    {
+        DWORD Result = RunTool(L"where", Tests[Index].Arguments, NULL);
+
+        sprintf(Expected, "%ls\\%s\r\n", Folder, Tests[Index].Match);
+        ok(!Result, "where %ls returned %lu\n", Tests[Index].Arguments, Result);
+        ok(!strcmp(Output, Expected), "where %ls wrote '%s', expected '%s'\n", Tests[Index].Arguments, Output, Expected);
+        ok(!Errors[0], "where %ls reported '%s'\n", Tests[Index].Arguments, Errors);
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}

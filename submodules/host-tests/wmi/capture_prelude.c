@@ -64,6 +64,8 @@ typedef struct _ETWP_PERIODIC_CAPTURE
 /* ---- verification shim state ---- */
 extern PETWP_PERIODIC_CAPTURE ShimCapture;
 extern volatile LONG ShimFreed;
+static volatile LONG WaitingForWorker;
+static WORK_QUEUE_ITEM *QueuedItem;
 extern volatile LONG AccessAfterFree;
 extern volatile LONG ArmHook;
 extern volatile LONG HookEntered;
@@ -138,7 +140,7 @@ static inline NTSTATUS KeWaitForSingleObject(KEVENT *Event, int reason, int mode
 
 static inline int KeCancelTimer(KTIMER *t) { (void)t; return 1; }
 static inline VOID KeFlushQueuedDpcs(void) {}
-static inline VOID ExQueueWorkItem(WORK_QUEUE_ITEM *i, int q) { (void)i; (void)q; }
+static inline VOID ExQueueWorkItem(WORK_QUEUE_ITEM *i, int q) { QueuedItem = i; (void)q; }
 static inline VOID KeMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 static inline VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF Rundown)
@@ -176,6 +178,8 @@ static inline VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF Rundown)
 {
     pthread_mutex_lock(&Rundown->Mutex);
     Rundown->Rundown = 1;
+    if (Rundown->Count != 0)
+        __atomic_store_n(&WaitingForWorker, 1, __ATOMIC_SEQ_CST);
     while (Rundown->Count != 0)
         pthread_cond_wait(&Rundown->Condition, &Rundown->Mutex);
     pthread_mutex_unlock(&Rundown->Mutex);

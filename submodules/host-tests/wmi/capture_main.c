@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <sched.h>
-#include <time.h>
 
 void
 CaptureAssertFailed(const char *Expression, const char *File, int Line)
@@ -60,9 +59,9 @@ main(void)
     ShimCapture = &Capture;
     Capture.ProviderCount = 0;
     ExInitializeRundownProtection(&Capture.Rundown);
-    if (!ExAcquireRundownProtection(&Capture.Rundown))
+    EtwpPeriodicCaptureDpc(&Capture.Dpc, &Capture, NULL, NULL);
+    if (QueuedItem != &Capture.WorkItem)
         return 2;
-    Capture.WorkQueued = 1; /* one generation in flight, as after the DPC queued it */
 
     __atomic_store_n(&ArmHook, 1, __ATOMIC_SEQ_CST);
     if (pthread_create(&Worker, NULL, WorkerThread, &Capture) != 0)
@@ -75,24 +74,12 @@ main(void)
     if (pthread_create(&Stop, NULL, StopThread, &Capture) != 0)
         return 2;
 
-    /* bounded observation window: in the broken ordering the free is straight-line
-       code needing no synchronization, so it always completes here; in the correct
-       ordering the free is logically impossible until the worker is released. The
-       outcome does not depend on timing luck: nothing the scheduler does can let the
-       fixed protocol free early, and the broken one has no wait at all. */
-    {
-        struct timespec Start, Now;
-        clock_gettime(CLOCK_MONOTONIC, &Start);
-        for (;;)
-        {
-            if (__atomic_load_n(&ShimFreed, __ATOMIC_SEQ_CST) != 0)
-                break;
-            clock_gettime(CLOCK_MONOTONIC, &Now);
-            if ((Now.tv_sec - Start.tv_sec) * 1000000000L + (Now.tv_nsec - Start.tv_nsec) > 2000000000L)
-                break;
-            sched_yield();
-        }
-    }
+    /* Observe a decision by the stop thread, even if it starts late.
+       CTest's timeout is only a watchdog for a stalled test. */
+    while (!__atomic_load_n(&WaitingForWorker, __ATOMIC_SEQ_CST) &&
+           !__atomic_load_n(&ShimFreed, __ATOMIC_SEQ_CST))
+        sched_yield();
+
     LONG FreedWhileWorkerPaused = __atomic_load_n(&ShimFreed, __ATOMIC_SEQ_CST);
 
     __atomic_store_n(&ReleaseWorker, 1, __ATOMIC_SEQ_CST);

@@ -3,6 +3,16 @@
 # PURPOSE:     NDIS WDI host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sg_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/generic/dma.c
+    BLOCKS "typedef struct _SCATTER_GATHER_CONTEXT" "} SCATTER_GATHER_CONTEXT"
+    FUNCTIONS HalpSgStart? HalpSgRemaining? HalpSgAdvance? HalpScatterGatherAdapterControl
+              HalpFindMapRegisterEntryForLogicalAddress " HalPutScatterGatherList"
+              HalCalculateScatterGatherListSize HalBuildScatterGatherList)
+add_executable(hal_sg t_hal_sg.c ${CMAKE_CURRENT_BINARY_DIR}/hal_sg_code.h)
+target_include_directories(hal_sg PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME hal.chained_sg COMMAND hal_sg)
+
 add_executable(ndis_rnr t_rnr.c)
 target_include_directories(ndis_rnr PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/include)
 target_compile_options(ndis_rnr PRIVATE -Wall -Wextra)
@@ -50,3 +60,10 @@ add_executable(ndis_uptime t_ndis6_uptime.c ${CMAKE_CURRENT_BINARY_DIR}/ndis_upt
 target_compile_options(ndis_uptime PRIVATE -std=gnu11 -g -Wall)
 target_include_directories(ndis_uptime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ndis.uptime COMMAND ndis_uptime)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ndis_parameters_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis/60config.c
+    FROM "static const WCHAR Ndis6ServicesKey")
+add_executable(ndis_parameters t_ndis_parameters.c ${CMAKE_CURRENT_BINARY_DIR}/ndis_parameters_code.h)
+target_include_directories(ndis_parameters PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ndis.driver_parameters COMMAND ndis_parameters)

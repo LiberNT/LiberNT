@@ -243,19 +243,36 @@ ReadKey(_In_ DWORD Timeout)
     DWORD Mode;
     ULONG Choice;
 
+    if (!Timeout)
+        return FindKey(*Options[OptionDefault].Value);
+    /* A positive /T leaves a pipe read pending until an answer or EOF. */
+    if (GetFileType(Input) == FILE_TYPE_PIPE)
+    {
+        KEY_READER Reader = { Input };
+
+        ReadFileKeys(&Reader);
+        return Reader.Choice;
+    }
     if (!GetConsoleMode(Input, &Mode))
-        return ReadFileKey(Input, Timeout);
-    SetConsoleCtrlHandler(HandleBreak, TRUE);
-    SetConsoleMode(Input, ENABLE_PROCESSED_INPUT);
-    Choice = ReadConsoleKey(Input, Timeout);
-    SetConsoleMode(Input, Mode);
+    {
+        Choice = ReadFileKey(Input, Timeout);
+    }
+    else
+    {
+        SetConsoleCtrlHandler(HandleBreak, TRUE);
+        SetConsoleMode(Input, ENABLE_PROCESSED_INPUT);
+        Choice = ReadConsoleKey(Input, Timeout);
+        SetConsoleMode(Input, Mode);
+    }
+    if (!Choice && Timeout != INFINITE)
+        return FindKey(*Options[OptionDefault].Value);
     return Choice;
 }
 
 int
 wmain(int Count, WCHAR **Arguments)
 {
-    ULONG Choice = 0;
+    ULONG Choice;
     LONG Seconds;
 
     if (!CmdParseOptions(CHOICE_TOOL, Count, Arguments, Options, OptionCount, NULL))
@@ -276,10 +293,7 @@ wmain(int Count, WCHAR **Arguments)
     /* A key pressed before the question is not an answer to it */
     FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
     PrintPrompt();
-    if (Seconds || !Options[OptionTimeout].Present)
-        Choice = ReadKey(Options[OptionTimeout].Present ? Seconds * 1000 : INFINITE);
-    if (!Choice && Options[OptionTimeout].Present)
-        Choice = FindKey(*Options[OptionDefault].Value);
+    Choice = ReadKey(Options[OptionTimeout].Present ? Seconds * 1000 : INFINITE);
     if (!Choice)
     {
         Fail(IDS_NO_INPUT, FALSE);

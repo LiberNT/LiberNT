@@ -316,3 +316,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
 endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ex/exlocale.c
+    BLOCKS "#define EXP_LOCALE_USER_KEY" "#define EXP_LOCALE_DIGITS"
+    FUNCTIONS ExpOpenLocaleKey ExpReadLocaleValue ExpWriteLocaleValue NtQueryDefaultLocale NtSetDefaultLocale)
+add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
+target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ex.user_locale COMMAND ex_user_locale)
