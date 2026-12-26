@@ -11,6 +11,9 @@ private:
     BOOL bByExeName;
     BOOL bUserChoice;
 
+#ifdef __LIBERNT__
+    void CloseKeys();
+#endif
     HRESULT GetValue(HKEY hkey, const WCHAR *name, void **data, DWORD *data_size);
     HRESULT GetCommand(const WCHAR *extra, WCHAR **command);
     HRESULT GetExecutable(LPCWSTR pszExtra, LPWSTR path, DWORD pathlen, DWORD *len);

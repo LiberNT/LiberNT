@@ -7,6 +7,17 @@ find_program(HOST_TEST_CXX NAMES c++ g++ clang++)
 
 enable_language(CXX)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_lifetime.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             FUNCTIONS CQueryAssociations::CQueryAssociations CQueryAssociations::~CQueryAssociations
+                       CQueryAssociations::CloseKeys? CQueryAssociations::Init)
+add_executable(windows_storage_association_lifetime t_association_lifetime.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/association_lifetime.inc)
+target_compile_features(windows_storage_association_lifetime PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_association_lifetime PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_association_lifetime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.association_lifetime COMMAND windows_storage_association_lifetime)
+
 host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
