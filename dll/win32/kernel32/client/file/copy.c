@@ -220,6 +220,35 @@ SetLastWriteTime(
 }
 
 static BOOL
+BasepIsStreamName(
+    LPCWSTR Name,
+    ULONG Length)
+{
+    while (Length > 2 && Name[Length - 1] != L'\\' && Name[Length - 1] != L':')
+        Length--;
+    return Length > 2 && Name[Length - 1] == L':';
+}
+
+static BOOL
+BasepIsStreamOpen(
+    HANDLE FileHandle)
+{
+    PFILE_NAME_INFORMATION Name = NULL;
+    SIZE_T Size = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + UNICODE_STRING_MAX_BYTES;
+    IO_STATUS_BLOCK IoStatusBlock;
+    BOOL IsStream = TRUE;
+
+    if (!NT_SUCCESS(NtAllocateVirtualMemory(NtCurrentProcess(), (PVOID *)&Name, 0, &Size,
+                                            MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
+        return TRUE;
+    if (NT_SUCCESS(NtQueryInformationFile(FileHandle, &IoStatusBlock, Name, (ULONG)Size, FileNameInformation)))
+        IsStream = BasepIsStreamName(Name->FileName, Name->FileNameLength / sizeof(WCHAR));
+    Size = 0;
+    NtFreeVirtualMemory(NtCurrentProcess(), (PVOID *)&Name, &Size, MEM_RELEASE);
+    return IsStream;
+}
+
+static BOOL
 BasepIsSameDestination(
     HANDLE FileHandleSource,
     LPCWSTR lpNewFileName)
@@ -326,8 +355,10 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                 TRACE("Status 0x%08x obtaining FileBasicInformation for source\n", errCode);
                 BaseSetLastNTError(errCode);
             }
-            /* a source that others may write to does not keep the copy from opening and emptying it as the destination */
-            else if (SourceIsWritten && !(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
+            /* a source that others may write to, or another stream of the destination, does not keep the copy from emptying it */
+            else if (!(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
+                     (SourceIsWritten || BasepIsStreamOpen(FileHandleSource) ||
+                      BasepIsStreamName(lpNewFileName, (ULONG)wcslen(lpNewFileName))) &&
                      BasepIsSameDestination(FileHandleSource, lpNewFileName))
             {
                 SetLastError(ERROR_SHARING_VIOLATION);
