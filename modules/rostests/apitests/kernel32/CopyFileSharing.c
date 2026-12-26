@@ -96,7 +96,7 @@ static void TestInTheCopy(BOOL Exists)
 }
 
 /* bit n of Expected: the copy works while somebody has the file open and shares n */
-static void TestOpen(PCWSTR Held, PCWSTR To, DWORD Open, DWORD Expected)
+static void TestOpen(PCWSTR Held, PCWSTR From, PCWSTR To, DWORD Open, DWORD Expected)
 {
     DWORD Share, Error;
     HANDLE File;
@@ -104,10 +104,9 @@ static void TestOpen(PCWSTR Held, PCWSTR To, DWORD Open, DWORD Expected)
 
     for (Share = 0; Share <= SHARES; Share++)
     {
-        /* Windows 11 opens the file for the copy here and empties it */
-        if (To == Source && Opens[Open].Access == GENERIC_WRITE && (Share & 3) == 3)
-            continue;
-        winetest_push_context("%s held for %s, share %lu", Held == Destination ? "destination" : To == Source ? "same file" : "source",
+        /* Windows 11 copies the file onto itself when it is held for writing and shared for reading and writing, which empties it */
+        winetest_push_context("%s held for %s, share %lu", Held == Destination ? "destination" : To == Destination ? "source" :
+                              To == Link ? "same file, to its link" : From == Link ? "same file, from its link" : "same file",
                               Opens[Open].Name, Share);
         Wanted = (Expected >> Share) & 1;
         if (!Fill(Source, "source") || !Fill(Destination, "old"))
@@ -121,7 +120,7 @@ static void TestOpen(PCWSTR Held, PCWSTR To, DWORD Open, DWORD Expected)
         if (File != INVALID_HANDLE_VALUE)
         {
             SetLastError(NO_ERROR);
-            Copied = CopyFileW(Source, To, FALSE);
+            Copied = CopyFileW(From, To, FALSE);
             Error = GetLastError();
             CloseHandle(File);
             ok(Copied == Wanted && Error == (Wanted ? NO_ERROR : ERROR_SHARING_VIOLATION), "copied %d, error %lu\n", Copied, Error);
@@ -148,6 +147,7 @@ START_TEST(CopyFileSharing)
 {
     WCHAR Folder[MAX_PATH - 20];
     DWORD Length = GetTempPathW(_countof(Folder), Folder), Open;
+    BOOL Linked;
 
     ok(Length && Length < _countof(Folder), "no temporary folder, error %lu\n", GetLastError());
     if (!Length || Length >= _countof(Folder))
@@ -160,24 +160,28 @@ START_TEST(CopyFileSharing)
     {
         TestInTheCopy(TRUE);
         TestInTheCopy(FALSE);
+        Linked = CreateHardLinkW(Link, Source, NULL);
+        if (!Linked)
+            skip("no hard links here, error %lu\n", GetLastError());
         for (Open = 0; Open < _countof(Opens); Open++)
         {
             static const DWORD To[] = { 0xff, 0xcc, 0xcc, 0 }, From[] = { 0xff, 0xaa, 0xaa, 0xaa };
 
-            TestOpen(Destination, Destination, Open, To[Open]);
-            TestOpen(Source, Destination, Open, From[Open]);
-            TestOpen(Source, Source, Open, 0);
+            TestOpen(Destination, Source, Destination, Open, To[Open]);
+            TestOpen(Source, Source, Destination, Open, From[Open]);
+            TestOpen(Source, Source, Source, Open, 0);
+            if (Linked)
+            {
+                TestOpen(Source, Source, Link, Open, 0);
+                TestOpen(Source, Link, Source, Open, 0);
+            }
         }
         ok(Fill(Source, "source"), "error %lu\n", GetLastError());
         TestItself(Source, Source);
-        if (CreateHardLinkW(Link, Source, NULL))
+        if (Linked)
         {
             TestItself(Source, Link);
             TestItself(Link, Source);
-        }
-        else
-        {
-            skip("no hard links here, error %lu\n", GetLastError());
         }
     }
     else
