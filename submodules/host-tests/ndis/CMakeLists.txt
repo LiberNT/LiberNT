@@ -3,6 +3,16 @@
 # PURPOSE:     NDIS WDI host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sg_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/generic/dma.c
+    BLOCKS "typedef struct _SCATTER_GATHER_CONTEXT" "} SCATTER_GATHER_CONTEXT"
+    FUNCTIONS HalpSgStart? HalpSgRemaining? HalpSgAdvance? HalpScatterGatherAdapterControl
+              HalpFindMapRegisterEntryForLogicalAddress " HalPutScatterGatherList"
+              HalCalculateScatterGatherListSize HalBuildScatterGatherList)
+add_executable(hal_sg t_hal_sg.c ${CMAKE_CURRENT_BINARY_DIR}/hal_sg_code.h)
+target_include_directories(hal_sg PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME hal.chained_sg COMMAND hal_sg)
+
 add_executable(ndis_rnr t_rnr.c)
 target_include_directories(ndis_rnr PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/include)
 target_compile_options(ndis_rnr PRIVATE -Wall -Wextra)
@@ -25,6 +35,17 @@ add_executable(afd_packets afd/packets-test.c ${CMAKE_CURRENT_BINARY_DIR}/afd_pa
 target_include_directories(afd_packets PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(afd_packets PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.packet_completion_bytes COMMAND afd_packets)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-send.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/main.c
+    FUNCTIONS AfdFastIoDeviceControl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/fast-write.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/write.c
+    FUNCTIONS AfdFastConnectedSocketWriteData)
+add_executable(afd_fast_send afd/fast-send-test.c ${CMAKE_CURRENT_BINARY_DIR}/fast-send.h ${CMAKE_CURRENT_BINARY_DIR}/fast-write.h)
+target_include_directories(afd_fast_send PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_fast_send PRIVATE -UNDEBUG)
+add_test(NAME afd.fast_send COMMAND afd_fast_send)
 
 add_executable(tcpip_udpqueue t_udpqueue.c)
 target_include_directories(tcpip_udpqueue PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip/include)
@@ -51,9 +72,32 @@ target_compile_options(ndis_terminal_return PRIVATE -std=gnu11 -g -Wall -Wno-unu
 target_include_directories(ndis_terminal_return PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ndis.terminal_return_chain COMMAND ndis_terminal_return)
 
+set(rx_source "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-types.h SOURCE ${rx_source}/60thunk_rx.c
+    BLOCKS "#define NDIS6_RX_PARENT_CONTEXT_MAGIC" "} NDIS6_RX_NATIVE_CONTEXT, *PNDIS6_RX_NATIVE_CONTEXT")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-terminal.h SOURCE ${rx_source}/60thunk_rx.c
+    FUNCTIONS Ndis6RxAllocateParentContext Ndis6RxReleaseParentContext Ndis6RxAllocateNativeClone
+              Ndis6RxAllocateResourcesClone Ndis6RxReleaseChain? Ndis6RxReturnNativeNetBufferList
+              Ndis6RxFrameType? Ndis6RxAcceptsType? Ndis6RxBindingWantsFrame Ndis6RxIndicateChain? Ndis6FilterTerminalReceive)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rx-return.h SOURCE ${rx_source}/60protodata.c
+    FUNCTIONS NdisReturnNetBufferLists)
+add_executable(ndis_receive_chain t_receive_chain.c ${CMAKE_CURRENT_BINARY_DIR}/rx-types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/rx-terminal.h ${CMAKE_CURRENT_BINARY_DIR}/rx-return.h)
+target_include_directories(ndis_receive_chain PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(ndis_receive_chain PRIVATE -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(ndis_receive_chain PRIVATE -fsanitize=address,undefined)
+add_test(NAME ndis.receive_chain COMMAND ndis_receive_chain)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ndis_uptime_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis/60util.c
     FUNCTIONS NdisGetSystemUpTimeEx)
 add_executable(ndis_uptime t_ndis6_uptime.c ${CMAKE_CURRENT_BINARY_DIR}/ndis_uptime_code.h)
 target_compile_options(ndis_uptime PRIVATE -std=gnu11 -g -Wall)
 target_include_directories(ndis_uptime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ndis.uptime COMMAND ndis_uptime)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ndis_parameters_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis/60config.c
+    FROM "static const WCHAR Ndis6ServicesKey")
+add_executable(ndis_parameters t_ndis_parameters.c ${CMAKE_CURRENT_BINARY_DIR}/ndis_parameters_code.h)
+target_include_directories(ndis_parameters PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ndis.driver_parameters COMMAND ndis_parameters)

@@ -139,6 +139,7 @@ extern void func_NtDeleteKey(void);
 extern void func_NtDuplicateObject(void);
 extern void func_NtDuplicateToken(void);
 extern void func_NtFilterToken(void);
+extern void func_NtFilterTokenLua(void);
 extern void func_NtFlushInstructionCache(void);
 extern void func_NtFreeVirtualMemory(void);
 extern void func_NtGetContextThread(void);
@@ -281,6 +282,7 @@ extern void func_RtlGetThreadErrorMode(void);
 extern void func_RtlSetLastWin32Error(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
+extern void func_RtlSetSearchPathMode(void);
 extern void func_RtlPlaceholderCompatibilityMode(void);
 extern void func_RtlGetUnloadEventTrace(void);
 extern void func_RtlTryAcquirePebLock(void);
@@ -520,6 +522,7 @@ const struct test winetest_testlist[] =
     { "NtDuplicateObject",              func_NtDuplicateObject },
     { "NtDuplicateToken",               func_NtDuplicateToken },
     { "NtFilterToken",                  func_NtFilterToken },
+    { "NtFilterTokenLua",                  func_NtFilterTokenLua },
     { "NtFlushInstructionCache",        func_NtFlushInstructionCache },
     { "NtFreeVirtualMemory",            func_NtFreeVirtualMemory },
     { "NtGetContextThread",             func_NtGetContextThread },
@@ -663,6 +666,7 @@ const struct test winetest_testlist[] =
     { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
+    { "RtlSetSearchPathMode",        func_RtlSetSearchPathMode },
     { "RtlPlaceholderCompatibilityMode", func_RtlPlaceholderCompatibilityMode },
     { "RtlGetUnloadEventTrace",         func_RtlGetUnloadEventTrace },
     { "RtlTryAcquirePebLock",           func_RtlTryAcquirePebLock },

@@ -39,6 +39,7 @@ typedef ULONG_PTR MI_FRAME_NUMBER, *PMI_FRAME_NUMBER;
 #define MI_ALLOCATE_HIGH          0x04
 #define MI_ALLOCATE_RESERVE       0x08
 #define MI_PFN_CACHE_UNASSIGNED   (-1L)
+#define MI_PFN_MODIFIED_EPOCHS    1024
 
 typedef enum _MI_PAGE_STATE
 {
@@ -155,12 +156,19 @@ typedef struct _MI_PFN_DATABASE
     volatile LONG ModifiedCursor;
     volatile LONG ZeroingPaused;
     volatile LONG *ExecClean;
+    volatile LONG64 ModifiedEpoch[MI_PFN_MODIFIED_EPOCHS];
 } MI_PFN_DATABASE, *PMI_PFN_DATABASE;
 
 static __inline BOOLEAN
 MiPfnTracked(_In_ PMI_PFN_DATABASE Db, _In_ ULONG64 Frame)
 {
     return Frame >= Db->FirstFrame && Frame < Db->FrameCount;
+}
+
+static __inline volatile LONG64 *
+MiPfnModifiedEpoch(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG64 PteAddress)
+{
+    return &Db->ModifiedEpoch[(PteAddress >> PAGE_SHIFT) & (MI_PFN_MODIFIED_EPOCHS - 1)];
 }
 
 static __inline BOOLEAN

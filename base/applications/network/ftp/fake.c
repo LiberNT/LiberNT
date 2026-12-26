@@ -117,7 +117,8 @@ const char *fprintfSocket(int s, const char *format, ...)
    char buffer[10009];
 
    va_start(argptr, format);
-   vsprintf(buffer, format, argptr);
+   vsnprintf(buffer, sizeof(buffer), format, argptr);
+   buffer[sizeof(buffer) - 1] = 0;
    va_end(argptr);
 
    send(s, buffer, strlen(buffer), 0);

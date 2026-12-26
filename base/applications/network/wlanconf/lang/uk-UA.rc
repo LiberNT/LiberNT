@@ -1,0 +1,37 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nНалаштування адаптера WLAN.\n\n\
+WLANCONF [-c SSID [-w WEP] [-a]] [-d] [-s]\n\n\
+\t-c SSID\t\tПідключення до вказаної мережі SSID,\n\
+\t-w WEP\t\tУказує ключ WEP для використання.\n\
+\t-a\t\tУказує, що цільова мережа є одноранговою (ad-hoc).\n\
+\t-d\t\tВідключення від поточної точки доступу.\n\
+\t-s\t\tСканує та виводить список точок доступу\n\
+\t\t\tу зоні досяжності.\n\n\
+Запуск без параметрів виведе відомості про поточне підключення WLAN\n"
+    IDS_NO_NETWORK "У зоні досяжності мереж не знайдено\n"
+    IDS_NO_WLAN_ADAPTER "Не вдалося знайти адаптер WLAN у системі\n"
+    IDS_SUCCESS "Операцію успішно завершено.\n"
+    IDS_WLAN_DISCONNECT "\nWLAN відключено\n"
+    IDS_MSG_WEP_ENABLED "WEP увімкнено: %s\n"
+    IDS_MSG_NETWORK_MODE "Режим мережі: %s\n"
+    IDS_MSG_CURRENT_WIRELESS "\nПоточні відомості про бездротову конфігурацію:\n\n"
+    IDS_MSG_ENCRYPTED "Шифрування: %s\n"
+    IDS_MSG_NETWORK_TYPE "Тип мережі: %s\n"
+    IDS_MSG_RSSI "RSSI: %i дБм\n"
+    IDS_MSG_SUPPORT_RATE "Підтримувані швидкості (Мбіт/с): "
+    IDS_MSG_TRANSMISSION_POWER "Потужність передавання: %d мВт\n"
+    IDS_MSG_ANTENNA_COUNT "Кількість антен: %d\n"
+    IDS_MSG_TRANSMIT_ANTENNA "Антена передавання: %d\n"
+    IDS_MSG_TRANSMIT_ANTENNA_ANY "Антена передавання: будь-яка\n"
+    IDS_MSG_RECEIVE_ANTENNA "Антена приймання: %d\n"
+    IDS_MSG_RECEIVE_ANTENNA_ANY "Антена приймання: будь-яка\n"
+    IDS_MSG_FRAGMENT_THRESHOLD "Поріг фрагментації: %d байт\n"
+    IDS_MSG_RTS_THRESHOLD "Поріг RTS: %d байт\n"
+    IDS_YES "Так"
+    IDS_NO "Ні"
+    IDS_ADHOC "Adhoc"
+    IDS_INFRASTRUCTURE "Інфраструктура"
+END

@@ -12,7 +12,9 @@ extern void func_CertSystemStores(void);
 extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
 extern void func_ChainEngineRoots(void);
+extern void func_ChainNameConstraints(void);
 extern void func_ChainNotBefore(void);
+extern void func_ChainPolicy(void);
 extern void func_ChainRevocation(void);
 extern void func_ChainServerName(void);
 extern void func_Countersign(void);
@@ -28,6 +30,7 @@ extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
 extern void func_OtherName(void);
 extern void func_PfxKeySpec(void);
+extern void func_RevocationDate(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
 extern void func_StoredKeySign(void);
@@ -53,7 +56,9 @@ const struct test winetest_testlist[] =
     { "CertImplicitProperties", func_CertImplicitProperties },
     { "CertUpdateStore", func_CertUpdateStore },
     { "ChainEngineRoots", func_ChainEngineRoots },
+    { "ChainNameConstraints", func_ChainNameConstraints },
     { "ChainNotBefore", func_ChainNotBefore },
+    { "ChainPolicy", func_ChainPolicy },
     { "ChainRevocation", func_ChainRevocation },
     { "ChainServerName", func_ChainServerName },
     { "Countersign", func_Countersign },
@@ -69,6 +74,7 @@ const struct test winetest_testlist[] =
     { "NameToStr", func_NameToStr },
     { "OtherName", func_OtherName },
     { "PfxKeySpec", func_PfxKeySpec },
+    { "RevocationDate", func_RevocationDate },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
     { "StoredKeySign", func_StoredKeySign },

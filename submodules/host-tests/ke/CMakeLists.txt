@@ -16,6 +16,7 @@ host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS p
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.fault_report SOURCE t_fault_report.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
@@ -64,6 +65,15 @@ host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/apcobj.c
+    FUNCTIONS KiApcTargetState KiIsApcDeliverableToThread KiInsertQueueApc KiDeliverApcList)
+add_executable(ke_apc_delivery_order t_apc_delivery_order.c ${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h)
+target_compile_options(ke_apc_delivery_order PRIVATE -std=gnu11 -Wall)
+target_include_directories(ke_apc_delivery_order PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.apc_delivery_order COMMAND ke_apc_delivery_order)
+add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
+set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     find_program(KE_ARM64_CLANG NAMES clang)
     find_program(KE_ARM64_LD NAMES ld.lld)
@@ -87,6 +97,7 @@ host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c CO
 host_c_test(NAME inbv.screen_given_up SOURCE t_inbv_screen_given_up.c COMPONENT ntoskrnl)
 host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
+host_c_test(NAME ke.alpc_callback SOURCE t_alpc_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 
@@ -277,6 +288,21 @@ add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
+    BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_CAPACITY_BOGUS"
+           "#define ACPI_BATT_STAT_DISCHARG" "#define ACPI_BATT_STAT_CRITICAL")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/batclass.h
+    BLOCKS "#define BATTERY_UNKNOWN_CAPACITY" "#define BATTERY_UNKNOWN_RATE")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
+    BLOCKS "        case BatteryEstimatedTime:" "            break;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
+    BLOCKS "    /* Return the required length" "    return Status;")
+add_executable(ke_cmbatt_time t_cmbatt_time.c ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h
+    ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h)
+target_compile_options(ke_cmbatt_time PRIVATE -Wall -Wextra -Werror)
+target_include_directories(ke_cmbatt_time PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.cmbatt_time COMMAND ke_cmbatt_time)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
     BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_ACPI_ASSERT"
            "#define ACPI_BATT_NOTIFY_STATUS" "#define ACPI_BATT_POWER_UNIT_AMPS")
@@ -316,3 +342,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
 endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ex/exlocale.c
+    BLOCKS "#define EXP_LOCALE_USER_KEY" "#define EXP_LOCALE_DIGITS"
+    FUNCTIONS ExpOpenLocaleKey ExpReadLocaleValue ExpWriteLocaleValue NtQueryDefaultLocale NtSetDefaultLocale)
+add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
+target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ex.user_locale COMMAND ex_user_locale)

@@ -472,6 +472,10 @@ static void test_exit_codes(void)
     check_cmd(__LINE__, "cmd /c \"call bat1.cmd\"", NULL, 1, "x\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c \"bat1.cmd & echo y\"", NULL, 0, "x\r\ny\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c bat6.cmd", NULL, 0, "x\r\nback 1\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 258", NULL, 258, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 259", NULL, 259, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 260", NULL, 260, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c start /b /wait cmd /d /c exit 259 & if errorlevel 259 if not errorlevel 260 echo 259", NULL, 0, "259\r\n", TRUE);
     delete_file("bat7.cmd");
     delete_file("bat6.cmd");
     delete_file("bat5.cmd");

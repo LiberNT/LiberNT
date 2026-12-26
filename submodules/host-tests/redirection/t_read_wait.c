@@ -143,7 +143,7 @@ static LONG Pictures(void)
 }
 
 /* The compositor answers when it fetches its next frame, which it does once the one it draws is done */
-static void Read(const char *Name, BOOL Drawing, ULONGLONG Answer, BOOL Answered, ULONGLONG End)
+static void Read(const char *Name, BOOL FullContent, BOOL Drawing, ULONGLONG Answer, BOOL Answered, ULONGLONG End)
 {
     PSURFACE Backing = NULL, Result;
 
@@ -157,19 +157,19 @@ static void Read(const char *Name, BOOL Drawing, ULONGLONG Answer, BOOL Answered
     g_DwmFramePresented = 9;
     g_DwmFrameIssued = Drawing ? 10 : 9;
     PictureLocks = RedirectedReferences = 0;
-    Result = IntCompositionReadChrome((HDC)&WindowDc, NULL, NULL, &Backing);
+    Result = IntCompositionReadChrome((HDC)&WindowDc, NULL, NULL, FullContent, &Backing);
     HOST_CHECK_MSG(Result == (Answered ? &Picture : NULL), "%s: the read gives %p", Name, Result);
     HOST_CHECK_MSG(Backing == (Answered ? &Redirected : NULL), "%s: the backing is %p", Name, Backing);
     HOST_CHECK_MSG(Clock100ns == End, "%s: the read ended at %llu, not %llu", Name, Clock100ns, End);
     HOST_CHECK_MSG(PictureLocks == Answered && RedirectedReferences == Answered, "%s: %d picture locks, %d references", Name,
                    PictureLocks, RedirectedReferences);
     HOST_CHECK_MSG(IsListEmpty(&g_ChromeReads) && !Entered, "%s: the request or the lock is left behind", Name);
-    HOST_CHECK_MSG(Pictures() == Answered, "%s: %d pictures are kept", Name, Pictures());
+    HOST_CHECK_MSG(Pictures() == (Answered && !FullContent), "%s: %d pictures are kept", Name, Pictures());
 }
 
 enum
 {
-    WholeWindow, LargerArea, CaptionPixel, SeeThroughPixel, FramePixel, FrameArea
+    WholeWindow, LargerArea, CaptionPixel, SeeThroughPixel, FramePixel, FrameArea, FullPrint
 };
 
 enum
@@ -196,7 +196,7 @@ static ULONG ReadPixel(LONG x, LONG y, int Part)
     const RECTL *Area = Part == FrameArea ? &Inside : Part == LargerArea ? &Outside : NULL;
     const BOOL OnePixel = Part == FramePixel || Part == CaptionPixel || Part == SeeThroughPixel;
     const POINTL Point = {x, y}, *Single = OnePixel ? &Point : NULL;
-    PSURFACE Backing = NULL, Result = IntCompositionReadChrome((HDC)&WindowDc, Single, Area, &Backing);
+    PSURFACE Backing = NULL, Result = IntCompositionReadChrome((HDC)&WindowDc, Single, Area, Part == FullPrint, &Backing);
     ULONG Pixel;
 
     HOST_CHECK(!Entered && IsListEmpty(&g_ChromeReads));
@@ -317,6 +317,27 @@ static void Keeps(const char *Name, int Change, BOOL Old, BOOL Kept)
     HOST_CHECK_MSG(Pictures() == Kept, "%s: %d pictures are kept after, expected %d", Name, Pictures(), Kept);
 }
 
+/* A commit of DirectComposition content is not known before the compositor takes it, so a print always asks for it */
+static void PrintAgain(void)
+{
+    ULONG Color;
+    LONG Before;
+
+    ReadAgain("before a print", ChangeNothing, FramePixel, FALSE);
+    for (LONG Index = 0; Index < 3; ++Index)
+    {
+        Before = Waits;
+        Color = ReadPixel(100, 100, FullPrint);
+        HOST_CHECK_MSG(Waits == Before + 1 && Color == (0xFF000000 | Waits), "print %d waited %d times and gives %08x", Index,
+                       Waits - Before, Color);
+        HOST_CHECK_MSG(Pictures() == 1, "%d pictures are kept after print %d", Pictures(), Index);
+    }
+    Before = Waits;
+    Color = ReadPixel(100, 100, FramePixel);
+    HOST_CHECK_MSG(Waits == Before && Color == (0xFF000000 | (Waits - 3)), "a read after the prints waited %d times and gives %08x",
+                   Waits - Before, Color);
+}
+
 int main(void)
 {
     REDIRECT_ENTRY *Entry = &g_Redirects[0];
@@ -344,12 +365,16 @@ int main(void)
     Entry->Redirect.cx = 320;
     Entry->Redirect.cy = 240;
 
-    Read("prompt answer", FALSE, SECOND, TRUE, SECOND);
-    Read("slow frame", TRUE, 12 * SECOND, TRUE, 12 * SECOND);
-    Read("no frame fetched", FALSE, MAXULONGLONG, FALSE, 5 * SECOND);
-    Read("frame that never ends", TRUE, MAXULONGLONG, FALSE, 30 * SECOND);
-    ProtectWhileWaiting = TRUE;
-    Read("protected before the answer", FALSE, SECOND, FALSE, SECOND);
+    for (int FullContent = FALSE; FullContent <= TRUE; ++FullContent)
+    {
+        ProtectWhileWaiting = FALSE;
+        Read("prompt answer", FullContent, FALSE, SECOND, TRUE, SECOND);
+        Read("slow frame", FullContent, TRUE, 12 * SECOND, TRUE, 12 * SECOND);
+        Read("no frame fetched", FullContent, FALSE, MAXULONGLONG, FALSE, 5 * SECOND);
+        Read("frame that never ends", FullContent, TRUE, MAXULONGLONG, FALSE, 30 * SECOND);
+        ProtectWhileWaiting = TRUE;
+        Read("protected before the answer", FullContent, FALSE, SECOND, FALSE, SECOND);
+    }
     ProtectWhileWaiting = FALSE;
 
     Entry->Redirect.DxWindow = (ULONG_PTR)&Window;
@@ -395,5 +420,6 @@ int main(void)
     Keeps("the window is minimized", ChangeMinimized, FALSE, FALSE);
     Keeps("the window was protected or destroyed", ChangeProtected, FALSE, FALSE);
     Keeps("another window was protected or destroyed", ChangeOtherWindow, FALSE, TRUE);
+    PrintAgain();
     return HOST_CHECK_DONE();
 }

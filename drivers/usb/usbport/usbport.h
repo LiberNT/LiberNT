@@ -1325,6 +1325,9 @@ USBPORT_InitializeRootHubTts(
   IN PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle,
   IN ULONG NumberOfPorts);
 
+/* dispatch.c */
+DRIVER_DISPATCH USBPORT_Dispatch;
+
 /* endpoint.c */
 NTSTATUS
 NTAPI

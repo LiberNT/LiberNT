@@ -117,6 +117,7 @@ list(APPEND SOURCE
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
     TriggerInfo.c
     TokenBnoIsolation.c

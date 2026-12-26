@@ -374,6 +374,40 @@ PiReserveBootConfiguration(
 }
 
 static
+VOID
+PiSaveBootConfiguration(
+    _In_ HANDLE InstanceKey,
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status;
+    ULONG Size;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(InstanceKey != NULL);
+    ASSERT(DeviceNode != NULL);
+
+    if (!DeviceNode->BootResources)
+        return;
+
+    ASSERT(DeviceNode->Flags & DNF_HAS_BOOT_CONFIG);
+    Size = PnpDetermineResourceListSize(DeviceNode->BootResources);
+    ASSERT(Size >= FIELD_OFFSET(CM_RESOURCE_LIST, List));
+    RtlInitUnicodeString(&Name, L"LogConf");
+    Status = IopCreateRegistryKeyEx(&Key, InstanceKey, &Name, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, L"BootConfig");
+        Status = ZwSetValueKey(Key, &Name, 0, REG_RESOURCE_LIST, DeviceNode->BootResources, Size);
+        ZwClose(Key);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("PnP: cannot save boot configuration for %wZ (%lx)\n", &DeviceNode->InstancePath, Status);
+}
+
+static
 NTSTATUS
 PiQueryAndSaveIds(
     _In_ PDEVICE_NODE DeviceNode,
@@ -386,6 +420,7 @@ PiQueryAndSaveIds(
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
+    BOOLEAN Arriving;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -414,7 +449,8 @@ PiQueryAndSaveIds(
     }
 
     /* A removed node that is set up again keeps the instance path it was enumerated with */
-    if (DeviceNode->InstancePath.Length != 0)
+    Arriving = DeviceNode->InstancePath.Length == 0;
+    if (!Arriving)
     {
         Status = STATUS_SUCCESS;
     }
@@ -470,13 +506,35 @@ PiQueryAndSaveIds(
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
+    ASSERT(DeviceNode->InstancePath.Length != 0);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+    ASSERT(DeviceNode->Parent != NULL);
     /* A device the registry knows no driver for is configured from the driver database */
-    IopConfigureDeviceFromDriverDatabase(DeviceNode);
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode))
+    {
+        LARGE_INTEGER Now, First;
+        ULONG Size;
+        DEVPROPTYPE Type;
+
+        KeQuerySystemTime(&Now);
+        Status = IoGetDevicePropertyData(DeviceNode->PhysicalDeviceObject, &DEVPKEY_Device_FirstInstallDate, 0, 0, sizeof(First), &First, &Size, &Type);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_FirstInstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_InstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
+
+    if (Arriving && DeviceNode->Parent != IopRootDeviceNode)
+    {
+        LARGE_INTEGER Now;
+
+        KeQuerySystemTime(&Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
 
     PiQueryBusInformation(DeviceNode);
 
-    /* TODO: publish the boot configuration as LogConf\BootConfig under the instance key */
     PiReserveBootConfiguration(DeviceNode);
+    PiSaveBootConfiguration(EnumKey, DeviceNode);
 
     /* The capability query came before the bus was known */
     if (HaveCapabilities) PiUpdateRemovalPolicy(DeviceNode, (BOOLEAN)Capabilities.Removable);
@@ -785,7 +843,6 @@ PiCollectFunctionDriver(
     return STATUS_SUCCESS;
 }
 
-static
 HANDLE
 PiOpenDeviceClassKey(
     _In_ HANDLE InstanceKey)
@@ -1598,7 +1655,7 @@ PiCompleteStartDevice(
                 &DeviceNode->InstancePath,
                 Status);
 
-        PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+        PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
         PiRemoveFailedStack(DeviceNode);
 
         return;
@@ -1789,7 +1846,7 @@ PiRestartInPlace(
 
     DPRINT1("PnP: %wZ did not restart (%lx)\n", &DeviceNode->InstancePath, Status);
 
-    PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+    PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
     PiSetDevNodeState(DeviceNode, DeviceNodeAwaitingQueuedRemoval);
     PiDevNodeStateMachine(DeviceNode);
 }

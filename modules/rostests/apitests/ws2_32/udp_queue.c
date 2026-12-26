@@ -255,6 +255,52 @@ TestBurstDuringReceive(void)
     CloseHandle(Thread);
 }
 
+static void
+TestAlternatingPeers(void)
+{
+    struct sockaddr_in Local, Peer[2], From;
+    SOCKET Receiver = INVALID_SOCKET, Sender[2] = {INVALID_SOCKET, INVALID_SOCKET};
+    int Index, Size, Length, Flags;
+    char Data, Value;
+
+    if (!OpenLoopbackSocket(&Receiver, &Local) ||
+        !OpenLoopbackSocket(&Sender[0], &Peer[0]) ||
+        !OpenLoopbackSocket(&Sender[1], &Peer[1]))
+    {
+        ok(0, "Loopback socket setup failed with %d\n", WSAGetLastError());
+        goto Cleanup;
+    }
+    ok(Peer[0].sin_port != Peer[1].sin_port, "Unexpected shared port\n");
+    for (Index = 0; Index < 4; ++Index)
+    {
+        Value = 'A' + Index;
+        Size = sendto(Sender[Index & 1], &Value, 1, 0, (const struct sockaddr *)&Local, sizeof(Local));
+        ok(Size == 1, "Datagram %d send returned %d, error %d\n", Index, Size, WSAGetLastError());
+        if (Size != 1)
+            break;
+        for (Flags = MSG_PEEK; ; Flags = 0)
+        {
+            ZeroMemory(&From, sizeof(From));
+            Length = sizeof(From);
+            Data = 0;
+            Size = recvfrom(Receiver, &Data, 1, Flags, (struct sockaddr *)&From, &Length);
+            ok(Size == 1 && Data == Value, "Datagram %d with flags %x returned %d, byte %d\n", Index, Flags, Size, Data);
+            ok(Length == sizeof(From) && From.sin_family == AF_INET, "Unexpected address length %d or family %d\n", Length, From.sin_family);
+            ok(From.sin_addr.s_addr == Peer[Index & 1].sin_addr.s_addr, "Unexpected sender address %lx\n", From.sin_addr.s_addr);
+            ok(From.sin_port == Peer[Index & 1].sin_port, "Datagram %d came from port %u\n", Index, ntohs(From.sin_port));
+            if (!Flags || Size != 1)
+                break;
+        }
+    }
+
+Cleanup:
+    for (Index = 0; Index < 2; ++Index)
+        if (Sender[Index] != INVALID_SOCKET)
+            closesocket(Sender[Index]);
+    if (Receiver != INVALID_SOCKET)
+        closesocket(Receiver);
+}
+
 START_TEST(udp_queue)
 {
     WSADATA WsaData;
@@ -265,6 +311,7 @@ START_TEST(udp_queue)
     if (Result != 0)
         return;
 
+    TestAlternatingPeers();
     TestBurstBeforeReceive();
     TestBurstPastReceiveBuffer();
     TestBurstDuringReceive();

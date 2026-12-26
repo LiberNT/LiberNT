@@ -743,8 +743,26 @@ static void resolveNeutrals(IsolatedRun *iso_run)
 
         switch(*iso_run->item[i].pcls)
         {
+#ifdef __LIBERNT__
+            /* Windows 11: a line break, and a tab right after text, take the direction of the paragraph */
+            case S:
+            {
+                int b = iso_previousValidChar(iso_run, i);
+
+                if (b != -1 && *iso_run->item[b].pcls == NI)
+                {
+                    *iso_run->item[i].pcls = NI;
+                    break;
+                }
+            }
+            /* fall through */
+            case B:
+                *iso_run->item[i].pcls = EmbeddingDirection(iso_run->e);
+                break;
+#else
             case B:
             case S:
+#endif
             case WS: *iso_run->item[i].pcls = NI;
         }
 
@@ -919,7 +937,12 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
         if (pcls[i] == B || pcls[i] == S)
         {
             int j = i -1;
+#ifdef __LIBERNT__
+            /* Windows 11: the spaces before a tab keep their level */
+            while (pcls[i] == B && j >= sos &&
+#else
             while (i > sos  && j >= sos &&
+#endif
                    (pcls[j] == WS || pcls[j] == FSI || pcls[j] == LRI || pcls[j] == RLI ||
                     pcls[j] == PDI || pcls[j] == LRE || pcls[j] == RLE || pcls[j] == LRO ||
                     pcls[j] == RLO || pcls[j] == PDF || pcls[j] == BN))
@@ -933,8 +956,12 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
         }
         if (i == eos &&
             (pcls[i] == WS || pcls[i] == FSI || pcls[i] == LRI || pcls[i] == RLI ||
+#ifdef __LIBERNT__
+             pcls[i] == PDI || pcls[i] == BN ))  /* Windows 11: an embedding mark at the end keeps the level before it */
+#else
              pcls[i] == PDI || pcls[i] == LRE || pcls[i] == RLE || pcls[i] == LRO ||
              pcls[i] == RLO || pcls[i] == PDF || pcls[i] == BN ))
+#endif
         {
             int j = i;
             while (j >= sos && (pcls[j] == WS || pcls[j] == FSI || pcls[j] == LRI || pcls[j] == RLI ||
