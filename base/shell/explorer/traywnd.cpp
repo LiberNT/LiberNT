@@ -8,6 +8,7 @@
  */
 
 #include "precomp.h"
+#include "lntresource.h"
 #include <math.h>
 #include <menuglyphs.h>
 #include <commoncontrols.h>
@@ -2659,7 +2660,7 @@ public:
             DisplayRunFileDlg();
             break;
         case IDHK_HELP:
-            ExecResourceCmd(IDS_HELP_COMMAND);
+            ExecResourceCmd(IDS_LNT_HELP_COMMAND);
             break;
         case IDHK_EXPLORE:
             ShowFolder(CSIDL_DRIVES, TRUE);
@@ -2785,7 +2786,7 @@ public:
             case TRAYCMD_CUSTOMIZE_TASKBAR:
                 break;
             case TRAYCMD_HELP_AND_SUPPORT:
-                ExecResourceCmd(IDS_HELP_COMMAND);
+                ExecResourceCmd(IDS_LNT_HELP_COMMAND);
                 break;
             case TRAYCMD_CONTROL_PANEL:
                 if (!SHRestricted(REST_NOSETFOLDERS))

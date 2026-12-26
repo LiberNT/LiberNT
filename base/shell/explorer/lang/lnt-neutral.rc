@@ -1,0 +1,13 @@
+/*
+ * PROJECT:     LiberNT Explorer
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Strings LiberNT adds to the explorer, every language
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_LNT_HELP_COMMAND "https://libernt.com/"
+END

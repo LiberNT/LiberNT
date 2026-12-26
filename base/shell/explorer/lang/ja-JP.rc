@@ -118,5 +118,5 @@ BEGIN
     IDS_SM2_RECENTFILES "最近使ったファイル"
     IDS_SM2_PLACES "場所"
     IDS_SM2_NOFILES "最近使ったファイルはありません"
-    IDS_SM2_MORE "More"
+    IDS_SM2_MORE "その他"
 END

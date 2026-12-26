@@ -4,6 +4,7 @@ list(APPEND SOURCE
     Autostart.c
     ExplorerPin.c
     DockRunningDots.c
+    ExplorerStrings.c
     FilesChrome.c
     FilesNavCutRow.c
     FilesNavLane.c
@@ -15,6 +16,7 @@ list(APPEND SOURCE
     MinimizeTarget.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    PowerFlyoutStrings.c
     QuickLinks.c
     RoundShapes.c
     RunOnce.c
