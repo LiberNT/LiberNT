@@ -160,7 +160,8 @@ typedef struct _NDIS6_ADAPTER_EXT
     EX_RUNDOWN_REF                  LifecycleRundown;
 
     /* Legacy requests are synchronous, including pending OID completion.
-     * Drain them before HaltEx invalidates the context and cached attributes. */
+     * Drain them before HaltEx invalidates the context and cached attributes.
+     * So does every request in OidQueue, until OidQueueWorkItem has returned from the miniport. */
     EX_RUNDOWN_REF                  LegacyRequestRundown;
     BOOLEAN                         LegacyRequestsClosed;
 
@@ -373,6 +374,14 @@ typedef struct _NDIS6_ADAPTER_EXT
      * without repurposing that ABI field. */
     LIST_ENTRY                      FilterOidContextList;
     KSPIN_LOCK                      FilterOidContextListLock;
+
+    /* Regular OIDs enter the miniport one at a time. The owner is the request
+     * in the miniport, or the next one while OidQueueWorkItem has yet to send
+     * it. OidQueue is empty when there is no owner. */
+    PVOID                           OidQueueOwner;
+    LIST_ENTRY                      OidQueue;
+    KSPIN_LOCK                      OidQueueLock;
+    WORK_QUEUE_ITEM                 OidQueueWorkItem;
 
     /* Native NDIS 6 protocol bindings open on this adapter, linked via
      * NDIS6_PROTOCOL_BINDING.AdapterLink. The native datapath walks this
@@ -950,6 +959,11 @@ NDIS_STATUS
 Ndis6FilterTerminalOidRequest(
     _In_ PLOGICAL_ADAPTER  Adapter,
     _In_ PNDIS_OID_REQUEST OidRequest);
+
+VOID
+NTAPI
+Ndis6FilterOidQueueWorker(
+    _In_ PVOID Parameter);
 
 NDIS_STATUS
 Ndis6FilterTerminalDirectOidRequest(
