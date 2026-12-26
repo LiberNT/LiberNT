@@ -4,6 +4,32 @@
 add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DESTINATION reactos NO_CAB NAME_ON_CD txtsetup.sif FOR bootcd)
 add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DESTINATION ${ARCH} NAME_ON_CD txtsetup.sif FOR preinstall)
 
+# f2fsnt work: the F2FS file-system driver and the fmifs-shaped provider the
+# wizard loads are built out of tree; their source is the GPL-2.0 repository
+# https://github.com/erkinalp/f2fsnt (f2fs.sys from 1949719, usit.dll from
+# b683820).  The service is registered boot-start in hivesys_f2fs.inf
+# ("system32\drivers\f2fs.sys"), so the binaries have to ride in the
+# installed-image tree of the medium, the same way a driver built in-tree would
+# (see drivers/filesystems/ntfs).
+set(F2FSNT_F2FS_SYS "" CACHE FILEPATH
+    "f2fs.sys from f2fsnt/target/<triple>/release (empty: do not carry it)")
+set(F2FSNT_USIT_DLL "" CACHE FILEPATH
+    "usit.dll from the nt-shim build (empty: do not carry it)")
+
+if(F2FSNT_F2FS_SYS)
+    if(NOT EXISTS "${F2FSNT_F2FS_SYS}")
+        message(FATAL_ERROR "F2FSNT_F2FS_SYS does not exist: ${F2FSNT_F2FS_SYS}")
+    endif()
+    add_cd_file(FILE "${F2FSNT_F2FS_SYS}" DESTINATION reactos/system32/drivers NAME_ON_CD f2fs.sys FOR bootcd)
+endif()
+
+if(F2FSNT_USIT_DLL)
+    if(NOT EXISTS "${F2FSNT_USIT_DLL}")
+        message(FATAL_ERROR "F2FSNT_USIT_DLL does not exist: ${F2FSNT_USIT_DLL}")
+    endif()
+    add_cd_file(FILE "${F2FSNT_USIT_DLL}" DESTINATION reactos/system32 NAME_ON_CD usit.dll FOR bootcd)
+endif()
+
 add_custom_target(converted_caroots_inf DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf)
 utf16le_convert(${CMAKE_CURRENT_SOURCE_DIR}/caroots.inf ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf)
 add_cd_file(TARGET converted_caroots_inf FILE ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf DESTINATION reactos NO_CAB FOR bootcd)
@@ -16,6 +42,13 @@ add_registry_inf(
     hivesft.inf
     hivesys.inf
     hivebcd.inf)
+
+# The F2FS driver's boot-start service is registered only when the driver itself is carried: a
+# default build does not place f2fs.sys on the medium and must not point a boot file system at a
+# missing binary.  See F2FSNT_F2FS_SYS above.
+if(F2FSNT_F2FS_SYS)
+    add_registry_inf(hivesys_f2fs.inf)
+endif()
 
 if(ARCH STREQUAL "arm64")
     add_registry_inf(hivesys_arm64.inf)
@@ -228,4 +261,3 @@ add_livecd_shortcut("Notepad"
     "shell:system\\notepad.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
-

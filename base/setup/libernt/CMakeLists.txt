@@ -33,6 +33,19 @@ list(APPEND libernt_rc_deps
     ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
     ${REACTOS_SOURCE_DIR}/image/data/componentfiles.txt)
 add_rc_deps(libernt.rc ${libernt_rc_deps})
+if(F2FSNT_F2FS_SYS)
+    add_definitions(-DLIBERNT_F2FS_DRIVER)
+endif()
+if(F2FSNT_F2FS_SYS AND F2FSNT_USIT_DLL)
+    add_definitions(-DLIBERNT_DEFAULT_SYSTEM_FS=\"F2FS\")
+endif()
+# Measurement channel for the disk page: the E3_/E4_ lines are DPRINT1 and are compiled out by NDEBUG, so
+# they cost nothing in a release build.  Turn them on for a measurement run and the wizard prints them to the
+# serial log; a release build must NOT define this (the build check greps the binary for the trace strings).
+option(REACTOS_SETUP_TRACE "Compile the setup wizard's E3_/E4_ trace lines in (measurement builds only)" OFF)
+if(REACTOS_SETUP_TRACE)
+    add_definitions(-DREACTOS_SETUP_TRACE)
+endif()
 add_executable(libernt ${SOURCE} libernt.rc)
 
 add_pch(libernt libernt.h SOURCE)

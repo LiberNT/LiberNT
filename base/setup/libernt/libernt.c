@@ -1494,6 +1494,23 @@ wWinMain(
         return ERROR_NOT_SUPPORTED;
     }
 
+#ifdef LIBERNT_F2FS_DRIVER
+    /* A live session may still need the service registered by hivesys_f2fs.inf. */
+    {
+        UNICODE_STRING Service = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\f2fs");
+        BOOLEAN WasEnabled;
+
+        if (NT_SUCCESS(RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &WasEnabled)))
+        {
+            NTSTATUS Status = NtLoadDriver(&Service);
+            if (!WasEnabled)
+                RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, FALSE, FALSE, &WasEnabled);
+            if (!NT_SUCCESS(Status) && Status != STATUS_IMAGE_ALREADY_LOADED)
+                DPRINT1("Could not load f2fs.sys (0x%08lx)\n", Status);
+        }
+    }
+#endif
+
     Error = InitializeSetup(&SetupData.USetupData, NULL, &SpFileExports, &SpInfExports);
     if (Error != ERROR_SUCCESS)
     {

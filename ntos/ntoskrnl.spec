@@ -706,7 +706,10 @@
 @ stdcall KeQueryPriorityThread(ptr)
 @ stdcall KeQueryRuntimeThread(ptr ptr)
 @ stdcall -arch=x86_64,riscv64 KeQueryPerformanceCounter(ptr) hal.KeQueryPerformanceCounter
-@ stdcall -arch=win32,riscv64 KeQuerySystemTime(ptr)
+; Exported on every architecture: the header makes it a shared-page read on amd64, but a
+; driver built against the classic API imports the function.  ntoskrnl exports it on amd64
+; as well, and so must this one (f2fsnt's f2fs.sys is such a driver).
+@ stdcall KeQuerySystemTime(ptr)
 @ stdcall -version=0x602+ KeQuerySystemTimePrecise(ptr)
 @ stdcall -arch=win32,riscv64 KeQueryTickCount(ptr)
 @ stdcall KeQueryTimeIncrement()
