@@ -223,9 +223,15 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
             if (ret != ERROR_SUCCESS)
                 return S_OK;
             hr = this->GetValue(progIdKey, NULL, (void**)&progId, NULL);
+#ifdef __LIBERNT__
+            RegCloseKey(progIdKey);
+            if (FAILED(hr))
+                return S_OK;
+#else
             if (FAILED(hr))
                 return S_OK;
             RegCloseKey(progIdKey);
+#endif
         }
 
         /* open the actual progid key, the one with the shell subkey */
