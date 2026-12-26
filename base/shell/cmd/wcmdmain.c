@@ -2388,6 +2388,11 @@ static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOO
                                firstParam, p - firstParam, inbuilt[sc->cmd_index], -1) == CSTR_EQUAL)
                 break;
     }
+#ifdef __LIBERNT__
+    else if (p - firstParam == 4 && (*p == L'[' || *p == L']') &&
+             !_wcsnicmp(firstParam, inbuilt[WCMD_ECHO], 4))
+        sc->cmd_index = WCMD_ECHO;
+#endif
     if (firstParam[1] == L':' && (!firstParam[2] || iswspace(firstParam[2])))
     {
         sc->cmd_index = WCMD_CHGDRIVE;
@@ -2668,6 +2673,14 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     RETURN_CODE return_code;
 
     WCMD_parse(parms_start, quals, param1, param2);
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_ECHO && *parms_start == L'/' &&
+        parms_start[1 + wcsspn(parms_start + 1, L" \t,;=")] == L'?')
+    {
+        WCMD_output_asis(WCMD_LoadMessage(WCMD_ECHO));
+        return ERROR_INVALID_FUNCTION;
+    }
+#endif
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
 #ifdef __LIBERNT__

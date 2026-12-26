@@ -1788,7 +1788,11 @@ RETURN_CODE WCMD_delete(WCHAR *args)
  */
 RETURN_CODE WCMD_echo(const WCHAR *args)
 {
+#ifdef __LIBERNT__
+    const WCHAR *toskip = L".:;/(,=+[]";
+#else
     const WCHAR *toskip = L".:;/(";
+#endif
     const WCHAR *skipped = NULL;
     WCHAR *trimmed;
 
@@ -1803,7 +1807,11 @@ RETURN_CODE WCMD_echo(const WCHAR *args)
              *WCMD_skip_leading_spaces(trimmed + 3) == L'\0' && !skipped)
         echo_mode = FALSE;
     else if (!trimmed[0] && !skipped)
+#ifdef __LIBERNT__
+        WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"on" : L"off");
+#else
         WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"ON" : L"OFF");
+#endif
     else
     {
         WCMD_output_asis(args);
