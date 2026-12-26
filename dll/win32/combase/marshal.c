@@ -668,6 +668,7 @@ static HRESULT read_std_objref_payload(IStream *stream, BOOL handler, struct OR_
     hr = IStream_Read(stream, &obj->std, sizeof(obj->std), &res);
     if (hr != S_OK || res != sizeof(obj->std))
         return STG_E_READFAULT;
+    obj->std.flags &= ~SORFP_NOLIFETIMEMGMT;
     if (handler)
     {
         skip.QuadPart = sizeof(CLSID);
@@ -1035,6 +1036,7 @@ HRESULT WINAPI CoUnmarshalInterface(IStream *stream, REFIID riid, void **ppv)
         return E_INVALIDARG;
 
 #ifdef __LIBERNT__
+    *ppv = NULL;
     if (!(apt = apartment_get_current_or_mta()))
         return CO_E_NOTINITIALIZED;
     apartment_release(apt);
@@ -1101,6 +1103,10 @@ HRESULT WINAPI CoUnmarshalInterface(IStream *stream, REFIID riid, void **ppv)
             *ppv = object;
         }
     }
+#ifdef __LIBERNT__
+    else if (SUCCEEDED(hr))
+        hr = E_UNEXPECTED;
+#endif
 
     TRACE("completed with hr %#lx\n", hr);
 
@@ -1394,6 +1400,9 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
         /* get IRemUnknown proxy so we can communicate with the remote object */
         hr = proxy_manager_get_remunknown(This, &remunk);
 
+#ifdef __LIBERNT__
+        if (hr == S_FALSE) hr = E_NOINTERFACE;
+#endif
         if (SUCCEEDED(hr))
         {
             hr = IRemUnknown_RemQueryInterface(remunk, ipid, NORMALEXTREFS,
@@ -2560,6 +2569,9 @@ static HRESULT proxy_manager_get_remunknown(struct proxy_manager * This, IRemUnk
     struct apartment *apt;
     BOOL called_in_original_apt;
 
+#ifdef __LIBERNT__
+    *remunk = NULL;
+#endif
     /* we don't want to try and unmarshal or use IRemUnknown if we don't want
      * lifetime management */
     if (This->sorflags & SORFP_NOLIFETIMEMGMT)
@@ -3013,7 +3025,7 @@ HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHC
 
             if (stdobjref->cPublicRefs && !IsEqualGUID(&ifproxy->stdobjref.ipid, &stdobjref->ipid))
             {
-                if (SUCCEEDED(proxy_manager_get_remunknown(proxy_manager, &remunk)))
+                if (proxy_manager_get_remunknown(proxy_manager, &remunk) == S_OK)
                 {
                     REMINTERFACEREF rif;
 
