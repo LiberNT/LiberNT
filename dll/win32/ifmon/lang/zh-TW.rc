@@ -1,0 +1,441 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_HLP_IP_ADD "將設定項目新增至表格。\n"
+    IDS_HLP_IP_ADD_ADDRESS     "將 IP 位址新增至指定的介面。\n"
+    IDS_HLP_IP_ADD_ADDRESS_EX  "\n\
+用法：%1!s! [name=]<string> [[addr=]IP address [mask=]IP subnet mask]\n\
+       [[gateway=]IP address [gwmetric=]integer]\n\
+\n\
+參數：\n\
+\n\
+      name         - IP 介面的名稱。\n\
+      addr         - 要新增至此介面的 IP 位址。\n\
+      mask         - 指定 IP 位址的 IP 子網路遮罩。\n\
+      gateway      - 指定 IP 位址的預設閘道。\n\
+      gwmetric     - 預設閘道的計量。\n\
+\n\
+備註：將 IP 位址和預設閘道新增至介面。如果該介面已啟用 DHCP，\n\
+      則會停用 DHCP。\n\
+\n\
+範例：\n\
+\n\
+       %1!s! ""區域連線"" 10.0.0.2  255.0.0.0\n\
+       %1!s! ""區域連線"" gateway=10.0.0.3 gwmetric=2\n\
+\n\
+       第一個命令將子網路遮罩為 255.0.0.0 的靜態 IP 位址 10.0.0.2\n\
+       新增至「區域連線」介面。第二個命令將 IP 位址 10.0.0.3\n\
+       新增為此介面的第二個預設閘道，其閘道計量為 2。\n"
+
+    IDS_HLP_IP_ADD_DNS    "新增靜態 DNS 伺服器位址。\n"
+    IDS_HLP_IP_ADD_DNS_EX "\n\
+用法：%1!s! [name=]<string> [addr=]<IP address> [[index=]<integer>]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      name         - 要新增 DNS 伺服器的介面名稱。\n\
+      addr         - 要新增的 DNS 伺服器之 IP 位址。\n\
+      index        - 指定所選 DNS 伺服器位址的索引（喜好設定）。\n\
+\n\
+備註：將新的 DNS 伺服器 IP 位址新增至靜態設定的清單。\n\
+      預設會將 DNS 伺服器新增至清單結尾。如果指定了索引，\n\
+      DNS 伺服器將會放在清單中的該位置，其他伺服器則會向下移動以騰出空間。\n\
+      如果先前是透過 DHCP 取得 DNS 伺服器，新的位址將會取代舊清單。\n\
+\n\
+範例：\n\
+\n\
+       %1!s! ""區域連線"" 10.0.0.1\n\
+       %1!s! ""區域連線"" 10.0.0.3 index=2\n"
+
+    IDS_HLP_IP_DELETE            "從表格中刪除設定項目。\n"
+    IDS_HLP_IP_DELETE_ADDRESS    "從指定的介面刪除 IP 位址或預設閘道。\n"
+    IDS_HLP_IP_DELETE_ADDRESS_EX "\n\
+用法: %1!s! [name=]<string> [[addr=]IP address] [[gateway=]IP address|ALL]\n\
+\n\
+參數:\n\
+\n\
+      標籤           值\n\
+      name         - 介面的名稱。\n\
+      addr         - 由 name 指定之介面的靜態 IP 位址。\n\
+      gateway      - 下列值之一:\n\
+                     <IP address>: 您要刪除之靜態 IP 位址的特定預設閘道\n\
+                                   IP 位址。\n\
+                     ALL: 刪除您要刪除之靜態 IP 位址的所有預設閘道\n\
+                          IP 位址。\n\
+\n\
+備註: 從具有多個靜態 IP 位址的介面刪除 IP 位址，\n\
+      或從指定的介面刪除預設閘道。\n\
+\n\
+範例:\n\
+\n\
+       %1!s! ""區域連線"" addr=10.0.0.1 gateway=all\n"
+
+    IDS_HLP_IP_DELETE_ARPCACHE    "排清一個或所有介面的 ARP 快取。\n"
+    IDS_HLP_IP_DELETE_ARPCACHE_EX "\n用法: %1!s! [name=]<string>\n\n參數:\n\n      標籤           值\n      name         - 特定介面的易記名稱。如果未指定名稱，\n                     則會排清所有介面的 ARP 快取。\n\n備註: 排清特定介面或所有介面上的位址解析通訊協定 (ARP) 快取。\n\n範例:\n\n       %1!s!\n       %1!s! name=""區域連線""\n"
+
+    IDS_HLP_IP_DELETE_DNS    "從指定的介面刪除 DNS 伺服器。\n"
+    IDS_HLP_IP_DELETE_DNS_EX "\n\
+用法: %1!s! [name=]<string> [[addr=]<IP address>|ALL ]\n\
+\n\
+參數:\n\
+\n\
+      標籤           值\n\
+      name         - 要刪除 DNS 伺服器之介面的名稱。\n\
+      addr         - 下列值之一:\n\
+                     <IP address>: 您要刪除之 DNS 伺服器的特定 IP 位址。\n\
+                     ALL: 刪除所有已設定的 DNS 伺服器 IP 位址。\n\
+\n\
+備註: 刪除特定介面之靜態設定的 DNS 伺服器 IP 位址。\n\
+\n\
+範例:\n\
+\n\
+       %1!s! ""區域連線"" 10.0.0.1\n\
+       %1!s! ""區域連線"" all\n"
+
+    IDS_HLP_IP_SET             "設定組態資訊。\n"
+    IDS_HLP_IP_SET_ADDRESS     "設定指定介面的 IP 位址或預設閘道。\n"
+    IDS_HLP_IP_SET_ADDRESS_EX  "\n\
+用法: %1!s! [name=]<string> \n\
+       [[source=]dhcp | \n\
+        [source=] static [addr=]IP address [mask=]IP subnet mask]\n\
+       [[gateway=]<IP address>|none [gwmetric=]integer]\n\
+\n\
+參數:\n\
+\n\
+      標記           值\n\
+      name         - 介面的名稱。\n\
+      source       - 下列值之一:\n\
+                     dhcp: 將 DHCP 設定為特定介面設定 IP 位址的來源。\n\
+                     static: 將設定 IP 位址的來源設定為本機靜態設定。\n\
+      gateway      - 下列值之一:\n\
+                     <IP address>: 您要設定之靜態 IP 位址的特定預設閘道。\n\
+                     none: 不設定預設閘道。\n\
+      gwmetric     - 預設閘道的計量。如果 gateway 設定為 'none'，\n\
+                     則不應設定此欄位。\n\
+      下列選項僅在 source 為 'static' 時使用:\n\
+      addr         - 指定介面的 IP 位址。\n\
+      mask         - 指定 IP 位址的子網路遮罩。\n\
+\n\
+備註: 用於將 IP 位址設定模式從 DHCP 變更為靜態模式，或從靜態模式\n\
+      變更為 DHCP。在具有靜態 IP 位址的介面上新增 IP 位址或新增\n\
+      預設閘道。\n\
+\n\
+範例:\n\
+\n\
+       %1!s! name=""區域連線"" source=dhcp\n\
+       %1!s! local static 10.0.0.9 255.0.0.0 10.0.0.1 1\n"
+
+    IDS_HLP_IP_SET_DNS         "設定 DNS 伺服器模式和位址。\n"
+    IDS_HLP_IP_SET_DNS_EX      "\n\
+用法: %1!s! [name=]<string> [source=]dhcp|static [addr=]<IP address>|none\n\
+             [[register=]none|primary|both]\n\
+\n\
+參數:\n\
+\n\
+      標記           值\n\
+      name         - 介面的名稱。\n\
+      source       - 下列值之一:\n\
+                     dhcp: 將 DHCP 設定為特定介面設定 DNS 伺服器的來源。\n\
+                     static: 將設定 DNS 伺服器的來源設定為本機靜態設定。\n\
+      addr         - 下列值之一:\n\
+                     <IP address>: DNS 伺服器的 IP 位址。\n\
+                     none: 清除 DNS 伺服器清單。\n\
+      register     - 下列值之一:\n\
+                     none: 停用動態 DNS 註冊。\n\
+                     primary: 僅在主要 DNS 尾碼下註冊。\n\
+                     both: 在主要 DNS 尾碼和連線特定尾碼下\n\
+                           同時註冊。\n\
+\n\
+備註: 將 DNS 伺服器設定設為 DHCP 或靜態模式。只有在 source 為\n\
+      'static' 時，'addr' 選項才可用於為指定介面設定靜態的\n\
+      DNS 伺服器 IP 位址清單。\n\
+\n\
+範例:\n\
+\n\
+       %1!s! name=""區域連線"" source=dhcp\n\
+       %1!s! ""區域連線"" static 10.0.0.1 primary\n"
+
+    IDS_HLP_IP_SHOW              "顯示 IP 資訊。\n"
+    IDS_HLP_IP_SHOW_ADDRESSES    "顯示 IP 位址設定。\n"
+    IDS_HLP_IP_SHOW_ADDRESSES_EX "\n用法: %1!s! [[name=]string]\n\n參數:\n\n      標記            值\n      name            特定介面的名稱。\n\n備註: 顯示一個或多個特定介面的 IP 位址設定。\n\n範例:\n\n      %1!s! ""區域連線""\n"
+    IDS_HLP_IP_SHOW_CONFIG       "顯示 IP 位址及其他資訊。\n"
+    IDS_HLP_IP_SHOW_CONFIG_EX    "\n用法: %1!s! [[name=]string]\n\n參數:\n\n      標記            值\n      name            特定介面的名稱。\n\n備註: 顯示一個或多個特定介面的 IP 位址和 DNS 伺服器設定。\n\n範例:\n\n      %1!s! ""區域連線""\n"
+    IDS_HLP_IP_SHOW_DNS          "顯示 DNS 伺服器位址。\n"
+    IDS_HLP_IP_SHOW_DNS_EX       "\n用法: %1!s! [[name=]string]\n\n參數:\n\n      標記            值\n      name            特定介面的名稱。\n\n備註: 顯示一個或多個特定介面的 DNS 伺服器設定。\n\n範例:\n\n      %1!s! ""區域連線""\n"
+
+    IDS_HLP_IP_RESET    "將 TCP/IP 及相關元件重設為初始狀態。\n"
+    IDS_HLP_IP_RESET_EX "\n用法: %1!s! [name=]<string>\n\n參數:\n\n      標籤           值\n      name         - 檔案的名稱，有關已重設哪些設定的資訊\n                     將會附加至該檔案。\n\n備註: 將 TCP/IP 及相關元件重設為初始狀態。\n\n範例:\n\n       %1!s! resetlog.txt\n"
+
+    IDS_HLP_WINSOCK_RESET "將 Winsock 目錄重設為初始狀態。\n"
+    IDS_HLP_WINSOCK_RESET_EX "\n用法: %1!s!\n\n備註: 將 Winsock 目錄重設為初始狀態。\n"
+    IDS_HLP_WINSOCK_SHOW  "顯示資訊。\n"
+    IDS_HLP_WINSOCK_SHOW_CATALOG "顯示 Winsock 目錄的內容。\n"
+    IDS_HLP_WINSOCK_SHOW_CATALOG_EX "\n用法: %1!s! [[type=]full]\n\n參數:\n\n    \n"
+
+    IDS_IP_HEADER        "\n介面 ""%1!s!"" 的設定\n"
+    IDS_DHCP_ON          "    DHCP 已啟用:                          是\n"
+    IDS_DHCP_OFF         "    DHCP 已啟用:                          否\n"
+    IDS_NOIPADDRESS      "    IP 位址:                              無\n"
+    IDS_IPADDRESS        "    IP 位址:                              %1!s!\n"
+    IDS_IPADDRESSES      "    IP 位址:                              %1!s!\n"
+    IDS_NOSUBNETMASK     "    子網路遮罩:                           無\n"
+    IDS_SUBNETMASK       "    子網路遮罩:                           %1!s!\n"
+    IDS_SUBNETMASKS      "    子網路遮罩:                           %1!s!\n"
+    IDS_DEFAULTGATEWAY   "    預設閘道:                             %1!s!\n"
+    IDS_GATEWAYMETRIC    "    閘道計量:                             %1!s!\n"
+    IDS_INTERFACEMETRIC  "    介面計量:                             %1!s!\n"
+    IDS_STATICNAMESERVER "    靜態設定的 DNS 伺服器:                %1!s!\n"
+    IDS_DHCPNAMESERVER   "    透過 DHCP 設定的 DNS 伺服器:          %1!s!\n"
+    IDS_EMPTYLINE        "                                          %1!s!\n"
+
+    IDS_DUMP_NEWLINE     "\n"
+    IDS_DUMP_HEADERLINE  "# ----------------------------------\n"
+
+    IDS_DUMP_IP_HEADER    "# 介面 IP 設定\n"
+    IDS_DUMP_IP_INTERFACE "# ""%1!s!"" 的介面 IP 設定\n"
+    IDS_DUMP_IP_FOOTER    "# 介面 IP 設定結束\n"
+
+    IDS_ERROR_INVALID_INTERFACE  "\n指定的介面 %1!s! 無效。\n"
+    IDS_ERROR_BAD_VALUE "\n%1!s! 不是 %2!s! 可接受的值。\n"
+    IDS_ERROR_ALREADY_DHCP "\n此介面上已啟用 DHCP。\n"
+    IDS_ERROR_GET_PROPERTIES "\n取得介面 %1!s! 的設定時發生錯誤。\n"
+
+    IDS_ERROR_ADD_DHCP_ADDRESS "\n無法將靜態 IP 位址新增到設定為使用 DHCP 的介面。\n"
+    IDS_ERROR_DELETE_DHCP_ADDRESS "\n無法刪除透過 DHCP 設定的 IP 位址。\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HLP_IPV6_ADD                  "將設定項目新增至表格。\n"
+    IDS_HLP_IPV6_ADD_ADDRESS          "在介面上新增 IPv6 位址。\n"
+    IDS_HLP_IPV6_ADD_ADDRESS_EX       "\n\
+使用方式：%1!s! [interface=]<字串> [address=]<IPv6 位址>[/<整數>]\n\
+                [[validlifetime=]<整數>|infinite] [[preferredlifetime=]<整數>|infinite]\n\
+\n\
+參數：\n\
+\n\
+      標籤              值\n\
+      interface         介面名稱或索引。\n\
+      address           要新增的 IPv6 位址，後面可選擇性地加上\n\
+                        子網路首碼長度（預設為 64）。\n\
+      validlifetime     位址有效的存留期。\n\
+      preferredlifetime 位址作為慣用位址的存留期。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ""Ethernet"" 2001:db8:1234::5/64\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS       "新增靜態 DNS 伺服器位址。\n"
+    IDS_HLP_IPV6_ADD_DNSSERVERS_EX    "\n\
+使用方式：%1!s! [interface=]<字串> [address=]<IPv6 位址> [[index=]<整數>]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      interface      介面名稱或索引。\n\
+      address        DNS 伺服器的 IPv6 位址。\n\
+      index          伺服器在清單中的位置。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ""Ethernet"" 2001:db8:1234::1\n"
+    IDS_HLP_IPV6_ADD_ROUTE            "在介面上新增路由。\n"
+    IDS_HLP_IPV6_ADD_ROUTE_EX         "\n\
+使用方式：%1!s! [prefix=]<IPv6 位址>/<整數> [interface=]<字串>\n\
+                [[nexthop=]<IPv6 位址>] [[metric=]<整數>]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      prefix         要新增路由的首碼。\n\
+      interface      介面名稱或索引。\n\
+      nexthop        閘道位址（如果首碼不在連線上）。\n\
+      metric         路由計量。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_DELETE               "從表格中刪除設定項目。\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS       "從介面中刪除 IPv6 位址。\n"
+    IDS_HLP_IPV6_DELETE_ADDRESS_EX    "\n用法：%1!s! [interface=]<字串> [address=]<IPv6 位址>\n\n參數：\n\n      標籤           值\n      interface      介面名稱或索引。\n      address        要刪除的 IPv6 位址。\n\n範例：\n\n      %1!s! ""Ethernet"" 2001:db8:1234::5\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS    "刪除靜態 DNS 伺服器位址。\n"
+    IDS_HLP_IPV6_DELETE_DNSSERVERS_EX "\n用法：%1!s! [interface=]<字串> [address=]<IPv6 位址>|all\n\n參數：\n\n      標籤           值\n      interface      介面名稱或索引。\n      address        DNS 伺服器的 IPv6 位址，或 all。\n\n範例：\n\n      %1!s! ""Ethernet"" all\n"
+    IDS_HLP_IPV6_DELETE_ROUTE         "刪除路由。\n"
+    IDS_HLP_IPV6_DELETE_ROUTE_EX      "\n\
+用法：%1!s! [prefix=]<IPv6 位址>/<整數> [interface=]<字串> [[nexthop=]<IPv6 位址>]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      prefix         要刪除之路由的前置詞。\n\
+      interface      介面名稱或索引。\n\
+      nexthop        路由的閘道位址。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ::/0 ""Ethernet"" fe80::1\n"
+    IDS_HLP_IPV6_SHOW                 "顯示資訊。\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES       "顯示 IPv6 位址。\n"
+    IDS_HLP_IPV6_SHOW_ADDRESSES_EX    "\n使用方式：%1!s! [[interface=]<字串>]\n\n參數：\n\n      標記           值\n      interface      介面名稱或索引。\n\n備註：顯示一個或所有介面的 IPv6 位址。\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS      "顯示 DNS 伺服器位址。\n"
+    IDS_HLP_IPV6_SHOW_DNSSERVERS_EX   "\n使用方式：%1!s! [[name=]<字串>]\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES      "顯示介面參數。\n"
+    IDS_HLP_IPV6_SHOW_INTERFACES_EX   "\n使用方式：%1!s!\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS       "顯示鄰居快取項目。\n"
+    IDS_HLP_IPV6_SHOW_NEIGHBORS_EX    "\n使用方式：%1!s!\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES  "顯示首碼原則項目。\n"
+    IDS_HLP_IPV6_SHOW_PREFIXPOLICIES_EX "\n用法：%1!s!\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS        "新增鄰近位址。\n"
+    IDS_HLP_IPV6_ADD_NEIGHBORS_EX     "\n\
+使用方式：%1!s! [interface=]<字串> [address=]<IPv6 位址>\n\
+                [neighbor=]<字串> [[store=]active|persistent]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      interface      介面名稱或索引。\n\
+      address        鄰近節點的 IPv6 位址。\n\
+      neighbor       鄰近節點的連結層位址。\n\
+      store          active：新增項目僅保留至下次啟動。\n\
+                     persistent：新增項目永久保留。這是預設值。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ""Ethernet"" fe80::77 02-00-00-00-00-77\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS     "從芳鄰快取中刪除項目。\n"
+    IDS_HLP_IPV6_DELETE_NEIGHBORS_EX  "\n\
+用法：%1!s! [interface=]<字串> [[address=]<IPv6 位址>] [[store=]active|persistent]\n\
+\n\
+參數：\n\
+\n\
+      標籤           值\n\
+      interface      介面名稱或索引。\n\
+      address        芳鄰的 IPv6 位址。若省略則刪除所有項目。\n\
+      store          active：刪除作業僅維持到下次開機。\n\
+                     persistent：永久刪除。此為預設值。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ""Ethernet"" fe80::77\n"
+    IDS_HLP_IPV6_SET                  "設定組態資訊。\n"
+    IDS_HLP_IPV6_SET_INTERFACE        "修改介面組態參數。\n"
+    IDS_HLP_IPV6_SET_INTERFACE_EX     "\n\
+使用方式：%1!s! [interface=]<字串> [[metric=]<整數>] [[mtu=]<整數>]\n\
+             [[siteprefixlength=]<整數>] [[routerdiscovery=]enabled|disabled|dhcp]\n\
+             [[dadtransmits=]<整數>] [[basereachabletime=]<整數>]\n\
+             [[retransmittime=]<整數>] [[forwarding=]enabled|disabled]\n\
+             [[advertise=]enabled|disabled] [[managedaddress=]enabled|disabled]\n\
+             [[otherstateful=]enabled|disabled] [[weakhostsend=]enabled|disabled]\n\
+             [[weakhostreceive=]enabled|disabled] [[ignoredefaultroutes=]enabled|disabled]\n\
+             [[advertisedefaultroute=]enabled|disabled] [[store=]active|persistent]\n\
+\n\
+參數：\n\
+\n\
+      標記               值\n\
+      interface          介面名稱或索引。\n\
+      metric             介面計量。\n\
+      mtu                介面的 MTU。\n\
+      siteprefixlength   站台的全域前置詞長度。\n\
+      routerdiscovery    路由器探索行為。\n\
+      dadtransmits       重複位址偵測傳輸次數。\n\
+      basereachabletime  基本可達時間，以毫秒為單位。\n\
+      retransmittime     重新傳輸間隔，以毫秒為單位。\n\
+      forwarding         是否可轉送抵達此處的封包。\n\
+      advertise          是否傳送路由器公告。\n\
+      managedaddress     要公告的受管理位址設定旗標。\n\
+      otherstateful      要公告的其他有狀態設定旗標。\n\
+      weakhostsend       是否允許弱主機傳送。\n\
+      weakhostreceive    是否允許弱主機接收。\n\
+      ignoredefaultroutes 是否忽略此介面上的預設路由。\n\
+      advertisedefaultroute 是否公告預設路由。\n\
+      store              active: 設定只會持續到下次啟動。\n\
+                         persistent: 永久儲存設定。這是預設值。\n\
+\n\
+範例：\n\
+\n\
+      %1!s! ""Ethernet"" metric=20\n"
+    IDS_HLP_IPV6_SHOW_ROUTE           "顯示路由表項目。\n"
+    IDS_HLP_IPV6_SHOW_ROUTE_EX        "\n用法：%1!s!\n"
+    IDS_IPV6_ADDRESS_HEADER  "\n介面 %1!lu!: %2!s!\n\n位址類型   DAD 狀態    有效壽命   慣用壽命   位址\n---------  ----------- ---------- ---------- ------------------------\n"
+    IDS_IPV6_ROUTE_HEADER    "\n發佈     類型      計量  前置詞                    索引  閘道/介面名稱\n-------  --------  ----  ------------------------  ----  ------------------------\n"
+    IDS_IPV6_INTERFACE_HEADER "\nIdx     Met         MTU          狀態                 名稱\n---  ----------  ----------  ------------  ---------------------------\n"
+    IDS_IPV6_NEIGHBOR_HEADER "\n介面 %1!lu!: %2!s!\n\n\n網際網路位址                                  實體位址           類型\n--------------------------------------------  -----------------  -----------\n"
+    IDS_IPV6_DNS_HEADER      "\n介面 ""%1!s!"" 的設定\n"
+    IDS_IPV6_DNS_DHCP        "    透過 DHCP 設定的 DNS 伺服器:          %1!s!\n"
+    IDS_IPV6_DNS_STATIC      "    靜態設定的 DNS 伺服器:                %1!s!\n"
+    IDS_IPV6_DNS_NEXT        "                                          %1!s!\n"
+    IDS_IPV6_DNS_SUFFIX      "    使用哪個尾碼進行註冊:                 僅主要\n"
+    IDS_IPV6_OK              "Ok.\n\n"
+    IDS_IPV6_POLICY_HEADER   "正在查詢作用中狀態...\n\n優先順序    標籤   前置詞\n----------  -----  --------------------------------\n"
+    IDS_HLP_WLAN_SHOW               "顯示無線區域網路資訊。\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES    "列出無線區域網路介面。\n"
+    IDS_HLP_WLAN_SHOW_INTERFACES_EX "\n用法: %1!s!\n"
+    IDS_WLAN_SERVICE_STOPPED        "無線自動設定服務 (wlansvc) 未執行。\n"
+    IDS_WLAN_NO_INTERFACE           "系統上沒有無線介面。\n"
+    IDS_WLAN_INTERFACE_COUNT        "\n系統上的無線介面: %1!lu!\n"
+    IDS_WLAN_INTERFACE              "\n    名稱                   : %1!s!\n    描述                   : %2!s!\n    GUID                   : %3!s!\n"
+    IDS_WLAN_PHYSICAL_ADDRESS       "    實體位址               : %1!02x!:%2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!\n"
+    IDS_WLAN_STATE                  "    狀態                   : %1!s!\n"
+    IDS_WLAN_UNKNOWN_STATE          "未知"
+    IDS_WLAN_STATE_NOT_READY        "尚未就緒"
+    IDS_WLAN_STATE_CONNECTED        "已連線"
+    IDS_WLAN_STATE_AD_HOC           "已形成臨機操作網路"
+    IDS_WLAN_STATE_DISCONNECTING    "正在中斷連線"
+    IDS_WLAN_STATE_DISCONNECTED     "已中斷連線"
+    IDS_WLAN_STATE_ASSOCIATING      "正在關聯"
+    IDS_WLAN_STATE_DISCOVERING      "正在探索"
+    IDS_WLAN_STATE_AUTHENTICATING   "正在驗證"
+    IDS_HLP_WLAN_SHOW_PROFILES       "列出已儲存的無線區域網路設定檔。\n"
+    IDS_HLP_WLAN_SHOW_PROFILES_EX    "\n用法: %1!s! [interface=<name>]\n"
+    IDS_WLAN_NO_SUCH_INTERFACE       "系統上沒有此無線介面。\n"
+    IDS_WLAN_PROFILES_ON_INTERFACE   "\n介面 %1!s! 上的設定檔:\n"
+    IDS_WLAN_GROUP_PROFILES          "\n群組原則設定檔 (唯讀)\n---------------------\n"
+    IDS_WLAN_USER_PROFILES           "\n使用者設定檔\n------------\n"
+    IDS_WLAN_GROUP_PROFILE           "    群組原則設定檔        : %1!s!\n"
+    IDS_WLAN_ALL_USER_PROFILE        "    所有使用者設定檔      : %1!s!\n"
+    IDS_WLAN_CURRENT_USER_PROFILE    "    目前使用者設定檔      : %1!s!\n"
+    IDS_WLAN_NO_PROFILES             "    <無>\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG     "顯示無線自動設定狀態。\n"
+    IDS_HLP_WLAN_SHOW_AUTOCONFIG_EX  "\n用法: %1!s!\n\n顯示每個無線介面上是否已啟用自動設定。\n"
+    IDS_WLAN_SETTINGS_HEADER         "\n無線 LAN 設定\n-------------\n\n"
+    IDS_WLAN_AUTOCONFIG_ENABLED      "    介面 ""%1!s!"" 上的自動設定邏輯已啟用\n"
+    IDS_WLAN_AUTOCONFIG_DISABLED     "    介面 ""%1!s!"" 上的自動設定邏輯已停用\n"
+    IDS_WLAN_INVALID_PARAMETERS      "命令的一或多個參數不正確或遺漏。\n"
+    IDS_WLAN_INVALID_ARGUMENT        "'%1!s!' 不是此命令的有效引數。\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS        "列出可見的無線網路。\n"
+    IDS_HLP_WLAN_SHOW_NETWORKS_EX     "\n用法: %1!s! [interface=<name>] [[mode=]ssid/bssid]\n\n指定 interface 可將清單限制為單一無線介面。\n指定 mode=bssid 可包含每個網路的存取點。\n"
+    IDS_WLAN_NETWORKS_INTERFACE      "\n介面名稱 : %1!s!\n目前有 %2!lu! 個網路可見。\n"
+    IDS_WLAN_NETWORK_ENTRY           "\nSSID %1!lu! : %2!s!\n    網路類型                : %3!s!\n    驗證                    : %4!s!\n    加密                    : %5!s!\n"
+    IDS_WLAN_NETWORK_UNKNOWN         "未知"
+    IDS_WLAN_NETWORK_INFRASTRUCTURE  "基礎結構"
+    IDS_WLAN_NETWORK_ADHOC           "臨機操作"
+    IDS_WLAN_BSSID_ENTRY             "    BSSID %1!lu!                 : %2!02x!:%3!02x!:%4!02x!:%5!02x!:%6!02x!:%7!02x!\n"
+    IDS_WLAN_BSSID_DETAILS           "         訊號               : %1!lu!%%\n         無線電類型         : %2!s!\n"
+    IDS_WLAN_BSSID_CHANNEL           "         頻道               : %1!lu!\n"
+    IDS_WLAN_BSSID_FREQUENCY         "         中心頻率           : %1!lu! kHz\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_IFCTX_SHOW "顯示資訊。\n"
+    IDS_IFCTX_SHOW_INTERFACE "顯示介面。\n"
+    IDS_IFCTX_SHOW_INTERFACE_USAGE "\n用法: %1!s! [[name=]string]\n\n參數:\n\n      標記           值\n      name         - 要顯示的介面名稱。\n\n備註: 顯示每個網路介面或指定介面的類型、管理狀態及連線狀態。\n\n範例:\n\n       %1!s!\n       %1!s! name=""乙太網路""\n\n"
+    IDS_IFCTX_HEADER "\n管理狀態       狀態           類型             介面名稱\n-------------------------------------------------------------------------\n"
+    IDS_IFCTX_ROW "%1!-14s! %2!-14s! %3!-16s! %4!s!\n"
+    IDS_IFCTX_DETAILS "\n%4!s!                                      \n   類型:                 %3!s!             \n   管理狀態:             %1!s!             \n   連線狀態:             %2!s!             \n\n"
+    IDS_IFCTX_NOT_REGISTERED "具有此名稱的介面尚未向路由器註冊。\n\n"
+    IDS_IFCTX_ENABLED "已啟用"
+    IDS_IFCTX_DISABLED "已停用"
+    IDS_IFCTX_CONNECTED "已連線"
+    IDS_IFCTX_DISCONNECTED "已中斷連線"
+    IDS_IFCTX_DEDICATED "專用"
+    IDS_IFCTX_DUMP_HEADER "#========================\n# 介面設定\n#========================\n"
+    IDS_IFCTX_DUMP_FOOTER "# 介面設定結束\n"
+END

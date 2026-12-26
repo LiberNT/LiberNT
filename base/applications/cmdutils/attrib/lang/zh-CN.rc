@@ -1,0 +1,44 @@
+/*
+ * PROJECT:     LiberNT Attrib Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "显示或更改文件及文件夹的属性。\n\
+\n\
+ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I] [+X | -X] [+P | -P] [+U | -U]\n\
+       [drive:][path][filename] [/S [/D]] [/L]\n\
+\n\
+  +   开启后续属性。\n\
+  -   关闭后续属性。\n\
+  R   只读。\n\
+  A   准备存档。\n\
+  S   属于系统。\n\
+  H   在常规列表中隐藏。\n\
+  O   数据脱机存储。\n\
+  I   排除在内容索引之外。\n\
+  X   排除在后台数据清理之外。\n\
+  V   受完整性检查保护（仅显示）。\n\
+  P   已固定：始终保留在此设备上。\n\
+  U   未固定：其数据可从此设备上释放。\n\
+  B   存储为 SMR Blob（仅显示）。\n\
+  [drive:][path][filename]\n\
+      要显示或更改的文件。允许使用通配符。\n\
+  /S  处理此文件夹及其下所有子文件夹中的匹配文件。\n\
+  /D  同时处理文件夹和文件。\n\
+  /L  对符号链接本身进行操作，而非其指向的目标。\n\
+\n\
+若未指定 + 或 - 属性，ATTRIB 将显示查找到的属性。\n"
+    IDS_INVALID_SWITCH   "无效开关 - %ls\n"
+    IDS_PARAMETER_FORMAT "参数格式不正确 -\n"
+    IDS_FILE_NOT_FOUND   "找不到文件 - %ls\n"
+    IDS_PATH_NOT_FOUND   "找不到路径 - %ls\n"
+    IDS_NOT_RESET_SYSTEM "未重置系统文件 - %ls\n"
+    IDS_NOT_RESET_HIDDEN "未重置隐藏文件 - %ls\n"
+END

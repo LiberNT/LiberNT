@@ -1,0 +1,22 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_NO_PWSH "Windows PowerShell 使用 PowerShell 7 執行指令碼，但尚未安裝 PowerShell 7。請安裝 PowerShell 7 後再試一次。\n"
+    IDS_FILE_NOT_FOUND "提供給 -File 參數的檔案 %s 不存在。\n"
+    IDS_UNSUPPORTED "此命令列使用了 PowerShell 7 不支援的參數。\n"
+    IDS_TOO_LONG "命令列太長。\n"
+    IDS_START_FAILED "無法啟動 PowerShell 7 (%s)（錯誤 %lu）。\n"
+    IDS_BAD_ENCODED "-EncodedCommand 或 -EncodedArguments 參數的值不是 Base64 文字。\n"
+    IDS_MISSING_VALUE "命令列上的某個參數沒有值。\n"
+    IDS_NOT_SCRIPT "提供給 -File 參數的檔案沒有 .ps1 副檔名。\n"
+    IDS_BAD_POLICY "-ExecutionPolicy 參數的值不是執行原則。\n"
+END

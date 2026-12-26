@@ -1,0 +1,83 @@
+/*
+ * PROJECT:     ReactOS NetSh
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * TRANSLATOR:  Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ * TRANSLATOR:  Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+/* Basic application information */
+STRINGTABLE
+BEGIN
+    IDS_APP_USAGE "\n用法: netsh [-a AliasFile] [-c Context] [-r RemoteMachine] \n             [Command | -f ScriptFile]\n"
+    IDS_OPEN_FAILED      "無法開啟檔案 %ls。\n"
+    IDS_THIS_COMMANDS    "\n這個內容中的命令:\n"
+    IDS_CONTEXT_COMMANDS "\n%s 內容中的命令:\n"
+    IDS_ALIAS_NOT_FOUND  "找不到下列別名: %s。\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP_HEADER       "\n下列命令可供使用:\n"
+    IDS_HELP_FOOTER       "\n若要檢視命令的說明，請輸入命令，後面加上空格，然後\n 輸入 ?。\n\n"
+    IDS_SUBCONTEXT_HEADER "\n可以使用下列子內容:\n"
+
+    IDS_HLP_UP             "向上移動一個內容層級。\n"
+    IDS_HLP_UP_EX          "\n用法: %1!s!\n\n        向上移動一個內容層級。\n"
+    IDS_HLP_EXIT           "結束程式。\n"
+    IDS_HLP_EXIT_EX        "\n用法: %1!s!\n\n        結束程式。\n"
+    IDS_HLP_HELP           "顯示命令清單。\n"
+    IDS_HLP_HELP_EX        "\n用法: %1!s!\n\n        顯示命令清單。\n"
+    IDS_HLP_POPD           "變更為堆疊上的內容。\n"
+    IDS_HLP_POPD_EX        "\n用法: %1!s!\n\n        變更為堆疊上的內容。\n"
+    IDS_HLP_PUSHD          "將目前的內容儲存在堆疊上。\n"
+    IDS_HLP_PUSHD_EX       "\n用法: %1!s!\n\n        將目前的內容儲存在堆疊上。\n"
+    IDS_HLP_EXEC           "執行指令碼檔案。\n"
+    IDS_HLP_EXEC_EX        "\n用法: %1!s! <指令碼檔案名稱>\n\n        載入指令碼檔案並執行。\n"
+    IDS_HLP_DUMP           "顯示設定指令碼。\n"
+    IDS_HLP_DUMP_EX        "\n用法: %1!s!\n\n        建立包含目前設定的指令碼。如果儲存至檔案，\n        可以使用此指令碼來變更設定。\n"
+    IDS_HLP_OFFLINE        "將目前的模式設定為離線。\n"
+    IDS_HLP_OFFLINE_EX     "\n用法: %1!s!\n\n        將目前的模式設定為離線。在離線模式中所做的變更會被儲存，\n        並在模式切換回連線時套用至執行中的設定。\n"
+    IDS_HLP_ONLINE         "將目前的模式設定為連線。\n"
+    IDS_HLP_ONLINE_EX      "\n用法: %1!s!\n\n        將目前的模式設定為連線。在連線模式中所做的變更會立即\n        反映在執行中的設定中。如果在離線模式中進行了變更，\n        這些變更會在模式切換回連線時反映在執行中的\n        設定中。\n"
+    IDS_HLP_ABORT          "捨棄在離線模式下所做的變更。\n"
+    IDS_HLP_ABORT_EX       "\n用法: %1!s!\n\n        捨棄在離線模式下所做的變更。這不會影響在線上模式下\n        所做的變更。\n"
+    IDS_HLP_COMMIT         "認可在離線模式下所做的變更。\n"
+    IDS_HLP_COMMIT_EX      "\n用法: %1!s!\n\n        認可在離線模式中對執行中設定所做的變更。\n        在連線模式中，這個命令不會採取任何動作。\n"
+    IDS_HLP_ALIAS           "新增別名。\n"
+    IDS_HLP_ALIAS_EX        "\n用法 : %1!s! [alias-name] [string1 string 2 ...]\n\n        如果未指定引數，將會顯示所有別名。\n        如果指定了 alias-name，將會顯示其對應的字串\n        (如果找到的話)。\n        如果指定了一個或多個字串，則會將 alias-name 設為\n        這些字串。\n"
+    IDS_HLP_UNALIAS         "刪除別名。\n"
+    IDS_HLP_UNALIAS_EX      "\n用法 : %1!s! alias-name\n\n        刪除別名 alias-name。\n"
+
+    IDS_HLP_ADD_HELPER     "安裝協助程式 DLL。\n"
+    IDS_HLP_ADD_HELPER_EX  "\n用法: %1!s! <dll 檔案名稱>\n\n        在 netsh 中安裝指定的協助程式 DLL。\n"
+
+    IDS_HLP_DEL_HELPER     "移除協助程式 DLL。\n"
+    IDS_HLP_DEL_HELPER_EX  "\n用法: %1!s! <dll 檔案名稱>\n\n        從 netsh 中移除指定的協助程式 DLL。\n"
+
+    IDS_HLP_SET_MACHINE    "設定目前要操作的電腦。\n"
+    IDS_HLP_SET_MACHINE_EX "\n用法: %1!s! [[name=]<string>]\n\n        設定目前要操作的電腦。如果未指定電腦名稱，\n        則使用本機電腦。\n"
+    IDS_HLP_SET_MODE       "將目前的模式設定為連線或離線。\n"
+    IDS_HLP_SET_MODE_EX    "\n用法: %1!s! [mode=]{online|offline}\n\n        將目前的模式設定為連線或離線。\n"
+
+    IDS_HLP_SHOW_ALIAS     "列出所有已定義的別名。\n"
+    IDS_HLP_SHOW_ALIAS_EX  "\n用法: %1!s!\n\n        列出所有已定義的別名。\n"
+    IDS_HLP_SHOW_HELPER    "列出所有最上層協助程式。\n"
+    IDS_HLP_SHOW_HELPER_EX "\n用法: %1!s!\n\n        列出所有最上層協助程式。\n"
+    IDS_HLP_SHOW_MODE      "顯示目前的模式。\n"
+    IDS_HLP_SHOW_MODE_EX   "\n用法: %1!s!\n\n        顯示目前的模式（離線或連線）。\n"
+
+    IDS_HLP_GROUP_ADD      "將設定項目新增至項目清單。\n"
+    IDS_HLP_GROUP_DELETE   "從項目清單中刪除設定項目。\n"
+    IDS_HLP_GROUP_SET      "更新組態設定。\n"
+    IDS_HLP_GROUP_SHOW     "顯示資訊。\n"
+END
+
+STRINGTABLE
+BEGIN
+    ERROR_INVALID_SYNTAX   "提供給此命令的語法無效。請查看說明以取得正確的語法。\n"
+    ERROR_CMD_NOT_FOUND    "找不到下列命令: %1!s!。\n"
+    ERROR_OKAY             "Ok.\n"
+END

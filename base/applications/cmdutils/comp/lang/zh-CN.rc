@@ -1,0 +1,52 @@
+/*
+ * PROJECT:     LiberNT Comp Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "按字节比较两个文件或两组文件。\r\n\
+\r\n\
+COMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  data1      第一个文件，或一组文件的文件夹或通配符名称。\r\n\
+  data2      第二个文件，或与每个第一个文件对应的文件夹或通配符名称。\r\n\
+  /D         以十进制数字显示不同的字节。\r\n\
+  /A         以字符形式显示不同的字节。\r\n\
+  /L         显示行号而不是字节偏移量。\r\n\
+  /N=number  仅比较每个文件开头指定行数的内容。\r\n\
+  /C         将 ASCII 字母的大小写视为相同。\r\n\
+  /OFF[LINE] 比较标有脱机属性的文件，而不跳过它们。\r\n\
+  /M         不询问是否比较更多文件。\r\n\
+\r\n\
+若省略名称，则会提示输入。\r\n"
+    IDS_COMPARE_OK "文件比较正常\r\n\r\n"
+    IDS_CANT_OPEN "找不到/无法打开文件：%ls\r\n\r\n"
+    IDS_CANT_READ "无法读取文件：%ls\r\n\r\n"
+    IDS_SYNTAX "命令行语法错误\r\n\r\n"
+    IDS_BAD_NUMBER "数字参数无效：\r\n%ls\r\n\r\n"
+    IDS_COMPARE_ERROR "在 %ls %ls 处发生比较错误\r\n文件 1 = %ls\r\n文件 2 = %ls\r\n"
+    IDS_FIRST_PROMPT "要比较的第一个文件名："
+    IDS_SECOND_PROMPT "要比较的第二个文件的名称： "
+    IDS_OPTION_PROMPT "选项： "
+    IDS_COMPARING "正在比较 %ls 和 %ls...\r\n"
+    IDS_DIFFERENT_SIZES "文件大小不同。\r\n\r\n"
+    IDS_LINE_FORMAT "/n 开关的格式为 /n=XXXX\r\n"
+    IDS_MORE_PROMPT "比较更多文件 (Y/N)？ "
+    IDS_CANT_EXPAND "%ls      %ls\r\n无法扩展第二个文件名以匹配第一个文件名\r\n\r\n"
+    IDS_TOO_MANY "10 处不匹配 - 结束比较\r\n\r\n"
+    IDS_UNEXPECTED_END "意外的文件结尾\r\n\r\n"
+    IDS_INVALID_SWITCH "无效开关 - %ls\r\n\r\n"
+    IDS_FILE1_SHORT "\r\n文件 1 只有 %ls 行\r\n\r\n"
+    IDS_FILE2_SHORT "\r\n文件 2 只有 %ls 行\r\n\r\n"
+    IDS_OFFSET "OFFSET"
+    IDS_LINE "LINE"
+    IDS_OFFLINE_SKIPPED "已跳过带有脱机属性的文件。\r\n请使用 /OFFLINE 以不跳过此类文件。\r\n"
+    IDS_ANSWER_YES "Y"
+    IDS_ANSWER_NO "N"
+END

@@ -1,0 +1,19 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "以圖形顯示磁碟機或路徑的資料夾結構。\n\nTREE [drive:][path] [/F] [/A]\n\n   /F   顯示每個資料夾中檔案的名稱。\n   /A   使用 ASCII 而不使用擴充字元。\n\n"
+    IDS_FOLDER_LISTING "資料夾 PATH 清單\n"
+    IDS_FOLDER_LISTING_VOLUME "磁碟區 %1 的資料夾 PATH 清單\n"
+    IDS_VOLUME_SERIAL "磁碟區序號為 %1!08X! %2!04X!:%3!04X!\n"
+    IDS_NO_SUBFOLDERS "沒有子資料夾\n\n"
+    IDS_INVALID_PATH "無效的路徑 - %1\n"
+    IDS_INVALID_SWITCH "無效的參數 - %1\n"
+    IDS_TOO_MANY_PARAMETERS "參數太多 - %1\n"
+END

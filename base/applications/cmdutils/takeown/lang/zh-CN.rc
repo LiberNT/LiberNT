@@ -1,0 +1,57 @@
+/*
+ * PROJECT:     LiberNT TakeOwn
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\n\
+TAKEOWN [/S system [/U [domain\\]user [/P [password]]]]\n\
+        /F name [/A] [/R [/D answer]] [/SKIPSL]\n\
+\n\
+使您或管理员成为文件和文件夹的所有者，以便管理员可以重新获得\n\
+对它们的访问权限。\n\
+\n\
+选项：\n\
+    /S     system           要操作的计算机。默认为本机。\n\
+\n\
+    /U     [domain\\]user    用于连接到 /S 的用户帐户。\n\
+\n\
+    /P     [password]       该帐户的密码。如果省略，则会提示输入。\n\
+\n\
+    /F     name             文件或文件夹。名称的最后一部分可使用 *。\n\
+                            使用 /S 时，请写成 share\\name。\n\
+\n\
+    /A                      将所有权归属于管理员组。\n\
+\n\
+    /R                      包括文件夹内及其下面的所有内容。\n\
+\n\
+    /D     answer           Y 或 N：回答 /R 在遇到无法读取的文件夹时\n\
+                            提出的问题。Y 会替换文件夹的权限，\n\
+                            N 会跳过该文件夹。\n\
+\n\
+    /SKIPSL                 使用 /R 时不跟随符号链接。\n\
+\n\
+    /?                      显示此帮助。\n\
+\n\
+示例：\n\
+    TAKEOWN /F C:\\Data\\report.txt\n\
+    TAKEOWN /F C:\\Data\\*.txt /A\n\
+    TAKEOWN /F C:\\Data /R /D Y\n\
+    TAKEOWN /S system /U domain\\user /F share\\folder\n"
+    IDS_OWNER_USER   "\n成功：文件（或文件夹）""%s"" 现在归用户 ""%s"" 所有。\n"
+    IDS_OWNER_ADMINS "\n成功：文件（或文件夹）""%s"" 现在归管理员组所有。\n"
+    IDS_ANSWER_ALONE "错误：/D 只能与 /R 一起指定。\n"
+    IDS_NOT_FOUND    "错误：找不到文件或目录。\n"
+    IDS_NOT_FOLDER   "错误：指定的路径不是有效的目录路径。\n"
+    IDS_NO_ACLS      "错误：无法在不安全的文件系统上应用文件所有权；\n      不支持 ACL。\n"
+    IDS_IN_USE       "错误：无法访问文件 ""%s""，因为它正被另一个应用程序使用。\n"
+    IDS_NONE         "\n信息：未找到符合指定模式的文件（或文件夹）。\n"
+    IDS_DENIED       "错误：拒绝访问 ""%s""。\n"
+    IDS_ASK          "\n您无法读取文件夹 ""%s""。\n是否将其权限替换为授予您完全控制权（Y = 是，N = 否，C = 取消）？ "
+END

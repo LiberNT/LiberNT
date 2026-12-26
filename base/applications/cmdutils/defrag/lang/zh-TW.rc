@@ -1,0 +1,88 @@
+/*
+ * PROJECT:     LiberNT Defrag
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\n\
+Defrag <磁碟區> <作業> [<選項>]\n\
+\n\
+磁碟區：\n\
+  /C | /AllVolumes      每個磁碟區，分別執行其媒體所需的作業。\n\
+  /E | /VolumesExcept <磁碟區路徑>\n\
+                        除列出的磁碟區之外的所有磁碟區。\n\
+  磁碟區路徑            含冒號的一個或多個磁碟機、掛接點或磁碟區名稱。\n\
+\n\
+作業：\n\
+  /A | /Analyze         報告磁碟區的分散程度。\n\
+  /B | /BootOptimize    排列啟動時使用的檔案。\n\
+  /D | /Defrag          將每個檔案的片段合併在一起（預設）。\n\
+  /G | /TierOptimize    排列具有儲存層的磁碟區上的檔案。\n\
+  /K | /SlabConsolidate 釋放精簡佈建磁碟區上的資料區塊。\n\
+  /L | /Retrim          通知磁碟機哪些空間是可用的。\n\
+  /O | /Optimize        選擇適合媒體的作業。\n\
+  /T | /TrackProgress   追蹤磁碟區上正在執行的作業。\n\
+  /U | /PrintProgress   顯示進度。\n\
+  /V | /Verbose         報告所有統計資訊。\n\
+  /X | /FreespaceConsolidate\n\
+                        合併磁碟區的可用空間。\n\
+\n\
+選項：\n\
+  /H | /NormalPriority  以標準優先權而非低優先權執行。\n\
+  /M | /MultiThread [n] 平行處理磁碟區。\n\
+       /OnlyPreferred   將列出的磁碟區限制為其媒體所需的作業。\n\
+\n\
+範例：\n\
+  Defrag C: /U /V\n\
+  Defrag C:\\mountpoint /Analyze\n\
+  Defrag /C /O /H\n"
+    IDS_INVOKING            "\n正在叫用 %s（於 %s 上）...\n\n"
+    IDS_VERB_ANALYZE        "分析"
+    IDS_VERB_DEFRAGMENT     "磁碟重組"
+    IDS_VERB_CONSOLIDATE    "可用空間整合"
+    IDS_VERB_RETRIM         "重新修剪"
+    IDS_VERB_SLAB           "資料區塊整合"
+    IDS_VERB_BOOT           "啟動最佳化"
+    IDS_VERB_TIER           "階層最佳化"
+    IDS_PHASE_ANALYSIS      "分析"
+    IDS_PHASE_DEFRAGMENT    "磁碟重組"
+    IDS_PHASE_CONSOLIDATE   "可用空間整合"
+    IDS_PHASE_TIER          "階層最佳化"
+    IDS_SKIPPED             "\t%s：已略過。        \n"
+    IDS_PROGRESS            "\t%s：已完成 %u%%。  "
+    IDS_PRE_REPORT          "\n最佳化前報告：\n"
+    IDS_POST_REPORT         "\n磁碟重組後報告：\n"
+    IDS_SUCCESS             "\n作業已順利完成。\n"
+    IDS_VOLUME              "\n\t磁碟區資訊：\n"
+    IDS_VOLUME_SIZE         "\t\t磁碟區大小                  = %s\n"
+    IDS_CLUSTER_SIZE        "\t\t叢集大小                = %s\n"
+    IDS_USED_SPACE          "\t\t已使用空間                  = %s\n"
+    IDS_FREE_SPACE          "\t\t可用空間                = %s\n"
+    IDS_FRAGMENTED_SPACE    "\t\t分散的空間總計          = %u%%\n"
+    IDS_LARGEST_FREE        "\t\t最大可用空間大小        = %s\n"
+    IDS_FRAGMENTATION       "\n\t分散情況：\n\t\t分散的空間總計          = %u%%\n\t\t每個檔案的平均片段數    = %I64u.%02I64u\n\n\t\t可移動的檔案和資料夾    = %I64u\n\t\t無法移動的檔案和資料夾  = %I64u\n"
+    IDS_FILES               "\n\t檔案：\n\t\t分散的檔案              = %I64u\n\t\t檔案片段總數            = %I64u\n"
+    IDS_FOLDERS             "\n\t資料夾：\n\t\t資料夾總數              = %I64u\n\t\t分散的資料夾            = %I64u\n\t\t資料夾片段總數          = %I64u\n"
+    IDS_FREE                "\n\t可用空間：\n\t\t可用空間數目            = %I64u\n\t\t平均可用空間大小        = %s\n\t\t最大可用空間大小        = %s\n"
+    IDS_MFT                 "\n\t主檔案表 (MFT):\n\t\tMFT 大小                    = %s\n\t\tMFT 記錄數                  = %I64u\n\t\tMFT 使用率                  = %u%%\n\t\tMFT 片段總數                = %u\n"
+    IDS_NOTE                "\n\t注意：大於 64MB 的檔案片段不會包含在分散統計資訊中。\n"
+    IDS_RECOMMENDED         "\n\t建議您重組這個磁碟區。\n"
+    IDS_NOT_NEEDED          "\n\t您不需要重組這個磁碟區。\n"
+    IDS_ERROR               "\n%s (0x%08X)\n"
+    IDS_ERROR_PATH          "提供的磁碟區路徑無效。"
+    IDS_ERROR_NO_VOLUME     "請指定要執行作業的磁碟區。"
+    IDS_ERROR_OPTION        "指定的命令列選項無效。"
+    IDS_ERROR_IDLE          "指定的磁碟區上沒有正在進行的作業。"
+    IDS_ERROR_LAYOUT        "因為遺失預先擷取配置檔案或檔案無效，所以無法執行開機最佳化。"
+    IDS_ERROR_PRIVILEGE     "因為您的權限不足以執行此作業，所以無法啟動儲存空間最佳化工具。"
+    IDS_ERROR_HARDWARE      "支援該磁碟區的硬體不支援所要求的作業。"
+    IDS_ERROR_BUSY          "指定的磁碟區上已有其他作業正在執行。"
+    IDS_ERROR_FILESYSTEM    "此磁碟區的檔案系統不支援這項作業。"
+    IDS_ERROR_CANCELLED     "作業已取消。"
+END

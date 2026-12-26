@@ -1,0 +1,41 @@
+/*
+ * PROJECT:     LiberNT qwinsta
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "显示远程桌面服务的会话。\n\
+\n\
+QUERY SESSION [sessionname | username | sessionid]\n\
+              [/SERVER:servername] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\
+\n\
+  sessionname         会话名称。\n\
+  username            用户名称。\n\
+  sessionid           会话 ID。\n\
+  /SERVER:servername  要查询的服务器（默认为当前服务器）。\n\
+  /MODE               显示线路设置。\n\
+  /FLOW               显示流控制设置。\n\
+  /CONNECT            显示连接设置。\n\
+  /COUNTER            显示远程桌面服务计数器。\n\
+  /VM                 显示虚拟机中的会话。\n\
+\n"
+    IDS_INVALID "无效参数\n"
+    IDS_HEADER " 会话名                    用户名                   ID  状态    类型        设备 \n"
+    IDS_NO_SESSION "没有 %s 的会话\n"
+    IDS_ENUM_ERROR "获取会话名称时发生错误 %lu\n"
+    IDS_ERROR "错误 [%lu]： "
+    IDS_HEADER_MODE " 会话名                    状态    设备      类型             波特  奇偶校验 数据 停止\n"
+    IDS_HEADER_FLOW " 会话名                    状态    设备      类型           流控制\n"
+    IDS_HEADER_CONNECT " 会话名                    状态    设备      类型           连接\n"
+    IDS_HEADER_FLOW_CONNECT " 会话名                    设备      流控制                     连接\n"
+    IDS_HEADER_VM "   #  会话名            用户名           会话 ID      状态     主机名 \n"
+    IDS_COUNTER_CREATED "已创建的会话总数：%lu\n"
+    IDS_COUNTER_DISCONNECTED "已断开连接的会话总数：%lu\n"
+    IDS_COUNTER_RECONNECTED "已重新连接的会话总数：%lu\n"
+END

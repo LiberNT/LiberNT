@@ -1,0 +1,51 @@
+/*
+ * PROJECT:     LiberNT File Compare Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "比较两个文件或两组文件，并显示它们之间的差异。\r\n\
+\r\n\
+FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\r\n\
+   [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+FC /B [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+\r\n\
+  /A         只显示每个差异块的第一行和最后一行。\r\n\
+  /B         逐字节比较文件。\r\n\
+  /C         不区分大小写字母。\r\n\
+  /L         将文件作为文本进行比较。\r\n\
+  /LBn       在连续 n 行无法匹配后放弃比较（默认为 100）。\r\n\
+  /N         在显示的每一行前加上行号。\r\n\
+  /OFF[LINE] 比较标记为脱机的文件，而不是跳过它们。\r\n\
+  /T         保持制表符原样，不将其扩展为空格。\r\n\
+  /U         将文件作为 Unicode 文本进行比较。\r\n\
+  /W         将连续的空格和制表符视为一个空格，并忽略行首和行尾的\r\n\
+             空格与制表符。\r\n\
+  /nnnn      发生差异后必须再次匹配的行数（默认为 2）。\r\n\
+  [drive1:][path1]filename1\r\n\
+             第一个文件，或表示一组文件的通配符名称。\r\n\
+  [drive2:][path2]filename2\r\n\
+             第二个文件；其通配符采用第一个名称的匹配部分。\r\n\
+\r\n"
+    IDS_INCOMPATIBLE "FC: 不兼容的开关\r\n\r\n"
+    IDS_INVALID_SWITCH "FC: 无效的开关\r\n\r\n"
+    IDS_INSUFFICIENT "FC: 文件规格数目不足\r\n\r\n"
+    IDS_COMPARING "正在比较文件 %ls 和 %ls\r\n"
+    IDS_CANT_OPEN "FC: 无法打开 %ls - 没有此文件或文件夹\r\n\r\n"
+    IDS_CANT_EXPAND "%ls      %ls\r\n无法展开第二个文件名以匹配第一个文件名\r\n\r\n"
+    IDS_NO_DIFFERENCES "FC: 找不到差异\r\n\r\n"
+    IDS_CAPTION "***** %ls\r\n"
+    IDS_BLOCK_END "*****\r\n\r\n"
+    IDS_LONGER "FC: %ls 比 %ls 长\r\n\r\n\r\n"
+    IDS_RESYNC_FAILED "重新同步失败。文件差异太大。\r\n"
+    IDS_CANT_READ "FC: 无法打开 %ls。文件不可读。\r\n\r\n"
+    IDS_DOTS "...\r\n"
+    IDS_OUT_OF_MEMORY "FC: 内存不足\r\n"
+    IDS_OFFLINE_SKIPPED "已跳过带有脱机属性的文件。\r\n请使用 /OFFLINE 以不跳过此类文件。\r\n"
+END

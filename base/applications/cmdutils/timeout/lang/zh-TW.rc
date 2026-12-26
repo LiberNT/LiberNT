@@ -1,0 +1,27 @@
+/*
+ * PROJECT:     LiberNT Timeout Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "\nTIMEOUT [/T] seconds [/NOBREAK]\n\n暫停指定的秒數，或直到按下按鍵。\n\n  /T seconds  秒數，範圍從 -1 到 99999。-1 表示無限期等待\n              按鍵。/T 本身可以省略。\n  /NOBREAK    忽略按鍵；僅 CTRL+C 可提前結束暫停。\n  /?          顯示此說明。\n\n標準輸入必須是主控台。\n"
+    IDS_BAD_VALUE        "錯誤：為逾時 (/T) 指定的值無效。有效範圍是 -1 到 99999。\n"
+    IDS_REDIRECTED       "錯誤：不支援輸入重新導向，正立即結束處理程序。\n"
+    IDS_REPEATED         "錯誤：語法無效。'%.*s' 選項不可超過 '1' 次。\n"
+    IDS_DEFAULT_REPEATED "錯誤：語法無效。預設選項不可超過 '1' 次。\n"
+    IDS_VALUE_EXPECTED   "錯誤：語法無效。'%.*s' 需要值。\n"
+    IDS_VALUE_EMPTY      "錯誤：'%.*s' 選項的值不可為空。\n"
+    IDS_DEFAULT_EMPTY    "錯誤：預設選項的值不可為空。\n"
+    IDS_VALUE_UNEXPECTED "錯誤：語法無效。無法為 '%.*s' 選項指定值。\n"
+    IDS_WAITING          "等待 "
+    IDS_SECONDS_KEY      " 秒，請按任意鍵繼續 ..."
+    IDS_SECONDS_CTRL_C   " 秒，請按 CTRL+C 結束 ..."
+    IDS_PRESS_KEY        "請按任意鍵繼續 ..."
+    IDS_PRESS_CTRL_C     "請按 CTRL+C 結束 ..."
+END

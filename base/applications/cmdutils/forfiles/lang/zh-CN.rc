@@ -1,0 +1,58 @@
+/*
+ * PROJECT:     LiberNT ForFiles
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\n\
+FORFILES [/P 文件夹] [/M 掩码] [/S] [/C 命令] [/D [+ | -]{日期 | 天数}]\n\
+\n\
+为每个匹配的文件和文件夹运行一个命令。\n\
+\n\
+选项：\n\
+    /P     文件夹           要搜索的文件夹。默认为当前文件夹。\n\
+\n\
+    /M     掩码             要查找的名称。默认为 *。\n\
+\n\
+    /S                      同时搜索下面的所有子文件夹。\n\
+\n\
+    /C     命令             要运行的命令，用引号括起。默认为\n                            ""cmd /c echo @file""。命令中可包含：\n\
+\n\
+                            @file       文件名\n\
+                            @fname      不含扩展名的文件名\n\
+                            @ext        扩展名\n\
+                            @path       完整路径\n\
+                            @relpath    相对于所搜索文件夹的路径\n\
+                            @isdir      文件夹为 TRUE，文件为 FALSE\n\
+                            @fsize      以字节为单位的大小\n\
+                            @fdate      上次修改日期\n\
+                            @ftime      上次修改时间\n\
+                            0xHH        具有此十六进制代码的字符\n\
+\n\
+                            CMD.EXE 的命令前面需要加上 ""cmd /c""。\n\
+\n\
+    /D     日期             上次修改日期等于或晚于此日期(+)，或者等于或\n\
+                            早于此日期(-)。默认为 +。日期按您所在区域的\n\
+                            短日期格式书写(如 12/31/2026)，或写为 0 到\n\
+                            32768 之间的天数：+n 表示从今天算起的 n 天后，\n\
+                            -n 表示 n 天前。\n\
+\n\
+    /?                      显示此帮助。\n\
+\n\
+示例：\n\
+    FORFILES /S /M *.log /C ""cmd /c del @file""\n\
+    FORFILES /P C:\\Data /D -30 /C ""cmd /c echo @path 已存在一个月""\n\
+    FORFILES /M *.txt /C ""cmd /c if @isdir==FALSE type @file""\n"
+    IDS_NO_FOLDER    "错误: 指定的目录不存在。\n"
+    IDS_NO_UNC       "错误: 不支持 UNC 路径 (\\\\machine\\share)。\n"
+    IDS_BAD_DATE     "错误: 指定的日期无效。\n"
+    IDS_NONE_OF_TYPE "错误: 找不到类型为 ""%s"" 的文件。\n"
+    IDS_NONE_FOUND   "错误: 未找到符合指定搜索条件的文件。\n"
+    IDS_DENIED       "错误: 拒绝访问 ""%s""。\n"
+END

@@ -1,0 +1,41 @@
+/*
+ * PROJECT:     LiberNT qwinsta
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "顯示遠端桌面服務的工作階段。\n\
+\n\
+QUERY SESSION [sessionname | username | sessionid]\n\
+              [/SERVER:servername] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\
+\n\
+  sessionname         工作階段名稱。\n\
+  username            使用者名稱。\n\
+  sessionid           工作階段 ID。\n\
+  /SERVER:servername  要查詢的伺服器（預設為目前的伺服器）。\n\
+  /MODE               顯示線路設定。\n\
+  /FLOW               顯示流程控制設定。\n\
+  /CONNECT            顯示連線設定。\n\
+  /COUNTER            顯示遠端桌面服務計數器。\n\
+  /VM                 顯示虛擬機器中的工作階段。\n\
+\n"
+    IDS_INVALID "無效的參數\n"
+    IDS_HEADER " 工作階段名稱              使用者名稱               ID  狀態    類型        裝置 \n"
+    IDS_NO_SESSION "沒有 %s 的工作階段\n"
+    IDS_ENUM_ERROR "取得工作階段名稱時發生錯誤 %lu\n"
+    IDS_ERROR "錯誤 [%lu]： "
+    IDS_HEADER_MODE " 工作階段名稱              狀態    裝置      類型             鮑率  同位檢查 資料 停止\n"
+    IDS_HEADER_FLOW " 工作階段名稱              狀態    裝置      類型           流量控制\n"
+    IDS_HEADER_CONNECT " 工作階段名稱              狀態    裝置      類型           連線\n"
+    IDS_HEADER_FLOW_CONNECT " 工作階段名稱              裝置      流量控制                   連線\n"
+    IDS_HEADER_VM "   #  工作階段名稱      使用者名稱       工作階段 ID  狀態     主機名稱 \n"
+    IDS_COUNTER_CREATED "已建立的工作階段總數：%lu\n"
+    IDS_COUNTER_DISCONNECTED "已中斷連線的工作階段總數：%lu\n"
+    IDS_COUNTER_RECONNECTED "已重新連線的工作階段總數：%lu\n"
+END

@@ -1,0 +1,155 @@
+/*
+ * PROJECT:     LiberNT Event Log Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_NO_COMMAND "未指定命令。\r\n"
+    IDS_BAD_COMMAND "不支持命令 %1。\r\n"
+    IDS_TOO_MANY "指定的参数过多。\r\n"
+    IDS_TOO_FEW "未指定必需的参数。\r\n"
+    IDS_OPTION_NAME "选项 %1 无效。未指定选项名称。\r\n"
+    IDS_OPTION_UNKNOWN "选项 %1 无效。不支持该选项。\r\n"
+    IDS_OPTION_TWICE "选项 %1 无效。该选项被指定了多次。\r\n"
+    IDS_OPTION_NO_VALUE "选项 %1 无效。未指定选项值。\r\n"
+    IDS_OPTION_BAD_VALUE "选项 %1 的值无效。\r\n"
+    IDS_OPTION_BOOLEAN "选项 %1 无效。该选项不是布尔值。\r\n"
+    IDS_OPTION_NEEDS "如果未指定选项 %2，则选项 %1 不可用。\r\n"
+    IDS_OPTION_CONFLICT "不能同时指定选项 %1 和 %2。\r\n"
+    IDS_PROPERTY_VALUE "属性 %1 的值无效。\r\n"
+    IDS_ISOLATION_VALUE "值“%1”对 isolation 选项无效。\r\n"
+    IDS_BAD_LOCALE "找不到 LCID %1。\r\n"
+    IDS_READ_CONFIG "无法读取日志 %1 的配置。\r\n"
+    IDS_READ_STATUS "无法读取日志 %1 的日志状态信息。\r\n"
+    IDS_SAVE_CONFIG "无法保存配置或激活日志 %1。\r\n"
+    IDS_SET_PROPERTY "无法设置 %1 属性。\r\n"
+    IDS_CONFIRM_ENABLE "启用此类型的日志将删除其中保存的事件。\r\n是否启用并清除它？[y/n]： "
+    IDS_CLEAR_LOG "清除日志 %1 失败。\r\n"
+    IDS_EXPORT_LOG "导出日志 %1 失败。\r\n"
+    IDS_ARCHIVE_LOG "存档日志 %1 失败。\r\n"
+    IDS_OPEN_PUBLISHER "无法打开发布者 %1 的元数据。\r\n"
+    IDS_OPEN_EVENTS "无法打开发布者 %1 的事件元数据。\r\n"
+    IDS_READ_FILE "无法读取文件 %1。\r\n"
+    IDS_WRITE_FILE "无法写入文件 %1。\r\n"
+    IDS_OPEN_QUERY "无法打开事件查询。\r\n"
+    IDS_READ_EVENT "无法读取事件。\r\n"
+    IDS_SEEK_BOOKMARK "无法查找到指定书签处的事件。\r\n"
+    IDS_LOAD_XML "加载 XML 文档 %1 失败。\r\n"
+    IDS_LIST_CHANNELS "列出日志失败。\r\n"
+    IDS_LIST_PUBLISHERS "列出发布者失败。\r\n"
+    IDS_OPEN_SESSION "无法连接到计算机 %1。\r\n"
+    IDS_ASK_PASSWORD "%1 的密码： "
+    IDS_READ_PUBLISHER "无法读取发布者 %1 的元数据。\r\n"
+    IDS_NO_GUID "提供程序缺少 GUID 属性。\r\n"
+    IDS_NO_NAME "清单中的提供程序 %1 缺少通道名称属性。\r\n"
+    IDS_NO_CHANNEL_NAME "提供程序 %1{%2} 缺少通道名称属性。\r\n"
+    IDS_NO_TYPE "清单中的提供程序 %1 包含缺少类型属性的通道 %2。\r\n"
+    IDS_BAD_TYPE "提供程序 %1 清单声明了使用不受支持的类型 %3 的通道 %2\r\n"
+    IDS_BAD_ISOLATION "提供程序 %1 清单声明了使用不受支持的隔离 %3 的通道 %2\r\n"
+    IDS_BAD_IMPORT "提供程序 %1 导入了名为 %2 的通道，该通道不是支持导入的通道之一（Application 或 System）。\r\n"
+    IDS_NOT_ASSERTED "对一个或多个发布者和通道应用更改失败（错误 0x3a9f）\r\n"
+    IDS_NO_RESOURCE_NAME "无法加载资源。"
+    IDS_NO_RESOURCE_FILE "**** 警告：找不到发布者 %1 的资源文件，或无法将其打开。\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_IN_RESOURCE "**** 警告：在资源文件中找不到发布者 %1。\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_ACCESSIBLE "**** 警告：找不到发布者 %1 资源，或者 EventLog 服务帐户\r\n（NT SERVICE\\EventLog）无法访问这些资源。\r\n"
+    IDS_NO_EVENTS_NODE "在清单文件 %1 中找不到\r\nassembly/instrumentation/events:events 或\r\nevents:instrumentationManifest/events:instrumentation/events:events 节点。\r\nxmlns:events=""http://schemas.microsoft.com/win/2004/08/events""\r\n\r\n"
+    IDS_NOT_ENABLED "已成功安装发布者和通道，但无法启用一个或多个发布者和通道。\r\n"
+    IDS_INSTALLED "**** 警告：发布者 %1 已安装在系统上。\r\n仅会添加新值。如果要更新先前的设置，\r\n请先卸载该清单。\r\n"
+    IDS_OTHER_GUID "提供程序 %1 已安装，其 GUID 为 %2。\r\n"
+    IDS_OTHER_OWNER "通道 %1 已由现有提供程序 %2{%3} 声明。\r\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "显示和更改此计算机或其他计算机的事件日志。\r\n\
+\r\n\
+wevtutil COMMAND [ARGUMENTS] [/OPTION[:VALUE] ...]\r\n\
+\r\n\
+命令、选项和值可以大写或小写输入。\r\n\
+\r\n\
+  el  | enum-logs            列出日志。\r\n\
+  gl  | get-log              显示日志的设置。\r\n\
+  sl  | set-log              更改日志的设置。\r\n\
+  ep  | enum-publishers      列出事件的发布者。\r\n\
+  gp  | get-publisher        显示发布者声明的内容。\r\n\
+  qe  | query-events         显示日志或日志文件中的事件。\r\n\
+  gli | get-loginfo          显示日志或日志文件的状态。\r\n\
+  epl | export-log           将事件复制到日志文件。\r\n\
+  al  | archive-log          将日志文件的文本存储在其旁边。\r\n\
+  cl  | clear-log            删除日志中的事件。\r\n\
+  im  | install-manifest     添加清单的发布者和日志。\r\n\
+  um  | uninstall-manifest   删除清单的发布者和日志。\r\n\
+\r\n\
+每个命令的选项：\r\n\
+\r\n\
+  /r | /remote:COMPUTER      在另一台计算机上运行。\r\n\
+  /u | /username:USER        该计算机的帐户：域\\用户 或 用户。\r\n\
+  /p | /password:PASSWORD    密码；如果不指定或指定 *，wevtutil 会提示输入。\r\n\
+  /a | /authentication:TYPE  Default、Negotiate、Kerberos 或 NTLM。\r\n\
+  /uni | /unicode[:true|false]  以 UTF-16 格式写入输出。\r\n\
+\r\n\
+查看单个命令的选项：wevtutil COMMAND /?\r\n"
+    IDS_HELP_EL "列出日志的名称。\r\n\r\nwevtutil { el | enum-logs }\r\n"
+    IDS_HELP_GL "显示日志的设置。\r\n\r\nwevtutil { gl | get-log } LOG [/{f | format}:{Text | XML}]\r\n\r\n示例：wevtutil gl System /f:xml\r\n"
+    IDS_HELP_SL "更改日志的设置。\r\n\
+\r\n\
+wevtutil { sl | set-log } LOG [OPTIONS]\r\n\
+wevtutil { sl | set-log } /{c | config}:FILE [OPTIONS]\r\n\
+\r\n\
+  /e | /enabled:{true | false}     启用或禁用日志。\r\n\
+  /q | /quiet[:{true | false}]     启用日志前不进行询问。\r\n\
+  /fm | /filemax:COUNT             保留的文件数（1 到 16）。\r\n\
+  /i | /isolation:{system | application | custom}\r\n\
+  /lfn | /logfilename:PATH         日志文件。\r\n\
+  /rt | /retention:{true | false}  日志已满时保留旧事件。\r\n\
+  /ab | /autobackup:{true | false} 日志已满时新建文件。\r\n\
+  /ms | /maxsize:BYTES             日志的最大大小。\r\n\
+  /l | /level:LEVEL                记录的最高级别。\r\n\
+  /k | /keywords:MASK              记录的关键字。\r\n\
+  /ca | /channelaccess:SDDL        允许使用该日志的用户。\r\n\
+  /c | /config:FILE                从 XML 文件读取设置，其格式与\r\n\
+                                   gl /f:xml 写入的格式相同。\r\n"
+    IDS_HELP_EP "列出事件的发布者。\r\n\r\nwevtutil { ep | enum-publishers }\r\n"
+    IDS_HELP_GP "显示发布者声明的内容。\r\n\r\nwevtutil { gp | get-publisher } PUBLISHER [OPTIONS]\r\n\r\n  /ge | /getevents[:{true | false}]   包含事件。\r\n  /gm | /getmessage[:{true | false}]  显示文本而非其编号。\r\n  /f | /format:{Text | XML}\r\n"
+    IDS_HELP_QE "显示日志、日志文件或结构化查询的事件。\r\n\
+\r\n\
+wevtutil { qe | query-events } PATH [OPTIONS]\r\n\
+\r\n\
+  /lf | /logfile[:{true | false}]           PATH 是日志文件。\r\n\
+  /sq | /structuredquery[:{true | false}]   PATH 是包含查询的文件。\r\n\
+  /q | /query:XPATH                         选择事件。\r\n\
+  /bm | /bookmark:FILE                      从此书签之后开始。\r\n\
+  /sbm | /savebookmark:FILE                 保存最后一个事件的书签。\r\n\
+  /rd | /reversedirection[:{true | false}]  优先显示最新事件。\r\n\
+  /f | /format:{XML | Text | RenderedXml}\r\n\
+  /l | /locale:LOCALE                       文本的语言。\r\n\
+  /c | /count:COUNT                         事件的最大数量。\r\n\
+  /e | /element:NAME                        向 XML 添加根元素。\r\n\
+\r\n\
+示例：wevtutil qe Application /c:3 /rd /f:text\r\n"
+    IDS_HELP_GLI "显示日志或日志文件的状态。\r\n\r\nwevtutil { gli | get-loginfo } LOG [/{lf | logfile}[:{true | false}]]\r\n"
+    IDS_HELP_EPL "将事件复制到日志文件。\r\n\
+\r\n\
+wevtutil { epl | export-log } PATH FILE [OPTIONS]\r\n\
+\r\n\
+  /lf | /logfile[:{true | false}]          PATH 是日志文件。\r\n\
+  /sq | /structuredquery[:{true | false}]  PATH 是包含查询的文件。\r\n\
+  /q | /query:XPATH                        选择事件。\r\n\
+  /ow | /overwrite[:{true | false}]        替换 FILE。\r\n"
+    IDS_HELP_AL "将日志文件的文本存储在其旁边。\r\n\r\nwevtutil { al | archive-log } FILE [/{l | locale}:LOCALE]\r\n"
+    IDS_HELP_CL "删除日志中的事件。\r\n\r\nwevtutil { cl | clear-log } LOG [/{bu | backup}:FILE]\r\n\r\n事件会先保存到 FILE。\r\n"
+    IDS_HELP_IM "添加清单中声明的发布者和日志。\r\n\
+\r\n\
+wevtutil { im | install-manifest } MANIFEST [OPTIONS]\r\n\
+\r\n\
+  /rf | /resourceFilePath:PATH   替换清单中的 resourceFileName。\r\n\
+  /mf | /messageFilePath:PATH    替换 messageFileName。\r\n\
+  /pf | /parameterFilePath:PATH  替换 parameterFileName。\r\n"
+    IDS_HELP_UM "移除清单中声明的发布者和日志。\r\n\r\nwevtutil { um | uninstall-manifest } MANIFEST\r\n"
+END

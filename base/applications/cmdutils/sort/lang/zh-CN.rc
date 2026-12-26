@@ -1,0 +1,49 @@
+/*
+ * PROJECT:     LiberNT Sort Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\n\
+SORT [/R] [/+n] [/L locale] [/REC characters] [/M kilobytes] [/T [drive:][path]]\n\
+     [[drive:][path]file] [/O [drive:][path]file]\n\
+\n\
+对文件或标准输入中的行进行排序，并将结果写入标准输出或文件。\n\
+仅大小写不同的行将排在一起。\n\
+\n\
+选项：\n\
+    /R[EVERSE]                按 Z 到 A 以及 9 到 0 的顺序排序。\n\
+\n\
+    /+n                       从每行的第 n 个字符开始比较。\n\
+                              较短的行排在前面。\n\
+\n\
+    /L[OCALE] C               比较字符代码，而不是按用户语言的规则比较。\n\
+\n\
+    /REC[ORD_MAXIMUM] count   接受的最长行长度，128 到 65535 个字符。\n\
+                              默认为 4096。\n\
+\n\
+    /M[EMORY] kilobytes       要使用的内存大小，至少为 160 KB。\n\
+\n\
+    /T[EMPORARY] path         用于存放临时数据的文件夹。\n\
+\n\
+    [drive:][path]file        要排序的文件。若未指定文件，则对标准输入进行排序。\n\
+\n\
+    /O[UTPUT] file            接收已排序行的文件。\n\
+\n\
+    /?                        显示此帮助。\n"
+    IDS_LONG_RECORD  "输入记录超过最大长度。请指定更大的最大值。\r\n"
+    IDS_BAD_LOCALE   "无效的区域设置。\r\n"
+    IDS_BAD_POSITION "排序位置必须大于零。\r\n"
+    IDS_BAD_SWITCH   "无效的开关。\r\n"
+    IDS_BAD_RECORD   "记录最大值不能超过 65535。\r\n"
+    IDS_INPUT_TWICE  "输入文件被指定了两次。\r\n"
+    IDS_NO_MEMORY    "主内存不足，无法完成排序。\r\n"
+    IDS_LOW_MEMORY   "警告：指定的内存大小过小，将调整为最小值。\r\n"
+    IDS_INPUT_FILE   "<输入文件>"
+END

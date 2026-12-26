@@ -21,4 +21,10 @@
 
 /* Compiled into every build: a language with no translation falls back to it */
 #include "lang/en-US.rc"
+#ifdef LANGUAGE_ZH_CN
+    #include "lang/zh-CN.rc"
+#endif
+#ifdef LANGUAGE_ZH_TW
+    #include "lang/zh-TW.rc"
+#endif
 /* TODO: translations of these strings */

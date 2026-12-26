@@ -1,0 +1,52 @@
+/*
+ * PROJECT:     LiberNT Comp Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "逐位元組比較兩個檔案或兩組檔案。\r\n\
+\r\n\
+COMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  data1      第一個檔案，或是一組檔案的資料夾或萬用字元名稱。\r\n\
+  data2      第二個檔案，或是每個第一個檔案所對應的資料夾或萬用字元名稱。\r\n\
+  /D         以十進位數字顯示差異的位元組。\r\n\
+  /A         以字元顯示差異的位元組。\r\n\
+  /L         顯示行號而非位元組位移。\r\n\
+  /N=number  僅比較每個檔案開頭的指定行數。\r\n\
+  /C         將大小寫 ASCII 字母視為相同。\r\n\
+  /OFF[LINE] 比較標記為離線的檔案，而不略過它們。\r\n\
+  /M         不詢問是否要比較更多檔案。\r\n\
+\r\n\
+省略的名稱將會提示輸入。\r\n"
+    IDS_COMPARE_OK "檔案比較正常\r\n\r\n"
+    IDS_CANT_OPEN "找不到/無法開啟檔案：%ls\r\n\r\n"
+    IDS_CANT_READ "無法讀取檔案：%ls\r\n\r\n"
+    IDS_SYNTAX "命令列語法錯誤\r\n\r\n"
+    IDS_BAD_NUMBER "數值引數錯誤：\r\n%ls\r\n\r\n"
+    IDS_COMPARE_ERROR "在 %ls %ls 處發生比較錯誤\r\n檔案 1 = %ls\r\n檔案 2 = %ls\r\n"
+    IDS_FIRST_PROMPT "要比較的第一個檔案名稱："
+    IDS_SECOND_PROMPT "要比較的第二個檔案名稱： "
+    IDS_OPTION_PROMPT "選項： "
+    IDS_COMPARING "正在比較 %ls 與 %ls...\r\n"
+    IDS_DIFFERENT_SIZES "檔案大小不同。\r\n\r\n"
+    IDS_LINE_FORMAT "/n 參數的格式為 /n=XXXX\r\n"
+    IDS_MORE_PROMPT "比較更多檔案 (Y/N)？ "
+    IDS_CANT_EXPAND "%ls      %ls\r\n無法展開第二個檔案名稱以符合第一個檔案名稱\r\n\r\n"
+    IDS_TOO_MANY "10 處不相符 - 結束比較\r\n\r\n"
+    IDS_UNEXPECTED_END "未預期的檔案結尾\r\n\r\n"
+    IDS_INVALID_SWITCH "無效的參數 - %ls\r\n\r\n"
+    IDS_FILE1_SHORT "\r\n檔案 1 只有 %ls 行\r\n\r\n"
+    IDS_FILE2_SHORT "\r\n檔案 2 只有 %ls 行\r\n\r\n"
+    IDS_OFFSET "OFFSET"
+    IDS_LINE "LINE"
+    IDS_OFFLINE_SKIPPED "已略過具有離線屬性的檔案。\r\n請使用 /OFFLINE 來避免略過這類檔案。\r\n"
+    IDS_ANSWER_YES "Y"
+    IDS_ANSWER_NO "N"
+END
