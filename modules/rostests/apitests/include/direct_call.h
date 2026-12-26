@@ -39,23 +39,30 @@ DirectCall(
     _In_ ULONG Count)
 {
     DIRECT_CALL Call, Before;
+    HMODULE Library;
     ULONG Result, i;
 
-    Call.Function = GetProcAddress(LoadLibraryW(Module), Name);
+    Library = LoadLibraryW(Module);
+    Call.Function = Library ? GetProcAddress(Library, Name) : NULL;
     ok(Call.Function != NULL, "%s is not exported\n", Name);
     if (!Call.Function)
+    {
+        if (Library)
+            FreeLibrary(Library);
         return ERROR_PROC_NOT_FOUND;
+    }
     for (i = 0; i < MAX_ARGUMENTS; i++)
         Call.Arguments[i] = i < Count ? Arguments[i] : UNUSED_ARGUMENT;
     for (i = 0; i < RTL_NUMBER_OF(Call.Vectors); i++)
     {
-        Call.Vectors[i].Low = 0x1111111111111111 * (i + 1);
+        Call.Vectors[i].Low = 0x1111111111111111ULL * (i + 1);
         Call.Vectors[i].High = ~Call.Vectors[i].Low;
     }
     for (i = 0; i < RTL_NUMBER_OF(Call.Registers); i++)
-        Call.Registers[i] = 0x0123456789ABCDEF + i;
+        Call.Registers[i] = 0x0123456789ABCDEFULL + i;
     Before = Call;
     Result = CallWithRegisters(&Call);
+    FreeLibrary(Library);
     for (i = 0; i < RTL_NUMBER_OF(Call.Vectors); i++)
     {
         ok(Call.Vectors[i].Low == Before.Vectors[i].Low && Call.Vectors[i].High == Before.Vectors[i].High,
