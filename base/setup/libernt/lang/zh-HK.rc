@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Setup
+ * PROJECT:     LongOs Setup
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Chinese (Hong Kong) resource file
  * TRANSLATORS: Copyright 2020-2021 Chan Chilung <eason066@gmail.com>
@@ -12,7 +12,7 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_HONGKONG
 
 IDD_SETUPFRAME DIALOGEX 0, 0, 420, 240
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "LiberNT 安裝程式"
+CAPTION "LongOs 安裝程式"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_FRAME_TITLE, 120, 10, 290, 14, SS_NOPREFIX
@@ -100,7 +100,7 @@ BEGIN
     LTEXT "時區(&T):", IDC_STATIC, 0, 96, 95, 9
     COMBOBOX IDC_TIMEZONELIST, 100, 94, 190, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX "自動跟夏令時間調校(&D)", IDC_AUTODAYLIGHT, 100, 111, 190, 10, WS_TABSTOP
-    LTEXT "呢個帳戶屬於 Administrators 群組。如果密碼留空唔填，LiberNT 開機嗰陣就會自動登入呢個帳戶。", IDC_STATIC, 0, 130, 290, 26
+    LTEXT "呢個帳戶屬於 Administrators 群組。如果密碼留空唔填，LongOs 開機嗰陣就會自動登入呢個帳戶。", IDC_STATIC, 0, 130, 290, 26
 END
 
 IDD_READYPAGE DIALOGEX 0, 0, 290, 160
@@ -108,7 +108,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT 仲喺度積極開發緊，只適合用嚟評估同測試，千祈唔好當做主力操作系統咁用，如果唔係有機會整壞你啲資料或者硬件。", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "LongOs 仲喺度積極開發緊，只適合用嚟評估同測試，千祈唔好當做主力操作系統咁用，如果唔係有機會整壞你啲資料或者硬件。", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "我明白，亦都已經備份好要留低嘅資料(&U)。", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -168,14 +168,14 @@ BEGIN
     IDS_EXTEND_BUTTON "延伸(&X)"
     IDS_RESIZE_PENDING "仲有未套用嘅分割區改動。「縮細」同「延伸」會即刻生效，所以請喺新增、刪除或者格式化分割區之前做咗先。"
     IDS_RESIZE_FAILED "改唔到呢個分割區嘅大細。"
-    IDS_CAPTION "LiberNT 安裝程式"
-    IDS_DRIVETITLE "你想將 LiberNT 裝落邊度？"
-    IDS_PROCESSTITLE "安裝緊 LiberNT"
-    IDS_PROCESSSUBTITLE "安裝程式準備緊隻磁碟、複製緊檔案、設定緊 LiberNT 同埋安裝開機載入程式，可能要等幾分鐘。"
-    IDS_ABORTSETUP "LiberNT 仲未喺你部電腦度裝完。如果而家退出安裝程式，下次就要重新行過安裝程式先裝到 LiberNT。真係要退出？"
+    IDS_CAPTION "LongOs 安裝程式"
+    IDS_DRIVETITLE "你想將 LongOs 裝落邊度？"
+    IDS_PROCESSTITLE "安裝緊 LongOs"
+    IDS_PROCESSSUBTITLE "安裝程式準備緊隻磁碟、複製緊檔案、設定緊 LongOs 同埋安裝開機載入程式，可能要等幾分鐘。"
+    IDS_ABORTSETUP "LongOs 仲未喺你部電腦度裝完。如果而家退出安裝程式，下次就要重新行過安裝程式先裝到 LongOs。真係要退出？"
     IDS_ABORTSETUP2 "中止安裝？"
     IDS_NO_TXTSETUP_SIF "搵唔到「txtsetup.sif」。\n安裝程式繼續唔到。"
-    IDS_FINISH_NO_REBOOT "請重新啟動部電腦嚟啟動 LiberNT，唔好再用安裝媒體開機。\n\n撳「重新啟動」即刻重啟部電腦。\n撳「遲啲先」退出安裝程式，遲啲自己再重啟。"
+    IDS_FINISH_NO_REBOOT "請重新啟動部電腦嚟啟動 LongOs，唔好再用安裝媒體開機。\n\n撳「重新啟動」即刻重啟部電腦。\n撳「遲啲先」退出安裝程式，遲啲自己再重啟。"
     IDS_ABORT_NO_REBOOT "撳「重新啟動」即刻重啟部電腦。\n撳「關閉」退出安裝程式。"
     IDS_INSTALLBTN "安裝(&I)"
     IDS_RESTARTBTN "重新啟動(&R)"
@@ -187,12 +187,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_DISKSUBTITLE "揀個分割區或者未分配空間。除咗「縮細」同「延伸」之外，安裝程式要等你撳「安裝」之後先會改動你隻磁碟。"
-    IDS_ACCOUNTZONESUBTITLE "你會用呢個帳戶登入 LiberNT，系統亦會跟呢個時區顯示時間。"
+    IDS_ACCOUNTZONESUBTITLE "你會用呢個帳戶登入 LongOs，系統亦會跟呢個時區顯示時間。"
     IDS_READYTITLE "準備好安裝"
     IDS_READYSUBTITLE "請核對清楚你揀嘅設定。一撳「安裝」，安裝程式就會開始改動你隻磁碟。"
-    IDS_DONETITLE "LiberNT 已經裝好"
-    IDS_ABORTTITLE "LiberNT 未裝好"
-    IDS_DONE_REBOOT "部電腦會喺幾秒後重新啟動並進入 LiberNT，唔好再用安裝媒體開機。\n\n想即刻重啟就撳「重新啟動」。"
+    IDS_DONETITLE "LongOs 已經裝好"
+    IDS_ABORTTITLE "LongOs 未裝好"
+    IDS_DONE_REBOOT "部電腦會喺幾秒後重新啟動並進入 LongOs，唔好再用安裝媒體開機。\n\n想即刻重啟就撳「重新啟動」。"
     IDS_ABORT_REBOOT "安裝未完成，部電腦會喺幾秒後重新啟動。\n\n想即刻重啟就撳「重新啟動」。"
     IDS_BACKBTN "上一步(&B)"
     IDS_NEXTBTN "下一步(&N)"
@@ -224,24 +224,24 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DISK_SELECT "請揀將 LiberNT 裝落邊度。"
+    IDS_DISK_SELECT "請揀將 LongOs 裝落邊度。"
     IDS_DISK_NO_REGION "呢塊空間太細，開唔到新分割區。"
-    IDS_DISK_NOT_BASIC "LiberNT 裝唔到落呢個分割區。請揀主要分割區或者未分配空間。"
-    IDS_DISK_TOO_SMALL "呢個分割區太細，裝唔到 LiberNT。"
-    IDS_DISK_MBR_ON_UEFI "LiberNT 裝唔到落呢隻磁碟。你揀嗰隻磁碟用緊 MBR 分割表；喺 EFI 電腦上面，LiberNT 只可以裝落 GPT 磁碟。"
-    IDS_DISK_GPT_ON_BIOS "LiberNT 裝唔到落呢隻磁碟。你揀嗰隻磁碟用緊 GPT 分割形式。"
-    IDS_DISK_NOT_FIRMWARE "部電腦嘅韌體認唔到你揀嗰隻磁碟機，所以 LiberNT 未必可以由嗰度開機。\n\n如果照用，請撳「確定」。"
-    IDS_DISK_NEW_SYSTEM "為咗確保 LiberNT 所有功能正常運作，安裝程式亦會幫系統檔案開埋所需嘅分割區。"
+    IDS_DISK_NOT_BASIC "LongOs 裝唔到落呢個分割區。請揀主要分割區或者未分配空間。"
+    IDS_DISK_TOO_SMALL "呢個分割區太細，裝唔到 LongOs。"
+    IDS_DISK_MBR_ON_UEFI "LongOs 裝唔到落呢隻磁碟。你揀嗰隻磁碟用緊 MBR 分割表；喺 EFI 電腦上面，LongOs 只可以裝落 GPT 磁碟。"
+    IDS_DISK_GPT_ON_BIOS "LongOs 裝唔到落呢隻磁碟。你揀嗰隻磁碟用緊 GPT 分割形式。"
+    IDS_DISK_NOT_FIRMWARE "部電腦嘅韌體認唔到你揀嗰隻磁碟機，所以 LongOs 未必可以由嗰度開機。\n\n如果照用，請撳「確定」。"
+    IDS_DISK_NEW_SYSTEM "為咗確保 LongOs 所有功能正常運作，安裝程式亦會幫系統檔案開埋所需嘅分割區。"
     IDS_DISK_FORMAT_WARN "一旦格式化呢個分割區，入面儲低嘅資料就會全部清晒。有要留低嘅檔案請先備份好。"
-    IDS_DISK_FORMAT_NTFS "LiberNT 會裝喺 NTFS 上面。安裝程式會格式化呢個分割區，入面嘅資料會全部清晒。"
-    IDS_DISK_FORMAT_EXISTING "呢個分割區入面已經裝咗 Windows 或者 LiberNT。安裝程式會將佢格式化，入面嘅資料會全部清晒。想保留佢嘅話，請揀另一個分割區。"
+    IDS_DISK_FORMAT_NTFS "LongOs 會裝喺 NTFS 上面。安裝程式會格式化呢個分割區，入面嘅資料會全部清晒。"
+    IDS_DISK_FORMAT_EXISTING "呢個分割區入面已經裝咗 Windows 或者 LongOs。安裝程式會將佢格式化，入面嘅資料會全部清晒。想保留佢嘅話，請揀另一個分割區。"
     IDS_DISK_ERASE_WARN "一開始安裝，磁碟機 %lu 上面所有分割區同入面儲低嘅資料都會全部剷走。"
     IDS_NEWPART_RANGE "容量 (MB，最多 %I64u)(&S):"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_READY_TARGET "LiberNT 會裝落 %s (%s)。"
+    IDS_READY_TARGET "LongOs 會裝落 %s (%s)。"
     IDS_READY_ERASE "磁碟機 %lu 會被清空。"
     IDS_READY_DELETE "%s 會被刪除。"
     IDS_READY_CREATE "會開一個 %s (%s) 並格式化做 %s。"
@@ -253,25 +253,25 @@ BEGIN
     IDS_READY_LANGUAGE "語言同地區: %s"
     IDS_READY_KEYBOARD "鍵盤: %s"
     IDS_LANGUAGETITLE "揀你用嘅語言同鍵盤"
-    IDS_LANGUAGESUBTITLE "安裝程式同 LiberNT 都會用呢種語言，同埋佢嘅日期、時間、數字、貨幣格式。"
+    IDS_LANGUAGESUBTITLE "安裝程式同 LongOs 都會用呢種語言，同埋佢嘅日期、時間、數字、貨幣格式。"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_INSTALL_FAILED "裝唔到 LiberNT"
+    IDS_INSTALL_FAILED "裝唔到 LongOs"
     IDS_INSTALL_STEP_FAILED "%s\n呢步失敗咗，狀態碼係 0x%08lx。"
     IDS_FORMAT_FAILED "安裝程式無法將 %s 格式化做 %s。\n%s"
     IDS_CHECK_FAILED "安裝程式喺 %s 搵到修唔返嘅錯誤 (狀態碼 0x%08lx)，但會繼續安裝。"
     IDS_SETUPLIB_MISSING "安裝程式載入唔到 %s。請喺裝住 system32 資料夾同 txtsetup.sif 嗰個資料夾入面行 libernt.exe。"
-    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
+    IDS_SETUP_ON_LIBERNT "LongOs is running on this computer. To install LongOs, start the computer from the LongOs image. To upgrade this installation, use LongOs Update."
 END
 
 STRINGTABLE
 BEGIN
     IDS_OOBE_REGIONTITLE "揀你用嘅語言同鍵盤"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT 會用呢種語言同佢嘅日期、時間、數字、貨幣格式，亦會用呢個鍵盤嚟打字。"
+    IDS_OOBE_REGIONSUBTITLE "LongOs 會用呢種語言同佢嘅日期、時間、數字、貨幣格式，亦會用呢個鍵盤嚟打字。"
     IDS_APPSTITLE "下載大部份程式都會用到嘅組件"
-    IDS_APPSSUBTITLE "LiberNT 會直接由發佈者度下載呢啲組件，再幫所有帳戶裝好。"
+    IDS_APPSSUBTITLE "LongOs 會直接由發佈者度下載呢啲組件，再幫所有帳戶裝好。"
     IDS_APPS_COL_NAME "組件"
     IDS_APPS_COL_SOURCE "下載來源"
     IDS_APPS_INSTALLED "%s (已安裝)"
@@ -285,7 +285,7 @@ BEGIN
     IDS_PKGQ_CANCELLED "Skipped"
     IDS_PKGQ_SUMMARY "%lu of %lu installed"
     IDS_PKGQ_ACTIVE "%lu in progress"
-    IDS_OOBE_FINISHTITLE "準備緊 LiberNT"
+    IDS_OOBE_FINISHTITLE "準備緊 LongOs"
     IDS_OOBE_FINISHSUBTITLE "呢步可能要幾分鐘，請唔好熄機。"
     IDS_OOBE_APPLY_REGION "套用緊你揀嘅語言同鍵盤..."
     IDS_OOBE_APPLY_TIMEZONE "設定緊時區..."
@@ -295,12 +295,12 @@ BEGIN
     IDS_OOBE_INSTALLING "安裝緊 %s..."
     IDS_OOBE_APP_FAILED "%s: %s (%s)"
     IDS_OOBE_APPS_FAILED "有啲組件未裝到"
-    IDS_OOBE_ACCOUNT_FAILED "LiberNT 建立唔到你嘅帳戶 (錯誤 %lu)，會改為登入內置嘅 User 帳戶。"
+    IDS_OOBE_ACCOUNT_FAILED "LongOs 建立唔到你嘅帳戶 (錯誤 %lu)，會改為登入內置嘅 User 帳戶。"
     IDS_OOBE_UNKNOWN_ERROR "未知錯誤"
     IDS_OOBE_STORAGETITLE "用盡成隻儲存裝置嘅空間"
-    IDS_OOBE_STORAGESUBTITLE "LiberNT 可以將 C: 磁碟機加大，用盡成隻儲存裝置未用嘅空間。"
+    IDS_OOBE_STORAGESUBTITLE "LongOs 可以將 C: 磁碟機加大，用盡成隻儲存裝置未用嘅空間。"
     IDS_OOBE_STORAGE_INFO "C: 磁碟機而家係 %I64u MB，仲有 %I64u MB 空位；隻儲存裝置淨低嘅空間仲未用。"
-    IDS_OOBE_EXPAND_FAILED "LiberNT 延伸唔到 C: 磁碟機 (lntexpandstorage 結束代碼 %lu)。設定會照常繼續；你可以遲啲喺「命令提示字元」行 lntexpandstorage 再試。"
+    IDS_OOBE_EXPAND_FAILED "LongOs 延伸唔到 C: 磁碟機 (lntexpandstorage 結束代碼 %lu)。設定會照常繼續；你可以遲啲喺「命令提示字元」行 lntexpandstorage 再試。"
     IDS_OOBE_APPS_SPACE "揀咗嘅組件大約要 %lu MB，而 C: 磁碟機有 %I64u MB 空位。"
     IDS_OOBE_APPS_NOSPACE "唔夠空位裝你揀嘅組件"
     IDS_OOBE_APPS_NOSPACE_TEXT "呢啲組件大約要 %lu MB，但 C: 磁碟機得 %I64u MB 空位。請取消剔選部份組件先再繼續。想遲啲補裝嘅話，可以喺「命令提示字元」行 lntexpandstorage 加大 C: 磁碟機，再行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
@@ -357,7 +357,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_ACCOUNTTITLE "幫部電腦改名同建立你嘅帳戶"
-    IDS_CONFIGURE_SYSTEM "設定緊 LiberNT..."
+    IDS_CONFIGURE_SYSTEM "設定緊 LongOs..."
     IDS_CONFIG_FOLDERS "建立緊系統同個人資料夾"
     IDS_CONFIG_DEVICES "安裝緊裝置類別"
     IDS_CONFIG_NETWORK "安裝緊網絡通訊協定"
@@ -398,7 +398,7 @@ BEGIN
     LTEXT "", IDC_TYPE_WINSIZE, 12, 57, 136, 9, SS_NOPREFIX
     RTEXT "", IDC_TYPE_LNTSIZE, 148, 57, 136, 9, SS_NOPREFIX
     LTEXT "預設開機:", IDC_TYPE_DEFAULT_LABEL, 12, 73, 62, 9
-    AUTORADIOBUTTON "LiberNT(&L)", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "LongOs(&L)", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_TYPE_DEFAULT_WINDOWS, 150, 72, 120, 10
     ICON "", IDC_TYPE_WARNICON, 12, 87, 10, 10, SS_ICON | SS_REALSIZEIMAGE
     LTEXT "", IDC_TYPE_WARNING, 28, 87, 262, 36, SS_NOPREFIX
@@ -408,23 +408,23 @@ END
 STRINGTABLE
 BEGIN
     IDS_TYPETITLE "安裝方式"
-    IDS_TYPESUBTITLE "揀 LiberNT 點樣同呢部電腦共用空間。"
+    IDS_TYPESUBTITLE "揀 LongOs 點樣同呢部電腦共用空間。"
     IDS_TYPE_FOUND "呢部電腦嘅 %s 上面裝咗 %s。"
-    IDS_TYPE_ALONGSIDE "同 %s 並存安裝 LiberNT(&A)"
+    IDS_TYPE_ALONGSIDE "同 %s 並存安裝 LongOs(&A)"
     IDS_TYPE_SPLITSIZE "%s: %s"
     IDS_TYPE_SHRINKNOTE "拉動滑桿去分空間。%s 原有嘅程式同檔案會留低；你一撳「下一步」，佢個分割區就會即刻縮細。"
     IDS_TYPE_HIBERNATED "%s 而家處於休眠狀態或者用咗「快速啟動」關機，所以唔能夠安全咁改佢個分割區大細。請先開入 %s，喺「開始」選單揀「重新啟動」，再返嚟行安裝程式；你亦可以喺「控制台 > 電源選項」熄咗快速啟動。"
-    IDS_TYPE_NOSPACE "%s 唔夠空位分俾 LiberNT（最少要 %I64u GB）。請清返啲空間出嚟，或者揀「其他方法」。"
-    IDS_TYPE_NORESIZE "改唔到 %s 分割區嘅大細。請揀「其他方法」幫 LiberNT 揀過另一個位置。"
-    IDS_TYPE_PLANNED "%s 已經改做 %s，LiberNT 會裝落新開嘅 %s 分割區。"
-    IDS_TYPE_WARNING "預設會啟動 %s。想開入 LiberNT，請喺電腦開機嗰陣打開開機選單（通常撳 F12、F11、F9 或者 Esc），然後揀 LiberNT Boot Manager。喺 Windows 入面亦可以用「設定 > 系統 > 復原 > 進階啟動 > 使用裝置」。"
+    IDS_TYPE_NOSPACE "%s 唔夠空位分俾 LongOs（最少要 %I64u GB）。請清返啲空間出嚟，或者揀「其他方法」。"
+    IDS_TYPE_NORESIZE "改唔到 %s 分割區嘅大細。請揀「其他方法」幫 LongOs 揀過另一個位置。"
+    IDS_TYPE_PLANNED "%s 已經改做 %s，LongOs 會裝落新開嘅 %s 分割區。"
+    IDS_TYPE_WARNING "預設會啟動 %s。想開入 LongOs，請喺電腦開機嗰陣打開開機選單（通常撳 F12、F11、F9 或者 Esc），然後揀 LongOs Boot Manager。喺 Windows 入面亦可以用「設定 > 系統 > 復原 > 進階啟動 > 使用裝置」。"
     IDS_TYPE_CONFIRM_TITLE "而家即刻改 %s 嘅大細？"
-    IDS_TYPE_CONFIRM "喺繼續後面嘅安裝之前，%s 會即刻由 %s 縮細做 %s，騰出 %s 俾 LiberNT。請確認要留低嘅檔案已經備份好。"
+    IDS_TYPE_CONFIRM "喺繼續後面嘅安裝之前，%s 會即刻由 %s 縮細做 %s，騰出 %s 俾 LongOs。請確認要留低嘅檔案已經備份好。"
     IDS_TYPE_WINDOWS11 "Windows 11"
     IDS_TYPE_WINDOWS10 "Windows 10"
     IDS_TYPE_WINDOWS "Windows"
     IDS_READY_DEFAULTOS "預設開機: %s"
-    IDS_TYPE_LIBERNT "LiberNT"
+    IDS_TYPE_LIBERNT "LongOs"
 END
 
 IDD_UPGRADEPAGE DIALOGEX 0, 0, 290, 160
@@ -436,29 +436,29 @@ BEGIN
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
     LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 44, SS_NOPREFIX
     LTEXT "預設開機:", IDC_UPGRADE_DEFAULT_LABEL, 0, 105, 74, 9
-    AUTORADIOBUTTON "LiberNT(&L)", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "LongOs(&L)", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_DEFAULT_WINDOWS, 150, 104, 140, 10
     LTEXT "", IDC_UPGRADE_WARNING, 0, 118, 290, 40, SS_NOPREFIX
 END
 
 STRINGTABLE
 BEGIN
-    IDS_UPGRADETITLE "升級 LiberNT"
-    IDS_UPGRADESUBTITLE "呢部電腦已經裝咗 LiberNT。"
-    IDS_UPGRADE_NEW_INSTALL "自訂：全新安裝另一份 LiberNT (進階)(&C)"
-    IDS_UPGRADE_NEW_COPY "唔升級：改為設定呢份 LiberNT(&D)"
+    IDS_UPGRADETITLE "升級 LongOs"
+    IDS_UPGRADESUBTITLE "呢部電腦已經裝咗 LongOs。"
+    IDS_UPGRADE_NEW_INSTALL "自訂：全新安裝另一份 LongOs (進階)(&C)"
+    IDS_UPGRADE_NEW_COPY "唔升級：改為設定呢份 LongOs(&D)"
     IDS_UPGRADE_ENTRY "%s - %s"
-    IDS_UPGRADE_EARLIER "較舊嘅 LiberNT 版本"
-    IDS_UPGRADE_NOTE "升級會將 LiberNT 嘅系統檔案換成呢個版本，同時留返你啲檔案、裝過嘅程式、用戶帳戶同設定。\n\n呢個版本: %s"
-    IDS_UPGRADE_HIBERNATED "%s 上面嘅 LiberNT 休眠緊，唔能夠安全升級。請先開入去徹底關機，再重新行安裝程式。"
+    IDS_UPGRADE_EARLIER "較舊嘅 LongOs 版本"
+    IDS_UPGRADE_NOTE "升級會將 LongOs 嘅系統檔案換成呢個版本，同時留返你啲檔案、裝過嘅程式、用戶帳戶同設定。\n\n呢個版本: %s"
+    IDS_UPGRADE_HIBERNATED "%s 上面嘅 LongOs 休眠緊，唔能夠安全升級。請先開入去徹底關機，再重新行安裝程式。"
     IDS_UPGRADE_READYTITLE "準備好升級"
-    IDS_UPGRADE_READYSUBTITLE "請核對清楚你嘅選擇。一撳「升級」，安裝程式就會開始升級 LiberNT。"
+    IDS_UPGRADE_READYSUBTITLE "請核對清楚你嘅選擇。一撳「升級」，安裝程式就會開始升級 LongOs。"
     IDS_UPGRADEBTN "升級(&U)"
-    IDS_READY_UPGRADE "將 %s 上面嘅 LiberNT 由 %s 升級做 %s。"
-    IDS_READY_UPGRADE_KEEP "你啲檔案、程式、用戶帳戶同設定都會留低；只會換走 LiberNT 系統檔案、系統登錄項目同開機載入程式，唔會新增、刪除或者格式化任何分割區。"
-    IDS_UPGRADE_PROCESSTITLE "升級緊 LiberNT"
+    IDS_READY_UPGRADE "將 %s 上面嘅 LongOs 由 %s 升級做 %s。"
+    IDS_READY_UPGRADE_KEEP "你啲檔案、程式、用戶帳戶同設定都會留低；只會換走 LongOs 系統檔案、系統登錄項目同開機載入程式，唔會新增、刪除或者格式化任何分割區。"
+    IDS_UPGRADE_PROCESSTITLE "升級緊 LongOs"
     IDS_UPGRADE_PROCESSSUBTITLE "安裝程式換緊系統檔案、更新緊登錄檔同安裝開機載入程式，你啲檔案、程式同設定都會留低，可能要等幾分鐘。"
-    IDS_UPGRADE_DONETITLE "LiberNT 已經升級好"
+    IDS_UPGRADE_DONETITLE "LongOs 已經升級好"
 END
 
 IDD_UPDATECHECKPAGE DIALOGEX 0, 0, 290, 160
@@ -488,19 +488,19 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_UPDATE_CHECKTITLE "LiberNT 更新"
-    IDS_UPDATE_CHECKSUBTITLE "LiberNT 搵緊有冇新版本。"
+    IDS_UPDATE_CHECKTITLE "LongOs 更新"
+    IDS_UPDATE_CHECKSUBTITLE "LongOs 搵緊有冇新版本。"
     IDS_UPDATE_CHECKING "檢查緊更新..."
-    IDS_UPDATE_UNKNOWNBUILD "由於唔知道已安裝嘅組建編號，LiberNT 檢查唔到更新。"
-    IDS_UPDATE_UPTODATE "LiberNT 已經係最新版本 (組建 %lu)。"
-    IDS_UPDATE_CHECKFAILED "LiberNT 檢查唔到更新 (錯誤 0x%08lx)。請檢查網絡連線，遲啲再試。"
-    IDS_UPDATE_TITLE "有新嘅 LiberNT 更新"
+    IDS_UPDATE_UNKNOWNBUILD "由於唔知道已安裝嘅組建編號，LongOs 檢查唔到更新。"
+    IDS_UPDATE_UPTODATE "LongOs 已經係最新版本 (組建 %lu)。"
+    IDS_UPDATE_CHECKFAILED "LongOs 檢查唔到更新 (錯誤 0x%08lx)。請檢查網絡連線，遲啲再試。"
+    IDS_UPDATE_TITLE "有新嘅 LongOs 更新"
     IDS_UPDATE_SUBTITLE "%s (更新 %lu)"
     IDS_UPDATE_SIZE "下載大細: %s"
     IDS_UPDATE_DOWNLOADBTN "下載(&D)"
     IDS_UPDATE_LATERBTN "遲啲先重新啟動(&L)"
     IDS_UPDATE_DOWNLOADTITLE "準備緊更新"
-    IDS_UPDATE_DOWNLOADSUBTITLE "LiberNT 下載同準備更新嗰陣，你可以照常使用電腦。"
+    IDS_UPDATE_DOWNLOADSUBTITLE "LongOs 下載同準備更新嗰陣，你可以照常使用電腦。"
     IDS_UPDATE_DOWNLOADING "下載緊 %s"
     IDS_UPDATE_DOWNLOADED "%s / %s"
     IDS_UPDATE_VERIFYING "核對緊下載返嚟嘅 %s"
@@ -508,81 +508,81 @@ BEGIN
     IDS_UPDATE_PREPARING "準備緊重啟進入 %s 嘅安裝程式"
     IDS_UPDATE_STAGEFAILED "準備唔到呢個更新 (錯誤 0x%08lx)。"
     IDS_UPDATE_READYTITLE "重新啟動嚟裝更新"
-    IDS_UPDATE_READYSUBTITLE "LiberNT 會喺重新啟動嗰陣裝好更新。"
-    IDS_UPDATE_READYTEXT "%s 已經準備好。部電腦一重新啟動，LiberNT 就會喺開機前裝好佢，留返你啲檔案、程式同設定，再重啟多一次就搞掂，大約要幾分鐘。\n\n重啟之前請先儲好手頭上嘅嘢。"
-    IDS_UPDATE_NOTIFYTITLE "有 LiberNT 更新可用"
+    IDS_UPDATE_READYSUBTITLE "LongOs 會喺重新啟動嗰陣裝好更新。"
+    IDS_UPDATE_READYTEXT "%s 已經準備好。部電腦一重新啟動，LongOs 就會喺開機前裝好佢，留返你啲檔案、程式同設定，再重啟多一次就搞掂，大約要幾分鐘。\n\n重啟之前請先儲好手頭上嘅嘢。"
+    IDS_UPDATE_NOTIFYTITLE "有 LongOs 更新可用"
     IDS_UPDATE_NOTIFYTEXT "%s 已經有得裝。撳呢個通知可以睇下有咩新嘢同埋下載。"
     IDS_UPDATE_NOTIFYSTAGED "%s 已經準備好，重新啟動部電腦就會安裝。"
-    IDS_UPDATE_COMPLETETITLE "完成緊 LiberNT 更新"
+    IDS_UPDATE_COMPLETETITLE "完成緊 LongOs 更新"
     IDS_UPDATE_COMPLETESUBTITLE "你啲檔案、程式同設定都會留低，搞掂之後部電腦會重新啟動。"
     IDS_UPDATE_COMPLETE_REGISTRY "更新緊系統設定"
     IDS_UPDATE_COMPLETE_COMPONENTS "設定緊系統組件"
     IDS_UPDATE_COMPLETE_CLEANUP "清理緊暫存檔"
-    IDS_UPDATE_COMPLETE_FAILED "裝唔到 %s，LiberNT 已經幫你留返原本嘅版本。"
-    IDS_UPDATE_COMPLETE_RETRYBOOT "LiberNT 未裝完 %s，下次重啟電腦嗰陣會再試。"
-    IDS_UPDATE_COMPLETE_RETRYLOGON "LiberNT 未設定完 %s，下次管理員登入嗰陣會再試。"
-    IDS_UPDATE_COMPLETE_NOSPACE "系統磁碟機唔夠空位，裝唔到 %s。LiberNT 已經留返原本嘅版本，遲啲會再提供呢個更新。"
-    IDS_UPDATE_COMPLETE_DAMAGED "下載返嚟嘅檔案壞咗，裝唔到 %s。LiberNT 已經留返原本嘅版本，並會重新下載呢個更新。"
+    IDS_UPDATE_COMPLETE_FAILED "裝唔到 %s，LongOs 已經幫你留返原本嘅版本。"
+    IDS_UPDATE_COMPLETE_RETRYBOOT "LongOs 未裝完 %s，下次重啟電腦嗰陣會再試。"
+    IDS_UPDATE_COMPLETE_RETRYLOGON "LongOs 未設定完 %s，下次管理員登入嗰陣會再試。"
+    IDS_UPDATE_COMPLETE_NOSPACE "系統磁碟機唔夠空位，裝唔到 %s。LongOs 已經留返原本嘅版本，遲啲會再提供呢個更新。"
+    IDS_UPDATE_COMPLETE_DAMAGED "下載返嚟嘅檔案壞咗，裝唔到 %s。LongOs 已經留返原本嘅版本，並會重新下載呢個更新。"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_HOST_STARTTITLE "安裝或者升級 LiberNT"
-    IDS_HOST_STARTSUBTITLE "呢部電腦已經裝咗 LiberNT。"
-    IDS_HOST_INSTALLNEW "同 %s 並存全新安裝一份 LiberNT(&I)"
-    IDS_HOST_UPGRADENOTE "升級會將 LiberNT 嘅系統檔案換成呢個版本，同時留返你啲檔案、裝過嘅程式、用戶帳戶同設定。部電腦會重新啟動，LiberNT 會喺開機嗰陣裝好升級。\n\n呢個版本: %s"
-    IDS_HOST_INSTALLNOTE "%s 會分一部份空間出嚟開新分割區，跟住部電腦會重啟進入 LiberNT 安裝程式，將 LiberNT 裝落嗰度。\n\n呢個版本: %s"
+    IDS_HOST_STARTTITLE "安裝或者升級 LongOs"
+    IDS_HOST_STARTSUBTITLE "呢部電腦已經裝咗 LongOs。"
+    IDS_HOST_INSTALLNEW "同 %s 並存全新安裝一份 LongOs(&I)"
+    IDS_HOST_UPGRADENOTE "升級會將 LongOs 嘅系統檔案換成呢個版本，同時留返你啲檔案、裝過嘅程式、用戶帳戶同設定。部電腦會重新啟動，LongOs 會喺開機嗰陣裝好升級。\n\n呢個版本: %s"
+    IDS_HOST_INSTALLNOTE "%s 會分一部份空間出嚟開新分割區，跟住部電腦會重啟進入 LongOs 安裝程式，將 LongOs 裝落嗰度。\n\n呢個版本: %s"
     IDS_HOST_SHRINKNOTE "拉動滑桿去分空間。%s 原有嘅程式同檔案會留低；開始安裝嗰陣，Windows 會縮細佢個分割區。"
-    IDS_HOST_NOSPACE "%s 唔夠空位分俾 LiberNT（最少要 %I64u GB）。請喺 %s 清返啲空間出嚟，再重新行安裝程式。"
-    IDS_HOST_NORESIZE "Windows 計唔到 %s 分割區可以縮細幾多 (錯誤 0x%08lx)，所以安裝程式騰唔到空位俾 LiberNT。"
+    IDS_HOST_NOSPACE "%s 唔夠空位分俾 LongOs（最少要 %I64u GB）。請喺 %s 清返啲空間出嚟，再重新行安裝程式。"
+    IDS_HOST_NORESIZE "Windows 計唔到 %s 分割區可以縮細幾多 (錯誤 0x%08lx)，所以安裝程式騰唔到空位俾 LongOs。"
     IDS_HOST_READYSUBTITLE "請核對清楚你揀嘅設定。一撳「安裝」，安裝程式就會開始改動你隻磁碟。"
     IDS_HOST_READY_SHRINK "%s (%s) 會由 %s 縮細做 %s。"
-    IDS_HOST_READY_CREATE "跟住會喺後面開一個新嘅 %s 分割區俾 LiberNT。"
-    IDS_HOST_READY_PREPARED "LiberNT 會裝落安裝程式之前準備好嘅 %s 分割區。"
-    IDS_HOST_READY_RESTART "安裝程式會將 LiberNT 映像 (%s) 複製過去嗰個分割區，再重啟電腦進入 LiberNT 安裝程式完成安裝；喺呢步之前唔會郁其他嘢。"
-    IDS_HOST_READY_UPGRADE "安裝程式會將 LiberNT 映像 (%s) 複製去 LiberNT 分割區並重啟電腦；LiberNT 會喺開機嗰陣裝好升級，等管理員登入時收尾。"
-    IDS_HOST_PROCESSTITLE "準備緊 LiberNT 安裝程式"
+    IDS_HOST_READY_CREATE "跟住會喺後面開一個新嘅 %s 分割區俾 LongOs。"
+    IDS_HOST_READY_PREPARED "LongOs 會裝落安裝程式之前準備好嘅 %s 分割區。"
+    IDS_HOST_READY_RESTART "安裝程式會將 LongOs 映像 (%s) 複製過去嗰個分割區，再重啟電腦進入 LongOs 安裝程式完成安裝；喺呢步之前唔會郁其他嘢。"
+    IDS_HOST_READY_UPGRADE "安裝程式會將 LongOs 映像 (%s) 複製去 LongOs 分割區並重啟電腦；LongOs 會喺開機嗰陣裝好升級，等管理員登入時收尾。"
+    IDS_HOST_PROCESSTITLE "準備緊 LongOs 安裝程式"
     IDS_HOST_PROCESSSUBTITLE "安裝程式準備緊隻磁碟同開機選單，搞掂之後部電腦會重新啟動。"
     IDS_HOST_STEP_SHRINK "縮細緊 %s..."
-    IDS_HOST_STEP_CREATE "開緊 LiberNT 分割區..."
-    IDS_HOST_STEP_FORMAT "格式化緊 LiberNT 分割區..."
-    IDS_HOST_STEP_COPY "複製緊 LiberNT 映像..."
+    IDS_HOST_STEP_CREATE "開緊 LongOs 分割區..."
+    IDS_HOST_STEP_FORMAT "格式化緊 LongOs 分割區..."
+    IDS_HOST_STEP_COPY "複製緊 LongOs 映像..."
     IDS_HOST_STEP_CHECK "核對緊複製好嘅映像..."
-    IDS_HOST_STEP_BOOT "將 LiberNT 安裝程式加入緊開機選單..."
+    IDS_HOST_STEP_BOOT "將 LongOs 安裝程式加入緊開機選單..."
     IDS_HOST_STEP_STAGE "準備緊升級..."
     IDS_HOST_PROGRESS "%I64u MB / %I64u MB"
-    IDS_HOST_DONETITLE "LiberNT 安裝程式已經準備好"
-    IDS_HOST_DONE "安裝準備已經搞掂，部電腦會喺幾秒後重啟進入 LiberNT 安裝程式。請先儲好其他程式入面嘅嘢，或者揀「遲啲先」，留返下次重啟電腦時先進入 LiberNT 安裝程式。"
+    IDS_HOST_DONETITLE "LongOs 安裝程式已經準備好"
+    IDS_HOST_DONE "安裝準備已經搞掂，部電腦會喺幾秒後重啟進入 LongOs 安裝程式。請先儲好其他程式入面嘅嘢，或者揀「遲啲先」，留返下次重啟電腦時先進入 LongOs 安裝程式。"
     IDS_HOST_UPGRADEDONETITLE "升級已經準備好"
     IDS_HOST_UPGRADEDONE "升級準備已經搞掂，部電腦會喺幾秒後重新啟動，並喺開機嗰陣裝好升級。請先儲好其他程式入面嘅嘢，或者揀「遲啲先」，留返下次重啟電腦時先開始升級。"
-    IDS_HOST_FAILEDTITLE "安裝程式準備唔到 LiberNT"
+    IDS_HOST_FAILEDTITLE "安裝程式準備唔到 LongOs"
     IDS_HOST_FAILED "安裝程式喺呢一步停咗: %s\n\n錯誤 %lu (0x%08lx)。"
-    IDS_HOST_CANNOTTITLE "喺 Windows 入面裝唔到 LiberNT"
-    IDS_HOST_NOTMEDIA "請由 LiberNT 映像啟動安裝程式：喺「檔案總管」打開 LiberNT 嘅 .iso 檔，再喺掛載出嚟嘅磁碟機入面行 setup.exe。"
-    IDS_HOST_WRONGARCH "呢個 LiberNT 映像係俾另一種處理器架構用嘅，同呢部電腦唔夾。請下載啱呢部電腦用嘅 LiberNT 映像。"
-    IDS_HOST_NOUEFI "Windows 用緊舊式 BIOS 模式啟動呢部電腦；由 Windows 直接裝 LiberNT 只支援用 UEFI 模式開機嘅電腦。請改用 LiberNT 映像直接開機安裝。"
-    IDS_HOST_NOGPT "Windows 所在嗰隻磁碟唔係用 GPT 分割形式；由 Windows 直接裝 LiberNT 只支援 GPT 磁碟。請改用 LiberNT 映像直接開機安裝。"
+    IDS_HOST_CANNOTTITLE "喺 Windows 入面裝唔到 LongOs"
+    IDS_HOST_NOTMEDIA "請由 LongOs 映像啟動安裝程式：喺「檔案總管」打開 LongOs 嘅 .iso 檔，再喺掛載出嚟嘅磁碟機入面行 setup.exe。"
+    IDS_HOST_WRONGARCH "呢個 LongOs 映像係俾另一種處理器架構用嘅，同呢部電腦唔夾。請下載啱呢部電腦用嘅 LongOs 映像。"
+    IDS_HOST_NOUEFI "Windows 用緊舊式 BIOS 模式啟動呢部電腦；由 Windows 直接裝 LongOs 只支援用 UEFI 模式開機嘅電腦。請改用 LongOs 映像直接開機安裝。"
+    IDS_HOST_NOGPT "Windows 所在嗰隻磁碟唔係用 GPT 分割形式；由 Windows 直接裝 LongOs 只支援 GPT 磁碟。請改用 LongOs 映像直接開機安裝。"
     IDS_HOST_NOESP "安裝程式搵唔到用嚟啟動 Windows 嘅 EFI 系統分割區 (錯誤 %lu)。"
-    IDS_HOST_ESPFULL "EFI 系統分割區需要有 %s 空位先放得落 LiberNT 安裝程式嘅開機檔案。"
+    IDS_HOST_ESPFULL "EFI 系統分割區需要有 %s 空位先放得落 LongOs 安裝程式嘅開機檔案。"
     IDS_HOST_SECUREBOOT_TITLE "請先熄咗安全啟動 (Secure Boot)"
-    IDS_HOST_SECUREBOOT "安全啟動 (Secure Boot) 開咗。LiberNT 開機載入程式未有 Secure Boot 簽署，部電腦會拒絕啟動佢。請入韌體設定熄咗 Secure Boot，開返入 Windows 之後再行安裝程式。"
+    IDS_HOST_SECUREBOOT "安全啟動 (Secure Boot) 開咗。LongOs 開機載入程式未有 Secure Boot 簽署，部電腦會拒絕啟動佢。請入韌體設定熄咗 Secure Boot，開返入 Windows 之後再行安裝程式。"
     IDS_HOST_FIRMWAREBTN "重啟進入韌體設定"
-    IDS_HOST_PENDING_TITLE "可以繼續執行 LiberNT 安裝程式"
-    IDS_HOST_PENDING "安裝程式之前已經喺呢部電腦幫 LiberNT 準備好個 %s 分割區。你可以繼續重新複製映像並重啟進入 LiberNT 安裝程式，或者還原之前嘅準備，將空間俾返 %s。"
+    IDS_HOST_PENDING_TITLE "可以繼續執行 LongOs 安裝程式"
+    IDS_HOST_PENDING "安裝程式之前已經喺呢部電腦幫 LongOs 準備好個 %s 分割區。你可以繼續重新複製映像並重啟進入 LongOs 安裝程式，或者還原之前嘅準備，將空間俾返 %s。"
     IDS_HOST_CONTINUEBTN "繼續安裝"
     IDS_HOST_UNDOBTN "還原準備"
     IDS_HOST_UNDONE "已經還原好，空間已經俾返 %s。"
-    IDS_HOST_UNDOFAILED "未能徹底還原之前嘅準備 (錯誤 %lu，0x%08lx)。請用「磁碟管理」剷走 LiberNT 分割區並延伸 %s。"
-    IDS_HOST_INUSE "%s 上面嘅 LiberNT 仲有未行完嘅升級。請先開入 LiberNT 完成或者還原嗰次升級，再返嚟行安裝程式。"
-    IDS_HOST_NOSTORE "安裝程式搵唔到 %s 上面 LiberNT 嘅開機設定，所以喺 Windows 入面升級唔到佢。請開入 LiberNT 用「LiberNT 更新」升級，或者用 LiberNT 映像開機。"
+    IDS_HOST_UNDOFAILED "未能徹底還原之前嘅準備 (錯誤 %lu，0x%08lx)。請用「磁碟管理」剷走 LongOs 分割區並延伸 %s。"
+    IDS_HOST_INUSE "%s 上面嘅 LongOs 仲有未行完嘅升級。請先開入 LongOs 完成或者還原嗰次升級，再返嚟行安裝程式。"
+    IDS_HOST_NOSTORE "安裝程式搵唔到 %s 上面 LongOs 嘅開機設定，所以喺 Windows 入面升級唔到佢。請開入 LongOs 用「LongOs 更新」升級，或者用 LongOs 映像開機。"
     IDS_HOST_NOTADMIN "安裝程式需要管理員權限。請重新開過安裝程式，並喺彈出提示時揀允許。"
-    IDS_HOST_LOWSPACE "%s 上面嘅 LiberNT 分割區需要有 %s 空位先放得落升級映像。"
+    IDS_HOST_LOWSPACE "%s 上面嘅 LongOs 分割區需要有 %s 空位先放得落升級映像。"
     IDS_HOST_VOLUMEERRORS "%s 有檔案系統錯誤，Windows 縮唔細佢。請用管理員身分行 ""chkdsk %s /f""，重啟電腦俾 Windows 修好隻碟之後再行安裝程式。"
-    IDS_HOST_CHECKINGSIZE "Windows 檢查緊 %s 可以騰出幾多空間俾 LiberNT..."
-    IDS_HOST_IMAGENOTE "%s 會分一部份空間出嚟開新分割區，安裝程式會直接由呢個映像將 LiberNT 裝落去，然後重啟進入 LiberNT。\n\n呢個版本: %s"
-    IDS_HOST_READY_IMAGE "安裝程式會由映像 (%s) 將 LiberNT 裝落嗰個分割區同加入開機選單，跟住重啟電腦進入 LiberNT。"
-    IDS_HOST_IMAGEPROCESSTITLE "安裝緊 LiberNT"
-    IDS_HOST_STEP_INSTALLBOOT "將 LiberNT 加入緊開機選單..."
-    IDS_HOST_INSTALLEDTITLE "LiberNT 已經裝好"
-    IDS_HOST_INSTALLED "安裝程式已經裝好 LiberNT，部電腦會喺幾秒後重啟進入 LiberNT。請先儲好其他程式入面嘅嘢，或者揀「遲啲先」，留返下次重啟電腦時先進入 LiberNT。"
+    IDS_HOST_CHECKINGSIZE "Windows 檢查緊 %s 可以騰出幾多空間俾 LongOs..."
+    IDS_HOST_IMAGENOTE "%s 會分一部份空間出嚟開新分割區，安裝程式會直接由呢個映像將 LongOs 裝落去，然後重啟進入 LongOs。\n\n呢個版本: %s"
+    IDS_HOST_READY_IMAGE "安裝程式會由映像 (%s) 將 LongOs 裝落嗰個分割區同加入開機選單，跟住重啟電腦進入 LongOs。"
+    IDS_HOST_IMAGEPROCESSTITLE "安裝緊 LongOs"
+    IDS_HOST_STEP_INSTALLBOOT "將 LongOs 加入緊開機選單..."
+    IDS_HOST_INSTALLEDTITLE "LongOs 已經裝好"
+    IDS_HOST_INSTALLED "安裝程式已經裝好 LongOs，部電腦會喺幾秒後重啟進入 LongOs。請先儲好其他程式入面嘅嘢，或者揀「遲啲先」，留返下次重啟電腦時先進入 LongOs。"
 END
