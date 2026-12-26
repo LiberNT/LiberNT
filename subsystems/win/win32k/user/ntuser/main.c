@@ -612,6 +612,41 @@ UserSyncWow64ClientInfo(PTHREADINFO pti)
 #endif
 }
 
+VOID
+UserSetMessageSource(
+    _In_ PTHREADINFO pti,
+    _In_ INPUT_MESSAGE_SOURCE Source)
+{
+    if (!pti->pClientInfo)
+        return;
+
+    pti->pClientInfo->MsgSource = Source;
+
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process())
+    {
+        _SEH2_TRY
+        {
+            PTEB Teb = NtCurrentTeb();
+            LONG Offset = *(volatile LONG *)&Teb->WowTebOffset;
+
+            if (Offset > 0)
+            {
+                PCLIENTINFO32 ClientInfo = (PCLIENTINFO32)((PTEB32)((PUCHAR)Teb + Offset))->Win32ClientInfo;
+
+                ProbeForWrite(&ClientInfo->MsgSource, sizeof(ClientInfo->MsgSource), sizeof(ULONG));
+                ClientInfo->MsgSource = Source;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+#endif
+}
+
 static
 BOOL
 IntIsGuiImage(
