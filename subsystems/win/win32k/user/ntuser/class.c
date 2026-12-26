@@ -3020,7 +3020,8 @@ NtUserGetClassName (IN HWND hWnd,
                     OUT PUNICODE_STRING ClassName)
 {
     PWND Window;
-    UNICODE_STRING CapturedClassName;
+    UNICODE_STRING CapturedClassName, KernelClassName;
+    WCHAR NameBuffer[RTL_MAXIMUM_ATOM_LENGTH + 1];
     INT iCls, Ret = 0;
     RTL_ATOM Atom = 0;
 
@@ -3041,18 +3042,23 @@ NtUserGetClassName (IN HWND hWnd,
         {
             ProbeForWriteUnicodeString(ClassName);
             CapturedClassName = *ClassName;
-            if (CapturedClassName.Length != 0)
-            {
-                ProbeForRead(CapturedClassName.Buffer,
-                             CapturedClassName.Length,
-                             sizeof(WCHAR));
-            }
+            if (CapturedClassName.Buffer != NULL)
+                ProbeForWrite(CapturedClassName.Buffer, CapturedClassName.MaximumLength, sizeof(WCHAR));
+
+            RtlInitEmptyUnicodeString(&KernelClassName,
+                                      CapturedClassName.Buffer ? NameBuffer : NULL,
+                                      min(CapturedClassName.MaximumLength, sizeof(NameBuffer)));
 
             /* Get the class name */
             Ret = UserGetClassName(Window->pcls,
-                                   &CapturedClassName,
+                                   &KernelClassName,
                                    Atom,
                                    FALSE);
+
+            if (Ret != 0 && CapturedClassName.Buffer != NULL)
+            {
+                RtlCopyMemory(CapturedClassName.Buffer, NameBuffer, (Ret + 1) * sizeof(WCHAR));
+            }
 
             if (Ret != 0)
             {
@@ -3062,6 +3068,7 @@ NtUserGetClassName (IN HWND hWnd,
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
+            Ret = 0;
             SetLastNtError(_SEH2_GetExceptionCode());
         }
         _SEH2_END;
