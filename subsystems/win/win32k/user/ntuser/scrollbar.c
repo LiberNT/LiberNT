@@ -1346,7 +1346,10 @@ NtUserEnableScrollBar(
    UserEnterExclusive();
 
    if (!(Window = UserGetWindowObject(hWnd)) || UserIsDesktopWindow(Window) || UserIsMessageWindow(Window))
+   {
+      Window = NULL;
       goto Cleanup; // Return FALSE
+   }
 
    UserRefObjectCo(Window, &Ref);
 
@@ -1432,7 +1435,10 @@ NtUserSetScrollInfo(
    UserEnterExclusive();
 
    if(!(Window = UserGetWindowObject(hWnd)) || UserIsDesktopWindow(Window) || UserIsMessageWindow(Window))
+   {
+      Window = NULL;
       goto Cleanup; // Return 0
+   }
 
    UserRefObjectCo(Window, &Ref);
 
