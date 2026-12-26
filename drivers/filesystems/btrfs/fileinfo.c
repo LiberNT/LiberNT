@@ -255,6 +255,24 @@ BtrfsCopyName(
 }
 
 NTSTATUS
+BtrfsTrackLink(
+    _Inout_ PBTRFS_FCB Fcb,
+    _In_ ULONGLONG ParentInode,
+    _In_ PCUNICODE_STRING Name)
+{
+    UNICODE_STRING Copy;
+    NTSTATUS Status;
+
+    Status = BtrfsCopyName(Name, &Copy);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (Fcb->LinkName.Buffer != NULL) ExFreePoolWithTag(Fcb->LinkName.Buffer, TAG_BTRFS);
+    Fcb->LinkName = Copy;
+    Fcb->ParentInode = ParentInode;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 BtrfsMarkDeletePending(
     _In_ PBTRFS_FCB Fcb,
     _In_ PBTRFS_CCB Ccb,
@@ -262,7 +280,6 @@ BtrfsMarkDeletePending(
     _In_ BOOLEAN Delete)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
-    UNICODE_STRING Name, Copy;
     NTSTATUS Status;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Fcb->MainResource));
@@ -297,13 +314,11 @@ BtrfsMarkDeletePending(
         return STATUS_CANNOT_DELETE;
     }
 
-    Status = BtrfsLastComponent(&Ccb->FullName, &Name);
-    if (NT_SUCCESS(Status)) Status = BtrfsCopyName(&Name, &Copy);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (Fcb->LinkName.Buffer != NULL) ExFreePoolWithTag(Fcb->LinkName.Buffer, TAG_BTRFS);
-    Fcb->LinkName = Copy;
-    Fcb->ParentInode = Ccb->ParentInode;
+    /* The link the close-time delete removes is tracked on the FCB from the
+       open onward and follows renames, because other handles of the same file
+       keep their original open-time paths: capturing this handle's path here
+       could resurrect a name the tree no longer has, and the missed unlink
+       then aborts the transaction. */
     Fcb->DeletePending = TRUE;
     FileObject->DeletePending = TRUE;
     return STATUS_SUCCESS;
@@ -482,7 +497,7 @@ BtrfsRenameOrLink(
     PFILE_RENAME_INFORMATION Info = Irp->AssociatedIrp.SystemBuffer;
     PFILE_OBJECT Target = Stack->Parameters.SetFile.FileObject;
     UNICODE_STRING NewName, OldName, DirectoryName, FullName = { 0 };
-    ULONGLONG NewParent;
+    ULONGLONG NewParent, OldParent;
     BOOLEAN Replace, Exists = FALSE, SameInode = FALSE;
     PBTRFS_FCB Victim = NULL;
     BTRFS_INODE_ITEM VictimItem, Item;
@@ -555,8 +570,22 @@ BtrfsRenameOrLink(
         }
     }
 
-    Status = BtrfsLastComponent(&Ccb->FullName, &OldName);
-    if (!NT_SUCCESS(Status)) return Status;
+    /* The old directory entry is indexed by the link the FCB tracks: this
+       handle's open-time path still names the pre-rename link when the file
+       was renamed through another handle, and unlinking that miss aborts the
+       transaction. Fall back to the open-time path only when the file was
+       opened without one (open-by-id). */
+    if (Fcb->LinkName.Buffer != NULL)
+    {
+        OldName = Fcb->LinkName;
+        OldParent = Fcb->ParentInode;
+    }
+    else
+    {
+        Status = BtrfsLastComponent(&Ccb->FullName, &OldName);
+        if (!NT_SUCCESS(Status)) return Status;
+        OldParent = Ccb->ParentInode;
+    }
 
     if (Fcb->Directory && !Link)
     {
@@ -581,8 +610,8 @@ BtrfsRenameOrLink(
     if (Exists && SameInode)
     {
         if (Link) return Replace ? STATUS_SUCCESS : STATUS_OBJECT_NAME_COLLISION;
-        if (NewParent == Ccb->ParentInode && RtlEqualUnicodeString(&NewName, &OldName, FALSE)) return STATUS_SUCCESS;
-        if (!(NewParent == Ccb->ParentInode && RtlEqualUnicodeString(&NewName, &OldName, TRUE)))
+        if (NewParent == OldParent && RtlEqualUnicodeString(&NewName, &OldName, FALSE)) return STATUS_SUCCESS;
+        if (!(NewParent == OldParent && RtlEqualUnicodeString(&NewName, &OldName, TRUE)))
         {
             if (!Replace) return STATUS_OBJECT_NAME_COLLISION;
             Exists = TRUE;
@@ -624,7 +653,7 @@ BtrfsRenameOrLink(
         Status = BtrfsLoadInode(Vcb, &Fcb->Root, Location.ObjectId, &VictimItem);
         if (NT_SUCCESS(Status)) Status = BtrfsDeleteLink(Vcb, &Fcb->Root, NewParent, &NewName, Location.ObjectId, &VictimItem);
     }
-    if (NT_SUCCESS(Status) && !Link) Status = BtrfsUnlinkEntry(Vcb, &Fcb->Root, Ccb->ParentInode, &OldName, Fcb->Inode);
+    if (NT_SUCCESS(Status) && !Link) Status = BtrfsUnlinkEntry(Vcb, &Fcb->Root, OldParent, &OldName, Fcb->Inode);
     if (NT_SUCCESS(Status)) Status = BtrfsLinkEntry(Vcb, &Fcb->Root, NewParent, &NewName, Fcb->Inode, BtrfsFileType(Fcb->InodeItem.Mode));
     if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     if (NT_SUCCESS(Status))
@@ -678,6 +707,9 @@ BtrfsRenameOrLink(
     Ccb->AllocatedName = FullName.Buffer;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
+    /* The FCB tracks the link the file is reachable by, for the close-time
+       delete: every other open handle still carries the pre-rename path. */
+    BtrfsTrackLink(Fcb, NewParent, &NewName);
     Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~FILE_ATTRIBUTE_ARCHIVE) |
                       (Fcb->Attributes & FILE_ATTRIBUTE_ARCHIVE);
     return STATUS_SUCCESS;

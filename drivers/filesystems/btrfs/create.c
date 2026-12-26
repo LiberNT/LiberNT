@@ -478,6 +478,17 @@ BtrfsCreateWorker(
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
     if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
+    /* The close-time delete resolves the file through the FCB's tracked link,
+       which renames keep current: seed it from this open unless an earlier
+       open already did. Writers already hold the main resource. */
+    if (!Fcb->Volume && Fcb->LinkName.Buffer == NULL && LastName.Length != 0)
+    {
+        if (!WriterLocked) ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        if (Fcb->LinkName.Buffer == NULL)
+            BtrfsTrackLink(Fcb, ParentInode, &LastName);
+        if (!WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
+    }
+
     Ccb->ParentInode = ParentInode;
     Ccb->ParentRootId = ParentRootId;
     Ccb->DeleteOnClose = BooleanFlagOn(Options, FILE_DELETE_ON_CLOSE);
