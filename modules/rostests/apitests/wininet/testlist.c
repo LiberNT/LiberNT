@@ -9,6 +9,7 @@ extern void func_KeepAliveQuery(void);
 extern void func_MiscExports(void);
 extern void func_PasswordDialog(void);
 extern void func_ProxyTunnel(void);
+extern void func_StatusCodeSize(void);
 extern void func_UrlCacheSyncTime(void);
 const struct test winetest_testlist[] =
 {
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "MiscExports", func_MiscExports },
     { "PasswordDialog", func_PasswordDialog },
     { "ProxyTunnel", func_ProxyTunnel },
+    { "StatusCodeSize", func_StatusCodeSize },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
     { 0, 0 }
 };
