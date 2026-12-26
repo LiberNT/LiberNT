@@ -212,7 +212,7 @@ jobs:
       with:
         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
         organization-id: f185561b-ee66-4213-8c8b-b9501e59785f
-        project-slug: LiberNT
+        project-slug: LongOs
         signing-policy-slug: test-signing
         artifact-configuration-slug: initial
         github-artifact-id: ${{steps.unsigned.outputs.artifact-id}}
@@ -286,21 +286,21 @@ jobs:
 
     - name: Name the CD image
       if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}
-      run: ln -f ${{steps.configure.outputs.outdir}}/LiberNT.iso ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
+      run: ln -f ${{steps.configure.outputs.outdir}}/LiberNT.iso ${{steps.configure.outputs.outdir}}/LongOs-${{steps.images.outputs.tag}}.iso
 
     - name: Upload the CD image
       if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
-        path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
+        path: ${{steps.configure.outputs.outdir}}/LongOs-${{steps.images.outputs.tag}}.iso
         archive: false
 
     # The CI server tests the Debug disk image of every architecture; the website's browser demo runs the i386 Release one
-    - name: Upload LiberNT.img
+    - name: Upload LongOs disk image
       if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug' || matrix.arch == 'i386') && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
-        name: LiberNT-img-${{steps.images.outputs.tag}}
+        name: LongOs-img-${{steps.images.outputs.tag}}
         path: ${{steps.configure.outputs.outdir}}/LiberNT.img
 
     - name: Check build dependencies
@@ -441,7 +441,7 @@ jobs:
       if: ${{ matrix.arch == 'amd64' }}
       shell: bash
       run: |
-        ISO=${{steps.configure.outputs.outdir}}/LiberNT-msvc-${{matrix.arch}}-${GITHUB_SHA::11}.iso
+        ISO=${{steps.configure.outputs.outdir}}/LongOs-msvc-${{matrix.arch}}-${GITHUB_SHA::11}.iso
         mv ${{steps.configure.outputs.outdir}}/LiberNT.iso "$ISO"
         echo "path=$ISO" >> "$GITHUB_OUTPUT"
 
