@@ -20,6 +20,24 @@ DEBUG_CHANNEL(kernel32file);
 /* FUNCTIONS ****************************************************************/
 
 
+static ULONG
+BasepGetReadAlignment(
+    HANDLE FileHandleSource)
+{
+    FILE_FS_SIZE_INFORMATION SizeInformation;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtQueryVolumeInformationFile(FileHandleSource,
+                                          &IoStatusBlock,
+                                          &SizeInformation,
+                                          sizeof(SizeInformation),
+                                          FileFsSizeInformation);
+    if (!NT_SUCCESS(Status) || SizeInformation.BytesPerSector == 0)
+        return PAGE_SIZE;
+    return SizeInformation.BytesPerSector;
+}
+
 static NTSTATUS
 CopyLoop (
     HANDLE			FileHandleSource,
@@ -28,7 +46,8 @@ CopyLoop (
     LPPROGRESS_ROUTINE	lpProgressRoutine,
     LPVOID			lpData,
     BOOL			*pbCancel,
-    BOOL                 *KeepDest
+    BOOL                 *KeepDest,
+    ULONG                ReadAlignment
 )
 {
     NTSTATUS errCode;
@@ -39,6 +58,7 @@ CopyLoop (
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
     DWORD ProgressResult;
+    BOOL SourceEnded = FALSE;
     ULONG BytesToRead;
     BOOL EndOfFileFound;
 
@@ -104,7 +124,7 @@ CopyLoop (
             }
             if (NT_SUCCESS(errCode))
             {
-                if (BytesCopied.QuadPart >= SourceFileSize.QuadPart)
+                if (SourceEnded || BytesCopied.QuadPart >= SourceFileSize.QuadPart)
                 {
                     EndOfFileFound = TRUE;
                     break;
@@ -112,6 +132,9 @@ CopyLoop (
                 BytesToRead = (ULONG)RegionSize;
                 if (SourceFileSize.QuadPart - BytesCopied.QuadPart < (LONGLONG)RegionSize)
                     BytesToRead = (ULONG)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+                /* an unbuffered handle takes whole sectors only */
+                BytesToRead = (BytesToRead + ReadAlignment - 1) / ReadAlignment * ReadAlignment;
+                ASSERT(BytesToRead <= RegionSize);
 
                 errCode = NtReadFile(FileHandleSource,
                                      NULL,
@@ -128,6 +151,12 @@ CopyLoop (
                 if (NT_SUCCESS(errCode) && IoStatusBlock.Information == 0)
                 {
                     errCode = STATUS_END_OF_FILE;
+                }
+                if (NT_SUCCESS(errCode) && ReadAlignment > 1)
+                {
+                    SourceEnded = IoStatusBlock.Information % ReadAlignment != 0;
+                    if ((LONGLONG)IoStatusBlock.Information > SourceFileSize.QuadPart - BytesCopied.QuadPart)
+                        IoStatusBlock.Information = (ULONG_PTR)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
                 }
                 if (NT_SUCCESS(errCode) && (NULL == pbCancel || ! *pbCancel))
                 {
@@ -419,7 +448,8 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                                        lpProgressRoutine,
                                        lpData,
                                        pbCancel,
-                                       &KeepDestOnError);
+                                       &KeepDestOnError,
+                                       (dwCopyFlags & COPY_FILE_NO_BUFFERING) ? BasepGetReadAlignment(FileHandleSource) : 1);
                     if (!NT_SUCCESS(errCode))
                     {
                         BaseSetLastNTError(errCode);
