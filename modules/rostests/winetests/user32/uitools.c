@@ -70,6 +70,26 @@ static void test_SubtractRect(void)
     RECT rectr;
     BOOL result;
 
+#ifdef __LIBERNT__
+    static const RECT empty[] = {{4, 4, 4, 9}, {7, 5, 3, 8}, {-3, 4, -1, 4}, {1, 9, 3, 5}};
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAY_SIZE(empty); ++i)
+    {
+        for (j = 0; j < 3; ++j)
+        {
+            RECT *out = j == 0 ? &rect1 : j == 1 ? &rect2 : &rectr;
+            rect1 = empty[i];
+            SetRect(&rect2, 0, 0, 8, 6);
+            SetRect(&rectr, 1, 2, 3, 4);
+            result = SubtractRect(out, &rect1, &rect2);
+            ok(!result, "Empty source %u, destination %u returned TRUE\n", i, j);
+            ok(EqualRect(out, &empty[i]), "Empty source %u, destination %u returned %s\n",
+               i, j, wine_dbgstr_rect(out));
+        }
+    }
+#endif
+
     /* source rectangles don't intersect */
     SetRect(&rect1, 50, 50, 150, 100);
     SetRect(&rect2, 250, 200, 1500, 1000);
