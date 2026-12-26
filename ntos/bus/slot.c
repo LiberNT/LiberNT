@@ -10,6 +10,7 @@
 #include "port.h"
 
 #define SLOT_COMMAND_MS 1000
+#define SLOT_POWER_OFF_MS 1000
 #define SLOT_LINK_MS 1000
 #define SLOT_POLL_MS 10
 #define SLOT_SETTLE_MS 100
@@ -208,15 +209,15 @@ LbpCommandDone(BUS_PME_PORT *Port)
 }
 
 static BOOLEAN
-LbpSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink)
+LbpIssueSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink, PBOOLEAN FinishIndicator)
 {
     PBUS_DEVICE Device = Port->Device;
     ULONG Offset = Device->Messages.Root + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, SlotControl);
     PCI_EXPRESS_SLOT_CONTROL_REGISTER Control;
     KIRQL Irql;
     USHORT Old;
-    ULONG I;
-    BOOLEAN Done;
+    ULONG Elapsed;
+    BOOLEAN Done, PoweringOff = FALSE;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
@@ -227,6 +228,7 @@ LbpSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink)
         return FALSE;
     }
     Old = Control.AsUSHORT;
+    *FinishIndicator = FALSE;
     Control.HotPlugInterruptEnable = Enable;
     Control.AttentionButtonEnable = Enable && Port->Caps.AttentionButtonPresent;
     Control.PowerFaultDetectEnable = Enable && Port->Caps.PowerControllerPresent;
@@ -237,9 +239,17 @@ LbpSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink)
     if (Enable)
     {
         if (Port->Caps.PowerControllerPresent)
+        {
+            PoweringOff = !On && Control.PowerControllerControl == PowerOn;
             Control.PowerControllerControl = On ? PowerOn : PowerOff;
+        }
         if (Port->Caps.PowerIndicatorPresent)
-            Control.PowerIndicatorControl = Blink ? IndicatorBlink : On ? IndicatorOn : IndicatorOff;
+        {
+            if (PoweringOff)
+                *FinishIndicator = TRUE;
+            else
+                Control.PowerIndicatorControl = Blink ? IndicatorBlink : On ? IndicatorOn : IndicatorOff;
+        }
         if (Port->Caps.AttentionIndicatorPresent)
             Control.AttentionIndicatorControl = Port->Fault ? IndicatorOn : IndicatorOff;
     }
@@ -254,27 +264,44 @@ LbpSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink)
     }
     Done = LbpCommandDone(Port);
     LbpUnlockPme(Irql);
-    for (I = 0; !Done && I < SLOT_COMMAND_MS / SLOT_POLL_MS; ++I)
+    for (Elapsed = 0; !Done && Elapsed < SLOT_COMMAND_MS; Elapsed += SLOT_POLL_MS)
     {
         LbpWaitForFunction(SLOT_POLL_MS);
         Irql = LbpLockPme();
         Done = LbpCommandDone(Port);
         LbpUnlockPme(Irql);
     }
+    /* PCIe 6.7.1.8 requires a second before indicator-off or another power-on. */
+    if (PoweringOff && Elapsed < SLOT_POWER_OFF_MS)
+        LbpWaitForFunction(SLOT_POWER_OFF_MS - Elapsed);
     if (!Done)
         DPRINT1("PCI: %02lx:%lx slot command did not complete\n", Device->BusNumber, Device->Address);
     return Done;
 }
 
 static BOOLEAN
-LbpLinkActive(BUS_PME_PORT *Port)
+LbpSlotCommand(BUS_PME_PORT *Port, BOOLEAN Enable, BOOLEAN On, BOOLEAN Blink)
+{
+    BOOLEAN FinishIndicator;
+
+    if (!LbpIssueSlotCommand(Port, Enable, On, Blink, &FinishIndicator))
+        return FALSE;
+    if (!FinishIndicator)
+        return TRUE;
+    ASSERT(Enable);
+    ASSERT(!On);
+    return LbpIssueSlotCommand(Port, Enable, On, Blink, &FinishIndicator) && !FinishIndicator;
+}
+
+static BOOLEAN
+LbpLinkStateIs(BUS_PME_PORT *Port, BOOLEAN Active)
 {
     PBUS_DEVICE Device = Port->Device;
     ULONG Offset = Device->Messages.Root + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkStatus);
     PCI_EXPRESS_LINK_STATUS_REGISTER Link;
 
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
-    return LbpConfig(Device, Offset, &Link, sizeof(Link), FALSE) && Link.AsUSHORT != MAXUSHORT && Link.DataLinkLayerActive;
+    return LbpConfig(Device, Offset, &Link, sizeof(Link), FALSE) && Link.AsUSHORT != MAXUSHORT && Link.DataLinkLayerActive == Active;
 }
 
 static BOOLEAN
@@ -285,7 +312,7 @@ LbpWaitForLink(BUS_PME_PORT *Port)
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (Port->ReportsLink)
     {
-        for (I = 0; !LbpLinkActive(Port); ++I)
+        for (I = 0; !LbpLinkStateIs(Port, TRUE); ++I)
         {
             if (I == SLOT_LINK_MS / SLOT_POLL_MS)
                 return FALSE;
@@ -295,7 +322,7 @@ LbpWaitForLink(BUS_PME_PORT *Port)
     else
         LbpWaitForFunction(SLOT_LINK_MS);
     LbpWaitForFunction(SLOT_SETTLE_MS);
-    return !Port->ReportsLink || LbpLinkActive(Port);
+    return !Port->ReportsLink || LbpLinkStateIs(Port, TRUE);
 }
 
 static VOID
@@ -462,6 +489,34 @@ LbpButtonTarget(PBUS_DEVICE Bus)
 }
 
 static BOOLEAN
+LbpLinkLost(BUS_PME_PORT *Port, PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Link;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Bus->Bridge == Port->Device);
+    ASSERT(Port->Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (Bus->QuietOwner || !LbpLinkStateIs(Port, FALSE))
+        return FALSE;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+        BOOLEAN Lost;
+
+        if (Child->Absent || Child->Missing)
+            continue;
+        KeWaitForSingleObject(&Child->Lock, Executive, KernelMode, FALSE, NULL);
+        Lost = Child->PowerLost;
+        KeReleaseMutex(&Child->Lock, FALSE);
+        if (Lost)
+            return FALSE;
+    }
+    /* A child may have finished resuming while we waited for its lock. */
+    return LbpLinkStateIs(Port, FALSE);
+}
+
+static BOOLEAN
 LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PDEVICE_OBJECT *Eject)
 {
     PBUS_DEVICE Device = Port->Device;
@@ -487,7 +542,8 @@ LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PDEVICE_OBJECT *Eject)
     LbpUnlockPme(Irql);
     Present = Status.PresenceDetectState;
     Changed = Events.PresenceDetectChanged || Present != Port->Present;
-    if (Changed || Events.PowerFaultDetected || (Events.DataLinkStateChanged && !Device->SlotBlocked && Port->ReportsLink && !LbpLinkActive(Port)))
+    if (Changed || Events.PowerFaultDetected ||
+        (Events.DataLinkStateChanged && !Device->SlotBlocked && Port->ReportsLink && LbpLinkLost(Port, Bus)))
     {
         LbpCancelButton(Port);
         LbpEmptySlot(Bus);
@@ -539,7 +595,8 @@ LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PDEVICE_OBJECT *Eject)
         if (Online)
             *Eject = LbpButtonTarget(Bus);
     }
-    if (Present && !Online && !Port->Button && !Port->Ejected && !Port->Fault && (Changed || Events.DataLinkStateChanged || Expired))
+    if (Present && !Online && !Port->Button && !Port->Ejected && !Port->Fault &&
+        (Changed || Expired || (Events.DataLinkStateChanged && Port->ReportsLink && LbpLinkStateIs(Port, TRUE))))
     {
         if (!LbpSlotCommand(Port, TRUE, TRUE, FALSE) || !LbpWaitForLink(Port))
             return !IsListEmpty(&Bus->Children);

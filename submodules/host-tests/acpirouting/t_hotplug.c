@@ -12,7 +12,8 @@
 
 static BUS_DEVICE Down;
 static ULONG Changes, Ejects, Commands, Waited, SlotAcks;
-static USHORT Again;
+static USHORT Again, PowerOffControl;
+static ULONG PowerOffTime, IndicatorOffTime;
 static BOOLEAN SuppressCompletion, LateLink, PullDuringSettle, FailAck, ColdCard;
 static BOOLEAN NoLinkReport, CompleteDuringWait, LateEnable;
 static PKTIMER ButtonTimer;
@@ -39,6 +40,13 @@ WriteSlot(ULONG Offset, USHORT Value)
         return FALSE;
     HOST_CHECK(!(SLOT_STATUS & 0x10));
     HOST_CHECK((SLOT_CONTROL & 0x2000) == (Value & 0x2000));
+    if (!(SLOT_CONTROL & 0x400) && (Value & 0x400))
+    {
+        PowerOffControl = Value;
+        PowerOffTime = Waited;
+    }
+    if ((SLOT_CONTROL & 0x300) != 0x300 && (Value & 0x300) == 0x300)
+        IndicatorOffTime = Waited;
     ++Commands;
     SLOT_CONTROL = Value;
     if (!SuppressCompletion)
@@ -129,6 +137,7 @@ MakeSlot(ULONG Type, ULONG Caps, ULONG Messages, BOOLEAN Extended)
         LINK_STATUS = 0x2000;
     }
     Changes = Ejects = Commands = Waited = SlotAcks = 0;
+    PowerOffControl = PowerOffTime = IndicatorOffTime = 0;
     ButtonTimer = NULL;
     SuppressCompletion = LateEnable || (Caps & (1u << 18));
     LbpFindMessages(&Port.Device);
@@ -271,6 +280,112 @@ TestSlotStop(VOID)
 }
 
 static VOID
+TestColdLink(BOOLEAN Pull)
+{
+    PBUS_DEVICE Child = &First.Device;
+    AML_NODE *Resource = Firmware("\\_SB.PWRD");
+    ULONG Before;
+
+    MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
+    LINK_STATUS = 0x2000;
+    ServeSlot(0x48);
+    InsertTailList(&Down.Children, &Child->Link);
+    Child->Node = Firmware("\\_SB.POWR");
+    Child->PowerState = PowerDeviceUnspecified;
+    HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(Resource->PowerUsers == 1);
+    LbpEnableCold(Child, TRUE);
+    HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(!Resource->PowerUsers && Child->PowerLost && Child->Idle.LastTransition == LastDStateTransitionD3cold);
+    HOST_CHECK(Port.Device.PowerState == PowerDeviceD0 && Port.Device.Pme->Active);
+    Before = Commands;
+    LINK_STATUS = 0;
+    ServeSlot(0x100);
+    HOST_CHECK(!Child->Absent && !Port.Device.SlotBlocked && Changes == 1);
+    HOST_CHECK(Commands == Before && !(SLOT_CONTROL & 0x400));
+    if (Pull)
+    {
+        SLOT_STATUS = 0;
+        ServeSlot(0x108);
+        HOST_CHECK(Child->Absent && Port.Device.SlotBlocked && Changes == 2 && (SLOT_CONTROL & 0x400));
+    }
+    else
+    {
+        LINK_STATUS = 0x2000;
+        HOST_CHECK(LbpSetFunctionPower(Child, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+        HOST_CHECK(Resource->PowerUsers == 1 && !Child->PowerLost && !Child->Idle.Saved);
+        ServeSlot(0x100);
+        HOST_CHECK(!Child->Absent && !Port.Device.SlotBlocked && Changes == 1 && Commands == Before);
+    }
+    LbpReleasePower(Child);
+    HOST_CHECK(!Resource->PowerUsers);
+    Stop();
+}
+
+static VOID
+TestLostLink(BOOLEAN Controller)
+{
+    ULONG Before;
+
+    MakeSlot(PciExpressRootPort, Controller ? 0x7b : 0x79, 0, FALSE);
+    LINK_STATUS = 0x2000;
+    ServeSlot(0x48);
+    InsertTailList(&Down.Children, &First.Device.Link);
+    Down.QuietOwner = &First.Device;
+    First.Device.Quiet = TRUE;
+    Before = Commands;
+    LINK_STATUS = 0;
+    ServeSlot(0x100);
+    HOST_CHECK(!First.Device.Absent && !Port.Device.SlotBlocked && Changes == 1 && Commands == Before);
+    LINK_STATUS = 0x2000;
+    First.Device.Quiet = FALSE;
+    Down.QuietOwner = NULL;
+    ServeSlot(0x100);
+    HOST_CHECK(!First.Device.Absent && !Port.Device.SlotBlocked && Changes == 1 && Commands == Before);
+
+    First.Device.Idle.ColdEnabled = TRUE;
+    LINK_STATUS = 0;
+    ServeSlot(0x100);
+    HOST_CHECK(First.Device.Absent && Port.Device.SlotBlocked && Changes == 2);
+    HOST_CHECK((SLOT_CONTROL & 0x300) == 0x300);
+    if (Controller)
+    {
+        HOST_CHECK((PowerOffControl & 0x700) == 0x500);
+        HOST_CHECK(IndicatorOffTime - PowerOffTime == 1000 && Commands == Before + 2);
+        HOST_CHECK(SLOT_CONTROL & 0x400);
+    }
+    else
+        HOST_CHECK(!PowerOffControl && Waited == 100 && Commands == Before + 1);
+    Before = Commands;
+    Waited = 0;
+    ServeSlot(0x100);
+    HOST_CHECK(!Waited && Changes == 2 && Commands == Before && Port.Device.SlotBlocked);
+    HOST_CHECK(!Queued && !Port.Device.Pme->Queued);
+    if (Controller)
+    {
+        HOST_CHECK(SLOT_CONTROL & 0x400);
+        SLOT_STATUS = 0;
+        ServeSlot(8);
+        HOST_CHECK(Changes == 3 && Port.Device.SlotBlocked && (SLOT_CONTROL & 0x400));
+        LINK_STATUS = 0x2000;
+        ServeSlot(0x48);
+        HOST_CHECK(Waited == 100 && Changes == 4 && !(SLOT_CONTROL & 0x400));
+    }
+    else
+    {
+        LINK_STATUS = 0x2000;
+        ServeSlot(0x100);
+        HOST_CHECK(Waited == 100 && Changes == 3);
+    }
+    HOST_CHECK(!Port.Device.SlotBlocked && First.Device.Absent && (SLOT_CONTROL & 0x300) == 0x100);
+    LINK_STATUS = MAXUSHORT;
+    Before = Commands;
+    ServeSlot(0x100);
+    HOST_CHECK(!Port.Device.SlotBlocked && Commands == Before && Changes == (Controller ? 4 : 3));
+    Stop();
+}
+
+static VOID
 TestLink(VOID)
 {
     MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
@@ -404,6 +519,10 @@ TestHotPlug(VOID)
     TestSlotPower();
     TestButton();
     TestSlotStop();
+    TestColdLink(FALSE);
+    TestColdLink(TRUE);
+    TestLostLink(TRUE);
+    TestLostLink(FALSE);
     TestLink();
     TestInterleavings();
 }

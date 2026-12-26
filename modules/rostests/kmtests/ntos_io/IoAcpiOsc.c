@@ -146,7 +146,8 @@ CheckRootControl(UCHAR Mode, BOOLEAN Present)
                             ok(Port->SlotControl.AttentionButtonEnable, "Button enable %x\n", Port->SlotControl.AsUSHORT);
                             ok(Port->SlotControl.CommandCompletedEnable, "Completion enable %x\n", Port->SlotControl.AsUSHORT);
                             ok(Port->SlotStatus.PresenceDetectState == Present, "Presence %x\n", Port->SlotStatus.AsUSHORT);
-                            ok(Port->SlotControl.PowerControllerControl == !Present, "Power %x\n", Port->SlotControl.AsUSHORT);
+                            if (Port->SlotCapabilities.PowerControllerPresent)
+                                ok(Port->SlotControl.PowerControllerControl == !Present, "Power %x\n", Port->SlotControl.AsUSHORT);
                         }
                     }
                 }
