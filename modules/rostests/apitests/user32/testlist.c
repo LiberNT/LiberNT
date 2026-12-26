@@ -293,6 +293,7 @@ extern void func_WindowStationSecurity(void);
 extern void func_WindowPlacementWorkArea(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_WindowProcCallbackFailure(void);
+extern void func_WindowProcRegisters(void);
 extern void func_CallWindowProc(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
@@ -589,6 +590,7 @@ const struct test winetest_testlist[] =
     { "WindowPlacementWorkArea", func_WindowPlacementWorkArea },
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "WindowProcCallbackFailure", func_WindowProcCallbackFailure },
+    { "WindowProcRegisters", func_WindowProcRegisters },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
     { "WndProc", func_WndProc },
