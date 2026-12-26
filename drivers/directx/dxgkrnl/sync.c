@@ -1486,7 +1486,7 @@ DxgkpCpuWaitAdmission(
     UNREFERENCED_PARAMETER(CoreRequest);
     if (Request == NULL || Request->Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (InterlockedCompareExchange(&Request->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Request->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+    if (InterlockedCompareExchange(&Request->Device->Destroying, 0, 0) != 0 || !DxgkDeviceMemoryAvailable(Request->Device))
         return STATUS_DEVICE_REMOVED;
     for (Index = 0; Index < Request->ObjectCount; ++Index)
     {
@@ -3105,7 +3105,7 @@ DxgkpSyncPublishAdmission(
 
     if (Admission == NULL || Admission->Registry == NULL || Admission->Objects == NULL || Admission->ObjectCount == 0)
         return STATUS_INVALID_PARAMETER;
-    if (Admission->PublicCpuSignal && Admission->Device != NULL && (InterlockedCompareExchange(&Admission->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Admission->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE))
+    if (Admission->PublicCpuSignal && Admission->Device != NULL && (InterlockedCompareExchange(&Admission->Device->Destroying, 0, 0) != 0 || !DxgkDeviceMemoryAvailable(Admission->Device)))
         return STATUS_DEVICE_REMOVED;
     for (Index = 0; Index < Admission->ObjectCount; ++Index)
     {
@@ -3180,6 +3180,18 @@ DxgkpSyncPublishDeviceBatch(
     return Status;
 }
 
+/* A fence its device's failure moved to the maximum value stays there: a later signal succeeds without an effect. */
+static BOOLEAN
+DxgkpSyncMovedByFailure(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    ASSERT(SyncObj != NULL);
+    return InterlockedCompareExchange(&SyncObj->TdrAffected, 0, 0) != 0 &&
+           !SyncObj->Flags.NoSignal &&
+           !SyncObj->Flags.NoSignalMaxValueOnTdr &&
+           (UINT64)InterlockedCompareExchange64(&SyncObj->FenceValue, 0, 0) == ~0ull;
+}
+
 /*
  * A batch normally names objects of one device.  A context or CPU signal
  * through an opened view also names objects created on other devices of the
@@ -3209,7 +3221,7 @@ DxgkSyncPublishFenceBatch(
         if (Objects[Index] == NULL || DxgkpSyncAdapterOf(Objects[Index]) == NULL ||
             DxgkpSyncAdapterOf(Objects[Index]) != DxgkpSyncAdapterOf(Objects[0]))
             return STATUS_INVALID_PARAMETER;
-        Published[Index] = FALSE;
+        Published[Index] = DxgkpSyncMovedByFailure(Objects[Index]);
     }
     for (First = 0; First < ObjectCount; ++First)
     {
@@ -3263,6 +3275,12 @@ DxgkpSyncObjectPublishRetiredFence(
     return Result;
 }
 
+static NTSTATUS
+NTAPI
+DxgkpFenceWaitAdmission(
+    _In_ PDXGK_SYNC_WAIT_CORE_REQUEST CoreRequest,
+    _In_opt_ PVOID Context);
+
 VOID
 NTAPI
 DxgkTdrResetDeviceSynchronizationObjects(
@@ -3299,7 +3317,8 @@ DxgkTdrResetDeviceSynchronizationObjects(
                 KeSetEvent(SyncObj->CpuNotificationEvent, IO_NO_INCREMENT, FALSE);
         }
     }
-    DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    /* A program's waits stay: it can still signal the fences that kept their value. */
+    DxgkSyncWaitCoreCancelAdmitted(&Device->SyncWaitRegistry, DxgkpFenceWaitAdmission, STATUS_DEVICE_REMOVED);
     ExReleaseFastMutex(&Device->DeviceMutex);
     DxgkContextOrderWakeDevice(Device);
 }
@@ -3680,7 +3699,6 @@ DxgkSyncObjectCpuWaitBatch(
         Request->Targets[Index].FenceValue = &Request->Objects[Index]->FenceValue;
         Request->Targets[Index].TargetValue = FenceValues[Index];
     }
-    /* The fences of a lost device read the maximum value: a wait they satisfy succeeds, only a wait that would block is refused. */
     if (DxgkpCpuWaitReached(Request, WaitAny))
     {
         if (Request->EventObjectReferenced)

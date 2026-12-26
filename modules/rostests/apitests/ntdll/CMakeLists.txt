@@ -88,6 +88,7 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
@@ -275,6 +276,7 @@ list(APPEND SOURCE
     RtlDoesFileExists.c
     RtlDosApplyFileIsolationRedirection_Ustr.c
     RtlDosPathNameToNtPathName_U.c
+    RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
     RtlExitUserProcess.c
@@ -295,6 +297,7 @@ list(APPEND SOURCE
     RtlHeapApis.c
     RtlGetProductInfo.c
     RtlGetThreadErrorMode.c
+    RtlSetSearchPathMode.c
     RtlPlaceholderCompatibilityMode.c
     RtlGetUnloadEventTrace.c
     RtlTryAcquirePebLock.c

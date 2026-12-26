@@ -111,10 +111,10 @@ int main(void)
     /* Win + Space toggles forward and suppresses Start menu */
     ToggleCount = 0;
     StartMenuCount = 0;
-    co_UserProcessHotKeys(VK_LWIN, TRUE, MOD_WIN);
-    Consumed = co_UserProcessHotKeys(VK_SPACE, TRUE, MOD_WIN);
-    co_UserProcessHotKeys(VK_SPACE, FALSE, MOD_WIN);
-    co_UserProcessHotKeys(VK_LWIN, FALSE, 0);
+    co_UserProcessHotKeys(VK_LWIN, TRUE, FALSE, MOD_WIN);
+    Consumed = co_UserProcessHotKeys(VK_SPACE, TRUE, FALSE, MOD_WIN);
+    co_UserProcessHotKeys(VK_SPACE, FALSE, FALSE, MOD_WIN);
+    co_UserProcessHotKeys(VK_LWIN, FALSE, FALSE, 0);
     HOST_CHECK_MSG(Consumed, "Win+Space was not consumed");
     HOST_CHECK_MSG(ToggleCount == 1 && LastToggleDirection == INPUTLANGCHANGE_FORWARD &&
                    LastToggleFilter == KeyboardLayoutAnyLanguage && LastToggleQueue == gpqForeground,
@@ -124,12 +124,12 @@ int main(void)
     /* Win + Shift + Space toggles backward and suppresses Start menu */
     ToggleCount = 0;
     StartMenuCount = 0;
-    co_UserProcessHotKeys(VK_LWIN, TRUE, MOD_WIN);
-    co_UserProcessHotKeys(VK_SHIFT, TRUE, MOD_WIN | MOD_SHIFT);
-    Consumed = co_UserProcessHotKeys(VK_SPACE, TRUE, MOD_WIN | MOD_SHIFT);
-    co_UserProcessHotKeys(VK_SPACE, FALSE, MOD_WIN | MOD_SHIFT);
-    co_UserProcessHotKeys(VK_SHIFT, FALSE, MOD_WIN);
-    co_UserProcessHotKeys(VK_LWIN, FALSE, 0);
+    co_UserProcessHotKeys(VK_LWIN, TRUE, FALSE, MOD_WIN);
+    co_UserProcessHotKeys(VK_SHIFT, TRUE, FALSE, MOD_WIN | MOD_SHIFT);
+    Consumed = co_UserProcessHotKeys(VK_SPACE, TRUE, FALSE, MOD_WIN | MOD_SHIFT);
+    co_UserProcessHotKeys(VK_SPACE, FALSE, FALSE, MOD_WIN | MOD_SHIFT);
+    co_UserProcessHotKeys(VK_SHIFT, FALSE, FALSE, MOD_WIN);
+    co_UserProcessHotKeys(VK_LWIN, FALSE, FALSE, 0);
     HOST_CHECK_MSG(Consumed, "Win+Shift+Space was not consumed");
     HOST_CHECK_MSG(ToggleCount == 1 && LastToggleDirection == INPUTLANGCHANGE_BACKWARD &&
                    LastToggleFilter == KeyboardLayoutAnyLanguage && LastToggleQueue == gpqForeground,

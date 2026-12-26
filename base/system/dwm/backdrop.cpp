@@ -147,10 +147,8 @@ ResolveSolidFallbackColor(const DWM_WIN *Window)
 }
 
 static BOOL
-EnsureWallpaperBlurReady(void)
+EnsureWallpaperBlurReady(LONG CanvasW, LONG CanvasH)
 {
-    LONG CanvasW = DwmGpuInternalCanvasWidth();
-    LONG CanvasH = DwmGpuInternalCanvasHeight();
     const DwmGpuTexture *Wallpaper = DwmGpuInternalWallpaper();
 
     if (CanvasW <= 0 || CanvasH <= 0)
@@ -300,8 +298,15 @@ static BOOL
 MaterialCapture(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, const RECTL *BlurRects,
                 LONG OriginX, LONG OriginY, DwmGpuBlurResult *Out)
 {
-    RECT Capture;
+    RECT Capture, Scene;
 
+    if (DwmGpuInternalReadScene(&Scene))
+    {
+        if (!DwmGpuInternalShownBackdrop(Window->SurfaceId, Out))
+            return FALSE;
+        OffsetRect(&Out->Bounds, Scene.left, Scene.top);
+        return TRUE;
+    }
     if (g_Backdrop.PendingValid && g_Backdrop.PendingSurfaceId == Window->SurfaceId &&
         g_Backdrop.PendingCapture.Texture != NULL)
     {
@@ -407,8 +412,14 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
                           MaterialR - MaterialL, MaterialB - MaterialT, WinAlpha, CornerRadius);
 
     ID3D11ShaderResourceView *BackdropSrv = NULL;
+    DwmGpuBlurResult Shown;
+    RECT Scene;
+    BOOL Reading = DwmGpuInternalReadScene(&Scene);
 
-    if (DwmGpuInternalCapturingSnapshot())
+    if (Reading ? Plan.Effect == DwmBackdropEffectBlurBehind ||
+                      (Plan.Effect == DwmBackdropEffectGaussianAcrylic &&
+                       !DwmGpuInternalShownBackdrop(Window->SurfaceId, &Shown))
+                : DwmGpuInternalCapturingSnapshot())
     {
         if (Plan.Effect == DwmBackdropEffectBlurBehind)
             return TRUE;
@@ -420,20 +431,21 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     }
     else if (Plan.Effect == DwmBackdropEffectMica || Plan.Effect == DwmBackdropEffectMicaAlt)
     {
-        if (!EnsureWallpaperBlurReady())
+        LONG CanvasW = max(1L, Reading ? Scene.right - Scene.left : DwmGpuInternalCanvasWidth());
+        LONG CanvasH = max(1L, Reading ? Scene.bottom - Scene.top : DwmGpuInternalCanvasHeight());
+
+        if (!EnsureWallpaperBlurReady(CanvasW, CanvasH))
         {
             SetBrushColor(Data.Brush, ResolveSolidFallbackColor(Window), 1.0f);
         }
         else
         {
-            LONG CanvasW = max(1L, DwmGpuInternalCanvasWidth());
-            LONG CanvasH = max(1L, DwmGpuInternalCanvasHeight());
             BOOL Dark = IsBackdropDark(Window);
             COLORREF Tint = ResolveSolidFallbackColor(Window);
             /* FIXME: Mica Alt reuses the Mica tint opacities; its own defaults are not pinned. */
             FLOAT TintAlpha = Dark ? 0.8f : 0.5f;
-            Data.CaptureRect[0] = 0.0f;
-            Data.CaptureRect[1] = 0.0f;
+            Data.CaptureRect[0] = Reading ? (FLOAT)Scene.left : 0.0f;
+            Data.CaptureRect[1] = Reading ? (FLOAT)Scene.top : 0.0f;
             Data.CaptureRect[2] = 1.0f / (FLOAT)CanvasW;
             Data.CaptureRect[3] = 1.0f / (FLOAT)CanvasH;
             Data.Extra[0] = 1.0f;

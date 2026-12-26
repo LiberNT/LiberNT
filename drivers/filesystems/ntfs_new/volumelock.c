@@ -7,6 +7,21 @@
 
 #include "ntfspch.h"
 
+static
+NTSTATUS
+NtfsCheckVolumeLockState(_In_ PVolumeContextBlock VolCB,
+                         _In_ PFileContextBlock FileCB)
+{
+    ASSERT(VolCB->VolumeStateMutex.Owner == KeGetCurrentThread());
+    if (FileCB->CleanupComplete)
+        return STATUS_FILE_CLOSED;
+    if (VolCB->Dismounted || FileCB->VolumeUnlocked)
+        return STATUS_VOLUME_DISMOUNTED;
+    if (VolCB->Dismounting)
+        return STATUS_DEVICE_BUSY;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NtfsLockOrUnlockVolume(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
@@ -17,6 +32,7 @@ NtfsLockOrUnlockVolume(
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
     PVolumeContextBlock VolCB =
         (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+    PVPB NewVpb = NULL;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -29,12 +45,16 @@ NtfsLockOrUnlockVolume(
                                FSRTL_VOLUME_LOCK);
 
         ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-        if (VolCB->Dismounted)
-            Status = STATUS_VOLUME_DISMOUNTED;
-        else if (!NtfsClaimVolumeLock(VolCB, FileObject, 1))
-            Status = STATUS_ACCESS_DENIED;
-        else
-            Status = STATUS_SUCCESS;
+        Status = NtfsCheckVolumeLockState(VolCB, FileCB);
+        if (NT_SUCCESS(Status))
+        {
+            ASSERT(VolCB->UnlockedVolumeHandleCount >= 0);
+            ASSERT(VolCB->UnlockedVolumeHandleCount < ReadAcquire(&VolCB->OpenHandleCount));
+            if (NtfsClaimVolumeLock(VolCB, FileObject, VolCB->UnlockedVolumeHandleCount + 1))
+                VolCB->VolumeLockPending = TRUE;
+            else
+                Status = STATUS_ACCESS_DENIED;
+        }
         ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
         /* FIXME: the startup check runs from the volume it locks; only that volume's mapped images are let through. */
@@ -45,23 +65,33 @@ NtfsLockOrUnlockVolume(
             Status = NtfsFlushVolume(VolCB,
                                      !BooleanFlagOn(VolumeDeviceObject->Vpb->RealDevice->Flags,
                                                     DO_SYSTEM_BOOT_PARTITION));
+
+            ExAcquireFastMutex(&VolCB->VolumeStateMutex);
+            if (NT_SUCCESS(Status))
+                Status = NtfsCheckVolumeLockState(VolCB, FileCB);
+            if (NT_SUCCESS(Status))
+            {
+                ASSERT(VolCB->VolumeLockOwner == FileObject);
+                ASSERT(VolCB->VolumeLockPending);
+                IoAcquireVpbSpinLock(&OldIrql);
+                VolumeDeviceObject->Vpb->Flags |=
+                    VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED;
+                IoReleaseVpbSpinLock(OldIrql);
+                VolCB->VolumeLockPending = FALSE;
+            }
+            else if (VolCB->VolumeLockOwner == FileObject)
+            {
+                NtfsDropVolumeLock(VolCB);
+            }
+            ExReleaseFastMutex(&VolCB->VolumeStateMutex);
         }
 
-        ExAcquireFastMutex(&VolCB->VolumeStateMutex);
         if (NT_SUCCESS(Status))
         {
-            IoAcquireVpbSpinLock(&OldIrql);
-            VolumeDeviceObject->Vpb->Flags |=
-                VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED;
-            IoReleaseVpbSpinLock(OldIrql);
+            NtfsCancelShrink(VolCB, FileObject);
+            NtfsUsnCompleteVolumeReads(VolCB, FileObject, STATUS_VOLUME_DISMOUNTED);
         }
-        else if (VolCB->VolumeLockOwner == FileObject)
-        {
-            NtfsDropVolumeLock(VolCB);
-        }
-        ExReleaseFastMutex(&VolCB->VolumeStateMutex);
-
-        if (!NT_SUCCESS(Status))
+        else
         {
             FsRtlNotifyVolumeEvent(
                 FileObject,
@@ -71,16 +101,25 @@ NtfsLockOrUnlockVolume(
     }
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->VolumeLockOwner != FileObject)
+    if (FileCB->VolumeUnlocked)
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+    }
+    else if (VolCB->VolumeLockOwner != FileObject || VolCB->VolumeLockPending)
     {
         Status = STATUS_NOT_LOCKED;
     }
     else
     {
+        ASSERT(!FileCB->CleanupComplete);
+        ASSERT(VolCB->UnlockedVolumeHandleCount < ReadAcquire(&VolCB->OpenHandleCount));
+        VolCB->UnlockedVolumeHandleCount++;
+        WriteBooleanRelease(&FileCB->VolumeUnlocked, TRUE);
+        NewVpb = NtfsTakeDismountVpb(VolCB, FileCB);
         NtfsDropVolumeLock(VolCB);
         IoAcquireVpbSpinLock(&OldIrql);
         VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
-        if (!VolCB->Dismounted)
+        if (!VolCB->Dismounted || NewVpb)
         {
             VolumeDeviceObject->Vpb->Flags &=
                 ~VPB_DIRECT_WRITES_ALLOWED;
@@ -92,6 +131,8 @@ NtfsLockOrUnlockVolume(
 
     if (NT_SUCCESS(Status))
     {
+        if (NewVpb)
+            NtfsCompleteDismount(VolumeDeviceObject, NewVpb);
         FsRtlNotifyVolumeEvent(FileObject,
                                FSRTL_VOLUME_UNLOCK);
     }

@@ -201,7 +201,7 @@ BEGIN
     IDS_ABOUTTITLE "关于"
 
     IDS_CONSOLEROOT "控制台根节点"
-    IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
+    IDS_OPEN_FAILED "无法打开控制台文件 %s。它可能不存在，可能不是控制台文件，或者可能需要更高版本的控制台。"
 
     IDS_AUTHORMODE "作者模式"
     IDS_USERMODE_FULL "用户模式 - 完全访问"

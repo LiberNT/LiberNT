@@ -55,7 +55,7 @@ RunChild(
     _In_ PCWSTR Mode,
     _Out_ HOST_RUN *Run)
 {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { 0 } } };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { { 0 } } } };
     JOBOBJECT_ASSOCIATE_COMPLETION_PORT Association;
     STARTUPINFOW Startup = { sizeof(Startup) };
     WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];

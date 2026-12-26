@@ -123,6 +123,8 @@ MiProbeAndLockNonpageablePages(
                 MI_ATOMIC_WRITE32(&Db->Pfn[Frame].CacheFlags,
                                   MiArchPteLeafFlags(Pte) & MI_LEAF_CACHE_MASK);
             MiPfnReferenceLocked(Db, (ULONG)Frame);
+            if (WriteAccess)
+                MiSegmentWriteLockFrame(&MiSystem, (ULONG)Frame);
             MiPfnUnlock(Db, (ULONG)Frame, OldIrql);
         }
         Pages[i] = (PFN_NUMBER)Frame;

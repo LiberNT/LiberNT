@@ -492,12 +492,6 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
         WriteNew = FALSE;
     }
 
-    /* If has GUID, it makes one more link */
-    if (HasGuid)
-    {
-        (*SymLinkCount)++;
-    }
-
     if (WriteNew)
     {
         /* Write link */
@@ -524,6 +518,12 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
             *SymLinkCount = 0;
             return STATUS_NOT_FOUND;
         }
+    }
+
+    /* If has GUID, it makes one more link */
+    if (HasGuid)
+    {
+        (*SymLinkCount)++;
     }
 
     /* Not links found? */
@@ -734,12 +734,16 @@ RedirectSavedLink(IN PSAVED_LINK_INFORMATION SavedLinkInformation,
     {
         SymlinkInformation = CONTAINING_RECORD(NextEntry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
 
-        if (!RtlEqualUnicodeString(DosName, &(SymlinkInformation->Name), TRUE))
+        if (RtlEqualUnicodeString(DosName, &(SymlinkInformation->Name), TRUE))
         {
-            /* Delete old link */
+            /* Delete old link and set its new location. Creation is the
+             * completion point: a delete can also fail when the old link is
+             * already gone, while a created link proves the end state. */
             GlobalDeleteSymbolicLink(DosName);
-            /* Set its new location */
-            GlobalCreateSymbolicLink(DosName, NewLink);
+            if (!NT_SUCCESS(GlobalCreateSymbolicLink(DosName, NewLink)))
+            {
+                return FALSE;
+            }
 
             /* And remove it from the list (not valid any more) */
             RemoveEntryList(&(SymlinkInformation->SymbolicLinksListEntry));

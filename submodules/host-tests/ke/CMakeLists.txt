@@ -11,6 +11,7 @@ add_executable(ke_xstate_layout ${XSTATE_TEST_SOURCE})
 add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
 host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
+host_c_test(NAME ke.smp_check SOURCE t_smp_check.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
@@ -83,6 +84,7 @@ host_c_test(NAME kd.unanswered_prompt SOURCE t_kd_unanswered_prompt.c COMPONENT 
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
+host_c_test(NAME inbv.screen_given_up SOURCE t_inbv_screen_given_up.c COMPONENT ntoskrnl)
 host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
@@ -314,3 +316,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
 endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ex/exlocale.c
+    BLOCKS "#define EXP_LOCALE_USER_KEY" "#define EXP_LOCALE_DIGITS"
+    FUNCTIONS ExpOpenLocaleKey ExpReadLocaleValue ExpWriteLocaleValue NtQueryDefaultLocale NtSetDefaultLocale)
+add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
+target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ex.user_locale COMMAND ex_user_locale)

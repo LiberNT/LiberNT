@@ -45,7 +45,7 @@
 #define STATUS_PENDING ((NTSTATUS)0x00000103)
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016)
 #define STATUS_DATA_ERROR ((NTSTATUS)0xC000003E)
-#define STATUS_CONTINUE_COMPLETION ((NTSTATUS)0xC0000024)
+#define STATUS_CONTINUE_COMPLETION STATUS_SUCCESS
 #define STATUS_INVALID_USER_BUFFER ((NTSTATUS)0xC00000E8)
 #define STATUS_CANT_WAIT ((NTSTATUS)0xC00000D8)
 #define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
@@ -144,6 +144,8 @@ using PIO_STACK_LOCATION = IO_STACK_LOCATION*;
 struct IRP
 {
     ULONG Flags;
+    ULONG Completions;
+    bool Pending;
     PMDL MdlAddress;
     void *UserBuffer;
     union { void *SystemBuffer; } AssociatedIrp;
@@ -192,6 +194,7 @@ using PFileContextBlock = FileContextBlock*;
 struct VolumeContextBlock
 {
     BOOLEAN Dismounted;
+    BOOLEAN Dismounting;
     ULONG BytesPerSector;
     PNtfsVolume DiskVolume;
     PDEVICE_OBJECT StorageDevice;
@@ -214,9 +217,35 @@ struct NTFS_DIRECT_IO_MAP
 };
 using PNTFS_DIRECT_IO_MAP = NTFS_DIRECT_IO_MAP*;
 
+enum class ReadChange
+{
+    None,
+    DismountOnAcquire,
+    RangeLockOnAcquire,
+    Stamp,
+    StampByOtherReader,
+    DismountingBeforeStamp,
+    DismountBeforeStamp,
+    DismountBeforeMap,
+    DismountAfterPost,
+    SizeNotWritten
+};
+
+static BOOLEAN *PendingStamp;
+static BOOLEAN *ChangeOnAcquire;
+static BOOLEAN *ChangeOnMetadata;
+static BOOLEAN RangeLocked;
+static int TimestampCalls;
+static int RefreshCalls;
 static int CopyReadCalls;
 static int GetAttributeCalls;
 static NTSTATUS DurableStatus = STATUS_SUCCESS;
+static int PersistSizeCalls;
+static NTSTATUS PersistSizeStatus = STATUS_SUCCESS;
+static PDEVICE_OBJECT WorkDevice;
+static PIO_WORKITEM_ROUTINE WorkRoutine;
+static PVOID WorkContext;
+static PIO_WORKITEM WorkItem;
 static FileRecordHeader RecordHeader = {};
 static Attribute DataAttribute = {};
 static PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
@@ -240,17 +269,32 @@ static FSRTL_ADVANCED_FCB_HEADER *NtfsGetCommonFcbHeader(PFileContextBlock FileC
 static PERESOURCE NtfsGetMainResource(PFileContextBlock FileCB) { return &FileCB->StreamCB->MainResource; }
 static PERESOURCE NtfsGetPagingIoResource(PFileContextBlock FileCB) { return &FileCB->StreamCB->PagingIoResource; }
 static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Source) { return *Source; }
-static void NtfsAcquireMetadata(PVolumeContextBlock) {}
+[[maybe_unused]] static void WriteBooleanRelease(BOOLEAN volatile *Target, BOOLEAN Value) { *Target = Value; }
+static void ChangeState(BOOLEAN *&Flag)
+{
+    if (Flag)
+    {
+        *Flag = TRUE;
+        Flag = nullptr;
+    }
+}
+static void NtfsAcquireMetadata(PVolumeContextBlock) { ChangeState(ChangeOnMetadata); }
 static void NtfsReleaseMetadata(PVolumeContextBlock) {}
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
 static BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN)
 {
+    ChangeState(ChangeOnAcquire);
     ++Resource->Acquisitions;
     return TRUE;
 }
 static BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN)
 {
+    if (PendingStamp)
+    {
+        *PendingStamp = FALSE;
+        PendingStamp = nullptr;
+    }
     ++Resource->Acquisitions;
     return TRUE;
 }
@@ -293,17 +337,42 @@ static void *MmGetMdlVirtualAddress(PMDL Mdl) { return Mdl ? Mdl->VirtualAddress
 static PUCHAR MmGetSystemAddressForMdlSafe(PMDL Mdl, int) { return static_cast<PUCHAR>(MmGetMdlVirtualAddress(Mdl)); }
 static void MmProbeAndLockPages(PMDL, int, LOCK_OPERATION) {}
 static void MmPrepareMdlForReuse(PMDL) {}
-static PIO_WORKITEM IoAllocateWorkItem(PDEVICE_OBJECT) { return static_cast<PIO_WORKITEM>(std::malloc(1)); }
-static void IoFreeWorkItem(PIO_WORKITEM Item) { std::free(Item); }
-static void IoQueueWorkItem(PIO_WORKITEM, PIO_WORKITEM_ROUTINE, int, void*) {}
-static void IoMarkIrpPending(PIRP) {}
-static BOOLEAN IoIsOperationSynchronous(PIRP) { return FALSE; }
-static void IoCompleteRequest(PIRP Irp, int) { ++Irp->Flags; }
+static PIO_WORKITEM IoAllocateWorkItem(PDEVICE_OBJECT Device)
+{
+    WorkDevice = Device;
+    return std::malloc(1);
+}
+static void IoFreeWorkItem(PIO_WORKITEM Item)
+{
+    std::free(Item);
+    WorkItem = nullptr;
+    WorkDevice = nullptr;
+    WorkContext = nullptr;
+    WorkRoutine = nullptr;
+}
+static void IoQueueWorkItem(PIO_WORKITEM Item, PIO_WORKITEM_ROUTINE Routine, int, void *Context)
+{
+    WorkItem = Item;
+    WorkRoutine = Routine;
+    WorkContext = Context;
+}
+static void IoMarkIrpPending(PIRP Irp) { Irp->Pending = true; }
+static BOOLEAN IoIsOperationSynchronous(PIRP Irp) { return BooleanFlagOn(Irp->Current.FileObject->Flags, FO_SYNCHRONOUS_IO) != 0; }
+static void IoCompleteRequest(PIRP Irp, int)
+{
+    ++Irp->Completions;
+    while (Irp->MdlAddress)
+    {
+        PMDL Mdl = Irp->MdlAddress;
+        Irp->MdlAddress = Mdl->Next;
+        IoFreeMdl(Mdl);
+    }
+}
 static void InterlockedOr(volatile LONG *Target, LONG Value) { *Target |= Value; }
 static void InterlockedIncrement(volatile LONG *Target) { ++*Target; }
 static BOOLEAN FsRtlIsNtstatusExpected(NTSTATUS) { return TRUE; }
 static NTSTATUS _SEH2_GetExceptionCode() { return STATUS_SUCCESS; }
-static BOOLEAN FsRtlCheckLockForReadAccess(PFILE_LOCK, PIRP) { return TRUE; }
+static BOOLEAN FsRtlCheckLockForReadAccess(PFILE_LOCK, PIRP) { return !RangeLocked; }
 static void RtlZeroMemory(void *Buffer, SIZE_T Length) { std::memset(Buffer, 0, Length); }
 static void RtlCopyMemory(void *Dest, const void *Source, SIZE_T Length) { std::memcpy(Dest, Source, Length); }
 static void CcInitializeCacheMap(PFILE_OBJECT, PCC_FILE_SIZES, BOOLEAN, CACHE_MANAGER_CALLBACKS*, void*) {}
@@ -320,7 +389,16 @@ static BOOLEAN CcCopyRead(PFILE_OBJECT, PLARGE_INTEGER, ULONG Length, BOOLEAN, v
     IoStatus->Information = Length;
     return TRUE;
 }
-static NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
+static NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock, PFileContextBlock)
+{
+    ++RefreshCalls;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN)
+{
+    ++PersistSizeCalls;
+    return PersistSizeStatus;
+}
 static NTSTATUS NtfsForwardVolumeIo(PVolumeContextBlock, PFileContextBlock, PIRP, BOOLEAN) { return STATUS_INVALID_DEVICE_REQUEST; }
 static BOOLEAN NtfsPagingFileIo(PVolumeContextBlock, PFileContextBlock, PIRP, BOOLEAN, NTSTATUS*) { return FALSE; }
 static NTSTATUS NtfsDiskFlushRangeKm(PDEVICE_OBJECT, ULONGLONG, ULONG) { return STATUS_SUCCESS; }
@@ -362,22 +440,26 @@ extern "C" NTSTATUS NtfsFileRecordCopyData(PNtfsFileRecord, AttributeType, PWSTR
 }
 extern "C" NTSTATUS NtfsFileRecordUpdateAutomaticTimestamps(PNtfsFileRecord, UINT32)
 {
+    ++TimestampCalls;
     return STATUS_SUCCESS;
 }
 
 #include "../read.c"
+
+static int Failures;
 
 static void Check(bool Condition, const char *Message)
 {
     if (!Condition)
     {
         std::fprintf(stderr, "%s\n", Message);
-        std::exit(1);
+        ++Failures;
     }
 }
 
 static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR ExpectedInformation,
-                    BOOLEAN Dismounted = FALSE)
+                    BOOLEAN Dismounted = FALSE, ULONG Length = 4, ULONG Offset = 0,
+                    ReadChange Change = ReadChange::None)
 {
     VolumeContextBlock Volume = {};
     DEVICE_OBJECT Storage = {};
@@ -386,7 +468,7 @@ static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR Ex
     FileContextBlock File = {};
     FILE_OBJECT Object = {};
     IRP Irp = {};
-    UCHAR Buffer[4] = {};
+    UCHAR Buffer[8] = {};
     int RecordOwner = 0;
 
     CopyReadCalls = 0;
@@ -403,27 +485,77 @@ static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR Ex
     File.StreamCB = &Stream;
     Object.FsContext = &Stream;
     Object.FsContext2 = &File;
+    Object.Flags = FO_SYNCHRONOUS_IO;
+    Object.CurrentByteOffset.QuadPart = 3;
     Object.SectionObjectPointer = &Stream.SectionObjectPointers;
     Object.PrivateCacheMap = &Object;
     Irp.AssociatedIrp.SystemBuffer = Buffer;
     Irp.Current.FileObject = &Object;
     Irp.Current.MajorFunction = IRP_MJ_READ;
     Irp.Current.MinorFunction = IRP_MN_NORMAL;
-    Irp.Current.Parameters.Read.Length = sizeof(Buffer);
-    Irp.Current.Parameters.Read.ByteOffset.QuadPart = 0;
+    Irp.Current.Parameters.Read.Length = Length;
+    Irp.Current.Parameters.Read.ByteOffset.QuadPart = Offset;
+
+    RangeLocked = FALSE;
+    TimestampCalls = RefreshCalls = 0;
+    if (Change == ReadChange::DismountOnAcquire)
+        ChangeOnAcquire = &Volume.Dismounted;
+    if (Change == ReadChange::RangeLockOnAcquire)
+        ChangeOnAcquire = &RangeLocked;
+    if (Change == ReadChange::DismountingBeforeStamp)
+        ChangeOnMetadata = &Volume.Dismounting;
+    if (Change == ReadChange::DismountBeforeStamp)
+        ChangeOnMetadata = &Volume.Dismounted;
+    if (Change == ReadChange::StampByOtherReader)
+        PendingStamp = &File.LastAccessStampPending;
+    File.LastAccessStampPending = ChangeOnMetadata || PendingStamp || Change == ReadChange::Stamp;
 
     const NTSTATUS Status = NtfsFsdRead(&Device, &Irp);
+    Check(!ChangeOnAcquire && !ChangeOnMetadata, "cached read did not reach the transition");
+    ChangeOnAcquire = ChangeOnMetadata = nullptr;
+    RangeLocked = FALSE;
+    if (Change == ReadChange::DismountBeforeStamp || Change == ReadChange::DismountingBeforeStamp)
+        Check(!TimestampCalls && !RefreshCalls, "read stamped the file during dismount");
+    if (Change == ReadChange::StampByOtherReader)
+    {
+        Check(!PendingStamp && !TimestampCalls && !RefreshCalls, "duplicate access stamp after another reader");
+        PendingStamp = nullptr;
+    }
+    if (Change == ReadChange::DismountingBeforeStamp)
+        Check(File.LastAccessStampPending, "dismount in progress lost the pending stamp");
+    if (Change == ReadChange::Stamp)
+        Check(TimestampCalls == 1 && RefreshCalls == 1 && !File.LastAccessStampPending, "missing access stamp");
     Check(CopyReadCalls == ExpectedCopyCalls,
           "cached read dispatch uses the warm cache incorrectly");
     Check(Status == ExpectedStatus && Irp.IoStatus.Status == ExpectedStatus,
           "cached read dispatch returns the wrong status");
     Check(Irp.IoStatus.Information == ExpectedInformation,
           "cached read dispatch returns the wrong byte count");
+    Check(Irp.Completions == 1 && !Irp.MdlAddress,
+          "cached read did not complete exactly once with its buffers released");
+    Check(Object.CurrentByteOffset.QuadPart == (ExpectedInformation ? Offset + static_cast<LONGLONG>(ExpectedInformation) : 3),
+          "cached read dispatch returns the wrong synchronous file position");
     Check(Stream.MainResource.Acquisitions == 0 && Stream.PagingIoResource.Acquisitions == 0,
           "cached read dispatch leaks its stream resources");
 }
 
-static void RunPoisonedDirectRead()
+static void RunDirectCompletion(NTSTATUS LowerStatus, ULONG Bytes, NTSTATUS ExpectedStatus)
+{
+    ERESOURCE Resource = {};
+    IRP Irp = {};
+    Irp.Current.MajorFunction = IRP_MJ_READ;
+    Irp.Current.Parameters.Read.Length = 512;
+    Irp.IoStatus.Status = LowerStatus;
+    Irp.IoStatus.Information = Bytes;
+    ExAcquireResourceSharedLite(&Resource, TRUE);
+    const NTSTATUS Status = NtfsAsyncDirectReadCompletion(nullptr, &Irp, &Resource);
+    Check(Status == STATUS_SUCCESS, "direct read did not resume completion");
+    Check(Irp.IoStatus.Status == ExpectedStatus, "wrong direct read status");
+    Check(Irp.IoStatus.Information == (NT_SUCCESS(ExpectedStatus) ? Bytes : 0), "wrong direct read size");
+    Check(Resource.Acquisitions == 0, "direct read did not release its stream resource");
+}
+
+static void RunFailedDirectRead(ReadChange Change)
 {
     VolumeContextBlock Volume = {};
     DEVICE_OBJECT Storage = {};
@@ -460,24 +592,90 @@ static void RunPoisonedDirectRead()
     Irp.Current.Parameters.Read.Length = sizeof(Buffer);
     Irp.Current.Parameters.Read.ByteOffset.QuadPart = 0;
 
+    RefreshCalls = 0;
+    PersistSizeCalls = 0;
+    if (Change == ReadChange::SizeNotWritten)
+    {
+        Object.Flags |= FO_SYNCHRONOUS_IO;
+        PersistSizeStatus = STATUS_DATA_ERROR;
+    }
+    if (Change == ReadChange::DismountBeforeMap)
+        ChangeOnMetadata = &Volume.Dismounted;
+    if (Change == ReadChange::DismountOnAcquire)
+        ChangeOnAcquire = &Volume.Dismounted;
     const NTSTATUS Status = NtfsFsdRead(&Device, &Irp);
-    Check(GetAttributeCalls == 0,
-          "poisoned direct read consumes stale retrieval state");
+    if (Change == ReadChange::DismountOnAcquire || Change == ReadChange::DismountBeforeMap)
+    {
+        Check(!ChangeOnAcquire && !ChangeOnMetadata && Volume.Dismounted, "direct read missed the transition");
+        ChangeOnAcquire = ChangeOnMetadata = nullptr;
+        Check(!RefreshCalls && !GetAttributeCalls, "direct read accessed metadata after dismount");
+        Check(!Irp.Pending && Status == STATUS_VOLUME_DISMOUNTED && Irp.IoStatus.Status == Status,
+              "direct read posted after dismount");
+        if (Irp.Pending && WorkRoutine && WorkItem)
+            WorkRoutine(WorkDevice, WorkContext);
+    }
+    else if (Change == ReadChange::DismountAfterPost)
+    {
+        Check(Status == STATUS_PENDING && Irp.Pending && !Irp.Completions && Irp.MdlAddress,
+              "direct read did not stay pending");
+        Check(WorkDevice == &Device && WorkRoutine && WorkContext == &Irp &&
+              WorkItem && WorkItem == Irp.Tail.Overlay.DriverContext[1],
+              "pending read lost its work item");
+        const int Calls = GetAttributeCalls;
+        Volume.Dismounted = TRUE;
+        if (Irp.Pending && WorkItem && WorkRoutine && WorkContext == &Irp)
+            WorkRoutine(WorkDevice, WorkContext);
+        Check(!WorkItem && GetAttributeCalls == Calls && Irp.IoStatus.Status == STATUS_VOLUME_DISMOUNTED,
+              "posted read did not stop on dismount");
+    }
+    else if (Change == ReadChange::SizeNotWritten)
+    {
+        PersistSizeStatus = STATUS_SUCCESS;
+        Check(PersistSizeCalls == 1 && !GetAttributeCalls, "direct read went on without the size on the disk");
+        Check(!Irp.Pending && Status == STATUS_DATA_ERROR && Irp.IoStatus.Status == Status,
+              "direct read lost the error of the size");
+    }
+    else
+    {
+        Check(GetAttributeCalls == 0,
+              "poisoned direct read consumes stale retrieval state");
+        Check(!Irp.Pending && Status == STATUS_FILE_CORRUPT_ERROR && Irp.IoStatus.Status == STATUS_FILE_CORRUPT_ERROR,
+              "poisoned direct read returns the wrong status");
+    }
     Check(CopyReadCalls == 0,
-          "poisoned direct read unexpectedly uses the cache");
-    Check(Status == STATUS_FILE_CORRUPT_ERROR && Irp.IoStatus.Status == STATUS_FILE_CORRUPT_ERROR,
-          "poisoned direct read returns the wrong status");
+          "failed direct read unexpectedly uses the cache");
+    Check(Irp.Completions == 1 && !Irp.IoStatus.Information && !Irp.MdlAddress && !Irp.Tail.Overlay.DriverContext[1],
+          "failed direct read retained its transfer buffer or work item");
     Check(Stream.MainResource.Acquisitions == 0 && Stream.PagingIoResource.Acquisitions == 0,
-          "poisoned direct read leaks its stream resources");
+          "failed direct read leaks its stream resources");
 }
 
 int main()
 {
     RecordHeader.Flags = 0;
     RunRead(STATUS_SUCCESS, 1, 4);
+    RunRead(STATUS_SUCCESS, 0, 0, FALSE, 0, 1);
+    RunRead(STATUS_SUCCESS, 0, 0, FALSE, 0, 6);
+    RunRead(STATUS_SUCCESS, 0, 0, FALSE, 0, 12);
+    RunRead(STATUS_SUCCESS, 1, 4, FALSE, 4, 1);
+    RunRead(STATUS_SUCCESS, 1, 2, FALSE, 4, 6);
+    RunRead(STATUS_END_OF_FILE, 0, 0, FALSE, 4, 12);
     RunRead(STATUS_VOLUME_DISMOUNTED, 0, 0, TRUE);
+    RunRead(STATUS_VOLUME_DISMOUNTED, 0, 0, FALSE, 4, 1, ReadChange::DismountOnAcquire);
+    RunRead(STATUS_FILE_LOCK_CONFLICT, 0, 0, FALSE, 4, 1, ReadChange::RangeLockOnAcquire);
+    RunRead(STATUS_SUCCESS, 1, 4, FALSE, 4, 1, ReadChange::Stamp);
+    RunRead(STATUS_SUCCESS, 1, 4, FALSE, 4, 1, ReadChange::StampByOtherReader);
+    RunRead(STATUS_SUCCESS, 1, 4, FALSE, 4, 1, ReadChange::DismountBeforeStamp);
+    RunRead(STATUS_SUCCESS, 1, 4, FALSE, 4, 1, ReadChange::DismountingBeforeStamp);
+    RunDirectCompletion(STATUS_SUCCESS, 512, STATUS_SUCCESS);
+    RunDirectCompletion(STATUS_SUCCESS, 256, STATUS_DATA_ERROR);
+    RunDirectCompletion(STATUS_UNSUCCESSFUL, 256, STATUS_UNSUCCESSFUL);
+    RunFailedDirectRead(ReadChange::DismountOnAcquire);
+    RunFailedDirectRead(ReadChange::DismountBeforeMap);
+    RunFailedDirectRead(ReadChange::DismountAfterPost);
+    RunFailedDirectRead(ReadChange::SizeNotWritten);
     DurableStatus = STATUS_FILE_CORRUPT_ERROR;
     RunRead(STATUS_FILE_CORRUPT_ERROR, 0, 0);
-    RunPoisonedDirectRead();
-    return 0;
+    RunFailedDirectRead(ReadChange::None);
+    return Failures ? 1 : 0;
 }

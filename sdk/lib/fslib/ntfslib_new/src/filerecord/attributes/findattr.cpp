@@ -493,6 +493,7 @@ FileRecord::GetAttributeOwner(_In_ PAttribute Attribute)
 void
 FileRecord::ClearExtentCache()
 {
+    ClearDataRunCache();
     while (ExtentCache)
     {
         PFileRecordExtentCacheEntry Entry = ExtentCache;
@@ -507,6 +508,7 @@ FileRecord::ClearExtentCacheExcept(_In_opt_ FileRecord* Record)
 {
     PFileRecordExtentCacheEntry* Link = &ExtentCache;
 
+    ClearDataRunCache();
     while (*Link)
     {
         PFileRecordExtentCacheEntry Entry = *Link;
@@ -924,6 +926,14 @@ FileRecord::ClearDataRunCache()
         FreeDataRun(Entry->Runs);
         delete Entry;
     }
+}
+
+void
+FileRecord::ClearMovedDataRuns()
+{
+    ClearDataRunCache();
+    if (BaseRecordOwner)
+        BaseRecordOwner->ClearDataRunCache();
 }
 
 ULONGLONG

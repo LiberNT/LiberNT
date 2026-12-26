@@ -8,6 +8,7 @@ extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
 extern void func_RefusedConnectClose(void);
+extern void func_RefusedConnectPoll(void);
 extern void func_ConnectPeerName(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
@@ -19,6 +20,7 @@ extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
+extern void func_SocketTimeouts(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -38,6 +40,7 @@ extern void func_getnameinfo(void);
 extern void func_getservbyname(void);
 extern void func_getservbyport(void);
 extern void func_ioctlsocket(void);
+extern void func_memory(void);
 extern void func_nonblocking(void);
 extern void func_nostartup(void);
 extern void func_open_osfhandle(void);
@@ -73,6 +76,7 @@ const struct test winetest_testlist[] =
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
     { "RefusedConnectClose", func_RefusedConnectClose },
+    { "RefusedConnectPoll", func_RefusedConnectPoll },
     { "ConnectPeerName", func_ConnectPeerName },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
@@ -84,6 +88,7 @@ const struct test winetest_testlist[] =
     { "AcceptNullAddress", func_AcceptNullAddress },
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
+    { "SocketTimeouts", func_SocketTimeouts },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
@@ -103,6 +108,7 @@ const struct test winetest_testlist[] =
     { "getservbyname", func_getservbyname },
     { "getservbyport", func_getservbyport },
     { "ioctlsocket", func_ioctlsocket },
+    { "memory", func_memory },
     { "nonblocking", func_nonblocking },
     { "nostartup", func_nostartup },
     { "open_osfhandle", func_open_osfhandle },

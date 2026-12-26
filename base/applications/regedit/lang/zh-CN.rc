@@ -25,53 +25,54 @@ END
 /* Command-line strings */
 STRINGTABLE
 BEGIN
-    STRING_USAGE "Usage:\n\
-  regedit [options] [filename] [reg_key]\n\n\
-Options:\n\
-  [no option]    Launch the graphical version of this program.\n\
-  /L:system.dat  The location of the system.dat file to be modified.\n\
-                 Compatible with any other switch. Ignored.\n\
-  /R:user.dat    The location of the user.dat file to be modified.\n\
-                 Compatible with any other switch. Ignored.\n\
-  /C             Import the contents of a registry file.\n\
-  /D             Delete a specified registry key.\n\
-  /E             Export the contents of a specified registry key to a file.\n\
-                 If no key is specified, the entire registry is exported.\n\
-  /S             Silent mode. No messages will be displayed.\n\
-  /V             Launch the GUI in advanced mode. Ignored.\n\
-  /?             Display this information and exit.\n\
-  [filename]     The location of the file containing registry information to\n\
-                 be imported. When used with [/E], this option specifies the\n\
-                 file location where registry information will be exported.\n\
-  [reg_key]      The registry key to be modified.\n\
+    STRING_USAGE "用法：\n\
+  regedit [选项] [文件名] [注册表项]\n\
 \n\
-Usage examples:\n\
+选项：\n\
+  [无选项]       启动此程序的图形界面版本。\n\
+  /L:system.dat  要修改的 system.dat 文件的位置。\n\
+                 与任何其他开关兼容。已忽略。\n\
+  /R:user.dat    要修改的 user.dat 文件的位置。\n\
+                 与任何其他开关兼容。已忽略。\n\
+  /C             导入注册表文件的内容。\n\
+  /D             删除指定的注册表项。\n\
+  /E             将指定的注册表项的内容导出到文件。\n\
+                 如果未指定项，则导出整个注册表。\n\
+  /S             静默模式。不显示任何消息。\n\
+  /V             以高级模式启动图形界面。已忽略。\n\
+  /?             显示此信息并退出。\n\
+  [文件名]       包含要导入的注册表信息的文件的位置。\n\
+                 与 [/E] 一起使用时，此选项指定\n\
+                 将注册表信息导出到的文件位置。\n\
+  [注册表项]     要修改的注册表项。\n\
+\n\
+用法示例：\n\
   regedit ""import.reg""\n\
   regedit /E ""export.reg"" ""HKEY_CURRENT_USER\\Console""\n\
   regedit /D ""HKEY_LOCAL_MACHINE\\Error\\Path""\n"
-    STRING_INVALID_SWITCH "regedit: Invalid or unrecognized switch [%1]\n"
-    STRING_HELP "Type ""regedit /?"" for help.\n"
-    STRING_NO_FILENAME "regedit: No filename was specified.\n"
-    STRING_NO_REG_KEY "regedit: No registry key was specified for removal.\n"
-    STRING_FILE_NOT_FOUND "regedit: The file '%1' was not found.\n"
-    STRING_CANNOT_OPEN_FILE "regedit: Unable to open the file '%1'.\n"
-    STRING_UNHANDLED_ACTION "regedit: Unhandled action.\n"
-    STRING_OUT_OF_MEMORY "regedit: Out of memory! (%1!S!, line %2!u!)\n"
-    STRING_INVALID_HEX "regedit: Invalid hexadecimal value.\n"
-    STRING_CSV_HEX_ERROR "regedit: Unable to convert hexadecimal data. An invalid value was encountered at '%1'.\n"
-    STRING_ESCAPE_SEQUENCE "regedit: Unrecognized escape sequence [\\%1!c!]\n"
-    STRING_UNKNOWN_DATA_FORMAT "regedit: Unsupported registry data type [0x%1!x!]\n"
-    STRING_UNEXPECTED_EOL "regedit: Unexpected end of line in '%1'.\n"
-    STRING_UNRECOGNIZED_LINE "regedit: The line '%1' was not recognized.\n"
-    STRING_SETVALUE_FAILED "regedit: Unable to add the registry value '%1' to '%2'.\n"
-    STRING_OPEN_KEY_FAILED "regedit: Unable to open the registry key '%1'.\n"
-    STRING_UNSUPPORTED_TYPE "regedit: Unsupported registry data type [0x%1!x!] encountered in '%2'.\n"
-    STRING_EXPORT_AS_BINARY "regedit: The registry value '%1' will be exported as binary data.\n"
-    STRING_INVALID_SYSTEM_KEY "regedit: Invalid system key [%1]\n"
-    STRING_REG_KEY_NOT_FOUND "regedit: Unable to export '%1'. The specified registry key was not found.\n"
-    STRING_DELETE_FAILED "regedit: Unable to delete the registry key '%1'.\n"
-    STRING_UNKNOWN_TYPE "Unknown Type"
-    STRING_INVALID_LINE_SYNTAX, "regedit: The line contains invalid syntax.\n"
+    STRING_INVALID_SWITCH "regedit: 无效或无法识别的开关 [%1]\n"
+    STRING_HELP "键入 ""regedit /?"" 获取帮助。\n"
+    STRING_NO_FILENAME "regedit: 未指定文件名。\n"
+    STRING_NO_REG_KEY "regedit: 未指定要移除的注册表项。\n"
+    STRING_FILE_NOT_FOUND "regedit: 找不到文件 '%1'。\n"
+    STRING_CANNOT_OPEN_FILE "regedit: 无法打开文件 '%1'。\n"
+    STRING_UNHANDLED_ACTION "regedit: 未处理的操作。\n"
+    STRING_OUT_OF_MEMORY "regedit: 内存不足！（%1!S!，第 %2!u! 行）\n"
+    STRING_INVALID_HEX "regedit: 无效的十六进制值。\n"
+    STRING_CSV_HEX_ERROR "regedit: 无法转换十六进制数据。在 '%1' 处遇到无效值。\n"
+    STRING_ESCAPE_SEQUENCE "regedit: 无法识别的转义序列 [\\%1!c!]\n"
+    STRING_UNKNOWN_DATA_FORMAT "regedit: 不支持的注册表数据类型 [0x%1!x!]\n"
+    STRING_UNEXPECTED_EOL "regedit: '%1' 中出现意外的行尾。\n"
+    STRING_UNRECOGNIZED_LINE "regedit: 无法识别行 '%1'。\n"
+    STRING_SETVALUE_FAILED "regedit: 无法将注册表值 '%1' 添加到 '%2'。\n"
+    STRING_OPEN_KEY_FAILED "regedit: 无法打开注册表项 '%1'。\n"
+    STRING_UNSUPPORTED_TYPE "regedit: 在 '%2' 中遇到不支持的注册表数据类型 [0x%1!x!]。\n"
+    STRING_EXPORT_AS_BINARY "regedit: 注册表值 '%1' 将作为二进制数据导出。\n"
+    STRING_INVALID_SYSTEM_KEY "regedit: 无效的系统项 [%1]\n"
+    STRING_REG_KEY_NOT_FOUND "regedit: 无法导出 '%1'。找不到指定的注册表项。\n"
+    STRING_DELETE_FAILED "regedit: 无法删除注册表项 '%1'。\n"
+    STRING_UNKNOWN_TYPE "未知类型"
+    STRING_INVALID_LINE_SYNTAX, "regedit: 该行包含无效语法。\n"
 END
 
 /* Menus */
@@ -312,84 +313,84 @@ END
 
 IDD_EDIT_REQUIREMENTS_LIST DIALOGEX 32, 24, 220, 135
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_NOIDLEMSG | DS_CONTEXTHELP | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Requirements List"
+CAPTION "要求列表"
 FONT 9, "宋体"
 BEGIN
     CONTROL "", IDC_REQUIREMENTS_LIST, "SysListView32", LVS_REPORT | LVS_NOSORTHEADER |
             LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 10, 10, 200, 66
-    RTEXT "Interface Type:", IDC_STATIC, 10, 80, 62, 8
+    RTEXT "接口类型：", IDC_STATIC, 10, 80, 62, 8
     LTEXT "", IDC_REQINTERFACETYPE, 77, 80, 76, 8
-    RTEXT "Bus Number:", IDC_STATIC, 10, 90, 62, 8
+    RTEXT "总线号：", IDC_STATIC, 10, 90, 62, 8
     LTEXT "", IDC_REQBUSNUMBER, 77, 90, 76, 8
-    RTEXT "Slot Type:", IDC_STATIC, 10, 100, 62, 8
+    RTEXT "插槽类型：", IDC_STATIC, 10, 100, 62, 8
     LTEXT "", IDC_REQSLOTNUMBER, 77, 100, 76, 8
-    DEFPUSHBUTTON "OK", IDOK, 62, 115, 50, 14
-    PUSHBUTTON "Show...", IDC_SHOW_REQUIREMENT, 118, 115, 50, 14, WS_DISABLED
+    DEFPUSHBUTTON "确定", IDOK, 62, 115, 50, 14
+    PUSHBUTTON "显示...", IDC_SHOW_REQUIREMENT, 118, 115, 50, 14, WS_DISABLED
 END
 
 IDD_EDIT_REQUIREMENTS_PORT DIALOGEX 32, 24, 158, 135
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_NOIDLEMSG | DS_CONTEXTHELP | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Port"
+CAPTION "端口"
 FONT 9, "宋体"
 BEGIN
-    RTEXT "Type:", IDC_STATIC, 10, 10, 61, 8
+    RTEXT "类型：", IDC_STATIC, 10, 10, 61, 8
     LTEXT "", IDC_REQ_PORT_TYPE, 77, 10, 76, 8
-    RTEXT "Length:", IDC_STATIC, 10, 20, 61, 8
+    RTEXT "长度：", IDC_STATIC, 10, 20, 61, 8
     LTEXT "", IDC_REQ_PORT_LENGTH, 77, 20, 76, 8
-    RTEXT "Alignment:", IDC_STATIC, 10, 30, 61, 8
+    RTEXT "对齐：", IDC_STATIC, 10, 30, 61, 8
     LTEXT "", IDC_REQ_PORT_ALIGN, 77, 30, 76, 8
-    RTEXT "Minimum Address:", IDC_STATIC, 10, 40, 61, 8
+    RTEXT "最小地址：", IDC_STATIC, 10, 40, 61, 8
     LTEXT "", IDC_REQ_PORT_MIN, 77, 40, 76, 8
-    RTEXT "Maximum Address:", IDC_STATIC, 10, 50, 61, 8
+    RTEXT "最大地址：", IDC_STATIC, 10, 50, 61, 8
     LTEXT "", IDC_REQ_PORT_MAX, 77, 50, 76, 8
-    RTEXT "Share Disposition:", IDC_STATIC, 10, 60, 61, 8
+    RTEXT "共享配置：", IDC_STATIC, 10, 60, 61, 8
     LTEXT "", IDC_REQ_PORT_SHARE, 77, 60, 76, 8
-    GROUPBOX "Options", IDC_STATIC, 10, 72, 83, 39
-    LTEXT "Alternative", IDC_REQ_PORT_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
-    LTEXT "Preferred", IDC_REQ_PORT_PREFERRED, 34, 96, 37, 8, WS_DISABLED
-    DEFPUSHBUTTON "OK", IDOK, 58, 117, 40, 14
+    GROUPBOX "选项", IDC_STATIC, 10, 72, 83, 39
+    LTEXT "备选", IDC_REQ_PORT_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
+    LTEXT "首选", IDC_REQ_PORT_PREFERRED, 34, 96, 37, 8, WS_DISABLED
+    DEFPUSHBUTTON "确定", IDOK, 58, 117, 40, 14
 END
 
 IDD_EDIT_REQUIREMENTS_MEMORY DIALOGEX 32, 24, 158, 135
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_NOIDLEMSG | DS_CONTEXTHELP | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Memory"
+CAPTION "内存"
 FONT 9, "宋体"
 BEGIN
-    RTEXT "Access:", IDC_STATIC, 10, 10, 61, 8
+    RTEXT "访问：", IDC_STATIC, 10, 10, 61, 8
     LTEXT "", IDC_REQ_MEMORY_ACCESS, 77, 10, 76, 8
-    RTEXT "Length:", IDC_STATIC, 10, 20, 61, 8
+    RTEXT "长度：", IDC_STATIC, 10, 20, 61, 8
     LTEXT "", IDC_REQ_MEMORY_LENGTH, 77, 20, 76, 8
-    RTEXT "Alignment:", IDC_STATIC, 10, 30, 61, 8
+    RTEXT "对齐：", IDC_STATIC, 10, 30, 61, 8
     LTEXT "", IDC_REQ_MEMORY_ALIGN, 77, 30, 76, 8
-    RTEXT "Minimum Address:", IDC_STATIC, 10, 40, 61, 8
+    RTEXT "最小地址：", IDC_STATIC, 10, 40, 61, 8
     LTEXT "", IDC_REQ_MEMORY_MIN, 77, 40, 76, 8
-    RTEXT "Maximum Address:", IDC_STATIC, 10, 50, 61, 8
+    RTEXT "最大地址：", IDC_STATIC, 10, 50, 61, 8
     LTEXT "", IDC_REQ_MEMORY_MAX, 77, 50, 76, 8
-    RTEXT "Share Disposition:", IDC_STATIC, 10, 60, 61, 8
+    RTEXT "共享配置：", IDC_STATIC, 10, 60, 61, 8
     LTEXT "", IDC_REQ_MEMORY_SHARE, 77, 60, 76, 8
-    GROUPBOX "Options", IDC_STATIC, 10, 72, 83, 39
-    LTEXT "Alternative", IDC_REQ_MEMORY_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
-    LTEXT "Preferred", IDC_REQ_MEMORY_PREFERRED, 34, 96, 37, 8, WS_DISABLED
-    DEFPUSHBUTTON "OK", IDOK, 58, 117, 40, 14
+    GROUPBOX "选项", IDC_STATIC, 10, 72, 83, 39
+    LTEXT "备选", IDC_REQ_MEMORY_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
+    LTEXT "首选", IDC_REQ_MEMORY_PREFERRED, 34, 96, 37, 8, WS_DISABLED
+    DEFPUSHBUTTON "确定", IDOK, 58, 117, 40, 14
 END
 
 IDD_EDIT_REQUIREMENTS_INT DIALOGEX 32, 24, 158, 135
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_NOIDLEMSG | DS_CONTEXTHELP | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Interrupt"
+CAPTION "中断"
 FONT 9, "宋体"
 BEGIN
-    RTEXT "Type:", IDC_STATIC, 10, 10, 61, 8
+    RTEXT "类型：", IDC_STATIC, 10, 10, 61, 8
     LTEXT "", IDC_REQ_INT_TYPE, 77, 10, 76, 8
-    RTEXT "Minimum Vector:", IDC_STATIC, 10, 20, 61, 8
+    RTEXT "最小向量：", IDC_STATIC, 10, 20, 61, 8
     LTEXT "", IDC_REQ_INT_MIN, 77, 20, 76, 8
-    RTEXT "Maximum Vector:", IDC_STATIC, 10, 30, 61, 8
+    RTEXT "最大向量：", IDC_STATIC, 10, 30, 61, 8
     LTEXT "", IDC_REQ_INT_MAX, 77, 30, 76, 8
-    RTEXT "Share Disposition:", IDC_STATIC, 10, 40, 61, 8
+    RTEXT "共享配置：", IDC_STATIC, 10, 40, 61, 8
     LTEXT "", IDC_REQ_INT_SHARE, 77, 40, 76, 8
-    GROUPBOX "Options", IDC_STATIC, 10, 72, 83, 39
-    LTEXT "Alternative", IDC_REQ_INT_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
-    LTEXT "Preferred", IDC_REQ_INT_PREFERRED, 34, 96, 37, 8, WS_DISABLED
-    DEFPUSHBUTTON "OK", IDOK, 58, 117, 40, 14
+    GROUPBOX "选项", IDC_STATIC, 10, 72, 83, 39
+    LTEXT "备选", IDC_REQ_INT_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
+    LTEXT "首选", IDC_REQ_INT_PREFERRED, 34, 96, 37, 8, WS_DISABLED
+    DEFPUSHBUTTON "确定", IDOK, 58, 117, 40, 14
 END
 
 IDD_EDIT_REQUIREMENTS_DMA DIALOGEX 32, 24, 158, 135
@@ -397,16 +398,16 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | DS_NOIDLEMSG | DS_CONTEXTHELP | WS_POPUP | 
 CAPTION "DMA"
 FONT 9, "宋体"
 BEGIN
-    RTEXT "Minimum Channel:", IDC_STATIC, 10, 10, 61, 8
+    RTEXT "最小通道：", IDC_STATIC, 10, 10, 61, 8
     LTEXT "", IDC_REQ_DMA_MIN, 77, 10, 76, 8
-    RTEXT "Maximum Channel:", IDC_STATIC, 10, 20, 61, 8
+    RTEXT "最大通道：", IDC_STATIC, 10, 20, 61, 8
     LTEXT "", IDC_REQ_DMA_MAX, 77, 20, 76, 8
-    RTEXT "Share Disposition:", IDC_STATIC, 10, 30, 61, 8
+    RTEXT "共享配置：", IDC_STATIC, 10, 30, 61, 8
     LTEXT "", IDC_REQ_DMA_SHARE, 77, 30, 76, 8
-    GROUPBOX "Options", IDC_STATIC, 10, 72, 83, 39
-    LTEXT "Alternative", IDC_REQ_DMA_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
-    LTEXT "Preferred", IDC_REQ_DMA_PREFERRED, 34, 96, 37, 8, WS_DISABLED
-    DEFPUSHBUTTON "OK", IDOK, 58, 117, 40, 14
+    GROUPBOX "选项", IDC_STATIC, 10, 72, 83, 39
+    LTEXT "备选", IDC_REQ_DMA_ALTERNATIVE, 34, 86, 37, 8, WS_DISABLED
+    LTEXT "首选", IDC_REQ_DMA_PREFERRED, 34, 96, 37, 8, WS_DISABLED
+    DEFPUSHBUTTON "确定", IDOK, 58, 117, 40, 14
 END
 
 /* String Tables */
@@ -442,8 +443,8 @@ BEGIN
     ID_EDIT_NEW_STRINGVALUE "添加新字符串值"
     ID_EDIT_NEW_BINARYVALUE "添加新二进制值"
     ID_EDIT_NEW_DWORDVALUE "添加新 DWORD 值"
-    ID_EDIT_NEW_MULTISTRINGVALUE "Adds a new multi string value"
-    ID_EDIT_NEW_EXPANDABLESTRINGVALUE "Adds a new expandable string value"
+    ID_EDIT_NEW_MULTISTRINGVALUE "添加一个新的多字符串值"
+    ID_EDIT_NEW_EXPANDABLESTRINGVALUE "添加一个新的可扩充字符串值"
     ID_REGISTRY_IMPORTREGISTRYFILE "将文本文件导入到注册表中"
     ID_REGISTRY_EXPORTREGISTRYFILE "将注册表全部或部分导出到文件中"
     ID_REGISTRY_LOADHIVE "加載配置单元到注册表中"
@@ -520,7 +521,7 @@ BEGIN
     IDS_FLT_REGEDIT4_FLT "*.reg"
     IDS_FLT_ALLFILES "所有文件 (*.*)"
     IDS_FLT_ALLFILES_FLT "*.*"
-    IDS_FLT_TXTFILES "Text Files (*.txt)"
+    IDS_FLT_TXTFILES "文本文件 (*.txt)"
     IDS_FLT_TXTFILES_FLT "*.txt"
 END
 
@@ -619,32 +620,32 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_FIELD_KEY_NAME "Key Name:"
-    IDS_FIELD_CLASS_NAME "Class Name:"
-    IDS_NO_CLASS_NAME "<NO CLASS>"
-    IDS_NULL_TIMESTAMP "<NULL>"
-    IDS_FIELD_NAME "  Name:"
-    IDS_FIELD_TYPE "  Type:"
-    IDS_FIELD_DATA "  Data:"
-    IDS_FIELD_LASTWRITE "Last Write Time:"
-    IDS_UNKNOWN "<UNKNOWN>"
-    IDS_VALUE_INDEX "Value %d"
+    IDS_FIELD_KEY_NAME "项名称："
+    IDS_FIELD_CLASS_NAME "类别名称："
+    IDS_NO_CLASS_NAME "<无类别>"
+    IDS_NULL_TIMESTAMP "<空>"
+    IDS_FIELD_NAME "  名称："
+    IDS_FIELD_TYPE "  类型："
+    IDS_FIELD_DATA "  数据："
+    IDS_FIELD_LASTWRITE "上次写入时间："
+    IDS_UNKNOWN "<未知>"
+    IDS_VALUE_INDEX "值 %d"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_REQALTERNATIVELIST "Alternative List"
-    IDS_REQRESOURCELIST "Resource List"
-    IDS_REQDESCRIPTOR "Descriptor"
-    IDS_REQDEVICETYPE "Device Type"
-    IDS_TYPE_PORT "Port"
-    IDS_TYPE_INTERRUPT "Interrupt"
-    IDS_TYPE_MEMORY "Memory"
+    IDS_REQALTERNATIVELIST "备选列表"
+    IDS_REQRESOURCELIST "资源列表"
+    IDS_REQDESCRIPTOR "描述符"
+    IDS_REQDEVICETYPE "设备类型"
+    IDS_TYPE_PORT "端口"
+    IDS_TYPE_INTERRUPT "中断"
+    IDS_TYPE_MEMORY "内存"
     IDS_TYPE_DMA "DMA"
-    IDS_SHARE_DEVICE_EXCLUSIVE "Device Exclusive"
-    IDS_SHARE_DRIVER_EXCLUSIVE "Driver Exclusive"
-    IDS_SHARE_SHARED "Shared"
-    IDS_SHARE_UNDETERMINED "Undetermined"
+    IDS_SHARE_DEVICE_EXCLUSIVE "设备独占"
+    IDS_SHARE_DRIVER_EXCLUSIVE "驱动程序独占"
+    IDS_SHARE_SHARED "共享"
+    IDS_SHARE_UNDETERMINED "未确定"
 END
 
 /*****************************************************************/

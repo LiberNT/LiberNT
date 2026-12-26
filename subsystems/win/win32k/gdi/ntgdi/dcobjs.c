@@ -508,6 +508,9 @@ NtGdiSelectBitmap(
         SURFACE_ShareUnlockSurface(psurfOld);
     }
 
+    if (pdc->pdcattr->dwLayout & LAYOUT_RTL)
+        IntMirrorWindowOrg(pdc);
+
     /* Mark the DC brushes and the RAO region invalid */
     pdc->pdcattr->ulDirty_ |= DIRTY_FILL | DIRTY_LINE;
     pdc->fs |= DC_DIRTY_RAO;

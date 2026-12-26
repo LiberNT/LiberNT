@@ -6277,7 +6277,6 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     struct list scannedfiles;
     IDWriteFontSetBuilder1 *builder;
     IDWriteFontSet *fontset = NULL;
-    BOOL current = FALSE;
     HRESULT hr;
 
     *ret = NULL;
@@ -6289,16 +6288,18 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 
     list_init(&scannedfiles);
 
-    while (IDWriteFontFileEnumerator_MoveNext(enumerator, &current) == S_OK && current)
+    for (;;)
     {
         IDWriteFontFile *file;
-        BOOL same = FALSE;
+        BOOL current = FALSE, same = FALSE;
 
-        current = FALSE;
+        hr = IDWriteFontFileEnumerator_MoveNext(enumerator, &current);
+        if (hr != S_OK || !current)
+            break;
 
         hr = IDWriteFontFileEnumerator_GetCurrentFontFile(enumerator, &file);
         if (FAILED(hr))
-            break;
+            continue;
 
         /* check if we've scanned this file already */
         LIST_FOR_EACH_ENTRY(fileenum, &scannedfiles, struct fontfile_enum, entry) {
@@ -7601,14 +7602,18 @@ static ULONG WINAPI glyphrunanalysis_Release(IDWriteGlyphRunAnalysis *iface)
     return refcount;
 }
 
+static BOOL is_gdi_rendering_mode(DWRITE_RENDERING_MODE1 mode)
+{
+    return mode == DWRITE_RENDERING_MODE1_GDI_CLASSIC || mode == DWRITE_RENDERING_MODE1_GDI_NATURAL;
+}
+
 static void glyphrunanalysis_get_glyph_origin(const struct dwrite_glyphrunanalysis *analysis, UINT32 i,
         struct dwrite_glyphbitmap *bitmap, POINT *origin)
 {
     float x = analysis->origins[i].x, y = analysis->origins[i].y;
-    BOOL snap_x = analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED ||
-            analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
-            analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_NATURAL;
-    BOOL snap_y = analysis->gridfit && !analysis->sampling;
+    BOOL gdi_mode = is_gdi_rendering_mode(analysis->rendering_mode);
+    BOOL snap_x = gdi_mode || analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED;
+    BOOL snap_y = analysis->sampling ? gdi_mode : analysis->gridfit;
 
     origin->x = (LONG)floorf(snap_x ? x + 0.5f : x);
     origin->y = (LONG)floorf(snap_y ? y + 0.5f : y);
@@ -8163,6 +8168,7 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
 HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWriteGlyphRunAnalysis **ret)
 {
     struct dwrite_glyphrunanalysis *analysis;
+    BOOL gdi_cleartype;
     unsigned int i;
 
     *ret = NULL;
@@ -8211,19 +8217,30 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     else
         analysis->texture_type = DWRITE_TEXTURE_CLEARTYPE_3x1;
 
-    if ((!analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
+    gdi_cleartype = is_gdi_rendering_mode(analysis->rendering_mode) &&
+            analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1;
+    if ((gdi_cleartype || !analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
                     (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
     {
-        if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED)
+        if (gdi_cleartype)
+            analysis->sampling = DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL;
+        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED)
             analysis->sampling = desc->run->glyphCount > 1 ? DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN :
                     DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED;
-        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL)
-            analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
-                    DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
-        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC)
-            analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
-                    DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC;
+    }
+
+    if ((analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL ||
+            analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC) &&
+            (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
+                    (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
+    {
+        BOOL symmetric = analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+
+        if (analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+            analysis->sampling = symmetric ? DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC : DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL;
+        else
+            analysis->sampling = symmetric ? DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
     }
 
     analysis->run = *desc->run;

@@ -651,149 +651,15 @@ PciPdoApplyStandardMessageInterruptPolicy(
 
 static
 NTSTATUS
-PciPdoGetDeviceNode(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _Out_ PDEVICE_NODE *DeviceNode)
-{
-    PEXTENDED_DEVOBJ_EXTENSION DeviceObjectExtension;
-
-    if (!DeviceNode)
-        return STATUS_INVALID_PARAMETER;
-
-    *DeviceNode = NULL;
-
-    if (!DeviceExtension ||
-        !DeviceExtension->PciDevice ||
-        !DeviceExtension->PciDevice->Pdo ||
-        !DeviceExtension->PciDevice->Pdo->DeviceObjectExtension)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    DeviceObjectExtension =
-        (PEXTENDED_DEVOBJ_EXTENSION)DeviceExtension->PciDevice->Pdo->DeviceObjectExtension;
-    if (!DeviceObjectExtension->DeviceNode)
-        return STATUS_INVALID_DEVICE_REQUEST;
-
-    *DeviceNode = DeviceObjectExtension->DeviceNode;
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-PciPdoOpenEnumInstanceKey(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _In_ ACCESS_MASK DesiredAccess,
-    _Out_ PHANDLE KeyHandle)
-{
-    static const WCHAR RootKeyName[] =
-        L"\\Registry\\Machine\\System\\CurrentControlSet\\Enum\\";
-    PDEVICE_NODE DeviceNode;
-    UNICODE_STRING KeyName;
-    ULONG KeyNameLength;
-    NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-
-    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (DeviceNode->InstancePath.Length == 0)
-        return STATUS_INVALID_DEVICE_REQUEST;
-
-    KeyNameLength = sizeof(RootKeyName) - sizeof(UNICODE_NULL) +
-                    DeviceNode->InstancePath.Length +
-                    sizeof(UNICODE_NULL);
-    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
-    if (!KeyName.Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    KeyName.Length = 0;
-    KeyName.MaximumLength = (USHORT)KeyNameLength;
-    RtlAppendUnicodeToString(&KeyName, RootKeyName);
-    Status = RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->InstancePath);
-    if (NT_SUCCESS(Status))
-    {
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   &KeyName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                   NULL,
-                                   NULL);
-        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
-    }
-
-    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
-    return Status;
-}
-
-static
-NTSTATUS
-PciPdoOpenServiceKey(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _In_ ACCESS_MASK DesiredAccess,
-    _Out_ PHANDLE KeyHandle)
-{
-    static const WCHAR ServicesRootKeyName[] =
-        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
-    PDEVICE_NODE DeviceNode;
-    UNICODE_STRING KeyName;
-    ULONG KeyNameLength;
-    NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-
-    *KeyHandle = NULL;
-
-    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (DeviceNode->ServiceName.Length == 0)
-        return STATUS_INVALID_DEVICE_REQUEST;
-
-    if (DeviceNode->ServiceName.Length >
-        MAXUSHORT -
-        (sizeof(ServicesRootKeyName) - sizeof(UNICODE_NULL)) -
-        sizeof(UNICODE_NULL))
-    {
-        return STATUS_NAME_TOO_LONG;
-    }
-
-    KeyNameLength = sizeof(ServicesRootKeyName) - sizeof(UNICODE_NULL) +
-                    DeviceNode->ServiceName.Length +
-                    sizeof(UNICODE_NULL);
-
-    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
-    if (!KeyName.Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    KeyName.Length = 0;
-    KeyName.MaximumLength = (USHORT)KeyNameLength;
-    Status = RtlAppendUnicodeToString(&KeyName, ServicesRootKeyName);
-    if (NT_SUCCESS(Status))
-        Status = RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->ServiceName);
-    if (NT_SUCCESS(Status))
-    {
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   &KeyName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                   NULL,
-                                   NULL);
-        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
-    }
-
-    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
-    return Status;
-}
-
-static
-NTSTATUS
 PciPdoQueryStringProperty(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
     _In_ CONST DEVPROPKEY *PropertyKey,
-    _In_ DEVICE_REGISTRY_PROPERTY LegacyProperty,
+    _In_opt_ const DEVICE_REGISTRY_PROPERTY *LegacyProperty,
     _Out_ PUNICODE_STRING Value)
 {
     DEVPROPTYPE PropertyType = DEVPROP_TYPE_EMPTY;
     ULONG RequiredLength = 0;
+    ULONG Capacity;
     PWSTR Buffer = NULL;
     NTSTATUS Status;
 
@@ -823,7 +689,10 @@ PciPdoQueryStringProperty(
         RequiredLength >= sizeof(WCHAR) &&
         PropertyType == DEVPROP_TYPE_STRING)
     {
-        Buffer = ExAllocatePoolWithTag(PagedPool, RequiredLength, TAG_PCI);
+        if (RequiredLength > MAXUSHORT)
+            return STATUS_NAME_TOO_LONG;
+        Capacity = RequiredLength;
+        Buffer = ExAllocatePoolWithTag(PagedPool, Capacity, TAG_PCI);
         if (!Buffer)
             return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -835,26 +704,35 @@ PciPdoQueryStringProperty(
                                          Buffer,
                                          &RequiredLength,
                                          &PropertyType);
+        if (NT_SUCCESS(Status) && PropertyType != DEVPROP_TYPE_STRING)
+            Status = STATUS_OBJECT_TYPE_MISMATCH;
     }
     else
     {
+        if (!LegacyProperty)
+            return NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL
+                ? STATUS_OBJECT_TYPE_MISMATCH : Status;
+
         Status = IoGetDeviceProperty(DeviceExtension->PciDevice->Pdo,
-                                     LegacyProperty,
+                                     *LegacyProperty,
                                      0,
                                      NULL,
                                      &RequiredLength);
         if (Status != STATUS_BUFFER_TOO_SMALL ||
             RequiredLength < sizeof(WCHAR))
         {
-            return Status;
+            return NT_SUCCESS(Status) ? STATUS_OBJECT_NAME_NOT_FOUND : Status;
         }
 
-        Buffer = ExAllocatePoolWithTag(PagedPool, RequiredLength, TAG_PCI);
+        if (RequiredLength > MAXUSHORT)
+            return STATUS_NAME_TOO_LONG;
+        Capacity = RequiredLength;
+        Buffer = ExAllocatePoolWithTag(PagedPool, Capacity, TAG_PCI);
         if (!Buffer)
             return STATUS_INSUFFICIENT_RESOURCES;
 
         Status = IoGetDeviceProperty(DeviceExtension->PciDevice->Pdo,
-                                     LegacyProperty,
+                                     *LegacyProperty,
                                      RequiredLength,
                                      Buffer,
                                      &RequiredLength);
@@ -866,7 +744,9 @@ PciPdoQueryStringProperty(
         return Status;
     }
 
-    if (RequiredLength < sizeof(WCHAR) || RequiredLength > MAXUSHORT)
+    if (RequiredLength < sizeof(WCHAR) || RequiredLength > Capacity ||
+        RequiredLength % sizeof(WCHAR) != 0 ||
+        Buffer[RequiredLength / sizeof(WCHAR) - 1] != UNICODE_NULL)
     {
         ExFreePoolWithTag(Buffer, TAG_PCI);
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -880,18 +760,101 @@ PciPdoQueryStringProperty(
 
 static
 NTSTATUS
+PciPdoOpenDeviceNamedKey(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ const UNICODE_STRING *RootKey,
+    _In_ const DEVPROPKEY *Property,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE KeyHandle)
+{
+    UNICODE_STRING Name;
+    UNICODE_STRING KeyName;
+    ULONG KeyNameLength;
+    NTSTATUS Status;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    *KeyHandle = NULL;
+    Status = PciPdoQueryStringProperty(DeviceExtension, Property, NULL, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeyNameLength = RootKey->Length + Name.Length + sizeof(UNICODE_NULL);
+    if (Name.Length == 0 || KeyNameLength > MAXUSHORT)
+    {
+        ExFreePoolWithTag(Name.Buffer, TAG_PCI);
+        return Name.Length == 0 ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_NAME_TOO_LONG;
+    }
+
+    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
+    if (!KeyName.Buffer)
+    {
+        ExFreePoolWithTag(Name.Buffer, TAG_PCI);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KeyName.Length = 0;
+    KeyName.MaximumLength = (USHORT)KeyNameLength;
+    Status = RtlAppendUnicodeStringToString(&KeyName, RootKey);
+    if (NT_SUCCESS(Status))
+        Status = RtlAppendUnicodeStringToString(&KeyName, &Name);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   &KeyName,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
+    }
+
+    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
+    ExFreePoolWithTag(Name.Buffer, TAG_PCI);
+    return Status;
+}
+
+static
+NTSTATUS
+PciPdoOpenEnumInstanceKey(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE KeyHandle)
+{
+    static const UNICODE_STRING Root = RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Enum\\");
+
+    return PciPdoOpenDeviceNamedKey(DeviceExtension, &Root, &DEVPKEY_Device_InstanceId,
+                                   DesiredAccess, KeyHandle);
+}
+
+static
+NTSTATUS
+PciPdoOpenServiceKey(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE KeyHandle)
+{
+    static const UNICODE_STRING Root = RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\");
+
+    return PciPdoOpenDeviceNamedKey(DeviceExtension, &Root, &DEVPKEY_Device_Service,
+                                   DesiredAccess, KeyHandle);
+}
+
+static
+NTSTATUS
 PciPdoOpenDriverPropertyKey(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
     _In_ ACCESS_MASK DesiredAccess,
     _Out_ PHANDLE KeyHandle)
 {
+    static const DEVICE_REGISTRY_PROPERTY LegacyProperty = DevicePropertyDriverKeyName;
     UNICODE_STRING DriverKeyName;
     OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
 
     Status = PciPdoQueryStringProperty(DeviceExtension,
                                        &DEVPKEY_Device_Driver,
-                                       DevicePropertyDriverKeyName,
+                                       &LegacyProperty,
                                        &DriverKeyName);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -1254,6 +1217,134 @@ PciPdoSelectDestinationId(
 
 static
 BOOLEAN
+PciPdoValidResourceProperty(
+    _In_ DEVICE_REGISTRY_PROPERTY Property,
+    _In_ PVOID Buffer,
+    _In_ ULONG Size)
+{
+    ULONG i;
+    ULONG Header;
+    ULONG Count;
+    PUCHAR Cursor = Buffer;
+
+    if (Property == DevicePropertyResourceRequirements)
+    {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements = Buffer;
+
+        Header = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List);
+        if (Size < Header || Requirements->ListSize != Size)
+            return FALSE;
+
+        Cursor += Header;
+        Size -= Header;
+        Header = FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors);
+        for (i = 0; i < Requirements->AlternativeLists; ++i)
+        {
+            if (Size < Header)
+                return FALSE;
+            Count = ((PIO_RESOURCE_LIST)Cursor)->Count;
+            if (Count > (Size - Header) / sizeof(IO_RESOURCE_DESCRIPTOR))
+                return FALSE;
+            Cursor += Header + Count * sizeof(IO_RESOURCE_DESCRIPTOR);
+            Size -= Header + Count * sizeof(IO_RESOURCE_DESCRIPTOR);
+        }
+    }
+    else
+    {
+        PCM_RESOURCE_LIST Resources = Buffer;
+
+        Header = FIELD_OFFSET(CM_RESOURCE_LIST, List);
+        if (Size < Header)
+            return FALSE;
+
+        Cursor += Header;
+        Size -= Header;
+        Header = FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR, PartialResourceList.PartialDescriptors);
+        for (i = 0; i < Resources->Count; ++i)
+        {
+            PCM_FULL_RESOURCE_DESCRIPTOR Full = (PCM_FULL_RESOURCE_DESCRIPTOR)Cursor;
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Last;
+            ULONG Extra;
+
+            if (Size < Header || (ULONG_PTR)Cursor % TYPE_ALIGNMENT(CM_FULL_RESOURCE_DESCRIPTOR) != 0)
+                return FALSE;
+            Count = Full->PartialResourceList.Count;
+            if (Count > (Size - Header) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+                return FALSE;
+            Cursor += Header + Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+            Size -= Header + Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+            if (!Count)
+                continue;
+            Last = &Full->PartialResourceList.PartialDescriptors[Count - 1];
+            if (Last->Type == CmResourceTypeDeviceSpecific)
+            {
+                Extra = Last->u.DeviceSpecificData.DataSize;
+                if (Extra > Size)
+                    return FALSE;
+                Cursor += Extra;
+                Size -= Extra;
+            }
+        }
+    }
+
+    return TRUE;
+}
+
+static
+NTSTATUS
+PciPdoQueryResourceProperty(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ DEVICE_REGISTRY_PROPERTY Property,
+    _Outptr_result_maybenull_ PVOID *Value)
+{
+    ULONG Size = 0;
+    ULONG ActualSize = 0;
+    PVOID Buffer;
+    NTSTATUS Status;
+
+    *Value = NULL;
+    Status = IoGetDeviceProperty(Pdo, Property, 0, NULL, &Size);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Size == 0)
+        return Status;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Size, TAG_PCI);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = IoGetDeviceProperty(Pdo, Property, Size, Buffer, &ActualSize);
+    if (NT_SUCCESS(Status) &&
+        (ActualSize > Size || !PciPdoValidResourceProperty(Property, Buffer, ActualSize)))
+    {
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_PCI);
+        return Status;
+    }
+
+    *Value = Buffer;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+PciPdoQueryEffectiveResources(
+    _In_ PDEVICE_OBJECT Pdo,
+    _Outptr_result_maybenull_ PVOID *Resources)
+{
+    NTSTATUS Status;
+
+    Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyAllocatedResources, Resources);
+    if (!NT_SUCCESS(Status) || *Resources)
+        return Status;
+
+    Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyBootConfiguration, Resources);
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
+}
+
+static
+BOOLEAN
 PciPdoNeedsMessageInterruptRequirementsRefresh(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
 {
@@ -1263,12 +1354,14 @@ PciPdoNeedsMessageInterruptRequirementsRefresh(
     BOOLEAN SupportsMsix;
     BOOLEAN HasMessageResource;
     BOOLEAN HasLegacyResource;
-    PDEVICE_NODE DeviceNode;
-    PCM_RESOURCE_LIST EffectiveResources;
+    PDEVICE_OBJECT Pdo;
+    PVOID Property;
     NTSTATUS Status;
 
-    if (!DeviceExtension || !DeviceExtension->PciDevice)
+    if (!DeviceExtension || !DeviceExtension->PciDevice || !DeviceExtension->PciDevice->Pdo)
         return FALSE;
+
+    Pdo = DeviceExtension->PciDevice->Pdo;
 
     if (!PciPdoShouldExposeInterruptResources(&DeviceExtension->PciDevice->PciConfig))
         return FALSE;
@@ -1283,26 +1376,25 @@ PciPdoNeedsMessageInterruptRequirementsRefresh(
     if (!SupportsMsi && !SupportsMsix)
         return FALSE;
 
-    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
+    Status = PciPdoQueryEffectiveResources(Pdo, &Property);
     if (!NT_SUCCESS(Status))
         return FALSE;
 
-    EffectiveResources = DeviceNode->ResourceList ?
-                         DeviceNode->ResourceList :
-                         DeviceNode->BootResources;
-    HasMessageResource = PciPdoResourceListHasMessageInterrupt(EffectiveResources);
-    HasLegacyResource = PciPdoResourceListHasLegacyInterrupt(EffectiveResources);
-
-    /* DDInstall.HW policy arrives after the first requirements query in
-     * this tree. If the device is still running on legacy INTx and the
-     * cached requirements list never advertised message interrupts, ask
-     * PnP for a fresh requirements pass instead of rewriting the assigned
-     * descriptor pair inside START_DEVICE. For first-start devices there is
-     * no live ResourceList yet; fall back to BootResources so MSI-only
-     * stacks like xHCI can refresh before their first START_DEVICE fails. */
+    HasMessageResource = PciPdoResourceListHasMessageInterrupt(Property);
+    HasLegacyResource = PciPdoResourceListHasLegacyInterrupt(Property);
+    if (Property)
+        ExFreePoolWithTag(Property, TAG_PCI);
     if (HasMessageResource)
         return FALSE;
-    if (PciPdoRequirementsListHasMessageInterrupt(DeviceNode->ResourceRequirements))
+
+    Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyResourceRequirements, &Property);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    HasMessageResource = PciPdoRequirementsListHasMessageInterrupt(Property);
+    if (Property)
+        ExFreePoolWithTag(Property, TAG_PCI);
+    if (HasMessageResource)
         return FALSE;
 
     /*
@@ -5761,6 +5853,7 @@ PdoStartDevice(
     BOOLEAN HasMemResource = FALSE;
     BOOLEAN HasIoResource = FALSE;
     BOOLEAN HasLineInterrupt = FALSE;
+    BOOLEAN Woke;
 
     UNREFERENCED_PARAMETER(Irp);
 
@@ -5797,20 +5890,15 @@ PdoStartDevice(
     }
 
     PciPdoCacheMsiInfo(DeviceExtension);
+    Status = PciPdoEnsureD0ForStart(DeviceExtension->PciDevice,
+                                    DeviceExtension->Common.DevicePowerState,
+                                    &Woke);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Woke)
     {
-        DEVICE_POWER_STATE PreviousPowerState = PciGetPowerLevel(DeviceExtension->PciDevice);
-        NTSTATUS AcpiPowerStatus;
-
-        /* The platform D0 (power resources, _PS0) is not implied by PMCSR D0. */
-        AcpiPowerStatus = PciAcpiSetPower(Segment, DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, 0,
-                                          PreviousPowerState != PowerDeviceD0 ? ACPI_PCI_SET_POWER_FLAG_FORCE : 0, NULL);
-        if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
-            DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
-    }
-    if (PciGetPowerLevel(DeviceExtension->PciDevice) != PowerDeviceD0)
-    {
-        DPRINT1("PCI PDO: waking %u:%02x:%02x.%u from D%u before BAR programming\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, PciGetPowerLevel(DeviceExtension->PciDevice) - PowerDeviceD0);
-        PciSetPowerLevel(DeviceExtension->PciDevice, PowerDeviceD0);
+        /* A D3hot->D0 transition resets the function unless NoSoftRst is set,
+         * so the cached configuration header is stale after the wake. */
         PciPdoGetBusData(DeviceExtension, &DeviceExtension->PciDevice->PciConfig, PCI_COMMON_HDR_LENGTH);
     }
     if (DeviceExtension->Common.DevicePowerState != PowerDeviceD0)
@@ -6525,99 +6613,6 @@ PdoPnpControl(
     DPRINT("Leaving. Status 0x%X\n", Status);
 
     return Status;
-}
-
-/**
- * @brief Set the PCI PM capability D-state for a device.
- *
- * Programs the PowerState field (bits 1:0) of the PCI Power Management
- * Capability Status/Control Register (PMCSR) to transition the device
- * to the requested D-state.
- */
-VOID
-PciSetPowerLevel(
-    _In_ PPCI_DEVICE Device,
-    _In_ DEVICE_POWER_STATE DeviceState)
-{
-    USHORT Pmcsr;
-    UCHAR DStateBits;
-
-    if (Device->PmCapability == 0)
-    {
-        DPRINT("PciSetPowerLevel: No PM capability, skipping\n");
-        return;
-    }
-
-    /* Read current PMCSR (2 bytes at PM capability offset + 4) */
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    /* Map DEVICE_POWER_STATE to hardware D-state bits */
-    switch (DeviceState)
-    {
-        case PowerDeviceD0: DStateBits = 0; break;
-        case PowerDeviceD1: DStateBits = 1; break;
-        case PowerDeviceD2: DStateBits = 2; break;
-        case PowerDeviceD3: DStateBits = 3; break;
-        default:
-            DPRINT("PciSetPowerLevel: Invalid D-state %d\n", DeviceState);
-            return;
-    }
-
-    /* Clear D-state bits (1:0) and set new value */
-    Pmcsr = (Pmcsr & ~(USHORT)0x3) | DStateBits;
-
-    PciWriteDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    DPRINT("PciSetPowerLevel: Bus %lu Dev %lu Func %lu -> D%d (PMCSR=0x%04x)\n",
-           Device->BusNumber,
-           Device->SlotNumber.u.bits.DeviceNumber,
-           Device->SlotNumber.u.bits.FunctionNumber,
-           DStateBits, Pmcsr);
-
-    /* D3->D0 recovery delay per PCI PM spec (10ms minimum) */
-    if (DeviceState == PowerDeviceD0)
-    {
-        if (KeGetCurrentIrql() < DISPATCH_LEVEL)
-        {
-            LARGE_INTEGER Delay;
-            Delay.QuadPart = -10 * 1000 * 10; /* 10ms in 100ns units, negative = relative */
-            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-        }
-        else
-        {
-            ULONG Stall;
-
-            for (Stall = 0; Stall < 10; Stall++)
-                KeStallExecutionProcessor(1000);
-        }
-    }
-}
-
-/**
- * @brief Read the current D-state from the PCI PM capability.
- */
-DEVICE_POWER_STATE
-PciGetPowerLevel(
-    _In_ PPCI_DEVICE Device)
-{
-    USHORT Pmcsr;
-    UCHAR DStateBits;
-
-    if (Device->PmCapability == 0)
-        return PowerDeviceD0;
-
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    DStateBits = (UCHAR)(Pmcsr & 0x3);
-
-    switch (DStateBits)
-    {
-        case 0: return PowerDeviceD0;
-        case 1: return PowerDeviceD1;
-        case 2: return PowerDeviceD2;
-        case 3: return PowerDeviceD3;
-        default: return PowerDeviceD0;
-    }
 }
 
 /**

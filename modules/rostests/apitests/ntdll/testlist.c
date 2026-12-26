@@ -55,6 +55,7 @@ extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
+extern void func_FilterManagerErrors(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
@@ -248,6 +249,7 @@ extern void func_RtlIsDosDeviceName_U(void);
 extern void func_RtlDosApplyFileIsolationRedirection_Ustr(void);
 extern void func_RtlDoesFileExists(void);
 extern void func_RtlDosPathNameToNtPathName_U(void);
+extern void func_RtlDosPathNameToNtPathName_U_PebLock(void);
 extern void func_RtlTimeToSecondsSince1970(void);
 extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
@@ -279,6 +281,7 @@ extern void func_RtlGetThreadErrorMode(void);
 extern void func_RtlSetLastWin32Error(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
+extern void func_RtlSetSearchPathMode(void);
 extern void func_RtlPlaceholderCompatibilityMode(void);
 extern void func_RtlGetUnloadEventTrace(void);
 extern void func_RtlTryAcquirePebLock(void);
@@ -433,6 +436,7 @@ const struct test winetest_testlist[] =
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
+    { "FilterManagerErrors",            func_FilterManagerErrors },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
@@ -628,6 +632,7 @@ const struct test winetest_testlist[] =
     { "RtlDosApplyFileIsolationRedirection_Ustr", func_RtlDosApplyFileIsolationRedirection_Ustr },
     { "RtlDoesFileExists",              func_RtlDoesFileExists },
     { "RtlDosPathNameToNtPathName_U",   func_RtlDosPathNameToNtPathName_U },
+    { "RtlDosPathNameToNtPathName_U_PebLock", func_RtlDosPathNameToNtPathName_U_PebLock },
     { "RtlTimeToSecondsSince1970", func_RtlTimeToSecondsSince1970 },
     { "RtlDosSearchPath_U",             func_RtlDosSearchPath_U },
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
@@ -659,6 +664,7 @@ const struct test winetest_testlist[] =
     { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
+    { "RtlSetSearchPathMode",        func_RtlSetSearchPathMode },
     { "RtlPlaceholderCompatibilityMode", func_RtlPlaceholderCompatibilityMode },
     { "RtlGetUnloadEventTrace",         func_RtlGetUnloadEventTrace },
     { "RtlTryAcquirePebLock",           func_RtlTryAcquirePebLock },

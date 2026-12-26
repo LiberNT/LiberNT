@@ -90,9 +90,13 @@ static VOID CheckTerms(LANGID Language, PCWSTR Expected)
 
 int main(void)
 {
-    CHECK(Run(L"eula.rtf", PAGE, FALSE, 0) == ERROR_INSTALL_USEREXIT);
+    OOBE_APP App = {0};
+    DWORD Result = Run(L"eula.rtf", PAGE, FALSE, 0);
+
+    CHECK(Result == ERROR_INSTALL_USEREXIT);
     CHECK(Asked == 1 && Installed == 0 && Discarded == 2);
-    CHECK(!IsInstallSuccess(ERROR_INSTALL_USEREXIT));
+    CHECK(OobeNormalizeInstallResult(&App, Result) == ERROR_INSTALL_USEREXIT);
+    CHECK(!App.RestartRequired);
 
     CHECK(Run(L"eula.rtf", PAGE, TRUE, 0) == ERROR_SUCCESS);
     CHECK(Asked == 1 && Installed == 1 && Discarded == 2);

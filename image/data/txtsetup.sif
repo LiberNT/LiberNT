@@ -24,6 +24,8 @@ Windows = "\"
 "Windows\system32\drivers\etc\networks" = 1
 "Windows\system32\drivers\etc\protocol" = 1
 "Windows\system32\drivers\etc\services" = 1
+"Windows\system32\icu.dll" = 1, "3rdParty\@ICU_NATIVE_LICENSE@"
+"Windows\SysWOW64\icu.dll" = 1, "3rdParty\ICU-LICENSE-x86"
 
 [DiskSpaceRequirements]
 ; Required free system partition disk space in MB

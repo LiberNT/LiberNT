@@ -469,6 +469,9 @@ WriteRecords(_In_ HANDLE File, _In_reads_(Count) PSORT_RECORD *Order, _In_ SIZE_
     SIZE_T Index;
     BOOL Written = TRUE;
 
+    /* If the batch allocation fails, WriteRecord can still reserve a single record. */
+    if (Count > 1 && GetFileType(File) == FILE_TYPE_DISK)
+        (void)ReserveOutput(&Writer, SORT_CHUNK);
     for (Index = 0; Index < Count && Written; ++Index)
     {
         if (Options.Unique && Previous && !CompareRecords(&Previous, &Order[Index]))

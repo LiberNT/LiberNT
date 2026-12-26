@@ -78,6 +78,7 @@ list(APPEND SOURCE
     DestroyWindow.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
+    DialogShellFont.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
@@ -91,6 +92,9 @@ list(APPEND SOURCE
     EditCompositionForm.c
     EmptyClipboard.c
     EditCreationTitle.c
+    EditMirroring.c
+    MirroredScrollLook.c
+    MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
@@ -226,6 +230,7 @@ list(APPEND SOURCE
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorDestroy.c
     SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
@@ -262,6 +267,7 @@ list(APPEND SOURCE
     TrackMouseEvent.c
     TrackPopupMenuEx.c
     TrackPopupMenuPlacement.c
+    TransformPoint.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
@@ -294,8 +300,8 @@ target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsyste
 
 target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
-add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
-add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
+add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
+add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 

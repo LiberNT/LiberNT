@@ -49,7 +49,7 @@ CompareZones(const void *Left, const void *Right)
 
     if (A->Bias != B->Bias)
         return A->Bias > B->Bias ? -1 : 1;
-    return wcscmp(A->Display, B->Display);
+    return lstrcmpW(A->Display, B->Display);
 }
 
 static DWORD
@@ -144,6 +144,85 @@ TestList(VOID)
 }
 
 static VOID
+TestListOrder(VOID)
+{
+    static const PCWSTR ZoneKeys[] =
+    {
+        ZONES_KEY L"\\Korea Standard Time",
+        ZONES_KEY L"\\Tokyo Standard Time",
+    };
+    static const PCWSTR Labels[] = { L"apple time sample", L"Banana time sample" };
+    static const PCWSTR ValueNames[] = { L"Display", L"MUI_Display" };
+    struct
+    {
+        WCHAR Data[256];
+        DWORD Size, Type;
+    } Original[ARRAYSIZE(ZoneKeys)][ARRAYSIZE(ValueNames)];
+    HKEY Keys[ARRAYSIZE(ZoneKeys)] = { 0 };
+    ULONG Index, Value;
+    LONG Status;
+    DWORD Result;
+    PCSTR Korea, Tokyo;
+
+    for (Index = 0; Index < ARRAYSIZE(Keys); Index++)
+    {
+        Status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, ZoneKeys[Index], 0,
+                               KEY_QUERY_VALUE | KEY_SET_VALUE, &Keys[Index]);
+        ok(Status == ERROR_SUCCESS, "Opening %ls returned %ld\n", ZoneKeys[Index], Status);
+        if (Status != ERROR_SUCCESS)
+            goto Close;
+        for (Value = 0; Value < ARRAYSIZE(ValueNames); Value++)
+        {
+            Original[Index][Value].Size = sizeof(Original[Index][Value].Data);
+            Status = RegQueryValueExW(Keys[Index], ValueNames[Value], NULL, &Original[Index][Value].Type,
+                                      (BYTE *)Original[Index][Value].Data, &Original[Index][Value].Size);
+            ok(Status == ERROR_SUCCESS, "Reading %ls from %ls returned %ld\n",
+               ValueNames[Value], ZoneKeys[Index], Status);
+            if (Status != ERROR_SUCCESS)
+                goto Close;
+        }
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Keys); Index++)
+    {
+        Status = RegSetValueExW(Keys[Index], L"Display", 0, REG_SZ, (const BYTE *)Labels[Index],
+                                (lstrlenW(Labels[Index]) + 1) * sizeof(WCHAR));
+        ok(Status == ERROR_SUCCESS, "Setting Display on %ls returned %ld\n", ZoneKeys[Index], Status);
+        if (Status != ERROR_SUCCESS)
+            goto Restore;
+        Status = RegDeleteValueW(Keys[Index], L"MUI_Display");
+        ok(Status == ERROR_SUCCESS, "Removing MUI_Display from %ls returned %ld\n", ZoneKeys[Index], Status);
+        if (Status != ERROR_SUCCESS)
+            goto Restore;
+    }
+    Result = RunTool(L"tzutil", L"/l", NULL);
+    ok(Result == 0, "tzutil /l returned %lu with equal-offset labels\n", Result);
+    Korea = strstr(Output, "apple time sample \r\nKorea Standard Time\r\n");
+    Tokyo = strstr(Output, "Banana time sample \r\nTokyo Standard Time\r\n");
+    ok(Korea && Tokyo, "The two equal-offset labels were missing from tzutil /l\n");
+    if (Korea && Tokyo)
+        ok(Korea < Tokyo, "tzutil /l sorted Banana ahead of apple at the same offset\n");
+
+Restore:
+    for (Index = 0; Index < ARRAYSIZE(Keys); Index++)
+    {
+        for (Value = 0; Value < ARRAYSIZE(ValueNames); Value++)
+        {
+            Status = RegSetValueExW(Keys[Index], ValueNames[Value], 0, Original[Index][Value].Type,
+                                    (const BYTE *)Original[Index][Value].Data, Original[Index][Value].Size);
+            ok(Status == ERROR_SUCCESS, "Restoring %ls on %ls returned %ld\n",
+               ValueNames[Value], ZoneKeys[Index], Status);
+        }
+    }
+Close:
+    for (Index = 0; Index < ARRAYSIZE(Keys); Index++)
+    {
+        if (Keys[Index])
+            RegCloseKey(Keys[Index]);
+    }
+}
+
+static VOID
 TestGet(PCWSTR Option, PCSTR What)
 {
     DYNAMIC_TIME_ZONE_INFORMATION Zone;
@@ -158,6 +237,38 @@ TestGet(PCWSTR Option, PCSTR What)
     ok(Result == 0, "%s: tzutil %ls returned %lu\n", What, Option, Result);
     ok(!strcmp(Output, Expected), "%s: tzutil %ls wrote '%s', expected '%s'\n", What, Option, Output, Expected);
     ok(!strcmp(Errors, ""), "%s: tzutil %ls reported '%s'\n", What, Option, Errors);
+}
+
+static VOID
+TestWow64Executable(VOID)
+{
+    static const WCHAR FileName[] = L"\\tzutil.exe";
+    WCHAR Path[MAX_PATH];
+    BOOL Wow64 = FALSE;
+    UINT Length;
+    DWORD Type;
+
+    if (!IsWow64Process(GetCurrentProcess(), &Wow64))
+    {
+        ok(FALSE, "IsWow64Process failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!Wow64)
+        return;
+
+    Length = GetSystemWow64DirectoryW(Path, ARRAYSIZE(Path));
+    ok(Length && Length <= ARRAYSIZE(Path) - ARRAYSIZE(FileName),
+       "GetSystemWow64DirectoryW returned %u\n", Length);
+    if (!Length || Length > ARRAYSIZE(Path) - ARRAYSIZE(FileName))
+        return;
+
+    memcpy(Path + Length, FileName, sizeof(FileName));
+    if (!GetBinaryTypeW(Path, &Type))
+    {
+        ok(FALSE, "GetBinaryTypeW failed for the WoW64 tzutil.exe with %lu\n", GetLastError());
+        return;
+    }
+    ok(Type == SCS_32BIT_BINARY, "The WoW64 tzutil.exe has binary type %lu\n", Type);
 }
 
 static VOID
@@ -208,12 +319,42 @@ START_TEST(tzutil)
         { L"/g", 0, "UTC", "" },
     };
     DYNAMIC_TIME_ZONE_INFORMATION Saved;
+    WCHAR ListOrder[2];
     DWORD Result;
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LIST_ORDER", ListOrder, ARRAYSIZE(ListOrder)) == 1 &&
+        ListOrder[0] == L'1')
+    {
+        TOKEN_ELEVATION Elevation;
+        HANDLE Token;
+        DWORD Size;
+
+        trace("List order context: thread locale %04lx, user locale %04lx, UI language %04x\n",
+              GetThreadLocale(), GetUserDefaultLCID(), GetUserDefaultUILanguage());
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+        {
+            if (GetTokenInformation(Token, TokenElevation, &Elevation, sizeof(Elevation), &Size))
+                trace("List order token elevation: %lu\n", Elevation.TokenIsElevated);
+            else
+                trace("Could not query list order token elevation: %lu\n", GetLastError());
+            CloseHandle(Token);
+        }
+        else
+            trace("Could not open the list order token: %lu\n", GetLastError());
+
+        TestListOrder();
+        return;
+    }
 
     ok(GetDynamicTimeZoneInformation(&Saved) != TIME_ZONE_ID_INVALID, "GetDynamicTimeZoneInformation failed: %lu\n",
        GetLastError());
     TestGet(L"/g", "start");
     TestGet(L"/G", "start");
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LAUNCH_ONLY", NULL, 0))
+    {
+        TestWow64Executable();
+        return;
+    }
     TestList();
 
     Result = RunTool(L"tzutil", L"/?", NULL);

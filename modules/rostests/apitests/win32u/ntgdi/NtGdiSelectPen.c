@@ -73,5 +73,5 @@ START_TEST(NtGdiSelectPen)
 
     /* Test that fallback pen is BLACK_PEN */
 
-    DeleteDC(hDC);
+    ReleaseDC(NULL, hDC);
 }

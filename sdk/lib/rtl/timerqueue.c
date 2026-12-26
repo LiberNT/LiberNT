@@ -601,8 +601,7 @@ NTSTATUS WINAPI RtlUpdateTimer(HANDLE TimerQueue, HANDLE Timer,
  *                      immediately and set the timer is done.
  *
  * RETURNS
- *  Success: STATUS_SUCCESS if the timer is done, STATUS_PENDING if not,
-             or if the completion event is NULL.
+ *  Success: STATUS_SUCCESS if the timer is done, STATUS_PENDING if not.
  *  Failure: Any NTSTATUS code.
  */
 NTSTATUS WINAPI RtlDeleteTimer(HANDLE TimerQueue, HANDLE Timer,
@@ -627,7 +626,7 @@ NTSTATUS WINAPI RtlDeleteTimer(HANDLE TimerQueue, HANDLE Timer,
 
     RtlEnterCriticalSection(&q->cs);
     t->event = event;
-    if (t->runcount == 0 && event)
+    if (t->runcount == 0)
         status = STATUS_SUCCESS;
     queue_destroy_timer(t);
     RtlLeaveCriticalSection(&q->cs);
