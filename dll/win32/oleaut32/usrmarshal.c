@@ -512,6 +512,11 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
     align = get_type_alignment(pFlags, header->vt);
     ALIGN_POINTER(Pos, align);
 
+#ifdef __LIBERNT__
+    if (header->vt == VT_VARIANT)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+#endif
+
     if(header->vt & VT_BYREF)
     {
         ULONG mem_size;
@@ -582,6 +587,10 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
     pvar->wReserved1 = header->wReserved1;
     pvar->wReserved2 = header->wReserved2;
     pvar->wReserved3 = header->wReserved3;
+#ifdef __LIBERNT__
+    if ((header->vt & VT_TYPEMASK) == VT_RECORD)
+        V_RECORDINFO(pvar) = NULL;
+#endif
 
     if(header->vt & VT_ARRAY)
     {
