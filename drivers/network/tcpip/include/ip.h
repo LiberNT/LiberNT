@@ -113,6 +113,7 @@ typedef struct _PACKET_CONTEXT {
 
 /* Values for address type -- also the interface flags */
 /* These values are mean to overlap meaningfully with the BSD ones */
+#define IP4_REASSEMBLY_SECONDS 60
 #define ADE_UNICAST     0x01
 #define ADE_BROADCAST   0x02
 #define ADE_ADDRMASK    0x04
@@ -257,9 +258,6 @@ extern KSPIN_LOCK InterfaceListLock;
 extern LIST_ENTRY NetTableListHead;
 extern KSPIN_LOCK NetTableListLock;
 extern FAST_MUTEX NetTableMutex;
-
-PIP_PACKET IPCreatePacket(
-  ULONG Type);
 
 PIP_PACKET IPInitializePacket(
     PIP_PACKET IPPacket,

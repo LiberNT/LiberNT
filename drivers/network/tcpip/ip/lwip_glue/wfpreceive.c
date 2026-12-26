@@ -5,14 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <debug.h>
-#include <lwip/tcpip.h>
-#include <tags.h>
-
-#include "lwip_glue.h"
+#include "precomp.h"
+#include "../stream/stream.h"
 #include "wfpreceive.h"
-
-extern NPAGED_LOOKASIDE_LIST QueueEntryLookasideList;
 
 /* Queues all of the data for the program or none of it: a part would leave a hole in the stream */
 NTSTATUS

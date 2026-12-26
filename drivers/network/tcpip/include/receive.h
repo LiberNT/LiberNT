@@ -1,73 +1,16 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS TCP/IP protocol driver
- * FILE:        include/receive.h
- * PURPOSE:     Internet Protocol receive prototypes
+ * PROJECT:     LiberNT TCP/IP protocol driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     IP receive and IPv4 reassembly lifetime
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
 #include <ip.h>
 
-/* Number of seconds before destroying the IPDR */
-#define MAX_TIMEOUT_COUNT 60
-
-#define MAX_OUT_OF_ORDER_FRAGMENTS 32
-
-/* IP datagram fragment descriptor. Used to store IP datagram fragments */
-typedef struct IP_FRAGMENT {
-    LIST_ENTRY ListEntry; /* Entry on list */
-    UINT Offset;          /* Offset into datagram where this fragment is */
-    UINT Size;            /* Size of this fragment */
-    UCHAR Data[ANYSIZE_ARRAY]; /* Fragment data */
-} IP_FRAGMENT, *PIP_FRAGMENT;
-
-/* IP datagram hole descriptor. Used to reassemble IP datagrams */
-typedef struct IPDATAGRAM_HOLE {
-    LIST_ENTRY ListEntry; /* Entry on list */
-    UINT First;           /* Offset of first octet of the hole */
-    UINT Last;            /* Offset of last octet of the hole */
-} IPDATAGRAM_HOLE, *PIPDATAGRAM_HOLE;
-
-/* IP datagram reassembly information */
-typedef struct IPDATAGRAM_REASSEMBLY {
-    LIST_ENTRY ListEntry;        /* Entry on list */
-    KSPIN_LOCK Lock;             /* Protecting spin lock */
-    LONG RefCount;               /* List and active user references */
-    BOOLEAN Removed;             /* Entry is no longer discoverable */
-    UINT DataSize;               /* Size of datagram data area */
-    IP_ADDRESS SrcAddr;          /* Source address */
-    IP_ADDRESS DstAddr;          /* Destination address */
-    UCHAR Protocol;              /* Internet Protocol number */
-    USHORT Id;                   /* Identification number */
-    PIP_HEADER IPv4Header;       /* Pointer to IP header */
-    UINT HeaderSize;             /* Length of IP header */
-    UINT LargestFragment;        /* Length of the largest fragment, with its header */
-    LIST_ENTRY FragmentListHead; /* IP fragment list */
-    LIST_ENTRY OutOfOrderListHead; /* Fragments past the first hole */
-    UINT OutOfOrderCount;        /* Number of fragments past the first hole */
-    UINT PrefixEnd;              /* End of the data received from offset 0 */
-    ULONGLONG Bytes;             /* Memory charged for the fragments */
-    LIST_ENTRY HoleListHead;     /* IP datagram hole list */
-    UINT TimeoutCount;           /* Timeout counter */
-} IPDATAGRAM_REASSEMBLY, *PIPDATAGRAM_REASSEMBLY;
-
-
-extern LIST_ENTRY ReassemblyListHead;
-extern KSPIN_LOCK ReassemblyListLock;
-extern NPAGED_LOOKASIDE_LIST IPDRList;
-extern NPAGED_LOOKASIDE_LIST IPHoleList;
-extern ULONGLONG ReassemblyLimit;
-
-
-VOID IPFreeReassemblyList(
-    VOID);
-
-VOID IPDatagramReassemblyTimeout(
-    VOID);
-
-VOID IPReceive(
-    PIP_INTERFACE IF,
-    PIP_PACKET IPPacket);
-
-/* EOF */
+VOID Ip4StartReassembly(ULONGLONG Limit);
+VOID Ip4FlushReassembly(PIP_INTERFACE Interface);
+VOID IPDatagramReassemblyTimeout(VOID);
+BOOLEAN Ip4Reassemble(PIP_INTERFACE Interface, PIP_PACKET Packet);
+VOID IPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet);

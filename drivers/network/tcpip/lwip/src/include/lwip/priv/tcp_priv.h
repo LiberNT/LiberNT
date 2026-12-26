@@ -77,6 +77,7 @@ void             tcp_txnow   (void);
 void             tcp_input   (struct pbuf *p, struct netif *inp);
 /* Used within the TCP code only: */
 struct tcp_pcb * tcp_alloc   (u8_t prio);
+struct tcp_pcb * tcp_alloc_spare(u8_t prio);
 void             tcp_free    (struct tcp_pcb *pcb);
 void             tcp_abandon (struct tcp_pcb *pcb, int reset);
 err_t            tcp_send_empty_ack(struct tcp_pcb *pcb);
@@ -481,7 +482,7 @@ void tcp_rst(const struct tcp_pcb* pcb, u32_t seqno, u32_t ackno,
        u16_t local_port, u16_t remote_port);
 void tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
-                   u16_t local_port, u16_t remote_port);
+                   u16_t local_port, u16_t remote_port, u32_t reset_option);
 
 u32_t tcp_next_iss(struct tcp_pcb *pcb);
 
@@ -492,9 +493,9 @@ void  tcp_trigger_input_pcb_close(void);
 
 #if TCP_CALCULATE_EFF_SEND_MSS
 u16_t tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif,
-                             const ip_addr_t *dest);
-#define tcp_eff_send_mss(sendmss, src, dest) \
-    tcp_eff_send_mss_netif(sendmss, ip_route(src, dest), dest)
+                             const struct tcp_pcb *pcb);
+#define tcp_eff_send_mss(sendmss, pcb) \
+    tcp_eff_send_mss_netif(sendmss, ip_route(&(pcb)->local_ip, &(pcb)->remote_ip), pcb)
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
 #if LWIP_CALLBACK_API

@@ -22,8 +22,8 @@ static struct tcp_pcb *Connect(PCONNECTION_ENDPOINT Connection)
 {
     struct tcp_pcb *Pcb = Open(Connection, ESTABLISHED);
 
-    tcp_recv(Pcb, InternalRecvEventHandler);
-    tcp_err(Pcb, InternalErrorEventHandler);
+    tcp_recv(Pcb, StreamReceive);
+    tcp_err(Pcb, StreamError);
     Pcb->local_port = 80;
     Pcb->remote_port = 1025;
     Pcb->rcv_nxt = Pcb->rcv_ann_right_edge = FIRST_SEQUENCE;
@@ -129,8 +129,8 @@ static void Pass(void)
 
     HOST_CHECK(SendEvents == 1 && RecvEvents == 1 && Ends == 0);
     HOST_CHECK(Queued(&Connection) == 10 && Packet->ref == 2);
-    LibTCPAbortConnection(&Connection, Pcb, STATUS_FILE_CLOSED, ERR_ABRT);
-    LibTCPEmptyQueue(&Connection);
+    StreamAbort(&Connection, Pcb, STATUS_FILE_CLOSED);
+    FreeReceived(&Connection);
     Gone(&Connection);
     Release(Packet, 1);
 }

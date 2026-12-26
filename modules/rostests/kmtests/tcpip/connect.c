@@ -41,6 +41,63 @@ IrpCompletionRoutine(
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
+static VOID
+CheckStream(PDEVICE_OBJECT Device, PFILE_OBJECT File)
+{
+    static const CHAR Expected[] = "LiberNT";
+    PCHAR Buffer;
+    KEVENT Event;
+    ULONG Used = 0;
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPool, sizeof(Expected) + 1, TAG_TEST);
+    if (!Buffer)
+    {
+        ok(0, "Stream buffer allocation failed\n");
+        return;
+    }
+    KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
+    while (Used <= sizeof(Expected))
+    {
+        ULONG Length = min(3, sizeof(Expected) + 1 - Used);
+        PIRP Irp = IoAllocateIrp(Device->StackSize, FALSE);
+        PMDL Mdl = IoAllocateMdl(Buffer + Used, Length, FALSE, FALSE, NULL);
+        NTSTATUS Status;
+        ULONG_PTR Count;
+
+        if (!Irp || !Mdl)
+        {
+            ok(0, "Stream request allocation failed\n");
+            if (Mdl)
+                IoFreeMdl(Mdl);
+            if (Irp)
+                IoFreeIrp(Irp);
+            break;
+        }
+        MmBuildMdlForNonPagedPool(Mdl);
+        TdiBuildReceive(Irp, Device, File, NULL, NULL, Mdl, TDI_RECEIVE_NORMAL, Length);
+        KeClearEvent(&Event);
+        IoSetCompletionRoutine(Irp, IrpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
+        Status = IoCallDriver(Device, Irp);
+        if (Status == STATUS_PENDING)
+        {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = Irp->IoStatus.Status;
+        }
+        Count = Irp->IoStatus.Information;
+        IoFreeMdl(Mdl);
+        IoFreeIrp(Irp);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(Count <= Length, "Receive returned %Iu of %lu bytes\n", Count, Length);
+        if (!NT_SUCCESS(Status) || Count > Length || !Count)
+            break;
+        Used += (ULONG)Count;
+    }
+    ok_eq_ulong(Used, sizeof(Expected));
+    if (Used == sizeof(Expected))
+        ok_eq_ulong(RtlCompareMemory(Buffer, Expected, Used), Used);
+    ExFreePoolWithTag(Buffer, TAG_TEST);
+}
+
 static
 VOID
 TestTcpConnect(void)
@@ -69,6 +126,8 @@ TestTcpConnect(void)
             FileInfoSize,
             TAG_TEST);
     ok(FileInfo != NULL, "FileInfo is NULL!\n");
+    if (!FileInfo)
+        return;
     RtlZeroMemory(FileInfo, FileInfoSize);
 
     FileInfo->EaNameLength = TDI_TRANSPORT_ADDRESS_LENGTH;
@@ -113,6 +172,11 @@ TestTcpConnect(void)
             FileInfoSize,
             TAG_TEST);
     ok(FileInfo != NULL, "FileInfo is NULL!\n");
+    if (!FileInfo)
+    {
+        ZwClose(AddressHandle);
+        return;
+    }
     RtlZeroMemory(FileInfo, FileInfoSize);
 
     FileInfo->EaNameLength = TDI_CONNECTION_CONTEXT_LENGTH;
@@ -169,6 +233,8 @@ TestTcpConnect(void)
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
     ok(Irp != NULL, "IoAllocateIrp failed.\n");
+    if (!Irp)
+        goto Cleanup;
 
     TdiBuildAssociateAddress(Irp, DeviceObject, ConnectionFileObject, NULL, NULL, AddressHandle);
     IoSetCompletionRoutine(Irp, IrpCompletionRoutine, &Event, TRUE, TRUE, TRUE);
@@ -195,6 +261,8 @@ TestTcpConnect(void)
     /* Build the connect IRP. */
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
     ok(Irp != NULL, "IoAllocateIrp failed.\n");
+    if (!Irp)
+        goto Cleanup;
 
     /* Prepare the request */
     RtlZeroMemory(&RequestInfo, sizeof(RequestInfo));
@@ -206,6 +274,12 @@ TestTcpConnect(void)
     ConnectAddress.Address[0].AddressLength = TDI_ADDRESS_LENGTH_IP;
     ConnectAddress.Address[0].Address[0].sin_port = htons(TEST_CONNECT_SERVER_PORT);
     Status = RtlIpv4StringToAddressW(L"127.0.0.1", TRUE, &AddressTerminator, &InAddr);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        IoFreeIrp(Irp);
+        goto Cleanup;
+    }
     ConnectAddress.Address[0].Address[0].in_addr = InAddr.S_un.S_addr;
 
     /* See what we will get in exchange */
@@ -240,6 +314,9 @@ TestTcpConnect(void)
     ok_eq_hex(Status, STATUS_SUCCESS);
     IoFreeIrp(Irp);
 
+    if (NT_SUCCESS(Status))
+        CheckStream(DeviceObject, ConnectionFileObject);
+
     /* The IRP doesn't touch the return info */
     ok_eq_long(ReturnInfo.RemoteAddressLength, sizeof(TA_IP_ADDRESS));
     ok_eq_pointer(ReturnInfo.RemoteAddress, &ReturnAddress);
@@ -266,6 +343,7 @@ TestTcpConnect(void)
         ok_eq_hex(ReturnAddress.Address[0].Address[0].in_addr, InAddr.S_un.S_addr);
     }
 
+Cleanup:
     ObDereferenceObject(ConnectionFileObject);
 
     ZwClose(ConnectionHandle);

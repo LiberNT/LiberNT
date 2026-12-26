@@ -13,10 +13,9 @@ static void HeldPastTimeWait(int Release)
     static const char Data[] = "held";
     CONNECTION_ENDPOINT Connection;
     struct tcp_pcb *Pcb = Open(&Connection, TIME_WAIT);
-    struct lwip_callback_msg Message;
 
     Connection.SendShutdown = TRUE;
-    HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
+    HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
     HOST_CHECK(ClassifiedFlags == WFP_SHIM_STREAM_DISCONNECT);
     HOST_CHECK(!Connection.ReceiveShutdown);
     HOST_CHECK(Ends == 0);
@@ -45,14 +44,11 @@ static void HeldPastTimeWait(int Release)
         HOST_CHECK(Queued(&Connection) == sizeof(Data));
         HOST_CHECK(Ends == 1);
         HOST_CHECK(EndError == ERR_CLSD);
-        LibTCPEmptyQueue(&Connection);
+        FreeReceived(&Connection);
     }
     else
     {
-        Message.Input.Close.Connection = &Connection;
-        Message.Input.Close.Callback = TRUE;
-        LibTCPCloseCallback(&Message);
-        HOST_CHECK(Message.Output.Close.Error == ERR_OK);
+        CloseStream(&Connection);
         HOST_CHECK(Ends == 1);
     }
 
@@ -70,24 +66,19 @@ static void HeldPastLastAck(ULONG ReleaseFlags, NTSTATUS Expected, err_t Expecte
     static const char Data[] = "held";
     CONNECTION_ENDPOINT Connection;
     struct tcp_pcb *Pcb = Open(&Connection, CLOSE_WAIT);
-    struct lwip_callback_msg Message;
 
-    HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
+    HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
     HOST_CHECK(Connection.SocketContext == Pcb);
     HOST_CHECK(!Connection.ReceiveShutdown);
 
     Answer = WfpShimStreamPermit;
-    Message.Input.Shutdown.Connection = &Connection;
-    Message.Input.Shutdown.shut_rx = FALSE;
-    Message.Input.Shutdown.shut_tx = TRUE;
-    LibTCPShutdownCallback(&Message);
-    HOST_CHECK(Message.Output.Shutdown.Error == ERR_OK);
+    HOST_CHECK(ShutdownSend(&Connection) == STATUS_SUCCESS);
     HOST_CHECK(Connection.SendShutdown);
     HOST_CHECK(Pcb->state == LAST_ACK);
     HOST_CHECK(Ends == 0);
 
     /* What tcp_input() does when the ACK of the last FIN arrives */
-    InternalErrorEventHandler(Pcb->callback_arg, ERR_CLSD);
+    StreamError(Pcb->callback_arg, ERR_CLSD);
     HOST_CHECK_MSG(!Connection.ReceiveShutdown, "the end the filter keeps reached the program");
     HOST_CHECK(Ends == 0);
     HOST_CHECK(RecvEvents == 0);
@@ -102,7 +93,7 @@ static void HeldPastLastAck(ULONG ReleaseFlags, NTSTATUS Expected, err_t Expecte
     HOST_CHECK(Connection.ReceiveShutdownStatus == Expected);
     HOST_CHECK(Ends == 1);
     HOST_CHECK(EndError == ExpectedEnd);
-    LibTCPEmptyQueue(&Connection);
+    FreeReceived(&Connection);
 }
 
 /* Memory runs out at every possible point of a block that takes three queue entries */
@@ -124,7 +115,7 @@ static void NoHole(void)
         HOST_CHECK(CompletedStatus == STATUS_INSUFFICIENT_RESOURCES);
         HOST_CHECK_MSG(Queued(&Connection) == 0, "%u of %u bytes stayed in the stream", Queued(&Connection), Length);
         HOST_CHECK(!Connection.ReceiveShutdown);
-        LibTCPEmptyQueue(&Connection);
+        FreeReceived(&Connection);
         HOST_CHECK(Entries == 0);
     }
 
@@ -133,7 +124,7 @@ static void NoHole(void)
     HOST_CHECK(Completed == 1);
     HOST_CHECK(CompletedStatus == STATUS_SUCCESS);
     HOST_CHECK(Queued(&Connection) == Length);
-    LibTCPEmptyQueue(&Connection);
+    FreeReceived(&Connection);
     HOST_CHECK(Entries == 0);
     free(Data);
     ClosePcb(Pcb);
@@ -153,7 +144,7 @@ static void RefusedSegment(int Pieces, int Left, int NoPool)
     Answer = WfpShimStreamPermit;
     AllocationsLeft = Left;
     PoolEmpty = NoPool;
-    HOST_CHECK_MSG(InternalRecvEventHandler(&Connection, Pcb, Packet, ERR_OK) == ERR_MEM,
+    HOST_CHECK_MSG(StreamReceive(&Connection, Pcb, Packet, ERR_OK) == ERR_MEM,
                    "a segment of %d pieces went on with %d allocations", Pieces, Left);
     HOST_CHECK_MSG(Classified == 0, "the filter saw a segment that comes again");
     HOST_CHECK_MSG(Queued(&Connection) == 0, "the segment passed the filter by");
@@ -162,11 +153,11 @@ static void RefusedSegment(int Pieces, int Left, int NoPool)
     {
         HOST_CHECK(Entries == 0);
         AllocationsLeft = -1;
-        HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, Packet, ERR_OK) == ERR_OK);
+        HOST_CHECK(StreamReceive(&Connection, Pcb, Packet, ERR_OK) == ERR_OK);
         HOST_CHECK(Classified == 1);
         HOST_CHECK(Queued(&Connection) == Packet->tot_len);
     }
-    LibTCPEmptyQueue(&Connection);
+    FreeReceived(&Connection);
     HOST_CHECK(Entries == 0);
     ClosePcb(Pcb);
 }
@@ -178,12 +169,12 @@ static void RetryReceive(void)
     struct tcp_pcb *Pcb = Open(&Connection, TIME_WAIT);
 
     Connection.SendShutdown = TRUE;
-    HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
+    HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
     HOST_CHECK(!Connection.SocketContext && Connection.WfpReceiveFinHeld);
     RetryFin(&Connection, 0, Data, sizeof(Data));
     HOST_CHECK(Queued(&Connection) == sizeof(Data) && RecvEvents == 1);
     HOST_CHECK(Connection.ReceiveShutdown && Connection.ReceiveShutdownStatus == STATUS_SUCCESS);
-    LibTCPEmptyQueue(&Connection);
+    FreeReceived(&Connection);
     HOST_CHECK(Entries == 0);
     ClosePcb(Pcb);
 }
@@ -197,7 +188,7 @@ static void DropReceive(int End, int SendEnded)
 
     Connection.SendShutdown = SendEnded;
     Answer = WfpShimStreamDrop;
-    HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, Segment, ERR_OK) == ERR_ABRT);
+    HOST_CHECK(StreamReceive(&Connection, Pcb, Segment, ERR_OK) == ERR_ABRT);
     HOST_CHECK(Classified == 1);
     HOST_CHECK(Ends == 1 && EndError == ERR_RST && RecvEvents == 0);
     HOST_CHECK(Connection.SocketContext == NULL && Connection.References == 1);

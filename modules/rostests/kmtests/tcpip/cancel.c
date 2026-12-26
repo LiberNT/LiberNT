@@ -118,7 +118,7 @@ CancelTestThread(
 
 static
 VOID
-TestCancelReceive(VOID)
+TestCancelReceive(BOOLEAN CloseFirst)
 {
     TA_IP_ADDRESS LocalAddress, RemoteAddress;
     TDI_CONNECTION_INFORMATION RequestInfo;
@@ -144,7 +144,7 @@ TestCancelReceive(VOID)
     LocalAddress.TAAddressCount = 1;
     LocalAddress.Address[0].AddressType = TDI_ADDRESS_TYPE_IP;
     LocalAddress.Address[0].AddressLength = TDI_ADDRESS_LENGTH_IP;
-    LocalAddress.Address[0].Address[0].sin_port = RtlUshortByteSwap(TEST_CANCEL_CLIENT_PORT);
+    LocalAddress.Address[0].Address[0].sin_port = CloseFirst ? 0 : RtlUshortByteSwap(TEST_CANCEL_CLIENT_PORT);
     LocalAddress.Address[0].Address[0].in_addr = Loopback.S_un.S_addr;
     Status = CancelTestOpen(TdiTransportAddress, TDI_TRANSPORT_ADDRESS_LENGTH,
                             &LocalAddress, sizeof(LocalAddress), &AddressHandle);
@@ -174,6 +174,30 @@ TestCancelReceive(VOID)
     Status = CancelTestCall(DeviceObject, Irp, &Event);
     ok_eq_hex(Status, STATUS_SUCCESS);
     IoFreeIrp(Irp);
+
+    if (CloseFirst)
+    {
+        Status = ZwClose(AddressHandle);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        AddressHandle = NULL;
+        KeClearEvent(&Event);
+        Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
+        ok(Irp != NULL, "allocate listen request\n");
+        if (!Irp)
+            goto Cleanup;
+        TdiBuildListen(Irp, DeviceObject, ConnectionFileObject, NULL, NULL, 0, NULL, NULL);
+        IoSetCompletionRoutine(Irp, CancelTestCompletion, &Event, TRUE, TRUE, TRUE);
+        Status = IoCallDriver(DeviceObject, Irp);
+        if (Status == STATUS_PENDING)
+        {
+            IoCancelIrp(Irp);
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = Irp->IoStatus.Status;
+        }
+        ok(Status == STATUS_INVALID_CONNECTION, "listen on a closed address returned %08lx\n", Status);
+        IoFreeIrp(Irp);
+        goto Cleanup;
+    }
 
     RtlZeroMemory(&RemoteAddress, sizeof(RemoteAddress));
     RemoteAddress.TAAddressCount = 1;
@@ -222,26 +246,44 @@ TestCancelReceive(VOID)
         KeClearEvent(&Event);
         IoSetCompletionRoutine(Irp, CancelTestCompletion, &Event, TRUE, TRUE, TRUE);
 
-        Context.Irp = Irp;
-        KeInitializeEvent(&Context.Go, NotificationEvent, FALSE);
-        Thread = KmtStartThread(CancelTestThread, &Context);
-        KeSetEvent(&Context.Go, IO_NO_INCREMENT, FALSE);
-        IoCallDriver(DeviceObject, Irp);
-
-        Timeout.QuadPart = -30000000LL;
-        Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout);
-        KmtFinishThread(Thread, NULL);
-        if (Status == STATUS_TIMEOUT)
+        if (Round == 0)
         {
-            ok(0, "Round %lu: the cancelled receive did not complete\n", Round);
-            ObDereferenceObject(ConnectionFileObject);
-            ConnectionFileObject = NULL;
-            ZwClose(ConnectionHandle);
-            ConnectionHandle = NULL;
+            BOOLEAN Cancelled;
+            KIRQL Irql;
+
+            Status = IoCallDriver(DeviceObject, Irp);
+            ok_eq_hex(Status, STATUS_PENDING);
+            Irql = KeRaiseIrqlToDpcLevel();
+            Cancelled = IoCancelIrp(Irp);
+            KeLowerIrql(Irql);
+            ok(Cancelled, "No cancel routine on queued receive\n");
             KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-            IoFreeMdl(Mdl);
-            IoFreeIrp(Irp);
-            break;
+            ok(Irp->PendingReturned, "queued receive missing pending indication\n");
+            ok_eq_ulong(Irp->IoStatus.Information, 0);
+        }
+        else
+        {
+            Context.Irp = Irp;
+            KeInitializeEvent(&Context.Go, NotificationEvent, FALSE);
+            Thread = KmtStartThread(CancelTestThread, &Context);
+            KeSetEvent(&Context.Go, IO_NO_INCREMENT, FALSE);
+            IoCallDriver(DeviceObject, Irp);
+
+            Timeout.QuadPart = -30000000LL;
+            Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout);
+            KmtFinishThread(Thread, NULL);
+            if (Status == STATUS_TIMEOUT)
+            {
+                ok(0, "Round %lu: the cancelled receive did not complete\n", Round);
+                ObDereferenceObject(ConnectionFileObject);
+                ConnectionFileObject = NULL;
+                ZwClose(ConnectionHandle);
+                ConnectionHandle = NULL;
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                IoFreeMdl(Mdl);
+                IoFreeIrp(Irp);
+                break;
+            }
         }
 
         ok_eq_hex(Irp->IoStatus.Status, STATUS_CANCELLED);
@@ -269,7 +311,8 @@ RunCancelTest(
 {
     UNREFERENCED_PARAMETER(Context);
 
-    TestCancelReceive();
+    TestCancelReceive(FALSE);
+    TestCancelReceive(TRUE);
 }
 
 KMT_MESSAGE_HANDLER TestCancelReceiveHandler;

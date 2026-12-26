@@ -41,14 +41,17 @@ typedef struct ETH_HEADER {
 typedef struct LAN_ADAPTER {
     LIST_ENTRY ListEntry;                   /* Entry on list */
     KSPIN_LOCK Lock;                        /* Lock for this structure */
-    LIST_ENTRY ReconfigureQueue;            /* Status indications in arrival order */
-    BOOLEAN ReconfigureActive;              /* One worker drains this adapter's queue */
+    PIO_WORKITEM LinkWork;
+    BOOLEAN ReconfigureActive;
+    BOOLEAN MediaPending;
+    BOOLEAN LostCarrier;
     EX_RUNDOWN_REF WorkRundown;             /* Protects queued adapter work */
     EX_RUNDOWN_REF RequestRundown;
     volatile LONG Closing;                  /* New callbacks must not queue work */
     BOOLEAN Listed;                         /* Adapter is on the global list */
-    UCHAR State, OldState;                  /* State of the adapter */
-    BOOLEAN CompletingReset;                /* Reset is finishing */
+    UCHAR State;
+    BOOLEAN MediaConnected;
+    BOOLEAN Resetting;
     KEVENT Event;                           /* Opening event */
     PVOID Context;                          /* Upper layer context information */
     NDIS_HANDLE NdisHandle;                 /* NDIS binding handle */
@@ -73,6 +76,8 @@ typedef struct LAN_ADAPTER {
     UCHAR MulticastList[LAN_MAX_MULTICAST][IEEE_802_ADDR_LENGTH];
     ULONG MulticastRefs[LAN_MAX_MULTICAST];
     ULONG MulticastCount;
+    KMUTEX MulticastMutex;
+    BOOLEAN MulticastReady;
 } LAN_ADAPTER, *PLAN_ADAPTER;
 
 /* LAN adapter state constants */
@@ -108,9 +113,6 @@ NTSTATUS LANRegisterProtocol(
 
 VOID NTAPI
 LANUnregisterProtocol(VOID);
-
-VOID LANStartup(VOID);
-VOID LANShutdown(VOID);
 
 NTSTATUS TcpipLanGetDwordOid( PIP_INTERFACE Interface, NDIS_OID Oid,
                               PULONG Result );
