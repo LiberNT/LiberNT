@@ -28,16 +28,15 @@ static BTRFS_VCB Vcb;
 static BTRFS_FCB Fcb;
 static BTRFS_CCB Ccb;
 
-/* After a rename through another handle, the tree indexes the file as "\dir\renamed.txt" and the FCB tracks that
-   link, while this handle still carries its open-time path "\dir\original.txt". Marking the file delete-pending
-   through this handle must keep the tracked link: the close-time delete resolves the file through it, and the
-   stale open-time name is a tree lookup miss that aborts the transaction. */
+/* Two opens of one link follow the rename. Neither a second name in
+ * the same directory nor the same name in another directory may move. */
 static VOID DispositionKeepsTrackedLink(VOID)
 {
     static DEVICE_OBJECT Device;
     static FILE_OBJECT FileObject;
-    static WCHAR TrackedName[] = L"renamed.txt";
-    static WCHAR StalePath[] = L"\\dir\\original.txt";
+    BTRFS_CCB Source = { 0 }, Alias = { 0 }, DifferentParent = { 0 };
+    UNICODE_STRING Directory, Leaf, OldName, NewPath;
+    PBTRFS_RENAME_NAME Storage;
     FILE_DISPOSITION_INFORMATION Disposition = { TRUE };
     PIO_STACK_LOCATION Stack;
     NTSTATUS Status;
@@ -52,14 +51,31 @@ static VOID DispositionKeepsTrackedLink(VOID)
     Vcb.Writable = TRUE;
     Fcb.Signature = BTRFS_FCB_SIGNATURE;
     Fcb.Vcb = &Vcb;
-    Fcb.LinkName.Buffer = ExAllocatePoolUninitialized(PagedPool, sizeof(TrackedName), TAG_BTRFS);
-    RtlCopyMemory(Fcb.LinkName.Buffer, TrackedName, sizeof(TrackedName));
-    Fcb.LinkName.Length = sizeof(TrackedName) - sizeof(WCHAR);
-    Fcb.LinkName.MaximumLength = sizeof(TrackedName);
-    Fcb.ParentInode = 300;
+    Fcb.InodeItem.LinkCount = 3;
     Ccb.Signature = BTRFS_CCB_SIGNATURE;
-    Ccb.ParentInode = 256;
-    RtlInitUnicodeString(&Ccb.FullName, StalePath);
+    Ccb.ParentInode = Source.ParentInode = Alias.ParentInode = 256;
+    DifferentParent.ParentInode = 257;
+    RtlInitUnicodeString(&Ccb.FullName, L"\\dir\\original.txt");
+    Source.FullName = Ccb.FullName;
+    RtlInitUnicodeString(&Alias.FullName, L"\\dir\\alias.txt");
+    RtlInitUnicodeString(&DifferentParent.FullName, L"\\other\\original.txt");
+    InitializeListHead(&Fcb.OpenFiles);
+    InsertTailList(&Fcb.OpenFiles, &Source.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &Ccb.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &Alias.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &DifferentParent.OpenEntry);
+    RtlInitUnicodeString(&Directory, L"\\dest");
+    RtlInitUnicodeString(&Leaf, L"renamed.txt");
+    Status = BtrfsBuildName(&Directory, &Leaf, &NewPath, &Storage);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "name allocation failed");
+    if (!NT_SUCCESS(Status)) return;
+    BtrfsLastComponent(&Source.FullName, &OldName);
+    BtrfsRenamePeers(&Fcb, &Source, &OldName, 300, &NewPath, Storage);
+    HOST_CHECK_MSG(Ccb.ParentInode == 300 && Storage->References == 2,
+                   "rename did not update both opens");
+    HOST_CHECK_MSG(Alias.ParentInode == 256 && DifferentParent.ParentInode == 257 &&
+                   !Alias.AllocatedName && !DifferentParent.AllocatedName, "an unrelated link moved");
+    BtrfsReleaseRenameName(Storage);
     Device.DeviceExtension = &Vcb;
     FileObject.DeviceObject = &Device;
     FileObject.FsContext = &Fcb;
@@ -75,12 +91,13 @@ static VOID DispositionKeepsTrackedLink(VOID)
 
     Status = BtrfsDispatchSetInformation(&Device, Irp);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Fcb.DeletePending, "disposition returned 0x%08X", (unsigned)Status);
-    HOST_CHECK_MSG(Fcb.ParentInode == 300 && Fcb.LinkName.Length == sizeof(TrackedName) - sizeof(WCHAR) &&
-                   RtlCompareMemory(Fcb.LinkName.Buffer, TrackedName, Fcb.LinkName.Length) == Fcb.LinkName.Length,
-                   "disposition regressed the tracked link to the handle's stale open-time path");
+    HOST_CHECK_MSG(Fcb.ParentInode == 300 && RtlEqualUnicodeString(&Fcb.LinkName, &Leaf, FALSE),
+                   "disposition used a stale path");
+    BtrfsReleaseRenameName(Ccb.AllocatedName);
     HOST_CHECK_MSG(!Vcb.Resource.ActiveCount && !Fcb.MainResource.ActiveCount, "a resource is left held");
 
     ExFreePoolWithTag(Fcb.LinkName.Buffer, TAG_BTRFS);
+    Fcb.LinkName.Buffer = NULL;
     IoFreeIrp(Irp);
 }
 
