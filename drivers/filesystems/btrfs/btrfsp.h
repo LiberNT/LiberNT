@@ -212,6 +212,7 @@ typedef struct _BTRFS_CCB
     ULONGLONG ParentInode;
     ULONGLONG ParentRootId;
     BOOLEAN DeleteOnClose;
+    BOOLEAN IgnoreReadOnlyOnClose;
     UNICODE_STRING SearchPattern;
     BOOLEAN PatternHasWildcards;
     BOOLEAN SearchStarted;

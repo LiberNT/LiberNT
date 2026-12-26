@@ -35,14 +35,13 @@ static NTSTATUS SetDispositionEx(ULONG Flags)
     static DEVICE_OBJECT Device;
     static FILE_OBJECT FileObject;
     static WCHAR Path[] = L"\\dir\\file.txt";
-    static WCHAR Name[] = L"file.txt";
     FILE_DISPOSITION_INFORMATION_EX DispositionEx;
     PIO_STACK_LOCATION Stack;
     PIRP Irp;
 
     RtlZeroMemory(&Vcb, sizeof(Vcb));
     RtlZeroMemory(&Fcb, sizeof(Fcb));
-    RtlZeroMemory(&Ccb, sizeof(Ccb));
+    /* Reuse the same CCB so cancellation must clear a previous override. */
     RtlZeroMemory(&FileObject, sizeof(FileObject));
     RtlZeroMemory(&DispositionEx, sizeof(DispositionEx));
     ExInitializeResourceLite(&Vcb.Resource);
@@ -85,5 +84,18 @@ int main(void)
 
     Status = SetDispositionEx(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Fcb.DeletePending, "ignore-flag delete of read-only returned 0x%08X", (unsigned)Status);
+    if (Fcb.LinkName.Buffer) ExFreePoolWithTag(Fcb.LinkName.Buffer, TAG_BTRFS);
+    Status = SetDispositionEx(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_ON_CLOSE);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Ccb.DeleteOnClose && !Ccb.IgnoreReadOnlyOnClose,
+                   "plain deferred disposition acquired an override");
+
+    Status = SetDispositionEx(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_ON_CLOSE |
+                              FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Ccb.DeleteOnClose && Ccb.IgnoreReadOnlyOnClose && !Fcb.DeletePending,
+                   "deferred disposition lost its override or ran immediately");
+
+    Status = SetDispositionEx(FILE_DISPOSITION_ON_CLOSE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && !Ccb.DeleteOnClose && !Ccb.IgnoreReadOnlyOnClose,
+                   "cancelled disposition retained an override");
     return HOST_CHECK_DONE();
 }

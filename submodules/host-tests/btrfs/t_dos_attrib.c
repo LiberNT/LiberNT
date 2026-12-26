@@ -91,11 +91,11 @@ static ULONG RoundTrip(ULONG Attributes)
     ExAcquireResourceExclusiveLite(&Vcb.TreeLock, TRUE);
 
     Status = BtrfsWriteDosAttributes(&Fcb, Attributes);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "write of 0x%lx returned 0x%08X", Attributes, (unsigned)Status);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "write of 0x%x returned 0x%08X", (unsigned)Attributes, (unsigned)Status);
     ExReleaseResourceLite(&Vcb.TreeLock);
 
     Status = BtrfsReadDosAttributes(&Vcb, &LiveRoot.Root, 257, &Read);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "read of 0x%lx returned 0x%08X", Attributes, (unsigned)Status);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "read of 0x%x returned 0x%08X", (unsigned)Attributes, (unsigned)Status);
     ExDeleteResourceLite(&Vcb.TreeLock);
     return Read;
 }
@@ -117,20 +117,20 @@ int main(void)
     for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
     {
         Read = RoundTrip(Cases[Index].Bit);
-        HOST_CHECK_MSG((Read & Cases[Index].Bit) == Cases[Index].Bit, "%s (0x%lx) reads back as 0x%lx",
-                       Cases[Index].Name, Cases[Index].Bit, Read);
+        HOST_CHECK_MSG((Read & Cases[Index].Bit) == Cases[Index].Bit, "%s (0x%x) reads back as 0x%x",
+                       Cases[Index].Name, (unsigned)Cases[Index].Bit, (unsigned)Read);
     }
 
     /* The combination round-trips whole */
     Read = RoundTrip(FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
     HOST_CHECK_MSG((Read & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)) ==
                    (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE),
-                   "combination reads back as 0x%lx", Read);
+                   "combination reads back as 0x%x", (unsigned)Read);
 
     /* Bits NTFS does not persist through attribute sets stay out of the xattr */
     Read = RoundTrip(FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_ARCHIVE);
     HOST_CHECK_MSG((Read & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED)) == 0 &&
                    (Read & FILE_ATTRIBUTE_ARCHIVE) == FILE_ATTRIBUTE_ARCHIVE,
-                   "non-persistent bits leak into the readback 0x%lx", Read);
+                   "non-persistent bits leak into the readback 0x%x", (unsigned)Read);
     return HOST_CHECK_DONE();
 }

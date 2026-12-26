@@ -795,15 +795,20 @@ BtrfsDispatchSetInformation(
         {
             ULONG Flags = ((PFILE_DISPOSITION_INFORMATION_EX)Buffer)->Flags;
 
+            BOOLEAN Delete = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+            BOOLEAN IgnoreReadOnly = BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+
             if (Flags & FILE_DISPOSITION_ON_CLOSE)
             {
-                Ccb->DeleteOnClose = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+                /* Cleanup performs the delete, so retain the override on this
+                 * handle only and clear it when the request is cancelled. */
+                Ccb->DeleteOnClose = Delete;
+                Ccb->IgnoreReadOnlyOnClose = Delete && IgnoreReadOnly;
                 Status = STATUS_SUCCESS;
             }
             else
             {
-                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE),
-                                                   BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE));
+                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, Delete, IgnoreReadOnly);
             }
             break;
         }
