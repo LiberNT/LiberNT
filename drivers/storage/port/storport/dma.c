@@ -210,7 +210,7 @@ PortGetDmaAddress(
             Offset < Buffer->Length)
         {
             LogicalAddress->QuadPart = Buffer->LogicalAddress.QuadPart + Offset;
-            *Length = Buffer->Length - Offset;
+            *Length = Buffer->Length - (ULONG)Offset;
             Found = TRUE;
             break;
         }

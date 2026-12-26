@@ -506,7 +506,7 @@ NvmeScanNamespace(_In_ PNVME_DEVICE_EXTENSION Device, _In_ ULONG Nsid)
     Namespace->Nsid = Nsid;
     Namespace->Blocks = Identify->NSZE;
     Namespace->BlockShift = Lbads;
-    Namespace->BlockSize = 1UL << Lbads;
+    Namespace->BlockSize = 1U << Lbads;
     Namespace->ProtectionType = ProtectionType;
     RtlCopyMemory(Namespace->Eui64, Identify->EUI64, sizeof(Namespace->Eui64));
     RtlCopyMemory(Namespace->Nguid, Identify->NGUID, sizeof(Namespace->Nguid));

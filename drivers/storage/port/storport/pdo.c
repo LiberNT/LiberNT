@@ -284,7 +284,7 @@ NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
     {
         if (Size > MAXULONG - (PAGE_SIZE - 1))
             return STATUS_INVALID_PARAMETER;
-        Size = ROUND_TO_PAGES(Size);
+        Size = (ULONG)ROUND_TO_PAGES(Size);
         Count = FdoExtension->Miniport.PortConfig.MaxNumberOfIO;
         if (!Count || Count == SP_UNINITIALIZED_VALUE)
             Count = 256;
@@ -1364,7 +1364,7 @@ PortPdoAllocateId(
     _In_opt_ PCSTR SecondId,
     _In_ BOOLEAN MultiString)
 {
-    ULONG Index, Offset, CharacterCount;
+    SIZE_T Index, Offset, CharacterCount;
     PWSTR Buffer;
 
     CharacterCount = strlen(FirstId) + 1;
