@@ -6,6 +6,7 @@ list(APPEND SOURCE
     PropertyChange.c
     PSPropertyBag.c
     PropertyValue.c
+    PropVariantInt.c
     SetStorageStores.c
     StoreHelpers.c
     VectorHelpers.c

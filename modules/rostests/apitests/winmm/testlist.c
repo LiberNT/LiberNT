@@ -12,6 +12,8 @@ extern void func_defaultchange(void);
 extern void func_mapper(void);
 extern void func_openfirst(void);
 extern void func_startupdefault(void);
+extern void func_TimeApiHeader(void);
+extern void func_TimeApiHeaderCxx(void);
 
 const struct test winetest_testlist[] =
 {
@@ -19,5 +21,7 @@ const struct test winetest_testlist[] =
     { "mapper", func_mapper },
     { "openfirst", func_openfirst },
     { "startupdefault", func_startupdefault },
+    { "TimeApiHeader", func_TimeApiHeader },
+    { "TimeApiHeaderCxx", func_TimeApiHeaderCxx },
     { 0, 0 }
 };
