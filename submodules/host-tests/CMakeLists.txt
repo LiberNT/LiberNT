@@ -66,6 +66,8 @@ option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_MSTSC "Build native Remote Desktop client tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_UMPNPMGR "Build native Plug and Play service tests" ON)
+option(HOST_TEST_WTSAPI32 "Build native terminal services API tests" ON)
+option(HOST_TEST_WINSTA "Build native window station API tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
@@ -457,6 +459,14 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_UMPNPMGR)
     add_subdirectory(umpnpmgr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WTSAPI32)
+    add_subdirectory(wtsapi32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINSTA)
+    add_subdirectory(winsta)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)
