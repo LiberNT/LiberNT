@@ -604,6 +604,11 @@ CSR_API(BaseSrvDefineDosDevice)
 
         /* First usage of our buffer: create device name */
         CchLength = _snwprintf(lpBuffer, 0x1000, L"\\??\\%wZ", &DefineDosDeviceRequest->DeviceName);
+        if (CchLength >= 0x1000)
+        {
+            Status = STATUS_NAME_TOO_LONG;
+            _SEH2_LEAVE;
+        }
         CchLengthLeft = 0x1000 - 1 - CchLength; /* UNICODE_NULL */
         CurrentBuffer = lpBuffer + CchLength + 1; /* UNICODE_NULL */
         RtlInitUnicodeString(&DeviceName, lpBuffer);
@@ -723,6 +728,11 @@ CSR_API(BaseSrvDefineDosDevice)
                 if (IsGlobal)
                 {
                     CchLength = _snwprintf(lpBuffer, 0x1000, L"\\GLOBAL??\\%wZ", &DefineDosDeviceRequest->DeviceName);
+                    if (CchLength >= 0x1000)
+                    {
+                        Status = STATUS_NAME_TOO_LONG;
+                        _SEH2_LEAVE;
+                    }
                     CchLengthLeft = 0x1000 - 1 - CchLength; /* UNICODE_NULL */
                     CurrentBuffer = lpBuffer + CchLength + 1; /* UNICODE_NULL */
 
