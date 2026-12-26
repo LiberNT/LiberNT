@@ -104,6 +104,7 @@ struct _AML_CONTEXT
     void (*Detach)(AML_CONTEXT *, AML_NODE *);
     AML_WAIT_RESULT (*Wait)(AML_CONTEXT *, AML_NODE *, unsigned);
     AML_CONTEXT *(*Wake)(AML_NODE *);
+    unsigned (*RegionLock)(const AML_NODE *);
     AML_WAIT_RESULT (*FirmwareLock)(AML_CONTEXT *, int, unsigned);
     uint64_t (*Timer)(void);
     void (*Stall)(unsigned);

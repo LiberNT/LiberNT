@@ -195,21 +195,33 @@ LbpFirmwareRoot(VOID)
     return LbpNamespace;
 }
 
-BOOLEAN
+ULONG
 LbpSuspendAml(VOID)
 {
+    ULONG Depth, I;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(LbpAmlOwned());
-    if (KeReadStateMutant(&LbpAmlMutex) != 0 || LbpSerialCalls == MAXULONG)
-        return FALSE;
+    if (LbpSerialCalls == MAXULONG)
+        return 0;
+    Depth = 1u - (ULONG)KeReadStateMutant(&LbpAmlMutex);
+    ASSERT(Depth);
     ++LbpSerialCalls;
-    LbpReleaseAml();
-    return TRUE;
+    for (I = 0; I < Depth; ++I)
+        LbpReleaseAml();
+    return Depth;
 }
 
 VOID
-LbpResumeAml(VOID)
+LbpResumeAml(ULONG Depth)
 {
-    LbpAcquireAml();
+    ULONG I;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Depth);
+    for (I = 0; I < Depth; ++I)
+        LbpAcquireAml();
+    ASSERT(1u - (ULONG)KeReadStateMutant(&LbpAmlMutex) == Depth);
     ASSERT(LbpSerialCalls > 0);
     --LbpSerialCalls;
 }
@@ -252,7 +264,7 @@ LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping)
         for (Link = LbpWaiters.Flink; Link != &LbpWaiters; Link = Link->Flink)
         {
             BUS_WAIT *Wait = CONTAINING_RECORD(Link, BUS_WAIT, Link);
-            if (Wait->Device == Device || Wait->Device->Parent == Device)
+            if (Wait->Device && (Wait->Device == Device || Wait->Device->Parent == Device))
                 LbpFinishWait(Wait, BusRemoving);
         }
         if (Device->SerialReady || Device->SerialThread)
@@ -301,18 +313,21 @@ LbpWaitAml(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
     NTSTATUS Status;
     LARGE_INTEGER Interval;
     LONG State;
+    ULONG Depth;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     ASSERT(Timeout && (!Object || Timeout <= MAXUSHORT));
     ASSERT(!Irp || !Context->EventDevice);
-    if ((!Irp && !Context->EventDevice) || KeReadStateMutant(&LbpAmlMutex) != 0)
+    if (LbpSerialCalls == MAXULONG)
     {
-        Context->Error = AmlUnsupported;
+        Context->Error = AmlBusy;
         return AmlWaitFailed;
     }
     Wait.Device = Irp ? IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension : Context->EventDevice;
-    if ((!Irp && !Wait.Device->Fdo && !Wait.Device->GpioAccess) || Wait.Device->AmlStopping || (Wait.Device->Parent && Wait.Device->Parent->AmlStopping))
+    ASSERT(!Irp || Wait.Device);
+    if (Wait.Device && ((!Irp && !Wait.Device->Fdo && !Wait.Device->GpioAccess) || Wait.Device->AmlStopping ||
+                        (Wait.Device->Parent && Wait.Device->Parent->AmlStopping)))
     {
         Context->Error = AmlRemoving;
         return AmlWaitFailed;
@@ -337,7 +352,8 @@ LbpWaitAml(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
         IoReleaseCancelSpinLock(Irql);
     }
     InsertTailList(&LbpWaiters, &Wait.Link);
-    LbpReleaseAml();
+    Depth = LbpSuspendAml();
+    ASSERT(Depth);
     Interval.QuadPart = -(LONGLONG)Timeout * 10000;
     Status = KeWaitForSingleObject(&Wait.Event, Executive, KernelMode, FALSE, Object && Timeout == MAXUSHORT ? NULL : &Interval);
     if (Status != STATUS_SUCCESS)
@@ -351,7 +367,7 @@ LbpWaitAml(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
         Irp->Tail.Overlay.DriverContext[0] = Saved;
         IoReleaseCancelSpinLock(Irql);
     }
-    LbpAcquireAml();
+    LbpResumeAml(Depth);
     RemoveEntryList(&Wait.Link);
     State = ReadAcquire(&Wait.State);
     ASSERT(State != BusWaiting);
@@ -395,7 +411,6 @@ LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
     return 1;
 }
 
-/* TODO: a _REG that sleeps fails when Bus is NULL: GPIO spaces, and every space that goes away */
 BOOLEAN
 LbpRegionRegistration(PBUS_DEVICE Bus, AML_NODE *Node, ULONG Space, BOOLEAN Available)
 {
@@ -798,6 +813,7 @@ LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
     Context->Fatal = LbpFatal;
     Context->Wait = LbpWaitAml;
     Context->Wake = LbpWakeAml;
+    Context->RegionLock = LbpRegionLock;
     Context->FirmwareLock = LbpFirmwareLock;
     Context->Available = LbpSpaceAvailable;
     Context->Root = LbpNamespace;
@@ -1419,12 +1435,15 @@ LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Cou
 static BOOLEAN
 LbpAwaitPower(VOID)
 {
+    ULONG Depth;
+
     ASSERT(LbpAmlOwned());
     KeClearEvent(&LbpPowerChanged);
-    if (!LbpSuspendAml())
+    Depth = LbpSuspendAml();
+    if (!Depth)
         return FALSE;
     KeWaitForSingleObject(&LbpPowerChanged, Executive, KernelMode, FALSE, NULL);
-    LbpResumeAml();
+    LbpResumeAml(Depth);
     return TRUE;
 }
 

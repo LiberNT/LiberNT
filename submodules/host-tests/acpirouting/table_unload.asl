@@ -53,6 +53,8 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "DOCKING", 1)
         External (\_SB.DOCK.KEYB.NOTE, StrObj)
         Method (WRIT, 0, Serialized) { CopyObject (Concatenate ("text", "more"), TEXT) }
         Method (MARK, 0, Serialized) { CopyObject (Concatenate ("key", "board"), \_SB.DOCK.KEYB.NOTE) }
+        Method (HOLD, 0, NotSerialized) { Sleep (20) }
+        Method (DROP, 0, NotSerialized) { Unload (HNDL) }
         Method (STAL, 0, Serialized) { Unload (OLDH) }
         Method (STRY, 0, Serialized) { Local0 = 0x5A5A Unload (Local0) }
         Method (NULH, 0, Serialized) { Local0 = Zero Unload (Local0) }

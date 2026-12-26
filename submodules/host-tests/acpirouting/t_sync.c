@@ -10,6 +10,7 @@
 #include <string.h>
 
 typedef void VOID, *PVOID;
+typedef uint32_t ULONG;
 typedef uint8_t *PUCHAR;
 typedef uintptr_t ULONG_PTR;
 typedef size_t SIZE_T;
@@ -52,6 +53,8 @@ static AML_NODE *Event, *Mutex, *Serialized;
 #define MAXIMUM_EXPANSION_SIZE (3 * PAGE_SIZE)
 #define IoGetRemainingStackSize() Remaining
 #define MAXUSHORT UINT16_MAX
+#define MAXULONG UINT32_MAX
+#define LbpAmlOwned() (LbpAmlMutex.OwnerThread != 0)
 #define UNREFERENCED_PARAMETER(x) ((void)(x))
 #define FIELD_OFFSET(t,m) offsetof(t,m)
 #define CONTAINING_RECORD(p,t,m) ((t *)((char *)(p) - offsetof(t,m)))
@@ -67,8 +70,8 @@ static AML_NODE *Event, *Mutex, *Serialized;
 #define IoGetCurrentIrpStackLocation(i) (&(i)->Stack)
 #define KeInitializeEvent(e,t,s) ((e)->Set = (s))
 #define KeSetEvent(e,i,w) do { HOST_CHECK(!(e)->Set); (e)->Set = 1; } while (0)
-#define LbpAcquireAml() do { HOST_CHECK(!Spin && !LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 1; } while (0)
-#define LbpReleaseAml() do { HOST_CHECK(!Spin && LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 0; } while (0)
+#define LbpAcquireAml() do { HOST_CHECK(!Spin); if (LbpAmlMutex.OwnerThread) ++Recursive; LbpAmlMutex.OwnerThread = 1; } while (0)
+#define LbpReleaseAml() do { HOST_CHECK(!Spin && LbpAmlMutex.OwnerThread); if (Recursive) --Recursive; else LbpAmlMutex.OwnerThread = 0; } while (0)
 #define IoAcquireCancelSpinLock(i) do { HOST_CHECK(!Spin); *(i) = 0; Spin = 1; } while (0)
 #define IoReleaseCancelSpinLock(i) do { HOST_CHECK(Spin && !(i)); Spin = 0; } while (0)
 
@@ -165,12 +168,19 @@ KeWaitForSingleObject(KEVENT *Signal, int Reason, int Mode, int Alertable, LARGE
     BUS_WAIT *Wait = CONTAINING_RECORD(Signal, BUS_WAIT, Event);
 
     ++Waits;
-    HOST_CHECK(!LbpAmlMutex.OwnerThread && !Spin);
+    HOST_CHECK(!LbpAmlMutex.OwnerThread && !Recursive && !Spin);
     HOST_CHECK(Reason == Executive && Mode == KernelMode && !Alertable);
     HOST_CHECK(ExpectedTimeout == MAXUSHORT && Wait->Object ? !Timeout : Timeout && Timeout->QuadPart == -(LONGLONG)ExpectedTimeout * 10000);
     HOST_CHECK(&Wait->Event == Signal && !Signal->Set);
+    if (Wait->Context == &Peer)
+    {
+        HOST_CHECK(Action == Contend && !Timeout && !Wait->Device);
+        HOST_CHECK(Wait->Object == Serialized && Serialized->Pins && Serialized->Owner == &Context);
+        HOST_CHECK(LbpSerialCalls == 2 && Wait->Link.Blink != &LbpWaiters);
+        return STATUS_CANCELLED;
+    }
     HOST_CHECK(Wait->Object == Event || (!Wait->Object && (Action == Expire || Action == Cancel)));
-    HOST_CHECK(Wait->Context == &Context && Wait->Device == &Device);
+    HOST_CHECK(Wait->Context == &Context && Wait->Device == (Context.Invocation || Context.EventDevice ? &Device : NULL));
     HOST_CHECK(Context.Invocation ? Irp.Tail.Overlay.DriverContext[0] == Wait : !Irp.CancelRoutine);
     LbpStopAml(&Other, TRUE);
     HOST_CHECK(!Signal->Set);
@@ -202,7 +212,7 @@ KeWaitForSingleObject(KEVENT *Signal, int Reason, int Mode, int Alertable, LARGE
             HOST_CHECK(Result.Kind == AmlInteger && !Result.Number);
             HOST_CHECK(AmlEvaluate(&Peer, AmlChild(Peer.Root, "TRY0"), NULL, 0, &Result));
             HOST_CHECK(Result.Kind == AmlInteger && Result.Number == UINT64_MAX);
-            HOST_CHECK(!AmlEvaluate(&Peer, Serialized, NULL, 0, &Result) && Peer.Error == AmlUnsupported);
+            HOST_CHECK(!AmlEvaluate(&Peer, Serialized, NULL, 0, &Result) && Peer.Error == AmlCancelled);
             HOST_CHECK(Mutex->Owner == &Context && Serialized->Owner == &Context);
             HOST_CHECK(!AmlEvaluate(&Peer, AmlChild(Peer.Root, "ALIA"), NULL, 0, &Result) && Peer.Error == AmlBusy);
             HOST_CHECK(!AmlEvaluate(&Peer, AmlChild(Peer.Root, "PUT0"), NULL, 0, &Result) && Peer.Error == AmlBusy);
@@ -287,7 +297,7 @@ TestWaits(void)
             Success = AmlEvaluate(&Context, Serialized, NULL, 0, &Result);
         else
             Success = AmlEvaluate(&Context, Method, &Arg, 1, &Result);
-        HOST_CHECK(Waits == Before + 1);
+        HOST_CHECK(Waits == Before + 1 + (Action == Contend));
         HOST_CHECK(LbpAmlMutex.OwnerThread && !Spin && !Irp.CancelRoutine);
         HOST_CHECK(Irp.Tail.Overlay.DriverContext[0] == &Other);
         HOST_CHECK(LbpWaiters.Flink == &LbpWaiters && LbpWaiters.Blink == &LbpWaiters);
@@ -321,10 +331,14 @@ TestWaits(void)
     Device.AmlStopping = 1;
     HOST_CHECK(!AmlEvaluate(&Context, Method, &Arg, 1, &Result) && Context.Error == AmlRemoving);
     Device.AmlStopping = 0;
-    Recursive = 1;
-    HOST_CHECK(!AmlEvaluate(&Context, Method, &Arg, 1, &Result) && Context.Error == AmlUnsupported);
-    Recursive = 0;
     HOST_CHECK(Waits == Before && !Spin && !Irp.CancelRoutine && Irp.Tail.Overlay.DriverContext[0] == &Other);
+    Recursive = 1;
+    Action = Post;
+    ExpectedTimeout = (unsigned)Arg.Number;
+    HOST_CHECK(AmlEvaluate(&Context, Method, &Arg, 1, &Result) && Result.Number == 0);
+    HOST_CHECK(Recursive == 1 && LbpAmlMutex.OwnerThread && Waits == Before + 1);
+    Recursive = 0;
+    Before = Waits;
     Action = Expire;
     ExpectedTimeout = MAXUSHORT;
     Arg.Number = MAXUSHORT;
@@ -337,6 +351,13 @@ TestWaits(void)
     Before = Waits;
     Arg.Number = 32;
     Context.Invocation = NULL;
+    ExpectedTimeout = (unsigned)Arg.Number;
+    Action = Expire;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "DLAY"), &Arg, 1, &Result) && Result.Number == 1);
+    Action = Post;
+    HOST_CHECK(AmlEvaluate(&Context, Method, &Arg, 1, &Result) && !Result.Number);
+    HOST_CHECK(Waits == Before + 2 && !Event->Value.Number && LbpWaiters.Flink == &LbpWaiters);
+    Before = Waits;
     Context.EventDevice = &Device;
     Device.GpioAccess = 1;
     Action = Post;

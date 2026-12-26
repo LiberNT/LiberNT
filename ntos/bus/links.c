@@ -293,10 +293,12 @@ LbpEnableLink(PBUS_DEVICE Bus, PBUS_LINK Link)
     ASSERT(Bus->Fdo);
     while (Link->Busy)
     {
-        if (!LbpSuspendAml())
+        ULONG Depth = LbpSuspendAml();
+
+        if (!Depth)
             return STATUS_DEVICE_BUSY;
         KeWaitForSingleObject(&Link->Ready, Executive, KernelMode, FALSE, NULL);
-        LbpResumeAml();
+        LbpResumeAml(Depth);
     }
     if (Link->Active)
         return STATUS_SUCCESS;

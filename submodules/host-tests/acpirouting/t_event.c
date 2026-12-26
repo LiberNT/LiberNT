@@ -380,25 +380,28 @@ static struct
 #define LbpAcquireAml HostEnterNamespace
 #define LbpReleaseAml HostLeaveNamespace
 #define LbpQueueWork HostQueue
-#define LbpLockController(controller, sequence, taken) TestLockController(sequence, taken)
-#define LbpUnlockController TestUnlockController
+typedef int KMUTEX;
+typedef unsigned long ULONG;
+#define LbpLockController(controller, query, sequence) TestLockController(sequence)
+#define LbpUnlockController(controller, depth, query, sequence) TestUnlockController(sequence)
 
 static BOOLEAN
-TestLockController(uint32_t *Sequence, PBOOLEAN Taken)
+TestLockController(uint32_t *Sequence)
 {
     HOST_CHECK(Pc.Namespace && !Ec.Taken);
-    if (Ec.Refused)
+    if (Ec.Refused || TestBus.AmlStopping)
         return FALSE;
     *Sequence = 77;
-    *Taken = TRUE;
+    HostLeaveNamespace();
     Ec.Taken = 1;
     return TRUE;
 }
 
 static VOID
-TestUnlockController(uint32_t Sequence, BOOLEAN Taken)
+TestUnlockController(uint32_t Sequence)
 {
-    HOST_CHECK(Taken && Ec.Taken && Sequence == 77);
+    HOST_CHECK(!Pc.Namespace && Ec.Taken && Sequence == 77);
+    HostEnterNamespace();
     Ec.Taken = 0;
 }
 
@@ -426,7 +429,7 @@ LbpRunMethod(AML_NODE *Method)
 static int
 EcRead(void *Argument, int Command, uint8_t *Value)
 {
-    HOST_CHECK(Argument == &Ec && Ec.Taken);
+    HOST_CHECK(!Pc.Namespace && Argument == &Ec && Ec.Taken);
     if (Command)
     {
         *Value = (Ec.Ready ? 0x01 : 0) | (Ec.Count ? 0x20 : 0);
@@ -440,7 +443,7 @@ EcRead(void *Argument, int Command, uint8_t *Value)
 static int
 EcWrite(void *Argument, int Command, uint8_t Value)
 {
-    HOST_CHECK(Argument == &Ec && Ec.Taken && Command && Value == 0x84);
+    HOST_CHECK(!Pc.Namespace && Argument == &Ec && Ec.Taken && Command && Value == 0x84);
     Ec.Output = 0;
     if (Ec.Count)
     {

@@ -14,7 +14,7 @@ add_test(NAME acpi.pci_routing COMMAND acpi_pci_routing)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c
-    BLOCKS "static BOOLEAN LbpNumbering;" "static BOOLEAN LbpNumbering;"
+    BLOCKS "typedef struct _BUS_NUMBERING" "static BUS_NUMBERING *LbpNumbering;"
     FUNCTIONS LbpFunctionObject LbpFunctionNumber LbpPciRootId LbpFunctionMissing LbpRegionPci)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "typedef struct _PCI_SLOT_NUMBER" "} PCI_COMMON_HEADER, *PPCI_COMMON_HEADER;"
@@ -65,9 +65,9 @@ endif()
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_heap.h SOURCE ${BUS_DIR}/bus.h
     BLOCKS "typedef struct _BUS_HEAP" "} BUS_HEAP;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h SOURCE ${BUS_DIR}/acpi.c
-    BLOCKS "typedef struct _BUS_BLOCK" "} BUS_BLOCK;" "typedef enum" "static LIST_ENTRY LbpWaiters"
+    BLOCKS "typedef struct _BUS_BLOCK" "} BUS_BLOCK;" "typedef enum" "static ULONG LbpSerialCalls"
         "typedef struct _BUS_CALLOUT" "} BUS_CALLOUT;"
-    FUNCTIONS LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpFinishWait LbpCancelWait LbpStopAml LbpStopGpioWaits LbpWakeAml LbpWaitAml
+    FUNCTIONS LbpSuspendAml LbpResumeAml LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpFinishWait LbpCancelWait LbpStopAml LbpStopGpioWaits LbpWakeAml LbpWaitAml
         LbpStackAvailable LbpRunCallout LbpRunBlock)
 add_executable(acpi_sync t_sync.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/aml_heap.h ${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h)
@@ -337,6 +337,14 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h
             ${CMAKE_CURRENT_BINARY_DIR}/controller_add.h ${CONTROLLER_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${CONTROLLER_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/event_locks.h SOURCE ${BUS_DIR}/acpievent.c
+        BLOCKS "typedef struct _BUS_WORK" "} BUS_CONTROLLER;" "static AML_EVENTS *LbpEvents;" "static BUS_WORK *LbpFixedWork"
+        FUNCTIONS LbpLockEvents LbpUnlockEvents LbpRunWork LbpEventWorker LbpNotifyWorker LbpEventDeferred LbpQueueWork
+            LbpNotificationsPending LbpFirmwareLock LbpLockController LbpUnlockController LbpFindController LbpRegionLock LbpAccessController)
+    host_c_test(NAME acpi.event_locks SOURCE t_event_locks.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/ec.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/event_locks.h ${CONTROLLER_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BUS_DIR} DEFINES "TEST_AML=\"${CONTROLLER_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h SOURCE ${BUS_DIR}/acpi.c
         FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpPciRoot LbpDependenciesReady LbpPresent LbpFindRoot LbpFirmwareDevice

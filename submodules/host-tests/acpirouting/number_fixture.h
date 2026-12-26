@@ -18,10 +18,10 @@ typedef uint64_t ULONGLONG;
 
 static int AccessConfig(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Data);
 static unsigned AmlHolds = 1;
+static void *CurrentNumberThread = &AmlHolds;
+static void *KeGetCurrentThread(void) { return CurrentNumberThread; }
 
 static BOOLEAN LbpAmlOwned(void) { return AmlHolds != 0; }
-static void LbpAcquireAml(void) { ++AmlHolds; }
-static void LbpReleaseAml(void) { --AmlHolds; }
 
 #ifdef FIXTURE_CONTEXT
 typedef struct { UCHAR Unused; } BUS_HEAP;

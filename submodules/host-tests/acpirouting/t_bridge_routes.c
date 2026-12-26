@@ -83,9 +83,20 @@ Access(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Dat
     return 1;
 }
 
+static AML_NODE *PeerNumber;
+
 static void
 LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
 {
+    if (PeerNumber)
+    {
+        AML_NODE *Node = PeerNumber;
+        PeerNumber = NULL;
+        HOST_CHECK(!LbpFunctionNumber(Node));
+        CurrentNumberThread = &Namespace;
+        HOST_CHECK(LbpFunctionNumber(Node) == 0x00080001);
+        CurrentNumberThread = &AmlHolds;
+    }
     *Context = Namespace;
     Context->Budget = 1000000;
     Context->Depth = Context->SerialLevel = 0;
@@ -236,6 +247,9 @@ TestNumbers(void)
     HOST_CHECK(Evaluate("\\_SB.NUM0.FUNC.IDEN") == 0x12348086);
     HOST_CHECK(Evaluate("\\_SB.NUM0.SEEN") == 0x29c08086);
     HOST_CHECK(Evaluate("\\_SB.NUM1.FUNC.IDEN") == 0x15db1022);
+    PeerNumber = AmlPath(Namespace.Root, "\\_SB.NUM1.FUNC._ADR", strlen("\\_SB.NUM1.FUNC._ADR"));
+    HOST_CHECK(PeerNumber && LbpFunctionNumber(PeerNumber) == 0x00080001);
+    HOST_CHECK(!PeerNumber);
     HOST_CHECK(!Warnings);
     HOST_CHECK(Evaluate("\\_SB.NUM2.FUNC.IDEN") == 0x29c08086);
     HOST_CHECK(Warnings == 2);

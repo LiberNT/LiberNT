@@ -219,12 +219,19 @@ LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
     return STATUS_INVALID_PARAMETER;
 }
 
-static BOOLEAN LbpNumbering;
+typedef struct _BUS_NUMBERING
+{
+    struct _BUS_NUMBERING *Next;
+    PVOID Thread;
+} BUS_NUMBERING;
+
+static BUS_NUMBERING *LbpNumbering;
 
 /* An object that is a method runs, also while its table still loads. One that needs its own answer gets none */
 static BOOLEAN
 LbpFunctionObject(AML_NODE *Node, BUS_HEAP *Heap, AML_VALUE *Value)
 {
+    BUS_NUMBERING Call, **Link;
     AML_CONTEXT Context;
     BOOLEAN Done;
 
@@ -234,20 +241,22 @@ LbpFunctionObject(AML_NODE *Node, BUS_HEAP *Heap, AML_VALUE *Value)
         *Value = Node->Value;
         return TRUE;
     }
-    if (LbpNumbering)
-        return FALSE;
-    /* The second hold keeps the lock from being given up while the method runs */
-    LbpAcquireAml();
-    LbpNumbering = TRUE;
+    Call.Thread = KeGetCurrentThread();
+    for (Call.Next = LbpNumbering; Call.Next; Call.Next = Call.Next->Next)
+        if (Call.Next->Thread == Call.Thread)
+            return FALSE;
+    Call.Next = LbpNumbering;
+    LbpNumbering = &Call;
     LbpOpenContext(&Context, Heap);
     for (Context.Root = Node; Context.Root->Parent; Context.Root = Context.Root->Parent)
         ;
     Done = AmlEvaluate(&Context, Node, NULL, 0, Value) != 0;
     if (!Done)
         DPRINT1("ACPI: %.4s of %.4s failed, error %u\n", Node->Name, Node->Parent->Name, Context.Error);
-    ASSERT(LbpNumbering);
-    LbpNumbering = FALSE;
-    LbpReleaseAml();
+    ASSERT(LbpAmlOwned());
+    for (Link = &LbpNumbering; *Link != &Call; Link = &(*Link)->Next)
+        ASSERT(*Link != NULL);
+    *Link = Call.Next;
     return Done;
 }
 

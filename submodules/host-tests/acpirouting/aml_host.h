@@ -151,7 +151,10 @@ static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code);
 int LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Value) { return 0; }
 int LbpSpaceAvailable(const AML_NODE *Region, unsigned Space) { return 0; }
 #endif
+#ifndef AML_HOST_CONTROLLER_LOCKS
+unsigned LbpRegionLock(const AML_NODE *Region) { return 0; }
 AML_WAIT_RESULT LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout) { return AmlWaitFailed; }
+#endif
 #ifndef AML_HOST_NOTIFICATIONS
 BOOLEAN LbpNotificationsPending(VOID) { return FALSE; }
 #endif

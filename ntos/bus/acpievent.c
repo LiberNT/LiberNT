@@ -47,6 +47,7 @@ typedef struct _BUS_CONTROLLER
     AML_NODE *Node, *GpeDevice;
     PVOID Registers[2];
     EC_CONTROLLER Protocol;
+    KMUTEX Transfer;
     BUS_WORK *Work;
     USHORT Gpe;
     BOOLEAN Locked, Listening;
@@ -65,12 +66,12 @@ static AML_EVENTS *LbpEvents;
 static PBUS_DEVICE LbpEventBus;
 static EX_RUNDOWN_REF LbpEventRundown;
 static KMUTEX LbpEventMutex;
-static KSPIN_LOCK LbpEventLock;
+static KSPIN_LOCK LbpEventLock, LbpNotifyLock;
 static KDPC LbpEventDpc;
 static KEVENT LbpEventIdle, LbpLockEvent;
 static LIST_ENTRY LbpWorkQueue = {&LbpWorkQueue, &LbpWorkQueue}, LbpNotifyQueue = {&LbpNotifyQueue, &LbpNotifyQueue};
 static WORK_QUEUE_ITEM LbpNotifyItem, LbpFinalizeItem;
-static ULONG LbpPendingWork;
+static volatile LONG LbpPendingWork;
 static BOOLEAN LbpNotifyActive, LbpLockHeld;
 static volatile LONG LbpLockSignal, LbpFinalizeQueued;
 static uint32_t LbpLockSequence;
@@ -94,9 +95,12 @@ LbpEventFree(void *Block)
 static uintptr_t
 LbpLockEvents(void)
 {
-    KIRQL Irql;
+    KIRQL Irql, Level = DISPATCH_LEVEL;
 
-    KeRaiseIrql(HIGH_LEVEL, &Irql);
+    if (LbpEventInterrupt.Type == CmResourceTypeInterrupt)
+        Level = (KIRQL)max(Level, LbpEventInterrupt.u.Interrupt.Level);
+    ASSERT(KeGetCurrentIrql() <= Level);
+    KeRaiseIrql(Level, &Irql);
     KeAcquireSpinLockAtDpcLevel(&LbpEventLock);
     return Irql;
 }
@@ -104,7 +108,8 @@ LbpLockEvents(void)
 static void
 LbpUnlockEvents(uintptr_t Irql)
 {
-    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+    ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    ASSERT(KeGetCurrentIrql() >= Irql);
     KeReleaseSpinLockFromDpcLevel(&LbpEventLock);
     KeLowerIrql((KIRQL)Irql);
 }
@@ -189,20 +194,21 @@ LbpRunWork(BUS_WORK *Work)
     void (*Routine)(void *) = Work->Routine;
     PVOID Context = Work->Context;
     uintptr_t Irql;
-    BOOLEAN Idle;
+    LONG Pending;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    Irql = LbpLockEvents();
-    ASSERT(Work->Queued);
-    Work->Queued = FALSE;
-    LbpUnlockEvents(Irql);
+    if (!Work->Notification)
+    {
+        Irql = LbpLockEvents();
+        ASSERT(Work->Queued);
+        Work->Queued = FALSE;
+        LbpUnlockEvents(Irql);
+    }
     Routine(Context);
     ASSERT(!LbpAmlOwned());
-    Irql = LbpLockEvents();
-    ASSERT(LbpPendingWork > 0);
-    Idle = !--LbpPendingWork;
-    LbpUnlockEvents(Irql);
-    if (Idle)
+    Pending = InterlockedDecrement(&LbpPendingWork);
+    ASSERT(Pending >= 0);
+    if (!Pending)
         KeSetEvent(&LbpEventIdle, IO_NO_INCREMENT, FALSE);
 }
 
@@ -215,21 +221,27 @@ LbpEventWorker(PVOID Parameter)
 static VOID NTAPI
 LbpNotifyWorker(PVOID Parameter)
 {
-    PLIST_ENTRY Link;
-    uintptr_t Irql;
+    BUS_WORK *Work;
+    KIRQL Irql;
 
     UNREFERENCED_PARAMETER(Parameter);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     for (;;)
     {
-        Irql = LbpLockEvents();
+        KeAcquireSpinLock(&LbpNotifyLock, &Irql);
         ASSERT(LbpNotifyActive);
-        Link = IsListEmpty(&LbpNotifyQueue) ? NULL : RemoveHeadList(&LbpNotifyQueue);
-        if (!Link)
+        if (IsListEmpty(&LbpNotifyQueue))
+        {
             LbpNotifyActive = FALSE;
-        LbpUnlockEvents(Irql);
-        if (!Link)
+            KeReleaseSpinLock(&LbpNotifyLock, Irql);
             return;
-        LbpRunWork(CONTAINING_RECORD(Link, BUS_WORK, Link));
+        }
+        Work = CONTAINING_RECORD(RemoveHeadList(&LbpNotifyQueue), BUS_WORK, Link);
+        ASSERT(Work->Notification);
+        ASSERT(Work->Queued);
+        Work->Queued = FALSE;
+        KeReleaseSpinLock(&LbpNotifyLock, Irql);
+        LbpRunWork(Work);
     }
 }
 
@@ -240,7 +252,6 @@ LbpEventDeferred(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
 {
     BUS_WORK *Work;
     uintptr_t Irql;
-    BOOLEAN Start;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(Context);
@@ -250,26 +261,17 @@ LbpEventDeferred(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
         KeSetEvent(&LbpLockEvent, IO_NO_INCREMENT, FALSE);
     for (;;)
     {
-        Work = NULL;
-        Start = FALSE;
         Irql = LbpLockEvents();
-        if (!IsListEmpty(&LbpWorkQueue))
+        if (IsListEmpty(&LbpWorkQueue))
         {
-            Work = CONTAINING_RECORD(RemoveHeadList(&LbpWorkQueue), BUS_WORK, Link);
-            if (Work->Notification)
-            {
-                InsertTailList(&LbpNotifyQueue, &Work->Link);
-                Start = !LbpNotifyActive;
-                LbpNotifyActive = TRUE;
-            }
-        }
-        LbpUnlockEvents(Irql);
-        if (!Work)
+            LbpUnlockEvents(Irql);
             return;
-        if (Start)
-            ExQueueWorkItem(&LbpNotifyItem, DelayedWorkQueue);
-        else if (!Work->Notification)
-            ExQueueWorkItem(&Work->Item, DelayedWorkQueue);
+        }
+        Work = CONTAINING_RECORD(RemoveHeadList(&LbpWorkQueue), BUS_WORK, Link);
+        ASSERT(!Work->Notification);
+        ASSERT(Work->Queued);
+        LbpUnlockEvents(Irql);
+        ExQueueWorkItem(&Work->Item, DelayedWorkQueue);
     }
 }
 
@@ -296,15 +298,34 @@ static void
 LbpQueueWork(void *Handle, int Notification, void (*Routine)(void *), void *Context)
 {
     BUS_WORK *Work = Handle;
-    uintptr_t Irql = LbpLockEvents();
+    KIRQL Irql;
+    BOOLEAN Start;
+    LONG Pending;
 
+    if (Notification)
+    {
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        KeAcquireSpinLock(&LbpNotifyLock, &Irql);
+    }
+    else
+        Irql = (KIRQL)LbpLockEvents();
     ASSERT(!Work->Queued);
     Work->Queued = TRUE;
     Work->Notification = Notification != 0;
     Work->Routine = Routine;
     Work->Context = Context;
-    ++LbpPendingWork;
-    ASSERT(LbpPendingWork != 0);
+    Pending = InterlockedIncrement(&LbpPendingWork);
+    ASSERT(Pending > 0);
+    if (Notification)
+    {
+        Start = !LbpNotifyActive;
+        LbpNotifyActive = TRUE;
+        InsertTailList(&LbpNotifyQueue, &Work->Link);
+        KeReleaseSpinLock(&LbpNotifyLock, Irql);
+        if (Start)
+            ExQueueWorkItem(&LbpNotifyItem, DelayedWorkQueue);
+        return;
+    }
     InsertTailList(&LbpWorkQueue, &Work->Link);
     LbpUnlockEvents(Irql);
     KeInsertQueueDpc(&LbpEventDpc, NULL, NULL);
@@ -321,8 +342,6 @@ static void
 LbpDrainEvents(void)
 {
     BUS_LINE *Line;
-    uintptr_t Irql;
-    BOOLEAN Busy;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(!LbpAmlOwned());
@@ -331,10 +350,7 @@ LbpDrainEvents(void)
     for (;;)
     {
         KeClearEvent(&LbpEventIdle);
-        Irql = LbpLockEvents();
-        Busy = LbpPendingWork != 0;
-        LbpUnlockEvents(Irql);
-        if (!Busy)
+        if (!LbpNotificationsPending())
             break;
         KeWaitForSingleObject(&LbpEventIdle, Executive, KernelMode, FALSE, NULL);
     }
@@ -347,6 +363,8 @@ LbpServiceInterrupt(PKINTERRUPT Interrupt, PVOID Context)
     BUS_LINE *Line = Context;
 
     UNREFERENCED_PARAMETER(Interrupt);
+    ASSERT(LbpEventInterrupt.Type == CmResourceTypeInterrupt);
+    ASSERT(KeGetCurrentIrql() == LbpEventInterrupt.u.Interrupt.Level);
     return (Line->Routine(Line->Context) & AML_EVENT_HANDLED) != 0;
 }
 
@@ -444,13 +462,14 @@ static int
 LbpWaitGlobalLock(unsigned Timeout)
 {
     LARGE_INTEGER Interval;
-    BOOLEAN Suspended = LbpSuspendAml();
+    ULONG Depth = LbpSuspendAml();
     NTSTATUS Status;
 
+    if (!Depth)
+        return 0;
     Interval.QuadPart = -(LONGLONG)Timeout * 10000;
     Status = KeWaitForSingleObject(&LbpLockEvent, Executive, KernelMode, FALSE, Timeout == MAXUSHORT ? NULL : &Interval);
-    if (Suspended)
-        LbpResumeAml();
+    LbpResumeAml(Depth);
     return Status == STATUS_SUCCESS;
 }
 
@@ -495,7 +514,10 @@ LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout)
         }
         return AmlWaitGranted;
     }
+    if (!ExAcquireRundownProtection(&LbpEventRundown))
+        return AmlWaitFailed;
     Status = AmlAcquireGlobalLock(LbpEvents, Timeout, &LbpLockSequence);
+    ExReleaseRundownProtection(&LbpEventRundown);
     if (Status != AmlEventSuccess)
         return AmlWaitTimedOut;
     ASSERT(!LbpLockHeld);
@@ -506,11 +528,7 @@ LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout)
 BOOLEAN
 LbpNotificationsPending(VOID)
 {
-    uintptr_t Irql = LbpLockEvents();
-    BOOLEAN Pending = LbpPendingWork != 0;
-
-    LbpUnlockEvents(Irql);
-    return Pending;
+    return ReadAcquire(&LbpPendingWork) != 0;
 }
 
 static VOID NTAPI
@@ -1092,10 +1110,12 @@ LbpWriteController(void *Context, int Command, uint8_t Value)
 static int
 LbpPauseController(void *Context, unsigned Attempt)
 {
+    BUS_CONTROLLER *Controller = Context;
     LARGE_INTEGER Interval = {.QuadPart = -10000};
 
-    UNREFERENCED_PARAMETER(Context);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!LbpAmlOwned());
+    ASSERT(Controller->Transfer.OwnerThread == KeGetCurrentThread());
     if (Attempt < 100)
         KeStallExecutionProcessor(10);
     else if (Attempt < 100 + BUS_EC_LIMIT)
@@ -1107,23 +1127,51 @@ LbpPauseController(void *Context, unsigned Attempt)
 
 static const EC_HOST LbpControllerHost = {LbpReadController, LbpWriteController, LbpPauseController};
 
-static BOOLEAN
-LbpLockController(BUS_CONTROLLER *Controller, uint32_t *Sequence, PBOOLEAN Taken)
+static ULONG
+LbpLockController(BUS_CONTROLLER *Controller, BOOLEAN Query, uint32_t *Sequence)
 {
+    ULONG Depth;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(LbpAmlOwned());
-    *Taken = Controller->Locked && LbpEvents && !LbpLockHeld;
-    return !*Taken || AmlAcquireGlobalLock(LbpEvents, BUS_EC_LIMIT, Sequence) == AmlEventSuccess;
+    ASSERT(Query || !Controller->Locked || LbpLockHeld);
+    if (LbpEventBus->AmlStopping || !ExAcquireRundownProtection(&LbpEventRundown))
+        return 0;
+    if (Query && Controller->Locked && AmlAcquireGlobalLock(LbpEvents, BUS_EC_LIMIT, Sequence) != AmlEventSuccess)
+    {
+        ExReleaseRundownProtection(&LbpEventRundown);
+        return 0;
+    }
+    Depth = LbpSuspendAml();
+    if (!Depth)
+    {
+        if (Query && Controller->Locked)
+            (void)AmlReleaseGlobalLock(LbpEvents, *Sequence);
+        ExReleaseRundownProtection(&LbpEventRundown);
+        return 0;
+    }
+    ASSERT(!LbpAmlOwned());
+    KeWaitForSingleObject(&Controller->Transfer, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Controller->Transfer.OwnerThread == KeGetCurrentThread());
+    ASSERT(KeReadStateMutant(&Controller->Transfer) == 0);
+    return Depth;
 }
 
 static VOID
-LbpUnlockController(uint32_t Sequence, BOOLEAN Taken)
+LbpUnlockController(BUS_CONTROLLER *Controller, ULONG Depth, BOOLEAN Query, uint32_t Sequence)
 {
     AML_EVENT_STATUS Status;
 
-    if (!Taken)
-        return;
-    Status = AmlReleaseGlobalLock(LbpEvents, Sequence);
-    ASSERT(Status == AmlEventSuccess);
+    ASSERT(!LbpAmlOwned());
+    ASSERT(Controller->Transfer.OwnerThread == KeGetCurrentThread());
+    KeReleaseMutex(&Controller->Transfer, FALSE);
+    LbpResumeAml(Depth);
+    if (Query && Controller->Locked)
+    {
+        Status = AmlReleaseGlobalLock(LbpEvents, Sequence);
+        ASSERT(Status == AmlEventSuccess);
+    }
+    ExReleaseRundownProtection(&LbpEventRundown);
 }
 
 static BUS_CONTROLLER *
@@ -1146,20 +1194,36 @@ LbpControllerAvailable(const AML_NODE *Region)
     return LbpFindController(Region) != NULL;
 }
 
+unsigned
+LbpRegionLock(const AML_NODE *Region)
+{
+    BUS_CONTROLLER *Controller;
+
+    ASSERT(LbpAmlOwned());
+    if (Region->Space != ACPI_OPREGION_REGION_SPACE_EC)
+        return 0;
+    Controller = LbpFindController(Region);
+    return Controller && Controller->Locked ? BUS_EC_LIMIT : 0;
+}
+
 int
 LbpAccessController(AML_NODE *Region, uint64_t Address, unsigned Width, int Write, uint64_t *Value)
 {
     BUS_CONTROLLER *Controller = LbpFindController(Region);
-    uint32_t Sequence = 0;
-    BOOLEAN Taken = FALSE;
+    ULONG Depth;
     uint64_t Data = Write ? *Value : 0;
     int Success;
 
     C_ASSERT(sizeof(Data) <= EC_BURST_BYTES);
-    if (!Controller || Address > MAXUCHAR || !LbpLockController(Controller, &Sequence, &Taken))
+    if (!Controller || Address > MAXUCHAR)
+        return 0;
+    Depth = LbpLockController(Controller, FALSE, NULL);
+    if (!Depth)
         return 0;
     Success = EcTransfer(&Controller->Protocol, (uint8_t)Address, Width, Write, (uint8_t *)&Data);
-    LbpUnlockController(Sequence, Taken);
+    LbpUnlockController(Controller, Depth, FALSE, 0);
+    if (LbpEventBus->AmlStopping)
+        return 0;
     if (Success && !Write)
         *Value = Data;
     return Success;
@@ -1172,18 +1236,21 @@ LbpQueryController(void *Opaque)
     BUS_CONTROLLER *Controller = Opaque;
     AML_NODE *Method;
     uint32_t Sequence = 0;
-    BOOLEAN Taken = FALSE;
+    ULONG Depth;
     uint8_t Query;
 
     do
     {
         Query = 0;
         LbpAcquireAml();
-        if (!LbpEventBus->AmlStopping && LbpLockController(Controller, &Sequence, &Taken))
+        Depth = LbpLockController(Controller, TRUE, &Sequence);
+        if (Depth)
         {
             if (!EcQuery(&Controller->Protocol, &Query))
                 Query = 0;
-            LbpUnlockController(Sequence, Taken);
+            LbpUnlockController(Controller, Depth, TRUE, Sequence);
+            if (LbpEventBus->AmlStopping)
+                Query = 0;
         }
         if (Query)
         {
@@ -1239,6 +1306,7 @@ LbpAddController(AML_NODE *Node, const BUS_CONTROLLER_INFO *Info)
     Controller->GpeDevice = Info->GpeDevice;
     Controller->Gpe = Info->Gpe;
     Controller->Locked = Info->Locked;
+    KeInitializeMutex(&Controller->Transfer, 0);
     Controller->Protocol.Host = &LbpControllerHost;
     Controller->Protocol.Context = Controller;
     Controller->Work = LbpCreateWork();
@@ -1448,6 +1516,7 @@ LbpInitializeEvents(VOID)
 {
     KeInitializeMutex(&LbpEventMutex, 0);
     KeInitializeSpinLock(&LbpEventLock);
+    KeInitializeSpinLock(&LbpNotifyLock);
     KeInitializeDpc(&LbpEventDpc, LbpEventDeferred, NULL);
     KeInitializeEvent(&LbpEventIdle, NotificationEvent, TRUE);
     KeInitializeEvent(&LbpLockEvent, SynchronizationEvent, FALSE);
@@ -1479,6 +1548,8 @@ LbpStartEvents(PBUS_DEVICE Bus, AML_NODE *Root, PCM_RESOURCE_LIST Resources)
     for (I = 0; List && I < List->Count; ++I)
         if (List->PartialDescriptors[I].Type == CmResourceTypeInterrupt)
         {
+            if (List->PartialDescriptors[I].u.Interrupt.Level > HIGH_LEVEL)
+                return STATUS_INVALID_PARAMETER;
             LbpEventInterrupt = List->PartialDescriptors[I];
             break;
         }

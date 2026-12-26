@@ -1600,7 +1600,7 @@ AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Valu
 {
     AML_NODE *Region = Field->Value.Object, *Lock = NULL;
     AML_VALUE Chunk;
-    unsigned Width = Field->Value.Size, Size, Length, Offset;
+    unsigned Width = Field->Value.Size, Size, Length, Offset, Timeout;
     int Success;
 
     ASSERT(Field->Value.Kind == AmlField);
@@ -1630,10 +1630,13 @@ AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Valu
     if (Region->Value.Kind == AmlRegion && (Region->Space == 4 || Region->Space == 7 || Region->Space == 11 ||
         (Region->Space == AML_FIXED_SPACE && Context->Transfer)))
         return AmlBufferedField(Context, Field, Write, Value);
-    if ((Field->Flags & 0x10) && AmlGlobalLock(Context)->Owner != Context)
+    Timeout = Field->Flags & 0x10 ? UINT16_MAX : 0;
+    if (!Timeout && Region->Value.Kind == AmlRegion && Context->RegionLock)
+        Timeout = Context->RegionLock(Region);
+    if (Timeout && AmlGlobalLock(Context)->Owner != Context)
     {
         Lock = AmlGlobalLock(Context);
-        if (AmlClaim(Context, Lock, UINT16_MAX) != AmlWaitGranted)
+        if (AmlClaim(Context, Lock, Timeout) != AmlWaitGranted)
             return 0;
     }
     if (!AmlEnter(Context))
@@ -3192,26 +3195,28 @@ AmlClaim(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
     AML_WAIT_RESULT Result;
 
     ASSERT(Object->Owner != Context);
-    if (!Object->Owner)
+    if (Object->Owner)
     {
-        Object->Owner = Context;
-        if (Object != AmlGlobalLock(Context) || !Context->FirmwareLock)
-            return AmlWaitGranted;
-        Result = Context->FirmwareLock(Context, 1, Timeout);
+        if (Object->Pins == UINT32_MAX)
+        {
+            Context->Error = AmlBusy;
+            return AmlWaitFailed;
+        }
+        ++Object->Pins;
+        Result = AmlWait(Context, Object, Timeout);
+        ASSERT(Object->Pins != 0);
+        --Object->Pins;
         if (Result != AmlWaitGranted)
-            Object->Owner = Context->Wake ? Context->Wake(Object) : NULL;
-        return Result;
+            return Result;
+        ASSERT(Object->Owner == Context);
     }
-    if (Object->Pins == UINT32_MAX)
-    {
-        Context->Error = AmlBusy;
-        return AmlWaitFailed;
-    }
-    ++Object->Pins;
-    Result = AmlWait(Context, Object, Timeout);
-    ASSERT(Object->Pins != 0);
-    --Object->Pins;
-    ASSERT(Result != AmlWaitGranted || Object->Owner == Context);
+    else
+        Object->Owner = Context;
+    if (Object != AmlGlobalLock(Context) || !Context->FirmwareLock)
+        return AmlWaitGranted;
+    Result = Context->FirmwareLock(Context, 1, Timeout);
+    if (Result != AmlWaitGranted)
+        Object->Owner = Context->Wake ? Context->Wake(Object) : NULL;
     return Result;
 }
 
@@ -3219,10 +3224,10 @@ static void
 AmlDrop(AML_CONTEXT *Context, AML_NODE *Object)
 {
     ASSERT(Object->Owner == Context);
+    if (Object == AmlGlobalLock(Context) && Context->FirmwareLock)
+        (void)Context->FirmwareLock(Context, 0, 0);
     Object->Owner = Context->Wake ? Context->Wake(Object) : NULL;
     ASSERT(Object->Owner != Context);
-    if (!Object->Owner && Object == AmlGlobalLock(Context) && Context->FirmwareLock)
-        (void)Context->FirmwareLock(Context, 0, 0);
 }
 
 static void

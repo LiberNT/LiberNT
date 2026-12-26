@@ -86,6 +86,14 @@ Run(PCSTR Name)
     return Success ? AmlNoError : Error;
 }
 
+static VOID
+TryUnload(VOID)
+{
+    HOST_CHECK(!LbpAmlOwned());
+    HOST_CHECK(Run("DROP") == AmlBusy);
+    HOST_CHECK(LbpTables.Active && !LbpTables.Retired && !Forgotten);
+}
+
 static AML_NODE *Find(PCSTR Path) { return AmlPath(LbpNamespace, Path, strlen(Path)); }
 
 /* What the notification finds when its turn comes */
@@ -167,6 +175,9 @@ main(void)
     HOST_CHECK(Run("ADDT") == AmlNoError);
     HOST_CHECK(Find(KEYBOARD) && Read("\\_SB.DOCK.HNDL") != 0 && Matched == 1);
     HOST_CHECK(Queued == 1 && Queue[0] == Find(KEYBOARD) && !Deliver());
+    DuringSleep = TryUnload;
+    HOST_CHECK(Run("HOLD") == AmlNoError);
+    HOST_CHECK(!DuringSleep && Slept == 20 && IsListEmpty(&LbpWaiters) && Find(KEYBOARD));
     HOST_CHECK(Run("DELT") == AmlNoError);
     HOST_CHECK(!Find(KEYBOARD) && !Read("\\_SB.DOCK.HNDL") && Forgotten == 1);
     HOST_CHECK(!Checks);

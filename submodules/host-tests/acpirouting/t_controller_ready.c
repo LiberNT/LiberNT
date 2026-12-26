@@ -106,9 +106,15 @@ main(void)
     HOST_CHECK(Read("\\_SB.ECBD.CALL") == 1 && Maps == 8 && Works == 4);
 
     /* Registers that cannot be mapped: firmware is not told that the controller is there */
-    LbpControllers = NULL;
+    while (LbpControllers)
+    {
+        BUS_CONTROLLER *Controller = LbpControllers;
+        LbpControllers = Controller->Next;
+        LbpFreeController(Controller);
+    }
+    HOST_CHECK(!Maps && !Works);
     Add("\\_SB.ECSH", 0);
-    HOST_CHECK(!LbpControllers && Read("\\_SB.ECSH.CALL") == 1);
+    HOST_CHECK(!LbpControllers && !Maps && !Works && Read("\\_SB.ECSH.CALL") == 1);
 
     LbpFreeHeap(&LbpNamespaceHeap);
     return HOST_CHECK_DONE();
