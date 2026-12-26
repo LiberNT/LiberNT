@@ -296,6 +296,14 @@ USBSTOR_SelectConfigurationAndInterface(
     IN PFDO_DEVICE_EXTENSION DeviceExtension);
 
 NTSTATUS
+NTAPI
+USBSTOR_ScanConfigurationDescriptor(
+    IN PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor,
+    OUT PUSB_INTERFACE_DESCRIPTOR *OutInterfaceDescriptor,
+    OUT PUSB_ENDPOINT_DESCRIPTOR *InEndpointDescriptor,
+    OUT PUSB_ENDPOINT_DESCRIPTOR *OutEndpointDescriptor);
+
+NTSTATUS
 USBSTOR_GetPipeHandles(
     IN PFDO_DEVICE_EXTENSION DeviceExtension);
 

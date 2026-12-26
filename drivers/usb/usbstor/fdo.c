@@ -177,6 +177,7 @@ USBSTOR_FdoHandleStartDevice(
     IN OUT PIRP Irp)
 {
     PUSB_INTERFACE_DESCRIPTOR InterfaceDesc;
+    PUSB_ENDPOINT_DESCRIPTOR InEndpointDesc, OutEndpointDesc;
     NTSTATUS Status;
     UCHAR Index = 0;
     PIO_WORKITEM WorkItem;
@@ -239,9 +240,15 @@ USBSTOR_FdoHandleStartDevice(
 
     // Check that this device uses bulk transfers and is SCSI
 
-    InterfaceDesc = (PUSB_INTERFACE_DESCRIPTOR)((ULONG_PTR)DeviceExtension->ConfigurationDescriptor + sizeof(USB_CONFIGURATION_DESCRIPTOR));
-    ASSERT(InterfaceDesc->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE);
-    ASSERT(InterfaceDesc->bLength == sizeof(USB_INTERFACE_DESCRIPTOR));
+    Status = USBSTOR_ScanConfigurationDescriptor(DeviceExtension->ConfigurationDescriptor,
+                                                 &InterfaceDesc,
+                                                 &InEndpointDesc,
+                                                 &OutEndpointDesc);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("USBSTOR_FdoHandleStartDevice no bulk-only interface %x\n", Status);
+        return Status;
+    }
 
     DPRINT("bInterfaceSubClass %x\n", InterfaceDesc->bInterfaceSubClass);
     if (InterfaceDesc->bInterfaceProtocol != USB_PROTOCOL_BULK)
