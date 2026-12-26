@@ -135,7 +135,11 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
         ret = TRUE;
         do {
             prop = contextInterface->enumProps(context, prop);
+#ifdef __LIBERNT__
+            if (prop && prop != CERT_KEY_CONTEXT_PROP_ID && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#else
             if (prop && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#endif
             {
                 DWORD propSize = 0;
 
@@ -182,7 +186,11 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
             prop = 0;
             do {
                 prop = contextInterface->enumProps(context, prop);
+#ifdef __LIBERNT__
+                if (prop && prop != CERT_KEY_CONTEXT_PROP_ID && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#else
                 if (prop && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#endif
                 {
                     DWORD propSize = 0;
 
@@ -563,10 +571,15 @@ static BOOL CRYPT_ReadContextProp(
         }
         case CERT_KEY_CONTEXT_PROP_ID:
         {
+#ifdef __LIBERNT__
+            ret = TRUE;
+            break;
+#else
             CERT_KEY_CONTEXT ctx;
             CRYPT_ConvertKeyContext((struct store_CERT_KEY_CONTEXT *)pbElement, &ctx);
             ret = contextInterface->setProp(context, hdr->propID, 0, &ctx);
             break;
+#endif
         }
         default:
             ret = FALSE;
