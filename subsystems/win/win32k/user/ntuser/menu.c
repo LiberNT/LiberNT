@@ -960,24 +960,6 @@ IntGetMenuInfo(PMENU Menu, PROSMENUINFO lpmi)
    if(lpmi->fMask & MIM_STYLE)
       lpmi->dwStyle = Menu->fFlags & MNS_STYLE_MASK;
 
-   if (sizeof(MENUINFO) < lpmi->cbSize)
-   {
-     lpmi->cItems = Menu->cItems;
-
-     lpmi->iItem = Menu->iItem;
-     lpmi->cxMenu = Menu->cxMenu;
-     lpmi->cyMenu = Menu->cyMenu;
-     lpmi->spwndNotify = Menu->spwndNotify;
-     lpmi->cxTextAlign = Menu->cxTextAlign;
-     lpmi->iTop = Menu->iTop;
-     lpmi->iMaxTop = Menu->iMaxTop;
-     lpmi->dwArrowsOn = Menu->dwArrowsOn;
-
-     lpmi->fFlags = Menu->fFlags;
-     lpmi->Self = UserHMGetHandle(Menu);
-     lpmi->TimeToHide = Menu->TimeToHide;
-     lpmi->Wnd = Menu->hWnd;
-   }
    return TRUE;
 }
 
@@ -1005,20 +987,6 @@ IntSetMenuInfo(PMENU Menu, PROSMENUINFO lpmi)
             IntSetMenuInfo( item->spSubMenu, lpmi);
          }
       }
-   }
-   if (sizeof(MENUINFO) < lpmi->cbSize)
-   {
-      Menu->iItem = lpmi->iItem;
-      Menu->cyMenu = lpmi->cyMenu;
-      Menu->cxMenu = lpmi->cxMenu;
-      Menu->spwndNotify = lpmi->spwndNotify;
-      Menu->cxTextAlign = lpmi->cxTextAlign;
-      Menu->iTop = lpmi->iTop;
-      Menu->iMaxTop = lpmi->iMaxTop;
-      Menu->dwArrowsOn = lpmi->dwArrowsOn;
-
-      Menu->TimeToHide = lpmi->TimeToHide;
-      Menu->hWnd = lpmi->Wnd;
    }
    if ( lpmi->fMask & MIM_STYLE)
    {
@@ -1083,18 +1051,6 @@ IntGetMenuItemInfo(PMENU Menu, /* UNUSED PARAM!! */
             return FALSE;
          }
       }
-   }
-
-   if (sizeof(ROSMENUITEMINFO) == lpmii->cbSize)
-   {
-      lpmii->Rect.left   = MenuItem->xItem;
-      lpmii->Rect.top    = MenuItem->yItem;
-      lpmii->Rect.right  = MenuItem->cxItem; // Do this for now......
-      lpmii->Rect.bottom = MenuItem->cyItem;
-      lpmii->dxTab = MenuItem->dxTab;
-      lpmii->lpstr = MenuItem->lpstr.Buffer;
-      lpmii->maxBmpSize.cx = MenuItem->cxBmp;
-      lpmii->maxBmpSize.cy = MenuItem->cyBmp;
    }
 
    return TRUE;
@@ -1267,18 +1223,6 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
        !(MenuItem->fType & MFT_OWNERDRAW) &&
        !MenuItem->hbmp)
       MenuItem->fType |= MFT_SEPARATOR;
-
-   if (sizeof(ROSMENUITEMINFO) == lpmii->cbSize)
-   {
-      MenuItem->xItem  = lpmii->Rect.left;
-      MenuItem->yItem  = lpmii->Rect.top;
-      MenuItem->cxItem = lpmii->Rect.right; // Do this for now......
-      MenuItem->cyItem = lpmii->Rect.bottom;
-      MenuItem->dxTab = lpmii->dxTab;
-      lpmii->lpstr = MenuItem->lpstr.Buffer; /* Send back new allocated string or zero */
-      MenuItem->cxBmp = lpmii->maxBmpSize.cx;
-      MenuItem->cyBmp = lpmii->maxBmpSize.cy;
-   }
 
    return TRUE;
 }
@@ -5970,35 +5914,29 @@ UserInsertMenuItem(
 {
    NTSTATUS Status;
    ROSMENUITEMINFO ItemInfo;
+   UINT Size;
 
-   /* Try to copy the whole MENUITEMINFOW structure */
-   Status = MmCopyFromCaller(&ItemInfo, UnsafeItemInfo, sizeof(MENUITEMINFOW));
-   if (NT_SUCCESS(Status))
+   Status = MmCopyFromCaller(&Size, &UnsafeItemInfo->cbSize, sizeof(Size));
+   if (!NT_SUCCESS(Status))
    {
-      if (sizeof(MENUITEMINFOW) != ItemInfo.cbSize
-         && FIELD_OFFSET(MENUITEMINFOW, hbmpItem) != ItemInfo.cbSize)
-      {
-         EngSetLastError(ERROR_INVALID_PARAMETER);
-         return FALSE;
-      }
-      return IntInsertMenuItem(Menu, uItem, fByPosition, &ItemInfo, lpstr);
+      SetLastNtError(Status);
+      return FALSE;
    }
-
-   /* Try to copy without last field (not present in older versions) */
-   Status = MmCopyFromCaller(&ItemInfo, UnsafeItemInfo, FIELD_OFFSET(MENUITEMINFOW, hbmpItem));
-   if (NT_SUCCESS(Status))
+   if (Size != sizeof(MENUITEMINFOW) &&
+       Size != FIELD_OFFSET(MENUITEMINFOW, hbmpItem))
    {
-      if (FIELD_OFFSET(MENUITEMINFOW, hbmpItem) != ItemInfo.cbSize)
-      {
-         EngSetLastError(ERROR_INVALID_PARAMETER);
-         return FALSE;
-      }
-      ItemInfo.hbmpItem = (HBITMAP)0;
-      return IntInsertMenuItem(Menu, uItem, fByPosition, &ItemInfo, lpstr);
+      EngSetLastError(ERROR_INVALID_PARAMETER);
+      return FALSE;
    }
-
-   SetLastNtError(Status);
-   return FALSE;
+   RtlZeroMemory(&ItemInfo, sizeof(ItemInfo));
+   Status = MmCopyFromCaller(&ItemInfo, UnsafeItemInfo, Size);
+   if (!NT_SUCCESS(Status))
+   {
+      SetLastNtError(Status);
+      return FALSE;
+   }
+   ItemInfo.cbSize = Size;
+   return IntInsertMenuItem(Menu, uItem, fByPosition, &ItemInfo, lpstr);
 }
 
 UINT FASTCALL IntGetMenuState( HMENU hMenu, UINT uId, UINT uFlags)
@@ -6151,18 +6089,19 @@ UserMenuItemInfo(
       return FALSE;
    }
    if ( Size != sizeof(MENUITEMINFOW) && 
-        Size != FIELD_OFFSET(MENUITEMINFOW, hbmpItem) &&
-        Size != sizeof(ROSMENUITEMINFO) )
+        Size != FIELD_OFFSET(MENUITEMINFOW, hbmpItem) )
    {
       EngSetLastError(ERROR_INVALID_PARAMETER);
       return FALSE;
    }
+   RtlZeroMemory(&ItemInfo, sizeof(ItemInfo));
    Status = MmCopyFromCaller(&ItemInfo, UnsafeItemInfo, Size);
    if (! NT_SUCCESS(Status))
    {
       SetLastNtError(Status);
       return FALSE;
    }
+   ItemInfo.cbSize = Size;
    /* If this is a pre-0x0500 _WIN32_WINNT MENUITEMINFOW, you can't
       set/get hbmpItem */
    if (FIELD_OFFSET(MENUITEMINFOW, hbmpItem) == Size
@@ -6220,7 +6159,7 @@ UserMenuInfo(
       SetLastNtError(Status);
       return FALSE;
    }
-   if ( Size < sizeof(MENUINFO) || Size > sizeof(ROSMENUINFO) )
+   if (Size != sizeof(MENUINFO))
    {
       EngSetLastError(ERROR_INVALID_PARAMETER);
       return FALSE;
@@ -6231,6 +6170,7 @@ UserMenuInfo(
       SetLastNtError(Status);
       return FALSE;
    }
+   MenuInfo.cbSize = Size;
 
    if(SetOrGet)
    {
