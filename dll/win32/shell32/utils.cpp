@@ -853,7 +853,11 @@ SHFindComputer(LPCITEMIDLIST pidlRoot, LPCITEMIDLIST pidlSavedSearch)
     if (FAILED(hr))
     {
         ERR("0x%08X\n", hr);
+#ifdef __LIBERNT__
+        return FALSE;
+#else
         return hr;
+#endif
     }
 
     CMINVOKECOMMANDINFO InvokeInfo = { sizeof(InvokeInfo) };
