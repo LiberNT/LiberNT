@@ -14,6 +14,7 @@ extern void func_ControllerSecret(void);
 extern void func_Experience(void);
 extern void func_FrameMove(void);
 extern void func_GfxBatch(void);
+extern void func_GfxCacheBudget(void);
 extern void func_GfxCachePolicy(void);
 extern void func_GfxCaps(void);
 extern void func_GfxClearBands(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "Experience", func_Experience },
     { "FrameMove", func_FrameMove },
     { "GfxBatch", func_GfxBatch },
+    { "GfxCacheBudget", func_GfxCacheBudget },
     { "GfxCachePolicy", func_GfxCachePolicy },
     { "GfxCaps", func_GfxCaps },
     { "GfxClearBands", func_GfxClearBands },

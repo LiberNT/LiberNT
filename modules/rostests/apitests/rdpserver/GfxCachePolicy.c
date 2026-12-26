@@ -111,7 +111,7 @@ static void Record(const BYTE *pdu, UINT32 length)
     UINT16 command = GetUInt16(pdu);
     if (command == RDPGFX_CMDID_STARTFRAME && length >= 16) LastFrameId = GetUInt32(pdu + 12);
     if (command != RDPGFX_CMDID_WIRETOSURFACE_1 && command != RDPGFX_CMDID_WIRETOSURFACE_2 &&
-        command != RDPGFX_CMDID_SURFACETOCACHE &&
+        command != RDPGFX_CMDID_SURFACETOCACHE && command != RDPGFX_CMDID_EVICTCACHEENTRY &&
         command != RDPGFX_CMDID_CACHETOSURFACE && command != RDPGFX_CMDID_SOLIDFILL)
         return;
     if (RecordCount >= MAX_RECORDS) return;
@@ -206,7 +206,7 @@ static void PaintText(UINT32 column, UINT32 shift)
         }
 }
 
-static BOOL SendFrame(RDP_GFX *gfx, const UINT32 *columns, UINT32 count)
+static BOOL SendRow(RDP_GFX *gfx, const UINT32 *columns, UINT32 count, UINT16 height)
 {
     GFX_TILE tiles[COLUMNS];
     RECT refresh;
@@ -217,7 +217,7 @@ static BOOL SendFrame(RDP_GFX *gfx, const UINT32 *columns, UINT32 count)
         tiles[i].Left = (UINT16)(columns[i] * TILE);
         tiles[i].Top = 0;
         tiles[i].Width = TILE;
-        tiles[i].Height = TILE;
+        tiles[i].Height = height;
     }
     RecordCount = 0;
     sent = GfxSendFrame(gfx, (const BYTE *)Pixels, WIDTH * 4, NULL, 0, tiles, count, &refresh);
@@ -229,6 +229,11 @@ static BOOL SendFrame(RDP_GFX *gfx, const UINT32 *columns, UINT32 count)
     PutUInt32(Incoming + 16, LastFrameId);
     IncomingSize = FRAME_ACK_BYTES;
     return sent && GfxHandleMessages(gfx);
+}
+
+static BOOL SendFrame(RDP_GFX *gfx, const UINT32 *columns, UINT32 count)
+{
+    return SendRow(gfx, columns, count, TILE);
 }
 
 static UINT32 Count(UINT16 command, INT32 column)
@@ -249,7 +254,7 @@ static BOOL CopiedFrom(UINT32 column, UINT32 source)
     return FALSE;
 }
 
-static RDP_GFX *StartSession(void)
+static RDP_GFX *StartSession(UINT32 flags)
 {
     static WtsApiFunctionTable table;
     RDP_GFX *gfx;
@@ -276,7 +281,7 @@ static RDP_GFX *StartSession(void)
     PutUInt16(Incoming + 8, 1);
     PutUInt32(Incoming + 10, RDPGFX_CAPVERSION_107);
     PutUInt32(Incoming + 14, 4);
-    PutUInt32(Incoming + 18, 0);
+    PutUInt32(Incoming + 18, flags);
     IncomingSize = CAPS_ADVERTISE_BYTES;
     ok(GfxHandleMessages(gfx), "GfxHandleMessages failed\n");
     ok(GfxActive(gfx), "the pipeline is not active\n");
@@ -297,7 +302,7 @@ static void EndSession(RDP_GFX *gfx)
 START_TEST(GfxCachePolicy)
 {
     static const UINT32 first[] = { 0 }, second[] = { 1 }, both[] = { 0, 1 }, pair[] = { 2, 3 };
-    RDP_GFX *gfx = StartSession();
+    RDP_GFX *gfx = StartSession(0);
     if (!gfx) return;
 
     Paint(0, 1);
@@ -342,12 +347,59 @@ START_TEST(GfxCachePolicy)
     EndSession(gfx);
 }
 
+static void CheckBudget(UINT32 flags, UINT32 capacity, UINT16 height)
+{
+    static const UINT32 pair[] = { 0, 1 };
+    UINT32 i, x, y;
+    RDP_GFX *gfx = StartSession(flags);
+    if (!gfx) return;
+    if (height != TILE)
+    {
+        BOOL reset = GfxResetSurface(gfx, WIDTH, height);
+        ok(reset, "failed to set partial row height %u\n", height);
+        if (!reset)
+        {
+            EndSession(gfx);
+            return;
+        }
+    }
+
+    /* Two identical non-solid tiles force one store and one cache hit in the same frame. */
+    for (i = 0; i <= capacity; ++i)
+    {
+        for (y = 0; y < height; ++y)
+            for (x = 0; x < 2 * TILE; ++x)
+                Pixels[y * WIDTH + x] = x % TILE ? i + 1 : 0;
+
+        if (!SendRow(gfx, pair, ARRAYSIZE(pair), height) ||
+            Count(RDPGFX_CMDID_SURFACETOCACHE, -1) != 1 ||
+            Count(RDPGFX_CMDID_CACHETOSURFACE, -1) != 1)
+        {
+            ok(FALSE, "failed to cache tile %u at height %u\n", i + 1, height);
+            break;
+        }
+        if (Count(RDPGFX_CMDID_EVICTCACHEENTRY, -1) != (i == capacity))
+        {
+            ok(FALSE, "wrong eviction count at tile %u, height %u, budget %u tiles\n", i + 1, height, capacity);
+            break;
+        }
+    }
+    EndSession(gfx);
+}
+
+START_TEST(GfxCacheBudget)
+{
+    CheckBudget(0, 6400, 34);
+    CheckBudget(RDPGFX_CAPS_FLAG_SMALL_CACHE, 1024, 34);
+    CheckBudget(RDPGFX_CAPS_FLAG_SMALL_CACHE, 1024, TILE);
+}
+
 /* Windows 11 sends console text with the ClearCodec bands layer; a lossy codec blurs it */
 START_TEST(GfxClearBands)
 {
     static const UINT32 first[] = { 0 }, second[] = { 1 };
     UINT32 i, firstLength = 0;
-    RDP_GFX *gfx = StartSession();
+    RDP_GFX *gfx = StartSession(0);
     if (!gfx) return;
 
     PaintText(0, 0);
