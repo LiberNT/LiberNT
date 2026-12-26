@@ -1,9 +1,9 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check the serial enumerator registration on COM port hardware keys
+# PURPOSE:     Check the serial enumerator registration in the COM port filter sections
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-"""Follow the model and AddReg references in the LiberNT port INF."""
+"""Follow the model and AddFilter references in the LiberNT port INF."""
 
 import csv
 import sys
@@ -26,18 +26,16 @@ def fields(line):
     return next(csv.reader([line], skipinitialspace=True))
 
 
-def filters(inf, section):
-    values = []
-    for line in inf.get(section, []):
+def upper_filters(inf, section):
+    for line in inf.get(section + ".filters", []):
         key, _, value = line.partition("=")
-        if key.strip() != "addreg":
+        if key.strip() != "addfilter":
             continue
-        for name in fields(value):
-            for entry in inf[name.strip()]:
-                row = fields(entry)
-                if row[:3] == ["hkr", "", "upperfilters"] and int(row[3], 0) == 0x00010000:
-                    values.extend(row[4:])
-    return values
+        service, _, settings = fields(value)
+        for setting in inf[settings]:
+            name, _, position = setting.partition("=")
+            if name.strip() == "filterposition" and position.strip() == "upper":
+                yield service
 
 
 def check(path):
@@ -50,8 +48,8 @@ def check(path):
         if not matches:
             continue
         section = install + ".nt"
-        if filters(inf, section + ".hw").count("serenum") != 1 or "serenum" in filters(inf, section):
-            sys.exit(f"{section}: expected one serenum entry on the hardware key only")
+        if list(upper_filters(inf, section)).count("serenum") != 1:
+            sys.exit(f"{section}: expected one upper filter declaration for serenum")
         found.update(matches)
     if found != ports:
         sys.exit(f"Missing COM port models: {ports - found}")
