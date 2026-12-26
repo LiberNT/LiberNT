@@ -816,12 +816,6 @@ LRESULT co_UserFreeWindow(PWND Window,
    if (Window->SystemMenu
         && (Menu = UserGetMenuObject(Window->SystemMenu)))
    {
-      PMENU Popup = Menu->cItems && Menu->rgItems ? Menu->rgItems[0].spSubMenu : NULL;
-
-      if (Menu->spwndNotify == Window)
-         Menu->spwndNotify = NULL;
-      if (Popup && Popup->spwndNotify == Window)
-         Popup->spwndNotify = NULL;
       IntDestroyMenuObject(Menu, TRUE);
       Window->SystemMenu = (HMENU)0;
    }
