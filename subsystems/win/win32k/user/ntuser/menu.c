@@ -823,7 +823,7 @@ IntCreateMenu(
    Menu->dwMenuData = 0; /* Default */
    Menu->iItem = NO_SELECTED_ITEM; // Focused item
    Menu->fFlags = (IsMenuBar ? 0 : MNF_POPUP);
-   Menu->spwndNotify = NULL;
+   Menu->hwndNotify = NULL;
    Menu->cyMenu = 0; // Height
    Menu->cxMenu = 0; // Width
    Menu->cItems = 0; // Item count
@@ -915,7 +915,7 @@ IntCloneMenu(PMENU Source)
    Menu->dwContextHelpId = Source->dwContextHelpId;
    Menu->dwMenuData = Source->dwMenuData;
    Menu->iItem = NO_SELECTED_ITEM;
-   Menu->spwndNotify = NULL;
+   Menu->hwndNotify = NULL;
    Menu->cyMenu = 0;
    Menu->cxMenu = 0;
    Menu->cItems = 0;
@@ -1230,6 +1230,7 @@ UINT FASTCALL
 IntEnableMenuItem(PMENU MenuObject, UINT uIDEnableItem, UINT uEnable)
 {
    PITEM MenuItem;
+   PWND pwndNotify;
    UINT res;
 
    if (!(MenuItem = MENU_FindItem( &MenuObject, &uIDEnableItem, uEnable ))) return (UINT)-1;
@@ -1244,17 +1245,17 @@ IntEnableMenuItem(PMENU MenuObject, UINT uIDEnableItem, UINT uEnable)
       switch (MenuItem->wID)
       {
         case SC_CLOSE:
-	if (MenuObject->fFlags & MNF_SYSSUBMENU && MenuObject->spwndNotify != 0)
+	if (MenuObject->fFlags & MNF_SYSSUBMENU && (pwndNotify = ValidateHwndNoErr(MenuObject->hwndNotify)))
 	{
-            //RECTL rc = MenuObject->spwndNotify->rcWindow;
+            //RECTL rc = pwndNotify->rcWindow;
 
             /* Refresh the frame to reflect the change */
-            //IntMapWindowPoints(0, MenuObject->spwndNotify, (POINT *)&rc, 2);
+            //IntMapWindowPoints(0, pwndNotify, (POINT *)&rc, 2);
             //rc.bottom = 0;
-            //co_UserRedrawWindow(MenuObject->spwndNotify, &rc, 0, RDW_FRAME | RDW_INVALIDATE | RDW_NOCHILDREN);
+            //co_UserRedrawWindow(pwndNotify, &rc, 0, RDW_FRAME | RDW_INVALIDATE | RDW_NOCHILDREN);
 
             // Allow UxTheme!
-            UserPaintCaption(MenuObject->spwndNotify, DC_BUTTONS);
+            UserPaintCaption(pwndNotify, DC_BUTTONS);
 	}
 	default:
            break;
@@ -3238,7 +3239,7 @@ static void FASTCALL MENU_DrawPopupMenu(PWND wnd, HDC hdc, PMENU menu )
                 item = menu->rgItems;
                 for( u = menu->cItems; u > 0; u--, item++)
                 {
-                    MENU_DrawMenuItem(wnd, menu, menu->spwndNotify, hdc, item,
+                    MENU_DrawMenuItem(wnd, menu, ValidateHwndNoErr(menu->hwndNotify), hdc, item,
                                          menu->cyMenu, FALSE, ODA_DRAWENTIRE);
                 }
                 /* draw scroll arrows */
@@ -3296,7 +3297,7 @@ void MENU_EndMenu( PWND pwnd )
 {
     PMENU menu = NULL;
     menu = UserGetObjectNoErr(gHandleTable, top_popup_hmenu, TYPE_MENU);
-    if ( menu && ( UserHMGetHandle(pwnd) == menu->hWnd || pwnd == menu->spwndNotify ) )
+    if ( menu && ( UserHMGetHandle(pwnd) == menu->hWnd || UserHMGetHandle(pwnd) == menu->hwndNotify ) )
     {
        if (fInsideMenuLoop && top_popup)
        {
@@ -3455,7 +3456,7 @@ static BOOL MENU_InitPopup( PWND pWndOwner, PMENU menu, UINT flags )
 
     TRACE("owner=%p hmenu=%p\n", pWndOwner, menu);
 
-    menu->spwndNotify = pWndOwner;
+    menu->hwndNotify = UserHMGetHandle(pWndOwner);
 
     if (flags & TPM_LAYOUTRTL || pWndOwner->ExStyle & WS_EX_LAYOUTRTL)
        ex_style |= WS_EX_LAYOUTRTL;
@@ -6382,7 +6383,7 @@ IntGetSystemMenu(PWND Window, BOOL bRevert)
       Menu = UserGetMenuObject(hMenu);
       if (Menu)
       {
-         Menu->spwndNotify = Window;
+         Menu->hwndNotify = UserHMGetHandle(Window);
          Menu->fFlags |= MNF_SYSSUBMENU;
       }
       return Menu;
@@ -6415,9 +6416,9 @@ IntSetSystemMenu(PWND Window, PMENU Menu)
    else
       Window->SystemMenu = NULL;
 
-   if (Menu && Window != Menu->spwndNotify)
+   if (Menu)
    {
-      Menu->spwndNotify = Window;
+      Menu->hwndNotify = UserHMGetHandle(Window);
    }
 
    return TRUE;
