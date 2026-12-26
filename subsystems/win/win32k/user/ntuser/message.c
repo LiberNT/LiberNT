@@ -1474,6 +1474,7 @@ IntDispatchMessage(PMSG pMsg)
     PTHREADINFO pti;
     PWND Window = NULL;
     BOOL DoCallBack = TRUE;
+    USER_REFERENCE_ENTRY Ref;
 
     if (pMsg->hwnd)
     {
@@ -1521,6 +1522,8 @@ IntDispatchMessage(PMSG pMsg)
     }
     // Need a window!
     if ( !Window ) return 0;
+
+    UserRefObjectCo(Window, &Ref);
 
     if (pMsg->message == WM_PAINT) Window->state |= WNDS_PAINTNOTPROCESSED;
 
@@ -1579,6 +1582,7 @@ IntDispatchMessage(PMSG pMsg)
         IntPaintWindow( Window );
     }
 
+    UserDerefObjectCo(Window);
     return retval;
 }
 
