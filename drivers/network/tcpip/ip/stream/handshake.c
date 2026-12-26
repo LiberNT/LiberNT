@@ -282,10 +282,15 @@ CreateListener(PADDRESS_FILE File, BOOLEAN Multipath)
         Status = STATUS_ACCESS_DENIED;
     if (NT_SUCCESS(Status))
     {
-        PTCP_PCB Listening = tcp_listen_with_backlog_and_err(Pcb, MAXUCHAR, &Error);
+        PTCP_PCB Listening;
 
+        /* lwIP rechecks duplicate listeners only for SOF_REUSEADDR, after our bind policy has allowed sharing. */
+        if (File->Reuse && !Multipath)
+            ip_reset_option(Pcb, SOF_REUSEADDR);
+        Listening = tcp_listen_with_backlog_and_err(Pcb, MAXUCHAR, &Error);
         if (Listening)
         {
+            ip_set_option(Listening, SOF_REUSEADDR);
             Listener->SocketContext = Listening;
             if (Multipath)
             {
