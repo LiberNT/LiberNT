@@ -377,7 +377,8 @@ VOID NtfsTxfInitializeVolume(PVolumeContextBlock VolCB) { }
 BOOLEAN NtfsTxfVolumeSupported(PVolumeContextBlock VolCB) { return FALSE; }
 NTSTATUS NtfsTxfPrepareCreate(PDEVICE_OBJECT Object, PIRP Irp, PNTFS_TXF_OPEN Open) { return STATUS_SUCCESS; }
 NTSTATUS NtfsTxfCheckOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO_STACK_LOCATION Stack, PNTFS_TXF_OPEN Open) { return STATUS_SUCCESS; }
-VOID NtfsTxfReleaseOpen(PNTFS_TXF_OPEN Open) { }
+NTSTATUS NtfsTxfCheckOutsideOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO_STACK_LOCATION Stack) { return STATUS_SUCCESS; }
+VOID NtfsTxfReleaseOpen(PVolumeContextBlock VolCB, PNTFS_TXF_OPEN Open, BOOLEAN Opened) { }
 VOID NtfsTxfReleaseFileContext(PVolumeContextBlock VolCB, PFileContextBlock File) { }
 BOOLEAN NtfsShouldStampLastAccess(PFileContextBlock File) { return FALSE; }
 

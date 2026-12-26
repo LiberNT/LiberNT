@@ -220,7 +220,8 @@ NtfsRemoveExternalBacking(
 {
     PFileContextBlock FileCB = Create->FileCB;
 
-    if (NtfsIsDirectoryRecord(Create->File) || FileCB->RequestedType != TypeData || FileCB->RequestedStream ||
+    if (Create->TxfOpen->Absent ||
+        NtfsIsDirectoryRecord(Create->File) || FileCB->RequestedType != TypeData || FileCB->RequestedStream ||
         !(FileCB->DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA)))
     {
         return STATUS_SUCCESS;
