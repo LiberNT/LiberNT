@@ -139,6 +139,7 @@ extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
 extern void func_FolderCallsSlow(void);
+extern void func_ShellExecuteLocal(void);
 extern void func_ShellExecuteSlow(void);
 extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
@@ -351,6 +352,7 @@ const struct test winetest_testlist[] =
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
     { "FolderCallsSlow", func_FolderCallsSlow },
+    { "ShellExecuteLocal", func_ShellExecuteLocal },
     { "ShellExecuteSlow", func_ShellExecuteSlow },
     { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },

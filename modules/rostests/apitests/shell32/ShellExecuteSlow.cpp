@@ -38,7 +38,7 @@ static void TestProcessHandle(void)
     Info.lpFile = L"cmd.exe";
     Info.lpParameters = L"/c exit 7";
     ok(ShellExecuteExW(&Info), "ShellExecuteExW failed with error %lu\n", GetLastError());
-    ok(Info.hProcess != NULL, "There is no process handle\n");
+    /* Windows 11 gives none */
     if (!Info.hProcess)
         return;
     ok(WaitForSingleObject(Info.hProcess, WAIT_LIMIT) == WAIT_OBJECT_0, "The program does not end\n");

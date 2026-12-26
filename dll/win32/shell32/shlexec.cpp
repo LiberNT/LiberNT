@@ -3126,16 +3126,43 @@ SHELL_SlowExecuteThread(LPVOID Parameter)
 }
 
 static BOOL
+SHELL_IsSlowText(PCWSTR Text)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Length = ExpandEnvironmentStringsW(Text, Path, _countof(Path));
+
+    return LntIsSlowPath(Length && Length <= _countof(Path) ? Path : Text);
+}
+
+/* IPersistFile would look for the target in the working directory, which another computer can keep */
+static BOOL
+SHELL_IsSlowLink(PCWSTR File)
+{
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IPersistStream> Persist;
+    CComPtr<IStream> Stream;
+    WCHAR Path[MAX_PATH];
+
+    if (FAILED(SHCreateStreamOnFileEx(File, STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, NULL, &Stream)) ||
+        FAILED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link))) ||
+        FAILED(Link->QueryInterface(IID_PPV_ARG(IPersistStream, &Persist))) || FAILED(Persist->Load(Stream)))
+        return FALSE;
+    return (Link->GetPath(Path, _countof(Path), NULL, SLGP_RAWPATH) == S_OK && SHELL_IsSlowText(Path)) ||
+           (Link->GetWorkingDirectory(Path, _countof(Path)) == S_OK && SHELL_IsSlowText(Path));
+}
+
+static BOOL
 SHELL_IsSlowToExecute(const SHELLEXECUTEINFOW *sei)
 {
     WCHAR Path[MAX_PATH];
 
-    if (sei->lpFile && (LntIsSlowPath(sei->lpFile) || !_wcsicmp(PathFindExtensionW(sei->lpFile), L".lnk")))
+    if ((sei->lpFile && LntIsSlowPath(sei->lpFile)) || (sei->lpDirectory && LntIsSlowPath(sei->lpDirectory)))
         return TRUE;
-    if (sei->lpDirectory && LntIsSlowPath(sei->lpDirectory))
+    if (sei->lpFile && !_wcsicmp(PathFindExtensionW(sei->lpFile), L".lnk") && SHELL_IsSlowLink(sei->lpFile))
         return TRUE;
-    return (sei->fMask & SEE_MASK_IDLIST) && sei->lpIDList &&
-           SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)sei->lpIDList, Path) && LntIsSlowPath(Path);
+    if (!(sei->fMask & SEE_MASK_IDLIST) || !sei->lpIDList || !SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)sei->lpIDList, Path))
+        return FALSE;
+    return LntIsSlowPath(Path) || (!_wcsicmp(PathFindExtensionW(Path), L".lnk") && SHELL_IsSlowLink(Path));
 }
 
 /* FALSE where the caller has to wait after all */

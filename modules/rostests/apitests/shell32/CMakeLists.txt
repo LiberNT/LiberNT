@@ -110,6 +110,7 @@ list(APPEND SOURCE
     BrowseQuit.cpp
     BrowseSlow.cpp
     FolderCallsSlow.cpp
+    ShellExecuteLocal.cpp
     ShellExecuteSlow.cpp
     TimeDateApplet.c
     ShellExecuteLink.cpp
