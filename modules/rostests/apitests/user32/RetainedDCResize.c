@@ -35,9 +35,17 @@ static int RunHolder(HWND hwnd, DWORD Pid)
     HANDLE hDrawn = OpenTestEvent(L"Drawn", Pid);
     HDC hdc = GetDC(hwnd);
     int Phase;
+    RECT Bounds;
+    HDC WindowDC;
+    HRGN Clip;
 
     if (!hdc)
         return 1;
+    GetWindowRect(hwnd, &Bounds);
+    Clip = CreateRectRgn(Bounds.left + 10, Bounds.top, Bounds.right, Bounds.bottom);
+    WindowDC = GetDCEx(hwnd, Clip, DCX_CACHE | DCX_WINDOW | DCX_CLIPSIBLINGS | DCX_INTERSECTRGN);
+    if (!WindowDC)
+        return 4;
     SetEvent(hReady);
     for (Phase = 0; Phase < 2; Phase++)
     {
@@ -48,6 +56,12 @@ static int RunHolder(HWND hwnd, DWORD Pid)
     }
     if (WaitForSingleObject(hDraw, 5000) != WAIT_OBJECT_0)
         return 3;
+    Fill(WindowDC, RGB(255, 0, 0));
+    SetEvent(hDrawn);
+    if (WaitForSingleObject(hDraw, 5000) != WAIT_OBJECT_0)
+        return 5;
+    Fill(WindowDC, RGB(0, 0, 255));
+    ReleaseDC(hwnd, WindowDC);
     ReleaseDC(hwnd, hdc);
     return 0;
 }
@@ -77,7 +91,9 @@ START_TEST(RetainedDCResize)
     STARTUPINFOA si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     HANDLE hReady, hDraw, hDrawn;
-    HWND hwndFrame, hwndChild;
+    HWND hwndFrame, hwndChild, Cover;
+    RECT Bounds;
+    HDC Dc;
     char CommandLine[MAX_PATH + 64];
     DWORD ExitCode = 0xdeadbeef;
     COLORREF Color;
@@ -129,10 +145,34 @@ START_TEST(RetainedDCResize)
     Color = ReadPixel(hwndChild);
     ok(Color == RGB(0, 255, 0), "after the resize: pixel %08lx, expected %08lx\n", Color, RGB(0, 255, 0));
 
+    GetWindowRect(hwndChild, &Bounds);
+    Cover = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, NULL, WS_POPUP | WS_VISIBLE,
+                            Bounds.left + 30, Bounds.top, CHILD_CX, CHILD_CY, NULL, NULL, wc.hInstance, NULL);
+    ok(Cover != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (Cover)
+        UpdateWindow(Cover);
+    SetEvent(hDraw);
+    ok(WaitForSingleObject(hDrawn, 5000) == WAIT_OBJECT_0, "the holder did not paint behind the popup\n");
+    if (Cover)
+    {
+        Color = ReadPixel(Cover);
+        ok(Color == RGB(255, 255, 255), "covered pixel %08lx, expected white\n", Color);
+        Dc = GetDC(hwndChild);
+        Color = GetPixel(Dc, 15, CHILD_CY / 2);
+        ok(Color == RGB(255, 0, 0), "visible pixel %08lx, expected red\n", Color);
+        Color = GetPixel(Dc, 5, CHILD_CY / 2);
+        ok(Color == RGB(0, 255, 0), "outside the supplied region: pixel %08lx, expected green\n", Color);
+        ReleaseDC(hwndChild, Dc);
+        DestroyWindow(Cover);
+        UpdateWindow(hwndChild);
+    }
+
     SetEvent(hDraw);
     ok(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0, "the holder did not exit\n");
     GetExitCodeProcess(pi.hProcess, &ExitCode);
     ok(ExitCode == 0, "the holder exited with %lu\n", ExitCode);
+    Color = ReadPixel(hwndChild);
+    ok(Color == RGB(0, 0, 255), "revealed pixel %08lx, expected blue\n", Color);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     CloseHandle(hReady);
