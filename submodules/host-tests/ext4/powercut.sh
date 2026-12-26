@@ -19,13 +19,20 @@ DIR="$(mktemp -d)" || exit 2
 trap 'rm -rf "$DIR"' EXIT
 cd "$DIR" || exit 2
 truncate -s 128M base && mkfs.ext4 -q -F $ARGS base 2> /dev/null || exit 2
+copy() { cp --sparse=always "$1" "$2" 2> /dev/null || cp -c "$1" "$2" 2> /dev/null || cp "$1" "$2"; }
 BAD=0
+CUTS=0
 CUT=37
 while [ $CUT -lt 4800 ]; do
-    cp --sparse=always base cut
-    E4_NAME=cut E4_FAIL_AFTER=$CUT "$TOOL" cut stress $SEED $STEPS $REMOUNT > /dev/null 2>&1
-    [ $? -eq 77 ] || break
-    cp --sparse=always cut replayed
+    copy base cut || exit 2
+    E4_NAME=cut E4_FAIL_AFTER=$CUT "$TOOL" cut stress $SEED $STEPS $REMOUNT > stress.out 2>&1
+    STATUS=$?
+    [ $STATUS -eq 0 ] && break
+    if [ $STATUS -ne 77 ]; then
+        echo "the stress run for cut at write $CUT exited $STATUS"; cat stress.out; exit 4
+    fi
+    CUTS=$((CUTS + 1))
+    copy cut replayed || exit 2
     # e2fsck replays the journal and releases the orphans. The free counts of the superblock are not journalled,
     # and a hint about the shape of an extent tree is not damage; anything else it reports is.
     e2fsck -fy cut > fsck.out 2>&1
@@ -39,4 +46,5 @@ while [ $CUT -lt 4800 ]; do
     e2fsck -fn replayed > fsck.out 2>&1 || { echo "cut at write $CUT: damage after the core's recovery"; cat fsck.out; BAD=1; }
     CUT=$((CUT + 113))
 done
+[ $CUTS -gt 0 ] || { echo "the run ended before the first cut"; exit 3; }
 exit $BAD
