@@ -3190,6 +3190,17 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
             bytesNeeded += dataLen;
             break;
         case 8: /* registeredID */
+#ifdef __LIBERNT__
+        {
+            DWORD oidSize = 0;
+
+            ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0, NULL,
+             &oidSize, NULL);
+            if (ret)
+                bytesNeeded += oidSize - sizeof(LPSTR);
+            break;
+        }
+#else
             ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0, NULL,
              &dataLen, NULL);
             if (ret)
@@ -3200,6 +3211,7 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                 bytesNeeded += dataLen - sizeof(LPSTR);
             }
             break;
+#endif
         case 0: /* otherName */
         {
             const BYTE *content = pbEncoded + 1 + lenBytes;
@@ -3295,8 +3307,14 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                      dataLen);
                     break;
                 case 8: /* registeredID */
+#ifdef __LIBERNT__
+                    bytesNeeded -= sizeof(CERT_ALT_NAME_ENTRY) - sizeof(LPSTR);
+                    ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0,
+                     &entry->pszRegisteredID, &bytesNeeded, NULL);
+#else
                     ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0,
                      &entry->pszRegisteredID, &dataLen, NULL);
+#endif
                     break;
                 case 0: /* otherName */
                 {
