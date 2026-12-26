@@ -161,6 +161,7 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     if (!NT_SUCCESS(Status))
         return Status;
     RtlZeroMemory(Desktop, sizeof(DESKTOP));
+    InitializeListHead(&Desktop->ListEntry);
 
     /* Assign the session ID to the desktop */
     Desktop->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
@@ -388,7 +389,7 @@ IntDesktopObjectDelete(
     WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->spwndMessage) && WindowsGone;
 
     /* Remove the desktop from the window station's list of associated desktops */
-    if (!(pdesk->dwDTFlags & DF_DYING))
+    if (!(pdesk->dwDTFlags & DF_DYING) && !IsListEmpty(&pdesk->ListEntry))
         RemoveEntryList(&pdesk->ListEntry);
     UserLeave();
 
@@ -398,7 +399,8 @@ IntDesktopObjectDelete(
     else
         ERR("Desktop %p is deleted with its windows; keeping its heap\n", pdesk);
 
-    ObDereferenceObject(pdesk->rpwinstaParent);
+    if (pdesk->rpwinstaParent)
+        ObDereferenceObject(pdesk->rpwinstaParent);
 
     return STATUS_SUCCESS;
 }
@@ -3105,7 +3107,6 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
     /* Link the desktop with the parent window station */
     ObReferenceObject(pwinsta);
     pdesk->rpwinstaParent = pwinsta;
-    InsertHeadList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
 
     /* Create the desktop heap */
     pdesk->hsectionDesktop = NULL;
@@ -3143,6 +3144,7 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
     InitializeListHead(&pdesk->ShellHookWindows);
     InitializeListHead(&pdesk->PtiList);
 
+    InsertHeadList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
     return STATUS_SUCCESS;
 }
 
