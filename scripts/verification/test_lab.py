@@ -873,6 +873,17 @@ class LabInterface(unittest.TestCase):
         record = json.loads((self.root / "results" / "kitreview" / "sqlite-wal" / "result.json").read_text())
         self.assertEqual("review", record["outcome"])
 
+    def test_sample_blkdebug_profiles_use_a_disposable_guest(self):
+        output = self.cli("query", "--lab", str(HERE / "lab.sample.json"), "--tool", "blkdebug")
+        rows = json.loads(output)["resolutions"]
+        self.assertCountEqual(["read", "write", "flush", "sector", "second"], [r["profile"] for r in rows])
+        for row in rows:
+            with self.subTest(profile=row["profile"]):
+                self.assertEqual("ready", row["state"], row["reason"])
+                self.assertEqual("libernt", row["os"])
+                self.assertTrue(row["disposable"])
+                self.assertEqual("null", row["machine_type"])
+
     def test_sample_config_and_targeted_query(self):
         output = self.cli(
             "query", "--lab", str(HERE / "lab.sample.json"), "--tool", "hlk", "--target", "usb-controller"
@@ -1659,4 +1670,3 @@ class PowerOracleTest(unittest.TestCase):
         text = "\n".join(lab.generate(a))
         self.assertIn("powercfg /a", text)
         self.assertIn("pwrtest-rc=", text)
-

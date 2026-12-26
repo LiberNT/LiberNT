@@ -77,7 +77,7 @@
       }
     },
     "blkdebug": {
-      "target": "qemu-host",
+      "target": "libernt",
       "profiles": {
         "read": {},
         "write": {},
