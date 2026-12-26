@@ -219,6 +219,7 @@ list(APPEND SOURCE
     ScrollWidthChildren.c
     ScrollDC.c
     ScrollBarValueRedraw.c
+    StaticEdgePaint.c
     ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
