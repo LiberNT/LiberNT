@@ -571,6 +571,218 @@ IopNotifyAlreadyRegisteredFileSystems(
     }
 }
 
+static
+NTSTATUS
+IopOpenRetrievalVolume(
+    _In_ PVPB Vpb,
+    _Out_ PHANDLE VolumeHandle)
+{
+    POBJECT_NAME_INFORMATION Name;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT Volume;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObQueryNameString(Vpb->RealDevice, NULL, 0, &Length);
+    if (Status != STATUS_INFO_LENGTH_MISMATCH && Status != STATUS_BUFFER_TOO_SMALL &&
+        Status != STATUS_BUFFER_OVERFLOW)
+        return NT_SUCCESS(Status) ? STATUS_OBJECT_NAME_INVALID : Status;
+
+    Name = ExAllocatePoolWithTag(PagedPool, Length, TAG_IO_NAME);
+    if (!Name) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = ObQueryNameString(Vpb->RealDevice, Name, Length, &Length);
+    if (NT_SUCCESS(Status) && !Name->Name.Length)
+        Status = STATUS_OBJECT_NAME_INVALID;
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&Attributes, &Name->Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        Status = ZwOpenFile(VolumeHandle, FILE_READ_EA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                            &Attributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            FILE_SYNCHRONOUS_IO_NONALERT);
+    }
+    ExFreePoolWithTag(Name, TAG_IO_NAME);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = ObReferenceObjectByHandle(*VolumeHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&Volume, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        if (Volume->Vpb != Vpb || !(Volume->Flags & FO_VOLUME_OPEN) || (Volume->Flags & FO_DIRECT_DEVICE_OPEN))
+            Status = STATUS_WRONG_VOLUME;
+        ObDereferenceObject(Volume);
+    }
+    if (!NT_SUCCESS(Status)) ZwClose(*VolumeHandle);
+    return Status;
+}
+
+static
+NTSTATUS
+IopQueryRetrievalBase(
+    _In_ HANDLE VolumeHandle,
+    _Out_ PRETRIEVAL_POINTER_BASE Base)
+{
+    static const UNICODE_STRING Fat = RTL_CONSTANT_STRING(L"FAT");
+    static const UNICODE_STRING Fat32 = RTL_CONSTANT_STRING(L"FAT32");
+    static const UNICODE_STRING Ntfs = RTL_CONSTANT_STRING(L"NTFS");
+    struct
+    {
+        FILE_FS_ATTRIBUTE_INFORMATION Attributes;
+        WCHAR Name[40];
+    } Info;
+    UNICODE_STRING Name;
+    IO_STATUS_BLOCK IoStatus;
+    ULONG Header = FIELD_OFFSET(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
+    BOOLEAN IsFat;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ZwQueryVolumeInformationFile(VolumeHandle, &IoStatus, &Info, sizeof(Info), FileFsAttributeInformation);
+    if (!NT_SUCCESS(Status)) return Status;
+    if (IoStatus.Information < Header || IoStatus.Information > sizeof(Info) ||
+        Info.Attributes.FileSystemNameLength % sizeof(WCHAR) ||
+        Info.Attributes.FileSystemNameLength > IoStatus.Information - Header)
+        return STATUS_INFO_LENGTH_MISMATCH;
+    if (Info.Attributes.FileSystemAttributes & FILE_READ_ONLY_VOLUME)
+        return STATUS_MEDIA_WRITE_PROTECTED;
+
+    Name.Buffer = Info.Attributes.FileSystemName;
+    Name.Length = Name.MaximumLength = (USHORT)Info.Attributes.FileSystemNameLength;
+    IsFat = RtlEqualUnicodeString(&Name, &Fat, TRUE) || RtlEqualUnicodeString(&Name, &Fat32, TRUE);
+    if (!IsFat && !RtlEqualUnicodeString(&Name, &Ntfs, TRUE))
+        return STATUS_NOT_SUPPORTED;
+
+    Base->FileAreaOffset.QuadPart = -1;
+    Status = ZwFsControlFile(VolumeHandle, NULL, NULL, NULL, &IoStatus, FSCTL_GET_RETRIEVAL_POINTER_BASE,
+                             NULL, 0, Base, sizeof(*Base));
+    if (!NT_SUCCESS(Status)) return Status;
+    if (IoStatus.Information != sizeof(*Base)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (Base->FileAreaOffset.QuadPart < 0 || (IsFat && !Base->FileAreaOffset.QuadPart))
+        return STATUS_DISK_CORRUPT_ERROR;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IopQueryFileStorageLayout(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PIOP_FILE_STORAGE_LAYOUT Layout)
+{
+    PARTITION_INFORMATION_EX Partition;
+    DISK_GEOMETRY Geometry;
+    FILE_FS_SIZE_INFORMATION Size;
+    RETRIEVAL_POINTER_BASE Base;
+    IO_STATUS_BLOCK IoStatus;
+    PVPB Vpb = FileObject->Vpb;
+    HANDLE VolumeHandle;
+    ULONG_PTR Returned;
+    ULONG SectorSize, ClusterSize;
+    ULONG64 FileAreaOffset;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!Vpb || !Vpb->RealDevice || !(Vpb->Flags & VPB_MOUNTED))
+        return STATUS_INVALID_DEVICE_STATE;
+
+    Status = IopOpenRetrievalVolume(Vpb, &VolumeHandle);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = ZwQueryVolumeInformationFile(VolumeHandle, &IoStatus, &Size, sizeof(Size), FileFsSizeInformation);
+    if (NT_SUCCESS(Status) && IoStatus.Information != sizeof(Size))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+        Status = IopQueryRetrievalBase(VolumeHandle, &Base);
+    ZwClose(VolumeHandle);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = FsRtlIssueDeviceIoControl(Vpb->RealDevice, IOCTL_DISK_GET_PARTITION_INFO_EX, 0, NULL, 0,
+                                       &Partition, sizeof(Partition), &Returned);
+    if (!NT_SUCCESS(Status)) return Status;
+    if (Returned != sizeof(Partition)) return STATUS_INFO_LENGTH_MISMATCH;
+
+    Status = FsRtlIssueDeviceIoControl(Vpb->RealDevice, IOCTL_DISK_GET_DRIVE_GEOMETRY, 0, NULL, 0,
+                                       &Geometry, sizeof(Geometry), &Returned);
+    if (!NT_SUCCESS(Status)) return Status;
+    if (Returned != sizeof(Geometry)) return STATUS_INFO_LENGTH_MISMATCH;
+
+    SectorSize = Size.BytesPerSector;
+    if (SectorSize != Geometry.BytesPerSector || SectorSize < 512 || SectorSize > PAGE_SIZE ||
+        (SectorSize & (SectorSize - 1)) ||
+        !Size.SectorsPerAllocationUnit || Size.SectorsPerAllocationUnit > MAXULONG / SectorSize ||
+        Size.TotalAllocationUnits.QuadPart <= 0 || Partition.StartingOffset.QuadPart < 0 ||
+        Partition.PartitionLength.QuadPart <= 0 ||
+        Partition.StartingOffset.QuadPart > MAXLONGLONG - Partition.PartitionLength.QuadPart ||
+        Partition.StartingOffset.QuadPart % SectorSize || Partition.PartitionLength.QuadPart % SectorSize ||
+        Base.FileAreaOffset.QuadPart >= Partition.PartitionLength.QuadPart / SectorSize)
+        return STATUS_DISK_CORRUPT_ERROR;
+
+    ClusterSize = Size.SectorsPerAllocationUnit * SectorSize;
+    FileAreaOffset = (ULONG64)Base.FileAreaOffset.QuadPart * SectorSize;
+    if ((ULONG64)Size.TotalAllocationUnits.QuadPart > (Partition.PartitionLength.QuadPart - FileAreaOffset) / ClusterSize)
+        return STATUS_DISK_CORRUPT_ERROR;
+
+    Layout->Device = Vpb->RealDevice;
+    Layout->PartitionOffset = Partition.StartingOffset;
+    Layout->FileAreaOffset = FileAreaOffset;
+    Layout->ClusterCount = Size.TotalAllocationUnits.QuadPart;
+    Layout->ClusterSize = ClusterSize;
+    Layout->BytesPerSector = SectorSize;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IopQueryFileExtents(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE EventHandle,
+    _In_ const IOP_FILE_STORAGE_LAYOUT *Layout,
+    _In_ ULONG64 FileSize,
+    _Out_writes_bytes_(BufferSize) PRETRIEVAL_POINTERS_BUFFER Extents,
+    _In_ ULONG BufferSize)
+{
+    STARTING_VCN_INPUT_BUFFER Start;
+    IO_STATUS_BLOCK IoStatus;
+    ULONG Header = FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents);
+    ULONG64 Vcn = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FileSize || FileSize > Layout->ClusterCount * Layout->ClusterSize)
+        return STATUS_FILE_CORRUPT_ERROR;
+    Start.StartingVcn.QuadPart = 0;
+    if (EventHandle) ZwClearEvent(EventHandle);
+    Status = ZwFsControlFile(FileHandle, EventHandle, NULL, NULL, &IoStatus, FSCTL_GET_RETRIEVAL_POINTERS,
+                             &Start, sizeof(Start), Extents, BufferSize);
+    if (Status == STATUS_PENDING)
+    {
+        Status = ZwWaitForSingleObject(EventHandle ? EventHandle : FileHandle, FALSE, NULL);
+        if (NT_SUCCESS(Status)) Status = IoStatus.Status;
+    }
+    if (!NT_SUCCESS(Status)) return Status;
+    if (IoStatus.Information < sizeof(*Extents) || IoStatus.Information > BufferSize || !Extents->ExtentCount ||
+        Extents->ExtentCount > (IoStatus.Information - Header) / sizeof(Extents->Extents[0]) ||
+        Extents->StartingVcn.QuadPart != 0)
+        return STATUS_FILE_CORRUPT_ERROR;
+
+    for (Index = 0; Index < Extents->ExtentCount; ++Index)
+    {
+        ULONG64 Next = Extents->Extents[Index].NextVcn.QuadPart;
+        ULONG64 Lcn = Extents->Extents[Index].Lcn.QuadPart;
+
+        if (Next <= Vcn || Next > Layout->ClusterCount || Lcn >= Layout->ClusterCount ||
+            Next - Vcn > Layout->ClusterCount - Lcn)
+            return STATUS_FILE_CORRUPT_ERROR;
+        Vcn = Next;
+    }
+    return Vcn * Layout->ClusterSize >= FileSize ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 VOID

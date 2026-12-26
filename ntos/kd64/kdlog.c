@@ -43,10 +43,7 @@ static ULONG64 KdpBootLogExtentBuffers[2][PAGE_SIZE / sizeof(ULONG64)];
 static KDP_BOOT_LOG_STATE KdpBootLogStates[2];
 static PKDP_BOOT_LOG_STATE volatile KdpBootLogPublished;
 static HANDLE KdpBootLogHandle;
-static PDEVICE_OBJECT KdpBootLogDevice;
-static LARGE_INTEGER KdpBootLogPartitionOffset;
-static ULONG KdpBootLogClusterSize;
-static ULONG KdpBootLogSectorSize;
+static IOP_FILE_STORAGE_LAYOUT KdpBootLogLayout;
 static PUCHAR KdpBootLogCrashBuffer;
 static ROS_STORAGE_DUMP_INTERFACE KdpBootLogStorage;
 static BOOLEAN KdpBootLogStorageReady;
@@ -83,9 +80,9 @@ static NTSTATUS KdpBootLogAppend(_In_reads_bytes_(Length) PCHAR Data, _In_ ULONG
         return Status;
 
     KdpBootLogWritten += Length;
-    if (KdpBootLogSectorSize != 0)
+    if (KdpBootLogLayout.BytesPerSector != 0)
     {
-        Keep = (ULONG)(KdpBootLogWritten % KdpBootLogSectorSize);
+        Keep = (ULONG)(KdpBootLogWritten % KdpBootLogLayout.BytesPerSector);
         if (Keep <= Length)
             RtlCopyMemory(KdpBootLogTail, Data + Length - Keep, Keep);
         else
@@ -97,7 +94,6 @@ static NTSTATUS KdpBootLogAppend(_In_reads_bytes_(Length) PCHAR Data, _In_ ULONG
 
 static VOID KdpBootLogExtendReserve(VOID)
 {
-    STARTING_VCN_INPUT_BUFFER StartingVcn;
     PRETRIEVAL_POINTERS_BUFFER Extents;
     PKDP_BOOT_LOG_STATE Published;
     IO_STATUS_BLOCK IoStatus;
@@ -109,15 +105,16 @@ static VOID KdpBootLogExtendReserve(VOID)
     if (KdpBootLogReserveEnd < KdpBootLogWritten)
         KdpBootLogReserveEnd = KdpBootLogWritten;
 
-    Target = KdpBootLogWritten + 2 * KDP_BOOT_LOG_RESERVE_SIZE + KdpBootLogClusterSize - 1;
-    Target -= Target % KdpBootLogClusterSize;
+    Target = KdpBootLogWritten + 2 * KDP_BOOT_LOG_RESERVE_SIZE + KdpBootLogLayout.ClusterSize - 1;
+    Target -= Target % KdpBootLogLayout.ClusterSize;
     while (KdpBootLogReserveEnd < Target)
     {
         Length = (ULONG)min(Target - KdpBootLogReserveEnd, sizeof(KdpBootLogZeroes));
         Offset.QuadPart = KdpBootLogReserveEnd;
         Status = ZwWriteFile(KdpBootLogHandle, NULL, NULL, NULL, &IoStatus, KdpBootLogZeroes, Length, &Offset, NULL);
-        if (!NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status) || IoStatus.Information != Length)
         {
+            InterlockedExchangePointer((PVOID volatile *)&KdpBootLogPublished, NULL);
             KdpBootLogExtents = NULL;
             return;
         }
@@ -129,10 +126,11 @@ static VOID KdpBootLogExtendReserve(VOID)
     if ((Published != NULL) && (Published->Extents == Extents))
         Extents = (PRETRIEVAL_POINTERS_BUFFER)KdpBootLogExtentBuffers[1];
 
-    StartingVcn.StartingVcn.QuadPart = 0;
-    Status = ZwFsControlFile(KdpBootLogHandle, NULL, NULL, NULL, &IoStatus, FSCTL_GET_RETRIEVAL_POINTERS, &StartingVcn, sizeof(StartingVcn), Extents, sizeof(KdpBootLogExtentBuffers[0]));
-    if (!NT_SUCCESS(Status) || (Status == STATUS_BUFFER_OVERFLOW) || (Extents->ExtentCount == 0) || (Extents->StartingVcn.QuadPart != 0))
+    Status = IopQueryFileExtents(KdpBootLogHandle, NULL, &KdpBootLogLayout, KdpBootLogReserveEnd,
+                                 Extents, sizeof(KdpBootLogExtentBuffers[0]));
+    if (!NT_SUCCESS(Status))
     {
+        InterlockedExchangePointer((PVOID volatile *)&KdpBootLogPublished, NULL);
         KdpBootLogExtents = NULL;
         return;
     }
@@ -155,7 +153,7 @@ static VOID KdpBootLogPublish(VOID)
     State->RingPosition = KdpBootLogPosition;
     State->ReserveEnd = KdpBootLogReserveEnd;
     State->Extents = KdpBootLogExtents;
-    RtlCopyMemory(State->Tail, KdpBootLogTail, (ULONG)(KdpBootLogWritten % KdpBootLogSectorSize));
+    RtlCopyMemory(State->Tail, KdpBootLogTail, (ULONG)(KdpBootLogWritten % KdpBootLogLayout.BytesPerSector));
     InterlockedExchangePointer((PVOID volatile *)&KdpBootLogPublished, State);
 }
 
@@ -367,7 +365,7 @@ static VOID NTAPI KdpBootLogThread(_In_ PVOID Context)
             PsTerminateSystemThread(STATUS_SUCCESS);
         }
 
-        if (KdpBootLogDevice != NULL)
+        if (KdpBootLogLayout.Device != NULL)
         {
             if ((KdpBootLogExtents == NULL) || (KdpBootLogWritten + KDP_BOOT_LOG_RESERVE_SIZE > KdpBootLogReserveEnd))
             {
@@ -380,7 +378,7 @@ static VOID NTAPI KdpBootLogThread(_In_ PVOID Context)
         if (Dirty && NT_SUCCESS(ZwFlushBuffersFile(KdpBootLogHandle, &IoStatus)))
             Dirty = FALSE;
 
-        if (!Dirty && (KdpBootLogDevice != NULL))
+        if (!Dirty && (KdpBootLogLayout.Device != NULL))
             KdpBootLogPublish();
 
         if (Length == sizeof(KdpBootLogBuffer))
@@ -392,73 +390,34 @@ static VOID NTAPI KdpBootLogThread(_In_ PVOID Context)
 
 static NTSTATUS KdpBootLogQueryDevice(VOID)
 {
-    PARTITION_INFORMATION_EX PartitionInfo;
-    FILE_FS_SIZE_INFORMATION SizeInfo;
-    IO_STATUS_BLOCK IoStatus;
     PFILE_OBJECT FileObject;
-    PDEVICE_OBJECT Device;
-    KEVENT Event;
-    PVPB Vpb;
-    PIRP Irp;
     NTSTATUS Status;
 
-    Status = ZwQueryVolumeInformationFile(KdpBootLogHandle, &IoStatus, &SizeInfo, sizeof(SizeInfo), FileFsSizeInformation);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if ((SizeInfo.BytesPerSector == 0) || (SizeInfo.BytesPerSector > PAGE_SIZE) || (SizeInfo.SectorsPerAllocationUnit == 0))
-        return STATUS_INVALID_DEVICE_STATE;
-
+    KdpBootLogStorageReady = FALSE;
     Status = ObReferenceObjectByHandle(KdpBootLogHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
-    Vpb = FileObject->Vpb;
-    if ((Vpb == NULL) && (FileObject->DeviceObject != NULL))
-        Vpb = FileObject->DeviceObject->Vpb;
-    Device = (Vpb != NULL) ? Vpb->RealDevice : NULL;
+    Status = IopQueryFileStorageLayout(FileObject, &KdpBootLogLayout);
     ObDereferenceObject(FileObject);
-    if (Device == NULL)
-        return STATUS_INVALID_DEVICE_STATE;
-
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_DISK_GET_PARTITION_INFO_EX, Device, NULL, 0, &PartitionInfo, sizeof(PartitionInfo), FALSE, &Event, &IoStatus);
-    if (Irp == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Status = IoCallDriver(Device, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
-    }
     if (!NT_SUCCESS(Status))
         return Status;
 
-    KdpBootLogCrashBuffer = MmAllocateNonCachedMemory(KDP_BOOT_LOG_RESERVE_SIZE + PAGE_SIZE);
+    if (KdpBootLogCrashBuffer == NULL)
+        KdpBootLogCrashBuffer = MmAllocateNonCachedMemory(KDP_BOOT_LOG_RESERVE_SIZE + PAGE_SIZE);
     if (KdpBootLogCrashBuffer == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    KdpBootLogPartitionOffset = PartitionInfo.StartingOffset;
-    KdpBootLogSectorSize = SizeInfo.BytesPerSector;
-    KdpBootLogClusterSize = SizeInfo.BytesPerSector * SizeInfo.SectorsPerAllocationUnit;
-    KdpBootLogDevice = Device;
-
     RtlZeroMemory(&KdpBootLogStorage, sizeof(KdpBootLogStorage));
-    KdpBootLogStorage.BytesPerSector = KdpBootLogSectorSize;
-    KeClearEvent(&Event);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, Device, &KdpBootLogStorage, sizeof(KdpBootLogStorage), &KdpBootLogStorage, sizeof(KdpBootLogStorage), FALSE, &Event, &IoStatus);
-    if (Irp == NULL)
-        return STATUS_SUCCESS;
-    Status = IoCallDriver(Device, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
-    }
+    KdpBootLogStorage.BytesPerSector = KdpBootLogLayout.BytesPerSector;
+    Status = FsRtlIssueDeviceIoControl(KdpBootLogLayout.Device, IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, 0,
+                                       &KdpBootLogStorage, sizeof(KdpBootLogStorage),
+                                       &KdpBootLogStorage, sizeof(KdpBootLogStorage), NULL);
     KdpBootLogStorageReady = NT_SUCCESS(Status) &&
                              (KdpBootLogStorage.Version == ROS_STORAGE_DUMP_INTERFACE_VERSION) &&
                              (KdpBootLogStorage.Size >= sizeof(KdpBootLogStorage)) &&
                              (KdpBootLogStorage.Context != NULL) &&
-                             (KdpBootLogStorage.BytesPerSector == KdpBootLogSectorSize) &&
-                             (KdpBootLogStorage.MaximumTransferLength >= KdpBootLogSectorSize) &&
+                             (KdpBootLogStorage.BytesPerSector == KdpBootLogLayout.BytesPerSector) &&
+                             (KdpBootLogStorage.MaximumTransferLength >= KdpBootLogLayout.BytesPerSector) &&
                              (KdpBootLogStorage.Prepare != NULL) &&
                              (KdpBootLogStorage.WriteRoutine != NULL) &&
                              (KdpBootLogStorage.Flush != NULL);
@@ -475,8 +434,8 @@ static NTSTATUS KdpBootLogTranslate(_In_ PRETRIEVAL_POINTERS_BUFFER Extents, _In
     ULONG64 RunEndVcn;
     ULONG Index;
 
-    Vcn = FileOffset / KdpBootLogClusterSize;
-    OffsetInCluster = FileOffset % KdpBootLogClusterSize;
+    Vcn = FileOffset / KdpBootLogLayout.ClusterSize;
+    OffsetInCluster = FileOffset % KdpBootLogLayout.ClusterSize;
     RunStartVcn = Extents->StartingVcn.QuadPart;
     for (Index = 0; Index < Extents->ExtentCount; Index++)
     {
@@ -486,8 +445,10 @@ static NTSTATUS KdpBootLogTranslate(_In_ PRETRIEVAL_POINTERS_BUFFER Extents, _In
             if (Extents->Extents[Index].Lcn.QuadPart < 0)
                 return STATUS_FILE_CORRUPT_ERROR;
 
-            *DiskByteOffset = KdpBootLogPartitionOffset.QuadPart + ((ULONG64)Extents->Extents[Index].Lcn.QuadPart + Vcn - RunStartVcn) * KdpBootLogClusterSize + OffsetInCluster;
-            *ContiguousLength = (ULONG)min((ULONG64)Length, (RunEndVcn - Vcn) * KdpBootLogClusterSize - OffsetInCluster);
+            *DiskByteOffset = KdpBootLogLayout.PartitionOffset.QuadPart + KdpBootLogLayout.FileAreaOffset +
+                              ((ULONG64)Extents->Extents[Index].Lcn.QuadPart + Vcn - RunStartVcn) *
+                              KdpBootLogLayout.ClusterSize + OffsetInCluster;
+            *ContiguousLength = (ULONG)min((ULONG64)Length, (RunEndVcn - Vcn) * KdpBootLogLayout.ClusterSize - OffsetInCluster);
             return STATUS_SUCCESS;
         }
         RunStartVcn = RunEndVcn;
@@ -550,19 +511,21 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
         Vpb = DumpFileObject->Vpb;
         if ((Vpb == NULL) && (DumpFileObject->DeviceObject != NULL))
             Vpb = DumpFileObject->DeviceObject->Vpb;
-        if ((Vpb == NULL) || (Vpb->RealDevice != KdpBootLogDevice) || (Storage->BytesPerSector != KdpBootLogSectorSize))
+        if ((Vpb == NULL) || (Vpb->RealDevice != KdpBootLogLayout.Device) || (Storage->BytesPerSector != KdpBootLogLayout.BytesPerSector))
             return STATUS_NOT_SUPPORTED;
     }
     if (State->ReserveEnd <= State->Written)
         return STATUS_DISK_FULL;
 
-    Prefix = (ULONG)(State->Written % KdpBootLogSectorSize);
+    Prefix = (ULONG)(State->Written % KdpBootLogLayout.BytesPerSector);
     SectorStart = State->Written - Prefix;
     RtlCopyMemory(KdpBootLogCrashBuffer, State->Tail, Prefix);
 
     Position = State->RingPosition;
     Length = KdpCopyPrintBufferFrom(&Position, (PCHAR)KdpBootLogCrashBuffer + Prefix, (ULONG)min(State->ReserveEnd - State->Written, KDP_BOOT_LOG_RESERVE_SIZE), &Lost);
-    Total = ALIGN_UP_BY(Prefix + Length, KdpBootLogSectorSize);
+    Total = ALIGN_UP_BY(Prefix + Length, KdpBootLogLayout.BytesPerSector);
+    if (Total > State->ReserveEnd - SectorStart)
+        return STATUS_DISK_FULL;
     RtlZeroMemory(KdpBootLogCrashBuffer + Prefix + Length, Total - Prefix - Length);
 
     for (Done = 0; Done < Total; Done += Chunk)
@@ -572,7 +535,7 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
             return Status;
 
         Chunk = min(Chunk, PAGE_SIZE - BYTE_OFFSET(KdpBootLogCrashBuffer + Done));
-        Chunk = ALIGN_DOWN_BY(min(Chunk, Storage->MaximumTransferLength), KdpBootLogSectorSize);
+        Chunk = ALIGN_DOWN_BY(min(Chunk, Storage->MaximumTransferLength), KdpBootLogLayout.BytesPerSector);
         if (Chunk == 0)
             return STATUS_INVALID_DEVICE_STATE;
 
@@ -788,7 +751,7 @@ static NTSTATUS KdpBootLogTryOpen(VOID)
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("KD: Boot log %s is not saved at a crash (0x%08lx)\n", KdpBootLogName, Status);
-        KdpBootLogDevice = NULL;
+        RtlZeroMemory(&KdpBootLogLayout, sizeof(KdpBootLogLayout));
     }
     return STATUS_SUCCESS;
 }

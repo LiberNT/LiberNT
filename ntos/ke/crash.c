@@ -1632,28 +1632,7 @@ KeInitializeCrashDumpHeader(
     Header->PfnDataBase = (ULONG64)(ULONG_PTR)MmPfnDatabase;
     Header->PsLoadedModuleList = (ULONG64)(ULONG_PTR)&PsLoadedModuleList;
     Header->PsActiveProcessHead = (ULONG64)(ULONG_PTR)&PsActiveProcessHead;
-    /*
-     * A dump reader names the machine by the image type, not by the
-     * architecture code the version interfaces use, so the two are mapped.
-     */
-    switch (KeProcessorArchitecture)
-    {
-        case PROCESSOR_ARCHITECTURE_AMD64:
-            Header->MachineImageType = IMAGE_FILE_MACHINE_AMD64;
-            break;
-        case PROCESSOR_ARCHITECTURE_INTEL:
-            Header->MachineImageType = IMAGE_FILE_MACHINE_I386;
-            break;
-        case PROCESSOR_ARCHITECTURE_ARM64:
-            Header->MachineImageType = IMAGE_FILE_MACHINE_ARM64;
-            break;
-        case PROCESSOR_ARCHITECTURE_ARM:
-            Header->MachineImageType = IMAGE_FILE_MACHINE_ARMNT;
-            break;
-        default:
-            Header->MachineImageType = 0;
-            break;
-    }
+    Header->MachineImageType = IMAGE_FILE_MACHINE_NATIVE;
     Header->NumberProcessors = KeProcessorCount;
 
     Header->BugCheckCode = (ULONG)KiBugCheckData[0];

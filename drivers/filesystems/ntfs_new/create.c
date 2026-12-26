@@ -2108,6 +2108,8 @@ NtfsOpenVolume(
     FileCB->CommonFCBHeader.IsFastIoPossible =
         FastIoIsNotPossible;
     FileCB->IsVolumeOpen = TRUE;
+    FileCB->ManageVolumeAccess = SeSinglePrivilegeCheck(SeExports->SeManageVolumePrivilege,
+                                                      (IrpSp->Flags & SL_FORCE_ACCESS_CHECK) ? UserMode : Irp->RequestorMode);
     FileCB->CreateOptions = IrpSp->Parameters.Create.Options;
     FileCB->DesiredAccess = SecurityContext->DesiredAccess;
     if (SecurityContext->AccessState)
