@@ -45,6 +45,10 @@ host_c_test(NAME smbc.mappings SOURCE t_mappings.c INCLUDES ${SmbIncludes}
 host_c_test(NAME smbc.readahead SOURCE t_readahead.c)
 host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+# the readers of the client itself with the sanitizers, which see what damaged data reads outside of a buffer
+host_c_test(NAME smbc.damaged SOURCE t_damaged.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined
+    OPTIONS -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer LIBS -fsanitize=address,undefined)
 host_c_test(NAME smbc.workers SOURCE t_workers.c
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
