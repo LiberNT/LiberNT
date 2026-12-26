@@ -1579,8 +1579,15 @@ static HRESULT httprequest_get_readyState(httprequest *This, LONG *state)
 
 static HRESULT httprequest_put_onreadystatechange(httprequest *This, IDispatch *sink)
 {
+#ifdef __LIBERNT__
+    IDispatch *previous = This->sink;
+
+    if ((This->sink = sink)) IDispatch_AddRef(This->sink);
+    if (previous) IDispatch_Release(previous);
+#else
     if (This->sink) IDispatch_Release(This->sink);
     if ((This->sink = sink)) IDispatch_AddRef(This->sink);
+#endif
 
     return S_OK;
 }
