@@ -81,12 +81,88 @@ LbpDifferentiatedTable(VOID)
     return Table;
 }
 
+static BOOLEAN
+LbpValidChecksum(PDESCRIPTION_HEADER Table)
+{
+    UCHAR Sum = 0;
+
+    ASSERT(Table->Length >= sizeof(*Table));
+    for (ULONG I = 0; I < Table->Length; ++I)
+        Sum += ((PUCHAR)Table)[I];
+    return Sum == 0;
+}
+
+static VOID
+LbpLoadSecondaryTables(PBUS_TABLE_LIST List, SIZE_T Capacity, PUCHAR Cursor, ULONG Remaining)
+{
+    ULONG FirmwareCount = List->Count, End = FirmwareCount;
+
+    ASSERT(Cursor != NULL);
+    ASSERT(FirmwareCount <= Capacity);
+    while (Remaining >= sizeof(DESCRIPTION_HEADER))
+    {
+        PDESCRIPTION_HEADER Table = (PDESCRIPTION_HEADER)Cursor;
+        ULONG Length = Table->Length, Padding;
+
+        if (Length < sizeof(*Table) || Length > Remaining)
+            break;
+        if (Table->Signature == SSDT_SIGNATURE && LbpValidChecksum(Table))
+        {
+            PDESCRIPTION_HEADER Copy = ExAllocatePoolWithTag(PagedPool, Length, BUS_TAG);
+
+            if (!Copy)
+            {
+                DPRINT1("ACPI: failed to copy a loader SSDT of %lu bytes\n", Length);
+                break;
+            }
+            RtlCopyMemory(Copy, Table, Length);
+            ASSERT(End < Capacity);
+            List->Tables[End++] = Copy;
+        }
+        Remaining -= Length;
+        Padding = (0u - Length) & 7;
+        if (Remaining <= Padding)
+            break;
+        Cursor += Length + Padding;
+        Remaining -= Padding;
+    }
+    for (ULONG I = 0; I < FirmwareCount; ++I)
+    {
+        PDESCRIPTION_HEADER Entry = List->Tables[I];
+
+        if (Entry->Signature != SSDT_SIGNATURE)
+            continue;
+        for (ULONG J = FirmwareCount; J < End; ++J)
+        {
+            PDESCRIPTION_HEADER Copy = List->Tables[J];
+
+            if (Copy && RtlEqualMemory(Entry->OEMID, Copy->OEMID, sizeof(Entry->OEMID)) &&
+                RtlEqualMemory(Entry->OEMTableID, Copy->OEMTableID, sizeof(Entry->OEMTableID)))
+            {
+                ASSERT(Copy->Signature == SSDT_SIGNATURE);
+                List->Tables[I] = Copy;
+                List->Tables[J] = NULL;
+                ExFreePoolWithTag(Entry, BUS_TAG);
+                break;
+            }
+        }
+    }
+    for (ULONG J = FirmwareCount; J < End; ++J)
+    {
+        ASSERT(List->Count <= J);
+        if (List->Tables[J])
+            List->Tables[List->Count++] = List->Tables[J];
+    }
+}
+
 static PBUS_TABLE_LIST
 LbpBuildTableList(VOID)
 {
     PDESCRIPTION_HEADER Root, Table, Cached;
     PBUS_TABLE_LIST List;
-    ULONG Width = sizeof(ULONGLONG), Count, I;
+    PLOADER_PARAMETER_EXTENSION Extension = KeLoaderBlock ? KeLoaderBlock->Extension : NULL;
+    ULONG Width = sizeof(ULONGLONG), Count, I, Size = 0;
+    SIZE_T Capacity;
 
     PAGED_CODE();
     Root = HalGetCachedAcpiTable(XSDT_SIGNATURE, NULL, NULL);
@@ -98,8 +174,14 @@ LbpBuildTableList(VOID)
     if (!Root || Root->Length < sizeof(*Root))
         return NULL;
     Count = (Root->Length - sizeof(*Root)) / Width;
-    /* The root table, the DSDT and a loader's SSDT come on top of the entries. */
-    List = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_TABLE_LIST, Tables) + ((SIZE_T)Count + 3) * sizeof(Table), BUS_TAG);
+    if (Extension && Extension->Size >= RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, AcpiTableSize) &&
+        (ULONG_PTR)Extension->AcpiTable > 1)
+        Size = Extension->AcpiTableSize;
+    C_ASSERT(MAXULONG / sizeof(ULONG) + 3 + MAXULONG / sizeof(*Table) < MAXULONG);
+    Capacity = Count + 3 + Size / sizeof(*Table);
+    if (Capacity > (MAXULONG_PTR - FIELD_OFFSET(BUS_TABLE_LIST, Tables)) / sizeof(Table))
+        return NULL;
+    List = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_TABLE_LIST, Tables) + Capacity * sizeof(Table), BUS_TAG);
     if (!List)
         return NULL;
     List->Count = 0;
@@ -132,15 +214,19 @@ LbpBuildTableList(VOID)
                 Table = Cached;
             }
         }
-        ASSERT(List->Count < Count + 3);
+        ASSERT(List->Count < Capacity);
         List->Tables[List->Count++] = Table;
     }
-    /* FIXME: the HAL hands out one SSDT, so of several SSDTs a loader adds only the last one is seen. */
-    Cached = HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, NULL);
-    if (Cached && !LbpTableListed(List, Cached))
+    if (Size)
+        LbpLoadSecondaryTables(List, Capacity, Extension->AcpiTable, Size);
+    else
     {
-        ASSERT(List->Count < Count + 3);
-        List->Tables[List->Count++] = Cached;
+        Cached = HalGetCachedAcpiTable(SSDT_SIGNATURE, NULL, NULL);
+        if (Cached && !LbpTableListed(List, Cached))
+        {
+            ASSERT(List->Count < Capacity);
+            List->Tables[List->Count++] = Cached;
+        }
     }
     return List;
 }

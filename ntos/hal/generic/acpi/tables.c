@@ -157,7 +157,8 @@ static
 BOOLEAN
 HalpCheckDescription(
     _In_ PDESCRIPTION_HEADER Table,
-    _In_ ULONG Available)
+    _In_ ULONG Available,
+    _In_ BOOLEAN Override)
 {
     HALP_ACPI_CHECK Check;
     HALP_ACPI_VERDICT Verdict = HalpAcpiCheckTable((const UCHAR *)Table, Available, &Check);
@@ -167,7 +168,7 @@ HalpCheckDescription(
     if (Verdict == HalpAcpiBadChecksum)
     {
         HalpAcpiRecordFault(Check.Signature, HalpAcpiFaultBadChecksum, 0, 0, Check.Sum, Check.Length);
-        return TRUE;
+        return !Override;
     }
     HalpAcpiRecordFault(Check.Signature, Verdict == HalpAcpiBadLength ? HalpAcpiFaultBadLength : HalpAcpiFaultBadSignature,
                         0, 0, Check.Length, Available);
@@ -204,7 +205,8 @@ PDESCRIPTION_HEADER
 HalpReadFirmwareTable(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
     _In_ PHYSICAL_ADDRESS Address,
-    _In_ ULONG Expected)
+    _In_ ULONG Expected,
+    _In_opt_ PLIST_ENTRY Overrides)
 {
     ULONG Available = HalpFirmwareBytes(LoaderBlock, Address.QuadPart);
     ULONG Length, Signature;
@@ -239,9 +241,27 @@ HalpReadFirmwareTable(
     Table = HalpMapPhysicalMemory64(Address, Pages);
     if (!Table)
         return NULL;
-    if (Table->Length == Length && Table->Signature == Signature && HalpCheckDescription(Table, Length))
+    if (Table->Length == Length && Table->Signature == Signature && HalpCheckDescription(Table, Length, FALSE))
     {
-        Copy = HalpSnapshotTable(LoaderBlock, Table, Length);
+        if (Signature == SSDT_SIGNATURE && Overrides)
+        {
+            PLIST_ENTRY Link;
+            for (Link = Overrides->Flink; Link != Overrides; Link = Link->Flink)
+            {
+                PDESCRIPTION_HEADER Entry = &CONTAINING_RECORD(Link, ACPI_CACHED_TABLE, Links)->Header;
+
+                ASSERT(Entry->Signature == SSDT_SIGNATURE);
+                if (RtlEqualMemory(Entry->OEMID, Table->OEMID, sizeof(Entry->OEMID)) &&
+                    RtlEqualMemory(Entry->OEMTableID, Table->OEMTableID, sizeof(Entry->OEMTableID)))
+                {
+                    RemoveEntryList(Link);
+                    Copy = Entry;
+                    break;
+                }
+            }
+        }
+        if (!Copy)
+            Copy = HalpSnapshotTable(LoaderBlock, Table, Length);
         if (Copy)
             Copy->Signature = Signature;
     }
@@ -290,13 +310,15 @@ HalpFindAcpiRoot(
 static
 VOID
 HalpAcpiOverrides(
-    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
+    _In_ PLIST_ENTRY Overrides)
 {
     PLOADER_PARAMETER_EXTENSION Extension = LoaderBlock->Extension;
     PUCHAR Cursor;
     ULONG Remaining;
 
-    if (!Extension || (ULONG_PTR)Extension->AcpiTable <= 1)
+    if (!Extension || Extension->Size < RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, AcpiTableSize) ||
+        (ULONG_PTR)Extension->AcpiTable <= 1)
         return;
     Cursor = Extension->AcpiTable;
     Remaining = Extension->AcpiTableSize;
@@ -304,11 +326,16 @@ HalpAcpiOverrides(
     {
         PDESCRIPTION_HEADER Table = (PDESCRIPTION_HEADER)Cursor, Copy;
 
-        if (!HalpCheckDescription(Table, Remaining))
+        if (HalpCheckDescription(Table, Remaining, TRUE))
+        {
+            Copy = HalpAcpiCopyBiosTable(LoaderBlock, Table);
+            if (Copy && Copy->Signature == SSDT_SIGNATURE)
+                InsertTailList(Overrides, &CONTAINING_RECORD(Copy, ACPI_CACHED_TABLE, Header)->Links);
+            else if (Copy)
+                HalpAcpiCacheTable(Copy);
+        }
+        else if (Remaining < sizeof(*Table) || Table->Length < sizeof(*Table) || Table->Length > Remaining)
             break;
-        Copy = HalpAcpiCopyBiosTable(LoaderBlock, Table);
-        if (Copy)
-            HalpAcpiCacheTable(Copy);
         Remaining -= Table->Length;
         Cursor += Table->Length;
     }
@@ -328,7 +355,7 @@ HalpCacheDsdt(
         Extended = Fixed->x_dsdt;
     Address = HalpAcpiSelectFadtPointer(Fixed->dsdt, Extended);
     if (Address.QuadPart)
-        HalpReadFirmwareTable(LoaderBlock, Address, DSDT_SIGNATURE);
+        HalpReadFirmwareTable(LoaderBlock, Address, DSDT_SIGNATURE, NULL);
 }
 
 NTSTATUS
@@ -337,6 +364,7 @@ HalpAcpiTableCacheInit(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     ACPI_BIOS_MULTI_NODE Node;
+    LIST_ENTRY Overrides;
     PDESCRIPTION_HEADER Root;
     ULONG Width, Offset;
     LONG State;
@@ -349,12 +377,13 @@ HalpAcpiTableCacheInit(
     InitializeListHead(&HalpAcpiTableCacheList);
     if (!HalpFindAcpiRoot(LoaderBlock, &Node))
         goto Failed;
-    Root = HalpReadFirmwareTable(LoaderBlock, Node.RsdtAddress, XSDT_SIGNATURE);
+    Root = HalpReadFirmwareTable(LoaderBlock, Node.RsdtAddress, XSDT_SIGNATURE, NULL);
     if (!Root)
         goto Failed;
     HalpAcpiRsdpAddress = Node.RsdpAddress;
     HalpAcpiRootTablePhysicalAddress = Node.RsdtAddress;
-    HalpAcpiOverrides(LoaderBlock);
+    InitializeListHead(&Overrides);
+    HalpAcpiOverrides(LoaderBlock, &Overrides);
     Width = Root->Signature == XSDT_SIGNATURE ? sizeof(ULONGLONG) : sizeof(ULONG);
     Offset = sizeof(*Root);
     while (Root->Length - Offset >= Width)
@@ -363,11 +392,16 @@ HalpAcpiTableCacheInit(
 
         RtlCopyMemory(&Address, (PUCHAR)Root + Offset, Width);
         if (Address.QuadPart && Address.QuadPart != Node.RsdtAddress.QuadPart)
-            HalpReadFirmwareTable(LoaderBlock, Address, 0);
+            HalpReadFirmwareTable(LoaderBlock, Address, 0, &Overrides);
         Offset += Width;
     }
     if (Offset != Root->Length)
         HalpAcpiRecordFault(Root->Signature, HalpAcpiFaultEntryLength, 0, Offset, Root->Length - Offset, Width);
+    while (!IsListEmpty(&Overrides))
+    {
+        PLIST_ENTRY Link = RemoveHeadList(&Overrides);
+        HalpAcpiCacheTable(&CONTAINING_RECORD(Link, ACPI_CACHED_TABLE, Links)->Header);
+    }
     HalpCacheDsdt(LoaderBlock);
     WriteRelease(&HalpCacheState, HalpCacheReady);
     return STATUS_SUCCESS;

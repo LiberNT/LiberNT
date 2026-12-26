@@ -17,7 +17,7 @@ typedef uintptr_t ULONG_PTR;
 typedef int32_t LONG, NTSTATUS;
 typedef union { ULONGLONG QuadPart; ULONG LowPart; } PHYSICAL_ADDRESS;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { PVOID AcpiTable; ULONG AcpiTableSize; } LOADER_PARAMETER_EXTENSION, *PLOADER_PARAMETER_EXTENSION;
+typedef struct { ULONG Size; PVOID AcpiTable; ULONG AcpiTableSize; } LOADER_PARAMETER_EXTENSION, *PLOADER_PARAMETER_EXTENSION;
 typedef struct
 {
     struct { PCSTR Identifier; ULONG IdentifierLength, ConfigurationDataLength; } ComponentEntry;
@@ -88,6 +88,23 @@ InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Link)
     Head->Blink = Link;
 }
 
+static void
+RemoveEntryList(PLIST_ENTRY Link)
+{
+    Link->Blink->Flink = Link->Flink;
+    Link->Flink->Blink = Link->Blink;
+}
+
+static PLIST_ENTRY
+RemoveHeadList(PLIST_ENTRY Head)
+{
+    PLIST_ENTRY Link = Head->Flink;
+    RemoveEntryList(Link);
+    return Link;
+}
+
+#define IsListEmpty(Head) ((Head)->Flink == (Head))
+
 static UCHAR Firmware[8 * PAGE_SIZE];
 static _Alignas(16) UCHAR Cache[16 * PAGE_SIZE];
 static ULONG Maps, Unmaps, Used, Faults[32];
@@ -151,11 +168,11 @@ Checksum(PDESCRIPTION_HEADER Header)
 }
 
 static void
-TestRoot(ULONG Width)
+TestRoot(ULONG Width, BOOLEAN Tables)
 {
     MEMORY_ALLOCATION_DESCRIPTOR Memory = {.BasePage = 1, .PageCount = 7};
     LOADER_PARAMETER_BLOCK Block = {0};
-    LOADER_PARAMETER_EXTENSION Ext = {0};
+    LOADER_PARAMETER_EXTENSION Ext = {.Size = sizeof(Ext)};
     CONFIGURATION_COMPONENT_DATA Component = {0};
     _Alignas(8) UCHAR Payload[sizeof(CM_PARTIAL_RESOURCE_LIST) + sizeof(ACPI_BIOS_MULTI_NODE)] = {0};
     PCM_PARTIAL_RESOURCE_LIST List = (PCM_PARTIAL_RESOURCE_LIST)Payload;
@@ -165,7 +182,8 @@ TestRoot(ULONG Width)
     PDESCRIPTION_HEADER Dsdt = (PDESCRIPTION_HEADER)(Firmware + 0x4000);
     PDESCRIPTION_HEADER Truncated = (PDESCRIPTION_HEADER)(Firmware + 0x7f00);
     DESCRIPTION_HEADER Override = {.Signature = FADT_SIGNATURE, .Length = sizeof(Override)};
-    ULONGLONG Entries[] = {0x3000, 0, 0x7f00, 0x9000};
+    ULONGLONG Entries[] = {0x3000, 0, 0x7f00, 0x9000, 0, 0};
+    DESCRIPTION_HEADER Overrides[4] = {0};
     PDESCRIPTION_HEADER Found;
 
     HalpCacheState = HalpCacheEmpty;
@@ -196,6 +214,31 @@ TestRoot(ULONG Width)
     CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
     CHECK(!Used && Maps == Unmaps && !HalpProbeReader());
 
+    if (Tables)
+    {
+        PDESCRIPTION_HEADER Ssdt = (PDESCRIPTION_HEADER)(Firmware + 0x5000);
+
+        for (ULONG I = 0; I < RTL_NUMBER_OF(Overrides); ++I)
+        {
+            Overrides[I].Signature = SSDT_SIGNATURE;
+            Overrides[I].Length = sizeof(*Ssdt);
+            Overrides[I].OEMTableID[7] = (UCHAR)(I + 1);
+            Checksum(Overrides + I);
+        }
+        Overrides[1].Checksum++;
+        *Ssdt = Overrides[2];
+        Ssdt->Revision = 1;
+        Checksum(Ssdt);
+        Ssdt[1] = Overrides[0];
+        Ssdt[1].OEMID[5] = 1;
+        Checksum(Ssdt + 1);
+        Entries[4] = 0x5000;
+        Entries[5] = 0x5000 + sizeof(*Ssdt);
+        Ext.AcpiTable = Overrides;
+        Ext.AcpiTableSize = sizeof(Overrides);
+        for (ULONG I = 0; I < RTL_NUMBER_OF(Entries); ++I)
+            memcpy((PUCHAR)(Root + 1) + (SIZE_T)I * Width, Entries + I, Width);
+    }
     Root->Signature = Width == 8 ? XSDT_SIGNATURE : RSDT_SIGNATURE;
     Checksum(Root);
     Fixed->Header.Signature = FADT_SIGNATURE;
@@ -231,10 +274,30 @@ TestRoot(ULONG Width)
     CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC   "));
     CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "bochs ", NULL));
     CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCH", NULL));
-    CHECK(!HalAcpiGetTable(NULL, SSDT_SIGNATURE));
+    if (Tables)
+    {
+        const UCHAR Ids[] = {3, 1, 1, 4};
+        ULONG Count = 0;
+        PDESCRIPTION_HEADER Table;
+
+        memset(Overrides, 0, sizeof(Overrides));
+        for (ULONG I = 0; (Table = LbpFirmwareTable(I)) != NULL; ++I)
+        {
+            if (Table->Signature != SSDT_SIGNATURE)
+                continue;
+            CHECK(Count < RTL_NUMBER_OF(Ids));
+            CHECK(Table->OEMTableID[7] == Ids[Count]);
+            CHECK(Table->OEMID[5] == (Count == 1));
+            CHECK(!Table->Revision);
+            Count++;
+        }
+        CHECK(Count == RTL_NUMBER_OF(Ids));
+    }
+    else
+        CHECK(!HalAcpiGetTable(NULL, SSDT_SIGNATURE));
     CHECK(!!HalAcpiGetTable(NULL, DSDT_SIGNATURE) == (Width == 8));
     CHECK(Faults[HalpAcpiFaultBadLength] == 2 && Faults[HalpAcpiFaultEntryLength] == 1);
-    CHECK(Faults[HalpAcpiFaultBadChecksum] == (Width == 8));
+    CHECK(Faults[HalpAcpiFaultBadChecksum] == (Width == 8) + (ULONG)Tables);
     CHECK(HalpAcpiRsdpAddress.QuadPart == 0x1234 && HalpAcpiRootTablePhysicalAddress.QuadPart == 0x1ff0);
     ULONG Before = Maps;
     memset(Firmware, 0, sizeof(Firmware));
@@ -246,7 +309,8 @@ TestRoot(ULONG Width)
 
 int main(void)
 {
-    TestRoot(8);
-    TestRoot(4);
+    TestRoot(8, FALSE);
+    TestRoot(4, FALSE);
+    TestRoot(8, TRUE);
     return 0;
 }

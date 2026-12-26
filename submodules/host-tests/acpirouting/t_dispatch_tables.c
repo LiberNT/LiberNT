@@ -200,6 +200,195 @@ OverrideCase(void)
 
 static int NoHalCase(void) { HalGetCachedAcpiTable = NULL; HOST_CHECK(LbpFirmwareTable(0) == NULL); return HOST_CHECK_DONE(); }
 
+static LOADER_PARAMETER_BLOCK Loader;
+static LOADER_PARAMETER_EXTENSION Extension;
+PLOADER_PARAMETER_BLOCK KeLoaderBlock;
+static DECLSPEC_ALIGN(8) UCHAR Packed[512];
+
+static PDESCRIPTION_HEADER
+Append(ULONG Signature, UCHAR Id)
+{
+    ULONG Offset = ALIGN_UP_BY(Extension.AcpiTableSize, 8);
+    PDESCRIPTION_HEADER Header = (PVOID)(Packed + Offset);
+    ULONG Length = sizeof(*Header) + 1;
+
+    ASSERT(Offset + Length <= sizeof(Packed));
+    memcpy(Header, Table(BROKEN_AT + 0x100, Signature, Length, Id), Length);
+    Extension.AcpiTableSize = Offset + Length;
+    return Header;
+}
+
+static VOID
+Pack(VOID)
+{
+    BuildFirmware(TRUE);
+    KeLoaderBlock = &Loader;
+    Loader.Extension = &Extension;
+    Extension.Size = sizeof(Extension);
+    Extension.AcpiTable = Packed;
+}
+
+static VOID
+CheckPacked(const char *Ids)
+{
+    ULONG Seen = 0;
+    PDESCRIPTION_HEADER Header;
+
+    HOST_CHECK(LbpFirmwareTable(0) != NULL);
+    KeLoaderBlock = NULL;
+    memset(Packed, 0xcc, sizeof(Packed));
+    for (ULONG I = 0; (Header = LbpFirmwareTable(I)) != NULL; ++I)
+    {
+        if (Header->Signature != SSDT_SIGNATURE)
+            continue;
+        HOST_CHECK(Seen < strlen(Ids) && Header->OEMID[0] == Ids[Seen]);
+        if (Header->Length == sizeof(*Header) + 1)
+            HOST_CHECK(*(PUCHAR)(Header + 1) == Header->OEMID[0]);
+        ++Seen;
+    }
+    HOST_CHECK(Seen == strlen(Ids));
+    HOST_CHECK(Mapped == 0 && AmlLocks == 0);
+}
+
+static int
+OneCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, 'A');
+    CheckPacked("012A");
+    return HOST_CHECK_DONE();
+}
+
+static int
+ThreeCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, 'A');
+    Append(SSDT_SIGNATURE, 'B');
+    Append(SSDT_SIGNATURE, 'C');
+    CheckPacked("012ABC");
+    return HOST_CHECK_DONE();
+}
+
+static int
+ReplaceCase(void)
+{
+    PDESCRIPTION_HEADER Header;
+
+    Pack();
+    Header = Append(SSDT_SIGNATURE, '0');
+    Header->OEMID[5]++;
+    Header->Checksum--;
+    Append(SSDT_SIGNATURE, '1');
+    Header = Append(SSDT_SIGNATURE, '2');
+    Header->OEMTableID[7]++;
+    Header->Checksum--;
+    CheckPacked("01202");
+    Header = LbpFirmwareTable(5);
+    HOST_CHECK(Header && Header->Length == sizeof(*Header) + 1);
+    HOST_CHECK(((PDESCRIPTION_HEADER)LbpFirmwareTable(4))->Length == 0x100);
+    HOST_CHECK(((PDESCRIPTION_HEADER)LbpFirmwareTable(6))->Length == 0x102);
+    return HOST_CHECK_DONE();
+}
+
+static int
+DamagedCase(void)
+{
+    PDESCRIPTION_HEADER Bad;
+
+    Pack();
+    Append(SSDT_SIGNATURE, 'A');
+    Bad = Append(SSDT_SIGNATURE, 'B');
+    Bad->Checksum++;
+    Append(SSDT_SIGNATURE, 'C');
+    Append(SSDT_SIGNATURE, 'D')->Length = MAXULONG;
+    CheckPacked("012AC");
+    return HOST_CHECK_DONE();
+}
+
+static int
+MixedCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, 'A');
+    memcpy(Override, Append(DSDT_SIGNATURE, 'B'), sizeof(DESCRIPTION_HEADER) + 1);
+    OverrideSignature = DSDT_SIGNATURE;
+    Append(SSDT_SIGNATURE, 'C');
+    Extension.AcpiTableSize += 8;
+    CheckPacked("012AC");
+    HOST_CHECK(CountTables(DSDT_SIGNATURE) == 1);
+    HOST_CHECK(LbpFirmwareTable(1) == Override);
+    return HOST_CHECK_DONE();
+}
+
+static int
+ZeroCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, 'A')->Length = 0;
+    Append(SSDT_SIGNATURE, 'B');
+    CheckPacked("012");
+    return HOST_CHECK_DONE();
+}
+
+static int
+EmptyCase(void)
+{
+    Pack();
+    Extension.AcpiTable = (PVOID)1;
+    CheckPacked("012");
+    return HOST_CHECK_DONE();
+}
+
+static int
+ShortCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, 'A');
+    Extension.Size = FIELD_OFFSET(LOADER_PARAMETER_EXTENSION, AcpiTableSize);
+    CheckPacked("012");
+    return HOST_CHECK_DONE();
+}
+
+static int
+BadCacheCase(void)
+{
+    PDESCRIPTION_HEADER Bad;
+
+    Pack();
+    Bad = Append(SSDT_SIGNATURE, 'A');
+    Bad->Checksum++;
+    memcpy(Override, Bad, Bad->Length);
+    OverrideSignature = SSDT_SIGNATURE;
+    CheckPacked("012");
+    return HOST_CHECK_DONE();
+}
+
+
+static int
+RepeatedCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, '1');
+    Append(SSDT_SIGNATURE, 'A');
+    Append(SSDT_SIGNATURE, '1');
+    CheckPacked("012A1");
+    return HOST_CHECK_DONE();
+}
+
+static int
+AllocationCase(void)
+{
+    Pack();
+    Append(SSDT_SIGNATURE, '1');
+    HostPoolFailAfter = 0;
+    HOST_CHECK(!LbpFirmwareTable(0));
+    HOST_CHECK(!Mapped && !AmlLocks);
+    CheckPacked("012");
+    HOST_CHECK(((PDESCRIPTION_HEADER)LbpFirmwareTable(5))->Length == sizeof(DESCRIPTION_HEADER) + 1);
+    return HOST_CHECK_DONE();
+}
+
 int
 main(void)
 {
@@ -210,5 +399,16 @@ main(void)
     Failed += Run(NarrowCase, "32-bit root table");
     Failed += Run(OverrideCase, "loader override of the DSDT");
     Failed += Run(NoHalCase, "no HAL table routine");
+    Failed += Run(OneCase, "one SSDT");
+    Failed += Run(ThreeCase, "three SSDTs");
+    Failed += Run(ReplaceCase, "exact OEM match");
+    Failed += Run(DamagedCase, "bad checksum and length");
+    Failed += Run(MixedCase, "DSDT and SSDTs, short tail");
+    Failed += Run(ZeroCase, "zero length");
+    Failed += Run(EmptyCase, "zero size");
+    Failed += Run(ShortCase, "short loader extension");
+    Failed += Run(BadCacheCase, "bad SSDT cached by the HAL");
+    Failed += Run(RepeatedCase, "consume each firmware match once");
+    Failed += Run(AllocationCase, "retry list allocation");
     return Failed != 0;
 }
