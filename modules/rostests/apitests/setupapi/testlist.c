@@ -42,6 +42,7 @@ extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
 extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
+extern void func_InboxHdAudioControllers(void);
 extern void func_InboxIdeControllers(void);
 extern void func_InboxNetworkAdapters(void);
 extern void func_InboxNullDrivers(void);
@@ -128,6 +129,7 @@ const struct test winetest_testlist[] =
     { "InboxClasses", func_InboxClasses },
     { "InboxAudioIncludes", func_InboxAudioIncludes },
     { "InboxDriverDate", func_InboxDriverDate },
+    { "InboxHdAudioControllers", func_InboxHdAudioControllers },
     { "InboxIdeControllers", func_InboxIdeControllers },
     { "InboxNetworkAdapters", func_InboxNetworkAdapters },
     { "InboxNullDrivers", func_InboxNullDrivers },
