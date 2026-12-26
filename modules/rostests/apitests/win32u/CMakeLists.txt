@@ -73,11 +73,17 @@ list(APPEND SOURCE
     #osver.c
     )
 
+if(ARCH STREQUAL "amd64")
+    list(APPEND SOURCE SyscallDirectCall.c)
+    add_asm_files(win32u_apitest_asm ../ntdll/amd64/DirectCall.S)
+endif()
+
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)
 
 add_executable(win32u_apitest
     ${SOURCE}
+    ${win32u_apitest_asm}
     ${PCH_SKIP_SOURCE}
     dlihook.c
     win32knt.rc)
