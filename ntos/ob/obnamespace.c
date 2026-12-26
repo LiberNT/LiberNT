@@ -458,7 +458,8 @@ ObpRestartWalk(
 {
     if (Walk->Reparse == 0)
     {
-        return FoundType == ObpSymbolicLinkObjectType ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_REPARSE_POINT_NOT_RESOLVED;
+        return FoundType == IoFileObjectType || FoundType == IoDeviceObjectType ? STATUS_REPARSE_POINT_NOT_RESOLVED
+                                                                                : STATUS_OBJECT_NAME_NOT_FOUND;
     }
     Walk->Reparse--;
 
