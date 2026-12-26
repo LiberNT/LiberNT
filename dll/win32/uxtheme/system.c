@@ -1160,7 +1160,8 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
                                                    UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
                                                    L"ContentLight" : NULL,
                                                    UXTHEME_DarkModeAppName(pszAppName),
-                                                   pszUseClassList, dpi);
+                                                   pszUseClassList, dpi,
+                                                   ReadAcquire(&g_PreferredAppMode) == PreferredAppModeForceLight);
 #else
         if (pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
