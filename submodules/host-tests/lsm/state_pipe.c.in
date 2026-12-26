@@ -6,6 +6,7 @@
  */
 #undef NDEBUG
 #include <assert.h>
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -83,7 +84,7 @@ typedef void (*SESSION_STATE_LOG)(const char *fmt, ...);
 
 enum { Closed, Silent, NoRead, Good, Clients };
 
-static const HANDLE StopHandle = (HANDLE)1, ThreadHandle = (HANDLE)2, EventHandle = (HANDLE)3;
+static const HANDLE StopHandle = (HANDLE)1, ThreadHandle = (HANDLE)2;
 @globals@
 
 static SECURITY_ATTRIBUTES StateAttributes = {sizeof(SECURITY_ATTRIBUTES), NULL, FALSE};
@@ -95,6 +96,12 @@ static int Client, Instances, Live, Servers, Others;
 static int Served[Clients], Replies[Clients], Disconnects[Clients];
 static OVERLAPPED *Pending;
 static BOOL PendingSilent, Cancelled;
+static int Events, LiveEvents, Descriptors, MaxEvents = 100, MaxThreads = 100;
+static int Descriptor;
+static BOOL Parking;
+static jmp_buf Park;
+static struct { LPTHREAD_START_ROUTINE Start; void *Parameter; } Parked[MAXIMUM_WAIT_OBJECTS];
+static int ParkedCount;
 
 static void SetLastError(DWORD error) { LastError = error; }
 static DWORD GetLastError(void) { return LastError; }
@@ -117,14 +124,26 @@ static BOOL Process32NextW(HANDLE snapshot, PROCESSENTRY32W *entry) { (void)snap
 static BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR sddl, DWORD revision, PSECURITY_DESCRIPTOR *sd, void *size)
 {
     (void)sddl; (void)revision; (void)size;
-    *sd = NULL;
+    *sd = &Descriptor;
+    ++Descriptors;
     return TRUE;
 }
-static void *LocalFree(void *memory) { (void)memory; return NULL; }
+static void *LocalFree(void *memory)
+{
+    if (memory) --Descriptors;
+    return NULL;
+}
 static HANDLE CreateEventW(void *attributes, BOOL manual, BOOL initial, LPCWSTR name)
 {
     (void)attributes; (void)manual; (void)initial; (void)name;
-    return StateStopEvent ? EventHandle : StopHandle;
+    if (!StateStopEvent)
+    {
+        ++LiveEvents;
+        return StopHandle;
+    }
+    if (Events == MaxEvents) return NULL;
+    ++LiveEvents;
+    return (HANDLE)(intptr_t)(0x1000 + ++Events);
 }
 static BOOL SetEvent(HANDLE event) { assert(event == StopHandle); Stop = TRUE; return TRUE; }
 static BOOL ResetEvent(HANDLE event) { (void)event; return TRUE; }
@@ -171,7 +190,8 @@ static HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open, DWORD mode, DWORD insta
 
 static BOOL CloseHandle(HANDLE handle)
 {
-    if ((intptr_t)handle >= 0x100) --Live;
+    if (handle == StopHandle || (intptr_t)handle >= 0x1000) --LiveEvents;
+    else if ((intptr_t)handle >= 0x100) --Live;
     return TRUE;
 }
 
@@ -182,8 +202,16 @@ static HANDLE CreateThread(void *security, size_t stack, LPTHREAD_START_ROUTINE 
 {
     (void)security; (void)stack; (void)flags; (void)id;
     if (start == AskForReports) ++Others;
+    else if (Servers == MaxThreads) return NULL;
     else ++Servers;
-    start(parameter);
+    if (!Parking || !setjmp(Park))
+    {
+        start(parameter);
+        return ThreadHandle;
+    }
+    assert(ParkedCount < (int)ARRAYSIZE(Parked));
+    Parked[ParkedCount].Start = start;
+    Parked[ParkedCount++].Parameter = parameter;
     return ThreadHandle;
 }
 
@@ -197,7 +225,15 @@ static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout)
 static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout)
 {
     DWORD i;
-    if (all) return WAIT_OBJECT_0;
+    if (all)
+    {
+        while (ParkedCount)
+        {
+            --ParkedCount;
+            Parked[ParkedCount].Start(Parked[ParkedCount].Parameter);
+        }
+        return WAIT_OBJECT_0;
+    }
     for (i = 0; i < count && handles[i] != StateStopEvent; i++);
     assert(i < count);
     if (Pending && PendingSilent)
@@ -231,6 +267,7 @@ static BOOL Begin(OVERLAPPED *overlapped, BOOL silent)
 static BOOL ConnectNamedPipe(HANDLE pipe, OVERLAPPED *overlapped)
 {
     (void)pipe;
+    if (Parking) longjmp(Park, 1);
     if (Client == Clients)
     {
         if (!overlapped)
@@ -326,6 +363,37 @@ static void Query(SESSION_STATE_MESSAGE *message)
 
 @implementation@
 
+/* A server thread runs until it waits for a client, and goes on when the service stops */
+static void TestLimits(const char *what, int events, int threads, int expected)
+{
+    BOOL ok;
+
+    Parking = TRUE;
+    Stop = FALSE;
+    StateStopEvent = NULL;
+    Instances = Live = Servers = Others = Events = LiveEvents = Descriptors = ParkedCount = 0;
+    MaxEvents = events;
+    MaxThreads = threads;
+    ok = SessionStateStart(Quiet);
+    Check(ok == (expected != 0));
+    if (ok != (expected != 0))
+        printf("FAIL %s: the start returned %d\n", what, ok);
+    ok = Live == expected && ParkedCount == expected && Others == (expected != 0);
+    Check(ok);
+    if (!ok)
+        printf("FAIL %s: %d pipes, %d waiting servers and %d report threads\n", what, Live, ParkedCount, Others);
+    ok = LiveEvents == (expected ? expected + 1 : 0) && Descriptors == (expected != 0);
+    Check(ok);
+    if (!ok)
+        printf("FAIL %s: %d events and %d descriptors\n", what, LiveEvents, Descriptors);
+    SessionStateStop();
+    ok = !Live && !LiveEvents && !Descriptors && !ParkedCount;
+    Check(ok);
+    if (!ok)
+        printf("FAIL %s: %d pipes, %d events and %d descriptors are left after the stop\n", what, Live, LiveEvents,
+               Descriptors);
+}
+
 int main(void)
 {
     int i;
@@ -364,6 +432,14 @@ int main(void)
     Check(Live == 0);
     if (Live != 0)
         printf("FAIL %d pipe instances are still open after the service stopped\n", Live);
+    Check(LiveEvents == 0 && Descriptors == 0);
+    if (LiveEvents || Descriptors)
+        printf("FAIL %d events and %d descriptors are left after the service stopped\n", LiveEvents, Descriptors);
+    TestLimits("no worker event", 0, 100, 0);
+    TestLimits("three worker events", 3, 100, 3);
+    TestLimits("no worker thread", 100, 0, 0);
+    TestLimits("three worker threads", 100, 3, 3);
+    TestLimits("no limit", 100, 100, STATE_INSTANCES);
     printf("%d checks, %d failed\n", Checks, Failures);
     return Failures != 0;
 }

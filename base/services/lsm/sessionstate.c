@@ -37,6 +37,7 @@ typedef struct SESSION_RECORD
 static SRWLOCK TableLock = SRWLOCK_INIT;
 static SESSION_RECORD *Records;
 static HANDLE StateStopEvent, StateThreads[STATE_INSTANCES];
+static struct STATE_WORKER { HANDLE Pipe, Event; } StateWorkers[STATE_INSTANCES];
 static DWORD StateThreadCount;
 static SECURITY_ATTRIBUTES StateAttributes = {sizeof(SECURITY_ATTRIBUTES), NULL, FALSE};
 static SESSION_STATE_LOG Log;
@@ -328,11 +329,12 @@ static HANDLE NewStateInstance(BOOL first)
 
 static DWORD WINAPI StateServer(void *parameter)
 {
-    HANDLE pipe = parameter, event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    struct STATE_WORKER *worker = parameter;
+    HANDLE pipe = worker->Pipe, event = worker->Event;
     HANDLE waits[2] = {event, StateStopEvent};
     OVERLAPPED overlapped;
     DWORD bytes, error;
-    while (event && WaitForSingleObject(StateStopEvent, 0) == WAIT_TIMEOUT)
+    while (WaitForSingleObject(StateStopEvent, 0) == WAIT_TIMEOUT)
     {
         RtlZeroMemory(&overlapped, sizeof(overlapped));
         overlapped.hEvent = event;
@@ -352,7 +354,7 @@ static DWORD WINAPI StateServer(void *parameter)
         if (error != ERROR_NO_DATA) StateClient(pipe, event);
         DisconnectNamedPipe(pipe);
     }
-    if (event) CloseHandle(event);
+    CloseHandle(event);
     CloseHandle(pipe);
     return 0;
 }
@@ -383,28 +385,46 @@ static DWORD WINAPI AskForReports(void *unused)
     return 0;
 }
 
+static void CloseState(void)
+{
+    CloseHandle(StateStopEvent);
+    StateStopEvent = NULL;
+    LocalFree(StateAttributes.lpSecurityDescriptor);
+    StateAttributes.lpSecurityDescriptor = NULL;
+}
+
+static BOOL StartStateServer(DWORD index)
+{
+    struct STATE_WORKER *worker = &StateWorkers[index];
+    worker->Pipe = NewStateInstance(index == 0);
+    if (worker->Pipe == INVALID_HANDLE_VALUE) return FALSE;
+    worker->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (worker->Event)
+    {
+        StateThreads[index] = CreateThread(NULL, 0, StateServer, worker, 0, NULL);
+        if (StateThreads[index]) return TRUE;
+        CloseHandle(worker->Event);
+    }
+    CloseHandle(worker->Pipe);
+    return FALSE;
+}
+
 BOOL SessionStateStart(SESSION_STATE_LOG log)
 {
-    HANDLE thread, pipe;
+    HANDLE thread;
     Log = log;
     StateStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!StateStopEvent) return FALSE;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
-                                                              &StateAttributes.lpSecurityDescriptor, NULL))
-        return FALSE;
-    while (StateThreadCount < ARRAYSIZE(StateThreads))
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
+                                                             &StateAttributes.lpSecurityDescriptor, NULL))
     {
-        pipe = NewStateInstance(StateThreadCount == 0);
-        if (pipe == INVALID_HANDLE_VALUE) break;
-        StateThreads[StateThreadCount] = CreateThread(NULL, 0, StateServer, pipe, 0, NULL);
-        if (!StateThreads[StateThreadCount])
-        {
-            CloseHandle(pipe);
-            break;
-        }
-        ++StateThreadCount;
+        while (StateThreadCount < ARRAYSIZE(StateThreads) && StartStateServer(StateThreadCount)) ++StateThreadCount;
     }
-    if (!StateThreadCount) return FALSE;
+    if (!StateThreadCount)
+    {
+        CloseState();
+        return FALSE;
+    }
     thread = CreateThread(NULL, 0, AskForReports, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
     return TRUE;
@@ -422,6 +442,5 @@ void SessionStateStop(void)
         StateThreads[i] = NULL;
     }
     StateThreadCount = 0;
-    LocalFree(StateAttributes.lpSecurityDescriptor);
-    StateAttributes.lpSecurityDescriptor = NULL;
+    CloseState();
 }
