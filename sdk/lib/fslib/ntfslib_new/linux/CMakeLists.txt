@@ -167,6 +167,23 @@ if(BUILD_TESTING)
         add_test(NAME ntfs_driver_fileinfo COMMAND ntfs_fileinfo_test)
     endif()
 
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/txf.cpp")
+        add_executable(ntfs_txf_test "${NTFS_DRIVER_DIR}/tests/txf.cpp")
+        add_library(ntfs_txf_host INTERFACE)
+        target_compile_features(ntfs_txf_host INTERFACE cxx_std_17)
+        target_compile_definitions(ntfs_txf_host INTERFACE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_txf_host INTERFACE
+            -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
+        target_link_options(ntfs_txf_host INTERFACE -Wl,--gc-sections)
+        target_include_directories(ntfs_txf_host INTERFACE
+            "${NTFS_DRIVER_DIR}/tests/hostinc"
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux"
+            "${NTFSLIB_ROOT}/env/km")
+        target_link_libraries(ntfs_txf_test PRIVATE ntfs_txf_host)
+        add_test(NAME ntfs_driver_txf COMMAND ntfs_txf_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)

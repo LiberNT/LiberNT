@@ -840,47 +840,146 @@ NtfsTxfDeleteTree(_In_ PVolumeContextBlock VolCB,
 {
     PFILE_DIRECTORY_INFORMATION Entry;
     IO_STATUS_BLOCK IoStatus;
-    UNICODE_STRING Child;
+    UNICODE_STRING Current;
     HANDLE Handle;
     PUCHAR Buffer;
-    NTSTATUS Status;
-    BOOLEAN Restart = TRUE;
+    PWCHAR PathBuffer;
+    ULONG Capacity = MAXUSHORT / sizeof(WCHAR);
+    ULONG Length, ChildLength, RootLength, Index;
+    NTSTATUS Status, ScanStatus, Result = STATUS_SUCCESS;
+    BOOLEAN Restart, Descend;
 
-    Status = NtfsTxfOpen(VolCB, Path, FILE_LIST_DIRECTORY, 0, FILE_OPEN,
-                         FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, &Handle);
-    if (Status == STATUS_NOT_A_DIRECTORY)
-        return ChildrenOnly ? STATUS_SUCCESS : NtfsTxfDeleteOne(VolCB, Path);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Path->Length != 0 && (Path->Length & (sizeof(WCHAR) - 1)) == 0);
 
+    /* Every ancestor of a path is its prefix, so one flat buffer is the whole descent state. */
+    PathBuffer = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(WCHAR), TAG_NTFS_TXF);
+    if (!PathBuffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
     Buffer = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, TAG_NTFS_TXF);
     if (!Buffer)
     {
-        ZwClose(Handle);
+        ExFreePoolWithTag(PathBuffer, TAG_NTFS_TXF);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    RtlCopyMemory(PathBuffer, Path->Buffer, Path->Length);
+    Length = Path->Length / sizeof(WCHAR);
+    RootLength = Length;
+    Current.Buffer = PathBuffer;
+    Current.MaximumLength = (USHORT)(Capacity * sizeof(WCHAR));
+
+    Current.Length = Path->Length;
+    Status = NtfsTxfOpen(VolCB, &Current, FILE_LIST_DIRECTORY, 0, FILE_OPEN,
+                         FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, &Handle);
+    if (Status == STATUS_NOT_A_DIRECTORY)
+    {
+        Result = ChildrenOnly ? STATUS_SUCCESS : NtfsTxfDeleteOne(VolCB, &Current);
+        goto Quit;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        Result = Status;
+        goto Quit;
+    }
+
     for (;;)
     {
-        Status = ZwQueryDirectoryFile(Handle, NULL, NULL, NULL, &IoStatus, Buffer, PAGE_SIZE,
-                                      FileDirectoryInformation, TRUE, NULL, Restart);
-        if (!NT_SUCCESS(Status))
-            break;
-        Entry = (PFILE_DIRECTORY_INFORMATION)Buffer;
-        Restart = FALSE;
-        if ((Entry->FileNameLength == sizeof(WCHAR) && Entry->FileName[0] == L'.') ||
-            (Entry->FileNameLength == 2 * sizeof(WCHAR) && Entry->FileName[0] == L'.' && Entry->FileName[1] == L'.'))
+        /* A failed entry is never retried inside the scan, so the teardown cannot spin. */
+        Restart = TRUE;
+        ChildLength = 0;
+        Descend = FALSE;
+        ScanStatus = STATUS_NO_MORE_FILES;
+        for (;;)
         {
+            Status = ZwQueryDirectoryFile(Handle, NULL, NULL, NULL, &IoStatus, Buffer, PAGE_SIZE,
+                                          FileDirectoryInformation, TRUE, NULL, Restart);
+            if (!NT_SUCCESS(Status))
+            {
+                ScanStatus = Status;
+                break;
+            }
+            Restart = FALSE;
+            Entry = (PFILE_DIRECTORY_INFORMATION)Buffer;
+            if ((Entry->FileNameLength == sizeof(WCHAR) && Entry->FileName[0] == L'.') ||
+                (Entry->FileNameLength == 2 * sizeof(WCHAR) && Entry->FileName[0] == L'.' && Entry->FileName[1] == L'.'))
+            {
+                continue;
+            }
+            if (Length + 1 + Entry->FileNameLength / sizeof(WCHAR) > Capacity)
+            {
+                ScanStatus = STATUS_NAME_TOO_LONG;
+                break;
+            }
+            PathBuffer[Length] = L'\\';
+            RtlCopyMemory(PathBuffer + Length + 1, Entry->FileName, Entry->FileNameLength);
+            ChildLength = Length + 1 + Entry->FileNameLength / sizeof(WCHAR);
+            if (BooleanFlagOn(Entry->FileAttributes, FILE_ATTRIBUTE_DIRECTORY))
+            {
+                Descend = TRUE;
+                break;
+            }
+            Current.Length = (USHORT)(ChildLength * sizeof(WCHAR));
+            ScanStatus = NtfsTxfDeleteOne(VolCB, &Current);
+            if (!NT_SUCCESS(ScanStatus))
+                break;
+            Restart = TRUE;
+        }
+
+        if (Descend)
+        {
+            ZwClose(Handle);
+            Length = ChildLength;
+            Current.Length = (USHORT)(Length * sizeof(WCHAR));
+            Status = NtfsTxfOpen(VolCB, &Current, FILE_LIST_DIRECTORY, 0, FILE_OPEN,
+                                 FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, &Handle);
+            if (!NT_SUCCESS(Status))
+            {
+                Result = Status;
+                break;
+            }
             continue;
         }
-        if (!NT_SUCCESS(NtfsTxfChild(&Child, Path, Entry->FileName, (USHORT)Entry->FileNameLength)))
+
+        ZwClose(Handle);
+        if (ScanStatus != STATUS_NO_MORE_FILES)
+        {
+            Result = ScanStatus;
             break;
-        NtfsTxfDeleteTree(VolCB, &Child, FALSE);
-        NtfsTxfFreeString(&Child);
-        Restart = TRUE;
+        }
+
+        if (Length == RootLength && ChildrenOnly)
+            break;
+        Current.Length = (USHORT)(Length * sizeof(WCHAR));
+        Status = NtfsTxfDeleteOne(VolCB, &Current);
+        if (!NT_SUCCESS(Status))
+        {
+            Result = Status;
+            break;
+        }
+        if (Length == RootLength)
+            break;
+
+        ASSERT(Length > RootLength);
+        Index = Length;
+        while (Index != 0 && PathBuffer[Index - 1] != L'\\')
+            Index--;
+        ASSERT(Index != 0);
+        Length = (Index > 1) ? Index - 1 : 1;
+        ASSERT(Length >= RootLength);
+        Current.Length = (USHORT)(Length * sizeof(WCHAR));
+        Status = NtfsTxfOpen(VolCB, &Current, FILE_LIST_DIRECTORY, 0, FILE_OPEN,
+                             FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, &Handle);
+        if (!NT_SUCCESS(Status))
+        {
+            Result = Status;
+            break;
+        }
     }
+
+Quit:
     ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
-    ZwClose(Handle);
-    return ChildrenOnly ? STATUS_SUCCESS : NtfsTxfDeleteOne(VolCB, Path);
+    ExFreePoolWithTag(PathBuffer, TAG_NTFS_TXF);
+    return Result;
 }
 
 static
@@ -1958,21 +2057,25 @@ NtfsTxfApply(_In_ PNTFS_TXF_TRANSACTION Txf)
 }
 
 static
-VOID
+BOOLEAN
 NtfsTxfDiscard(_In_ PNTFS_TXF_TRANSACTION Txf)
 {
     PLIST_ENTRY Entry;
+    BOOLEAN Complete = TRUE;
 
     for (Entry = Txf->Changes.Flink; Entry != &Txf->Changes; Entry = Entry->Flink)
     {
         PNTFS_TXF_CHANGE Change = CONTAINING_RECORD(Entry, NTFS_TXF_CHANGE, Link);
 
         if ((Change->Kind == NtfsTxfCreated || Change->Kind == NtfsTxfShadow) &&
-            Change->Physical.Buffer && NtfsTxfExists(Txf->VolCB, &Change->Physical))
+            Change->Physical.Buffer && NtfsTxfExists(Txf->VolCB, &Change->Physical) &&
+            !NT_SUCCESS(NtfsTxfDeleteTree(Txf->VolCB, &Change->Physical, FALSE)))
         {
-            NtfsTxfDeleteTree(Txf->VolCB, &Change->Physical, FALSE);
+            DPRINT1("TxF: discard of %wZ left residue, left to recovery\n", &Change->Physical);
+            Complete = FALSE;
         }
     }
+    return Complete;
 }
 
 static
@@ -1989,7 +2092,7 @@ NtfsTxfEnd(_In_ PNTFS_TXF_TRANSACTION Txf,
     if (Complete)
     {
         NtfsTxfDeleteLog(Txf);
-        NtfsTxfDiscard(Txf);
+        Complete = NtfsTxfDiscard(Txf);
     }
     else if (Txf->LogHandle)
     {
@@ -2873,9 +2976,11 @@ NtfsTxfNormalizedName(_In_ PVolumeContextBlock VolCB,
         if (Component.Length)
         {
             if (Length > 1)
+            {
+                if (Length >= Capacity)
+                    return STATUS_NAME_TOO_LONG;
                 Path[Length++] = L'\\';
-            if (Length >= Capacity)
-                return STATUS_NAME_TOO_LONG;
+            }
             Status = NtfsTxfComponentLeaf(VolCB, FileCB->Txf, &Prefix, &Component, Path + Length,
                                           Capacity - Length, &LeafLength);
             if (!NT_SUCCESS(Status))
