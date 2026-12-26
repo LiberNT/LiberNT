@@ -16376,7 +16376,7 @@ Severity=Success
 Facility=System
 SymbolicName=APPERR_3520
 Language=English
-These services are started:
+These Windows services are started:
 .
 Language=Polish
 Uruchomiono następujące usługi systemu LiberNT:

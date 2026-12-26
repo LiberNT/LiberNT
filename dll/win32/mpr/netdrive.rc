@@ -1,0 +1,681 @@
+/*
+ * PROJECT:     LiberNT Multiple Provider Router
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Texts of the windows for network drives
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#ifdef LANGUAGE_BG_BG
+LANGUAGE LANG_BULGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Свързване на мрежово устройство"
+    IDS_MAP_DRIVE          "&Устройство:"
+    IDS_MAP_FOLDER         "&Папка:"
+    IDS_MAP_EXAMPLE        "Пример: %s"
+    IDS_MAP_RECONNECT      "П&овторно свързване при влизане"
+    IDS_MAP_ACCOUNT        "Свързване с други &идентификационни данни"
+    IDS_MAP_FINISH         "Готово"
+    IDS_DRIVE_CANCEL       "Отказ"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Всички букви на устройства се използват."
+    IDS_MAP_NO_FOLDER      "Въведете папката, с която искате да се свържете."
+    IDS_MAP_CONNECTING     "Свързване..."
+    IDS_MAP_FAILED         "Не може да се установи връзка с %s."
+    IDS_DISC_TITLE         "Прекъсване на мрежови устройства"
+    IDS_DISC_LIST          "&Изберете мрежовите устройства, които искате да прекъснете:"
+    IDS_DISC_NONE          "Изберете мрежово устройство."
+    IDS_DISC_FAILED        "Не може да се прекъсне връзката с %s."
+    IDS_DISC_OPEN_FILES    "В %s има отворени файлове. Ако прекъснете връзката, незаписаните промени може да се загубят. Прекъсване въпреки това?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_CS_CZ
+LANGUAGE LANG_CZECH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Připojit síťovou jednotku"
+    IDS_MAP_DRIVE          "&Jednotka:"
+    IDS_MAP_FOLDER         "&Složka:"
+    IDS_MAP_EXAMPLE        "Příklad: %s"
+    IDS_MAP_RECONNECT      "&Znovu připojit při přihlášení"
+    IDS_MAP_ACCOUNT        "Připojit pomocí jiných přihlašovacích ú&dajů"
+    IDS_MAP_FINISH         "Dokončit"
+    IDS_DRIVE_CANCEL       "Storno"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Všechna písmena jednotek jsou obsazená."
+    IDS_MAP_NO_FOLDER      "Zadejte složku, ke které se chcete připojit."
+    IDS_MAP_CONNECTING     "Připojování..."
+    IDS_MAP_FAILED         "K %s se nelze připojit."
+    IDS_DISC_TITLE         "Odpojit síťové jednotky"
+    IDS_DISC_LIST          "&Vyberte síťové jednotky, které chcete odpojit:"
+    IDS_DISC_NONE          "Vyberte síťovou jednotku."
+    IDS_DISC_FAILED        "%s nelze odpojit."
+    IDS_DISC_OPEN_FILES    "Na %s jsou otevřené soubory. Pokud ji odpojíte, můžete přijít o neuložené změny. Přesto odpojit?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_DA_DK
+LANGUAGE LANG_DANISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Tilknyt netværksdrev"
+    IDS_MAP_DRIVE          "&Drev:"
+    IDS_MAP_FOLDER         "&Mappe:"
+    IDS_MAP_EXAMPLE        "Eksempel: %s"
+    IDS_MAP_RECONNECT      "&Opret forbindelse igen ved logon"
+    IDS_MAP_ACCOUNT        "Opret forbindelse med &andre legitimationsoplysninger"
+    IDS_MAP_FINISH         "Udfør"
+    IDS_DRIVE_CANCEL       "Annuller"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Alle drevbogstaver er i brug."
+    IDS_MAP_NO_FOLDER      "Angiv den mappe, du vil oprette forbindelse til."
+    IDS_MAP_CONNECTING     "Opretter forbindelse..."
+    IDS_MAP_FAILED         "Der kan ikke oprettes forbindelse til %s."
+    IDS_DISC_TITLE         "Afbryd netværksdrev"
+    IDS_DISC_LIST          "&Vælg de netværksdrev, du vil afbryde:"
+    IDS_DISC_NONE          "Vælg et netværksdrev."
+    IDS_DISC_FAILED        "%s kan ikke afbrydes."
+    IDS_DISC_OPEN_FILES    "Der er åbne filer på %s. Hvis du afbryder, kan ændringer, der ikke er gemt, gå tabt. Vil du afbryde alligevel?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_DE_DE
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Netzlaufwerk verbinden"
+    IDS_MAP_DRIVE          "&Laufwerk:"
+    IDS_MAP_FOLDER         "&Ordner:"
+    IDS_MAP_EXAMPLE        "Beispiel: %s"
+    IDS_MAP_RECONNECT      "&Verbindung bei Anmeldung wiederherstellen"
+    IDS_MAP_ACCOUNT        "Verbindung mit &anderen Anmeldeinformationen herstellen"
+    IDS_MAP_FINISH         "Fertig"
+    IDS_DRIVE_CANCEL       "Abbrechen"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Alle Laufwerkbuchstaben sind belegt."
+    IDS_MAP_NO_FOLDER      "Geben Sie den Ordner ein, mit dem Sie eine Verbindung herstellen möchten."
+    IDS_MAP_CONNECTING     "Verbindung wird hergestellt..."
+    IDS_MAP_FAILED         "Mit %s kann keine Verbindung hergestellt werden."
+    IDS_DISC_TITLE         "Netzlaufwerke trennen"
+    IDS_DISC_LIST          "&Wählen Sie die Netzlaufwerke aus, die Sie trennen möchten:"
+    IDS_DISC_NONE          "Wählen Sie ein Netzlaufwerk aus."
+    IDS_DISC_FAILED        "%s kann nicht getrennt werden."
+    IDS_DISC_OPEN_FILES    "Auf %s sind Dateien geöffnet. Wenn Sie die Verbindung trennen, können nicht gespeicherte Änderungen verloren gehen. Trotzdem trennen?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_EN_US
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Map Network Drive"
+    IDS_MAP_DRIVE          "&Drive:"
+    IDS_MAP_FOLDER         "F&older:"
+    IDS_MAP_EXAMPLE        "Example: %s"
+    IDS_MAP_RECONNECT      "&Reconnect at sign-in"
+    IDS_MAP_ACCOUNT        "Connect using different &credentials"
+    IDS_MAP_FINISH         "Finish"
+    IDS_DRIVE_CANCEL       "Cancel"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "All drive letters are in use."
+    IDS_MAP_NO_FOLDER      "Enter the folder you want to connect to."
+    IDS_MAP_CONNECTING     "Connecting..."
+    IDS_MAP_FAILED         "Cannot connect to %s."
+    IDS_DISC_TITLE         "Disconnect Network Drives"
+    IDS_DISC_LIST          "&Select the network drives you want to disconnect:"
+    IDS_DISC_NONE          "Select a network drive."
+    IDS_DISC_FAILED        "Cannot disconnect %s."
+    IDS_DISC_OPEN_FILES    "There are open files on %s. If you disconnect it, changes that are not saved may be lost. Disconnect anyway?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_ES_ES
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Conectar a unidad de red"
+    IDS_MAP_DRIVE          "&Unidad:"
+    IDS_MAP_FOLDER         "&Carpeta:"
+    IDS_MAP_EXAMPLE        "Ejemplo: %s"
+    IDS_MAP_RECONNECT      "C&onectar de nuevo al iniciar sesión"
+    IDS_MAP_ACCOUNT        "Conectar con otras c&redenciales"
+    IDS_MAP_FINISH         "Finalizar"
+    IDS_DRIVE_CANCEL       "Cancelar"
+    IDS_DRIVE_OK           "Aceptar"
+    IDS_MAP_NO_LETTER      "Todas las letras de unidad están en uso."
+    IDS_MAP_NO_FOLDER      "Escriba la carpeta a la que desea conectarse."
+    IDS_MAP_CONNECTING     "Conectando..."
+    IDS_MAP_FAILED         "No se puede conectar a %s."
+    IDS_DISC_TITLE         "Desconectar unidades de red"
+    IDS_DISC_LIST          "&Seleccione las unidades de red que desea desconectar:"
+    IDS_DISC_NONE          "Seleccione una unidad de red."
+    IDS_DISC_FAILED        "No se puede desconectar %s."
+    IDS_DISC_OPEN_FILES    "Hay archivos abiertos en %s. Si la desconecta, puede perder los cambios que no haya guardado. ¿Desconectar de todos modos?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_FR_FR
+LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Connecter un lecteur réseau"
+    IDS_MAP_DRIVE          "&Lecteur :"
+    IDS_MAP_FOLDER         "&Dossier :"
+    IDS_MAP_EXAMPLE        "Exemple : %s"
+    IDS_MAP_RECONNECT      "&Se reconnecter lors de la connexion"
+    IDS_MAP_ACCOUNT        "Se connecter avec d'&autres informations d'identification"
+    IDS_MAP_FINISH         "Terminer"
+    IDS_DRIVE_CANCEL       "Annuler"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Toutes les lettres de lecteur sont utilisées."
+    IDS_MAP_NO_FOLDER      "Entrez le dossier auquel vous souhaitez vous connecter."
+    IDS_MAP_CONNECTING     "Connexion en cours..."
+    IDS_MAP_FAILED         "Impossible de se connecter à %s."
+    IDS_DISC_TITLE         "Déconnecter des lecteurs réseau"
+    IDS_DISC_LIST          "&Sélectionnez les lecteurs réseau à déconnecter :"
+    IDS_DISC_NONE          "Sélectionnez un lecteur réseau."
+    IDS_DISC_FAILED        "Impossible de déconnecter %s."
+    IDS_DISC_OPEN_FILES    "Des fichiers sont ouverts sur %s. Si vous le déconnectez, les modifications non enregistrées risquent d'être perdues. Déconnecter quand même ?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_HE_IL
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "מיפוי כונן רשת"
+    IDS_MAP_DRIVE          "&כונן:"
+    IDS_MAP_FOLDER         "&תיקייה:"
+    IDS_MAP_EXAMPLE        "דוגמה: %s"
+    IDS_MAP_RECONNECT      "הת&חבר מחדש בעת הכניסה"
+    IDS_MAP_ACCOUNT        "התחבר עם &אישורים אחרים"
+    IDS_MAP_FINISH         "סיום"
+    IDS_DRIVE_CANCEL       "ביטול"
+    IDS_DRIVE_OK           "אישור"
+    IDS_MAP_NO_LETTER      "כל אותיות הכוננים בשימוש."
+    IDS_MAP_NO_FOLDER      "יש להזין את התיקייה שאליה רוצים להתחבר."
+    IDS_MAP_CONNECTING     "מתחבר..."
+    IDS_MAP_FAILED         "אין אפשרות להתחבר אל %s."
+    IDS_DISC_TITLE         "ניתוק כונני רשת"
+    IDS_DISC_LIST          "&בחרו את כונני הרשת שברצונכם לנתק:"
+    IDS_DISC_NONE          "בחרו כונן רשת."
+    IDS_DISC_FAILED        "אין אפשרות לנתק את %s."
+    IDS_DISC_OPEN_FILES    "יש קבצים פתוחים ב-%s. אם תנתקו אותו, שינויים שלא נשמרו עלולים ללכת לאיבוד. לנתק בכל זאת?"
+    IDS_DRIVE_DIRECTION    "R"
+}
+#endif
+
+#ifdef LANGUAGE_HU_HU
+LANGUAGE LANG_HUNGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Hálózati meghajtó csatlakoztatása"
+    IDS_MAP_DRIVE          "&Meghajtó:"
+    IDS_MAP_FOLDER         "M&appa:"
+    IDS_MAP_EXAMPLE        "Példa: %s"
+    IDS_MAP_RECONNECT      "&Újracsatlakoztatás bejelentkezéskor"
+    IDS_MAP_ACCOUNT        "Csatlakozás más &hitelesítő adatokkal"
+    IDS_MAP_FINISH         "Befejezés"
+    IDS_DRIVE_CANCEL       "Mégse"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Minden meghajtóbetűjel foglalt."
+    IDS_MAP_NO_FOLDER      "Adja meg a mappát, amelyhez csatlakozni szeretne."
+    IDS_MAP_CONNECTING     "Csatlakozás..."
+    IDS_MAP_FAILED         "Nem lehet csatlakozni ehhez: %s."
+    IDS_DISC_TITLE         "Hálózati meghajtók leválasztása"
+    IDS_DISC_LIST          "&Válassza ki a leválasztani kívánt hálózati meghajtókat:"
+    IDS_DISC_NONE          "Válasszon ki egy hálózati meghajtót."
+    IDS_DISC_FAILED        "Nem lehet leválasztani: %s."
+    IDS_DISC_OPEN_FILES    "Nyitott fájlok vannak itt: %s. Ha leválasztja, a nem mentett módosítások elveszhetnek. Mégis leválasztja?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_IT_IT
+LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Connetti unità di rete"
+    IDS_MAP_DRIVE          "&Unità:"
+    IDS_MAP_FOLDER         "&Cartella:"
+    IDS_MAP_EXAMPLE        "Esempio: %s"
+    IDS_MAP_RECONNECT      "&Riconnetti all'accesso"
+    IDS_MAP_ACCOUNT        "Connetti con &altre credenziali"
+    IDS_MAP_FINISH         "Fine"
+    IDS_DRIVE_CANCEL       "Annulla"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Tutte le lettere di unità sono in uso."
+    IDS_MAP_NO_FOLDER      "Immetti la cartella a cui vuoi connetterti."
+    IDS_MAP_CONNECTING     "Connessione in corso..."
+    IDS_MAP_FAILED         "Impossibile connettersi a %s."
+    IDS_DISC_TITLE         "Disconnetti unità di rete"
+    IDS_DISC_LIST          "&Seleziona le unità di rete da disconnettere:"
+    IDS_DISC_NONE          "Seleziona un'unità di rete."
+    IDS_DISC_FAILED        "Impossibile disconnettere %s."
+    IDS_DISC_OPEN_FILES    "Ci sono file aperti in %s. Se la disconnetti, le modifiche non salvate potrebbero andare perse. Disconnettere comunque?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_JA_JP
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "ネットワーク ドライブの割り当て"
+    IDS_MAP_DRIVE          "ドライブ(&D):"
+    IDS_MAP_FOLDER         "フォルダー(&O):"
+    IDS_MAP_EXAMPLE        "例: %s"
+    IDS_MAP_RECONNECT      "サインイン時に再接続する(&R)"
+    IDS_MAP_ACCOUNT        "別の資格情報を使用して接続する(&C)"
+    IDS_MAP_FINISH         "完了"
+    IDS_DRIVE_CANCEL       "キャンセル"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "すべてのドライブ文字が使用中です。"
+    IDS_MAP_NO_FOLDER      "接続するフォルダーを入力してください。"
+    IDS_MAP_CONNECTING     "接続しています..."
+    IDS_MAP_FAILED         "%s に接続できません。"
+    IDS_DISC_TITLE         "ネットワーク ドライブの切断"
+    IDS_DISC_LIST          "切断するネットワーク ドライブを選択してください(&S):"
+    IDS_DISC_NONE          "ネットワーク ドライブを選択してください。"
+    IDS_DISC_FAILED        "%s を切断できません。"
+    IDS_DISC_OPEN_FILES    "%s に開いているファイルがあります。切断すると、保存していない変更が失われる可能性があります。切断しますか?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_KO_KR
+LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "네트워크 드라이브 연결"
+    IDS_MAP_DRIVE          "드라이브(&D):"
+    IDS_MAP_FOLDER         "폴더(&O):"
+    IDS_MAP_EXAMPLE        "예: %s"
+    IDS_MAP_RECONNECT      "로그인할 때 다시 연결(&R)"
+    IDS_MAP_ACCOUNT        "다른 자격 증명을 사용하여 연결(&C)"
+    IDS_MAP_FINISH         "마침"
+    IDS_DRIVE_CANCEL       "취소"
+    IDS_DRIVE_OK           "확인"
+    IDS_MAP_NO_LETTER      "모든 드라이브 문자가 사용 중입니다."
+    IDS_MAP_NO_FOLDER      "연결할 폴더를 입력하세요."
+    IDS_MAP_CONNECTING     "연결하는 중..."
+    IDS_MAP_FAILED         "%s에 연결할 수 없습니다."
+    IDS_DISC_TITLE         "네트워크 드라이브 연결 끊기"
+    IDS_DISC_LIST          "연결을 끊을 네트워크 드라이브를 선택하세요(&S):"
+    IDS_DISC_NONE          "네트워크 드라이브를 선택하세요."
+    IDS_DISC_FAILED        "%s의 연결을 끊을 수 없습니다."
+    IDS_DISC_OPEN_FILES    "%s에 열려 있는 파일이 있습니다. 연결을 끊으면 저장하지 않은 변경 내용이 손실될 수 있습니다. 그래도 연결을 끊으시겠습니까?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_LT_LT
+LANGUAGE LANG_LITHUANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Prijungti tinklo diską"
+    IDS_MAP_DRIVE          "&Diskas:"
+    IDS_MAP_FOLDER         "&Aplankas:"
+    IDS_MAP_EXAMPLE        "Pavyzdys: %s"
+    IDS_MAP_RECONNECT      "&Vėl prijungti prisijungiant"
+    IDS_MAP_ACCOUNT        "Jungtis naudojant &kitus kredencialus"
+    IDS_MAP_FINISH         "Baigti"
+    IDS_DRIVE_CANCEL       "Atsisakyti"
+    IDS_DRIVE_OK           "Gerai"
+    IDS_MAP_NO_LETTER      "Visos disko raidės naudojamos."
+    IDS_MAP_NO_FOLDER      "Įveskite aplanką, prie kurio norite prisijungti."
+    IDS_MAP_CONNECTING     "Jungiamasi..."
+    IDS_MAP_FAILED         "Nepavyksta prisijungti prie %s."
+    IDS_DISC_TITLE         "Atjungti tinklo diskus"
+    IDS_DISC_LIST          "&Pasirinkite tinklo diskus, kuriuos norite atjungti:"
+    IDS_DISC_NONE          "Pasirinkite tinklo diską."
+    IDS_DISC_FAILED        "Nepavyksta atjungti %s."
+    IDS_DISC_OPEN_FILES    "%s yra atvertų failų. Jei atjungsite, neįrašyti pakeitimai gali būti prarasti. Vis tiek atjungti?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_NL_NL
+LANGUAGE LANG_DUTCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Netwerkverbinding maken"
+    IDS_MAP_DRIVE          "&Station:"
+    IDS_MAP_FOLDER         "&Map:"
+    IDS_MAP_EXAMPLE        "Voorbeeld: %s"
+    IDS_MAP_RECONNECT      "&Opnieuw verbinding maken bij aanmelden"
+    IDS_MAP_ACCOUNT        "Verbinding maken met &andere referenties"
+    IDS_MAP_FINISH         "Voltooien"
+    IDS_DRIVE_CANCEL       "Annuleren"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Alle stationsletters zijn in gebruik."
+    IDS_MAP_NO_FOLDER      "Voer de map in waarmee u verbinding wilt maken."
+    IDS_MAP_CONNECTING     "Verbinding maken..."
+    IDS_MAP_FAILED         "Kan geen verbinding maken met %s."
+    IDS_DISC_TITLE         "Netwerkstations loskoppelen"
+    IDS_DISC_LIST          "&Selecteer de netwerkstations die u wilt loskoppelen:"
+    IDS_DISC_NONE          "Selecteer een netwerkstation."
+    IDS_DISC_FAILED        "Kan %s niet loskoppelen."
+    IDS_DISC_OPEN_FILES    "Er zijn bestanden geopend op %s. Als u de verbinding verbreekt, kunnen niet-opgeslagen wijzigingen verloren gaan. Toch loskoppelen?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_NO_NO
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NORWEGIAN_BOKMAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Koble til nettverksstasjon"
+    IDS_MAP_DRIVE          "&Stasjon:"
+    IDS_MAP_FOLDER         "&Mappe:"
+    IDS_MAP_EXAMPLE        "Eksempel: %s"
+    IDS_MAP_RECONNECT      "&Koble til på nytt ved pålogging"
+    IDS_MAP_ACCOUNT        "Koble til med &annen legitimasjon"
+    IDS_MAP_FINISH         "Fullfør"
+    IDS_DRIVE_CANCEL       "Avbryt"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Alle stasjonsbokstavene er i bruk."
+    IDS_MAP_NO_FOLDER      "Skriv inn mappen du vil koble til."
+    IDS_MAP_CONNECTING     "Kobler til..."
+    IDS_MAP_FAILED         "Kan ikke koble til %s."
+    IDS_DISC_TITLE         "Koble fra nettverksstasjoner"
+    IDS_DISC_LIST          "&Velg nettverksstasjonene du vil koble fra:"
+    IDS_DISC_NONE          "Velg en nettverksstasjon."
+    IDS_DISC_FAILED        "Kan ikke koble fra %s."
+    IDS_DISC_OPEN_FILES    "Det er åpne filer på %s. Hvis du kobler fra, kan endringer som ikke er lagret, gå tapt. Vil du koble fra likevel?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_PL_PL
+LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Mapowanie dysku sieciowego"
+    IDS_MAP_DRIVE          "&Dysk:"
+    IDS_MAP_FOLDER         "&Folder:"
+    IDS_MAP_EXAMPLE        "Przykład: %s"
+    IDS_MAP_RECONNECT      "Połącz &ponownie przy logowaniu"
+    IDS_MAP_ACCOUNT        "Połącz przy użyciu &innych poświadczeń"
+    IDS_MAP_FINISH         "Zakończ"
+    IDS_DRIVE_CANCEL       "Anuluj"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Wszystkie litery dysków są zajęte."
+    IDS_MAP_NO_FOLDER      "Wprowadź folder, z którym chcesz się połączyć."
+    IDS_MAP_CONNECTING     "Łączenie..."
+    IDS_MAP_FAILED         "Nie można połączyć się z %s."
+    IDS_DISC_TITLE         "Odłączanie dysków sieciowych"
+    IDS_DISC_LIST          "&Wybierz dyski sieciowe, które chcesz odłączyć:"
+    IDS_DISC_NONE          "Wybierz dysk sieciowy."
+    IDS_DISC_FAILED        "Nie można odłączyć %s."
+    IDS_DISC_OPEN_FILES    "Na %s są otwarte pliki. Jeśli go odłączysz, niezapisane zmiany mogą zostać utracone. Odłączyć mimo to?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_PT_PT
+LANGUAGE LANG_PORTUGUESE, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Mapear unidade de rede"
+    IDS_MAP_DRIVE          "&Unidade:"
+    IDS_MAP_FOLDER         "&Pasta:"
+    IDS_MAP_EXAMPLE        "Exemplo: %s"
+    IDS_MAP_RECONNECT      "&Restabelecer ligação ao iniciar sessão"
+    IDS_MAP_ACCOUNT        "Ligar com &outras credenciais"
+    IDS_MAP_FINISH         "Concluir"
+    IDS_DRIVE_CANCEL       "Cancelar"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Todas as letras de unidade estão em uso."
+    IDS_MAP_NO_FOLDER      "Introduza a pasta à qual pretende ligar."
+    IDS_MAP_CONNECTING     "A ligar..."
+    IDS_MAP_FAILED         "Não é possível ligar a %s."
+    IDS_DISC_TITLE         "Desligar unidades de rede"
+    IDS_DISC_LIST          "&Selecione as unidades de rede que pretende desligar:"
+    IDS_DISC_NONE          "Selecione uma unidade de rede."
+    IDS_DISC_FAILED        "Não é possível desligar %s."
+    IDS_DISC_OPEN_FILES    "Existem ficheiros abertos em %s. Se a desligar, as alterações não guardadas podem perder-se. Desligar mesmo assim?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_RO_RO
+LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Mapare unitate de rețea"
+    IDS_MAP_DRIVE          "&Unitate:"
+    IDS_MAP_FOLDER         "&Folder:"
+    IDS_MAP_EXAMPLE        "Exemplu: %s"
+    IDS_MAP_RECONNECT      "&Reconectare la autentificare"
+    IDS_MAP_ACCOUNT        "Conectare cu &alte acreditări"
+    IDS_MAP_FINISH         "Terminare"
+    IDS_DRIVE_CANCEL       "Anulare"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Toate literele de unitate sunt utilizate."
+    IDS_MAP_NO_FOLDER      "Introduceți folderul la care doriți să vă conectați."
+    IDS_MAP_CONNECTING     "Se conectează..."
+    IDS_MAP_FAILED         "Nu se poate face conectarea la %s."
+    IDS_DISC_TITLE         "Deconectare unități de rețea"
+    IDS_DISC_LIST          "&Selectați unitățile de rețea pe care doriți să le deconectați:"
+    IDS_DISC_NONE          "Selectați o unitate de rețea."
+    IDS_DISC_FAILED        "%s nu poate fi deconectată."
+    IDS_DISC_OPEN_FILES    "Există fișiere deschise pe %s. Dacă o deconectați, modificările nesalvate se pot pierde. Deconectați oricum?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_RU_RU
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Подключение сетевого диска"
+    IDS_MAP_DRIVE          "&Диск:"
+    IDS_MAP_FOLDER         "&Папка:"
+    IDS_MAP_EXAMPLE        "Пример: %s"
+    IDS_MAP_RECONNECT      "&Восстанавливать подключение при входе"
+    IDS_MAP_ACCOUNT        "Использовать другие &учетные данные"
+    IDS_MAP_FINISH         "Готово"
+    IDS_DRIVE_CANCEL       "Отмена"
+    IDS_DRIVE_OK           "ОК"
+    IDS_MAP_NO_LETTER      "Все буквы дисков заняты."
+    IDS_MAP_NO_FOLDER      "Введите папку, к которой нужно подключиться."
+    IDS_MAP_CONNECTING     "Подключение..."
+    IDS_MAP_FAILED         "Не удается подключиться к %s."
+    IDS_DISC_TITLE         "Отключение сетевых дисков"
+    IDS_DISC_LIST          "&Выберите сетевые диски, которые нужно отключить:"
+    IDS_DISC_NONE          "Выберите сетевой диск."
+    IDS_DISC_FAILED        "Не удается отключить %s."
+    IDS_DISC_OPEN_FILES    "На %s есть открытые файлы. Если отключить диск, несохраненные изменения могут быть потеряны. Все равно отключить?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SL_SI
+LANGUAGE LANG_SLOVENIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Preslikava omrežnega pogona"
+    IDS_MAP_DRIVE          "&Pogon:"
+    IDS_MAP_FOLDER         "&Mapa:"
+    IDS_MAP_EXAMPLE        "Primer: %s"
+    IDS_MAP_RECONNECT      "Ob prijavi &znova vzpostavi povezavo"
+    IDS_MAP_ACCOUNT        "Poveži z &drugimi poverilnicami"
+    IDS_MAP_FINISH         "Dokončaj"
+    IDS_DRIVE_CANCEL       "Prekliči"
+    IDS_DRIVE_OK           "V redu"
+    IDS_MAP_NO_LETTER      "Vse črke pogonov so v uporabi."
+    IDS_MAP_NO_FOLDER      "Vnesite mapo, s katero se želite povezati."
+    IDS_MAP_CONNECTING     "Povezovanje..."
+    IDS_MAP_FAILED         "Povezave z %s ni mogoče vzpostaviti."
+    IDS_DISC_TITLE         "Prekinitev povezave omrežnih pogonov"
+    IDS_DISC_LIST          "&Izberite omrežne pogone, s katerimi želite prekiniti povezavo:"
+    IDS_DISC_NONE          "Izberite omrežni pogon."
+    IDS_DISC_FAILED        "Povezave z %s ni mogoče prekiniti."
+    IDS_DISC_OPEN_FILES    "Na %s so odprte datoteke. Če prekinete povezavo, se lahko neshranjene spremembe izgubijo. Želite vseeno prekiniti povezavo?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SQ_AL
+LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Lidh një disk rrjeti"
+    IDS_MAP_DRIVE          "&Disku:"
+    IDS_MAP_FOLDER         "D&osja:"
+    IDS_MAP_EXAMPLE        "Shembull: %s"
+    IDS_MAP_RECONNECT      "&Rilidhu gjatë hyrjes"
+    IDS_MAP_ACCOUNT        "Lidhu me kredenciale të &tjera"
+    IDS_MAP_FINISH         "Përfundo"
+    IDS_DRIVE_CANCEL       "Anulo"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Të gjitha shkronjat e disqeve janë në përdorim."
+    IDS_MAP_NO_FOLDER      "Shkruani dosjen me të cilën dëshironi të lidheni."
+    IDS_MAP_CONNECTING     "Duke u lidhur..."
+    IDS_MAP_FAILED         "Nuk mund të lidhet me %s."
+    IDS_DISC_TITLE         "Shkëput disqet e rrjetit"
+    IDS_DISC_LIST          "&Zgjidhni disqet e rrjetit që dëshironi të shkëputni:"
+    IDS_DISC_NONE          "Zgjidhni një disk rrjeti."
+    IDS_DISC_FAILED        "%s nuk mund të shkëputet."
+    IDS_DISC_OPEN_FILES    "Ka skedarë të hapur në %s. Nëse e shkëputni, ndryshimet e paruajtura mund të humbasin. Ta shkëput gjithsesi?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SV_SE
+LANGUAGE LANG_SWEDISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Anslut nätverksenhet"
+    IDS_MAP_DRIVE          "&Enhet:"
+    IDS_MAP_FOLDER         "&Mapp:"
+    IDS_MAP_EXAMPLE        "Exempel: %s"
+    IDS_MAP_RECONNECT      "&Återanslut vid inloggning"
+    IDS_MAP_ACCOUNT        "Anslut med &andra autentiseringsuppgifter"
+    IDS_MAP_FINISH         "Slutför"
+    IDS_DRIVE_CANCEL       "Avbryt"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Alla enhetsbeteckningar används."
+    IDS_MAP_NO_FOLDER      "Ange mappen som du vill ansluta till."
+    IDS_MAP_CONNECTING     "Ansluter..."
+    IDS_MAP_FAILED         "Det går inte att ansluta till %s."
+    IDS_DISC_TITLE         "Koppla från nätverksenheter"
+    IDS_DISC_LIST          "&Välj de nätverksenheter som du vill koppla från:"
+    IDS_DISC_NONE          "Välj en nätverksenhet."
+    IDS_DISC_FAILED        "Det går inte att koppla från %s."
+    IDS_DISC_OPEN_FILES    "Det finns öppna filer på %s. Om du kopplar från den kan ändringar som inte har sparats gå förlorade. Koppla från ändå?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_TR_TR
+LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Ağ Sürücüsüne Bağlan"
+    IDS_MAP_DRIVE          "&Sürücü:"
+    IDS_MAP_FOLDER         "&Klasör:"
+    IDS_MAP_EXAMPLE        "Örnek: %s"
+    IDS_MAP_RECONNECT      "Oturum açıldığında &yeniden bağlan"
+    IDS_MAP_ACCOUNT        "&Farklı kimlik bilgileriyle bağlan"
+    IDS_MAP_FINISH         "Son"
+    IDS_DRIVE_CANCEL       "İptal"
+    IDS_DRIVE_OK           "Tamam"
+    IDS_MAP_NO_LETTER      "Tüm sürücü harfleri kullanımda."
+    IDS_MAP_NO_FOLDER      "Bağlanmak istediğiniz klasörü girin."
+    IDS_MAP_CONNECTING     "Bağlanıyor..."
+    IDS_MAP_FAILED         "Bağlanılamıyor: %s."
+    IDS_DISC_TITLE         "Ağ Sürücülerinin Bağlantısını Kes"
+    IDS_DISC_LIST          "&Bağlantısını kesmek istediğiniz ağ sürücülerini seçin:"
+    IDS_DISC_NONE          "Bir ağ sürücüsü seçin."
+    IDS_DISC_FAILED        "Bağlantı kesilemiyor: %s."
+    IDS_DISC_OPEN_FILES    "Bu sürücüde açık dosyalar var: %s. Bağlantıyı keserseniz kaydedilmemiş değişiklikler kaybolabilir. Yine de kesilsin mi?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_UK_UA
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "Підключення мережного диска"
+    IDS_MAP_DRIVE          "&Диск:"
+    IDS_MAP_FOLDER         "&Папка:"
+    IDS_MAP_EXAMPLE        "Приклад: %s"
+    IDS_MAP_RECONNECT      "&Відновлювати підключення під час входу"
+    IDS_MAP_ACCOUNT        "Використовувати &інші облікові дані"
+    IDS_MAP_FINISH         "Готово"
+    IDS_DRIVE_CANCEL       "Скасувати"
+    IDS_DRIVE_OK           "OK"
+    IDS_MAP_NO_LETTER      "Усі літери дисків зайняті."
+    IDS_MAP_NO_FOLDER      "Введіть папку, до якої потрібно підключитися."
+    IDS_MAP_CONNECTING     "Підключення..."
+    IDS_MAP_FAILED         "Не вдається підключитися до %s."
+    IDS_DISC_TITLE         "Відключення мережних дисків"
+    IDS_DISC_LIST          "&Виберіть мережні диски, які потрібно відключити:"
+    IDS_DISC_NONE          "Виберіть мережний диск."
+    IDS_DISC_FAILED        "Не вдається відключити %s."
+    IDS_DISC_OPEN_FILES    "На %s є відкриті файли. Якщо відключити диск, незбережені зміни може бути втрачено. Усе одно відключити?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_ZH_CN
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+{
+    IDS_MAP_TITLE          "映射网络驱动器"
+    IDS_MAP_DRIVE          "驱动器(&D):"
+    IDS_MAP_FOLDER         "文件夹(&O):"
+    IDS_MAP_EXAMPLE        "示例: %s"
+    IDS_MAP_RECONNECT      "登录时重新连接(&R)"
+    IDS_MAP_ACCOUNT        "使用其他凭据连接(&C)"
+    IDS_MAP_FINISH         "完成"
+    IDS_DRIVE_CANCEL       "取消"
+    IDS_DRIVE_OK           "确定"
+    IDS_MAP_NO_LETTER      "所有驱动器号都在使用中。"
+    IDS_MAP_NO_FOLDER      "请输入要连接到的文件夹。"
+    IDS_MAP_CONNECTING     "正在连接..."
+    IDS_MAP_FAILED         "无法连接到 %s。"
+    IDS_DISC_TITLE         "断开网络驱动器"
+    IDS_DISC_LIST          "选择要断开的网络驱动器(&S):"
+    IDS_DISC_NONE          "请选择一个网络驱动器。"
+    IDS_DISC_FAILED        "无法断开 %s。"
+    IDS_DISC_OPEN_FILES    "%s 上有打开的文件。如果断开连接，未保存的更改可能会丢失。仍要断开吗?"
+    IDS_DRIVE_DIRECTION    "L"
+}
+#endif

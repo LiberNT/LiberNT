@@ -1,8 +1,15 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_SlowPins(void);
+extern void func_DriveGoneKeys(void);
+extern void func_FolderRetry(void);
+extern void func_DriveCount(void);
+extern void func_DriveGone(void);
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
+extern void func_BreadcrumbWait(void);
+extern void func_CommandLineWait(void);
 extern void func_ExplorerPin(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
@@ -34,8 +41,11 @@ extern void func_FilesNavigation(void);
 extern void func_FolderIcons(void);
 extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
+extern void func_NetworkWait(void);
+extern void func_PaneWait(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
+extern void func_GateQuit(void);
 extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
 extern void func_QuickLinks(void);
@@ -69,10 +79,18 @@ extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
 extern void func_ZoomedWorkArea(void);
+extern void func_WindowTexts(void);
 
 const struct test winetest_testlist[] =
 {
+    { "SlowPins", func_SlowPins },
+    { "DriveGoneKeys", func_DriveGoneKeys },
+    { "FolderRetry", func_FolderRetry },
+    { "DriveCount", func_DriveCount },
+    { "DriveGone", func_DriveGone },
     { "AddressCommand", func_AddressCommand },
+    { "BreadcrumbWait", func_BreadcrumbWait },
+    { "CommandLineWait", func_CommandLineWait },
     { "ExplorerPin", func_ExplorerPin },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
@@ -104,8 +122,11 @@ const struct test winetest_testlist[] =
     { "FolderIcons", func_FolderIcons },
     { "FolderNavigation", func_FolderNavigation },
     { "MinimizeTarget", func_MinimizeTarget },
+    { "NetworkWait", func_NetworkWait },
+    { "PaneWait", func_PaneWait },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
+    { "GateQuit", func_GateQuit },
     { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
     { "QuickLinks", func_QuickLinks },
@@ -140,5 +161,6 @@ const struct test winetest_testlist[] =
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
     { "AutostartUser", func_AutostartUser },
+    { "WindowTexts", func_WindowTexts },
     { 0, 0 }
 };

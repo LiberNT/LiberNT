@@ -219,9 +219,23 @@ typedef struct tagFileStructW {
     WORD uCreationTime;
     WORD uLastAccessDate;
     WORD uLastAccessTime;
-    BYTE dummy2[4];
+    DWORD dwFileSizeHigh;
     WCHAR wszName[1];
 } FileStructW;
+
+/* entries of desktop.ini that an item of a slow folder carries behind wszName, one string after the other */
+typedef enum
+{
+    ItemLocalizedName,
+    ItemClass,
+    ItemViewClass,
+    ItemFolderType,
+    ItemClass2,
+    ItemIconFile,
+    ItemIconIndex,
+    ItemIconResource,
+    ItemStrings
+} ITEM_STRING;
 
 typedef struct tagValueW
 {
@@ -336,6 +350,8 @@ LPPIDLDATA	_ILGetDataPointer	(LPCITEMIDLIST) DECLSPEC_HIDDEN;
 LPSTR		_ILGetTextPointer	(LPCITEMIDLIST) DECLSPEC_HIDDEN;
 IID		*_ILGetGUIDPointer	(LPCITEMIDLIST pidl) DECLSPEC_HIDDEN;
 FileStructW     *_ILGetFileStructW      (LPCITEMIDLIST pidl) DECLSPEC_HIDDEN;
+BOOL            _ILGetItemStringW       (LPCITEMIDLIST pidl, ITEM_STRING Which, LPWSTR pOut, UINT uOutSize) DECLSPEC_HIDDEN;
+LPITEMIDLIST    _ILCreateFromFindDataExW(const WIN32_FIND_DATAW *wfd, const LPCWSTR Strings[ItemStrings]) DECLSPEC_HIDDEN;
 
 /*
  * debug helper

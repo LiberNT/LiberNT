@@ -14,6 +14,7 @@
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <strsafe.h>
+#include <ipv6literal.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -46,7 +47,10 @@ ParseIpv6Address(
 {
     PCWSTR pTerminator = NULL;
     NTSTATUS Status;
+    ULONG ScopeId;
 
+    if (Ipv6LiteralToAddress(AddressString, pAddress, &ScopeId))
+        return TRUE;
     Status = RtlIpv6StringToAddressW(AddressString,
                                      &pTerminator,
                                      pAddress);

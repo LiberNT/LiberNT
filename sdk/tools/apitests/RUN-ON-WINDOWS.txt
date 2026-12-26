@@ -1,0 +1,105 @@
+PROJECT:     LiberNT API tests
+LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+PURPOSE:     How to record the reference results on Windows 11
+COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+
+Running the UNC apitests on Windows 11 (recording the reference results)
+===========================================================================
+
+The UNC tests are plain ReactOS apitests: console executables that need nothing
+but the system DLLs, so the same binaries run unchanged on Windows 11 and on
+LiberNT. The tests live in
+
+  modules/rostests/apitests/kernel32/Unc*.c            CreateFileW, ReadFile, FindFirstFileW, ...
+  modules/rostests/apitests/mpr/*.c                    WNetAddConnection2W, WNetOpenEnumW, the dialogs, ...
+  modules/rostests/apitests/netapi32/Net{Share,Use,Wksta}*.c
+
+A run on Windows 11 is the reference ("baseline"); compare.py then diffs a
+LiberNT run against it check by check and prints every differing check with
+both values.
+
+What you need on the Windows 11 machine
+---------------------------------------
+1. The executables from a ReactOS/LiberNT build tree
+   (output-<toolchain>-<arch>-<type>/modules/rostests/apitests/<dll>/<dll>_apitest.exe):
+
+     kernel32_apitest.exe, mpr_apitest.exe, netapi32_apitest.exe
+
+   plus sdk/tools/apitests/compare.py, sdk/tools/apitests/run-apitests.cmd
+   and Python 3 (for compare.py). Nothing is installed.
+
+2. A file share the machine can reach. The host is your decision (a NAS, a
+   Samba or a Windows server); the tests only use its UNC path, nothing is
+   compiled in. The share must contain:
+
+     hello.txt           39 bytes (any text)
+     with spaces.txt     any size
+     random-1m.bin       1048576 bytes (any content)
+     sub\note.txt        any size
+     sub\empty-dir\      an empty directory
+
+   The test account needs read AND write access to the share: the write tests
+   create and remove apitest-unc-*.tmp files in its root and skip ("The share
+   is read-only for this account") when they cannot.
+
+3. Optionally a second account that exists on the share host but whose password
+   you do NOT put anywhere: APITEST_UNC_USER names it for the logon-failure
+   checks. Unset, those checks skip.
+
+Steps
+-----
+1. Open a command prompt with "Run as administrator". The tests themselves run
+   as the logged-on user; the elevated prompt keeps the drive letters the
+   tests map (Z: downwards, first free letter) in the same session LiberNT
+   uses for the comparison run.
+
+2. Give the session access to the share (the kernel32 tests use the session's
+   credentials, the mpr and netapi32 tests pass APITEST_UNC_USER explicitly):
+
+     cmdkey /add:<server> /user:<DOMAIN>\<user> /pass:<password>
+
+3. Set the environment (WINETEST_REPORT_SUCCESS=1 makes passing checks print a
+   line too, which compare.py needs for the per-check diff):
+
+     set APITEST_UNC_SHARE=\\<server>\<share>
+     set APITEST_UNC_USER=<DOMAIN>\<user>            (optional, see 3 above)
+     set WINETEST_REPORT_SUCCESS=1
+
+4. Run every test of each executable and keep the output. One invocation runs
+   one test, so run-apitests.cmd runs them all, each in its own process:
+
+     run-apitests.cmd kernel32_apitest.exe kernel32.run.txt
+     run-apitests.cmd mpr_apitest.exe        mpr.run.txt
+     run-apitests.cmd netapi32_apitest.exe   netapi32.run.txt
+
+   (by hand: kernel32_apitest.exe lists its test names, then
+    kernel32_apitest.exe UncCreateFileW > kernel32.run.txt 2>&1 for each name)
+
+5. Record the baseline as XML, named after the executable's hash:
+
+     python compare.py --hash kernel32_apitest.exe
+     python compare.py --to-xml kernel32.run.txt modules\rostests\apitests\kernel32\baselines\<hash>.win11.xml
+     python compare.py --to-xml mpr.run.txt        modules\rostests\apitests\mpr\baselines\<hash>.win11.xml
+     python compare.py --to-xml netapi32.run.txt   modules\rostests\apitests\netapi32\baselines\<hash>.win11.xml
+
+   The XML has the schema of sdk/tools/regtests2xml (python compare.py
+   --regtest-lines kernel32.run.txt piped into regtests2xml gives the same
+   file). Commit only the XML: no executables, no raw text.
+
+6. On LiberNT, repeat steps 4-5 with the same environment, name the files
+   <hash>.libernt.xml (the hash of the LiberNT executable) and compare:
+
+     python compare.py <hash>.win11.xml <hash>.libernt.xml
+     python compare.py --ignore-values <hash>.win11.xml <hash>.libernt.xml   (statuses only)
+
+   Exit status 0 = identical, 1 = differences (each printed with both values),
+   2 = usage error. Value lines (sizes, names, counts, printed with trace())
+   are compared by text unless --ignore-values is given.
+
+Reading the result
+------------------
+- "Tests skipped" on LiberNT means that the server or the image lacks the feature
+  that check needs; where Windows 11 runs the same check it shows as a difference
+  (ok/skipped).
+- A test that crashed stops without its summary line; pass its name with
+  --test NAME to compare.py so its lines are still compared.

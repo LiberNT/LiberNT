@@ -7,6 +7,7 @@
 #include "shelldesktop.h"
 #include "CDirectoryWatcher.h"
 #include <process.h>     // for _beginthreadex
+#include <libernt/netfolder.h>
 #include <assert.h>      // for assert
 
 WINE_DEFAULT_DEBUG_CHANNEL(shcn);
@@ -17,6 +18,10 @@ NotifyFileSystemChange(LONG wEventId, LPCWSTR path1, LPCWSTR path2)
 {
     SHChangeNotify(wEventId | SHCNE_INTERRUPT, SHCNF_PATHW | SHCNF_FLUSH, path1, path2);
 }
+
+// how long a server that was lost is left alone between two attempts
+#define WATCH_AGAIN_FIRST_MS 15000
+#define WATCH_AGAIN_LAST_MS 240000
 
 // The handle of the APC thread
 static HANDLE s_hThreadAPC = NULL;
@@ -65,14 +70,29 @@ static void NTAPI _RequestAllTerminationAPC(ULONG_PTR Parameter)
 }
 
 CDirectoryWatcher::CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTree)
-    : m_hNotifyWnd(hNotifyWnd)
+    : m_hDirectory(INVALID_HANDLE_VALUE)
+    , m_hNotifyWnd(hNotifyWnd)
     , m_fDead(FALSE)
     , m_fRecursive(fSubTree)
-    , m_dir_list(pszDirectoryPath, fSubTree)
+    , m_hThread(NULL)
+    , m_fReading(FALSE)
+    , m_fLost(FALSE)
+    , m_szOldName()
 {
     TRACE("%p, '%S'\n", this, pszDirectoryPath);
 
     GetFullPathNameW(pszDirectoryPath, _countof(m_szDirectoryPath), m_szDirectoryPath, NULL);
+    if (!LntIsSlowPath(m_szDirectoryPath))
+        Open();
+}
+
+void CDirectoryWatcher::Open()
+{
+    assert(m_hDirectory == INVALID_HANDLE_VALUE);
+    if (!PathIsDirectoryW(m_szDirectoryPath))
+        return;
+    m_dir_list.RemoveAll();
+    m_dir_list.Fill(m_szDirectoryPath, m_fRecursive);
 
     // open the directory to watch changes (for ReadDirectoryChangesW)
     m_hDirectory = CreateFileW(m_szDirectoryPath, FILE_LIST_DIRECTORY,
@@ -87,7 +107,7 @@ CDirectoryWatcher::Create(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTr
 {
     CDirectoryWatcher *pDirectoryWatcher =
         new CDirectoryWatcher(hNotifyWnd, pszDirectoryPath, fSubTree);
-    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE)
+    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE && !LntIsSlowPath(pDirectoryWatcher->m_szDirectoryPath))
     {
         ERR("CreateFileW failed\n");
         delete pDirectoryWatcher;
@@ -102,6 +122,64 @@ CDirectoryWatcher::~CDirectoryWatcher()
 
     if (m_hDirectory != INVALID_HANDLE_VALUE)
         CloseHandle(m_hDirectory);
+    if (m_hThread)
+        CloseHandle(m_hThread);
+}
+
+unsigned __stdcall CDirectoryWatcher::SlowThreadProc(void *pParameter)
+{
+    CDirectoryWatcher *pDirectoryWatcher = (CDirectoryWatcher *)pParameter;
+
+    DWORD dwWait = WATCH_AGAIN_FIRST_MS;
+
+    pDirectoryWatcher->Open();
+    if (pDirectoryWatcher->m_hDirectory != INVALID_HANDLE_VALUE)
+        pDirectoryWatcher->RestartWatching();
+    while (!pDirectoryWatcher->IsDead() || pDirectoryWatcher->m_fReading)
+    {
+        if (!pDirectoryWatcher->m_fLost)
+        {
+            SleepEx(INFINITE, TRUE);
+            continue;
+        }
+        pDirectoryWatcher->Open();
+        if (pDirectoryWatcher->m_hDirectory != INVALID_HANDLE_VALUE)
+        {
+            pDirectoryWatcher->m_fLost = FALSE;
+            dwWait = WATCH_AGAIN_FIRST_MS;
+            // nobody saw what changed in between
+            NotifyFileSystemChange(SHCNE_UPDATEDIR, pDirectoryWatcher->m_szDirectoryPath, NULL);
+            pDirectoryWatcher->RestartWatching();
+        }
+        else if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
+        {
+            pDirectoryWatcher->m_fLost = FALSE;
+        }
+        else
+        {
+            SleepEx(dwWait, TRUE);
+            dwWait = min(2 * dwWait, WATCH_AGAIN_LAST_MS);
+        }
+    }
+    delete pDirectoryWatcher;
+    return 0;
+}
+
+// the thread of the watcher opens the folder again
+void CDirectoryWatcher::Lose()
+{
+    assert(m_hThread && !m_fReading);
+    CloseHandle(m_hDirectory);
+    m_hDirectory = INVALID_HANDLE_VALUE;
+    m_szOldName[0] = UNICODE_NULL;
+    m_fLost = TRUE;
+}
+
+void CDirectoryWatcher::Discard()
+{
+    assert(m_fDead);
+    if (!m_hThread)
+        delete this;
 }
 
 // convert the file action to an event
@@ -130,13 +208,13 @@ ConvertActionToEvent(DWORD Action, BOOL fDir)
 void CDirectoryWatcher::ProcessNotification()
 {
     PFILE_NOTIFY_INFORMATION pInfo = (PFILE_NOTIFY_INFORMATION)m_buffer;
-    WCHAR szName[MAX_PATH], szPath[MAX_PATH], szTempPath[MAX_PATH];
+    WCHAR szName[MAX_PATH], szPath[MAX_PATH];
     DWORD dwEvent, cbName;
     BOOL fDir;
     TRACE("CDirectoryWatcher::ProcessNotification: enter\n");
 
     // for each entry in m_buffer
-    szPath[0] = szTempPath[0] = 0;
+    szPath[0] = 0;
     for (;;)
     {
         // get name (relative from m_szDirectoryPath)
@@ -168,6 +246,9 @@ void CDirectoryWatcher::ProcessNotification()
         fDir = PathIsDirectoryW(szPath);
         dwEvent = ConvertActionToEvent(pInfo->Action, fDir);
 
+        if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME && !m_szOldName[0])
+            dwEvent = fDir ? SHCNE_MKDIR : SHCNE_CREATE;
+
         // convert SHCNE_DELETE to SHCNE_RMDIR if the path is a directory
         if (!fDir && (dwEvent == SHCNE_DELETE) && m_dir_list.ContainsPath(szPath))
         {
@@ -187,7 +268,7 @@ void CDirectoryWatcher::ProcessNotification()
                     dwEvent = 0;
                 break;
             case SHCNE_RENAMEFOLDER:
-                if (!PathIsDirectoryW(szPath) || !m_dir_list.RenamePath(szTempPath, szPath))
+                if (!PathIsDirectoryW(szPath) || !m_dir_list.RenamePath(m_szOldName, szPath))
                     dwEvent = 0;
                 break;
             case SHCNE_RENAMEITEM:
@@ -207,16 +288,19 @@ void CDirectoryWatcher::ProcessNotification()
         if (dwEvent != 0)
         {
             // notify
-            if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME)
-                NotifyFileSystemChange(dwEvent, szTempPath, szPath);
+            if (dwEvent == SHCNE_RENAMEITEM || dwEvent == SHCNE_RENAMEFOLDER)
+                NotifyFileSystemChange(dwEvent, m_szOldName, szPath);
             else
                 NotifyFileSystemChange(dwEvent, szPath, NULL);
         }
         else if (pInfo->Action == FILE_ACTION_RENAMED_OLD_NAME)
         {
             // save path for next FILE_ACTION_RENAMED_NEW_NAME
-            lstrcpynW(szTempPath, szPath, MAX_PATH);
+            lstrcpynW(m_szOldName, szPath, MAX_PATH);
         }
+
+        if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME)
+            m_szOldName[0] = UNICODE_NULL;
 
         if (pInfo->NextEntryOffset == 0)
             break; // there is no next entry
@@ -230,6 +314,9 @@ void CDirectoryWatcher::ProcessNotification()
 
 void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesTransfered)
 {
+    assert(m_fReading);
+    m_fReading = FALSE;
+
     // If the FSD doesn't support directory change notifications, there's no
     // no need to retry and requeue notification
     if (dwErrorCode == ERROR_INVALID_FUNCTION)
@@ -244,7 +331,9 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     {
         TRACE("ERROR_OPERATION_ABORTED\n");
         if (IsDead())
-            delete this;
+            Discard();
+        else if (m_hThread)
+            Lose();
         return;
     }
 
@@ -252,13 +341,22 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     if (IsDead())
     {
         TRACE("IsDead()\n");
-        delete this;
+        Discard();
+        return;
+    }
+
+    // a handle of a lost connection fails every request at once
+    if (m_hThread && dwErrorCode != ERROR_SUCCESS && dwErrorCode != ERROR_NOTIFY_ENUM_DIR)
+    {
+        TRACE("'%S': error %lu\n", m_szDirectoryPath, dwErrorCode);
+        Lose();
         return;
     }
 
     // This likely means overflow, so force whole directory refresh.
     if (dwNumberOfBytesTransfered == 0)
     {
+        m_szOldName[0] = UNICODE_NULL;
         // do notify a SHCNE_UPDATEDIR
         NotifyFileSystemChange(SHCNE_UPDATEDIR, m_szDirectoryPath, NULL);
     }
@@ -304,7 +402,7 @@ BOOL CDirectoryWatcher::RestartWatching()
 {
     if (IsDead())
     {
-        delete this;
+        Discard();
         return FALSE; // the watch is dead
     }
 
@@ -321,8 +419,15 @@ BOOL CDirectoryWatcher::RestartWatching()
     {
         ERR("ReadDirectoryChangesW for '%S' failed (error: %ld)\n",
             m_szDirectoryPath, GetLastError());
+        if (m_hThread && GetLastError() != ERROR_INVALID_FUNCTION)
+            Lose();
         return FALSE; // failure
     }
+    m_fReading = TRUE;
+
+    // a server keeps a deleted folder until its last handle is closed, and may not end a watch that started too late
+    if (m_hThread && !PathIsDirectoryW(m_szDirectoryPath))
+        CancelIo(m_hDirectory);
 
     return TRUE; // success
 }
@@ -341,6 +446,18 @@ BOOL CDirectoryWatcher::CreateAPCThread()
 
 BOOL CDirectoryWatcher::RequestAddWatcher()
 {
+    if (LntIsSlowPath(m_szDirectoryPath))
+    {
+        unsigned tid;
+
+        assert(!m_hThread);
+        m_hThread = (HANDLE)_beginthreadex(NULL, 0, SlowThreadProc, this, CREATE_SUSPENDED, &tid);
+        if (!m_hThread)
+            return FALSE;
+        ResumeThread(m_hThread);
+        return TRUE;
+    }
+
     // create an APC thread for directory watching
     if (!CreateAPCThread())
         return FALSE;
@@ -352,6 +469,12 @@ BOOL CDirectoryWatcher::RequestAddWatcher()
 
 BOOL CDirectoryWatcher::RequestTermination()
 {
+    if (m_hThread)
+    {
+        CancelSynchronousIo(m_hThread);
+        return QueueUserAPC(_RequestTerminationAPC, m_hThread, (ULONG_PTR)this) != 0;
+    }
+
     if (s_hThreadAPC)
     {
         QueueUserAPC(_RequestTerminationAPC, s_hThreadAPC, (ULONG_PTR)this);

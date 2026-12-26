@@ -4423,6 +4423,32 @@ Language=Taiwanese
 映像檔案 %1 具有強式簽署，無法修改。
 .
 
+MessageId=229
+Severity=Success
+Facility=System
+SymbolicName=ERROR_PIPE_LOCAL
+Language=English
+The pipe is local.
+.
+Language=Russian
+The pipe is local.
+.
+Language=Polish
+The pipe is local.
+.
+Language=Romanian
+The pipe is local.
+.
+Language=Japanese
+The pipe is local.
+.
+Language=Chinese
+管道位于本地计算机上。
+.
+Language=Taiwanese
+管道位於本機電腦上。
+.
+
 MessageId=230
 Severity=Success
 Facility=System
@@ -5097,6 +5123,32 @@ Language=Chinese
 .
 Language=Taiwanese
 找不到指定的範圍。
+.
+
+MessageId=384
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SMB1_NOT_AVAILABLE
+Language=English
+The server offers only the SMB1 protocol, which is obsolete and unsafe. This computer connects with SMB2 or later.
+.
+Language=Russian
+Сервер поддерживает только устаревший и небезопасный протокол SMB1. Этот компьютер подключается по SMB2 или более новой версии.
+.
+Language=Polish
+Serwer oferuje tylko przestarzały i niebezpieczny protokół SMB1. Ten komputer łączy się przez SMB2 lub nowszy.
+.
+Language=Romanian
+Serverul oferă doar protocolul SMB1, învechit și nesigur. Acest computer se conectează cu SMB2 sau o versiune mai nouă.
+.
+Language=Japanese
+サーバーは古く安全でない SMB1 プロトコルのみを提供しています。このコンピューターは SMB2 以降で接続します。
+.
+Language=Chinese
+服务器仅提供过时且不安全的 SMB1 协议。此计算机使用 SMB2 或更高版本进行连接。
+.
+Language=Taiwanese
+伺服器僅提供過時且不安全的 SMB1 通訊協定。此電腦使用 SMB2 或更新版本進行連線。
 .
 
 MessageId=487
@@ -16064,6 +16116,32 @@ Language=Taiwanese
 電腦已鎖定，若未使用強制選項則無法關機。
 .
 
+MessageId=1272
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SMB_GUEST_LOGON_BLOCKED
+Language=English
+The server accepted the user only as a guest, and the security policy of this computer does not allow guest access without a password.
+.
+Language=Russian
+Сервер принял пользователя только как гостя, а политика безопасности этого компьютера не разрешает гостевой доступ без пароля.
+.
+Language=Polish
+Serwer przyjął użytkownika tylko jako gościa, a zasady zabezpieczeń tego komputera nie zezwalają na dostęp gościa bez hasła.
+.
+Language=Romanian
+Serverul a acceptat utilizatorul doar ca invitat, iar politica de securitate a acestui computer nu permite accesul invitaților fără parolă.
+.
+Language=Japanese
+サーバーはユーザーをゲストとしてのみ受け入れましたが、このコンピューターのセキュリティ ポリシーではパスワードなしのゲスト アクセスは許可されていません。
+.
+Language=Chinese
+服务器仅以来宾身份接受该用户，而此计算机的安全策略不允许无密码的来宾访问。
+.
+Language=Taiwanese
+伺服器僅以來賓身分接受該使用者，而此電腦的安全性原則不允許沒有密碼的來賓存取。
+.
+
 MessageId=1273
 Severity=Success
 Facility=System
@@ -20925,6 +21003,84 @@ Language=Chinese
 .
 Language=Taiwanese
 無效的監視器控制代碼。
+.
+
+MessageId=1462
+Severity=Success
+Facility=System
+SymbolicName=ERROR_INCORRECT_SIZE
+Language=English
+Incorrect size argument.
+.
+Language=Russian
+Incorrect size argument.
+.
+Language=Polish
+Incorrect size argument.
+.
+Language=Romanian
+Incorrect size argument.
+.
+Language=Japanese
+Incorrect size argument.
+.
+Language=Chinese
+大小参数不正确。
+.
+Language=Taiwanese
+大小引數不正確。
+.
+
+MessageId=1463
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SYMLINK_CLASS_DISABLED
+Language=English
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Russian
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Polish
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Romanian
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Japanese
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Chinese
+无法跟随该符号链接，因为其类型已禁用。
+.
+Language=Taiwanese
+無法跟隨該符號連結，因為其類型已停用。
+.
+
+MessageId=1464
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SYMLINK_NOT_SUPPORTED
+Language=English
+This application does not support the current operation on symbolic links.
+.
+Language=Russian
+This application does not support the current operation on symbolic links.
+.
+Language=Polish
+This application does not support the current operation on symbolic links.
+.
+Language=Romanian
+This application does not support the current operation on symbolic links.
+.
+Language=Japanese
+This application does not support the current operation on symbolic links.
+.
+Language=Chinese
+此应用程序不支持对符号链接执行当前操作。
+.
+Language=Taiwanese
+此應用程式不支援對符號連結執行目前的操作。
 .
 
 MessageId=1500
@@ -27607,6 +27763,58 @@ Language=Chinese
 .
 Language=Taiwanese
 已知印表機驅動程式會損害系統。
+.
+
+MessageId=3024
+Severity=Success
+Facility=System
+SymbolicName=ERROR_NETWORK_AUTHENTICATION_PROMPT_CANCELED
+Language=English
+The request for a network account was cancelled.
+.
+Language=Russian
+Запрос сетевой учетной записи был отменен.
+.
+Language=Polish
+Żądanie podania konta sieciowego zostało anulowane.
+.
+Language=Romanian
+Solicitarea unui cont de rețea a fost anulată.
+.
+Language=Japanese
+ネットワーク アカウントの要求は取り消されました。
+.
+Language=Chinese
+对网络帐户的请求已取消。
+.
+Language=Taiwanese
+對網路帳戶的要求已取消。
+.
+
+MessageId=3025
+Severity=Success
+Facility=System
+SymbolicName=ERROR_REMOTE_MAILSLOTS_DEPRECATED
+Language=English
+Mailslots on other computers are no longer supported.
+.
+Language=Russian
+Почтовые слоты на других компьютерах больше не поддерживаются.
+.
+Language=Polish
+Skrytki pocztowe na innych komputerach nie są już obsługiwane.
+.
+Language=Romanian
+Casetele poștale de pe alte computere nu mai sunt acceptate.
+.
+Language=Japanese
+他のコンピューターのメールスロットはサポートされなくなりました。
+.
+Language=Chinese
+不再支持其他计算机上的邮槽。
+.
+Language=Taiwanese
+不再支援其他電腦上的郵件槽。
 .
 
 MessageId=3100

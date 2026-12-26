@@ -736,6 +736,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Geräte und Laufwerke"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Systemorte"
     IDS_COMPUTER_FREE_SPACE "%s frei von %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Nicht erreichbar"
     IDS_COMPUTER_FOLDERS "Ordner"
 
     /* special folders */
@@ -943,6 +945,10 @@ BEGIN
     IDS_OPEN_VERB "Ö&ffnen"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Dieser Ordner ist leer."
+    IDS_NETWORK_ERROR "Netzwerkfehler"
+    IDS_NETWORK_CANNOT_ACCESS "Auf %s kann nicht zugegriffen werden"
+    IDS_NETWORK_CHECK_NAME "Überprüfen Sie die Schreibweise des Namens. Andernfalls liegt möglicherweise ein Problem mit Ihrem Netzwerk vor."
+    IDS_NETWORK_ERROR_CODE "Fehlercode: 0x%08X"
     IDS_EXPLORE_VERB "E&xplorer"
     IDS_RUNAS_VERB "Ausführen als..."
     IDS_EDIT_VERB "Bearbeiten"

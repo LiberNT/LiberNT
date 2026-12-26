@@ -272,7 +272,13 @@ NTAPI
 RxAcquireFileForNtCreateSection(
     PFILE_OBJECT FileObject)
 {
-    UNIMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+
+    ExAcquireResourceExclusiveLite(Fcb->Header.Resource, TRUE);
 }
 
 NTSTATUS
@@ -281,8 +287,15 @@ RxAcquireForCcFlush(
     PFILE_OBJECT FileObject,
     PDEVICE_OBJECT DeviceObject)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+
+    ExAcquireResourceSharedLite(Fcb->Header.Resource, TRUE);
+    ExAcquireResourceSharedLite(Fcb->Header.PagingIoResource, TRUE);
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -655,56 +668,13 @@ RxAssert(
     ULONG Line,
     PVOID Message)
 {
-    CHAR Response[2];
-    CONTEXT Context;
-
     /* If we're not asked to continue, just stop the system */
     if (!RxContinueFromAssert)
     {
         KeBugCheckEx(RDBSS_FILE_SYSTEM, RDBSS_BUG_CHECK_ASSERT | Line, 0, 0, 0);
     }
 
-    /* Otherwise, capture context to offer the user to dump it */
-    RtlCaptureContext(&Context);
-
-    /* Loop until the user hits 'i' */
-    while (TRUE)
-    {
-        /* If no file provided, use empty name */
-        if (File == NULL)
-        {
-            File = "";
-        }
-
-        /* If no message provided, use empty one */
-        if (Message == NULL)
-        {
-            Message = "";
-        }
-
-        /* Display the message */
-        DbgPrint("\n*** Assertion failed: %s%s\n***   Source File: %s, line %ld\n\n", Message, Assert, File, Line);
-        /* And ask the user */
-        DbgPrompt("Break, Ignore (bi)? ", Response, sizeof(Response));
-        /* If he asks for ignore, quit
-         * In case of invalid input, ask again
-         */
-        if (Response[0] != 'B' && Response[0] != 'b')
-        {
-            if (Response[0] == 'I' || Response[0] == 'i')
-            {
-                return;
-            }
-
-            continue;
-        }
-
-        /* Break: offer the user to dump the context and break */
-        DbgPrint("Execute '!cxr %lx' to dump context\n", &Context);
-        DbgBreakPoint();
-
-        /* Continue looping, so that after dump, execution can continue (with ignore) */
-    }
+    RtlAssert(Assert, File != NULL ? File : "", Line, Message);
 }
 
 /*
@@ -1029,8 +999,9 @@ RxCompleteRequest_Real(
     IoSetCancelRoutine(Irp, NULL);
     IoReleaseCancelSpinLock(OldIrql);
 
-    /* Select the boost, given the success/paging operation */
-    if (NT_SUCCESS(Status) || !BooleanFlagOn(Irp->Flags, IRP_SYNCHRONOUS_PAGING_IO))
+    /* Select the boost, given the success/paging operation; without IRP_PAGING_IO the other bit is IRP_INPUT_OPERATION */
+    if (NT_SUCCESS(Status) || !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) ||
+        !BooleanFlagOn(Irp->Flags, IRP_SYNCHRONOUS_PAGING_IO))
     {
         Boost = IO_DISK_INCREMENT;
     }
@@ -1062,6 +1033,8 @@ RxCompleteRequest_Real(
         if (BooleanFlagOn(RxContext->Create.Flags, 2))
         {
             Stack->FileObject->FileName.Length += sizeof(WCHAR);
+            ASSERT(Stack->FileObject->FileName.Length <= Stack->FileObject->FileName.MaximumLength);
+            ASSERT(Stack->FileObject->FileName.Buffer[Stack->FileObject->FileName.Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR);
         }
 
         RxpPrepareCreateContextForReuse(RxContext);
@@ -3473,7 +3446,7 @@ RxFindOrConstructVirtualNetRoot(
     ASSERT(NodeType(RxDeviceObject->Dispatch) == RDBSS_NTC_MINIRDR_DISPATCH);
 
     /* Ask the mini-rdr for connection ID */
-    ConnectionID.SessionID = 0;
+    RtlZeroMemory(&ConnectionID, sizeof(ConnectionID));
     if (RxDeviceObject->Dispatch->MRxGetConnectionId != NULL)
     {
         Status = RxDeviceObject->Dispatch->MRxGetConnectionId(RxContext, &ConnectionID);
@@ -3880,6 +3853,30 @@ RetryLookup:
                     /* If it's not good... */
                     if (SrvCall->Condition != Condition_Good)
                     {
+                        if (SrvCall->Condition == Condition_Bad && SrvCall->Status != STATUS_SUCCESS)
+                        {
+                            /* A SRV_CALL whose construction failed must not answer for its server forever
+                             * with the cached failure: take it off the table and look again, so that this
+                             * create constructs a new one and the mini-redirector's start routine is asked
+                             * once more. Finalizing needs the exclusive lock; it queues the destroy with a
+                             * reference of its own, and the one dereference here (measured: refs 2 at this
+                             * point, 3 after the finalize) leaves the object to the destroy. */
+                            if (*LockState != LHS_ExclusiveLockHeld)
+                            {
+                                RxReleasePrefixTableLock(PrefixTable);
+                                RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
+                                *LockState = LHS_ExclusiveLockHeld;
+                            }
+
+                            DPRINT1("Dropping the failed SRV_CALL %p for %wZ (status %x), constructing again\n",
+                                    SrvCall, &SrvCall->PrefixEntry.Prefix, SrvCall->Status);
+                            RxFinalizeSrvCall(SrvCall, TRUE);
+                            RxDereferenceSrvCall(SrvCall, *LockState);
+                            Container = NULL;
+                            SrvCall = NULL;
+                            goto RetryLookup;
+                        }
+
                         /* But SRV_CALL was well constructed, assume a connection was active */
                         if (SrvCall->Status == STATUS_SUCCESS)
                         {
@@ -4283,6 +4280,31 @@ RxFlushFcbInSystemCache(
     return IoStatus.Status;
 }
 
+/* A file that got another name while it was open has its path in a buffer of its own */
+BOOLEAN
+RxIsPathRenamed(
+    PFCB Fcb)
+{
+    PWCH Path = Fcb->FcbTableEntry.Path.Buffer, Opened = Fcb->PrivateAlreadyPrefixedName.Buffer;
+
+    PAGED_CODE();
+
+    return Path != NULL && (Path < Opened || Path > Opened + Fcb->PrivateAlreadyPrefixedName.MaximumLength / sizeof(WCHAR));
+}
+
+VOID
+RxFreeRenamedPath(
+    PFCB Fcb)
+{
+    PAGED_CODE();
+
+    if (RxIsPathRenamed(Fcb))
+    {
+        RxFreePoolWithTag(Fcb->FcbTableEntry.Path.Buffer, RX_MISC_POOLTAG);
+        Fcb->FcbTableEntry.Path.Buffer = NULL;
+    }
+}
+
 /*
  * @implemented
  */
@@ -4312,6 +4334,8 @@ RxFreeFcbObject(
         FsRtlTeardownPerStreamContexts(&Fcb->Header);
 
         SetFlag(Fcb->Header.Flags, FSRTL_FLAG_ACQUIRE_MAIN_RSRC_SH);
+
+        RxFreeRenamedPath(Fcb);
 
         /* An embedded NON_PAGED_FCB immediately precedes the name buffer. */
         if (Add2Ptr(Fcb->NonPaged, sizeof(NON_PAGED_FCB)) != Fcb->PrivateAlreadyPrefixedName.Buffer)
@@ -5597,7 +5621,8 @@ RxLowIoSubmit(
                         {
                             if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_IN_FSP))
                             {
-                                RxContext->CurrentIrpSp->Flags &= ~SL_PENDING_RETURNED;
+                                /* IoMarkIrpPending set Control, not Flags: the I/O manager reads PendingReturned from Control */
+                                RxContext->CurrentIrpSp->Control &= ~SL_PENDING_RETURNED;
                             }
 
                             InterlockedDecrement((volatile long *)&RxContext->ReferenceCount);
@@ -5878,7 +5903,7 @@ RxOrphanSrvOpens(
         /* Of course, don't forget about NULL-entry */
         if (FcbTable->TableEntryForNull != NULL)
         {
-            Fcb = CONTAINING_RECORD(FcbTable->TableEntryForNull, FCB, FcbTableEntry.HashLinks);
+            Fcb = CONTAINING_RECORD(FcbTable->TableEntryForNull, FCB, FcbTableEntry);
             ASSERT(NodeTypeIsFcb(Fcb));
             RxOrphanSrvOpensForThisFcb(Fcb, ThisVNetRoot, FALSE);
         }
@@ -7593,7 +7618,14 @@ NTAPI
 RxReleaseFileForNtCreateSection(
     PFILE_OBJECT FileObject)
 {
-    UNIMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Fcb->Header.Resource));
+
+    ExReleaseResourceLite(Fcb->Header.Resource);
 }
 
 NTSTATUS
@@ -7602,8 +7634,17 @@ RxReleaseForCcFlush(
     PFILE_OBJECT FileObject,
     PDEVICE_OBJECT DeviceObject)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+    ASSERT(ExIsResourceAcquiredSharedLite(Fcb->Header.PagingIoResource));
+    ASSERT(ExIsResourceAcquiredSharedLite(Fcb->Header.Resource));
+
+    ExReleaseResourceLite(Fcb->Header.PagingIoResource);
+    ExReleaseResourceLite(Fcb->Header.Resource);
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -8306,13 +8347,13 @@ RxTableLookupName(
     LookupString.Buffer = Name->Buffer;
     MaxChar = Name->Length / sizeof(WCHAR);
     /* We'll perform the lookup, path component after another */
-    for (i = 1; i < MaxChar; ++i)
+    for (i = 1; i <= MaxChar; ++i)
     {
         ULONG Hash;
         PRX_PREFIX_ENTRY CurEntry;
 
         /* Don't cut in the middle of a path element */
-        if (Name->Buffer[i] != OBJ_NAME_PATH_SEPARATOR && Name->Buffer[i] != ':')
+        if (i < MaxChar && Name->Buffer[i] != OBJ_NAME_PATH_SEPARATOR && Name->Buffer[i] != ':')
         {
             continue;
         }
@@ -8684,7 +8725,8 @@ RxTrackPagingIoResource(
     _In_ ULONG Line,
     _In_ PCSTR File)
 {
-    UNIMPLEMENTED;
+    /* The paging I/O counterpart of the FCB tracker: a debug aid that records nothing
+     * outside the tracker builds (RDBSS_TRACKER), like RxTrackerUpdateHistory above */
 }
 
 /*

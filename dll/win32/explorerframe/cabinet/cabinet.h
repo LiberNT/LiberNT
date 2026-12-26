@@ -25,10 +25,16 @@
 #endif
 
 #include "bands.h"
+#include "folderopen.h"
+#include "folderpage.h"
 
 #define CABINET_CLASS L"CabinetWClass"
 #define CABINET_MAX_TABS 32
 #define CABINET_MAX_HISTORY 64
+
+class CDetailsJob;
+class CPreviewJob;
+struct CabinetDetails;
 
 class CCabinetWindow;
 
@@ -59,6 +65,12 @@ struct CabinetTab
     IWebBrowser2 *Automation;
     IShellWindows *ShellWindows;
     LONG ShellWindowsCookie;
+    FOLDER_WAIT Wait;
+    CFolderOpen *Opening;
+    PIDLIST_ABSOLUTE OpenPidl;
+    PWSTR OpenText;
+    int OpenHistory;
+    BOOL OpenSelect;
 };
 
 enum class CabinetCommand
@@ -83,6 +95,8 @@ enum class CabinetCommand
     NewTab,
     ViewDetails,
     ViewLarge,
+    MapDrive,
+    DisconnectDrive,
     Count
 };
 
@@ -100,6 +114,7 @@ public:
     ~CCabinetWindow();
 
     HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
+    HRESULT OpenPath(PCWSTR path, BOOL select, int showCmd, PCWSTR readyEvent);
     BOOL TranslateAcceleratorMessage(MSG *msg);
     HWND Hwnd() const { return m_hwnd; }
     PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
@@ -108,7 +123,7 @@ public:
     BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
     BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
     void ActivateReuse();
-    void OnNavigationPending(IExplorerBrowser *browser);
+    HRESULT OnNavigationPending(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnViewCreated(IExplorerBrowser *browser, IShellView *view);
@@ -143,12 +158,26 @@ private:
     int Scale(int value) const;
 
     CabinetTab *ActiveTab() { return m_ActiveTab >= 0 ? &m_Tabs[m_ActiveTab] : NULL; }
-    int AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate);
+    HRESULT Create(PCWSTR readyEvent);
+    void ShowFirst(int showCmd);
+    void ShowPending();
+    int AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate, PCWSTR path = NULL);
     void CloseTab(int index);
     void ActivateTab(int index);
     void PlaceBrowsers();
     void Navigate(PCIDLIST_ABSOLUTE pidl);
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
+    HRESULT BrowseNow(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
+    HRESULT OpenSlowFolder(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl, PCWSTR text, int history);
+    BOOL BrowseHistory(CabinetTab *tab, int target, PCIDLIST_ABSOLUTE pidl);
+    void StopOpening(CabinetTab *tab);
+    BOOL LeaveOpening(CabinetTab *tab);
+    void RetryOpening();
+    void OnFolderOpened(ULONG ticket, CFolderOpen *open);
+    CabinetTab *WaitingTab(ULONG ticket);
+    void OpenDelayPassed();
+    void UpdateFolderPage();
+    PCWSTR WorkingDirectory(CabinetTab *tab, PWSTR directory);
     void BeginShellCall();
     void EndShellCall();
     void RegisterTab(IExplorerBrowser *browser);
@@ -161,7 +190,10 @@ private:
     BOOL RestoreViewState(CabinetTab *tab);
     void SignalReady();
     void Refresh();
+    void RefreshNow();
     void UpdateTitle(CabinetTab *tab);
+    BOOL OpeningName(CabinetTab *tab, PWSTR name, UINT cchName);
+    void ShowOpeningName(CabinetTab *tab);
     void UpdateAddress();
     void NavigateToAddress(LPCWSTR text);
     void EditAddress();
@@ -200,6 +232,13 @@ private:
     void SyncNavigationPane();
     void WatchFolder();
     void UpdateDetails();
+    void ApplyDetails(CabinetDetails *details);
+    void OnDetailsReady(CDetailsJob *job);
+    void OnPreviewReady(CPreviewJob *job);
+    void StartPreview(PCIDLIST_ABSOLUTE pidl, BOOL handler);
+    void CancelPaneJobs();
+    void ShowPreviewLines(PCWSTR lines);
+    SIZE PreviewSize();
     void ShowTabMenu(int index, POINT screen);
     void StartSearch();
     void RunPendingSearch(CabinetTab *tab);
@@ -213,10 +252,7 @@ private:
     static LRESULT CALLBACK StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
     void PaintDropButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowPreviewMessage(UINT id);
-    BOOL ShowPreviewHandler(IShellItem *item, PCWSTR path);
-    BOOL ShowPreviewThumbnail(IShellItem *item);
-    BOOL ShowPreviewImage(PCWSTR path);
-    BOOL ShowPreviewText(PCWSTR path);
+    BOOL ShowPreviewHandler(IShellItem *item, PCWSTR path, IStream *data);
     void SetPreviewBitmap(HBITMAP bitmap);
     void SyncTabs();
     void MoveTab(int from, int to);
@@ -300,6 +336,10 @@ private:
     HFONT m_BodyFont;
     HFONT m_CaptionFont;
     HWND m_DetailsType;
+    CBackgroundJob *m_DetailsJob = NULL;
+    CBackgroundJob *m_PreviewJob = NULL;
+    ULONG m_PaneTicket = 0;
+    PIDLIST_ABSOLUTE m_DetailsPidl = NULL;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
     NavigationPinDropTarget *m_NavigationPinDrop = NULL;
@@ -340,6 +380,9 @@ private:
     HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
+    CFolderPage m_FolderPage;
+    BOOL m_BrowsingReached;
+    ULONG m_OpenTicket;
     BOOL m_InHistoryNavigation;
     BOOL m_FocusViewOnNavigate;
     ULONG m_NavigationDepth;
@@ -354,11 +397,13 @@ private:
     int m_SearchPathCount;
     BOOL m_SearchActive;
     WCHAR m_ReadyEvent[32];
+    int m_ShowPending;
 };
 
 HRESULT CabinetNavigation_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT CabinetViewEvents_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT Cabinet_GetDefaultFolder(PIDLIST_ABSOLUTE *pidl);
 HRESULT ShellFind_StartSearch(HWND hwndView, PCWSTR *rgszPaths, SIZE_T cPaths, PCWSTR pszQuery);
-HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
+HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent,
+                          PCWSTR slowPath, BOOL selectSlow);
 HRESULT Cabinet_OpenWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);

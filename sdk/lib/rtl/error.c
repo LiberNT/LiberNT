@@ -32,7 +32,7 @@ struct error_table
     const DWORD *table;
 };
 
-static const struct error_table error_table[34];
+static const struct error_table error_table[36];
 
 /**************************************************************************
  *           RtlNtStatusToDosErrorNoTeb (NTDLL.@)
@@ -1570,13 +1570,19 @@ static const DWORD table_c000049d[] =
     ERROR_CHILD_PROCESS_BLOCKED
 };
 
+static const DWORD table_c0000513[] =
+{
+    ERROR_SMB1_NOT_AVAILABLE              /* c0000513 (STATUS_SMB1_NOT_AVAILABLE) */
+};
+
 static const DWORD table_c0000604[] =
 {
     ERROR_DYNAMIC_CODE_BLOCKED            /* c0000604 (STATUS_DYNAMIC_CODE_BLOCKED) */
 };
 
-static const DWORD table_c0000716[] =
+static const DWORD table_c0000715[] =
 {
+    ERROR_SYMLINK_CLASS_DISABLED,         /* c0000715 (STATUS_SYMLINK_CLASS_DISABLED) */
     ERROR_INVALID_NAME,
     ERROR_NO_UNICODE_TRANSLATION          /* c0000717 (STATUS_NO_UNICODE_TRANSLATION) */
 };
@@ -1630,6 +1636,20 @@ static const DWORD table_c01c0001[] =
     ERROR_FLT_WCOS_NOT_SUPPORTED               /* c01c0024 (STATUS_FLT_WCOS_NOT_SUPPORTED) */
 };
 C_ASSERT(RTL_NUMBER_OF(table_c01c0001) == 0x24);
+
+static const DWORD table_c05d0000[] =
+{
+    0xc05d0000,                           /* c05d0000 (STATUS_SMB_NO_PREAUTH_INTEGRITY_HASH_OVERLAP) */
+    0xc05d0001,                           /* c05d0001 (STATUS_SMB_BAD_CLUSTER_DIALECT) */
+    ERROR_SMB_GUEST_LOGON_BLOCKED,        /* c05d0002 (STATUS_SMB_GUEST_LOGON_BLOCKED) */
+    0xc05d0002,                           /* c05d0003 (STATUS_SMB_NO_SIGNING_ALGORITHM_OVERLAP) */
+    ERROR_NETWORK_AUTHENTICATION_PROMPT_CANCELED, /* c05d0004 (STATUS_NETWORK_AUTHENTICATION_PROMPT_CANCELED) */
+    ERROR_REMOTE_MAILSLOTS_DEPRECATED,    /* c05d0005 (STATUS_REMOTE_MAILSLOTS_DEPRECATED) */
+    0xc05d0003,                           /* c05d0006 (STATUS_SMB_GUEST_LOGON_BLOCKED_SIGNING_REQUIRED) */
+    0xc05d0004,                           /* c05d0007 (STATUS_SMB_GUEST_ENCRYPTION_NOT_SUPPORTED) */
+    0xc05d0005,                           /* c05d0008 (STATUS_SMB_ENCRYPTION_NOT_SUPPORTED_BY_PEER) */
+    0xc05d0007                            /* c05d0009 (STATUS_SMB_TLS_ACCESS_DENIED) */
+};
 
 static const DWORD table_c01d0001[] =
 {
@@ -1846,8 +1866,9 @@ static const struct error_table error_table[] =
     { 0xc000046d, 0xc000046e, table_c000046d },
     { 0xc0000472, 0xc0000473, table_c0000472 },
     { 0xc000049d, 0xc000049e, table_c000049d },
+    { 0xc0000513, 0xc0000514, table_c0000513 },
     { 0xc0000604, 0xc0000605, table_c0000604 },
-    { 0xc0000716, 0xc0000718, table_c0000716 },
+    { 0xc0000715, 0xc0000718, table_c0000715 },
     { 0xc000a200, 0xc000a205, table_c000a200 },
     { 0xc0020001, 0xc0020064, table_c0020001 },
     { 0xc0030001, 0xc003000d, table_c0030001 },
@@ -1859,5 +1880,6 @@ static const struct error_table error_table[] =
     { 0xc0190001, 0xc0190062, table_c0190001 },
     { 0xc01c0001, 0xc01c0025, table_c01c0001 },
     { 0xc01d0001, 0xc01d0002, table_c01d0001 },
+    { 0xc05d0000, 0xc05d000a, table_c05d0000 },
     { 0, 0, NULL }  /* last entry */
 };

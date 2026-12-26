@@ -319,6 +319,7 @@ list(APPEND SOURCE
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
     ProcessPowerThrottling.c
+    ProfileWait.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
     TransactedFileApis.c
@@ -346,6 +347,27 @@ list(APPEND SOURCE
     WriteFileBadBuffer.c
     WriteFileSeekBack.c
     XState.c
+    UncCopyFileW.c
+    UncCreateFileW.c
+    UncDeleteFileW.c
+    UncDfs.c
+    UncFindFirstFileW.c
+    UncGetFileAttributesW.c
+    UncGetFileInformationByHandle.c
+    UncLargeRequest.c
+    UncLinks.c
+    UncLockFileEx.c
+    UncMoveFileExW.c
+    UncNamedPipe.c
+    UncReadDirectoryChangesW.c
+    UncOtherClient.c
+    UncReadFile.c
+    UncPreviousVersions.c
+    UncRelative.c
+    UncServerCopy.c
+    UncSetFilePointerEx.c
+    UncTwoHandles.c
+    UncWriteFile.c
 )
 
 list(APPEND PCH_SKIP_SOURCE

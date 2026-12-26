@@ -25,6 +25,7 @@ list(APPEND SOURCE
     quicklinks.cpp
     startbutton.cpp
     taskicon.cpp
+    slowprogram.cpp
     startmnu2.cpp
     syspager.cpp
     taskband.cpp

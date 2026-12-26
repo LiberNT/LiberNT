@@ -22,6 +22,7 @@
  */
 
 #include "precomp.h"
+#include "folderchange.h"
 #include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
@@ -439,177 +440,41 @@ CNewMenu::SHELLNEW_ITEM *CNewMenu::FindItemFromIdOffset(UINT IdOffset)
         return NULL;
 }
 
-HRESULT CNewMenu::SelectNewItem(LONG wEventId, UINT uFlags, LPWSTR pszName, BOOL bRename)
-{
-    CComPtr<IShellBrowser> lpSB;
-    CComPtr<IShellView> lpSV;
-    HRESULT hr = E_FAIL;
-    LPITEMIDLIST pidl;
-    PITEMID_CHILD pidlNewItem;
-    DWORD dwSelectFlags;
-
-    dwSelectFlags = SVSI_DESELECTOTHERS | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT;
-    if (bRename)
-        dwSelectFlags |= SVSI_EDIT;
-
-    /* Notify the view object about the new item */
-    SHChangeNotify(wEventId, uFlags | SHCNF_FLUSH, (LPCVOID)pszName, NULL);
-
-    if (!m_pSite)
-        return S_OK;
-
-    /* Get a pointer to the shell view */
-    hr = IUnknown_QueryService(m_pSite, SID_SFolderView, IID_PPV_ARG(IShellView, &lpSV));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return S_OK;
-
-    /* Attempt to get the pidl of the new item */
-    hr = SHILCreateFromPathW(pszName, &pidl, NULL);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    pidlNewItem = ILFindLastID(pidl);
-
-    hr = lpSV->SelectItem(pidlNewItem, dwSelectFlags);
-
-    SHFree(pidl);
-
-    return hr;
-}
-
-// Code is duplicated in CDefaultContextMenu
 HRESULT CNewMenu::CreateNewFolder(LPCMINVOKECOMMANDINFO lpici)
 {
-    WCHAR wszPath[MAX_PATH];
-    WCHAR wszName[MAX_PATH];
-    WCHAR wszNewFolder[25];
-    HRESULT hr;
+    WCHAR wszPath[MAX_PATH], wszNewFolder[25];
+    NEW_FOLDER_ITEM New = { TRUE, TRUE, wszNewFolder };
 
-    /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
+    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath) || !LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
         return E_FAIL;
-
-    /* Create the name of the new directory */
-    if (!PathYetAnotherMakeUniqueName(wszName, wszPath, NULL, wszNewFolder))
-        return E_FAIL;
-
-    /* Create the new directory and show the appropriate dialog in case of error */
-    if (SHCreateDirectory(lpici->hwnd, wszName) != ERROR_SUCCESS)
-        return E_FAIL;
-
-    /* Show and select the new item in the def view */
-    SelectNewItem(SHCNE_MKDIR, SHCNF_PATHW, wszName, TRUE);
-
-    return S_OK;
+    return CreateFolderItem(lpici->hwnd, m_pSite, wszPath, &New);
 }
 
-HRESULT CNewMenu::NewItemByCommand(SHELLNEW_ITEM *pItem, LPCWSTR wszPath)
+HRESULT CNewMenu::NewItemByNonCommand(SHELLNEW_ITEM *pItem, LPCWSTR wszPath)
 {
-    WCHAR wszBuf[MAX_PATH];
-    LPWSTR Ptr, pwszCmd;
-    WCHAR wszTemp[MAX_PATH];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-
-    if (!ExpandEnvironmentStringsW((LPWSTR)pItem->pData, wszBuf, _countof(wszBuf)))
-    {
-        TRACE("ExpandEnvironmentStrings failed\n");
-        return E_FAIL;
-    }
-
-    /* Expand command parameter, FIXME: there can be more modifiers */
-    Ptr = wcsstr(wszBuf, L"%1");
-    if (Ptr)
-    {
-        Ptr[1] = L's';
-        StringCbPrintfW(wszTemp, sizeof(wszTemp), wszBuf, wszPath);
-        pwszCmd = wszTemp;
-    }
-    else
-    {
-        pwszCmd = wszBuf;
-    }
-
-    /* Create process */
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    if (CreateProcessW(NULL, pwszCmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-    {
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-        return S_OK;
-    }
-    else
-    {
-        ERR("Failed to create process\n");
-        return E_FAIL;
-    }
-}
-
-HRESULT CNewMenu::NewItemByNonCommand(SHELLNEW_ITEM *pItem, LPWSTR wszName,
-                                      DWORD cchNameMax, LPCWSTR wszPath)
-{
-    BOOL bSuccess = TRUE;
-
+    NEW_FOLDER_ITEM New = { FALSE, pItem != m_pLinkItem };
     CStringW strNewItem;
+
     strNewItem.Format(IDS_NEWITEMFORMAT, pItem->pwszDesc);
     strNewItem += pItem->pwszExt;
-
-    /* Create the name of the new file */
-    if (!PathYetAnotherMakeUniqueName(wszName, wszPath, NULL, strNewItem))
-        return E_FAIL;
-
-    /* Create new file */
-    HANDLE hFile = CreateFileW(wszName, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hFile != INVALID_HANDLE_VALUE)
+    New.Name = strNewItem;
+    if (pItem->Type == SHELLNEW_TYPE_DATA)
     {
-        if (pItem->Type == SHELLNEW_TYPE_DATA)
-        {
-            /* Write a content */
-            DWORD cbWritten;
-            WriteFile(hFile, pItem->pData, pItem->cbData, &cbWritten, NULL);
-        }
-
-        /* Close file now */
-        CloseHandle(hFile);
+        New.Data = pItem->pData;
+        New.Size = pItem->cbData;
     }
-    else
-    {
-        bSuccess = FALSE;
-    }
-
     if (pItem->Type == SHELLNEW_TYPE_FILENAME)
-    {
-        /* Copy file */
-        if (!CopyFileW((LPWSTR)pItem->pData, wszName, FALSE))
-            ERR("Copy file failed: %ls\n", (LPWSTR)pItem->pData);
-    }
-
-    /* Show message if we failed */
-    if (bSuccess)
-    {
-        TRACE("Notifying fs %s\n", debugstr_w(wszName));
-        SelectNewItem(SHCNE_CREATE, SHCNF_PATHW, wszName, pItem != m_pLinkItem);
-    }
-    else
-    {
-        CStringW Caption(MAKEINTRESOURCEW(IDS_CREATEFILE_CAPTION));
-        CStringW Message(MAKEINTRESOURCEW(IDS_CREATEFILE_DENIED));
-        Message.FormatMessage(Message.GetString(), wszName);
-        MessageBoxW(0, Message, Caption, MB_ICONEXCLAMATION | MB_OK);
-    }
-
+        New.Template = (LPCWSTR)pItem->pData;
+    if (pItem == m_pLinkItem)
+        New.Command = (LPCWSTR)pItem->pData;
+    CreateFolderItem(NULL, m_pSite, wszPath, &New);
     return S_OK;
 }
 
 HRESULT CNewMenu::CreateNewItem(SHELLNEW_ITEM *pItem, LPCMINVOKECOMMANDINFO lpcmi)
 {
     HRESULT hr;
-    WCHAR wszPath[MAX_PATH], wszName[MAX_PATH];
+    WCHAR wszPath[MAX_PATH];
 
     /* Get folder path */
     hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
@@ -617,22 +482,18 @@ HRESULT CNewMenu::CreateNewItem(SHELLNEW_ITEM *pItem, LPCMINVOKECOMMANDINFO lpcm
         return hr;
 
     if (pItem == m_pLinkItem)
-    {
-        NewItemByNonCommand(pItem, wszName, _countof(wszName), wszPath);
-        NewItemByCommand(pItem, wszName);
-        return S_OK;
-    }
+        return NewItemByNonCommand(pItem, wszPath);
 
     switch (pItem->Type)
     {
         case SHELLNEW_TYPE_COMMAND:
-            NewItemByCommand(pItem, wszPath);
+            RunNewItemCommand((LPCWSTR)pItem->pData, wszPath);
             break;
 
         case SHELLNEW_TYPE_DATA:
         case SHELLNEW_TYPE_FILENAME:
         case SHELLNEW_TYPE_NULLFILE:
-            NewItemByNonCommand(pItem, wszName, _countof(wszName), wszPath);
+            NewItemByNonCommand(pItem, wszPath);
             break;
 
         case SHELLNEW_TYPE_INVALID:

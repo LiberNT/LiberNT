@@ -15,11 +15,17 @@
 #include <shldisp.h>
 #include <wincodec.h>
 #include <windowsx.h>
+#include <libernt/browseui_undoc.h>
 #include <libernt/dwmframe.h>
+#include <libernt/netfolder.h>
 #include <limits.h>
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
+#include <winnetwk.h>
+
+#define NDEBUG
+#include <debug.h>
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -38,7 +44,12 @@
 #define IDT_CABINET_STATUS 1
 #define IDT_CABINET_SEARCH 2
 #define IDT_CABINET_SELECTION 3
+/* wParam: the ticket, lParam: the CBackgroundJob, which the window releases */
+#define WM_CABINET_DETAILS (WM_APP + 9)
+#define WM_CABINET_PREVIEW (WM_APP + 10)
 #define IDT_CABINET_SELECTION_SIZE 4
+#define IDT_CABINET_OPENING 5
+#define CABINET_OPENING_QUIET_MS 500
 #define CABINET_SELECTION_IDLE_MS 200
 
 HINSTANCE
@@ -197,6 +208,8 @@ CCabinetWindow::CCabinetWindow() :
     m_WindowIcons(),
     m_DetailsIconHandle(NULL),
     m_DetailsBitmap(NULL),
+    m_BrowsingReached(FALSE),
+    m_OpenTicket(0),
     m_InHistoryNavigation(FALSE),
     m_FocusViewOnNavigate(FALSE),
     m_NavigationDepth(0),
@@ -211,6 +224,7 @@ CCabinetWindow::CCabinetWindow() :
 {
     m_SearchQuery[0] = UNICODE_NULL;
     m_ReadyEvent[0] = UNICODE_NULL;
+    m_ShowPending = -1;
     ZeroMemory(m_Images, sizeof(m_Images));
     ZeroMemory(m_NavigationRoots, sizeof(m_NavigationRoots));
     ZeroMemory(m_Tabs, sizeof(m_Tabs));
@@ -643,6 +657,8 @@ CCabinetWindow::ApplyFonts()
     if (tree)
         SendMessageW(tree, WM_SETFONT, (WPARAM)m_IconFont, FALSE);
     ApplyNavigationTitles();
+    if (m_FolderPage.Window())
+        m_FolderPage.SetFonts(m_TitleFont ? m_TitleFont : m_Font, m_Font);
     if (m_TabBand)
         m_TabBand->SetFont(m_Font);
     if (m_AddressBand)
@@ -707,6 +723,8 @@ CCabinetWindow::OnCreate()
     CreateBands();
     InitializeUserFolders();
     CreateNavigationPane();
+    if (m_FolderPage.Create(m_hwnd))
+        m_FolderPage.SetFonts(m_TitleFont ? m_TitleFont : m_Font, m_Font);
     ExtendFrame();
     SendMessageW(m_hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_INITIALIZE, 0), 0);
 }
@@ -1425,22 +1443,74 @@ CreateImageBitmap(PCWSTR path, UINT maxWidth, UINT maxHeight, COLORREF back)
 }
 
 static void
-AddDetailsRow(HWND list, LPCWSTR label, LPCWSTR text)
+DropJob(CBackgroundJob **job)
 {
-    LVFINDINFOW find = { LVFI_STRING };
-    LVITEMW row = { LVIF_TEXT };
+    if (*job)
+    {
+        (*job)->Cancel();
+        (*job)->Release();
+        *job = NULL;
+    }
+}
 
-    find.psz = label;
-    if (!label || !label[0] || !text || !text[0] || ListView_FindItem(list, -1, &find) >= 0)
+struct DetailsRows
+{
+    struct { PWSTR Label, Text; } Rows[48];
+    UINT Count;
+
+    DetailsRows() : Count(0) {}
+    ~DetailsRows()
+    {
+        while (Count)
+        {
+            Count--;
+            CoTaskMemFree(Rows[Count].Label);
+            CoTaskMemFree(Rows[Count].Text);
+        }
+    }
+};
+
+struct CabinetDetails
+{
+    DetailsRows Rows;
+    WCHAR Name[MAX_PATH], Subtitle[MAX_PATH];
+    HICON Icon;
+    HBITMAP Bitmap;
+
+    CabinetDetails() : Icon(NULL), Bitmap(NULL) { Name[0] = Subtitle[0] = UNICODE_NULL; }
+    ~CabinetDetails()
+    {
+        if (Icon)
+            DestroyIcon(Icon);
+        if (Bitmap)
+            DeleteObject(Bitmap);
+    }
+};
+
+static void
+AddDetailsRow(DetailsRows *list, LPCWSTR label, LPCWSTR text)
+{
+    PWSTR newLabel = NULL, newText = NULL;
+
+    if (!label || !label[0] || !text || !text[0] || list->Count == _countof(list->Rows))
         return;
-    row.iItem = ListView_GetItemCount(list);
-    row.pszText = (LPWSTR)label;
-    row.iItem = ListView_InsertItem(list, &row);
-    ListView_SetItemText(list, row.iItem, 1, (LPWSTR)text);
+    for (UINT i = 0; i < list->Count; i++)
+    {
+        if (!StrCmpIW(list->Rows[i].Label, label))
+            return;
+    }
+    if (FAILED(SHStrDupW(label, &newLabel)) || FAILED(SHStrDupW(text, &newText)))
+    {
+        CoTaskMemFree(newLabel);
+        return;
+    }
+    list->Rows[list->Count].Label = newLabel;
+    list->Rows[list->Count].Text = newText;
+    list->Count++;
 }
 
 static void
-AddDetailsKeyRow(HWND list, REFPROPERTYKEY key, LPCWSTR text)
+AddDetailsKeyRow(DetailsRows *list, REFPROPERTYKEY key, LPCWSTR text)
 {
     IPropertyDescription *desc = NULL;
     PWSTR label = NULL;
@@ -1454,7 +1524,7 @@ AddDetailsKeyRow(HWND list, REFPROPERTYKEY key, LPCWSTR text)
 }
 
 static void
-AddImageDetails(HWND list, PCWSTR path)
+AddImageDetails(DetailsRows *list, PCWSTR path)
 {
     IWICImagingFactory *factory = NULL;
     IWICBitmapDecoder *decoder = NULL;
@@ -1507,7 +1577,7 @@ AddImageDetails(HWND list, PCWSTR path)
 }
 
 static void
-AddVersionDetails(HWND list, PCWSTR path)
+AddVersionDetails(DetailsRows *list, PCWSTR path)
 {
     static const struct { LPCWSTR Name; const PROPERTYKEY *Key; } Strings[] =
     {
@@ -1547,7 +1617,7 @@ AddVersionDetails(HWND list, PCWSTR path)
 }
 
 static void
-AddDetailsProperty(HWND list, IShellItem2 *item, IPropertyDescription *desc)
+AddDetailsProperty(DetailsRows *list, IShellItem2 *item, IPropertyDescription *desc)
 {
     PROPERTYKEY key;
     PROPVARIANT value;
@@ -1581,6 +1651,41 @@ DetailsPropertyText(IShellItem2 *item, REFPROPERTYKEY key)
     return text;
 }
 
+/* what the listing said, which asks no server */
+static BOOL
+GetListedSize(IShellItem *item, ULONGLONG *size)
+{
+    const SHCOLUMNID column = { PKEY_Size.fmtid, PKEY_Size.pid };
+    IParentAndItem *parent = NULL;
+    IShellFolder *folder = NULL;
+    IShellFolder2 *folder2 = NULL;
+    PITEMID_CHILD child = NULL;
+    SFGAOF attributes = 0;
+    VARIANT value;
+    BOOL found = FALSE;
+
+    VariantInit(&value);
+    if (SUCCEEDED(item->QueryInterface(IID_PPV_ARG(IParentAndItem, &parent))) &&
+        SUCCEEDED(parent->GetParentAndItem(NULL, &folder, &child)) &&
+        SUCCEEDED(folder->QueryInterface(IID_PPV_ARG(IShellFolder2, &folder2))) &&
+        item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes) != E_FAIL &&
+        (attributes & (SFGAO_FOLDER | SFGAO_STREAM)) != SFGAO_FOLDER &&
+        folder2->GetDetailsEx(child, &column, &value) == S_OK && value.vt == VT_UI8)
+    {
+        *size = value.ullVal;
+        found = TRUE;
+    }
+    VariantClear(&value);
+    ILFree(child);
+    if (folder2)
+        folder2->Release();
+    if (folder)
+        folder->Release();
+    if (parent)
+        parent->Release();
+    return found;
+}
+
 static BOOL
 GetSelectionItemSize(IShellItem *item, ULONGLONG *size)
 {
@@ -1589,8 +1694,15 @@ GetSelectionItemSize(IShellItem *item, ULONGLONG *size)
     IShellItem2 *item2 = NULL;
     BOOL found = FALSE;
 
+    if (GetListedSize(item, size))
+        return TRUE;
     if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
     {
+        if (LntIsSlowPath(path))
+        {
+            CoTaskMemFree(path);
+            return FALSE;
+        }
         if (GetFileAttributesExW(path, GetFileExInfoStandard, &data) &&
             !(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         {
@@ -1607,8 +1719,8 @@ GetSelectionItemSize(IShellItem *item, ULONGLONG *size)
     return found;
 }
 
-void
-CCabinetWindow::UpdateDetails()
+static void
+GatherDetails(CabinetDetails *details, IShellItem2 *item, BOOL selected, SIZE header)
 {
     static const PROPERTYKEY *Fallback[] =
     {
@@ -1616,152 +1728,241 @@ CCabinetWindow::UpdateDetails()
         &PKEY_FileAttributes, &PKEY_Capacity, &PKEY_FreeSpace, &PKEY_Volume_FileSystem,
         &PKEY_ItemFolderPathDisplay
     };
+    IPropertyDescriptionList *list = NULL;
+    PIDLIST_ABSOLUTE pidl = NULL;
+    UINT count = 0;
+
+    if (SUCCEEDED(SHGetIDListFromObject(item, &pidl)))
+    {
+        details->Icon = JumboIcon(pidl);
+        ILFree(pidl);
+    }
+    if (selected)
+    {
+        PWSTR path = NULL, type;
+        IShellItemImageFactory *factory = NULL;
+
+        if (header.cx > 0 && header.cy > 0 && SUCCEEDED(item->QueryInterface(IID_PPV_ARG(IShellItemImageFactory, &factory))))
+        {
+            if (FAILED(factory->GetImage(header, SIIGBF_THUMBNAILONLY, &details->Bitmap)))
+                details->Bitmap = NULL;
+            factory->Release();
+        }
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+        {
+            AddImageDetails(&details->Rows, path);
+            AddVersionDetails(&details->Rows, path);
+            CoTaskMemFree(path);
+        }
+        type = DetailsPropertyText(item, PKEY_ItemTypeText);
+        if (type)
+        {
+            StringCchCopyW(details->Subtitle, _countof(details->Subtitle), type);
+            CoTaskMemFree(type);
+        }
+    }
+    if (SUCCEEDED(item->GetPropertyDescriptionList(PKEY_PropList_PreviewDetails, IID_PPV_ARG(IPropertyDescriptionList, &list))))
+    {
+        list->GetCount(&count);
+        for (UINT i = 0; i < count; i++)
+        {
+            IPropertyDescription *desc = NULL;
+            if (SUCCEEDED(list->GetAt(i, IID_PPV_ARG(IPropertyDescription, &desc))))
+            {
+                AddDetailsProperty(&details->Rows, item, desc);
+                desc->Release();
+            }
+        }
+        list->Release();
+    }
+    for (UINT i = 0; i < _countof(Fallback); i++)
+    {
+        IPropertyDescription *desc = NULL;
+        if (SUCCEEDED(PSGetPropertyDescription(*Fallback[i], IID_PPV_ARG(IPropertyDescription, &desc))))
+        {
+            AddDetailsProperty(&details->Rows, item, desc);
+            desc->Release();
+        }
+    }
+}
+
+class CDetailsJob : public CBackgroundJob
+{
+public:
+    static CDetailsJob *Start(HWND window, ULONG ticket, PCIDLIST_ABSOLUTE pidl, BOOL selected, SIZE header,
+                              const CabinetDetails &known)
+    {
+        CDetailsJob *job = new CDetailsJob(window, ticket, selected, header);
+
+        if (!job)
+            return NULL;
+        job->m_Pidl = ILClone(pidl);
+        StringCchCopyW(job->Details.Name, _countof(job->Details.Name), known.Name);
+        StringCchCopyW(job->Details.Subtitle, _countof(job->Details.Subtitle), known.Subtitle);
+        if (job->m_Pidl && job->CBackgroundJob::Start())
+            return job;
+        job->Release();
+        return NULL;
+    }
+
+    CabinetDetails Details;
+
+private:
+    CDetailsJob(HWND window, ULONG ticket, BOOL selected, SIZE header) :
+        CBackgroundJob(window, WM_CABINET_DETAILS, ticket), m_Pidl(NULL), m_Selected(selected), m_Header(header) {}
+    ~CDetailsJob() override { ILFree(m_Pidl); }
+    void Run() override
+    {
+        IShellItem2 *item = NULL;
+
+        if (SUCCEEDED(SHCreateItemFromIDList(m_Pidl, IID_PPV_ARG(IShellItem2, &item))))
+        {
+            GatherDetails(&Details, item, m_Selected, m_Header);
+            item->Release();
+        }
+    }
+
+    PIDLIST_ABSOLUTE m_Pidl;
+    BOOL m_Selected;
+    SIZE m_Header;
+};
+
+void
+CCabinetWindow::ApplyDetails(CabinetDetails *details)
+{
+    ListView_DeleteAllItems(m_DetailsList);
+    if (m_DetailsIconHandle)
+        DestroyIcon(m_DetailsIconHandle);
+    if (m_DetailsBitmap)
+        DeleteObject(m_DetailsBitmap);
+    m_DetailsIconHandle = details->Icon;
+    m_DetailsBitmap = details->Bitmap;
+    details->Icon = NULL;
+    details->Bitmap = NULL;
+    for (UINT i = 0; i < details->Rows.Count; i++)
+    {
+        LVITEMW row = { LVIF_TEXT };
+
+        row.iItem = (int)i;
+        row.pszText = details->Rows.Rows[i].Label;
+        row.iItem = ListView_InsertItem(m_DetailsList, &row);
+        ListView_SetItemText(m_DetailsList, row.iItem, 1, details->Rows.Rows[i].Text);
+    }
+    SetWindowTextW(m_DetailsName, details->Name);
+    SetWindowTextW(m_DetailsType, details->Subtitle);
+    InvalidateRect(m_DetailsIcon, NULL, TRUE);
+}
+
+void
+CCabinetWindow::OnDetailsReady(CDetailsJob *job)
+{
+    if (job != m_DetailsJob)
+        return;
+    m_DetailsJob->Release();
+    m_DetailsJob = NULL;
+    ApplyDetails(&job->Details);
+}
+
+void
+CCabinetWindow::UpdateDetails()
+{
     CabinetTab *tab = ActiveTab();
     IShellView *view;
     IFolderView *folderView = NULL;
     IShellItem2 *item = NULL;
-    IPropertyDescriptionList *list = NULL;
     PIDLIST_ABSOLUTE pidl = NULL;
+    CabinetDetails details;
     int selected = 0, total = 0;
-    UINT count = 0;
-    WCHAR name[MAX_PATH] = L"", subtitle[MAX_PATH] = L"", format[64];
+    WCHAR format[64];
+    BOOL same = FALSE;
 
-    ListView_DeleteAllItems(m_DetailsList);
-    if (m_DetailsIconHandle)
-        DestroyIcon(m_DetailsIconHandle);
-    m_DetailsIconHandle = NULL;
-    if (m_DetailsBitmap)
-        DeleteObject(m_DetailsBitmap);
-    m_DetailsBitmap = NULL;
-    if (!m_DetailsPane || !tab || !tab->Pidl)
-        return;
-    view = CurrentView();
-    if (view && SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
+    if (m_DetailsPane && tab && tab->Pidl)
     {
-        folderView->ItemCount(SVGIO_SELECTION, &selected);
-        folderView->ItemCount(SVGIO_ALLVIEW, &total);
-    }
-    if (selected > 1)
-    {
-        ULONGLONG size = m_SelectionSize;
-        BOOL haveSize = m_SelectionSizeReady && m_SelectionSizeCount == selected && m_SelectionSizeHaveSize;
-
-        LoadText(IDS_CAB_SELECTED, format, _countof(format));
-        StringCchPrintfW(name, _countof(name), format, selected);
-        m_DetailsIconHandle = JumboIcon(tab->Pidl);
-        if (haveSize)
+        view = CurrentView();
+        if (view && SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
         {
-            IPropertyDescription *desc = NULL;
-            PWSTR label = NULL;
-            WCHAR text[64];
-            if (SUCCEEDED(PSGetPropertyDescription(PKEY_Size, IID_PPV_ARG(IPropertyDescription, &desc))) &&
-                SUCCEEDED(desc->GetDisplayName(&label)) && StrFormatByteSizeW((LONGLONG)size, text, _countof(text)))
-                AddDetailsRow(m_DetailsList, label, text);
-            CoTaskMemFree(label);
-            if (desc)
-                desc->Release();
+            folderView->ItemCount(SVGIO_SELECTION, &selected);
+            folderView->ItemCount(SVGIO_ALLVIEW, &total);
         }
-    }
-    else
-    {
-        if (selected == 1)
+        if (selected > 1)
         {
-            IShellItemArray *items = NULL;
-            if (SUCCEEDED(folderView->Items(SVGIO_SELECTION, IID_PPV_ARG(IShellItemArray, &items))))
+            BOOL haveSize = m_SelectionSizeReady && m_SelectionSizeCount == selected && m_SelectionSizeHaveSize;
+
+            LoadText(IDS_CAB_SELECTED, format, _countof(format));
+            StringCchPrintfW(details.Name, _countof(details.Name), format, selected);
+            details.Icon = JumboIcon(tab->Pidl);
+            if (haveSize)
             {
-                IShellItem *first = NULL;
-                if (SUCCEEDED(items->GetItemAt(0, &first)))
-                {
-                    first->QueryInterface(IID_PPV_ARG(IShellItem2, &item));
-                    first->Release();
-                }
-                items->Release();
+                WCHAR text[64];
+                if (StrFormatByteSizeW((LONGLONG)m_SelectionSize, text, _countof(text)))
+                    AddDetailsKeyRow(&details.Rows, PKEY_Size, text);
             }
         }
-        else if (total == 1)
-            LoadText(IDS_CAB_ITEM, subtitle, _countof(subtitle));
         else
         {
-            LoadText(IDS_CAB_ITEMS, format, _countof(format));
-            StringCchPrintfW(subtitle, _countof(subtitle), format, total);
-        }
-        if (!item)
-            SHCreateItemFromIDList(tab->Pidl, IID_PPV_ARG(IShellItem2, &item));
-        if (item && SUCCEEDED(SHGetIDListFromObject(item, &pidl)))
-        {
-            PWSTR display = NULL;
-            m_DetailsIconHandle = JumboIcon(pidl);
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)))
+            if (selected == 1)
             {
-                StringCchCopyW(name, _countof(name), display);
-                CoTaskMemFree(display);
-            }
-            ILFree(pidl);
-        }
-        if (item && selected == 1)
-        {
-            PWSTR path = NULL;
-            IShellItemImageFactory *factory = NULL;
-            RECT header;
-            GetClientRect(m_DetailsIcon, &header);
-            if (header.right > 0 && header.bottom > 0 &&
-                SUCCEEDED(item->QueryInterface(IID_PPV_ARG(IShellItemImageFactory, &factory))))
-            {
-                SIZE size = { header.right, header.bottom };
-                if (FAILED(factory->GetImage(size, SIIGBF_THUMBNAILONLY, &m_DetailsBitmap)))
-                    m_DetailsBitmap = NULL;
-                factory->Release();
-            }
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-            {
-                AddImageDetails(m_DetailsList, path);
-                AddVersionDetails(m_DetailsList, path);
-                CoTaskMemFree(path);
-            }
-        }
-        if (item && selected == 1)
-        {
-            PWSTR type = DetailsPropertyText(item, PKEY_ItemTypeText);
-            if (type)
-            {
-                StringCchCopyW(subtitle, _countof(subtitle), type);
-                CoTaskMemFree(type);
-            }
-        }
-        if (item && SUCCEEDED(item->GetPropertyDescriptionList(PKEY_PropList_PreviewDetails,
-                                                                IID_PPV_ARG(IPropertyDescriptionList, &list))))
-        {
-            list->GetCount(&count);
-            for (UINT i = 0; i < count; i++)
-            {
-                IPropertyDescription *desc = NULL;
-                if (SUCCEEDED(list->GetAt(i, IID_PPV_ARG(IPropertyDescription, &desc))))
+                IShellItemArray *items = NULL;
+                if (SUCCEEDED(folderView->Items(SVGIO_SELECTION, IID_PPV_ARG(IShellItemArray, &items))))
                 {
-                    AddDetailsProperty(m_DetailsList, item, desc);
-                    desc->Release();
+                    IShellItem *first = NULL;
+                    if (SUCCEEDED(items->GetItemAt(0, &first)))
+                    {
+                        first->QueryInterface(IID_PPV_ARG(IShellItem2, &item));
+                        first->Release();
+                    }
+                    items->Release();
                 }
             }
-            list->Release();
-        }
-        for (UINT i = 0; item && i < _countof(Fallback); i++)
-        {
-            IPropertyDescription *desc = NULL;
-            if (SUCCEEDED(PSGetPropertyDescription(*Fallback[i], IID_PPV_ARG(IPropertyDescription, &desc))))
+            else if (total == 1)
+                LoadText(IDS_CAB_ITEM, details.Subtitle, _countof(details.Subtitle));
+            else
             {
-                AddDetailsProperty(m_DetailsList, item, desc);
-                desc->Release();
+                LoadText(IDS_CAB_ITEMS, format, _countof(format));
+                StringCchPrintfW(details.Subtitle, _countof(details.Subtitle), format, total);
             }
+            if (!item)
+                SHCreateItemFromIDList(tab->Pidl, IID_PPV_ARG(IShellItem2, &item));
         }
-        if (item)
-            item->Release();
+        if (folderView)
+            folderView->Release();
+        if (view)
+            view->Release();
     }
-    if (folderView)
-        folderView->Release();
-    if (view)
-        view->Release();
-    SetWindowTextW(m_DetailsName, name);
-    SetWindowTextW(m_DetailsType, subtitle);
-    InvalidateRect(m_DetailsIcon, NULL, TRUE);
+    if (item)
+    {
+        PWSTR display = NULL;
+        RECT client;
+        SIZE header;
+
+        GetClientRect(m_DetailsIcon, &client);
+        header.cx = client.right;
+        header.cy = client.bottom;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)))
+        {
+            StringCchCopyW(details.Name, _countof(details.Name), display);
+            CoTaskMemFree(display);
+        }
+        if (FAILED(SHGetIDListFromObject(item, &pidl)))
+            pidl = NULL;
+        same = pidl && m_DetailsPidl && ILIsEqual(pidl, m_DetailsPidl);
+        if (same && m_DetailsJob)
+        {
+            ILFree(pidl);
+            item->Release();
+            return;
+        }
+        item->Release();
+        DropJob(&m_DetailsJob);
+        if (pidl)
+            m_DetailsJob = CDetailsJob::Start(m_hwnd, ++m_PaneTicket, pidl, selected == 1, header, details);
+    }
+    else
+        DropJob(&m_DetailsJob);
+    FreeIdList(&m_DetailsPidl);
+    m_DetailsPidl = pidl;
+    if (!same)
+        ApplyDetails(&details);
 }
 
 void
@@ -1780,6 +1981,7 @@ CCabinetWindow::SetPane(BOOL details, BOOL preview)
 void
 CCabinetWindow::ClearPreview()
 {
+    DropJob(&m_PreviewJob);
     if (m_PreviewHandler)
     {
         m_PreviewHandler->Unload();
@@ -1825,11 +2027,23 @@ CCabinetWindow::ShowPreviewMessage(UINT id)
     ShowWindow(m_PreviewLabel, m_PreviewPane ? SW_SHOW : SW_HIDE);
 }
 
-BOOL
-CCabinetWindow::ShowPreviewHandler(IShellItem *item, PCWSTR path)
+static BOOL
+FindPreviewHandler(PCWSTR path, CLSID *clsid)
 {
     WCHAR text[64];
     DWORD length = _countof(text);
+    PCWSTR extension = path ? PathFindExtensionW(path) : NULL;
+
+    return extension && extension[0] &&
+           SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, extension,
+                                       L"{8895b1c6-b41f-4c1c-a562-0d564250836f}", text, &length)) &&
+           SUCCEEDED(CLSIDFromString(text, clsid));
+}
+
+/* with data, the handler gets that and never the file */
+BOOL
+CCabinetWindow::ShowPreviewHandler(IShellItem *item, PCWSTR path, IStream *data)
+{
     CLSID clsid;
     IPreviewHandler *handler = NULL;
     IInitializeWithStream *withStream = NULL;
@@ -1837,19 +2051,19 @@ CCabinetWindow::ShowPreviewHandler(IShellItem *item, PCWSTR path)
     IInitializeWithFile *withFile = NULL;
     HRESULT hr = E_NOINTERFACE;
     RECT client;
-    PCWSTR extension = path ? PathFindExtensionW(path) : NULL;
 
-    if (!extension || !extension[0] ||
-        FAILED(AssocQueryStringW(ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION, extension,
-                                 L"{8895b1c6-b41f-4c1c-a562-0d564250836f}", text, &length)) ||
-        FAILED(CLSIDFromString(text, &clsid)) ||
+    if (!FindPreviewHandler(path, &clsid) ||
         FAILED(CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
                                 IID_PPV_ARG(IPreviewHandler, &handler))))
         return FALSE;
     if (SUCCEEDED(handler->QueryInterface(IID_PPV_ARG(IInitializeWithStream, &withStream))))
     {
-        IStream *stream = NULL;
-        hr = SHCreateStreamOnFileEx(path, STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, NULL, &stream);
+        IStream *stream = data;
+        hr = S_OK;
+        if (stream)
+            stream->AddRef();
+        else
+            hr = SHCreateStreamOnFileEx(path, STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, NULL, &stream);
         if (SUCCEEDED(hr))
         {
             hr = withStream->Initialize(stream, STGM_READ);
@@ -1857,12 +2071,12 @@ CCabinetWindow::ShowPreviewHandler(IShellItem *item, PCWSTR path)
         }
         withStream->Release();
     }
-    else if (SUCCEEDED(handler->QueryInterface(IID_PPV_ARG(IInitializeWithItem, &withItem))))
+    else if (!data && SUCCEEDED(handler->QueryInterface(IID_PPV_ARG(IInitializeWithItem, &withItem))))
     {
         hr = withItem->Initialize(item, STGM_READ);
         withItem->Release();
     }
-    else if (SUCCEEDED(handler->QueryInterface(IID_PPV_ARG(IInitializeWithFile, &withFile))))
+    else if (!data && SUCCEEDED(handler->QueryInterface(IID_PPV_ARG(IInitializeWithFile, &withFile))))
     {
         hr = withFile->Initialize(path, STGM_READ);
         withFile->Release();
@@ -1886,44 +2100,36 @@ CCabinetWindow::ShowPreviewHandler(IShellItem *item, PCWSTR path)
     return TRUE;
 }
 
-BOOL
-CCabinetWindow::ShowPreviewThumbnail(IShellItem *item)
+SIZE
+CCabinetWindow::PreviewSize()
 {
-    IShellItemImageFactory *factory = NULL;
     SIZE size;
-    HBITMAP bitmap = NULL;
-    HRESULT hr;
 
     size.cx = max(m_PaneRect.right - m_PaneRect.left - Scale(20), Scale(64));
     size.cy = max(m_PaneRect.bottom - m_PaneRect.top - Scale(20), Scale(64));
-    if (FAILED(item->QueryInterface(IID_PPV_ARG(IShellItemImageFactory, &factory))))
-        return FALSE;
-    hr = factory->GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &bitmap);
-    factory->Release();
-    if (FAILED(hr) || !bitmap)
-        return FALSE;
-    SetPreviewBitmap(bitmap);
-    return TRUE;
+    return size;
 }
 
-BOOL
-CCabinetWindow::ShowPreviewImage(PCWSTR path)
+static HBITMAP
+CreatePreviewBitmap(IShellItem *item, PCWSTR path, SIZE size)
 {
-    HBITMAP bitmap;
+    IShellItemImageFactory *factory = NULL;
+    HBITMAP bitmap = NULL;
 
-    if (!IsImageFile(path))
-        return FALSE;
-    bitmap = CreateImageBitmap(path, (UINT)max(m_PaneRect.right - m_PaneRect.left - Scale(20), Scale(64)),
-                               (UINT)max(m_PaneRect.bottom - m_PaneRect.top - Scale(20), Scale(64)),
-                               GetSysColor(COLOR_WINDOW));
-    if (!bitmap)
-        return FALSE;
-    SetPreviewBitmap(bitmap);
-    return TRUE;
+    if (SUCCEEDED(item->QueryInterface(IID_PPV_ARG(IShellItemImageFactory, &factory))))
+    {
+        if (FAILED(factory->GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &bitmap)))
+            bitmap = NULL;
+        factory->Release();
+    }
+    if (!bitmap && IsImageFile(path))
+        bitmap = CreateImageBitmap(path, (UINT)size.cx, (UINT)size.cy, GetSysColor(COLOR_WINDOW));
+    return bitmap;
 }
 
-BOOL
-CCabinetWindow::ShowPreviewText(PCWSTR path)
+/* the start of a text file, for HeapFree */
+static PWSTR
+ReadPreviewLines(PCWSTR path)
 {
     PERCEIVED type = PERCEIVED_TYPE_UNSPECIFIED;
     PERCEIVEDFLAG flags = 0;
@@ -1937,18 +2143,18 @@ CCabinetWindow::ShowPreviewText(PCWSTR path)
 
     if (!extension || !extension[0] || FAILED(AssocGetPerceivedType(extension, &type, &flags, NULL)) ||
         type != PERCEIVED_TYPE_TEXT)
-        return FALSE;
+        return NULL;
     file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE)
-        return FALSE;
+        return NULL;
     data = (BYTE *)HeapAlloc(GetProcessHeap(), 0, 65536);
     if (!data || !ReadFile(file, data, 65536, &read, NULL))
     {
         CloseHandle(file);
         if (data)
             HeapFree(GetProcessHeap(), 0, data);
-        return FALSE;
+        return NULL;
     }
     CloseHandle(file);
     if (read >= 2 && data[0] == 0xFF && data[1] == 0xFE)
@@ -1977,12 +2183,12 @@ CCabinetWindow::ShowPreviewText(PCWSTR path)
     }
     HeapFree(GetProcessHeap(), 0, data);
     if (!text)
-        return FALSE;
+        return NULL;
     lines = (PWSTR)HeapAlloc(GetProcessHeap(), 0, (count * 2 + 1) * sizeof(WCHAR));
     if (!lines)
     {
         HeapFree(GetProcessHeap(), 0, text);
-        return FALSE;
+        return NULL;
     }
     for (int i = 0; i < count && text[i]; i++)
     {
@@ -1992,11 +2198,181 @@ CCabinetWindow::ShowPreviewText(PCWSTR path)
     }
     lines[out] = UNICODE_NULL;
     HeapFree(GetProcessHeap(), 0, text);
-    SetWindowTextW(m_PreviewText, lines);
-    HeapFree(GetProcessHeap(), 0, lines);
-    ShowWindow(m_PreviewText, SW_SHOW);
-    return TRUE;
+    return lines;
 }
+
+void
+CCabinetWindow::ShowPreviewLines(PCWSTR lines)
+{
+    SetWindowTextW(m_PreviewText, lines);
+    ShowWindow(m_PreviewText, SW_SHOW);
+}
+
+class CPreviewJob : public CBackgroundJob
+{
+public:
+    static CPreviewJob *Start(HWND window, ULONG ticket, PCIDLIST_ABSOLUTE pidl, SIZE size, BOOL handler)
+    {
+        CPreviewJob *job = new CPreviewJob(window, ticket, size, handler);
+
+        if (!job)
+            return NULL;
+        job->Pidl = ILClone(pidl);
+        if (job->Pidl && job->CBackgroundJob::Start())
+            return job;
+        job->Release();
+        return NULL;
+    }
+
+    PIDLIST_ABSOLUTE Pidl;
+    IStream *Data;
+    HBITMAP Bitmap;
+    PWSTR Lines;
+    BOOL Local;    /* no other computer keeps the file, so its handler may open it on the thread of the window */
+
+private:
+    enum { MaxData = 32 * 1024 * 1024 };
+
+    CPreviewJob(HWND window, ULONG ticket, SIZE size, BOOL handler) :
+        CBackgroundJob(window, WM_CABINET_PREVIEW, ticket), Pidl(NULL), Data(NULL), Bitmap(NULL), Lines(NULL), Local(FALSE),
+        m_Size(size), m_Handler(handler) {}
+    ~CPreviewJob() override
+    {
+        ILFree(Pidl);
+        if (Data)
+            Data->Release();
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        if (Lines)
+            HeapFree(GetProcessHeap(), 0, Lines);
+    }
+
+    /* the whole file, so that its handler never waits on the thread of the window */
+    IStream *ReadData(PCWSTR path)
+    {
+        IStream *file = NULL, *memory = NULL;
+        STATSTG stat;
+        BYTE buffer[65536];
+        ULONG read = 0;
+        HRESULT hr = SHCreateStreamOnFileEx(path, STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, NULL, &file);
+
+        if (SUCCEEDED(hr) && SUCCEEDED(file->Stat(&stat, STATFLAG_NONAME)) && stat.cbSize.QuadPart <= MaxData)
+            memory = SHCreateMemStream(NULL, 0);
+        while (memory && !IsCancelled() && SUCCEEDED(hr = file->Read(buffer, sizeof(buffer), &read)) && read)
+        {
+            if (FAILED(hr = memory->Write(buffer, read, NULL)))
+                break;
+        }
+        if (memory && SUCCEEDED(hr))
+            hr = memory->Seek({}, STREAM_SEEK_SET, NULL);
+        if (memory && (FAILED(hr) || IsCancelled()))
+        {
+            memory->Release();
+            memory = NULL;
+        }
+        if (file)
+            file->Release();
+        return memory;
+    }
+
+    static BOOL IsLocalFile(PCWSTR path)
+    {
+        HANDLE file = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                  OPEN_EXISTING, 0, NULL);
+        DWORD length = 0, written = 0;
+        PWSTR name = NULL;
+        BOOL local;
+
+        if (file == INVALID_HANDLE_VALUE)
+            return FALSE;
+        length = GetFinalPathNameByHandleW(file, NULL, 0, VOLUME_NAME_DOS);
+        if (length)
+            name = (PWSTR)HeapAlloc(GetProcessHeap(), 0, (length + 1) * sizeof(*name));
+        if (name)
+            written = GetFinalPathNameByHandleW(file, name, length + 1, VOLUME_NAME_DOS);
+        local = written > 5 && written <= length && !wcsncmp(name, L"\\\\?\\", 4) && name[5] == L':' && !LntIsSlowPath(name + 4);
+        HeapFree(GetProcessHeap(), 0, name);
+        CloseHandle(file);
+        return local;
+    }
+
+    void Run() override
+    {
+        IShellItem *item = NULL;
+        PWSTR path = NULL;
+        CLSID clsid;
+
+        if (FAILED(SHCreateItemFromIDList(Pidl, IID_PPV_ARG(IShellItem, &item))))
+            return;
+        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+            path = NULL;
+        if (m_Handler && FindPreviewHandler(path, &clsid))
+        {
+            Data = ReadData(path);
+            Local = !IsCancelled() && IsLocalFile(path);
+        }
+        if (!Data && !Local && !IsCancelled())
+            Bitmap = CreatePreviewBitmap(item, path, m_Size);
+        if (!Data && !Local && !Bitmap && !IsCancelled())
+            Lines = ReadPreviewLines(path);
+        CoTaskMemFree(path);
+        item->Release();
+    }
+
+    SIZE m_Size;
+    BOOL m_Handler;
+};
+
+void
+CCabinetWindow::StartPreview(PCIDLIST_ABSOLUTE pidl, BOOL handler)
+{
+    ASSERT(!m_PreviewJob);
+    m_PreviewJob = CPreviewJob::Start(m_hwnd, ++m_PaneTicket, pidl, PreviewSize(), handler);
+    if (!m_PreviewJob)
+        ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
+}
+
+void
+CCabinetWindow::OnPreviewReady(CPreviewJob *job)
+{
+    IShellItem *item = NULL;
+    PWSTR path = NULL;
+
+    if (job != m_PreviewJob)
+        return;
+    m_PreviewJob->Release();
+    m_PreviewJob = NULL;
+    if (job->Data || job->Local)
+    {
+        if (FAILED(SHGetNameFromIDList(job->Pidl, SIGDN_FILESYSPATH, &path)) ||
+            ((!job->Data || !ShowPreviewHandler(NULL, path, job->Data)) &&
+             (!job->Local || FAILED(SHCreateItemFromIDList(job->Pidl, IID_PPV_ARG(IShellItem, &item))) ||
+              !ShowPreviewHandler(item, path, NULL))))
+            StartPreview(job->Pidl, FALSE);
+        CoTaskMemFree(path);
+        if (item)
+            item->Release();
+    }
+    else if (job->Bitmap)
+    {
+        SetPreviewBitmap(job->Bitmap);
+        job->Bitmap = NULL;
+    }
+    else if (job->Lines)
+        ShowPreviewLines(job->Lines);
+    else
+        ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
+}
+
+void
+CCabinetWindow::CancelPaneJobs()
+{
+    DropJob(&m_DetailsJob);
+    ClearPreview();
+    FreeIdList(&m_DetailsPidl);
+    CBackgroundJob::ReleaseLate(m_hwnd, WM_CABINET_DETAILS, WM_CABINET_PREVIEW);
+}
+
 
 void
 CCabinetWindow::UpdatePreview()
@@ -2008,7 +2384,6 @@ CCabinetWindow::UpdatePreview()
     PIDLIST_ABSOLUTE pidl = NULL;
     DWORD count = 0;
     SFGAOF attributes = 0;
-    PWSTR path = NULL;
 
     if (!m_PreviewPane)
     {
@@ -2052,15 +2427,7 @@ CCabinetWindow::UpdatePreview()
     if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM))
         ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
     else
-    {
-        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-            path = NULL;
-        if (!ShowPreviewHandler(item, path) && !ShowPreviewThumbnail(item) && !ShowPreviewImage(path) &&
-            !ShowPreviewText(path))
-            ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
-        if (path)
-            CoTaskMemFree(path);
-    }
+        StartPreview(pidl, TRUE);
     item->Release();
 }
 
@@ -2320,12 +2687,10 @@ CCabinetWindow::ShowTabMenu(int index, POINT screen)
 }
 
 HRESULT
-CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent)
+CCabinetWindow::Create(PCWSTR readyEvent)
 {
     WNDCLASSEXW wc = { sizeof(wc) };
-    WINDOWPLACEMENT placement = { sizeof(placement) };
-    DWORD size = sizeof(placement);
-    WCHAR name[32], title[64];
+    WCHAR title[64];
 
     if (!GetClassInfoExW(g_hInstance, CABINET_CLASS, &wc))
     {
@@ -2342,6 +2707,18 @@ CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd
     if (!CreateWindowExW(WS_EX_WINDOWEDGE, CABINET_CLASS, title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                          CW_USEDEFAULT, CW_USEDEFAULT, Scale(1000), Scale(680), NULL, NULL, g_hInstance, this))
         return HRESULT_FROM_WIN32(GetLastError());
+    if (readyEvent)
+        StringCchCopyW(m_ReadyEvent, _countof(m_ReadyEvent), readyEvent);
+    return S_OK;
+}
+
+void
+CCabinetWindow::ShowFirst(int showCmd)
+{
+    WINDOWPLACEMENT placement = { sizeof(placement) };
+    DWORD size = sizeof(placement);
+    WCHAR name[32];
+
     StringCchPrintfW(name, _countof(name), L"Placement%u", GetDpiForWindow(m_hwnd));
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Explorer", name, RRF_RT_REG_BINARY, NULL,
                      &placement, &size) == ERROR_SUCCESS && size == sizeof(placement) &&
@@ -2366,8 +2743,48 @@ CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd
                          &size) == ERROR_SUCCESS)
             SetPane(pane == 1, pane == 2);
     }
-    if (readyEvent)
-        StringCchCopyW(m_ReadyEvent, _countof(m_ReadyEvent), readyEvent);
+}
+
+void
+CCabinetWindow::ShowPending()
+{
+    int showCmd = m_ShowPending;
+
+    if (showCmd < 0)
+        return;
+    m_ShowPending = -1;
+    ShowFirst(showCmd);
+}
+
+/* A quick answer shows the window with the folder in it, or no window where the path is a file */
+HRESULT
+CCabinetWindow::OpenPath(PCWSTR path, BOOL select, int showCmd, PCWSTR readyEvent)
+{
+    HRESULT hr = Create(readyEvent);
+
+    if (FAILED(hr))
+        return hr;
+    m_ShowPending = showCmd;
+    if (AddTab(NULL, TRUE, path) < 0)
+    {
+        DestroyWindow(m_hwnd);
+        return E_FAIL;
+    }
+    ActiveTab()->OpenSelect = select;
+    ShowOpeningName(ActiveTab());
+    if (ActiveTab()->Wait.State != FolderWaitQuiet)
+        ShowPending();
+    return S_OK;
+}
+
+HRESULT
+CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent)
+{
+    HRESULT hr = Create(readyEvent);
+
+    if (FAILED(hr))
+        return hr;
+    ShowFirst(showCmd);
     if (AddTab(pidl, TRUE) < 0)
     {
         DestroyWindow(m_hwnd);
@@ -2428,7 +2845,8 @@ CCabinetWindow::WatchFolder()
     m_ChangeNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
                                             SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR |
                                             SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR |
-                                            SHCNE_UPDATEITEM, WM_CABINET_CHANGED, 1, &entry);
+                                            SHCNE_UPDATEITEM | SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED,
+                                            WM_CABINET_CHANGED, 1, &entry);
 }
 
 static BOOL
@@ -2862,7 +3280,7 @@ CCabinetWindow::GlassKey()
 }
 
 int
-CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate)
+CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate, PCWSTR path)
 {
     CabinetTab *tab;
     FOLDERSETTINGS settings = { (UINT)FVM_AUTO, FWF_NOWEBVIEW | FWF_AUTOARRANGE };
@@ -2908,7 +3326,7 @@ CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate)
         m_ActiveTab = index;
     SyncTabs();
     PlaceBrowsers();
-    if (FAILED(BrowseTab(tab, pidl)))
+    if (FAILED(path ? OpenSlowFolder(tab, NULL, path, -1) : BrowseTab(tab, pidl)))
     {
         CloseTab(index);
         return -1;
@@ -2951,6 +3369,7 @@ CCabinetWindow::CloseTab(int index)
         tab->ViewEvents->Release();
         tab->ViewEvents = NULL;
     }
+    LeaveOpening(tab);
     if (tab->Browser)
     {
         IObjectWithSite *withSite;
@@ -3007,6 +3426,7 @@ CCabinetWindow::ActivateTab(int index)
     m_ActiveTab = index;
     SyncTabs();
     PlaceBrowsers();
+    UpdateFolderPage();
     UpdateTitle(ActiveTab());
     UpdateAddress();
     UpdateStatus();
@@ -3030,6 +3450,8 @@ CCabinetWindow::PlaceBrowsers()
         if (m_Tabs[i].Browser)
             m_Tabs[i].Browser->SetRect(NULL, i == m_ActiveTab ? m_ViewRect : empty);
     }
+    if (m_FolderPage.Window())
+        m_FolderPage.Place(m_ViewRect);
 }
 
 IShellView *
@@ -3198,12 +3620,250 @@ CCabinetWindow::RevokeTab(CabinetTab *tab)
 HRESULT
 CCabinetWindow::BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl)
 {
+    if (FolderIsSlow(pidl))
+        return OpenSlowFolder(tab, pidl, NULL, -1);
+    LeaveOpening(tab);
+    return BrowseNow(tab, pidl);
+}
+
+CabinetTab *
+CCabinetWindow::WaitingTab(ULONG ticket)
+{
+    for (int i = 0; i < m_TabCount; i++)
+    {
+        if (FolderWaitCurrent(&m_Tabs[i].Wait, ticket))
+            return &m_Tabs[i];
+    }
+    return NULL;
+}
+
+HRESULT
+CCabinetWindow::OpenSlowFolder(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl, PCWSTR text, int history)
+{
+    PIDLIST_ABSOLUTE target = pidl ? ILClone(pidl) : NULL;
+    PWSTR address = NULL;
+    ULONG ticket;
+
+    if (text)
+        SHStrDupW(text, &address);
+    LeaveOpening(tab);
+    if (!target && !address)
+        return E_OUTOFMEMORY;
+    tab->Wait.Ticket = m_OpenTicket;
+    ticket = m_OpenTicket = FolderWaitBegin(&tab->Wait);
+    tab->OpenPidl = target;
+    tab->OpenText = address;
+    tab->OpenHistory = history;
+    tab->Opening = CFolderOpen::Start(m_hwnd, ticket, target, address);
+    if (!tab->Opening)
+        FolderWaitAnswer(&tab->Wait, ticket, ERROR_NOT_ENOUGH_MEMORY);
+    else
+        SetTimer(m_hwnd, IDT_CABINET_OPENING, CABINET_OPENING_QUIET_MS, NULL);
+    ShowOpeningName(tab);
+    SignalReady();
+    UpdateFolderPage();
+    UpdateCommands();
+    return S_OK;
+}
+
+void
+CCabinetWindow::OpenDelayPassed()
+{
+    KillTimer(m_hwnd, IDT_CABINET_OPENING);
+    for (int i = 0; i < m_TabCount; i++)
+        FolderWaitDelayPassed(&m_Tabs[i].Wait, m_Tabs[i].Wait.Ticket);
+    UpdateFolderPage();
+    ShowPending();
+}
+
+void
+CCabinetWindow::StopOpening(CabinetTab *tab)
+{
+    if (!FolderWaitStop(&tab->Wait))
+        return;
+    tab->Opening->Cancel();
+    tab->Opening->Release();
+    tab->Opening = NULL;
+    UpdateFolderPage();
+    UpdateCommands();
+}
+
+/* TRUE where a page was in the place of the folder */
+BOOL
+CCabinetWindow::LeaveOpening(CabinetTab *tab)
+{
+    BOOL page = tab->Wait.State != FolderWaitIdle;
+
+    FolderWaitLeave(&tab->Wait);
+    if (tab->Opening)
+    {
+        tab->Opening->Cancel();
+        tab->Opening->Release();
+        tab->Opening = NULL;
+    }
+    FreeIdList(&tab->OpenPidl);
+    CoTaskMemFree(tab->OpenText);
+    tab->OpenText = NULL;
+    tab->OpenSelect = FALSE;
+    if (page)
+    {
+        UpdateFolderPage();
+        UpdateCommands();
+    }
+    return page;
+}
+
+void
+CCabinetWindow::RetryOpening()
+{
+    CabinetTab *tab = ActiveTab();
+    PIDLIST_ABSOLUTE pidl;
+    PWSTR text = NULL;
+    BOOL select;
+
+    if (!tab || (!tab->OpenPidl && !tab->OpenText))
+        return;
+    select = tab->OpenSelect;
+    pidl = tab->OpenPidl ? ILClone(tab->OpenPidl) : NULL;
+    if (tab->OpenText)
+        SHStrDupW(tab->OpenText, &text);
+    OpenSlowFolder(tab, pidl, text, tab->OpenHistory);
+    tab->OpenSelect = select;
+    ShowOpeningName(tab);
+    m_FolderPage.Focus();
+    ILFree(pidl);
+    CoTaskMemFree(text);
+}
+
+void
+CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
+{
+    CabinetTab *tab = WaitingTab(ticket);
+    PIDLIST_ABSOLUTE pidl;
+    PWSTR text;
+    WCHAR directory[MAX_PATH];
+    BOOL select;
+    int history;
+
+    if (!tab)
+        return;
+    if (FolderWaitAnswer(&tab->Wait, ticket, open->Error()) == FolderWaitShowError)
+    {
+        tab->Opening->Release();
+        tab->Opening = NULL;
+        UpdateFolderPage();
+        UpdateCommands();
+        ShowPending();
+        if (tab == ActiveTab() && GetActiveWindow() == m_hwnd && GetFocus() == m_FolderPage.Window())
+            m_FolderPage.Focus();
+        return;
+    }
+    history = tab->OpenHistory;
+    select = tab->OpenSelect;
+    pidl = ILClone(open->Location());
+    text = tab->OpenText;
+    tab->OpenText = NULL;
+    LeaveOpening(tab);
+    UpdateFolderPage();
+    if (select && ILRemoveLastID(pidl))
+    {
+        FreeViewState(&tab->PendingView);
+        tab->PendingView.Focus = ILClone(open->Location());
+        ShowPending();
+        BrowseNow(tab, pidl);
+    }
+    else if (!open->IsFolder())
+    {
+        m_AddressBand->EndEdit();
+        FocusView();
+        ShellExecuteW(m_hwnd, NULL, text, NULL, WorkingDirectory(tab, directory), SW_SHOWNORMAL);
+        if (!tab->Pidl)
+            CloseTab((int)(tab - m_Tabs));
+    }
+    else if (history >= 0 && history < tab->HistoryCount)
+    {
+        BrowseHistory(tab, history, pidl);
+    }
+    else if (tab->Pidl && ILIsEqual(tab->Pidl, pidl))
+    {
+        RefreshNow();
+        if (tab == ActiveTab() && (m_FocusViewOnNavigate || GetFocus() == m_FolderPage.Window()))
+        {
+            m_FocusViewOnNavigate = FALSE;
+            FocusView();
+        }
+    }
+    else
+    {
+        ShowPending();
+        BrowseNow(tab, pidl);
+    }
+    ILFree(pidl);
+    CoTaskMemFree(text);
+}
+
+/* FALSE where the tab opens nothing in the background */
+BOOL
+CCabinetWindow::OpeningName(CabinetTab *tab, PWSTR name, UINT cchName)
+{
+    PWSTR text = NULL;
+
+    name[0] = UNICODE_NULL;
+    if (tab->OpenText)
+        SHStrDupW(tab->OpenText, &text);
+    else if (tab->OpenPidl)
+        SHGetNameFromIDList(tab->OpenPidl, SIGDN_DESKTOPABSOLUTEEDITING, &text);
+    if (text && tab->OpenSelect)
+        PathRemoveFileSpecW(text);
+    if (text)
+        StringCchCopyW(name, cchName, text);
+    CoTaskMemFree(text);
+    return name[0] != UNICODE_NULL;
+}
+
+/* a tab that shows no folder yet says where it goes */
+void
+CCabinetWindow::ShowOpeningName(CabinetTab *tab)
+{
+    if (tab->Pidl)
+        return;
+    UpdateTitle(tab);
+    if (tab == ActiveTab())
+        UpdateAddress();
+    SyncTabs();
+}
+
+void
+CCabinetWindow::UpdateFolderPage()
+{
+    CabinetTab *tab = ActiveTab();
+    WCHAR server[MAX_PATH];
+
+    if (!m_FolderPage.Window())
+        return;
+    if (!tab || tab->Wait.State == FolderWaitIdle || tab->Wait.State == FolderWaitQuiet)
+    {
+        m_FolderPage.Hide();
+        return;
+    }
+    OpeningName(tab, server, _countof(server));
+    if (tab->Wait.State == FolderWaitSpinner && PathIsUNCW(server))
+        server[2 + wcscspn(server + 2, L"\\")] = UNICODE_NULL;
+    m_FolderPage.Show(tab->Wait.State, server, tab->Wait.Error);
+}
+
+HRESULT
+CCabinetWindow::BrowseNow(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl)
+{
+    BOOL reached = m_BrowsingReached;
     HRESULT hr;
 
     if (tab == ActiveTab())
         m_ViewWheelDelta = 0;
     m_NavigationDepth++;
+    m_BrowsingReached = TRUE;
     hr = tab->Browser->BrowseToIDList(pidl, SBSP_ABSOLUTE);
+    m_BrowsingReached = reached;
     m_NavigationDepth--;
     if (!m_NavigationDepth && m_ClosePending && m_hwnd)
     {
@@ -3221,21 +3881,41 @@ CCabinetWindow::NavigateHistory(int delta)
 
     if (!tab)
         return;
+    if (delta < 0 && tab->Pidl && LeaveOpening(tab))
+    {
+        UpdateAddress();
+        FocusView();
+        return;
+    }
     target = tab->HistoryIndex + delta;
     if (target < 0 || target >= tab->HistoryCount)
         return;
+    if (FolderIsSlow(tab->History[target]))
+        OpenSlowFolder(tab, tab->History[target], NULL, target);
+    else
+        BrowseHistory(tab, target, tab->History[target]);
+}
+
+BOOL
+CCabinetWindow::BrowseHistory(CabinetTab *tab, int target, PCIDLIST_ABSOLUTE pidl)
+{
+    BOOL browsed;
+
+    LeaveOpening(tab);
     FreeViewState(&tab->PendingView);
     if (tab->HistoryView[target].Focus)
         tab->PendingView.Focus = ILClone(tab->HistoryView[target].Focus);
     tab->PendingView.Scroll = tab->HistoryView[target].Scroll;
     tab->PendingView.HasScroll = tab->HistoryView[target].HasScroll;
     m_InHistoryNavigation = TRUE;
-    if (SUCCEEDED(BrowseTab(tab, tab->History[target])))
+    browsed = SUCCEEDED(BrowseNow(tab, pidl));
+    if (browsed)
         tab->HistoryIndex = target;
     else
         FreeViewState(&tab->PendingView);
     m_InHistoryNavigation = FALSE;
     UpdateCommands();
+    return browsed;
 }
 
 void
@@ -3353,6 +4033,22 @@ void
 CCabinetWindow::Refresh()
 {
     CancelSelectionSize();
+    CabinetTab *tab = ActiveTab();
+
+    if (tab && tab->Wait.State != FolderWaitIdle)
+    {
+        RetryOpening();
+        return;
+    }
+    if (tab && FolderIsSlow(tab->Pidl))
+        OpenSlowFolder(tab, tab->Pidl, NULL, -1);
+    else
+        RefreshNow();
+}
+
+void
+CCabinetWindow::RefreshNow()
+{
     IShellView *view = CurrentView();
 
     if (view)
@@ -3417,9 +4113,23 @@ CCabinetWindow::ActivateReuse()
     }
 }
 
-void
-CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
+HRESULT
+CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl)
 {
+    if (!m_BrowsingReached)
+    {
+        for (int i = 0; i < m_TabCount; i++)
+        {
+            if (m_Tabs[i].Browser != browser)
+                continue;
+            if (FolderIsSlow(pidl))
+            {
+                OpenSlowFolder(&m_Tabs[i], pidl, NULL, -1);
+                return E_ABORT;
+            }
+            LeaveOpening(&m_Tabs[i]);
+        }
+    }
     for (int i = 0; i < m_TabCount; i++)
     {
         if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending != UINT_MAX)
@@ -3429,6 +4139,7 @@ CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
             ++m_Tabs[i].NavigationPending;
         }
     }
+    return S_OK;
 }
 
 void
@@ -4062,18 +4773,40 @@ CCabinetWindow::OnNavigationItem(IShellItem *item, BOOL newTab)
 {
     PIDLIST_ABSOLUTE pidl = NULL, home = NULL, target = NULL;
     PWSTR name = NULL;
+    BOOL slow;
 
     if (FAILED(SHGetIDListFromObject(item, &pidl)))
         return;
-    if (SUCCEEDED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &home, 0, NULL)) && ILIsParent(home, pidl, FALSE) &&
-        SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name)) &&
-        SUCCEEDED(SHParseDisplayName(name, NULL, &target, 0, NULL)))
+    if (SUCCEEDED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &home, 0, NULL)) && ILIsParent(home, pidl, FALSE))
+        item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name);
+    slow = name && LntIsSlowPath(name);
+    if (slow && (m_Styled || !newTab))
+    {
+        if (newTab)
+            AddTab(NULL, FALSE, name);
+        else if (CabinetTab *tab = ActiveTab())
+            OpenSlowFolder(tab, NULL, name, -1);
+    }
+    else if (slow)
+    {
+        EXPLORER_CMDLINE_PARSE_RESULTS results = { name };
+
+        results.dwFlags = SH_EXPLORER_CMDLINE_FLAG_STRING;
+        results.nCmdShow = SW_SHOWNORMAL;
+        SHCreateFromDesktop(&results);
+    }
+    else if (name && SUCCEEDED(SHParseDisplayName(name, NULL, &target, 0, NULL)))
     {
         ILFree(pidl);
         pidl = target;
     }
     CoTaskMemFree(name);
     ILFree(home);
+    if (slow)
+    {
+        ILFree(pidl);
+        return;
+    }
     if (newTab && m_Styled)
         AddTab(pidl, FALSE);
     else if (newTab)
@@ -4089,15 +4822,17 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
     PWSTR name = NULL;
     WCHAR title[MAX_PATH + 32], folder[_countof(tab->Title)];
 
-    if (!tab || !tab->Pidl)
+    if (!tab || (!tab->Pidl && !OpeningName(tab, title, _countof(title))))
         return;
-    if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
+    if (!tab->Pidl)
+        StringCchCopyW(tab->Title, _countof(tab->Title), PathFindFileNameW(title));
+    else if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
         CoTaskMemFree(name);
     }
     StringCchCopyW(folder, _countof(folder), tab->Title);
-    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) &&
+    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) && tab->Pidl &&
         SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
@@ -4121,9 +4856,12 @@ void
 CCabinetWindow::UpdateAddress()
 {
     CabinetTab *tab = ActiveTab();
+    WCHAR name[MAX_PATH] = L"";
 
+    if (tab && !tab->Pidl)
+        OpeningName(tab, name, _countof(name));
     if (m_AddressBand)
-        m_AddressBand->SetLocation(tab ? tab->Pidl : NULL);
+        m_AddressBand->SetLocation(tab ? tab->Pidl : NULL, name);
 }
 
 void
@@ -4131,6 +4869,14 @@ CCabinetWindow::EditAddress()
 {
     if (m_AddressBand)
         m_AddressBand->BeginEdit();
+}
+
+PCWSTR
+CCabinetWindow::WorkingDirectory(CabinetTab *tab, PWSTR directory)
+{
+    if (!tab->Pidl || !SHGetPathFromIDListW(tab->Pidl, directory) || LntIsSlowPath(directory) || !PathIsDirectoryW(directory))
+        return NULL;
+    return directory;
 }
 
 void
@@ -4164,11 +4910,18 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
             return;
         }
     }
+    if (tab && LntIsSlowPath(text))
+    {
+        m_AddressBand->EndEdit();
+        m_FocusViewOnNavigate = TRUE;
+        SetFocus(m_FolderPage.Window());
+        OpenSlowFolder(tab, NULL, text, -1);
+        return;
+    }
     WCHAR directory[MAX_PATH];
-    PCWSTR workingDirectory = NULL;
-    if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, directory) && PathIsDirectoryW(directory))
-        workingDirectory = directory;
-    if (SUCCEEDED(SHParseDisplayName(text, NULL, &pidl, 0, NULL)))
+    PCWSTR workingDirectory = tab ? WorkingDirectory(tab, directory) : NULL;
+    HRESULT parsed = SHParseDisplayName(text, NULL, &pidl, 0, NULL);
+    if (SUCCEEDED(parsed))
     {
         SFGAOF attributes = 0;
         IShellFolder *parent;
@@ -4514,7 +5267,7 @@ CCabinetWindow::CommandEnabled(CabinetCommand command)
     switch (command)
     {
         case CabinetCommand::Back:
-            return tab && tab->HistoryIndex > 0;
+            return tab && (tab->HistoryIndex > 0 || (tab->Pidl && tab->Wait.State != FolderWaitIdle));
         case CabinetCommand::Forward:
             return tab && tab->HistoryIndex + 1 < tab->HistoryCount;
         case CabinetCommand::Up:
@@ -4535,15 +5288,30 @@ CCabinetWindow::CommandEnabled(CabinetCommand command)
         case CabinetCommand::Copy:
         case CabinetCommand::Rename:
         case CabinetCommand::Delete:
+        {
+            SFGAOF attribute = command == CabinetCommand::Cut ? SFGAO_CANMOVE :
+                               command == CabinetCommand::Copy ? SFGAO_CANCOPY :
+                               command == CabinetCommand::Rename ? SFGAO_CANRENAME : SFGAO_CANDELETE;
+            SFGAOF attributes = 0;
+            IShellItemArray *items = NULL;
+
             view = CurrentView();
             if (view && SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
             {
                 folderView->ItemCount(SVGIO_SELECTION, &selected);
+                if ((command == CabinetCommand::Rename ? selected == 1 : selected > 0) &&
+                    SUCCEEDED(folderView->Items(SVGIO_SELECTION, IID_PPV_ARG(IShellItemArray, &items))) && items)
+                {
+                    if (FAILED(items->GetAttributes(SIATTRIBFLAGS_AND, attribute, &attributes)))
+                        attributes = 0;
+                    items->Release();
+                }
                 folderView->Release();
             }
             if (view)
                 view->Release();
-            return command == CabinetCommand::Rename ? selected == 1 : selected > 0;
+            return (attributes & attribute) != 0;
+        }
         case CabinetCommand::Paste:
             return IsClipboardFormatAvailable(CF_HDROP) ||
                    IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_SHELLIDLIST));
@@ -4937,6 +5705,13 @@ CCabinetWindow::ShowMoreMenu()
     ShellFrame::SetMenuGlyph(popup, 3, FALSE, L"arrow_swap_16_regular");
     ShellFrame::SetMenuGlyph(popup, 4, FALSE, L"wrench_16_regular");
     ShellFrame::SetMenuGlyph(popup, 5, FALSE, L"settings_16_regular");
+    AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+    LoadText(IDS_CAB_MAP_DRIVE, text, _countof(text));
+    AppendMenuW(popup, MF_STRING, 6, text);
+    LoadText(IDS_CAB_DISCONNECT_DRIVE, text, _countof(text));
+    AppendMenuW(popup, MF_STRING, 7, text);
+    ShellFrame::SetMenuGlyph(popup, 6, FALSE, L"hard_drive_16_regular");
+    ShellFrame::SetMenuGlyph(popup, 7, FALSE, L"plug_disconnected_16_regular");
     command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
                                m_hwnd, NULL);
     DestroyMenu(popup);
@@ -4980,6 +5755,12 @@ CCabinetWindow::ShowMoreMenu()
             break;
         case 5:
             ShellExecuteW(m_hwnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+            break;
+        case 6:
+            ExecuteCommand(CabinetCommand::MapDrive);
+            break;
+        case 7:
+            ExecuteCommand(CabinetCommand::DisconnectDrive);
             break;
     }
     if (folderView)
@@ -5069,6 +5850,28 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
         case CabinetCommand::Sort: ShowSortMenu(); break;
         case CabinetCommand::View: ShowViewMenu(); break;
         case CabinetCommand::More: ShowMoreMenu(); break;
+        case CabinetCommand::MapDrive:
+        {
+            /* Map Network Drive: the share is offered the current network folder */
+            NETRESOURCEW resource;
+            CONNECTDLGSTRUCTW connect;
+            CabinetTab *tab = ActiveTab();
+            WCHAR path[MAX_PATH];
+
+            ZeroMemory(&resource, sizeof(resource));
+            resource.dwType = RESOURCETYPE_DISK;
+            resource.dwDisplayType = RESOURCEDISPLAYTYPE_SHARE;
+            resource.dwUsage = RESOURCEUSAGE_CONNECTABLE;
+            if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, path) && path[0] == L'\\' && path[1] == L'\\')
+                resource.lpRemoteName = path;
+            ZeroMemory(&connect, sizeof(connect));
+            connect.cbStructure = sizeof(connect);
+            connect.hwndOwner = m_hwnd;
+            connect.lpConnRes = &resource;
+            WNetConnectionDialog1W(&connect);
+            break;
+        }
+        case CabinetCommand::DisconnectDrive: WNetDisconnectDialog(m_hwnd, RESOURCETYPE_DISK); break;
         case CabinetCommand::Details: SetPane(!m_DetailsPane, FALSE); break;
         case CabinetCommand::Preview: SetPane(FALSE, !m_PreviewPane); break;
         case CabinetCommand::Properties:
@@ -5278,6 +6081,13 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
     }
     if (msg->message == WM_KEYDOWN)
     {
+        if (msg->wParam == VK_ESCAPE && ActiveTab() &&
+            (ActiveTab()->Wait.State == FolderWaitQuiet || ActiveTab()->Wait.State == FolderWaitSpinner))
+        {
+            StopOpening(ActiveTab());
+            m_FolderPage.Focus();
+            return TRUE;
+        }
         if (msg->wParam == VK_F5)
         {
             Refresh();
@@ -5707,6 +6517,11 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_NOTIFY:
             return OnNotify((NMHDR *)lParam);
         case WM_COMMAND:
+            if (LOWORD(wParam) == IDC_CABINET_RETRY && HIWORD(wParam) == BN_CLICKED)
+            {
+                RetryOpening();
+                return 0;
+            }
             if (LOWORD(wParam) >= IDC_COMMAND(CabinetCommand::None) &&
                 LOWORD(wParam) < IDC_COMMAND(CabinetCommand::Count) && HIWORD(wParam) == BN_CLICKED)
             {
@@ -5776,8 +6591,25 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CancelSelectionSize();
             SetTimer(m_hwnd, IDT_CABINET_STATUS, 200, NULL);
             return 0;
+        case WM_CABINET_OPENED:
+            OnFolderOpened((ULONG)wParam, static_cast<CFolderOpen *>((CBackgroundJob *)lParam));
+            ((CBackgroundJob *)lParam)->Release();
+            return 0;
+        case WM_CABINET_DETAILS:
+            OnDetailsReady(static_cast<CDetailsJob *>((CBackgroundJob *)lParam));
+            ((CBackgroundJob *)lParam)->Release();
+            return 0;
+        case WM_CABINET_PREVIEW:
+            OnPreviewReady(static_cast<CPreviewJob *>((CBackgroundJob *)lParam));
+            ((CBackgroundJob *)lParam)->Release();
+            return 0;
+        case WM_CABINET_OPENOWNER:
+            return (LRESULT)(WaitingTab((ULONG)wParam) ? m_hwnd : NULL);
         case WM_CABINET_FOCUSVIEW:
-            FocusView();
+            if (m_FolderPage.Window() && IsWindowVisible(m_FolderPage.Window()))
+                m_FolderPage.Focus();
+            else
+                FocusView();
             return 0;
         case WM_CABINET_PINS:
             ReloadNavigationPins();
@@ -5820,6 +6652,11 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 UpdateCommands();
                 UpdateDetails();
                 UpdatePreview();
+                return 0;
+            }
+            if (wParam == IDT_CABINET_OPENING)
+            {
+                OpenDelayPassed();
                 return 0;
             }
             if (wParam == IDT_CABINET_STATUS)
@@ -5919,11 +6756,12 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            CBackgroundJob::ReleaseLate(m_hwnd, WM_CABINET_OPENED, WM_CABINET_OPENED);
+            CancelPaneJobs();
             RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
             CancelSelectionSize();
-            ClearPreview();
             if (m_ChangeNotify)
                 SHChangeNotifyDeregister(m_ChangeNotify);
             m_ChangeNotify = 0;

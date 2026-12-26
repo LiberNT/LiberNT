@@ -2,6 +2,9 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_BrowseQuit(void);
+extern void func_BrowseSlow(void);
+extern void func_DriveReach(void);
 extern void func_WindowPropertyStore(void);
 extern void func_AddCommas(void);
 extern void func_AssocCreateElement(void);
@@ -79,6 +82,10 @@ extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderViewBackgroundEnum(void);
+extern void func_NamespaceTreeSlow(void);
+extern void func_SlowFolderItems(void);
+extern void func_SlowFolderWatch(void);
 extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
@@ -88,6 +95,7 @@ extern void func_LockServer(void);
 extern void func_DesktopNetworkFind(void);
 extern void func_menu(void);
 extern void func_MenuBandEmptyFolder(void);
+extern void func_NetworkFolder(void);
 extern void func_OpenAs_RunDLL(void);
 extern void func_PathIsEqualOrSubFolder(void);
 extern void func_PathIsSlow(void);
@@ -100,6 +108,7 @@ extern void func_ProgramFilesDir(void);
 extern void func_SHGetFolderPathToken(void);
 extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
+extern void func_PreviousVersionsPage(void);
 extern void func_RealShellExecuteEx(void);
 extern void func_ScriptFiles(void);
 extern void func_RegItemDisplayName(void);
@@ -123,6 +132,8 @@ extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
+extern void func_FolderCallsSlow(void);
+extern void func_ShellExecuteSlow(void);
 extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
 extern void func_ShellExecuteUrlExe(void);
@@ -148,10 +159,13 @@ extern void func_ShortcutNames(void);
 extern void func_FolderOpenNewWindow(void);
 extern void func_FolderOpenNewWindowHosts(void);
 extern void func_SHShouldShowWizards(void);
+extern void func_SHStartNetConnectionDialog(void);
 extern void func_SHSimpleIDListFromPath(void);
 extern void func_SHRestricted(void);
 extern void func_SHSetUnreadMailCountW(void);
 extern void func_StrRStr(void);
+extern void func_DirectoryWatcherRename(void);
+extern void func_UncChangeNotify(void);
 extern void func_UsersFilesFolder(void);
 extern void func_DesktopRenameAvailability(void);
 extern void func_StartButtonExplorerMenu(void);
@@ -177,6 +191,9 @@ extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BrowseQuit", func_BrowseQuit },
+    { "BrowseSlow", func_BrowseSlow },
+    { "DriveReach", func_DriveReach },
     { "LargeFileSize", func_LargeFileSize },
     { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
@@ -270,6 +287,10 @@ const struct test winetest_testlist[] =
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderViewBackgroundEnum", func_FolderViewBackgroundEnum },
+    { "NamespaceTreeSlow", func_NamespaceTreeSlow },
+    { "SlowFolderItems", func_SlowFolderItems },
+    { "SlowFolderWatch", func_SlowFolderWatch },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
@@ -279,6 +300,7 @@ const struct test winetest_testlist[] =
     { "DesktopNetworkFind", func_DesktopNetworkFind },
     { "menu", func_menu },
     { "MenuBandEmptyFolder", func_MenuBandEmptyFolder },
+    { "NetworkFolder", func_NetworkFolder },
     //{ "OpenAs_RunDLL", func_OpenAs_RunDLL }, // Test hangs on Win 2003
     { "PathIsEqualOrSubFolder", func_PathIsEqualOrSubFolder },
     { "PathIsSlow", func_PathIsSlow },
@@ -291,6 +313,7 @@ const struct test winetest_testlist[] =
     { "SHGetFolderPathToken", func_SHGetFolderPathToken },
     { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
+    { "PreviousVersionsPage", func_PreviousVersionsPage },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
     { "ScriptFiles", func_ScriptFiles },
     { "RegItemDisplayName", func_RegItemDisplayName },
@@ -314,6 +337,8 @@ const struct test winetest_testlist[] =
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
+    { "FolderCallsSlow", func_FolderCallsSlow },
+    { "ShellExecuteSlow", func_ShellExecuteSlow },
     { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },
     { "ShellExecuteUrlExe", func_ShellExecuteUrlExe },
@@ -340,10 +365,13 @@ const struct test winetest_testlist[] =
     { "FolderOpenNewWindow", func_FolderOpenNewWindow },
     { "FolderOpenNewWindowHosts", func_FolderOpenNewWindowHosts },
     { "SHShouldShowWizards", func_SHShouldShowWizards },
+    { "SHStartNetConnectionDialog", func_SHStartNetConnectionDialog },
     { "SHSimpleIDListFromPath", func_SHSimpleIDListFromPath },
     { "SHRestricted", func_SHRestricted },
     { "SHSetUnreadMailCountW", func_SHSetUnreadMailCountW },
     { "StrRStr", func_StrRStr },
+    { "DirectoryWatcherRename", func_DirectoryWatcherRename },
+    { "UncChangeNotify", func_UncChangeNotify },
     { "UsersFilesFolder", func_UsersFilesFolder },
     { "DesktopRenameAvailability", func_DesktopRenameAvailability },
 

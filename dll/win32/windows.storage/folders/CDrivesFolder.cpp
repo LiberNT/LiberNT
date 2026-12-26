@@ -24,6 +24,7 @@
 #include <precomp.h>
 #include <propkey.h>
 #include <process.h>
+#include "../drivestate.h"
 
 EXTERN_C HRESULT CFSPropertyStoreFactory_CreateInstance(PCIDLIST_ABSOLUTE pidlFolder, IShellFolder2 *psf,
                                                         PCUITEMID_CHILD pidl, PCWSTR pszPath, REFIID riid, void **ppv);
@@ -276,7 +277,8 @@ static UINT SHELL_GetAutoRunInfPath(PCWSTR DrvPath, PWSTR AriPath, BOOL ForInvok
         return 0;
     if (!ForInvoke && IsFloppyDrive(DrvPath))
         return 0; // Don't read label nor icon from floppy
-    if (GetCachedDriveType(DrvNum) <= DRIVE_NO_ROOT_DIR)
+    UINT Type = GetCachedDriveType(DrvNum);
+    if (Type <= DRIVE_NO_ROOT_DIR || (!ForInvoke && Type == DRIVE_REMOTE))
         return 0;
     return wsprintfW(AriPath, L"%c:\\autorun.inf", DrvPath[0]);
 }
@@ -448,7 +450,7 @@ HRESULT CALLBACK DrivesContextMenuCallback(IShellFolder *psf,
         return E_FAIL;
     }
     UINT nDriveType = GetCachedDriveType(szDrive);
-    if (!GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, &dwFlags, NULL, 0))
+    if (nDriveType == DRIVE_REMOTE || !GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, &dwFlags, NULL, 0))
     {
         if (nDriveType >= DRIVE_REMOTE)
             dwFlags = FILE_READ_ONLY_VOLUME;
@@ -659,8 +661,25 @@ static inline HRESULT GetRawDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cc
     return HResultFromWin32(GetLastError());
 }
 
+/* "share (\\\\server)", without asking the server */
+static HRESULT GetRemoteDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cchMax)
+{
+    WCHAR Letter[] = { DrivePath[0], L':', UNICODE_NULL }, Remote[MAX_PATH];
+    DWORD Length = _countof(Remote);
+
+    if (WNetGetConnectionW(Letter, Remote, &Length) != NO_ERROR)
+        return S_FALSE;
+    PWSTR Share = PathIsUNCServerShareW(Remote) ? StrChrW(Remote + 2, L'\\') : NULL;
+    if (!Share)
+        return StringCchCopyW(szLabel, cchMax, Remote);
+    *Share++ = UNICODE_NULL;
+    return StringCchPrintfW(szLabel, cchMax, L"%s (%s)", Share, Remote);
+}
+
 static HRESULT GetDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cchMax)
 {
+    if (GetCachedDriveType(DrivePath) == DRIVE_REMOTE)
+        return GetRemoteDriveLabel(DrivePath, szLabel, cchMax);
     HRESULT hr = getLabelForDriveFromAutoRun(DrivePath, szLabel, cchMax);
     return hr == S_OK ? S_OK : GetRawDriveLabel(DrivePath, szLabel, cchMax);
 }
@@ -1218,24 +1237,16 @@ HRESULT WINAPI CDrivesFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1
         case IDS_SHV_COLUMN_DISK_CAPACITY:
         case IDS_SHV_COLUMN_DISK_AVAILABLE:
         {
-            ULARGE_INTEGER Drive1Available, Drive1Total, Drive2Available, Drive2Total;
-            BOOL bValid1 = FALSE, bValid2 = FALSE;
-
-            if (GetVolumeInformationA(pszDrive1, NULL, 0, NULL, NULL, NULL, NULL, 0))
-                bValid1 = GetDiskFreeSpaceExA(pszDrive1, &Drive1Available, &Drive1Total, NULL);
-            else
-                Drive1Available.QuadPart = Drive1Total.QuadPart = 0;
-
-            if (GetVolumeInformationA(pszDrive2, NULL, 0, NULL, NULL, NULL, NULL, 0))
-                bValid2 = GetDiskFreeSpaceExA(pszDrive2, &Drive2Available, &Drive2Total, NULL);
-            else
-                Drive2Available.QuadPart = Drive2Total.QuadPart = 0;
+            WCHAR szPath1[8], szPath2[8];
+            DRIVE_STATE State1 = {}, State2 = {};
+            BOOL bValid1 = GetDrivePath(pidl1, szPath1) >= 0 && ShellGetDriveState(szPath1, &State1);
+            BOOL bValid2 = GetDrivePath(pidl2, szPath2) >= 0 && ShellGetDriveState(szPath2, &State2);
 
             LARGE_INTEGER Diff;
             if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_DISK_CAPACITY) /* Size */
-                Diff.QuadPart = Drive1Total.QuadPart - Drive2Total.QuadPart;
+                Diff.QuadPart = State1.TotalBytes - State2.TotalBytes;
             else /* Size available */
-                Diff.QuadPart = Drive1Available.QuadPart - Drive2Available.QuadPart;
+                Diff.QuadPart = State1.FreeBytes - State2.FreeBytes;
 
             if (bValid1 != bValid2)
                 hres = MAKE_COMPARE_HRESULT((int)!bValid1 - (int)!bValid2);
@@ -1680,6 +1691,19 @@ HRESULT WINAPI CDrivesFolder::GetDetailsEx(PCUITEMID_CHILD pidl, const SHCOLUMNI
             }
         }
     }
+    const bool Capacity = IsEqualPropertyKey(*pscid, PKEY_Capacity);
+    if (Capacity || IsEqualPropertyKey(*pscid, PKEY_FreeSpace))
+    {
+        WCHAR szDrive[8];
+        DRIVE_STATE State;
+
+        VariantInit(pv);
+        if (pCLSID || GetDrivePath(pidl, szDrive) < 0 || !ShellGetDriveState(szDrive, &State))
+            return S_FALSE;
+        V_VT(pv) = VT_UI8;
+        V_UI8(pv) = Capacity ? State.TotalBytes : State.FreeBytes;
+        return S_OK;
+    }
     if (pCLSID)
         return m_regFolder->GetDetailsEx(pidl, pscid, pv);
     return SH32_GetDetailsOfPKeyAsVariant(this, pidl, pscid, pv, FALSE);
@@ -1736,7 +1760,7 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
     }
     else
     {
-        ULARGE_INTEGER ulTotalBytes, ulFreeBytes;
+        DRIVE_STATE State;
         WCHAR szDrive[8];
         INT8 DriveNum = GetDrivePath(pidl, szDrive);
         UINT DriveType = GetCachedDriveType(DriveNum);
@@ -1760,21 +1784,19 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
             case IDS_SHV_COLUMN_DISK_AVAILABLE:
                 psd->str.cStr[0] = 0x00;
                 psd->str.uType = STRRET_CSTR;
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, NULL, 0))
+                if (ShellGetDriveState(szDrive, &State))
                 {
-                    GetDiskFreeSpaceExW(szDrive, &ulFreeBytes, &ulTotalBytes, NULL);
                     if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_DISK_CAPACITY)
-                        StrFormatByteSize64A(ulTotalBytes.QuadPart, psd->str.cStr, MAX_PATH);
+                        StrFormatByteSize64A(State.TotalBytes, psd->str.cStr, MAX_PATH);
                     else
-                        StrFormatByteSize64A(ulFreeBytes.QuadPart, psd->str.cStr, MAX_PATH);
+                        StrFormatByteSize64A(State.FreeBytes, psd->str.cStr, MAX_PATH);
                 }
                 hr = S_OK;
                 break;
             case IDS_SHV_COLUMN_FILESYSTEM:
             {
-                WCHAR szFileSystem[MAX_PATH];
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, szFileSystem, _countof(szFileSystem)))
-                    hr = SHSetStrRet(&psd->str, szFileSystem);
+                if (ShellGetDriveState(szDrive, &State))
+                    hr = SHSetStrRet(&psd->str, State.FileSystem);
                 else
                     hr = SHSetStrRetEmpty(&psd->str);
                 break;
@@ -1790,19 +1812,18 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
             {
                 WCHAR szText[MAX_PATH], szFree[64], szTotal[64], szFormat[64];
                 szText[0] = UNICODE_NULL;
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, NULL, 0) &&
-                    GetDiskFreeSpaceExW(szDrive, &ulFreeBytes, &ulTotalBytes, NULL) && ulTotalBytes.QuadPart)
+                if (ShellGetDriveState(szDrive, &State) && State.TotalBytes)
                 {
                     if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_PERCENTFULL)
                     {
-                        ULONGLONG Used = ulTotalBytes.QuadPart - min(ulFreeBytes.QuadPart, ulTotalBytes.QuadPart);
+                        ULONGLONG Used = State.TotalBytes - min(State.FreeBytes, State.TotalBytes);
                         StringCchPrintfW(szText, _countof(szText), L"\x200E%u%%",
-                                         (UINT)((Used * 100 + ulTotalBytes.QuadPart / 2) / ulTotalBytes.QuadPart));
+                                         (UINT)((Used * 100 + State.TotalBytes / 2) / State.TotalBytes));
                     }
                     else if (LoadStringW(shell32_hInstance, IDS_COMPUTER_FREE_SPACE, szFormat, _countof(szFormat)))
                     {
-                        StrFormatByteSizeW(ulFreeBytes.QuadPart, szFree, _countof(szFree));
-                        StrFormatByteSizeW(ulTotalBytes.QuadPart, szTotal, _countof(szTotal));
+                        StrFormatByteSizeW(State.FreeBytes, szFree, _countof(szFree));
+                        StrFormatByteSizeW(State.TotalBytes, szTotal, _countof(szTotal));
                         szText[0] = 0x200E;
                         StringCchPrintfW(szText + 1, _countof(szText) - 1, szFormat, szFree, szTotal);
                     }
@@ -1930,6 +1951,11 @@ HRESULT WINAPI CDrivesFolder::GetMaxLength(LPCWSTR pszName, int *piMaxNameLen)
         return E_INVALIDARG;
 
     StringCchPrintfW(szRoot, _countof(szRoot), L"%c:\\", pszName[0]);
+    if (GetDriveTypeW(szRoot) == DRIVE_REMOTE)
+    {
+        *piMaxNameLen = 32;
+        return S_OK;
+    }
     if (!GetVolumeInformationW(szRoot, NULL, 0, NULL, NULL, NULL, szFileSystem, _countof(szFileSystem)))
         return HResultFromWin32(GetLastError());
 

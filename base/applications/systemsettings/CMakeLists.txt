@@ -11,6 +11,7 @@ list(APPEND SOURCE
     page_devices.cpp
     page_network.cpp
     networkview.cpp
+    page_servers.cpp
     page_personal.cpp
     page_apps.cpp
     page_accounts.cpp
@@ -38,6 +39,7 @@ set_target_properties(systemsettings PROPERTIES OUTPUT_NAME "SystemSettings")
 set_property(TARGET systemsettings PROPERTY CXX_STANDARD 17)
 set_property(TARGET systemsettings PROPERTY CXX_STANDARD_REQUIRED ON)
 target_include_directories(systemsettings PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
+target_include_directories(systemsettings PRIVATE ${REACTOS_SOURCE_DIR}/base/services/smbc)
 set_module_type(systemsettings win32gui UNICODE)
 if(MSVC)
     set_target_cpp_properties(systemsettings WITH_EXCEPTIONS)
@@ -49,6 +51,6 @@ if(_systemsettings_openh264)
     target_link_libraries(systemsettings bzip2)
 endif()
 add_importlibs(systemsettings msi advapi32 user32 gdi32 gdiplus shell32 shlwapi comctl32 comdlg32 dwmapi uxtheme ole32 oleacc
-               oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis setupapi cfgmgr32 winspool winmm
+               oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis setupapi cfgmgr32 winspool winmm mpr
                version bcrypt winhttp msvcrt kernel32 ntdll)
 add_cd_file(TARGET systemsettings DESTINATION reactos/ImmersiveControlPanel FOR all)

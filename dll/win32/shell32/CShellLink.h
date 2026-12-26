@@ -93,6 +93,7 @@ private:
     LPWSTR sComponent;
 
     LPWSTR        m_sLinkPath;
+    CComHeapPtr<WCHAR> m_pszLatePath; /* the shortcut whose server did not answer in time for the menu */
 
     CComPtr<IUnknown>    m_site;
     CComPtr<IDropTarget> m_DropTarget;
@@ -116,6 +117,8 @@ private:
     HRESULT EnsurePropertyStore();
     HRESULT DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb = NULL);
     HRESULT DoOpenFileLocation();
+    HRESULT LoadInTime(PCWSTR Path);
+    HRESULT InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command);
 
 public:
     CShellLink();

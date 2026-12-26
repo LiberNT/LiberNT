@@ -744,6 +744,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositivos y unidades"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicaciones del sistema"
     IDS_COMPUTER_FREE_SPACE "%s disponibles de %s"
+    IDS_NETWORK_ONLINE "En línea"
+    IDS_NETWORK_NOT_REACHABLE "No accesible"
     IDS_COMPUTER_FOLDERS "Carpetas"
 
     /* special folders */
@@ -951,6 +953,10 @@ BEGIN
     IDS_OPEN_VERB "&Abrir"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Esta carpeta está vacía."
+    IDS_NETWORK_ERROR "Error de red"
+    IDS_NETWORK_CANNOT_ACCESS "No se puede obtener acceso a %s"
+    IDS_NETWORK_CHECK_NAME "Compruebe que el nombre esté bien escrito. Si lo está, puede haber un problema con la red."
+    IDS_NETWORK_ERROR_CODE "Código de error: 0x%08X"
     IDS_EXPLORE_VERB "E&xplorar"
     IDS_RUNAS_VERB "Ejecutar como..."
     IDS_EDIT_VERB "Editar"

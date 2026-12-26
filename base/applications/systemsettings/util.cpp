@@ -52,6 +52,7 @@ static const PageInfo Pages[] =
     { PageId::AdapterDns, IDS_DNS_SERVERS, L"edit_16_regular", PageId::Adapter, BuildAdapterDns, NULL },
     { PageId::AdapterProperties, IDS_PROPERTIES, L"info_20_regular", PageId::Adapter, BuildAdapterProperties, NULL },
     { PageId::Vpn, IDS_PAGE_VPN, L"globe_shield_20_regular", PageId::Network, BuildVpn, L"network-vpn" },
+    { PageId::Servers, IDS_PAGE_SERVERS, L"folder_open_20_regular", PageId::Network, BuildServers, L"network-folders" },
     { PageId::Proxy, IDS_PAGE_PROXY, L"globe_20_regular", PageId::Network, BuildProxy, L"network-proxy" },
     { PageId::NetworkAdvanced, IDS_ADVANCED_NETWORK, L"network_check_20_regular", PageId::Network, BuildNetworkAdvanced,
       L"network-advancedsettings" },
@@ -99,6 +100,19 @@ FindPage(PageId id)
             return &Pages[i];
     }
     return NULL;
+}
+
+/* The pages above one. The details of a network folder are the page of the network folders with a parameter. */
+std::vector<const PageInfo *>
+PageTrail(const PageInfo *page, const std::wstring &param)
+{
+    std::vector<const PageInfo *> trail;
+
+    if (page->Id == PageId::Servers && !param.empty())
+        trail.push_back(page);
+    for (page = FindPage(page->Parent); page; page = FindPage(page->Parent))
+        trail.insert(trail.begin(), page);
+    return trail;
 }
 
 bool

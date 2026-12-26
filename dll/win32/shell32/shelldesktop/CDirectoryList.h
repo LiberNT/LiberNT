@@ -76,6 +76,12 @@ public:
         AddPathsFromDirectory(pszDirectoryPath);
     }
 
+    void Fill(LPCWSTR pszDirectoryPath, BOOL fRecursive)
+    {
+        m_fRecursive = fRecursive;
+        AddPathsFromDirectory(pszDirectoryPath);
+    }
+
     BOOL ContainsPath(LPCWSTR pszPath) const;
     BOOL AddPath(LPCWSTR pszPath);
     BOOL AddPathsFromDirectory(LPCWSTR pszDirectoryPath);

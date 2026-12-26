@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "מוצמדים"
     IDS_CAB_LOCATION "מיקום"
     IDS_CAB_NEW_FOLDER "תיקיה חדשה"
+    IDS_CAB_MAP_DRIVE "מיפוי כונן רשת"
+    IDS_CAB_DISCONNECT_DRIVE "ניתוק כונן רשת"
+    IDS_CAB_CONNECTING "מתחבר אל %s..."
+    IDS_CAB_CANNOT_OPEN "אין אפשרות לפתוח את %s"
+    IDS_CAB_STOPPED "הפתיחה של %s הופסקה"
+    IDS_CAB_TRY_AGAIN "נסה שוב"
 END

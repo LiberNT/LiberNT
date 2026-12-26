@@ -404,9 +404,15 @@
 #define IDS_COMPUTER_SYSTEM_LOCATIONS               60021
 #define IDS_COMPUTER_FREE_SPACE                     60022
 #define IDS_COMPUTER_FOLDERS                        60023
+#define IDS_NETWORK_ONLINE                          60024
+#define IDS_NETWORK_NOT_REACHABLE                   60025
 #define IDS_FILE_EXPLORER                           60030
 #define IDS_OPEN_NEW_WINDOW_VERB                    60048
 #define IDS_FOLDER_EMPTY                            60049
+#define IDS_NETWORK_ERROR                           60060
+#define IDS_NETWORK_CANNOT_ACCESS                   60061
+#define IDS_NETWORK_CHECK_NAME                      60062
+#define IDS_NETWORK_ERROR_CODE                      60063
 #define IDS_SHV_COLUMN_ITEMTYPE                     60050
 #define IDS_OVERWRITEFILE_APPLY_ALL                 60032
 #define IDS_SEARCHBAND_COMMAND                      12708

@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak"
     IDS_COMPUTER_FREE_SPACE "%s libre, guztira %s"
+    IDS_NETWORK_ONLINE "Linean"
+    IDS_NETWORK_NOT_REACHABLE "Ezin da atzitu"
     IDS_COMPUTER_FOLDERS "Karpetak"
 
     /* special folders */
@@ -947,6 +949,10 @@ BEGIN
     IDS_OPEN_VERB "&Ireki"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Karpeta hau hutsik dago."
+    IDS_NETWORK_ERROR "Sareko errorea"
+    IDS_NETWORK_CANNOT_ACCESS "Ezin da %s atzitu"
+    IDS_NETWORK_CHECK_NAME "Egiaztatu izena ondo idatzita dagoela. Bestela, arazo bat egon daiteke sarean."
+    IDS_NETWORK_ERROR_CODE "Errore-kodea: 0x%08X"
     IDS_EXPLORE_VERB "&Arakatu"
     IDS_RUNAS_VERB "Exekutatu honela..."
     IDS_EDIT_VERB "Editatu"

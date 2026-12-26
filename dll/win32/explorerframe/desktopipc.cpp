@@ -36,6 +36,7 @@ struct HNFBlock
 struct BROWSER_THREAD_START
 {
     PIE_THREAD_PARAM_BLOCK Parameters;
+    PWSTR SlowPath;
     WCHAR ReadyEvent[READY_EVENT_NAME_LENGTH];
 };
 
@@ -250,13 +251,14 @@ HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int 
     return hShared;
 }
 
-PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData, PWSTR readyEvent, SIZE_T cchReadyEvent)
+PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData, PWSTR readyEvent, SIZE_T cchReadyEvent, PWSTR *slowPath)
 {
     HNFBlock * hnfData;
     PBYTE block;
     int pid;
     PIE_THREAD_PARAM_BLOCK params = NULL;
 
+    *slowPath = NULL;
     if (!hData)
         goto cleanup0;
 
@@ -332,6 +334,11 @@ PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData, PWSTR readyEvent, SIZE_T 
         CComPtr<IShellFolder> psfDesktop;
         PWSTR strPath = (PWSTR) block;
 
+        if (LntIsSlowPath(strPath))
+        {
+            SHStrDupW(strPath, slowPath);
+            goto cleanup2;
+        }
         if (FAILED(SHGetDesktopFolder(&psfDesktop)))
         {
             params->directoryPIDL = NULL;
@@ -350,7 +357,7 @@ cleanup2:
     SHFreeShared(hData, pid);
 
 cleanup0:
-    if (!params || !params->directoryPIDL)
+    if (!params || (!params->directoryPIDL && !*slowPath))
     {
         SHDestroyIETHREADPARAM(params);
         return NULL;
@@ -431,7 +438,7 @@ static void WaitForReadyEvent(HANDLE ready, HANDLE process)
     }
 }
 
-static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters, PCWSTR readyEvent)
+static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters, PCWSTR readyEvent, PCWSTR slowPath)
 {
     HRESULT hResult;
 
@@ -449,7 +456,8 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters, PCWSTR ready
     }
 
     hResult = Cabinet_RunWindow(parameters->directoryPIDL, pidlSelect, parameters->offset8,
-                                readyEvent[0] ? readyEvent : NULL);
+                                readyEvent[0] ? readyEvent : NULL, slowPath,
+                                (parameters->dwFlags & SH_EXPLORER_CMDLINE_FLAG_SELECT) != 0);
     SignalReadyEvent(readyEvent);
 
     if (pidlSelect != NULL)
@@ -468,10 +476,11 @@ static DWORD WINAPI BrowserThreadProc(LPVOID lpThreadParameter)
     IEThreadParamBlock * parameters = start->Parameters;
 
     OleInitialize(NULL);
-    ExplorerMessageLoop(parameters, start->ReadyEvent);
+    ExplorerMessageLoop(parameters, start->ReadyEvent, start->SlowPath);
 
     /* Destroying the parameters releases the thread reference */
     SHDestroyIETHREADPARAM(parameters);
+    CoTaskMemFree(start->SlowPath);
     LocalFree(start);
 
     /* Wake up the proxy desktop thread so it can check whether the last browser thread exited */
@@ -563,7 +572,7 @@ extern "C" void WINAPI SHDestroyIETHREADPARAM(IEThreadParamBlock *param)
     LocalFree(param);
 }
 
-static HRESULT StartBrowserThread(PIE_THREAD_PARAM_BLOCK parameters, PCWSTR readyEvent)
+static HRESULT StartBrowserThread(PIE_THREAD_PARAM_BLOCK parameters, PCWSTR readyEvent, PCWSTR slowPath)
 {
     BROWSER_THREAD_START *start;
     HANDLE threadHandle;
@@ -574,14 +583,20 @@ static HRESULT StartBrowserThread(PIE_THREAD_PARAM_BLOCK parameters, PCWSTR read
     {
         if (readyEvent)
             StringCchCopyW(start->ReadyEvent, _countof(start->ReadyEvent), readyEvent);
-        start->Parameters = SHCloneIETHREADPARAM(parameters);
+        if (slowPath)
+            SHStrDupW(slowPath, &start->SlowPath);
+        if (!slowPath || start->SlowPath)
+            start->Parameters = SHCloneIETHREADPARAM(parameters);
     }
     if (!start || !start->Parameters)
     {
         if (readyEvent)
             SignalReadyEvent(readyEvent);
         if (start)
+        {
+            CoTaskMemFree(start->SlowPath);
             LocalFree(start);
+        }
         return E_OUTOFMEMORY;
     }
 
@@ -594,6 +609,7 @@ static HRESULT StartBrowserThread(PIE_THREAD_PARAM_BLOCK parameters, PCWSTR read
     }
     SignalReadyEvent(start->ReadyEvent);
     SHDestroyIETHREADPARAM(start->Parameters);
+    CoTaskMemFree(start->SlowPath);
     LocalFree(start);
     return E_FAIL;
 }
@@ -606,10 +622,15 @@ extern "C" BOOL WINAPI SHOnCWMCommandLine(HANDLE hSharedInfo)
     TRACE("SHOnCWMCommandLine\n");
 
     WCHAR readyEvent[READY_EVENT_NAME_LENGTH] = { 0 };
-    PIE_THREAD_PARAM_BLOCK params = ParseSharedPacket(hSharedInfo, readyEvent, _countof(readyEvent));
+    PWSTR slowPath;
+    PIE_THREAD_PARAM_BLOCK params = ParseSharedPacket(hSharedInfo, readyEvent, _countof(readyEvent), &slowPath);
 
     if (params)
-        return StartBrowserThread(params, readyEvent);
+    {
+        HRESULT hr = StartBrowserThread(params, readyEvent, slowPath);
+        CoTaskMemFree(slowPath);
+        return hr;
+    }
 
     SignalReadyEvent(readyEvent);
     SHDestroyIETHREADPARAM(params);
@@ -634,7 +655,7 @@ extern "C" HRESULT WINAPI SHOpenFolderWindow(PIE_THREAD_PARAM_BLOCK parameters)
         TRACE("SHOpenFolderWindow %p(%S)\n", parameters->directoryPIDL, debugStr);
     }
 
-    return StartBrowserThread(parameters, NULL);
+    return StartBrowserThread(parameters, NULL, NULL);
 }
 
 // 75FA56C1h
@@ -695,7 +716,8 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
     parameters->offset8 = parseResults->nCmdShow;
 
     LPITEMIDLIST pidl = parseResults->pidlPath ? ILClone(parseResults->pidlPath) : NULL;
-    if (!pidl && parseResults->dwFlags & SH_EXPLORER_CMDLINE_FLAG_STRING)
+    PCWSTR slowPath = !pidl && strPath && LntIsSlowPath(strPath) ? strPath : NULL;
+    if (!pidl && !slowPath && parseResults->dwFlags & SH_EXPLORER_CMDLINE_FLAG_STRING)
     {
         if (parseResults->strPath && parseResults->strPath[0])
         {
@@ -734,7 +756,7 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
     }
 
     // HACK! This shouldn't happen! SHExplorerParseCmdLine needs fixing.
-    if (!pidl)
+    if (!pidl && !slowPath)
     {
         SHGetFolderLocation(NULL, CSIDL_PERSONAL, NULL, NULL, &pidl);
     }
@@ -812,9 +834,9 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
         if (SHCreateThreadRef(&refCount, &thread) >= 0)
         {
             SHSetInstanceExplorer(thread);
-            if (strPath)
+            if (strPath && !slowPath)
                 parameters->directoryPIDL = ILCreateFromPath(strPath);
-            SHOpenFolderWindow(parameters);
+            StartBrowserThread(parameters, NULL, slowPath);
             parameters = NULL;
             thread.Release();
         }

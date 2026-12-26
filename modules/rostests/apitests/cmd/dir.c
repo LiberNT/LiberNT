@@ -17,7 +17,8 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
     PROCESS_INFORMATION Process;
     WCHAR Line[1024];
     HANDLE Read, Write, Null;
-    static char Output[16384];
+    static char Output[1 << 20];
+    char Rest[256];
     DWORD Total = 0, Got;
 
     Output[0] = 0;
@@ -36,7 +37,10 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
         Write = NULL;
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
-        WaitForSingleObject(Process.hProcess, 10000);
+        /* the program can only end when somebody reads all it prints */
+        while (Total == sizeof(Output) - 1 && ReadFile(Read, Rest, sizeof(Rest), &Got, NULL) && Got)
+            ok(FALSE, "%lu bytes more than there is room for\n", Got);
+        ok(WaitForSingleObject(Process.hProcess, 300000) == WAIT_OBJECT_0, "\"%ls\" does not end\n", Line);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -125,6 +129,106 @@ CreateSparseFile(PCWSTR File)
     if (!Done)
         ok(DeleteFileW(File), "Cannot delete %ls, error %lu\n", File, GetLastError());
     return Done;
+}
+
+static void
+CheckDir(int Caller, PCWSTR Cmd, PCWSTR Arguments, BOOL Header, DWORD Error)
+{
+    char Expected[512];
+    char *Output = RunCmd(Cmd, Arguments, FALSE);
+
+    if (Header)
+        ok_(__FILE__, Caller)(!strncmp(Output, " Volume in drive ", 17) && strstr(Output, "\r\n Directory of ") != NULL,
+                              "%ls printed:\n%s\n", Arguments, Output);
+    else
+        ok_(__FILE__, Caller)(Output[0] == 0, "%ls printed:\n%s\n", Arguments, Output);
+    Output = RunCmd(Cmd, Arguments, TRUE);
+    if (Error == 0)
+        lstrcpyA(Expected, "File Not Found\r\n");
+    else
+        FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Expected,
+                       sizeof(Expected), NULL);
+    ok_(__FILE__, Caller)(!strcmp(Output, Expected), "%ls reported \"%s\", expected \"%s\"\n", Arguments, Output, Expected);
+}
+
+/* a folder that cannot be opened is the only thing DIR reports; a name missing from one that can is not found */
+static void
+TestMissingDirectory(PCWSTR Cmd, PCWSTR Dir)
+{
+    static const struct { PCWSTR Format; BOOL Header; DWORD Error; } Tests[] =
+    {
+        { L"dir \"%s\\nosuch\"", TRUE, 0 },
+        { L"dir \"%s\\nosuch\\x\"", FALSE, ERROR_FILE_NOT_FOUND },
+        { L"dir \"%s\\nosuch\\*\"", FALSE, ERROR_FILE_NOT_FOUND },
+        { L"dir \"%s\\nosuch\\sub\\x\"", FALSE, ERROR_PATH_NOT_FOUND },
+        { L"dir /b \"%s\\nosuch\\x\"", FALSE, ERROR_FILE_NOT_FOUND },
+        { L"dir /s \"%s\\nosuch\\x\"", FALSE, ERROR_FILE_NOT_FOUND },
+        { L"dir . \"%s\\nosuch\\x\"", FALSE, ERROR_FILE_NOT_FOUND },
+    };
+    WCHAR Arguments[MAX_PATH + 32];
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), Tests[i].Format, Dir);
+        CheckDir(__LINE__, Cmd, Arguments, Tests[i].Header, Tests[i].Error);
+    }
+}
+
+/* a drive keeps its name behind the prefix of a device path */
+static void
+TestDevicePath(PCWSTR Cmd, PCWSTR Dir)
+{
+    static const struct { PCWSTR Format; PCSTR Prefix; BOOL Root; } Tests[] =
+    {
+        { L"dir \"\\\\?\\%s\"", "\\\\?\\", FALSE },
+        { L"dir \"\\\\?\\%s\\\"", "\\\\?\\", FALSE },
+        { L"dir \"\\\\.\\%s\"", "\\\\.\\", FALSE },
+        { L"dir /ad \\\\?\\%.3s", "\\\\?\\", TRUE },
+        { L"dir /ad \\\\.\\%.3s", "\\\\.\\", TRUE },
+    };
+    WCHAR Arguments[MAX_PATH + 32];
+    char Volume[64], Folder[MAX_PATH + 32], *Output;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), Tests[i].Format, Dir);
+        StringCchPrintfA(Volume, sizeof(Volume), " Volume in drive %s%c: ", Tests[i].Prefix, (char)Dir[0]);
+        StringCchPrintfA(Folder, sizeof(Folder), Tests[i].Root ? "\r\n Directory of %s%.2ls\r\n" : "\r\n Directory of %s%ls\r\n",
+                         Tests[i].Prefix, Dir);
+        Output = RunCmd(Cmd, Arguments, FALSE);
+        ok(!strncmp(Output, Volume, strlen(Volume)) && strstr(Output, Folder) != NULL, "%ls printed:\n%.300s\n", Arguments, Output);
+        Output = RunCmd(Cmd, Arguments, TRUE);
+        ok(Output[0] == 0, "%ls reported \"%s\"\n", Arguments, Output);
+    }
+}
+
+/* LNT_SMB_SERVER is a server whose share "data" the caller can open and which has no share "nosuch" */
+static void
+TestShare(PCWSTR Cmd)
+{
+    WCHAR Server[128], Arguments[256], Root[160], Label[64] = L"";
+    char Expected[256], *Output;
+    DWORD Serial = 0;
+
+    if (!GetEnvironmentVariableW(L"LNT_SMB_SERVER", Server, ARRAYSIZE(Server)))
+    {
+        skip("LNT_SMB_SERVER names no server\n");
+        return;
+    }
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \\\\%s\\nosuch", Server);
+    CheckDir(__LINE__, Cmd, Arguments, FALSE, ERROR_BAD_NET_NAME);
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \\\\%s\\data\\nosuch.txt", Server);
+    CheckDir(__LINE__, Cmd, Arguments, TRUE, 0);
+    StringCchPrintfW(Root, ARRAYSIZE(Root), L"\\\\%s\\data\\", Server);
+    ok(GetVolumeInformationW(Root, Label, ARRAYSIZE(Label), &Serial, NULL, NULL, NULL, 0), "error %lu\n", GetLastError());
+    StringCchPrintfA(Expected, sizeof(Expected), " Volume in drive \\\\%ls\\data is %ls\r\n Volume Serial Number is "
+                     "%04X-%04X\r\n\r\n Directory of \\\\%ls\\data\r\n\r\n", Server, Label, HIWORD(Serial), LOWORD(Serial),
+                     Server);
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \\\\%s\\data", Server);
+    Output = RunCmd(Cmd, Arguments, FALSE);
+    ok(!strncmp(Output, Expected, strlen(Expected)), "%.300s\nexpected\n%s\n", Output, Expected);
 }
 
 static void
@@ -272,6 +376,9 @@ START_TEST(dir)
     ok(FindLine(Output, Expected) != NULL, "no match, stdout has no \"%s\" line:\n%s\n", Expected, Output);
     ok(strstr(Output, "File(s)") == NULL, "no match, stdout has totals:\n%s\n", Output);
 
+    TestMissingDirectory(Cmd, Dir);
+    TestDevicePath(Cmd, Dir);
+    TestShare(Cmd);
     TestRecursiveTotals(Cmd, Dir);
     TestLargeTotals(Cmd);
 

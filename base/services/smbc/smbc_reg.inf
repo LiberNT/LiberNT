@@ -1,0 +1,13 @@
+; PROJECT:     LiberNT SMB client engine
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Registry entries of the smbc service
+; COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+; SMB client engine
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","DisplayName",0x00000000,"LiberNT SMB Client Engine"
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","ImagePath",0x00020000,"%SystemRoot%\system32\smbc.exe"
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","Type",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","DependOnService",0x00010000,"mrxsmb"

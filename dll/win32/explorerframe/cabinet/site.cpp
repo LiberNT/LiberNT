@@ -106,10 +106,7 @@ public:
 
     STDMETHODIMP OnNavigationPending(PCIDLIST_ABSOLUTE pidl) override
     {
-        UNREFERENCED_PARAMETER(pidl);
-        if (m_Window)
-            m_Window->OnNavigationPending(m_Browser);
-        return S_OK;
+        return m_Window ? m_Window->OnNavigationPending(m_Browser, pidl) : S_OK;
     }
 
     STDMETHODIMP OnViewCreated(IShellView *view) override

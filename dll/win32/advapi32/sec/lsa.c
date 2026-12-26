@@ -1197,9 +1197,12 @@ LsaOpenPolicy(IN PLSA_UNICODE_STRING SystemName OPTIONAL,
           SystemName ? debugstr_w(SystemName->Buffer) : "(null)",
           ObjectAttributes, DesiredAccess, PolicyHandle);
 
-    /* FIXME: RPC should take care of this */
-    if (!LsapIsLocalComputer(SystemName))
+    /* FIXME: Secrets are sent as they are, so another computer is only asked for names */
+    if (!LsapIsLocalComputer(SystemName) &&
+        (DesiredAccess & ~(POLICY_LOOKUP_NAMES | POLICY_VIEW_LOCAL_INFORMATION | READ_CONTROL)))
+    {
         return RPC_NT_SERVER_UNAVAILABLE;
+    }
 
     RpcTryExcept
     {

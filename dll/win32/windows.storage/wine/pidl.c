@@ -1443,6 +1443,7 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
             else
             {
                 CoTaskMemFree(*ppszName);
+                *ppszName = NULL;
                 ret = E_INVALIDARG;
             }
             break;
@@ -1740,6 +1741,7 @@ LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
 
         fsw = (FileStructW*)(pData->u.file.szNames + alen + (alen & 0x1));
         fsw->cbLen = FIELD_OFFSET(FileStructW, wszName[wlen]) + sizeof(WORD);
+        fsw->dwFileSizeHigh = wfd->nFileSizeHigh;
         FileTimeToDosDateTime( &wfd->ftCreationTime, &fsw->uCreationDate, &fsw->uCreationTime);
         FileTimeToDosDateTime( &wfd->ftLastAccessTime, &fsw->uLastAccessDate, &fsw->uLastAccessTime);
         memcpy(fsw->wszName, wfd->cFileName, wlen * sizeof(WCHAR));
@@ -2630,6 +2632,7 @@ LPITEMIDLIST* _ILCopyCidaToaPidl(LPITEMIDLIST* pidl, const CIDA * cida)
 #include "pidl.h"
 #include "shell32_main.h"
 #include "shresdef.h"
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(pidl);
 WINE_DECLARE_DEBUG_CHANNEL(shell);
@@ -3958,7 +3961,7 @@ ILGetFileSizeFromDisk(LPSHELLFOLDER psf, LPCITEMIDLIST pidl, DWORD *SizeHigh, DW
         return;
     if (SUCCEEDED(IShellFolder_GetDisplayNameOf(psf, pidl, SHGDN_FORPARSING, &str)) &&
         SUCCEEDED(StrRetToBufW(&str, pidl, path, _countof(path))) &&
-        GetFileAttributesExW(path, GetFileExInfoStandard, &data))
+        !LntIsSlowPath(path) && GetFileAttributesExW(path, GetFileExInfoStandard, &data))
     {
         *SizeHigh = data.nFileSizeHigh;
         *SizeLow = data.nFileSizeLow;
@@ -4376,6 +4379,7 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
             else
             {
                 CoTaskMemFree(*ppszName);
+                *ppszName = NULL;
                 ret = E_INVALIDARG;
             }
             break;
@@ -4693,10 +4697,10 @@ LPITEMIDLIST _ILCreateGuidFromStrW(LPCWSTR szGUID)
 }
 #endif /* __LIBERNT__ */
 
-LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
+LPITEMIDLIST _ILCreateFromFindDataExW(const WIN32_FIND_DATAW *wfd, const LPCWSTR Strings[ItemStrings])
 {
     char    buff[MAX_PATH + 14 +1]; /* see WIN32_FIND_DATA */
-    DWORD   wlen, alen;
+    DWORD   wlen, alen, slen = 0, i;
     LPITEMIDLIST pidl;
     PIDLTYPE type;
 
@@ -4713,8 +4717,10 @@ LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
     type = (wfd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? PT_FOLDER : PT_VALUE;
 
     wlen = lstrlenW(wfd->cFileName) + 1;
+    for (i = 0; Strings && i < ItemStrings; i++)
+        slen += lstrlenW(Strings[i]) + 1;
     pidl = _ILAlloc(type, FIELD_OFFSET(FileStruct, szNames[alen + (alen & 1)]) +
-                    FIELD_OFFSET(FileStructW, wszName[wlen]) + sizeof(WORD));
+                    FIELD_OFFSET(FileStructW, wszName[wlen + slen]) + sizeof(WORD));
     if (pidl)
     {
         LPPIDLDATA pData = _ILGetDataPointer(pidl);
@@ -4728,10 +4734,16 @@ LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
         memcpy(fs->szNames, buff, alen);
 
         fsw = (FileStructW*)(pData->u.file.szNames + alen + (alen & 0x1));
-        fsw->cbLen = FIELD_OFFSET(FileStructW, wszName[wlen]) + sizeof(WORD);
+        fsw->cbLen = FIELD_OFFSET(FileStructW, wszName[wlen + slen]) + sizeof(WORD);
+        fsw->dwFileSizeHigh = wfd->nFileSizeHigh;
         FileTimeToDosDateTime( &wfd->ftCreationTime, &fsw->uCreationDate, &fsw->uCreationTime);
         FileTimeToDosDateTime( &wfd->ftLastAccessTime, &fsw->uLastAccessDate, &fsw->uLastAccessTime);
         memcpy(fsw->wszName, wfd->cFileName, wlen * sizeof(WCHAR));
+        for (i = 0; Strings && i < ItemStrings; i++)
+        {
+            lstrcpyW(fsw->wszName + wlen, Strings[i]);
+            wlen += lstrlenW(Strings[i]) + 1;
+        }
 
         pOffsetW = (WORD*)((LPBYTE)pidl + pidl->mkid.cb - sizeof(WORD));
         *pOffsetW = (LPBYTE)fsw - (LPBYTE)pidl;
@@ -4739,6 +4751,11 @@ LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
     }
     return pidl;
 
+}
+
+LPITEMIDLIST _ILCreateFromFindDataW( const WIN32_FIND_DATAW *wfd )
+{
+    return _ILCreateFromFindDataExW(wfd, NULL);
 }
 
 HRESULT _ILCreateFromPathW(LPCWSTR szPath, LPITEMIDLIST* ppidl)
@@ -5235,6 +5252,31 @@ FileStructW* _ILGetFileStructW(LPCITEMIDLIST pidl) {
     }
 
     return pFileStructW;
+}
+
+/* FALSE where the item has no such string or an empty one */
+BOOL _ILGetItemStringW(LPCITEMIDLIST pidl, ITEM_STRING Which, LPWSTR pOut, UINT uOutSize)
+{
+    FileStructW *fsw = _ILGetFileStructW(pidl);
+    LPCWSTR p, end;
+    UINT skip;
+
+    if (!fsw)
+        return FALSE;
+    p = fsw->wszName;
+    end = (LPCWSTR)((LPBYTE)fsw + fsw->cbLen - sizeof(WORD));
+    for (skip = Which + 1; skip; skip--)
+    {
+        while (p < end && *p)
+            p++;
+        if (p >= end)
+            return FALSE;
+        p++;
+    }
+    if (p >= end || !*p || wcsnlen(p, end - p) >= min((SIZE_T)(end - p), uOutSize))
+        return FALSE;
+    lstrcpyW(pOut, p);
+    return TRUE;
 }
 
 /*************************************************************************

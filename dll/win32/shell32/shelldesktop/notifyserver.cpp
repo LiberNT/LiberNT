@@ -182,7 +182,7 @@ class NotificationServer :
         WCHAR path[MAX_PATH];
         REGENTRY &item = watch->Entry;
         if ((item.fSources & SHCNRF_InterruptLevel) && item.ibPidl &&
-            SHGetPathFromIDListW(ItemAt(&item, item.ibPidl), path) && PathIsDirectoryW(path))
+            SHGetPathFromIDListW(ItemAt(&item, item.ibPidl), path))
             watch->Directory = CDirectoryWatcher::Create(NULL, path, item.fRecursive);
 
         Subscription *s = id ? Lookup(id) : static_cast<Subscription *>(SHAlloc(sizeof(Subscription)));

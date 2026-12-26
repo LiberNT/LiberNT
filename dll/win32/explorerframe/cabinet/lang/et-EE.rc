@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Kinnitatud"
     IDS_CAB_LOCATION "Asukoht"
     IDS_CAB_NEW_FOLDER "Uus kaust"
+    IDS_CAB_MAP_DRIVE "Ühenda võrguketas"
+    IDS_CAB_DISCONNECT_DRIVE "Katkesta võrguketta ühendus"
+    IDS_CAB_CONNECTING "Ühenduse loomine: %s..."
+    IDS_CAB_CANNOT_OPEN "%s ei saa avada"
+    IDS_CAB_STOPPED "%s avamine peatati"
+    IDS_CAB_TRY_AGAIN "Proovi uuesti"
 END

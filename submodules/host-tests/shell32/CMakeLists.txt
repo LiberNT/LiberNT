@@ -16,3 +16,11 @@ host_c_test(NAME shell32.icon_lock SOURCE t_icon_lock.cpp
 host_c_test(NAME shell32.background_icons SOURCE t_background_icons.cpp
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
     DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+
+host_c_test(NAME shell32.netstate SOURCE t_netstate.c
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+
+host_c_test(NAME shell32.watcher SOURCE t_watcher.cpp
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined
+    OPTIONS -fno-access-control)

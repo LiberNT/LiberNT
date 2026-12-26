@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Afixados"
     IDS_CAB_LOCATION "Localização"
     IDS_CAB_NEW_FOLDER "Nova pasta"
+    IDS_CAB_MAP_DRIVE "Mapear unidade de rede"
+    IDS_CAB_DISCONNECT_DRIVE "Desligar unidade de rede"
+    IDS_CAB_CONNECTING "A ligar a %s..."
+    IDS_CAB_CANNOT_OPEN "Não é possível abrir %s"
+    IDS_CAB_STOPPED "A abertura de %s foi interrompida"
+    IDS_CAB_TRY_AGAIN "Tentar novamente"
 END

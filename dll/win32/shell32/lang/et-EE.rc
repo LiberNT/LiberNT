@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Seadmed ja draivid"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Süsteemi asukohad"
     IDS_COMPUTER_FREE_SPACE "%s vaba, kokku %s"
+    IDS_NETWORK_ONLINE "Võrgus"
+    IDS_NETWORK_NOT_REACHABLE "Pole kättesaadav"
     IDS_COMPUTER_FOLDERS "Kaustad"
 
     /* special folders */
@@ -949,6 +951,10 @@ BEGIN
     IDS_OPEN_VERB "&Ava"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "See kaust on tühi."
+    IDS_NETWORK_ERROR "Võrgutõrge"
+    IDS_NETWORK_CANNOT_ACCESS "Asukohale %s ei pääse juurde"
+    IDS_NETWORK_CHECK_NAME "Kontrollige nime õigekirja. Kui see on õige, võib probleem olla teie võrgus."
+    IDS_NETWORK_ERROR_CODE "Tõrkekood: 0x%08X"
     IDS_EXPLORE_VERB "&Uuri"
     IDS_RUNAS_VERB "Käivita kasutajana..."
     IDS_EDIT_VERB "Muuda"

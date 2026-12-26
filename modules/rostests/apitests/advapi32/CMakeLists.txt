@@ -8,6 +8,7 @@ list(APPEND SOURCE
     AuditPolicy.c
     DefaultEnvironment.c
     EventAccess.c
+    CredEnumerate.c
     CredProtect.c
     BcdStoreAccess.c
     SamHiveAccess.c
@@ -57,6 +58,7 @@ list(APPEND SOURCE
     LocalSystemPrivileges.c
     LockServiceDatabase.c
     LookupAccountName.c
+    LookupAccountRemote.c
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
@@ -124,6 +126,7 @@ list(APPEND SOURCE
     TokenLinkedToken.c
     TraceEvents.c
     TraceGuids.c
+    UncFileSecurity.c
     UserHiveAccess.c
     svchlp.c)
 

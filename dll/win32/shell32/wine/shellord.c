@@ -4181,16 +4181,6 @@ DWORD WINAPI RLBuildListOfPaths (void)
 	return 0;
 }
 /************************************************************************
- *	SHValidateUNC				[SHELL32.173]
- *
- */
-BOOL WINAPI SHValidateUNC (HWND hwndOwner, PWSTR pszFile, UINT fConnect)
-{
-	FIXME("(%p, %s, 0x%08x): stub\n", hwndOwner, debugstr_w(pszFile), fConnect);
-	return FALSE;
-}
-
-/************************************************************************
  * DoEnvironmentSubstA [SHELL32.@]
  *
  * See DoEnvironmentSubstW.

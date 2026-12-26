@@ -744,6 +744,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и диски"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Системные расположения"
     IDS_COMPUTER_FREE_SPACE "%s свободно из %s"
+    IDS_NETWORK_ONLINE "В сети"
+    IDS_NETWORK_NOT_REACHABLE "Недоступен"
     IDS_COMPUTER_FOLDERS "Папки"
 
     /* special folders */
@@ -951,6 +953,10 @@ BEGIN
     IDS_OPEN_VERB "&Открыть"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Эта папка пуста."
+    IDS_NETWORK_ERROR "Ошибка сети"
+    IDS_NETWORK_CANNOT_ACCESS "Нет доступа к %s"
+    IDS_NETWORK_CHECK_NAME "Проверьте правильность написания имени. Если имя указано верно, возможно, возникла проблема с сетью."
+    IDS_NETWORK_ERROR_CODE "Код ошибки: 0x%08X"
     IDS_EXPLORE_VERB "О&ткрыть в дереве"
     IDS_RUNAS_VERB "Запустить как..."
     IDS_EDIT_VERB "Изменить"

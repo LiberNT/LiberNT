@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Aggiunti"
     IDS_CAB_LOCATION "Percorso"
     IDS_CAB_NEW_FOLDER "Nuova cartella"
+    IDS_CAB_MAP_DRIVE "Connetti unità di rete"
+    IDS_CAB_DISCONNECT_DRIVE "Disconnetti unità di rete"
+    IDS_CAB_CONNECTING "Connessione a %s..."
+    IDS_CAB_CANNOT_OPEN "Impossibile aprire %s"
+    IDS_CAB_STOPPED "Apertura di %s interrotta"
+    IDS_CAB_TRY_AGAIN "Riprova"
 END

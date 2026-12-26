@@ -920,6 +920,7 @@ windows/system32/timeout.exe
 windows/system32/tracert.exe
 windows/system32/traffic.dll
 windows/system32/tree.com
+windows/system32/twext.dll
 windows/system32/twinapi.dll
 windows/system32/tzres.dll
 windows/system32/ucrtbase.dll

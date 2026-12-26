@@ -98,6 +98,8 @@ typedef struct
 
     BOOL ole_initialized;
     LPITEMIDLIST places[5];
+    BOOL reaching;      /* another computer is asked for the path */
+    BOOL reach_stopped; /* the user closed the dialog meanwhile */
 #ifdef __LIBERNT__
     LPVOID pvCWD; /* ICurrentWorkingDirectory */
     LPVOID pvDropDown; /* IAutoCompleteDropDown */
@@ -148,6 +150,7 @@ typedef struct
  */
 /* Constructor */
 IShellBrowser * IShellBrowserImpl_Construct(HWND hwndOwner);
+void COMDLG32_UpdateCurrentDir(const FileOpenDlgInfos *fodInfos, BOOL chosen);
 
 
 LPITEMIDLIST GetPidlFromDataObject ( IDataObject *doSelected, UINT nPidlIndex);
@@ -169,6 +172,7 @@ extern LRESULT SendCustomDlgNotificationMessage(HWND hwndParentDlg, UINT uCode);
 #ifdef __LIBERNT__
 BOOL FILEDLG_UseItemDialog(const OPENFILENAMEW *ofn);
 BOOL FILEDLG_ItemDialog(FileOpenDlgInfos *info, BOOL save);
+HRESULT FILEDLG_SetSlowFolder(IFileDialog *dialog, LPCWSTR folder);
 #endif
 
 #endif /*SHBROWSER_H*/

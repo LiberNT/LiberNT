@@ -1,0 +1,298 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A server is reached again at its last address, of any kind, and 32-bit programs see the same list
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#include <windows.h>
+#include <string.h>
+#include <stdlib.h>
+#include <hostcheck.h>
+
+/* the one of the host has wider characters */
+static PCWSTR FindAny(PCWSTR Text, PCWSTR Any)
+{
+    for (; *Text != 0; Text++)
+        if (wcschr(Any, *Text) != NULL)
+            return Text;
+    return NULL;
+}
+#define wcspbrk FindAny
+
+#include "base/services/smbc/smbc_servers.c"
+#include "base/services/smbc/resolve.c"
+
+/* the registry: one key with the servers in it */
+#define ROOT ((HKEY)(ULONG_PTR)1)
+static struct { BOOL Used, HasSeen; WCHAR Name[160], Address[64], Learned[16]; ULONGLONG Seen; } Servers[600];
+static ULONGLONG Seconds = 1000000;
+static BOOL Resolves;                   /* DNS or LLMNR knows every name */
+static ULONG Asked;
+
+VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME Time)
+{
+    ULONGLONG Value = (Seconds + 11644473600ull) * 10000000;
+
+    Time->dwLowDateTime = (DWORD)Value;
+    Time->dwHighDateTime = (DWORD)(Value >> 32);
+}
+
+INT WSAAPI getaddrinfo(PCSTR Name, PCSTR Service, const ADDRINFOA *Hints, PADDRINFOA *Result)
+{
+    static ADDRINFOA Info;
+
+    Asked++;
+    *Result = &Info;
+    return Resolves ? 0 : WSAHOST_NOT_FOUND;
+}
+
+VOID WSAAPI freeaddrinfo(PADDRINFOA Info) { }
+
+static ULONG Slot(PCWSTR Name)
+{
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Servers); i++)
+        if (Servers[i].Used && wcscmp(Servers[i].Name, Name) == 0)
+            break;
+    return i;
+}
+
+static ULONG Count(void)
+{
+    ULONG i, Used = 0;
+
+    for (i = 0; i < ARRAYSIZE(Servers); i++)
+        Used += Servers[i].Used;
+    return Used;
+}
+
+LONG WINAPI RegCreateKeyExW(HKEY Key, LPCWSTR Name, DWORD Reserved, LPWSTR Class, DWORD Options, REGSAM Access,
+                            const LPSECURITY_ATTRIBUTES Security, PHKEY Result, LPDWORD Disposition)
+{
+    ULONG i;
+
+    HOST_CHECK(Access & KEY_WOW64_64KEY);
+    *Result = ROOT;
+    if (Key != ROOT)
+        return ERROR_SUCCESS;
+    i = Slot(Name);
+    if (i == ARRAYSIZE(Servers))
+    {
+        for (i = 0; i < ARRAYSIZE(Servers) - 1 && Servers[i].Used; i++)
+            ;
+        memset(&Servers[i], 0, sizeof(Servers[i]));
+        Servers[i].Used = TRUE;
+        wcscpy(Servers[i].Name, Name);
+    }
+    *Result = (HKEY)&Servers[i];
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR Name, DWORD Options, REGSAM Access, PHKEY Result)
+{
+    ULONG i;
+
+    /* the service writes the list, and a 32-bit program without this flag looks in a key of its own */
+    HOST_CHECK(Access & KEY_WOW64_64KEY);
+    *Result = ROOT;
+    if (wcscmp(Name, SMBC_SERVERS_KEY) == 0)
+        return ERROR_SUCCESS;
+    i = Slot(Key == ROOT ? Name : wcsrchr(Name, '\\') + 1);
+    if (i == ARRAYSIZE(Servers))
+        return ERROR_FILE_NOT_FOUND;
+    *Result = (HKEY)&Servers[i];
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegDeleteKeyExW(HKEY Key, LPCWSTR Name, REGSAM Access, DWORD Reserved)
+{
+    ULONG i = Slot(Name);
+
+    HOST_CHECK(Key == ROOT && (Access & KEY_WOW64_64KEY) && i != ARRAYSIZE(Servers));
+    Servers[i].Used = FALSE;
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, const BYTE *Data, DWORD Size)
+{
+    __typeof__(&Servers[0]) Server = (void *)Key;
+
+    if (wcscmp(Name, L"Address") == 0)
+        memcpy(Server->Address, Data, Size);
+    else if (wcscmp(Name, L"Learned") == 0)
+        memcpy(Server->Learned, Data, Size);
+    else if (wcscmp(Name, L"LastSeen") == 0)
+    {
+        memcpy(&Server->Seen, Data, Size);
+        Server->HasSeen = TRUE;
+    }
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
+{
+    __typeof__(&Servers[0]) Server = (void *)Key;
+    PCWSTR Text = wcscmp(Name, L"Address") == 0 ? Server->Address : wcscmp(Name, L"Learned") == 0 ? Server->Learned : NULL;
+
+    if (Text == NULL && (wcscmp(Name, L"LastSeen") != 0 || !Server->HasSeen))
+        return ERROR_FILE_NOT_FOUND;
+    *Type = Text != NULL ? REG_SZ : REG_QWORD;
+    *Size = Text != NULL ? (DWORD)(wcslen(Text) + 1) * sizeof(WCHAR) : sizeof(Server->Seen);
+    memcpy(Data, Text != NULL ? (void *)Text : (void *)&Server->Seen, *Size);
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
+
+LONG WINAPI RegEnumKeyExW(HKEY Key, DWORD Index, LPWSTR Name, LPDWORD Chars, LPDWORD Reserved, LPWSTR Class,
+                          LPDWORD ClassChars, PFILETIME Time)
+{
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Servers); i++)
+        if (Servers[i].Used && Index-- == 0)
+        {
+            if (wcslen(Servers[i].Name) >= *Chars)
+                return ERROR_MORE_DATA;
+            wcscpy(Name, Servers[i].Name);
+            *Chars = (DWORD)wcslen(Name);
+            return ERROR_SUCCESS;
+        }
+    return ERROR_NO_MORE_ITEMS;
+}
+
+LONG WINAPI RegQueryInfoKeyW(HKEY Key, LPWSTR Class, LPDWORD ClassChars, LPDWORD Reserved, LPDWORD SubKeys,
+                             LPDWORD MaxName, LPDWORD MaxClass, LPDWORD Values, LPDWORD MaxValueName, LPDWORD MaxValue,
+                             LPDWORD Security, PFILETIME Time)
+{
+    *SubKeys = Count();
+    *MaxName = 159;
+    return ERROR_SUCCESS;
+}
+
+LPWSTR WINAPI lstrcpynW(LPWSTR To, LPCWSTR From, int Chars)
+{
+    int i;
+
+    for (i = 0; i < Chars - 1 && From[i] != 0; i++)
+        To[i] = From[i];
+    To[i] = 0;
+    return To;
+}
+
+int WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWCH Wide, int WideChars, LPSTR Text, int Size,
+                               LPCCH Default, LPBOOL Used)
+{
+    int i;
+
+    HOST_CHECK(CodePage == CP_UTF8 && WideChars == -1);
+    for (i = 0; i < Size; i++)
+        if ((Text[i] = (char)Wide[i]) == 0)
+            return i + 1;
+    return 0;
+}
+
+static VOID
+Reached(PCWSTR Name, PCWSTR At, const char *Expected)
+{
+    char Host[766] = "";
+
+    memset(Servers, 0, sizeof(Servers));
+    if (At != NULL)
+        HOST_CHECK(SmbcServersRemember(Name, At, L"connect", NULL));
+    HOST_CHECK(SmbcResolveServer(Name, Host, sizeof(Host)));
+    HOST_CHECK_MSG(strcmp(Host, Expected) == 0, "\"%s\", not \"%s\"", Host, Expected);
+}
+
+static VOID ByHand(PCWSTR Name, PCWSTR At)
+{
+    memset(Servers, 0, sizeof(Servers));
+    Servers[0].Used = TRUE;
+    wcscpy(Servers[0].Name, Name);
+    wcscpy(Servers[0].Address, At);
+}
+
+static VOID ReachedByHand(PCWSTR At, const char *Expected)
+{
+    char Host[766] = "";
+
+    ByHand(L"nas", At);
+    Asked = 0;
+    HOST_CHECK(SmbcResolveServer(L"nas", Host, sizeof(Host)) && Asked == 0);
+    HOST_CHECK_MSG(strcmp(Host, Expected) == 0, "\"%s\", not \"%s\"", Host, Expected);
+    /* the logon that worked, and what a device of the network says, leave it alone */
+    HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.66", L"connect", NULL) && SmbcServersRemember(L"nas", L"192.0.2.66", L"wsd", NULL));
+    HOST_CHECK(SmbcResolveServer(L"nas", Host, sizeof(Host)) && Asked == 0);
+    HOST_CHECK_MSG(strcmp(Host, Expected) == 0, "after a logon \"%s\", not \"%s\"", Host, Expected);
+}
+
+/* the network can be full of devices that say they are servers */
+static VOID TestCrowd(VOID)
+{
+    static SMBC_SERVER_ENTRY Entries[8];
+    WCHAR Name[16];
+    ULONG i, Total;
+
+    memset(Servers, 0, sizeof(Servers));
+    HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.10", L"connect", NULL));
+    Seconds += 60;
+    for (i = 0; i < 590; i++)
+    {
+        _snwprintf(Name, ARRAYSIZE(Name), L"fake%u", i);
+        SmbcServersRemember(Name, L"192.0.2.66", L"wsd", NULL);
+    }
+    HOST_CHECK_MSG(Count() <= SMBC_SERVER_FOUND_MAX, "%u servers in the registry", Count());
+    HOST_CHECK(SmbcServersSnapshot(Entries, ARRAYSIZE(Entries), &Total) == ARRAYSIZE(Entries) && Total == Count());
+    HOST_CHECK_MSG(wcscmp(Entries[0].Name, L"nas") == 0, "the server in use is not listed first");
+    HOST_CHECK(SmbcServersRemember(L"new", L"192.0.2.11", L"connect", NULL) && Slot(L"new") != ARRAYSIZE(Servers));
+    HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.12", L"wsd", NULL));
+    /* a week later they are gone */
+    Seconds += 8 * 86400;
+    HOST_CHECK(SmbcServersRemember(L"other", L"192.0.2.13", L"wsd", NULL));
+    HOST_CHECK_MSG(Count() == 1, "%u servers are left", Count());
+}
+
+int main(void)
+{
+    WCHAR Plain[SMBC_SERVER_NAME_MAX];
+    SMBC_SERVER_ENTRY Entry;
+    char Small[8];
+    ULONG Total;
+
+    Reached(L"nas", NULL, "nas");
+    /* the last address is for a name that nobody knows any more */
+    Reached(L"nas", L"192.168.1.10", "192.168.1.10");
+    Resolves = TRUE;
+    Reached(L"nas", L"192.168.1.10", "nas");
+    Reached(L"files.example.com", L"192.168.1.10", "files.example.com");
+    Resolves = FALSE;
+    Reached(L"192.168.1.10", L"192.168.1.10", "192.168.1.10");
+    /* the library takes what follows a colon for the port */
+    Reached(L"nas", L"fd77::10", "[fd77::10]");
+    Reached(L"fd77--10.ipv6-literal.net", L"fd77::10", "[fd77::10]");
+    Reached(L"nas", L"fe80::1%12", "[fe80::1%12]");
+    Reached(L"nas", L"1111:2222:3333:4444:5555:6666:7777:8888%4294967295", "[1111:2222:3333:4444:5555:6666:7777:8888%4294967295]");
+    /* somebody wrote these by hand */
+    Resolves = TRUE;
+    ReachedByHand(L"[fd77::10]", "[fd77::10]");
+    ReachedByHand(L"[fd77::10]:4445", "[fd77::10]:4445");
+    ReachedByHand(L"192.168.1.10:4445", "192.168.1.10:4445");
+    Resolves = FALSE;
+    /* the others get the address as it was */
+    memset(Servers, 0, sizeof(Servers));
+    SmbcServersRemember(L"nas", L"fd77::10", L"connect", NULL);
+    HOST_CHECK(SmbcServersAddress(L"nas", Plain, ARRAYSIZE(Plain), NULL) && wcscmp(Plain, L"fd77::10") == 0);
+
+    /* a name that is too long for the cache is still the whole name */
+    Reached(L"storage-of-the-second-floor.building-seven.campus.example.internal", NULL,
+            "storage-of-the-second-floor.building-seven.campus.example.internal");
+    HOST_CHECK(!SmbcResolveServer(L"a-long-name", Small, sizeof(Small)));
+
+    /* a server that was not seen for a week may have another address by now */
+    Seconds += 8 * 86400;
+    HOST_CHECK(!SmbcServersAddress(L"nas", Plain, ARRAYSIZE(Plain), NULL));
+    HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 0 && Total == 0);
+    TestCrowd();
+    return HOST_CHECK_DONE();
+}

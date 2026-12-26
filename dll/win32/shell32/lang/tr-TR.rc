@@ -745,6 +745,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Aygıtlar ve sürücüler"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistem konumları"
     IDS_COMPUTER_FREE_SPACE "%s boş, toplam %s"
+    IDS_NETWORK_ONLINE "Çevrimiçi"
+    IDS_NETWORK_NOT_REACHABLE "Erişilemiyor"
     IDS_COMPUTER_FOLDERS "Klasörler"
 
     /* special folders */
@@ -952,6 +954,10 @@ BEGIN
     IDS_OPEN_VERB "&Aç"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Bu klasör boş."
+    IDS_NETWORK_ERROR "Ağ Hatası"
+    IDS_NETWORK_CANNOT_ACCESS "%s konumuna erişilemiyor"
+    IDS_NETWORK_CHECK_NAME "Adın yazımını denetleyin. Yazım doğruysa ağınızda bir sorun olabilir."
+    IDS_NETWORK_ERROR_CODE "Hata kodu: 0x%08X"
     IDS_EXPLORE_VERB "A&raştır"
     IDS_RUNAS_VERB "Birlikte Aç..."
     IDS_EDIT_VERB "Düzenle"

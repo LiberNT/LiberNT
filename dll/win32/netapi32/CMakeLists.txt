@@ -63,3 +63,6 @@ if(MSVC)
     # Disable warning C4267: '=': conversion from 'size_t' to 'USHORT', possible loss of data
     target_compile_options(netapi32 PRIVATE /wd4267)
 endif()
+
+# the control channel of the SMB client engine (NetShareEnum of a remote server)
+target_include_directories(netapi32 PRIVATE ${REACTOS_SOURCE_DIR}/base/services/smbc)

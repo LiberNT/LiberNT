@@ -743,6 +743,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Dispozitive și unități"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Locații de sistem"
     IDS_COMPUTER_FREE_SPACE "%s liberi din %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Nu poate fi accesat"
     IDS_COMPUTER_FOLDERS "Foldere"
 
     /* special folders */
@@ -950,6 +952,10 @@ BEGIN
     IDS_OPEN_VERB "&Deschidere"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Acest folder este gol."
+    IDS_NETWORK_ERROR "Eroare de rețea"
+    IDS_NETWORK_CANNOT_ACCESS "Nu se poate accesa %s"
+    IDS_NETWORK_CHECK_NAME "Verificați ortografia numelui. Dacă este corectă, este posibil să existe o problemă cu rețeaua."
+    IDS_NETWORK_ERROR_CODE "Cod de eroare: 0x%08X"
     IDS_EXPLORE_VERB "E&xplorare"
     IDS_RUNAS_VERB "Executare ca…"
     IDS_EDIT_VERB "Editare"

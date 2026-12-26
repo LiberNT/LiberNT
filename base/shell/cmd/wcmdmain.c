@@ -1056,7 +1056,6 @@ void WCMD_print_error(void)
 
     WCMD_output_unbuffered(lpMsgBuf, -1, GetStdHandle(STD_ERROR_HANDLE));
     LocalFree(lpMsgBuf);
-    WCMD_output_unbuffered(L"\r\n", 2, GetStdHandle(STD_ERROR_HANDLE));
 }
 
 /******************************************************************************
@@ -2125,6 +2124,20 @@ static void init_msvcrt_io_block(STARTUPINFOW* st)
     }
 }
 
+static void print_launch_error(DWORD error, const WCHAR *file)
+{
+    DWORD_PTR args[] = {(DWORD_PTR)file};
+    WCHAR *message;
+    DWORD len;
+
+    len = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ARGUMENT_ARRAY,
+                         NULL, error, 0, (WCHAR *)&message, 0, (va_list *)args);
+    if (!len)
+        return;
+    WCMD_output_unbuffered(message, len, GetStdHandle(STD_ERROR_HANDLE));
+    LocalFree(message);
+}
+
 /* Attempt to open a file at a known path. */
 static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdline, HANDLE *handle, BOOL *cui_subsystem)
 {
@@ -2187,6 +2200,7 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
         else
         {
             errorlevel = GetLastError();
+            print_launch_error(errorlevel, file);
             return ERROR_INVALID_FUNCTION;
         }
     }
@@ -2200,30 +2214,34 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
     HANDLE handle;
     BOOL waitable;
     DWORD exit_code;
-
-    if (spawn_external_full_path(file, full_cmdline, &handle, &waitable) == NO_ERROR)
-    {
+    RETURN_CODE return_code;
 #ifdef __LIBERNT__
-        BOOL wait = context || waitable;
-
-        /* An existing handler can accept the document without starting a process. */
-        if (!handle)
-            return errorlevel = NO_ERROR;
-
-        if ((wait && WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0) ||
-            !GetExitCodeProcess(handle, &exit_code))
-            errorlevel = GetLastError();
-        else
-            errorlevel = !wait && exit_code == STILL_ACTIVE ? NO_ERROR : exit_code;
-#else
-        if (context || waitable)
-            WaitForSingleObject(handle, INFINITE);
-        GetExitCodeProcess(handle, &exit_code);
-        errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
+    BOOL wait;
 #endif
 
-        CloseHandle(handle);
-    }
+    return_code = spawn_external_full_path(file, full_cmdline, &handle, &waitable);
+    if (return_code != NO_ERROR)
+        return return_code;
+#ifdef __LIBERNT__
+    wait = context || waitable;
+
+    /* An existing handler can accept the document without starting a process. */
+    if (!handle)
+        return errorlevel = NO_ERROR;
+
+    if ((wait && WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0) ||
+        !GetExitCodeProcess(handle, &exit_code))
+        errorlevel = GetLastError();
+    else
+        errorlevel = !wait && exit_code == STILL_ACTIVE ? NO_ERROR : exit_code;
+#else
+    if (context || waitable)
+        WaitForSingleObject(handle, INFINITE);
+    GetExitCodeProcess(handle, &exit_code);
+    errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
+#endif
+
+    CloseHandle(handle);
     return errorlevel;
 }
 

@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <assert.h>
 #include <shobjidl.h>
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
 
@@ -77,14 +78,16 @@ static void set_initial_location(IFileDialog *dialog, const FileOpenDlgInfos *in
         if (name != info->filename && name - info->filename < ARRAY_SIZE(folder))
         {
             lstrcpynW(folder, info->filename, (int)(name - info->filename) + 1);
-            if (PathIsDirectoryW(folder))
+            if (LntIsSlowPath(folder) || PathIsDirectoryW(folder))
                 dir = folder;
             else
                 name = info->filename;
         }
     }
 
-    if (dir && *dir && SUCCEEDED(SHCreateItemFromParsingName(dir, NULL, &IID_IShellItem, (void **)&item)))
+    if (dir && *dir && LntIsSlowPath(dir))
+        FILEDLG_SetSlowFolder(dialog, dir);
+    else if (dir && *dir && SUCCEEDED(SHCreateItemFromParsingName(dir, NULL, &IID_IShellItem, (void **)&item)))
     {
         IFileDialog_SetFolder(dialog, item);
         IShellItem_Release(item);

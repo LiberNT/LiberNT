@@ -69,6 +69,7 @@
 #include "shlwapi.h"
 
 #include "wine/debug.h"
+#include <libernt/netfolder.h>
 #ifdef __LIBERNT__
 EXTERN_C HRESULT DoInitAutoCompleteWithCWD(FileOpenDlgInfos *pInfo, HWND hwndEdit);
 EXTERN_C HRESULT DoReleaseAutoCompleteWithCWD(FileOpenDlgInfos *pInfo);
@@ -284,6 +285,8 @@ static INT_PTR CALLBACK FileOpenDlgProc95(HWND hwnd, UINT uMsg, WPARAM wParam, L
 static INT_PTR FILEDLG95_HandleCustomDialogMessages(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 static BOOL FILEDLG95_OnOpenMultipleFiles(HWND hwnd, LPWSTR lpstrFileList, UINT nFileCount, UINT sizeUsed);
 static BOOL BrowseSelectedFolder(HWND hwnd);
+static BOOL FILEDLG95_ReachPath(HWND hwnd, LPCWSTR path);
+static BOOL FILEDLG95_ReachCurrentFolder(HWND hwnd);
 
 static BOOL get_config_key_as_dword(HKEY hkey, const WCHAR *name, DWORD *value)
 {
@@ -840,7 +843,7 @@ void COMDLG32_GetCanonicalPath(PCIDLIST_ABSOLUTE pidlAbsCurrent,
   else
   {
     /* does the path have a drive letter? */
-    if (PathGetDriveNumberW(lpstrFile) == -1)
+    if (PathGetDriveNumberW(lpstrFile) == -1 && !PathIsUNCW(lpstrFile))
       lstrcpyW(lpstrPathAndFile+2, lpstrFile);
     else
       lstrcpyW(lpstrPathAndFile, lpstrFile);
@@ -1991,10 +1994,11 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
         DWORD result;
 
         lstrcpyW(tmpBuf, fodInfos->initdir);
-        if (PathFileExistsW(tmpBuf)) {
+        /* TODO: a file on a slow server that is named as the folder does not stand for its folder */
+        if (LntPathMayExist(tmpBuf)) {
             /* initdir does not have to be a directory. If a file is
              * specified, the dir part is taken */
-            if (PathIsDirectoryW(tmpBuf)) {
+            if (LntIsSlowPath(tmpBuf) || PathIsDirectoryW(tmpBuf)) {
                 PathAddBackslashW(tmpBuf);
                 lstrcatW(tmpBuf, L"*");
             }
@@ -2026,7 +2030,7 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
 
           FILEDLG95_MRU_load_ext(fodInfos->initdir, MAX_PATH, fodInfos->defext);
 
-          if (fodInfos->initdir[0] && PathIsDirectoryW(fodInfos->initdir)) {
+          if (fodInfos->initdir[0] && (LntIsSlowPath(fodInfos->initdir) || PathIsDirectoryW(fodInfos->initdir))) {
              handledPath = TRUE;
           } else {
              free(fodInfos->initdir);
@@ -2073,7 +2077,7 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
 
           FILEDLG95_MRU_load_filename(fodInfos->initdir);
 
-          if (fodInfos->initdir[0] && PathFileExistsW(fodInfos->initdir)){
+          if (fodInfos->initdir[0] && LntPathMayExist(fodInfos->initdir)){
              handledPath = TRUE;
           }else{
              free(fodInfos->initdir);
@@ -2248,6 +2252,19 @@ static LRESULT FILEDLG95_ResizeControls(HWND hwnd, WPARAM wParam, LPARAM lParam)
   return TRUE;
 }
 
+/* The item list of a folder that is not asked for. The last name of a simple list counts as a file, those before it
+ * as folders. */
+static LPITEMIDLIST FILEDLG95_SlowFolderPidl(LPCWSTR folder)
+{
+  WCHAR path[MAX_PATH];
+  LPITEMIDLIST pidl;
+
+  if (!PathCombineW(path, folder, L"x") || !(pidl = SHSimpleIDListFromPath(path)))
+    return NULL;
+  ILRemoveLastID(pidl);
+  return pidl;
+}
+
 /***********************************************************************
  *      FILEDLG95_FillControls
  *
@@ -2264,7 +2281,9 @@ static LRESULT FILEDLG95_FillControls(HWND hwnd, WPARAM wParam, LPARAM lParam)
 
   /* Get the initial directory pidl */
 
-  if(!(pidlItemId = GetPidlFromName(fodInfos->Shell.FOIShellFolder,fodInfos->initdir)))
+  if (fodInfos->initdir && LntIsSlowPath(fodInfos->initdir))
+    pidlItemId = FILEDLG95_SlowFolderPidl(fodInfos->initdir);
+  if(!pidlItemId && !(pidlItemId = GetPidlFromName(fodInfos->Shell.FOIShellFolder,fodInfos->initdir)))
   {
     WCHAR path[MAX_PATH];
 
@@ -2329,6 +2348,11 @@ static LRESULT FILEDLG95_OnWMCommand(HWND hwnd, WPARAM wParam)
     break;
     /* Cancel button */
   case IDCANCEL:
+    if (fodInfos->reaching)
+    {
+      fodInfos->reach_stopped = TRUE;
+      break;
+    }
     FILEDLG95_Clean(hwnd);
     EndDialog(hwnd, FALSE);
     break;
@@ -2545,6 +2569,7 @@ BOOL FILEDLG95_OnOpenMultipleFiles(HWND hwnd, LPWSTR lpstrFileList, UINT nFileCo
   if ( !FILEDLG95_SendFileOK(hwnd, fodInfos) )
     return FALSE;
 
+  COMDLG32_UpdateCurrentDir(fodInfos, TRUE);
   /* clean and exit */
   FILEDLG95_Clean(hwnd);
   return EndDialog(hwnd,TRUE);
@@ -3192,6 +3217,89 @@ int FILEDLG95_ValidatePathAction(LPWSTR lpstrPathAndFile, IShellFolder **ppsf,
     return nOpenAction;
 }
 
+static DWORD WINAPI FILEDLG95_ReachThread(LPVOID param)
+{
+  LPWSTR path = param;
+
+  GetFileAttributesW(path);
+  LocalFree(path);
+  FreeLibraryAndExitThread(COMDLG32_hInstance, 0);
+}
+
+/* Lets the dialog go on while another computer is asked for a path for the first time. After that it answers at
+ * once, or is known to be gone. FALSE where the user closed the dialog meanwhile. */
+static BOOL FILEDLG95_ReachPath(HWND hwnd, LPCWSTR path)
+{
+  FileOpenDlgInfos *fodInfos = get_filedlg_infoptr(hwnd);
+  HWND ok = GetDlgItem(hwnd, IDOK);
+  HMODULE module;
+  HANDLE thread = NULL;
+  LPWSTR copy;
+  MSG msg;
+  BOOL stopped;
+  BOOL focused = GetFocus() == ok;
+
+  if (!LntIsSlowPath(path) || !(copy = StrDupW(path)))
+      return TRUE;
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)FILEDLG95_ReachThread, &module))
+  {
+      thread = CreateThread(NULL, 0, FILEDLG95_ReachThread, copy, 0, NULL);
+      if (!thread)
+          FreeLibrary(module);
+  }
+  if (!thread)
+  {
+      LocalFree(copy);
+      return TRUE;
+  }
+
+  fodInfos->reaching = TRUE;
+  fodInfos->reach_stopped = FALSE;
+  EnableWindow(ok, FALSE);
+  while (!fodInfos->reach_stopped &&
+         MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+  {
+      while (!fodInfos->reach_stopped && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+      {
+          if (msg.message == WM_QUIT)
+          {
+              PostQuitMessage(msg.wParam);
+              fodInfos->reach_stopped = TRUE;
+          }
+          else if (!IsWindow(hwnd))
+              fodInfos->reach_stopped = TRUE;
+          else if (!IsDialogMessageW(hwnd, &msg))
+          {
+              TranslateMessage(&msg);
+              DispatchMessageW(&msg);
+          }
+      }
+      if (!IsWindow(hwnd))
+          fodInfos->reach_stopped = TRUE;
+  }
+  CloseHandle(thread);
+  fodInfos->reaching = FALSE;
+  stopped = fodInfos->reach_stopped;
+  if (IsWindow(hwnd))
+  {
+      EnableWindow(ok, TRUE);
+      if (focused && !GetFocus())
+          SetFocus(ok);
+      if (stopped)
+          PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
+  }
+  return !stopped;
+}
+
+static BOOL FILEDLG95_ReachCurrentFolder(HWND hwnd)
+{
+  FileOpenDlgInfos *fodInfos = get_filedlg_infoptr(hwnd);
+  WCHAR path[MAX_PATH];
+
+  return !fodInfos->ShellInfos.pidlAbsCurrent || !SHGetPathFromIDListW(fodInfos->ShellInfos.pidlAbsCurrent, path) ||
+         FILEDLG95_ReachPath(hwnd, path);
+}
+
 /***********************************************************************
  *      FILEDLG95_OnOpen
  *
@@ -3211,6 +3319,9 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
   int nOpenAction;
 
   TRACE("hwnd=%p\n", hwnd);
+
+  if (fodInfos->reaching || !FILEDLG95_ReachCurrentFolder(hwnd))
+      return FALSE;
 
   /* try to browse the selected item */
   if(BrowseSelectedFolder(hwnd))
@@ -3241,6 +3352,8 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 
   COMDLG32_GetCanonicalPath(fodInfos->ShellInfos.pidlAbsCurrent, lpstrFileList, lpstrPathAndFile);
   free(lpstrFileList);
+  if (!FILEDLG95_ReachPath(hwnd, lpstrPathAndFile))
+      return FALSE;
 
 /*
   Step 2: here we have a cleaned up path
@@ -3576,6 +3689,7 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
           FILEDLG95_MRU_save_ext(lpstrPathAndFile);
 #endif
 
+          COMDLG32_UpdateCurrentDir(fodInfos, TRUE);
           TRACE("close\n");
 	  FILEDLG95_Clean(hwnd);
           ret = EndDialog(hwnd, TRUE);

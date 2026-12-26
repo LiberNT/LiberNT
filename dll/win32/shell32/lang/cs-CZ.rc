@@ -743,6 +743,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Zařízení a jednotky"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Systémová umístění"
     IDS_COMPUTER_FREE_SPACE "%s volných z %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Nedostupný"
     IDS_COMPUTER_FOLDERS "Složky"
 
     /* special folders */
@@ -950,6 +952,10 @@ BEGIN
     IDS_OPEN_VERB "&Otevřít"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Tato složka je prázdná."
+    IDS_NETWORK_ERROR "Chyba sítě"
+    IDS_NETWORK_CANNOT_ACCESS "Nelze získat přístup k %s"
+    IDS_NETWORK_CHECK_NAME "Zkontrolujte pravopis názvu. Pokud je správný, může být problém se sítí."
+    IDS_NETWORK_ERROR_CODE "Kód chyby: 0x%08X"
     IDS_EXPLORE_VERB "&Prozkoumat"
     IDS_RUNAS_VERB "Spustit jako..."
     IDS_EDIT_VERB "Upravit"

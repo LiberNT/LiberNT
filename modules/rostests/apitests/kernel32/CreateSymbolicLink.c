@@ -85,6 +85,12 @@ START_TEST(CreateSymbolicLink)
         if (Result)
             ok(DeleteFileW(Link), "DeleteFileW(link) failed with %lu\n", GetLastError());
 
+        ok(CreateSymbolicLinkW(Link, L"link.txt", 0), "error %lu\n", GetLastError());
+        SetLastError(0xdeadbeef);
+        ok(CreateFileW(Link, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE &&
+           GetLastError() == ERROR_CANT_RESOLVE_FILENAME, "a link to itself: error %lu\n", GetLastError());
+        ok(DeleteFileW(Link), "error %lu\n", GetLastError());
+
         TestFileLink(Link, Target, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
         /* Windows 11 ignores the flag bits it does not define */
         TestFileLink(Link, Target, 0x4);

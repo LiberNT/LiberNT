@@ -8,6 +8,7 @@ extern void func_IACLHistory(void);
 extern void func_IAutoComplete(void);
 extern void func_SHEnumClassesOfCategories(void);
 extern void func_SHExplorerParseCmdLine(void);
+extern void func_SlowAddress(void);
 
 extern void func_ITaskbarList(void);
 
@@ -20,5 +21,6 @@ const struct test winetest_testlist[] =
     { "IAutoComplete", func_IAutoComplete },
     { "SHEnumClassesOfCategories", func_SHEnumClassesOfCategories },
     { "SHExplorerParseCmdLine", func_SHExplorerParseCmdLine },
+    { "SlowAddress", func_SlowAddress },
     { 0, 0 }
 };

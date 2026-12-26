@@ -44,6 +44,7 @@ UCHAR IopQueryOperationLength[FileMaximumInformation] =
     [FileHardLinkInformation] = sizeof(FILE_LINKS_INFORMATION),
     [FileProcessIdsUsingFileInformation] =
         sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION),
+    [FileRemoteProtocolInformation] = sizeof(FILE_REMOTE_PROTOCOL_INFORMATION),
     [FileNormalizedNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileNumaNodeInformation] = sizeof(FILE_NUMA_NODE_INFORMATION),
     [FileIdInformation] = sizeof(FILE_ID_INFORMATION),
@@ -1836,7 +1837,9 @@ NtQueryVolumeInformationFile(
         return Status;
     }
 
-    if (FsInformationClass == FileFsDeviceInformation)
+    /* what is on the other side of a redirector, a file or a pipe, only the redirector knows */
+    if (FsInformationClass == FileFsDeviceInformation &&
+        FileObject->DeviceObject->DeviceType != FILE_DEVICE_NETWORK_FILE_SYSTEM)
     {
         if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
             Status = STATUS_INFO_LENGTH_MISMATCH;

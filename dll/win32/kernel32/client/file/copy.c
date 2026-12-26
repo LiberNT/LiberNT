@@ -12,6 +12,7 @@
 /* INCLUDES ****************************************************************/
 
 #include <k32.h>
+#include "servercopy.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -85,6 +86,9 @@ CopyLoop (
     BOOL SourceEnded = FALSE;
     ULONG BytesToRead;
     BOOL EndOfFileFound;
+    BOOL OnServer;
+    ULONG BytesOnServer;
+    SRV_COPYCHUNK_COPY ServerCopy;
 
     *KeepDest = FALSE;
 
@@ -110,6 +114,7 @@ CopyLoop (
     {
         BytesCopied.QuadPart = 0;
         EndOfFileFound = FALSE;
+        OnServer = SourceFileSize.QuadPart != 0 && CopyGetServerKey(FileHandleSource, FileHandleDest, &ServerCopy);
         CallbackReason = CALLBACK_STREAM_SWITCH;
         while (! EndOfFileFound &&
                 NT_SUCCESS(errCode) &&
@@ -153,6 +158,15 @@ CopyLoop (
                     EndOfFileFound = TRUE;
                     break;
                 }
+                if (OnServer)
+                {
+                    OnServer = CopyOnServer(FileHandleDest, &ServerCopy, BytesCopied, SourceFileSize, &BytesOnServer);
+                    if (OnServer)
+                    {
+                        BytesCopied.QuadPart += BytesOnServer;
+                        continue;
+                    }
+                }
                 BytesToRead = (ULONG)RegionSize;
                 if (SourceFileSize.QuadPart - BytesCopied.QuadPart < (LONGLONG)RegionSize)
                     BytesToRead = (ULONG)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
@@ -167,7 +181,7 @@ CopyLoop (
                                      (PIO_STATUS_BLOCK)&IoStatusBlock,
                                      lpBuffer,
                                      BytesToRead,
-                                     NULL,
+                                     &BytesCopied,
                                      NULL);
                 /* With sync read, 0 length + status success mean EOF:
                  * https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile
@@ -192,7 +206,7 @@ CopyLoop (
                                           (PIO_STATUS_BLOCK)&IoStatusBlock,
                                           lpBuffer,
                                           IoStatusBlock.Information,
-                                          NULL,
+                                          &BytesCopied,
                                           NULL);
                     if (NT_SUCCESS(errCode))
                     {

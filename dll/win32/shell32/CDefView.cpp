@@ -37,7 +37,12 @@ TODO:
 #include "precomp.h"
 #include "backgroundicons.h"
 #include <libernt/lnttheme.h>
+#include "backgroundenum.h"
+#include "folderchange.h"
+#include <libernt/netfolder.h>
+#include "netconnect.h"
 #include "prop.h"
+#include <propkey.h>
 
 #include <atlwin.h>
 #include <ui/rosctrls.h>
@@ -365,6 +370,7 @@ private:
     BOOL                      m_HostGridTracking;
     LPARAM                    m_HostGridHot;
     BOOL                      m_FillComplete;
+    HRESULT                   m_FillResult;
     INT                       m_HeaderHot;
     HIMAGELIST                m_ViewImageList;
     INT                       m_ViewImageListSlot;
@@ -410,6 +416,7 @@ private:
     bool                      m_ScheduledStatusbarUpdate;
     bool                      m_HasCutItems;
     bool                      m_IsComputerFolder;
+    bool                      m_IsNetworkFolder = false;
     bool                      m_ComputerNeedsFinalArrange;
     struct COMPUTER_TILE
     {
@@ -422,6 +429,7 @@ private:
         BOOL hasSpace;
         ULARGE_INTEGER freeBytes;
         ULARGE_INTEGER totalBytes;
+        WCHAR caption[256];
     };
     CSimpleArray<COMPUTER_TILE> m_ComputerTiles;
     LVTILEVIEWINFO             m_BeforeContentLayout = {};
@@ -447,6 +455,7 @@ private:
     BOOL  m_FillListIsRefresh;
     ULONG m_FillListGeneration;
     BOOL m_ChangeAddedDuringFill;
+    BOOL m_FillListInBackground;
     DWORD m_dwPositionCookie;
     struct ITEM_POSITION
     {
@@ -502,7 +511,9 @@ private:
     COLORREF ComputerViewBackgroundColor() const;
     COLORREF ExplorerContentTextColor() const;
     HICON GetComputerItemIcon(PCUITEMID_CHILD pidl, INT size, INT &drawWidth, INT &drawHeight);
+    BOOL GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key, ULARGE_INTEGER &size);
     const COMPUTER_TILE *GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize);
+    void GetNetworkItemCaption(PCUITEMID_CHILD pidl, PWSTR text, UINT chars);
     void ClearComputerTiles();
     void ArrangeComputerView();
     INT ComputerItemFromPoint(POINT point);
@@ -806,6 +817,7 @@ public:
     LRESULT OnUpdateStatusbar(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillList(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillBackgroundMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnFolderChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnArrangeComputer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -862,6 +874,7 @@ public:
     MESSAGE_HANDLER(SHV_ICONS_LOADED, OnIconsLoaded)
     MESSAGE_HANDLER(SHV_ARRANGE_COMPUTER, OnArrangeComputer)
     MESSAGE_HANDLER(SHV_FILL_BACKGROUND_MENU, OnFillBackgroundMenu)
+    MESSAGE_HANDLER(SHV_FOLDER_CHANGED, OnFolderChanged)
     MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
     MESSAGE_HANDLER(WM_DRAWITEM, OnMenuMessage)
     MESSAGE_HANDLER(WM_MEASUREITEM, OnMenuMessage)
@@ -921,6 +934,7 @@ CDefView::CDefView() :
     m_HostGridTracking(FALSE),
     m_HostGridHot(0),
     m_FillComplete(FALSE),
+    m_FillResult(S_OK),
     m_HeaderHot(-1),
     m_ViewImageList(NULL),
     m_ViewImageListSlot(LVSIL_NORMAL),
@@ -959,6 +973,7 @@ CDefView::CDefView() :
     m_FillListIsRefresh(FALSE),
     m_FillListGeneration(0),
     m_ChangeAddedDuringFill(FALSE),
+    m_FillListInBackground(FALSE),
     m_dwPositionCookie(0)
 {
     ZeroMemory(&m_FolderSettings, sizeof(m_FolderSettings));
@@ -1017,14 +1032,16 @@ HRESULT WINAPI CDefView::Initialize(IShellFolder *shellFolder)
     shellFolder->QueryInterface(IID_PPV_ARG(IShellFolder2, &m_pSF2Parent));
     shellFolder->QueryInterface(IID_PPV_ARG(IShellDetails, &m_pSDParent));
     m_IsComputerFolder = SUCCEEDED(IUnknown_GetClassID(shellFolder, &clsid)) && IsEqualCLSID(clsid, CLSID_MyComputer);
-    m_ComputerNeedsFinalArrange = m_IsComputerFolder;
+    m_IsNetworkFolder = SUCCEEDED(IUnknown_GetClassID(shellFolder, &clsid)) &&
+                        (IsEqualCLSID(clsid, CLSID_NetworkPlaces) || IsEqualCLSID(clsid, CLSID_NetworkServer));
+    m_ComputerNeedsFinalArrange = m_IsComputerFolder || m_IsNetworkFolder;
 
     return S_OK;
 }
 
 bool CDefView::IsComputerTileView() const
 {
-    return m_IsComputerFolder && m_FolderSettings.ViewMode == FVM_ICON;
+    return (m_IsComputerFolder || m_IsNetworkFolder) && m_FolderSettings.ViewMode == FVM_ICON;
 }
 
 static bool IsComputerDriveItem(PCUITEMID_CHILD pidl)
@@ -1387,8 +1404,11 @@ void CDefView::ArrangeComputerView()
 
     if (locationCount)
     {
-        SetRect(&m_ComputerLocationsHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
-        y += headerHeight + headerGap;
+        if (m_IsComputerFolder)
+        {
+            SetRect(&m_ComputerLocationsHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
+            y += headerHeight + headerGap;
+        }
         INT slot = 0;
         for (INT i = 0; i < itemCount; ++i)
         {
@@ -1481,6 +1501,36 @@ void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id)
         DeleteObject(strong);
 }
 
+BOOL CDefView::GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key, ULARGE_INTEGER &size)
+{
+    const SHCOLUMNID property = {key.fmtid, key.pid};
+    CComVariant value;
+
+    if (!m_pSF2Parent || m_pSF2Parent->GetDetailsEx(pidl, &property, &value) != S_OK || value.vt != VT_UI8)
+        return FALSE;
+    size.QuadPart = value.ullVal;
+    return TRUE;
+}
+
+/* the state of the server and what its owner says about it */
+void CDefView::GetNetworkItemCaption(PCUITEMID_CHILD pidl, PWSTR text, UINT chars)
+{
+    static const PROPERTYKEY *const keys[] = { &PKEY_Status, &PKEY_Comment };
+
+    text[0] = UNICODE_NULL;
+    for (UINT i = 0; m_pSF2Parent && i < _countof(keys); ++i)
+    {
+        const SHCOLUMNID property = {keys[i]->fmtid, keys[i]->pid};
+        CComVariant value;
+
+        if (m_pSF2Parent->GetDetailsEx(pidl, &property, &value) != S_OK || value.vt != VT_BSTR || !value.bstrVal[0])
+            continue;
+        if (text[0])
+            StringCchCatW(text, chars, L" \x00B7 ");
+        StringCchCatW(text, chars, value.bstrVal);
+    }
+}
+
 const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize)
 {
     UINT size = ILGetSize(pidl);
@@ -1502,9 +1552,11 @@ const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, I
     if (SUCCEEDED(GetDetailsByFolderColumn(pidl, 0, details)))
         StrRetToStrNW(tile.name, _countof(tile.name), &details.str, NULL);
 
-    WCHAR drive[MAX_PATH];
-    if (IsComputerDriveItem(pidl) && _ILGetDrive(pidl, drive, _countof(drive)))
-        tile.hasSpace = GetDiskFreeSpaceExW(drive, &tile.freeBytes, &tile.totalBytes, NULL) && tile.totalBytes.QuadPart;
+    if (m_IsNetworkFolder)
+        GetNetworkItemCaption(pidl, tile.caption, _countof(tile.caption));
+    if (m_IsNetworkFolder || IsComputerDriveItem(pidl))
+        tile.hasSpace = GetComputerItemSize(pidl, PKEY_FreeSpace, tile.freeBytes) &&
+                        GetComputerItemSize(pidl, PKEY_Capacity, tile.totalBytes) && tile.totalBytes.QuadPart;
 
     if (!m_ComputerTiles.Add(tile))
     {
@@ -1586,10 +1638,22 @@ void CDefView::DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl)
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, text);
 
-    const BOOL drive = IsComputerDriveItem(pidl) && tile->hasSpace;
+    const BOOL drive = tile->hasSpace;
     RECT nameRect = textRect;
     if (drive)
         nameRect.bottom = nameRect.top + MulDiv(20, dpi, 96);
+    else if (tile->caption[0])
+    {
+        RECT captionRect = {textRect.left, middle + MulDiv(1, dpi, 96), textRect.right, middle + MulDiv(1 + 16, dpi, 96)};
+
+        nameRect.top = middle - MulDiv(1 + 20, dpi, 96);
+        nameRect.bottom = middle - MulDiv(1, dpi, 96);
+        SelectObject(hdc, caption);
+        SetTextColor(hdc, BlendHeaderColor(back, text, dark ? 0xB8 : 0x9E));
+        DrawTextW(hdc, tile->caption, -1, &captionRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(hdc, body);
+        SetTextColor(hdc, text);
+    }
     DrawTextW(hdc, tile->name, -1, &nameRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (drive)
     {
@@ -1700,12 +1764,18 @@ void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
                  GetSysColor(COLOR_HIGHLIGHTTEXT) : ExplorerContentTextColor());
 
     RECT nameRect = textRect;
-    if (!IsComputerDriveItem(pidl))
+    if (!IsComputerDriveItem(pidl) && !tile->hasSpace && !tile->caption[0])
         nameRect.top += ((nameRect.bottom - nameRect.top) - MulDiv(20, dpi, 96)) / 2;
     nameRect.bottom = nameRect.top + MulDiv(20, dpi, 96);
     DrawTextW(pDraw->nmcd.hdc, tile->name, -1, &nameRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    if (IsComputerDriveItem(pidl))
+    if (tile->caption[0] && !tile->hasSpace)
+    {
+        RECT captionRect = textRect;
+        captionRect.top = nameRect.bottom;
+        DrawTextW(pDraw->nmcd.hdc, tile->caption, -1, &captionRect, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if (tile->hasSpace)
     {
         ULARGE_INTEGER freeBytes = tile->freeBytes, totalBytes = tile->totalBytes;
         if (tile->hasSpace)
@@ -2359,7 +2429,7 @@ void CDefView::ColumnListChanged()
         m_ContentColumns[i] = column;
     }
 
-    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder;
+    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder && !m_IsNetworkFolder;
     if (m_HasExplorerTileColumns)
     {
         m_ExplorerTileTypeColumn = -1;
@@ -3281,7 +3351,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     ULONG BatchCount = 0;
     DWORD BatchStart;
     HRESULT hr = S_OK;
-    BOOL Complete = FALSE;
+    BOOL Complete = FALSE, Pending = FALSE;
 
     if (Generation != m_FillListGeneration || !m_pEnumIDList ||
         m_Destroyed || !m_ListView)
@@ -3297,6 +3367,11 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
         pidl = NULL;
         Fetched = 0;
         hr = Enumerator->Next(1, &pidl, &Fetched);
+        if (hr == E_PENDING)
+        {
+            Pending = TRUE;
+            break;
+        }
         if (hr != S_OK || Fetched == 0)
         {
             Complete = TRUE;
@@ -3332,9 +3407,14 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     if (Complete)
     {
         m_pEnumIDList.Release();
+        m_FillResult = hr;
         FinishFillList();
+        if (m_FillListInBackground)
+            _DoFolderViewCB(SFVM_BACKGROUNDENUMDONE, 0, 0);
         return hr == S_FALSE ? S_OK : hr;
     }
+    if (Pending)
+        return S_OK;
 
     if (!PostMessage(SHV_FILL_LIST, 0, Generation))
     {
@@ -3356,6 +3436,7 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
     CancelFillList();
     ClearComputerTiles();
     m_FillComplete = FALSE;
+    m_FillResult = S_OK;
     m_FillListIsRefresh = IsRefreshCommand;
     if (IsComputerTileView())
         m_ComputerNeedsFinalArrange = true;
@@ -3374,6 +3455,16 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
     {
         dFlags |= SHCONTF_INCLUDESUPERHIDDEN;
         m_ListView.SendMessageW(LVM_SETCALLBACKMASK, LVIS_CUT, 0);
+    }
+
+    m_FillListInBackground = _DoFolderViewCB(SFVM_BACKGROUNDENUM, 0, 0) == S_OK &&
+                             SUCCEEDED(CreateBackgroundEnum(m_pSFParent, dFlags, m_hWnd, SHV_FILL_LIST,
+                                                            m_FillListGeneration, &Enumerator));
+    if (m_FillListInBackground)
+    {
+        m_pEnumIDList = Enumerator;
+        m_ChangeAddedDuringFill = FALSE;
+        return S_OK;
     }
 
     // get the itemlist from the shfolder
@@ -3438,6 +3529,7 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
         }
         ClearExplorerContentBackdrop(true);
         CancelFillList();
+        CFolderChange::DeleteLate(m_hWnd);
         ClearComputerTiles();
         RevokeDragDrop(m_hWnd);
         SHChangeNotifyDeregister(m_hNotify);
@@ -3457,6 +3549,35 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
         m_pidlParent = NULL;
     }
     bHandled = FALSE;
+    return 0;
+}
+
+/* The user may be elsewhere by now: only a list that still has the focus begins to edit a name */
+LRESULT CDefView::OnFolderChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    CFolderChange *Change = (CFolderChange *)lParam;
+    BOOL Focused = m_ListView && ::GetFocus() == m_ListView;
+
+    if (Change->m_IsNew && SUCCEEDED(Change->m_Result) && Focused)
+    {
+        SelectItem(ILFindLastID(Change->m_Item), SVSI_DESELECTOTHERS | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT | (Change->m_Edit ? SVSI_EDIT : 0));
+    }
+    else if (Change->m_IsNew && FAILED(Change->m_Result) && ::IsWindowVisible(m_hWnd))
+    {
+        Change->TellNotCreated(m_hWnd);
+    }
+    else if (!Change->m_IsNew && SUCCEEDED(Change->m_Result))
+    {
+        OnStateChange(CDBOSC_RENAME);
+    }
+    else if (!Change->m_IsNew && Focused)
+    {
+        int Item = LV_FindItemByPidl(ILFindLastID(Change->m_Item));
+
+        if (Item >= 0)
+            m_ListView.EditLabel(Item);
+    }
+    delete Change;
     return 0;
 }
 
@@ -4030,6 +4151,7 @@ HRESULT CDefView::InvokeContextMenuCommand(CComPtr<IContextMenu>& pCM, LPCSTR lp
         }
     }
 
+    cmi.fMask |= CMIC_MASK_ASYNCOK;
     if (GetKeyState(VK_SHIFT) < 0)
         cmi.fMask |= CMIC_MASK_SHIFT_DOWN;
 
@@ -5018,6 +5140,12 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                 SHELL_ErrorBox(lpdi->hdr.hwndFrom, E_OUTOFMEMORY);
                 return FALSE;
             }
+            WCHAR szFolder[MAX_PATH];
+            if (m_pidlParent && SHGetPathFromIDListW(m_pidlParent, szFolder) && LntIsSlowPath(szFolder))
+            {
+                CFolderChange::Rename(m_hWnd, m_pidlParent, ILFindLastID(pidlOld), lpdi->item.pszText);
+                return FALSE;
+            }
             PITEMID_CHILD pidlNew = NULL;
             HRESULT hr = m_pSFParent->SetNameOf(0, pidlOld, lpdi->item.pszText, SHGDN_INFOLDER, &pidlNew);
             if (SUCCEEDED(hr) && pidlNew)
@@ -5172,6 +5300,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
             UpdateStatusbar();
             break;
         case SHCNE_FREESPACE:
+            if (m_IsComputerFolder || m_IsNetworkFolder)
+                LV_RefreshItems();
             UpdateStatusbar();
             break;
     }
@@ -6672,14 +6802,16 @@ void CDefView::PaintHostEmptyState(HDC Target, const RECT &Client)
     const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
     HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
     RECT Area = Client, Label;
-    WCHAR Message[128], Module[MAX_PATH];
+    WCHAR Message[512] = L"", Module[MAX_PATH];
     HICON Icon = NULL;
     HFONT ListFont = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0), Body = NULL;
     LOGFONTW Face;
     HGDIOBJ OldFont;
     INT Top;
 
-    if (!LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
+    if (HRESULT_FACILITY(m_FillResult) == FACILITY_WIN32 && FAILED(m_FillResult))
+        NetErrorText(HRESULT_CODE(m_FillResult), Message, _countof(Message));
+    if (!Message[0] && !LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
         return;
     if (Header && ::IsWindowVisible(Header))
     {
