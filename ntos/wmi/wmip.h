@@ -80,6 +80,11 @@ NTSTATUS
 NTAPI
 EtwpInitializeConsumers(VOID);
 
+VOID
+NTAPI
+EtwpCreateActivityId(
+    _Out_ PGUID ActivityId);
+
 NTSTATUS
 NTAPI
 WmipInitializeGuidObjectType(VOID);

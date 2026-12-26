@@ -63,8 +63,10 @@ static ULONG EtwpProviderCookieSeed = 1;
 /* How many registrations any session is listening to at all */
 static volatile LONG EtwpListeningCount;
 
-static GUID EtwpActivityIdSeed;
-static volatile LONGLONG EtwpActivityIdSequence;
+#define ETWP_ACTIVITY_ID_PROCESSOR_SHIFT 48
+
+static ULONG64 EtwpActivityIdBase;
+static volatile LONG64 EtwpActivityIdCounters[KE_MAXIMUM_PROCESSORS];
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -392,15 +394,31 @@ VOID
 NTAPI
 EtwpInitializeProviders(VOID)
 {
+    LARGE_INTEGER Time;
+    ULONG Index;
+
     PAGED_CODE();
 
     ExInitializePushLock(&EtwpProviderLock);
 
-    if (!NT_SUCCESS(ExUuidCreate((UUID *)&EtwpActivityIdSeed)))
-    {
-        /* Without a drawn identifier the counter alone keeps them apart */
-        RtlZeroMemory(&EtwpActivityIdSeed, sizeof(EtwpActivityIdSeed));
-    }
+    KeQuerySystemTime(&Time);
+    EtwpActivityIdBase = Time.QuadPart & ((1ULL << ETWP_ACTIVITY_ID_PROCESSOR_SHIFT) - 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(EtwpActivityIdCounters); Index++)
+        EtwpActivityIdCounters[Index] = Time.QuadPart;
+}
+
+VOID
+NTAPI
+EtwpCreateActivityId(
+    _Out_ PGUID ActivityId)
+{
+    ULONG Processor = KeGetCurrentProcessorNumberEx(NULL);
+    ULONG64 Id[2];
+
+    Id[0] = EtwpActivityIdBase | ((ULONG64)Processor << ETWP_ACTIVITY_ID_PROCESSOR_SHIFT);
+    Id[1] = InterlockedExchangeAdd64(&EtwpActivityIdCounters[Processor], 1) + 1;
+    C_ASSERT(sizeof(Id) == sizeof(*ActivityId));
+    RtlCopyMemory(ActivityId, Id, sizeof(Id));
 }
 
 VOID
@@ -839,19 +857,12 @@ EtwActivityIdControl(
 {
     PETHREAD Thread = PsGetCurrentThread();
     const GUID *Current;
-    LONGLONG Sequence;
-    GUID Fresh;
 
     if (ActivityId == NULL) return STATUS_INVALID_PARAMETER;
 
     if (ControlCode == EVENT_ACTIVITY_CTRL_CREATE_ID)
     {
-        Sequence = InterlockedExchangeAdd64(&EtwpActivityIdSequence, 1) + 1;
-
-        Fresh = EtwpActivityIdSeed;
-        RtlCopyMemory(&Fresh.Data4[0], &Sequence, sizeof(Fresh.Data4));
-
-        *ActivityId = Fresh;
+        EtwpCreateActivityId(ActivityId);
         return STATUS_SUCCESS;
     }
 
