@@ -47,6 +47,9 @@ IEnumFORMATETCImpl::IEnumFORMATETCImpl()
 
 IEnumFORMATETCImpl::~IEnumFORMATETCImpl()
 {
+#ifdef __LIBERNT__
+    SHFree(pFmt);
+#endif
 }
 
 HRESULT WINAPI IEnumFORMATETCImpl::Initialize(UINT cfmt, const FORMATETC afmt[])

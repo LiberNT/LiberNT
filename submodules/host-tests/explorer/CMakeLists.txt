@@ -27,6 +27,15 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_extract(format_enum.inc SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/CIDLDataObj.cpp"
+    FUNCTIONS IEnumFORMATETCImpl::IEnumFORMATETCImpl IEnumFORMATETCImpl::~IEnumFORMATETCImpl
+              IEnumFORMATETCImpl::Initialize IEnumFORMATETCImpl::Next)
+add_executable(shell32_format_enum t_format_enum.cpp format_enum.inc)
+target_include_directories(shell32_format_enum PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${HOSTWDK_DIR}/include")
+target_compile_definitions(shell32_format_enum PRIVATE __LIBERNT__)
+target_compile_options(shell32_format_enum PRIVATE -Wall -Wextra -Werror)
+add_test(NAME shell32.format_enum COMMAND shell32_format_enum)
+
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
