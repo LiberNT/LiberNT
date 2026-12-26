@@ -259,6 +259,14 @@ static const char *Text(HMODULE Module, DWORD Id, const char *Insert)
 
 #define NET1(Id, Insert) Text(NetMsg, Id, Insert)
 
+/* "The ... service is starting", with a dot for each time NET has looked and found it on its way */
+static BOOL IsAnnounced(const char *Line, const char *What)
+{
+    const char *Rest = strstr(Line, What);
+
+    return Rest != NULL && Rest[strlen(What) + strspn(Rest + strlen(What), ".\r\n")] == 0;
+}
+
 /* What NET shows while it waits depends on how long that takes: "The ... service is stopping" and dots. Without it and
  * without the empty lines around it. */
 static void KeepLines(char *Kept, const char *Printed)
@@ -276,7 +284,7 @@ static void KeepLines(char *Kept, const char *Printed)
         while (Printed < End)
             *Kept++ = *Printed++;
         *Kept = 0;
-        if (!strcmp(Start, "\r\n") || strstr(Start, " service is starting.") || strstr(Start, " service is stopping."))
+        if (!strcmp(Start, "\r\n") || IsAnnounced(Start, " service is starting") || IsAnnounced(Start, " service is stopping"))
             Kept = Start;
     }
     *Kept = 0;
