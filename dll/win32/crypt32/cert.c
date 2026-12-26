@@ -819,7 +819,12 @@ BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext,
 static BOOL CertContext_SetKeyProvInfoProperty(CONTEXT_PROPERTY_LIST *properties, const CRYPT_KEY_PROV_INFO *info)
 {
     CRYPT_KEY_PROV_INFO *prop;
+#ifdef __LIBERNT__
+    DWORD64 size = sizeof(CRYPT_KEY_PROV_INFO);
+    DWORD i;
+#else
     DWORD size = sizeof(CRYPT_KEY_PROV_INFO), i;
+#endif
     BOOL ret;
 
     if (info->pwszContainerName)
@@ -830,6 +835,14 @@ static BOOL CertContext_SetKeyProvInfoProperty(CONTEXT_PROPERTY_LIST *properties
     for (i = 0; i < info->cProvParam; i++)
         size += sizeof(CRYPT_KEY_PROV_PARAM) + info->rgProvParam[i].cbData;
 
+#ifdef __LIBERNT__
+    if (size > MAXDWORD)
+    {
+        SetLastError(E_INVALIDARG);
+        return FALSE;
+    }
+
+#endif
     prop = CryptMemAlloc(size);
     if (!prop)
     {
