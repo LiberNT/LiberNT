@@ -100,6 +100,13 @@ host_c_test(NAME dxgkrnl.failed_device_paging SOURCE t_failed_device_paging.c CO
 host_c_test(NAME dxgkrnl.exiting_process_gate SOURCE t_exiting_process_gate.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.gpuva_update_queue SOURCE t_gpuva_update_queue.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.gpuva_update_fence SOURCE t_gpuva_update_fence.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.gpuva_update_freed SOURCE t_gpuva_update_freed.c COMPONENT dxgkrnl
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_update.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.gpuva_update_failures SOURCE t_gpuva_update_failures.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.paging_fence_node SOURCE t_paging_fence_node.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.open_resource_reset SOURCE t_open_resource_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.vram_cpu_cache SOURCE t_vram_cpu_cache.c COMPONENT dxgkrnl)

@@ -1428,6 +1428,9 @@ private:
     void
     ClearDataRunCache();
 
+    void
+    ClearMovedDataRuns();
+
     NTSTATUS
     LoadAttributeList();
 

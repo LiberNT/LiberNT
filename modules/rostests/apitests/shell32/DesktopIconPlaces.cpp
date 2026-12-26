@@ -75,17 +75,17 @@ public:
     }
 };
 
-static BOOL WaitForItem(IFolderView2 *view, LPITEMIDLIST *item)
+static BOOL WaitForItem(IFolderView2 *view, LPITEMIDLIST *item, int expected = 1)
 {
     int count = 0;
     MSG msg;
 
-    while (SUCCEEDED(view->ItemCount(SVGIO_ALLVIEW, &count)) && !count && GetMessageW(&msg, NULL, 0, 0) > 0)
+    while (SUCCEEDED(view->ItemCount(SVGIO_ALLVIEW, &count)) && count < expected && GetMessageW(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    return count == 1 && view->Item(0, item) == S_OK;
+    return count == expected && view->Item(0, item) == S_OK;
 }
 
 static POINT s_From, s_To;
@@ -142,9 +142,9 @@ static LRESULT CALLBACK DragProc(int code, WPARAM wParam, LPARAM lParam)
 }
 
 /* An icon moves as far as the mouse did, wherever on the screen its view is */
-static void TestDrag(CDesktopIconBrowser *browser, IFolderView2 *view, PCUITEMID_CHILD item)
+static void TestDrag(CDesktopIconBrowser *browser, IFolderView2 *view, PCUITEMID_CHILD item, BOOL occupied)
 {
-    const POINT distance = { -320, 80 };
+    POINT distance = { -320, 80 };
     POINT start = { 600, 150 }, place = { -1, -1 }, mouse;
     RECT icon = { LVIR_ICON };
     HHOOK hook;
@@ -161,6 +161,16 @@ static void TestDrag(CDesktopIconBrowser *browser, IFolderView2 *view, PCUITEMID
     {
         ok(FALSE, "Window %p covers the icon\n", WindowFromPoint(mouse));
         return;
+    }
+
+    if (occupied)
+    {
+        POINT target = {};
+        ListView_SetItemPosition32(browser->m_hwndList, 1, start.x + distance.x, start.y + distance.y);
+        ok(ListView_GetItemPosition(browser->m_hwndList, 1, &target), "Missing target icon\n");
+        /* Drop beside the other icon, on the background but still inside its grid cell. */
+        distance.x = target.x - start.x + LOWORD(ListView_GetItemSpacing(browser->m_hwndList, FALSE)) / 3;
+        distance.y = target.y - start.y;
     }
 
     s_From = mouse;
@@ -180,6 +190,15 @@ static void TestDrag(CDesktopIconBrowser *browser, IFolderView2 *view, PCUITEMID
         DispatchMessageW(&msg);
     UnhookWindowsHookEx(hook);
     ok_hex(view->GetItemPosition(item, &place), S_OK);
+    if (occupied)
+    {
+        RECT other = {}, overlap;
+        ok(ListView_GetItemRect(browser->m_hwndList, 0, &icon, LVIR_ICON), "Missing moved icon\n");
+        ok(ListView_GetItemRect(browser->m_hwndList, 1, &other, LVIR_ICON), "Missing other icon\n");
+        ok(!IntersectRect(&overlap, &icon, &other), "Desktop icons overlap at (%ld,%ld) and (%ld,%ld)\n",
+           icon.left, icon.top, other.left, other.top);
+        return;
+    }
     if (place.x == start.x && place.y == start.y)
     {
         skip("This view does not move an icon that is dropped inside it\n");
@@ -234,7 +253,7 @@ static void TestNarrowerDisplay(CDesktopIconBrowser *browser, IShellView *shellV
        place.x - narrow[0].left, place.y);
 }
 
-static void TestView(IShellFolder *folder)
+static void TestView(IShellFolder *folder, BOOL occupied)
 {
     CDesktopIconBrowser browser;
     SFV_CREATE create = { sizeof(create), folder, NULL, &browser };
@@ -245,6 +264,8 @@ static void TestView(IShellFolder *folder)
     CComHeapPtr<ITEMID_CHILD> item;
     HWND hwndView = NULL;
 
+    if (occupied)
+        settings.fFlags |= FWF_SNAPTOGRID;
     ok_hex(SHCreateShellFolderView(&create, &shellView), S_OK);
     if (!shellView || FAILED(shellView->CreateViewWindow(NULL, &settings, &browser, &client, &hwndView)))
     {
@@ -256,10 +277,11 @@ static void TestView(IShellFolder *folder)
     browser.m_hwndList = FindWindowExW(hwndView, NULL, WC_LISTVIEWW, NULL);
     if (!browser.m_hwndList)
         skip("The view has no list view\n");
-    else if (view && WaitForItem(view, &item))
+    else if (view && WaitForItem(view, &item, occupied ? 2 : 1))
     {
-        TestDrag(&browser, view, item);
-        TestNarrowerDisplay(&browser, shellView, view, item);
+        TestDrag(&browser, view, item, occupied);
+        if (!occupied)
+            TestNarrowerDisplay(&browser, shellView, view, item);
     }
     else
         ok(FALSE, "The view does not list its icon\n");
@@ -288,7 +310,18 @@ START_TEST(DesktopIconPlaces)
     if (desktop && pidl)
         ok_hex(desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder)), S_OK);
     if (folder)
-        TestView(folder);
+    {
+        WCHAR other[MAX_PATH];
+        TestView(folder, FALSE);
+        StringCchPrintfW(other, _countof(other), L"%s\\other.txt", dir);
+        if (CopyFileW(file, other, TRUE))
+        {
+            TestView(folder, TRUE);
+            DeleteFileW(other);
+        }
+        else
+            ok(FALSE, "Could not add a second icon (%lu)\n", GetLastError());
+    }
 
     DeleteFileW(file);
     RemoveDirectoryW(dir);

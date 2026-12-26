@@ -79,6 +79,7 @@ extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
+extern void func_DialogShellFont(void);
 extern void func_DpiHostingBehavior(void);
 extern void func_DM_REPOSITION(void);
 extern void func_Dpi(void);
@@ -237,6 +238,7 @@ extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
 extern void func_SetActiveWindow(void);
+extern void func_SetCursorDestroy(void);
 extern void func_SetCursorNoForeground(void);
 extern void func_SetCursorPos(void);
 extern void func_SetFocus(void);
@@ -373,6 +375,7 @@ const struct test winetest_testlist[] =
     { "DestroyWindow", func_DestroyWindow },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
+    { "DialogShellFont", func_DialogShellFont },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
     { "DM_REPOSITION", func_DM_REPOSITION },
     { "Dpi", func_Dpi },
@@ -531,6 +534,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
     { "SetActiveWindow", func_SetActiveWindow },
+    { "SetCursorDestroy", func_SetCursorDestroy },
     { "SetCursorNoForeground", func_SetCursorNoForeground },
     { "SetCursorPos", func_SetCursorPos },
     { "SetFocus", func_SetFocus },

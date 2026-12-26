@@ -93,6 +93,14 @@ typedef struct _STATE
     ULONG DefaultServerScope;
 } STATE, *PSTATE;
 
+typedef struct _DNS_RECORD_INFO
+{
+    USHORT Type;
+    USHORT Class;
+    ULONG TTL;
+    int DataLength;
+} DNS_RECORD_INFO, *PDNS_RECORD_INFO;
+
 /* nslookup.c */
 
 extern STATE    State;
@@ -105,14 +113,12 @@ BOOL SendRequest( PCHAR pInBuffer,
                   PCHAR pOutBuffer,
                   PULONG pOutBufferLength );
 
-int     ExtractName( PCHAR pBuffer,
-                     PCHAR pOutput,
-                     USHORT Offset,
-                     UCHAR Limit );
+int     DecodeName( const UCHAR *Packet, int Length, int Offset, PCHAR Out, int OutSize );
+int     DecodeRecord( const UCHAR *Packet, int Length, int Offset, PCHAR Name, int NameSize, PDNS_RECORD_INFO Record );
+BOOL    DecodeFirstAnswer( const UCHAR *Packet, int Length, PCHAR Result, int ResultSize, PUSHORT Type );
 
 void    ReverseIP( PCHAR pIP, PCHAR pReturn );
 BOOL    IsValidIP( PCHAR pInput );
-int     ExtractIP( PCHAR pBuffer, PCHAR pOutput, USHORT Offset );
 void    PrintD2( PCHAR pBuffer, DWORD BufferLength );
 void    PrintDebug( PCHAR pBuffer, DWORD BufferLength );
 PCHAR   OpcodeIDtoOpcodeName( UCHAR Opcode );

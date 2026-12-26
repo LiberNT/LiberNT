@@ -14,6 +14,7 @@
 #define INVALID_DIRECTORY "ERROR: Invalid directory specified.\r\n"
 #define INVALID_OPTION(Option) "ERROR: Invalid argument or option - '" Option "'.\r\nType \"WHERE /?\" for usage help.\r\n"
 #define MISSING_RECURSIVE "ERROR: Invalid syntax. Value expected for '/R'.\r\nType \"WHERE /?\" for usage.\r\n"
+#define MISSING_DEFAULT "ERROR: Invalid syntax. Default argument is missing.\r\nType \"WHERE /?\" for usage.\r\n"
 
 START_TEST(where_option_errors)
 {
@@ -56,6 +57,11 @@ START_TEST(where_option_errors)
         { L"/Q /R", 2, "", MISSING_RECURSIVE },
         { L"/R /Q where-option-fixture.txt", 2, "", MISSING_RECURSIVE },
         { L"/Q /R /R \"\"", 2, "", MISSING_RECURSIVE },
+        { L"/F", 2, "", MISSING_DEFAULT },
+        { L"/Q", 2, "", MISSING_DEFAULT },
+        { L"/T", 2, "", MISSING_DEFAULT },
+        { L"/R .", 2, "", MISSING_DEFAULT },
+        { L"/Q /R does-not-exist", 2, "", MISSING_DEFAULT },
     };
     WCHAR Folder[MAX_PATH];
 

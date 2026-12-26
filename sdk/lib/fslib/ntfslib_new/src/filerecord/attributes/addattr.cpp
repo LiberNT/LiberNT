@@ -842,7 +842,7 @@ FileRecord::InsertResidentAttribute(
             return STATUS_FILE_CORRUPT_ERROR;
     }
 
-    ClearDataRunCache();
+    ClearMovedDataRuns();
     RtlMoveMemory(Data + InsertionOffset +
                       NewAttributeLength,
                   Data + InsertionOffset,
@@ -1621,7 +1621,10 @@ FileRecord::ResizeAttributeRecord(
               NewAttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - OldTail);
     if (NewTail != OldTail)
+    {
         RtlMoveMemory(NewTail, OldTail, TailLength);
+        ClearMovedDataRuns();
+    }
 
     if (NewAttributeLength > OldAttributeLength)
     {
@@ -1673,7 +1676,7 @@ FileRecord::RemoveAttributeRecord(
     Tail = AttributeStart + AttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - Tail);
 
-    ClearDataRunCache();
+    ClearMovedDataRuns();
     RtlMoveMemory(AttributeStart,
                   Tail,
                   TailLength);
@@ -3655,7 +3658,10 @@ FileRecord::ResizeResidentData(_In_ PAttribute TargetAttribute,
               NewAttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - OldTail);
     if (NewTail != OldTail)
+    {
         RtlMoveMemory(NewTail, OldTail, TailLength);
+        ClearMovedDataRuns();
+    }
 
     TargetAttribute->Length = NewAttributeLength;
     TargetAttribute->Resident.DataLength = NewDataLength;

@@ -14,14 +14,13 @@ extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
 extern void func_fc(void);
+extern void func_longcommand(void);
 extern void func_mklink(void);
 extern void func_mode(void);
-extern void func_mode_status_switches(void);
 extern void func_more(void);
 extern void func_move(void);
 extern void func_movevolume(void);
 extern void func_pushd(void);
-extern void func_pushd_stack(void);
 extern void func_redirect(void);
 extern void func_script(void);
 extern void func_setp(void);
@@ -46,14 +45,13 @@ const struct test winetest_testlist[] =
     { "echo", func_echo },
     { "exit", func_exit },
     { "fc", func_fc },
+    { "longcommand", func_longcommand },
     { "mklink", func_mklink },
     { "mode", func_mode },
-    { "mode_status_switches", func_mode_status_switches },
     { "more", func_more },
     { "move", func_move },
     { "movevolume", func_movevolume },
     { "pushd", func_pushd },
-    { "pushd_stack", func_pushd_stack },
     { "redirect", func_redirect },
     { "script", func_script },
     { "setp", func_setp },

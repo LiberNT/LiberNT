@@ -134,6 +134,23 @@ CheckChoiceValues(const TOOL_TEST *Tests, ULONG Count)
     }
 }
 
+START_TEST(choice_pipe_input)
+{
+    static const char NoInput[] = "\r\nERROR: The file is either empty or does not contain the valid choices.\r\n";
+    static const REDIRECT_TEST Tests[] =
+    {
+        { L"/T 1 /D N", "", 0, 255, "[Y,N]?", 2, "[Y,N]?N\r\n", NoInput },
+        { L"/T 1 /D N", "x", 1, 255, "[Y,N]?", 2, "[Y,N]?N\r\n", NoInput },
+        { L"/T 1 /D N", "xy", 2, 1, "[Y,N]?Y\r\n", 1, "[Y,N]?Y\r\n" },
+        { L"/T 1 /D N", "n", 1, 2, "[Y,N]?N\r\n", 2, "[Y,N]?N\r\n" },
+        { L"/T 0 /D N", "y", 1, 2, "[Y,N]?N\r\n", 2, "[Y,N]?N\r\n" },
+        { L"/T 0 /D N", "", 0, 2, "[Y,N]?N\r\n", 2, "[Y,N]?N\r\n" },
+        { L"/C abc /N", "xc", 2, 3, "C\r\n", 3, "C\r\n" },
+    };
+
+    CheckRedirectedInput(L"choice", Tests, ARRAYSIZE(Tests));
+}
+
 START_TEST(choice_timeout_values)
 {
     static const TOOL_TEST Tests[] =

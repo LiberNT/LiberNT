@@ -234,6 +234,8 @@ typedef struct _FONT_MATCH_ENTRY
 
 static FONT_MATCH_ENTRY g_FontMatchCache[FONT_MATCH_CACHE_SIZE];
 static ULONG g_FontMatchCount;
+static LOGFONTW g_FontMatchEvictedKey;
+static BOOL g_FontMatchEvicted;
 static ULONG g_FontMatchNext;
 static BOOL             g_RenderingEnabled = TRUE;
 
@@ -8219,9 +8221,23 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
     if (Head == &g_FontListHead)
     {
         if (g_FontMatchCount < FONT_MATCH_CACHE_SIZE)
+        {
+            g_FontMatchEvicted = FALSE;
             Match = &g_FontMatchCache[g_FontMatchCount++];
+        }
         else
-            Match = &g_FontMatchCache[g_FontMatchNext++ % FONT_MATCH_CACHE_SIZE];
+        {
+            /* When the last victim is requested again, reuse its slot.
+             * Advancing the hand would evict the next key in a replay. */
+            if (g_FontMatchEvicted && RtlEqualMemory(&g_FontMatchEvictedKey, &Key, sizeof(Key)))
+                Index = (g_FontMatchNext - 1) % FONT_MATCH_CACHE_SIZE;
+            else
+                Index = g_FontMatchNext++ % FONT_MATCH_CACHE_SIZE;
+
+            Match = &g_FontMatchCache[Index];
+            g_FontMatchEvictedKey = Match->LogFont;
+            g_FontMatchEvicted = TRUE;
+        }
         Match->LogFont = Key;
         Match->Font = BestFont;
         Match->Penalty = BestPenalty;

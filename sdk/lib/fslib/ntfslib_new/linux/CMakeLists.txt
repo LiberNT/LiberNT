@@ -344,6 +344,12 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_many_streams COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_many_streams_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_stream_resize_test tests/stream_resize.cpp)
+        target_compile_features(ntfslib_stream_resize_test PRIVATE cxx_std_17)
+        target_link_libraries(ntfslib_stream_resize_test PRIVATE ntfslib_linux)
+        add_test(NAME ntfslib_linux_stream_resize COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_stream_resize_test>" "${MKNTFS_EXECUTABLE}")
     endif()
     find_program(XXD_EXECUTABLE NAMES xxd)
     find_library(WIM_LIBRARY NAMES wim libwim.so.15)
