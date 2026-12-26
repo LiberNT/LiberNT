@@ -520,7 +520,12 @@ VidSchSubmitCommandVirtual(
     _In_ BOOLEAN NullRendering,
     _In_ BOOLEAN RedirectedPresent,
     _In_ ULONG NumPrimaries,
-    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries);
+    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries,
+    _Inout_ PVOID *ValidatedPrivateData);
+
+VOID
+VidSchFreeValidatedPrivateData(
+    _In_opt_ PVOID ValidatedPrivateData);
 
 /*
  * VidSchSubmitCommandTracked

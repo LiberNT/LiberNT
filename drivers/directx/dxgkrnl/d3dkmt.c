@@ -12049,6 +12049,7 @@ DxgkSubmitCommand(
     PDXGKRNL_CONTEXT Context;
     NTSTATUS Status;
     BOOLEAN KmdTransaction = FALSE;
+    PVOID ValidatedPrivateData = NULL;
 
     if (SubmitCommand == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -12167,7 +12168,7 @@ DxgkSubmitCommand(
         {
             NTSTATUS RoomStatus;
 
-            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
+            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries, &ValidatedPrivateData);
             if (Status == STATUS_RETRY)
             {
                 ASSERT(KmdTransaction);
@@ -12248,6 +12249,8 @@ DxgkSubmitCommand(
     }
     if (KmdTransaction)
         DxgkEndKmdTransaction(Adapter);
+    ASSERT(!NT_SUCCESS(Status) || ValidatedPrivateData == NULL);
+    VidSchFreeValidatedPrivateData(ValidatedPrivateData);
     if (!NT_SUCCESS(Status))
     {
         /* The device can fail after the check above. */
