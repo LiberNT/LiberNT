@@ -19,7 +19,7 @@
 
 #include "cfgmgr32_private.h"
 #include "initguid.h"
-#include "devpkey.h"
+#include <drivers/cmapi.h>
 #ifdef __LIBERNT__
 #include "sddl.h"
 #endif
@@ -1111,6 +1111,7 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_RemovalPolicyDefault,         DEVPROP_TYPE_UINT32,                        L"RemovalPolicyDefault" },
     { &DEVPKEY_Device_RemovalPolicyOverride,        DEVPROP_TYPE_UINT32,                        L"RemovalPolicyOverride" },
     { &DEVPKEY_Device_InstallState,                 DEVPROP_TYPE_UINT32,                        L"InstallState" },
+    /* TODO: Build location paths from the bus location interfaces. */
     { &DEVPKEY_Device_LocationPaths,                DEVPROP_TYPE_STRING_LIST,                   L"LocationPaths" },
     { &DEVPKEY_Device_BaseContainerId,              DEVPROP_TYPE_GUID,                          L"BaseContainerId" },
     /* unicode-only properties */
@@ -1120,13 +1121,17 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_InstanceId,                   DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DevNodeStatus,                DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_ProblemCode,                  DEVPROP_TYPE_UINT32 },
+    /* TODO: Publish the device IDs from EjectionRelations. */
     { &DEVPKEY_Device_EjectionRelations,            DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from RemovalRelations. */
     { &DEVPKEY_Device_RemovalRelations,             DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from PowerRelations. */
     { &DEVPKEY_Device_PowerRelations,               DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_BusRelations,                 DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_Parent,                       DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_Children,                     DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_Siblings,                     DEVPROP_TYPE_STRING_LIST },
+    /* TODO: Publish the device IDs from TransportRelations. */
     { &DEVPKEY_Device_TransportRelations,           DEVPROP_TYPE_STRING_LIST },
     { &DEVPKEY_Device_ProblemStatus,                DEVPROP_TYPE_NTSTATUS },
     { &DEVPKEY_Device_Reported,                     DEVPROP_TYPE_BOOLEAN },
@@ -1141,15 +1146,19 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_SignalStrength,               DEVPROP_TYPE_INT32 },
     { &DEVPKEY_Device_IsAssociateableByUserAction,  DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_ShowInUninstallUI,            DEVPROP_TYPE_BOOLEAN },
+    /* TODO: Publish the firmware proximity domain for the device. */
     { &DEVPKEY_Device_Numa_Proximity_Domain,        DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_DHP_Rebalance_Policy,         DEVPROP_TYPE_UINT32 },
+    /* TODO: Populate the devnode index from the firmware domain and node map. */
     { &DEVPKEY_Device_Numa_Node,                    DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_BusReportedDeviceDesc,        DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_IsPresent,                    DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_HasProblem,                   DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_ConfigurationId,              DEVPROP_TYPE_STRING },
+    /* TODO: Establish how Windows hashes the IDs reported by the bus. */
     { &DEVPKEY_Device_ReportedDeviceIdsHash,        DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_PhysicalDeviceLocation,       DEVPROP_TYPE_BINARY },
+    /* TODO: Publish the ACPI namespace path for devices with a firmware node. */
     { &DEVPKEY_Device_BiosDeviceName,               DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DriverProblemDesc,            DEVPROP_TYPE_STRING },
     { &DEVPKEY_Device_DebuggerSafe,                 DEVPROP_TYPE_UINT32 },
@@ -1168,6 +1177,7 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_InstallDate,                  DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_FirstInstallDate,             DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_LastArrivalDate,              DEVPROP_TYPE_FILETIME },
+    /* TODO: Record the time when a device leaves the tree. */
     { &DEVPKEY_Device_LastRemovalDate,              DEVPROP_TYPE_FILETIME },
     { &DEVPKEY_Device_DriverDate,                   DEVPROP_TYPE_FILETIME,                      L"DriverDateData" },
     { &DEVPKEY_Device_DriverVersion,                DEVPROP_TYPE_STRING,                        L"DriverVersion" },
@@ -1184,6 +1194,7 @@ static const struct property_desc device_properties[] =
     { &DEVPKEY_Device_DriverRank,                   DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_DriverLogoLevel,              DEVPROP_TYPE_UINT32 },
     { &DEVPKEY_Device_NoConnectSound,               DEVPROP_TYPE_BOOLEAN },
+    /* TODO: Record when driver selection chose a generic driver. */
     { &DEVPKEY_Device_GenericDriverInstalled,       DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_AdditionalSoftwareRequested,  DEVPROP_TYPE_BOOLEAN },
     { &DEVPKEY_Device_SafeRemovalRequired,          DEVPROP_TYPE_BOOLEAN },
@@ -1350,6 +1361,12 @@ static LSTATUS query_device_class_name( HKEY hkey, struct property *prop )
 static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struct property *prop )
 {
 #ifdef __LIBERNT__
+    if (!memcmp( &DEVPKEY_Device_InLocalMachineContainer, &prop->key, sizeof(prop->key) ))
+        return CfgmgrQueryMachineContainer( device_get_devnode( dev ), prop );
+    if (CmApiIsLiveProperty( &prop->key ))
+        return CfgmgrQueryDeviceProperty( device_get_devnode( dev ), prop );
+    if (!memcmp( &DEVPKEY_Device_SecuritySDS, &prop->key, sizeof(prop->key) ))
+        return query_class_security_string( hkey, prop );
     if (!memcmp( &DEVPKEY_Device_Class, &prop->key, sizeof(prop->key) ))
         return query_device_class_name( hkey, prop );
     if (!memcmp( &DEVPKEY_Device_Parent, &prop->key, sizeof(prop->key) ))

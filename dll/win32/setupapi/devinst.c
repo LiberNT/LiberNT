@@ -8155,6 +8155,8 @@ SetupDiInstallDevice(
 
     if (ret)
     {
+        *pSectionName = UNICODE_NULL;
+        SETUPAPI_RecordDeviceInstall(DeviceInfoSet, DeviceInfoData, SelectedDriver, SectionName);
         strcpyW(pSectionName, DotSoftware);
         InstallDeviceSoftware(SelectedDriver->InfFileDetails->hInf, SectionName, DeviceInfoSet, DeviceInfoData);
         for (ExtensionIndex = 0; ExtensionIndex < ExtensionCount; ExtensionIndex++)

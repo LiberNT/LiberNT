@@ -386,6 +386,7 @@ PiQueryAndSaveIds(
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
+    BOOLEAN Arriving;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -414,7 +415,8 @@ PiQueryAndSaveIds(
     }
 
     /* A removed node that is set up again keeps the instance path it was enumerated with */
-    if (DeviceNode->InstancePath.Length != 0)
+    Arriving = DeviceNode->InstancePath.Length == 0;
+    if (!Arriving)
     {
         Status = STATUS_SUCCESS;
     }
@@ -470,8 +472,30 @@ PiQueryAndSaveIds(
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
+    ASSERT(DeviceNode->InstancePath.Length != 0);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+    ASSERT(DeviceNode->Parent != NULL);
     /* A device the registry knows no driver for is configured from the driver database */
-    IopConfigureDeviceFromDriverDatabase(DeviceNode);
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode))
+    {
+        LARGE_INTEGER Now, First;
+        ULONG Size;
+        DEVPROPTYPE Type;
+
+        KeQuerySystemTime(&Now);
+        Status = IoGetDevicePropertyData(DeviceNode->PhysicalDeviceObject, &DEVPKEY_Device_FirstInstallDate, 0, 0, sizeof(First), &First, &Size, &Type);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_FirstInstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_InstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
+
+    if (Arriving && DeviceNode->Parent != IopRootDeviceNode)
+    {
+        LARGE_INTEGER Now;
+
+        KeQuerySystemTime(&Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
 
     PiQueryBusInformation(DeviceNode);
 
@@ -1597,7 +1621,7 @@ PiCompleteStartDevice(
                 &DeviceNode->InstancePath,
                 Status);
 
-        PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+        PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
         PiRemoveFailedStack(DeviceNode);
 
         return;
@@ -1788,7 +1812,7 @@ PiRestartInPlace(
 
     DPRINT1("PnP: %wZ did not restart (%lx)\n", &DeviceNode->InstancePath, Status);
 
-    PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+    PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
     PiSetDevNodeState(DeviceNode, DeviceNodeAwaitingQueuedRemoval);
     PiDevNodeStateMachine(DeviceNode);
 }

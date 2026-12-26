@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include <devpkey.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -176,6 +177,7 @@ typedef struct _IOP_DRIVER_DATABASE_MATCH
 typedef struct _IOP_DRIVER_DATABASE_CONFIGURATION
 {
     WCHAR Configuration[260];
+    WCHAR ConfigurationId[260 + 200 + 260];
     WCHAR Service[260];
     WCHAR Description[512];
     WCHAR Manufacturer[512];
@@ -1131,6 +1133,16 @@ IopApplyDriverDatabaseMatch(
     IopApplyDriverDatabaseInterfaces(InstancePath, Configuration);
     IopApplyDriverDatabaseDriverKey(InstanceKey, Configuration, Match, Config);
     IopApplyDriverDatabaseServices(Configuration, Config);
+
+    C_ASSERT(sizeof(Config->ConfigurationId) >= sizeof(Match->InfName) + sizeof(Config->MatchingDeviceId) + sizeof(Config->Configuration));
+    ASSERT(Match->Found);
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_DriverRank, DEVPROP_TYPE_UINT32, sizeof(Match->Rank), &Match->Rank);
+    if (NT_SUCCESS(RtlStringCbPrintfW(Config->ConfigurationId, sizeof(Config->ConfigurationId), L"%s:%s,%s",
+                                      Match->InfName, Config->MatchingDeviceId, Config->Configuration)))
+    {
+        ULONG Size = (wcslen(Config->ConfigurationId) + 1) * sizeof(WCHAR);
+        PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_ConfigurationId, DEVPROP_TYPE_STRING, Size, Config->ConfigurationId);
+    }
 
     DPRINT("Configured %S from driver package %S section %S rank 0x%08lx\n",
            Match->DeviceId, Match->PackageId, Config->Configuration, Match->Rank);

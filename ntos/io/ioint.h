@@ -462,6 +462,7 @@ extern LIST_ENTRY PpDeviceReferenceTable;
 extern KGUARDED_MUTEX PpDeviceReferenceTableLock;
 extern ERESOURCE PpRegistryDeviceResource;
 
+VOID PiSetDevNodeProblemStatus(_In_ PDEVICE_NODE DeviceNode, _In_ UINT32 Problem, _In_ NTSTATUS Status);
 VOID PpInitializeDeviceReferenceTable(VOID);
 PIOP_DEVICE_REFERENCE PiAllocateGenericTableEntry(_In_ PUNICODE_STRING InstancePath);
 VOID PiFreeGenericTableEntry(_In_ PIOP_DEVICE_REFERENCE Entry);

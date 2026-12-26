@@ -8,6 +8,7 @@ list(APPEND SOURCE
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
+    DevicePropertySurvey.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceDisableScope.c
