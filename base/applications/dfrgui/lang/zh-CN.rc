@@ -1,0 +1,83 @@
+/*
+ * PROJECT:     LiberNT Optimize Drives
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+IDD_MAIN DIALOGEX 0, 0, 400, 253
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "优化驱动器"
+FONT 9, "宋体"
+BEGIN
+    LTEXT "你可以优化驱动器以帮助计算机更高效地运行，或者分析驱动器以了解是否需要对其进行优化。仅显示位于或连接到计算机的驱动器。\n", IDC_INTRO, 7, 7, 359, 25
+    LTEXT "状态", IDC_STATIC, 7, 35, 55, 8
+    CONTROL "", IDC_LINE_STATUS, "Static", SS_ETCHEDHORZ, 58, 40, 336, 1
+    CONTROL "", IDC_DRIVES, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 50, 387, 81
+    AUTOCHECKBOX "高级视图(&V)", IDC_ADVANCED, 7, 136, 79, 10
+    PUSHBUTTON "分析(&A)", IDC_ANALYZE, 245, 136, 70, 14
+    PUSHBUTTON "优化(&O)", IDC_OPTIMIZE, 323, 136, 70, 14
+    LTEXT "已计划的优化", IDC_STATIC, 7, 162, 85, 8
+    CONTROL "", IDC_LINE_SCHEDULE, "Static", SS_ETCHEDHORZ, 92, 166, 302, 1
+    LTEXT "", IDC_SCHEDULE_STATE, 19, 177, 232, 8
+    LTEXT "", IDC_SCHEDULE_TEXT, 19, 188, 285, 8
+    LTEXT "", IDC_FREQUENCY_TEXT, 19, 200, 232, 8
+    PUSHBUTTON "", IDC_CHANGE, 308, 174, 85, 14
+    CONTROL "", IDC_LINE_BOTTOM, "Static", SS_ETCHEDHORZ, 0, 228, 400, 1
+    DEFPUSHBUTTON "关闭(&C)", IDC_CLOSE, 342, 234, 50, 14
+END
+
+IDD_SCHEDULE DIALOGEX 0, 0, 230, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "优化计划"
+FONT 9, "宋体"
+BEGIN
+    AUTOCHECKBOX "按计划运行(推荐)(&R)", IDC_SCHEDULE_ON, 10, 12, 210, 10
+    LTEXT "频率(&F)", IDC_STATIC, 22, 34, 50, 8
+    COMBOBOX IDC_FREQUENCY, 76, 32, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "确定", IDOK, 116, 70, 50, 14
+    PUSHBUTTON "取消", IDCANCEL, 172, 70, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COLUMN_DRIVE    "驱动器"
+    IDS_COLUMN_MEDIA    "媒体类型"
+    IDS_COLUMN_LAST     "上次分析或优化的时间"
+    IDS_COLUMN_STATUS   "当前状态"
+    IDS_MEDIA_HDD       "硬盘驱动器"
+    IDS_MEDIA_SSD       "固态硬盘"
+    IDS_MEDIA_REMOVABLE "可移动驱动器"
+    IDS_NEVER           "从未运行"
+    IDS_STATUS_OK       "正常（%u%% 已碎片化）"
+    IDS_STATUS_NEEDED   "需要优化（%u%% 已碎片化）"
+    IDS_STATUS_UNKNOWN  "尚未分析"
+    IDS_STATUS_NONE     "无法使用优化"
+    IDS_STATUS_WAITING  "等待中"
+    IDS_STATUS_ANALYSIS "正在分析"
+    IDS_STATUS_DEFRAG   "已碎片整理 %u%%"
+    IDS_STATUS_JOIN     "已合并 %u%%"
+    IDS_STATUS_BUSY     "正被其他优化使用"
+    IDS_STATUS_DENIED   "需要管理员权限"
+    IDS_STATUS_STOPPED  "已停止"
+    IDS_STATUS_FAILED   "失败（错误 %u）"
+    IDS_ANALYZE         "分析(&A)"
+    IDS_ANALYZE_ALL     "全部分析(&A)"
+    IDS_OPTIMIZE        "优化(&O)"
+    IDS_OPTIMIZE_ALL    "全部优化(&O)"
+    IDS_STOP            "停止(&S)"
+    IDS_ON              "启用"
+    IDS_OFF             "关闭"
+    IDS_SCHEDULE_ON     "正在按计划的节奏分析驱动器，并根据需要对其进行优化。"
+    IDS_SCHEDULE_OFF    "驱动器不会自动优化。"
+    IDS_FREQUENCY       "频率：%s"
+    IDS_DAILY           "每日"
+    IDS_WEEKLY          "每周"
+    IDS_MONTHLY         "每月"
+    IDS_CHANGE          "更改设置(&S)"
+    IDS_TURN_ON         "启用(&T)"
+    IDS_SCHEDULE_FAILED "无法更改计划（错误 0x%08X）。"
+    IDS_TITLE           "优化驱动器"
+END
