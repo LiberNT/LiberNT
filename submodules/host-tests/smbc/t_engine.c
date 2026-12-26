@@ -46,6 +46,9 @@ int CountedCompare(const char *First, const char *Second) { Compares++; return s
 
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
+/* a server that answers a read with fewer bytes than were asked for and than the file has */
+static ULONG ReadMost = 0xFFFFFFFF, ReadFails, ReadTakes;
+static ULONGLONG FileNow = FILE_SIZE;
 
 typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Control, Echo, Commands } COMMAND;
 
@@ -565,11 +568,14 @@ static BOOL Answer(struct smb2_context *Ctx)
         Finish(Ctx, Pdu, Status, Status == 0 ? (void *)&Reply : Status == (int)SMBC_STATUS_STOPPED_ON_SYMLINK ? &LinkReply : NULL);
         break;
     case Read:
-        if (Status == 0 && Pdu->Offset >= FILE_SIZE)
+        Clock += ReadTakes;
+        if (Status == 0 && Pdu->Offset >= FileNow)
             Status = (int)SMBC_STATUS_END_OF_FILE;
+        if (ReadFails != 0 && --ReadFails == 0)
+            Status = (int)SMBC_STATUS_FILE_LOCK_CONFLICT;
         if (Status == 0 || Status == (int)SMBC_STATUS_BUFFER_OVERFLOW)
         {
-            Reply.Read.data_length = (uint32_t)min(Pdu->Length, FILE_SIZE - Pdu->Offset);
+            Reply.Read.data_length = (uint32_t)min(min(Pdu->Length, ReadMost), FileNow - Pdu->Offset);
             for (i = 0; i < Reply.Read.data_length; i++)
                 Pdu->Buffer[i] = Content(Pdu->Offset + i);
         }
@@ -5196,6 +5202,55 @@ static void TestLocksBreak(void)
     Stop();
 }
 
+static void TestShortReads(void)
+{
+    static const ULONG Most[] = { 4096, 5000, SMBC_DATA_BLOCK, SMBC_DATA_BLOCK + 100, CHUNK - 1 };
+    ULONGLONG Offset;
+    ULONG i, Round, Returned;
+
+    for (i = 0; i < 2 * ARRAYSIZE(Most); i++)
+    {
+        if (i % 2 == 0)
+            Start();
+        else
+            ReadLeases();
+        First = Reader("a");
+        for (Round = 0; Round < 3; Round++)
+        {
+            ReadMost = Round == 1 ? 0xFFFFFFFF : Most[i / 2];
+            for (Offset = 0; Offset <= FILE_SIZE; Offset += CHUNK)
+                ReadOk(First, Offset, CHUNK, (ULONG)min(CHUNK, FILE_SIZE - Offset));
+            ReadOk(First, 300000, 60000, 60000);
+        }
+        ReadMost = 0xFFFFFFFF;
+        Stop();
+    }
+
+    /* the end that the server named when the file was opened is not asked for again */
+    Start();
+    First = Reader("a");
+    ReadFrom(First, FILE_SIZE - 100, 4096, 1);
+    ReadFrom(First, FILE_SIZE - 5000, CHUNK, 1);
+    /* the file became shorter */
+    FileNow = 10000;
+    ReadOk(First, 0, CHUNK, 10000);
+    FileNow = FILE_SIZE;
+    /* what comes after the short part cannot be read */
+    ReadMost = 4096;
+    ReadFails = 3;
+    HOST_CHECK(ReadAt(First, 0, CHUNK, &Returned) == (NTSTATUS)SMBC_STATUS_FILE_LOCK_CONFLICT && Returned == 0);
+    /* a server that hands out single bytes does not hold the caller longer than any other */
+    ReadMost = 1;
+    ReadTakes = 1000;
+    Offset = Clock;
+    HOST_CHECK(ReadAt(First, 0, CHUNK, &Returned) == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Returned == 0);
+    HOST_CHECK_MSG(Clock - Offset <= SMB2_RDR_BUDGET_MS + 1000, "%llu ms", (unsigned long long)(Clock - Offset));
+    ReadTakes = 0;
+    ReadMost = 0xFFFFFFFF;
+    ReadOk(First, 0, CHUNK, CHUNK);
+    Stop();
+}
+
 static void TestTraffic(void)
 {
     const LUID Other = { 6, 0 };
@@ -5278,6 +5333,7 @@ static void TestRing(void)
 int main(void)
 {
     TestRing();
+    TestShortReads();
     TestTraffic();
     TestAccount();
     TestSameClient();

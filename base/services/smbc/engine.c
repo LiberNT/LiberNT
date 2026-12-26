@@ -1228,34 +1228,46 @@ SmbcPipeRead(PSMBC_OPEN Open, ULONG Length, PUCHAR Buffer, PULONG Returned)
     return Status;
 }
 
-/* the caller holds the open and has selected it */
+/* The caller holds the open and has selected it. An answer that is too short is not yet the end of the file
+ * (MS-SMB2 3.3.5.12): the rest is asked for. */
 static NTSTATUS
 SmbcAskRead(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PULONG Returned, DWORD TimeoutMs)
 {
+    ULONGLONG Until = GetTickCount64() + TimeoutMs, Now;
     struct smb2_read_request Request;
     struct smb2_read_reply Reply;
+    ULONG Done = 0, Got;
     NTSTATUS Status;
     SMBC_CB Cb;
 
     *Returned = 0;
-    RtlZeroMemory(&Request, sizeof(Request));
-    Request.length = Length;
-    Request.offset = Offset;
-    Request.buf = Buffer;
-    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
-    RtlZeroMemory(&Cb, sizeof(Cb));
-    Cb.Copy = &Reply;
-    Cb.CopySize = sizeof(Reply);
-    Status = SmbcConnectionCommand(Open->Session,
-                                   smb2_cmd_read_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
-                                   TimeoutMs, TRUE);
-    if (Status == SMBC_STATUS_SUCCESS)
-        *Returned = min(Reply.data_length, Length);
-    else if (Status == SMBC_STATUS_END_OF_FILE)
-        Status = SMBC_STATUS_SUCCESS;
-    if (Status == SMBC_STATUS_SUCCESS)
-        SmbcDataKeep(Open, Offset, Buffer, Length, *Returned);
-    return Status;
+    do
+    {
+        Now = GetTickCount64();
+        if (Done != 0 && Now >= Until)
+            return SMBC_STATUS_IO_TIMEOUT;
+        if (Done != 0 && (Status = SmbcConnectionSelect(Open)) != SMBC_STATUS_SUCCESS)
+            return Status;
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.length = Length - Done;
+        Request.offset = Offset + Done;
+        Request.buf = Buffer + Done;
+        memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+        RtlZeroMemory(&Cb, sizeof(Cb));
+        Cb.Copy = &Reply;
+        Cb.CopySize = sizeof(Reply);
+        Status = SmbcConnectionCommand(Open->Session,
+                                       smb2_cmd_read_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
+                                       &Cb, Done == 0 ? TimeoutMs : (DWORD)(Until - Now), TRUE);
+        Got = Status == SMBC_STATUS_SUCCESS ? min(Reply.data_length, Length - Done) : 0;
+        Done += Got;
+    } while (Got != 0 && Done < Length && !SmbcOpenEndsAt(Open, Offset + Done));
+    if (Status != SMBC_STATUS_SUCCESS && Status != SMBC_STATUS_END_OF_FILE)
+        return Status;
+    assert(Done <= Length);
+    *Returned = Done;
+    SmbcDataKeep(Open, Offset, Buffer, Length, Done);
+    return SMBC_STATUS_SUCCESS;
 }
 
 /* the whole blocks around a range whose data can be kept; FALSE when the server has not said what is in the range */

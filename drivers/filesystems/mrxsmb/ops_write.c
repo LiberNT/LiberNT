@@ -67,7 +67,7 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
     MaxData &= ~(PAGE_SIZE - 1);
     ASSERT(MaxData != 0);
 
-    /* one upcall per chunk of the data section (MaxData); a short chunk ends the write */
+    /* one upcall per chunk of the data section (MaxData); the rest of one that the server took in part is the next */
     while (Remaining > 0)
     {
         Length = Remaining > MaxData ? MaxData : Remaining;
@@ -82,14 +82,15 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Count, sizeof(Count), &Returned);
         if (status != STATUS_SUCCESS)
         {
-            /* what arrived before the failure is a short write, as a lost connection leaves it */
-            if (Total != 0)
+            /* what arrived before the failure is a short write, as a lost connection leaves it; the memory
+             * manager would take the rest of its pages for written */
+            if (Total != 0 && !Request.PagingIo)
                 status = STATUS_SUCCESS;
             break;
         }
-        if (Returned != sizeof(Count))
+        if (Returned != sizeof(Count) || Count == 0)
         {
-            if (Total == 0)
+            if (Total == 0 || Request.PagingIo)
                 status = STATUS_INVALID_NETWORK_RESPONSE;
             break;
         }
@@ -98,8 +99,6 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         Total += Count;
         Offset += Count;
         Remaining -= Count;
-        if (Count < Length)
-            break; /* the server took less than the chunk: done */
     }
 
     RxContext->IoStatusBlock.Information = Total;
