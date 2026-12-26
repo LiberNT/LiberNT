@@ -2227,6 +2227,7 @@ static void execute_chore(_UnrealizedChore *chore,
 {
     ExternalContextBase *ctx = (ExternalContextBase*)try_get_current_context();
     struct execute_chore_data data = { chore, task_collection };
+    struct execute_chore_data *const filter_data = &data;
     _StructuredTaskCollection *old_collection;
 
     TRACE("(%p %p)\n", chore, task_collection);
@@ -2245,7 +2246,7 @@ static void execute_chore(_UnrealizedChore *chore,
                     chore->chore_proc)
                 chore->chore_proc(chore);
         }
-        __EXCEPT_CTX(execute_chore_except, &data)
+        __EXCEPT_CTX(execute_chore_except, filter_data)
         {
         }
         __ENDTRY

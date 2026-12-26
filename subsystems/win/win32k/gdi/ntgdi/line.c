@@ -1280,7 +1280,11 @@ GdiPolyDraw(
                i += 2;
                break;
            }
-           if (lpbTypes[i] & PT_CLOSEFIGURE) line_pts[num_pts++] = line_pts[0];
+           if (lpbTypes[i] & PT_CLOSEFIGURE)
+           {
+               PPOINT points = line_pts;
+               points[num_pts++] = points[0];
+           }
         }
 
         if (num_pts >= 2) IntGdiPolyline( dc, line_pts, num_pts );

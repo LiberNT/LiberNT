@@ -4372,6 +4372,7 @@
     FT_Byte*           limit;
     FT_UInt volatile   num_cmaps;
     FT_Byte* volatile  p = table;
+    FT_Byte*           cursor;
 
 
     if ( !p || table_size < 4 )
@@ -4388,7 +4389,9 @@
     /* ignore format */
     p += 2;
 
-    num_cmaps = TT_NEXT_USHORT( p );
+    cursor = p;
+    num_cmaps = TT_NEXT_USHORT( cursor );
+    p = cursor;
     FT_TRACE4(( "tt_face_build_cmaps: %u cmaps\n", num_cmaps ));
 
     limit = table + table_size;
@@ -4398,16 +4401,18 @@
       FT_UInt32      offset;
 
 
-      charmap.platform_id = TT_NEXT_USHORT( p );
-      charmap.encoding_id = TT_NEXT_USHORT( p );
+      cursor = p;
+      charmap.platform_id = TT_NEXT_USHORT( cursor );
+      charmap.encoding_id = TT_NEXT_USHORT( cursor );
       charmap.face        = FT_FACE( face );
       charmap.encoding    = FT_ENCODING_NONE;  /* will be filled later */
-      offset              = TT_NEXT_ULONG( p );
+      offset              = TT_NEXT_ULONG( cursor );
+      p = cursor;
 
       if ( offset && offset <= table_size - 2 )
       {
         FT_Byte* volatile              cmap   = table + offset;
-        volatile FT_UInt               format = TT_PEEK_USHORT( cmap );
+        volatile FT_UInt               format = TT_PEEK_USHORT( table + offset );
         const TT_CMap_Class* volatile  pclazz = tt_cmap_classes;
         TT_CMap_Class volatile         clazz;
 
