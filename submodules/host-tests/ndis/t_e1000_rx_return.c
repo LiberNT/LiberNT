@@ -121,12 +121,69 @@ static VOID TestDropped(PCSTR Name, UCHAR Errors, USHORT Length)
     HOST_CHECK_MSG(!IndicatedCount, "%s: %d frames were indicated", Name, IndicatedCount);
 }
 
+static VOID ResetRing(PE1000_RX_QUEUE Queue)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RING; Index++)
+    {
+        RtlZeroMemory(&Descriptors[Index], sizeof(Descriptors[Index]));
+        RtlZeroMemory(&Buffers[Index], sizeof(Buffers[Index]));
+        Buffers[Index].Mdl = &Mdls[Index];
+        ListUsed[Index] = FALSE;
+    }
+    Queue->Head = Queue->CleanedCount = DeviceHead = 0;
+    Queue->Tail = Rdt = RING - 1;
+}
+
+static VOID ReturnBuffers(ULONG First, int Count)
+{
+    int Index;
+
+    for (Index = 0; Index < Count; Index++)
+        Indicated[Index] = &Lists[(First + Index) % RING];
+    Return(0, Count);
+}
+
+/* Protocol drivers hold every buffer, and then all but one, so fewer than a full batch become free */
+static VOID TestEmptyRing(PE1000_RX_QUEUE Queue)
+{
+    int Stored, Round;
+
+    ResetRing(Queue);
+    Stored = Receive(RING, 0, 60);
+    HOST_CHECK_MSG(Stored == RING - 1, "%d frames were stored in a new ring", Stored);
+    Stored = Receive(RING, 0, 60);
+    HOST_CHECK_MSG(Stored == 1, "%d frames were stored in the last buffer", Stored);
+    HOST_CHECK_MSG(!Receive(1, 0, 60), "a frame was stored in a full ring");
+
+    ReturnBuffers(2, RING - 3);
+    HOST_CHECK_MSG(!Receive(1, 0, 60), "a frame was stored in a held buffer");
+    ReturnBuffers(0, 1);
+    HOST_CHECK_MSG(Rdt == 1 && !Queue->CleanedCount, "one free buffer left RDT at %u, %u counted", (unsigned)Rdt,
+                   (unsigned)Queue->CleanedCount);
+    Stored = Receive(2, 0, 60);
+    HOST_CHECK_MSG(Stored == 1, "%d frames were stored in one free buffer", Stored);
+    ReturnBuffers(0, 1);
+    HOST_CHECK_MSG(!Receive(1, 0, 60), "a frame was stored after the held buffer");
+
+    ReturnBuffers(1, 1);
+    ReturnBuffers(RING - 1, 1);
+    for (Round = Stored = 0; Round < 100; Round++)
+    {
+        Stored += Receive(10, 0, 60);
+        if (IndicatedCount)
+            Return(0, IndicatedCount);
+    }
+    HOST_CHECK_MSG(Stored == 1000, "%d of 1000 frames were stored after the held buffer came back", Stored);
+}
+
 int main(void)
 {
     static UCHAR Registers[0x20000];
     PE1000_RX_QUEUE Queue = &Adapter.RxQueues[0];
     ULONG Index, Tail;
-    int Stored;
+    int Stored, Count;
 
     Adapter.IoBase = (PVOID)Registers;
     Adapter.Flags = E1000_FLAG_ADAPTER_STARTED;
@@ -134,9 +191,7 @@ int main(void)
     Queue->Descriptors = Descriptors;
     Queue->Buffers = Buffers;
     Queue->Count = RING;
-    Queue->Tail = Rdt = RING - 1;
-    for (Index = 0; Index < RING; Index++)
-        Buffers[Index].Mdl = &Mdls[Index];
+    ResetRing(Queue);
     NdisAllocateSpinLock(&Queue->Lock);
 
     HOST_CHECK_MSG(Receive(E1000_RX_BUFFER_WRITE, 0, 60) == IndicatedCount, "%d frames were indicated", IndicatedCount);
@@ -176,13 +231,13 @@ int main(void)
     TestDropped("no memory", 0, 60);
     NoLists = FALSE;
 
-    Stored = Receive(RING, 0, 60);
-    HOST_CHECK_MSG(Stored >= RING - E1000_RX_BUFFER_WRITE && IndicatedCount == Stored,
-                   "%d frames were stored in an empty ring, %d indicated", Stored, IndicatedCount);
-    HOST_CHECK_MSG(!Receive(1, 0, 60), "a frame was stored in a full ring");
+    for (Stored = 0; (Count = Receive(RING, 0, 60)) != 0; Stored += Count)
+        HOST_CHECK_MSG(IndicatedCount == Count, "%d of %d frames were indicated", IndicatedCount, Count);
+    HOST_CHECK_MSG(Stored == RING, "%d frames were stored in an empty ring", Stored);
     for (Index = 0; Index < RING; Index++)
         HOST_CHECK_MSG(!Buffers[Index].NetBufferList == !ListUsed[Index], "buffer %u has a list that was freed",
                        (unsigned)Index);
+    TestEmptyRing(Queue);
     HOST_CHECK_MSG(!HeldGiven, "%d held buffers were given to the hardware", HeldGiven);
     HOST_CHECK_MSG(!OtherWrites, "%d other registers were written", OtherWrites);
     return HOST_CHECK_DONE();

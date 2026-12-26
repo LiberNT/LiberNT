@@ -338,7 +338,8 @@ E1000FreeRxQueue(
  *
  * The caller holds the queue lock. Buffers go back in ring order, so the tail
  * stops at the first one that a protocol driver still holds. RDT is written
- * once for each E1000_RX_BUFFER_WRITE buffers, because register writes are slow.
+ * once for each E1000_RX_BUFFER_WRITE buffers, because register writes are slow,
+ * or for fewer when the hardware has used all buffers up to the last RDT.
  * ============================================================================ */
 
 static VOID
@@ -346,7 +347,7 @@ E1000AdvanceRxTail(
     _In_ PE1000_RX_QUEUE RxQueue
     )
 {
-    ULONG Next;
+    ULONG Next, Rdt;
 
     for (;;)
     {
@@ -357,7 +358,8 @@ E1000AdvanceRxTail(
         RxQueue->CleanedCount++;
     }
 
-    if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE)
+    Rdt = (RxQueue->Tail + RxQueue->Count - RxQueue->CleanedCount) % RxQueue->Count;
+    if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE || (RxQueue->CleanedCount && Rdt == RxQueue->Head))
     {
         /* The descriptors must be visible before the hardware owns them */
         KeMemoryBarrier();
