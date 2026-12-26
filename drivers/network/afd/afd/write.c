@@ -20,7 +20,10 @@ AfdBufferedSendComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     /* Release the transport resources before SendComplete can signal FCB
      * rundown and allow the socket's paged send window to be freed. */
-    MmUnlockPages(Irp->MdlAddress);
+    if (Irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
+        MmUnlockPages(Irp->MdlAddress);
+    else
+        ASSERT(Irp->MdlAddress->MdlFlags & MDL_SOURCE_IS_NONPAGED_POOL);
     IoFreeMdl(Irp->MdlAddress);
     Irp->MdlAddress = NULL;
     SendComplete(DeviceObject, Irp, Context);
@@ -62,7 +65,10 @@ AfdSubmitBufferedSend(PAFD_FCB FCB)
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
+        if (AfdWindowResident(FCB->Send.Window))
+            MmBuildMdlForNonPagedPool(Mdl);
+        else
+            MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

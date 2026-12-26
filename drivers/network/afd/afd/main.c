@@ -758,12 +758,17 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         ExFreePoolWithTag(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
 
     if (FCB->Recv.Window)
-        ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+    {
+        if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+            ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+        else
+            AfdFreeWindow(FCB->Recv.Window);
+    }
 
     if (FCB->Send.Window)
-        ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->Send.Window);
     if (FCB->PendingSendWindow)
-        ExFreePoolWithTag(FCB->PendingSendWindow, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->PendingSendWindow);
 
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);

@@ -495,6 +495,9 @@ VOID ZeroEvents( PAFD_HANDLE HandleArray,
 		 UINT HandleCount );
 BOOLEAN SignalSocket(PAFD_ACTIVE_POLL Poll OPTIONAL, PIRP _Irp OPTIONAL, PAFD_POLL_INFO PollReq OPTIONAL, NTSTATUS Status, BOOLEAN CancelOwner);
 
+PCHAR AfdAllocateWindow(ULONG Size);
+BOOLEAN AfdWindowResident(PCHAR Window);
+VOID AfdFreeWindow(PCHAR Window);
 NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
 
 /* transmit.c */

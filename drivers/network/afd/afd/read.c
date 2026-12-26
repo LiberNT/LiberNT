@@ -98,13 +98,14 @@ static VOID RefillSocketBuffer( PAFD_FCB FCB )
 
         AFD_DbgPrint(MID_TRACE,("Replenishing buffer\n"));
 
-        TdiReceive( &FCB->ReceiveIrp.InFlightRequest,
-                    FCB->Connection.Object,
-                    TDI_RECEIVE_NORMAL,
-                    FCB->Recv.Window + FCB->Recv.Content,
-                    FCB->Recv.Size - FCB->Recv.Content,
-                    ReceiveComplete,
-                    FCB );
+        TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest,
+                     FCB->Connection.Object,
+                     TDI_RECEIVE_NORMAL,
+                     FCB->Recv.Window + FCB->Recv.Content,
+                     FCB->Recv.Size - FCB->Recv.Content,
+                     ReceiveComplete,
+                     FCB,
+                     AfdWindowResident(FCB->Recv.Window));
 
     } while (FCB->ReceiveRepostPending);
 
