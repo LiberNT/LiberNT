@@ -11,8 +11,8 @@ BEGIN
     IDS_SERVICE_RUNNING "运行中"
     IDS_SERVICE_STOPPED "已停止"
     IDS_SERVICE_PAUSED  "已暂停"
-    IDS_RECOVERY_NONE        "No action"
-    IDS_RECOVERY_RESTART     "Restart the service"
-    IDS_RECOVERY_REBOOT      "Restart the computer"
-    IDS_RECOVERY_RUN_COMMAND "Run the configured recovery program"
+    IDS_RECOVERY_NONE        "无操作"
+    IDS_RECOVERY_RESTART     "重新启动服务"
+    IDS_RECOVERY_REBOOT      "重新启动计算机"
+    IDS_RECOVERY_RUN_COMMAND "运行配置的恢复程序"
 END

@@ -12,12 +12,12 @@ host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COM
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
-host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT explorer
+host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
-host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
+host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
@@ -29,3 +29,15 @@ add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
 target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
 target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
 add_test(NAME explorer.tray_icon_alpha COMMAND explorer_tray_icon_alpha)
+
+set(clock "${CMAKE_CURRENT_BINARY_DIR}/tray_update.h")
+set(calendar "${CMAKE_CURRENT_BINARY_DIR}/plasma_cells.h")
+set(refresh "${CMAKE_CURRENT_BINARY_DIR}/plasma_update.h")
+set(shell_dir "${REACTOS_HOST_SOURCE_ROOT}/base/shell/explorer")
+host_extract("${clock}" SOURCE "${shell_dir}/trayclock.cpp" BLOCKS "VOID CTrayClockWnd::Update()" "}")
+host_extract("${calendar}" SOURCE "${shell_dir}/plasmaclock.cpp"
+    BLOCKS "    BOOL CellEnabled(" "    }" "    INT DecadeYear(" "    }" "    BYTE CellHighlight(" "    }")
+host_extract("${refresh}" SOURCE "${shell_dir}/plasmaclock.cpp" FUNCTIONS PlasmaClock_UpdateDate?)
+add_executable(explorer_plasma_date t_plasma_date.cpp "${clock}" "${calendar}" "${refresh}")
+target_include_directories(explorer_plasma_date PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME explorer.plasma_date COMMAND explorer_plasma_date)

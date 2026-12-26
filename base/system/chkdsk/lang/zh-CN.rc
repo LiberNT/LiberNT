@@ -30,5 +30,5 @@ BEGIN
     IDS_NO_CURRENT_DIR "无法获得当前目录。错误代码: "
     IDS_NO_QUERY_VOL "无法查询卷。错误代码: "
     IDS_VOLUME_IN_USE_PROC "Chkdsk 无法运行，因为该卷正在被另一个进程所使用。\n\n"
-    IDS_RUN_AGAIN "It may be possible to fix this by running chkdsk again.\n\n"
+    IDS_RUN_AGAIN "再次运行 chkdsk 也许可以修复此问题。\n\n"
 END

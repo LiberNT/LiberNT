@@ -6,12 +6,52 @@
  */
 
 #include "settings.h"
+#include "defaultchoice.h"
+#include "appwatch.h"
+#include "appreg.h"
 #include <algorithm>
 
-#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 #define APPROVED_FOLDER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
+
+static const struct
+{
+    HKEY Root;
+    REGSAM View;
+} AppLocations[] = {
+    { HKEY_LOCAL_MACHINE, 0 },
+    { HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY },
+    { HKEY_CURRENT_USER, 0 }
+};
+
+void
+InstalledAppsWatch::Reset(bool active)
+{
+    for (HKEY key : Keys)
+        RegCloseKey(key);
+    Keys.clear();
+    for (HANDLE event : Events)
+        CloseHandle(event);
+    Events.clear();
+    if (!active)
+        return;
+
+    for (const auto &location : AppLocations)
+    {
+        HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!event)
+            continue;
+        HKEY key = WatchApps(location.Root, location.View, event);
+        if (key)
+        {
+            Keys.push_back(key);
+            Events.push_back(event);
+        }
+        else
+            CloseHandle(event);
+    }
+}
 
 struct InstalledApp
 {
@@ -26,29 +66,6 @@ struct InstalledApp
 };
 
 static int SortOrder;
-
-static std::wstring
-KeyString(HKEY key, LPCWSTR value)
-{
-    WCHAR data[2048];
-    DWORD size = sizeof(data), type;
-
-    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)data, &size) != ERROR_SUCCESS ||
-        (type != REG_SZ && type != REG_EXPAND_SZ))
-        return std::wstring();
-    data[min(size / sizeof(WCHAR), (DWORD)_countof(data) - 1)] = UNICODE_NULL;
-    return data;
-}
-
-static DWORD
-KeyDword(HKEY key, LPCWSTR value, DWORD fallback)
-{
-    DWORD data, size = sizeof(data), type;
-
-    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)&data, &size) != ERROR_SUCCESS || type != REG_DWORD)
-        return fallback;
-    return data;
-}
 
 static void
 CollectApps(HKEY root, REGSAM view, std::vector<InstalledApp> &apps)
@@ -80,7 +97,7 @@ CollectApps(HKEY root, REGSAM view, std::vector<InstalledApp> &apps)
         }
         app.Publisher = KeyString(key, L"Publisher");
         app.Version = KeyString(key, L"DisplayVersion");
-        app.Icon = KeyString(key, L"DisplayIcon");
+        app.Icon = InstalledAppIcon(key, name);
         app.Uninstall = KeyDword(key, L"NoRemove", 0) ? std::wstring() : KeyString(key, L"UninstallString");
         app.Modify = KeyString(key, L"ModifyPath");
         if (KeyDword(key, L"NoModify", 0))
@@ -177,9 +194,8 @@ BuildInstalledApps(PageBuilder &page)
                 [](int index) { SortOrder = index; });
     if (page.Indexing)
         return;
-    CollectApps(HKEY_LOCAL_MACHINE, 0, apps);
-    CollectApps(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, apps);
-    CollectApps(HKEY_CURRENT_USER, 0, apps);
+    for (const auto &location : AppLocations)
+        CollectApps(location.Root, location.View, apps);
     std::sort(apps.begin(), apps.end(), [](const InstalledApp &a, const InstalledApp &b)
               {
                   if (SortOrder == 1 && a.SizeKb != b.SizeKb)
@@ -243,15 +259,6 @@ Association(LPCWSTR item, ASSOCSTR what, ASSOCF flags)
     if (FAILED(AssocQueryStringW(flags, what, item, NULL, text, &size)))
         return std::wstring();
     return text;
-}
-
-static void
-ChooseDefault(HWND owner, const std::wstring &extension)
-{
-    std::wstring file = L"file" + extension;
-    OPENASINFO info = { file.c_str(), NULL, OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION };
-
-    SHOpenWithDialog(owner, &info);
 }
 
 struct RegisteredApp
@@ -491,7 +498,7 @@ BuildDefaultApps(PageBuilder &page)
                         return;
                     if (extension[0] != L'.')
                         extension.insert(extension.begin(), L'.');
-                    ChooseDefault(host->Window(), extension);
+                    ChooseDefault(host, extension);
                 });
     page.Group(Str(IDS_FILE_TYPES));
     for (UINT i = 0; i < _countof(DefaultTypes); i++)
@@ -501,7 +508,7 @@ BuildDefaultApps(PageBuilder &page)
         std::wstring type = page.Indexing ? std::wstring() : Association(DefaultTypes[i], ASSOCSTR_FRIENDLYDOCNAME, 0);
         SettingRow &row = page.Navigate(extension, type, L"document_20_regular", PageId::None);
         row.Value = app.empty() ? Str(IDS_CHOOSE_DEFAULT) : app;
-        row.Invoke = [host, extension](int) { ChooseDefault(host->Window(), extension); };
+        row.Invoke = [host, extension](int) { ChooseDefault(host, extension); };
     }
     page.Group(Str(IDS_LINK_TYPES));
     for (UINT i = 0; i < _countof(DefaultProtocols); i++)

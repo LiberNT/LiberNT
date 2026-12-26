@@ -11,6 +11,7 @@
 #include "mmharness.h"
 #include <cc/include/ccengine.h>
 #include <cc/api/ccnt.h>
+#include <mm/include/miproc.h>
 
 _Thread_local ULONG CcHostProcessor;
 _Thread_local CC_HOST_EXCEPTION *CcHostException;
@@ -1055,6 +1056,112 @@ CcmmTruncation(void)
     WorldDestroy(&World);
 }
 
+static void
+CcmmLockedTruncation(BOOLEAN Write, BOOLEAN Changed, BOOLEAN System)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    MI_CONTROL_AREA Control;
+    SECTION_OBJECT_POINTERS Pointers = { .DataSectionObject = &Control };
+    LARGE_INTEGER Shorter = { .QuadPart = PAGE_SIZE }, Tail = { .QuadPart = 3 * PAGE_SIZE - 1 };
+    LARGE_INTEGER Same = { .QuadPart = 3 * PAGE_SIZE }, Longer = { .QuadPart = 5 * PAGE_SIZE };
+    MI_ADDRESS_SPACE Process;
+    PMI_ADDRESS_SPACE Space;
+    ULONG64 Base = 0, ViewSize = 3 * PAGE_SIZE;
+    MI_FRAME_NUMBER First, Second, Failed[4];
+    UCHAR Byte = 'M';
+
+    WorldCreate(&World, 256, 1, 10000);
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, 3 * PAGE_SIZE);
+    Control.Segment = File.Segment;
+    ProcessCreate(&World, &Process);
+    Space = System ? &World.System.SystemSpace : &Process;
+    CHECK(NT_SUCCESS(MiMapView(Space, File.Segment, &Base, 0, &ViewSize, MI_PROT_READWRITE, 0)));
+    WorldAttach(&World, 0, &Process);
+    if (Changed && !System)
+        CHECK(NT_SUCCESS(UserWrite(&World, 0, Base + 2 * PAGE_SIZE, &Byte, 1)));
+
+    if (!System)
+        CHECK(!NT_SUCCESS(MiLockPages(Space, Base, 4, TRUE, Write, Failed)));
+    CHECK(NT_SUCCESS(MiLockPages(Space, Base + 2 * PAGE_SIZE, 1, !System, Write, &First)));
+    CHECK(NT_SUCCESS(MiLockPages(Space, Base + 2 * PAGE_SIZE, 1, !System, Write, &Second)));
+    CHECK(First == Second);
+    CHECK(!MmCanFileBeTruncated(&Pointers, &Shorter));
+    CHECK(NT_SUCCESS(MiUnmapView(Space, Base)));
+    CHECK(File.Segment->TruncationViews == 0);
+
+    CHECK(MmCanFileBeTruncated(&Pointers, &Same));
+    CHECK(MmCanFileBeTruncated(&Pointers, &Longer));
+    CHECK(MmCanFileBeTruncated(&Pointers, &Tail) == !Write);
+    CHECK(MiCanFileBeDeleted(&Pointers) == !Write);
+    MiUnlockFrames(&World.System, &First, 1, Write);
+    CHECK(MmCanFileBeTruncated(&Pointers, &Tail) == !Write);
+    CHECK(MmCanFileBeTruncated(&Pointers, &Shorter) == !Write);
+    CHECK(MmCanFileBeTruncated(&Pointers, NULL) == !Write);
+    CHECK(MiCanFileBeDeleted(&Pointers) == !Write);
+    MiUnlockFrames(&World.System, &Second, 1, Write);
+    CHECK(MiCanFileBeDeleted(&Pointers));
+    CHECK(MmCanFileBeTruncated(&Pointers, &Shorter));
+
+    WorldAttach(&World, 0, NULL);
+    ProcessDestroy(&World, &Process);
+    CcmmFileDestroy(&File);
+    CHECK(CcCacheCheck(&Cache) == 0);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
+static void
+CcmmPurgeWhileWriteLocked(void)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    MI_CONTROL_AREA Control;
+    SECTION_OBJECT_POINTERS Pointers = { .DataSectionObject = &Control };
+    LARGE_INTEGER Shorter = { .QuadPart = PAGE_SIZE };
+    MI_ADDRESS_SPACE Process;
+    ULONG64 Base = 0, ViewSize = 3 * PAGE_SIZE;
+    MI_FRAME_NUMBER Old, New;
+
+    WorldCreate(&World, 256, 1, 10000);
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, 3 * PAGE_SIZE);
+    Control.Segment = File.Segment;
+    ProcessCreate(&World, &Process);
+    CHECK(NT_SUCCESS(MiMapView(&Process, File.Segment, &Base, 0, &ViewSize, MI_PROT_READWRITE, 0)));
+    WorldAttach(&World, 0, &Process);
+    CHECK(NT_SUCCESS(MiLockPages(&Process, Base, 1, TRUE, TRUE, &Old)));
+    CHECK(NT_SUCCESS(MiUnmapView(&Process, Base)));
+
+    /* the page leaves the file while it is locked: its lock no longer concerns the file */
+    CHECK(MiSegmentPurge(File.Segment, 0, 0));
+    CHECK(MmCanFileBeTruncated(&Pointers, &Shorter));
+
+    Base = 0;
+    CHECK(NT_SUCCESS(MiMapView(&Process, File.Segment, &Base, 0, &ViewSize, MI_PROT_READWRITE, 0)));
+    CHECK(NT_SUCCESS(MiLockPages(&Process, Base, 1, TRUE, TRUE, &New)));
+    CHECK(New != Old);
+    CHECK(NT_SUCCESS(MiUnmapView(&Process, Base)));
+    MiUnlockFrames(&World.System, &Old, 1, TRUE);
+    CHECK(!MmCanFileBeTruncated(&Pointers, &Shorter));
+    MiUnlockFrames(&World.System, &New, 1, TRUE);
+    CHECK(MmCanFileBeTruncated(&Pointers, &Shorter));
+
+    WorldAttach(&World, 0, NULL);
+    ProcessDestroy(&World, &Process);
+    CcmmFileDestroy(&File);
+    CHECK(CcCacheCheck(&Cache) == 0);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
 static NTSTATUS
 CcmmReadAsync(PVOID Context, ULONG64 Offset, ULONG Frame, PVOID Buffer,
               MI_READ_COMPLETION Completion, PVOID CompletionContext)
@@ -1667,6 +1774,7 @@ CcmmPurgeWithoutCache(void)
     MiSegmentDereference(File.Segment);
     CHECK(!CcPurgeCacheSection(&Pointers, NULL, 0, 0));
     CHECK(File.Released == 0 && File.Segment->MappedViews == 1);
+    CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base, &Byte, 1, MachineRead, FALSE)));
     CHECK(NT_SUCCESS(MiUnmapView(&World.System.SystemSpace, Base)));
     CHECK(World.System.UnusedSegmentCount == 1);
     CHECK(CcPurgeCacheSection(&Pointers, &Offset, PAGE_SIZE, 0));
@@ -1788,6 +1896,26 @@ Cc3CopyPage(CC3_TEST_FILE *Test, ULONG64 Offset, UCHAR Fill, BOOLEAN ToCache)
 
     memset(Page, Fill, sizeof(Page));
     CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, Offset, PAGE_SIZE, ToCache, CcmmMove, &Move, NULL)));
+}
+
+/* Windows 11 clears the page behind the new end where it is, so a transfer that holds the page sees it */
+static
+void
+Cc3CutInsidePage(ULONG64 Size, ULONG Kept)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Pages[3 * PAGE_SIZE] = { 0 };
+    ULONG Wrong = 0, i;
+
+    Cc3TestFileCreate(&Test, 3 * PAGE_SIZE);
+    for (i = 0; i < 3; i++)
+        Cc3CopyPage(&Test, i * PAGE_SIZE, 'A', TRUE);
+    Cc3SetFileSizes(&Test, Size);
+    MiSegmentCopyResident(Test.File.Segment, Pages, sizeof(Pages));
+    for (i = 0; i < (Kept + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE; i++)
+        Wrong += Pages[i] != (i < Kept ? 'A' : 0);
+    CHECK(Wrong == 0);
+    Cc3TestFileDestroy(&Test);
 }
 
 static
@@ -2256,6 +2384,295 @@ CcNtFlushMap(PCC_NT_MAP Map, ULONG64 Offset, ULONG64 Length, ULONG MaximumPages,
     return Status;
 }
 
+#define CCMM_VIEW_PAGES 6
+
+typedef struct _CCMM_VIEWS
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    MI_PROCESS_MANAGER Manager;
+    MI_PROCESS Process[3];
+    MI_CONTROL_AREA Control;
+    SECTION_OBJECT_POINTERS Pointers;
+    ULONG64 Base[3];
+} CCMM_VIEWS;
+
+static
+void
+CcmmViewsCreate(CCMM_VIEWS *Test, ULONG Protection)
+{
+    ULONG i;
+
+    memset(Test, 0, sizeof(*Test));
+    WorldCreate(&Test->World, 1024, 3, 100000);
+    Test->World.Machine.StrictTlb = TRUE;
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&Test->World.System, 4096, 1)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&Test->World.System, &Test->Manager)));
+    Test->File.World = &Test->World;
+    FileCreate(&Test->File.File, CCMM_VIEW_PAGES * PAGE_SIZE);
+    memset(Test->File.File.Data, 'a', CCMM_VIEW_PAGES * PAGE_SIZE);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&Test->World.System, MiSegmentDataFile, CCMM_VIEW_PAGES * PAGE_SIZE,
+                                     MI_PROT_READWRITE, &TestFileOps, &Test->File.File, NULL, 0,
+                                     &Test->File.Segment)));
+    Test->Control.Segment = Test->File.Segment;
+    Test->Pointers.DataSectionObject = &Test->Control;
+    for (i = 0; i < RTL_NUMBER_OF(Test->Process); i++)
+    {
+        ULONG64 Size = 0;
+
+        CHECK(NT_SUCCESS(MiProcessCreate(&Test->World.System, &Test->Manager, TRUE, &Test->Process[i])));
+        WorldAttach(&Test->World, i, &Test->Process[i].Space);
+        CHECK(NT_SUCCESS(MiMapView(&Test->Process[i].Space, Test->File.Segment, &Test->Base[i], 0, &Size,
+                                   Protection, 0)));
+    }
+}
+
+static
+void
+CcmmViewsDestroy(CCMM_VIEWS *Test)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Test->Process); i++)
+    {
+        WorldAttach(&Test->World, i, NULL);
+        MiProcessDelete(&Test->Manager, &Test->Process[i]);
+    }
+    CHECK(MI_ATOMIC_READ32(&Test->File.Segment->TruncationViews) == 0);
+    MiSegmentDereference(Test->File.Segment);
+    CHECK(WorldCheck(&Test->World) == 0);
+    MiProcessManagerUninitialize(&Test->World.System, &Test->Manager);
+    MiSystemPtesUninitialize(&Test->World.System);
+    FileDestroy(&Test->File.File);
+    WorldDestroy(&Test->World);
+}
+
+static
+UCHAR
+CcmmViewByte(CCMM_VIEWS *Test, ULONG Process, ULONG64 Offset)
+{
+    UCHAR Byte = 0;
+
+    CHECK(NT_SUCCESS(UserRead(&Test->World, Process, Test->Base[Process] + Offset, &Byte, 1)));
+    return Byte;
+}
+
+static
+void
+CcmmViewSet(CCMM_VIEWS *Test, ULONG Process, ULONG64 Offset, UCHAR Byte)
+{
+    CHECK(NT_SUCCESS(UserWrite(&Test->World, Process, Test->Base[Process] + Offset, &Byte, 1)));
+}
+
+static
+NTSTATUS
+CcmmViewsFlush(CCMM_VIEWS *Test, ULONG64 Offset, ULONG Length)
+{
+    LARGE_INTEGER Start = { .QuadPart = (LONGLONG)Offset };
+    IO_STATUS_BLOCK IoStatus = { 0 };
+
+    CcFlushCache(&Test->Pointers, Length != 0 ? &Start : NULL, Length, &IoStatus);
+    return IoStatus.Status;
+}
+
+static
+BOOLEAN
+CcmmViewsPurge(CCMM_VIEWS *Test, ULONG64 Offset, ULONG Length)
+{
+    LARGE_INTEGER Start = { .QuadPart = (LONGLONG)Offset };
+
+    return CcPurgeCacheSection(&Test->Pointers, Length != 0 ? &Start : NULL, Length, 0);
+}
+
+static
+void
+CcmmViewsSeeUncachedWrite(void)
+{
+    static CCMM_VIEWS Test;
+    PUCHAR Data;
+    ULONG i;
+
+    CcmmViewsCreate(&Test, MI_PROT_READWRITE);
+    Data = Test.File.File.Data;
+    for (i = 0; i < 2; i++)
+    {
+        CHECK(CcmmViewByte(&Test, i, PAGE_SIZE + 512) == 'a');
+        CHECK(CcmmViewByte(&Test, i, 3 * PAGE_SIZE) == 'a');
+    }
+    CcmmViewSet(&Test, 0, PAGE_SIZE, 'X');
+    CcmmViewSet(&Test, 0, 3 * PAGE_SIZE, 'X');
+
+    CHECK(CcmmViewsFlush(&Test, PAGE_SIZE + 512, 512) == STATUS_SUCCESS);
+    CHECK(Data[PAGE_SIZE] == 'X' && Data[3 * PAGE_SIZE] == 'a');
+    CHECK(CcmmViewsPurge(&Test, PAGE_SIZE + 512, 512));
+    CHECK(!MiSegmentIsResident(Test.File.Segment, PAGE_SIZE, PAGE_SIZE));
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+    memset(Data + PAGE_SIZE + 512, 'B', 512);
+
+    for (i = 0; i < 3; i++)
+    {
+        CHECK(CcmmViewByte(&Test, i, PAGE_SIZE) == 'X');
+        CHECK(CcmmViewByte(&Test, i, PAGE_SIZE + 512) == 'B');
+        CHECK(CcmmViewByte(&Test, i, PAGE_SIZE + 1023) == 'B');
+        CHECK(CcmmViewByte(&Test, i, PAGE_SIZE + 1024) == 'a');
+        CHECK(CcmmViewByte(&Test, i, 3 * PAGE_SIZE) == 'X');
+    }
+
+    CcmmViewSet(&Test, 1, PAGE_SIZE + 1, 'Y');
+    CHECK(CcmmViewsFlush(&Test, 0, 0) == STATUS_SUCCESS);
+    CHECK(Data[PAGE_SIZE] == 'X' && Data[PAGE_SIZE + 1] == 'Y' && Data[PAGE_SIZE + 512] == 'B');
+    CHECK(Data[3 * PAGE_SIZE] == 'X');
+    CcmmViewsDestroy(&Test);
+}
+
+static
+void
+CcmmViewsFlushEveryChange(void)
+{
+    static CCMM_VIEWS Test;
+    ULONG64 Base, Size;
+    LONG64 Writes;
+    PUCHAR Data;
+
+    CcmmViewsCreate(&Test, MI_PROT_READWRITE);
+    Data = Test.File.File.Data;
+    CcmmViewSet(&Test, 0, 10, 'X');
+    CHECK(CcmmViewsFlush(&Test, 0, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Data[10] == 'X');
+    CcmmViewSet(&Test, 0, 11, 'Y');
+    CHECK(CcmmViewsFlush(&Test, 0, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Data[11] == 'Y');
+    CcmmViewSet(&Test, 0, 12, 'Z');
+    CcmmViewSet(&Test, 1, 13, 'W');
+    CcmmViewSet(&Test, 0, 2 * PAGE_SIZE, 'V');
+    CHECK(CcmmViewsFlush(&Test, 0, 0) == STATUS_SUCCESS);
+    CHECK(Data[12] == 'Z' && Data[13] == 'W' && Data[2 * PAGE_SIZE] == 'V');
+    CHECK(Test.File.File.Writes == 4);
+    CHECK(CcmmViewsFlush(&Test, 0, 0) == STATUS_SUCCESS);
+    CHECK(Test.File.File.Writes == 4);
+
+    CcmmViewSet(&Test, 0, 14, 'U');
+    Test.File.File.FailWrites = 1;
+    CHECK(!NT_SUCCESS(CcmmViewsFlush(&Test, 0, PAGE_SIZE)));
+    Test.File.File.FailWrites = 0;
+    CHECK(Data[14] == 'a');
+    CHECK(CcmmViewsFlush(&Test, 0, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Data[14] == 'U');
+
+    CHECK(CcmmViewByte(&Test, 2, 0) == 'a' && CcmmViewByte(&Test, 2, 3 * PAGE_SIZE) == 'a');
+    Data[20] = 'N';
+    Writes = Test.File.File.Writes;
+    Base = Test.Base[2];
+    Size = 0;
+    CHECK(MiFlushVirtualMemory(&Test.Process[2].Space, &Base, &Size, FALSE) == STATUS_SUCCESS);
+    CHECK(Test.File.File.Writes == Writes && Data[20] == 'N');
+    CcmmViewSet(&Test, 2, 3 * PAGE_SIZE + 1, 'M');
+    Base = Test.Base[2];
+    Size = 0;
+    CHECK(MiFlushVirtualMemory(&Test.Process[2].Space, &Base, &Size, FALSE) == STATUS_SUCCESS);
+    CHECK(Test.File.File.Writes == Writes + 1 && Data[3 * PAGE_SIZE + 1] == 'M' && Data[20] == 'N');
+    CcmmViewsDestroy(&Test);
+}
+
+static
+void
+CcmmViewsPurgeKeepsChanges(void)
+{
+    static CCMM_VIEWS Test;
+    PUCHAR Data;
+
+    CcmmViewsCreate(&Test, MI_PROT_READWRITE);
+    Data = Test.File.File.Data;
+    CHECK(CcmmViewByte(&Test, 1, PAGE_SIZE) == 'a');
+    CcmmViewSet(&Test, 0, 5, 'X');
+    CHECK(!CcmmViewsPurge(&Test, 0, 2 * PAGE_SIZE));
+    CHECK(Data[5] == 'a');
+    CHECK(MiSegmentIsResident(Test.File.Segment, 0, PAGE_SIZE));
+    CHECK(!MiSegmentIsResident(Test.File.Segment, PAGE_SIZE, PAGE_SIZE));
+    CHECK(CcmmViewByte(&Test, 0, 5) == 'X');
+    CHECK(CcmmViewByte(&Test, 1, 5) == 'X');
+    CHECK(CcmmViewsFlush(&Test, 0, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Data[5] == 'X');
+    CHECK(CcmmViewsPurge(&Test, 0, PAGE_SIZE));
+
+    CHECK(CcmmViewByte(&Test, 0, 5) == 'X');
+    memset(Data, 'c', CCMM_VIEW_PAGES * PAGE_SIZE);
+    CHECK(!CcmmViewsPurge(&Test, 0, 0));
+    CHECK(CcmmViewByte(&Test, 0, 5) == 'c');
+    CHECK(Test.File.Segment->TruncationViews == 3);
+    CcmmViewsDestroy(&Test);
+}
+
+static
+void
+CcmmViewsCopyOnWrite(void)
+{
+    static CCMM_VIEWS Test;
+    PUCHAR Data;
+
+    CcmmViewsCreate(&Test, MI_PROT_WRITECOPY);
+    Data = Test.File.File.Data;
+    CcmmViewSet(&Test, 0, 0, 'X');
+    CHECK(CcmmViewByte(&Test, 0, PAGE_SIZE) == 'a');
+    CHECK(CcmmViewsFlush(&Test, 0, 0) == STATUS_SUCCESS);
+    CHECK(Test.File.File.Writes == 0);
+    CHECK(CcmmViewsPurge(&Test, 0, 2 * PAGE_SIZE));
+    memset(Data, 'B', 2 * PAGE_SIZE);
+    CHECK(CcmmViewByte(&Test, 0, 0) == 'X');
+    CHECK(CcmmViewByte(&Test, 0, 1) == 'a');
+    CHECK(CcmmViewByte(&Test, 0, PAGE_SIZE) == 'B');
+    CHECK(CcmmViewByte(&Test, 1, 0) == 'B');
+    CcmmViewsDestroy(&Test);
+}
+
+static
+void
+CcmmViewsAtOffsets(void)
+{
+    static CCMM_VIEWS Test;
+    ULONG64 Base = 0, Size = PAGE_SIZE, System = 0, Other = 0;
+    PUCHAR Data;
+    UCHAR Byte = 0;
+
+    CcmmViewsCreate(&Test, MI_PROT_READWRITE);
+    Data = Test.File.File.Data;
+    Test.Process[0].Space.Granularity = PAGE_SIZE;
+    Test.World.System.SystemSpace.Granularity = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapView(&Test.Process[0].Space, Test.File.Segment, &Base, 4 * PAGE_SIZE, &Size,
+                               MI_PROT_READWRITE, 0)));
+    Size = 2 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiMapView(&Test.World.System.SystemSpace, Test.File.Segment, &System, 3 * PAGE_SIZE, &Size,
+                               MI_PROT_READWRITE, 0)));
+    Size = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Test.Process[0].Space, &Other, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
+                                             MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&Test.World, 0, Other, 0x1234)));
+    Byte = 'X';
+    CHECK(NT_SUCCESS(UserWrite(&Test.World, 0, Base + 1, &Byte, 1)));
+    Byte = 'S';
+    WorldAttach(&Test.World, 0, NULL);
+    CHECK(NT_SUCCESS(MachineAccessMemory(&Test.World.Machine, 0, System + PAGE_SIZE + 2, &Byte, 1, MachineWrite,
+                                         FALSE)));
+    WorldAttach(&Test.World, 0, &Test.Process[0].Space);
+    CHECK(CcmmViewByte(&Test, 2, 5 * PAGE_SIZE) == 'a');
+    CHECK(CcmmViewsFlush(&Test, 4 * PAGE_SIZE, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Data[4 * PAGE_SIZE + 1] == 'X' && Data[4 * PAGE_SIZE + 2] == 'S');
+    CHECK(CcmmViewsPurge(&Test, 4 * PAGE_SIZE, PAGE_SIZE));
+    CHECK(MiSegmentIsResident(Test.File.Segment, 5 * PAGE_SIZE, PAGE_SIZE));
+    Data[4 * PAGE_SIZE + 3] = 'N';
+    CHECK(NT_SUCCESS(UserRead(&Test.World, 0, Base + 3, &Byte, 1)) && Byte == 'N');
+    CHECK(CcmmViewByte(&Test, 1, 4 * PAGE_SIZE + 3) == 'N');
+    Byte = 0;
+    WorldAttach(&Test.World, 0, NULL);
+    CHECK(NT_SUCCESS(MachineAccessMemory(&Test.World.Machine, 0, System + PAGE_SIZE + 3, &Byte, 1, MachineRead,
+                                         FALSE)));
+    WorldAttach(&Test.World, 0, &Test.Process[0].Space);
+    CHECK(Byte == 'N');
+    CHECK(UserRead64(&Test.World, 0, Other, NULL) == 0x1234);
+    CHECK(NT_SUCCESS(MiUnmapView(&Test.World.System.SystemSpace, System)));
+    CcmmViewsDestroy(&Test);
+}
+
 void
 TestCcOnMm(void)
 {
@@ -2267,9 +2684,21 @@ TestCcOnMm(void)
     CcmmCopyReadsSpannedPages();
     CcmmCopyReadsTailCluster();
     CcmmTruncation();
+    for (i = 0; i < 8; i++)
+        CcmmLockedTruncation((BOOLEAN)(i & 1), (BOOLEAN)((i >> 1) & 1), (BOOLEAN)(i >> 2));
+    CcmmPurgeWhileWriteLocked();
+    Cc3CutInsidePage(PAGE_SIZE + 100, PAGE_SIZE + 100);
+    Cc3CutInsidePage(1, 1);
+    Cc3CutInsidePage(3 * PAGE_SIZE - 1, 3 * PAGE_SIZE - 1);
+    Cc3CutInsidePage(2 * PAGE_SIZE, 2 * PAGE_SIZE);
     CcmmNtCloseReclaim(FALSE);
     CcmmNtCloseReclaim(TRUE);
     CcmmPurgeWithoutCache();
+    CcmmViewsSeeUncachedWrite();
+    CcmmViewsFlushEveryChange();
+    CcmmViewsPurgeKeepsChanges();
+    CcmmViewsCopyOnWrite();
+    CcmmViewsAtOffsets();
     CcmmPurgePartialPage();
     CcmmPurgeCached(UNINITIALIZE_CACHE_MAPS, FALSE);
     CcmmPurgeCached(UNINITIALIZE_CACHE_MAPS, TRUE);

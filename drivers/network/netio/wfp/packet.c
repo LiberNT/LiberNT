@@ -25,14 +25,14 @@ typedef struct _WFP_IPV4_HEADER
 
 #define WFP_DEFAULT_TTL 128
 
-typedef struct _WFP_STREAM_CLONE
+typedef struct _WFP_CLONE
 {
     LIST_ENTRY Link;
     PNET_BUFFER_LIST NetBufferList;
     PWFP_PACKET Source;
-} WFP_STREAM_CLONE, *PWFP_STREAM_CLONE;
+} WFP_CLONE, *PWFP_CLONE;
 
-static LIST_ENTRY WfpStreamClones = { &WfpStreamClones, &WfpStreamClones };
+static LIST_ENTRY WfpClones = { &WfpClones, &WfpClones };
 static LIST_ENTRY WfpPackets = { &WfpPackets, &WfpPackets };
 static LIST_ENTRY WfpInjections = { &WfpInjections, &WfpInjections };
 static WFP_SHIM_DISPATCH WfpShim;
@@ -90,7 +90,10 @@ WfpCreatePacket(
     PWFP_PACKET Packet;
     KIRQL OldIrql;
 
-    if (WfpNblPool == NULL || Length == 0)
+    ASSERT(Length >= HeaderLength);
+    ASSERT(DataOffset <= Length);
+
+    if (WfpNblPool == NULL)
     {
         return NULL;
     }
@@ -106,13 +109,16 @@ WfpCreatePacket(
     RtlCopyMemory(Packet->Buffer, Header, HeaderLength);
     RtlCopyMemory((PUCHAR)Packet->Buffer + HeaderLength, Data, DataLength);
 
-    Packet->Mdl = IoAllocateMdl(Packet->Buffer, Length, FALSE, FALSE, NULL);
-    if (Packet->Mdl == NULL)
+    if (Length != 0)
     {
-        ExFreePoolWithTag(Packet, WFP_TAG);
-        return NULL;
+        Packet->Mdl = IoAllocateMdl(Packet->Buffer, Length, FALSE, FALSE, NULL);
+        if (Packet->Mdl == NULL)
+        {
+            ExFreePoolWithTag(Packet, WFP_TAG);
+            return NULL;
+        }
+        MmBuildMdlForNonPagedPool(Packet->Mdl);
     }
-    MmBuildMdlForNonPagedPool(Packet->Mdl);
 
     Packet->NetBufferList = NdisAllocateNetBufferAndNetBufferList(WfpNblPool,
                                                                   0,
@@ -122,7 +128,8 @@ WfpCreatePacket(
                                                                   Length - DataOffset);
     if (Packet->NetBufferList == NULL)
     {
-        IoFreeMdl(Packet->Mdl);
+        if (Packet->Mdl != NULL)
+            IoFreeMdl(Packet->Mdl);
         ExFreePoolWithTag(Packet, WFP_TAG);
         return NULL;
     }
@@ -145,6 +152,7 @@ WfpDereferencePacket(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
+    ASSERT(Packet->References > 0);
     Free = (--Packet->References == 0);
     if (Free)
     {
@@ -159,7 +167,8 @@ WfpDereferencePacket(
     if (Packet->Owned)
     {
         NdisFreeNetBufferList(Packet->NetBufferList);
-        IoFreeMdl(Packet->Mdl);
+        if (Packet->Mdl != NULL)
+            IoFreeMdl(Packet->Mdl);
     }
     ExFreePoolWithTag(Packet, WFP_TAG);
 }
@@ -204,6 +213,103 @@ FwpsDereferenceNetBufferList0(
     }
 }
 
+static
+NTSTATUS
+WfpAllocateClone(
+    _Inout_ PNET_BUFFER_LIST Source,
+    _In_opt_ NDIS_HANDLE ListPool,
+    _In_opt_ NDIS_HANDLE BufferPool,
+    _In_ ULONG Flags,
+    _Outptr_ PNET_BUFFER_LIST *Result)
+{
+    PWFP_CLONE Clone;
+    PWFP_PACKET Packet;
+    KIRQL OldIrql;
+
+    Clone = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Clone), WFP_TAG);
+    if (Clone == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Packet = WfpFindPacketLocked(Source);
+    if (Packet != NULL && Packet->Owned)
+    {
+        ASSERT(Packet->References > 0);
+        ++Packet->References;
+    }
+    else
+    {
+        Packet = NULL;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Packet == NULL)
+    {
+        ExFreePoolWithTag(Clone, WFP_TAG);
+        return STATUS_FWP_INVALID_PARAMETER;
+    }
+
+    Clone->Source = Packet;
+    Clone->NetBufferList = NdisAllocateCloneNetBufferList(Source, ListPool, BufferPool, Flags);
+    if (Clone->NetBufferList == NULL)
+    {
+        WfpDereferencePacket(Packet);
+        ExFreePoolWithTag(Clone, WFP_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ASSERT(Clone->NetBufferList->ParentNetBufferList == NULL);
+    Clone->NetBufferList->ParentNetBufferList = Source;
+    InterlockedIncrement(&Source->ChildRefCount);
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    InsertTailList(&WfpClones, &Clone->Link);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    *Result = Clone->NetBufferList;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+WfpFreeClone(
+    _In_ PNET_BUFFER_LIST NetBufferList,
+    _In_ ULONG Flags,
+    _In_ BOOLEAN CountDown)
+{
+    PNET_BUFFER_LIST Parent = NetBufferList->ParentNetBufferList;
+    PWFP_CLONE Clone = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpClones.Flink; Entry != &WfpClones; Entry = Entry->Flink)
+    {
+        PWFP_CLONE Current = CONTAINING_RECORD(Entry, WFP_CLONE, Link);
+        if (Current->NetBufferList == NetBufferList)
+        {
+            Clone = Current;
+            RemoveEntryList(Entry);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (Parent != NULL)
+    {
+        NetBufferList->ParentNetBufferList = NULL;
+        if (CountDown)
+        {
+            InterlockedDecrement(&Parent->ChildRefCount);
+        }
+    }
+    NdisFreeCloneNetBufferList(NetBufferList, Flags);
+    if (Clone != NULL)
+    {
+        WfpDereferencePacket(Clone->Source);
+        ExFreePoolWithTag(Clone, WFP_TAG);
+    }
+}
+
 NTSTATUS
 NTAPI
 FwpsAllocateCloneNetBufferList0(
@@ -218,18 +324,12 @@ FwpsAllocateCloneNetBufferList0(
         return STATUS_INVALID_PARAMETER;
     }
 
-    *netBufferList = NdisAllocateCloneNetBufferList(originalNetBufferList,
-                                                    netBufferListPoolHandle,
-                                                    netBufferPoolHandle,
-                                                    allocateCloneFlags);
-    if (*netBufferList == NULL)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    (*netBufferList)->ParentNetBufferList = originalNetBufferList;
-    InterlockedIncrement(&originalNetBufferList->ChildRefCount);
-    return STATUS_SUCCESS;
+    *netBufferList = NULL;
+    return WfpAllocateClone(originalNetBufferList,
+                            netBufferListPoolHandle,
+                            netBufferPoolHandle,
+                            allocateCloneFlags,
+                            netBufferList);
 }
 
 VOID
@@ -238,34 +338,7 @@ FwpsFreeCloneNetBufferList0(
     _In_ NET_BUFFER_LIST *netBufferList,
     _In_ ULONG freeCloneFlags)
 {
-    PNET_BUFFER_LIST Parent = netBufferList->ParentNetBufferList;
-    PLIST_ENTRY Entry;
-    PWFP_STREAM_CLONE Clone = NULL;
-    KIRQL OldIrql;
-
-    KeAcquireSpinLock(&WfpLock, &OldIrql);
-    for (Entry = WfpStreamClones.Flink; Entry != &WfpStreamClones; Entry = Entry->Flink)
-    {
-        PWFP_STREAM_CLONE Current = CONTAINING_RECORD(Entry, WFP_STREAM_CLONE, Link);
-        if (Current->NetBufferList == netBufferList)
-        {
-            Clone = Current;
-            RemoveEntryList(Entry);
-            break;
-        }
-    }
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-    if (Parent != NULL)
-    {
-        netBufferList->ParentNetBufferList = NULL;
-        InterlockedDecrement(&Parent->ChildRefCount);
-    }
-    NdisFreeCloneNetBufferList(netBufferList, freeCloneFlags);
-    if (Clone != NULL)
-    {
-        WfpDereferencePacket(Clone->Source);
-        ExFreePoolWithTag(Clone, WFP_TAG);
-    }
+    WfpFreeClone(netBufferList, freeCloneFlags, TRUE);
 }
 
 NTSTATUS
@@ -997,45 +1070,6 @@ FwpsConstructIpHeaderForTransportPacket0(
 }
 
 static
-NTSTATUS
-WfpCloneStreamList(PNET_BUFFER_LIST Source, NDIS_HANDLE ListPool, NDIS_HANDLE BufferPool,
-                   PNET_BUFFER_LIST *Result)
-{
-    PWFP_STREAM_CLONE Clone;
-    PWFP_PACKET Packet;
-    KIRQL OldIrql;
-
-    Clone = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Clone), WFP_TAG);
-    if (Clone == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    KeAcquireSpinLock(&WfpLock, &OldIrql);
-    Packet = WfpFindPacketLocked(Source);
-    if (Packet != NULL && Packet->Owned)
-        ++Packet->References;
-    else
-        Packet = NULL;
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-    if (Packet == NULL)
-    {
-        ExFreePoolWithTag(Clone, WFP_TAG);
-        return STATUS_FWP_INVALID_PARAMETER;
-    }
-    Clone->NetBufferList = NdisAllocateCloneNetBufferList(Source, ListPool, BufferPool, 0);
-    if (Clone->NetBufferList == NULL)
-    {
-        WfpDereferencePacket(Packet);
-        ExFreePoolWithTag(Clone, WFP_TAG);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    Clone->Source = Packet;
-    KeAcquireSpinLock(&WfpLock, &OldIrql);
-    InsertTailList(&WfpStreamClones, &Clone->Link);
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-    *Result = Clone->NetBufferList;
-    return STATUS_SUCCESS;
-}
-
-static
 BOOLEAN
 WfpStreamStartOffset(PNET_BUFFER Buffer, const FWPS_STREAM_DATA_OFFSET0 *Start, PULONG Offset)
 {
@@ -1065,20 +1099,30 @@ WfpStreamStartOffset(PNET_BUFFER Buffer, const FWPS_STREAM_DATA_OFFSET0 *Start, 
     return FALSE;
 }
 
+static
 VOID
-NTAPI
-FwpsDiscardClonedStreamData0(NET_BUFFER_LIST *Chain, UINT32 Flags, BOOLEAN DispatchLevel)
+WfpFreeCloneChain(
+    _In_opt_ PNET_BUFFER_LIST Chain,
+    _In_ ULONG Flags,
+    _In_ BOOLEAN CountDown)
 {
     PNET_BUFFER_LIST Next;
 
-    UNREFERENCED_PARAMETER(DispatchLevel);
     while (Chain != NULL)
     {
         Next = NET_BUFFER_LIST_NEXT_NBL(Chain);
         NET_BUFFER_LIST_NEXT_NBL(Chain) = NULL;
-        FwpsFreeCloneNetBufferList0(Chain, Flags);
+        WfpFreeClone(Chain, Flags, CountDown);
         Chain = Next;
     }
+}
+
+VOID
+NTAPI
+FwpsDiscardClonedStreamData0(NET_BUFFER_LIST *Chain, UINT32 Flags, BOOLEAN DispatchLevel)
+{
+    UNREFERENCED_PARAMETER(DispatchLevel);
+    WfpFreeCloneChain(Chain, Flags, FALSE);
 }
 
 NTSTATUS
@@ -1095,7 +1139,7 @@ FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE 
         return STATUS_FWP_NULL_POINTER;
     *Result = NULL;
     if (Data == NULL || Data->netBufferListChain == NULL || Data->dataOffset.netBufferList == NULL ||
-        Data->dataOffset.netBuffer == NULL || Data->dataOffset.mdl == NULL)
+        Data->dataOffset.netBuffer == NULL || (Data->dataOffset.mdl == NULL && Data->dataLength != 0))
         return STATUS_FWP_NULL_POINTER;
     if (Flags != 0)
         return STATUS_FWP_INVALID_PARAMETER;
@@ -1105,7 +1149,7 @@ FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE 
         PNET_BUFFER Original, Buffer;
         PNET_BUFFER_LIST Clone;
 
-        Status = WfpCloneStreamList(List, ListPool, BufferPool, &Clone);
+        Status = WfpAllocateClone(List, ListPool, BufferPool, 0, &Clone);
         if (!NT_SUCCESS(Status))
             goto failure;
         *Tail = Clone;
@@ -1140,7 +1184,7 @@ FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE 
 invalid:
     Status = STATUS_FWP_INVALID_PARAMETER;
 failure:
-    FwpsDiscardClonedStreamData0(Head, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+    WfpFreeCloneChain(Head, 0, TRUE);
     return Status;
 }
 
@@ -1221,6 +1265,8 @@ typedef struct _WFP_STREAM_INJECTION
     PNET_BUFFER_LIST NetBufferList;
     FWPS_INJECT_COMPLETE0 CompletionFn;
     HANDLE CompletionContext;
+    UINT64 FlowId;
+    ULONG StreamFlags;
     ULONG Length;
 } WFP_STREAM_INJECTION, *PWFP_STREAM_INJECTION;
 
@@ -1239,6 +1285,12 @@ WfpStreamInjectComplete(
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Stream->CompletionFn != NULL);
+
+    /* The direction ends when TCP has taken its end in: an injection that failed can be tried again */
+    if (NT_SUCCESS(Status))
+    {
+        WfpEndStreamDirection(Stream->FlowId, Stream->StreamFlags);
+    }
 
     DispatchLevel = KeGetCurrentIrql() == DISPATCH_LEVEL;
     for (NetBufferList = Stream->NetBufferList; NetBufferList != NULL; NetBufferList = Next)
@@ -1315,9 +1367,10 @@ FwpsStreamInjectAsync0(
     PWFP_INJECTION Injection;
     WFP_SHIM_DISPATCH Shim;
     ULONG64 EndpointId;
+    WFP_SHIM_STREAM_ACTION Action;
     ULONG ShimFlags, Length;
     PUCHAR Buffer;
-    BOOLEAN Send, Permit;
+    BOOLEAN Send;
     NTSTATUS Status;
     LONG Pending;
     KIRQL OldIrql;
@@ -1345,7 +1398,7 @@ FwpsStreamInjectAsync0(
     }
     else
     {
-        ShimFlags = ((netBufferList != NULL) ? WFP_SHIM_STREAM_PUSH : 0) |
+        ShimFlags = ((netBufferList != NULL && dataLength != 0) ? WFP_SHIM_STREAM_PUSH : 0) |
                     ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT) ? WFP_SHIM_STREAM_DISCONNECT : 0) |
                     ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_ABORT) ? WFP_SHIM_STREAM_ABORT : 0);
     }
@@ -1360,7 +1413,9 @@ FwpsStreamInjectAsync0(
         /* TODO: FWPS_LAYER_STREAM_V6 injection once the IPv6 stream layer is classified */
         return layerId == FWPS_LAYER_STREAM_V6 ? STATUS_NOT_SUPPORTED : STATUS_FWP_INVALID_PARAMETER;
     }
-    if (netBufferList != NULL && (dataLength == 0 || dataLength > MAXULONG - sizeof(*Stream)))
+    if (netBufferList != NULL &&
+        ((dataLength == 0 && !(ShimFlags & (WFP_SHIM_STREAM_DISCONNECT | WFP_SHIM_STREAM_ABORT))) ||
+         dataLength > MAXULONG - sizeof(*Stream)))
     {
         return STATUS_FWP_INVALID_PARAMETER;
     }
@@ -1423,14 +1478,22 @@ FwpsStreamInjectAsync0(
                                         Length != 0 ? Buffer : NULL,
                                         Length,
                                         &EndpointId,
-                                        &Permit);
-    if (NT_SUCCESS(Status) && !Permit)
+                                        &Action);
+    if (NT_SUCCESS(Status) && Action == WfpShimStreamBlock)
     {
         WfpStreamInjectComplete(Stream, STATUS_SUCCESS);
         return STATUS_SUCCESS;
     }
     if (NT_SUCCESS(Status))
     {
+        if (Action == WfpShimStreamDrop)
+        {
+            /* An abort of the receive direction does not wait behind data that is still to be sent */
+            ShimFlags = WFP_SHIM_STREAM_ABORT;
+            Length = 0;
+        }
+        Stream->FlowId = flowId;
+        Stream->StreamFlags = ShimFlags;
         Status = Shim.InjectStream(EndpointId,
                                    ShimFlags,
                                    Length != 0 ? Buffer : NULL,

@@ -83,8 +83,12 @@ _PsGetCurrentProcess(VOID)
     return (PEPROCESS)KeGetCurrentThread()->ApcState.Process;
 }
 
-/* The context of a routine that is called on the thread it is told about */
-#define PSP_THREAD_NOTIFY_NEW_THREAD ((PVOID)1)
+/* What the context of a registered notify routine says about it */
+#define PSP_PROCESS_NOTIFY_EXTENDED    0x1
+#define PSP_PROCESS_NOTIFY_SUBSYSTEMS  0x2
+#define PSP_THREAD_NOTIFY_NEW_THREAD   0x1
+#define PSP_THREAD_NOTIFY_SUBSYSTEMS   0x2
+#define PSP_NOTIFY_ANY_FLAGS           MAXULONG
 
 FORCEINLINE
 VOID
@@ -94,6 +98,8 @@ PspRunCreateThreadNotifyRoutines(
 {
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     BOOLEAN OnNewThread = (BOOLEAN)(Thread == PsGetCurrentThread());
+    BOOLEAN Pico = (BOOLEAN)Thread->PicoNotifyExit;
+    ULONG Flags;
     ULONG Slot;
 
     ASSERT(Create || OnNewThread);
@@ -107,8 +113,10 @@ PspRunCreateThreadNotifyRoutines(
         if (Block == NULL)
             continue;
 
-        /* A creation is told to the plain routines by the creator, and to the others by the new thread */
-        if (!Create || (ExGetCallBackBlockContext(Block) == PSP_THREAD_NOTIFY_NEW_THREAD) == OnNewThread)
+        /* The new thread tells its own creation to the routines that asked for that, the creator tells the others */
+        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        if ((!Pico || (Flags & PSP_THREAD_NOTIFY_SUBSYSTEMS) != 0) &&
+            (!Create || ((Flags & PSP_THREAD_NOTIFY_NEW_THREAD) != 0) == OnNewThread))
         {
             ((PCREATE_THREAD_NOTIFY_ROUTINE)(PVOID)ExGetCallBackBlockRoutine(Block))(Thread->Cid.UniqueProcess,
                                                                                      Thread->Cid.UniqueThread,
@@ -127,7 +135,10 @@ PspRunCreateProcessNotifyRoutines(
 {
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     PVOID Routine;
+    ULONG Flags;
     ULONG Slot;
+
+    ASSERT(Info == NULL || Info->IsSubsystemProcess == Process->PicoCreated);
 
     if (PspProcessNotifyRoutineCount == 0)
         return;
@@ -138,8 +149,15 @@ PspRunCreateProcessNotifyRoutines(
         if (Block == NULL)
             continue;
 
+        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        if (Process->PicoCreated && (Flags & PSP_PROCESS_NOTIFY_SUBSYSTEMS) == 0)
+        {
+            ExDereferenceCallBackBlock(&PspProcessNotifyRoutine[Slot], Block);
+            continue;
+        }
+
         Routine = (PVOID)ExGetCallBackBlockRoutine(Block);
-        if (ExGetCallBackBlockContext(Block) != NULL)
+        if ((Flags & PSP_PROCESS_NOTIFY_EXTENDED) != 0)
             ((PCREATE_PROCESS_NOTIFY_ROUTINE_EX)Routine)(Process, Process->UniqueProcessId, Info);
         else
             ((PCREATE_PROCESS_NOTIFY_ROUTINE)Routine)(Process->InheritedFromUniqueProcessId, Process->UniqueProcessId,

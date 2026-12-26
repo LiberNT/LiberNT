@@ -11,6 +11,68 @@
 #define SIZE 8192
 
 static SIZE_T Flushed;
+static UCHAR BackingPages[2 * DXGKP_GPU_PAGE_64K];
+static ULONG Requests;
+static BOOLEAN ChunkAvailable;
+
+PMDL NTAPI
+MmAllocatePagesForMdlEx(
+    PHYSICAL_ADDRESS Low,
+    PHYSICAL_ADDRESS High,
+    PHYSICAL_ADDRESS Skip,
+    SIZE_T Bytes,
+    MEMORY_CACHING_TYPE CacheType,
+    ULONG Flags)
+{
+    Requests++;
+    HOST_CHECK(Low.QuadPart == 0 && High.QuadPart == MAXLONGLONG);
+    HOST_CHECK(CacheType == MmCached);
+    if (Requests == 1)
+    {
+        HOST_CHECK(Skip.QuadPart == DXGKP_GPU_PAGE_64K);
+        HOST_CHECK(Bytes == sizeof(BackingPages));
+        HOST_CHECK(Flags == (MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT));
+        if (!ChunkAvailable)
+            return NULL;
+    }
+    else
+    {
+        HOST_CHECK(Requests == 2 && !ChunkAvailable);
+        HOST_CHECK(Skip.QuadPart == 0 && Flags == 0);
+        HOST_CHECK(Bytes == DXGKP_GPU_PAGE_64K + PAGE_SIZE);
+    }
+    return IoAllocateMdl(BackingPages, (ULONG)Bytes, FALSE, FALSE, NULL);
+}
+
+static VOID CheckBacking(BOOLEAN Available)
+{
+    DXGKRNL_ADAPTER *Adapter = ExAllocatePoolZero(NonPagedPool, sizeof(*Adapter), 'tseT');
+    DXGKVMM_ALLOCATION Alloc = {0};
+    PVOID Address;
+
+    HOST_CHECK(Adapter != NULL);
+    if (!Adapter)
+        return;
+    Adapter->GpuMmuCapsValid = TRUE;
+    Adapter->GpuMmuCaps.SysMem64KBPageSupported = TRUE;
+    Alloc.Adapter = Adapter;
+    Alloc.Cached = TRUE;
+    Requests = 0;
+    ChunkAvailable = Available;
+    Address = DxgkpVidMmAllocateBacking(&Alloc, DXGKP_GPU_PAGE_64K + PAGE_SIZE);
+    HOST_CHECK(Address == BackingPages);
+    HOST_CHECK(Requests == (Available ? 1 : 2));
+    HOST_CHECK(Alloc.SysMem64KBacking == Available);
+    HOST_CHECK(Alloc.SysMemPagesMdl != NULL);
+    if (Alloc.SysMemPagesMdl)
+    {
+        MmUnmapLockedPages(Address, Alloc.SysMemPagesMdl);
+        IoFreeMdl(Alloc.SysMemPagesMdl);
+    }
+    else if (Address && Address != BackingPages)
+        ExFreePool(Address);
+    ExFreePool(Adapter);
+}
 
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length)
 {
@@ -56,6 +118,8 @@ static VOID Run(BOOLEAN Pages, BOOLEAN Cached, BOOLEAN CapsValid, BOOLEAN GpuCoh
 
 int main(void)
 {
+    CheckBacking(TRUE);
+    CheckBacking(FALSE);
     Run(TRUE, FALSE, TRUE, TRUE, 0, FALSE, 0, "write-combined pages");
     Run(TRUE, TRUE, TRUE, TRUE, 0, FALSE, 0, "cached pages behind a snooping GPU MMU");
     Run(TRUE, TRUE, TRUE, TRUE, 1, TRUE, 0, "cached pages in a cache-coherent segment");

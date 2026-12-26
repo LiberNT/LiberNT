@@ -6,6 +6,7 @@ list(APPEND SOURCE
     SocketHandleInherit.c
     OverlappedResultApc.c
     RefusedConnectClose.c
+    RefusedConnectPoll.c
     ConnectPeerName.c
     BusyLoopback.c
     CloseCompletion.c
@@ -17,6 +18,7 @@ list(APPEND SOURCE
     AcceptNullAddress.c
     Wsock32Options.c
     SocketCreateFails.c
+    SocketTimeouts.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -37,6 +39,8 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     loopback_pingpong.c
+    LoopbackRange.c
+    memory.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c
@@ -49,6 +53,7 @@ list(APPEND SOURCE
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    TransmitFile.c
     udp_connreset.c
     udp_queue.c
     udp_quic.c

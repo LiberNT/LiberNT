@@ -16,6 +16,8 @@
 #include <strsafe.h>
 #include <cjkcode.h>
 
+void uniscribe_fonts_changed(void);
+
 #define NDEBUG
 #include <debug.h>
 
@@ -2603,6 +2605,7 @@ RemoveFontResourceExW(
     if (pszConverted)
     {
         ret = NtGdiRemoveFontResourceW(pszConverted, cwc, cFiles, fl, 0, NULL);
+        uniscribe_fonts_changed();
         HEAP_free(pszConverted);
     }
 
@@ -2927,6 +2930,7 @@ GdiAddFontResourceW(
         return 0;
 
     ret = NtGdiAddFontResourceW(pszConverted, cwc, cFiles, fl, 0, pdv);
+    uniscribe_fonts_changed();
     HEAP_free(pszConverted);
     if (ret)
         return ret;
@@ -2936,6 +2940,7 @@ GdiAddFontResourceW(
     if (bConverted)
     {
         ret = NtGdiAddFontResourceW(pszConverted, cwc, cFiles, fl, 0, pdv);
+        uniscribe_fonts_changed();
         HEAP_free(pszConverted);
     }
 
@@ -2971,7 +2976,10 @@ AddFontMemResourceEx(
 {
     if ( pbFont && cbFont && pcFonts)
     {
-        return NtGdiAddFontMemResourceEx(pbFont, cbFont, NULL, 0, pcFonts);
+        HANDLE hFont = NtGdiAddFontMemResourceEx(pbFont, cbFont, NULL, 0, pcFonts);
+
+        uniscribe_fonts_changed();
+        return hFont;
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return NULL;
@@ -2986,7 +2994,10 @@ RemoveFontMemResourceEx(HANDLE fh)
 {
     if (fh)
     {
-        return NtGdiRemoveFontMemResourceEx(fh);
+        BOOL bRemoved = NtGdiRemoveFontMemResourceEx(fh);
+
+        uniscribe_fonts_changed();
+        return bRemoved;
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;

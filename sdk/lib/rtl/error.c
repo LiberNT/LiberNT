@@ -32,7 +32,7 @@ struct error_table
     const DWORD *table;
 };
 
-static const struct error_table error_table[33];
+static const struct error_table error_table[34];
 
 /**************************************************************************
  *           RtlNtStatusToDosErrorNoTeb (NTDLL.@)
@@ -1555,6 +1555,11 @@ static const DWORD table_c0000446[] =
     ERROR_INVALID_LABEL                   /* c0000446 (STATUS_INVALID_LABEL) */
 };
 
+static const DWORD table_c000046d[] =
+{
+    ERROR_OBJECT_NOT_EXTERNALLY_BACKED
+};
+
 static const DWORD table_c0000472[] =
 {
     ERROR_FILE_LEVEL_TRIM_NOT_SUPPORTED
@@ -1585,10 +1590,46 @@ static const DWORD table_c000a200[] =
     ERROR_ACCESS_DENIED                   /* c000a204 (STATUS_ADMINLESS_ACCESS_DENIED) */
 };
 
-static const DWORD table_c01c0013[] =
+static const DWORD table_c01c0001[] =
 {
-    ERROR_FLT_FILTER_NOT_FOUND
+    ERROR_FLT_NO_HANDLER_DEFINED,              /* c01c0001 (STATUS_FLT_NO_HANDLER_DEFINED) */
+    ERROR_FLT_CONTEXT_ALREADY_DEFINED,         /* c01c0002 (STATUS_FLT_CONTEXT_ALREADY_DEFINED) */
+    ERROR_FLT_INVALID_ASYNCHRONOUS_REQUEST,    /* c01c0003 (STATUS_FLT_INVALID_ASYNCHRONOUS_REQUEST) */
+    ERROR_FLT_DISALLOW_FAST_IO,                /* c01c0004 (STATUS_FLT_DISALLOW_FAST_IO) */
+    ERROR_FLT_INVALID_NAME_REQUEST,            /* c01c0005 (STATUS_FLT_INVALID_NAME_REQUEST) */
+    ERROR_FLT_NOT_SAFE_TO_POST_OPERATION,      /* c01c0006 (STATUS_FLT_NOT_SAFE_TO_POST_OPERATION) */
+    ERROR_FLT_NOT_INITIALIZED,                 /* c01c0007 (STATUS_FLT_NOT_INITIALIZED) */
+    ERROR_FLT_FILTER_NOT_READY,                /* c01c0008 (STATUS_FLT_FILTER_NOT_READY) */
+    ERROR_FLT_POST_OPERATION_CLEANUP,          /* c01c0009 (STATUS_FLT_POST_OPERATION_CLEANUP) */
+    ERROR_FLT_INTERNAL_ERROR,                  /* c01c000a (STATUS_FLT_INTERNAL_ERROR) */
+    ERROR_FLT_DELETING_OBJECT,                 /* c01c000b (STATUS_FLT_DELETING_OBJECT) */
+    ERROR_FLT_MUST_BE_NONPAGED_POOL,           /* c01c000c (STATUS_FLT_MUST_BE_NONPAGED_POOL) */
+    ERROR_FLT_DUPLICATE_ENTRY,                 /* c01c000d (STATUS_FLT_DUPLICATE_ENTRY) */
+    ERROR_FLT_CBDQ_DISABLED,                   /* c01c000e (STATUS_FLT_CBDQ_DISABLED) */
+    ERROR_FLT_DO_NOT_ATTACH,                   /* c01c000f (STATUS_FLT_DO_NOT_ATTACH) */
+    ERROR_FLT_DO_NOT_DETACH,                   /* c01c0010 (STATUS_FLT_DO_NOT_DETACH) */
+    ERROR_FLT_INSTANCE_ALTITUDE_COLLISION,     /* c01c0011 (STATUS_FLT_INSTANCE_ALTITUDE_COLLISION) */
+    ERROR_FLT_INSTANCE_NAME_COLLISION,         /* c01c0012 (STATUS_FLT_INSTANCE_NAME_COLLISION) */
+    ERROR_FLT_FILTER_NOT_FOUND,                /* c01c0013 (STATUS_FLT_FILTER_NOT_FOUND) */
+    ERROR_FLT_VOLUME_NOT_FOUND,                /* c01c0014 (STATUS_FLT_VOLUME_NOT_FOUND) */
+    ERROR_FLT_INSTANCE_NOT_FOUND,              /* c01c0015 (STATUS_FLT_INSTANCE_NOT_FOUND) */
+    ERROR_FLT_CONTEXT_ALLOCATION_NOT_FOUND,    /* c01c0016 (STATUS_FLT_CONTEXT_ALLOCATION_NOT_FOUND) */
+    ERROR_FLT_INVALID_CONTEXT_REGISTRATION,    /* c01c0017 (STATUS_FLT_INVALID_CONTEXT_REGISTRATION) */
+    ERROR_FLT_NAME_CACHE_MISS,                 /* c01c0018 (STATUS_FLT_NAME_CACHE_MISS) */
+    ERROR_FLT_NO_DEVICE_OBJECT,                /* c01c0019 (STATUS_FLT_NO_DEVICE_OBJECT) */
+    ERROR_FLT_VOLUME_ALREADY_MOUNTED,          /* c01c001a (STATUS_FLT_VOLUME_ALREADY_MOUNTED) */
+    ERROR_FLT_ALREADY_ENLISTED,                /* c01c001b (STATUS_FLT_ALREADY_ENLISTED) */
+    ERROR_FLT_CONTEXT_ALREADY_LINKED,          /* c01c001c (STATUS_FLT_CONTEXT_ALREADY_LINKED) */
+    0,                                         /* c01c001d */
+    0,                                         /* c01c001e */
+    0,                                         /* c01c001f */
+    ERROR_FLT_NO_WAITER_FOR_REPLY,             /* c01c0020 (STATUS_FLT_NO_WAITER_FOR_REPLY) */
+    0,                                         /* c01c0021 */
+    0,                                         /* c01c0022 */
+    ERROR_FLT_REGISTRATION_BUSY,               /* c01c0023 (STATUS_FLT_REGISTRATION_BUSY) */
+    ERROR_FLT_WCOS_NOT_SUPPORTED               /* c01c0024 (STATUS_FLT_WCOS_NOT_SUPPORTED) */
 };
+C_ASSERT(RTL_NUMBER_OF(table_c01c0001) == 0x24);
 
 static const DWORD table_c01d0001[] =
 {
@@ -1802,6 +1843,7 @@ static const struct error_table error_table[] =
     { 0xc0000202, 0xc000038e, table_c0000202 },
     { 0xc0000428, 0xc0000429, table_c0000428 },
     { 0xc0000446, 0xc0000447, table_c0000446 },
+    { 0xc000046d, 0xc000046e, table_c000046d },
     { 0xc0000472, 0xc0000473, table_c0000472 },
     { 0xc000049d, 0xc000049e, table_c000049d },
     { 0xc0000604, 0xc0000605, table_c0000604 },
@@ -1815,7 +1857,7 @@ static const struct error_table error_table[] =
     { 0xc0130001, 0xc0130017, table_c0130001 },
     { 0xc0150001, 0xc0150028, table_c0150001 },
     { 0xc0190001, 0xc0190062, table_c0190001 },
-    { 0xc01c0013, 0xc01c0014, table_c01c0013 },
+    { 0xc01c0001, 0xc01c0025, table_c01c0001 },
     { 0xc01d0001, 0xc01d0002, table_c01d0001 },
     { 0, 0, NULL }  /* last entry */
 };

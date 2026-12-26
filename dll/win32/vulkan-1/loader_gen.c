@@ -264,7 +264,7 @@ const char *const vk_device_function_names[VKD_COUNT] =
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDisplayModeKHR(VkPhysicalDevice physicalDevice, VkDisplayKHR display, const VkDisplayModeCreateInfoKHR* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDisplayModeKHR* pMode)
 {
-    return ((PFN_vkCreateDisplayModeKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkCreateDisplayModeKHR])(physicalDevice, display, pCreateInfo, pAllocator, pMode);
+    return ((PFN_vkCreateDisplayModeKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkCreateDisplayModeKHR])(physicalDevice, display, pCreateInfo, pAllocator, pMode);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDisplayPlaneSurfaceKHR(VkInstance instance, const VkDisplaySurfaceCreateInfoKHR* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSurfaceKHR* pSurface)
@@ -284,157 +284,157 @@ VKAPI_ATTR void VKAPI_CALL vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayModePropertiesKHR(VkPhysicalDevice physicalDevice, VkDisplayKHR display, uint32_t* pPropertyCount, VkDisplayModePropertiesKHR* pProperties)
 {
-    return ((PFN_vkGetDisplayModePropertiesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetDisplayModePropertiesKHR])(physicalDevice, display, pPropertyCount, pProperties);
+    return ((PFN_vkGetDisplayModePropertiesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetDisplayModePropertiesKHR])(physicalDevice, display, pPropertyCount, pProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayPlaneCapabilitiesKHR(VkPhysicalDevice physicalDevice, VkDisplayModeKHR mode, uint32_t planeIndex, VkDisplayPlaneCapabilitiesKHR* pCapabilities)
 {
-    return ((PFN_vkGetDisplayPlaneCapabilitiesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetDisplayPlaneCapabilitiesKHR])(physicalDevice, mode, planeIndex, pCapabilities);
+    return ((PFN_vkGetDisplayPlaneCapabilitiesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetDisplayPlaneCapabilitiesKHR])(physicalDevice, mode, planeIndex, pCapabilities);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetDisplayPlaneSupportedDisplaysKHR(VkPhysicalDevice physicalDevice, uint32_t planeIndex, uint32_t* pDisplayCount, VkDisplayKHR* pDisplays)
 {
-    return ((PFN_vkGetDisplayPlaneSupportedDisplaysKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetDisplayPlaneSupportedDisplaysKHR])(physicalDevice, planeIndex, pDisplayCount, pDisplays);
+    return ((PFN_vkGetDisplayPlaneSupportedDisplaysKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetDisplayPlaneSupportedDisplaysKHR])(physicalDevice, planeIndex, pDisplayCount, pDisplays);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceDisplayPlanePropertiesKHR(VkPhysicalDevice physicalDevice, uint32_t* pPropertyCount, VkDisplayPlanePropertiesKHR* pProperties)
 {
-    return ((PFN_vkGetPhysicalDeviceDisplayPlanePropertiesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceDisplayPlanePropertiesKHR])(physicalDevice, pPropertyCount, pProperties);
+    return ((PFN_vkGetPhysicalDeviceDisplayPlanePropertiesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceDisplayPlanePropertiesKHR])(physicalDevice, pPropertyCount, pProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceDisplayPropertiesKHR(VkPhysicalDevice physicalDevice, uint32_t* pPropertyCount, VkDisplayPropertiesKHR* pProperties)
 {
-    return ((PFN_vkGetPhysicalDeviceDisplayPropertiesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceDisplayPropertiesKHR])(physicalDevice, pPropertyCount, pProperties);
+    return ((PFN_vkGetPhysicalDeviceDisplayPropertiesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceDisplayPropertiesKHR])(physicalDevice, pPropertyCount, pProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalBufferProperties(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceExternalBufferInfo* pExternalBufferInfo, VkExternalBufferProperties* pExternalBufferProperties)
 {
-    ((PFN_vkGetPhysicalDeviceExternalBufferProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalBufferProperties])(physicalDevice, pExternalBufferInfo, pExternalBufferProperties);
+    ((PFN_vkGetPhysicalDeviceExternalBufferProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalBufferProperties])(physicalDevice, pExternalBufferInfo, pExternalBufferProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalFenceProperties(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceExternalFenceInfo* pExternalFenceInfo, VkExternalFenceProperties* pExternalFenceProperties)
 {
-    ((PFN_vkGetPhysicalDeviceExternalFenceProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalFenceProperties])(physicalDevice, pExternalFenceInfo, pExternalFenceProperties);
+    ((PFN_vkGetPhysicalDeviceExternalFenceProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalFenceProperties])(physicalDevice, pExternalFenceInfo, pExternalFenceProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalSemaphoreProperties(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceExternalSemaphoreInfo* pExternalSemaphoreInfo, VkExternalSemaphoreProperties* pExternalSemaphoreProperties)
 {
-    ((PFN_vkGetPhysicalDeviceExternalSemaphoreProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalSemaphoreProperties])(physicalDevice, pExternalSemaphoreInfo, pExternalSemaphoreProperties);
+    ((PFN_vkGetPhysicalDeviceExternalSemaphoreProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceExternalSemaphoreProperties])(physicalDevice, pExternalSemaphoreInfo, pExternalSemaphoreProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures* pFeatures)
 {
-    ((PFN_vkGetPhysicalDeviceFeatures)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFeatures])(physicalDevice, pFeatures);
+    ((PFN_vkGetPhysicalDeviceFeatures)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFeatures])(physicalDevice, pFeatures);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures2* pFeatures)
 {
-    ((PFN_vkGetPhysicalDeviceFeatures2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFeatures2])(physicalDevice, pFeatures);
+    ((PFN_vkGetPhysicalDeviceFeatures2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFeatures2])(physicalDevice, pFeatures);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties* pFormatProperties)
 {
-    ((PFN_vkGetPhysicalDeviceFormatProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFormatProperties])(physicalDevice, format, pFormatProperties);
+    ((PFN_vkGetPhysicalDeviceFormatProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFormatProperties])(physicalDevice, format, pFormatProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties2* pFormatProperties)
 {
-    ((PFN_vkGetPhysicalDeviceFormatProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFormatProperties2])(physicalDevice, format, pFormatProperties);
+    ((PFN_vkGetPhysicalDeviceFormatProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceFormatProperties2])(physicalDevice, format, pFormatProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format, VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties* pImageFormatProperties)
 {
-    return ((PFN_vkGetPhysicalDeviceImageFormatProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceImageFormatProperties])(physicalDevice, format, type, tiling, usage, flags, pImageFormatProperties);
+    return ((PFN_vkGetPhysicalDeviceImageFormatProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceImageFormatProperties])(physicalDevice, format, type, tiling, usage, flags, pImageFormatProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceImageFormatInfo2* pImageFormatInfo, VkImageFormatProperties2* pImageFormatProperties)
 {
-    return ((PFN_vkGetPhysicalDeviceImageFormatProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceImageFormatProperties2])(physicalDevice, pImageFormatInfo, pImageFormatProperties);
+    return ((PFN_vkGetPhysicalDeviceImageFormatProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceImageFormatProperties2])(physicalDevice, pImageFormatInfo, pImageFormatProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice physicalDevice, VkPhysicalDeviceMemoryProperties* pMemoryProperties)
 {
-    ((PFN_vkGetPhysicalDeviceMemoryProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceMemoryProperties])(physicalDevice, pMemoryProperties);
+    ((PFN_vkGetPhysicalDeviceMemoryProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceMemoryProperties])(physicalDevice, pMemoryProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceMemoryProperties2* pMemoryProperties)
 {
-    ((PFN_vkGetPhysicalDeviceMemoryProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceMemoryProperties2])(physicalDevice, pMemoryProperties);
+    ((PFN_vkGetPhysicalDeviceMemoryProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceMemoryProperties2])(physicalDevice, pMemoryProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDevicePresentRectanglesKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pRectCount, VkRect2D* pRects)
 {
-    return ((PFN_vkGetPhysicalDevicePresentRectanglesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDevicePresentRectanglesKHR])(physicalDevice, surface, pRectCount, pRects);
+    return ((PFN_vkGetPhysicalDevicePresentRectanglesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDevicePresentRectanglesKHR])(physicalDevice, surface, pRectCount, pRects);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties* pProperties)
 {
-    ((PFN_vkGetPhysicalDeviceProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceProperties])(physicalDevice, pProperties);
+    ((PFN_vkGetPhysicalDeviceProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceProperties])(physicalDevice, pProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceProperties2* pProperties)
 {
-    ((PFN_vkGetPhysicalDeviceProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceProperties2])(physicalDevice, pProperties);
+    ((PFN_vkGetPhysicalDeviceProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceProperties2])(physicalDevice, pProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties* pQueueFamilyProperties)
 {
-    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceQueueFamilyProperties])(physicalDevice, pQueueFamilyPropertyCount, pQueueFamilyProperties);
+    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceQueueFamilyProperties])(physicalDevice, pQueueFamilyPropertyCount, pQueueFamilyProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceQueueFamilyProperties2(VkPhysicalDevice physicalDevice, uint32_t* pQueueFamilyPropertyCount, VkQueueFamilyProperties2* pQueueFamilyProperties)
 {
-    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceQueueFamilyProperties2])(physicalDevice, pQueueFamilyPropertyCount, pQueueFamilyProperties);
+    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceQueueFamilyProperties2])(physicalDevice, pQueueFamilyPropertyCount, pQueueFamilyProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceSparseImageFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format, VkImageType type, VkSampleCountFlagBits samples, VkImageUsageFlags usage, VkImageTiling tiling, uint32_t* pPropertyCount, VkSparseImageFormatProperties* pProperties)
 {
-    ((PFN_vkGetPhysicalDeviceSparseImageFormatProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSparseImageFormatProperties])(physicalDevice, format, type, samples, usage, tiling, pPropertyCount, pProperties);
+    ((PFN_vkGetPhysicalDeviceSparseImageFormatProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSparseImageFormatProperties])(physicalDevice, format, type, samples, usage, tiling, pPropertyCount, pProperties);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceSparseImageFormatProperties2(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSparseImageFormatInfo2* pFormatInfo, uint32_t* pPropertyCount, VkSparseImageFormatProperties2* pProperties)
 {
-    ((PFN_vkGetPhysicalDeviceSparseImageFormatProperties2)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSparseImageFormatProperties2])(physicalDevice, pFormatInfo, pPropertyCount, pProperties);
+    ((PFN_vkGetPhysicalDeviceSparseImageFormatProperties2)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSparseImageFormatProperties2])(physicalDevice, pFormatInfo, pPropertyCount, pProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilities2KHR(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR* pSurfaceInfo, VkSurfaceCapabilities2KHR* pSurfaceCapabilities)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceCapabilities2KHR])(physicalDevice, pSurfaceInfo, pSurfaceCapabilities);
+    return ((PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceCapabilities2KHR])(physicalDevice, pSurfaceInfo, pSurfaceCapabilities);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR* pSurfaceCapabilities)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceCapabilitiesKHR])(physicalDevice, surface, pSurfaceCapabilities);
+    return ((PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceCapabilitiesKHR])(physicalDevice, surface, pSurfaceCapabilities);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceFormats2KHR(VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR* pSurfaceInfo, uint32_t* pSurfaceFormatCount, VkSurfaceFormat2KHR* pSurfaceFormats)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfaceFormats2KHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceFormats2KHR])(physicalDevice, pSurfaceInfo, pSurfaceFormatCount, pSurfaceFormats);
+    return ((PFN_vkGetPhysicalDeviceSurfaceFormats2KHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceFormats2KHR])(physicalDevice, pSurfaceInfo, pSurfaceFormatCount, pSurfaceFormats);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pSurfaceFormatCount, VkSurfaceFormatKHR* pSurfaceFormats)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceFormatsKHR])(physicalDevice, surface, pSurfaceFormatCount, pSurfaceFormats);
+    return ((PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceFormatsKHR])(physicalDevice, surface, pSurfaceFormatCount, pSurfaceFormats);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pPresentModeCount, VkPresentModeKHR* pPresentModes)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfacePresentModesKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfacePresentModesKHR])(physicalDevice, surface, pPresentModeCount, pPresentModes);
+    return ((PFN_vkGetPhysicalDeviceSurfacePresentModesKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfacePresentModesKHR])(physicalDevice, surface, pPresentModeCount, pPresentModes);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex, VkSurfaceKHR surface, VkBool32* pSupported)
 {
-    return ((PFN_vkGetPhysicalDeviceSurfaceSupportKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceSupportKHR])(physicalDevice, queueFamilyIndex, surface, pSupported);
+    return ((PFN_vkGetPhysicalDeviceSurfaceSupportKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceSurfaceSupportKHR])(physicalDevice, queueFamilyIndex, surface, pSupported);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceToolProperties(VkPhysicalDevice physicalDevice, uint32_t* pToolCount, VkPhysicalDeviceToolProperties* pToolProperties)
 {
-    return ((PFN_vkGetPhysicalDeviceToolProperties)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceToolProperties])(physicalDevice, pToolCount, pToolProperties);
+    return ((PFN_vkGetPhysicalDeviceToolProperties)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceToolProperties])(physicalDevice, pToolCount, pToolProperties);
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL vkGetPhysicalDeviceWin32PresentationSupportKHR(VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex)
 {
-    return ((PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR)vk_instance_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceWin32PresentationSupportKHR])(physicalDevice, queueFamilyIndex);
+    return ((PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR)vk_physical_device_table(physicalDevice)->Functions[VKI_vkGetPhysicalDeviceWin32PresentationSupportKHR])(physicalDevice, queueFamilyIndex);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR* pAcquireInfo, uint32_t* pImageIndex)

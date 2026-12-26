@@ -5,13 +5,19 @@ LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "액세스 컨트롤 리스트(ACLs)보기, 수정\n\n\
-CACLS 파일명 [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
+CACLS 파일명 [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]]\n\
                [/P user:perm [...]] [/D user [...]]\n\
    파일명      ACL 표시\n\
    /T            파일의 ACL 대체\n\
                  현 디렉토리와 하위 디렉토리까지 포함\n\
    /E            대체하는 대신 ACL 수정\n\
    /C            권한 없음 에러 발생시 무시\n\
+   /M            폴더에 탑재된 볼륨에서 작업합니다.\n\
+   /L            대상이 아닌 심볼 링크 자체에서 작업합니다.\n\
+   /S            ACL을 SDDL 문자열로 표시합니다.\n\
+   /S:SDDL       ACL을 SDDL 문자열의 ACL로 바꿉니다\n\
+                 (/E, /G, /R, /P, /D와(과) 함께 사용할 수 없음).\n\
    /G user:perm  유저에게 액세스 권한 주기\n\
                  Perm 은: R  읽기전용\n\
                               W  쓰기\n\
@@ -33,16 +39,18 @@ CACLS 파일명 [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
    OI - Object Inherit.\n\
         ACE를 파일에 적용\n\
    IO - Inherit Only.\n\
-        ACE적용 안함\n"
+        ACE적용 안함\n\
+   NP - 전파 안 함.\n\
+        직접 하위 항목만 ACE를 상속합니다.\n\
+   ID - 상속됨.\n\
+        ACE를 상위 디렉터리에서 상속했습니다.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -71,4 +79,12 @@ CACLS 파일명 [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<계정 도메인을 찾을 수 없음>"
+    IDS_NO_ACL "설정된 권한이 없습니다. 모든 사용자에게 모든 권한이 있습니다."
+    IDS_PROCESSED_FILE "처리된 파일: "
+    IDS_PROCESSED_DIR "처리된 디렉터리: "
+    IDS_ARE_YOU_SURE "계속하시겠습니까(Y/N)?"
+    IDS_INVALID_ARGUMENTS "인수가 잘못되었습니다."
 END

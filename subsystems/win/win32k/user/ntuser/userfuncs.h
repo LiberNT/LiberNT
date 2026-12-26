@@ -188,11 +188,13 @@ BOOL FASTCALL IntLayeredDraw(PWND pWnd);
 PWND FASTCALL IntLayeredGetAside(PWND pWnd);
 BOOL FASTCALL IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part);
 BOOL FASTCALL IntLayeredMergePrint(PWND pWnd);
+VOID FASTCALL IntLayeredKeepPicture(PWND pWnd, PSURFACE psurf);
+VOID FASTCALL IntLayeredRestorePictures(VOID);
 VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
 VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
-BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
+BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y);
 
 /************** INPUT CONTEXT **************/
 

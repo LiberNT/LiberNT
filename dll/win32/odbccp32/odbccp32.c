@@ -1399,7 +1399,7 @@ static void write_registry_values(const WCHAR *regkey, const WCHAR *driver, cons
 #endif
 
                     /* Write pair values to the registry. */
-                    lstrcpynW(entry, p, divider - p + 1);
+                    lstrcpynW(entry, p, min(divider - p + 1, ARRAY_SIZE(entry)));
 
                     divider++;
                     TRACE("Writing pair %s,%s\n", debugstr_w(entry), debugstr_w(divider));
@@ -2127,14 +2127,13 @@ BOOL WINAPI SQLRemoveDriverW(LPCWSTR drivername, BOOL remove_dsn, LPDWORD usage_
         if (RegOpenKeyW(hkey, drivername, &hkeydriver) == ERROR_SUCCESS)
         {
             DWORD size, type;
-            DWORD count;
 
             size = sizeof(usagecount);
             RegGetValueA(hkeydriver, NULL, "UsageCount", RRF_RT_DWORD, &type, &usagecount, &size);
             TRACE("Usage count %ld\n", usagecount);
-            count = usagecount - 1;
-            if (count)
+            if (usagecount > 1)
             {
+                DWORD count = usagecount - 1;
                  if (RegSetValueExA(hkeydriver, "UsageCount", 0, REG_DWORD, (BYTE*)&count, sizeof(count)) != ERROR_SUCCESS)
                     ERR("Failed to write registry UsageCount key\n");
             }
@@ -2287,14 +2286,13 @@ BOOL WINAPI SQLRemoveTranslatorW(const WCHAR *translator, DWORD *usage_count)
         if (RegOpenKeyW(hkey, translator, &hkeydriver) == ERROR_SUCCESS)
         {
             DWORD size, type;
-            DWORD count;
 
             size = sizeof(usagecount);
             RegGetValueA(hkeydriver, NULL, "UsageCount", RRF_RT_DWORD, &type, &usagecount, &size);
             TRACE("Usage count %ld\n", usagecount);
-            count = usagecount - 1;
-            if (count)
+            if (usagecount > 1)
             {
+                DWORD count = usagecount - 1;
                  if (RegSetValueExA(hkeydriver, "UsageCount", 0, REG_DWORD, (BYTE*)&count, sizeof(count)) != ERROR_SUCCESS)
                     ERR("Failed to write registry UsageCount key\n");
             }

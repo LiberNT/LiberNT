@@ -43,6 +43,23 @@ EraseRead(POINT Point)
     return Color;
 }
 
+static UINT
+EraseHideCovers(HWND Desktop, POINT Point, HWND *Hidden, UINT Limit)
+{
+    UINT Count = 0;
+    HWND Window;
+
+    while (Count < Limit && (Window = WindowFromPoint(Point)) != NULL && Window != Desktop)
+    {
+        Window = GetAncestor(Window, GA_ROOT);
+        ShowWindow(Window, SW_HIDE);
+        if (IsWindowVisible(Window))
+            break;
+        Hidden[Count++] = Window;
+    }
+    return Count;
+}
+
 START_TEST(desktop_erase)
 {
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
@@ -53,6 +70,8 @@ START_TEST(desktop_erase)
     BOOL ShellShown = Shell != NULL && IsWindowVisible(Shell);
     RECT Area = { 200, 200, 400, 300 };
     POINT Point = { 300, 250 };
+    HWND Hidden[32];
+    UINT HiddenCount;
     WNDCLASSW Class = { 0 };
     BOOL Enabled = FALSE;
     COLORREF Wallpaper, Seen;
@@ -69,6 +88,7 @@ START_TEST(desktop_erase)
     }
     if (ShellShown)
         ShowWindow(Shell, SW_HIDE);
+    HiddenCount = EraseHideCovers(Desktop, Point, Hidden, _countof(Hidden));
     ok(Flush() == S_OK, "DwmFlush failed\n");
     ok(WindowFromPoint(Point) == Desktop, "The desktop window does not own the test point\n");
     Wallpaper = EraseRead(Point);
@@ -122,6 +142,8 @@ Cleanup:
     UnregisterClassW(L"DwmDesktopErase", GetModuleHandleW(NULL));
     if (Profiler)
         FreeLibrary(Profiler);
+    while (HiddenCount != 0)
+        ShowWindow(Hidden[--HiddenCount], SW_SHOWNA);
     if (ShellShown)
         ShowWindow(Shell, SW_SHOWNA);
 }

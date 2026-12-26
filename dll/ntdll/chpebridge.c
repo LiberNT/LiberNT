@@ -1505,6 +1505,12 @@ ChpeRtlRemoveVectoredContinueHandler(PVOID HandlerHandle)
     return Found;
 }
 
+NTSTATUS NTAPI
+ChpeRtlSetSearchPathMode(ULONG Flags)
+{
+    return RtlSetSearchPathMode(Flags);
+}
+
 ULONG NTAPI
 ChpeRtlGetCurrentProcessorNumber(VOID)
 {

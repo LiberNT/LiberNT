@@ -8,6 +8,7 @@
 #include "softgpu_2d_core.h"
 #include <loader_framebuffer.h>
 #include <ndk/inbvtypes.h>
+#include <drivers/bootvid/screenowner.h>
 
 #define SOFTGPU_VBE_INFO_SIZE           512UL
 #define SOFTGPU_VBE_MODE_INFO_SIZE      256UL
@@ -47,6 +48,8 @@ typedef BOOLEAN (NTAPI *PSOFTGPU_HAS_VALID_GOP_FRAMEBUFFER)(VOID);
 
 static PSOFTGPU_X86_BIOS_CALL SoftGpuX86BiosCall;
 static ULONGLONG SoftGpuBootScreenSize;
+/* Another owner has the display adapter the screen was on: its BIOS must not set a mode any more */
+static volatile LONG SoftGpuScreenGivenUp;
 
 #if defined(_M_IX86) || defined(_M_AMD64)
 #define SOFTGPU_VGA_INPUT_STATUS_1       ((PUCHAR)(ULONG_PTR)0x3da)
@@ -620,6 +623,9 @@ SoftGpuVbeColdStart(
     PHYSICAL_ADDRESS FrameBufferAddress;
     BOOLEAN Direct;
 
+    if (InterlockedCompareExchange(&SoftGpuScreenGivenUp, 0, 0) != 0)
+        return STATUS_NOT_SUPPORTED;
+
     AllocateBuffer = (PSOFTGPU_X86_BIOS_ALLOCATE_BUFFER)SoftGpuGetHalRoutine(L"x86BiosAllocateBuffer");
     FreeBuffer = (PSOFTGPU_X86_BIOS_FREE_BUFFER)SoftGpuGetHalRoutine(L"x86BiosFreeBuffer");
     ReadMemory = (PSOFTGPU_X86_BIOS_READ_MEMORY)SoftGpuGetHalRoutine(L"x86BiosReadMemory");
@@ -792,6 +798,15 @@ SoftGpuVbeColdStart(
     DPRINT1("SOFTGPU: no POST framebuffer; set VBE mode 0x%x, %lux%lu at %lu bpp\n",
             BestMode, Width, Height, BestBitsPerPixel);
     return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+SoftGpuRootHasFirmwareScreen(VOID)
+{
+    PSOFTGPU_HAS_VALID_GOP_FRAMEBUFFER HasValid;
+
+    HasValid = (PSOFTGPU_HAS_VALID_GOP_FRAMEBUFFER)SoftGpuGetHalRoutine(L"InbvHasValidGopFrameBuffer");
+    return HasValid != NULL && HasValid();
 }
 
 static LONG_PTR
@@ -1029,10 +1044,11 @@ SoftGpuPlatformQueryStart(
     ULONG Index;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(Device);
-
     if (DxgkInterface == NULL || Config == NULL)
         return STATUS_INVALID_PARAMETER;
+
+    ASSERT(Device != NULL);
+    Device->FirmwareScreen = SoftGpuRootHasFirmwareScreen();
 
     RtlZeroMemory(Config, sizeof(*Config));
     Config->Width = SOFTGPU_DEFAULT_WIDTH;
@@ -1189,12 +1205,134 @@ SoftGpuPlatformDmaBufferSegmentSet(VOID)
     return 0;
 }
 
+/* From here on the desktop is drawn in memory that nothing shows, and the memory of the screen is left alone */
+static NTSTATUS
+SoftGpuRootLeaveScreen(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ const INBV_SCREEN_GIVEN_UP *GivenUp)
+{
+    PSOFTGPU_ROOT_SHADOW Shadow;
+    PVOID Mapping = NULL;
+    SIZE_T MappingSize;
+    PVOID Copy = NULL;
+    KIRQL OldIrql;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(Device->Magic == SOFTGPU_DEVICE_MAGIC);
+    ASSERT(!Device->PlatformDirectScanout);
+
+    if (!ExAcquireRundownProtection(&Device->ScanoutRundown))
+        return STATUS_DELETE_PENDING;
+    (VOID)KeWaitForSingleObject(&Device->ScanoutMutex, Executive, KernelMode, FALSE, NULL);
+    (VOID)KeWaitForSingleObject(&Device->PointerMutex, Executive, KernelMode, FALSE, NULL);
+
+    Shadow = Device->PlatformContext;
+    ASSERT(Device->Scanout == NULL || Device->ScanoutShadowed == (Shadow != NULL));
+    MappingSize = Shadow != NULL ? Shadow->FrameBufferSize : Device->ScanoutSize;
+    if (Device->Scanout != NULL &&
+        !Device->ScanoutGivenUp &&
+        InbvScreenMemoryOverlaps(GivenUp, (ULONG64)Device->ScanoutPhys.QuadPart, MappingSize))
+    {
+        if (Shadow == NULL && Device->BlankedScanout == NULL)
+        {
+            Copy = ExAllocatePoolWithTag(NonPagedPool, MappingSize, SOFTGPU_POOL_TAG);
+            if (Copy == NULL)
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            else
+                RtlZeroMemory(Copy, MappingSize);
+        }
+        if (NT_SUCCESS(Status))
+        {
+            InterlockedExchange(&SoftGpuScreenGivenUp, 1);
+            InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
+            KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
+            Device->ScanoutGivenUp = TRUE;
+            if (Shadow != NULL)
+            {
+                Mapping = Shadow->FrameBuffer;
+                Shadow->FrameBuffer = NULL;
+            }
+            else if (Copy != NULL)
+            {
+                Mapping = Device->Scanout;
+                Device->Scanout = Copy;
+            }
+            else
+            {
+                Mapping = Device->BlankedScanout;
+                Device->BlankedScanout = NULL;
+            }
+            KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+            ASSERT(Mapping != NULL);
+            KeMemoryBarrier();
+        }
+    }
+
+    KeReleaseMutex(&Device->PointerMutex, FALSE);
+    KeReleaseMutex(&Device->ScanoutMutex, FALSE);
+    ExReleaseRundownProtection(&Device->ScanoutRundown);
+
+    if (Mapping != NULL)
+    {
+        MmUnmapIoSpace(Mapping, MappingSize);
+        DPRINT1("SOFTGPU: the screen at 0x%I64x has another owner, the desktop goes on without it\n",
+                Device->ScanoutPhys.QuadPart);
+    }
+    return Status;
+}
+
+static VOID
+NTAPI
+SoftGpuRootScreenGivenUp(
+    _In_opt_ PVOID CallbackContext,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PINBV_SCREEN_GIVEN_UP GivenUp = Argument1;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Argument2);
+    ASSERT(CallbackContext != NULL);
+    ASSERT(GivenUp != NULL);
+
+    Status = SoftGpuRootLeaveScreen(CallbackContext, GivenUp);
+    if (!NT_SUCCESS(Status))
+        GivenUp->Status = Status;
+}
+
 NTSTATUS
 SoftGpuPlatformStartScanout(
     _Inout_ PSOFTGPU_DEVICE Device)
 {
-    UNREFERENCED_PARAMETER(Device);
-    return STATUS_NOT_SUPPORTED;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(INBV_SCREEN_GIVEN_UP_CALLBACK);
+    INBV_SCREEN_GIVEN_UP GivenUp = { 0, MAXULONG64, STATUS_SUCCESS };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PCALLBACK_OBJECT Callback;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->ScreenOwnerRegistration == NULL);
+
+    if (Device->Scanout == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ExCreateCallback(&Callback, &ObjectAttributes, FALSE, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("SOFTGPU: no notice when the screen gets another owner (0x%08lX)\n", Status);
+        return Status;
+    }
+    Device->ScreenOwnerRegistration = ExRegisterCallback(Callback, SoftGpuRootScreenGivenUp, Device);
+    ObDereferenceObject(Callback);
+    if (Device->ScreenOwnerRegistration == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* A screen given up after this display asked where it is, but before it could be told */
+    if (Device->FirmwareScreen && !SoftGpuRootHasFirmwareScreen())
+        return SoftGpuRootLeaveScreen(Device, &GivenUp);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -1203,7 +1341,15 @@ SoftGpuPlatformStopScanout(
 {
     PSOFTGPU_ROOT_SHADOW Shadow;
 
-    if (Device == NULL || Device->PlatformContext == NULL)
+    if (Device == NULL)
+        return STATUS_SUCCESS;
+
+    if (Device->ScreenOwnerRegistration != NULL)
+    {
+        ExUnregisterCallback(Device->ScreenOwnerRegistration);
+        Device->ScreenOwnerRegistration = NULL;
+    }
+    if (Device->PlatformContext == NULL)
         return STATUS_SUCCESS;
 
     Shadow = Device->PlatformContext;
@@ -1272,6 +1418,8 @@ SoftGpuPlatformScanoutWritten(
         return;
 
     Shadow = Device->PlatformContext;
+    if (Shadow->FrameBuffer == NULL)
+        return;
     Left = max(Rect->left, 0);
     Top = max(Rect->top, 0);
     Right = min(Rect->right, (LONG)Shadow->Width);

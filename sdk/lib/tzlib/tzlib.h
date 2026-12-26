@@ -19,6 +19,7 @@ typedef struct _REG_TZI_FORMAT
 typedef LONG
 (*PENUM_TIMEZONE_CALLBACK)(
     _In_ HKEY hZoneKey,
+    _In_ PCWSTR KeyName,
     _In_opt_ PVOID Context);
 
 BOOL

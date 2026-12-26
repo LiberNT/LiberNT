@@ -33,6 +33,7 @@ list(APPEND SOURCE
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
+    DriveRemovedNotify.cpp
     ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
@@ -47,6 +48,8 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderViewDuplicateItems.cpp
+    FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
@@ -61,9 +64,11 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     QuickAccessPin.cpp
+    QuickAccessPins.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
@@ -91,7 +96,9 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
+    ShellApplicationScript.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp
@@ -136,7 +143,7 @@ set_target_properties(shell32_apitest
 target_link_libraries(shell32_apitest wine uuid ${PSEH_LIB} cpprt atl_classes)
 set_module_type(shell32_apitest win32cui)
 target_compile_definitions(shell32_apitest PRIVATE UNICODE _UNICODE)
-add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi comctl32 propsys msvcrt kernel32 ntdll)
+add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi comctl32 propsys cfgmgr32 msvcrt kernel32 ntdll)
 add_pch(shell32_apitest shelltest.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET shell32_apitest)
 

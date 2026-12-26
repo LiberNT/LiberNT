@@ -16,6 +16,7 @@ list(APPEND INF_FILES
     hal.inf
     hdc.inf
     input.inf
+    iommu.inf
     keyboard.inf
     ks.inf
     kscaptur.inf
@@ -28,6 +29,7 @@ list(APPEND INF_FILES
     ndisuio.inf
     NET_NIC.inf
     nettcpip.inf
+    pluton.inf
     scsi.inf
     shortcuts.inf
     umpass.inf

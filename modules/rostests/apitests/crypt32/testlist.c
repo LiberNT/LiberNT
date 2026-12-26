@@ -2,11 +2,16 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AlgorithmIdentifier(void);
 extern void func_CertControlStore(void);
 extern void func_CertEnumSystemStoreLocation(void);
+extern void func_CertFind(void);
+extern void func_CertKeySpec(void);
+extern void func_CmsEnvelope(void);
 extern void func_CertSystemStores(void);
 extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
+extern void func_ChainEngineRoots(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainRevocation(void);
 extern void func_ChainServerName(void);
@@ -16,29 +21,38 @@ extern void func_CryptProtectMemory(void);
 extern void func_CryptStringToBinary(void);
 extern void func_CryptStringToBinaryHex(void);
 extern void func_CryptStringToBinaryHexDump(void);
+extern void func_EncryptionOids(void);
 extern void func_FileStoreOpen(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
 extern void func_OtherName(void);
+extern void func_PfxKeySpec(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
+extern void func_StoredKeySign(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 extern void func_SerializedStore(void);
 extern void func_SystemStoreService(void);
 extern void func_SystemStoreLowIntegrity(void);
 extern void func_SystemStoreLowIntegrityChild(void);
+extern void func_SystemStoreMissing(void);
 extern void func_SystemStoreReadOnly(void);
 
 extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
 {
+    { "AlgorithmIdentifier", func_AlgorithmIdentifier },
     { "CertControlStore", func_CertControlStore },
     { "CertEnumSystemStoreLocation", func_CertEnumSystemStoreLocation },
+    { "CertFind", func_CertFind },
+    { "CertKeySpec", func_CertKeySpec },
+    { "CmsEnvelope", func_CmsEnvelope },
     { "CertSystemStores", func_CertSystemStores },
     { "CertImplicitProperties", func_CertImplicitProperties },
     { "CertUpdateStore", func_CertUpdateStore },
+    { "ChainEngineRoots", func_ChainEngineRoots },
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainRevocation", func_ChainRevocation },
     { "ChainServerName", func_ChainServerName },
@@ -48,19 +62,23 @@ const struct test winetest_testlist[] =
     { "CryptStringToBinary", func_CryptStringToBinary },
     { "CryptStringToBinaryHex", func_CryptStringToBinaryHex },
     { "CryptStringToBinaryHexDump", func_CryptStringToBinaryHexDump },
+    { "EncryptionOids", func_EncryptionOids },
     { "FileStoreOpen", func_FileStoreOpen },
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
     { "NameToStr", func_NameToStr },
     { "OtherName", func_OtherName },
+    { "PfxKeySpec", func_PfxKeySpec },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
+    { "StoredKeySign", func_StoredKeySign },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
     { "SerializedStore", func_SerializedStore },
     { "SystemStoreService", func_SystemStoreService },
     { "SystemStoreLowIntegrity", func_SystemStoreLowIntegrity },
     { "SystemStoreLowIntegrityChild", func_SystemStoreLowIntegrityChild },
+    { "SystemStoreMissing", func_SystemStoreMissing },
     { "SystemStoreReadOnly", func_SystemStoreReadOnly },
 
     { "MessageKeys", func_MessageKeys },

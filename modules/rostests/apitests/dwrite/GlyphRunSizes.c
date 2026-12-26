@@ -17,6 +17,8 @@ typedef struct _RUN_IMAGE
     UINT32 Size;
 } RUN_IMAGE;
 
+static void TestNaturalClearType(IDWriteFactory2 *Factory, IDWriteFontFace *Face, const UINT16 *Glyph);
+
 static IDWriteFontFace *
 CreateTextFace(IDWriteFactory2 *Factory)
 {
@@ -56,43 +58,61 @@ CreateTextFace(IDWriteFactory2 *Factory)
 }
 
 static BOOL
-RenderRun(IDWriteFactory2 *Factory, IDWriteFontFace *Face, const UINT16 *Glyphs, UINT32 GlyphCount,
-          FLOAT EmSize, RUN_IMAGE *Image)
+RenderTexture(IDWriteFactory2 *Factory, const DWRITE_GLYPH_RUN *Run, DWRITE_RENDERING_MODE Mode,
+              DWRITE_GRID_FIT_MODE GridFit, DWRITE_TEXT_ANTIALIAS_MODE Antialias,
+              FLOAT OriginX, FLOAT OriginY, RUN_IMAGE *Image)
 {
+    const DWRITE_TEXTURE_TYPE Texture = Antialias == DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE
+            ? DWRITE_TEXTURE_CLEARTYPE_3x1 : DWRITE_TEXTURE_ALIASED_1x1;
     IDWriteGlyphRunAnalysis *Analysis = NULL;
-    DWRITE_GLYPH_RUN Run;
     HRESULT hr;
 
     ZeroMemory(Image, sizeof(*Image));
-    ZeroMemory(&Run, sizeof(Run));
-    Run.fontFace = Face;
-    Run.fontEmSize = EmSize;
-    Run.glyphCount = GlyphCount;
-    Run.glyphIndices = Glyphs;
-
-    /* A fractional origin with grid fitting renders hinted glyphs outside the glyph cache, at this em size. */
-    hr = IDWriteFactory2_CreateGlyphRunAnalysis(Factory, &Run, NULL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-                                                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_ENABLED,
-                                                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.3f, 20.0f, &Analysis);
+    hr = IDWriteFactory2_CreateGlyphRunAnalysis(Factory, Run, NULL, Mode, DWRITE_MEASURING_MODE_NATURAL,
+                                                GridFit, Antialias, OriginX, OriginY, &Analysis);
     ok_hr(hr, S_OK);
     if (FAILED(hr))
         return FALSE;
 
-    hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(Analysis, DWRITE_TEXTURE_ALIASED_1x1, &Image->Bounds);
+    hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(Analysis, Texture, &Image->Bounds);
     ok_hr(hr, S_OK);
     if (SUCCEEDED(hr) && !IsRectEmpty(&Image->Bounds))
     {
         Image->Size = (Image->Bounds.right - Image->Bounds.left) * (Image->Bounds.bottom - Image->Bounds.top);
+        if (Texture == DWRITE_TEXTURE_CLEARTYPE_3x1)
+            Image->Size *= 3;
         Image->Pixels = HeapAlloc(GetProcessHeap(), 0, Image->Size);
         if (Image->Pixels != NULL)
         {
-            hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(Analysis, DWRITE_TEXTURE_ALIASED_1x1, &Image->Bounds,
+            hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(Analysis, Texture, &Image->Bounds,
                                                             Image->Pixels, Image->Size);
             ok_hr(hr, S_OK);
+            if (FAILED(hr))
+            {
+                HeapFree(GetProcessHeap(), 0, Image->Pixels);
+                Image->Pixels = NULL;
+            }
         }
     }
     IDWriteGlyphRunAnalysis_Release(Analysis);
     return Image->Pixels != NULL;
+}
+
+static BOOL
+RenderRun(IDWriteFactory2 *Factory, IDWriteFontFace *Face, const UINT16 *Glyphs, UINT32 GlyphCount,
+          FLOAT EmSize, RUN_IMAGE *Image)
+{
+    const DWRITE_GLYPH_RUN Run =
+    {
+        .fontFace = Face,
+        .fontEmSize = EmSize,
+        .glyphCount = GlyphCount,
+        .glyphIndices = Glyphs,
+    };
+
+    /* A fractional origin with grid fitting renders hinted glyphs outside the glyph cache, at this em size. */
+    return RenderTexture(Factory, &Run, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED,
+                         DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.3f, 20.0f, Image);
 }
 
 static void
@@ -106,8 +126,124 @@ FreeImage(RUN_IMAGE *Image)
 static BOOL
 SameImage(const RUN_IMAGE *Left, const RUN_IMAGE *Right)
 {
-    return EqualRect(&Left->Bounds, &Right->Bounds) && Left->Size == Right->Size &&
+    return Left->Pixels != NULL && Right->Pixels != NULL &&
+           EqualRect(&Left->Bounds, &Right->Bounds) && Left->Size == Right->Size &&
            memcmp(Left->Pixels, Right->Pixels, Left->Size) == 0;
+}
+
+static BOOL
+RenderGdiClearType(IDWriteFactory2 *Factory, const DWRITE_GLYPH_RUN *Run, DWRITE_RENDERING_MODE Mode,
+                   DWRITE_MEASURING_MODE Measuring, DWRITE_GRID_FIT_MODE GridFit, FLOAT Origin, RUN_IMAGE *Image)
+{
+    static const DWRITE_TEXTURE_TYPE Texture = DWRITE_TEXTURE_CLEARTYPE_3x1;
+    IDWriteGlyphRunAnalysis *Analysis = NULL;
+    UINT32 Width, Height;
+    HRESULT hr;
+
+    ZeroMemory(Image, sizeof(*Image));
+    hr = IDWriteFactory2_CreateGlyphRunAnalysis(Factory, Run, NULL, Mode, Measuring, GridFit,
+                                                DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, Origin, Origin, &Analysis);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return FALSE;
+
+    hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(Analysis, Texture, &Image->Bounds);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        Width = Image->Bounds.right - Image->Bounds.left;
+        Height = Image->Bounds.bottom - Image->Bounds.top;
+        ok(Width && Width < 256 && Height && Height < 256, "Unexpected texture size %ux%u\n", Width, Height);
+        if (Width && Width < 256 && Height && Height < 256)
+        {
+            Image->Size = Width * Height * 3;
+            Image->Pixels = HeapAlloc(GetProcessHeap(), 0, Image->Size);
+            ok(Image->Pixels != NULL, "Could not allocate the glyph texture\n");
+            if (Image->Pixels)
+            {
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(Analysis, Texture, &Image->Bounds,
+                                                                Image->Pixels, Image->Size);
+                ok_hr(hr, S_OK);
+                if (FAILED(hr))
+                    FreeImage(Image);
+            }
+        }
+    }
+    IDWriteGlyphRunAnalysis_Release(Analysis);
+    return Image->Pixels != NULL;
+}
+
+static void
+TestGdiClearType(IDWriteFactory2 *Factory, const DWRITE_GLYPH_RUN *Run, DWRITE_RENDERING_MODE Mode,
+                 DWRITE_MEASURING_MODE Measuring, DWRITE_GRID_FIT_MODE GridFit)
+{
+    RUN_IMAGE Base, Shifted;
+    UINT32 Index, Subpixels = 0;
+
+    if (!RenderGdiClearType(Factory, Run, Mode, Measuring, GridFit, 0.0f, &Base))
+        return;
+
+    for (Index = 0; Index < Base.Size; Index += 3)
+    {
+        if (Base.Pixels[Index] != Base.Pixels[Index + 1] || Base.Pixels[Index] != Base.Pixels[Index + 2])
+            ++Subpixels;
+    }
+    ok(Subpixels != 0, "Mode %u grid fit %u has identical RGB coverage\n", Mode, GridFit);
+
+    if (RenderGdiClearType(Factory, Run, Mode, Measuring, GridFit, 0.25f, &Shifted))
+    {
+        ok(SameImage(&Base, &Shifted), "Mode %u grid fit %u changed at origin 0.25\n", Mode, GridFit);
+        FreeImage(&Shifted);
+    }
+    if (RenderGdiClearType(Factory, Run, Mode, Measuring, GridFit, 0.75f, &Shifted))
+    {
+        OffsetRect(&Shifted.Bounds, -1, -1);
+        ok(SameImage(&Base, &Shifted), "Mode %u grid fit %u did not shift by (1, 1) at origin 0.75\n", Mode, GridFit);
+        FreeImage(&Shifted);
+    }
+    FreeImage(&Base);
+}
+
+START_TEST(GlyphRunGdiClearType)
+{
+    static const UINT32 Codepoint = 'W';
+    static const FLOAT Advance = 20.0f;
+    IDWriteFactory2 *Factory = NULL;
+    IDWriteFontFace *Face;
+    DWRITE_GLYPH_RUN Run = {0};
+    UINT16 Glyph = 0;
+    HRESULT hr;
+
+    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory2, (IUnknown **)&Factory);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    Face = CreateTextFace(Factory);
+    if (Face)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(Face, &Codepoint, 1, &Glyph);
+        ok_hr(hr, S_OK);
+        ok(Glyph != 0, "Glyph not found\n");
+        if (SUCCEEDED(hr) && Glyph)
+        {
+            Run.fontFace = Face;
+            Run.fontEmSize = 22.0f;
+            Run.glyphCount = 1;
+            Run.glyphIndices = &Glyph;
+            Run.glyphAdvances = &Advance;
+            TestGdiClearType(Factory, &Run, DWRITE_RENDERING_MODE_GDI_CLASSIC,
+                            DWRITE_MEASURING_MODE_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_DEFAULT);
+            TestGdiClearType(Factory, &Run, DWRITE_RENDERING_MODE_GDI_NATURAL,
+                            DWRITE_MEASURING_MODE_GDI_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT);
+            TestGdiClearType(Factory, &Run, DWRITE_RENDERING_MODE_GDI_CLASSIC,
+                            DWRITE_MEASURING_MODE_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_DISABLED);
+            TestGdiClearType(Factory, &Run, DWRITE_RENDERING_MODE_GDI_NATURAL,
+                            DWRITE_MEASURING_MODE_GDI_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED);
+        }
+        IDWriteFontFace_Release(Face);
+    }
+    IDWriteFactory2_Release(Factory);
 }
 
 START_TEST(GlyphRunSizes)
@@ -163,6 +299,80 @@ START_TEST(GlyphRunSizes)
 
     for (Index = 0; Index < ARRAYSIZE(Sizes); ++Index)
         FreeImage(&First[Index]);
+    if (SUCCEEDED(hr) && Glyphs[0])
+        TestNaturalClearType(Factory, Face, Glyphs);
     IDWriteFontFace_Release(Face);
     IDWriteFactory2_Release(Factory);
+}
+
+static BOOL
+HasDistinctClearTypeCoverage(const RUN_IMAGE *Image)
+{
+    UINT32 Index;
+
+    for (Index = 0; Index < Image->Size; Index += 3)
+    {
+        const BYTE *Pixel = Image->Pixels + Index;
+
+        if (Pixel[0] != Pixel[1] || Pixel[0] != Pixel[2])
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void
+TestNaturalClearType(IDWriteFactory2 *Factory, IDWriteFontFace *Face, const UINT16 *Glyph)
+{
+    static const DWRITE_RENDERING_MODE Modes[] =
+    {
+        DWRITE_RENDERING_MODE_NATURAL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+    };
+    static const DWRITE_GRID_FIT_MODE GridFits[] =
+    {
+        DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_GRID_FIT_MODE_DISABLED,
+    };
+    static const FLOAT Origins[] = { 0.25f, 0.75f };
+    const DWRITE_GLYPH_RUN Run =
+    {
+        .fontFace = Face,
+        .fontEmSize = 22.0f,
+        .glyphCount = 1,
+        .glyphIndices = Glyph,
+    };
+    UINT Mode, Grid, Phase;
+
+    for (Mode = 0; Mode < ARRAYSIZE(Modes); ++Mode)
+    {
+        for (Grid = 0; Grid < ARRAYSIZE(GridFits); ++Grid)
+        {
+            RUN_IMAGE Base;
+
+            if (!RenderTexture(Factory, &Run, Modes[Mode], GridFits[Grid], DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                               0.0f, 0.0f, &Base))
+            {
+                ok(FALSE, "Mode %u grid fit %u returned no ClearType texture\n", Modes[Mode], GridFits[Grid]);
+                continue;
+            }
+            ok(HasDistinctClearTypeCoverage(&Base), "Mode %u grid fit %u has identical RGB coverage at origin 0\n",
+               Modes[Mode], GridFits[Grid]);
+            for (Phase = 0; Phase < ARRAYSIZE(Origins); ++Phase)
+            {
+                RUN_IMAGE Shifted;
+
+                if (!RenderTexture(Factory, &Run, Modes[Mode], GridFits[Grid], DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                                   Origins[Phase], Origins[Phase], &Shifted))
+                {
+                    ok(FALSE, "Mode %u grid fit %u returned no ClearType texture at origin %.2f\n",
+                       Modes[Mode], GridFits[Grid], Origins[Phase]);
+                    continue;
+                }
+                ok(HasDistinctClearTypeCoverage(&Shifted), "Mode %u grid fit %u has identical RGB coverage at origin %.2f\n",
+                   Modes[Mode], GridFits[Grid], Origins[Phase]);
+                ok(!SameImage(&Base, &Shifted), "Mode %u grid fit %u ignored fractional origin %.2f\n",
+                   Modes[Mode], GridFits[Grid], Origins[Phase]);
+                FreeImage(&Shifted);
+            }
+            FreeImage(&Base);
+        }
+    }
 }

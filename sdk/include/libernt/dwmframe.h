@@ -39,6 +39,7 @@
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
 #define DWM_ROUTINE_CHROME       0xfffe0024
+#define DWM_ROUTINE_CLOAK        0xfffd005a /* NtUserCallTwoParam(window, cloaked) */
 
 typedef struct _DWM_CHROME_COPY
 {
@@ -48,6 +49,9 @@ typedef struct _DWM_CHROME_COPY
     ULONG Width;
     ULONG Height;
 } DWM_CHROME_COPY;
+
+#define DWM_READ_CLIENT  0x00000001u /* the client's DirectX or OpenGL frame */
+#define DWM_READ_VISUALS 0x00000002u /* the DirectComposition visuals */
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -243,6 +247,8 @@ typedef struct _DXGK_REDIRECTION_SURFACE_CREATE
     ULONGLONG CpuAddress;
 } DXGK_REDIRECTION_SURFACE_CREATE, *PDXGK_REDIRECTION_SURFACE_CREATE;
 
+#define DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY 0x00000001u
+
 typedef struct _DXGK_REDIRECTION_SURFACE_DESTROY
 {
     ULONG StructSize;
@@ -292,11 +298,13 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
 #define DWM_WINDOW_DX_RETAINED 0x04000000u /* see DWM_DX_PUBLISH_RETAINED */
+#define DWM_WINDOW_DX_CLIPPED 0x00080000u /* the frame is shown only inside DxShownCount rectangles */
 #define DWM_WINDOW_DX_PREMULTIPLIED_ALPHA 0x08000000u
 #define DWM_WINDOW_PREMULTIPLIED_ALPHA 0x10000000u
 #define DWM_WINDOW_DARK      0x20000000u
 #define DWM_WINDOW_ACTIVE    0x40000000u
 #define DWM_WINDOW_NC_SHADOW 0x80000000u
+#define DWM_WINDOW_DX_UNSCALED 0x00100000u /* see DWM_DX_PUBLISH_UNSCALED */
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
 #define DWM_PROP_SYSTEM_BACKDROP_TYPE L"LiberNT.Dwm.SystemBackdropType"
@@ -317,6 +325,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"LiberNT.Dwm.BackdropNcExtendRight"
 #define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"LiberNT.Dwm.BackdropNcExtendBottom"
 #define DWM_PROP_FRAME_ALPHA          L"LiberNT.Dwm.FrameAlpha"
+/* The window's GDI painting in its extended frame is opaque, black aside, as LiberNT's shell windows expect */
+#define DWM_PROP_OPAQUE_FRAME_PAINT   L"LiberNT.Dwm.OpaqueFramePaint"
 #define DWM_PROP_CAPTION_CLOSE        L"LiberNT.Dwm.CaptionClose"
 #define DWM_PROP_CAPTION_MAXIMIZE     L"LiberNT.Dwm.CaptionMaximize"
 #define DWM_PROP_CAPTION_MINIMIZE     L"LiberNT.Dwm.CaptionMinimize"
@@ -340,6 +350,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
 #define DWM_PROP_RESIZE_ONLY_FRAME    L"LiberNT.Dwm.ResizeOnlyFrame"
 #define DWM_PROP_NC_RENDERING_POLICY  L"LiberNT.Dwm.NcRenderingPolicy"
+#define DWM_PROP_CLOAK                L"LiberNT.Dwm.Cloak"
 #define DWM_PROP_TRANSITION           L"LiberNT.Dwm.Transition"
 #define DWM_PROP_TRANSITION_FROM_LT   L"LiberNT.Dwm.TransitionFromLT"
 #define DWM_PROP_TRANSITION_FROM_RB   L"LiberNT.Dwm.TransitionFromRB"
@@ -466,6 +477,7 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_CHROME_DWM_CAPTION    0x00000200u
 #define DWM_CHROME_CLASSIC        0x00000400u
 #define DWM_CHROME_DWM_FRAME      0x00000800u
+#define DWM_CHROME_OPAQUE_PAINT   0x00001000u /* see DWM_PROP_OPAQUE_FRAME_PAINT */
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -554,6 +566,8 @@ typedef struct _DWM_WIN
     ULONG DxSourceY;
     ULONG DxSourceWidth; /* top-left texels shown over the draw size */
     ULONG DxSourceHeight;
+    ULONG DxRotation;    /* DXGI_MODE_ROTATION, or 0 */
+    ULONG DxColorSpace;  /* DXGI_COLOR_SPACE_TYPE */
     LONG  ResizeBorderLeft;
     LONG  ResizeBorderRight;
     LONG  ResizeBorderBottom;
@@ -570,6 +584,8 @@ typedef struct _DWM_WIN
     ULONGLONG IconHandle;
     ULONG ShapeRectBase;  /* index in the frame's RECTL shape array, window coordinates */
     ULONG ShapeRectCount;
+    ULONG DxShownBase;    /* index in the frame's RECTL shape array, window coordinates */
+    ULONG DxShownCount;
     ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
     ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
     ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
@@ -633,6 +649,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
+    ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -720,6 +737,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
+#define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u
 
 #define DWM_DX_PUBLISH_PREMULTIPLIED 0x00000001u
 #define DWM_DX_PUBLISH_RETAINED      0x00000002u
@@ -728,6 +746,26 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_LAYER         0x00000008u
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
+/* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
+#define DWM_DX_PUBLISH_FLIP          0x00000020u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DX_PUBLISH_NT_HANDLE     0x00000040u
+/* The texels keep their size at the top left of the client; the bottom right texel fills the rest. */
+#define DWM_DX_PUBLISH_UNSCALED      0x00000080u
+
+/* DXGI_MODE_ROTATION */
+#define DWM_DX_ROTATION_IDENTITY 1u
+#define DWM_DX_ROTATION_270      4u
+
+/* The DXGI_COLOR_SPACE_TYPE values that a window can show for a buffer format. */
+static __inline BOOLEAN
+DwmDxColorSpaceSupported(ULONG Format, ULONG ColorSpace)
+{
+    if (Format == 10u /* DWM_DX_FORMAT_R16G16B16A16_FLOAT */)
+        return ColorSpace == 1;
+    return ColorSpace == 0 || ColorSpace == 2 || ColorSpace == 3 || ColorSpace == 12 || ColorSpace == 14 ||
+           ColorSpace == 17 || ColorSpace == 20 || ColorSpace == 21;
+}
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
@@ -775,6 +813,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
     ULONG SourceY;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    ULONG Rotation;   /* DXGI_MODE_ROTATION */
+    ULONG ColorSpace; /* DXGI_COLOR_SPACE_TYPE */
 } DWM_DX_SURFACE_EXCHANGE, *PDWM_DX_SURFACE_EXCHANGE;
 
 #define DWM_DCOMP_OP_WAIT_CHANNEL     1u
@@ -794,6 +834,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
 #define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {

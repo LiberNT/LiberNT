@@ -228,17 +228,22 @@ function(add_cd_file)
     endif() #end preinstall
 endfunction()
 
-function(create_txtsetup_sif)
+function(create_txtsetup_sif output)
     set(_source ${REACTOS_SOURCE_DIR}/image/data/txtsetup.sif)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_source})
 
-    file(GENERATE
-         OUTPUT ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif
-         INPUT ${_source})
+    if(ARCH STREQUAL "i386")
+        set(ICU_NATIVE_LICENSE ICU-LICENSE-x86)
+    else()
+        set(ICU_NATIVE_LICENSE ICU-LICENSE)
+    endif()
+    file(READ "${_source}" _content)
+    string(CONFIGURE "${_content}" _content @ONLY)
+    file(GENERATE OUTPUT "${output}" CONTENT "${_content}")
 endfunction()
 
 function(create_iso_lists)
-    create_txtsetup_sif()
+    create_txtsetup_sif("${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif")
 
 if(FALSE) ## Disabled until we want a RAMDISK ISO
     # Add the LiveImage into the BootCD
@@ -929,7 +934,7 @@ function(export_sdk_libraries _target _directory)
             VERBATIM)
         return()
     endif()
-    set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_target}.stamp")
+    set(_stamp "${_directory}/${_target}.stamp")
     add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
         ${_commands}

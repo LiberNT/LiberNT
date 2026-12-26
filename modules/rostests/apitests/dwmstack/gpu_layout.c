@@ -6,6 +6,7 @@
  */
 #include <apitest.h>
 #include <windows.h>
+#include <string.h>
 #include "dwm/gpulayout.h"
 
 START_TEST(gpu_layout)
@@ -29,6 +30,11 @@ START_TEST(gpu_layout)
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SameDevices, 1), TRUE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SwappedDevices, 1), FALSE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SameDevices, 0), FALSE);
+
+    ok(!strcmp(DwmGpuBackendName(TRUE, TRUE), "software"), "Basic Render selected as hardware\n");
+    ok(!strcmp(DwmGpuBackendName(TRUE, FALSE), "software"), "lost software fallback classification\n");
+    ok(!strcmp(DwmGpuBackendName(FALSE, TRUE), "hardware"), "lost hardware renderer classification\n");
+    ok(!strcmp(DwmGpuBackendName(FALSE, FALSE), "unknown"), "unconfirmed renderer selected as hardware\n");
 
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, FALSE, TRUE), TRUE);
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, TRUE, TRUE), FALSE);

@@ -14,6 +14,14 @@
 #define NDEBUG
 #include <debug.h>
 
+#define PCIP_CAPABILITY_LIMIT ((sizeof(PCI_COMMON_CONFIG) - PCI_COMMON_HDR_LENGTH) / sizeof(ULONG))
+
+typedef struct _PCIP_POWER_REQUEST
+{
+    KEVENT Event;
+    NTSTATUS Status;
+} PCIP_POWER_REQUEST, *PPCIP_POWER_REQUEST;
+
 typedef struct _PCIP_EXTENSION
 {
     PDEVICE_OBJECT DeviceObject;
@@ -41,6 +49,7 @@ static _Dispatch_type_(IRP_MJ_PNP) DRIVER_DISPATCH PcipPnp;
 static _Dispatch_type_(IRP_MJ_POWER) DRIVER_DISPATCH PcipPower;
 static _Dispatch_type_(IRP_MJ_SYSTEM_CONTROL) DRIVER_DISPATCH PcipSystemControl;
 static KMESSAGE_SERVICE_ROUTINE PcipMessage;
+static REQUEST_POWER_COMPLETE PcipPowerChanged;
 
 static
 NTSTATUS
@@ -323,6 +332,137 @@ PcipDisconnect(
 }
 
 static
+VOID
+NTAPI
+PcipPowerChanged(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PPCIP_POWER_REQUEST Request = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(MinorFunction);
+    UNREFERENCED_PARAMETER(PowerState);
+    Request->Status = IoStatus->Status;
+    KeSetEvent(&Request->Event, IO_NO_INCREMENT, FALSE);
+}
+
+static
+NTSTATUS
+PcipSetPower(
+    _In_ PPCIP_EXTENSION Extension,
+    _In_ DEVICE_POWER_STATE DeviceState)
+{
+    PCIP_POWER_REQUEST Request;
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    KeInitializeEvent(&Request.Event, NotificationEvent, FALSE);
+    State.DeviceState = DeviceState;
+    Status = PoRequestPowerIrp(Extension->PhysicalDeviceObject, IRP_MN_SET_POWER, State, PcipPowerChanged, &Request, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Status == STATUS_PENDING);
+    KeWaitForSingleObject(&Request.Event, Executive, KernelMode, FALSE, NULL);
+    return Request.Status;
+}
+
+static
+BOOLEAN
+PcipReadConfig(
+    _In_ PPCIP_EXTENSION Extension,
+    _In_ ULONG Offset,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    return Extension->Bus.GetBusData(Extension->Bus.Context, PCI_WHICHSPACE_CONFIG, Buffer, Offset, Length) == Length;
+}
+
+static
+BOOLEAN
+PcipFindPowerCapability(
+    _In_ PPCIP_EXTENSION Extension,
+    _Out_ PULONG Offset)
+{
+    PCI_CAPABILITIES_HEADER Header;
+    USHORT Status;
+    ULONG Index;
+    UCHAR Next;
+
+    if (!PcipReadConfig(Extension, FIELD_OFFSET(PCI_COMMON_HEADER, Status), &Status, sizeof(Status)) ||
+        !(Status & PCI_STATUS_CAPABILITIES_LIST) ||
+        !PcipReadConfig(Extension, FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.CapabilitiesPtr), &Next, sizeof(Next)))
+        return FALSE;
+    for (Index = 0; Index < PCIP_CAPABILITY_LIMIT; Index++)
+    {
+        Next &= ~3;
+        if (Next < PCI_COMMON_HDR_LENGTH || !PcipReadConfig(Extension, Next, &Header, sizeof(Header)))
+            return FALSE;
+        if (Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
+        {
+            *Offset = Next;
+            return TRUE;
+        }
+        Next = Header.Next;
+    }
+    return FALSE;
+}
+
+/* A function resets itself on its way from D3hot to D0, unless it says that it does not */
+static
+NTSTATUS
+PcipResetThroughPower(
+    _In_ PPCIP_EXTENSION Extension)
+{
+    PCI_PMCSR Before, Asleep;
+    NTSTATUS Status, WakeStatus;
+    ULONG Offset;
+
+    PAGED_CODE();
+
+    if (!PcipFindPowerCapability(Extension, &Offset))
+        return STATUS_NOT_SUPPORTED;
+    Offset += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    if (!PcipReadConfig(Extension, Offset, &Before, sizeof(Before)) || Before.NoSoftReset)
+        return STATUS_NOT_SUPPORTED;
+
+    Status = PcipSetPower(Extension, PowerDeviceD3);
+    /* A function without power answers with ones; the bus driver keeps some functions awake, as the debugger's */
+    if (NT_SUCCESS(Status) && PcipReadConfig(Extension, Offset, &Asleep, sizeof(Asleep)) && Asleep.PowerState == 0)
+        Status = STATUS_NOT_SUPPORTED;
+    WakeStatus = PcipSetPower(Extension, PowerDeviceD0);
+    return NT_SUCCESS(WakeStatus) ? Status : WakeStatus;
+}
+
+static
+NTSTATUS
+NTAPI
+PcipReset(
+    _In_ PVOID InterfaceContext,
+    _In_ DEVICE_RESET_TYPE ResetType,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID ResetParameters)
+{
+    PPCIP_EXTENSION Extension = InterfaceContext;
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+
+    PAGED_CODE();
+    ASSERT(Extension->Claimed != 0);
+    ASSERT(ResetType == FunctionLevelDeviceReset);
+
+    if (Extension->Reset.DeviceReset != NULL)
+        Status = Extension->Reset.DeviceReset(Extension->Reset.Context, ResetType, Flags, ResetParameters);
+    if (Status == STATUS_NOT_SUPPORTED)
+        Status = PcipResetThroughPower(Extension);
+    return Status;
+}
+
+static
 NTSTATUS
 NTAPI
 PcipInternalControl(
@@ -366,6 +506,8 @@ PcipInternalControl(
             Proxy->Disconnect = PcipDisconnect;
             Proxy->Bus = Extension->Bus;
             Proxy->Reset = Extension->Reset;
+            Proxy->Reset.Context = Extension;
+            Proxy->Reset.DeviceReset = PcipReset;
             return PcipComplete(Irp, STATUS_SUCCESS);
 
         case IOCTL_INTERNAL_HV_PCI_RELEASE:

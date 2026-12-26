@@ -2197,9 +2197,14 @@ BOOL WINAPI RSAENH_CPAcquireContext(HCRYPTPROV *phProv, LPSTR pszContainer,
                    DWORD dwFlags, PVTableProvStruc pVTable)
 {
     CHAR szKeyContainerName[MAX_PATH];
+    HMODULE module;
 
     TRACE("(phProv=%p, pszContainer=%s, dwFlags=%08lx, pVTable=%p)\n", phProv,
           debugstr_a(pszContainer), dwFlags, pVTable);
+
+    /* advapi32 frees the provider with each context, and programs open one per random number */
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                       (LPCWSTR)RSAENH_CPAcquireContext, &module);
 
     if (pszContainer && *pszContainer)
     {
@@ -3376,7 +3381,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
             *phKey = (HCRYPTKEY)INVALID_HANDLE_VALUE;
             SetLastError(NTE_BAD_DATA);
         }
+#ifdef __LIBERNT__
+        else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, dwFlags & CRYPT_NO_SALT, dwKeyLen << 3, &pCryptKey))
+#else
         else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, 0, dwKeyLen << 3, &pCryptKey))
+#endif
                   != (HCRYPTKEY)INVALID_HANDLE_VALUE && info->dwDefaultLen == 40 && dwKeyLen > info->dwMaxLen / 8)
         {
             pCryptKey->dwEffectiveKeyLen = 40;
@@ -3384,7 +3393,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19, &pCryptKey);
+#endif
     }
     if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
     {
@@ -3468,7 +3481,11 @@ static BOOL import_plaintext_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19, &pCryptKey);
+#endif
         if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
             return FALSE;
         memcpy(pCryptKey->abKeyValue, pbKeyStream, *pKeyLen);

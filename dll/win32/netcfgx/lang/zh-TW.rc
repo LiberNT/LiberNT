@@ -223,8 +223,8 @@ STRINGTABLE
 BEGIN
     IDS_NET_CONNECT_ETHERNET "Ethernet"
     IDS_NET_CONNECT_WIFI "Wi-Fi"
-    IDS_NET_CONNECT_BLUETOOTH "Bluetooth Network Connection"
-    IDS_NET_CONNECT_CELLULAR "Cellular"
+    IDS_NET_CONNECT_BLUETOOTH "藍牙網路連線"
+    IDS_NET_CONNECT_CELLULAR "行動網路"
     IDS_NO_IPADDR_SET "介面卡需要至少一個 IP 位址。請輸入一個。"
     IDS_NO_SUBMASK_SET "您輸入的位址缺少了子網路遮罩。請新增一個子網路遮罩。"
     IDS_TCPFILTERDESC "TCP/IP 篩選允許您控制到達您的電腦的 TCP/IP 網路通訊的類型。"
@@ -252,5 +252,5 @@ BEGIN
     IDS_DUP_SUFFIX "DNS 尾碼已經在列表中。"
     IDS_DUP_IPADDR "IP 位址已經在列表中。"
     IDS_DUP_GW "預設閘道已在列表中。"
-    IDS_METRIC_RANGE "Please enter a metric value between 1 and 9999."
+    IDS_METRIC_RANGE "請輸入 1 到 9999 之間的計量值。"
 END

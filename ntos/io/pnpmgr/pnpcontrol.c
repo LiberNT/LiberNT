@@ -906,6 +906,34 @@ PiControlDeviceClassAssociation(
 
 /* PROPERTIES *****************************************************************/
 
+/* A device that wakes the system from a D-state supports that state */
+static
+ULONG
+PiWakeCapabilities(
+    _In_ DEVICE_POWER_STATE State)
+{
+    switch (State)
+    {
+        case PowerDeviceD0: return PDCAP_WAKE_FROM_D0_SUPPORTED;
+        case PowerDeviceD1: return PDCAP_WAKE_FROM_D1_SUPPORTED | PDCAP_D1_SUPPORTED;
+        case PowerDeviceD2: return PDCAP_WAKE_FROM_D2_SUPPORTED | PDCAP_D2_SUPPORTED;
+        case PowerDeviceD3: return PDCAP_WAKE_FROM_D3_SUPPORTED;
+        default: return 0;
+    }
+}
+
+static
+DEVICE_POWER_STATE
+PiDeepestWakeState(
+    _In_ ULONG Capabilities)
+{
+    if (Capabilities & PDCAP_WAKE_FROM_D3_SUPPORTED) return PowerDeviceD3;
+    if (Capabilities & PDCAP_WAKE_FROM_D2_SUPPORTED) return PowerDeviceD2;
+    if (Capabilities & PDCAP_WAKE_FROM_D1_SUPPORTED) return PowerDeviceD1;
+    if (Capabilities & PDCAP_WAKE_FROM_D0_SUPPORTED) return PowerDeviceD0;
+    return PowerDeviceUnspecified;
+}
+
 static
 VOID
 PiBuildPowerData(
@@ -914,6 +942,7 @@ PiBuildPowerData(
     _Out_ PCM_POWER_DATA PowerData)
 {
     PDEVICE_OBJECT_POWER_EXTENSION Dope = IoGetDevObjExtension(DeviceObject)->Dope;
+    DEVICE_POWER_STATE State;
     ULONG Index;
 
     RtlZeroMemory(PowerData, sizeof(*PowerData));
@@ -931,6 +960,11 @@ PiBuildPowerData(
     if (Capabilities->WakeFromD3) PowerData->PD_Capabilities |= PDCAP_WAKE_FROM_D3_SUPPORTED;
     if (Capabilities->WarmEjectSupported) PowerData->PD_Capabilities |= PDCAP_WARM_EJECT_SUPPORTED;
 
+    /* It also wakes from the state the stack names for that, and from its state in the deepest sleep it ends */
+    PowerData->PD_Capabilities |= PiWakeCapabilities(Capabilities->DeviceWake);
+    if (Capabilities->SystemWake > PowerSystemUnspecified && Capabilities->SystemWake < PowerSystemMaximum)
+        PowerData->PD_Capabilities |= PiWakeCapabilities(Capabilities->DeviceState[Capabilities->SystemWake]);
+
     PowerData->PD_D1Latency = Capabilities->D1Latency;
     PowerData->PD_D2Latency = Capabilities->D2Latency;
     PowerData->PD_D3Latency = Capabilities->D3Latency;
@@ -939,6 +973,14 @@ PiBuildPowerData(
         PowerData->PD_PowerStateMapping[Index] = Capabilities->DeviceState[Index];
 
     PowerData->PD_DeepestSystemWake = Capabilities->SystemWake;
+
+    /* A stack that names no sleep, but whose device can signal from its state in S1, ends sleeps down to S3 */
+    State = Capabilities->DeviceState[PowerSystemSleeping1];
+    if (Capabilities->SystemWake == PowerSystemUnspecified && State != PowerDeviceUnspecified &&
+        State <= PiDeepestWakeState(PowerData->PD_Capabilities))
+    {
+        PowerData->PD_DeepestSystemWake = PowerSystemSleeping3;
+    }
 }
 
 static

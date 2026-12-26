@@ -925,7 +925,7 @@ MiCloneRollback(PMI_ADDRESS_SPACE Target)
         {
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, -1);
             if (!Vad->CacheView)
-                MiAdjustSegmentCount(&Vad->Segment->TruncationViews, -1);
+                MiAdjustTruncationViews(Vad->Segment, -1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, -1);
             MiSegmentDereference(Vad->Segment);
@@ -1009,7 +1009,7 @@ MiCloneAddressSpace(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target)
             MiSegmentReference(Vad->Segment);
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, 1);
             if (!Vad->CacheView)
-                MiAdjustSegmentCount(&Vad->Segment->TruncationViews, 1);
+                MiAdjustTruncationViews(Vad->Segment, 1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, 1);
         }

@@ -498,135 +498,80 @@ DWORD getUDPStats(
     return NO_ERROR;
 }
 
-DWORD getNumRoutes(void)
-{
-    DWORD numEntities, numRoutes = 0;
-    TDIEntityID *entitySet;
-    HANDLE tcpFile;
-    int i;
-    NTSTATUS status;
-
-    TRACE("called.\n");
-
-    status = openTcpFile(&tcpFile, 0);
-    if (!NT_SUCCESS(status))
-    {
-        ERR("openTcpFile returned 0x%08lx\n", status);
-        return 0;
-    }
-
-    status = tdiGetEntityIDSet(tcpFile, &entitySet, &numEntities);
-    if (!NT_SUCCESS(status)) {
-        ERR("tdiGetEntityIDSet returned 0x%08lx\n", status);
-        closeTcpFile( tcpFile );
-        return 0;
-    }
-
-    for (i = 0; i < numEntities; i++) {
-        if (isIpEntity(tcpFile, &entitySet[i])) {
-            MIB_IPSTATS ipstats;
-            memset(&ipstats, 0, sizeof(ipstats));
-            status = tdiGetMibForIpEntity(tcpFile, &entitySet[i], &ipstats);
-            if (!NT_SUCCESS(status)) {
-                ERR("tdiGetMibForIpEntity returned 0x%08lx, for i = %d\n", status, i);
-                numRoutes = 0;
-                break;
-            }
-            numRoutes += ipstats.dwNumRoutes;
-        }
-    }
-
-    TRACE("numRoutes = %lu\n", numRoutes);
-
-    tdiFreeThingSet(entitySet);
-    closeTcpFile(tcpFile);
-
-    return numRoutes;
-}
-
-VOID HexDump( PCHAR Data, DWORD Len ) {
-    int i;
-
-    for( i = 0; i < Len; i++ ) {
-        if( !(i & 0xf) ) {
-            if( i ) fprintf(stderr,"\n");
-            fprintf(stderr,"%08x:", i);
-        }
-        fprintf( stderr, " %02x", Data[i] & 0xff );
-    }
-    fprintf(stderr,"\n");
-}
-
 RouteTable *getRouteTable(void)
 {
-    RouteTable *out_route_table;
-    DWORD numRoutes = getNumRoutes(), routesAdded = 0;
-    TDIEntityID ent;
+    const SIZE_T header = FIELD_OFFSET(RouteTable, routes);
+    const SIZE_T maxRows = (MAXSIZE_T - header) / sizeof(RouteEntry);
+    TDIEntityID *entities = NULL;
+    IPRouteEntry *rows = NULL;
+    RouteTable *table = NULL;
+    DWORD entityCount, total = 0, i, j;
     HANDLE tcpFile;
-    NTSTATUS status = openTcpFile(&tcpFile, 0);
-    int i;
 
-    if (!NT_SUCCESS(status))
-        return 0;
-
-    TRACE("GETTING ROUTE TABLE\n");
-
-    out_route_table = HeapAlloc(GetProcessHeap(), 0, FIELD_OFFSET(RouteTable, routes) + sizeof(RouteEntry) * numRoutes);
-    if (!out_route_table) {
-        closeTcpFile(tcpFile);
+    if (!NT_SUCCESS(openTcpFile(&tcpFile, 0)))
         return NULL;
-    }
 
-    out_route_table->numRoutes = numRoutes;
+    if (!NT_SUCCESS(tdiGetEntityIDSet(tcpFile, &entities, &entityCount)))
+        goto failed;
 
-    for (i = 0; routesAdded < out_route_table->numRoutes; i++) {
-        int j;
-        IPRouteEntry *route_set = NULL;
+    ASSERT(entities != NULL);
+    for (i = 0; i < entityCount; i++)
+    {
+        RouteTable *grown;
+        DWORD count;
+        SIZE_T bytes;
 
-        if (!NT_SUCCESS(getNthIpEntity(tcpFile, i, &ent)))
-            break;
+        if (!isIpEntity(tcpFile, &entities[i]))
+            continue;
 
-        status = tdiGetRoutesForIpEntity(tcpFile, &ent, &route_set, &numRoutes);
-        if (!NT_SUCCESS(status) || !route_set) {
-            closeTcpFile(tcpFile);
-            HeapFree(GetProcessHeap(), 0, out_route_table);
-            return 0;
+        if (!NT_SUCCESS(tdiGetRoutesForIpEntity(tcpFile, &entities[i], &rows, &count)) || !rows)
+            goto failed;
+
+        if (count > MAXDWORD - total || total + count > maxRows)
+            goto failed;
+
+        if (count)
+        {
+            bytes = header + sizeof(RouteEntry) * (total + count);
+            grown = table ? HeapReAlloc(GetProcessHeap(), 0, table, bytes) : HeapAlloc(GetProcessHeap(), 0, bytes);
+            if (!grown)
+                goto failed;
+            table = grown;
+
+            for (j = 0; j < count; j++)
+            {
+                RouteEntry *entry = &table->routes[total + j];
+                entry->dest = rows[j].ire_dest;
+                entry->mask = rows[j].ire_mask;
+                entry->gateway = rows[j].ire_gw;
+                entry->ifIndex = rows[j].ire_index;
+                entry->metric = rows[j].ire_metric1;
+            }
+            total += count;
         }
 
-        if (numRoutes > out_route_table->numRoutes - routesAdded)
-            numRoutes = out_route_table->numRoutes - routesAdded;
-
-        TRACE("%lu routes in instance %d\n", numRoutes, i);
-#if 0
-        HexDump(route_set,
-                sizeof(IPRouteEntry) *
-                snmpInfo.ipsi_numroutes);
-#endif
-
-        for (j = 0; j < numRoutes; j++) {
-            int routeNum = j + routesAdded;
-            out_route_table->routes[routeNum].dest =
-                route_set[j].ire_dest;
-            out_route_table->routes[routeNum].mask =
-                route_set[j].ire_mask;
-            out_route_table->routes[routeNum].gateway =
-                route_set[j].ire_gw;
-            out_route_table->routes[routeNum].ifIndex =
-                route_set[j].ire_index;
-            out_route_table->routes[routeNum].metric =
-                route_set[j].ire_metric1;
-        }
-
-        if (route_set) tdiFreeThingSet(route_set);
-
-        routesAdded += numRoutes;
+        tdiFreeThingSet(rows);
+        rows = NULL;
     }
 
-    out_route_table->numRoutes = routesAdded;
-
+    tdiFreeThingSet(entities);
     closeTcpFile(tcpFile);
-    TRACE("status = 0x%08lx, out_route_table = 0x%p\n", status, out_route_table);
-    return out_route_table;
+    ASSERT((table != NULL) == (total != 0));
+    if (!table)
+        table = HeapAlloc(GetProcessHeap(), 0, header);
+    if (table)
+        table->numRoutes = total;
+    return table;
+
+failed:
+    if (rows)
+        tdiFreeThingSet(rows);
+    if (entities)
+        tdiFreeThingSet(entities);
+    if (table)
+        HeapFree(GetProcessHeap(), 0, table);
+    closeTcpFile(tcpFile);
+    return NULL;
 }
 
 DWORD getNumArpEntries(void)

@@ -140,13 +140,13 @@ typedef struct _LLIP_BIND_INFO {
 } LLIP_BIND_INFO, *PLLIP_BIND_INFO;
 
 typedef struct _SEND_RECV_STATS {
-    UINT InBytes;
+    volatile LONG64 InBytes;
     UINT InUnicast;
     UINT InNUnicast;
     UINT InDiscarded;
     UINT InErrors;
     UINT InDiscardedUnknownProto;
-    UINT OutBytes;
+    volatile LONG64 OutBytes;
     UINT OutUnicast;
     UINT OutNUnicast;
     UINT OutDiscarded;
@@ -292,7 +292,8 @@ UINT IPInterfaceMetric(
 struct _IP4_INTERFACE_INFO;
 
 NTSTATUS IPQueryInterfaceV4(
-    struct _IP4_INTERFACE_INFO *Info);
+    struct _IP4_INTERFACE_INFO *Info,
+    BOOLEAN Extended);
 
 NTSTATUS IPSetInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info);

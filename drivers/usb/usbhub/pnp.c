@@ -3847,6 +3847,10 @@ USBH_PdoPnP(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
             HubExtension = PortExtension->HubExtension;
             Status = HubExtension ? USBH_NotifyParentUsage(HubExtension->Common.SelfDevice, IoStack)
                                   : STATUS_NO_SUCH_DEVICE;
+            if (NT_SUCCESS(Status))
+                USBH_NoteDeviceUsage(PortExtension,
+                                     IoStack->Parameters.UsageNotification.Type,
+                                     IoStack->Parameters.UsageNotification.InPath);
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:

@@ -181,5 +181,11 @@ START_TEST(KnownDlls)
     TestKnownDllSection(Directory, L"difxapi.dll", Expected);
     TestKnownDllSection(Directory, L"wintrust.dll", Expected);
     TestKnownDllSection(Directory, L"crypt32.dll", Expected);
+    /* Directly seeded KnownDlls (image/data/hivesys.inf), so they are present whatever
+     * difxapi ships: ntdll is mapped into every process, and bcryptprimitives and
+     * msvcp_win ship in both system32 and SysWOW64. */
+    TestKnownDllSection(Directory, L"bcryptprimitives.dll", TRUE);
+    TestKnownDllSection(Directory, L"msvcp_win.dll", TRUE);
+    TestKnownDllSection(Directory, L"ntdll.dll", TRUE);
     TestApplicationDirLoad(L"wintrust.dll", Expected, SystemDirectory);
 }

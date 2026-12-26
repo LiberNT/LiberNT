@@ -4258,7 +4258,11 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SGV:
+#ifdef __LIBERNT__
+            tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, ins->flags);
+#else
             tpf_dcl_siv_semantic(tpf, VKD3D_SM4_OP_DCL_INPUT_PS_SGV, &ins->declaration.register_semantic, 0);
+#endif
             break;
 
         case VSIR_OP_DCL_INPUT_PS_SIV:

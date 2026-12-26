@@ -817,6 +817,12 @@ static UINT open_package( const WCHAR *product, const WCHAR *usersid,
 
     if ((localpath = msi_reg_get_val_str( props, L"LocalPackage" )))
     {
+        if (lstrlenW( localpath ) >= ARRAY_SIZE(sourcepath))
+        {
+            free( localpath );
+            RegCloseKey( props );
+            return ERROR_INSTALL_SOURCE_ABSENT;
+        }
         lstrcpyW( sourcepath, localpath );
         free( localpath );
     }
@@ -1857,6 +1863,9 @@ UINT WINAPI MsiGetPatchInfoA( LPCSTR patch, LPCSTR attr, LPSTR buffer, LPDWORD b
     if (!patch || !attr)
         return ERROR_INVALID_PARAMETER;
 
+    if (buffer && !buflen)
+        return ERROR_INVALID_PARAMETER;
+
     if (!(patchW = strdupAtoW( patch )))
         goto done;
 
@@ -1903,6 +1912,9 @@ UINT WINAPI MsiGetPatchInfoW( LPCWSTR patch, LPCWSTR attr, LPWSTR buffer, LPDWOR
     TRACE("%s %s %p %p\n", debugstr_w(patch), debugstr_w(attr), buffer, buflen);
 
     if (!patch || !attr)
+        return ERROR_INVALID_PARAMETER;
+
+    if (buffer && !buflen)
         return ERROR_INVALID_PARAMETER;
 
     if (wcscmp( INSTALLPROPERTY_LOCALPACKAGEW, attr ))
@@ -3788,7 +3800,7 @@ static USERINFOSTATE MSI_GetUserInfo(LPCWSTR szProduct,
     {
         if (lpUserNameBuf && !user)
         {
-            (*pcchUserNameBuf)--;
+            if (*pcchUserNameBuf) (*pcchUserNameBuf)--;
             goto done;
         }
 
@@ -3831,7 +3843,7 @@ static USERINFOSTATE MSI_GetUserInfo(LPCWSTR szProduct,
     {
         if (!serial)
         {
-            (*pcchSerialBuf)--;
+            if (*pcchSerialBuf) (*pcchSerialBuf)--;
             goto done;
         }
 

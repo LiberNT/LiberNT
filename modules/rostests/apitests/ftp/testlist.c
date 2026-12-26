@@ -12,6 +12,7 @@ extern void func_CaseMapping(void);
 extern void func_Confirmation(void);
 extern void func_GetItOwnership(void);
 extern void func_LongInput(void);
+extern void func_ServerReply(void);
 extern void func_UserAccountOwnership(void);
 
 const struct test winetest_testlist[] =
@@ -20,6 +21,7 @@ const struct test winetest_testlist[] =
     { "Confirmation", func_Confirmation },
     { "GetItOwnership", func_GetItOwnership },
     { "LongInput", func_LongInput },
+    { "ServerReply", func_ServerReply },
     { "UserAccountOwnership", func_UserAccountOwnership },
     { 0, 0 }
 };

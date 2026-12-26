@@ -2960,15 +2960,24 @@ RetryRequest:
                 if (InterlockedCompareExchange((volatile LONG *)&fdoData->UpdateDiskPropertiesWorkItemActive, 1, 0) == 0)
                 {
                     PIO_WORKITEM workItem;
+                    ULONG removeStatus;
 
                     workItem = IoAllocateWorkItem(Fdo);
 
                     if (workItem) {
-                        //
-                        // The disk capacity has changed, send notification to the disk driver.
-                        // Start a work item to notify the disk class driver asynchronously.
-                        //
-                        IoQueueWorkItem(workItem, ClasspUpdateDiskProperties, DelayedWorkQueue, workItem);
+                        removeStatus = ClassAcquireRemoveLock(Fdo, (PIRP)workItem);
+
+                        if (removeStatus == NO_REMOVE) {
+                            //
+                            // The disk capacity has changed, send notification to the disk driver.
+                            // Start a work item to notify the disk class driver asynchronously.
+                            //
+                            IoQueueWorkItem(workItem, ClasspUpdateDiskProperties, DelayedWorkQueue, workItem);
+                        } else {
+                            InterlockedExchange((volatile LONG *)&fdoData->UpdateDiskPropertiesWorkItemActive, 0);
+                            ClassReleaseRemoveLock(Fdo, (PIRP)workItem);
+                            IoFreeWorkItem(workItem);
+                        }
                     } else {
                         InterlockedExchange((volatile LONG *)&fdoData->UpdateDiskPropertiesWorkItemActive, 0);
                     }
@@ -6137,7 +6146,7 @@ __ClassInterpretSenseInfo_ProcessingInvalidSenseBuffer:
                         logError = FALSE;
                     } else if (cdbOpcode == SCSIOP_MODE_SENSE10) {
                         USHORT allocationLength = 0;
-                        REVERSE_BYTES_SHORT(&(cdb->MODE_SENSE10.AllocationLength), &allocationLength);
+                        REVERSE_BYTES_SHORT(&allocationLength, &(cdb->MODE_SENSE10.AllocationLength));
                         if (SrbGetDataTransferLength(Srb) <= allocationLength) {
                             *Status = STATUS_SUCCESS;
                             logErrorInternal = FALSE;
@@ -6145,7 +6154,7 @@ __ClassInterpretSenseInfo_ProcessingInvalidSenseBuffer:
                         }
                     } else if (ClasspIsReceiveTokenInformation(cdb)) {
                         ULONG allocationLength = 0;
-                        REVERSE_BYTES(&(cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength), &allocationLength);
+                        REVERSE_BYTES(&allocationLength, &(cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength));
                         if (SrbGetDataTransferLength(Srb) <= allocationLength) {
                             *Status = STATUS_SUCCESS;
                             logErrorInternal = FALSE;
@@ -6879,7 +6888,9 @@ ClassFindModePage(
                  * before returning the pointer to caller
                  */
 
-                if (ModeSenseBuffer + ((PMODE_DISCONNECT_PAGE)ModeSenseBuffer)->PageLength > (PCHAR)limit) {
+                if (ModeSenseBuffer +
+                    RTL_SIZEOF_THROUGH_FIELD(MODE_DISCONNECT_PAGE, PageLength) +
+                    ((PMODE_DISCONNECT_PAGE)ModeSenseBuffer)->PageLength > (PCHAR)limit) {
                     /*
                      *  Return NULL since the page is not safe to access in full
                      */
@@ -12966,6 +12977,7 @@ ClasspUpdateDiskProperties(
     ObDereferenceObject(topOfStack);
 
     if (WorkItem != NULL) {
+        ClassReleaseRemoveLock(Fdo, (PIRP)WorkItem);
         IoFreeWorkItem(WorkItem);
     }
 

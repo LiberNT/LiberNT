@@ -5,7 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../precomp.h"
+#define WIN32_NO_STATUS
+#include <windef.h>
+#include <winbase.h>
+#include <ndk/rtlfuncs.h>
 
 int main(void)
 {

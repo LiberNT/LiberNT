@@ -57,6 +57,7 @@ STORAGE\Volume.DeviceDesc = "Storage volume"
 VolumeClassName = "存放磁碟區"
 GenericMfg = "（標準存放磁碟區）"
 STORAGE\Volume.DeviceDesc = "存放磁碟區"
+ReactOS = "LiberNT 專案"
 
 [Strings.0419]
 VolumeClassName = "Тома хранения"
@@ -72,6 +73,7 @@ STORAGE\Volume.DeviceDesc = "Volume de armazenamento"
 VolumeClassName = "存储卷"
 GenericMfg = "（通用存储卷）"
 STORAGE\Volume.DeviceDesc = "存储卷"
+ReactOS = "LiberNT 项目"
 
 [Strings.0c04]
 VolumeClassName = "存放磁碟區"
