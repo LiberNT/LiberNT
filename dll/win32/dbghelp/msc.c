@@ -1890,13 +1890,45 @@ static void codeview_xform_range(const struct msc_debug_info* msc_dbg,
     locinfo->rangelen = adrange->cbRange;
 }
 
+#ifdef __LIBERNT__
+static BOOL codeview_is_defrange(const union codeview_symbol* symrange, const BYTE* end)
+{
+    ptrdiff_t available = end - (const BYTE*)symrange;
+    size_t minimum;
+
+    if (available < (ptrdiff_t)sizeof(symrange->generic) ||
+        available < (ptrdiff_t)(symrange->generic.len + sizeof(symrange->generic.len)))
+        return FALSE;
+    switch (symrange->generic.id)
+    {
+    case S_DEFRANGE: minimum = sizeof(symrange->defrange_v3); break;
+    case S_DEFRANGE_SUBFIELD: minimum = sizeof(symrange->defrange_subfield_v3); break;
+    case S_DEFRANGE_REGISTER: minimum = sizeof(symrange->defrange_register_v3); break;
+    case S_DEFRANGE_FRAMEPOINTER_REL: minimum = sizeof(symrange->defrange_frameptrrel_v3); break;
+    case S_DEFRANGE_SUBFIELD_REGISTER: minimum = sizeof(symrange->defrange_subfield_register_v3); break;
+    case S_DEFRANGE_FRAMEPOINTER_REL_FULL_SCOPE: minimum = sizeof(symrange->defrange_frameptr_relfullscope_v3); break;
+    case S_DEFRANGE_REGISTER_REL: minimum = sizeof(symrange->defrange_registerrel_v3); break;
+    default: return FALSE;
+    }
+    if (symrange->generic.len + sizeof(symrange->generic.len) < minimum) return FALSE;
+    return symrange->generic.id == S_DEFRANGE_FRAMEPOINTER_REL_FULL_SCOPE ||
+           !((symrange->generic.len + sizeof(symrange->generic.len) - minimum) % sizeof(struct cv_addr_gap));
+}
+
+static unsigned codeview_defrange_length(const union codeview_symbol* sym, const BYTE* end)
+#else
 static unsigned codeview_defrange_length(const union codeview_symbol* sym)
+#endif
 {
     const union codeview_symbol* first_symrange = get_next_sym(sym);
     const union codeview_symbol* symrange;
 
     for (symrange = first_symrange;
+#ifdef __LIBERNT__
+         codeview_is_defrange(symrange, end);
+#else
          symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
          symrange = get_next_sym(symrange)) {}
     return (const char*)symrange - (const char*)first_symrange;
 }
@@ -1904,6 +1936,9 @@ static unsigned codeview_defrange_length(const union codeview_symbol* sym)
 static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg,
                                             struct symt_function* curr_func,
                                             const union codeview_symbol* sym,
+#ifdef __LIBERNT__
+                                            const BYTE* end,
+#endif
                                             struct location* loc)
 {
     const union codeview_symbol* first_symrange = get_next_sym(sym);
@@ -1914,7 +1949,11 @@ static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg
 
     /* we need to transform the cv_addr_range into cv_local_info */
     for (symrange = first_symrange;
+#ifdef __LIBERNT__
+         codeview_is_defrange(symrange, end);
+#else
          symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
          symrange = get_next_sym(symrange))
     {
         gap = codeview_get_gaps(symrange);
@@ -1933,7 +1972,11 @@ static unsigned codeview_transform_defrange(const struct msc_debug_info* msc_dbg
         loc->offset = (DWORD_PTR)ptr;
         /* transform the cv_addr_range into cv_local_info */
         for (symrange = first_symrange;
+#ifdef __LIBERNT__
+             codeview_is_defrange(symrange, end);
+#else
              symrange->generic.id >= S_DEFRANGE && symrange->generic.id <= S_DEFRANGE_REGISTER_REL;
+#endif
              symrange = get_next_sym(symrange))
         {
             locinfo->kind = symrange->generic.id;
@@ -2689,7 +2732,11 @@ static BOOL codeview_snarf(const struct msc_debug_info* msc_dbg,
              */
             if (!sym->local_v3.varflags.enreg_global && !sym->local_v3.varflags.enreg_static)
             {
+#ifdef __LIBERNT__
+                length += codeview_transform_defrange(msc_dbg, curr_func, sym, root + size, &loc);
+#else
                 length += codeview_transform_defrange(msc_dbg, curr_func, sym, &loc);
+#endif
                 symt_add_func_local(msc_dbg->module, curr_func,
                                     sym->local_v3.varflags.is_param ? DataIsParam : DataIsLocal,
                                     &loc, block,
@@ -2697,7 +2744,11 @@ static BOOL codeview_snarf(const struct msc_debug_info* msc_dbg,
                                     sym->local_v3.name);
             }
             else
+#ifdef __LIBERNT__
+                length += codeview_defrange_length(sym, root + size);
+#else
                 length += codeview_defrange_length(sym);
+#endif
             break;
         case S_INLINESITE:
             {
