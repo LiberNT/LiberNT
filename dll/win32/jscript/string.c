@@ -641,7 +641,11 @@ static HRESULT strbuf_append(strbuf_t *buf, const WCHAR *str, DWORD len)
     if(!len)
         return S_OK;
 
+#ifdef __LIBERNT__
+    if(len > JSSTR_MAX_LENGTH - buf->len || !strbuf_ensure_size(buf, buf->len+len))
+#else
     if(!strbuf_ensure_size(buf, buf->len+len))
+#endif
         return E_OUTOFMEMORY;
 
     memcpy(buf->buf+buf->len, str, len*sizeof(WCHAR));
@@ -651,7 +655,11 @@ static HRESULT strbuf_append(strbuf_t *buf, const WCHAR *str, DWORD len)
 
 static HRESULT strbuf_append_jsstr(strbuf_t *buf, jsstr_t *str)
 {
+#ifdef __LIBERNT__
+    if(jsstr_length(str) > JSSTR_MAX_LENGTH - buf->len || !strbuf_ensure_size(buf, buf->len+jsstr_length(str)))
+#else
     if(!strbuf_ensure_size(buf, buf->len+jsstr_length(str)))
+#endif
         return E_OUTOFMEMORY;
 
     jsstr_flush(str, buf->buf+buf->len);
