@@ -523,11 +523,7 @@ static void IntSendDestroyMsg(HWND hWnd)
    }
 
    /* If the window being destroyed is the current clipboard owner... */
-   if (ti->ppi->prpwinsta != NULL && Window == ti->ppi->prpwinsta->spwndClipOwner)
-   {
-       /* ... make it release the clipboard */
-       UserClipboardRelease(Window);
-   }
+   UserClipboardRelease(Window);
 
    if (ValidateHwndNoErr(hWnd) != Window) goto Cleanup;
 

@@ -1060,6 +1060,7 @@ ExitThreadCallback(PETHREAD Thread)
 
     if (UserGetProcessWindowStation())
         UserCloseClipboard();
+    UserClipboardEndThread(ptiCurrent);
 
     /* Decrement thread count and check if its 0 */
     ppiCurrent->cThreads--;
