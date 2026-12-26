@@ -12,3 +12,16 @@ target_compile_options(ftp_reply PRIVATE -std=gnu11 -g -O1 -fsanitize=address -W
 target_link_options(ftp_reply PRIVATE -fsanitize=address)
 add_test(NAME ftp.reply COMMAND ftp_reply)
 set_tests_properties(ftp.reply PROPERTIES TIMEOUT 60)
+
+function(ftp_test NAME)
+    add_executable(ftp_${NAME} t_${NAME}.c ${ARGN})
+    target_include_directories(ftp_${NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_compile_options(ftp_${NAME} PRIVATE -std=gnu11 -g -O1 -fsanitize=address -Wno-unused-parameter)
+    target_link_options(ftp_${NAME} PRIVATE -fsanitize=address)
+    add_test(NAME ftp.${NAME} COMMAND ftp_${NAME})
+    set_tests_properties(ftp.${NAME} PROPERTIES TIMEOUT 60)
+endfunction()
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/socket.h" SOURCE ${FTP_SOURCE_DIR}/fake.c FUNCTIONS fprintfSocket fputsSocket)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/command.h" SOURCE ${FTP_SOURCE_DIR}/ftp.c FUNCTIONS command)
+ftp_test(command "${CMAKE_CURRENT_BINARY_DIR}/socket.h" "${CMAKE_CURRENT_BINARY_DIR}/command.h")

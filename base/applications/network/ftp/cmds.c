@@ -1507,7 +1507,7 @@ void quote(int argc, const char *argv[])
 		(void) strcat(buf, " ");
 		(void) strcat(buf, argv[i]);
 	}
-	if (command(buf) == PRELIM) {
+	if (command("%s", buf) == PRELIM) {
 		while (getreply(0) == PRELIM);
 	}
 }
@@ -1543,7 +1543,7 @@ void site(int argc, const char *argv[])
 		(void) strcat(buf, " ");
 		(void) strcat(buf, argv[i]);
 	}
-	if (command(buf) == PRELIM) {
+	if (command("%s", buf) == PRELIM) {
 		while (getreply(0) == PRELIM);
 	}
 }
