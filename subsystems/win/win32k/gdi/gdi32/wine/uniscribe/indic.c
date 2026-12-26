@@ -311,6 +311,10 @@ static int FindBaseConsonant(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache *psc,
                 s->base = i;
                 break;
             }
+#ifdef __LIBERNT__
+        if (i < s->start)
+            break;
+#endif
     }
 
     if (s->ralf >= 0)
