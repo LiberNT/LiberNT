@@ -44,6 +44,7 @@ extern void func_CreateSymbolicLinkDevMode(void);
 extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
+extern void func_SmartIoctl(void);
 extern void func_ExportStubs(void);
 extern void func_DirectoryEntryUpdates(void);
 extern void func_Mailslot(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
+    { "SmartIoctl", func_SmartIoctl },
     { "Mailslot", func_Mailslot },
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },

@@ -457,6 +457,9 @@ AtaPdoHandleScsiMiniport(
     else
         Status = STATUS_INVALID_PARAMETER;
 
+    if (NT_SUCCESS(Status))
+        Irp->IoStatus.Information = BufferSize;
+
     return Status;
 }
 
