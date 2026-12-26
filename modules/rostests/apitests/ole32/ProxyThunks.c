@@ -130,11 +130,12 @@ TestCountedArrays(
     HRESULT hr;
 
     memset(Objects, 0xCC, sizeof(Objects));
+    Objects[0] = NULL;
     Count = 9;
     hr = ITestStubless_Next(Proxy, RTL_NUMBER_OF(Objects), Objects, &Count);
     ok(hr == S_FALSE && Count == 1, "Next returned %lx and %lu objects\n", hr, Count);
     ok(Objects[0] && !Objects[1] && !Objects[2], "Next: %p, %p, %p\n", Objects[0], Objects[1], Objects[2]);
-    if (hr == S_FALSE && Objects[0])
+    if (hr == S_FALSE && Count == 1 && Objects[0])
         IUnknown_Release(Objects[0]);
 
     memset(Values, 0xCC, sizeof(Values));
@@ -178,11 +179,17 @@ TestStublessClients(VOID)
     ok(hr == S_OK, "client proxy registration: %lx\n", hr);
     ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    MarshalStream = NULL;
     Thread = CreateThread(NULL, 0, ServerThread, NULL, 0, NULL);
-    ok(WaitForSingleObject(ReadyEvent, 10000) == WAIT_OBJECT_0, "the server thread did not start\n");
-    hr = CoGetInterfaceAndReleaseStream(MarshalStream, &IID_ITestStubless, (void **)&Proxy);
-    ok(hr == S_OK, "unmarshal: %lx\n", hr);
-    if (SUCCEEDED(hr))
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (Thread)
+        ok(WaitForSingleObject(ReadyEvent, INFINITE) == WAIT_OBJECT_0, "the server thread did not start\n");
+    if (MarshalStream)
+    {
+        hr = CoGetInterfaceAndReleaseStream(MarshalStream, &IID_ITestStubless, (void **)&Proxy);
+        ok(hr == S_OK, "unmarshal: %lx\n", hr);
+    }
+    if (Proxy)
     {
         ok(Proxy != &TestObject, "no proxy\n");
         ok(ITestStubless_Square(Proxy, 3) == 9, "Square through the proxy\n");
@@ -202,8 +209,13 @@ TestStublessClients(VOID)
         ITestStubless_Release(Proxy);
     }
     SetEvent(StopEvent);
-    WaitForSingleObject(Thread, 10000);
-    CloseHandle(Thread);
+    if (Thread)
+    {
+        ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "the server thread did not stop\n");
+        CloseHandle(Thread);
+    }
+    CloseHandle(ReadyEvent);
+    CloseHandle(StopEvent);
     if (Cookie)
         CoRevokeClassObject(Cookie);
     CoUninitialize();
