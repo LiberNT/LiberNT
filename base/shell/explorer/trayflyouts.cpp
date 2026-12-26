@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "lntresource.h"
 #include <math.h>
 #include <commctrl.h>
 #include <windowsx.h>
@@ -10264,13 +10265,40 @@ static const GUID g_TfyBalancedScheme = { 0x381B4222, 0xF694, 0x41F0, { 0x96, 0x
 static const struct
 {
     GUID Overlay;
-    LPCWSTR pszName;
+    UINT nNameId;
 } g_TfyPowerModes[] =
 {
-    { { 0x961CC777, 0x2547, 0x4F9D, { 0x81, 0x74, 0x7D, 0x86, 0x18, 0x1B, 0x8A, 0x7A } }, L"Best power efficiency" },
-    { { 0x00000000, 0x0000, 0x0000, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } }, L"Balanced" },
-    { { 0xDED574B5, 0x45A0, 0x4F42, { 0x87, 0x37, 0x46, 0x34, 0x5C, 0x09, 0xC2, 0x38 } }, L"Best performance" }
+    { { 0x961CC777, 0x2547, 0x4F9D, { 0x81, 0x74, 0x7D, 0x86, 0x18, 0x1B, 0x8A, 0x7A } }, IDS_TFY_PWR_EFFICIENCY },
+    { { 0x00000000, 0x0000, 0x0000, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } }, IDS_TFY_PWR_BALANCED },
+    { { 0xDED574B5, 0x45A0, 0x4F42, { 0x87, 0x37, 0x46, 0x34, 0x5C, 0x09, 0xC2, 0x38 } }, IDS_TFY_PWR_PERFORMANCE }
 };
+
+struct TfyStr
+{
+    WCHAR sz[128];
+
+    explicit TfyStr(UINT nId)
+    {
+        if (!LoadStringW(hExplorerInstance, nId, sz, _countof(sz)))
+            sz[0] = UNICODE_NULL;
+    }
+
+    operator LPCWSTR() const { return sz; }
+};
+
+static VOID
+TfyFormatStr(LPWSTR pszBuf, SIZE_T cchBuf, UINT nId, DWORD_PTR Arg1, DWORD_PTR Arg2 = 0)
+{
+    TfyStr Format(nId);
+    DWORD_PTR Args[] = { Arg1, Arg2 };
+
+    ASSERT(cchBuf > 0);
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_ARGUMENT_ARRAY, Format.sz, 0, 0,
+                        pszBuf, (DWORD)min(cchBuf, (SIZE_T)MAXDWORD), (va_list *)Args))
+    {
+        pszBuf[0] = UNICODE_NULL;
+    }
+}
 
 static BOOL TfyLoadPowrProf()
 {
@@ -10408,30 +10436,31 @@ public:
         pszSub[0] = 0;
         if (!HasBattery())
         {
-            StringCchCopyW(pszHeader, cchHeader, L"No battery is detected");
-            StringCchCopyW(pszSub, cchSub, m_sps.ACLineStatus == 1 ? L"Plugged in" : L"");
+            StringCchCopyW(pszHeader, cchHeader, TfyStr(IDS_TFY_PWR_NOBATTERY));
+            if (m_sps.ACLineStatus == 1)
+                StringCchCopyW(pszSub, cchSub, TfyStr(IDS_TFY_PWR_PLUGGEDIN));
             return;
         }
         int p = m_sps.BatteryLifePercent;
         if (m_sps.ACLineStatus == 1)
         {
             if (p >= 100)
-                StringCchCopyW(pszHeader, cchHeader, L"Fully charged (100%)");
+                StringCchCopyW(pszHeader, cchHeader, TfyStr(IDS_TFY_PWR_FULL));
             else if (m_sps.BatteryFlag & 8)
-                StringCchPrintfW(pszHeader, cchHeader, L"%d%% available (plugged in, charging)", p);
+                TfyFormatStr(pszHeader, cchHeader, IDS_TFY_PWR_CHARGING, p);
             else
-                StringCchPrintfW(pszHeader, cchHeader, L"%d%% available (plugged in, not charging)", p);
+                TfyFormatStr(pszHeader, cchHeader, IDS_TFY_PWR_NOTCHARGING, p);
         }
         else
         {
-            StringCchPrintfW(pszHeader, cchHeader, L"%d%% remaining", p);
+            TfyFormatStr(pszHeader, cchHeader, IDS_TFY_PWR_REMAINING, p);
             if (m_sps.BatteryLifeTime != (DWORD)-1)
             {
                 DWORD mins = m_sps.BatteryLifeTime / 60;
                 if (mins >= 60)
-                    StringCchPrintfW(pszSub, cchSub, L"%u hr %02u min remaining", mins / 60, mins % 60);
+                    TfyFormatStr(pszSub, cchSub, IDS_TFY_PWR_HOURS, mins / 60, mins % 60);
                 else
-                    StringCchPrintfW(pszSub, cchSub, L"%u min remaining", mins);
+                    TfyFormatStr(pszSub, cchSub, IDS_TFY_PWR_MINUTES, mins);
             }
         }
     }
@@ -10542,7 +10571,7 @@ public:
 
         SelectObject(hdcMem, m_hFontSmall);
         SetTextColor(hdcMem, m_Pal.DimText);
-        DrawTextW(hdcMem, L"Power mode", -1, &m_rcPlanLabel, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        DrawTextW(hdcMem, TfyStr(IDS_TFY_PWR_MODE), -1, &m_rcPlanLabel, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         for (UINT i = 0; i < _countof(m_rcModes); i++)
         {
             BOOL bHot = (m_iHot == (int)i);
@@ -10557,7 +10586,7 @@ public:
             DrawRadio(hdcMem, &m_rcModes[i], m_iActive == (int)i, bHot);
             SelectObject(hdcMem, m_hFont);
             SetTextColor(hdcMem, m_Pal.PanelText);
-            DrawTextW(hdcMem, g_TfyPowerModes[i].pszName, -1, &rcText,
+            DrawTextW(hdcMem, TfyStr(g_TfyPowerModes[i].nNameId), -1, &rcText,
                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
         {
@@ -10575,7 +10604,7 @@ public:
         rcLinkText.left += Sc(26);
         SelectObject(hdcMem, m_hFontSmall);
         SetTextColor(hdcMem, m_iHot == TFY_PWRHIT_LINK ? m_Pal.HotBorder : m_Pal.DimText);
-        DrawTextW(hdcMem, L"Power & battery settings", -1, &rcLinkText, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        DrawTextW(hdcMem, TfyStr(IDS_TFY_PWR_SETTINGS), -1, &rcLinkText, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
         SelectObject(hdcMem, hFontOld);
         BitBlt(hdc, 0, 0, rc.right, rc.bottom, hdcMem, 0, 0, SRCCOPY);
@@ -11818,7 +11847,7 @@ TfyQsActivePowerPlan(LPWSTR pszName, DWORD cchName)
 
     pszName[0] = UNICODE_NULL;
     if (iMode >= 0)
-        return SUCCEEDED(StringCchCopyW(pszName, cchName, g_TfyPowerModes[iMode].pszName));
+        return SUCCEEDED(StringCchCopyW(pszName, cchName, TfyStr(g_TfyPowerModes[iMode].nNameId)));
     hPowrProf = LoadLibraryW(L"powrprof.dll");
     if (!hPowrProf)
         return FALSE;
@@ -13302,14 +13331,16 @@ public:
         }
     }
 
-    LPCWSTR TileLabel(const TFYQSTILE *pTile)
+    LPCWSTR TileLabel(const TFYQSTILE *pTile, LPWSTR pszBuf, SIZE_T cchBuf)
     {
         switch (pTile->Kind)
         {
             case TFY_QSTILE_WIFI: return L"Wi-Fi";
             case TFY_QSTILE_ETHERNET: return L"Ethernet";
             case TFY_QSTILE_BLUETOOTH: return L"Bluetooth";
-            default: return L"Power mode";
+            default:
+                StringCchCopyW(pszBuf, cchBuf, TfyStr(IDS_TFY_PWR_MODE));
+                return pszBuf;
         }
     }
 
@@ -13344,6 +13375,7 @@ public:
         BOOL bActive = pTile->bOn && pTile->bEnabled;
         COLORREF crBadge, crGlyph, crTitle;
         RECT rcTitle, rcStatus, rcHot;
+        WCHAR szLabel[64];
 
         canvas.FillRound(pTile->rc, (float)Sc(18), CardFill(FALSE, FALSE));
         if (bMoreHot || bToggleHot)
@@ -13384,7 +13416,7 @@ public:
         SetRect(&rcStatus, rcTitle.left, rcTitle.bottom, rcTitle.right, pTile->rc.bottom - Sc(10));
         if (!pTile->szStatus[0])
             OffsetRect(&rcTitle, 0, Sc(9));
-        canvas.Text(TileLabel(pTile), rcTitle, m_hFontTitle, crTitle,
+        canvas.Text(TileLabel(pTile, szLabel, _countof(szLabel)), rcTitle, m_hFontTitle, crTitle,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         if (pTile->szStatus[0])
             canvas.Text(pTile->szStatus, rcStatus, m_hFontSmall, m_Pal.DimText,
