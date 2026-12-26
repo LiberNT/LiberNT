@@ -30,6 +30,7 @@ extern void func_title(void);
 extern void func_tree(void);
 extern void func_type(void);
 extern void func_where(void);
+extern void func_colorcmd(void);
 
 const struct test winetest_testlist[] =
 {
@@ -62,5 +63,6 @@ const struct test winetest_testlist[] =
     { "tree", func_tree },
     { "type", func_type },
     { "where", func_where },
+    { "colorcmd", func_colorcmd },
     { 0, 0 }
 };

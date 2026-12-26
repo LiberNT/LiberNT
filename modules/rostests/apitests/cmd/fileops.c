@@ -603,3 +603,73 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+static VOID
+CheckColorHelp(PCSTR Command, DWORD Exit)
+{
+    CMD_RESULT Result;
+    CHAR Batch[256];
+
+    if (RunCmd(Command, NULL, &Result))
+    {
+        ok(strstr(Result.Out, "COLOR [attr]") != NULL, "%s printed %s\n", Command, Result.Out);
+        ok(!*Result.Err, "%s wrote %s to stderr\n", Command, Result.Err);
+        ok(Result.Exit == Exit, "%s returned %lu\n", Command, Result.Exit);
+    }
+    StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\nif errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n",
+                    Command);
+    WriteText("color.cmd", Batch);
+    if (RunCmd("color.cmd", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "COLOR [attr]") != NULL, "%s in batch printed %s\n", Command, Result.Out);
+        ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Command, Result.Exit);
+        ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Command, Result.Err);
+    }
+}
+
+START_TEST(colorcmd)
+{
+    if (!SetupDirs("c"))
+        return;
+
+    CheckCmd("color", NULL, "", "", 1);
+    CheckCmd("color 0", NULL, "", "", 1);
+    CheckCmd("color f", NULL, "", "", 1);
+    CheckCmd("color 0A", NULL, "", "", 1);
+    CheckCmd("color 1E", NULL, "", "", 1);
+    CheckCmd("color 11", NULL, "", "", 1);
+    CheckCmd("color ff", NULL, "", "", 1);
+    CheckCmd("color 0f  ", NULL, "", "", 1);
+
+    CheckColorHelp("color /?", 1);
+    CheckColorHelp("color/?", 1);
+    CheckColorHelp("color /?x", 1);
+    CheckColorHelp("color / ?", 1);
+    CheckColorHelp("color 0F /?", 1);
+    CheckColorHelp("color /q /?", 1);
+    CheckColorHelp("color / /?", 0);
+    CheckColorHelp("color //?", 0);
+    CheckColorHelp("color 1/?", 1);
+    CheckColorHelp("color /,?", 1);
+    CheckColorHelp("color /;?", 1);
+    CheckColorHelp("color /=?", 1);
+    CheckColorHelp("color /x", 0);
+    CheckColorHelp("color G", 0);
+    CheckColorHelp("color 1g", 0);
+    CheckColorHelp("color 0x", 0);
+    CheckColorHelp("color 0x1", 0);
+    CheckColorHelp("color 123", 0);
+    CheckColorHelp("color -1", 0);
+    CheckColorHelp("color +1", 0);
+    CheckColorHelp("color 1 2", 0);
+    CheckColorHelp("color 1,2", 0);
+    CheckColorHelp("color 1;2", 0);
+    CheckColorHelp("color 0F extra", 0);
+    CheckColorHelp("color \"07\"", 0);
+    CheckColorHelp("color \"\"", 0);
+    CheckColorHelp("color \"/?\"", 0);
+    CheckColorHelp("color ;", 0);
+    CheckColorHelp("color ,", 0);
+    CheckColorHelp("color =", 0);
+    CleanupDirs();
+}

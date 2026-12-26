@@ -2668,6 +2668,37 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     RETURN_CODE return_code;
 
     WCMD_parse(parms_start, quals, param1, param2);
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_COLOR)
+    {
+        size_t len = wcsspn(parms_start, L"0123456789abcdefABCDEF");
+        const WCHAR *p;
+        BOOL quoted = FALSE;
+
+        for (p = parms_start; *p; ++p)
+        {
+            if (*p == L'"')
+                quoted = !quoted;
+            else if (!quoted && *p == L'/')
+            {
+                const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
+                if (*option == L'?')
+                {
+                    WCMD_output_asis(WCMD_LoadMessage(WCMD_COLOR));
+                    return ERROR_INVALID_FUNCTION;
+                }
+                if (!*option)
+                    break;
+                p = option;
+            }
+        }
+        if (len > 2 || *WCMD_skip_leading_spaces(parms_start + len))
+        {
+            WCMD_output_asis(WCMD_LoadMessage(WCMD_COLOR));
+            return NO_ERROR;
+        }
+    }
+#endif
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
 #ifdef __LIBERNT__
