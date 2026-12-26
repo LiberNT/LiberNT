@@ -671,6 +671,8 @@ static HRESULT read_std_objref_payload(IStream *stream, BOOL handler, struct OR_
     hr = IStream_Read(stream, &obj->std, sizeof(obj->std), &res);
     if (hr != S_OK || res != sizeof(obj->std))
         return STG_E_READFAULT;
+    if (obj->std.oid == (OID)-1)
+        return RPC_E_INVALID_OBJREF;
     obj->std.flags &= ~SORFP_NOLIFETIMEMGMT;
     if (handler)
     {
@@ -785,7 +787,11 @@ static HRESULT std_release_marshal_data(IStream *stream)
 #else
     hr = IStream_Read(stream, &obj, FIELD_OFFSET(struct OR_STANDARD, saResAddr.aStringArray), &res);
 #endif
+#ifdef __LIBERNT__
+    if (hr != S_OK) return hr;
+#else
     if (hr != S_OK) return STG_E_READFAULT;
+#endif
 
     if (obj.saResAddr.wNumEntries)
     {
@@ -897,7 +903,11 @@ static HRESULT std_unmarshal_interface(MSHCTX dest_context, void *dest_context_d
     if (hres != S_OK)
     {
         apartment_release(apt);
+#ifdef __LIBERNT__
+        return hres;
+#else
         return STG_E_READFAULT;
+#endif
     }
 
     if (obj.saResAddr.wNumEntries)
