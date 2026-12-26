@@ -18,6 +18,7 @@ extern void func_DetachedDocument(void);
 extern void func_FrameObjects(void);
 extern void func_FrameOrigin(void);
 extern void func_FrameOriginVBScript(void);
+extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
 extern void func_NestedScriptTurn(void);
 extern void func_PageResources(void);
@@ -111,6 +112,7 @@ const struct test winetest_testlist[] =
     { "FrameObjects", func_FrameObjects },
     { "FrameOrigin", func_FrameOrigin },
     { "FrameOriginVBScript", func_FrameOriginVBScript },
+    { "FrameScriptAddress", func_FrameScriptAddress },
     { "FrameWindowReads", func_FrameWindowReads },
     { "NestedScriptTurn", func_NestedScriptTurn },
     { "PageResources", func_PageResources },

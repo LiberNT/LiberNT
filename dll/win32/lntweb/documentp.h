@@ -679,6 +679,19 @@ bool DetachedWindow(BridgeImplIHTMLWindow2 *Source);
 bool LocationRefusesCaller(BridgeImplIHTMLWindow2 *Source, IServiceProvider *Caller);
 HRESULT PermissionDenied(EXCEPINFO *Exception);
 
+class ForeignCall
+{
+public:
+    explicit ForeignCall(Document *Target);
+    explicit ForeignCall(BridgeImplIHTMLWindow2 *Source);
+    ForeignCall(const ForeignCall &) = delete;
+    ForeignCall &operator=(const ForeignCall &) = delete;
+    ~ForeignCall();
+
+private:
+    Document *m_Target;
+};
+
 class LocationProxy final : public IHTMLLocation, public IDispatchEx
 {
 public:
@@ -757,6 +770,7 @@ public:
     {
         if (m_Restricted && !OpenToAll(Id, Flags))
             return PermissionDenied(Exception);
+        ForeignCall Scope(m_Restricted ? m_Source : nullptr);
         LNTWEB_LOCATION_FORWARD(Invoke(Id, Iid, Lcid, Flags, Params, Result, Exception, ArgError))
     }
 
@@ -830,7 +844,10 @@ public:
     STDMETHODIMP InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                           IServiceProvider *Caller) override
     {
-        if (m_Restricted || LocationRefusesCaller(m_Source, Caller))
+        const bool Foreign = m_Restricted || LocationRefusesCaller(m_Source, Caller);
+        ForeignCall Scope(Foreign ? m_Source : nullptr);
+
+        if (Foreign)
         {
             if (!OpenToAll(Id, Flags))
                 return PermissionDenied(Exception);
@@ -1622,6 +1639,12 @@ public:
     }
     bool OtherOrigin(Document *Other);
     bool RefusesCaller(IServiceProvider *Caller);
+    void EnterForeignCall() { m_ForeignCalls++; }
+    void LeaveForeignCall()
+    {
+        assert(m_ForeignCalls > 0);
+        m_ForeignCalls--;
+    }
     HRESULT ForeignInvoke(ULONG Engine, DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
                           EXCEPINFO *Exception, IServiceProvider *Caller)
     {
@@ -1769,6 +1792,7 @@ private:
 
     int DescribeMember(IDispatch *Target, DISPID Id);
     static Document *OriginHolder(Document *Page);
+    static Document *PartOwner(IDispatch *Target, bool &OfLocation);
     bool CrossOriginRefused(IDispatch *Target, const ExternalCall &Call);
     void InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call);
     void InvokeForeignGlobal(ExternalCall &Call);
@@ -1874,6 +1898,7 @@ private:
     bool m_Pending = false;
     bool m_Started = false;
     bool m_HasPopup = false;
+    ULONG m_ForeignCalls = 0;
     bool m_WindowHold = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;

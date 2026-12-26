@@ -3668,17 +3668,15 @@ Document::OtherOrigin(Document *Other)
 }
 
 /* A window of another origin gives only these members, as Windows 11 does */
-bool
-Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
+Document *
+Document::PartOwner(IDispatch *Target, bool &OfLocation)
 {
-    static const char * const Allowed[] = { "window", "self", "location", "close", "closed", "focus", "blur", "frames",
-                                            "length", "top", "parent", "opener", "postMessage" };
     IHTMLWindow2 *AsWindow = nullptr;
     IHTMLLocation *Location = nullptr;
     BridgeImplIHTMLWindow2 *Source = nullptr;
     Document *Owner = nullptr;
-    bool OfLocation = false;
 
+    OfLocation = false;
     if (SUCCEEDED(Target->QueryInterface(IID_LntWebWindow, (void **)&AsWindow)) && AsWindow)
         Owner = static_cast<Window *>(AsWindow)->Owner();
     else if (SUCCEEDED(Target->QueryInterface(IID_LntWebLocation, (void **)&Location)) && Location &&
@@ -3691,6 +3689,17 @@ Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
         AsWindow->Release();
     if (Location)
         Location->Release();
+    return Owner;
+}
+
+bool
+Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
+{
+    static const char * const Allowed[] = { "window", "self", "location", "close", "closed", "focus", "blur", "frames",
+                                            "length", "top", "parent", "opener", "postMessage" };
+    bool OfLocation;
+    Document *Owner = PartOwner(Target, OfLocation);
+
     if (!Owner || Owner == this || !OtherOrigin(Owner))
         return false;
     if (OfLocation)
@@ -4000,10 +4009,17 @@ Document::External(ExternalCall &Call)
         Call.Result.Text = "Permission denied";
         Call.Result.Number = static_cast<double>(static_cast<int>(0x800A0046u));
     }
-    else if (Call.Operation == ExternalOperation::CallThis || Call.Operation == ExternalOperation::CallEx)
-        InvokeThis(Target, Id, Call);
     else
-        InvokeMember(Target, Id, Call);
+    {
+        bool OfLocation;
+        Document *Owner = PartOwner(Target, OfLocation);
+        ForeignCall Scope(Owner && Owner != this && OtherOrigin(Owner) ? Owner : nullptr);
+
+        if (Call.Operation == ExternalOperation::CallThis || Call.Operation == ExternalOperation::CallEx)
+            InvokeThis(Target, Id, Call);
+        else
+            InvokeMember(Target, Id, Call);
+    }
 
 Done:
     if (Target)

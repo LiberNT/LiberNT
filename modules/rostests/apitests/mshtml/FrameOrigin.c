@@ -16,6 +16,8 @@
 #include <oleauto.h>
 #include <urlmon.h>
 #include <mshtml.h>
+#include <exdisp.h>
+#include <strsafe.h>
 
 static const CLSID CLSID_FakeHttp = { 0x3b9e7d04, 0xc25a, 0x4f73, { 0x9e, 0x41, 0xd8, 0x6c, 0x2a, 0xb5, 0x71, 0xe2 } };
 
@@ -186,6 +188,31 @@ static const CHAR VbPage[] =
 static const CHAR OtherPage[] = "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\"></head><body>other</body></html>";
 static const CHAR SamePage[] = "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\"></head><body>same</body></html>";
 
+#define MARKER "javascript:void(window.postMessage('ran', '*'))"
+static const CHAR AddressTopPage[] =
+    "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=10\"><title>start</title><script>\n"
+    "var result = '', ran = false, turns = 0;\n"
+    "function report() { document.title = result + (ran ? ', ran' : ', not run'); }\n"
+    "function later() { if (!ran && ++turns < 20) setTimeout(later, 10); else report(); }\n"
+    "window.addEventListener('message', function (e) {\n"
+    "    if (e.data == 'ran') { ran = true; return; }\n"
+    "    result = e.data;\n"
+    "    later();\n"
+    "}, false);\n"
+    "</script></head><body><iframe name=\"inner\" src=\"http://%s/addressinner.html\"></iframe></body></html>";
+static const CHAR AddressInnerPage[] =
+    "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=10\"><title>inner</title>%s</head>"
+    "<body onload=\"start()\"><a id=\"link\" target=\"_parent\" href=\"" MARKER "\">link</a>"
+    "<form id=\"form\" target=\"_parent\" action=\"" MARKER "\"></form></body></html>";
+static const CHAR AddressScript[] =
+    "<script>function start() { var result = 'done'; try { %s } catch (e) { result = (e.number >>> 0).toString(16); }"
+    " parent.postMessage(result, '*'); }</script>";
+static const CHAR AddressVbScript[] =
+    "<script type=\"text/vbscript\">\nSub start()\nOn Error Resume Next\nDim result\n%s\nresult = \"done\"\n"
+    "If Err.Number <> 0 Then result = LCase(Hex(Err.Number))\ndocument.title = result\n"
+    "window.execScript \"parent.postMessage(document.title, '*')\", \"JavaScript\"\nEnd Sub\n</script>";
+static CHAR g_TopPage[4096], g_InnerPage[4096];
+
 static VOID Pump(VOID)
 {
     MSG Message;
@@ -354,6 +381,8 @@ static HRESULT WINAPI ProtocolStartEx(IInternetProtocolEx *iface, IUri *Uri, IIn
         return E_PENDING;
     }
     This->Data = !Url ? OtherPage
+               : wcsstr(Url, L"addresstop.html") ? g_TopPage
+               : wcsstr(Url, L"addressinner.html") ? g_InnerPage
                : wcsstr(Url, L"vbparent.html") ? VbParentPage
                : wcsstr(Url, L"vbblank.html") ? VbBlankPage
                : wcsstr(Url, L"vbouter.html") ? VbOuterPage
@@ -567,4 +596,213 @@ START_TEST(FrameOriginVBScript)
     }
     UnregisterFakeHttp(Session);
     CoUninitialize();
+}
+
+/* ---------------- script addresses given to the window of another site, in a browser control ---------------- */
+
+static HWND g_HostWindow;
+
+static HRESULT WINAPI SiteQueryInterface(IOleClientSite *iface, REFIID Iid, VOID **Object);
+static ULONG WINAPI SiteAddRef(IOleClientSite *iface) { return 2; }
+static ULONG WINAPI SiteRelease(IOleClientSite *iface) { return 1; }
+static HRESULT WINAPI SiteSaveObject(IOleClientSite *iface) { return S_OK; }
+static HRESULT WINAPI SiteGetMoniker(IOleClientSite *iface, DWORD Assign, DWORD Which, IMoniker **Moniker) { *Moniker = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI SiteGetContainer(IOleClientSite *iface, IOleContainer **Container) { *Container = NULL; return E_FAIL; }
+static HRESULT WINAPI SiteShowObject(IOleClientSite *iface) { return S_OK; }
+static HRESULT WINAPI SiteOnShowWindow(IOleClientSite *iface, BOOL Show) { return S_OK; }
+static HRESULT WINAPI SiteRequestNewObjectLayout(IOleClientSite *iface) { return S_OK; }
+static const IOleClientSiteVtbl SiteVtbl = {
+    SiteQueryInterface, SiteAddRef, SiteRelease, SiteSaveObject, SiteGetMoniker, SiteGetContainer, SiteShowObject, SiteOnShowWindow,
+    SiteRequestNewObjectLayout
+};
+static IOleClientSite g_Site = { &SiteVtbl };
+
+static HRESULT WINAPI PlaceQueryInterface(IOleInPlaceSite *iface, REFIID Iid, VOID **Object) { return SiteQueryInterface(&g_Site, Iid, Object); }
+static ULONG WINAPI PlaceAddRef(IOleInPlaceSite *iface) { return 2; }
+static ULONG WINAPI PlaceRelease(IOleInPlaceSite *iface) { return 1; }
+static HRESULT WINAPI PlaceGetWindow(IOleInPlaceSite *iface, HWND *Window) { *Window = g_HostWindow; return S_OK; }
+static HRESULT WINAPI PlaceHelp(IOleInPlaceSite *iface, BOOL Enter) { return E_NOTIMPL; }
+static HRESULT WINAPI PlaceCanActivate(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceOnActivate(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceOnUIActivate(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceWindowContext(IOleInPlaceSite *iface, IOleInPlaceFrame **Frame, IOleInPlaceUIWindow **Window, RECT *Position,
+                                         RECT *Clip, OLEINPLACEFRAMEINFO *Info);
+static HRESULT WINAPI PlaceScroll(IOleInPlaceSite *iface, SIZE Extent) { return S_OK; }
+static HRESULT WINAPI PlaceOnUIDeactivate(IOleInPlaceSite *iface, BOOL Undoable) { return S_OK; }
+static HRESULT WINAPI PlaceOnDeactivate(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceDiscardUndo(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceDeactivateAndUndo(IOleInPlaceSite *iface) { return S_OK; }
+static HRESULT WINAPI PlaceOnPosRectChange(IOleInPlaceSite *iface, LPCRECT Rect) { return S_OK; }
+static const IOleInPlaceSiteVtbl PlaceVtbl = {
+    PlaceQueryInterface, PlaceAddRef, PlaceRelease, PlaceGetWindow, PlaceHelp, PlaceCanActivate, PlaceOnActivate, PlaceOnUIActivate,
+    PlaceWindowContext, PlaceScroll, PlaceOnUIDeactivate, PlaceOnDeactivate, PlaceDiscardUndo, PlaceDeactivateAndUndo, PlaceOnPosRectChange
+};
+static IOleInPlaceSite g_Place = { &PlaceVtbl };
+
+static HRESULT WINAPI HostQueryInterface(IOleInPlaceFrame *iface, REFIID Iid, VOID **Object)
+{
+    *Object = IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IOleWindow) || IsEqualIID(Iid, &IID_IOleInPlaceUIWindow) ||
+              IsEqualIID(Iid, &IID_IOleInPlaceFrame) ? iface : NULL;
+    return *Object ? S_OK : E_NOINTERFACE;
+}
+static ULONG WINAPI HostAddRef(IOleInPlaceFrame *iface) { return 2; }
+static ULONG WINAPI HostRelease(IOleInPlaceFrame *iface) { return 1; }
+static HRESULT WINAPI HostGetWindow(IOleInPlaceFrame *iface, HWND *Window) { *Window = g_HostWindow; return S_OK; }
+static HRESULT WINAPI HostHelp(IOleInPlaceFrame *iface, BOOL Enter) { return E_NOTIMPL; }
+static HRESULT WINAPI HostGetBorder(IOleInPlaceFrame *iface, LPRECT Rect) { return INPLACE_E_NOTOOLSPACE; }
+static HRESULT WINAPI HostRequestBorder(IOleInPlaceFrame *iface, LPCBORDERWIDTHS Widths) { return INPLACE_E_NOTOOLSPACE; }
+static HRESULT WINAPI HostSetBorder(IOleInPlaceFrame *iface, LPCBORDERWIDTHS Widths) { return S_OK; }
+static HRESULT WINAPI HostSetActive(IOleInPlaceFrame *iface, IOleInPlaceActiveObject *Object, LPCOLESTR Name) { return S_OK; }
+static HRESULT WINAPI HostInsertMenus(IOleInPlaceFrame *iface, HMENU Shared, OLEMENUGROUPWIDTHS *Widths) { return E_NOTIMPL; }
+static HRESULT WINAPI HostSetMenu(IOleInPlaceFrame *iface, HMENU Shared, HOLEMENU Menu, HWND Active) { return S_OK; }
+static HRESULT WINAPI HostRemoveMenus(IOleInPlaceFrame *iface, HMENU Shared) { return S_OK; }
+static HRESULT WINAPI HostSetStatusText(IOleInPlaceFrame *iface, LPCOLESTR Text) { return S_OK; }
+static HRESULT WINAPI HostEnableModeless(IOleInPlaceFrame *iface, BOOL Enable) { return S_OK; }
+static HRESULT WINAPI HostTranslateAccelerator(IOleInPlaceFrame *iface, LPMSG Message, WORD Key) { return S_FALSE; }
+static const IOleInPlaceFrameVtbl HostVtbl = {
+    HostQueryInterface, HostAddRef, HostRelease, HostGetWindow, HostHelp, HostGetBorder, HostRequestBorder, HostSetBorder, HostSetActive,
+    HostInsertMenus, HostSetMenu, HostRemoveMenus, HostSetStatusText, HostEnableModeless, HostTranslateAccelerator
+};
+static IOleInPlaceFrame g_Host = { &HostVtbl };
+
+static HRESULT WINAPI SiteQueryInterface(IOleClientSite *iface, REFIID Iid, VOID **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IOleClientSite))
+        *Object = &g_Site;
+    else if (IsEqualIID(Iid, &IID_IOleWindow) || IsEqualIID(Iid, &IID_IOleInPlaceSite))
+        *Object = &g_Place;
+    else
+        *Object = NULL;
+    return *Object ? S_OK : E_NOINTERFACE;
+}
+
+static HRESULT WINAPI PlaceWindowContext(IOleInPlaceSite *iface, IOleInPlaceFrame **Frame, IOleInPlaceUIWindow **Window, RECT *Position,
+                                         RECT *Clip, OLEINPLACEFRAMEINFO *Info)
+{
+    *Frame = &g_Host;
+    *Window = NULL;
+    GetClientRect(g_HostWindow, Position);
+    *Clip = *Position;
+    Info->fMDIApp = FALSE;
+    Info->hwndFrame = g_HostWindow;
+    Info->haccel = NULL;
+    Info->cAccelEntries = 0;
+    return S_OK;
+}
+
+static VOID WaitAddressResult(IWebBrowser2 *Browser, PWSTR Result, ULONG Count)
+{
+    for (;;)
+    {
+        IHTMLDocument2 *Document = NULL;
+        IDispatch *Dispatch = NULL;
+        BSTR Url = NULL, Title = NULL;
+
+        Pump();
+        IWebBrowser2_get_Document(Browser, &Dispatch);
+        if (Dispatch)
+        {
+            IDispatch_QueryInterface(Dispatch, &IID_IHTMLDocument2, (VOID **)&Document);
+            IDispatch_Release(Dispatch);
+        }
+        if (Document)
+        {
+            IHTMLDocument2_get_URL(Document, &Url);
+            IHTMLDocument2_get_title(Document, &Title);
+            IHTMLDocument2_Release(Document);
+        }
+        Result[0] = 0;
+        if (Url && wcsstr(Url, L"addresstop.html"))
+        {
+            if (Title && Title[0] && wcscmp(Title, L"start"))
+                StringCchCopyW(Result, Count, Title);
+        }
+        else if (Url && wcscmp(Url, L"about:blank"))
+        {
+            StringCchPrintfW(Result, Count, L"left for %ls", Url);
+        }
+        SysFreeString(Url);
+        SysFreeString(Title);
+        if (Result[0])
+            return;
+        MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+}
+
+static VOID TestAddress(PCSTR Name, PCSTR Format, PCSTR Statement, PCSTR Site, BOOL Checked, BOOL Runs)
+{
+    IOleObject *Object = NULL;
+    IWebBrowser2 *Browser = NULL;
+    VARIANT Address, Empty;
+    WCHAR Result[512];
+    CHAR Script[2048];
+    RECT Rect;
+    HRESULT hr;
+
+    StringCbPrintfA(g_TopPage, sizeof(g_TopPage), AddressTopPage, Site);
+    StringCbPrintfA(Script, sizeof(Script), Format, Statement);
+    StringCbPrintfA(g_InnerPage, sizeof(g_InnerPage), AddressInnerPage, Script);
+    hr = CoCreateInstance(&CLSID_WebBrowser, NULL, CLSCTX_INPROC_SERVER, &IID_IOleObject, (VOID **)&Object);
+    ok(hr == S_OK, "%s: no browser control: %08lx\n", Name, hr);
+    if (!Object)
+        return;
+    IOleObject_SetClientSite(Object, &g_Site);
+    GetClientRect(g_HostWindow, &Rect);
+    hr = IOleObject_DoVerb(Object, OLEIVERB_INPLACEACTIVATE, NULL, &g_Site, 0, g_HostWindow, &Rect);
+    ok(hr == S_OK, "%s: DoVerb returned %08lx\n", Name, hr);
+    IOleObject_QueryInterface(Object, &IID_IWebBrowser2, (VOID **)&Browser);
+    IWebBrowser2_put_Silent(Browser, VARIANT_TRUE);
+    VariantInit(&Empty);
+    V_VT(&Address) = VT_BSTR;
+    V_BSTR(&Address) = SysAllocString(L"http://winetest/addresstop.html");
+    hr = IWebBrowser2_Navigate2(Browser, &Address, &Empty, &Empty, &Empty, &Empty);
+    ok(hr == S_OK, "%s: Navigate2 returned %08lx\n", Name, hr);
+    VariantClear(&Address);
+    WaitAddressResult(Browser, Result, _countof(Result));
+    trace("%s, %s: %ls\n", Name, Site, Result);
+    ok(!Checked || !wcsstr(Result, L", ran") == !Runs, "%s, %s: %ls\n", Name, Site, Result);
+    IOleObject_Close(Object, OLECLOSE_NOSAVE);
+    IOleObject_SetClientSite(Object, NULL);
+    IWebBrowser2_Release(Browser);
+    IOleObject_Release(Object);
+    Pump();
+}
+
+START_TEST(FrameScriptAddress)
+{
+    static const struct { PCSTR Name, Format, Statement; BOOL Own; } Tests[] =
+    {
+        { "href", AddressScript, "parent.location.href = \"" MARKER "\";", TRUE },
+        { "location", AddressScript, "parent.location = \"" MARKER "\";", FALSE },
+        { "replace", AddressScript, "parent.location.replace(\"" MARKER "\");", TRUE },
+        { "assign", AddressScript, "parent.location.assign(\"" MARKER "\");", FALSE },
+        { "capitals", AddressScript, "parent.location.href = \"JavaScript:void(window.postMessage('ran', '*'))\";", TRUE },
+        { "space", AddressScript, "parent.location.href = \"  " MARKER "\";", TRUE },
+        { "line", AddressScript, "parent.location.href = \"java\\nscript:void(window.postMessage('ran', '*'))\";", TRUE },
+        { "navigate", AddressScript, "parent.navigate(\"" MARKER "\");", FALSE },
+        { "open", AddressScript, "window.open(\"" MARKER "\", \"_parent\");", FALSE },
+        { "link", AddressScript, "document.getElementById(\"link\").click();", FALSE },
+        { "form", AddressScript, "document.getElementById(\"form\").submit();", FALSE },
+        { "VBScript href", AddressVbScript, "window.parent.location.href = \"" MARKER "\"", FALSE },
+        { "VBScript location", AddressVbScript, "window.parent.location = \"" MARKER "\"", FALSE },
+        { "VBScript replace", AddressVbScript, "window.parent.location.replace \"" MARKER "\"", TRUE },
+    };
+    IInternetSession *Session;
+    ULONG Index;
+
+    OleInitialize(NULL);
+    g_HostWindow = CreateWindowExW(0, L"STATIC", L"mshtml apitest", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, NULL, NULL, NULL, NULL);
+    ok(g_HostWindow != NULL, "no window: %lu\n", GetLastError());
+    Session = RegisterFakeHttp();
+    if (Session && g_HostWindow)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
+        {
+            TestAddress(Tests[Index].Name, Tests[Index].Format, Tests[Index].Statement, "winetest", Tests[Index].Own, TRUE);
+            TestAddress(Tests[Index].Name, Tests[Index].Format, Tests[Index].Statement, "other", TRUE, FALSE);
+        }
+    }
+    UnregisterFakeHttp(Session);
+    DestroyWindow(g_HostWindow);
+    OleUninitialize();
 }

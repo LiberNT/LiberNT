@@ -379,6 +379,27 @@ Document::RefusesCaller(IServiceProvider *Caller)
     return Asking != this && (!Asking || Asking->OtherOrigin(this));
 }
 
+ForeignCall::ForeignCall(Document *Target) : m_Target(Target)
+{
+    if (!m_Target)
+        return;
+    m_Target->AddRef();
+    m_Target->EnterForeignCall();
+}
+
+ForeignCall::ForeignCall(BridgeImplIHTMLWindow2 *Source)
+    : ForeignCall(Source ? static_cast<Window *>(Source)->Owner() : nullptr)
+{
+}
+
+ForeignCall::~ForeignCall()
+{
+    if (!m_Target)
+        return;
+    m_Target->LeaveForeignCall();
+    m_Target->Release();
+}
+
 bool
 LocationRefusesCaller(BridgeImplIHTMLWindow2 *Source, IServiceProvider *Caller)
 {
@@ -418,6 +439,8 @@ Window::InvokeForeign(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result
             Value->Release();
         return S_OK;
     }
+    ForeignCall Scope(m_Owner);
+
     return InvokeCaller(Id, Flags, Params, Result, Exception, nullptr, Caller);
 }
 
