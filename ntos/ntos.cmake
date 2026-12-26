@@ -681,6 +681,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/excdispatch.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/faultreport.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/intobj.c)
 endif()
 
