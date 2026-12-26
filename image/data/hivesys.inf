@@ -3385,6 +3385,21 @@ HKLM,"SYSTEM\CurrentControlSet\Services\tcpsvcs","Type",0x00010001,0x00000020
 
 ; ReactOS Telnet Service
 
+; Text Input Management Service
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","DependOnService",0x00010000,"RpcSs"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","Description",0x00000000,"Enables text input, expressive input, touch keyboard, handwriting and IMEs."
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","DisplayName",0x00000000,"Text Input Management Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","Group",0x00000000,"PlugPlay"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","ImagePath",0x00020000,"%SystemRoot%\System32\svchost.exe -k LocalSystemNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","RequiredPrivileges",0x00010000,"SeTcbPrivilege","SeImpersonatePrivilege","SeIncreaseQuotaPrivilege","SeAssignPrimaryTokenPrivilege","SeCreateGlobalPrivilege"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","ServiceSidType",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService\Parameters","ServiceDll",0x00020000,"%SystemRoot%\System32\TabSvc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\TextInputManagementService\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
+
 ; Themes service
 HKLM,"SYSTEM\CurrentControlSet\Services\Themes","DisplayName",0x00000000,%THEMES_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\Themes","Description",0x00000000,%THEMES_SERVICE_DESCRIPTION%
