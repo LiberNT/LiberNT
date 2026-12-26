@@ -49,7 +49,7 @@ struct acpi_button {
 	ACPI_HANDLE		handle;
 	struct acpi_device	*device;	/* Fixed button kludge */
 	UINT8			type;
-	unsigned long		pushed;
+	UINT32		pushed;
 };
 
 struct acpi_device *power_button;

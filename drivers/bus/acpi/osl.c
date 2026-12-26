@@ -1407,7 +1407,6 @@ AcpiOsWritePciConfiguration (
     UINT64                   Value,
     UINT32                   Width)
 {
-    ULONG buf = Value;
     PCI_SLOT_NUMBER slot;
 
     slot.u.AsULONG = 0;
@@ -1425,7 +1424,7 @@ AcpiOsWritePciConfiguration (
     HalSetBusDataByOffset(PCIConfiguration,
         PciId->Bus,
         slot.u.AsULONG,
-        &buf,
+        &Value,
         Reg,
         (Width >> 3));
 
