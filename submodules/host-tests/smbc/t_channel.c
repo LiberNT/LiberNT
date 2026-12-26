@@ -62,6 +62,14 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
             Now(Object);
             HOST_CHECK(((PRKEVENT)Object)->Header.SignalState == 1);
         }
+        else
+        {
+            /* the watch goes on as if it had been sent, and its event is gone with the caller's stack */
+            PSMB2_UPCALL_ENTRY Entry = CONTAINING_RECORD(Device.Extension.Channel.Queue.Blink, SMB2_UPCALL_ENTRY, ListEntry);
+
+            HOST_CHECK(Entry->Started == Object);
+            Entry->Started = NULL;
+        }
         return STATUS_SUCCESS;
     }
     if (InWait != NULL)
