@@ -306,6 +306,7 @@ sys_init(void)
     KeInitializeEvent(&Stopping, NotificationEvent, FALSE);
     KeQuerySystemTime(&StartSystemTime);
     StartTick = KeQueryInterruptTime() / 10000;
+    LibIPPoolInit();
     ExInitializeNPagedLookasideList(&QueueEntryLookasideList, NULL, NULL, 0, sizeof(QUEUE_ENTRY), LWIP_QUEUE_TAG, 0);
     StartupStatus = STATUS_UNSUCCESSFUL;
 }
@@ -331,4 +332,5 @@ LibIPShutdown(VOID)
         Worker = NULL;
     }
     ExDeleteNPagedLookasideList(&QueueEntryLookasideList);
+    LibIPPoolShutdown();
 }

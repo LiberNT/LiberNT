@@ -94,7 +94,8 @@ target_compile_features(tcpip_neighbor PRIVATE c_std_11)
 add_test(NAME tcpip.neighbor COMMAND tcpip_neighbor)
 
 add_executable(tcpip_pool pool/test.c "${tcpip}/ip/lwip_glue/pool.c")
-target_include_directories(tcpip_pool PRIVATE pool)
+target_include_directories(tcpip_pool PRIVATE pool "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_pool PRIVATE NO_SYS=1 LWIP_IPV6=1 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_pool PRIVATE c_std_11)
 add_test(NAME tcpip.pool COMMAND tcpip_pool)
 
