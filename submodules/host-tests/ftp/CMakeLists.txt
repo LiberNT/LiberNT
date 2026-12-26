@@ -28,3 +28,9 @@ ftp_test(command "${CMAKE_CURRENT_BINARY_DIR}/socket.h" "${CMAKE_CURRENT_BINARY_
 
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/names.h" SOURCE ${FTP_SOURCE_DIR}/cmds.c FUNCTIONS localname addchar domap)
 ftp_test(names "${CMAKE_CURRENT_BINARY_DIR}/names.h")
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/arguments.h" SOURCE ${FTP_SOURCE_DIR}/main.c FUNCTIONS slurpstring makeargv)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/macros.h" SOURCE ${FTP_SOURCE_DIR}/domacro.c FUNCTIONS domacro)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/netrc.h" SOURCE ${FTP_SOURCE_DIR}/ruserpass.c FROM "static\tFILE")
+ftp_test(netrc "${CMAKE_CURRENT_BINARY_DIR}/arguments.h" "${CMAKE_CURRENT_BINARY_DIR}/macros.h"
+         "${CMAKE_CURRENT_BINARY_DIR}/netrc.h")

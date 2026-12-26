@@ -194,6 +194,7 @@ int login(const char *host)
 	int n, aflag = 0;
 
 	user = pass = acct = 0;
+	puser = ppass = pacct = NULL;
 	n = ruserpass(host, &puser, &ppass, &pacct);
 	if (n < 0) {
 		code = -1;
