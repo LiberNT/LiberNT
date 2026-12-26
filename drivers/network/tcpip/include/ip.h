@@ -113,6 +113,7 @@ typedef struct _PACKET_CONTEXT {
 
 /* Values for address type -- also the interface flags */
 /* These values are mean to overlap meaningfully with the BSD ones */
+#define IP4_REASSEMBLY_SECONDS 60
 #define ADE_UNICAST     0x01
 #define ADE_BROADCAST   0x02
 #define ADE_ADDRMASK    0x04
@@ -258,9 +259,6 @@ extern LIST_ENTRY NetTableListHead;
 extern KSPIN_LOCK NetTableListLock;
 extern FAST_MUTEX NetTableMutex;
 
-PIP_PACKET IPCreatePacket(
-  ULONG Type);
-
 PIP_PACKET IPInitializePacket(
     PIP_PACKET IPPacket,
     ULONG Type);
@@ -293,7 +291,9 @@ struct _IP4_INTERFACE_INFO;
 
 NTSTATUS IPQueryInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info,
-    BOOLEAN Extended);
+    ULONG Size);
+
+VOID IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors);
 
 NTSTATUS IPSetInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info);
@@ -317,9 +317,7 @@ VOID NTAPI IPTimeoutDpcFn(PKDPC Dpc,
                           PVOID SystemArgument1,
                           PVOID SystemArgument2);
 
-VOID IPDispatchProtocol(
-    PIP_INTERFACE Interface,
-    PIP_PACKET IPPacket);
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol);
 
 VOID IPRegisterProtocol(
     UINT ProtocolNumber,

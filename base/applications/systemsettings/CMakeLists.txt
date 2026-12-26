@@ -49,6 +49,6 @@ if(_systemsettings_openh264)
     target_link_libraries(systemsettings bzip2)
 endif()
 add_importlibs(systemsettings msi advapi32 user32 gdi32 gdiplus shell32 shlwapi comctl32 comdlg32 dwmapi uxtheme ole32 oleacc
-               oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis setupapi cfgmgr32 winspool winmm
+               oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis bthprops setupapi cfgmgr32 winspool winmm
                version bcrypt winhttp msvcrt kernel32 ntdll)
 add_cd_file(TARGET systemsettings DESTINATION reactos/ImmersiveControlPanel FOR all)

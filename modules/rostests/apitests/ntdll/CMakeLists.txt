@@ -50,6 +50,7 @@ add_dependencies(ntdll_crt_test_lib psdk)
 set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
+    NtAlpcCallback.c
     NtAlpcConnectMatrix.c
     NtAlpcImpersonateConnection.c
     NtAlpcInformation.c
@@ -151,6 +152,7 @@ list(APPEND SOURCE
     NtDuplicateObject.c
     NtDuplicateToken.c
     NtFilterToken.c
+    NtFilterTokenLua.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c

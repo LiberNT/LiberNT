@@ -114,8 +114,6 @@ UserSystemParametersInfo(
   PVOID pvParam,
   UINT fWinIni);
 
-VOID FASTCALL IntSetWindowState(PWND, UINT);
-VOID FASTCALL IntClearWindowState(PWND, UINT);
 BOOLEAN FASTCALL IntIsThreadInCurrentSession(PETHREAD);
 BOOLEAN FASTCALL IntIsGuiThreadIdInOtherSession(HANDLE);
 PTHREADINFO FASTCALL IntTID2PTI(HANDLE);

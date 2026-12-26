@@ -164,6 +164,10 @@ static HRESULT WINAPI Builtin_GetIDsOfNames(IDispatch *iface, REFIID riid, LPOLE
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT Global_Array(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, VARIANT *res);
+
+#endif
 static HRESULT WINAPI Builtin_Invoke(IDispatch *iface, DISPID id, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *dp, VARIANT *res, EXCEPINFO *ei, UINT *err)
 {
@@ -171,6 +175,9 @@ static HRESULT WINAPI Builtin_Invoke(IDispatch *iface, DISPID id, REFIID riid, L
     const builtin_prop_t *prop;
     VARIANT args_buf[8], *args;
     unsigned argn, i;
+#ifdef __LIBERNT__
+    BOOL owned_buf[ARRAY_SIZE(args_buf)] = {0}, *owned = owned_buf;
+#endif
     HRESULT hres;
 
     TRACE("(%p)->(%ld %s %ld %d %p %p %p %p)\n", This, id, debugstr_guid(riid), lcid, flags, dp, res, ei, err);
@@ -254,6 +261,50 @@ static HRESULT WINAPI Builtin_Invoke(IDispatch *iface, DISPID id, REFIID riid, L
             return E_OUTOFMEMORY;
     }
 
+#ifdef __LIBERNT__
+    if(args != args_buf) {
+        owned = calloc(argn, sizeof(*owned));
+        if(!owned) {
+            free(args);
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    hres = S_OK;
+    if(argn > 1 && prop->proc != Global_Array) {
+        for(i=0; i < argn && SUCCEEDED(hres); i++) {
+            VARIANT *arg = dp->rgvarg+dp->cArgs-i-1;
+
+            if(V_VT(arg) == (VT_BYREF|VT_VARIANT))
+                arg = V_VARIANTREF(arg);
+            if(V_VT(arg) != VT_DISPATCH || !V_DISPATCH(arg))
+                continue;
+            hres = get_disp_value(This->ctx, V_DISPATCH(arg), args+i);
+            owned[i] = SUCCEEDED(hres);
+        }
+    }
+    for(i=0; i < argn && SUCCEEDED(hres); i++) {
+        if(owned[i])
+            continue;
+        if(V_VT(dp->rgvarg+dp->cArgs-i-1) == (VT_BYREF|VT_VARIANT))
+            args[i] = *V_VARIANTREF(dp->rgvarg+dp->cArgs-i-1);
+        else
+            args[i] = dp->rgvarg[dp->cArgs-i-1];
+        if(V_VT(args+i) == VT_DISPATCH && V_DISPATCH(args+i)) {
+            IDispatch_AddRef(V_DISPATCH(args+i));
+            owned[i] = TRUE;
+        }
+    }
+
+    if(SUCCEEDED(hres))
+        hres = prop->proc(This, args, dp->cArgs, res);
+    for(i=0; i < argn; i++) {
+        if(owned[i])
+            VariantClear(args+i);
+    }
+    if(owned != owned_buf)
+        free(owned);
+#else
     for(i=0; i < argn; i++) {
         if(V_VT(dp->rgvarg+dp->cArgs-i-1) == (VT_BYREF|VT_VARIANT))
             args[i] = *V_VARIANTREF(dp->rgvarg+dp->cArgs-i-1);
@@ -262,6 +313,7 @@ static HRESULT WINAPI Builtin_Invoke(IDispatch *iface, DISPID id, REFIID riid, L
     }
 
     hres = prop->proc(This, args, dp->cArgs, res);
+#endif
     if(args != args_buf)
         free(args);
     return hres;
@@ -466,6 +518,24 @@ static HRESULT to_string(LCID lcid, VARIANT *v, BSTR *ret)
     *ret = V_BSTR(&dst);
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static HRESULT element_to_string(script_ctx_t *ctx, VARIANT *v, BSTR *ret)
+{
+    VARIANT value;
+    HRESULT hres;
+
+    if(V_VT(v) != VT_DISPATCH || !V_DISPATCH(v))
+        return to_string(ctx->lcid, v, ret);
+
+    hres = get_disp_value(ctx, V_DISPATCH(v), &value);
+    if(FAILED(hres))
+        return hres;
+    hres = to_string(ctx->lcid, &value, ret);
+    VariantClear(&value);
+    return hres;
+}
+#endif
 
 static HRESULT to_system_time(LCID lcid, VARIANT *v, SYSTEMTIME *st)
 {
@@ -3413,9 +3483,12 @@ static HRESULT Global_Filter(BuiltinDisp *This, VARIANT *args, unsigned args_cnt
         return MAKE_VBSERROR(VBSE_TYPE_MISMATCH);
     }
 
+#ifndef __LIBERNT__
     if(V_VT(args+1) == VT_BSTR) {
         search = V_BSTR(args+1);
-    }else {
+    }else
+#endif
+    {
         hres = to_string(This->ctx->lcid, args+1, &conv_search);
         if(FAILED(hres))
             return hres;
@@ -3471,7 +3544,11 @@ static HRESULT Global_Filter(BuiltinDisp *This, VARIANT *args, unsigned args_cnt
         if(V_VT(&data[i]) == VT_BSTR) {
             str = V_BSTR(&data[i]);
         }else {
+#ifdef __LIBERNT__
+            hres = element_to_string(This->ctx, &data[i], &conv_str);
+#else
             hres = to_string(This->ctx->lcid, &data[i], &conv_str);
+#endif
             if(FAILED(hres)) {
                 SafeArrayUnaccessData(sa);
                 goto done;
@@ -3550,7 +3627,13 @@ done:
 static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, VARIANT *res)
 {
     BSTR free_delimiter = NULL, output = NULL, str = NULL, *str_array = NULL;
+#ifdef __LIBERNT__
+    static const size_t max_len = (~0u - sizeof(DWORD) - sizeof(WCHAR)) / sizeof(WCHAR);
+    UINT delimiter_len = 1, str_len;
+    size_t total_len = 0;
+#else
     UINT total_len = 0, delimiter_len = 1, str_len;
+#endif
     const WCHAR *delimiter = L" ";
     LONG lbound, ubound, count;
     WCHAR *output_ptr;
@@ -3558,6 +3641,9 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
     SAFEARRAY *sa;
     VARIANT *data;
     HRESULT hres;
+#ifdef __LIBERNT__
+    BOOL copy = FALSE;
+#endif
 
     assert(1 <= args_cnt && args_cnt <= 2);
 
@@ -3579,6 +3665,13 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
     if (args_cnt == 2) {
         if (V_VT(args + 1) == VT_NULL)
             return MAKE_VBSERROR(VBSE_ILLEGAL_NULL_USE);
+#ifdef __LIBERNT__
+        hres = to_string(This->ctx->lcid, args + 1, &free_delimiter);
+        if (FAILED(hres))
+            return hres;
+        delimiter = free_delimiter;
+        delimiter_len = SysStringLen(free_delimiter);
+#else
         if (V_VT(args + 1) != VT_BSTR) {
             hres = to_string(This->ctx->lcid, args + 1, &free_delimiter);
             if (FAILED(hres))
@@ -3589,6 +3682,7 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
             delimiter = V_BSTR(args + 1);
             delimiter_len = SysStringLen(V_BSTR(args + 1));
         }
+#endif
     }
 
     if (SafeArrayGetDim(sa) != 1) {
@@ -3614,9 +3708,21 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
         hres = E_OUTOFMEMORY;
         goto cleanup_data;
     }
+#ifdef __LIBERNT__
+    for (i = 0; i < count && !copy; i++)
+        copy = V_VT(&data[i]) == VT_DISPATCH || V_VT(&data[i]) == VT_UNKNOWN;
+#endif
     for (i = 0; i < count; i++) {
+#ifdef __LIBERNT__
+        if (copy || V_VT(&data[i]) != VT_BSTR) {
+#else
         if (V_VT(&data[i]) != VT_BSTR) {
+#endif
+#ifdef __LIBERNT__
+            hres = element_to_string(This->ctx, &data[i], &str);
+#else
             hres = to_string(This->ctx->lcid, &data[i], &str);
+#endif
             if (FAILED(hres))
                 goto cleanup_data;
         } else {
@@ -3627,6 +3733,12 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
         total_len += SysStringLen(str);
         if (i)
             total_len += delimiter_len;
+#ifdef __LIBERNT__
+        if (total_len > max_len) {
+            hres = MAKE_VBSERROR(VBSE_OUT_OF_STRING_SPACE);
+            goto cleanup_data;
+        }
+#endif
     }
 
     output = SysAllocStringLen(NULL, total_len);
@@ -3653,8 +3765,13 @@ static HRESULT Global_Join(BuiltinDisp *This, VARIANT *args, unsigned args_cnt, 
 
 cleanup_data:
     for (i = 0; i < count; i++) {
+#ifdef __LIBERNT__
+        if (str_array && (copy || V_VT(&data[i]) != VT_BSTR))
+            SysFreeString(str_array[i]);
+#else
         if (V_VT(&data[i]) != VT_BSTR)
             SysFreeString(str_array[i]);
+#endif
     }
     SafeArrayUnaccessData(sa);
 cleanup:

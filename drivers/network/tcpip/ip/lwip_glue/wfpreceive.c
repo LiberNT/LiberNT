@@ -5,18 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <debug.h>
-#include <lwip/tcpip.h>
-#include <tags.h>
-
-#include "lwip_glue.h"
+#include "precomp.h"
+#include "../stream/stream.h"
 #include "wfpreceive.h"
-
-extern NPAGED_LOOKASIDE_LIST QueueEntryLookasideList;
 
 /* Queues all of the data for the program or none of it: a part would leave a hole in the stream */
 NTSTATUS
-LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG Length)
+StreamQueueBytesLocked(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG Length, BOOLEAN Injected)
 {
     LIST_ENTRY Entries;
     PQUEUE_ENTRY qp;
@@ -27,9 +22,7 @@ LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG 
     ASSERT(LibTCPCoreHeld());
     ASSERT(Data != NULL || Length == 0);
 
-    /* The program has closed its socket, so nobody reads it */
-    if (Connection->WfpLingering)
-        return STATUS_SUCCESS;
+    ASSERT_TCPIP_OBJECT_LOCKED(Connection);
 
     InitializeListHead(&Entries);
     for (Offset = 0; Offset < Length; Offset += Chunk)
@@ -55,15 +48,26 @@ LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG 
         qp->Offset = 0;
         qp->Urgent = FALSE;
         qp->UrgentOffset = 0;
-        qp->Injected = TRUE;
+        qp->Injected = Injected;
         InsertTailList(&Entries, &qp->ListEntry);
     }
 
-    LockObject(Connection);
     while (!IsListEmpty(&Entries))
         InsertTailList(&Connection->PacketQueue, RemoveHeadList(&Entries));
-    UnlockObject(Connection);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG Length)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(LibTCPCoreHeld());
+    LockObject(Connection);
+    if (!Connection->WfpLingering)
+        Status = StreamQueueBytesLocked(Connection, Data, Length, TRUE);
+    UnlockObject(Connection);
+    return Status;
 }
 
 /* lwIP frees a PCB on its own once both FINs are out, so a connection whose end the filter keeps goes on without it */

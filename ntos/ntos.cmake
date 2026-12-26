@@ -305,9 +305,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/schedule.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/syncobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/thrdctrl.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/triagedump.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c
+    ${REACTOS_SOURCE_DIR}/ntos/mm/nt/ntunloaded.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/va/varegion.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapcore.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapseg.c
@@ -410,6 +412,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesrm.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesubject.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
@@ -679,6 +682,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/excdispatch.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/faultreport.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/intobj.c)
 endif()
 

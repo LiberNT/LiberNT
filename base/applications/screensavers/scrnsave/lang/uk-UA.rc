@@ -1,0 +1,16 @@
+/*
+ * PROJECT:     LiberNT Blank Screen Saver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_NAME        "Порожній"
+    IDS_TITLE       "Порожня заставка"
+    IDS_NO_OPTIONS  "Немає параметрів"
+    IDS_EXPLANATION "Ця заставка не має параметрів, які можна налаштувати."
+END

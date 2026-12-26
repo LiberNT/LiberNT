@@ -3,6 +3,7 @@
 
 extern void func_where_option_errors(void);
 extern void func_attrib(void);
+extern void func_chkdsk(void);
 extern void func_choice(void);
 extern void func_choice_extended_keys(void);
 extern void func_choice_pipe_input(void);
@@ -24,6 +25,7 @@ extern void func_more(void);
 extern void func_more_pipe_input(void);
 extern void func_more_bom_only(void);
 extern void func_reg(void);
+extern void func_format(void);
 extern void func_replace(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
@@ -53,6 +55,7 @@ const struct test winetest_testlist[] =
 {
     { "where_option_errors", func_where_option_errors },
     { "attrib", func_attrib },
+    { "chkdsk", func_chkdsk },
     { "choice", func_choice },
     { "choice_extended_keys", func_choice_extended_keys },
     { "choice_pipe_input", func_choice_pipe_input },
@@ -74,6 +77,7 @@ const struct test winetest_testlist[] =
     { "more_pipe_input", func_more_pipe_input },
     { "more_bom_only", func_more_bom_only },
     { "reg", func_reg },
+    { "format", func_format },
     { "replace", func_replace },
     { "robocopy", func_robocopy },
     { "setx", func_setx },

@@ -331,6 +331,9 @@ UINT CALLBACK QUEUE_callback_WtoA( void *context, UINT notification, UINT_PTR, U
 #define _S_IWRITE 0x0080
 #define _S_IREAD  0x0100
 
+BOOL SETUPAPI_ChangeGlobalState(DEVINST Node, DWORD Change, HMACHINE Machine);
+VOID SETUPAPI_RecordDeviceInstall(HDEVINFO Set, PSP_DEVINFO_DATA Data, struct DriverInfoElement *Driver, PCWSTR Section);
+
 /* devinst.c */
 
 DWORD

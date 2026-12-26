@@ -285,6 +285,7 @@ windows/system32/coml2.dll
 windows/system32/comp.exe
 windows/system32/compmgmt.msc
 windows/system32/compstui.dll
+windows/system32/comsvcs.dll
 windows/system32/conhost.exe
 windows/system32/control.exe
 windows/system32/coremessaging.dll
@@ -1115,6 +1116,7 @@ windows/syswow64/comdlg32.dll
 windows/syswow64/coml2.dll
 windows/syswow64/comp.exe
 windows/syswow64/compstui.dll
+windows/syswow64/comsvcs.dll
 windows/syswow64/control.exe
 windows/syswow64/credui.dll
 windows/syswow64/crypt32.dll

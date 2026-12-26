@@ -42,3 +42,14 @@ host_extract("${update_check}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/setup/li
 add_executable(setup_update_check t_update_check.c "${update_check}")
 target_include_directories(setup_update_check PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME setup.update_check COMMAND setup_update_check)
+
+set(driver_generator "${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/mkdrvdb/mkdrvdb.c")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/finish_classes.h SOURCE ${driver_generator}
+    BLOCKS "#define NET_CLASS_GUID" "#define MAX_SET_INFS" FUNCTIONS Equal)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/finish_inbox.h SOURCE ${driver_generator}
+    BLOCKS "    ClassGuid = LineField" "    PutDword(Key, \"ConfigFlags\"")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/finish_package.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/setupapi/driver.c
+    BLOCKS "    DriverDatabaseSetDword(Configuration, L\"ConfigFlags\"" "    Included[0] = UNICODE_NULL")
+host_c_test(NAME setup.driver_finish SOURCE t_driver_finish.c COMPONENT setupapi INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/finish_classes.h ${CMAKE_CURRENT_BINARY_DIR}/finish_inbox.h
+            ${CMAKE_CURRENT_BINARY_DIR}/finish_package.h)

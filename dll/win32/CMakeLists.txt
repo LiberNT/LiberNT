@@ -35,6 +35,7 @@ add_subdirectory(comctl32_v6)
 add_subdirectory(comdlg32)
 add_subdirectory(coml2)
 add_subdirectory(compstui)
+add_subdirectory(comsvcs)
 if(NOT MSVC)
     # TODO: build concrt140 with MSVC; msvcrt/concurrency.c needs the GCC thiscall wrappers
     add_subdirectory(concrt140)
