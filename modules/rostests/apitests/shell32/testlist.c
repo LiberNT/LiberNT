@@ -5,6 +5,7 @@
 extern void func_BrowseQuit(void);
 extern void func_BrowseSlow(void);
 extern void func_DriveReach(void);
+extern void func_NewMenuLocal(void);
 extern void func_WindowPropertyStore(void);
 extern void func_AddCommas(void);
 extern void func_AssocCreateElement(void);
@@ -203,6 +204,7 @@ const struct test winetest_testlist[] =
     { "BrowseSlow", func_BrowseSlow },
     { "DriveReach", func_DriveReach },
     { "LargeFileSize", func_LargeFileSize },
+    { "NewMenuLocal", func_NewMenuLocal },
     { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
     { "ModernShell", func_ModernShell },
