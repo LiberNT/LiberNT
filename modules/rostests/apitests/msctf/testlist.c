@@ -6,6 +6,7 @@ extern void func_compartment(void);
 extern void func_composition(void);
 extern void func_ctfmon(void);
 extern void func_editsession(void);
+extern void func_hotkeychange(void);
 extern void func_inputmode(void);
 extern void func_inputmodefocus(void);
 extern void func_keyroute(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
     { "composition", func_composition },
     { "ctfmon", func_ctfmon },
     { "editsession", func_editsession },
+    { "hotkeychange", func_hotkeychange },
     { "inputmode", func_inputmode },
     { "inputmodefocus", func_inputmodefocus },
     { "keyroute", func_keyroute },

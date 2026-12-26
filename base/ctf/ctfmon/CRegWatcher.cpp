@@ -280,7 +280,7 @@ CRegWatcher::KbdToggleTimerProc(
         s_nKbdToggleTimerId = 0;
     }
 
-    TF_PostAllThreadMsg(11, 16);
+    ::SystemParametersInfo(SPI_SETLANGTOGGLE, 0, NULL, 0);
 }
 
 VOID

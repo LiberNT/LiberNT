@@ -7,6 +7,7 @@ list(APPEND SOURCE
     composition.cpp
     ctfmon.cpp
     editsession.cpp
+    hotkeychange.cpp
     inputmode.cpp
     inputmodefocus.cpp
     keyroute.cpp
