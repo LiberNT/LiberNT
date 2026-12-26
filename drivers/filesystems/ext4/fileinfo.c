@@ -412,20 +412,29 @@ Ext4SetBasicInformation(
         Ext4TimeFromNt(Info->ChangeTime, &Attr.Change);
         Mask |= E4_SET_CHANGE;
     }
-    if (Info->FileAttributes != 0 && (Attr.Mode & E4_S_IFMT) == E4_S_IFREG)
+    if (Info->FileAttributes != 0)
     {
-        BOOLEAN ReadOnly = BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_READONLY);
-        BOOLEAN IsReadOnly = (Attr.Mode & 0222) == 0;
+        /* The NTFS-persisted bits are recorded in the xattr for files and directories alike; an explicit
+           set overrides the derived bits, an explicit all-clear suppresses them */
+        Attr.NtAttrs = Info->FileAttributes & EXT4_NTFS_ATTRIBUTES;
+        if (!Fcb->Attr.HasNtAttrs || Attr.NtAttrs != Fcb->Attr.NtAttrs)
+            Mask |= E4_SET_NTATTR;
 
-        Attr.ArchiveCleared = !(Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
-        if (Fcb->ArchiveDirty || Attr.ArchiveCleared != Fcb->Attr.ArchiveCleared)
-            Mask |= E4_SET_ARCHIVE;
-
-        /* The read-only attribute stands for a file nobody may write; clearing it lets the owner write again */
-        if (ReadOnly != IsReadOnly)
+        if ((Attr.Mode & E4_S_IFMT) == E4_S_IFREG)
         {
-            Attr.Mode = ReadOnly ? (Attr.Mode & ~0222U) : (Attr.Mode | 0200);
-            Mask |= E4_SET_MODE;
+            BOOLEAN ReadOnly = BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_READONLY);
+            BOOLEAN IsReadOnly = (Attr.Mode & 0222) == 0;
+
+            Attr.ArchiveCleared = !(Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
+            if (Fcb->ArchiveDirty || Attr.ArchiveCleared != Fcb->Attr.ArchiveCleared)
+                Mask |= E4_SET_ARCHIVE;
+
+            /* The read-only attribute stands for a file nobody may write; clearing it lets the owner write again */
+            if (ReadOnly != IsReadOnly)
+            {
+                Attr.Mode = ReadOnly ? (Attr.Mode & ~0222U) : (Attr.Mode | 0200);
+                Mask |= E4_SET_MODE;
+            }
         }
     }
     if (Mask == 0) return STATUS_SUCCESS;
@@ -437,6 +446,11 @@ Ext4SetBasicInformation(
 
     if (Mask & E4_SET_MODIFY) Fcb->TimesDirty = FALSE;
     if (Mask & E4_SET_ARCHIVE) Fcb->ArchiveDirty = FALSE;
+    if (Mask & E4_SET_NTATTR)
+    {
+        Fcb->Attr.HasNtAttrs = TRUE;
+        Fcb->Attr.NtAttrs = Attr.NtAttrs;
+    }
     Ext4MarkCoreDirty(Vcb);
     Status = Ext4RefreshFcb(Fcb);
     Ext4NotifyChange(Vcb, &Ccb->FullName, FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_ACTION_MODIFIED);

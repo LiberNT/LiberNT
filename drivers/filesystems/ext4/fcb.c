@@ -240,6 +240,11 @@ Ext4FileAttributes(
     if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG && (Attr->Mode & 0222) == 0) Attributes |= FILE_ATTRIBUTE_READONLY;
     if (Name != NULL && NameLength > 1 && Name[0] == '.' && !(NameLength == 2 && Name[1] == '.'))
         Attributes |= FILE_ATTRIBUTE_HIDDEN;
+    /* An explicit attribute set is recorded in the trusted.libernt.dosattrib xattr and overrides the derived bits;
+       directories have no other channel for read-only at all: their unix mode cannot express it, because deleting
+       a unix directory tests the parent's write permission, not its own */
+    if (Attr->HasNtAttrs)
+        Attributes = (Attributes & ~EXT4_NTFS_ATTRIBUTES) | (Attr->NtAttrs & EXT4_NTFS_ATTRIBUTES);
     if (ReparseTag != NULL) *ReparseTag = Tag;
     return Attributes;
 }

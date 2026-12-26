@@ -19,6 +19,14 @@
 #undef SLIST_ENTRY
 #pragma pop_macro("SLIST_ENTRY")
 
+/* The attribute bits NTFS persists through FileBasicInformation: measured as the
+   set that reads back after a SetFileAttributes, where reparse, compressed,
+   encrypted and virtual do not stick */
+#define EXT4_NTFS_ATTRIBUTES (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | \
+                              FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | \
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | \
+                              FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
+
 #define NDEBUG
 #include <debug.h>
 
