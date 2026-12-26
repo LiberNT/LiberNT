@@ -608,7 +608,7 @@ ProcessTimers(BOOL Exclusive)
 }
 
 BOOL FASTCALL
-DestroyTimersForWindow(PTHREADINFO pti, PWND Window)
+DestroyTimersForWindow(PWND Window)
 {
    PLIST_ENTRY pLE;
    PTIMER pTmr;
@@ -623,7 +623,7 @@ DestroyTimersForWindow(PTHREADINFO pti, PWND Window)
    {
       pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
       pLE = pLE->Flink; /* get next timer list entry before current timer is removed */
-      if ((pTmr) && (pTmr->pti == pti) && (pTmr->pWnd == Window))
+      if (pTmr->pWnd == Window)
       {
          TimersRemoved = RemoveTimer(pTmr);
       }
