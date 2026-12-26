@@ -14,6 +14,7 @@ PUBLIC MiAmd64CfgBitmapAddress
 PUBLIC MiAmd64CfgExportSuppression
 PUBLIC MiAmd64CfgTemplateEnd
 PUBLIC MiAmd64CfgDispatchBound
+PUBLIC MiAmd64CfgCheckBound
 
 MiAmd64CfgTemplate:
     .long CfgDispatch - MiAmd64CfgTemplate
@@ -74,18 +75,23 @@ CfgDispatchESValid:
 
 .org 320
 CfgCheck:
+    mov rax, r10
     mov r10, qword ptr MiAmd64CfgBitmapAddress[rip]
+MiAmd64CfgCheckBound:
     CFG_VALIDATE rcx, CfgCheckValid, CfgCheckExport
 CfgCheckValid:
+    mov r10, rax
     ret
 CfgCheckExport:
     CFG_VALIDATE_EXPORT rcx, CfgCheckValid
 
 .org 448
 CfgCheckES:
+    mov rax, r10
     mov r10, qword ptr MiAmd64CfgBitmapAddress[rip]
     CFG_VALIDATE rcx, CfgCheckESValid, CfgInvalid
 CfgCheckESValid:
+    mov r10, rax
     ret
 
 .org 576
