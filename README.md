@@ -1,11 +1,7 @@
 > **English** | [中文](translations/zh-CN/README.md) | [Français](translations/fr-FR/README.md) | [Español](translations/es-ES/README.md) | [日本語](translations/ja-JP/README.md) | [العربية](translations/ar-MA/README.md) | [Українська](translations/uk-UA/README.md)
 
-<p align="center">
-  <img src="media/graphics/branding/libernt-banner.png" width="480" alt="LongOs">
-</p>
-
 > [!IMPORTANT]
-> LongOs is in active development. The builds on the [LongOs download](https://github.com/yusufemir3166/LongOsBeta) and [Releases](https://github.com/LongOs/LongOs/releases) page are pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
+> LongOs is in active development. The builds on the [LongOs download](https://github.com/yusufemir3166/LongOsBeta) and [Releases](https://github.com/yusufemir3166/LongOsBeta) page are pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
 
 <div align="center">
 
@@ -14,7 +10,7 @@
 
 **Built out of love for the NT architecture. Windows® 11 compatible, for amd64, arm64 and riscv64.**
 
-[![Build](https://img.shields.io/github/actions/workflow/status/LongOs/LongOs/build.yml?branch=master&label=Build&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/LongOs/LongOs/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/LongOs/LongOs/build.yml?branch=master&label=Build&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/yusufemir3166/LongOsBeta)
 [![License: GPL 3.0](https://img.shields.io/badge/License-GPL_3.0-0161B6?style=for-the-badge&logo=gnu&logoColor=white)](#license)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/ETvp4kxHDZ)
 [![Matrix](https://img.shields.io/badge/Matrix-%23libernt-000000?style=for-the-badge&logo=matrix&logoColor=white)](https://matrix.to/#/#libernt:matrix.org)
@@ -31,16 +27,6 @@
 
 </div>
 
-## Sponsors
-
-<p align="center">
-  <a href="https://github.com/sponsors/ahmedarif193">
-    <img src="https://img.shields.io/badge/Sponsor-LongOs-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor LongOs">
-  </a>
-</p>
-
----
-
 LongOs is a free NT operating system. The name says it: *liber* is Latin for **free**. It targets **Windows® 11 compatibility**, with room for freestyle and experimental features.
 
 LongOs brings extensive work on kernel-space components and drivers, aimed at stability and modern hardware, and it focuses on 64-bit platforms: **amd64, arm64 and riscv64**.
@@ -54,13 +40,13 @@ Our goal is a system that stays maintainable in the long run: **stable, reliable
 
 ## Table of Contents
 
-- [What LongOs Includes](#what-libernt-includes)
+- [What LongOs Includes](#what-longos-includes)
 - [Supported Platforms](#supported-platforms)
 - [Getting Started](#getting-started)
   - [Step 1: Download a Build](#step-1-download-a-build)
   - [Step 2: Boot It](#step-2-boot-it)
-  - [Step 3: Install LongOs](#step-3-install-libernt)
-- [Building LongOs Yourself](#building-libernt-yourself)
+  - [Step 3: Install LongOs](#step-3-install-longos)
+- [Building LongOs Yourself](#building-longos-yourself)
 - [Build Hosts](#build-hosts)
 - [Project Structure](#project-structure)
 - [Contributing](#contributing)
@@ -86,7 +72,7 @@ LongOs brings modern hardware and platforms to the NT architecture.
 | **Your own build** | `menuconfig` lets you choose the target, compiler and build type, and switch features on or off. |
 
 > [!TIP]
-> Each build on the [Releases](https://github.com/LongOs/LongOs/releases) page lists what changed since the previous one.
+> Each build on the [Releases](https://github.com/yusufemir3166/LongOsBeta) page lists what changed since the previous one.
 
 ---
 
@@ -107,7 +93,7 @@ Release builds also include PowerPC images.
 
 ### Step 1: Download a Build
 
-Choose the setup CD or a preinstalled disk image for your architecture on the [LongOs download](https://github.com/yusufemir3166/LongOsBeta) or [Releases](https://github.com/LongOs/LongOs/releases) page.
+Choose the setup CD or a preinstalled disk image for your architecture on the [LongOs download](https://github.com/yusufemir3166/LongOsBeta) or [Releases](https://github.com/yusufemir3166/LongOsBeta) page.
 
 | File | What it is |
 | --- | --- |
@@ -170,7 +156,7 @@ curl -fsSL https://raw.githubusercontent.com/LongOs/libernt-build-toolchain/main
 ### 2. Get the source
 
 ```sh
-git clone https://github.com/LongOs/LongOs.git
+git clone https://github.com/yusufemir3166/LongOsBeta.git
 cd LongOs
 ```
 
@@ -277,9 +263,9 @@ LongOs/
 
 ## Contributing
 
-Report bugs and suggest features in [Issues](https://github.com/LongOs/LongOs/issues), and find guides and notes in the [Wiki](https://github.com/LongOs/LongOs/wiki).
+Report bugs and suggest features in [Issues](https://github.com/yusufemir3166/LongOsBeta), and find guides and notes in the [Wiki](https://github.com/yusufemir3166/LongOsBeta).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). If you're planning a larger change, ask in [Issues](https://github.com/LongOs/LongOs/issues) or on [Discord](https://discord.gg/ETvp4kxHDZ) first.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). If you're planning a larger change, ask in [Issues](https://github.com/yusufemir3166/LongOsBeta) or on [Discord](https://discord.gg/ETvp4kxHDZ) first.
 
 > [!WARNING]
 > **Legal notice:** If you have seen proprietary Microsoft Windows source code (including but not limited to the leaked Windows NT 3.5, NT 4, 2000 source code and the Windows Research Kernel), your contribution won't be accepted because of potential copyright violation.
@@ -308,9 +294,9 @@ Like any other tool, AI is there to help us achieve our goals. It follows the sa
 
 LongOs is licensed under the [GNU GPL 3.0](COPYING). Code inherited from other projects keeps the licence stated in its file headers, most of it GPL 2.0 or later. The GPL 2.0, LGPL 2.1 and BSD texts those files refer to are in [COPYING2](COPYING2), [COPYING.LIB](COPYING.LIB) and [COPYING.ARM](COPYING.ARM).
 
-The changes made in LongOs are Copyright © 2026 the LongOs contributors. Inherited and third-party code keeps the copyright notices of its authors. See [CREDITS.md](CREDITS.md).
+Changes contributed specifically to LongOs remain subject to their authors' copyright. Inherited and third-party code keeps the copyright notices of its original authors. See [CREDITS.md](CREDITS.md).
 
-The GPL covers the code, not the brand. LongOs™ and the LongOs logo are the project's marks, and the artwork in `media/graphics/branding` is copyright its author, all rights reserved. [TRADEMARK.md](TRADEMARK.md) says what you may do with them without asking: refer to the project, redistribute an official build unchanged, link to us. A modified build needs its own name.
+The source-code licenses do not automatically license upstream names or artwork. LongOs must use independently created branding; see [TRADEMARK.md](TRADEMARK.md).
 
 LongOs is an independent project. It is not affiliated with, endorsed by or sponsored by Microsoft. Windows® is a registered trademark of Microsoft Corporation.
 
@@ -318,10 +304,7 @@ LongOs is an independent project. It is not affiliated with, endorsed by or spon
 
 ## About
 
-LongOs is an independent community fork maintained in [yusufemir3166/LongOsBeta](https://github.com/yusufemir3166/LongOsBeta). It builds on work from LiberNT and ReactOS; their original copyright notices, licenses and required attributions remain in the source tree. It was started by [Ahmed Arif](https://github.com/ahmedarif193) and is maintained by [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre), [Vivyy](https://github.com/enginelesscc) and [mikuta0407](https://github.com/mikuta0407).
+LongOs is an independent community fork maintained in [yusufemir3166/LongOsBeta](https://github.com/yusufemir3166/LongOsBeta). It builds on the LiberNT codebase, which has a history in ReactOS. Original copyright notices, licenses, and required attributions remain in the source tree.
 
-- [Visit the LongOs organization](https://github.com/LongOs)
-- [Website](https://github.com/yusufemir3166/LongOsBeta)
-- [Download the latest build](https://github.com/LongOs/LongOs/releases)
-- [Wiki](https://github.com/LongOs/LongOs/wiki)
-- Chat on [Discord](https://discord.gg/ETvp4kxHDZ) or [Matrix](https://matrix.to/#/#libernt:matrix.org)
+- [Source repository](https://github.com/yusufemir3166/LongOsBeta)
+- [Builds and artifacts](https://github.com/yusufemir3166/LongOsBeta/actions)
