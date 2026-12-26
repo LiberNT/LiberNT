@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "shellfonts.h"
 #include "starttools.h"
 #include <libernt/startpins.h>
 #include <commctrl.h>
@@ -2976,12 +2977,15 @@ public:
                 case SM2R_RECENT:
                 {
                     DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
+                    TEXTMETRICW tm = {};
+                    GetTextMetricsW(hdc, &tm);
+                    RECT Icon, rcText;
+                    ShellTileLayout(m_iDpi, tm.tmHeight, &rc, &Icon, &rcText);
                     if (row.pItem->hLargeIcon)
                     {
-                        DrawIconEx(hdc, (rc.left + rc.right - Sc(32)) / 2, rc.top + Sc(10),
-                                   row.pItem->hLargeIcon, Sc(32), Sc(32), 0, NULL, DI_NORMAL);
+                        DrawIconEx(hdc, Icon.left, Icon.top, row.pItem->hLargeIcon,
+                                   Icon.right - Icon.left, Icon.bottom - Icon.top, 0, NULL, DI_NORMAL);
                     }
-                    RECT rcText = { rc.left + Sc(4), rc.top + Sc(46), rc.right - Sc(4), rc.bottom - Sc(2) };
                     SetTextColor(hdc, SM2Mix(SM2_CLR_LEFT_TEXT, SM2_CLR_LEFT_HOT_TEXT, alpha));
                     DrawTextW(hdc, row.pItem->szName, -1, &rcText,
                               DT_WORDBREAK | DT_EDITCONTROL | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -4259,35 +4263,77 @@ public:
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    VOID DeleteMenuFonts()
+    {
+        if (m_hFont) { DeleteObject(m_hFont); m_hFont = NULL; }
+        if (m_hFontCue) { DeleteObject(m_hFontCue); m_hFontCue = NULL; }
+        if (m_hFontUser) { DeleteObject(m_hFontUser); m_hFontUser = NULL; }
+        if (m_hFontBody) { DeleteObject(m_hFontBody); m_hFontBody = NULL; }
+        if (m_hFontStrong) { DeleteObject(m_hFontStrong); m_hFontStrong = NULL; }
+    }
+
+    VOID UpdateMenuFonts()
+    {
+        NONCLIENTMETRICSW Metrics = {};
+        LOGFONTW lf, Current;
+        Metrics.cbSize = sizeof(Metrics);
+        if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0) && m_hFont)
+            return;
+
+        LONG Height = ShellFontHeight(Metrics.lfMenuFont.lfHeight, m_iDpi);
+        if (m_hFont && GetObjectW(m_hFont, sizeof(Current), &Current) && Current.lfHeight == Height)
+            return;
+
+        HFONT Menu = ShellMenuFont(&Metrics, m_iDpi, &lf);
+        lf.lfItalic = TRUE;
+        HFONT Cue = CreateFontIndirectW(&lf);
+        lf.lfItalic = FALSE;
+        lf.lfHeight = min(Height, -Sc(13));
+        HFONT User = CreateFontIndirectW(&lf);
+        lf.lfHeight = min(Height, -Sc(14));
+        HFONT Body = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_SEMIBOLD;
+        HFONT Strong = CreateFontIndirectW(&lf);
+        if (!Menu || !Cue || !User || !Body || !Strong)
+        {
+            if (Menu) DeleteObject(Menu);
+            if (Cue) DeleteObject(Cue);
+            if (User) DeleteObject(User);
+            if (Body) DeleteObject(Body);
+            if (Strong) DeleteObject(Strong);
+            return;
+        }
+
+        /* The flyout borrows the menu font. Detach both users before releasing it. */
+        CloseFlyout();
+        if (m_hwndEdit)
+            ::SendMessageW(m_hwndEdit, WM_SETFONT, (WPARAM)(m_bEarzu ? Body : Menu), TRUE);
+        DeleteMenuFonts();
+        m_hFont = Menu;
+        m_hFontCue = Cue;
+        m_hFontUser = User;
+        m_hFontBody = Body;
+        m_hFontStrong = Strong;
+        if (m_hwndEdit)
+        {
+            ClearViewAnim();
+            LayoutRows();
+            InvalidateRect(NULL, TRUE);
+        }
+    }
+
+    LRESULT OnSettingChange(UINT, WPARAM wParam, LPARAM, BOOL &bHandled)
+    {
+        if (wParam == SPI_SETNONCLIENTMETRICS)
+            UpdateMenuFonts();
+        bHandled = FALSE;
+        return 0;
+    }
+
     LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         RefreshLiquidMaterial();
-        NONCLIENTMETRICSW ncm;
-        ncm.cbSize = sizeof(ncm);
-        LOGFONTW lf;
-        ZeroMemory(&lf, sizeof(lf));
-        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
-            lf = ncm.lfMenuFont;
-
-        StringCchCopyW(lf.lfFaceName, _countof(lf.lfFaceName), L"Segoe UI");
-        lf.lfHeight = -Sc(12);
-        lf.lfWeight = FW_NORMAL;
-        lf.lfItalic = FALSE;
-        lf.lfQuality = ANTIALIASED_QUALITY;
-        m_hFont = CreateFontIndirectW(&lf);
-
-        lf.lfItalic = TRUE;
-        m_hFontCue = CreateFontIndirectW(&lf);
-
-        lf.lfItalic = FALSE;
-        lf.lfHeight = -Sc(13);
-        m_hFontUser = CreateFontIndirectW(&lf);
-
-        lf.lfHeight = -Sc(14);
-        m_hFontBody = CreateFontIndirectW(&lf);
-        lf.lfWeight = FW_SEMIBOLD;
-        m_hFontStrong = CreateFontIndirectW(&lf);
-        lf.lfWeight = FW_NORMAL;
+        UpdateMenuFonts();
         m_bFrameStarted = ShellFrame::Startup();
 
         m_hSearchIcon = (HICON)LoadImageW(hExplorerInstance, MAKEINTRESOURCEW(IDI_FLU_SEARCHREG),
@@ -4329,11 +4375,7 @@ public:
         if (m_UserPic.IsWindow())
             m_UserPic.DestroyWindow();
         ClearViewAnim();
-        if (m_hFont) { DeleteObject(m_hFont); m_hFont = NULL; }
-        if (m_hFontCue) { DeleteObject(m_hFontCue); m_hFontCue = NULL; }
-        if (m_hFontUser) { DeleteObject(m_hFontUser); m_hFontUser = NULL; }
-        if (m_hFontBody) { DeleteObject(m_hFontBody); m_hFontBody = NULL; }
-        if (m_hFontStrong) { DeleteObject(m_hFontStrong); m_hFontStrong = NULL; }
+        DeleteMenuFonts();
         if (m_hbrEzInput) { DeleteObject(m_hbrEzInput); m_hbrEzInput = NULL; }
         if (m_hSearchIcon) { DestroyIcon(m_hSearchIcon); m_hSearchIcon = NULL; }
         if (m_hLiquidTheme)
@@ -4662,6 +4704,7 @@ public:
     }
 
     BEGIN_MSG_MAP(CStartMenu2Wnd)
+        MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChange)
         MESSAGE_HANDLER(g_uSM2SettingsPoint, OnSettingsPoint)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
