@@ -41,6 +41,14 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    lowio_read.c
+    lowio_write.c
+    lowio_pipe_create.c
+    lowio_pipe_binary.c
+    lowio_pipe_text.c
+    lowio_dup.c
+    lowio_dup2.c
+    lowio_close.c
     locking_modes.c
     locking_regions.c
     locking_validation.c

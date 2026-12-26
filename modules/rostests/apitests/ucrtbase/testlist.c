@@ -33,6 +33,14 @@ extern void func_stdio_lock_file(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
+extern void func_lowio_pipe_create(void);
+extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
+extern void func_lowio_dup2(void);
+extern void func_lowio_close(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
@@ -572,6 +580,14 @@ const struct test winetest_testlist[] =
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
 { "lowio_create", func_lowio_create },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
+    { "lowio_pipe_create", func_lowio_pipe_create },
+    { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
+    { "lowio_dup2", func_lowio_dup2 },
+    { "lowio_close", func_lowio_close },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },
