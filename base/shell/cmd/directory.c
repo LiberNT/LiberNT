@@ -1109,6 +1109,9 @@ RETURN_CODE WCMD_directory(WCHAR *args)
   }
 
   for (thisEntry = fullParms; thisEntry != NULL; thisEntry = thisEntry->next) {
+    if (thisEntry->dirName[0] != L'\\' || thisEntry->dirName[1] != L'\\' ||
+        thisEntry->dirName[2] == L'?' || thisEntry->dirName[2] == L'.')
+      continue;
     lstrcpynW(path, thisEntry->dirName, ARRAY_SIZE(path));
     if (!WCMD_get_volume_root(path, root, ARRAY_SIZE(root)) || lstrlenW(root) != lstrlenW(path))
       path[lstrlenW(path) - 1] = 0;

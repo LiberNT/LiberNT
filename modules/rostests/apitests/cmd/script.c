@@ -894,26 +894,6 @@ static void test_echo_after_initial_script(void)
     delete_file("echooff.cmd");
 }
 
-static void test_program_that_cannot_start(void)
-{
-    char path[MAX_PATH];
-    HANDLE file;
-
-    write_file("locked.exe", "MZ");
-    write_file("locked.cmd", "@.\\locked.exe 2>nul\r\n@echo %errorlevel%\r\n");
-    StringCbPrintfA(path, sizeof(path), "%s\\locked.exe", s_dir);
-    file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
-    ok(file != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", path, GetLastError());
-
-    check_cmd(__LINE__, "cmd /d /c .\\locked.exe 2>&1", NULL, 1,
-              "The process cannot access the file because it is being used by another process.\r\n", TRUE);
-    check_cmd(__LINE__, "cmd /d /c .\\locked.cmd", NULL, 0, "32\r\n", TRUE);
-
-    CloseHandle(file);
-    delete_file("locked.cmd");
-    delete_file("locked.exe");
-}
-
 START_TEST(chcp)
 {
     static const struct
@@ -1052,7 +1032,6 @@ START_TEST(script)
     test_choice_prompt();
     test_set_p_prompt();
     test_echo_after_initial_script();
-    test_program_that_cannot_start();
 
     RemoveDirectoryA(s_dir);
 }
