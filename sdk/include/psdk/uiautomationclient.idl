@@ -34,6 +34,7 @@ enum TreeScope {
 enum PropertyConditionFlags {
     PropertyConditionFlags_None       = 0x00,
     PropertyConditionFlags_IgnoreCase = 0x01,
+    PropertyConditionFlags_MatchSubstring = 0x02,
 };
 
 enum AutomationElementMode {
@@ -469,6 +470,27 @@ library UIAutomationClient {
         const long UIA_MainLandmarkTypeId = 80002;
         const long UIA_NavigationLandmarkTypeId = 80003;
         const long UIA_SearchLandmarkTypeId = 80004;
+    }
+
+    [dllname("<no entry points>")]
+    module UIA_HeadingLevels
+    {
+        const long HeadingLevel_None = 80050;
+        const long HeadingLevel1 = 80051;
+        const long HeadingLevel2 = 80052;
+        const long HeadingLevel3 = 80053;
+        const long HeadingLevel4 = 80054;
+        const long HeadingLevel5 = 80055;
+        const long HeadingLevel6 = 80056;
+        const long HeadingLevel7 = 80057;
+        const long HeadingLevel8 = 80058;
+        const long HeadingLevel9 = 80059;
+    }
+
+    [dllname("<no entry points>")]
+    module UIA_MetadataIds
+    {
+        const long UIA_SayAsInterpretAsMetadataId = 100000;
     }
 
     interface IUIAutomationElement;
