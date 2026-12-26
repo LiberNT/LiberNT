@@ -75,6 +75,7 @@ list(APPEND SOURCE
     PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
+    ServiceFilterDrivers.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c
     SysButtonDevices.c
