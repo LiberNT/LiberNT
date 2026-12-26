@@ -1730,6 +1730,7 @@ RxCloseAssociatedSrvOpen(
     }
     else
     {
+        ASSERT((LONG)Fcb->OpenCount > 0);
         InterlockedDecrement((volatile long *)&Fcb->OpenCount);
     }
 
@@ -5803,6 +5804,7 @@ RxCreateFromNetRoot(
 
         /* Reference the FCB and release */
         RxReferenceNetFcb(Fcb);
+        ++Fcb->OpenCount;
         RxReleaseFcb(Context, Fcb);
 
         /* We're done! */
