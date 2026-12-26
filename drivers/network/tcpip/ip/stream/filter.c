@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include "stream.h"
+#include <lwip/sys.h>
 #include "../lwip_glue/wfpreceive.h"
 #include "../lwip_glue/wfpsend.h"
 
@@ -226,9 +227,153 @@ StreamReceive(PVOID Context, PTCP_PCB Pcb, struct pbuf *Buffer, err_t Error)
     Pcb->urg_in_data = 0;
     LockObject(Connection);
     InsertTailList(&Connection->PacketQueue, &Record->ListEntry);
+    StreamDrainReadsLocked(Connection);
     UnlockObject(Connection);
-    TCPRecvEventHandler(Connection);
     return ERR_OK;
+}
+
+/* Only join two quiescent TCP endpoints. A pending segment, retransmit,
+ * half-close or protocol extension must continue through tcp_output. */
+static BOOLEAN
+StreamLocalReady(PTCP_PCB Pcb)
+{
+    if (Pcb->state != ESTABLISHED || Pcb->recv != StreamReceive || !Pcb->callback_arg ||
+        Pcb->unsent || Pcb->unacked || Pcb->snd_queuelen || Pcb->refused_data ||
+        Pcb->snd_lbb != Pcb->snd_nxt || Pcb->lastack != Pcb->snd_nxt ||
+        Pcb->urg_in_data || Pcb->persist_backoff ||
+        (Pcb->flags & (TF_RXCLOSED | TF_CLOSEPEND | TF_FIN | TF_RTO | TF_INFR)))
+        return FALSE;
+#if TCP_QUEUE_OOSEQ
+    if (Pcb->ooseq)
+        return FALSE;
+#endif
+#if LWIP_TCP_PCB_NUM_EXT_ARGS
+    for (unsigned i = 0; i < LWIP_TCP_PCB_NUM_EXT_ARGS; ++i)
+        if (Pcb->ext_args[i].data || Pcb->ext_args[i].callbacks)
+            return FALSE;
+#endif
+    return TRUE;
+}
+
+/* tcp_active_pcbs and the callback associations are stable under the TCP
+ * core lock. Never retain a peer across disconnect, accept or port reuse. */
+static PTCP_PCB
+StreamLocalPeer(PTCP_PCB Sender)
+{
+    PTCP_PCB Peer;
+
+    ASSERT(LibTCPCoreHeld());
+    if (tcp_input_pcb || !IP_IS_V4(&Sender->remote_ip) ||
+        !ip4_addr_isloopback(ip_2_ip4(&Sender->remote_ip)) ||
+        !ip4_addr_isloopback(ip_2_ip4(&Sender->local_ip)) ||
+        !StreamLocalReady(Sender) || WfpShimStreamActive())
+        return NULL;
+
+    for (Peer = tcp_active_pcbs; Peer; Peer = Peer->next)
+        if (Peer != Sender && Peer->local_port == Sender->remote_port &&
+            Peer->remote_port == Sender->local_port &&
+            ip_addr_eq(&Peer->remote_ip, &Sender->local_ip) &&
+            ip_addr_eq(&Peer->local_ip, &Sender->remote_ip))
+            break;
+    if (!Peer || !StreamLocalReady(Peer) || Peer->callback_arg == Sender->callback_arg ||
+        Peer->rcv_nxt != Sender->snd_nxt || Sender->rcv_nxt != Peer->snd_nxt)
+        return NULL;
+    return Peer;
+}
+
+static VOID
+StreamAdvertiseLocalWindow(PTCP_PCB Receiver, PTCP_PCB Sender)
+{
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(Receiver->rcv_nxt == Sender->snd_nxt);
+    ASSERT(Receiver->rcv_wnd <= TCP_WND_MAX(Receiver));
+    Receiver->rcv_ann_wnd = Receiver->rcv_wnd;
+    Receiver->rcv_ann_right_edge = Receiver->rcv_nxt + Receiver->rcv_wnd;
+    Sender->snd_wl1 = Receiver->snd_nxt;
+    Sender->snd_wl2 = Receiver->rcv_nxt;
+    Sender->snd_wnd = Receiver->rcv_wnd;
+    if (Sender->snd_wnd > Sender->snd_wnd_max)
+        Sender->snd_wnd_max = Sender->snd_wnd;
+}
+
+/* Return credit without queuing an ACK to the same core. Outstanding
+ * packets still require the regular tcp_recved and ACK processing. */
+BOOLEAN
+StreamReturnLocalCredit(PTCP_PCB Receiver, ULONG Credit)
+{
+    PTCP_PCB Sender = StreamLocalPeer(Receiver);
+
+    if (!Sender || Credit > TCP_WND_MAX(Receiver) - Receiver->rcv_wnd)
+        return FALSE;
+    Receiver->rcv_wnd += Credit;
+    StreamAdvertiseLocalWindow(Receiver, Sender);
+    return TRUE;
+}
+
+VOID
+StreamResumeLocalSend(PTCP_PCB Receiver)
+{
+    PTCP_PCB Sender = StreamLocalPeer(Receiver);
+
+    if (Sender && Sender->snd_wnd)
+        TCPSendEventHandler(Sender->callback_arg, tcp_sndbuf(Sender));
+}
+
+static BOOLEAN
+StreamDeliverLocal(PTCP_PCB Sender, const UCHAR *Data, ULONG Length, PULONG Count)
+{
+    PTCP_PCB Peer = StreamLocalPeer(Sender);
+    PCONNECTION_ENDPOINT Destination;
+    BOOLEAN Handled = FALSE;
+
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(Length > 0);
+    ASSERT(!*Count);
+    if (!Peer)
+        return FALSE;
+
+    Destination = Peer->callback_arg;
+    /* The sender already has its resource with normal APCs disabled.
+     * Avoid waiting for a second endpoint while holding the first. */
+    if (!ExAcquireResourceExclusiveLite(&Destination->Resource, FALSE))
+        return FALSE;
+    if (Destination->SocketContext != Peer || Destination->Closing ||
+        Destination->ReceiveShutdown || Destination->WfpReceiveFinHeld ||
+        Destination->WfpLingering || WfpShimStreamActive())
+        goto Done;
+    if (!Peer->rcv_wnd)
+    {
+        /* Leave the send queued until a non-peeking read returns credit. */
+        Handled = !IsListEmpty(&Destination->PacketQueue);
+        goto Done;
+    }
+
+    Length = min(Length, Peer->rcv_wnd);
+    if (!NT_SUCCESS(StreamQueueBytesLocked(Destination, Data, Length, FALSE)))
+        goto Done;
+
+    /* Delivery and acknowledgement are one operation. Commit both
+     * sequence spaces before a pending read can return TCP credit. */
+    Peer->rcv_nxt += Length;
+    Peer->rcv_wnd -= Length;
+    Sender->snd_nxt = Sender->snd_lbb = Sender->lastack = Peer->rcv_nxt;
+    StreamAdvertiseLocalWindow(Peer, Sender);
+    Sender->dupacks = 0;
+    Sender->tmr = Peer->tmr = tcp_ticks;
+    Sender->keep_cnt_sent = Peer->keep_cnt_sent = 0;
+#if LWIP_TCP_TIMESTAMPS
+    if (Peer->flags & TF_TIMESTAMP)
+    {
+        Peer->ts_recent = Sender->ts_recent = sys_now();
+        Peer->ts_lastacksent = Peer->rcv_nxt;
+    }
+#endif
+    StreamDrainReadsLocked(Destination);
+    *Count = Length;
+    Handled = TRUE;
+Done:
+    ExReleaseResourceLite(&Destination->Resource);
+    return Handled;
 }
 
 NTSTATUS
@@ -254,6 +399,12 @@ WriteStream(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, ULONG F
     Part = min(Length, tcp_sndbuf(Pcb));
     if (!Part || !IsListEmpty(&Connection->WfpInjectQueue))
         return STATUS_PENDING;
+    /* A TDI send can span several 16-bit lwIP writes. Keep the existing
+     * indication and urgent-data boundaries for filtered or expedited sends. */
+    if (Part < Length && Part < Pcb->snd_buf && !(Flags & TDI_SEND_EXPEDITED) &&
+        IP_IS_V4(&Pcb->remote_ip) && ip4_addr_isloopback(ip_2_ip4(&Pcb->remote_ip)) &&
+        !WfpShimStreamActive())
+        Part = min(Length, Pcb->snd_buf);
     Action = WfpShimClassifyStream(Connection->WfpEndpointId, WFP_SHIM_STREAM_SEND, Buffer, Part);
     if (Action == WfpShimStreamDrop)
     {
@@ -265,6 +416,9 @@ WriteStream(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, ULONG F
         *Count = Part;
         return STATUS_SUCCESS;
     }
+    if (!Flags && Part > Pcb->mss && !Connection->WfpSendFinHeld &&
+        !Connection->WfpSendFinQueued && StreamDeliverLocal(Pcb, Buffer, Part, Count))
+        return *Count ? STATUS_SUCCESS : STATUS_PENDING;
     StreamSyncMtu(Pcb);
     Urgent = (Flags & TDI_SEND_EXPEDITED) && Part == Length;
     Restore = Urgent && !tcp_nagle_disabled(Pcb);
@@ -274,14 +428,25 @@ WriteStream(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, ULONG F
         tcp_nagle_disable(Pcb);
         tcp_output(Pcb);
     }
-    Error = tcp_write(Pcb, Buffer, (u16_t)Part, Options);
-    if (Error == ERR_OK)
+    do
     {
-        *Count = Part;
-        tcp_output(Pcb);
+        u16_t Chunk = TCPWND16(Part - *Count);
+
+        ASSERT(Chunk != 0);
+        Error = tcp_write(Pcb, (UCHAR *)Buffer + *Count, Chunk, Options);
+        if (Error != ERR_OK)
+            break;
+        *Count += Chunk;
+        ASSERT(*Count <= Part);
     }
+    while (*Count < Part);
+    if (*Count)
+        tcp_output(Pcb);
     if (Restore)
         tcp_nagle_enable(Pcb);
+    /* Earlier writes are committed even if a later allocation failed. */
+    if (*Count)
+        return STATUS_SUCCESS;
     if (Error == ERR_MEM)
     {
         LibTCPRetrySend(Pcb);

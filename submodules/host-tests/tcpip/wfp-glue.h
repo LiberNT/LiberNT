@@ -87,8 +87,23 @@ typedef struct _CONNECTION_ENDPOINT
     BOOLEAN WfpLingering;
     BOOLEAN WfpReceiveFinHeld;
     int References;
-    int Locked;
+    union { int Locked; int Resource; };
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
+
+static int ExAcquireResourceExclusiveLite(int *Resource, int Wait)
+{
+    HOST_CHECK(!Wait);
+    if (*Resource)
+        return FALSE;
+    *Resource = TRUE;
+    return TRUE;
+}
+
+static void ExReleaseResourceLite(int *Resource)
+{
+    HOST_CHECK(*Resource);
+    *Resource = FALSE;
+}
 
 typedef void *PIO_WORKITEM;
 typedef ULONG *PULONG;
@@ -138,7 +153,8 @@ static BOOLEAN RemoveEntryList(PLIST_ENTRY Entry)
     return Entry->Flink == Entry->Blink;
 }
 
-#define LockObject(o) do { HOST_CHECK(!(o)->Locked); (o)->Locked = 1; } while (0)
+static unsigned Acquisitions;
+#define LockObject(o) do { HOST_CHECK(!(o)->Locked); (o)->Locked = 1; Acquisitions++; } while (0)
 #define UnlockObject(o) do { HOST_CHECK((o)->Locked); (o)->Locked = 0; } while (0)
 #define ReferenceObject(o) ((void)(o)->References++)
 #define DereferenceObject(o) do { HOST_CHECK((o)->References > 1); (o)->References--; } while (0)
@@ -182,7 +198,8 @@ err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_add
     return ERR_OK;
 }
 
-static BOOLEAN WfpShimStreamActive(void) { return TRUE; }
+static BOOLEAN StreamActive = TRUE;
+static BOOLEAN WfpShimStreamActive(void) { return StreamActive; }
 
 static WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Flags, const VOID *Data, ULONG Length)
 {
@@ -191,7 +208,20 @@ static WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Fl
     return Answer;
 }
 
-void TCPRecvEventHandler(void *arg) { RecvEvents++; }
+void StreamDrainReadsLocked(PCONNECTION_ENDPOINT Connection)
+{
+    HOST_CHECK(Connection->Locked);
+    RecvEvents++;
+}
+
+void TCPRecvEventHandler(void *arg)
+{
+    PCONNECTION_ENDPOINT Connection = arg;
+
+    LockObject(Connection);
+    StreamDrainReadsLocked(Connection);
+    UnlockObject(Connection);
+}
 
 void TCPFinEventHandler(void *arg, const err_t err)
 {
@@ -230,7 +260,7 @@ err_t TCPSendEventHandler(void *arg, const u16_t space)
 VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
 static void (*Posted)(void *);
 static void *Argument;
-static int FailPost, FailWrite;
+static int FailPost, FailWrite, WritesBeforeFailure = -1;
 
 static err_t tcpip_try_callback(void (*Callback)(void *), void *Context)
 {
@@ -254,6 +284,10 @@ static void Deliver(void)
 
 static err_t Write(struct tcp_pcb *Pcb, const void *Data, u16_t Length, u8_t Flags)
 {
+    if (WritesBeforeFailure == 0)
+        return ERR_MEM;
+    if (WritesBeforeFailure > 0)
+        WritesBeforeFailure--;
     return FailWrite ? ERR_CONN : tcp_write(Pcb, Data, Length, Flags);
 }
 

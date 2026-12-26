@@ -168,7 +168,7 @@ endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/precomp.h" CONTENT "")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/lwipopts.h" CONTENT
     "${timers}\n#include <stddef.h>\nvoid *WfpTestMalloc(size_t);\n#define mem_clib_malloc WfpTestMalloc\n")
-foreach(test held_receive held_send input_drop)
+foreach(test held_receive held_send input_drop bulk_transfer)
     string(REPLACE "_" "-" source ${test})
     add_executable(tcpip_${test} ${source}.c
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
@@ -186,6 +186,11 @@ foreach(test held_receive held_send input_drop)
     add_test(NAME tcpip.${test} COMMAND tcpip_${test})
 endforeach()
 target_sources(tcpip_input_drop PRIVATE "${core}/tcp_in.c")
+set(stream_read "${CMAKE_CURRENT_BINARY_DIR}/stream-read.h")
+host_extract("${stream_read}" SOURCE "${tcpip}/ip/stream/data.c" FUNCTIONS FreeInput ReadStream)
+target_sources(tcpip_bulk_transfer PRIVATE "${stream_read}")
+target_compile_definitions(tcpip_bulk_transfer PRIVATE LWIP_WND_SCALE=1 TCP_RCV_SCALE=4
+    "TCP_WND=(512*1024)" "TCP_SND_BUF=(512*1024)" LWIP_TCP_TIMESTAMPS=1)
 target_compile_definitions(tcpip_input_drop PRIVATE
     REAL_TCP_INPUT=1 CHECKSUM_CHECK_TCP=0 LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)")
 
