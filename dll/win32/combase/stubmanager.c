@@ -739,7 +739,10 @@ static HRESULT ipid_to_ifstub(const IPID *ipid, struct apartment **stub_apt,
     return S_OK;
 }
 
-static HRESULT ipid_to_stub_manager(const IPID *ipid, struct apartment **stub_apt, struct stub_manager **stub)
+#ifndef __LIBERNT__
+static
+#endif
+HRESULT ipid_to_stub_manager(const IPID *ipid, struct apartment **stub_apt, struct stub_manager **stub)
 {
     struct ifstub *ifstub;
     return ipid_to_ifstub(ipid, stub_apt, stub, &ifstub);
