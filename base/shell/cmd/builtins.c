@@ -4665,6 +4665,40 @@ RETURN_CODE WCMD_verify(void)
  * Display version info.
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_version(const WCHAR *args)
+{
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/')
+        {
+            const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
+            if (*option == L'?')
+            {
+                WCMD_output_asis(WCMD_LoadMessage(WCMD_VER));
+                return ERROR_INVALID_FUNCTION;
+            }
+            if (!*option)
+                break;
+            p = option;
+        }
+    }
+    if (*args == L'"' ? args[1] == L'/' : wcschr(args, L'/') != NULL)
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+    WCMD_output_asis(L"\r\n");
+    WCMD_output_asis(version_string);
+    return errorlevel = NO_ERROR;
+}
+#else
 RETURN_CODE WCMD_version(void)
 {
     RETURN_CODE return_code;
@@ -4682,6 +4716,7 @@ RETURN_CODE WCMD_version(void)
     }
     return errorlevel = return_code;
 }
+#endif
 
 BOOL WCMD_print_volume_information(const WCHAR *path)
 {

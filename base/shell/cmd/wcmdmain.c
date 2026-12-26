@@ -2668,6 +2668,10 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     RETURN_CODE return_code;
 
     WCMD_parse(parms_start, quals, param1, param2);
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_VER)
+        return WCMD_version(parms_start);
+#endif
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
 #ifdef __LIBERNT__
@@ -2792,9 +2796,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     case WCMD_TYPE:
         return_code = WCMD_type(parms_start);
         break;
+#ifndef __LIBERNT__
     case WCMD_VER:
         return_code = WCMD_version();
         break;
+#endif
     case WCMD_VERIFY:
         return_code = WCMD_verify();
         break;

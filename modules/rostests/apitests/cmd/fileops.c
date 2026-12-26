@@ -603,3 +603,60 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(vercmd)
+{
+    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
+    static const PCSTR Requests[] = { "ver /?", "ver /?x", "ver /x /?", "ver / ?", "ver x/?",
+                                      "ver /,?", "ver /;?", "ver /=?", "ver ///?", "ver / /? /?" };
+    CMD_RESULT Result;
+    SIZE_T Index;
+    CMD_RESULT Version;
+    if (!SetupDirs("v"))
+        return;
+
+    if (!RunCmd("ver", NULL, &Version))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(Version.Exit == 0, "ver returned %lu\n", Version.Exit);
+    ok(!*Version.Err, "ver wrote %s to stderr\n", Version.Err);
+    ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [Version ", 29) && strstr(Version.Out, "]\r\n"),
+       "Unexpected version format: %s\n", Version.Out);
+
+    CheckCmd("ver ignored", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x /?\"", NULL, Version.Out, "", 0);
+    CheckCmd("ver ;", NULL, Version.Out, "", 0);
+    CheckCmd("ver /x", NULL, "", Syntax, 1);
+    CheckCmd("ver /", NULL, "", Syntax, 1);
+    CheckCmd("ver /q /x", NULL, "", Syntax, 1);
+    CheckCmd("ver x/q", NULL, "", Syntax, 1);
+    CheckCmd("ver x /q", NULL, "", Syntax, 1);
+    CheckCmd("ver / /?", NULL, "", Syntax, 1);
+    CheckCmd("ver //?", NULL, "", Syntax, 1);
+    CheckCmd("ver \"/q\"", NULL, "", Syntax, 1);
+    CheckCmd("ver \"/?\"", NULL, "", Syntax, 1);
+    CheckCmd("ver \" /?\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver x \"/q\"", NULL, "", Syntax, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(strstr(Result.Out, "\r\nVER\r\n") || strstr(Result.Out, "VER displays the version"), "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    WriteText("ver.cmd", "@echo off\r\ncmd /d /c exit 7\r\nver /?\r\necho after=%errorlevel%\r\nexit /b 0\r\n");
+    if (RunCmd("ver.cmd", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "\r\nVER\r\n") || strstr(Result.Out, "VER displays the version"), "ver /? printed %s\n", Result.Out);
+        ok(strstr(Result.Out, "after=7\r\n") != NULL, "ver /? changed the previous status: %s\n", Result.Out);
+        ok(!*Result.Err, "ver /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 0, "ver.cmd returned %lu\n", Result.Exit);
+    }
+    CleanupDirs();
+}
