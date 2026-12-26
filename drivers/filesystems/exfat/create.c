@@ -210,7 +210,8 @@ ExFatCreate(
     FILINFO Information;
     ACCESS_MASK DesiredAccess;
     ULONG Options;
-    ULONG Disposition;
+    ULONG Disposition;    ULONG CreateAttributes;
+
     ULONG CreateInformation = 0;
     BYTE OpenMode;
     FRESULT Result;
@@ -246,6 +247,11 @@ ExFatCreate(
     DesiredAccess = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     Options = Stack->Parameters.Create.Options & 0x00FFFFFF;
     Disposition = (Stack->Parameters.Create.Options >> 24) & 0xFF;
+    CreateAttributes = Stack->Parameters.Create.FileAttributes & FILE_ATTRIBUTE_VALID_SET_FLAGS;
+    if ((CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+        CreateAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+    if (!(Options & FILE_DIRECTORY_FILE))
+        CreateAttributes = (CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_ARCHIVE;
 
     Status = ExFatBuildFullPath(FileObject,
                                 &FullPath,
@@ -432,13 +438,20 @@ ExFatCreate(
                 goto Failure;
             ExFatAcquireFatFs(Vcb);
             Result = f_mkdir(FatPath);
+            if (Result == FR_OK && (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                                                        FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)))
+            {
+                /* The creation-time attributes land with the creation, the way NTFS applies them */
+                Result = f_chmod(FatPath, ExFatNtAttributesToFat(CreateAttributes),
+                                 AM_RDO | AM_HID | AM_SYS | AM_ARC);
+            }
             ExFatReleaseFatFs(Vcb);
             if (Result != FR_OK)
             {
                 Status = ExFatMapResult(Result);
                 goto Failure;
             }
-            ExFatStampNewInfo(&Information, AM_DIR);
+            ExFatStampNewInfo(&Information, AM_DIR | ExFatNtAttributesToFat(CreateAttributes));
             CreateInformation = FILE_CREATED;
         }
         else
@@ -559,10 +572,22 @@ ExFatCreate(
             Result = Fcb ? ExFatCloseFcbFile(Fcb) : FR_OK;
             if (Result == FR_OK)
                 Result = f_open(&NewFile, FatPath, OpenMode);
+            if (Result == FR_OK && (CreateInformation == FILE_CREATED) &&
+                (CreateAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                                     FILE_ATTRIBUTE_SYSTEM)))
+            {
+                /* The creation-time attributes land with the creation, the way NTFS applies them.
+                   Archive needs no write: creation carries it already */
+                FRESULT ChmodResult = f_chmod(FatPath, ExFatNtAttributesToFat(CreateAttributes),
+                                              AM_RDO | AM_HID | AM_SYS | AM_ARC);
+                if (ChmodResult != FR_OK)
+                    Result = ChmodResult;
+            }
             if (Result == FR_OK)
             {
                 NewFileOpen = TRUE;
-                ExFatStampNewInfo(&Information, AM_ARC);
+                ExFatStampNewInfo(&Information, CreateInformation == FILE_CREATED ?
+                                  ExFatNtAttributesToFat(CreateAttributes) : AM_ARC);
                 if (Fcb)
                 {
                     Fcb->FatFile = NewFile;
