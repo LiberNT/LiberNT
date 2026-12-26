@@ -123,6 +123,7 @@ extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
+extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
 extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
@@ -313,6 +314,7 @@ const struct test winetest_testlist[] =
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
+    { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },
     { "ShellExecuteUrlExe", func_ShellExecuteUrlExe },
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows

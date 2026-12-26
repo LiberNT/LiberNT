@@ -57,3 +57,26 @@ host_extract("${fc_sets}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/
 add_executable(cmdutils_fc_sets fc_sets.c "${fc_sets}")
 target_include_directories(cmdutils_fc_sets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.fc_sets COMMAND cmdutils_fc_sets)
+
+set(choice_pipe "${CMAKE_CURRENT_BINARY_DIR}/choice_pipe.h")
+host_extract("${choice_pipe}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/choice/choice.c"
+    BLOCKS "typedef struct _KEY_READER" "} KEY_READER"
+    FUNCTIONS RemainingTime ReadFileKey ReadKey)
+add_executable(cmdutils_choice_pipe choice_pipe.c "${choice_pipe}")
+target_include_directories(cmdutils_choice_pipe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.choice_pipe COMMAND cmdutils_choice_pipe)
+
+set(replace_time "${CMAKE_CURRENT_BINARY_DIR}/replace_time.h")
+host_extract("${replace_time}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/replace/replace.c"
+    BLOCKS "enum" "};" FUNCTIONS replace)
+add_executable(cmdutils_replace_time replace_time.c "${replace_time}")
+target_include_directories(cmdutils_replace_time PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.replace_time COMMAND cmdutils_replace_time)
+
+set(sort_output "${CMAKE_CURRENT_BINARY_DIR}/sort_output.h")
+host_extract("${sort_output}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/sort/sort.c"
+    BLOCKS "#define SORT_FAILED" "#define SORT_CHUNK" "typedef struct _SORT_RECORD" "} SORT_WRITER"
+    FUNCTIONS FlushOutput ReserveOutput WriteRecord WriteRecords)
+add_executable(cmdutils_sort_output sort_output.c "${sort_output}")
+target_include_directories(cmdutils_sort_output PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.sort_output COMMAND cmdutils_sort_output)

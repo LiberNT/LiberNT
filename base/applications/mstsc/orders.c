@@ -931,6 +931,8 @@ process_raw_bmpcache(STREAM s)
 	Bpp = (bpp + 7) / 8;
 	in_uint16_le(s, bufsize);
 	in_uint16_le(s, cache_idx);
+	if (!s_check_rem(s, bufsize) || bufsize < width * height * Bpp)
+		return;
 	in_uint8p(s, data, bufsize);
 
 	DEBUG(("RAW_BMPCACHE(cx=%d,cy=%d,id=%d,idx=%d)\n", width, height, cache_id, cache_idx));
@@ -941,7 +943,7 @@ process_raw_bmpcache(STREAM s)
 		       width * Bpp);
 	}
 
-	bitmap = ui_create_bitmap(width, height, inverted);
+	bitmap = ui_create_bitmap(width, height, inverted, Bpp);
 	xfree(inverted);
 	cache_put_bitmap(cache_id, cache_idx, bitmap);
 }
@@ -983,6 +985,8 @@ process_bmpcache(STREAM s)
 		in_uint16_le(s, final_size);
 
 	}
+	if (!s_check_rem(s, size))
+		return;
 	in_uint8p(s, data, size);
 
 	DEBUG(("BMPCACHE(cx=%d,cy=%d,id=%d,idx=%d,bpp=%d,size=%d,pad1=%d,bufsize=%d,pad2=%d,rs=%d,fs=%d)\n", width, height, cache_id, cache_idx, bpp, size, pad1, bufsize, pad2, row_size, final_size));
@@ -991,7 +995,7 @@ process_bmpcache(STREAM s)
 
 	if (bitmap_decompress(bmpdata, width, height, data, size, Bpp))
 	{
-		bitmap = ui_create_bitmap(width, height, bmpdata);
+		bitmap = ui_create_bitmap(width, height, bmpdata, Bpp);
 		cache_put_bitmap(cache_id, cache_idx, bitmap);
 	}
 	else
@@ -1019,6 +1023,8 @@ process_bmpcache2(STREAM s, uint16 flags, RD_BOOL compressed)
 
 	if (flags & PERSIST)
 	{
+		if (!s_check_rem(s, 8))
+			return;
 		in_uint8p(s, bitmap_id, 8);
 	}
 
@@ -1043,6 +1049,8 @@ process_bmpcache2(STREAM s, uint16 flags, RD_BOOL compressed)
 		cache_idx = ((cache_idx ^ LONG_FORMAT) << 8) + cache_idx_low;
 	}
 
+	if (!s_check_rem(s, bufsize) || (!compressed && bufsize < width * height * Bpp))
+		return;
 	in_uint8p(s, data, bufsize);
 
 	DEBUG(("BMPCACHE2(compr=%d,flags=%x,cx=%d,cy=%d,id=%d,idx=%d,Bpp=%d,bs=%d)\n",
@@ -1066,7 +1074,7 @@ process_bmpcache2(STREAM s, uint16 flags, RD_BOOL compressed)
 			       &data[y * (width * Bpp)], width * Bpp);
 	}
 
-	bitmap = ui_create_bitmap(width, height, bmpdata);
+	bitmap = ui_create_bitmap(width, height, bmpdata, Bpp);
 
 	if (bitmap)
 	{
@@ -1141,6 +1149,8 @@ process_fontcache(STREAM s)
 		in_uint16_le(s, height);
 
 		datasize = (height * ((width + 7) / 8) + 3) & ~3;
+		if (!s_check_rem(s, datasize))
+			return;
 		in_uint8p(s, data, datasize);
 
 		bitmap = ui_create_glyph(width, height, data);
@@ -1228,7 +1238,7 @@ process_brushcache(STREAM s, uint16 flags)
 			brush_data.colour_code = colour_code;
 			brush_data.data_size = 8 * 8 * Bpp;
 			brush_data.data = xmalloc(8 * 8 * Bpp);
-			if (size == 16 + 4 * Bpp)
+			if (size == 16 + 4 * Bpp && s_check_rem(s, 16 + 4 * Bpp))
 			{
 				in_uint8p(s, comp_brush, 16 + 4 * Bpp);
 				process_compressed_8x8_brush_data(comp_brush, brush_data.data, Bpp);
@@ -1267,6 +1277,12 @@ process_secondary_order(STREAM s)
 	in_uint16_le(s, flags);	/* used by bmpcache2 */
 	in_uint8(s, type);
 
+	if ((sint16) length + 7 < 0)
+	{
+		error("secondary order length %d\n", (sint16) length);
+		s->p = s->end;
+		return;
+	}
 	next_order = s->p + (sint16) length + 7;
 
 	switch (type)
@@ -1432,6 +1448,8 @@ process_orders(STREAM s, uint16 num_orders)
 
 				default:
 					unimpl("order %d\n", os->order_type);
+					if (order_flags & RDP_ORDER_BOUNDS)
+						ui_reset_clip();
 					return;
 			}
 

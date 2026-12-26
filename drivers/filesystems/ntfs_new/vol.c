@@ -313,6 +313,9 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_SUPPORTS_OPEN_BY_FILE_ID
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
+    if (NtfsVolumeGetSectorsPerCluster(DiskVolume) * NtfsVolumeGetBytesPerSector(DiskVolume) <= 4096)
+        Buffer->FileSystemAttributes |= FILE_FILE_COMPRESSION;
+
     if (NtfsVolumeIsReadOnly(DiskVolume))
         Buffer->FileSystemAttributes |= FILE_READ_ONLY_VOLUME;
     else

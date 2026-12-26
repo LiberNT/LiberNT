@@ -33,6 +33,7 @@ typedef struct _DXGKRNL_GPUVA_UPDATE
     NTSTATUS ApplyStatus;
     DXGKRNL_FENCE_WAIT Wait;
     WORK_QUEUE_ITEM WorkItem;
+    DXGKRNL_GPUVA_PENDING_UPDATE Pending;
     UINT NumOperations;
     D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION Operations[ANYSIZE_ARRAY];
 } DXGKRNL_GPUVA_UPDATE, *PDXGKRNL_GPUVA_UPDATE;
@@ -66,6 +67,7 @@ DxgkpGpuVaUpdateFree(
     ASSERT(Update->State != DxgkGpuVaUpdateWaiting);
     ASSERT(Update->State != DxgkGpuVaUpdateApplying);
     ASSERT(Update->Wait.Object == NULL || IsListEmpty(&Update->Wait.CoreRequest.RegistryEntry));
+    DxgkGpuVaForgetUpdate(Device->ProcessRecord, &Update->Pending);
     if (Update->Fence != NULL)
         DxgkSyncObjectDereferenceUpdateFence(Update->Fence);
     ObDereferenceObject(Update->Process);
@@ -98,7 +100,7 @@ DxgkpGpuVaUpdateApply(
     if (DxgkIsProcessExiting(Update->Process))
         return STATUS_PROCESS_IS_TERMINATING;
     KeStackAttachProcess((PRKPROCESS)Update->Process, &ApcState);
-    Status = DxgkGpuVaApplyUpdate(Device->Adapter, Device->ProcessRecord, Update->Operations, Update->NumOperations);
+    Status = DxgkGpuVaApplyUpdate(Device->Adapter, Device->ProcessRecord, &Update->Pending);
     FlushStatus = DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
     if (NT_SUCCESS(Status) && !NT_SUCCESS(FlushStatus))
         Status = FlushStatus;
@@ -248,9 +250,6 @@ DxgkGpuVaSubmitUpdate(
     ASSERT(NumOperations != 0);
     if (!DxgkpGpuVaUpdateDeviceActive(Device))
         return STATUS_DEVICE_REMOVED;
-    Status = DxgkGpuVaValidateUpdate(Device->Adapter, Device->ProcessRecord, Operations, NumOperations);
-    if (!NT_SUCCESS(Status))
-        return Status;
     Update = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(DXGKRNL_GPUVA_UPDATE, Operations) + sizeof(*Operations) * (SIZE_T)NumOperations, DXGK_GPUVA_UPDATE_TAG);
     if (Update == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -267,10 +266,20 @@ DxgkGpuVaSubmitUpdate(
     ObReferenceObject(Update->Process);
     Update->FenceValue = FenceValue;
     Update->NumOperations = NumOperations;
+    InitializeListHead(&Update->Pending.Link);
+    Update->Pending.Operations = Update->Operations;
+    Update->Pending.NumOperations = NumOperations;
     Update->ApplyStatus = STATUS_PENDING;
     Update->State = DxgkGpuVaUpdateReady;
     ExInitializeWorkItem(&Update->WorkItem, DxgkpGpuVaUpdateWorker, Update);
     InitializeListHead(&Done);
+    Status = DxgkGpuVaTrackUpdate(Device->Adapter, Device->ProcessRecord, &Update->Pending);
+    if (!NT_SUCCESS(Status))
+    {
+        Update->State = DxgkGpuVaUpdateCancelled;
+        DxgkpGpuVaUpdateFree(Update);
+        return Status;
+    }
     if (hFenceObject != 0)
     {
         Status = DxgkSyncObjectReferenceUpdateFence(Device, hFenceObject, !DoNotWait, &Update->Fence);

@@ -40,28 +40,29 @@ typedef struct stream
 #define s_pop_layer(s,h)	(s)->p = (s)->h;
 #define s_mark_end(s)		(s)->end = (s)->p;
 #define s_check(s)		((s)->p <= (s)->end)
-#define s_check_rem(s,n)	((s)->p + n <= (s)->end)
+#define s_check_rem(s,n)	((s)->p <= (s)->end && (size_t)(n) <= (size_t)((s)->end - (s)->p))
+#define s_byte(s,i)		(s_check_rem(s, (i) + 1) ? (s)->p[i] : 0)
 #define s_check_end(s)		((s)->p == (s)->end)
 #define s_length(s)		((s)->end - (s)->data)
 #define s_reset(s)		((s)->end = (s)->p = (s)->data)
 
 #if defined(L_ENDIAN) && !defined(NEED_ALIGN)
-#define in_uint16_le(s,v)	{ v = *(uint16 *)((s)->p); (s)->p += 2; }
-#define in_uint32_le(s,v)	{ v = *(uint32 *)((s)->p); (s)->p += 4; }
+#define in_uint16_le(s,v)	{ v = s_check_rem(s, 2) ? *(uint16 *)((s)->p) : 0; (s)->p += 2; }
+#define in_uint32_le(s,v)	{ v = s_check_rem(s, 4) ? *(uint32 *)((s)->p) : 0; (s)->p += 4; }
 #define out_uint16_le(s,v)	{ *(uint16 *)((s)->p) = v; (s)->p += 2; }
 #define out_uint32_le(s,v)	{ *(uint32 *)((s)->p) = v; (s)->p += 4; }
 
 #else
-#define in_uint16_le(s,v)	{ v = *((s)->p++); v += *((s)->p++) << 8; }
-#define in_uint32_le(s,v)	{ in_uint16_le(s,v) \
-				v += *((s)->p++) << 16; v += *((s)->p++) << 24; }
+#define in_uint16_le(s,v)	{ v = s_byte(s, 0) | s_byte(s, 1) << 8; (s)->p += 2; }
+#define in_uint32_le(s,v)	{ v = s_byte(s, 0) | s_byte(s, 1) << 8 | s_byte(s, 2) << 16 | \
+				      (uint32)s_byte(s, 3) << 24; (s)->p += 4; }
 #define out_uint16_le(s,v)	{ *((s)->p++) = (v) & 0xff; *((s)->p++) = ((v) >> 8) & 0xff; }
 #define out_uint32_le(s,v)	{ out_uint16_le(s, (v) & 0xffff); out_uint16_le(s, ((v) >> 16) & 0xffff); }
 #endif
 
 #if defined(B_ENDIAN) && !defined(NEED_ALIGN)
-#define in_uint16_be(s,v)	{ v = *(uint16 *)((s)->p); (s)->p += 2; }
-#define in_uint32_be(s,v)	{ v = *(uint32 *)((s)->p); (s)->p += 4; }
+#define in_uint16_be(s,v)	{ v = s_check_rem(s, 2) ? *(uint16 *)((s)->p) : 0; (s)->p += 2; }
+#define in_uint32_be(s,v)	{ v = s_check_rem(s, 4) ? *(uint32 *)((s)->p) : 0; (s)->p += 4; }
 #define out_uint16_be(s,v)	{ *(uint16 *)((s)->p) = v; (s)->p += 2; }
 #define out_uint32_be(s,v)	{ *(uint32 *)((s)->p) = v; (s)->p += 4; }
 
@@ -72,7 +73,7 @@ typedef struct stream
 #define out_uint32(s,v)		out_uint32_be(s,v)
 
 #else
-#define in_uint16_be(s,v)	{ v = *((s)->p++); next_be(s,v); }
+#define in_uint16_be(s,v)	{ in_uint8(s,v); next_be(s,v); }
 #define in_uint32_be(s,v)	{ in_uint16_be(s,v); next_be(s,v); next_be(s,v); }
 #define out_uint16_be(s,v)	{ *((s)->p++) = ((v) >> 8) & 0xff; *((s)->p++) = (v) & 0xff; }
 #define out_uint32_be(s,v)	{ out_uint16_be(s, ((v) >> 16) & 0xffff); out_uint16_be(s, (v) & 0xffff); }
@@ -85,13 +86,13 @@ typedef struct stream
 #define out_uint32(s,v)		out_uint32_le(s,v)
 #endif
 
-#define in_uint8(s,v)		v = *((s)->p++);
+#define in_uint8(s,v)		{ v = s_byte(s, 0); (s)->p++; }
 #define in_uint8p(s,v,n)	{ v = (s)->p; (s)->p += n; }
-#define in_uint8a(s,v,n)	{ memcpy(v,(s)->p,n); (s)->p += n; }
+#define in_uint8a(s,v,n)	{ if (s_check_rem(s, n)) memcpy(v,(s)->p,n); else memset(v,0,n); (s)->p += n; }
 #define in_uint8s(s,n)		(s)->p += n;
 #define out_uint8(s,v)		*((s)->p++) = v;
 #define out_uint8p(s,v,n)	{ memcpy((s)->p,v,n); (s)->p += n; }
 #define out_uint8a(s,v,n)	out_uint8p(s,v,n);
 #define out_uint8s(s,n)		{ memset((s)->p,0,n); (s)->p += n; }
 
-#define next_be(s,v)		v = ((v) << 8) + *((s)->p++);
+#define next_be(s,v)		{ v = ((v) << 8) + s_byte(s, 0); (s)->p++; }

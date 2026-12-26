@@ -322,6 +322,7 @@ typedef struct tagLISTVIEW_INFO
   WNDPROC EditWndProc;
   INT nEditLabelItem;
 #ifdef __LIBERNT__
+  INT editCenter;
   BOOL bLabelChanged;           /* the text of the label edit was set or typed since the edit started */
 #endif
   DELAYED_ITEM_EDIT itemEdit;   /* Pointer to this structure will be the timer ID */
@@ -2849,7 +2850,8 @@ calc_label:
 #endif
 	    Label.right = Label.left + labelSize.cx;
 	    Label.bottom = Label.top + infoPtr->nItemHeight;
-	    if (!oversizedBox && labelSize.cy > infoPtr->ntmHeight)
+	    /* ntmHeight stays 0 when the text-metrics query failed at creation. */
+	    if (!oversizedBox && infoPtr->ntmHeight > 0 && labelSize.cy > infoPtr->ntmHeight)
 	    {
 		labelSize.cy = min(Box.bottom - Label.top, labelSize.cy);
 		labelSize.cy /= infoPtr->ntmHeight;
@@ -7207,14 +7209,40 @@ static LRESULT CALLBACK EditLblWndProcA(HWND hwnd, UINT uMsg, WPARAM wParam, LPA
     return EditLblWndProcT(hwnd, uMsg, wParam, lParam, FALSE);
 }
 
+#ifdef __LIBERNT__
+/* A focused icon label may wrap over many lines at its display width.
+ * Size the editor from its own line breaks at the editing width. */
+static void LISTVIEW_SizeIconEditor(const LISTVIEW_INFO *infoPtr, INT top,
+                                    const SIZE *text, const TEXTMETRICW *tm)
+{
+    HWND edit = infoPtr->hwndEdit;
+    INT spacing = max(infoPtr->iconSpacing.cx, GetSystemMetrics(SM_CXICONSPACING));
+    INT width = min(text->cx + 2 * tm->tmAveCharWidth, spacing + tm->tmAveCharWidth);
+    INT left = infoPtr->editCenter - width / 2;
+    INT border = 2 * GetSystemMetrics(SM_CYBORDER) + 2;
+    INT lines;
+
+    /* The edit control lays the text out on WM_SIZE. */
+    SetWindowPos(edit, NULL, left, top, width, tm->tmHeight + border,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
+    SetWindowPos(edit, NULL, 0, 0, width, max(1, lines) * tm->tmHeight + border,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+}
+#endif
+
 static HWND CreateEditLabelT(LISTVIEW_INFO *infoPtr, LPCWSTR text, BOOL isW)
 {
-    static const DWORD style = WS_CHILDWINDOW|WS_CLIPSIBLINGS|ES_LEFT|ES_AUTOHSCROLL|WS_BORDER|WS_VISIBLE;
+    DWORD style = WS_CHILDWINDOW|WS_CLIPSIBLINGS|ES_LEFT|ES_AUTOHSCROLL|WS_BORDER|WS_VISIBLE;
     HINSTANCE hinst = (HINSTANCE)GetWindowLongPtrW(infoPtr->hwndSelf, GWLP_HINSTANCE);
     HWND hedit;
 
     TRACE("(%p, text=%s, isW=%d)\n", infoPtr, debugtext_t(text, isW), isW);
 
+#ifdef __LIBERNT__
+    if (infoPtr->uView == LV_VIEW_ICON && !(infoPtr->dwStyle & LVS_NOLABELWRAP))
+        style |= ES_CENTER | ES_MULTILINE | ES_AUTOVSCROLL;
+#endif
     /* window will be resized and positioned after LVN_BEGINLABELEDIT */
     if (isW)
 	hedit = CreateWindowW(WC_EDITW, text, style, 0, 0, 0, 0, infoPtr->hwndSelf, 0, hinst, 0);
@@ -7316,18 +7344,28 @@ static HWND LISTVIEW_EditLabelT(LISTVIEW_INFO *infoPtr, INT nItem, BOOL isW)
 
     /* add extra spacing for the next character */
     GetTextMetricsW(hdc, &tm);
-    sz.cx += tm.tmMaxCharWidth * 2;
 
     if (infoPtr->hFont)
         SelectObject(hdc, hOldFont);
 
     ReleaseDC(infoPtr->hwndSelf, hdc);
 
-    sz.cy = rect.bottom - rect.top + 2;
-    rect.left -= 2;
-    rect.top  -= 1;
-    TRACE("moving edit (%ld,%ld)-(%ld,%ld)\n", rect.left, rect.top, sz.cx, sz.cy);
-    MoveWindow(infoPtr->hwndEdit, rect.left, rect.top, sz.cx, sz.cy, FALSE);
+#ifdef __LIBERNT__
+    if (GetWindowLongW(infoPtr->hwndEdit, GWL_STYLE) & ES_MULTILINE)
+    {
+        infoPtr->editCenter = (rect.left + rect.right) / 2;
+        LISTVIEW_SizeIconEditor(infoPtr, rect.top - 1, &sz, &tm);
+    }
+    else
+#endif
+    {
+        sz.cx += tm.tmMaxCharWidth * 2;
+        sz.cy = rect.bottom - rect.top + 2;
+        rect.left -= 2;
+        rect.top  -= 1;
+        TRACE("moving edit (%ld,%ld)-(%ld,%ld)\n", rect.left, rect.top, sz.cx, sz.cy);
+        MoveWindow(infoPtr->hwndEdit, rect.left, rect.top, sz.cx, sz.cy, FALSE);
+    }
     ShowWindow(infoPtr->hwndEdit, SW_NORMAL);
     SetFocus(infoPtr->hwndEdit);
     SendMessageW(infoPtr->hwndEdit, EM_SETSEL, 0, -1);
@@ -14679,10 +14717,19 @@ static LRESULT LISTVIEW_Command(LISTVIEW_INFO *infoPtr, WPARAM wParam, LPARAM lP
 
                 /* Add Extra spacing for the next character */
                 GetTextMetricsW(hdc, &textMetric);
-                sz.cx += (textMetric.tmMaxCharWidth * 2);
-
-		SetWindowPos(infoPtr->hwndEdit, NULL, 0, 0, sz.cx,
-		    rect.bottom - rect.top, SWP_DRAWFRAME | SWP_NOMOVE | SWP_NOZORDER);
+#ifdef __LIBERNT__
+                if (GetWindowLongW(infoPtr->hwndEdit, GWL_STYLE) & ES_MULTILINE)
+                {
+                    MapWindowPoints(NULL, infoPtr->hwndSelf, (POINT *)&rect, 2);
+                    LISTVIEW_SizeIconEditor(infoPtr, rect.top, &sz, &textMetric);
+                }
+                else
+#endif
+                {
+                    sz.cx += (textMetric.tmMaxCharWidth * 2);
+                    SetWindowPos(infoPtr->hwndEdit, NULL, 0, 0, sz.cx,
+                                 rect.bottom - rect.top, SWP_DRAWFRAME | SWP_NOMOVE | SWP_NOZORDER);
+                }
 	    }
             if (hFont)
                 SelectObject(hdc, hOldFont);

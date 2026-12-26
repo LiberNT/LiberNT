@@ -1162,9 +1162,7 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
     {
         if (DataAttribute->IsNonResident)
         {
-            Header->AllocationSize.QuadPart =
-                NtfsAttributeGetPhysicalAllocationSize(
-                    DataAttribute);
+            Header->AllocationSize.QuadPart = NtfsGetCachedAllocation(DataAttribute);
             Header->FileSize.QuadPart =
                 DataAttribute->NonResident.DataSize;
             Header->ValidDataLength.QuadPart =
@@ -2376,8 +2374,8 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
 
             if (StreamCB->FileReference == TargetReference)
             {
-                StreamCB->Unlinked = TRUE;
                 StreamCB->DeletePending = TRUE;
+                WriteBooleanRelease(&StreamCB->Unlinked, TRUE);
             }
         }
         NtfsUnlockStreamBucket(VolCB, TargetReference);
@@ -3255,11 +3253,18 @@ NtfsSetDisposition(_In_ PVolumeContextBlock VolCB,
         Status = NtfsCheckDirectoryEmpty(VolCB, FileCB);
         if (!NT_SUCCESS(Status))
             return Status;
-        if (FileCB->StreamCB &&
-            (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForDelete) ||
-             !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, NULL)))
+        if (FileCB->StreamCB)
         {
-            return STATUS_CANNOT_DELETE;
+            BOOLEAN Posix = (Flags & FILE_DISPOSITION_POSIX_SEMANTICS) != 0;
+            MMFLUSH_TYPE FlushType = Posix && !(Flags & FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK)
+                                         ? MmFlushForWrite : MmFlushForDelete;
+
+            if (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, FlushType) ||
+                (!Posix &&
+                 !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, NULL)))
+            {
+                return STATUS_CANNOT_DELETE;
+            }
         }
     }
 

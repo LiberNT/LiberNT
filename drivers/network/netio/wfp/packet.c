@@ -1265,6 +1265,8 @@ typedef struct _WFP_STREAM_INJECTION
     PNET_BUFFER_LIST NetBufferList;
     FWPS_INJECT_COMPLETE0 CompletionFn;
     HANDLE CompletionContext;
+    UINT64 FlowId;
+    ULONG StreamFlags;
     ULONG Length;
 } WFP_STREAM_INJECTION, *PWFP_STREAM_INJECTION;
 
@@ -1283,6 +1285,12 @@ WfpStreamInjectComplete(
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Stream->CompletionFn != NULL);
+
+    /* The direction ends when TCP has taken its end in: an injection that failed can be tried again */
+    if (NT_SUCCESS(Status))
+    {
+        WfpEndStreamDirection(Stream->FlowId, Stream->StreamFlags);
+    }
 
     DispatchLevel = KeGetCurrentIrql() == DISPATCH_LEVEL;
     for (NetBufferList = Stream->NetBufferList; NetBufferList != NULL; NetBufferList = Next)
@@ -1359,9 +1367,10 @@ FwpsStreamInjectAsync0(
     PWFP_INJECTION Injection;
     WFP_SHIM_DISPATCH Shim;
     ULONG64 EndpointId;
+    WFP_SHIM_STREAM_ACTION Action;
     ULONG ShimFlags, Length;
     PUCHAR Buffer;
-    BOOLEAN Send, Permit;
+    BOOLEAN Send;
     NTSTATUS Status;
     LONG Pending;
     KIRQL OldIrql;
@@ -1469,14 +1478,22 @@ FwpsStreamInjectAsync0(
                                         Length != 0 ? Buffer : NULL,
                                         Length,
                                         &EndpointId,
-                                        &Permit);
-    if (NT_SUCCESS(Status) && !Permit)
+                                        &Action);
+    if (NT_SUCCESS(Status) && Action == WfpShimStreamBlock)
     {
         WfpStreamInjectComplete(Stream, STATUS_SUCCESS);
         return STATUS_SUCCESS;
     }
     if (NT_SUCCESS(Status))
     {
+        if (Action == WfpShimStreamDrop)
+        {
+            /* An abort of the receive direction does not wait behind data that is still to be sent */
+            ShimFlags = WFP_SHIM_STREAM_ABORT;
+            Length = 0;
+        }
+        Stream->FlowId = flowId;
+        Stream->StreamFlags = ShimFlags;
         Status = Shim.InjectStream(EndpointId,
                                    ShimFlags,
                                    Length != 0 ? Buffer : NULL,

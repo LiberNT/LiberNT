@@ -1331,6 +1331,8 @@ IntDefWindowProc(
                  if (parent != UserGetDesktopWindow() &&
                      co_IntSendMessage( UserHMGetHandle(parent), WM_SETCURSOR, wParam, lParam))
                     return TRUE;
+                 if (!VerifyWnd(Wnd))
+                    return FALSE;
              }
          }
          return DefWndHandleSetCursor(Wnd, wParam, lParam);

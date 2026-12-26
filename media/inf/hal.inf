@@ -74,8 +74,11 @@ ComputerClassName = "電腦"
 
 GenericMfg = "(標準電腦)"
 acpipic_up.DeviceDesc = "ACPI 單處理器 PC"
-acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
+acpi_arm64.DeviceDesc = "ACPI ARM64 型電腦"
 e_isa_up.DeviceDesc = "標準單處理器 PC"
+ReactOS = "LiberNT 專案"
+acpiapic.DeviceDesc = "ACPI APIC 型電腦"
+acpiapic_amd64.DeviceDesc = "ACPI x64 型電腦"
 
 [Strings.0405]
 ComputerClassName = "Počítač"
@@ -138,8 +141,11 @@ ComputerClassName = "计算机"
 
 GenericMfg = "(通用计算机)"
 acpipic_up.DeviceDesc = "ACPI 单处理器 PC"
-acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
+acpi_arm64.DeviceDesc = "基于 ACPI ARM64 的电脑"
 e_isa_up.DeviceDesc = "标准单处理器 PC"
+ReactOS = "LiberNT 项目"
+acpiapic.DeviceDesc = "基于 ACPI APIC 的电脑"
+acpiapic_amd64.DeviceDesc = "基于 ACPI x64 的电脑"
 
 [Strings.0816]
 ComputerClassName = "Computador"

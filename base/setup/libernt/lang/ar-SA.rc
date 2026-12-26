@@ -483,6 +483,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "تحديث LiberNT"
     IDS_UPDATE_CHECKSUBTITLE "يبحث LiberNT عن إصدار أحدث."
     IDS_UPDATE_CHECKING "جارٍ البحث عن تحديثات..."
+    IDS_UPDATE_UNKNOWNBUILD "يتعذر على LiberNT البحث عن تحديثات لأن رقم الإصدار المثبّت غير معروف."
     IDS_UPDATE_UPTODATE "LiberNT محدّث (الإصدار %lu)."
     IDS_UPDATE_CHECKFAILED "تعذّر على LiberNT البحث عن تحديثات (الخطأ 0x%08lx). تحقق من الاتصال بالشبكة وحاول مرة أخرى لاحقًا."
     IDS_UPDATE_TITLE "يتوفر تحديث لـ LiberNT"

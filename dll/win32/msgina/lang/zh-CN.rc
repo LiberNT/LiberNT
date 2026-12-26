@@ -64,5 +64,5 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TITLE "紧急重启"
     IDS_LOGONUI_EMERGENCY_TEXT "选择“确定”立即重启。任何未保存的内容都将丢失。请仅将此作为最后手段使用。"
     IDS_LOGONUI_SIGN_IN "登录"
-    IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_DATE_FORMAT "M月d日 dddd"
 END

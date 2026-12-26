@@ -58,7 +58,7 @@ BEGIN
     IDS_PREPARETOHIBERNATE "正在準備休眠"
     IDS_SAVEYOURSETTINGS "正在儲存設定"
     IDS_REACTOSISSTARTINGUP "LiberNT 正在啟動"
-    IDS_LOGGINGOFF "Logging off"
+    IDS_LOGGINGOFF "正在登出"
     IDS_TIMEOUTSHORTFORMAT "%02d:%02d:%02d"
     IDS_TIMEOUTLONGFORMAT "%d 天"
 END
@@ -66,4 +66,11 @@ END
 STRINGTABLE
 BEGIN
     IDS_FAILEDACTIVATEUSERSHELL "Winlogon 啟用使用者操作介面失敗！"
+    IDS_CONSOLE_CONTENTION "其他使用者已登入。如果繼續，他們將會中斷連線。您要登入嗎？"
+    IDS_CONSOLE_CONTENTION_TITLE "登入"
+    IDS_CONSOLE_CONTENTION_WAIT "正在等候 %s 回應。"
+    IDS_CONTENTION_REFUSED "%s 拒絕中斷連線的要求。"
+    IDS_REMOTE_CONTENTION_ASK "您要允許 %s 連線到此電腦嗎？\n\n按一下 [確定] 立即中斷您的工作階段連線，或按一下 [取消] 保持連線。\n\n如果您不執行任何動作，您的工作階段將在 30 秒後中斷連線。"
+    IDS_REMOTE_CONTENTION_TITLE "遠端桌面連線"
+    IDS_SESSION_BUSY "您無法登入，因為您已登入到另一個遭到封鎖的工作階段。\n封鎖工作階段者：本機工作階段管理員\n封鎖分鐘數：%s\n\n您要登出此工作階段以繼續嗎？"
 END

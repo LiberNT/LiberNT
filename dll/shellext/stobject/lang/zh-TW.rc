@@ -32,7 +32,7 @@ BEGIN
     IDS_PWR_AC "交流電源"
     IDS_PWR_HOURS_REMAINING "剩餘 %1!u!:%2!02u! 小時（%3!u!%%）"
     IDS_PWR_MINUTES_REMAINING "剩餘 %1!u! 分鐘（%2!u!%%）"
-    IDS_PWR_FULLY_CHARGED "Fully charged"
+    IDS_PWR_FULLY_CHARGED "已充飽電"
 
     //Hotplug related strings
     IDS_HOTPLUG_REMOVE_1 "安全地移除硬體"
@@ -51,13 +51,13 @@ BEGIN
     IDS_VOL_ADJUST "調整音訊內容(&A)"
     IDS_VOL_OPEN "開啟音量控制(&O)"
     IDS_VOL_MUTED "（靜音）"
-    IDS_VOL_NODEVICE "No Audio Output Device is installed."
+    IDS_VOL_NODEVICE "未安裝音訊輸出裝置。"
 
     //Keyboard-Mouse related strings
     IDS_KEYS_STICKY "相黏鍵"
     IDS_KEYS_MOUSE "滑鼠鍵"
     IDS_KEYS_FILTER "篩選鍵"
-    IDS_BT_DEVICES "Bluetooth Devices"
-    IDS_BT_SHOW "Show Bluetooth &Devices"
-    IDS_BT_SETTINGS "Open &Settings"
+    IDS_BT_DEVICES "藍牙裝置"
+    IDS_BT_SHOW "顯示藍牙裝置(&D)"
+    IDS_BT_SETTINGS "開啟設定(&S)"
 END

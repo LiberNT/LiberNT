@@ -49,6 +49,7 @@ struct plutovg_path {
     int num_points;
     int num_contours;
     int num_curves;
+    bool failed;
     plutovg_point_t start_point;
     struct {
         plutovg_path_element_t* data;

@@ -46,5 +46,6 @@ Examples:\n\
     IDS_DEFAULT_EMPTY   "ERROR: The default choice cannot be empty.\n"
     IDS_TIMEOUT_RANGE   "ERROR: Invalid syntax. Valid range for /T is 0 - 9999.\n"
     IDS_TIMEOUT_INVALID "ERROR: The timeout factor is invalid.\n"
+    IDS_TIMEOUT_EMPTY   "ERROR: The timeout factor cannot be empty.\n"
     IDS_NO_INPUT        "\nERROR: The file is either empty or does not contain the valid choices.\n"
 END

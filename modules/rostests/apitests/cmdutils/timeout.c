@@ -191,3 +191,138 @@ START_TEST(timeout)
     }
 
 }
+
+static VOID
+CheckArgumentErrors(const TOOL_TEST *Tests, ULONG Count)
+{
+    ULONG Index;
+    DWORD Result;
+    BOOL English = IsEnglish();
+
+    if (!English)
+        skip("English error text comparisons require an English UI language\n");
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const TOOL_TEST *Test = &Tests[Index];
+
+        if (!RunToolBounded(L"timeout", Test->Arguments, NULL, FALSE, &Result))
+        {
+            ok(FALSE, "%ls: could not capture timeout output\n", Test->Arguments);
+            continue;
+        }
+        ok(Result == Test->Result, "%ls: returned %lu, expected %lu\n",
+           Test->Arguments, Result, Test->Result);
+        ok(!Output[0], "%ls: unexpected stdout '%s'\n", Test->Arguments, Visible(0, Output));
+        ok(Errors[0] != 0, "%ls: missing stderr\n", Test->Arguments);
+        if (English)
+            ok(!strcmp(Errors, Test->Errors), "%ls: stderr '%s', expected '%s'\n",
+               Test->Arguments, Visible(0, Errors), Visible(1, Test->Errors));
+    }
+}
+
+START_TEST(timeout_value_whitespace)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/t 0", 1, "", REDIRECTED },
+        { L"/t \" 0\"", 1, "", REDIRECTED },
+        { L"/t \"\t0\"", 1, "", REDIRECTED },
+        { L"/t \"\v0\"", 1, "", REDIRECTED },
+        { L"/t \"\f0\"", 1, "", REDIRECTED },
+        { L"/t \"\r0\"", 1, "", REDIRECTED },
+        { L"/t \"\n0\"", 1, "", REDIRECTED },
+        { L"/t \"\x00a0" L"0\"", 1, "", REDIRECTED },
+        { L"/t \"\x2003" L"0\"", 1, "", REDIRECTED },
+        { L"/t \"\x3000" L"0\"", 1, "", REDIRECTED },
+        { L"/t \"0 \"", 1, "", REDIRECTED },
+        { L"/t \"0\t\"", 1, "", REDIRECTED },
+        { L"/t \"0\v\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"0\f\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"0\r\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"0\n\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"0\x00a0\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"0\x2003\"", 1, "", OUT_OF_RANGE },
+        { L"/t \" \t+0 \t\"", 1, "", REDIRECTED },
+        { L"/t \" \t-0 \t\"", 1, "", REDIRECTED },
+        { L"/t \" \t+0\"", 1, "", REDIRECTED },
+        { L"/t \" \t-0\"", 1, "", REDIRECTED },
+        { L"/t \"+\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"-\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"-1 \"", 1, "", REDIRECTED },
+        { L"/t \"99999 \"", 1, "", REDIRECTED },
+        { L"/t:0", 1, "", REDIRECTED },
+        { L"/t:\"0 \"", 1, "", REDIRECTED },
+        { L"\" 0 \"", 1, "", REDIRECTED },
+        { L"\" \t-1 \t\"", 1, "", REDIRECTED },
+        { L"/t \" \x00a0" L"0 \"", 1, "", REDIRECTED },
+        { L"/t \"\x00a0 0\"", 1, "", REDIRECTED },
+        { L"/t -2", 1, "", OUT_OF_RANGE },
+        { L"/t 100000", 1, "", OUT_OF_RANGE },
+    };
+
+    CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
+}
+
+START_TEST(timeout_empty_values)
+{
+#define EMPTY_DEFAULT "ERROR: Value for default option cannot be empty.\r\n" USAGE_HINT
+#define EMPTY_T "ERROR: Value for '/t' option cannot be empty.\r\n" USAGE_HINT
+    static const TOOL_TEST Tests[] =
+    {
+        { L"\"\"", 1, "", EMPTY_DEFAULT },
+        { L"\"  \"", 1, "", EMPTY_DEFAULT },
+        { L"\"\t\"", 1, "", EMPTY_DEFAULT },
+        { L"\"\v\"", 1, "", OUT_OF_RANGE },
+        { L"\"\f\"", 1, "", OUT_OF_RANGE },
+        { L"\"\n\"", 1, "", OUT_OF_RANGE },
+        { L"\"\x00a0\"", 1, "", OUT_OF_RANGE },
+        { L"\"\x2003\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\"", 1, "", EMPTY_T },
+        { L"/t \" \"", 1, "", EMPTY_T },
+        { L"/t \"\t\"", 1, "", EMPTY_T },
+        { L"/t \" \t\"", 1, "", EMPTY_T },
+        { L"/t \"\v\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\x00a0\"", 1, "", OUT_OF_RANGE },
+        { L"/t:", 1, "", EMPTY_T },
+        { L"/t:\" \"", 1, "", EMPTY_T },
+        { L"/t:\" \t \"", 1, "", EMPTY_T },
+        { L"/t \" \x00a0 \"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\v \t\"", 1, "", OUT_OF_RANGE },
+        { L"/? /t \" \"", 1, "", EMPTY_T },
+        { L"/t \" \" /?", 1, "", EMPTY_T },
+        { L"/t 0 /t \" \"", 1, "", EMPTY_T },
+        { L"/t \" \" /t 0", 1, "", EMPTY_T },
+        { L"\" \" /t 0", 1, "", EMPTY_DEFAULT },
+        { L"/t 0 \" \"", 1, "", EMPTY_DEFAULT },
+        { L"/t 5 /t 6", 1, "", T_TWICE },
+        { L"/t 5 6", 1, "", DEFAULT_TWICE },
+    };
+
+    CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
+#undef EMPTY_T
+#undef EMPTY_DEFAULT
+}
+
+START_TEST(timeout_help_values)
+{
+#define UNEXPECTED_VALUE(Option) "ERROR: Invalid syntax. Value cannot be specified with '" Option "' option.\r\n" USAGE_HINT
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/?:", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"-?:x", 1, "", UNEXPECTED_VALUE("-?") },
+        { L"/?:0 /t 0", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x /?", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/? /?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x /? /t 0", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/t:0 /?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/nobreak: /t 0", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/nobreak:x /t 0", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/t 0 /nobreak:", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/? /?", 1, "", "ERROR: Invalid syntax. '/?' option is not allowed more than '1' time(s).\r\n" USAGE_HINT },
+        { L"/? /t 0", 1, "", INVALID_SYNTAX },
+    };
+
+    CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
+#undef UNEXPECTED_VALUE
+}

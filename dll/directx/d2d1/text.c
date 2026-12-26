@@ -267,6 +267,25 @@ struct d2d_glyph_key
     UINT32 count, flags, rendering_mode, measuring_mode, antialias_mode;
 };
 
+static void d2d_set_cleartype_mask(struct d2d_device_context *context, struct d2d_brush *brush)
+{
+    IDWriteRenderingParams *params = context->text_rendering_params ? context->text_rendering_params :
+            context->default_text_rendering_params;
+
+    if (context->desc.pixelFormat.alphaMode == D2D1_ALPHA_MODE_IGNORE ||
+            context->drawing_state.textAntialiasMode == D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE)
+    {
+        float offset = 32.0f / context->desc.dpiX;
+
+        if (IDWriteRenderingParams_GetPixelGeometry(params) == DWRITE_PIXEL_GEOMETRY_BGR)
+            offset = -offset;
+        brush->u.bitmap.cleartype_offset = offset;
+        brush->u.bitmap.cleartype_level = IDWriteRenderingParams_GetClearTypeLevel(params);
+    }
+    else
+        brush->u.bitmap.cleartype_level = 0.0f;
+}
+
 static void d2d_glyph_atlas_clear(struct d2d_glyph_atlas *atlas)
 {
     UINT32 i;
@@ -568,6 +587,8 @@ static BOOL d2d_device_context_draw_glyph_run_cached(struct d2d_device_context *
             (entry->bounds.right + shift_x) / scale_x, (entry->bounds.bottom + shift_y) / scale_y);
 
     opacity = unsafe_impl_from_ID2D1Brush((ID2D1Brush *)atlas->brush);
+    if (cleartype)
+        d2d_set_cleartype_mask(context, opacity);
     opacity->transform._31 = run_rect.left - entry->x * 96.0f / (atlas->dpi_x * (cleartype ? 3.0f : 1.0f));
     opacity->transform._32 = run_rect.top - entry->y * 96.0f / atlas->dpi_y;
 
@@ -697,6 +718,8 @@ static void d2d_device_context_draw_glyph_run_bitmap(struct d2d_device_context *
         goto done;
     }
 
+    if (texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+        d2d_set_cleartype_mask(context, unsafe_impl_from_ID2D1Brush((ID2D1Brush *)opacity_brush));
     transform = &context->drawing_state.transform;
     m = *transform;
     *transform = identity;
@@ -761,7 +784,8 @@ static HRESULT d2d_device_context_get_text_rendering_mode(struct d2d_device_cont
     switch (context->drawing_state.textAntialiasMode)
     {
         case D2D1_TEXT_ANTIALIAS_MODE_DEFAULT:
-            if (IDWriteRenderingParams_GetClearTypeLevel(rendering_params) > 0.0f)
+            if (context->desc.pixelFormat.alphaMode == D2D1_ALPHA_MODE_IGNORE &&
+                    IDWriteRenderingParams_GetClearTypeLevel(rendering_params) > 0.0f)
                 *antialias_mode = DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
             break;
 

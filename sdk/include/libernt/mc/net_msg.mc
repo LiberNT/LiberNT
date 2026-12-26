@@ -64,9 +64,9 @@ NET ACCOUNTS [/FORCELOGOFF:{dakika|NO}] [/MINPWLEN:Uzunluk]
              [/UNIQUEPW:Sayı] [/DOMAIN]
 .
 Language=Chinese
-NET ACCOUNTS [/FORCELOGOFF:{Minutes|NO}] [/MINPWLEN:Length]
-             [/MAXPWAGE:{Days|UNLIMITED}] [/MINPWAGE:Days]
-             [/UNIQUEPW:Count] [/DOMAIN]
+NET ACCOUNTS [/FORCELOGOFF:{分钟|NO}] [/MINPWLEN:长度]
+             [/MAXPWAGE:{天|UNLIMITED}] [/MINPWAGE:天]
+             [/UNIQUEPW:计数] [/DOMAIN]
 .
 Language=Taiwanese
 NET ACCOUNTS [/FORCELOGOFF:{分鐘|NO}] [/MINPWLEN:長度]
@@ -454,10 +454,10 @@ Language=Turkish
 NET COMPUTER \\computername {/ADD | /DEL}
 .
 Language=Chinese
-NET COMPUTER \\computername {/ADD | /DEL}
+NET COMPUTER \\计算机名 {/ADD | /DEL}
 .
 Language=Taiwanese
-NET COMPUTER \\computername {/ADD | /DEL}
+NET COMPUTER \\電腦名稱 {/ADD | /DEL}
 .
 
 
@@ -522,22 +522,22 @@ command is available only on server operating systems.
 /DEL             Removes the specified computer from the domain.
 .
 Language=Chinese
-NET COMPUTER adds or deletes computers from a domain database. This
-command is available only on server operating systems.
+NET COMPUTER 从域数据库添加或删除计算机。此命令
+仅在服务器操作系统上可用。
 
-\\computername   Specifies the computer to add or delete from
-                 the domain.
-/ADD             Adds the specified computer to the domain.
-/DEL             Removes the specified computer from the domain.
+\\计算机名       指定要从域中添加或删除的
+                 计算机。
+/ADD             将指定的计算机添加到域中。
+/DEL             将指定的计算机从域中删除。
 .
 Language=Taiwanese
-NET COMPUTER adds or deletes computers from a domain database. This
-command is available only on server operating systems.
+NET COMPUTER 從網域資料庫新增或刪除電腦。此命令
+僅適用於伺服器作業系統。
 
-\\computername   Specifies the computer to add or delete from
-                 the domain.
-/ADD             Adds the specified computer to the domain.
-/DEL             Removes the specified computer from the domain.
+\\電腦名稱       指定要從網域新增或刪除的
+                 電腦。
+/ADD             將指定的電腦新增至網域。
+/DEL             從網域中移除指定的電腦。
 .
 
 
@@ -652,30 +652,24 @@ WORKSTATION   Displays information about the configuration of the
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET CONFIG displays coniguration information of the Workstation or
-Server service. When used without the WORKSTATION or SERVER switch,
-it displays a list of configurable services. To get help with
-configuring a service, type NET HELP CONFIG service.
+NET CONFIG 显示 Workstation 或 Server 服务的配置信息。
+在不带 WORKSTATION 或 SERVER 开关的情况下使用时，会显示可配置服务的列表。
+若要获取配置服务的帮助，请键入 NET HELP CONFIG service。
 
-SERVER        Displays information about the configuration of the
-              Server service.
-WORKSTATION   Displays information about the configuration of the
-              Workstation service.
+SERVER        显示有关 Server 服务的配置信息。
+WORKSTATION   显示有关 Workstation 服务的配置信息。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET CONFIG displays coniguration information of the Workstation or
-Server service. When used without the WORKSTATION or SERVER switch,
-it displays a list of configurable services. To get help with
-configuring a service, type NET HELP CONFIG service.
+NET CONFIG 顯示 Workstation 或 Server 服務的設定資訊。
+在沒有 WORKSTATION 或 SERVER 參數的情況下使用時，會顯示可設定服務的清單。
+若要取得設定服務的說明，請輸入 NET HELP CONFIG service。
 
-SERVER        Displays information about the configuration of the
-              Server service.
-WORKSTATION   Displays information about the configuration of the
-              Workstation service.
+SERVER        顯示有關 Server 服務的設定資訊。
+WORKSTATION   顯示有關 Workstation 服務的設定資訊。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -708,11 +702,11 @@ NET CONFIG SERVER [/AUTODISCONNECT:time] [/SRVCOMMENT:"text"]
                   [/HIDDEN:{YES | NO}]
 .
 Language=Chinese
-NET CONFIG SERVER [/AUTODISCONNECT:time] [/SRVCOMMENT:"text"]
+NET CONFIG SERVER [/AUTODISCONNECT:时间] [/SRVCOMMENT:"文本"]
                   [/HIDDEN:{YES | NO}]
 .
 Language=Taiwanese
-NET CONFIG SERVER [/AUTODISCONNECT:time] [/SRVCOMMENT:"text"]
+NET CONFIG SERVER [/AUTODISCONNECT:時間] [/SRVCOMMENT:"文字"]
                   [/HIDDEN:{YES | NO}]
 .
 
@@ -843,44 +837,38 @@ type NET CONFIG SERVER without parameters.
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET CONFIG SERVER displays or changes settings for the Server service.
+NET CONFIG SERVER 显示或更改 Server 服务的设置。
 
-/AUTODISCONNECT:time    Sets the maximum number of minutes a user's
-                        session can be inactive before it is disconected.
-                        You can specify -1 to never disconnect. The range
-                        is -1-65535 minutes; the default is 15.
-/SRVCOMMENT:"text"      Adds a comment for the server that is displayed on
-                        screen and with the NET VIEW command.
-                        Enclose the text in quotation marks.
-/HIDDEN:{YES | NO}      Specifies whether the server's computer name
-                        appears on displays listings of servers. Note that
-                        hiding a serverdoes not alter the permissions
-                        on that server. The default is NO.
+/AUTODISCONNECT:时间    设置用户的会话在被断开连接前可以处于非活动状态
+                        的最大分钟数。可以指定 -1 表示永不断开。
+                        范围为 -1 到 65535 分钟；默认值为 15。
+/SRVCOMMENT:"文本"      为服务器添加注释，该注释将显示在屏幕上以及
+                        NET VIEW 命令的输出中。请将文本括在引号中。
+/HIDDEN:{YES | NO}      指定服务器的计算机名是否显示在服务器列表中。
+                        请注意，隐藏服务器不会更改该服务器上的权限。
+                        默认值为 NO。
 
-To display the current configuration for the Server service,
-type NET CONFIG SERVER without parameters.
+若要显示 Server 服务的当前配置，请键入不带参数的
+NET CONFIG SERVER。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET CONFIG SERVER displays or changes settings for the Server service.
+NET CONFIG SERVER 顯示或變更 Server 服務的設定。
 
-/AUTODISCONNECT:time    Sets the maximum number of minutes a user's
-                        session can be inactive before it is disconected.
-                        You can specify -1 to never disconnect. The range
-                        is -1-65535 minutes; the default is 15.
-/SRVCOMMENT:"text"      Adds a comment for the server that is displayed on
-                        screen and with the NET VIEW command.
-                        Enclose the text in quotation marks.
-/HIDDEN:{YES | NO}      Specifies whether the server's computer name
-                        appears on displays listings of servers. Note that
-                        hiding a serverdoes not alter the permissions
-                        on that server. The default is NO.
+/AUTODISCONNECT:時間    設定使用者的工作階段在斷線前可以處於非作用中狀態
+                        的最大分鐘數。您可以指定 -1 以永不斷線。
+                        範圍是 -1 到 65535 分鐘；預設值是 15。
+/SRVCOMMENT:"文字"      新增伺服器的註解，該註解會顯示在螢幕上以及
+                        NET VIEW 命令的輸出中。請將文字加上引號。
+/HIDDEN:{YES | NO}      指定伺服器的電腦名稱是否顯示在伺服器清單中。
+                        請注意，隱藏伺服器不會變更該伺服器上的權限。
+                        預設值是 NO。
 
-To display the current configuration for the Server service,
-type NET CONFIG SERVER without parameters.
+若要顯示 Server 服務的目前設定，請輸入不帶參數的
+NET CONFIG SERVER。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -997,30 +985,30 @@ service             Is the paused service
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET CONTINUE reactivates a service that has been suspended by NET PAUSE.
+NET CONTINUE 重新激活由 NET PAUSE 暂停的服务。
 
-service             Is the paused service
-                    For example, one of the following:
+service             已暂停的服务。
+                    例如，以下服务之一：
                     NET LOGON
                     NT LM SECURITY SUPPORT PROVIDER
                     SCHEDULE
                     SERVER
                     WORKSTATION
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET CONTINUE reactivates a service that has been suspended by NET PAUSE.
+NET CONTINUE 重新啟動由 NET PAUSE 暫停的服務。
 
-service             Is the paused service
-                    For example, one of the following:
+service             已暫停的服務。
+                    例如，下列其中之一：
                     NET LOGON
                     NT LM SECURITY SUPPORT PROVIDER
                     SCHEDULE
                     SERVER
                     WORKSTATION
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -1127,14 +1115,14 @@ NET GROUP [groupname [/COMMENT:"text"]] [/DOMAIN]
           groupname username [...] {/ADD | /DELETE} [/DOMAIN]
 .
 Language=Chinese
-NET GROUP [groupname [/COMMENT:"text"]] [/DOMAIN]
-          groupname {/ADD [/COMMENT:"text"] | /DELETE} [/DOMAIN]
-          groupname username [...] {/ADD | /DELETE} [/DOMAIN]
+NET GROUP [组名 [/COMMENT:"文本"]] [/DOMAIN]
+          组名 {/ADD [/COMMENT:"文本"] | /DELETE} [/DOMAIN]
+          组名 用户名 [...] {/ADD | /DELETE} [/DOMAIN]
 .
 Language=Taiwanese
-NET GROUP [groupname [/COMMENT:"text"]] [/DOMAIN]
-          groupname {/ADD [/COMMENT:"text"] | /DELETE} [/DOMAIN]
-          groupname username [...] {/ADD | /DELETE} [/DOMAIN]
+NET GROUP [群組名稱 [/COMMENT:"文字"]] [/DOMAIN]
+          群組名稱 {/ADD [/COMMENT:"文字"] | /DELETE} [/DOMAIN]
+          群組名稱 使用者名稱 [...] {/ADD | /DELETE} [/DOMAIN]
 .
 
 
@@ -1263,42 +1251,38 @@ username[ ...]   List one or more usernames to add to or remove from
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET GROUP adds, displays or modifies global groups on servers. When
-used without parameters, it displays the groupnames on the server.
+NET GROUP 在服务器上添加、显示或修改全局组。不带参数使用时，
+将显示服务器上的组名。
 
-groupname        Is the name of the group to add, expand, or delete.
-                 Supply only a groupname to view a list of users
-                 in a group.
-/COMMENT:"text"  Adds a comment for a new or existing group.
-                 Enclose the text in quotation marks.
-/DOMAIN          Performs the operation on a domain controller
-                 of the current domain. Otherwise, the operation is
-                 performed on the local computer.
-username[ ...]   List one or more usernames to add to or remove from
-                 a group. Separate multiple username entries with a space.
-/ADD             Adds a group, or adds a username to a group.
-/DELETE          Removes a group, or removes a username from a group.
+组名               要添加、扩展或删除的组的名称。
+                   仅提供组名可查看组中的用户列表。
+/COMMENT:"文本"    为新建或现有组添加注释。
+                   请将文本括在引号中。
+/DOMAIN            在当前域的域控制器上执行该操作。
+                   否则，将在本地计算机上执行该操作。
+用户名[ ...]       列出要添加到组中或从组中删除的一个或多个
+                   用户名。多个用户名之间用空格分隔。
+/ADD               添加组，或将用户名添加到组中。
+/DELETE            删除组，或从组中删除用户名。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET GROUP adds, displays or modifies global groups on servers. When
-used without parameters, it displays the groupnames on the server.
+NET GROUP 在伺服器上新增、顯示或修改全域群組。不帶參數使用時，
+會顯示伺服器上的群組名稱。
 
-groupname        Is the name of the group to add, expand, or delete.
-                 Supply only a groupname to view a list of users
-                 in a group.
-/COMMENT:"text"  Adds a comment for a new or existing group.
-                 Enclose the text in quotation marks.
-/DOMAIN          Performs the operation on a domain controller
-                 of the current domain. Otherwise, the operation is
-                 performed on the local computer.
-username[ ...]   List one or more usernames to add to or remove from
-                 a group. Separate multiple username entries with a space.
-/ADD             Adds a group, or adds a username to a group.
-/DELETE          Removes a group, or removes a username from a group.
+群組名稱             要新增、擴充或刪除的群組名稱。
+                     僅提供群組名稱即可檢視群組中的使用者清單。
+/COMMENT:"文字"      為新群組或現有群組新增註解。
+                     請將文字加上引號。
+/DOMAIN              在目前網域的網域控制站上執行此作業。
+                     否則，會在本機電腦上執行此作業。
+使用者名稱[ ...]     列出要新增至群組或從群組移除的一個或多個
+                     使用者名稱。請以空格分隔多個使用者名稱項目。
+/ADD                 新增群組，或將使用者名稱新增至群組。
+/DELETE              移除群組，或從群組移除使用者名稱。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -1497,7 +1481,7 @@ Language=Turkish
 NET HELPMSG <Yanlışlık Kodu>
 .
 Language=Chinese
-NET HELPMSG message#
+NET HELPMSG <错误代码>
 .
 Language=Taiwanese
 NET HELPMSG <錯誤程式碼>
@@ -1558,20 +1542,18 @@ message and suggested actions you can take to solve the problem.
 message#   Is the numerical error with which you need help.
 .
 Language=Chinese
-NET HELPMSG displays information about network messages (such as
-error, warning and alert messages). When you type NET HELPMSG and the numeric
-error (for example, "net helpmsg 2182"), you will get information about the
-message and suggested actions you can take to solve the problem.
+NET HELPMSG 显示有关网络消息（如错误、警告和警报消息）的信息。
+当您键入 NET HELPMSG 和数字错误代码（例如，“net helpmsg 2182”）时，
+将获得有关该消息的信息以及您可以采取的解决问题的建议操作。
 
-message#   Is the numerical error with which you need help.
+message#   需要获取帮助的数字错误代码。
 .
 Language=Taiwanese
-NET HELPMSG displays information about network messages (such as
-error, warning and alert messages). When you type NET HELPMSG and the numeric
-error (for example, "net helpmsg 2182"), you will get information about the
-message and suggested actions you can take to solve the problem.
+NET HELPMSG 顯示網路訊息（例如錯誤、警告與警示訊息）的相關資訊。
+當您輸入 NET HELPMSG 與數字錯誤碼（例如 "net helpmsg 2182"）時，
+會取得該訊息的相關資訊，以及您可用來解決問題的建議動作。
 
-message#   Is the numerical error with which you need help.
+message#   您需要說明的數字錯誤碼。
 .
 
 
@@ -1610,9 +1592,9 @@ NET LOCALGROUP [takım adı [/COMMENT:"metin"]] [/DOMAIN]
                takım adı ad [...] {/ADD | /DELETE} [/DOMAIN]
 .
 Language=Chinese
-NET LOCALGROUP [groupname [/COMMENT:"text"]] [/DOMAIN]
-               groupname {/ADD [/COMMENT:"text"] | /DELETE} [/DOMAIN]
-               groupname name [...] {/ADD | /DELETE} [/DOMAIN]
+NET LOCALGROUP [组名 [/COMMENT:"文本"]] [/DOMAIN]
+               组名 {/ADD [/COMMENT:"文本"] | /DELETE} [/DOMAIN]
+               组名 名称 [...] {/ADD | /DELETE} [/DOMAIN]
 .
 Language=Taiwanese
 NET LOCALGROUP [組名 [/COMMENT:"文字"]] [/DOMAIN]
@@ -1781,54 +1763,47 @@ name[ ...]       List one or more usernames or groupnams to add to or
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET LOCALGROUP adds, displays or modifies local groups on computers. When
-used without parameters, it displays the local groups on the computer.
+NET LOCALGROUP 添加、显示或修改计算机上的本地组。不带参数
+使用时，它显示计算机上的本地组。
 
-groupname        Is the name of the local group to add, expand, or
-                 delete. Supply only a groupname to view a list of
-                 users or global groups in a local group.
-/COMMENT:"text"  Adds a comment for a new or existing group.
-                 Enclose the text in quotation marks.
-/DOMAIN          Performs the operation on a domain controller
-                 of the current domain. Otherwise, the operation is
-                 performed on the local computer.
-name[ ...]       List one or more usernames or groupnams to add to or
-                 remove from a local group. Separate multiple entries with
-                 a space. Names may be users or global groups, but not
-                 other local groups. If a user is from another doamin,
-                 preface the username with the domain name (for
-                 example, SALES\RALPHR).
-/ADD             Adds a groupname or username to a local group. An account
-                 must be established for users or global groups added to a
-                 local group with this command.
-/DELETE          Removes a groupname or username from a local group.
+组名             是要添加、扩充或删除的本地组的名称。仅提供
+                 组名可查看本地组中的用户或全局组列表。
+/COMMENT:"文本"  为新建或现有组添加注释。
+                 请用引号将文本括起来。
+/DOMAIN          在当前域的域控制器上执行该操作。否则，在
+                 本地计算机上执行该操作。
+名称[ ...]       列出要添加到本地组或从本地组中删除的一个
+                 或多个用户名或组名。用空格分隔多个条目。
+                 名称可以是用户或全局组，但不能是其他本地组。
+                 如果用户来自其他域，请在用户名前加上域名
+                 （例如，SALES\RALPHR）。
+/ADD             将组名或用户名添加到本地组。对于使用此命令
+                 添加到本地组的用户或全局组，必须先建立帐户。
+/DELETE          从本地组中删除组名或用户名。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP 命令 | MORE 每次显示一屏。
 .
 Language=Taiwanese
-NET LOCALGROUP adds, displays or modifies local groups on computers. When
-used without parameters, it displays the local groups on the computer.
+NET LOCALGROUP 新增、顯示或修改電腦上的本機群組。未使用參數
+執行時，會顯示電腦上的本機群組。
 
-groupname        Is the name of the local group to add, expand, or
-                 delete. Supply only a groupname to view a list of
-                 users or global groups in a local group.
-/COMMENT:"text"  Adds a comment for a new or existing group.
-                 Enclose the text in quotation marks.
-/DOMAIN          Performs the operation on a domain controller
-                 of the current domain. Otherwise, the operation is
-                 performed on the local computer.
-name[ ...]       List one or more usernames or groupnams to add to or
-                 remove from a local group. Separate multiple entries with
-                 a space. Names may be users or global groups, but not
-                 other local groups. If a user is from another doamin,
-                 preface the username with the domain name (for
-                 example, SALES\RALPHR).
-/ADD             Adds a groupname or username to a local group. An account
-                 must be established for users or global groups added to a
-                 local group with this command.
-/DELETE          Removes a groupname or username from a local group.
+組名             是要新增、擴充或刪除的本機群組名稱。僅提供
+                 組名即可檢視本機群組中的使用者或全域群組清單。
+/COMMENT:"文字"  為新群組或現有群組新增註解。
+                 請使用引號括住文字。
+/DOMAIN          在目前網域的網域控制站上執行該操作。
+                 否則會在本機電腦上執行該操作。
+名稱[ ...]       列出要新增至本機群組或從本機群組移除的一個
+                 或多個使用者名稱或群組名稱。請用空格分隔多個
+                 項目。名稱可以是使用者或全域群組，但不能是其他
+                 本機群組。如果使用者來自其他網域，請在使用者名稱
+                 前加上網域名稱（例如 SALES\RALPHR）。
+/ADD             將群組名稱或使用者名稱新增至本機群組。
+                 使用此命令新增至本機群組的使用者或全域群組，
+                 必須已建立帳戶。
+/DELETE          從本機群組中移除群組名稱或使用者名稱。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP 命令 | MORE 一次顯示一個螢幕。
 .
 
 
@@ -1855,7 +1830,7 @@ Language=Turkish
 NET PAUSE service
 .
 Language=Chinese
-NET PAUSE service
+NET PAUSE 服务
 .
 Language=Taiwanese
 NET PAUSE <服務名稱>
@@ -1908,18 +1883,18 @@ service   The name of the service to be paused.
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET PAUSE suspends a service. Pausing a service puts it on hold.
+NET PAUSE 挂起服务。暂停服务会使其处于暂挂状态。
 
-service   The name of the service to be paused.
+服务      要暂停的服务名称。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP 命令 | MORE 每次显示一屏。
 .
 Language=Taiwanese
-NET PAUSE suspends a service. Pausing a service puts it on hold.
+NET PAUSE 暫停服務。暫停服務會使其處於保留狀態。
 
-service   The name of the service to be paused.
+服務      要暫停的服務名稱。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP 命令 | MORE 一次顯示一個螢幕。
 .
 
 
@@ -2056,24 +2031,24 @@ NET SHARE sharename=drive:path [/GRANT:user,[READ | CHANGE | FULL]]
           {sharename | devicename | drive:path} /DELETE
 .
 Language=Chinese
-NET SHARE sharename=drive:path [/GRANT:user,[READ | CHANGE | FULL]]
-                               [/USERS:number | /UNLIMITED]
-                               [/REMARK:"text"]
-                               [/CACHE:Manual | Documents| Programs | None]
-          sharename [/USERS:number | /UNLIMITED]
-                    [/REMARK:"text"]
-                    [/CACHE:Manual | Documents | Programs | None]
-          {sharename | devicename | drive:path} /DELETE
+NET SHARE 共享名=驱动器:路径 [/GRANT:用户,[READ | CHANGE | FULL]]
+                             [/USERS:数量 | /UNLIMITED]
+                             [/REMARK:"文本"]
+                             [/CACHE:Manual | Documents | Programs | None]
+          共享名 [/USERS:数量 | /UNLIMITED]
+                 [/REMARK:"文本"]
+                 [/CACHE:Manual | Documents | Programs | None]
+          {共享名 | 设备名 | 驱动器:路径} /DELETE
 .
 Language=Taiwanese
-NET SHARE sharename=drive:path [/GRANT:user,[READ | CHANGE | FULL]]
-                               [/USERS:number | /UNLIMITED]
-                               [/REMARK:"text"]
-                               [/CACHE:Manual | Documents| Programs | None]
-          sharename [/USERS:number | /UNLIMITED]
-                    [/REMARK:"text"]
-                    [/CACHE:Manual | Documents | Programs | None]
-          {sharename | devicename | drive:path} /DELETE
+NET SHARE 共用名稱=磁碟機:路徑 [/GRANT:使用者,[READ | CHANGE | FULL]]
+                               [/USERS:數目 | /UNLIMITED]
+                               [/REMARK:"文字"]
+                               [/CACHE:Manual | Documents | Programs | None]
+          共用名稱 [/USERS:數目 | /UNLIMITED]
+                   [/REMARK:"文字"]
+                   [/CACHE:Manual | Documents | Programs | None]
+          {共用名稱 | 裝置名稱 | 磁碟機:路徑} /DELETE
 .
 
 
@@ -2297,70 +2272,55 @@ devicename         Is one or more printers (LPT1: through LPT9:)
 NET HELP command | MORE displays Help one screen at a time.
 .
 Language=Chinese
-NET SHARE makes a server's resources available to network users. When
-used without options, it lists information about all resources being
-shared on the computer. For each resource, Windows reports the
-devicename(s) or pathname(s) and a descriptive comment associated with it.
+NET SHARE 使服务器上的资源可供网络用户使用。不带选项使用
+时，它列出计算机上正在共享的所有资源的信息。对于每个资源，
+Windows 会报告其设备名或路径名以及关联的描述性注释。
 
-sharename          Is the network name of the shared resource. Type
-                   NET SHARE with a sharename only to display information
-                   about that share.
-drive:path         Specifies the absolute path of the directory to
-                   be shared.
-/GRANT:user,perm   Creates the share with a security descriptor that gives
-                   the requested permissions to the specified user. This
-                   option may be used more than once to give share permissions
-                   to multiple users.
-/USERS:number      Sets the maximum number of users who can
-                   simultaneously access the shared resource.
-/UNLIMITED         Specifies an unlimited number of users can
-                   simultaneously access the shared resource.
-/REMARK:"text"     Adds a descriptive comment about the resource.
-                   Enclose the text in quotation marks.
-devicename         Is one or more printers (LPT1: through LPT9:)
-                   shared by sharename.
-/DELETE            Stops sharing the resource.
-/CACHE:Manual      Enables manual client caching of programs and documents
-                   from this share.
-/CACHE:Documents   Enables automatic caching of documents from this share.
-/CACHE:Programs    Enables automatic caching of documents and programs
-                   from this share.
-/CACHE:None        Disables caching from this share.
+共享名             共享资源的网络名称。仅键入带共享名的
+                   NET SHARE 可显示有关该共享的信息。
+驱动器:路径        指定要共享的目录的绝对路径。
+/GRANT:用户,权限   使用向指定用户授予请求权限的安全描述符
+                   创建共享。可以多次使用此选项向多个用户
+                   授予共享权限。
+/USERS:数量        设置可以同时访问共享资源的最大用户数。
+/UNLIMITED         指定可以同时访问共享资源的用户数量不受
+                   限制。
+/REMARK:"文本"     添加有关资源的描述性注释。
+                   请用引号将文本括起来。
+设备名             是由共享名共享的一个或多个打印机（LPT1:
+                   到 LPT9:）。
+/DELETE            停止共享该资源。
+/CACHE:Manual      启用对此共享中程序和文档的手动客户端缓存。
+/CACHE:Documents   启用对此共享中文档的自动缓存。
+/CACHE:Programs    启用对此共享中文档和程序的自动缓存。
+/CACHE:None        禁用来自此共享的缓存。
 
-NET HELP command | MORE displays Help one screen at a time.
+NET HELP 命令 | MORE 每次显示一屏帮助。
 .
 Language=Taiwanese
-NET SHARE makes a server's resources available to network users. When
-used without options, it lists information about all resources being
-shared on the computer. For each resource, Windows reports the
-devicename(s) or pathname(s) and a descriptive comment associated with it.
+NET SHARE 可讓網路使用者使用伺服器上的資源。未使用選項時，
+會列出電腦上所有共用資源的相關資訊。對於每個資源，
+Windows 會報告其裝置名稱或路徑名稱，以及相關聯的描述性註解。
 
-sharename          Is the network name of the shared resource. Type
-                   NET SHARE with a sharename only to display information
-                   about that share.
-drive:path         Specifies the absolute path of the directory to
-                   be shared.
-/GRANT:user,perm   Creates the share with a security descriptor that gives
-                   the requested permissions to the specified user. This
-                   option may be used more than once to give share permissions
-                   to multiple users.
-/USERS:number      Sets the maximum number of users who can
-                   simultaneously access the shared resource.
-/UNLIMITED         Specifies an unlimited number of users can
-                   simultaneously access the shared resource.
-/REMARK:"text"     Adds a descriptive comment about the resource.
-                   Enclose the text in quotation marks.
-devicename         Is one or more printers (LPT1: through LPT9:)
-                   shared by sharename.
-/DELETE            Stops sharing the resource.
-/CACHE:Manual      Enables manual client caching of programs and documents
-                   from this share.
-/CACHE:Documents   Enables automatic caching of documents from this share.
-/CACHE:Programs    Enables automatic caching of documents and programs
-                   from this share.
-/CACHE:None        Disables caching from this share.
+共用名稱           共用資源的網路名稱。僅輸入含共用名稱的
+                   NET SHARE 即可顯示該共用的相關資訊。
+磁碟機:路徑        指定要共用之目錄的絕對路徑。
+/GRANT:使用者,權限 使用授予指定使用者所要求權限的安全性描述元
+                   來建立共用。可多次使用此選項，以將共用權限
+                   授予多個使用者。
+/USERS:數目        設定可同時存取共用資源的最大使用者數目。
+/UNLIMITED         指定可同時存取共用資源的使用者數目沒有限制。
+/REMARK:"文字"     新增資源的描述性註解。
+                   請使用引號括住文字。
+裝置名稱           是由共用名稱共用的一部或多部印表機（LPT1:
+                   到 LPT9:）。
+/DELETE            停止共用該資源。
+/CACHE:Manual      啟用此共用中程式與文件的手動用戶端快取。
+/CACHE:Documents   啟用此共用中文件的自動快取。
+/CACHE:Programs    啟用此共用中文件與程式的自動快取。
+/CACHE:None        停用此共用的快取。
 
-NET HELP command | MORE displays Help one screen at a time.
+NET HELP 命令 | MORE 一次顯示一個螢幕的說明。
 .
 
 
@@ -2387,10 +2347,10 @@ Language=Turkish
 NET START [service]
 .
 Language=Chinese
-NET START [service]
+NET START [服务]
 .
 Language=Taiwanese
-NET START [service]
+NET START [服務]
 .
 
 
@@ -2465,26 +2425,24 @@ starts the net logon service.
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET START starts services or lists running services.
+NET START 启动服务或列出正在运行的服务。
 
-service   The name of the service to be started.
+服务      要启动的服务的名称。
 
-When typed at the command prompt, service name of two words or more must
-be enclosed in quotation marks. For example, NET START "NET LOGON"
-starts the net logon service.
+在命令提示符下键入时，包含两个或更多单词的服务名称必须用引号引起来。
+例如，NET START "NET LOGON" 启动 Net Logon 服务。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET START starts services or lists running services.
+NET START 啟動服務或列出執行中的服務。
 
-service   The name of the service to be started.
+服務      要啟動的服務名稱。
 
-When typed at the command prompt, service name of two words or more must
-be enclosed in quotation marks. For example, NET START "NET LOGON"
-starts the net logon service.
+在命令提示字元中輸入時，包含兩個或以上字詞的服務名稱必須加上引號。
+例如，NET START "NET LOGON" 會啟動 Net Logon 服務。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -2583,24 +2541,22 @@ WORKSTATION   Displays the Workstation service statistics.
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET STATISTICS displays the statisticslog for the local Workstation or
-Server service. Used without parameters, NET STATISTICS displays
-the services for which statistics are available.
+NET STATISTICS 显示本地 Workstation 或 Server 服务的统计日志。
+不带参数使用时，NET STATISTICS 显示可提供统计信息的服务。
 
-SERVER        Displays the Server service statistics.
-WORKSTATION   Displays the Workstation service statistics.
+SERVER        显示 Server 服务的统计信息。
+WORKSTATION   显示 Workstation 服务的统计信息。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET STATISTICS displays the statisticslog for the local Workstation or
-Server service. Used without parameters, NET STATISTICS displays
-the services for which statistics are available.
+NET STATISTICS 顯示本機 Workstation 或 Server 服務的統計記錄。
+若未使用參數，NET STATISTICS 會顯示可提供統計資訊的服務。
 
-SERVER        Displays the Server service statistics.
-WORKSTATION   Displays the Workstation service statistics.
+SERVER        顯示 Server 服務的統計資訊。
+WORKSTATION   顯示 Workstation 服務的統計資訊。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -2627,7 +2583,7 @@ Language=Turkish
 NET STOP <Hizmet Adı>
 .
 Language=Chinese
-NET STOP service
+NET STOP <服务名称>
 .
 Language=Taiwanese
 NET STOP <服務名稱>
@@ -2705,26 +2661,24 @@ service can stop others. Some services cannot be stopped.
 NET HELP command | MORE displays one screen at a time.
 .
 Language=Chinese
-NET STOP stops services.
+NET STOP 停止服务。
 
-service   The name of the service to be stopped.
+服务      要停止的服务的名称。
 
-Stopping a service cancels any network connection the service is
-using. Also, some services are dependent on others. Stopping one
-service can stop others. Some services cannot be stopped.
+停止服务会取消该服务正在使用的任何网络连接。此外，某些服务依赖于
+其他服务。停止一个服务可能会停止其他服务。有些服务无法停止。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次显示一屏。
 .
 Language=Taiwanese
-NET STOP stops services.
+NET STOP 停止服務。
 
-service   The name of the service to be stopped.
+服務      要停止的服務名稱。
 
-Stopping a service cancels any network connection the service is
-using. Also, some services are dependent on others. Stopping one
-service can stop others. Some services cannot be stopped.
+停止服務會取消該服務正在使用的任何網路連線。此外，某些服務會相依於
+其他服務。停止一個服務可能會同時停止其他服務。部分服務無法停止。
 
-NET HELP command | MORE displays one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面。
 .
 
 
@@ -2899,9 +2853,9 @@ NET USER [kullanıcı adı [şifre | *] [seçenekler]] [/DOMAIN]
          kullanıcı adı [/DELETE] [/DOMAIN]
 .
 Language=Chinese
-NET USER [username [password | *] [options]] [/DOMAIN]
-         username {password | *} /ADD [options] [/DOMAIN]
-         username [/DELETE] [/DOMAIN]
+NET USER [用户名 [密码 | *] [选项]] [/DOMAIN]
+         用户名 {密码 | *} /ADD [选项] [/DOMAIN]
+         用户名 [/DELETE] [/DOMAIN]
 .
 Language=Taiwanese
 NET USER [使用者名 [密碼 | *] [選項]] [/DOMAIN]
@@ -3389,152 +3343,111 @@ Options      Are as follows:
 NET HELP command | MORE displays Help one screen at a time.
 .
 Language=Chinese
-NET USER creates and modifies user accounts on computers. When used
-without switches, it lists the user accounts for the computer. The
-user account information is stored in the user accounts database.
+NET USER 创建和修改计算机上的用户帐户。不带开关使用时，它将列出计算机上的用户帐户。
+用户帐户信息存储在用户帐户数据库中。
 
-username     Is the name of the user account to add, delete, modify, or
-             view. The name of the user account can have as many as
-             20 characters.
-password     Assigns or changes a password for the user's account.
-             A password must satisfy the minimum length set with the
-             /MINPWLEN option of the NET ACCOUNTS command. It can have as
-             many as 14 characters.
-*            Produces a prompt for the password. The password is not
-             displayed when you type it at a password prompt.
-/DOMAIN      Performs the operation on a domain controller of
-             the current domain.
-/ADD         Adds a user account to the user accounts database.
-/DELETE      Removes a user account from the user accounts database.
+用户名       要添加、删除、修改或查看的用户帐户的名称。用户帐户名称最多可以
+             包含 20 个字符。
+密码         为用户帐户分配或更改密码。密码必须满足 NET ACCOUNTS 命令的
+             /MINPWLEN 选项设置的最小长度要求。它最多可以包含 14 个字符。
+*            生成密码提示。在密码提示符下键入时，不显示密码。
+/DOMAIN      在当前域的域控制器上执行该操作。
+/ADD         向用户帐户数据库添加用户帐户。
+/DELETE      从用户帐户数据库中删除用户帐户。
 
-Options      Are as follows:
+选项如下：
 
-   Options                    Description
+   选项                       说明
    --------------------------------------------------------------------
-   /ACTIVE:{YES | NO}         Activates or deactivates the account. If
-                              the account is not active, the user cannot
-                              access the server. The default is YES.
-   /COMMENT:"text"            Provides a descriptive comment about the
-                              user's account.  Enclose the text in
-                              quotation marks.
-   /COUNTRYCODE:nnn           Uses the operating system country code to
-                              implement the specified language files for a
-                              user's help and error messages. A value of
-                              0 signifies the default country code.
-   /EXPIRES:{date | NEVER}    Causes the account to expire if date is
-                              set. NEVER sets no time limit on the
-                              account. An expiration date is in the
-                              form mm/dd/yy(yy). Months can be a number,
-                              spelled out, or abbreviated with three
-                              letters. Year can be two or four numbers.
-                              Use slashes(/) (no spaces) to separate
-                              parts of the date.
-   /FULLNAME:"name"           Is a user's full name (rather than a
-                              username). Enclose the name in quotation
-                              marks.
-   /HOMEDIR:pathname          Sets the path for the user's home directory.
-                              The path must exist.
-   /PASSWORDCHG:{YES | NO}    Specifies whether users can change their
-                              own password. The default is YES.
-   /PASSWORDREQ:{YES | NO}    Specifies whether a user account must have
-                              a password. The default is YES.
-   /PROFILEPATH[:path]        Sets a path for the user's logon profile.
-   /SCRIPTPATH:pathname       Is the location of the user's logon
-                              script.
-   /TIMES:{times | ALL}       Is the logon hours. TIMES is expressed as
+   /ACTIVE:{YES | NO}         激活或停用帐户。如果帐户未激活，用户将无法
+                              访问服务器。默认值为 YES。
+   /COMMENT:"文本"            提供有关用户帐户的描述性注释。请用引号将
+                              文本引起来。
+   /COUNTRYCODE:nnn           使用操作系统的国家/地区代码为用户的帮助和
+                              错误消息实现指定的语言文件。值为 0 表示
+                              默认国家/地区代码。
+   /EXPIRES:{日期 | NEVER}    如果设置了日期，则使帐户过期。NEVER 表示对
+                              帐户不设置时间限制。过期日期的格式为
+                              mm/dd/yy(yy)。月份可以是数字、完整拼写或
+                              三个字母的缩写。年份可以是两位或四位数字。
+                              使用斜杠 (/)（无空格）分隔日期的各个部分。
+   /FULLNAME:"名称"           用户的全名（而非用户名）。请用引号将名称
+                              引起来。
+   /HOMEDIR:路径名            设置用户主目录的路径。该路径必须存在。
+   /PASSWORDCHG:{YES | NO}    指定用户是否可以更改自己的密码。默认值为
+                              YES。
+   /PASSWORDREQ:{YES | NO}    指定用户帐户是否必须具有密码。默认值为
+                              YES。
+   /PROFILEPATH[:路径]        设置用户登录配置文件的路径。
+   /SCRIPTPATH:路径名         用户登录脚本的位置。
+   /TIMES:{时间 | ALL}        登录时间。TIMES 表示为
                               day[-day][,day[-day]],time[-time][,time
-                              [-time]], limited to 1-hour increments.
-                              Days can be spelled out or abbreviated.
-                              Hours can be 12- or 24-hour notation. For
-                              12-hour notation, use am, pm, a.m., or
-                              p.m. ALL means a user can always log on,
-                              and a blank value means a user can never
-                              log on. Separate day and time entries with
-                              a comma, and separate multiple day and time
-                              entries with a semicolon.
-   /USERCOMMENT:"text"        Lets an administrator add or change the User
-                              Comment for the account.
-   /WORKSTATIONS:{computername[,...] | *}
-                              Lists as many as eight computers from
-                              which a user can log on to the network. If
-                              /WORKSTATIONS has no list or if the list is *,
-                              the user can log on from any computer.
+                              [-time]]，限制为 1 小时的增量。星期可以
+                              完整拼写或缩写。时间可以使用 12 小时制或
+                              24 小时制。对于 12 小时制，请使用 am、pm、
+                              a.m. 或 p.m.。ALL 表示用户始终可以登录，
+                              空值表示用户永远无法登录。用逗号分隔日期
+                              和时间条目，用分号分隔多个日期和时间条目。
+   /USERCOMMENT:"文本"        允许管理员添加或更改帐户的用户注释。
+   /WORKSTATIONS:{计算机名[,...] | *}
+                              列出最多八台用户可从其登录到网络的计算机。
+                              如果 /WORKSTATIONS 没有列表或列表为 *，
+                              则用户可以从任何计算机登录。
 
-NET HELP command | MORE displays Help one screen at a time.
+NET HELP command | MORE 一次显示一屏帮助。
 .
 Language=Taiwanese
-NET USER creates and modifies user accounts on computers. When used
-without switches, it lists the user accounts for the computer. The
-user account information is stored in the user accounts database.
+NET USER 建立及修改電腦上的使用者帳戶。若未使用參數，則會列出電腦的使用者帳戶。
+使用者帳戶資訊儲存在使用者帳戶資料庫中。
 
-username     Is the name of the user account to add, delete, modify, or
-             view. The name of the user account can have as many as
-             20 characters.
-password     Assigns or changes a password for the user's account.
-             A password must satisfy the minimum length set with the
-             /MINPWLEN option of the NET ACCOUNTS command. It can have as
-             many as 14 characters.
-*            Produces a prompt for the password. The password is not
-             displayed when you type it at a password prompt.
-/DOMAIN      Performs the operation on a domain controller of
-             the current domain.
-/ADD         Adds a user account to the user accounts database.
-/DELETE      Removes a user account from the user accounts database.
+使用者名     要新增、刪除、修改或檢視的使用者帳戶名稱。使用者帳戶名稱最多可
+             包含 20 個字元。
+密碼         為使用者帳戶指派或變更密碼。密碼必須符合 NET ACCOUNTS 命令的
+             /MINPWLEN 選項所設定的最小長度。最多可包含 14 個字元。
+*            產生密碼提示。在密碼提示下輸入時，不會顯示密碼。
+/DOMAIN      在目前網域的網域控制站上執行操作。
+/ADD         將使用者帳戶新增至使用者帳戶資料庫。
+/DELETE      從使用者帳戶資料庫中移除使用者帳戶。
 
-Options      Are as follows:
+選項如下：
 
-   Options                    Description
+   選項                       說明
    --------------------------------------------------------------------
-   /ACTIVE:{YES | NO}         Activates or deactivates the account. If
-                              the account is not active, the user cannot
-                              access the server. The default is YES.
-   /COMMENT:"text"            Provides a descriptive comment about the
-                              user's account.  Enclose the text in
-                              quotation marks.
-   /COUNTRYCODE:nnn           Uses the operating system country code to
-                              implement the specified language files for a
-                              user's help and error messages. A value of
-                              0 signifies the default country code.
-   /EXPIRES:{date | NEVER}    Causes the account to expire if date is
-                              set. NEVER sets no time limit on the
-                              account. An expiration date is in the
-                              form mm/dd/yy(yy). Months can be a number,
-                              spelled out, or abbreviated with three
-                              letters. Year can be two or four numbers.
-                              Use slashes(/) (no spaces) to separate
-                              parts of the date.
-   /FULLNAME:"name"           Is a user's full name (rather than a
-                              username). Enclose the name in quotation
-                              marks.
-   /HOMEDIR:pathname          Sets the path for the user's home directory.
-                              The path must exist.
-   /PASSWORDCHG:{YES | NO}    Specifies whether users can change their
-                              own password. The default is YES.
-   /PASSWORDREQ:{YES | NO}    Specifies whether a user account must have
-                              a password. The default is YES.
-   /PROFILEPATH[:path]        Sets a path for the user's logon profile.
-   /SCRIPTPATH:pathname       Is the location of the user's logon
-                              script.
-   /TIMES:{times | ALL}       Is the logon hours. TIMES is expressed as
+   /ACTIVE:{YES | NO}         啟用或停用帳戶。如果帳戶未啟用，使用者將無法
+                              存取伺服器。預設值為 YES。
+   /COMMENT:"文字"            提供使用者帳戶的描述性註解。請用引號將文字
+                              括起來。
+   /COUNTRYCODE:nnn           使用作業系統的國碼，為使用者的說明與錯誤訊息
+                              實作指定的語言檔案。值 0 代表預設國碼。
+   /EXPIRES:{日期 | NEVER}    若設定了日期，則使帳戶到期。NEVER 表示對帳戶
+                              不設時間限制。到期日格式為 mm/dd/yy(yy)。
+                              月份可以是數字、完整拼寫或三個字母的縮寫。
+                              年份可以是兩位或四位數字。請使用斜線 (/)
+                              （不含空格）分隔日期的各個部分。
+   /FULLNAME:"名稱"           使用者的全名（而非使用者名稱）。請用引號將
+                              名稱括起來。
+   /HOMEDIR:路徑名稱          設定使用者主目錄的路徑。該路徑必須存在。
+   /PASSWORDCHG:{YES | NO}    指定使用者是否可以變更自己的密碼。預設值為
+                              YES。
+   /PASSWORDREQ:{YES | NO}    指定使用者帳戶是否必須有密碼。預設值為
+                              YES。
+   /PROFILEPATH[:路徑]        設定使用者登入設定檔的路徑。
+   /SCRIPTPATH:路徑名稱       使用者登入指令碼的位置。
+   /TIMES:{時間 | ALL}        登入時間。TIMES 表示為
                               day[-day][,day[-day]],time[-time][,time
-                              [-time]], limited to 1-hour increments.
-                              Days can be spelled out or abbreviated.
-                              Hours can be 12- or 24-hour notation. For
-                              12-hour notation, use am, pm, a.m., or
-                              p.m. ALL means a user can always log on,
-                              and a blank value means a user can never
-                              log on. Separate day and time entries with
-                              a comma, and separate multiple day and time
-                              entries with a semicolon.
-   /USERCOMMENT:"text"        Lets an administrator add or change the User
-                              Comment for the account.
-   /WORKSTATIONS:{computername[,...] | *}
-                              Lists as many as eight computers from
-                              which a user can log on to the network. If
-                              /WORKSTATIONS has no list or if the list is *,
-                              the user can log on from any computer.
+                              [-time]]，且限以 1 小時為增量。星期可以
+                              完整拼寫或縮寫。時間可使用 12 小時制或
+                              24 小時制。12 小時制請使用 am、pm、a.m. 或
+                              p.m.。ALL 表示使用者隨時可以登入，而空白值
+                              表示使用者永遠無法登入。請以逗號分隔星期與
+                              時間項目，並以分號分隔多組星期與時間項目。
+   /USERCOMMENT:"文字"        讓系統管理員新增或變更帳戶的使用者註解。
+   /WORKSTATIONS:{電腦名稱[,...] | *}
+                              列出最多八部使用者可從中登入網路的電腦。
+                              若 /WORKSTATIONS 沒有清單或清單為 *，則
+                              使用者可從任何電腦登入。
 
-NET HELP command | MORE displays Help one screen at a time.
+NET HELP command | MORE 一次顯示一個畫面的說明。
 .
 
 
@@ -3841,62 +3754,62 @@ The following conventions are used to indicate command syntax:
    NET START "COMPUTER BROWSER" starts the computer browser service.
 .
 Language=Chinese
-SYNTAX
-The following conventions are used to indicate command syntax:
+语法
+下列约定用于指示命令语法：
 
--  Capital letters represent words that must be typed as shown. Lower-
-   case letters represent names of items that may vary, such as filenames.
+-  大写字母表示必须按原样键入的字词。小写字母表示
+   可能变化的项目名称，例如文件名。
 
--  The [ and ] characters surround optional items that can be supplied
-   with the command.
+-  [ 和 ] 字符括起可以随命令提供的
+   可选项。
 
--  The { and } characters surround lists of items. You must supply one
-   of the items with the command.
+-  { 和 } 字符括起项目列表。您必须随命令
+   提供其中一个项目。
 
--  The | character separates items in a list. Only one of the items can
-   be supplied with the command.
+-  | 字符分隔列表中的项目。随命令只能提供
+   其中一个项目。
 
-   For example, in the following syntax, you must type NET COMMAND and
-   either SWITCH1 or SWITCH2. Supplying a name is optional.
+   例如，在以下语法中，您必须键入 NET COMMAND 以及
+   SWITCH1 或 SWITCH2。提供 name 是可选的。
        NET COMMAND [name] {SWITCH1 | SWITCH2}
 
--  The [...] characters mean you can repeat the previous item.
-   Separate items with spaces.
+-  [...] 字符表示可以重复上一项。
+   项目之间用空格分隔。
 
--  The [,...] characters mean you can repeat the previous item, but
-   you must separate items with commas or semicolons, not spaces.
+-  [,...] 字符表示可以重复上一项，但
+   必须用逗号或分号分隔项目，而不能用空格。
 
--  When typed at the command prompt, service names of two words or
-   more must be enclosed in quotation marks. For example,
-   NET START "COMPUTER BROWSER" starts the computer browser service.
+-  在命令提示符下键入时，由两个或更多单词组成的
+   服务名称必须用引号括起来。例如，
+   NET START "COMPUTER BROWSER" 启动计算机浏览器服务。
 .
 Language=Taiwanese
-SYNTAX
-The following conventions are used to indicate command syntax:
+語法
+下列慣例用於表示命令語法：
 
--  Capital letters represent words that must be typed as shown. Lower-
-   case letters represent names of items that may vary, such as filenames.
+-  大寫字母表示必須按原樣輸入的字詞。小寫字母表示
+   可能變更的項目名稱，例如檔案名稱。
 
--  The [ and ] characters surround optional items that can be supplied
-   with the command.
+-  [ 和 ] 字元括住可隨命令提供的
+   選用項目。
 
--  The { and } characters surround lists of items. You must supply one
-   of the items with the command.
+-  { 和 } 字元括住項目清單。您必須隨命令
+   提供其中一個項目。
 
--  The | character separates items in a list. Only one of the items can
-   be supplied with the command.
+-  | 字元分隔清單中的項目。隨命令只能提供
+   其中一個項目。
 
-   For example, in the following syntax, you must type NET COMMAND and
-   either SWITCH1 or SWITCH2. Supplying a name is optional.
+   例如，在以下語法中，您必須輸入 NET COMMAND 及
+   SWITCH1 或 SWITCH2。可選擇是否提供 name。
        NET COMMAND [name] {SWITCH1 | SWITCH2}
 
--  The [...] characters mean you can repeat the previous item.
-   Separate items with spaces.
+-  [...] 字元表示您可以重複上一項目。
+   請使用空格分隔項目。
 
--  The [,...] characters mean you can repeat the previous item, but
-   you must separate items with commas or semicolons, not spaces.
+-  [,...] 字元表示您可以重複上一項目，但
+   必須使用逗號或分號分隔項目，而不能使用空格。
 
--  When typed at the command prompt, service names of two words or
-   more must be enclosed in quotation marks. For example,
-   NET START "COMPUTER BROWSER" starts the computer browser service.
+-  在命令提示字元中輸入時，兩個或兩個以上單字的
+   服務名稱必須以引號括住。例如，
+   NET START "COMPUTER BROWSER" 會啟動電腦瀏覽器服務。
 .

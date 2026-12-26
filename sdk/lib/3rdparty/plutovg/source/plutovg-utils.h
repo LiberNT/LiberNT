@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 
 #define PLUTOVG_IS_NUM(c) ((c) >= '0' && (c) <= '9')
@@ -30,21 +31,33 @@
         (array).capacity = 0; \
     } while(0)
 
+static inline bool plutovg_array_grow(void* data, int size, int* capacity, int count, size_t item_size)
+{
+    if(count > INT_MAX - size)
+        return false;
+    if(size + count <= *capacity)
+        return true;
+    int newcapacity = *capacity == 0 ? 8 : *capacity;
+    while(newcapacity < size + count)
+        newcapacity = newcapacity > INT_MAX / 2 ? INT_MAX : newcapacity * 2;
+    if((size_t)newcapacity > SIZE_MAX / item_size)
+        return false;
+    void* items;
+    memcpy(&items, data, sizeof(items));
+    items = realloc(items, newcapacity * item_size);
+    if(items == NULL)
+        return false;
+    memcpy(data, &items, sizeof(items));
+    *capacity = newcapacity;
+    return true;
+}
+
 #define plutovg_array_ensure(array, count) \
-    do { \
-        if((array).size + (count) > (array).capacity) { \
-            int capacity = (array).size + (count); \
-            int newcapacity = (array).capacity == 0 ? 8 : (array).capacity; \
-            while(newcapacity < capacity) { newcapacity *= 2; } \
-            (array).data = realloc((array).data, newcapacity * sizeof((array).data[0])); \
-            (array).capacity = newcapacity; \
-        } \
-    } while(0)
+    plutovg_array_grow(&(array).data, (array).size, &(array).capacity, count, sizeof((array).data[0]))
 
 #define plutovg_array_append_data(array, newdata, count) \
     do { \
-        if(newdata && count > 0) { \
-            plutovg_array_ensure(array, count); \
+        if(newdata && count > 0 && plutovg_array_ensure(array, count)) { \
             memcpy((array).data + (array).size, newdata, (count) * sizeof((newdata)[0])); \
             (array).size += count; \
         } \

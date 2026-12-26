@@ -50,8 +50,10 @@ BasepNotifyCsrOfThread(IN HANDLE ThreadHandle,
     return STATUS_SUCCESS;
 }
 
+/* Hooking code on x86 expects the Windows hot-patch entry here */
 VOID
 FASTCALL
+DECLSPEC_HOTPATCH
 BaseThreadInitThunk(
     _In_ DWORD Unknown,
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,

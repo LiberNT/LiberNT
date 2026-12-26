@@ -21,16 +21,12 @@ typedef VOID (NTAPI *PDISPLAY_WRITE_ROUTINE)(
     _In_ ULONG Width,
     _In_ ULONG Height);
 
-NTSTATUS
-NTAPI
-InbvSetDisplayWriteRoutine(
+typedef NTSTATUS (NTAPI *PINBV_SET_DISPLAY_WRITE_ROUTINE)(
     _In_opt_ PDISPLAY_WRITE_ROUTINE Routine,
     _In_ ULONG ShownWidth,
     _In_ ULONG ShownHeight);
 
-BOOLEAN
-NTAPI
-InbvGetGopFrameBufferInfo(
+typedef BOOLEAN (NTAPI *PINBV_GET_GOP_FRAME_BUFFER_INFO)(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo);
 
 BOOLEAN
@@ -112,11 +108,18 @@ static
 VOID
 TestDisplayWriteRoutine(VOID)
 {
+    PINBV_SET_DISPLAY_WRITE_ROUTINE pInbvSetDisplayWriteRoutine;
+    PINBV_GET_GOP_FRAME_BUFFER_INFO pInbvGetGopFrameBufferInfo;
     LOADER_PARAMETER_FRAMEBUFFER Info;
     BOOLEAN Owned;
     ULONG Black, Pixels;
 
-    if (!InbvIsBootDriverInstalled() || !InbvGetGopFrameBufferInfo(&Info) || Info.FrameBufferSize == 0)
+    pInbvSetDisplayWriteRoutine = KmtGetSystemRoutineAddress(L"InbvSetDisplayWriteRoutine");
+    pInbvGetGopFrameBufferInfo = KmtGetSystemRoutineAddress(L"InbvGetGopFrameBufferInfo");
+    if (skip(pInbvSetDisplayWriteRoutine && pInbvGetGopFrameBufferInfo, "No display write routine\n"))
+        return;
+
+    if (!InbvIsBootDriverInstalled() || !pInbvGetGopFrameBufferInfo(&Info) || Info.FrameBufferSize == 0)
     {
         skip(FALSE, "No boot frame buffer\n");
         return;
@@ -126,7 +129,7 @@ TestDisplayWriteRoutine(VOID)
 
     Owned = InbvCheckDisplayOwnership();
     StartRecording();
-    ok_eq_hex(InbvSetDisplayWriteRoutine(RecordDisplayWrite, 0, 0), STATUS_SUCCESS);
+    ok_eq_hex(pInbvSetDisplayWriteRoutine(RecordDisplayWrite, 0, 0), STATUS_SUCCESS);
     InbvNotifyDisplayOwnershipChange(TRUE);
 
     /* The first drawing call resets the display, which covers all of it */
@@ -153,7 +156,7 @@ TestDisplayWriteRoutine(VOID)
     ok_eq_ulong(WritesFromFrameBuffer, 0UL);
 
     InbvNotifyDisplayOwnershipChange(Owned);
-    ok_eq_hex(InbvSetDisplayWriteRoutine(NULL, 0, 0), STATUS_SUCCESS);
+    ok_eq_hex(pInbvSetDisplayWriteRoutine(NULL, 0, 0), STATUS_SUCCESS);
 }
 
 START_TEST(InbvVirtualFrameBuffer)

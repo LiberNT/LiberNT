@@ -723,12 +723,13 @@ DWORD netconn_renegotiate( struct netconn *conn, const WCHAR *hostname, CredHand
     SecBufferDesc out_desc = {SECBUFFER_VERSION, 1, &out_buf}, in_desc = {SECBUFFER_VERSION, 2, in_bufs};
     const DWORD isc_req_flags = ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_USE_SESSION_KEY|ISC_REQ_CONFIDENTIALITY
         |ISC_REQ_SEQUENCE_DETECT|ISC_REQ_REPLAY_DETECT|ISC_REQ_MANUAL_CRED_VALIDATION;
-    SIZE_T read_buf_size = 2048;
+    const SIZE_T read_buf_size = conn->ssl_sizes.cbHeader + conn->ssl_sizes.cbMaximumMessage + conn->ssl_sizes.cbTrailer;
     BYTE *read_buf;
     ULONG attrs;
     SECURITY_STATUS status;
     int size;
 
+    if (conn->extra_len > read_buf_size) return ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
     if (!(read_buf = malloc( read_buf_size ))) return ERROR_OUTOFMEMORY;
     if (conn->extra_len)
     {
@@ -769,16 +770,11 @@ DWORD netconn_renegotiate( struct netconn *conn, const WCHAR *hostname, CredHand
         in_bufs[1].BufferType = SECBUFFER_EMPTY;
         in_bufs[1].cbBuffer = 0;
         in_bufs[1].pvBuffer = NULL;
-        if (in_bufs[0].cbBuffer + 1024 > read_buf_size)
+        if (in_bufs[0].cbBuffer >= read_buf_size)
         {
-            BYTE *new_read_buf = realloc( read_buf, read_buf_size + 1024 );
-            if (!new_read_buf)
-            {
-                status = E_OUTOFMEMORY;
-                break;
-            }
-            read_buf = new_read_buf;
-            read_buf_size += 1024;
+            WARN( "handshake record does not fit in %Iu bytes\n", read_buf_size );
+            status = ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
+            break;
         }
         in_bufs[0].pvBuffer = read_buf;
         size = sock_recv( conn->socket, read_buf + in_bufs[0].cbBuffer, read_buf_size - in_bufs[0].cbBuffer, 0 );
