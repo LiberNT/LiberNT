@@ -726,6 +726,11 @@ KMT_TESTFUNC Test_RtlGenericTableKM;
 KMT_TESTFUNC Test_RtlTableElementKM;
 KMT_TESTFUNC Test_RtlMemory;
 KMT_TESTFUNC Test_RtlRangeList;
+KMT_TESTFUNC Test_RtlTokenMembership;
+KMT_TESTFUNC Test_RtlTokenMembershipLevel;
+KMT_TESTFUNC Test_RtlTokenMembershipLpac;
+KMT_TESTFUNC Test_RtlTokenMembershipDenied;
+KMT_TESTFUNC Test_RtlTokenMembershipRestricted;
 KMT_TESTFUNC Test_RtlCmResource;
 KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
@@ -1430,6 +1435,11 @@ const KMT_TEST TestList[] =
     { "RtlHashTableKM",                     Test_RtlHashTableKM },
     { "RtlMemoryKM",                        Test_RtlMemory },
     { "RtlRangeList",                       Test_RtlRangeList },
+    { "RtlTokenMembership",                 Test_RtlTokenMembership },
+    { "-RtlTokenMembershipLevel",           Test_RtlTokenMembershipLevel },
+    { "-RtlTokenMembershipLpac",            Test_RtlTokenMembershipLpac },
+    { "-RtlTokenMembershipDenied",          Test_RtlTokenMembershipDenied },
+    { "-RtlTokenMembershipRestricted",      Test_RtlTokenMembershipRestricted },
     { "RtlCmResource",                      Test_RtlCmResource },
     { "RtlCompareAltitudesKM",              Test_RtlCompareAltitudesKM },
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
