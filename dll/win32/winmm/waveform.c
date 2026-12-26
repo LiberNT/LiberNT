@@ -3207,6 +3207,10 @@ UINT WINAPI waveOutWrite(HWAVEOUT hWaveOut, WAVEHDR *header, UINT uSize)
 
     if(device->stopped)
         WOD_PushData(device);
+#ifdef __LIBERNT__
+    else if(device->playing == header)
+        SetEvent(device->event);
+#endif
 
     mr = WINMM_BeginPlaying(device);
 

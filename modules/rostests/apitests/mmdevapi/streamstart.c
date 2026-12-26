@@ -24,6 +24,7 @@ typedef struct _HEARD
     UINT32 silent;
     UINT32 stretch;
     UINT32 longest;
+    UINT32 shortest;
     BOOL sounding;
 } HEARD;
 
@@ -48,6 +49,7 @@ static void follow_sound(IAudioCaptureClient *capture, const WAVEFORMATEX *forma
             {
                 trace("%u silent frames after %u frames of sound\n", heard->silent, heard->frames);
                 ++heard->holes;
+                heard->shortest = heard->shortest ? min(heard->shortest, heard->silent) : heard->silent;
                 heard->stretch = 0;
             }
             if (!silent)
@@ -286,11 +288,14 @@ static void test_wave_buffers(IMMDevice *device, UINT32 buffers, UINT32 length)
         follow_sound(capture, format, &heard);
     }
     ok(i == WAVE_WRITES, "write %u: %u\n", i, result);
-    trace("%u buffers of %u frames: heard %u frames with %u holes, up to %u without one\n", buffers, length,
-          heard.frames, heard.holes, heard.longest);
+    trace("%u buffers of %u frames: heard %u frames with %u holes, the shortest %u, up to %u without one\n", buffers, length,
+          heard.frames, heard.holes, heard.shortest, heard.longest);
     ok(heard.frames >= (WAVE_WRITES - 2 * buffers) * length, "only %u frames of sound\n", heard.frames);
     /* A busy machine can be late for a buffer now and then */
-    ok(heard.longest >= WAVE_WRITES / 10 * length, "at most %u frames without a hole\n", heard.longest);
+    if (buffers == 1)
+        ok(heard.shortest <= length * 3 / 2, "at least %u silent frames between two buffers\n", heard.shortest);
+    else
+        ok(heard.longest >= WAVE_WRITES / 10 * length, "at most %u frames without a hole\n", heard.longest);
 
 done:
     if (out)
@@ -378,6 +383,7 @@ START_TEST(streamstart)
         test_start(device, 500000);
         test_start(device, 1000000);
         test_wave_buffers(device, WAVE_BUFFERS, WAVE_FRAMES);
+        test_wave_buffers(device, 1, 480);
         test_idle_loopback(device);
         IMMDevice_Release(device);
     }
