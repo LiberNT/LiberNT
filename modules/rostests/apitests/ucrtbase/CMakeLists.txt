@@ -329,6 +329,9 @@ search_lfind.c
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_data_curmax.c
+    locale_data_ctype.c
+    locale_data_mbctype.c
     locale_info.c
     locale_create.c
     locale_accessors.c
