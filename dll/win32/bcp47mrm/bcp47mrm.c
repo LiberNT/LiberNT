@@ -135,8 +135,13 @@ BOOL WINAPI IsWellFormedTag(LPCWSTR Tag)
 {
     LPCWSTR Cursor = Tag;
     SUBTAG Subtag;
+    DWORD Length = 0;
 
     if (!Tag)
+        return FALSE;
+    while (Length < LOCALE_NAME_MAX_LENGTH && Tag[Length])
+        Length++;
+    if (Length == LOCALE_NAME_MAX_LENGTH)
         return FALSE;
     if (IsIrregular(Tag))
         return TRUE;
