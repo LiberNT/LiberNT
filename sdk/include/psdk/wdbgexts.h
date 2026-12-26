@@ -312,7 +312,10 @@ typedef struct _KDDEBUGGER_DATA64
     USHORT SizeEThread;
     ULPTR64 KdPrintCircularBufferPtr;
     ULPTR64 KdPrintBufferSize;
+#pragma push_macro("KeLoaderBlock")
+#undef KeLoaderBlock
     ULPTR64 KeLoaderBlock;
+#pragma pop_macro("KeLoaderBlock")
     USHORT SizePcr;
     USHORT OffsetPcrSelfPcr;
     USHORT OffsetPcrCurrentPrcb;

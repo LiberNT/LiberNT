@@ -23,7 +23,12 @@ static ULONG AcpiIrqNumber = 0;
 /* TODO: Replace these local declarations with <ndk/kefuncs.h> once the
  * acpi.sys build context can consume the required NDK dependencies cleanly.
  */
+#if defined(__ELF__)
+extern PLOADER_PARAMETER_BLOCK *__imp_KeLoaderBlock;
+#define KeLoaderBlock (*__imp_KeLoaderBlock)
+#else
 extern NTSYSAPI PLOADER_PARAMETER_BLOCK KeLoaderBlock;
+#endif
 extern NTSYSAPI
 PCONFIGURATION_COMPONENT_DATA
 NTAPI
