@@ -1057,7 +1057,7 @@ std::vector<std::wstring> CatalogNarrowerTerms(const std::wstring &term, const s
 }
 
 /* The maker in an ID's subsystem: the low word of a PCI subsystem, the high word of an HD Audio one */
-static std::wstring SubsystemVendor(const std::wstring &id)
+std::wstring SubsystemVendor(const std::wstring &id)
 {
     std::wstring upper = Upper(id);
     size_t at = upper.find(L"&SUBSYS_");
@@ -1204,20 +1204,103 @@ int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring>
     return 0;
 }
 
-/* Best first: the closest hardware match, then the best fit for this Windows, the newest version, the latest date */
+bool SubsystemVendorMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
+{
+    for (const std::wstring &id : ids)
+    {
+        std::wstring core = Upper(HardwareIdCore(id)), vendor = SubsystemVendor(id);
+
+        if (core.empty() || vendor.empty())
+            continue;
+        for (const std::wstring &listed : update.HardwareIds)
+        {
+            if (listed.size() > core.size() && listed.compare(0, core.size(), core) == 0 &&
+                listed[core.size()] == L'&' && SubsystemVendor(listed) == vendor)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool NeedsInfVerification(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
+{
+    if (update.HardwareIds.empty() || update.HardwareIds.size() < ListedHardwareIds)
+        return false;
+    if (HardwareIdMatch(update, ids) > 0)
+        return false;
+    for (const std::wstring &id : ids)
+    {
+        std::wstring core = Upper(HardwareIdCore(id));
+
+        if (!core.empty() &&
+            std::find(update.HardwareIds.begin(), update.HardwareIds.end(), core) != update.HardwareIds.end())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void FilterOfferedUpdates(std::vector<CatalogUpdate> &updates, const std::vector<std::wstring> &ids,
+                          OfferVerifier &verifier, size_t maxOffers)
+{
+    std::vector<CatalogUpdate> kept;
+
+    for (const CatalogUpdate &update : updates)
+    {
+        if (!NeedsInfVerification(update, ids))
+        {
+            kept.push_back(update);
+            continue;
+        }
+        if (kept.size() < maxOffers && verifier(update))
+            kept.push_back(update);
+    }
+    updates.swap(kept);
+}
+
+std::wstring TitleClass(const std::wstring &title)
+{
+    static const WCHAR Suffix[] = L" Driver Update (";
+    size_t end = title.rfind(L" - "), start;
+
+    if (end != std::wstring::npos && end > 0)
+    {
+        start = title.rfind(L" - ", end - 1);
+        return start == std::wstring::npos ? std::wstring() : title.substr(start + 3, end - start - 3);
+    }
+    end = title.rfind(Suffix);
+    if (end == std::wstring::npos || end == 0)
+        return std::wstring();
+    start = title.rfind(L' ', end - 1);
+    start = start == std::wstring::npos ? 0 : start + 1;
+    return title.substr(start, end - start);
+}
+
+bool OffersFunctionDriver(const CatalogUpdate &update)
+{
+    std::wstring type = TitleClass(update.Title);
+
+    return _wcsicmp(type.c_str(), L"Extension") != 0 && _wcsicmp(type.c_str(), L"SoftwareComponent") != 0;
+}
+
+/* Best first: the closest hardware match, then the best fit for this Windows, the latest date, the newest version */
 void RankUpdates(std::vector<CatalogUpdate> &updates)
 {
     std::stable_sort(updates.begin(), updates.end(), [](const CatalogUpdate &left, const CatalogUpdate &right) {
-        int order;
+        ULONG leftDate = DateKey(left.LastUpdated), rightDate = DateKey(right.LastUpdated);
 
         if (left.Match != right.Match)
             return left.Match > right.Match;
+        if (left.SameVendor != right.SameVendor)
+            return left.SameVendor;
         if (left.Fit != right.Fit)
             return left.Fit > right.Fit;
-        order = CompareVersions(left.Version, right.Version);
-        if (order)
-            return order > 0;
-        return DateKey(left.LastUpdated) > DateKey(right.LastUpdated);
+        if (leftDate != rightDate)
+            return leftDate > rightDate;
+        return CompareVersions(left.Version, right.Version) > 0;
     });
 }
 
@@ -1888,7 +1971,7 @@ DWORD Catalog::Advance(SearchPlan &plan)
         return error;
     for (const CatalogUpdate &update : fresh)
     {
-        if (!update.Detailed)
+        if (!update.Detailed || !OffersFunctionDriver(update))
             continue;
         if (!SupportsHardwareIds(update, plan.Ids))
         {
@@ -1906,9 +1989,10 @@ DWORD Catalog::Advance(SearchPlan &plan)
         {
             plan.Updates.push_back(update);
             plan.Updates.back().Match = HardwareIdMatch(update, plan.Ids);
+            plan.Updates.back().SameVendor = SubsystemVendorMatch(update, plan.Ids);
             continue;
         }
-        if (plan.OtherModel.empty())
+        if (plan.OtherModel.empty() && HardwareIdMatch(update, plan.Ids) > 0)
             plan.OtherModel = update.Model;
         if (std::find(plan.Others.begin(), plan.Others.end(), update.Architecture) == plan.Others.end())
             plan.Others.push_back(update.Architecture);

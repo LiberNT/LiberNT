@@ -665,6 +665,72 @@ static void DiscardPrefetchedPackage(const std::wstring &updateId)
         DeleteTree(directory);
 }
 
+static bool VerifyOfferedUpdate(const DeviceInfo &device, const CatalogUpdate &update, CancelFlag *cancel,
+                                DWORD *failure = NULL)
+{
+    class QuietReporter : public Reporter
+    {
+    public:
+        void operator()(const std::wstring &, int) const {}
+    };
+    QuietReporter quiet;
+    PackageDriver driver;
+    std::wstring directory = PackageDirectory(update.Id);
+    DWORD result;
+
+    if (failure)
+        *failure = ERROR_SUCCESS;
+    if (IsCancelled(cancel))
+        return false;
+    result = PrefetchPackage(update, quiet, cancel);
+    if (result)
+    {
+        if (failure)
+            *failure = result;
+        DiscardPrefetchedPackage(update.Id);
+        return false;
+    }
+    result = FindPackageDriver(device, PackageInfs(directory + L"\\package"), driver);
+    if (result == ERROR_SUCCESS)
+        return true;
+    if (result == ERROR_NO_COMPAT_DRIVERS && !device.HardwareIds.empty())
+    {
+        DWORD saved = RememberUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, device.HardwareIds.front());
+
+        Trace(L"check: update " + update.Id + L" has no driver for " + device.HardwareIds.front() +
+              (saved ? L"; cannot remember it: " + CodeText(saved) : L"; later scans skip it"));
+    }
+    DiscardPrefetchedPackage(update.Id);
+    return false;
+}
+
+static void VerifyOfferedUpdates(const DeviceInfo &device, const std::vector<std::wstring> &ids,
+                                 std::vector<CatalogUpdate> &updates, DWORD &error, CancelFlag *cancel,
+                                 size_t maxOffers = 1)
+{
+    class PackageOfferVerifier : public OfferVerifier
+    {
+    public:
+        PackageOfferVerifier(const DeviceInfo &device, CancelFlag *cancel) : m_Device(device), m_Cancel(cancel) {}
+
+        bool operator()(const CatalogUpdate &update)
+        {
+            return VerifyOfferedUpdate(m_Device, update, m_Cancel);
+        }
+
+    private:
+        const DeviceInfo &m_Device;
+        CancelFlag *m_Cancel;
+    };
+
+    if (updates.empty())
+        return;
+    PackageOfferVerifier verifier(device, cancel);
+    FilterOfferedUpdates(updates, ids, verifier, maxOffers);
+    if (updates.empty() && !IsCancelled(cancel))
+        error = ERROR_NOT_FOUND;
+}
+
 DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
                  std::wstring &detail, const Reporter &report, CancelFlag *cancel)
 {
@@ -1010,6 +1076,7 @@ public:
 
             bool operator()(size_t index, SearchPlan &plan)
             {
+                VerifyOfferedUpdates(m_Job.m_Devices[index], plan.Ids, plan.Updates, plan.Error, m_Job.m_Cancel);
                 m_Job.Report(m_Job.m_Devices[index], plan.Updates, plan.Error, plan.OtherArchitectures,
                              plan.OtherModel);
                 return !IsCancelled(m_Job.m_Cancel);
@@ -1055,7 +1122,7 @@ public:
         {
             name = LocalDeviceName(device);
             if (name.empty())
-                name = updates.empty() ? model : updates.front().Model;
+                name = updates.empty() || updates.front().Match <= 0 ? model : updates.front().Model;
         }
         if (!name.empty())
         {
@@ -2755,6 +2822,7 @@ int RunCommand(int argc, LPWSTR *argv)
             bool operator()(size_t index, SearchPlan &plan)
             {
                 const std::vector<DeviceInfo> &group = m_Groups[index];
+                VerifyOfferedUpdates(group.front(), plan.Ids, plan.Updates, plan.Error, NULL);
                 std::wstring line = GroupName(group) + L": " +
                                     CatalogNote(group.front(), plan.Updates, plan.Error, plan.OtherArchitectures);
 
@@ -2852,7 +2920,7 @@ int RunCommand(int argc, LPWSTR *argv)
                     }
                     return !IsOfflineError(error);
                 }
-                Print(FormatText(IDS_CLI_INSTALLING, GroupName(group), target.InstanceId));
+                bool announced = false;
                 for (size_t i = 0; i < plan.Updates.size() && i < MaximumCandidates; i++)
                 {
                     if (IsUnfitOffer(HKEY_LOCAL_MACHINE, plan.Updates[i], plan.Ids))
@@ -2861,15 +2929,37 @@ int RunCommand(int argc, LPWSTR *argv)
                               L": an update installing through the same ID left one of its functions without a driver");
                         continue;
                     }
-                    PrintUpdate(plan.Updates[i]);
                     if (StateOf(target, plan.Updates[i], m_History) == ChoiceState::Same)
                     {
+                        if (!announced)
+                        {
+                            Print(FormatText(IDS_CLI_INSTALLING, GroupName(group), target.InstanceId));
+                            announced = true;
+                        }
+                        PrintUpdate(plan.Updates[i]);
                         error = ERROR_LNTDRV_ALREADY_INSTALLED;
                         Trace(L"install: " + target.InstanceId + L" already uses update " + plan.Updates[i].Id +
                               L" " + plan.Updates[i].Version + L", not downloaded");
                         Print(target.Name + L": " + ErrorWithDetail(error, std::wstring()));
                         continue;
                     }
+                    DWORD verifyError = ERROR_SUCCESS;
+                    if (NeedsInfVerification(plan.Updates[i], plan.Ids) &&
+                        !VerifyOfferedUpdate(target, plan.Updates[i], NULL, &verifyError))
+                    {
+                        if (IsOfflineError(verifyError))
+                        {
+                            error = verifyError;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (!announced)
+                    {
+                        Print(FormatText(IDS_CLI_INSTALLING, GroupName(group), target.InstanceId));
+                        announced = true;
+                    }
+                    PrintUpdate(plan.Updates[i]);
                     error = RunInstall(NULL, target, plan.Updates[i], reboot, detail, PrintProgress(), NULL);
                     if (!error)
                     {
@@ -2885,6 +2975,21 @@ int RunCommand(int argc, LPWSTR *argv)
                         Print(FormatText(IDS_CLI_FAILED, target.Name, ErrorWithDetail(error, detail)));
                     if (IsOfflineError(error))
                         break;
+                }
+                if (!announced)
+                {
+                    std::vector<CatalogUpdate> none;
+                    if (!IsOfflineError(error))
+                        error = ERROR_NOT_FOUND;
+                    Print(GroupName(group) + L": " +
+                          CatalogNote(target, none, error, plan.OtherArchitectures));
+                    if (IsOfflineError(error))
+                    {
+                        m_Failed++;
+                        return false;
+                    }
+                    m_Absent++;
+                    return true;
                 }
                 if (error && error != ERROR_LNTDRV_ALREADY_INSTALLED && error != ERROR_LNTDRV_NOT_NEWER)
                     m_Failed++;
@@ -2997,6 +3102,7 @@ int RunCommand(int argc, LPWSTR *argv)
             return ERROR_NOT_FOUND;
         }
         error = SearchDevice(catalog, *device, updates);
+        VerifyOfferedUpdates(*device, DevicePlan(*device).Ids, updates, error, NULL);
         Print(device->Name + L": " + CatalogNote(*device, updates, error, catalog.OtherArchitectures()));
         for (const CatalogUpdate &current : updates)
             PrintUpdate(current);
