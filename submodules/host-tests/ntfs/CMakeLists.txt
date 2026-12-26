@@ -43,6 +43,12 @@ host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOUR
 host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
 host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/snapshot.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c FUNCTIONS NtfsFsdDeviceControl)
+add_executable(ntfs_snapshot t_snapshot.c ${CMAKE_CURRENT_BINARY_DIR}/snapshot.h)
+target_include_directories(ntfs_snapshot PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.snapshot COMMAND ntfs_snapshot)
+
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
     BLOCKS "START_TEST(SettableAttributes)" "}")

@@ -312,8 +312,10 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
         KeEnterCriticalRegion();
         NtfsAcquireMetadata(DeviceExt);
-        NtfsDiskFlushVolumeKm(DeviceExt->StorageDevice);
-        if (IoForwardIrpSynchronously(DeviceExt->StorageDevice, Irp))
+        Status = NtfsDiskFlushVolumeKm(DeviceExt->StorageDevice);
+        if (!NT_SUCCESS(Status))
+            Irp->IoStatus.Information = 0;
+        else if (IoForwardIrpSynchronously(DeviceExt->StorageDevice, Irp))
             Status = Irp->IoStatus.Status;
         else
             Status = STATUS_UNSUCCESSFUL;
