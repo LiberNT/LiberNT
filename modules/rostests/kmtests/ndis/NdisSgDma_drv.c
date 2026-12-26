@@ -29,6 +29,8 @@ static volatile LONG NdisSgDpcMessages;
 
 typedef ULONG (NTAPI *PNDIS_SG_QUEUE_DPC)(NDIS_HANDLE, ULONG, ULONG, PVOID);
 static LONG NdisSgHeldAdapters;
+static KEVENT NdisSgAsyncEvent;
+static ULONG NdisSgAsyncContext;
 
 static
 VOID
@@ -768,6 +770,60 @@ NdisSgMapHighBuffer(
 }
 
 static
+VOID
+NTAPI
+NdisSgAsyncComplete(
+    _In_ NDIS_HANDLE MiniportAdapterContext,
+    _In_ PVOID VirtualAddress,
+    _In_ PNDIS_PHYSICAL_ADDRESS PhysicalAddress,
+    _In_ ULONG Length,
+    _In_ PVOID Context)
+{
+    NdisSgWrite(L"AsyncIrql", KeGetCurrentIrql());
+    NdisSgWrite(L"AsyncAdapterContext", MiniportAdapterContext == &NdisSgAdapterContext);
+    NdisSgWrite(L"AsyncContext", Context == &NdisSgAsyncContext);
+    NdisSgWrite(L"AsyncLength", Length);
+    NdisSgWrite(L"AsyncAddress", VirtualAddress != NULL && PhysicalAddress != NULL && PhysicalAddress->QuadPart != 0);
+    if (VirtualAddress != NULL && PhysicalAddress != NULL)
+        NdisMFreeSharedMemory(NdisSgAdapterHandle, Length, TRUE, VirtualAddress, *PhysicalAddress);
+    KeSetEvent(&NdisSgAsyncEvent, IO_NO_INCREMENT, FALSE);
+}
+
+/* Broadcom's bcmwl63a.sys passes the DMA handle to the export without the Ex suffix */
+static
+VOID
+NdisSgAllocateAsync(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NDIS_SG_DMA_DESCRIPTION Description;
+    NDIS_HANDLE DmaHandle = NULL;
+    LARGE_INTEGER Timeout;
+    NDIS_STATUS Status;
+
+    RtlZeroMemory(&Description, sizeof(Description));
+    Description.Header.Type = NDIS_OBJECT_TYPE_SG_DMA_DESCRIPTION;
+    Description.Header.Revision = NDIS_SG_DMA_DESCRIPTION_REVISION_1;
+    Description.Header.Size = NDIS_SIZEOF_SG_DMA_DESCRIPTION_REVISION_1;
+    Description.Flags = NDIS_SG_DMA_64_BIT_ADDRESS;
+    Description.MaximumPhysicalMapping = 0x10000;
+    Description.ProcessSGListHandler = NdisSgProcessList;
+    Description.SharedMemAllocateCompleteHandler = NdisSgAsyncComplete;
+    if (NdisMRegisterScatterGatherDma(MiniportAdapterHandle, &Description, &DmaHandle) != NDIS_STATUS_SUCCESS)
+        return;
+
+    KeInitializeEvent(&NdisSgAsyncEvent, NotificationEvent, FALSE);
+    Status = NdisMAllocateSharedMemoryAsync(DmaHandle, NDISSG_ASYNC_LENGTH, TRUE, &NdisSgAsyncContext);
+    NdisSgWrite(L"AsyncStatus", Status);
+    Timeout.QuadPart = -5LL * 1000 * 1000 * 10;
+    if (Status == NDIS_STATUS_PENDING)
+    {
+        NdisSgWrite(L"AsyncCompleted",
+                    KeWaitForSingleObject(&NdisSgAsyncEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS);
+    }
+    NdisMDeregisterScatterGatherDma(DmaHandle);
+}
+
+static
 NDIS_STATUS
 NTAPI
 NdisSgInitialize(
@@ -831,6 +887,7 @@ NdisSgInitialize(
     }
     for (i = 0; i < NDISSG_WIDTH_COUNT; ++i)
         NdisSgMapHighBuffer(MiniportAdapterHandle, i);
+    NdisSgAllocateAsync(MiniportAdapterHandle);
     NdisSgWrite(L"Done", 1);
     return NDIS_STATUS_FAILURE;
 }

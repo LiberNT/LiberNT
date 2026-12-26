@@ -25,6 +25,7 @@ static const PCWSTR NdisSgRequiredNames[NDISSG_MAPPING_COUNT] = { L"Required0", 
 #define NDISSG_WIDTH_COUNT 2
 #define NDISSG_HIGH_OFFSET 0x80
 #define NDISSG_HIGH_LENGTH 1500
+#define NDISSG_ASYNC_LENGTH 1920
 
 static const ULONG NdisSgWidthFlags[NDISSG_WIDTH_COUNT] = { 0, 0x00000001 };
 static const PCWSTR NdisSgWidthNames[NDISSG_WIDTH_COUNT][8] =
