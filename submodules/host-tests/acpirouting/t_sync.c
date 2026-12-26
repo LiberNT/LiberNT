@@ -230,6 +230,16 @@ KeWaitForSingleObject(KEVENT *Signal, int Reason, int Mode, int Alertable, LARGE
     return Action == PostThenExpire ? STATUS_TIMEOUT : STATUS_SUCCESS;
 }
 
+static int
+OperandStack(void)
+{
+    if (Context.Depth == 1)
+        Remaining = PAGE_SIZE;
+    else if (Context.Depth > 1 && Remaining == PAGE_SIZE)
+        Remaining--;
+    return LbpStackAvailable();
+}
+
 static void
 TestWaits(void)
 {
@@ -242,6 +252,7 @@ TestWaits(void)
         20,14,'W','A','I','T',1,0xa4,0x5b,0x25,'E','V','T','0',0x68,
         20,15,'T','R','Y','0',0,0xa4,0x5b,0x23,'M','T','X','0',0,0,
         20,11,'D','L','A','Y',1,0x5b,0x22,0x68,0xa4,1,
+        20,10,'N','E','S','T',0,0xa4,0x92,0x92,1,
         20,15,'P','E','E','K',0,0xa4,0x5b,0x12,0x5c,'H','I','D','D',0,
         20,46,'H','O','L','D',8,0x70,1,0x60,0x9d,0x71,0x60,'A','L','I','A',
         8,'^','H','I','D','D',0,0x5b,0x23,'M','T','X','0',0,0,0x5b,0x25,'E','V','T','0',0x0b,255,255,
@@ -372,6 +383,16 @@ TestWaits(void)
     Device.GpioAccess = 0;
     HOST_CHECK(!AmlEvaluate(&Context, Method, &Arg, 1, &Result) && Context.Error == AmlRemoving);
     HOST_CHECK(Waits == Before + 3 && !Spin && !Irp.CancelRoutine && Irp.Tail.Overlay.DriverContext[0] == &Other);
+    Context.StackAvailable = OperandStack;
+    Before = Expansions;
+    Remaining = 2 * PAGE_SIZE;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NEST"), NULL, 0, &Result));
+    HOST_CHECK(Result.Kind == AmlInteger && Result.Number == UINT64_MAX);
+    HOST_CHECK(Expansions == Before + 1 && !Context.Depth && !Context.Frame);
+    Remaining = 2 * PAGE_SIZE;
+    ExpansionFailure = 1;
+    HOST_CHECK(!AmlEvaluate(&Context, AmlChild(Context.Root, "NEST"), NULL, 0, &Result));
+    HOST_CHECK(Expansions == Before + 2 && !Context.Depth && !Context.Frame);
     LbpReleaseAml();
     AmlFreeValues(&Tables);
     HOST_CHECK(!Tables.Bytes);

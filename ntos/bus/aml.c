@@ -4373,14 +4373,30 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
     }
 }
 
+typedef struct
+{
+    AML_FRAME *Frame;
+    AML_STREAM *Stream;
+    AML_VALUE *Value;
+} AML_OPERAND;
+
+static int
+AmlRunOperand(void *Parameter)
+{
+    AML_OPERAND *Operand = Parameter;
+    return AmlOperand(Operand->Frame, Operand->Stream, Operand->Value);
+}
+
 static int
 AmlTerm(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
 {
     const uint8_t *Start = Stream->At;
+    AML_OPERAND Operand = {Frame, Stream, Value};
     int Ok;
+
     if (!AmlEnter(Frame->Context))
         return 0;
-    Ok = AmlOperand(Frame, Stream, Value);
+    Ok = Frame->Context->RunBlock ? Frame->Context->RunBlock(AmlRunOperand, &Operand) : AmlOperand(Frame, Stream, Value);
     if (!Ok && !Frame->Context->Fault)
         Frame->Context->Fault = Start;
     --Frame->Context->Depth;
