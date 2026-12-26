@@ -108,13 +108,13 @@ TestFilePositionInformation(VOID)
 static VOID
 TestFileBasicInformationTimes(VOID)
 {
-    WCHAR TempPath[MAX_PATH], FileName[MAX_PATH], VolumeRoot[MAX_PATH];
+    WCHAR TempPath[MAX_PATH], FileName[MAX_PATH], FsName[32];
     HANDLE File;
     IO_STATUS_BLOCK IoStatus;
     FILE_BASIC_INFORMATION Basic, ReadBack;
     NTSTATUS Status;
     DWORD Length;
-    BOOLEAN IsFatLike = FALSE;
+    BOOLEAN IsFatLike = FALSE, IsNtfs = FALSE;
 
     Length = GetTempPathW(RTL_NUMBER_OF(TempPath), TempPath);
     if (!Length || Length >= RTL_NUMBER_OF(TempPath))
@@ -140,15 +140,13 @@ TestFileBasicInformationTimes(VOID)
        reject earlier timestamps with STATUS_INVALID_PARAMETER, while NTFS
        class volumes accept them. The expectation follows the volume type,
        matched against the Windows 11 exFAT baseline either way. */
-    if (GetVolumePathNameW(FileName, VolumeRoot, RTL_NUMBER_OF(VolumeRoot)))
+    if (GetVolumeInformationByHandleW(File, NULL, 0, NULL, NULL, NULL,
+                                      FsName, RTL_NUMBER_OF(FsName)))
     {
-        WCHAR FsName[32];
-        if (GetVolumeInformationW(VolumeRoot, NULL, 0, NULL, NULL, NULL, FsName, RTL_NUMBER_OF(FsName)))
-        {
-            IsFatLike = !wcscmp(FsName, L"exFAT") || !wcscmp(FsName, L"FAT") ||
-                        !wcscmp(FsName, L"FAT32") || !wcscmp(FsName, L"VFAT");
-            trace("volume fs: %ls\n", FsName);
-        }
+        IsFatLike = !_wcsicmp(FsName, L"exFAT") || !_wcsicmp(FsName, L"FAT") ||
+                    !_wcsicmp(FsName, L"FAT32") || !_wcsicmp(FsName, L"VFAT");
+        IsNtfs = !_wcsicmp(FsName, L"NTFS");
+        trace("volume fs: %ls\n", FsName);
     }
 
     /* A representable time round-trips on every file system. */
@@ -160,6 +158,8 @@ TestFileBasicInformationTimes(VOID)
     {
         Status = NtQueryInformationFile(File, &IoStatus, &ReadBack, sizeof(ReadBack), FileBasicInformation);
         ok_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            goto Cleanup;
         ok(ReadBack.LastWriteTime.QuadPart == Basic.LastWriteTime.QuadPart,
            "write time came back as %I64d, expected %I64d\n",
            ReadBack.LastWriteTime.QuadPart, Basic.LastWriteTime.QuadPart);
@@ -175,11 +175,19 @@ TestFileBasicInformationTimes(VOID)
     {
         Status = NtQueryInformationFile(File, &IoStatus, &ReadBack, sizeof(ReadBack), FileBasicInformation);
         ok_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            goto Cleanup;
         ok(ReadBack.LastWriteTime.QuadPart != -1,
            "-1 control marker was stored literally\n");
         ok(ReadBack.LastWriteTime.QuadPart == 132223104000000000LL,
            "write time moved to %I64d under the do-not-update marker\n",
            ReadBack.LastWriteTime.QuadPart);
+    }
+
+    if (!IsFatLike && !IsNtfs)
+    {
+        skip("No pre-1980 expectation for this volume\n");
+        goto Cleanup;
     }
 
     /* A pre-1980 timestamp cannot be represented in FAT-class formats. */
@@ -197,6 +205,7 @@ TestFileBasicInformationTimes(VOID)
            "pre-1980 write time on this volume: Status = %lx\n", Status);
     }
 
+Cleanup:
     CloseHandle(File);
 }
 
