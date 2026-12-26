@@ -1261,8 +1261,13 @@ static void export_string_data(WCHAR **buf, WCHAR *data, size_t size)
     size_t len = 0, line_len;
     WCHAR *str;
 
+#ifdef __LIBERNT__
+    /* export_registry_data() ends the data with zeros */
+    len = (size + 1) / sizeof(WCHAR);
+#else
     if (size)
         len = size / sizeof(WCHAR) - 1;
+#endif
     str = REGPROC_escape_string(data, len, &line_len);
     *buf = malloc((line_len + 3) * sizeof(WCHAR));
 #ifdef __LIBERNT__
@@ -1434,16 +1439,34 @@ static void export_registry_data(FILE *fp, HKEY key, WCHAR *path, BOOL unicode)
     export_key_name(fp, path, unicode);
 
     value_name = malloc(max_value_len * sizeof(WCHAR));
+#ifdef __LIBERNT__
+    data = malloc(max_data_bytes + 2 * sizeof(WCHAR));
+#else
     data = malloc(max_data_bytes);
+#endif
 
     i = 0;
     for (;;)
     {
         value_len = max_value_len;
+#ifdef __LIBERNT__
+        rc = RegEnumValueW(key, i, value_name, &value_len, NULL, NULL, NULL, &data_size);
+        if (rc == ERROR_SUCCESS && data_size <= max_data_bytes)
+        {
+            value_len = max_value_len;
+            rc = RegEnumValueW(key, i, value_name, &value_len, NULL, &type, data, &data_size);
+        }
+        else if (rc == ERROR_SUCCESS)
+            rc = ERROR_MORE_DATA;
+#else
         data_size = max_data_bytes;
         rc = RegEnumValueW(key, i, value_name, &value_len, NULL, &type, data, &data_size);
+#endif
         if (rc == ERROR_SUCCESS)
         {
+#ifdef __LIBERNT__
+            memset(data + data_size, 0, 2 * sizeof(WCHAR));
+#endif
             export_data(fp, value_name, value_len, type, data, data_size, unicode);
             i++;
         }
@@ -1452,7 +1475,11 @@ static void export_registry_data(FILE *fp, HKEY key, WCHAR *path, BOOL unicode)
             if (data_size > max_data_bytes)
             {
                 max_data_bytes = data_size;
+#ifdef __LIBERNT__
+                data = realloc(data, max_data_bytes + 2 * sizeof(WCHAR));
+#else
                 data = realloc(data, max_data_bytes);
+#endif
             }
             else
             {
