@@ -115,12 +115,49 @@ static HRESULT create_directory(const WCHAR *path)
     return hr;
 }
 
-static HRESULT write_xml_utf8(const WCHAR *name, DWORD disposition, const WCHAR *xmlW)
+#ifdef __LIBERNT__
+static HRESULT write_task_xml(HANDLE hfile, const WCHAR *xmlW)
 {
     static const char comment[] = "<!-- Task definition created by Wine -->\n";
-    HANDLE hfile;
+    HRESULT hr = S_OK;
+    const char *body;
     DWORD size;
     char *xml;
+
+    size = WideCharToMultiByte(CP_UTF8, 0, xmlW, -1, NULL, 0, NULL, NULL);
+    if (!(xml = malloc(size))) return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_UTF8, 0, xmlW, -1, xml, size, NULL, NULL);
+
+    /* skip XML declaration with UTF-16 specifier */
+    body = xml;
+    if (!memcmp(xml, "<?xml", 5))
+    {
+        const char *p = strchr(xml, '>');
+        if (p++)
+        {
+            while (isspace(*p)) p++;
+            body = p;
+        }
+    }
+
+    if (!WriteFile(hfile, bom_utf8, sizeof(bom_utf8), &size, NULL) ||
+        !WriteFile(hfile, comment, strlen(comment), &size, NULL) ||
+        !WriteFile(hfile, body, strlen(body), &size, NULL))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+
+    free(xml);
+    return hr;
+}
+
+#endif
+static HRESULT write_xml_utf8(const WCHAR *name, DWORD disposition, const WCHAR *xmlW)
+{
+    HANDLE hfile;
+#ifndef __LIBERNT__
+    static const char comment[] = "<!-- Task definition created by Wine -->\n";
+    DWORD size;
+    char *xml;
+#endif
     HRESULT hr = S_OK;
 
     hfile = CreateFileW(name, GENERIC_WRITE, 0, NULL, disposition, 0, 0);
@@ -132,6 +169,11 @@ static HRESULT write_xml_utf8(const WCHAR *name, DWORD disposition, const WCHAR 
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
+#ifdef __LIBERNT__
+    hr = write_task_xml(hfile, xmlW);
+    CloseHandle(hfile);
+    return hr;
+#else
     size = WideCharToMultiByte(CP_UTF8, 0, xmlW, -1, NULL, 0, NULL, NULL);
     xml = malloc(size);
     if (!xml)
@@ -171,6 +213,7 @@ failed:
     free(xml);
     CloseHandle(hfile);
     return hr;
+#endif
 }
 
 HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD flags, const WCHAR *sddl,
@@ -180,6 +223,10 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
     WCHAR *full_name, *relative_path;
     DWORD disposition;
     HRESULT hr;
+#ifdef __LIBERNT__
+    TASK_CALLER caller;
+    HANDLE file;
+#endif
 
     TRACE("%s,%s,%#lx,%s,%lu,%lu,%p,%p,%p\n", debugstr_w(path), debugstr_w(xml), flags,
           debugstr_w(sddl), task_logon_type, n_creds, creds, actual_path, xml_error_info);
@@ -190,10 +237,29 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
     /* FIXME: assume that validation is performed on the client side */
     if (flags & TASK_VALIDATE_ONLY) return S_OK;
 
+#ifdef __LIBERNT__
+    if (path && !TaskAccessIsPlainPath(path)) return E_INVALIDARG;
+    hr = TaskAccessGetCaller(&caller);
+    if (SUCCEEDED(hr)) hr = TaskExecCheckCaller(xml, &caller);
+    if (FAILED(hr))
+    {
+        TaskAccessFreeCaller(&caller);
+        return hr;
+    }
+#endif
+
     if (path)
     {
         full_name = get_full_name(path, &relative_path);
+#ifdef __LIBERNT__
+        if (!full_name)
+        {
+            TaskAccessFreeCaller(&caller);
+            return E_OUTOFMEMORY;
+        }
+#else
         if (!full_name) return E_OUTOFMEMORY;
+#endif
 
         if (wcschr(path, '\\') || wcschr(path, '/'))
         {
@@ -204,6 +270,9 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
             if (hr != S_OK && hr != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
             {
                 free(full_name);
+#ifdef __LIBERNT__
+                TaskAccessFreeCaller(&caller);
+#endif
                 return hr;
             }
             *p = '\\';
@@ -218,7 +287,15 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
         StringFromGUID2(&iid, uuid_str, 39);
 
         full_name = get_full_name(uuid_str, &relative_path);
+#ifdef __LIBERNT__
+        if (!full_name)
+        {
+            TaskAccessFreeCaller(&caller);
+            return E_OUTOFMEMORY;
+        }
+#else
         if (!full_name) return E_OUTOFMEMORY;
+#endif
         /* skip leading '\' */
         relative_path++;
     }
@@ -239,7 +316,28 @@ HRESULT __cdecl SchRpcRegisterTask(const WCHAR *path, const WCHAR *xml, DWORD fl
         break;
     }
 
+#ifdef __LIBERNT__
+    hr = disposition == OPEN_EXISTING ? HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)
+                                      : TaskAccessCreateFile(full_name, &file);
+    if (hr == S_OK)
+    {
+        hr = write_task_xml(file, xml);
+        if (hr == S_OK) hr = TaskAccessGrantHandle(&caller, file);
+        CloseHandle(file);
+    }
+    else if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) && disposition != CREATE_NEW)
+    {
+        hr = TaskAccessOpenFile(&caller, full_name, DELETE, &file);
+        if (hr == S_OK)
+        {
+            hr = write_task_xml(file, xml);
+            CloseHandle(file);
+        }
+    }
+    TaskAccessFreeCaller(&caller);
+#else
     hr = write_xml_utf8(full_name, disposition, xml);
+#endif
     if (hr == S_OK)
     {
         *actual_path = wcsdup(relative_path);
@@ -537,7 +635,12 @@ HRESULT __cdecl SchRpcRetrieveTask(const WCHAR *path, const WCHAR *languages, UL
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    hr = TaskAccessCheckPath(path, full_name, GENERIC_READ);
+    if (hr == S_OK) hr = read_xml(full_name, xml);
+#else
     hr = read_xml(full_name, xml);
+#endif
     if (hr != S_OK) *xml = NULL;
 
     free(full_name);
@@ -552,11 +655,24 @@ HRESULT __cdecl SchRpcCreateFolder(const WCHAR *path, const WCHAR *sddl, DWORD f
     TRACE("%s,%s,%#lx\n", debugstr_w(path), debugstr_w(sddl), flags);
 
     if (flags) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    if (!TaskAccessIsPlainPath(path)) return E_INVALIDARG;
+#endif
 
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
 
     hr = create_directory(full_name);
+#ifdef __LIBERNT__
+    if (hr == S_OK)
+    {
+        TASK_CALLER caller;
+
+        hr = TaskAccessGetCaller(&caller);
+        if (SUCCEEDED(hr)) hr = TaskAccessGrantFile(&caller, full_name);
+        TaskAccessFreeCaller(&caller);
+    }
+#endif
 
     free(full_name);
     return hr;
@@ -621,6 +737,9 @@ HRESULT __cdecl SchRpcEnumFolders(const WCHAR *path, DWORD flags, DWORD *start_i
     *names = NULL;
 
     if (flags & ~TASK_ENUM_HIDDEN) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    if (!TaskAccessIsPlainPath(path)) return E_INVALIDARG;
+#endif
 
     if (!n_requested) n_requested = ~0u;
 
@@ -729,6 +848,9 @@ HRESULT __cdecl SchRpcEnumTasks(const WCHAR *path, DWORD flags, DWORD *start_ind
     *names = NULL;
 
     if (flags & ~TASK_ENUM_HIDDEN) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    if (!TaskAccessIsPlainPath(path)) return E_INVALIDARG;
+#endif
 
     if (!n_requested) n_requested = ~0u;
 
@@ -899,6 +1021,9 @@ HRESULT __cdecl SchRpcRun(const WCHAR *path, DWORD n_args, const WCHAR **args, D
 {
     WCHAR *full_name, *xml = NULL;
     HRESULT hr;
+#ifdef __LIBERNT__
+    TASK_CALLER caller;
+#endif
 
     TRACE("%s,%lu,%p,%#lx,%#lx,%s,%p\n", debugstr_w(path), n_args, args, flags,
           session_id, debugstr_w(user), guid);
@@ -906,9 +1031,29 @@ HRESULT __cdecl SchRpcRun(const WCHAR *path, DWORD n_args, const WCHAR **args, D
     /* TODO: run as the account named by user (TASK_RUN_AS_SELF, TASK_RUN_USER_SID) */
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
+#ifdef __LIBERNT__
+    if (!TaskAccessIsPlainPath(path))
+    {
+        free(full_name);
+        return E_INVALIDARG;
+    }
+    hr = TaskAccessGetCaller(&caller);
+    if (hr == S_OK) hr = TaskAccessCheckFile(&caller, full_name, DELETE);
+    if (hr == S_OK) hr = TaskExecCheckSession(&caller, &flags, &session_id);
+    if (hr == S_OK) hr = read_xml(full_name, &xml);
+    if (hr == S_OK) hr = TaskExecCheckCaller(xml, &caller);
+    TaskAccessFreeCaller(&caller);
+    free(full_name);
+    if (hr != S_OK)
+    {
+        free(xml);
+        return hr;
+    }
+#else
     hr = read_xml(full_name, &xml);
     free(full_name);
     if (hr != S_OK) return hr;
+#endif
     hr = TaskExecRun(xml, n_args, args, flags, session_id, guid);
     free(xml);
     return hr;
@@ -928,6 +1073,15 @@ HRESULT __cdecl SchRpcDelete(const WCHAR *path, DWORD flags)
 
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
+
+#ifdef __LIBERNT__
+    hr = TaskAccessCheckPath(path, full_name, DELETE);
+    if (hr != S_OK)
+    {
+        free(full_name);
+        return hr;
+    }
+#endif
 
     if (!RemoveDirectoryW(full_name))
     {
@@ -971,7 +1125,12 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    hr = TaskAccessCheckPath(path, full_name, GENERIC_READ);
+    if (hr == S_OK) hr = read_xml(full_name, &xml);
+#else
     hr = read_xml(full_name, &xml);
+#endif
     free(full_name);
     if (hr != S_OK) return hr;
     hr = read_task_info_from_xml(xml, &info);
@@ -1006,7 +1165,8 @@ HRESULT __cdecl SchRpcEnableTask(const WCHAR *path, DWORD enabled)
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
 
-    hr = read_xml(full_name, &xml);
+    hr = TaskAccessCheckPath(path, full_name, DELETE);
+    if (hr == S_OK) hr = read_xml(full_name, &xml);
     if (hr != S_OK)
     {
         free(full_name);
