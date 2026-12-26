@@ -621,6 +621,43 @@ RtlpArm64UnwindFull(
     return NULL;
 }
 
+VOID KiArm64UserServiceEntry(VOID);
+VOID KiArm64PermVectorSyncLowerA64_Handler(VOID);
+VOID KiArm64PermVectorSyncLowerA32_Handler(VOID);
+VOID KiArm64PermVectorIrqLowerA64_Handler(VOID);
+VOID KiArm64PermVectorIrqLowerA32_Handler(VOID);
+VOID KiArm64PermVectorFiqLowerA64_Handler(VOID);
+VOID KiArm64PermVectorFiqLowerA32_Handler(VOID);
+VOID KiArm64PermVectorSErrorLowerA64_Handler(VOID);
+VOID KiArm64PermVectorSErrorLowerA32_Handler(VOID);
+
+static BOOLEAN
+RtlpArm64IsUserEntryRoutine(
+    _In_ ULONG64 Address)
+{
+    static VOID (*const Routines[])(VOID) =
+    {
+        KiArm64UserServiceEntry,
+        KiArm64PermVectorSyncLowerA64_Handler,
+        KiArm64PermVectorSyncLowerA32_Handler,
+        KiArm64PermVectorIrqLowerA64_Handler,
+        KiArm64PermVectorIrqLowerA32_Handler,
+        KiArm64PermVectorFiqLowerA64_Handler,
+        KiArm64PermVectorFiqLowerA32_Handler,
+        KiArm64PermVectorSErrorLowerA64_Handler,
+        KiArm64PermVectorSErrorLowerA32_Handler
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Routines); Index++)
+    {
+        if (Address == (ULONG64)(ULONG_PTR)Routines[Index])
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 PEXCEPTION_ROUTINE
 NTAPI
 RtlVirtualUnwind(
@@ -663,6 +700,12 @@ RtlVirtualUnwind(
 
     if (FinalPcFromLr)
         Context->Pc = Context->Lr;
+
+    if (FunctionEntry != NULL && RtlpArm64IsUserEntryRoutine(ImageBase + FunctionEntry->BeginAddress))
+    {
+        Context->Pc = 0;
+        Context->Lr = 0;
+    }
 
     *EstablisherFrame = Context->Sp;
 
