@@ -109,6 +109,9 @@ LiberNT brings modern hardware and platforms to the NT architecture.
 
 Release builds also include PowerPC images.
 
+The LoongArch64 port is under development; see [LOONGARCH64.md](LOONGARCH64.md)
+for its toolchain, build tools and reproduction steps.
+
 ---
 
 ## Getting Started
