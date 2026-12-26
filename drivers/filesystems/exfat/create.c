@@ -635,6 +635,14 @@ ExFatCreate(
             Status = STATUS_INSUFFICIENT_RESOURCES;
             goto Failure;
         }
+        /* TEMPORARY never reaches the disk — Windows keeps it in memory only — so the
+           creation carries it in the FCB, and the index insert below remembers it */
+        if (CreateInformation == FILE_CREATED)
+        {
+            Fcb->FileAttributes |= (CreateAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+        }
         Status = ExFatSetShareAccess(Fcb,
                                      Ccb,
                                      FileObject,

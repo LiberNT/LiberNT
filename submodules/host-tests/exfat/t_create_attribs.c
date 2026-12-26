@@ -223,6 +223,9 @@ int main(void)
             AM_RDO | AM_HID | AM_SYS | AM_ARC, TRUE);
     Run(FALSE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ARCHIVE, 0, FALSE);
     Run(FALSE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_ARCHIVE, 0, FALSE);
+    /* Windows 11 evidence: file-TEMP create-rb=0x120 — the bit never reaches the disk,
+       it rides the FCB and the directory index in memory */
+    Run(FALSE, FILE_ATTRIBUTE_TEMPORARY, FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_ARCHIVE, 0, FALSE);
 
     /* a directory takes the bits it is given, without archive */
     Run(TRUE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY, AM_RDO, TRUE);
