@@ -18,6 +18,7 @@ list(APPEND SOURCE
     devclass.c
     devinst.c
     devstate.c
+    devrecord.c
     ../cfgmgr32/devtext.c
     dialog.c
     dirid.c

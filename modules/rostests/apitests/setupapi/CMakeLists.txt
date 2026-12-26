@@ -10,6 +10,7 @@ list(APPEND SOURCE
     ClassInstallParams.c
     devclass.c
     DeviceBusText.c
+    DevicePropertySurvey.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceDisableScope.c

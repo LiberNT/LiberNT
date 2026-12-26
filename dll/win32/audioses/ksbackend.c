@@ -61,6 +61,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define REACTOS_RENDER_PACKET_COUNT 16
 /* A device that takes packets holds up to two periods and gives a packet back only when all of it is played */
 #define REACTOS_PACKET_QUEUE_PERIODS 4
+#define REACTOS_RT_START_TIME 200000
 
 struct reactos_render_packet
 {
@@ -128,7 +129,11 @@ struct audio_stream
     BOOL rt_client_writes;
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
+    BOOL rt_early_period;
+    INT64 rt_unanswered_ends;
+    BOOL rt_dma_moving;
     UINT32 rt_dma_offset;
+    UINT32 rt_fifo_bytes;
     struct reactos_wavert_signals rt_signals;
     DWORD rt_wait_ms;
     UINT64 rt_dma_qpc_100ns;
@@ -1013,10 +1018,22 @@ static void fill_rt_silence(const struct audio_stream *stream, BYTE *data, UINT3
                    stream->device_format.Format.wBitsPerSample == 8 ? 0x80 : 0);
 }
 
+static BOOL set_notification_event(struct audio_stream *stream, HANDLE event, ULONG id)
+{
+    KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY property;
+    DWORD returned;
+
+    ZeroMemory(&property, sizeof(property));
+    property.Property.Set = rt_audio_property_set;
+    property.Property.Id = id;
+    property.Property.Flags = KSPROPERTY_TYPE_GET;
+    property.NotificationEvent = event;
+    return ks_ioctl(stream->pin, IOCTL_KS_PROPERTY, &property, sizeof(property), NULL, 0, &returned);
+}
+
 static BOOL initialize_wavert(struct audio_stream *stream)
 {
     KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION property;
-    KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY event_property;
     KSPROPERTY packet_property;
     KSRTAUDIO_BUFFER buffer;
     UINT64 requested_size;
@@ -1058,18 +1075,14 @@ static BOOL initialize_wavert(struct audio_stream *stream)
     fill_rt_silence(stream, stream->rt_buffer, stream->rt_buffer_frames);
     MemoryBarrier();
 
-    stream->rt_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!stream->rt_event)
-        return FALSE;
-
-    ZeroMemory(&event_property, sizeof(event_property));
-    event_property.Property.Set = rt_audio_property_set;
-    event_property.Property.Id = KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT;
-    event_property.Property.Flags = KSPROPERTY_TYPE_GET;
-    event_property.NotificationEvent = stream->rt_event;
-    if (!ks_ioctl(stream->pin, IOCTL_KS_PROPERTY,
-                   &event_property, sizeof(event_property), NULL, 0, &returned))
-        return FALSE;
+    /* Some drivers take only one event, and stream_set_event gives them the client's */
+    if (!stream->rt_client_writes)
+    {
+        stream->rt_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!stream->rt_event ||
+            !set_notification_event(stream, stream->rt_event, KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT))
+            return FALSE;
+    }
 
     stream->rt_enabled = TRUE;
 
@@ -1100,19 +1113,10 @@ static BOOL initialize_wavert(struct audio_stream *stream)
 
 static void cleanup_wavert(struct audio_stream *stream)
 {
-    KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY property;
-    DWORD returned;
+    HANDLE event = stream->rt_client_writes ? stream->event : stream->rt_event;
 
-    if (stream->rt_enabled && stream->pin)
-    {
-        ZeroMemory(&property, sizeof(property));
-        property.Property.Set = rt_audio_property_set;
-        property.Property.Id = KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT;
-        property.Property.Flags = KSPROPERTY_TYPE_GET;
-        property.NotificationEvent = stream->rt_event;
-        ks_ioctl(stream->pin, IOCTL_KS_PROPERTY,
-                  &property, sizeof(property), NULL, 0, &returned);
-    }
+    if (stream->rt_enabled && stream->pin && event)
+        set_notification_event(stream, event, KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT);
 
     stream->rt_enabled = FALSE;
     stream->rt_packet_mode = FALSE;
@@ -1660,86 +1664,89 @@ static BYTE *rt_period_data(const struct audio_stream *stream, UINT32 period)
     return stream->rt_buffer + (SIZE_T)period * stream->rt_period_frames * stream->device_frame_size;
 }
 
-static void release_client_period(struct audio_stream *stream, UINT32 period)
-{
-    BOOL locked = stream->render_locked && stream->rt_locked_period == period;
-
-    if (!locked)
-    {
-        fill_rt_silence(stream, rt_period_data(stream, period), stream->rt_period_frames);
-        stream->rt_period_queued_frames[period] = 0;
-        MemoryBarrier();
-    }
-    stream->rt_write_period = period;
-    stream->rt_refill_ready = TRUE;
-    stream->padding = 0;
-    if (!locked && stream->event)
-        SetEvent(stream->event);
-}
-
-static BOOL advance_client_periods(struct audio_stream *stream, const KSAUDIO_POSITION *position,
-                                   enum reactos_wavert_wake wake, BOOL event_set)
+/* Finds what the device has played since the last call, and the half that is free for the client */
+static void update_client_position(struct audio_stream *stream)
 {
     UINT32 period_bytes = stream->rt_period_frames * stream->device_frame_size;
     UINT32 buffer_bytes = period_bytes * REACTOS_RT_NOTIFICATION_COUNT;
     UINT32 rate = stream->device_format.Format.nSamplesPerSec;
     UINT64 buffer_time = (UINT64)stream->rt_buffer_frames * 10000000 / rate;
-    UINT64 now = query_performance_time_100ns();
-    UINT64 moved_time, elapsed;
-    UINT32 cursor, fifo, lead, moved = 0, crossings, released, next;
+    UINT64 slack = buffer_time / 2;
+    KSAUDIO_POSITION position;
+    UINT64 now, elapsed, played;
+    UINT32 cursor, moved, crossings;
+    BOOL early;
 
-    if (position->PlayOffset >= buffer_bytes || position->WriteOffset >= buffer_bytes)
-        return FALSE;
+    if (!stream->started || !query_wavert_position(stream, &position))
+        return;
+    now = query_performance_time_100ns();
+    if (position.PlayOffset >= buffer_bytes || position.WriteOffset >= buffer_bytes)
+        return;
 
-    cursor = (UINT32)position->PlayOffset;
-    fifo = (UINT32)((position->WriteOffset + buffer_bytes - position->PlayOffset) % buffer_bytes);
-    /* A driver can signal a finished half while its cursors are still shortly before the end */
-    lead = max(fifo, period_bytes / 2 - 1);
+    cursor = (UINT32)position.PlayOffset;
+    stream->rt_fifo_bytes = (UINT32)((position.WriteOffset + buffer_bytes - position.PlayOffset) % buffer_bytes);
     if (!stream->rt_dma_qpc_100ns)
     {
         crossings = cursor / period_bytes != stream->rt_period_index;
     }
     else
     {
+        elapsed = now - stream->rt_dma_qpc_100ns;
         moved = (cursor + buffer_bytes - stream->rt_dma_offset) % buffer_bytes;
-        if (moved && (moved >= buffer_bytes - fifo ||
-                      (moved >= buffer_bytes - lead && now - stream->rt_dma_qpc_100ns < buffer_time / 2)))
+        played = (UINT64)(moved / stream->device_frame_size) * 10000000 / rate;
+        /* So far in so little time: the cursor went a little back */
+        if (played > elapsed + buffer_time / 2)
         {
             moved = 0;
+            played = 0;
             cursor = stream->rt_dma_offset;
         }
         crossings = (stream->rt_dma_offset % period_bytes + moved) / period_bytes;
-    }
-    next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
-    if (reactos_wavert_signal_finishes_half(&stream->rt_signals, wake, event_set, crossings,
-                                            (next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead))
-    {
-        moved += (next + buffer_bytes - cursor) % buffer_bytes;
-        cursor = next;
-        crossings = 1;
-    }
-    if (stream->rt_dma_qpc_100ns)
-    {
-        moved_time = (UINT64)(moved / stream->device_frame_size) * 10000000 / rate;
-        elapsed = now - stream->rt_dma_qpc_100ns;
-        if (elapsed > moved_time + buffer_time / 2)
-            crossings += REACTOS_RT_NOTIFICATION_COUNT *
-                         (UINT32)((elapsed - moved_time - buffer_time / 2 + buffer_time - 1) / buffer_time);
+        /* A device can need some time until it moves at all */
+        if (!stream->rt_dma_moving)
+            slack = max(slack, REACTOS_RT_START_TIME);
+        if (elapsed > played + slack)
+            crossings += REACTOS_RT_NOTIFICATION_COUNT * (UINT32)((elapsed - played - slack + buffer_time - 1) / buffer_time);
+        if (moved)
+            stream->rt_dma_moving = TRUE;
     }
     stream->rt_dma_offset = cursor;
     stream->rt_dma_qpc_100ns = now;
-    stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size, rate,
-                                                    cursor / period_bytes, position->PlayOffset);
-    if (!crossings)
-        return FALSE;
-
     stream->rt_period_index = cursor / period_bytes;
-    released = (stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT;
     stream->position += (UINT64)crossings * stream->rt_period_frames;
-    stream->completed_render_frames += stream->rt_period_queued_frames[released];
+    /* Each end of a half has one signal, so this tells which half a signal is for */
+    stream->rt_unanswered_ends += crossings;
+    stream->position_floor = max(stream->position_floor,
+                                 stream->position + cursor % period_bytes / stream->device_frame_size);
     stream->position_qpc_100ns = now;
-    release_client_period(stream, released);
-    return TRUE;
+    assert(stream->rt_period_index < REACTOS_RT_NOTIFICATION_COUNT);
+    if (!crossings)
+        return;
+
+    /* The client already has the half that a signal finished before the cursor left it */
+    early = stream->rt_early_period;
+    stream->rt_early_period = FALSE;
+    if (early && crossings == 1)
+        return;
+    /* What a late client did not write is heard again, as on Windows 11 */
+    stream->rt_write_period = (stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT;
+    stream->rt_refill_ready = TRUE;
+    stream->padding = 0;
+}
+
+/* A driver can signal a finished half while its cursors are still shortly before the end */
+static BOOL client_period_ends(const struct audio_stream *stream)
+{
+    UINT32 period_bytes = stream->rt_period_frames * stream->device_frame_size;
+
+    return stream->started && !stream->rt_early_period &&
+           period_bytes - stream->rt_dma_offset % period_bytes <= max(stream->rt_fifo_bytes, period_bytes / 2 - 1);
+}
+
+/* Returns TRUE if the driver had signalled the client since the client last waited */
+static BOOL take_client_signal(struct audio_stream *stream)
+{
+    return stream->event && WaitForSingleObject(stream->event, 0) == WAIT_OBJECT_0;
 }
 
 static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_wavert_wake wake)
@@ -1756,9 +1763,6 @@ static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_waver
 
     /* A signal that came since the wait returned */
     event_set = wake != REACTOS_WAVERT_WAKE_PRODUCER && WaitForSingleObject(stream->rt_event, 0) == WAIT_OBJECT_0;
-    if (stream->rt_client_writes)
-        return advance_client_periods(stream, &position, wake, event_set);
-
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
                                         stream->rt_period_index, wake, event_set, position.PlayOffset,
                                         position.WriteOffset, &stream->rt_signals, &progress))
@@ -1817,18 +1821,22 @@ static void prime_client_wavert_buffer(struct audio_stream *stream)
 {
     UINT32 next = (stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT;
 
-    if (stream->rt_write_period == stream->rt_period_index)
+    if (stream->rt_write_period == stream->rt_period_index && !stream->rt_early_period)
     {
         fill_rt_silence(stream, rt_period_data(stream, next), stream->rt_period_frames);
-        stream->rt_period_queued_frames[next] = 0;
         MemoryBarrier();
         stream->rt_write_period = next;
         stream->rt_refill_ready = TRUE;
         stream->padding = 0;
     }
     stream->rt_dma_qpc_100ns = 0;
-    if (stream->rt_refill_ready && stream->event)
+    stream->rt_dma_moving = FALSE;
+    ResetEvent(stream->event);
+    if (stream->rt_refill_ready)
+    {
+        stream->rt_unanswered_ends = stream->rt_early_period ? -1 : 1;
         SetEvent(stream->event);
+    }
 }
 
 static BOOL set_wavert_write_packet(struct audio_stream *stream,
@@ -2207,6 +2215,15 @@ static HRESULT start_physical_stream(struct audio_stream *stream)
             return hr;
         }
 
+        /* The driver signals the client itself, and the client's calls ask the device for the position */
+        if (stream->rt_client_writes)
+        {
+            EnterCriticalSection(&stream->lock);
+            update_client_position(stream);
+            LeaveCriticalSection(&stream->lock);
+            return S_OK;
+        }
+
         stream->position_qpc_100ns = query_performance_time_100ns();
         stream->timer_thread = CreateThread(NULL, 0, reactos_timer_thread,
                                             stream, 0, NULL);
@@ -2219,7 +2236,7 @@ static HRESULT start_physical_stream(struct audio_stream *stream)
             return E_FAIL;
         }
         SetThreadPriority(stream->timer_thread, THREAD_PRIORITY_TIME_CRITICAL);
-        if (stream->event && stream->flow != eCapture && !stream->rt_client_writes)
+        if (stream->event && stream->flow != eCapture)
             SetEvent(stream->event);
         return S_OK;
     }
@@ -2263,6 +2280,8 @@ static HRESULT stop_physical_stream(struct audio_stream *stream)
         LeaveCriticalSection(&stream->lock);
         return S_FALSE;
     }
+    if (stream->rt_client_writes)
+        update_client_position(stream);
     stream->started = FALSE;
     LeaveCriticalSection(&stream->lock);
 
@@ -2958,6 +2977,7 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
             if (FAILED(hr))
                 return hr;
         }
+        stream->rt_client_writes = exclusive_event && flow == eRender;
         if (FAILED(hr = open_stream_pin(stream)))
             return hr == E_ACCESSDENIED ? AUDCLNT_E_ENDPOINT_CREATE_FAILED : hr;
     }
@@ -2973,7 +2993,6 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
         }
         if (flow == eRender)
         {
-            stream->rt_client_writes = TRUE;
             stream->rt_write_period = 0;
             stream->rt_refill_ready = TRUE;
         }
@@ -3215,7 +3234,13 @@ HRESULT stream_reset(struct audio_stream *stream)
     ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_write_period = 0;
     if (stream->rt_client_writes)
+    {
+        stream->rt_early_period = FALSE;
+        stream->rt_unanswered_ends = 0;
+        stream->rt_dma_offset = 0;
+        stream->position_floor = 0;
         stream->rt_refill_ready = TRUE;
+    }
     ZeroMemory(stream->rt_period_queued_frames, sizeof(stream->rt_period_queued_frames));
     if (stream->rt_buffer)
     {
@@ -3235,6 +3260,7 @@ HRESULT stream_reset(struct audio_stream *stream)
 
 HRESULT stream_get_render_buffer(struct audio_stream *stream, UINT32 frames, BYTE **data)
 {
+    BOOL signalled;
     UINT32 padding;
     HRESULT hr;
 
@@ -3276,11 +3302,25 @@ HRESULT stream_get_render_buffer(struct audio_stream *stream, UINT32 frames, BYT
             LeaveCriticalSection(&stream->lock);
             return AUDCLNT_E_BUFFER_SIZE_ERROR;
         }
-        if (!stream->rt_refill_ready)
+        signalled = take_client_signal(stream);
+        update_client_position(stream);
+        if (stream->rt_refill_ready)
         {
-            LeaveCriticalSection(&stream->lock);
-            return AUDCLNT_E_BUFFER_TOO_LARGE;
+            /* The client waited for the signal of this half, so another one is for the half that is about to end */
+            if (signalled && stream->rt_unanswered_ends <= 1 && client_period_ends(stream))
+                SetEvent(stream->event);
+            stream->rt_unanswered_ends = stream->rt_early_period ? -1 : 0;
         }
+        else if (client_period_ends(stream))
+        {
+            stream->rt_write_period = stream->rt_period_index;
+            stream->rt_early_period = TRUE;
+            stream->rt_refill_ready = TRUE;
+            stream->padding = 0;
+            stream->rt_unanswered_ends = -1;
+        }
+        assert(!stream->started || stream->rt_unanswered_ends == (stream->rt_early_period ? -1 : 0));
+        assert(!stream->started || (stream->rt_write_period == stream->rt_period_index) == (stream->rt_early_period != FALSE));
         stream->render_locked = TRUE;
         stream->render_locked_frames = frames;
         stream->rt_locked_period = stream->rt_write_period;
@@ -3468,6 +3508,7 @@ HRESULT stream_release_render_buffer(struct audio_stream *stream, UINT32 frames,
     if (stream->rt_client_writes)
     {
         BYTE *data = rt_period_data(stream, stream->rt_locked_period);
+        BOOL signalled;
 
         stream->render_locked = FALSE;
         stream->render_locked_frames = 0;
@@ -3480,18 +3521,24 @@ HRESULT stream_release_render_buffer(struct audio_stream *stream, UINT32 frames,
             fill_rt_silence(stream, data, frames);
         fill_rt_silence(stream, data + (SIZE_T)frames * stream->device_frame_size,
                         stream->rt_period_frames - frames);
-        if (frames)
+        MemoryBarrier();
+        signalled = take_client_signal(stream);
+        update_client_position(stream);
+        if (stream->rt_locked_period != stream->rt_write_period)
         {
-            stream->rt_period_queued_frames[stream->rt_locked_period] = frames;
-            if (stream->rt_locked_period == stream->rt_write_period)
-            {
-                stream->rt_refill_ready = FALSE;
-                stream->padding = stream->buffer_frames;
-                if (stream->event)
-                    ResetEvent(stream->event);
-            }
-            MemoryBarrier();
+            stream->rt_unanswered_ends = 1;
         }
+        else if (frames)
+        {
+            stream->rt_refill_ready = FALSE;
+            stream->padding = stream->buffer_frames;
+            /* Any other signal is left over from this half and would wake the client too soon */
+            signalled = signalled && !stream->rt_unanswered_ends && client_period_ends(stream);
+            if (!stream->rt_early_period)
+                stream->rt_unanswered_ends = 0;
+        }
+        if (signalled)
+            SetEvent(stream->event);
         LeaveCriticalSection(&stream->lock);
         return S_OK;
     }
@@ -4029,7 +4076,7 @@ static void reactos_render_rt_timer_loop(struct audio_stream *stream)
             if (stream->rt_wait_ms)
                 wait_ms = stream->rt_wait_ms;
             LeaveCriticalSection(&stream->lock);
-            if (advanced && stream->event && !stream->rt_client_writes)
+            if (advanced && stream->event)
                 SetEvent(stream->event);
             continue;
         }
@@ -4253,6 +4300,8 @@ HRESULT stream_get_padding(struct audio_stream *stream, UINT32 *frames)
     if (stream->shared_render)
         return shared_render_client_padding(stream, frames);
     EnterCriticalSection(&stream->lock);
+    if (stream->rt_client_writes)
+        update_client_position(stream);
     *frames = stream->padding;
     LeaveCriticalSection(&stream->lock);
     return S_OK;
@@ -4329,7 +4378,9 @@ HRESULT stream_get_position(struct audio_stream *stream, UINT64 *position, UINT6
     else if (stream->rt_enabled)
     {
         EnterCriticalSection(&stream->lock);
-        *position = stream->position;
+        if (stream->rt_client_writes)
+            update_client_position(stream);
+        *position = stream->rt_client_writes ? stream->position_floor : stream->position;
         if (stream->flow == eRender && !stream->rt_client_writes && *position > stream->render_client_frames)
             *position = stream->render_client_frames;
         if (time)
@@ -4352,6 +4403,7 @@ HRESULT stream_get_position(struct audio_stream *stream, UINT64 *position, UINT6
 HRESULT stream_set_event(struct audio_stream *stream, HANDLE event)
 {
     HANDLE own;
+    HRESULT hr;
 
     if (!stream->event_callback)
         return AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
@@ -4359,6 +4411,13 @@ HRESULT stream_set_event(struct audio_stream *stream, HANDLE event)
         return E_UNEXPECTED;
     if (!DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &own, 0, FALSE, DUPLICATE_SAME_ACCESS))
         return last_error_hresult();
+    if (stream->rt_client_writes &&
+        !set_notification_event(stream, own, KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT))
+    {
+        hr = last_error_hresult();
+        CloseHandle(own);
+        return hr;
+    }
     stream->event = own;
     stream->owns_event = TRUE;
     return S_OK;

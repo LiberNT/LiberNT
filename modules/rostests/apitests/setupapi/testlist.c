@@ -13,12 +13,16 @@ extern void func_CopyFilesRenameList(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceBusText(void);
+extern void func_DevicePropertySurvey(void);
+extern void func_AbsentDeviceProperty(void);
+extern void func_DeviceNumaProperty(void);
 extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceDisableScope(void);
 extern void func_DeviceExtension(void);
 extern void func_DeviceInterfaceAlias(void);
 extern void func_DeviceSecurityAlias(void);
+extern void func_DeviceSecurityString(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
@@ -103,12 +107,16 @@ const struct test winetest_testlist[] =
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
     { "DeviceBusText", func_DeviceBusText },
+    { "DevicePropertySurvey", func_DevicePropertySurvey },
+    { "AbsentDeviceProperty", func_AbsentDeviceProperty },
+    { "DeviceNumaProperty", func_DeviceNumaProperty },
     { "DeviceClassName", func_DeviceClassName },
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceDisableScope", func_DeviceDisableScope },
     { "DeviceExtension", func_DeviceExtension },
     { "DeviceInterfaceAlias", func_DeviceInterfaceAlias },
     { "DeviceSecurityAlias", func_DeviceSecurityAlias },
+    { "DeviceSecurityString", func_DeviceSecurityString },
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },

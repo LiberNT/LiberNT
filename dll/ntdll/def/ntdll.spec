@@ -1580,6 +1580,7 @@
 @ stdcall ZwAdjustGroupsToken(long long long long long long)
 @ stdcall ZwAdjustPrivilegesToken(long long long long long long)
 @ stdcall ZwAlertResumeThread(long ptr)
+@ stdcall -version=0xA00+ ZwAlertMultipleThreadByThreadId(ptr long ptr ptr)
 @ stdcall ZwAlertThread(long)
 @ stdcall ZwAlertThreadByThreadId(long)
 @ stdcall ZwAllocateLocallyUniqueId(ptr)

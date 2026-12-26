@@ -585,12 +585,23 @@ PiSetDevNodeProblem(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ UINT32 Problem)
 {
+    PiSetDevNodeProblemStatus(DeviceNode, Problem, STATUS_SUCCESS);
+}
+
+VOID
+PiSetDevNodeProblemStatus(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UINT32 Problem,
+    _In_ NTSTATUS Status)
+{
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
+    ASSERT(Status == STATUS_SUCCESS || !NT_SUCCESS(Status));
     DeviceNode->Flags |= DNF_HAS_PROBLEM;
     DeviceNode->Problem = Problem;
+    DeviceNode->ProblemStatus = Status;
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
@@ -605,6 +616,7 @@ PiClearDevNodeProblem(
 
     DeviceNode->Flags &= ~DNF_HAS_PROBLEM;
     DeviceNode->Problem = 0;
+    DeviceNode->ProblemStatus = STATUS_SUCCESS;
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
