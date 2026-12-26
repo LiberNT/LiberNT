@@ -656,13 +656,18 @@ enum
     TASK_PLACES_WINDOW = 2
 };
 
+#include "host/tasklabels.h"
+
 class CTaskSwitchWnd :
     public CComCoClass<CTaskSwitchWnd>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public CWindowImpl < CTaskSwitchWnd, CWindow, CControlWinTraits >,
     public IOleWindow,
-    public IDropTarget
+    public IDropTarget,
+    public CTaskLabels<CTaskSwitchWnd>
 {
+    friend class CTaskLabels<CTaskSwitchWnd>;
+
     CTaskToolbar m_TaskBar;
 
     CComPtr<ITrayWindow> m_Tray;
@@ -999,11 +1004,11 @@ public:
     INT UpdateTaskGroupButton(IN PTASK_GROUP TaskGroup)
     {
         TBBUTTONINFO tbbi;
-        WCHAR szText[2];
+        WCHAR szText[255];
 
         ASSERT(TaskGroup->Index >= 0);
 
-        szText[0] = 0;
+        GetTaskGroupLabel(TaskGroup, szText, _countof(szText));
 
         tbbi.cbSize = sizeof(tbbi);
         tbbi.dwMask = TBIF_BYINDEX | TBIF_STATE | TBIF_TEXT | TBIF_IMAGE;
@@ -1905,13 +1910,11 @@ public:
     {
         PTASK_ITEM TaskItem, LastItem;
         TBBUTTON tbBtn = { 0 };
-        WCHAR szText[2];
+        WCHAR szText[255];
         INT iIndex = -1;
 
         if (TaskGroup->IsCollapsed)
             return;
-
-        szText[0] = 0;
 
         m_TaskBar.BeginUpdate();
 
@@ -1946,6 +1949,7 @@ public:
         TaskGroup->IsCollapsed = TRUE;
 
         ReplaceGroupIcon(TaskGroup);
+        GetTaskGroupLabel(TaskGroup, szText, _countof(szText));
 
         tbBtn.iBitmap = TaskGroup->IconIndex;
         tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -2012,9 +2016,7 @@ public:
             tbBtn.iBitmap = TaskItem->IconIndex;
             tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
             tbBtn.fsStyle = BTNS_CHECK | BTNS_NOPREFIX | BTNS_SHOWTEXT;
-            windowText[0] = 0;
-            if (!m_IsGroupingEnabled)
-                GetWndTextFromTaskItem(TaskItem, windowText, _countof(windowText));
+            GetTaskItemLabel(TaskItem, windowText, _countof(windowText));
             tbBtn.iString = (DWORD_PTR)windowText;
             tbBtn.idCommand = iInsert;
 
@@ -2077,11 +2079,10 @@ public:
             PTASK_ITEM item = &m_TaskItems[i];
             if (item->Index < 0)
                 continue;
-            text[0] = 0;
-            if (!m_IsGroupingEnabled)
-                GetWndTextFromTaskItem(item, text, _countof(text));
+            GetTaskItemLabel(item, text, _countof(text));
             m_TaskBar.SetButtonInfo(item->Index, &info);
         }
+        RefreshGroupLabels();
     }
 
     BOOL IsModernTaskbar()
@@ -2251,15 +2252,8 @@ public:
             tbbi.fsState |= TBSTATE_WRAP;
         }
 
-        if (m_IsGroupingEnabled)
-        {
-            windowText[0] = 0;
-            tbbi.pszText = windowText;
-        }
-        else if (GetWndTextFromTaskItem(TaskItem, windowText, _countof(windowText)) > 0)
-        {
-            tbbi.pszText = windowText;
-        }
+        GetTaskItemLabel(TaskItem, windowText, _countof(windowText));
+        tbbi.pszText = windowText;
 
         icon = GetWndIcon(TaskItem->hWnd);
         if (!icon)
@@ -2446,15 +2440,8 @@ public:
         tbBtn.fsStyle = BTNS_CHECK | BTNS_NOPREFIX | BTNS_SHOWTEXT;
         tbBtn.dwData = TaskItem->Index;
 
-        if (m_IsGroupingEnabled)
-        {
-            windowText[0] = 0;
-            tbBtn.iString = (DWORD_PTR) windowText;
-        }
-        else if (GetWndTextFromTaskItem(TaskItem, windowText, _countof(windowText)) > 0)
-        {
-            tbBtn.iString = (DWORD_PTR) windowText;
-        }
+        GetTaskItemLabel(TaskItem, windowText, _countof(windowText));
+        tbBtn.iString = (DWORD_PTR) windowText;
 
         /* Find out where to insert the new button */
         iIndex = CalculateTaskItemNewButtonIndex(TaskItem);
@@ -3009,6 +2996,7 @@ public:
                 if (!m_IsDestroying)
                 {
                     AddTaskItemButton(TaskItem);
+                    ApplyGrouping();
                 }
             }
         }
@@ -3066,6 +3054,7 @@ public:
         {
             TRACE("Delete window 0x%p on button %d\n", hWnd, TaskItem->Index);
             DeleteTaskItem(TaskItem);
+            ApplyGrouping();
             return TRUE;
         }
         //else
@@ -3151,6 +3140,8 @@ public:
         {
             RegroupTaskItemByAppId(TaskItem);
             RedrawTaskItem(TaskItem);
+            if (!ApplyGrouping() && LabelledTaskButtons())
+                UpdateButtonsSize(FALSE);
             return TRUE;
         }
 
@@ -3167,6 +3158,8 @@ public:
         if (m_ButtonCount <= 0)
             return 0;
         m_TaskBar.GetMetrics(&tbm);
+        if (LabelledTaskButtons())
+            return LabelledButtonsWidth(tbm.cxButtonSpacing);
         if (Cell)
             return m_ButtonCount * uiMax + (m_ButtonCount - 1) * DockGap(Cell) + MulDiv(4, LOWORD(Cell), 48);
         return m_ButtonCount * uiMax + (m_ButtonCount - 1) * tbm.cxButtonSpacing;
@@ -3300,6 +3293,10 @@ public:
 
                 m_ButtonSize.cx = NewBtnSize;
 
+                CAtlArray<INT> LabelWidths;
+                if (Horizontal && FitLabelledButtons(LabelWidths, rcClient.right, cxButtonSpacing, uiMin, NewBtnSize))
+                    uiBtnsPerLine = m_ButtonCount;
+
                 m_ButtonsPerLine = uiBtnsPerLine;
 
                 for (ui = 0; ui != m_ButtonCount; ui++)
@@ -3307,7 +3304,7 @@ public:
                     TBBUTTONINFOW tbbi = { 0 };
                     tbbi.cbSize = sizeof(tbbi);
                     tbbi.dwMask = TBIF_BYINDEX | TBIF_SIZE | TBIF_STATE;
-                    tbbi.cx = (INT) NewBtnSize;
+                    tbbi.cx = LabelWidths.GetCount() ? LabelWidths[ui] : (INT) NewBtnSize;
                     tbbi.fsState = TBSTATE_ENABLED;
 
                     /* Check if we're updating a button that is the last one in the
@@ -3395,8 +3392,9 @@ public:
         m_HoverIndex = -1;
         TaskPreview_Hide();
 
-        m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+        m_IsGroupingEnabled = WantGrouping();
         UpdateTaskGroupLayout();
+        RefreshTaskButtonLabels();
 
         m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
         UpdateButtonsSize(FALSE);
@@ -4561,6 +4559,9 @@ public:
             DeleteObject(hbrFace);
         }
 
+        WCHAR szLabel[255];
+        GetDrawnLabel((INT)nmtbcd->nmcd.dwItemSpec, szLabel, _countof(szLabel));
+
         if (IconIndex >= 0 && m_ImageList)
         {
             INT cx = 0, cy = 0, x, y;
@@ -4570,10 +4571,12 @@ public:
                 cx = GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON);
                 cy = GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON);
             }
-            x = rcFace.left + ((rcFace.right - rcFace.left) - cx) / 2;
+            x = szLabel[0] ? rcFace.left + LabelPadding() :
+                             rcFace.left + ((rcFace.right - rcFace.left) - cx) / 2;
             y = rcFace.top + ((rcFace.bottom - rcFace.top) - cy) / 2;
             ImageList_Draw(m_ImageList, IconIndex, hdc, x, y, ILD_TRANSPARENT);
         }
+        DrawTaskLabel(hdc, &rcFace, szLabel);
         if (bPlasma && DockCell())
             DrawPlasmaRunning(hdc, &rcFace, nLayers);
 
@@ -4930,7 +4933,7 @@ public:
 
         szClient.cx = LOWORD(lParam);
         szClient.cy = HIWORD(lParam);
-        if (m_TaskBar.m_hWnd != NULL)
+        if (m_TaskBar.m_hWnd != NULL && !ApplyGrouping())
             UpdateButtonsSize(FALSE);
         return TRUE;
     }
@@ -4982,12 +4985,7 @@ public:
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
         BOOL bSettingsChanged = !newSettings;
         BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
-
-        if (newSettings && newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
-        {
-            bSettingsChanged = TRUE;
-            g_TaskbarSettings.bGroupButtons = newSettings->bGroupButtons;
-        }
+        BOOL bLabelsChanged = !newSettings;
 
         if (newSettings && newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
         {
@@ -4995,13 +4993,16 @@ public:
             g_TaskbarSettings.bSmallIcons = newSettings->bSmallIcons;
         }
 
+        if (newSettings && TakeGlomLevel(newSettings))
+            bSettingsChanged = bLabelsChanged = TRUE;
+
         if (bSettingsChanged && !DeferWhileAskingForIcon(uMsg, 0, 0))
         {
-            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+            m_IsGroupingEnabled = WantGrouping();
             UpdateTaskGroupLayout();
             /* Refresh each task item view */
             RefreshWindowList();
-            if (bWasGroupingEnabled != m_IsGroupingEnabled)
+            if (bLabelsChanged || bWasGroupingEnabled != m_IsGroupingEnabled)
                 RefreshTaskButtonLabels();
             UpdateButtonsSize(FALSE);
         }
@@ -5214,7 +5215,8 @@ public:
     {
         m_Tray = tray;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
-        m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
+        TakeGlomLevel(&g_TaskbarSettings);
+        m_IsGroupingEnabled = WantGrouping();
         Create(hWndParent, 0, szRunningApps, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_TABSTOP);
         if (!m_hWnd)
             return E_FAIL;

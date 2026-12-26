@@ -6626,6 +6626,11 @@ HandleTrayContextMenu:
         /* Propagate the new settings to the children */
         ::SendMessageW(m_TaskSwitch, uMsg, wParam, lParam);
         ::SendMessageW(m_TrayNotify, uMsg, wParam, lParam);
+        for (UINT i = 0; i < m_SecondaryTrayCount; ++i)
+        {
+            ASSERT(m_SecondaryTrays[i] != NULL);
+            m_SecondaryTrays[i]->SendMessageW(uMsg, wParam, lParam);
+        }
 
         /* Toggle autohide */
         SetAutoHideState(newSettings->sr.AutoHide);

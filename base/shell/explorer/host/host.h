@@ -50,10 +50,18 @@ typedef struct _TASKBAR_PLACEMENT
 
 C_ASSERT(sizeof(TASKBAR_PLACEMENT) == 40);
 
+enum
+{
+    TASKBAR_GLOM_ALWAYS = 0,
+    TASKBAR_GLOM_WHEN_FULL = 1,
+    TASKBAR_GLOM_NEVER = 2
+};
+
 struct TaskbarSettings
 {
     BOOL bLock;
-    BOOL bGroupButtons;
+    DWORD dwGlomLevel;
+    DWORD dwMMGlomLevel;
     BOOL bShowSeconds;
     BOOL bPreferDate;
     BOOL bHideInactiveIcons;

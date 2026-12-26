@@ -24,6 +24,25 @@ ReadPreference(LPCWSTR Key, LPCWSTR Name, BOOL Fallback)
     return Data != 0;
 }
 
+static DWORD
+ReadGlomLevel(LPCWSTR Name)
+{
+    DWORD Data, Size = sizeof(Data);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Name, RRF_RT_REG_DWORD, NULL, &Data, &Size) == ERROR_SUCCESS &&
+        Data <= TASKBAR_GLOM_NEVER)
+    {
+        return Data;
+    }
+    Size = sizeof(Data);
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &Data, &Size) ==
+        ERROR_SUCCESS)
+    {
+        return Data ? TASKBAR_GLOM_ALWAYS : TASKBAR_GLOM_NEVER;
+    }
+    return TASKBAR_GLOM_ALWAYS;
+}
+
 static VOID
 DefaultPlacement(TASKBAR_PLACEMENT *Placement)
 {
@@ -42,7 +61,8 @@ TaskbarSettings::Load()
     bLock = TRUE;
     bPreferDate = FALSE;
     eCompactTrayIcons = TIM_Default;
-    bGroupButtons = ReadPreference(ADVANCED_KEY, L"TaskbarGlomming", FALSE);
+    dwGlomLevel = ReadGlomLevel(L"TaskbarGlomLevel");
+    dwMMGlomLevel = ReadGlomLevel(L"MMTaskbarGlomLevel");
     bSmallIcons = ReadPreference(ADVANCED_KEY, L"TaskbarSmallIcons", TRUE);
     bShowSeconds = ReadPreference(ADVANCED_KEY, L"ShowSeconds", FALSE);
     bShowDesktopButton = ReadPreference(ADVANCED_KEY, L"TaskbarSd", TRUE);
