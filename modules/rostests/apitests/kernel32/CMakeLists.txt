@@ -385,6 +385,7 @@ list(APPEND SOURCE
     ThreadPreferredUILanguages.c
     LocaleDisplayName.c
     ProcessPowerThrottling.c
+    ProfileWait.c
     TimerPeriodRequests.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
