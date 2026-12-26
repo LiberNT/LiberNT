@@ -123,7 +123,7 @@ static uint8_t LeaseContext[56 + 32];
 static BOOL Keeps;
 static struct { uint64_t Id, Volatile; UCHAR Guid[16], LeaseKey[16]; struct smb2_context *On; BOOL Used, Durable; LONG Locks; } Kept[32];
 static ULONG Claims, Refused, OldFiles, Stopped;
-static ULONG LockRequests;
+static ULONG LockRequests, ClosesBeforeLock;
 static struct smb2_pdu Locking;         /* the last LOCK */
 
 /* the reply to a CREATE that a link stops, and to a control request */
@@ -985,6 +985,7 @@ struct smb2_pdu *smb2_cmd_lock_async(struct smb2_context *Ctx, struct smb2_lock_
     New->LockCount = Request->lock_count;
     memcpy(New->Locks, Request->locks, Request->lock_count * sizeof(New->Locks[0]));
     LockRequests++;
+    ClosesBeforeLock = Sent[Close];
     Locking = *New;
     return New;
 }
@@ -3281,6 +3282,37 @@ static void TestLockWaits(void)
     Stop();
 }
 
+/* A Samba server tells nobody who waits for a range that its owner has closed a file without a lease */
+static void TestLockedClose(void)
+{
+    ULONG i;
+
+    Start();
+    HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 200, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 200, 16, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+    LockRequests = 0;
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(LockRequests == 1 && ClosesBeforeLock == 0 && Sent[Close] == 1, "%u requests for locks, %u closes before", LockRequests, ClosesBeforeLock);
+    HOST_CHECK(Locking.LockCount == 1 && Locking.Locks[0].offset == 100 && Locking.Locks[0].length == 16 &&
+               Locking.Locks[0].flags == SMB2_LOCK_FLAG_UNLOCK);
+
+    /* one without locks, and one with more than a request takes */
+    LockRequests = 0;
+    HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && LockRequests == 0);
+    HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS);
+    for (i = 0; i < SMBC_LOCKS_HERE + 1; i++)
+        HOST_CHECK(LockAs(First, 100 * i, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    LockRequests = 0;
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(LockRequests == 2 && Locking.LockCount == 1, "%u requests, %u in the last", LockRequests, Locking.LockCount);
+    HOST_CHECK(Locking.Locks[0].offset == 0);
+    Stop();
+
+}
+
 static VOID OpenMeanwhile(VOID) { ReadAndClose("meanwhile"); }
 
 static void TestHeldEnd(void)
@@ -5282,6 +5314,7 @@ int main(void)
     TestHeldEnd();
     TestLocks();
     TestLockWaits();
+    TestLockedClose();
     TestLockedWrites();
     TestNames();
     TestNamesWatched();

@@ -36,6 +36,30 @@ SmbcLocksSend(PSMBC_OPEN Open, DWORD TimeoutMs)
     return Status == SMBC_STATUS_SUCCESS ? SmbcConnectionSelect(Open) : Status;
 }
 
+/* The file is about to be closed, which gives its locks back. A Samba server tells nobody who waits for one of them, unless
+ * the file had a lease. The answers are not waited for. */
+VOID
+SmbcLocksReturn(PSMBC_OPEN Open)
+{
+    SMB2_LOCK_ELEMENT Elements[SMBC_LOCKS_HERE];
+    struct smb2_lock_request Request = { 0 };
+    PSMBC_CB Cb;
+
+    assert(Open->Closing);
+    if (!Open->Session->Connected || smb2_select_tree_id(Open->Session->Ctx, Open->TreeId) != 0)
+        return;
+    Request.locks = (struct smb2_lock_element *)Elements;
+    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+    while ((Request.lock_count = (uint16_t)SmbcOpenLocksGive(Open, Elements)) != 0)
+    {
+        Cb = calloc(1, sizeof(*Cb));
+        if (Cb == NULL)
+            return;
+        Cb->Owned = TRUE;
+        SmbcConnectionLeave(Open->Session, smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, Cb), Cb);
+    }
+}
+
 /* The caller is about to open the file once more. The server gives both opens one lease, and does not say when the locks of
  * one matter to the other. */
 NTSTATUS

@@ -469,7 +469,10 @@ SmbcCloseOnServer(PSMBC_OPEN Open, PSMBC_ENDING Ending, DWORD TimeoutMs)
     {
         SmbcConnectionAwake(Open->Session, TimeoutMs);
         if (Open->Generation == Open->Session->Generation)
+        {
+            SmbcLocksReturn(Open);
             SmbcCloseLeased(Open->Session, Open->TreeId, Open->FileId, Ending, TimeoutMs);
+        }
         if (Open->Durable && Open->Generation != Open->Session->Generation)
             SmbcLostAdd(Open, TimeoutMs);
     }

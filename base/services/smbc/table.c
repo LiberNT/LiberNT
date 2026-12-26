@@ -458,6 +458,33 @@ SmbcOpenLocksHere(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Coun
     return Here;
 }
 
+/* the caller closes this open: up to SMBC_LOCKS_HERE of its locks that the server has, which are no longer listed */
+ULONG
+SmbcOpenLocksGive(PSMBC_OPEN Open, SMB2_LOCK_ELEMENT *Elements)
+{
+    PSMBC_LOCK Lock, *Link = &Open->Locks;
+    ULONG Count = 0;
+
+    EnterCriticalSection(&g_TablesLock);
+    while (*Link != NULL && Count < SMBC_LOCKS_HERE)
+    {
+        Lock = *Link;
+        if (!Lock->There)
+        {
+            Link = &Lock->Next;
+            continue;
+        }
+        Elements[Count].Offset = Lock->Offset;
+        Elements[Count].Length = Lock->Length;
+        Elements[Count].Flags = SMB2_LOCK_FLAG_UNLOCK;
+        Elements[Count++].Reserved = 0;
+        *Link = Lock->Next;
+        free(Lock);
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    return Count;
+}
+
 /* the caller holds Session->Lock and tells the server the locks of this open, which are up to SMBC_LOCKS_HERE */
 ULONG
 SmbcOpenLocksTake(PSMBC_OPEN Open, SMB2_LOCK_ELEMENT *Elements)
