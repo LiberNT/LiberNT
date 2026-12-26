@@ -121,7 +121,7 @@ typedef struct _BUS_NAMES
 /* What a base address register of a PCI function stands for */
 typedef struct _BUS_RANGE
 {
-    ULONGLONG Length;
+    ULONGLONG Length, Maximum;
     ULONGLONG Start; /* 0 until the range has a place */
     ULONGLONG Home;  /* Where the firmware put it, 0 if it did not */
     UCHAR Index;
@@ -130,6 +130,15 @@ typedef struct _BUS_RANGE
 
 /* How many descriptors one range takes in a list of requirements */
 #define LBP_RANGE_REQUESTS 4
+#define LBP_WINDOW_REQUESTS 3
+#define LBP_PRIVATE_RANGE 1
+#define LBP_FIRST_WINDOW 7
+#define LBP_DECODES (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)
+
+typedef struct _BUS_WINDOW
+{
+    ULONGLONG Length, Alignment, Maximum;
+} BUS_WINDOW, *PBUS_WINDOW;
 
 struct _BUS_DEVICE
 {
@@ -160,6 +169,9 @@ struct _BUS_DEVICE
     PCI_COMMON_CONFIG PciConfig;
     BUS_RANGE Ranges[PCI_TYPE0_ADDRESSES];
     ULONG RangeCount;
+    NTSTATUS BridgeStatus;
+    BUS_WINDOW Windows[LBP_MAX_WINDOWS];
+    ULONG WindowCount;
     ULONG SlotName; /* The number the user knows the slot by, MAXULONG without one */
     PBUS_NAMES Names;
     BOOLEAN Ejectable, Removable, Hidden, FirmwareDisabled;
@@ -230,6 +242,12 @@ NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);
 VOID LbpLocateDebugger(VOID);
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device);
+BOOLEAN LbpBootPath(PBUS_DEVICE Device);
+BOOLEAN LbpWriteCommand(PBUS_DEVICE Device, USHORT Command, USHORT Check);
+NTSTATUS LbpReadRanges(PBUS_DEVICE Device);
+VOID LbpPrepareBridges(PBUS_DEVICE Bus, PLIST_ENTRY Last);
+NTSTATUS LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Count);
+NTSTATUS LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command);
 BOOLEAN LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated);
 BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);

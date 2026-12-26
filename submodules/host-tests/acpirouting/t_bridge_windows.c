@@ -7,6 +7,7 @@
 
 #include "ntos/io/pnpmgr/pnpresdb.c"
 #include "ntos/io/pnpmgr/pnpresource.c"
+#include "ntos/bus/pciwindow.c"
 #include <hostrt.h>
 #include "memio.h"
 
@@ -83,6 +84,76 @@ Pick(PDEVICE_NODE Node, UCHAR Type, USHORT Flags, ULONGLONG Minimum, ULONGLONG M
     if (NT_SUCCESS(Status))
         HOST_CHECK(RtlCmDecodeMemIoResource(&Descriptor, Start) == Length && Descriptor.ShareDisposition == CmResourceShareDeviceExclusive);
     return Status;
+}
+
+static VOID
+BridgeBar(VOID)
+{
+    static DEVICE_NODE Root, Bridge, Child;
+    LIST Aperture = {0}, Chosen = {0};
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Result = {0};
+    IO_RESOURCE_DESCRIPTOR Request = {0};
+    BOOLEAN Conflict;
+    ULONGLONG Start = 0;
+
+    Bridge.Parent = &Root;
+    Child.Parent = &Bridge;
+    Add(&Aperture, CmResourceTypeMemory, WINDOW, 0x81000000, 0x300000);
+    HOST_CHECK(IopResDbReserve(&Root, &Aperture.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Chosen.List.List->InterfaceType = PCIBus;
+    Add(&Chosen, CmResourceTypeMemory, CM_RESOURCE_MEMORY_BAR, 0x812FF000, 0x1000);
+    Request.Flags = WINDOW;
+    Request.ShareDisposition = CmResourceShareDeviceExclusive;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Request, CmResourceTypeMemory, 0x100000, 0x100000, 0, MAXULONG)));
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 1, &Result) == STATUS_SUCCESS);
+    HOST_CHECK(Result.u.Memory.Start.QuadPart == 0x81100000);
+    Add(&Chosen, CmResourceTypeMemory, WINDOW, 0x81100000, 0x100000);
+    Request.Flags |= CM_RESOURCE_MEMORY_PREFETCHABLE;
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 2, &Result) == STATUS_SUCCESS);
+    HOST_CHECK(Result.u.Memory.Start.QuadPart == 0x81000000);
+    HOST_CHECK(IopResDbReserve(&Bridge, &Chosen.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x811FF000);
+    IopResDbRelease(&Bridge);
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+ExhaustedPorts(VOID)
+{
+    static DEVICE_NODE Root, Bridge, Other;
+    struct { IO_RESOURCE_REQUIREMENTS_LIST List; IO_RESOURCE_DESCRIPTOR Extra[4]; } Data = {0};
+    BUS_DEVICE Device = {0};
+    LIST Aperture = {0}, Taken = {0};
+    PCM_RESOURCE_LIST Assigned = NULL;
+    BOOLEAN Conflict;
+
+    Bridge.Parent = Other.Parent = &Root;
+    Add(&Aperture, CmResourceTypeMemory, WINDOW, 0x81000000, 0x100000);
+    Add(&Aperture, CmResourceTypePort, CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO, 0x4000, 0x1000);
+    Add(&Taken, CmResourceTypePort, CM_RESOURCE_PORT_IO, 0x4000, 0x1000);
+    HOST_CHECK(IopResDbReserve(&Root, &Aperture.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(IopResDbReserve(&Other, &Taken.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Device.WindowCount = 2;
+    Device.Windows[WindowMemory] = (BUS_WINDOW){0x100000, 0x100000, MAXULONG};
+    Device.Windows[WindowPort] = (BUS_WINDOW){0x1000, 0x1000, MAXUSHORT};
+    Data.List.InterfaceType = PCIBus;
+    Data.List.AlternativeLists = 1;
+    Data.List.ListSize = sizeof(Data);
+    HOST_CHECK(LbpOfferWindows(&Device, Data.List.List->Descriptors, &Data.List.List->Count) == STATUS_SUCCESS);
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.List, &Assigned, &Bridge, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+
+        HOST_CHECK(List->Count == 4 && List->PartialDescriptors[0].u.Memory.Start.QuadPart == 0x81000000);
+        HOST_CHECK(List->Count == 4 && List->PartialDescriptors[2].Type == CmResourceTypeNull);
+        HOST_CHECK(List->Count == 4 && List->PartialDescriptors[3].u.DevicePrivate.Data[1] == 9);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    IopResDbRelease(&Other);
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
 }
 
 static VOID
@@ -495,6 +566,8 @@ int main(void)
     ProducerOrder(CmResourceTypePort, 0, 0xcf8);
     ProducerOrder(CmResourceTypeBusNumber, 0, 0x40);
     SecondaryStart();
+    BridgeBar();
+    ExhaustedPorts();
     ManyWindows();
     FixedBootRanges();
     Port.Parent = &Bus;

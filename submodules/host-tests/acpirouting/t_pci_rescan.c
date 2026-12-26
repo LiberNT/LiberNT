@@ -19,12 +19,14 @@
 
 typedef struct
 {
-    BOOLEAN Present, Stuck, Mute;
+    BOOLEAN Present, Stuck, Mute, LoseBusRead, LoseRestore;
+    ULONG Refuse, BusWrites, WindowWrites;
+    PCI_COMMON_HEADER Fixed;
     PCI_COMMON_CONFIG Config;
     ULONG Masks[PCI_TYPE0_ADDRESSES];
 } FUNCTION;
 
-static FUNCTION Functions[PCI_MAX_DEVICES][PCI_MAX_FUNCTION], *Returning;
+static FUNCTION Functions[PCI_MAX_DEVICES][PCI_MAX_FUNCTION], *Returning, *Behind, *Deeper;
 static BUS_DEVICE Bus, Bridge;
 static DEVICE_OBJECT BusObject;
 static ULONG Writes, Deleted, Asked, References;
@@ -48,8 +50,18 @@ HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
         memcpy(Buffer, (PUCHAR)&Bridge.PciConfig + Offset, Length);
         return Length;
     }
-    HOST_CHECK(Number == BUS && Offset + Length <= sizeof(Function->Config));
-    if (Function->Present)
+    if (Number > BUS)
+    {
+        HOST_CHECK(Number <= Bus.LastBus);
+        Function = Slot ? NULL : Number == BUS + 1 ? Behind : Deeper;
+    }
+    HOST_CHECK(Offset + Length <= sizeof(PCI_COMMON_CONFIG));
+    if (Function && Function->LoseBusRead && Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrimaryBus))
+    {
+        Function->LoseBusRead = FALSE;
+        return 0;
+    }
+    if (Function && Function->Present)
         memcpy(Buffer, (PUCHAR)&Function->Config + Offset, Length);
     else
         memset(Buffer, 0xFF, Length);
@@ -64,18 +76,47 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
     ULONG Index = (Offset - First) / sizeof(ULONG);
     PULONG Range;
 
-    HOST_CHECK(Number == BUS && Function->Present && Offset + Length <= sizeof(Function->Config));
+    if (Number > BUS)
+        Function = Number == BUS + 1 ? Behind : Deeper;
+    HOST_CHECK(Function && Function->Present && Offset + Length <= sizeof(Function->Config));
+    if (!Function)
+        return 0;
     if (Function->Mute)
         return 0;
     ++Writes;
-    if (Offset < First || Index >= PCI_TYPE0_ADDRESSES)
+    if (Function->Refuse && Offset == Function->Refuse)
+        return Length;
+    if (PCI_CONFIGURATION_TYPE(&Function->Config) == PCI_BRIDGE_TYPE && Offset >= FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrimaryBus))
     {
-        memcpy((PUCHAR)&Function->Config + Offset, Buffer, Length);
+        HOST_CHECK(!(Function->Config.Command & DECODES));
+        HOST_CHECK(Offset != FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.IOBase) || Length == sizeof(USHORT));
+        if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrimaryBus))
+            ++Function->BusWrites;
+        else
+            ++Function->WindowWrites;
+    }
+    if (Offset < First || Index >= (PCI_CONFIGURATION_TYPE(&Function->Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : PCI_TYPE0_ADDRESSES))
+    {
+        PUCHAR Bytes = (PUCHAR)&Function->Config + Offset;
+
+        HOST_CHECK(Offset + Length <= sizeof(Function->Fixed));
+        for (ULONG I = 0; I < Length; ++I)
+        {
+            UCHAR Fixed = ((PUCHAR)&Function->Fixed)[Offset + I];
+
+            Bytes[I] = (Bytes[I] & Fixed) | (((PUCHAR)Buffer)[I] & ~Fixed);
+        }
         return Length;
     }
     /* A range that moves while it is decoded may answer for another device */
-    HOST_CHECK(Length == sizeof(ULONG) && !(Function->Config.Command & DECODES));
+    HOST_CHECK(Length == sizeof(ULONG));
+    HOST_CHECK(!(Function->Config.Command & DECODES & ~Function->Fixed.Command) || Function->Refuse == FIELD_OFFSET(PCI_COMMON_CONFIG, Command));
     Range = &Function->Config.u.type0.BaseAddresses[Index];
+    if (Function->LoseRestore && *(PULONG)Buffer != MAXULONG)
+    {
+        Function->LoseRestore = FALSE;
+        return Length;
+    }
     if (!Function->Stuck || *(PULONG)Buffer == MAXULONG || !Function->Masks[Index])
         *Range = (*(PULONG)Buffer & Function->Masks[Index]) | (*Range & ~Function->Masks[Index]);
     return Length;
@@ -258,6 +299,7 @@ StartBus(VOID)
     Bus.BusNumber = Bus.LastBus = BUS;
     InitializeListHead(&Bus.Children);
     Writes = Deleted = Asked = 0;
+    Behind = Deeper = NULL;
     Awake = TRUE;
     Returning = NULL;
 }
@@ -649,6 +691,703 @@ TestDebugger(VOID)
     StopBus();
 }
 
+static BOOLEAN Screen;
+
+BOOLEAN NTAPI
+InbvGetGopPciLocation(PULONG Segment, PULONG Number, PULONG Address)
+{
+    *Segment = 0;
+    *Number = BUS;
+    *Address = 1u << 16;
+    return Screen;
+}
+
+BOOLEAN NTAPI
+InbvGetGopFrameBufferInfo(PLOADER_PARAMETER_FRAMEBUFFER Info)
+{
+    RtlZeroMemory(Info, sizeof(*Info));
+    Info->FrameBufferBase.QuadPart = 0x81000000;
+    Info->FrameBufferSize = 0x384000;
+    return Screen;
+}
+
+static VOID
+TestScreen(VOID)
+{
+    ULONG_PTR Information = 0;
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    PBUS_DEVICE Device;
+    FUNCTION *Function;
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, 0x81000000, 0x1000000, PCI_TYPE_32BIT | PCI_ADDRESS_MEMORY_PREFETCHABLE);
+    Range(Function, 1, 0x83000000, 0x10000, PCI_TYPE_32BIT);
+    Function->Config.Command = PCI_ENABLE_MEMORY_SPACE;
+    Screen = TRUE;
+    LbpLocateDebugger();
+    Writes = 0;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && Writes && Device->RangeCount == 2);
+    HOST_CHECK(Device && Device->Resources->List->PartialResourceList.Count == 2);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    List = (PVOID)Information;
+    if (List)
+    {
+        const PLACE Move = {0, CmResourceTypeMemory, 0x85000000, 0x1000000};
+        ULONG At = 0;
+
+        Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, MEMORY | CM_RESOURCE_MEMORY_PREFETCHABLE, 0x1000000, 1, 0x81000000, 0x81FFFFFF);
+        Next(List, &At, IO_RESOURCE_ALTERNATIVE, CmResourceTypeMemory, MEMORY | CM_RESOURCE_MEMORY_PREFETCHABLE, 0x1000000, 0x1000000, 0, MAXULONG);
+        HOST_CHECK(Private(List, &At) == 0);
+        Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, MEMORY, 0x10000, 1, 0x83000000, 0x8300FFFF);
+        Next(List, &At, IO_RESOURCE_ALTERNATIVE, CmResourceTypeMemory, MEMORY, 0x10000, 0x10000, 0, MAXULONG);
+        HOST_CHECK(Private(List, &At) == 1 && At == List->List->Count);
+        Writes = 0;
+        HOST_CHECK(Start(Device, &Move, 1) == STATUS_DEVICE_CONFIGURATION_ERROR && !Writes);
+        HOST_CHECK(Function->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+        HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == (0x81000000 | PCI_ADDRESS_MEMORY_PREFETCHABLE));
+        free(List);
+    }
+    Screen = FALSE;
+    LbpLocateDebugger();
+    StopBus();
+}
+
+static FUNCTION *
+Port(ULONG Slot, UCHAR First, UCHAR Last)
+{
+    FUNCTION *Function = Plug(Slot, 0, ID(10 + Slot));
+    PPCI_COMMON_CONFIG Config = &Function->Config;
+
+    Config->BaseClass = PCI_CLASS_BRIDGE_DEV;
+    Config->SubClass = PCI_SUBCLASS_BR_PCI_TO_PCI;
+    Config->HeaderType = PCI_BRIDGE_TYPE;
+    Config->u.type1.PrimaryBus = BUS;
+    Config->u.type1.SecondaryBus = First;
+    Config->u.type1.SubordinateBus = Last;
+    Config->u.type1.SecondaryLatency = 0x40;
+    Config->u.type1.PrefetchBase = 0xFFF1;
+    Config->u.type1.PrefetchLimit = 1;
+    Config->u.type1.IOBase = 0xF0;
+    Config->u.type1.MemoryBase = 0xFFF0;
+    return Function;
+}
+
+static VOID
+CheckNumber(ULONG Slot, PBOOLEAN Used)
+{
+    PBUS_DEVICE Device = Child(Slot, 0, FALSE);
+    PPCI_COMMON_CONFIG Config = &Functions[Slot][0].Config;
+    ULONG First = Config->u.type1.SecondaryBus, Last = Config->u.type1.SubordinateBus;
+
+    HOST_CHECK(Device && LbpConfigurePci(Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config->u.type1.PrimaryBus == BUS && Config->u.type1.SecondaryLatency == 0x40);
+    HOST_CHECK(First > BUS && First <= Last && Last <= Bus.LastBus);
+    HOST_CHECK(Device && Device->PciConfig.u.type1.SecondaryBus == First && Device->PciConfig.u.type1.SubordinateBus == Last);
+    for (ULONG I = First; I <= Last; ++I)
+    {
+        HOST_CHECK(!Used[I]);
+        Used[I] = TRUE;
+    }
+}
+
+static VOID
+TestNumbers(VOID)
+{
+    BOOLEAN Used[256] = {0};
+    FUNCTION *Good;
+    PCI_COMMON_CONFIG Before;
+    ULONG Changes;
+
+    StartBus();
+    Bus.LastBus = 9;
+    Port(0, 0, 0)->Config.u.type1.PrimaryBus = 0;
+    Good = Port(1, 5, 6);
+    Good->Config.Command = DECODES | PCI_ENABLE_BUS_MASTER;
+    Good->Config.u.type1.MemoryBase = 0x8100;
+    Good->Config.u.type1.MemoryLimit = 0x81F0;
+    Good->Config.u.type1.IOBase = 0x40;
+    Good->Config.u.type1.IOLimit = 0x50;
+    Before = Good->Config;
+    Port(2, 6, 8);
+    Port(3, 9, 10);
+    Port(4, 7, 4);
+    Plug(5, 0, ID(5));
+    Discover();
+    CheckNumber(1, Used);
+    HOST_CHECK(!memcmp(&Before, &Good->Config, sizeof(Before)));
+    CheckNumber(0, Used);
+    CheckNumber(2, Used);
+    CheckNumber(3, Used);
+    CheckNumber(4, Used);
+    HOST_CHECK(Relations() == 0x010101010101ULL);
+    Changes = Writes;
+    HOST_CHECK(Relations() == 0x010101010101ULL && Writes == Changes);
+    Port(6, 0, 0);
+    HOST_CHECK(Relations() == 0x01010101010101ULL);
+    HOST_CHECK(Child(6, 0, FALSE) && LbpConfigurePci(Child(6, 0, FALSE), NULL, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!Functions[6][0].Config.Command);
+    HOST_CHECK(LbpConfigurePci(Child(5, 0, FALSE), NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(!memcmp(&Before, &Good->Config, sizeof(Before)));
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = MAXUCHAR;
+    Port(2, BUS + 1, MAXUCHAR - 1);
+    Discover();
+    HOST_CHECK(Relations() == 0x10000);
+    Port(1, 0, 0);
+    HOST_CHECK(Relations() == 0x10100);
+    HOST_CHECK(Functions[1][0].Config.u.type1.SecondaryBus == MAXUCHAR);
+    HOST_CHECK(Functions[1][0].Config.u.type1.SubordinateBus == MAXUCHAR);
+    Functions[1][0].Present = FALSE;
+    HOST_CHECK(Relations() == 0x10000);
+    Remove(Child(1, 0, TRUE));
+    Port(3, 5, 10);
+    HOST_CHECK(Relations() == 0x01010000);
+    HOST_CHECK(Functions[3][0].Config.u.type1.SecondaryBus == MAXUCHAR);
+    HOST_CHECK(Functions[2][0].Config.u.type1.SubordinateBus == MAXUCHAR - 1);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Port(1, 0, 0)->Refuse = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrimaryBus);
+    Port(2, 0, 0);
+    Discover();
+    HOST_CHECK(Child(1, 0, FALSE) && LbpConfigurePci(Child(1, 0, FALSE), NULL, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!Functions[1][0].Config.Command && !Functions[1][0].Config.u.type1.SecondaryBus);
+    HOST_CHECK(Functions[2][0].Config.u.type1.SecondaryBus == BUS + 1);
+    StopBus();
+}
+
+static VOID
+TestBusReadback(VOID)
+{
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Port(1, 0, 0)->LoseBusRead = TRUE;
+    Port(2, 0, 0);
+    Discover();
+    HOST_CHECK(LbpConfigurePci(Child(1, 0, FALSE), NULL, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Functions[1][0].Config.u.type1.SecondaryBus == 0);
+    HOST_CHECK(Functions[2][0].Config.u.type1.SecondaryBus == BUS + 1);
+    StopBus();
+}
+
+static VOID
+TestWindows(VOID)
+{
+    union { CM_RESOURCE_LIST List; UCHAR Room[sizeof(CM_RESOURCE_LIST) + 2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)]; } Assigned = {0};
+    PCM_PARTIAL_RESOURCE_LIST List = &Assigned.List.List->PartialResourceList;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = List->PartialDescriptors;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+    ULONG_PTR Information = 0;
+    ULONG Windows = 0;
+    FUNCTION *PortDevice;
+    PBUS_DEVICE Device;
+    PPCI_COMMON_CONFIG Config;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    PortDevice = Port(0, 0, 0);
+    Config = &PortDevice->Config;
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x200000, PCI_TYPE_32BIT);
+    Range(Behind, 1, 0, 0x100, PCI_ADDRESS_IO_SPACE);
+    Range(Behind, 2, 0, 0x4000000, WIDE);
+    Discover();
+    Device = Child(0, 0, FALSE);
+    if (!Device)
+    {
+        HOST_CHECK_MSG(FALSE, "the new bridge was not enumerated");
+        StopBus();
+        return;
+    }
+    HOST_CHECK(LbpQueryResources(Device, FALSE, &Information) == STATUS_SUCCESS && !Information);
+    HOST_CHECK(LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Requests = (PVOID)Information;
+    for (ULONG I = 0; Requests && I < Requests->List->Count; ++I)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = &Requests->List->Descriptors[I];
+        ULONGLONG First, Last, Unit, Length;
+
+        if (!LbpIsWindow(Request->Type, Request->Flags))
+            continue;
+        Length = RtlIoDecodeMemIoResource(Request, &Unit, &First, &Last);
+        if (Request->Type == CmResourceTypePort)
+        {
+            HOST_CHECK(Length == 0x1000 && Unit == Length && Last == MAXUSHORT);
+            Windows |= 1;
+        }
+        else if (Request->Flags & CM_RESOURCE_MEMORY_PREFETCHABLE)
+        {
+            HOST_CHECK(Length == 0x4000000 && Unit == Length && Last == MAXULONGLONG);
+            Windows |= 2;
+        }
+        else
+        {
+            HOST_CHECK(Length == 0x200000 && Unit == Length && Last == MAXULONG);
+            Windows |= 4;
+        }
+    }
+    HOST_CHECK(Windows == 7);
+    free(Requests);
+    Assigned.List.Count = 1;
+    List->Count = 3;
+    Item[0].Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE;
+    Item[1].Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE | CM_RESOURCE_MEMORY_PREFETCHABLE;
+    Item[2].Flags = CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO;
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(&Item[0], CmResourceTypeMemory, 0x200000, 0x82000000)));
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(&Item[1], CmResourceTypeMemory, 0x4000000, 0x38000C000000)));
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(&Item[2], CmResourceTypePort, 0x1000, 0x5000)));
+    PortDevice->Refuse = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrefetchBaseUpper32);
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!(Config->Command & DECODES));
+    HOST_CHECK(Config->u.type1.MemoryBase == 0xFFF0 && Config->u.type1.PrefetchBase == 0xFFF1);
+    PortDevice->Refuse = 0;
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config->u.type1.MemoryBase == 0x8200 && Config->u.type1.MemoryLimit == 0x8210);
+    HOST_CHECK(Config->u.type1.PrefetchBase == 0x0C01 && Config->u.type1.PrefetchLimit == 0x0FF1);
+    HOST_CHECK(Config->u.type1.PrefetchBaseUpper32 == 0x3800 && Config->u.type1.PrefetchLimitUpper32 == 0x3800);
+    HOST_CHECK(Config->u.type1.IOBase == 0x50 && Config->u.type1.IOLimit == 0x50);
+    HOST_CHECK(Config->Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 3);
+    Writes = 0;
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS && Writes == 0);
+    StopBus();
+}
+
+static VOID
+TestRefusal(VOID)
+{
+    static const PLACE Both[] = {{0, CmResourceTypeMemory, 0x84000000, 0x1000}, {2, CmResourceTypeMemory, 0x380000000000, 0x4000000}};
+    FUNCTION *Function;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, 0x82000000, 0x1000, PCI_TYPE_32BIT);
+    Range(Function, 2, 0, 0x4000000, WIDE);
+    Plug(2, 0, ID(2));
+    Discover();
+    Device = Child(1, 0, FALSE);
+    Function->Refuse = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[3]);
+    HOST_CHECK(Start(Device, Both, 2) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x82000000);
+    HOST_CHECK(Device->Ranges[0].Start == 0x82000000 && Device->Ranges[1].Start == 0);
+    HOST_CHECK(!(Function->Config.Command & DECODES));
+    HOST_CHECK(Start(Child(2, 0, FALSE), NULL, 0) == STATUS_SUCCESS);
+    Function->Refuse = 0;
+    HOST_CHECK(Start(Device, Both, 2) == STATUS_SUCCESS);
+    Function->Config.u.type0.BaseAddresses[3] = 0;
+    HOST_CHECK(Start(Device, Both, 2) == STATUS_SUCCESS);
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[3] == 0x3800);
+    StopBus();
+}
+
+static VOID
+TestLimits(VOID)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    ULONG_PTR Information;
+    FUNCTION *Function;
+    ULONG At = 0;
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, 0, 0x1000, PCI_TYPE_20BIT);
+    Function->Masks[0] &= 0xFFFFF;
+    Range(Function, 1, 0, 0x100, PCI_ADDRESS_IO_SPACE);
+    Function->Masks[1] &= MAXUSHORT;
+    Discover();
+    HOST_CHECK(LbpQueryResources(Child(1, 0, FALSE), TRUE, &Information) == STATUS_SUCCESS && Information);
+    List = (PVOID)Information;
+    Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, MEMORY, 0x1000, 0x1000, 0, 0xFFFFF);
+    HOST_CHECK(Private(List, &At) == 0);
+    Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypePort, PORT, 0x100, 0x100, 0, MAXUSHORT);
+    free(List);
+    StopBus();
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, 0x82000000, 0x1000, PCI_TYPE_32BIT);
+    Function->Config.Command = DECODES;
+    Function->Refuse = FIELD_OFFSET(PCI_COMMON_CONFIG, Command);
+    Plug(2, 0, ID(2));
+    Discover();
+    HOST_CHECK(Child(1, 0, FALSE) && Child(1, 0, FALSE)->RangeCount == 1 && Child(2, 0, FALSE));
+    HOST_CHECK(Function->Config.Command == DECODES && Function->Config.u.type0.BaseAddresses[0] == 0x82000000);
+    StopBus();
+}
+
+static VOID
+TestCommand(VOID)
+{
+    const PLACE Home = {0, CmResourceTypeMemory, 0x81000000, 0x1000};
+    const PLACE Move = {0, CmResourceTypeMemory, 0x82000000, 0x1000};
+    FUNCTION *Function;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, Home.Start, Home.Length, PCI_TYPE_32BIT);
+    Function->Config.Command = Function->Fixed.Command = DECODES | PCI_ENABLE_BUS_MASTER;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && Device->RangeCount == 1 && Device->Ranges[0].Length == Home.Length);
+    HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_SUCCESS);
+    HOST_CHECK(Device && Start(Device, &Move, 1) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == Home.Start && Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    StopBus();
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, Home.Start, Home.Length, PCI_TYPE_32BIT);
+    Function->Fixed.Command = PCI_ENABLE_BUS_MASTER;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_SUCCESS);
+    HOST_CHECK(Function->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+    Function->Config.Command = 0;
+    Function->Fixed.Command |= PCI_ENABLE_MEMORY_SPACE;
+    HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!Function->Config.Command);
+    Function->Config.Command = DECODES;
+    Function->Fixed.Command = PCI_ENABLE_IO_SPACE;
+    HOST_CHECK(Device && Start(Device, &Move, 1) == STATUS_SUCCESS);
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == Move.Start);
+    HOST_CHECK((Function->Config.Command & DECODES) == DECODES);
+    StopBus();
+}
+
+static VOID
+TestRestore(VOID)
+{
+    FUNCTION *Function;
+
+    StartBus();
+    Function = Plug(1, 0, ID(1));
+    Range(Function, 0, 0x81000000, 0x1000, PCI_TYPE_32BIT);
+    Function->Config.Command = PCI_ENABLE_MEMORY_SPACE;
+    Function->LoseRestore = TRUE;
+    Discover();
+    HOST_CHECK(Child(1, 0, FALSE) && Child(1, 0, FALSE)->RangeCount == 1 && Child(1, 0, FALSE)->Ranges[0].Length == 0x1000);
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x81000000);
+    HOST_CHECK(Function->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+    StopBus();
+}
+
+static VOID
+TestWithoutPorts(VOID)
+{
+    const PLACE Places[] = {{0, CmResourceTypeMemory, 0x81000000, 0x1000}, {1, CmResourceTypeNull, 0, 0}};
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+    ULONG_PTR Information = 0;
+    FUNCTION *Function;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
+    Bridge.PciConfig.Command = PCI_ENABLE_MEMORY_SPACE;
+    Bridge.PciConfig.u.type1.MemoryBase = Bridge.PciConfig.u.type1.MemoryLimit = 0x8100;
+    Function = Plug(1, 0, ID(1));
+    Function->Config.Command = DECODES;
+    Range(Function, 0, 0x81000000, 0x1000, PCI_TYPE_32BIT);
+    Range(Function, 1, 0x4000, 0x100, PCI_ADDRESS_IO_SPACE);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Requests = (PVOID)Information;
+    if (Requests)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = Requests->List->Descriptors;
+
+        HOST_CHECK(Requests->List->Count == 7 && Request[5].Type == CmResourceTypeNull && Request[5].Option == IO_RESOURCE_ALTERNATIVE);
+        HOST_CHECK(Requests->List->Count == 7 && Request[6].Type == CmResourceTypeDevicePrivate && Request[6].u.DevicePrivate.Data[1] == 1);
+        free(Requests);
+    }
+    HOST_CHECK(Device && Start(Device, Places, RTL_NUMBER_OF(Places)) == STATUS_SUCCESS);
+    HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == (0x4000 | PCI_ADDRESS_IO_SPACE));
+    StopBus();
+}
+
+static VOID
+TestPrimary(VOID)
+{
+    FUNCTION *Outer;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bus.LastBus = BUS + 2;
+    Outer = Port(1, BUS + 1, BUS + 2);
+    Outer->Fixed.u.type1.PrimaryBus = MAXUCHAR;
+    Outer->Config.u.type1.PrimaryBus = 0;
+    Behind = Plug(0, 1, ID(21));
+    Behind->Config.HeaderType = PCI_BRIDGE_TYPE;
+    Behind->Config.u.type1.SecondaryBus = Behind->Config.u.type1.SubordinateBus = BUS + 2;
+    Behind->Fixed.u.type1.PrimaryBus = MAXUCHAR;
+    Deeper = Plug(0, 2, ID(22));
+    Range(Deeper, 0, 0, 0x200000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && !Outer->BusWrites && !Behind->BusWrites);
+    HOST_CHECK(Outer->Config.u.type1.SecondaryBus == BUS + 1 && Outer->Config.u.type1.SubordinateBus == BUS + 2);
+    HOST_CHECK(Device && Device->WindowCount == 1 && Device->Windows[WindowMemory].Length == 0x200000);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Outer = Port(1, 0, 0);
+    Outer->Config.u.type1.PrimaryBus = 0;
+    Outer->Fixed.u.type1.PrimaryBus = MAXUCHAR;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && LbpConfigurePci(Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Device && !Device->PciConfig.u.type1.PrimaryBus && !Outer->Config.u.type1.PrimaryBus);
+    HOST_CHECK(Outer->Config.u.type1.SecondaryBus == BUS + 1 && Outer->Config.u.type1.SubordinateBus == BUS + 1);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Outer = Port(1, 0, 0);
+    Outer->Config.Command = Outer->Fixed.Command = PCI_ENABLE_BUS_MASTER;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && LbpConfigurePci(Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Outer->Config.u.type1.SecondaryBus == BUS + 1 && Outer->Config.Command == PCI_ENABLE_BUS_MASTER);
+    StopBus();
+}
+
+static VOID
+TestOptionalWindows(BOOLEAN Ports, BOOLEAN Prefetch)
+{
+    CM_RESOURCE_LIST Assigned = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Assigned.List->PartialResourceList.PartialDescriptors;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+    ULONG_PTR Information = 0;
+    PBUS_DEVICE Device;
+    FUNCTION *Outer;
+    PPCI_COMMON_CONFIG Config;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Outer = Port(1, BUS + 1, BUS + 1);
+    Config = &Outer->Config;
+    Config->Command = PCI_ENABLE_MEMORY_SPACE;
+    Config->u.type1.IOBase = 0;
+    Config->u.type1.PrefetchBase = Config->u.type1.PrefetchLimit = 0;
+    if (!Ports)
+        Outer->Fixed.u.type1.IOBase = Outer->Fixed.u.type1.IOLimit = MAXUCHAR;
+    if (!Prefetch)
+        Outer->Fixed.u.type1.PrefetchBase = Outer->Fixed.u.type1.PrefetchLimit = MAXUSHORT;
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x200000, WIDE);
+    Range(Behind, 2, 0, 0x100, PCI_ADDRESS_IO_SPACE);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Outer->WindowWrites && !Config->u.type1.IOBase && !Config->u.type1.PrefetchBase);
+    HOST_CHECK(Config->Command == PCI_ENABLE_MEMORY_SPACE);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Requests = (PVOID)Information;
+    if (Requests)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = Requests->List->Descriptors;
+
+        HOST_CHECK(Requests->List->Count == (Ports ? 5 : 2));
+        HOST_CHECK(Request->Type == CmResourceTypeMemory && Request->u.Memory.Length == 0x200000);
+        HOST_CHECK(Request->u.Memory.MaximumAddress.QuadPart == MAXULONG);
+        HOST_CHECK(!!(Request->Flags & CM_RESOURCE_MEMORY_PREFETCHABLE) == Prefetch);
+        HOST_CHECK(Request[1].Type == CmResourceTypeDevicePrivate && Request[1].u.DevicePrivate.Data[1] == (Prefetch ? 8 : 7));
+        if (Ports && Requests->List->Count >= 5)
+        {
+            HOST_CHECK(Request[2].Type == CmResourceTypePort && (Request[2].Flags & CM_RESOURCE_PORT_WINDOW_DECODE));
+            HOST_CHECK(Request[3].Type == CmResourceTypeNull && Request[3].Option == IO_RESOURCE_ALTERNATIVE);
+            HOST_CHECK(Request[4].Type == CmResourceTypeDevicePrivate && Request[4].u.DevicePrivate.Data[1] == 9);
+        }
+        free(Requests);
+    }
+    Assigned.Count = 1;
+    Assigned.List->PartialResourceList.Count = 1;
+    Item->Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE | (Prefetch ? CM_RESOURCE_MEMORY_PREFETCHABLE : 0);
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item, CmResourceTypeMemory, 0x200000, 0x81000000)));
+    HOST_CHECK(Device && LbpConfigurePci(Device, &Assigned, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config->Command == (PCI_ENABLE_BUS_MASTER | PCI_ENABLE_MEMORY_SPACE));
+    HOST_CHECK((Prefetch ? Config->u.type1.PrefetchBase : Config->u.type1.MemoryBase) == 0x8100);
+    HOST_CHECK(Prefetch || !Config->u.type1.PrefetchBase);
+    HOST_CHECK(!Config->u.type1.IOBase && !Config->u.type1.IOLimit);
+    HOST_CHECK(Device && Device->Resources->List->PartialResourceList.Count == 1);
+    StopBus();
+}
+
+static VOID
+TestClosed(VOID)
+{
+    ULONG_PTR Information = 0;
+    FUNCTION *PortDevice;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    PortDevice = Port(1, BUS + 1, BUS + 1);
+    Range(PortDevice, 0, 0x81000000, 0x1000, PCI_TYPE_32BIT);
+    PortDevice->Config.Command = PCI_ENABLE_MEMORY_SPACE;
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x1000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    if (Information)
+    {
+        PIO_RESOURCE_LIST Requests = ((PIO_RESOURCE_REQUIREMENTS_LIST)Information)->List;
+
+        HOST_CHECK(Requests->Count == 5);
+        HOST_CHECK(Requests->Count >= 5 && Requests->Descriptors[3].u.Memory.Length == 0x100000);
+        HOST_CHECK(Requests->Count >= 5 && Requests->Descriptors[4].u.DevicePrivate.Data[1] == 7);
+        free((PVOID)Information);
+    }
+    HOST_CHECK(PortDevice->Config.u.type1.SecondaryBus == BUS + 1);
+    HOST_CHECK(PortDevice->Config.u.type1.BaseAddresses[0] == 0x81000000);
+    HOST_CHECK(PortDevice->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    PortDevice = Port(1, BUS + 1, BUS + 1);
+    PortDevice->Config.Command = PCI_ENABLE_MEMORY_SPACE;
+    PortDevice->Config.u.type1.MemoryBase = 0x8400;
+    PortDevice->Config.u.type1.MemoryLimit = 0x84F0;
+    Port(2, BUS + 1, BUS + 1)->Config.Command = DECODES;
+    Discover();
+    HOST_CHECK(LbpConfigurePci(Child(2, 0, FALSE), NULL, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Functions[2][0].Config.u.type1.SecondaryBus == 0);
+    HOST_CHECK(!(Functions[2][0].Config.Command & DECODES));
+    HOST_CHECK(PortDevice->Config.u.type1.MemoryBase == 0x8400 && PortDevice->Config.u.type1.MemoryLimit == 0x84F0);
+    HOST_CHECK(PortDevice->Config.u.type1.SecondaryBus == BUS + 1 && PortDevice->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+    StopBus();
+}
+
+static VOID
+TestDormantWindows(VOID)
+{
+    CM_RESOURCE_LIST Assigned = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Assigned.List->PartialResourceList.PartialDescriptors;
+    PPCI_COMMON_CONFIG Config;
+    PBUS_DEVICE Device;
+    ULONG_PTR Information = 0;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Config = &Port(1, 0, 0)->Config;
+    Config->u.type1.PrefetchBase = 0x9001;
+    Config->u.type1.PrefetchLimit = 0x90F1;
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x1000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    Assigned.Count = 1;
+    Assigned.List->PartialResourceList.Count = 1;
+    Item->Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE;
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item, CmResourceTypeMemory, 0x100000, 0x81000000)));
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config->u.type1.PrefetchBase > Config->u.type1.PrefetchLimit);
+    HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 1);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Config = &Port(1, 0, 0)->Config;
+    Config->Command = PCI_ENABLE_MEMORY_SPACE;
+    Config->u.type1.MemoryBase = 0x8400;
+    Config->u.type1.MemoryLimit = 0x84F0;
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x1000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    if (Information)
+    {
+        PIO_RESOURCE_LIST Requests = ((PIO_RESOURCE_REQUIREMENTS_LIST)Information)->List;
+
+        HOST_CHECK(Requests->Count == 1);
+        HOST_CHECK(Requests->Descriptors[0].u.Memory.MinimumAddress.QuadPart == 0x84000000);
+        free((PVOID)Information);
+    }
+    StopBus();
+}
+
+static VOID
+TestNested(VOID)
+{
+    PPCI_COMMON_CONFIG Outer;
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    ULONG_PTR Information = 0;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bus.LastBus = BUS + 2;
+    Outer = &Port(1, 0, 0)->Config;
+    Behind = Plug(0, 1, ID(21));
+    Behind->Config.HeaderType = PCI_BRIDGE_TYPE;
+    Behind->Config.BaseClass = PCI_CLASS_BRIDGE_DEV;
+    Behind->Config.SubClass = PCI_SUBCLASS_BR_PCI_TO_PCI;
+    Deeper = Plug(0, 2, ID(22));
+    Range(Deeper, 0, 0, 0x800000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Outer->u.type1.SecondaryBus == BUS + 1 && Outer->u.type1.SubordinateBus == BUS + 2);
+    HOST_CHECK(Behind->Config.u.type1.PrimaryBus == BUS + 1 && Behind->Config.u.type1.SecondaryBus == BUS + 2);
+    HOST_CHECK(Behind->Config.u.type1.SubordinateBus == BUS + 2);
+    HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    List = (PVOID)Information;
+    HOST_CHECK(List && List->List->Count == 2 && List->List->Descriptors[0].u.Memory.Length == 0x800000);
+    free(List);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 2;
+    Port(2, 0, 0);
+    Discover();
+    Port(1, 0, 0);
+    HOST_CHECK(Relations() == 0x10100);
+    HOST_CHECK(Functions[1][0].Config.u.type1.SecondaryBus != Functions[2][0].Config.u.type1.SecondaryBus);
+    StopBus();
+}
+
+static VOID
+TestUnmeasured(VOID)
+{
+    FUNCTION *Function;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bus.LastBus = BUS + 2;
+    Function = Port(1, BUS + 1, BUS + 1);
+    Function->Config.u.type1.PrefetchBase = Function->Config.u.type1.PrefetchLimit = 0;
+    Function->Config.Command = Function->Fixed.Command = DECODES | PCI_ENABLE_BUS_MASTER;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && !Device->WindowCount && LbpConfigurePci(Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Function->Config.u.type1.SecondaryBus == BUS + 1 && Function->Config.u.type1.SubordinateBus == BUS + 1);
+    HOST_CHECK(!Function->BusWrites && !Function->WindowWrites);
+    StopBus();
+
+    StartBus();
+    Bus.LastBus = BUS + 2;
+    Port(1, BUS + 1, BUS + 1);
+    Behind = Plug(0, 1, ID(21));
+    Range(Behind, 0, 0, 0x100000000, PCI_TYPE_64BIT);
+    Range(Behind, 2, 0, 0x200000, PCI_TYPE_32BIT);
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && NT_SUCCESS(Device->BridgeStatus) && Device->WindowCount == 1);
+    HOST_CHECK(Device && Device->Windows[0].Length == 0x200000 && !Device->Windows[1].Length && !Device->Windows[2].Length);
+    StopBus();
+}
+
 int
 main(void)
 {
@@ -661,5 +1400,22 @@ main(void)
     TestOffer();
     TestPlace();
     TestDebugger();
+    TestScreen();
+    TestNumbers();
+    TestBusReadback();
+    TestWindows();
+    TestRefusal();
+    TestLimits();
+    TestCommand();
+    TestRestore();
+    TestWithoutPorts();
+    TestPrimary();
+    TestOptionalWindows(FALSE, TRUE);
+    TestOptionalWindows(TRUE, FALSE);
+    TestOptionalWindows(TRUE, TRUE);
+    TestClosed();
+    TestDormantWindows();
+    TestNested();
+    TestUnmeasured();
     return HOST_CHECK_DONE();
 }

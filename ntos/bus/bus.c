@@ -445,7 +445,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     SIZE_T Size;
     ULONG Count = Boot ? Boot->List[0].PartialResourceList.Count : 0, Filled = 0, I;
 
-    if (!Count && (!Requirements || (!Device->RangeCount && !Device->FirmwareRequirements)))
+    if (!Count && (!Requirements || (!Device->RangeCount && !Device->WindowCount && !Device->FirmwareRequirements)))
     {
         *Information = 0;
         return STATUS_SUCCESS;
@@ -536,7 +536,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     }
     ASSERT(Boot != NULL);
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
-           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS) * sizeof(*Request);
+           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS + (SIZE_T)Device->WindowCount * LBP_WINDOW_REQUESTS) * sizeof(*Request);
     Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
     if (!Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -564,7 +564,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         Request->Type = Resource->Type;
         Request->ShareDisposition = Resource->ShareDisposition;
         Request->Flags = Resource->Flags;
-        /* TODO: other places for a window, and one for a bridge that the firmware left closed */
+        /* TODO: Rebalance windows that the firmware already configured. */
         if (Device->Pci && LbpIsWindow(Resource->Type, Resource->Flags))
             Request->Option = IO_RESOURCE_PREFERRED;
         if (Resource->Type == CmResourceTypeInterrupt)
@@ -600,7 +600,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.Memory.MaximumAddress.QuadPart = Resource->u.Memory.Start.QuadPart + Resource->u.Memory.Length - 1;
         }
     }
-    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS);
+    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS + Device->WindowCount * LBP_WINDOW_REQUESTS);
     Resources->List->Count = Filled;
     Resources->ListSize = (ULONG)(FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Filled * sizeof(*Request));
     if (Device->Pci)

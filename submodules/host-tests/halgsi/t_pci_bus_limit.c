@@ -10,6 +10,7 @@
 
 #include "hal/halx86/legacy/bus/pciroot.c"
 #include <hostrt.h>
+#include "pci_write.h"
 
 ULONG HalpMinPciBus, HalpMaxPciBus;
 BUS_HANDLER HalpFakePciBusHandler;
@@ -97,9 +98,55 @@ static void Expect(const char *What, ULONG Limit, ULONG Expected)
     HOST_CHECK_MSG(Limit == Expected, "%s: the last bus is %u, not %u", What, (unsigned)Limit, (unsigned)Expected);
 }
 
+BOOLEAN HalpPCIConfigInitialized = TRUE;
+static BOOLEAN Refuse;
+
+ULONG NTAPI
+HalpSetPCIData(PBUS_HANDLER Handler, PBUS_HANDLER Root, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    HOST_CHECK(Handler == Root && Handler->BusNumber == Present[0].Bus && Slot == 1);
+    HOST_CHECK(Offset == FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.PrimaryBus) && Length == sizeof(ULONG));
+    if (!Refuse)
+    {
+        Present[0].Secondary = ((PUCHAR)Buffer)[1];
+        Present[0].Subordinate = ((PUCHAR)Buffer)[2];
+    }
+    return Length;
+}
+
+static VOID
+TestPublish(VOID)
+{
+    const ULONG Offset = FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.PrimaryBus);
+    UCHAR Buses[] = {0, 130, 131, 0};
+
+    HalpMaxPciBus = 4;
+    Add(0, 1, 0, PCI_BRIDGE_TYPE, 0, 0);
+    Refuse = TRUE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("refused", HalpMaxPciBus, 4);
+    Refuse = FALSE;
+    Present[0].HeaderType = PCI_DEVICE_TYPE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("BAR2", HalpMaxPciBus, 4);
+    Present[0].HeaderType = PCI_BRIDGE_TYPE;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("new bridge", HalpMaxPciBus, 131);
+    Buses[1] = Buses[2] = 5;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("another bridge below the limit", HalpMaxPciBus, 131);
+    Present[0].Bus = Buses[0] = 5;
+    Buses[1] = 132;
+    Buses[2] = 133;
+    HOST_CHECK(HalSetBusDataByOffset(PCIConfiguration, 5, 1, Buses, Offset, sizeof(Buses)) == sizeof(Buses));
+    Expect("primary hard-wired to zero", HalpMaxPciBus, 133);
+    Count = 0;
+}
+
 int main(void)
 {
     HalHandlerForBus = NoHandler;
+    TestPublish();
 
     Expect("no device", Configure(0, 0xFF, 0), 0);
 

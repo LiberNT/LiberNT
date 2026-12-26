@@ -120,7 +120,7 @@ IopResDbLast(_In_ UINT64 Start, _In_ UINT64 Length)
     return (Length - 1 > MAXULONGLONG - Start) ? MAXULONGLONG : Start + (Length - 1);
 }
 
-/* A window holds a range inside it that belongs to its owner or to a device below it; a nested bridge's window may equal its parent's */
+/* A bridge forwards its children's ranges, but decodes its own BARs on the primary side. */
 static
 BOOLEAN
 IopResDbWindowHolds(
@@ -138,7 +138,7 @@ IopResDbWindowHolds(
 
     if (!(Window->Flags & WindowFlag) || WindowStart > Start || WindowLast < Last)
         return FALSE;
-    return WindowOwner == NULL || Owner == NULL || IopResDbIsAncestorOrSelf(WindowOwner, Owner);
+    return WindowOwner == NULL || Owner == NULL || (WindowOwner != Owner && IopResDbIsAncestorOrSelf(WindowOwner, Owner));
 }
 
 static

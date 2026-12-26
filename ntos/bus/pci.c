@@ -34,6 +34,12 @@ typedef struct _BUS_BAR_PROBE
 
 static struct
 {
+    ULONG Segment, Bus, Address;
+    BOOLEAN Present;
+} LbpScreen;
+
+static struct
+{
     ULONG Bus;
     PCI_SLOT_NUMBER Slot;
 } LbpDebuggers[2];
@@ -56,6 +62,7 @@ LbpLocateDebugger(VOID)
     Query[0].EntryContext = &Bus;
     Query[1].Name = L"Slot";
     Query[1].EntryContext = &Slot;
+    LbpScreen.Present = InbvGetGopPciLocation(&LbpScreen.Segment, &LbpScreen.Bus, &LbpScreen.Address);
     LbpDebuggerCount = 0;
     for (I = 0; I < RTL_NUMBER_OF(LbpDebuggers); ++I)
     {
@@ -81,11 +88,52 @@ LbpDebuggerPath(PBUS_DEVICE Device)
     {
         if (LbpDebuggers[I].Bus == Device->BusNumber && LbpDebuggers[I].Slot.u.AsULONG == Device->SlotNumber.u.AsULONG)
             return TRUE;
-        if (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE && LbpDebuggers[I].Bus >= Config->u.type1.SecondaryBus &&
+        if (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE && Config->u.type1.SecondaryBus && LbpDebuggers[I].Bus >= Config->u.type1.SecondaryBus &&
             LbpDebuggers[I].Bus <= Config->u.type1.SubordinateBus)
             return TRUE;
     }
     return FALSE;
+}
+
+BOOLEAN
+LbpBootPath(PBUS_DEVICE Device)
+{
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+
+    if (LbpDebuggerPath(Device))
+        return TRUE;
+    if (!LbpScreen.Present || Device->Segment != LbpScreen.Segment)
+        return FALSE;
+    if (Device->BusNumber == LbpScreen.Bus && Device->Address == LbpScreen.Address)
+        return TRUE;
+    return PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE && Config->u.type1.SecondaryBus &&
+           LbpScreen.Bus >= Config->u.type1.SecondaryBus && LbpScreen.Bus <= Config->u.type1.SubordinateBus;
+}
+
+BOOLEAN
+LbpWriteCommand(PBUS_DEVICE Device, USHORT Command, USHORT Check)
+{
+    USHORT Read;
+
+    ASSERT(!(Check & ~LBP_DECODES));
+    return LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE) &&
+           LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Read, sizeof(Read), FALSE) && !((Read ^ Command) & Check);
+}
+
+static ULONG
+LbpBarCount(PPCI_COMMON_CONFIG Config)
+{
+    return PCI_CONFIGURATION_TYPE(Config) == PCI_DEVICE_TYPE ? PCI_TYPE0_ADDRESSES :
+           PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : 0;
+}
+
+static BOOLEAN
+LbpRestoreBar(PBUS_DEVICE Device, ULONG Offset, ULONG Saved)
+{
+    ULONG Read;
+
+    return LbpConfig(Device, Offset, &Saved, sizeof(Saved), TRUE) &&
+           LbpConfig(Device, Offset, &Read, sizeof(Read), FALSE) && Read == Saved;
 }
 
 static BOOLEAN
@@ -93,31 +141,33 @@ LbpSizeBars(PBUS_BAR_PROBE Probe)
 {
     PBUS_DEVICE Device = Probe->Device;
     PPCI_COMMON_CONFIG Config = &Device->PciConfig;
-    USHORT Command = Config->Command, Quiet = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
+    USHORT Command = Config->Command, Quiet = Command & ~LBP_DECODES;
     ULONG Index, Offset, Ones = MAXULONG;
     BOOLEAN Success = TRUE;
 
+    ASSERT(Probe->Count <= PCI_TYPE0_ADDRESSES);
+    if (!Probe->Count)
+        return TRUE;
     /* A host bridge carries the processors' own accesses. */
-    if (!Probe->Count || (Config->BaseClass == PCI_CLASS_BRIDGE_DEV && Config->SubClass == PCI_SUBCLASS_BR_HOST))
+    if (Config->BaseClass == PCI_CLASS_BRIDGE_DEV && Config->SubClass == PCI_SUBCLASS_BR_HOST)
         Quiet = Command;
-    if (Command != Quiet &&
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Quiet, sizeof(Quiet), TRUE))
+    if (Command != Quiet && !LbpWriteCommand(Device, Quiet, 0))
+    {
+        (void)LbpWriteCommand(Device, Command, LBP_DECODES);
         return FALSE;
+    }
     for (Index = 0; Index < Probe->Count && Success; ++Index)
     {
+        ULONG Saved = Config->u.type0.BaseAddresses[Index];
+
         Offset = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) + Index * sizeof(ULONG);
-        if (!LbpConfig(Device, Offset, &Ones, sizeof(Ones), TRUE))
-        {
-            Success = FALSE;
-            break;
-        }
-        Success = LbpConfig(Device, Offset, &Probe->Masks[Index], sizeof(ULONG), FALSE);
-        if (!LbpConfig(Device, Offset, &Config->u.type0.BaseAddresses[Index], sizeof(ULONG), TRUE))
-            Success = FALSE;
+        Success = LbpConfig(Device, Offset, &Ones, sizeof(Ones), TRUE) &&
+                  LbpConfig(Device, Offset, &Probe->Masks[Index], sizeof(ULONG), FALSE);
+        if (!LbpRestoreBar(Device, Offset, Saved) && !LbpRestoreBar(Device, Offset, Saved))
+            return FALSE;
     }
-    if (Command != Quiet &&
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE))
-        Success = FALSE;
+    if (Command != Quiet && !LbpWriteCommand(Device, Command, LBP_DECODES))
+        return FALSE;
     return Success;
 }
 
@@ -156,36 +206,24 @@ LbpPciRoute(PBUS_DEVICE Device, UCHAR Pin, PULONG Gsi, PUCHAR Trigger)
     return TRUE;
 }
 
-static NTSTATUS
-LbpPciResources(PBUS_DEVICE Device)
+NTSTATUS
+LbpReadRanges(PBUS_DEVICE Device)
 {
     PPCI_COMMON_CONFIG Config = &Device->PciConfig;
     BUS_BAR_PROBE Probe = {0};
-    ULONG Count, Room, Index, Value;
-    BOOLEAN Port, Wide;
-    ULONG Line;
-    UCHAR Pin, Trigger = HAL_ACPI_TRIGGER_LEVEL;
+    ULONG Index, Value, Count = LbpBarCount(Config);
     ULONGLONG Address, Size, Mask;
-    PCM_PARTIAL_RESOURCE_LIST List;
-    PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
+    BOOLEAN Port, Wide;
     PBUS_RANGE Range;
-    NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(!Device->Resources && !Device->RangeCount);
-    Count = PCI_CONFIGURATION_TYPE(Config) == PCI_DEVICE_TYPE ? PCI_TYPE0_ADDRESSES :
-            PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : 0;
-    Room = Count + 1 + (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? LBP_MAX_WINDOWS : 0);
-    Device->Resources = LbpResources(Room, PCIBus, Device->BusNumber);
-    if (!Device->Resources)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    List = &Device->Resources->List->PartialResourceList;
+    ASSERT(!Device->RangeCount);
     Probe.Device = Device;
     Probe.Count = Count;
-    if (LbpDebuggerPath(Device))
+    if (LbpBootPath(Device))
     {
-        /* The debugger uses its device from any processor. */
         Probe.Waiting = (LONG)KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+        ASSERT(Probe.Waiting > 0);
         KeIpiGenericCall(LbpSizeBarsAlone, (ULONG_PTR)&Probe);
         ASSERT(!Probe.Waiting);
         ASSERT(Probe.Finished);
@@ -193,8 +231,11 @@ LbpPciResources(PBUS_DEVICE Device)
     else
         Probe.Success = LbpSizeBars(&Probe);
     if (!Probe.Success)
+    {
+        DPRINT1("PCI: cannot size the ranges of %02lx:%02x.%u\n", Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber,
+                Device->SlotNumber.u.bits.FunctionNumber);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-
+    }
     for (Index = 0; Index < Count; ++Index)
     {
         Value = Config->u.type0.BaseAddresses[Index];
@@ -214,8 +255,13 @@ LbpPciResources(PBUS_DEVICE Device)
         if (!Mask)
             continue;
         Size = Mask & (0ULL - Mask);
-        if (Address > MAXULONGLONG - (Size - 1))
+        Range->Maximum = Mask | (Size - 1);
+        if (!Port && (Value & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_20BIT)
+            Range->Maximum = 0xFFFFF;
+        if (Size - 1 > Range->Maximum)
             return STATUS_DEVICE_CONFIGURATION_ERROR;
+        if ((Address & (Size - 1)) || Address > Range->Maximum - (Size - 1))
+            Address = 0;
         Range->Length = Size;
         Range->Start = Range->Home = Address;
         Range->Port = Port;
@@ -223,6 +269,29 @@ LbpPciResources(PBUS_DEVICE Device)
         Range->Wide = Wide;
         ++Device->RangeCount;
     }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+LbpPciResources(PBUS_DEVICE Device)
+{
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+    ULONG Room, Line;
+    UCHAR Pin, Trigger = HAL_ACPI_TRIGGER_LEVEL;
+    PCM_PARTIAL_RESOURCE_LIST List;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Device->Resources && !Device->RangeCount);
+    Room = LbpBarCount(Config) + 1 + (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? LBP_MAX_WINDOWS : 0);
+    Device->Resources = LbpResources(Room, PCIBus, Device->BusNumber);
+    if (!Device->Resources)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    List = &Device->Resources->List->PartialResourceList;
+    Status = LbpReadRanges(Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = LbpListRanges(Device);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -252,12 +321,14 @@ LbpPciResources(PBUS_DEVICE Device)
 NTSTATUS
 LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated)
 {
-    USHORT Command, Enabled;
+    USHORT Command, Enabled, Required = 0;
     ULONG Index;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     NTSTATUS Status;
 
     PAGED_CODE();
+    if (!NT_SUCCESS(Device->BridgeStatus))
+        return Device->BridgeStatus;
     Status = LbpWakeFunction(Device);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -269,6 +340,8 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     if (Resources && Resources->Count)
     {
         Status = LbpPlaceRanges(Device, Resources, &Command);
+        if (NT_SUCCESS(Status) && Device->WindowCount)
+            Status = LbpPlaceWindows(Device, Resources, &Command);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -280,17 +353,21 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
         {
             Descriptor = &Resources->List->PartialResourceList.PartialDescriptors[Index];
             if (Descriptor->Type == CmResourceTypeMemory || Descriptor->Type == CmResourceTypeMemoryLarge)
-                Enabled |= PCI_ENABLE_MEMORY_SPACE;
+                Required |= PCI_ENABLE_MEMORY_SPACE;
             else if (Descriptor->Type == CmResourceTypePort)
-                Enabled |= PCI_ENABLE_IO_SPACE;
+                Required |= PCI_ENABLE_IO_SPACE;
+            else if (Descriptor->Type == CmResourceTypeNull && Index + 1 < Resources->List->PartialResourceList.Count &&
+                     Descriptor[1].Type == CmResourceTypeDevicePrivate && Descriptor[1].u.DevicePrivate.Data[0] == LBP_PRIVATE_RANGE)
+                Enabled &= ~PCI_ENABLE_IO_SPACE;
             else if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
                 Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
             else if (Descriptor->Type == CmResourceTypeInterrupt)
                 Enabled &= ~PCI_DISABLE_LEVEL_INTERRUPT;
         }
     }
+    Enabled |= Required;
     ASSERT(Enabled & PCI_ENABLE_BUS_MASTER);
-    if (Enabled != Command && !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Enabled, sizeof(Enabled), TRUE))
+    if (Enabled != Command && !LbpWriteCommand(Device, Enabled, Required))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return LbpStartMessages(Device, Resources, Translated);
 }
@@ -343,7 +420,7 @@ LbpFindChild(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *Gon
 
 /* Adds the functions that have no device yet */
 static NTSTATUS
-LbpScanPci(PBUS_DEVICE Bus)
+LbpScanSlots(PBUS_DEVICE Bus)
 {
     PCI_SLOT_NUMBER Slot = {0};
     PCI_COMMON_HEADER Header;
@@ -390,13 +467,25 @@ LbpScanPci(PBUS_DEVICE Bus)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+LbpScanPci(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Last = Bus->Children.Blink;
+    NTSTATUS Status;
+
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    Status = LbpScanSlots(Bus);
+    if (Last->Flink != &Bus->Children)
+        LbpPrepareBridges(Bus, Last);
+    return Status;
+}
+
 NTSTATUS
 LbpDiscoverPci(PBUS_DEVICE Bus)
 {
     PAGED_CODE();
     ASSERT(Bus->Pci && Bus->Fdo);
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
-    /* TODO: a bridge that is plugged in while the system runs gets no bus numbers */
     if (Bus->BusNumber > Bus->LastBus || Bus->LastBus > MAXUCHAR ||
         (Bus->Bridge && Bus->BusNumber <= Bus->Bridge->BusNumber))
         return STATUS_DEVICE_CONFIGURATION_ERROR;

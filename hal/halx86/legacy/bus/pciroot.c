@@ -57,6 +57,46 @@ HalpGetPciBusLimit(
     return max(RootBus, min(Limit, BusEnd));
 }
 
+static VOID
+HalpRaisePciBusLimit(ULONG Limit)
+{
+    ULONG Known = ReadULongAcquire(&HalpMaxPciBus);
+
+    ASSERT(Limit <= PCI_MAX_BRIDGE_NUMBER);
+    while (Known < Limit)
+    {
+        ULONG Previous = (ULONG)InterlockedCompareExchange((PLONG)&HalpMaxPciBus, (LONG)Limit, (LONG)Known);
+
+        if (Previous == Known)
+            break;
+        Known = Previous;
+    }
+}
+
+ULONG NTAPI
+HalpSetPciBusData(PBUS_HANDLER Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    const ULONG Last = FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.SubordinateBus);
+    ULONG Done = HalpSetPCIData(Bus, Bus, Slot, Buffer, Offset, Length);
+
+    if (Offset <= Last && Done > Last - Offset)
+    {
+        PCI_SLOT_NUMBER Number = {0};
+        PCI_COMMON_HEADER Header;
+
+        Number.u.AsULONG = Slot;
+        HalpReadPCIConfig(Bus, Number, &Header, 0, PCI_COMMON_HDR_LENGTH);
+        if (Header.VendorID && Header.VendorID != PCI_INVALID_VENDORID && PCI_CONFIGURATION_TYPE(&Header) == PCI_BRIDGE_TYPE &&
+            (!Header.u.type1.PrimaryBus || Header.u.type1.PrimaryBus == Bus->BusNumber) && Header.u.type1.SecondaryBus > Bus->BusNumber &&
+            Header.u.type1.SecondaryBus <= Header.u.type1.SubordinateBus &&
+            Header.u.type1.SubordinateBus == ((PUCHAR)Buffer)[Last - Offset])
+        {
+            HalpRaisePciBusLimit(Header.u.type1.SubordinateBus);
+        }
+    }
+    return Done;
+}
+
 static BOOLEAN NTAPI
 HalpTranslateRootAddress(INTERFACE_TYPE Type, ULONG Bus, PHYSICAL_ADDRESS Address, PULONG Space, PPHYSICAL_ADDRESS Cpu)
 {
@@ -166,8 +206,7 @@ HalpConfigurePciRootBridge(
             HalpMinPciBus = BusStart;
 
         BusLimit = HalpGetPciBusLimit(Info->Bus, BusEnd);
-        if (BusLimit > HalpMaxPciBus)
-            HalpMaxPciBus = BusLimit;
+        HalpRaisePciBusLimit(BusLimit);
     }
 
     Map = HalpCopyPciWindows(Info);

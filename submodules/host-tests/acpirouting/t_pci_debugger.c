@@ -19,16 +19,32 @@
 typedef struct
 {
     ULONG Bus, Device, Base;
-    BOOLEAN Debugger;
+    BOOLEAN Protected;
     PCI_COMMON_CONFIG Config;
 } FUNCTION;
 
 static FUNCTION Functions[] = {
-    { 0, 0, 0xE0000000, FALSE }, { 0, 2, 0, TRUE }, { 0, 3, 0xF0000000, FALSE },
-    { 2, 0, 0xF1000000, TRUE }, { 3, 0, 0xF2000000, FALSE } };
+    { 0, 0, 0xE0000000, FALSE }, { 0, 2, 0xD0000000, TRUE }, { 0, 3, 0xF0000000, FALSE },
+    { 2, 0, 0xF1000000, TRUE }, { 3, 0, 0xF2000000, TRUE }, { 0, 4, 0xD1000000, TRUE } };
 static BUS_DEVICE Children[RTL_NUMBER_OF(Functions)];
 static ULONG ChildCount, HostStops, OpenStops, ClosedStops;
 static volatile LONG Stopped;
+static ULONG Broadcasts;
+
+BOOLEAN NTAPI
+InbvGetGopPciLocation(PULONG Segment, PULONG Bus, PULONG Address)
+{
+    *Segment = 0;
+    *Bus = 3;
+    *Address = 0;
+    return TRUE;
+}
+
+BOOLEAN NTAPI
+InbvGetGopFrameBufferInfo(PLOADER_PARAMETER_FRAMEBUFFER Info)
+{
+    return FALSE;
+}
 
 static FUNCTION *
 Find(ULONG Bus, ULONG Slot)
@@ -60,16 +76,24 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     USHORT Before;
 
     HOST_CHECK(Function != NULL);
+    if (Function->Protected)
+    {
+        HOST_CHECK(ReadAcquire(&Stopped) == PROCESSORS);
+        if (Offset != FIELD_OFFSET(PCI_COMMON_CONFIG, Command))
+            HOST_CHECK(!(Function->Config.Command & DECODES));
+    }
     Before = Function->Config.Command;
     memcpy((PUCHAR)&Function->Config + Offset, Buffer, Length);
     if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) && *(PULONG)Buffer == MAXULONG)
         Function->Config.u.type0.BaseAddresses[0] = Function->Base ? 0xFFFFF000 : 0;
+    else if (Function->Bus && Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[1]) && *(PULONG)Buffer == MAXULONG)
+        Function->Config.u.type0.BaseAddresses[1] = 0xFFFF0000;
     else if (Offset > FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) && *(PULONG)Buffer == MAXULONG)
         memset((PUCHAR)&Function->Config + Offset, 0, Length);
     if ((Before & DECODES) && !(Function->Config.Command & DECODES))
     {
         HostStops += Function == &Functions[0];
-        if (Function->Debugger)
+        if (Function->Protected)
             *(Stopped ? &ClosedStops : &OpenStops) += 1;
     }
     return Length;
@@ -77,7 +101,14 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
 
 static PKIPI_BROADCAST_WORKER Worker;
 static ULONG_PTR WorkerArgument;
-static void *Processor(void *Unused) { Worker(WorkerArgument); return NULL; }
+static void *
+Processor(void *Unused)
+{
+    InterlockedIncrement(&Stopped);
+    Worker(WorkerArgument);
+    InterlockedDecrement(&Stopped);
+    return NULL;
+}
 
 ULONG_PTR NTAPI
 KeIpiGenericCall(PKIPI_BROADCAST_WORKER Function, ULONG_PTR Argument)
@@ -86,12 +117,12 @@ KeIpiGenericCall(PKIPI_BROADCAST_WORKER Function, ULONG_PTR Argument)
 
     Worker = Function;
     WorkerArgument = Argument;
-    Stopped = 1;
+    ++Broadcasts;
     for (ULONG I = 0; I < PROCESSORS; I++)
         pthread_create(&Threads[I], NULL, Processor, NULL);
     for (ULONG I = 0; I < PROCESSORS; I++)
         pthread_join(Threads[I], NULL);
-    Stopped = 0;
+    HOST_CHECK(!Stopped);
     for (ULONG I = 0; I < RTL_NUMBER_OF(Functions); I++)
         HOST_CHECK(Functions[I].Config.Command & DECODES);
     return 0;
@@ -146,8 +177,36 @@ Discover(ULONG Number, ULONG Expected)
         PCM_PARTIAL_RESOURCE_LIST List = &Children[I].Resources->List->PartialResourceList;
 
         HOST_CHECK(Function->Config.Command == 7 && Function->Config.u.type0.BaseAddresses[0] == Function->Base);
-        HOST_CHECK(List->Count == (Function->Base != 0));
-        HOST_CHECK(!List->Count || List->PartialDescriptors[0].u.Memory.Length == 0x1000);
+        HOST_CHECK(List->Count == (Function->Bus ? 2 : 1));
+        HOST_CHECK(Children[I].RangeCount == List->Count);
+        HOST_CHECK(List->PartialDescriptors[0].u.Memory.Start.QuadPart == Function->Base);
+        HOST_CHECK(List->PartialDescriptors[0].u.Memory.Length == 0x1000);
+        if (Function->Bus)
+        {
+            HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == Function->Base + 0x10000);
+            HOST_CHECK(List->PartialDescriptors[1].u.Memory.Start.QuadPart == Function->Base + 0x10000);
+            HOST_CHECK(List->PartialDescriptors[1].u.Memory.Length == 0x10000);
+        }
+        if (Function->Protected)
+        {
+            IO_RESOURCE_DESCRIPTOR Requests[PCI_TYPE0_ADDRESSES * LBP_RANGE_REQUESTS] = {0};
+            /* The display and the bridge above it may be offered another place, the debugger's function may not */
+            ULONG Count = 0, Step = Function - Functions >= 4 ? 3 : 2;
+
+            HOST_CHECK(LbpOfferRanges(&Children[I], Requests, &Count) == STATUS_SUCCESS && Count == Step * List->Count);
+            for (ULONG J = 0; J < List->Count; ++J)
+            {
+                PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[J];
+                PIO_RESOURCE_DESCRIPTOR Request = &Requests[Step * J];
+
+                HOST_CHECK(Request->Option == IO_RESOURCE_PREFERRED);
+                HOST_CHECK(Request->u.Memory.MinimumAddress.QuadPart == Item->u.Memory.Start.QuadPart);
+                HOST_CHECK(Request->u.Memory.MaximumAddress.QuadPart == Item->u.Memory.Start.QuadPart + Item->u.Memory.Length - 1);
+                Request += Step - 1;
+                HOST_CHECK(Request->Type == CmResourceTypeDevicePrivate && Request->u.DevicePrivate.Data[1] == J);
+            }
+        }
+        free(Children[I].Resources);
     }
 }
 
@@ -189,6 +248,8 @@ main(void)
         Config->Command = 7;
         Config->BaseClass = PCI_CLASS_NETWORK_CTLR;
         Config->u.type0.BaseAddresses[0] = Functions[I].Base;
+        if (Functions[I].Bus)
+            Config->u.type0.BaseAddresses[1] = Functions[I].Base + 0x10000;
     }
     Functions[0].Config.BaseClass = PCI_CLASS_BRIDGE_DEV;
     Functions[0].Config.SubClass = PCI_SUBCLASS_BR_HOST;
@@ -197,16 +258,23 @@ main(void)
     Functions[1].Config.HeaderType = PCI_BRIDGE_TYPE;
     Functions[1].Config.u.type1.SecondaryBus = Functions[1].Config.u.type1.SubordinateBus = 2;
 
+    Functions[4].Config.BaseClass = PCI_CLASS_DISPLAY_CTLR;
+    Functions[5].Config.BaseClass = PCI_CLASS_BRIDGE_DEV;
+    Functions[5].Config.SubClass = PCI_SUBCLASS_BR_PCI_TO_PCI;
+    Functions[5].Config.HeaderType = PCI_BRIDGE_TYPE;
+    Functions[5].Config.u.type1.SecondaryBus = Functions[5].Config.u.type1.SubordinateBus = 3;
+
     TestStoredTypes();
     HostRegistryClear();
     HostRegistryAdd(L"Bus", REG_DWORD, &DebuggerBus, sizeof(DebuggerBus), sizeof(ULONG));
     HostRegistryAdd(L"Slot", REG_DWORD, &DebuggerSlot, sizeof(DebuggerSlot), sizeof(ULONG));
     LbpLocateDebugger();
-    Discover(0, 3);
+    Discover(0, 4);
     Discover(2, 1);
     Discover(3, 1);
     HOST_CHECK(HostStops == 0);
     HOST_CHECK(OpenStops == 0);
-    HOST_CHECK(ClosedStops == 2);
+    HOST_CHECK(ClosedStops == 4);
+    HOST_CHECK(Broadcasts == 4);
     return HOST_CHECK_DONE();
 }
