@@ -60,6 +60,9 @@ GpStatus WINGDIPAPI GdipCloneCustomLineCap(GpCustomLineCap* from,
         free((*to)->pathdata.Points);
         free((*to)->pathdata.Types);
         free(*to);
+#ifdef __LIBERNT__
+        *to = NULL;
+#endif
         return OutOfMemory;
     }
 
