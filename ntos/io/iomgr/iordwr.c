@@ -2553,6 +2553,166 @@ NtSetEaFile(
     return IopIssueRequest(&Request, IopOtherTransfer);
 }
 
+static
+NTSTATUS
+IopCheckQuotaSidList(
+    _In_reads_bytes_(Length) PFILE_GET_QUOTA_INFORMATION List,
+    _In_ ULONG Length,
+    _Out_ PULONG ErrorOffset)
+{
+    PFILE_GET_QUOTA_INFORMATION Entry;
+    ULONG Offset = 0;
+    ULONG Remaining, EntryLength;
+
+    PAGED_CODE();
+
+    for (;;)
+    {
+        ASSERT(Offset <= Length);
+        ASSERT((Offset & (sizeof(ULONG) - 1)) == 0);
+        Remaining = Length - Offset;
+        *ErrorOffset = Offset;
+
+        if (Remaining < FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid) + sizeof(SID))
+            return STATUS_QUOTA_LIST_INCONSISTENT;
+
+        Entry = (PFILE_GET_QUOTA_INFORMATION)((PUCHAR)List + Offset);
+        if (!RtlValidSid(&Entry->Sid)) return STATUS_QUOTA_LIST_INCONSISTENT;
+
+        EntryLength = FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid) + RtlLengthSid(&Entry->Sid);
+        if (Entry->NextEntryOffset == 0)
+            return (EntryLength <= Remaining) ? STATUS_SUCCESS : STATUS_QUOTA_LIST_INCONSISTENT;
+
+        if (Entry->NextEntryOffset < EntryLength ||
+            (Entry->NextEntryOffset & (sizeof(ULONG) - 1)) != 0 ||
+            Entry->NextEntryOffset > Remaining)
+        {
+            return STATUS_QUOTA_LIST_INCONSISTENT;
+        }
+
+        Offset += Entry->NextEntryOffset;
+    }
+}
+
+static
+NTSTATUS
+IopCaptureQuotaQuery(
+    _In_reads_bytes_opt_(SidListLength) PVOID SidList,
+    _In_ ULONG SidListLength,
+    _In_opt_ PSID StartSid,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Outptr_result_maybenull_ PVOID *CapturedBlock,
+    _Outptr_result_maybenull_ PFILE_GET_QUOTA_INFORMATION *CapturedList,
+    _Outptr_result_maybenull_ PSID *CapturedStartSid)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG ListSpace = 0;
+    ULONG SidLength = 0;
+    ULONG ErrorOffset;
+    UCHAR SubAuthorityCount = 0;
+    PUCHAR Block;
+    PSID Sid = NULL;
+
+    PAGED_CODE();
+
+    *CapturedBlock = NULL;
+    *CapturedList = NULL;
+    *CapturedStartSid = NULL;
+
+    if (SidList == NULL) SidListLength = 0;
+    if (SidListLength == 0 && StartSid == NULL) return STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+        {
+            ProbeForWriteIoStatusBlock(IoStatusBlock);
+            if (SidListLength != 0) ProbeForRead(SidList, SidListLength, sizeof(ULONG));
+            if (StartSid != NULL) ProbeForRead(StartSid, FIELD_OFFSET(SID, SubAuthority), sizeof(ULONG));
+        }
+
+        if (StartSid != NULL) SubAuthorityCount = ((PISID)StartSid)->SubAuthorityCount;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (StartSid != NULL)
+    {
+        if (SubAuthorityCount > SID_MAX_SUB_AUTHORITIES) return STATUS_INVALID_SID;
+        SidLength = RtlLengthRequiredSid(SubAuthorityCount);
+        ASSERT(SidLength <= SECURITY_MAX_SID_SIZE);
+    }
+
+    if (SidListLength > MAXULONG - (sizeof(ULONG) - 1) - SidLength) return STATUS_INSUFFICIENT_RESOURCES;
+    ListSpace = (ULONG)ALIGN_UP_BY(SidListLength, sizeof(ULONG));
+    ASSERT(ListSpace >= SidListLength);
+
+    Block = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
+                                       ListSpace + SidLength,
+                                       TAG_IO_QUOTA_SID_LIST);
+    if (Block == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    if (StartSid != NULL) Sid = (PSID)(Block + ListSpace);
+
+    _SEH2_TRY
+    {
+        if (SidListLength != 0) RtlCopyMemory(Block, SidList, SidListLength);
+
+        if (StartSid != NULL)
+        {
+            if (PreviousMode != KernelMode) ProbeForRead(StartSid, SidLength, sizeof(ULONG));
+            RtlCopyMemory(Sid, StartSid, SidLength);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (NT_SUCCESS(Status) && Sid != NULL &&
+        (((PISID)Sid)->SubAuthorityCount != SubAuthorityCount || !RtlValidSid(Sid)))
+    {
+        Status = STATUS_INVALID_SID;
+    }
+
+    if (NT_SUCCESS(Status) && SidListLength != 0 && PreviousMode != KernelMode)
+    {
+        Status = IopCheckQuotaSidList((PFILE_GET_QUOTA_INFORMATION)Block, SidListLength, &ErrorOffset);
+        if (!NT_SUCCESS(Status))
+        {
+            ASSERT(ErrorOffset <= SidListLength);
+            _SEH2_TRY
+            {
+                IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ErrorOffset;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                NOTHING;
+            }
+            _SEH2_END;
+        }
+    }
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Block, TAG_IO_QUOTA_SID_LIST);
+        return Status;
+    }
+
+    *CapturedBlock = Block;
+    if (SidListLength != 0) *CapturedList = (PFILE_GET_QUOTA_INFORMATION)Block;
+    *CapturedStartSid = Sid;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtQueryQuotaInformationFile(
@@ -2567,11 +2727,27 @@ NtQueryQuotaInformationFile(
     _In_ BOOLEAN RestartScan)
 {
     IOP_REQUEST Request;
+    PFILE_GET_QUOTA_INFORMATION CapturedList;
+    PSID CapturedStartSid;
+    PVOID Captured;
     NTSTATUS Status;
     PIRP Irp;
     PMDL Mdl;
 
     PAGED_CODE();
+
+    Status = IopCaptureQuotaQuery(SidList,
+                                  SidListLength,
+                                  StartSid,
+                                  ExGetPreviousMode(),
+                                  IoStatusBlock,
+                                  &Captured,
+                                  &CapturedList,
+                                  &CapturedStartSid);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(CapturedList == NULL || (PVOID)CapturedList == Captured);
+    ASSERT((StartSid == NULL) == (CapturedStartSid == NULL));
 
     Status = IopBeginRequest(&Request,
                              FileHandle,
@@ -2580,7 +2756,11 @@ NtQueryQuotaInformationFile(
                              IoStatusBlock,
                              IRP_MJ_QUERY_QUOTA,
                              TRUE);
-    if (Status != STATUS_SUCCESS) return Status;
+    if (Status != STATUS_SUCCESS)
+    {
+        if (Captured != NULL) ExFreePoolWithTag(Captured, TAG_IO_QUOTA_SID_LIST);
+        return Status;
+    }
 
     Irp = Request.Irp;
     Irp->Flags = IRP_SYNCHRONOUS_API;
@@ -2588,12 +2768,12 @@ NtQueryQuotaInformationFile(
     Request.StackPtr->Flags = 0;
     if (ReturnSingleEntry) Request.StackPtr->Flags |= SL_RETURN_SINGLE_ENTRY;
     if (RestartScan) Request.StackPtr->Flags |= SL_RESTART_SCAN;
-    if (StartSid != NULL) Request.StackPtr->Flags |= SL_INDEX_SPECIFIED;
+    if (CapturedStartSid != NULL) Request.StackPtr->Flags |= SL_INDEX_SPECIFIED;
 
     Request.StackPtr->Parameters.QueryQuota.Length = Length;
-    Request.StackPtr->Parameters.QueryQuota.SidList = SidList;
-    Request.StackPtr->Parameters.QueryQuota.SidListLength = SidListLength;
-    Request.StackPtr->Parameters.QueryQuota.StartSid = StartSid;
+    Request.StackPtr->Parameters.QueryQuota.SidList = CapturedList;
+    Request.StackPtr->Parameters.QueryQuota.SidListLength = (CapturedList != NULL) ? SidListLength : 0;
+    Request.StackPtr->Parameters.QueryQuota.StartSid = CapturedStartSid;
 
     Irp->UserBuffer = Buffer;
 
@@ -2602,7 +2782,7 @@ NtQueryQuotaInformationFile(
         Mdl = IoAllocateMdl(Buffer, Length, FALSE, TRUE, Irp);
         if (Mdl == NULL)
         {
-            IopAbortRequest(&Request);
+            IopAbortOwnedRequest(&Request, Captured, TAG_IO_QUOTA_SID_LIST);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2618,10 +2798,13 @@ NtQueryQuotaInformationFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortRequest(&Request);
+            IopAbortOwnedRequest(&Request, Captured, TAG_IO_QUOTA_SID_LIST);
             return Status;
         }
     }
+
+    ASSERT(Irp->Tail.Overlay.AuxiliaryBuffer == NULL);
+    Irp->Tail.Overlay.AuxiliaryBuffer = (PVOID)Captured;
 
     return IopIssueRequest(&Request, IopOtherTransfer);
 }

@@ -104,6 +104,20 @@ target_compile_definitions(ioqueryea_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET ioqueryea_drv)
 
 #
+# IoQueryQuota
+#
+list(APPEND IOQUERYQUOTA_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoQueryQuota_drv.c)
+
+add_library(ioqueryquota_drv MODULE ${IOQUERYQUOTA_DRV_SOURCE})
+set_module_type(ioqueryquota_drv kernelmodedriver)
+target_link_libraries(ioqueryquota_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(ioqueryquota_drv ntoskrnl hal)
+target_compile_definitions(ioqueryquota_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET ioqueryquota_drv)
+
+#
 # IoAddDeviceUnload
 #
 add_library(ioadddeviceunload_drv MODULE IoAddDeviceUnload_drv.c)
