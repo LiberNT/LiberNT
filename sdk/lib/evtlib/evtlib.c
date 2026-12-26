@@ -401,6 +401,7 @@ ElfpInitExistingFile(
     SIZE_T ReadLength;
     ULONG RecordNumber = 0;
     ULONG RecOffset;
+    ULONG Remaining;
     PULONG pRecSize2;
     EVENTLOGEOF EofRec;
     EVENTLOGRECORD RecBuf;
@@ -701,6 +702,7 @@ ElfpInitExistingFile(
     RecOffset = LogFile->Header.StartOffset;
     FileOffset.QuadPart = RecOffset;
     Wrapping = FALSE;
+    Remaining = LogFile->CurrentSize - sizeof(EVENTLOGHEADER);
 
     // // FIXME! FIXME!
     // if (!(LogFile->Header.Flags & ELF_LOGFILE_HEADER_WRAP))
@@ -766,6 +768,13 @@ Continue:
             DPRINT1("RecBuf problem\n");
             break;
         }
+
+        if (RecBuf.Length > Remaining)
+        {
+            DPRINT1("The records are larger than the log\n");
+            break;
+        }
+        Remaining -= RecBuf.Length;
 
         /* Allocate a full EVENTLOGRECORD (header + data) */
         pRecBuf = LogFile->Allocate(RecBuf.Length, 0, TAG_ELF_BUF);
