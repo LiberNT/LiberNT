@@ -124,6 +124,7 @@ struct audio_stream
     UINT32 rt_period_index;
     UINT32 rt_capture_frame;
     BOOL rt_refill_ready;
+    UINT32 rt_silent_frames;
     BOOL rt_client_writes;
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
@@ -1774,6 +1775,8 @@ static BOOL refill_cyclic_period(struct audio_stream *stream, enum reactos_waver
         stream->position_qpc_100ns = query_performance_time_100ns();
         stream->padding -= min(stream->padding, completed_frames);
         stream->rt_period_index = progress.playing;
+        if (stream->rt_refill_ready)
+            stream->rt_silent_frames += stream->rt_period_frames - stream->rt_period_queued_frames[progress.playing];
         stream->rt_refill_ready = TRUE;
     }
 
@@ -1806,6 +1809,7 @@ static BOOL prime_wavert_buffer(struct audio_stream *stream)
     stream->rt_period_index = 0;
     ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
+    stream->rt_silent_frames = 0;
     stream->rt_next_packet_number = 0;
     return TRUE;
 }
@@ -2543,6 +2547,25 @@ static UINT32 shared_render_transport_lead_periods(void *transport)
     return stream->rt_enabled ? 0 : REACTOS_PACKET_QUEUE_PERIODS - 1;
 }
 
+static BOOL shared_render_transport_cyclic_frames(void *transport, UINT32 *room, UINT32 *silent)
+{
+    struct audio_stream *stream = transport;
+    UINT32 used;
+
+    if (!stream->rt_enabled || stream->rt_packet_mode)
+        return FALSE;
+
+    EnterCriticalSection(&stream->lock);
+    used = stream->rt_refill_ready ?
+               stream->rt_period_queued_frames[(stream->rt_period_index + 1) % REACTOS_RT_NOTIFICATION_COUNT] +
+                   stream->render_ring_frames : stream->padding;
+    *room = used < stream->rt_period_frames ? stream->rt_period_frames - used : 0;
+    *silent = stream->rt_silent_frames;
+    stream->rt_silent_frames = 0;
+    LeaveCriticalSection(&stream->lock);
+    return TRUE;
+}
+
 static BOOL shared_render_transport_completed_frames(
     void *transport, UINT64 *frames, UINT64 *qpc_time)
 {
@@ -2678,6 +2701,7 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
     request_shared_render_host,
+    shared_render_transport_cyclic_frames,
 };
 
 static const struct reactos_render_transport_ops hosted_render_transport_ops =
@@ -2693,6 +2717,7 @@ static const struct reactos_render_transport_ops hosted_render_transport_ops =
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
     NULL,
+    shared_render_transport_cyclic_frames,
 };
 
 HRESULT WINAPI ReactOSAudioEngineHost(DWORD session_id, const AUDIO_ENGINE_HOST_REQUEST *request, HANDLE ready_event)
