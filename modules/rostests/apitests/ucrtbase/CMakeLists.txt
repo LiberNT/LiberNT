@@ -123,6 +123,8 @@ list(APPEND SOURCE
     math_poly_log.c
     math_trig_internal.c
     math_dint.c
+    complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
@@ -133,6 +135,8 @@ list(APPEND SOURCE
     mbsconv_to_wide.c
     mbsconv_wctomb.c
     iswxdigit.c
+    ../crt/fmod.c
+    ../crt/_cabs.c
     fmod_special.c
     float_legacy.c
     _wctomb_l.c
@@ -188,6 +192,7 @@ search_lfind.c
     ../crt/ceil.c
     strstr.c
     iswupper.c
+    ../crt/floor.c
     nearbyint.c
     _mblen_l.c
     iswalpha.c

@@ -215,6 +215,8 @@ extern void func_fpcontrol(void);
 extern void func_fpcontrol_set(void);
 extern void func_fpcontrol_reset(void);
 extern void func_fpcontrol_native(void);
+extern void func_fmod(void);
+extern void func__cabs(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -268,6 +270,7 @@ extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
+extern void func_floor(void);
 extern void func_nearbyint(void);
 extern void func__mblen_l(void);
 extern void func_iswalpha(void);
@@ -539,6 +542,8 @@ extern void func_math_internal_longdouble(void);
 extern void func_math_poly_log(void);
 extern void func_math_trig_internal(void);
 extern void func_math_dint(void);
+extern void func_complex_variants(void);
+extern void func_math_longdouble(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -683,6 +688,8 @@ const struct test winetest_testlist[] =
     { "fpcontrol_set", func_fpcontrol_set },
     { "fpcontrol_reset", func_fpcontrol_reset },
     { "fpcontrol_native", func_fpcontrol_native },
+    { "fmod", func_fmod },
+    { "_cabs", func__cabs },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
@@ -736,6 +743,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
+    { "floor", func_floor },
     { "nearbyint", func_nearbyint },
     { "_mblen_l", func__mblen_l },
     { "iswalpha", func_iswalpha },
@@ -1017,6 +1025,8 @@ const struct test winetest_testlist[] =
     { "math_poly_log", func_math_poly_log },
     { "math_trig_internal", func_math_trig_internal },
     { "math_dint", func_math_dint },
+    { "complex_variants", func_complex_variants },
+    { "math_longdouble", func_math_longdouble },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },
