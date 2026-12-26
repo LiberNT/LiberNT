@@ -1934,7 +1934,11 @@ static BOOL CRYPT_FormatReason(DWORD dwFormatStrType,
         }
     }
     swprintf(bits, ARRAY_SIZE(bits), L" (%02x)", reasonFlags->pbData[0]);
+#ifdef __LIBERNT__
+    bytesNeeded += lstrlenW(bits) * sizeof(WCHAR);
+#else
     bytesNeeded += lstrlenW(bits);
+#endif
     if (!str)
         *pcbStr = bytesNeeded;
     else if (*pcbStr < bytesNeeded)
@@ -1952,7 +1956,11 @@ static BOOL CRYPT_FormatReason(DWORD dwFormatStrType,
             {
                 lstrcpyW(str, reason_map[i].reason);
                 str += lstrlenW(reason_map[i].reason);
+#ifdef __LIBERNT__
+                if (--numReasons)
+#else
                 if (i < ARRAY_SIZE(reason_map) - 1 && numReasons)
+#endif
                 {
                     lstrcpyW(str, sep);
                     str += lstrlenW(sep);
@@ -1971,6 +1979,14 @@ static WCHAR rdnName[MAX_STRING_RESOURCE_LEN];
 static WCHAR reason[MAX_STRING_RESOURCE_LEN];
 static WCHAR issuer[MAX_STRING_RESOURCE_LEN];
 
+#ifdef __LIBERNT__
+static BOOL is_empty_dist_point(const CRL_DIST_POINT *point)
+{
+    return point->DistPointName.dwDistPointNameChoice == CRL_DIST_POINT_NO_NAME && !point->ReasonFlags.cbData &&
+           !point->CRLIssuer.cAltEntry;
+}
+
+#endif
 static BOOL WINAPI CRYPT_FormatCRLDistPoints(DWORD dwCertEncodingType,
  DWORD dwFormatType, DWORD dwFormatStrType, void *pFormatStruct,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, void *pbFormat,
@@ -2063,7 +2079,11 @@ static BOOL WINAPI CRYPT_FormatCRLDistPoints(DWORD dwCertEncodingType,
                     bytesNeeded += size - sizeof(WCHAR);
                 haveAnEntry = TRUE;
             }
+#ifdef __LIBERNT__
+            if (!is_empty_dist_point(distPoint))
+#else
             if (haveAnEntry)
+#endif
             {
                 bytesNeeded += sizeof(WCHAR); /* left bracket */
                 swprintf(distPointNum, ARRAY_SIZE(distPointNum), L"%d", i + 1);
@@ -2074,7 +2094,21 @@ static BOOL WINAPI CRYPT_FormatCRLDistPoints(DWORD dwCertEncodingType,
                 if (dwFormatStrType & CRYPT_FORMAT_STR_MULTI_LINE)
                     bytesNeeded += lstrlenW(indent) * sizeof(WCHAR);
             }
+#ifdef __LIBERNT__
+            if (ret && bytesNeeded > MAXLONG)
+            {
+                SetLastError(CRYPT_E_ASN1_LARGE);
+                ret = FALSE;
+            }
         }
+        if (!ret)
+        {
+            LocalFree(info);
+            return FALSE;
+        }
+#else
+        }
+#endif
         if (!haveAnEntry)
         {
             WCHAR infoNotAvailable[MAX_STRING_RESOURCE_LEN];
@@ -2114,6 +2148,11 @@ static BOOL WINAPI CRYPT_FormatCRLDistPoints(DWORD dwCertEncodingType,
                 {
                     CRL_DIST_POINT *distPoint = &info->rgDistPoint[i];
 
+#ifdef __LIBERNT__
+                    if (is_empty_dist_point(distPoint))
+                        continue;
+
+#endif
                     *str++ = '[';
                     swprintf(distPointNum, ARRAY_SIZE(distPointNum), L"%d", i + 1);
                     lstrcpyW(str, distPointNum);
