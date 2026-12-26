@@ -219,25 +219,84 @@ LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
     return STATUS_INVALID_PARAMETER;
 }
 
+static BOOLEAN LbpNumbering;
+
+/* An object that is a method runs, also while its table still loads. One that needs its own answer gets none */
+static BOOLEAN
+LbpFunctionObject(AML_NODE *Node, BUS_HEAP *Heap, AML_VALUE *Value)
+{
+    AML_CONTEXT Context;
+    BOOLEAN Done;
+
+    ASSERT(LbpAmlOwned());
+    if (Node->Value.Kind != AmlMethod)
+    {
+        *Value = Node->Value;
+        return TRUE;
+    }
+    if (LbpNumbering)
+        return FALSE;
+    /* The second hold keeps the lock from being given up while the method runs */
+    LbpAcquireAml();
+    LbpNumbering = TRUE;
+    LbpOpenContext(&Context, Heap);
+    for (Context.Root = Node; Context.Root->Parent; Context.Root = Context.Root->Parent)
+        ;
+    Done = AmlEvaluate(&Context, Node, NULL, 0, Value) != 0;
+    if (!Done)
+        DPRINT1("ACPI: %.4s of %.4s failed, error %u\n", Node->Name, Node->Parent->Name, Context.Error);
+    ASSERT(LbpNumbering);
+    LbpNumbering = FALSE;
+    LbpReleaseAml();
+    return Done;
+}
+
+static ULONGLONG
+LbpFunctionNumber(AML_NODE *Node)
+{
+    BUS_HEAP Heap = {0};
+    AML_VALUE Value;
+    ULONGLONG Number = 0;
+
+    if (LbpFunctionObject(Node, &Heap, &Value) && Value.Kind == AmlInteger)
+        Number = Value.Number;
+    LbpFreeHeap(&Heap);
+    return Number;
+}
+
 static int
 LbpPciRootId(AML_NODE *Node)
 {
-    AML_VALUE *Value, *Item;
+    BUS_HEAP Heap = {0};
+    AML_VALUE Value, *Item;
     ULONG I, Count;
+    int Found = 0;
 
     if (!Node)
         return 0;
-    Value = &Node->Value;
-    Count = Value->Kind == AmlPackage ? Value->Size : 1;
-    for (I = 0; I < Count; ++I)
+    if (LbpFunctionObject(Node, &Heap, &Value))
     {
-        Item = Value->Kind == AmlPackage ? &Value->Items[I] : Value;
-        if ((Item->Kind == AmlInteger && (Item->Number == 0x030ad041 || Item->Number == 0x080ad041)) ||
-            (Item->Kind == AmlString && Item->Size == 8 &&
-             (!memcmp(Item->Bytes, "PNP0A03", 8) || !memcmp(Item->Bytes, "PNP0A08", 8))))
-            return 1;
+        Count = Value.Kind == AmlPackage ? Value.Size : 1;
+        for (I = 0; I < Count && !Found; ++I)
+        {
+            Item = Value.Kind == AmlPackage ? &Value.Items[I] : &Value;
+            Found = (Item->Kind == AmlInteger && (Item->Number == 0x030ad041 || Item->Number == 0x080ad041)) ||
+                    (Item->Kind == AmlString && Item->Size == 8 &&
+                     (!memcmp(Item->Bytes, "PNP0A03", 8) || !memcmp(Item->Bytes, "PNP0A08", 8)));
+        }
     }
-    return 0;
+    LbpFreeHeap(&Heap);
+    return Found;
+}
+
+static BOOLEAN
+LbpFunctionMissing(USHORT Segment, ULONG Bus, PCI_SLOT_NUMBER Slot)
+{
+    USHORT Vendor = 0;
+
+    return PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, &Vendor, FIELD_OFFSET(PCI_COMMON_HEADER, VendorID), sizeof(Vendor)) ==
+               sizeof(Vendor) &&
+           Vendor == PCI_INVALID_VENDORID;
 }
 
 static int
@@ -249,6 +308,7 @@ LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *
     UCHAR Route[PCI_MAX_BRIDGE_NUMBER + 1], Header, Secondary;
     ULONG Count = 0, Bus = 0, Done;
     USHORT Segment = 0;
+    ULONGLONG Number;
     int Root, Downstream = 0;
 
     if (!Width || Width > sizeof(*Value) || (Width & (Width - 1)) || Offset > PCI_EXTENDED_CONFIG_LENGTH - Width)
@@ -280,23 +340,24 @@ LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *
         }
         else if (Root)
         {
-            if ((Base && (Base->Value.Kind != AmlInteger || Base->Value.Number > MAXUCHAR)) ||
-                (Group && (Group->Value.Kind != AmlInteger || Group->Value.Number > MAXUSHORT)))
-                return 0;
-            Bus = Base ? (ULONG)Base->Value.Number : 0;
-            Segment = Group ? (USHORT)Group->Value.Number : 0;
+            Number = Base ? LbpFunctionNumber(Base) : 0;
+            if (Number > MAXUCHAR)
+                goto Missing;
+            Bus = (ULONG)Number;
+            Segment = Group ? (USHORT)LbpFunctionNumber(Group) : 0;
             if (Count)
                 break;
         }
         Id = AmlChild(Scope, "_ADR");
         if (Id)
         {
-            if (Id->Value.Kind != AmlInteger || Count == sizeof(Route))
+            if (Count == sizeof(Route))
                 return 0;
-            if (Id->Value.Number >> 16 >= PCI_MAX_DEVICES || (Id->Value.Number & 0xffff) >= PCI_MAX_FUNCTION)
+            Number = LbpFunctionNumber(Id);
+            if (Number >> 16 >= PCI_MAX_DEVICES || (Number & 0xffff) >= PCI_MAX_FUNCTION)
                 goto Absent;
-            Slot.u.bits.DeviceNumber = (ULONG)(Id->Value.Number >> 16);
-            Slot.u.bits.FunctionNumber = (ULONG)(Id->Value.Number & 0xffff);
+            Slot.u.bits.DeviceNumber = (ULONG)(Number >> 16);
+            Slot.u.bits.FunctionNumber = (ULONG)(Number & 0xffff);
             Route[Count++] = (UCHAR)Slot.u.AsULONG;
         }
         else if (Scope->Value.Kind == AmlDevice)
@@ -312,8 +373,13 @@ LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *
         Done = PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, &Header, FIELD_OFFSET(PCI_COMMON_HEADER, HeaderType), 1);
         if (!Done && Downstream)
             goto Absent;
-        if (Done != 1)
-            return 0;
+        if (Done != 1 || Header == MAXUCHAR)
+        {
+            if (LbpFunctionMissing(Segment, Bus, Slot))
+                goto Missing;
+            if (Done != 1)
+                return 0;
+        }
         Header &= ~PCI_MULTIFUNCTION;
         if (!Count || Header == PCI_DEVICE_TYPE)
             break;
@@ -353,7 +419,17 @@ LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *
             return 1;
         }
     }
-    return Done == Width;
+    if (Done == Width)
+        return 1;
+    if (!LbpFunctionMissing(Segment, Bus, Slot))
+        return 0;
+
+Missing:
+    if (!Write && !Offset && Width == sizeof(ULONG))
+    {
+        *Value = PCI_INVALID_VENDORID;
+        return 1;
+    }
 
 Absent:
     if (!Write)

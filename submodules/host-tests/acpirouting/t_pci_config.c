@@ -14,10 +14,11 @@ typedef void *PVOID;
 typedef uint32_t ULONG, *PULONG;
 typedef uint16_t USHORT;
 typedef uint8_t UCHAR, BOOLEAN;
-#define NTAPI
-#define _In_
+typedef uint64_t ULONGLONG;
 #define TRUE 1
 #define FALSE 0
+#define NTAPI
+#define _In_
 #define RtlCopyMemory memcpy
 #define MAXULONG UINT32_MAX
 #include "pci_config_types.h"
@@ -50,13 +51,20 @@ static PBUS_DEVICE LbpFunctions;
 
 static UCHAR Config[3][PCI_EXTENDED_CONFIG_LENGTH];
 static ULONG Reads, Writes, WriteSize;
-static BOOLEAN ShortRead, ShortWrite;
+static BOOLEAN ShortRead, ShortWrite, Missing;
 
 ULONG
 NTAPI
 HalGetPciConfigDataByOffset(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
 {
     ++Reads;
+    if (Missing)
+    {
+        if (Offset || Length < sizeof(USHORT))
+            return 0;
+        *(USHORT *)Buffer = PCI_INVALID_VENDORID;
+        return sizeof(USHORT);
+    }
     if (Segment == MAXUSHORT)
         Segment = 2;
     else if (Segment > 1)
@@ -82,7 +90,7 @@ HalSetPciConfigDataByOffset(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer,
         Segment = 2;
     else if (Segment > 1)
         return 0;
-    if (ShortWrite || Bus != 3 || Slot != (5 | (2 << 5)) || Offset >= PCI_EXTENDED_CONFIG_LENGTH ||
+    if (Missing || ShortWrite || Bus != 3 || Slot != (5 | (2 << 5)) || Offset >= PCI_EXTENDED_CONFIG_LENGTH ||
         Length > PCI_EXTENDED_CONFIG_LENGTH - Offset)
         return 0;
     RtlCopyMemory(&Config[Segment][Offset], Buffer, Length);
@@ -107,8 +115,15 @@ ULONG NTAPI HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVO
 
 #define HAL_PCI_HAS_SEGMENT_CONFIG
 #include "hal_config.h"
+#include "number_fixture.h"
 #include "pci_region.h"
 #include "pci_ids.h"
+
+static int
+AccessConfig(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Data)
+{
+    return LbpRegionPci(Node, (ULONG)(Node->Address + Offset), Width, Write, Data);
+}
 
 int main(void)
 {
@@ -159,14 +174,19 @@ int main(void)
     Segment.Value.Number = 2;
     HOST_CHECK(!LbpRegionPci(&Region, 0, 2, FALSE, &Value));
     HOST_CHECK(!LbpRegionPci(&Region, 0, 2, TRUE, &Value));
+    /* A segment counts with its lower 16 bits, a bus with all of them */
+    Segment.Value.Number = 0x10001;
+    Value = 0;
+    HOST_CHECK(LbpRegionPci(&Region, 0x200, 1, FALSE, &Value) && Value == 0x34);
     Before = Reads + Writes;
-    Segment.Value.Number = 0x10000;
-    HOST_CHECK(!LbpRegionPci(&Region, 0, 1, FALSE, &Value));
     Segment.Value.Number = 1;
     HOST_CHECK(!LbpRegionPci(&Region, 0xfff, 2, FALSE, &Value));
     HOST_CHECK(!LbpRegionPci(&Region, MAXULONG, 4, TRUE, &Value));
     Bus.Value.Number = 256;
-    HOST_CHECK(!LbpRegionPci(&Region, 0, 1, FALSE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0, 2, FALSE, &Value) && (USHORT)Value == PCI_INVALID_VENDORID);
+    HOST_CHECK(LbpRegionPci(&Region, 0, 4, FALSE, &Value) && Value == PCI_INVALID_VENDORID);
+    HOST_CHECK(LbpRegionPci(&Region, 8, 4, FALSE, &Value) && Value == MAXULONG);
+    HOST_CHECK(LbpRegionPci(&Region, 0x40, 4, TRUE, &Value));
     Bus.Value.Number = 3;
     Address.Value.Number = PCI_MAX_DEVICES << 16;
     HOST_CHECK(LbpRegionPci(&Region, 0, 1, TRUE, &Value));
@@ -174,6 +194,30 @@ int main(void)
     Value = 0;
     HOST_CHECK(LbpRegionPci(&Region, 0, 2, FALSE, &Value) && Value == 0xffff);
     HOST_CHECK(Reads + Writes == Before);
+
+    /* A function that is not there reads as ones and takes every write, and so does one behind it */
+    Address.Value.Number = (5 << 16) | 2;
+    Missing = TRUE;
+    for (ULONG Behind = 0; Behind < 2; ++Behind)
+    {
+        AML_NODE Below = {0};
+
+        Below.Parent = &Function;
+        Below.Child = &Address;
+        Region.Parent = Behind ? &Below : &Function;
+        for (ULONG Width = 1; Width <= 8; Width *= 2)
+        {
+            Value = 0;
+            HOST_CHECK(LbpRegionPci(&Region, 0, Width, FALSE, &Value));
+            HOST_CHECK(Value == (Width == 4 ? PCI_INVALID_VENDORID : UINT64_MAX >> (64 - 8 * Width)));
+            Value = 0;
+            HOST_CHECK(LbpRegionPci(&Region, 8, Width, FALSE, &Value) && Value == UINT64_MAX >> (64 - 8 * Width));
+            HOST_CHECK(LbpRegionPci(&Region, 0x3c, Width, TRUE, &Value));
+            HOST_CHECK(LbpRegionPci(&Region, 0x40, Width, TRUE, &Value));
+        }
+    }
+    Missing = FALSE;
+    Region.Parent = &Function;
     Device.Segment = 1;
     Device.BusNumber = 3;
     Device.SlotNumber.u.AsULONG = 5 | (2 << 5);

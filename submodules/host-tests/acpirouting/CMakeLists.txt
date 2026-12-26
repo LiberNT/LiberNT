@@ -13,7 +13,9 @@ add_test(NAME acpi.pci_routing COMMAND acpi_pci_routing)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpPciRootId LbpRegionPci)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c
+    BLOCKS "static BOOLEAN LbpNumbering;" "static BOOLEAN LbpNumbering;"
+    FUNCTIONS LbpFunctionObject LbpFunctionNumber LbpPciRootId LbpFunctionMissing LbpRegionPci)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "typedef struct _PCI_SLOT_NUMBER" "} PCI_COMMON_HEADER, *PPCI_COMMON_HEADER;"
            "#define PCI_EXTENDED_CONFIG_LENGTH" "#define PCI_CARDBUS_BRIDGE_TYPE")

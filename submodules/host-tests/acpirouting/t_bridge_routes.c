@@ -15,15 +15,17 @@
 
 typedef char CHAR;
 typedef const char *PCSTR;
-typedef uint8_t BOOLEAN, *PUCHAR;
+typedef uint8_t *PUCHAR;
 typedef uint32_t *PULONG;
 typedef int32_t LONG, NTSTATUS;
-typedef uint64_t ULONGLONG;
 typedef size_t SIZE_T;
 #define VOID void
+static unsigned Warnings;
+#define ASSERT HOST_CHECK
+#define DPRINT1(...) (Warnings++, printf(__VA_ARGS__))
+#define FIXTURE_CONTEXT
 #include "pci_fixture.h"
 
-typedef struct { UCHAR Unused; } BUS_HEAP;
 typedef struct { ULONG Signature, Length; UCHAR Rest[28]; } DESCRIPTION_HEADER, *PDESCRIPTION_HEADER;
 typedef struct
 {
@@ -33,17 +35,13 @@ typedef struct
     UCHAR Polarity, TriggerMode;
 } HAL_ACPI_PCI_ROUTE_ENTRY;
 
-#define TRUE 1
-#define FALSE 0
 #define NTAPI
-#define ASSERT HOST_CHECK
 #define UNREFERENCED_PARAMETER(p) ((void)(p))
 #define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
 #define RtlCopyMemory memcpy
 #define RtlZeroMemory(p,n) memset(p,0,n)
 #define NT_SUCCESS(s) ((s) >= 0)
 #define ReadAcquire(x) (*(x))
-#define DPRINT1(...) (Warnings++, printf(__VA_ARGS__))
 #define ExAllocatePoolWithTag(pool,bytes,tag) malloc(bytes)
 #define ExFreePoolWithTag(p,tag) free(p)
 #define KeGetCurrentThread() 1
@@ -58,7 +56,6 @@ static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
 static LONG LbpRouteCount;
 static AML_CONTEXT Namespace;
 static PCI_BINDING RootDevice;
-static unsigned Warnings;
 static uint64_t Pool[(size_t)32 * 1024 * 1024 / 8];
 static size_t Used;
 static struct { DESCRIPTION_HEADER Header; ULONG Address, Flags; UCHAR Entries[20]; } Madt = {
@@ -91,6 +88,10 @@ LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
 {
     *Context = Namespace;
     Context->Budget = 1000000;
+    Context->Depth = Context->SerialLevel = 0;
+    Context->Frame = NULL;
+    Context->Locks = NULL;
+    Context->Table = NULL;
 }
 
 static void LbpFreeHeap(BUS_HEAP *Heap) { }
@@ -153,6 +154,8 @@ Read(void)
     AML_NODE *Root = AmlPath(Namespace.Root, "\\_SB.PCI0", 9);
     ULONG Count = 0;
 
+    if (!Root)
+        Root = AmlPath(Namespace.Root, "\\_SB.PC00", 9);
     HOST_CHECK(Root != NULL);
     if (!Root)
         return;
@@ -208,6 +211,38 @@ TestLinks(void)
     CheckLinks(1, 0, 1);
 }
 
+static uint64_t
+Evaluate(const char *Path)
+{
+    AML_NODE *Node = AmlPath(Namespace.Root, Path, strlen(Path));
+    AML_CONTEXT Context;
+    AML_VALUE Value = {0};
+    BUS_HEAP Heap;
+
+    HOST_CHECK(Node != NULL);
+    LbpOpenContext(&Context, &Heap);
+    HOST_CHECK(Node && AmlEvaluate(&Context, Node, NULL, 0, &Value) && Value.Kind == AmlInteger);
+    return Value.Number;
+}
+
+/* Firmware reads the base of its registers from configuration space while its table loads, below a root nothing has started */
+static void
+TestNumbers(void)
+{
+    AML_NODE *Region = AmlPath(Namespace.Root, "\\_SB.PCI0.BARR", 14);
+
+    HOST_CHECK(Region && Region->Value.Kind == AmlRegion && Region->Address == 0xfed18100);
+    HOST_CHECK(AmlPath(Namespace.Root, "\\_SB.PCI0.LAST", 14) != NULL);
+    HOST_CHECK(Evaluate("\\_SB.NUM0.FUNC.IDEN") == 0x12348086);
+    HOST_CHECK(Evaluate("\\_SB.NUM0.SEEN") == 0x29c08086);
+    HOST_CHECK(Evaluate("\\_SB.NUM1.FUNC.IDEN") == 0x15db1022);
+    HOST_CHECK(!Warnings);
+    HOST_CHECK(Evaluate("\\_SB.NUM2.FUNC.IDEN") == 0x29c08086);
+    HOST_CHECK(Warnings == 2);
+    HOST_CHECK(AmlHolds == 1 && !LbpNumbering);
+    Warnings = 0;
+}
+
 static int
 Replay(int Count, char **Files)
 {
@@ -252,7 +287,11 @@ main(int argc, char **argv)
     AddFunction(0, 0, 8, 1, 0x15db1022, PCI_BRIDGE_TYPE, 4);
     AddFunction(0, 0, 8, 2, 0x15dc1022, PCI_DEVICE_TYPE, 0);
     AddFunction(0, 0, 0x14, 3, 0x790e1022, PCI_DEVICE_TYPE, 0);
+    AddFunction(0, 0, 0, 0, 0x29c08086, PCI_DEVICE_TYPE, 0);
+    AddFunction(0, 9, 0, 0, 0x12348086, PCI_DEVICE_TYPE, 0);
+    memcpy(Devices[3].Data + 0x48, &(ULONG){0xfed10001}, sizeof(ULONG));
     HOST_CHECK(AmlLoad(&Namespace, BridgeRoutes + 36, sizeof(BridgeRoutes) - 36));
+    TestNumbers();
     Read();
     Model = AmlPath(Namespace.Root, "PICM", 4);
     HOST_CHECK(Model && Model->Value.Number == 1);

@@ -674,6 +674,7 @@ KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
 KMT_TESTFUNC Test_IoAcpiOsc;
 KMT_TESTFUNC Test_IoAcpiResources;
+KMT_TESTFUNC Test_IoAcpiRoots;
 KMT_TESTFUNC Test_IoAcpiTableHandle;
 KMT_TESTFUNC Test_IoAcpiWake;
 KMT_TESTFUNC Test_IoBusDeviceText;
@@ -1095,6 +1096,7 @@ const KMT_TEST TestList[] =
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
     { "IoAcpiOsc",                          Test_IoAcpiOsc },
     { "IoAcpiResources",                    Test_IoAcpiResources },
+    { "IoAcpiRoots",                        Test_IoAcpiRoots },
     { "IoAcpiTableHandle",                  Test_IoAcpiTableHandle },
     { "IoAcpiWake",                         Test_IoAcpiWake },
     { "IoBusDeviceText",                    Test_IoBusDeviceText },

@@ -105,6 +105,7 @@ PciHalWriteConfig(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Off
     return Length;
 }
 
+#include "number_fixture.h"
 #include "pci_region.h"
 
 static int
