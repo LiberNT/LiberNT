@@ -57,7 +57,7 @@ SmbcOpenClaim(PSMBC_OPEN Open, DWORD TimeoutMs)
         if (Refused)
         {
             Open->Durable = FALSE;
-            Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
+            Status = SMBC_STATUS_UNEXPECTED_NETWORK_ERROR;
         }
         return Status;
     }
@@ -105,7 +105,7 @@ SmbcOpenRestore(PSMBC_OPEN Open, DWORD TimeoutMs)
     if (Open->Generation == Session->Generation)
         return Session->Connected ? SMBC_STATUS_SUCCESS : SMBC_STATUS_CONNECTION_DISCONNECTED;
     if (!Open->Durable)
-        return SMBC_STATUS_CONNECTION_DISCONNECTED;
+        return SMBC_STATUS_UNEXPECTED_NETWORK_ERROR;
     Open->Restoring = TRUE;
     Status = SmbcLinkConnect(Session, NULL, TimeoutMs);
     if (Status == SMBC_STATUS_SUCCESS)

@@ -1467,7 +1467,7 @@ static void TestSilentServer(void)
     Status = ReadAt(First, 0, 100, &Returned);
     HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT, "no answer to the cancel: %08X", (unsigned)Status);
     HOST_CHECK(Contexts == 0 && Pdus == 0);
-    HOST_CHECK(ReadAt(First, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(ReadAt(First, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
     Stop();
 }
 
@@ -1490,7 +1490,7 @@ static void TestLostConnection(void)
     HOST_CHECK(Open("server", "data", "a", &Handle) == SMBC_STATUS_SUCCESS);
     Reads = Sent[Read];
     Status = ReadAt(First, 0, 100, &Returned);
-    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED, "an open of the lost one: %08X", (unsigned)Status);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR, "an open of the lost one: %08X", (unsigned)Status);
     HOST_CHECK(Sent[Read] == Reads);
     HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && Sent[Close] == 0);
     HOST_CHECK(ReadAt(Handle, 0, 100, &Returned) == SMBC_STATUS_SUCCESS && Returned == 100);
@@ -1499,7 +1499,7 @@ static void TestLostConnection(void)
     Server->Lost = TRUE;
     RunReaders();
     HOST_CHECK(Contexts == 0);
-    HOST_CHECK(ReadAt(Handle, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(ReadAt(Handle, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
 
     Open("server", "data", "a", &Handle);
     Answers[Read] = (int)SMBC_STATUS_USER_SESSION_DELETED;
@@ -4009,7 +4009,7 @@ static void TestData(void)
     First = Reader("a");
     Answered = LoseServer;
     ReadFrom(First, 0, 100, 1);
-    HOST_CHECK(ReadAt(First, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(ReadAt(First, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
     CloseHandleOf(First);
     HOST_CHECK(Only()->DataBytes == 0);
     First = Reader("a");
@@ -4304,6 +4304,7 @@ static void TestComesBack(void)
     UCHAR Guid[16];
     ULONGLONG Handle;
     ULONG i, Done;
+    NTSTATUS Status;
 
     for (i = 0; i < ARRAYSIZE(Dialects); i++)
     {
@@ -4336,14 +4337,14 @@ static void TestComesBack(void)
     First = Reader("a");
     HOST_CHECK(Asked.Durable[0] == 0);
     DropAll("the cable is out");
-    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 0);
     CloseHandleOf(First);
     Stop();
     Keeping();
     LeaseOffer = SMB2_LEASE_READ_CACHING;
     First = Reader("a");
     DropAll("the cable is out");
-    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 0);
     CloseHandleOf(First);
     Stop();
 
@@ -4352,8 +4353,10 @@ static void TestComesBack(void)
     First = Reader("a");
     DropAll("the cable is out");
     RtlZeroMemory(Kept, sizeof(Kept));
-    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1 && Refused == 1);
-    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1);
+    Status = ReadAt(First, 0, 100, &Done);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 1 && Refused == 1, "the first read: %08X", (unsigned)Status);
+    Status = ReadAt(First, 0, 100, &Done);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 1, "the next one: %08X", (unsigned)Status);
     HOST_CHECK(OpenAs("a", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
     ReadOk(Handle, 0, 100, 100);
     CloseHandleOf(Handle);
@@ -4584,7 +4587,7 @@ static void TestLostOnTheWay(void)
     Meanwhile = LoseClaim;
     HOST_CHECK(LockAs(Locked, 0, 1, SMB2_LOCK_FLAG_EXCLUSIVE) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
     Silent[Other] = FALSE;
-    HOST_CHECK(LockAs(Locked, 0, 1, SMB2_LOCK_FLAG_UNLOCK) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 3);
+    HOST_CHECK(LockAs(Locked, 0, 1, SMB2_LOCK_FLAG_UNLOCK) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 3);
     CloseHandleOf(Locked);
     HOST_CHECK(Kept[2].Used && Kept[2].On == NULL);
     Kept[2].Used = FALSE;       /* the server's minute is over */
@@ -4705,7 +4708,7 @@ static void TestPromiseBroken(void)
     HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS && Claims == 1);
     Break(Key, 2, 0, TRUE);
     DropAll("the cable is out");
-    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1);
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 1);
     CloseHandleOf(First);
     Stop();
 }
@@ -5049,7 +5052,7 @@ static void TestLocksTwoOpens(void)
 
     /* a file with locks at the server is given up; the others come back */
     DropAll("the cable is out");
-    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
     ReadOk(Second, 1000, 100, 100);
     RunOthers();
     HOST_CHECK_MSG(Claims == 1 && Refused == 0 && Stopped == 0, "%u asked for", Claims);
@@ -5104,7 +5107,7 @@ static void TestLocksTwoOpens(void)
         Second = Reader("a");
         HOST_CHECK(Claims == 1 && Refused == i);
         ASKED(1 - i);
-        HOST_CHECK(WriteTo(First, &Done) == (i == 0 ? SMBC_STATUS_SUCCESS : (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED));
+        HOST_CHECK(WriteTo(First, &Done) == (i == 0 ? SMBC_STATUS_SUCCESS : (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR));
         LOCK_OK(Second, 200, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
         ASKED(2 - i);
         CloseHandleOf(First);
@@ -5187,7 +5190,7 @@ static void TestLocksBreak(void)
     Break(Asked.LeaseKey, ALONE, 3, TRUE);
     DropAll("the cable is out");
     Silent[Other] = FALSE;
-    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_UNEXPECTED_NETWORK_ERROR && Claims == 0);
     CloseHandleOf(First);
     HOST_CHECK(OldFiles == 0);
     Stop();

@@ -691,7 +691,7 @@ NTSTATUS
 SmbcOpenEnter(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN *Entered)
 {
     PSMBC_OPEN Open = SmbcOpenAcquire(Upcall->Handle);
-    NTSTATUS Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
+    NTSTATUS Status = SMBC_STATUS_UNEXPECTED_NETWORK_ERROR;
 
     *Entered = NULL;
     if (Open == NULL)
