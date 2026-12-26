@@ -12,10 +12,8 @@
 
 #define KI_TRIAGE_ALIGNMENT     8
 #define KI_TRIAGE_STACK_SIZE    0x10000
-#define KI_TRIAGE_DATA_SIZE     0x3A0
 
-C_ASSERT(sizeof(KDDEBUGGER_DATA64) <= KI_TRIAGE_DATA_SIZE);
-C_ASSERT(sizeof(DUMP_HEADER64) + sizeof(DUMP_TRIAGE64) + KI_TRIAGE_DATA_SIZE + sizeof(KPRCB) + sizeof(EPROCESS) +
+C_ASSERT(sizeof(DUMP_HEADER64) + sizeof(DUMP_TRIAGE64) + sizeof(KdDebuggerDataBlock) + sizeof(KPRCB) + sizeof(EPROCESS) +
          sizeof(ETHREAD) + KI_TRIAGE_STACK_SIZE + 5 * KI_TRIAGE_ALIGNMENT < DUMP_TRIAGE_VALID_OFFSET);
 
 /* Takes the next part of the dump; every part starts aligned */
@@ -186,8 +184,9 @@ KeCapturePersistentThreadState(
     Triage->ExceptionOffset = FIELD_OFFSET(DUMP_HEADER64, Exception);
     /* TODO: The unloaded drivers and the memory manager's counters are left out. */
 
-    /* TODO: The block ends before the fields of Windows 10 21H1 and later, which read as zero. */
-    Triage->DebuggerDataOffset = KiReserveTriagePart(&Next, KI_TRIAGE_DATA_SIZE);
+    ASSERT(KdDebuggerDataBlock.Header.Size == sizeof(KdDebuggerDataBlock));
+    ASSERT(KdDebuggerDataBlock.Header.OwnerTag == KDBG_TAG);
+    Triage->DebuggerDataOffset = KiReserveTriagePart(&Next, sizeof(KdDebuggerDataBlock));
     Triage->DebuggerDataSize = sizeof(KdDebuggerDataBlock);
     RtlCopyMemory(Dump + Triage->DebuggerDataOffset, &KdDebuggerDataBlock, sizeof(KdDebuggerDataBlock));
 

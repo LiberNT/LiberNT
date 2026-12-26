@@ -420,6 +420,23 @@ KiEndInterrupt(
 #define KI_PRCB_CPU_TYPE_OFFSET FIELD_OFFSET(KPRCB, CpuType)
 #define KI_PRCB_VENDOR_STRING_OFFSET FIELD_OFFSET(KPRCB, VendorString)
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS \
+    .PaeEnabled = TRUE, \
+    .OffsetPcrSelfPcr = FIELD_OFFSET(KIPCR, Self), \
+    .OffsetPcrCurrentPrcb = FIELD_OFFSET(KIPCR, CurrentPrcb), \
+    .OffsetPcrContainedPrcb = FIELD_OFFSET(KIPCR, Prcb), \
+    .GdtR0Code = KGDT64_R0_CODE, \
+    .GdtR0Data = KGDT64_R0_DATA, \
+    .GdtR3Code = KGDT64_R3_CODE, \
+    .GdtR3Data = KGDT64_R3_DATA, \
+    .GdtTss = KGDT64_SYS_TSS, \
+    .Gdt64R3CmCode = KGDT64_R3_CMCODE, \
+    .Gdt64R3CmTeb = KGDT64_R3_CMTEB, \
+    .OffsetPrcbNormalDpcState = FIELD_OFFSET(KPRCB, NormalDpcState), \
+    .OffsetPrcbIsrStack = FIELD_OFFSET(KPRCB, IsrStack), \
+    .OffsetKThreadShadowStackLimit = FIELD_OFFSET(KTHREAD, KernelShadowStackLimit), \
+    .OffsetKThreadShadowStackBase = FIELD_OFFSET(KTHREAD, KernelShadowStackBase), \
+    .OffsetPrcbExceptionStack = FIELD_OFFSET(KPRCB, ExceptionStack)
 #define KiQueryProcessorCycles() ((ULONG64)__rdtsc())
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
