@@ -327,6 +327,86 @@ START_TEST(copy)
     CleanupDirs();
 }
 
+START_TEST(setlocal)
+{
+    static const CHAR Invalid[] = "Invalid parameter to SETLOCAL command\r\n";
+    static const CHAR Script[] =
+        "@echo off\r\nset LA_VAL=outer\r\ncmd /d /c exit 7\r\n"
+        "setlocal%s\r\necho %%errorlevel%%:!LA_VAL!\r\n"
+        "set LA_VAL=inner\r\nendlocal\r\necho %%LA_VAL%%\r\nexit /b 0\r\n";
+    static const struct
+    {
+        PCSTR Operand;
+        PCSTR Out;
+        PCSTR Err;
+    } Cases[] =
+    {
+        { "", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " enabledelayedexpansion", "0:outer\r\nouter\r\n", "" },
+        { " disabledelayedexpansion", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " enableextensions,enabledelayedexpansion", "0:outer\r\nouter\r\n", "" },
+        { " enabledelayedexpansion disabledelayedexpansion", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " no", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " /q", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " enabledelayedexpansion invalid", "1:outer\r\nouter\r\n", Invalid },
+        { " \"enabledelayedexpansion\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " \"\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " \"/?\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+    };
+    CHAR Text[512];
+    SIZE_T Index;
+    static const PCSTR Requests[] = { " /?", " enabledelayedexpansion /?", " / ?", " invalid /?" };
+    CMD_RESULT Result;
+
+    if (!SetupDirs("l"))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
+        WriteText("scope.cmd", Text);
+        CheckCmd("scope.cmd", NULL, Cases[Index].Out, Cases[Index].Err, 0);
+    }
+
+    WriteText("scope.cmd", "@echo off\r\nsetlocal disableextensions\r\n"
+              "setlocal enableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[1]\r\nouter=[]\r\n", Invalid, 0);
+    WriteText("scope.cmd", "@echo off\r\nsetlocal enableextensions\r\n"
+              "setlocal disableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[]\r\nouter=[1]\r\n", Invalid, 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Requests[Index]);
+        WriteText("scope.cmd", Text);
+        if (RunCmd("scope.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "\r\nSETLOCAL\r\n") || strstr(Result.Out, "SETLOCAL starts localization"), "setlocal%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, "7:!LA_VAL!\r\ninner\r\n") != NULL,
+               "setlocal%s changed the status or opened a scope: %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "setlocal%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 0, "setlocal%s exited with %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+
+    WriteText("scope.cmd", "@echo off\r\nset LA_VAL=outer\r\nsetlocal\r\nset LA_VAL=inner\r\n"
+              "cmd /d /c exit 7\r\nendlocal /?\r\necho %errorlevel%:%LA_VAL%\r\n"
+              "endlocal\r\necho %LA_VAL%\r\nexit /b 0\r\n");
+    if (RunCmd("scope.cmd", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "\r\nENDLOCAL\r\n") || strstr(Result.Out, "ENDLOCAL ends localization"), "endlocal /? printed %s\n", Result.Out);
+        ok(strstr(Result.Out, "7:inner\r\nouter\r\n") != NULL, "endlocal /? changed the scope: %s\n", Result.Out);
+        ok(!*Result.Err, "endlocal /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 0, "endlocal /? exited with %lu\n", Result.Exit);
+    }
+    WriteText("scope.cmd", "@echo off\r\nset LA_VAL=outer\r\nsetlocal\r\nset LA_VAL=inner\r\n"
+              "cmd /d /c exit 7\r\nendlocal extra\r\necho %errorlevel%:%LA_VAL%\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "7:outer\r\n", "", 0);
+    CleanupDirs();
+}
+
 START_TEST(move)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
