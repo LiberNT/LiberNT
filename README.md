@@ -256,7 +256,7 @@ Each target builds everything it needs first, and the files are written to the o
 | **macOS** Intel / Apple Silicon | Clang | RosBE has no GCC build for macOS |
 | **Windows** | Clang and GCC | Through WSL2, following the Linux steps |
 
-On every host, install Git, CMake, Ninja, Flex and Bison from your package manager. RosBE provides only the cross compilers. The build also needs a C# compiler: `mono-mcs` on Linux, or the `csc.exe` that comes with the .NET Framework on Windows and WSL. Prebuilt toolchains live in [LiberNT/libernt-build-toolchain](https://github.com/LiberNT/libernt-build-toolchain).
+On every host, install Git, CMake, Ninja, Flex and Bison from your package manager. RosBE provides only the cross compilers. Prebuilt toolchains live in [LiberNT/libernt-build-toolchain](https://github.com/LiberNT/libernt-build-toolchain).
 
 ---
 
