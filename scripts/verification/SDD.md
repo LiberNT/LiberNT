@@ -32,7 +32,7 @@ For individual launches use the following values with `run --tool TOOL --profile
 | fs | quiet, case | Launch FileSystemTest on matched volumes, collect and compare numbered cases and rerun a selected case ID |
 | hlk | device-fundamentals | Query applicable tests, submit them on the configured controller for the named client and device, poll the run and export results and logs |
 | traffic | duplex | Start listener and client on the assigned peers, wait for readiness, verify both reports and stop both processes |
-| heap | snapshots | Run UMDH before and after the selected workload on the same process, generate and collect the allocation delta |
+| heap | snapshots | Arm user stack traces on the target image, snapshot with UMDH before and after the positive-control leak burst on the same process, generate and collect the allocation delta |
 | power | sleep-resume | Launch PwrTest for a supported state, monitor wake externally and run post-resume functional checks |
 | fio | persist | Execute the write and sync phase, coordinate reboot, check disk and boot identity and launch the verify-only phase |
 

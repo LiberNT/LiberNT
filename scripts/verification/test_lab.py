@@ -9,7 +9,12 @@ import sys
 import tempfile
 import time
 import unittest
+
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 import blkdebug
 import collect
@@ -25,7 +30,7 @@ class Jobs(unittest.TestCase):
 
     def cli(self, *args, code=0):
         result = subprocess.run(
-            [sys.executable, "lab.py", *args],
+            [sys.executable, str(HERE / "lab.py"), *args],
             capture_output=True,
             text=True,
             check=False,
@@ -95,7 +100,10 @@ class Jobs(unittest.TestCase):
             self.assertLess(app.index("-enable"), app.index("APP_RC="))
             self.assertLess(app.index("-disable"), app.index("%APP_RC%"))
         self.assertIn("/s:3", self.cli("power", "s3", *flags))
-        self.assertIn("-p:10", self.cli("heap", "snapshots", "--pid", "10", *flags))
+        heap = self.cli("heap", "snapshots", *flags)
+        self.assertIn("+ust", heap)
+        self.assertIn("-f:before.txt", heap)
+        self.assertIn("delta.txt", heap)
 
     def test_emit_once(self):
         out = self.root / "query.cmd"
@@ -118,7 +126,7 @@ class Jobs(unittest.TestCase):
         root = self.root / "suite-traffic"
         cmd = [
             sys.executable,
-            "batch.py",
+            str(HERE / "batch.py"),
             str(root),
             "--portable",
             "traffic",
@@ -132,7 +140,7 @@ class Jobs(unittest.TestCase):
         root = self.root / "suite"
         cmd = [
             sys.executable,
-            "batch.py",
+            str(HERE / "batch.py"),
             str(root),
             "--portable",
             "wal",
@@ -204,7 +212,7 @@ class LabInterface(unittest.TestCase):
 
     def invoke(self, *args):
         return subprocess.run(
-            [sys.executable, "lab.py", *map(str, args)],
+            [sys.executable, str(HERE / "lab.py"), *map(str, args)],
             capture_output=True,
             text=True,
             timeout=25,
@@ -747,7 +755,7 @@ class LabInterface(unittest.TestCase):
         process = subprocess.Popen(
             [
                 sys.executable,
-                "lab.py",
+                str(HERE / "lab.py"),
                 "run",
                 "--lab",
                 str(lab),
@@ -867,7 +875,7 @@ class LabInterface(unittest.TestCase):
 
     def test_sample_config_and_targeted_query(self):
         output = self.cli(
-            "query", "--lab", "lab.sample.json", "--tool", "hlk", "--target", "usb-controller"
+            "query", "--lab", str(HERE / "lab.sample.json"), "--tool", "hlk", "--target", "usb-controller"
         )
         data = json.loads(output)
         self.assertEqual("hlk", data["tool"])
@@ -1517,5 +1525,129 @@ No drivers are currently verified.
             self.assertEqual(verdict[0], "incomplete")
 
 
+class HeapOracleTest(unittest.TestCase):
+    DELTA_GROWTH = ("// umdh diff legend mentions increase in bytes between before and after log\n"
+                    "+    c8000 (   d2000 -    6000)    200 allocs\tBackTrace000A\n"
+                    "+     200 (      3 -      1)      1 allocs\tBackTrace000B\n")
+    DELTA_FLAT = "// umdh diff\n// increase in bytes between before and after log\nno growth entries at all\n"
+
+    def _stage(self, root, status="EXIT_ZERO", pid="target-pid=4321", files=("before.txt", "after.txt", "delta.txt"), delta=DELTA_GROWTH):
+        run = root / "harvested" / "run-heaptop"
+        run.mkdir(parents=True)
+        (run / "snapshots.status").write_text(status)
+        if pid is not None:
+            (run / "pid.txt").write_text(pid)
+        for name in files:
+            content = delta if name == "delta.txt" else "snapshot-data"
+            (run / name).write_text(content)
+        return root
+
+    def test_passes_on_positive_control_growth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._heap_log_oracle(self._stage(Path(tmp)), "snapshots")
+            self.assertEqual("passed", verdict[0])
+            self.assertIn("4321", verdict[1])
+
+    def test_flat_delta_is_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._heap_log_oracle(self._stage(Path(tmp), delta=self.DELTA_FLAT), "snapshots")
+            self.assertEqual("failed", verdict[0])
+            self.assertIn("no allocation growth", verdict[1])
+
+    def test_missing_delta_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._heap_log_oracle(self._stage(Path(tmp), files=("before.txt", "after.txt")), "snapshots")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("delta.txt", verdict[1])
+
+    def test_missing_pid_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._heap_log_oracle(self._stage(Path(tmp), pid=None), "snapshots")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("pid", verdict[1])
+
+    def test_failed_marker_is_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._heap_log_oracle(self._stage(Path(tmp), status="FAILED"), "snapshots")
+            self.assertEqual("failed", verdict[0])
+
+    def test_heap_generation_is_self_contained(self):
+        # the job must arm ust, capture the pid, bracket the burst and clean
+        # up — all without any pre-existing pid or external workload
+        import types
+        a = types.SimpleNamespace(
+            tool="heap", mode="snapshots", target="", pid=None, os="win11",
+            disposable=True, run_id="heapgen", arguments={},
+        )
+        lines = lab.generate(a)
+        text = "\n".join(lines)
+        self.assertIn("gflags.exe", text)
+        self.assertIn("+ust", text)
+        self.assertIn("leakcanary.exe", text)
+        self.assertIn("-ust", text)
+        self.assertIn("Start-Process -PassThru", text)
+        self.assertIn("-f:before.txt", text)
+        self.assertIn("-f:after.txt", text)
+        self.assertIn("delta.txt", text)
+        # pid capture must precede the first snapshot
+        self.assertLess(text.index("TPID"), text.index("before.txt"))
+
+    def test_heap_generation_custom_target(self):
+        import types
+        a = types.SimpleNamespace(
+            tool="heap", mode="snapshots", target="lntcmd.exe", pid=None, os="win11",
+            disposable=True, run_id="heapgen2", arguments={},
+        )
+        text = "\n".join(lab.generate(a))
+        self.assertIn("lntcmd.exe", text)
+        self.assertNotIn("leakcanary", text)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class PowerOracleTest(unittest.TestCase):
+    STATES_S3 = "The following sleep states are available on this system:\n    Standby (S3)\n    Hibernate\n"
+    STATES_NONE = "The following sleep states are not available on this system:\n    Standby (S3)\n"
+
+    def _stage(self, root, status="EXIT_ZERO", states=STATES_S3, out="some output\npwrtest-rc=0\n"):
+        run = root / "harvested" / "run-powertest"
+        run.mkdir(parents=True)
+        (run / "s3.status").write_text(status)
+        if states is not None:
+            (run / "powercfg-states.txt").write_text(states)
+        if out is not None:
+            (run / "pwrtest-out.txt").write_text(out)
+        return root
+
+    def test_rc0_is_review_not_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._power_log_oracle(self._stage(Path(tmp)), "s3")
+            self.assertEqual("review", verdict[0])
+
+    def test_nonzero_rc_is_failed_with_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), out="err\npwrtest-rc=5\n"), "s3")
+            self.assertEqual("failed", verdict[0])
+
+    def test_nonzero_rc_no_states_is_unsupported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), states=self.STATES_NONE, out="err\npwrtest-rc=1\n"), "s3")
+            self.assertEqual("unsupported", verdict[0])
+
+    def test_missing_states_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._power_log_oracle(self._stage(Path(tmp), states=None), "s3")
+            self.assertEqual("incomplete", verdict[0])
+
+    def test_power_generation_captures_states(self):
+        import types
+        a = types.SimpleNamespace(
+            tool="power", mode="s3", target="", pid=None, os="win11",
+            disposable=True, run_id="pgen", arguments={},
+        )
+        text = "\n".join(lab.generate(a))
+        self.assertIn("powercfg /a", text)
+        self.assertIn("pwrtest-rc=", text)
+

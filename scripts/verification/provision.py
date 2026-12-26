@@ -73,6 +73,47 @@ ARTIFACTS = {
         "provides": "ctsTraffic.exe",
         "license": "MIT (per upstream repository)",
     },
+    "heap": {
+        # Pinned to the Windows 10 SDK (19041) build on purpose: Microsoft
+        # documents that the umdh.exe shipping in the Windows 11 SDKs fails
+        # to capture any allocation stacks at all (KB "The UMDH Tool
+        # Generates Warnings"), and the documented workaround is exactly this
+        # version — measured on the lane: the 26100 build produced zero
+        # stack-captured allocations against a correct +ust arming.
+        # Debugging Tools for Windows ships inside the SDK layout as a feature
+        # MSI whose cab members carry hashed names (filXXXX) — the File table
+        # that maps them is an MSI stream 7z cannot apply. The members needed
+        # here are xcopy-deployable, so the pipeline extracts every cab and
+        # identifies the four files by their pinned content hashes instead:
+        # deterministic, self-verifying, and free of any installer execution.
+        "kind": "input",
+        "url": "https://download.microsoft.com/download/1/c/3/1c3d5161-d9e9-4e4b-9b43-b70fe8be268c/windowssdk/Installers/X64%20Debuggers%20And%20Tools-x64_en-us.msi",
+        "sha256": "83fe373998005d8b0dd908bbb0eb28b35fca12da94ecdaada8982cfeb46e479f",
+        "version": "sdk-10.0.19041",
+        "license": "Microsoft proprietary; provisioned from Microsoft's own CDN, not redistributed",
+        "members": {
+            "umdh.exe": "b608a4ffbf5e68f47992f22f69ddfc07e18e8858dc3c56a8e77a1577daefae78",
+            "gflags.exe": "1604b95cf7d9cf278d619c0f73902790ce925c1e5c3a3f542e92293754160f64",
+            "dbghelp.dll": "9a02133854ff9f06c3b23a70f8c2a4814b2ed4eef613244b485e3737259ddf9e",
+            "symsrv.dll": "db4d9a1a57c38ad2bcf329c58b7f35d8a90e54faf5464e8997bcfb917e21c704",
+        },
+    },
+    "power": {
+        # PwrTest ships inside the WDK feature MSIs, but the installable
+        # content lives in hashed sibling cabs the layout downloads next to
+        # them — and those cabs are themselves stable CDN objects. Only one
+        # of them carries the x64 pwrtest.exe, so the pin is that cab alone:
+        # six megabytes instead of the multi-gigabyte WDK layout. The member
+        # is identified by content hash exactly like the debuggers pipeline.
+        "kind": "input",
+        "url": "https://download.microsoft.com/download/7/b/f/7bfc8dbe-00cb-47de-b856-70e696ef4f46/wdk/Installers/df4751bef4fb9442625389fc81d63c30.cab",
+        "sha256": "6ac3763ef9e7dddd11ca8507fe104d4636f14cca5bf5b354262d4ba15fe3decf",
+        "version": "wdk-10.0.26100",
+        "license": "Microsoft proprietary; provisioned from Microsoft's own CDN, not redistributed",
+        "members": {
+            "pwrtest.exe": "3800bc42d1779da7965f4d186df105ed640eddd9154652b5a7e3b65842d6ffbc",
+        },
+    },
     "app": {
         # The MSI itself is the payload: Application Verifier is a multi-DLL
         # product that must be properly installed (System32 provider DLLs and
@@ -95,8 +136,6 @@ ARTIFACTS = {
 MICROSOFT_TOOLS = {
     "driver": ("verifier.exe", "ships in Windows System32 on every Windows install; copy is unnecessary on a Windows target"),
     "app": ("appverif.exe", "install the Windows SDK Application Verifier feature on the Windows machine"),
-    "heap": ("umdh.exe", "install Debugging Tools for Windows on the Windows machine"),
-    "power": ("pwrtest.exe", "install the Windows WDK on the Windows machine"),
 }
 
 TOOLS = {
@@ -105,6 +144,9 @@ TOOLS = {
     "fs": {"provides": "FileSystemTest.exe", "pipeline": "zig-crossbuild-fs"},
     "traffic": {"provides": "ctsTraffic.exe", "pipeline": "binary-repo"},
     "app": {"provides": "appverif.msi", "pipeline": "msi-payload"},
+    "heap": {"provides": "umdh.exe", "pipeline": "msi-extract-debuggers"},
+    "canaries": {"provides": "avcanary.exe", "pipeline": "zig-crossbuild-canaries"},
+    "power": {"provides": "pwrtest.exe", "pipeline": "cab-extract-member"},
 }
 
 
@@ -906,6 +948,131 @@ def provision_fs_zig(kit, work, cache):
 
 
 
+def provision_heap_debuggers(kit, work):
+    """Stage the xcopy-deployable debugging tools identified by content hash.
+
+    The debuggers feature MSI stores cab members under hashed filXXXX names;
+    rather than executing any installer or parsing MSI streams, every cab is
+    extracted and the four needed files are matched by their pinned sha256 —
+    the pins are part of the artifact contract, so a layout change fails
+    loudly instead of silently staging the wrong bytes.
+    """
+    blob, source_hash = fetch_pinned("heap", work)
+    members = ARTIFACTS["heap"]["members"]
+    extract = work / "dbgmsi"
+    extract.mkdir()
+    subprocess.run(["7z", "x", str(blob), f"-o{extract}"], check=True, capture_output=True)
+    hashes = {}
+    cabs = sorted(extract.rglob("*.cab"))
+    if not cabs:
+        raise ValueError("debuggers MSI carries no cabs; the layout changed")
+    for cab in cabs:
+        sub = extract / ("x-" + cab.stem)
+        sub.mkdir()
+        subprocess.run(["7z", "x", str(cab), f"-o{sub}"], check=True, capture_output=True)
+    for blob_file in extract.rglob("fil*"):
+        if blob_file.is_file():
+            hashes.setdefault(sha256(blob_file), blob_file)
+    missing = []
+    staged = {}
+    for name, want in sorted(members.items()):
+        hit = hashes.get(want)
+        if hit is None:
+            missing.append(name)
+            continue
+        dest = kit / name
+        shutil.copy2(hit, dest)
+        if sha256(dest) != want:
+            raise ValueError(f"{name} copy verification failed")
+        if dest.read_bytes()[:2] != b"MZ":
+            raise ValueError(f"{name} is not a PE binary")
+        staged[name] = want
+    if missing:
+        raise ValueError(
+            "debuggers MSI members not found by content hash: "
+            + ", ".join(missing)
+            + " — the SDK layout changed; re-derive the member pins"
+        )
+    return {
+        "file": "umdh.exe", "sha256": staged["umdh.exe"],
+        "members": staged, "source_sha256": source_hash,
+        "method": "msi-cab-extract, members identified by pinned sha256",
+    }
+
+
+def provision_cab_member(tool, kit, work):
+    """Extract pinned members from a bare cabinet by content hash.
+
+    Several Microsoft tools ride inside hashed WDK cabs that are stable CDN
+    objects on their own; no installer needs to run anywhere. The member
+    pins in the artifact are the extraction oracle.
+    """
+    blob, source_hash = fetch_pinned(tool, work)
+    members = ARTIFACTS[tool]["members"]
+    extract = work / "cabx"
+    extract.mkdir()
+    subprocess.run(["7z", "x", str(blob), f"-o{extract}"], check=True, capture_output=True)
+    missing, staged = [], {}
+    for name, want in sorted(members.items()):
+        hit = None
+        for cand in extract.rglob("*"):
+            if cand.is_file() and cand.stat().st_size > 10000 and sha256(cand) == want:
+                hit = cand
+                break
+        if hit is None:
+            missing.append(name)
+            continue
+        dest = kit / name
+        shutil.copy2(hit, dest)
+        if sha256(dest) != want:
+            raise ValueError(f"{name} copy verification failed")
+        if dest.read_bytes()[:2] != b"MZ":
+            raise ValueError(f"{name} is not a PE binary")
+        staged[name] = want
+    if missing:
+        raise ValueError("cab members not found by content hash: " + ", ".join(missing))
+    return {
+        "file": sorted(members)[0], "sha256": staged[sorted(members)[0]],
+        "members": staged, "source_sha256": source_hash,
+        "method": "cab-extract, members identified by pinned sha256",
+    }
+
+
+def provision_canaries(kit, work, cache):
+    """Cross-build the lane canaries from the in-tree C sources.
+
+    avcanary.exe is the application-verifier positive control (proves the
+    verifier chain loaded in-process); leakcanary.exe is the umdh positive
+    control (leaks a recognizable allocation stream on a timer). Both are
+    kit-owned sources, so the build is a plain zig cc invocation with no
+    patching or shims.
+    """
+    zig = zig_compiler(cache)
+    here = Path(__file__).resolve().parent
+    built = {}
+    for name in ("avcanary", "leakcanary"):
+        src_file = here / (name + ".c")
+        if not src_file.is_file():
+            raise ValueError(f"canary source missing: {src_file}")
+        exe = work / (name + ".exe")
+        proc = subprocess.run(
+            [str(zig), "cc", "-target", "x86_64-windows-gnu", "-O2",
+             "-o", str(exe), str(src_file)],
+            capture_output=True, timeout=300, env=_zig_env(work),
+        )
+        if proc.returncode != 0 or not exe.is_file():
+            raise ValueError(f"{name} build failed: " + proc.stderr.decode(errors="replace")[:400])
+        if exe.read_bytes()[:2] != b"MZ":
+            raise ValueError(f"{name}.exe is not a PE binary")
+        dest = kit / (name + ".exe")
+        shutil.copy2(exe, dest)
+        built[name + ".exe"] = sha256(dest)
+    return {
+        "file": "avcanary.exe", "sha256": built["avcanary.exe"],
+        "members": built, "method": "zig-cc x86_64-windows-gnu, in-tree sources",
+    }
+
+
 def provision_msi_payload(tool, kit, work):
     """Copy a hash-pinned installer payload into the kit unchanged.
 
@@ -1097,6 +1264,12 @@ def provision(tool, kit, cache):
             return provision_traffic(kit, work)
         if pipeline == "msi-payload":
             return provision_msi_payload(tool, kit, work)
+        if pipeline == "msi-extract-debuggers":
+            return provision_heap_debuggers(kit, work)
+        if pipeline == "zig-crossbuild-canaries":
+            return provision_canaries(kit, work, cache)
+        if pipeline == "cab-extract-member":
+            return provision_cab_member(tool, kit, work)
         return provision_source_msvc(tool, kit, work)
 
 
