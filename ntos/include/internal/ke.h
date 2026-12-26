@@ -688,6 +688,10 @@ KiDispatchException(
     KPROCESSOR_MODE PreviousMode,
     BOOLEAN SearchFrames);
 
+VOID
+KiReportProcessFault(
+    _In_ const EXCEPTION_RECORD *ExceptionRecord);
+
 BOOLEAN
 KiDispatchExceptionToUser(
     _In_ PKTRAP_FRAME TrapFrame,
