@@ -29,6 +29,7 @@ set(COMPAT_RUNTIME_MODULES
     bcryptprimitives
     bluetoothapis
     browseui
+    bthprops
     cabinet
     cabview
     cfgmgr32
