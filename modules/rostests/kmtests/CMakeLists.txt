@@ -556,6 +556,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlTimeKM.c
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
+    rtl/RtlTokenMembership.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
@@ -818,6 +819,7 @@ list(APPEND KMTEST_SOURCE
     kernel32/SecureMemoryCache_user.c
     ntos_se/NtFilterToken.c
     ntos_se/SeLowBoxToken.c
+    rtl/RtlTokenMembership_user.c
     ntos_se/SeAuditAlarm.c
     ntos_se/SeSecurityDirectory.c
     ntos_se/SeSaclParts.c

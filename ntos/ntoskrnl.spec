@@ -2953,7 +2953,7 @@
 @ stub -arch=win64 RtlCheckSystemBootStatusIntegrity
 @ stdcall -arch=win64 RtlCheckTokenCapability(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembership(ptr ptr ptr)
-@ stub -arch=win64 RtlCheckTokenMembershipEx
+@ stdcall RtlCheckTokenMembershipEx(ptr ptr long ptr)
 @ stdcall -arch=win64 RtlClearAllBitsEx(ptr) RtlClearAllBits64
 @ stdcall -arch=win64 RtlClearBitEx(ptr int64) RtlClearBit64
 @ stub -arch=win64 RtlClearBitsEx
