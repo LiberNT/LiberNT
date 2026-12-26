@@ -1,7 +1,9 @@
 
 add_rc_deps(iexplore.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/resource.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc)
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-CN.rc
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-TW.rc)
 add_executable(iexplore
     main.c
     browser.c

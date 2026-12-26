@@ -21,6 +21,7 @@
  *              Copyright 2021 Chan Chilung <eason066@gmail.com>
  */
 
+#ifdef LANGUAGE_ZH_CN
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
@@ -37,7 +38,9 @@ STRINGTABLE
     IDS_NOTICE_NUM "注意到人数="
     IDS_NOTICE_TEXT "请注意文本="
 }
+#endif
 
+#ifdef LANGUAGE_ZH_TW
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
@@ -54,3 +57,4 @@ STRINGTABLE
     IDS_NOTICE_NUM "通知數字="
     IDS_NOTICE_TEXT "通知文字="
 }
+#endif

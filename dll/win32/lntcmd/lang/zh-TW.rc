@@ -1,0 +1,27 @@
+/*
+ * PROJECT:     LiberNT Command Line Tool Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_CMD_UNKNOWN_OPTION   "錯誤: 無效的引數/選項 - '%s'。\n"
+    IDS_CMD_BAD_VALUE        "錯誤: 語法無效。值 '%s' 不允許用於 '%.*s' 選項。\n"
+    IDS_CMD_REPEATED         "錯誤: 語法無效。'%.*s' 選項不允許超過 '1' 次。\n"
+    IDS_CMD_VALUE_EXPECTED   "錯誤: 語法無效。'%.*s' 需要值。\n"
+    IDS_CMD_VALUE_EMPTY      "錯誤: '%.*s' 選項的值不可為空白。\n"
+    IDS_CMD_VALUE_UNEXPECTED "錯誤: 語法無效。無法為 '%.*s' 選項指定值。\n"
+    IDS_CMD_INVALID_SYNTAX   "錯誤: 語法無效。\n"
+    IDS_CMD_USAGE_HINT       "請輸入 ""%s /?"" 以取得使用說明。\n"
+    IDS_CMD_ERROR_PREFIX     "ERROR: %s\r\n"
+    IDS_CMD_TOO_MANY         "錯誤: 語法無效。預設選項不允許超過 '%lu' 次。\n"
+    IDS_CMD_USER_ALONE       "錯誤: 語法無效。只有在指定了 /S 時才能指定 /U。\n"
+    IDS_CMD_PASSWORD_ALONE   "錯誤: 語法無效。只有在指定了 /U 時才能指定 /P。\n"
+    IDS_CMD_LOCAL_LOGON      "警告: 使用者認證不能用於本機連線。\n"
+    IDS_CMD_PASSWORD_PROMPT  "請輸入 %s 的密碼:"
+END

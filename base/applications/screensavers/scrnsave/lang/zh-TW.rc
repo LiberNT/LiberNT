@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Blank Screen Saver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_NAME        "空白"
+    IDS_TITLE       "空白螢幕保護裝置"
+    IDS_NO_OPTIONS  "沒有選項"
+    IDS_EXPLANATION "這個螢幕保護裝置沒有可以設定的選項。"
+END

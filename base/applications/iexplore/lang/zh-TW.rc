@@ -1,0 +1,43 @@
+/*
+ * PROJECT:     LiberNT Web Browser
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE "簡易網頁瀏覽器"
+    IDS_TITLE_FORMAT "%s - 簡易網頁瀏覽器"
+    IDS_BACK "上一頁"
+    IDS_FORWARD "下一頁"
+    IDS_RELOAD "重新載入"
+    IDS_LOADING "正在開啟 %s..."
+    IDS_DONE "完成"
+    IDS_LOAD_FAILED "無法開啟此頁面。"
+    IDS_CERTIFICATE "此網站的安全性憑證無效，因此未開啟該頁面。"
+    IDS_UNSUPPORTED "不支援此位址。"
+    IDS_START_FAILED "無法啟動網頁瀏覽器。"
+    IDS_SAVED "已儲存 %s"
+    IDS_SAVE_FAILED "無法儲存該檔案。"
+    IDS_ALL_FILES "所有檔案"
+    IDS_STOP "停止"
+    IDS_MENU "功能表"
+    IDS_STOPPED "已停止"
+    IDS_RECEIVED "已接收 %s"
+    IDS_RECEIVED_OF "已接收 %s，共 %s"
+    IDS_SECURE "安全連線"
+    IDS_NOT_SECURE "不安全"
+    IDS_NEW_WINDOW "開新視窗(&N)\tCtrl+N"
+    IDS_SAVE_PAGE "另存頁面為(&S)...\tCtrl+S"
+    IDS_VIEW_SOURCE "檢視頁面原始碼(&S)\tCtrl+U"
+    IDS_COPY_ADDRESS "複製位址(&C)"
+    IDS_ABOUT "關於簡易網頁瀏覽器(&A)"
+    IDS_ABOUT_TEXT "簡易網頁瀏覽器\n\n使用 LiberNT 網頁檢視顯示網頁：HTML 與 CSS 由 litehtml 提供支援，JavaScript 由 QuickJS 提供支援。"
+    IDS_WEB_PAGES "網頁"
+    IDS_SUBMIT "提交"
+    IDS_NO_SCRIPTS "此頁面使用了指令碼，而此版本的瀏覽器不會執行指令碼，因此部分內容可能會遺漏。"
+END

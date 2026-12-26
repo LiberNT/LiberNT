@@ -1,0 +1,24 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+IDD_RECOVERY DIALOGEX 0, 0, 260, 64
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST
+CAPTION "Windows 错误报告"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_RECOVERY_TEXT, 8, 8, 244, 28
+    PUSHBUTTON "取消", IDCANCEL, 202, 42, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_RECOVERING "正在从 %s 恢复你的信息..."
+    IDS_CANCELLING "正在取消恢复 %s..."
+    IDS_STOPPED_WORKING "%s 已停止工作\n\n出现了一个问题，导致程序停止正常工作。Windows 将关闭该程序。\n\n是否要在 %s 中保存崩溃转储以供调试？"
+END

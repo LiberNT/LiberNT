@@ -83,3 +83,6 @@
 #ifdef LANGUAGE_UK_UA
     #include "lang/cryptdlg_Uk.rc"
 #endif
+#if defined(LANGUAGE_ZH_CN) || defined(LANGUAGE_ZH_TW)
+    #include "lang/cryptdlg_Zh.rc"
+#endif
