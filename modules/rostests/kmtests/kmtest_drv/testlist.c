@@ -455,6 +455,7 @@ KMT_TESTFUNC Test_KdSystemDebugControl;
 KMT_TESTFUNC Test_KdUsbNetRules;
 KMT_TESTFUNC Test_KsecBcrypt;
 KMT_TESTFUNC Test_KsecBcryptKeyPair;
+KMT_TESTFUNC Test_KsecBcryptSign;
 KMT_TESTFUNC Test_KeWddmExports;
 KMT_TESTFUNC Test_KeApc;
 KMT_TESTFUNC Test_KeApcInject;
@@ -1138,6 +1139,7 @@ const KMT_TEST TestList[] =
     { "KdUsbNetRules",                      Test_KdUsbNetRules },
     { "KsecBcrypt",                         Test_KsecBcrypt },
     { "KsecBcryptKeyPair",                  Test_KsecBcryptKeyPair },
+    { "KsecBcryptSign",                     Test_KsecBcryptSign },
     { "KeWddmExports",                      Test_KeWddmExports },
     { "KeApc",                              Test_KeApc },
     { "KeApcInject",                        Test_KeApcInject },

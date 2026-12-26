@@ -364,6 +364,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdUsbNetRules.c
     ksecdd/KsecBcrypt.c
     ksecdd/KsecBcryptKeyPair.c
+    ksecdd/KsecBcryptSign.c
     ntos_ke/KeDpcWatchdog.c
     ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
