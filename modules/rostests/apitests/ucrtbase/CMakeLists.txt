@@ -238,6 +238,7 @@ search_lfind.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
+    heap_aligned_offset_realloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c

@@ -318,6 +318,7 @@ extern void func_heap_alloc(void);
 extern void func_heap_resize(void);
 extern void func_heap_aligned_alloc(void);
 extern void func_heap_aligned_realloc(void);
+extern void func_heap_aligned_offset_realloc(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -786,6 +787,7 @@ const struct test winetest_testlist[] =
     { "heap_resize", func_heap_resize },
     { "heap_aligned_alloc", func_heap_aligned_alloc },
     { "heap_aligned_realloc", func_heap_aligned_realloc },
+    { "heap_aligned_offset_realloc", func_heap_aligned_offset_realloc },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
