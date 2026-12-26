@@ -176,6 +176,31 @@ static ULONG SAFEARRAY_GetCellCount(const SAFEARRAY *psa)
   return ulNumCells;
 }
 
+#ifdef __LIBERNT__
+static BOOL SAFEARRAY_GetDataSize(ULONGLONG cells, ULONG element_size, ULONG *size)
+{
+  if (cells > ULONG_MAX || cells * element_size > ULONG_MAX)
+    return FALSE;
+  *size = cells * element_size;
+  return TRUE;
+}
+
+static BOOL SAFEARRAY_GetArraySize(const SAFEARRAY *psa, ULONG last_dimension, ULONG *size)
+{
+  ULONGLONG cells = last_dimension;
+  USHORT i;
+
+  for (i = 1; i < psa->cDims; i++)
+  {
+    if (!psa->rgsabound[i].cElements)
+      cells = 0;
+  }
+  for (i = 1; i < psa->cDims && cells <= ULONG_MAX; i++)
+    cells *= psa->rgsabound[i].cElements;
+  return SAFEARRAY_GetDataSize(cells, psa->cbElements, size);
+}
+#endif
+
 /* Allocate a descriptor for an array */
 static HRESULT SAFEARRAY_AllocDescriptor(ULONG ulSize, SAFEARRAY **ppsaOut)
 {
@@ -252,6 +277,12 @@ static SAFEARRAY* SAFEARRAY_Create(VARTYPE vt, UINT cDims, const SAFEARRAYBOUND 
 static SAFEARRAY* SAFEARRAY_CreateVector(VARTYPE vt, LONG lLbound, ULONG cElements, ULONG ulSize)
 {
   SAFEARRAY *psa = NULL;
+#ifdef __LIBERNT__
+  ULONG data_size;
+
+  if (!SAFEARRAY_GetDataSize(cElements, ulSize, &data_size) || data_size > ULONG_MAX - sizeof(SAFEARRAY) - SAFEARRAY_HIDDEN_SIZE)
+    return NULL;
+#endif
 
   if (ulSize || (vt == VT_RECORD))
   {
@@ -562,9 +593,18 @@ HRESULT WINAPI SafeArrayAllocData(SAFEARRAY *psa)
   
   if (psa)
   {
+#ifdef __LIBERNT__
+    ULONG ulSize = SAFEARRAY_GetCellCount(psa), data_size;
+
+    if (!SAFEARRAY_GetArraySize(psa, psa->rgsabound[0].cElements, &data_size))
+      return E_OUTOFMEMORY;
+
+    psa->pvData = SAFEARRAY_Malloc(data_size);
+#else
     ULONG ulSize = SAFEARRAY_GetCellCount(psa);
 
     psa->pvData = SAFEARRAY_Malloc(ulSize * psa->cbElements);
+#endif
 
     if (psa->pvData)
     {
@@ -1386,6 +1426,9 @@ HRESULT WINAPI SafeArrayDestroy(SAFEARRAY *psa)
 HRESULT WINAPI SafeArrayCopy(SAFEARRAY *psa, SAFEARRAY **ppsaOut)
 {
   HRESULT hRet;
+#ifdef __LIBERNT__
+  ULONG data_size;
+#endif
 
   TRACE("(%p,%p)\n", psa, ppsaOut);
 
@@ -1423,7 +1466,12 @@ HRESULT WINAPI SafeArrayCopy(SAFEARRAY *psa, SAFEARRAY **ppsaOut)
     /* Copy dimension bounds */
     memcpy((*ppsaOut)->rgsabound, psa->rgsabound, psa->cDims * sizeof(SAFEARRAYBOUND));
 
+#ifdef __LIBERNT__
+    if (SAFEARRAY_GetArraySize(psa, psa->rgsabound[0].cElements, &data_size))
+      (*ppsaOut)->pvData = SAFEARRAY_Malloc(data_size);
+#else
     (*ppsaOut)->pvData = SAFEARRAY_Malloc(SAFEARRAY_GetCellCount(psa) * psa->cbElements);
+#endif
     if (!(*ppsaOut)->pvData)
     {
       SafeArrayDestroyDescriptor(*ppsaOut);
@@ -1463,6 +1511,9 @@ HRESULT WINAPI SafeArrayCopy(SAFEARRAY *psa, SAFEARRAY **ppsaOut)
 HRESULT WINAPI SafeArrayRedim(SAFEARRAY *psa, SAFEARRAYBOUND *psabound)
 {
   SAFEARRAYBOUND *oldBounds;
+#ifdef __LIBERNT__
+  LONG old_lbound;
+#endif
   HRESULT hr;
 
   TRACE("(%p,%p)\n", psa, psabound);
@@ -1478,6 +1529,9 @@ HRESULT WINAPI SafeArrayRedim(SAFEARRAY *psa, SAFEARRAYBOUND *psabound)
     return hr;
 
   oldBounds = psa->rgsabound;
+#ifdef __LIBERNT__
+  old_lbound = oldBounds->lLbound;
+#endif
   oldBounds->lLbound = psabound->lLbound;
 
   if (psabound->cElements != oldBounds->cElements)
@@ -1495,6 +1549,15 @@ HRESULT WINAPI SafeArrayRedim(SAFEARRAY *psa, SAFEARRAYBOUND *psabound)
       ULONG ulOldSize, ulNewSize;
       PVOID pvNewData;
 
+#ifdef __LIBERNT__
+      ulOldSize = SAFEARRAY_GetCellCount(psa) * psa->cbElements;
+      if (!SAFEARRAY_GetArraySize(psa, psabound->cElements, &ulNewSize))
+      {
+        oldBounds->lLbound = old_lbound;
+        SafeArrayUnlock(psa);
+        return E_OUTOFMEMORY;
+      }
+#else
       ulOldSize = SAFEARRAY_GetCellCount(psa) * psa->cbElements;
       if (ulOldSize)
         ulNewSize = (ulOldSize / oldBounds->cElements) * psabound->cElements;
@@ -1504,6 +1567,7 @@ HRESULT WINAPI SafeArrayRedim(SAFEARRAY *psa, SAFEARRAYBOUND *psabound)
         ulNewSize = SAFEARRAY_GetCellCount(psa) * psa->cbElements;
 	oldBounds->cElements = oldelems;
       }
+#endif
 
       if (!(pvNewData = SAFEARRAY_Malloc(ulNewSize)))
       {
