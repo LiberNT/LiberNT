@@ -278,6 +278,7 @@ extern void func_TrackPopupMenuEx(void);
 extern void func_TrackPopupMenuPlacement(void);
 extern void func_TransformPoint(void);
 extern void func_UiStateDefault(void);
+extern void func_UipiLowIntegrity(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
@@ -574,6 +575,7 @@ const struct test winetest_testlist[] =
     { "TrackPopupMenuPlacement", func_TrackPopupMenuPlacement },
     { "TransformPoint", func_TransformPoint },
     { "UiStateDefault", func_UiStateDefault },
+    { "UipiLowIntegrity", func_UipiLowIntegrity },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },
     { "UpdateRegion", func_UpdateRegion },
