@@ -148,6 +148,10 @@ add_library(ke_rtl_tables OBJECT ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/hashtab
 hostwdk_flags(ke_rtl_tables)
 target_include_directories(ke_rtl_tables BEFORE PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME se.lowbox_entries SOURCE t_se_lowbox_entries.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>)
+host_c_test(NAME ke.tm_manager_security SOURCE t_tm_manager_security.c COMPONENT ntoskrnl
+    LIBS $<TARGET_OBJECTS:ke_rtl_tables> -Wl,--gc-sections
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME se.linked_sessions SOURCE t_se_linked_sessions.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_lock_order SOURCE t_se_token_lock_order.c COMPONENT ntoskrnl)
 host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONENT ntoskrnl)
