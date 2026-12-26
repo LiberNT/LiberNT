@@ -1,0 +1,369 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the session state pipe keeps serving whatever its clients do
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int32_t LONG;
+typedef uint64_t ULONG64;
+typedef int BOOL;
+typedef unsigned char BYTE;
+typedef uint16_t WCHAR;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSECURITY_DESCRIPTOR;
+typedef DWORD (*LPTHREAD_START_ROUTINE)(void *);
+
+typedef struct { DWORD nLength; PSECURITY_DESCRIPTOR lpSecurityDescriptor; BOOL bInheritHandle; } SECURITY_ATTRIBUTES;
+typedef struct { uintptr_t Internal, InternalHigh; DWORD Offset, OffsetHigh; HANDLE hEvent; } OVERLAPPED;
+typedef struct { DWORD dwSize; DWORD th32ProcessID; WCHAR szExeFile[260]; } PROCESSENTRY32W;
+typedef struct { ULONG Code; ULONG Status; } REMOTE_CONSOLE_MESSAGE;
+typedef struct
+{
+    ULONG Code;
+    ULONG Status;
+    ULONG Session;
+    ULONG Flags;
+    ULONG Connection;
+    ULONG64 Token;
+    ULONG Created;
+    ULONG Disconnected;
+    ULONG Reconnected;
+} SESSION_STATE_MESSAGE;
+typedef void (*SESSION_STATE_LOG)(const char *fmt, ...);
+
+#define WINAPI
+#define TRUE 1
+#define FALSE 0
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define C_ASSERT(e) _Static_assert(e, #e)
+#define MAXIMUM_WAIT_OBJECTS 64
+#define INFINITE 0xFFFFFFFFu
+#define WAIT_OBJECT_0 0u
+#define WAIT_TIMEOUT 258u
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define SDDL_REVISION_1 1
+#define PIPE_ACCESS_DUPLEX 0x3u
+#define FILE_FLAG_FIRST_PIPE_INSTANCE 0x00080000u
+#define FILE_FLAG_OVERLAPPED 0x40000000u
+#define PIPE_TYPE_MESSAGE 0x4u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define PIPE_WAIT 0x0u
+#define PIPE_UNLIMITED_INSTANCES 255u
+#define GENERIC_READ 0x80000000u
+#define GENERIC_WRITE 0x40000000u
+#define OPEN_EXISTING 3u
+#define TH32CS_SNAPPROCESS 0x2u
+#define ERROR_SUCCESS 0u
+#define ERROR_INVALID_FUNCTION 1u
+#define ERROR_FILE_NOT_FOUND 2u
+#define ERROR_ACCESS_DENIED 5u
+#define ERROR_BROKEN_PIPE 109u
+#define ERROR_NO_DATA 232u
+#define ERROR_PIPE_CONNECTED 535u
+#define ERROR_OPERATION_ABORTED 995u
+#define ERROR_IO_PENDING 997u
+#define REMOTE_CONSOLE_REPORT 1
+#define SESSION_STATE_PIPE L"\\\\.\\pipe\\LiberNT-SessionState"
+#define SESSION_STATE_LOGON  1
+#define SESSION_STATE_LOGOFF 2
+#define SESSION_STATE_REMOTE 3
+#define SESSION_STATE_QUERY  4
+#define SESSION_STATE_TOKEN  5
+#define SESSION_STATE_DISCONNECTED 6
+#define SESSION_STATE_COUNTERS     7
+
+enum { Closed, Silent, NoRead, Good, Clients };
+
+static const HANDLE StopHandle = (HANDLE)1, ThreadHandle = (HANDLE)2, EventHandle = (HANDLE)3;
+@globals@
+
+static SECURITY_ATTRIBUTES StateAttributes = {sizeof(SECURITY_ATTRIBUTES), NULL, FALSE};
+static SESSION_STATE_LOG Log;
+static LONG SessionsCreated = 1, SessionsDisconnected;
+static DWORD LastError, MaxInstances;
+static BOOL Stop, PipeOverlapped;
+static int Client, Instances, Live, Servers, Others;
+static int Served[Clients], Replies[Clients], Disconnects[Clients];
+static OVERLAPPED *Pending;
+static BOOL PendingSilent, Cancelled;
+
+static void SetLastError(DWORD error) { LastError = error; }
+static DWORD GetLastError(void) { return LastError; }
+static void Quiet(const char *format, ...) { (void)format; }
+static void RtlZeroMemory(void *buffer, size_t size) { memset(buffer, 0, size); }
+static LONG InterlockedIncrement(LONG *value) { return ++*value; }
+static int _wcsicmp(const void *a, const void *b) { (void)a; (void)b; abort(); }
+static void CountSession(DWORD session, DWORD winlogon) { (void)session; (void)winlogon; abort(); }
+static BOOL ProcessIsSystem(DWORD id, DWORD session, const void *image) { (void)id; (void)session; (void)image; abort(); }
+static DWORD SetLogon(DWORD session, DWORD winlogon, ULONG64 value) { (void)session; (void)winlogon; (void)value; abort(); }
+static void SetLogoff(DWORD session) { (void)session; abort(); }
+static DWORD SetRemote(DWORD session, ULONG flags, ULONG connection) { (void)session; (void)flags; (void)connection; abort(); }
+static DWORD GiveToken(HANDLE pipe, DWORD client, SESSION_STATE_MESSAGE *message) { (void)pipe; (void)client; (void)message; abort(); }
+static DWORD WinlogonCall(DWORD session, REMOTE_CONSOLE_MESSAGE *message) { (void)session; (void)message; abort(); }
+static BOOL ProcessIdToSessionId(DWORD process, DWORD *session) { (void)process; *session = 1; return TRUE; }
+static BOOL GetNamedPipeClientProcessId(HANDLE pipe, DWORD *process) { (void)pipe; *process = 100; return TRUE; }
+static HANDLE CreateToolhelp32Snapshot(DWORD flags, DWORD process) { (void)flags; (void)process; return INVALID_HANDLE_VALUE; }
+static BOOL Process32FirstW(HANDLE snapshot, PROCESSENTRY32W *entry) { (void)snapshot; (void)entry; abort(); }
+static BOOL Process32NextW(HANDLE snapshot, PROCESSENTRY32W *entry) { (void)snapshot; (void)entry; abort(); }
+static BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR sddl, DWORD revision, PSECURITY_DESCRIPTOR *sd, void *size)
+{
+    (void)sddl; (void)revision; (void)size;
+    *sd = NULL;
+    return TRUE;
+}
+static void *LocalFree(void *memory) { (void)memory; return NULL; }
+static HANDLE CreateEventW(void *attributes, BOOL manual, BOOL initial, LPCWSTR name)
+{
+    (void)attributes; (void)manual; (void)initial; (void)name;
+    return StateStopEvent ? EventHandle : StopHandle;
+}
+static BOOL SetEvent(HANDLE event) { assert(event == StopHandle); Stop = TRUE; return TRUE; }
+static BOOL ResetEvent(HANDLE event) { (void)event; return TRUE; }
+static HANDLE CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *security, DWORD disposition, DWORD flags,
+                          HANDLE template)
+{
+    (void)name; (void)access; (void)share; (void)security; (void)disposition; (void)flags; (void)template;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return INVALID_HANDLE_VALUE;
+}
+
+static int Checks, Failures;
+
+static void Check(int passed)
+{
+    Checks++;
+    if (!passed)
+        Failures++;
+}
+
+static void Forever(const char *what)
+{
+    printf("FAIL the session state pipe waits forever for a client that %s\n", what);
+    Check(0);
+    printf("%d checks, %d failed\n", Checks, Failures);
+    exit(1);
+}
+
+static const char *Stuck(void)
+{
+    return Client == Silent ? "sends nothing" : "does not read its reply";
+}
+
+static HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open, DWORD mode, DWORD instances, DWORD out, DWORD in, DWORD timeout,
+                               SECURITY_ATTRIBUTES *attributes)
+{
+    (void)name; (void)mode; (void)out; (void)in; (void)timeout; (void)attributes;
+    PipeOverlapped = (open & FILE_FLAG_OVERLAPPED) != 0;
+    MaxInstances = instances;
+    ++Instances;
+    ++Live;
+    return (HANDLE)(intptr_t)(0x100 + Instances);
+}
+
+static BOOL CloseHandle(HANDLE handle)
+{
+    if ((intptr_t)handle >= 0x100) --Live;
+    return TRUE;
+}
+
+static DWORD WINAPI AskForReports(void *unused);
+
+static HANDLE CreateThread(void *security, size_t stack, LPTHREAD_START_ROUTINE start, void *parameter, DWORD flags,
+                           DWORD *id)
+{
+    (void)security; (void)stack; (void)flags; (void)id;
+    if (start == AskForReports) ++Others;
+    else ++Servers;
+    start(parameter);
+    return ThreadHandle;
+}
+
+static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout)
+{
+    if (handle == StateStopEvent && timeout == 0) return Stop ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+    if (Pending && PendingSilent && timeout == INFINITE) Forever(Stuck());
+    return WAIT_OBJECT_0;
+}
+
+static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout)
+{
+    DWORD i;
+    if (all) return WAIT_OBJECT_0;
+    for (i = 0; i < count && handles[i] != StateStopEvent; i++);
+    assert(i < count);
+    if (Pending && PendingSilent)
+    {
+        if (timeout == INFINITE) Forever(Stuck());
+        return WAIT_TIMEOUT;
+    }
+    if (Client == Clients)
+    {
+        Stop = TRUE;
+        return WAIT_OBJECT_0 + i;
+    }
+    return WAIT_OBJECT_0;
+}
+
+static BOOL Begin(OVERLAPPED *overlapped, BOOL silent)
+{
+    if (!overlapped)
+    {
+        if (silent) Forever(Stuck());
+        return TRUE;
+    }
+    assert(PipeOverlapped);
+    Pending = overlapped;
+    PendingSilent = silent;
+    Cancelled = FALSE;
+    SetLastError(ERROR_IO_PENDING);
+    return FALSE;
+}
+
+static BOOL ConnectNamedPipe(HANDLE pipe, OVERLAPPED *overlapped)
+{
+    (void)pipe;
+    if (Client == Clients)
+    {
+        if (!overlapped)
+        {
+            Stop = TRUE;
+            return TRUE;
+        }
+        return Begin(overlapped, FALSE);
+    }
+    SetLastError(Client == Closed ? ERROR_NO_DATA : ERROR_PIPE_CONNECTED);
+    return FALSE;
+}
+
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, OVERLAPPED *overlapped)
+{
+    (void)pipe;
+    assert(Client != Closed && Client < Clients);
+    if (Client == Silent || (Client == NoRead && Replies[NoRead])) return Begin(overlapped, TRUE);
+    if (!Replies[Client])
+    {
+        SESSION_STATE_MESSAGE *message = buffer;
+        assert(size == sizeof(*message));
+        memset(message, 0, sizeof(*message));
+        message->Code = SESSION_STATE_QUERY;
+        *done = size;
+        return TRUE;
+    }
+    SetLastError(ERROR_BROKEN_PIPE);
+    return FALSE;
+}
+
+static BOOL WriteFile(HANDLE pipe, const void *buffer, DWORD size, DWORD *done, OVERLAPPED *overlapped)
+{
+    const SESSION_STATE_MESSAGE *message = buffer;
+    (void)pipe;
+    assert(!overlapped || PipeOverlapped);
+    assert(size == sizeof(*message));
+    assert(message->Status == ERROR_SUCCESS);
+    ++Replies[Client];
+    *done = size;
+    return TRUE;
+}
+
+static BOOL GetOverlappedResult(HANDLE pipe, OVERLAPPED *overlapped, DWORD *done, BOOL wait)
+{
+    (void)pipe;
+    assert(overlapped == Pending);
+    *done = 0;
+    if (PendingSilent && !Cancelled)
+    {
+        if (wait) Forever(Stuck());
+        SetLastError(ERROR_IO_PENDING);
+        return FALSE;
+    }
+    Pending = NULL;
+    if (Cancelled || Client == Clients)
+    {
+        SetLastError(ERROR_OPERATION_ABORTED);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CancelIo(HANDLE pipe)
+{
+    (void)pipe;
+    if (Pending) Cancelled = TRUE;
+    return TRUE;
+}
+
+static BOOL FlushFileBuffers(HANDLE pipe)
+{
+    (void)pipe;
+    if (Client == NoRead) Forever(Stuck());
+    return TRUE;
+}
+
+static BOOL DisconnectNamedPipe(HANDLE pipe)
+{
+    (void)pipe;
+    assert(!Pending);
+    assert(Client < Clients);
+    ++Disconnects[Client];
+    ++Client;
+    return TRUE;
+}
+
+static void Query(SESSION_STATE_MESSAGE *message)
+{
+    (void)message;
+    ++Served[Client];
+}
+
+@implementation@
+
+int main(void)
+{
+    int i;
+    BOOL ok;
+
+    ok = SessionStateStart(Quiet);
+    assert(ok);
+    Check(Client == Clients);
+    if (Client != Clients)
+    {
+        printf("FAIL the pipe stops serving after a client that closed before it was served\n");
+        printf("%d checks, %d failed\n", Checks, Failures);
+        return 1;
+    }
+    for (i = 0; i < Clients; i++)
+    {
+        Check(Disconnects[i] == 1);
+        if (Disconnects[i] != 1)
+            printf("FAIL client %d was disconnected %d times\n", i, Disconnects[i]);
+    }
+    ok = !Served[Closed] && !Replies[Closed] && !Served[Silent] && !Replies[Silent];
+    Check(ok);
+    if (!ok)
+        printf("FAIL a client that sent nothing was answered\n");
+    ok = Served[NoRead] == 1 && Replies[NoRead] == 1 && Served[Good] == 1 && Replies[Good] == 1;
+    Check(ok);
+    if (!ok)
+        printf("FAIL a client with a request was not answered once\n");
+    ok = MaxInstances != PIPE_UNLIMITED_INSTANCES && Instances <= (int)MaxInstances && Servers <= Instances;
+    Check(ok);
+    if (!ok)
+        printf("FAIL the pipe allows %u instances, %d were made and %d threads serve them\n", MaxInstances, Instances,
+               Servers);
+    assert(Others == 1);
+    SessionStateStop();
+    Check(Live == 0);
+    if (Live != 0)
+        printf("FAIL %d pipe instances are still open after the service stopped\n", Live);
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}
