@@ -25,6 +25,7 @@ list(APPEND SOURCE
     NetworkWait.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    PaneHandler.c
     PaneWait.c
     QuickLinks.c
     RoundShapes.c
@@ -55,7 +56,7 @@ list(APPEND SOURCE
 add_executable(explorer_apitest ${SOURCE})
 target_link_libraries(explorer_apitest wine uuid)
 set_module_type(explorer_apitest win32cui)
-add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 ws2_32 msvcrt kernel32 ntdll)
+add_importlibs(explorer_apitest dwmapi mpr setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 ws2_32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)
 
 add_executable(explorer_apitest_window explorer_apitest_window.c)
@@ -71,3 +72,11 @@ set_module_type(heldfolder win32dll UNICODE)
 add_importlibs(heldfolder shell32 shlwapi ole32 msvcrt kernel32)
 add_rostests_file(TARGET heldfolder)
 add_dependencies(explorer_apitest heldfolder)
+
+spec2def(panehandler.dll panehandler.spec)
+add_library(panehandler MODULE panehandler.cpp ${CMAKE_CURRENT_BINARY_DIR}/panehandler.def)
+target_link_libraries(panehandler cppstl cpprt uuid)
+set_module_type(panehandler win32dll UNICODE)
+add_importlibs(panehandler shell32 shlwapi ole32 msvcrt kernel32)
+add_rostests_file(TARGET panehandler)
+add_dependencies(explorer_apitest panehandler)

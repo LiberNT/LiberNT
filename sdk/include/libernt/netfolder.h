@@ -36,6 +36,39 @@ LntIsSlowPath(PCWSTR Path)
     return FALSE;
 }
 
+/* The same for a path that is about to be opened: a link on the way can lead to another computer. No link is followed. */
+static __inline BOOL
+LntMayLeaveComputer(PCWSTR Path)
+{
+    WCHAR Part[MAX_PATH];
+    DWORD Attributes;
+    UINT i;
+
+    if (LntIsSlowPath(Path))
+        return TRUE;
+    if (!Path[0] || Path[1] != L':' || Path[2] != L'\\')
+        return FALSE;
+    for (i = 0; i < 3; i++)
+        Part[i] = Path[i];
+    for (;; i++)
+    {
+        if (i == sizeof(Part) / sizeof(Part[0]))
+            return TRUE;
+        Part[i] = 0;
+        if (i > 3 && (!Path[i] || Path[i] == L'\\'))
+        {
+            Attributes = GetFileAttributesW(Part);
+            if (Attributes == INVALID_FILE_ATTRIBUTES)
+                return FALSE;
+            if (Attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                return TRUE;
+        }
+        if (!Path[i])
+            return FALSE;
+        Part[i] = Path[i];
+    }
+}
+
 /* For a caller that cannot wait: a file of another computer counts as there, and whoever opens it finds out. */
 static __inline BOOL
 LntPathMayExist(PCWSTR Path)

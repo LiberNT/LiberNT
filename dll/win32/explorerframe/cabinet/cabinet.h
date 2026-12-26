@@ -236,6 +236,7 @@ private:
     void OnDetailsReady(CDetailsJob *job);
     void OnPreviewReady(CPreviewJob *job);
     void StartPreview(PCIDLIST_ABSOLUTE pidl, BOOL handler);
+    void ShowLocalPreview(IShellItem *item);
     void CancelPaneJobs();
     void ShowPreviewLines(PCWSTR lines);
     SIZE PreviewSize();

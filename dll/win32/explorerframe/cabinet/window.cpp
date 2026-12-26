@@ -1791,6 +1791,17 @@ GatherDetails(CabinetDetails *details, IShellItem2 *item, BOOL selected, SIZE he
     }
 }
 
+/* What is on this computer goes to its pane at once, and only the rest waits on a thread of its own */
+static BOOL
+PaneItemIsSlow(IShellItem *item)
+{
+    PWSTR path = NULL;
+    BOOL slow = SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &path)) && LntMayLeaveComputer(path);
+
+    CoTaskMemFree(path);
+    return slow;
+}
+
 class CDetailsJob : public CBackgroundJob
 {
 public:
@@ -1957,10 +1968,15 @@ CCabinetWindow::UpdateDetails()
             item->Release();
             return;
         }
-        item->Release();
         DropJob(&m_DetailsJob);
-        if (pidl)
+        if (!PaneItemIsSlow(item))
+        {
+            GatherDetails(&details, item, selected == 1, header);
+            same = FALSE;
+        }
+        else if (pidl)
             m_DetailsJob = CDetailsJob::Start(m_hwnd, ++m_PaneTicket, pidl, selected == 1, header, details);
+        item->Release();
     }
     else
         DropJob(&m_DetailsJob);
@@ -2338,6 +2354,30 @@ CCabinetWindow::StartPreview(PCIDLIST_ABSOLUTE pidl, BOOL handler)
 }
 
 void
+CCabinetWindow::ShowLocalPreview(IShellItem *item)
+{
+    PWSTR path = NULL, lines;
+    HBITMAP bitmap;
+
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+        path = NULL;
+    if (!ShowPreviewHandler(item, path, NULL))
+    {
+        bitmap = CreatePreviewBitmap(item, path, PreviewSize());
+        lines = bitmap ? NULL : ReadPreviewLines(path);
+        if (bitmap)
+            SetPreviewBitmap(bitmap);
+        else if (lines)
+            ShowPreviewLines(lines);
+        else
+            ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
+        if (lines)
+            HeapFree(GetProcessHeap(), 0, lines);
+    }
+    CoTaskMemFree(path);
+}
+
+void
 CCabinetWindow::OnPreviewReady(CPreviewJob *job)
 {
     IShellItem *item = NULL;
@@ -2431,8 +2471,10 @@ CCabinetWindow::UpdatePreview()
     item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
     if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM))
         ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
-    else
+    else if (PaneItemIsSlow(item))
         StartPreview(pidl, TRUE);
+    else
+        ShowLocalPreview(item);
     item->Release();
 }
 
