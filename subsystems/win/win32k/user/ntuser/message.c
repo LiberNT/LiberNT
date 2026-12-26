@@ -905,6 +905,21 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                 }
                 return Status;
             }
+            if (KernelModeMsg->message == WM_NCCALCSIZE && KernelModeMsg->wParam)
+            {
+                NCCALCSIZE_PARAMS *CapturedParams = KernelMem;
+                PWINDOWPOS CapturedPos = (PWINDOWPOS)(CapturedParams + 1);
+
+                ASSERT(Size == sizeof(*CapturedParams) + sizeof(*CapturedPos));
+                RtlZeroMemory(CapturedPos, sizeof(*CapturedPos));
+                Status = MmCopyFromCaller(CapturedParams, (PVOID)UserModeMsg->lParam, sizeof(*CapturedParams));
+                if (NT_SUCCESS(Status) && CapturedParams->lppos)
+                    Status = MmCopyFromCaller(CapturedPos, CapturedParams->lppos, sizeof(*CapturedPos));
+                if (!NT_SUCCESS(Status))
+                    goto CopyFailed;
+                CapturedParams->lppos = CapturedPos;
+                return STATUS_SUCCESS;
+            }
             if (KernelModeMsg->message == WM_MDICREATE)
             {
                 MDICREATESTRUCTW Mdi;
@@ -1068,6 +1083,20 @@ IntListReplySize(PWSTR Reply, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRES
     return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
 }
 
+static NTSTATUS
+IntReturnNcCalcSize(NCCALCSIZE_PARAMS *UserParams, NCCALCSIZE_PARAMS *Params)
+{
+    PWINDOWPOS UserPos;
+    NTSTATUS Status;
+
+    Status = MmCopyToCaller(UserParams->rgrc, Params->rgrc, sizeof(Params->rgrc));
+    if (NT_SUCCESS(Status))
+        Status = MmCopyFromCaller(&UserPos, &UserParams->lppos, sizeof(UserPos));
+    if (NT_SUCCESS(Status) && UserPos)
+        Status = MmCopyToCaller(UserPos, Params->lppos, sizeof(*UserPos));
+    return Status;
+}
+
 static NTSTATUS FASTCALL
 CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T ReplySize)
 {
@@ -1102,7 +1131,11 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
             }
             ASSERT(CopySize <= CapturedSize);
 
-            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
+            if (UserModeMsg->message == WM_NCCALCSIZE && UserModeMsg->wParam)
+                Status = IntReturnNcCalcSize((NCCALCSIZE_PARAMS *)UserModeMsg->lParam,
+                                             (NCCALCSIZE_PARAMS *)KernelModeMsg->lParam);
+            else
+                Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
             if (! NT_SUCCESS(Status))
             {
                 ERR("Failed to copy message from kernel: invalid usermode lParam buffer\n");
@@ -2835,7 +2868,7 @@ co_IntDoSendMessage( HWND hWnd,
        Status = CopyMsgToKernelMem(&KernelModeMsg, &UserModeMsg, MsgMemoryEntry, &CapturedSize);
        if (!NT_SUCCESS(Status))
        {
-          EngSetLastError(ERROR_INVALID_PARAMETER);
+          EngSetLastError(Msg == WM_NCCALCSIZE ? ERROR_NOACCESS : ERROR_INVALID_PARAMETER);
           return (dsm ? 0 : -1);
        }
     }
@@ -3940,7 +3973,6 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
     USER_DPI_MESSAGE Conv;
     USER_DPI_MESSAGE_DATA Captured;
     LPARAM UserParam = lParam;
-    WINDOWPOS *UserPos = NULL;
     SIZE_T Size;
     LRESULT Result;
 
@@ -3955,13 +3987,6 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
         _SEH2_TRY
         {
             RtlCopyMemory(&Captured, (PVOID)lParam, Size);
-            if (Msg == WM_NCCALCSIZE && wParam && Captured.NcCalc.Params.lppos != NULL)
-            {
-                UserPos = Captured.NcCalc.Params.lppos;
-                ProbeForWrite(UserPos, sizeof(WINDOWPOS), 1);
-                Captured.NcCalc.Pos = *UserPos;
-                Captured.NcCalc.Params.lppos = &Captured.NcCalc.Pos;
-            }
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -3978,13 +4003,9 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
 
     if (Size != 0)
     {
-        if (UserPos != NULL)
-            Captured.NcCalc.Params.lppos = UserPos;
         _SEH2_TRY
         {
             RtlCopyMemory((PVOID)UserParam, &Captured, Size);
-            if (UserPos != NULL)
-                *UserPos = Captured.NcCalc.Pos;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
