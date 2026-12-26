@@ -1077,8 +1077,12 @@ ElfBackupFile(
             goto Quit;
         }
 
-        // if (ReadLength != sizeof(RecBuf))
-            // break;
+        if (ReadLength != sizeof(RecBuf))
+        {
+            EVTLTRACE1("Only %Iu bytes of a record were read\n", ReadLength);
+            Status = STATUS_EVENTLOG_FILE_CORRUPT;
+            goto Quit;
+        }
 
         Buffer = LogFile->Allocate(RecBuf.Length, 0, TAG_ELF_BUF);
         if (Buffer == NULL)
@@ -1100,6 +1104,13 @@ ElfBackupFile(
             EVTLTRACE1("ReadLogBuffer failed (Status 0x%08lx)\n", Status);
             LogFile->Free(Buffer, 0, TAG_ELF_BUF);
             // Status = STATUS_EVENTLOG_FILE_CORRUPT;
+            goto Quit;
+        }
+        if (ReadLength != RecBuf.Length)
+        {
+            EVTLTRACE1("Only %Iu of %lu bytes of a record were read\n", ReadLength, RecBuf.Length);
+            LogFile->Free(Buffer, 0, TAG_ELF_BUF);
+            Status = STATUS_EVENTLOG_FILE_CORRUPT;
             goto Quit;
         }
 
