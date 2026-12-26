@@ -37,6 +37,17 @@ static const HELP_FILE_CASE HelpFileCases[] =
     CASE("control data of 257 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x101, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
     CASE("control data of 8 KB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x2000, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
     CASE("control data of 4 GB and 28 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x10000001cULL, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+
+    CASE("blocks of 0 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, 0, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("blocks of 16 KB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, 0x4000, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("blocks of 4 GB and 32 KB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, 0x100000000ULL + FRAME_SIZE, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("blocks of 4 GB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, 0x100000000ULL, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("blocks larger than the window", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, 0x40000, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("first block of 1 MB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, 0x100000, NONE, 0x110000, BOTH, 0),
+    CASE("first block of less than 0 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0x9000, 0x100, NONE, 0, BOTH, 0),
+    CASE("only block of 1 MB", ContentRaw, 1, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, 0x100000, 0x100000, FRAME_SIZE, 0),
+    CASE("only block of 4 GB and 100 bytes", ContentRaw, 1, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, 0x100000064ULL, 0, FRAME_SIZE, 0),
+    CASE("never reset", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 0, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
 };
 
 static BOOL

@@ -770,6 +770,16 @@ struct chmFile *chm_openW(const WCHAR *filename)
         {
             newHandle->compression_enabled = 0;
         }
+#ifdef __LIBERNT__
+        else if (newHandle->reset_table.block_len > ~(UInt32)0)
+        {
+            newHandle->compression_enabled = 0;
+        }
+        else
+        {
+            newHandle->reset_table.block_len = 0x8000;
+        }
+#endif
     }
 
     /* read control data */
@@ -797,6 +807,10 @@ struct chmFile *chm_openW(const WCHAR *filename)
 /*       order to decompress some files.                                  */
             newHandle->reset_blkcount = newHandle->reset_interval / (newHandle->window_size / 2) *
                                         ctlData.windowsPerReset;
+#ifdef __LIBERNT__
+            if (!newHandle->reset_blkcount)
+                newHandle->reset_blkcount = newHandle->reset_interval / (newHandle->window_size / 2);
+#endif
         }
     }
 
@@ -1146,6 +1160,10 @@ static BOOL _chm_get_cmpblock_bounds(struct chmFile *h,
     }
 
     /* compute the length and absolute start address */
+#ifdef __LIBERNT__
+    if (*len < 0 || *start > *len || *len - *start > h->reset_table.block_len + 6144)
+        return FALSE;
+#endif
     *len -= *start;
     *start += h->data_offset + h->cn_unit.start;
 
@@ -1191,7 +1209,11 @@ static Int64 _chm_decompress_block(struct chmFile *h,
                 }
 
                 indexSlot = (int)((curBlockIdx) % h->cache_num_blocks);
+#ifdef __LIBERNT__
+                h->cache_block_indices[indexSlot] = -1;
+#else
                 h->cache_block_indices[indexSlot] = curBlockIdx;
+#endif
                 if (! h->cache_blocks[indexSlot])
                     h->cache_blocks[indexSlot] =
                       HeapAlloc(GetProcessHeap(), 0,
@@ -1210,10 +1232,16 @@ static Int64 _chm_decompress_block(struct chmFile *h,
 #ifdef CHM_DEBUG
                     fprintf(stderr, "   (DECOMPRESS FAILED!)\n");
 #endif
+#ifdef __LIBERNT__
+                    h->lzx_last_block = -1;
+#endif
                     HeapFree(GetProcessHeap(), 0, cbuffer);
                     return 0;
                 }
 
+#ifdef __LIBERNT__
+                h->cache_block_indices[indexSlot] = curBlockIdx;
+#endif
                 h->lzx_last_block = (int)curBlockIdx;
             }
         }
@@ -1231,7 +1259,11 @@ static Int64 _chm_decompress_block(struct chmFile *h,
 
     /* allocate slot in cache */
     indexSlot = (int)(block % h->cache_num_blocks);
+#ifdef __LIBERNT__
+    h->cache_block_indices[indexSlot] = -1;
+#else
     h->cache_block_indices[indexSlot] = block;
+#endif
     if (! h->cache_blocks[indexSlot])
         h->cache_blocks[indexSlot] =
           HeapAlloc(GetProcessHeap(), 0, ((unsigned int)h->reset_table.block_len));
@@ -1250,9 +1282,15 @@ static Int64 _chm_decompress_block(struct chmFile *h,
 #ifdef CHM_DEBUG
         fprintf(stderr, "   (DECOMPRESS FAILED!)\n");
 #endif
+#ifdef __LIBERNT__
+        h->lzx_last_block = -1;
+#endif
         HeapFree(GetProcessHeap(), 0, cbuffer);
         return 0;
     }
+#ifdef __LIBERNT__
+    h->cache_block_indices[indexSlot] = block;
+#endif
     h->lzx_last_block = (int)block;
 
     /* XXX: modify LZX routines to return the length of the data they
