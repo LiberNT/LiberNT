@@ -974,6 +974,49 @@ CmpPrepareKeyControlBlockRename(
     return Rename;
 }
 
+BOOLEAN
+NTAPI
+CmpIsDescendantKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ PCM_KEY_CONTROL_BLOCK Root)
+{
+    PCM_KEY_CONTROL_BLOCK Ancestor;
+
+    for (Ancestor = Kcb->ParentKcb; Ancestor != NULL && Ancestor != Root; Ancestor = Ancestor->ParentKcb)
+    {
+        NOTHING;
+    }
+
+    return Ancestor != NULL;
+}
+
+ULONG
+NTAPI
+CmpGetDeepestDescendantLevel(
+    _In_ PCM_KEY_CONTROL_BLOCK Root)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_HASH Hash;
+    ULONG Deepest = Root->TotalLevels;
+    ULONG i;
+
+    CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
+
+    for (i = 0; i < CmpHashTableSize; i++)
+    {
+        for (Hash = CmpCacheTable[i].Entry; Hash != NULL; Hash = Hash->NextHash)
+        {
+            Kcb = CONTAINING_RECORD(Hash, CM_KEY_CONTROL_BLOCK, KeyHash);
+            if (Kcb->TotalLevels > Deepest && CmpIsDescendantKcb(Kcb, Root))
+            {
+                Deepest = Kcb->TotalLevels;
+            }
+        }
+    }
+
+    return Deepest;
+}
+
 /* Every key below a renamed one is known by a hash of its path, so the whole
    subtree has to be hashed again under the new name */
 static
@@ -982,18 +1025,19 @@ CmpRehashSubtree(
     _In_ PCM_KEY_CONTROL_BLOCK Root)
 {
     PCM_KEY_CONTROL_BLOCK Kcb;
-    PCM_KEY_CONTROL_BLOCK Ancestor;
     PCM_KEY_HASH Hash;
     PCM_KEY_HASH Next;
     UNICODE_STRING Name;
     WCHAR Buffer[256];
+    ULONG Deepest;
     ULONG Levels;
     ULONG Index;
     ULONG i;
 
     CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
 
-    for (Levels = Root->TotalLevels + 1; Levels <= CMP_SUBKEY_LEVELS_DEPTH_LIMIT; Levels++)
+    Deepest = CmpGetDeepestDescendantLevel(Root);
+    for (Levels = Root->TotalLevels + 1; Levels <= Deepest; Levels++)
     {
         for (i = 0; i < CmpHashTableSize; i++)
         {
@@ -1005,14 +1049,9 @@ CmpRehashSubtree(
                 if (Kcb->TotalLevels != Levels) continue;
                 if (Kcb->NameBlock == NULL) continue;
 
-                for (Ancestor = Kcb->ParentKcb;
-                     Ancestor != NULL && Ancestor != Root;
-                     Ancestor = Ancestor->ParentKcb)
-                {
-                    NOTHING;
-                }
+                if (!CmpIsDescendantKcb(Kcb, Root)) continue;
 
-                if (Ancestor != Root) continue;
+                ASSERT(Kcb->TotalLevels == Kcb->ParentKcb->TotalLevels + 1);
 
                 Index = CmpNameCharCount(Kcb->NameBlock);
                 if (Index > RTL_NUMBER_OF(Buffer)) continue;

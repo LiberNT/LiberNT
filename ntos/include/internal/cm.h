@@ -1070,6 +1070,17 @@ CmRenameKey(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ PUNICODE_STRING NewName);
 
+BOOLEAN
+NTAPI
+CmpIsDescendantKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ PCM_KEY_CONTROL_BLOCK Root);
+
+ULONG
+NTAPI
+CmpGetDeepestDescendantLevel(
+    _In_ PCM_KEY_CONTROL_BLOCK Root);
+
 ULONG
 NTAPI
 CmpEnumerateOpenSubKeys(

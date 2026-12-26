@@ -1136,7 +1136,6 @@ CmpEnumerateOpenSubKeys(
     _In_ BOOLEAN RemoveEmptyCacheEntries,
     _In_ BOOLEAN DereferenceOpenedEntries)
 {
-    PCM_KEY_CONTROL_BLOCK Ancestor;
     PCM_KEY_CONTROL_BLOCK Kcb;
     PCM_KEY_HASH Hash;
     PCM_KEY_HASH Next;
@@ -1146,7 +1145,7 @@ CmpEnumerateOpenSubKeys(
 
     CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
 
-    for (Levels = CMP_SUBKEY_LEVELS_DEPTH_LIMIT; Levels > RootKcb->TotalLevels; Levels--)
+    for (Levels = CmpGetDeepestDescendantLevel(RootKcb); Levels > RootKcb->TotalLevels; Levels--)
     {
         for (i = 0; i < CmpHashTableSize; i++)
         {
@@ -1157,14 +1156,7 @@ CmpEnumerateOpenSubKeys(
 
                 if (Kcb->TotalLevels != Levels) continue;
 
-                for (Ancestor = Kcb->ParentKcb;
-                     Ancestor != NULL && Ancestor != RootKcb;
-                     Ancestor = Ancestor->ParentKcb)
-                {
-                    NOTHING;
-                }
-
-                if (Ancestor != RootKcb) continue;
+                if (!CmpIsDescendantKcb(Kcb, RootKcb)) continue;
 
                 if (Kcb->RefCount == 0)
                 {
