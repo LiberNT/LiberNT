@@ -307,7 +307,7 @@ PortAllocateSrbExtensions(
 
 NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
 {
-    ULONG MaximumPages, Size, Count, Index;
+    ULONG MaximumPages, Size, Count, Allocated, Index;
 
     if (FdoExtension->RequestPoolsReady)
         return STATUS_SUCCESS;
@@ -324,8 +324,9 @@ NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
         Count = FdoExtension->Miniport.PortConfig.MaxNumberOfIO;
         if (!Count || Count == SP_UNINITIALIZED_VALUE)
             Count = 256;
-        if (Count > MAXULONG / Size)
+        if (MAXULONG / Size <= PORT_RESERVED_REQUESTS || Count > MAXULONG / Size - PORT_RESERVED_REQUESTS)
             return STATUS_INVALID_PARAMETER;
+        Count += PORT_RESERVED_REQUESTS;
         if (FdoExtension->Miniport.PortConfig.VirtualDevice)
         {
             FdoExtension->SrbExtensionPool = ExAllocatePoolWithTag(NonPagedPool, Count * Size, TAG_SRB_EXTENSION);
@@ -334,16 +335,19 @@ NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
             for (Index = 0; Index < Count; Index++)
                 InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions,
                     (PSLIST_ENTRY)((PUCHAR)FdoExtension->SrbExtensionPool + Index * Size));
-            FdoExtension->RequestLimit = Count;
+            Allocated = Count;
         }
         else
         {
-            FdoExtension->RequestLimit = PortAllocateSrbExtensions(FdoExtension, Size, Count);
-            if (!FdoExtension->RequestLimit)
+            Allocated = PortAllocateSrbExtensions(FdoExtension, Size, Count);
+            if (Allocated <= PORT_RESERVED_REQUESTS)
                 return STATUS_INSUFFICIENT_RESOURCES;
-            if (FdoExtension->RequestLimit < Count)
-                DPRINT1("Storport: memory for %lu of %lu requests\n", FdoExtension->RequestLimit, Count);
+            if (Allocated < Count)
+                DPRINT1("Storport: memory for %lu of %lu SRB extensions\n", Allocated, Count);
         }
+        ASSERT(Allocated > PORT_RESERVED_REQUESTS);
+        ASSERT(Allocated <= Count);
+        FdoExtension->RequestLimit = Allocated - PORT_RESERVED_REQUESTS;
     }
     else if (FdoExtension->Miniport.PortConfig.MaxNumberOfIO != SP_UNINITIALIZED_VALUE)
     {
