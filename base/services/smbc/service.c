@@ -304,6 +304,14 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     free(Buffer);
 }
 
+/* the request that a CANCEL calls off; the driver waits for a word about some of them */
+static ULONGLONG
+SmbcCancelXid(PSMB2_UPCALL_HEADER Upcall)
+{
+    assert(Upcall->Opcode == SMB2_OP_CANCEL);
+    return ((PSMB2_UPCALL_PARAMS)((PUCHAR)Upcall + Upcall->Params.Offset))->Cancel.Xid;
+}
+
 static VOID
 SmbcWorker(PSMBC_WORK_ITEM Item)
 {
@@ -312,7 +320,10 @@ SmbcWorker(PSMBC_WORK_ITEM Item)
 
     TlsSetValue(g_CallSlot, &Work->Call);
     if (Upcall->Opcode == SMB2_OP_CANCEL)
-        SmbcCallCancel(((PSMB2_UPCALL_PARAMS)(Work->Upcall + Upcall->Params.Offset))->Cancel.Xid);
+    {
+        SmbcCallCancel(SmbcCancelXid(Upcall));
+        SmbcWriteCompletion(SmbcCancelXid(Upcall), SMBC_STATUS_CANCELLED, 0, NULL, 0);
+    }
     else
         SmbcHandleUpcall(Work->Upcall, Upcall->Size);
     SmbcCallEnd(&Work->Call);
@@ -446,7 +457,10 @@ EngineLoop(VOID)
             free(Work);
         }
         SecureZeroMemory(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length);
-        SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_INSUFFICIENT_RESOURCES, 0, NULL, 0);
+        if (Upcall->Opcode == SMB2_OP_CANCEL)
+            SmbcWriteCompletion(SmbcCancelXid(Upcall), SMBC_STATUS_CANCELLED, 0, NULL, 0);
+        else
+            SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_INSUFFICIENT_RESOURCES, 0, NULL, 0);
     }
 
     free(UpcallBuffer);

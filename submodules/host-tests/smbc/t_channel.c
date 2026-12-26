@@ -8,6 +8,7 @@
 #pragma GCC diagnostic ignored "-Wincompatible-pointer-types"
 #include "drivers/filesystems/mrxsmb/channel.c"
 #include "drivers/filesystems/mrxsmb/ops_notify.c"
+#include "drivers/filesystems/mrxsmb/ops_lock.c"
 #include <hostrt.h>
 
 static SMB2_CHANNEL Channel;
@@ -367,6 +368,86 @@ static VOID CheckWatches(VOID)
     HOST_CHECK_MSG(!Asserts, "%u assertions", (unsigned)Asserts);
 }
 
+static NTSTATUS StartLock(WATCH *Lock, ULONG Flags)
+{
+    RtlZeroMemory(Lock, sizeof(*Lock));
+    Lock->Context.CurrentIrp = &Lock->Irp;
+    Lock->Context.Flags = Flags;
+    Lock->Context.RxDeviceObject = &Device.Rdbss;
+    Lock->Context.pRelevantSrvOpen = &Lock->SrvOpen;
+    Lock->Context.LowIoContext.Operation = LOWIO_OP_EXCLUSIVELOCK;
+    Lock->Context.LowIoContext.ParamsFor.Locks.Length = 100;
+    return MrxsmbLock(&Lock->Context);
+}
+
+static VOID EngineSendsLock(PRKEVENT Started)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+
+    HOST_CHECK(FetchFrom(Of, &StartingXid) == SMB2_OP_LOCK && ((PSMB2_UPCALL_HEADER)Record)->TimeoutMs == SMB2_RDR_NO_TIMEOUT);
+    HOST_CHECK(Smb2ChannelComplete(Of, StartingXid, STATUS_PENDING, 0, NULL, 0) == STATUS_SUCCESS);
+}
+
+static ULONGLONG SentLock(WATCH *Lock)
+{
+    InStart = EngineSendsLock;
+    HOST_CHECK(StartLock(Lock, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING && InStart == NULL);
+    return StartingXid;
+}
+
+/* The program unlocks the range as soon as its cancelled lock has ended, and the server must hear of the cancel first.
+ * Windows 11 sends the cancel before it ends the lock, and does not wait for the server's answer. */
+static VOID CheckCancelledLocks(VOID)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+    PSMB2_UPCALL_HEADER Header = (PSMB2_UPCALL_HEADER)Record;
+    ULONGLONG Xid, Later;
+    static WATCH Lock;
+
+    Reset(FALSE, FALSE, FALSE, FALSE);
+    Smb2ChannelInitialize(Of);
+    Completed = 0;
+
+    Xid = SentLock(&Lock);
+    CancelWatch(&Lock);
+    HOST_CHECK_MSG(Completed == 0, "the lock ended before the engine heard of the cancel");
+    HOST_CHECK(FetchFrom(Of, &Later) == SMB2_OP_CANCEL && ((PSMB2_UPCALL_PARAMS)(Record + Header->Params.Offset))->Cancel.Xid == Xid);
+    HOST_CHECK_MSG(Completed == 0, "the lock ended before the server was told");
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_CANCELLED, 0, NULL, 0) == STATUS_SUCCESS);
+    WATCH_ENDS(Lock, 1, STATUS_CANCELLED, 0);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 0, NULL, 0) == STATUS_NOT_FOUND && Completed == 1);
+
+    /* the server gave the range before it heard of the cancel */
+    Xid = SentLock(&Lock);
+    CancelWatch(&Lock);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 0, NULL, 0) == STATUS_SUCCESS);
+    WATCH_ENDS(Lock, 2, STATUS_SUCCESS, 0);
+    HOST_CHECK(FetchFrom(Of, &Later) == SMB2_OP_CANCEL);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_CANCELLED, 0, NULL, 0) == STATUS_NOT_FOUND && Completed == 2);
+
+    /* the engine has not seen it, and never will */
+    Starting = &Lock;
+    InStart = CallerCancels;
+    HOST_CHECK(StartLock(&Lock, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    WATCH_ENDS(Lock, 3, STATUS_CANCELLED, 0);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight));
+    HOST_CHECK(StartLock(&Lock, RX_CONTEXT_FLAG_ASYNC_OPERATION | RX_CONTEXT_FLAG_CANCELLED) == STATUS_CANCELLED && Completed == 3);
+
+    /* nobody is left to tell the server */
+    SentLock(&Lock);
+    HostPoolFailAfter = 0;
+    CancelWatch(&Lock);
+    HostPoolFailAfter = -1;
+    WATCH_ENDS(Lock, 4, STATUS_CANCELLED, 0);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight));
+    SentLock(&Lock);
+    CancelWatch(&Lock);
+    Smb2ChannelEngineGone(Of);
+    WATCH_ENDS(Lock, 5, STATUS_CONNECTION_DISCONNECTED, 0);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight) && Of->QueuedCount == 0);
+    HOST_CHECK_MSG(!Asserts && !UnlockedSets, "%u assertions", (unsigned)Asserts);
+}
+
 /* the arguments are refused by each command itself, so none of them has an effect here */
 static VOID CheckPrivilege(VOID)
 {
@@ -545,6 +626,7 @@ int main(void)
 
     CheckStart();
     CheckWatches();
+    CheckCancelledLocks();
     CheckPrivilege();
     CheckReader();
     CheckRecordSize();

@@ -63,6 +63,7 @@ static BOOLEAN HandlesIt, Queued;
 static PSMBC_WORK_ITEM LastWork;
 static BOOLEAN NobodyWaits;
 static ULONG Unlocked, Closed;
+static ULONGLONG LastXid, CalledOff;
 
 NTSTATUS SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCHAR Buffer, ULONG Capacity,
                              PULONG DataLength, PULONG Information, PCHAR Text, ULONG TextSize)
@@ -119,6 +120,7 @@ BOOL WINAPI DeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InLength
         Completions++;
         Answered = Completion->Data.Length;
         LastStatus = Completion->Status;
+        LastXid = Completion->Xid;
         LastError = ERROR_NOT_FOUND;
         return !NobodyWaits;
     }
@@ -139,6 +141,14 @@ VOID SmbcEngineRingAdd(PSMB2_UPCALL_HEADER Upcall, NTSTATUS Status, ULONG Inform
 VOID SmbcLog(PCSTR Format, ...) { }
 VOID SmbcCallBegin(PSMBC_CALL Call, ULONGLONG Xid) { }
 VOID SmbcCallEnd(PSMBC_CALL Call) { }
+BOOL WINAPI TlsSetValue(DWORD Slot, LPVOID Value) { return TRUE; }
+
+VOID SmbcCallCancel(ULONGLONG Xid)
+{
+    HOST_CHECK_MSG(Completions == 0, "the driver heard of the cancel before the server");
+    CalledOff = Xid;
+}
+
 BOOL SmbcWorkersRun(PSMBC_WORK_ITEM Item) { LastWork = Item; return Queued; }
 
 static PSMB2_UPCALL_HEADER Echo(PCWSTR Text, ULONG Total)
@@ -220,6 +230,32 @@ static void TestTooLate(void)
         }
 }
 
+/* The driver ends a cancelled lock when the server has been told, or when nobody can tell it */
+static void TestCancel(void)
+{
+    PSMB2_UPCALL_HEADER Header;
+
+    for (Queued = 0; Queued < 2; Queued++)
+    {
+        Header = Echo(L"", 2048);
+        Header->Opcode = SMB2_OP_CANCEL;
+        ((PSMB2_UPCALL_PARAMS)(LoopRecord + Header->Params.Offset))->Cancel.Xid = 5;
+        Reads = Completions = 0;
+        CalledOff = LastXid = 0;
+        HOST_CHECK(EngineLoop() == NO_ERROR);
+        if (Queued)
+        {
+            HOST_CHECK(Completions == 0);
+            LastWork->Routine(LastWork);
+        }
+        HOST_CHECK_MSG(CalledOff == (Queued ? 5 : 0), "call %u", (unsigned)CalledOff);
+        HOST_CHECK_MSG(Completions == 1 && LastXid == 5 && LastStatus == (NTSTATUS)SMBC_STATUS_CANCELLED,
+                       "queued %u: %u answers, the last to %u with 0x%08X", Queued, (unsigned)Completions, (unsigned)LastXid,
+                       (unsigned)LastStatus);
+    }
+    Queued = FALSE;
+}
+
 int main(void)
 {
     static const DWORD Others[] = { SERVICE_START_PENDING, SERVICE_STOP_PENDING, SERVICE_STOPPED };
@@ -244,5 +280,6 @@ int main(void)
     TestLongRecord();
     TestCommands();
     TestTooLate();
+    TestCancel();
     return HOST_CHECK_DONE();
 }

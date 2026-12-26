@@ -171,7 +171,7 @@ Smb2MapWaitStatus(ULONG Opcode, NTSTATUS WaitStatus)
 }
 
 /* tell the engine the waiter for Xid is gone, when it already fetched that upcall */
-static VOID
+static BOOLEAN
 Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
 {
     PSMB2_UPCALL_ENTRY Entry;
@@ -180,7 +180,7 @@ Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
 
     Entry = Smb2AllocateEntry(sizeof(SMB2_UPCALL_HEADER) + sizeof(SMB2_UPCALL_PARAMS), 0);
     if (Entry == NULL)
-        return;
+        return FALSE;
 
     Header = Entry->Buffer;
     Params = (PSMB2_UPCALL_PARAMS)(Header + 1);
@@ -190,6 +190,7 @@ Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
     Entry->WaiterPresent = FALSE;
     Smb2SetRecord(Entry, SMB2_OP_CANCEL, 0, 0);
     Smb2ChannelSubmit(Channel, Entry, NULL);
+    return TRUE;
 }
 
 /*
@@ -410,7 +411,8 @@ Smb2ChannelFindOwner(PLIST_ENTRY List, PVOID Owner)
 
 /* Complete every upcall of Owner with Status: the mini-redirector's cancel routine calls this for a
  * request its caller cancelled (the IRP's cancel, CancelIo, or the handle's cleanup). The engine hears of it when it
- * fetched the entry already, and takes the command back from the server. Returns how many there were. */
+ * fetched the entry already, and takes the command back from the server. An entry that the engine cancels ends when it
+ * has done so. Returns how many there were. */
 ULONG
 Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status)
 {
@@ -432,9 +434,17 @@ Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status)
             ExReleaseFastMutex(&Channel->Lock);
             return Count;
         }
-        Smb2ChannelRemove(Channel, Entry);
         Xid = Entry->Xid;
         Fetched = Entry->State == Smb2EntryFetched;
+        if (Fetched && Entry->EngineCancels)
+        {
+            Entry->Owner = NULL;
+            ExReleaseFastMutex(&Channel->Lock);
+            if (!Smb2ChannelAnnounceCancel(Channel, Xid))
+                Smb2ChannelComplete(Channel, Xid, Status, 0, NULL, 0);
+            continue;
+        }
+        Smb2ChannelRemove(Channel, Entry);
         Smb2ChannelFinish(Channel, Entry, Status, 0, 0);
         if (Fetched)
             Smb2ChannelAnnounceCancel(Channel, Xid);
@@ -590,6 +600,7 @@ Smb2ChannelBuild(const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_ENTRY *Built)
         return STATUS_INSUFFICIENT_RESOURCES;
     Entry->Owner = Request->Owner;
     Entry->Started = Request->Started;
+    Entry->EngineCancels = Request->EngineCancels;
     Header = Entry->Buffer;
     Base = Entry->Buffer;
     Params = (PSMB2_UPCALL_PARAMS)(Header + 1);

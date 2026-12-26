@@ -1311,7 +1311,7 @@ static NTSTATUS Watch(ULONGLONG Handle, ULONGLONG Xid, PULONG Returned)
 
 static VOID CancelOther(VOID);
 static ULONGLONG Announced;
-VOID SmbcCallSent(ULONGLONG Xid) { HOST_CHECK(Sent[Notify] != 0); Announced = Xid; }
+VOID SmbcCallSent(ULONGLONG Xid) { HOST_CHECK(Sent[Notify] + LockRequests != 0); Announced = Xid; }
 static VOID SeeAnnounced(VOID) { HOST_CHECK_MSG(Announced == 9, "call %u", (unsigned)Announced); CancelOther(); }
 static VOID CancelOther(VOID) { SmbcCallCancel(99); Silent[Notify] = FALSE; }
 static VOID CancelFirst(VOID) { SmbcCallCancel(11); }
@@ -1341,9 +1341,9 @@ static void TestWatch(void)
     Meanwhile = ReadThenCancel;
     HOST_CHECK(Watch(First, 12, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 2);
     HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && OtherReturned == 100);
-    HOST_CHECK(Watch(First, 13, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 3);
+    HOST_CHECK(Watch(First, 13, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 2);
     SmbcCallCancel(13);
-    HOST_CHECK(Sent[Cancel] == 3 && Outstanding() == 0);
+    HOST_CHECK(Sent[Cancel] == 2 && Outstanding() == 0);
 
     Meanwhile = LoseServer;
     HOST_CHECK(Watch(First, 14, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
@@ -3247,10 +3247,15 @@ static void TestLocks(void)
 }
 
 /* Whoever has the range may keep it for a day: the wait for it ends with the server's answer, or with the caller */
+static VOID CancelAndLook(VOID) { SmbcCallCancel(11); HOST_CHECK(Sent[Cancel] == 1); }
+
 static void TestLockWaits(void)
 {
     SMB2_UPCALL_HEADER Header = { 0 };
     SMB2_LOCK_PARAMS Params = { 0 };
+    NTSTATUS Status;
+    ULONGLONG Xid;
+    SMBC_CALL Call;
 
     Start();
     HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS);
@@ -3263,6 +3268,27 @@ static void TestLockWaits(void)
     Waited = 0;
     HOST_CHECK(LockAs(First, 200, 16, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(Waited != 0 && Waited <= SMB2_RDR_BUDGET_MS);
+
+    /* called off while the server has it, and before: that one is never sent */
+    Silent[Other] = TRUE;
+    for (Xid = 11; Xid <= 13; Xid += 2)
+    {
+        Sent[Other] = Sent[Cancel] = 0;
+        SmbcCallBegin(&Call, Xid);
+        if (Xid == 13)
+            SmbcCallCancel(13);
+        else
+            Meanwhile = CancelAndLook;
+        Current = &Call;
+        Status = LockAs(First, 300, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        Current = NULL;
+        SmbcCallEnd(&Call);
+        HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Other] == (Xid == 11) && Sent[Cancel] == (Xid == 11),
+                       "call %u: 0x%08X, %u locks, %u cancels", (unsigned)Xid, (unsigned)Status, (unsigned)Sent[Other],
+                       (unsigned)Sent[Cancel]);
+        HOST_CHECK(Outstanding() == 0 && Only()->Commands == 0 && Only()->Watches == 0);
+    }
+    Silent[Other] = FALSE;
 
     /* one that came too late */
     Header.Opcode = SMB2_OP_LOCK;

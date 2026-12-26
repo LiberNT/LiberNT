@@ -103,6 +103,8 @@ MrxsmbLock(PRX_CONTEXT RxContext)
         /* the range is free when whoever has it is done, or never */
         Request.TimeoutMs = SMB2_RDR_NO_TIMEOUT;
         MrxsmbCancelWithCaller(&Request, RxContext);
+        /* the caller may unlock the range next, and the server must not give it to a lock that is over */
+        Request.EngineCancels = TRUE;
         if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
         {
             KeInitializeEvent(&Started, NotificationEvent, FALSE);
