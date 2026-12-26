@@ -2564,11 +2564,16 @@ static BOOL config_dialog( struct console *console, BOOL current )
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL resize_window( struct console *console, int width, int height )
+#else
 static void resize_window( struct console *console, int width, int height )
+#endif
 {
     struct console_config config;
 #ifdef __LIBERNT__
     struct screen_buffer *screen_buffer = console->active;
+    BOOL reflowed = TRUE;
     int cursor_row = -1;
 
     if (screen_buffer->width != width && vt_main_screen( screen_buffer ))
@@ -2576,7 +2581,7 @@ static void resize_window( struct console *console, int width, int height )
         if ((int)screen_buffer->cursor_y >= screen_buffer->win.top &&
             (int)screen_buffer->cursor_y <= screen_buffer->win.bottom)
             cursor_row = screen_buffer->cursor_y - screen_buffer->win.top;
-        if (!reflow_screen_buffer( screen_buffer, width ))
+        if (!(reflowed = reflow_screen_buffer( screen_buffer, width )))
             cursor_row = -1;
     }
 #endif
@@ -2605,7 +2610,37 @@ static void resize_window( struct console *console, int width, int height )
         config.win_pos.Y = config.sb_height - config.win_height;
 
     apply_config( console, &config );
+#ifdef __LIBERNT__
+    return reflowed && screen_buffer->width == config.sb_width && screen_buffer->height == config.sb_height;
+#endif
 }
+
+#ifdef __LIBERNT__
+BOOL fit_buffer_to_window( struct screen_buffer *screen_buffer )
+{
+    struct console *console = screen_buffer->console;
+    int width, height;
+    RECT client;
+    DWORD style;
+    BOOL ret;
+
+    if (!console->window || console->active != screen_buffer || IsIconic( console->win ) ||
+        !screen_buffer->font.width || !screen_buffer->font.height || !GetClientRect( console->win, &client ))
+        return FALSE;
+
+    style = GetWindowLongW( console->win, GWL_STYLE );
+    if (style & WS_HSCROLL) client.bottom += GetSystemMetrics( SM_CYHSCROLL );
+    if (style & WS_VSCROLL) client.right += GetSystemMetrics( SM_CXVSCROLL );
+    height = max( client.bottom / (int)screen_buffer->font.height, 20 );
+    if ((int)screen_buffer->height > height) client.right -= GetSystemMetrics( SM_CXVSCROLL );
+    width = max( client.right / (int)screen_buffer->font.width, 20 );
+
+    console->window->size_from_window = TRUE;
+    ret = resize_window( console, width, height );
+    console->window->size_from_window = FALSE;
+    return ret;
+}
+#endif
 
 /* grays / ungrays the menu items according to their state */
 static void set_menu_details( struct console *console, HMENU menu )

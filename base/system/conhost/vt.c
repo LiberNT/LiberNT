@@ -65,6 +65,8 @@ struct vt_state
     struct vt_pen       saved_pen;
     char_info_t        *main_data;
     struct cell_color  *main_colors;
+    unsigned char      *main_wrapped;
+    unsigned int        main_wrapped_rows;
     unsigned int        main_width;
     unsigned int        main_height;
     unsigned int        main_cursor_x;
@@ -103,6 +105,7 @@ void vt_destroy( struct screen_buffer *screen_buffer )
     if (!screen_buffer->vt) return;
     free( screen_buffer->vt->main_data );
     free( screen_buffer->vt->main_colors );
+    free( screen_buffer->vt->main_wrapped );
     free( screen_buffer->vt );
     screen_buffer->vt = NULL;
 }
@@ -599,6 +602,7 @@ static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
                                  unsigned int mode, BOOL enable, RECT *rect )
 {
     unsigned int width, height, i;
+    BOOL resized = FALSE;
     char_info_t *data;
 
     if (enable == (vt->main_data != NULL)) return FALSE;
@@ -616,6 +620,8 @@ static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
         }
         vt->main_data = screen_buffer->data;
         vt->main_colors = screen_buffer->colors;
+        vt->main_wrapped = screen_buffer->wrapped;
+        vt->main_wrapped_rows = screen_buffer->wrapped_rows;
         vt->main_width = screen_buffer->width;
         vt->main_height = screen_buffer->height;
         vt->main_cursor_x = screen_buffer->cursor_x;
@@ -623,6 +629,8 @@ static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
         vt->main_win = screen_buffer->win;
         screen_buffer->data = data;
         screen_buffer->colors = NULL;
+        screen_buffer->wrapped = NULL;
+        screen_buffer->wrapped_rows = 0;
         screen_buffer->width = width;
         screen_buffer->height = height;
         screen_buffer->cursor_x = 0;
@@ -635,21 +643,37 @@ static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
         tty_forward_vt_alternate( screen_buffer, mode, FALSE, rect );
         free( screen_buffer->data );
         free( screen_buffer->colors );
+        free( screen_buffer->wrapped );
         screen_buffer->data = vt->main_data;
         screen_buffer->colors = vt->main_colors;
+        screen_buffer->wrapped = vt->main_wrapped;
+        screen_buffer->wrapped_rows = vt->main_wrapped_rows;
         screen_buffer->width = vt->main_width;
         screen_buffer->height = vt->main_height;
         screen_buffer->cursor_x = vt->main_cursor_x;
         screen_buffer->cursor_y = vt->main_cursor_y;
         screen_buffer->win = vt->main_win;
-        screen_buffer->win.right = min( screen_buffer->win.left + width, screen_buffer->width ) - 1;
-        screen_buffer->win.bottom = min( screen_buffer->win.top + height, screen_buffer->height ) - 1;
         vt->main_data = NULL;
         vt->main_colors = NULL;
+        vt->main_wrapped = NULL;
+        if (width != screen_buffer->win.right - screen_buffer->win.left + 1 ||
+            height != screen_buffer->win.bottom - screen_buffer->win.top + 1)
+        {
+            if (!(resized = fit_buffer_to_window( screen_buffer )))
+            {
+                screen_buffer->win.right = min( screen_buffer->win.left + width, screen_buffer->width ) - 1;
+                screen_buffer->win.bottom = min( screen_buffer->win.top + height, screen_buffer->height ) - 1;
+            }
+            if (mode == 1049)
+            {
+                vt->saved_x = get_bounded_cursor_x( screen_buffer );
+                vt->saved_y = screen_buffer->cursor_y - screen_buffer->win.top;
+            }
+        }
     }
     vt->has_margins = FALSE;
     SetRect( rect, 0, 0, screen_buffer->width - 1, screen_buffer->height - 1 );
-    notify_screen_buffer_size( screen_buffer );
+    if (!resized) notify_screen_buffer_size( screen_buffer );
     return TRUE;
 }
 

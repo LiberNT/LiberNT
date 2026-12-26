@@ -272,6 +272,7 @@ BOOL close_console( struct console *console );
 #ifdef __LIBERNT__
 void set_window_quick_edit( struct console *console, BOOL enable );
 void update_window_title( struct console *console );
+BOOL fit_buffer_to_window( struct screen_buffer *screen_buffer );
 #endif
 
 static inline void empty_update_rect( struct screen_buffer *screen_buffer, RECT *rect )

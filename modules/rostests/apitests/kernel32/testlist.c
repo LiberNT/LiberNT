@@ -57,6 +57,7 @@ extern void func_ProcessActCtxDependency(void);
 extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
+extern void func_ConsoleAlternateResize(void);
 extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCloseEvent(void);
@@ -412,6 +413,7 @@ const struct test winetest_testlist[] =
     { "ProcessActCtxDependency",     func_ProcessActCtxDependency },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAllocHandles", func_ConsoleAllocHandles },
+    { "ConsoleAlternateResize",     func_ConsoleAlternateResize },
     { "ConsoleAttachAccess", func_ConsoleAttachAccess },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
