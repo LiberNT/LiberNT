@@ -16,6 +16,7 @@ set(COMPAT_RUNTIME_MODULES
     advpack
     amstream
     apphelp
+    appresolver
     appxalluserstore
     atl
     atlthunk
