@@ -20,6 +20,8 @@ DEBUG_CHANNEL(kernel32file);
 /* FUNCTIONS ****************************************************************/
 
 
+#define COPY_BUFFER_SIZE 0x100000
+
 static ULONG
 BasepGetReadAlignment(
     HANDLE FileHandleSource)
@@ -33,9 +35,31 @@ BasepGetReadAlignment(
                                           &SizeInformation,
                                           sizeof(SizeInformation),
                                           FileFsSizeInformation);
-    if (!NT_SUCCESS(Status) || SizeInformation.BytesPerSector == 0)
+    if (!NT_SUCCESS(Status) ||
+        SizeInformation.BytesPerSector == 0 ||
+        SizeInformation.BytesPerSector > COPY_BUFFER_SIZE ||
+        (SizeInformation.BytesPerSector & (SizeInformation.BytesPerSector - 1)) != 0)
+    {
         return PAGE_SIZE;
+    }
     return SizeInformation.BytesPerSector;
+}
+
+static BOOL
+BasepIsFileEnd(
+    HANDLE FileHandle,
+    LONGLONG Offset)
+{
+    FILE_STANDARD_INFORMATION FileStandard;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(FileHandle,
+                                    &IoStatusBlock,
+                                    &FileStandard,
+                                    sizeof(FileStandard),
+                                    FileStandardInformation);
+    return NT_SUCCESS(Status) && FileStandard.EndOfFile.QuadPart <= Offset;
 }
 
 static NTSTATUS
@@ -53,7 +77,7 @@ CopyLoop (
     NTSTATUS errCode;
     IO_STATUS_BLOCK IoStatusBlock;
     UCHAR *lpBuffer = NULL;
-    SIZE_T RegionSize = 0x100000;
+    SIZE_T RegionSize = COPY_BUFFER_SIZE;
     FILE_END_OF_FILE_INFORMATION EndOfFile;
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
@@ -154,9 +178,10 @@ CopyLoop (
                 }
                 if (NT_SUCCESS(errCode) && ReadAlignment > 1)
                 {
-                    SourceEnded = IoStatusBlock.Information % ReadAlignment != 0;
-                    if ((LONGLONG)IoStatusBlock.Information > SourceFileSize.QuadPart - BytesCopied.QuadPart)
+                    if ((LONGLONG)IoStatusBlock.Information >= SourceFileSize.QuadPart - BytesCopied.QuadPart)
                         IoStatusBlock.Information = (ULONG_PTR)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+                    else if (IoStatusBlock.Information % ReadAlignment != 0)
+                        SourceEnded = BasepIsFileEnd(FileHandleSource, BytesCopied.QuadPart + IoStatusBlock.Information);
                 }
                 if (NT_SUCCESS(errCode) && (NULL == pbCancel || ! *pbCancel))
                 {
