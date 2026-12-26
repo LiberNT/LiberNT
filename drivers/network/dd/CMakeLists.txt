@@ -13,6 +13,7 @@ if(ARCH_64BIT)
         ${REACTOS_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/net/bcm2711/bcmgenet
         bcmgenet)
 endif()
+add_subdirectory(iwlax)
 math(EXPR _E1000E_NT_NUM "${REACTOS_TARGET_NT} + 0")
 if(_E1000E_NT_NUM GREATER_EQUAL 1536)
     add_subdirectory(basicnet)

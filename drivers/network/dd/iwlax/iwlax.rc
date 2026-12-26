@@ -1,0 +1,12 @@
+/*
+ * PROJECT:     LiberNT Intel Wi-Fi 6 AX201 Miniport
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Version resource
+ * COPYRIGHT:   Copyright 2026 Siddharth Upadhyay <siddharthu333@gmail.com>
+ */
+
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Intel Wi-Fi 6 AX201 Driver"
+#define REACTOS_STR_INTERNAL_NAME     "iwlax"
+#define REACTOS_STR_ORIGINAL_FILENAME "iwlax.sys"
+#include <libernt/version.rc>
