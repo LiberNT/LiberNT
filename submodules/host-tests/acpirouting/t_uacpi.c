@@ -550,7 +550,7 @@ Transfer(AML_CONTEXT *Context, AML_NODE *Field, int Write, uint8_t *Buffer, unsi
 
         if (Resource && Resource->Kind == AmlPending)
         {
-            Template = AmlLookup(Context, Resource->Path, 0);
+            Template = AmlLookup(Context, Resource->Path);
             Resource = Template ? &Template->Value : NULL;
         }
         if (!Resource || Resource->Kind != AmlBuffer)
