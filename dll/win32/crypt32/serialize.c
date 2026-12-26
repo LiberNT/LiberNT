@@ -145,7 +145,15 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                     if (prop == CERT_KEY_PROV_INFO_PROP_ID)
                     {
                         BYTE *info = CryptMemAlloc(propSize);
+#ifdef __LIBERNT__
+                        if (!info || !contextInterface->getProp(context, prop, info, &propSize))
+                        {
+                            CryptMemFree(info);
+                            return FALSE;
+                        }
+#else
                         contextInterface->getProp(context, prop, info, &propSize);
+#endif
                         propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)info, NULL);
                         CryptMemFree(info);
                     }
@@ -184,10 +192,22 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                     {
                         if (bufSize < propSize)
                         {
+#ifdef __LIBERNT__
+                            BYTE *newBuf = buf ? CryptMemRealloc(buf, propSize) : CryptMemAlloc(propSize);
+
+                            if (!newBuf)
+                            {
+                                SetLastError(ERROR_OUTOFMEMORY);
+                                ret = FALSE;
+                                break;
+                            }
+                            buf = newBuf;
+#else
                             if (buf)
                                 buf = CryptMemRealloc(buf, propSize);
                             else
                                 buf = CryptMemAlloc(propSize);
+#endif
                             bufSize = propSize;
                         }
                         if (buf)
@@ -198,10 +218,25 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                             {
                                 if (prop == CERT_KEY_PROV_INFO_PROP_ID)
                                 {
+#ifdef __LIBERNT__
+                                    struct store_CRYPT_KEY_PROV_INFO *store = NULL;
+
+                                    propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)buf, &store);
+                                    CryptMemFree(buf);
+                                    buf = (BYTE *)store;
+                                    bufSize = propSize;
+                                    if (!buf)
+                                    {
+                                        SetLastError(ERROR_OUTOFMEMORY);
+                                        ret = FALSE;
+                                        break;
+                                    }
+#else
                                     struct store_CRYPT_KEY_PROV_INFO *store;
                                     propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)buf, &store);
                                     CryptMemFree(buf);
                                     buf = (BYTE *)store;
+#endif
                                 }
 
                                 hdr = (WINE_CERT_PROP_HEADER*)pbElement;
