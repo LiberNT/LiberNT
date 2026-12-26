@@ -2361,6 +2361,7 @@ struct _DXGKRNL_PROCESS
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
+    BOOLEAN                     GpuVaPageTableRefused;
 
     /*
      * GPU VA range list: sorted doubly-linked list of DXGKRNL_GPUVA_RANGE.
