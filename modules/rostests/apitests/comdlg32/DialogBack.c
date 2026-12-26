@@ -124,6 +124,11 @@ START_TEST(DialogBack)
     if (!UncHaveShare(Root, ARRAYSIZE(Root)))
         return;
     StringCchPrintfW(Share, ARRAYSIZE(Share), L"%s\\sub", Root);
+    if (GetFileAttributesW(Share) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("The share does not open: error %lu\n", GetLastError());
+        return;
+    }
     GetWindowsDirectoryW(Local, ARRAYSIZE(Local));
     GetSystemDirectoryW(Other, ARRAYSIZE(Other));
     CoInitialize(NULL);
