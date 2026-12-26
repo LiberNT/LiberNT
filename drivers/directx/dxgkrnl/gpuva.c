@@ -1419,11 +1419,10 @@ C_ASSERT(sizeof(DXGK_PTE) == 16);
 /* Bound resident bookkeeping by memory, not by an address-space limit.
  * 1024 tables cannot describe even one unaligned 2 GiB zero reservation with
  * 4 KiB pages once its directory tables and other mappings are included.
- * Each process gets 1/64 of installed RAM, between 16 and 256 MiB, for tables
+ * Each process gets 1/8 of installed RAM, at least 16 MiB, for tables
  * and their software entries. Paging snapshots require additional transient
  * memory; allocation failure continues to be propagated to the caller. */
 #define GPUVA_MIN_PAGE_TABLE_BUDGET (16ULL * 1024 * 1024)
-#define GPUVA_MAX_PAGE_TABLE_BUDGET (256ULL * 1024 * 1024)
 #define GPUVA_PAGING_SYNC_TIMEOUT_MS  2000UL
 
 FORCEINLINE
@@ -1627,7 +1626,15 @@ GpuVaAllocPageTable(
         Charge += (ULONGLONG)EntryCount * sizeof(*Table->Children);
     if (Charge > Process->GpuVaPageTableBudget ||
         Process->GpuVaPageTableBytes > Process->GpuVaPageTableBudget - Charge)
+    {
+        if (!Process->GpuVaPageTableRefused)
+        {
+            Process->GpuVaPageTableRefused = TRUE;
+            DPRINT1("GPU page tables of process %p are at their limit: %lu tables, %I64u of %I64u bytes, %lu ranges\n",
+                    Process, Process->GpuVaPageTableCount, Process->GpuVaPageTableBytes, Process->GpuVaPageTableBudget, Process->GpuVaRangeCount);
+        }
         return NULL;
+    }
 
     Table = (PDXGKRNL_GPUVA_PAGE_TABLE)ExAllocatePoolWithTag(
                 NonPagedPool, sizeof(*Table), TAG_DXGK_GPUVA_PT);
@@ -4069,9 +4076,9 @@ DxgkGpuVaCreateProcess(
     Process->GpuVaChangedTableCount = 0;
     Process->GpuVaPageTableCount = 0;
     Process->GpuVaPageTableBytes = 0;
-    Process->GpuVaPageTableBudget = min(GPUVA_MAX_PAGE_TABLE_BUDGET,
-        max(GPUVA_MIN_PAGE_TABLE_BUDGET,
-            ((ULONGLONG)SharedUserData->NumberOfPhysicalPages << PAGE_SHIFT) / 64));
+    Process->GpuVaPageTableRefused = FALSE;
+    Process->GpuVaPageTableBudget = max(GPUVA_MIN_PAGE_TABLE_BUDGET,
+        ((ULONGLONG)SharedUserData->NumberOfPhysicalPages << PAGE_SHIFT) / 8);
 
     /* Call the miniport's DxgkDdiCreateProcess if this table exposes it. */
     if (DxgkpGpuVaProcessDdiTableAvailable(Adapter) &&
