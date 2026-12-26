@@ -838,6 +838,13 @@ HRESULT CQueryAssociations::GetExecutable(LPCWSTR pszExtra, LPWSTR path, DWORD p
     {
         expLen++;
         WCHAR *buf = static_cast<WCHAR *>(HeapAlloc(GetProcessHeap(), 0, expLen * sizeof(WCHAR)));
+#ifdef __LIBERNT__
+        if (!buf)
+        {
+            HeapFree(GetProcessHeap(), 0, pszCommand);
+            return E_OUTOFMEMORY;
+        }
+#endif
         ExpandEnvironmentStringsW(pszCommand, buf, expLen);
         HeapFree(GetProcessHeap(), 0, pszCommand);
         pszCommand = buf;
