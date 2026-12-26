@@ -483,7 +483,6 @@ static VOID
 TestOffer(VOID)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST List;
-    PIO_RESOURCE_DESCRIPTOR None;
     PCM_RESOURCE_LIST Boot;
     ULONG_PTR Information;
     FUNCTION *Function;
@@ -504,9 +503,6 @@ TestOffer(VOID)
     Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, MEMORY, 0x1000, 0x1000, 0, MAXULONG);
     HOST_CHECK(Private(List, &At) == 0);
     Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypePort, PORT, 0x100, 0x100, 0, MAXULONG);
-    /* A bridge may forward no ports, and a function that has memory as well can do without them */
-    None = Take(List, &At);
-    HOST_CHECK(None->Type == CmResourceTypeNull && None->Option == IO_RESOURCE_ALTERNATIVE);
     HOST_CHECK(Private(List, &At) == 1);
     Next(List, &At, IO_RESOURCE_PREFERRED, CmResourceTypeMemory, MEMORY | CM_RESOURCE_MEMORY_PREFETCHABLE, 0x4000000, 0x4000000, 0, MAXULONGLONG);
     HOST_CHECK(Private(List, &At) == 2);
@@ -1080,7 +1076,7 @@ TestRestore(VOID)
 }
 
 static VOID
-TestWithoutPorts(VOID)
+TestPortOffer(ULONG Home, BOOLEAN Open)
 {
     const PLACE Places[] = {{0, CmResourceTypeMemory, 0x81000000, 0x1000}, {1, CmResourceTypeNull, 0, 0}};
     PIO_RESOURCE_REQUIREMENTS_LIST Requests;
@@ -1091,27 +1087,34 @@ TestWithoutPorts(VOID)
     StartBus();
     Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
-    Bridge.PciConfig.Command = PCI_ENABLE_MEMORY_SPACE;
+    Bridge.PciConfig.Command = PCI_ENABLE_MEMORY_SPACE | (Open ? PCI_ENABLE_IO_SPACE : 0);
+    Bridge.PciConfig.u.type1.IOBase = Open ? 0x40 : 0xF0;
+    Bridge.PciConfig.u.type1.IOLimit = Open ? 0x40 : 0;
     Bridge.PciConfig.u.type1.MemoryBase = Bridge.PciConfig.u.type1.MemoryLimit = 0x8100;
     Function = Plug(1, 0, ID(1));
     Function->Config.Command = DECODES;
     Range(Function, 0, 0x81000000, 0x1000, PCI_TYPE_32BIT);
-    Range(Function, 1, 0x4000, 0x100, PCI_ADDRESS_IO_SPACE);
+    Range(Function, 1, Home, 0x100, PCI_ADDRESS_IO_SPACE);
     Discover();
     Device = Child(1, 0, FALSE);
     HOST_CHECK(Device && LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
     Requests = (PVOID)Information;
     if (Requests)
     {
-        PIO_RESOURCE_DESCRIPTOR Request = Requests->List->Descriptors;
+        ULONG At = 3;
 
-        HOST_CHECK(Requests->List->Count == 7 && Request[5].Type == CmResourceTypeNull && Request[5].Option == IO_RESOURCE_ALTERNATIVE);
-        HOST_CHECK(Requests->List->Count == 7 && Request[6].Type == CmResourceTypeDevicePrivate && Request[6].u.DevicePrivate.Data[1] == 1);
+        if (Home)
+            Next(Requests, &At, IO_RESOURCE_PREFERRED, CmResourceTypePort, PORT, 0x100, 1, Home, Home + 0xFF);
+        Next(Requests, &At, Home ? IO_RESOURCE_ALTERNATIVE : IO_RESOURCE_PREFERRED, CmResourceTypePort, PORT, 0x100, 0x100, 0, MAXULONG);
+        HOST_CHECK(Private(Requests, &At) == 1 && At == Requests->List->Count);
         free(Requests);
     }
-    HOST_CHECK(Device && Start(Device, Places, RTL_NUMBER_OF(Places)) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER));
-    HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == (0x4000 | PCI_ADDRESS_IO_SPACE));
+    if (!Open)
+    {
+        HOST_CHECK(Device && Start(Device, Places, RTL_NUMBER_OF(Places)) == STATUS_SUCCESS);
+        HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER));
+    }
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == (Home | PCI_ADDRESS_IO_SPACE));
     StopBus();
 }
 
@@ -1408,7 +1411,11 @@ main(void)
     TestLimits();
     TestCommand();
     TestRestore();
-    TestWithoutPorts();
+    TestPortOffer(0x4000, TRUE);
+    TestPortOffer(0x3000, TRUE);
+    TestPortOffer(0, TRUE);
+    TestPortOffer(0x4000, FALSE);
+    TestPortOffer(0, FALSE);
     TestPrimary();
     TestOptionalWindows(FALSE, TRUE);
     TestOptionalWindows(TRUE, FALSE);

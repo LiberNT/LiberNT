@@ -8,6 +8,7 @@
 #include "ntos/io/pnpmgr/pnpresdb.c"
 #include "ntos/io/pnpmgr/pnpresource.c"
 #include "ntos/bus/pciwindow.c"
+#include "sdk/lib/drivers/arblib/arblib.c"
 #include <hostrt.h>
 #include "memio.h"
 
@@ -550,6 +551,264 @@ ProducerOrder(UCHAR Type, ULONG Base, ULONG Size)
     HOST_CHECK(!Allocated);
 }
 
+typedef struct _ORDER_VALUE
+{
+    IO_RESOURCE_REQUIREMENTS_LIST Value;
+    IO_RESOURCE_DESCRIPTOR Extra[5];
+} ORDER_VALUE;
+
+static VOID
+AddOrder(ORDER_VALUE *Order, UCHAR Type, ULONGLONG Minimum, ULONGLONG Maximum)
+{
+    PIO_RESOURCE_LIST List = Order->Value.List;
+    PIO_RESOURCE_DESCRIPTOR Item = &List->Descriptors[List->Count++];
+
+    Order->Value.AlternativeLists = 1;
+    Order->Value.ListSize = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors[List->Count]);
+    List->Version = List->Revision = 1;
+    Item->Type = Type;
+    Item->u.Generic.MinimumAddress.QuadPart = Minimum;
+    Item->u.Generic.MaximumAddress.QuadPart = Maximum;
+}
+
+static ORDER_VALUE Registry;
+static ULONG Opens, RedirectSize;
+static BOOLEAN Missing, EmptyReply;
+
+NTSTATUS NTAPI
+ZwOpenKey(PHANDLE Key, ACCESS_MASK Mask, POBJECT_ATTRIBUTES Attributes)
+{
+    *Key = &Registry;
+    ++Opens;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ZwClose(HANDLE Key)
+{
+    HOST_CHECK(Key == &Registry && Opens == 1);
+    --Opens;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Size, PULONG Needed)
+{
+    static const WCHAR Target[] = L"Other";
+    PKEY_VALUE_PARTIAL_INFORMATION Info = Buffer;
+    BOOLEAN Link = RedirectSize && wcscmp(Name->Buffer, L"Pci") == 0;
+    ULONG Length = Link ? RedirectSize : Registry.Value.ListSize;
+
+    HOST_CHECK(Key == &Registry && Class == KeyValuePartialInformation);
+    if (EmptyReply)
+        return STATUS_SUCCESS;
+    if (!Link && (Missing || (RedirectSize && wcscmp(Name->Buffer, Target) != 0)))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    *Needed = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + Length;
+    if (!Buffer || Size < *Needed)
+        return STATUS_BUFFER_TOO_SMALL;
+    Info->Type = Link ? REG_SZ : REG_RESOURCE_REQUIREMENTS_LIST;
+    Info->DataLength = Length;
+    RtlCopyMemory(Info->Data, Link ? (const VOID *)Target : (const VOID *)&Registry, Length);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+ReadOrder(BOOLEAN Success)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Value;
+    ULONG Size;
+
+    HOST_CHECK(NT_SUCCESS(ArbReadOrderingValue(L"AllocationOrder", L"Pci", &Value, &Size)) == Success);
+    HOST_CHECK(!Opens && !!Value == Success && Size == (Success ? Registry.Value.ListSize : 0));
+    if (Value)
+    {
+        HOST_CHECK(IopValidWindowOrder(Value, Size) && RtlEqualMemory(Value, &Registry, Size));
+        ExFreePoolWithTag(Value, TAG_ARBITER);
+    }
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+TestOrderRead(VOID)
+{
+    AddOrder(&Registry, CmResourceTypeMemory, 0x100000, MAXULONGLONG);
+    ReadOrder(TRUE);
+    RedirectSize = sizeof(L"Other");
+    ReadOrder(TRUE);
+    FailAfter = 2;
+    ReadOrder(FALSE);
+    Missing = TRUE;
+    ReadOrder(FALSE);
+    Missing = FALSE;
+    --RedirectSize;
+    ReadOrder(FALSE);
+    --RedirectSize;
+    ReadOrder(FALSE);
+    RedirectSize = 0;
+    EmptyReply = TRUE;
+    ReadOrder(FALSE);
+    EmptyReply = FALSE;
+}
+
+static VOID
+TestOrderBounds(VOID)
+{
+    ORDER_VALUE Data = {0};
+    PIO_RESOURCE_REQUIREMENTS_LIST Value = &Data.Value;
+    ULONGLONG High = MAXULONGLONG, First, Last;
+    ULONG Size;
+
+    AddOrder(&Data, CmResourceTypeMemory, 0, 0x7FF);
+    AddOrder(&Data, CmResourceTypeMemory, 0x1000, 0x1FFF);
+    AddOrder(&Data, CmResourceTypeMemory, 0x1800, 0x2FFF);
+    AddOrder(&Data, CmResourceTypePort, 0x3000, 0x3FFF);
+    AddOrder(&Data, CmResourceTypeMemory, MAXULONGLONG - 0xFFF, MAXULONGLONG);
+    Size = Value->ListSize;
+    HOST_CHECK(IopValidWindowOrder(Value, Size));
+    HOST_CHECK(!IopValidWindowOrder(NULL, Size));
+    HOST_CHECK(!IopValidWindowOrder(Value, 0));
+    HOST_CHECK(!IopValidWindowOrder(Value, Size - 1));
+    HOST_CHECK(!IopValidWindowOrder(Value, Size + 1));
+    Value->ListSize--;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size - 1));
+    Value->ListSize++;
+    Value->AlternativeLists = 2;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size));
+    Value->AlternativeLists = 1;
+    Value->List->Count = MAXULONG;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size));
+    Value->List->Count = 5;
+    Value->List->Revision = 0;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size));
+    Value->List->Revision = 1;
+    Value->List->Descriptors[2].Type = 0xFF;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size));
+    Value->List->Descriptors[2].Type = CmResourceTypeMemory;
+    Value->List->Descriptors[2].u.Memory.MaximumAddress.QuadPart = 0;
+    HOST_CHECK(!IopValidWindowOrder(Value, Size));
+    Value->List->Descriptors[2].u.Memory.MaximumAddress.QuadPart = 0x2FFF;
+    HOST_CHECK(IopNextWindowRange(Value->List, CmResourceTypeMemory, 0, &High, &First, &Last));
+    HOST_CHECK(First == 0x3000 && Last == MAXULONGLONG - 0x1000);
+    High = 0x2FFF;
+    HOST_CHECK(IopNextWindowRange(Value->List, CmResourceTypeMemory, 0, &High, &First, &Last));
+    HOST_CHECK(First == 0x800 && Last == 0xFFF);
+    High = 0x7FF;
+    HOST_CHECK(!IopNextWindowRange(Value->List, CmResourceTypeMemory, 0, &High, &First, &Last));
+    High = MAXULONGLONG;
+    HOST_CHECK(IopNextWindowRange(Value->List, CmResourceTypePort, 0, &High, &First, &Last));
+    HOST_CHECK(First == 0x4000 && Last == MAXULONGLONG);
+}
+
+static VOID
+TestClosedWindow(VOID)
+{
+    static DEVICE_NODE Root, Child;
+    ORDER_VALUE Data = {0};
+    PIO_RESOURCE_DESCRIPTOR Requests = Data.Value.List->Descriptors;
+    PCM_RESOURCE_LIST Assigned = NULL;
+    LIST Windows = {0};
+    BOOLEAN Conflict;
+
+    Child.Parent = &Root;
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0x81000000, 0x100000);
+    HOST_CHECK(IopResDbReserve(&Root, &Windows.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Data.Value.InterfaceType = PCIBus;
+    Data.Value.AlternativeLists = 1;
+    Data.Value.ListSize = sizeof(Data);
+    Data.Value.List->Count = 2;
+    Requests[0].Flags = CM_RESOURCE_PORT_BAR | CM_RESOURCE_PORT_IO;
+    Requests[0].Option = IO_RESOURCE_PREFERRED;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(Requests, CmResourceTypePort, 0x100, 1, 0x6000, 0x60FF)));
+    Requests[1] = Requests[0];
+    Requests[1].Option = IO_RESOURCE_ALTERNATIVE;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Requests[1], CmResourceTypePort, 0x100, 0x100, 0, MAXULONG)));
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    Data.Value.List->Count = 3;
+    Requests[2].Type = Requests[4].Type = CmResourceTypeDevicePrivate;
+    Requests[2].u.DevicePrivate.Data[0] = Requests[4].u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    Data.Value.List->Count = 5;
+    Requests[3].Flags = CM_RESOURCE_MEMORY_BAR;
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Requests[3], CmResourceTypeMemory, 0x1000, 0x1000, 0, MAXULONG)));
+    Data.Value.InterfaceType = Isa;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    Data.Value.InterfaceType = PCIBus;
+    Requests[1].u.Port.MinimumAddress.QuadPart = 0x6000;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    Requests[1].u.Port.MinimumAddress.QuadPart = 0;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Items = Assigned->List->PartialResourceList.PartialDescriptors;
+
+        HOST_CHECK(Assigned->List->PartialResourceList.Count == 4 && Items[0].Type == CmResourceTypeNull);
+        HOST_CHECK(Items[1].Type == CmResourceTypeDevicePrivate && Items[2].u.Memory.Start.QuadPart == 0x810FF000);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    IopResDbRelease(&Root);
+    Add(&Windows, CmResourceTypePort, CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_WINDOW_DECODE, 0x8000, 0x80);
+    HOST_CHECK(IopResDbReserve(&Root, &Windows.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+TestAllocationOrder(VOID)
+{
+    static DEVICE_NODE Root, Child;
+    LIST Windows = {0}, Boot = {0};
+    ORDER_VALUE Alloc = {0}, Reserved = {0};
+    IOP_WINDOW_ORDER Order = {&Alloc.Value, &Reserved.Value};
+    CM_FULL_RESOURCE_DESCRIPTOR Pci = {.InterfaceType = PCIBus};
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Result;
+    IO_RESOURCE_DESCRIPTOR Request = {0};
+    BOOLEAN Conflict;
+    ULONGLONG Start = 0;
+    ULONG Port = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_WINDOW_DECODE;
+
+    Child.Parent = &Root;
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0xA0000, 0x20000);
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0x80800000, 0x3F800000);
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0x4000000000ULL, 0x4000000000ULL);
+    Add(&Windows, CmResourceTypePort, Port, 0, 0xCF8);
+    Add(&Windows, CmResourceTypePort, Port, 0xD00, 0xF300);
+    HOST_CHECK(IopResDbReserve(&Root, &Windows.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONGLONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0xBF000);
+    AddOrder(&Alloc, CmResourceTypeMemory, 0x100000, MAXULONGLONG);
+    AddOrder(&Alloc, CmResourceTypeMemory, 0x80000, 0xDFFFF);
+    AddOrder(&Alloc, CmResourceTypePort, 0x500, MAXUSHORT);
+    AddOrder(&Reserved, CmResourceTypeMemory, 0xA0000, 0xBFFFF);
+    AddOrder(&Reserved, CmResourceTypePort, 0x1000, 0x1FFF);
+    WritePointerRelease(&IopWindowOrders[0], &Order);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONGLONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x7FFFFFF000ULL);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, PREFETCH, 0, MAXULONGLONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x7FFFFFF000ULL);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0xBFFFF000);
+    HOST_CHECK(Pick(&Child, CmResourceTypePort, CM_RESOURCE_PORT_IO, 0, MAXUSHORT, 32, &Start) == STATUS_SUCCESS && Start == 0xFFE0);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, 0xFFFFF, 0x4000, &Start) == STATUS_SUCCESS && Start == 0xBC000);
+    Add(&Boot, CmResourceTypeMemory, MEMORY, 0xB0000, 0x4000);
+    Child.BootResources = &Boot.List;
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONGLONG, 0x4000, &Start) == STATUS_SUCCESS && Start == 0xB0000);
+    Child.BootResources = NULL;
+    AddOrder(&Reserved, CmResourceTypeMemory, 0xA0000000, 0xAFFFFFFF);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, 0xAFFFFFFF, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x9FFFF000);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0xBFFFF000);
+    Alloc.Value.List->Descriptors[0].u.Memory.MaximumAddress.QuadPart = 0x90FFFFFF;
+    AddOrder(&Alloc, CmResourceTypeMemory, 0x90000000, MAXULONGLONG);
+    HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONGLONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x90FFF000);
+    HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Request, CmResourceTypeMemory, 0x1000, 0x1000, 0, MAXULONGLONG)));
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0xBF000);
+    WritePointerRelease(&IopWindowOrders[1], &Order);
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0x90FFF000);
+    WritePointerRelease(&IopWindowOrders[1], NULL);
+    AddOrder(&Reserved, CmResourceTypePort, 0x500, MAXUSHORT);
+    HOST_CHECK(Pick(&Child, CmResourceTypePort, CM_RESOURCE_PORT_IO, 0, MAXUSHORT, 32, &Start) == STATUS_SUCCESS && Start == 0x4E0);
+    WritePointerRelease(&IopWindowOrders[0], NULL);
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
 int main(void)
 {
     static const ULONGLONG Sizes[] = {0x100000, 2 * GB, 4 * GB, 8 * GB, 16 * GB};
@@ -561,6 +820,10 @@ int main(void)
 
     IopResDbInitialize();
     IopResDbSeedState = 2;
+    TestOrderRead();
+    TestOrderBounds();
+    TestAllocationOrder();
+    TestClosedWindow();
     BootAllocationFailure();
     ProducerOrder(CmResourceTypeMemory, 0xfed80000, 0x40000);
     ProducerOrder(CmResourceTypePort, 0, 0xcf8);

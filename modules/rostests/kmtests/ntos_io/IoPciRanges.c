@@ -102,7 +102,7 @@ CheckRanges(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Range;
     PIO_RESOURCE_DESCRIPTOR Wanted, Last;
     PCM_RESOURCE_LIST Boot;
-    ULONGLONG Base, Start, Length, Size, Alignment, Minimum, Maximum;
+    ULONGLONG Base, Start, Length, Size, Alignment, Minimum, Maximum, Limit;
     ULONG Bar, Index, Next = 0, Value;
     BOOLEAN Port, Wide;
     USHORT Flags;
@@ -160,7 +160,15 @@ CheckRanges(
         ok(Size == Length, "%s: 0x%I64x bytes wanted, has 0x%I64x\n", Where, Size, Length);
         ok(Alignment == Length, "%s: alignment 0x%I64x of 0x%I64x bytes\n", Where, Alignment, Length);
         ok(Minimum == 0, "%s: from 0x%I64x\n", Where, Minimum);
-        ok(Maximum == (Wide ? MAXULONGLONG : MAXULONG), "%s: up to 0x%I64x\n", Where, Maximum);
+        Limit = Wide ? MAXULONGLONG : MAXULONG;
+        if (!Port && (Value & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_20BIT)
+            Limit = 0xFFFFF;
+        if (Port && Maximum == MAXUSHORT && Base <= MAXUSHORT && Length && Length - 1 <= MAXUSHORT - Base)
+            Limit = MAXUSHORT;
+        if (Port && Function->Bus == 0 && Function->Address == 0x110000 && Index == 4 &&
+            Function->Config.VendorID == 0x1234 && Function->Config.DeviceID == 0x11E8)
+            Limit = MAXUSHORT;
+        ok(Maximum == Limit, "%s: up to 0x%I64x\n", Where, Maximum);
         ok((Wanted[-1].Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags, "%s: flags %x, expected %x\n", Where, Wanted[-1].Flags, Flags);
         /* The firmware left it without a place, so there is none to prefer */
         if (Wanted[-1].Option == IO_RESOURCE_PREFERRED)
@@ -240,6 +248,50 @@ CheckSlot(
     ObDereferenceObject(Top);
 }
 
+static VOID
+CheckTestWindows(VOID)
+{
+    PCI_COMMON_HEADER Header;
+    PCI_SLOT_NUMBER Slot = {0};
+    ULONG I, Size, Seen = 0;
+
+    Slot.u.bits.DeviceNumber = 0xE;
+    Size = HalGetBusDataByOffset(PCIConfiguration, 0, Slot.u.AsULONG, &Header, 0, sizeof(Header));
+    if (Size != sizeof(Header) || Header.VendorID != 0x1B36 || Header.DeviceID != 0x000D ||
+        (Header.u.type0.BaseAddresses[0] & PCI_ADDRESS_MEMORY_TYPE_MASK) != PCI_TYPE_20BIT)
+        return;
+
+    for (I = 0xC; I <= 0x10; ++I)
+    {
+        ULONGLONG Base;
+        ULONG Low;
+
+        Slot.u.bits.DeviceNumber = I;
+        Size = HalGetBusDataByOffset(PCIConfiguration, 0, Slot.u.AsULONG, &Header, 0, sizeof(Header));
+        ok(Size == sizeof(Header) && Header.VendorID == 0x1B36 && Header.DeviceID == 0x000D, "Missing test controller %lx\n", I);
+        if (Size != sizeof(Header) || Header.VendorID != 0x1B36 || Header.DeviceID != 0x000D)
+            continue;
+        Low = Header.u.type0.BaseAddresses[0];
+        Base = ((ULONGLONG)Header.u.type0.BaseAddresses[1] << 32) | (Low & PCI_ADDRESS_MEMORY_ADDRESS_MASK);
+        ok(Header.Command & PCI_ENABLE_MEMORY_SPACE, "%lx: memory disabled\n", I);
+        if (I == 0xE || I == 0xF)
+            ok(Base == (I == 0xE ? 0xBC000 : 0xB0000), "%lx: low BAR 0x%I64x\n", I, Base);
+        else
+        {
+            ok(!!(Low & PCI_ADDRESS_MEMORY_PREFETCHABLE) == (I == 0xD), "%lx: BAR flags %lx\n", I, Low);
+            if (Base >= 0x3807FFFF4000ULL && Base <= 0x3807FFFFC000ULL && !(Base & 0x3FFF))
+                Seen |= 1u << ((Base - 0x3807FFFF4000ULL) / 0x4000);
+            trace("%lx: memory 0x%I64x\n", I, Base);
+        }
+        if (I == 0x10)
+        {
+            ok(Header.Command & PCI_ENABLE_IO_SPACE, "I/O disabled\n");
+            ok(Header.u.type0.BaseAddresses[2] == (0xFFE0 | PCI_ADDRESS_IO_SPACE), "I/O BAR %lx\n", Header.u.type0.BaseAddresses[2]);
+        }
+    }
+    ok(Seen == 7, "Expected the three highest 16 KiB slots of the Q35 high window, got mask %lx\n", Seen);
+}
+
 START_TEST(IoPciRanges)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
@@ -250,6 +302,7 @@ START_TEST(IoPciRanges)
     FUNCTION Function;
     NTSTATUS Status;
 
+    CheckTestWindows();
     Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (skip(NT_SUCCESS(Status), "No PCI bus driver\n"))

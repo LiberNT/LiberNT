@@ -9,6 +9,7 @@
 
 #define NDEBUG
 #include <debug.h>
+#include "pnporder.h"
 
 static ARBITER_INSTANCE IopRootPortArbiter;
 static ARBITER_INSTANCE IopRootMemArbiter;
@@ -571,6 +572,39 @@ IopArbBusNumberInitialize(VOID)
     return Status;
 }
 
+static VOID
+IopInitializeWindowOrders(VOID)
+{
+    static IOP_WINDOW_ORDER Orders[2];
+    static PCWSTR const Names[] = {L"Root", L"Pci"};
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    C_ASSERT(RTL_NUMBER_OF(Names) == RTL_NUMBER_OF(IopWindowOrders));
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Names); ++I)
+    {
+        IOP_WINDOW_ORDER *Order = &Orders[I];
+        ULONG Size;
+
+        ASSERT(ReadPointerAcquire(&IopWindowOrders[I]) == NULL);
+        if (NT_SUCCESS(ArbReadOrderingValue(L"AllocationOrder", Names[I], &Order->Allocation, &Size)) &&
+            IopValidWindowOrder(Order->Allocation, Size) &&
+            NT_SUCCESS(ArbReadOrderingValue(L"ReservedResources", Names[I], &Order->Reserved, &Size)) &&
+            IopValidWindowOrder(Order->Reserved, Size))
+        {
+            WritePointerRelease(&IopWindowOrders[I], Order);
+        }
+        else
+        {
+            if (Order->Allocation)
+                ExFreePoolWithTag(Order->Allocation, TAG_ARBITER);
+            if (Order->Reserved)
+                ExFreePoolWithTag(Order->Reserved, TAG_ARBITER);
+            RtlZeroMemory(Order, sizeof(*Order));
+        }
+    }
+}
+
 NTSTATUS
 NTAPI
 IopInitializeArbiters(VOID)
@@ -594,5 +628,6 @@ IopInitializeArbiters(VOID)
         if (!NT_SUCCESS(Status))
             return Status;
     }
+    IopInitializeWindowOrders();
     return STATUS_SUCCESS;
 }

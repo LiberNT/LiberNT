@@ -12,9 +12,11 @@
 #include <libernt/drivers/cmreslist.h>
 #define NDEBUG
 #include <debug.h>
+#include "pnporder.h"
 
 /* PRIVATE DATA ***************************************************************/
 
+PVOID IopWindowOrders[2];
 static ULONG IopNextOneCloseProcessor;
 
 #define IOP_RAW_LINE_INTERRUPT_AFFINITY ((KAFFINITY)0xFFFFFFFF)
@@ -846,7 +848,7 @@ IopWindowBounds(
  */
 static
 NTSTATUS
-IopSearchInsideWindows(
+IopSearchWindowRange(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _In_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
@@ -854,9 +856,10 @@ IopSearchInsideWindows(
     _In_ ULONG ChosenCount,
     _In_reads_(WindowCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Windows,
     _In_ ULONG WindowCount,
+    _In_ BOOLEAN Highest,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
-    BOOLEAN Prefetchable;
+    BOOLEAN Prefetchable, Found = FALSE;
     ULONGLONG Minimum;
     ULONGLONG Maximum;
     ULONG Pass;
@@ -878,6 +881,7 @@ IopSearchInsideWindows(
         {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR Window = &Windows[Index];
             IO_RESOURCE_DESCRIPTOR Clamped;
+            CM_PARTIAL_RESOURCE_DESCRIPTOR Candidate;
             ULONGLONG First, Last;
             BOOLEAN WindowPrefetchable;
 
@@ -894,6 +898,8 @@ IopSearchInsideWindows(
 
             First = max(First, Minimum);
             Last = min(Last, Maximum);
+            if (Found && Last <= (ULONGLONG)Descriptor->u.Generic.Start.QuadPart)
+                continue;
             if (First > Last)
                 continue;
 
@@ -901,15 +907,41 @@ IopSearchInsideWindows(
             Clamped.u.Generic.MinimumAddress.QuadPart = (LONGLONG)First;
             Clamped.u.Generic.MaximumAddress.QuadPart = (LONGLONG)Last;
 
-            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, Descriptor)))
+            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, &Candidate)))
                 continue;
 
-            if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
-                return STATUS_SUCCESS;
+            if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, &Candidate) &&
+                (!Found || (ULONGLONG)Candidate.u.Generic.Start.QuadPart > (ULONGLONG)Descriptor->u.Generic.Start.QuadPart))
+            {
+                *Descriptor = Candidate;
+                if (!Highest)
+                    return STATUS_SUCCESS;
+                Found = TRUE;
+            }
         }
+        if (Found)
+            return STATUS_SUCCESS;
     }
 
     return STATUS_CONFLICTING_ADDRESSES;
+}
+
+static NTSTATUS
+IopSearchInsideWindows(PIO_RESOURCE_DESCRIPTOR Requirement, PDEVICE_NODE DeviceNode, PVOID Claimant,
+                       PCM_FULL_RESOURCE_DESCRIPTOR Chosen, ULONG ChosenCount, PCM_PARTIAL_RESOURCE_DESCRIPTOR Windows,
+                       ULONG Count, PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
+{
+    const IOP_WINDOW_ORDER *Order = ReadPointerAcquire(&IopWindowOrders[Chosen && Chosen->InterfaceType == PCIBus]);
+    IOP_WINDOW_SEARCH Search = {0, MAXULONGLONG, FALSE};
+    IO_RESOURCE_DESCRIPTOR Range;
+
+    PAGED_CODE();
+    while (Order && IopNextOrderedRange(&Search, Order, Requirement, &Range))
+    {
+        if (NT_SUCCESS(IopSearchWindowRange(&Range, DeviceNode, Claimant, Chosen, ChosenCount, Windows, Count, TRUE, Descriptor)))
+            return STATUS_SUCCESS;
+    }
+    return IopSearchWindowRange(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Windows, Count, Search.Ordered, Descriptor);
 }
 
 static NTSTATUS
@@ -1145,6 +1177,13 @@ IopFixupResourceListWithRequirements(
                                               &Partial[Count]);
             }
 
+            if (Status == STATUS_CONFLICTING_ADDRESSES && RequirementsList->InterfaceType == PCIBus &&
+                IopCanOmitPort(DeviceNode, List, Next - 1))
+            {
+                RtlZeroMemory(&Partial[Count], sizeof(Partial[Count]));
+                Partial[Count].Type = CmResourceTypeNull;
+                Status = STATUS_SUCCESS;
+            }
             if (!NT_SUCCESS(Status)) break;
 
             Count++;

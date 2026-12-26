@@ -61,14 +61,12 @@ LbpOfferRange(PIO_RESOURCE_DESCRIPTOR Request, const BUS_RANGE *Range, UCHAR Opt
 NTSTATUS
 LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Count)
 {
-    BOOLEAN Fixed = LbpDebuggerPath(Device), Memory = FALSE;
+    BOOLEAN Fixed = LbpDebuggerPath(Device);
     PIO_RESOURCE_DESCRIPTOR Request = Requests;
     NTSTATUS Status;
     ULONG I;
 
     ASSERT(Device->Pci && !Device->Fdo);
-    for (I = 0; I < Device->RangeCount; ++I)
-        Memory |= !Device->Ranges[I].Port;
     for (I = 0; I < Device->RangeCount; ++I)
     {
         const BUS_RANGE *Range = &Device->Ranges[I];
@@ -87,13 +85,6 @@ LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Coun
                                    Range->Maximum);
             if (!NT_SUCCESS(Status))
                 return Status;
-        }
-        /* TODO: Rebalance an already started bridge when a newly plugged card needs its closed I/O window. */
-        if (Range->Port && Memory && !Fixed && (!Range->Home ||
-            (Device->Bridge && PCI_CONFIGURATION_TYPE(&Device->Bridge->PciConfig) == PCI_BRIDGE_TYPE)))
-        {
-            Request->Option = IO_RESOURCE_ALTERNATIVE;
-            Request++->Type = CmResourceTypeNull;
         }
         Request->Type = CmResourceTypeDevicePrivate;
         Request->ShareDisposition = CmResourceShareDeviceExclusive;

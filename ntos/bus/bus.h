@@ -129,7 +129,7 @@ typedef struct _BUS_RANGE
 } BUS_RANGE, *PBUS_RANGE;
 
 /* How many descriptors one range takes in a list of requirements */
-#define LBP_RANGE_REQUESTS 4
+#define LBP_RANGE_REQUESTS 3
 #define LBP_WINDOW_REQUESTS 3
 #define LBP_PRIVATE_RANGE 1
 #define LBP_FIRST_WINDOW 7
