@@ -107,12 +107,15 @@ static VOID Setup(PEXT4_FCB Fcb, PEXT4_CCB Ccb)
     UnlinkedLength = 0;
 }
 
-/* T10: the handle still carries the open-time name after the rename; the close-time delete
-   must unlink the name the file is reachable by */
+/* A rename moves both opens of the same entry, but neither alias. */
 static VOID RenameThenDelete(VOID)
 {
     static EXT4_FCB Fcb;
-    static EXT4_CCB Ccb;
+    static EXT4_CCB Ccb, Source, Alias, OtherParent;
+    UNICODE_STRING Root = RTL_CONSTANT_STRING(L"\\");
+    UNICODE_STRING Leaf = RTL_CONSTANT_STRING(L"t10renamed");
+    UNICODE_STRING FullName;
+    PEXT4_RENAME_NAME Storage;
     static DEVICE_OBJECT Device;
     static FILE_OBJECT FileObject;
     PIO_STACK_LOCATION Stack;
@@ -125,9 +128,26 @@ static VOID RenameThenDelete(VOID)
     Ccb.ParentInode = 2;
     Ccb.NameLength = 11;
     RtlCopyMemory(Ccb.Name, "t10original", 11);
-    Fcb.LinkParent = 2;
-    Fcb.LinkNameLength = 10;
-    RtlCopyMemory(Fcb.LinkName, "t10renamed", 10);
+    Source = Alias = OtherParent = Ccb;
+    Alias.Name[0] = 'x';
+    OtherParent.ParentInode = 3;
+    InitializeListHead(&Fcb.OpenFiles);
+    InsertTailList(&Fcb.OpenFiles, &Source.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &Ccb.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &Alias.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &OtherParent.OpenEntry);
+    Status = Ext4BuildName(&Root, &Leaf, &FullName, &Storage);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "rename allocation failed");
+    if (!NT_SUCCESS(Status)) return;
+    Ext4RenamePeers(&Fcb, &Source, 4, "t10renamed", 10, &FullName, Storage);
+    HOST_CHECK_MSG(Storage->References == 2 && Ccb.AllocatedName == Storage, "peer did not retain the name");
+    HOST_CHECK_MSG(!Alias.AllocatedName && !OtherParent.AllocatedName, "rename changed another link");
+    RemoveEntryList(&Source.OpenEntry);
+    RemoveEntryList(&Alias.OpenEntry);
+    RemoveEntryList(&OtherParent.OpenEntry);
+    Ext4ReleaseRenameName(Storage);
+    HOST_CHECK_MSG(RtlEqualUnicodeString(&Ccb.FullName, &FullName, FALSE), "peer lost the shared path");
+
     Fcb.OpenHandles = 1;
     Vcb.OpenHandles = 1;
     Device.DeviceExtension = &Vcb;
@@ -136,7 +156,7 @@ static VOID RenameThenDelete(VOID)
     FileObject.FsContext2 = &Ccb;
     FileObject.SectionObjectPointer = &Fcb.SectionObjectPointers;
 
-    /* pend the delete through the stale handle */
+    /* Request deletion through the second handle. */
     Irp = IoAllocateIrp(1, FALSE);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -147,20 +167,60 @@ static VOID RenameThenDelete(VOID)
     Status = Ext4DispatchSetInformation(&Device, Irp);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Fcb.DeletePending, "delete-pend returns 0x%08X", (unsigned)Status);
 
-    /* the last close unlinks the name the file is reachable by, not the handle's stale one */
+    IoFreeIrp(Irp);
     Irp = IoAllocateIrp(1, FALSE);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->FileObject = &FileObject;
     Status = Ext4DispatchCleanup(&Device, Irp);
-    HOST_CHECK_MSG(Unlinks == 1, "the close-time delete unlinks once, not %lu", Unlinks);
+    IoFreeIrp(Irp);
+    HOST_CHECK_MSG(NT_SUCCESS(Status) && IsListEmpty(&Fcb.OpenFiles), "cleanup left a linked handle");
+    Ext4ReleaseRenameName(Ccb.AllocatedName);
+    HOST_CHECK_MSG(Unlinks == 1 && UnlinkedParent == 4, "unexpected unlink count %u or parent %u", Unlinks, UnlinkedParent);
     HOST_CHECK_MSG(UnlinkedLength == 10 && RtlCompareMemory(UnlinkedName, "t10renamed", 10) == 10,
                    "the unlinked name is the current link, not the stale open-time one (%.*s)",
                    (int)UnlinkedLength, UnlinkedName);
 }
 
+static VOID DeleteFirstLink(BOOLEAN Posix)
+{
+    static EXT4_FCB Fcb;
+    static EXT4_CCB First, Second;
+    FILE_OBJECT FileObject = {0};
+    NTSTATUS Status;
+
+    Setup(&Fcb, &First);
+    First.ParentInode = 2;
+    First.NameLength = 5;
+    RtlCopyMemory(First.Name, "first", 5);
+    Second = First;
+    Second.NameLength = 6;
+    RtlCopyMemory(Second.Name, "second", 6);
+    InitializeListHead(&Fcb.OpenFiles);
+    InsertTailList(&Fcb.OpenFiles, &First.OpenEntry);
+    InsertTailList(&Fcb.OpenFiles, &Second.OpenEntry);
+    ExAcquireResourceExclusiveLite(&Vcb.Resource, TRUE);
+    ExAcquireResourceExclusiveLite(&Fcb.MainResource, TRUE);
+    if (Posix)
+    {
+        Status = Ext4PosixDelete(&Fcb, &First);
+        HOST_CHECK_MSG(NT_SUCCESS(Status) && UnlinkedParent == 2 && UnlinkedLength == 5 &&
+                       RtlCompareMemory(UnlinkedName, "first", 5) == 5, "POSIX unlink selected the other hard link");
+    }
+    else
+    {
+        Status = Ext4MarkDeletePending(&Fcb, &First, &FileObject, TRUE, FALSE);
+        HOST_CHECK_MSG(NT_SUCCESS(Status) && Fcb.DeleteParent == 2 && Fcb.DeleteNameLength == 5 &&
+                       RtlCompareMemory(Fcb.DeleteName, "first", 5) == 5, "pending delete selected the other hard link");
+    }
+    ExReleaseResourceLite(&Fcb.MainResource);
+    ExReleaseResourceLite(&Vcb.Resource);
+}
+
 int main(void)
 {
     RenameThenDelete();
+    DeleteFirstLink(FALSE);
+    DeleteFirstLink(TRUE);
     return HOST_CHECK_DONE();
 }

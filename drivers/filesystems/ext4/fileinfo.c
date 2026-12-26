@@ -332,7 +332,7 @@ Ext4MarkDeletePending(
     }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
-    if (Fcb->LinkParent == 0 || Fcb->LinkNameLength == 0) return STATUS_CANNOT_DELETE;
+    if (Ccb->ParentInode == 0 || Ccb->NameLength == 0) return STATUS_CANNOT_DELETE;
 
     /* The read-only attribute is the attribute that says the object stays, as the NTFS driver enforces */
     if (!IgnoreReadOnly && Ext4IsReadOnly(Fcb, Ccb))
@@ -354,9 +354,9 @@ Ext4MarkDeletePending(
         return STATUS_CANNOT_DELETE;
     }
 
-    Fcb->DeleteParent = Fcb->LinkParent;
-    Fcb->DeleteNameLength = Fcb->LinkNameLength;
-    RtlCopyMemory(Fcb->DeleteName, Fcb->LinkName, Fcb->LinkNameLength);
+    Fcb->DeleteParent = Ccb->ParentInode;
+    Fcb->DeleteNameLength = Ccb->NameLength;
+    RtlCopyMemory(Fcb->DeleteName, Ccb->Name, Ccb->NameLength);
     Fcb->DeletePending = TRUE;
     FileObject->DeletePending = TRUE;
     return STATUS_SUCCESS;
@@ -377,7 +377,7 @@ Ext4PosixDelete(
     if (Fcb->Volume) return STATUS_INVALID_PARAMETER;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
 
-    Status = Ext4UnlinkName(Fcb, Fcb->LinkParent, Fcb->LinkName, Fcb->LinkNameLength);
+    Status = Ext4UnlinkName(Fcb, Ccb->ParentInode, Ccb->Name, Ccb->NameLength);
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4NotifyChange(Vcb, &Ccb->FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -386,9 +386,6 @@ Ext4PosixDelete(
     Ccb->NameLength = 0;
     Ccb->DeleteOnClose = FALSE;
     Ccb->IgnoreReadOnlyOnClose = FALSE;
-    /* the tracked link is gone with the unlink; the inode lives on its open handles */
-    Fcb->LinkParent = 0;
-    Fcb->LinkNameLength = 0;
     return STATUS_SUCCESS;
 }
 
@@ -510,20 +507,56 @@ NTSTATUS
 Ext4BuildName(
     _In_ PCUNICODE_STRING Directory,
     _In_ PCUNICODE_STRING Name,
-    _Out_ PUNICODE_STRING FullName)
+    _Out_ PUNICODE_STRING FullName,
+    _Out_ PEXT4_RENAME_NAME *Storage)
 {
     BOOLEAN Separator = Directory->Length == 0 || Directory->Buffer[Directory->Length / sizeof(WCHAR) - 1] != L'\\';
     ULONG Length = Directory->Length + (Separator ? sizeof(WCHAR) : 0) + Name->Length;
 
     if (Length + sizeof(WCHAR) > MAXUSHORT) return STATUS_NAME_TOO_LONG;
-    FullName->Buffer = ExAllocatePoolUninitialized(PagedPool, Length + sizeof(WCHAR), TAG_EXT4);
-    if (FullName->Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    *Storage = ExAllocatePoolUninitialized(PagedPool, sizeof(EXT4_RENAME_NAME) + Length, TAG_EXT4);
+    if (*Storage == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    (*Storage)->References = 1;
+    FullName->Buffer = (*Storage)->Buffer;
     FullName->Length = 0;
     FullName->MaximumLength = (USHORT)(Length + sizeof(WCHAR));
     RtlAppendUnicodeStringToString(FullName, Directory);
     if (Separator) RtlAppendUnicodeToString(FullName, L"\\");
     RtlAppendUnicodeStringToString(FullName, Name);
     return STATUS_SUCCESS;
+}
+
+/* The volume and FCB resources exclude open, cleanup and name changes.
+ * Share the preallocated path only with handles of the renamed directory entry. */
+static VOID
+Ext4RenamePeers(
+    PEXT4_FCB Fcb,
+    PEXT4_CCB Source,
+    ULONG Parent,
+    const CHAR *Name,
+    ULONG Length,
+    PCUNICODE_STRING FullName,
+    PEXT4_RENAME_NAME Storage)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Fcb->OpenFiles.Flink; Entry != &Fcb->OpenFiles; Entry = Entry->Flink)
+    {
+        PEXT4_CCB Peer = CONTAINING_RECORD(Entry, EXT4_CCB, OpenEntry);
+
+        if (Peer == Source || Peer->ParentInode != Source->ParentInode ||
+            Peer->NameLength != Source->NameLength ||
+            RtlCompareMemory(Peer->Name, Source->Name, Source->NameLength) != Source->NameLength)
+            continue;
+
+        InterlockedIncrement(&Storage->References);
+        Ext4ReleaseRenameName(Peer->AllocatedName);
+        Peer->AllocatedName = Storage;
+        Peer->FullName = *FullName;
+        Peer->ParentInode = Parent;
+        Peer->NameLength = Length;
+        RtlCopyMemory(Peer->Name, Name, Length);
+    }
 }
 
 /* What became of a file whose name a rename or a link took over */
@@ -572,6 +605,7 @@ Ext4RenameOrLink(
     PFILE_OBJECT Target = Stack->Parameters.SetFile.FileObject;
     BOOLEAN Extended = (Class == FileRenameInformationEx || Class == FileLinkInformationEx);
     UNICODE_STRING NewName, DirectoryName, FullName = { 0 };
+    PEXT4_RENAME_NAME Storage;
     CHAR NewDiskName[EXT4_NAME_BYTES], ExistingName[EXT4_NAME_BYTES];
     ULONG NewDiskLength, ExistingLength = 0, ExistingInode = 0, NewParent, Victim = 0;
     BOOLEAN Replace, Posix, Exists, SameInode, SameEntry;
@@ -682,7 +716,7 @@ Ext4RenameOrLink(
         Victim = ExistingInode;
     }
 
-    Status = Ext4BuildName(&DirectoryName, &NewName, &FullName);
+    Status = Ext4BuildName(&DirectoryName, &NewName, &FullName, &Storage);
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4LockCore(Vcb);
@@ -725,7 +759,7 @@ Ext4RenameOrLink(
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(FullName.Buffer, TAG_EXT4);
+        Ext4ReleaseRenameName(Storage);
         return Status;
     }
 
@@ -739,7 +773,7 @@ Ext4RenameOrLink(
     if (Link)
     {
         Ext4NotifyChange(Vcb, &FullName, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_ACTION_ADDED);
-        ExFreePoolWithTag(FullName.Buffer, TAG_EXT4);
+        Ext4ReleaseRenameName(Storage);
         return STATUS_SUCCESS;
     }
 
@@ -748,13 +782,9 @@ Ext4RenameOrLink(
     Ext4NotifyChange(Vcb, &FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                      FILE_ACTION_RENAMED_NEW_NAME);
 
-    /* The FCB follows the link the file is reachable by, so a delete pended through a handle
-       opened before this rename still finds the name at cleanup */
-    Fcb->LinkParent = NewParent;
-    Fcb->LinkNameLength = NewDiskLength;
-    RtlCopyMemory(Fcb->LinkName, NewDiskName, NewDiskLength);
-    if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_EXT4);
-    Ccb->AllocatedName = FullName.Buffer;
+    Ext4RenamePeers(Fcb, Ccb, NewParent, NewDiskName, NewDiskLength, &FullName, Storage);
+    Ext4ReleaseRenameName(Ccb->AllocatedName);
+    Ccb->AllocatedName = Storage;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
     Ccb->NameLength = NewDiskLength;

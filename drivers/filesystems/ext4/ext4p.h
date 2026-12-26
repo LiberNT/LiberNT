@@ -122,20 +122,31 @@ typedef struct _EXT4_FCB
     ULONG DeleteParent;
     ULONG DeleteNameLength;
     CHAR DeleteName[EXT4_NAME_BYTES];
-    /* The link the inode is reachable by, kept current across renames */
-    ULONG LinkParent;
-    ULONG LinkNameLength;
-    CHAR LinkName[EXT4_NAME_BYTES];
+    LIST_ENTRY OpenFiles; /* non-volume handles, protected by Vcb->Resource */
     SHARE_ACCESS ShareAccess;
     FILE_LOCK FileLock;
 } EXT4_FCB, *PEXT4_FCB;
+
+typedef struct _EXT4_RENAME_NAME
+{
+    LONG References;
+    WCHAR Buffer[1];
+} EXT4_RENAME_NAME, *PEXT4_RENAME_NAME;
+
+static __inline VOID
+Ext4ReleaseRenameName(_In_opt_ PEXT4_RENAME_NAME Name)
+{
+    if (Name != NULL && InterlockedDecrement(&Name->References) == 0)
+        ExFreePoolWithTag(Name, TAG_EXT4);
+}
 
 typedef struct _EXT4_CCB
 {
     ULONG Signature;
     UNICODE_STRING FullName;
     /* Holds FullName once a rename replaced the name the handle was opened with */
-    PWCHAR AllocatedName;
+    PEXT4_RENAME_NAME AllocatedName;
+    LIST_ENTRY OpenEntry;
     ULONG EaIndex;
     /* The directory and the on-disk name this handle was opened through; ParentInode is 0 for the root and for an open by file id */
     ULONG ParentInode;

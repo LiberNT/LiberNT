@@ -727,10 +727,6 @@ Ext4CreateWorker(
         Ccb->ParentInode = Walk.ParentInode;
         Ccb->NameLength = Walk.NameLength;
         RtlCopyMemory(Ccb->Name, Walk.Name, Walk.NameLength);
-        /* The FCB follows the link the inode is reachable by; an open reseeds it with a name that exists now */
-        Fcb->LinkParent = Walk.ParentInode;
-        Fcb->LinkNameLength = Walk.NameLength;
-        RtlCopyMemory(Fcb->LinkName, Walk.Name, Walk.NameLength);
     }
     else if (TargetDirectory)
     {
@@ -759,6 +755,8 @@ Ext4CreateWorker(
 
     if (Vcb->RootFcb == NULL && Fcb->Inode == E4_ROOT_INODE) Vcb->RootFcb = Fcb;
 
+    if (Fcb->OpenHandles == 0) InitializeListHead(&Fcb->OpenFiles);
+    InsertTailList(&Fcb->OpenFiles, &Ccb->OpenEntry);
     Fcb->OpenHandles++;
     Vcb->OpenHandles++;
 
