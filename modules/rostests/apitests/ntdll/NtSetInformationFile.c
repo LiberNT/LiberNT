@@ -105,6 +105,101 @@ TestFilePositionInformation(VOID)
     CloseHandle(File);
 }
 
+static VOID
+TestFileBasicInformationTimes(VOID)
+{
+    WCHAR TempPath[MAX_PATH], FileName[MAX_PATH], VolumeRoot[MAX_PATH];
+    HANDLE File;
+    IO_STATUS_BLOCK IoStatus;
+    FILE_BASIC_INFORMATION Basic, ReadBack;
+    NTSTATUS Status;
+    DWORD Length;
+    BOOLEAN IsFatLike = FALSE;
+
+    Length = GetTempPathW(RTL_NUMBER_OF(TempPath), TempPath);
+    if (!Length || Length >= RTL_NUMBER_OF(TempPath))
+    {
+        skip("No usable temporary directory\n");
+        return;
+    }
+    if (!GetTempFileNameW(TempPath, L"nsb", 0, FileName))
+    {
+        skip("Cannot create temporary file: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(FileName, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL,
+                       OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        skip("Cannot open temporary file: %lu\n", GetLastError());
+        DeleteFileW(FileName);
+        return;
+    }
+
+    /* FAT-class volumes store years as seven bits counting from 1980 and
+       reject earlier timestamps with STATUS_INVALID_PARAMETER, while NTFS
+       class volumes accept them. The expectation follows the volume type,
+       matched against the Windows 11 exFAT baseline either way. */
+    if (GetVolumePathNameW(FileName, VolumeRoot, RTL_NUMBER_OF(VolumeRoot)))
+    {
+        WCHAR FsName[32];
+        if (GetVolumeInformationW(VolumeRoot, NULL, 0, NULL, NULL, NULL, FsName, RTL_NUMBER_OF(FsName)))
+        {
+            IsFatLike = !wcscmp(FsName, L"exFAT") || !wcscmp(FsName, L"FAT") ||
+                        !wcscmp(FsName, L"FAT32") || !wcscmp(FsName, L"VFAT");
+            trace("volume fs: %ls\n", FsName);
+        }
+    }
+
+    /* A representable time round-trips on every file system. */
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    Basic.LastWriteTime.QuadPart = 132223104000000000LL; /* 2020-01-01 UTC */
+    Status = NtSetInformationFile(File, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtQueryInformationFile(File, &IoStatus, &ReadBack, sizeof(ReadBack), FileBasicInformation);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok(ReadBack.LastWriteTime.QuadPart == Basic.LastWriteTime.QuadPart,
+           "write time came back as %I64d, expected %I64d\n",
+           ReadBack.LastWriteTime.QuadPart, Basic.LastWriteTime.QuadPart);
+    }
+
+    /* -1 is the documented do-not-update marker: accepted, never stored as
+       a literal value, and the previously written time survives untouched. */
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    Basic.LastWriteTime.QuadPart = -1;
+    Status = NtSetInformationFile(File, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtQueryInformationFile(File, &IoStatus, &ReadBack, sizeof(ReadBack), FileBasicInformation);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok(ReadBack.LastWriteTime.QuadPart != -1,
+           "-1 control marker was stored literally\n");
+        ok(ReadBack.LastWriteTime.QuadPart == 132223104000000000LL,
+           "write time moved to %I64d under the do-not-update marker\n",
+           ReadBack.LastWriteTime.QuadPart);
+    }
+
+    /* A pre-1980 timestamp cannot be represented in FAT-class formats. */
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    Basic.LastWriteTime.QuadPart = 500000000LL; /* 1601-01-01 00:00:50 UTC */
+    Status = NtSetInformationFile(File, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+    if (IsFatLike)
+    {
+        ok(Status == STATUS_INVALID_PARAMETER,
+           "pre-1980 write time on FAT-class volume: Status = %lx, expected STATUS_INVALID_PARAMETER\n", Status);
+    }
+    else
+    {
+        ok(Status == STATUS_SUCCESS,
+           "pre-1980 write time on this volume: Status = %lx\n", Status);
+    }
+
+    CloseHandle(File);
+}
+
 START_TEST(NtSetInformationFile)
 {
     NTSTATUS Status;
@@ -117,4 +212,5 @@ START_TEST(NtSetInformationFile)
 
     TestFileAllocationInformation();
     TestFilePositionInformation();
+    TestFileBasicInformationTimes();
 }
