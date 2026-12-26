@@ -57,6 +57,7 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     {
         Status = CsrCreateThread(Process, ThreadHandle, ClientId, FALSE);
         if (!NT_SUCCESS(Status)) NtClose(ThreadHandle);
+        if (Status == STATUS_OBJECT_NAME_COLLISION) Status = STATUS_SUCCESS;
     }
 
     CsrUnlockProcess(Process);
