@@ -2408,11 +2408,16 @@ static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOO
             return ERROR_INVALID_FUNCTION;
         lastSlash = wcsrchr(pathtosearch, L'\\');
         sc->has_extension = wcschr(lastSlash ? lastSlash + 1 : firstParam, L'.') != NULL;
+        /* A quoted command line can be longer than any path */
+        if (wcslen(lastSlash ? lastSlash + 1 : firstParam) >= ARRAY_SIZE(stemofsearch))
+            return ERROR_FILENAME_EXCED_RANGE;
         wcscpy(stemofsearch, lastSlash ? lastSlash + 1 : firstParam);
 
         /* Reduce pathtosearch to a path with trailing '\' to support c:\a.bat and
            c:\windows\a.bat syntax                                                 */
         if (lastSlash) *(lastSlash + 1) = L'\0';
+        if (wcslen(pathtosearch) >= ARRAY_SIZE(sc->path))
+            return ERROR_FILENAME_EXCED_RANGE;
         sc->has_path = TRUE;
     }
 
@@ -2447,12 +2452,19 @@ static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOO
 
             if (*pos)  /* Reached semicolon */
             {
+                if (pos - pathposn >= ARRAY_SIZE(sc->path))
+                {
+                    /* An element of PATH longer than a path can be: skip it */
+                    pathposn = pos+1;
+                    continue;
+                }
                 memcpy(sc->path, pathposn, (pos-pathposn) * sizeof(WCHAR));
                 sc->path[(pos-pathposn)] = 0x00;
                 pathposn = pos+1;
             }
             else       /* Reached string end */
             {
+                if (wcslen(pathposn) >= ARRAY_SIZE(sc->path)) break;
                 wcscpy(sc->path, pathposn);
                 pathposn = NULL;
             }
@@ -2476,11 +2488,19 @@ static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOO
             /* Since you can have eg. ..\.. on the path, need to expand
                to full information                                      */
             if (!WCMD_get_fullpath(temp, ARRAY_SIZE(sc->path), sc->path, NULL))
+#ifdef __LIBERNT__
+                continue;
+#else
                 return ERROR_INVALID_FUNCTION;
+#endif
         }
 
         if (wcslen(sc->path) + 1 + wcslen(stemofsearch) >= ARRAY_SIZE(sc->path))
+#ifdef __LIBERNT__
+            continue;
+#else
             return ERROR_INVALID_FUNCTION;
+#endif
 
         /* 1. If extension supplied, see if that file exists */
         wcscat(sc->path, L"\\");
@@ -2632,6 +2652,25 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     WCMD_parse(parms_start, quals, param1, param2);
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_BREAK)
+    {
+        const WCHAR *p;
+        BOOL quoted = FALSE;
+
+        for (p = parms_start; *p; ++p)
+        {
+            if (*p == L'"')
+                quoted = !quoted;
+            else if (!quoted && *p == L'/' && p[1 + wcsspn(p + 1, L" \t")] == L'?')
+            {
+                WCMD_output_asis(WCMD_LoadMessage(WCMD_BREAK));
+                return ERROR_INVALID_FUNCTION;
+            }
+        }
+        return NO_ERROR;
+    }
+#endif
     if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
     {
         /* this is a help request for a builtin program */
@@ -2699,11 +2738,6 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     case WCMD_REM:
         return_code = NO_ERROR;
         break;
-#ifdef __LIBERNT__
-    case WCMD_BREAK:
-        return_code = NO_ERROR;
-        break;
-#endif
     case WCMD_REN:
     case WCMD_RENAME:
         return_code = WCMD_rename();
@@ -2753,7 +2787,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_pushd(parms_start);
         break;
     case WCMD_POPD:
-        return_code = WCMD_popd();
+        return_code = WCMD_popd(parms_start);
         break;
     case WCMD_ASSOC:
         return_code = WCMD_assoc(parms_start, TRUE);

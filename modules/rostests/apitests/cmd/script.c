@@ -929,3 +929,90 @@ START_TEST(script)
 
     RemoveDirectoryA(s_dir);
 }
+
+static void test_pushd_listing(void)
+{
+    char output[3 * MAX_PATH + 16];
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n%s\r\n%s\r\n", s_dir, s_dir, s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:on /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:off /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c pushd", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd \"\" && popd\"", NULL, 1, "", TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && pushd \"\" && popd\"", NULL, 0, output, TRUE);
+}
+
+static void test_pushd_stack_switches(void)
+{
+    char output[MAX_PATH + 64];
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd /x & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"/x\" & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd a/x & cd & popd\"", NULL, 0, output, TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"a /x\" && cd\"", NULL, 0, output, TRUE);
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd /x 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd A/B 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"popd /x 2>&1\"", NULL, 1, syntax, TRUE);
+    }
+}
+
+static void test_popd_restore(void)
+{
+    char output[MAX_PATH + 32];
+
+    StringCbPrintfA(output, sizeof(output), "restore-failed\r\n%s\r\n", s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /c \"pushd A && pushd ..\\B && rd ..\\A && "
+              "(popd && echo restore-succeeded || echo restore-failed)&md ..\\A&popd&cd\"",
+              NULL, 0, output, TRUE);
+}
+
+START_TEST(pushd_stack)
+{
+    char temp[MAX_PATH], first[MAX_PATH], second[MAX_PATH];
+    BOOL made_first, made_second;
+    UINT created;
+
+    created = GetTempPathA(sizeof(temp), temp);
+    ok(created && created < sizeof(temp), "GetTempPathA returned %u\n", created);
+    if (!created || created >= sizeof(temp))
+        return;
+    created = GetTempFileNameA(temp, "psh", 0, s_dir);
+    ok(created, "GetTempFileNameA failed with %lu\n", GetLastError());
+    if (!created)
+        return;
+    if (!DeleteFileA(s_dir) || !CreateDirectoryA(s_dir, NULL))
+    {
+        ok(0, "could not create fixture directory, error %lu\n", GetLastError());
+        return;
+    }
+
+    StringCbPrintfA(first, sizeof(first), "%s\\A", s_dir);
+    StringCbPrintfA(second, sizeof(second), "%s\\B", s_dir);
+    made_first = CreateDirectoryA(first, NULL);
+    ok(made_first, "could not create %s, error %lu\n", first, GetLastError());
+    made_second = CreateDirectoryA(second, NULL);
+    ok(made_second, "could not create %s, error %lu\n", second, GetLastError());
+    if (made_first && made_second)
+    {
+        test_pushd_listing();
+        test_pushd_stack_switches();
+        test_popd_restore();
+    }
+    if (made_second)
+        RemoveDirectoryA(second);
+    if (made_first)
+        RemoveDirectoryA(first);
+    RemoveDirectoryA(s_dir);
+}

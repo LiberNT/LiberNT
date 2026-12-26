@@ -69,6 +69,8 @@ ParseArguments(_In_ int Count, _In_reads_(Count) PWSTR *Arguments, _Out_ PTIMEOU
         Argument = Arguments[Index];
         if (IsOption(Argument, L"?", &Value))
         {
+            if (Value)
+                return Fail(IDS_VALUE_UNEXPECTED, Argument);
             if (Parsed->Help)
                 return Fail(IDS_REPEATED, Argument);
             Parsed->Help = TRUE;
@@ -90,20 +92,20 @@ ParseArguments(_In_ int Count, _In_reads_(Count) PWSTR *Arguments, _Out_ PTIMEOU
                     return Fail(IDS_VALUE_EXPECTED, Argument);
                 Value = Arguments[++Index];
             }
+            if (Value[wcsspn(Value, L" \t")] == UNICODE_NULL)
+                return Fail(IDS_VALUE_EMPTY, Argument);
             if (Parsed->Value)
                 return Fail(IDS_REPEATED, Argument);
-            if (!*Value)
-                return Fail(IDS_VALUE_EMPTY, Argument);
             Parsed->Value = Value;
             ++Parsed->Others;
         }
         else
         {
             /* Anything else is the timeout itself, which /T also gives */
+            if (Argument[wcsspn(Argument, L" \t")] == UNICODE_NULL)
+                return Fail(IDS_DEFAULT_EMPTY, NULL);
             if (Parsed->Value)
                 return Fail(IDS_DEFAULT_REPEATED, NULL);
-            if (!*Argument)
-                return Fail(IDS_DEFAULT_EMPTY, NULL);
             Parsed->Value = Argument;
             ++Parsed->Others;
         }
@@ -119,7 +121,9 @@ ParseSeconds(_In_ PCWSTR Text, _Out_ PLONG Seconds)
 
     errno = 0;
     Value = wcstol(Text, &End, 10);
-    if (End == Text || *End || errno == ERANGE || Value < TIMEOUT_FOREVER || Value > TIMEOUT_LONGEST)
+    if (End == Text || errno == ERANGE || Value < TIMEOUT_FOREVER || Value > TIMEOUT_LONGEST)
+        return FALSE;
+    if (End[wcsspn(End, L" \t")] != UNICODE_NULL)
         return FALSE;
     *Seconds = Value;
     return TRUE;

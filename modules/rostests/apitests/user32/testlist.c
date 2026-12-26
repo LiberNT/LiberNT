@@ -274,6 +274,7 @@ extern void func_SystemMenuDestroy(void);
 extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
 extern void func_TrackPopupMenuPlacement(void);
+extern void func_TransformPoint(void);
 extern void func_UiStateDefault(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
@@ -567,6 +568,7 @@ const struct test winetest_testlist[] =
     { "TrackMouseEvent", func_TrackMouseEvent },
     { "TrackPopupMenuEx", func_TrackPopupMenuEx },
     { "TrackPopupMenuPlacement", func_TrackPopupMenuPlacement },
+    { "TransformPoint", func_TransformPoint },
     { "UiStateDefault", func_UiStateDefault },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },

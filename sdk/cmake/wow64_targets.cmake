@@ -38,7 +38,7 @@ endif()
 if(ENABLE_LNTWEB)
     list(APPEND WOW64_I386_MODULES lntweb)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 powershell)
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 iexplore powershell)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
 list(APPEND WOW64_I386_AUXILIARY_MODULES w32time)
 
@@ -153,6 +153,7 @@ if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
         ieframe_apitest
+        iexplore_apitest
         kmtwow64
         ntdll_apitest
         user32_winetest

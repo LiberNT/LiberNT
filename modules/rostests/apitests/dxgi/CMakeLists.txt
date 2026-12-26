@@ -9,6 +9,7 @@ add_executable(dxgi_apitest
     composition_source.cpp
     hwnd_source.cpp
     hwnd_damage.cpp
+    window_read.cpp
     frameless_present.c
     composition_lifetime.cpp
     completion_event.cpp

@@ -56,7 +56,7 @@ typedef int NTSTATUS, BOOLEAN, KIRQL;
 #ifndef LWIP_HDR_ERR_H
 typedef int err_t;
 #endif
-typedef uint32_t ULONG, UINT;
+typedef uint32_t ULONG, UINT, *PULONG;
 typedef uint16_t u16_t;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct _IRP *PIRP;
@@ -79,6 +79,7 @@ typedef struct
     LIST_ENTRY WfpInjectQueue;
     PTCP_PCB SocketContext;
     BOOLEAN SendShutdown, WfpSendFinHeld, ReceiveShutdown;
+    BOOLEAN WfpReceiveFinHeld, WfpSendFinQueued, WfpLingering;
     NTSTATUS ReceiveShutdownStatus;
     int Refs, Locked;
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;

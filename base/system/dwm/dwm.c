@@ -1446,7 +1446,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             for (i = 0; i < hdr->Count; ++i)
                 if (wins[i].WindowHandle == hdr->ChromeWindow)
                     break;
-            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+            if (!DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest, hdr->ChromeClient != 0,
+                                         g_originX, g_originY))
+                forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))

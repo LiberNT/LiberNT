@@ -1437,6 +1437,8 @@ static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
         {
             free(layout->clustermetrics);
             free(layout->clusters);
+            layout->clustermetrics = NULL;
+            layout->clusters = NULL;
             return E_OUTOFMEMORY;
         }
     }
@@ -4926,6 +4928,7 @@ static HRESULT WINAPI dwritetextlayout_DetermineMinWidth(IDWriteTextLayout4 *ifa
     if (FAILED(hr))
         return hr;
 
+    layout->minwidth = 0.0f;
     /* Find widest word without emergency breaking between clusters, trailing whitespaces
        preceding breaking point do not contribute to word width. */
     for (start = 0; start < layout->cluster_count;)
@@ -5688,10 +5691,17 @@ static DWRITE_OPTICAL_ALIGNMENT WINAPI dwritetextlayout2_GetOpticalAlignment(IDW
 static HRESULT WINAPI dwritetextlayout2_SetFontFallback(IDWriteTextLayout4 *iface, IDWriteFontFallback *fallback)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    HRESULT hr;
 
     TRACE("%p, %p.\n", iface, fallback);
 
-    return format_set_fontfallback(&layout->format, fallback);
+    if (layout->format.fallback == fallback)
+        return S_OK;
+
+    hr = format_set_fontfallback(&layout->format, fallback);
+    if (SUCCEEDED(hr))
+        layout->recompute = RECOMPUTE_EVERYTHING;
+    return hr;
 }
 
 static HRESULT WINAPI dwritetextlayout2_GetFontFallback(IDWriteTextLayout4 *iface, IDWriteFontFallback **fallback)
@@ -6106,7 +6116,11 @@ static HRESULT WINAPI dwritetextformat_layout_SetIncrementalTabStop(IDWriteTextF
     if (tabstop <= 0.0f)
         return E_INVALIDARG;
 
-    layout->format.tabstop = tabstop;
+    if (layout->format.tabstop != tabstop)
+    {
+        layout->format.tabstop = tabstop;
+        layout->recompute = RECOMPUTE_EVERYTHING;
+    }
     return S_OK;
 }
 

@@ -280,19 +280,18 @@ typedef struct _NONRESIDENT_MAPPING_OLD_EXTENT
 } NONRESIDENT_MAPPING_OLD_EXTENT,
  *PNONRESIDENT_MAPPING_OLD_EXTENT;
 
+/* The header of a list and one run with the longest cluster number and count */
+static const ULONG MaximumListMappingLength = 0x58;
+
 struct NonResidentMappingUpdate
 {
     PFileRecord BaseRecord;
     PFileRecord AttributeOwner;
     PFileRecord SupersededOwner;
-    PDataRun AddedListRuns;
-    PDataRun SupersededListRuns;
     PUCHAR BaseRecordBackup;
     PUCHAR OwnerRecordBackup;
-    PUCHAR OldList;
     PUCHAR NewList;
     PWSTR Name;
-    ULONG OldListLength;
     ULONG NewListLength;
     ULONG NameLength;
     AttributeType Type;
@@ -300,7 +299,7 @@ struct NonResidentMappingUpdate
     PNONRESIDENT_MAPPING_NEW_EXTENT NewExtents;
     PNONRESIDENT_MAPPING_OLD_EXTENT OldExtents;
     BOOLEAN OwnerWriteAttempted;
-    BOOLEAN ListWriteAttempted;
+    BOOLEAN BaseWriteAttempted;
 };
 
 static NTSTATUS
@@ -450,97 +449,6 @@ CloneMappingSegment(
     return STATUS_SUCCESS;
 
 Failure:
-    FreeDataRun(Head);
-    return Status;
-}
-
-static NTSTATUS
-AppendMappingRunCopy(
-    _Inout_ PDataRun* Head,
-    _Inout_ PDataRun* Tail,
-    _In_ PDataRun Source)
-{
-    PDataRun Copy;
-
-    if (!Head || !Tail || !Source ||
-        Source->IsSparse ||
-        Source->Length == 0 ||
-        Source->LCN >
-            ~(ULONGLONG)0 - Source->Length)
-    {
-        return STATUS_FILE_CORRUPT_ERROR;
-    }
-
-    if (*Tail &&
-        (*Tail)->LCN <=
-            ~(ULONGLONG)0 - (*Tail)->Length &&
-        (*Tail)->LCN + (*Tail)->Length ==
-            Source->LCN &&
-        (*Tail)->Length <=
-            ~(ULONGLONG)0 - Source->Length)
-    {
-        (*Tail)->Length += Source->Length;
-        return STATUS_SUCCESS;
-    }
-
-    Copy = new(PagedPool, TAG_DATA_RUN)
-        DataRun();
-    if (!Copy)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Copy->NextRun = NULL;
-    Copy->LCN = Source->LCN;
-    Copy->Length = Source->Length;
-    Copy->IsSparse = FALSE;
-    if (*Tail)
-        (*Tail)->NextRun = Copy;
-    else
-        *Head = Copy;
-    *Tail = Copy;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS
-CombineMappingRunLists(
-    _In_ PDataRun Existing,
-    _In_ PDataRun Added,
-    _Out_ PDataRun* Combined)
-{
-    PDataRun Head = NULL;
-    PDataRun Tail = NULL;
-    NTSTATUS Status;
-
-    if ((!Existing && !Added) || !Combined)
-        return STATUS_INVALID_PARAMETER;
-    *Combined = NULL;
-
-    for (PDataRun Run = Existing;
-         Run;
-         Run = Run->NextRun)
-    {
-        Status = AppendMappingRunCopy(
-            &Head,
-            &Tail,
-            Run);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-    }
-    for (PDataRun Run = Added;
-         Run;
-         Run = Run->NextRun)
-    {
-        Status = AppendMappingRunCopy(
-            &Head,
-            &Tail,
-            Run);
-        if (!NT_SUCCESS(Status))
-            goto Done;
-    }
-
-    *Combined = Head;
-    Head = NULL;
-    Status = STATUS_SUCCESS;
-
-Done:
     FreeDataRun(Head);
     return Status;
 }
@@ -934,7 +842,7 @@ FileRecord::InsertResidentAttribute(
             return STATUS_FILE_CORRUPT_ERROR;
     }
 
-    ClearDataRunCache();
+    ClearMovedDataRuns();
     RtlMoveMemory(Data + InsertionOffset +
                       NewAttributeLength,
                   Data + InsertionOffset,
@@ -994,11 +902,9 @@ FileRecord::InsertAttributeListEntry(
     ULONG NameLength;
     ULONG NewEntryLength;
     ULONG NewListLength;
-    ULONG OldListLength;
     ULONG Offset;
     ULONG PreviousOffset = MAXULONG;
-    ULONG WrittenLength;
-    BOOLEAN ListWriteAttempted = FALSE;
+    BOOLEAN BaseWriteAttempted = FALSE;
     NTSTATUS Status;
 
     if (!OwnerReferenced)
@@ -1075,7 +981,6 @@ FileRecord::InsertAttributeListEntry(
             ? STATUS_FILE_CORRUPT_ERROR
             : Status;
     }
-    OldListLength = AttributeListLength;
     ListAttribute = FindAttributeInRecord(
         TypeAttributeList,
         NULL,
@@ -1293,26 +1198,14 @@ FileRecord::InsertAttributeListEntry(
     if (!NT_SUCCESS(Status))
         goto Restore;
 
-    {
-        LARGE_INTEGER ListOffset = {};
-
-        WrittenLength = NewListLength;
-        ListWriteAttempted = TRUE;
-        *OwnerReferenced = TRUE;
-        Status = WriteFileData(
-            TypeAttributeList,
-            NULL,
-            NewList,
-            &WrittenLength,
-            &ListOffset);
-    }
-    if (!NT_SUCCESS(Status) ||
-        WrittenLength != NewListLength)
-    {
-        if (NT_SUCCESS(Status))
-            Status = STATUS_END_OF_FILE;
+    Status = ReplaceAttributeList(NewList, NewListLength);
+    if (!NT_SUCCESS(Status))
         goto Restore;
-    }
+    BaseWriteAttempted = TRUE;
+    *OwnerReferenced = TRUE;
+    Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+    if (!NT_SUCCESS(Status))
+        goto Restore;
 
     delete[] AttributeListData;
     AttributeListData = NULL;
@@ -1327,40 +1220,18 @@ Restore:
     Header =
         reinterpret_cast<PFileRecordHeader>(Data);
     ClearDataRunCache();
-    if (ListWriteAttempted)
+    if (BaseWriteAttempted)
     {
-        LARGE_INTEGER ListOffset = {};
-        ULONG RestoreLength =
-            OldListLength;
-        NTSTATUS RestoreStatus;
+        NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(this);
 
-        RestoreStatus = WriteFileData(
-            TypeAttributeList,
-            NULL,
-            OldList,
-            &RestoreLength,
-            &ListOffset);
-        RtlCopyMemory(Data,
-                      BaseRecordBackup,
-                      RecordBufferSize);
-        Header =
-            reinterpret_cast<PFileRecordHeader>(
-                Data);
-        ClearDataRunCache();
-        if (NT_SUCCESS(RestoreStatus) &&
-            RestoreLength == OldListLength)
-        {
-            RestoreStatus = DiskVolume->MFT->
-                WriteFileRecordToMFT(this);
-            if (NT_SUCCESS(RestoreStatus))
-                *OwnerReferenced = FALSE;
-        }
-        else if (NT_SUCCESS(RestoreStatus))
-        {
-            RestoreStatus = STATUS_END_OF_FILE;
-        }
-        if (!NT_SUCCESS(RestoreStatus))
+        if (NT_SUCCESS(RestoreStatus))
+            *OwnerReferenced = FALSE;
+        else
             Status = RestoreStatus;
+    }
+    else
+    {
+        SettleAttributeList(FALSE);
     }
     ClearExtentCache();
     delete[] AttributeListData;
@@ -1582,41 +1453,7 @@ FileRecord::ReplaceAttributeList(
     _In_reads_bytes_(NewLength) PUCHAR NewList,
     _In_ ULONG NewLength)
 {
-    PAttribute ListAttribute;
-    ULONG WrittenLength;
-    LARGE_INTEGER ListOffset = {};
-    NTSTATUS Status;
-
-    ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
-    if (!ListAttribute)
-    {
-        Status = STATUS_FILE_CORRUPT_ERROR;
-    }
-    else if (!ListAttribute->IsNonResident)
-    {
-        Status = ReplaceResidentData(ListAttribute, NewList, NewLength);
-    }
-    else
-    {
-        WrittenLength = NewLength;
-        Status = WriteFileData(TypeAttributeList, NULL, NewList, &WrittenLength, &ListOffset);
-        if (NT_SUCCESS(Status) && WrittenLength != NewLength)
-            Status = STATUS_END_OF_FILE;
-        if (NT_SUCCESS(Status))
-        {
-            ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
-            if (!ListAttribute || !ListAttribute->IsNonResident)
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-            }
-            else
-            {
-                ListAttribute->NonResident.DataSize = NewLength;
-                if (ListAttribute->NonResident.InitalizedDataSize > NewLength)
-                    ListAttribute->NonResident.InitalizedDataSize = NewLength;
-            }
-        }
-    }
+    NTSTATUS Status = StageAttributeList(NewList, NewLength);
     delete[] AttributeListData;
     AttributeListData = NULL;
     AttributeListLength = 0;
@@ -1681,17 +1518,39 @@ FileRecord::RemoveListedAttribute(
         return STATUS_FILE_CORRUPT_ERROR;
     }
 
-    Status = Owner->RemoveAttributeRecord(TargetAttribute);
-    if (NT_SUCCESS(Status) && Owner != this)
+    if (Owner == this)
     {
-        PAttribute First = reinterpret_cast<PAttribute>(Owner->Data + Owner->Header->AttributeOffset);
-
-        Status = First->AttributeType == TypeAttributeEndMarker
-            ? DiskVolume->MFT->DeallocateExtensionFileRecord(Owner)
-            : DiskVolume->MFT->WriteFileRecordToMFT(Owner);
+        Status = RemoveAttributeRecord(TargetAttribute);
+        if (NT_SUCCESS(Status))
+            Status = ReplaceAttributeList(NewList, NewLength);
     }
-    if (NT_SUCCESS(Status))
+    else
+    {
+        ULONGLONG OwnerReference = ((ULONGLONG)Owner->Header->SequenceNumber << 48) | Owner->RecordNumber;
+
+        ASSERT(TargetAttribute->NameLength == 0);
+        /* The owner gives the attribute up only when no list on the disk names it any more. */
         Status = ReplaceAttributeList(NewList, NewLength);
+        if (NT_SUCCESS(Status))
+            Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+        if (NT_SUCCESS(Status))
+        {
+            Owner = GetExtentRecord(OwnerReference);
+            TargetAttribute = Owner
+                ? Owner->FindAttributeInRecord((enum AttributeType)AttributeType, NULL, &AttributeId)
+                : NULL;
+            Status = TargetAttribute ? Owner->RemoveAttributeRecord(TargetAttribute) : STATUS_FILE_CORRUPT_ERROR;
+        }
+        if (NT_SUCCESS(Status))
+        {
+            PAttribute First = reinterpret_cast<PAttribute>(Owner->Data + Owner->Header->AttributeOffset);
+
+            Status = First->AttributeType == TypeAttributeEndMarker
+                ? DiskVolume->MFT->DeallocateExtensionFileRecord(Owner)
+                : DiskVolume->MFT->WriteFileRecordToMFT(Owner);
+        }
+        ClearExtentCache();
+    }
     delete[] NewList;
     return Status;
 }
@@ -1762,7 +1621,10 @@ FileRecord::ResizeAttributeRecord(
               NewAttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - OldTail);
     if (NewTail != OldTail)
+    {
         RtlMoveMemory(NewTail, OldTail, TailLength);
+        ClearMovedDataRuns();
+    }
 
     if (NewAttributeLength > OldAttributeLength)
     {
@@ -1814,7 +1676,7 @@ FileRecord::RemoveAttributeRecord(
     Tail = AttributeStart + AttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - Tail);
 
-    ClearDataRunCache();
+    ClearMovedDataRuns();
     RtlMoveMemory(AttributeStart,
                   Tail,
                   TailLength);
@@ -2051,8 +1913,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
     PFileRecord AttributeOwner;
     PDataRun Cursor;
     PDataRun Segment = NULL;
-    PDataRun ListRuns = NULL;
-    PDataRun CombinedListRuns = NULL;
     PWSTR Name = NULL;
     ULONGLONG BaseFileReference;
     ULONGLONG ClusterSize;
@@ -2061,10 +1921,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
     ULONGLONG SegmentClusters;
     ULONGLONG TotalClusters;
     ULONGLONG CompressedDataSize = 0;
-    ULONGLONG ExistingListClusters;
-    ULONGLONG RequiredListClusters;
-    ULONGLONG NewListAllocatedSize;
-    ULONGLONG PreferredListLcn;
     ULONG DataRunsOffset;
     ULONG FullMappingBytes;
     ULONG FullAttributeLength;
@@ -2074,8 +1930,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
     ULONG NewEntryLength;
     ULONG NewExtentCount = 0;
     ULONG OldContinuationLength = 0;
-    ULONG AddedListClusterCount;
-    ULONG MaximumListRuns;
     ULONG Offset;
     ULONG OutputOffset;
     USHORT AttributeId;
@@ -2339,9 +2193,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
         return STATUS_NOT_IMPLEMENTED;
     }
 
-    if (!ListAttribute->IsNonResident)
-        return STATUS_BUFFER_TOO_SMALL;
-
     Status = LoadAttributeList();
     if (!NT_SUCCESS(Status) ||
         !AttributeListData ||
@@ -2373,9 +2224,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
             RtlCopyMemory(Update->OwnerRecordBackup, AttributeOwner->Data,
                           AttributeOwner->RecordBufferSize);
     }
-    Update->OldList =
-        new(PagedPool, TAG_NTFS)
-            UCHAR[AttributeListLength];
     if (NameLength != 0)
     {
         Update->Name =
@@ -2385,15 +2233,11 @@ FileRecord::ReplaceNonResidentMappingPairs(
     if (!Update->BaseRecordBackup ||
         (AttributeOwner != this &&
          !Update->OwnerRecordBackup) ||
-        !Update->OldList ||
         (NameLength != 0 && !Update->Name))
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Failure;
     }
-    RtlCopyMemory(Update->OldList,
-                  AttributeListData,
-                  AttributeListLength);
     if (NameLength != 0)
     {
         RtlCopyMemory(Update->Name,
@@ -2401,7 +2245,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
                       NameBytes);
         Update->Name[NameLength] = 0;
     }
-    Update->OldListLength = AttributeListLength;
     Update->NameLength = NameLength;
     Update->Type =
         (AttributeType)Attribute->
@@ -2521,8 +2364,7 @@ FileRecord::ReplaceNonResidentMappingPairs(
             if (ResultOwner)
                 *ResultOwner = AttributeOwner;
             delete[] Update->Name;
-            delete[] Update->OldList;
-            delete[] Update->OwnerRecordBackup;
+                    delete[] Update->OwnerRecordBackup;
             delete[] Update->BaseRecordBackup;
             delete Update;
         }
@@ -2536,13 +2378,27 @@ FileRecord::ReplaceNonResidentMappingPairs(
         return Status;
     }
 
+    if (AttributeOwner == this && ListAttribute->IsNonResident &&
+        ListAttribute->Length < MaximumListMappingLength)
+    {
+        /* The clusters of the next list can take a longer run than those of this one. */
+        MaximumAttributeLength -= min(MaximumAttributeLength, MaximumListMappingLength - ListAttribute->Length);
+    }
     Cursor = Runs;
-    Status = CloneMappingSegment(
-        &Cursor,
-        DataRunsOffset,
-        MaximumAttributeLength,
-        &Segment,
-        &SegmentClusters);
+    if (AttributeOwner != this && !InsertFirstEntry)
+    {
+        /* The list and this record cannot change in one write, so the published record stays as it is. */
+        Status = STATUS_BUFFER_TOO_SMALL;
+    }
+    else
+    {
+        Status = CloneMappingSegment(
+            &Cursor,
+            DataRunsOffset,
+            MaximumAttributeLength,
+            &Segment,
+            &SegmentClusters);
+    }
     if (Status == STATUS_BUFFER_TOO_SMALL ||
         (Status == STATUS_INVALID_PARAMETER &&
          DataRunsOffset >= MaximumAttributeLength))
@@ -2962,185 +2818,36 @@ FileRecord::ReplaceNonResidentMappingPairs(
         goto Failure;
     }
 
-    /*
-     * A continuation entry may push the list over its current cluster. Keep
-     * that allocation in this transaction instead of recursively committing
-     * it through WriteFileData(). The list's own mapping pairs must remain
-     * wholly in the base record: it is the bootstrap used to locate every
-     * other continuation.
-     */
-    if (Update->NewListLength >
-        ListAttribute->NonResident.AllocatedSize)
+    /* Until the commit, this record in memory still finds its attributes through the old list. */
     {
-        if (ListAttribute->NonResident.AllocatedSize == 0 ||
-            ListAttribute->NonResident.AllocatedSize %
-                ClusterSize != 0 ||
-            ListAttribute->NonResident.DataSize !=
-                AttributeListLength ||
-            ListAttribute->
-                NonResident.InitalizedDataSize !=
-                AttributeListLength)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Failure;
-        }
+        PUCHAR PublishedList = AttributeListData;
 
-        ExistingListClusters =
-            ListAttribute->NonResident.AllocatedSize /
-                ClusterSize;
-        if (ListAttribute->NonResident.LastVCN ==
-                ~(ULONGLONG)0 ||
-            ListAttribute->NonResident.LastVCN + 1 !=
-                ExistingListClusters)
-        {
-            Status = STATUS_NOT_IMPLEMENTED;
-            goto Failure;
-        }
-        RequiredListClusters =
-            Update->NewListLength / ClusterSize +
-            (Update->NewListLength % ClusterSize != 0);
-        if (RequiredListClusters <=
-                ExistingListClusters ||
-            RequiredListClusters -
-                ExistingListClusters > MAXULONG)
-        {
-            Status = STATUS_FILE_TOO_LARGE;
-            goto Failure;
-        }
-        AddedListClusterCount =
-            (ULONG)(RequiredListClusters -
-                    ExistingListClusters);
-        NewListAllocatedSize =
-            RequiredListClusters * ClusterSize;
+        AttributeListData = NULL;
+        Status = StageAttributeList(Update->NewList, Update->NewListLength);
+        ASSERT(!AttributeListData);
+        AttributeListData = PublishedList;
+    }
+    if (!NT_SUCCESS(Status))
+        goto Failure;
 
-        ListRuns = FindNonResidentData(
-            ListAttribute);
-        if (!ListRuns)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Failure;
-        }
-        ExistingListClusters = 0;
-        PreferredListLcn = 0;
-        for (PDataRun Run = ListRuns;
-             Run;
-             Run = Run->NextRun)
-        {
-            if (Run->IsSparse ||
-                Run->Length == 0 ||
-                Run->LCN >
-                    DiskVolume->ClustersInVolume ||
-                Run->Length >
-                    DiskVolume->ClustersInVolume -
-                        Run->LCN ||
-                ExistingListClusters >
-                    ~(ULONGLONG)0 - Run->Length)
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-                goto Failure;
-            }
-            ExistingListClusters += Run->Length;
-            if (!Run->NextRun &&
-                Run->LCN <=
-                    ~(ULONGLONG)0 - Run->Length &&
-                Run->LCN + Run->Length <
-                    DiskVolume->ClustersInVolume)
-            {
-                PreferredListLcn =
-                    Run->LCN + Run->Length;
-            }
-        }
-        if (ExistingListClusters !=
-            ListAttribute->NonResident.AllocatedSize /
-                ClusterSize)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Failure;
-        }
-
-        /*
-         * Prefer a complete copy-on-write relocation. A one-run replacement
-         * bounds the bootstrap mapping-pair size regardless of how fragmented
-         * the old list became. The old clusters stay allocated until commit,
-         * so a crash or abort still leaves the published list readable.
-         */
-        Status = DiskVolume->AllocateClusters(
-            PreferredListLcn,
-            (ULONG)RequiredListClusters,
-            1,
-            &Update->AddedListRuns);
-        if (NT_SUCCESS(Status))
-        {
-            Update->SupersededListRuns =
-                ListRuns;
-            ListRuns = NULL;
-            Status = CombineMappingRunLists(
-                NULL,
-                Update->AddedListRuns,
-                &CombinedListRuns);
-            if (!NT_SUCCESS(Status))
-                goto Failure;
-        }
-        else if (Status == STATUS_DISK_FULL ||
-                 Status == STATUS_BUFFER_TOO_SMALL)
-        {
-            /*
-             * A sufficiently free but heavily fragmented volume can still
-             * grow in place while the resulting mappings fit the base record.
-             */
-            MaximumListRuns = RecordBufferSize / 3;
-            if (MaximumListRuns == 0)
-                MaximumListRuns = 1;
-            Status = DiskVolume->AllocateClusters(
-                PreferredListLcn,
-                AddedListClusterCount,
-                MaximumListRuns,
-                &Update->AddedListRuns);
-            if (NT_SUCCESS(Status))
-            {
-                Status = CombineMappingRunLists(
-                    ListRuns,
-                    Update->AddedListRuns,
-                    &CombinedListRuns);
-            }
-        }
-        if (!NT_SUCCESS(Status))
-            goto Failure;
-
-        Status = BuildNonResidentMappingSegment(
-            ListAttribute,
-            CombinedListRuns,
-            0,
-            0,
-            0,
-            NewListAllocatedSize,
-            AttributeListLength,
-            AttributeListLength,
-            0);
-        if (!NT_SUCCESS(Status))
-            goto Failure;
-
-        /*
-         * Resizing $ATTRIBUTE_LIST moves every later base-record attribute.
-         * Resolve the VCN-zero stream by stable ID before returning it to the
-         * caller that will write data and publish this transaction.
-         */
-        Attribute = AttributeOwner->
-            FindAttributeInRecord(
-                Update->Type,
-                Update->Name,
-                &AttributeId);
-        if (!Attribute ||
-            !Attribute->IsNonResident ||
-            Attribute->NonResident.FirstVCN != 0)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Failure;
-        }
+    /*
+     * Resizing $ATTRIBUTE_LIST moves every later base-record attribute.
+     * Resolve the VCN-zero stream by stable ID before returning it to the
+     * caller that will write data and publish this transaction.
+     */
+    Attribute = AttributeOwner->
+        FindAttributeInRecord(
+            Update->Type,
+            Update->Name,
+            &AttributeId);
+    if (!Attribute ||
+        !Attribute->IsNonResident ||
+        Attribute->NonResident.FirstVCN != 0)
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Failure;
     }
 
-    FreeDataRun(CombinedListRuns);
-    FreeDataRun(ListRuns);
     *TargetAttribute = Attribute;
     *MappingUpdate = Update;
     if (ResultOwner)
@@ -3148,8 +2855,6 @@ FileRecord::ReplaceNonResidentMappingPairs(
     return STATUS_SUCCESS;
 
 Failure:
-    FreeDataRun(CombinedListRuns);
-    FreeDataRun(ListRuns);
     FreeDataRun(Segment);
     if (Update)
     {
@@ -3170,8 +2875,6 @@ FileRecord::CommitNonResidentMappingUpdate(
     PFileRecord AttributeOwner;
     PFileRecord CacheRecordToKeep;
     PAttribute ListAttribute;
-    LARGE_INTEGER ListOffset = {};
-    ULONG WrittenLength;
     BOOLEAN SupersededRemoved = FALSE;
     NTSTATUS Status;
 
@@ -3194,13 +2897,8 @@ FileRecord::CommitNonResidentMappingUpdate(
         NULL,
         NULL);
     if (!ListAttribute ||
-        !ListAttribute->IsNonResident ||
-        ListAttribute->Flags != 0 ||
-        ListAttribute->NonResident.FirstVCN != 0 ||
-        ListAttribute->NonResident.AllocatedSize <
-            Update->NewListLength ||
-        ListAttribute->NonResident.AllocatedSize <
-            Update->OldListLength)
+        GetAttributeDataSize(ListAttribute) !=
+            Update->NewListLength)
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
@@ -3219,10 +2917,6 @@ FileRecord::CommitNonResidentMappingUpdate(
         if (!NT_SUCCESS(Status))
             return Status;
         SupersededRemoved = TRUE;
-        ListAttribute = BaseRecord->FindAttributeInRecord(
-            TypeAttributeList, NULL, NULL);
-        if (!ListAttribute)
-            return STATUS_FILE_CORRUPT_ERROR;
     }
 
     /*
@@ -3240,37 +2934,8 @@ FileRecord::CommitNonResidentMappingUpdate(
             return Status;
     }
 
-    WrittenLength = Update->NewListLength;
-    Update->ListWriteAttempted = TRUE;
-    Status = BaseRecord->WriteFileData(
-        TypeAttributeList,
-        NULL,
-        Update->NewList,
-        &WrittenLength,
-        &ListOffset);
-    if (!NT_SUCCESS(Status) ||
-        WrittenLength != Update->NewListLength)
-    {
-        return NT_SUCCESS(Status)
-            ? STATUS_END_OF_FILE
-            : Status;
-    }
-    ListAttribute = BaseRecord->
-        FindAttributeInRecord(
-        TypeAttributeList,
-        NULL,
-        NULL);
-    if (!ListAttribute ||
-        !ListAttribute->IsNonResident ||
-        ListAttribute->NonResident.AllocatedSize <
-            Update->NewListLength)
-    {
-        return STATUS_FILE_CORRUPT_ERROR;
-    }
-    ListAttribute->NonResident.DataSize =
-        Update->NewListLength;
-    ListAttribute->NonResident.InitalizedDataSize =
-        Update->NewListLength;
+    /* The new list and every record that it names are on the disk. */
+    Update->BaseWriteAttempted = TRUE;
     Status = BaseRecord->DiskVolume->MFT->
         WriteFileRecordToMFT(BaseRecord);
     if (!NT_SUCCESS(Status))
@@ -3433,17 +3098,8 @@ FileRecord::CommitNonResidentMappingUpdate(
     {
         delete AttributeOwner;
     }
-    if (Update->SupersededListRuns)
-    {
-        (void)BaseRecord->DiskVolume->
-            ReleaseClusters(
-                Update->SupersededListRuns);
-    }
-    FreeDataRun(Update->SupersededListRuns);
-    FreeDataRun(Update->AddedListRuns);
     delete[] Update->Name;
     delete[] Update->NewList;
-    delete[] Update->OldList;
     delete[] Update->OwnerRecordBackup;
     delete[] Update->BaseRecordBackup;
     delete Update;
@@ -3516,64 +3172,25 @@ FileRecord::AbortNonResidentMappingUpdate(
         BaseRecord->AttributeListLength = 0;
     }
 
-    if (Update->ListWriteAttempted &&
-        BaseRecord &&
-        Update->OldList &&
-        Update->OldListLength != 0)
+    if (BaseRecord)
     {
-        LARGE_INTEGER ListOffset = {};
-        ULONG WrittenLength =
-            Update->OldListLength;
-        NTSTATUS RestoreStatus =
-            BaseRecord->WriteFileData(
-                TypeAttributeList,
-                NULL,
-                Update->OldList,
-                &WrittenLength,
-                &ListOffset);
-
-        if (NT_SUCCESS(RestoreStatus) &&
-            WrittenLength ==
-                Update->OldListLength)
+        if (Update->BaseWriteAttempted)
         {
-            PAttribute ListAttribute =
-                BaseRecord->
-                    FindAttributeInRecord(
-                    TypeAttributeList,
-                    NULL,
-                    NULL);
-            if (ListAttribute &&
-                ListAttribute->IsNonResident)
+            NTSTATUS RestoreStatus =
+                BaseRecord->DiskVolume->MFT->
+                    WriteFileRecordToMFT(
+                        BaseRecord);
+
+            if (!NT_SUCCESS(RestoreStatus))
             {
-                ListAttribute->
-                    NonResident.DataSize =
-                        Update->
-                            OldListLength;
-                ListAttribute->
-                    NonResident.
-                        InitalizedDataSize =
-                            Update->
-                                OldListLength;
-                RestoreStatus =
-                    BaseRecord->DiskVolume->MFT->
-                        WriteFileRecordToMFT(
-                            BaseRecord);
-            }
-            else
-            {
-                RestoreStatus =
-                    STATUS_FILE_CORRUPT_ERROR;
+                MetadataRestored = FALSE;
+                if (NT_SUCCESS(FirstFailure))
+                    FirstFailure = RestoreStatus;
             }
         }
-        if (!NT_SUCCESS(RestoreStatus) ||
-            WrittenLength !=
-                Update->OldListLength)
+        else
         {
-            MetadataRestored = FALSE;
-            if (NT_SUCCESS(FirstFailure))
-                FirstFailure = NT_SUCCESS(RestoreStatus)
-                    ? STATUS_END_OF_FILE
-                    : RestoreStatus;
+            BaseRecord->SettleAttributeList(FALSE);
         }
     }
 
@@ -3617,19 +3234,8 @@ FileRecord::AbortNonResidentMappingUpdate(
         delete Update->OldExtents;
         Update->OldExtents = Next;
     }
-    if (MetadataRestored &&
-        Update->AddedListRuns &&
-        BaseRecord)
-    {
-        (void)BaseRecord->DiskVolume->
-            ReleaseClusters(
-                Update->AddedListRuns);
-    }
-    FreeDataRun(Update->AddedListRuns);
-    FreeDataRun(Update->SupersededListRuns);
     delete[] Update->Name;
     delete[] Update->NewList;
-    delete[] Update->OldList;
     delete[] Update->OwnerRecordBackup;
     delete[] Update->BaseRecordBackup;
     delete Update;
@@ -4052,7 +3658,10 @@ FileRecord::ResizeResidentData(_In_ PAttribute TargetAttribute,
               NewAttributeLength;
     TailLength = (ULONG)((Data + OldActualSize) - OldTail);
     if (NewTail != OldTail)
+    {
         RtlMoveMemory(NewTail, OldTail, TailLength);
+        ClearMovedDataRuns();
+    }
 
     TargetAttribute->Length = NewAttributeLength;
     TargetAttribute->Resident.DataLength = NewDataLength;

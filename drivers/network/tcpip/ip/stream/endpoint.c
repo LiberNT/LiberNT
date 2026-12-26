@@ -148,6 +148,10 @@ DeleteEndpoint(PVOID Object)
     ASSERT(!Connection->AddressFile);
     ASSERT(IsListEmpty(&Connection->PacketQueue));
     ASSERT(IsListEmpty(&Connection->WfpInjectQueue));
+    ASSERT(!Connection->WfpLingering);
+    ASSERT(!Connection->WfpReceiveFinHeld);
+    ASSERT(!Connection->WfpSendFinHeld);
+    ASSERT(!Connection->WfpSendFinQueued);
     ASSERT(IsListEmpty(&Connection->PendingAccepts));
     ASSERT(IsListEmpty(&Connection->ListenRequest));
     ASSERT(IsListEmpty(&Connection->ConnectRequest));
@@ -333,8 +337,6 @@ TCPCleanup(PCONNECTION_ENDPOINT Connection)
 NTSTATUS
 TCPClose(PCONNECTION_ENDPOINT Connection)
 {
-    PTCP_PCB Pcb;
-
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     LOCK_TCPIP_CORE();
     CancelListens(Connection);
@@ -343,21 +345,13 @@ TCPClose(PCONNECTION_ENDPOINT Connection)
     {
         Connection->Closing = TRUE;
         StreamRejectPending(Connection);
-        Pcb = Connection->SocketContext;
-        Connection->SocketContext = NULL;
-        if (Pcb)
-        {
-            StreamDetach(Pcb);
-            if (tcp_close(Pcb) != ERR_OK)
-                tcp_abort(Pcb);
-        }
         StreamClearInput(Connection);
         StreamFlush(&Connection->ListenRequest, STATUS_CANCELLED);
         StreamFlush(&Connection->ConnectRequest, STATUS_CANCELLED);
         StreamFlush(&Connection->SendRequest, STATUS_CANCELLED);
         StreamFlush(&Connection->ReceiveRequest, STATUS_CANCELLED);
         StreamFlush(&Connection->ShutdownRequest, STATUS_CANCELLED);
-        LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
+        StreamCloseSocket(Connection);
         UnlinkAddress(Connection);
         DereferenceObject(Connection);
     }

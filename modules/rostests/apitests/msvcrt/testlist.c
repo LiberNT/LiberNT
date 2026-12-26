@@ -177,6 +177,7 @@ extern void func_fabs(void);
 extern void func_floor(void);
 extern void func_fmod(void);
 extern void func_fpcontrol(void);
+extern void func_fpcontrol_native(void);
 extern void func_frexp(void);
 extern void func_log(void);
 extern void func_log10(void);
@@ -218,6 +219,7 @@ extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_ProcessHeap(void);
+extern void func_AlignedSize(void);
 extern void func_splitpath(void);
 extern void func_StartupHostCheck(void);
 
@@ -423,6 +425,7 @@ const struct test winetest_testlist[] =
     { "libm_sse2_precise", func_libm_sse2_precise },
 #elif defined(_M_AMD64)
     { "fpcontrol", func_fpcontrol },  // x86 / arm need fixing
+    { "fpcontrol_native", func_fpcontrol_native },
 #elif defined(_M_ARM)
     { "__rt_div", func___rt_div },
     { "__fto64", func___fto64 },
@@ -436,6 +439,7 @@ const struct test winetest_testlist[] =
     { "ieee", func_ieee },
     { "popen", func_popen },
     { "ProcessHeap", func_ProcessHeap },
+    { "AlignedSize", func_AlignedSize },
     { "splitpath", func_splitpath },
     { "StartupHostCheck", func_StartupHostCheck },
     { "_mbstrnlen", func__mbstrnlen },

@@ -60,7 +60,6 @@ TCPFinEventHandler(PVOID Context, err_t Error)
         else
             Connection->ReceiveShutdownStatus = Status;
     }
-    LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
     StreamFlush(&Connection->ConnectRequest, ConnectStatus);
     StreamFlush(&Connection->SendRequest, Status);
     StreamFlush(&Connection->ShutdownRequest, Error == ERR_CLSD ? STATUS_SUCCESS : Status);

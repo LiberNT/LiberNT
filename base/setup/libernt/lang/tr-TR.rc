@@ -490,6 +490,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT Update"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT looks for a newer version."
     IDS_UPDATE_CHECKING "Checking for updates..."
+    IDS_UPDATE_UNKNOWNBUILD "Yüklü derlemenin numarası bilinmediği için LiberNT güncelleştirmeleri denetleyemiyor."
     IDS_UPDATE_UPTODATE "LiberNT is up to date (build %lu)."
     IDS_UPDATE_CHECKFAILED "LiberNT could not check for updates (error 0x%08lx). Check the network connection and try again later."
     IDS_UPDATE_TITLE "A LiberNT update is available"

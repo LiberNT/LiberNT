@@ -163,6 +163,30 @@ if(OpenSSL_FOUND)
     add_test(NAME tcpip.mptcp COMMAND tcpip_mptcp)
 endif()
 
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/precomp.h" CONTENT "")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/lwipopts.h" CONTENT
+    "${timers}\n#include <stddef.h>\nvoid *WfpTestMalloc(size_t);\n#define mem_clib_malloc WfpTestMalloc\n")
+foreach(test held_receive held_send input_drop)
+    string(REPLACE "_" "-" source ${test})
+    add_executable(tcpip_${test} ${source}.c
+        "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
+        "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+    target_include_directories(tcpip_${test} PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/wfp" "${tcpip}/ip/stream" "${tcpip}/ip/lwip_glue"
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+    target_compile_definitions(tcpip_${test} PRIVATE
+        __LIBERNT__=1 NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+        MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0
+        LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
+    target_compile_features(tcpip_${test} PRIVATE c_std_11)
+    target_compile_options(tcpip_${test} PRIVATE -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(tcpip_${test} PRIVATE -fsanitize=address,undefined)
+    add_test(NAME tcpip.${test} COMMAND tcpip_${test})
+endforeach()
+target_sources(tcpip_input_drop PRIVATE "${core}/tcp_in.c")
+target_compile_definitions(tcpip_input_drop PRIVATE
+    REAL_TCP_INPUT=1 CHECKSUM_CHECK_TCP=0 LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)")
+
 set(stats "${CMAKE_CURRENT_BINARY_DIR}/interface-stats.h")
 host_extract("${stats}" SOURCE "${tcpip}/include/ip.h"
     BLOCKS "typedef struct _SEND_RECV_STATS" "} SEND_RECV_STATS")

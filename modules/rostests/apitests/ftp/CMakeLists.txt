@@ -1,4 +1,4 @@
-add_executable(ftp_apitest CaseMapping.c Confirmation.c FtpProc.c GetItOwnership.c LongInput.c testlist.c)
+add_executable(ftp_apitest CaseMapping.c Confirmation.c FtpProc.c GetItOwnership.c LongInput.c ServerReply.c testlist.c)
 target_include_directories(ftp_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/network/ftp)
 set_module_type(ftp_apitest win32cui)
 target_link_libraries(ftp_apitest ${PSEH_LIB})

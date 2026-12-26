@@ -227,7 +227,7 @@ RETURN_CODE WCMD_output_asis(const WCHAR *message);
 RETURN_CODE WCMD_output_flush(void);
 RETURN_CODE WCMD_output_asis_stderr(const WCHAR *message);
 RETURN_CODE WCMD_pause(void);
-RETURN_CODE WCMD_popd(void);
+RETURN_CODE WCMD_popd(const WCHAR *args);
 void WCMD_print_error (void);
 RETURN_CODE WCMD_pushd(const WCHAR *args);
 RETURN_CODE WCMD_remove_dir(WCHAR *command);

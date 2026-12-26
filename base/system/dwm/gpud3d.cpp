@@ -306,6 +306,7 @@ struct Compositor
     StableWindow StableWindows[DWM_MAX_WINDOWS];
     AnimSnapshot AnimSnapshots[16];
     BOOL CapturingSnapshot;
+    RECT ReadScene;
     LayerFrame Layers[4];
     ULONG LayerDepth;
     FLOAT VisualHostBounds[4];
@@ -2505,6 +2506,22 @@ BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Part = N
     return Target;
 }
 
+void ComposedFrameBorders(const DWM_WIN *Window, RECT *Borders)
+{
+    LONG RightMargin = max(0L, Window->cx - Window->ClientX - Window->ClientWidth);
+    LONG BottomMargin = max(0L, Window->cy - Window->ClientY - Window->ClientHeight);
+
+    Borders->top = (Window->ChromeFlags & (DWM_CHROME_DWM_CAPTION | DWM_CHROME_HAS_CAPTION)) ==
+                       (DWM_CHROME_DWM_CAPTION | DWM_CHROME_HAS_CAPTION)
+                       ? (Window->CaptionHeight > 0 ? Window->CaptionHeight : Window->ClientY)
+                       : 0;
+    Borders->left = Window->FrameBorderX > 0
+                        ? min(Window->FrameBorderX, max(0L, Window->ClientX))
+                        : max(0L, Window->ClientX);
+    Borders->right = min(Window->FrameBorderX > 0 ? Window->FrameBorderX : Borders->left, RightMargin);
+    Borders->bottom = min(Window->FrameBorderY > 0 ? Window->FrameBorderY : Borders->left, BottomMargin);
+}
+
 BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG OriginX, LONG OriginY,
                  Texture *Prepared = NULL, const RECT *Limit = NULL)
 {
@@ -2527,29 +2544,17 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
      * Menu bars [CaptionHeight..ClientY) and scrollbars inside the frame are preserved. */
     if (!Client && (Window->ChromeFlags & DWM_CHROME_DWM_FRAME) != 0)
     {
-        LONGLONG CapH = (Window->ChromeFlags & (DWM_CHROME_DWM_CAPTION | DWM_CHROME_HAS_CAPTION)) ==
-                            (DWM_CHROME_DWM_CAPTION | DWM_CHROME_HAS_CAPTION)
-                            ? (Window->CaptionHeight > 0 ? Window->CaptionHeight : Window->ClientY)
-                            : 0;
-        LONGLONG RightMargin = max(0L, Window->cx - Window->ClientX - Window->ClientWidth);
-        LONGLONG BottomMargin = max(0L, Window->cy - Window->ClientY - Window->ClientHeight);
-        LONGLONG BorderL = Window->FrameBorderX > 0
-                               ? min(Window->FrameBorderX, max(0L, Window->ClientX))
-                               : max(0L, Window->ClientX);
-        LONGLONG BorderR = Window->FrameBorderX > 0
-                               ? min(Window->FrameBorderX, RightMargin)
-                               : min(RightMargin, BorderL);
-        LONGLONG BorderB = Window->FrameBorderY > 0
-                               ? min(Window->FrameBorderY, BottomMargin)
-                               : min(BottomMargin, BorderL);
-        if (CapH > 0)
-            Bounds.top = max(Bounds.top, (LONG)(Geometry.Top + CapH));
-        if (BorderL > 0)
-            Bounds.left = max(Bounds.left, (LONG)(Geometry.Left + BorderL));
-        if (BorderR > 0)
-            Bounds.right = min(Bounds.right, (LONG)(Geometry.Left + Geometry.Width - BorderR));
-        if (BorderB > 0)
-            Bounds.bottom = min(Bounds.bottom, (LONG)(Geometry.Top + Geometry.Height - BorderB));
+        RECT Borders;
+
+        ComposedFrameBorders(Window, &Borders);
+        if (Borders.top > 0)
+            Bounds.top = max(Bounds.top, (LONG)(Geometry.Top + Borders.top));
+        if (Borders.left > 0)
+            Bounds.left = max(Bounds.left, (LONG)(Geometry.Left + Borders.left));
+        if (Borders.right > 0)
+            Bounds.right = min(Bounds.right, (LONG)(Geometry.Left + Geometry.Width - Borders.right));
+        if (Borders.bottom > 0)
+            Bounds.bottom = min(Bounds.bottom, (LONG)(Geometry.Top + Geometry.Height - Borders.bottom));
         if (Bounds.left >= Bounds.right || Bounds.top >= Bounds.bottom || !DrawIntersects(Bounds))
             return TRUE;
     }
@@ -4170,7 +4175,8 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
-                       Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE)
+                       Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
+                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -4227,8 +4233,29 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     LONG OrgY = Flat.y;
 
     if (ChromeOnly)
-        Flat.BackdropRegion = 0;
-    BOOL Ok = ChromeOnly || DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
+    {
+        if (Flat.ChromeFlags & DWM_CHROME_DWM_CAPTION)
+        {
+            RECT Borders;
+
+            ComposedFrameBorders(Window, &Borders);
+            Flat.ChromeFlags |= DWM_CHROME_NO_REDIRECTION;
+            Flat.ClientX = Borders.left;
+            Flat.ClientY = Borders.top;
+            Flat.ClientWidth = max(0L, Window->cx - Borders.left - Borders.right);
+            Flat.ClientHeight = max(0L, Window->cy - Borders.top - Borders.bottom);
+            if (Flat.BackdropRegion != 0)
+                Flat.BackdropRegion = DWM_BACKDROP_REGION_NONCLIENT;
+        }
+        else
+        {
+            Flat.BackdropRegion = 0;
+        }
+        SetRect(&State.ReadScene, SceneX - OrgX, SceneY - OrgY, SceneX - OrgX + SavedWidth, SceneY - OrgY + SavedHeight);
+    }
+    BOOL Ok = ChromeOnly ? ReadClient == NULL || DrawLayer(Window, NULL, TRUE, OrgX, OrgY, ReadClient) : TRUE;
+    if (Ok)
+        Ok = DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
     if (Ok && !ChromeOnly)
     {
         if (UseExistingSurfacesOnly)
@@ -4273,11 +4300,12 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     State.OccluderActive = SavedOccluder;
     State.BlurOwnerValid = SavedBlurOwner;
     State.CapturingSnapshot = SavedCapturing;
+    SetRectEmpty(&State.ReadScene);
     return Ok;
 }
 
-void
-DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request)
+BOOL
+DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClient, LONG OriginX, LONG OriginY)
 {
     DWM_CHROME_COPY Copy = {};
     D3D11_TEXTURE2D_DESC Desc;
@@ -4286,10 +4314,22 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request)
     Texture Image = {};
 
     Copy.Request = Request;
-    if (Window && (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION) && State.Active && FinishGpuReads())
+    if (Window && (ReadClient || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
+        MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
+        BOOL KeptPending = State.PixelsPending;
+
+        State.PixelsPending = FALSE;
+        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
+        BOOL Late = State.PixelsPending;
+        State.PixelsPending = KeptPending;
+        if (ReadClient && Client == NULL)
+            *Missed = KeptMissed;
+        if (Late)
+            return FALSE;
         State.NextConstants = State.ConstantsHead;
-        if (FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE))
+        if ((!ReadClient || Client != NULL) &&
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;
@@ -4314,6 +4354,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request)
         State.Context->Unmap(Staging, 0);
     Release(Staging);
     Image.Reset();
+    return TRUE;
 }
 
 static void
@@ -5100,6 +5141,35 @@ BOOL
 DwmGpuInternalCapturingSnapshot(void)
 {
     return State.CapturingSnapshot;
+}
+
+BOOL
+DwmGpuInternalReadScene(RECT *Scene)
+{
+    *Scene = State.ReadScene;
+    return !IsRectEmpty(Scene);
+}
+
+BOOL
+DwmGpuInternalShownBackdrop(ULONG SurfaceId, DwmGpuBlurResult *Out)
+{
+    const BlurTarget *Shown = NULL;
+
+    for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
+    {
+        const BlurTarget *Target = &State.Blurs[Index];
+
+        if (Target->Valid && Target->Owner.SurfaceId == SurfaceId && Target->Result.View != NULL &&
+            (Shown == NULL || Target->LastUse > Shown->LastUse))
+            Shown = Target;
+    }
+    if (Shown == NULL)
+        return FALSE;
+    Out->Texture = &Shown->Result;
+    Out->Bounds = Shown->Bounds;
+    Out->Width = Shown->Width;
+    Out->Height = Shown->Height;
+    return TRUE;
 }
 
 LONG

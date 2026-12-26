@@ -175,6 +175,9 @@ HID_MOUSE.DeviceDesc = "HID 滑鼠"
 *PNP0F12.DeviceDesc = "Logitech PS/2 風格滑鼠"
 *PNP0F01.DeviceDesc = "Microsoft 序列滑鼠"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 風格滑鼠"
+ReactOS = "LiberNT 專案"
+LogMfg = "Logitech"
+LocationOverride = "插入 PS/2 滑鼠連接埠"
 
 [Strings.0405]
 MouseClassName = "Myši a jiná polohovací zařízení"
@@ -403,6 +406,10 @@ HID_MOUSE.DeviceDesc = "HID 鼠标"
 *PNP0F12.DeviceDesc = "Logitech PS/2 风格鼠标"
 *PNP0F01.DeviceDesc = "Microsoft 串口鼠标"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 风格鼠标"
+ReactOS = "LiberNT 项目"
+LogMfg = "Logitech"
+LocationOverride = "插入 PS/2 鼠标端口"
+*IBM3780.DeviceDesc = "IBM PS/2 Trackpoint 指点杆"
 
 [Strings.0816]
 MouseClassName = "Ratos e outros dispositivos apontadores"

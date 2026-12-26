@@ -14,6 +14,7 @@
 #define ERR_ABRT (-13)
 #define ERR_CLSD (-15)
 #define ERR_MEM (-1)
+#define ERR_INPROGRESS (-5)
 #define TCP_WRITE_FLAG_COPY 1
 #define min(x, y) ((x) < (y) ? (x) : (y))
 #define ExAllocatePoolWithTag(p, n, t) malloc(n)
@@ -24,14 +25,14 @@
 #define WFP_SHIM_STREAM_ABORT 2
 #define WFP_SHIM_STREAM_DISCONNECT 4
 #define tcp_sndbuf(p) ((p)->Space)
-#define tcp_shutdown(p, r, w) ERR_OK
+#define tcp_shutdown(p, r, w) (++Fins, ERR_OK)
 #define tcp_arg(p, v) ((void)(p))
 #define tcp_output(p) ((void)(p))
 #define TCPTranslateError(e) (e)
 #define tcp_write(p, data, n, flags) ((p)->Space -= (n), ERR_OK)
 #define tcpip_callback(f, c) (++BlockingPosts, ERR_MEM)
 
-static unsigned BlockingPosts, Attempts, Completions, Aborts, SendEvents;
+static unsigned Fins, BlockingPosts, Attempts, Completions, Aborts, SendEvents;
 static void *InjectionContext;
 
 static err_t tcpip_try_callback(void (*Callback)(PVOID), PVOID Context)
@@ -51,16 +52,28 @@ void LibTCPWfpInjectCallback(PVOID Context)
     ASSERT(Context == InjectionContext);
 }
 
-void TCPFinEventHandler(PVOID Context, err_t Error)
+BOOLEAN LibTCPWfpDetachEnded(PCONNECTION_ENDPOINT Socket, PTCP_PCB Pcb)
+{
+    ASSERT(Socket->SocketContext == Pcb && !Socket->WfpReceiveFinHeld);
+    return FALSE;
+}
+
+void LibTCPRetrySend(PTCP_PCB Pcb)
+{
+    ASSERT(FALSE);
+}
+
+void LibTCPWfpEndConnection(PCONNECTION_ENDPOINT Context, err_t Error)
 {
     ASSERT(Context && Error == ERR_CLSD);
 }
 
-void TCPSendEventHandler(PVOID Context, u16_t Space)
+err_t TCPSendEventHandler(PVOID Context, u16_t Space)
 {
     ASSERT(Context);
     UNREFERENCED_PARAMETER(Space);
     ++SendEvents;
+    return ERR_OK;
 }
 
 void StreamAbort(PCONNECTION_ENDPOINT Socket, PTCP_PCB Pcb, NTSTATUS Status)
@@ -113,5 +126,24 @@ int main(void)
     ASSERT(Result == ERR_ABRT);
     ASSERT(!Blocked && Attempts == 1);
     ASSERT(IsListEmpty(&Socket.WfpInjectQueue));
+    /* A permitted FIN must follow the last queued injection, even when
+     * only the timer can resume the send. */
+    Socket.SocketContext = &Pcb;
+    Socket.SendShutdown = Socket.WfpSendFinHeld = Socket.WfpSendFinQueued = TRUE;
+    Request = calloc(1, sizeof(*Request));
+    ASSERT(Request);
+    Request->Flags = WFP_SHIM_STREAM_SEND;
+    Request->Data = &Payload;
+    Request->Length = 1;
+    Request->Complete = OnComplete;
+    Request->Context = &Completions;
+    InsertTailList(&Socket.WfpInjectQueue, &Request->Link);
+    Result = StreamPoll(&Socket, &Pcb);
+    ASSERT(Result == ERR_OK && Fins == 0 && Completions == 1);
+    Pcb.Space = 1;
+    Result = StreamPoll(&Socket, &Pcb);
+    ASSERT(Result == ERR_OK && Fins == 1 && Completions == 2);
+    ASSERT(!Socket.WfpSendFinQueued && !Socket.WfpSendFinHeld);
+    ASSERT(Socket.SocketContext == &Pcb && IsListEmpty(&Socket.WfpInjectQueue));
     return 0;
 }

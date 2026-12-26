@@ -7,6 +7,8 @@
 
 #include "precomp.h"
 #include "stream.h"
+#include "../lwip_glue/wfpreceive.h"
+#include "../lwip_glue/wfpsend.h"
 
 void
 LibTCPWfpCompleteInjection(PTCP_WFP_INJECTION Injection, NTSTATUS Status)
@@ -43,6 +45,7 @@ LibTCPWfpFinishSendDisconnect(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, PTC
     ASSERT(Connection->SocketContext == pcb);
 
     ASSERT(!Connection->WfpSendFinHeld || Connection->SendShutdown);
+    ASSERT(Injection || Connection->WfpSendFinQueued);
 
     if (Connection->SendShutdown && !Connection->WfpSendFinHeld)
     {
@@ -53,21 +56,27 @@ LibTCPWfpFinishSendDisconnect(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, PTC
     Error = tcp_shutdown(pcb, FALSE, TRUE);
     if (Error != ERR_OK)
     {
-        LibTCPWfpCompleteInjection(Injection, TCPTranslateError(Error));
+        if (Injection)
+            LibTCPWfpCompleteInjection(Injection, TCPTranslateError(Error));
+        else
+            LibTCPRetrySend(pcb);
         return TRUE;
     }
 
     Connection->SendShutdown = TRUE;
     Connection->WfpSendFinHeld = FALSE;
-    LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
+    Connection->WfpSendFinQueued = FALSE;
+    if (Injection)
+        LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
+    if (LibTCPWfpDetachEnded(Connection, pcb))
+        return FALSE;
     if (!Connection->ReceiveShutdown)
         return TRUE;
 
     /* The PCB is not ours anymore */
     Connection->SocketContext = NULL;
     tcp_arg(pcb, NULL);
-    LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
-    TCPFinEventHandler(Connection, ERR_CLSD);
+    LibTCPWfpEndConnection(Connection, ERR_CLSD);
     return FALSE;
 }
 
@@ -102,7 +111,10 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
 
             Error = tcp_write(pcb, Injection->Data + Injection->Offset, Chunk, TCP_WRITE_FLAG_COPY);
             if (Error == ERR_MEM)
+            {
+                LibTCPRetrySend(pcb);
                 break;
+            }
             if (Error != ERR_OK)
             {
                 RemoveEntryList(&Injection->Link);
@@ -135,7 +147,13 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
     if (Wrote && pcb != NULL)
         tcp_output(pcb);
 
-    return pcb != NULL && IsListEmpty(&Connection->WfpInjectQueue) ? ERR_OK : ERR_MEM;
+    if (!pcb)
+        return ERR_CLSD;
+    if (!IsListEmpty(&Connection->WfpInjectQueue))
+        return ERR_INPROGRESS;
+    if (Connection->WfpSendFinQueued && !LibTCPWfpFinishSendDisconnect(Connection, pcb, NULL))
+        return ERR_CLSD;
+    return ERR_OK;
 }
 
 NTSTATUS
@@ -181,12 +199,14 @@ StreamPoll(PVOID Context, PTCP_PCB Pcb)
     PCONNECTION_ENDPOINT Connection = Context;
     err_t Result;
 
+    ASSERT(LibTCPCoreHeld());
     if (!Connection)
         return ERR_OK;
+    ASSERT(Connection->SocketContext == Pcb);
     Result = LibTCPWfpDrainInjections(Connection);
     if (Result == ERR_ABRT)
         return ERR_ABRT;
     if (Result == ERR_OK)
-        TCPSendEventHandler(Connection, tcp_sndbuf(Pcb));
+        return TCPSendEventHandler(Connection, tcp_sndbuf(Pcb));
     return ERR_OK;
 }

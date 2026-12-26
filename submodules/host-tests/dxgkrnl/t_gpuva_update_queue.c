@@ -51,23 +51,36 @@ static ULONG64 ReachDuringApplyId;
 static ULONG ReachDuringApplyWait = MAXULONG;
 static UINT64 ReachDuringApplyValue;
 
+static LIST_ENTRY TrackedUpdates;
+
 static VOID RunWorkItems(VOID);
 
 NTSTATUS
-DxgkGpuVaValidateUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations, UINT NumOperations)
+DxgkGpuVaTrackUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
 {
     HOST_CHECK(Adapter == (PDXGKRNL_ADAPTER)TestAdapter);
     HOST_CHECK(Process == (PDXGKRNL_PROCESS)TestProcessRecord);
-    HOST_CHECK(Operations != NULL && NumOperations != 0);
+    HOST_CHECK(Pending->Operations != NULL && Pending->NumOperations != 0 && IsListEmpty(&Pending->Link));
+    InsertTailList(&TrackedUpdates, &Pending->Link);
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-DxgkGpuVaApplyUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations, UINT NumOperations)
+VOID
+DxgkGpuVaForgetUpdate(PDXGKRNL_PROCESS Process, PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
 {
+    HOST_CHECK(Process == (PDXGKRNL_PROCESS)TestProcessRecord);
+    RemoveEntryList(&Pending->Link);
+    InitializeListHead(&Pending->Link);
+}
+
+NTSTATUS
+DxgkGpuVaApplyUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
+{
+    CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations = Pending->Operations;
+
     HOST_CHECK(Adapter == (PDXGKRNL_ADAPTER)TestAdapter);
     HOST_CHECK(Process == (PDXGKRNL_PROCESS)TestProcessRecord);
-    HOST_CHECK(NumOperations != 0);
+    HOST_CHECK(Pending->NumOperations != 0 && !IsListEmpty(&Pending->Link));
     HOST_CHECK_MSG(Attached != 0, "the update runs outside the program's address space");
     if (AppliedCount < TEST_MAX_LOG)
         Applied[AppliedCount++] = Operations[0].Map.BaseAddress;
@@ -315,6 +328,7 @@ main(void)
     ContextA.Device = &TestDevice;
     ContextB.Device = &TestDevice;
     DxgkGpuVaUpdateQueueInitialize(&TestDevice.GpuVaUpdateQueue);
+    InitializeListHead(&TrackedUpdates);
 
     FenceCurrent = 0;
     Status = Submit(&ContextA, TEST_FENCE, 1, FALSE, 0x1000000, 1);
@@ -401,5 +415,6 @@ main(void)
     HOST_CHECK_MSG(FenceRefs == 0, "%d fence references left", FenceRefs);
     HOST_CHECK_MSG(DeviceRefs == 0 && ProcessRefs == 0, "references left: device %d process %d", DeviceRefs, ProcessRefs);
     HOST_CHECK(Attached == 0);
+    HOST_CHECK_MSG(IsListEmpty(&TrackedUpdates), "a finished update is still tracked");
     return HOST_CHECK_DONE();
 }

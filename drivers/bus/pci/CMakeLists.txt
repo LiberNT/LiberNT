@@ -11,6 +11,7 @@ list(APPEND SOURCE
     pci.c
     pciids.c
     pdo.c
+    pdopower.c
     pci.h)
 
 add_library(pci MODULE ${SOURCE} pci.rc)

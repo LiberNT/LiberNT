@@ -47,12 +47,6 @@ static void StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status)
         RemoveHeadList(Queue);
 }
 
-static void LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status)
-{
-    HOST_CHECK(Connection->Locked);
-    HOST_CHECK(Status == STATUS_CONNECTION_ABORTED);
-}
-
 static void TCPRecvEventHandler(void *Context)
 {
     PCONNECTION_ENDPOINT Connection = Context;

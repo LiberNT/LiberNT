@@ -10,6 +10,8 @@
 #include <lwip/tcpip.h>
 #include <lwip/priv/tcp_priv.h>
 
+struct pbuf;
+
 typedef struct _STREAM_REQUEST
 {
     LIST_ENTRY Link;
@@ -52,6 +54,13 @@ VOID StreamFinish(PSTREAM_REQUEST Request, NTSTATUS Status, ULONG Count);
 VOID StreamCancelListens(PCONNECTION_ENDPOINT Listener, PCONNECTION_ENDPOINT Target);
 VOID StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status);
 VOID StreamClearInput(PCONNECTION_ENDPOINT Connection);
+VOID LibTCPConfirmPath(PTCP_PCB Pcb);
+err_t StreamSent(PVOID Context, PTCP_PCB Pcb, u16_t Acknowledged);
+err_t StreamReceive(PVOID Context, PTCP_PCB Pcb, struct pbuf *Buffer, err_t Error);
+NTSTATUS WriteStream(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, ULONG Flags, PULONG Count);
+NTSTATUS HalfClose(PCONNECTION_ENDPOINT Connection);
+VOID StreamCloseSocket(PCONNECTION_ENDPOINT Connection);
+VOID StreamError(PVOID Context, err_t Error);
 VOID StreamDetach(PTCP_PCB Pcb);
 ULONG StreamMibState(PTCP_PCB Pcb);
 VOID StreamAttach(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb);
@@ -62,7 +71,7 @@ VOID StreamPeerFin(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb);
 err_t StreamConnected(PVOID Context, PTCP_PCB Pcb, err_t Error);
 err_t StreamAccepted(PVOID Context, PTCP_PCB Pcb, err_t Error);
 VOID StreamSyncMtu(PTCP_PCB Pcb);
-VOID StreamRelease(PCONNECTION_ENDPOINT Connection);
+NTSTATUS StreamRelease(PCONNECTION_ENDPOINT Connection);
 VOID TCPRecvEventHandler(PVOID Context);
-VOID TCPSendEventHandler(PVOID Context, u16_t Space);
+err_t TCPSendEventHandler(PVOID Context, u16_t Space);
 VOID TCPFinEventHandler(PVOID Context, err_t Error);

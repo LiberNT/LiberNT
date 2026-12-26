@@ -1318,6 +1318,9 @@ TEST="測試"
 
 ;------------------------------------------------------------------------
 ; LANG_TURKISH SUBLANG_DEFAULT
+MSCFILE = "管理主控台文件"
+WMZFILE = "壓縮的增強型中繼檔"
+WSFFILE = "Windows 指令碼檔案"
 [Strings.041F]
 ;; In shell32.dll
 CPLFILE_OPENWITH="Denetim Masası'yla Aç"
@@ -1462,7 +1465,7 @@ MP4FILE="MP4 视频"
 
 ;; Misc file types without friendly (localized in .dll resources) name
 CSSFILE="层叠样式表文档"
-SCFFILE="LiberNT Explorer Command"
+SCFFILE = "LiberNT 资源管理器命令"
 ;WMZFILE="Compressed Enhanced Metafile"
 
 ;; For .reg files, right-click menu
@@ -1474,3 +1477,6 @@ INSTALL="安装"
 TEST="测试"
 
 ; EOF
+MSCFILE = "管理控制台文档"
+WMZFILE = "压缩的增强型图元文件"
+WSFFILE = "Windows 脚本文件"

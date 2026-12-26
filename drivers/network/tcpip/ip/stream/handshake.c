@@ -53,7 +53,7 @@ MpTcpAllowPath(PTCP_PCB Owner, PTCP_PCB Child)
 
     ASSERT(LibTCPCoreHeld());
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    if (!Connection || Owner->errf != TCPFinEventHandler)
+    if (!Connection || Owner->errf != StreamError)
         return FALSE;
     LibIPAddressFromLwip(&Child->local_ip, &Local);
     LibIPAddressFromLwip(&Child->remote_ip, &Remote);

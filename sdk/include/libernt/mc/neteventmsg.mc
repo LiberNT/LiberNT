@@ -24,7 +24,9 @@ LanguageNames=(English=0x409:MSG00409
                Russian=0x419:MSG00419
                French=0x040c:MSG0040c
                Polish=0x415:MSG00415
-               Romanian=0x418:MSG00418)
+               Romanian=0x418:MSG00418
+               Chinese=0x804:MSG00804
+               Taiwanese=0x404:MSG00404)
 
 ;
 ; message definitions
@@ -55,6 +57,12 @@ Plik dziennika %1 jest zapełniony.
 Language=Romanian
 Fișierul de jurnalizare %1 e plin.
 .
+Language=Chinese
+%1 日志文件已满。
+.
+Language=Taiwanese
+%1 記錄檔已滿。
+.
 
 MessageId=6001
 Severity=Warning
@@ -74,6 +82,12 @@ Nie można otworzyć pliku dziennika %1.
 .
 Language=Romanian
 Fișierul de jurnalizare %1 nu poate fi deschis.
+.
+Language=Chinese
+无法打开 %1 日志文件。
+.
+Language=Taiwanese
+無法開啟 %1 記錄檔。
 .
 
 MessageId=6002
@@ -95,6 +109,12 @@ Plik dziennika "%1" jest uszkodzony i zostanie wyczyszczony.
 Language=Romanian
 Fișierul de jurnalizare %1 este corupt și va fi golit.
 .
+Language=Chinese
+%1 日志文件已损坏，将被清除。
+.
+Language=Taiwanese
+%1 記錄檔已損毀，將會清除。
+.
 
 MessageId=6003
 Severity=Warning
@@ -114,6 +134,12 @@ Nie można otworzyć pliku dziennika aplikacji. Jako domyślny plik dziennika zo
 .
 Language=Romanian
 Fișierul de jurnalizare al aplicației nu a putut fi deschis.  %1 va fi folosit ca fișier de jurnalizare implicit.
+.
+Language=Chinese
+无法打开应用程序日志文件。将使用 %1 作为默认日志文件。
+.
+Language=Taiwanese
+無法開啟應用程式記錄檔。將使用 %1 作為預設記錄檔。
 .
 
 MessageId=6004
@@ -135,6 +161,12 @@ Pakiet sterownika otrzymany z podsystemu wejścia/wyjścia jest niepoprawny. Prz
 Language=Romanian
 Un pachet al driverului primit de la subsistemul de In/Ex a fost nevalid. Datele sunt pachetul însuși.
 .
+Language=Chinese
+从 I/O 子系统接收的驱动程序数据包无效。数据即为该数据包。
+.
+Language=Taiwanese
+從 I/O 子系統收到的驅動程式封包無效。資料即為該封包。
+.
 
 MessageId=6005
 Severity=Warning
@@ -155,6 +187,12 @@ Uruchomiono usługę Dziennik zdarzeń.
 Language=Romanian
 Serviciul fișierului de jurnalizare al evenimentelor a fost pornit.
 .
+Language=Chinese
+事件日志服务已启动。
+.
+Language=Taiwanese
+事件記錄檔服務已啟動。
+.
 
 MessageId=6006
 Severity=Warning
@@ -174,6 +212,12 @@ Zatrzymano usługę Dziennik zdarzeń.
 .
 Language=Romanian
 Serviciul fișierului de jurnalizare al evenimentelor a fost oprit.
+.
+Language=Chinese
+事件日志服务已停止。
+.
+Language=Taiwanese
+事件記錄檔服務已停止。
 .
 
 MessageId=6007
@@ -204,6 +248,12 @@ Usługa Dziennik zdarzeń "%0"
 Language=Romanian
 Serviciul fișierului de jurnalizare %0
 .
+Language=Chinese
+事件日志服务 %0
+.
+Language=Taiwanese
+事件記錄檔服務 %0
+.
 
 MessageId=6008
 Severity=Warning
@@ -224,6 +274,12 @@ Poprzednie zamknięcie systemu o godzinie %1 na %2 było nieoczekiwane.
 Language=Romanian
 Închiderea anterioară a sistemului la %1 pe %2 a fost neașteptată.
 .
+Language=Chinese
+上一次在 %2 %1 进行的系统关闭是意外的。
+.
+Language=Taiwanese
+上一次於 %2 %1 的系統關機是意外的。
+.
 
 MessageId=6009
 Severity=Warning
@@ -242,6 +298,12 @@ Language=Polish
 LiberNT %1 %2 %3 %4.
 .
 Language=Romanian
+LiberNT %1 %2 %3 %4.
+.
+Language=Chinese
+LiberNT %1 %2 %3 %4.
+.
+Language=Taiwanese
 LiberNT %1 %2 %3 %4.
 .
 
@@ -264,6 +326,12 @@ Usługa %1 nie mogła skonfigurować źródła zdarzenia.
 Language=Romanian
 Serviciul %1 nu a putut configura o sursă de evenimente.
 .
+Language=Chinese
+%1 服务无法设置事件源。
+.
+Language=Taiwanese
+%1 服務無法設定事件來源。
+.
 
 MessageId=6011
 Severity=Error
@@ -284,6 +352,12 @@ Nazwa NetBIOS i nazwa hosta DNS tego komputera została zmieniona z %1 na %2.
 Language=Romanian
 Numele NetBIOS și numele gazdei DNS de la acest calculator au fost schimbate din %1 în %2.
 .
+Language=Chinese
+此计算机的 NetBIOS 名称和 DNS 主机名已从 %1 更改为 %2。
+.
+Language=Taiwanese
+這部電腦的 NetBIOS 名稱和 DNS 主機名稱已從 %1 變更為 %2。
+.
 
 MessageId=6012
 Severity=Error
@@ -303,6 +377,12 @@ Domena DNS przydzielona do tego komputera uległa zmianie z %1 na %2.
 .
 Language=Romanian
 Domeniul DNS atribuit acestui calculator a fost schimbat din %1 în %2.
+.
+Language=Chinese
+分配给此计算机的 DNS 域已从 %1 更改为 %2。
+.
+Language=Taiwanese
+指派給這部電腦的 DNS 網域已從 %1 變更為 %2。
 .
 
 
@@ -329,6 +409,12 @@ Próbowano załadować sterownik jednoprocesorowy na komputerze wieloprocesorowy
 Language=Romanian
 Un driver specific unui uniprocesor a fost încărcat într-un sistem de tip multiprocesor. Driverul nu a putut fi încărcat.
 .
+Language=Chinese
+在多处理器系统上加载了单处理器专用驱动程序。该驱动程序未能加载。
+.
+Language=Taiwanese
+在多處理器系統上載入了單處理器專用驅動程式。無法載入該驅動程式。
+.
 
 
 ;
@@ -354,6 +440,12 @@ Nie można uruchomić usługi %1 z powodu następującego błędu: %n%2
 Language=Romanian
 Serviciul %1 nu a putut porni din cauza următoarei erori: %n%2
 .
+Language=Chinese
+%1 服务因下列错误而启动失败：%n%2
+.
+Language=Taiwanese
+%1 服務因為下列錯誤而無法啟動：%n%2
+.
 
 MessageId=7001
 Severity=Error
@@ -373,6 +465,12 @@ Usługa %1 zależy od usługi %2, której nie można uruchomić z powodu następ
 .
 Language=Romanian
 Serviciul %1 depinde de serviciul %2 care nu a putut porni din cauza următoarei erori: %n%3
+.
+Language=Chinese
+%1 服务取决于 %2 服务，后者因下列错误而启动失败：%n%3
+.
+Language=Taiwanese
+%1 服務相依於 %2 服務，但該服務因為下列錯誤而無法啟動：%n%3
 .
 
 MessageId=7002
@@ -394,6 +492,12 @@ Usługa %1 zależy od grupy %2, a nie uruchomiono żadnego członka tej grupy.
 Language=Romanian
 Serviciul %1 depinde de grupul %2 și niciun membru al acestui grup nu a pornit.
 .
+Language=Chinese
+%1 服务取决于 %2 组，但此组中没有成员已启动。
+.
+Language=Taiwanese
+%1 服務相依於 %2 群組，但此群組中沒有成員已啟動。
+.
 
 MessageId=7003
 Severity=Error
@@ -413,6 +517,12 @@ Usługa %1 zależy od następującej nieistniejącej usługi: %2
 .
 Language=Romanian
 Serviciul %1 depinde de următorul serviciu neexistent: %2
+.
+Language=Chinese
+%1 服务取决于下列不存在的服务：%2
+.
+Language=Taiwanese
+%1 服務相依於下列不存在的服務：%2
 .
 
 MessageId=7005
@@ -434,6 +544,12 @@ Wywołanie %1 nie powiodło się i wystąpił następujący błąd: %n%2
 Language=Romanian
 Apelul %1 a eșuat cu următoarea eroare: %n%2
 .
+Language=Chinese
+%1 调用失败，出现以下错误：%n%2
+.
+Language=Taiwanese
+%1 呼叫失敗，發生下列錯誤：%n%2
+.
 
 MessageId=7006
 Severity=Error
@@ -453,6 +569,12 @@ Wywołanie %1 dla %2 nie powiodło się i wystąpił następujący błąd: %n%3
 .
 Language=Romanian
 Apelul %1 a eșuat pentru %2 cu următoarea eroare: %n%3
+.
+Language=Chinese
+针对 %2 的 %1 调用失败，出现以下错误：%n%3
+.
+Language=Taiwanese
+針對 %2 的 %1 呼叫失敗，發生下列錯誤：%n%3
 .
 
 MessageId=7007
@@ -474,6 +596,12 @@ System powrócił do ostatniej znanej dobrej konfiguracji. Trwa ponowne uruchami
 Language=Romanian
 Sistemul a revenit la cea mai bună configurație anterioară. Se repornește sistemul....
 .
+Language=Chinese
+系统已恢复到其最后一次正确配置。系统正在重新启动...
+.
+Language=Taiwanese
+系統已還原為上次的正確設定。系統正在重新啟動...
+.
 
 MessageId=7008
 Severity=Error
@@ -493,6 +621,12 @@ W nazwie konta brak znaku ukośnika odwrotnego.
 .
 Language=Romanian
 Lipsește solidusul întors din numele contului.
+.
+Language=Chinese
+帐户名中没有反斜杠。
+.
+Language=Taiwanese
+帳戶名稱中沒有反斜線。
 .
 
 MessageId=7009
@@ -514,6 +648,12 @@ Upłynął limit czasu (%1 milisekund) podczas oczekiwania na połączenie się 
 Language=Romanian
 Pauza (de %1 (de) milisecundă(e)) așteaptă serviciul %2 pentru conectare.
 .
+Language=Chinese
+等待 %2 服务连接超时（%1 毫秒）。
+.
+Language=Taiwanese
+等待 %2 服務連線逾時（%1 毫秒）。
+.
 
 MessageId=7010
 Severity=Error
@@ -533,6 +673,12 @@ Upłynął limit czasu (%1 milisekund) podczas oczekiwania na operację ReadFile
 .
 Language=Romanian
 Pauza (de %1 (de) milisecundă(e)) așteaptă fișierul de citire ReadFile.
+.
+Language=Chinese
+等待 ReadFile 超时（%1 毫秒）。
+.
+Language=Taiwanese
+等待 ReadFile 逾時（%1 毫秒）。
 .
 
 MessageId=7011
@@ -554,6 +700,12 @@ Upłynął limit czasu (%1 milisekund) podczas oczekiwania na odpowiedź transak
 Language=Romanian
 Pauza (de %1 (de) milisecundă(e)) așteaptă un răspuns de tranzacție de la serviciul %2.
 .
+Language=Chinese
+等待来自 %2 服务的事务响应超时（%1 毫秒）。
+.
+Language=Taiwanese
+等待來自 %2 服務的交易回應逾時（%1 毫秒）。
+.
 
 MessageId=7012
 Severity=Error
@@ -573,6 +725,12 @@ Wiadomość zwrócona w transakcji ma niepoprawny rozmiar.
 .
 Language=Romanian
 Mesajul returnat în tranzacție are o dimensiune incorectă.
+.
+Language=Chinese
+事务中返回的消息大小不正确。
+.
+Language=Taiwanese
+交易中傳回的訊息大小不正確。
 .
 
 MessageId=7013
@@ -594,6 +752,12 @@ Próba logowania za pomocą aktualnego hasła nie powiodła się; wystąpił nas
 Language=Romanian
 Încercarea de autentificare cu parola curentă a eșuat cu următoarea eroare: %n%1
 .
+Language=Chinese
+使用当前密码的登录尝试失败，出现以下错误：%n%1
+.
+Language=Taiwanese
+使用目前密碼的登入嘗試失敗，發生下列錯誤：%n%1
+.
 
 MessageId=7014
 Severity=Error
@@ -613,6 +777,12 @@ Druga próba logowania za pomocą starego hasła także się nie powiodła; wyst
 .
 Language=Romanian
 A doua încercare de autentificare cu parola veche a eșuat de asemenea, cu următoarea eroare: %n%1
+.
+Language=Chinese
+使用旧密码的第二次登录尝试也失败，出现以下错误：%n%1
+.
+Language=Taiwanese
+使用舊密碼的第二次登入嘗試也失敗，發生下列錯誤：%n%1
 .
 
 MessageId=7015
@@ -634,6 +804,12 @@ Sterowniki startu rozruchowego oraz systemowego (%1) nie mogą zależeć od usł
 Language=Romanian
 Driverul de pornire a inițializării sau al sistemului (%1) nu trebuie să depindă de un serviciu.
 .
+Language=Chinese
+引导启动或系统启动驱动程序 (%1) 不能依赖于服务。
+.
+Language=Taiwanese
+開機啟動或系統啟動驅動程式 (%1) 不得相依於服務。
+.
 
 MessageId=7016
 Severity=Error
@@ -653,6 +829,12 @@ Usługa %1 zaraportowała nieprawidłowy stan bieżący %2.
 .
 Language=Romanian
 Serviciul %1 a raportat o stare curentă nevalidă %2.
+.
+Language=Chinese
+%1 服务报告了无效的当前状态 %2。
+.
+Language=Taiwanese
+%1 服務回報了無效的目前狀態 %2。
 .
 
 MessageId=7017
@@ -674,6 +856,12 @@ Wykryte zależności cykliczne wymagają uruchomienia %1.
 Language=Romanian
 A fost detectată o cerere de dependențe circulare, începând cu %1.
 .
+Language=Chinese
+检测到按需启动 %1 时存在循环依赖。
+.
+Language=Taiwanese
+在要求啟動 %1 時偵測到循環相依性。
+.
 
 MessageId=7018
 Severity=Error
@@ -693,6 +881,12 @@ Wykryto automatycznie uruchamiane usługi zależności cyklicznych.
 .
 Language=Romanian
 Au fost detectate servicii de pornire automată de dependențe circulare.
+.
+Language=Chinese
+检测到自动启动服务时存在循环依赖。
+.
+Language=Taiwanese
+在自動啟動服務時偵測到循環相依性。
 .
 
 MessageId=7019
@@ -714,6 +908,12 @@ Zależność cykliczna: usługa %1 zależy od usługi z grupy uruchamianej póź
 Language=Romanian
 Dependență circulară: Serviciul %1 depinde de un serviciu dintr-un grup ce pornește mai târziu.
 .
+Language=Chinese
+循环依赖：%1 服务依赖于一个在稍后启动的组中的服务。
+.
+Language=Taiwanese
+循環相依性：%1 服務相依於較晚啟動群組中的服務。
+.
 
 MessageId=7020
 Severity=Error
@@ -733,6 +933,12 @@ Zależność cykliczna: usługa %1 zależy od grupy uruchamianej później.
 .
 Language=Romanian
 Dependență circulară: Serviciul %1 depinde de un grup ce pornește mai târziu.
+.
+Language=Chinese
+循环依赖：%1 服务依赖于一个稍后启动的组。
+.
+Language=Taiwanese
+循環相依性：%1 服務相依於較晚啟動的群組。
 .
 
 MessageId=7021
@@ -754,6 +960,12 @@ System powróci do ostatniej znanej dobrej konfiguracji, ponieważ uruchomienie 
 Language=Romanian
 Sunteți pe cale să anulați revenirea la ultima configurație bună cunoscută din cauză că serviciul %1 nu a putut porni.
 .
+Language=Chinese
+由于 %1 服务启动失败，即将还原到最后一次正确的配置。
+.
+Language=Taiwanese
+因為 %1 服務無法啟動，即將還原成上次的正確設定。
+.
 
 MessageId=7022
 Severity=Error
@@ -773,6 +985,12 @@ Usługa %1 zawiesiła się podczas uruchamiania.
 .
 Language=Romanian
 Serviciul %1 a fost blocat la pornire.
+.
+Language=Chinese
+%1 服务在启动时挂起。
+.
+Language=Taiwanese
+%1 服務在啟動時停止回應。
 .
 
 MessageId=7023
@@ -794,6 +1012,12 @@ Usługa %1 zakończyła działanie; wystąpił następujący błąd: %n%2
 Language=Romanian
 Serviciul %1 a fost închis cu următoarea eroare: %n%2
 .
+Language=Chinese
+%1 服务因下列错误而终止：%n%2
+.
+Language=Taiwanese
+%1 服務因下列錯誤而終止：%n%2
+.
 
 MessageId=7024
 Severity=Error
@@ -813,6 +1037,12 @@ Usługa %1 zakończyła działanie; wystąpił specyficzny dla niej błąd %2.
 .
 Language=Romanian
 Serviciul %1 s-a terminat cu o eroare specifică unui serviciu %2.
+.
+Language=Chinese
+%1 服务因服务特定错误 %2 而终止。
+.
+Language=Taiwanese
+%1 服務因發生服務特定錯誤 %2 而終止。
 .
 
 MessageId=7025
@@ -834,6 +1064,12 @@ Przynajmniej jedna usługa lub jeden sterownik nie dały się uruchomić podczas
 Language=Romanian
 Cel puțin un serviciu sau un driver a eșuat, în timpul pornirii sistemului. Folosiți Vizualizatorul de evenimente pentru a examina jurnalul pentru detalii.
 .
+Language=Chinese
+至少有一个服务或驱动程序在系统启动期间失败。请使用事件查看器检查事件日志以获取详细信息。
+.
+Language=Taiwanese
+至少有一個服務或驅動程式在系統啟動期間失敗。請使用事件檢視器檢查事件記錄檔以取得詳細資訊。
+.
 
 MessageId=7026
 Severity=Error
@@ -853,6 +1089,12 @@ Nie można załadować następujących sterowników startu rozruchowego lub syst
 .
 Language=Romanian
 Următorul(oarele) driver(e) de pornire pentru inițializare sau de pornire a sistemului nu a(u) putut fi încărcat(e): %1
+.
+Language=Chinese
+下列引导启动或系统启动驱动程序无法加载：%1
+.
+Language=Taiwanese
+下列開機啟動或系統啟動驅動程式無法載入：%1
 .
 
 MessageId=7027
@@ -874,6 +1116,12 @@ Nie można uruchomić systemu LiberNT zgodnie z aktualną konfiguracją. Zamiast
 Language=Romanian
 LiberNT nu a putut fi pornit după configurație. În locul ei, a fost folosită o configurație funcțională anterioară.
 .
+Language=Chinese
+无法按配置启动 LiberNT。已改用之前可正常工作的配置。
+.
+Language=Taiwanese
+無法依照設定啟動 LiberNT。已改用先前可正常運作的設定。
+.
 
 MessageId=7028
 Severity=Error
@@ -893,6 +1141,12 @@ Klucz Rejestru %1 nie przyznał dostępu do programów konta SYSTEM, w związku 
 .
 Language=Romanian
 Cheia de registru %1 a blocat accesul la programele contului de sistem (SYSTEM), astfel încât Administratorul de control al serviciului a preluat proprietatea la cheia de registru.
+.
+Language=Chinese
+注册表项 %1 拒绝对 SYSTEM 帐户程序的访问，因此服务控制管理器获取了该注册表项的所有权。
+.
+Language=Taiwanese
+%1 登錄機碼拒絕存取 SYSTEM 帳戶程式，因此服務控制管理員已取得該登錄機碼的擁有權。
 .
 
 MessageId=7029
@@ -914,6 +1168,12 @@ Menedżer sterowania usługami %0
 Language=Romanian
 Administratorul de control al serviciului %0
 .
+Language=Chinese
+服务控制管理器 %0
+.
+Language=Taiwanese
+服務控制管理員 %0
+.
 
 MessageId=7030
 Severity=Error
@@ -933,6 +1193,12 @@ Usługa %1 jest oznaczona jako usługa interakcyjna. System jest jednak skonfigu
 .
 Language=Romanian
 Serviciul %1 este marcat ca un serviciu inactiv. Totuși, sistemul este configurat să nu permită serviciile interactive. Acest serviciu nu poate funcționa corespunzător.
+.
+Language=Chinese
+%1 服务被标记为交互式服务。但是，系统已配置为不允许交互式服务。此服务可能无法正常运行。
+.
+Language=Taiwanese
+%1 服務已標記為互動式服務。但是，系統已設定為不允許互動式服務。此服務可能無法正常運作。
 .
 
 MessageId=7031
@@ -954,6 +1220,12 @@ Usługa %1 niespodziewanie zakończyła pracę. Wystąpiło to razy: %2. W przec
 Language=Romanian
 Serviciul %1 a fost închis în mod neașteptat. Acest lucru a fost făcut (de) %2 dată(ori). Următoarea măsură corectivă va fi luată în %3 milisecondă(e): %5.
 .
+Language=Chinese
+%1 服务意外终止。已发生 %2 次。将在 %3 毫秒后采取以下纠正措施：%5。
+.
+Language=Taiwanese
+%1 服務意外終止。已發生 %2 次。將在 %3 毫秒後採取下列更正動作：%5。
+.
 
 MessageId=7032
 Severity=Error
@@ -973,6 +1245,12 @@ Menedżer sterowania usługami próbował podjąć akcję korekcyjną (%2) po ni
 .
 Language=Romanian
 Administratorul de control al serviciului a încercat să ia o acțiune corectivă (%2) după o închidere neașteptată a serviciului %3, dar această acțiune a eșuat cu următoarea eroare: %n%4
+.
+Language=Chinese
+在 %3 服务意外终止后，服务控制管理器尝试采取纠正措施 (%2)，但该操作失败并出现以下错误：%n%4
+.
+Language=Taiwanese
+在 %3 服務意外終止後，服務控制管理員嘗試採取更正動作 (%2)，但該動作失敗並發生下列錯誤：%n%4
 .
 
 MessageId=7033
@@ -1003,6 +1281,14 @@ Administratorul de control al serviciului nu s-a putut inițializa cu succes. Se
 serverului de configurație (scesrv.dll) a eșuat să se inițializeze cu eroarea %1.
 Se repornește sistemul...
 .
+Language=Chinese
+服务控制管理器未能成功初始化。安全配置服务器 (scesrv.dll)
+初始化失败，错误为 %1。系统正在重启...
+.
+Language=Taiwanese
+服務控制管理員未成功初始化。安全性設定伺服器 (scesrv.dll)
+初始化失敗，錯誤為 %1。系統正在重新啟動...
+.
 
 MessageId=7034
 Severity=Error
@@ -1022,6 +1308,12 @@ Usługa %1 niespodziewanie zakończyła pracę. Wystąpiło to razy: %2.
 .
 Language=Romanian
 Serviciul %1 a fost închis în mod neașteptat. Acest lucru a fost făcut %2 dată(ori).
+.
+Language=Chinese
+%1 服务意外终止。已发生 %2 次。
+.
+Language=Taiwanese
+%1 服務意外終止。已發生 %2 次。
 .
 
 MessageId=7035
@@ -1043,6 +1335,12 @@ Do usługi %1 został pomyślnie wysłany kod sterowania %2.
 Language=Romanian
 Serviciul %1 a trimis cu succes un control %2.
 .
+Language=Chinese
+已成功向 %1 服务发送 %2 控制。
+.
+Language=Taiwanese
+已成功將 %2 控制傳送至 %1 服務。
+.
 
 MessageId=7036
 Severity=Informational
@@ -1062,6 +1360,12 @@ Usługa %1 weszła w stan %2.
 .
 Language=Romanian
 Serviciul %1 a intrat în stadiul %2.
+.
+Language=Chinese
+%1 服务已进入 %2 状态。
+.
+Language=Taiwanese
+%1 服務已進入 %2 狀態。
 .
 
 MessageId=7037
@@ -1111,6 +1415,20 @@ Dacă nu corectați această configurație, nu veți putea reporni serviciul %1
 sau veți întâmpina alte erori. Pentru a vă asigura că serviciul este configurat
 corect, folosiți Administratorul de servicii în Consola de administrare (MMC).
 .
+Language=Chinese
+服务控制管理器在撤消对 %1 服务的配置更改时遇到错误。
+该服务的 %2 当前处于不可预测的状态。
+
+如果不更正此配置，您可能无法重新启动 %1 服务，或可能遇到其他错误。
+要确保服务配置正确，请使用 Microsoft 管理控制台 (MMC) 中的“服务”管理单元。
+.
+Language=Taiwanese
+服務控制管理員在復原 %1 服務的設定變更時發生錯誤。
+該服務的 %2 目前處於無法預測的狀態。
+
+如果未更正此設定，您可能無法重新啟動 %1 服務，或可能發生其他錯誤。
+若要確保服務設定正確，請使用 Microsoft Management Console (MMC) 中的「服務」嵌入式管理單元。
+.
 
 MessageId=7038
 Severity=Error
@@ -1145,6 +1463,14 @@ Serviciul %1 nu a putut fi logat la %2 cu parola configurată din prezent,
 din cauza următoarei erori: %n%3%n%nPentru a vă asigura că serviciul este
 configurat în mod corespunzător, folosiți Administratorul de servicii în Consola de
 administrare (MMC).
+.
+Language=Chinese
+由于以下错误，%1 服务无法以 %2 身份使用当前配置的密码登录：%n%3%n%n要确保服务配置正确，
+请使用 Microsoft 管理控制台 (MMC) 中的“服务”管理单元。
+.
+Language=Taiwanese
+因為下列錯誤，%1 服務無法使用目前設定的密碼以 %2 身分登入：%n%3%n%n若要確保服務設定正確，
+請使用 Microsoft Management Console (MMC) 中的「服務」嵌入式管理單元。
 .
 
 MessageId=7039
@@ -1186,6 +1512,18 @@ procesul %2 și în schimb, s-a conectat procesul %3. %n%n
 
 Rețineți că, dacă acest serviciu este configurat să pornească sub un depanator, acest comportament este de așteptat.
 .
+Language=Chinese
+启动 %1 服务时，连接的服务进程不是由服务控制管理器启动的进程。
+服务控制管理器启动了进程 %2，而连接的却是进程 %3。%n%n
+
+请注意，如果此服务配置为在调试器下启动，则这是预期行为。
+.
+Language=Taiwanese
+啟動 %1 服務時，連線的服務處理程序並非由服務控制管理員所啟動的處理程序。
+服務控制管理員啟動了處理程序 %2，但連線的卻是處理程序 %3。%n%n
+
+請注意，如果此服務設定為在偵錯工具下啟動，則這是預期行為。
+.
 
 MessageId=7040
 Severity=Informational
@@ -1205,6 +1543,12 @@ Typ startowy usługi %1 został zmieniony z %2 do %3.
 .
 Language=Romanian
 Modul de pornire al serviciului %1 a fost schimbat din %2 în %3.
+.
+Language=Chinese
+%1 服务的启动类型已从 %2 更改为 %3。
+.
+Language=Taiwanese
+%1 服務的啟動類型已從 %2 變更為 %3。
 .
 
 MessageId=7041
@@ -1291,6 +1635,36 @@ dreptul utilizatorului apare ca fiind șters, un obiect al Politicii grupului as
 nod poate fi ștergerea dreptului. Verificați cu domeniul dumneavoastră de administrator pentru
 a afla dacă se întâmplă acest lucru.
 .
+Language=Chinese
+%1 服务由于下列错误而无法以 %2 身份使用当前配置的密码登录：%n
+登录失败：未授予用户在此计算机上请求的登录类型。%n%n
+服务：%1%n%n
+域和帐户：%2%n%n
+此服务帐户没有所需的用户权限“作为服务登录”。%n%n
+用户操作%n%n
+为此计算机上的服务帐户分配“作为服务登录”权限。您可以使用
+本地安全设置（Secpol.msc）执行此操作。如果此计算机是
+群集中的节点，请检查是否已为群集中所有节点上的群集
+服务帐户分配了此用户权限。%n%n
+如果您已将此用户权限分配给服务帐户，但该用户权限似乎
+已被移除，则与此节点关联的组策略对象可能正在移除该权限。
+请与您的域管理员联系，以了解是否发生了这种情况。
+.
+Language=Taiwanese
+%1 服務因為下列錯誤而無法以 %2 身分使用目前設定的密碼登入：%n
+登入失敗：未授與使用者在此電腦上要求的登入類型。%n%n
+服務：%1%n%n
+網域和帳戶：%2%n%n
+此服務帳戶沒有必要的使用者權限「以服務身分登入」。%n%n
+使用者動作%n%n
+將「以服務身分登入」指派給此電腦上的服務帳戶。您可以使用
+本機安全性設定（Secpol.msc）執行此動作。如果這部電腦是
+叢集中的節點，請確認叢集中所有節點上的叢集服務帳戶均已
+獲指派此使用者權限。%n%n
+如果您已經將這個使用者權限指派給服務帳戶，但此使用者權限似乎
+遭到移除，則與這個節點相關聯的群組原則物件可能正在移除該權限。
+請洽詢您的網域系統管理員，以確認是否發生此情況。
+.
 
 MessageId=7042
 Severity=Informational
@@ -1321,6 +1695,16 @@ Serviciul %1 a trimis cu succes un control %2.%n%n
 Motivul specificat a fost: %3 [%4]%n%n
 Comentariu: %5
 .
+Language=Chinese
+已成功向 %1 服务发送 %2 控制。%n%n
+指定的原因是：%3 [%4]%n%n
+注释：%5
+.
+Language=Taiwanese
+已成功傳送 %2 控制至 %1 服務。%n%n
+指定的原因為：%3 [%4]%n%n
+註解：%5
+.
 
 MessageId=7043
 Severity=Error
@@ -1340,6 +1724,12 @@ Usługa %1 nie została poprawnie wyłączona po otrzymaniu kodu sterownika prze
 .
 Language=Romanian
 Serviciul %1 s-a oprit corect după primirea controlului de preoprire.
+.
+Language=Chinese
+%1 服务在收到预关机控制后未能正确关闭。
+.
+Language=Taiwanese
+%1 服務在收到預先關機控制後未正確關閉。
 .
 
 ;
@@ -1365,6 +1755,12 @@ Language=Polish
 Language=Romanian
 %2 nu s-a putut înregistra cu emulatorul NDIS.
 .
+Language=Chinese
+%2 未能向 NDIS 包装程序注册其自身。
+.
+Language=Taiwanese
+%2 無法向 NDIS 包裝函式註冊其本身。
+.
 
 MessageId=9006
 Severity=Error
@@ -1384,4 +1780,10 @@ Language=Polish
 .
 Language=Romanian
 %2 nu a putut găsi adaptorul %3.
+.
+Language=Chinese
+%2 找不到适配器 %3。
+.
+Language=Taiwanese
+%2 找不到介面卡 %3。
 .

@@ -84,6 +84,8 @@ struct DwmGpuBlurResult
 
 BOOL DwmGpuInternalIsActive(void);
 BOOL DwmGpuInternalCapturingSnapshot(void);
+BOOL DwmGpuInternalReadScene(RECT *Scene);
+BOOL DwmGpuInternalShownBackdrop(ULONG SurfaceId, DwmGpuBlurResult *Out);
 LONG DwmGpuInternalCanvasWidth(void);
 LONG DwmGpuInternalCanvasHeight(void);
 DwmGpuTexture *DwmGpuInternalCanvas(void);

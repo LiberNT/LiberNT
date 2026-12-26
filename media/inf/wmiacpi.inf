@@ -51,6 +51,8 @@ WmiAcpi.ServiceDesc = "Windows Management Interface for ACPI"
 [Strings.0404]
 GenericMfg = "(標準系統裝置)"
 *PNP0C14.DeviceDesc = "ACPI 的 WMI"
+ReactOS = "LiberNT 專案"
+WmiAcpi.ServiceDesc = "適用於 ACPI 的 Windows 管理介面"
 
 [Strings.0405]
 GenericMfg = "(Generická systémová zařízení)"
@@ -78,6 +80,8 @@ GenericMfg = "(Genel Sistem Aygıtları)"
 [Strings.0804]
 GenericMfg = "(通用系统设备)"
 *PNP0C14.DeviceDesc = "ACPI 的 WMI"
+ReactOS = "LiberNT 项目"
+WmiAcpi.ServiceDesc = "适用于 ACPI 的 Windows 管理界面"
 
 [Strings.0a]
 GenericMfg = "(Dispositivos genéricos del sistema)"

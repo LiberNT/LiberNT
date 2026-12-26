@@ -361,6 +361,8 @@ mppc_expand(uint8 * data, uint32 clen, uint8 ctype, uint32 * roff, uint32 * rlen
 		}
 		/* memory areas can overlap - meaning we can't use memXXX functions */
 		k = (next_offset - match_off) & (big ? 65535 : 8191);
+		if (k + match_len > RDP_MPPC_DICT_SIZE)
+			return -1;
 		do
 		{
 			dict[next_offset++] = dict[k++];

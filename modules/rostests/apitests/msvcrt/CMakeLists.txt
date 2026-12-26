@@ -205,6 +205,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsnset_s.c
     ../crt/_mbsnbset_s.c
     ../crt/_mbsncat_s.c
+    ../ucrtbase/fpcontrol_native.c
 )
 
 if(ARCH STREQUAL "i386")
@@ -236,6 +237,7 @@ list(APPEND SOURCE
     ${SOURCE_CRT_TESTS}
     ${crt_asm}
     _set_FMA3_enable.c
+    AlignedSize.c
     CommandLine.c
     ExitFlush.c
     Msvcr120Errno.c

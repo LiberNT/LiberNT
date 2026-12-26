@@ -1,0 +1,14 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     FTP client reply host test
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+set(FTP_SOURCE_DIR ${REACTOS_HOST_SOURCE_ROOT}/base/applications/network/ftp)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/getreply.h" SOURCE ${FTP_SOURCE_DIR}/ftp.c FUNCTIONS getreply)
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/fgetcsocket.h" SOURCE ${FTP_SOURCE_DIR}/fake.c BLOCKS "   static int index" "}")
+add_executable(ftp_reply t_reply.c "${CMAKE_CURRENT_BINARY_DIR}/getreply.h" "${CMAKE_CURRENT_BINARY_DIR}/fgetcsocket.h")
+target_include_directories(ftp_reply PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(ftp_reply PRIVATE -std=gnu11 -g -O1 -fsanitize=address -Wno-unused-parameter)
+target_link_options(ftp_reply PRIVATE -fsanitize=address)
+add_test(NAME ftp.reply COMMAND ftp_reply)
+set_tests_properties(ftp.reply PROPERTIES TIMEOUT 60)
