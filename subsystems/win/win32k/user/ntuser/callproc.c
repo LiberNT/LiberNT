@@ -190,8 +190,23 @@ NtUserGetCPD(
    }
 
    // Processing Window only from User space.
-   if ((Flags & ~(UserGetCPDU2A|UserGetCPDA2U)) != UserGetCPDClass)
-      Result = UserGetCPD(Wnd, Flags, ProcIn);
+   switch (Flags & ~(UserGetCPDU2A | UserGetCPDA2U))
+   {
+      case UserGetCPDWindow:
+      case UserGetCPDDialog:
+      case UserGetCPDWndtoCls:
+         break;
+      default:
+         goto Cleanup;
+   }
+   if ((Flags & UserGetCPDU2A) && (Flags & UserGetCPDA2U))
+      goto Cleanup;
+   if (!(Flags & (UserGetCPDU2A | UserGetCPDA2U)))
+      goto Cleanup;
+   if (Wnd->head.pti->ppi != PsGetCurrentProcessWin32Process())
+      goto Cleanup;
+
+   Result = UserGetCPD(Wnd, Flags, ProcIn);
 
 Cleanup:
    UserLeave();
