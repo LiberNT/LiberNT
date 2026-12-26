@@ -270,6 +270,9 @@ search_lfind.c
     wcstol_status.c
     numeric_convert.c
     numeric_atof.c
+    legacy_atoflt.c
+    legacy_atodbl.c
+    legacy_atoldbl.c
     numeric_float.c
     numeric_imax.c
     numeric_simple.c
