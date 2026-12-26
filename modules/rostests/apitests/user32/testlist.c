@@ -41,6 +41,7 @@ extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
+extern void func_CopyImage_DataFile(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
@@ -159,6 +160,7 @@ extern void func_ListTextReply(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
+extern void func_LoadImage_SharedSize(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_LookupIconSize(void);
@@ -336,6 +338,7 @@ const struct test winetest_testlist[] =
     { "ControlColorOtherThread", func_ControlColorOtherThread },
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
+    { "CopyImage_DataFile", func_CopyImage_DataFile },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },
@@ -454,6 +457,7 @@ const struct test winetest_testlist[] =
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
     { "LoadImage", func_LoadImage },
+    { "LoadImage_SharedSize", func_LoadImage_SharedSize },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
     { "LookupIconSize", func_LookupIconSize },
