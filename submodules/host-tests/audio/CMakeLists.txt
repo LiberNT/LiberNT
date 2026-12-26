@@ -11,6 +11,8 @@ foreach(MMDEVAPI_TEST client_capture client_clock early_position idle_event late
     host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)
 endforeach()
+host_c_test(NAME audio.mmdevapi_session_records SOURCE t_mmdevapi_session_records.c COMPONENT audioses
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address m pthread)
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
