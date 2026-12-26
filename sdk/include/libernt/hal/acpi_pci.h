@@ -19,6 +19,8 @@
 #include "arm64/pcipolicy.h"
 #elif defined(_M_RISCV64)
 #include "riscv64/pcipolicy.h"
+#elif defined(_M_LOONGARCH64)
+#include "loongarch64/pcipolicy.h"
 #endif
 
 #ifdef __cplusplus
