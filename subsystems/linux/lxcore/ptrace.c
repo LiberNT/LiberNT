@@ -203,6 +203,7 @@ LxPtraceStopCommon(
     ExAcquireFastMutex(&LxPtraceLock);
     Ptrace->Stopped = FALSE;
     Ptrace->Report = 0;
+    Ptrace->SyscallOp = LX_PTRACE_SYSCALL_INFO_NONE;
     Context = Ptrace->Context;
     Ptrace->Context = NULL;
     Dirty = Ptrace->ContextDirty;
@@ -1186,7 +1187,9 @@ LxPtraceRegset(
         return -LX_ENOMEM;
     ExAcquireFastMutex(&LxPtraceLock);
     Result = (Ptrace->Context == NULL) ? -LX_ESRCH :
-             LxArchPtraceGetRegset(Ptrace->Context, Ptrace->Tls, Ptrace->SyscallNr, Type, Buffer, &Size, &Unit);
+             LxArchPtraceGetRegset(Ptrace->Context, Ptrace->Tls, Ptrace->SyscallNr,
+                                   Ptrace->SyscallOp == LX_PTRACE_SYSCALL_INFO_EXIT ? Ptrace->SyscallArgs : NULL,
+                                   Type, Buffer, &Size, &Unit);
     ExReleaseFastMutex(&LxPtraceLock);
     if ((Result == 0) && ((Vector.Length % Unit) != 0))
         Result = -LX_EINVAL;

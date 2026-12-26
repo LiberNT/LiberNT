@@ -11,7 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define LX_MINSIGSTKSZ      6144
 #define LX_UNBLOCKABLE      ((1ULL << (LX_SIGKILL - 1)) | (1ULL << (LX_SIGSTOP - 1)))
 #define LX_SIGNAL_BIT(Sig)  (1ULL << ((Sig) - 1))
 #define LX_STOP_SIGNALS     (LX_SIGNAL_BIT(LX_SIGSTOP) | LX_SIGNAL_BIT(LX_SIGTSTP) | LX_SIGNAL_BIT(LX_SIGTTIN) | \

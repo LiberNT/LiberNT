@@ -371,6 +371,7 @@ LxArchPtraceGetRegset(
     _In_ PCONTEXT Context,
     _In_ ULONG64 Tls,
     _In_ LONG SyscallNr,
+    _In_opt_ const ULONG64 *SyscallArgs,
     _In_ ULONG Type,
     _Out_writes_bytes_(LX_PTRACE_REGSET_MAX) PUCHAR Buffer,
     _Out_ PULONG Size,
@@ -381,6 +382,7 @@ LxArchPtraceGetRegset(
 
     UNREFERENCED_PARAMETER(Tls);
     UNREFERENCED_PARAMETER(SyscallNr);
+    UNREFERENCED_PARAMETER(SyscallArgs);
     RtlZeroMemory(Buffer, LX_PTRACE_REGSET_MAX);
     switch (Type)
     {
