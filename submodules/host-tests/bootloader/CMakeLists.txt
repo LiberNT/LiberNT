@@ -199,3 +199,13 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
     add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
 endif()
+
+host_c_test(NAME bootloader.loongarch_address_width SOURCE t_loongarch_address_width.c)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/la64_runtime_limits.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
+    BLOCKS "#define LOONGARCH64_LOADER_PAGE_SHIFT" "#define LOONGARCH64_LOADER_DIRECT_MAP_BASE")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/la64_runtime.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/loongarch64/winldr.c
+    FUNCTIONS La64PhysicalRangeSupported La64RecordHighestPhysicalAddress LoongArch64MapFirmwareRuntime)
+host_c_test(NAME bootloader.loongarch_runtime SOURCE t_loongarch_runtime.c
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/la64_runtime_limits.h ${CMAKE_CURRENT_BINARY_DIR}/la64_runtime.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
