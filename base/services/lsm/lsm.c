@@ -11,7 +11,6 @@
 
 static SERVICE_STATUS_HANDLE StatusHandle;
 static SERVICE_STATUS Status;
-static HANDLE StopEvent;
 
 typedef ULONG (__cdecl *DEBUG_PRINT)(const char *Format, ...);
 
@@ -97,11 +96,11 @@ static void SetState(DWORD state, DWORD error)
 {
     Status.dwServiceType = SERVICE_WIN32_SHARE_PROCESS;
     Status.dwCurrentState = state;
-    Status.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN : 0;
+    Status.dwControlsAccepted = 0;
     Status.dwWin32ExitCode = error;
     Status.dwServiceSpecificExitCode = 0;
     Status.dwCheckPoint = 0;
-    Status.dwWaitHint = state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING ? 10000 : 0;
+    Status.dwWaitHint = state == SERVICE_START_PENDING ? 10000 : 0;
     SetServiceStatus(StatusHandle, &Status);
 }
 
@@ -109,11 +108,6 @@ static DWORD WINAPI Control(DWORD control, DWORD type, void *data, void *context
 {
     switch (control)
     {
-        case SERVICE_CONTROL_STOP:
-        case SERVICE_CONTROL_SHUTDOWN:
-            SetState(SERVICE_STOP_PENDING, NO_ERROR);
-            SetEvent(StopEvent);
-            return NO_ERROR;
         case SERVICE_CONTROL_INTERROGATE:
             SetServiceStatus(StatusHandle, &Status);
             return NO_ERROR;
@@ -130,23 +124,14 @@ VOID WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
     if (!StatusHandle)
         return;
     SetState(SERVICE_START_PENDING, NO_ERROR);
-    StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!StopEvent || !SessionStateStart(Log))
+    if (!SessionStateStart(Log))
     {
         error = GetLastError();
         Log("The session state server did not start: %lu", error);
-        if (StopEvent)
-            CloseHandle(StopEvent);
-        StopEvent = NULL;
         SetState(SERVICE_STOPPED, error ? error : ERROR_SERVICE_SPECIFIC_ERROR);
         return;
     }
     SetState(SERVICE_RUNNING, NO_ERROR);
-    WaitForSingleObject(StopEvent, INFINITE);
-    SessionStateStop();
-    CloseHandle(StopEvent);
-    StopEvent = NULL;
-    SetState(SERVICE_STOPPED, NO_ERROR);
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
