@@ -169,7 +169,6 @@ TARGETS = (
     ("legacy:legacy/preferences-desktop-display", "base/applications/dxdiag/res/", ("dxdiag",)),
     ("mimetypes/font-x-generic", "base/applications/fontview/", ("ttf",)),
     ("legacy:legacy/help-browser", "base/applications/hh/", ("hh",)),
-    ("legacy:legacy/preferences-desktop-keyboard-shortcuts", "base/applications/kbswitch/res/", ("kbswitch",)),
     ("legacy:legacy/edit-find", "base/applications/magnify/res/", ("magnify",)),
     ("legacy:legacy/applications-utilities", "base/applications/mmc/resources/", ("mmc",)),
     ("legacy:legacy/preferences-system", "base/applications/msconfig/res/", ("msconfig",)),
