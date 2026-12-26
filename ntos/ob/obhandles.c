@@ -527,7 +527,7 @@ ObpRollbackHandleCount(
     _In_ POBJECT_TYPE ObjectType,
     _In_ PEPROCESS Process)
 {
-    LONG NewCount;
+    LONG_PTR NewCount;
 
     ObpAcquireObjectLock(ObjectHeader);
     NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
