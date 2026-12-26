@@ -277,6 +277,21 @@ add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
+    BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_CAPACITY_BOGUS"
+           "#define ACPI_BATT_STAT_DISCHARG" "#define ACPI_BATT_STAT_CRITICAL")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/batclass.h
+    BLOCKS "#define BATTERY_UNKNOWN_CAPACITY" "#define BATTERY_UNKNOWN_RATE")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
+    BLOCKS "        case BatteryEstimatedTime:" "            break;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
+    BLOCKS "    /* Return the required length" "    return Status;")
+add_executable(ke_cmbatt_time t_cmbatt_time.c ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h
+    ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h)
+target_compile_options(ke_cmbatt_time PRIVATE -Wall -Wextra -Werror)
+target_include_directories(ke_cmbatt_time PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.cmbatt_time COMMAND ke_cmbatt_time)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
     BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_ACPI_ASSERT"
            "#define ACPI_BATT_NOTIFY_STATUS" "#define ACPI_BATT_POWER_UNIT_AMPS")
