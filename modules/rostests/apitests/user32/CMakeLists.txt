@@ -230,6 +230,7 @@ list(APPEND SOURCE
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorDestroy.c
     SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
