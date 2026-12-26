@@ -75,10 +75,10 @@ elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE
         ${MSVCRT_DIR}/except_riscv64.c
         ${MSVCRT_DIR}/fpu_riscv64.c)
-elseif(ARCH STREQUAL "ppc")
+elseif(ARCH STREQUAL "ppc" OR ARCH STREQUAL "loongarch64")
     list(APPEND SOURCE
         ${MSVCRT_DIR}/except_ppc.c
-        ${MSVCRT_DIR}/fpu_ppc.c)
+        ${MSVCRT_DIR}/fpu_${ARCH}.c)
 endif()
 
 if(MSVC)

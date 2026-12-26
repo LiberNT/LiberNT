@@ -195,7 +195,7 @@ _dump_context(PCONTEXT pc)
     DbgPrint("R24: %08lx   R25: %08lx   R26: %08lx   R27: %08lx\n", pc->Gpr24, pc->Gpr25, pc->Gpr26, pc->Gpr27);
     DbgPrint("R28: %08lx   R29: %08lx   R30: %08lx   R31: %08lx\n", pc->Gpr28, pc->Gpr29, pc->Gpr30, pc->Gpr31);
 #else
-    #error "Unknown architecture"
+    BasepArchDumpContext(pc);
 #endif
 }
 

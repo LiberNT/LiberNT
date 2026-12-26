@@ -755,13 +755,6 @@ BaseFreeThreadStack(
                         MEM_RELEASE);
 }
 
-NTSYSAPI
-VOID
-NTAPI
-RtlUserThreadStart(
-    _In_ PTHREAD_START_ROUTINE StartAddress,
-    _In_ PVOID Parameter);
-
 /*
  * Creates the Initial Context for a Thread or Fiber
  */
@@ -1022,9 +1015,7 @@ BaseInitializeContext(IN PCONTEXT Context,
 
     Context->ContextFlags = CONTEXT_FULL;
 #else
-#warning Unknown architecture
-    UNIMPLEMENTED;
-    DbgBreakPoint();
+    BasepArchInitializeContext(Context, Parameter, StartAddress, StackAddress, ContextType);
 #endif
 }
 

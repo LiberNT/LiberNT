@@ -192,6 +192,12 @@ elseif(ARCH STREQUAL "arm64")
         list(APPEND SOURCE
             client/arm64/unwind.c)
     endif()
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE
+        client/loongarch64/context.c
+        client/riscv64/emuwork.c
+        client/riscv64/fiber.c
+        client/nounwind.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE
         client/riscv64/emuwork.c

@@ -238,6 +238,24 @@ VOID
 WINAPI
 BaseProcessStartThunk(VOID);
 
+NTSYSAPI
+VOID
+NTAPI
+RtlUserThreadStart(
+    _In_ PTHREAD_START_ROUTINE StartAddress,
+    _In_ PVOID Parameter);
+
+VOID
+BasepArchDumpContext(_In_ PCONTEXT Context);
+
+VOID
+BasepArchInitializeContext(
+    _Out_ PCONTEXT Context,
+    _In_ PVOID Parameter,
+    _In_ PVOID StartAddress,
+    _In_ PVOID StackAddress,
+    _In_ ULONG ContextType);
+
 BOOL
 BasepArchUnwindFrame(
     _Inout_ PCONTEXT Context,
