@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "defaultchoice.h"
 #include "appwatch.h"
 #include <algorithm>
 
@@ -282,15 +283,6 @@ Association(LPCWSTR item, ASSOCSTR what, ASSOCF flags)
     return text;
 }
 
-static void
-ChooseDefault(HWND owner, const std::wstring &extension)
-{
-    std::wstring file = L"file" + extension;
-    OPENASINFO info = { file.c_str(), NULL, OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION };
-
-    SHOpenWithDialog(owner, &info);
-}
-
 struct RegisteredApp
 {
     std::wstring Key;
@@ -528,7 +520,7 @@ BuildDefaultApps(PageBuilder &page)
                         return;
                     if (extension[0] != L'.')
                         extension.insert(extension.begin(), L'.');
-                    ChooseDefault(host->Window(), extension);
+                    ChooseDefault(host, extension);
                 });
     page.Group(Str(IDS_FILE_TYPES));
     for (UINT i = 0; i < _countof(DefaultTypes); i++)
@@ -538,7 +530,7 @@ BuildDefaultApps(PageBuilder &page)
         std::wstring type = page.Indexing ? std::wstring() : Association(DefaultTypes[i], ASSOCSTR_FRIENDLYDOCNAME, 0);
         SettingRow &row = page.Navigate(extension, type, L"document_20_regular", PageId::None);
         row.Value = app.empty() ? Str(IDS_CHOOSE_DEFAULT) : app;
-        row.Invoke = [host, extension](int) { ChooseDefault(host->Window(), extension); };
+        row.Invoke = [host, extension](int) { ChooseDefault(host, extension); };
     }
     page.Group(Str(IDS_LINK_TYPES));
     for (UINT i = 0; i < _countof(DefaultProtocols); i++)
