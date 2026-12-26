@@ -298,7 +298,7 @@ Wake(UCHAR Header, USHORT Power, DEVICE_POWER_STATE Tracked)
     HOST_CHECK(!(*Register(PMCSR) & PMCSR_STATE));
     HOST_CHECK((*Register(PMCSR) & ~PMCSR_STATE) == (Power & ~PMCSR_STATE));
     HOST_CHECK(!Early);
-    HOST_CHECK(Config.Command == Command);
+    HOST_CHECK(Config.Command == (Header == PCI_DEVICE_TYPE ? Command | PCI_DISABLE_LEVEL_INTERRUPT : Command));
     HOST_CHECK(Config.CacheLineSize == 16);
     HOST_CHECK(!memcmp(&Config.u, &Device.PciConfig.u, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr) - FIELD_OFFSET(PCI_COMMON_CONFIG, u)));
     HOST_CHECK(Config.u.type0.InterruptLine == 11);
@@ -476,7 +476,7 @@ TestImmediateRestart(BOOLEAN FirmwareNode)
     HOST_CHECK(Firmware == (FirmwareNode ? 2 : 0));
     HOST_CHECK(Device.PowerState == PowerDeviceD0 && !Device.PowerLost);
     HOST_CHECK(*Register(PMCSR) == PMCSR_PME_STATUS);
-    HOST_CHECK(Config.Command == Device.PciConfig.Command);
+    HOST_CHECK(Config.Command == (Device.PciConfig.Command | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Config.u.type0.BaseAddresses[0] == 0xFE000000);
     HOST_CHECK(*Register(EXPRESS_CONTROL) == 0x2937);
     HOST_CHECK(*Register(EXPRESS_LINK) == 0x0143);
@@ -698,6 +698,59 @@ TestPayload(VOID)
     HOST_CHECK(*Register(EXPRESS_CONTROL) == 0);
 }
 
+static ULONG Stopped;
+
+VOID
+LbpStopMessages(PBUS_DEVICE Device)
+{
+    (void)Device;
+    ++Stopped;
+}
+
+/* A stopped function gives up its ranges and its access to memory, other bits stay */
+static USHORT
+Stop(PBUS_DEVICE Device, UCHAR Header, USHORT Vendor)
+{
+    memset(&Config, 0, sizeof(Config));
+    Config.VendorID = Vendor;
+    Config.HeaderType = Device->PciConfig.HeaderType = Header;
+    Config.Command = PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT;
+    Stopped = 0;
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    LbpQuietFunction(Device);
+    LbpQuietFunction(Device);
+    KeReleaseMutex(&Device->Lock, FALSE);
+    HOST_CHECK(Stopped == 2);
+    return Config.Command;
+}
+
+static VOID
+TestStop(VOID)
+{
+    const USHORT All = PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT;
+    BUS_DEVICE Device = {0};
+
+    Device.Pci = TRUE;
+    KeInitializeMutex(&Device.Lock, 0);
+    HOST_CHECK(Stop(&Device, PCI_DEVICE_TYPE, 0x1022) == (PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT));
+    HOST_CHECK(Stop(&Device, PCI_BRIDGE_TYPE, 0x1022) == All);
+
+    LbpScreen.Present = TRUE;
+    LbpScreen.Segment = Device.Segment;
+    LbpScreen.Bus = Device.BusNumber;
+    LbpScreen.Address = Device.Address;
+    HOST_CHECK(Stop(&Device, PCI_DEVICE_TYPE, 0x1022) == All);
+    LbpScreen.Address++;
+    HOST_CHECK(Stop(&Device, PCI_DEVICE_TYPE, 0x1022) == (PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT));
+    LbpScreen.Present = FALSE;
+
+    LbpDebuggers[0].Bus = Device.BusNumber;
+    LbpDebuggers[0].Slot = Device.SlotNumber;
+    LbpDebuggerCount = 1;
+    HOST_CHECK(Stop(&Device, PCI_DEVICE_TYPE, 0x1022) == All);
+    LbpDebuggerCount = 0;
+}
+
 int
 main(void)
 {
@@ -705,12 +758,13 @@ main(void)
 
     HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypeMemory, CmResourceTypeInterrupt, 0) == (Memory | Master));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, Quiet, CmResourceTypeMemory, CmResourceTypeInterrupt, 0) == (Memory | Master));
-    HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypePort, CmResourceTypeNull, 0) == (PCI_ENABLE_IO_SPACE | Master));
+    HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypePort, CmResourceTypeNull, 0) == (PCI_ENABLE_IO_SPACE | Master | Quiet));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypeMemory, CmResourceTypeInterrupt, MESSAGE_LINE) == (Memory | Master | Quiet));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, Memory | Master, CmResourceTypeMemory, CmResourceTypeInterrupt, 0) == (Memory | Master));
     HOST_CHECK(Start(PCI_BRIDGE_TYPE, 0, CmResourceTypeNull, CmResourceTypeNull, 0) == Master);
     HOST_CHECK(Start(PCI_BRIDGE_TYPE, Memory, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master));
-    HOST_CHECK(Start(PCI_DEVICE_TYPE, PCI_ENABLE_SERR, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master | PCI_ENABLE_SERR));
+    HOST_CHECK(Start(PCI_DEVICE_TYPE, PCI_ENABLE_SERR, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master | Quiet | PCI_ENABLE_SERR));
+    TestStop();
 
     Wake(PCI_DEVICE_TYPE, 0, PowerDeviceUnspecified);
     Wake(PCI_DEVICE_TYPE, 0, PowerDeviceD0);

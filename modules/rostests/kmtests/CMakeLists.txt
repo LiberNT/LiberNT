@@ -336,6 +336,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRanges.c
     ntos_io/IoPciRom.c
+    ntos_io/IoPciStartCommand.c
     ntos_io/IoStackLimits.c
     ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c

@@ -605,10 +605,10 @@ TestPlace(VOID)
     }
 
     HOST_CHECK(Start(Device, Without, RTL_NUMBER_OF(Without)) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == PCI_ADDRESS_IO_SPACE);
     HOST_CHECK(Start(Device, Low, RTL_NUMBER_OF(Low)) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x811FC000);
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == (0xF000 | PCI_ADDRESS_IO_SPACE));
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[2] == WIDE && Function->Config.u.type0.BaseAddresses[3] == 0x3810);
@@ -645,9 +645,9 @@ TestPlace(VOID)
     HOST_CHECK(!(Function->Config.Command & DECODES));
     Function->Stuck = FALSE;
     HOST_CHECK(Start(Device, Low, RTL_NUMBER_OF(Low)) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Start(Device, Moved, RTL_NUMBER_OF(Moved)) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x81000000 && Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x81000000 && Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
 
     /* Its registers belong to whoever is in the slot now */
     Function->Present = FALSE;
@@ -1035,7 +1035,7 @@ TestCommand(VOID)
     HOST_CHECK(Device && Device->RangeCount == 1 && Device->Ranges[0].Length == Home.Length);
     HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_SUCCESS);
     HOST_CHECK(Device && Start(Device, &Move, 1) == STATUS_DEVICE_CONFIGURATION_ERROR);
-    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == Home.Start && Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == Home.Start && Function->Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     StopBus();
 
     StartBus();
@@ -1045,11 +1045,11 @@ TestCommand(VOID)
     Discover();
     Device = Child(1, 0, FALSE);
     HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_SUCCESS);
-    HOST_CHECK(Function->Config.Command == PCI_ENABLE_MEMORY_SPACE);
+    HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_DISABLE_LEVEL_INTERRUPT));
     Function->Config.Command = 0;
     Function->Fixed.Command |= PCI_ENABLE_MEMORY_SPACE;
     HOST_CHECK(Device && Start(Device, &Home, 1) == STATUS_DEVICE_CONFIGURATION_ERROR);
-    HOST_CHECK(!Function->Config.Command);
+    HOST_CHECK(!(Function->Config.Command & (DECODES | PCI_ENABLE_BUS_MASTER)));
     Function->Config.Command = DECODES;
     Function->Fixed.Command = PCI_ENABLE_IO_SPACE;
     HOST_CHECK(Device && Start(Device, &Move, 1) == STATUS_SUCCESS);
@@ -1112,7 +1112,7 @@ TestPortOffer(ULONG Home, BOOLEAN Open)
     if (!Open)
     {
         HOST_CHECK(Device && Start(Device, Places, RTL_NUMBER_OF(Places)) == STATUS_SUCCESS);
-        HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER));
+        HOST_CHECK(Function->Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     }
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[1] == (Home | PCI_ADDRESS_IO_SPACE));
     StopBus();

@@ -818,7 +818,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         case IRP_MN_STOP_DEVICE:
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
             if (Device->Pci)
-                LbpStopMessages(Device);
+                LbpQuietFunction(Device);
             KeReleaseMutex(&Device->Lock, FALSE);
             return STATUS_SUCCESS;
         case IRP_MN_QUERY_REMOVE_DEVICE:

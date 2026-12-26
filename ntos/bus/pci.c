@@ -318,6 +318,24 @@ LbpPciResources(PBUS_DEVICE Device)
     return STATUS_SUCCESS;
 }
 
+/* A stopped function neither answers at its ranges nor reaches memory, so that both can be given to others */
+VOID
+LbpQuietFunction(PBUS_DEVICE Device)
+{
+    USHORT Command, Quiet;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    LbpStopMessages(Device);
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE || LbpBootPath(Device) ||
+        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), FALSE) || Command == MAXUSHORT)
+        return;
+    Quiet = Command & ~(LBP_DECODES | PCI_ENABLE_BUS_MASTER);
+    if (Quiet != Command && !LbpWriteCommand(Device, Quiet, LBP_DECODES))
+        DPRINT1("PCI: %02lx:%lx stays enabled after its stop\n", Device->BusNumber, Device->Address);
+}
+
 NTSTATUS
 LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated)
 {
@@ -347,6 +365,9 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     }
     /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
     Enabled = Command | PCI_ENABLE_BUS_MASTER;
+    /* Without an assigned line nothing would answer its interrupt */
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_DEVICE_TYPE)
+        Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
     if (Resources && Resources->Count)
     {
         for (Index = 0; Index < Resources->List->PartialResourceList.Count; ++Index)

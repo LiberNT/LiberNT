@@ -250,6 +250,7 @@ NTSTATUS LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PU
 NTSTATUS LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command);
 BOOLEAN LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated);
+VOID LbpQuietFunction(PBUS_DEVICE Device);
 BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);
 VOID LbpWaitForFunction(ULONG Milliseconds);
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);

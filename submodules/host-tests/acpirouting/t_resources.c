@@ -264,7 +264,7 @@ TestSizes(VOID)
             }
             Config.Command = 0;
             HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
-            HOST_CHECK(Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | (Others ? PCI_ENABLE_IO_SPACE : 0)));
+            HOST_CHECK(Config.Command == (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT | (Others ? PCI_ENABLE_IO_SPACE : 0)));
             ExFreePoolWithTag(Device.Resources, BUS_TAG);
             HOST_CHECK(!Allocated);
         }
