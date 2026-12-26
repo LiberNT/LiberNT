@@ -94,6 +94,9 @@ typedef struct
   PMENU CurrentMenu; /* current submenu (can be equal to hTopMenu)*/
   PMENU TopMenu;     /* initial menu */
   PWND  OwnerWnd;    /* where notifications are sent */
+  HMENU hCurrentMenu;
+  HMENU hTopMenu;
+  HWND  hOwnerWnd;
   POINT Pt;
   USER_REFERENCE_ENTRY TopRef; /* holds TopMenu */
 } MTRACKER;
@@ -663,6 +666,48 @@ IntDerefMenuObjectCo(PMENU Menu)
     UserDerefObjectCo(Menu);
     if (Destroyed)
         IntDestroyMenuObject(Menu, TRUE);
+}
+
+static VOID
+MENU_DestroyPopup(PWND pWnd)
+{
+    USER_REFERENCE_ENTRY Ref;
+
+    UserRefObjectCo(pWnd, &Ref);
+    IntNotifyWinEvent(EVENT_SYSTEM_MENUPOPUPEND, pWnd, OBJID_CLIENT, CHILDID_SELF, 0);
+    if (!(pWnd->state2 & WNDS2_INDESTROY))
+        co_UserDestroyWindow(pWnd);
+    UserDerefObjectCo(pWnd);
+}
+
+static VOID
+MENU_ReleaseCapture(VOID)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+    MsqSetStateWindow(pti, MSQ_STATE_MENUOWNER, NULL);
+    pti->MessageQueue->QF_flags &= ~QF_CAPTURELOCKED;
+    co_UserSetCapture(NULL);
+}
+
+static PITEM
+MENU_ItemAt(PMENU Menu, UINT Index)
+{
+    if (Index >= Menu->cItems)
+        return NULL;
+    ASSERT(Menu->rgItems != NULL);
+    return &Menu->rgItems[Index];
+}
+
+static BOOL
+MENU_CopyItem(PMENU Menu, UINT Index, PITEM Item)
+{
+    PITEM Current = MENU_ItemAt(Menu, Index);
+
+    if (!Current)
+        return FALSE;
+    *Item = *Current;
+    return TRUE;
 }
 
 BOOL FASTCALL
@@ -1541,6 +1586,28 @@ INT FASTCALL IntMenuItemFromPoint(PWND pWnd, HMENU hMenu, POINT ptScreen)
     return pos;
 }
 
+static VOID
+MENU_SetCurrentMenu(MTRACKER *pmt, PMENU Menu)
+{
+    pmt->CurrentMenu = Menu;
+    pmt->hCurrentMenu = Menu ? UserHMGetHandle(Menu) : NULL;
+}
+
+static BOOL
+MENU_IsAlive(PMENU Menu, HMENU hMenu)
+{
+    return Menu && UserGetObjectNoErr(gHandleTable, hMenu, TYPE_MENU) == Menu && !UserObjectInDestroy(hMenu);
+}
+
+static BOOL
+MENU_IsTrackerAlive(MTRACKER *pmt)
+{
+    return MENU_IsAlive(pmt->TopMenu, pmt->hTopMenu) &&
+           MENU_IsAlive(pmt->CurrentMenu, pmt->hCurrentMenu) &&
+           ValidateHwndNoErr(pmt->hOwnerWnd) == pmt->OwnerWnd &&
+           !(pmt->OwnerWnd->state2 & WNDS2_INDESTROY);
+}
+
 /***********************************************************************
  *           MenuFindItemByKey
  *
@@ -1552,6 +1619,7 @@ static UINT FASTCALL MENU_FindItemByKey(PWND WndOwner, PMENU menu,
 {
   LRESULT MenuChar;
   WORD Flags = 0;
+  USER_REFERENCE_ENTRY Ref;
 
   TRACE("\tlooking for '%c' (0x%02x) in [%p]\n", (char)Key, Key, menu );
 
@@ -1587,8 +1655,10 @@ static UINT FASTCALL MENU_FindItemByKey(PWND WndOwner, PMENU menu,
      Flags |= menu->fFlags & MNF_POPUP ? MF_POPUP : 0;
      Flags |= menu->fFlags & MNF_SYSMENU ? MF_SYSMENU : 0;
 
+     UserRefObjectCo(menu, &Ref);
      MenuChar = co_IntSendMessage( UserHMGetHandle(WndOwner), WM_MENUCHAR,
                               MAKEWPARAM(Key, Flags), (LPARAM) UserHMGetHandle(menu));
+     IntDerefMenuObjectCo(menu);
      if (HIWORD(MenuChar) == MNC_EXECUTE) return LOWORD(MenuChar);
      if (HIWORD(MenuChar) == MNC_CLOSE) return (UINT)(-2);
   }
@@ -2026,7 +2096,7 @@ IntGetDialogBaseUnits(VOID)
  *
  * Calculate the size of the menu item and store it in lpitem->rect.
  */
-static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND pwndOwner,
+static BOOL FASTCALL MENU_CalcItemSize( HDC hdc, PMENU Menu, UINT Index, PWND pwndOwner,
                  INT orgX, INT orgY, BOOL menuBar, BOOL textandbmp)
 {
     WCHAR *p;
@@ -2035,6 +2105,10 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
     LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CXBORDER)) : 1;
     RECT Rect;
     INT itemheight = 0;
+    PITEM lpitem = MENU_ItemAt(Menu, Index);
+
+    if (!lpitem)
+        return FALSE;
 
     TRACE("dc=%x owner=%x (%d,%d)\n", hdc, pwndOwner, orgX, orgY);
 
@@ -2056,6 +2130,9 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
         if (UserDpiIsVirtualWindow(pwndOwner))
             mis.itemHeight = UserDpiToLogical(mis.itemHeight);
         co_IntSendMessage( UserHMGetHandle(pwndOwner), WM_MEASUREITEM, 0, (LPARAM)&mis );
+        lpitem = MENU_ItemAt(Menu, Index);
+        if (!lpitem)
+            return FALSE;
         if (UserDpiIsVirtualWindow(pwndOwner))
         {
             mis.itemWidth = UserDpiToPhysical(mis.itemWidth);
@@ -2084,7 +2161,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
         lpitem->cxItem = Rect.right;
         lpitem->cyItem = Rect.bottom;
 
-        return;
+        return TRUE;
     }
 
     lpitem->xItem  = orgX;
@@ -2102,7 +2179,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cxItem += gutter;
             lpitem->cyItem += Metrics ? MENU_Scale(Metrics->iSeparatorHeight) :
                                         MENU_Scale(MENU_THEME_SEPARATOR_HEIGHT + 2 * MENU_THEME_ITEM_MARGIN);
-            return;
+            return TRUE;
         }
 
         itemheight = MENU_Scale(MENU_THEME_CHECK_SIZE);
@@ -2111,6 +2188,9 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             SIZE size;
 
             MENU_GetBitmapItemSize(lpitem, &size, pwndOwner);
+            lpitem = MENU_ItemAt(Menu, Index);
+            if (!lpitem)
+                return FALSE;
             lpitem->cxBmp = size.cx;
             lpitem->cyBmp = size.cy;
             itemheight = max(itemheight, size.cy);
@@ -2149,7 +2229,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cxItem += MENU_Scale(MENU_THEME_TEXT_RIGHT);
         }
         lpitem->cyItem += itemheight;
-        return;
+        return TRUE;
     }
 
     if (lpitem->fType & MF_SEPARATOR)
@@ -2157,7 +2237,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
         lpitem->cyItem += UserGetSystemMetrics( SM_CYMENUSIZE)/2;//SEPARATOR_HEIGHT;
         if( !menuBar)
             lpitem->cxItem += arrow_bitmap_width + MenuCharSize.cx;
-        return;
+        return TRUE;
     }
 
     lpitem->dxTab = 0;
@@ -2168,6 +2248,9 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
 
         if (!menuBar) {
             MENU_GetBitmapItemSize(lpitem, &size, pwndOwner );
+            lpitem = MENU_ItemAt(Menu, Index);
+            if (!lpitem)
+                return FALSE;
             /* Keep the size of the bitmap in callback mode to be able
              * to draw it correctly */
             lpitem->cxBmp = size.cx;
@@ -2183,6 +2266,9 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cxItem += arrow_bitmap_width;
         } else /* hbmpItem & MenuBar */ {
             MENU_GetBitmapItemSize(lpitem, &size, pwndOwner );
+            lpitem = MENU_ItemAt(Menu, Index);
+            if (!lpitem)
+                return FALSE;
             lpitem->cxItem  += size.cx;
             if( lpitem->Xlpstr) lpitem->cxItem  += 2 * BorderX;
             itemheight = size.cy;
@@ -2259,6 +2345,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
     }
     lpitem->cyItem += itemheight;
     TRACE("(%ld,%ld)-(%ld,%ld)\n", lpitem->xItem, lpitem->yItem, lpitem->cxItem, lpitem->cyItem);
+    return TRUE;
 }
 
 /***********************************************************************
@@ -2288,10 +2375,13 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
     int orgX, orgY, maxX, maxTab, maxTabWidth, maxHeight;
     BOOL textandbmp = FALSE;
     BOOL themed;
+    USER_REFERENCE_ENTRY MenuRef, OwnerRef;
 
     Menu->cxMenu = Menu->cyMenu = 0;
     if (Menu->cItems == 0) return;
 
+    UserRefObjectCo(Menu, &MenuRef);
+    UserRefObjectCo(WndOwner, &OwnerRef);
     hdc = UserGetDCEx(NULL, NULL, DCX_CACHE);
 
     NtGdiSelectFont( hdc, ghMenuFont );
@@ -2327,12 +2417,15 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
 
       maxTab = maxTabWidth = 0;
       /* Parse items until column break or end of menu */
-      for (i = start; i < Menu->cItems; i++, lpitem++)
+      for (i = start; i < Menu->cItems; i++)
       {
+          lpitem = &Menu->rgItems[i];
           if (i != start &&
                (lpitem->fType & (MF_MENUBREAK | MF_MENUBARBREAK))) break;
 
-          MENU_CalcItemSize(hdc, lpitem, Menu, WndOwner, orgX, orgY, FALSE, textandbmp);
+          if (!MENU_CalcItemSize(hdc, Menu, i, WndOwner, orgX, orgY, FALSE, textandbmp))
+              goto done;
+          lpitem = &Menu->rgItems[i];
           maxX = max(maxX, lpitem->cxItem);
           orgY = lpitem->cyItem;
           if (IS_STRING_ITEM(lpitem->fType) && lpitem->dxTab )
@@ -2347,7 +2440,7 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
       maxX = max( maxX, maxTab + maxTabWidth );
       if (themed && MENU_LntMetrics())
           maxX = max(maxX, orgX + MENU_Scale(MENU_LntMetrics()->iMinWidth));
-      for (lpitem = &Menu->rgItems[start]; start < i; start++, lpitem++)
+      for (lpitem = &Menu->rgItems[start]; start < i && start < Menu->cItems; start++, lpitem++)
       {
           lpitem->cxItem = maxX;
            if (IS_STRING_ITEM(lpitem->fType) && lpitem->dxTab)
@@ -2385,7 +2478,10 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
     {   
        Menu->dwArrowsOn = 0;
     }
+done:
     UserReleaseDC( 0, hdc, FALSE );
+    UserDerefObjectCo(WndOwner);
+    IntDerefMenuObjectCo(Menu);
 }
 
 /***********************************************************************
@@ -2402,10 +2498,13 @@ static void MENU_MenuBarCalcSize( HDC hdc, LPRECT lprect, PMENU lppop, PWND pwnd
     ITEM *lpitem;
     UINT start, i, helpPos;
     int orgX, orgY, maxY;
+    USER_REFERENCE_ENTRY MenuRef, OwnerRef;
 
     if ((lprect == NULL) || (lppop == NULL)) return;
     if (lppop->cItems == 0) return;
     //TRACE("lprect %p %s\n", lprect, wine_dbgstr_rect( lprect));
+    UserRefObjectCo(lppop, &MenuRef);
+    UserRefObjectCo(pwndOwner, &OwnerRef);
     lppop->cxMenu  = lprect->right - lprect->left;
     lppop->cyMenu = 0;
     maxY = lprect->top;
@@ -2414,13 +2513,13 @@ static void MENU_MenuBarCalcSize( HDC hdc, LPRECT lprect, PMENU lppop, PWND pwnd
     lppop->cxTextAlign = 0;
     while (start < lppop->cItems)
     {
-	lpitem = &lppop->rgItems[start];
 	orgX = lprect->left;
 	orgY = maxY;
 
 	  /* Parse items until line break or end of menu */
-	for (i = start; i < lppop->cItems; i++, lpitem++)
+	for (i = start; i < lppop->cItems; i++)
 	{
+	    lpitem = &lppop->rgItems[i];
 	    if ((helpPos == ~0U) && (lpitem->fType & MF_RIGHTJUSTIFY)) helpPos = i;
 	    if ((i != start) &&
 		(lpitem->fType & (MF_MENUBREAK | MF_MENUBARBREAK))) break;
@@ -2428,7 +2527,9 @@ static void MENU_MenuBarCalcSize( HDC hdc, LPRECT lprect, PMENU lppop, PWND pwnd
 	    TRACE("calling MENU_CalcItemSize org=(%d, %d)\n", orgX, orgY );
 	    //debug_print_menuitem ("  item: ", lpitem, "");
 	    //MENU_CalcItemSize( hdc, lpitem, pwndOwner, orgX, orgY, TRUE, lppop );
-            MENU_CalcItemSize(hdc, lpitem, lppop, pwndOwner, orgX, orgY, TRUE, FALSE);
+            if (!MENU_CalcItemSize(hdc, lppop, i, pwndOwner, orgX, orgY, TRUE, FALSE))
+                goto done;
+            lpitem = &lppop->rgItems[i];
 
 	    if (lpitem->cxItem > lprect->right)
 	    {
@@ -2454,17 +2555,21 @@ static void MENU_MenuBarCalcSize( HDC hdc, LPRECT lprect, PMENU lppop, PWND pwnd
 
     /* Flush right all items between the MF_RIGHTJUSTIFY and */
     /* the last item (if several lines, only move the last line) */
-    if (helpPos == ~0U) return;
+    if (helpPos == ~0U) goto done;
+    if (lppop->cItems == 0) goto done;
     lpitem = &lppop->rgItems[lppop->cItems-1];
     orgY = lpitem->yItem;
     orgX = lprect->right;
-    for (i = lppop->cItems - 1; i >= helpPos; i--, lpitem--) {
+    for (i = lppop->cItems; i > helpPos; i--, lpitem--) {
         if (lpitem->yItem != orgY) break;	/* Other line */
         if (lpitem->cxItem >= orgX) break;	/* Too far right already */
         lpitem->xItem += orgX - lpitem->cxItem;
         lpitem->cxItem = orgX;
         orgX = lpitem->xItem;
     }
+done:
+    UserDerefObjectCo(pwndOwner);
+    IntDerefMenuObjectCo(lppop);
 }
 
 /***********************************************************************
@@ -2760,7 +2865,7 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
  *
  * Draw a single menu item.
  */
-static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC hdc,
+static void FASTCALL MENU_DrawItemCopy(PWND Wnd, PMENU Menu, UINT Index, PWND WndOwner, HDC hdc,
                  PITEM lpitem, UINT Height, BOOL menuBar, UINT odaction)
 {
     RECT rect;
@@ -3073,6 +3178,8 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
             {
                 bmpRect.right = bmpRect.left + lpitem->cxBmp;
                 MENU_DrawBitmapItem(hdc, lpitem, &bmpRect, Menu, WndOwner, odaction, menuBar);
+                if (!MENU_CopyItem(Menu, Index, lpitem))
+                    return;
             }
         }
         /* Draw the popup-menu arrow */
@@ -3091,6 +3198,8 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     else if( lpitem->hbmp)
     { /* Draw the bitmap */
         MENU_DrawBitmapItem(hdc, lpitem, &rect/*bmprc*/, Menu, WndOwner, odaction, menuBar);
+        if (!MENU_CopyItem(Menu, Index, lpitem))
+            return;
     }
 
     /* process text if present */
@@ -3197,6 +3306,24 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     }
 }
 
+static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC hdc,
+                 UINT Index, UINT Height, BOOL menuBar, UINT odaction)
+{
+    USER_REFERENCE_ENTRY WndRef, MenuRef, OwnerRef;
+    ITEM Item;
+
+    if (!WndOwner || !MENU_CopyItem(Menu, Index, &Item))
+        return;
+
+    UserRefObjectCo(Wnd, &WndRef);
+    UserRefObjectCo(WndOwner, &OwnerRef);
+    UserRefObjectCo(Menu, &MenuRef);
+    MENU_DrawItemCopy(Wnd, Menu, Index, WndOwner, hdc, &Item, Height, menuBar, odaction);
+    IntDerefMenuObjectCo(Menu);
+    UserDerefObjectCo(WndOwner);
+    UserDerefObjectCo(Wnd);
+}
+
 /***********************************************************************
  *           MenuDrawPopupMenu
  *
@@ -3233,13 +3360,14 @@ static void FASTCALL MENU_DrawPopupMenu(PWND wnd, HDC hdc, PMENU menu )
             /* draw menu items */
             if (menu && menu->cItems)
             {
-                ITEM *item;
+                USER_REFERENCE_ENTRY WndRef, MenuRef;
                 UINT u;
 
-                item = menu->rgItems;
-                for( u = menu->cItems; u > 0; u--, item++)
+                UserRefObjectCo(wnd, &WndRef);
+                UserRefObjectCo(menu, &MenuRef);
+                for (u = 0; MENU_ItemAt(menu, u); u++)
                 {
-                    MENU_DrawMenuItem(wnd, menu, ValidateHwndNoErr(menu->hwndNotify), hdc, item,
+                    MENU_DrawMenuItem(wnd, menu, ValidateHwndNoErr(menu->hwndNotify), hdc, u,
                                          menu->cyMenu, FALSE, ODA_DRAWENTIRE);
                 }
                 /* draw scroll arrows */
@@ -3247,6 +3375,8 @@ static void FASTCALL MENU_DrawPopupMenu(PWND wnd, HDC hdc, PMENU menu )
                 {
                    MENU_DrawScrollArrows(menu, hdc);
                 }
+                IntDerefMenuObjectCo(menu);
+                UserDerefObjectCo(wnd);
             }
 
         }
@@ -3310,14 +3440,19 @@ void MENU_EndMenu( PWND pwnd )
           }
 
           fInEndMenu = TRUE;
-          if (pActiveTracker && pActiveTracker->OwnerWnd->head.pti == PsGetCurrentThreadWin32Thread())
+          if (pActiveTracker && ActiveTrackThread == PsGetCurrentThreadWin32Thread() &&
+              ValidateHwndNoErr(pActiveTracker->hOwnerWnd) == pActiveTracker->OwnerWnd)
           {
              MTRACKER *pmt = pActiveTracker;
              UINT wFlags = ActiveTrackFlags;
+             PWND Owner = pmt->OwnerWnd;
+             USER_REFERENCE_ENTRY Ref;
 
+             UserRefObjectCo(Owner, &Ref);
              MENU_EndTracking(pmt, wFlags);
-             MENU_ExitTracking(pmt->OwnerWnd, VerifyMenu(pmt->TopMenu) ? pmt->TopMenu : NULL,
+             MENU_ExitTracking(Owner, MENU_IsAlive(pmt->TopMenu, pmt->hTopMenu) ? pmt->TopMenu : NULL,
                                (wFlags & TPM_POPUPMENU) != 0, wFlags);
+             UserDerefObjectCo(Owner);
              fTrackingExited = TRUE;
           }
           else
@@ -3396,9 +3531,9 @@ IntDrawMenuBarTemp(PWND pWnd, HDC hDC, LPRECT Rect, PMENU pMenu, HFONT Font)
       return UserGetSystemMetrics(SM_CYMENU);
   }
 
-  for (i = 0; i < pMenu->cItems; i++)
+  for (i = 0; MENU_ItemAt(pMenu, i); i++)
   {
-      MENU_DrawMenuItem(pWnd, pMenu, pWnd, hDC, &pMenu->rgItems[i], pMenu->cyMenu, TRUE, ODA_DRAWENTIRE);
+      MENU_DrawMenuItem(pWnd, pMenu, pWnd, hDC, i, pMenu->cyMenu, TRUE, ODA_DRAWENTIRE);
   }
 
   NtGdiSelectFont(hDC, FontOld);
@@ -3410,6 +3545,8 @@ UINT MENU_DrawMenuBar( HDC hDC, LPRECT lprect, PWND pWnd, BOOL suppress_draw )
 {
     HFONT hfontOld = 0;
     PMENU lppop = UserGetMenuObject(UlongToHandle(pWnd->IDMenu));
+    USER_REFERENCE_ENTRY WndRef, MenuRef;
+    UINT Height;
 
     if (lppop == NULL)
     {
@@ -3422,6 +3559,8 @@ UINT MENU_DrawMenuBar( HDC hDC, LPRECT lprect, PWND pWnd, BOOL suppress_draw )
         return UserGetSystemMetrics(SM_CYMENU);
     }
 
+    UserRefObjectCo(pWnd, &WndRef);
+    UserRefObjectCo(lppop, &MenuRef);
     if (suppress_draw)
     {
        hfontOld = NtGdiSelectFont(hDC, ghMenuFont);
@@ -3432,12 +3571,15 @@ UINT MENU_DrawMenuBar( HDC hDC, LPRECT lprect, PWND pWnd, BOOL suppress_draw )
 
        if (hfontOld) NtGdiSelectFont( hDC, hfontOld);
 
-       return lppop->cyMenu;
-    }   
+       Height = lppop->cyMenu;
+    }
     else
     {
-       return IntDrawMenuBarTemp(pWnd, hDC, lprect, lppop, NULL);
+       Height = IntDrawMenuBarTemp(pWnd, hDC, lprect, lppop, NULL);
     }
+    IntDerefMenuObjectCo(lppop);
+    UserDerefObjectCo(pWnd);
+    return Height;
 }
 
 /***********************************************************************
@@ -3902,6 +4044,9 @@ static void FASTCALL MENU_SelectItem(PWND pwndOwner, PMENU menu, UINT wIndex,
     HDC hdc;
     PWND pWnd;
     INT DpiLevel;
+    PITEM Item;
+    PMENU TopMenu = topmenu;
+    USER_REFERENCE_ENTRY OwnerRef, MenuRef, WndRef, TopRef;
 
     TRACE("M_SI: owner=%p menu=%p index=0x%04x select=0x%04x\n", pwndOwner, menu, wIndex, sendMenuSelect);
 
@@ -3912,6 +4057,14 @@ static void FASTCALL MENU_SelectItem(PWND pwndOwner, PMENU menu, UINT wIndex,
     if (!pWnd) return;
 
     if (menu->iItem == wIndex) return;
+
+    if (wIndex != NO_SELECTED_ITEM && !MENU_ItemAt(menu, wIndex)) return;
+
+    UserRefObjectCo(pwndOwner, &OwnerRef);
+    UserRefObjectCo(menu, &MenuRef);
+    UserRefObjectCo(pWnd, &WndRef);
+    if (topmenu)
+        UserRefObjectCo(topmenu, &TopRef);
 
     if (menu->fFlags & MNF_POPUP)
        hdc = UserGetDCEx(pWnd, 0, DCX_USESTYLE);
@@ -3928,12 +4081,14 @@ static void FASTCALL MENU_SelectItem(PWND pwndOwner, PMENU menu, UINT wIndex,
     NtGdiSelectFont( hdc, ghMenuFont );
 
      /* Clear previous highlighted item */
-    if (menu->iItem != NO_SELECTED_ITEM)
+    if (menu->iItem != NO_SELECTED_ITEM && (Item = MENU_ItemAt(menu, menu->iItem)))
     {
-        menu->rgItems[menu->iItem].fState &= ~(MF_HILITE|MF_MOUSESELECT);
-        MENU_DrawMenuItem(pWnd, menu, pwndOwner, hdc, &menu->rgItems[menu->iItem],
+        Item->fState &= ~(MF_HILITE|MF_MOUSESELECT);
+        MENU_DrawMenuItem(pWnd, menu, pwndOwner, hdc, menu->iItem,
                        menu->cyMenu, !(menu->fFlags & MNF_POPUP),
                        ODA_SELECT);
+        if (wIndex != NO_SELECTED_ITEM && !MENU_ItemAt(menu, wIndex))
+            wIndex = NO_SELECTED_ITEM;
     }
 
     /* Highlight new item (if any) */
@@ -3945,11 +4100,11 @@ static void FASTCALL MENU_SelectItem(PWND pwndOwner, PMENU menu, UINT wIndex,
              menu->rgItems[wIndex].fState |= MF_HILITE;
              MENU_EnsureMenuItemVisible(menu, wIndex, hdc);
              MENU_DrawMenuItem(pWnd, menu, pwndOwner, hdc,
-                               &menu->rgItems[wIndex], menu->cyMenu, !(menu->fFlags & MNF_POPUP), ODA_SELECT);
+                               wIndex, menu->cyMenu, !(menu->fFlags & MNF_POPUP), ODA_SELECT);
         }
-        if (sendMenuSelect)
+        if (sendMenuSelect && (Item = MENU_ItemAt(menu, menu->iItem)))
         {
-           ITEM *ip = &menu->rgItems[menu->iItem];
+           ITEM *ip = Item;
            WPARAM wParam = MAKEWPARAM( ip->spSubMenu ? wIndex : ip->wID, 
                                        ip->fType | ip->fState |
                                       (ip->spSubMenu ? MF_POPUP : 0) |
@@ -3987,6 +4142,11 @@ static void FASTCALL MENU_SelectItem(PWND pwndOwner, PMENU menu, UINT wIndex,
     }
     UserDpiEndDrawing(hdc, DpiLevel);
     UserReleaseDC(pWnd, hdc, FALSE);
+    if (TopMenu)
+        IntDerefMenuObjectCo(TopMenu);
+    UserDerefObjectCo(pWnd);
+    IntDerefMenuObjectCo(menu);
+    UserDerefObjectCo(pwndOwner);
 }
 
 /***********************************************************************
@@ -4039,60 +4199,61 @@ static void FASTCALL MENU_HideSubPopups(PWND pWndOwner, PMENU Menu,
 
   if ( Menu && top_popup )
   {
+      USER_REFERENCE_ENTRY OwnerRef, MenuRef, SubRef;
+      PMENU SubMenu;
       PITEM Item;
+      PWND pWnd;
 
-      if (Menu->iItem != NO_SELECTED_ITEM)
+      if (Menu->iItem == NO_SELECTED_ITEM || !(Item = MENU_ItemAt(Menu, Menu->iItem))) return;
+      if (!(Item->spSubMenu) ||
+          !(Item->fState & MF_MOUSESELECT)) return;
+      Item->fState &= ~MF_MOUSESELECT;
+      SubMenu = Item->spSubMenu;
+
+      UserRefObjectCo(pWndOwner, &OwnerRef);
+      UserRefObjectCo(Menu, &MenuRef);
+      UserRefObjectCo(SubMenu, &SubRef);
+      if (!(Menu->fFlags & MNF_POPUP) && (Item->fState & MF_HILITE) && MENU_Themed(Menu))
       {
-         Item = &Menu->rgItems[Menu->iItem];
-         if (!(Item->spSubMenu) ||
-             !(Item->fState & MF_MOUSESELECT)) return;
-         Item->fState &= ~MF_MOUSESELECT;
-         if (!(Menu->fFlags & MNF_POPUP) && (Item->fState & MF_HILITE) && MENU_Themed(Menu))
-         {
-             PWND pWndBar = ValidateHwndNoErr(Menu->hWnd);
-             HDC hdcBar = pWndBar ? UserGetDCEx(pWndBar, 0, DCX_CACHE | DCX_WINDOW) : NULL;
+          PWND pWndBar = ValidateHwndNoErr(Menu->hWnd);
+          HDC hdcBar = pWndBar ? UserGetDCEx(pWndBar, 0, DCX_CACHE | DCX_WINDOW) : NULL;
 
-             if (hdcBar)
-             {
-                 INT DpiLevel = UserDpiBeginPhysicalDrawing(pWndBar, hdcBar);
+          if (hdcBar)
+          {
+              INT DpiLevel = UserDpiBeginPhysicalDrawing(pWndBar, hdcBar);
+              USER_REFERENCE_ENTRY BarRef;
 
-                 NtGdiSelectFont(hdcBar, ghMenuFont);
-                 MENU_DrawMenuItem(pWndBar, Menu, pWndOwner, hdcBar, Item, Menu->cyMenu, TRUE, ODA_DRAWENTIRE);
-                 UserDpiEndDrawing(hdcBar, DpiLevel);
-                 UserReleaseDC(pWndBar, hdcBar, FALSE);
-             }
-         }
+              UserRefObjectCo(pWndBar, &BarRef);
+              NtGdiSelectFont(hdcBar, ghMenuFont);
+              MENU_DrawMenuItem(pWndBar, Menu, pWndOwner, hdcBar, Menu->iItem, Menu->cyMenu, TRUE, ODA_DRAWENTIRE);
+              UserDpiEndDrawing(hdcBar, DpiLevel);
+              UserReleaseDC(pWndBar, hdcBar, FALSE);
+              UserDerefObjectCo(pWndBar);
+          }
       }
-      else
-         return;
 
-      if (Item->spSubMenu)
+      MENU_HideSubPopups(pWndOwner, SubMenu, FALSE, wFlags);
+      MENU_SelectItem(pWndOwner, SubMenu, NO_SELECTED_ITEM, SendMenuSelect, NULL);
+      TRACE("M_HSP top p hm %p  pWndOwner IDMenu %p\n",top_popup_hmenu,pWndOwner->IDMenu);
+      pWnd = ValidateHwndNoErr(SubMenu->hWnd);
+      if (pWnd != NULL)
+          MENU_DestroyPopup(pWnd);
+
+      /* Native returns handle to destroyed window */
+      if (!(wFlags & TPM_NONOTIFY))
       {
-          PWND pWnd;
-          if (!VerifyMenu(Item->spSubMenu)) return;
-          MENU_HideSubPopups(pWndOwner, Item->spSubMenu, FALSE, wFlags);
-          MENU_SelectItem(pWndOwner, Item->spSubMenu, NO_SELECTED_ITEM, SendMenuSelect, NULL);
-          TRACE("M_HSP top p hm %p  pWndOwner IDMenu %p\n",top_popup_hmenu,pWndOwner->IDMenu);
-          pWnd = ValidateHwndNoErr(Item->spSubMenu->hWnd);
-          if (pWnd != NULL)
-          {
-              IntNotifyWinEvent(EVENT_SYSTEM_MENUPOPUPEND, pWnd, OBJID_CLIENT, CHILDID_SELF, 0);
-              co_UserDestroyWindow(pWnd);
-          }
-
-          /* Native returns handle to destroyed window */
-          if (!(wFlags & TPM_NONOTIFY))
-          {
-             co_IntSendMessage( UserHMGetHandle(pWndOwner), WM_UNINITMENUPOPUP, (WPARAM)UserHMGetHandle(Item->spSubMenu),
-                                 MAKELPARAM(0, IS_SYSTEM_MENU(Item->spSubMenu) ? MF_SYSMENU : 0));
-          }
-          ////
-          // Call WM_UNINITMENUPOPUP FIRST before destroy!!
-          // Fixes todo_wine User32 test menu.c line 2239 GetMenuBarInfo callback....
-          //
-          Item->spSubMenu->hWnd = NULL;
-          ////
+         co_IntSendMessage( UserHMGetHandle(pWndOwner), WM_UNINITMENUPOPUP, (WPARAM)UserHMGetHandle(SubMenu),
+                             MAKELPARAM(0, IS_SYSTEM_MENU(SubMenu) ? MF_SYSMENU : 0));
       }
+      ////
+      // Call WM_UNINITMENUPOPUP FIRST before destroy!!
+      // Fixes todo_wine User32 test menu.c line 2239 GetMenuBarInfo callback....
+      //
+      SubMenu->hWnd = NULL;
+      ////
+      IntDerefMenuObjectCo(SubMenu);
+      IntDerefMenuObjectCo(Menu);
+      UserDerefObjectCo(pWndOwner);
   }
 }
 
@@ -4102,22 +4263,19 @@ static void FASTCALL MENU_HideSubPopups(PWND pWndOwner, PMENU Menu,
  * Display the sub-menu of the selected item of this menu.
  * Return the handle of the submenu, or menu if no submenu to display.
  */
-static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFirst, UINT Flags)
+static PMENU FASTCALL MENU_ShowItemPopup(PWND WndOwner, PMENU Menu, BOOL SelectFirst, UINT Flags)
 {
   RECT Rect, ParentRect;
   ITEM *Item;
   HDC Dc;
   PWND pWnd;
-  USER_REFERENCE_ENTRY MenuRef, OwnerRef;
-  BOOLEAN MenuValid, OwnerValid;
+  PMENU SubMenu;
+  UINT Index;
+  USER_REFERENCE_ENTRY WndRef, SubRef;
 
   TRACE("owner=%x menu=%p 0x%04x\n", WndOwner, Menu, SelectFirst);
 
-  if (!Menu) return Menu;
-
-  if (Menu->iItem == NO_SELECTED_ITEM) return Menu;
-  
-  Item = &Menu->rgItems[Menu->iItem];
+  if (Menu->iItem == NO_SELECTED_ITEM || !(Item = MENU_ItemAt(Menu, Menu->iItem))) return Menu;
   if (!(Item->spSubMenu) || (Item->fState & (MF_GRAYED | MF_DISABLED)))
       return Menu;
 
@@ -4127,25 +4285,16 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
   if (!(Flags & TPM_NONOTIFY))
   {
-      UserRefObjectCo(Menu, &MenuRef);
-      UserRefObjectCo(WndOwner, &OwnerRef);
       co_IntSendMessage(UserHMGetHandle(WndOwner), WM_INITMENUPOPUP,
                         (WPARAM) UserHMGetHandle(Item->spSubMenu),
                          MAKELPARAM(Menu->iItem, IS_SYSTEM_MENU(Menu)));
-      MenuValid = VerifyMenu(Menu) != NULL;
-      OwnerValid = VerifyWnd(WndOwner) != NULL;
-      UserDerefObjectCo(WndOwner);
-      UserDerefObjectCo(Menu);
-      if (!MenuValid)
-          return NULL;
-      if (!OwnerValid)
+      if (VerifyWnd(WndOwner) == NULL)
           return Menu;
   }
 
-  if (Menu->iItem == NO_SELECTED_ITEM || Menu->iItem >= Menu->cItems)
+  Index = Menu->iItem;
+  if (Index == NO_SELECTED_ITEM || !(Item = MENU_ItemAt(Menu, Index)))
       return Menu;
-
-  Item = &Menu->rgItems[Menu->iItem];
   if (!(Item->spSubMenu) || (Item->fState & (MF_GRAYED | MF_DISABLED)))
       return Menu;
 
@@ -4191,11 +4340,18 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
       NtGdiSelectFont(Dc, ghMenuFont);
 
       Item->fState |= MF_HILITE | MF_MOUSESELECT;
-      MENU_DrawMenuItem(pWnd, Menu, WndOwner, Dc, Item, Menu->cyMenu,
+      UserRefObjectCo(pWnd, &WndRef);
+      MENU_DrawMenuItem(pWnd, Menu, WndOwner, Dc, Index, Menu->cyMenu,
                        !(Menu->fFlags & MNF_POPUP), ODA_DRAWENTIRE);
 
       UserDpiEndDrawing(Dc, DpiLevel);
       UserReleaseDC(pWnd, Dc, FALSE);
+      UserDerefObjectCo(pWnd);
+
+      pWnd = ValidateHwndNoErr(Menu->hWnd);
+      Item = MENU_ItemAt(Menu, Index);
+      if (!pWnd || !Item || !Item->spSubMenu || Menu->iItem != Index || !VerifyWnd(WndOwner))
+          return Menu;
   }
 
   if (!Item->yItem && !Item->xItem && !Item->cyItem && !Item->cxItem)
@@ -4262,17 +4418,46 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* use default alignment for submenus */
   Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
 
-  if (!MENU_InitPopup( WndOwner, Item->spSubMenu, Flags ))
+  SubMenu = Item->spSubMenu;
+  UserRefObjectCo(SubMenu, &SubRef);
+  if (!MENU_InitPopup( WndOwner, SubMenu, Flags ))
+  {
+      IntDerefMenuObjectCo(SubMenu);
       return Menu;
-  Item->spSubMenu->fFlags = (Item->spSubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
+  }
+  SubMenu->fFlags = (SubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
 
-  MENU_ShowPopup( WndOwner, Item->spSubMenu, Menu->iItem, Flags,
+  MENU_ShowPopup( WndOwner, SubMenu, Menu->iItem, Flags,
                 Rect.left, Rect.top, &ParentRect, FALSE);
   if (SelectFirst)
   {
-      MENU_MoveSelection(WndOwner, Item->spSubMenu, ITEM_NEXT);
+      MENU_MoveSelection(WndOwner, SubMenu, ITEM_NEXT);
   }
-  return Item->spSubMenu;
+  Item = MENU_ItemAt(Menu, Index);
+  if (!Item || Item->spSubMenu != SubMenu)
+  {
+      IntDerefMenuObjectCo(SubMenu);
+      return Menu;
+  }
+  IntDerefMenuObjectCo(SubMenu);
+  return SubMenu;
+}
+
+static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFirst, UINT Flags)
+{
+  USER_REFERENCE_ENTRY MenuRef, OwnerRef;
+  HMENU hMenu;
+  PMENU Shown;
+
+  if (!Menu) return Menu;
+
+  hMenu = UserHMGetHandle(Menu);
+  UserRefObjectCo(WndOwner, &OwnerRef);
+  UserRefObjectCo(Menu, &MenuRef);
+  Shown = MENU_ShowItemPopup(WndOwner, Menu, SelectFirst, Flags);
+  IntDerefMenuObjectCo(Menu);
+  UserDerefObjectCo(WndOwner);
+  return UserObjectInDestroy(hMenu) ? NULL : Shown;
 }
 
 /***********************************************************************
@@ -4291,12 +4476,10 @@ static INT FASTCALL MENU_ExecFocusedItem(MTRACKER *pmt, PMENU Menu, UINT Flags)
 
   TRACE("%p menu=%p\n", pmt, Menu);
 
-  if (!Menu || !Menu->cItems || Menu->iItem == NO_SELECTED_ITEM)
+  if (!Menu || Menu->iItem == NO_SELECTED_ITEM || !(Item = MENU_ItemAt(Menu, Menu->iItem)))
   {
       return -1;
   }
-
-  Item = &Menu->rgItems[Menu->iItem];
 
   TRACE("%p %08x %p\n", Menu, Item->wID, Item->spSubMenu);
 
@@ -4306,34 +4489,38 @@ static INT FASTCALL MENU_ExecFocusedItem(MTRACKER *pmt, PMENU Menu, UINT Flags)
       {
           /* If TPM_RETURNCMD is set you return the id, but
             do not send a message to the owner */
+          UINT Index = Menu->iItem, Id = Item->wID;
+
           if (!(Flags & TPM_RETURNCMD))
           {
               if (Menu->fFlags & MNF_SYSMENU)
               {
-                  UserPostMessage(UserHMGetHandle(pmt->OwnerWnd), WM_SYSCOMMAND, Item->wID,
+                  UserPostMessage(UserHMGetHandle(pmt->OwnerWnd), WM_SYSCOMMAND, Id,
                                MAKELPARAM((SHORT) pmt->Pt.x, (SHORT) pmt->Pt.y));
               }
               else
               {
                   DWORD dwStyle = ((Menu->fFlags & MNS_STYLE_MASK) | ( pmt->TopMenu ? (pmt->TopMenu->fFlags & MNS_STYLE_MASK) : 0) );
+                  HMENU hMenu = UserHMGetHandle(Menu);
+                  HWND hOwner = UserHMGetHandle(pmt->OwnerWnd);
                   PWND pwndMenu = (Menu->fFlags & MNF_POPUP) ? ValidateHwndNoErr(Menu->hWnd) : NULL;
 
                   if (pwndMenu)
                       IntNotifyWinEvent(EVENT_OBJECT_INVOKED, pwndMenu, OBJID_MENU,
-                                        (dwStyle & MNS_NOTIFYBYPOS) ? Menu->iItem : Item->wID, 0);
+                                        (dwStyle & MNS_NOTIFYBYPOS) ? Index : Id, 0);
 
                   if (dwStyle & MNS_NOTIFYBYPOS)
-                      UserPostMessage(UserHMGetHandle(pmt->OwnerWnd), WM_MENUCOMMAND, Menu->iItem, (LPARAM)UserHMGetHandle(Menu));
+                      UserPostMessage(hOwner, WM_MENUCOMMAND, Index, (LPARAM)hMenu);
                   else
-                      UserPostMessage(UserHMGetHandle(pmt->OwnerWnd), WM_COMMAND, Item->wID, 0);
+                      UserPostMessage(hOwner, WM_COMMAND, Id, 0);
               }
           }
-          return Item->wID;
+          return Id;
       }
   }
   else
   {
-      pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, Menu, TRUE, Flags);
+      MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, Menu, TRUE, Flags));
       return -2;
   }
 
@@ -4350,6 +4537,7 @@ MENU_SetTopMenu(MTRACKER *pmt, PMENU Menu)
 
   UserReferenceObject(Menu);
   pmt->TopMenu = Menu;
+  pmt->hTopMenu = UserHMGetHandle(Menu);
   pmt->TopRef.obj = Menu;
   IntReleaseSubMenu(OldMenu, FALSE);
 }
@@ -4361,7 +4549,15 @@ MENU_SetTopMenu(MTRACKER *pmt, PMENU Menu)
  */
 static void FASTCALL MENU_SwitchTracking(MTRACKER* pmt, PMENU PtMenu, UINT Index, UINT wFlags)
 {
+  USER_REFERENCE_ENTRY OwnerRef, PtRef, TopRef;
+  PWND Owner = pmt->OwnerWnd;
+  PMENU TopMenu = pmt->TopMenu;
+
   TRACE("%x menu=%x 0x%04x\n", pmt, PtMenu, Index);
+
+  UserRefObjectCo(Owner, &OwnerRef);
+  UserRefObjectCo(TopMenu, &TopRef);
+  UserRefObjectCo(PtMenu, &PtRef);
 
   if ( pmt->TopMenu != PtMenu &&
       !((PtMenu->fFlags | pmt->TopMenu->fFlags) & MNF_POPUP) )
@@ -4377,6 +4573,9 @@ static void FASTCALL MENU_SwitchTracking(MTRACKER* pmt, PMENU PtMenu, UINT Index
   }
 
   MENU_SelectItem(pmt->OwnerWnd, PtMenu, Index, TRUE, NULL);
+  IntDerefMenuObjectCo(PtMenu);
+  IntDerefMenuObjectCo(TopMenu);
+  UserDerefObjectCo(Owner);
 }
 
 /***********************************************************************
@@ -4406,13 +4605,20 @@ static BOOL FASTCALL MENU_ButtonDown(MTRACKER* pmt, PMENU PtMenu, UINT Flags)
       if (item)
       {
           if (PtMenu->iItem != id)
+          {
+              HMENU hPtMenu = UserHMGetHandle(PtMenu);
+
               MENU_SwitchTracking(pmt, PtMenu, id, Flags);
+              if (!MENU_IsAlive(PtMenu, hPtMenu) || ValidateHwndNoErr(pmt->hOwnerWnd) != pmt->OwnerWnd ||
+                  !(item = MENU_ItemAt(PtMenu, id)))
+                  return FALSE;
+          }
 
           /* If the popup menu is not already "popped" */
           if (!(item->fState & MF_MOUSESELECT))
           {
               PtMenu->TimeToHide = FALSE;
-              pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, PtMenu, FALSE, Flags);
+              MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, PtMenu, FALSE, Flags));
           }
 
           return TRUE;
@@ -4489,8 +4695,7 @@ static PMENU FASTCALL MENU_PtMenu(PMENU menu, POINT pt)
   /* try subpopup first (if any) */
   if (menu->iItem != NO_SELECTED_ITEM)
   {
-     pItem = menu->rgItems;
-     if ( pItem ) pItem = &pItem[menu->iItem];
+     pItem = MENU_ItemAt(menu, menu->iItem);
      if ( pItem && pItem->spSubMenu && pItem->fState & MF_MOUSESELECT)
      {
         ret = MENU_PtMenu( pItem->spSubMenu, pt);
@@ -4532,8 +4737,12 @@ static BOOL FASTCALL MENU_MouseMove(MTRACKER *pmt, PMENU PtMenu, UINT Flags)
   }
   else if (PtMenu->iItem != Index)
   {
+      HMENU hPtMenu = UserHMGetHandle(PtMenu);
+
       MENU_SwitchTracking(pmt, PtMenu, Index, Flags);
-      pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, PtMenu, FALSE, Flags);
+      if (!MENU_IsAlive(PtMenu, hPtMenu) || ValidateHwndNoErr(pmt->hOwnerWnd) != pmt->OwnerWnd)
+          return FALSE;
+      MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, PtMenu, FALSE, Flags));
   }
   return TRUE;
 }
@@ -4549,7 +4758,7 @@ static PMENU MENU_GetSubPopup( PMENU menu )
 
     if ((!menu) || (menu->iItem == NO_SELECTED_ITEM)) return 0;
 
-    item = &menu->rgItems[menu->iItem];
+    item = MENU_ItemAt(menu, menu->iItem);
     if (item && (item->spSubMenu) && (item->fState & MF_MOUSESELECT))
     {
        return item->spSubMenu;
@@ -4606,10 +4815,12 @@ static LRESULT FASTCALL MENU_DoNextMenu(MTRACKER* pmt, UINT Vk, UINT wFlags)
       UINT Id = 0;
 
       MenuTmp = (IS_SYSTEM_MENU(pmt->TopMenu)) ? co_IntGetSubMenu(pmt->TopMenu, 0) : pmt->TopMenu;
+      if (!MenuTmp) return FALSE;
       NextMenu.hmenuIn = UserHMGetHandle(MenuTmp);
       NextMenu.hmenuNext = NULL;
       NextMenu.hwndNext = NULL;
       co_IntSendMessage(UserHMGetHandle(pmt->OwnerWnd), WM_NEXTMENU, Vk, (LPARAM) &NextMenu);
+      if (!MENU_IsTrackerAlive(pmt)) return FALSE;
 
       TRACE("%p [%p] -> %p [%p]\n",
              pmt->CurrentMenu, pmt->OwnerWnd, NextMenu.hmenuNext, NextMenu.hwndNext );
@@ -4625,7 +4836,7 @@ static LRESULT FASTCALL MENU_DoNextMenu(MTRACKER* pmt, UINT Vk, UINT wFlags)
 
               if (Vk == VK_LEFT)
               {
-                  Id = MenuTmp->cItems - 1;
+                  Id = MenuTmp->cItems ? MenuTmp->cItems - 1 : 0;
    
                   /* Skip backwards over any system predefined icons,
                      eg. MDI close, restore etc icons                 */
@@ -4674,15 +4885,20 @@ static LRESULT FASTCALL MENU_DoNextMenu(MTRACKER* pmt, UINT Vk, UINT wFlags)
       if (hNewMenu != UserHMGetHandle(pmt->TopMenu))
       {
           MENU_SelectItem(pmt->OwnerWnd, pmt->TopMenu, NO_SELECTED_ITEM, FALSE, 0 );
+          if (!MENU_IsTrackerAlive(pmt)) return FALSE;
 
           if (pmt->CurrentMenu != pmt->TopMenu)
               MENU_HideSubPopups(pmt->OwnerWnd, pmt->TopMenu, FALSE, wFlags);
+          if (!MENU_IsTrackerAlive(pmt)) return FALSE;
       }
 
       if (hNewWnd != UserHMGetHandle(pmt->OwnerWnd))
       {
           PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
-          pmt->OwnerWnd = ValidateHwndNoErr(hNewWnd);
+          pwndTemp = ValidateHwndNoErr(hNewWnd);
+          if (!pwndTemp) return FALSE;
+          pmt->OwnerWnd = pwndTemp;
+          pmt->hOwnerWnd = hNewWnd;
           ///// Use thread pms!!!!
           MsqSetStateWindow(pti, MSQ_STATE_MENUOWNER, hNewWnd);
           pti->MessageQueue->QF_flags &= ~QF_CAPTURELOCKED;
@@ -4691,9 +4907,9 @@ static LRESULT FASTCALL MENU_DoNextMenu(MTRACKER* pmt, UINT Vk, UINT wFlags)
       }
 
       MenuTmp = UserGetMenuObject(hNewMenu);
-      if (!MenuTmp) return FALSE;
+      if (!MenuTmp || !MENU_IsTrackerAlive(pmt)) return FALSE;
       MENU_SetTopMenu(pmt, MenuTmp);
-      pmt->CurrentMenu = MenuTmp; /* all subpopups are hidden */
+      MENU_SetCurrentMenu(pmt, MenuTmp); /* all subpopups are hidden */
       MENU_SelectItem(pmt->OwnerWnd, pmt->TopMenu, Id, TRUE, 0);
 
       return TRUE;
@@ -4752,18 +4968,21 @@ static BOOL FASTCALL MENU_KeyEscape(MTRACKER *pmt, UINT Flags)
       if (pmt->CurrentMenu && (pmt->CurrentMenu->fFlags & MNF_POPUP))
       {
           PMENU MenuPrev, MenuTmp;
+          HMENU hMenuPrev;
 
           MenuPrev = MenuTmp = pmt->TopMenu;
 
           /* close topmost popup */
-          while (MenuTmp != pmt->CurrentMenu)
+          while (MenuTmp && MenuTmp != pmt->CurrentMenu)
           {
               MenuPrev = MenuTmp;
               MenuTmp = MENU_GetSubPopup(MenuPrev);
           }
 
+          hMenuPrev = UserHMGetHandle(MenuPrev);
           MENU_HideSubPopups(pmt->OwnerWnd, MenuPrev, TRUE, Flags);
-          pmt->CurrentMenu = MenuPrev;
+          if (!MENU_IsAlive(MenuPrev, hMenuPrev)) return TRUE;
+          MENU_SetCurrentMenu(pmt, MenuPrev);
           EndMenu = FALSE;
       }
   }
@@ -4780,6 +4999,7 @@ static void FASTCALL MENU_KeyLeft(MTRACKER* pmt, UINT Flags, UINT msg)
 {
   PMENU MenuTmp, MenuPrev;
   UINT PrevCol;
+  HMENU hMenuPrev;
 
   MenuPrev = MenuTmp = pmt->TopMenu;
 
@@ -4791,30 +5011,34 @@ static void FASTCALL MENU_KeyLeft(MTRACKER* pmt, UINT Flags, UINT msg)
   }
 
   /* close topmost popup */
-  while (MenuTmp != pmt->CurrentMenu)
+  while (MenuTmp && MenuTmp != pmt->CurrentMenu)
   {
       MenuPrev = MenuTmp;
       MenuTmp = MENU_GetSubPopup(MenuPrev);
   }
 
+  hMenuPrev = UserHMGetHandle(MenuPrev);
   MENU_HideSubPopups(pmt->OwnerWnd, MenuPrev, TRUE, Flags);
-  pmt->CurrentMenu = MenuPrev;
+  if (!MENU_IsAlive(MenuPrev, hMenuPrev)) return;
+  MENU_SetCurrentMenu(pmt, MenuPrev);
 
   if ((MenuPrev == pmt->TopMenu) && !(pmt->TopMenu->fFlags & MNF_POPUP))
   {
       /* move menu bar selection if no more popups are left */
 
-      if (!MENU_DoNextMenu(pmt, VK_LEFT, Flags))
+      if (!MENU_IsTrackerAlive(pmt)) return;
+      if (!MENU_DoNextMenu(pmt, VK_LEFT, Flags) && MENU_IsTrackerAlive(pmt))
           MENU_MoveSelection(pmt->OwnerWnd, pmt->TopMenu, ITEM_PREV);
+      if (!MENU_IsTrackerAlive(pmt)) return;
 
       if (MenuPrev != MenuTmp || pmt->TrackFlags & TF_SUSPENDPOPUP)
       {
           /* A sublevel menu was displayed - display the next one
            * unless there is another displacement coming up */
 
-          if (!MENU_SuspendPopup(pmt, msg))
-              pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, pmt->TopMenu,
-                                                 TRUE, Flags);
+          if (!MENU_SuspendPopup(pmt, msg) && MENU_IsTrackerAlive(pmt))
+              MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, pmt->TopMenu,
+                                                 TRUE, Flags));
       }
   }
 }
@@ -4837,10 +5061,10 @@ static void FASTCALL MENU_KeyRight(MTRACKER *pmt, UINT Flags, UINT msg)
       /* If already displaying a popup, try to display sub-popup */
 
       menutmp = pmt->CurrentMenu;
-      pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, menutmp, TRUE, Flags);
+      MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, menutmp, TRUE, Flags));
 
       /* if subpopup was displayed then we are done */
-      if (menutmp != pmt->CurrentMenu) return;
+      if (menutmp != pmt->CurrentMenu || !MENU_IsTrackerAlive(pmt)) return;
     }
 
     /* Check to see if there's another column */
@@ -4856,7 +5080,9 @@ static void FASTCALL MENU_KeyRight(MTRACKER *pmt, UINT Flags, UINT msg)
        if (pmt->CurrentMenu != pmt->TopMenu)
        {
           MENU_HideSubPopups(pmt->OwnerWnd, pmt->TopMenu, FALSE, Flags);
-          menutmp = pmt->CurrentMenu = pmt->TopMenu;
+          if (!MENU_IsAlive(pmt->TopMenu, pmt->hTopMenu)) return;
+          MENU_SetCurrentMenu(pmt, pmt->TopMenu);
+          menutmp = pmt->TopMenu;
        }
        else
        {
@@ -4864,13 +5090,15 @@ static void FASTCALL MENU_KeyRight(MTRACKER *pmt, UINT Flags, UINT msg)
        }
 
        /* try to move to the next item */
-       if ( !MENU_DoNextMenu(pmt, VK_RIGHT, Flags))
+       if (!MENU_IsTrackerAlive(pmt)) return;
+       if ( !MENU_DoNextMenu(pmt, VK_RIGHT, Flags) && MENU_IsTrackerAlive(pmt))
            MENU_MoveSelection(pmt->OwnerWnd, pmt->TopMenu, ITEM_NEXT);
+       if (!MENU_IsTrackerAlive(pmt)) return;
 
        if ( menutmp || pmt->TrackFlags & TF_SUSPENDPOPUP )
        {
-           if ( !MENU_SuspendPopup(pmt, msg) )
-               pmt->CurrentMenu = MENU_ShowSubPopup(pmt->OwnerWnd, pmt->TopMenu, TRUE, Flags);
+           if ( !MENU_SuspendPopup(pmt, msg) && MENU_IsTrackerAlive(pmt) )
+               MENU_SetCurrentMenu(pmt, MENU_ShowSubPopup(pmt->OwnerWnd, pmt->TopMenu, TRUE, Flags));
        }
     }
 }
@@ -4883,12 +5111,22 @@ static void FASTCALL MENU_KeyRight(MTRACKER *pmt, UINT Flags, UINT msg)
 static VOID FASTCALL MENU_EndTracking(MTRACKER *pmt, UINT wFlags)
 {
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    PMENU TopMenu = pmt->TopMenu;
+    PWND Owner = pmt->OwnerWnd;
+    USER_REFERENCE_ENTRY TopRef, OwnerRef;
 
     if (pmt->TrackFlags & TF_ENDED) return;
     pmt->TrackFlags |= TF_ENDED;
 
     MsqSetStateWindow(pti, MSQ_STATE_MENUOWNER, NULL);
     pti->MessageQueue->QF_flags &= ~QF_CAPTURELOCKED;
+    if (!MENU_IsAlive(TopMenu, pmt->hTopMenu) || ValidateHwndNoErr(pmt->hOwnerWnd) != Owner)
+    {
+        co_UserSetCapture(NULL);
+        return;
+    }
+    UserRefObjectCo(Owner, &OwnerRef);
+    UserRefObjectCo(TopMenu, &TopRef);
     if (VerifyMenu(pmt->TopMenu) && !(pmt->TopMenu->fFlags & MNF_POPUP) &&
         pmt->TopMenu->iItem != NO_SELECTED_ITEM && VerifyWnd(pmt->OwnerWnd))
     {
@@ -4910,11 +5148,7 @@ static VOID FASTCALL MENU_EndTracking(MTRACKER *pmt, UINT wFlags)
            {
               PWND pwndTM = ValidateHwndNoErr(pmt->TopMenu->hWnd);
               if (pwndTM)
-              {
-                 IntNotifyWinEvent(EVENT_SYSTEM_MENUPOPUPEND, pwndTM, OBJID_CLIENT, CHILDID_SELF, 0);
-
-                 co_UserDestroyWindow(pwndTM);
-              }
+                 MENU_DestroyPopup(pwndTM);
               pmt->TopMenu->hWnd = NULL;
 
               if (!(wFlags & TPM_NONOTIFY))
@@ -4930,6 +5164,8 @@ static VOID FASTCALL MENU_EndTracking(MTRACKER *pmt, UINT wFlags)
        /* Reset the variable for hiding menu */
        pmt->TopMenu->TimeToHide = FALSE;
     }
+    IntDerefMenuObjectCo(TopMenu);
+    UserDerefObjectCo(Owner);
 }
 
 static BOOL
@@ -4938,7 +5174,7 @@ MENU_IsTrackingOver(MTRACKER *pmt, HWND CaptureWindow)
     ASSERT(UserIsEnteredExclusive());
 
     return (pmt->TrackFlags & TF_ENDED) ||
-           !VerifyWnd(pmt->OwnerWnd) ||
+           !MENU_IsTrackerAlive(pmt) ||
            !ValidateHwndNoErr(pmt->CurrentMenu->hWnd) ||
            CaptureWindow != IntGetCapture();
 }
@@ -4964,11 +5200,13 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     }
 
     mt.TrackFlags = 0;
-    mt.CurrentMenu = pmenu;
+    MENU_SetCurrentMenu(&mt, pmenu);
     mt.TopMenu = pmenu;
+    mt.hTopMenu = pmenu ? UserHMGetHandle(pmenu) : NULL;
     if (pmenu)
         UserRefObjectCo(pmenu, &mt.TopRef);
     mt.OwnerWnd = pwnd;
+    mt.hOwnerWnd = UserHMGetHandle(pwnd);
     mt.Pt.x = x;
     mt.Pt.y = y;
 
@@ -4981,7 +5219,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     {
         /* Get the result in order to start the tracking or not */
         fRemove = MENU_ButtonDown( &mt, pmenu, wFlags );
-        fInsideMenuLoop = fRemove;
+        fInsideMenuLoop = fRemove && MENU_IsTrackerAlive(&mt);
     }
 
     if (wFlags & TF_ENDMENU) fInsideMenuLoop = FALSE;
@@ -5004,7 +5242,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     while (fInsideMenuLoop)
     {
         BOOL ErrorExit = FALSE;
-        if (!VerifyMenu( mt.CurrentMenu )) /* sometimes happens if I do a window manager close */
+        if (!MENU_IsTrackerAlive(&mt)) /* sometimes happens if I do a window manager close */
            break;
 
         /* we have to keep the message in the queue until it's
@@ -5015,6 +5253,11 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
             if (co_IntGetPeekMessage( &msg, 0, 0, 0, PM_NOREMOVE, FALSE ))
             {
                 if (!IntCallMsgFilter( &msg, MSGF_MENU )) break;
+                if (!MENU_IsTrackerAlive(&mt))
+                {
+                   ErrorExit = TRUE;
+                   break;
+                }
                 /* remove the message from the queue */
                 co_IntGetPeekMessage( &msg, 0, msg.message, msg.message, PM_REMOVE, FALSE );
             }
@@ -5042,7 +5285,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
             }
         }
 
-        if (ErrorExit) break; // Gracefully dropout.
+        if (ErrorExit || !MENU_IsTrackerAlive(&mt)) break; // Gracefully dropout.
 
         /* check if EndMenu() tried to cancel us, by posting this message */
         if (msg.message == WM_CANCELMODE)
@@ -5167,13 +5410,14 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                     case VK_HOME:
                     case VK_END:
                         MENU_SelectItem(mt.OwnerWnd, mt.CurrentMenu, NO_SELECTED_ITEM, FALSE, 0 );
-                        MENU_MoveSelection(mt.OwnerWnd, mt.CurrentMenu, VK_HOME == msg.wParam ? ITEM_NEXT : ITEM_PREV);
+                        if (MENU_IsTrackerAlive(&mt))
+                            MENU_MoveSelection(mt.OwnerWnd, mt.CurrentMenu, VK_HOME == msg.wParam ? ITEM_NEXT : ITEM_PREV);
                         break;
 
                     case VK_UP:
                     case VK_DOWN: /* If on menu bar, pull-down the menu */
                         if (!(mt.CurrentMenu->fFlags & MNF_POPUP))
-                            mt.CurrentMenu = MENU_ShowSubPopup(mt.OwnerWnd, mt.TopMenu, TRUE, wFlags);
+                            MENU_SetCurrentMenu(&mt, MENU_ShowSubPopup(mt.OwnerWnd, mt.TopMenu, TRUE, wFlags));
                         else      /* otherwise try to move selection */
                             MENU_MoveSelection(mt.OwnerWnd, mt.CurrentMenu, (msg.wParam == VK_UP)? ITEM_PREV : ITEM_NEXT );
                         break;
@@ -5195,10 +5439,10 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                         HELPINFO hi;
                         hi.cbSize = sizeof(HELPINFO);
                         hi.iContextType = HELPINFO_MENUITEM;
-                        if (mt.CurrentMenu->iItem == NO_SELECTED_ITEM)
+                        if (mt.CurrentMenu->iItem == NO_SELECTED_ITEM || !MENU_ItemAt(mt.CurrentMenu, mt.CurrentMenu->iItem))
                             hi.iCtrlId = 0;
                         else
-                            hi.iCtrlId = pmenu->rgItems[mt.CurrentMenu->iItem].wID;
+                            hi.iCtrlId = mt.CurrentMenu->rgItems[mt.CurrentMenu->iItem].wID;
                         hi.hItemHandle = UserHMGetHandle(mt.CurrentMenu);
                         hi.dwContextId = pmenu->dwContextHelpId;
                         hi.MousePos = msg.pt;
@@ -5232,12 +5476,12 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
 
                     pos = MENU_FindItemByKey(mt.OwnerWnd, mt.CurrentMenu, LOWORD(msg.wParam), FALSE);
 
-                    if (pos == (UINT)-2) fInsideMenuLoop = FALSE;
+                    if (pos == (UINT)-2 || !MENU_IsTrackerAlive(&mt)) fInsideMenuLoop = FALSE;
                     else if (pos == (UINT)-1) UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
                     else
                     {
                         MENU_SelectItem(mt.OwnerWnd, mt.CurrentMenu, pos, TRUE, 0);
-                        executedMenuId = MENU_ExecFocusedItem(&mt, mt.CurrentMenu, wFlags);
+                        executedMenuId = MENU_IsTrackerAlive(&mt) ? MENU_ExecFocusedItem(&mt, mt.CurrentMenu, wFlags) : 0;
                         fEndMenu = (executedMenuId != -2);
                         fInsideMenuLoop = !fEndMenu;
                     }
@@ -5374,13 +5618,13 @@ VOID MENU_TrackMouseMenuBar( PWND pWnd, ULONG ht, POINT pt)
 {
     PMENU pMenu = (ht == HTSYSMENU) ? IntGetSystemMenu(pWnd, FALSE) : IntGetMenu( UserHMGetHandle(pWnd) ); // See 74276 and CORE-12801
     UINT wFlags = TPM_BUTTONDOWN | TPM_LEFTALIGN | TPM_LEFTBUTTON | TPM_VERTICAL;
-    USER_REFERENCE_ENTRY MenuRef;
 
     TRACE("wnd=%p ht=0x%04x (%ld,%ld)\n", pWnd, ht, pt.x, pt.y);
 
     if (pWnd->ExStyle & WS_EX_LAYOUTRTL) wFlags |= TPM_LAYOUTRTL;
     if (VerifyMenu(pMenu))
     {
+        USER_REFERENCE_ENTRY WndRef, MenuRef;
         /* map point to parent client coordinates */
         PWND Parent = UserGetAncestor(pWnd, GA_PARENT );
         if (Parent != UserGetDesktopWindow())
@@ -5388,15 +5632,26 @@ VOID MENU_TrackMouseMenuBar( PWND pWnd, ULONG ht, POINT pt)
             IntScreenToClient(Parent, &pt);
         }
 
+        UserRefObjectCo(pWnd, &WndRef);
+        UserRefObjectCo(pMenu, &MenuRef);
         MENU_InitTracking(pWnd, pMenu, FALSE, wFlags);
+        IntDerefMenuObjectCo(pMenu);
         /* fetch the window menu again, it may have changed */
         pMenu = (ht == HTSYSMENU) ? get_win_sys_menu( UserHMGetHandle(pWnd) ) : IntGetMenu( UserHMGetHandle(pWnd) );
         if (pMenu)
+        {
             UserRefObjectCo(pMenu, &MenuRef);
-        MENU_TrackMenu(pMenu, wFlags, pt.x, pt.y, pWnd);
-        MENU_ExitTracking(pWnd, VerifyMenu(pMenu) ? pMenu : NULL, FALSE, wFlags);
+            MENU_TrackMenu(pMenu, wFlags, pt.x, pt.y, pWnd);
+        }
+        else
+        {
+            MENU_ReleaseCapture();
+            fInsideMenuLoop = FALSE;
+        }
+        MENU_ExitTracking(pWnd, pMenu && VerifyMenu(pMenu) ? pMenu : NULL, FALSE, wFlags);
         if (pMenu)
             IntDerefMenuObjectCo(pMenu);
+        UserDerefObjectCo(pWnd);
     }
 }
 
@@ -5410,7 +5665,7 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
     UINT uItem = NO_SELECTED_ITEM;
     PMENU TrackMenu;
     UINT wFlags = TPM_LEFTALIGN | TPM_LEFTBUTTON;
-    USER_REFERENCE_ENTRY MenuRef;
+    USER_REFERENCE_ENTRY WndRef, MenuRef;
 
     TRACE("hwnd %p wParam 0x%04x wChar 0x%04x\n", UserHMGetHandle(pwnd), wParam, wChar);
 
@@ -5432,12 +5687,22 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
 
     if (!VerifyMenu( TrackMenu )) return;
 
+    UserRefObjectCo(pwnd, &WndRef);
+    UserRefObjectCo(TrackMenu, &MenuRef);
     MENU_InitTracking( pwnd, TrackMenu, FALSE, wFlags );
+    IntDerefMenuObjectCo(TrackMenu);
 
     /* fetch the window menu again, it may have changed */
     TrackMenu = (wParam & HTSYSMENU) ? get_win_sys_menu( UserHMGetHandle(pwnd) ) : IntGetMenu( UserHMGetHandle(pwnd) );
-    if (TrackMenu)
-        UserRefObjectCo(TrackMenu, &MenuRef);
+    if (!TrackMenu)
+    {
+        MENU_ReleaseCapture();
+        fInsideMenuLoop = FALSE;
+        MENU_ExitTracking(pwnd, NULL, FALSE, wFlags);
+        UserDerefObjectCo(pwnd);
+        return;
+    }
+    UserRefObjectCo(TrackMenu, &MenuRef);
 
     if( wChar && wChar != ' ' )
     {
@@ -5464,8 +5729,8 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
 track_menu:
     MENU_TrackMenu( TrackMenu, wFlags, 0, 0, pwnd );
     MENU_ExitTracking( pwnd, VerifyMenu(TrackMenu) ? TrackMenu : NULL, FALSE, wFlags);
-    if (TrackMenu)
-        IntDerefMenuObjectCo(TrackMenu);
+    IntDerefMenuObjectCo(TrackMenu);
+    UserDerefObjectCo(pwnd);
 }
 
 BOOL FASTCALL
@@ -7199,6 +7464,7 @@ NtUserHiliteMenuItem(
    PMENU Menu;
    PWND Window;
    BOOL Ret = FALSE;
+   USER_REFERENCE_ENTRY WndRef, MenuRef;
 
    TRACE("Enter NtUserHiliteMenuItem\n");
    UserEnterExclusive();
@@ -7215,7 +7481,11 @@ NtUserHiliteMenuItem(
       goto Exit; // Return FALSE
    }
 
+   UserRefObjectCo(Window, &WndRef);
+   UserRefObjectCo(Menu, &MenuRef);
    Ret = IntHiliteMenuItem(Window, Menu, uItemHilite, uHilite);
+   IntDerefMenuObjectCo(Menu);
+   UserDerefObjectCo(Window);
 
 Exit:
    UserLeave();
@@ -7240,6 +7510,7 @@ NtUserDrawMenuBarTemp(
    RECT Rect;
    NTSTATUS Status = STATUS_SUCCESS;
    DWORD Ret = 0;
+   USER_REFERENCE_ENTRY WndRef, MenuRef;
 
    ERR("Enter NtUserDrawMenuBarTemp\n");
    UserEnterExclusive();
@@ -7273,7 +7544,11 @@ NtUserDrawMenuBarTemp(
       goto Exit; // Return 0
    }
 
+   UserRefObjectCo(Window, &WndRef);
+   UserRefObjectCo(Menu, &MenuRef);
    Ret = IntDrawMenuBarTemp(Window, hDC, &Rect, Menu, hFont);
+   IntDerefMenuObjectCo(Menu);
+   UserDerefObjectCo(Window);
 
 Exit:
    UserLeave();
@@ -7355,6 +7630,7 @@ NtUserPaintMenuBar(
    DWORD ret;
    BOOL Virtual;
    INT DpiLevel;
+   USER_REFERENCE_ENTRY Ref;
 
    UserEnterExclusive();
 
@@ -7377,9 +7653,11 @@ NtUserPaintMenuBar(
    Rect.top = top;
    Rect.bottom = 0;
 
+   UserRefObjectCo(Window, &Ref);
    DpiLevel = UserDpiBeginPhysicalDrawing(Window, hDC);
    ret = MENU_DrawMenuBar(hDC, &Rect, Window, FALSE);
    UserDpiEndDrawing(hDC, DpiLevel);
+   UserDerefObjectCo(Window);
    if (Virtual)
       ret = UserDpiToLogical(top + ret) - UserDpiToLogical(top);
 
