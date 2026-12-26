@@ -332,7 +332,7 @@ Ext4MarkDeletePending(
     }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
-    if (Ccb->ParentInode == 0 || Ccb->NameLength == 0) return STATUS_CANNOT_DELETE;
+    if (Fcb->LinkParent == 0 || Fcb->LinkNameLength == 0) return STATUS_CANNOT_DELETE;
 
     /* The read-only attribute is the attribute that says the object stays, as the NTFS driver enforces */
     if (!IgnoreReadOnly && Ext4IsReadOnly(Fcb, Ccb))
@@ -354,9 +354,9 @@ Ext4MarkDeletePending(
         return STATUS_CANNOT_DELETE;
     }
 
-    Fcb->DeleteParent = Ccb->ParentInode;
-    Fcb->DeleteNameLength = Ccb->NameLength;
-    RtlCopyMemory(Fcb->DeleteName, Ccb->Name, Ccb->NameLength);
+    Fcb->DeleteParent = Fcb->LinkParent;
+    Fcb->DeleteNameLength = Fcb->LinkNameLength;
+    RtlCopyMemory(Fcb->DeleteName, Fcb->LinkName, Fcb->LinkNameLength);
     Fcb->DeletePending = TRUE;
     FileObject->DeletePending = TRUE;
     return STATUS_SUCCESS;
@@ -377,7 +377,7 @@ Ext4PosixDelete(
     if (Fcb->Volume) return STATUS_INVALID_PARAMETER;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
 
-    Status = Ext4UnlinkName(Fcb, Ccb->ParentInode, Ccb->Name, Ccb->NameLength);
+    Status = Ext4UnlinkName(Fcb, Fcb->LinkParent, Fcb->LinkName, Fcb->LinkNameLength);
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4NotifyChange(Vcb, &Ccb->FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -386,6 +386,9 @@ Ext4PosixDelete(
     Ccb->NameLength = 0;
     Ccb->DeleteOnClose = FALSE;
     Ccb->IgnoreReadOnlyOnClose = FALSE;
+    /* the tracked link is gone with the unlink; the inode lives on its open handles */
+    Fcb->LinkParent = 0;
+    Fcb->LinkNameLength = 0;
     return STATUS_SUCCESS;
 }
 
@@ -745,7 +748,11 @@ Ext4RenameOrLink(
     Ext4NotifyChange(Vcb, &FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                      FILE_ACTION_RENAMED_NEW_NAME);
 
-    /* TODO: other handles of the file keep the old name; a delete through one of them finds no such name */
+    /* The FCB follows the link the file is reachable by, so a delete pended through a handle
+       opened before this rename still finds the name at cleanup */
+    Fcb->LinkParent = NewParent;
+    Fcb->LinkNameLength = NewDiskLength;
+    RtlCopyMemory(Fcb->LinkName, NewDiskName, NewDiskLength);
     if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_EXT4);
     Ccb->AllocatedName = FullName.Buffer;
     Ccb->FullName = FullName;

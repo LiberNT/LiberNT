@@ -31,6 +31,7 @@ endforeach()
 
 host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)
 host_c_test(NAME ext4.readonly_delete SOURCE t_readonly_delete.c COMPONENT ext4)
+host_c_test(NAME ext4.rename_delete SOURCE t_rename_delete.c COMPONENT ext4)
 
 # The trusted.libernt.dosattrib round-trip on a real image: files and directories, remount persistence, the explicit all-clear
 add_executable(ext4_dosattrib t_dosattrib.c ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE})

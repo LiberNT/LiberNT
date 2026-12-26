@@ -122,6 +122,10 @@ typedef struct _EXT4_FCB
     ULONG DeleteParent;
     ULONG DeleteNameLength;
     CHAR DeleteName[EXT4_NAME_BYTES];
+    /* The link the inode is reachable by, kept current across renames */
+    ULONG LinkParent;
+    ULONG LinkNameLength;
+    CHAR LinkName[EXT4_NAME_BYTES];
     SHARE_ACCESS ShareAccess;
     FILE_LOCK FileLock;
 } EXT4_FCB, *PEXT4_FCB;

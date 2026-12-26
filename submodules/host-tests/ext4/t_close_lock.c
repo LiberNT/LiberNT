@@ -67,6 +67,10 @@ static VOID Run(FILE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length, NTSTAT
     Ccb.Signature = EXT4_CCB_SIGNATURE;
     Ccb.ParentInode = 2;
     Ccb.NameLength = 5;
+    RtlCopyMemory(Ccb.Name, "a.dll", 5);
+    Fcb.LinkParent = 2;
+    Fcb.LinkNameLength = 5;
+    RtlCopyMemory(Fcb.LinkName, "a.dll", 5);
     RtlInitUnicodeString(&Ccb.FullName, Name);
     Fcb.Vcb = &Vcb;
     Fcb.Header.FileSize.QuadPart = 0x3000;

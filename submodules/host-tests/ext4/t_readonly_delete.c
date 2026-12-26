@@ -60,6 +60,9 @@ static NTSTATUS Run(ULONG Flags)
     Ccb.ParentInode = 2;
     Ccb.NameLength = 7;
     RtlCopyMemory(Ccb.Name, "rodfile", 7);
+    Fcb.LinkParent = 2;
+    Fcb.LinkNameLength = 7;
+    RtlCopyMemory(Fcb.LinkName, "rodfile", 7);
     RtlInitUnicodeString(&Ccb.FullName, Name);
     Fcb.Vcb = &Vcb;
     /* a writable-mode file whose xattr records read-only: the xattr is what the attribute read reports */
