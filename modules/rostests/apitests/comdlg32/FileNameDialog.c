@@ -208,6 +208,7 @@ START_TEST(FileNameDialog)
 
 #define WM_DRIVE_KEY (WM_APP + 1)
 #define WM_CHECK_KEY (WM_APP + 2)
+#define WM_CHECK_SELECTION (WM_APP + 3)
 
 static IFileDialog *dialog;
 static HWND dialog_window;
@@ -219,6 +220,8 @@ static WORD shortcut;
 static BOOL sent_key, consumed_key, system_key_without_alt;
 static unsigned int folder_changes;
 static BOOL drive_posted, navigation_started, checked_key;
+static BOOL focus_retained, selecting_file, checked_selection;
+static WCHAR selected_file[MAX_PATH];
 
 static HRESULT read_folder(IShellItem *folder, WCHAR *path)
 {
@@ -356,7 +359,16 @@ static LRESULT CALLBACK key_proc(int code, WPARAM wparam, LPARAM lparam)
 {
     const MSG *message = (const MSG *)lparam;
 
-    if (code != HC_ACTION || wparam != PM_REMOVE || !sent_key || consumed_key)
+    if (code != HC_ACTION || wparam != PM_REMOVE || !sent_key)
+        return CallNextHookEx(key_hook, code, wparam, lparam);
+
+    if (selecting_file && message->message == WM_KEYUP && message->wParam == VK_DOWN &&
+        (message->hwnd == dialog_window || IsChild(dialog_window, message->hwnd)))
+    {
+        selecting_file = FALSE;
+        PostMessageW(dialog_window, WM_CHECK_SELECTION, 0, 0);
+    }
+    if (consumed_key)
         return CallNextHookEx(key_hook, code, wparam, lparam);
 
     if (system_key_without_alt)
@@ -378,9 +390,30 @@ static LRESULT CALLBACK key_proc(int code, WPARAM wparam, LPARAM lparam)
     return CallNextHookEx(key_hook, code, wparam, lparam);
 }
 
+static BOOL select_next_file(HWND hwnd)
+{
+    INPUT input[4] = {0};
+    HWND view = find_child(hwnd, L"SHELLDLL_DefView"), focus = GetFocus();
+    UINT sent;
+
+    focus_retained = view && (focus == view || IsChild(view, focus));
+    ok(focus_retained, "Focus left the folder view after navigation (%p)\n", focus);
+    if (!focus_retained)
+        return FALSE;
+    input[0].type = input[1].type = input[2].type = input[3].type = INPUT_KEYBOARD;
+    input[0].ki.wVk = input[1].ki.wVk = VK_HOME;
+    input[2].ki.wVk = input[3].ki.wVk = VK_DOWN;
+    input[1].ki.dwFlags = input[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    selecting_file = TRUE;
+    sent = SendInput(ARRAYSIZE(input), input, sizeof(*input));
+    ok_int(sent, ARRAYSIZE(input));
+    return sent == ARRAYSIZE(input);
+}
+
 static LRESULT CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     WCHAR path[MAX_PATH] = L"";
+    IShellItem *selection;
     HRESULT hr;
     unsigned int expected_changes = shortcut == VK_BACK ? 3 : 2;
 
@@ -417,6 +450,21 @@ static LRESULT CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
             ok_int(folder_changes, expected_changes);
             if (system_key_without_alt)
                 ok(!navigation_started, "Up without Alt started navigation\n");
+            if (shortcut == VK_RETURN && SUCCEEDED(hr) && !lstrcmpiW(path, expected) && select_next_file(hwnd))
+                return 0;
+            PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
+            return 0;
+        case WM_CHECK_SELECTION:
+            checked_selection = TRUE;
+            hr = IFileDialog_GetCurrentSelection(dialog, &selection);
+            ok_hex(hr, S_OK);
+            if (SUCCEEDED(hr))
+            {
+                hr = read_folder(selection, path);
+                ok_hex(hr, S_OK);
+                ok(!lstrcmpiW(path, selected_file), "Arrow Down selected %ls, expected %ls\n", path, selected_file);
+                IShellItem_Release(selection);
+            }
             PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
             return 0;
         default:
@@ -529,7 +577,7 @@ static IFileDialogEventsVtbl events_vtbl =
     events_OnOverwrite,
 };
 
-static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination)
+static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination, BOOL save)
 {
     IFileDialogEvents events = {&events_vtbl};
     IShellItem *folder;
@@ -542,6 +590,7 @@ static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination)
     previous_proc = NULL;
     folder_changes = 0;
     drive_posted = sent_key = consumed_key = navigation_started = checked_key = FALSE;
+    focus_retained = selecting_file = checked_selection = FALSE;
     expected = destination;
     shortcut = key;
     system_key_without_alt = without_alt;
@@ -562,7 +611,8 @@ static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination)
         goto unregister;
     }
     ShowWindow(owner, SW_SHOW);
-    hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog);
+    hr = CoCreateInstance(save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IFileDialog, (void **)&dialog);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
         goto destroy;
@@ -591,6 +641,8 @@ static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination)
         ok(sent_key, "Key %u was not sent\n", shortcut);
         ok(consumed_key, "Key %u did not reach the dialog message loop\n", shortcut);
         ok(checked_key, "Key %u did not reach the navigation assertion\n", shortcut);
+        if (focus_retained)
+            ok(checked_selection, "Arrow Down did not reach the selection assertion\n");
         ok(UnhookWindowsHookEx(key_hook), "UnhookWindowsHookEx failed: %lu\n", GetLastError());
     }
     hr = IFileDialog_Unadvise(dialog, cookie);
@@ -603,13 +655,68 @@ unregister:
     UnregisterClassW(owner_class.lpszClassName, owner_class.hInstance);
 }
 
+static void test_folder_focus(void)
+{
+    WCHAR files[2][MAX_PATH];
+    HANDLE file;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(files); ++i)
+    {
+        hr = StringCchPrintfW(files[i], ARRAYSIZE(files[i]), L"%ls\\0%u.txt", leaf, i + 1);
+        ok_hex(hr, S_OK);
+        if (FAILED(hr))
+            break;
+        file = CreateFileW(files[i], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        ok(file != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", files[i], GetLastError());
+        if (file == INVALID_HANDLE_VALUE)
+            break;
+        CloseHandle(file);
+    }
+    if (i == ARRAYSIZE(files))
+    {
+        StringCchCopyW(selected_file, ARRAYSIZE(selected_file), files[1]);
+        winetest_push_context("Open dialog folder activation");
+        test_keyboard(VK_RETURN, FALSE, leaf, FALSE);
+        winetest_pop_context();
+        winetest_push_context("Save dialog folder activation");
+        test_keyboard(VK_RETURN, FALSE, leaf, TRUE);
+        winetest_pop_context();
+    }
+    while (i)
+    {
+        --i;
+        ok(DeleteFileW(files[i]), "Removing the test file failed: %lu\n", GetLastError());
+    }
+}
+
+static void remove_keyboard_directory(PCWSTR path)
+{
+    DWORD error, started = GetTickCount();
+
+    for (;;)
+    {
+        if (RemoveDirectoryW(path))
+        {
+            error = ERROR_SUCCESS;
+            break;
+        }
+        error = GetLastError();
+        if (error != ERROR_DIR_NOT_EMPTY || GetTickCount() - started >= 1000)
+            break;
+        Sleep(20);
+    }
+    ok(error == ERROR_SUCCESS, "Removing %ls failed: %lu\n", path, error);
+}
+
 START_TEST(ListKeyboard)
 {
     WCHAR temp[MAX_PATH], long_temp[MAX_PATH], suffix[40];
     GUID id;
     HRESULT hr;
     DWORD length;
-    BOOL created, leaf_created, sibling_created;
+    BOOL created, leaf_created = FALSE, sibling_created = FALSE;
     int converted;
 
     hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -658,23 +765,24 @@ START_TEST(ListKeyboard)
     {
         leaf_created = CreateDirectoryW(leaf, NULL);
         ok(leaf_created, "Creating the leaf failed: %lu\n", GetLastError());
+        if (leaf_created)
+            test_folder_focus();
         sibling_created = CreateDirectoryW(sibling, NULL);
         ok(sibling_created, "Creating the sibling failed: %lu\n", GetLastError());
-        test_keyboard(VK_UP, FALSE, root);
-        test_keyboard(VK_UP, TRUE, start);
-        if (leaf_created)
-        {
-            test_keyboard(VK_RETURN, FALSE, leaf);
-            ok(RemoveDirectoryW(leaf), "Removing the leaf failed: %lu\n", GetLastError());
-        }
+        test_keyboard(VK_UP, FALSE, root, FALSE);
+        test_keyboard(VK_UP, TRUE, start, FALSE);
         if (sibling_created)
-        {
-            test_keyboard(VK_BACK, FALSE, root);
-            ok(RemoveDirectoryW(sibling), "Removing the sibling failed: %lu\n", GetLastError());
-        }
-        ok(RemoveDirectoryW(start), "Removing the test folder failed: %lu\n", GetLastError());
+            test_keyboard(VK_BACK, FALSE, root, FALSE);
     }
-    ok(RemoveDirectoryW(root), "Removing the owned temp directory failed: %lu\n", GetLastError());
+    CoUninitialize();
+    if (leaf_created)
+        remove_keyboard_directory(leaf);
+    if (sibling_created)
+        remove_keyboard_directory(sibling);
+    if (created)
+        remove_keyboard_directory(start);
+    remove_keyboard_directory(root);
+    return;
 uninitialize:
     CoUninitialize();
 }
