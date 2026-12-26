@@ -6,14 +6,17 @@ list(APPEND SOURCE
     cmdAccounts.c
     cmdComputer.c
     cmdConfig.c
+    cmdContinue.c
     cmdGroup.c
     cmdHelp.c
     cmdHelpMsg.c
     cmdLocalGroup.c
-    cmdService.c
+    cmdPause.c
     cmdSession.c
     cmdShare.c
+    cmdStart.c
     cmdStatistics.c
+    cmdStop.c
     cmdUse.c
     cmdView.c
     cmdUser.c
