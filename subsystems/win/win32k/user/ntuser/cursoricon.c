@@ -1297,24 +1297,24 @@ NtUserDestroyCursor(
         goto leave;
     }
 
+    /* Can not destroy global objects */
+    if (CurIcon->head.ppi == NULL)
+    {
+       ERR("Trying to delete global cursor!\n");
+       ret = TRUE;
+       goto leave;
+    }
+
+    /* Maybe we have good reasons not to destroy this object */
+    if (CurIcon->head.ppi != PsGetCurrentProcessWin32Process())
+    {
+        /* No way, you're not touching my cursor */
+        ret = FALSE;
+        goto leave;
+    }
+
     if (!bForce)
     {
-        /* Can not destroy global objects */
-        if (CurIcon->head.ppi == NULL)
-        {
-           ERR("Trying to delete global cursor!\n");
-           ret = TRUE;
-           goto leave;
-        }
-
-        /* Maybe we have good reasons not to destroy this object */
-        if (CurIcon->head.ppi != PsGetCurrentProcessWin32Process())
-        {
-            /* No way, you're not touching my cursor */
-            ret = FALSE;
-            goto leave;
-        }
-
         if (CurIcon->CURSORF_flags & CURSORF_CURRENT)
         {
             WARN("Trying to delete current cursor!\n");

@@ -1715,10 +1715,13 @@ GetWindowLongExit:
 
         case HWNDPARAM_ROUTINE_KILLSYSTEMTIMER:
         {
-            DWORD ret;
+            PWND Window;
+            DWORD ret = FALSE;
 
             UserEnterExclusive();
-            ret = IntKillTimer(UserGetWindowObject(hWnd), (UINT_PTR)Param, TRUE);
+            Window = UserGetWindowObject(hWnd);
+            if (!Window || IntUipiCheckChange(Window->head.pti->ppi, Window))
+                ret = IntKillTimer(Window, (UINT_PTR)Param, TRUE);
             UserLeave();
             return ret;
         }
