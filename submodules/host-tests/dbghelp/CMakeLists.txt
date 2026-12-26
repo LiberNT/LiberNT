@@ -31,3 +31,8 @@ host_c_test(NAME dbghelp.stabs SOURCE t_stabs.c COMPONENT dbghelp
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/symbol.c
                     ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/type.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/source.c
             OPTIONS -Wno-error=implicit-function-declaration -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.pdb SOURCE t_pdb.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/symbol.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/type.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/dbghelp/source.c
+            OPTIONS -Wno-error=implicit-function-declaration -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
