@@ -17,6 +17,16 @@ host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_command.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             FUNCTIONS CQueryAssociations::GetExecutable)
+add_executable(windows_storage_association_command t_association_command.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/association_command.inc)
+target_compile_features(windows_storage_association_command PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_association_command PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_association_command PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.association_command COMMAND windows_storage_association_command)
+
 host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
