@@ -8,6 +8,14 @@
 #include "test.h"
 
 static PIO_WORKITEM Work;
+static PIRP Marked;
+
+static void IoMarkIrpPending(PIRP Irp)
+{
+    ASSERT(Level == DISPATCH_LEVEL);
+    ASSERT(!Marked);
+    Marked = Irp;
+}
 typedef struct { BOOLEAN CancelIrps; } TRANSPORT_CONTEXT, *PTRANSPORT_CONTEXT;
 typedef struct { PTRANSPORT_CONTEXT FsContext; } TEST_FILE;
 static TRANSPORT_CONTEXT Transport;
@@ -79,10 +87,13 @@ static PSTREAM_REQUEST Post(PCONNECTION_ENDPOINT Owner, PCONNECTION_ENDPOINT End
     UnlockObject(Endpoint);
     if (Status == STATUS_CANCELLED)
     {
+        ASSERT(!Marked);
         StreamDiscard(Request);
         return NULL;
     }
     ASSERT(Status == STATUS_PENDING);
+    ASSERT(Marked == Irp);
+    Marked = NULL;
     return Request;
 }
 
