@@ -2246,6 +2246,13 @@ static WCHAR *get_user_notice_from_qualifier(const CRYPT_OBJID_BLOB *qualifier)
     return str;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_web_address(const WCHAR *address)
+{
+    return !wcsnicmp(address, L"http://", 7) || !wcsnicmp(address, L"https://", 8);
+}
+#endif
+
 struct IssuerStatement
 {
     LPWSTR cps;
@@ -2275,6 +2282,13 @@ static void set_issuer_statement(HWND hwnd,
             if ((qualifier = find_policy_qualifier(policies,
              szOID_PKIX_POLICY_QUALIFIER_CPS)))
                 cps = get_cps_str_from_qualifier(qualifier);
+#ifdef __LIBERNT__
+            if (cps && !is_web_address(cps))
+            {
+                free(cps);
+                cps = NULL;
+            }
+#endif
             if ((qualifier = find_policy_qualifier(policies,
              szOID_PKIX_POLICY_QUALIFIER_USERNOTICE)))
                 userNotice = get_user_notice_from_qualifier(qualifier);
@@ -2321,7 +2335,13 @@ static void set_cert_info(HWND hwnd,
      (provSigner->pChainContext->TrustStatus.dwErrorStatus &
      CERT_TRUST_IS_PARTIAL_CHAIN))
         add_icon_to_control(icon, IDB_CERT_WARNING);
+#ifdef __LIBERNT__
+    else if (!root->fTrustedRoot ||
+     (provSigner->pChainContext->TrustStatus.dwErrorStatus &
+     CERT_TRUST_IS_NOT_SIGNATURE_VALID))
+#else
     else if (!root->fTrustedRoot)
+#endif
         add_icon_to_control(icon, IDB_CERT_ERROR);
     else
         add_icon_to_control(icon, IDB_CERT);
@@ -2340,7 +2360,14 @@ static void set_cert_info(HWND hwnd,
 
     text = GetDlgItem(hwnd, IDC_CERTIFICATE_STATUS);
     SendMessageW(text, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&charFmt);
+#ifdef __LIBERNT__
+    if (provSigner->dwError == TRUST_E_CERT_SIGNATURE ||
+     (provSigner->pChainContext &&
+     (provSigner->pChainContext->TrustStatus.dwErrorStatus &
+     CERT_TRUST_IS_NOT_SIGNATURE_VALID)))
+#else
     if (provSigner->dwError == TRUST_E_CERT_SIGNATURE)
+#endif
         add_string_resource_with_paraformat_to_control(text,
          IDS_CERT_INFO_BAD_SIG, &parFmt);
     else if (!provSigner->pChainContext ||
