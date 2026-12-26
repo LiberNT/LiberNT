@@ -123,6 +123,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,cabview.dll,1
 11,,certmgr.dll,1
 11,,comcat.dll,1
+11,,comsvcs.dll,1
 11,,comdlg32.dll,1
 11,,cryptdlg.dll,1
 11,,cryptnet.dll,1

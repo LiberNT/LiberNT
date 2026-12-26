@@ -7,7 +7,7 @@ add_executable(rpi_pwm_clock_test rpi-pwm-clock-test.cpp)
 add_test(NAME audio.rpi_pwm_clock COMMAND rpi_pwm_clock_test)
 add_executable(wavert_refill_test wavert-refill-test.cpp)
 add_test(NAME audio.wavert_refill COMMAND wavert_refill_test)
-foreach(MMDEVAPI_TEST client_clock early_position idle_event late_data limiter mute_channels oem_format padding render_gap reset_timer session_read software_volume)
+foreach(MMDEVAPI_TEST client_capture client_clock early_position idle_event late_data limiter mute_channels oem_format padding render_gap reset_timer session_read software_volume)
     host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)
 endforeach()

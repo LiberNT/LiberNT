@@ -151,6 +151,7 @@ list(APPEND SOURCE
     NtDuplicateObject.c
     NtDuplicateToken.c
     NtFilterToken.c
+    NtFilterTokenLua.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c

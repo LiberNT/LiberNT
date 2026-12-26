@@ -19,6 +19,7 @@ list(APPEND SOURCE
     Wsock32Options.c
     SocketCreateFails.c
     SocketTimeouts.c
+    BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c

@@ -49,8 +49,8 @@ OidComplete(NDIS_HANDLE Context, PNDIS_OID_REQUEST Request, NDIS_STATUS Status)
     KeSetEvent(&Operation->Done, IO_NO_INCREMENT, FALSE);
 }
 
-NDIS_STATUS
-NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length)
+static NDIS_STATUS
+SubmitOid(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length, PUINT Written)
 {
     INET_OID Operation = {0};
     PNDIS_OID_REQUEST Request = &Operation.Request;
@@ -84,8 +84,46 @@ NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffe
         KeWaitForSingleObject(&Operation.Done, Executive, KernelMode, FALSE, NULL);
         Status = Operation.Status;
     }
+    if (Written && Status == NDIS_STATUS_SUCCESS)
+    {
+        ASSERT(Type == NdisRequestQueryInformation);
+        *Written = Request->DATA.QUERY_INFORMATION.BytesWritten;
+    }
     ExReleaseRundownProtection(&Adapter->RequestRundown);
     return Status;
+}
+
+NDIS_STATUS
+NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length)
+{
+    return SubmitOid(Adapter, Type, Oid, Buffer, Length, NULL);
+}
+
+VOID
+IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors)
+{
+    NDIS_STATISTICS_INFO Statistics = {0};
+    UINT Written = 0;
+    NDIS_STATUS Status;
+
+    ASSERT(Interface != NULL);
+    ASSERT(InErrors != NULL);
+    ASSERT(OutErrors != NULL);
+    *InErrors = ReadULongAcquire((const volatile ULONG *)&Interface->Stats.InErrors);
+    *OutErrors = ReadULongAcquire((const volatile ULONG *)&Interface->Stats.OutErrors);
+    if (Interface == Loopback || !Interface->Context || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+
+    Status = SubmitOid(Interface->Context, NdisRequestQueryInformation, OID_GEN_STATISTICS, &Statistics, sizeof(Statistics), &Written);
+    if (Status != NDIS_STATUS_SUCCESS || Written < NDIS_SIZEOF_STATISTICS_INFO_REVISION_1 ||
+        Written > sizeof(Statistics) || Statistics.Header.Type != NDIS_OBJECT_TYPE_DEFAULT ||
+        Statistics.Header.Revision < NDIS_STATISTICS_INFO_REVISION_1 ||
+        Statistics.Header.Size < NDIS_SIZEOF_STATISTICS_INFO_REVISION_1 || Statistics.Header.Size > Written)
+        return;
+    if (Statistics.SupportedStatistics & NDIS_STATISTICS_FLAGS_VALID_RCV_ERROR)
+        *InErrors = Statistics.ifInErrors;
+    if (Statistics.SupportedStatistics & NDIS_STATISTICS_FLAGS_VALID_XMIT_ERROR)
+        *OutErrors = Statistics.ifOutErrors;
 }
 
 NTSTATUS
