@@ -291,6 +291,7 @@ PMENU get_win_sys_menu( HWND hwnd )
    return ret;
 }
 
+
 BOOL IntDestroyMenu( PMENU pMenu, BOOL bRecurse)
 {
     PMENU SubMenu;
@@ -321,6 +322,10 @@ BOOL IntDestroyMenu( PMENU pMenu, BOOL bRecurse)
               /* Release submenu since it was referenced when inserted */
               IntReleaseMenuObject(SubMenu);
               IntDestroyMenuObject(SubMenu, bRecurse);
+           }
+           else if (SubMenu)
+           {
+              IntReleaseSubMenu(SubMenu, FALSE);
            }
        }
        /* Free the Item */
@@ -906,6 +911,8 @@ IntCloneMenuItems(PMENU Destination, PMENU Source)
       NewMenuItem->fState = MenuItem->fState;
       NewMenuItem->wID = MenuItem->wID;
       NewMenuItem->spSubMenu = MenuItem->spSubMenu;
+      if (NewMenuItem->spSubMenu)
+         UserReferenceObject(NewMenuItem->spSubMenu);
       NewMenuItem->hbmpChecked = MenuItem->hbmpChecked;
       NewMenuItem->hbmpUnchecked = MenuItem->hbmpUnchecked;
       NewMenuItem->dwItemData = MenuItem->dwItemData;
@@ -918,7 +925,7 @@ IntCloneMenuItems(PMENU Destination, PMENU Source)
          {
              NewMenuItem->lpstr.MaximumLength = 0;
              Destination->cItems = i + 1;
-             break;
+             return FALSE;
          }
          RtlCopyUnicodeString(&NewMenuItem->lpstr, &MenuItem->lpstr);
          NewMenuItem->lpstr.Buffer[MenuItem->lpstr.Length / sizeof(WCHAR)] = 0;
@@ -972,7 +979,12 @@ IntCloneMenu(PMENU Source)
    Menu->hWnd = NULL;
    Menu->TimeToHide = FALSE;
 
-   IntCloneMenuItems(Menu, Source);
+   if (Source->cItems && !IntCloneMenuItems(Menu, Source))
+   {
+      IntReleaseMenuObject(Menu);
+      IntDestroyMenuObject(Menu, FALSE);
+      return NULL;
+   }
 
    return Menu;
 }
@@ -6516,6 +6528,7 @@ PMENU FASTCALL MENU_GetSystemMenu(PWND Window, PMENU Popup)
    ROSMENUITEMINFO ItemInfoSet = {0};
    ROSMENUITEMINFO ItemInfo = {0};
    UNICODE_STRING MenuName;
+   USER_REFERENCE_ENTRY WndRef, SysRef;
 
    hSysMenu = UserCreateMenu(Window->head.rpdesk, FALSE);
    if (NULL == hSysMenu)
@@ -6534,6 +6547,8 @@ PMENU FASTCALL MENU_GetSystemMenu(PWND Window, PMENU Popup)
 
    if (!Popup)
    {
+      UserRefObjectCo(Window, &WndRef);
+      UserRefObjectCo(SysMenu, &SysRef);
       //hNewMenu = co_IntLoadSysMenuTemplate();
       if ( Window->ExStyle & WS_EX_MDICHILD )
       {
@@ -6545,6 +6560,15 @@ PMENU FASTCALL MENU_GetSystemMenu(PWND Window, PMENU Popup)
          RtlInitUnicodeString( &MenuName, L"SYSMENU");
          hNewMenu = co_IntCallLoadMenu( hModClient, &MenuName);
          //ERR("%wZ\n",&MenuName);
+      }
+      UserDerefObjectCo(SysMenu);
+      UserDerefObjectCo(Window);
+      if (!MENU_IsAlive(SysMenu, hSysMenu))
+         return NULL;
+      if ((Window->state2 & WNDS2_INDESTROY) || Window->pcls == NULL)
+      {
+         IntDestroyMenuObject(SysMenu, FALSE);
+         return NULL;
       }
       if (!hNewMenu)
       {
@@ -6617,6 +6641,8 @@ PMENU FASTCALL
 IntGetSystemMenu(PWND Window, BOOL bRevert)
 {
    PMENU Menu;
+   USER_REFERENCE_ENTRY Ref;
+   BOOL Destroyed;
 
    if (bRevert)
    {
@@ -6635,7 +6661,16 @@ IntGetSystemMenu(PWND Window, BOOL bRevert)
       Menu = Window->SystemMenu ? UserGetMenuObject(Window->SystemMenu) : NULL;
       if ((!Menu || Menu->fFlags & MNF_SYSDESKMN) && Window->style & WS_SYSMENU)
       {
+         UserRefObjectCo(Window, &Ref);
          Menu = MENU_GetSystemMenu(Window, NULL);
+         Destroyed = (Window->state2 & WNDS2_INDESTROY) != 0;
+         UserDerefObjectCo(Window);
+         if (Destroyed)
+         {
+            if (Menu)
+               IntDestroyMenuObject(Menu, TRUE);
+            return NULL;
+         }
          Window->SystemMenu = Menu ? UserHMGetHandle(Menu) : NULL;
       }
    }
