@@ -7,18 +7,20 @@
 
 #include "base/system/winlogon/netdrives.c"
 #include <hostcheck.h>
+#include <stdlib.h>
 
 #define USER    ((HANDLE)(ULONG_PTR)0x10)
+#define OWN     ((HANDLE)(ULONG_PTR)0x18)
 #define EVENT   ((HANDLE)(ULONG_PTR)0x20)
 #define THREAD  ((HANDLE)(ULONG_PTR)0x30)
 #define MANAGER ((SC_HANDLE)(ULONG_PTR)0x40)
 #define SERVICE ((SC_HANDLE)(ULONG_PTR)0x50)
 
-static LPTHREAD_START_ROUTINE Routine;
+static LPTHREAD_START_ROUTINE Routine, Late;
 static PVOID Argument;
-static BOOL NoEvent, NoThread, NoService, NoUser, InThread, Impersonated, Cancelled, CancelledWait;
+static BOOL NoEvent, NoThread, NoService, NoUser, InThread, Impersonated, Cancelled, CancelledWait, Stuck, StuckClose, NoToken, NoMemory;
 static DWORD Results[2];
-static ULONG Handles, Restores, ServiceWaits, ThreadWaits, Ended, Cleared;
+static ULONG OwnToken, Handles, Restores, ServiceWaits, ThreadWaits, Ended, Cleared, LateCleared, Blocks;
 static SECURITY_ATTRIBUTES UserSecurity;
 static DWORD WINAPI EndPrograms(PVOID Token);
 
@@ -34,7 +36,39 @@ static VOID RunThread(VOID)
 }
 
 DWORD WINAPI GetLastError(VOID) { return ERROR_NOT_ENOUGH_MEMORY; }
-BOOL WINAPI CloseHandle(HANDLE Handle) { HOST_CHECK(Handle == EVENT || Handle == THREAD); Handles--; return TRUE; }
+BOOL WINAPI CloseHandle(HANDLE Handle)
+{
+    HOST_CHECK(Handle == OWN || Handle == EVENT || Handle == THREAD);
+    OwnToken -= Handle == OWN;
+    Handles--;
+    return TRUE;
+}
+
+HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
+
+PVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes)
+{
+    HOST_CHECK(Flags == HEAP_ZERO_MEMORY);
+    if (NoMemory)
+        return NULL;
+    Blocks++;
+    return calloc(1, Bytes);
+}
+
+BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, PVOID Block) { Blocks--; free(Block); return TRUE; }
+
+HANDLE WINAPI GetCurrentProcess(VOID) { return (HANDLE)-1; }
+
+BOOL WINAPI DuplicateHandle(HANDLE From, HANDLE Handle, HANDLE To, LPHANDLE Copy, DWORD Access, BOOL Inherit, DWORD Options)
+{
+    HOST_CHECK(Handle == USER && !Inherit && Options == DUPLICATE_SAME_ACCESS);
+    if (NoToken)
+        return FALSE;
+    OwnToken++;
+    Handles++;
+    *Copy = OWN;
+    return TRUE;
+}
 BOOL WINAPI CloseServiceHandle(SC_HANDLE Handle) { HOST_CHECK(Handle == MANAGER || Handle == SERVICE); Handles--; return TRUE; }
 BOOL WINAPI SetEvent(HANDLE Event) { HOST_CHECK(Event == EVENT); Cancelled = TRUE; return TRUE; }
 
@@ -61,8 +95,18 @@ HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREA
 
 DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Timeout)
 {
-    HOST_CHECK(Handle == THREAD && (Cancelled || Routine == EndPrograms) && Timeout == INFINITE);
+    if (Handle == EVENT)
+    {
+        HOST_CHECK(InThread && Timeout == 0);
+        return Cancelled ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+    }
+    HOST_CHECK(Handle == THREAD && (Cancelled || Routine == EndPrograms || Ended == 1));
     ThreadWaits++;
+    if (Routine != EndPrograms && (Ended == 0 ? Stuck : StuckClose))
+    {
+        HOST_CHECK_MSG(Timeout != INFINITE, "a server that does not answer holds the sign-out");
+        return WAIT_TIMEOUT;
+    }
     RunThread();
     return WAIT_OBJECT_0;
 }
@@ -94,7 +138,7 @@ DWORD WINAPI WaitServiceState(SC_HANDLE Service, DWORD Notify, DWORD Timeout, HA
 
 BOOL WINAPI ImpersonateLoggedOnUser(HANDLE Token)
 {
-    HOST_CHECK(Token == USER && !Impersonated);
+    HOST_CHECK(!Impersonated && (InThread ? Token == OWN && OwnToken : Token == USER));
     Impersonated = !NoUser;
     return Impersonated;
 }
@@ -117,7 +161,13 @@ static DWORD WINAPI EndPrograms(PVOID Token)
 
 DWORD WINAPI WNetClearConnections(HWND Owner)
 {
-    HOST_CHECK(Owner == NULL && Impersonated && !InThread);
+    HOST_CHECK(Owner == NULL && Impersonated && (!StuckClose || InThread));
+    if (InThread && (Ended == 0 || Late != NULL))
+    {
+        HOST_CHECK(Cancelled);
+        LateCleared++;
+        return NO_ERROR;
+    }
     HOST_CHECK_MSG(Ended == 1 || NoThread, "programs still change files of the drives");
     Cleared++;
     return NO_ERROR;
@@ -125,11 +175,11 @@ DWORD WINAPI WNetClearConnections(HWND Owner)
 
 static VOID Reset(DWORD First, DWORD Second)
 {
-    HOST_CHECK(Handles == 0 && Routine == NULL && !Impersonated);
-    NoEvent = NoThread = NoService = NoUser = Cancelled = CancelledWait = FALSE;
+    HOST_CHECK(Handles == 0 && Blocks == 0 && Routine == NULL && !Impersonated);
+    NoEvent = NoThread = NoService = NoUser = Cancelled = CancelledWait = Stuck = StuckClose = NoToken = NoMemory = FALSE;
     Results[0] = First;
     Results[1] = Second;
-    Restores = ServiceWaits = ThreadWaits = Ended = Cleared = 0;
+    Restores = ServiceWaits = ThreadWaits = Ended = Cleared = LateCleared = 0;
 }
 
 static VOID SignIn(PNETWORK_DRIVES Drives)
@@ -142,6 +192,8 @@ static VOID SignIn(PNETWORK_DRIVES Drives)
 int main(void)
 {
     NETWORK_DRIVES Drives;
+    LPTHREAD_START_ROUTINE Kept;
+    PVOID Context;
 
     /* the service runs already */
     Reset(NO_ERROR, NO_ERROR);
@@ -149,7 +201,7 @@ int main(void)
     RunThread();
     HOST_CHECK(Restores == 1 && ServiceWaits == 0);
     NetworkDrivesStop(&Drives);
-    HOST_CHECK(Drives.Thread == NULL && Drives.Cancel == NULL);
+    HOST_CHECK(Drives.Thread == NULL && Drives.Restore == NULL);
     NetworkDrivesStop(&Drives);
     HOST_CHECK(ThreadWaits == 1);
 
@@ -196,6 +248,14 @@ int main(void)
     HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
     NetworkDrivesStop(&Drives);
     HOST_CHECK(Handles == 0 && ThreadWaits == 0);
+    Reset(NO_ERROR, NO_ERROR);
+    NoToken = TRUE;
+    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
+    HOST_CHECK(Handles == 0 && Blocks == 0);
+    Reset(NO_ERROR, NO_ERROR);
+    NoMemory = TRUE;
+    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
+    HOST_CHECK(Handles == 0);
 
     /* the sign-out, also while the drives come back, and when something of it cannot be done */
     Reset(ERROR_NO_NETWORK, NO_ERROR);
@@ -214,5 +274,31 @@ int main(void)
     NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, NULL);
     HOST_CHECK(Ended == 1 && Cleared == 0);
     Reset(NO_ERROR, NO_ERROR);
+
+    /* a server that does not answer while its drives are closed: the thread does that without the sign-out */
+    StuckClose = TRUE;
+    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    HOST_CHECK(Ended == 1 && Cleared == 0 && ThreadWaits == 2 && OwnToken == 1 && Routine != NULL);
+    RunThread();
+    HOST_CHECK(Cleared == 1 && !OwnToken);
+    Reset(NO_ERROR, NO_ERROR);
+    NoToken = TRUE;
+    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    HOST_CHECK(Ended == 1 && Cleared == 1);
+    Reset(NO_ERROR, NO_ERROR);
+
+    /* a server that does not answer holds the thread: the programs still end and the sign-out goes on */
+    Stuck = TRUE;
+    SignIn(&Drives);
+    Kept = Routine;
+    Context = Argument;
+    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    HOST_CHECK(Ended == 1 && Cleared == 1 && Drives.Thread == NULL);
+    /* the server answers when the user is gone: the thread has a token of its own, and takes back what it connected */
+    HOST_CHECK(OwnToken == 1 && Restores == 0);
+    Routine = Late = Kept;
+    Argument = Context;
+    RunThread();
+    HOST_CHECK(Restores == 1 && LateCleared == 1 && !OwnToken && Handles == 0 && Blocks == 0);
     return HOST_CHECK_DONE();
 }

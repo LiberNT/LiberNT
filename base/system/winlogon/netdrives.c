@@ -14,6 +14,34 @@
 #include <libernt/netrestore.h>
 #include "netdrives.h"
 
+#define NETWORK_DRIVES_STOP_MS 5000
+#define NETWORK_DRIVES_CLOSE_MS 10000
+
+/* The thread and the session own it together: the thread can still wait for a server when the user is gone */
+typedef struct _NETWORK_RESTORE
+{
+    LONG References;
+    HANDLE Token;
+    HANDLE Cancel;
+} NETWORK_RESTORE, *PNETWORK_RESTORE;
+
+static
+VOID
+NetworkRestoreRelease(
+    _In_ PNETWORK_RESTORE Restore)
+{
+    LONG References = InterlockedDecrement(&Restore->References);
+
+    assert(References >= 0);
+    if (References != 0)
+        return;
+    if (Restore->Cancel != NULL)
+        CloseHandle(Restore->Cancel);
+    if (Restore->Token != NULL)
+        CloseHandle(Restore->Token);
+    HeapFree(GetProcessHeap(), 0, Restore);
+}
+
 static
 BOOL
 NetworkDrivesWaitForService(
@@ -38,13 +66,16 @@ NetworkDrivesWaitForService(
 static
 DWORD
 NetworkDrivesRestore(
-    _In_ HANDLE Token)
+    _In_ PNETWORK_RESTORE Restore)
 {
     DWORD Error;
 
-    if (!ImpersonateLoggedOnUser(Token))
+    if (!ImpersonateLoggedOnUser(Restore->Token))
         return GetLastError();
     Error = LntRestoreConnections();
+    /* the sign-out has closed the connections already, without the ones that came back after it */
+    if (WaitForSingleObject(Restore->Cancel, 0) == WAIT_OBJECT_0)
+        WNetClearConnections(NULL);
     RevertToSelf();
     return Error;
 }
@@ -55,13 +86,50 @@ WINAPI
 NetworkDrivesThread(
     _In_ PVOID Parameter)
 {
-    PNETWORK_DRIVES Drives = Parameter;
+    PNETWORK_RESTORE Restore = Parameter;
     DWORD Error;
 
-    Error = NetworkDrivesRestore(Drives->Token);
-    if (Error != NO_ERROR && NetworkDrivesWaitForService(Drives->Cancel))
-        Error = NetworkDrivesRestore(Drives->Token);
+    Error = NetworkDrivesRestore(Restore);
+    if (Error != NO_ERROR && NetworkDrivesWaitForService(Restore->Cancel))
+        Error = NetworkDrivesRestore(Restore);
+    NetworkRestoreRelease(Restore);
     return Error;
+}
+
+static
+PNETWORK_RESTORE
+NetworkRestoreCreate(
+    _In_ HANDLE Token)
+{
+    PNETWORK_RESTORE Restore = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Restore));
+
+    if (Restore == NULL)
+        return NULL;
+    Restore->References = 1;
+    if (!DuplicateHandle(GetCurrentProcess(), Token, GetCurrentProcess(), &Restore->Token, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        Restore->Token = NULL;
+    else
+        Restore->Cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Restore->Cancel != NULL)
+        return Restore;
+    NetworkRestoreRelease(Restore);
+    return NULL;
+}
+
+/* The thread has a reference of its own */
+static
+HANDLE
+NetworkRestoreRun(
+    _In_ PNETWORK_RESTORE Restore,
+    _In_ LPTHREAD_START_ROUTINE Routine)
+{
+    HANDLE Thread;
+
+    InterlockedIncrement(&Restore->References);
+    Thread = CreateThread(NULL, 0, Routine, Restore, 0, NULL);
+    if (Thread == NULL)
+        NetworkRestoreRelease(Restore);
+    return Thread;
 }
 
 BOOL
@@ -69,18 +137,65 @@ NetworkDrivesStart(
     _Out_ PNETWORK_DRIVES Drives,
     _In_ HANDLE Token)
 {
+    PNETWORK_RESTORE Restore;
+
     assert(Token != NULL);
     ZeroMemory(Drives, sizeof(*Drives));
-    Drives->Token = Token;
-    Drives->Cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (Drives->Cancel == NULL)
+    Restore = NetworkRestoreCreate(Token);
+    if (Restore == NULL)
         return FALSE;
-    Drives->Thread = CreateThread(NULL, 0, NetworkDrivesThread, Drives, 0, NULL);
-    if (Drives->Thread != NULL)
-        return TRUE;
-    CloseHandle(Drives->Cancel);
-    Drives->Cancel = NULL;
-    return FALSE;
+    Drives->Thread = NetworkRestoreRun(Restore, NetworkDrivesThread);
+    if (Drives->Thread == NULL)
+    {
+        NetworkRestoreRelease(Restore);
+        return FALSE;
+    }
+    Drives->Restore = Restore;
+    return TRUE;
+}
+
+static
+VOID
+NetworkDrivesClear(
+    _In_ HANDLE Token)
+{
+    if (!ImpersonateLoggedOnUser(Token))
+        return;
+    WNetClearConnections(NULL);
+    RevertToSelf();
+}
+
+static
+DWORD
+WINAPI
+NetworkDrivesClearThread(
+    _In_ PVOID Parameter)
+{
+    PNETWORK_RESTORE Restore = Parameter;
+
+    NetworkDrivesClear(Restore->Token);
+    NetworkRestoreRelease(Restore);
+    return NO_ERROR;
+}
+
+/* Every drive of a server that does not answer takes its time, and the thread goes on with the rest without the user */
+static
+VOID
+NetworkDrivesClearInTime(
+    _In_ HANDLE Token)
+{
+    PNETWORK_RESTORE Restore = NetworkRestoreCreate(Token);
+    HANDLE Thread = Restore != NULL ? NetworkRestoreRun(Restore, NetworkDrivesClearThread) : NULL;
+
+    if (Restore != NULL)
+        NetworkRestoreRelease(Restore);
+    if (Thread == NULL)
+    {
+        NetworkDrivesClear(Token);
+        return;
+    }
+    WaitForSingleObject(Thread, NETWORK_DRIVES_CLOSE_MS);
+    CloseHandle(Thread);
 }
 
 /* The token may be closed after this */
@@ -90,11 +205,11 @@ NetworkDrivesStop(
 {
     if (Drives->Thread == NULL)
         return;
-    assert(Drives->Cancel != NULL);
-    SetEvent(Drives->Cancel);
-    WaitForSingleObject(Drives->Thread, INFINITE);
+    assert(Drives->Restore != NULL);
+    SetEvent(Drives->Restore->Cancel);
+    WaitForSingleObject(Drives->Thread, NETWORK_DRIVES_STOP_MS);
     CloseHandle(Drives->Thread);
-    CloseHandle(Drives->Cancel);
+    NetworkRestoreRelease(Drives->Restore);
     ZeroMemory(Drives, sizeof(*Drives));
 }
 
@@ -115,9 +230,6 @@ NetworkDrivesClose(
         WaitForSingleObject(Thread, INFINITE);
         CloseHandle(Thread);
     }
-    if (Token != NULL && ImpersonateLoggedOnUser(Token))
-    {
-        WNetClearConnections(NULL);
-        RevertToSelf();
-    }
+    if (Token != NULL)
+        NetworkDrivesClearInTime(Token);
 }

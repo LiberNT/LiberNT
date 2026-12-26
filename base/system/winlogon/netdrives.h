@@ -9,13 +9,13 @@
 
 typedef struct _NETWORK_DRIVES
 {
-    HANDLE Token;
-    HANDLE Cancel;
+    struct _NETWORK_RESTORE *Restore;
     HANDLE Thread;
 } NETWORK_DRIVES, *PNETWORK_DRIVES;
 
 /* Never waits: neither for the network service nor for a server */
 BOOL NetworkDrivesStart(_Out_ PNETWORK_DRIVES Drives, _In_ HANDLE Token);
+/* Waits for a server that does not answer only up to a limit */
 VOID NetworkDrivesStop(_Inout_ PNETWORK_DRIVES Drives);
 VOID NetworkDrivesClose(_Inout_ PNETWORK_DRIVES Drives, _In_ LPTHREAD_START_ROUTINE EndPrograms,
                         _In_opt_ LPSECURITY_ATTRIBUTES Security, _In_opt_ HANDLE Token);
