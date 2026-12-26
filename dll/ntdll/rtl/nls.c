@@ -560,7 +560,12 @@ NTSTATUS NTAPI RtlIsNormalizedString( ULONG form, const WCHAR *str, LONG len, BO
 
     if ((status = load_norm_table( form, &info ))) return status;
 
-    if (len == -1) len = wcslen( str );
+    if (len == -1)
+    {
+        SIZE_T length = wcslen( str );
+        if (length > MAXLONG) return STATUS_INVALID_PARAMETER;
+        len = (LONG)length;
+    }
 
     for (i = 0; i < len && result; i += r)
     {
@@ -628,7 +633,12 @@ NTSTATUS NTAPI RtlNormalizeString( ULONG form, const WCHAR *src, LONG src_len, W
 
     if ((status = load_norm_table( form, &info ))) return status;
 
-    if (src_len == -1) src_len = wcslen(src) + 1;
+    if (src_len == -1)
+    {
+        SIZE_T length = wcslen(src) + 1;
+        if (length > MAXLONG) return STATUS_INVALID_PARAMETER;
+        src_len = (LONG)length;
+    }
 
     if (!*dst_len)
     {
@@ -723,7 +733,12 @@ NTSTATUS NTAPI RtlIdnToNameprepUnicode( ULONG flags, const WCHAR *src, LONG srcl
 
     if ((status = load_norm_table( NLS_NORMALIZATION_IDN, &info ))) return status;
 
-    if (srclen == -1) srclen = wcslen(src) + 1;
+    if (srclen == -1)
+    {
+        SIZE_T length = wcslen(src) + 1;
+        if (length > MAXLONG) return STATUS_INVALID_PARAMETER;
+        srclen = (LONG)length;
+    }
 
     for (i = 0; i < srclen; i++) if (src[i] < 0x20 || src[i] >= 0x7f) break;
 
@@ -884,7 +899,12 @@ NTSTATUS NTAPI RtlIdnToUnicode( ULONG flags, const WCHAR *src, LONG srclen, WCHA
     WCHAR ch = 0;
 
     if (!src || srclen < -1) return STATUS_INVALID_PARAMETER;
-    if (srclen == -1) srclen = wcslen( src ) + 1;
+    if (srclen == -1)
+    {
+        SIZE_T length = wcslen( src ) + 1;
+        if (length > MAXLONG) return STATUS_INVALID_PARAMETER;
+        srclen = (LONG)length;
+    }
 
     if ((status = load_norm_table( NLS_NORMALIZATION_IDN, &info ))) return status;
 

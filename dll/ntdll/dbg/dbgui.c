@@ -222,10 +222,10 @@ DbgUiConvertStateChangeStructure(IN PDBGUI_WAIT_STATE_CHANGE WaitStateChange,
 
                 /* Set exception information */
                 DebugEvent->u.RipInfo.dwType =
-                    WaitStateChange->StateInfo.Exception.ExceptionRecord.
+                    (DWORD)WaitStateChange->StateInfo.Exception.ExceptionRecord.
                     ExceptionInformation[1];
                 DebugEvent->u.RipInfo.dwError =
-                    WaitStateChange->StateInfo.Exception.ExceptionRecord.
+                    (DWORD)WaitStateChange->StateInfo.Exception.ExceptionRecord.
                     ExceptionInformation[0];
             }
             else

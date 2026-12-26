@@ -1089,7 +1089,7 @@ NTSTATUS find_actctx_dll( PUNICODE_STRING pnameW, LPWSTR *fullname, PUNICODE_STR
         {
             /* manifest name does not match directory name, so it's not a global
              * windows/winsxs manifest; use the manifest directory name instead */
-            dirlen = p - manifest_path;
+            dirlen = (DWORD)(p - manifest_path);
             needed = (dirlen + 1) * sizeof(WCHAR) + pnameW->Length;
 
             status = get_buffer(fullname, needed, CallerBuffer, bAllocateBuffer);
@@ -1492,14 +1492,17 @@ LdrpApplyFileNameRedirection(
 
         SIZE_T Needed = SystemDirectory.Length + Separator->Length + ApisetName.Length + sizeof(UNICODE_NULL);
 
-        if (StaticString && StaticString->MaximumLength >= (USHORT)Needed)
+        if (Needed > MAXUSHORT)
+            return STATUS_NAME_TOO_LONG;
+
+        if (StaticString && StaticString->MaximumLength >= Needed)
         {
             StaticString->Length = 0;
             ResultPath = StaticString;
         }
         else if (DynamicString)
         {
-            DynamicString->Buffer = RtlpAllocateStringMemory(Needed, TAG_USTR);
+            DynamicString->Buffer = RtlpAllocateStringMemory((UINT)Needed, TAG_USTR);
             if (DynamicString->Buffer == NULL)
             {
                 DPRINT1("LdrpApplyFileNameRedirection out of memory\n");
@@ -1663,7 +1666,7 @@ RtlGetTickCount(VOID)
     TickCount = KiReadSystemTime(&SharedUserData->TickCount);
 
     /* Convert to milliseconds */
-    return KiTickCountToMs(TickCount);
+    return (ULONG)KiTickCountToMs(TickCount);
 }
 
 static
