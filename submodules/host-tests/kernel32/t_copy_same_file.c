@@ -161,6 +161,9 @@ int main(void)
         { L"snapshot", L"file", L"file", GENERIC_READ, 0, FALSE },
         /* somebody writes to the source, so it has to be opened for all */
         { L"file", L"other", L"file", GENERIC_WRITE, ALL, TRUE },
+        { L"snapshot", L"file", L"snapshot", GENERIC_WRITE, ALL, TRUE },
+        { L"snapshot", L"file", L"snapshot", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, TRUE },
+        { L"snapshot", L"file", L"snapshot", GENERIC_WRITE, FILE_SHARE_READ, TRUE },
         /* and then the copy must not empty the file it reads */
         { L"file", L"file", L"file", GENERIC_WRITE, ALL, FALSE },
         { L"file", L"link", L"file", GENERIC_WRITE, ALL, FALSE },
