@@ -25,7 +25,8 @@ VOID NTAPI SeDeleteAccessState(PACCESS_STATE AccessState) { (void)AccessState; }
 
 NTSTATUS NTAPI ObpLookupObjectName(HANDLE RootHandle, PUNICODE_STRING ObjectName, ULONG Attributes, POBJECT_TYPE ObjectType,
                                    KPROCESSOR_MODE AccessMode, PVOID ParseContext, PSECURITY_QUALITY_OF_SERVICE Qos,
-                                   PVOID InsertObject, PACCESS_STATE AccessState, POBP_LOOKUP_CONTEXT Context, PVOID *FoundObject)
+                                   PVOID InsertObject, PACCESS_STATE AccessState, POBP_LOOKUP_CONTEXT Context, PVOID *FoundObject,
+                                   PBOOLEAN AccessChecked)
 {
     (void)RootHandle; (void)Attributes; (void)ObjectType; (void)AccessMode; (void)ParseContext; (void)Qos;
     (void)InsertObject; (void)AccessState; (void)Context;
@@ -33,6 +34,7 @@ NTSTATUS NTAPI ObpLookupObjectName(HANDLE RootHandle, PUNICODE_STRING ObjectName
     HOST_CHECK_MSG(ObjectName->Buffer[2] == UNICODE_NULL, "the captured name is not terminated");
     Lookups++;
     *FoundObject = ObjectName;
+    *AccessChecked = FALSE;
     return STATUS_SUCCESS;
 }
 
