@@ -2986,6 +2986,9 @@ static DWORD read_line( struct request *request, char *buffer, DWORD *len )
     }
     buffer[*len - 1] = 0;
     TRACE("returning %s\n", debugstr_a(buffer));
+#ifdef __LIBERNT__
+    if (strchr( buffer, '\r' )) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+#endif
     return ERROR_SUCCESS;
 }
 
@@ -3068,7 +3071,12 @@ static DWORD read_reply( struct request *request )
         int lenW;
 
         buflen = MAX_REPLY_LEN;
+#ifdef __LIBERNT__
+        if ((ret = read_line( request, buffer, &buflen )))
+            return ret == ERROR_WINHTTP_INVALID_SERVER_RESPONSE && buflen ? ret : ERROR_SUCCESS;
+#else
         if (read_line( request, buffer, &buflen )) return ERROR_SUCCESS;
+#endif
         if (!*buffer) buflen = 1;
 
 #ifdef __LIBERNT__
@@ -3089,7 +3097,15 @@ static DWORD read_reply( struct request *request )
         }
         lenW = MultiByteToWideChar( CP_ACP, 0, buffer, buflen, raw_headers + offset, buflen );
 
+#ifdef __LIBERNT__
+        if (!(header = parse_header( raw_headers + offset, lenW - 1, TRUE )))
+        {
+            raw_headers[offset] = 0;
+            return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+        }
+#else
         if (!(header = parse_header( raw_headers + offset, lenW - 1, TRUE ))) break;
+#endif
         if ((ret = process_header( request, header->field, header->value, WINHTTP_ADDREQ_FLAG_ADD, FALSE )))
         {
             free_header( header );
