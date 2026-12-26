@@ -455,6 +455,7 @@ KiDeliverApcList(
      * noticed by the next pass.
      */
     State->KernelApcPending = FALSE;
+    KeMemoryBarrier();
 
     while (!IsListEmpty(&State->ApcListHead[KernelMode]))
     {
