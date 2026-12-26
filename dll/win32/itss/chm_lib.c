@@ -775,7 +775,11 @@ struct chmFile *chm_openW(const WCHAR *filename)
     /* read control data */
     if (newHandle->compression_enabled)
     {
+#ifdef __LIBERNT__
+        sremain = uiLzxc.length < _CHM_LZXC_V2_LEN ? uiLzxc.length : _CHM_LZXC_V2_LEN;
+#else
         sremain = (unsigned long)uiLzxc.length;
+#endif
         sbufpos = sbuffer;
         if (chm_retrieve_object(newHandle, &uiLzxc, sbuffer,
                                 0, sremain) != sremain                       ||

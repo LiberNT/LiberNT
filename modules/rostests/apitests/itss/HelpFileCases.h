@@ -1,0 +1,57 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Help files whose sizes do or do not fit together
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define HELP_FILE_SIZE 0x200000
+
+typedef struct _HELP_FILE_CASE
+{
+    const char *Name;
+    HELP_FILE_OPTIONS Options;
+    ULONG Request;
+    ULONG Length;
+} HELP_FILE_CASE;
+
+#define CASE(Name, Content, Frames, Raw, Offset, Long, Version, Reset, Window, Slots, PerReset, Control, Block, First, \
+             Second, Compressed, Padding, Request, Length) \
+    { Name, { Content, Frames, Raw, Offset, Long, Version, Reset, Window, Slots, PerReset, Control, Block, First, \
+              Second, Compressed, Padding }, Request, Length }
+#define NONE (~0ULL)
+#define BOTH (2 * FRAME_SIZE)
+
+static const HELP_FILE_CASE HelpFileCases[] =
+{
+    CASE("two frames", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("window of 32 KB", ContentRaw, 1, 0, 1, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+    CASE("window of 2 MB", ContentRaw, 1, 0, 1, 0, 2, 32, 64, 50, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+    CASE("a match", ContentMatch, 1, 16, 8, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+    CASE("a match at the end", ContentMatch, 1, FRAME_SIZE - 8, 8, 0, 2, 1, 1, 30, 1, 0x1c, FRAME_SIZE, 0, NONE, NONE, 0, FRAME_SIZE, FRAME_SIZE),
+
+    CASE("control data of 23 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x17, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, 0),
+    CASE("control data of 256 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x100, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("control data of 257 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x101, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("control data of 8 KB", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x2000, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+    CASE("control data of 4 GB and 28 bytes", ContentRaw, 2, 0, 1, 0, 2, 2, 2, 32, 1, 0x10000001cULL, FRAME_SIZE, 0, NONE, NONE, 0, BOTH, BOTH),
+};
+
+static BOOL
+CheckContent(const HELP_FILE_CASE *Case, const UCHAR *Output, ULONG Length)
+{
+    ULONG i;
+
+    for (i = 0; i < Length; i++)
+    {
+        UCHAR Byte = RawByte(i);
+
+        if (Case->Options.Content == ContentMatch && i >= Case->Options.Raw + 8)
+            Byte = 'A';
+        if (Output[i] != Byte)
+            return FALSE;
+    }
+    return TRUE;
+}
