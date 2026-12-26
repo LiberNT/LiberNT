@@ -4,7 +4,7 @@ LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
 
 IDD_SETUPFRAME DIALOGEX 0, 0, 420, 240
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "Installazione di LiberNT"
+CAPTION "Installazione di LongOs"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_FRAME_TITLE, 120, 10, 290, 14, SS_NOPREFIX
@@ -92,7 +92,7 @@ BEGIN
     LTEXT "&Fuso orario:", IDC_STATIC, 0, 96, 95, 9
     COMBOBOX IDC_TIMEZONELIST, 100, 94, 190, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX "Regola automaticamente l'ora &legale", IDC_AUTODAYLIGHT, 100, 111, 190, 10, WS_TABSTOP
-    LTEXT "Questo account fa parte del gruppo Administrators. Se lasci vuota la password, LiberNT accede automaticamente a questo account.", IDC_STATIC, 0, 130, 290, 26
+    LTEXT "Questo account fa parte del gruppo Administrators. Se lasci vuota la password, LongOs accede automaticamente a questo account.", IDC_STATIC, 0, 130, 290, 26
 END
 
 IDD_READYPAGE DIALOGEX 0, 0, 290, 160
@@ -100,7 +100,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT è in fase di sviluppo attivo. Usalo per valutazioni e test, non come sistema operativo principale. Può danneggiare i tuoi dati o il tuo hardware.", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "LongOs è in fase di sviluppo attivo. Usalo per valutazioni e test, non come sistema operativo principale. Può danneggiare i tuoi dati o il tuo hardware.", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "Ho &capito e ho eseguito il backup dei dati che voglio conservare.", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -160,14 +160,14 @@ BEGIN
     IDS_EXTEND_BUTTON "E&stendi"
     IDS_RESIZE_PENDING "Ci sono modifiche alle partizioni in attesa. Riduzione ed estensione hanno effetto subito, quindi eseguile prima di creare, eliminare o formattare partizioni."
     IDS_RESIZE_FAILED "Impossibile ridimensionare la partizione."
-    IDS_CAPTION "Installazione di LiberNT"
-    IDS_DRIVETITLE "Dove vuoi installare LiberNT?"
-    IDS_PROCESSTITLE "Installazione di LiberNT in corso"
-    IDS_PROCESSSUBTITLE "L'installazione prepara il disco, copia i file, configura LiberNT e installa il boot loader. Potrebbero volerci alcuni minuti."
-    IDS_ABORTSETUP "LiberNT non è completamente installato nel computer. Se esci ora, dovrai eseguire di nuovo l'installazione per installare LiberNT. Vuoi davvero uscire?"
+    IDS_CAPTION "Installazione di LongOs"
+    IDS_DRIVETITLE "Dove vuoi installare LongOs?"
+    IDS_PROCESSTITLE "Installazione di LongOs in corso"
+    IDS_PROCESSSUBTITLE "L'installazione prepara il disco, copia i file, configura LongOs e installa il boot loader. Potrebbero volerci alcuni minuti."
+    IDS_ABORTSETUP "LongOs non è completamente installato nel computer. Se esci ora, dovrai eseguire di nuovo l'installazione per installare LongOs. Vuoi davvero uscire?"
     IDS_ABORTSETUP2 "Interrompere l'installazione?"
     IDS_NO_TXTSETUP_SIF "Impossibile trovare 'txtsetup.sif'.\nL'installazione non può continuare."
-    IDS_FINISH_NO_REBOOT "Riavvia il computer per avviare LiberNT. Non avviare di nuovo dal supporto di installazione.\n\nFai clic su Riavvia per riavviare subito il computer.\nFai clic su Rimanda per uscire dall'installazione e riavviare il computer più tardi."
+    IDS_FINISH_NO_REBOOT "Riavvia il computer per avviare LongOs. Non avviare di nuovo dal supporto di installazione.\n\nFai clic su Riavvia per riavviare subito il computer.\nFai clic su Rimanda per uscire dall'installazione e riavviare il computer più tardi."
     IDS_ABORT_NO_REBOOT "Fai clic su Riavvia per riavviare subito il computer.\nFai clic su Chiudi per uscire dall'installazione."
     IDS_INSTALLBTN "&Installa"
     IDS_RESTARTBTN "&Riavvia"
@@ -179,12 +179,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_DISKSUBTITLE "Seleziona una partizione o uno spazio non allocato. Tranne Riduci ed Estendi, i dischi vengono modificati solo dopo il clic su Installa."
-    IDS_ACCOUNTZONESUBTITLE "Con questo account accedi a LiberNT. LiberNT mostra l'ora del fuso orario selezionato."
+    IDS_ACCOUNTZONESUBTITLE "Con questo account accedi a LongOs. LongOs mostra l'ora del fuso orario selezionato."
     IDS_READYTITLE "Pronto per l'installazione"
     IDS_READYSUBTITLE "Controlla le tue scelte. I dischi iniziano a essere modificati quando fai clic su Installa."
-    IDS_DONETITLE "LiberNT è installato"
-    IDS_ABORTTITLE "LiberNT non è stato installato"
-    IDS_DONE_REBOOT "Il computer si riavvierà tra pochi secondi per avviare LiberNT. Non avviare di nuovo dal supporto di installazione.\n\nFai clic su Riavvia per riavviare ora."
+    IDS_DONETITLE "LongOs è installato"
+    IDS_ABORTTITLE "LongOs non è stato installato"
+    IDS_DONE_REBOOT "Il computer si riavvierà tra pochi secondi per avviare LongOs. Non avviare di nuovo dal supporto di installazione.\n\nFai clic su Riavvia per riavviare ora."
     IDS_ABORT_REBOOT "L'installazione non è stata completata. Il computer si riavvierà tra pochi secondi.\n\nFai clic su Riavvia per riavviare ora."
     IDS_BACKBTN "&Indietro"
     IDS_NEXTBTN "&Avanti"
@@ -216,24 +216,24 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DISK_SELECT "Seleziona dove installare LiberNT."
+    IDS_DISK_SELECT "Seleziona dove installare LongOs."
     IDS_DISK_NO_REGION "Questo spazio è troppo piccolo per una nuova partizione."
-    IDS_DISK_NOT_BASIC "Impossibile installare LiberNT in questa partizione. Seleziona una partizione primaria o uno spazio non allocato."
-    IDS_DISK_TOO_SMALL "Questa partizione è troppo piccola per installare LiberNT."
-    IDS_DISK_MBR_ON_UEFI "Impossibile installare LiberNT su questa unità. L'unità selezionata ha una tabella delle partizioni MBR. Nei sistemi EFI, LiberNT può essere installato solo su unità GPT."
-    IDS_DISK_GPT_ON_BIOS "Impossibile installare LiberNT su questa unità. L'unità selezionata usa lo stile di partizione GPT."
-    IDS_DISK_NOT_FIRMWARE "Il firmware di questo computer non vede l'unità selezionata, quindi LiberNT potrebbe non avviarsi da essa.\n\nFai clic su OK per usarla comunque."
-    IDS_DISK_NEW_SYSTEM "Per garantire il corretto funzionamento di tutte le funzionalità di LiberNT, l'installazione crea anche partizioni per i file di sistema."
+    IDS_DISK_NOT_BASIC "Impossibile installare LongOs in questa partizione. Seleziona una partizione primaria o uno spazio non allocato."
+    IDS_DISK_TOO_SMALL "Questa partizione è troppo piccola per installare LongOs."
+    IDS_DISK_MBR_ON_UEFI "Impossibile installare LongOs su questa unità. L'unità selezionata ha una tabella delle partizioni MBR. Nei sistemi EFI, LongOs può essere installato solo su unità GPT."
+    IDS_DISK_GPT_ON_BIOS "Impossibile installare LongOs su questa unità. L'unità selezionata usa lo stile di partizione GPT."
+    IDS_DISK_NOT_FIRMWARE "Il firmware di questo computer non vede l'unità selezionata, quindi LongOs potrebbe non avviarsi da essa.\n\nFai clic su OK per usarla comunque."
+    IDS_DISK_NEW_SYSTEM "Per garantire il corretto funzionamento di tutte le funzionalità di LongOs, l'installazione crea anche partizioni per i file di sistema."
     IDS_DISK_FORMAT_WARN "Se formatti questa partizione, tutti i dati in essa contenuti andranno persi. Esegui prima il backup dei file che vuoi conservare."
-    IDS_DISK_FORMAT_NTFS "LiberNT viene installato su NTFS. L'installazione formatta questa partizione e tutti i dati in essa contenuti andranno persi."
-    IDS_DISK_FORMAT_EXISTING "Questa partizione contiene già un'installazione di Windows o LiberNT. L'installazione la formatta e tutti i dati in essa contenuti andranno persi. Seleziona un'altra partizione per conservarla."
+    IDS_DISK_FORMAT_NTFS "LongOs viene installato su NTFS. L'installazione formatta questa partizione e tutti i dati in essa contenuti andranno persi."
+    IDS_DISK_FORMAT_EXISTING "Questa partizione contiene già un'installazione di Windows o LongOs. L'installazione la formatta e tutti i dati in essa contenuti andranno persi. Seleziona un'altra partizione per conservarla."
     IDS_DISK_ERASE_WARN "Tutte le partizioni dell'unità %lu, e tutti i dati in esse contenuti, vengono eliminate all'avvio dell'installazione."
     IDS_NEWPART_RANGE "&Dimensione in MB (fino a %I64u):"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_READY_TARGET "LiberNT viene installato in %s (%s)."
+    IDS_READY_TARGET "LongOs viene installato in %s (%s)."
     IDS_READY_ERASE "L'unità %lu viene cancellata."
     IDS_READY_DELETE "%s viene eliminata."
     IDS_READY_CREATE "%s (%s) viene creata e formattata come %s."
@@ -245,25 +245,25 @@ BEGIN
     IDS_READY_LANGUAGE "Lingua e area geografica: %s"
     IDS_READY_KEYBOARD "Tastiera: %s"
     IDS_LANGUAGETITLE "Scegli la lingua e la tastiera"
-    IDS_LANGUAGESUBTITLE "L'installazione e LiberNT usano questa lingua e il suo formato per date, ore, numeri e valuta."
+    IDS_LANGUAGESUBTITLE "L'installazione e LongOs usano questa lingua e il suo formato per date, ore, numeri e valuta."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_INSTALL_FAILED "Impossibile installare LiberNT"
+    IDS_INSTALL_FAILED "Impossibile installare LongOs"
     IDS_INSTALL_STEP_FAILED "%s\nIl passaggio non è riuscito con lo stato 0x%08lx."
     IDS_FORMAT_FAILED "Impossibile formattare %s come %s.\n%s"
     IDS_CHECK_FAILED "Sono stati trovati errori su %s che non è stato possibile correggere (stato 0x%08lx). L'installazione continua."
     IDS_SETUPLIB_MISSING "Impossibile caricare %s. Esegui libernt.exe dalla cartella che contiene la sua cartella system32 e txtsetup.sif."
-    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
+    IDS_SETUP_ON_LIBERNT "LongOs is running on this computer. To install LongOs, start the computer from the LongOs image. To upgrade this installation, use LongOs Update."
 END
 
 STRINGTABLE
 BEGIN
     IDS_OOBE_REGIONTITLE "Scegli la lingua e la tastiera"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT usa questa lingua, il suo formato per date, ore, numeri e valuta e questa tastiera per digitare."
+    IDS_OOBE_REGIONSUBTITLE "LongOs usa questa lingua, il suo formato per date, ore, numeri e valuta e questa tastiera per digitare."
     IDS_APPSTITLE "Componenti necessari alla maggior parte dei programmi"
-    IDS_APPSSUBTITLE "LiberNT li scarica dai rispettivi editori e li installa per tutti gli account."
+    IDS_APPSSUBTITLE "LongOs li scarica dai rispettivi editori e li installa per tutti gli account."
     IDS_APPS_COL_NAME "Componente"
     IDS_APPS_COL_SOURCE "Scaricato da"
     IDS_APPS_INSTALLED "%s (installato)"
@@ -277,7 +277,7 @@ BEGIN
     IDS_PKGQ_CANCELLED "Skipped"
     IDS_PKGQ_SUMMARY "%lu of %lu installed"
     IDS_PKGQ_ACTIVE "%lu in progress"
-    IDS_OOBE_FINISHTITLE "Preparazione di LiberNT"
+    IDS_OOBE_FINISHTITLE "Preparazione di LongOs"
     IDS_OOBE_FINISHSUBTITLE "Potrebbero volerci alcuni minuti. Non spegnere il computer."
     IDS_OOBE_APPLY_REGION "Applicazione di lingua e tastiera..."
     IDS_OOBE_APPLY_TIMEZONE "Impostazione del fuso orario..."
@@ -287,12 +287,12 @@ BEGIN
     IDS_OOBE_INSTALLING "Installazione di %s..."
     IDS_OOBE_APP_FAILED "%s: %s (%s)"
     IDS_OOBE_APPS_FAILED "Alcuni componenti non sono stati installati"
-    IDS_OOBE_ACCOUNT_FAILED "LiberNT non è riuscito a creare l'account (errore %lu). LiberNT accede invece all'account predefinito Utente."
+    IDS_OOBE_ACCOUNT_FAILED "LongOs non è riuscito a creare l'account (errore %lu). LongOs accede invece all'account predefinito Utente."
     IDS_OOBE_UNKNOWN_ERROR "Errore sconosciuto"
     IDS_OOBE_STORAGETITLE "Usa tutto lo spazio di archiviazione"
-    IDS_OOBE_STORAGESUBTITLE "LiberNT può espandere l'unità C: fino a occupare il dispositivo di archiviazione da cui viene eseguito."
+    IDS_OOBE_STORAGESUBTITLE "LongOs può espandere l'unità C: fino a occupare il dispositivo di archiviazione da cui viene eseguito."
     IDS_OOBE_STORAGE_INFO "L'unità C: è di %I64u MB con %I64u MB liberi. Il resto del dispositivo di archiviazione non è ancora usato."
-    IDS_OOBE_EXPAND_FAILED "LiberNT non è riuscito a espandere l'unità C: (codice di uscita di lntexpandstorage: %lu). La configurazione continua; puoi riprovare più tardi con lntexpandstorage nel Prompt dei comandi."
+    IDS_OOBE_EXPAND_FAILED "LongOs non è riuscito a espandere l'unità C: (codice di uscita di lntexpandstorage: %lu). La configurazione continua; puoi riprovare più tardi con lntexpandstorage nel Prompt dei comandi."
     IDS_OOBE_APPS_SPACE "I componenti selezionati richiedono circa %lu MB. L'unità C: ha %I64u MB liberi."
     IDS_OOBE_APPS_NOSPACE "Spazio libero insufficiente per i componenti selezionati"
     IDS_OOBE_APPS_NOSPACE_TEXT "Richiedono circa %lu MB e l'unità C: ha %I64u MB liberi. Deseleziona alcune caselle per continuare. Per installarli più tardi, espandi l'unità C: con lntexpandstorage nel Prompt dei comandi, quindi esegui %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
@@ -349,7 +349,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_ACCOUNTTITLE "Assegna un nome al computer e crea il tuo account"
-    IDS_CONFIGURE_SYSTEM "Configurazione di LiberNT..."
+    IDS_CONFIGURE_SYSTEM "Configurazione di LongOs..."
     IDS_CONFIG_FOLDERS "Creazione delle cartelle di sistema e del profilo"
     IDS_CONFIG_DEVICES "Installazione delle classi di dispositivi"
     IDS_CONFIG_NETWORK "Installazione dei protocolli di rete"
@@ -390,7 +390,7 @@ BEGIN
     LTEXT "", IDC_TYPE_WINSIZE, 12, 57, 136, 9, SS_NOPREFIX
     RTEXT "", IDC_TYPE_LNTSIZE, 148, 57, 136, 9, SS_NOPREFIX
     LTEXT "Avvia per impostazione predefinita:", IDC_TYPE_DEFAULT_LABEL, 12, 73, 62, 9
-    AUTORADIOBUTTON "&LiberNT", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&LongOs", IDC_TYPE_DEFAULT_LIBERNT, 76, 72, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_TYPE_DEFAULT_WINDOWS, 150, 72, 120, 10
     ICON "", IDC_TYPE_WARNICON, 12, 87, 10, 10, SS_ICON | SS_REALSIZEIMAGE
     LTEXT "", IDC_TYPE_WARNING, 28, 87, 262, 36, SS_NOPREFIX
@@ -400,23 +400,23 @@ END
 STRINGTABLE
 BEGIN
     IDS_TYPETITLE "Tipo di installazione"
-    IDS_TYPESUBTITLE "Scegli come LiberNT condivide questo computer."
+    IDS_TYPESUBTITLE "Scegli come LongOs condivide questo computer."
     IDS_TYPE_FOUND "In questo computer è presente %s su %s."
-    IDS_TYPE_ALONGSIDE "Installa LiberNT &accanto a %s"
+    IDS_TYPE_ALONGSIDE "Installa LongOs &accanto a %s"
     IDS_TYPE_SPLITSIZE "%s: %s"
     IDS_TYPE_SHRINKNOTE "Trascina il dispositivo di scorrimento per dividere lo spazio. %s mantiene i suoi programmi e file. La sua partizione viene ridotta appena selezioni Avanti."
     IDS_TYPE_HIBERNATED "%s è in ibernazione o è stato arrestato con l'avvio rapido, quindi la sua partizione non può essere ridimensionata in sicurezza. Avvia %s, scegli Riavvia dal menu Start, quindi avvia di nuovo l'installazione. Puoi anche disattivare l'avvio rapido in Pannello di controllo > Opzioni risparmio energia."
-    IDS_TYPE_NOSPACE "%s non ha spazio libero sufficiente per fare posto a LiberNT, che richiede almeno %I64u GB. Libera spazio oppure scegli Altro."
-    IDS_TYPE_NORESIZE "La partizione di %s non può essere ridimensionata. Scegli Altro per selezionare un'altra posizione per LiberNT."
-    IDS_TYPE_PLANNED "%s è stato ridimensionato a %s. LiberNT verrà installato nella nuova partizione di %s."
-    IDS_TYPE_WARNING "%s si avvia per impostazione predefinita. Per avviare LiberNT, apri il menu di avvio del computer durante l'accensione, di solito con F12, F11, F9 o Esc, e scegli LiberNT Boot Manager. In Windows puoi anche usare Impostazioni > Sistema > Ripristino > Avvio avanzato > Usa un dispositivo."
+    IDS_TYPE_NOSPACE "%s non ha spazio libero sufficiente per fare posto a LongOs, che richiede almeno %I64u GB. Libera spazio oppure scegli Altro."
+    IDS_TYPE_NORESIZE "La partizione di %s non può essere ridimensionata. Scegli Altro per selezionare un'altra posizione per LongOs."
+    IDS_TYPE_PLANNED "%s è stato ridimensionato a %s. LongOs verrà installato nella nuova partizione di %s."
+    IDS_TYPE_WARNING "%s si avvia per impostazione predefinita. Per avviare LongOs, apri il menu di avvio del computer durante l'accensione, di solito con F12, F11, F9 o Esc, e scegli LongOs Boot Manager. In Windows puoi anche usare Impostazioni > Sistema > Ripristino > Avvio avanzato > Usa un dispositivo."
     IDS_TYPE_CONFIRM_TITLE "Ridimensionare %s ora?"
-    IDS_TYPE_CONFIRM "%s viene ridotto da %s a %s subito, prima del resto dell'installazione, e LiberNT ottiene %s. Assicurati di avere un backup dei file che vuoi conservare."
+    IDS_TYPE_CONFIRM "%s viene ridotto da %s a %s subito, prima del resto dell'installazione, e LongOs ottiene %s. Assicurati di avere un backup dei file che vuoi conservare."
     IDS_TYPE_WINDOWS11 "Windows 11"
     IDS_TYPE_WINDOWS10 "Windows 10"
     IDS_TYPE_WINDOWS "Windows"
     IDS_READY_DEFAULTOS "Avvio predefinito: %s"
-    IDS_TYPE_LIBERNT "LiberNT"
+    IDS_TYPE_LIBERNT "LongOs"
 END
 
 IDD_UPGRADEPAGE DIALOGEX 0, 0, 290, 160
@@ -428,29 +428,29 @@ BEGIN
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
     LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 44, SS_NOPREFIX
     LTEXT "Avvia per impostazione predefinita:", IDC_UPGRADE_DEFAULT_LABEL, 0, 105, 74, 9
-    AUTORADIOBUTTON "&LiberNT", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&LongOs", IDC_UPGRADE_DEFAULT_LIBERNT, 76, 104, 70, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_DEFAULT_WINDOWS, 150, 104, 140, 10
     LTEXT "", IDC_UPGRADE_WARNING, 0, 118, 290, 40, SS_NOPREFIX
 END
 
 STRINGTABLE
 BEGIN
-    IDS_UPGRADETITLE "Aggiorna LiberNT"
-    IDS_UPGRADESUBTITLE "LiberNT è già installato in questo computer."
-    IDS_UPGRADE_NEW_INSTALL "&Personalizzata: installa una nuova copia di LiberNT (avanzata)"
-    IDS_UPGRADE_NEW_COPY "&Non aggiornare: configura invece questa copia di LiberNT"
+    IDS_UPGRADETITLE "Aggiorna LongOs"
+    IDS_UPGRADESUBTITLE "LongOs è già installato in questo computer."
+    IDS_UPGRADE_NEW_INSTALL "&Personalizzata: installa una nuova copia di LongOs (avanzata)"
+    IDS_UPGRADE_NEW_COPY "&Non aggiornare: configura invece questa copia di LongOs"
     IDS_UPGRADE_ENTRY "%s - %s"
-    IDS_UPGRADE_EARLIER "una build precedente di LiberNT"
-    IDS_UPGRADE_NOTE "L'aggiornamento sostituisce i file di sistema di LiberNT con questa versione e mantiene i tuoi file, le app installate, gli account utente e le impostazioni.\n\nQuesta versione: %s"
-    IDS_UPGRADE_HIBERNATED "LiberNT su %s è in ibernazione, quindi non può essere aggiornato in sicurezza. Avvialo, arrestalo completamente, quindi avvia di nuovo l'installazione."
+    IDS_UPGRADE_EARLIER "una build precedente di LongOs"
+    IDS_UPGRADE_NOTE "L'aggiornamento sostituisce i file di sistema di LongOs con questa versione e mantiene i tuoi file, le app installate, gli account utente e le impostazioni.\n\nQuesta versione: %s"
+    IDS_UPGRADE_HIBERNATED "LongOs su %s è in ibernazione, quindi non può essere aggiornato in sicurezza. Avvialo, arrestalo completamente, quindi avvia di nuovo l'installazione."
     IDS_UPGRADE_READYTITLE "Pronto per l'aggiornamento"
-    IDS_UPGRADE_READYSUBTITLE "Controlla la tua scelta. L'aggiornamento di LiberNT inizia quando fai clic su Aggiorna."
+    IDS_UPGRADE_READYSUBTITLE "Controlla la tua scelta. L'aggiornamento di LongOs inizia quando fai clic su Aggiorna."
     IDS_UPGRADEBTN "&Aggiorna"
-    IDS_READY_UPGRADE "LiberNT su %s viene aggiornato da %s a %s."
-    IDS_READY_UPGRADE_KEEP "I tuoi file, le app, gli account utente e le impostazioni vengono mantenuti. I file di sistema di LiberNT, le voci di registro del sistema e il boot loader vengono sostituiti. Nessuna partizione viene creata, eliminata o formattata."
-    IDS_UPGRADE_PROCESSTITLE "Aggiornamento di LiberNT in corso"
+    IDS_READY_UPGRADE "LongOs su %s viene aggiornato da %s a %s."
+    IDS_READY_UPGRADE_KEEP "I tuoi file, le app, gli account utente e le impostazioni vengono mantenuti. I file di sistema di LongOs, le voci di registro del sistema e il boot loader vengono sostituiti. Nessuna partizione viene creata, eliminata o formattata."
+    IDS_UPGRADE_PROCESSTITLE "Aggiornamento di LongOs in corso"
     IDS_UPGRADE_PROCESSSUBTITLE "L'installazione sostituisce i file di sistema, aggiorna il registro e installa il boot loader. I tuoi file, le app e le impostazioni vengono mantenuti. Potrebbero volerci alcuni minuti."
-    IDS_UPGRADE_DONETITLE "LiberNT è stato aggiornato"
+    IDS_UPGRADE_DONETITLE "LongOs è stato aggiornato"
 END
 
 IDD_UPDATECHECKPAGE DIALOGEX 0, 0, 290, 160
@@ -480,19 +480,19 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_UPDATE_CHECKTITLE "Aggiornamento di LiberNT"
-    IDS_UPDATE_CHECKSUBTITLE "LiberNT cerca una versione più recente."
+    IDS_UPDATE_CHECKTITLE "Aggiornamento di LongOs"
+    IDS_UPDATE_CHECKSUBTITLE "LongOs cerca una versione più recente."
     IDS_UPDATE_CHECKING "Ricerca di aggiornamenti in corso..."
-    IDS_UPDATE_UNKNOWNBUILD "LiberNT non può cercare aggiornamenti perché il numero della build installata è sconosciuto."
-    IDS_UPDATE_UPTODATE "LiberNT è aggiornato (build %lu)."
-    IDS_UPDATE_CHECKFAILED "LiberNT non è riuscito a cercare aggiornamenti (errore 0x%08lx). Controlla la connessione di rete e riprova più tardi."
-    IDS_UPDATE_TITLE "È disponibile un aggiornamento di LiberNT"
+    IDS_UPDATE_UNKNOWNBUILD "LongOs non può cercare aggiornamenti perché il numero della build installata è sconosciuto."
+    IDS_UPDATE_UPTODATE "LongOs è aggiornato (build %lu)."
+    IDS_UPDATE_CHECKFAILED "LongOs non è riuscito a cercare aggiornamenti (errore 0x%08lx). Controlla la connessione di rete e riprova più tardi."
+    IDS_UPDATE_TITLE "È disponibile un aggiornamento di LongOs"
     IDS_UPDATE_SUBTITLE "%s (aggiornamento %lu)"
     IDS_UPDATE_SIZE "Dimensioni del download: %s"
     IDS_UPDATE_DOWNLOADBTN "&Scarica"
     IDS_UPDATE_LATERBTN "Riavvia &più tardi"
     IDS_UPDATE_DOWNLOADTITLE "Preparazione dell'aggiornamento"
-    IDS_UPDATE_DOWNLOADSUBTITLE "Puoi continuare a usare il computer mentre LiberNT scarica e prepara l'aggiornamento."
+    IDS_UPDATE_DOWNLOADSUBTITLE "Puoi continuare a usare il computer mentre LongOs scarica e prepara l'aggiornamento."
     IDS_UPDATE_DOWNLOADING "Download di %s"
     IDS_UPDATE_DOWNLOADED "%s di %s"
     IDS_UPDATE_VERIFYING "Verifica del download di %s"
@@ -500,81 +500,81 @@ BEGIN
     IDS_UPDATE_PREPARING "Preparazione del riavvio nell'installazione per %s"
     IDS_UPDATE_STAGEFAILED "Impossibile preparare l'aggiornamento (errore 0x%08lx)."
     IDS_UPDATE_READYTITLE "Riavvia per installare l'aggiornamento"
-    IDS_UPDATE_READYSUBTITLE "LiberNT installa l'aggiornamento durante il riavvio."
-    IDS_UPDATE_READYTEXT "%s è pronto. Al riavvio del computer, LiberNT lo installa prima di avviarsi, mantiene i tuoi file, le app e le impostazioni, e si riavvia un'altra volta per completare. Ci vogliono alcuni minuti.\n\nSalva il tuo lavoro prima di riavviare."
-    IDS_UPDATE_NOTIFYTITLE "Aggiornamento di LiberNT disponibile"
+    IDS_UPDATE_READYSUBTITLE "LongOs installa l'aggiornamento durante il riavvio."
+    IDS_UPDATE_READYTEXT "%s è pronto. Al riavvio del computer, LongOs lo installa prima di avviarsi, mantiene i tuoi file, le app e le impostazioni, e si riavvia un'altra volta per completare. Ci vogliono alcuni minuti.\n\nSalva il tuo lavoro prima di riavviare."
+    IDS_UPDATE_NOTIFYTITLE "Aggiornamento di LongOs disponibile"
     IDS_UPDATE_NOTIFYTEXT "%s è disponibile. Seleziona questa notifica per vedere le novità e scaricarlo."
     IDS_UPDATE_NOTIFYSTAGED "%s è pronto per l'installazione. Riavvia il computer per installarlo."
-    IDS_UPDATE_COMPLETETITLE "Completamento dell'aggiornamento di LiberNT"
+    IDS_UPDATE_COMPLETETITLE "Completamento dell'aggiornamento di LongOs"
     IDS_UPDATE_COMPLETESUBTITLE "I tuoi file, le app e le impostazioni vengono mantenuti. Il computer si riavvierà al termine."
     IDS_UPDATE_COMPLETE_REGISTRY "Aggiornamento delle impostazioni di sistema"
     IDS_UPDATE_COMPLETE_COMPONENTS "Configurazione dei componenti di sistema"
     IDS_UPDATE_COMPLETE_CLEANUP "Pulizia"
-    IDS_UPDATE_COMPLETE_FAILED "Impossibile installare %s. LiberNT mantiene la versione precedente."
-    IDS_UPDATE_COMPLETE_RETRYBOOT "LiberNT non è riuscito a completare l'installazione di %s. Riproverà al riavvio del computer."
-    IDS_UPDATE_COMPLETE_RETRYLOGON "LiberNT non è riuscito a completare la configurazione di %s. Riproverà al prossimo accesso di un amministratore."
-    IDS_UPDATE_COMPLETE_NOSPACE "Impossibile installare %s perché l'unità di sistema non ha spazio libero sufficiente. LiberNT mantiene la versione precedente e proporrà di nuovo l'aggiornamento."
-    IDS_UPDATE_COMPLETE_DAMAGED "Impossibile installare %s perché la copia scaricata è danneggiata. LiberNT mantiene la versione precedente e scaricherà di nuovo l'aggiornamento."
+    IDS_UPDATE_COMPLETE_FAILED "Impossibile installare %s. LongOs mantiene la versione precedente."
+    IDS_UPDATE_COMPLETE_RETRYBOOT "LongOs non è riuscito a completare l'installazione di %s. Riproverà al riavvio del computer."
+    IDS_UPDATE_COMPLETE_RETRYLOGON "LongOs non è riuscito a completare la configurazione di %s. Riproverà al prossimo accesso di un amministratore."
+    IDS_UPDATE_COMPLETE_NOSPACE "Impossibile installare %s perché l'unità di sistema non ha spazio libero sufficiente. LongOs mantiene la versione precedente e proporrà di nuovo l'aggiornamento."
+    IDS_UPDATE_COMPLETE_DAMAGED "Impossibile installare %s perché la copia scaricata è danneggiata. LongOs mantiene la versione precedente e scaricherà di nuovo l'aggiornamento."
 END
 
 STRINGTABLE
 BEGIN
-    IDS_HOST_STARTTITLE "Installa o aggiorna LiberNT"
-    IDS_HOST_STARTSUBTITLE "LiberNT è già installato in questo computer."
-    IDS_HOST_INSTALLNEW "&Installa una nuova copia di LiberNT accanto a %s"
-    IDS_HOST_UPGRADENOTE "L'aggiornamento sostituisce i file di sistema di LiberNT con questa versione e mantiene i tuoi file, le app installate, gli account utente e le impostazioni. Il computer si riavvia e LiberNT installa l'aggiornamento durante l'avvio.\n\nQuesta versione: %s"
-    IDS_HOST_INSTALLNOTE "%s cede parte del suo spazio a una nuova partizione e il computer si riavvia nell'installazione di LiberNT, che vi installa LiberNT.\n\nQuesta versione: %s"
+    IDS_HOST_STARTTITLE "Installa o aggiorna LongOs"
+    IDS_HOST_STARTSUBTITLE "LongOs è già installato in questo computer."
+    IDS_HOST_INSTALLNEW "&Installa una nuova copia di LongOs accanto a %s"
+    IDS_HOST_UPGRADENOTE "L'aggiornamento sostituisce i file di sistema di LongOs con questa versione e mantiene i tuoi file, le app installate, gli account utente e le impostazioni. Il computer si riavvia e LongOs installa l'aggiornamento durante l'avvio.\n\nQuesta versione: %s"
+    IDS_HOST_INSTALLNOTE "%s cede parte del suo spazio a una nuova partizione e il computer si riavvia nell'installazione di LongOs, che vi installa LongOs.\n\nQuesta versione: %s"
     IDS_HOST_SHRINKNOTE "Trascina il dispositivo di scorrimento per dividere lo spazio. %s mantiene i suoi programmi e file. Windows riduce la sua partizione quando avvii l'installazione."
-    IDS_HOST_NOSPACE "%s non ha spazio libero sufficiente per fare posto a LiberNT, che richiede almeno %I64u GB. Libera spazio in %s, quindi avvia di nuovo l'installazione."
-    IDS_HOST_NORESIZE "Windows non riesce a determinare quanto può essere ridotta la partizione %s (errore 0x%08lx), quindi l'installazione non può fare posto a LiberNT."
+    IDS_HOST_NOSPACE "%s non ha spazio libero sufficiente per fare posto a LongOs, che richiede almeno %I64u GB. Libera spazio in %s, quindi avvia di nuovo l'installazione."
+    IDS_HOST_NORESIZE "Windows non riesce a determinare quanto può essere ridotta la partizione %s (errore 0x%08lx), quindi l'installazione non può fare posto a LongOs."
     IDS_HOST_READYSUBTITLE "Controlla le tue scelte. Il disco inizia a essere modificato quando fai clic su Installa."
     IDS_HOST_READY_SHRINK "%s (%s) viene ridotto da %s a %s."
-    IDS_HOST_READY_CREATE "Dopo di essa viene creata una nuova partizione di %s per LiberNT."
-    IDS_HOST_READY_PREPARED "LiberNT viene installato nella partizione di %s preparata in precedenza dall'installazione."
-    IDS_HOST_READY_RESTART "L'installazione copia l'immagine di LiberNT (%s) in quella partizione, quindi riavvia il computer nell'installazione di LiberNT, che vi installa LiberNT. Fino ad allora non cambia nient'altro."
-    IDS_HOST_READY_UPGRADE "L'installazione copia l'immagine di LiberNT (%s) nella partizione di LiberNT e riavvia il computer. LiberNT installa l'aggiornamento durante l'avvio e lo completa quando accede un amministratore."
-    IDS_HOST_PROCESSTITLE "Preparazione dell'installazione di LiberNT"
+    IDS_HOST_READY_CREATE "Dopo di essa viene creata una nuova partizione di %s per LongOs."
+    IDS_HOST_READY_PREPARED "LongOs viene installato nella partizione di %s preparata in precedenza dall'installazione."
+    IDS_HOST_READY_RESTART "L'installazione copia l'immagine di LongOs (%s) in quella partizione, quindi riavvia il computer nell'installazione di LongOs, che vi installa LongOs. Fino ad allora non cambia nient'altro."
+    IDS_HOST_READY_UPGRADE "L'installazione copia l'immagine di LongOs (%s) nella partizione di LongOs e riavvia il computer. LongOs installa l'aggiornamento durante l'avvio e lo completa quando accede un amministratore."
+    IDS_HOST_PROCESSTITLE "Preparazione dell'installazione di LongOs"
     IDS_HOST_PROCESSSUBTITLE "L'installazione prepara il disco e il menu di avvio. Il computer si riavvierà al termine."
     IDS_HOST_STEP_SHRINK "Riduzione di %s..."
-    IDS_HOST_STEP_CREATE "Creazione della partizione di LiberNT..."
-    IDS_HOST_STEP_FORMAT "Formattazione della partizione di LiberNT..."
-    IDS_HOST_STEP_COPY "Copia dell'immagine di LiberNT..."
+    IDS_HOST_STEP_CREATE "Creazione della partizione di LongOs..."
+    IDS_HOST_STEP_FORMAT "Formattazione della partizione di LongOs..."
+    IDS_HOST_STEP_COPY "Copia dell'immagine di LongOs..."
     IDS_HOST_STEP_CHECK "Verifica dell'immagine copiata..."
-    IDS_HOST_STEP_BOOT "Aggiunta dell'installazione di LiberNT al menu di avvio..."
+    IDS_HOST_STEP_BOOT "Aggiunta dell'installazione di LongOs al menu di avvio..."
     IDS_HOST_STEP_STAGE "Preparazione dell'aggiornamento..."
     IDS_HOST_PROGRESS "%I64u MB di %I64u MB"
-    IDS_HOST_DONETITLE "L'installazione di LiberNT è pronta"
-    IDS_HOST_DONE "L'installazione è stata preparata. Il computer si riavvierà nell'installazione di LiberNT tra pochi secondi. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: l'installazione di LiberNT si avvierà al prossimo riavvio del computer."
+    IDS_HOST_DONETITLE "L'installazione di LongOs è pronta"
+    IDS_HOST_DONE "L'installazione è stata preparata. Il computer si riavvierà nell'installazione di LongOs tra pochi secondi. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: l'installazione di LongOs si avvierà al prossimo riavvio del computer."
     IDS_HOST_UPGRADEDONETITLE "L'aggiornamento è pronto"
-    IDS_HOST_UPGRADEDONE "L'aggiornamento è stato preparato. Il computer si riavvierà tra pochi secondi e LiberNT installerà l'aggiornamento durante l'avvio. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: l'aggiornamento inizierà al prossimo riavvio del computer."
-    IDS_HOST_FAILEDTITLE "Impossibile preparare LiberNT"
+    IDS_HOST_UPGRADEDONE "L'aggiornamento è stato preparato. Il computer si riavvierà tra pochi secondi e LongOs installerà l'aggiornamento durante l'avvio. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: l'aggiornamento inizierà al prossimo riavvio del computer."
+    IDS_HOST_FAILEDTITLE "Impossibile preparare LongOs"
     IDS_HOST_FAILED "L'installazione si è interrotta a questo passaggio: %s\n\nErrore %lu (0x%08lx)."
-    IDS_HOST_CANNOTTITLE "Impossibile installare LiberNT da Windows"
-    IDS_HOST_NOTMEDIA "Avvia l'installazione dall'immagine di LiberNT: apri il file .iso di LiberNT in Esplora file, quindi esegui setup.exe dall'unità che si apre."
-    IDS_HOST_WRONGARCH "Questa immagine di LiberNT è destinata a un'architettura di processore diversa da quella di questo computer. Scarica l'immagine di LiberNT per questo computer."
-    IDS_HOST_NOUEFI "Windows ha avviato questo computer in modalità BIOS legacy. LiberNT può essere installato da Windows solo nei computer che si avviano in modalità UEFI. Avvia invece il computer dall'immagine di LiberNT."
-    IDS_HOST_NOGPT "Windows si trova in un disco che non usa lo stile di partizione GPT. LiberNT può essere installato da Windows solo nei dischi GPT. Avvia invece il computer dall'immagine di LiberNT."
+    IDS_HOST_CANNOTTITLE "Impossibile installare LongOs da Windows"
+    IDS_HOST_NOTMEDIA "Avvia l'installazione dall'immagine di LongOs: apri il file .iso di LongOs in Esplora file, quindi esegui setup.exe dall'unità che si apre."
+    IDS_HOST_WRONGARCH "Questa immagine di LongOs è destinata a un'architettura di processore diversa da quella di questo computer. Scarica l'immagine di LongOs per questo computer."
+    IDS_HOST_NOUEFI "Windows ha avviato questo computer in modalità BIOS legacy. LongOs può essere installato da Windows solo nei computer che si avviano in modalità UEFI. Avvia invece il computer dall'immagine di LongOs."
+    IDS_HOST_NOGPT "Windows si trova in un disco che non usa lo stile di partizione GPT. LongOs può essere installato da Windows solo nei dischi GPT. Avvia invece il computer dall'immagine di LongOs."
     IDS_HOST_NOESP "Impossibile trovare la partizione di sistema EFI che avvia Windows (errore %lu)."
-    IDS_HOST_ESPFULL "La partizione di sistema EFI richiede %s di spazio libero per i file di avvio dell'installazione di LiberNT."
+    IDS_HOST_ESPFULL "La partizione di sistema EFI richiede %s di spazio libero per i file di avvio dell'installazione di LongOs."
     IDS_HOST_SECUREBOOT_TITLE "Disattiva prima l'avvio protetto"
-    IDS_HOST_SECUREBOOT "L'avvio protetto è attivo. Il boot loader di LiberNT non è firmato per l'avvio protetto, quindi questo computer si rifiuterebbe di avviarlo. Disattiva l'avvio protetto nelle impostazioni del firmware, avvia Windows, quindi avvia di nuovo l'installazione."
+    IDS_HOST_SECUREBOOT "L'avvio protetto è attivo. Il boot loader di LongOs non è firmato per l'avvio protetto, quindi questo computer si rifiuterebbe di avviarlo. Disattiva l'avvio protetto nelle impostazioni del firmware, avvia Windows, quindi avvia di nuovo l'installazione."
     IDS_HOST_FIRMWAREBTN "Riavvia nelle impostazioni del firmware"
-    IDS_HOST_PENDING_TITLE "L'installazione di LiberNT è pronta per continuare"
-    IDS_HOST_PENDING "L'installazione ha già preparato una partizione di %s per LiberNT in questo computer. Continua per copiare di nuovo l'immagine e riavviare nell'installazione di LiberNT, oppure annulla la preparazione per restituire lo spazio a %s."
+    IDS_HOST_PENDING_TITLE "L'installazione di LongOs è pronta per continuare"
+    IDS_HOST_PENDING "L'installazione ha già preparato una partizione di %s per LongOs in questo computer. Continua per copiare di nuovo l'immagine e riavviare nell'installazione di LongOs, oppure annulla la preparazione per restituire lo spazio a %s."
     IDS_HOST_CONTINUEBTN "Continua l'installazione"
     IDS_HOST_UNDOBTN "Annulla la preparazione"
     IDS_HOST_UNDONE "La preparazione è stata annullata e %s ha riavuto il suo spazio."
-    IDS_HOST_UNDOFAILED "Impossibile annullare completamente la preparazione (errore %lu, 0x%08lx). Usa Gestione disco per eliminare la partizione di LiberNT ed estendere %s."
-    IDS_HOST_INUSE "Un aggiornamento di LiberNT su %s non è completato. Avvia LiberNT per completarlo o annullarlo, quindi avvia di nuovo l'installazione."
-    IDS_HOST_NOSTORE "Impossibile trovare la configurazione di avvio dell'installazione di LiberNT su %s, quindi non può essere aggiornata da Windows. Avvia LiberNT e aggiornalo con Aggiornamento di LiberNT, oppure avvia il computer dall'immagine di LiberNT."
+    IDS_HOST_UNDOFAILED "Impossibile annullare completamente la preparazione (errore %lu, 0x%08lx). Usa Gestione disco per eliminare la partizione di LongOs ed estendere %s."
+    IDS_HOST_INUSE "Un aggiornamento di LongOs su %s non è completato. Avvia LongOs per completarlo o annullarlo, quindi avvia di nuovo l'installazione."
+    IDS_HOST_NOSTORE "Impossibile trovare la configurazione di avvio dell'installazione di LongOs su %s, quindi non può essere aggiornata da Windows. Avvia LongOs e aggiornalo con Aggiornamento di LongOs, oppure avvia il computer dall'immagine di LongOs."
     IDS_HOST_NOTADMIN "L'installazione richiede i diritti di amministratore. Avviala di nuovo e accetta la richiesta di amministratore."
-    IDS_HOST_LOWSPACE "La partizione di LiberNT su %s richiede %s di spazio libero per l'immagine di aggiornamento."
+    IDS_HOST_LOWSPACE "La partizione di LongOs su %s richiede %s di spazio libero per l'immagine di aggiornamento."
     IDS_HOST_VOLUMEERRORS "%s contiene errori del file system, quindi Windows non può ridurlo. Esegui ""chkdsk %s /f"" come amministratore, riavvia il computer in modo che Windows ripari l'unità, quindi avvia di nuovo l'installazione."
-    IDS_HOST_CHECKINGSIZE "Windows sta verificando quanto spazio %s può cedere a LiberNT..."
-    IDS_HOST_IMAGENOTE "%s cede parte del suo spazio a una nuova partizione e l'installazione vi installa LiberNT da questa immagine. Il computer si riavvia quindi in LiberNT.\n\nQuesta versione: %s"
-    IDS_HOST_READY_IMAGE "L'installazione installa LiberNT dall'immagine (%s) in quella partizione, lo aggiunge al menu di avvio, quindi riavvia il computer in LiberNT."
-    IDS_HOST_IMAGEPROCESSTITLE "Installazione di LiberNT in corso"
-    IDS_HOST_STEP_INSTALLBOOT "Aggiunta di LiberNT al menu di avvio..."
-    IDS_HOST_INSTALLEDTITLE "LiberNT è installato"
-    IDS_HOST_INSTALLED "LiberNT è stato installato. Il computer si riavvierà in LiberNT tra pochi secondi. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: LiberNT si avvierà al prossimo riavvio del computer."
+    IDS_HOST_CHECKINGSIZE "Windows sta verificando quanto spazio %s può cedere a LongOs..."
+    IDS_HOST_IMAGENOTE "%s cede parte del suo spazio a una nuova partizione e l'installazione vi installa LongOs da questa immagine. Il computer si riavvia quindi in LongOs.\n\nQuesta versione: %s"
+    IDS_HOST_READY_IMAGE "L'installazione installa LongOs dall'immagine (%s) in quella partizione, lo aggiunge al menu di avvio, quindi riavvia il computer in LongOs."
+    IDS_HOST_IMAGEPROCESSTITLE "Installazione di LongOs in corso"
+    IDS_HOST_STEP_INSTALLBOOT "Aggiunta di LongOs al menu di avvio..."
+    IDS_HOST_INSTALLEDTITLE "LongOs è installato"
+    IDS_HOST_INSTALLED "LongOs è stato installato. Il computer si riavvierà in LongOs tra pochi secondi. Salva prima il tuo lavoro nelle altre app oppure seleziona Rimanda: LongOs si avvierà al prossimo riavvio del computer."
 END
