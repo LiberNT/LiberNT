@@ -13,29 +13,7 @@ DBG_DEFAULT_CHANNEL(UserMsg);
 
 #define PM_BADMSGFLAGS ~((QS_RAWINPUT << 16)|PM_QS_SENDMESSAGE|PM_QS_PAINT|PM_QS_POSTMESSAGE|PM_QS_INPUT|PM_NOYIELD|PM_REMOVE)
 
-/* Strings that are OK to pass between user and kernel mode.
- * There may be other strings needed that can easily be added here. */
-WCHAR StrUserKernel[3][20] = {{L"intl"}, {L"Environment"}, {L"Policy"}};
-
 /* FUNCTIONS *****************************************************************/
-
-/* PosInArray checks for strings that can pass between user and kernel mode.
- * See: https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-settingchange
- * It mentions 'Environment', 'intl', and 'Policy'.
- * These strings are enumerated in the StrUserKernel definition.
- * Returns: A positive integer indicating its position in the array if the
- * string is found, or returns a minus one (-1) if the string is not found. */
-static INT PosInArray(_In_ PCWSTR String)
-{
-    INT i;
-
-    for (i = 0; i < ARRAYSIZE(StrUserKernel); ++i)
-    {
-        if (wcsncmp(String, StrUserKernel[i], _countof(StrUserKernel[0])) == 0)
-            return i;
-    }
-    return -1;
-}
 
 NTSTATUS FASTCALL
 IntInitMessageImpl(VOID)
@@ -310,8 +288,8 @@ MsgMemorySize(PMSGMEMORY MsgMemoryEntry, WPARAM wParam, LPARAM lParam)
             case WM_POWERBROADCAST:
                 if (wParam == PBT_POWERSETTINGCHANGE)
                 {
-                    POWERBROADCAST_SETTING *Setting = (POWERBROADCAST_SETTING *)lParam;
-                    Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + Setting->DataLength;
+                    DWORD DataLength = ((POWERBROADCAST_SETTING *)lParam)->DataLength;
+                    Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + (SIZE_T)min(DataLength, MAXLONG);
                 }
                 break;
 
@@ -836,6 +814,32 @@ IntCaptureCreateStruct(MSG *KernelModeMsg, MSG *UserModeMsg, PUINT CapturedSize)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+IntFixCapturedSize(PMSGMEMORY MsgMemoryEntry, PVOID Data, UINT Size)
+{
+    switch (MsgMemoryEntry->Message)
+    {
+        case EM_GETLINE:
+            ASSERT(Size >= sizeof(WORD));
+            *(PWORD)Data = (WORD)min(*(PWORD)Data, Size / sizeof(WCHAR));
+            break;
+        case WM_DEVICECHANGE:
+            if (Size < sizeof(DEV_BROADCAST_HDR))
+                return STATUS_INVALID_PARAMETER;
+            ((DEV_BROADCAST_HDR *)Data)->dbch_size = Size;
+            break;
+        case WM_POWERBROADCAST:
+            ASSERT(Size >= FIELD_OFFSET(POWERBROADCAST_SETTING, Data));
+            ((POWERBROADCAST_SETTING *)Data)->DataLength = Size - FIELD_OFFSET(POWERBROADCAST_SETTING, Data);
+            break;
+        default:
+            if (MsgMemoryEntry->Size == MMS_SIZE_LPARAMSZ)
+                ((PWCHAR)Data)[Size / sizeof(WCHAR) - 1] = UNICODE_NULL;
+            break;
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS FASTCALL
 CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEntry, PUINT CapturedSize)
 {
@@ -963,6 +967,7 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                         goto CopyFailed;
                     CapturedMdi->szClass = (LPCWSTR)Data;
                     Data += ClassBytes;
+                    ((PWCHAR)Data)[-1] = UNICODE_NULL;
                 }
                 if (TitleBytes)
                 {
@@ -972,39 +977,15 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                     if (!NT_SUCCESS(Status))
                         goto CopyFailed;
                     CapturedMdi->szTitle = (LPCWSTR)Data;
+                    Data += TitleBytes;
+                    ((PWCHAR)Data)[-1] = UNICODE_NULL;
                 }
                 return STATUS_SUCCESS;
             }
 
-            /* Don't do extra testing for 1 word messages. For examples see
-             * https://wiki.winehq.org/List_Of_Windows_Messages and
-             * we are just handling WM_WININICHANGE here. */
-            if (Size > 1 && UserModeMsg->lParam &&
-                KernelModeMsg->message == WM_WININICHANGE)
-            {
-                WCHAR lParamMsg[_countof(StrUserKernel[0]) + 1] = { 0 };
-                _SEH2_TRY
-                {
-                    RtlCopyMemory(lParamMsg, (WCHAR*)UserModeMsg->lParam, sizeof(lParamMsg));
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
-                }
-                _SEH2_END;
-
-                /* Make sure that we have a UNICODE_NULL within lParamMsg */
-                lParamMsg[ARRAYSIZE(lParamMsg) - 1] = UNICODE_NULL;
-
-                if (!UserModeMsg->wParam && PosInArray(lParamMsg) >= 0)
-                {
-                    TRACE("Copy String '%S' from usermode buffer\n", lParamMsg);
-                    wcscpy(KernelMem, lParamMsg);
-                    return STATUS_SUCCESS;
-                }
-            }
-
             Status = MmCopyFromCaller(KernelMem, (PVOID)UserModeMsg->lParam, Size);
+            if (NT_SUCCESS(Status))
+                Status = IntFixCapturedSize(MsgMemoryEntry, KernelMem, Size);
             if (!NT_SUCCESS(Status))
             {
 CopyFailed:
