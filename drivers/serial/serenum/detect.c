@@ -451,7 +451,8 @@ SerenumDetectLegacyDevice(
 	ULONG Command;
 	SERIAL_TIMEOUTS Timeouts;
 	SERIAL_LINE_CONTROL LCR;
-	ULONG i, Count = 0;
+	ULONG i;
+	ULONG_PTR Count = 0;
 	UCHAR Buffer[16];
 	UNICODE_STRING DeviceDescription;
 	UNICODE_STRING DeviceId;
@@ -534,7 +535,7 @@ SerenumDetectLegacyDevice(
 
 	/* Fill the read buffer */
 	TRACE_(SERENUM, "Fill the read buffer\n");
-	Status = ReadBytes(LowerDevice, Buffer, sizeof(Buffer)/sizeof(Buffer[0]), (PVOID)&Count);
+	Status = ReadBytes(LowerDevice, Buffer, sizeof(Buffer)/sizeof(Buffer[0]), &Count);
 	if (!NT_SUCCESS(Status)) goto ByeBye;
 
 	RtlInitUnicodeString(&DeviceId, L"Serenum\\Mouse");
