@@ -1,0 +1,11 @@
+{
+  "sources": {
+    "secfs": ["https://github.com/billziss-gh/secfs.test.git", "edf5eb4a108bfb41073f765aef0cdd32bb3ee1ed"],
+    "winfstest": ["https://github.com/dimov-cz/winfstest.git", "a31ca4c78c5cf0097658de0bc3fb9715eb40c867"]
+  },
+  "downloads": {
+    "tests.zip": ["https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-tests-2.2.26323.zip", "17bdae984b2683f9a6e37d3b2d394c7fbd71cb9295c4b450370641648a8a0276"],
+    "fsp.msi": ["https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi", "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19"],
+    "python.zip": ["https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip", "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d"]
+  }
+}
