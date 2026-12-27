@@ -3577,6 +3577,22 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER:
+            /* Only a complete RIO query signals an unsupported feature.
+             * Keep the legacy WSAEINVAL for malformed and foreign queries. */
+            if (lpvInBuffer != NULL && cbInBuffer >= sizeof(GUID) &&
+                lpvOutBuffer != NULL && cbOutBuffer >= sizeof(RIO_EXTENSION_FUNCTION_TABLE))
+            {
+                GUID MultipleRioGUID = WSAID_MULTIPLE_RIO;
+
+                if (IsEqualGUID(&MultipleRioGUID, lpvInBuffer))
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+            }
+            Errno = WSAEINVAL;
+            break;
         case SIO_TCP_INITIAL_RTO:
             if (Socket->SharedData->SocketType == SOCK_STREAM &&
                 (Socket->SharedData->State == SocketConnected ||

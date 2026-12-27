@@ -39,6 +39,7 @@
 #include "sddl.h"
 
 #include "kernelbase.h"
+#include "nls_display.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "wine/list.h"
@@ -3742,7 +3743,7 @@ static int reg_mui_cache_get(const WCHAR *file_name, UINT index, WCHAR **buffer)
 
     LIST_FOR_EACH_ENTRY(ent, &reg_mui_cache, struct mui_cache_entry, entry)
     {
-        if (ent->index == index && ent->locale == GetThreadLocale() &&
+        if (ent->index == index && ent->locale == (LCID)NlsGetCurrentUILangId() &&
             !lstrcmpiW(ent->file_name, file_name))
             goto found;
     }
@@ -3776,7 +3777,7 @@ static void reg_mui_cache_put(const WCHAR *file_name, UINT index, const WCHAR *b
     }
     lstrcpyW(ent->file_name, file_name);
     ent->index = index;
-    ent->locale = GetThreadLocale();
+    ent->locale = (LCID)NlsGetCurrentUILangId();
     ent->text = HeapAlloc(GetProcessHeap(), 0, (size + 1) * sizeof(WCHAR));
     if (!ent->text) {
         free_mui_cache_entry(ent);
