@@ -261,6 +261,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlExtras.c
     ntos_ex/WheaApi.c
     ntos_ps/PsAvailableCpus.c
+    ntos_ps/PsCidTable.c
     ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
     ntos_io/IoFileSystemPriority.c
