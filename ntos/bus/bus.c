@@ -688,6 +688,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
     PDEVICE_CAPABILITIES Caps;
     PPNP_BUS_INFORMATION Bus;
     PBUS_INTERFACE_STANDARD Interface;
+    PBUS_DEVICE Bridge;
     NTSTATUS Status;
     ULONG Length;
 
@@ -702,12 +703,17 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             return Status == STATUS_NOT_SUPPORTED ? Irp->IoStatus.Status : Status;
         case IRP_MN_QUERY_RESOURCES:
         case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
-            /* A start puts the ranges somewhere else */
+            /* Read the forwarding windows and the child's ranges in parent-to-child lock order. */
+            Bridge = Device->HotPlugged && Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS ? Device->Bridge : NULL;
+            if (Bridge)
+                KeWaitForSingleObject(&Bridge->Lock, Executive, KernelMode, FALSE, NULL);
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
             Status = Device->Connections ? LbpPublishConnections(Device) : STATUS_SUCCESS;
             if (NT_SUCCESS(Status))
                 Status = LbpQueryResources(Device, Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS, Information);
             KeReleaseMutex(&Device->Lock, FALSE);
+            if (Bridge)
+                KeReleaseMutex(&Bridge->Lock, FALSE);
             return Status;
         case IRP_MN_QUERY_CAPABILITIES:
             Caps = Stack->Parameters.DeviceCapabilities.Capabilities;

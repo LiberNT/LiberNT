@@ -26,7 +26,7 @@ static BUS_DEVICE Bus, Port, Devices[FUNCTIONS];
 static UCHAR Space[FUNCTIONS][256];
 static UCHAR Rom[ROM_SIZE];
 static ULONG Resets, Waited, Completions, Saves, Restores, FailAt, Failures;
-static ULONG CommandStops, PoweredDown, LinkWrites;
+static ULONG CommandStops, PoweredDown, NativeWrites;
 static BOOLEAN FailWrite;
 static NTSTATUS Completed;
 
@@ -47,6 +47,8 @@ Forget(ULONG I)
     WORD(I, REG(Command)) = 0;
     memset(&Space[I][REG(u.type0.BaseAddresses)], 0, 6 * sizeof(ULONG));
     WORD(I, EXPRESS_REG(DeviceControl)) = 0;
+    WORD(I, EXPRESS_REG(DeviceControl2)) = 0;
+    WORD(I, EXPRESS_REG(LinkControl2)) = 0;
     Waited = 0;
 }
 
@@ -83,11 +85,11 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     }
     if (Offset == REG(Command) && *(PUSHORT)Data == PCI_DISABLE_LEVEL_INTERRUPT)
         ++CommandStops;
-    if (Offset == EXPRESS_REG(LinkControl))
+    if (Offset == EXPRESS_REG(LinkControl) || Offset == EXPRESS_REG(DeviceControl2) || Offset == EXPRESS_REG(LinkControl2))
     {
         HOST_CHECK(Size == sizeof(USHORT));
         HOST_CHECK(Device->Lock.OwnerThread == KeGetCurrentThread());
-        ++LinkWrites;
+        ++NativeWrites;
     }
     if (Offset == PMCSR_OFFSET)
     {
@@ -189,7 +191,7 @@ Prepare(VOID)
     memset(&Port, 0, sizeof(Port));
     memset(Devices, 0, sizeof(Devices));
     memset(Space, 0, sizeof(Space));
-    CommandStops = PoweredDown = LinkWrites = 0;
+    CommandStops = PoweredDown = NativeWrites = 0;
     FailWrite = FALSE;
     Resets = Waited = Completions = Saves = Restores = Failures = 0;
     Bus.Fdo = Bus.Pci = Port.Pci = TRUE;
@@ -374,6 +376,9 @@ TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
     Express->LinkCapabilities.ClockPowerManagement = 1;
     Express->LinkControl.AsUSHORT = 0x0143;
     Express->LinkStatus.AsUSHORT = 0x3011;
+    Express->DeviceControl2.AsUSHORT = 6;
+    Express->LinkControl2.AsUSHORT = 1;
+    Express->LinkStatus2.AsUSHORT = 0x1E;
     if (!Flr)
         LONGWORD(0, EXPRESS_REG(DeviceCapabilities)) = 0;
     if (!Power)
@@ -389,16 +394,19 @@ TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
     HOST_CHECK(CommandStops == 1 && Saves == 1 && Restores == 1);
     HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
     HOST_CHECK(Devices[0].Started == Started);
-    HOST_CHECK(Native || !LinkWrites);
+    HOST_CHECK(Express->DeviceControl2.AsUSHORT == 6);
+    HOST_CHECK(Express->LinkControl2.AsUSHORT == 1);
+    HOST_CHECK(Express->LinkStatus2.AsUSHORT == 0x1E);
+    HOST_CHECK(Native || !NativeWrites);
     CheckAwake(0, Before);
 
-    LinkWrites = 0;
+    NativeWrites = 0;
     FailAt = !Power ? REG(Command) : Native && Flr ? EXPRESS_REG(DeviceControl) : PMCSR_OFFSET;
     Failures = 1;
     FailWrite = TRUE;
     Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters);
     HOST_CHECK(!Failures && !NT_SUCCESS(Status) && Completions == 2 && Completed == Status);
-    HOST_CHECK(Native || !LinkWrites);
+    HOST_CHECK(Native || !NativeWrites);
     HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
     CheckAwake(0, Before);
 }

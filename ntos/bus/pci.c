@@ -610,6 +610,7 @@ LbpRefreshPci(PBUS_DEVICE Bus)
         PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
 
         ASSERT(!Child->Reported && !Child->Absent);
+        Child->HotPlugged = Child->Bridge && PCI_CONFIGURATION_TYPE(&Child->PciConfig) == PCI_DEVICE_TYPE;
         if (Child->Node)
             LbpBindFunction(Child);
         Child->Self->Flags &= ~DO_DEVICE_INITIALIZING;

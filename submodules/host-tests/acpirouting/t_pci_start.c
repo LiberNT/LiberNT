@@ -25,14 +25,15 @@ static PCI_COMMON_CONFIG Config;
 #define EXPRESS_CONTROL (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl))
 #define EXPRESS_LINK (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl))
 #define EXPRESS_CONTROL2 (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl2))
+#define EXPRESS_LINK2 (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl2))
 
 static ULONG Waited, Written, Firmware, Early, Slept, NotReady, SavedMessages, RestoredMessages;
 static BOOLEAN Dark, Held, WentCold;
 static BOOLEAN Delayed, PowerPending;
-static BOOLEAN FailLinkWrite;
+static ULONG RefusedControlOffset;
 static USHORT PendingControl, CommandAtD3;
 static BOOLEAN FailCommand;
-static ULONG Transitions, LinkWrites;
+static ULONG Transitions, NativeWrites;
 
 /* The bridge above the function */
 #define PORT_BUS 7
@@ -52,7 +53,7 @@ Reset(VOID)
 {
     Config.Command = 0;
     if (Config.u.type0.CapabilitiesPtr)
-        *Register(EXPRESS_CONTROL) = *Register(EXPRESS_LINK) = *Register(EXPRESS_CONTROL2) = 0;
+        *Register(EXPRESS_CONTROL) = *Register(EXPRESS_LINK) = *Register(EXPRESS_CONTROL2) = *Register(EXPRESS_LINK2) = 0;
     Config.CacheLineSize = 0;
     Config.u.type0.InterruptLine = 0;
     memset(&Config.u, 0, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr) - FIELD_OFFSET(PCI_COMMON_CONFIG, u));
@@ -63,6 +64,8 @@ ULONG NTAPI
 HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
 {
     HOST_CHECK(Offset + Length <= sizeof(Config));
+    if (Offset + Length > sizeof(Config))
+        return 0;
     if (PowerPending && Bus != PORT_BUS)
         ++Early;
     memcpy(Buffer, (PUCHAR)(Bus == PORT_BUS ? &Port : &Config) + Offset, Length);
@@ -87,12 +90,12 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
         ++Early;
     if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, Command) && FailCommand)
         return 0;
-    if (Offset == EXPRESS_LINK)
+    if (Offset == EXPRESS_LINK || Offset == EXPRESS_CONTROL2 || Offset == EXPRESS_LINK2)
     {
         HOST_CHECK(Length == sizeof(USHORT));
         HOST_CHECK(Held);
-        ++LinkWrites;
-        if (FailLinkWrite)
+        ++NativeWrites;
+        if (Offset == RefusedControlOffset)
             return 0;
     }
     if (Offset == PMCSR)
@@ -352,6 +355,7 @@ Sleep(BOOLEAN Node, DEVICE_POWER_STATE State, USHORT Flags, UCHAR Version, BOOLE
     *Register(EXPRESS_CONTROL) = 0x2937;
     *Register(EXPRESS_LINK) = 0x0143;
     *Register(EXPRESS_CONTROL2) = 0x0406;
+    *Register(EXPRESS_LINK2) = 1;
     Before = Config;
     Device.Pci = TRUE;
     Device.NativeExpress = TRUE;
@@ -380,7 +384,12 @@ Sleep(BOOLEAN Node, DEVICE_POWER_STATE State, USHORT Flags, UCHAR Version, BOOLE
     HOST_CHECK(Slept == (Off ? 100 : Known ? 10 : 0));
     HOST_CHECK(!memcmp(&Config, &Before, Version < 2 && State == PowerDeviceD3 && !(Flags & PMCSR_NO_SOFT_RESET) ? EXPRESS_CONTROL2 : sizeof(Config)));
     if (Version < 2)
-        HOST_CHECK(*Register(EXPRESS_CONTROL2) == (State == PowerDeviceD3 && !(Flags & PMCSR_NO_SOFT_RESET) ? 0 : 0x0406));
+    {
+        BOOLEAN Lost = State == PowerDeviceD3 && !(Flags & PMCSR_NO_SOFT_RESET);
+
+        HOST_CHECK(*Register(EXPRESS_CONTROL2) == (Lost ? 0 : 0x0406));
+        HOST_CHECK(*Register(EXPRESS_LINK2) == (Lost ? 0 : 1));
+    }
 
     /* A function that is awake is left alone */
     Written = Slept = 0;
@@ -454,6 +463,7 @@ Run(PBUS_DEVICE Device, UCHAR Header)
     *Register(EXPRESS_CONTROL) = 0x2937;
     *Register(EXPRESS_LINK) = 0x0143;
     *Register(EXPRESS_CONTROL2) = 0x0406;
+    *Register(EXPRESS_LINK2) = 1;
     Device->Pci = TRUE;
     Device->NativeExpress = TRUE;
     Device->PciConfig = Config;
@@ -474,7 +484,7 @@ TestLinkAtStart(USHORT Power, USHORT Expected)
     Express->LinkCapabilities.ClockPowerManagement = 1;
     Express->LinkStatus.AsUSHORT = 0x3011;
     *Register(PMCSR) = Power;
-    LinkWrites = 0;
+    NativeWrites = 0;
     KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
     HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
     KeReleaseMutex(&Device.Lock, FALSE);
@@ -482,7 +492,7 @@ TestLinkAtStart(USHORT Power, USHORT Expected)
     HOST_CHECK(*Register(PMCSR) == (Power & ~PMCSR_STATE));
     HOST_CHECK(Express->LinkControl.AsUSHORT == Expected);
     HOST_CHECK(Express->LinkStatus.AsUSHORT == 0x3011);
-    HOST_CHECK(!LinkWrites);
+    HOST_CHECK(!NativeWrites);
 }
 
 static VOID
@@ -498,23 +508,70 @@ TestLinkPower(BOOLEAN Native, USHORT Link)
     Express->LinkControl.AsUSHORT = Link;
     Express->LinkStatus.AsUSHORT = 0x3011;
     *Register(PMCSR) = Native ? 0 : PMCSR_NO_SOFT_RESET;
-    LinkWrites = 0;
+    NativeWrites = 0;
     HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
-    HOST_CHECK(Device.Idle.Saved && (*Register(PMCSR) & PMCSR_STATE) == 3 && !LinkWrites);
+    HOST_CHECK(Device.Idle.Saved && (*Register(PMCSR) & PMCSR_STATE) == 3 && !NativeWrites);
     if (Native)
     {
-        FailLinkWrite = TRUE;
-        HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_DEVICE_CONFIGURATION_ERROR);
-        FailLinkWrite = FALSE;
-        HOST_CHECK(!Held && Device.Idle.Saved && !*Register(PMCSR) && !*Register(EXPRESS_LINK));
+        static const ULONG Controls[] = {EXPRESS_LINK, EXPRESS_LINK2, EXPRESS_CONTROL2};
+
+        for (ULONG I = 0; I < RTL_NUMBER_OF(Controls); ++I)
+        {
+            RefusedControlOffset = Controls[I];
+            HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_DEVICE_CONFIGURATION_ERROR);
+            HOST_CHECK(!Held && Device.Idle.Saved && !*Register(PMCSR) && !*Register(RefusedControlOffset));
+        }
+        RefusedControlOffset = 0;
     }
     else
+    {
         Express->LinkControl.AsUSHORT = 0x0040;
+        Express->DeviceControl2.AsUSHORT = 0;
+        Express->LinkControl2.AsUSHORT = 2;
+    }
     HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
     HOST_CHECK(!Held && !Device.Idle.Saved && !Early && RestoredMessages == 1);
     HOST_CHECK(Express->LinkControl.AsUSHORT == (Native ? Link : 0x0040));
+    HOST_CHECK(Express->DeviceControl2.AsUSHORT == (Native ? 0x0406 : 0));
+    HOST_CHECK(Express->LinkControl2.AsUSHORT == (Native ? 1 : 2));
     HOST_CHECK(Express->LinkStatus.AsUSHORT == 0x3011);
-    HOST_CHECK(Native || !LinkWrites);
+    HOST_CHECK(Native || !NativeWrites);
+}
+
+static VOID
+TestControlVersion(VOID)
+{
+    BUS_DEVICE Device;
+    PPCI_EXPRESS_CAPABILITY Express = (PPCI_EXPRESS_CAPABILITY)((PUCHAR)&Config + EXPRESS);
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    Express->ExpressCapabilities.CapabilityVersion = 1;
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    LbpHoldFunction(&Device);
+    HOST_CHECK(Device.Idle.Saved);
+    Express->ExpressCapabilities.CapabilityVersion = 2;
+    Written = 0;
+    HOST_CHECK(!LbpMoveControls(&Device, TRUE));
+    HOST_CHECK(!Written && Device.Idle.Saved);
+    HOST_CHECK(Express->DeviceControl2.AsUSHORT == 0x0406 && Express->LinkControl2.AsUSHORT == 1);
+    Express->ExpressCapabilities.CapabilityVersion = 1;
+    HOST_CHECK(LbpMoveControls(&Device, TRUE));
+    KeReleaseMutex(&Device.Lock, FALSE);
+}
+
+static VOID
+TestTruncatedControls(VOID)
+{
+    BUS_DEVICE Device;
+    UCHAR At = sizeof(Config) - FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl2);
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    Config.u.type0.CapabilitiesPtr = At;
+    memcpy((PUCHAR)&Config + At, (PUCHAR)&Config + EXPRESS, sizeof(Config) - At);
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    LbpHoldFunction(&Device);
+    HOST_CHECK(!Device.Idle.Saved && !Device.Idle.Slept);
+    KeReleaseMutex(&Device.Lock, FALSE);
 }
 
 static ULONG PowerReports;
@@ -620,6 +677,7 @@ TestImmediateRestart(BOOLEAN FirmwareNode)
     HOST_CHECK(*Register(EXPRESS_CONTROL) == 0x2937);
     HOST_CHECK(*Register(EXPRESS_LINK) == 0x0143);
     HOST_CHECK(*Register(EXPRESS_CONTROL2) == 0x0406);
+    HOST_CHECK(*Register(EXPRESS_LINK2) == 1);
     Delayed = FALSE;
 }
 
@@ -924,6 +982,8 @@ main(void)
     TestLinkPower(FALSE, 0x0143);
     TestLinkPower(TRUE, 0x0143);
     TestLinkPower(TRUE, 0);
+    TestControlVersion();
+    TestTruncatedControls();
     TestImmediateRestart(FALSE);
     TestImmediateRestart(TRUE);
     TestRemovedBridge();

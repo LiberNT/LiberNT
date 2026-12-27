@@ -84,11 +84,11 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     static const UCHAR Offsets[] =
     {
         FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl),
-        FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl2),
+        FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl2), FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl2),
     };
     BUS_FUNCTION_POWER *Idle = &Device->Idle;
     PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
-    ULONG I;
+    ULONG I, Count;
 
     C_ASSERT(RTL_NUMBER_OF(Offsets) == RTL_NUMBER_OF(Idle->Controls));
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
@@ -100,11 +100,16 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     ASSERT(Idle->Express >= PCI_COMMON_HDR_LENGTH && Idle->Express <= 256 - sizeof(ULONG));
     if (!LbpConfig(Device, Idle->Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
         return FALSE;
-    for (I = 0; I < RTL_NUMBER_OF(Offsets) - (Kind.CapabilityVersion < 2); ++I)
+    Count = !Device->NativeExpress ? 1 : Kind.CapabilityVersion < 2 ? 2 : RTL_NUMBER_OF(Offsets);
+    if (Restore && Idle->ControlCount != Count)
+        return FALSE;
+    if (!Restore)
+        Idle->ControlCount = (UCHAR)Count;
+    ASSERT(Count <= RTL_NUMBER_OF(Idle->Controls));
+    for (I = 0; I < Count; ++I)
     {
-        if (Offsets[I] == FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl) && !Device->NativeExpress)
-            continue;
-        if (!LbpConfig(Device, Idle->Express + Offsets[I], &Idle->Controls[I], sizeof(USHORT), Restore))
+        if (Idle->Express + Offsets[I] > sizeof(PCI_COMMON_CONFIG) - sizeof(USHORT) ||
+            !LbpConfig(Device, Idle->Express + Offsets[I], &Idle->Controls[I], sizeof(USHORT), Restore))
             return FALSE;
     }
     return TRUE;
@@ -173,7 +178,7 @@ LbpMatchPayload(PBUS_DEVICE Device)
         return;
     if (Limits.MaxPayloadSizeSupported < Above.MaxPayloadSize)
     {
-        /* FIXME: a live bus or a switch hierarchy needs coordinated quiescing before lowering its payload */
+        /* A new function keeps its smaller payload without changing a running hierarchy. */
         DPRINT1("PCI: %02lx:%02x.%u receives at most %u bytes, but the bridge above it sends up to %u\n", Device->BusNumber,
                 Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber,
                 128U << Limits.MaxPayloadSizeSupported, 128U << Above.MaxPayloadSize);

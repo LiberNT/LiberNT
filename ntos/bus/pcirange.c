@@ -57,11 +57,50 @@ LbpOfferRange(PIO_RESOURCE_DESCRIPTOR Request, const BUS_RANGE *Range, UCHAR Opt
     return RtlIoEncodeMemIoResource(Request, Range->Port ? CmResourceTypePort : CmResourceTypeMemory, Range->Length, Alignment, First, Last);
 }
 
+static BOOLEAN
+LbpOmitPorts(PBUS_DEVICE Device)
+{
+    PBUS_DEVICE Bridge = Device->Bridge;
+    PCM_PARTIAL_RESOURCE_LIST List;
+    BOOLEAN Memory = FALSE, Port = FALSE;
+    ULONG I;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Bridge != NULL);
+    ASSERT(Bridge->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Bridge->Started || !Bridge->Resources || (Device->PciConfig.Command & PCI_ENABLE_IO_SPACE))
+        return FALSE;
+    for (I = 0; I < Device->RangeCount; ++I)
+    {
+        const BUS_RANGE *Range = &Device->Ranges[I];
+
+        if (!Range->Port)
+            Memory = TRUE;
+        else if (Range->Home || Range->Start)
+            return FALSE;
+        else
+            Port = TRUE;
+    }
+    if (!Port || !Memory)
+        return FALSE;
+    ASSERT(Bridge->Resources->Count == 1);
+    List = &Bridge->Resources->List->PartialResourceList;
+    for (I = 0; I < List->Count; ++I)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[I];
+
+        if (Item->Type == CmResourceTypePort && LbpIsWindow(Item->Type, Item->Flags))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 /* What a function asks for: the place the firmware gave each range, or any other. Count is what was written; Requests has room for LBP_RANGE_REQUESTS each */
 NTSTATUS
 LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Count)
 {
     BOOLEAN Fixed = LbpDebuggerPath(Device);
+    BOOLEAN OmitPorts = Device->HotPlugged && !Fixed && LbpOmitPorts(Device);
     PIO_RESOURCE_DESCRIPTOR Request = Requests;
     NTSTATUS Status;
     ULONG I;
@@ -72,6 +111,11 @@ LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Coun
         const BUS_RANGE *Range = &Device->Ranges[I];
 
         ASSERT(Range->Length && !(Range->Length & (Range->Length - 1)));
+        if (OmitPorts && Range->Port)
+        {
+            Request++->Type = CmResourceTypeNull;
+            continue;
+        }
         if (Range->Home)
         {
             Status = LbpOfferRange(Request++, Range, IO_RESOURCE_PREFERRED, Range->Length > MAXULONG ? Range->Length : 1, Range->Home,

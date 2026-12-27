@@ -79,7 +79,8 @@ typedef struct _BUS_MESSAGES
 typedef struct _BUS_FUNCTION_POWER
 {
     BOOLEAN Saved, Slept, ColdEnabled;
-    USHORT Express, Controls[3];
+    UCHAR ControlCount;
+    USHORT Express, Controls[4];
     UCHAR Header[PCI_COMMON_HDR_LENGTH];
     D3COLD_LAST_TRANSITION_STATUS LastTransition;
 } BUS_FUNCTION_POWER;
@@ -156,7 +157,7 @@ struct _BUS_DEVICE
     PBUS_DEVICE Parent, PciRoot, Bridge, NextFunction;
     struct _BUS_PME_PORT *Pme;
     volatile LONG NativeSlot;
-    BOOLEAN SlotBlocked, NativeEject;
+    BOOLEAN SlotBlocked, NativeEject, HotPlugged;
     BOOLEAN Fdo, Pci, NativeExpress, NativePme, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;

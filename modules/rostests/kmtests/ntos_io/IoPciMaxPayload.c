@@ -123,7 +123,8 @@ CheckPort(
     if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &Header, 0, PCI_COMMON_HDR_LENGTH) != PCI_COMMON_HDR_LENGTH ||
         PCI_CONFIGURATION_TYPE(&Header) != PCI_BRIDGE_TYPE ||
         !ReadExpress(Bus, Slot, &PortExpress, &PortCapabilities, &PortControl) ||
-        (PortExpress.DeviceType != PciExpressRootPort && PortExpress.DeviceType != PciExpressDownstreamSwitchPort))
+        (PortExpress.DeviceType != PciExpressRootPort && PortExpress.DeviceType != PciExpressUpstreamSwitchPort &&
+         PortExpress.DeviceType != PciExpressDownstreamSwitchPort))
     {
         return;
     }
@@ -156,6 +157,16 @@ CheckPort(
                    "Root port %lu:%lx limits payload to %u bytes, %u:%lx.%lx supports %u\n", Bus, Address,
                    128U << PortControl.MaxPayloadSize, Header.u.type1.SecondaryBus, Device, Function, 128U << Capabilities.MaxPayloadSizeSupported);
                 (*Checked)++;
+            }
+            else if (PortExpress.DeviceType == PciExpressDownstreamSwitchPort &&
+                     Capabilities.MaxPayloadSizeSupported < PortControl.MaxPayloadSize)
+            {
+                ok(Control.MaxPayloadSize <= Capabilities.MaxPayloadSizeSupported,
+                   "%u:%lx.%lx set to %u bytes, supports %u below a %u-byte switch port\n",
+                   Header.u.type1.SecondaryBus, Device, Function, 128U << Control.MaxPayloadSize,
+                   128U << Capabilities.MaxPayloadSizeSupported, 128U << PortControl.MaxPayloadSize);
+                (*Checked)++;
+                continue;
             }
             else if (Capabilities.MaxPayloadSizeSupported < PortControl.MaxPayloadSize)
             {

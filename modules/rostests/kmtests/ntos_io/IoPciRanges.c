@@ -92,6 +92,85 @@ NextRange(
     return NULL;
 }
 
+/* Hot insertion at 00:0e.0 (memory and ports) or 00:0f.0 (ports only), with the I/O window shut. */
+static VOID
+CheckClosedPort(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
+{
+    PPCI_COMMON_CONFIG Config = &Function->Config;
+    BOOLEAN Mixed = Config->BaseClass == PCI_CLASS_NETWORK_CTLR;
+    ULONG Index = Mixed ? 2 : 0, Size, Flags, Problem = 0, At = 0, Memory = 0;
+    PCI_SLOT_NUMBER Slot = {0};
+    PCI_COMMON_HEADER Bridge;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Range;
+    DEVPROPTYPE Type;
+    NTSTATUS Status;
+
+    if (!Function->Bus || Function->Address || (!Mixed && Config->BaseClass != PCI_CLASS_SIMPLE_COMMS_CTLR) ||
+        !(Config->u.type0.BaseAddresses[Index] & PCI_ADDRESS_IO_SPACE))
+        return;
+    Slot.u.bits.DeviceNumber = Mixed ? 0xE : 0xF;
+    if (HalGetBusDataByOffset(PCIConfiguration, 0, Slot.u.AsULONG, &Bridge, 0, sizeof(Bridge)) != sizeof(Bridge) ||
+        PCI_CONFIGURATION_TYPE(&Bridge) != PCI_BRIDGE_TYPE || Bridge.u.type1.SecondaryBus != Function->Bus ||
+        (Bridge.u.type1.IOBase & 0xF0) <= (Bridge.u.type1.IOLimit & 0xF0))
+        return;
+    Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(Flags), &Flags, &Size, &Type);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status) || Type != DEVPROP_TYPE_UINT32 || Size != sizeof(Flags))
+        return;
+    if (Flags & DN_HAS_PROBLEM)
+    {
+        Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_Device_ProblemCode, LOCALE_NEUTRAL, 0, sizeof(Problem), &Problem, &Size, &Type);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    trace("%lu: closed port, problem %lu, command %04x, BAR %lx, bridge %04x\n", Function->Bus, Problem,
+          Config->Command, Config->u.type0.BaseAddresses[Index], Bridge.Command);
+    ok(!(Config->Command & PCI_ENABLE_IO_SPACE), "%lu: I/O enabled\n", Function->Bus);
+    ok_eq_hex(Config->u.type0.BaseAddresses[Index], (ULONG)PCI_ADDRESS_IO_SPACE);
+    while ((Range = NextRange(Boot, &At)) != NULL)
+    {
+        ok(Range->Type != CmResourceTypePort, "%lu: port resource behind a closed window\n", Function->Bus);
+        if (Range->Type == CmResourceTypeMemory || Range->Type == CmResourceTypeMemoryLarge)
+            ++Memory;
+    }
+    if (Mixed && (Flags & DN_STARTED))
+    {
+        PIO_RESOURCE_DESCRIPTOR Request;
+
+        ok(Requirements && Requirements->List->Count >= 7, "Missing BAR requirements\n");
+        if (Requirements && Requirements->List->Count >= 7)
+        {
+            Request = Requirements->List->Descriptors;
+            ok_eq_uint(Request[4].Type, CmResourceTypeNull);
+            ok_eq_uint(Request[4].Option, 0);
+            ok_eq_uint(Request[5].Type, CmResourceTypeMemory);
+            ok_eq_uint(Request[6].Type, CmResourceTypeDevicePrivate);
+            ok_eq_ulong(Request[6].u.DevicePrivate.Data[1], 3UL);
+        }
+    }
+    else if (!Mixed)
+    {
+        ok(Requirements && Requirements->List->Count >= 2, "Missing port requirement\n");
+        if (Requirements && Requirements->List->Count >= 2)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = Requirements->List->Descriptors;
+
+            ok_eq_uint(Request->Type, CmResourceTypePort);
+            ok_eq_ulong(Request->u.Port.Length, 8UL);
+            ok_eq_uint(Request[1].Type, CmResourceTypeDevicePrivate);
+            ok_eq_ulong(Request[1].u.DevicePrivate.Data[1], 0UL);
+        }
+    }
+    if (Problem == CM_PROB_FAILED_INSTALL)
+    {
+        ok(!(Flags & DN_STARTED), "%lu: started without a driver\n", Function->Bus);
+        return;
+    }
+    ok_eq_ulong(Problem, Mixed ? 0UL : (ULONG)CM_PROB_NORMAL_CONFLICT);
+    ok(!!(Flags & DN_STARTED) == Mixed, "%lu: status %lx\n", Function->Bus, Flags);
+    ok(!!(Config->Command & PCI_ENABLE_MEMORY_SPACE) == Mixed, "%lu: command %04x\n", Function->Bus, Config->Command);
+    ok_eq_ulong(Memory, Mixed ? 3UL : 0UL);
+}
+
 static
 VOID
 CheckRanges(
@@ -111,8 +190,9 @@ CheckRanges(
 
     Query(Function->Pdo, IRP_MN_QUERY_RESOURCES, NULL, (PVOID *)&Boot);
     Query(Function->Pdo, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, NULL, (PVOID *)&Requirements);
+    CheckClosedPort(Function, Boot, Requirements);
     Wanted = Requirements != NULL ? Requirements->List[0].Descriptors : NULL;
-    Last = Requirements != NULL ? Wanted + Requirements->List[0].Count : NULL;
+    Last = Wanted != NULL ? Wanted + Requirements->List[0].Count : NULL;
     for (Bar = 0; Bar < PCI_TYPE0_ADDRESSES; Bar++)
     {
         Index = Bar;

@@ -270,13 +270,25 @@ ReadState(
     _In_ PTEST_FUNCTION Function,
     _In_ UCHAR Express,
     _Out_ PPCI_COMMON_HEADER Header,
-    _Out_ PUSHORT Control)
+    _Out_ PPCI_EXPRESS_CAPABILITY Control)
 {
+    ULONG Size;
+
     RtlZeroMemory(Header, sizeof(*Header));
-    *Control = 0;
+    RtlZeroMemory(Control, sizeof(*Control));
     ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Header, 0, sizeof(*Header)), (ULONG)sizeof(*Header));
-    if (Express)
-        ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Control, Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), sizeof(*Control)), (ULONG)sizeof(*Control));
+    if (!Express)
+        return;
+
+    Size = RTL_SIZEOF_THROUGH_FIELD(PCI_EXPRESS_CAPABILITY, LinkControl);
+    ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, Control, Express, Size), Size);
+    if (Control->ExpressCapabilities.CapabilityVersion >= 2)
+    {
+        ULONG Offset = FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl2);
+
+        Size = RTL_SIZEOF_THROUGH_FIELD(PCI_EXPRESS_CAPABILITY, LinkControl2) - Offset;
+        ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, &Control->DeviceControl2, Express + Offset, Size), Size);
+    }
 }
 
 static
@@ -284,11 +296,12 @@ VOID
 CheckStateKept(
     _In_ PTEST_FUNCTION Function,
     _In_ UCHAR Express,
+    _In_ BOOLEAN Flr,
     _In_ const PCI_COMMON_HEADER *Before,
-    _In_ USHORT ControlBefore)
+    _In_ const PCI_EXPRESS_CAPABILITY *ControlBefore)
 {
     PCI_COMMON_HEADER After;
-    USHORT ControlAfter;
+    PCI_EXPRESS_CAPABILITY ControlAfter;
     ULONG Index;
 
     ReadState(Function, Express, &After, &ControlAfter);
@@ -302,7 +315,19 @@ CheckStateKept(
     ok_eq_uint(After.CacheLineSize, Before->CacheLineSize);
     ok_eq_uint(After.LatencyTimer, Before->LatencyTimer);
     if (Express)
-        ok_eq_hex(ControlAfter & 0x7fff, ControlBefore & 0x7fff);
+    {
+        ok_eq_hex(ControlAfter.DeviceControl.AsUSHORT & 0x7fff, ControlBefore->DeviceControl.AsUSHORT & 0x7fff);
+        ok_eq_hex(ControlAfter.ExpressCapabilities.AsUSHORT, ControlBefore->ExpressCapabilities.AsUSHORT);
+        if (Flr)
+        {
+            ok_eq_hex(ControlAfter.LinkControl.AsUSHORT, ControlBefore->LinkControl.AsUSHORT);
+            if (ControlBefore->ExpressCapabilities.CapabilityVersion >= 2)
+            {
+                ok_eq_hex(ControlAfter.DeviceControl2.AsUSHORT, ControlBefore->DeviceControl2.AsUSHORT);
+                ok_eq_hex(ControlAfter.LinkControl2.AsUSHORT, ControlBefore->LinkControl2.AsUSHORT);
+            }
+        }
+    }
 }
 
 static
@@ -343,7 +368,7 @@ TestUnstartedWithoutFlr(
     DEVICE_RESET_INTERFACE_STANDARD Interface;
     PCI_COMMON_HEADER Before;
     UCHAR Express = FindExpressCapability(Function);
-    USHORT Control;
+    PCI_EXPRESS_CAPABILITY Control;
 
     if (!CheckStartState(Function, FALSE) || !QueryReset(Function, &Interface))
         return;
@@ -351,7 +376,7 @@ TestUnstartedWithoutFlr(
     ok_eq_hex(Interface.SupportedResetTypes, 0UL);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_SUCCESS);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
-    CheckStateKept(Function, Express, &Before, Control);
+    CheckStateKept(Function, Express, FALSE, &Before, &Control);
     Interface.InterfaceDereference(Interface.Context);
 }
 
@@ -366,11 +391,13 @@ TestUnstarted(
     NTSTATUS Status;
     PCI_COMMON_HEADER Before;
     UCHAR Express = FindExpressCapability(Function);
-    USHORT Control;
+    PCI_EXPRESS_CAPABILITY Control;
+    BOOLEAN Flr;
 
     if (!CheckStartState(Function, FALSE) || !QueryReset(Function, &Interface))
         return;
-    ok_eq_hex(Interface.SupportedResetTypes, AdvertisesFlr(Function) ? 1UL << FunctionLevelDeviceReset : 0UL);
+    Flr = AdvertisesFlr(Function);
+    ok_eq_hex(Interface.SupportedResetTypes, Flr ? 1UL << FunctionLevelDeviceReset : 0UL);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, (DEVICE_RESET_TYPE)7, 0, NULL), STATUS_NOT_SUPPORTED);
     ReadState(Function, Express, &Before, &Control);
@@ -390,7 +417,7 @@ TestUnstarted(
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_long(Completion.Calls, 1L);
     ok_eq_hex(Completion.Status, STATUS_SUCCESS);
-    CheckStateKept(Function, Express, &Before, Control);
+    CheckStateKept(Function, Express, Flr, &Before, &Control);
     Interface.InterfaceDereference(Interface.Context);
 }
 
@@ -403,7 +430,8 @@ TestStarted(
     DEVICE_RESET_INTERFACE_STANDARD Interface;
     RESET_COMPLETION Completion;
     PCI_COMMON_HEADER Before;
-    USHORT ControlBefore;
+    PCI_EXPRESS_CAPABILITY ControlBefore;
+    BOOLEAN Flr;
     UCHAR Express;
     NTSTATUS Status;
 
@@ -413,17 +441,18 @@ TestStarted(
     if (!CheckStartState(Function, TRUE) || !QueryReset(Function, &Interface))
         return;
 
-    ok_eq_hex(Interface.SupportedResetTypes, AdvertisesFlr(Function) ? 1UL << FunctionLevelDeviceReset : 0UL);
+    Flr = AdvertisesFlr(Function);
+    ok_eq_hex(Interface.SupportedResetTypes, Flr ? 1UL << FunctionLevelDeviceReset : 0UL);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, PlatformLevelDeviceReset, 0, NULL), STATUS_NOT_SUPPORTED);
 
     ReadState(Function, Express, &Before, &ControlBefore);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, NULL), STATUS_SUCCESS);
-    CheckStateKept(Function, Express, &Before, ControlBefore);
+    CheckStateKept(Function, Express, Flr, &Before, &ControlBefore);
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 1, NULL), STATUS_SUCCESS);
-    CheckStateKept(Function, Express, &Before, ControlBefore);
+    CheckStateKept(Function, Express, Flr, &Before, &ControlBefore);
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     ok_eq_hex(Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters), STATUS_SUCCESS);
-    CheckStateKept(Function, Express, &Before, ControlBefore);
+    CheckStateKept(Function, Express, Flr, &Before, &ControlBefore);
 
     KeInitializeEvent(&Completion.Event, NotificationEvent, FALSE);
     Completion.Status = STATUS_PENDING;
@@ -437,7 +466,7 @@ TestStarted(
         ok_eq_hex(KeWaitForSingleObject(&Completion.Event, Executive, KernelMode, FALSE, NULL), STATUS_SUCCESS);
     ok_eq_long(Completion.Calls, 1L);
     ok_eq_hex(Completion.Status, STATUS_SUCCESS);
-    CheckStateKept(Function, Express, &Before, ControlBefore);
+    CheckStateKept(Function, Express, Flr, &Before, &ControlBefore);
     Interface.InterfaceDereference(Interface.Context);
 }
 
