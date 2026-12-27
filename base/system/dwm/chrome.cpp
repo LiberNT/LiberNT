@@ -590,6 +590,11 @@ ResolveCaptionFrameColor(const DWM_WIN *Window)
     if (Window->BackdropColor != 0)
         return (COLORREF)Window->BackdropColor;
 
+    COLORREF Fill;
+    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0 &&
+        (Window->ChromeFlags & DWM_CHROME_OPAQUE_PAINT) == 0 && DwmFrameFillColor(Window, &Fill))
+        return Fill;
+
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
     BOOL Dark = (Window->LayerFlags & DWM_WINDOW_DARK) != 0;
     if (Dark)

@@ -2456,11 +2456,14 @@ Return Value:
                     // Call the Cache Manager to zero the data.
                     //
 
-                    if (!FatZeroData( IrpContext,
-                                      Vcb,
-                                      FileObject,
-                                      ValidDataToCheck,
-                                      StartingVbo - ValidDataToCheck )) {
+                    LARGE_INTEGER ZeroStart;
+
+                    ZeroStart.QuadPart = ValidDataToCheck;
+                    NT_ASSERT( StartingByte.QuadPart == StartingVbo );
+                    if (!CcZeroData( FileObject,
+                                     &ZeroStart,
+                                     &StartingByte,
+                                     BooleanFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT) )) {
 
                         DebugTrace( 0, Dbg, "Cached Write could not wait to zero\n", 0 );
 

@@ -35,4 +35,5 @@ NTSTATUS HvpGetState(struct vcpu *vcpu, WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type, P
 NTSTATUS HvpSetState2(struct vcpu *vcpu, WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type, const VOID *Buffer, ULONG Length);
 BOOLEAN HvpClaimVp(struct vcpu *vcpu);
 void HvpReleaseVp(struct vcpu *vcpu);
+void HvpNoteCr4(struct vcpu *vcpu);
 void HvpDefaultCpuid(struct vcpu *vcpu, uint32_t Leaf, uint32_t Index, uint32_t Regs[4]);

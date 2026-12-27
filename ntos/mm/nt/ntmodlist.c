@@ -283,6 +283,7 @@ PKLDR_DATA_TABLE_ENTRY
 MiCopyBootImageEntry(
     _In_ PKLDR_DATA_TABLE_ENTRY Source)
 {
+    PIMAGE_NT_HEADERS Headers;
     PKLDR_DATA_TABLE_ENTRY Copy;
     USHORT BaseBytes = Source->BaseDllName.Length;
     USHORT FullBytes = Source->FullDllName.Length;
@@ -312,6 +313,10 @@ MiCopyBootImageEntry(
     Copy->FullDllName.MaximumLength = FullBytes + sizeof(UNICODE_NULL);
     RtlCopyMemory(Copy->FullDllName.Buffer, Source->FullDllName.Buffer, FullBytes);
     Copy->FullDllName.Buffer[FullBytes / sizeof(WCHAR)] = UNICODE_NULL;
+
+    Headers = RtlImageNtHeader(Copy->DllBase);
+    ASSERT(Headers != NULL);
+    Copy->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
 
     return Copy;
 }

@@ -2,6 +2,9 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_MirroredScrollLook(void);
+extern void func_MirroredScrollBar(void);
+extern void func_EditMirroring(void);
 extern void func_CompositionInputSink(void);
 extern void func_DelegateInput(void);
 extern void func_FrameChangeUpdateRegion(void);
@@ -24,6 +27,7 @@ extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CharLowerUpper(void);
+extern void func_CallbackCallerRegisters(void);
 extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
@@ -37,6 +41,7 @@ extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
+extern void func_CopyImage_DataFile(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
@@ -75,6 +80,7 @@ extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
+extern void func_DialogShellFont(void);
 extern void func_DpiHostingBehavior(void);
 extern void func_DM_REPOSITION(void);
 extern void func_Dpi(void);
@@ -97,6 +103,7 @@ extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
+extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
 extern void func_ForegroundRetake(void);
@@ -131,6 +138,7 @@ extern void func_GetWindowPlacement(void);
 extern void func_GuiThreadConversion(void);
 extern void func_GhostWindow(void);
 extern void func_GW_ENABLEDPOPUP(void);
+extern void func_HardErrorTerminate(void);
 extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
@@ -153,6 +161,7 @@ extern void func_ListTextReply(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
+extern void func_LoadImage_SharedSize(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_LookupIconSize(void);
@@ -213,6 +222,7 @@ extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RemoveSubMenu(void);
 extern void func_RegisterHotKey(void);
+extern void func_RegisterHotKeyNoRepeat(void);
 extern void func_RegisterClassEx(void);
 extern void func_RegisterDeviceNotification(void);
 extern void func_ScrollBarRedraw(void);
@@ -231,6 +241,7 @@ extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
 extern void func_SetActiveWindow(void);
+extern void func_SetCursorDestroy(void);
 extern void func_SetCursorNoForeground(void);
 extern void func_SetCursorPos(void);
 extern void func_SetFocus(void);
@@ -268,10 +279,12 @@ extern void func_SystemMenuDestroy(void);
 extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
 extern void func_TrackPopupMenuPlacement(void);
+extern void func_TransformPoint(void);
 extern void func_UiStateDefault(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
+extern void func_UserHandleCount(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_VirtualKey(void);
 extern void func_WaitForInputIdle(void);
@@ -284,12 +297,16 @@ extern void func_WindowStationSecurity(void);
 extern void func_WindowPlacementWorkArea(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_WindowProcCallbackFailure(void);
+extern void func_WindowProcRegisters(void);
 extern void func_CallWindowProc(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "MirroredScrollLook", func_MirroredScrollLook },
+    { "MirroredScrollBar", func_MirroredScrollBar },
+    { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
@@ -312,6 +329,7 @@ const struct test winetest_testlist[] =
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CharLowerUpper", func_CharLowerUpper },
+    { "CallbackCallerRegisters", func_CallbackCallerRegisters },
     { "CallbackNesting", func_CallbackNesting },
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
@@ -324,6 +342,7 @@ const struct test winetest_testlist[] =
     { "ControlColorOtherThread", func_ControlColorOtherThread },
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
+    { "CopyImage_DataFile", func_CopyImage_DataFile },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },
@@ -362,6 +381,7 @@ const struct test winetest_testlist[] =
     { "DestroyWindow", func_DestroyWindow },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
+    { "DialogShellFont", func_DialogShellFont },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
     { "DM_REPOSITION", func_DM_REPOSITION },
     { "Dpi", func_Dpi },
@@ -384,6 +404,7 @@ const struct test winetest_testlist[] =
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
+    { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
     { "ForegroundRetake", func_ForegroundRetake },
@@ -418,6 +439,7 @@ const struct test winetest_testlist[] =
     { "GuiThreadConversion", func_GuiThreadConversion },
     { "GhostWindow", func_GhostWindow },
     { "GW_ENABLEDPOPUP", func_GW_ENABLEDPOPUP },
+    { "HardErrorTerminate", func_HardErrorTerminate },
     { "HiddenChildWindowPos", func_HiddenChildWindowPos },
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
@@ -440,6 +462,7 @@ const struct test winetest_testlist[] =
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
     { "LoadImage", func_LoadImage },
+    { "LoadImage_SharedSize", func_LoadImage_SharedSize },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
     { "LookupIconSize", func_LookupIconSize },
@@ -500,6 +523,7 @@ const struct test winetest_testlist[] =
     { "RedrawWindow", func_RedrawWindow },
     { "RemoveSubMenu", func_RemoveSubMenu },
     { "RegisterHotKey", func_RegisterHotKey },
+    { "RegisterHotKeyNoRepeat", func_RegisterHotKeyNoRepeat },
     { "RegisterClassEx", func_RegisterClassEx },
     { "RegisterDeviceNotification", func_RegisterDeviceNotification },
     { "ScrollBarRedraw", func_ScrollBarRedraw },
@@ -518,6 +542,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
     { "SetActiveWindow", func_SetActiveWindow },
+    { "SetCursorDestroy", func_SetCursorDestroy },
     { "SetCursorNoForeground", func_SetCursorNoForeground },
     { "SetCursorPos", func_SetCursorPos },
     { "SetFocus", func_SetFocus },
@@ -555,10 +580,12 @@ const struct test winetest_testlist[] =
     { "TrackMouseEvent", func_TrackMouseEvent },
     { "TrackPopupMenuEx", func_TrackPopupMenuEx },
     { "TrackPopupMenuPlacement", func_TrackPopupMenuPlacement },
+    { "TransformPoint", func_TransformPoint },
     { "UiStateDefault", func_UiStateDefault },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },
     { "UpdateRegion", func_UpdateRegion },
+    { "UserHandleCount", func_UserHandleCount },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "VirtualKey", func_VirtualKey },
     { "WaitForInputIdle", func_WaitForInputIdle },
@@ -571,6 +598,7 @@ const struct test winetest_testlist[] =
     { "WindowPlacementWorkArea", func_WindowPlacementWorkArea },
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "WindowProcCallbackFailure", func_WindowProcCallbackFailure },
+    { "WindowProcRegisters", func_WindowProcRegisters },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
     { "WndProc", func_WndProc },

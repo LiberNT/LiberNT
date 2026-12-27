@@ -1336,6 +1336,49 @@ IntGetPaintMessage(
    return TRUE;
 }
 
+/* As on Windows 11, the full content of a visible window ignores the coordinates and the clip region of the target */
+static BOOL
+IntPrintCopy(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc, UINT nFlags)
+{
+    const BOOL Full = (nFlags & PW_RENDERFULLCONTENT) != 0;
+    BOOL Ret;
+
+    if (Full)
+    {
+        if (!NtGdiSaveDC(hdcDest))
+            return FALSE;
+        IntGdiCleanDC(hdcDest);
+    }
+    if (hdcSrc != NULL)
+        Ret = NtGdiBitBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY | NOMIRRORBITMAP, CLR_INVALID, 0);
+    else
+        Ret = NtGdiPatBlt(hdcDest, 0, 0, cx, cy, BLACKNESS);
+    if (Full)
+        NtGdiRestoreDC(hdcDest, -1);
+    return Ret;
+}
+
+static BOOL
+IntPrintWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
+{
+    HDC hdcMem = NtGdiCreateCompatibleDC(hdcSrc);
+    HBITMAP hbmMem = NtGdiCreateCompatibleBitmap(hdcSrc, cx, cy), hbmOld;
+    BOOL Ret = FALSE;
+
+    if (hdcMem != NULL && hbmMem != NULL)
+    {
+        hbmOld = NtGdiSelectBitmap(hdcMem, hbmMem);
+        Ret = IntGdiCopyWindowContent(hdcMem, cx, cy, hdcSrc, xSrc, ySrc) &&
+              IntPrintCopy(hdcDest, cx, cy, hdcMem, 0, 0, PW_RENDERFULLCONTENT);
+        NtGdiSelectBitmap(hdcMem, hbmOld);
+    }
+    if (hbmMem != NULL)
+        GreDeleteObject(hbmMem);
+    if (hdcMem != NULL)
+        IntGdiDeleteDC(hdcMem, FALSE);
+    return Ret;
+}
+
 BOOL
 FASTCALL
 co_IntPrintWindow(
@@ -1348,7 +1391,7 @@ co_IntPrintWindow(
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
-    BOOL Layered;
+    BOOL Layered, Bare, Protected;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1370,7 +1413,6 @@ co_IntPrintWindow(
        ySrc = 0;
     }
 
-    /* TODO: PW_RENDERFULLCONTENT does not capture DirectComposition or flip-model swap chain content */
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
     Layered = pwndRoot != NULL && IntIsUpdateLayeredWindow(pwndRoot);
 
@@ -1388,13 +1430,24 @@ co_IntPrintWindow(
     if (Redirected && Layered && !IntLayeredMergePrint(pwndRoot))
         ERR("The picture of layered window %p misses what it painted\n", UserHMGetHandle(pwndRoot));
 
-    if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
+    Bare = pwndRoot != NULL && IntCompositionIsEnabled() && IntCompositionHasNoRedirectionBitmap(pwndRoot);
+    Protected = pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE;
+    if (Protected && !Bare && !(nFlags & PW_RENDERFULLCONTENT) && IntIsWindowVisible(pwnd) &&
+        pwnd->head.pti->ppi != PsGetCurrentProcessWin32Process())
+    {
+        Ret = TRUE;
+    }
+    else if ((nFlags & PW_RENDERFULLCONTENT) && (cx <= 0 || cy <= 0) && IntIsWindowVisible(pwnd))
+    {
+        Ret = FALSE;
+    }
+    else if (!IntPrintCopy(hdcBlt, cx, cy, NULL, 0, 0, IntIsWindowVisible(pwnd) ? nFlags : 0))
     {
         Ret = FALSE;
     }
     /* FIXME: Windows 11 still sends WM_NCPAINT and WM_PAINT to a hidden window before leaving its area black */
     else if (!IntIsWindowVisible(pwnd) ||
-             (pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE))
+             (Protected && (Bare || (nFlags & PW_RENDERFULLCONTENT))))
     {
         Ret = TRUE;
     }
@@ -1412,8 +1465,19 @@ co_IntPrintWindow(
         hdcSrc = UserGetDCEx(pwnd, NULL, DCX_CACHE | DCX_WINDOW);
         if (hdcSrc != NULL)
         {
-            Ret = NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
-            UserReleaseDC(pwnd, hdcSrc, FALSE);
+            if ((nFlags & PW_RENDERFULLCONTENT) && IntCompositionIsEnabled())
+                Ret = IntPrintWindowContent(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc);
+            /* The wait for the compositor released the lock: the window can be protected or closed now */
+            if (IntWindowFromDCEx(hdcSrc, DCX_WINDOW) == UserHMGetHandle(pwnd))
+            {
+                PWND Root = UserGetAncestor(pwnd, GA_ROOT);
+
+                Protected = Root != NULL && IntGetWindowDisplayAffinity(Root) != WDA_NONE;
+                if (!Ret)
+                    Ret = Bare || (Protected && (nFlags & PW_RENDERFULLCONTENT)) ||
+                          IntPrintCopy(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc, nFlags);
+                UserReleaseDC(pwnd, hdcSrc, FALSE);
+            }
         }
     }
 

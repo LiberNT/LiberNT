@@ -1193,6 +1193,12 @@ Document::ScriptUrlTask()
     Release();
 }
 
+static bool
+IsScriptAddress(const std::wstring &Url)
+{
+    return !_wcsnicmp(Url.c_str(), L"javascript:", 11) || !_wcsnicmp(Url.c_str(), L"vbscript:", 9);
+}
+
 HRESULT
 Document::HostNavigate(const std::string &Target, BSTR Url, bool Replace)
 {
@@ -1233,6 +1239,11 @@ Document::HostNavigate(const std::string &Target, BSTR Url, bool Replace)
     }
     else
         TranslateHostUrl(Wide);
+    if (m_ForeignCalls && IsScriptAddress(Wide))
+    {
+        Trace("script address of another site refused");
+        return S_OK;
+    }
     if (!Browser)
     {
         Navigate(WideToUtf8(Wide), std::string(), std::string(), false);

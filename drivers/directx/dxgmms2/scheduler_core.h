@@ -54,6 +54,7 @@ typedef struct _DXGMMS2_SCHED_CORE
 {
     DXGMMS2_SCHED_ENGINE Engines[DXGMMS2_SCHEDULER_MAX_ENGINES];
     ULONG      EngineCount;
+    ULONG      MaxDispatched;
     LIST_ENTRY RetirementList;
     ULONG      RetirementCount;
     LIST_ENTRY FreeList;

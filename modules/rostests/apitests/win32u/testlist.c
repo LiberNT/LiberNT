@@ -2,6 +2,8 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DibSectionFormats(void);
+extern void func_GetDIBitsCoreTable(void);
 extern void func_NtGdiArcInternal(void);
 extern void func_NtGdiBitBlt(void);
 extern void func_NtGdiCombineRgn(void);
@@ -13,6 +15,7 @@ extern void func_NtGdiDeleteObjectApp(void);
 extern void func_NtGdiDoPalette(void);
 extern void func_NtGdiEngCreatePalette(void);
 extern void func_NtGdiExcludeClipRect(void);
+extern void func_NtGdiExtCreateRegion(void);
 extern void func_NtGdiExtSelectClipRgn(void);
 extern void func_NtGdiExtTextOutW(void);
 //extern void func_NtGdiFlushUserBatch(void);
@@ -35,6 +38,7 @@ extern void func_NtGdiSetBitmapBits(void);
 extern void func_NtGdiSetDIBitsToDeviceInternal(void);
 extern void func_NtGdiSetPixel(void);
 extern void func_NtGdiTransformPoints(void);
+extern void func_SetDIBitsFormats(void);
 //extern void func_NtUserCallHwnd(void);
 //extern void func_NtUserCallHwndLock(void);
 //extern void func_NtUserCallHwndOpt(void);
@@ -42,6 +46,13 @@ extern void func_NtGdiTransformPoints(void);
 //extern void func_NtUserCallHwndParamLock(void);
 //extern void func_NtUserCallNoParam(void);
 //extern void func_NtUserCallOneParam(void);
+extern void func_ClassWindowBytes(void);
+extern void func_DesktopWindowCalls(void);
+extern void func_DesktopWindowCallsChild(void);
+extern void func_MenuWindowCalls(void);
+extern void func_MenuWindowInfoEarly(void);
+extern void func_MenuWindowProcChange(void);
+extern void func_NotifyWinEventCall(void);
 extern void func_NtUserConvertMemHandle(void);
 extern void func_NtUserCountClipboardFormats(void);
 extern void func_NtUserCreateAcceleratorTable(void);
@@ -63,14 +74,18 @@ extern void func_NtUserSBGetParms(void);
 extern void func_NtUserScrollDC(void);
 extern void func_NtUserSelectPalette(void);
 extern void func_NtUserSetTimer(void);
+extern void func_NtUserSetWindowsHookEx(void);
 extern void func_NtUserSystemParametersInfo(void);
 extern void func_NtUserToUnicodeEx(void);
 extern void func_NtUserUpdatePerUserSystemParameters(void);
 extern void func_SendMessageCopyDataSize(void);
+extern void func_WindowStateCall(void);
 
 const struct test winetest_testlist[] =
 {
     /* ntgdi */
+    { "DibSectionFormats", func_DibSectionFormats },
+    { "GetDIBitsCoreTable", func_GetDIBitsCoreTable },
     { "NtGdiArcInternal", func_NtGdiArcInternal },
     { "NtGdiBitBlt", func_NtGdiBitBlt },
     { "NtGdiCombineRgn", func_NtGdiCombineRgn },
@@ -82,6 +97,7 @@ const struct test winetest_testlist[] =
     { "NtGdiDoPalette", func_NtGdiDoPalette },
     { "NtGdiEngCreatePalette", func_NtGdiEngCreatePalette },
     { "NtGdiExcludeClipRect", func_NtGdiExcludeClipRect },
+    { "NtGdiExtCreateRegion", func_NtGdiExtCreateRegion },
     { "NtGdiExtSelectClipRgn", func_NtGdiExtSelectClipRgn },
     { "NtGdiExtTextOutW", func_NtGdiExtTextOutW },
     //{ "NtGdiFlushUserBatch", func_NtGdiFlushUserBatch },
@@ -104,6 +120,7 @@ const struct test winetest_testlist[] =
     { "NtGdiSetDIBitsToDeviceInternal", func_NtGdiSetDIBitsToDeviceInternal },
     { "NtGdiSetPixel", func_NtGdiSetPixel },
     { "NtGdiTransformPoints", func_NtGdiTransformPoints },
+    { "SetDIBitsFormats", func_SetDIBitsFormats },
 
     /* ntuser */
     //{ "NtUserCallHwnd", func_NtUserCallHwnd },
@@ -113,6 +130,13 @@ const struct test winetest_testlist[] =
     //{ "NtUserCallHwndParamLock", func_NtUserCallHwndParamLock },
     //{ "NtUserCallNoParam", func_NtUserCallNoParam },
     //{ "NtUserCallOneParam", func_NtUserCallOneParam },
+    { "ClassWindowBytes", func_ClassWindowBytes },
+    { "DesktopWindowCalls", func_DesktopWindowCalls },
+    { "DesktopWindowCallsChild", func_DesktopWindowCallsChild },
+    { "MenuWindowCalls", func_MenuWindowCalls },
+    { "MenuWindowInfoEarly", func_MenuWindowInfoEarly },
+    { "MenuWindowProcChange", func_MenuWindowProcChange },
+    { "NotifyWinEventCall", func_NotifyWinEventCall },
     { "NtUserConvertMemHandle", func_NtUserConvertMemHandle },
     { "NtUserCountClipboardFormats", func_NtUserCountClipboardFormats },
     { "NtUserCreateAcceleratorTable", func_NtUserCreateAcceleratorTable },
@@ -134,10 +158,12 @@ const struct test winetest_testlist[] =
     { "NtUserScrollDC", func_NtUserScrollDC },
     { "NtUserSelectPalette", func_NtUserSelectPalette },
     { "NtUserSetTimer", func_NtUserSetTimer },
+    { "NtUserSetWindowsHookEx", func_NtUserSetWindowsHookEx },
     { "NtUserSystemParametersInfo", func_NtUserSystemParametersInfo },
     { "NtUserToUnicodeEx", func_NtUserToUnicodeEx },
     { "NtUserUpdatePerUserSystemParameters", func_NtUserUpdatePerUserSystemParameters },
     { "SendMessageCopyDataSize", func_SendMessageCopyDataSize },
+    { "WindowStateCall", func_WindowStateCall },
 
     { 0, 0 }
 };

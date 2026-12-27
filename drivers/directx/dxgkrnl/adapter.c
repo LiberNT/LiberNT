@@ -14806,6 +14806,9 @@ DxgkpCompleteAdapterStart(
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
     {
+        Status = DxgkPnpEnumerateStartedAdapter(Adapter);
+        if (!NT_SUCCESS(Status))
+            DXGKRNL_WARN("DxgkpCompleteAdapterStart: the children of adapter %p wait for the PnP manager, 0x%08lX\n", Adapter, Status);
         if (DxgkVidPnHasHotPlugWork(Adapter))
             (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
         else
@@ -16288,19 +16291,15 @@ DxgkAdapterStart(
     Progress.RundownReinitialized = TRUE;
     if (DxgkAdapterStartRoleRequiresScheduler(Role))
     {
+        /* Watch for stuck submissions (documented TDR recovery). */
+        DxgkpStartTdrWatchdog(Adapter);
+        Progress.TdrStarted = TRUE;
         InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
         InterlockedExchange(&Adapter->VidSchStopping, 0);
         (VOID)DxgkGpuVaInitializePageTablePool(Adapter);
     }
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
         DxgkPresentResume(Adapter);
-
-    /* Watch for stuck submissions (documented TDR recovery). */
-    if (DxgkAdapterStartRoleRequiresScheduler(Role))
-    {
-        DxgkpStartTdrWatchdog(Adapter);
-        Progress.TdrStarted = TRUE;
-    }
 
     /*
      * Ask the miniport to deliver vsync notifications. A WDDM 2.7 miniport
@@ -16595,6 +16594,24 @@ ResetFailed:
     return Status;
 }
 
+/* DxgkBeginKmdExclusive waits for every admitted call, so its thread must not be suspended before it releases the call. */
+static VOID
+DxgkpEnterKmdCallRegion(VOID)
+{
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL)
+        KeEnterCriticalRegion();
+}
+
+static VOID
+DxgkpLeaveKmdCallRegion(VOID)
+{
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL)
+    {
+        ASSERT(KeAreApcsDisabled());
+        KeLeaveCriticalRegion();
+    }
+}
+
 BOOLEAN
 DxgkAcquireMiniportCallback(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -16620,6 +16637,7 @@ DxgkAcquireMiniportCallbackFromReservedKmdCall(
     if (Adapter == NULL)
         return FALSE;
     ASSERT(InterlockedCompareExchange(&Adapter->KmdActiveCalls, 0, 0) > 0);
+    DxgkpEnterKmdCallRegion();
     (VOID)KeWaitForSingleObject(&Adapter->MiniportCallbackMutex, Executive, KernelMode, FALSE, NULL);
     if (InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
     {
@@ -16831,8 +16849,9 @@ DxgkLeaveSchedulerClass(
         DxgkpQueueSchedulerClassKick(Adapter);
 }
 
+/* An admitted call that another thread may finish: the counterpart of DxgkAcquireKmdCall for work that is handed over. */
 BOOLEAN
-DxgkAcquireKmdCall(
+DxgkReserveKmdCall(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PVOID CurrentThread;
@@ -16846,10 +16865,33 @@ DxgkAcquireKmdCall(
     KeMemoryBarrier();
     if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0 && Adapter->KmdExclusiveOwnerThread != CurrentThread && Adapter->KmdTransactionOwnerThread != CurrentThread)
     {
-        DxgkReleaseKmdCall(Adapter);
+        DxgkReleaseReservedKmdCall(Adapter);
         return FALSE;
     }
     return TRUE;
+}
+
+VOID
+DxgkReleaseReservedKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LONG Remaining;
+
+    ASSERT(Adapter != NULL);
+    Remaining = InterlockedDecrement(&Adapter->KmdActiveCalls);
+    ASSERT(Remaining >= 0);
+}
+
+/* Released by the same thread, on the same side of DISPATCH_LEVEL. */
+BOOLEAN
+DxgkAcquireKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DxgkpEnterKmdCallRegion();
+    if (DxgkReserveKmdCall(Adapter))
+        return TRUE;
+    DxgkpLeaveKmdCallRegion();
+    return FALSE;
 }
 
 /* Callers inside the KMD may be waiting on this dispatch's fence, so it stays admitted until they have drained. */
@@ -16865,6 +16907,7 @@ DxgkAcquireKmdCallForDispatch(
     {
         return FALSE;
     }
+    DxgkpEnterKmdCallRegion();
     InterlockedIncrement(&Adapter->KmdActiveCalls);
     KeMemoryBarrier();
     if (InterlockedCompareExchange(&Adapter->KmdMonitorPowerWindow, 0, 0) != 0 &&
@@ -16880,11 +16923,8 @@ VOID
 DxgkReleaseKmdCall(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    LONG Remaining;
-
-    ASSERT(Adapter != NULL);
-    Remaining = InterlockedDecrement(&Adapter->KmdActiveCalls);
-    ASSERT(Remaining >= 0);
+    DxgkReleaseReservedKmdCall(Adapter);
+    DxgkpLeaveKmdCallRegion();
 }
 
 VOID

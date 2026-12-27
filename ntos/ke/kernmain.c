@@ -506,6 +506,7 @@ KiInitSystem(VOID)
     KeInitializeDpc(&KiTimerExpireDpc, KiTimerExpiration, NULL);
     KiSetTargetProcessorDpc(&KiTimerExpireDpc, 0);
 
+    KiArchPrepareServiceTable(MainSSDT, MainSSPT, KiServiceLimit);
     KeServiceDescriptorTable[0].Base = MainSSDT;
     KeServiceDescriptorTable[0].Count = NULL;
     KeServiceDescriptorTable[0].Limit = KiServiceLimit;

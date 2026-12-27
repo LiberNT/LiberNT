@@ -6,6 +6,7 @@ list(APPEND SOURCE
     TokenRegLsaAppMgmt.c
     InstallTraceGuids.c
     AuditPolicy.c
+    DefaultEnvironment.c
     EventAccess.c
     CredProtect.c
     BcdStoreAccess.c
@@ -33,15 +34,18 @@ list(APPEND SOURCE
     LsaPolicyAccess.c
     SechostExports.c
     WmiInstanceName.c
+    WmiOpenBlock.c
     ServiceDynamic.c
     ServiceWait.c
     TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
     EventLogDefaults.c
+    EventSource.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
+    ImportKeySalt.c
     InitiateShutdown.c
     IntegrityLabels.c
     ServiceWinsta.c
@@ -85,18 +89,26 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegRenameKeySaved.c
     RegSetValueEx.c
+    RegUserView.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
     WaitChain.c
     SaferLevels.c
     SaferRules.c
+    SddlNullAcl.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
+    SecurityInheritance.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
+    ServiceDependents.c
+    ServiceDriverStatus.c
+    ServiceInitialStatus.c
+    ServiceDelayedStart.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
     ServiceProcessIsolation.c
@@ -106,9 +118,13 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceRemovalNotify.c
     ServiceNetwork.c
+    ServiceManagerObjectSecurity.c
+    ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
+    TimeZoneEffectiveYears.c
     TriggerInfo.c
     TokenBnoIsolation.c
     TokenLinkedToken.c

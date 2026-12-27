@@ -3,7 +3,8 @@ LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "ファイルのアクセス制御リスト(ACL) を表示または変更します。\n\n\
-CACLS ファイル名 [/T] [/E] [/C] [/G ユーザー名:アクセス権]\n\
+CACLS ファイル名 [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                 [/G ユーザー名:アクセス権]\n\
                  [/R ユーザー名 [...]] [/P ユーザー名:アクセス権 [...]]\n\
                  [/D ユーザー名 [...]]\n\
   ファイル名        ACL を表示します。\n\
@@ -11,6 +12,11 @@ CACLS ファイル名 [/T] [/E] [/C] [/G ユーザー名:アクセス権]\n\
                     指定されたファイルの ACL を変更します。\n\
   /E                ACL を置き換えずに、ACL を編集します。\n\
   /C                アクセス拒否エラーを無視して、ACL の変更を続行します。\n\
+  /M                フォルダーにマウントされたボリュームを対象にします。\n\
+  /L                リンク先ではなくシンボリック リンク自体を対象にします。\n\
+  /S                ACL を SDDL 文字列で表示します。\n\
+  /S:SDDL           ACL を SDDL 文字列のものに置き換えます\n\
+                    (/E, /G, /R, /P, /D とは併用できません)。\n\
   /G ユーザー名:アクセス権\n\
                     指定されたユーザーにアクセス権を与えます。\n\
                     アクセス権: R  読み取り\n\
@@ -35,16 +41,18 @@ CACLS ファイル名 [/T] [/E] [/C] [/G ユーザー名:アクセス権]\n\
    OI - オブジェクト継承。\n\
         ACE はファイルに継承されます。\n\
    IO - 継承のみ。\n\
-        ACE は現在のファイル/ディレクトリに適用されません。\n"
+        ACE は現在のファイル/ディレクトリに適用されません。\n\
+   NP - 伝達なし。\n\
+        直下の子だけが ACE を継承します。\n\
+   ID - 継承済み。\n\
+        ACE は親ディレクトリから継承されたものです。\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -73,4 +81,12 @@ CACLS ファイル名 [/T] [/E] [/C] [/G ユーザー名:アクセス権]\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<アカウントのドメインが見つかりません>"
+    IDS_NO_ACL "アクセス許可は設定されていません。すべてのユーザーにフル コントロールがあります。"
+    IDS_PROCESSED_FILE "処理ファイル: "
+    IDS_PROCESSED_DIR "処理ディレクトリ: "
+    IDS_ARE_YOU_SURE "よろしいですか (Y/N)?"
+    IDS_INVALID_ARGUMENTS "引数が無効です。"
 END

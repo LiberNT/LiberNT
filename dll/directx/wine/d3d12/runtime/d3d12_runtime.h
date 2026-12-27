@@ -17,6 +17,11 @@ struct d3d12_runtime_callbacks
     HRESULT (*check_feature)(void *context, D3D12_FEATURE feature, void *data, UINT size);
 };
 
+struct d3d12_runtime_formats
+{
+    UINT support1[DXGI_FORMAT_B4G4R4A4_UNORM + 1];
+};
+
 struct d3d12_runtime
 {
     const struct d3d12_runtime_callbacks *callbacks;
@@ -37,7 +42,8 @@ struct d3d12_runtime
     BOOL writeable_msaa;
     BOOL cross_adapter_row_major;
     UINT raytracing_tier;
-    UINT format_support[DXGI_FORMAT_B4G4R4A4_UNORM + 1];
+    /* Replaced while validations run: each takes it once, through d3d12_runtime_formats. */
+    const struct d3d12_runtime_formats *formats;
 };
 
 struct d3d12_runtime_list_resource
@@ -119,6 +125,8 @@ BOOL d3d12_runtime_device_removed(const struct d3d12_runtime *runtime);
 BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level);
 HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level);
 
+void d3d12_runtime_set_formats(struct d3d12_runtime *runtime, const struct d3d12_runtime_formats *formats);
+const struct d3d12_runtime_formats *d3d12_runtime_formats(const struct d3d12_runtime *runtime);
 BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info);
 BOOL d3d12_runtime_known_format(DXGI_FORMAT format);
 BOOL d3d12_runtime_format_allows(DXGI_FORMAT format, UINT support1);

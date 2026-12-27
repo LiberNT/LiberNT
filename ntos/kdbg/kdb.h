@@ -31,6 +31,10 @@ typedef struct _KDB_BREAKPOINT
 {
    KDB_BREAKPOINT_TYPE    Type;
    BOOLEAN                Enabled;
+   BOOLEAN                DeletePending;
+   BOOLEAN                DisablePending;
+   BOOLEAN                Pinned;
+   ULONG64                Physical;
    ULONG_PTR              Address;
    BOOLEAN                Global;
    PEPROCESS              Process;
@@ -226,6 +230,10 @@ BOOLEAN
 KdbpDisableBreakPoint(
     _In_opt_ LONG BreakPointNr,
     _Inout_opt_ PKDB_BREAKPOINT BreakPoint);
+
+PCSTR
+KdbpPendingBreakPointAction(
+    _In_ LONG BreakPointNr);
 
 BOOLEAN
 KdbpEnableBreakPoint(

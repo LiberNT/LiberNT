@@ -571,6 +571,9 @@ struct _var_t {
   expr_t *eval;
 
   unsigned int typestring_offset;
+#ifdef __LIBERNT__
+  unsigned int union_typestring_offset;  /* the union that this parameter points to, with its own switch */
+#endif
 
   /* fields specific to functions */
   unsigned int procstring_offset, func_idx;

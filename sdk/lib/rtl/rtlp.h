@@ -425,6 +425,26 @@ RtlpIsProcessorFeaturePresentArch(
 
 #ifndef _BLDR_
 
+/* sectoken.c */
+NTSTATUS
+NTAPI
+RtlpSecurityQueryToken(
+    _In_opt_ HANDLE Token,
+    _In_ TOKEN_INFORMATION_CLASS Class,
+    _Out_ PVOID *Information);
+
+NTSTATUS
+NTAPI
+RtlpSecurityCheckPrivilege(
+    _In_opt_ HANDLE Token,
+    _In_ ULONG Privilege);
+
+NTSTATUS
+NTAPI
+RtlpSecurityValidateOwner(
+    _In_opt_ HANDLE Token,
+    _In_ PSID Owner);
+
 /* ReactOS only */
 VOID
 NTAPI

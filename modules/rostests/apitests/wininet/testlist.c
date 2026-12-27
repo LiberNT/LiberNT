@@ -4,15 +4,23 @@
 
 extern void func_HeadCache(void);
 extern void func_InternetOpen(void);
+extern void func_KeepAliveQuery(void);
 
 extern void func_MiscExports(void);
+extern void func_PasswordDialog(void);
+extern void func_ProxyTunnel(void);
+extern void func_StatusCodeSize(void);
 extern void func_UrlCacheSyncTime(void);
 const struct test winetest_testlist[] =
 {
     { "HeadCache", func_HeadCache },
     { "InternetOpen", func_InternetOpen },
+    { "KeepAliveQuery", func_KeepAliveQuery },
 
     { "MiscExports", func_MiscExports },
+    { "PasswordDialog", func_PasswordDialog },
+    { "ProxyTunnel", func_ProxyTunnel },
+    { "StatusCodeSize", func_StatusCodeSize },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
     { 0, 0 }
 };

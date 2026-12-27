@@ -244,6 +244,36 @@ ExFatQueryInformation(
     return Status;
 }
 
+/* FAT timestamps encode the year in seven bits counting from 1980, so the
+   representable range is 1980..2107 in local time. Inputs outside it cannot
+   be stored and are rejected, the same validation fastfat applies and Windows
+   exFAT shows in black-box runs (ERROR_INVALID_PARAMETER). */
+static BOOLEAN
+ExFatTimeRepresentable(
+    PLARGE_INTEGER SystemTime)
+{
+    LARGE_INTEGER LocalTime;
+    TIME_FIELDS Fields;
+
+    ExSystemTimeToLocalTime(SystemTime, &LocalTime);
+    RtlTimeToTimeFields(&LocalTime, &Fields);
+    return Fields.Year >= 1980 && Fields.Year <= 2107;
+}
+
+/* Zero means the timestamp is left alone, and -1 is the documented marker
+   suppressing the update; neither is a value to store. Anything else must be
+   representable on disk. */
+static NTSTATUS
+ExFatValidateTimeInput(
+    PLARGE_INTEGER SystemTime)
+{
+    if (SystemTime->QuadPart == 0 || SystemTime->QuadPart == -1)
+        return STATUS_SUCCESS;
+    if (!ExFatTimeRepresentable(SystemTime))
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 ExFatSetBasicInformation(
     PEXFAT_FCB Fcb,
@@ -252,6 +282,23 @@ ExFatSetBasicInformation(
     FILINFO FatInformation;
     BYTE Attributes = 0;
     FRESULT Result = FR_OK;
+    NTSTATUS Status;
+    BOOLEAN WriteValid, CreationValid;
+
+    /* Validate everything before touching the file: a bad timestamp rejects
+       the whole request rather than applying the rest, as on Windows. */
+    Status = ExFatValidateTimeInput(&Information->CreationTime);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ExFatValidateTimeInput(&Information->LastAccessTime);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ExFatValidateTimeInput(&Information->LastWriteTime);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    WriteValid = Information->LastWriteTime.QuadPart > 0;
+    CreationValid = Information->CreationTime.QuadPart > 0;
 
     RtlZeroMemory(&FatInformation, sizeof(FatInformation));
     ExFatAcquireFatFs(Fcb->Vcb);
@@ -260,12 +307,18 @@ ExFatSetBasicInformation(
         Attributes = ExFatNtAttributesToFat(Information->FileAttributes);
         Result = f_chmod(Fcb->FatPath, Attributes, AM_RDO | AM_HID | AM_SYS | AM_ARC);
     }
-    if (Result == FR_OK && Information->LastWriteTime.QuadPart)
+    /* f_utime writes the modification and creation fields independently of
+       each other, so each is converted on its own and either alone is enough
+       to call it. The access date has no channel through this fatfs yet. */
+    if (Result == FR_OK && (WriteValid || CreationValid))
     {
-        ExFatSystemTimeToFatTime(&Information->LastWriteTime,
-                                 &FatInformation.fdate,
-                                 &FatInformation.ftime);
-        if (Information->CreationTime.QuadPart)
+        if (WriteValid)
+        {
+            ExFatSystemTimeToFatTime(&Information->LastWriteTime,
+                                     &FatInformation.fdate,
+                                     &FatInformation.ftime);
+        }
+        if (CreationValid)
         {
             ExFatSystemTimeToFatTime(&Information->CreationTime,
                                      &FatInformation.crdate,
@@ -279,22 +332,30 @@ ExFatSetBasicInformation(
     {
         if (Information->FileAttributes)
         {
-            /* Mirror what f_chmod actually wrote, through the shared mapping. */
+            /* Mirror what f_chmod actually wrote, through the shared mapping.
+               TEMPORARY never reaches the disk — Windows keeps it in memory
+               only — so it rides along in the FCB and the directory index. */
             Fcb->FileAttributes =
                 ExFatFatAttributesToNt(Attributes |
-                                       (Fcb->IsDirectory ? AM_DIR : 0));
+                                       (Fcb->IsDirectory ? AM_DIR : 0)) |
+                (Information->FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
         }
-        if (Information->CreationTime.QuadPart)
+        /* Cache exactly what was stored: validated creation and write times.
+           ChangeTime has no on-disk field in exFAT, so the input is never
+           adopted; access time keeps the previous in-memory behavior until it
+           can be persisted. Control values (0 and -1) store nothing. */
+        if (CreationValid)
             Fcb->CreationTime = Information->CreationTime;
-        if (Information->LastAccessTime.QuadPart)
+        if (Information->LastAccessTime.QuadPart > 0)
             Fcb->LastAccessTime = Information->LastAccessTime;
-        if (Information->LastWriteTime.QuadPart)
+        if (WriteValid)
             Fcb->LastWriteTime = Information->LastWriteTime;
-        if (Information->ChangeTime.QuadPart)
-            Fcb->ChangeTime = Information->ChangeTime;
     }
     return ExFatMapResult(Result);
 }
+
 
 static NTSTATUS
 ExFatSetEndOfFile(

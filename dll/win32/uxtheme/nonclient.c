@@ -47,6 +47,19 @@ ThemeWindowPoint(const WINDOWINFO *wi, POINT Point)
     return pt;
 }
 
+void
+ThemeScreenRectToWindow(const WINDOWINFO *wi, RECT *Rect)
+{
+    LONG Right = Rect->right;
+
+    OffsetRect(Rect, -wi->rcWindow.left, -wi->rcWindow.top);
+    if (wi->dwExStyle & WS_EX_LAYOUTRTL)
+    {
+        Rect->right = wi->rcWindow.right - wi->rcWindow.left - Rect->left;
+        Rect->left = wi->rcWindow.right - Right;
+    }
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
@@ -296,7 +309,7 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
 
     pcontext->hDC = GetDCEx(hWnd, hRgn, DCX_WINDOW | DCX_INTERSECTRGN | DCX_USESTYLE | DCX_KEEPCLIPRGN);
     ClientRect = pcontext->wi.rcClient;
-    OffsetRect(&ClientRect, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &ClientRect);
     /* A scrollbar control is drawn in its client area */
     if (!(pcontext->scrolltheme && !(pcontext->wi.dwStyle & (WS_HSCROLL | WS_VSCROLL))))
         ExcludeClipRect(pcontext->hDC, ClientRect.left, ClientRect.top, ClientRect.right, ClientRect.bottom);
@@ -850,6 +863,10 @@ BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
+    LONG ClientTop = wi->rcClient.top - wi->rcWindow.top;
+    ULONG_PTR ExtendTop = 0;
+    BOOL OwnCaption = !(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) && !(wi->dwStyle & WS_MINIMIZE) &&
+                      ClientTop <= (LONG)wi->cyWindowBorders;
 
     if (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
         !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
@@ -858,6 +875,12 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
     if ((wi->dwStyle & WS_CHILD) ||
         (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
+    if (OwnCaption)
+    {
+        ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
+        if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
+            return FALSE;
+    }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return FALSE;
@@ -866,7 +889,10 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         INT btnHeight = GetSystemMetrics(wi->dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION);
         ThemeCalculateCaptionButtonsPosEx((WINDOWINFO *)wi, hWnd, NULL, btnHeight);
     }
-    return !IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]);
+    if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
+        return FALSE;
+    return !OwnCaption ||
+           (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >= (LONGLONG)pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
 }
 
 static VOID
@@ -1412,7 +1438,7 @@ static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG i
         return;
 
     rc = sbi.rcScrollBar;
-    OffsetRect(&rc, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &rc);
     pwndData->ScrollBarPainted[nBar] = RectVisible(pcontext->hDC, &rc);
 }
 
@@ -1880,6 +1906,9 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
             InflateRect(&WindowRect, -2 * GetSystemMetrics(SM_CXBORDER),
                         -2 * GetSystemMetrics(SM_CYBORDER));
         }
+
+        if (wi.dwExStyle & WS_EX_LAYOUTRTL)
+            wi.dwExStyle ^= WS_EX_LEFTSCROLLBAR;
 
         if ((wi.dwStyle & WS_VSCROLL) && (wi.dwStyle & WS_HSCROLL) &&
             (WindowRect.bottom - WindowRect.top) > GetSystemMetrics(SM_CYHSCROLL))

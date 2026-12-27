@@ -733,6 +733,29 @@ VidSchDumpEngineDiagnostics(
     }
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+static BOOLEAN
+VidSchpPacketAbortedByReset(
+    _In_ PVIDSCH_DMA_PACKET Packet)
+{
+    PVIDSCH_ENGINE Engine = Packet->OwnerEngine;
+    PDXGKRNL_ADAPTER Adapter;
+    ULONG CompletedFence;
+    ULONG TerminalFence;
+    ULONG Node;
+
+    if (Engine == NULL || (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0)
+        return FALSE;
+    Adapter = Engine->Adapter;
+    Node = Engine->SchedulerOrdinal;
+    ASSERT(Adapter != NULL);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    TerminalFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
+    CompletedFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0);
+    return VidSchPolicyFenceAbortedByReset(Packet->SubmissionFenceId, CompletedFence, TerminalFence);
+}
+#endif
+
 /* Drains retirement records and finalizes each packet exactly once.  Returns
  * how many packets reached a terminal state. */
 static ULONG
@@ -793,6 +816,18 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
                 Faulted = TRUE;
                 FaultStatus =
                     VidSchpDeviceWorkFailStatus(Packet->Device);
+            }
+            if (!Faulted &&
+                Records[Index].Reason == Dxgmms2RetireCompleted &&
+                VidSchpPacketAbortedByReset(Packet))
+            {
+                Faulted = TRUE;
+                FaultStatus = STATUS_DEVICE_REMOVED;
+                if (Packet->Device != NULL &&
+                    DxgkDeviceSetDmaFaultExecutionState(Packet->Device))
+                {
+                    InterlockedExchange(&Packet->CancelFaultedDevicePackets, 1);
+                }
             }
             if (Faulted)
             {
@@ -1940,7 +1975,7 @@ VidSchCancelDevicePackets(
     ASSERT(Device != NULL);
     ASSERT(Device->Adapter == Adapter);
     ASSERT(!NT_SUCCESS(CompletionStatus));
-    ASSERT(VidSchpDeviceWorkMustFail(Device));
+    ASSERT(InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE);
     if (VidSchpAcquireCall(Adapter))
     {
         VidSchpCancelOwnerPacketsActive(Adapter, Device, CompletionStatus);
@@ -3763,6 +3798,29 @@ VidSchpValidateSubmitCommand(
     return Status;
 }
 
+/* The miniport validates a submission once, so a submission that is tried again keeps its validated data. */
+static VOID
+VidSchpReleaseValidatedPacket(
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _Inout_ PVOID *ValidatedPrivateData)
+{
+    ASSERT(*ValidatedPrivateData == NULL);
+    ASSERT(!Packet->HoldsContextReference);
+    *ValidatedPrivateData = Packet->OwnedDriverPrivateData;
+    Packet->OwnedDriverPrivateData = NULL;
+    Packet->DriverPrivateData = NULL;
+    Packet->DriverPrivateDataSize = 0;
+    VidSchpDereferencePacket(Packet);
+}
+
+VOID
+VidSchFreeValidatedPrivateData(
+    _In_opt_ PVOID ValidatedPrivateData)
+{
+    if (ValidatedPrivateData != NULL)
+        ExFreePoolWithTag(ValidatedPrivateData, TAG_VIDSCH);
+}
+
 /*
  * Queues a WDDM 2.0 GPU-virtual command. Context arrives with one transient
  * reference; ownership transfers to the packet only on STATUS_SUCCESS.
@@ -3778,7 +3836,8 @@ VidSchSubmitCommandVirtual(
     _In_ BOOLEAN NullRendering,
     _In_ BOOLEAN RedirectedPresent,
     _In_ ULONG NumPrimaries,
-    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries)
+    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries,
+    _Inout_ PVOID *ValidatedPrivateData)
 {
     PVIDSCH_CONTEXT Ctx;
     PVIDSCH_ENGINE Engine;
@@ -3792,6 +3851,7 @@ VidSchSubmitCommandVirtual(
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(ValidatedPrivateData != NULL);
 
     if (Adapter == NULL || Context == NULL || DmaBufferGpuVa == 0 || DmaBufferSize == 0 || (DriverPrivateDataSize != 0 && DriverPrivateData == NULL))
         return STATUS_INVALID_PARAMETER;
@@ -3868,7 +3928,16 @@ VidSchSubmitCommandVirtual(
         }
     }
 
-    if (KmdPrivateDataSize != 0)
+    Packet->UmdPrivateDataSize = DriverPrivateDataSize;
+    if (*ValidatedPrivateData != NULL)
+    {
+        ASSERT(KmdPrivateDataSize != 0);
+        Packet->OwnedDriverPrivateData = *ValidatedPrivateData;
+        *ValidatedPrivateData = NULL;
+        Packet->DriverPrivateData = Packet->OwnedDriverPrivateData;
+        Packet->DriverPrivateDataSize = KmdPrivateDataSize;
+    }
+    else if (KmdPrivateDataSize != 0)
     {
         Packet->OwnedDriverPrivateData = ExAllocatePoolWithTag(NonPagedPool, KmdPrivateDataSize, TAG_VIDSCH);
         if (Packet->OwnedDriverPrivateData == NULL)
@@ -3882,14 +3951,13 @@ VidSchSubmitCommandVirtual(
             RtlCopyMemory(Packet->OwnedDriverPrivateData, DriverPrivateData, DriverPrivateDataSize);
         Packet->DriverPrivateData = Packet->OwnedDriverPrivateData;
         Packet->DriverPrivateDataSize = KmdPrivateDataSize;
-    }
-    Packet->UmdPrivateDataSize = DriverPrivateDataSize;
-    Status = VidSchpValidateSubmitCommand(Adapter, Context, DmaBufferGpuVa, DmaBufferSize, Packet);
-    if (!NT_SUCCESS(Status))
-    {
-        VidSchpDereferencePacket(Packet);
-        VidSchpReleaseCall(Adapter);
-        return Status;
+        Status = VidSchpValidateSubmitCommand(Adapter, Context, DmaBufferGpuVa, DmaBufferSize, Packet);
+        if (!NT_SUCCESS(Status))
+        {
+            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseCall(Adapter);
+            return Status;
+        }
     }
 
     Packet->DmaBufferGpuVa = DmaBufferGpuVa;
@@ -3911,7 +3979,7 @@ VidSchSubmitCommandVirtual(
                                       DmaBufferGpuVa,
                                       &Pinned))
         {
-            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
             VidSchpReleaseCall(Adapter);
             return STATUS_INVALID_PARAMETER;
         }
@@ -3941,7 +4009,7 @@ VidSchSubmitCommandVirtual(
     Status = DxgkDeviceWorkCreate(Context->Device, FALSE, &Packet->DeviceWork);
     if (!NT_SUCCESS(Status))
     {
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -3952,7 +4020,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
@@ -3961,7 +4029,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
@@ -3972,7 +4040,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -3982,7 +4050,7 @@ VidSchSubmitCommandVirtual(
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -3993,18 +4061,18 @@ VidSchSubmitCommandVirtual(
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DELETE_PENDING;
     }
-    Status = DxgkContextOrderAdmitPacket(Context, Packet);
+    Status = DxgkContextOrderAdmitPacket(Context, Packet, DxgkContextOrderRoomWork);
     if (!NT_SUCCESS(Status))
     {
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -4023,7 +4091,7 @@ VidSchSubmitCommandVirtual(
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkContextOrderAbortPacket(Packet, STATUS_DEVICE_BUSY);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
@@ -4045,7 +4113,7 @@ VidSchSubmitCommandVirtual(
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkContextOrderAbortPacket(Packet, Status);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         if (KickContext != NULL)
             DxgkDereferenceContext(KickContext);
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
@@ -4134,7 +4202,7 @@ VidSchSubmitCommandTrackedMeasured(
              TrackArgs->Device != TrackArgs->Context->Device))
             Status = STATUS_INVALID_HANDLE;
         else
-            Status = DxgkContextOrderCheckRoom(TrackArgs->Context);
+            Status = DxgkContextOrderCheckRoom(TrackArgs->Context, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         if (!NT_SUCCESS(Status))
         {
             VidSchpReleaseCall(Adapter);
@@ -4413,7 +4481,7 @@ VidSchSubmitCommandTrackedMeasured(
             return STATUS_DELETE_PENDING;
         }
         Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_CONTEXT_ADMIT);
-        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet);
+        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status) || Status == STATUS_RETRY, 0);
         if (!NT_SUCCESS(Status))
         {
