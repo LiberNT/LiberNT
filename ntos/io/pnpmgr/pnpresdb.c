@@ -168,6 +168,9 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             bLast = IopResDbLast(bStart, bLength);
             if (aStart > bLast || bStart > aLast)
                 return FALSE;
+            /* A window only forwards addresses, so it does not conflict with a plain resource already in the database */
+            if ((a->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE) && !(b->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE))
+                return FALSE;
             return !IopResDbWindowHolds(a, CM_RESOURCE_MEMORY_WINDOW_DECODE, aStart, aLast, aOwner, bStart, bLast, bOwner) &&
                    !IopResDbWindowHolds(b, CM_RESOURCE_MEMORY_WINDOW_DECODE, bStart, bLast, bOwner, aStart, aLast, aOwner);
         }
@@ -180,6 +183,9 @@ IopResDbConflict(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR a, _In_opt_ PDEVICE_NODE a
             aLast = IopResDbLast(aStart, a->u.Port.Length);
             bLast = IopResDbLast(bStart, b->u.Port.Length);
             if (aStart > bLast || bStart > aLast)
+                return FALSE;
+            /* A window only forwards addresses, so it does not conflict with a plain resource already in the database */
+            if ((a->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) && !(b->Flags & CM_RESOURCE_PORT_WINDOW_DECODE))
                 return FALSE;
             return !IopResDbWindowHolds(a, CM_RESOURCE_PORT_WINDOW_DECODE, aStart, aLast, aOwner, bStart, bLast, bOwner) &&
                    !IopResDbWindowHolds(b, CM_RESOURCE_PORT_WINDOW_DECODE, bStart, bLast, bOwner, aStart, aLast, aOwner);
