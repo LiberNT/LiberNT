@@ -8592,6 +8592,8 @@ static void NativeSetOutputOwned(IDXGIOutput *output, BOOL owned)
     if (set) set(output, owned);
 }
 
+#include "native_capture.h"
+
 class NativeSwapChain final : public IDXGISwapChain4, public IDwmOverlaySwapChain, public NativeAllocation
 {
 public:
@@ -8741,6 +8743,7 @@ public:
     HRESULT EnsureDCompSurface();
     HRESULT PublishDComp(NativeTexture2D *texture);
     void DestroyDCompSurface();
+    NativeCapture capture;
     bool exclusive = false;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID scanout_source = 0;
     NativeTexture2D *scanout[NATIVE_SCANOUT_BUFFERS] = {};
@@ -10882,6 +10885,7 @@ HRESULT NativeSwapChain::EnterExclusive(IDXGIOutput *output)
     scanout_source = open.VidPnSourceId;
     scanout_next = 0;
     exclusive = true;
+    capture.Start(device, open.AdapterLuid, scanout_source, texture_desc.Width, texture_desc.Height, desc.Flags);
     return S_OK;
 }
 
@@ -10889,6 +10893,7 @@ void NativeSwapChain::LeaveExclusive()
 {
     NativeLock guard(device);
     if (!exclusive) return;
+    capture.Stop();
     D3DKMT_SETVIDPNSOURCEOWNER owner = {};
     owner.hDevice = device->km_device;
     D3DKMTSetVidPnSourceOwner(&owner);
@@ -11306,7 +11311,11 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
      * output did not present a frame and must not advance buffer identities. */
     if (context.result != S_OK) return context.result;
     if (primary || exclusive ? !context.submitted : !context.composed) return E_FAIL;
-    if (exclusive) scanout_next = (scanout_next + 1) % ARRAYSIZE(scanout);
+    if (exclusive)
+    {
+        capture.Presented(source);
+        scanout_next = (scanout_next + 1) % ARRAYSIZE(scanout);
+    }
     if (!primary && !exclusive && sequence)
     {
         transport_valid = transport != NULL;
