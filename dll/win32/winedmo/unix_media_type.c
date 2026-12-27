@@ -33,6 +33,8 @@
 
 #ifdef HAVE_FFMPEG
 
+#include "../msmpeg2vdec/aac_config.h"
+
 WINE_DEFAULT_DEBUG_CHANNEL(dmo);
 
 #ifdef __LIBERNT__
@@ -144,11 +146,15 @@ static NTSTATUS wave_format_ex_from_codec_params( const AVCodecParameters *param
 static NTSTATUS heaac_wave_format_from_codec_params( const AVCodecParameters *params, HEAACWAVEINFO *format, UINT32 *format_size )
 {
     UINT32 capacity = *format_size;
+    struct aac_config config;
 
     *format_size = sizeof(*format) + params->extradata_size;
     if (*format_size > capacity) return STATUS_BUFFER_TOO_SMALL;
 
     wave_format_ex_init( params, &format->wfx, *format_size, WAVE_FORMAT_MPEG_HEAAC );
+    if (params->extradata_size > 0 && aac_read_config( params->extradata, params->extradata_size, &config )
+            && config.extension_rate == format->wfx.nSamplesPerSec)
+        format->wfx.nSamplesPerSec = config.core_rate;
     if (params->extradata_size && params->extradata) memcpy( format + 1, params->extradata, params->extradata_size );
     format->wPayloadType = 0;
     format->wAudioProfileLevelIndication = 0;
@@ -225,6 +231,31 @@ static GUID subtype_from_pixel_format( enum AVPixelFormat fmt )
     }
 }
 
+static GUID subtype_from_rgb_depth( int bits )
+{
+    switch (bits)
+    {
+    case 8: return MFVideoFormat_RGB8; /* TODO: pass on the palette, the pictures have no colours without it. */
+    case 16: return MFVideoFormat_RGB555;
+    case 24: return MFVideoFormat_RGB24;
+    case 32: return MFVideoFormat_RGB32;
+    default:
+        FIXME( "Unsupported uncompressed depth %d\n", bits );
+        return MFVideoFormat_Base;
+    }
+}
+
+/* FFmpeg's AVI demuxer marks uncompressed bottom-up pictures with this string at the end of the extradata. */
+static UINT32 bottom_up_marker_size( const AVCodecParameters *params )
+{
+    static const char marker[] = "BottomUp";
+
+    if (params->codec_id != AV_CODEC_ID_RAWVIDEO || params->codec_tag || !params->extradata) return 0;
+    if (params->extradata_size < (int)sizeof(marker)) return 0;
+    if (memcmp( params->extradata + params->extradata_size - sizeof(marker), marker, sizeof(marker) )) return 0;
+    return sizeof(marker);
+}
+
 static UINT video_format_tag_from_codec_id( enum AVCodecID id )
 {
     const struct AVCodecTag *table[] = {avformat_get_riff_video_tags(), avformat_get_mov_video_tags(), 0};
@@ -239,6 +270,8 @@ static void mf_video_format_init( const AVCodecParameters *params, MFVIDEOFORMAT
 
     if (params->codec_id == AV_CODEC_ID_RAWVIDEO && params->format != AV_PIX_FMT_NONE)
         format->guidFormat = subtype_from_pixel_format( params->format );
+    else if (params->codec_id == AV_CODEC_ID_RAWVIDEO && !params->codec_tag)
+        format->guidFormat = subtype_from_rgb_depth( params->bits_per_coded_sample );
     else
     {
         format->guidFormat = MFVideoFormat_Base;
@@ -250,6 +283,8 @@ static void mf_video_format_init( const AVCodecParameters *params, MFVIDEOFORMAT
         else if (params->codec_tag) format->guidFormat.Data1 = params->codec_tag;
         else format->guidFormat.Data1 = video_format_tag_from_codec_id( params->codec_id );
     }
+
+    if (bottom_up_marker_size( params )) format->videoInfo.VideoFlags |= MFVideoFlag_BottomUpLinearRep;
 
     format->videoInfo.dwWidth = (params->width + align) & ~align;
     format->videoInfo.dwHeight = (params->height + align) & ~align;
@@ -282,13 +317,13 @@ static void mf_video_format_init( const AVCodecParameters *params, MFVIDEOFORMAT
 static NTSTATUS video_format_from_codec_params( const AVCodecParameters *params, MFVIDEOFORMAT *format, UINT32 *format_size,
                                                 const AVRational *sar, const AVRational *fps, UINT32 align )
 {
-    UINT32 capacity = *format_size;
+    UINT32 extradata_size = params->extradata_size - bottom_up_marker_size( params ), capacity = *format_size;
 
-    *format_size = sizeof(*format) + params->extradata_size;
+    *format_size = sizeof(*format) + extradata_size;
     if (*format_size > capacity) return STATUS_BUFFER_TOO_SMALL;
 
     mf_video_format_init( params, format, *format_size, sar, fps, align );
-    if (params->extradata_size && params->extradata) memcpy( format + 1, params->extradata, params->extradata_size );
+    if (extradata_size && params->extradata) memcpy( format + 1, params->extradata, extradata_size );
 
     TRACE( "subtype %s (%s) %ux%u, FPS %s, aperture %s, PAR %s, videoFlags %#x.\n", debugstr_guid(&format->guidFormat),
            debugstr_fourcc(format->guidFormat.Data1), format->videoInfo.dwWidth, format->videoInfo.dwHeight,

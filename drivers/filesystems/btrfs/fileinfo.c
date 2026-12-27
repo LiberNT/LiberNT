@@ -259,7 +259,8 @@ BtrfsMarkDeletePending(
     _In_ PBTRFS_FCB Fcb,
     _In_ PBTRFS_CCB Ccb,
     _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Delete)
+    _In_ BOOLEAN Delete,
+    _In_ BOOLEAN IgnoreReadOnly)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
     UNICODE_STRING Name, Copy;
@@ -276,6 +277,7 @@ BtrfsMarkDeletePending(
     }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
+    if ((Fcb->Attributes & FILE_ATTRIBUTE_READONLY) && !IgnoreReadOnly) return STATUS_CANNOT_DELETE;
     if (Fcb->DeletePending)
     {
         FileObject->DeletePending = TRUE;
@@ -336,8 +338,8 @@ BtrfsSetBasicInformation(
     Status = BtrfsStartTransaction(Vcb);
     if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     if (NT_SUCCESS(Status) && Info->FileAttributes &&
-        ((Info->FileAttributes ^ Fcb->Attributes) & FILE_ATTRIBUTE_ARCHIVE))
-        Status = BtrfsWriteArchive(Fcb, BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_ARCHIVE));
+        ((Info->FileAttributes ^ Fcb->Attributes) & BTRFS_DOS_ATTRIBUTES))
+        Status = BtrfsWriteDosAttributes(Fcb, Info->FileAttributes);
     if (NT_SUCCESS(Status))
     {
         if (Info->CreationTime.QuadPart > 0) Item.CreateTime = BtrfsFromNtTime(Info->CreationTime);
@@ -355,8 +357,8 @@ BtrfsSetBasicInformation(
     {
         Fcb->InodeItem = Item;
         if (Info->FileAttributes)
-            Fcb->Attributes = (Fcb->Attributes & ~FILE_ATTRIBUTE_ARCHIVE) |
-                              (Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
+            Fcb->Attributes = (Fcb->Attributes & ~BTRFS_DOS_ATTRIBUTES) |
+                              (Info->FileAttributes & BTRFS_DOS_ATTRIBUTES);
         if (Info->LastWriteTime.QuadPart > 0) Fcb->Modified = FALSE;
     }
     return Status;
@@ -716,8 +718,8 @@ BtrfsRenameOrLink(
     Ccb->AllocatedName = Storage;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
-    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~FILE_ATTRIBUTE_ARCHIVE) |
-                      (Fcb->Attributes & FILE_ATTRIBUTE_ARCHIVE);
+    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~BTRFS_DOS_ATTRIBUTES) |
+                      (Fcb->Attributes & BTRFS_DOS_ATTRIBUTES);
     return STATUS_SUCCESS;
 }
 
@@ -824,21 +826,27 @@ BtrfsDispatchSetInformation(
             break;
 
         case FileDispositionInformation:
-            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile);
+            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile, FALSE);
             break;
 
         case FileDispositionInformationEx:
         {
             ULONG Flags = ((PFILE_DISPOSITION_INFORMATION_EX)Buffer)->Flags;
 
+            BOOLEAN Delete = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+            BOOLEAN IgnoreReadOnly = BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+
             if (Flags & FILE_DISPOSITION_ON_CLOSE)
             {
-                Ccb->DeleteOnClose = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+                /* Cleanup performs the delete, so retain the override on this
+                 * handle only and clear it when the request is cancelled. */
+                Ccb->DeleteOnClose = Delete;
+                Ccb->IgnoreReadOnlyOnClose = Delete && IgnoreReadOnly;
                 Status = STATUS_SUCCESS;
             }
             else
             {
-                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE));
+                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, Delete, IgnoreReadOnly);
             }
             break;
         }

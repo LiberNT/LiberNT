@@ -6,6 +6,7 @@ extern void func_ConditionalValues(void);
 extern void func_DistanceRegisters(void);
 extern void func_InputDeclarations(void);
 extern void func_Linker(void);
+extern void func_Loops(void);
 extern void func_MinimumPrecision(void);
 extern void func_ResourceArrays(void);
 extern void func_RootSignatures(void);
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "DistanceRegisters", func_DistanceRegisters },
     { "InputDeclarations", func_InputDeclarations },
     { "Linker", func_Linker },
+    { "Loops", func_Loops },
     { "MinimumPrecision", func_MinimumPrecision },
     { "ResourceArrays", func_ResourceArrays },
     { "RootSignatures", func_RootSignatures },

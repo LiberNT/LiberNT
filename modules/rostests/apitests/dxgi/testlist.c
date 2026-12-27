@@ -43,6 +43,7 @@ extern void func_copy_regions(void);
 extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
 extern void func_duplicated_outputs(void);
+extern void func_exclusive_frames(void);
 extern void func_render_only(void);
 extern void func_control_over_frame(void);
 extern void func_counters(void);
@@ -125,6 +126,7 @@ const struct test winetest_testlist[] =
     { "adapter_outputs", func_adapter_outputs },
     { "detached_output", func_detached_output },
     { "duplicated_outputs", func_duplicated_outputs },
+    { "exclusive_frames", func_exclusive_frames },
     { "render_only", func_render_only },
     { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },

@@ -861,6 +861,7 @@ typedef struct _DWM_DX_PUBLICATION
     ULONGLONG UpdateId;
     BOOL Retired;
     BOOL Retained;  /* DWM_DX_PUBLISH_RETAINED: released only by RELEASE */
+    BOOL Scanout;   /* DWM_DX_PUBLISH_SCANOUT: the display can read it after the compositor's GPU */
     BOOL Delivered; /* reported to the compositor by GETFRAME */
     BOOL Idle;      /* not read since: released as soon as it is superseded */
 } DWM_DX_PUBLICATION;
@@ -1025,7 +1026,10 @@ IntCompositionDrainDxPublications(_In_ PEPROCESS Compositor)
     for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)
     {
         DWM_DX_PUBLICATION *Publication = &g_DxPublications[Index];
-        if (Publication->ReadyEvent != NULL && Publication->Compositor == Compositor && Publication->Retired)
+        if (Publication->ReadyEvent == NULL || Publication->Compositor != Compositor || !Publication->Retired)
+            continue;
+        ASSERT(!Publication->Scanout || Publication->Retained);
+        if (!Publication->Scanout || Publication->Idle)
             IntCompositionCompleteDxPublication(Publication);
     }
 }
@@ -1167,7 +1171,12 @@ IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
     REDIRECT_ENTRY *Entry;
 
     ASSERT(Publication->Delivered);
-    if (Publication->Retired || Publication->SurfaceId >= g_RedirectHighWater)
+    if (Publication->Retired)
+    {
+        IntCompositionCompleteDxPublication(Publication);
+        return;
+    }
+    if (Publication->SurfaceId >= g_RedirectHighWater)
         return;
     Entry = &g_Redirects[Publication->SurfaceId];
     if (IntCompositionCurrentDxPublication(Entry) == Publication ||
@@ -1948,7 +1957,8 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
         ULONG Index;
 
         /* The compositor may still hold retained frames of this surface.
-         * GETFRAME releases them once its earlier reads are complete. */
+         * GETFRAME releases them once its earlier reads are complete, and
+         * the compositor those that the display may still show. */
         for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)
         {
             DWM_DX_PUBLICATION *Publication = &g_DxPublications[Index];
@@ -7570,6 +7580,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->Generation = Entry->Redirect.DxGeneration;
                 Publication->UpdateId = Request.UpdateId;
                 Publication->Retained = (Request.Flags & DWM_DX_PUBLISH_RETAINED) != 0;
+                Publication->Scanout = (Request.Flags & DWM_DX_PUBLISH_SCANOUT) != 0;
                 Publication->Delivered = FALSE;
                 Publication->Idle = FALSE;
                 Entry->Redirect.DxPublication = (ULONG)(Publication - g_DxPublications) + 1;

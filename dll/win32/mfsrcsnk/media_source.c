@@ -1840,7 +1840,10 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
             &stream_count, source->mime_type, &source->winedmo_demuxer)))
     {
         WARN("Failed to create demuxer, status %#lx\n", status);
-        hr = FAILED(source->read_result) ? source->read_result : HRESULT_FROM_NT(status);
+        if (FAILED(source->read_result))
+            hr = source->read_result;
+        else
+            hr = status == STATUS_UNSUCCESSFUL ? MF_E_INVALID_FILE_FORMAT : HRESULT_FROM_NT(status);
         goto done;
     }
 

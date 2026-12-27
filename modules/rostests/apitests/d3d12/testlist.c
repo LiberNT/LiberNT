@@ -50,6 +50,7 @@ extern void func_heapdesc(void);
 extern void func_heaps(void);
 extern void func_heaps_parallel(void);
 extern void func_interfaces(void);
+extern void func_legacy_barriers(void);
 extern void func_nulloutput(void);
 extern void func_packedyuv(void);
 extern void func_pipeline(void);
@@ -57,6 +58,7 @@ extern void func_pipelib(void);
 extern void func_placedres(void);
 extern void func_planar(void);
 extern void func_predication(void);
+extern void func_present_data(void);
 extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
@@ -165,6 +167,7 @@ const struct test winetest_testlist[] =
     { "heaps", func_heaps },
     { "heaps_parallel", func_heaps_parallel },
     { "interfaces", func_interfaces },
+    { "legacy_barriers", func_legacy_barriers },
     { "nulloutput", func_nulloutput },
     { "packedyuv", func_packedyuv },
     { "pipeline", func_pipeline },
@@ -172,6 +175,7 @@ const struct test winetest_testlist[] =
     { "placedres", func_placedres },
     { "planar", func_planar },
     { "predication", func_predication },
+    { "present_data", func_present_data },
     { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },

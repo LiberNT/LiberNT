@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_barriers.h"
 #include <winternl.h>
 #include <assert.h>
 #include <float.h>
@@ -669,6 +670,39 @@ UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *b
     return used;
 }
 
+void Native12CommandList::EnhancedResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers)
+{
+    D3D12DDIARG_BARRIER_0094 local[16];
+    D3D12DDIARG_BARRIER_0094 *converted = local;
+    const UINT64 bytes = static_cast<UINT64>(count) * sizeof(*converted);
+
+    if (count > ARRAYSIZE(local) && (static_cast<SIZE_T>(bytes) != bytes
+            || !(converted = static_cast<D3D12DDIARG_BARRIER_0094 *>(HeapAlloc(GetProcessHeap(), 0, static_cast<SIZE_T>(bytes))))))
+    {
+        Fail(E_OUTOFMEMORY);
+        return;
+    }
+    for (UINT i = 0; i < count; ++i)
+    {
+        ID3D12Resource *resource = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ? barriers[i].Transition.pResource
+                : barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ? barriers[i].UAV.pResource : NULL;
+        const Native12Resource *native = resource ? Native12UnwrapResource(resource) : NULL;
+        Native12BarrierTarget target = NATIVE12_BARRIER_TEXTURE;
+        D3D12DDI_HRESOURCE handle = {};
+
+        if (native)
+        {
+            handle = native->driver;
+            if (native->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) target = NATIVE12_BARRIER_BUFFER;
+            else if (native->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+                target = NATIVE12_BARRIER_SIMULTANEOUS_TEXTURE;
+        }
+        Native12EnhancedBarrier(&barriers[i], target, handle, &converted[i]);
+    }
+    table->pfnBarrier(driver, count, converted);
+    if (converted != local) HeapFree(GetProcessHeap(), 0, converted);
+}
+
 void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER);
@@ -688,6 +722,11 @@ void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3
         if (Refused(d3d12_runtime_check_barrier(&device->validation, type, &barriers[i], Native12ListResource(first).Get(),
                 Native12ListResource(second).Get())))
             return;
+    }
+    if (device->EnhancedBarriersSupported() && table->pfnBarrier)
+    {
+        EnhancedResourceBarrier(count, barriers);
+        return;
     }
     if (count > ARRAYSIZE(local) / NATIVE12_DDI_PER_BARRIER)
     {

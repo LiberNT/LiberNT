@@ -41,6 +41,7 @@ extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
+extern void func_CopyImage_DataFile(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
@@ -80,6 +81,7 @@ extern void func_DestroyWindow(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
 extern void func_DialogShellFont(void);
+extern void func_DialogOwnerDestroyed(void);
 extern void func_DpiHostingBehavior(void);
 extern void func_DM_REPOSITION(void);
 extern void func_Dpi(void);
@@ -160,6 +162,7 @@ extern void func_ListTextReply(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
+extern void func_LoadImage_SharedSize(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_LookupIconSize(void);
@@ -205,6 +208,7 @@ extern void func_NextDlgItem(void);
 extern void func_NonClientPaint(void);
 extern void func_NonClientUpdate(void);
 extern void func_OccludedPageSwitch(void);
+extern void func_OwnedWindowAttach(void);
 extern void func_OwnedZOrder(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
@@ -282,6 +286,7 @@ extern void func_UiStateDefault(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
+extern void func_UserHandleCount(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_VirtualKey(void);
 extern void func_WaitForInputIdle(void);
@@ -295,6 +300,7 @@ extern void func_WindowPlacementWorkArea(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_WindowProcCallbackFailure(void);
 extern void func_WindowProcRegisters(void);
+extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
@@ -339,6 +345,7 @@ const struct test winetest_testlist[] =
     { "ControlColorOtherThread", func_ControlColorOtherThread },
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
+    { "CopyImage_DataFile", func_CopyImage_DataFile },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },
@@ -378,6 +385,7 @@ const struct test winetest_testlist[] =
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
     { "DialogShellFont", func_DialogShellFont },
+    { "DialogOwnerDestroyed", func_DialogOwnerDestroyed },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
     { "DM_REPOSITION", func_DM_REPOSITION },
     { "Dpi", func_Dpi },
@@ -458,6 +466,7 @@ const struct test winetest_testlist[] =
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
     { "LoadImage", func_LoadImage },
+    { "LoadImage_SharedSize", func_LoadImage_SharedSize },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
     { "LookupIconSize", func_LookupIconSize },
@@ -503,6 +512,7 @@ const struct test winetest_testlist[] =
     { "NonClientPaint", func_NonClientPaint },
     { "NonClientUpdate", func_NonClientUpdate },
     { "OccludedPageSwitch", func_OccludedPageSwitch },
+    { "OwnedWindowAttach", func_OwnedWindowAttach },
     { "OwnedZOrder", func_OwnedZOrder },
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
@@ -580,6 +590,7 @@ const struct test winetest_testlist[] =
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },
     { "UpdateRegion", func_UpdateRegion },
+    { "UserHandleCount", func_UserHandleCount },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "VirtualKey", func_VirtualKey },
     { "WaitForInputIdle", func_WaitForInputIdle },
@@ -593,6 +604,7 @@ const struct test winetest_testlist[] =
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "WindowProcCallbackFailure", func_WindowProcCallbackFailure },
     { "WindowProcRegisters", func_WindowProcRegisters },
+    { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
     { "WndProc", func_WndProc },

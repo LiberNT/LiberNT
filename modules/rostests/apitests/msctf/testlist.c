@@ -18,6 +18,7 @@ extern void func_profilemgr(void);
 extern void func_profiles(void);
 extern void func_property(void);
 extern void func_range(void);
+extern void func_sinkthreads(void);
 extern void func_textedit(void);
 extern void func_threadfocus(void);
 extern void func_threadmgr(void);
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
     { "profiles", func_profiles },
     { "property", func_property },
     { "range", func_range },
+    { "sinkthreads", func_sinkthreads },
     { "textedit", func_textedit },
     { "threadfocus", func_threadfocus },
     { "threadmgr", func_threadmgr },

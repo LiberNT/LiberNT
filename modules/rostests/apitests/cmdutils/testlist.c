@@ -10,6 +10,8 @@ extern void func_choice_pipe_input(void);
 extern void func_choice_timeout_values(void);
 extern void func_clip(void);
 extern void func_comp(void);
+extern void func_dbgprint(void);
+extern void func_doskey(void);
 extern void func_comp_oem_case(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
@@ -18,6 +20,7 @@ extern void func_find(void);
 extern void func_find_pipe_input(void);
 extern void func_find_text_detection(void);
 extern void func_forfiles(void);
+extern void func_help(void);
 extern void func_forfiles_masks(void);
 extern void func_hostname(void);
 extern void func_hvpci(void);
@@ -27,6 +30,7 @@ extern void func_more_bom_only(void);
 extern void func_reg(void);
 extern void func_format(void);
 extern void func_replace(void);
+extern void func_retired(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_sort(void);
@@ -62,6 +66,8 @@ const struct test winetest_testlist[] =
     { "choice_timeout_values", func_choice_timeout_values },
     { "clip", func_clip },
     { "comp", func_comp },
+    { "dbgprint", func_dbgprint },
+    { "doskey", func_doskey },
     { "comp_oem_case", func_comp_oem_case },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
@@ -70,6 +76,7 @@ const struct test winetest_testlist[] =
     { "find_pipe_input", func_find_pipe_input },
     { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
+    { "help", func_help },
     { "forfiles_masks", func_forfiles_masks },
     { "hostname", func_hostname },
     { "hvpci", func_hvpci },
@@ -79,6 +86,7 @@ const struct test winetest_testlist[] =
     { "reg", func_reg },
     { "format", func_format },
     { "replace", func_replace },
+    { "retired", func_retired },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "sort", func_sort },

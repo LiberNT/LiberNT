@@ -35,6 +35,44 @@ add_executable(hal_acpi_ecam_offset t_acpi_ecam_offset.c ${CMAKE_CURRENT_BINARY_
 target_compile_options(hal_acpi_ecam_offset PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
 target_include_directories(hal_acpi_ecam_offset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME hal.acpi_ecam_offset COMMAND hal_acpi_ecam_offset)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
+    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement
+              IopDescribeFromRequirement IopAdvanceCandidate IopPickBootSetting IopWindowBeyondReach
+              IopChoicesBeyondReach IopSearchDownward IopSelectAlternativeList IopPickOneDescriptor
+              IopFixupResourceListWithRequirements)
+add_executable(io_pnp_boot_setting_allocation t_pnp_boot_setting_allocation.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h)
+target_compile_options(io_pnp_boot_setting_allocation PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(io_pnp_boot_setting_allocation PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME io.pnp_boot_setting_allocation COMMAND io_pnp_boot_setting_allocation)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
+    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement)
+add_executable(io_pnp_boot_setting_placement t_pnp_boot_setting_placement.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h)
+target_compile_options(io_pnp_boot_setting_placement PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(io_pnp_boot_setting_placement PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME io.pnp_boot_setting_placement COMMAND io_pnp_boot_setting_placement)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_resdb.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresdb.c
+    FUNCTIONS IopResClassFromType IopResDbIsAncestorOrSelf IopResDbLast IopResDbWindowHolds
+              IopResDbConflict IopResDbReserveList IopResDbReleaseOwnerClaim IopResDbRelease
+              IopResDbReserve IopResDbReserveBoot IopResDbInitialize
+              IopResDbCheck IopResDbCheckDescriptor IopResDbCheckBootDescriptor)
+add_executable(io_pnp_resdb_boot_setting t_pnp_resdb_boot_setting.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnp_resdb.h)
+target_compile_options(io_pnp_resdb_boot_setting PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(io_pnp_resdb_boot_setting PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME io.pnp_resdb_boot_setting COMMAND io_pnp_resdb_boot_setting)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/arm64/start.c
+    FUNCTIONS HalpArm64CpacrWithBaseFpSimd)
+add_executable(ke_arm64_cpacr_fp_simd t_arm64_cpacr_fp_simd.c
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h)
+target_compile_options(ke_arm64_cpacr_fp_simd PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_compile_definitions(ke_arm64_cpacr_fp_simd PRIVATE "LIBERNT_SOURCE_ROOT=\"${REACTOS_HOST_SOURCE_ROOT}\"")
+target_include_directories(ke_arm64_cpacr_fp_simd PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm64_cpacr_fp_simd COMMAND ke_arm64_cpacr_fp_simd)
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_network SOURCE t_kd_net_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.working_set_watch_query SOURCE t_working_set_watch_query.c COMPONENT ntoskrnl)
@@ -50,6 +88,12 @@ host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntosk
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/mm/nt/ntio.c FUNCTIONS MmAllocateContiguousNodeMemory)
+add_executable(mm_contiguous_irql t_mm_contiguous_irql.c ${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h)
+target_include_directories(mm_contiguous_irql PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(mm_contiguous_irql PRIVATE -std=gnu11 -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME mm.contiguous_irql COMMAND mm_contiguous_irql)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl)

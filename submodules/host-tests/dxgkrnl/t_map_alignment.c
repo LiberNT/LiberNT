@@ -8,6 +8,12 @@
 #include "drivers/directx/dxgkrnl/gpuva.c"
 #include <hostrt.h>
 
+VOID
+DxgkSyncDetachProcessFenceStorage(PDXGKRNL_PROCESS Process)
+{
+    HOST_CHECK(IsListEmpty(&Process->FenceStoragePageList));
+}
+
 #define LEVELS 4
 #define INDEX_BITS 9
 #define TABLES 64
@@ -80,6 +86,7 @@ Start(VOID)
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPinList);
+    InitializeListHead(&Process.FenceStoragePageList);
     InitializeListHead(&Process.GpuVaPageTableList);
     InitializeListHead(&Process.GpuVaChangedTableList);
     ExInitializeFastMutex(&Process.GpuVaLock);
@@ -142,7 +149,7 @@ Reserve(D3DGPU_VIRTUAL_ADDRESS Base, D3DGPU_VIRTUAL_ADDRESS Min, D3DGPU_VIRTUAL_
 static VOID
 TestFixedBase(VOID)
 {
-    const D3DGPU_VIRTUAL_ADDRESS Base = 0x100000000ULL;
+    const D3DGPU_VIRTUAL_ADDRESS Base = UNIT, Fixed = 0x100000000ULL;
     D3DGPU_VIRTUAL_ADDRESS First, Second, Address;
     PDXGKRNL_GPUVA_RANGE Range;
     static DECLSPEC_ALIGN(4096) UCHAR Fence[PAGE_SIZE];
@@ -150,14 +157,15 @@ TestFixedBase(VOID)
     Start();
     HOST_CHECK(Reserve(0, 0, 0, &First) == STATUS_SUCCESS && First == Base);
     HOST_CHECK(Reserve(0, 0, 0, &Second) == STATUS_SUCCESS && Second == Base + UNIT);
-    HOST_CHECK(Reserve(0, 0, 2 * UNIT, &Address) == STATUS_SUCCESS && Address == UNIT);
+    HOST_CHECK(Reserve(0, 0, 2 * UNIT, &Address) == STATUS_NO_MEMORY && Address == 0);
+    HOST_CHECK(Reserve(Fixed, 0, 0, &Address) == STATUS_SUCCESS && Address == Fixed);
     HOST_CHECK(Reserve(Base, 0, 0, &Address) == STATUS_CONFLICTING_ADDRESSES && Address == 0);
     HOST_CHECK(Process.GpuVaRangeCount == 3 && Process.GpuVaTotalReserved == 3 * UNIT && Process.GpuVaTotalMapped == 0);
     HOST_CHECK(DxgkGpuVaFree(&Process, First, UNIT) == STATUS_SUCCESS);
     HOST_CHECK(Reserve(Base, UNIT, 2 * UNIT, &Address) == STATUS_SUCCESS && Address == Base);
     HOST_CHECK(DxgkGpuVaFree(&Process, Second, UNIT) == STATUS_SUCCESS);
     HOST_CHECK(DxgkGpuVaFree(&Process, Base, UNIT) == STATUS_SUCCESS);
-    HOST_CHECK(DxgkGpuVaFree(&Process, UNIT, UNIT) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkGpuVaFree(&Process, Fixed, UNIT) == STATUS_SUCCESS);
     HOST_CHECK(Process.GpuVaRangeCount == 0 && Process.GpuVaTotalReserved == 0);
 
     HOST_CHECK(DxgkGpuVaMapFencePage(&Adapter, &Process, Fence, &First) == STATUS_SUCCESS && First == Base);

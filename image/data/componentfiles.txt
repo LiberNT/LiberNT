@@ -103,6 +103,7 @@ windows/inf/wdmaudio.inf
 windows/inf/winusb.inf
 windows/inf/wmiacpi.inf
 windows/inf/wpdmtp.inf
+windows/inf/xinputhid.inf
 windows/microsoft.net/framework/v2.0.50727/fusion.dll
 windows/microsoft.net/framework/v4.0.30319/fusion.dll
 windows/microsoft.net/framework64/v2.0.50727/fusion.dll
@@ -471,6 +472,7 @@ windows/system32/drivers/winusb.sys
 windows/system32/drivers/wmiacpi.sys
 windows/system32/drivers/wmilib.sys
 windows/system32/drivers/wpprecorder.sys
+windows/system32/drivers/xinputhid.sys
 windows/system32/drvstore.dll
 windows/system32/dsdmo.dll
 windows/system32/dsound.dll
@@ -950,7 +952,6 @@ windows/system32/wbem/mofcomp.exe
 windows/system32/wbem/mofd.dll
 windows/system32/wbem/wbemdisp.dll
 windows/system32/wbem/wbemprox.dll
-windows/system32/wbem/wmic.exe
 windows/system32/wbem/wmisvc.dll
 windows/system32/wbem/wmiutils.dll
 windows/system32/wdmaud.drv
