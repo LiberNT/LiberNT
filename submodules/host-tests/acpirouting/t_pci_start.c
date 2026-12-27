@@ -28,8 +28,9 @@ static PCI_COMMON_CONFIG Config;
 static ULONG Waited, Written, Firmware, Early, Slept, NotReady, SavedMessages, RestoredMessages;
 static BOOLEAN Dark, Held, WentCold;
 static BOOLEAN Delayed, PowerPending;
+static BOOLEAN FailLinkWrite;
 static USHORT PendingControl;
-static ULONG Transitions;
+static ULONG Transitions, LinkWrites;
 
 /* The bridge above the function */
 #define PORT_BUS 7
@@ -82,6 +83,14 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     HOST_CHECK(Bus != PORT_BUS);
     if (PowerPending)
         ++Early;
+    if (Offset == EXPRESS_LINK)
+    {
+        HOST_CHECK(Length == sizeof(USHORT));
+        HOST_CHECK(Held);
+        ++LinkWrites;
+        if (FailLinkWrite)
+            return 0;
+    }
     if (Offset == PMCSR)
     {
         HOST_CHECK(Length == sizeof(USHORT));
@@ -449,6 +458,60 @@ Run(PBUS_DEVICE Device, UCHAR Header)
 }
 
 static VOID
+TestLinkAtStart(USHORT Power, USHORT Expected)
+{
+    BUS_DEVICE Device;
+    PPCI_EXPRESS_CAPABILITY Express = (PPCI_EXPRESS_CAPABILITY)((PUCHAR)&Config + EXPRESS);
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    Express->LinkCapabilities.ActiveStatePMSupport = L0sAndL1EntrySupport;
+    Express->LinkCapabilities.ClockPowerManagement = 1;
+    Express->LinkStatus.AsUSHORT = 0x3011;
+    *Register(PMCSR) = Power;
+    LinkWrites = 0;
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+    KeReleaseMutex(&Device.Lock, FALSE);
+    HOST_CHECK(!Early && !Device.Idle.Saved && !Device.Idle.Slept);
+    HOST_CHECK(*Register(PMCSR) == (Power & ~PMCSR_STATE));
+    HOST_CHECK(Express->LinkControl.AsUSHORT == Expected);
+    HOST_CHECK(Express->LinkStatus.AsUSHORT == 0x3011);
+    HOST_CHECK(!LinkWrites);
+}
+
+static VOID
+TestLinkPower(BOOLEAN Native, USHORT Link)
+{
+    BUS_DEVICE Device;
+    PPCI_EXPRESS_CAPABILITY Express = (PPCI_EXPRESS_CAPABILITY)((PUCHAR)&Config + EXPRESS);
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    Device.NativeExpress = Native;
+    Express->LinkCapabilities.ActiveStatePMSupport = L0sAndL1EntrySupport;
+    Express->LinkCapabilities.ClockPowerManagement = 1;
+    Express->LinkControl.AsUSHORT = Link;
+    Express->LinkStatus.AsUSHORT = 0x3011;
+    *Register(PMCSR) = Native ? 0 : PMCSR_NO_SOFT_RESET;
+    LinkWrites = 0;
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(Device.Idle.Saved && (*Register(PMCSR) & PMCSR_STATE) == 3 && !LinkWrites);
+    if (Native)
+    {
+        FailLinkWrite = TRUE;
+        HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_DEVICE_CONFIGURATION_ERROR);
+        FailLinkWrite = FALSE;
+        HOST_CHECK(!Held && Device.Idle.Saved && !*Register(PMCSR) && !*Register(EXPRESS_LINK));
+    }
+    else
+        Express->LinkControl.AsUSHORT = 0x0040;
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(!Held && !Device.Idle.Saved && !Early && RestoredMessages == 1);
+    HOST_CHECK(Express->LinkControl.AsUSHORT == (Native ? Link : 0x0040));
+    HOST_CHECK(Express->LinkStatus.AsUSHORT == 0x3011);
+    HOST_CHECK(Native || !LinkWrites);
+}
+
+static VOID
 TestImmediateRestart(BOOLEAN FirmwareNode)
 {
     BUS_DEVICE Device;
@@ -653,9 +716,12 @@ TestPayload(VOID)
     AddExpress(&Config, 5, PAYLOAD(1));
     LbpMatchPayload(&Device);
     HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(2));
-    HOST_CHECK(LbpMoveControls(&Device, FALSE));
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    LbpSaveFunction(&Device);
+    HOST_CHECK(Device.Idle.Saved);
     *Register(EXPRESS_CONTROL) = 0;
     HOST_CHECK(LbpMoveControls(&Device, TRUE));
+    KeReleaseMutex(&Device.Lock, FALSE);
     HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(2));
 
     for (Above = 0; Above <= 5; ++Above)
@@ -774,6 +840,12 @@ main(void)
     Wake(PCI_DEVICE_TYPE, 0, PowerDeviceD3);
     Wake(PCI_DEVICE_TYPE, 3, PowerDeviceD3);
     Wake(PCI_BRIDGE_TYPE, 3, PowerDeviceUnspecified);
+    TestLinkAtStart(0, 0x0143);
+    TestLinkAtStart(3 | PMCSR_NO_SOFT_RESET, 0x0143);
+    TestLinkAtStart(3 | PMCSR_PME_STATUS, 0);
+    TestLinkPower(FALSE, 0x0143);
+    TestLinkPower(TRUE, 0x0143);
+    TestLinkPower(TRUE, 0);
     TestImmediateRestart(FALSE);
     TestImmediateRestart(TRUE);
 

@@ -91,6 +91,8 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     ULONG I;
 
     C_ASSERT(RTL_NUMBER_OF(Offsets) == RTL_NUMBER_OF(Idle->Controls));
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(!Restore || Idle->Saved);
     if (!Restore && !LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Idle->Express))
         Idle->Express = 0;
     if (!Idle->Express)
@@ -99,8 +101,12 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     if (!LbpConfig(Device, Idle->Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
         return FALSE;
     for (I = 0; I < RTL_NUMBER_OF(Offsets) - (Kind.CapabilityVersion < 2); ++I)
+    {
+        if (Offsets[I] == FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl) && !Device->NativeExpress)
+            continue;
         if (!LbpConfig(Device, Idle->Express + Offsets[I], &Idle->Controls[I], sizeof(USHORT), Restore))
             return FALSE;
+    }
     return TRUE;
 }
 

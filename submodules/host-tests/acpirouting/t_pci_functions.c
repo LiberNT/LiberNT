@@ -15,6 +15,7 @@
 #define FUNCTIONS 3
 #define EXPRESS 0x80
 #define PM 0x50
+#define PMCSR_OFFSET (PM + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR))
 #define REG(Field) FIELD_OFFSET(PCI_COMMON_CONFIG, Field)
 #define EXPRESS_REG(Field) (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, Field))
 #define COMMAND (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER)
@@ -25,7 +26,7 @@ static BUS_DEVICE Bus, Port, Devices[FUNCTIONS];
 static UCHAR Space[FUNCTIONS][256];
 static UCHAR Rom[ROM_SIZE];
 static ULONG Resets, Waited, Completions, Saves, Restores, FailAt, Failures;
-static ULONG CommandStops, PoweredDown;
+static ULONG CommandStops, PoweredDown, LinkWrites;
 static BOOLEAN FailWrite;
 static NTSTATUS Completed;
 
@@ -82,9 +83,19 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     }
     if (Offset == REG(Command) && *(PUSHORT)Data == PCI_DISABLE_LEVEL_INTERRUPT)
         ++CommandStops;
-    if (Offset == PM + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR) && (*(PUSHORT)Data & 3) == 3)
+    if (Offset == EXPRESS_REG(LinkControl))
     {
-        if (WORD(I, REG(Command)) == PCI_DISABLE_LEVEL_INTERRUPT)
+        HOST_CHECK(Size == sizeof(USHORT));
+        HOST_CHECK(Device->Lock.OwnerThread == KeGetCurrentThread());
+        ++LinkWrites;
+    }
+    if (Offset == PMCSR_OFFSET)
+    {
+        PCI_PMCSR State = ((PPCI_PM_CAPABILITY)&Space[I][PM])->PMCSR.ControlStatus;
+
+        if (State.PowerState == 3 && !State.NoSoftReset && !(*(PUSHORT)Data & 3))
+            WORD(I, EXPRESS_REG(LinkControl)) = 0;
+        if ((*(PUSHORT)Data & 3) == 3 && WORD(I, REG(Command)) == PCI_DISABLE_LEVEL_INTERRUPT)
             ++PoweredDown;
     }
     if (Offset == EXPRESS_REG(DeviceControl) && (*(PUSHORT)Data & 0x8000))
@@ -178,7 +189,7 @@ Prepare(VOID)
     memset(&Port, 0, sizeof(Port));
     memset(Devices, 0, sizeof(Devices));
     memset(Space, 0, sizeof(Space));
-    CommandStops = PoweredDown = 0;
+    CommandStops = PoweredDown = LinkWrites = 0;
     FailWrite = FALSE;
     Resets = Waited = Completions = Saves = Restores = Failures = 0;
     Bus.Fdo = Bus.Pci = Port.Pci = TRUE;
@@ -348,6 +359,7 @@ TestReset(VOID)
 static VOID
 TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
 {
+    PPCI_EXPRESS_CAPABILITY Express = (PPCI_EXPRESS_CAPABILITY)&Space[0][EXPRESS];
     FUNCTION_LEVEL_DEVICE_RESET_PARAMETERS Parameters = {0};
     DEVICE_RESET_INTERFACE_STANDARD Interface;
     UCHAR Before[256];
@@ -356,6 +368,12 @@ TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
     Prepare();
     Devices[0].Started = Started;
     Devices[0].NativeExpress = Native;
+    if (!Native)
+        ((PPCI_PM_CAPABILITY)&Space[0][PM])->PMCSR.ControlStatus.NoSoftReset = 1;
+    Express->LinkCapabilities.ActiveStatePMSupport = L0sAndL1EntrySupport;
+    Express->LinkCapabilities.ClockPowerManagement = 1;
+    Express->LinkControl.AsUSHORT = 0x0143;
+    Express->LinkStatus.AsUSHORT = 0x3011;
     if (!Flr)
         LONGWORD(0, EXPRESS_REG(DeviceCapabilities)) = 0;
     if (!Power)
@@ -371,13 +389,16 @@ TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
     HOST_CHECK(CommandStops == 1 && Saves == 1 && Restores == 1);
     HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
     HOST_CHECK(Devices[0].Started == Started);
+    HOST_CHECK(Native || !LinkWrites);
     CheckAwake(0, Before);
 
-    FailAt = !Power ? REG(Command) : Native && Flr ? EXPRESS_REG(DeviceControl) : PM + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    LinkWrites = 0;
+    FailAt = !Power ? REG(Command) : Native && Flr ? EXPRESS_REG(DeviceControl) : PMCSR_OFFSET;
     Failures = 1;
     FailWrite = TRUE;
     Status = Interface.DeviceReset(Interface.Context, FunctionLevelDeviceReset, 0, &Parameters);
     HOST_CHECK(!Failures && !NT_SUCCESS(Status) && Completions == 2 && Completed == Status);
+    HOST_CHECK(Native || !LinkWrites);
     HOST_CHECK(Resets == (Native && Flr) && PoweredDown == (Power && !(Native && Flr)));
     CheckAwake(0, Before);
 }
