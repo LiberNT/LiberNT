@@ -5117,7 +5117,7 @@ DxgkGpuVaMarkProcessTablesLost(
         if (Range->State != GpuVaStateMapped || Range->Binding == NULL)
             continue;
         Backing = Range->Binding->BackingAllocation;
-        if (Backing != NULL && (Backing->SystemMemory != NULL || Backing->Resident))
+        if (Backing != NULL && Backing->Resident)
             continue;
         (VOID)GpuVaRewriteSpanPtes(Adapter, Process, Range->GpuVirtualAddress, Range->SizeInBytes);
     }
