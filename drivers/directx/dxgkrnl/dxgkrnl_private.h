@@ -3464,7 +3464,7 @@ VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,

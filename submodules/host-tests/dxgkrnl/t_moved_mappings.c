@@ -14,16 +14,30 @@ static DECLSPEC_ALIGN(4096) UCHAR Video[SIZE], System[SIZE];
 static PDXGKRNL_ADAPTER RefreshedAdapter;
 static PDXGKVMM_ALLOCATION RefreshedAllocation;
 static BOOLEAN ResidentAtRefresh, RefreshFlushed;
-static ULONG Refreshes;
+static ULONG Refreshes, FailedFlushes, Releases, ReleasesAtRefresh[2];
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush)
 {
+    if (Refreshes < RTL_NUMBER_OF(ReleasesAtRefresh))
+        ReleasesAtRefresh[Refreshes] = Releases;
     Refreshes++;
     RefreshedAdapter = Adapter;
     RefreshedAllocation = Allocation;
     ResidentAtRefresh = Allocation->Resident;
     RefreshFlushed = Flush;
+    if (FailedFlushes == 0)
+        return TRUE;
+    FailedFlushes--;
+    return FALSE;
+}
+
+static NTSTATUS NTAPI
+ReleasePlacement(DXGMMS2_VIDMM_HANDLE Handle, ULONG SegmentIndex, ULONGLONG OwnerCookie)
+{
+    HOST_CHECK(Handle == (DXGMMS2_VIDMM_HANDLE)Video && SegmentIndex == 0 && OwnerCookie != 0);
+    Releases++;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -110,6 +124,9 @@ Setup(PDXGKVMM_ALLOCATION Allocation)
     Segment.CpuBase = Video;
     Adapter->Segments = &Segment;
     Adapter->SegmentCount = 1;
+    Adapter->Mms2VidMmInterface.VidMmHandle = (DXGMMS2_VIDMM_HANDLE)Video;
+    Adapter->Mms2VidMmInterface.ReleasePlacement = ReleasePlacement;
+    Adapter->Mms2VidMmValid = 1;
     Process.Adapter = Adapter;
     Device.Adapter = Adapter;
     Device.ProcessRecord = &Process;
@@ -125,11 +142,21 @@ Setup(PDXGKVMM_ALLOCATION Allocation)
     DxgkpVidMmInsertSegmentEntryLocked(&Segment, Allocation);
     ExReleaseFastMutex(&Segment.Lock);
     Refreshes = 0;
+    FailedFlushes = 0;
+    Releases = 0;
+    RtlZeroMemory(ReleasesAtRefresh, sizeof(ReleasesAtRefresh));
     ResidentAtRefresh = TRUE;
     RefreshFlushed = FALSE;
     RefreshedAdapter = NULL;
     RefreshedAllocation = NULL;
     return Adapter;
+}
+
+static VOID
+CheckReleasedLast(PCSTR Case)
+{
+    HOST_CHECK_MSG(ReleasesAtRefresh[0] == 0, "%s: the mappings were rewritten before the video memory was given back", Case);
+    HOST_CHECK_MSG(Releases == 1, "%s: the video memory was given back %lu time(s), expected once", Case, Releases);
 }
 
 static VOID
@@ -166,8 +193,25 @@ Evicted(VOID)
     HOST_CHECK_MSG(System[0] == 0xA5 && System[SIZE - 1] == 0xA5, "evict: the contents reached system memory");
     HOST_CHECK_MSG(Refreshes == 1, "evict: the mappings were rewritten %lu time(s), expected once", Refreshes);
     HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "evict: the mappings of this allocation on its adapter were rewritten");
-    HOST_CHECK_MSG(!ResidentAtRefresh, "evict: the mappings were rewritten after the placement was released");
+    HOST_CHECK_MSG(!ResidentAtRefresh, "evict: the mappings were rewritten for system memory");
+    CheckReleasedLast("evict");
     HOST_CHECK_MSG(RefreshFlushed, "evict: the rewritten page tables are flushed outside a miniport transaction");
+    ExFreePool(Adapter);
+}
+
+static VOID
+EvictedWithFailedFlush(VOID)
+{
+    DXGKVMM_ALLOCATION Allocation;
+    PDXGKRNL_ADAPTER Adapter = Setup(&Allocation);
+    NTSTATUS Status;
+
+    FailedFlushes = 1;
+    Status = DxgkpVidMmEvictOwned(&Allocation);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "evict, failed flush: 0x%08lx", Status);
+    HOST_CHECK_MSG(!Allocation.Resident, "evict, failed flush: the allocation left video memory");
+    CheckReleasedLast("evict, failed flush");
+    HOST_CHECK_MSG(Refreshes == 2 && ReleasesAtRefresh[1] == 1, "evict, failed flush: the flush was repeated once there was free video memory");
     ExFreePool(Adapter);
 }
 
@@ -219,7 +263,8 @@ EvictedByRequest(VOID)
     HOST_CHECK_MSG(System[0] == 0xA5 && System[SIZE - 1] == 0xA5, "evict request: the contents reached system memory");
     HOST_CHECK_MSG(Refreshes == 1, "evict request: the mappings were rewritten %lu time(s), expected once", Refreshes);
     HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "evict request: the mappings of this allocation on its adapter were rewritten");
-    HOST_CHECK_MSG(!ResidentAtRefresh, "evict request: the mappings were rewritten after the placement was released");
+    HOST_CHECK_MSG(!ResidentAtRefresh, "evict request: the mappings were rewritten for system memory");
+    CheckReleasedLast("evict request");
     HOST_CHECK_MSG(RefreshFlushed, "evict request: the rewritten page tables are flushed outside a miniport transaction");
     ExFreePool(Adapter);
 }
@@ -249,7 +294,8 @@ ResidencyUndone(BOOLEAN PlacementOwned)
     if (PlacementOwned)
     {
         HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "refused residency: the mappings of this allocation on its adapter were rewritten");
-        HOST_CHECK_MSG(!ResidentAtRefresh, "refused residency: the mappings were rewritten after the placement was released");
+        HOST_CHECK_MSG(!ResidentAtRefresh, "refused residency: the mappings were rewritten for system memory");
+        CheckReleasedLast("refused residency");
         HOST_CHECK_MSG(RefreshFlushed, "refused residency: the rewritten page tables are flushed outside a miniport transaction");
     }
     ExFreePool(Adapter);
@@ -259,6 +305,7 @@ int main(void)
 {
     MadeResident();
     Evicted();
+    EvictedWithFailedFlush();
     MadeResidentInTransaction();
     EvictedByRequest();
     ResidencyUndone(TRUE);

@@ -928,13 +928,14 @@ DxgkMarkAdapterProcessTablesLost(
 }
 #endif
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN Flush)
 {
     PDXGKRNL_PROCESS Previous = NULL;
+    BOOLEAN Flushed = TRUE;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
@@ -975,7 +976,7 @@ DxgkRefreshAllocationMappings(
         ExReleaseFastMutex(&DxgkProcessListLock);
         DxgkDereferenceProcessRecord(Previous);
         if (ProcessRecord == NULL)
-            return;
+            return Flushed;
 
         if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
         {
@@ -983,6 +984,7 @@ DxgkRefreshAllocationMappings(
 
             if (!NT_SUCCESS(Status))
             {
+                Flushed = FALSE;
                 DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
                         ProcessRecord, Allocation, Status);
             }
