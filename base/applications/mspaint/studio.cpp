@@ -217,8 +217,6 @@ void Studio::Refresh()
     Layout();
     if (Doc() && m_Tabs[m_Current]->Look.Fit)
         FitView();
-    if (m_Focus >= m_Controls.Count())
-        m_Focus = -1;
     m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
     m_Device->TitleChanged();
 }

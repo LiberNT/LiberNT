@@ -494,6 +494,22 @@ TestPaint(Studio &Window)
     Screen->Release();
 }
 
+static void
+TestFocus(Studio &Window)
+{
+    int Count = Window.Doc()->LayerCount();
+
+    Window.SetTool(Tool::Brush);
+    for (int i = 0; i < 9; i++)
+        Window.Key(KeyTab, 0);
+    Window.SetTool(Tool::Move);
+    Window.Key(KeyReturn, 0);
+    ok_int(Window.Doc()->LayerCount(), Count + 1);
+    Window.Command(CMD_UNDO);
+    Window.SetTool(Tool::Brush);
+    Window.Key(KeyEscape, 0);
+}
+
 START_TEST(studio)
 {
     FakeDevice Screen;
@@ -511,6 +527,7 @@ START_TEST(studio)
     TestMoreTools(Window);
     TestTransform(Window);
     TestEffects(Window);
+    TestFocus(Window);
     TestPaint(Window);
     TestStudioLowMemory();
 }

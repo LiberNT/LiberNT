@@ -266,7 +266,10 @@ void Studio::Layout()
 {
     wchar_t text[160], format[64];
     int left, right, top, panel, width, row;
+    Control focus = { Part::None, 0, { 0, 0, 0, 0 } };
 
+    if (m_Focus >= 0 && m_Focus < m_Controls.Count())
+        focus = m_Controls[m_Focus];
     m_Controls.Clear();
     m_ToolBox = MakeBox(0, S(46), S(ToolWidth), m_Height);
     m_PanelBox = MakeBox(m_Width - S(PanelWidth), S(46), m_Width, m_Height);
@@ -345,6 +348,12 @@ void Studio::Layout()
                 AddControl(Part::LayerInfo, i, Intersect(MakeBox(panel + S((float)text), row + S(29), panel + S(236),
                                                                  row + S(50)), m_RowsBox));
         }
+    }
+    m_Focus = -1;
+    for (int i = 0; focus.Id != Part::None && i < m_Controls.Count(); i++)
+    {
+        if (m_Controls[i].Id == focus.Id && m_Controls[i].Index == focus.Index)
+            m_Focus = i;
     }
 }
 
