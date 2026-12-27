@@ -58,6 +58,34 @@ WindowPixel(HWND Window, int X, int Y)
 }
 
 static void
+CheckBar(HWND Main, HMENU Bar)
+{
+    HDC Dc = GetWindowDC(Main);
+    RECT Window, Item;
+
+    GetWindowRect(Main, &Window);
+    for (int i = 0; i < GetMenuItemCount(Bar); i++)
+    {
+        int Low = 255, High = 0;
+        ok(GetMenuItemRect(Main, Bar, i, &Item), "No menu item %d\n", i);
+        ok(Item.right - Item.left >= 20 && Item.right - Item.left <= 120, "Menu item %d is %ld wide\n", i,
+           Item.right - Item.left);
+        for (int y = Item.top + 2; y < Item.bottom - 2; y++)
+        {
+            for (int x = Item.left; x < Item.right; x++)
+            {
+                COLORREF Color = GetPixel(Dc, x - Window.left, y - Window.top);
+                int Level = (GetRValue(Color) * 54 + GetGValue(Color) * 183 + GetBValue(Color) * 19) >> 8;
+                Low = Min(Low, Level);
+                High = Max(High, Level);
+            }
+        }
+        ok(High - Low >= 120, "Menu item %d cannot be read, from %d to %d\n", i, Low, High);
+    }
+    ReleaseDC(Main, Dc);
+}
+
+static void
 TestFrame(HWND Main)
 {
     HMENU Bar = GetMenu(Main), Edit = GetSubMenu(Bar, 1);
@@ -84,6 +112,8 @@ TestFrame(HWND Main)
     ok_long((LONG)SendMessageW(Main, WM_NCHITTEST, 0, MAKELPARAM(Item.left + 4, Item.top + 4)), HTMENU);
     ok_long((LONG)SendMessageW(Main, WM_NCHITTEST, 0, MAKELPARAM((Window.left + Window.right) / 2, Item.top - 8)),
             HTCAPTION);
+
+    CheckBar(Main, Bar);
 
     SendMessageW(Main, WM_INITMENUPOPUP, (WPARAM)Edit, MAKELPARAM(1, FALSE));
     ok_hex(GetMenuState(Edit, CMD_UNDO, MF_BYCOMMAND) & MF_GRAYED, MF_GRAYED);
@@ -237,6 +267,44 @@ TestDialogs(HWND Main, DWORD Thread)
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
 }
 
+static void
+TestSystemColors(const WCHAR *Program, const WCHAR *Folder)
+{
+    WCHAR Copy[MAX_PATH], Command[MAX_PATH + 8];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD_PTR Result;
+    HWND Main = NULL;
+
+    StringCchPrintfW(Copy, _countof(Copy), L"%lspaintcopy.exe", Folder);
+    StringCchPrintfW(Command, _countof(Command), L"\"%ls\"", Copy);
+    ok(CopyFileW(Program, Copy, FALSE), "Cannot copy %ls: %lu\n", Program, GetLastError());
+    if (!CreateProcessW(Copy, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "Cannot start %ls: %lu\n", Copy, GetLastError());
+        DeleteFileW(Copy);
+        return;
+    }
+    ok_long(WaitForInputIdle(Process.hProcess, 10000), 0);
+    EnumThreadWindows(Process.dwThreadId, FindMain, (LPARAM)&Main);
+    ok(Main != NULL, "The copy shows no window\n");
+    if (Main)
+    {
+        UpdateWindow(Main);
+        CheckBar(Main, GetMenu(Main));
+        SendMessageTimeoutW(Main, WM_CLOSE, 0, 0, SMTO_NORMAL, 10000, &Result);
+    }
+    if (WaitForSingleObject(Process.hProcess, 10000) != WAIT_OBJECT_0)
+    {
+        ok(0, "The copy does not close\n");
+        TerminateProcess(Process.hProcess, 0);
+        WaitForSingleObject(Process.hProcess, INFINITE);
+    }
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    DeleteFileW(Copy);
+}
+
 START_TEST(launch)
 {
     WCHAR Folder[MAX_PATH], File[MAX_PATH], Program[MAX_PATH], Command[2 * MAX_PATH + 8];
@@ -309,4 +377,5 @@ START_TEST(launch)
     CloseHandle(Process.hProcess);
     DeleteFileW(File);
     delete Doc;
+    TestSystemColors(Program, Folder);
 }

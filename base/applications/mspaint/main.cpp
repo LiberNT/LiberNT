@@ -1237,7 +1237,7 @@ void Shell::RefreshCursor()
 
 void Shell::LoadTheme()
 {
-    COLORREF base, highlight = GetSysColor(COLOR_HIGHLIGHT);
+    COLORREF base, highlight = GetSysColor(COLOR_HIGHLIGHT), text = GetSysColor(COLOR_MENUTEXT);
     HBRUSH bar = m_BarBrush, edit = m_EditBrush;
     MENUINFO info;
     INT opacity;
@@ -1250,7 +1250,7 @@ void Shell::LoadTheme()
     ZeroMemory(&info, sizeof(info));
     info.cbSize = sizeof(info);
     info.fMask = MIM_BACKGROUND;
-    info.hbrBack = m_BarBrush;
+    info.hbrBack = LumaOf(FromColor(text)) >= LumaOf(FromColor(base)) + 120 ? m_BarBrush : NULL;
     SetMenuInfo(GetMenu(m_Window), &info);
     DrawMenuBar(m_Window);
     if (bar)
