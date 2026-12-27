@@ -2212,7 +2212,11 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
             if (!FDI_read_entries(CAB(fdi), cabhf, &fdici, &(cab->next->mii))) {
               WARN("FDIIsCabinet failed.\n");
               CAB(fdi)->close(cabhf);
+#ifdef __LIBERNT__
+              fdin.fdie = CAB(fdi)->perf->erfOper;
+#else
               fdin.fdie = FDIERROR_NOT_A_CABINET;
+#endif
               if (((*pfnfdin)(fdintNEXT_CABINET, &fdin))) return DECR_USERABORT;
               continue;
             }
