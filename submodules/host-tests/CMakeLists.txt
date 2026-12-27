@@ -656,6 +656,11 @@ if(BUILD_TESTING AND HOST_TEST_XINPUT)
     add_subdirectory(xinput)
 endif()
 
+# The metadata tests read files of an image build: configure with -DWINMD_FILE=<build>/media/winmetadata/winmd/windows.media.winmd
+if(BUILD_TESTING AND WINMD_FILE)
+    add_subdirectory(widl)
+endif()
+
 
 if(BUILD_TESTING AND HOST_TEST_BOOTDATA)
     add_subdirectory(bootdata)
