@@ -4065,7 +4065,7 @@ VidSchSubmitCommandVirtual(
         VidSchpReleaseCall(Adapter);
         return STATUS_DELETE_PENDING;
     }
-    Status = DxgkContextOrderAdmitPacket(Context, Packet);
+    Status = DxgkContextOrderAdmitPacket(Context, Packet, DxgkContextOrderRoomWork);
     if (!NT_SUCCESS(Status))
     {
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
@@ -4202,7 +4202,7 @@ VidSchSubmitCommandTrackedMeasured(
              TrackArgs->Device != TrackArgs->Context->Device))
             Status = STATUS_INVALID_HANDLE;
         else
-            Status = DxgkContextOrderCheckRoom(TrackArgs->Context);
+            Status = DxgkContextOrderCheckRoom(TrackArgs->Context, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         if (!NT_SUCCESS(Status))
         {
             VidSchpReleaseCall(Adapter);
@@ -4481,7 +4481,7 @@ VidSchSubmitCommandTrackedMeasured(
             return STATUS_DELETE_PENDING;
         }
         Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_CONTEXT_ADMIT);
-        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet);
+        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status) || Status == STATUS_RETRY, 0);
         if (!NT_SUCCESS(Status))
         {

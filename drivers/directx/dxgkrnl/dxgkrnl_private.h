@@ -565,6 +565,13 @@ DxgkDetachBootScreen(
 #define DXGK_PROCESS_MAX_INFLIGHT 512
 #define DXGK_PROCESS_MAX_QUEUED_BYTES (64 * 1024 * 1024)
 
+typedef enum _DXGK_CONTEXT_ORDER_ROOM
+{
+    DxgkContextOrderRoomSync,
+    DxgkContextOrderRoomWork,
+    DxgkContextOrderRoomPresent
+} DXGK_CONTEXT_ORDER_ROOM;
+
 #define DXGKP_PRESENT_RECT_COUNT DXGK_PRESENT_CORE_MAX_SUBRECTS
 
 /*
@@ -1910,6 +1917,7 @@ struct _DXGKRNL_CONTEXT
     volatile LONG               StreamWorkerQueued;
     LIST_ENTRY                  PageTableIdleEntry;
     volatile LONG               StreamWaitOperationCount;
+    volatile LONG               StreamFixedFenceCount;
     volatile LONG               StreamStopping;
     KEVENT                      StreamDrainedEvent;
     KEVENT                      StreamRoomEvent;
@@ -3021,6 +3029,7 @@ NTSTATUS
 DxgkYieldKmdTransactionForContextRoom(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
@@ -4970,6 +4979,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKRNL_DEVICE                 Device;
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
+    BOOLEAN                         QueuedPresent;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;

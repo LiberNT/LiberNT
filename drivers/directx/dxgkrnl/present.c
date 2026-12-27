@@ -5011,6 +5011,7 @@ DxgkpExecuteFullPresentMeasured(
             RtlZeroMemory(&PassTrack, sizeof(PassTrack));
             PassTrack.Device = Device;
             PassTrack.Context = Context;
+            PassTrack.QueuedPresent = TRUE;
             PassTrack.PresentBindingReferences = PresentBindingReferences;
             PassTrack.PresentBindingReferenceCount = PresentBindingReferenceCount;
             PassTrack.AllocationReferences = SubmissionAllocations;
@@ -5027,7 +5028,7 @@ RetryPassSubmit:
                         (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
                 }
                 Status = DxgkYieldKmdTransactionForContextRoom(
-                             Adapter, Context, BackpressureDeadline, &KmdTransaction);
+                             Adapter, Context, DxgkContextOrderRoomPresent, BackpressureDeadline, &KmdTransaction);
                 if (!NT_SUCCESS(Status))
                     goto PresentCleanup;
                 if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) !=
@@ -5233,6 +5234,7 @@ RetryPassSubmit:
         TrackArgs.Device = Device;
         TrackArgs.DeviceWork = Entry->DeviceWork;
         TrackArgs.Context = Context;
+        TrackArgs.QueuedPresent = TRUE;
         TrackArgs.SourceAllocation = Entry->SourceAllocation;
         TrackArgs.RefreshAllocation = TrackRefresh ? Entry->DestinationAllocation : NULL;
         TrackArgs.SourceOpenBindingReference = Entry->SourceOpenBindingReference;
@@ -5276,6 +5278,7 @@ RetryTrackedSubmit:
             Status = DxgkYieldKmdTransactionForContextRoom(
                          Adapter,
                          Context,
+                         DxgkContextOrderRoomPresent,
                          BackpressureDeadline,
                          &KmdTransaction);
             if (!NT_SUCCESS(Status))
@@ -7100,6 +7103,22 @@ DxgkpQueuePresent(
         KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &WaitTimeout, NULL);
     }
     Entry->PresentLimitReservationOwned = TRUE;
+
+    while (Entry->Context != NULL && Entry->Context->Mms2ContextStream != NULL)
+    {
+        Status = DxgkpCheckPresentAdmission(Adapter, Entry);
+        if (!NT_SUCCESS(Status))
+            goto RejectPresent;
+        if (Entry->DoNotWait)
+            Status = DxgkContextOrderCheckRoom(Entry->Context, DxgkContextOrderRoomWork);
+        else
+            Status = DxgkContextOrderWaitForRoom(Entry->Context, DxgkContextOrderRoomWork,
+                                                 KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL);
+        if (NT_SUCCESS(Status))
+            break;
+        if (Entry->DoNotWait || Status != STATUS_DEVICE_BUSY)
+            goto RejectPresent;
+    }
 
     if (DxgkpIsMmioFlip(Adapter, Entry))
     {
