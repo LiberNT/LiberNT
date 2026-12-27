@@ -68,6 +68,7 @@ extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
@@ -453,6 +454,7 @@ const struct test winetest_testlist[] =
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
