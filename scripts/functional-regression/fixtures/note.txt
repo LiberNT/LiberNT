@@ -1,0 +1,9 @@
+; PROJECT:     LiberNT functional regression tests
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Drive the Notepad save-dialog cancellation scenario
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+menu 0x104
+wait dialog
+enabled dialog/#2
+click dialog/#2
+gone dialog

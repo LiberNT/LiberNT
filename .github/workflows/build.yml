@@ -58,6 +58,7 @@ jobs:
     env:
       # A build to publish has a Release image of every architecture; amd64 has a job for each build type anyway
       BUILD_TYPE: ${{ (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign) && 'release' || matrix.build || 'debug' }}
+      FUNCTIONAL_REGRESSION: ${{ matrix.arch == 'amd64' && matrix.compiler == 'clang' && matrix.build == 'debug' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign && github.ref == 'refs/heads/master')) }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ (matrix.build == 'release' || (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
       CCACHE_SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign) }}
@@ -305,6 +306,39 @@ jobs:
 
     - name: Check build dependencies
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
+
+    - name: Build and check the sequential functional tests
+      if: env.FUNCTIONAL_REGRESSION == 'true'
+      run: |
+        sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix qemu-system-x86 seabios xorriso
+        CC=x86_64-w64-mingw32-gcc-posix bash scripts/functional-regression/build.sh
+        python3 -m unittest discover -s scripts/functional-regression
+
+    - name: Run each application in sequence in one desktop session
+      if: env.FUNCTIONAL_REGRESSION == 'true'
+      timeout-minutes: 35
+      env:
+        OUT: ${{ steps.configure.outputs.outdir }}
+      run: |
+        target="$RUNNER_TEMP/functional-regression"
+        accel=tcg
+        if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; fi
+        trap 'if [ -s "$target/summary.md" ]; then cat "$target/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi' EXIT
+        python3 scripts/functional-regression/run.py vm "$OUT/LiberNT.img" "$target" --wall 1800 --accel "$accel"
+
+    - name: Save functional regression logs
+      if: always() && env.FUNCTIONAL_REGRESSION == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: functional-regression-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/functional-regression/*.log
+          ${{ runner.temp }}/functional-regression/*.json
+          ${{ runner.temp }}/functional-regression/*.md
+          ${{ runner.temp }}/functional-regression/*.xml
+          ${{ runner.temp }}/functional-regression/*.ppm
+        retention-days: 7
+        if-no-files-found: warn
 
   # The tests are Linux programs that compile the amd64 sources, so they need the headers of an amd64 build but no image
   host-tests:
