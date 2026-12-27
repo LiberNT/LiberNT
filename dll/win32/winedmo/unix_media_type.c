@@ -33,6 +33,8 @@
 
 #ifdef HAVE_FFMPEG
 
+#include "../msmpeg2vdec/aac_config.h"
+
 WINE_DEFAULT_DEBUG_CHANNEL(dmo);
 
 #ifdef __LIBERNT__
@@ -144,11 +146,15 @@ static NTSTATUS wave_format_ex_from_codec_params( const AVCodecParameters *param
 static NTSTATUS heaac_wave_format_from_codec_params( const AVCodecParameters *params, HEAACWAVEINFO *format, UINT32 *format_size )
 {
     UINT32 capacity = *format_size;
+    struct aac_config config;
 
     *format_size = sizeof(*format) + params->extradata_size;
     if (*format_size > capacity) return STATUS_BUFFER_TOO_SMALL;
 
     wave_format_ex_init( params, &format->wfx, *format_size, WAVE_FORMAT_MPEG_HEAAC );
+    if (params->extradata_size > 0 && aac_read_config( params->extradata, params->extradata_size, &config )
+            && config.extension_rate == format->wfx.nSamplesPerSec)
+        format->wfx.nSamplesPerSec = config.core_rate;
     if (params->extradata_size && params->extradata) memcpy( format + 1, params->extradata, params->extradata_size );
     format->wPayloadType = 0;
     format->wAudioProfileLevelIndication = 0;
