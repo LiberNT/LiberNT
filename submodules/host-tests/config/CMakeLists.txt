@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME config.app_hive_close SOURCE t_app_hive_close.c COMPONENT ntoskrnl)
+host_c_test(NAME config.recovered_hive_write SOURCE t_recovered_hive_write.c COMPONENT ntoskrnl)
 
 if(HOST_TEST_MKHIVE AND NOT CMAKE_HOST_WIN32)
 set(keyapi "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c")
