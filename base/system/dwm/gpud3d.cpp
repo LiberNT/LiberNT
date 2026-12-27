@@ -41,7 +41,7 @@
 #include "windowshape.h"
 #include "kawase.h"
 #include "gpublurdamage.h"
-#include "gpurepair.h"
+#include "outputchain.h"
 #include "gpuscenecache.h"
 #include "gpuquery.h"
 #include "visualtree.h"
@@ -332,9 +332,10 @@ struct Compositor
     ULONG BlurCall, Frame, PresentedBuffers;
     /* Clip is the canvas region this frame draws, its Repair grown over the
      * captures it touches; Draw bounds it. The back buffer also lacks the
-     * previous frame's repair. */
+     * repairs in History. */
     RECT Draw;
-    DWM_REPAIR_SET Clip, Repair, PreviousRepair;
+    DWM_REPAIR_SET Clip, Repair;
+    DWM_OUTPUT_HISTORY History;
     ULONGLONG BlurUse, Filtered, Reused;
     /* An opaque client layer hides everything the frame draws beneath it.
      * Until that layer is drawn, canvas draws skip its rectangle. */
@@ -1179,6 +1180,15 @@ BOOL CheckSharedSurfaceSupport()
 
 static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device **Device, ID3D11DeviceContext **Context);
 
+static void LimitQueuedFrames(ID3D11Device *Device)
+{
+    IDXGIDevice1 *DxgiDevice = NULL;
+    if (FAILED(Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
+        return;
+    Result(DxgiDevice->SetMaximumFrameLatency(DWM_OUTPUT_LATENCY), "SetMaximumFrameLatency");
+    Release(DxgiDevice);
+}
+
 BOOL CreateDevice(IDXGIAdapter1 **Selected)
 {
     typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
@@ -1291,12 +1301,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     State.AdapterLuid = Desc.AdapterLuid;
                     if (!QueryPrimaryOutputAdapter(&State.OutputAdapterLuid))
                         State.OutputAdapterLuid = Desc.AdapterLuid;
-                    IDXGIDevice1 *DxgiDevice = NULL;
-                    if (SUCCEEDED(State.Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
-                    {
-                        DxgiDevice->SetMaximumFrameLatency(1);
-                        Release(DxgiDevice);
-                    }
+                    LimitQueuedFrames(State.Device);
                 }
             }
             if (ScanoutCopy && !Success)
@@ -1312,7 +1317,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
 /* Frames compose into a canvas that always holds the complete frame, and
  * the repaired parts are copied into the swapchain's back buffer. Presenting
  * rotates the buffer identities under back buffer 0, which then holds the
- * frame presented two frames earlier. */
+ * oldest frame of the chain. */
 BOOL BindOutput()
 {
     Release(State.BackBuffer);
@@ -1347,7 +1352,7 @@ BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, ID3D11Device *Device, HWND Wi
     Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     Desc.SampleDesc.Count = 1;
     Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    Desc.BufferCount = 2;
+    Desc.BufferCount = DWM_OUTPUT_BUFFERS;
     Desc.Scaling = DXGI_SCALING_STRETCH;
     Desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     Desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -1553,7 +1558,10 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
             (Driverless ? IsSoftwareAdapter(Desc.AdapterLuid, Desc) : ScansOutOutput(DeviceName, Desc.AdapterLuid)) &&
             Result(Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, Levels,
                           ARRAYSIZE(Levels), D3D11_SDK_VERSION, Device, &Obtained, Context), "D3D11CreateDevice(output)"))
+        {
+            LimitQueuedFrames(*Device);
             Found = Adapter;
+        }
         else
             Release(Adapter);
     }
@@ -5696,26 +5704,28 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
     State.Context->CopySubresourceRegion(Target, 0, Block.left, Block.top, 0, Source, 0, &Box);
 }
 
-/* The back buffer was presented two frames ago: it needs this frame's and
- * the previous frame's repair, and each buffer of the two-buffer chain is
- * filled whole once. The canvas holds the complete frame, so copying whole
- * 64-pixel blocks is exact and lets tiled GPUs store whole tiles without
- * shading or loading the destination. */
+/* The back buffer holds the oldest frame of the chain: it needs the repair of
+ * this frame and of every frame since, and each buffer is filled whole once.
+ * The canvas holds the complete frame, so copying whole 64-pixel blocks is
+ * exact and lets tiled GPUs store whole tiles without shading or loading the
+ * destination. */
 static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy)
 {
     RECT Block;
     Copy.Count = 0;
-    if (PresentedBuffers < 2)
+    if (PresentedBuffers < DWM_OUTPUT_BUFFERS)
     {
         SetRect(&Block, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
         DwmRepairAdd(&Copy, Block);
     }
-    for (ULONG Index = 0; Index < State.Repair.Count + State.PreviousRepair.Count; ++Index)
+    for (ULONG Frame = 0; Frame < DWM_OUTPUT_BUFFERS; ++Frame)
     {
-        const RECT &Part = Index < State.Repair.Count ? State.Repair.Parts[Index] :
-                                                        State.PreviousRepair.Parts[Index - State.Repair.Count];
-        if (OutputBlock(Output, Part, &Block))
-            DwmRepairAdd(&Copy, Block);
+        const DWM_REPAIR_SET &Repair = Frame == 0 ? State.Repair : State.History.Repairs[Frame - 1];
+        for (ULONG Index = 0; Index < Repair.Count; ++Index)
+        {
+            if (OutputBlock(Output, Repair.Parts[Index], &Block))
+                DwmRepairAdd(&Copy, Block);
+        }
     }
 }
 
@@ -5776,7 +5786,7 @@ static BOOL CopyScaledOutput(ExtraOutput &Output)
     SetRect(&Whole, 0, 0, Output.Width, Output.Height);
     OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed);
     Copy.Count = 0;
-    if (Output.PresentedBuffers < 2)
+    if (Output.PresentedBuffers < DWM_OUTPUT_BUFFERS)
         DwmRepairAdd(&Copy, Whole);
     for (ULONG Index = 0; Index < Changed.Count; ++Index)
         CopyBlock(Output.Part.Resource, Output.Rect, Changed.Parts[Index]);
@@ -5842,7 +5852,7 @@ static BOOL PresentExtraOutputs()
         HRESULT Status = Output.SwapChain->Present1(1, 0, &Present);
         if (Status == DXGI_ERROR_DEVICE_REMOVED || Status == DXGI_ERROR_DEVICE_RESET)
             return Result(Status, "Present1(output)");
-        Output.PresentedBuffers = Status == S_OK ? min(Output.PresentedBuffers + 1, 2u) : 0;
+        Output.PresentedBuffers = Status == S_OK ? DwmOutputCount(Output.PresentedBuffers) : 0;
     }
     return TRUE;
 }
@@ -5944,15 +5954,15 @@ DwmD3dEnd(void)
     if (Status == DXGI_STATUS_OCCLUDED)
     {
         /* The private compositor output can yield to an exclusive owner.
-         * Keep the device and imported copies, but repair both flip buffers
+         * Keep the device and imported copies, but repair every flip buffer
          * before trusting incremental damage after output becomes available. */
         State.FrameValid = FALSE;
         State.Scene.Valid = FALSE;
         State.PresentedBuffers = 0;
         return DWM_GPU_DEFERRED;
     }
-    State.PreviousRepair = State.Repair;
-    State.PresentedBuffers = min(State.PresentedBuffers + 1, 2u);
+    DwmOutputPresented(&State.History, &State.Repair);
+    State.PresentedBuffers = DwmOutputCount(State.PresentedBuffers);
     State.FrameValid = TRUE;
     State.Scene.Valid = TRUE;
     return DWM_GPU_COMPLETE;

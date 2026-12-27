@@ -34,6 +34,7 @@
 #include "nativeerror.h"
 #include "nativeadapter.h"
 #include "nativeremoved.h"
+#include "primary_reuse.h"
 #include "../d3d12/native12_shared.h"
 #include "../dxgi/swapchain_rules.h"
 
@@ -8725,6 +8726,15 @@ public:
                 Sleep(1);
         }
     }
+    void WaitPrimaryShown(UINT count)
+    {
+        UINT latency = device->maximum_frame_latency ? device->maximum_frame_latency : NATIVE_DEFAULT_LATENCY;
+        if (!NativePrimaryMayBeShown(count, latency)) return;
+        D3DKMT_WAITFORIDLE shown = {};
+        shown.hDevice = device->km_device;
+        NTSTATUS status = D3DKMTWaitForIdle(&shown);
+        if (status != STATUS_SUCCESS) ERR("The display may still read the next buffer, status %#lx.\n", status);
+    }
     bool composition = false;
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
@@ -8733,8 +8743,8 @@ public:
     void DestroyDCompSurface();
     bool exclusive = false;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID scanout_source = 0;
-    NativeTexture2D *scanout[3] = {};
-    D3DKMT_HANDLE scanout_allocation[3] = {};
+    NativeTexture2D *scanout[NATIVE_SCANOUT_BUFFERS] = {};
+    D3DKMT_HANDLE scanout_allocation[NATIVE_SCANOUT_BUFFERS] = {};
     UINT scanout_next = 0;
     HRESULT EnterExclusive(IDXGIOutput *output);
     void LeaveExclusive();
@@ -11264,6 +11274,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             device->context->ResolveSubresource(resolved, 0, source, 0, desc.Format);
             source = resolved;
         }
+        WaitPrimaryShown(ARRAYSIZE(scanout));
         HRESULT hr = FillScanout(source, scanout[scanout_next]);
         if (FAILED(hr)) return hr;
         source = scanout[scanout_next];
@@ -11339,7 +11350,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             if (primary_slot < ARRAYSIZE(primary_in_flight) &&
                 primary_in_flight[primary_slot])
             {
-                (void)WaitPrimaryRender();
+                WaitPrimaryShown(desc.BufferCount);
                 primary_in_flight[primary_slot] = false;
             }
         }
