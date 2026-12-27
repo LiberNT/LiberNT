@@ -2077,6 +2077,7 @@ typedef struct _DXGKRNL_GPUVA_RANGE
     /* Original reservation identity, preserved across logical range splits. */
     D3DGPU_VIRTUAL_ADDRESS      ReservationBase;
     ULONGLONG                   ReservationSize;
+    UINT64                      ReservationDriverProtection;
 
     /*
      * DxgkCbReserveGpuVirtualAddressRange creates process-lifetime ranges
