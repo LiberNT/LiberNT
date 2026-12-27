@@ -859,8 +859,13 @@ LbpPowerDown(PBUS_DEVICE Device)
 
     PAGED_CODE();
     ASSERT(Device->Pci && !Device->Fdo && !Device->Started);
-    /* TODO: a removed bridge stays in D0 */
-    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE || LbpDebuggerPath(Device))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE)
+    {
+        if (LbpBootPath(Device))
+            return;
+    }
+    else if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE || LbpDebuggerPath(Device))
         return;
     Status = LbpSetFunctionPower(Device, State.DeviceState, PowerActionNone);
     if (NT_SUCCESS(Status))

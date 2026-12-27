@@ -88,8 +88,10 @@ typedef INTERFACE *PUNICODE_STRING;
 #define IoReleaseRemoveLockAndWait(lock,tag) _Generic((tag), PIRP: ReleaseRemoveLockAndWait, PBUS_DEVICE: ReleaseChildLockAndWait)(lock, tag)
 #define PCI_CONFIGURATION_TYPE(config) ((config)->HeaderType)
 #define PCI_DEVICE_TYPE 0
+#define PCI_BRIDGE_TYPE 1
 #define PowerActionNone 0
 #define LbpDebuggerPath(device) ((device)->Debugger)
+#define LbpBootPath(device) LbpDebuggerPath(device)
 #define ObReferenceObject(device) (++(device)->References)
 #define ObDereferenceObject(device) Dereference(device)
 #define ExFreePoolWithTag(pool,tag) FreePool(pool)
@@ -680,7 +682,7 @@ TestBusRemoval(void)
     /* The bus is a device of its own as well */
     Bus.References = 1;
     Bus.Pci = 1;
-    Bridge.PciConfig.HeaderType = 1;
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     Debugger.Debugger = 1;
     for (unsigned I = 0; I < sizeof(Devices) / sizeof(Devices[0]); ++I)
     {
@@ -693,10 +695,10 @@ TestBusRemoval(void)
         FirmwareStatus = Device == &Failing ? STATUS_ACPI_INVALID_DATA : STATUS_SUCCESS;
         HOST_CHECK(LbpDispatch(Device, &Remove) == STATUS_SUCCESS && Remove.Completed);
         HOST_CHECK(!Device->Deleted && !Device->Started && !Device->RemoveLock);
-        HOST_CHECK(Device->CurrentState == (Device == &Plain ? PowerDeviceD3 : PowerDeviceD0));
+        HOST_CHECK(Device->CurrentState == (Device == &Plain || Device == &Bridge ? PowerDeviceD3 : PowerDeviceD0));
     }
     FirmwareStatus = STATUS_SUCCESS;
-    HOST_CHECK(FunctionCalls == Calls + 2 && Warnings == 1);
+    HOST_CHECK(FunctionCalls == Calls + 3 && Warnings == 1);
     Attach(&Unseen);
     HOST_CHECK(Bus.References == 6);
 
