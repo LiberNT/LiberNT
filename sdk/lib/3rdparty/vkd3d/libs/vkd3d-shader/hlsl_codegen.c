@@ -14257,6 +14257,30 @@ static void generate_vsir_scan_global_flags(struct hlsl_ctx *ctx, struct vsir_pr
 
     if (entry_func->early_depth_test && vkd3d_shader_ver_ge(version, 5, 0))
         program->global_flags |= VKD3DSGF_FORCE_EARLY_DEPTH_STENCIL;
+
+    /* Plain shader model 4.0 has no global flags. Models 5 and later mark
+     * strict maths in each instruction instead. */
+    if (vkd3d_shader_ver_ge(version, 5, 0) || (!ctx->precise && (vkd3d_shader_ver_ge(version, 4, 1)
+            || version->type == VKD3D_SHADER_TYPE_COMPUTE || program->global_flags)))
+        program->global_flags |= VKD3DSGF_REFACTORING_ALLOWED;
+}
+
+static void generate_vsir_mark_precise(struct vsir_program *program)
+{
+    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
+    struct vkd3d_shader_instruction *ins;
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
+    {
+        for (unsigned int i = 0; i < ins->dst_count; ++i)
+        {
+            const struct vsir_dst_operand *dst = &ins->dst[i];
+
+            if (dst->reg.type == VKD3DSPR_TEMP || dst->reg.type == VKD3DSPR_SSA || dst->reg.type == VKD3DSPR_IDXTEMP
+                    || dst->reg.type == VKD3DSPR_OUTPUT || dst->reg.type == VKD3DSPR_COLOROUT)
+                ins->flags |= (dst->write_mask << VKD3DSI_PRECISE_SHIFT) & VKD3DSI_PRECISE_XYZW;
+        }
+    }
 }
 
 static void sm4_generate_vsir_add_dcl_constant_buffer(struct hlsl_ctx *ctx,
@@ -14673,6 +14697,8 @@ static void sm4_generate_vsir(struct hlsl_ctx *ctx,
 
     generate_vsir_scan_required_features(ctx, program);
     generate_vsir_scan_global_flags(ctx, program, semantic_vars, func);
+    if (ctx->precise && vkd3d_shader_ver_ge(version, 5, 0))
+        generate_vsir_mark_precise(program);
 
     program->ssa_count = ctx->ssa_count;
     program->temp_count = ctx->temp_count;

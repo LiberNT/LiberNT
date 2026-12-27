@@ -1309,6 +1309,7 @@ struct hlsl_ctx
     bool include_empty_buffers;
     bool warn_implicit_truncation;
     bool unbounded_descriptor_arrays;
+    bool precise;
     bool avoid_flow_control;
 };
 

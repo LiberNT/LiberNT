@@ -5253,6 +5253,10 @@ static bool hlsl_ctx_init(struct hlsl_ctx *ctx, struct vkd3d_shader_source_list 
                 ctx->unbounded_descriptor_arrays = option->value;
                 break;
 
+            case VKD3D_SHADER_COMPILE_OPTION_IEEE_STRICTNESS:
+                ctx->precise = option->value;
+                break;
+
             case VKD3D_SHADER_COMPILE_OPTION_AVOID_FLOW_CONTROL:
                 ctx->avoid_flow_control = option->value;
                 break;

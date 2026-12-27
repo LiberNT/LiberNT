@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests which loops stay loops in compiled shaders
+ * PURPOSE:     Tests which loops stay loops in compiled shaders and how strict maths is marked
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -17,11 +17,18 @@
 #define TAG_SHDR 0x52444853
 #define OP_CUSTOMDATA 0x35
 #define OP_LOOP 0x30
+#define OP_MUL 0x38
+#define OP_DCL_GLOBAL_FLAGS 0x6a
+#define REFACTORING_ALLOWED (1u << 11)
+#define PRECISE_MASK (0xfu << 19)
 #define VALUES 16
 
 typedef struct _CODE_FACTS
 {
     UINT Loops;
+    UINT Multiplications;
+    UINT PreciseMultiplications;
+    BOOL Refactoring;
 } CODE_FACTS;
 
 static const char ComputeSource[] =
@@ -76,6 +83,21 @@ static const struct
     { "for (uint j = 0; j < 3; ++j) a += s.Load(j * 4 + i * 4);", 2 },
 };
 
+static const char StrictSource[] =
+    "RWByteAddressBuffer o : register(u0);\n"
+    "cbuffer c : register(b0) { float f; };\n"
+    "[numthreads(1, 1, 1)]\n"
+    "void main(uint3 id : SV_DispatchThreadID)\n"
+    "{\n"
+    "    QUALIFIER float g = f * id.x;\n"
+    "    o.Store(0, asuint(g));\n"
+    "}\n";
+
+static const char PixelSource[] =
+    "float f;\n"
+    "RESOURCE\n"
+    "float4 main(float4 p : TEXCOORD0) : SV_Target { return p * f VALUE; }\n";
+
 static ID3D10Blob *Compile(const char *Source, const D3D_SHADER_MACRO *Macros, const char *Profile, UINT Flags)
 {
     ID3D10Blob *Code = NULL, *Errors = NULL;
@@ -114,6 +136,14 @@ static void ReadCode(ID3D10Blob *Code, CODE_FACTS *Facts)
             {
                 case OP_LOOP:
                     Facts->Loops++;
+                    break;
+                case OP_MUL:
+                    Facts->Multiplications++;
+                    if (Token & PRECISE_MASK)
+                        Facts->PreciseMultiplications++;
+                    break;
+                case OP_DCL_GLOBAL_FLAGS:
+                    Facts->Refactoring = (Token & REFACTORING_ALLOWED) != 0;
                     break;
             }
         }
@@ -162,6 +192,75 @@ static void TestLoops(void)
     {
         ReadCode(Code, &Facts);
         ok(Facts.Loops == 1, "an array of textures in shader model 5.1: %u loops\n", Facts.Loops);
+        ID3D10Blob_Release(Code);
+    }
+}
+
+static void TestStrictness(void)
+{
+    static const char * const Profiles[] = { "cs_4_0", "cs_4_1", "cs_5_0", "cs_5_1" };
+    static const struct
+    {
+        const char *Qualifier;
+        UINT Flags;
+        BOOL Precise;
+    } Tests[] =
+    {
+        { "", 0, FALSE },
+        { "precise", 0, TRUE },
+        { "", D3DCOMPILE_IEEE_STRICTNESS, TRUE },
+    };
+    static const struct
+    {
+        const char *Profile, *Resource, *Value;
+        UINT Flags;
+        BOOL Refactoring;
+    } PixelTests[] =
+    {
+        { "ps_4_0", "", "", 0, FALSE },
+        { "ps_4_0", "ByteAddressBuffer b;", "+ b.Load(0)", 0, TRUE },
+        { "ps_4_0", "ByteAddressBuffer b;", "+ b.Load(0)", D3DCOMPILE_IEEE_STRICTNESS, FALSE },
+        { "ps_4_1", "", "", 0, TRUE },
+        { "ps_4_1", "", "", D3DCOMPILE_IEEE_STRICTNESS, FALSE },
+        { "ps_5_0", "", "", D3DCOMPILE_IEEE_STRICTNESS, TRUE },
+    };
+    D3D_SHADER_MACRO PixelMacros[] = { { "RESOURCE" }, { "VALUE" }, { NULL } };
+    D3D_SHADER_MACRO Macros[] = { { "QUALIFIER" }, { NULL } };
+    ID3D10Blob *Code;
+    CODE_FACTS Facts;
+    UINT i, j;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        for (j = 0; j < ARRAYSIZE(Profiles); j++)
+        {
+            BOOL Precise = Tests[i].Precise && Profiles[j][3] == '5';
+
+            Macros[0].Definition = Tests[i].Qualifier;
+            Code = Compile(StrictSource, Macros, Profiles[j], Tests[i].Flags);
+            if (Code == NULL)
+                continue;
+            ReadCode(Code, &Facts);
+            ok(Facts.Refactoring == (Profiles[j][3] == '5' || !Tests[i].Precise), "%s \"%s\" flags %#x: the driver may simplify the maths: %d\n",
+               Profiles[j], Tests[i].Qualifier, Tests[i].Flags, Facts.Refactoring);
+            ok(Facts.Multiplications == 1, "%s \"%s\" flags %#x: %u multiplications\n",
+               Profiles[j], Tests[i].Qualifier, Tests[i].Flags, Facts.Multiplications);
+            ok(Facts.PreciseMultiplications == (Precise ? 1 : 0), "%s \"%s\" flags %#x: %u precise multiplications\n",
+               Profiles[j], Tests[i].Qualifier, Tests[i].Flags, Facts.PreciseMultiplications);
+            ID3D10Blob_Release(Code);
+        }
+    }
+
+    for (i = 0; i < ARRAYSIZE(PixelTests); i++)
+    {
+        PixelMacros[0].Definition = PixelTests[i].Resource;
+        PixelMacros[1].Definition = PixelTests[i].Value;
+        Code = Compile(PixelSource, PixelMacros, PixelTests[i].Profile, PixelTests[i].Flags);
+        if (Code == NULL)
+            continue;
+        ReadCode(Code, &Facts);
+        ok(Facts.Refactoring == PixelTests[i].Refactoring, "%s \"%s\" flags %#x: the driver may simplify the maths: %d\n",
+           PixelTests[i].Profile, PixelTests[i].Resource, PixelTests[i].Flags, Facts.Refactoring);
         ID3D10Blob_Release(Code);
     }
 }
@@ -304,5 +403,6 @@ static void TestResults(void)
 START_TEST(Loops)
 {
     TestLoops();
+    TestStrictness();
     TestResults();
 }

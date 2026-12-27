@@ -9630,7 +9630,11 @@ var_modifiers:
             $$ = $2;
 
             if (!strcmp($1, "precise"))
+            {
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_PRECISE, &@1);
+                /* TODO: Mark only the values that precise variables depend on. */
+                ctx->precise = true;
+            }
             else if (!strcmp($1, "single"))
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_SINGLE, &@1);
             else if (!strcmp($1, "sample"))
