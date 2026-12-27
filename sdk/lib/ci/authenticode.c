@@ -346,6 +346,24 @@ CiMicrosoftPublisher(const mbedtls_x509_crt *Certificate)
     return 0;
 }
 
+/* RFC 5280 6.1.1: any policy is acceptable here, so a critical policies extension restricts nothing. Every other unknown critical extension does. */
+static int
+CiAcceptPolicies(void *Context, const mbedtls_x509_crt *Certificate, const mbedtls_x509_buf *Oid, int Critical, const unsigned char *Start, const unsigned char *End)
+{
+    (void)Context;
+    (void)Certificate;
+    (void)Critical;
+    (void)Start;
+    (void)End;
+    return MBEDTLS_OID_CMP(MBEDTLS_OID_CERTIFICATE_POLICIES, Oid) ? MBEDTLS_ERR_X509_FEATURE_UNAVAILABLE : 0;
+}
+
+static int
+CiParseCertificate(mbedtls_x509_crt *Chain, CI_DER Certificate)
+{
+    return !mbedtls_x509_crt_parse_der_with_ext_cb(Chain, Certificate.Start, CiEncodedSize(Certificate), 1, CiAcceptPolicies, NULL);
+}
+
 static int
 CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
 {
@@ -366,17 +384,17 @@ CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
     for (Index = 0; Index < Signed->CertificateCount; ++Index)
     {
         mbedtls_x509_crt_init(&Candidate);
-        if (!mbedtls_x509_crt_parse_der(&Candidate, Signed->Certificates[Index].Start, CiEncodedSize(Signed->Certificates[Index])) && Candidate.issuer_raw.len == CiEncodedSize(Signed->Issuer) && !memcmp(Candidate.issuer_raw.p, Signed->Issuer.Start, Candidate.issuer_raw.len) && Candidate.serial.len == Signed->Serial.Size && !memcmp(Candidate.serial.p, Signed->Serial.Data, Candidate.serial.len))
+        if (CiParseCertificate(&Candidate, Signed->Certificates[Index]) && Candidate.issuer_raw.len == CiEncodedSize(Signed->Issuer) && !memcmp(Candidate.issuer_raw.p, Signed->Issuer.Start, Candidate.issuer_raw.len) && Candidate.serial.len == Signed->Serial.Size && !memcmp(Candidate.serial.p, Signed->Serial.Data, Candidate.serial.len))
             Leaf = Index;
         mbedtls_x509_crt_free(&Candidate);
         if (Leaf != CI_MAX_CERTIFICATES)
             break;
     }
-    if (Leaf == CI_MAX_CERTIFICATES || mbedtls_x509_crt_parse_der(&Chain, Signed->Certificates[Leaf].Start, CiEncodedSize(Signed->Certificates[Leaf])))
+    if (Leaf == CI_MAX_CERTIFICATES || !CiParseCertificate(&Chain, Signed->Certificates[Leaf]))
         goto Exit;
     for (Index = 0; Index < Signed->CertificateCount; ++Index)
     {
-        if (Index != Leaf && mbedtls_x509_crt_parse_der(&Chain, Signed->Certificates[Index].Start, CiEncodedSize(Signed->Certificates[Index])))
+        if (Index != Leaf && !CiParseCertificate(&Chain, Signed->Certificates[Index]))
             goto Exit;
     }
     if (mbedtls_x509_crt_parse_der(&Roots, CiMicrosoftRoot2010, sizeof(CiMicrosoftRoot2010)) || mbedtls_x509_crt_parse_der(&Roots, CiMicrosoftRoot2011, sizeof(CiMicrosoftRoot2011)))

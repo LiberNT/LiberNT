@@ -26,6 +26,10 @@ Trust sources
   its certificate's validity interval. Its message imprint is bound to the code
   signature, and its own signer and chain are verified for timestamping usage.
 
+* The certificate policies extension only narrows the policies a chain is valid
+  for. Any policy is acceptable here (RFC 5280 6.1.1), so the extension may be
+  critical. Every other critical extension the parser does not know is refused.
+
 The existing Mbed TLS sources provide RSA, digest and X.509 operations. The
 kernel configuration uses paged-pool allocation and no user-mode DLL imports.
 The PE and SignedData readers are independently authored from the public
