@@ -62,6 +62,37 @@ static struct paintbuffer *get_buffer_obj(HPAINTBUFFER handle)
     return handle;
 }
 
+#ifdef __LIBERNT__
+static void clip_to_window(struct paintbuffer *buffer, DWORD flags)
+{
+    HWND window = WindowFromDC(buffer->targetdc);
+    POINT origin = { 0, 0 }, offset = { 0, 0 };
+    RECT rect;
+    HRGN region;
+
+    if (!window || (flags & BPPF_NOCLIP) || (GetLayout(buffer->targetdc) & LAYOUT_RTL))
+        return;
+
+    if (flags & BPPF_NONCLIENT)
+    {
+        GetWindowRect(window, &rect);
+        origin.x = rect.left;
+        origin.y = rect.top;
+    }
+    else
+        ClientToScreen(window, &origin);
+    LPtoDP(buffer->targetdc, &offset, 1);
+
+    region = CreateRectRgn(0, 0, 0, 0);
+    if (GetRandomRgn(buffer->targetdc, region, SYSRGN) == 1)
+    {
+        OffsetRgn(region, -origin.x - offset.x - buffer->rect.left, -origin.y - offset.y - buffer->rect.top);
+        SelectClipRgn(buffer->memorydc, region);
+    }
+    DeleteObject(region);
+}
+#endif
+
 /***********************************************************************
  *      BufferedPaintInit                                  (UXTHEME.@)
  */
@@ -103,8 +134,6 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     if (params && (params->cbSize != sizeof(*params) ||
                    (params->prcExclude && IsRectEmpty(params->prcExclude))))
         return NULL;
-
-    /* TODO: BPPF_NOCLIP and BPPF_NONCLIENT are ignored, the buffer is never clipped to the visible region of the target */
 #else
     if (params)
         FIXME("painting parameters are ignored\n");
@@ -170,7 +199,11 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     /* a mirrored DC maps its coordinates with the width of its bitmap */
     DeleteObject(SelectObject(buffer->memorydc, buffer->bitmap));
     SetWindowOrgEx(buffer->memorydc, rect->left, rect->top, NULL);
+#ifdef __LIBERNT__
+    clip_to_window(buffer, params ? params->dwFlags : 0);
+#else
     IntersectClipRect(buffer->memorydc, rect->left, rect->top, rect->right, rect->bottom);
+#endif
 
     *retdc = buffer->memorydc;
 
