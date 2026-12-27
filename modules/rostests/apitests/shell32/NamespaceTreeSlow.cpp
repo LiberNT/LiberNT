@@ -35,6 +35,20 @@ public:
     }
 };
 
+#define WM_LISTENER (WM_APP + 1)
+
+static UINT s_Heard;
+
+static LRESULT CALLBACK ListenerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_LISTENER)
+    {
+        s_Heard++;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 /* an item for a folder that nobody has looked at */
 static HRESULT CreateUnseenFolder(PCWSTR Path, IShellItem **Item)
 {
@@ -52,10 +66,14 @@ START_TEST(NamespaceTreeSlow)
     CCoInit Init;
     HELD_SERVER Server;
     CComPtr<INameSpaceTreeControl> Control;
-    CComPtr<IShellItem> Share, Next;
+    CComPtr<IShellItem> Share, Next, Folder;
     CComPtr<IOleWindow> Window;
     WCHAR Path[MAX_PATH];
-    HWND Host = NULL, TreeHost = NULL;
+    HWND Host = NULL, TreeHost = NULL, Listener = NULL;
+    CComHeapPtr<ITEMIDLIST> Marker;
+    SHChangeNotifyEntry Entry = {};
+    WNDCLASSW Class = {};
+    ULONG Id = 0;
     RECT Rect = { 0, 0, 200, 200 };
     WSADATA Data;
     MSG Message;
@@ -70,6 +88,18 @@ START_TEST(NamespaceTreeSlow)
         WSACleanup();
         return;
     }
+    Class.lpfnWndProc = ListenerProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"NamespaceTreeSlow";
+    RegisterClassW(&Class);
+    Listener = CreateWindowW(Class.lpszClassName, NULL, 0, 0, 0, 0, 0, NULL, NULL, Class.hInstance, NULL);
+    ok_hex(SHGetSpecialFolderLocation(NULL, CSIDL_WINDOWS, &Marker), S_OK);
+    Entry.pidl = Marker;
+    if (Listener && Marker)
+        Id = SHChangeNotifyRegister(Listener, SHCNRF_ShellLevel, SHCNE_ATTRIBUTES, WM_LISTENER, 1, &Entry);
+    ok(Id != 0, "The listener could not be registered\n");
+    if (!Id)
+        goto Cleanup;
     HeldServerPath(1, L"\\lntheld", Path, _countof(Path));
     ok_hex(CreateUnseenFolder(Path, &Share), S_OK);
     Host = CreateWindowW(L"static", L"host", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 300, NULL, NULL, NULL, NULL);
@@ -86,6 +116,17 @@ START_TEST(NamespaceTreeSlow)
     if (FAILED(hr))
         goto Cleanup;
     ok(!IsSet(Server.Left), "Adding the folder waited for the server\n");
+    HeldServerPath(1, L"\\lntheld\\folder", Path, _countof(Path));
+    ok_hex(CreateUnseenFolder(Path, &Folder), S_OK);
+    ok_hex(Folder ? Control->AppendRoot(Folder, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL) : E_FAIL, S_OK);
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSH, Path, NULL);
+    s_Heard = 0;
+    SHChangeNotify(SHCNE_ATTRIBUTES, SHCNF_IDLIST | SHCNF_FLUSH, Marker, NULL);
+    while (!s_Heard && GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+    ok(!IsSet(Server.Asked), "A change of the folder asked the server\n");
     hr = Control->SetItemState(Share, NSTCIS_EXPANDED, NSTCIS_EXPANDED);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
@@ -111,6 +152,10 @@ START_TEST(NamespaceTreeSlow)
     ok(!IsSet(Server.Left), "Closing the tree waited for the server\n");
 
 Cleanup:
+    if (Id)
+        SHChangeNotifyDeregister(Id);
+    if (Listener)
+        DestroyWindow(Listener);
     if (Host)
         DestroyWindow(Host);
     EndHeldServer(&Server);
