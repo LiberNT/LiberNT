@@ -44,6 +44,9 @@ struct paintbuffer
     void *bits;
 #ifdef __LIBERNT__
     BP_BUFFERFORMAT format;
+    RECT exclude;
+    BLENDFUNCTION blend;
+    BOOL has_blend;
 #endif
 };
 
@@ -96,8 +99,16 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     if (!targetdc || IsRectEmpty(rect))
         return NULL;
 
+#ifdef __LIBERNT__
+    if (params && (params->cbSize != sizeof(*params) ||
+                   (params->prcExclude && IsRectEmpty(params->prcExclude))))
+        return NULL;
+
+    /* TODO: BPPF_NOCLIP and BPPF_NONCLIENT are ignored, the buffer is never clipped to the visible region of the target */
+#else
     if (params)
         FIXME("painting parameters are ignored\n");
+#endif
 
     buffer = malloc(sizeof(*buffer));
 #ifdef __LIBERNT__
@@ -108,6 +119,13 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
     buffer->rect = *rect;
 #ifdef __LIBERNT__
     buffer->format = format;
+    if (params && params->prcExclude)
+        buffer->exclude = *params->prcExclude;
+    else
+        SetRectEmpty(&buffer->exclude);
+    buffer->has_blend = params && params->pBlendFunction;
+    if (buffer->has_blend)
+        buffer->blend = *params->pBlendFunction;
 #endif
     buffer->memorydc = CreateCompatibleDC(targetdc);
 
@@ -165,6 +183,10 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
 HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 {
     struct paintbuffer *buffer = get_buffer_obj(bufferhandle);
+#ifdef __LIBERNT__
+    int saved, width, height;
+    BOOL drawn;
+#endif
 
     TRACE("(%p %d)\n", bufferhandle, update);
 
@@ -173,12 +195,31 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
 
     if (update)
     {
+#ifdef __LIBERNT__
+        width = buffer->rect.right - buffer->rect.left;
+        height = buffer->rect.bottom - buffer->rect.top;
+        saved = SaveDC(buffer->targetdc);
+        if (!IsRectEmpty(&buffer->exclude))
+            ExcludeClipRect(buffer->targetdc, buffer->exclude.left, buffer->exclude.top,
+                            buffer->exclude.right, buffer->exclude.bottom);
+        if (buffer->has_blend)
+            drawn = GdiAlphaBlend(buffer->targetdc, buffer->rect.left, buffer->rect.top, width, height,
+                                  buffer->memorydc, buffer->rect.left, buffer->rect.top, width, height,
+                                  buffer->blend);
+        else
+            drawn = BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top, width, height,
+                           buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY);
+        if (!drawn)
+            WARN("Failed to update the target\n");
+        RestoreDC(buffer->targetdc, saved);
+#else
         if (!BitBlt(buffer->targetdc, buffer->rect.left, buffer->rect.top,
                 buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
                 buffer->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY))
         {
             WARN("BitBlt() failed\n");
         }
+#endif
     }
 
     free_paintbuffer(buffer);
