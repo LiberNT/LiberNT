@@ -97,6 +97,7 @@ typedef struct _MI_ADDRESS_SPACE
     ULONG64 LowestVa;
     ULONG64 HighestVa;
     ULONG64 BottomUpVa;
+    ULONG64 StackVa;
     ULONG64 TopDownVa;
     PVOID CommitOwner;
     BOOLEAN TrackExecutableWrites;
