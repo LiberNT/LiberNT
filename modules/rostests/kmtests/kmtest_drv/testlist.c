@@ -383,6 +383,7 @@ KMT_TESTFUNC Test_IoCustomTargetEventReport;
 KMT_TESTFUNC Test_IoPlugPlayEventReport;
 KMT_TESTFUNC Test_IoDeviceInterface;
 KMT_TESTFUNC Test_IoEnumerateDeviceObjectList;
+KMT_TESTFUNC Test_IoQueryFileDosDeviceName;
 KMT_TESTFUNC Test_IoDeviceTextProperties;
 KMT_TESTFUNC Test_IoDeviceSecurity;
 KMT_TESTFUNC Test_IoEvent;
@@ -514,6 +515,7 @@ KMT_TESTFUNC Test_KeDpcFlush;
 KMT_TESTFUNC Test_KeDpcInsertRace;
 KMT_TESTFUNC Test_KeDpcReadyThread;
 KMT_TESTFUNC Test_KeDpcRemove;
+KMT_TESTFUNC Test_KeDriverExports;
 KMT_TESTFUNC Test_KeEvent;
 KMT_TESTFUNC Test_KeExpandKernelStack;
 KMT_TESTFUNC Test_KeFloatPointState;
@@ -537,6 +539,8 @@ KMT_TESTFUNC Test_ZwDuplicateKM;
 KMT_TESTFUNC Test_ZwFileKM;
 KMT_TESTFUNC Test_ZwStubLayout;
 KMT_TESTFUNC Test_KeIpiKM;
+KMT_TESTFUNC Test_KeBroadcastDpc;
+KMT_TESTFUNC Test_KePrcbAddress;
 KMT_TESTFUNC Test_KeIrql;
 KMT_TESTFUNC Test_KeMutex;
 KMT_TESTFUNC Test_KeAffinityKM;
@@ -1049,6 +1053,7 @@ const KMT_TEST TestList[] =
     { "IoTargetChangeAsync",                Test_IoTargetChangeAsync },
     { "IoDeviceInterface",                  Test_IoDeviceInterface },
     { "IoEnumerateDeviceObjectList",        Test_IoEnumerateDeviceObjectList },
+    { "IoQueryFileDosDeviceName",           Test_IoQueryFileDosDeviceName },
     { "IoDeviceTextProperties",             Test_IoDeviceTextProperties },
     { "IoDeviceSecurity",                   Test_IoDeviceSecurity },
     { "IoEvent",                            Test_IoEvent },
@@ -1252,12 +1257,15 @@ const KMT_TEST TestList[] =
     { "KeDpcInsertRace",                    Test_KeDpcInsertRace },
     { "KeDpcReadyThread",                   Test_KeDpcReadyThread },
     { "KeDpcRemove",                        Test_KeDpcRemove },
+    { "KeDriverExports",                    Test_KeDriverExports },
     { "KeEvent",                            Test_KeEvent },
     { "KeExpandKernelStack",                Test_KeExpandKernelStack },
     { "KeFloatPointState",                  Test_KeFloatPointState },
     { "KeGuardedMutex",                     Test_KeGuardedMutex },
     { "KeIrql",                             Test_KeIrql },
     { "KeIpiKM",                            Test_KeIpiKM },
+    { "KeBroadcastDpc",                     Test_KeBroadcastDpc },
+    { "KePrcbAddress",                      Test_KePrcbAddress },
     { "KeMutex",                            Test_KeMutex },
     { "KePcr",                              Test_KePcr },
     { "KePerformanceCounter",               Test_KePerformanceCounter },
