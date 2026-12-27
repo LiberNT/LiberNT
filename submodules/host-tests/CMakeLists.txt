@@ -119,6 +119,7 @@ option(HOST_TEST_D3D11 "Build native Direct3D 11 runtime tests" ON)
 option(HOST_TEST_D3D12 "Build native Direct3D 12 runtime tests" ON)
 option(HOST_TEST_SERVICES "Build native service manager tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
+option(HOST_TEST_MONITOR "Build native monitor driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
 option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
@@ -360,6 +361,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BEEP)
     add_subdirectory(beep)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MONITOR)
+    add_subdirectory(monitor)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RAMDISK)
