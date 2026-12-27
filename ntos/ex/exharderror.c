@@ -224,6 +224,34 @@ ExpSystemErrorHandler(
                  0);
 }
 
+static
+BOOLEAN
+ExpThreadModeHidesHardErrors(VOID)
+{
+    PTEB Teb = PsGetCurrentThreadTeb();
+    ULONG Mode;
+
+    PAGED_CODE();
+
+    if (Teb == NULL || KeIsAttachedProcess())
+    {
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(&Teb->HardErrorMode, sizeof(ULONG), sizeof(ULONG));
+        Mode = Teb->HardErrorMode;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    return (Mode & RTL_SEM_FAILCRITICALERRORS) != 0;
+}
+
 /*
  * Carries a hard error to whoever is listening for them, and waits for the
  * answer. Nothing listening, or a caller that cannot wait, means the error is
@@ -275,7 +303,8 @@ ExpRaiseHardError(
      */
     if (Thread->HardErrorsAreDisabled ||
         (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) &&
-         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)))
+         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)) ||
+        ExpThreadModeHidesHardErrors())
     {
         *Response = ResponseReturnToCaller;
         return STATUS_SUCCESS;
