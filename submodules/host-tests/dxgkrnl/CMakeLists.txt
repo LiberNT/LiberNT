@@ -60,6 +60,7 @@ host_c_test(NAME dxgkrnl.page_table_pool SOURCE t_page_table_pool.c COMPONENT dx
             SOURCES rtl_tree.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.transfer_page_size SOURCE t_transfer_page_size.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.client_reset_wait SOURCE t_client_reset_wait.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.full_queue_sync SOURCE t_full_queue_sync.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.growing_context_stream SOURCE t_growing_context_stream.c COMPONENT dxgmms2)
