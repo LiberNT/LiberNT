@@ -1929,6 +1929,19 @@ DxgkpReferenceTimedOutDevice(
 }
 
 static VOID
+DxgkpCheckTdrPolicy(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
+    if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
+        DbgBreakPoint();
+}
+
+static VOID
 NTAPI
 DxgkpTdrWorker(
     _In_ PVOID Context)
@@ -1942,6 +1955,8 @@ DxgkpTdrWorker(
     ULONG CurrentFence;
     ULONG NotifyType;
     ULONG PreemptionFenceId = 0;
+    BOOLEAN Recovered = FALSE;
+    NTSTATUS PreemptStatus;
     ULONG CompletedBeforePreempt;
     ULONG CompletedAfterPreempt;
     BOOLEAN AdapterStartedAfterReset;
@@ -1982,17 +1997,8 @@ DxgkpTdrWorker(
     if (PriorityRequest)
         WorkFence = CurrentFence;
     /* The timeout policy is about a GPU that hung, not about one the debugger borrowed the display of */
-    if (!StopScreenReset)
-    {
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
-        if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
-            DbgBreakPoint();
-    }
+    if (ForcedReset && !StopScreenReset)
+        DxgkpCheckTdrPolicy(Adapter);
 
     if (ForcedReset)
     {
@@ -2077,17 +2083,19 @@ DxgkpTdrWorker(
         /* A completed preemption takes the packet off the active list, and its device with it. */
         if (WorkFence)
             TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
-        Status = PriorityRequest ? STATUS_IO_TIMEOUT : VidSchPreemptEngine(Adapter, WorkNode, WorkEngine, &PreemptionFenceId);
-        if (NT_SUCCESS(Status) && PreemptionFenceId)
+        PreemptStatus = PriorityRequest ? STATUS_IO_TIMEOUT : VidSchPreemptTimedOutEngine(Adapter, WorkNode, WorkEngine, WorkFence, &PreemptionFenceId);
+        if (PreemptStatus == STATUS_SUCCESS && PreemptionFenceId)
         {
             ULONG DelayMs = (ULONG)min((ULONGLONG)Adapter->TdrConfig.TdrDelay * 1000, MAXULONG);
 
             DxgkpDisarmTdrDdiDeadline(Adapter);
-            (VOID)VidSchWaitForPreemption(Adapter, WorkNode, WorkEngine, PreemptionFenceId, DelayMs);
+            Recovered = VidSchWaitForPreemption(Adapter, WorkNode, WorkEngine, PreemptionFenceId, DelayMs) == STATUS_SUCCESS;
             DxgkpArmTdrDdiDeadline(Adapter);
         }
         CompletedAfterPreempt = Adapter->NodeLastCompletedFenceId[WorkNode];
-        if (NT_SUCCESS(Status) && (LONG)(CompletedAfterPreempt - WorkFence) >= 0)
+        if (!PriorityRequest && (LONG)(CompletedAfterPreempt - WorkFence) >= 0)
+            Recovered = TRUE;
+        if (Recovered)
         {
             DXGKRNL_ERR("DxgkpTdrWorker: preemption recovered adapter %p (fence %lu -> %lu), skipping reset\n", Adapter, CompletedBeforePreempt, CompletedAfterPreempt);
             Adapter->TdrStuckTicks = 0;
@@ -2096,10 +2104,14 @@ DxgkpTdrWorker(
         CurrentRequest = 0;
         if (Adapter->VidSchContext)
             Status = VidSchQueryPriorityRequest(Adapter, WorkNode, KeQueryInterruptTime(), &CurrentRequest, &CurrentFence);
-        if (CurrentRequest != PriorityRequest ||
+        if (PreemptionFenceId && CurrentRequest == PreemptionFenceId)
+            PriorityRequest = PreemptionFenceId;
+        if (Recovered || PreemptStatus == STATUS_PENDING || ReadAcquire(&Adapter->VidSchStopping) ||
+            CurrentRequest != PriorityRequest ||
             (PriorityRequest ? (Status != STATUS_IO_TIMEOUT || CurrentFence != WorkFence)
-                             : (LONG)(CompletedAfterPreempt - WorkFence) >= 0))
+                             : !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence)))
             goto Exit;
+        DxgkpCheckTdrPolicy(Adapter);
         if (Adapter->SupportPerEngineTdr)
         {
             BOOLEAN PagingAborted = FALSE;

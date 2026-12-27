@@ -94,6 +94,8 @@ typedef enum _VIDSCH_SCHEDULER_STATE
  * the compositor, which cannot safely overtake those patched fences. */
 #define VIDSCH_CONTEXT_QUEUE_DEPTH     32
 
+#define VIDSCH_PREEMPTION_EXPIRED 4
+
 /* VIDSCH_DMA_PACKET.SubmitFlags uses the DXGK_SUBMITCOMMANDFLAGS layout. */
 #define VIDSCH_SUBMITFLAG_PAGING        0x00000001u
 #define VIDSCH_SUBMITFLAG_PRESENT       0x00000002u
@@ -698,6 +700,8 @@ VidSchFlipPresent(
  * ====================================================================== */
 
 NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
+
+NTSTATUS VidSchPreemptTimedOutEngine(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG EngineOrdinal, _In_ ULONG WorkFence, _Out_ PULONG PreemptionFenceId);
 
 NTSTATUS
 VidSchPreemptEngine(
