@@ -438,6 +438,7 @@ KMT_TESTFUNC Test_KdBootLog;
 KMT_TESTFUNC Test_KdBreakContinue;
 KMT_TESTFUNC Test_KdFreezeThaw;
 KMT_TESTFUNC Test_KdTimeSlipEvent;
+KMT_TESTFUNC Test_KdTransportModule;
 KMT_TESTFUNC Test_KdbSchedulerCommands;
 KMT_TESTFUNC Test_KdbDeviceCommands;
 KMT_TESTFUNC Test_KdbCliCommands;
@@ -1166,6 +1167,7 @@ const KMT_TEST TestList[] =
     { "-KdBreakContinue",                   Test_KdBreakContinue },
     { "KdFreezeThaw",                       Test_KdFreezeThaw },
     { "-KdTimeSlipEvent",                   Test_KdTimeSlipEvent },
+    { "KdTransportModule",                  Test_KdTransportModule },
     { "-KdbSchedulerCommands",              Test_KdbSchedulerCommands },
     { "-KdbSystemBreak",                    Test_KdbSystemBreak },
     { "-KdShutdownCrash",                   Test_KdShutdownCrash },
