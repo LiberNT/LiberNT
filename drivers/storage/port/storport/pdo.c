@@ -1805,9 +1805,16 @@ PortPdoPnp(
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+        {
+            KLOCK_QUEUE_HANDLE LockHandle;
+
+            KeAcquireInStackQueuedSpinLock(&PdoExtension->FdoExtension->PdoListLock, &LockHandle);
+            PdoExtension->DeviceClaimed = FALSE;
+            KeReleaseInStackQueuedSpinLock(&LockHandle);
             PdoExtension->PnpState = dsRemoved;
             Status = STATUS_SUCCESS;
             break;
+        }
 
         case IRP_MN_QUERY_ID:
             Information = 0;
