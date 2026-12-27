@@ -353,6 +353,7 @@ list(APPEND SOURCE
     ScanfSecure.c
     SharedUserData.c
     WorkingSetWatch.c
+    WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
     SystemInfo.c

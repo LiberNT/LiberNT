@@ -183,7 +183,7 @@ MmAccessFaultEx(
     BOOLEAN ExecuteData = FALSE;
     ETWP_KERNEL_TIMING Timing;
     MI_FAULT_TRACE Trace;
-    BOOLEAN Tracing;
+    BOOLEAN Tracing, Watched;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
 
@@ -238,10 +238,11 @@ MmAccessFaultEx(
     }
 
     Tracing = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
+    Watched = Process != NULL && TrapInformation != NULL && ReadPointerAcquire((PVOID *)&Process->WorkingSetWatch) != NULL;
     for (;;)
     {
         Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
-                              AllowExecutableWrite, Tracing ? &Trace : NULL);
+                              AllowExecutableWrite, (Tracing || Watched) ? &Trace : NULL);
         if (Status != STATUS_NO_MEMORY)
             break;
 
@@ -286,8 +287,8 @@ MmAccessFaultEx(
             Process->Vm.Instance.PeakWorkingSetSize = Process->Vm.Instance.WorkingSetSize;
     }
 
-    if (NT_SUCCESS(Status) && Process != NULL && TrapInformation != NULL)
-        PsWatchWorkingSet(Process, (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation), Address);
+    if (NT_SUCCESS(Status) && Watched)
+        PsWatchWorkingSet(Process, (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation), Address, Trace.Bytes == 0);
 
     if (Status == STATUS_GUARD_PAGE_VIOLATION && Process != NULL)
         Status = MiCheckForUserStackOverflow(Space, Address);

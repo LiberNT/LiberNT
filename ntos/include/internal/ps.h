@@ -462,7 +462,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa);
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault);
 
 VOID
 NTAPI

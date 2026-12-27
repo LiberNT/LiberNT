@@ -183,7 +183,7 @@ MiLockPagesWorker(
 
             Status = ConsumeGuard
                 ? MiFaultWithWriteAllowance(Space, Va, WriteAccess ? MiFaultWrite : MiFaultRead, UserMode, TRUE)
-                : MiFaultForCopy(Space, Va, UserMode, WriteAccess);
+                : MiFaultForCopy(Space, Va, UserMode, WriteAccess, NULL);
             if (!NT_SUCCESS(Status))
                 break;
 
