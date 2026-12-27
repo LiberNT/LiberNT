@@ -22,7 +22,7 @@
 
 static PCI_COMMON_CONFIG Config;
 static ULONG Masks[PCI_TYPE0_ADDRESSES];
-static BOOLEAN FailRead, Routed;
+static BOOLEAN FailRead, Routed, FailAllocation;
 static ULONG Allocated;
 
 ULONG NTAPI
@@ -52,7 +52,15 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     return Length;
 }
 
-PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) { ++Allocated; return malloc(Size); }
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
+{
+    PVOID Block = FailAllocation ? NULL : malloc(Size);
+
+    if (Block)
+        ++Allocated;
+    return Block;
+}
+
 VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag) { --Allocated; free(Block); }
 ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Function, ULONG_PTR Argument) { return Function(Argument); }
 ULONG NTAPI KeQueryActiveProcessorCountEx(USHORT Group) { return 1; }
@@ -196,7 +204,8 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
     PIO_RESOURCE_DESCRIPTOR Request;
     ULONGLONG Start = 0, Alignment = 0, Minimum = 0, Maximum = 0;
     ULONG_PTR Information = 0;
-    ULONG Primaries;
+    ULONG Primaries, Position = Index;
+    BOOLEAN NullPin = PCI_CONFIGURATION_TYPE(&Config) == PCI_BRIDGE_TYPE && Config.u.type1.InterruptPin && !Device->Messages.Root;
 
     HOST_CHECK(LbpQueryResources(Device, FALSE, &Information) == STATUS_SUCCESS);
     Boot = (PCM_RESOURCE_LIST)Information;
@@ -207,14 +216,36 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
         HOST_CHECK(Descriptor->Type == Type && Descriptor->ShareDisposition == CmResourceShareDeviceExclusive);
         HOST_CHECK((Descriptor->Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags);
         HOST_CHECK(RtlCmDecodeMemIoResource(Descriptor, &Start) == Size && Start == Address);
+        if (IsWindow(Type, Flags))
+        {
+            PCM_PARTIAL_RESOURCE_LIST List = &Boot->List->PartialResourceList;
+
+            Position = 0;
+            for (ULONG I = 0; I < List->Count; ++I)
+            {
+                PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[I];
+
+                if (Item->Type == CmResourceTypeInterrupt || (Item->Type == CmResourceTypePort && IsWindow(Item->Type, Item->Flags)))
+                    continue;
+                if (Type == CmResourceTypePort || I < Index)
+                    ++Position;
+            }
+        }
     }
     if (Boot)
         ExFreePoolWithTag(Boot, BUS_TAG);
     HOST_CHECK(LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS);
     Wanted = (PIO_RESOURCE_REQUIREMENTS_LIST)Information;
     HOST_CHECK(Wanted && Wanted->AlternativeLists == 1);
-    Request = Wanted ? Primary(&Wanted->List[0], Index, &Primaries) : NULL;
-    HOST_CHECK(Request && Primaries == Count);
+    Request = Wanted ? Primary(&Wanted->List[0], Position, &Primaries) : NULL;
+    HOST_CHECK(Request && Primaries == Count + NullPin);
+    if (Wanted && NullPin && Wanted->List->Count)
+    {
+        PIO_RESOURCE_DESCRIPTOR Last = &Wanted->List->Descriptors[Wanted->List->Count - 1];
+
+        HOST_CHECK(Last->Type == CmResourceTypeNull && Last->ShareDisposition == CmResourceShareShared);
+        HOST_CHECK(!Last->Option && !Last->Flags && !Last->u.Interrupt.MinimumVector && Last->u.Interrupt.MaximumVector == MAXULONG);
+    }
     if (Request)
     {
         HOST_CHECK(Request->Type == Type && Request->ShareDisposition == CmResourceShareDeviceExclusive);
@@ -408,11 +439,144 @@ TestWindows(VOID)
     HOST_CHECK(!Allocated);
 }
 
+static VOID
+CheckWindowList(PBUS_DEVICE Device, UCHAR Type, USHORT Flags, ULONG Tag)
+{
+    ULONG_PTR Information = 0;
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    PIO_RESOURCE_DESCRIPTOR Items;
+
+    HOST_CHECK(Windows(Device) == 1);
+    HOST_CHECK(LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS);
+    List = (PVOID)Information;
+    HOST_CHECK(List && List->List->Count == 3);
+    if (!List)
+        return;
+    HOST_CHECK(List->ListSize == LBP_REQUEST_HEADER + 3 * sizeof(IO_RESOURCE_DESCRIPTOR));
+    if (List->List->Count == 3 && List->ListSize == LBP_REQUEST_HEADER + 3 * sizeof(IO_RESOURCE_DESCRIPTOR))
+    {
+        ULONGLONG Align = 0, Min = 0, Max = 0, Length;
+
+        Items = List->List->Descriptors;
+        HOST_CHECK(Items[0].Type == Type && Items[0].Option == IO_RESOURCE_PREFERRED && Items[0].Flags == Flags);
+        HOST_CHECK(Items[1].Type == Type && Items[1].Option == IO_RESOURCE_ALTERNATIVE && Items[1].Flags == Flags);
+        Length = RtlIoDecodeMemIoResource(Items + 1, &Align, &Min, &Max);
+        HOST_CHECK(Length == (Tag == 7 ? 0x200000 : 0x800000000ULL));
+        HOST_CHECK(Align == 0x100000 && !Min && Max == (Tag == 7 ? MAXULONG : MAXULONGLONG));
+        HOST_CHECK(Items[2].Type == CmResourceTypeDevicePrivate && Items[2].ShareDisposition == CmResourceShareDeviceExclusive);
+        HOST_CHECK(Items[2].u.DevicePrivate.Data[0] == 1 && Items[2].u.DevicePrivate.Data[1] == Tag && !Items[2].u.DevicePrivate.Data[2]);
+    }
+    ExFreePoolWithTag(List, BUS_TAG);
+}
+
+static VOID
+TestListLimits(VOID)
+{
+    BUS_DEVICE Device;
+    ULONG_PTR Information;
+    PIO_RESOURCE_REQUIREMENTS_LIST List;
+    PCM_RESOURCE_LIST Boot;
+
+    Bridge(&Device);
+    HOST_CHECK(!Windows(&Device));
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        Information = 1;
+        HOST_CHECK(LbpQueryResources(&Device, I, &Information) == STATUS_SUCCESS && !Information);
+    }
+    OpenMemory(0x81600000, 0x817fffff);
+    CheckWindowList(&Device, CmResourceTypeMemory, MEMORY_WINDOW, 7);
+    Config.u.type1.MemoryBase = 0xfff0;
+    OpenPrefetch(0x380000000000, 0x3807ffffffff, 1);
+    CheckWindowList(&Device, CmResourceTypeMemoryLarge, PREFETCH_WINDOW | CM_RESOURCE_MEMORY_LARGE_40, 8);
+    OpenMemory(0x81600000, 0x817fffff);
+    Config.u.type1.InterruptPin = 1;
+    HOST_CHECK(Windows(&Device) == 2);
+    Boot = Device.Resources;
+    Device.EmptyPortWindow = TRUE;
+    Device.RestartEmpty = TRUE;
+    Information = 0;
+    FailAllocation = TRUE;
+    HOST_CHECK(LbpQueryResources(&Device, TRUE, &Information) == STATUS_INSUFFICIENT_RESOURCES && !Information);
+    HOST_CHECK(Device.Resources == Boot && Allocated == 1);
+    FailAllocation = FALSE;
+    HOST_CHECK(LbpQueryResources(&Device, TRUE, &Information) == STATUS_SUCCESS);
+    List = (PVOID)Information;
+    HOST_CHECK(List && List->List->Count == 7 && List->ListSize == LBP_REQUEST_HEADER + 7 * sizeof(IO_RESOURCE_DESCRIPTOR));
+    if (List && List->List->Count == 7 && List->ListSize == LBP_REQUEST_HEADER + 7 * sizeof(IO_RESOURCE_DESCRIPTOR))
+    {
+        PIO_RESOURCE_DESCRIPTOR Items = List->List->Descriptors;
+
+        HOST_CHECK(Items[0].Type == CmResourceTypeMemory && Items[0].Flags == MEMORY_WINDOW && !Items[0].Option);
+        HOST_CHECK(Items[0].u.Memory.Length == 0x200000 && Items[0].u.Memory.Alignment == 0x200000);
+        HOST_CHECK(Items[2].Type == CmResourceTypeMemory && Items[2].Flags == PREFETCH_WINDOW && !Items[2].Option);
+        HOST_CHECK(!Items[2].u.Memory.Length && Items[2].u.Memory.Alignment == 0x100000);
+        HOST_CHECK(Items[4].Type == CmResourceTypePort && Items[4].Flags == PORT_WINDOW && !Items[4].u.Port.Length);
+        for (ULONG I = 0; I < 3; ++I)
+        {
+            PIO_RESOURCE_DESCRIPTOR Tag = &Items[I * 2 + 1];
+
+            HOST_CHECK(Tag->Type == CmResourceTypeDevicePrivate && Tag->u.DevicePrivate.Data[0] == 1 && Tag->u.DevicePrivate.Data[1] == 7 + I);
+        }
+        HOST_CHECK(Items[6].Type == CmResourceTypeNull && Items[6].ShareDisposition == CmResourceShareShared);
+        HOST_CHECK(!Items[6].Option && !Items[6].u.Interrupt.MinimumVector && Items[6].u.Interrupt.MaximumVector == MAXULONG);
+    }
+    if (List)
+        ExFreePoolWithTag(List, BUS_TAG);
+    HOST_CHECK(Boot == Device.Resources && Boot->List->PartialResourceList.Count == 2);
+    ExFreePoolWithTag(Device.Resources, BUS_TAG);
+
+    Function(&Device);
+    Config.u.type0.ROMBaseAddress = 0x90000000;
+    for (ULONG I = 0; I < PCI_TYPE0_ADDRESSES; ++I)
+        AddRange(I, 0x80000000 + I * PAGE_SIZE, PAGE_SIZE, 0);
+    FailAllocation = TRUE;
+    HOST_CHECK(Discover(&Device) == STATUS_INSUFFICIENT_RESOURCES && !Device.Resources && !Allocated);
+    FailAllocation = FALSE;
+    HOST_CHECK(Discover(&Device) == STATUS_SUCCESS && Device.RangeCount == PCI_TYPE0_ADDRESSES);
+    Boot = Device.Resources;
+    HOST_CHECK(Boot && Boot->List->PartialResourceList.Count == PCI_TYPE0_ADDRESSES);
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        Information = 0;
+        FailAllocation = TRUE;
+        HOST_CHECK(LbpQueryResources(&Device, I, &Information) == STATUS_INSUFFICIENT_RESOURCES && !Information);
+        FailAllocation = FALSE;
+        HOST_CHECK(Device.Resources == Boot && Allocated == 1);
+    }
+    HOST_CHECK(LbpQueryResources(&Device, TRUE, &Information) == STATUS_SUCCESS);
+    List = (PVOID)Information;
+    HOST_CHECK(List && List->List->Count == PCI_TYPE0_ADDRESSES * 3);
+    if (List)
+    {
+        ULONG Size = LBP_REQUEST_HEADER + PCI_TYPE0_ADDRESSES * 3 * sizeof(IO_RESOURCE_DESCRIPTOR);
+
+        HOST_CHECK(List->ListSize == Size);
+        if (List->ListSize == Size)
+        {
+            for (ULONG I = 0; I < PCI_TYPE0_ADDRESSES; ++I)
+            {
+                PIO_RESOURCE_DESCRIPTOR D = &List->List->Descriptors[I * 3];
+
+                HOST_CHECK(D->Type == CmResourceTypeMemory && D->Option == IO_RESOURCE_PREFERRED);
+                HOST_CHECK(D->u.Memory.MinimumAddress.QuadPart == 0x80000000 + I * PAGE_SIZE && D->u.Memory.Length == PAGE_SIZE);
+                HOST_CHECK(D[1].Option == IO_RESOURCE_ALTERNATIVE && D[1].u.Memory.Alignment == PAGE_SIZE);
+                HOST_CHECK(D[2].Type == CmResourceTypeDevicePrivate && D[2].u.DevicePrivate.Data[0] == 1);
+                HOST_CHECK(D[2].u.DevicePrivate.Data[1] == I && !D[2].u.DevicePrivate.Data[2]);
+            }
+        }
+        ExFreePoolWithTag(List, BUS_TAG);
+    }
+    HOST_CHECK(Config.u.type0.ROMBaseAddress == 0x90000000);
+    ExFreePoolWithTag(Boot, BUS_TAG);
+}
+
 int main(void)
 {
     TestInterrupt();
     TestSizes();
     TestWindows();
+    TestListLimits();
     HOST_CHECK(!Allocated);
     return HOST_CHECK_DONE();
 }

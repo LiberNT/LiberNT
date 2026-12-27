@@ -109,6 +109,7 @@ LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Coun
     for (I = 0; I < Device->RangeCount; ++I)
     {
         const BUS_RANGE *Range = &Device->Ranges[I];
+        ULONGLONG Home = Device->RestartEmpty ? 0 : Range->Home;
 
         ASSERT(Range->Length && !(Range->Length & (Range->Length - 1)));
         if (OmitPorts && Range->Port)
@@ -116,17 +117,15 @@ LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Coun
             Request++->Type = CmResourceTypeNull;
             continue;
         }
-        if (Range->Home)
+        if (Home)
         {
-            Status = LbpOfferRange(Request++, Range, IO_RESOURCE_PREFERRED, Range->Length > MAXULONG ? Range->Length : 1, Range->Home,
-                                   Range->Home + Range->Length - 1);
+            Status = LbpOfferRange(Request++, Range, IO_RESOURCE_PREFERRED, Range->Length > MAXULONG ? Range->Length : 1, Home, Home + Range->Length - 1);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
-        if (!Range->Home || !Fixed)
+        if (!Home || !Fixed)
         {
-            Status = LbpOfferRange(Request++, Range, Range->Home ? IO_RESOURCE_ALTERNATIVE : IO_RESOURCE_PREFERRED, Range->Length, 0,
-                                   Range->Maximum);
+            Status = LbpOfferRange(Request++, Range, Home ? IO_RESOURCE_ALTERNATIVE : IO_RESOURCE_PREFERRED, Range->Length, 0, Range->Maximum);
             if (!NT_SUCCESS(Status))
                 return Status;
         }

@@ -73,6 +73,7 @@ KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciCompanion;
+KMT_TESTFUNC Test_IoPciStartLists;
 KMT_TESTFUNC Test_IoMessageRestartBlock;
 KMT_TESTFUNC Test_IoRemovalPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicy;
@@ -231,6 +232,7 @@ const KMT_TEST TestList[] =
     { "-IoMessageRestart",            Test_IoMessageRestart },
     { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
     { "-IoPciCompanion",              Test_IoPciCompanion },
+    { "-IoPciStartLists",             Test_IoPciStartLists },
     { "-IoMessageRestartBlock",       Test_IoMessageRestartBlock },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },
     { "-IoAffinityPolicy",            Test_IoAffinityPolicy },

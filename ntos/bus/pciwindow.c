@@ -77,8 +77,6 @@ LbpAddWindows(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST List)
                  CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_WINDOW_DECODE | CM_RESOURCE_MEMORY_PREFETCHABLE, Base, Limit);
 }
 
-enum { WindowMemory, WindowPrefetch, WindowPort };
-
 static ULONG
 LbpWindowIndex(UCHAR Type, USHORT Flags)
 {
@@ -557,8 +555,8 @@ LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirem
                 Request[1].Type != CmResourceTypeDevicePrivate || Request[1].u.DevicePrivate.Data[0] != LBP_PRIVATE_RANGE ||
                 Request[1].u.DevicePrivate.Data[1] != LBP_FIRST_WINDOW + WindowPort)
                 continue;
-            Request->Type = CmResourceTypeNull;
-            RtlZeroMemory(&Request->u, sizeof(Request->u));
+            Request->Option = 0;
+            Request->u.Port.Alignment = 1;
             Changed = TRUE;
             break;
         }
@@ -568,57 +566,132 @@ LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirem
     return Changed;
 }
 
+static ULONGLONG
+LbpWindowMaximum(PBUS_DEVICE Device, ULONG Index)
+{
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+
+    ASSERT(Index < LBP_MAX_WINDOWS);
+    if (Index == WindowPort)
+        return (Config->u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
+    if (Index == WindowPrefetch && (Config->u.type1.PrefetchBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE)
+        return MAXULONGLONG;
+    return MAXULONG;
+}
+
+static VOID
+LbpWindowTag(PIO_RESOURCE_DESCRIPTOR Request, ULONG Index)
+{
+    ASSERT(Index < LBP_MAX_WINDOWS);
+    Request->Type = CmResourceTypeDevicePrivate;
+    Request->ShareDisposition = CmResourceShareDeviceExclusive;
+    Request->u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
+    Request->u.DevicePrivate.Data[1] = LBP_FIRST_WINDOW + Index;
+}
+
+static ULONG
+LbpBootWindows(PBUS_DEVICE Device, BUS_WINDOW *Windows, ULONGLONG *Bases)
+{
+    PCM_PARTIAL_RESOURCE_LIST Boot = &Device->Resources->List->PartialResourceList;
+    ULONG Count = 0;
+
+    ASSERT(PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE);
+    for (ULONG I = 0; I < Boot->Count; ++I)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &Boot->PartialDescriptors[I];
+        ULONG Index;
+        PBUS_WINDOW Window;
+
+        if (!LbpIsWindow(Item->Type, Item->Flags))
+            continue;
+        Index = LbpWindowIndex(Item->Type, Item->Flags);
+        Window = &Windows[Index];
+        ASSERT(!Window->Length);
+        Window->Length = RtlCmDecodeMemIoResource(Item, &Bases[Index]);
+        Window->Maximum = LbpWindowMaximum(Device, Index);
+        Window->Alignment = Index == WindowPort ? PORT_WINDOW_UNIT : LBP_MEMORY_WINDOW_UNIT;
+        ASSERT(Window->Length != 0);
+        ASSERT(!(Window->Length & (Window->Alignment - 1)));
+        ASSERT(!(Bases[Index] & (Window->Alignment - 1)));
+        ++Count;
+    }
+    ASSERT(Count <= LBP_MAX_WINDOWS);
+    return Count;
+}
+
 NTSTATUS
 LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Count)
 {
-    ULONG I;
+    BUS_WINDOW Boot[LBP_MAX_WINDOWS] = {0};
+    ULONGLONG Bases[LBP_MAX_WINDOWS] = {0};
+    BOOLEAN Fixed = FALSE;
 
-    if (Device->EmptyPortWindow)
-    {
-        ASSERT(!Device->WindowCount && !Device->FixedPortWindow);
-        Request->Type = CmResourceTypePort;
-        Request->Option = IO_RESOURCE_PREFERRED;
-        Request->Flags = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE;
-        Request->ShareDisposition = CmResourceShareDeviceExclusive;
-        Request->u.Port.Alignment = PORT_WINDOW_UNIT;
-        Request->u.Port.MaximumAddress.QuadPart = (Device->PciConfig.u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
-        Request[1].Type = CmResourceTypeDevicePrivate;
-        Request[1].ShareDisposition = CmResourceShareDeviceExclusive;
-        Request[1].u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
-        Request[1].u.DevicePrivate.Data[1] = LBP_FIRST_WINDOW + WindowPort;
-        *Count += 2;
-    }
-    if (!Device->WindowCount)
-        return STATUS_SUCCESS;
     ASSERT(Device->WindowCount <= LBP_MAX_WINDOWS);
-    for (I = 0; I < LBP_MAX_WINDOWS; ++I)
+    if (!Device->WindowCount && Device->Resources && PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE)
     {
-        PBUS_WINDOW Window = &Device->Windows[I];
+        LbpBootWindows(Device, Boot, Bases);
+        Fixed = LbpBootPath(Device);
+    }
+    for (ULONG I = 0; I < LBP_MAX_WINDOWS; ++I)
+    {
+        PBUS_WINDOW Window = Device->WindowCount ? &Device->Windows[I] : &Boot[I];
+        BOOLEAN Port = I == WindowPort;
+        UCHAR Type = Port ? CmResourceTypePort : CmResourceTypeMemory;
+        USHORT Flags = Port ? CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE :
+                       CM_RESOURCE_MEMORY_WINDOW_DECODE | (I == WindowPrefetch ? CM_RESOURCE_MEMORY_PREFETCHABLE : 0);
+        ULONGLONG Length = Window->Length, Alignment = Window->Alignment;
         NTSTATUS Status;
 
-        if (!Window->Length)
-            continue;
-        Request->Option = IO_RESOURCE_PREFERRED;
+        if (!Length)
+        {
+            if (!(Port && Device->EmptyPortWindow) && !(I == WindowPrefetch && Device->EmptyPrefetchWindow))
+                continue;
+            ASSERT(!Device->WindowCount);
+            ASSERT(!Port || !Device->FixedPortWindow);
+            Alignment = Port ? PORT_WINDOW_UNIT : LBP_MEMORY_WINDOW_UNIT;
+            Window->Maximum = LbpWindowMaximum(Device, I);
+        }
+        Request->Option = Length || Port ? IO_RESOURCE_PREFERRED : 0;
         Request->ShareDisposition = CmResourceShareDeviceExclusive;
-        if (I == WindowPort)
-            Request->Flags = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE;
-        else
-            Request->Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE | (I == WindowPrefetch ? CM_RESOURCE_MEMORY_PREFETCHABLE : 0);
-        Status = RtlIoEncodeMemIoResource(Request, I == WindowPort ? CmResourceTypePort : CmResourceTypeMemory, Window->Length,
-                                         Window->Alignment, Window->Alignment, Window->Maximum);
+        Request->Flags = Flags;
+        if (Bases[I] && !Device->RestartEmpty)
+        {
+            Status = RtlIoEncodeMemIoResource(Request, Type, Length, Alignment, Bases[I], Bases[I] + Length - 1);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            Request->u.Memory.Alignment = 1;
+            ++Request;
+            ++*Count;
+            if (Fixed)
+            {
+                LbpWindowTag(Request++, I);
+                ++*Count;
+                continue;
+            }
+            Request->Option = IO_RESOURCE_ALTERNATIVE;
+            Request->ShareDisposition = CmResourceShareDeviceExclusive;
+            Request->Flags = Flags;
+        }
+        else if (Bases[I])
+        {
+            ASSERT(!Fixed);
+            Request->Option = 0;
+            if (I == WindowPrefetch)
+                Length = 0;
+            else if (!Port)
+                Alignment = Length & (~Length + 1);
+        }
+        Status = RtlIoEncodeMemIoResource(Request, Type, Length, Alignment, Device->WindowCount ? Alignment : 0, Window->Maximum);
         if (!NT_SUCCESS(Status))
             return Status;
         ++Request;
-        if (I == WindowPort)
+        if (Port && Device->WindowCount)
         {
             Request->Option = IO_RESOURCE_ALTERNATIVE;
             Request++->Type = CmResourceTypeNull;
             ++*Count;
         }
-        Request->Type = CmResourceTypeDevicePrivate;
-        Request->ShareDisposition = CmResourceShareDeviceExclusive;
-        Request->u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
-        Request++->u.DevicePrivate.Data[1] = LBP_FIRST_WINDOW + I;
+        LbpWindowTag(Request++, I);
         *Count += 2;
     }
     return STATUS_SUCCESS;
@@ -687,13 +760,22 @@ LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command
     PCM_PARTIAL_RESOURCE_LIST Boot = &Device->Resources->List->PartialResourceList;
     PCI_COMMON_HEADER Old, New;
     USHORT Quiet = *Command & ~LBP_DECODES, Moving = 0;
-    ULONG I, Seen = 0, Count = 0;
+    BUS_WINDOW Saved[LBP_MAX_WINDOWS] = {0};
+    ULONGLONG Bases[LBP_MAX_WINDOWS] = {0};
+    PBUS_WINDOW Windows = Device->WindowCount ? Device->Windows : Saved;
+    ULONG I, Seen = 0, Empty = 0, Count = 0, Expected = Device->WindowCount;
     CM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt = {0};
 
     PAGED_CODE();
-    ASSERT(Device->WindowCount && Device->WindowCount <= LBP_MAX_WINDOWS);
+    ASSERT(Device->WindowCount <= LBP_MAX_WINDOWS);
     ASSERT(PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE);
     ASSERT(!LbpBootPath(Device));
+    if (!Expected)
+    {
+        Expected = LbpBootWindows(Device, Saved, Bases);
+        if (!Expected)
+            return STATUS_SUCCESS;
+    }
     RtlCopyMemory(&Old, &Device->PciConfig, sizeof(Old));
     New = Old;
     for (I = 0; I < List->Count; ++I)
@@ -703,46 +785,68 @@ LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command
         PBUS_WINDOW Window;
         ULONG Index;
 
+        if (Item->Type == CmResourceTypeNull && I + 1 < List->Count &&
+            Item[1].Type == CmResourceTypeDevicePrivate && Item[1].u.DevicePrivate.Data[0] == LBP_PRIVATE_RANGE)
+        {
+            Index = Item[1].u.DevicePrivate.Data[1] - LBP_FIRST_WINDOW;
+            if (Index >= LBP_MAX_WINDOWS || !Windows[Index].Length)
+                continue;
+            if ((Seen | Empty) & (1u << Index))
+                return STATUS_INVALID_PARAMETER;
+            Empty |= 1u << Index;
+            ++Count;
+            continue;
+        }
         if (!LbpIsWindow(Item->Type, Item->Flags))
             continue;
         Index = LbpWindowIndex(Item->Type, Item->Flags);
-        Window = &Device->Windows[Index];
+        Window = &Windows[Index];
         if (!Window->Length)
             continue;
         Length = RtlCmDecodeMemIoResource(Item, &Base);
-        if ((Seen & (1u << Index)) || Length != Window->Length || !Base || (Base & (Window->Alignment - 1)) ||
-            Base > Window->Maximum - (Length - 1))
+        if (((Seen | Empty) & (1u << Index)) || Length != Window->Length || !Base || (Base & (Window->Alignment - 1)) ||
+            Length - 1 > Window->Maximum || Base > Window->Maximum - (Length - 1))
             return STATUS_INVALID_PARAMETER;
         Seen |= 1u << Index;
         ++Count;
-        Moving |= Index == WindowPort ? PCI_ENABLE_IO_SPACE : PCI_ENABLE_MEMORY_SPACE;
-        LbpEncodeWindow(&New, Index, Base, Base + Length - 1);
-    }
-    if (Device->Windows[WindowPort].Length && !(Seen & (1u << WindowPort)))
-    {
-        ++Count;
-        if (Old.u.type1.IOBase || Old.u.type1.IOLimit || Old.u.type1.IOBaseUpper16 || Old.u.type1.IOLimitUpper16)
+        if (Base != Bases[Index])
         {
-            New.u.type1.IOBase |= 0xF0;
-            New.u.type1.IOLimit &= WINDOW_KIND_MASK;
-            New.u.type1.IOBaseUpper16 = New.u.type1.IOLimitUpper16 = 0;
-            Moving |= PCI_ENABLE_IO_SPACE;
+            Moving |= Index == WindowPort ? PCI_ENABLE_IO_SPACE : PCI_ENABLE_MEMORY_SPACE;
+            LbpEncodeWindow(&New, Index, Base, Base + Length - 1);
         }
     }
-    if (Count != Device->WindowCount)
+    if (Device->WindowCount && Windows[WindowPort].Length && !((Seen | Empty) & (1u << WindowPort)))
+    {
+        Empty |= 1u << WindowPort;
+        ++Count;
+    }
+    if (Count != Expected)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    if (!(Seen & (1u << WindowMemory)) && (Seen & (1u << WindowPrefetch)))
+    if ((Empty & (1u << WindowPort)) &&
+        (Old.u.type1.IOBase || Old.u.type1.IOLimit || Old.u.type1.IOBaseUpper16 || Old.u.type1.IOLimitUpper16))
+    {
+        New.u.type1.IOBase |= 0xF0;
+        New.u.type1.IOLimit &= WINDOW_KIND_MASK;
+        New.u.type1.IOBaseUpper16 = New.u.type1.IOLimitUpper16 = 0;
+        Moving |= PCI_ENABLE_IO_SPACE;
+    }
+    if ((Empty & (1u << WindowMemory)) ||
+        (Device->WindowCount && !(Seen & (1u << WindowMemory)) && (Seen & (1u << WindowPrefetch))))
     {
         New.u.type1.MemoryBase = 0xFFF0;
         New.u.type1.MemoryLimit = 0;
+        Moving |= PCI_ENABLE_MEMORY_SPACE;
     }
-    if (!(Seen & (1u << WindowPrefetch)) && (Seen & (1u << WindowMemory)) &&
-        Device->Windows[WindowPrefetch].Maximum)
+    if ((Empty & (1u << WindowPrefetch)) ||
+        (Device->WindowCount && !(Seen & (1u << WindowPrefetch)) && (Seen & (1u << WindowMemory)) && Windows[WindowPrefetch].Maximum))
     {
         New.u.type1.PrefetchBase |= 0xFFF0;
         New.u.type1.PrefetchLimit &= WINDOW_KIND_MASK;
         New.u.type1.PrefetchBaseUpper32 = New.u.type1.PrefetchLimitUpper32 = 0;
+        Moving |= PCI_ENABLE_MEMORY_SPACE;
     }
+    if (!Moving && !Device->WindowCount)
+        return STATUS_SUCCESS;
     if (Moving && !LbpWriteCommand(Device, Quiet, Moving))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     if (Moving)
@@ -765,6 +869,8 @@ LbpPlaceWindows(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command
     RtlCopyMemory(&Device->PciConfig.u.type1.IOBase, &New.u.type1.IOBase,
                   FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.CapabilitiesPtr) - FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.IOBase));
     Device->PciConfig.Command = New.Command;
+    if (Empty & (1u << WindowPrefetch))
+        Device->EmptyPrefetchWindow = TRUE;
     if (Boot->Count && Boot->PartialDescriptors[Boot->Count - 1].Type == CmResourceTypeInterrupt)
         Interrupt = Boot->PartialDescriptors[--Boot->Count];
     while (Boot->Count && LbpIsWindow(Boot->PartialDescriptors[Boot->Count - 1].Type, Boot->PartialDescriptors[Boot->Count - 1].Flags))

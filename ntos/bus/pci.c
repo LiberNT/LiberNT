@@ -340,7 +340,7 @@ LbpQuietFunction(PBUS_DEVICE Device)
 NTSTATUS
 LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated)
 {
-    USHORT Command, Enabled, Required = 0;
+    USHORT Command, Enabled = 0, Required = 0;
     ULONG Index;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     NTSTATUS Status;
@@ -358,14 +358,19 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
         Resources = Device->Resources;
     if (Resources && Resources->Count)
     {
+        BOOLEAN Firmware = Device->Resources && Resources != Device->Resources && !Device->WindowCount &&
+                           PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE && !LbpBootPath(Device);
+
+        if (Firmware)
+            Enabled = Command & LBP_DECODES;
         Status = LbpPlaceRanges(Device, Resources, &Command);
-        if (NT_SUCCESS(Status) && Device->WindowCount)
+        if (NT_SUCCESS(Status) && (Device->WindowCount || Firmware))
             Status = LbpPlaceWindows(Device, Resources, &Command);
         if (!NT_SUCCESS(Status))
             return Status;
     }
     /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
-    Enabled = Command | PCI_ENABLE_BUS_MASTER;
+    Enabled |= Command | PCI_ENABLE_BUS_MASTER;
     if (Device->EmptyPortWindow)
         Enabled &= ~PCI_ENABLE_IO_SPACE;
     /* Without an assigned line nothing would answer its interrupt; a bridge still forwards those from behind it */
@@ -381,7 +386,14 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
                 Required |= PCI_ENABLE_IO_SPACE;
             else if (Descriptor->Type == CmResourceTypeNull && Index + 1 < Resources->List->PartialResourceList.Count &&
                      Descriptor[1].Type == CmResourceTypeDevicePrivate && Descriptor[1].u.DevicePrivate.Data[0] == LBP_PRIVATE_RANGE)
-                Enabled &= ~PCI_ENABLE_IO_SPACE;
+            {
+                ULONG Tag = Descriptor[1].u.DevicePrivate.Data[1];
+
+                if (Tag == LBP_FIRST_WINDOW + WindowMemory || Tag == LBP_FIRST_WINDOW + WindowPrefetch)
+                    Enabled &= ~PCI_ENABLE_MEMORY_SPACE;
+                else if (Tag == LBP_FIRST_WINDOW + WindowPort || Tag < PCI_TYPE0_ADDRESSES)
+                    Enabled &= ~PCI_ENABLE_IO_SPACE;
+            }
             else if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
                 Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
             else if (Descriptor->Type == CmResourceTypeInterrupt)

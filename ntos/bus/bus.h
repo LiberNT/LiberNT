@@ -146,6 +146,8 @@ typedef struct _BUS_RANGE
 #define LBP_FIRST_WINDOW 7
 #define LBP_DECODES (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)
 
+enum { WindowMemory, WindowPrefetch, WindowPort };
+
 typedef struct _BUS_WINDOW
 {
     ULONGLONG Length, Alignment, Maximum;
@@ -189,7 +191,7 @@ struct _BUS_DEVICE
     NTSTATUS BridgeStatus;
     BUS_WINDOW Windows[LBP_MAX_WINDOWS];
     ULONG WindowCount;
-    BOOLEAN FixedPortWindow, EmptyPortWindow, WindowChanged;
+    BOOLEAN FixedPortWindow, EmptyPortWindow, EmptyPrefetchWindow, WindowChanged, RestartEmpty;
     ULONG SlotName; /* The number the user knows the slot by, MAXULONG without one */
     PBUS_NAMES Names;
     BOOLEAN Ejectable, Removable, Hidden, FirmwareDisabled;

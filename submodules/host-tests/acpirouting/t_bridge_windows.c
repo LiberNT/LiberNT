@@ -191,7 +191,7 @@ EmptyBridge(VOID)
     HOST_CHECK(!FilterLock->OwnerThread);
     FilterLock = NULL;
     HOST_CHECK(Irp.IoStatus.Information == (ULONG_PTR)&Data.List);
-    HOST_CHECK(Request->Type == CmResourceTypeNull);
+    HOST_CHECK(Request->Type == CmResourceTypePort && !Request->u.Port.Length && !Request->Option && Request->u.Port.Alignment == 1);
     HOST_CHECK(IopFixupResourceListWithRequirements(&Data.List, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
     if (Assigned)
     {
@@ -206,6 +206,126 @@ EmptyBridge(VOID)
         ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
     }
     IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+CheckEmptyAssignment(UCHAR Type, USHORT Flags, ULONG Tag)
+{
+    static DEVICE_NODE Root, Child;
+    struct { IO_RESOURCE_REQUIREMENTS_LIST List; IO_RESOURCE_DESCRIPTOR Extra[2]; } Data = {0};
+    PIO_RESOURCE_DESCRIPTOR Request = Data.List.List->Descriptors;
+    PCM_RESOURCE_LIST Assigned = NULL;
+    LIST Windows = {0};
+    BOOLEAN Conflict;
+    NTSTATUS Status;
+
+    Child.Parent = &Root;
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0x81600000, 0x300000);
+    Add(&Windows, CmResourceTypePort, CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO, 0, 0);
+    HOST_CHECK(IopResDbReserve(&Root, &Windows.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Data.List.InterfaceType = PCIBus;
+    Data.List.BusNumber = 1;
+    Data.List.AlternativeLists = 1;
+    Data.List.List->Version = Data.List.List->Revision = 1;
+    Data.List.List->Count = Tag ? 2 : 1;
+    Data.List.ListSize = LBP_REQUEST_HEADER + Data.List.List->Count * sizeof(IO_RESOURCE_DESCRIPTOR);
+    Request->Type = Type;
+    Request->Flags = Flags;
+    if (Tag)
+    {
+        Request->ShareDisposition = CmResourceShareDeviceExclusive;
+        Request->u.Memory.Alignment = Type == CmResourceTypePort ? 1 : 0x100000;
+        Request->u.Memory.MaximumAddress.QuadPart = Type == CmResourceTypePort ? MAXUSHORT : -1;
+        Request[1].Type = CmResourceTypeDevicePrivate;
+        Request[1].ShareDisposition = CmResourceShareDeviceExclusive;
+        Request[1].u.DevicePrivate.Data[0] = 1;
+        Request[1].u.DevicePrivate.Data[1] = Tag;
+    }
+    else
+    {
+        Request->Option = IO_RESOURCE_PREFERRED;
+        Request->ShareDisposition = CmResourceShareShared;
+        Request->u.Interrupt.MaximumVector = MAXULONG;
+    }
+    Status = IopFixupResourceListWithRequirements(&Data.List, &Assigned, &Child, NULL);
+    HOST_CHECK(Status == STATUS_SUCCESS && Assigned);
+    if (!Assigned)
+        fprintf(stderr, "Empty request type %u flags %#x failed with %#x\n", Type, Flags, (unsigned)Status);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = List->PartialDescriptors;
+
+        HOST_CHECK(List->Count == Data.List.List->Count);
+        if (List->Count && (Item->Type || Item->u.Interrupt.Vector != (Tag ? 0 : MAXULONG)))
+            fprintf(stderr, "Empty request type %u flags %#x assigned type %u data %x %x %x\n", Type, Flags, Item->Type,
+                    (unsigned)Item->u.DevicePrivate.Data[0], (unsigned)Item->u.DevicePrivate.Data[1], (unsigned)Item->u.DevicePrivate.Data[2]);
+        HOST_CHECK(List->Count && Item->Type == CmResourceTypeNull && Item->Flags == Flags);
+        HOST_CHECK(List->Count && Item->ShareDisposition == Request->ShareDisposition);
+        HOST_CHECK(List->Count && !Item->u.Interrupt.Level && Item->u.Interrupt.Vector == (Tag ? 0 : MAXULONG) && !Item->u.Interrupt.Affinity);
+        if (Tag)
+        {
+            HOST_CHECK(List->Count == 2 && Item[1].Type == CmResourceTypeDevicePrivate);
+            HOST_CHECK(List->Count == 2 && !memcmp(Item[1].u.DevicePrivate.Data, Request[1].u.DevicePrivate.Data, sizeof(Item[1].u.DevicePrivate.Data)));
+        }
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    if (Tag == 7)
+    {
+        Request[2] = Request[1];
+        Request->u.Memory.MinimumAddress.QuadPart = MmGetPhysicalAddressLimit();
+        Request[1] = Request[0];
+        Request[1].Option = IO_RESOURCE_ALTERNATIVE;
+        Request->u.Memory.Length = 0x100000;
+        ++Data.List.List->Count;
+        Data.List.ListSize += sizeof(*Request);
+        HOST_CHECK(IopFixupResourceListWithRequirements(&Data.List, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
+        if (Assigned)
+        {
+            PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+
+            HOST_CHECK(List->Count == 2 && List->PartialDescriptors[0].Type == CmResourceTypeNull && List->PartialDescriptors[0].Flags == Flags);
+            HOST_CHECK(List->Count == 2 && List->PartialDescriptors[1].Type == CmResourceTypeDevicePrivate &&
+                       List->PartialDescriptors[1].u.DevicePrivate.Data[1] == Tag);
+            ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+        }
+    }
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+CheckZeroLength(UCHAR Type, USHORT Flags, INTERFACE_TYPE Bus, UCHAR Expected)
+{
+    static DEVICE_NODE Node;
+    IO_RESOURCE_REQUIREMENTS_LIST Data = {0};
+    PIO_RESOURCE_DESCRIPTOR Request = Data.List->Descriptors;
+    PCM_RESOURCE_LIST Assigned = NULL;
+
+    Data.ListSize = sizeof(Data);
+    Data.InterfaceType = Bus;
+    Data.AlternativeLists = Data.List->Count = 1;
+    Request->Type = Type;
+    Request->Flags = Flags;
+    Request->ShareDisposition = CmResourceShareDeviceExclusive;
+    Request->u.Memory.Alignment = 1;
+    Request->u.Memory.MinimumAddress.QuadPart = 0x1000;
+    Request->u.Memory.MaximumAddress.QuadPart = MAXUSHORT;
+    FailAfter = 1;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data, &Assigned, &Node, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(!Assigned && !Allocated && !FailAfter);
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data, &Assigned, &Node, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = List->PartialDescriptors;
+
+        HOST_CHECK(List->Count == 1 && Item->Type == Expected);
+        HOST_CHECK(Item->u.Memory.Start.QuadPart == 0x1000 && !Item->u.Memory.Length);
+        HOST_CHECK(Item->ShareDisposition == Request->ShareDisposition);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
     HOST_CHECK(!Allocated);
 }
 
@@ -931,6 +1051,11 @@ TestClosedWindow(VOID)
     Requests[1].u.Port.MinimumAddress.QuadPart = 0x6000;
     HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
     Requests[1].u.Port.MinimumAddress.QuadPart = 0;
+    Requests[1].u.Port.Length = 0;
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_CONFLICTING_ADDRESSES && !Assigned);
+    if (Assigned)
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    Requests[1].u.Port.Length = 0x100;
     HOST_CHECK(IopFixupResourceListWithRequirements(&Data.Value, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
     if (Assigned)
     {
@@ -1026,6 +1151,15 @@ int main(void)
     SegmentTranslation();
     BridgeBar();
     EmptyBridge();
+    CheckEmptyAssignment(CmResourceTypeMemory, WINDOW | PREFETCH, 8);
+    CheckEmptyAssignment(CmResourceTypePort, CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE, 9);
+    CheckEmptyAssignment(CmResourceTypeNull, 0, 0);
+    CheckZeroLength(CmResourceTypeMemory, CM_RESOURCE_MEMORY_BAR, PCIBus, CmResourceTypeMemory);
+    CheckZeroLength(CmResourceTypeMemoryLarge, CM_RESOURCE_MEMORY_LARGE_40, PCIBus, CmResourceTypeMemory);
+    CheckZeroLength(CmResourceTypePort, CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_BAR, PCIBus, CmResourceTypePort);
+    CheckZeroLength(CmResourceTypeMemory, WINDOW, PNPBus, CmResourceTypeMemory);
+    CheckEmptyAssignment(CmResourceTypeMemoryLarge, WINDOW | PREFETCH | CM_RESOURCE_MEMORY_LARGE_40, 8);
+    CheckEmptyAssignment(CmResourceTypeMemory, WINDOW, 7);
     ExhaustedPorts();
     ManyWindows();
     FixedBootRanges();

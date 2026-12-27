@@ -338,6 +338,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     else if (!Device->Fdo && Device->Fan)
         Status = LbpRegister(Device, &GUID_DEVICE_FAN, &Device->Interface);
     Device->Started = NT_SUCCESS(Status);
+    if (Device->Started && Device->Pci && !Device->Fdo)
+        Device->RestartEmpty = FALSE;
     if (Device->Started && Device->Node)
         LbpStopAml(Device, FALSE);
     if (Device->Started && Device->Fan)
@@ -565,13 +567,15 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
     PIO_RESOURCE_REQUIREMENTS_LIST Resources;
     PIO_RESOURCE_DESCRIPTOR Request;
-    ULONGLONG Start, Length;
     NTSTATUS Status;
     SIZE_T Size;
     ULONG Count = Boot ? Boot->List[0].PartialResourceList.Count : 0, Filled = 0, I;
-    ULONG Windows = Device->WindowCount + Device->EmptyPortWindow;
+    BOOLEAN Bridge = Device->Pci && PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE;
+    BOOLEAN NullInterrupt = Bridge && !Device->Messages.Root && Device->PciConfig.u.type1.InterruptPin &&
+                            Device->PciConfig.u.type1.InterruptPin <= 4;
+    ULONG Windows = Bridge && Count ? LBP_MAX_WINDOWS : Device->WindowCount + Device->EmptyPortWindow + Device->EmptyPrefetchWindow;
 
-    if (!Count && (!Requirements || (!Device->RangeCount && !Windows && !Device->FirmwareRequirements)))
+    if (!Count && (!Requirements || (!Device->RangeCount && !Windows && !NullInterrupt && !Device->FirmwareRequirements)))
     {
         *Information = 0;
         return STATUS_SUCCESS;
@@ -662,7 +666,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     }
     ASSERT(Boot != NULL);
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
-           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS + (SIZE_T)Windows * LBP_WINDOW_REQUESTS) * sizeof(*Request);
+           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS + (SIZE_T)Windows * LBP_WINDOW_REQUESTS + NullInterrupt) * sizeof(*Request);
     Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
     if (!Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -684,15 +688,12 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     for (I = 0; I < Count; ++I)
     {
         Resource = &Boot->List->PartialResourceList.PartialDescriptors[I];
-        if (Device->Pci && LbpIsRange(Resource->Type, Resource->Flags))
+        if (Device->Pci && (LbpIsRange(Resource->Type, Resource->Flags) || LbpIsWindow(Resource->Type, Resource->Flags)))
             continue;
         Request = &Resources->List->Descriptors[Filled++];
         Request->Type = Resource->Type;
         Request->ShareDisposition = Resource->ShareDisposition;
         Request->Flags = Resource->Flags;
-        /* TODO: Rebalance windows that the firmware already configured. */
-        if (Device->Pci && LbpIsWindow(Resource->Type, Resource->Flags))
-            Request->Option = IO_RESOURCE_PREFERRED;
         if (Resource->Type == CmResourceTypeInterrupt)
         {
             Request->u.Interrupt.MinimumVector = Resource->u.Interrupt.Level;
@@ -704,20 +705,6 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.BusNumber.Length = Resource->u.BusNumber.Length;
             Request->u.BusNumber.MaxBusNumber = Resource->u.BusNumber.Start + Resource->u.BusNumber.Length - 1;
         }
-        else if (Resource->Type == CmResourceTypeMemoryLarge)
-        {
-            /* Only a bridge has one here, as a window */
-            Length = RtlCmDecodeMemIoResource(Resource, &Start);
-            ASSERT(LbpIsWindow(Resource->Type, Resource->Flags));
-            ASSERT(Length > MAXULONG);
-            ASSERT(!(Start & (LBP_MEMORY_WINDOW_UNIT - 1)));
-            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, LBP_MEMORY_WINDOW_UNIT, Start, Start + Length - 1);
-            if (!NT_SUCCESS(Status))
-            {
-                ExFreePoolWithTag(Resources, BUS_TAG);
-                return Status;
-            }
-        }
         else
         {
             Request->u.Memory.Alignment = 1;
@@ -726,7 +713,8 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.Memory.MaximumAddress.QuadPart = Resource->u.Memory.Start.QuadPart + Resource->u.Memory.Length - 1;
         }
     }
-    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS + Windows * LBP_WINDOW_REQUESTS);
+    ASSERT(Filled || NullInterrupt);
+    ASSERT(Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS + Windows * LBP_WINDOW_REQUESTS);
     Resources->List->Count = Filled;
     Resources->ListSize = (ULONG)(FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Filled * sizeof(*Request));
     if (Device->Pci)
@@ -736,6 +724,18 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         {
             ExFreePoolWithTag(Resources, BUS_TAG);
             return Status;
+        }
+        if (NullInterrupt && !Device->Messages.Offered)
+        {
+            ASSERT(Resources->AlternativeLists == 1);
+            ASSERT(Resources->List->Count == Filled);
+            ASSERT(Resources->ListSize + sizeof(*Request) <= Size);
+            Request = &Resources->List->Descriptors[Filled];
+            Request->Type = CmResourceTypeNull;
+            Request->ShareDisposition = CmResourceShareShared;
+            Request->u.Interrupt.MaximumVector = MAXULONG;
+            ++Resources->List->Count;
+            Resources->ListSize += sizeof(*Request);
         }
     }
     *Information = (ULONG_PTR)Resources;
@@ -1124,9 +1124,21 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
     Irp->IoStatus.Status = STATUS_SUCCESS;
     if (Device->Fdo)
     {
+        PBUS_DEVICE Bridge = Device->Bridge;
+        BOOLEAN Empty;
+
         KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
         Device->Missing = TRUE;
+        Empty = Device->Started && IsListEmpty(&Device->Children);
         KeReleaseMutex(&Device->Lock, FALSE);
+        if (Device->Pci && Bridge && Empty)
+        {
+            ASSERT(Bridge == Device->Physical->DeviceExtension);
+            KeWaitForSingleObject(&Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Bridge->Started && PCI_CONFIGURATION_TYPE(&Bridge->PciConfig) == PCI_BRIDGE_TYPE && !LbpBootPath(Bridge))
+                Bridge->RestartEmpty = TRUE;
+            KeReleaseMutex(&Bridge->Lock, FALSE);
+        }
         if (Device->Pci)
             LbpListBus(Device, FALSE);
         else

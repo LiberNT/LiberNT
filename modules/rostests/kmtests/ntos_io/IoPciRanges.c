@@ -11,6 +11,7 @@
 #include <initguid.h>
 #include <devpkey.h>
 #include <cfg.h>
+#include "IoPciStartLists.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -105,6 +106,34 @@ ReadSetting(PWSTR Name, PULONG Mask)
 }
 
 static VOID
+CheckBootLists(PFUNCTION Function, PCM_RESOURCE_LIST Allocation, ULONG Size)
+{
+    static const EXPECTED_RESOURCE Expected[] =
+    {
+        PCI_FIXED(CmResourceTypeMemory, 0x80, 0x100),
+        PCI_ALT(CmResourceTypeMemory, 0x80, 0x100, 0x100, MAXULONGLONG),
+        PCI_TAG(0),
+        PCI_FIXED(CmResourceTypeMemory, 0x40, 0x200000),
+        PCI_ALT(CmResourceTypeMemory, 0x40, 0x200000, 0x100000, MAXULONG),
+        PCI_TAG(7),
+        PCI_FIXED(CmResourceTypeMemoryLarge, 0x244, 0x8000000),
+        PCI_ALT(CmResourceTypeMemoryLarge, 0x244, 0x8000000, 0x1000, MAXULONGLONG),
+        PCI_TAG(8),
+        {CmResourceTypePort, 0, 0xa1, 0, 1, 0xffff},
+        PCI_TAG(9),
+        {CmResourceTypeNull, 0, 0, 0, 0, 0}
+    };
+    PCI_CAPTURE Cached;
+    ULONG Length;
+    NTSTATUS Status = IoGetDeviceProperty(Function->Pdo, DevicePropertyResourceRequirements, sizeof(Cached), &Cached, &Length);
+    BOOLEAN Valid;
+
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Valid = NT_SUCCESS(Status) && CheckRequirements(&Cached, Length, Function->Bus, 0, Expected, ARRAYSIZE(Expected), TRUE);
+    CheckAssignment(Allocation, Size, Function->Bus, Expected, ARRAYSIZE(Expected), Valid ? &Cached.Requirements : NULL, FALSE);
+}
+
+static VOID
 CheckEmptyBridge(PFUNCTION Function)
 {
     PPCI_COMMON_CONFIG Config = &Function->Config;
@@ -136,6 +165,7 @@ CheckEmptyBridge(PFUNCTION Function)
     {
         PCM_PARTIAL_RESOURCE_LIST List = &Allocation->List->PartialResourceList;
 
+        CheckBootLists(Function, Allocation, Size);
         for (ULONG I = 0; I < List->Count; ++I)
         {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[I];

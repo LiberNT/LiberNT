@@ -889,6 +889,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoMessageRestart_user.c
     ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoPciCompanion_user.c
+    ntos_io/IoPciStartLists_user.c
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c

@@ -1542,6 +1542,138 @@ TestPrimary(VOID)
 }
 
 static VOID
+TestSingleWindowClose(BOOLEAN Io)
+{
+    union { CM_RESOURCE_LIST List; UCHAR Room[sizeof(CM_RESOURCE_LIST) + sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)]; } Assigned = {0};
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = Assigned.List.List->PartialResourceList.PartialDescriptors;
+    PPCI_COMMON_CONFIG Config;
+    PBUS_DEVICE Device;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Config = &Port(1, BUS + 1, BUS + 1)->Config;
+    Config->Command = DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT;
+    if (Io)
+        Config->u.type1.IOBase = Config->u.type1.IOLimit = 0x60;
+    else
+    {
+        Config->u.type1.IOBase = 0;
+        Config->u.type1.PrefetchBase = Config->u.type1.PrefetchLimit = 0x8201;
+    }
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && Device->Resources->List->PartialResourceList.Count == 1);
+    if (Device)
+    {
+        Device->Started = TRUE;
+        Device->Lock.OwnerThread = KeGetCurrentThread();
+        Assigned.List.Count = 1;
+        Assigned.List.List->PartialResourceList.Count = 2;
+        Item->Flags = Io ? CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE :
+                      CM_RESOURCE_MEMORY_WINDOW_DECODE | CM_RESOURCE_MEMORY_PREFETCHABLE;
+        Item[1].Type = CmResourceTypeDevicePrivate;
+        Item[1].u.DevicePrivate.Data[0] = 1;
+        Item[1].u.DevicePrivate.Data[1] = Io ? 9 : 8;
+        HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS);
+        HOST_CHECK((Config->Command & DECODES) == (Io ? PCI_ENABLE_MEMORY_SPACE : PCI_ENABLE_IO_SPACE));
+        HOST_CHECK(!Device->Resources->List->PartialResourceList.Count);
+        Device->Lock.OwnerThread = NULL;
+    }
+    StopBus();
+}
+
+static VOID
+TestWindowRebalance(VOID)
+{
+    union { CM_RESOURCE_LIST List; UCHAR Room[sizeof(CM_RESOURCE_LIST) + 5 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)]; } Assigned = {0};
+    PCM_PARTIAL_RESOURCE_LIST List = &Assigned.List.List->PartialResourceList;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = List->PartialDescriptors;
+    PIO_RESOURCE_REQUIREMENTS_LIST Requests;
+    ULONG_PTR Information = 0;
+    PBUS_DEVICE Device;
+    FUNCTION *Outer;
+    PPCI_COMMON_CONFIG Config;
+
+    StartBus();
+    Bus.LastBus = BUS + 1;
+    Outer = Port(1, BUS + 1, BUS + 1);
+    Config = &Outer->Config;
+    Config->Command = DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT;
+    Config->u.type1.MemoryBase = 0x8160;
+    Config->u.type1.MemoryLimit = 0x8170;
+    Config->u.type1.PrefetchBase = 1;
+    Config->u.type1.PrefetchLimit = 0xfff1;
+    Config->u.type1.PrefetchBaseUpper32 = 0x3800;
+    Config->u.type1.PrefetchLimitUpper32 = 0x3807;
+    Config->u.type1.IOBase = Config->u.type1.IOLimit = 0x60;
+    Discover();
+    Device = Child(1, 0, FALSE);
+    HOST_CHECK(Device && Device->Resources->List->PartialResourceList.Count == 3);
+    if (!Device)
+    {
+        StopBus();
+        return;
+    }
+    Device->Started = TRUE;
+    Device->Lock.OwnerThread = KeGetCurrentThread();
+    Assigned.List.Count = 1;
+    List->Count = 6;
+    for (ULONG I = 0; I < 3; ++I)
+    {
+        Item[I * 2 + 1].Type = CmResourceTypeDevicePrivate;
+        Item[I * 2 + 1].u.DevicePrivate.Data[0] = 1;
+        Item[I * 2 + 1].u.DevicePrivate.Data[1] = 7 + I;
+    }
+    Item[0].Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE;
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item, CmResourceTypeMemory, 0x200000, 0x82000000)));
+    Item[2].Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE | CM_RESOURCE_MEMORY_PREFETCHABLE;
+    Item[4].Flags = CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE;
+    HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item + 4, CmResourceTypePort, 0x1000, 0x6000)));
+    Outer->Refuse = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.MemoryBase);
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Config->u.type1.MemoryBase == 0x8160 && Config->u.type1.PrefetchBaseUpper32 == 0x3800);
+    HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 3);
+    Outer->Refuse = 0;
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config->u.type1.MemoryBase == 0x8200 && Config->u.type1.MemoryLimit == 0x8210);
+    HOST_CHECK(Config->u.type1.PrefetchBase == 0xfff1 && Config->u.type1.PrefetchLimit == 1);
+    HOST_CHECK(!Config->u.type1.PrefetchBaseUpper32 && !Config->u.type1.PrefetchLimitUpper32);
+    HOST_CHECK((Config->Command & DECODES) == DECODES && Config->u.type1.IOBase == 0x60);
+    HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 2);
+    Device->RestartEmpty = TRUE;
+    HOST_CHECK(LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Requests = (PVOID)Information;
+    if (Requests)
+    {
+        PIO_RESOURCE_LIST Next = Requests->List;
+
+        HOST_CHECK(Next->Count == 6);
+        if (Next->Count == 6)
+        {
+            HOST_CHECK(Next->Descriptors[2].Type == CmResourceTypeMemory && Next->Descriptors[2].Flags == Item[2].Flags);
+            HOST_CHECK(!Next->Descriptors[2].u.Memory.Length && Next->Descriptors[2].u.Memory.Alignment == 0x100000);
+            HOST_CHECK(Next->Descriptors[3].Type == CmResourceTypeDevicePrivate && Next->Descriptors[3].u.DevicePrivate.Data[1] == 8);
+        }
+        free(Requests);
+    }
+    Device->RestartEmpty = FALSE;
+    Writes = 0;
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS && !Writes);
+    Item[4].Type = CmResourceTypeNull;
+    RtlZeroMemory(&Item[4].u, sizeof(Item[4].u));
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS);
+    HOST_CHECK((Config->Command & DECODES) == PCI_ENABLE_MEMORY_SPACE);
+    HOST_CHECK(Config->u.type1.MemoryBase == 0x8200 && Config->u.type1.IOBase == 0xf0 && !Config->u.type1.IOLimit);
+    HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 1);
+    Config->Command |= PCI_ENABLE_IO_SPACE;
+    List->Count = 4;
+    HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS);
+    HOST_CHECK((Config->Command & DECODES) == DECODES);
+    Device->Lock.OwnerThread = NULL;
+    StopBus();
+}
+
+static VOID
 TestOptionalWindows(BOOLEAN Ports, BOOLEAN Prefetch)
 {
     CM_RESOURCE_LIST Assigned = {0};
@@ -1691,8 +1823,10 @@ TestDormantWindows(VOID)
     {
         PIO_RESOURCE_LIST Requests = ((PIO_RESOURCE_REQUIREMENTS_LIST)Information)->List;
 
-        HOST_CHECK(Requests->Count == 1);
+        HOST_CHECK(Requests->Count == 3);
         HOST_CHECK(Requests->Descriptors[0].u.Memory.MinimumAddress.QuadPart == 0x84000000);
+        HOST_CHECK(Requests->Count == 3 && Requests->Descriptors[1].Option == IO_RESOURCE_ALTERNATIVE);
+        HOST_CHECK(Requests->Count == 3 && Requests->Descriptors[2].Type == CmResourceTypeDevicePrivate && Requests->Descriptors[2].u.DevicePrivate.Data[1] == 7);
         free((PVOID)Information);
     }
     StopBus();
@@ -1790,6 +1924,9 @@ main(void)
     TestNumbers();
     TestBusReadback();
     TestWindows();
+    TestSingleWindowClose(TRUE);
+    TestSingleWindowClose(FALSE);
+    TestWindowRebalance();
     TestRefusal();
     TestLimits();
     TestCommand();

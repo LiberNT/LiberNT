@@ -48,7 +48,8 @@ typedef struct _BUS_DEVICE
     struct { unsigned Caps; int Waiting, Stopped; } Button;
     struct { int Present; } Thermal;
     int Fan;
-    struct _BUS_DEVICE *FixedButton, *PciOwner;
+    struct _BUS_DEVICE *FixedButton, *PciOwner, *Bridge;
+    int RestartEmpty;
     struct _BUS_POWER_REQUEST { struct _BUS_DEVICE *Device; struct _IRP *Irp; int Work; } PowerRequests[2];
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping, WakeStopped;
     int BusNumber, Debugger;
@@ -704,10 +705,29 @@ TestBusRemoval(void)
     HOST_CHECK(Bus.References == 6);
 
     Below.References = 1;
-    Bus.Lower = Bus.Physical = &Below;
+    Bus.Lower = Bus.Physical = Bus.Bridge = &Below;
+    Bus.Started = Below.Started = Below.Pci = 1;
+    Below.DeviceExtension = &Below;
+    Below.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     HOST_CHECK(LbpDispatch(&Bus, &Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Below.RestartEmpty && !Below.Lock.OwnerThread);
     HOST_CHECK(Plain.Deleted && Bridge.Deleted && Debugger.Deleted && Failing.Deleted && Unseen.Deleted);
     HOST_CHECK(Bus.Deleted && !Below.References && !LbpFunctions && Irp.Skipped == 1);
+    for (int Boot = 0; Boot < 2; ++Boot)
+    {
+        Bus = (BUS_DEVICE){0};
+        Bus.Self = Bus.DeviceExtension = &Bus;
+        Bus.Fdo = Bus.Pci = Bus.Started = Bus.References = 1;
+        Bus.Children.Flink = Bus.Children.Blink = &Bus.Children;
+        Bus.Lower = Bus.Physical = Bus.Bridge = &Below;
+        Below.Debugger = Boot;
+        Below.References = 1;
+        Below.RestartEmpty = 0;
+        Irp = (IRP){.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
+        HOST_CHECK(LbpDispatch(&Bus, &Irp) == STATUS_SUCCESS);
+        HOST_CHECK(Below.RestartEmpty == !Boot && !Below.Lock.OwnerThread);
+        HOST_CHECK(Bus.Deleted && !Below.References && Irp.Skipped == 1);
+    }
 }
 
 static void

@@ -13,6 +13,7 @@
 #define NDEBUG
 #include <debug.h>
 #include "pnporder.h"
+#include "pnppci.h"
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -979,7 +980,7 @@ IopPickBusRange(
         }
     }
 
-    if (IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+    if (Requirement->u.Generic.Length && IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
     {
         ULONGLONG Start, First, Last, Length = RtlCmDecodeMemIoResource(Descriptor, &Start);
 
@@ -1157,13 +1158,19 @@ IopFixupResourceListWithRequirements(
 
             if (List->Descriptors[Index].Type == CmResourceTypeConfigData) continue;
 
-            if (IopChoicesBeyondReach(List, Index, Next)) continue;
+            if (IopChoicesBeyondReach(List, Index, Next) &&
+                !IopHasEmptyPciWindow(RequirementsList->InterfaceType, List, Index, Next)) continue;
 
             Status = STATUS_CONFLICTING_ADDRESSES;
             for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
             {
                 PIO_RESOURCE_DESCRIPTOR Request = &List->Descriptors[Choice];
 
+                if (RequirementsList->InterfaceType == PCIBus && IopAssignPciPlaceholder(Request, &Partial[Count]))
+                {
+                    Status = STATUS_SUCCESS;
+                    continue;
+                }
                 if (PipIsProducer(RequirementsList->InterfaceType, NULL, Request, List->Count - Choice))
                 {
                     Status = IopDescribeFromRequirement(Request, &Partial[Count]);
@@ -1178,7 +1185,7 @@ IopFixupResourceListWithRequirements(
             }
 
             if (Status == STATUS_CONFLICTING_ADDRESSES && RequirementsList->InterfaceType == PCIBus &&
-                IopCanOmitPort(DeviceNode, List, Next - 1))
+                List->Descriptors[Next - 1].u.Port.Length && IopCanOmitPort(DeviceNode, List, Next - 1))
             {
                 RtlZeroMemory(&Partial[Count], sizeof(Partial[Count]));
                 Partial[Count].Type = CmResourceTypeNull;
@@ -1226,6 +1233,8 @@ IopFilterResourceRequirements(
     Status = IopSynchronousCall(DeviceNode->PhysicalDeviceObject,
                                 &StackLocation,
                                 (PVOID *)&Filtered);
+    if (Status == STATUS_NOT_SUPPORTED || NT_SUCCESS(Status))
+        IopPreferNullPciInterrupt(Status == STATUS_NOT_SUPPORTED ? DeviceNode->ResourceRequirements : Filtered);
     if (Status == STATUS_NOT_SUPPORTED) return STATUS_SUCCESS;
     if (!NT_SUCCESS(Status)) return Status;
 
