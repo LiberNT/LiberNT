@@ -148,6 +148,7 @@ typedef struct _MI_SYSTEM
     volatile LONG64 AwePages;
     struct _MI_PAGEFILE *PageFile;
     struct _MI_SYSTEM_PTES *SystemPtes;
+    struct _MI_SYSTEM_IMAGES *SystemImages;
     struct _MI_PROCESS_MANAGER *ProcessManager;
     MI_SPINLOCK SegmentListLock;
     MI_MUTEX CfgPageLock;

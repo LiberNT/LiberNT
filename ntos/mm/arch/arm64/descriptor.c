@@ -53,6 +53,7 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     /* TODO: region rotation suits the BCM2712 memory controller; no board can ask for it yet, so it is off. */
     FALSE,
     MI_ARM64_SESSION_TOP_ENTRIES,
+    /* TODO: no SystemImageBase yet, drivers are loaded among the system PTEs. */
     .RecursiveMapBase = 0xFFFFF68000000000ULL
 };
 

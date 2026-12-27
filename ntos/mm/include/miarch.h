@@ -71,6 +71,7 @@ typedef struct _MI_ARCH_DESCRIPTOR
     ULONG SessionLevelDepth;
     ULONG64 SystemPteBytes;
     ULONG64 RecursiveMapBase;
+    ULONG64 SystemImageBase;
 } MI_ARCH_DESCRIPTOR, *PMI_ARCH_DESCRIPTOR;
 
 typedef struct _MI_PHYSICAL_RANGE

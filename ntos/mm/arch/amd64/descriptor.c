@@ -52,7 +52,8 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     0,
     FALSE,
     MI_AMD64_SESSION_TOP_ENTRIES,
-    .RecursiveMapBase = MI_AMD64_SELF_BASE
+    .RecursiveMapBase = MI_AMD64_SELF_BASE,
+    .SystemImageBase = MI_AMD64_IMAGE_BASE
 };
 
 const MI_ARCH_DESCRIPTOR *

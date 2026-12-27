@@ -32,6 +32,7 @@ set(MM_CORE
     ${NVS_ROOT}/section/fixup.c
     ${NVS_ROOT}/sys/sysregion.c
     ${NVS_ROOT}/sys/syspte.c
+    ${NVS_ROOT}/sys/sysimage.c
     ${NVS_ROOT}/sys/kstack.c
     ${NVS_ROOT}/sys/iospace.c
     ${NVS_ROOT}/sys/mdl.c
