@@ -167,7 +167,9 @@ CmpDrainDelayDerefList(VOID)
         KeReleaseGuardedMutex(&CmpDelayDerefKCBLock);
 
         Item = CONTAINING_RECORD(Entry, CM_DELAY_DEREF_KCB_ITEM, ListEntry);
+        CmpLockRegistry();
         CmpDereferenceKeyControlBlock(Item->Kcb);
+        CmpUnlockRegistry();
         CmpFreeDelayItem(Item);
     }
 }
