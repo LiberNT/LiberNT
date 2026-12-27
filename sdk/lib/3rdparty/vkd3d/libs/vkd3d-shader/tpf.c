@@ -4707,6 +4707,8 @@ int tpf_compile(struct vsir_program *program, uint64_t config_flags,
     tpf_write_shdr(&tpf);
     tpf_write_sfi0(&tpf);
     tpf_write_stat(&tpf);
+    if (program->root_signature.size)
+        tpf_write_section(&tpf, TAG_RTS0, &program->root_signature);
 
     if (!(ret = vkd3d_result_from_shader_error(tpf.first_error)))
         ret = dxbc_writer_write(&tpf.dxbc, out);

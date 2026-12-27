@@ -7747,6 +7747,7 @@ static void validate_uav_type(struct hlsl_ctx *ctx, enum hlsl_sampler_dim dim,
 %type <name> var_identifier
 %type <name> stateblock_lhs_identifier
 %type <name> name_opt
+%type <name> string_literal
 %destructor { vkd3d_free($$); } <name>
 
 %type <parameter> parameter
@@ -8104,6 +8105,17 @@ field:
                 hlsl_release_string_buffer(ctx, string);
             }
             if (!gen_struct_fields(ctx, &$$, type, modifiers, $3))
+                YYABORT;
+        }
+
+string_literal:
+      STRING
+    | string_literal STRING
+        {
+            $$ = hlsl_sprintf_alloc(ctx, "%s%s", $1, $2);
+            vkd3d_free($1);
+            vkd3d_free($2);
+            if (!$$)
                 YYABORT;
         }
 
@@ -10016,7 +10028,7 @@ primary_expr:
                 YYABORT;
             }
         }
-    | STRING
+    | string_literal
         {
             struct hlsl_ir_node *c;
 

@@ -8981,7 +8981,29 @@ static void fold_attribute_arguments(struct hlsl_ctx *ctx, struct hlsl_attribute
     hlsl_block_add_block(&attr->instrs, &expr);
 }
 
-static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir_function_decl *entry_func)
+static void parse_root_signature_attribute(struct hlsl_ctx *ctx, const struct hlsl_attribute *attr,
+        struct vkd3d_shader_code *root_signature)
+{
+    if (attr->args_count != 1 || attr->args[0].node->data_type->class != HLSL_CLASS_STRING)
+    {
+        hlsl_warning(ctx, &attr->loc, VKD3D_SHADER_WARNING_HLSL_IGNORED_ATTRIBUTE,
+                "Ignoring the [RootSignature] attribute, which takes one string.");
+        return;
+    }
+
+    if (ctx->profile->major_version < 5)
+    {
+        hlsl_error(ctx, &attr->loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "The [RootSignature] attribute requires shader model 5.0 or higher.");
+        return;
+    }
+
+    /* TODO: check that the root signature binds every resource the shader uses */
+    hlsl_parse_root_signature(ctx, &attr->loc, get_string_argument_value(ctx, attr, 0), root_signature);
+}
+
+static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir_function_decl *entry_func,
+        struct vkd3d_shader_code *root_signature)
 {
     const struct hlsl_profile_info *profile = ctx->profile;
     unsigned int i;
@@ -9010,6 +9032,8 @@ static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir
             parse_maxvertexcount_attribute(ctx, attr);
         else if (!strcmp(attr->name, "instance") && profile->type == VKD3D_SHADER_TYPE_GEOMETRY)
             parse_instance_attribute(ctx, attr);
+        else if (!strcmp(attr->name, "RootSignature"))
+            parse_root_signature_attribute(ctx, attr, root_signature);
         else
             hlsl_warning(ctx, &entry_func->attrs[i]->loc, VKD3D_SHADER_WARNING_HLSL_UNKNOWN_ATTRIBUTE,
                     "Ignoring unknown attribute \"%s\".", entry_func->attrs[i]->name);
@@ -16828,7 +16852,7 @@ int hlsl_emit_vsir(struct hlsl_ctx *ctx, const struct vkd3d_shader_compile_info 
     struct hlsl_ir_var *var;
 
     hlsl_ctx_init_entry_function_attributes(ctx);
-    parse_entry_function_attributes(ctx, entry_func);
+    parse_entry_function_attributes(ctx, entry_func, &program->root_signature);
     if (ctx->result)
         return ctx->result;
 
