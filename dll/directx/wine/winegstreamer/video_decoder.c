@@ -357,6 +357,7 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
     IMFVideoMediaType *video_type;
     LONG default_stride, stride;
     UINT32 value, width, height;
+    GUID input_subtype;
     UINT64 ratio;
     HRESULT hr;
 
@@ -438,6 +439,13 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
         aperture = default_aperture;
     if (FAILED(hr = IMFVideoMediaType_SetBlob(video_type, &MF_MT_PAN_SCAN_APERTURE, (BYTE *)&aperture, sizeof(aperture))))
         goto done;
+
+    if (output_type && SUCCEEDED(IMFMediaType_GetGUID(decoder->input_type, &MF_MT_SUBTYPE, &input_subtype))
+            && (IsEqualGUID(&input_subtype, &MFVideoFormat_H264) || IsEqualGUID(&input_subtype, &MFVideoFormat_H264_ES)))
+    {
+        if (SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
+            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
+    }
 
 done:
     if (SUCCEEDED(hr))
