@@ -22,6 +22,9 @@
 #ifndef _VIDSCH_H_
 #define _VIDSCH_H_
 #include "presenttrace.h"
+#include "../dxgmms2/preemption_interface.h"
+
+PDXGMMS2_BEGIN_PREEMPTION DxgkpMms2QueryPreemption(_In_ DXGMMS2_ADAPTER_HANDLE Adapter);
 
 /* Pool tag: 'VScD' (DScV in tools) */
 #define TAG_VIDSCH  'DcSV'
@@ -153,6 +156,7 @@ typedef struct _VIDSCH_DMA_PACKET
      * doubly-reported packet can neither double-charge nor double-credit.
      */
     volatile LONG64             ExecutionChargeStart;
+    BOOLEAN                     ExecutionPaused;
 
     /* Back-pointer to the submitting context (for priority). */
     PVOID                       Context;        /* PDXGKRNL_CONTEXT */
@@ -179,6 +183,8 @@ typedef struct _VIDSCH_DMA_PACKET
     ULONG                       WrittenPrimaryCount;
     struct _VIDSCH_ENGINE      *OwnerEngine;
     LIST_ENTRY                  ActiveEngineEntry;
+    SINGLE_LIST_ENTRY           WithdrawnEntry;
+    ULONG                       WithdrawnFence;
     volatile LONG               ReferenceCount;
 
     /*
@@ -262,6 +268,7 @@ typedef struct _VIDSCH_DISPATCH_RECORD
     LONG64                      CompleteSequence;
     BOOLEAN                     Virtual;
     BOOLEAN                     Ordered;
+    BOOLEAN                     Preempted;
 } VIDSCH_DISPATCH_RECORD, *PVIDSCH_DISPATCH_RECORD;
 
 typedef struct _VIDSCH_ENGINE
@@ -316,6 +323,9 @@ typedef struct _VIDSCH_ENGINE
     volatile LONG               CompletedPreemptionFenceId;
     ULONG                       CompletedPreemptionEngineOrdinal;
     KEVENT                      PreemptionCompletedEvent;
+    volatile LONG               RetryAfterCompletion;
+    ULONG                       PriorityRequest;
+    ULONGLONG                   PriorityStart;
 
     /*
      * Fence tracking.  dxgmms2 owns the submitted watermark; dxgkrnl keeps
@@ -432,6 +442,9 @@ typedef struct _VIDSCH_CONTEXT
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 
+    BOOLEAN                     PreemptionDisabled;
+    D3DKMDT_PREEMPTION_CAPS      PreemptionCaps;
+    PDXGMMS2_BEGIN_PREEMPTION   BeginPreemption;
 } VIDSCH_CONTEXT, *PVIDSCH_CONTEXT;
 
 NTSTATUS
@@ -683,6 +696,8 @@ VidSchFlipPresent(
 /* ========================================================================
  * Scheduler lifecycle and recovery interfaces
  * ====================================================================== */
+
+NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
 
 NTSTATUS
 VidSchPreemptEngine(
