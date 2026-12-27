@@ -562,6 +562,9 @@ PiSetDevNodeState(
 
         DeviceNode->PreviousState = Previous;
         DeviceNode->State = NewState;
+
+        /* The stack that asked for it is gone, the next one is asked when it starts */
+        if (NewState == DeviceNodeRemoved) IopDeviceNodeClearUserFlag(DeviceNode, DNUF_NOT_DISABLEABLE);
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
