@@ -307,8 +307,21 @@ const char *Shell::IconData(Icon icon, int *size)
 
 void Shell::Text(int id, wchar_t *out, int size)
 {
+    int at = 0;
+
     out[0] = 0;
-    LoadStringW(m_Instance, (UINT)id, out, size);
+    if (id < CMD_NEW)
+    {
+        LoadStringW(m_Instance, (UINT)id, out, size);
+        return;
+    }
+    GetMenuStringW(GetMenu(m_Window), (UINT)id, out, size, MF_BYCOMMAND);
+    for (int i = 0; out[i] && out[i] != '\t' && out[i] != '.'; i++)
+    {
+        if (out[i] != '&')
+            out[at++] = out[i];
+    }
+    out[at] = 0;
 }
 
 void Shell::Invalidate(const Box &area)

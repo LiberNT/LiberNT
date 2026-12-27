@@ -27,7 +27,8 @@ Tool GroupOf(Tool tool)
     {
         case Tool::SelectEllipse: return Tool::SelectRect;
         case Tool::SelectPolygon: return Tool::SelectFree;
-        case Tool::Clone: return Tool::Brush;
+        case Tool::Clone:
+        case Tool::Heal: return Tool::Brush;
         case Tool::Gradient: return Tool::Fill;
         case Tool::Sharpen:
         case Tool::Smudge:
@@ -53,7 +54,7 @@ static int ToolMenu(int slot)
 
 int ToolName(Tool tool)
 {
-    return (int)tool < ToolSlots ? IDS_TOOL_MOVE + (int)tool : IDS_TOOL_ELLIPSE + (int)tool - ToolSlots;
+    return tool == Tool::Heal ? IDS_TOOL_HEAL : (int)tool < ToolSlots ? IDS_TOOL_MOVE + (int)tool : IDS_TOOL_ELLIPSE + (int)tool - ToolSlots;
 }
 
 int BlendName(Blend mode)
@@ -65,6 +66,33 @@ int EffectName(Effect kind)
 {
     return kind > Effect::Rotate ? IDS_EFFECT_MORE + (int)kind - (int)Effect::ChannelMixer :
                                    IDS_EFFECT_FIRST + (int)kind - 1;
+}
+
+void Studio::Name(int id)
+{
+    if (Doc())
+        Doc()->Name(id);
+}
+
+int Studio::ToolStep() const
+{
+    Tool tool = CurrentTool();
+
+    return tool == Tool::Brush ? IDS_BRUSH_FLAT + m_Settings.Preset : ToolName(tool);
+}
+
+void Studio::StepText(int id, wchar_t *out, int size) const
+{
+    out[0] = 0;
+    if (id)
+        Load(id, out, size);
+    if (!out[0])
+        Load(IDS_STEP_EDIT, out, size);
+    for (int i = 0; out[i]; i++)
+    {
+        if (out[i] == ' ' && out[i + 1] == '(')
+            out[i] = 0;
+    }
 }
 
 void DefaultSettings(Settings *settings)
@@ -108,7 +136,7 @@ bool ValidSettings(const Settings *s)
                 s->CurrentShape >= 0 && s->CurrentShape < (int)Shape::Count && s->CurrentShapeMode >= 0 &&
                 s->CurrentShapeMode < (int)ShapeMode::Count && s->Tolerance >= 0 && s->Tolerance <= 255 &&
                 s->Hardness >= 0 && s->Hardness <= 100 && s->Smoothing >= 0 && s->Smoothing <= 100 &&
-                s->CurrentGradient >= 0 && s->CurrentGradient < (int)Gradient::Count && s->FontSize >= 4 &&
+                s->CurrentGradient >= 0 && s->CurrentGradient < (int)Gradient::Count && s->Mirror >= 0 && s->Mirror <= 3 && s->FontSize >= 4 &&
                 s->FontSize <= 1000 && s->FontWeight >= 0 && s->FontWeight <= 1000;
 
     for (int i = 0; i < 4 + (int)Tool::Count; i++)
@@ -120,7 +148,8 @@ bool ValidSettings(const Settings *s)
 
 Studio::Studio(Device *device) :
     m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
-    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_Focus(-1), m_Notice(0),
+    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_ShowSteps(false),
+    m_StepSeen(-1), m_Focus(-1), m_Notice(0),
     m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
     m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
@@ -168,7 +197,13 @@ int Studio::Slot() const
 bool Studio::HasSize(Tool tool) const
 {
     return tool == Tool::Brush || tool == Tool::Pencil || tool == Tool::Nib || tool == Tool::Eraser ||
-           tool == Tool::Shapes || tool == Tool::Clone || GroupOf(tool) == Tool::Blur;
+           tool == Tool::Shapes || tool == Tool::Clone || tool == Tool::Heal || GroupOf(tool) == Tool::Blur;
+}
+
+bool Studio::Mirrors(Tool tool) const
+{
+    return m_Settings.Mirror && HasSize(tool) && tool != Tool::Shapes && tool != Tool::Clone && tool != Tool::Heal &&
+           tool != Tool::Smudge;
 }
 
 bool Studio::HasColor(Tool tool) const
@@ -291,6 +326,7 @@ void Studio::CloseTab(int index)
     if (m_Current > index || m_Current >= m_TabCount)
         m_Current = Max(0, m_Current - 1);
     m_RowScroll = 0;
+    m_StepSeen = -1;
     Refresh();
 }
 
@@ -303,6 +339,7 @@ void Studio::SelectTab(int index)
     m_Current = index;
     m_HasCrop = m_HasClone = false;
     m_RowScroll = 0;
+    m_StepSeen = -1;
     m_Notice = 0;
     Refresh();
 }
@@ -346,6 +383,8 @@ void Studio::SetTool(Tool tool)
     FinishPending();
     m_HasCrop = false;
     m_Notice = 0;
+    if (tool == Tool::Heal || CurrentTool() == Tool::Heal)
+        m_HasClone = m_CloneAligned = false;
     m_Settings.CurrentTool = (int)tool;
     m_Settings.Shown[(int)GroupOf(tool)] = (int)tool;
     if (tool == Tool::Crop && Doc())
@@ -538,6 +577,19 @@ void Studio::Activate(const Control &control, int modifiers)
             Doc()->TargetCover(false);
             Refresh();
             break;
+        case Part::Page:
+            m_ShowSteps = control.Index != 0;
+            m_RowScroll = 0;
+            m_StepSeen = -1;
+            Layout();
+            m_Device->Invalidate(m_PanelBox);
+            break;
+        case Part::Step:
+            FinishPending();
+            if (!Doc()->GoTo(control.Index))
+                Say(IDS_NO_MEMORY);
+            Refresh();
+            break;
         case Part::LayerMask:
             FinishPending();
             Doc()->Activate(control.Index);
@@ -551,6 +603,7 @@ void Studio::Activate(const Control &control, int modifiers)
             break;
         case Part::LayerEye:
             FinishPending();
+            Name(IDS_SHOW_LAYER);
             if (modifiers & ModAlt)
                 Doc()->ShowOnly(control.Index);
             else
@@ -781,6 +834,7 @@ void Studio::PointerUp(float x, float y, int modifiers)
             int count = Doc()->LayerCount(), from = press.Index, slot = count - m_DropRow;
             m_Drag = Drag::None;
             m_DropRow = -1;
+            Name(IDS_STEP_ORDER);
             Doc()->MoveLayer(from, slot > from ? slot - 1 : slot);
             Refresh();
             break;
@@ -855,7 +909,7 @@ void Studio::Wheel(float x, float y, float notches, int modifiers, bool sideways
 
     if (m_RowsBox.Contains((int)x, (int)y))
     {
-        m_RowScroll -= Round(notches * S(RowPitch));
+        m_RowScroll -= Round(notches * Pitch());
         Layout();
         m_Device->Invalidate(m_RowsBox);
         return;
@@ -953,7 +1007,7 @@ bool Studio::Key(int code, int modifiers)
             m_Tabs[m_Current]->HasRuler = false;
             Refresh();
         }
-        else if (Doc() && Doc()->Deselect())
+        else if (Doc() && Doc()->Selection() && (Name(CMD_SELECT_NONE), Doc()->Deselect()))
             Refresh();
         return true;
     }
@@ -1165,7 +1219,10 @@ void Studio::NextLayerName(wchar_t *out, int size) const
 
 bool Studio::RenameLayer(int index, const wchar_t *name)
 {
-    if (!Doc() || index >= Doc()->LayerCount() || !Doc()->RenameLayer(index, name))
+    if (!Doc() || index >= Doc()->LayerCount())
+        return false;
+    Name(IDS_STEP_RENAME);
+    if (!Doc()->RenameLayer(index, name))
         return false;
     Refresh();
     return true;
@@ -1183,9 +1240,11 @@ bool Studio::PasteImage(Image *image)
         return AddTab(Document::FromImage(image, name), NULL, NULL) >= 0;
     }
     FinishPending();
+    Name(CMD_CANVAS_SIZE);
     if (image->Width > doc->Width() || image->Height > doc->Height())
         doc->ResizeCanvas(MakeBox(0, 0, Max(image->Width, doc->Width()), Max(image->Height, doc->Height())));
     Load(IDS_PASTED_LAYER, name, MaxName);
+    Name(CMD_PASTE);
     good = doc->AddLayer(name, image);
     if (good)
         SetTool(Tool::Move);
@@ -1200,6 +1259,7 @@ bool Studio::ResizeImage(int width, int height, Sampling how)
     bool good;
 
     FinishPending();
+    Name(CMD_RESIZE);
     good = Doc()->Resize(width, height, how);
     m_Tabs[m_Current]->Look.Fit = true;
     Refresh();
@@ -1214,6 +1274,7 @@ bool Studio::ResizeCanvas(int width, int height, bool center)
     FinishPending();
     left = center ? (Doc()->Width() - width) / 2 : 0;
     top = center ? (Doc()->Height() - height) / 2 : 0;
+    Name(CMD_CANVAS_SIZE);
     good = Doc()->ResizeCanvas(MakeBox(left, top, left + width, top + height));
     m_Tabs[m_Current]->Look.Fit = true;
     Refresh();
@@ -1252,6 +1313,8 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         *checked = m_Settings.Smoothing == PartChoices[id - CMD_SMOOTHING_FIRST];
     else if (id >= CMD_GRADIENT_FIRST && id < CMD_GRADIENT_FIRST + (int)Gradient::Count)
         *checked = m_Settings.CurrentGradient == id - CMD_GRADIENT_FIRST;
+    else if (id >= CMD_MIRROR_FIRST && id <= CMD_MIRROR_FIRST + 3)
+        *checked = m_Settings.Mirror == id - CMD_MIRROR_FIRST;
     else if (id > CMD_EFFECT_FIRST && id < CMD_EFFECT_FIRST + (int)Effect::Count)
     {
         Effect kind = (Effect)(id - CMD_EFFECT_FIRST);
@@ -1376,6 +1439,8 @@ bool Studio::Command(int id)
         m_Settings.Smoothing = PartChoices[id - CMD_SMOOTHING_FIRST];
     else if (id >= CMD_GRADIENT_FIRST && id < CMD_GRADIENT_FIRST + (int)Gradient::Count)
         m_Settings.CurrentGradient = id - CMD_GRADIENT_FIRST;
+    else if (id >= CMD_MIRROR_FIRST && id <= CMD_MIRROR_FIRST + 3)
+        m_Settings.Mirror = id - CMD_MIRROR_FIRST;
     else if (id == CMD_GRADIENT_FADE)
         m_Settings.GradientFade = !m_Settings.GradientFade;
     else if (id == CMD_PIXEL_GRID)
@@ -1436,6 +1501,8 @@ bool Studio::Command(int id)
     if (id == CMD_REPEAT_FILTER)
         return RepeatFilter();
     FinishPending();
+    Name(id >= CMD_BLEND_FIRST && id < CMD_BLEND_FIRST + (int)Blend::Count ? BlendName((Blend)(id - CMD_BLEND_FIRST)) :
+         id >= CMD_LAYER_OPACITY_FIRST && id < CMD_LAYER_OPACITY_FIRST + 10 ? IDS_OPACITY : id);
     if (id >= CMD_BLEND_FIRST && id < CMD_BLEND_FIRST + (int)Blend::Count)
     {
         doc->SetLayerBlend(doc->ActiveIndex(), (Blend)(id - CMD_BLEND_FIRST));
@@ -1529,7 +1596,10 @@ bool Studio::Command(int id)
         case CMD_LAYER_FLIP_V: done = doc->FlipLayer(false); break;
         case CMD_LAYER_RENAME:
         {
-            const Control *row = Find(Part::LayerRow, doc->ActiveIndex());
+            const Control *row;
+            m_ShowSteps = false;
+            Layout();
+            row = Find(Part::LayerRow, doc->ActiveIndex());
             if (row)
                 DoubleClick(row->Area.Left + (float)S(150), row->Area.Top + 2.0f);
             return true;
@@ -1646,6 +1716,7 @@ bool Studio::EndEffect(const Tuning &tuning, bool keep)
         return false;
     m_EffectOpen = false;
     Drop(m_TryMask);
+    Name(EffectName(m_Effect));
     if (m_EffectLayer)
     {
         doc->TryAdjustment(m_EffectOld);
@@ -1708,6 +1779,7 @@ bool Studio::AddAdjustment(const Tuning &tuning)
         return false;
     FinishPending();
     Load(EffectName(tuning.Kind), name, MaxName);
+    Name(EffectName(tuning.Kind));
     good = Doc()->AddAdjustment(name, tuning);
     Refresh();
     if (!good)

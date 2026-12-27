@@ -191,7 +191,7 @@ static bool Plain(const Layer &layer)
 
 Document::Document() :
     m_State(NULL), m_Flat(NULL), m_Rows(NULL), m_Tuners(NULL), m_Before(NULL), m_Work(NULL), m_CoverTarget(false),
-    m_LastSelection(NULL), m_Dirty(MakeBox(0, 0, 0, 0)), m_Position(0), m_SavedAt(0), m_HistorySize(0), m_Stamp(0)
+    m_LastSelection(NULL), m_Dirty(MakeBox(0, 0, 0, 0)), m_Position(0), m_SavedAt(0), m_HistorySize(0), m_Stamp(0), m_Label(0)
 {
 }
 
@@ -442,6 +442,8 @@ void Document::Push(const Step &step)
 {
     DropRedo();
     m_Steps.Add(step);
+    m_Steps.Last().Name = m_Label;
+    m_Label = 0;
     m_Stamp++;
     m_Position++;
     m_HistorySize += step.Size;
@@ -478,7 +480,7 @@ size_t Document::Dropped(const State *from, const State *to)
 
 bool Document::Replace(State *state)
 {
-    Step step = { NULL, NULL, NULL, NULL, MakeBox(0, 0, 0, 0), NULL, NULL, 0 };
+    Step step = { 0, NULL, NULL, NULL, NULL, MakeBox(0, 0, 0, 0), NULL, NULL, 0 };
     State *mine;
     Image *flat, *rows;
 
@@ -1125,7 +1127,7 @@ bool Document::CommitMove(Mask *selection)
 
 bool Document::Commit(bool move, Mask *selection)
 {
-    Step step = { NULL, NULL, NULL, NULL, m_Dirty, NULL, NULL, 0 };
+    Step step = { 0, NULL, NULL, NULL, NULL, m_Dirty, NULL, NULL, 0 };
     bool good = m_Before && (m_Dirty.Empty() || m_Steps.Reserve(1));
 
     if (good && !m_Dirty.Empty())
@@ -1588,6 +1590,15 @@ bool Document::Undo()
 bool Document::Redo()
 {
     return Travel(false);
+}
+
+bool Document::GoTo(int position)
+{
+    bool good = position >= 0 && position <= m_Steps.Count();
+
+    while (good && position != m_Position)
+        good = Travel(position < m_Position);
+    return good;
 }
 
 }

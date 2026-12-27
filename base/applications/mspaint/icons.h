@@ -44,6 +44,7 @@ enum class Icon
     Burn,
     Sponge,
     Adjustment,
+    Heal,
     Count
 };
 

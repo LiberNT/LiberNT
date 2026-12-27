@@ -245,6 +245,13 @@ BEGIN
         MENUITEM "Reset ro&tation", CMD_ROTATE_RESET
         MENUITEM SEPARATOR
         MENUITEM "Pixel &grid", CMD_PIXEL_GRID
+        POPUP "Mirror &painting"
+        BEGIN
+            MENUITEM "&Off", CMD_MIRROR_FIRST
+            MENUITEM "&Left and right", CMD_MIRROR_FIRST + 1
+            MENUITEM "&Top and bottom", CMD_MIRROR_FIRST + 2
+            MENUITEM "&Both", CMD_MIRROR_FIRST + 3
+        END
         MENUITEM SEPARATOR
         MENUITEM "A&bout Paint", CMD_ABOUT
     END
@@ -431,6 +438,7 @@ BEGIN
     BEGIN
         MENUITEM "Brush\tB", CMD_TOOL_FIRST + 5
         MENUITEM "Clone\tB", CMD_TOOL_FIRST + 18
+        MENUITEM "Heal\tB", CMD_TOOL_FIRST + 25
     END
 END
 
@@ -732,4 +740,11 @@ BEGIN
     IDS_YELLOW "Yellow"
     IDS_BLACK "Black"
     IDS_NEUTRALS "Neutrals"
+    IDS_TOOL_HEAL "Heal (B)"
+    IDS_FIND_SOURCE "Paint over a flaw, or Alt+click to set the source"
+    IDS_HISTORY "History"
+    IDS_STEP_START "Start"
+    IDS_STEP_EDIT "Edit"
+    IDS_STEP_ORDER "Layer order"
+    IDS_STEP_RENAME "Rename layer"
 END

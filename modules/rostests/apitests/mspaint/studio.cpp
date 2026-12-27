@@ -202,6 +202,9 @@ TestGroups(Studio &Window)
     Broken = Window.Options();
     Broken.Hardness = 101;
     ok(!ValidSettings(&Broken), "Too much hardness is taken\n");
+    Broken = Window.Options();
+    Broken.Mirror = 4;
+    ok(!ValidSettings(&Broken), "A wrong mirror is taken\n");
     Window.Key('B', 0);
     Window.Key('5', 0);
     ok_int(Window.Options().Opacity[Window.Options().Preset], 50);
@@ -259,6 +262,23 @@ TestMoreTools(Studio &Window)
     Window.Command(CMD_UNDO);
     ok_hex(At(Window, 202, 200), 0xFFFFFFFF);
 
+    Window.Command(CMD_TOOL_FIRST + (int)Tool::Heal);
+    Window.Options().Size[4 + (int)Tool::Heal] = 80;
+    Drag(Window, 40, 40, 42, 40, 0);
+    ok_hex(At(Window, 40, 40), 0xFFFFFFFF);
+    ok_hex(At(Window, 58, 58), 0xFFFFFFFF);
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 40, 40), 0xFFFF0000);
+
+    bool Enabled, Checked;
+    Window.Command(CMD_MIRROR_FIRST + 1);
+    ok(Window.Query(CMD_MIRROR_FIRST + 1, &Enabled, &Checked) && Enabled && Checked, "The mirror is not on\n");
+    Window.SetTool(Tool::Pencil);
+    Drag(Window, 10, 100, 14, 100, 0);
+    ok(At(Window, 12, 100) != 0xFFFFFFFF && At(Window, Doc->Width() - 13, 100) != 0xFFFFFFFF, "No mirrored line\n");
+    Window.Command(CMD_UNDO);
+    Window.Command(CMD_MIRROR_FIRST);
+
     Window.SetTool(Tool::Move);
     Window.Command(CMD_SELECT_LAYER);
     Window.Command(CMD_SELECT_NONE);
@@ -270,6 +290,50 @@ TestMoreTools(Studio &Window)
     ok_hex(At(Window, 130, 30), 0xFFFF0000);
     Window.Command(CMD_UNDO);
     ok_hex(At(Window, 130, 30), 0xFFFFFFFF);
+}
+
+static void
+TestSteps(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    int First;
+
+    Window.Command(CMD_SELECT_NONE);
+    First = Doc->Position();
+    Window.SetTool(Tool::Pencil);
+    Drag(Window, 10, 100, 14, 100, 0);
+    Window.Command(CMD_LAYER_NEW);
+    Window.Command(CMD_LAYER_OPACITY_FIRST + 4);
+    Window.Command(CMD_BLEND_FIRST + (int)Blend::Screen);
+    Window.SetPreset(2);
+    Drag(Window, 10, 120, 40, 120, 0);
+    ok_int(Doc->Steps(), First + 5);
+    ok_int(Doc->Position(), First + 5);
+    ok_int(Doc->StepName(First), IDS_TOOL_PENCIL);
+    ok_int(Doc->StepName(First + 1), CMD_LAYER_NEW);
+    ok_int(Doc->StepName(First + 2), IDS_OPACITY);
+    ok_int(Doc->StepName(First + 3), IDS_BLEND_SCREEN);
+    ok_int(Doc->StepName(First + 4), IDS_BRUSH_CHALK);
+
+    ok(Window.Find(Part::AddLayer, 0) && !Window.Find(Part::Step, First), "The history shows by itself\n");
+    Click(Window, Part::Page, 1);
+    ok(!Window.Find(Part::AddLayer, 0) && !Window.Find(Part::LayerRow, 0), "The layers stay\n");
+    ok(Window.Find(Part::Step, First + 5) != NULL, "The last step is out of sight\n");
+    ok(!Window.Find(Part::Step, First + 6), "There is a step too many\n");
+    Click(Window, Part::Step, First + 1);
+    ok_int(Doc->Position(), First + 1);
+    ok_int(Doc->Steps(), First + 5);
+    ok(At(Window, 12, 100) != 0xFFFFFFFF && At(Window, 25, 120) == 0xFFFFFFFF, "Wrong picture at the step\n");
+    Click(Window, Part::Step, First + 5);
+    ok_int(Doc->Position(), First + 5);
+    ok(!Doc->GoTo(-1) && !Doc->GoTo(Doc->Steps() + 1), "A step outside the list is taken\n");
+    ok_int(Doc->Position(), First + 5);
+    ok(Doc->GoTo(First), "The way back fails\n");
+    ok_hex(At(Window, 12, 100), 0xFFFFFFFF);
+    Click(Window, Part::Page, 0);
+    ok(Window.Find(Part::AddLayer, 0) && Window.Find(Part::LayerRow, 0), "The layers do not come back\n");
+    Window.Command(CMD_UNDO);
+    ok(Doc->Selection() != NULL, "The selection does not come back\n");
 }
 
 static void
@@ -516,6 +580,7 @@ TestToolPanel(Studio &Window)
         { Tool::Gradient, true, false, false, true, 223 }, { Tool::Text, true, false, false, true, 223 },
         { Tool::Pencil, true, false, true, true, 263 }, { Tool::Nib, true, false, true, true, 263 },
         { Tool::Shapes, true, false, true, true, 263 }, { Tool::Eraser, false, false, true, true, 124 },
+        { Tool::Heal, false, false, true, true, 124 },
         { Tool::Clone, false, false, true, true, 124 }, { Tool::Blur, false, false, true, true, 124 },
         { Tool::Sponge, false, false, true, true, 124 }, { Tool::Brush, true, true, true, true, 386 },
     };
@@ -545,7 +610,7 @@ TestFocus(Studio &Window)
     int Count = Window.Doc()->LayerCount();
 
     Window.SetTool(Tool::Brush);
-    for (int i = 0; i < 9; i++)
+    for (int i = 0; i < 11; i++)
         Window.Key(KeyTab, 0);
     Window.SetTool(Tool::Move);
     Window.Key(KeyReturn, 0);
@@ -570,6 +635,7 @@ START_TEST(studio)
     ok_int(Window.AddTab(Document::Create(400, 300, L"Background", true), L"", NULL), 1);
     TestGroups(Window);
     TestMoreTools(Window);
+    TestSteps(Window);
     TestTransform(Window);
     TestEffects(Window);
     TestToolPanel(Window);

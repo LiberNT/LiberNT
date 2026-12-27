@@ -229,12 +229,136 @@ TestFlatTip()
     delete Doc;
 }
 
+static void
+TestMirror()
+{
+    static const Tip Tips[] = { Tip::Flat, Tip::Ink, Tip::Chalk, Tip::Air, Tip::Pencil, Tip::Nib, Tip::Round };
+    static const StrokeKind Alone[] = { StrokeKind::Smudge, StrokeKind::Clone, StrokeKind::Heal };
+
+    for (int i = 0; i < (int)_countof(Tips) * 4; i++)
+    {
+        Document *Doc = Document::Create(100, 80, L"Background", false);
+        BrushStyle Style = { Tips[i / 4], 14, 255, false, 0xFF0000FF, 100, 0, 0, 0, i % 4 };
+        Stroke Line;
+        int Wrong = 0, Ink = 0, Far = 0;
+
+        ok(Line.Begin(Doc, Style, StrokeKind::Paint, 15, 12, 1), "Tip %d does not start\n", i / 4);
+        Line.MoveTo(24, 16, 1);
+        Line.MoveTo(30, 27, 1);
+        Line.End();
+        for (int y = 0; y < 80; y++)
+        {
+            for (int x = 0; x < 100; x++)
+            {
+                Pixel Color = Flat(Doc, x, y);
+                Ink += Color != 0;
+                Far += Color && ((x >= 50 && !(i & 1)) || (y >= 40 && !(i & 2)));
+                Wrong += ((i & 1) && Color != Flat(Doc, 99 - x, y)) || ((i & 2) && Color != Flat(Doc, x, 79 - y));
+            }
+        }
+        ok(Ink > 60 && !Wrong && !Far, "Tip %d, mirror %d: %d painted, %d differ, %d too far\n", i / 4, i % 4, Ink,
+           Wrong, Far);
+        ok(Doc->Undo() && !Flat(Doc, 84, 12) && !Doc->CanUndo(), "A mirrored stroke is not one step\n");
+        delete Doc;
+    }
+    for (int i = 0; i < (int)_countof(Alone); i++)
+    {
+        Document *Doc = Document::Create(100, 80, L"Background", true);
+        BrushStyle Style = { Tip::Round, 14, 255, false, 0, 100, 0, 0, 20, 3 };
+        Stroke Line;
+        for (int y = 0; y < 80; y++)
+            Doc->LayerAt(0).Pixels->Row(y)[80] = 0xFF000000;
+        Doc->Edited(Doc->Bounds());
+        ok(Line.Begin(Doc, Style, Alone[i], 15, 12, 1), "Kind %d does not start\n", i);
+        Line.MoveTo(24, 16, 1);
+        Line.End();
+        ok_hex(Doc->LayerAt(0).Pixels->Row(12)[80], 0xFF000000);
+        delete Doc;
+    }
+}
+
+static int
+Shade(int x, int y)
+{
+    return 60 + x + (int)(Hash((uint32_t)(y * 211 + x)) % 9) - 4;
+}
+
+static Document *
+Flawed()
+{
+    Document *Doc = Document::Create(150, 90, L"Background", true);
+    Image *Picture = Image::Create(150, 90);
+
+    for (int y = 0; y < 90; y++)
+    {
+        for (int x = 0; x < 150; x++)
+        {
+            unsigned Level = (unsigned)Shade(x, y);
+            bool Spot = x >= 60 && x < 70 && y >= 40 && y < 50;
+            Picture->Row(y)[x] = Spot ? 0xFF000000 : MakePixel(255, Level, Level, Level);
+        }
+    }
+    Doc->AddLayer(L"Photo", Picture);
+    return Doc;
+}
+
+static void
+TestHeal()
+{
+    for (int Way = 0; Way < 3; Way++)
+    {
+        Document *Doc = Flawed();
+        BrushStyle Style = { Tip::Round, 20, 255, false, 0, 100, 0, -40, 12, 0, Way == 0 };
+        Stroke Line;
+        int Most = 0, Other = 0, Steps = Doc->Steps();
+
+        if (Way == 2)
+            Doc->Select(Block(Doc, MakeBox(0, 0, 150, 45)), Combine::Replace);
+        Steps = Doc->Steps();
+        ok(Line.Begin(Doc, Style, StrokeKind::Heal, 64, 45, 1), "Way %d does not start\n", Way);
+        Line.MoveTo(66, 45, 1);
+        Line.End();
+        ok(!Line.Failed(), "Way %d fails\n", Way);
+        for (int y = 0; y < 90; y++)
+        {
+            for (int x = 0; x < 150; x++)
+            {
+                int Off = abs((int)GreenOf(Flat(Doc, x, y)) - Shade(x, y));
+                bool Spot = x >= 60 && x < 70 && y >= 40 && y < (Way == 2 ? 45 : 50);
+                if (Spot)
+                    Most = Max(Most, Off);
+                else if (hypotf(x - 65.0f, y - 45.0f) > 14)
+                    Other += Off != 0;
+            }
+        }
+        ok(Most <= 14, "Way %d leaves the flaw, off by %d\n", Way, Most);
+        ok(!Other, "Way %d changes %d pixels elsewhere\n", Way, Other);
+        if (Way == 2)
+            ok_hex(Flat(Doc, 65, 47), 0xFF000000);
+        ok_int(Doc->Steps(), Steps + 1);
+        ok(Doc->Undo(), "No undo\n");
+        ok_hex(Flat(Doc, 65, 43), 0xFF000000);
+        delete Doc;
+    }
+
+    Document *Small = Document::Create(12, 12, L"Background", true);
+    BrushStyle Style = { Tip::Round, 100, 255, false, 0, 100, 0, 0, 0, 0, true };
+    Stroke Line;
+    ok(Line.Begin(Small, Style, StrokeKind::Heal, 6, 6, 1), "The stroke does not start\n");
+    Line.End();
+    ok_hex(Flat(Small, 6, 6), 0xFFFFFFFF);
+    ok_hex(Flat(Small, 0, 11), 0xFFFFFFFF);
+    delete Small;
+}
+
 START_TEST(engine)
 {
     TestFlatTip();
     TestBlending();
     TestHistory();
     TestStrokes();
+    TestMirror();
+    TestHeal();
     TestFlood();
     TestLayerFile();
 }

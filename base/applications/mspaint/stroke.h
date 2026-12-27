@@ -33,7 +33,14 @@ enum class StrokeKind
     Sharpen,
     Dodge,
     Burn,
-    Sponge
+    Sponge,
+    Heal
+};
+
+enum MirrorAxis
+{
+    MirrorSides = 1,
+    MirrorTops = 2
 };
 
 struct BrushStyle
@@ -46,6 +53,8 @@ struct BrushStyle
     int Hardness;
     int Smoothing;
     int ShiftX, ShiftY;
+    int Mirror;
+    bool FindSource;
 };
 
 class Stroke
@@ -70,6 +79,10 @@ private:
     float Heading(float x, float y, float gap);
     Box Curve(const Sample &from, const Sample &control, const Sample &to);
     Box Stamp(const Sample &at, float angle);
+    Box StampOne(const Sample &at, const Sample &from, int mirror);
+    bool Mend();
+    bool FindShift(const Box &area, int *shiftX, int *shiftY) const;
+    bool Covered(int x, int y) const { return m_Mask->Row(y)[x] != 0; }
     void Blend(const Box &area);
     void Soften(const Box &area, const Sample &at, float radius);
     void Drag(const Box &area, const Sample &at, float radius);
@@ -83,6 +96,7 @@ private:
     Image *m_Pixels;
     Coverage *m_Mask;
     Sample m_Last, m_Middle, m_Hand;
+    Box m_Touched;
     float *m_Carried;
     int m_CarrySide;
     float m_Left;

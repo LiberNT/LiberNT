@@ -23,6 +23,7 @@ const int BarHeight = 34;
 const int TabHeight = 30;
 const int RowHeight = 48;
 const int RowPitch = 49;
+const int StepHeight = 28;
 
 enum class Tool
 {
@@ -51,6 +52,7 @@ enum class Tool
     Dodge,
     Burn,
     Sponge,
+    Heal,
     Count
 };
 
@@ -102,7 +104,9 @@ enum class Part
     LayerRow,
     LayerEye,
     LayerInfo,
-    LayerMask
+    LayerMask,
+    Page,
+    Step
 };
 
 enum class Option
@@ -169,6 +173,7 @@ struct Settings
     int Hardness;
     int Smoothing;
     int CurrentGradient;
+    int Mirror;
     int Shown[ToolSlots];
     bool GradientFade;
     bool PixelGrid;
@@ -317,6 +322,7 @@ private:
     int SlotOf(Tool tool) const;
     bool HasSize(Tool tool) const;
     bool HasColor(Tool tool) const;
+    bool Mirrors(Tool tool) const;
     bool HasOpacity(Tool tool) const;
     void Load(int id, wchar_t *out, int size) const { m_Device->Text(id, out, size); }
 
@@ -339,6 +345,11 @@ private:
     void PaintPreset(const Control &control);
     void PaintSlider(const Box &box, int label, const wchar_t *value, float part);
     void PaintLayer(const Control &control);
+    void PaintStep(const Control &control);
+    void StepText(int id, wchar_t *out, int size) const;
+    void Name(int id);
+    int ToolStep() const;
+    int Pitch() const { return S(m_ShowSteps ? StepHeight : RowPitch); }
     void PaintThumbnail(const Box &box, const Image *image, const Mask *mask);
     void PaintArt(const Box &clip);
     void PaintSelection(const Box &clip);
@@ -417,6 +428,8 @@ private:
     List<Control> m_Controls;
     Box m_CanvasBox, m_PanelBox, m_ToolBox, m_RowsBox, m_TabsBox;
     int m_RowScroll, m_LayersTop;
+    bool m_ShowSteps;
+    int m_StepSeen;
     Control m_Hot, m_Press;
     int m_Focus;
     int m_Notice;

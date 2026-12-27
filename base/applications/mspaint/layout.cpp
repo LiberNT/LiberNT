@@ -151,6 +151,8 @@ void Studio::OptionText(Option option, wchar_t *out, int size) const
             }
             else if (m_Polygon)
                 Load(IDS_POLYGON_HINT, out, size);
+            else if (tool == Tool::Heal && !m_HasClone)
+                Load(IDS_FIND_SOURCE, out, size);
             else if (tool == Tool::Crop && m_HasCrop)
             {
                 Load(IDS_SELECTION_VALUE, format, 64);
@@ -341,10 +343,37 @@ void Studio::Layout()
     if (y == BarHeight + 7)
         y = BarHeight;
     m_LayersTop = S(y);
-    AddControl(Part::AddLayer, 0, MakeBox(panel + S(178), S(y + 3), panel + S(210), S(y + 35)));
-    AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(210), S(y + 3), panel + S(242), S(y + 35)));
+    left = panel;
+    for (int i = 0; i < 2; i++)
+    {
+        Load(i ? IDS_HISTORY : IDS_LAYERS, text, 160);
+        width = m_Device->TextWidth(text, (int)wcslen(text), Font(15, 600));
+        AddControl(Part::Page, i, MakeBox(left, S(y + 3), left + width, S(y + 35)));
+        left += width + S(14);
+    }
+    if (!m_ShowSteps)
+    {
+        AddControl(Part::AddLayer, 0, MakeBox(panel + S(178), S(y + 3), panel + S(210), S(y + 35)));
+        AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(210), S(y + 3), panel + S(242), S(y + 35)));
+    }
     m_RowsBox = MakeBox(panel, S(y + 37), panel + S(242), Max(S(y + 37), m_Height - S(4)));
-    if (Doc())
+    if (Doc() && m_ShowSteps)
+    {
+        int count = Doc()->Steps() + 1, now = Doc()->Position();
+        int most = Max(0, count * S(StepHeight) - m_RowsBox.Height());
+        if (m_StepSeen != now)
+            m_RowScroll = Clamp(m_RowScroll, (now + 1) * S(StepHeight) - m_RowsBox.Height(), now * S(StepHeight));
+        m_StepSeen = now;
+        m_RowScroll = Clamp(m_RowScroll, 0, most);
+        for (int i = 0; i < count; i++)
+        {
+            row = m_RowsBox.Top + i * S(StepHeight) - m_RowScroll;
+            Box seen = Intersect(MakeBox(panel, row, panel + S(242), row + S(StepHeight)), m_RowsBox);
+            if (!seen.Empty())
+                AddControl(Part::Step, i, seen);
+        }
+    }
+    else if (Doc())
     {
         int count = Doc()->LayerCount();
         int most = Max(0, count * S(RowPitch) - S(RowPitch - RowHeight) - m_RowsBox.Height());
@@ -650,7 +679,7 @@ void Studio::PaintOverlays()
         PaintPath(true);
     if (m_Transforming)
         PaintTransform();
-    if (tool == Tool::Clone && m_HasClone && !m_Transforming)
+    if ((tool == Tool::Clone || tool == Tool::Heal) && m_HasClone && !m_Transforming)
     {
         Point at = ToDocument(m_X, m_Y), from = m_CloneFrom;
         if (m_CloneAligned && m_Inside)
@@ -666,6 +695,15 @@ void Studio::PaintOverlays()
             m_Painter.Line(from.X, from.Y - 7 * m_Scale, from.X, from.Y + 7 * m_Scale, (3 - 2 * pass) * m_Scale,
                            pass ? 0xFFFFFFFF : 0xFF000000);
         }
+    }
+    for (int i = 0; Mirrors(tool) && !m_Transforming && i < 2; i++)
+    {
+        float w = (float)Doc()->Width(), h = (float)Doc()->Height();
+        Point a = i ? ToScreen(0, h / 2) : ToScreen(w / 2, 0), b = i ? ToScreen(w, h / 2) : ToScreen(w / 2, h);
+        if (!(m_Settings.Mirror & (i ? MirrorTops : MirrorSides)))
+            continue;
+        m_Painter.Line(a.X, a.Y, b.X, b.Y, 3 * m_Scale, 0x99000000);
+        m_Painter.Line(a.X, a.Y, b.X, b.Y, m_Scale, m_Palette.Accent);
     }
     if (tool == Tool::Crop && m_HasCrop)
         PaintCrop();
@@ -954,6 +992,22 @@ void Studio::PaintLayer(const Control &control)
                    Align::Left, active ? m_Palette.OnChosen : m_Palette.Muted);
 }
 
+void Studio::PaintStep(const Control &control)
+{
+    int top = m_RowsBox.Top + control.Index * S(StepHeight) - m_RowScroll, now = Doc()->Position();
+    Box box = MakeBox(m_RowsBox.Left, top, m_RowsBox.Right, top + S(StepHeight));
+    wchar_t text[96];
+
+    if (control.Index == now)
+        m_Painter.Round(box, (float)S(4), m_Palette.Chosen);
+    else if (Hot(Part::Step, control.Index))
+        m_Painter.Round(box, (float)S(4), HoverTint);
+    StepText(control.Index ? Doc()->StepName(control.Index - 1) : IDS_STEP_START, text, 96);
+    m_Painter.Text(text, MakeBox(box.Left + S(8), top, box.Right - S(8), box.Bottom),
+                   Font(13, control.Index == now ? 600 : 400), Align::Left,
+                   control.Index > now ? m_Palette.Muted : m_Palette.Ink);
+}
+
 void Studio::PaintPanel()
 {
     int left = m_PanelBox.Left + S(7);
@@ -962,7 +1016,7 @@ void Studio::PaintPanel()
     int slot = Slot();
     const Control *wheel = Find(Part::Wheel, 0), *size = Find(Part::SizeSlider, 0);
     const Control *opacity = Find(Part::OpacitySlider, 0);
-    Control rows[MaxLayers];
+    Control rows[2 * MaxLayers];
     int count = 0;
 
     m_Painter.Fill(m_PanelBox, m_Palette.Panel);
@@ -1005,16 +1059,22 @@ void Studio::PaintPanel()
 
     if (m_LayersTop > m_PanelBox.Top)
         m_Painter.Fill(MakeBox(left, m_LayersTop, left + S(242), m_LayersTop + Max(1, S(1))), m_Palette.Divider);
-    Load(IDS_LAYERS, text, 64);
-    m_Painter.Text(text, MakeBox(left, m_LayersTop + S(3), left + S(150), m_LayersTop + S(35)), Font(15, 600),
-                   Align::Left, m_Palette.Ink);
-    PaintButton(*Find(Part::AddLayer, 0), Icon::Add, false, Doc() && Doc()->LayerCount() < MaxLayers);
-    PaintButton(*Find(Part::DeleteLayer, 0), Icon::Delete, false, Doc() && Doc()->LayerCount() > 1);
+    for (int i = 0; i < 2; i++)
+    {
+        Load(i ? IDS_HISTORY : IDS_LAYERS, text, 64);
+        m_Painter.Text(text, Find(Part::Page, i)->Area, Font(15, 600), Align::Left,
+                       m_ShowSteps == (i != 0) || Hot(Part::Page, i) ? m_Palette.Ink : m_Palette.Muted);
+    }
+    if (!m_ShowSteps)
+    {
+        PaintButton(*Find(Part::AddLayer, 0), Icon::Add, false, Doc() && Doc()->LayerCount() < MaxLayers);
+        PaintButton(*Find(Part::DeleteLayer, 0), Icon::Delete, false, Doc() && Doc()->LayerCount() > 1);
+    }
     if (!Doc())
         return;
-    for (int i = 0; i < m_Controls.Count(); i++)
+    for (int i = 0; i < m_Controls.Count() && count < 2 * MaxLayers; i++)
     {
-        if (m_Controls[i].Id == Part::LayerRow)
+        if (m_Controls[i].Id == Part::LayerRow || m_Controls[i].Id == Part::Step)
             rows[count++] = m_Controls[i];
     }
     Surface target = m_Painter.Target();
@@ -1023,7 +1083,12 @@ void Studio::PaintPanel()
         return;
     m_Painter.Begin(target, clip);
     for (int i = 0; i < count; i++)
-        PaintLayer(rows[i]);
+    {
+        if (rows[i].Id == Part::Step)
+            PaintStep(rows[i]);
+        else
+            PaintLayer(rows[i]);
+    }
     if (m_Drag == Drag::Row && m_DropRow >= 0)
     {
         int y = m_RowsBox.Top + m_DropRow * S(RowPitch) - m_RowScroll - S(2);

@@ -18,7 +18,7 @@ static const float Pi = 3.14159265359f;
 static bool IsStrokeTool(Tool tool)
 {
     return tool == Tool::Brush || tool == Tool::Pencil || tool == Tool::Nib || tool == Tool::Eraser ||
-           tool == Tool::Clone || GroupOf(tool) == Tool::Blur;
+           tool == Tool::Clone || tool == Tool::Heal || GroupOf(tool) == Tool::Blur;
 }
 
 static StrokeKind KindOf(Tool tool)
@@ -29,6 +29,7 @@ static StrokeKind KindOf(Tool tool)
         case Tool::Blur: return StrokeKind::Blur;
         case Tool::Smudge: return StrokeKind::Smudge;
         case Tool::Clone: return StrokeKind::Clone;
+        case Tool::Heal: return StrokeKind::Heal;
         case Tool::Sharpen: return StrokeKind::Sharpen;
         case Tool::Dodge: return StrokeKind::Dodge;
         case Tool::Burn: return StrokeKind::Burn;
@@ -122,6 +123,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
     }
     m_From = m_To = at;
     m_StrokeModifiers = modifiers;
+    Name(ToolStep());
     if (IsStrokeTool(tool))
     {
         BrushStyle style;
@@ -134,7 +136,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             PickAt(x, y, m_PickSlot);
             return;
         }
-        if (tool == Tool::Clone && (modifiers & ModAlt))
+        if ((tool == Tool::Clone || tool == Tool::Heal) && (modifiers & ModAlt))
         {
             m_CloneFrom = at;
             m_HasClone = true;
@@ -149,7 +151,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         }
         if (!CanEditLayer())
             return;
-        if (tool == Tool::Clone && !m_CloneAligned)
+        if (m_HasClone && !m_CloneAligned && (tool == Tool::Clone || tool == Tool::Heal))
         {
             m_CloneX = (int)floorf(m_CloneFrom.X) - px;
             m_CloneY = (int)floorf(m_CloneFrom.Y) - py;
@@ -165,6 +167,8 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         style.Smoothing = m_Settings.Smoothing;
         style.ShiftX = m_CloneX;
         style.ShiftY = m_CloneY;
+        style.Mirror = m_Settings.Mirror;
+        style.FindSource = tool == Tool::Heal && !m_HasClone;
         m_SnapStroke = tab->HasRuler &&
                        hypotf(snapped.X - at.X, snapped.Y - at.Y) * tab->Look.Zoom < S(24) + RingRadius();
         if (m_SnapStroke)
@@ -599,6 +603,7 @@ void Studio::ClosePolygon()
 {
     m_Polygon = false;
     m_StrokeModifiers = m_MoveBox.Left;
+    Name(ToolStep());
     SelectShape(m_StrokeModifiers);
     m_Path.Clear();
     Refresh();
@@ -829,6 +834,7 @@ void Studio::EndMove(int dx, int dy)
     Mask *moved = NULL;
     bool good = true;
 
+    Name(IDS_TOOL_MOVE);
     if (dx || dy)
     {
         if (m_MoveMask)
@@ -1042,6 +1048,7 @@ void Studio::EndTransform(bool keep)
 
     if (!m_Transforming)
         return;
+    Name(IDS_TRANSFORM);
     m_Transforming = false;
     for (int i = 0; i < 4; i++)
         same = same && m_Quad[i].X == (i == 1 || i == 2 ? m_LiftedBox.Right : m_LiftedBox.Left) &&
@@ -1094,6 +1101,7 @@ void Studio::ApplyCrop()
     if (!m_HasCrop)
         return;
     m_HasCrop = false;
+    Name(IDS_TOOL_CROP);
     bool whole = m_CropBox.Width() == Doc()->Width() && m_CropBox.Height() == Doc()->Height();
     bool good = whole || Doc()->ResizeCanvas(m_CropBox);
     if (good && !whole)
@@ -1160,6 +1168,7 @@ void Studio::EndText(bool keep)
         return;
     bool good = true;
     m_Typing = false;
+    Name(IDS_TOOL_TEXT);
     if (keep && m_TypedCount)
         good = Doc()->CommitEdit();
     else

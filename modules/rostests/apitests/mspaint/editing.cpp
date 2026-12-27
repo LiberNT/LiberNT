@@ -526,7 +526,7 @@ Change(Document *Doc, int Which)
     static const Pixel Colors[2] = { 0xFFFF0000, 0x80004000 };
     static const Effect Kinds[] = { Effect::SurfaceBlur, Effect::LensBlur, Effect::OilPaint, Effect::Glow,
                                     Effect::Halftone, Effect::Clarity };
-    BrushStyle Style = { Tip::Round, 9, 200, false, 0xFF00FF00, 50, 40, 3, 3 };
+    BrushStyle Style = { Tip::Round, 9, 200, false, 0xFF00FF00, 50, 40, 3, 3, 0, Which == 36 };
     Stroke Line;
     Tuning Values;
 
@@ -585,7 +585,8 @@ Change(Document *Doc, int Which)
             Doc->CancelEdit();
             return false;
         default:
-            if (!Line.Begin(Doc, Style, Which == 25 ? StrokeKind::Paint : StrokeKind::Smudge, 10, 10, 1))
+            if (!Line.Begin(Doc, Style, Which == 25 ? StrokeKind::Paint : Which == 26 ? StrokeKind::Smudge :
+                            StrokeKind::Heal, 10, 10, 1))
                 return false;
             Line.MoveTo(30, 20, 1);
             Line.End();
@@ -598,7 +599,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 70; Turn++)
+    for (int Turn = 0; Turn < 74; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;

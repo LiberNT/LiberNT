@@ -21,6 +21,7 @@ Stroke::Stroke() :
     m_CarrySide(0), m_Left(0), m_Cos(1), m_Sin(0), m_HeadX(0), m_HeadY(0),
     m_Moved(false), m_Failed(false), m_Seed(1)
 {
+    memset(&m_Touched, 0, sizeof(m_Touched));
     memset(&m_Style, 0, sizeof(m_Style));
     memset(&m_Last, 0, sizeof(m_Last));
     memset(&m_Middle, 0, sizeof(m_Middle));
@@ -54,6 +55,9 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     m_Document = document;
     m_Style = style;
     m_Kind = kind;
+    m_Touched = MakeBox(0, 0, 0, 0);
+    if (kind == StrokeKind::Smudge || kind == StrokeKind::Clone || kind == StrokeKind::Heal)
+        m_Style.Mirror = 0;
     m_Last.X = x;
     m_Last.Y = y;
     m_Last.Force = pressure;
@@ -110,6 +114,27 @@ float Stroke::Cover(float dx, float dy, float radius, float force, int px, int p
 
 Box Stroke::Stamp(const Sample &at, float angle)
 {
+    Box dirty = { 0, 0, 0, 0 };
+
+    m_Cos = cosf(angle);
+    m_Sin = sinf(angle);
+    for (int i = 0; i < 4; i++)
+    {
+        Sample here = at;
+        if (i & ~m_Style.Mirror)
+            continue;
+        if (i & MirrorSides)
+            here.X = m_Document->Width() - at.X;
+        if (i & MirrorTops)
+            here.Y = m_Document->Height() - at.Y;
+        dirty = Unite(dirty, StampOne(here, at, i));
+    }
+    return dirty;
+}
+
+Box Stroke::StampOne(const Sample &at, const Sample &from, int mirror)
+{
+    int right = m_Document->Width() - 1, bottom = m_Document->Height() - 1;
     float force = m_Style.Pressure ? Clamp(at.Force, 0.02f, 1.0f) : 1;
     float scale = m_Style.Shape == Tip::Air || m_Style.Shape == Tip::Pencil ? 1 : 0.25f + 0.75f * force;
     float radius = Max(0.5f, m_Style.Size * scale / 2), flow = 65535.0f * (m_Style.Shape == Tip::Air ? 0.16f * force : 1);
@@ -117,8 +142,6 @@ Box Stroke::Stamp(const Sample &at, float angle)
     int cx = (int)floorf(at.X), cy = (int)floorf(at.Y);
     Box box = Intersect(MakeBox(cx - reach, cy - reach, cx + reach + 1, cy + reach + 1), m_Document->Bounds());
 
-    m_Cos = cosf(angle);
-    m_Sin = sinf(angle);
     if (box.Empty())
         return MakeBox(0, 0, 0, 0);
     if (m_Kind == StrokeKind::Blur)
@@ -136,7 +159,8 @@ Box Stroke::Stamp(const Sample &at, float angle)
         uint16_t *row = m_Mask->Row(y);
         for (int x = box.Left; x < box.Right; x++)
         {
-            float cover = Cover(x + 0.5f - at.X, y + 0.5f - at.Y, radius, force, x, y);
+            int ox = mirror & MirrorSides ? right - x : x, oy = mirror & MirrorTops ? bottom - y : y;
+            float cover = Cover(ox + 0.5f - from.X, oy + 0.5f - from.Y, radius, force, ox, oy);
             if (cover <= 0)
                 continue;
             if (m_Style.Shape == Tip::Air)
@@ -266,10 +290,15 @@ void Stroke::Blend(const Box &area)
             amount = (cover[x] * m_Style.Opacity + 32767) / 65535;
             if (mask)
                 amount = Mul255(amount, mask->Row(y)[x]);
-            if (m_Kind == StrokeKind::Paint || m_Kind == StrokeKind::Clone)
+            if (m_Kind == StrokeKind::Paint || m_Kind == StrokeKind::Clone || m_Kind == StrokeKind::Heal)
             {
                 Pixel top = m_Style.Color;
-                if (m_Kind == StrokeKind::Clone)
+                if (m_Kind == StrokeKind::Heal && m_Style.FindSource)
+                {
+                    top = 0xFF000000;
+                    amount = Mul255(amount, 90);
+                }
+                else if (m_Kind != StrokeKind::Paint)
                 {
                     int u = x + m_Style.ShiftX, v = y + m_Style.ShiftY;
                     top = before->Bounds().Contains(u, v) ? before->Row(v)[u] : 0;
@@ -282,7 +311,160 @@ void Stroke::Blend(const Box &area)
                                                        Change(before, old[x], x, y, amount);
         }
     }
+    m_Touched = Unite(m_Touched, area);
     m_Document->Edited(area);
+}
+
+bool Stroke::FindShift(const Box &area, int *shiftX, int *shiftY) const
+{
+    const Image *before = m_Document->Before();
+    Box bounds = m_Document->Bounds();
+    int step = Max(1, (int)sqrtf(area.Width() * (float)area.Height() / 3000));
+    float reach = Max(m_Style.Size, 4.0f), best = -1;
+
+    for (int turn = 0; turn < 160; turn++)
+    {
+        float angle = turn % 16 * 0.39269908f, far = reach * (1.25f + turn / 16 * 0.5f), sum = 0;
+        int dx = Round(cosf(angle) * far), dy = Round(sinf(angle) * far), count = 0;
+        bool good = true;
+        for (int y = area.Top; good && y < area.Bottom; y += step)
+        {
+            for (int x = area.Left; good && x < area.Right; x += step)
+            {
+                bool edge = false;
+                if (!Covered(x, y))
+                {
+                    for (int k = 0; !edge && k < 4; k++)
+                    {
+                        int u = x + (k == 0 ? 2 : k == 1 ? -2 : 0), v = y + (k == 2 ? 2 : k == 3 ? -2 : 0);
+                        edge = bounds.Contains(u, v) && Covered(u, v);
+                    }
+                    if (!edge)
+                        continue;
+                }
+                good = bounds.Contains(x + dx, y + dy) && !Covered(x + dx, y + dy);
+                if (!good || !edge)
+                    continue;
+                Pixel p = before->Row(y)[x], q = before->Row(y + dy)[x + dx];
+                for (int c = 0; c < 32; c += 8)
+                {
+                    float d = (float)((p >> c) & 255) - (float)((q >> c) & 255);
+                    sum += d * d;
+                }
+                count++;
+            }
+        }
+        if (!good || !count)
+            continue;
+        sum = sum / count + far / reach;
+        if (best < 0 || sum < best)
+        {
+            best = sum;
+            *shiftX = dx;
+            *shiftY = dy;
+        }
+    }
+    return best >= 0;
+}
+
+bool Stroke::Mend()
+{
+    const Image *before = m_Document->Before();
+    const Mask *mask = m_Document->Selection();
+    Box area = Intersect(Inflate(m_Touched, 3), m_Document->Bounds());
+    int width = area.Width(), height = area.Height(), shiftX = m_Style.ShiftX, shiftY = m_Style.ShiftY, count = 0;
+    bool plain = m_Style.FindSource && !FindShift(area, &shiftX, &shiftY);
+    float *gap = (float *)Allocate((size_t)width * height, 4 * sizeof(float)), mean[4] = { 0, 0, 0, 0 }, pull;
+    int *spans = (int *)Allocate((size_t)height, 2 * sizeof(int));
+    int rounds = Clamp(2 * Min((int)m_Style.Size * 3, Max(width, height)), 60, 400);
+
+    if (!gap || !spans)
+    {
+        Free(gap);
+        Free(spans);
+        return false;
+    }
+    for (int y = 0; y < height; y++)
+    {
+        spans[2 * y] = width;
+        for (int x = 0; x < width; x++)
+        {
+            Pixel p = before->Row(area.Top + y)[area.Left + x], q = 0;
+            if (Covered(area.Left + x, area.Top + y))
+            {
+                spans[2 * y] = Min(spans[2 * y], x);
+                spans[2 * y + 1] = x + 1;
+                continue;
+            }
+            if (!plain)
+                q = before->Row(Clamp(area.Top + y + shiftY, 0, before->Height - 1))
+                               [Clamp(area.Left + x + shiftX, 0, before->Width - 1)];
+            for (int c = 0; c < 4; c++)
+            {
+                float d = (float)((p >> (c * 8)) & 255) - (float)((q >> (c * 8)) & 255);
+                gap[((size_t)y * width + x) * 4 + c] = d;
+                mean[c] += d;
+            }
+            count++;
+        }
+    }
+    for (size_t i = 0; count && i < (size_t)width * height; i++)
+    {
+        for (int c = 0; Covered(area.Left + (int)(i % width), area.Top + (int)(i / width)) && c < 4; c++)
+            gap[i * 4 + c] = mean[c] / count;
+    }
+    pull = 2 / (1 + sinf(3.14159265359f / Max(8.0f, Min(m_Style.Size, (float)Min(width, height)))));
+    for (int turn = 0; turn < rounds * 2; turn++)
+    {
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = spans[2 * y] + ((spans[2 * y] + y + turn) & 1); x < spans[2 * y + 1]; x += 2)
+            {
+                float *here = gap + ((size_t)y * width + x) * 4, sum[4] = { 0, 0, 0, 0 };
+                int sides = 0;
+                if (!Covered(area.Left + x, area.Top + y))
+                    continue;
+                for (int k = 0; k < 4; k++)
+                {
+                    int u = x + (k == 0) - (k == 1), v = y + (k == 2) - (k == 3);
+                    if (u < 0 || v < 0 || u >= width || v >= height)
+                        continue;
+                    for (int c = 0; c < 4; c++)
+                        sum[c] += gap[((size_t)v * width + u) * 4 + c];
+                    sides++;
+                }
+                for (int c = 0; sides && c < 4; c++)
+                    here[c] += (sum[c] / sides - here[c]) * pull;
+            }
+        }
+    }
+    for (int y = 0; y < height; y++)
+    {
+        int row = area.Top + y;
+        for (int x = 0; x < width; x++)
+        {
+            int at = area.Left + x;
+            Pixel q = 0;
+            unsigned level[4], amount;
+            if (!Covered(at, row))
+                continue;
+            amount = (m_Mask->Row(row)[at] * m_Style.Opacity + 32767) / 65535;
+            if (mask)
+                amount = Mul255(amount, mask->Row(row)[at]);
+            if (!count)
+                amount = 0;
+            if (!plain)
+                q = before->Row(Clamp(row + shiftY, 0, before->Height - 1))[Clamp(at + shiftX, 0, before->Width - 1)];
+            for (int c = 3; c >= 0; c--)
+                level[c] = (unsigned)Clamp(Round(((q >> (c * 8)) & 255) + gap[((size_t)y * width + x) * 4 + c]), 0,
+                                           c == 3 ? 255 : (int)level[3]);
+            m_Pixels->Row(row)[at] = Mix(before->Row(row)[at], MakePixel(level[3], level[2], level[1], level[0]), amount);
+        }
+    }
+    Free(gap);
+    Free(spans);
+    m_Document->Edited(area);
+    return true;
 }
 
 float Stroke::Heading(float x, float y, float gap)
@@ -393,6 +575,16 @@ Box Stroke::End()
     }
     if (!dirty.Empty())
         Blend(dirty);
+    if (m_Kind == StrokeKind::Heal && !m_Touched.Empty())
+    {
+        dirty = Unite(dirty, m_Touched);
+        if (!Mend())
+        {
+            Cancel();
+            m_Failed = true;
+            return dirty;
+        }
+    }
     m_Failed = !m_Document->CommitEdit();
     m_Document = NULL;
     Drop(m_Mask);

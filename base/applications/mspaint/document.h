@@ -178,9 +178,16 @@ public:
     static void *operator new(size_t size) noexcept { return Allocate(1, size); }
     static void operator delete(void *memory) { Free(memory); }
 
+    void Name(int id) { m_Label = id; }
+    int Steps() const { return m_Steps.Count(); }
+    int Position() const { return m_Position; }
+    int StepName(int index) const { return m_Steps[index].Name; }
+    bool GoTo(int position);
+
 private:
     struct Step
     {
+        int Name;
         State *Old, *New;
         Image *Pixels;
         Mask *Cover;
@@ -223,6 +230,7 @@ private:
     int m_SavedAt;
     size_t m_HistorySize;
     unsigned m_Stamp;
+    int m_Label;
 };
 
 }
