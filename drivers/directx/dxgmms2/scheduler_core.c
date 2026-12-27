@@ -114,6 +114,61 @@ Dxgmms2SchedCoreMoveAhead(
     InsertTailList(First, &Packet->Entry);
 }
 
+VOID
+Dxgmms2SchedCorePlanReplay(
+    _Inout_ PDXGMMS2_SCHED_ENGINE Engine,
+    _Inout_ PDXGMMS2_SCHED_PACKET Winner,
+    _In_reads_(Running) const ULONG *Reservations,
+    _In_ ULONG Running)
+{
+    PLIST_ENTRY First = Engine->RunQueue.Flink;
+    PLIST_ENTRY Entry;
+    ULONG Index;
+
+    ASSERT(Engine->State == Dxgmms2EnginePreempting);
+    ASSERT(Running != 0);
+    ASSERT(Winner->Ready);
+    ASSERT(!Winner->Dispatched);
+    for (Index = 0; Index < Running; ++Index)
+    {
+        ASSERT(First != &Engine->RunQueue);
+        ASSERT(CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->Dispatched);
+        First = First->Flink;
+    }
+    if (First != &Winner->Entry)
+    {
+        ASSERT(!Winner->FenceBound);
+        Dxgmms2SchedCoreMoveAhead(Winner, First);
+    }
+    Winner->FenceBound = TRUE;
+    Winner->PriorityTarget = TRUE;
+    Entry = Engine->RunQueue.Flink;
+    for (Index = 0; Index < Running; ++Index)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        PLIST_ENTRY Tail;
+        ULONG Slot = Reservations[Index];
+
+        ASSERT(Packet->ReplayFenceId == 0);
+        for (Tail = Engine->RunQueue.Blink; Tail != &Winner->Entry; Tail = Tail->Blink)
+        {
+            PDXGMMS2_SCHED_PACKET Later = CONTAINING_RECORD(Tail, DXGMMS2_SCHED_PACKET, Entry);
+            ULONG Previous = Later->SubmissionFenceId;
+
+            ASSERT(!Later->FenceBound);
+            ASSERT(!Later->Claimed);
+            ASSERT((LONG)(Slot - Previous) > 0);
+            Later->SubmissionFenceId = Slot;
+            Slot = Previous;
+        }
+        ASSERT((LONG)(Slot - Winner->SubmissionFenceId) > 0);
+        Packet->ReplayFenceId = Slot;
+        Entry = Entry->Flink;
+    }
+    Engine->LastSubmittedFenceId = Reservations[Running - 1];
+    Engine->NextFenceId = (LONG)Engine->LastSubmittedFenceId;
+}
+
 /* A packet whose fence is fixed at admission cannot change places later, so it takes the place of the first packet that
  * waits for a dependency of another context. It never passes a fixed fence or its own context. */
 static PLIST_ENTRY
@@ -220,6 +275,10 @@ Dxgmms2SchedCoreAdmit(
     Packet->ClaimToken = 0;
     Packet->FenceBound = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE) == 0;
     Packet->Ready = Packet->FenceBound && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
+    Packet->PriorityReady = FALSE;
+    Packet->PriorityTarget = FALSE;
+    Packet->ReplayFenceId = 0;
+    Packet->ReplayCancelStatus = STATUS_SUCCESS;
 
     InsertTailList(&Engine->RunQueue, &Packet->Entry);
     Engine->PendingPacketCount++;
@@ -319,6 +378,7 @@ Dxgmms2SchedCoreMarkReady(
                 return STATUS_DEVICE_BUSY;
         }
         Packet->Ready = TRUE;
+        Packet->PriorityReady = (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
         return STATUS_SUCCESS;
     }
     return STATUS_NOT_FOUND;
@@ -715,14 +775,6 @@ Dxgmms2SchedCoreUnreserve(
         Engine->ReservedPacketCount--;
 }
 
-/*
- * Dxgmms2SchedCoreResetDispatched
- *
- * Preemption interrupts every packet the miniport had accepted but not
- * completed.  Those packets stay queued in the same order with the same fence
- * identity -- changing it would orphan the reservation -- and are marked
- * undispatched so the next kick resubmits them.
- */
 ULONG
 Dxgmms2SchedCoreResetDispatched(
     _Inout_ PDXGMMS2_SCHED_CORE Core,

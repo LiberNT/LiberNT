@@ -1427,6 +1427,7 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
     /* Set when an OS-handled timed operation expires: the next TDR pass
@@ -1533,6 +1534,8 @@ struct _DXGKRNL_ADAPTER
      * DXGK_INTERRUPT_DMA_COMPLETED for their submission fence.
      */
     KSPIN_LOCK                  SubmitDmaLock;
+    SINGLE_LIST_ENTRY           WithdrawnDma;
+    ULONG                       NodeWithdrawnThrough[DXGK_MAX_TRACKED_NODES];
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
@@ -1553,6 +1556,7 @@ struct _DXGKRNL_ADAPTER
     KEVENT                      SubmitDmaReservationsDrainedEvent;
     volatile LONG               NextSubmissionFenceId;
     KMUTEX                      SubmissionOrderMutex;
+    volatile LONG               RetryAfterSubmission;
     volatile ULONG              LastCompletedSubmissionFenceId;
     volatile ULONG              NodeLastSubmittedFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG              NodeLastCompletedFenceId[DXGK_MAX_TRACKED_NODES];

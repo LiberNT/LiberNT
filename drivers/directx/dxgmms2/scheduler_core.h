@@ -35,6 +35,10 @@ typedef struct _DXGMMS2_SCHED_PACKET
     BOOLEAN    Claimed;         /* a dispatch claim is outstanding */
     BOOLEAN    Ready;
     BOOLEAN    FenceBound;
+    BOOLEAN    PriorityReady;
+    BOOLEAN    PriorityTarget;
+    ULONG      ReplayFenceId;
+    NTSTATUS   ReplayCancelStatus;
 } DXGMMS2_SCHED_PACKET, *PDXGMMS2_SCHED_PACKET;
 
 typedef struct _DXGMMS2_SCHED_ENGINE
@@ -75,6 +79,7 @@ VOID Dxgmms2SchedCoreInitialize(_Out_ PDXGMMS2_SCHED_CORE Core);
 NTSTATUS Dxgmms2SchedCoreStart(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineCount);
 VOID Dxgmms2SchedCoreSetAdmission(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ BOOLEAN Open);
 NTSTATUS Dxgmms2SchedCoreAdmit(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ const DXGMMS2_SCHEDULER_ADMIT_INFO_V1 *Info, _Inout_ PDXGMMS2_SCHED_PACKET Packet, _Out_ PULONG OutFenceId);
+VOID Dxgmms2SchedCorePlanReplay(_Inout_ PDXGMMS2_SCHED_ENGINE Engine, _Inout_ PDXGMMS2_SCHED_PACKET Winner, _In_reads_(Running) const ULONG *Reservations, _In_ ULONG Running);
 BOOLEAN Dxgmms2SchedCoreClaim(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineOrdinal, _Out_ DXGMMS2_SCHEDULER_CLAIM_V1 *Claim);
 NTSTATUS Dxgmms2SchedCorePublishDispatch(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineOrdinal, _In_ ULONGLONG ClaimToken);
 NTSTATUS Dxgmms2SchedCoreCompleteDispatch(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineOrdinal, _In_ ULONGLONG ClaimToken, _In_ NTSTATUS DispatchStatus, _Outptr_result_maybenull_ PDXGMMS2_SCHED_PACKET *OutFailed);
