@@ -20,7 +20,10 @@ AfdBufferedSendComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     /* Release the transport resources before SendComplete can signal FCB
      * rundown and allow the socket's paged send window to be freed. */
-    MmUnlockPages(Irp->MdlAddress);
+    if (Irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
+        MmUnlockPages(Irp->MdlAddress);
+    else
+        ASSERT(Irp->MdlAddress->MdlFlags & MDL_SOURCE_IS_NONPAGED_POOL);
     IoFreeMdl(Irp->MdlAddress);
     Irp->MdlAddress = NULL;
     SendComplete(DeviceObject, Irp, Context);
@@ -62,7 +65,10 @@ AfdSubmitBufferedSend(PAFD_FCB FCB)
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
+        if (AfdWindowResident(FCB->Send.Window))
+            MmBuildMdlForNonPagedPool(Mdl);
+        else
+            MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -533,6 +539,88 @@ AfdSendDatagram(PAFD_FCB FCB,
     }
 
     return Status;
+}
+
+/* A complete synchronous write can be copied into the existing send
+ * window before returning to user mode. No user address is retained. */
+BOOLEAN
+AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
+{
+    PAFD_FCB FCB = FileObject->FsContext;
+    KPROCESSOR_MODE Mode = ExGetPreviousMode();
+    BOOLEAN Is32Bit = AfdIs32bitCaller(Mode);
+    AFD_RECV_INFO Request;
+    AFD_WSABUF Buffer;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!AfdCaptureStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request) ||
+        (Request.AfdFlags & ~AFD_IMMEDIATE) || Request.TdiFlags ||
+        !Request.BufferArray || Request.BufferCount != 1)
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        AfdReadUserWsaBuf(Request.BufferArray, 0, Mode, Is32Bit, &Buffer);
+        if (Mode != KernelMode && Buffer.len)
+            ProbeForRead(Buffer.buf, Buffer.len, sizeof(UCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status) || !Buffer.len || !Buffer.buf || !SocketAcquireStateLock(FCB))
+        return FALSE;
+
+    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->CleanedUp || FCB->SendClosed ||
+        FCB->SharedData.State != SOCKET_STATE_CONNECTED || !FCB->Send.Window ||
+        (FCB->PollState & (AFD_EVENT_CLOSE | AFD_EVENT_ABORT)) ||
+        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) ||
+        FCB->Send.BytesUsed >= FCB->Send.Size || Buffer.len > FCB->Send.Size)
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    /* The second half accommodates a complete write crossing the threshold.
+     * Publish no bytes on a fault so the IRP path can still handle it. */
+    ASSERT(Buffer.len <= FCB->Send.Size * 2 - FCB->Send.BytesUsed);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(FCB->Send.Window + FCB->Send.BytesUsed, Buffer.buf, Buffer.len);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    FCB->Send.BytesUsed += Buffer.len;
+    if (FCB->Send.BytesUsed < FCB->Send.Size)
+    {
+        FCB->PollState |= AFD_EVENT_SEND;
+        FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
+        PollReeval(FCB->DeviceExt, FCB->FileObject);
+    }
+    else
+        FCB->PollState &= ~AFD_EVENT_SEND;
+
+    if (!FCB->SendIrp.InFlightRequest)
+    {
+        Status = AfdStartBufferedSend(FCB);
+        if (!NT_SUCCESS(Status))
+            AfdFailSendQueue(FCB, Status);
+    }
+    IoStatus->Status = NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
+    IoStatus->Information = NT_SUCCESS(Status) ? Buffer.len : 0;
+    SocketStateUnlock(FCB);
+    return TRUE;
 }
 
 NTSTATUS NTAPI

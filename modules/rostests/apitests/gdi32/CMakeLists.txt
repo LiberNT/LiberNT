@@ -26,6 +26,7 @@ list(APPEND SOURCE
     CreatePen.c
     CreateRectRgn.c
     DPtoLP.c
+    DrawTextShortcut.c
     EngAcquireSemaphore.c
     EngCreateSemaphore.c
     EngReleaseSemaphore.c
@@ -68,6 +69,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
     MaskBlt.c
@@ -96,6 +98,7 @@ list(APPEND SOURCE
     SetSysColors.c
     SetWindowExtEx.c
     SetWorldTransform.c
+    TextReadingOrder.c
     LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
@@ -107,6 +110,8 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
+    FontFallback.c
+    FontFallbackModes.c
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c

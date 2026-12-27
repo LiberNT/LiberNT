@@ -15,7 +15,7 @@ list(APPEND SOURCE
     database.c
     dependents.c
     delayedstart.c
-    driver.c
+    drvctl.c
     failure.c
     groupdb.c
     lock.c

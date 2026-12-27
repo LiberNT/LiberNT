@@ -4114,11 +4114,12 @@ WSPSetSockOpt(
                   return SOCKET_ERROR;
               }
 
-              /* FIXME: We should not have to limit the packet receive buffer size like this. workaround for CORE-15804 */
+              /* Keep the existing limit for non-TCP, non-datagram providers. */
               {
                   ULONG RecvBufferSize = *(PULONG)optval;
 
-                  if (Socket->SharedData->SocketType != SOCK_DGRAM && RecvBufferSize > 0x2000)
+                  if (Socket->SharedData->SocketType != SOCK_DGRAM &&
+                      Socket->SharedData->SocketType != SOCK_STREAM && RecvBufferSize > 0x2000)
                       RecvBufferSize = 0x2000;
 
                   if (SetSocketInformationEx(Socket,

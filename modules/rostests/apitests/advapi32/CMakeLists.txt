@@ -90,6 +90,7 @@ list(APPEND SOURCE
     RegQueryValueExW.c
     RegRenameKeySaved.c
     RegSetValueEx.c
+    RegUserView.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
@@ -104,6 +105,7 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
+    ServiceDriverStatus.c
     ServiceInitialStatus.c
     ServiceDelayedStart.c
     ServiceControlDuringStart.c
@@ -115,8 +117,10 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceRemovalNotify.c
     ServiceNetwork.c
+    ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
     TriggerInfo.c
     TokenBnoIsolation.c

@@ -81,6 +81,7 @@ extern void func_RegGetValue(void);
 extern void func_RegQueryValueExW(void);
 extern void func_RegRenameKeySaved(void);
 extern void func_RegSetValueEx(void);
+extern void func_RegUserView(void);
 extern void func_RestrictedTokenUser(void);
 extern void func_RtlEncryptMemory(void);
 extern void func_SaferIdentifyLevel(void);
@@ -97,6 +98,7 @@ extern void func_ServiceProcessIsolation(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDependents(void);
+extern void func_ServiceDriverStatus(void);
 extern void func_ServiceInitialStatus(void);
 extern void func_ServiceDelayedStart(void);
 extern void func_ServiceDisplay(void);
@@ -113,6 +115,7 @@ extern void func_ServiceRemovalNotify(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
+extern void func_ServiceObjectSecurity(void);
 extern void func_ServicePowerSetting(void);
 extern void func_ServiceStartTogether(void);
 extern void func_StartServiceCtrlDispatcher(void);
@@ -132,6 +135,7 @@ extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
+extern void func_SetSecurityInfoKey(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
@@ -214,6 +218,7 @@ const struct test winetest_testlist[] =
     { "RegQueryValueExW", func_RegQueryValueExW },
     { "RegRenameKeySaved", func_RegRenameKeySaved },
     { "RegSetValueEx", func_RegSetValueEx },
+    { "RegUserView", func_RegUserView },
     { "RestrictedTokenUser", func_RestrictedTokenUser },
     { "RtlEncryptMemory", func_RtlEncryptMemory },
     { "SaferIdentifyLevel", func_SaferIdentifyLevel },
@@ -230,6 +235,7 @@ const struct test winetest_testlist[] =
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDependents", func_ServiceDependents },
+    { "ServiceDriverStatus", func_ServiceDriverStatus },
     { "ServiceInitialStatus", func_ServiceInitialStatus },
     { "ServiceDelayedStart", func_ServiceDelayedStart },
     { "ServiceDisplay", func_ServiceDisplay },
@@ -246,6 +252,7 @@ const struct test winetest_testlist[] =
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
+    { "ServiceObjectSecurity", func_ServiceObjectSecurity },
     { "ServicePowerSetting", func_ServicePowerSetting },
     { "ServiceStartTogether", func_ServiceStartTogether },
     { "StartServiceCtrlDispatcher", func_StartServiceCtrlDispatcher },
@@ -264,6 +271,7 @@ const struct test winetest_testlist[] =
     { "TraceQueryInformation", func_TraceQueryInformation },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
+    { "SetSecurityInfoKey", func_SetSecurityInfoKey },
     { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
 };

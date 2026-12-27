@@ -90,6 +90,7 @@ extern void func_MemoryAccounting(void);
 extern void func_NtAcceptConnectPort(void);
 extern void func_NtAccessCheck(void);
 extern void func_NtAccessCheckByType(void);
+extern void func_AccessCheckAuditByHandle(void);
 extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
@@ -104,6 +105,7 @@ extern void func_NtContinue(void);
 extern void func_NtConvertAuxiliaryCounter(void);
 extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
+extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
@@ -139,6 +141,7 @@ extern void func_NtDeleteKey(void);
 extern void func_NtDuplicateObject(void);
 extern void func_NtDuplicateToken(void);
 extern void func_NtFilterToken(void);
+extern void func_NtFilterTokenLua(void);
 extern void func_NtFlushInstructionCache(void);
 extern void func_NtFreeVirtualMemory(void);
 extern void func_NtGetContextThread(void);
@@ -472,6 +475,7 @@ const struct test winetest_testlist[] =
     { "NtAcceptConnectPort",            func_NtAcceptConnectPort },
     { "NtAccessCheck",                  func_NtAccessCheck },
     { "NtAccessCheckByType",            func_NtAccessCheckByType },
+    { "AccessCheckAuditByHandle",       func_AccessCheckAuditByHandle },
     { "NtAccessCheckByTypeResultList",  func_NtAccessCheckByTypeResultList },
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
@@ -486,6 +490,7 @@ const struct test winetest_testlist[] =
     { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
     { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
+    { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
     { "RtlAceHelpers", func_RtlAceHelpers },
@@ -521,6 +526,7 @@ const struct test winetest_testlist[] =
     { "NtDuplicateObject",              func_NtDuplicateObject },
     { "NtDuplicateToken",               func_NtDuplicateToken },
     { "NtFilterToken",                  func_NtFilterToken },
+    { "NtFilterTokenLua",                  func_NtFilterTokenLua },
     { "NtFlushInstructionCache",        func_NtFlushInstructionCache },
     { "NtFreeVirtualMemory",            func_NtFreeVirtualMemory },
     { "NtGetContextThread",             func_NtGetContextThread },

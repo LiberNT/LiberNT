@@ -1,0 +1,21 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_DISCONNECTDRIVES DIALOGEX 0, 0, 300, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Відключення мережних дисків"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Виберіть мережні диски, які потрібно відключити, і натисніть OK.", -1, 7, 7, 286, 8
+    LTEXT "&Мережні диски:", -1, 7, 23, 286, 8
+    CONTROL "", IDC_CONNECTEDDRIVELIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | LVS_SINGLESEL | WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP, 7, 31, 286, 140
+    PUSHBUTTON "OK", ID_OK, 189, 179, 50, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 243, 179, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DIALOG_CAPTION "Відключення мережного диска"
+    IDS_DRIVE_LETTER "Буква диска"
+    IDS_NETWORK_PATH "Мережний шлях"
+    IDS_NO_DRIVES "Немає мережних дисків для відключення."
+END

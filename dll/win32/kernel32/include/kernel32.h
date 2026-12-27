@@ -244,6 +244,10 @@ BasepArchUnwindFrame(
     _Out_ PULONG_PTR ReturnAddress);
 
 VOID
+BasepLogUnhandledException(
+    _In_ PEXCEPTION_POINTERS ExceptionInfo);
+
+VOID
 WINAPI
 BasepRunApplicationRecovery(VOID);
 

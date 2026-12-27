@@ -36,3 +36,13 @@ mstsc_test(desktop_format)
 mstsc_test(bitmap_depth)
 mstsc_test(bitmap_decode)
 mstsc_test(redirect)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mstsc_settings_code.h SOURCE ${MSTSC_SOURCE_DIR}/settings.c
+    BLOCKS "#define MAXFILE" "#define MAXFILE"
+    FUNCTIONS SetStringToSettings GetIntegerFromSettings GetStringFromSettings ParseSettings ReadRdpFile)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mstsc_win32_code.h SOURCE ${MSTSC_SOURCE_DIR}/win32.c FUNCTIONS uni_to_str)
+add_executable(mstsc_settings t_settings.c ${CMAKE_CURRENT_BINARY_DIR}/mstsc_settings_code.h ${CMAKE_CURRENT_BINARY_DIR}/mstsc_win32_code.h)
+target_compile_options(mstsc_settings PRIVATE -std=gnu11 -g -O1 -Wall -fshort-wchar -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(mstsc_settings PRIVATE -fsanitize=address)
+target_include_directories(mstsc_settings PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME mstsc.settings COMMAND mstsc_settings)

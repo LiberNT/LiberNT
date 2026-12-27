@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     attrib.c
+    chkdsk.c
     choice.c
     clip.c
     comp.c
@@ -12,6 +13,7 @@ list(APPEND SOURCE
     hvpci.c
     more.c
     reg.c
+    format.c
     replace.c
     robocopy.c
     run.c

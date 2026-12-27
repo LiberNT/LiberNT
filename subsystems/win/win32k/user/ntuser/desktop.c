@@ -1562,6 +1562,8 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
     switch (Msg)
     {
         case WM_NCCREATE:
+            if (Wnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_DESKTOP])
+                return TRUE;
             if (!Wnd->fnid)
                 Wnd->fnid = FNID_DESKTOP;
             *lResult = (LRESULT)TRUE;
@@ -1641,7 +1643,10 @@ UserMessageWindowProc(PWND pwnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
     switch(Msg)
     {
     case WM_NCCREATE:
-        pwnd->fnid |= FNID_MESSAGEWND;
+        if (pwnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_HWNDMESSAGE])
+            break;
+        if (!pwnd->fnid)
+            pwnd->fnid = FNID_MESSAGEWND;
         *lResult = (LRESULT)TRUE;
         break;
     case WM_DESTROY:

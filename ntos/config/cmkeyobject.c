@@ -194,7 +194,7 @@ CmpQueryKeyName(
 
     ObjectNameInfo->Name.Buffer = (PWCHAR)(ObjectNameInfo + 1);
     ObjectNameInfo->Name.Length = FullName->Length;
-    ObjectNameInfo->Name.MaximumLength = FullName->Length + sizeof(WCHAR);
+    ObjectNameInfo->Name.MaximumLength = FullName->Length;
 
     RtlCopyMemory(ObjectNameInfo->Name.Buffer,
                   FullName->Buffer,

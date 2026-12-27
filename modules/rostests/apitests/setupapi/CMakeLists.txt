@@ -8,8 +8,10 @@ list(APPEND SOURCE
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
+    DevicePropertySurvey.c
     DeviceClassName.c
     DeviceDescription.c
+    DeviceDisableScope.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
@@ -75,6 +77,8 @@ list(APPEND SOURCE
     PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
+    SerialPortName.c
+    ServiceFilterDrivers.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c
     SysButtonDevices.c

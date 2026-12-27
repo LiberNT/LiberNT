@@ -88,6 +88,7 @@ extern void func_OplockCreate(void);
 extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
+extern void func_CopyFileSharing(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryReparse(void);
@@ -109,6 +110,7 @@ extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
 extern void func_DeviceIoControl(void);
 extern void func_DiskAttributes(void);
+extern void func_DiskDumpRequests(void);
 extern void func_DiskSignatureCollision(void);
 extern void func_DispatcherStress(void);
 extern void func_ProcessorAffinity(void);
@@ -445,6 +447,7 @@ const struct test winetest_testlist[] =
     { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
+    { "CopyFileSharing",             func_CopyFileSharing },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
     { "CreateDirectoryReparse",      func_CreateDirectoryReparse },
@@ -466,6 +469,7 @@ const struct test winetest_testlist[] =
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
     { "DeviceIoControl",             func_DeviceIoControl },
     { "DiskAttributes",              func_DiskAttributes },
+    { "DiskDumpRequests",            func_DiskDumpRequests },
     { "DiskSignatureCollision",      func_DiskSignatureCollision },
     { "DispatcherStress",            func_DispatcherStress },
     { "ProcessorAffinity",           func_ProcessorAffinity },

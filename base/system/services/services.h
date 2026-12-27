@@ -299,7 +299,7 @@ DWORD ScmGetServiceNameFromTag(PTAG_INFO_NAME_FROM_TAG_IN_PARAMS InParams,
 
 DWORD ScmGenerateServiceTag(PSERVICE lpServiceRecord);
 
-/* driver.c */
+/* drvctl.c */
 
 DWORD ScmStartDriver(PSERVICE lpService);
 DWORD ScmControlDriver(PSERVICE lpService,

@@ -95,6 +95,7 @@ list(APPEND SOURCE
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
     CreateDirectoryReparse.c
@@ -116,6 +117,7 @@ list(APPEND SOURCE
     DeleteFileOpenHandle.c
     DeviceIoControl.c
     DiskAttributes.c
+    DiskDumpRequests.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c

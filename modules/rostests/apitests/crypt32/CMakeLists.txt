@@ -9,7 +9,9 @@ list(APPEND SOURCE
     CertImplicitProperties.c
     CertUpdateStore.c
     ChainEngineRoots.c
+    ChainNameConstraints.c
     ChainNotBefore.c
+    ChainPolicy.c
     ChainRevocation.c
     ChainServerName.c
     CmsEnvelope.c
@@ -27,6 +29,7 @@ list(APPEND SOURCE
     NameToStr.c
     OtherName.c
     PfxKeySpec.c
+    RevocationDate.c
     RevocationTimeout.c
     RootProgram.c
     SerializedStore.c

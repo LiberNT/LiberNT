@@ -4176,7 +4176,7 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
-                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0)
+                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -4203,7 +4203,7 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
         }
     }
 
-    FLOAT ClearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    FLOAT ClearColor[4] = {0.0f, 0.0f, 0.0f, ReadVisuals && (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) ? 1.0f : 0.0f};
     UnbindTextures();
     State.Context->ClearRenderTargetView(Out.Target, ClearColor);
 
@@ -4231,6 +4231,7 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     Flat.LayerFlags &= ~DWM_LWA_ALPHA;
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
+    const DWM_WIN Whole = Flat;
 
     if (ChromeOnly)
     {
@@ -4253,7 +4254,7 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
         }
         SetRect(&State.ReadScene, SceneX - OrgX, SceneY - OrgY, SceneX - OrgX + SavedWidth, SceneY - OrgY + SavedHeight);
     }
-    BOOL Ok = ChromeOnly ? ReadClient == NULL || DrawLayer(Window, NULL, TRUE, OrgX, OrgY, ReadClient) : TRUE;
+    BOOL Ok = ChromeOnly ? ReadClient == NULL || DrawClientLayer(Window, OrgX, OrgY, ReadClient) : TRUE;
     if (Ok)
         Ok = DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
     if (Ok && !ChromeOnly)
@@ -4286,8 +4287,8 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     }
     if (Ok)
         Ok = DwmChromeRenderExtendedButtons(&Flat, OrgX, OrgY);
-    if (Ok && !ChromeOnly)
-        Ok = DwmD3dVisualTree(&Flat, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Flat, TRUE, OrgX, OrgY);
+    if (Ok && (!ChromeOnly || ReadVisuals))
+        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
     if (Ok)
         Ok = DwmChromeRenderWindow(&Flat, OrgX, OrgY);
 
@@ -4305,8 +4306,9 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
 }
 
 BOOL
-DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClient, LONG OriginX, LONG OriginY)
+DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
 {
+    const BOOL ReadClient = (Content & DWM_READ_CLIENT) != 0, ReadVisuals = (Content & DWM_READ_VISUALS) != 0;
     DWM_CHROME_COPY Copy = {};
     D3D11_TEXTURE2D_DESC Desc;
     D3D11_MAPPED_SUBRESOURCE Mapped = {};
@@ -4314,7 +4316,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClien
     Texture Image = {};
 
     Copy.Request = Request;
-    if (Window && (ReadClient || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
+    if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
         MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
         BOOL KeptPending = State.PixelsPending;
@@ -4329,7 +4331,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClien
             return FALSE;
         State.NextConstants = State.ConstantsHead;
         if ((!ReadClient || Client != NULL) &&
-            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY))
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;

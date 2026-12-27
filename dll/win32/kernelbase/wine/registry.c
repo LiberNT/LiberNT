@@ -44,6 +44,7 @@
 #include "wine/list.h"
 #ifdef __LIBERNT__
 #include "../../advapi32/reg/reg.h"
+#include <regview.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(reg);
@@ -163,29 +164,47 @@ static BOOL is_classes_wow6432node( HKEY key )
 #ifdef __LIBERNT__
 static BOOL is_redirected_classes_subkey( const UNICODE_STRING *name )
 {
-    static const WCHAR * const redirected[] =
-        { L"CLSID", L"DirectShow", L"Interface", L"Media Type", L"MediaFoundation" };
-    DWORD i, len = 0, total = name->Length / sizeof(WCHAR);
-
-    while (len < total && name->Buffer[len] != '\\') len++;
-    for (i = 0; i < ARRAY_SIZE(redirected); i++)
-    {
-        if (wcslen( redirected[i] ) == len && !wcsnicmp( name->Buffer, redirected[i], len )) return TRUE;
-    }
-    return FALSE;
+    return RegViewIsRedirectedClass( name );
 }
 #endif
 
 /* Open the Wow6432Node subkey of the specified key */
+#ifdef __LIBERNT__
+static HANDLE open_wow6432node( HANDLE key, const UNICODE_STRING *name, BOOL create )
+#else
 static HANDLE open_wow6432node( HANDLE key )
+#endif
 {
+#ifdef __LIBERNT__
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
+    UNICODE_STRING key_name;
+    ULONG len;
+#endif
     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"Wow6432Node" );
     OBJECT_ATTRIBUTES attr;
     HANDLE ret;
 
     InitializeObjectAttributes( &attr, &nameW, REG_KEY_ATTRIBUTES, key, NULL );
+#ifdef __LIBERNT__
+    if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) ret = 0;
+    if (!ret && !create) return key;
+    if (!NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len ))
+    {
+        key_name.Buffer = info->Name;
+        key_name.Length = key_name.MaximumLength = info->NameLength;
+        if (RegViewEntersNode( &key_name, name ))
+        {
+            if (ret || !NtCreateKey( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0, NULL, 0, NULL )) return ret;
+            return key;
+        }
+    }
+    if (ret) NtClose( ret );
+    return key;
+#else
     if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) return key;
     return ret;
+#endif
 }
 
 /* Open HKCR, which should already exist because it's used when we're in its Wow6432Node child */
@@ -295,7 +314,11 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
         if (is_wow64_key && !is_wow6432node( name ))
         {
+#ifdef __LIBERNT__
+            HKEY wow6432node = open_wow6432node( *subkey, name, create );
+#else
             HKEY wow6432node = open_wow6432node( *subkey );
+#endif
             if (wow6432node != *subkey)
             {
                 NtClose( *subkey );
@@ -415,12 +438,27 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
             NtClose( subkey_root );
             subkey_root = root;
         }
+
+        if (!status)
+        {
+            HKEY wow6432node = open_wow6432node( subkey_root, name, create );
+            if (wow6432node != subkey_root)
+            {
+                if (subkey_root != root) NtClose( subkey_root );
+                subkey_root = wow6432node;
+            }
+        }
 #endif
     }
     else if (root && is_wow64 && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name ))
     {
+#ifdef __LIBERNT__
+        subkey_root = open_wow6432node( root, name, create );
+        if (!is_classes_wow6432node( subkey_root ) && subkey_root != root && !is_redirected_classes_subkey( name ))
+#else
         subkey_root = open_wow6432node( root );
         if (!is_classes_wow6432node( subkey_root ) && subkey_root != root)
+#endif
         {
             NtClose( subkey_root );
             subkey_root = root;
@@ -573,6 +611,18 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG 
         status = STATUS_SUCCESS;
         while (!status && name.Length)
         {
+#ifdef __LIBERNT__
+            if (((is_win64 && (access & KEY_WOW64_32KEY)) || (is_wow64 && !(access & KEY_WOW64_64KEY))) &&
+                is_redirected_classes_subkey( &name ))
+            {
+                HKEY wow6432node = open_wow6432node( subkey_root, &name, TRUE );
+                if (wow6432node != subkey_root)
+                {
+                    if (subkey_root && subkey_root != root) NtClose( subkey_root );
+                    subkey_root = wow6432node;
+                }
+            }
+#endif
             status = create_subkey( &subkey, subkey_root, &name, options, access, class, sa, dispos );
             if (subkey_root && subkey_root != root) NtClose( subkey_root );
 #ifdef __LIBERNT__

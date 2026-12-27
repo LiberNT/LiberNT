@@ -8,6 +8,9 @@
 
 #include <ntoskrnl.h>
 #include "pspriv.h"
+#ifdef KDBG
+#include "../kdbg/kdbbreak.h"
+#endif
 #define NDEBUG
 #include <debug.h>
 
@@ -397,6 +400,9 @@ PspExitProcess(
 
     if (Process->DebugPort != NULL) DbgkExitProcess(Process->ExitStatus);
 
+#ifdef KDBG
+    KdbProcessExit(Process);
+#endif
     MmCleanProcessAddressSpace(Process);
 
     /* With no view of it left the process lets go of its image, so whoever waited for it may replace the file */
