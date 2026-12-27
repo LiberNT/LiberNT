@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -713,6 +714,14 @@ static int is_directory(const char *name)
     return !stat(name, &info) && (info.st_mode & S_IFMT) == S_IFDIR;
 }
 
+/* A list may name optional files before they exist, no image holds them then */
+static int is_missing(const char *name)
+{
+    struct stat info;
+
+    return stat(name, &info) && errno == ENOENT;
+}
+
 static int is_below(const char *name, const char *root)
 {
     size_t size = strlen(root);
@@ -770,7 +779,7 @@ static int command_sign(char **argument)
             *next++ = 0;
         if (!source || !is_below(source, argument[2]) || is_directory(source))
             continue;
-        if (!strcmp(source, argument[4]) || !strcmp(source, argument[5]))
+        if (!strcmp(source, argument[4]) || !strcmp(source, argument[5]) || is_missing(source))
             continue;
         if (!read_file(source, &file))
             fail("cannot open", source);
