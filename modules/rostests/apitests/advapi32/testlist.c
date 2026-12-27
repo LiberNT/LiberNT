@@ -56,7 +56,6 @@ extern void func_WindowsVersionValues(void);
 extern void func_OpenTrace(void);
 extern void func_KernelLogger(void);
 extern void func_PrivilegeNames(void);
-extern void func_PrivateObjectOwner(void);
 extern void func_QueryServiceConfig(void);
 extern void func_QueryServiceConfig2(void);
 extern void func_QueryServiceSidType(void);
@@ -117,6 +116,7 @@ extern void func_ServiceRemovalNotify(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
+extern void func_ServiceManagerObjectSecurity(void);
 extern void func_ServiceObjectSecurity(void);
 extern void func_ServicePowerSetting(void);
 extern void func_ServiceStartTogether(void);
@@ -195,7 +195,6 @@ const struct test winetest_testlist[] =
     { "OpenTrace", func_OpenTrace },
     { "KernelLogger", func_KernelLogger },
     { "PrivilegeNames", func_PrivilegeNames },
-    { "PrivateObjectOwner", func_PrivateObjectOwner },
     { "QueryServiceConfig", func_QueryServiceConfig },
     { "QueryServiceConfig2", func_QueryServiceConfig2 },
     { "QueryServiceSidType", func_QueryServiceSidType },
@@ -256,6 +255,7 @@ const struct test winetest_testlist[] =
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
+    { "ServiceManagerObjectSecurity", func_ServiceManagerObjectSecurity },
     { "ServiceObjectSecurity", func_ServiceObjectSecurity },
     { "ServicePowerSetting", func_ServicePowerSetting },
     { "ServiceStartTogether", func_ServiceStartTogether },
