@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalBusData.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
+    hal/HalDmaMapRegisters.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
