@@ -1141,6 +1141,7 @@ CmpEnumerateOpenSubKeys(
     PCM_KEY_HASH Next;
     ULONG Levels;
     ULONG Count = 0;
+    ULONG BucketStart;
     ULONG i;
 
     CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
@@ -1149,6 +1150,8 @@ CmpEnumerateOpenSubKeys(
     {
         for (i = 0; i < CmpHashTableSize; i++)
         {
+            BucketStart = Count;
+
             for (Hash = CmpCacheTable[i].Entry; Hash != NULL; Hash = Next)
             {
                 Next = Hash->NextHash;
@@ -1164,6 +1167,9 @@ CmpEnumerateOpenSubKeys(
                     {
                         CmpRemoveFromDelayedClose(Kcb);
                         CmpCleanUpKcbCacheWithLock(Kcb, TRUE);
+
+                        Next = CmpCacheTable[i].Entry;
+                        if (!DereferenceOpenedEntries) Count = BucketStart;
                     }
 
                     continue;
