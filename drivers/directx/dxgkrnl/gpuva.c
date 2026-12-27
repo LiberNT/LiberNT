@@ -2769,7 +2769,6 @@ DxgkGpuVaPlacePendingPageTables(
         }
         if (!NT_SUCCESS(Status))
         {
-            RtlZeroMemory(KernelVa, Bytes);
             Status = DxgkVidMmPlaceLocalPageTable(Adapter,
                                                   SegmentId,
                                                   Bytes,
@@ -2782,6 +2781,7 @@ DxgkGpuVaPlacePendingPageTables(
         }
         if (Status == STATUS_NOT_SUPPORTED)
         {
+            RtlZeroMemory(KernelVa, Bytes);
             Status = DxgkVidMmMapPageTableSegment(Adapter,
                                                   MiniportDeviceHandle,
                                                   SegmentId,
@@ -2798,10 +2798,11 @@ DxgkGpuVaPlacePendingPageTables(
                         Table->Level, SegmentId, Status);
             return Status;
         }
+        if (LocalVa != NULL)
+            RtlFillMemoryUlong(LocalVa, Bytes, 0);
         ExAcquireFastMutex(&Process->GpuVaLock);
         if (LocalVa != NULL)
         {
-            RtlCopyMemory(LocalVa, Table->KernelVa, Bytes);
             Table->ShadowVa = Table->KernelVa;
             Table->KernelVa = LocalVa;
         }
@@ -7803,6 +7804,8 @@ GpuVaRawEntry(
     const UCHAR *Raw;
 
     if (Table->KernelVa == NULL || Table->PlacementPending || Table->PagingVa != 0 || EntrySize == 0 || EntrySize > 16)
+        return 0;
+    if (Table->SegmentId != 0 && Table->SegmentMdl == NULL && Table->ShadowVa == NULL)
         return 0;
     Raw = (const UCHAR *)Table->KernelVa + (ULONGLONG)Index * EntrySize;
     if (EntrySize >= 8)
