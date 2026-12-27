@@ -122,6 +122,7 @@ list(APPEND SOURCE
     ServiceStartTogether.c
     SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
+    TimeZoneEffectiveYears.c
     TriggerInfo.c
     TokenBnoIsolation.c
     TokenLinkedToken.c
