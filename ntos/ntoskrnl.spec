@@ -3699,3 +3699,4 @@
 @ stdcall -arch=arm,arm64 HalWheaHandleSea(ptr)
 @ stdcall -arch=arm,arm64 HalWheaHandleSei(ptr)
 @ stdcall -arch=arm,arm64 HalWheaUpdateCmciPolicy(ptr)
+@ stdcall LntReadFileAt(ptr ptr ptr ptr long ptr)

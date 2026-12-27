@@ -7,6 +7,12 @@
 
 #include "afd.h"
 
+NTKERNELAPI
+NTSTATUS
+NTAPI
+LntReadFileAt(HANDLE FileHandle, HANDLE Event, PIO_STATUS_BLOCK IoStatusBlock,
+              PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset);
+
 #define AFD_TRANSMIT_PACKET_LENGTH (64 * 1024)
 
 /* A transmit-packet element after capture: memory contents are owned kernel
@@ -216,7 +222,6 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
 {
     OBJECT_ATTRIBUTES Attributes;
     LARGE_INTEGER Offset = Context->Offset;
-    LARGE_INTEGER SavedPosition;
     IO_STATUS_BLOCK Iosb;
     HANDLE FileHandle, EventHandle;
     ULONG Done = 0, Length;
@@ -226,8 +231,6 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Context->FileObject != NULL);
     ASSERT(Context->PacketLength != 0);
-
-    SavedPosition = Context->FileObject->CurrentByteOffset;
 
     Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
     if (!Buffer)
@@ -257,7 +260,7 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
             Length = Context->WriteLength - Done;
 
         ZwClearEvent(EventHandle);
-        Status = ZwReadFile(FileHandle, EventHandle, NULL, NULL, &Iosb, Buffer, Length, &Offset, NULL);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb, Buffer, Length, &Offset);
         if (Status == STATUS_PENDING)
         {
             ZwWaitForSingleObject(EventHandle, FALSE, NULL);
@@ -281,10 +284,6 @@ AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
         Offset.QuadPart += Iosb.Information;
         Done += (ULONG)Iosb.Information;
     }
-
-    /* FIXME: a read another thread makes on the same synchronous handle meanwhile loses its position update */
-    if (Context->FileObject->Flags & FO_SYNCHRONOUS_IO)
-        Context->FileObject->CurrentByteOffset = SavedPosition;
 
     ZwClose(EventHandle);
     ZwClose(FileHandle);
@@ -564,7 +563,6 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
 {
     OBJECT_ATTRIBUTES Attributes;
     LARGE_INTEGER Offset = Element->FileOffset;
-    LARGE_INTEGER SavedPosition;
     IO_STATUS_BLOCK Iosb;
     HANDLE FileHandle, EventHandle;
     ULONG Done = 0, Length;
@@ -573,8 +571,6 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Element->FileObject != NULL);
-
-    SavedPosition = Element->FileObject->CurrentByteOffset;
 
     Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
     if (!Buffer)
@@ -604,7 +600,7 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
             Length = Element->Length - Done;
 
         ZwClearEvent(EventHandle);
-        Status = ZwReadFile(FileHandle, EventHandle, NULL, NULL, &Iosb, Buffer, Length, &Offset, NULL);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb, Buffer, Length, &Offset);
         if (Status == STATUS_PENDING)
         {
             ZwWaitForSingleObject(EventHandle, FALSE, NULL);
@@ -629,10 +625,6 @@ AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT 
         Done += (ULONG)Iosb.Information;
     }
 
-    /* FIXME: a read another thread makes on the same synchronous handle meanwhile loses its position update */
-    if (Element->FileObject->Flags & FO_SYNCHRONOUS_IO)
-        Element->FileObject->CurrentByteOffset = SavedPosition;
-
     ZwClose(EventHandle);
     ZwClose(FileHandle);
     ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
@@ -647,15 +639,12 @@ AfdTransmitPktFileIntoBuffer(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_EL
 {
     OBJECT_ATTRIBUTES Attributes;
     LARGE_INTEGER Offset = Element->FileOffset;
-    LARGE_INTEGER SavedPosition;
     IO_STATUS_BLOCK Iosb;
     HANDLE FileHandle, EventHandle;
     ULONG Done = 0, Length;
     NTSTATUS Status;
 
     ASSERT(Element->FileObject != NULL);
-
-    SavedPosition = Element->FileObject->CurrentByteOffset;
 
     Status = ObOpenObjectByPointer(Element->FileObject, OBJ_KERNEL_HANDLE, NULL, GENERIC_READ,
                                    *IoFileObjectType, KernelMode, &FileHandle);
@@ -683,8 +672,8 @@ AfdTransmitPktFileIntoBuffer(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_EL
             Length = Element->Length - Done;
 
         ZwClearEvent(EventHandle);
-        Status = ZwReadFile(FileHandle, EventHandle, NULL, NULL, &Iosb,
-                            (PUCHAR)Buffer + *Position, Length, &Offset, NULL);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb,
+                               (PUCHAR)Buffer + *Position, Length, &Offset);
         if (Status == STATUS_PENDING)
         {
             ZwWaitForSingleObject(EventHandle, FALSE, NULL);
@@ -704,10 +693,6 @@ AfdTransmitPktFileIntoBuffer(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_EL
         Offset.QuadPart += Iosb.Information;
         Done += (ULONG)Iosb.Information;
     }
-
-    /* FIXME: a read another thread makes on the same synchronous handle meanwhile loses its position update */
-    if (Element->FileObject->Flags & FO_SYNCHRONOUS_IO)
-        Element->FileObject->CurrentByteOffset = SavedPosition;
 
     ZwClose(EventHandle);
     ZwClose(FileHandle);

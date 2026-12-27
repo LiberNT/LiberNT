@@ -36,6 +36,13 @@ target_include_directories(afd_packets PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(afd_packets PRIVATE -Wall -Wextra -UNDEBUG)
 add_test(NAME afd.packet_completion_bytes COMMAND afd_packets)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/afd_position.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/transmit.c
+    FUNCTIONS AfdTransmitFileData AfdTransmitPktFileData AfdTransmitPktFileIntoBuffer)
+add_executable(afd_position afd/position-test.c ${CMAKE_CURRENT_BINARY_DIR}/afd_position.h)
+target_include_directories(afd_position PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(afd_position PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.transmit_position COMMAND afd_position)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/packets-shutdown.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msafd/misc/stubs.c
     FUNCTIONS WSPTransmitPackets)
