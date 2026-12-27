@@ -727,6 +727,7 @@ KMT_TESTFUNC Test_ObSdCache;
 KMT_TESTFUNC Test_ObSecurityMethod;
 KMT_TESTFUNC Test_ObSecurityDescKM;
 KMT_TESTFUNC Test_PsNotifyKM;
+KMT_TESTFUNC Test_PsNotifyLimit;
 KMT_TESTFUNC Test_RtlBitmapKM;
 KMT_TESTFUNC Test_RtlBitmapEx;
 KMT_TESTFUNC Test_RtlGuidKM;
@@ -1434,6 +1435,7 @@ const KMT_TEST TestList[] =
     { "PsProcessInfo",                      Test_PsProcessInfo },
     { "PsProtection",                       Test_PsProtection },
     { "PsNotifyKM",                         Test_PsNotifyKM },
+    { "PsNotifyLimit",                      Test_PsNotifyLimit },
     { "PsGetVersion",                       Test_PsGetVersion },
     { "PsSystemThread",                     Test_PsSystemThread },
     { "PsPico",                             Test_PsPico },

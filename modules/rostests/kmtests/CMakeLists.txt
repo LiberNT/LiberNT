@@ -513,6 +513,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoLockConsoleOnWake.c
     ntos_ps/PsNotify.c
     ntos_ps/PsNotifyKM.c
+    ntos_ps/PsNotifyLimit.c
     ntos_ps/PsEnergy.c
     ntos_ps/PsTls.c
     ntos_kse/Kse.c
