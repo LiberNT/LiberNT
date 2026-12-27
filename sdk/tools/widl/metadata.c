@@ -4054,7 +4054,7 @@ static void set_module_id( void )
     unsigned int digest[5];
     GUID id;
 
-    _Static_assert( sizeof(GUID) == 16 && sizeof(digest) >= sizeof(GUID), "Invalid module ID size" );
+    assert( sizeof(id) == 16 && sizeof(digest) >= sizeof(id) );
     assert( guids.count == 1 );
     sha1_init( &ctx );
     sha1_update( &ctx, (const char *)tables_disk.ptr, tables_disk.offset );
