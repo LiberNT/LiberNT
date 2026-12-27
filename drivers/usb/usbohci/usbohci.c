@@ -134,6 +134,7 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
             HeadED->Type == OHCI_STATIC_ED_TYPE_BULK)
         {
             ED->HwED.NextED = READ_REGISTER_ULONG(HeadED->pNextED);
+            KeMemoryBarrier();
             WRITE_REGISTER_ULONG(HeadED->pNextED, ED->PhysicalAddress);
         }
         else if (HeadED->Type == OHCI_STATIC_ED_TYPE_INTERRUPT)
@@ -625,6 +626,30 @@ OHCI_TakeControlHC(IN POHCI_EXTENSION OhciExtension,
     return MP_STATUS_HW_ERROR;
 }
 
+static POHCI_OPERATIONAL_REGISTERS
+OHCI_GetOperationalRegisters(IN POHCI_EXTENSION OhciExtension,
+                             IN PUSBPORT_RESOURCES Resources)
+{
+    PCI_COMMON_HEADER Header;
+    const ULONG MirrorOffset = 0x1000;
+
+    if (RegPacket.UsbPortReadWriteConfigSpace(OhciExtension,
+                                              TRUE,
+                                              &Header,
+                                              0,
+                                              FIELD_OFFSET(PCI_COMMON_HEADER, CacheLineSize)) == MP_STATUS_SUCCESS &&
+        Header.VendorID == 0x0014 && Header.DeviceID == 0x7A24 && Header.RevisionID == 0x02)
+    {
+        /* LS7A rev 02 decodes offsets 0x60/0x64 as PS/2; its second 4 KiB window mirrors OHCI. */
+        if (Resources->IoSpaceLength < MirrorOffset + sizeof(OHCI_OPERATIONAL_REGISTERS))
+            return NULL;
+
+        return (POHCI_OPERATIONAL_REGISTERS)((PUCHAR)Resources->ResourceBase + MirrorOffset);
+    }
+
+    return Resources->ResourceBase;
+}
+
 MPSTATUS
 NTAPI
 OHCI_StartController(IN PVOID ohciExtension,
@@ -658,7 +683,10 @@ OHCI_StartController(IN PVOID ohciExtension,
                 Resources);
 
     /* HC on-chip operational registers */
-    OperationalRegs = (POHCI_OPERATIONAL_REGISTERS)Resources->ResourceBase;
+    OperationalRegs = OHCI_GetOperationalRegisters(OhciExtension, Resources);
+    if (!OperationalRegs)
+        return MP_STATUS_HW_ERROR;
+
     OhciExtension->OperationalRegs = OperationalRegs;
 
     CommandStatusReg = (PULONG)&OperationalRegs->HcCommandStatus;
@@ -1800,7 +1828,7 @@ OHCI_GetEndpointState(IN PVOID ohciExtension,
 
     ED = OhciEndpoint->HcdED;
 
-    if (ED->Flags & OHCI_HCD_TD_FLAG_NOT_ACCESSED)
+    if (ED->Flags & OHCI_HCD_ED_FLAG_NOT_ACCESSED)
         return USBPORT_ENDPOINT_REMOVE;
 
     if (ED->HwED.EndpointControl.sKip)
@@ -1882,6 +1910,7 @@ OHCI_SetEndpointState(IN PVOID ohciExtension,
         case USBPORT_ENDPOINT_REMOVE:
             ED->HwED.EndpointControl.sKip = 1;
             ED->Flags |= OHCI_HCD_ED_FLAG_NOT_ACCESSED;
+            KeMemoryBarrier();
             OHCI_RemoveEndpointFromSchedule(OhciEndpoint);
             break;
 
