@@ -239,7 +239,7 @@ void Studio::PaintArt(const Box &clip)
             if (AlphaOf(p) != 255)
             {
                 bool dark = ((x / square) ^ (y / square)) & 1;
-                p = Over(p, dark ? 0xFFC9C6C0 : 0xFFE4E2DE);
+                p = Over(p, dark ? 0xFFC8C8C8 : 0xFFE4E4E4);
             }
             row[x] = p | 0xFF000000;
         }

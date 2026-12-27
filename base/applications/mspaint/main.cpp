@@ -24,14 +24,25 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <gdiplus.h>
+#include <libernt/dwmsettings.h>
 
 namespace Paint
 {
 
 static const wchar_t ClassName[] = L"LiberNTPaint";
 static const wchar_t SettingsKey[] = L"Software\\LiberNT\\Paint";
-static const int MinWidth = 960, MinHeight = 640;
+static const int MinWidth = 960, MinHeight = 640, LayerMenu = 3;
 static const UINT_PTR BlinkTimer = 1, RecoveryTimer = 2;
+
+static inline Pixel FromColor(COLORREF color)
+{
+    return MakePixel(255, GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+static inline COLORREF ToColor(Pixel color)
+{
+    return RGB(RedOf(color), GreenOf(color), BlueOf(color));
+}
 
 struct FontEntry
 {
@@ -52,7 +63,6 @@ public:
     void PaintText(const Surface &target, const Box &box, const Box &clip, const wchar_t *text, int count,
                    const Face &face, Align align, Pixel color);
     Mask *TextMask(const wchar_t *text, int count, const Face &face, int margin);
-    void PaintLogo(const Surface &target, const Box &box, const Box &clip);
     const char *IconData(Icon icon, int *size);
     void Text(int id, wchar_t *out, int size);
     void Invalidate(const Box &area);
@@ -69,13 +79,10 @@ private:
     static INT_PTR CALLBACK SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
 
     LRESULT Handle(UINT message, WPARAM wParam, LPARAM lParam);
-    LRESULT HitFrame(POINT screen);
-    bool HandleCaption(UINT message, WPARAM wParam, LPARAM lParam);
     bool HandlePointer(UINT message, WPARAM wParam);
     void OnPaint();
     void OnSize();
     void PrepareMenu(HMENU menu);
-    void TrackMenu(int id, const Box &anchor);
     void UpdateTip(float x, float y);
     void StartEdit(int index, const Box &box, const wchar_t *text);
     void FinishEdit(bool keep);
@@ -104,8 +111,8 @@ private:
     void LoadSettings();
     void SaveSettings();
     void RefreshCursor();
+    void LoadTheme();
     static int Modifiers();
-    static LRESULT CALLBACK MenuFilter(int code, WPARAM wParam, LPARAM lParam);
 
     HINSTANCE m_Instance;
     HWND m_Window, m_Tips, m_Edit;
@@ -121,10 +128,8 @@ private:
     bool m_EditClosing;
     bool m_TrackingMouse;
     bool m_Releasing;
-    int m_CaptionDown;
-    HMENU m_MenuOpen;
-    int m_MenuIndex, m_MenuNext;
-    bool m_MenuNested, m_MenuOnPopup;
+    bool m_AltUsed;
+    HBRUSH m_BarBrush, m_EditBrush;
     Control m_TipControl;
     bool m_SizeCanvas, m_SizeBusy;
     int m_SizeWidth, m_SizeHeight;
@@ -140,8 +145,8 @@ static wchar_t *FileName(const wchar_t *path)
 Shell::Shell(HINSTANCE instance) :
     m_Instance(instance), m_Window(NULL), m_Tips(NULL), m_Edit(NULL), m_Keys(NULL), m_Dc(CreateCompatibleDC(NULL)),
     m_Bitmap(NULL), m_OldBitmap(NULL), m_Dpi(96), m_Studio(NULL), m_FontCount(0), m_EditIndex(-1),
-    m_EditClosing(false), m_TrackingMouse(false), m_Releasing(false), m_CaptionDown(-1), m_MenuOpen(NULL), m_MenuIndex(-1),
-    m_MenuNext(-1), m_MenuNested(false), m_MenuOnPopup(false), m_SizeCanvas(false), m_SizeBusy(false),
+    m_EditClosing(false), m_TrackingMouse(false), m_Releasing(false), m_AltUsed(false), m_BarBrush(NULL),
+    m_EditBrush(NULL), m_SizeCanvas(false), m_SizeBusy(false),
     m_SizeWidth(0), m_SizeHeight(0), m_SizeMethod(Sampling::Sharp)
 {
     ZeroMemory(&m_Surface, sizeof(m_Surface));
@@ -153,6 +158,10 @@ Shell::Shell(HINSTANCE instance) :
 Shell::~Shell()
 {
     delete m_Studio;
+    if (m_BarBrush)
+        DeleteObject(m_BarBrush);
+    if (m_EditBrush)
+        DeleteObject(m_EditBrush);
     if (m_Bitmap)
     {
         SelectObject(m_Dc, m_OldBitmap);
@@ -287,23 +296,6 @@ Mask *Shell::TextMask(const wchar_t *text, int count, const Face &face, int marg
     return mask;
 }
 
-void Shell::PaintLogo(const Surface &target, const Box &box, const Box &clip)
-{
-    HICON icon;
-
-    if (Intersect(box, clip).Empty() || target.Data != m_Surface.Data)
-        return;
-    icon = (HICON)LoadImageW(m_Instance, MAKEINTRESOURCEW(IDI_PAINT), IMAGE_ICON, box.Width(), box.Height(), 0);
-    if (!icon)
-        return;
-    SaveDC(m_Dc);
-    IntersectClipRect(m_Dc, clip.Left, clip.Top, clip.Right, clip.Bottom);
-    DrawIconEx(m_Dc, box.Left, box.Top, icon, box.Width(), box.Height(), 0, NULL, DI_NORMAL);
-    GdiFlush();
-    RestoreDC(m_Dc, -1);
-    DestroyIcon(icon);
-}
-
 const char *Shell::IconData(Icon icon, int *size)
 {
     HRSRC resource = FindResourceW(m_Instance, MAKEINTRESOURCEW(IDR_ICON_FIRST + (int)icon), (LPCWSTR)RT_RCDATA);
@@ -358,90 +350,24 @@ void Shell::PrepareMenu(HMENU menu)
     }
 }
 
-static Shell *MenuShell;
-
-LRESULT CALLBACK Shell::MenuFilter(int code, WPARAM wParam, LPARAM lParam)
-{
-    const MSG *message = (const MSG *)lParam;
-    Shell *self = MenuShell;
-
-    if (code == MSGF_MENU && self && self->m_MenuIndex >= 0)
-    {
-        int next = -1;
-        if (message->message == WM_MOUSEMOVE)
-        {
-            POINT at;
-            GetCursorPos(&at);
-            ScreenToClient(self->m_Window, &at);
-            Control control = self->m_Studio->HitTest((float)at.x, (float)at.y);
-            if (control.Id == Part::Menu && control.Index != self->m_MenuIndex)
-                next = control.Index;
-        }
-        else if (message->message == WM_KEYDOWN && message->wParam == VK_LEFT && !self->m_MenuNested)
-            next = (self->m_MenuIndex + 5) % 6;
-        else if (message->message == WM_KEYDOWN && message->wParam == VK_RIGHT && !self->m_MenuOnPopup)
-            next = (self->m_MenuIndex + 1) % 6;
-        if (next >= 0)
-        {
-            self->m_MenuNext = next;
-            EndMenu();
-            return 1;
-        }
-    }
-    return CallNextHookEx(NULL, code, wParam, lParam);
-}
-
 void Shell::Menu(int id, const Box &anchor)
 {
-    Box place = anchor;
-
-    m_MenuNext = id >= IDM_FILE && id < IDM_FILE + 6 && !anchor.Empty() ? id - IDM_FILE : -1;
-    if (m_MenuNext < 0)
-    {
-        m_MenuIndex = -1;
-        TrackMenu(id, place);
-        return;
-    }
-    while (m_MenuNext >= 0)
-    {
-        const Control *control = m_Studio->Find(Part::Menu, m_MenuNext);
-        m_MenuIndex = m_MenuNext;
-        m_MenuNext = -1;
-        if (!control)
-            break;
-        m_Studio->PointerMove((control->Area.Left + control->Area.Right) / 2.0f, control->Area.Top + 1.0f, 0, 1);
-        place = control->Area;
-        TrackMenu(IDM_FILE + m_MenuIndex, place);
-    }
-    m_MenuIndex = -1;
-}
-
-void Shell::TrackMenu(int id, const Box &anchor)
-{
-    HMENU bar = LoadMenuW(m_Instance, MAKEINTRESOURCEW(id)), menu = GetSubMenu(bar, 0);
+    HMENU bar = id == IDM_LAYER ? NULL : LoadMenuW(m_Instance, MAKEINTRESOURCEW(id));
+    HMENU menu = bar ? GetSubMenu(bar, 0) : GetSubMenu(GetMenu(m_Window), LayerMenu);
     POINT at = { anchor.Left, anchor.Bottom };
     TPMPARAMS avoid = { sizeof(avoid), { anchor.Left, anchor.Top, anchor.Right, anchor.Bottom } };
     UINT command;
-    HHOOK hook;
     MSG click;
 
     if (!menu)
         return;
-    PrepareMenu(menu);
     ClientToScreen(m_Window, &at);
     MapWindowPoints(m_Window, NULL, (POINT *)&avoid.rcExclude, 2);
     UpdateWindow(m_Window);
-    m_MenuOpen = menu;
-    m_MenuNested = m_MenuOnPopup = false;
-    MenuShell = this;
-    hook = SetWindowsHookExW(WH_MSGFILTER, MenuFilter, NULL, GetCurrentThreadId());
     command = (UINT)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_LEFTBUTTON |
                                      TPM_VERTICAL, at.x, at.y, m_Window, &avoid);
-    if (hook)
-        UnhookWindowsHookEx(hook);
-    MenuShell = NULL;
-    m_MenuOpen = NULL;
-    DestroyMenu(bar);
+    if (bar)
+        DestroyMenu(bar);
     if (!command && PeekMessageW(&click, m_Window, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE) &&
         anchor.Contains(GET_X_LPARAM(click.lParam), GET_Y_LPARAM(click.lParam)))
         PeekMessageW(&click, m_Window, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE);
@@ -899,11 +825,9 @@ INT_PTR CALLBACK Shell::SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARA
             int length;
             self = (Shell *)lParam;
             SetWindowLongPtrW(dialog, DWLP_USER, lParam);
-            HMENU menu = LoadMenuW(self->m_Instance, MAKEINTRESOURCEW(IDM_IMAGE));
             label[0] = 0;
-            GetMenuStringW(menu, self->m_SizeCanvas ? CMD_CANVAS_SIZE : CMD_RESIZE, label, ARRAYSIZE(label),
-                           MF_BYCOMMAND);
-            DestroyMenu(menu);
+            GetMenuStringW(GetMenu(self->m_Window), self->m_SizeCanvas ? CMD_CANVAS_SIZE : CMD_RESIZE, label,
+                           ARRAYSIZE(label), MF_BYCOMMAND);
             for (length = 0; label[length] && label[length] != '\t' && label[length] != '.'; length++)
                 ;
             label[length] = 0;
@@ -1057,8 +981,7 @@ void Shell::ChooseTextFont()
     if (!ChooseFontW(&choose))
         return;
     if (choose.rgbColors != RGB(RedOf(settings.Colors[0]), GreenOf(settings.Colors[0]), BlueOf(settings.Colors[0])))
-        m_Studio->SetColor(0, MakePixel(255, GetRValue(choose.rgbColors), GetGValue(choose.rgbColors),
-                                        GetBValue(choose.rgbColors)));
+        m_Studio->SetColor(0, FromColor(choose.rgbColors));
     m_Studio->SetFont(font.lfFaceName, (float)abs((int)font.lfHeight), font.lfWeight, font.lfItalic != 0,
                       font.lfUnderline != 0);
 }
@@ -1228,7 +1151,7 @@ void Shell::OnSize()
         m_Surface.Height = client.bottom;
     }
     FinishEdit(true);
-    m_Studio->SetWindowState(GetForegroundWindow() == m_Window, IsZoomed(m_Window) != FALSE);
+    m_Studio->SetActive(GetForegroundWindow() == m_Window);
     m_Studio->Resize(client.right, client.bottom, m_Dpi / 96.0f);
     InvalidateRect(m_Window, NULL, FALSE);
 }
@@ -1246,64 +1169,6 @@ void Shell::OnPaint()
         BitBlt(dc, area.Left, area.Top, area.Width(), area.Height(), m_Dc, area.Left, area.Top, SRCCOPY);
     }
     EndPaint(m_Window, &paint);
-}
-
-LRESULT Shell::HitFrame(POINT screen)
-{
-    static const LRESULT Buttons[] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
-    POINT at = screen;
-    RECT client;
-    int border = GetSystemMetricsForDpi(SM_CYSIZEFRAME, m_Dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, m_Dpi);
-    Control control;
-
-    ScreenToClient(m_Window, &at);
-    GetClientRect(m_Window, &client);
-    if (!IsZoomed(m_Window) && at.y >= 0 && at.y < Max(3, border / 2))
-        return at.x < border * 2 ? HTTOPLEFT : at.x >= client.right - border * 2 ? HTTOPRIGHT : HTTOP;
-    control = m_Studio->HitTest((float)at.x, (float)at.y);
-    if (control.Id == Part::Caption)
-        return Buttons[control.Index];
-    if (control.Id == Part::None && at.y >= 0 && at.y < MulDiv(40, m_Dpi, 96))
-        return at.x < MulDiv(36, m_Dpi, 96) ? HTSYSMENU : HTCAPTION;
-    return HTCLIENT;
-}
-
-bool Shell::HandleCaption(UINT message, WPARAM wParam, LPARAM lParam)
-{
-    int button = wParam == HTMINBUTTON ? 0 : wParam == HTMAXBUTTON ? 1 : wParam == HTCLOSE ? 2 : -1;
-    POINT at = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-
-    ScreenToClient(m_Window, &at);
-    switch (message)
-    {
-        case WM_NCMOUSEMOVE:
-        {
-            TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE | TME_NONCLIENT, m_Window, 0 };
-            TrackMouseEvent(&track);
-            m_Studio->PointerMove((float)at.x, (float)at.y, Modifiers(), 1);
-            UpdateTip((float)at.x, (float)at.y);
-            return button >= 0;
-        }
-        case WM_NCMOUSELEAVE:
-            m_CaptionDown = -1;
-            m_Studio->PointerLeave();
-            return false;
-        case WM_NCLBUTTONDOWN:
-        case WM_NCLBUTTONDBLCLK:
-            m_CaptionDown = button;
-            return button >= 0;
-        case WM_NCLBUTTONUP:
-            if (button >= 0 && button == m_CaptionDown)
-            {
-                m_CaptionDown = -1;
-                SendMessageW(m_Window, WM_SYSCOMMAND, button == 0 ? SC_MINIMIZE : button == 2 ? SC_CLOSE :
-                             IsZoomed(m_Window) ? SC_RESTORE : SC_MAXIMIZE, lParam);
-                return true;
-            }
-            m_CaptionDown = -1;
-            return button >= 0;
-    }
-    return false;
 }
 
 typedef BOOL (WINAPI *GetPointerTypeProc)(UINT32, POINTER_INPUT_TYPE *);
@@ -1365,8 +1230,33 @@ void Shell::RefreshCursor()
 {
     POINT at;
 
-    if (GetCursorPos(&at) && WindowFromPoint(at) == m_Window && HitFrame(at) == HTCLIENT)
+    if (GetCursorPos(&at) && WindowFromPoint(at) == m_Window &&
+        SendMessageW(m_Window, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y)) == HTCLIENT)
         SendMessageW(m_Window, WM_SETCURSOR, (WPARAM)m_Window, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+}
+
+void Shell::LoadTheme()
+{
+    COLORREF base, highlight = GetSysColor(COLOR_HIGHLIGHT);
+    HBRUSH bar = m_BarBrush, edit = m_EditBrush;
+    MENUINFO info;
+    INT opacity;
+
+    if (!DwmSettingsLoadShellMaterial(DWM_COLOR_SCHEME_DARK, &base, &opacity))
+        base = RGB(28, 32, 40);
+    m_Studio->SetTheme(FromColor(base), FromColor(highlight));
+    m_BarBrush = CreateSolidBrush(base);
+    m_EditBrush = CreateSolidBrush(ToColor(m_Studio->Colors().Desk));
+    ZeroMemory(&info, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = m_BarBrush;
+    SetMenuInfo(GetMenu(m_Window), &info);
+    DrawMenuBar(m_Window);
+    if (bar)
+        DeleteObject(bar);
+    if (edit)
+        DeleteObject(edit);
 }
 
 void Shell::Scale(UINT dpi)
@@ -1384,11 +1274,9 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         case WM_CREATE:
         {
             BOOL dark = TRUE;
-            DWORD corner = 2;
             TOOLINFOW tool;
             m_Dpi = GetDpiForWindow(m_Window);
             DwmSetWindowAttribute(m_Window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-            DwmSetWindowAttribute(m_Window, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
             m_Tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0,
                                      0, 0, 0, m_Window, NULL, m_Instance, NULL);
             SetWindowTheme(m_Tips, L"DarkMode_Explorer", NULL);
@@ -1401,43 +1289,11 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             tool.lpszText = (LPWSTR)L"";
             SendMessageW(m_Tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
             SendMessageW(m_Tips, TTM_SETMAXTIPWIDTH, 0, 600);
+            LoadTheme();
             DragAcceptFiles(m_Window, TRUE);
             SetTimer(m_Window, BlinkTimer, Clamp(GetCaretBlinkTime(), 200u, 2000u), NULL);
-            SetWindowPos(m_Window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                         SWP_FRAMECHANGED);
             return 0;
         }
-
-        case WM_NCCALCSIZE:
-            if (wParam)
-            {
-                NCCALCSIZE_PARAMS *params = (NCCALCSIZE_PARAMS *)lParam;
-                LONG top = params->rgrc[0].top;
-                DefWindowProcW(m_Window, message, wParam, lParam);
-                params->rgrc[0].top = top;
-                if (IsZoomed(m_Window))
-                    params->rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, m_Dpi) +
-                                           GetSystemMetricsForDpi(SM_CXPADDEDBORDER, m_Dpi);
-                return 0;
-            }
-            break;
-
-        case WM_NCHITTEST:
-        {
-            LRESULT hit = DefWindowProcW(m_Window, message, wParam, lParam);
-            POINT at = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-            return hit == HTCLIENT || hit == HTCAPTION || hit == HTSYSMENU || hit == HTMINBUTTON ||
-                   hit == HTMAXBUTTON || hit == HTCLOSE || hit == HTTOP ? HitFrame(at) : hit;
-        }
-
-        case WM_NCMOUSEMOVE:
-        case WM_NCMOUSELEAVE:
-        case WM_NCLBUTTONDOWN:
-        case WM_NCLBUTTONDBLCLK:
-        case WM_NCLBUTTONUP:
-            if (HandleCaption(message, wParam, lParam))
-                return 0;
-            break;
 
         case WM_GETMINMAXINFO:
         {
@@ -1463,7 +1319,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             return 0;
 
         case WM_ACTIVATE:
-            m_Studio->SetWindowState(LOWORD(wParam) != WA_INACTIVE, IsZoomed(m_Window) != FALSE);
+            m_Studio->SetActive(LOWORD(wParam) != WA_INACTIVE);
             break;
 
         case WM_ERASEBKGND:
@@ -1493,6 +1349,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             if (m_Edit)
                 FinishEdit(true);
             SetFocus(m_Window);
+            m_AltUsed = GetKeyState(VK_MENU) < 0;
             m_Studio->PointerDown(x, y, message == WM_LBUTTONDOWN ? 0 : message == WM_RBUTTONDOWN ? 1 : 2,
                                   Modifiers(), 1);
             if (m_Studio->Tracking())
@@ -1553,6 +1410,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         {
             POINT at = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(m_Window, &at);
+            m_AltUsed = m_AltUsed || GetKeyState(VK_MENU) < 0;
             m_Studio->Wheel((float)at.x, (float)at.y, GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, Modifiers(),
                             message == WM_MOUSEHWHEEL);
             return 0;
@@ -1574,34 +1432,22 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             m_Studio->Char((wchar_t)wParam);
             return 0;
 
-        case WM_SYSCHAR:
-            for (int i = 0; i < 6; i++)
-            {
-                wchar_t name[64];
-                Text(IDS_MENU_FILE + i, name, ARRAYSIZE(name));
-                if (CharUpperW((LPWSTR)(ULONG_PTR)LOWORD(wParam)) == CharUpperW((LPWSTR)(ULONG_PTR)LOWORD(name[0])))
-                {
-                    m_Studio->OpenMenu(i);
-                    return 0;
-                }
-            }
+        case WM_SYSKEYDOWN:
+            if (wParam == VK_MENU && !(HIWORD(lParam) & KF_REPEAT))
+                m_AltUsed = false;
             break;
 
-        case WM_MENUSELECT:
-            if (m_MenuOpen && lParam)
-            {
-                m_MenuNested = (HMENU)lParam != m_MenuOpen;
-                m_MenuOnPopup = (HIWORD(wParam) & MF_POPUP) != 0;
-            }
+        case WM_SYSKEYUP:
+            if (wParam != VK_MENU || !m_AltUsed)
+                break;
+            m_AltUsed = false;
             return 0;
 
-        case WM_SYSCOMMAND:
-            if ((wParam & 0xFFF0) == SC_KEYMENU && lParam == 0)
-            {
-                m_Studio->OpenMenu(0);
-                return 0;
-            }
-            break;
+        case WM_INITMENUPOPUP:
+            if (HIWORD(lParam))
+                break;
+            PrepareMenu((HMENU)wParam);
+            return 0;
 
         case WM_TIMER:
             if (wParam == BlinkTimer)
@@ -1611,12 +1457,14 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             return 0;
 
         case WM_CTLCOLOREDIT:
-        {
-            static HBRUSH brush = CreateSolidBrush(RGB(0x1D, 0x1C, 0x1B));
-            SetTextColor((HDC)wParam, RGB(0xEC, 0xEA, 0xE6));
-            SetBkColor((HDC)wParam, RGB(0x1D, 0x1C, 0x1B));
-            return (LRESULT)brush;
-        }
+            SetTextColor((HDC)wParam, ToColor(m_Studio->Colors().Ink));
+            SetBkColor((HDC)wParam, ToColor(m_Studio->Colors().Desk));
+            return (LRESULT)m_EditBrush;
+
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            LoadTheme();
+            break;
 
         case WM_COMMAND:
             if (!lParam)
@@ -1712,7 +1560,8 @@ int Shell::Run(int argc, wchar_t **argv, int show)
         return 1;
     m_Keys = LoadAcceleratorsW(m_Instance, MAKEINTRESOURCEW(IDA_KEYS));
     if (!CreateWindowExW(0, ClassName, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                         MulDiv(1280, dpi, 96), MulDiv(800, dpi, 96), NULL, NULL, m_Instance, this))
+                         MulDiv(1280, dpi, 96), MulDiv(800, dpi, 96), NULL,
+                         LoadMenuW(m_Instance, MAKEINTRESOURCEW(IDM_MAIN)), m_Instance, this))
         return 1;
 
     if (argc > 1 && (!lstrcmpiW(argv[1], L"/p") || !lstrcmpiW(argv[1], L"/pt")))

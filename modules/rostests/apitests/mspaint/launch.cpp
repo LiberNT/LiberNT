@@ -57,6 +57,45 @@ WindowPixel(HWND Window, int X, int Y)
     return Color;
 }
 
+static void
+TestFrame(HWND Main)
+{
+    HMENU Bar = GetMenu(Main), Edit = GetSubMenu(Bar, 1);
+    COLORREF Highlight = GetSysColor(COLOR_HIGHLIGHT);
+    RECT Frame = { 0, 0, 1000, 700 }, Window, Item;
+    POINT Client = { 0, 0 };
+    RECT Inside;
+    WCHAR Name[32] = L"";
+
+    GetWindowRect(Main, &Window);
+    GetClientRect(Main, &Inside);
+    ClientToScreen(Main, &Client);
+    AdjustWindowRectExForDpi(&Frame, GetWindowLongW(Main, GWL_STYLE), TRUE, GetWindowLongW(Main, GWL_EXSTYLE),
+                             GetDpiForWindow(Main));
+    ok_long(Client.x - Window.left, -Frame.left);
+    ok_long(Client.y - Window.top, -Frame.top);
+    ok_long(Window.right - Client.x - Inside.right, Frame.right - 1000);
+    ok_long(Window.bottom - Client.y - Inside.bottom, Frame.bottom - 700);
+
+    ok_int(GetMenuItemCount(Bar), 6);
+    GetMenuStringW(Bar, 1, Name, _countof(Name), MF_BYPOSITION);
+    ok_wstr(Name, L"&Edit");
+    ok(GetMenuItemRect(Main, Bar, 1, &Item), "No menu bar\n");
+    ok_long((LONG)SendMessageW(Main, WM_NCHITTEST, 0, MAKELPARAM(Item.left + 4, Item.top + 4)), HTMENU);
+    ok_long((LONG)SendMessageW(Main, WM_NCHITTEST, 0, MAKELPARAM((Window.left + Window.right) / 2, Item.top - 8)),
+            HTCAPTION);
+
+    SendMessageW(Main, WM_INITMENUPOPUP, (WPARAM)Edit, MAKELPARAM(1, FALSE));
+    ok_hex(GetMenuState(Edit, CMD_UNDO, MF_BYCOMMAND) & MF_GRAYED, MF_GRAYED);
+    ok_hex(GetMenuState(Edit, CMD_COPY_MERGED, MF_BYCOMMAND) & MF_GRAYED, 0);
+
+    ok_hex(WindowPixel(Main, 4, 460), RGB(28, 32, 40));
+    ok_hex(WindowPixel(Main, 112, 90), RGB(19, 22, 28));
+    ok_hex(WindowPixel(Main, 61, 174), RGB((GetRValue(Highlight) * 57 + 255 * 43) / 100,
+                                           (GetGValue(Highlight) * 57 + 255 * 43) / 100,
+                                           (GetBValue(Highlight) * 57 + 255 * 43) / 100));
+}
+
 static BOOL CALLBACK
 FindDialog(HWND Window, LPARAM Param)
 {
@@ -223,9 +262,7 @@ START_TEST(launch)
     if (Main)
     {
         UpdateWindow(Main);
-        ok_hex(WindowPixel(Main, 4, 500), RGB(0x2B, 0x2A, 0x28));
-        ok_hex(WindowPixel(Main, 112, 130), RGB(0x1D, 0x1C, 0x1B));
-        ok_hex(WindowPixel(Main, 61, 214), RGB(0xF0, 0xA3, 0x5E));
+        TestFrame(Main);
         ok(SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result) != 0,
            "Paint does not answer\n");
         Color = ClipboardPixel(&Width, &Height);

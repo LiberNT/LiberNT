@@ -12,12 +12,6 @@
 #define IDR_ICON_FIRST 1000
 
 #define IDS_APP 100
-#define IDS_MENU_FILE 101
-#define IDS_MENU_EDIT 102
-#define IDS_MENU_IMAGE 103
-#define IDS_MENU_LAYER 104
-#define IDS_MENU_SELECT 105
-#define IDS_MENU_VIEW 106
 #define IDS_TOOL_MOVE 107
 #define IDS_TOOL_SELECT 108
 #define IDS_TOOL_LASSO 109
@@ -78,13 +72,8 @@
 #define IDS_LAYERS 164
 #define IDS_HIDDEN 165
 #define IDS_LAYER_INFO 166
-#define IDS_EXPORT 167
 #define IDS_UNDO 168
 #define IDS_REDO 169
-#define IDS_MINIMIZE 170
-#define IDS_MAXIMIZE 171
-#define IDS_RESTORE 172
-#define IDS_CLOSE 173
 #define IDS_ADD_LAYER 174
 #define IDS_DELETE_LAYER 175
 #define IDS_SHOW_LAYER 176
@@ -360,12 +349,8 @@
 #define IDC_STATIC (-1)
 #endif
 
-#define IDM_FILE 400
-#define IDM_EDIT 401
-#define IDM_IMAGE 402
+#define IDM_MAIN 400
 #define IDM_LAYER 403
-#define IDM_SELECT 404
-#define IDM_VIEW 405
 #define IDM_BLEND 406
 #define IDM_SHAPE 407
 #define IDM_SIZE 408

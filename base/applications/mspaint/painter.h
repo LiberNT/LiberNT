@@ -45,7 +45,6 @@ public:
     virtual void PaintText(const Surface &target, const Box &box, const Box &clip, const wchar_t *text, int count,
                            const Face &face, Align align, Pixel color) = 0;
     virtual Mask *TextMask(const wchar_t *text, int count, const Face &face, int margin) = 0;
-    virtual void PaintLogo(const Surface &target, const Box &box, const Box &clip) = 0;
     virtual const char *IconData(Icon icon, int *size) = 0;
     virtual void Text(int id, wchar_t *out, int size) = 0;
     virtual void Invalidate(const Box &area) = 0;

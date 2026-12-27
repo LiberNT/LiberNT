@@ -118,7 +118,7 @@ bool ValidSettings(const Settings *s)
 }
 
 Studio::Studio(Device *device) :
-    m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true), m_Maximized(false),
+    m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
     m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_Focus(-1), m_Notice(0), m_WheelImage(NULL),
     m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
     m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
@@ -139,6 +139,7 @@ Studio::Studio(Device *device) :
     memset(m_QuadStart, 0, sizeof(m_QuadStart));
     memset(&m_EffectOld, 0, sizeof(m_EffectOld));
     memset(&m_LastFilter, 0, sizeof(m_LastFilter));
+    SetTheme(0xFF1C2028, 0xFF0078D7);
     memset(m_Typed, 0, sizeof(m_Typed));
     DefaultSettings(&m_Settings);
     m_Hsv = ToHsv(m_Settings.Colors[0]);
@@ -184,12 +185,11 @@ void Studio::Resize(int width, int height, float scale)
     }
 }
 
-void Studio::SetWindowState(bool active, bool maximized)
+void Studio::SetActive(bool active)
 {
-    if (m_Active == active && m_Maximized == maximized)
+    if (m_Active == active)
         return;
     m_Active = active;
-    m_Maximized = maximized;
     if (!active)
         m_SpaceDown = false;
     m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
@@ -199,7 +199,7 @@ void Studio::Say(int id)
 {
     m_Notice = id;
     Layout();
-    m_Device->Invalidate(MakeBox(0, S(40), m_Width, S(86)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
 }
 
 void Studio::Changed(const Box &area)
@@ -376,7 +376,7 @@ void Studio::SetFont(const wchar_t *family, float size, int weight, bool italic,
     if (m_Typing)
         DrawTyped();
     Layout();
-    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(86)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
 }
 
 void Studio::InvalidateRing()
@@ -451,10 +451,6 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
         case Part::AddLayer: id = IDS_ADD_LAYER; break;
         case Part::DeleteLayer: id = IDS_DELETE_LAYER; break;
         case Part::LayerEye: id = IDS_SHOW_LAYER; break;
-        case Part::Caption:
-            id = control.Index == 0 ? IDS_MINIMIZE : control.Index == 2 ? IDS_CLOSE :
-                 m_Maximized ? IDS_RESTORE : IDS_MAXIMIZE;
-            break;
         case Part::Tab:
             CopyText(out, m_Tabs[control.Index]->Path, size);
             return out[0] != 0;
@@ -462,14 +458,6 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
     }
     Load(id, out, size);
     return true;
-}
-
-void Studio::OpenMenu(int index)
-{
-    const Control *control = Find(Part::Menu, index);
-
-    if (control)
-        m_Device->Menu(IDM_FILE + index, control->Area);
 }
 
 int Studio::RowAt(float y) const
@@ -519,18 +507,16 @@ void Studio::DragSlider(float x)
     }
     Layout();
     m_Device->Invalidate(m_PanelBox);
-    m_Device->Invalidate(MakeBox(0, S(40), m_Width, S(86)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
 }
 
 void Studio::Activate(const Control &control, int modifiers)
 {
     switch (control.Id)
     {
-        case Part::Menu: OpenMenu(control.Index); break;
         case Part::Undo: Command(CMD_UNDO); break;
         case Part::Redo: Command(CMD_REDO); break;
         case Part::View: Command(CMD_ROTATE_RESET); Command(CMD_ZOOM_FIT); break;
-        case Part::Export: m_Device->Run(CMD_EXPORT); break;
         case Part::Tool: SetTool((Tool)m_Settings.Shown[control.Index]); break;
         case Part::Swatch: Command(CMD_SWAP); break;
         case Part::Tab: SelectTab(control.Index); break;
@@ -582,7 +568,6 @@ void Studio::Activate(const Control &control, int modifiers)
                 default: break;
             }
             break;
-        case Part::Caption: break;
         default: break;
     }
 }
@@ -650,11 +635,6 @@ void Studio::PointerDown(float x, float y, int button, int modifiers, float pres
     switch (control.Id)
     {
         case Part::None:
-        case Part::Caption:
-            return;
-
-        case Part::Menu:
-            Activate(control, modifiers);
             return;
 
         case Part::Wheel:

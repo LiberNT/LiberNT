@@ -27,7 +27,6 @@ public:
             memset(Result->Row(y) + Margin, 255, Result->Width - 2 * Margin);
         return Result;
     }
-    void PaintLogo(const Paint::Surface &, const Paint::Box &, const Paint::Box &) {}
     const char *IconData(Paint::Icon, int *Size)
     {
         static const char Data[] = "<svg><path d=\"M0 0H20V20H0Z\"/></svg>";

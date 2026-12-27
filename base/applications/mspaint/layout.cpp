@@ -13,22 +13,9 @@
 namespace Paint
 {
 
-static const Pixel Ink = 0xFFECEAE6;
-static const Pixel Muted = 0xFFB3AFA8;
-static const Pixel Panel = 0xFF2B2A28;
-static const Pixel Divider = 0xFF3D3B38;
-static const Pixel Accent = 0xFFF0A35E;
-static const Pixel OnAccent = 0xFF2A1D10;
-static const Pixel Ground = 0xFF232220;
-static const Pixel Desk = 0xFF1D1C1B;
-static const Pixel Track = 0xFF54514C;
-static const Pixel Chosen = 0xFF5A4631;
-static const Pixel OnChosen = 0xFFE6D6C4;
-static const Pixel Paper = 0xFFD8D5CF;
 static const Pixel HoverTint = 0x1AFFFFFF;
 static const Pixel PressTint = 0x2BFFFFFF;
 
-static const int MenuCount = 6;
 static const float PanelWidth = 270;
 static const float ToolWidth = 108;
 
@@ -227,6 +214,32 @@ int Studio::OptionSet(const Option **options) const
     return Counts[set];
 }
 
+static Pixel Tint(Pixel a, Pixel b, int percent)
+{
+    int rest = 100 - percent;
+
+    return 0xFF000000 | ((RedOf(a) * rest + RedOf(b) * percent) / 100) << 16 |
+           ((GreenOf(a) * rest + GreenOf(b) * percent) / 100) << 8 | (BlueOf(a) * rest + BlueOf(b) * percent) / 100;
+}
+
+void Studio::SetTheme(Pixel base, Pixel highlight)
+{
+    const Pixel white = 0xFFFFFFFF, black = 0xFF000000;
+
+    m_Palette.Ink = white;
+    m_Palette.Muted = 0xFFC5C5C5;
+    m_Palette.Panel = base | black;
+    m_Palette.Divider = Tint(base, white, 11);
+    m_Palette.Accent = Tint(highlight, white, 43);
+    m_Palette.OnAccent = black;
+    m_Palette.Desk = Tint(base, black, 30);
+    m_Palette.Track = Tint(base, white, 22);
+    m_Palette.Chosen = Tint(base, highlight, 38);
+    m_Palette.OnChosen = m_Palette.Paper = Tint(base, white, 85);
+    if (m_Width)
+        m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
+}
+
 int Studio::LayoutOptions(int left)
 {
     const Option *options;
@@ -243,7 +256,7 @@ int Studio::LayoutOptions(int left)
         if (!text[0])
             continue;
         width = m_Device->TextWidth(text, (int)wcslen(text), Font(14, option == Option::Name ? 600 : 400));
-        AddControl(Part::Option, (int)option, MakeBox(left, S(41), left + width, S(85)));
+        AddControl(Part::Option, (int)option, MakeBox(left, S(1), left + width, S(45)));
         left += width + S(18);
     }
     return left;
@@ -255,25 +268,15 @@ void Studio::Layout()
     int left, right, top, panel, width, row;
 
     m_Controls.Clear();
-    m_ToolBox = MakeBox(0, S(86), S(ToolWidth), m_Height);
-    m_PanelBox = MakeBox(m_Width - S(PanelWidth), S(86), m_Width, m_Height);
-    m_TabsBox = MakeBox(m_ToolBox.Right, S(86), m_PanelBox.Left, S(124));
-    m_CanvasBox = MakeBox(m_ToolBox.Right, S(124), m_PanelBox.Left, m_Height);
+    m_ToolBox = MakeBox(0, S(46), S(ToolWidth), m_Height);
+    m_PanelBox = MakeBox(m_Width - S(PanelWidth), S(46), m_Width, m_Height);
+    m_TabsBox = MakeBox(m_ToolBox.Right, S(46), m_PanelBox.Left, S(84));
+    m_CanvasBox = MakeBox(m_ToolBox.Right, S(84), m_PanelBox.Left, m_Height);
 
-    left = S(38);
-    for (int i = 0; i < MenuCount; i++)
-    {
-        Load(IDS_MENU_FILE + i, text, 160);
-        width = m_Device->TextWidth(text, (int)wcslen(text), Font(13)) + S(20);
-        AddControl(Part::Menu, i, MakeBox(left, 0, left + width, S(40)));
-        left += width + S(6);
-    }
-    AddControl(Part::Undo, 0, MakeBox(S(12), S(41), S(56), S(85)));
-    AddControl(Part::Redo, 0, MakeBox(S(56), S(41), S(100), S(85)));
+    AddControl(Part::Undo, 0, MakeBox(S(12), S(1), S(56), S(45)));
+    AddControl(Part::Redo, 0, MakeBox(S(56), S(1), S(100), S(45)));
     LayoutOptions(S(118));
 
-    Load(IDS_EXPORT, text, 160);
-    width = m_Device->TextWidth(text, (int)wcslen(text), Font(14, 500)) + S(52);
     right = m_Width - S(12);
     if (Doc())
     {
@@ -281,16 +284,15 @@ void Studio::Layout()
         Load(IDS_VIEW_VALUE, format, 64);
         Format(text, 160, format, NULL, Round(look.Angle), Max(1, Round(look.Zoom * 100)));
         int wide = m_Device->TextWidth(text, (int)wcslen(text), Font(14));
-        AddControl(Part::View, 0, MakeBox(right - width - S(18) - wide, S(41), right - width - S(18), S(85)));
+        AddControl(Part::View, 0, MakeBox(right - wide, S(1), right, S(45)));
     }
-    AddControl(Part::Export, 0, MakeBox(right - width, S(41), right, S(85)));
 
     for (int i = 0; i < ToolSlots; i++)
     {
-        int x = S(8.0f + (i & 1) * 48), y = S(96.0f + i / 2 * 48);
+        int x = S(8.0f + (i & 1) * 48), y = S(56.0f + i / 2 * 48);
         AddControl(Part::Tool, i, MakeBox(x, y, x + S(44), y + S(44)));
     }
-    top = S(96 + 8 * 48 - 4 + 14 + 4);
+    top = S(56 + 8 * 48 - 4 + 14 + 4);
     AddControl(Part::Swatch, 1, MakeBox(S(42), top + S(24), S(88), top + S(70)));
     AddControl(Part::Swatch, 0, MakeBox(S(20), top, S(66), top + S(46)));
 
@@ -306,18 +308,18 @@ void Studio::Layout()
     AddControl(Part::Canvas, 0, m_CanvasBox);
 
     panel = m_PanelBox.Left + S(14);
-    AddControl(Part::Wheel, 0, MakeBox(panel, S(100), panel + S(132), S(232)));
-    AddControl(Part::Code, 0, MakeBox(panel + S(148), S(118), m_Width - S(14), S(140)));
+    AddControl(Part::Wheel, 0, MakeBox(panel, S(60), panel + S(132), S(192)));
+    AddControl(Part::Code, 0, MakeBox(panel + S(148), S(78), m_Width - S(14), S(100)));
     for (int i = 0; i < 4; i++)
     {
-        int x = panel + (i & 1) * S(124), y = S(246.0f + i / 2 * 62);
+        int x = panel + (i & 1) * S(124), y = S(206.0f + i / 2 * 62);
         AddControl(Part::Preset, i, MakeBox(x, y, x + S(118), y + S(56)));
     }
-    AddControl(Part::SizeSlider, 0, MakeBox(panel, S(378), panel + S(242), S(414)));
-    AddControl(Part::OpacitySlider, 0, MakeBox(panel, S(422), panel + S(242), S(458)));
-    AddControl(Part::AddLayer, 0, MakeBox(panel + S(154), S(471), panel + S(198), S(515)));
-    AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(198), S(471), panel + S(242), S(515)));
-    m_RowsBox = MakeBox(panel, S(519), panel + S(242), Max(S(519), m_Height - S(8)));
+    AddControl(Part::SizeSlider, 0, MakeBox(panel, S(338), panel + S(242), S(374)));
+    AddControl(Part::OpacitySlider, 0, MakeBox(panel, S(382), panel + S(242), S(418)));
+    AddControl(Part::AddLayer, 0, MakeBox(panel + S(154), S(431), panel + S(198), S(475)));
+    AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(198), S(431), panel + S(242), S(475)));
+    m_RowsBox = MakeBox(panel, S(479), panel + S(242), Max(S(479), m_Height - S(8)));
     if (Doc())
     {
         int count = Doc()->LayerCount(), most = Max(0, count * S(58) - S(2) - m_RowsBox.Height());
@@ -361,12 +363,6 @@ Control Studio::HitTest(float x, float y) const
     int px = (int)floorf(x), py = (int)floorf(y);
     Control none = { Part::None, 0, { 0, 0, 0, 0 } };
 
-    if (py >= 0 && py < S(40) && px < m_Width && px >= m_Width - S(46) * 3)
-    {
-        int i = 2 - (m_Width - 1 - px) / S(46);
-        Control caption = { Part::Caption, i, MakeBox(m_Width - S(46) * (3 - i), 0, m_Width - S(46) * (2 - i), S(40)) };
-        return caption;
-    }
     for (int i = m_Controls.Count() - 1; i >= 0; i--)
     {
         if (m_Controls[i].Area.Contains(px, py))
@@ -383,8 +379,7 @@ void Studio::Paint(const Surface &target, const Box &clip)
         void (Studio::*Draw)();
     };
     const Section sections[] = {
-        { MakeBox(0, 0, m_Width, S(40)), &Studio::PaintTitle },
-        { MakeBox(0, S(40), m_Width, S(86)), &Studio::PaintOptions },
+        { MakeBox(0, 0, m_Width, S(46)), &Studio::PaintOptions },
         { m_ToolBox, &Studio::PaintToolbar },
         { m_TabsBox, &Studio::PaintTabs },
         { m_CanvasBox, &Studio::PaintCanvas },
@@ -412,41 +407,12 @@ void Studio::PaintFocus()
         m_Painter.Frame(control.Area, (float)S(6), (float)Max(2, S(2)), 0xFFFFFFFF);
 }
 
-void Studio::PaintTitle()
-{
-    wchar_t text[160];
-    static const Icon Captions[] = { Icon::Minimize, Icon::Maximize, Icon::Close };
-
-    m_Painter.Fill(MakeBox(0, 0, m_Width, S(40)), Ground);
-    m_Device->PaintLogo(m_Painter.Target(), MakeBox(S(14), S(11), S(32), S(29)), m_Painter.Clip());
-    for (int i = 0; i < MenuCount; i++)
-    {
-        const Control *control = Find(Part::Menu, i);
-        if (Hot(Part::Menu, i))
-            m_Painter.Fill(control->Area, Down(Part::Menu, i) ? PressTint : HoverTint);
-        Load(IDS_MENU_FILE + i, text, 160);
-        m_Painter.Text(text, control->Area, Font(13), Align::Center, m_Active ? Ink : Muted);
-    }
-    for (int i = 0; i < 3; i++)
-    {
-        Box box = MakeBox(m_Width - S(46) * (3 - i), 0, m_Width - S(46) * (2 - i), S(40));
-        Pixel color = m_Active ? Ink : Muted;
-        if (Hot(Part::Caption, i))
-        {
-            m_Painter.Fill(box, i == 2 ? (Down(Part::Caption, i) ? 0xFFB3271E : 0xFFC42B1C) :
-                                         Down(Part::Caption, i) ? PressTint : HoverTint);
-            color = 0xFFFFFFFF;
-        }
-        m_Painter.Glyph(i == 1 && m_Maximized ? Icon::Restore : Captions[i], box, S(i == 1 ? 14 : 16), color);
-    }
-}
-
 void Studio::PaintButton(const Control &control, Icon icon, bool selected, bool enabled)
 {
-    Pixel color = selected ? OnAccent : Ink;
+    Pixel color = selected ? m_Palette.OnAccent : m_Palette.Ink;
 
     if (selected)
-        m_Painter.Round(control.Area, (float)S(8), Accent);
+        m_Painter.Round(control.Area, (float)S(8), m_Palette.Accent);
     if (enabled && Hot(control.Id, control.Index))
         m_Painter.Round(control.Area, (float)S(8), Down(control.Id, control.Index) ? PressTint : HoverTint);
     m_Painter.Glyph(icon, control.Area, S(20), enabled ? color : (color & 0x00FFFFFF) | 0x5C000000);
@@ -454,27 +420,27 @@ void Studio::PaintButton(const Control &control, Icon icon, bool selected, bool 
 
 int Studio::OptionLimit() const
 {
-    const Control *view = Find(Part::View, 0), *save = Find(Part::Export, 0);
+    const Control *view = Find(Part::View, 0);
 
-    return view ? view->Area.Left - S(18) : save ? save->Area.Left : m_Width;
+    return view ? view->Area.Left - S(18) : m_Width - S(12);
 }
 
 Box Studio::PlaceBox() const
 {
     int right = OptionLimit();
 
-    return MakeBox(right - S(100), S(41), right, S(85));
+    return MakeBox(right - S(100), S(1), right, S(45));
 }
 
 void Studio::PaintOptions()
 {
     wchar_t text[160], format[64];
-    const Control *view = Find(Part::View, 0), *save = Find(Part::Export, 0);
+    const Control *view = Find(Part::View, 0);
     int limit = OptionLimit(), used = 0;
 
-    m_Painter.Fill(MakeBox(0, S(40), m_Width, S(86)), Panel);
-    m_Painter.Fill(MakeBox(0, S(40), m_Width, S(41)), Divider);
-    m_Painter.Fill(MakeBox(0, S(85), m_Width, S(86)), Divider);
+    m_Painter.Fill(MakeBox(0, 0, m_Width, S(46)), m_Palette.Panel);
+    m_Painter.Fill(MakeBox(0, 0, m_Width, S(1)), m_Palette.Divider);
+    m_Painter.Fill(MakeBox(0, S(45), m_Width, S(46)), m_Palette.Divider);
     PaintButton(*Find(Part::Undo, 0), Icon::Undo, false, Doc() && Doc()->CanUndo());
     PaintButton(*Find(Part::Redo, 0), Icon::Redo, false, Doc() && Doc()->CanRedo());
     for (int i = 0; i < m_Controls.Count(); i++)
@@ -487,33 +453,26 @@ void Studio::PaintOptions()
         used = Max(used, control.Area.Right);
         m_Painter.Text(text, MakeBox(control.Area.Left, control.Area.Top, Min(control.Area.Right, limit),
                                      control.Area.Bottom), Font(14, name ? 600 : 400), Align::Left,
-                       info && m_Notice ? Accent : name || (!info && Hot(Part::Option, control.Index)) ? Ink : Muted);
+                       info && m_Notice ? m_Palette.Accent :
+                       name || (!info && Hot(Part::Option, control.Index)) ? m_Palette.Ink : m_Palette.Muted);
     }
     if (m_PlaceX >= 0 && used + S(18) <= PlaceBox().Left)
     {
         Format(text, 160, L"%s%d, %d", L"", m_PlaceX, m_PlaceY);
-        m_Painter.Text(text, PlaceBox(), Font(14), Align::Right, Muted);
+        m_Painter.Text(text, PlaceBox(), Font(14), Align::Right, m_Palette.Muted);
     }
     if (view)
     {
         const View &look = m_Tabs[m_Current]->Look;
         Load(IDS_VIEW_VALUE, format, 64);
         Format(text, 160, format, NULL, Round(look.Angle), Max(1, Round(look.Zoom * 100)));
-        m_Painter.Text(text, view->Area, Font(14), Align::Left, Hot(Part::View, 0) ? Ink : Muted);
+        m_Painter.Text(text, view->Area, Font(14), Align::Left, Hot(Part::View, 0) ? m_Palette.Ink : m_Palette.Muted);
     }
-    m_Painter.Round(save->Area, (float)S(8), Accent);
-    if (Hot(Part::Export, 0))
-        m_Painter.Round(save->Area, (float)S(8), Down(Part::Export, 0) ? 0x26000000 : 0x26FFFFFF);
-    m_Painter.Glyph(Icon::Export, MakeBox(save->Area.Left + S(12), save->Area.Top, save->Area.Left + S(32),
-                                          save->Area.Bottom), S(20), OnAccent);
-    Load(IDS_EXPORT, text, 160);
-    m_Painter.Text(text, MakeBox(save->Area.Left + S(40), save->Area.Top, save->Area.Right, save->Area.Bottom),
-                   Font(14, 500), Align::Left, OnAccent);
 }
 
 void Studio::PaintToolbar()
 {
-    m_Painter.Fill(m_ToolBox, Panel);
+    m_Painter.Fill(m_ToolBox, m_Palette.Panel);
     for (int i = 0; i < ToolSlots; i++)
     {
         int shown = m_Settings.Shown[i];
@@ -524,7 +483,7 @@ void Studio::PaintToolbar()
     {
         const Box &box = Find(Part::Swatch, i)->Area;
         m_Painter.Fill(box, m_Settings.Colors[i]);
-        m_Painter.Frame(box, 0, (float)S(2), Ink);
+        m_Painter.Frame(box, 0, (float)S(2), m_Palette.Ink);
     }
 }
 
@@ -532,7 +491,7 @@ void Studio::PaintTabs()
 {
     wchar_t text[160];
 
-    m_Painter.Fill(m_TabsBox, Desk);
+    m_Painter.Fill(m_TabsBox, m_Palette.Desk);
     for (int i = 0; i < m_TabCount; i++)
     {
         const Control *control = Find(Part::Tab, i);
@@ -541,19 +500,19 @@ void Studio::PaintTabs()
         if (box.Empty())
             continue;
         if (current)
-            m_Painter.Fill(box, Panel);
+            m_Painter.Fill(box, m_Palette.Panel);
         else if (Hot(Part::Tab, i))
             m_Painter.Fill(box, HoverTint);
         box.Left += S(16);
         box.Right = Max(box.Left, box.Right - S(14));
         Format(text, 160, m_Tabs[i]->Doc->Modified() ? L"%s *" : L"%s", m_Tabs[i]->Title, 0, 0);
-        m_Painter.Text(text, box, Font(13), Align::Left, current ? Ink : Muted);
+        m_Painter.Text(text, box, Font(13), Align::Left, current ? m_Palette.Ink : m_Palette.Muted);
     }
 }
 
 void Studio::PaintCanvas()
 {
-    m_Painter.Fill(m_CanvasBox, Desk);
+    m_Painter.Fill(m_CanvasBox, m_Palette.Desk);
     if (!Doc())
         return;
     PaintArt(m_Painter.Clip());
@@ -595,13 +554,13 @@ void Studio::PaintHandles(const Point p[4])
     for (int i = 0; i < 4; i++)
     {
         const Point &a = p[i], &c = p[(i + 1) & 3];
-        m_Painter.Line(a.X, a.Y, c.X, c.Y, 1.5f * m_Scale, Accent);
+        m_Painter.Line(a.X, a.Y, c.X, c.Y, 1.5f * m_Scale, m_Palette.Accent);
     }
     for (int i = 0; i < 8; i++)
     {
         const Point &a = p[i / 2], &c = p[(i / 2 + (i & 1)) & 3];
         m_Painter.Circle((a.X + c.X) / 2, (a.Y + c.Y) / 2, 6 * m_Scale, 0xFFFFFFFF);
-        m_Painter.Ring((a.X + c.X) / 2, (a.Y + c.Y) / 2, 5 * m_Scale, 2 * m_Scale, Accent);
+        m_Painter.Ring((a.X + c.X) / 2, (a.Y + c.Y) / 2, 5 * m_Scale, 2 * m_Scale, m_Palette.Accent);
     }
 }
 
@@ -653,8 +612,8 @@ void Studio::PaintOverlays()
         Point a = ToScreen(m_From.X, m_From.Y), b = ToScreen(m_To.X, m_To.Y);
         m_Painter.Line(a.X, a.Y, b.X, b.Y, 3 * m_Scale, 0xFF000000);
         m_Painter.Line(a.X, a.Y, b.X, b.Y, 1.2f * m_Scale, 0xFFFFFFFF);
-        m_Painter.Ring(a.X, a.Y, 5 * m_Scale, 2 * m_Scale, Accent);
-        m_Painter.Ring(b.X, b.Y, 5 * m_Scale, 2 * m_Scale, Accent);
+        m_Painter.Ring(a.X, a.Y, 5 * m_Scale, 2 * m_Scale, m_Palette.Accent);
+        m_Painter.Ring(b.X, b.Y, 5 * m_Scale, 2 * m_Scale, m_Palette.Accent);
     }
     if (m_Polygon)
         PaintPath(true);
@@ -748,18 +707,18 @@ void Studio::PaintRuler()
             break;
     }
     m_Painter.Line(a.X, a.Y, b.X, b.Y, 4 * m_Scale, 0x99000000);
-    m_Painter.Line(a.X, a.Y, b.X, b.Y, 2 * m_Scale, Accent);
+    m_Painter.Line(a.X, a.Y, b.X, b.Y, 2 * m_Scale, m_Palette.Accent);
     for (int i = 1; i * step < length && i < 2000; i++)
     {
         float reach = (i % 10 ? i % 5 ? 5 : 9 : 14) * m_Scale, x = a.X + ux * i * step, y = a.Y + uy * i * step;
         if (!Inflate(m_CanvasBox, S(20)).Contains((int)x, (int)y))
             continue;
-        m_Painter.Line(x, y, x - uy * reach, y + ux * reach, m_Scale, Accent);
+        m_Painter.Line(x, y, x - uy * reach, y + ux * reach, m_Scale, m_Palette.Accent);
     }
     m_Painter.Circle(a.X, a.Y, 6 * m_Scale, 0xFFFFFFFF);
-    m_Painter.Ring(a.X, a.Y, 5 * m_Scale, 2 * m_Scale, Accent);
+    m_Painter.Ring(a.X, a.Y, 5 * m_Scale, 2 * m_Scale, m_Palette.Accent);
     m_Painter.Circle(b.X, b.Y, 6 * m_Scale, 0xFFFFFFFF);
-    m_Painter.Ring(b.X, b.Y, 5 * m_Scale, 2 * m_Scale, Accent);
+    m_Painter.Ring(b.X, b.Y, 5 * m_Scale, 2 * m_Scale, m_Palette.Accent);
 }
 
 static Pixel FromHsl(float h, float s, float l)
@@ -829,10 +788,10 @@ void Studio::PaintPreset(const Control &control)
     wchar_t text[64];
     Box box = control.Area;
 
-    m_Painter.Round(box, (float)S(6), Desk);
+    m_Painter.Round(box, (float)S(6), m_Palette.Desk);
     if (Hot(Part::Preset, control.Index))
         m_Painter.Round(box, (float)S(6), Down(Part::Preset, control.Index) ? PressTint : HoverTint);
-    m_Painter.Frame(box, (float)S(6), (float)Max(1, S(chosen ? 2 : 1)), chosen ? Accent : Track);
+    m_Painter.Frame(box, (float)S(6), (float)Max(1, S(chosen ? 2 : 1)), chosen ? m_Palette.Accent : m_Palette.Track);
     plutovg_canvas_save(canvas);
     plutovg_canvas_translate(canvas, box.Left + (box.Width() - 100 * m_Scale) / 2, box.Top + 7 * m_Scale);
     plutovg_canvas_scale(canvas, m_Scale, m_Scale);
@@ -841,10 +800,12 @@ void Studio::PaintPreset(const Control &control)
     plutovg_canvas_set_line_cap(canvas, control.Index & 1 ? PLUTOVG_LINE_CAP_ROUND : PLUTOVG_LINE_CAP_BUTT);
     if (control.Index == 2)
         plutovg_canvas_set_dash(canvas, 0, Dashes, 6);
-    m_Painter.FinishPath(control.Index == 3 ? (Ink & 0x00FFFFFF) | 0x66000000 : Ink, Widths[control.Index]);
+    m_Painter.FinishPath(control.Index == 3 ? (m_Palette.Ink & 0x00FFFFFF) | 0x66000000 : m_Palette.Ink,
+                         Widths[control.Index]);
     plutovg_canvas_restore(canvas);
     Load(IDS_BRUSH_FLAT + control.Index, text, 64);
-    m_Painter.Text(text, MakeBox(box.Left, box.Top + S(33), box.Right, box.Top + S(49)), Font(12), Align::Center, Ink);
+    m_Painter.Text(text, MakeBox(box.Left, box.Top + S(33), box.Right, box.Top + S(49)), Font(12), Align::Center,
+                   m_Palette.Ink);
 }
 
 void Studio::PaintSlider(const Box &box, int label, const wchar_t *value, float part)
@@ -854,13 +815,13 @@ void Studio::PaintSlider(const Box &box, int label, const wchar_t *value, float 
     Box line = MakeBox(box.Left, box.Top, box.Right, box.Top + S(18));
 
     Load(label, text, 64);
-    m_Painter.Text(text, line, Font(13), Align::Left, Ink);
-    m_Painter.Text(value, line, Font(13), Align::Right, Muted);
+    m_Painter.Text(text, line, Font(13), Align::Left, m_Palette.Ink);
+    m_Painter.Text(value, line, Font(13), Align::Right, m_Palette.Muted);
     knob = box.Left + Round(box.Width() * part);
-    m_Painter.Round(MakeBox(box.Left, track, box.Right, track + S(4)), (float)S(2), Track);
+    m_Painter.Round(MakeBox(box.Left, track, box.Right, track + S(4)), (float)S(2), m_Palette.Track);
     if (knob > box.Left)
-        m_Painter.Round(MakeBox(box.Left, track, knob, track + S(4)), (float)S(2), Accent);
-    m_Painter.Circle((float)knob, track + S(4) / 2.0f, 7 * m_Scale, Ink);
+        m_Painter.Round(MakeBox(box.Left, track, knob, track + S(4)), (float)S(2), m_Palette.Accent);
+    m_Painter.Circle((float)knob, track + S(4) / 2.0f, 7 * m_Scale, m_Palette.Ink);
 }
 
 static float SizeToPart(float size)
@@ -876,7 +837,7 @@ void Studio::PaintThumbnail(const Box &box, const Image *image, const Mask *mask
     const Surface &target = m_Painter.Target();
     Box clip = Intersect(box, m_Painter.Clip());
 
-    m_Painter.Round(box, (float)S(3), Paper);
+    m_Painter.Round(box, (float)S(3), m_Palette.Paper);
     for (int y = clip.Top; y < clip.Bottom; y++)
     {
         Pixel *row = target.Data + (size_t)y * target.Width;
@@ -913,34 +874,37 @@ void Studio::PaintLayer(const Control &control)
     int words = box.Left + S(114);
 
     if (active)
-        m_Painter.Round(box, (float)S(6), Chosen);
+        m_Painter.Round(box, (float)S(6), m_Palette.Chosen);
     if (Hot(Part::LayerRow, control.Index) || Hot(Part::LayerInfo, control.Index))
         m_Painter.Round(box, (float)S(6), HoverTint);
     if (Hot(Part::LayerEye, control.Index))
         m_Painter.Round(eye, (float)S(6), HoverTint);
-    m_Painter.Glyph(layer.Visible ? Icon::Eye : Icon::EyeOff, eye, S(20), layer.Visible ? Ink : Muted);
+    m_Painter.Glyph(layer.Visible ? Icon::Eye : Icon::EyeOff, eye, S(20),
+                    layer.Visible ? m_Palette.Ink : m_Palette.Muted);
     Box picture = MakeBox(box.Left + S(layer.Clipped ? 54.0f : 46.0f), top + S(9), box.Left + S(104), top + S(47));
     if (layer.Clipped)
-        m_Painter.Round(MakeBox(box.Left + S(46), top + S(9), box.Left + S(49), top + S(47)), S(3) / 2.0f, Accent);
+        m_Painter.Round(MakeBox(box.Left + S(46), top + S(9), box.Left + S(49), top + S(47)), S(3) / 2.0f,
+                        m_Palette.Accent);
     if (layer.Adjust.Kind == Effect::None)
         PaintThumbnail(picture, layer.Pixels, NULL);
     else
     {
-        m_Painter.Round(picture, (float)S(3), Track);
-        m_Painter.Glyph(Icon::Adjustment, picture, S(20), Ink);
+        m_Painter.Round(picture, (float)S(3), m_Palette.Track);
+        m_Painter.Glyph(Icon::Adjustment, picture, S(20), m_Palette.Ink);
     }
     if (layer.Cover)
     {
         Box hide = MakeBox(box.Left + S(108), top + S(9), box.Left + S(146), top + S(47));
         PaintThumbnail(hide, NULL, layer.Cover);
         if (layer.CoverOff)
-            m_Painter.Line((float)hide.Left, (float)hide.Bottom, (float)hide.Right, (float)hide.Top, 2 * m_Scale, Accent);
+            m_Painter.Line((float)hide.Left, (float)hide.Bottom, (float)hide.Right, (float)hide.Top, 2 * m_Scale,
+                           m_Palette.Accent);
         if (active)
-            m_Painter.Frame(Doc()->OnCover() ? hide : picture, (float)S(3), (float)Max(2, S(2)), Accent);
+            m_Painter.Frame(Doc()->OnCover() ? hide : picture, (float)S(3), (float)Max(2, S(2)), m_Palette.Accent);
         words = box.Left + S(154);
     }
     m_Painter.Text(layer.Name, MakeBox(words, top + S(9), box.Right - S(6), top + S(29)), Font(14, 600),
-                   Align::Left, Ink);
+                   Align::Left, m_Palette.Ink);
     if (!layer.Visible)
         Load(IDS_HIDDEN, text, 96);
     else
@@ -956,7 +920,7 @@ void Studio::PaintLayer(const Control &control)
         }
     }
     m_Painter.Text(text, MakeBox(words, top + S(29), box.Right - S(6), top + S(46)), Font(12),
-                   Align::Left, active ? OnChosen : Muted);
+                   Align::Left, active ? m_Palette.OnChosen : m_Palette.Muted);
 }
 
 void Studio::PaintPanel()
@@ -968,20 +932,20 @@ void Studio::PaintPanel()
     Control rows[MaxLayers];
     int count = 0;
 
-    m_Painter.Fill(m_PanelBox, Panel);
+    m_Painter.Fill(m_PanelBox, m_Palette.Panel);
     PaintWheel(Find(Part::Wheel, 0)->Area);
     text[0] = '#';
     for (int i = 0; i < 6; i++)
         text[i + 1] = L"0123456789ABCDEF"[(color >> (20 - i * 4)) & 15];
     text[7] = 0;
-    m_Painter.Text(text, MakeBox(left + S(148), S(120.5f), m_Width - S(14), S(138.7f)), Font(13, 600), Align::Left,
-                   Hot(Part::Code, 0) ? Accent : Ink);
+    m_Painter.Text(text, MakeBox(left + S(148), S(80.5f), m_Width - S(14), S(98.7f)), Font(13, 600), Align::Left,
+                   Hot(Part::Code, 0) ? m_Palette.Accent : m_Palette.Ink);
     for (int i = 0; i < 3; i++)
     {
         static const wchar_t *const Names[] = { L"R %d", L"G %d", L"B %d" };
         Format(text, 64, Names[i], NULL, (int)(color >> (16 - i * 8)) & 255, 0);
-        m_Painter.Text(text, MakeBox(left + S(148), S(144.7f + i * 24.2f), m_Width - S(14), S(162.9f + i * 24.2f)),
-                       Font(13), Align::Left, Muted);
+        m_Painter.Text(text, MakeBox(left + S(148), S(104.7f + i * 24.2f), m_Width - S(14), S(122.9f + i * 24.2f)),
+                       Font(13), Align::Left, m_Palette.Muted);
     }
     for (int i = 0; i < 4; i++)
         PaintPreset(*Find(Part::Preset, i));
@@ -993,9 +957,9 @@ void Studio::PaintPanel()
     Format(text, 64, format, NULL, m_Settings.Opacity[slot], 0);
     PaintSlider(Find(Part::OpacitySlider, 0)->Area, IDS_OPACITY, text, m_Settings.Opacity[slot] / 100.0f);
 
-    m_Painter.Fill(MakeBox(left, S(466), left + S(242), S(466) + Max(1, S(1))), Divider);
+    m_Painter.Fill(MakeBox(left, S(426), left + S(242), S(426) + Max(1, S(1))), m_Palette.Divider);
     Load(IDS_LAYERS, text, 64);
-    m_Painter.Text(text, MakeBox(left, S(471), left + S(150), S(515)), Font(15, 600), Align::Left, Ink);
+    m_Painter.Text(text, MakeBox(left, S(431), left + S(150), S(475)), Font(15, 600), Align::Left, m_Palette.Ink);
     PaintButton(*Find(Part::AddLayer, 0), Icon::Add, false, Doc() && Doc()->LayerCount() < MaxLayers);
     PaintButton(*Find(Part::DeleteLayer, 0), Icon::Delete, false, Doc() && Doc()->LayerCount() > 1);
     if (!Doc())
@@ -1015,7 +979,7 @@ void Studio::PaintPanel()
     if (m_Drag == Drag::Row && m_DropRow >= 0)
     {
         int y = m_RowsBox.Top + m_DropRow * S(58) - m_RowScroll - S(2);
-        m_Painter.Fill(MakeBox(m_RowsBox.Left, y, m_RowsBox.Right, y + S(3)), Accent);
+        m_Painter.Fill(MakeBox(m_RowsBox.Left, y, m_RowsBox.Right, y + S(3)), m_Palette.Accent);
     }
     m_Painter.Begin(target, old);
 }

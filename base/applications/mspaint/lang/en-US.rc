@@ -7,9 +7,9 @@
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
-IDM_FILE MENU
+IDM_MAIN MENU
 BEGIN
-    POPUP ""
+    POPUP "&File"
     BEGIN
         MENUITEM "&New\tCtrl+N", CMD_NEW
         MENUITEM "&Open...\tCtrl+O", CMD_OPEN
@@ -24,11 +24,7 @@ BEGIN
         MENUITEM "&Close picture\tCtrl+W", CMD_CLOSE
         MENUITEM "E&xit\tAlt+F4", CMD_EXIT
     END
-END
-
-IDM_EDIT MENU
-BEGIN
-    POPUP ""
+    POPUP "&Edit"
     BEGIN
         MENUITEM "&Undo\tCtrl+Z", CMD_UNDO
         MENUITEM "&Redo\tCtrl+Y", CMD_REDO
@@ -48,11 +44,7 @@ BEGIN
         MENUITEM "&Swap colors\tX", CMD_SWAP
         MENUITEM "&Black and white colors\tD", CMD_DEFAULT_COLORS
     END
-END
-
-IDM_IMAGE MENU
-BEGIN
-    POPUP ""
+    POPUP "&Image"
     BEGIN
         MENUITEM "&Resize...\tCtrl+R", CMD_RESIZE
         MENUITEM "&Canvas size...\tCtrl+Shift+R", CMD_CANVAS_SIZE
@@ -109,11 +101,7 @@ BEGIN
             MENUITEM "&Clouds...", CMD_EFFECT_FIRST + 25
         END
     END
-END
-
-IDM_LAYER MENU
-BEGIN
-    POPUP ""
+    POPUP "&Layer"
     BEGIN
         MENUITEM "&New layer\tCtrl+Shift+N", CMD_LAYER_NEW
         MENUITEM "D&uplicate layer\tCtrl+J", CMD_LAYER_COPY
@@ -209,11 +197,7 @@ BEGIN
         MENUITEM "&Merge down\tCtrl+E", CMD_LAYER_MERGE
         MENUITEM "&Flatten picture", CMD_LAYER_FLATTEN
     END
-END
-
-IDM_SELECT MENU
-BEGIN
-    POPUP ""
+    POPUP "&Select"
     BEGIN
         MENUITEM "Select &all\tCtrl+A", CMD_SELECT_ALL
         MENUITEM "&Deselect\tCtrl+D", CMD_SELECT_NONE
@@ -230,11 +214,7 @@ BEGIN
         MENUITEM "&Border...", CMD_EFFECT_FIRST + 29
         MENUITEM "&Smooth...", CMD_EFFECT_FIRST + 30
     END
-END
-
-IDM_VIEW MENU
-BEGIN
-    POPUP ""
+    POPUP "&View"
     BEGIN
         MENUITEM "Zoom &in\tCtrl++", CMD_ZOOM_IN
         MENUITEM "Zoom &out\tCtrl+-", CMD_ZOOM_OUT
@@ -488,12 +468,6 @@ END
 STRINGTABLE
 BEGIN
     IDS_APP "Paint"
-    IDS_MENU_FILE "File"
-    IDS_MENU_EDIT "Edit"
-    IDS_MENU_IMAGE "Image"
-    IDS_MENU_LAYER "Layer"
-    IDS_MENU_SELECT "Select"
-    IDS_MENU_VIEW "View"
     IDS_TOOL_MOVE "Move (V)"
     IDS_TOOL_SELECT "Rectangle select (M)"
     IDS_TOOL_LASSO "Free select (L)"
@@ -554,13 +528,8 @@ BEGIN
     IDS_LAYERS "Layers"
     IDS_HIDDEN "Hidden"
     IDS_LAYER_INFO "%s, %d%%"
-    IDS_EXPORT "Export"
     IDS_UNDO "Undo (Ctrl+Z)"
     IDS_REDO "Redo (Ctrl+Y)"
-    IDS_MINIMIZE "Minimize"
-    IDS_MAXIMIZE "Maximize"
-    IDS_RESTORE "Restore Down"
-    IDS_CLOSE "Close"
     IDS_ADD_LAYER "Add layer"
     IDS_DELETE_LAYER "Delete layer"
     IDS_SHOW_LAYER "Show or hide layer"

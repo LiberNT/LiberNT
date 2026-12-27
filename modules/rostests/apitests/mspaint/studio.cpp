@@ -11,7 +11,7 @@
 
 using namespace Paint;
 
-static int &LastMenu = FakeDevice::LastMenu, &LastRun = FakeDevice::LastRun;
+static int &LastMenu = FakeDevice::LastMenu;
 int FakeDevice::LastMenu, FakeDevice::LastRun;
 
 static void
@@ -52,25 +52,28 @@ TestLayout(Studio &Window)
 {
     const Control *Found = Window.Find(Part::Canvas, 0);
 
-    ok(Found && Found->Area.Left == 108 && Found->Area.Top == 124 && Found->Area.Right == 1010 &&
+    ok(Found && Found->Area.Left == 108 && Found->Area.Top == 84 && Found->Area.Right == 1010 &&
        Found->Area.Bottom == 800, "Wrong canvas\n");
     Found = Window.Find(Part::Tool, (int)Tool::Zoom);
-    ok(Found && Found->Area.Left == 56 && Found->Area.Top == 432 && Found->Area.Width() == 44,
+    ok(Found && Found->Area.Left == 56 && Found->Area.Top == 392 && Found->Area.Width() == 44,
        "Wrong last tool\n");
     Found = Window.Find(Part::Wheel, 0);
-    ok(Found && Found->Area.Left == 1024 && Found->Area.Top == 100 && Found->Area.Width() == 132, "Wrong wheel\n");
-    ok_int((int)Window.HitTest(1270, 10).Id, (int)Part::Caption);
-    ok_int(Window.HitTest(1270, 10).Index, 2);
-    ok_int((int)Window.HitTest(700, 10).Id, (int)Part::None);
+    ok(Found && Found->Area.Left == 1024 && Found->Area.Top == 60 && Found->Area.Width() == 132, "Wrong wheel\n");
+    Found = Window.Find(Part::Undo, 0);
+    ok(Found && Found->Area.Top == 1 && Found->Area.Bottom == 45, "The options are not at the top\n");
+    Found = Window.Find(Part::View, 0);
+    ok(Found && Found->Area.Top == 1 && Found->Area.Right == 1268, "Wrong view value\n");
 }
 
 static void
 TestControls(Studio &Window)
 {
-    Click(Window, Part::Menu, 3);
+    const Control *Row = Window.Find(Part::LayerRow, 0);
+
+    ok(Row != NULL, "No layer row\n");
+    if (Row)
+        Window.PointerDown(Row->Area.Left + 2.0f, Row->Area.Top + 2.0f, 1, 0, 1);
     ok_int(LastMenu, IDM_LAYER);
-    Click(Window, Part::Export, 0);
-    ok_int(LastRun, CMD_EXPORT);
     for (int i = 0; i < ToolSlots; i++)
     {
         Click(Window, Part::Tool, i);
@@ -462,6 +465,7 @@ TestPaint(Studio &Window)
 {
     Image *Screen = Image::Create(1280, 800);
     Surface Target;
+    const Control *Tool;
     bool Covered = true;
 
     if (!Screen)
@@ -469,6 +473,7 @@ TestPaint(Studio &Window)
         skip("No memory\n");
         return;
     }
+    Tool = Window.Find(Part::Tool, (int)Window.CurrentTool());
     Target.Data = Screen->Data;
     Target.Width = 1280;
     Target.Height = 800;
@@ -476,8 +481,16 @@ TestPaint(Studio &Window)
     for (size_t i = 0; i < Screen->Bytes() / sizeof(Pixel); i++)
         Covered = Covered && AlphaOf(Screen->Data[i]) == 255;
     ok(Covered, "Part of the window is not painted\n");
-    ok_hex(Screen->Row(5)[700], 0xFF232220);
-    ok_hex(Screen->Row(500)[4], 0xFF2B2A28);
+    ok_hex(Screen->Row(5)[900], 0xFF1C2028);
+    ok_hex(Screen->Row(500)[4], 0xFF1C2028);
+    ok_hex(Screen->Row(90)[112], 0xFF13161C);
+    ok_hex(Screen->Row(Tool->Area.Top + 4)[Tool->Area.Left + 12], 0xFF6DB2E8);
+    Window.SetTheme(0xFF402010, 0xFF00FF00);
+    Window.Paint(Target, Screen->Bounds());
+    ok_hex(Screen->Row(500)[4], 0xFF402010);
+    ok_hex(Screen->Row(90)[112], 0xFF2C160B);
+    ok_hex(Screen->Row(Tool->Area.Top + 4)[Tool->Area.Left + 12], 0xFF6DFF6D);
+    Window.SetTheme(0xFF1C2028, 0xFF0078D7);
     Screen->Release();
 }
 

@@ -925,7 +925,7 @@ bool Studio::DrawTransform(bool fast)
     Changed(Unite(m_LiftedBox, Unite(box, m_MoveBox)));
     m_MoveBox = box;
     Layout();
-    m_Device->Invalidate(MakeBox(0, S(40), m_Width, m_CanvasBox.Bottom));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, m_CanvasBox.Bottom));
     return true;
 }
 

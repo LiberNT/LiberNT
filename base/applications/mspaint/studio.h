@@ -72,15 +72,18 @@ enum class ShapeMode
     Count
 };
 
+struct Palette
+{
+    Pixel Ink, Muted, Panel, Divider, Accent, OnAccent, Desk, Track, Chosen, OnChosen, Paper;
+};
+
 enum class Part
 {
     None,
-    Menu,
     Undo,
     Redo,
     Option,
     View,
-    Export,
     Tool,
     Swatch,
     Tab,
@@ -95,8 +98,7 @@ enum class Part
     LayerRow,
     LayerEye,
     LayerInfo,
-    LayerMask,
-    Caption
+    LayerMask
 };
 
 enum class Option
@@ -221,7 +223,9 @@ public:
     Settings &Options() { return m_Settings; }
     void Resize(int width, int height, float scale);
     void Paint(const Surface &target, const Box &clip);
-    void SetWindowState(bool active, bool maximized);
+    void SetActive(bool active);
+    void SetTheme(Pixel base, Pixel highlight);
+    const Palette &Colors() const { return m_Palette; }
 
     int AddTab(Document *document, const wchar_t *path, const wchar_t *title);
     void CloseTab(int index);
@@ -251,7 +255,6 @@ public:
     const Control *Find(Part part, int index) const;
     Cursor CursorAt(float x, float y) const;
     bool Hint(const Control &control, wchar_t *out, int size) const;
-    void OpenMenu(int index);
 
     void SetColor(int which, Pixel color);
     void SetTool(Tool tool);
@@ -321,7 +324,6 @@ private:
     bool Hot(Part part, int index) const { return m_Hot.Id == part && m_Hot.Index == index; }
     bool Down(Part part, int index) const { return m_Press.Id == part && m_Press.Index == index && Hot(part, index); }
 
-    void PaintTitle();
     void PaintOptions();
     void PaintToolbar();
     void PaintTabs();
@@ -400,7 +402,8 @@ private:
     Settings m_Settings;
     int m_Width, m_Height;
     float m_Scale;
-    bool m_Active, m_Maximized;
+    bool m_Active;
+    Palette m_Palette;
     Tab *m_Tabs[MaxTabs];
     int m_TabCount, m_Current;
     int m_Untitled;
