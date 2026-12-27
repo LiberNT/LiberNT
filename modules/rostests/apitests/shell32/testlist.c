@@ -86,6 +86,7 @@ extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
 extern void func_LockServer(void);
+extern void func_NamespaceTreeNotify(void);
 extern void func_DesktopNetworkFind(void);
 extern void func_menu(void);
 extern void func_MenuBandEmptyFolder(void);
@@ -277,6 +278,7 @@ const struct test winetest_testlist[] =
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
+    { "NamespaceTreeNotify", func_NamespaceTreeNotify },
     { "LockServer", func_LockServer },
     { "DesktopNetworkFind", func_DesktopNetworkFind },
     { "menu", func_menu },
