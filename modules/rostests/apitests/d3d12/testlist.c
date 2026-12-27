@@ -25,6 +25,7 @@ extern void func_contexts(void);
 extern void func_createlayout(void);
 extern void func_ddibuild(void);
 extern void func_descheap(void);
+extern void func_descriptor_tables(void);
 extern void func_device(void);
 extern void func_devlevel(void);
 extern void func_driver_parts(void);
@@ -139,6 +140,7 @@ const struct test winetest_testlist[] =
     { "createlayout", func_createlayout },
     { "ddibuild", func_ddibuild },
     { "descheap", func_descheap },
+    { "descriptor_tables", func_descriptor_tables },
     { "device", func_device },
     { "devlevel", func_devlevel },
     { "driver_parts", func_driver_parts },
