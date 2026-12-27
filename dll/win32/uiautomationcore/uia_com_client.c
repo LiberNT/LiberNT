@@ -2254,11 +2254,18 @@ static HRESULT find_all_with_cache(IUIAutomationElement9 *iface, enum TreeScope 
     sa = offsets = tree_structs = NULL;
     hr = uia_find(element->node, &find_params, cache_req_struct, options, &sa, &offsets, &tree_structs);
 #ifdef __LIBERNT__
-    if (SUCCEEDED(hr) && !sa)
+    if (FAILED(hr))
+        goto exit;
+
+    if (!sa)
+    {
         hr = create_uia_element_array_iface(found, 0);
-#endif
+        goto exit;
+    }
+#else
     if (FAILED(hr) || !sa)
         goto exit;
+#endif
 
     hr = get_safearray_bounds(tree_structs, &lbound_tree_structs, &elems_count);
     if (FAILED(hr))
