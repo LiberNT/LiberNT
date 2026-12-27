@@ -13,6 +13,7 @@
 
 #define RTLP_FLS_MAXIMUM_INDEX 0xFF0
 #define RTLP_FLS_NO_CALLBACK ((PFLS_CALLBACK_FUNCTION)~(ULONG_PTR)0)
+#define RTLP_FLS_FREEING_THREAD(Slot) ((Slot)->Unknown)
 
 typedef VOID (NTAPI *PRTLP_FLS_CALLBACK_DISPATCHER)(PFLS_CALLBACK_FUNCTION Callback, PVOID Data);
 
@@ -32,6 +33,19 @@ static RTL_CRITICAL_SECTION_DEBUG RtlpFlsLockDebug =
     0, 0, { 0 }
 };
 static RTL_CRITICAL_SECTION RtlpFlsLock = { &RtlpFlsLockDebug, -1, 0, 0, 0, 0 };
+
+typedef struct _RTLP_FLS_CALL
+{
+    LIST_ENTRY ListEntry;
+    PFLS_CALLBACK Slot;
+    HANDLE Thread;
+    PTEB_FLS_DATA ExitingData;
+    BOOLEAN OnHeap;
+} RTLP_FLS_CALL, *PRTLP_FLS_CALL;
+
+static LIST_ENTRY RtlpFlsCalls = { &RtlpFlsCalls, &RtlpFlsCalls };
+static RTL_CONDITION_VARIABLE RtlpFlsCallDone = RTL_CONDITION_VARIABLE_INIT;
+static ULONG RtlpFlsWaiters;
 
 VOID
 NTAPI
@@ -181,17 +195,151 @@ RtlFlsAlloc(
     return STATUS_SUCCESS;
 }
 
+static
+PRTLP_FLS_CALL
+RtlpFindFlsCall(
+    _In_ PFLS_CALLBACK Slot,
+    _In_opt_ HANDLE Thread,
+    _In_opt_ PTEB_FLS_DATA ExitingData)
+{
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry;
+
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = Entry->Flink)
+    {
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        if (Call->Slot == Slot &&
+            (!Thread || Call->Thread == Thread) &&
+            (!ExitingData || Call->ExitingData == ExitingData))
+        {
+            return Call;
+        }
+    }
+
+    return NULL;
+}
+
+static
+VOID
+RtlpWaitForFlsCall(VOID)
+{
+    RtlpFlsWaiters++;
+    RtlSleepConditionVariableCS(&RtlpFlsCallDone, &RtlpFlsLock, NULL);
+    RtlpFlsWaiters--;
+}
+
+static
+VOID
+RtlpWakeFlsWaiters(VOID)
+{
+    if (RtlpFlsWaiters)
+        RtlWakeAllConditionVariable(&RtlpFlsCallDone);
+}
+
+static
+BOOLEAN
+RtlpRunFlsCallback(
+    _In_ PFLS_CALLBACK Slot,
+    _Inout_ PVOID *Value,
+    _In_opt_ PTEB_FLS_DATA ExitingData,
+    _In_opt_ HANDLE PreviousThread)
+{
+    PFLS_CALLBACK_FUNCTION Callback = Slot->Callback;
+    PVOID Data = *Value;
+    RTLP_FLS_CALL StackCall;
+    PRTLP_FLS_CALL Call;
+    BOOLEAN Allocated;
+
+    if (!ExitingData || !Callback || Callback == RTLP_FLS_NO_CALLBACK)
+        *Value = NULL;
+    if (!Callback || Callback == RTLP_FLS_NO_CALLBACK)
+        return TRUE;
+
+    Call = RtlpWaitCouldDeadlock() ? NULL : RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Call));
+    if (Call)
+    {
+        Call->OnHeap = TRUE;
+    }
+    else
+    {
+        Call = &StackCall;
+        Call->OnHeap = FALSE;
+    }
+    Call->Slot = Slot;
+    Call->Thread = NtCurrentTeb()->ClientId.UniqueThread;
+    Call->ExitingData = ExitingData;
+    InsertTailList(&RtlpFlsCalls, &Call->ListEntry);
+    RtlLeaveCriticalSection(&RtlpFlsLock);
+
+    _SEH2_TRY
+    {
+        RtlpCallFlsCallback(Callback, Data);
+    }
+    _SEH2_FINALLY
+    {
+        RtlEnterCriticalSection(&RtlpFlsLock);
+        RemoveEntryList(&Call->ListEntry);
+        Allocated = Call->Slot != NULL;
+        if (Allocated && ExitingData)
+            *Value = NULL;
+        if (Call->OnHeap)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Call);
+
+        if (_SEH2_AbnormalTermination())
+        {
+            if (Allocated && !ExitingData)
+                RTLP_FLS_FREEING_THREAD(Slot) = PreviousThread;
+            RtlpWakeFlsWaiters();
+            RtlLeaveCriticalSection(&RtlpFlsLock);
+        }
+        else
+        {
+            RtlpWakeFlsWaiters();
+        }
+    }
+    _SEH2_END;
+
+    return Allocated;
+}
+
+static
+PVOID *
+RtlpFindFlsValue(
+    _In_ PFLS_CALLBACK Slot,
+    _In_ ULONG ChunkIndex,
+    _In_ ULONG IndexInChunk)
+{
+    PTEB_FLS_DATA FlsData;
+    PLIST_ENTRY Entry;
+
+    for (Entry = RtlpFlsData.FlsListHead.Flink; Entry != &RtlpFlsData.FlsListHead; Entry = Entry->Flink)
+    {
+        FlsData = CONTAINING_RECORD(Entry, TEB_FLS_DATA, FlsListEntry);
+        if (FlsData->FlsDataChunks[ChunkIndex] &&
+            FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1] &&
+            !RtlpFindFlsCall(Slot, NULL, FlsData))
+        {
+            return &FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1];
+        }
+    }
+
+    return NULL;
+}
+
 NTSTATUS
 WINAPI
 DECLSPEC_HOTPATCH
 RtlFlsFree(
     _In_ ULONG Index)
 {
-    PFLS_CALLBACK_FUNCTION Callback;
+    HANDLE Thread = NtCurrentTeb()->ClientId.UniqueThread;
+    BOOLEAN Nested, Wait;
+    HANDLE PreviousThread;
     ULONG ChunkIndex, IndexInChunk;
     PFLS_INFO_CHUNK Chunk;
-    PTEB_FLS_DATA FlsData;
-    PLIST_ENTRY Entry;
+    PRTLP_FLS_CALL Call;
+    PFLS_CALLBACK Slot;
+    PVOID *Value;
 
     RtlEnterCriticalSection(&RtlpFlsLock);
 
@@ -203,28 +351,61 @@ RtlFlsFree(
 
     ChunkIndex = RtlpFlsChunkIndexFromIndex(Index, &IndexInChunk);
     Chunk = RtlpFlsData.FlsCallbackChunks[ChunkIndex];
-    if (!Chunk || !(Callback = Chunk->Callbacks[IndexInChunk].Callback))
+    if (!Chunk)
     {
         RtlLeaveCriticalSection(&RtlpFlsLock);
         return STATUS_INVALID_PARAMETER;
     }
 
-    for (Entry = RtlpFlsData.FlsListHead.Flink; Entry != &RtlpFlsData.FlsListHead; Entry = Entry->Flink)
+    Slot = &Chunk->Callbacks[IndexInChunk];
+    Nested = RtlpFindFlsCall(Slot, Thread, NULL) != NULL;
+    Wait = !Nested && !RtlpWaitCouldDeadlock();
+    while (Wait && (RTLP_FLS_FREEING_THREAD(Slot) || RtlpFindFlsCall(Slot, NULL, NULL)))
+        RtlpWaitForFlsCall();
+
+    PreviousThread = RTLP_FLS_FREEING_THREAD(Slot);
+    if (!Slot->Callback || (Nested && PreviousThread && PreviousThread != Thread))
     {
-        FlsData = CONTAINING_RECORD(Entry, TEB_FLS_DATA, FlsListEntry);
+        RtlLeaveCriticalSection(&RtlpFlsLock);
+        return STATUS_INVALID_PARAMETER;
+    }
 
-        if (FlsData->FlsDataChunks[ChunkIndex] && FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1])
+    RTLP_FLS_FREEING_THREAD(Slot) = Thread;
+
+    for (;;)
+    {
+        Value = RtlpFindFlsValue(Slot, ChunkIndex, IndexInChunk);
+        if (Value)
         {
-            PVOID Data = FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1];
-
-            FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1] = NULL;
-            if (Callback != RTLP_FLS_NO_CALLBACK)
-                RtlpCallFlsCallback(Callback, Data);
+            if (!RtlpRunFlsCallback(Slot, Value, NULL, PreviousThread))
+            {
+                RtlLeaveCriticalSection(&RtlpFlsLock);
+                return STATUS_SUCCESS;
+            }
+        }
+        else if (Wait && RtlpFindFlsCall(Slot, NULL, NULL))
+        {
+            RtlpWaitForFlsCall();
+        }
+        else
+        {
+            break;
         }
     }
 
+    while ((Call = RtlpFindFlsCall(Slot, NULL, NULL)))
+    {
+        if (Call->ExitingData)
+            Call->ExitingData->FlsDataChunks[ChunkIndex][IndexInChunk + 1] = NULL;
+        Call->Slot = NULL;
+    }
+
+    ASSERT(RTLP_FLS_FREEING_THREAD(Slot) == Thread);
+    ASSERT(Chunk->Count > 0);
     Chunk->Count--;
-    Chunk->Callbacks[IndexInChunk].Callback = NULL;
+    Slot->Callback = NULL;
+    RTLP_FLS_FREEING_THREAD(Slot) = NULL;
+    RtlpWakeFlsWaiters();
 
     RtlLeaveCriticalSection(&RtlpFlsLock);
     return STATUS_SUCCESS;
@@ -294,9 +475,10 @@ RtlProcessFlsData(
     _In_ ULONG Flags)
 {
     PTEB_FLS_DATA FlsData = FlsDataPointer;
-    PFLS_CALLBACK_FUNCTION Callback;
     ULONG ChunkIndex, IndexInChunk;
     PFLS_INFO_CHUNK Chunk;
+    PRTLP_FLS_CALL Call;
+    PLIST_ENTRY Entry, NextEntry;
 
     if (!FlsData)
         return;
@@ -313,20 +495,32 @@ RtlProcessFlsData(
 
             for (IndexInChunk = 0; IndexInChunk < RtlpFlsChunkSize(ChunkIndex); IndexInChunk++)
             {
-                Callback = Chunk->Callbacks[IndexInChunk].Callback;
-
-                if (!FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1])
-                    continue;
-
-                if (Callback && Callback != RTLP_FLS_NO_CALLBACK)
-                    RtlpCallFlsCallback(Callback, FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1]);
-
-                FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1] = NULL;
+                while (FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1])
+                {
+                    RtlpRunFlsCallback(&Chunk->Callbacks[IndexInChunk],
+                                       &FlsData->FlsDataChunks[ChunkIndex][IndexInChunk + 1],
+                                       FlsData,
+                                       NULL);
+                }
             }
         }
 
         FlsData->FlsListEntry.Flink->Blink = FlsData->FlsListEntry.Blink;
         FlsData->FlsListEntry.Blink->Flink = FlsData->FlsListEntry.Flink;
+
+        /* A callback that ended its thread never returns */
+        for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = NextEntry)
+        {
+            NextEntry = Entry->Flink;
+            Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+            if (Call->ExitingData == FlsData)
+            {
+                RemoveEntryList(Entry);
+                if (Call->OnHeap)
+                    RtlFreeHeap(RtlGetProcessHeap(), 0, Call);
+            }
+        }
+        RtlpWakeFlsWaiters();
 
         RtlLeaveCriticalSection(&RtlpFlsLock);
     }
