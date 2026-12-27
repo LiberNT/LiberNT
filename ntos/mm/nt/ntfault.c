@@ -9,6 +9,7 @@
 
 #include <mm/nt/mint.h>
 #include <internal/etw.h>
+#include "../../kdbg/kdbbreak.h"
 
 #ifndef MM_USER_STACK_GUARD_PAGES
 #define MM_USER_STACK_GUARD_PAGES 1
@@ -427,6 +428,60 @@ MiDbgCopyPhysicalUncached(
     MiArchTlbInvalidate(MiDbgVa, 1, FALSE);
     return Status;
 }
+
+#ifdef KDBG
+BOOLEAN
+MmDbgTranslateUserAddress(
+    _In_ PEPROCESS Process,
+    _In_ ULONG_PTR Address,
+    _Out_ PULONG64 Physical,
+    _In_ BOOLEAN Pin)
+{
+    PMI_PFN_DATABASE Db = &MiSystem.Pfn;
+    PMI_PFN Entry;
+    ULONG64 Root, Frame;
+    MI_PTE Leaf;
+    BOOLEAN Taken = FALSE;
+
+    ASSERT(Physical != NULL);
+    if (!Process || Address > (ULONG_PTR)MmHighestUserAddress || !MI_PROCESS_OF(Process))
+        return FALSE;
+
+    Root = MiSpaceOfProcess(Process)->RootFrame;
+    if (!Root || !MiPtTranslateRoot(MiArchDescribe(), Root, Address, Physical, &Leaf))
+        return FALSE;
+    if (!Pin)
+        return TRUE;
+
+    Frame = *Physical >> PAGE_SHIFT;
+    if (!MiPfnTracked(Db, Frame) || (MiArchPteLeafFlags(Leaf) & MI_LEAF_CACHE_MASK))
+        return FALSE;
+
+    Entry = &Db->Pfn[Frame];
+    /* A stopped processor may hold the PFN lock. */
+    if (MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_LOCK) & MI_PFN_FLAG_LOCK)
+        return FALSE;
+
+    if (Entry->State == MiPageActive && Entry->ShareCount > 0 &&
+        Entry->ReferenceCount && Entry->ReferenceCount < MAXUSHORT - 1 &&
+        !(MI_PFN_FLAGS(Entry) & (MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_DELETED)))
+    {
+        MiPfnReferenceLocked(Db, (ULONG)Frame);
+        Taken = TRUE;
+    }
+    MiPfnUnlockAtDispatch(Db, (ULONG)Frame);
+    return Taken;
+}
+
+VOID
+MmDbgReleasePage(
+    _In_ ULONG Frame)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(MiPfnTracked(&MiSystem.Pfn, Frame));
+    MiPfnDereference(&MiSystem.Pfn, Frame);
+}
+#endif
 
 /* A user address of another process is translated through that process's own tables and read through the alias */
 NTSTATUS
