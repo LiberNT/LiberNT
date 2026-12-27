@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    BufferedPaintClip.c
     BufferedPaintMirrored.c
     BufferedPaintMono.c
     BufferedPaintParams.c
