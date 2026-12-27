@@ -101,6 +101,12 @@ library UIA_wine_private
 #endif
         HRESULT get_pattern_provider([in]long pattern_id, [out, retval]IUnknown **out_provider);
         HRESULT get_raw_provider([out, retval]IRawElementProviderSimple **out_provider);
+#ifdef __LIBERNT__
+        HRESULT get_element_at_point([in]long x, [in]long y, [out, retval]VARIANT *ret_val);
+        HRESULT get_metadata_value([in]int target_id, [in]int metadata_id, [out, retval]VARIANT *ret_val);
+        HRESULT show_context_menu();
+        HRESULT set_focus([out, retval]BOOL *handled);
+#endif
     }
 
     [

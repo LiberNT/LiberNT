@@ -20,6 +20,7 @@ extern void func_TextEditEvents(void);
 extern void func_SelectionContainer(void);
 extern void func_TextPatternsRemote(void);
 extern void func_SynchronizedInputPattern(void);
+extern void func_RuntimeId(void);
 
 const struct test winetest_testlist[] =
 {
@@ -39,5 +40,6 @@ const struct test winetest_testlist[] =
     { "SelectionContainer", func_SelectionContainer },
     { "TextPatternsRemote", func_TextPatternsRemote },
     { "SynchronizedInputPattern", func_SynchronizedInputPattern },
+    { "RuntimeId", func_RuntimeId },
     { 0, 0 }
 };

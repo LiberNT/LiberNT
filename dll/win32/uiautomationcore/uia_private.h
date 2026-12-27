@@ -246,6 +246,11 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
+#ifdef __LIBERNT__
+HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node);
+HRESULT uia_show_context_menu(IWineUiaNode *node);
+HRESULT uia_get_metadata_value(IWineUiaNode *node, int target_id, METADATAID metadata_id, VARIANT *out_val);
+#endif
 HRESULT uia_condition_check(HUIANODE node, struct UiaCondition *condition);
 BOOL uia_condition_matched(HRESULT hr);
 
@@ -290,8 +295,6 @@ HRESULT uia_get_updated_cache(HUIANODE node, struct UiaCacheRequest *cache_req, 
         struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct);
 HRESULT uia_navigate(HUIANODE node, enum NavigateDirection dir, struct UiaCondition *nav_condition,
         struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct);
-HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
-        SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs);
 HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
 IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
@@ -325,6 +328,7 @@ HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, H
 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
+HRESULT uia_get_hr_for_last_error(void);
 #ifdef __LIBERNT__
 HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov);
 #endif
@@ -332,6 +336,10 @@ void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
 HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider);
+#ifdef __LIBERNT__
+BOOL is_msaa_provider(IRawElementProviderSimple *provider);
+BOOL is_msaa_fragment_root(IRawElementProviderFragmentRoot *root);
+#endif
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
 #ifdef __LIBERNT__
@@ -348,6 +356,14 @@ void uia_cache_request_destroy(struct UiaCacheRequest *cache_req);
 HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node);
 HRESULT uia_cache_request_clone(struct UiaCacheRequest *dst, struct UiaCacheRequest *src);
 HRESULT get_safearray_dim_bounds(SAFEARRAY *sa, UINT dim, LONG *lbound, LONG *elems);
+struct uia_search_options {
+    HUIANODE boundary;
+    enum TreeTraversalOptions order;
+};
+
+HRESULT uia_find(HUIANODE node, struct UiaFindParams *params, struct UiaCacheRequest *cache_req,
+        const struct uia_search_options *options, SAFEARRAY **result, SAFEARRAY **offsets, SAFEARRAY **tree_structs);
+
 HRESULT get_safearray_bounds(SAFEARRAY *sa, LONG *lbound, LONG *elems);
 int uia_compare_safearrays(SAFEARRAY *sa1, SAFEARRAY *sa2, int prop_type);
 BOOL uia_hwnd_is_visible(HWND hwnd);
