@@ -266,6 +266,7 @@ void Studio::Layout()
 {
     wchar_t text[160], format[64];
     int left, right, top, panel, width, row;
+    float y;
     Control focus = { Part::None, 0, { 0, 0, 0, 0 } };
 
     if (m_Focus >= 0 && m_Focus < m_Controls.Count())
@@ -311,18 +312,38 @@ void Studio::Layout()
     AddControl(Part::Canvas, 0, m_CanvasBox);
 
     panel = m_PanelBox.Left + S(14);
-    AddControl(Part::Wheel, 0, MakeBox(panel, S(60), panel + S(132), S(192)));
-    AddControl(Part::Code, 0, MakeBox(panel + S(148), S(78), m_Width - S(14), S(100)));
-    for (int i = 0; i < 4; i++)
+    y = 60;
+    if (HasColor(CurrentTool()))
     {
-        int x = panel + (i & 1) * S(124), y = S(206.0f + i / 2 * 62);
-        AddControl(Part::Preset, i, MakeBox(x, y, x + S(118), y + S(56)));
+        AddControl(Part::Wheel, 0, MakeBox(panel, S(y), panel + S(132), S(y + 132)));
+        AddControl(Part::Code, 0, MakeBox(panel + S(148), S(y + 18), m_Width - S(14), S(y + 40)));
+        y += 146;
     }
-    AddControl(Part::SizeSlider, 0, MakeBox(panel, S(338), panel + S(242), S(374)));
-    AddControl(Part::OpacitySlider, 0, MakeBox(panel, S(382), panel + S(242), S(418)));
-    AddControl(Part::AddLayer, 0, MakeBox(panel + S(154), S(431), panel + S(198), S(475)));
-    AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(198), S(431), panel + S(242), S(475)));
-    m_RowsBox = MakeBox(panel, S(479), panel + S(242), Max(S(479), m_Height - S(8)));
+    if (CurrentTool() == Tool::Brush)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            int x = panel + (i & 1) * S(124), at = S(y + i / 2 * 62);
+            AddControl(Part::Preset, i, MakeBox(x, at, x + S(118), at + S(56)));
+        }
+        y += 132;
+    }
+    if (HasSize(CurrentTool()))
+    {
+        AddControl(Part::SizeSlider, 0, MakeBox(panel, S(y), panel + S(242), S(y + 36)));
+        y += 44;
+    }
+    if (HasOpacity(CurrentTool()))
+    {
+        AddControl(Part::OpacitySlider, 0, MakeBox(panel, S(y), panel + S(242), S(y + 36)));
+        y += 44;
+    }
+    if (y == 60)
+        y = 46;
+    m_LayersTop = S(y);
+    AddControl(Part::AddLayer, 0, MakeBox(panel + S(154), S(y + 5), panel + S(198), S(y + 49)));
+    AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(198), S(y + 5), panel + S(242), S(y + 49)));
+    m_RowsBox = MakeBox(panel, S(y + 53), panel + S(242), Max(S(y + 53), m_Height - S(8)));
     if (Doc())
     {
         int count = Doc()->LayerCount(), most = Max(0, count * S(58) - S(2) - m_RowsBox.Height());
@@ -937,38 +958,55 @@ void Studio::PaintPanel()
     int left = m_PanelBox.Left + S(14);
     wchar_t text[64], format[64];
     Pixel color = m_Settings.Colors[0];
-    int slot = HasSize(CurrentTool()) ? Slot() : m_Settings.Preset;
+    int slot = Slot();
+    const Control *wheel = Find(Part::Wheel, 0), *size = Find(Part::SizeSlider, 0);
+    const Control *opacity = Find(Part::OpacitySlider, 0);
     Control rows[MaxLayers];
     int count = 0;
 
     m_Painter.Fill(m_PanelBox, m_Palette.Panel);
-    PaintWheel(Find(Part::Wheel, 0)->Area);
-    text[0] = '#';
-    for (int i = 0; i < 6; i++)
-        text[i + 1] = L"0123456789ABCDEF"[(color >> (20 - i * 4)) & 15];
-    text[7] = 0;
-    m_Painter.Text(text, MakeBox(left + S(148), S(80.5f), m_Width - S(14), S(98.7f)), Font(13, 600), Align::Left,
-                   Hot(Part::Code, 0) ? m_Palette.Accent : m_Palette.Ink);
-    for (int i = 0; i < 3; i++)
+    if (wheel)
     {
-        static const wchar_t *const Names[] = { L"R %d", L"G %d", L"B %d" };
-        Format(text, 64, Names[i], NULL, (int)(color >> (16 - i * 8)) & 255, 0);
-        m_Painter.Text(text, MakeBox(left + S(148), S(104.7f + i * 24.2f), m_Width - S(14), S(122.9f + i * 24.2f)),
-                       Font(13), Align::Left, m_Palette.Muted);
+        int top = wheel->Area.Top;
+        PaintWheel(wheel->Area);
+        text[0] = '#';
+        for (int i = 0; i < 6; i++)
+            text[i + 1] = L"0123456789ABCDEF"[(color >> (20 - i * 4)) & 15];
+        text[7] = 0;
+        m_Painter.Text(text, MakeBox(left + S(148), top + S(20.5f), m_Width - S(14), top + S(38.7f)), Font(13, 600),
+                       Align::Left, Hot(Part::Code, 0) ? m_Palette.Accent : m_Palette.Ink);
+        for (int i = 0; i < 3; i++)
+        {
+            static const wchar_t *const Names[] = { L"R %d", L"G %d", L"B %d" };
+            Format(text, 64, Names[i], NULL, (int)(color >> (16 - i * 8)) & 255, 0);
+            m_Painter.Text(text, MakeBox(left + S(148), top + S(44.7f + i * 24.2f), m_Width - S(14),
+                                         top + S(62.9f + i * 24.2f)), Font(13), Align::Left, m_Palette.Muted);
+        }
     }
     for (int i = 0; i < 4; i++)
-        PaintPreset(*Find(Part::Preset, i));
-    Load(IDS_PIXELS, format, 64);
-    Format(text, 64, format, NULL, Round(m_Settings.Size[slot]), 0);
-    PaintSlider(Find(Part::SizeSlider, 0)->Area, IDS_SIZE, text, SizeToPart(m_Settings.Size[slot]));
-    slot = GroupOf(CurrentTool()) == Tool::Fill || CurrentTool() == Tool::Text ? Slot() : slot;
-    Load(IDS_PERCENT, format, 64);
-    Format(text, 64, format, NULL, m_Settings.Opacity[slot], 0);
-    PaintSlider(Find(Part::OpacitySlider, 0)->Area, IDS_OPACITY, text, m_Settings.Opacity[slot] / 100.0f);
+    {
+        const Control *preset = Find(Part::Preset, i);
+        if (preset)
+            PaintPreset(*preset);
+    }
+    if (size)
+    {
+        Load(IDS_PIXELS, format, 64);
+        Format(text, 64, format, NULL, Round(m_Settings.Size[slot]), 0);
+        PaintSlider(size->Area, IDS_SIZE, text, SizeToPart(m_Settings.Size[slot]));
+    }
+    if (opacity)
+    {
+        Load(IDS_PERCENT, format, 64);
+        Format(text, 64, format, NULL, m_Settings.Opacity[slot], 0);
+        PaintSlider(opacity->Area, IDS_OPACITY, text, m_Settings.Opacity[slot] / 100.0f);
+    }
 
-    m_Painter.Fill(MakeBox(left, S(426), left + S(242), S(426) + Max(1, S(1))), m_Palette.Divider);
+    if (m_LayersTop > m_PanelBox.Top)
+        m_Painter.Fill(MakeBox(left, m_LayersTop, left + S(242), m_LayersTop + Max(1, S(1))), m_Palette.Divider);
     Load(IDS_LAYERS, text, 64);
-    m_Painter.Text(text, MakeBox(left, S(431), left + S(150), S(475)), Font(15, 600), Align::Left, m_Palette.Ink);
+    m_Painter.Text(text, MakeBox(left, m_LayersTop + S(5), left + S(150), m_LayersTop + S(49)), Font(15, 600),
+                   Align::Left, m_Palette.Ink);
     PaintButton(*Find(Part::AddLayer, 0), Icon::Add, false, Doc() && Doc()->LayerCount() < MaxLayers);
     PaintButton(*Find(Part::DeleteLayer, 0), Icon::Delete, false, Doc() && Doc()->LayerCount() > 1);
     if (!Doc())

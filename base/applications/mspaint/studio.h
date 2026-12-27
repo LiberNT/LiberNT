@@ -312,6 +312,8 @@ private:
     int Slot() const;
     int SlotOf(Tool tool) const;
     bool HasSize(Tool tool) const;
+    bool HasColor(Tool tool) const;
+    bool HasOpacity(Tool tool) const;
     void Load(int id, wchar_t *out, int size) const { m_Device->Text(id, out, size); }
 
     void Layout();
@@ -410,7 +412,7 @@ private:
 
     List<Control> m_Controls;
     Box m_CanvasBox, m_PanelBox, m_ToolBox, m_RowsBox, m_TabsBox;
-    int m_RowScroll;
+    int m_RowScroll, m_LayersTop;
     Control m_Hot, m_Press;
     int m_Focus;
     int m_Notice;

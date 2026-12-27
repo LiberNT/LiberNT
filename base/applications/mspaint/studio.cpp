@@ -119,8 +119,8 @@ bool ValidSettings(const Settings *s)
 
 Studio::Studio(Device *device) :
     m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
-    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_Focus(-1), m_Notice(0), m_WheelImage(NULL),
-    m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
+    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_Focus(-1), m_Notice(0),
+    m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
     m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
     m_CloneAligned(false), m_CloneX(0), m_CloneY(0), m_PlaceX(-1), m_PlaceY(-1), m_Transforming(false),
@@ -168,6 +168,17 @@ bool Studio::HasSize(Tool tool) const
 {
     return tool == Tool::Brush || tool == Tool::Pencil || tool == Tool::Nib || tool == Tool::Eraser ||
            tool == Tool::Shapes || tool == Tool::Clone || GroupOf(tool) == Tool::Blur;
+}
+
+bool Studio::HasColor(Tool tool) const
+{
+    return tool == Tool::Brush || tool == Tool::Pencil || tool == Tool::Nib || tool == Tool::Pick ||
+           tool == Tool::Shapes || tool == Tool::Text || GroupOf(tool) == Tool::Fill;
+}
+
+bool Studio::HasOpacity(Tool tool) const
+{
+    return HasSize(tool) || tool == Tool::Text || GroupOf(tool) == Tool::Fill;
 }
 
 void Studio::Resize(int width, int height, float scale)
@@ -491,14 +502,12 @@ void Studio::DragSlider(float x)
 {
     const Box &box = Find(m_Drag == Drag::Size ? Part::SizeSlider : Part::OpacitySlider, 0)->Area;
     float part = Clamp((x - box.Left) / box.Width(), 0.0f, 1.0f);
-    int slot = HasSize(CurrentTool()) ? Slot() : m_Settings.Preset;
+    int slot = Slot();
 
     if (m_Drag == Drag::Size)
         m_Settings.Size[slot] = floorf(1 + 499 * powf(part, 2.7f) + 0.5f);
     else
     {
-        if (GroupOf(CurrentTool()) == Tool::Fill || CurrentTool() == Tool::Text)
-            slot = Slot();
         m_Settings.Opacity[slot] = Max(1, Round(part * 100));
         if (m_Typing)
             DrawTyped();
@@ -854,7 +863,7 @@ void Studio::Wheel(float x, float y, float notches, int modifiers, bool sideways
     {
         Drag drag = m_Drag;
         const Settings &s = m_Settings;
-        int slot = HasSize(CurrentTool()) ? Slot() : s.Preset;
+        int slot = Slot();
         m_Drag = control.Id == Part::SizeSlider ? Drag::Size : Drag::Opacity;
         float part = m_Drag == Drag::Size ? powf((s.Size[slot] - 1) / 499, 1 / 2.7f) : s.Opacity[slot] / 100.0f;
         DragSlider(control.Area.Left + (part + notches * 0.02f) * control.Area.Width());

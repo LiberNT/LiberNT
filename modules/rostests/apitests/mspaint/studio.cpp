@@ -79,6 +79,7 @@ TestControls(Studio &Window)
         Click(Window, Part::Tool, i);
         ok_int((int)Window.CurrentTool(), i);
     }
+    Window.SetTool(Tool::Brush);
     Click(Window, Part::Preset, 2);
     ok_int((int)Window.CurrentTool(), (int)Tool::Brush);
     ok_int(Window.Options().Preset, 2);
@@ -495,6 +496,41 @@ TestPaint(Studio &Window)
 }
 
 static void
+TestToolPanel(Studio &Window)
+{
+    static const struct { Tool Which; bool Color, Brushes, Size, Opacity; int Layers; } Panels[] =
+    {
+        { Tool::Move, false, false, false, false, 51 }, { Tool::SelectRect, false, false, false, false, 51 },
+        { Tool::Crop, false, false, false, false, 51 }, { Tool::Wand, false, false, false, false, 51 },
+        { Tool::Ruler, false, false, false, false, 51 }, { Tool::Zoom, false, false, false, false, 51 },
+        { Tool::Pick, true, false, false, false, 211 }, { Tool::Fill, true, false, false, true, 255 },
+        { Tool::Gradient, true, false, false, true, 255 }, { Tool::Text, true, false, false, true, 255 },
+        { Tool::Pencil, true, false, true, true, 299 }, { Tool::Nib, true, false, true, true, 299 },
+        { Tool::Shapes, true, false, true, true, 299 }, { Tool::Eraser, false, false, true, true, 153 },
+        { Tool::Clone, false, false, true, true, 153 }, { Tool::Blur, false, false, true, true, 153 },
+        { Tool::Sponge, false, false, true, true, 153 }, { Tool::Brush, true, true, true, true, 431 },
+    };
+
+    for (int i = 0; i < (int)_countof(Panels); i++)
+    {
+        const Control *Add;
+        Window.SetTool(Panels[i].Which);
+        Add = Window.Find(Part::AddLayer, 0);
+        ok((Window.Find(Part::Wheel, 0) != NULL) == Panels[i].Color &&
+           (Window.Find(Part::Code, 0) != NULL) == Panels[i].Color, "Tool %d: wrong colours\n", (int)Panels[i].Which);
+        ok((Window.Find(Part::Preset, 3) != NULL) == Panels[i].Brushes, "Tool %d: wrong brushes\n",
+           (int)Panels[i].Which);
+        ok((Window.Find(Part::SizeSlider, 0) != NULL) == Panels[i].Size, "Tool %d: wrong size\n",
+           (int)Panels[i].Which);
+        ok((Window.Find(Part::OpacitySlider, 0) != NULL) == Panels[i].Opacity, "Tool %d: wrong opacity\n",
+           (int)Panels[i].Which);
+        ok(Add && Add->Area.Top == Panels[i].Layers, "Tool %d: the layers start at %d\n", (int)Panels[i].Which,
+           Add ? Add->Area.Top : -1);
+        ok(Window.Find(Part::LayerRow, 0) != NULL, "Tool %d: no layer\n", (int)Panels[i].Which);
+    }
+}
+
+static void
 TestFocus(Studio &Window)
 {
     int Count = Window.Doc()->LayerCount();
@@ -527,6 +563,7 @@ START_TEST(studio)
     TestMoreTools(Window);
     TestTransform(Window);
     TestEffects(Window);
+    TestToolPanel(Window);
     TestFocus(Window);
     TestPaint(Window);
     TestStudioLowMemory();
