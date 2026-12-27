@@ -95,15 +95,18 @@ public:
     SRWLOCK context_lock = SRWLOCK_INIT;
     SRWLOCK submit_lock = SRWLOCK_INIT;
     HANDLE contexts[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
+    UINT context_nodes[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
     UINT context_count = 0;
+    UINT clock_node = 0;
 
     explicit Native12CommandQueue(Native12Device *owner);
     static HRESULT Create(Native12Device *device, const D3D12_COMMAND_QUEUE_DESC *input, Native12CommandQueue **out);
     ~Native12CommandQueue();
     HRESULT Initialize(const D3D12_COMMAND_QUEUE_DESC *input);
-    void AddContext(HANDLE context);
+    void AddContext(HANDLE context, UINT node);
     void RemoveContext(HANDLE context);
     UINT WaitContexts(HANDLE *out);
+    HRESULT QueryClock(DXGK_GPUCLOCKDATA *clock);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     void STDMETHODCALLTYPE UpdateTileMappings(ID3D12Resource *resource, UINT region_count,
             const D3D12_TILED_RESOURCE_COORDINATE *region_start_coordinates,
