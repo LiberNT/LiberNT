@@ -80,6 +80,7 @@ list(APPEND SOURCE
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
     DialogShellFont.c
+    DialogOwnerDestroyed.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
