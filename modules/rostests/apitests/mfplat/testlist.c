@@ -2,12 +2,14 @@
 #include <apitest.h>
 
 extern void func_AacEncoder(void);
+extern void func_D3D12Surface(void);
 extern void func_DxgiSurfaceLength(void);
 extern void func_MediaBufferWrapper(void);
 
 const struct test winetest_testlist[] =
 {
     { "AacEncoder", func_AacEncoder },
+    { "D3D12Surface", func_D3D12Surface },
     { "DxgiSurfaceLength", func_DxgiSurfaceLength },
     { "MediaBufferWrapper", func_MediaBufferWrapper },
     { 0, 0 }
