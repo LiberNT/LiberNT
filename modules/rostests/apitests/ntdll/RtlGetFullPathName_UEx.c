@@ -87,39 +87,43 @@ CheckLargeSize(
 static
 VOID
 CheckLongestPath(
+    _In_ PCWSTR Prefix,
+    _In_ PCWSTR Directory,
     _In_ ULONG FullBytes,
     _In_ NTSTATUS ExpectedStatus)
 {
-    WCHAR Directory[MAX_PATH];
+    static const ULONG Sizes[] = { 0, 2, 20, 22, 24, 0xFFFA, 0xFFFC, 0xFFFE, LARGE_BUFFER_SIZE };
+    const ULONG PrefixChars = (ULONG)wcslen(Prefix);
+    const ULONG DirectoryChars = (ULONG)wcslen(Directory);
+    const ULONG NameChars = FullBytes / sizeof(WCHAR) - DirectoryChars;
     PWSTR FileName, Buffer;
-    ULONG DirectoryChars, NameChars, Index, Bytes;
+    ULONG Index, Bytes, ExpectedBytes;
     NTSTATUS Status;
 
-    DirectoryChars = GetCurrentDirectoryW(_countof(Directory), Directory);
-    if (DirectoryChars == 0 || DirectoryChars >= _countof(Directory))
-    {
-        skip("No usable current directory\n");
-        return;
-    }
-    if (Directory[DirectoryChars - 1] != L'\\') DirectoryChars++;
-    NameChars = FullBytes / sizeof(WCHAR) - DirectoryChars;
-
-    FileName = RtlAllocateHeap(RtlGetProcessHeap(), 0, (NameChars + 1) * sizeof(WCHAR));
+    FileName = RtlAllocateHeap(RtlGetProcessHeap(), 0, (PrefixChars + NameChars + 1) * sizeof(WCHAR));
     Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, LARGE_BUFFER_SIZE);
     if (FileName && Buffer)
     {
-        for (Index = 0; Index < NameChars; Index++) FileName[Index] = L'a';
-        FileName[NameChars] = UNICODE_NULL;
+        RtlCopyMemory(FileName, Prefix, PrefixChars * sizeof(WCHAR));
+        for (Index = 0; Index < NameChars; Index++) FileName[PrefixChars + Index] = L'a';
+        FileName[PrefixChars + NameChars] = UNICODE_NULL;
 
-        Bytes = 0xDEADBEEF;
-        Status = RtlGetFullPathName_UEx(FileName, 0, NULL, NULL, &Bytes);
-        ok(Status == ExpectedStatus, "0x%lx: status 0x%lx, expected 0x%lx\n", FullBytes, Status, ExpectedStatus);
-        ok(Bytes == (NT_SUCCESS(ExpectedStatus) ? FullBytes + sizeof(UNICODE_NULL) : 0), "0x%lx: needs 0x%lx bytes\n", FullBytes, Bytes);
+        for (Index = 0; Index < _countof(Sizes); Index++)
+        {
+            ExpectedBytes = 0;
+            if (NT_SUCCESS(ExpectedStatus))
+            {
+                ExpectedBytes = FullBytes;
+                if (Sizes[Index] <= FullBytes) ExpectedBytes += sizeof(UNICODE_NULL);
+            }
 
-        Bytes = 0xDEADBEEF;
-        Status = RtlGetFullPathName_UEx(FileName, LARGE_BUFFER_SIZE, Buffer, NULL, &Bytes);
-        ok(Status == ExpectedStatus, "0x%lx: status 0x%lx, expected 0x%lx\n", FullBytes, Status, ExpectedStatus);
-        ok(Bytes == (NT_SUCCESS(ExpectedStatus) ? FullBytes : 0), "0x%lx: returned 0x%lx bytes\n", FullBytes, Bytes);
+            Bytes = 0xDEADBEEF;
+            Status = RtlGetFullPathName_UEx(FileName, Sizes[Index], Buffer, NULL, &Bytes);
+            ok(Status == ExpectedStatus, "'%S' 0x%lx, size 0x%lx: status 0x%lx, expected 0x%lx\n",
+               Prefix, FullBytes, Sizes[Index], Status, ExpectedStatus);
+            ok(Bytes == ExpectedBytes, "'%S' 0x%lx, size 0x%lx: 0x%lx bytes, expected 0x%lx\n",
+               Prefix, FullBytes, Sizes[Index], Bytes, ExpectedBytes);
+        }
     }
     else
     {
@@ -130,11 +134,25 @@ CheckLongestPath(
     if (FileName) RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
 }
 
+static
+VOID
+CheckLongestPaths(
+    _In_ PCWSTR Prefix,
+    _In_ PCWSTR Directory)
+{
+    CheckLongestPath(Prefix, Directory, 0xFFFA, STATUS_SUCCESS);
+    CheckLongestPath(Prefix, Directory, 0xFFFC, STATUS_SUCCESS);
+    CheckLongestPath(Prefix, Directory, 0xFFFE, STATUS_OBJECT_NAME_INVALID);
+    CheckLongestPath(Prefix, Directory, 0x10000, STATUS_OBJECT_NAME_INVALID);
+}
+
 START_TEST(RtlGetFullPathName_UEx)
 {
     static const ULONG LargeSizes[] = { 0xFFFE, 0xFFFF, 0x10000, 0x10001, 0x1FFFE, 0x20000 };
     ULONG Index;
-    WCHAR Buffer[MAX_PATH];
+    WCHAR Buffer[MAX_PATH], Directory[MAX_PATH];
+    WCHAR Variable[] = L"=Q:", Drive[] = L"Q:";
+    ULONG Length;
     PWSTR Part = UNTOUCHED_PART;
     ULONG Bytes = 0xDEADBEEF;
     NTSTATUS Status;
@@ -168,7 +186,23 @@ START_TEST(RtlGetFullPathName_UEx)
         CheckLargeSize(L"CON", LargeSizes[Index], L"\\\\.\\CON");
     }
 
-    CheckLongestPath(0xFFFC, STATUS_SUCCESS);
-    CheckLongestPath(0xFFFE, STATUS_OBJECT_NAME_INVALID);
-    CheckLongestPath(0x10000, STATUS_OBJECT_NAME_INVALID);
+    Length = GetCurrentDirectoryW(_countof(Directory) - 1, Directory);
+    if (Length != 0 && Length < _countof(Directory) - 1)
+    {
+        if (Directory[Length - 1] != L'\\') wcscat(Directory, L"\\");
+        CheckLongestPaths(L"", Directory);
+
+        if (Directory[0] == L'Q')
+        {
+            Variable[1] = L'P';
+            Drive[0] = L'P';
+        }
+        ok(SetEnvironmentVariableW(Variable, L"C:\\Windows"), "Error %lu\n", GetLastError());
+        CheckLongestPaths(Drive, L"C:\\Windows\\");
+        SetEnvironmentVariableW(Variable, NULL);
+    }
+    else
+    {
+        skip("No usable current directory\n");
+    }
 }

@@ -962,7 +962,7 @@ RtlGetFullPathName_Ustr(
                         break;
 
                     case STATUS_BUFFER_TOO_SMALL:
-                        reqsize = EnvVarValue.Length + SourceLength + sizeof(UNICODE_NULL);
+                        reqsize = EnvVarValue.Length + sizeof(WCHAR) + SourceLength + sizeof(UNICODE_NULL);
                         goto Quit;
 
                     default:
@@ -1044,7 +1044,6 @@ RtlGetFullPathName_Ustr(
     {
         /* Not enough space, return needed size (including terminating '\0') */
         reqsize += SourceLength + sizeof(WCHAR);
-        if (reqsize > UNICODE_STRING_MAX_BYTES) reqsize = 0;
         goto Quit;
     }
 
@@ -1097,6 +1096,7 @@ Quit:
     /* Release PEB lock */
     RtlReleasePebLock();
 
+    if (reqsize > UNICODE_STRING_MAX_BYTES) return 0;
     return reqsize;
 }
 
