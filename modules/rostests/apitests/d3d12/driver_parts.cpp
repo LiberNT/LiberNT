@@ -26,7 +26,9 @@ static D3D12DDI_DEVICE_FUNCS_CORE_0109 Real;
 static SIZE_T Extra;
 static bool HasReserved;
 static void *DevicePart, *HeapPart, *ResourcePart, *ResourceRuntime, *QueuePart, *ListPart;
-static UINT Created;
+static UINT Created, Asked;
+static D3D12DDI_TEXTURE_LAYOUT Chosen, Used;
+static UINT Purposes[4];
 
 static D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY
 SizeHeapAndResource(D3D12DDI_HDEVICE Device, CONST D3D12DDIARG_CREATEHEAP_0001 *Heap,
@@ -49,7 +51,19 @@ CreateHeapAndResource(D3D12DDI_HDEVICE Device, CONST D3D12DDIARG_CREATEHEAP_0001
     ResourcePart = Resource.pDrvPrivate;
     ResourceRuntime = Runtime.handle;
     Created++;
+    Used = ResourceArgs ? ResourceArgs->Layout : D3D12DDI_TL_UNDEFINED;
     return Real.pfnCreateHeapAndResource(Device, HeapArgs, Heap, Runtime, ResourceArgs, Clear, Session, Resource);
+}
+
+static void APIENTRY
+CheckAllocation(D3D12DDI_HDEVICE Device, CONST D3D12DDIARG_CREATERESOURCE_0109 *Args,
+                D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 Alignment, UINT Mask,
+                D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info)
+{
+    Real.pfnCheckResourceAllocationInfo(Device, Args, Flags, Alignment, Mask, Info);
+    if (Asked < ARRAYSIZE(Purposes)) Purposes[Asked] = Flags;
+    Asked++;
+    Chosen = Info->Layout;
 }
 
 static SIZE_T APIENTRY SizeQueue(D3D12DDI_HDEVICE Device, CONST D3D12DDIARG_CREATECOMMANDQUEUE_0050 *Args)
@@ -83,17 +97,19 @@ static HRESULT APIENTRY FillTable(D3D12DDI_HADAPTER Adapter, D3D12DDI_TABLE_TYPE
     D3D12DDI_DEVICE_FUNCS_CORE_0109 *Core = static_cast<D3D12DDI_DEVICE_FUNCS_CORE_0109 *>(Table);
 
     if (FAILED(hr) || Type != D3D12DDI_TABLE_TYPE_DEVICE_CORE
-        || Size < RTL_SIZEOF_THROUGH_FIELD(D3D12DDI_DEVICE_FUNCS_CORE_0109, pfnCreateHeapAndResource)
+        || Size < RTL_SIZEOF_THROUGH_FIELD(D3D12DDI_DEVICE_FUNCS_CORE_0109, pfnCheckResourceAllocationInfo)
         || Core->pfnCreateHeapAndResource == CreateHeapAndResource)
         return hr;
     Real.pfnCalcPrivateHeapAndResourceSizes = Core->pfnCalcPrivateHeapAndResourceSizes;
     Real.pfnCreateHeapAndResource = Core->pfnCreateHeapAndResource;
+    Real.pfnCheckResourceAllocationInfo = Core->pfnCheckResourceAllocationInfo;
     Real.pfnCalcPrivateCommandQueueSize = Core->pfnCalcPrivateCommandQueueSize;
     Real.pfnCreateCommandQueue = Core->pfnCreateCommandQueue;
     Real.pfnCalcPrivateCommandListSize = Core->pfnCalcPrivateCommandListSize;
     Real.pfnCreateCommandList = Core->pfnCreateCommandList;
     Core->pfnCalcPrivateHeapAndResourceSizes = SizeHeapAndResource;
     Core->pfnCreateHeapAndResource = CreateHeapAndResource;
+    Core->pfnCheckResourceAllocationInfo = CheckAllocation;
     Core->pfnCalcPrivateCommandQueueSize = SizeQueue;
     Core->pfnCreateCommandQueue = CreateQueue;
     Core->pfnCalcPrivateCommandListSize = SizeList;
@@ -283,6 +299,120 @@ static void TestResources(ID3D12Device *Device)
     }
 }
 
+/* The driver picks the layout of a texture, and the creation repeats its choice */
+static void TestLayouts(ID3D12Device *Device)
+{
+    static const D3D12_RESOURCE_FLAGS Flags[] = { D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS };
+    static const UINT Sizes[] = { 1, 256 };
+
+    for (UINT i = 0; i < 2 * ARRAYSIZE(Sizes) * ARRAYSIZE(Flags); i++)
+    {
+        const bool Reserved = i % 2;
+        D3D12_HEAP_PROPERTIES Properties = {};
+        D3D12_RESOURCE_DESC Desc = {};
+        ID3D12Resource *Resource = NULL;
+        HRESULT hr;
+
+        Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        Desc.Width = Desc.Height = Sizes[i / 2 % 2];
+        Desc.DepthOrArraySize = Desc.MipLevels = 1;
+        Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        Desc.SampleDesc.Count = 1;
+        Desc.Layout = Reserved ? D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE : D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        Desc.Flags = Flags[i / 4];
+        Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        Created = Asked = 0;
+        if (Reserved)
+            hr = Device->CreateReservedResource(&Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+                                                reinterpret_cast<void **>(&Resource));
+        else
+            hr = Device->CreateCommittedResource(&Properties, D3D12_HEAP_FLAG_NONE, &Desc, D3D12_RESOURCE_STATE_COMMON,
+                                                 NULL, __uuidof(ID3D12Resource), reinterpret_cast<void **>(&Resource));
+        ok(Asked == 1, "texture %u: the driver was asked %u times for the layout\n", i, Asked);
+        if (!Reserved || HasReserved)
+            ok(hr == S_OK && Created == 1, "texture %u: creation returned %#lx after %u driver calls\n", i, hr, Created);
+        if (Asked && Created)
+            ok(Used == Chosen, "texture %u: created with layout %#x, the driver chose %#x\n", i, Used, Chosen);
+        if (Resource) Resource->Release();
+    }
+}
+
+/* The driver is told what the resource is for, and when the answer may not depend on it */
+static void TestPurposes(ID3D12Device *Device)
+{
+    static const struct
+    {
+        D3D12_RESOURCE_FLAGS Flags;
+        DXGI_FORMAT Format;
+        UINT Purpose;
+    } Cases[] =
+    {
+        { D3D12_RESOURCE_FLAG_NONE, DXGI_FORMAT_R8G8B8A8_UNORM, 1 },
+        { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, DXGI_FORMAT_R8G8B8A8_UNORM, 3 },
+        { D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, DXGI_FORMAT_R8G8B8A8_UNORM, 1 },
+        { D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, DXGI_FORMAT_D32_FLOAT, 1 },
+        { D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, DXGI_FORMAT_D32_FLOAT, 0 },
+        { D3D12_RESOURCE_FLAG_NONE, DXGI_FORMAT_UNKNOWN, 11 },
+    };
+    static const char *const Kinds[] = { "committed", "placed", "reserved", "size" };
+
+    for (UINT i = 0; i < ARRAYSIZE(Cases) * ARRAYSIZE(Kinds); i++)
+    {
+        const UINT Kind = i % ARRAYSIZE(Kinds), Case = i / ARRAYSIZE(Kinds), Purpose = Cases[Case].Purpose;
+        const bool Buffer = Cases[Case].Format == DXGI_FORMAT_UNKNOWN;
+        const UINT Expected[4][2] = { { Purpose }, { Purpose | 8, Purpose }, { Purpose | 8 }, { Purpose | 8 } };
+        const UINT Count = Kind == 1 && !Buffer ? 2 : 1;
+        D3D12_HEAP_PROPERTIES Properties = {};
+        D3D12_RESOURCE_DESC Desc = {};
+        D3D12_HEAP_DESC HeapDesc = {};
+        ID3D12Resource *Resource = NULL;
+        ID3D12Heap *Heap = NULL;
+
+        Desc.Dimension = Buffer ? D3D12_RESOURCE_DIMENSION_BUFFER : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        Desc.Width = Buffer ? D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT : 256;
+        Desc.Height = Buffer ? 1 : 256;
+        Desc.DepthOrArraySize = Desc.MipLevels = 1;
+        Desc.Format = Cases[Case].Format;
+        Desc.SampleDesc.Count = 1;
+        Desc.Flags = Cases[Case].Flags;
+        Desc.Layout = Buffer ? D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+            : Kind == 2 ? D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE : D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        if (Kind == 1)
+        {
+            HRESULT hr;
+
+            HeapDesc.Properties = Properties;
+            HeapDesc.SizeInBytes = OWN_REGION;
+            HeapDesc.Flags = Buffer ? D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS
+                : Case >= 2 ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+            hr = Device->CreateHeap(&HeapDesc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&Heap));
+            ok(hr == S_OK, "case %u: CreateHeap returned %#lx\n", Case, hr);
+            if (hr != S_OK)
+                continue;
+        }
+        Asked = 0;
+        memset(Purposes, 0xff, sizeof(Purposes));
+        if (Kind == 0)
+            Device->CreateCommittedResource(&Properties, D3D12_HEAP_FLAG_NONE, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+                                            __uuidof(ID3D12Resource), reinterpret_cast<void **>(&Resource));
+        else if (Kind == 1)
+            Device->CreatePlacedResource(Heap, 0, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+                                         reinterpret_cast<void **>(&Resource));
+        else if (Kind == 2)
+            Device->CreateReservedResource(&Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+                                           reinterpret_cast<void **>(&Resource));
+        else
+            Device->GetResourceAllocationInfo(0, 1, &Desc);
+        ok(Asked == Count, "%s, case %u: the driver was asked %u times, not %u\n", Kinds[Kind], Case, Asked, Count);
+        for (UINT j = 0; j < Count; j++)
+            ok(Purposes[j] == Expected[Kind][j], "%s, case %u: question %u had flags %#x, not %#x\n", Kinds[Kind], Case,
+               j, Purposes[j], Expected[Kind][j]);
+        if (Resource) Resource->Release();
+        if (Heap) Heap->Release();
+    }
+}
+
 static void TestCommands(ID3D12Device *Device)
 {
     static const D3D12_COMMAND_LIST_TYPE Types[] =
@@ -371,6 +501,9 @@ START_TEST(driver_parts)
     if (Real.pfnCreateHeapAndResource)
     {
         TestResources(Device);
+        Extra = 0;
+        TestLayouts(Device);
+        TestPurposes(Device);
         TestCommands(Device);
     }
     Extra = 0;

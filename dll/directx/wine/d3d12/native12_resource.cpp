@@ -213,6 +213,22 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
             desc->Dimension, initial_state);
 }
 
+static void Native12AskAllocation(Native12Device *device, const D3D12_RESOURCE_DESC *desc,
+        const D3D12DDIARG_CREATERESOURCE_0109 *args, bool deterministic, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *info)
+{
+    const bool buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+    UINT flags = D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE;
+
+    if (buffer || !(desc->Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
+        flags |= D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_SHADER_RESOURCE;
+    if (buffer || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
+        flags |= D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_UNORDERED_ACCESS;
+    if (buffer || deterministic) flags |= D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_DETERMINISTIC;
+    ZeroMemory(info, sizeof(*info));
+    device->functions.pfnCheckResourceAllocationInfo(device->driver_device, args,
+            static_cast<D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS>(flags), static_cast<UINT32>(desc->Alignment), 1, info);
+}
+
 static void Native12ApplyCreationLayout(const Native12CreationLayout *layout, D3D12DDIARG_CREATERESOURCE_0109 *args)
 {
     if (!layout) return;
@@ -319,11 +335,8 @@ HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP
     if (mip_region)
         memcpy(&resource_args.SamplerFeedbackMipRegion, mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
 
-    UINT optimization = D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE;
-    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation = {};
-    device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
-            static_cast<D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS>(optimization), static_cast<UINT32>(desc.Alignment),
-            1, &allocation);
+    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation;
+    Native12AskAllocation(device, &desc, &resource_args, false, &allocation);
     if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0)
     {
         WARN("The driver rejected a %u x %u resource of format %#x.\n", static_cast<UINT>(desc.Width),
@@ -734,15 +747,25 @@ D3D12_HEAP_DESC *STDMETHODCALLTYPE Native12Heap::GetDesc(D3D12_HEAP_DESC *out)
     return out;
 }
 
-void Native12ResourcePlan::Reserved(Native12Device *device, const D3D12_RESOURCE_DESC *input,
+HRESULT Native12ResourcePlan::Reserved(Native12Device *device, const D3D12_RESOURCE_DESC *input,
         D3D12_RESOURCE_STATES initial_state, const Native12CreationLayout *layout)
 {
     Describe(input);
     heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(layout, &resource_args);
+    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation;
+    Native12AskAllocation(device, &desc, &resource_args, true, &allocation);
+    if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0)
+    {
+        WARN("The driver rejected a reserved %u x %u resource of format %#x.\n", static_cast<UINT>(desc.Width),
+                desc.Height, desc.Format);
+        return E_INVALIDARG;
+    }
+    resource_args.Layout = allocation.Layout;
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 session = {};
     sizes = device->functions.pfnCalcPrivateHeapAndResourceSizes(device->driver_device, NULL, &resource_args, session);
+    return S_OK;
 }
 
 HRESULT Native12Resource::InitializeReserved(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value)
@@ -793,12 +816,13 @@ HRESULT Native12ResourcePlan::Placed(Native12Device *device, Native12Heap *paren
     Native12ApplyCreationLayout(layout, &resource_args);
     if (mip_region)
         memcpy(&resource_args.SamplerFeedbackMipRegion, mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
-    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation = {};
-    device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
-            D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, static_cast<UINT32>(desc.Alignment), 1, &allocation);
+    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation;
+    Native12AskAllocation(device, &desc, &resource_args, true, &allocation);
     if (FAILED(placement = d3d12_runtime_check_placement_size(&parent->desc, offset, allocation.ResourceDataSize)))
         return placement;
     heap_size = (allocation.ResourceDataSize + desc.Alignment - 1) & ~(desc.Alignment - 1);
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+        Native12AskAllocation(device, &desc, &resource_args, false, &allocation);
     resource_args.Layout = allocation.Layout;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.hResource = parent->buffer;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.Offset = offset;
@@ -1229,9 +1253,8 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
         }
         Native12ResourceArguments(ddi_build, &desc, D3D12_RESOURCE_STATE_COMMON, &args);
         if (mip_region) memcpy(&args.SamplerFeedbackMipRegion, mip_region, sizeof(args.SamplerFeedbackMipRegion));
-        D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 info = {};
-        functions.pfnCheckResourceAllocationInfo(driver_device, &args, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE,
-                static_cast<UINT32>(desc.Alignment), 1, &info);
+        D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 info;
+        Native12AskAllocation(this, &desc, &args, true, &info);
         if (!info.ResourceDataSize || info.ResourceDataSize == ~(UINT64)0)
         {
             out->SizeInBytes = ~(UINT64)0;
