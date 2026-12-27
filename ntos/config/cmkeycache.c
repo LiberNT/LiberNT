@@ -560,35 +560,25 @@ CmpCleanUpSubKeyInfo(
     Kcb->ExtFlags |= CM_KCB_INVALID_CACHED_INFO;
 }
 
-/* A parent may only reach zero under its own bucket, which a reviving lookup holds; buckets have no order, so it is tried */
 static
-VOID
-CmpDereferenceParentKcb(
-    _In_ PCM_KEY_CONTROL_BLOCK Parent)
-{
-    ULONG ConvKey = Parent->ConvKey;
-
-    if (CmpTestRegistryLockExclusive() || CmpIsKcbLockedExclusive(Parent))
-    {
-        CmpDereferenceKeyControlBlockWithLock(Parent, TRUE);
-        return;
-    }
-
-    if (CmpTryToAcquireKcbLockExclusiveByKey(ConvKey))
-    {
-        CmpDereferenceKeyControlBlockWithLock(Parent, TRUE);
-        CmpReleaseKcbLockByKey(ConvKey);
-        return;
-    }
-
-    CmpDelayDerefKeyControlBlock(Parent);
-}
-
-VOID
-NTAPI
-CmpCleanUpKcbCacheWithLock(
+BOOLEAN
+CmpReleaseKcbReference(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ BOOLEAN LockHeldExclusively)
+{
+    ASSERT_KCB_VALID(Kcb);
+
+    if (InterlockedDecrement((PLONG)&Kcb->RefCount) != 0) return FALSE;
+
+    if (Kcb->Delete || (Kcb->ExtFlags & CM_KCB_NO_DELAY_CLOSE)) return TRUE;
+
+    return !CmpAddToDelayedClose(Kcb, LockHeldExclusively);
+}
+
+static
+PCM_KEY_CONTROL_BLOCK
+CmpDestroyKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb)
 {
     PCM_KEY_CONTROL_BLOCK Parent;
 
@@ -614,7 +604,42 @@ CmpCleanUpKcbCacheWithLock(
 
     CmpFreeKeyControlBlock(Kcb);
 
-    if (Parent != NULL) CmpDereferenceParentKcb(Parent);
+    return Parent;
+}
+
+VOID
+NTAPI
+CmpCleanUpKcbCacheWithLock(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ BOOLEAN LockHeldExclusively)
+{
+    PCM_KEY_CONTROL_BLOCK Parent;
+    BOOLEAN Acquired;
+    ULONG ConvKey;
+
+    Parent = CmpDestroyKcb(Kcb);
+    while (Parent != NULL)
+    {
+        Kcb = Parent;
+        ConvKey = Kcb->ConvKey;
+        Acquired = FALSE;
+
+        /* A parent may only reach zero under its own bucket, which a reviving lookup holds; buckets have no order, so it is tried */
+        if (!CmpTestRegistryLockExclusive() && !CmpIsKcbLockedExclusive(Kcb))
+        {
+            if (!CmpTryToAcquireKcbLockExclusiveByKey(ConvKey))
+            {
+                CmpDelayDerefKeyControlBlock(Kcb);
+                return;
+            }
+
+            Acquired = TRUE;
+        }
+
+        Parent = CmpReleaseKcbReference(Kcb, TRUE) ? CmpDestroyKcb(Kcb) : NULL;
+
+        if (Acquired) CmpReleaseKcbLockByKey(ConvKey);
+    }
 }
 
 VOID
@@ -623,17 +648,8 @@ CmpDereferenceKeyControlBlockWithLock(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ BOOLEAN LockHeldExclusively)
 {
-    ASSERT_KCB_VALID(Kcb);
-
-    if (InterlockedDecrement((PLONG)&Kcb->RefCount) != 0) return;
-
-    if (Kcb->Delete || (Kcb->ExtFlags & CM_KCB_NO_DELAY_CLOSE))
-    {
+    if (CmpReleaseKcbReference(Kcb, LockHeldExclusively))
         CmpCleanUpKcbCacheWithLock(Kcb, LockHeldExclusively);
-        return;
-    }
-
-    CmpAddToDelayedClose(Kcb, LockHeldExclusively);
 }
 
 VOID

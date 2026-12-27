@@ -723,7 +723,7 @@ NTSTATUS
 NTAPI
 CmpAcceptBoot(VOID);
 
-VOID
+BOOLEAN
 NTAPI
 CmpAddToDelayedClose(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
