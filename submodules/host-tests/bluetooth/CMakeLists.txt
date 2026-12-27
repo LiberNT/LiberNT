@@ -31,6 +31,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/scan.h
 host_c_test(NAME bluetooth.radiostate SOURCE t_radiostate.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/scan.h ${CMAKE_CURRENT_BINARY_DIR}/tray_radio.h ${CMAKE_CURRENT_BINARY_DIR}/device_info.h)
 host_c_test(NAME bluetooth.gatt SOURCE t_gatt.c COMPONENT bthmini)
+host_c_test(NAME bluetooth.sdp_one_channel SOURCE t_sdp_one_channel.c COMPONENT bthmini)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/authremove.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/bluetoothapis/main.c
     FUNCTIONS radio_auth_event)

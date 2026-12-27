@@ -302,6 +302,7 @@ typedef struct _BTHMINI_CHANNEL_CALLBACKS
 typedef enum _BTHMINI_CHANNEL_STATE
 {
     BthChannelWaitLink,
+    BthChannelWaitPeer,
     BthChannelWaitConnect,
     BthChannelWaitSecurity,
     BthChannelWaitAccept,
