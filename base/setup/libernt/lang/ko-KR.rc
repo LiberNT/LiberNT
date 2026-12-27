@@ -490,6 +490,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT 업데이트"
     IDS_UPDATE_CHECKSUBTITLE "더 새로운 버전의 LiberNT를 확인합니다."
     IDS_UPDATE_CHECKING "업데이트 확인 중..."
+    IDS_UPDATE_UNKNOWNBUILD "설치된 빌드 번호를 알 수 없어 LiberNT에서 업데이트를 확인할 수 없습니다."
     IDS_UPDATE_UPTODATE "LiberNT가 최신 상태입니다(빌드 %lu)."
     IDS_UPDATE_CHECKFAILED "업데이트를 확인하지 못했습니다(오류 0x%08lx). 네트워크 연결을 확인하고 나중에 다시 시도하세요."
     IDS_UPDATE_TITLE "LiberNT 업데이트 사용 가능"

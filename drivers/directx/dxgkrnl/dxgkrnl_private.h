@@ -1673,6 +1673,14 @@ typedef struct _DXGKRNL_GPUVA_UPDATE_QUEUE
     KEVENT Room;
 } DXGKRNL_GPUVA_UPDATE_QUEUE, *PDXGKRNL_GPUVA_UPDATE_QUEUE;
 
+/* Linked on DXGKRNL_PROCESS->GpuVaPendingUpdateList, all fields protected by GpuVaLock while it is. */
+typedef struct _DXGKRNL_GPUVA_PENDING_UPDATE
+{
+    LIST_ENTRY Link;
+    D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations;
+    UINT NumOperations;
+} DXGKRNL_GPUVA_PENDING_UPDATE, *PDXGKRNL_GPUVA_PENDING_UPDATE;
+
 struct _DXGKRNL_DEVICE
 {
     /* Back-pointer to the owning adapter. */
@@ -2368,6 +2376,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPinList;
+    /* Updates that wait for their fence (DXGKRNL_GPUVA_PENDING_UPDATE). Protected by GpuVaLock. */
+    LIST_ENTRY                  GpuVaPendingUpdateList;
     /* High-water mark for new GPU VA assignments: freed ranges are not
      * reused while untouched space remains, so a stale translation of a
      * freed range can never alias a live mapping. */
@@ -3328,18 +3338,21 @@ DxgkGpuVaFindAllocationMapping(
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
-DxgkGpuVaValidateUpdate(
+DxgkGpuVaTrackUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
+
+VOID
+DxgkGpuVaForgetUpdate(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaApplyUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaMapFencePage(

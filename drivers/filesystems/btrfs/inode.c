@@ -482,6 +482,14 @@ BtrfsGetFcb(
     New->Directory = ((New->InodeItem.Mode & BTRFS_S_IFMT) == BTRFS_S_IFDIR);
     New->Attributes = BtrfsInodeAttributes(&New->InodeItem, Name, &New->ReparseTag);
 
+    Status = BtrfsReadArchive(Vcb, Root, Inode, &New->Attributes);
+    if (!NT_SUCCESS(Status))
+    {
+        New->References = 0;
+        BtrfsFreeFcb(New);
+        return Status;
+    }
+
     if (!New->Directory)
     {
         if (New->InodeItem.Size > MAXLONGLONG - Vcb->SectorSize)

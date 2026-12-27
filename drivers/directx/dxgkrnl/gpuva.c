@@ -468,6 +468,7 @@ GpuVaInitializeRanges(
     _Out_ PDXGKRNL_PROCESS Process)
 {
     InitializeListHead(&Process->GpuVaRangeList);
+    InitializeListHead(&Process->GpuVaPendingUpdateList);
     RtlZeroMemory(&Process->GpuVaRangeTree, sizeof(Process->GpuVaRangeTree));
     RtlZeroMemory(&Process->GpuVaLowestGap, sizeof(Process->GpuVaLowestGap));
     RtlZeroMemory(Process->GpuVaGapTrees, sizeof(Process->GpuVaGapTrees));
@@ -4124,6 +4125,48 @@ DxgkGpuVaCreateProcess(
 }
 
 
+static BOOLEAN
+GpuVaOperationTouches(
+    _In_ CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operation,
+    _In_ D3DGPU_VIRTUAL_ADDRESS Start,
+    _In_ D3DGPU_VIRTUAL_ADDRESS End)
+{
+    D3DGPU_VIRTUAL_ADDRESS Address;
+    ULONGLONG Size;
+
+    if (GpuVaOperationSpan(Operation, &Address, &Size) && Address < End && Start < Address + Size)
+        return TRUE;
+    return Operation->OperationType == D3DDDI_UPDATEGPUVIRTUALADDRESS_COPY &&
+           Operation->Copy.SourceAddress < End && Start < Operation->Copy.SourceAddress + Operation->Copy.SizeInBytes;
+}
+
+/* Operations that wait on a freed address are ignored; the rest of their update still runs. */
+static VOID
+GpuVaDropPendingOperationsLocked(
+    _Inout_ PDXGKRNL_PROCESS Process,
+    _In_ D3DGPU_VIRTUAL_ADDRESS Address,
+    _In_ ULONGLONG Size)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(Size != 0);
+    ASSERT(Address <= MAXULONGLONG - Size);
+    for (Entry = Process->GpuVaPendingUpdateList.Flink; Entry != &Process->GpuVaPendingUpdateList; Entry = Entry->Flink)
+    {
+        PDXGKRNL_GPUVA_PENDING_UPDATE Pending = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PENDING_UPDATE, Link);
+        UINT Kept = 0;
+        UINT Index;
+
+        for (Index = 0; Index < Pending->NumOperations; ++Index)
+        {
+            if (!GpuVaOperationTouches(&Pending->Operations[Index], Address, Address + Size))
+                Pending->Operations[Kept++] = Pending->Operations[Index];
+        }
+        ASSERT(Kept <= Pending->NumOperations);
+        Pending->NumOperations = Kept;
+    }
+}
+
 /*
  * DxgkGpuVaDestroyProcess
  *
@@ -4146,6 +4189,7 @@ DxgkGpuVaDestroyProcess(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Free all GPU VA ranges. */
     ExAcquireFastMutex(&Process->GpuVaLock);
+    ASSERT(IsListEmpty(&Process->GpuVaPendingUpdateList));
     {
         while (!IsListEmpty(&Process->GpuVaRangeList))
         {
@@ -5262,6 +5306,7 @@ DxgkGpuVaFree(
 
     GpuVaExchangeSpan(Process, SpanStart, SpanEnd, &WorkingHead, &PreviousHead);
     GpuVaFreeList(&PreviousHead);
+    GpuVaDropPendingOperationsLocked(Process, BaseAddress, SizeInBytes);
     Process->GpuVaTotalReserved -= SizeInBytes;
     GpuVaClearPteSpan(Process, BaseAddress, SizeInBytes);
     if (MappedBytes != 0)
@@ -5892,6 +5937,7 @@ GpuVaReleaseMapReservations(
                 Process->GpuVaTotalReserved -= min(Range->SizeInBytes, Process->GpuVaTotalReserved);
                 GpuVaFreeRange(Range);
             }
+            GpuVaDropPendingOperationsLocked(Process, Base, Size);
             GpuVaClearPteSpan(Process, Base, Size);
             DxgkGpuVaRecordEvent('F', Base, Size, 0);
         }
@@ -6225,10 +6271,11 @@ static NTSTATUS
 DxgkpGpuVaUpdateWorker(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations,
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending,
     _In_ BOOLEAN Commit)
 {
+    CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations;
+    UINT NumOperations;
     LIST_ENTRY WorkingHead;
     LIST_ENTRY PreviousHead;
     D3DGPU_VIRTUAL_ADDRESS ExpectedReservationBase = 0;
@@ -6243,13 +6290,26 @@ DxgkpGpuVaUpdateWorker(
 
     PAGED_CODE();
 
-    if (Adapter == NULL || Process == NULL || Process->Adapter != Adapter || Operations == NULL || NumOperations == 0)
+    ASSERT(Pending != NULL);
+    ASSERT(Pending->Operations != NULL);
+    if (Adapter == NULL || Process == NULL || Process->Adapter != Adapter)
         return STATUS_INVALID_PARAMETER;
     if (Commit && !DxgkGpuVaCpuUpdatable(Adapter))
         return STATUS_NOT_SUPPORTED;
     ExAcquireFastMutex(&Process->GpuVaLock);
+    Operations = Pending->Operations;
+    NumOperations = Pending->NumOperations;
+    ASSERT(IsListEmpty(&Pending->Link) == !Commit);
+    ASSERT(Commit || NumOperations != 0);
     if (Commit)
     {
+        RemoveEntryList(&Pending->Link);
+        InitializeListHead(&Pending->Link);
+        if (NumOperations == 0)
+        {
+            ExReleaseFastMutex(&Process->GpuVaLock);
+            return STATUS_SUCCESS;
+        }
         Status = GpuVaEnsureRootPageTable(Process);
         if (!NT_SUCCESS(Status))
         {
@@ -6430,18 +6490,36 @@ ValidationDone:
         }
     }
     GpuVaFreeList(&WorkingHead);
+    if (!Commit && NT_SUCCESS(Status))
+        InsertTailList(&Process->GpuVaPendingUpdateList, &Pending->Link);
     ExReleaseFastMutex(&Process->GpuVaLock);
     return Status;
 }
 
 NTSTATUS
-DxgkGpuVaValidateUpdate(
+DxgkGpuVaTrackUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations)
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
 {
-    return DxgkpGpuVaUpdateWorker(Adapter, Process, Operations, NumOperations, FALSE);
+    return DxgkpGpuVaUpdateWorker(Adapter, Process, Pending, FALSE);
+}
+
+VOID
+DxgkGpuVaForgetUpdate(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
+{
+    PAGED_CODE();
+    ASSERT(Process != NULL);
+    ASSERT(Pending != NULL);
+    ExAcquireFastMutex(&Process->GpuVaLock);
+    if (!IsListEmpty(&Pending->Link))
+    {
+        RemoveEntryList(&Pending->Link);
+        InitializeListHead(&Pending->Link);
+    }
+    ExReleaseFastMutex(&Process->GpuVaLock);
 }
 
 /*
@@ -6455,10 +6533,9 @@ NTSTATUS
 DxgkGpuVaApplyUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations)
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending)
 {
-    return DxgkpGpuVaUpdateWorker(Adapter, Process, Operations, NumOperations, TRUE);
+    return DxgkpGpuVaUpdateWorker(Adapter, Process, Pending, TRUE);
 }
 
 

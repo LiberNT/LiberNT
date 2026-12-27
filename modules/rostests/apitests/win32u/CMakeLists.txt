@@ -3,6 +3,8 @@ add_definitions(-D_DLL -D__USE_CRTIMP)
 include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include ../gditools)
 
 list(APPEND SOURCE
+    ntgdi/DibSectionFormats.c
+    ntgdi/GetDIBitsCoreTable.c
     ntgdi/NtGdiArcInternal.c
     ntgdi/NtGdiBitBlt.c
     ntgdi/NtGdiCombineRgn.c
@@ -14,6 +16,7 @@ list(APPEND SOURCE
     ntgdi/NtGdiDoPalette.c
     ntgdi/NtGdiEngCreatePalette.c
     ntgdi/NtGdiExcludeClipRect.c
+    ntgdi/NtGdiExtCreateRegion.c
     ntgdi/NtGdiExtSelectClipRgn.c
     ntgdi/NtGdiExtTextOutW.c
     #ntgdi/NtGdiFlushUserBatch.c
@@ -36,6 +39,7 @@ list(APPEND SOURCE
     ntgdi/NtGdiSetDIBitsToDeviceInternal.c
     ntgdi/NtGdiSetPixel.c
     ntgdi/NtGdiTransformPoints.c
+    ntgdi/SetDIBitsFormats.c
 
 #    ntuser/NtUserCallHwnd.c
 #    ntuser/NtUserCallHwndLock.c
@@ -44,6 +48,12 @@ list(APPEND SOURCE
 #    ntuser/NtUserCallHwndParamLock.c
 #    ntuser/NtUserCallNoParam.c
 #    ntuser/NtUserCallOneParam.c
+    ntuser/ClassWindowBytes.c
+    ntuser/DesktopWindowCalls.c
+    ntuser/MenuWindowCalls.c
+    ntuser/MenuWindowInfoEarly.c
+    ntuser/MenuWindowProcChange.c
+    ntuser/NotifyWinEventCall.c
     ntuser/NtUserConvertMemHandle.c
     ntuser/NtUserCountClipboardFormats.c
     ntuser/NtUserCreateAcceleratorTable.c
@@ -65,10 +75,12 @@ list(APPEND SOURCE
     ntuser/NtUserScrollDC.c
     ntuser/NtUserSelectPalette.c
     ntuser/NtUserSetTimer.c
+    ntuser/NtUserSetWindowsHookEx.c
     ntuser/NtUserSystemParametersInfo.c
     ntuser/NtUserToUnicodeEx.c
     ntuser/NtUserUpdatePerUserSystemParameters.c
     ntuser/SendMessageCopyDataSize.c
+    ntuser/WindowStateCall.c
 
     #osver.c
     )

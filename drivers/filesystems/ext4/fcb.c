@@ -232,7 +232,7 @@ Ext4FileAttributes(
         case E4_S_IFCHR: Tag = IO_REPARSE_TAG_LX_CHR; break;
         case E4_S_IFBLK: Tag = IO_REPARSE_TAG_LX_BLK; break;
         case E4_S_IFSOCK: Tag = IO_REPARSE_TAG_AF_UNIX; break;
-        default: Attributes = FILE_ATTRIBUTE_ARCHIVE; break;
+        default: Attributes = Attr->ArchiveCleared ? 0 : FILE_ATTRIBUTE_ARCHIVE; break;
     }
 
     /* The system attribute is how the Linux subsystem tells a special file from a regular one before it asks for the mode */
@@ -402,6 +402,8 @@ Ext4RefreshFcb(
         Attr.Modify = Fcb->Attr.Modify;
         Attr.Change = Fcb->Attr.Change;
     }
+    if (Fcb->ArchiveDirty)
+        Attr.ArchiveCleared = Fcb->Attr.ArchiveCleared;
     if (Fcb->PendingSymlink)
         Attr.Mode = Fcb->PendingSymlinkMode;
     Ext4ApplyAttr(Fcb, &Attr);
@@ -414,15 +416,19 @@ Ext4WriteTimes(
 {
     PEXT4_VCB Vcb = Fcb->Vcb;
     NTSTATUS Status;
+    ULONG Mask = 0;
 
-    if (!Fcb->TimesDirty || Fcb->Orphaned || !Vcb->Writable) return STATUS_SUCCESS;
+    if (Fcb->TimesDirty) Mask |= E4_SET_MODIFY | E4_SET_CHANGE;
+    if (Fcb->ArchiveDirty) Mask |= E4_SET_ARCHIVE;
+    if (Mask == 0 || Fcb->Orphaned || !Vcb->Writable) return STATUS_SUCCESS;
 
     Ext4LockCore(Vcb);
-    Status = Ext4Status(Vcb, E4SetAttr(&Vcb->Core, Fcb->Inode, E4_SET_MODIFY | E4_SET_CHANGE, &Fcb->Attr));
+    Status = Ext4Status(Vcb, E4SetAttr(&Vcb->Core, Fcb->Inode, Mask, &Fcb->Attr));
     Ext4UnlockCore(Vcb);
     if (NT_SUCCESS(Status))
     {
         Fcb->TimesDirty = FALSE;
+        Fcb->ArchiveDirty = FALSE;
         Ext4MarkCoreDirty(Vcb);
     }
     return Status;

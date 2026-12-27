@@ -102,13 +102,14 @@ struct d2d_ps_cb
     BOOL outline;
     BOOL is_arc;
     BOOL mask;
-    BOOL pad;
+    float cleartype_offset;
     INT mask_origin[2];
     INT pad2[2];
     float clip[4];
     BOOL clip_on;
     BOOL blend_min;
-    BOOL pad3[2];
+    float cleartype_level;
+    BOOL pad3;
     struct d2d_brush_cb colour_brush;
     struct d2d_brush_cb opacity_brush;
 };
@@ -220,6 +221,7 @@ struct d2d_device_context
     ID3D11Buffer *vb;
     ID3D11RasterizerState *rs;
     ID3D11BlendState *bs[D2D1_PRIMITIVE_BLEND_MAX + 1];
+    ID3D11BlendState *cleartype_blend;
     ID3D11SamplerState *sampler_states
             [D2D_SAMPLER_INTERPOLATION_MODE_COUNT]
             [D2D_SAMPLER_EXTEND_MODE_COUNT]

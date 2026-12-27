@@ -119,6 +119,67 @@ PnpDevApiGetDeviceStatus(
 
 static
 NTSTATUS
+PnpDevApiGetDeviceProperty(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack)
+{
+    ULONG InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG OutputLength = Stack->Parameters.DeviceIoControl.OutputBufferLength;
+    PCMAPI_PROPERTY_REQUEST Request = Irp->AssociatedIrp.SystemBuffer;
+    PCMAPI_PROPERTY_RESULT Result = Irp->AssociatedIrp.SystemBuffer;
+    UNICODE_STRING Instance;
+    PDEVICE_OBJECT Pdo;
+    DEVPROPKEY Key;
+    DEVPROPTYPE Type;
+    ULONG Size, Chars;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Irp->IoStatus.Information == 0);
+
+    if (OutputLength < sizeof(*Result))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (InputLength < FIELD_OFFSET(CMAPI_PROPERTY_REQUEST, Instance) + 2 * sizeof(WCHAR) ||
+        InputLength > FIELD_OFFSET(CMAPI_PROPERTY_REQUEST, Instance) + sizeof(Request->Instance) ||
+        InputLength % sizeof(WCHAR))
+        return STATUS_INVALID_PARAMETER;
+
+    Chars = (InputLength - FIELD_OFFSET(CMAPI_PROPERTY_REQUEST, Instance)) / sizeof(WCHAR);
+    ASSERT(Chars <= RTL_NUMBER_OF(Request->Instance));
+    if (wcsnlen(Request->Instance, Chars) != Chars - 1)
+        return STATUS_INVALID_PARAMETER;
+
+    Key = Request->Key;
+    if (!CmApiIsLiveProperty(&Key))
+        return STATUS_ACCESS_DENIED;
+
+    RtlInitUnicodeString(&Instance, Request->Instance);
+    ASSERT(Instance.Length == (Chars - 1) * sizeof(WCHAR));
+    Pdo = IopGetDeviceObjectFromDeviceInstance(&Instance);
+    if (!Pdo)
+        return STATUS_NO_SUCH_DEVICE;
+
+    Status = IoGetDevicePropertyData(Pdo, &Key, LOCALE_NEUTRAL, 0, OutputLength - sizeof(*Result), Result + 1, &Size, &Type);
+    ObDereferenceObject(Pdo);
+    if (Status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(Status))
+        return Status;
+
+    Result->Type = Type;
+    Result->Size = Size;
+    Irp->IoStatus.Information = sizeof(*Result);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+    {
+        ASSERT(Size > OutputLength - sizeof(*Result));
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    ASSERT(Size <= OutputLength - sizeof(*Result));
+    Irp->IoStatus.Information += Size;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NTAPI
 PnpDevApiDeviceControl(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -142,7 +203,11 @@ PnpDevApiDeviceControl(
             Status = PnpDevApiGetDeviceStatus(Irp, Stack);
             break;
 
-        /* TODO: the other configuration manager queries (device properties, the device tree, notifications) */
+        case IOCTL_CMAPI_GET_DEVICE_PROPERTY:
+            Status = PnpDevApiGetDeviceProperty(Irp, Stack);
+            break;
+
+        /* TODO: the other configuration manager queries (the device tree, notifications) */
         default:
             Status = STATUS_INVALID_DEVICE_REQUEST;
             break;

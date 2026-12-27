@@ -109,6 +109,7 @@ typedef struct _EXT4_FCB
     /* The last name of the inode is gone; the inode is released when the FCB goes away */
     BOOLEAN Orphaned;
     BOOLEAN TimesDirty;
+    BOOLEAN ArchiveDirty;
     /* The link that a pending delete removes */
     ULONG DeleteParent;
     ULONG DeleteNameLength;

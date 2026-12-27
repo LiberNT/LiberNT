@@ -491,6 +491,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT 更新"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT 搵緊有冇新版本。"
     IDS_UPDATE_CHECKING "檢查緊更新..."
+    IDS_UPDATE_UNKNOWNBUILD "由於唔知道已安裝嘅組建編號，LiberNT 檢查唔到更新。"
     IDS_UPDATE_UPTODATE "LiberNT 已經係最新版本 (組建 %lu)。"
     IDS_UPDATE_CHECKFAILED "LiberNT 檢查唔到更新 (錯誤 0x%08lx)。請檢查網絡連線，遲啲再試。"
     IDS_UPDATE_TITLE "有新嘅 LiberNT 更新"

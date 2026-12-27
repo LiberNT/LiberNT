@@ -1277,18 +1277,39 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink","Segoe U
 	"malgun.ttf,Malgun Gothic,128,96",\
 	"malgun.ttf,Malgun Gothic",\
 	"gulim.ttc,Gulim",\
-	"seguisym.ttf,Segoe UI Symbol"
+	"seguisym.ttf,Segoe UI Symbol",\
+	"verdana.ttf,Verdana",\
+	"freesans.ttf,FreeSans",\
+	"notosansthai-regular.ttf,Noto Sans Thai",\
+	"notosanskhmer-regular.ttf,Noto Sans Khmer",\
+	"notosanssinhala-regular.ttf,Noto Sans Sinhala",\
+	"notoemoji.ttf,Noto Emoji",\
+	"fsex301.ttf,Fixedsys Excelsior 3.01"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink","Tahoma",0x00010000,\
 	"msgothic.ttc,MS UI Gothic",\
 	"simsun.ttc,SimSun",\
 	"gulim.ttc,Gulim",\
-	"mingliu.ttc,PMingLiU"
+	"mingliu.ttc,PMingLiU",\
+	"verdana.ttf,Verdana",\
+	"freesans.ttf,FreeSans",\
+	"notosansthai-regular.ttf,Noto Sans Thai",\
+	"notosanskhmer-regular.ttf,Noto Sans Khmer",\
+	"notosanssinhala-regular.ttf,Noto Sans Sinhala",\
+	"notoemoji.ttf,Noto Emoji",\
+	"fsex301.ttf,Fixedsys Excelsior 3.01"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink","Microsoft Sans Serif",0x00010000,\
 	"msgothic.ttc,MS UI Gothic",\
 	"mingliu.ttc,PMingLiU",\
 	"simsun.ttc,SimSun",\
 	"gulim.ttc,Gulim",\
-	"tahoma.ttf,Tahoma"
+	"tahoma.ttf,Tahoma",\
+	"verdana.ttf,Verdana",\
+	"freesans.ttf,FreeSans",\
+	"notosansthai-regular.ttf,Noto Sans Thai",\
+	"notosanskhmer-regular.ttf,Noto Sans Khmer",\
+	"notosanssinhala-regular.ttf,Noto Sans Sinhala",\
+	"notoemoji.ttf,Noto Emoji",\
+	"fsex301.ttf,Fixedsys Excelsior 3.01"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink","Lucida Sans Unicode",0x00010000,\
 	"msgothic.ttc,MS UI Gothic",\
 	"mingliu.ttc,PMingLiU",\

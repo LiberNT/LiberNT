@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Dutch resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_DUTCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Gebruikers selecteren"
+    IDS_SELECT_GROUPS "Groepen selecteren"
+    IDS_SELECT_BOTH "Gebruikers of groepen selecteren"
+    IDS_SELECT_USER "Gebruiker selecteren"
+    IDS_SELECT_GROUP "Groep selecteren"
+    IDS_SELECT_ONE "Gebruiker of groep selecteren"
+    IDS_ADVANCED_TITLE "%1 (Geavanceerd)"
+    IDS_NOT_FOUND_TITLE "Naam niet gevonden"
+    IDS_MULTIPLE_TITLE "Meerdere namen gevonden"
+    IDS_TYPES_TITLE "Objecttypen"
+    IDS_LOCATIONS_TITLE "Locaties"
+    IDS_KINDS + 1 "Gebruikers"
+    IDS_KINDS + 2 "Groepen"
+    IDS_KINDS + 3 "Gebruikers of Groepen"
+    IDS_KINDS + 4 "Ingebouwde beveiligingsprincipals"
+    IDS_KINDS + 5 "Gebruikers of Ingebouwde beveiligingsprincipals"
+    IDS_KINDS + 6 "Groepen of Ingebouwde beveiligingsprincipals"
+    IDS_KINDS + 7 "Gebruikers, Groepen of Ingebouwde beveiligingsprincipals"
+    IDS_LABEL_TYPES "&Selecteer dit objecttype:"
+    IDS_LABEL_LOCATION "&Van deze locatie:"
+    IDS_LABEL_NAMES "Geef de &objectnamen op:"
+    IDS_LABEL_NAME "Geef de &objectnaam op:"
+    IDS_BUTTON_TYPES "Object&typen..."
+    IDS_BUTTON_LOCATIONS "&Locaties..."
+    IDS_BUTTON_CHECK "Namen &controleren"
+    IDS_BUTTON_ADVANCED "Ge&avanceerd..."
+    IDS_BUTTON_FIND "&Nu zoeken"
+    IDS_BUTTON_STOP "St&oppen"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Annuleren"
+    IDS_BUTTON_CLOSE "Sluiten"
+    IDS_CORRECT "De gegevens van dit object &corrigeren en opnieuw zoeken"
+    IDS_REMOVE """%1"" uit de selectie &verwijderen"
+    IDS_MATCHES "Overeenkomende &namen:"
+    IDS_RESULTS "Zoekres&ultaten:"
+    IDS_TYPES_TOP "Selecteer de typen objecten die u wilt zoeken."
+    IDS_TYPES_LIST "&Objecttypen:"
+    IDS_LOCATIONS_TOP "Selecteer de locatie die u wilt doorzoeken."
+    IDS_LOCATIONS_LIST "&Locatie:"
+    IDS_COLUMN_NAME "Naam"
+    IDS_COLUMN_FOLDER "In map"
+    IDS_NOT_FOUND "Een object met de naam ""%1"" kan niet worden gevonden. Controleer de objecttypen, de locatie en de spelling van de naam, of verwijder dit object uit de selectie."
+    IDS_OTHER_PLACE "Het volgende object komt niet van de geselecteerde locatie en is daarom niet geldig:\n%1"
+    IDS_MULTIPLE "Meerdere objecten komen overeen met de naam ""%1"". Selecteer een of meer namen in deze lijst of geef de naam opnieuw op."
+    IDS_ONE_NAME "Er kan slechts één naam worden opgegeven en de naam mag geen puntkomma bevatten. Geef een geldige naam op."
+    IDS_CHECKING "Namen controleren..."
+    IDS_SEARCHING "Zoeken..."
+    IDS_FOUND "Gevonden: %1!Iu!"
+    IDS_NO_ANSWER "De namen kunnen niet worden gecontroleerd op %1.\n%2"
+    IDS_CANNOT_LIST "%1 toont niet alle gebruikers en groepen. U kunt nog steeds een naam typen.\n%2"
+    IDS_NO_MEMORY "Er is onvoldoende geheugen om te zoeken."
+END

@@ -490,6 +490,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "Обновление LiberNT"
     IDS_UPDATE_CHECKSUBTITLE "LiberNT ищет более новую версию."
     IDS_UPDATE_CHECKING "Проверка наличия обновлений..."
+    IDS_UPDATE_UNKNOWNBUILD "LiberNT не может проверить наличие обновлений, так как номер установленной сборки неизвестен."
     IDS_UPDATE_UPTODATE "Установлена последняя версия LiberNT (сборка %lu)."
     IDS_UPDATE_CHECKFAILED "LiberNT не удалось проверить наличие обновлений (ошибка 0x%08lx). Проверьте подключение к сети и повторите попытку позже."
     IDS_UPDATE_TITLE "Доступно обновление LiberNT"

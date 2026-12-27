@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     attrib.c
+    chkdsk.c
     choice.c
     clip.c
     comp.c
@@ -12,6 +13,7 @@ list(APPEND SOURCE
     hvpci.c
     more.c
     reg.c
+    format.c
     replace.c
     robocopy.c
     run.c
@@ -20,13 +22,18 @@ list(APPEND SOURCE
     subst.c
     takeown.c
     where_environment.c
+    where_detail_format.c
     timeout.c
     tree.c
     testlist.c
+    where_option_errors.c
     tzutil.c
     wevtutil.c
     wmic.c
     where.c
+    where_absolute.c
+    where_relative.c
+    where_qualified.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})

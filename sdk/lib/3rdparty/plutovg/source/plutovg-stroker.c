@@ -294,7 +294,8 @@ static double offset_error(const dpoint_t p[4], double d)
 
 static void add_segment(subpath_t* subpath, const segment_t* segment)
 {
-    plutovg_array_ensure(subpath->segments, 1);
+    if(!plutovg_array_ensure(subpath->segments, 1))
+        return;
     subpath->segments.data[subpath->segments.size++] = *segment;
 }
 

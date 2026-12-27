@@ -219,6 +219,7 @@ extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_ProcessHeap(void);
+extern void func_AlignedSize(void);
 extern void func_splitpath(void);
 extern void func_StartupHostCheck(void);
 
@@ -438,6 +439,7 @@ const struct test winetest_testlist[] =
     { "ieee", func_ieee },
     { "popen", func_popen },
     { "ProcessHeap", func_ProcessHeap },
+    { "AlignedSize", func_AlignedSize },
     { "splitpath", func_splitpath },
     { "StartupHostCheck", func_StartupHostCheck },
     { "_mbstrnlen", func__mbstrnlen },

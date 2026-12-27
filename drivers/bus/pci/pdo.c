@@ -5853,6 +5853,7 @@ PdoStartDevice(
     BOOLEAN HasMemResource = FALSE;
     BOOLEAN HasIoResource = FALSE;
     BOOLEAN HasLineInterrupt = FALSE;
+    BOOLEAN Woke;
 
     UNREFERENCED_PARAMETER(Irp);
 
@@ -5889,20 +5890,15 @@ PdoStartDevice(
     }
 
     PciPdoCacheMsiInfo(DeviceExtension);
+    Status = PciPdoEnsureD0ForStart(DeviceExtension->PciDevice,
+                                    DeviceExtension->Common.DevicePowerState,
+                                    &Woke);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Woke)
     {
-        DEVICE_POWER_STATE PreviousPowerState = PciGetPowerLevel(DeviceExtension->PciDevice);
-        NTSTATUS AcpiPowerStatus;
-
-        /* The platform D0 (power resources, _PS0) is not implied by PMCSR D0. */
-        AcpiPowerStatus = PciAcpiSetPower(Segment, DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, 0,
-                                          PreviousPowerState != PowerDeviceD0 ? ACPI_PCI_SET_POWER_FLAG_FORCE : 0, NULL);
-        if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
-            DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
-    }
-    if (PciGetPowerLevel(DeviceExtension->PciDevice) != PowerDeviceD0)
-    {
-        DPRINT1("PCI PDO: waking %u:%02x:%02x.%u from D%u before BAR programming\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, PciGetPowerLevel(DeviceExtension->PciDevice) - PowerDeviceD0);
-        PciSetPowerLevel(DeviceExtension->PciDevice, PowerDeviceD0);
+        /* A D3hot->D0 transition resets the function unless NoSoftRst is set,
+         * so the cached configuration header is stale after the wake. */
         PciPdoGetBusData(DeviceExtension, &DeviceExtension->PciDevice->PciConfig, PCI_COMMON_HDR_LENGTH);
     }
     if (DeviceExtension->Common.DevicePowerState != PowerDeviceD0)
@@ -6617,99 +6613,6 @@ PdoPnpControl(
     DPRINT("Leaving. Status 0x%X\n", Status);
 
     return Status;
-}
-
-/**
- * @brief Set the PCI PM capability D-state for a device.
- *
- * Programs the PowerState field (bits 1:0) of the PCI Power Management
- * Capability Status/Control Register (PMCSR) to transition the device
- * to the requested D-state.
- */
-VOID
-PciSetPowerLevel(
-    _In_ PPCI_DEVICE Device,
-    _In_ DEVICE_POWER_STATE DeviceState)
-{
-    USHORT Pmcsr;
-    UCHAR DStateBits;
-
-    if (Device->PmCapability == 0)
-    {
-        DPRINT("PciSetPowerLevel: No PM capability, skipping\n");
-        return;
-    }
-
-    /* Read current PMCSR (2 bytes at PM capability offset + 4) */
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    /* Map DEVICE_POWER_STATE to hardware D-state bits */
-    switch (DeviceState)
-    {
-        case PowerDeviceD0: DStateBits = 0; break;
-        case PowerDeviceD1: DStateBits = 1; break;
-        case PowerDeviceD2: DStateBits = 2; break;
-        case PowerDeviceD3: DStateBits = 3; break;
-        default:
-            DPRINT("PciSetPowerLevel: Invalid D-state %d\n", DeviceState);
-            return;
-    }
-
-    /* Clear D-state bits (1:0) and set new value */
-    Pmcsr = (Pmcsr & ~(USHORT)0x3) | DStateBits;
-
-    PciWriteDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    DPRINT("PciSetPowerLevel: Bus %lu Dev %lu Func %lu -> D%d (PMCSR=0x%04x)\n",
-           Device->BusNumber,
-           Device->SlotNumber.u.bits.DeviceNumber,
-           Device->SlotNumber.u.bits.FunctionNumber,
-           DStateBits, Pmcsr);
-
-    /* D3->D0 recovery delay per PCI PM spec (10ms minimum) */
-    if (DeviceState == PowerDeviceD0)
-    {
-        if (KeGetCurrentIrql() < DISPATCH_LEVEL)
-        {
-            LARGE_INTEGER Delay;
-            Delay.QuadPart = -10 * 1000 * 10; /* 10ms in 100ns units, negative = relative */
-            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-        }
-        else
-        {
-            ULONG Stall;
-
-            for (Stall = 0; Stall < 10; Stall++)
-                KeStallExecutionProcessor(1000);
-        }
-    }
-}
-
-/**
- * @brief Read the current D-state from the PCI PM capability.
- */
-DEVICE_POWER_STATE
-PciGetPowerLevel(
-    _In_ PPCI_DEVICE Device)
-{
-    USHORT Pmcsr;
-    UCHAR DStateBits;
-
-    if (Device->PmCapability == 0)
-        return PowerDeviceD0;
-
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
-
-    DStateBits = (UCHAR)(Pmcsr & 0x3);
-
-    switch (DStateBits)
-    {
-        case 0: return PowerDeviceD0;
-        case 1: return PowerDeviceD1;
-        case 2: return PowerDeviceD2;
-        case 3: return PowerDeviceD3;
-        default: return PowerDeviceD0;
-    }
 }
 
 /**

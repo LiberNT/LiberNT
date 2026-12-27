@@ -78,6 +78,7 @@ list(APPEND SOURCE
     DestroyWindow.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
+    DialogShellFont.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
@@ -134,6 +135,7 @@ list(APPEND SOURCE
     GetWindowPlacement.c
     GhostWindow.c
     GW_ENABLEDPOPUP.c
+    HardErrorTerminate.c
     HiddenChildWindowPos.c
     HiddenTopmostActivation.c
     ImeWindow.c
@@ -229,6 +231,7 @@ list(APPEND SOURCE
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorDestroy.c
     SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
@@ -265,6 +268,7 @@ list(APPEND SOURCE
     TrackMouseEvent.c
     TrackPopupMenuEx.c
     TrackPopupMenuPlacement.c
+    TransformPoint.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
@@ -281,6 +285,7 @@ list(APPEND SOURCE
     WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
+    WindowProcRegisters.c
     WndProc.c
     wsprintf.c)
 

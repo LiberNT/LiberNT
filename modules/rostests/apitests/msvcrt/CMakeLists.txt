@@ -237,6 +237,7 @@ list(APPEND SOURCE
     ${SOURCE_CRT_TESTS}
     ${crt_asm}
     _set_FMA3_enable.c
+    AlignedSize.c
     CommandLine.c
     ExitFlush.c
     Msvcr120Errno.c

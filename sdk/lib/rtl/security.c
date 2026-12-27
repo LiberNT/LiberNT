@@ -144,96 +144,6 @@ RtlpSecurityPublishDescriptor(PSECURITY_DESCRIPTOR Source, PSECURITY_DESCRIPTOR 
 }
 
 static NTSTATUS
-RtlpSecurityQueryToken(HANDLE Token, TOKEN_INFORMATION_CLASS Class, PVOID *Result)
-{
-    ULONG Size = 0;
-    NTSTATUS Status;
-
-    *Result = NULL;
-    if (!Token) return STATUS_NO_TOKEN;
-    Status = NtQueryInformationToken(Token, Class, NULL, 0, &Size);
-    if (Status != STATUS_BUFFER_TOO_SMALL)
-        return NT_SUCCESS(Status) ? STATUS_INVALID_PARAMETER : Status;
-    if (!Size) return STATUS_INVALID_PARAMETER;
-    *Result = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
-    if (!*Result) return STATUS_NO_MEMORY;
-    Status = NtQueryInformationToken(Token, Class, *Result, Size, &Size);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, *Result);
-        *Result = NULL;
-    }
-    return Status;
-}
-
-static NTSTATUS
-RtlpSecurityValidateOwner(HANDLE Token, PSID Owner)
-{
-    PTOKEN_USER User = NULL;
-    PTOKEN_GROUPS Groups = NULL;
-    NTSTATUS Status;
-    ULONG Index;
-
-    Status = RtlpSecurityQueryToken(Token, TokenUser, (PVOID *)&User);
-    if (!NT_SUCCESS(Status)) return Status;
-    if (RtlEqualSid(User->User.Sid, Owner)) goto Done;
-    Status = RtlpSecurityQueryToken(Token, TokenGroups, (PVOID *)&Groups);
-    if (!NT_SUCCESS(Status)) goto Done;
-    Status = STATUS_INVALID_OWNER;
-    for (Index = 0; Index < Groups->GroupCount; ++Index)
-        if ((Groups->Groups[Index].Attributes & (SE_GROUP_OWNER | SE_GROUP_USE_FOR_DENY_ONLY)) == SE_GROUP_OWNER &&
-            RtlEqualSid(Groups->Groups[Index].Sid, Owner))
-        {
-            Status = STATUS_SUCCESS;
-            break;
-        }
-Done:
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, User);
-    return Status;
-}
-
-static NTSTATUS
-RtlpSecurityCheckPrivilege(HANDLE Token)
-{
-    PRIVILEGE_SET Privileges = {0};
-    BOOLEAN Result;
-    NTSTATUS Status;
-
-    if (!Token) return STATUS_NO_TOKEN;
-    Privileges.PrivilegeCount = 1;
-    Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
-    Privileges.Privilege[0].Luid.LowPart = SE_SECURITY_PRIVILEGE;
-    Status = NtPrivilegeCheck(Token, &Privileges, &Result);
-    if (Status == STATUS_NO_IMPERSONATION_TOKEN)
-    {
-        PTOKEN_PRIVILEGES Held = NULL;
-        ULONG Index;
-
-        /* A primary token is not taken by a privilege check, so it is asked whether the privilege is on */
-        Status = RtlpSecurityQueryToken(Token, TokenPrivileges, (PVOID *)&Held);
-        if (!NT_SUCCESS(Status)) return Status;
-
-        Result = FALSE;
-        for (Index = 0; Index < Held->PrivilegeCount; ++Index)
-        {
-            if (Held->Privileges[Index].Luid.LowPart == SE_SECURITY_PRIVILEGE &&
-                Held->Privileges[Index].Luid.HighPart == 0 &&
-                (Held->Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED))
-            {
-                Result = TRUE;
-            }
-        }
-        RtlFreeHeap(RtlGetProcessHeap(), 0, Held);
-        Status = STATUS_SUCCESS;
-    }
-    if (!NT_SUCCESS(Status)) return Status;
-    return Result ? STATUS_SUCCESS : STATUS_PRIVILEGE_NOT_HELD;
-}
-
-
-
-static NTSTATUS
 RtlpSecurityHasOwnerRights(PACL Acl, PBOOLEAN Found)
 {
     static const SID_IDENTIFIER_AUTHORITY CreatorAuthority = SECURITY_CREATOR_SID_AUTHORITY;
@@ -411,7 +321,7 @@ RtlpSetSecurityObject(IN PVOID Object OPTIONAL,
     {
         Descriptor.Owner = Modification.Owner;
         if (!Descriptor.Owner || !RtlValidSid(Descriptor.Owner)) return STATUS_INVALID_OWNER;
-        if (!(AutoInheritFlags & (SEF_AVOID_OWNER_CHECK | SEF_AVOID_PRIVILEGE_CHECK)))
+        if (!(AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK))
         {
             Status = RtlpSecurityValidateOwner(Token, Descriptor.Owner);
             if (!NT_SUCCESS(Status)) return Status;
@@ -661,7 +571,7 @@ RtlpNewSecurityObject(IN PSECURITY_DESCRIPTOR ParentDescriptor,
     }
     if ((Creator.Control & SE_SACL_PRESENT) && !(AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK))
     {
-        Status = RtlpSecurityCheckPrivilege(Token);
+        Status = RtlpSecurityCheckPrivilege(Token, SE_SECURITY_PRIVILEGE);
         if (!NT_SUCCESS(Status)) goto Done;
     }
     if (!(Creator.Control & SE_DACL_PRESENT) && Token)

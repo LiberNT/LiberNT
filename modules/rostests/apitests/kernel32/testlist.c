@@ -61,6 +61,7 @@ extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
+extern void func_CompressedAllocation(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
@@ -87,6 +88,7 @@ extern void func_OplockCreate(void);
 extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
+extern void func_CopyFileSharing(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryReparse(void);
@@ -108,6 +110,7 @@ extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
 extern void func_DeviceIoControl(void);
 extern void func_DiskAttributes(void);
+extern void func_DiskDumpRequests(void);
 extern void func_DiskSignatureCollision(void);
 extern void func_DispatcherStress(void);
 extern void func_ProcessorAffinity(void);
@@ -280,6 +283,7 @@ extern void func_IsProcessCritical(void);
 extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
 extern void func_SecureBootFlag(void);
+extern void func_DeleteTimerQueueTimer(void);
 extern void func_TerminateProcess(void);
 extern void func_TerminateThread(void);
 extern void func_ThreadpoolPriority(void);
@@ -346,6 +350,7 @@ extern void func_CheckForReadOnlyResource(void);
 extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
+extern void func_LockedFilePages(void);
 extern void func_MappedFileCoherency(void);
 extern void func_MappedFileEdges(void);
 extern void func_NamedPipeAttribute(void);
@@ -415,6 +420,7 @@ const struct test winetest_testlist[] =
     { "ExportStubs", func_ExportStubs },
     { "ConsoleCloseEvent",           func_ConsoleCloseEvent },
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
+    { "CompressedAllocation",        func_CompressedAllocation },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
     { "ConsoleHostStart",          func_ConsoleHostStart },
@@ -441,6 +447,7 @@ const struct test winetest_testlist[] =
     { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
+    { "CopyFileSharing",             func_CopyFileSharing },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
     { "CreateDirectoryReparse",      func_CreateDirectoryReparse },
@@ -462,6 +469,7 @@ const struct test winetest_testlist[] =
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
     { "DeviceIoControl",             func_DeviceIoControl },
     { "DiskAttributes",              func_DiskAttributes },
+    { "DiskDumpRequests",            func_DiskDumpRequests },
     { "DiskSignatureCollision",      func_DiskSignatureCollision },
     { "DispatcherStress",            func_DispatcherStress },
     { "ProcessorAffinity",           func_ProcessorAffinity },
@@ -631,6 +639,7 @@ const struct test winetest_testlist[] =
     { "LimitedProcessQueries",       func_LimitedProcessQueries },
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
     { "SecureBootFlag",              func_SecureBootFlag },
+    { "DeleteTimerQueueTimer",       func_DeleteTimerQueueTimer },
     { "TerminateProcess",            func_TerminateProcess },
     { "TerminateThread",             func_TerminateThread },
     { "ThreadpoolPriority",          func_ThreadpoolPriority },
@@ -696,6 +705,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
+    { "LockedFilePages", func_LockedFilePages },
     { "MappedFileCoherency", func_MappedFileCoherency },
     { "MappedFileEdges", func_MappedFileEdges },
     { "NamedPipeAttribute", func_NamedPipeAttribute },

@@ -710,11 +710,6 @@ KeInvalidateAllCaches(VOID)
     return TRUE;
 }
 
-#if !defined(__GNUC__)
-void _mm_clflushopt(void const *);
-#pragma intrinsic(_mm_clflushopt)
-#endif
-
 #if defined(__GNUC__)
 __attribute__((__target__("clflushopt")))
 #endif

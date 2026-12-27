@@ -905,13 +905,7 @@ int ext4_xattr_list(struct ext4_inode_ref *inode_ref,
 					    *)(list->name + name_len + 1);
 			}
 
-			/*
-			 * Size calculation by pointer arithmetics.
-			 */
-			buf_len +=
-			    (char *)((struct ext4_xattr_list_entry *)0 + 1) +
-			    name_len + 1 -
-			    (char *)(struct ext4_xattr_list_entry *)0;
+			buf_len += sizeof(*list) + name_len + 1;
 		}
 	}
 
@@ -965,13 +959,7 @@ int ext4_xattr_list(struct ext4_inode_ref *inode_ref,
 					    *)(list->name + name_len + 1);
 			}
 
-			/*
-			 * Size calculation by pointer arithmetics.
-			 */
-			buf_len +=
-			    (char *)((struct ext4_xattr_list_entry *)0 + 1) +
-			    name_len + 1 -
-			    (char *)(struct ext4_xattr_list_entry *)0;
+			buf_len += sizeof(*list) + name_len + 1;
 		}
 	}
 	if (list_prev)
@@ -1022,9 +1010,17 @@ int ext4_xattr_get(struct ext4_inode_ref *inode_ref, uint8_t name_index,
 		*data_len = 0;
 
 	ibody_finder.i = i;
-	ret = ext4_xattr_ibody_find_entry(inode_ref, &ibody_finder);
-	if (ret != EOK)
-		goto out;
+	size_t body = EXT4_GOOD_OLD_INODE_SIZE +
+	              ext4_inode_get_extra_isize(&fs->sb, inode_ref->inode);
+	if (body + sizeof(struct ext4_xattr_ibody_header) <=
+	        ext4_get16(&fs->sb, inode_size) &&
+	    EXT4_XATTR_IHDR(&fs->sb, inode_ref->inode)->h_magic == 0) {
+		ibody_finder.s.not_found = true;
+	} else {
+		ret = ext4_xattr_ibody_find_entry(inode_ref, &ibody_finder);
+		if (ret != EOK)
+			goto out;
+	}
 
 	if (!ibody_finder.s.not_found) {
 		value_len = to_le32(ibody_finder.s.here->e_value_size);
@@ -1456,9 +1452,9 @@ static int ext4_xattr_block_remove(struct ext4_inode_ref *inode_ref,
 		block = new_block;
 	}
 
-	ext4_xattr_block_find_entry(inode_ref, &finder, &block);
+	ret = ext4_xattr_block_find_entry(inode_ref, &finder, &block);
 
-	if (!finder.s.not_found) {
+	if (ret == EOK && !finder.s.not_found) {
 		i->value = NULL;
 		ret = ext4_xattr_set_entry(i, &finder.s, false);
 		i->value = value;

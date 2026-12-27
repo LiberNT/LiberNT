@@ -1168,7 +1168,7 @@ Ndis6DereferenceProtocolBinding(
     ExReleaseRundownProtection(&Binding->RundownRef);
 }
 
-BOOLEAN
+PNET_BUFFER_LIST
 Ndis6RxReturnNativeNetBufferList(
     _In_ PNDIS6_PROTOCOL_BINDING Binding,
     _In_ PNET_BUFFER_LIST NetBufferList,
