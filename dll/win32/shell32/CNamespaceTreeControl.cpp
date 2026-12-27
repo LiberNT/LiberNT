@@ -210,6 +210,7 @@ private:
     LONG m_SuppressSelection;
     ULONG m_ChangeNotify;
     BOOL m_Destroying;
+    BOOL m_ReleaseAtEnd;
 
     enum { WM_TREE_CHANGED = WM_APP + 1 };
 
@@ -747,7 +748,8 @@ private:
     }
 
     /* TODO: add and remove the children of an item that lists some */
-    void RefreshChildlessItem(HTREEITEM TreeItem, PCIDLIST_ABSOLUTE Folder)
+    void CollectChildlessItems(HTREEITEM TreeItem, PCIDLIST_ABSOLUTE Folder, LONG Event,
+                               CAtlArray<CComPtr<IShellItem> >& Items) const
     {
         for (; TreeItem; TreeItem = TreeView_GetNextSibling(m_Tree, TreeItem))
         {
@@ -757,26 +759,54 @@ private:
             if (!Data || !ILIsParent(Data->Pidl, Folder, FALSE))
                 continue;
             if (Child)
-            {
-                RefreshChildlessItem(Child, Folder);
-                continue;
-            }
-            if (!ILIsEqual(Data->Pidl, Folder))
-                continue;
+                CollectChildlessItems(Child, Folder, Event, Items);
+            else if (ILIsEqual(Data->Pidl, Folder) && CanChangeButton(TreeItem, Data, Event))
+                Items.Add(Data->Item);
+        }
+    }
 
-            TVITEMW Item = {0};
-            Item.mask = TVIF_CHILDREN;
-            Item.hItem = TreeItem;
-            TreeView_GetItem(m_Tree, &Item);
-            if (Item.cChildren && Data->Enumerated)
-                continue;
+    BOOL CanChangeButton(HTREEITEM TreeItem, const TreeItemData *Data, LONG Event) const
+    {
+        if (HasExpandButton(TreeItem))
+            return !Data->Enumerated && (Event & ~(SHCNE_MKDIR | SHCNE_DRIVEADD));
+        return (Event & ~(SHCNE_RMDIR | SHCNE_DRIVEREMOVED)) != 0;
+    }
 
+    BOOL HasExpandButton(HTREEITEM TreeItem) const
+    {
+        TVITEMW Item = {0};
+
+        Item.mask = TVIF_CHILDREN;
+        Item.hItem = TreeItem;
+        return TreeView_GetItem(m_Tree, &Item) && Item.cChildren;
+    }
+
+    void RefreshChildlessItems(PCIDLIST_ABSOLUTE Folder, LONG Event)
+    {
+        CAtlArray<CComPtr<IShellItem> > Items;
+
+        CollectChildlessItems(TreeView_GetRoot(m_Tree), Folder, Event, Items);
+        for (size_t i = 0; i < Items.GetCount(); ++i)
+        {
             SFGAOF Attributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_STREAM;
-            Data->Item->GetAttributes(Attributes, &Attributes);
-            Item.cChildren = (Attributes & SFGAO_HASSUBFOLDER) && !(Attributes & SFGAO_STREAM) &&
-                             !(Data->IsRoot && !(Data->Root->EnumFlags & (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS)));
-            Data->Enumerated = FALSE;
-            TreeView_SetItem(m_Tree, &Item);
+
+            /* The item can remove items of this tree or destroy its window */
+            Items[i]->GetAttributes(Attributes, &Attributes);
+            for (HTREEITEM TreeItem = m_Tree ? TreeView_GetRoot(m_Tree) : NULL; TreeItem; TreeItem = GetNextDepthFirst(TreeItem))
+            {
+                TreeItemData *Data = GetTreeItemData(TreeItem);
+
+                if (!Data || Data->Item != Items[i] || TreeView_GetChild(m_Tree, TreeItem))
+                    continue;
+
+                TVITEMW Item = {0};
+                Item.mask = TVIF_CHILDREN;
+                Item.hItem = TreeItem;
+                Item.cChildren = (Attributes & SFGAO_HASSUBFOLDER) && !(Attributes & SFGAO_STREAM) &&
+                                 !(Data->IsRoot && !(Data->Root->EnumFlags & (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS)));
+                Data->Enumerated = FALSE;
+                TreeView_SetItem(m_Tree, &Item);
+            }
         }
     }
 
@@ -786,6 +816,7 @@ private:
         LONG Event = 0;
         HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
         CComHeapPtr<ITEMIDLIST> Folders[2];
+        INameSpaceTreeControl2 *Self = this;
 
         if (!Lock)
             return 0;
@@ -795,14 +826,27 @@ private:
                 Folders[i].Attach(ILClone(Pidls[i]));
         }
         SHChangeNotification_Unlock(Lock);
+        Self->AddRef();
         for (UINT i = 0; i < _countof(Folders); ++i)
         {
             if (!Folders[i] || !m_Tree)
                 continue;
             if (!(Event & SHCNE_UPDATEDIR))
                 ILRemoveLastID(Folders[i]);
-            RefreshChildlessItem(TreeView_GetRoot(m_Tree), Folders[i]);
+            RefreshChildlessItems(Folders[i], Event);
         }
+
+        /* The last reference must not go before the window procedure is done with this object */
+        BOOL IsLast = Self->AddRef() == 2;
+        Self->Release();
+        if (!IsLast)
+        {
+            Self->Release();
+            return 0;
+        }
+        m_ReleaseAtEnd = TRUE;
+        if (m_hWnd && ::IsWindow(m_hWnd))
+            DestroyWindow();
         return 0;
     }
 
@@ -1152,7 +1196,8 @@ public:
         m_Style2(NSTCS2_DEFAULT),
         m_SuppressSelection(0),
         m_ChangeNotify(0),
-        m_Destroying(FALSE)
+        m_Destroying(FALSE),
+        m_ReleaseAtEnd(FALSE)
     {
     }
 
@@ -1161,6 +1206,14 @@ public:
         if (m_hWnd && ::IsWindow(m_hWnd))
             DestroyWindow();
         DeleteAllRoots();
+    }
+
+    void OnFinalMessage(HWND) override
+    {
+        INameSpaceTreeControl2 *Self = this;
+
+        if (m_ReleaseAtEnd)
+            Self->Release();
     }
 
     DECLARE_WND_CLASS_EX(NAMESPACE_TREE_CLASS, CS_DBLCLKS, COLOR_WINDOW)

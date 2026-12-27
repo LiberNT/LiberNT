@@ -170,6 +170,132 @@ static void TestButton(HWND host, PCWSTR folder, PCWSTR child, PCWSTR outside, U
     winetest_pop_context();
 }
 
+enum REACTION { Nothing, RemoveRoots, RebuildRoots, DestroyTree, ReleaseTree, DestroyAndReleaseTree };
+
+/* An item that changes the tree while the tree asks for its attributes */
+class CReactingItem : public IShellItem
+{
+    LONG m_Refs;
+    CComPtr<IShellItem> m_Item;
+
+public:
+    REACTION m_Reaction;
+    UINT m_Calls;
+    INameSpaceTreeControl *m_Control;
+    HWND m_Host;
+
+    CReactingItem(IShellItem *Item, HWND Host) : m_Refs(1), m_Item(Item), m_Reaction(Nothing), m_Calls(0),
+        m_Control(NULL), m_Host(Host) { }
+    virtual ~CReactingItem() { }
+
+    STDMETHOD(QueryInterface)(REFIID riid, void **ppv) override
+    {
+        if (riid != IID_IUnknown && riid != IID_IShellItem)
+            return m_Item->QueryInterface(riid, ppv);
+        *ppv = static_cast<IShellItem *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHOD_(ULONG, AddRef)() override
+    {
+        return InterlockedIncrement(&m_Refs);
+    }
+    STDMETHOD_(ULONG, Release)() override
+    {
+        ULONG Refs = InterlockedDecrement(&m_Refs);
+        if (!Refs)
+            delete this;
+        return Refs;
+    }
+    STDMETHOD(BindToHandler)(IBindCtx *pbc, REFGUID bhid, REFIID riid, void **ppv) override
+    {
+        return m_Item->BindToHandler(pbc, bhid, riid, ppv);
+    }
+    STDMETHOD(GetParent)(IShellItem **ppsi) override
+    {
+        return m_Item->GetParent(ppsi);
+    }
+    STDMETHOD(GetDisplayName)(SIGDN sigdnName, LPWSTR *ppszName) override
+    {
+        return m_Item->GetDisplayName(sigdnName, ppszName);
+    }
+    STDMETHOD(Compare)(IShellItem *psi, SICHINTF hint, int *piOrder) override
+    {
+        return m_Item->Compare(psi, hint, piOrder);
+    }
+    STDMETHOD(GetAttributes)(SFGAOF sfgaoMask, SFGAOF *psfgaoAttribs) override
+    {
+        REACTION Reaction = m_Reaction;
+
+        m_Reaction = Nothing;
+        m_Calls++;
+        if (Reaction == RemoveRoots || Reaction == RebuildRoots)
+            m_Control->RemoveAllRoots();
+        if (Reaction == RebuildRoots)
+            m_Control->AppendRoot(this, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+        if (Reaction == DestroyTree || Reaction == DestroyAndReleaseTree)
+            DestroyWindow(GetWindow(m_Host, GW_CHILD));
+        if (Reaction == ReleaseTree || Reaction == DestroyAndReleaseTree)
+        {
+            m_Control->Release();
+            m_Control = NULL;
+        }
+        return m_Item->GetAttributes(sfgaoMask, psfgaoAttribs);
+    }
+};
+
+static void TestReaction(HWND host, PCWSTR folder, PCWSTR child, REACTION reaction)
+{
+    WCHAR second[MAX_PATH];
+    CComPtr<IShellItem> item;
+    RECT rc = { 0, 0, 300, 200 };
+    HRESULT hr;
+
+    winetest_push_context("Reaction %d", reaction);
+    StringCchPrintfW(second, _countof(second), L"%s2", child);
+    hr = SHCreateItemFromParsingName(folder, NULL, IID_PPV_ARG(IShellItem, &item));
+    ok_hex(hr, S_OK);
+    CReactingItem *reacting = new CReactingItem(item, host);
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(INameSpaceTreeControl, &reacting->m_Control));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = reacting->m_Control->Initialize(host, &rc, NSTCS_HASEXPANDOS);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = reacting->m_Control->AppendRoot(reacting, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        ok(NextRound(folder), "The listener is gone\n");
+        reacting->m_Reaction = reaction;
+        ok(CreateDirectoryW(child, NULL), "The child could not be created: %lu\n", GetLastError());
+        Notify(SHCNE_MKDIR, folder, child, NULL);
+        ok(NextRound(folder), "The listener is gone\n");
+        reacting->m_Reaction = Nothing;
+        if (reaction == Nothing)
+        {
+            UINT calls = reacting->m_Calls;
+
+            ok(CreateDirectoryW(second, NULL), "The second child could not be created: %lu\n", GetLastError());
+            Notify(SHCNE_MKDIR, folder, second, NULL);
+            ok(NextRound(folder), "The listener is gone\n");
+            ok(reacting->m_Calls == calls, "The tree asked %u times about a second child\n", reacting->m_Calls - calls);
+            RemoveDirectoryW(second);
+        }
+    }
+    if (reacting->m_Control)
+    {
+        reacting->m_Control->RemoveAllRoots();
+        reacting->m_Control->Release();
+    }
+    while (HWND window = GetWindow(host, GW_CHILD))
+        DestroyWindow(window);
+    reacting->Release();
+    RemoveDirectoryW(child);
+    winetest_pop_context();
+}
+
 START_TEST(NamespaceTreeNotify)
 {
     CComHeapPtr<ITEMIDLIST> pidl;
@@ -212,6 +338,8 @@ START_TEST(NamespaceTreeNotify)
     {
         for (UINT i = 0; i < _countof(Cases); i++)
             TestButton(host, folder, child, outside, i);
+        for (UINT i = Nothing; i <= DestroyAndReleaseTree; i++)
+            TestReaction(host, folder, child, (REACTION)i);
         SHChangeNotifyDeregister(id);
     }
     if (host)
