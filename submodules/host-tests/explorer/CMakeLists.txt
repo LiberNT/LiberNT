@@ -26,7 +26,6 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
-
 host_extract(format_enum.inc SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/CIDLDataObj.cpp"
     FUNCTIONS IEnumFORMATETCImpl::IEnumFORMATETCImpl IEnumFORMATETCImpl::~IEnumFORMATETCImpl
               IEnumFORMATETCImpl::Initialize IEnumFORMATETCImpl::Next)
