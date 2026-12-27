@@ -28,6 +28,7 @@ extern void func_FileStoreOpen(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
+extern void func_ObjectIdentifier(void);
 extern void func_OtherName(void);
 extern void func_PfxKeySpec(void);
 extern void func_RevocationDate(void);
@@ -72,6 +73,7 @@ const struct test winetest_testlist[] =
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
     { "NameToStr", func_NameToStr },
+    { "ObjectIdentifier", func_ObjectIdentifier },
     { "OtherName", func_OtherName },
     { "PfxKeySpec", func_PfxKeySpec },
     { "RevocationDate", func_RevocationDate },
