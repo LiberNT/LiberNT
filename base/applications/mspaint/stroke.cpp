@@ -18,7 +18,7 @@ static float Grain(int x, int y)
 
 Stroke::Stroke() :
     m_Document(NULL), m_Kind(StrokeKind::Paint), m_Pixels(NULL), m_Mask(NULL), m_Carried(NULL),
-    m_CarrySide(0), m_Left(0), m_Cos(1), m_Sin(0),
+    m_CarrySide(0), m_Left(0), m_Cos(1), m_Sin(0), m_HeadX(0), m_HeadY(0),
     m_Moved(false), m_Failed(false), m_Seed(1)
 {
     memset(&m_Style, 0, sizeof(m_Style));
@@ -62,6 +62,7 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     m_Moved = m_Failed = false;
     m_Cos = 1;
     m_Sin = 0;
+    m_HeadX = m_HeadY = 0;
     m_Seed = Hash(m_Seed + 1);
     for (int i = 0; i < 64; i++)
         m_Bristles[i] = 0.62f + 0.38f * ((Hash(m_Seed + (uint32_t)i) & 255) / 255.0f);
@@ -284,6 +285,28 @@ void Stroke::Blend(const Box &area)
     m_Document->Edited(area);
 }
 
+float Stroke::Heading(float x, float y, float gap)
+{
+    float length = hypotf(x, y), keep;
+
+    if (m_Style.Shape != Tip::Flat)
+        return atan2f(y, x);
+    if (length > 0)
+    {
+        x /= length;
+        y /= length;
+        if (x * m_HeadX + y * m_HeadY < 0)
+        {
+            x = -x;
+            y = -y;
+        }
+        keep = m_HeadX == 0 && m_HeadY == 0 ? 0 : expf(-gap / Max(1.0f, m_Style.Size * 0.25f));
+        m_HeadX = m_HeadX * keep + x * (1 - keep);
+        m_HeadY = m_HeadY * keep + y * (1 - keep);
+    }
+    return atan2f(m_HeadY, m_HeadX);
+}
+
 Box Stroke::Curve(const Sample &from, const Sample &control, const Sample &to)
 {
     float length = hypotf(control.X - from.X, control.Y - from.Y) + hypotf(to.X - control.X, to.Y - control.Y);
@@ -316,7 +339,7 @@ Box Stroke::Curve(const Sample &from, const Sample &control, const Sample &to)
             tx = to.X - from.X;
             ty = to.Y - from.Y;
         }
-        dirty = Unite(dirty, Stamp(s, atan2f(ty, tx)));
+        dirty = Unite(dirty, Stamp(s, Heading(tx, ty, gap)));
     }
     m_Left = at - length;
     return dirty;
@@ -338,6 +361,9 @@ Box Stroke::Follow(float x, float y, float pressure)
     Box dirty;
 
     if (!m_Document || (x == m_Last.X && y == m_Last.Y))
+        return MakeBox(0, 0, 0, 0);
+    if (m_Style.Shape == Tip::Flat && !m_Moved &&
+        hypotf(x - m_Last.X, y - m_Last.Y) < Min(6.0f, m_Style.Size * 0.1f))
         return MakeBox(0, 0, 0, 0);
     middle.X = (m_Last.X + x) / 2;
     middle.Y = (m_Last.Y + y) / 2;

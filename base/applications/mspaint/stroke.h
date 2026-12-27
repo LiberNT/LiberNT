@@ -67,6 +67,7 @@ private:
         float X, Y, Force;
     };
 
+    float Heading(float x, float y, float gap);
     Box Curve(const Sample &from, const Sample &control, const Sample &to);
     Box Stamp(const Sample &at, float angle);
     void Blend(const Box &area);
@@ -86,6 +87,7 @@ private:
     int m_CarrySide;
     float m_Left;
     float m_Cos, m_Sin;
+    float m_HeadX, m_HeadY;
     bool m_Moved, m_Failed;
     uint32_t m_Seed;
     float m_Bristles[64];

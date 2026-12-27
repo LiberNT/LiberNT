@@ -203,8 +203,35 @@ TestLayerFile()
     delete Doc;
 }
 
+static void
+TestFlatTip()
+{
+    Document *Doc = Document::Create(160, 200, L"Background", true);
+    BrushStyle Style = { Tip::Flat, 48, 255, false, 0xFF000000, 100, 0, 0, 0 };
+    Stroke Line;
+
+    if (!Doc)
+    {
+        skip("No memory\n");
+        return;
+    }
+    ok(Line.Begin(Doc, Style, StrokeKind::Paint, 80, 60, 1), "The stroke does not start\n");
+    Line.MoveTo(81, 60, 1);
+    for (int y = 61; y <= 140; y++)
+        Line.MoveTo(81, (float)y, 1);
+    Line.MoveTo(82, 140, 1);
+    Line.End();
+    ok_hex(Doc->Flat()->Row(42)[80], 0xFFFFFFFF);
+    ok_hex(Doc->Flat()->Row(158)[81], 0xFFFFFFFF);
+    ok(Doc->Flat()->Row(100)[62] != 0xFFFFFFFF && Doc->Flat()->Row(100)[100] != 0xFFFFFFFF, "The stroke is thin\n");
+    ok_hex(Doc->Flat()->Row(100)[52], 0xFFFFFFFF);
+    ok_hex(Doc->Flat()->Row(100)[110], 0xFFFFFFFF);
+    delete Doc;
+}
+
 START_TEST(engine)
 {
+    TestFlatTip();
     TestBlending();
     TestHistory();
     TestStrokes();
