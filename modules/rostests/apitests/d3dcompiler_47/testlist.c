@@ -8,6 +8,8 @@ extern void func_InputDeclarations(void);
 extern void func_Linker(void);
 extern void func_MinimumPrecision(void);
 extern void func_ResourceArrays(void);
+extern void func_RootSignatures(void);
+extern void func_ShaderParts(void);
 
 const struct test winetest_testlist[] =
 {
@@ -18,6 +20,8 @@ const struct test winetest_testlist[] =
     { "Linker", func_Linker },
     { "MinimumPrecision", func_MinimumPrecision },
     { "ResourceArrays", func_ResourceArrays },
+    { "RootSignatures", func_RootSignatures },
+    { "ShaderParts", func_ShaderParts },
 
     { 0, 0 }
 };

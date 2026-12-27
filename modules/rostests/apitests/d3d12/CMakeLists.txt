@@ -28,6 +28,7 @@ list(APPEND SOURCE
     clear_formats.cpp
     clip_cull.cpp
     removedfence.cpp
+    shader_root_signature.cpp
     so_declarations.cpp
     so_streams.cpp
     so_values.cpp
