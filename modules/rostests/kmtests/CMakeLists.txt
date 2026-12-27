@@ -286,6 +286,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPlugPlayEvent.c
     ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
+    ntos_io/IoQueryFileDosDeviceName.c
     ntos_io/IoEnumerateDeviceObjectList.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
@@ -395,11 +396,13 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeDpcInsertRace.c
     ntos_ke/KeDpcReadyThread.c
     ntos_ke/KeDpcRemove.c
+    ntos_ke/KeDriverExports.c
     ntos_ke/KeEvent.c
     ntos_ke/KeExpandKernelStack.c
     ntos_ke/KeFloatPointState.c
     ntos_ke/KeGuardedMutex.c
     ntos_ke/KeIpiKM.c
+    ntos_ke/KeNumberedLocks.c
     ntos_ke/KeIrql.c
     ntos_ke/KeCacheInvalidation.c
     ntos_ke/KeClockHeldOff.c
