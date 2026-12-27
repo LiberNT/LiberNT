@@ -90,8 +90,8 @@ TestFrame(HWND Main)
     ok_hex(GetMenuState(Edit, CMD_COPY_MERGED, MF_BYCOMMAND) & MF_GRAYED, 0);
 
     ok_hex(WindowPixel(Main, 4, 460), RGB(28, 32, 40));
-    ok_hex(WindowPixel(Main, 112, 90), RGB(19, 22, 28));
-    ok_hex(WindowPixel(Main, 61, 174), RGB((GetRValue(Highlight) * 57 + 255 * 43) / 100,
+    ok_hex(WindowPixel(Main, 88, 90), RGB(19, 22, 28));
+    ok_hex(WindowPixel(Main, 48, 150), RGB((GetRValue(Highlight) * 57 + 255 * 43) / 100,
                                            (GetGValue(Highlight) * 57 + 255 * 43) / 100,
                                            (GetBValue(Highlight) * 57 + 255 * 43) / 100));
 }

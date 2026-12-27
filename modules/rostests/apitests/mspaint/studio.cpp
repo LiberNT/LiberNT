@@ -52,10 +52,10 @@ TestLayout(Studio &Window)
 {
     const Control *Found = Window.Find(Part::Canvas, 0);
 
-    ok(Found && Found->Area.Left == 108 && Found->Area.Top == 84 && Found->Area.Right == 1010 &&
+    ok(Found && Found->Area.Left == 85 && Found->Area.Top == 84 && Found->Area.Right == 1010 &&
        Found->Area.Bottom == 800, "Wrong canvas\n");
     Found = Window.Find(Part::Tool, (int)Tool::Zoom);
-    ok(Found && Found->Area.Left == 56 && Found->Area.Top == 392 && Found->Area.Width() == 44,
+    ok(Found && Found->Area.Left == 44 && Found->Area.Top == 326 && Found->Area.Width() == 36,
        "Wrong last tool\n");
     Found = Window.Find(Part::Wheel, 0);
     ok(Found && Found->Area.Left == 1024 && Found->Area.Top == 60 && Found->Area.Width() == 132, "Wrong wheel\n");
@@ -483,12 +483,12 @@ TestPaint(Studio &Window)
     ok(Covered, "Part of the window is not painted\n");
     ok_hex(Screen->Row(5)[900], 0xFF1C2028);
     ok_hex(Screen->Row(500)[4], 0xFF1C2028);
-    ok_hex(Screen->Row(90)[112], 0xFF13161C);
+    ok_hex(Screen->Row(90)[88], 0xFF13161C);
     ok_hex(Screen->Row(Tool->Area.Top + 4)[Tool->Area.Left + 12], 0xFF6DB2E8);
     Window.SetTheme(0xFF402010, 0xFF00FF00);
     Window.Paint(Target, Screen->Bounds());
     ok_hex(Screen->Row(500)[4], 0xFF402010);
-    ok_hex(Screen->Row(90)[112], 0xFF2C160B);
+    ok_hex(Screen->Row(90)[88], 0xFF2C160B);
     ok_hex(Screen->Row(Tool->Area.Top + 4)[Tool->Area.Left + 12], 0xFF6DFF6D);
     Window.SetTheme(0xFF1C2028, 0xFF0078D7);
     Screen->Release();

@@ -17,7 +17,7 @@ static const Pixel HoverTint = 0x1AFFFFFF;
 static const Pixel PressTint = 0x2BFFFFFF;
 
 static const float PanelWidth = 270;
-static const float ToolWidth = 108;
+static const float ToolWidth = 85;
 
 void Format(wchar_t *out, int size, const wchar_t *format, const wchar_t *text, int first, int second)
 {
@@ -289,12 +289,12 @@ void Studio::Layout()
 
     for (int i = 0; i < ToolSlots; i++)
     {
-        int x = S(8.0f + (i & 1) * 48), y = S(56.0f + i / 2 * 48);
-        AddControl(Part::Tool, i, MakeBox(x, y, x + S(44), y + S(44)));
+        int x = S(5.0f + (i & 1) * 39), y = S(53.0f + i / 2 * 39);
+        AddControl(Part::Tool, i, MakeBox(x, y, x + S(36), y + S(36)));
     }
-    top = S(56 + 8 * 48 - 4 + 14 + 4);
-    AddControl(Part::Swatch, 1, MakeBox(S(42), top + S(24), S(88), top + S(70)));
-    AddControl(Part::Swatch, 0, MakeBox(S(20), top, S(66), top + S(46)));
+    top = S(53 + 8 * 39 - 3 + 12);
+    AddControl(Part::Swatch, 1, MakeBox(S(31), top + S(24), S(77), top + S(70)));
+    AddControl(Part::Swatch, 0, MakeBox(S(9), top, S(55), top + S(46)));
 
     left = m_TabsBox.Left;
     for (int i = 0; i < m_TabCount; i++)
