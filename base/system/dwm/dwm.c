@@ -30,6 +30,7 @@
 #include "visualtree.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+#include "flipobserve.h"
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
 void DwmGpuLog(const char *Message) { DwmLog(Message); }
@@ -1380,6 +1381,13 @@ DwmComposeLoop(HANDLE hStopEvent)
         DptEnd(&g_DwmPresentTrace, FetchTrace, st >= 0, 0);
         DwmStatCounter(&statFetchEnd);
         g_frameFetchTicks = (ULONGLONG)(statFetchEnd.QuadPart - statFetchStart.QuadPart);
+        if (st == STATUS_PENDING)
+        {
+            HANDLE WaitHandles[2] = {hStopEvent, hWake};
+            if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0)
+                break;
+            continue;
+        }
         if (st == STATUS_ACCESS_DENIED)
         {
             DwmLog("DWM: composition was detached; attaching again\n");
@@ -1939,6 +1947,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    if (!dcompAnimating && !dcompChanged)
+                        DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle);
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {

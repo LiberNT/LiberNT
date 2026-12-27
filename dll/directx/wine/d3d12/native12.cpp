@@ -436,6 +436,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
         {
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
@@ -486,6 +487,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
     }

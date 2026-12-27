@@ -158,6 +158,12 @@ typedef struct _DXGKP_MPO_POST_COMPOSITION
     D3DDDI_ROTATION                 Rotation;
 } DXGKP_MPO_POST_COMPOSITION;
 
+typedef struct _DXGK_FLIP_COMPLETION
+{
+    KEVENT Done;
+    NTSTATUS Status;
+} DXGK_FLIP_COMPLETION;
+
 typedef struct _DXGKRNL_PRESENT_ENTRY
 {
     /* Monotonically increasing present identifier (per VidPn source). */
@@ -172,6 +178,11 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     /* Captured registration identity survives queueing and DMA retirement. */
     ULONG_PTR                       Window;
     ULONG64                         CompositorGeneration;
+    ULONGLONG                      FlipRevision;
+    ULONGLONG                      FlipUpdate;
+    ULONGLONG                      FlipTicket;
+    PKEVENT                        FlipReleased;
+    DXGK_FLIP_COMPLETION           *FlipCompletion;
     BOOLEAN                         CddPresent;
 
     /* Source and destination allocation handles (D3DKMT_HANDLE). */
@@ -358,6 +369,8 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     KEVENT                          MmioVSyncEvent;
     PDXGKVMM_ALLOCATION             MmioCurrentAllocation;
     PDXGKVMM_ALLOCATION             MmioPendingAllocation;
+    PKEVENT                        CurrentReleased;
+    PKEVENT                        PendingReleased;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
     BOOLEAN                         DmaFlipActive;

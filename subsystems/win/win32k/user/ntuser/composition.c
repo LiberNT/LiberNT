@@ -19,6 +19,8 @@
 #include "flushwait.h"
 #include "screencopy.h"
 #include "drivers/wddm/wddm_bridge.h"
+#include <libernt/dwmflip.h>
+#include <libernt/rddm/rxgkioctl.h>
 DBG_DEFAULT_CHANNEL(UserPainting);
 
 /* OFF until dwm.exe attaches (Windows model: no compositor -> direct draw;
@@ -854,6 +856,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
  * not finish a read from a frame which DWM has already received. */
 typedef struct _DWM_DX_PUBLICATION
 {
+    RXGK_PRIMARY_SET Primaries;
     PKEVENT ReadyEvent;
     PEPROCESS Compositor;
     ULONG SurfaceId;
@@ -1190,6 +1193,8 @@ IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
     }
 }
 
+#include "independentflip.h"
+
 /* Wake dwm after marking damage (no-op when no dwm is attached). */
 static VOID
 IntCompositionDwmWake(VOID)
@@ -1205,7 +1210,16 @@ VOID
 IntCompositionPointerChanged(VOID)
 {
     if (g_DwmPointerComposed)
+    {
+        PSYSTEM_CURSORINFO Cursor = IntGetSysCursorInfo();
+        if (Cursor->CurrentCursorObject && Cursor->ShowingCursor >= 0)
+        {
+            ASSERT(UserIsEnteredExclusive());
+            ++g_Flip.Stats.Pointers;
+            IntFlipEvent();
+        }
         IntCompositionDwmWake();
+    }
 }
 
 /* Mark the composition dirty (bFull: the whole frame) and wake dwm. */
@@ -1304,12 +1318,14 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
     {
         /* An occluded output presents nothing: the frames dwm fetched are as presented as they will be, and it is alive */
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
+        IntFlipEvent();
         g_DwmOutputOccluded = TRUE;
         IntCompositionFramePresented();
         return STATUS_SUCCESS;
     }
     if (Param != DWM_PRESENTED_FRAME)
         return STATUS_INVALID_PARAMETER;
+    IntFlipPresented(g_DwmFrameIssued);
     g_DwmOutputOccluded = FALSE;
     DwmScreenCopyFramePresented(&g_ScreenCopy);
     DwmScreenCopyFramePresented(&g_ChromeCopy);
@@ -1418,6 +1434,9 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     DC_UnlockDc(pdc);
     if (!Screen)
         return;
+    UserEnterExclusive();
+    IntFlipCapture();
+    UserLeave();
     IntCompositionPrepareScreenReadUnlocked(0);
 }
 
@@ -1440,6 +1459,7 @@ IntCompositionPrepareScreenReadFromSnap(_In_opt_ HDC hDC)
     DC_UnlockDc(pdc);
     if (!Screen)
         return;
+    IntFlipCapture();
     if (!g_DwmScreenMirror)
     {
         (VOID)IntCompositionDwmFlushWithin(SNAP_SCREEN_READ_WAIT);
@@ -1950,6 +1970,8 @@ IntCompositionMayPresent(_In_ PWND Wnd, _In_ PPROCESSINFO Presenter, _In_ ULONG 
 static VOID
 IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
 {
+    if (r->DxWindow && r->DxWindow == g_Flip.Window)
+        IntFlipEvent();
     if (r->DxReadyEvent != NULL && (r->DxFlags & DWM_DX_PUBLISH_RETAINED))
     {
         REDIRECT_ENTRY *Entry = CONTAINING_RECORD(r, REDIRECT_ENTRY, Redirect);
@@ -3561,6 +3583,7 @@ IntCompositionOnWindowCreate(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
 
+    IntFlipWindowChanged(Wnd);
     if (!gbCompositionEnabled || !IntCompositionIsCompositable(Wnd))
         return;
 
@@ -3586,6 +3609,7 @@ IntCompositionOnWindowHide(_In_ PWND Wnd)
     ULONG_PTR Close;
 
     ASSERT(UserIsEnteredExclusive());
+    IntFlipWindowChanged(Wnd);
     if (!gbCompositionEnabled || !g_DwmAttached || Desktop == NULL || AtomDwmCloseTransition == 0 ||
         !gspv.animationinfo.iMinAnimate || Wnd->spwndParent != Desktop || !(Wnd->style & WS_VISIBLE) ||
         (Wnd->style & (WS_CHILD | WS_MINIMIZE)) || (Wnd->style & WS_CAPTION) != WS_CAPTION ||
@@ -3616,6 +3640,7 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
     REDIRECT_ENTRY *e;
     ULONG i;
 
+    IntFlipWindowChanged(Wnd);
     for (i = 0; Wnd != NULL && i < DWM_MAX_GPU_OUTPUTS; ++i)
     {
         if (g_DwmGpuOutputs[i].Owner.Window == (ULONG_PTR)UserHMGetHandle(Wnd))
@@ -4174,6 +4199,7 @@ IntCompositionOnDisplayChangeBegin(VOID)
     if (!gbCompositionEnabled)
         return;
 
+    IntFlipEvent();
     for (i = 0; i < g_RedirectHighWater; i++)
     {
         REDIRECT_ENTRY *e = &g_Redirects[i];
@@ -4223,6 +4249,7 @@ IntCompositionOnWindowResize(_In_ PWND Wnd)
     if (!gbCompositionEnabled)
         return;
 
+    IntFlipWindowChanged(Wnd);
     e = IntCompositionFind(Wnd);
     if (e == NULL)
     {
@@ -4411,6 +4438,7 @@ IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd)
     if (!gbCompositionEnabled)
         return;
 
+    IntFlipWindowChanged(Wnd);
     if (Wnd != NULL &&
         (e = IntCompositionFind(IntCompositionTopLevel(Wnd))) != NULL &&
         e->WindowRectValid &&
@@ -5358,6 +5386,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         return STATUS_INVALID_PARAMETER;
     if (Input.BufBytes < DWM_FRAME_BYTES)
         return STATUS_BUFFER_TOO_SMALL;
+    if (IntFlipSleeping())
+        return STATUS_PENDING;
     if (IntCompositionHeld())
     {
         IntCompositionScreenReadServed(Input.ScreenReadServed);
@@ -6432,6 +6462,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     {
         g_DwmClosedCount = 0;
         IntCompositionFrameIssued(Frame.Dirty != 0);
+        IntFlipSnapshot(&Frame, g_DwmFrameIssued);
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
     }
     return Status;
@@ -6526,6 +6557,7 @@ IntCompositionDwmTeardown(VOID)
     PEPROCESS Process;
     PKEVENT WakeEvent;
 
+    IntFlipEvent();
     g_DwmAttached = FALSE;
     while (!IsListEmpty(&g_ChromeReads))
         IntCompositionCompleteChrome(CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link), FALSE);
@@ -6600,6 +6632,8 @@ IntCompositionCleanupProcess(_In_ PEPROCESS Process)
     ULONG i;
 
     ASSERT(UserIsEnteredExclusive());
+    if (g_Flip.Surface < g_RedirectHighWater && g_Redirects[g_Flip.Surface].Redirect.DxProcess == Process)
+        IntFlipEvent();
     /* FIXME: Windows 11 keeps showing the last flip frame in a window whose presenting process ended */
     for (i = 0; i < g_RedirectHighWater; ++i)
     {
@@ -7181,6 +7215,7 @@ IntCompositionWriteDxExchange(_Out_ PDWM_DX_SURFACE_EXCHANGE User,
 NTSTATUS
 IntCompositionDwmDxSurface(_In_ PVOID pUser)
 {
+    RXGK_PRIMARY_FRAME Primary = {0};
     DWM_DX_SURFACE_EXCHANGE Request;
     REDIRECT_ENTRY *Entry = NULL;
     PWND SourceWnd = NULL;
@@ -7193,6 +7228,13 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     {
         ProbeForWrite(pUser, sizeof(Request), sizeof(ULONG));
         Request = *(PDWM_DX_SURFACE_EXCHANGE)pUser;
+        if (Request.Action == DWM_DX_SURFACE_PRIMARY)
+        {
+            DWM_PRIMARY_PUBLICATION *Extended = pUser;
+            ProbeForRead(&Extended->Frame, sizeof(Primary), sizeof(ULONG));
+            Primary = Extended->Frame;
+            Request.Action = DWM_DX_SURFACE_PUBLISH;
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -7203,6 +7245,23 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     if (Request.StructSize != sizeof(Request))
         return STATUS_INFO_LENGTH_MISMATCH;
 
+    if (Request.Action == DWM_DX_SURFACE_NOMINATE)
+        return IntFlipNominate(&Request, g_DwmFrameIssued);
+    if (Request.Action == DWM_DX_SURFACE_FLIP_STATS)
+    {
+        C_ASSERT(sizeof(DWM_FLIP_STATS) <= sizeof(Request));
+        IntFlipCheck();
+        _SEH2_TRY
+        {
+            RtlCopyMemory(pUser, &g_Flip.Stats, sizeof(g_Flip.Stats));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        return Status;
+    }
     if (Request.Action == DWM_DX_SURFACE_CONSUMED ||
         Request.Action == DWM_DX_SURFACE_IDLE ||
         Request.Action == DWM_DX_SURFACE_RELEASE)
@@ -7341,6 +7400,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         if (!NT_SUCCESS(Status))
             return Status;
         ASSERT(Request.GlobalShare != 0);
+        IntFlipResolveShares(&Primary, ProducerNtHandle, Request.GlobalShare);
         Request.Flags &= ~DWM_DX_PUBLISH_NT_HANDLE;
     }
 
@@ -7584,6 +7644,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->Delivered = FALSE;
                 Publication->Idle = FALSE;
                 Entry->Redirect.DxPublication = (ULONG)(Publication - g_DxPublications) + 1;
+                if (IntFlipPublish(Entry, Publication, &Request, &Primary, &Status))
+                    return Status;
                 /* The next frame damages the pending client layer itself. */
                 if (!Entry->Redirect.FrontValid)
                     Entry->Damaged = TRUE;

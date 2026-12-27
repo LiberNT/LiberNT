@@ -8,7 +8,14 @@
 #include <ucontext.h>
 #include "drivers/directx/dxgkrnl/dxgkrnl_private.h"
 #include <hostrt.h>
+#include "drivers/directx/dxgkrnl/fliprequest.h"
 
+static UCHAR Desktop;
+static PEPROCESS Caller = (PEPROCESS)&Desktop;
+#undef PsGetCurrentProcess
+#define PsGetCurrentProcess() Caller
+static LONG CountRelease(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait);
+#define KeSetEvent CountRelease
 #include "drivers/directx/dxgkrnl/vidpn.c"
 #include "drivers/directx/dxgkrnl/display.c"
 #include "drivers/directx/dxgkrnl/display_core.c"
@@ -19,15 +26,18 @@ static NTSTATUS AllocateDmaBuffer(PDXGKRNL_ADAPTER a, ULONG Size, ULONG SegmentS
 static VOID FreeDmaBuffer(PDXGKRNL_DMA_BUFFER Buffer);
 #include "drivers/directx/dxgkrnl/present.c"
 #include "drivers/directx/dxgkrnl/present_queue_core.c"
+#undef KeSetEvent
 
 #define SOURCES 2
 #define WINDOW 0x100
 #define NEW_BUFFER 0x2000
+static ULONG Expected = NEW_BUFFER;
+static NTSTATUS AddressStatus;
 
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static DXGKRNL_DEVICE Device;
-static DXGKVMM_ALLOCATION Buffers[4], Binding;
+static DXGKVMM_ALLOCATION Buffers[5], Binding;
 static DXGKRNL_DMA_BUFFER DmaBuffer;
 static ULONG Dma[16];
 static PDXGKP_VIDPN Driven[4];
@@ -35,6 +45,7 @@ static ULONG DrivenCount;
 static KEVENT DwmEvent;
 
 DPT_BANK g_DxgPresentTrace;
+ULONG DxgkDisableIndependentFlip;
 
 static PCSTR Case;
 static ULONG DmaBuffers, Addresses, Presents, BindingsCreated, BindingsDestroyed;
@@ -161,6 +172,7 @@ NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJ
                                          POBJECT_HANDLE_INFORMATION Information)
 {
     *Object = Handle;
+    ObReferenceObject(Handle);
     return STATUS_SUCCESS;
 }
 
@@ -226,7 +238,11 @@ BOOLEAN DxgkMeasureDmaPrivateData(PVOID Data, ULONG Size, PVOID Next, ULONG Next
 }
 
 VOID DxgkPagingNoteBuffer(ULONG Type, ULONG Node, ULONG Bytes, const VOID *Data) { }
-VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status) { }
+VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status)
+{
+    if (AddressStatus == STATUS_RETRY)
+        HOST_CHECK(Status == STATUS_GRAPHICS_PRESENT_OCCLUDED);
+}
 VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Work) { }
 VOID DxgkDereferenceDevice(PDXGKRNL_DEVICE d) { }
 VOID DxgkDereferenceContext(PDXGKRNL_CONTEXT Context) { }
@@ -238,9 +254,9 @@ static NTSTATUS APIENTRY DriverSubmit(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG
 static NTSTATUS APIENTRY DriverSetAddress(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_SETVIDPNSOURCEADDRESS Args)
 {
     HOST_CHECK_MSG(TransactionHeld, "%s: the source is programmed outside the transaction", Case);
-    HOST_CHECK_MSG(Args->PrimaryAddress.QuadPart == NEW_BUFFER, "%s: the source is programmed with another buffer", Case);
+    HOST_CHECK_MSG(Args->PrimaryAddress.QuadPart == Expected, "%s: the source is programmed with another buffer", Case);
     Addresses++;
-    return STATUS_SUCCESS;
+    return AddressStatus;
 }
 
 static NTSTATUS APIENTRY DriverPresent(IN_CONST_HANDLE Context, INOUT_PDXGKARG_PRESENT Args)
@@ -388,7 +404,7 @@ static VOID VSync(VOID)
     RtlZeroMemory(&Data, sizeof(Data));
     Data.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
     Data.CrtcVsync.VidPnTargetId = 0;
-    Data.CrtcVsync.PhysicalAddress.QuadPart = NEW_BUFFER;
+    Data.CrtcVsync.PhysicalAddress.QuadPart = Expected;
     KeRaiseIrql(HIGH_LEVEL, &Irql);
     DxgkCbNotifyInterrupt(&Adapter, &Data);
     KeLowerIrql(Irql);
@@ -490,6 +506,9 @@ static VOID Finish(BOOLEAN OnScreen)
     Release();
     for (i = 0; i < DrivenCount; i++)
         DxgkVidPnDestroy((D3DKMDT_HVIDPN)Driven[i]);
+    for (i = 0; i < SOURCES; ++i)
+        if (Queue(i)->DwmVBlankEvent)
+            ObDereferenceObject(Queue(i)->DwmVBlankEvent);
     ExFreePoolWithTag(Adapter.PresentQueues, TAG_DXGK_PRESENT);
     OtherRuns = TransactionHeld = FALSE;
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s: %u allocations, %u frees", Case, HostPoolAllocations, HostPoolFrees);
@@ -497,10 +516,323 @@ static VOID Finish(BOOLEAN OnScreen)
 
 static VOID ToSmallerMode(VOID) { Commit(6, 4); }
 
+static RXGK_FLIP_REQUEST Request;
+static DXGKRNL_DEVICE App;
+static DXGKVMM_RESOURCE Resource, Second, Third;
+static KEVENT Wake, Released, Alternate, Spare;
+static PKEVENT const Readers[] = {&Released, &Alternate, &Spare};
+static DXGKVMM_ALLOCATION *const Primaries[] = {&Buffers[1], &Buffers[3], &Buffers[4]};
+static ULONG Releases[3];
+
+static LONG CountRelease(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
+{
+    for (ULONG i = 0; i < RTL_NUMBER_OF(Readers); ++i)
+        if (Event == Readers[i])
+            ++Releases[i];
+    return KeSetEvent(Event, Increment, Wait);
+}
+
+static NTSTATUS Control(ULONG Action)
+{
+    Request.Action = Action;
+    return DxgkpFlipControl(&Request);
+}
+
+static VOID Withdraw(VOID)
+{
+    HOST_CHECK(Control(RXGK_FLIP_WITHDRAW) == STATUS_SUCCESS);
+    HOST_CHECK(KeReadStateEvent(&Wake));
+}
+
+static VOID ApplicationFlip(VOID)
+{
+    FlipStatus = DxgkpExecuteMmioFlip(&Adapter, Queue(0), &Entry);
+    DxgkpReleasePresentEntry(&Entry);
+}
+
+static BOOLEAN Admit(VOID)
+{
+    D3DKMT_PRESENT Present = {0};
+    BOOLEAN Result;
+    RtlZeroMemory(&Entry, sizeof(Entry));
+    Request.Frame.Released = (ULONG_PTR)Readers[Request.Frame.Slot];
+    if (DxgkpBuildIndependentPresent(&Request, &Present) != STATUS_SUCCESS)
+        return FALSE;
+    Entry.Type = DxgkPresentTypeFlip;
+    Entry.Window = WINDOW + 1;
+    Entry.Device = &App;
+    Entry.hSource = Present.hSource;
+    Entry.SourceAllocation = Primaries[Request.Frame.Slot];
+    Entry.FlipInterval = Present.FlipInterval;
+    Entry.PresentId = Request.Update;
+    Caller = App.OwnerProcess;
+    Result = DxgkpFlipAdmit(&Adapter, &Entry, &Request);
+    Caller = Device.OwnerProcess;
+    return Result;
+}
+
+static VOID QueueApplication(VOID)
+{
+    ++Request.Update;
+    HOST_CHECK(Admit());
+    Entry.FlipReleased = Readers[Request.Frame.Slot];
+    KeInitializeEvent(Entry.FlipReleased, NotificationEvent, FALSE);
+    ObReferenceObject(Entry.FlipReleased);
+    Entry.MmioFlipBinding = &Binding;
+    ++BindingsCreated;
+}
+
+static VOID ExpectApplication(BOOLEAN Success)
+{
+    ULONG Before = Addresses;
+
+    PKEVENT Current = Entry.FlipReleased;
+    Expected = (ULONG)(ULONG_PTR)Entry.SourceAllocation->MiniportHandle;
+    RunOther(ApplicationFlip);
+    HOST_CHECK(OtherRuns == Success);
+    if (OtherRuns)
+    {
+        HOST_CHECK(Pins == 2);
+        HOST_CHECK(!KeReadStateEvent(Current));
+        VSync();
+        ResumeOther();
+    }
+    HOST_CHECK(!OtherRuns);
+    HOST_CHECK(NT_SUCCESS(FlipStatus) == Success);
+    HOST_CHECK(Addresses == Before + (Success || AddressStatus == STATUS_RETRY));
+    HOST_CHECK(KeReadStateEvent(Current) == !Success);
+    Expected = NEW_BUFFER;
+}
+
+static VOID GrantTest(VOID)
+{
+    BOOLEAN Program;
+    NTSTATUS Status;
+    DXGKRNL_PRESENT_ENTRY Older;
+    DXGKP_SOURCE_OWNER_ADAPTER_STATE Exclusive = {0};
+
+    Start("nominated shared primary");
+    Commit(8, 4);
+    Device.Handle = 5;
+    Adapter.FlipCaps.FlipIndependent = 1;
+    Adapter.FlipCaps.FlipOnVSyncMmIo = 1;
+    Claim(8, 4);
+    App.Adapter = &Adapter;
+    App.OwnerProcess = (PEPROCESS)&App;
+    App.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    App.Handle = 8;
+    App.hMiniportDevice = &App;
+    Resource.GlobalShareHandle = 51;
+    Buffers[1].Device = &App;
+    Buffers[1].Resource = &Resource;
+    Buffers[1].Adapter = &Adapter;
+    Buffers[1].MiniportHandle = (HANDLE)(ULONG_PTR)0x1000;
+    Buffers[1].SegmentId = 1;
+    Buffers[1].PrimaryVidPnSourceId = 0;
+    Second.GlobalShareHandle = 52;
+    Buffers[3] = Buffers[1];
+    Buffers[3].Resource = &Second;
+    Buffers[3].MiniportHandle = (HANDLE)(ULONG_PTR)0x3000;
+    Third.GlobalShareHandle = 53;
+    Buffers[4] = Buffers[1];
+    Buffers[4].Resource = &Third;
+    Buffers[4].MiniportHandle = (HANDLE)(ULONG_PTR)0x4000;
+    KeInitializeEvent(&Wake, NotificationEvent, FALSE);
+    Request.Generation = LastGeneration;
+    Request.Window = WINDOW + 1;
+    Request.Revision = 42;
+    Request.Process = (ULONG_PTR)App.OwnerProcess;
+    Request.Wake = (ULONG_PTR)&Wake;
+    Request.Update = 1;
+    Request.Frame.Set.Device = App.Handle;
+    Request.Frame.Interval = 1;
+    Request.Frame.Set.Count = 3;
+    Request.Frame.Set.Allocations[0] = 9;
+    Request.Frame.Set.Allocations[1] = 10;
+    Request.Frame.Set.Allocations[2] = 11;
+    Request.Frame.Set.Shares[0] = 51;
+    Request.Frame.Set.Shares[1] = 52;
+    Request.Frame.Set.Shares[2] = 53;
+    HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
+    FlipIs(TRUE);
+    Miniport.IsBasicRenderAdapter = TRUE;
+    HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
+    Miniport.IsBasicRenderAdapter = FALSE;
+    DxgkDisableIndependentFlip = 1;
+    HOST_CHECK(!DxgkpFlipCapable(&Adapter));
+    DxgkDisableIndependentFlip = 0;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    HOST_CHECK(!Admit());
+    Request.Update++;
+    Request.Revision--;
+    HOST_CHECK(!Admit());
+    Request.Revision++;
+    Request.Frame.Set.Shares[0]++;
+    HOST_CHECK(!Admit());
+    Request.Frame.Set.Shares[0]--;
+    Request.Frame.Interval = 0;
+    HOST_CHECK(!Admit());
+    HOST_CHECK(!Entry.FlipTicket && !Entry.FlipReleased);
+    HOST_CHECK(!App.PresentStatsCount[0] && Pins == 1);
+    Request.Frame.Interval = 1;
+    App.Handle++;
+    HOST_CHECK(!Admit());
+    App.Handle--;
+    HOST_CHECK(Admit());
+    Older = Entry;
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &App, 0, WINDOW + 1, LastGeneration, &Entry, &Program);
+    HOST_CHECK(Status == STATUS_SUCCESS && Program);
+    if (Program)
+        DxgkVidPnReleaseScanoutLease();
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &Device, 0, Entry.Window, LastGeneration, &Entry, &Program);
+    HOST_CHECK(!NT_SUCCESS(Status) && !Program);
+    if (Program)
+        DxgkVidPnReleaseScanoutLease();
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &App, 0, WINDOW, LastGeneration, &Entry, &Program);
+    HOST_CHECK(!NT_SUCCESS(Status) && !Program);
+    if (Program)
+        DxgkVidPnReleaseScanoutLease();
+    Entry.Window++;
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &App, 0, Entry.Window, LastGeneration, &Entry, &Program);
+    HOST_CHECK(!NT_SUCCESS(Status) && !Program);
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &Device, 0, WINDOW, LastGeneration, NULL, &Program);
+    HOST_CHECK(!NT_SUCCESS(Status) && !Program);
+    Exclusive.Adapter = &Adapter;
+    Exclusive.Owners[0].OwnerDevice = &Device;
+    Exclusive.Owners[0].OwnerType = D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE;
+    InsertTailList(&g_SourceOwnerAdapterList, &Exclusive.Entry);
+    Request.Update++;
+    HOST_CHECK(!Admit());
+    RemoveEntryList(&Exclusive.Entry);
+    QueueApplication();
+    Status = DxgkVidPnAcquireScanoutLease(&Adapter, &App, 0, Older.Window, LastGeneration, &Older, &Program);
+    HOST_CHECK(!NT_SUCCESS(Status) && !Program);
+    AtTransaction = Withdraw;
+    ExpectApplication(FALSE);
+    HOST_CHECK(Pins == 1);
+    HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    ExpectApplication(TRUE);
+    HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == &Buffers[1]);
+    HOST_CHECK(App.PresentStatsCount[0] == 1);
+    HOST_CHECK(App.PresentStatsRefresh[0] == Queue(0)->VBlankCount);
+    HOST_CHECK(App.PresentStatsQpc[0] == Queue(0)->LastVBlankQpc);
+    Request.Frame.Interval = 0;
+    for (ULONG i = 0; i < 7; ++i)
+    {
+        Request.Frame.Slot = 1 + i % 2;
+        ++Request.Update;
+        HOST_CHECK(!Admit());
+        HOST_CHECK(!Releases[1] && !Releases[2]);
+        HOST_CHECK(App.PresentStatsCount[0] == 1);
+        HOST_CHECK(!KeReadStateEvent(&Released) && Pins == 1);
+    }
+    Request.Frame.Interval = 1;
+    QueueApplication();
+    ExpectApplication(TRUE);
+    HOST_CHECK(App.PresentStatsCount[0] == 2);
+    HOST_CHECK(KeReadStateEvent(&Released));
+    HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == &Buffers[3]);
+    Request.Frame.Slot = 2;
+    QueueApplication();
+    Expected = 0x4000;
+    RunOther(ApplicationFlip);
+    HOST_CHECK(OtherRuns && Pins == 2);
+    HOST_CHECK(!KeReadStateEvent(&Alternate) && !KeReadStateEvent(&Spare));
+    HOST_CHECK(App.PresentStatsCount[0] == 2);
+    RXGK_FLIP_REQUEST Newer = Request;
+    D3DKMT_PRESENT Present = {0};
+    ++Newer.Update;
+    Newer.Frame.Interval = 0;
+    Newer.Frame.Slot = 0;
+    Newer.Frame.Released = (ULONG_PTR)&Released;
+    HOST_CHECK(DxgkpBuildIndependentPresent(&Newer, &Present) == STATUS_NOT_SUPPORTED);
+    HOST_CHECK(Pins == 2 && !Releases[1] && !Releases[2]);
+    Withdraw();
+    HOST_CHECK(Pins == 2 && !Releases[1] && !Releases[2]);
+    VSync();
+    if (OtherRuns) ResumeOther();
+    HOST_CHECK(!OtherRuns && FlipStatus == STATUS_SUCCESS);
+    HOST_CHECK(App.PresentStatsCount[0] == 3);
+    HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == &Buffers[4]);
+    HOST_CHECK(KeReadStateEvent(&Alternate) && Releases[1] == 1);
+    HOST_CHECK(!KeReadStateEvent(&Spare) && !Releases[2]);
+    Expected = NEW_BUFFER;
+    FlipIs(TRUE);
+    HOST_CHECK(KeReadStateEvent(&Spare) && Releases[2] == 1);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    Request.Frame.Slot = 0;
+    QueueApplication();
+    ExpectApplication(TRUE);
+    HOST_CHECK(KeReadStateEvent(&Alternate));
+    HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == &Buffers[1]);
+    Withdraw();
+    HOST_CHECK(!KeReadStateEvent(&Released));
+    FlipIs(TRUE);
+    HOST_CHECK(KeReadStateEvent(&Released) && Pins == 1);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    DxgkVidPnCleanupDeviceOwners(&App);
+    ExpectApplication(FALSE);
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    Commit(6, 4);
+    ExpectApplication(FALSE);
+    Commit(8, 4);
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    Release();
+    Claim(8, 4);
+    ExpectApplication(FALSE);
+    Request.Generation = LastGeneration;
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    AddressStatus = STATUS_RETRY;
+    ExpectApplication(FALSE);
+    HOST_CHECK(FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    AddressStatus = STATUS_SUCCESS;
+    HOST_CHECK(!Queue(0)->MmioPendingAllocation && Pins == 1);
+    HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_CHECK)));
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    Expected = 0x1000;
+    RunOther(ApplicationFlip);
+    HOST_CHECK(OtherRuns && Pins == 2 && !KeReadStateEvent(&Released));
+    DxgkPresentBeginReset(&Adapter);
+    HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_CHECK)));
+    if (OtherRuns)
+        ResumeOther();
+    HOST_CHECK(!OtherRuns && !NT_SUCCESS(FlipStatus));
+    HOST_CHECK(!KeReadStateEvent(&Released) && Pins == 2);
+    Expected = NEW_BUFFER;
+    DxgkPresentRetireScanout(&Adapter);
+    HOST_CHECK(KeReadStateEvent(&Released));
+    DxgkPresentRetireScanout(&Adapter);
+    HOST_CHECK(!Pins && !Queue(0)->MmioCurrentAllocation);
+    HOST_CHECK(App.PresentStatsCount[0] == 4);
+    HOST_CHECK(Releases[1] == 1 && Releases[2] == 1);
+    Finish(FALSE);
+    HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
+}
+
 int main(void)
 {
     ULONG i;
 
+    GrantTest();
     Start("a flip in the mode of the claim");
     Commit(8, 4);
     Claim(8, 4);
