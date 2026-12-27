@@ -21036,19 +21036,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_SERVICE_FAILURE
 Language=English
-The ReactOS Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the ReactOS Installer is not correctly installed. Contact your support personnel for assistance.
+The LiberNT Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the LiberNT Installer is not correctly installed. Contact your support personnel for assistance.
 .
 Language=Russian
-The ReactOS Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the ReactOS Installer is not correctly installed. Contact your support personnel for assistance.
+The LiberNT Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the LiberNT Installer is not correctly installed. Contact your support personnel for assistance.
 .
 Language=Polish
 Nie można uzyskać dostępu do usługi Instalator LiberNT. Może mieć to miejsce, jeśli system LiberNT jest uruchomiony w trybie awaryjnym lub Instalator LiberNT jest niepoprawnie zainstalowany. Skontaktuj się z pomocą techniczną, aby uzyskać pomoc.
 .
 Language=Romanian
-The ReactOS Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the ReactOS Installer is not correctly installed. Contact your support personnel for assistance.
+The LiberNT Installer service could not be accessed. This can occur if you are running LiberNT in safe mode, or if the LiberNT Installer is not correctly installed. Contact your support personnel for assistance.
 .
 Language=Japanese
-ReactOS Installer サービスにアクセスできませんでした。ReactOS Installerが正しくインストールされていない場合に発生する可能性があります。サポート担当者にお問い合わせください。
+LiberNT Installer サービスにアクセスできませんでした。LiberNT Installerが正しくインストールされていない場合に発生する可能性があります。サポート担当者にお問い合わせください。
 .
 Language=Chinese
 无法访问 LiberNT Installer 服务。如果您在安全模式下运行 LiberNT，或者未正确安装 LiberNT Installer，则可能会发生此问题。请与支持人员联系以获得帮助。
@@ -21348,19 +21348,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_PACKAGE_VERSION
 Language=English
-This installation package cannot be installed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This installation package cannot be installed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Russian
-This installation package cannot be installed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This installation package cannot be installed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Polish
 Usługa Instalator LiberNT nie może zainstalować tego pakietu instalacyjnego. Musisz zainstalować dodatek LiberNT Service Pack, zawierający nowszą wersję usługi Instalator LiberNT.
 .
 Language=Romanian
-This installation package cannot be installed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This installation package cannot be installed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Japanese
-このインストール パッケージは ReactOS Installer サービスではインストールできません。新しいバージョンのReactOS Installerサービスが含まれているLiberNTサービスパックをインストールする必要があります。
+このインストール パッケージは LiberNT Installer サービスではインストールできません。新しいバージョンのLiberNT Installerサービスが含まれているLiberNTサービスパックをインストールする必要があります。
 .
 Language=Chinese
 LiberNT Installer 服务无法安装此安装程序包。您必须安装包含较新版本 LiberNT Installer 服务的 LiberNT Service Pack。
@@ -21516,7 +21516,7 @@ Language=Romanian
 This installation package could not be opened. Verify that the package exists and that you can access it, or contact the application vendor to verify that this is a valid Windows Installer package.
 .
 Language=Japanese
-このインストール パッケージを開けませんでした。パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに問い合わせて、このパッケージが有効な ReactOS Installer パッケージであることを確認してください。
+このインストール パッケージを開けませんでした。パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに問い合わせて、このパッケージが有効な LiberNT Installer パッケージであることを確認してください。
 .
 Language=Chinese
 无法打开此安装程序包。请验证该程序包是否存在且可以访问，或者与应用程序供应商联系，以验证这是有效的 Windows Installer 程序包。
@@ -21542,7 +21542,7 @@ Language=Romanian
 This installation package could not be opened. Contact the application vendor to verify that this is a valid Windows Installer package.
 .
 Language=Japanese
-このインストール パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な ReactOS Installer パッケージであることを確認してください。
+このインストール パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な LiberNT Installer パッケージであることを確認してください。
 .
 Language=Chinese
 无法打开此安装程序包。请与应用程序供应商联系，以验证这是有效的 Windows Installer 程序包。
@@ -21556,19 +21556,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_UI_FAILURE
 Language=English
-There was an error starting the ReactOS Installer service user interface. Contact your support personnel.
+There was an error starting the LiberNT Installer service user interface. Contact your support personnel.
 .
 Language=Russian
-There was an error starting the ReactOS Installer service user interface. Contact your support personnel.
+There was an error starting the LiberNT Installer service user interface. Contact your support personnel.
 .
 Language=Polish
 Podczas uruchamiania interfejsu użytkownika usługi Instalator LiberNT wystąpił błąd. Skontaktuj się z personelem technicznym.
 .
 Language=Romanian
-There was an error starting the ReactOS Installer service user interface. Contact your support personnel.
+There was an error starting the LiberNT Installer service user interface. Contact your support personnel.
 .
 Language=Japanese
-ReactOS Installerサービスのユーザーインターフェイスの起動にエラーが発生しました。サポート担当者にお問い合わせください。
+LiberNT Installerサービスのユーザーインターフェイスの起動にエラーが発生しました。サポート担当者にお問い合わせください。
 .
 Language=Chinese
 启动 LiberNT Installer 服务用户界面时出错。请与您的支持人员联系。
@@ -21816,19 +21816,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_CREATE_FAILED
 Language=English
-The ReactOS Installer service failed to start. Contact your support personnel.
+The LiberNT Installer service failed to start. Contact your support personnel.
 .
 Language=Russian
-The ReactOS Installer service failed to start. Contact your support personnel.
+The LiberNT Installer service failed to start. Contact your support personnel.
 .
 Language=Polish
 Nie można uruchomić usługi Instalator LiberNT. Skontaktuj się z działem Pomocy technicznej.
 .
 Language=Romanian
-The ReactOS Installer service failed to start. Contact your support personnel.
+The LiberNT Installer service failed to start. Contact your support personnel.
 .
 Language=Japanese
-ReactOS Installer サービスの起動に失敗しました。サポート担当者にお問い合わせください。
+LiberNT Installer サービスの起動に失敗しました。サポート担当者にお問い合わせください。
 .
 Language=Chinese
 LiberNT Installer 服务启动失败。请与您的支持人员联系。
@@ -21932,7 +21932,7 @@ Language=Romanian
 This patch package could not be opened. Verify that the patch package exists and that you can access it, or contact the application vendor to verify that this is a valid Windows Installer patch package.
 .
 Language=Japanese
-この更新パッケージを開けませんでした。更新パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに連絡して、この更新パッケージが有効な ReactOS Installer 更新パッケージであることを確認してください。
+この更新パッケージを開けませんでした。更新パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに連絡して、この更新パッケージが有効な LiberNT Installer 更新パッケージであることを確認してください。
 .
 Language=Chinese
 无法打开此修补程序包。请验证该修补程序包是否存在且可以访问，或者与应用程序供应商联系，以验证这是有效的 Windows Installer 修补程序包。
@@ -21958,7 +21958,7 @@ Language=Romanian
 This patch package could not be opened. Contact the application vendor to verify that this is a valid Windows Installer patch package.
 .
 Language=Japanese
-この更新パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な ReactOS Installer 更新パッケージであることを確認してください。
+この更新パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な LiberNT Installer 更新パッケージであることを確認してください。
 .
 Language=Chinese
 无法打开此修补程序包。请与应用程序供应商联系，以验证这是有效的 Windows Installer 修补程序包。
@@ -21972,19 +21972,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_PACKAGE_UNSUPPORTED
 Language=English
-This patch package cannot be processed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This patch package cannot be processed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Russian
-This patch package cannot be processed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This patch package cannot be processed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Polish
 Usługa Instalator LiberNT nie może przetworzyć tego pakietu aktualizacji. Musisz zainstalować dodatek LiberNT Service Pack, zawierający nowszą wersję usługi Instalator LiberNT.
 .
 Language=Romanian
-This patch package cannot be processed by the ReactOS Installer service. You must install a LiberNT service pack that contains a newer version of the ReactOS Installer service.
+This patch package cannot be processed by the LiberNT Installer service. You must install a LiberNT service pack that contains a newer version of the LiberNT Installer service.
 .
 Language=Japanese
-この更新パッケージは ReactOS Installer サービスで処理できません。新しいバージョンの ReactOS Installer サービスが含まれている LiberNT サービス パックをインストールする必要があります。
+この更新パッケージは LiberNT Installer サービスで処理できません。新しいバージョンの LiberNT Installer サービスが含まれている LiberNT サービス パックをインストールする必要があります。
 .
 Language=Chinese
 LiberNT Installer 服务无法处理此修补程序包。您必须安装包含较新版本 LiberNT Installer 服务的 LiberNT Service Pack。
@@ -22036,7 +22036,7 @@ Language=Romanian
 Invalid command line argument. Consult the Windows Installer SDK for detailed command line help.
 .
 Language=Japanese
-コマンド ライン引数が無効です。コマンド ライン ヘルプの詳細については、ReactOS Installer SDK を参照してください。
+コマンド ライン引数が無効です。コマンド ライン ヘルプの詳細については、LiberNT Installer SDK を参照してください。
 .
 Language=Chinese
 命令行参数无效。有关详细的命令行帮助，请查阅 Windows Installer SDK。
@@ -22102,19 +22102,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PATCH_TARGET_NOT_FOUND
 Language=English
-The upgrade patch cannot be installed by the ReactOS Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
+The upgrade patch cannot be installed by the LiberNT Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
 .
 Language=Russian
-The upgrade patch cannot be installed by the ReactOS Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
+The upgrade patch cannot be installed by the LiberNT Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
 .
 Language=Polish
 Uaktualnienia nie można zainstalować przez usługę Instalator LiberNT, ponieważ nie ma programu do uaktualnienia albo uaktualnienie jest przeznaczone do innej wersji tego programu. Sprawdź, czy program, który ma być uaktualniony, znajduje się na dysku i czy masz prawidłowe uaktualnienie.
 .
 Language=Romanian
-The upgrade patch cannot be installed by the ReactOS Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
+The upgrade patch cannot be installed by the LiberNT Installer service because the program to be upgraded may be missing, or the upgrade patch may update a different version of the program. Verify that the program to be upgraded exists on your computer and that you have the correct upgrade patch.
 .
 Language=Japanese
-アップグレード対象のプログラムが存在しないか、アップグレードによって異なるバージョンのプログラムが更新される可能性があるため、ReactOS Installerサービスによってアップグレードをインストールできません。アップグレードするプログラムがコンピュータに存在すること、および正しいアップグレードがあることを確認してください。
+アップグレード対象のプログラムが存在しないか、アップグレードによって異なるバージョンのプログラムが更新される可能性があるため、LiberNT Installerサービスによってアップグレードをインストールできません。アップグレードするプログラムがコンピュータに存在すること、および正しいアップグレードがあることを確認してください。
 .
 Language=Chinese
 LiberNT Installer 服务无法安装升级修补程序，因为要升级的程序可能已丢失，或者升级修补程序可能更新该程序的不同版本。请验证要升级的程序是否存在于您的计算机上，以及您是否拥有正确的升级修补程序。
@@ -22180,16 +22180,16 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_INSTALL_REMOTE_PROHIBITED
 Language=English
-The ReactOS Installer does not permit installation from a Remote Desktop Connection.
+The LiberNT Installer does not permit installation from a Remote Desktop Connection.
 .
 Language=Russian
-The ReactOS Installer does not permit installation from a Remote Desktop Connection.
+The LiberNT Installer does not permit installation from a Remote Desktop Connection.
 .
 Language=Polish
 Instalator LiberNT nie zezwala na instalację przy użyciu podłączania pulpitu zdalnego.
 .
 Language=Romanian
-The ReactOS Installer does not permit installation from a Remote Desktop Connection.
+The LiberNT Installer does not permit installation from a Remote Desktop Connection.
 .
 Language=Japanese
 LiberNT インストーラは、リモート デスクトップ接続からのインストールを許可しません。
