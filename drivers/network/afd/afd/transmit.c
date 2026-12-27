@@ -793,6 +793,33 @@ AfdTransmitPacketsThread(PVOID Parameter)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+static
+NTSTATUS
+AfdCapturePacketOffset(PAFD_TRANSMIT_PKT_ELEMENT Element)
+{
+    FILE_POSITION_INFORMATION Position;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE FileHandle = NULL;
+    NTSTATUS Status;
+
+    if (Element->FileOffset.QuadPart < 0)
+        return STATUS_INVALID_PARAMETER;
+    if (Element->FileOffset.QuadPart != 0 || !(Element->FileObject->Flags & FO_SYNCHRONOUS_IO))
+        return STATUS_SUCCESS;
+
+    Status = ObOpenObjectByPointer(Element->FileObject, OBJ_KERNEL_HANDLE, NULL, FILE_READ_DATA,
+                                   *IoFileObjectType, KernelMode, &FileHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ZwQueryInformationFile(FileHandle, &Iosb, &Position, sizeof(Position), FilePositionInformation);
+    ZwClose(FileHandle);
+    if (Status == STATUS_ALERTED || Status == STATUS_USER_APC)
+        return STATUS_CANCELLED;
+    if (Status == STATUS_SUCCESS)
+        Element->FileOffset = Position.CurrentByteOffset;
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
@@ -906,11 +933,13 @@ AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION Irp
                 else
                     Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Address, FILE_READ_DATA, *IoFileObjectType,
                                                        Irp->RequestorMode, (PVOID *)&Element->FileObject, NULL);
-                /* Windows 11 rejects negative file offsets including -1 with
-                 * ERROR_INVALID_PARAMETER, despite the TransmitPackets documentation
-                 * promising current-position transmission for -1. */
-                if (NT_SUCCESS(Status) && Element->FileOffset.QuadPart < 0)
-                    Status = STATUS_INVALID_PARAMETER;
+                if (NT_SUCCESS(Status))
+                {
+                    if (Element->FileObject == FileObject)
+                        Status = STATUS_INVALID_PARAMETER;
+                    else
+                        Status = AfdCapturePacketOffset(Element);
+                }
                 if (NT_SUCCESS(Status))
                 {
                     LARGE_INTEGER FileSize;

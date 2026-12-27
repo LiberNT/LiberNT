@@ -174,11 +174,11 @@ TestMemoryAndFile(LPFN_TRANSMITPACKETS TransmitPackets, HANDLE File)
 
 /* file element with explicit offset and length, then a second memory element */
 static VOID
-TestFileOffsetThenMemory(LPFN_TRANSMITPACKETS TransmitPackets, HANDLE File)
+TestFileOffsetThenMemory(LPFN_TRANSMITPACKETS TransmitPackets, HANDLE File, ULONG Offset)
 {
     TRANSMIT_PACKETS_ELEMENT Elements[2];
     const ULONG FileChunk = 3000;
-    const ULONG Offset = 1000;
+    const DWORD Initial = 7;
     const ULONG Expected = FileChunk + sizeof(MemoryPart2) - 1;
     SOCKET Client, Server;
     RECEIVER Receiver;
@@ -198,6 +198,8 @@ TestFileOffsetThenMemory(LPFN_TRANSMITPACKETS TransmitPackets, HANDLE File)
     Elements[1].cLength = sizeof(MemoryPart2) - 1;
     Elements[1].pBuffer = MemoryPart2;
 
+    Position = SetFilePointer(File, Initial, NULL, FILE_BEGIN);
+    ok(Position == Initial, "Could not seek to %lu, error %lu\n", Initial, GetLastError());
     Thread = StartReceiver(&Receiver, Server, Expected);
     Result = TransmitPackets(Client, Elements, 2, 0, NULL, 0);
     ok(Result, "TransmitPackets failed, error %d\n", WSAGetLastError());
@@ -207,10 +209,11 @@ TestFileOffsetThenMemory(LPFN_TRANSMITPACKETS TransmitPackets, HANDLE File)
     CloseHandle(Thread);
 
     ok(Receiver.Received == Expected, "Received %lu of %lu bytes\n", Receiver.Received, Expected);
-    ok(!memcmp(Received, FileData + Offset, FileChunk), "File chunk differs\n");
+    ok(!memcmp(Received, FileData + (Offset ? Offset : Initial), FileChunk),
+       "File chunk differs for offset %lu\n", Offset);
     ok(!memcmp(Received + FileChunk, MemoryPart2, sizeof(MemoryPart2) - 1), "Memory part differs\n");
     Position = SetFilePointer(File, 0, NULL, FILE_CURRENT);
-    ok(Position == 0, "File pointer moved to %lu\n", Position);
+    ok(Position == Initial, "File pointer moved to %lu for offset %lu\n", Position, Offset);
 
     if (Result)
         closesocket(Client);
@@ -407,7 +410,8 @@ START_TEST(TransmitPackets)
 
     TestErrors(TransmitPackets, File);
     TestMemoryAndFile(TransmitPackets, File);
-    TestFileOffsetThenMemory(TransmitPackets, File);
+    TestFileOffsetThenMemory(TransmitPackets, File, 1000);
+    TestFileOffsetThenMemory(TransmitPackets, File, 0);
     TestNegativeOffset(TransmitPackets, File);
     TestOverlapped(TransmitPackets, File);
     TestDatagramEop(TransmitPackets);
