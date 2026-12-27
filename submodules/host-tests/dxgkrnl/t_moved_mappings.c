@@ -102,6 +102,7 @@ Setup(PDXGKVMM_ALLOCATION Allocation)
     DxgkpVidMmInitializeAllocationLifetime(Allocation);
     KeInitializeMutex(&Allocation->ResidencyLock, 0);
     ExInitializeFastMutex(&Segment.Lock);
+    ExInitializeFastMutex(&DxgkVidMmPolicyLock);
     InitializeListHead(&Segment.AllocationList);
     Segment.SegmentId = 1;
     Segment.Size = SIZE;
@@ -124,6 +125,8 @@ Setup(PDXGKVMM_ALLOCATION Allocation)
     DxgkpVidMmInsertSegmentEntryLocked(&Segment, Allocation);
     ExReleaseFastMutex(&Segment.Lock);
     Refreshes = 0;
+    ResidentAtRefresh = TRUE;
+    RefreshFlushed = FALSE;
     RefreshedAdapter = NULL;
     RefreshedAllocation = NULL;
     return Adapter;
@@ -183,10 +186,82 @@ MadeResidentInTransaction(VOID)
     ExFreePool(Adapter);
 }
 
+static VOID
+Reference(PDXGKVMM_ALLOCATION Allocation)
+{
+    KeWaitForSingleObject(&Allocation->ResidencyLock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(NT_SUCCESS(DxgkpVidMmAcquireDeviceResidencyReferencesLocked(Allocation, &Device, 1)));
+    KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+}
+
+static VOID
+EvictedByRequest(VOID)
+{
+    DXGKVMM_ALLOCATION Allocation;
+    PDXGKRNL_ADAPTER Adapter = Setup(&Allocation);
+    PDXGKVMM_ALLOCATION List[1] = { &Allocation };
+    ULONGLONG BytesToTrim;
+    NTSTATUS Status;
+
+    RtlFillMemory(Video, SIZE, 0xA5);
+    RtlZeroMemory(System, SIZE);
+    Reference(&Allocation);
+    Reference(&Allocation);
+
+    Status = DxgkVidMmEvictBatch(Adapter, &Device, List, 1, FALSE, &BytesToTrim);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "evict request, one reference left: 0x%08lx", Status);
+    HOST_CHECK_MSG(Allocation.Resident, "evict request, one reference left: the allocation stays in video memory");
+    HOST_CHECK_MSG(Refreshes == 0, "evict request, one reference left: the mappings were rewritten %lu time(s), expected none", Refreshes);
+
+    Status = DxgkVidMmEvictBatch(Adapter, &Device, List, 1, FALSE, &BytesToTrim);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "evict request: 0x%08lx", Status);
+    HOST_CHECK_MSG(!Allocation.Resident, "evict request: the allocation left video memory");
+    HOST_CHECK_MSG(System[0] == 0xA5 && System[SIZE - 1] == 0xA5, "evict request: the contents reached system memory");
+    HOST_CHECK_MSG(Refreshes == 1, "evict request: the mappings were rewritten %lu time(s), expected once", Refreshes);
+    HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "evict request: the mappings of this allocation on its adapter were rewritten");
+    HOST_CHECK_MSG(!ResidentAtRefresh, "evict request: the mappings were rewritten after the placement was released");
+    HOST_CHECK_MSG(RefreshFlushed, "evict request: the rewritten page tables are flushed outside a miniport transaction");
+    ExFreePool(Adapter);
+}
+
+static VOID
+ResidencyUndone(BOOLEAN PlacementOwned)
+{
+    DXGKVMM_ALLOCATION Allocation;
+    PDXGKRNL_ADAPTER Adapter = Setup(&Allocation);
+    DXGKP_VIDMM_BATCH_ENTRY Entry;
+    BOOLEAN ReachedZero;
+    ULONG Owner;
+
+    KeWaitForSingleObject(&Allocation.ResidencyLock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(DxgkpVidMmReleaseDeviceResidencyReferenceLocked(&Allocation, &Device, &ReachedZero) && ReachedZero);
+    KeReleaseMutex(&Allocation.ResidencyLock, FALSE);
+    RtlZeroMemory(&Entry, sizeof(Entry));
+    Reference(&Allocation);
+    Entry.Allocation = &Allocation;
+    Entry.RequestReferenceCount = 1;
+    Entry.ReferencesAcquired = TRUE;
+    Entry.PlacementOwned = PlacementOwned;
+    Allocation.ResidencyTransactionOwner = &Owner;
+    DxgkpVidMmRollbackMakeResidentBatchEntry(&Entry, &Device, &Owner);
+    HOST_CHECK_MSG(Allocation.Resident == !PlacementOwned, "refused residency, own placement %d: only a placement of the request is released", PlacementOwned);
+    HOST_CHECK_MSG(Refreshes == (PlacementOwned ? 1 : 0), "refused residency, own placement %d: the mappings were rewritten %lu time(s)", PlacementOwned, Refreshes);
+    if (PlacementOwned)
+    {
+        HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "refused residency: the mappings of this allocation on its adapter were rewritten");
+        HOST_CHECK_MSG(!ResidentAtRefresh, "refused residency: the mappings were rewritten after the placement was released");
+        HOST_CHECK_MSG(RefreshFlushed, "refused residency: the rewritten page tables are flushed outside a miniport transaction");
+    }
+    ExFreePool(Adapter);
+}
+
 int main(void)
 {
     MadeResident();
     Evicted();
     MadeResidentInTransaction();
+    EvictedByRequest();
+    ResidencyUndone(TRUE);
+    ResidencyUndone(FALSE);
     return HOST_CHECK_DONE();
 }

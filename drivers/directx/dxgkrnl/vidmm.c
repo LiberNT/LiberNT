@@ -14700,6 +14700,7 @@ DxgkpVidMmRollbackMakeResidentBatchEntry(
         if (Allocation->SystemMemory != NULL)
             Allocation->PhysicalAddress =
                 MmGetPhysicalAddress(Allocation->SystemMemory);
+        DxgkpVidMmFollowPlacement(Allocation);
     }
 }
 
@@ -15284,6 +15285,7 @@ DxgkVidMmEvictBatch(
                                          0,
                                          PagingFenceId);
             }
+            DxgkpVidMmFollowPlacement(Allocation);
             DxgkpVidMmCompleteOfferedEvictionOwned(Allocation);
         }
     }
