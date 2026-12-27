@@ -510,6 +510,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_KE)
     add_subdirectory(ke)
+    add_subdirectory(kdbg)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CMFLUSHER)
