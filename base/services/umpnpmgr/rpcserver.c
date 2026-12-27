@@ -142,7 +142,7 @@ void __RPC_USER midl_user_free(void __RPC_FAR * ptr)
 }
 
 
-static CONFIGRET WINAPI
+CONFIGRET WINAPI
 NtStatusToCrError(NTSTATUS Status)
 {
     switch (Status)
@@ -219,7 +219,6 @@ SplitDeviceInstanceID(IN LPWSTR pszDeviceInstanceID,
 }
 
 
-static
 CONFIGRET
 ClearDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -249,7 +248,6 @@ ClearDeviceStatus(
 }
 
 
-static
 CONFIGRET
 GetDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -284,7 +282,6 @@ GetDeviceStatus(
 }
 
 
-static
 CONFIGRET
 SetDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -493,7 +490,6 @@ CancelRemovalApplications(
 }
 
 
-static
 CONFIGRET
 DisableDeviceInstance(
     _In_ LPWSTR pszDeviceInstance,
@@ -552,7 +548,6 @@ DisableDeviceInstance(
 }
 
 
-static
 BOOL
 IsValidDeviceInstanceID(
     _In_ PWSTR pszDeviceInstanceID)
@@ -3732,68 +3727,6 @@ done:
 }
 
 
-static
-VOID
-UpdateDeviceConfigFlags(
-    _In_ LPWSTR pszDeviceID,
-    _In_ DWORD dwSetFlags,
-    _In_ DWORD dwClearFlags)
-{
-    HKEY hDeviceKey;
-    DWORD dwConfigFlags = 0;
-    DWORD dwNewFlags;
-    DWORD dwSize = sizeof(dwConfigFlags);
-    DWORD dwType;
-
-    if (RegOpenKeyExW(hEnumKey, pszDeviceID, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hDeviceKey) != ERROR_SUCCESS)
-        return;
-
-    if (RegQueryValueExW(hDeviceKey, L"ConfigFlags", NULL, &dwType, (LPBYTE)&dwConfigFlags, &dwSize) != ERROR_SUCCESS ||
-        dwType != REG_DWORD)
-        dwConfigFlags = 0;
-
-    dwNewFlags = (dwConfigFlags | dwSetFlags) & ~dwClearFlags;
-    if (dwNewFlags != dwConfigFlags)
-        RegSetValueExW(hDeviceKey, L"ConfigFlags", 0, REG_DWORD, (LPBYTE)&dwNewFlags, sizeof(dwNewFlags));
-    RegCloseKey(hDeviceKey);
-}
-
-
-static CONFIGRET
-EnableDeviceInstance(
-    _In_ LPWSTR pszDeviceInstance)
-{
-    PLUGPLAY_CONTROL_DEVICE_CONTROL_DATA ControlData;
-    CONFIGRET ret = CR_SUCCESS;
-    DWORD ulStatus, ulProblem;
-    NTSTATUS Status;
-
-    DPRINT("Enable device instance %S\n", pszDeviceInstance);
-
-    UpdateDeviceConfigFlags(pszDeviceInstance, 0, CONFIGFLAG_DISABLED);
-
-    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
-        (ulStatus & DN_HAS_PROBLEM) &&
-        ulProblem == CM_PROB_DISABLED)
-    {
-        ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
-    }
-
-    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
-        (ulStatus & DN_NEED_RESTART))
-    {
-        ClearDeviceStatus(pszDeviceInstance, DN_NEED_RESTART, 0);
-    }
-
-    RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);
-    Status = NtPlugPlayControl(PlugPlayControlStartDevice, &ControlData, sizeof(ControlData));
-    if (!NT_SUCCESS(Status))
-        ret = NtStatusToCrError(Status);
-
-    return ret;
-}
-
-
 /* The install thread skips the devices of the subtree that need no installation */
 static
 BOOL
@@ -4081,42 +4014,6 @@ PNP_SetDeviceProblem(
                               DN_HAS_PROBLEM,
                               ulProblem);
     }
-
-    return ret;
-}
-
-
-/* Function 32 */
-DWORD
-WINAPI
-PNP_DisableDevInst(
-    handle_t hBinding,
-    LPWSTR pDeviceID,
-    PPNP_VETO_TYPE pVetoType,
-    LPWSTR pszVetoName,
-    DWORD ulNameLength,
-    DWORD ulFlags)
-{
-    CONFIGRET ret;
-
-    UNREFERENCED_PARAMETER(hBinding);
-
-    DPRINT1("PNP_DisableDevInst(%p %S %p %p %lu 0x%08lx)\n",
-            hBinding, pDeviceID, pVetoType, pszVetoName, ulNameLength, ulFlags);
-
-    if (ulFlags & ~CM_DISABLE_BITS)
-        return CR_INVALID_FLAG;
-
-    if (!IsValidDeviceInstanceID(pDeviceID) ||
-        IsRootDeviceInstanceID(pDeviceID))
-        return CR_INVALID_DEVINST;
-
-    ret = DisableDeviceInstance(pDeviceID,
-                                pVetoType,
-                                pszVetoName,
-                                ulNameLength);
-    if (ret == CR_SUCCESS && (ulFlags & CM_DISABLE_PERSIST))
-        UpdateDeviceConfigFlags(pDeviceID, CONFIGFLAG_DISABLED, 0);
 
     return ret;
 }
