@@ -53,12 +53,14 @@ import time
 import zipfile
 from pathlib import Path
 
-DEFAULT_IMAGE = Path("/home/xor/win11vm/win11-cleanbase.qcow2")
-DEFAULT_WORKDIR = Path("/home/xor/reactos/work/xshell-work")
-DEFAULT_LANE_LOCK = Path("/home/xor/reactos/work/win11-xshell-lane.lock")
-FOREIGN_LANE_LOCKS = (Path("/home/xor/reactos/work/win11-lane.lock"),)
-CONCURRENT_LANE_LOCKS = (Path("/home/xor/reactos/work/lnt-guest-lane.lock"),)
-MONITOR_PATH = Path("/home/xor/win11vm/mon-w11run.sock")
+VM_HOME = Path.home() / "win11vm"
+WORK = Path.home() / "reactos/work"
+DEFAULT_IMAGE = VM_HOME / "win11-cleanbase.qcow2"
+DEFAULT_WORKDIR = WORK / "xshell-work"
+DEFAULT_LANE_LOCK = WORK / "win11-xshell-lane.lock"
+FOREIGN_LANE_LOCKS = (WORK / "win11-lane.lock",)
+CONCURRENT_LANE_LOCKS = (WORK / "lnt-guest-lane.lock",)
+MONITOR_PATH = VM_HOME / "mon-w11run.sock"
 OVMF_CODE = Path("/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS = Path("/usr/share/OVMF/OVMF_VARS_4M.fd")
 XSHELL_PORT = 2324
@@ -66,7 +68,6 @@ XSHELL_HOST = "127.0.0.1"
 REMOTE_ROOT_NAME = "lntkit"
 REMOTE_CTRL_NAME = "lntkit-control"
 UPLOAD_RAW_CHUNK = 192 * 1024
-UPLOAD_ECHO_LINE = 4000
 DOWNLOAD_CHUNK = 8 * 1024 * 1024
 DOWNLOAD_BATCH_BYTES = 4 * 1024 * 1024
 DOWNLOAD_BATCH_FILES = 32
@@ -981,33 +982,13 @@ Write-Output 'CONTROL-INIT-OK'
 """
 
 
-def upload_chunk_batch(encoded_chunk, sequence):
-    # Each chunk lands in its own sequence-named file written with overwrite
-    # semantics, which makes the batch idempotent: after a response timeout the
-    # sender may retransmit the same chunk blindly, because a partial or
-    # complete previous execution is simply replaced. The guest extraction
-    # concatenates the sequence-sorted chunk files. Appending to one shared
-    # payload file, the previous design, could not recover from a lost
-    # response: a retransmission would double-append and corrupt the archive.
-    lines = ["@echo off"]
-    target = "%USERPROFILE%\\" + REMOTE_CTRL_NAME + "\\chunk-%04d.b64" % sequence
-    first_line = True
-    for offset in range(0, len(encoded_chunk), UPLOAD_ECHO_LINE):
-        piece = encoded_chunk[offset : offset + UPLOAD_ECHO_LINE]
-        redirection = ">" if first_line else ">>"
-        first_line = False
-        lines.append(f'echo {piece} {redirection}"{target}"')
-    lines.append("echo XSHELL_CHUNK_OK")
-    return "\r\n".join(lines) + "\r\n"
-
-
-def chunk_size_script(sequence):
-    return (
-        "$ctrl = Join-Path $env:USERPROFILE '" + REMOTE_CTRL_NAME + "'\n"
-        "$f = Join-Path $ctrl 'chunk-%04d.b64'\n"
-        "if (Test-Path -LiteralPath $f) { Write-Output ('CHUNKSIZE ' + (Get-Item -LiteralPath $f).Length) }"
-        " else { Write-Output 'CHUNKSIZE 0' }\n"
-    ) % sequence
+def upload_chunk_script(encoded_chunk, sequence):
+    """Write one exact ASCII chunk. Repeating a write replaces the same file."""
+    return f"""$ErrorActionPreference = 'Stop'
+$file = Join-Path $env:USERPROFILE '{REMOTE_CTRL_NAME}\\chunk-{sequence:04d}.b64'
+[IO.File]::WriteAllText($file, '{encoded_chunk}', [Text.Encoding]::ASCII)
+if ((Get-Item -LiteralPath $file).Length -eq {len(encoded_chunk)}) {{ Write-Output 'XSHELL_CHUNK_OK' }}
+"""
 
 
 def extract_payload_script(expected_sha256, expected_files):
@@ -1173,50 +1154,22 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
                 break
             encoded = base64.b64encode(data).decode("ascii")
             sequence = chunks + 1
-            batch = upload_chunk_batch(encoded, sequence)
-            # overwrite-idempotency makes retransmission safe, so a response
-            # timeout is recovered rather than aborting the multi-minute
-            # upload: verify the landed byte count, then skip or resend.
-            attempts = 0
-            while True:
-                attempts += 1
-                timeout = timeout_for(deadline, 45, f"upload chunk {sequence}")
+            script = upload_chunk_script(encoded, sequence)
+            for attempt in range(1, 5):
+                timeout = timeout_for(deadline, 90, f"upload chunk {sequence}")
                 try:
-                    out = xs.b64cmd(batch, timeout)
+                    out = xs.ps64(script, timeout)
                 except XshellTimeout:
                     out = ""
                 except XshellChannelError as exc:
-                    # the guest xshell client loops forever and reconnects —
-                    # proven across full reboots in driver jobs — so a dropped
-                    # connection mid-upload is recoverable exactly like a lost
-                    # response: reconnect, verify the landed bytes, resend.
                     transcript.event(f"channel dropped at chunk {sequence} ({exc}); reconnecting")
                     xs.reconnect(deadline)
                     out = ""
-                transcript.command(f"B64 upload-chunk-{sequence} (attempt {attempts})", timeout, out or "(timeout)")
-                if "XSHELL_CHUNK_OK" in out:
+                transcript.command(f"PS64 upload-chunk-{sequence} (attempt {attempt})", timeout, out or "(timeout)")
+                if "XSHELL_CHUNK_OK" in out.splitlines():
                     break
-                verify_timeout = timeout_for(deadline, 20, f"chunk {sequence} size verification")
-                try:
-                    verify = xs.ps64(chunk_size_script(sequence), verify_timeout)
-                except XshellTimeout:
-                    verify = ""
-                transcript.command(f"PS64 verify-chunk-{sequence}", verify_timeout, verify or "(timeout)")
-                landed = -1
-                for line in verify.splitlines():
-                    stripped = line.strip()
-                    if stripped.startswith("CHUNKSIZE "):
-                        try:
-                            landed = int(stripped.split()[1])
-                        except (IndexError, ValueError):
-                            landed = -1
-                if landed == len(encoded):
-                    break
-                if attempts >= 4:
-                    raise XshellChannelError(
-                        f"guest upload chunk {sequence} failed after {attempts} attempts "
-                        f"(landed {landed} of {len(encoded)} base64 bytes)"
-                    )
+            else:
+                raise XshellChannelError(f"guest upload chunk {sequence} failed after four attempts")
             chunks += 1
     if chunks == 0:
         raise XshellAdapterError("compressed kit archive is empty")

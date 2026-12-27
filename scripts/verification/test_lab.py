@@ -1363,24 +1363,13 @@ class ControlInit(unittest.TestCase):
 
 
 class UploadProtocolTest(unittest.TestCase):
-    def test_chunk_batch_uses_sequence_file_with_overwrite(self):
+    def test_exact_chunk_overwrite(self):
         from machines import xshell
 
-        batch = xshell.upload_chunk_batch("QUJD", 7)
-        lines = batch.splitlines()
-        write_lines = [l for l in lines if l.startswith("echo QUJD")]
-        self.assertEqual(len(write_lines), 1)
-        self.assertIn('>"%USERPROFILE%\\lntkit-control\\chunk-0007.b64"', write_lines[0])
-        self.assertTrue(lines[-1].startswith("echo XSHELL_CHUNK_OK"))
-
-    def test_chunk_batch_is_pure_overwrite_idempotent(self):
-        from machines import xshell
-
-        batch = xshell.upload_chunk_batch("A" * 100, 1)
-        # first echo overwrites (>), any continuation appends (>>) into the
-        # same per-chunk file — never the shared payload.b64 of the old design
-        self.assertIn('chunk-0001.b64', batch)
-        self.assertNotIn('payload.b64', batch)
+        script = xshell.upload_chunk_script("Q+/=", 7)
+        self.assertIn("chunk-0007.b64", script)
+        self.assertIn("WriteAllText($file, 'Q+/=', [Text.Encoding]::ASCII)", script)
+        self.assertIn(".Length -eq 4", script)
 
     def test_extract_concatenates_sequence_sorted_chunks(self):
         from machines import xshell
@@ -1390,12 +1379,21 @@ class UploadProtocolTest(unittest.TestCase):
         self.assertIn("no upload chunk files present", script)
         self.assertNotIn("payload.b64", script)
 
-    def test_chunk_size_script_reports_zero_for_missing(self):
+    def test_lost_chunk_reply_rewrites_identical_bytes(self):
         from machines import xshell
+        from unittest.mock import Mock
 
-        script = xshell.chunk_size_script(12)
-        self.assertIn("chunk-0012.b64", script)
-        self.assertIn("CHUNKSIZE 0", script)
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "test.gz"
+            payload.write_bytes(b"test")
+            channel = Mock()
+            channel.ps64.side_effect = ["CONTROL-INIT-OK", xshell.XshellTimeout("lost"),
+                                        "XSHELL_CHUNK_OK\r\n", "UPLOAD-EXTRACT-OK"]
+            archive = dict(gzip_path=payload, gzip_size=4, zip_sha256="ab" * 32)
+            self.assertEqual(1, xshell.upload_payload_archive(
+                channel, archive, 1, time.monotonic() + 90, Mock()))
+            calls = channel.ps64.call_args_list
+            self.assertEqual(calls[1].args[0], calls[2].args[0])
 
 
 class AppJobGenerationTest(unittest.TestCase):
@@ -1519,14 +1517,18 @@ class DriverRebootOracleTest(unittest.TestCase):
 
     verified drivers mojibake:
 
-    null.sys
+    null.sys (loads: 1 / unloads: 0)
+query-rc-0
 """
+
+    ARMED += "".join(f"[X] 0x{flag:08x}\n" for flag in (8, 16, 32, 128, 256, 2048, 131072))
 
     def _stage(self, root, status="EXIT_ZERO", armed=ARMED, reset="reset-rc-0"):
         import tempfile
 
         run = root / "harvested" / "run-drvtest"
         run.mkdir(parents=True)
+        (run / "exercise-rc.txt").write_text("0")
         (run / "standard.status").write_text(status)
         if armed is not None:
             (run / "armed-query.txt").write_text(armed)
@@ -1534,12 +1536,25 @@ class DriverRebootOracleTest(unittest.TestCase):
             (run / "reset.txt").write_text(reset)
         return root
 
+    def test_reject_unrelated_or_incomplete_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp))
+            run = adapter / "harvested/run-drvtest"
+            for target in ("other.sys", "ull.sys", None):
+                self.assertEqual("incomplete", lab._driver_log_oracle(adapter, "standard", target=target)[0])
+            (run / "systematic.status").write_text("EXIT_ZERO")
+            self.assertEqual("failed", lab._driver_log_oracle(adapter, "systematic", target="null.sys")[0])
+            (run / "reset.txt").unlink()
+            self.assertEqual("review", lab._driver_log_oracle(adapter, "standard", target="null.sys")[0])
+            (run / "exercise-rc.txt").write_text("1")
+            self.assertEqual("failed", lab._driver_log_oracle(adapter, "standard", target="null.sys")[0])
+
     def test_passes_full_lifecycle(self):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
             adapter = self._stage(Path(tmp))
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("passed", verdict[0])
             self.assertIn("null.sys", verdict[1])
 
@@ -1549,7 +1564,7 @@ class DriverRebootOracleTest(unittest.TestCase):
         disarmed = self.ARMED.replace("[X]", "[ ]")
         with tempfile.TemporaryDirectory() as tmp:
             adapter = self._stage(Path(tmp), armed=disarmed)
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("failed", verdict[0])
             self.assertIn("did not survive the boot", verdict[1])
 
@@ -1558,7 +1573,7 @@ class DriverRebootOracleTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             adapter = self._stage(Path(tmp), status="")
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("incomplete", verdict[0])
 
     def test_reset_rc2_counts_as_clean_revert(self):
@@ -1566,7 +1581,7 @@ class DriverRebootOracleTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             adapter = self._stage(Path(tmp), reset="output\r\nreset-rc-2\r\n")
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("passed", verdict[0])
             self.assertIn("reverted cleanly", verdict[1])
 
@@ -1575,7 +1590,7 @@ class DriverRebootOracleTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             adapter = self._stage(Path(tmp), reset="access denied\r\nreset-rc-1\r\n")
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("review", verdict[0])
             self.assertIn("reset exited 1", verdict[1])
 
@@ -1588,7 +1603,7 @@ class DriverRebootOracleTest(unittest.TestCase):
             other = Path(tmp) / "harvested" / "run-stale"
             other.mkdir(parents=True)
             (other / "standard.status").write_text("EXIT_ZERO")
-            verdict = lab._driver_log_oracle(adapter, "standard")
+            verdict = lab._driver_log_oracle(adapter, "standard", target="null.sys")
             self.assertEqual("incomplete", verdict[0])
             self.assertIn("ambiguous", verdict[1])
 
@@ -1606,6 +1621,8 @@ class AppOracleTest(unittest.TestCase):
     def _stage(self, root, status="EXIT_ZERO", query=QUERY, export=EXPORT_CLEAN, log=LOG_PROOF):
         run = root / "harvested" / "run-apptest"
         run.mkdir(parents=True)
+        for step in ("query", "export", "disable"):
+            (run / (step + "-rc.txt")).write_text("0")
         (run / "basics.status").write_text(status)
         if query is not None:
             (run / "query.txt").write_text(query)
@@ -1621,6 +1638,41 @@ class AppOracleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             verdict = lab._app_log_oracle(self._stage(Path(tmp)), "basics")
             self.assertEqual("passed", verdict[0])
+
+    def test_cleanup_and_process_exit_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp))
+            run = adapter / "harvested/run-apptest"
+            (run / "disable-rc.txt").write_text("1")
+            self.assertEqual("incomplete", lab._app_log_oracle(adapter, "basics")[0])
+            (run / "taskkill.txt").touch()
+            self.assertEqual("review", lab._app_log_oracle(adapter, "basics")[0])
+
+    def test_single_vm_job_uses_harvest_and_rejects_result_reuse(self):
+        from unittest.mock import patch
+        from argparse import Namespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kit, out = Path(tmp) / "kit", Path(tmp) / "out"
+            kit.mkdir()
+            args = Namespace(tool="app", mode="basics", target="test.exe", vm=(kit, out),
+                             timeout=90, run_id="one", disposable=True, os="win11")
+            lines = lab.generate(args)
+            with self.assertRaisesRegex(ValueError, "missing application"):
+                lab.vm_run(args, lines)
+            (kit / "test.exe").touch()
+
+            def dispatch(adapter, job, payload, evidence, output, timeout):
+                self.assertEqual(payload, kit.resolve())
+                self.assertIn("test.exe", job.read_text())
+                self._stage(evidence)
+                return {"outcome": "review"}
+
+            with patch.object(lab, "_dispatch_script", dispatch):
+                self.assertEqual(0, lab.vm_run(args, lines))
+                self.assertEqual("passed", json.loads((out / "result.json").read_text())["outcome"])
+                with self.assertRaises(FileExistsError):
+                    lab.vm_run(args, lines)
 
     def test_verifier_stop_is_failed(self):
         import tempfile

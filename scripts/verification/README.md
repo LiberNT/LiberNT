@@ -4,6 +4,44 @@ Use Python 3.10+ on the build host. Generated jobs use native `cmd.exe` in the g
 
 Read the [design and rollout plan](SDD.md) and [acceptance criteria](DoD.md). Run these commands from this directory. Use fresh test volumes, VM overlays and trusted test binaries. Keep results outside the checkout when the data is large or sensitive.
 
+## One Windows 11 test without lab.json
+
+Use a Linux KVM worker with QEMU, OVMF 4M, and an existing Windows 11
+xshell5 lab image with administrative test access and automatic logon after
+reboot. A stock Windows ISO cannot run these jobs. Run one VM at a time.
+The adapter creates and discards a writable overlay. Keep the base offline.
+
+```sh
+mkdir -p ~/reactos/work ~/win11vm
+export XSHELL_BASE_IMAGE=/absolute/path/to/prepared-windows11.qcow2
+mkdir app-kit driver-kit
+cp "$LIBERNT_SYSTEM32/hostname.exe" app-kit/lnthost.exe
+cp "$SDK/appverif.msi" app-kit/    # omit if already installed in the guest
+python3 lab.py app basics --target lnthost.exe --vm app-kit results/hostname
+python3 lab.py driver standard --target null.sys --vm driver-kit results/null
+```
+
+The first command exercises a LiberNT console program. The second writes to
+NUL using the Windows inbox driver as a control. For a LiberNT driver use
+a compatible, signed, non-boot driver already installed in a dedicated
+guest. Put a trusted `exercise.cmd` in driver-kit that exercises that device,
+checks the result and exits with zero on success. It runs after reboot.
+Use `%~dp0` to locate any helper files. Pass its exact SYS basename to
+`--target`. Copying a SYS into the kit does not install it.
+
+For a campaign, give each binary a small kit and a fresh results directory.
+Record build ID and SHA-256. Run self-terminating EXEs and DLL-specific test
+hosts with their dependencies. Confirm the host loaded the intended DLL.
+Use lab profiles for arguments, GUI startup checks and multi-phase tests.
+Review detached processes separately. Keep `result.json`, `job.cmd` and
+`adapter/harvested` for each case. Only a checked pass exits zero.
+Use `--timeout` in seconds for slow guests (default 1800).
+
+Use the suite below for SQLite, FileSystemTest, fio, blkdebug, UMDH and
+PwrTest where supported. Run `python3 blkdebug.py smoke` for a host-only
+check. Use the traffic loopback profile for a single guest. Coordinated
+two-host duplex and HLK scheduling still require an external controller.
+
 ## Discover, configure and run
 
 ```sh
@@ -241,19 +279,23 @@ python3 lab.py heap snapshots --os win11 --disposable --run-id leak --output kit
 python3 lab.py power s3 --os win11 --disposable --run-id sleep --output kit/sleep.cmd
 ```
 
-* Driver jobs configure one boot. The standard and systematic profiles are two-phase: phase one arms, registers a logon continuation and reboots the guest; the continuation verifies the armed state, leaves the system under verification for an exercise window, reverts and writes the completion contract. They need the elevated xshell image (EnableLUA=0, built by `machines/mknoalu.py`) selected through `--image`, `XSHELL_BASE_IMAGE` or machine `env`; in a UAC-filtered session arming exits 1. The oracle passes only when the post-reboot inventory shows `[X]`-enabled flags and the target driver named. verifier.exe exits 2 on successful state changes. Use one compatible, independently installed non-boot test driver at a time. Never replace Windows system files. The generator cannot establish driver compatibility, image signing, boot criticality or isolation.
-* App jobs enable the layer tests for the exact EXE name and disable them after return. The CLI takes the individual test names the provider DLLs expose, not the GUI group names: the 22621 build answers `Layer [Basics] not registered` for the group name, so the `basics` profile enables the nine documented Basics tests explicitly (Exceptions Handles Heaps Leak Locks Memory SRWLock Threadpool TLS — each verified present as a layer string inside `vfbasics.dll`; Cuzz ships in its own `vfcuzz.dll`). Use separate runs for `basics`, `lowres` and `cuzz`. Place a self-testing EXE in the kit. For DLLs supply a uniquely named harness that loads the candidate by absolute path, verifies the loaded path, calls documented exports and returns a test status. A DLL name cannot be a verifier target. Export the verifier logs and revert even after a hang. For batches generate one job per harness with a distinct run ID and an outer VM timeout.
+* Driver jobs arm one boot, reboot, run the exercise and reset. A pass needs the requested profile flags, a positive load count for the named driver, a successful exercise and query, and reset code 0 or 2. Unknown report formats require inspection. Never replace system files or target boot or storage drivers.
+* Application jobs enable the selected tests, run the EXE, export the log and disable the tests. A pass requires a verified session, successful process exit and cleanup, and no verifier stops. Detached GUI runs require review.
 * Heap jobs are self-contained positive controls: the kit carries `leakcanary.exe`, which leaks a recognizable allocation stream in two timed bursts. The generated job arms user stack traces on the image name with `gflags /i +ust` (UMDH only records allocation stacks for processes created after the arming), launches the target through powershell so the exact pid is captured at creation, snapshots with `umdh -p` before and after the second burst, diffs the two snapshots, then disarms and cleans up. The oracle passes only when the delta surfaces the leaked growth — a lane that cannot show a leak it planted itself cannot claim usable. `--target other.exe` substitutes another kit-local binary for real hunts.
 
-Hunt mode (running LiberNT binaries under the real verifier inside Windows 11): the full LiberNT `Windows/system32` tree is extracted from a CI image entirely in userland (`machines/extract_lnt_tree.py`: qemu-storage-daemon FUSE export over a throwaway qcow2 overlay, parallel `ntfscat` — measured 1505/1505 files) and packed into a partitioned FAT32 payload image (`machines/build_tree_payload.py`). The xshell machine attaches it as a second IDE disk when `XSHELL_PAYLOAD_IMAGE` is set in the machine env (`snapshot=on`, so guest writes can never touch the host image — IDE has no read-only hard-disk mode in QEMU). Jobs with `treecopy` in their profile arguments probe the drive letters for `LNTTREE.MRK`, `xcopy` the tree to `C:\lnt` at block-device speed (measured: 1505 files, xcopy rc 0) and run targets by absolute guest path (`path` argument) with extra command-line arguments (`args` argument). Three measured-batch lessons are encoded in the generation: the drive-probe `set` must be quoted or the trailing whitespace before the log redirection enters the value; a target sharing its image name with the job interpreter (`cmd.exe`) must run under an isolated copy (`copyfrom` argument) so `taskkill /im` and the verifier enablement stay unambiguous; and every target runs detached under the `gui` harness (start/timeout/taskkill) because a verifier stop freezes the process into a break state and a job waiting on it would never reach the export step. First measurement: LiberNT `cmd.exe` starts under the armed verifier on genuine Windows 11, instruments clean (zero `avrf:logEntry`) through init plus a 30 second window, and does not self-exit on the scripted workload — a behavioral finding under investigation, not a memory error.
-
-The upload machinery is failure-hardened: kit chunks land in sequence-named files written with overwrite semantics, so a lost response is verified by byte count and retransmitted idempotently, extraction concatenates the sorted chunks, and a dropped reverse connection mid-upload reconnects through the same guest-client loop the driver-verifier reboot coordination uses (the previous single-shot design lost whole multi-minute uploads to one 45 second response timeout under host contention).
+For larger campaigns, use `machines/extract_lnt_tree.py` and
+`machines/build_tree_payload.py` to pack the system32 tree from a CI image.
+Set `XSHELL_PAYLOAD_IMAGE` to attach it as a snapshot. In a lab profile,
+`treecopy` stages the tree under `C:\lnt`. Use `path` and `args` to select
+the program and workload. Give binaries that share a Windows process name
+an isolated name using `copyfrom`. The `gui` option captures startup evidence
+for programs that require termination. A quiet log alone cannot establish
+functional success.
 
 Power lane status, measured on the Windows 11 xshell lane: qemu/q35 exposes no S3 to the guest even with `ICH9-LPC.disable_s3=0` — the capability dump reads `SystemS3StateSupported = 0` either way — while S4 hibernate plus RTC wake is offered (`SystemS4StateSupported = 1`, `RtcWakeSupported = S4`). A nonzero pwrtest exit on a platform not advertising the target state is graded `unsupported` from the language-independent SYSTEM_POWER_CAPABILITIES dump the tool prints before failing, so a virtual platform boundary never masquerades as a lane failure. For the positive cycle the lane drives s4: hibernation powers the guest off and terminates qemu by design, and the adapter relaunches the same machine once — the documented KVM resume path — letting the bootloader resume from hiberfil while the reverse xshell reconnects across it exactly as across a verifier reboot. The measured cycle: the guest hibernated mid-job, qemu exited, the relaunched machine resumed, and pwrtest finished `No.1 of 1 Transition -- Complete` with rc 0 and resume telemetry in the harvest (BiosInitTimeMs 1121 — the relaunch boot itself — DriverWakeTimeMs 249) — graded passed by the completion-marker oracle calibrated on that first real capture.
 
 Heap lane status, measured on the Windows 11 xshell lane: the positive control leaks 200 blocks of 4096 bytes in a timed second burst and the harvested snapshots count 204 size-0x1000 entries before the burst and 404 after, with the delta carrying `+ c8000` bytes — 819200, exactly 200 times 4096 — under a real captured backtrace. The oracle passes only on that shape: control execution proven by the canary self-report, growth proven by the diff, attribution proven by both. Every weaker shape fails informatively: a flat delta against a proven leak is a capture-pipeline failure, and growth without the control report is unattributable.
 
-App lane status, measured on the Windows 11 xshell lane: `msiexec /qn` of the provisioned SDK MSI completes rc 0 on the EnableLUA=0 image (the measured blocker on the filtered-token image was MSI error 1925, main engine thread 1603), `-enable` of the nine basics tests returns 0, `-query` dumps the armed per-test properties, the export carries one `avrf:logSession` per verified process — the attachment proof the oracle requires, because a quiet export cannot otherwise tell verified-clean from never-attached — and `-disable` reverts cleanly. A clean target exports zero `avrf:logEntry` elements and the oracle passes; any entry is graded `failed` with its stop codes and layer names, since entries only exist when a check fired.
 * UMDH is armed and measured by the job itself: `gflags /i +ust` on the target image before launch, the exact pid captured through powershell at process creation, `_NT_SYMBOL_PATH` pointed at the Microsoft public symbol server (without ntdll public symbols the snapshot degrades to a partial listing — measured), and a positive-control leak planted between the two snapshots so the oracle passes only when growth it planted itself surfaces in `delta.txt`. The pinned umdh is the Windows 10 SDK build per the Microsoft-documented Windows 11 SDK umdh defect. PwrTest requires supported S3, a wake source and external recovery. It can suspend the whole machine.
 * HLK Studio discovery is informational. Follow the controller workflow in the SDD. This kit does not install or schedule HLK; the `hlk/device-fundamentals` lab profile currently resolves to `unsupported` until controller automation is implemented.
 

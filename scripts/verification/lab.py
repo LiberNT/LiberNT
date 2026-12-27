@@ -445,7 +445,7 @@ def _driver_reboot_job(lines, a, steps, folder):
     Verifier arming only takes effect across a reboot, so the job cannot be
     linear: phase one arms, registers a logon continuation and reboots the
     guest; the continuation proves the armed state, leaves the system under
-    verification for an exercise window, reverts and writes the completion
+    verification during the workload, reverts and writes the completion
     contract files the dead launcher never could. The reverse-channel
     reconnection in xshell.py carries the harness across the reboot. The
     continuation file is written through certutil -decode of a base64 blob
@@ -464,9 +464,11 @@ def _driver_reboot_job(lines, a, steps, folder):
 
         "verifier.exe /querysettings >armed-querysettings.txt 2>&1",
         "echo querysettings-rc-%errorlevel%>>armed-querysettings.txt",
+        ('echo LiberNT verifier smoke>NUL' if a.target.lower() == "null.sys"
+         else f'cmd.exe /d /c call "{root}\\exercise.cmd" >exercise.log 2>&1'),
+        ">exercise-rc.txt echo %errorlevel%",
         "verifier.exe /query >armed-query.txt 2>&1",
         "echo query-rc-%errorlevel%>>armed-query.txt",
-        "ping -n 31 127.0.0.1 >nul",
         "verifier.exe /reset >reset.txt 2>&1",
         "echo reset-rc-%errorlevel%>>reset.txt",
         f'> "{root}\\{folder}\\{a.mode}.status" echo EXIT_ZERO',
@@ -1742,19 +1744,8 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
     return ("passed" if all(v == "passed" for v in graded) else "review"), summary
 
 
-def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):
-    """Grade an Application Verifier run.
-
-    The pass bar is an active, evidenced verification with no verifier stops:
-    the query capture must show the target armed for the layer, the target
-    must have run under that arming to completion (the EXIT_ZERO marker the
-    generation writes only after the disable step), and the XML log export
-    must not carry verifier stops. Stops are the lane doing its job — they
-    mean defects in the target, graded failed with the stop identity. An
-    absent export on a clean run is not negative evidence: AppVerifier only
-    writes log content when a check fires, so enablement plus a quiet export
-    is the documented clean-pass shape.
-    """
+def _app_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
+    """Require an attached session, no stops and successful cleanup."""
     import collect as collector
 
     harvested = adapter_results_dir / "harvested"
@@ -1788,6 +1779,9 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):
     if not query_text.strip():
         return "incomplete", "no enablement evidence: query.txt is missing or empty"
 
+    if target and not re.search(rf"(?<![\w.-]){re.escape(target)}(?![\w.-])", query_text, re.I):
+        return "incomplete", f"no enablement evidence for {target}"
+
     # Attachment proof: the export records one avrf:logSession per verified
     # process instance (validated on the Win11 lane: a clean canary run
     # exports a logSession carrying the target PID and no logEntry elements).
@@ -1819,6 +1813,12 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):
             f"(stop codes: {', '.join(codes) or 'unparsed'}; layers: {', '.join(layers) or 'unparsed'}); "
             "the target has defects the lane was built to catch — inspect export.xml"
         )
+    if collector.case_insensitive_child(run_dir, "taskkill.txt").is_file():
+        return "review", "detached application has no verified process exit"
+    for step in ("query", "export", "disable"):
+        rc = collector.case_insensitive_child(run_dir, step + "-rc.txt")
+        if not rc.is_file() or rc.read_bytes().strip() != b"0":
+            return "incomplete", f"application verifier {step} not confirmed"
     return "passed", (
         "application verifier lane: target armed (query evidence present), exercised "
         "under active verification, no verifier stops in the exported log"
@@ -2001,7 +2001,7 @@ def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
         "the evidence in pwrtest-out.txt before trusting the pass"
     )
 
-def _driver_reboot_oracle(run_dir, mode, marker, collector):
+def _driver_reboot_oracle(run_dir, mode, marker, collector, target):
     """Grade the two-phase arm/reboot/verify driver-verifier run.
 
     The pass bar is the whole lifecycle, not any single step: the job marked
@@ -2025,38 +2025,33 @@ def _driver_reboot_oracle(run_dir, mode, marker, collector):
     text = armed.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
     # Bit-position constants (0x00000001 ...) print even when disarmed; the
     # armed state is carried by the [X] enable markers and the driver names.
-    enabled = re.findall(r"\[X\]\s*0x[0-9a-fA-F]{8}", text)
-    drivers = sorted({d.lower() for d in re.findall(r"([A-Za-z0-9_+-]+\.sys)", text)})
+    enabled = {int(x, 16) for x in re.findall(r"\[X\]\s*0x([\da-fA-F]{8})", text)}
     if not enabled:
-        return "failed", (
-            "post-reboot verifier inventory shows no [X]-enabled checking flags: "
-            "the arming did not survive the boot"
-        )
-    if not drivers:
-        return "failed", (
-            "post-reboot verifier inventory names no verified driver: "
-            "the arming did not survive the boot"
-        )
+        return "failed", "verifier flags did not survive the boot"
+    # Windows 11 prints the load/unload counts even in localized reports.
+    if not target:
+        return "incomplete", "missing requested driver identity"
+    pattern = rf"(?<![\w.+-]){re.escape(target)}\s*\([^()\r\n]*?:\s*(\d+)\s*/"
+    match = re.search(pattern, text, re.I)
+    if not match or int(match[1]) == 0:
+        return "incomplete", f"no verified load of {target}"
+    # Standard flags observed in the Windows 11 /query inventory.
+    required = {0x40000} if mode == "systematic" else {1, 2, 8, 16, 32, 128, 256, 2048, 131072}
+    if not required <= enabled or (mode == "standard" and 0x40000 in enabled):
+        return "failed", f"enabled flags do not match {mode}"
+    exercise = collector.case_insensitive_child(run_dir, "exercise-rc.txt")
+    if not exercise.is_file() or not re.search(r"(?m)^query-rc-0\s*$", text):
+        return "incomplete", "missing exercise or successful post-boot query"
+    if exercise.read_bytes().strip() != b"0":
+        return "failed", "driver exercise failed"
     reset = collector.case_insensitive_child(run_dir, "reset.txt")
-    reset_text = ""
-    if reset is not None and reset.is_file():
-        reset_text = reset.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
-    reverted = re.search(r"reset-rc-[02]\D", reset_text + " ") is not None
-    verdict = (
-        f"driver verifier full lifecycle: armed, rebooted, verified active post-boot "
-        f"({len(enabled)} enabled checking flags, drivers: {', '.join(drivers)}), exercised and "
-    )
-    if re.search(r"reset-rc-1\D", reset_text + " "):
-        return "review", verdict + (
-            "but verifier /reset exited 1: the settings may still be armed on the "
-            "guest; the overlay is disposable, yet the lifecycle did not complete as designed"
-        )
-    if reverted:
-        return "passed", verdict + "reverted cleanly"
-    return "passed", verdict + "completed (revert capture missing; oneboot auto-expiry covers it)"
+    data = reset.read_bytes().replace(b"\x00", b"") if reset.is_file() else b""
+    if not re.search(rb"(?m)^reset-rc-[02]\s*\Z", data):
+        return "review", "reset exited 1" if b"reset-rc-1" in data else "reset unconfirmed"
+    return "passed", f"{target} loaded under {mode}, exercised and reverted cleanly"
 
 
-def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
+def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
     """Grade a driver verifier query run.
 
     verifier.exe /querysettings + /query prints the full checking-level and
@@ -2086,7 +2081,7 @@ def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
     if status.is_file():
         marker = status.read_bytes().replace(b"\x00", b"").strip()
     if mode in ("standard", "systematic"):
-        return _driver_reboot_oracle(run_dir, mode, marker, collector)
+        return _driver_reboot_oracle(run_dir, mode, marker, collector, target)
     log = collector.case_insensitive_child(run_dir, mode + ".log")
     if not log.is_file() or not log.stat().st_size:
         return "incomplete", f"no harvested {mode}.log; the verifier query never produced output"
@@ -2364,7 +2359,8 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     ):
         oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle, "app": _app_log_oracle, "heap": _heap_log_oracle, "power": _power_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
-            verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
+            kwargs = {"target": resolution["arguments"].get("file")} if oracle in (_app_log_oracle, _driver_log_oracle) else {}
+            verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine), **kwargs)
             if verdict:
                 dispatch["outcome"], dispatch["reason"] = verdict
     if (
@@ -3199,6 +3195,37 @@ def lab_command(args, parser):
     return 2
 
 
+def vm_run(a, lines):
+    """Dispatch a single verifier job through the existing disposable VM adapter."""
+    kit, out = (path.resolve() for path in a.vm)
+    if not kit.is_dir() or out.is_relative_to(kit):
+        raise ValueError("use a dedicated kit and a separate new results directory")
+    if a.tool == "app":
+        if not (kit / a.target).is_file():
+            raise ValueError("missing application in kit")
+    elif a.tool == "driver" and a.mode != "query":
+        if a.target.lower() != "null.sys" and not (kit / "exercise.cmd").is_file():
+            raise ValueError("supply exercise.cmd for the preinstalled driver")
+    else:
+        raise ValueError("--vm requires app or driver standard/systematic")
+    out.mkdir(parents=True)
+    job = out / "job.cmd"
+    write_cmd(job, lines)
+    evidence = out / "adapter"
+    evidence.mkdir()
+    adapter = Path(__file__).resolve().parent / "machines" / "xshell.py"
+    result = _dispatch_script(adapter, job, kit, evidence, out, a.timeout)
+    if result["outcome"] == "review":
+        oracle = _app_log_oracle if a.tool == "app" else _driver_log_oracle
+        verdict = oracle(evidence, a.mode, target=a.target)
+        if verdict:
+            result["outcome"], result["reason"] = verdict
+    result.update(tool=a.tool, mode=a.mode, target=a.target)
+    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(result["outcome"], result["reason"])
+    return int(result["outcome"] != "passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tool", choices=["list", "query", "compare", "run", "status", "collect", *TOOLS])
@@ -3219,7 +3246,18 @@ def main():
     parser.add_argument("--profile")
     parser.add_argument("--suite")
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--vm", nargs=2, type=Path, metavar=("KIT", "RESULTS"),
+                        help="run one verifier job in a disposable Windows 11 guest")
+    parser.add_argument("--timeout", type=int, default=1800)
     a = parser.parse_args()
+    if a.vm:
+        if a.tool not in ("app", "driver") or a.run or a.output or a.timeout < 10:
+            parser.error("--vm needs app or driver, timeout >= 10 and no --run/--output")
+        a.os, a.disposable = "win11", True
+        try:
+            return vm_run(a, generate(a))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if a.tool in ("run", "status", "collect") or (a.tool == "query" and a.lab):
         return lab_command(a, parser)
     if a.tool == "list":
