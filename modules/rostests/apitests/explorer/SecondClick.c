@@ -480,6 +480,119 @@ EmptyQueue(VOID)
         ;
 }
 
+#define SKIP_UNRELATED (WM_APP + 10)
+
+typedef struct _SKIP_QUEUE
+{
+    HANDLE Skipped, Read, Done;
+    HWND Window;
+    BOOL Skip;
+    BOOL Pending;
+    UINT Count;
+    UINT Messages[4];
+} SKIP_QUEUE;
+
+/* Each thread queues a press, an unrelated message and a release for its own window, then skips the press. Its queue is
+   read when the main thread says so. */
+static DWORD WINAPI
+SkipOnThread(PVOID Param)
+{
+    SKIP_QUEUE *Queue = Param;
+    RECT Button;
+    MSG Msg;
+
+    Queue->Window = CreateWindowExW(0, L"SecondClickQueue", L"", WS_POPUP, 100, 100, 100, 40, NULL, NULL,
+                                    GetModuleHandleW(NULL), NULL);
+    PeekMessageW(&Msg, NULL, WM_NULL, WM_NULL, PM_NOREMOVE);
+    PostMessageW(Queue->Window, WM_LBUTTONDOWN, 0, 0);
+    PostMessageW(Queue->Window, SKIP_UNRELATED, 0, 0);
+    PostMessageW(Queue->Window, WM_LBUTTONUP, 0, 0);
+    if (PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+    {
+        SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+        LntSkipButtonPress(&Button);
+        Queue->Skip = TRUE;
+    }
+    SetEvent(Queue->Skipped);
+    if (WaitForSingleObject(Queue->Read, WAIT_LIMIT) == WAIT_OBJECT_0)
+    {
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        {
+            if (Msg.hwnd == Queue->Window && Queue->Count < ARRAYSIZE(Queue->Messages))
+                Queue->Messages[Queue->Count++] = Msg.message;
+        }
+        Queue->Pending = LntSkippedRelease()->Hook != NULL;
+    }
+    SetEvent(Queue->Done);
+    DestroyWindow(Queue->Window);
+    return 0;
+}
+
+/* The second thread skips its press while the first one's hook still waits for its release. Each release must be
+   consumed by its own thread, and the unrelated message must stay ahead of it in that queue. */
+static VOID
+TwoThreadSkips(VOID)
+{
+    SKIP_QUEUE First = { 0 }, Second = { 0 };
+    HANDLE Threads[2];
+    UINT i;
+
+    First.Skipped = CreateEventW(NULL, FALSE, FALSE, NULL);
+    First.Read = CreateEventW(NULL, FALSE, FALSE, NULL);
+    First.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Second.Skipped = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Second.Read = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Second.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(First.Skipped && First.Read && First.Done && Second.Skipped && Second.Read && Second.Done,
+       "The events were not created: %lu\n", GetLastError());
+    if (!First.Skipped || !First.Read || !First.Done || !Second.Skipped || !Second.Read || !Second.Done)
+        return;
+
+    Threads[0] = CreateThread(NULL, 0, SkipOnThread, &First, 0, NULL);
+    ok(Threads[0] != NULL, "The first thread was not created: %lu\n", GetLastError());
+    if (Threads[0])
+        WaitForSingleObject(First.Skipped, WAIT_LIMIT);
+    Threads[1] = CreateThread(NULL, 0, SkipOnThread, &Second, 0, NULL);
+    ok(Threads[1] != NULL, "The second thread was not created: %lu\n", GetLastError());
+    if (Threads[1])
+        WaitForSingleObject(Second.Skipped, WAIT_LIMIT);
+
+    SetEvent(First.Read);
+    WaitForSingleObject(First.Done, WAIT_LIMIT);
+    SetEvent(Second.Read);
+    WaitForSingleObject(Second.Done, WAIT_LIMIT);
+
+    for (i = 0; i < 2; i++)
+    {
+        const SKIP_QUEUE *Queue = i ? &Second : &First;
+
+        ok(Queue->Skip, "Thread %u: the press was not skipped\n", i + 1);
+        ok(Queue->Count == 2, "Thread %u: %u messages are left instead of 2\n", i + 1, Queue->Count);
+        if (Queue->Count >= 1)
+            ok(Queue->Messages[0] == SKIP_UNRELATED, "Thread %u: the first message is %u, not the unrelated one\n",
+               i + 1, Queue->Messages[0]);
+        if (Queue->Count >= 2)
+            ok(Queue->Messages[1] == WM_NULL, "Thread %u: the release is %u instead of WM_NULL\n", i + 1,
+               Queue->Messages[1]);
+        ok(!Queue->Pending, "Thread %u: the hook is still waiting for the release\n", i + 1);
+    }
+
+    for (i = 0; i < 2; i++)
+    {
+        if (Threads[i])
+        {
+            WaitForSingleObject(Threads[i], WAIT_LIMIT);
+            CloseHandle(Threads[i]);
+        }
+    }
+    CloseHandle(First.Skipped);
+    CloseHandle(First.Read);
+    CloseHandle(First.Done);
+    CloseHandle(Second.Skipped);
+    CloseHandle(Second.Read);
+    CloseHandle(Second.Done);
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -562,6 +675,7 @@ START_TEST(SecondClickQueue)
                Cases[i].Name, Orders[j].Kind);
         }
     }
+    TwoThreadSkips();
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);

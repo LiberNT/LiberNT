@@ -35,8 +35,8 @@ LntButtonAt(POINT Point, RECT *Button)
     return TRUE;
 }
 
-/* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each source file
-   that includes this has its own: a second skip from there, on any thread, replaces one that is still waiting. */
+/* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each thread, and each
+   source file that includes this, has its own: a second skip on the same thread replaces one that is still waiting. */
 typedef struct _LNT_SKIPPED_RELEASE
 {
     HHOOK Hook;
@@ -47,7 +47,7 @@ typedef struct _LNT_SKIPPED_RELEASE
 static inline LNT_SKIPPED_RELEASE *
 LntSkippedRelease(VOID)
 {
-    static LNT_SKIPPED_RELEASE Skipped;
+    static __declspec(thread) LNT_SKIPPED_RELEASE Skipped;
     return &Skipped;
 }
 
