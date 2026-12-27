@@ -657,6 +657,7 @@ GpuVaCloneRange(
         Clone->DriverProtection = Source->DriverProtection;
         Clone->ReservationBase = Source->ReservationBase;
         Clone->ReservationSize = Source->ReservationSize;
+        Clone->ReservationDriverProtection = Source->ReservationDriverProtection;
         Clone->MapAllocated = Source->MapAllocated;
         Clone->OrphanOwner = Source->OrphanOwner;
         Clone->OrphanTime = Source->OrphanTime;
@@ -1005,12 +1006,14 @@ GpuVaGetReservationForRange(
     _In_ D3DGPU_VIRTUAL_ADDRESS Address,
     _In_ ULONGLONG Size,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *ReservationBase,
-    _Out_ ULONGLONG *ReservationSize)
+    _Out_ ULONGLONG *ReservationSize,
+    _Out_opt_ UINT64 *ReservationProtection)
 {
     D3DGPU_VIRTUAL_ADDRESS EndAddress;
     D3DGPU_VIRTUAL_ADDRESS Cursor;
     D3DGPU_VIRTUAL_ADDRESS ExpectedBase = 0;
     ULONGLONG ExpectedSize = 0;
+    UINT64 ExpectedProtection = 0;
     PLIST_ENTRY Entry;
 
     if (ReservationBase == NULL || ReservationSize == NULL || !GpuVaGetRangeEnd(Address, Size, &EndAddress))
@@ -1032,9 +1035,11 @@ GpuVaGetReservationForRange(
         {
             ExpectedBase = Range->ReservationBase;
             ExpectedSize = Range->ReservationSize;
+            ExpectedProtection = Range->ReservationDriverProtection;
         }
         else if (Range->ReservationBase != ExpectedBase || Range->ReservationSize != ExpectedSize)
             return FALSE;
+        ASSERT(Range->ReservationDriverProtection == ExpectedProtection);
         Cursor = min(RangeEnd, EndAddress);
     }
 
@@ -1042,6 +1047,8 @@ GpuVaGetReservationForRange(
         return FALSE;
     *ReservationBase = ExpectedBase;
     *ReservationSize = ExpectedSize;
+    if (ReservationProtection != NULL)
+        *ReservationProtection = ExpectedProtection;
     return TRUE;
 }
 
@@ -1197,6 +1204,7 @@ GpuVaApplyMapOperation(
     D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection;
     PDXGKRNL_GPUVA_BINDING Binding = NULL;
     UINT64 DriverProtection;
+    UINT64 ReservationProtection;
     LIST_ENTRY ReplacementHead;
     NTSTATUS Status;
 
@@ -1230,8 +1238,10 @@ GpuVaApplyMapOperation(
 
     if (Size == 0 || (Address & GPUVA_PAGE_MASK) != 0 || (Size & GPUVA_PAGE_MASK) != 0 || (AllocationOffset & GPUVA_PAGE_MASK) != 0 || (AllocationSize & GPUVA_PAGE_MASK) != 0 || !GpuVaProtectionValid(Protection, FALSE))
         return STATUS_INVALID_PARAMETER;
-    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Address, Size, &ReservationBase, &ReservationSize))
+    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Address, Size, &ReservationBase, &ReservationSize, &ReservationProtection))
         return STATUS_CONFLICTING_ADDRESSES;
+    if (!Protect)
+        DriverProtection = ReservationProtection;
 
     InitializeListHead(&ReplacementHead);
     if (Protection.Zero || Protection.NoAccess)
@@ -1250,6 +1260,7 @@ GpuVaApplyMapOperation(
         Replacement->DriverProtection = DriverProtection;
         Replacement->ReservationBase = ReservationBase;
         Replacement->ReservationSize = ReservationSize;
+        Replacement->ReservationDriverProtection = ReservationProtection;
         InsertTailList(&ReplacementHead, &Replacement->RangeListEntry);
     }
     else
@@ -1298,6 +1309,7 @@ GpuVaApplyMapOperation(
             Replacement->DriverProtection = DriverProtection;
             Replacement->ReservationBase = ReservationBase;
             Replacement->ReservationSize = ReservationSize;
+            Replacement->ReservationDriverProtection = ReservationProtection;
             InsertTailList(&ReplacementHead, &Replacement->RangeListEntry);
         }
     }
@@ -1316,13 +1328,14 @@ GpuVaApplyUnmapOperation(
 {
     D3DGPU_VIRTUAL_ADDRESS ReservationBase;
     ULONGLONG ReservationSize;
+    UINT64 ReservationProtection;
     PDXGKRNL_GPUVA_RANGE Replacement;
     LIST_ENTRY ReplacementHead;
     NTSTATUS Status;
 
     if (Operation->Unmap.SizeInBytes == 0 || (Operation->Unmap.BaseAddress & GPUVA_PAGE_MASK) != 0 || (Operation->Unmap.SizeInBytes & GPUVA_PAGE_MASK) != 0 || !GpuVaProtectionValid(Operation->Unmap.Protection, TRUE))
         return STATUS_INVALID_PARAMETER;
-    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Unmap.BaseAddress, Operation->Unmap.SizeInBytes, &ReservationBase, &ReservationSize))
+    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Unmap.BaseAddress, Operation->Unmap.SizeInBytes, &ReservationBase, &ReservationSize, &ReservationProtection))
         return STATUS_CONFLICTING_ADDRESSES;
 
     Replacement = GpuVaAllocRange();
@@ -1332,8 +1345,10 @@ GpuVaApplyUnmapOperation(
     Replacement->SizeInBytes = Operation->Unmap.SizeInBytes;
     Replacement->State = GpuVaStateReserved;
     Replacement->Protection = Operation->Unmap.Protection;
+    Replacement->DriverProtection = Operation->Unmap.Protection.Zero ? ReservationProtection : 0;
     Replacement->ReservationBase = ReservationBase;
     Replacement->ReservationSize = ReservationSize;
+    Replacement->ReservationDriverProtection = ReservationProtection;
     InitializeListHead(&ReplacementHead);
     InsertTailList(&ReplacementHead, &Replacement->RangeListEntry);
     Status = GpuVaReplaceSpan(ListHead, Replacement->GpuVirtualAddress, Replacement->SizeInBytes, &ReplacementHead);
@@ -1351,13 +1366,14 @@ GpuVaApplyCopyOperation(
     D3DGPU_VIRTUAL_ADDRESS DestReservationBase;
     ULONGLONG SourceReservationSize;
     ULONGLONG DestReservationSize;
+    UINT64 DestReservationProtection;
     LIST_ENTRY ReplacementHead;
     PLIST_ENTRY Entry;
     NTSTATUS Status;
 
     if (Operation->Copy.SizeInBytes == 0 || (Operation->Copy.SourceAddress & GPUVA_PAGE_MASK) != 0 || (Operation->Copy.DestAddress & GPUVA_PAGE_MASK) != 0 || (Operation->Copy.SizeInBytes & GPUVA_PAGE_MASK) != 0 || !GpuVaGetRangeEnd(Operation->Copy.SourceAddress, Operation->Copy.SizeInBytes, &SourceEnd))
         return STATUS_INVALID_PARAMETER;
-    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Copy.SourceAddress, Operation->Copy.SizeInBytes, &SourceReservationBase, &SourceReservationSize) || !GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Copy.DestAddress, Operation->Copy.SizeInBytes, &DestReservationBase, &DestReservationSize))
+    if (!GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Copy.SourceAddress, Operation->Copy.SizeInBytes, &SourceReservationBase, &SourceReservationSize, NULL) || !GpuVaGetReservationForRange(ListHead, ListHead->Flink, Operation->Copy.DestAddress, Operation->Copy.SizeInBytes, &DestReservationBase, &DestReservationSize, &DestReservationProtection))
         return STATUS_CONFLICTING_ADDRESSES;
 
     InitializeListHead(&ReplacementHead);
@@ -1394,6 +1410,7 @@ GpuVaApplyCopyOperation(
             Replacement->AllocationOffset = 0;
         Replacement->ReservationBase = DestReservationBase;
         Replacement->ReservationSize = DestReservationSize;
+        Replacement->ReservationDriverProtection = DestReservationProtection;
         InsertTailList(&ReplacementHead, &Replacement->RangeListEntry);
     }
 
@@ -4421,6 +4438,7 @@ DxgkGpuVaReserve(
     Range->DriverProtection = DriverProtection;
     Range->ReservationBase   = ActualAddress;
     Range->ReservationSize   = SizeInBytes;
+    Range->ReservationDriverProtection = DriverProtection;
 
     GpuVaInsertRange(Process, Range);
     Process->GpuVaTotalReserved += SizeInBytes;
@@ -5236,7 +5254,7 @@ DxgkGpuVaFree(
         return STATUS_INVALID_PARAMETER;
 
     ExAcquireFastMutex(&Process->GpuVaLock);
-    if (!GpuVaGetReservationForRange(&Process->GpuVaRangeList, GpuVaFirstRangeEntry(Process, BaseAddress), BaseAddress, SizeInBytes, &ReservationBase, &ReservationSize))
+    if (!GpuVaGetReservationForRange(&Process->GpuVaRangeList, GpuVaFirstRangeEntry(Process, BaseAddress), BaseAddress, SizeInBytes, &ReservationBase, &ReservationSize, NULL))
     {
         ExReleaseFastMutex(&Process->GpuVaLock);
         return STATUS_INVALID_PARAMETER;
@@ -5333,6 +5351,7 @@ GpuVaCreateMapRanges(
     _In_ ULONGLONG Size,
     _In_ D3DGPU_VIRTUAL_ADDRESS ReservationBase,
     _In_ ULONGLONG ReservationSize,
+    _In_ UINT64 ReservationProtection,
     _In_ D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection,
     _In_ UINT64 DriverProtection,
     _Out_ PULONG RangeCount)
@@ -5370,6 +5389,7 @@ GpuVaCreateMapRanges(
         Range->DriverProtection = DriverProtection;
         Range->ReservationBase = ReservationBase;
         Range->ReservationSize = ReservationSize;
+        Range->ReservationDriverProtection = ReservationProtection;
         InsertTailList(Ranges, &Range->RangeListEntry);
         ++*RangeCount;
         Offset += ChunkSize;
@@ -5436,6 +5456,7 @@ DxgkGpuVaMap(
     D3DGPU_VIRTUAL_ADDRESS ActualAddress;
     D3DGPU_VIRTUAL_ADDRESS ReservationBase;
     ULONGLONG ReservationSize;
+    UINT64 ReservationProtection;
     ULONGLONG PrevMappedBytes = 0;
     PDXGKRNL_GPUVA_BINDING Binding = NULL;
     BOOLEAN InReservation = FALSE;
@@ -5578,7 +5599,7 @@ DxgkGpuVaMap(
                 GpuVaDereferenceBinding(Binding);
             return STATUS_DEVICE_BUSY;
         }
-        if (GpuVaGetReservationForRange(&Process->GpuVaRangeList, GpuVaFirstRangeEntry(Process, ActualAddress), ActualAddress, SizeInBytes, &ReservationBase, &ReservationSize))
+        if (GpuVaGetReservationForRange(&Process->GpuVaRangeList, GpuVaFirstRangeEntry(Process, ActualAddress), ActualAddress, SizeInBytes, &ReservationBase, &ReservationSize, &ReservationProtection))
         {
             InReservation = TRUE;
         }
@@ -5612,7 +5633,7 @@ DxgkGpuVaMap(
 
         Status = GpuVaCreateMapRanges(&Ranges, Binding, hAllocation,
                                        AllocationOffset, ActualAddress, SizeInBytes,
-                                       ActualAddress, SizeInBytes, Protection,
+                                       ActualAddress, SizeInBytes, DriverProtection, Protection,
                                        DriverProtection, &RangeCount);
         if (NT_SUCCESS(Status) &&
             RangeCount > GPUVA_MAX_PROCESS_RANGES - Process->GpuVaRangeCount)
@@ -5674,7 +5695,7 @@ DxgkGpuVaMap(
 
         Status = GpuVaCreateMapRanges(&ReplacementHead, Binding, hAllocation,
                                        AllocationOffset, ActualAddress, SizeInBytes,
-                                       ReservationBase, ReservationSize, Protection,
+                                       ReservationBase, ReservationSize, ReservationProtection, Protection,
                                        DriverProtection, &ReplacementCount);
         if (Binding != NULL)
             GpuVaDereferenceBinding(Binding);
@@ -6360,7 +6381,7 @@ DxgkpGpuVaUpdateWorker(
             Status = STATUS_INVALID_PARAMETER;
             goto ValidationDone;
         }
-        if (!GpuVaGetReservationForRange(&WorkingHead, WorkingHead.Flink, Address, Size, &ReservationBase, &ReservationSize))
+        if (!GpuVaGetReservationForRange(&WorkingHead, WorkingHead.Flink, Address, Size, &ReservationBase, &ReservationSize, NULL))
         {
             Status = STATUS_CONFLICTING_ADDRESSES;
             goto ValidationDone;
@@ -6381,7 +6402,7 @@ DxgkpGpuVaUpdateWorker(
             D3DGPU_VIRTUAL_ADDRESS SourceReservationBase;
             ULONGLONG SourceReservationSize;
 
-            if (!GpuVaGetReservationForRange(&WorkingHead, WorkingHead.Flink, Operations[Index].Copy.SourceAddress, Operations[Index].Copy.SizeInBytes, &SourceReservationBase, &SourceReservationSize))
+            if (!GpuVaGetReservationForRange(&WorkingHead, WorkingHead.Flink, Operations[Index].Copy.SourceAddress, Operations[Index].Copy.SizeInBytes, &SourceReservationBase, &SourceReservationSize, NULL))
             {
                 Status = STATUS_CONFLICTING_ADDRESSES;
                 goto ValidationDone;
