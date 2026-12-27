@@ -1670,7 +1670,28 @@ static void ME_RTFReadHook(RTF_Info *info)
       switch(info->rtfMajor)
       {
         case rtfBeginGroup:
-          if (info->stackTop < maxStack) {
+#ifdef __LIBERNT__
+          if (info->stackTop == info->stackSize)
+          {
+            int size = !info->stackSize ? maxStack : info->stackSize <= INT_MAX / 2 ? info->stackSize * 2 : 0;
+            RTFState *stack = NULL;
+
+            if (size && (size_t)size <= SIZE_MAX / sizeof(*stack))
+              stack = realloc(info->stack, size * sizeof(*stack));
+
+            if (!stack)
+            {
+              info->stream->editstream->dwError = E_OUTOFMEMORY;
+              info->rtfClass = rtfEOF;
+              return;
+            }
+            info->stack = stack;
+            info->stackSize = size;
+          }
+#else
+          if (info->stackTop < maxStack)
+#endif
+          {
             info->stack[info->stackTop].style = info->style;
             ME_AddRefStyle(info->style);
             info->stack[info->stackTop].codePage = info->codePage;
@@ -1880,6 +1901,9 @@ static LRESULT ME_StreamIn(ME_TextEditor *editor, DWORD format, EDITSTREAM *stre
         if (!inStream.editstream->dwError)
           inStream.editstream->dwError = HRESULT_FROM_WIN32(ERROR_HANDLE_EOF);
       }
+#ifdef __LIBERNT__
+      free(parser.stack);
+#endif
 
       /* Remove last line break, as mandated by tests. This is not affected by
          CR/LF counters, since RTF streaming presents only \para tokens, which
