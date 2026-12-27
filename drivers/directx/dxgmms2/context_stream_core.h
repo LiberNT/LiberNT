@@ -80,6 +80,7 @@ typedef struct _DXGMMS2_CONTEXT_STREAM_CONTEXT
     ULONG State;
     ULONG NodeOrdinal;
     ULONG QueueDepth;
+    BOOLEAN Growable;
     ULONG HeadIndex;
     ULONG QueuedEntryCount;
     ULONG ActiveClaimCount;
@@ -90,7 +91,7 @@ typedef struct _DXGMMS2_CONTEXT_STREAM_CONTEXT
     ULONGLONG LastAdmittedSequence;
     ULONGLONG LastSubmittedSequence;
     ULONGLONG LastCompletedSequence;
-    DXGMMS2_CONTEXT_ENTRY Entries[ANYSIZE_ARRAY];
+    PDXGMMS2_CONTEXT_ENTRY Entries;
 } DXGMMS2_CONTEXT_STREAM_CONTEXT, *PDXGMMS2_CONTEXT_STREAM_CONTEXT;
 
 typedef struct _DXGMMS2_CONTEXT_STREAM_MANAGER

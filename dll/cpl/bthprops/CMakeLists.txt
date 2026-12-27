@@ -1,5 +1,5 @@
 
-spec2def(bthprops.cpl bthprops.cpl.spec)
+spec2def(bthprops.cpl bthprops.cpl.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/bthprops_stubs.c

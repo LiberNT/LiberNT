@@ -77,6 +77,7 @@ list(APPEND SOURCE
     heapuser.c
     image.c
     interlck.c
+    istextunicode.c
     largeint.c
     locale.c
     luid.c
@@ -100,6 +101,7 @@ list(APPEND SOURCE
     resource.c
     rxact.c
     sd.c
+    sectoken.c
     security.c
     sid.c
     sidhash.c

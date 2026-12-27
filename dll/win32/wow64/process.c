@@ -1079,6 +1079,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
     case ProcessCheckStackExtentsMode:  /* ULONG */
     case ProcessTelemetryIdInformation:  /* PROCESS_TELEMETRY_ID_INFORMATION */
     case ProcessPowerThrottlingState:  /* PROCESS_POWER_THROTTLING_STATE */
+    case ProcessProtectionInformation:  /* PS_PROTECTION */
 #endif
     case ProcessSessionInformation:  /* ULONG */
     case ProcessDebugFlags:  /* ULONG */

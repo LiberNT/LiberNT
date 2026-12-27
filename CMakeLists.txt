@@ -406,6 +406,13 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     add_subdirectory(image ${CMAKE_BINARY_DIR}/boot)
     add_subdirectory(bootloader)
     add_subdirectory(image/bcd ${CMAKE_BINARY_DIR}/bootloader/image)
+    if(ARCH MATCHES "^(amd64|i386|arm64|riscv64)$" AND NOT ARM64EC_RUNTIME AND
+       (NOT WOW64_I386_RUNTIME OR _mesa_swcore_source))
+        include(submodules/mesa-llvmpipe-payload.cmake)
+    endif()
+    if(MESA_LLVMPIPE_WOW64_PAYLOAD AND NOT MESA_SWCORE_WOW64)
+        message(FATAL_ERROR "MESA_LLVMPIPE_WOW64_PAYLOAD requires WoW64 and a native swcore-v1 payload.")
+    endif()
     add_subdirectory(base)
     add_subdirectory(dll)
     set(FEX_ARM64EC_AVAILABLE OFF)

@@ -104,13 +104,13 @@
  */
 
 #include "libm.h"
+#include <fenv.h>
 
 static const double
 erx  = 8.45062911510467529297e-01, /* 0x3FEB0AC1, 0x60000000 */
 /*
  * Coefficients for approximation to  erf on [0,0.84375]
  */
-efx8 =  1.02703333676410069053e+00, /* 0x3FF06EBA, 0x8214DB69 */
 pp0  =  1.28379167095512558561e-01, /* 0x3FC06EBA, 0x8214DB68 */
 pp1  = -3.25042107247001499370e-01, /* 0xBFD4CD7D, 0x691CB913 */
 pp2  = -2.84817495755985104766e-02, /* 0xBF9D2A51, 0xDBD7194F */
@@ -212,7 +212,7 @@ static double erfc2(uint32_t ix, double x)
 
 double __cdecl erf(double x)
 {
-	double r,s,z,y;
+	double z, P, Q, y;
 	uint32_t ix;
 	int sign;
 
@@ -223,29 +223,33 @@ double __cdecl erf(double x)
 		/* erf(nan)=nan, erf(+-inf)=+-1 */
 		return 1-2*sign + 1/x;
 	}
-	if (ix < 0x3feb0000) {  /* |x| < 0.84375 */
-		if (ix < 0x3e300000) {  /* |x| < 2**-28 */
-			/* avoid underflow */
-			return 0.125*(8*x + efx8*x);
-		}
+	if (fabs(x) < 1.523) {
 		z = x*x;
-		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
-		s = 1.0+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
-		y = r/s;
-		return x + x*y;
+		P = z*1.2040999373658753e-07 + 8.878440561535706e-06;
+		Q = z*1.4060567875468972e-06 + 5.841103288981175e-05;
+		P = P*z + 0.0003280663971387854;
+		Q = Q*z + 0.0011742377551152094;
+		P = P*z + 0.0034814902101731196;
+		Q = Q*z + 0.014283713727543943;
+		P = P*z + 0.05172838573198753;
+		Q = Q*z + 0.10907619238514397;
+		P = P*z + 0.1764401132412738;
+		Q = Q*z + 0.48969931241768294;
+		P = P*z + 1.1283791670955126;
+		Q = Q*z + 1.0;
+		return x*(P/Q);
 	}
-	if (ix < 0x40180000)  /* 0.84375 <= |x| < 6 */
+	if (fabs(x) < 5.84)
 		y = 1 - erfc2(ix,x);
 	else
-		y = 1 - 0x1p-1022;
+		y = 1.0;
 	return sign ? -y : y;
 }
 
 double __cdecl erfc(double x)
 {
 	double r,s,z,y;
-	uint32_t ix;
-	int sign;
+	uint32_t ix, sign;
 
 	GET_HIGH_WORD(ix, x);
 	sign = ix>>31;
@@ -254,23 +258,19 @@ double __cdecl erfc(double x)
 		/* erfc(nan)=nan, erfc(+-inf)=0,2 */
 		return 2*sign + 1/x;
 	}
-	if (ix < 0x3feb0000) {  /* |x| < 0.84375 */
-		if (ix < 0x3c700000)  /* |x| < 2**-56 */
-			return 1.0 - x;
+	if (x < 0.4769362762044699)
+		return 1.0 - erf(x);
+	if (ix < 0x3feb0000) {  /* 0.477 <= x < 0.84375 */
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
 		s = 1.0+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
 		y = r/s;
-		if (sign || ix < 0x3fd00000) {  /* x < 1/4 */
+		if (ix < 0x3fd00000)  /* x < 1/4 */
 			return 1.0 - (x+x*y);
-		}
 		return 0.5 - (x - 0.5 + x*y);
 	}
-	if (ix < 0x403c0000) {  /* 0.84375 <= |x| < 28 */
-		return sign ? 2 - erfc2(ix,x) : erfc2(ix,x);
-	}
-	if (sign)
-		return 2 - DBL_MIN;
+	if (ix < 0x403c0000)  /* 0.84375 <= x < 28 */
+		return erfc2(ix,x);
 	errno = ERANGE;
 	return fp_barrier(DBL_MIN) * DBL_MIN;
 }

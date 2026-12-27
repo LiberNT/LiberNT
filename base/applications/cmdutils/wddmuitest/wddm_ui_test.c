@@ -701,7 +701,7 @@ CreateHoverMenu(
         L"System Configuration",
         L"Hardware Diagnostics",
         L"Network Connections",
-        L"Shut Down ReactOS"
+        L"Shut Down LiberNT"
     };
     HMENU Menu = CreatePopupMenu();
     UINT i;

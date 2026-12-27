@@ -109,7 +109,8 @@ PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, U
 BOOL MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName,
                             LPWSTR pszSelectedColor, int cchColor, LPWSTR pszSelectedSize, int cchSize);
 PTHEME_CLASS MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName,
-                                           LPCWSTR pszClassList, UINT dpi);
+                                           LPCWSTR pszDarkModeAppName, LPCWSTR pszClassList, UINT dpi);
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName);
 PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE tf, LPCWSTR pszAppName,
                                              LPCWSTR pszClassList, UINT dpi);
 #endif

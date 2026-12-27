@@ -78,3 +78,12 @@ if(BUILDSYS_ARM_CLANG AND BUILDSYS_LD AND BUILDSYS_ARM_QEMU)
                 -DQEMU=${BUILDSYS_ARM_QEMU} -DIMAGE=${STACK_PROBE_DIR}/image.elf -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe.cmake)
     set_tests_properties(buildsys.arm_stack_probe PROPERTIES TIMEOUT 60)
 endif()
+
+find_program(BUILDSYS_NINJA NAMES ninja ninja-build)
+find_program(BUILDSYS_LLVM_AR NAMES llvm-ar llvm-ar-21 llvm-ar-20 llvm-ar-19)
+if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
+    add_test(NAME buildsys.export_sdk_libraries
+        COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
+                -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
+endif()

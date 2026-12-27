@@ -212,6 +212,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioadapter.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioarcname.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootlog.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootpath.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobuild.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocall.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocancel.c
@@ -304,9 +305,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/schedule.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/syncobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/thrdctrl.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/triagedump.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c
+    ${REACTOS_SOURCE_DIR}/ntos/mm/nt/ntunloaded.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/va/varegion.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapcore.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapseg.c
@@ -409,6 +412,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesrm.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesubject.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
@@ -513,6 +517,7 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/thrdini.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/amd64/psarchctx.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/stubs.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/svctable.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/traphandler.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/usercall.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/xstate.c)
@@ -678,6 +683,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/excdispatch.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/faultreport.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/intobj.c)
 endif()
 

@@ -6,6 +6,7 @@
  */
 
 #include "drivers/filesystems/ext4/ext4p.h"
+#include "drivers/filesystems/ext4/fcb.c"
 #include "drivers/filesystems/ext4/fileinfo.c"
 #include "drivers/filesystems/ext4/write.c"
 #include <hostrt.h>
@@ -66,6 +67,7 @@ static VOID Run(FILE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length, NTSTAT
     Ccb.Signature = EXT4_CCB_SIGNATURE;
     Ccb.ParentInode = 2;
     Ccb.NameLength = 5;
+    RtlCopyMemory(Ccb.Name, "a.dll", 5);
     RtlInitUnicodeString(&Ccb.FullName, Name);
     Fcb.Vcb = &Vcb;
     Fcb.Header.FileSize.QuadPart = 0x3000;

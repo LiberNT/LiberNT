@@ -251,6 +251,79 @@ static void CheckSmallSamples(GpuSnapshot &Gpu, int Dpi)
     Gdiplus::GdiplusShutdown(Token);
 }
 
+struct FAKE_ADAPTER
+{
+    BOOL Render, Display, Software;
+};
+
+static const FAKE_ADAPTER *Adapters;
+static ULONG AdapterCount, OpenAdapters;
+
+static NTSTATUS APIENTRY EnumFakeAdapters(D3DKMT_ENUMADAPTERS2 *Result)
+{
+    if (Result->NumAdapters < AdapterCount)
+        return STATUS_BUFFER_TOO_SMALL;
+    for (ULONG i = 0; i < AdapterCount; i++)
+    {
+        Result->pAdapters[i].hAdapter = i + 1;
+        Result->pAdapters[i].AdapterLuid.LowPart = 100 + i;
+    }
+    Result->NumAdapters = AdapterCount;
+    OpenAdapters += AdapterCount;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY CloseFakeAdapter(const D3DKMT_CLOSEADAPTER *Close)
+{
+    ok(Close->hAdapter && Close->hAdapter <= AdapterCount, "Closed adapter %u\n", Close->hAdapter);
+    OpenAdapters--;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY FakeAdapterType(const D3DKMT_QUERYADAPTERINFO *Query)
+{
+    D3DKMT_ADAPTERTYPE *Type = (D3DKMT_ADAPTERTYPE *)Query->pPrivateDriverData;
+    const FAKE_ADAPTER *Adapter;
+
+    if (Query->Type != KMTQAITYPE_ADAPTERTYPE || Query->PrivateDriverDataSize != sizeof(*Type) ||
+        !Query->hAdapter || Query->hAdapter > AdapterCount)
+        return STATUS_INVALID_PARAMETER;
+    Adapter = &Adapters[Query->hAdapter - 1];
+    Type->Value = 0;
+    Type->RenderSupported = Adapter->Render;
+    Type->DisplaySupported = Adapter->Display;
+    Type->SoftwareDevice = Adapter->Software;
+    return STATUS_SUCCESS;
+}
+
+static void CheckList(const char *Name, const FAKE_ADAPTER *List, ULONG Count, int Expected, ULONG FirstLuid)
+{
+    Adapters = List;
+    AdapterCount = Count;
+    OpenAdapters = 0;
+    Data::GpuTick();
+    ok(Data::g.gpuCount == Expected, "%s: %d GPUs, expected %d\n", Name, Data::g.gpuCount, Expected);
+    if (Expected && Data::g.gpuCount)
+        ok(Data::g.gpus[0].luid.LowPart == FirstLuid, "%s: GPU 0 is adapter %lu, expected %lu\n",
+           Name, Data::g.gpus[0].luid.LowPart, FirstLuid);
+    ok(!OpenAdapters, "%s: %lu adapters left open\n", Name, OpenAdapters);
+}
+
+static void CheckListedAdapters(void)
+{
+    static const FAKE_ADAPTER Basic[] = { { FALSE, TRUE, FALSE }, { TRUE, FALSE, TRUE } };
+    static const FAKE_ADAPTER BasicAndGpu[] = { { FALSE, TRUE, FALSE }, { TRUE, FALSE, TRUE }, { TRUE, TRUE, FALSE } };
+    static const FAKE_ADAPTER RenderOnly[] = { { TRUE, FALSE, TRUE }, { TRUE, FALSE, FALSE } };
+
+    pEnumAdapters2 = EnumFakeAdapters;
+    pCloseAdapter = CloseFakeAdapter;
+    pQueryAdapterInfo = FakeAdapterType;
+    s_available = TRUE;
+    CheckList("BasicDisplay and BasicRender", Basic, ARRAYSIZE(Basic), 0, 0);
+    CheckList("BasicDisplay, BasicRender and a GPU", BasicAndGpu, ARRAYSIZE(BasicAndGpu), 1, 102);
+    CheckList("BasicRender and a GPU without outputs", RenderOnly, ARRAYSIZE(RenderOnly), 1, 101);
+}
+
 START_TEST(gpu_graph)
 {
     pQueryAdapterInfo = Metadata;
@@ -263,4 +336,5 @@ START_TEST(gpu_graph)
     CheckGpuValues(Data::g.gpus[0]);
     CheckSmallSamples(Data::g.gpus[0], 96);
     CheckSmallSamples(Data::g.gpus[0], 192);
+    CheckListedAdapters();
 }

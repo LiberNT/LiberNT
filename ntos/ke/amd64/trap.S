@@ -1047,6 +1047,11 @@ ENDFUNC
 
 EXTERN KiSystemCallHandler:PROC
 
+#define KI_SERVICE_OFFSET_SHIFT 4
+
+EXTERN KeServiceDescriptorTable:QWORD
+EXTERN KeServiceDescriptorTableShadow:QWORD
+
 /* 64-bit SYSCALL: rax = service number, rcx = user RIP, r11 = user RFLAGS, r10/rdx/r8/r9 = parameters 1-4 */
 PUBLIC KiSystemCallEntry64
 .PROC KiSystemCallEntry64
@@ -1112,11 +1117,16 @@ SystemServiceSegmentsLoaded:
 
 GLOBAL_LABEL KiSystemCall64Again
 
+    lea r10, KeServiceDescriptorTable[rip]
+    lea r11, KeServiceDescriptorTableShadow[rip]
+
     /* Pass TrapFrame pointer in rcx for the C-handler.
      * This is needed because Clang's _AddressOfReturnAddress() intrinsic
      * computes the wrong address when the function uses a non-standard
      * frame pointer setup (lea-based instead of mov rbp,rsp). */
     lea rcx, [rsp + MAX_SYSCALL_PARAM_SIZE]
+    mov rdx, r10
+    mov r8, r11
 
     call KiSystemCallHandler
 
@@ -1402,7 +1412,9 @@ FUNC KiServiceInternal
     lea r10, MainSSPT[rip]
     movzx r10d, byte ptr [r10 + rax]
     lea r11, MainSSDT[rip]
-    mov rax, [r11 + rax * 8]
+    movsxd rax, dword ptr [r11 + rax * 4]
+    sar rax, KI_SERVICE_OFFSET_SHIFT
+    add rax, r11
 
     sub rsp, r10
     and rsp, HEX(0fffffffffffffff0)

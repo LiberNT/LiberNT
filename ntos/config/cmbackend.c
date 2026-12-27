@@ -306,6 +306,28 @@ CmpUnlockHiveSecurity(
 
 VOID
 NTAPI
+CmpLockHiveSecurityShared(
+    _In_ PHHIVE Hive)
+{
+    PCMHIVE CmHive = CONTAINING_RECORD(Hive, CMHIVE, Hive);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&CmHive->SecurityLock);
+}
+
+VOID
+NTAPI
+CmpUnlockHiveSecurityShared(
+    _In_ PHHIVE Hive)
+{
+    PCMHIVE CmHive = CONTAINING_RECORD(Hive, CMHIVE, Hive);
+
+    ExReleasePushLockShared(&CmHive->SecurityLock);
+    KeLeaveCriticalRegion();
+}
+
+VOID
+NTAPI
 CmpLockHiveFlusherExclusive(
     _In_ PCMHIVE Hive)
 {

@@ -54,9 +54,9 @@ typedef VOID (NTAPI *PUNMAP_OFFSET)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, ULONG);
 typedef VOID (NTAPI *PLOGGED_THRESHOLD)(PVOID, ULONG);
 typedef VOID (NTAPI *PKD_LOCK)(PKIRQL);
 typedef VOID (NTAPI *PKD_UNLOCK)(KIRQL);
+typedef NTSTATUS (NTAPI *PSET_COMPLETION)(HANDLE, PVOID, PVOID, NTSTATUS, ULONG_PTR);
 
 NTSYSAPI NTSTATUS NTAPI ZwCreateIoCompletion(_Out_ PHANDLE IoCompletionHandle, _In_ ACCESS_MASK DesiredAccess, _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes, _In_ ULONG NumberOfConcurrentThreads);
-NTSYSAPI NTSTATUS NTAPI ZwSetIoCompletion(_In_ HANDLE IoCompletionHandle, _In_opt_ PVOID KeyContext, _In_opt_ PVOID ApcContext, _In_ NTSTATUS IoStatus, _In_ ULONG_PTR IoStatusInformation);
 
 static PFILE_OBJECT NameFile;
 static ULONG NameOptions;
@@ -315,6 +315,7 @@ VOID
 TestCompletionRemoval(VOID)
 {
     PREMOVE_COMPLETION pRemove = Routine(L"IoRemoveIoCompletion");
+    PSET_COMPLETION pSetCompletion = Routine(L"ZwSetIoCompletion");
     TEST_COMPLETION Entries[4];
     PVOID Scratch[4];
     LARGE_INTEGER Timeout;
@@ -323,9 +324,9 @@ TestCompletionRemoval(VOID)
     ULONG Removed;
     NTSTATUS Status;
 
-    if (!pRemove)
+    if (!pRemove || !pSetCompletion)
     {
-        skip(FALSE, "IoRemoveIoCompletion missing\n");
+        skip(FALSE, "IoRemoveIoCompletion or ZwSetIoCompletion missing\n");
         return;
     }
 
@@ -344,8 +345,8 @@ TestCompletionRemoval(VOID)
         ok_eq_hex(Status, STATUS_TIMEOUT);
         ok_eq_ulong(Removed, 0UL);
 
-        ok_eq_hex(ZwSetIoCompletion(Port, (PVOID)0x11, (PVOID)0x22, STATUS_PENDING, 0x33), STATUS_SUCCESS);
-        ok_eq_hex(ZwSetIoCompletion(Port, (PVOID)0x44, (PVOID)0x55, STATUS_SUCCESS, 0x66), STATUS_SUCCESS);
+        ok_eq_hex(pSetCompletion(Port, (PVOID)0x11, (PVOID)0x22, STATUS_PENDING, 0x33), STATUS_SUCCESS);
+        ok_eq_hex(pSetCompletion(Port, (PVOID)0x44, (PVOID)0x55, STATUS_SUCCESS, 0x66), STATUS_SUCCESS);
 
         RtlZeroMemory(Entries, sizeof(Entries));
         Removed = 0;

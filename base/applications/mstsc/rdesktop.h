@@ -219,3 +219,18 @@
 #ifndef MAKE_PROTO
 #include "proto.h"
 #endif
+
+/* Session Directory support */
+extern RD_BOOL g_redirect;
+extern char *g_redirect_server;
+extern uint32 g_redirect_server_len;
+extern char *g_redirect_domain;
+extern uint32 g_redirect_domain_len;
+extern char *g_redirect_username;
+extern uint32 g_redirect_username_len;
+extern uint8 *g_redirect_lb_info;
+extern uint32 g_redirect_lb_info_len;
+extern uint8 *g_redirect_cookie;
+extern uint32 g_redirect_cookie_len;
+extern uint32 g_redirect_flags;
+extern uint32 g_redirect_session_id;

@@ -259,7 +259,7 @@ Lexp_y_is_inf:
 ALIGN 16
 Lexp_y_is_denormal_or_zero:
     ucomisd      xmm0, L__min_exp_arg
-    jbe          Lexp_y_is_zero
+    jb           Lexp_y_is_zero
     movapd       xmm0, L__real_smallest_denormal
     jmp          Lexp_finish
 
@@ -313,7 +313,7 @@ Lexp_fma3:
     ja           Lexp_fma3_y_is_inf
     ; Since we peeled off the cases with normal result,
     ; there is only one possibility remaining:
-    jmp          Lexp_fma3_y_is_zero
+    jmp          Lexp_fma3_y_is_denormal_or_zero
 
 ;   vpsllq       xmm1, xmm0, 1
 ;   vpsrlq       xmm1, xmm1, 1
@@ -418,6 +418,13 @@ Lexp_fma3_return_1_plus_eps:
     vaddsd       xmm0, xmm0, L__min_normal         ; make sure inexact is set
     StackDeallocate stack_size
     ret          0
+
+ALIGN 16
+Lexp_fma3_y_is_denormal_or_zero:
+    vucomisd     xmm0, L__min_exp_arg
+    jb           Lexp_fma3_y_is_zero
+    vmovapd      xmm0, L__real_smallest_denormal
+    jmp          Lexp_fma3_finish
 
 ALIGN 16
 Lexp_fma3_y_is_zero:

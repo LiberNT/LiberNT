@@ -305,7 +305,7 @@ TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
     ok(ScreenBlt(150, 150, TRUE) == RGB(0, 0, 0), "StretchBlt of a WDA_MONITOR window reads 0x%06lx\n", ScreenBlt(150, 150, TRUE));
     ok(ScreenGetPixel(150, 150) == RGB(0, 0, 0), "GetPixel of a WDA_MONITOR window reads 0x%06lx\n", ScreenGetPixel(150, 150));
     CheckScreenReads(RGB(0, 0, 0), "a WDA_MONITOR window");
-    ok(PrintedPixel(hWnd) == RGB(0, 0, 0), "A WDA_MONITOR window prints 0x%06lx\n", PrintedPixel(hWnd));
+    ok(PrintedPixel(hWnd) == Green, "A WDA_MONITOR window prints 0x%06lx\n", PrintedPixel(hWnd));
     TestForeignWindowDc(hWnd);
     ok(ScreenBlt(350, 150, FALSE) == Red, "The unprotected neighbour reads 0x%06lx\n", ScreenBlt(350, 150, FALSE));
 

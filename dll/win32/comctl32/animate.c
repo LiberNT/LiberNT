@@ -338,12 +338,27 @@ static BOOL ANIMATE_PaintFrame(ANIMATE_INFO* infoPtr, HDC hDC)
 
 static BOOL ANIMATE_DrawFrame(ANIMATE_INFO *infoPtr, HDC hDC)
 {
+#ifdef __LIBERNT__
+    LONG size;
+
+#endif
     TRACE("Drawing frame %d (loop %d)\n", infoPtr->currFrame, infoPtr->nLoop);
 
+#ifdef __LIBERNT__
+    mmioSeek(infoPtr->hMMio, infoPtr->lpIndex[infoPtr->currFrame] - sizeof(size), SEEK_SET);
+    if (mmioRead(infoPtr->hMMio, (HPSTR)&size, sizeof(size)) != sizeof(size))
+        size = 0;
+    size = mmioRead(infoPtr->hMMio, infoPtr->indata, min((DWORD)size, infoPtr->ash.dwSuggestedBufferSize));
+    if (infoPtr->hic && size > 0)
+        infoPtr->inbih->biSizeImage = size;
+
+    if (infoPtr->hic && size > 0 &&
+#else
     mmioSeek(infoPtr->hMMio, infoPtr->lpIndex[infoPtr->currFrame], SEEK_SET);
     mmioRead(infoPtr->hMMio, infoPtr->indata, infoPtr->ash.dwSuggestedBufferSize);
 
     if (infoPtr->hic &&
+#endif
 	fnIC.fnICDecompress(infoPtr->hic, 0, infoPtr->inbih, infoPtr->indata,
 		     infoPtr->outbih, infoPtr->outdata) != ICERR_OK) {
 	WARN("Decompression error\n");

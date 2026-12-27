@@ -1,0 +1,32 @@
+/*
+ * PROJECT:     LiberNT Time Zone Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Відображає, перераховує або змінює часовий пояс.\n\
+\n\
+TZUTIL </? | /g | /s IDЧасовогоПоясу[_dstoff] | /l>\n\
+\n\
+    /?                              Відображає цю довідку.\n\
+\n\
+    /g                              Відображає ідентифікатор поточного часового поясу.\n\
+\n\
+    /s IDЧасовогоПоясу[_dstoff]     Установлює поточний часовий пояс. Із\n\
+                                    _dstoff автоматичний перехід на літній\n\
+                                    час вимикається.\n\
+\n\
+    /l                              Перераховує доступні часові пояси:\n\
+                                    назву, а потім ідентифікатор.\n\
+\n\
+У разі успішного виконання код завершення дорівнює 0.\n"
+    IDS_BAD_PARAMETER "TZUTIL: неприпустимий параметр командного рядка %ls.\nВикористовуйте TZUTIL /? для перегляду допустимих параметрів.\n"
+    IDS_ARGUMENTS "TZUTIL: неправильна кількість аргументів для %ls.\nВикористовуйте TZUTIL /? для перегляду допустимих параметрів.\n"
+    IDS_BAD_ZONE "TZUTIL: неприпустимий часовий пояс %ls.\nВикористовуйте TZUTIL /l для перегляду допустимих часових поясів.\n"
+    IDS_RETIRED_ZONE "TZUTIL: часовий пояс %ls застарів і не може бути встановлений як поточний.\n"
+END

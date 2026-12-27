@@ -1,0 +1,42 @@
+/*
+ * PROJECT:     LiberNT Web Browser
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE "Простий веббраузер"
+    IDS_TITLE_FORMAT "%s - Простий веббраузер"
+    IDS_BACK "Назад"
+    IDS_FORWARD "Уперед"
+    IDS_RELOAD "Оновити"
+    IDS_LOADING "Відкриття %s..."
+    IDS_DONE "Готово"
+    IDS_LOAD_FAILED "Не вдалося відкрити цю сторінку."
+    IDS_CERTIFICATE "Сертифікат безпеки цього сайту недійсний, тому сторінку не відкрито."
+    IDS_UNSUPPORTED "Ця адреса не підтримується."
+    IDS_START_FAILED "Не вдалося запустити веббраузер."
+    IDS_SAVED "Збережено %s"
+    IDS_SAVE_FAILED "Не вдалося зберегти файл."
+    IDS_ALL_FILES "Усі файли"
+    IDS_STOP "Зупинити"
+    IDS_MENU "Меню"
+    IDS_STOPPED "Зупинено"
+    IDS_RECEIVED "Отримано %s"
+    IDS_RECEIVED_OF "Отримано %s із %s"
+    IDS_SECURE "Захищене підключення"
+    IDS_NOT_SECURE "Незахищене підключення"
+    IDS_NEW_WINDOW "&Нове вікно\tCtrl+N"
+    IDS_SAVE_PAGE "&Зберегти сторінку як...\tCtrl+S"
+    IDS_VIEW_SOURCE "Переглянути &код сторінки\tCtrl+U"
+    IDS_COPY_ADDRESS "&Копіювати адресу"
+    IDS_ABOUT "&Про Простий веббраузер"
+    IDS_ABOUT_TEXT "Простий веббраузер\n\nВідображає вебсторінки за допомогою компонента вебперегляду LiberNT: HTML і CSS через litehtml, JavaScript через QuickJS."
+    IDS_WEB_PAGES "Вебсторінки"
+    IDS_SUBMIT "Надіслати"
+    IDS_NO_SCRIPTS "Ця сторінка використовує сценарії, які ця збірка браузера не виконує, тому частина вмісту може бути відсутньою."
+END

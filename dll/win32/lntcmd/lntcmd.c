@@ -22,17 +22,30 @@
 #define CMD_STACK_CHARS 512
 
 static HINSTANCE Library;
+static BOOL OutputCodePageSet;
+static UINT OutputCodePage;
+
+VOID
+CmdSetOutputCodePage(_In_ UINT CodePage)
+{
+    OutputCodePage = CodePage;
+    OutputCodePageSet = TRUE;
+}
 
 static VOID
 CmdWriteBytes(_In_ HANDLE Handle, _In_ PCWSTR Text, _In_ int Length)
 {
-    UINT CodePage = GetConsoleOutputCP();
+    UINT CodePage = OutputCodePage;
     CHAR *Bytes;
     DWORD Written;
     int Size;
 
-    if (!CodePage)
-        CodePage = GetOEMCP();
+    if (!OutputCodePageSet)
+    {
+        CodePage = GetConsoleOutputCP();
+        if (!CodePage)
+            CodePage = GetOEMCP();
+    }
     Size = WideCharToMultiByte(CodePage, 0, Text, Length, NULL, 0, NULL, NULL);
     if (Size <= 0 || !(Bytes = malloc(Size)))
         return;

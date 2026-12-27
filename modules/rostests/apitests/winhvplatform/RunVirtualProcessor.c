@@ -10,6 +10,11 @@
 #define GUEST_SIZE 0x10000
 #define CODE_ADDRESS 0x1000
 #define ROM_ADDRESS 0x100000
+#define HV_TEST_CR4_OSXSAVE 0x00040000
+#define HV_TEST_CPUID_XSAVE 0x04000000
+#define HV_TEST_CPUID_SVM 0x00000004
+#define HV_TEST_CPUID_TOPOLOGY 0x00400000
+#define HV_TEST_CPUID_OSXSAVE 0x08000000
 
 typedef struct _GUEST
 {
@@ -422,6 +427,138 @@ TestInterruptFromAnotherThread(VOID)
     DeleteGuest(&Guest);
 }
 
+typedef struct _RUNNER
+{
+    PGUEST Guest;
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+} RUNNER, *PRUNNER;
+
+static
+DWORD
+WINAPI
+RunUntilExit(
+    _In_ PVOID Parameter)
+{
+    PRUNNER Runner = Parameter;
+
+    WHvRunVirtualProcessor(Runner->Guest->Partition, 0, &Runner->Exit, sizeof(Runner->Exit));
+    return 0;
+}
+
+/* Returns once the thread sleeps in a request of its own, or FALSE when it ended instead */
+static
+BOOL
+WaitUntilThreadSleeps(
+    _In_ HANDLE Thread,
+    _In_ DWORD ThreadId)
+{
+    static UCHAR Buffer[0x100000];
+    PSYSTEM_PROCESS_INFORMATION Process;
+    PSYSTEM_THREAD_INFORMATION Threads;
+    NTSTATUS Status;
+    ULONG Index;
+
+    while (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
+    {
+        Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, sizeof(Buffer), NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            return FALSE;
+        }
+        for (Process = (PVOID)Buffer; HandleToUlong(Process->UniqueProcessId) != GetCurrentProcessId();
+             Process = (PVOID)((PUCHAR)Process + Process->NextEntryOffset))
+        {
+            if (Process->NextEntryOffset == 0)
+            {
+                ok(FALSE, "The process is not in the list\n");
+                return FALSE;
+            }
+        }
+        Threads = (PSYSTEM_THREAD_INFORMATION)(Process + 1);
+        for (Index = 0; Index < Process->NumberOfThreads; Index++)
+        {
+            if (HandleToUlong(Threads[Index].ClientId.UniqueThread) == ThreadId &&
+                Threads[Index].ThreadState == Waiting && Threads[Index].WaitReason == UserRequest)
+            {
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* A thread that sleeps because its guest halts can be terminated, and the guest does not run once more */
+static
+VOID
+TestTerminateWhileHalted(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0xC6, 0x06, 0x00, 0x20, 0x01,       /* mov byte [2000h], 1 */
+        0xFB,                               /* sti */
+        0xF4,                               /* hlt */
+        0xEB, 0xFD                          /* jmp to the hlt */
+    };
+    static const UCHAR Handler[] =
+    {
+        0xC6, 0x06, 0x01, 0x20, 0x01,       /* mov byte [2001h], 1 */
+        0xE6, 0x80,                         /* out 80h, al */
+        0xCF                                /* iret */
+    };
+    static ULONG Apic[1024];
+    WHV_INTERRUPT_CONTROL Interrupt = { 0 };
+    RUNNER Runner = { 0 };
+    DWORD ThreadId, Result = 0;
+    UINT32 Written = 0;
+    HANDLE Thread;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Code, sizeof(Code));
+    CopyMemory(Guest.Memory + 0x3000, Handler, sizeof(Handler));
+    *(USHORT *)(Guest.Memory + 0x40 * 4) = 0x3000;
+    *(USHORT *)(Guest.Memory + 0x40 * 4 + 2) = 0;
+
+    ok_hr(WHvGetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic), &Written), S_OK);
+    Apic[0xF0 / 4] |= 0x100;
+    ok_hr(WHvSetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic)), S_OK);
+
+    Runner.Guest = &Guest;
+    Thread = CreateThread(NULL, 0, RunUntilExit, &Runner, 0, &ThreadId);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread == NULL)
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    while (*(volatile UCHAR *)(Guest.Memory + 0x2000) == 0)
+        YieldProcessor();
+    ok(WaitUntilThreadSleeps(Thread, ThreadId), "The run ended with exit reason 0x%x\n", Runner.Exit.ExitReason);
+
+    ok(TerminateThread(Thread, 0x55), "TerminateThread failed with %lu\n", GetLastError());
+
+    /* Ends the halt if the thread still sleeps in it */
+    Interrupt.Type = WHvX64InterruptTypeFixed;
+    Interrupt.DestinationMode = WHvX64InterruptDestinationModePhysical;
+    Interrupt.TriggerMode = WHvX64InterruptTriggerModeEdge;
+    Interrupt.Destination = 0;
+    Interrupt.Vector = 0x40;
+    ok_hr(WHvRequestInterrupt(Guest.Partition, &Interrupt, sizeof(Interrupt)), S_OK);
+
+    ok_int(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    ok(GetExitCodeThread(Thread, &Result), "GetExitCodeThread failed with %lu\n", GetLastError());
+    ok_int(Result, 0x55);
+    ok_int(Guest.Memory[0x2001], 0);
+    CloseHandle(Thread);
+
+    DeleteGuest(&Guest);
+}
+
 /* The guest writes EFER: the bits it may set are kept, and a reserved one raises #GP */
 static
 VOID
@@ -641,6 +778,318 @@ TestCpuidStates(VOID)
                States);
         }
     }
+    DeleteGuest(&Guest);
+}
+
+/* The one processor of this guest shares its caches with nobody, whatever the processor below it does */
+static
+VOID
+TestCpuidTopology(VOID)
+{
+    static const UINT32 CacheLeaves[] = { 4, 0x8000001D };
+    WHV_CPUID_OUTPUT Features, Output, Topology;
+    UINT32 Entry, Index;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    for (Entry = 0; Entry < RTL_NUMBER_OF(CacheLeaves); Entry++)
+    {
+        for (Index = 0; Index < 4; Index++)
+        {
+            ZeroMemory(&Output, sizeof(Output));
+            ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, CacheLeaves[Entry], Index, &Output), S_OK);
+            ok(((Output.Eax >> 14) & 0xFFF) == 0,
+               "Leaf 0x%x, cache %u: shared by %u processors\n",
+               CacheLeaves[Entry],
+               Index,
+               ((Output.Eax >> 14) & 0xFFF) + 1);
+        }
+    }
+
+    ZeroMemory(&Features, sizeof(Features));
+    ZeroMemory(&Topology, sizeof(Topology));
+    ZeroMemory(&Output, sizeof(Output));
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x80000001, 0, &Features), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0xB, 1, &Topology), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x8000001E, 0, &Output), S_OK);
+    ok_hex(Output.Eax, (Features.Ecx & HV_TEST_CPUID_TOPOLOGY) ? Topology.Edx : 0);
+
+    ZeroMemory(&Output, sizeof(Output));
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x8000000A, 0, &Output), S_OK);
+    ok((Features.Ecx & HV_TEST_CPUID_SVM) != 0 || (Output.Eax | Output.Ebx | Output.Ecx | Output.Edx) == 0,
+       "SVM is not offered, but described: 0x%08x 0x%08x 0x%08x 0x%08x\n",
+       Output.Eax,
+       Output.Ebx,
+       Output.Ecx,
+       Output.Edx);
+    DeleteGuest(&Guest);
+}
+
+/* Any thread may ask for the CPUID values of a virtual processor, whether it runs or not */
+static
+VOID
+TestCpuidWhileRunning(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0x0F, 0x20, 0xE0,                   /* mov eax, cr4 */
+        0x66, 0x0D, 0x00, 0x00, 0x04, 0x00, /* or eax, 40000h */
+        0x0F, 0x22, 0xE0,                   /* mov cr4, eax */
+        0x66, 0xB8, 0x01, 0x00, 0x00, 0x00, /* mov eax, 1 */
+        0x0F, 0xA2,                         /* cpuid */
+        0xC6, 0x06, 0x00, 0x20, 0x01,       /* mov byte [2000h], 1 */
+        0x80, 0x3E, 0x01, 0x20, 0x00,       /* cmp byte [2001h], 0 */
+        0x74, 0xF9,                         /* je to the cmp */
+        0x0F, 0x20, 0xE0,                   /* mov eax, cr4 */
+        0x66, 0x25, 0xFF, 0xFF, 0xFB, 0xFF, /* and eax, FFFBFFFFh */
+        0x0F, 0x22, 0xE0,                   /* mov cr4, eax */
+        0xE6, 0x80,                         /* out 80h, al */
+        0xF4                                /* hlt */
+    };
+    static const UINT32 Leaves[] = { 0, 1, 4, 7, 0xA, 0xB, 0xD, 0x12, 0x40000000, 0x80000000, 0x80000001, 0x80000008 };
+    WHV_CPUID_OUTPUT Before[RTL_NUMBER_OF(Leaves)], Output;
+    RUNNER Runner = { 0 };
+    HANDLE Thread;
+    GUEST Guest;
+    UINT64 Cr4;
+    ULONG Index;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Leaves); Index++)
+        ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, Leaves[Index], 0, &Before[Index]), S_OK);
+    if ((Before[1].Ecx & HV_TEST_CPUID_XSAVE) == 0)
+    {
+        skip("The processor has no XSAVE\n");
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    /* One bit tells what the guest has in CR4 */
+    ok((Before[1].Ecx & HV_TEST_CPUID_OSXSAVE) == 0, "Ecx = 0x%08x\n", Before[1].Ecx);
+    Cr4 = GetRegister(&Guest, WHvX64RegisterCr4);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, Cr4 | HV_TEST_CR4_OSXSAVE), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx | HV_TEST_CPUID_OSXSAVE);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, Cr4), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx);
+
+    LoadCode(&Guest, Code, sizeof(Code));
+    Runner.Guest = &Guest;
+    Thread = CreateThread(NULL, 0, RunUntilExit, &Runner, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread == NULL)
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    while (*(volatile UCHAR *)(Guest.Memory + 0x2000) == 0 && WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
+        YieldProcessor();
+    ok_int(Guest.Memory[0x2000], 1);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Leaves); Index++)
+    {
+        ZeroMemory(&Output, sizeof(Output));
+        ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, Leaves[Index], 0, &Output), S_OK);
+        if (Leaves[Index] == 1)
+            Before[Index].Ecx |= HV_TEST_CPUID_OSXSAVE;
+        ok(memcmp(&Output, &Before[Index], sizeof(Output)) == 0,
+           "Leaf 0x%x: 0x%08x 0x%08x 0x%08x 0x%08x instead of 0x%08x 0x%08x 0x%08x 0x%08x\n",
+           Leaves[Index],
+           Output.Eax, Output.Ebx, Output.Ecx, Output.Edx,
+           Before[Index].Eax, Before[Index].Ebx, Before[Index].Ecx, Before[Index].Edx);
+    }
+
+    *(volatile UCHAR *)(Guest.Memory + 0x2001) = 1;
+    ok_int(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    CloseHandle(Thread);
+    ok_int(Runner.Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx & ~HV_TEST_CPUID_OSXSAVE);
+
+    DeleteGuest(&Guest);
+}
+
+/* Offset of a component in the packed state, behind the components that are stored before it (Intel SDM volume 1, 13.4.3) */
+static
+ULONG
+PackedOffset(
+    _In_ UINT64 Components,
+    _In_ ULONG Component)
+{
+    ULONG Offset = sizeof(XSAVE_AREA), Index;
+    int Regs[4];
+
+    for (Index = 2; Index <= Component; Index++)
+    {
+        if ((Components & (1ULL << Index)) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Index);
+        if (Regs[2] & 2)
+            Offset = (Offset + 63) & ~63;
+        if (Index != Component)
+            Offset += Regs[0];
+    }
+    return Offset;
+}
+
+/* The state of a processor goes in and out in the packed form that XSAVEC stores */
+static
+VOID
+TestExtendedState(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0x31, 0xC9,                                             /* xor ecx, ecx */
+        0x31, 0xD2,                                             /* xor edx, edx */
+        0xB8, 0x07, 0x00, 0x00, 0x00,                           /* mov eax, 7 */
+        0x0F, 0x01, 0xD1,                                       /* xsetbv */
+        0xC5, 0xFE, 0x7F, 0x0C, 0x25, 0x00, 0x20, 0x00, 0x00,   /* vmovdqu [2000h], ymm1 */
+        0xC5, 0xFE, 0x6F, 0x14, 0x25, 0x00, 0x21, 0x00, 0x00,   /* vmovdqu ymm2, [2100h] */
+        0xE6, 0x80                                              /* out 80h, al */
+    };
+    /* The upper halves of the YMM registers, the mask registers, both parts of the ZMM registers, and PKRU */
+    static const ULONG Plain[] = { 2, 5, 6, 7, 9 };
+    static DECLSPEC_ALIGN(64) UCHAR State[0x4000], Again[0x4000];
+    PXSAVE_AREA Area = (PXSAVE_AREA)State, Second = (PXSAVE_AREA)Again;
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    UINT32 Needed = 0, Written = 0;
+    ULONG Index, Byte, Offset, Last;
+    UINT64 States;
+    GUEST Guest;
+    int Regs[4];
+
+    States = GetEnabledXStateFeatures();
+    if ((States & 4) == 0)
+    {
+        skip("The YMM registers are not there or not enabled\n");
+        return;
+    }
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, 64, &Needed),
+          WHV_E_INSUFFICIENT_BUFFER);
+    ok(Needed >= sizeof(XSAVE_AREA) && Needed <= sizeof(State), "Needed = %u\n", Needed);
+    FillMemory(State, sizeof(State), 0xCC);
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, sizeof(State), &Written),
+          S_OK);
+    ok_int(Written, Needed);
+    ok(Written < sizeof(State) && State[Written] == 0xCC, "The state is longer than %u\n", Written);
+    ok((Area->Header.CompactionMask >> 63) == 1, "CompactionMask = 0x%I64x\n", Area->Header.CompactionMask);
+    ok((Area->Header.CompactionMask & States) == States, "CompactionMask = 0x%I64x, states 0x%I64x\n",
+       Area->Header.CompactionMask, States);
+    ok((Area->Header.Mask & ~Area->Header.CompactionMask) == 0, "Mask = 0x%I64x\n", Area->Header.Mask);
+    ok_int(Area->LegacyState.ControlWord, 0x37F);
+    ok_int(Area->LegacyState.MxCsr, 0x1F80);
+    if ((Area->Header.CompactionMask >> 63) == 0)
+        Area->Header.CompactionMask = States | (1ULL << 63);
+
+    Last = 1;
+    for (Index = 2; Index < 63; Index++)
+    {
+        if (Area->Header.CompactionMask & (1ULL << Index))
+            Last = Index;
+    }
+    __cpuidex(Regs, 0xD, Last);
+    ok_int(Written, PackedOffset(Area->Header.CompactionMask, Last) + Regs[0]);
+
+    /* Every register gets a value of its own */
+    Area->Header.Mask = 3;
+    for (Byte = 0; Byte < sizeof(Area->LegacyState.XmmRegisters); Byte++)
+        ((PUCHAR)Area->LegacyState.XmmRegisters)[Byte] = (UCHAR)(Byte * 7 + 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(Plain); Index++)
+    {
+        if ((States & (1ULL << Plain[Index])) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Plain[Index]);
+        Offset = PackedOffset(Area->Header.CompactionMask, Plain[Index]);
+        Area->Header.Mask |= 1ULL << Plain[Index];
+        ZeroMemory(State + Offset, Regs[0]);
+        for (Byte = 0; Byte < (ULONG)(Plain[Index] == 9 ? 4 : Regs[0]); Byte++)
+            State[Offset + Byte] = (UCHAR)(Byte * 5 + Plain[Index]);
+    }
+    ok_hr(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Written), S_OK);
+
+    ZeroMemory(Again, sizeof(Again));
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    ok_int(Written, Needed);
+    ok((Second->Header.Mask & Area->Header.Mask) == Area->Header.Mask, "Mask = 0x%I64x, set 0x%I64x\n",
+       Second->Header.Mask, Area->Header.Mask);
+
+    /* The guest stores YMM1 and loads YMM2 */
+    LoadCode(&Guest, Code, sizeof(Code));
+    EnterLongMode(&Guest);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, GetRegister(&Guest, WHvX64RegisterCr4) | 0x40600), S_OK);
+    for (Byte = 0; Byte < 32; Byte++)
+        Guest.Memory[0x2100 + Byte] = (UCHAR)(0xE0 - Byte);
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ok(memcmp(Guest.Memory + 0x2000, &Area->LegacyState.XmmRegisters[1], 16) == 0, "The guest has another XMM1\n");
+    ok(memcmp(Guest.Memory + 0x2010, State + sizeof(XSAVE_AREA) + 16, 16) == 0, "The guest has another upper half of YMM1\n");
+
+    ZeroMemory(Again, sizeof(Again));
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    ok((Second->Header.CompactionMask >> 63) == 1, "CompactionMask = 0x%I64x\n", Second->Header.CompactionMask);
+    CopyMemory(&Area->LegacyState.XmmRegisters[2], Guest.Memory + 0x2100, 16);
+    CopyMemory(State + sizeof(XSAVE_AREA) + 32, Guest.Memory + 0x2110, 16);
+    /* A 256-bit load clears the rest of the register */
+    if (States & 0x40)
+        ZeroMemory(State + PackedOffset(Area->Header.CompactionMask, 6) + 2 * 32, 32);
+    ok(memcmp(Area->LegacyState.XmmRegisters, Second->LegacyState.XmmRegisters, sizeof(Area->LegacyState.XmmRegisters)) == 0,
+       "The XMM registers are different\n");
+    for (Index = 0; Index < RTL_NUMBER_OF(Plain); Index++)
+    {
+        if ((States & (1ULL << Plain[Index])) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Plain[Index]);
+        Offset = PackedOffset(Area->Header.CompactionMask, Plain[Index]);
+        ok(memcmp(State + Offset, Again + Offset, Regs[0]) == 0, "Component %lu at %lu is different\n", Plain[Index], Offset);
+    }
+
+    /* A component that is absent has its initial state */
+    Area->Header.Mask &= ~4ULL;
+    ok_hr(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed), S_OK);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterRip, CODE_ADDRESS), S_OK);
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ZeroMemory(Again, 16);
+    ok(memcmp(Guest.Memory + 0x2010, Again, 16) == 0, "The guest has an upper half of YMM1\n");
+
+    /* States that do not hold together are refused and change nothing */
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    CopyMemory(State, Again, sizeof(State));
+    FillMemory(Area->LegacyState.XmmRegisters, 16, 0x5A);
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed - 1)),
+       "A state that is cut off was taken\n");
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, 512)),
+       "A state without its header was taken\n");
+    Area->Header.CompactionMask &= ~4ULL;
+    Area->Header.Mask |= 4;
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed)),
+       "A component without a place was taken\n");
+    Area->Header.CompactionMask |= 4 | (1ULL << 62);
+    Area->Header.Mask |= 1ULL << 62;
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed)),
+       "A component that does not exist was taken\n");
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, sizeof(State), &Written),
+          S_OK);
+    ok(memcmp(State, Again, Needed) == 0, "The state changed\n");
+
     DeleteGuest(&Guest);
 }
 
@@ -927,10 +1376,14 @@ START_TEST(RunVirtualProcessor)
     TestMemoryAndCpuid();
     TestInterrupt();
     TestInterruptFromAnotherThread();
+    TestTerminateWhileHalted();
     TestEferWrites();
     TestLongMode();
     TestEferInLongMode();
     TestCpuidStates();
+    TestCpuidTopology();
+    TestCpuidWhileRunning();
+    TestExtendedState();
     TestUnmap();
     TestLocalApicRegisters();
     TestSyscallMsrs();

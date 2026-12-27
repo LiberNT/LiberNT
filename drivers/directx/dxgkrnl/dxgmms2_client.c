@@ -7,6 +7,7 @@
 #include "dxgkrnl_private.h"
 #include "handles.h"
 #include "dxgmms2_client.h"
+#include "../dxgmms2/preemption_interface.h"
 
 #define DXGKP_MMS2_CANARY 0x324D4D5343414E59ULL
 
@@ -198,6 +199,25 @@ NTSTATUS DxgkpMms2QueryContextStreamInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Ad
         return STATUS_REVISION_MISMATCH;
     *ContextStreamInterface = Buffer.Interface;
     return STATUS_SUCCESS;
+}
+
+PDXGMMS2_BEGIN_PREEMPTION
+DxgkpMms2QueryPreemption(_In_ DXGMMS2_ADAPTER_HANDLE Adapter)
+{
+    DXGMMS2_PRIORITY_INTERFACE Interface = {0};
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (!Adapter || !DxgkpMms2AcquireProviderCall())
+        return NULL;
+    Interface.Scheduler.Size = sizeof(Interface);
+    Interface.Scheduler.Version = DXGMMS2_SCHEDULER_VERSION_1;
+    Status = DxgkpMms2Provider.QuerySchedulerInterface(Adapter, &Interface.Scheduler);
+    DxgkpMms2ReleaseProviderCall();
+    if (!NT_SUCCESS(Status) || Interface.Scheduler.Size != sizeof(Interface) ||
+        Interface.Scheduler.Version != DXGMMS2_SCHEDULER_VERSION_1)
+        return NULL;
+    return Interface.BeginPreemption;
 }
 
 NTSTATUS DxgkpMms2QuerySchedulerInterface(_In_ DXGMMS2_ADAPTER_HANDLE Mms2Adapter, _Out_ DXGMMS2_SCHEDULER_INTERFACE_V1 *SchedulerInterface)

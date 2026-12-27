@@ -83,25 +83,68 @@ StuffStdHandle(IN HANDLE ProcessHandle,
                          &NumberOfBytesWritten);
 }
 
+/* The start of the 64-bit PEB and RTL_USER_PROCESS_PARAMETERS, laid out as winternl.h and the x64 public symbols give them */
+typedef struct _BASEP_NATIVE_PEB64
+{
+    UCHAR Flags[4];
+    UCHAR Padding0[4];
+    ULONG64 Mutant;
+    ULONG64 ImageBaseAddress;
+    ULONG64 Ldr;
+    ULONG64 ProcessParameters;
+} BASEP_NATIVE_PEB64;
+
+typedef struct _BASEP_NATIVE_PARAMETERS64
+{
+    ULONG MaximumLength;
+    ULONG Length;
+    ULONG Flags;
+    ULONG DebugFlags;
+    ULONG64 ConsoleHandle;
+    ULONG ConsoleFlags;
+    ULONG Padding0;
+    ULONG64 StandardInput;
+    ULONG64 StandardOutput;
+    ULONG64 StandardError;
+} BASEP_NATIVE_PARAMETERS64;
+
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters) == 0x20);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle) == 0x10);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput) == 0x20);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput) == 0x28);
+C_ASSERT(FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError) == 0x30);
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(PEB, ProcessParameters) == FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError) == FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(PEB, ProcessParameters) == FIELD_OFFSET(PEB32, ProcessParameters));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, ConsoleHandle));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG) || FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError) == FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
+
 static
 VOID
 BasepWriteChildHandle(IN HANDLE ProcessHandle,
                       IN HANDLE TargetHandle,
-                      IN PRTL_USER_PROCESS_PARAMETERS RemoteParameters,
+                      IN ULONG64 RemoteParameters,
                       IN ULONG_PTR RemoteParameters32,
-                      IN ULONG Offset,
+                      IN ULONG Offset64,
                       IN ULONG Offset32)
 {
-    ULONG TargetHandle32;
+    ULONG64 TargetHandle64 = (ULONG64)(LONG_PTR)TargetHandle;
+    ULONG TargetHandle32 = HandleToUlong(TargetHandle);
 
-    NtWriteVirtualMemory(ProcessHandle,
-                         (PUCHAR)RemoteParameters + Offset,
-                         &TargetHandle,
-                         sizeof(TargetHandle),
-                         NULL);
+    ASSERT(RemoteParameters != 0);
+    ASSERT(Offset64 >= Offset32);
+
+    if (BasepNativePointerSize() == sizeof(ULONG64))
+        BasepWriteNativeMemory(ProcessHandle, RemoteParameters + Offset64, &TargetHandle64, sizeof(TargetHandle64));
+    else
+        BasepWriteNativeMemory(ProcessHandle, RemoteParameters + Offset32, &TargetHandle32, sizeof(TargetHandle32));
     if (RemoteParameters32)
     {
-        TargetHandle32 = HandleToUlong(TargetHandle);
         NtWriteVirtualMemory(ProcessHandle,
                              (PVOID)(RemoteParameters32 + Offset32),
                              &TargetHandle32,
@@ -114,9 +157,9 @@ static
 VOID
 BasepStuffChildHandle(IN HANDLE ProcessHandle,
                       IN HANDLE SourceHandle,
-                      IN PRTL_USER_PROCESS_PARAMETERS RemoteParameters,
+                      IN ULONG64 RemoteParameters,
                       IN ULONG_PTR RemoteParameters32,
-                      IN ULONG Offset,
+                      IN ULONG Offset64,
                       IN ULONG Offset32)
 {
     HANDLE TargetHandle = NULL;
@@ -132,29 +175,48 @@ BasepStuffChildHandle(IN HANDLE ProcessHandle,
         TargetHandle = NULL;
     }
 
-    BasepWriteChildHandle(ProcessHandle, TargetHandle, RemoteParameters, RemoteParameters32, Offset, Offset32);
+    BasepWriteChildHandle(ProcessHandle, TargetHandle, RemoteParameters, RemoteParameters32, Offset64, Offset32);
 }
 
 static
 VOID
 BasepInheritConsole(IN HANDLE ProcessHandle,
-                    IN PPEB RemotePeb,
+                    IN ULONG64 RemotePeb,
                     IN ULONG_PTR RemotePeb32,
                     IN HANDLE ConsoleHandle,
                     IN BOOLEAN DuplicateStdHandles,
                     IN ULONG SubSystemType)
 {
     PRTL_USER_PROCESS_PARAMETERS Parent = NtCurrentPeb()->ProcessParameters;
-    PRTL_USER_PROCESS_PARAMETERS RemoteParameters;
+    ULONG64 RemoteParameters = 0;
     ULONG RemoteParameters32 = 0;
+    ULONG NativePointerSize;
+    NTSTATUS Status;
 
     if ((LONG_PTR)ConsoleHandle <= 0 && !DuplicateStdHandles) return;
 
-    if (!NT_SUCCESS(NtReadVirtualMemory(ProcessHandle,
-                                        &RemotePeb->ProcessParameters,
-                                        &RemoteParameters,
-                                        sizeof(RemoteParameters),
-                                        NULL)))
+    ASSERT(RemotePeb != 0);
+    NativePointerSize = BasepNativePointerSize();
+    ASSERT(NativePointerSize == sizeof(ULONG64) || NativePointerSize == sizeof(ULONG));
+    ASSERT(NativePointerSize >= sizeof(PVOID));
+
+    if (NativePointerSize == sizeof(ULONG64))
+    {
+        Status = BasepReadNativeMemory(ProcessHandle,
+                                       RemotePeb + FIELD_OFFSET(BASEP_NATIVE_PEB64, ProcessParameters),
+                                       &RemoteParameters,
+                                       sizeof(RemoteParameters));
+    }
+    else
+    {
+        Status = BasepReadNativeMemory(ProcessHandle,
+                                       RemotePeb + FIELD_OFFSET(PEB32, ProcessParameters),
+                                       &RemoteParameters32,
+                                       sizeof(RemoteParameters32));
+        RemoteParameters = RemoteParameters32;
+        RemoteParameters32 = 0;
+    }
+    if (!NT_SUCCESS(Status) || !RemoteParameters)
     {
         return;
     }
@@ -171,39 +233,39 @@ BasepInheritConsole(IN HANDLE ProcessHandle,
     if ((LONG_PTR)ConsoleHandle > 0)
     {
         BasepStuffChildHandle(ProcessHandle, ConsoleHandle, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, ConsoleHandle),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, ConsoleHandle),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, ConsoleHandle));
     }
     if (!DuplicateStdHandles) return;
     if (SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI)
     {
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
         BasepWriteChildHandle(ProcessHandle, NULL, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
         return;
     }
     if (Parent->StandardInput)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardInput, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardInput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardInput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardInput));
     }
     if (Parent->StandardOutput)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardOutput, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardOutput),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardOutput),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardOutput));
     }
     if (Parent->StandardError)
     {
         BasepStuffChildHandle(ProcessHandle, Parent->StandardError, RemoteParameters, RemoteParameters32,
-                              FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS, StandardError),
+                              FIELD_OFFSET(BASEP_NATIVE_PARAMETERS64, StandardError),
                               FIELD_OFFSET(WOW64_USER_PROCESS_PARAMETERS, StandardError));
     }
 }
@@ -3289,7 +3351,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         DuplicateStdHandles = FALSE;
     }
     BasepInheritConsole(ProcessHandle,
-                        (PPEB)(ULONG_PTR)CreateInfo.SuccessState.PebAddressNative,
+                        CreateInfo.SuccessState.PebAddressNative,
                         (ULONG_PTR)CreateInfo.SuccessState.PebAddressWow64,
                         ChildConsoleHandle,
                         DuplicateStdHandles,
@@ -5365,7 +5427,7 @@ StartScan:
     if (Result &&
         !((dwCreationFlags | NoWindow) & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | CREATE_NO_WINDOW)))
     {
-        BasepInheritConsole(ProcessHandle, RemotePeb, 0, Peb->ProcessParameters->ConsoleHandle, FALSE,
+        BasepInheritConsole(ProcessHandle, (ULONG_PTR)RemotePeb, 0, Peb->ProcessParameters->ConsoleHandle, FALSE,
                             ImageInformation.SubSystemType);
     }
     if (!Result)

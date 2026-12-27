@@ -594,6 +594,9 @@ AtaPdoGetDumpInterface(
     PATAPORT_PORT_DATA PortData = DevExt->Device.PortData;
     PATA_DUMP_CONTEXT Dump;
 
+    if (Irp->RequestorMode != KernelMode)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
     if ((Interface == NULL) ||
         (IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Interface)) ||
         (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Interface)))

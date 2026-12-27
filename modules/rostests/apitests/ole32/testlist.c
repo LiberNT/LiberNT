@@ -14,6 +14,7 @@ extern void func_CategoryDescription(void);
 extern void func_ClassLoadError(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
+extern void func_ElevationMoniker(void);
 extern void func_BitmapMarshal(void);
 extern void func_GlobalInterfaceTable(void);
 extern void func_HandleMarshal(void);
@@ -22,6 +23,7 @@ extern void func_NdrStubCall3(void);
 extern void func_ProxyExports(void);
 extern void func_ProxyThunks(void);
 extern void func_ServerEndpoint(void);
+extern void func_ServerSecurity(void);
 extern void func_ServiceActivation(void);
 extern void func_MtaCallTeardown(void);
 extern void func_ObjectCollectionMta(void);
@@ -39,6 +41,7 @@ const struct test winetest_testlist[] =
     { "ClassLoadError", func_ClassLoadError },
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "ElevationMoniker", func_ElevationMoniker },
     { "MtaCallTeardown", func_MtaCallTeardown },
     { "ObjectCollectionMta", func_ObjectCollectionMta },
     { "BitmapMarshal", func_BitmapMarshal },
@@ -49,6 +52,7 @@ const struct test winetest_testlist[] =
     { "ProxyExports", func_ProxyExports },
     { "ProxyThunks", func_ProxyThunks },
     { "ServerEndpoint", func_ServerEndpoint },
+    { "ServerSecurity", func_ServerSecurity },
     { "ServiceActivation", func_ServiceActivation },
     { 0, 0 }
 };

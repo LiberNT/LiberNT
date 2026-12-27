@@ -80,6 +80,7 @@
 @ stdcall HalpRegisterPciRouteQuery(ptr)
 @ stdcall HalpSetPciRoutingMap(ptr long)
 @ stdcall HalpRecordPciMaxGsi(ptr)
+@ stdcall HalpSetAcpiInterruptShape(long long long)
 @ stdcall -arch=i386,win64 HalpKdReadPciConfig(long long ptr long long)
 @ stdcall -arch=win64 HalpGetInterruptTargetInformation(ptr)
 @ stdcall HalpGetMessageRoutingInfo(ptr)

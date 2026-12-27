@@ -2,6 +2,7 @@
 spec2def(xinput1_3.dll xinput1_3.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    hidpad.c
     main.c
     ${CMAKE_CURRENT_BINARY_DIR}/xinput1_3.def)
 

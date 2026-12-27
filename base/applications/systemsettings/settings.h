@@ -83,6 +83,7 @@ enum class PageId
     Time,
     DateTime,
     Language,
+    LanguageOptions,
     Gaming,
     Controller,
     Accessibility,
@@ -474,6 +475,14 @@ void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
+struct InstalledAppsWatch
+{
+    std::vector<HANDLE> Events;
+    std::vector<HKEY> Keys;
+
+    void Reset(bool active);
+};
+
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);
@@ -486,6 +495,8 @@ void BuildUser(PageBuilder &page);
 void BuildTime(PageBuilder &page);
 void BuildDateTime(PageBuilder &page);
 void BuildLanguage(PageBuilder &page);
+void BuildLanguageOptions(PageBuilder &page);
+void BuildInputLanguages(PageBuilder &page);
 void BuildGaming(PageBuilder &page);
 void BuildController(PageBuilder &page);
 void BuildAccessibility(PageBuilder &page);

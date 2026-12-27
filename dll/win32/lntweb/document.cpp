@@ -105,6 +105,18 @@ MimeDisplayName(PCWSTR ContentType)
     return WideToUtf8(Name);
 }
 
+static PCWSTR
+ResourceIdentifier(const std::wstring &Value)
+{
+    if (!Value.empty() && Value.find_first_not_of(L"0123456789") == std::wstring::npos)
+    {
+        unsigned long Id = wcstoul(Value.c_str(), nullptr, 10);
+        if (Id <= std::numeric_limits<WORD>::max())
+            return MAKEINTRESOURCEW(Id);
+    }
+    return Value.c_str();
+}
+
 static BOOL
 FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
 {
@@ -131,7 +143,8 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
     Library = LoadLibraryExW(Module.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!Library)
         return FALSE;
-    Resource = FindResourceW(Library, Name.c_str(), Type.empty() ? MAKEINTRESOURCEW(23) : Type.c_str());
+    PCWSTR ResourceType = Type.empty() ? RT_HTML : ResourceIdentifier(Type);
+    Resource = FindResourceW(Library, ResourceIdentifier(Name), ResourceType);
     Loaded = Resource ? LoadResource(Library, Resource) : nullptr;
     Bytes = Loaded ? LockResource(Loaded) : nullptr;
     Size = Resource ? SizeofResource(Library, Resource) : 0;
@@ -1246,6 +1259,8 @@ STDMETHODIMP
 ScriptObject::InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                        IServiceProvider *Caller)
 {
+    if (m_Owner->RefusesCaller(Caller))
+        return PermissionDenied(Exception);
     if (std::find(m_PluginIds.begin(), m_PluginIds.end(), Id) != m_PluginIds.end())
     {
         PluginHost *Plugin = m_Owner->FindPlugin(m_Handle);
@@ -3653,17 +3668,15 @@ Document::OtherOrigin(Document *Other)
 }
 
 /* A window of another origin gives only these members, as Windows 11 does */
-bool
-Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
+Document *
+Document::PartOwner(IDispatch *Target, bool &OfLocation)
 {
-    static const char * const Allowed[] = { "window", "self", "location", "close", "closed", "focus", "blur", "frames",
-                                            "length", "top", "parent", "opener", "postMessage" };
     IHTMLWindow2 *AsWindow = nullptr;
     IHTMLLocation *Location = nullptr;
     BridgeImplIHTMLWindow2 *Source = nullptr;
     Document *Owner = nullptr;
-    bool OfLocation = false;
 
+    OfLocation = false;
     if (SUCCEEDED(Target->QueryInterface(IID_LntWebWindow, (void **)&AsWindow)) && AsWindow)
         Owner = static_cast<Window *>(AsWindow)->Owner();
     else if (SUCCEEDED(Target->QueryInterface(IID_LntWebLocation, (void **)&Location)) && Location &&
@@ -3676,6 +3689,17 @@ Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
         AsWindow->Release();
     if (Location)
         Location->Release();
+    return Owner;
+}
+
+bool
+Document::CrossOriginRefused(IDispatch *Target, const ExternalCall &Call)
+{
+    static const char * const Allowed[] = { "window", "self", "location", "close", "closed", "focus", "blur", "frames",
+                                            "length", "top", "parent", "opener", "postMessage" };
+    bool OfLocation;
+    Document *Owner = PartOwner(Target, OfLocation);
+
     if (!Owner || Owner == this || !OtherOrigin(Owner))
         return false;
     if (OfLocation)
@@ -3746,6 +3770,7 @@ Document::External(ExternalCall &Call)
     IUnknown *Object = nullptr;
     IDispatch *Target = nullptr;
     DISPID Id = DISPID_UNKNOWN;
+    bool Refused = false;
     HRESULT hr;
 
     AddRef();
@@ -3943,7 +3968,8 @@ Document::External(ExternalCall &Call)
             DWORD Ensure = 0;
 
             /* a put on a window, a document or a node of another document may make a new member of it, as a page may in IE */
-            if (Call.Operation == ExternalOperation::Put && IsPagePart(Target))
+            Refused = Call.Operation == ExternalOperation::Put && CrossOriginRefused(Target, Call);
+            if (Call.Operation == ExternalOperation::Put && !Refused && IsPagePart(Target))
                 Ensure = fdexNameEnsure;
             hr = Text ? Ex->GetDispID(Text, fdexNameCaseSensitive | Ensure, &Id) : E_OUTOFMEMORY;
             SysFreeString(Text);
@@ -3952,9 +3978,7 @@ Document::External(ExternalCall &Call)
         else
             hr = Target->GetIDsOfNames(IID_NULL, Names, 1, LOCALE_USER_DEFAULT, &Id);
     }
-    bool Refused;
-
-    Refused = SUCCEEDED(hr) && CrossOriginRefused(Target, Call);
+    Refused = Refused || (SUCCEEDED(hr) && CrossOriginRefused(Target, Call));
     if (Call.Operation == ExternalOperation::Describe && Call.Name.empty())
     {
         /* a window, a document or a node is never called */
@@ -3971,7 +3995,7 @@ Document::External(ExternalCall &Call)
         Trace("external describe " + Call.Name + " -> " + NumberLiteral(Call.Result.Number));
         goto Done;
     }
-    if (FAILED(hr))
+    if (FAILED(hr) && !Refused)
     {
         Trace("external." + Call.Name + ": unknown name");
         Call.Result.Text = "Object doesn't support property or method '" + Call.Name + "'";
@@ -3985,10 +4009,17 @@ Document::External(ExternalCall &Call)
         Call.Result.Text = "Permission denied";
         Call.Result.Number = static_cast<double>(static_cast<int>(0x800A0046u));
     }
-    else if (Call.Operation == ExternalOperation::CallThis || Call.Operation == ExternalOperation::CallEx)
-        InvokeThis(Target, Id, Call);
     else
-        InvokeMember(Target, Id, Call);
+    {
+        bool OfLocation;
+        Document *Owner = PartOwner(Target, OfLocation);
+        ForeignCall Scope(Owner && Owner != this && OtherOrigin(Owner) ? Owner : nullptr);
+
+        if (Call.Operation == ExternalOperation::CallThis || Call.Operation == ExternalOperation::CallEx)
+            InvokeThis(Target, Id, Call);
+        else
+            InvokeMember(Target, Id, Call);
+    }
 
 Done:
     if (Target)
@@ -4181,6 +4212,8 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
         Trace("external." + Call.Name + " (flags " + std::to_string(Flags) + "): " + Text);
         Call.Result.Type = ScriptValue::Kind::Error;
         Call.Result.Text = Exception.bstrDescription ? WideToUtf8(Exception.bstrDescription) : Text;
+        if (hr == DISP_E_EXCEPTION && Exception.scode == (SCODE)0x800A0046)
+            Call.Result.Number = static_cast<double>(Exception.scode);
     }
     SysFreeString(Exception.bstrSource);
     SysFreeString(Exception.bstrDescription);
