@@ -62,6 +62,7 @@ option(HOST_TEST_USBEHCI "Build native EHCI register layout tests" ON)
 option(HOST_TEST_GPIO "Build native GPIO controller tests" ON)
 option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
+option(HOST_TEST_I2CHID "Build native Serial IO I2C to Resource Hub to I2C-HID chain tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43455 Wi-Fi miniport tests" ON)
 option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
@@ -258,6 +259,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SPB)
     add_subdirectory(spb)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_I2CHID)
+    add_subdirectory(i2chid)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
