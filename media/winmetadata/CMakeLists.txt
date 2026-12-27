@@ -1,5 +1,6 @@
 
 get_property(WINMD_SOURCES GLOBAL PROPERTY WINMD_SOURCES)
+list(APPEND WINMD_SOURCES ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windows.applicationmodel.resources.core.idl)
 set(WINMD_CONTRACTS ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windowscontracts.idl)
 
 set(WINMD_GROUPS "")
