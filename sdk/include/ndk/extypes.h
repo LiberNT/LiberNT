@@ -551,17 +551,6 @@ NTSTATUS
 #else
 
 //
-// Handle Enumeration Callback
-//
-struct _HANDLE_TABLE_ENTRY;
-typedef BOOLEAN
-(NTAPI *PEX_ENUM_HANDLE_CALLBACK)(
-    _In_ struct _HANDLE_TABLE_ENTRY *HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_ PVOID Context
-);
-
-//
 // Executive Work Queue Structures
 //
 typedef struct _EX_QUEUE_WORKER_INFO
@@ -804,38 +793,7 @@ typedef struct _HANDLE_TRACE_DEBUG_INFO
     HANDLE_TRACE_DB_ENTRY TraceDb[1];
 } HANDLE_TRACE_DEBUG_INFO, *PHANDLE_TRACE_DEBUG_INFO;
 
-typedef struct _HANDLE_TABLE_ENTRY_INFO
-{
-    ULONG AuditMask;
-} HANDLE_TABLE_ENTRY_INFO, *PHANDLE_TABLE_ENTRY_INFO;
-
-typedef struct _HANDLE_TABLE_ENTRY
-{
-    union
-    {
-#ifdef _WIN64
-        volatile LONGLONG VolatileLowValue;
-        LONGLONG LowValue;
-#endif
-        PVOID Object;
-        ULONG_PTR ObAttributes;
-        volatile PHANDLE_TABLE_ENTRY_INFO InfoTable;
-        ULONG_PTR Value;
-    };
-    union
-    {
-        ULONG_PTR HighValue;
-        struct _HANDLE_TABLE_ENTRY *NextFreeHandleEntry;
-        ULONG_PTR LeafHandleValue;
-        ULONG GrantedAccess;
-        struct
-        {
-            USHORT GrantedAccessIndex;
-            USHORT CreatorBackTraceIndex;
-        };
-        LONG NextFreeTableEntry;
-    };
-} HANDLE_TABLE_ENTRY, *PHANDLE_TABLE_ENTRY;
+#include <libernt/handletable.h>
 
 typedef struct DECLSPEC_ALIGN(128) _HANDLE_TABLE_FREE_LIST
 {

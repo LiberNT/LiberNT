@@ -42,7 +42,7 @@ PspLookupCidObject(
         return STATUS_INVALID_CID;
     }
 
-    Found = (PVOID)((ULONG_PTR)Entry->Object & ~OBJ_HANDLE_ATTRIBUTES);
+    Found = ExGetEntryPointer(Entry);
 
     if (Found == NULL || ObGetObjectType(Found) != ObjectType)
     {
@@ -84,9 +84,7 @@ PspInsertCid(
 
     PAGED_CODE();
 
-    RtlZeroMemory(&Entry, sizeof(Entry));
-    Entry.Object = Object;
-    Entry.GrantedAccess = 0;
+    ExInitializeEntry(&Entry, Object, 0, 0);
 
     Handle = ExCreateHandle(PspCidTable, &Entry);
     if (Handle == NULL) return STATUS_INSUFFICIENT_RESOURCES;
