@@ -785,3 +785,79 @@ Done:
     DestroyTestDevice(Device);
     CloseAdapter(Adapter);
 }
+
+/* Fences share pages at the bottom of the GPU address space, so the space above 4 GB stays for drivers that reserve it at fixed addresses. */
+START_TEST(gpuva_fence_low)
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Fences[2];
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT DestroyFence = {0};
+    D3DDDI_RESERVEGPUVIRTUALADDRESS Anywhere = {0};
+    D3DDDI_DESTROYPAGINGQUEUE DestroyQueue = {0};
+    D3DKMT_CREATEPAGINGQUEUE Queue = {0};
+    D3DKMT_FREEGPUVIRTUALADDRESS Free = {0};
+    D3DKMT_HANDLE Adapter, Device;
+    NTSTATUS Status;
+    UINT Index;
+
+    LOADFN(PFND3DKMT_CREATEPAGINGQUEUE, CreateQueue, "D3DKMTCreatePagingQueue");
+    LOADFN(PFND3DKMT_DESTROYPAGINGQUEUE, DeleteQueue, "D3DKMTDestroyPagingQueue");
+    LOADFN(PFND3DKMT_RESERVEGPUVIRTUALADDRESS, ReserveRange, "D3DKMTReserveGpuVirtualAddress");
+    LOADFN(PFND3DKMT_FREEGPUVIRTUALADDRESS, FreeMap, "D3DKMTFreeGpuVirtualAddress");
+    LOADFN(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2, CreateFence, "D3DKMTCreateSynchronizationObject2");
+    LOADFN(PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT, DeleteFence, "D3DKMTDestroySynchronizationObject");
+
+    memset(Fences, 0, sizeof(Fences));
+    Adapter = OpenRenderAdapter();
+    if (!Adapter) { skip("No render-capable adapter\n"); return; }
+    Device = CreateTestDevice(Adapter);
+    if (!Device) { skip("No test device\n"); CloseAdapter(Adapter); return; }
+    Queue.hDevice = Device;
+    Queue.Priority = D3DDDI_PAGINGQUEUE_PRIORITY_NORMAL;
+    Status = CreateQueue(&Queue);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("No paging queue: %#lx\n", Status);
+        DestroyTestDevice(Device);
+        CloseAdapter(Adapter);
+        return;
+    }
+    trace("paging queue fence at cpu %p\n", Queue.FenceValueCPUVirtualAddress);
+    for (Index = 0; Index < ARRAYSIZE(Fences); ++Index)
+    {
+        Fences[Index].hDevice = Device;
+        Fences[Index].Info.Type = D3DDDI_MONITORED_FENCE;
+        Status = CreateFence(&Fences[Index]);
+        ok(Status == STATUS_SUCCESS, "fence %u: %#lx\n", Index, Status);
+        trace("fence %u at %#I64x, cpu %p\n", Index, Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress,
+              Fences[Index].Info.MonitoredFence.FenceValueCPUVirtualAddress);
+        ok(Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress != 0, "fence %u has no GPU address\n", Index);
+        ok(Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress < 0x100000000ULL, "fence %u at %#I64x\n",
+           Index, Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress);
+    }
+    ok(Fences[1].Info.MonitoredFence.FenceValueGPUVirtualAddress == Fences[0].Info.MonitoredFence.FenceValueGPUVirtualAddress + 0x40,
+       "fences at %#I64x and %#I64x\n", Fences[0].Info.MonitoredFence.FenceValueGPUVirtualAddress,
+       Fences[1].Info.MonitoredFence.FenceValueGPUVirtualAddress);
+
+    Anywhere.hPagingQueue = Queue.hPagingQueue;
+    Anywhere.Size = 0x10000;
+    Status = ReserveRange(&Anywhere);
+    ok(Status == STATUS_SUCCESS, "range without an address: %#lx\n", Status);
+    trace("range without an address at %#I64x\n", Anywhere.VirtualAddress);
+    if (Anywhere.VirtualAddress)
+    {
+        Free.hAdapter = Adapter;
+        Free.BaseAddress = Anywhere.VirtualAddress;
+        Free.Size = Anywhere.Size;
+        ok_succeeded(FreeMap(&Free), "free of the range without an address\n");
+    }
+    for (Index = 0; Index < ARRAYSIZE(Fences); ++Index)
+    {
+        DestroyFence.hSyncObject = Fences[Index].hSyncObject;
+        if (DestroyFence.hSyncObject)
+            ok_succeeded(DeleteFence(&DestroyFence), "destroying fence %u\n", Index);
+    }
+    DestroyQueue.hPagingQueue = Queue.hPagingQueue;
+    DeleteQueue(&DestroyQueue);
+    DestroyTestDevice(Device);
+    CloseAdapter(Adapter);
+}

@@ -221,6 +221,24 @@ typedef struct _DXGKRNL_ALLOCATION       *PDXGKRNL_ALLOCATION;
 typedef struct _DXGKRNL_PROCESS           DXGKRNL_PROCESS;
 typedef struct _DXGKRNL_PROCESS          *PDXGKRNL_PROCESS;
 
+/* Fence values of one process in 64-byte slots of one page; DxgkSyncFenceStorageLock protects every field. */
+#define DXGK_FENCE_STORAGE_SLOT_SIZE 0x40
+#define DXGK_FENCE_STORAGE_SLOTS     (PAGE_SIZE / DXGK_FENCE_STORAGE_SLOT_SIZE)
+
+typedef struct _DXGKRNL_FENCE_STORAGE_PAGE
+{
+    LIST_ENTRY                  Link;
+    PDXGKRNL_PROCESS            Process;
+    PEPROCESS                   UserProcess;
+    PVOID                       KernelVa;
+    PMDL                        Mdl;
+    PVOID                       UserVa;
+    ULONGLONG                   GpuVa;
+    ULONG64                     UsedSlots;
+} DXGKRNL_FENCE_STORAGE_PAGE, *PDXGKRNL_FENCE_STORAGE_PAGE;
+
+C_ASSERT(DXGK_FENCE_STORAGE_SLOTS == 8 * sizeof(ULONG64));
+
 typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER DXGKRNL_SUBMIT_DMA_BUFFER;
 typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER *PDXGKRNL_SUBMIT_DMA_BUFFER;
 
@@ -2342,6 +2360,8 @@ struct _DXGKRNL_PROCESS
      * must not run while the lock raises IRQL.  The span touched under the
      * lock is accumulated here and flushed once the lock is released.
      */
+    /* DXGKRNL_FENCE_STORAGE_PAGE.Link entries, under DxgkSyncFenceStorageLock. */
+    LIST_ENTRY                  FenceStoragePageList;
     BOOLEAN                     PageTableUpdatePending;
     D3DGPU_VIRTUAL_ADDRESS      PageTableUpdateStart;
     D3DGPU_VIRTUAL_ADDRESS      PageTableUpdateEnd;
@@ -2517,6 +2537,9 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* GPU VA of the value page in the creating process's address space
      * (CPU_VIRTUAL GpuMmu adapters only), 0 when not mapped. */
     D3DGPU_VIRTUAL_ADDRESS      MonitoredValueGpuVa;
+    /* The storage page whose slot holds the value; NULL when the fence owns a page of its own. */
+    PDXGKRNL_FENCE_STORAGE_PAGE FenceStoragePage;
+    ULONG                       FenceStorageSlot;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     UINT                        MonitoredEngineAffinity;
     EX_RUNDOWN_REF              MonitoredInterruptRundown;
@@ -4145,6 +4168,10 @@ DxgkSyncObjectAttachMonitoredPage(
     _In_ D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS Flags,
     _Out_ PVOID *UserVa,
     _Out_opt_ D3DGPU_VIRTUAL_ADDRESS *GpuVa);
+
+VOID
+DxgkSyncDetachProcessFenceStorage(
+    _In_ PDXGKRNL_PROCESS Process);
 
 VOID
 NTAPI
