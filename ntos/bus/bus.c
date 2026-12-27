@@ -180,12 +180,40 @@ LbpCleanup(PBUS_DEVICE Device)
         ExFreePoolWithTag(Device->FirmwareRequirements, BUS_TAG);
 }
 
+static PBUS_DEVICE
+LbpReferenceAcpiBus(PVOID Tag)
+{
+    AML_NODE *Root;
+    PBUS_DEVICE Bus;
+
+    PAGED_CODE();
+    LbpAcquireAml();
+    Root = LbpFirmwareRoot();
+    Bus = Root ? Root->Binding : NULL;
+    if (Bus)
+    {
+        ASSERT(Bus->Fdo);
+        ASSERT(!Bus->Pci);
+        if (!NT_SUCCESS(IoAcquireRemoveLock(&Bus->RemoveLock, Tag)))
+            Bus = NULL;
+    }
+    LbpReleaseAml();
+    return Bus;
+}
+
 VOID
 LbpDeleteChild(PBUS_DEVICE Child)
 {
     PBUS_DEVICE Bus = Child->Parent;
     ASSERT(!Child->Fdo);
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    if (Child->PciOwner)
+    {
+        ASSERT(!Child->Pci);
+        ASSERT(Child->Reported);
+        ObDereferenceObject(Child->PciOwner);
+        Child->PciOwner = NULL;
+    }
     if (Bus->FixedButton == Child)
     {
         LbpAcquireAml();
@@ -318,45 +346,80 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     return Status;
 }
 
-/* The firmware's devices below a PCI root belong to the relations of that root, whose windows their resources come from */
-static NTSTATUS
-LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
+static BOOLEAN
+LbpRelationChild(PBUS_DEVICE Child, PBUS_DEVICE Root)
 {
-    PBUS_DEVICE Bus = Device->Fdo || Type != BusRelations ? Device : Device->Parent;
+    if (!Child->PciScope)
+        return Child->PciRoot == Root;
+    if (!Root || !Root->Pci)
+        return FALSE;
+    if (Child->PciOwner)
+        return Child->PciOwner == Root->Self;
+    return Child->PciScope->Parent == Root->Node->Parent && Child->ScopeAddress == Root->Address;
+}
+
+static VOID
+LbpInsertCompanion(PDEVICE_RELATIONS List, ULONG First, PBUS_DEVICE Child, PBUS_DEVICE Function)
+{
+    ULONG Index = List->Count;
+
+    ASSERT(Child->Parent->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Child->PciScope != NULL);
+    ASSERT(Child->DeclarationOrder != 0);
+    ASSERT(Function->Pci);
+    ASSERT(First <= Index);
+    if (!Child->PciOwner)
+    {
+        ASSERT(!Child->Reported);
+        ObReferenceObject(Function->Self);
+        Child->PciOwner = Function->Self;
+    }
+    ASSERT(Child->PciOwner == Function->Self);
+    /* Later scopes at the same address precede earlier ones, each in declaration order. */
+    while (Index > First)
+    {
+        PBUS_DEVICE Previous = List->Objects[Index - 1]->DeviceExtension;
+
+        ASSERT(Previous->PciOwner == Function->Self);
+        if (Previous->PciScope == Child->PciScope ? Previous->DeclarationOrder < Child->DeclarationOrder :
+            Previous->DeclarationOrder > Child->DeclarationOrder)
+            break;
+        List->Objects[Index] = List->Objects[Index - 1];
+        --Index;
+    }
+    List->Objects[Index] = Child->Self;
+    ++List->Count;
+}
+
+static NTSTATUS
+LbpCollectRelations(PBUS_DEVICE Bus, PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
+{
     PBUS_DEVICE Root = Bus == Device ? NULL : Device;
     PDEVICE_RELATIONS Old = (PVOID)Irp->IoStatus.Information, List;
     PLIST_ENTRY Link;
-    ULONGLONG Count = Old ? Old->Count : 0;
+    ULONG First = Old ? Old->Count : 0;
+    ULONGLONG Count = First;
+    BOOLEAN Matched = FALSE;
     SIZE_T Size;
 
     PAGED_CODE();
     ASSERT(Type == BusRelations || (Type == TargetDeviceRelation && !Device->Fdo));
-    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
-    if (Device->Fdo && !Device->Pci && !Device->Missing)
-    {
-        NTSTATUS Status = LbpRefreshAcpi(Device);
-        if (!NT_SUCCESS(Status))
-        {
-            KeReleaseMutex(&Bus->Lock, FALSE);
-            return Status;
-        }
-    }
-    if (Device->Fdo && Device->Pci && Device->Started && !Device->Missing)
-        LbpRefreshPci(Device);
     if (Type != BusRelations)
         Count++;
     else
         for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
         {
             PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
-            if (Child->PciRoot == Root && !Child->Absent && !Child->Missing)
+            if (!LbpRelationChild(Child, Root))
+                continue;
+            Matched = TRUE;
+            if (!Child->Absent && !Child->Missing)
                 Count++;
         }
+    if (Root && Root->Pci && !Matched)
+        return Irp->IoStatus.Status;
     if (Count > MAXULONG || Count > (MAXULONG_PTR - FIELD_OFFSET(DEVICE_RELATIONS, Objects)) / sizeof(PDEVICE_OBJECT))
-    {
-        KeReleaseMutex(&Bus->Lock, FALSE);
         return STATUS_INTEGER_OVERFLOW;
-    }
     Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects) + (SIZE_T)Count * sizeof(PDEVICE_OBJECT);
     List = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
     if (List)
@@ -377,7 +440,7 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
             for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
             {
                 PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
-                if (Child->PciRoot != Root)
+                if (!LbpRelationChild(Child, Root))
                     continue;
                 if (Child->Absent || Child->Missing)
                 {
@@ -387,15 +450,69 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
                 }
                 ASSERT(List->Count < Count);
                 ObReferenceObject(Child->Self);
-                List->Objects[List->Count++] = Child->Self;
+                if (Child->PciScope)
+                    LbpInsertCompanion(List, First, Child, Root);
+                else
+                    List->Objects[List->Count++] = Child->Self;
                 Child->Reported = TRUE;
             }
         }
         ASSERT(List->Count == Count);
         Irp->IoStatus.Information = (ULONG_PTR)List;
     }
-    KeReleaseMutex(&Bus->Lock, FALSE);
     return List ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+static NTSTATUS
+LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
+{
+    PBUS_DEVICE Bus = Device->Fdo || Type != BusRelations ? Device : Device->Parent;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+    if (Device->Fdo && !Device->Pci && !Device->Missing)
+    {
+        Status = LbpRefreshAcpi(Device);
+        if (!NT_SUCCESS(Status))
+        {
+            KeReleaseMutex(&Bus->Lock, FALSE);
+            return Status;
+        }
+    }
+    if (Device->Fdo && Device->Pci && Device->Started && !Device->Missing)
+        LbpRefreshPci(Device);
+    Status = LbpCollectRelations(Bus, Device, Irp, Type);
+    KeReleaseMutex(&Bus->Lock, FALSE);
+    return Status;
+}
+
+static NTSTATUS
+LbpFunctionRelations(PBUS_DEVICE Device, PIRP Irp)
+{
+    PBUS_DEVICE Bus;
+    NTSTATUS Status = Irp->IoStatus.Status;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci);
+    ASSERT(!Device->Fdo);
+    Bus = LbpReferenceAcpiBus(Irp);
+    if (!Bus)
+        return Status;
+    /* PCI bus, function, then firmware bus. Never wait for these locks with AML held. */
+    KeWaitForSingleObject(&Device->Parent->Lock, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    if (Device->Started && !Device->Absent && !Device->Missing && !Device->Parent->Missing)
+    {
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        if (!Bus->Missing)
+            Status = LbpCollectRelations(Bus, Device, Irp, BusRelations);
+        KeReleaseMutex(&Bus->Lock, FALSE);
+    }
+    KeReleaseMutex(&Device->Lock, FALSE);
+    KeReleaseMutex(&Device->Parent->Lock, FALSE);
+    IoReleaseRemoveLock(&Bus->RemoveLock, Irp);
+    return Status;
 }
 
 static NTSTATUS
@@ -832,6 +949,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             *Information = Length;
             return Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
         case IRP_MN_QUERY_DEVICE_RELATIONS:
+            if (Stack->Parameters.QueryDeviceRelations.Type == BusRelations && Device->Pci && Device->Node)
+                return LbpFunctionRelations(Device, Irp);
             if (Stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation ||
                 (Stack->Parameters.QueryDeviceRelations.Type == BusRelations && !Device->Pci && LbpPciRoot(Device)))
                 return LbpRelations(Device, Irp, Stack->Parameters.QueryDeviceRelations.Type);
@@ -901,6 +1020,41 @@ LbpPowerDown(PBUS_DEVICE Device)
                 Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber, Status);
 }
 
+static VOID
+LbpRemoveCompanions(PBUS_DEVICE Function)
+{
+    PBUS_DEVICE Bus = LbpReferenceAcpiBus(Function);
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    ASSERT(Function->Pci);
+    ASSERT(!Function->Fdo);
+    if (!Bus)
+        return;
+    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+    for (Link = Bus->Children.Flink; Link != &Bus->Children;)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        if (Child->PciOwner != Function->Self || !NT_SUCCESS(IoAcquireRemoveLock(&Child->RemoveLock, Child)))
+        {
+            Link = Link->Flink;
+            continue;
+        }
+        ASSERT(Child->Reported);
+        Child->Missing = TRUE;
+        KeReleaseMutex(&Bus->Lock, FALSE);
+        IoReleaseRemoveLockAndWait(&Child->RemoveLock, Child);
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        ASSERT(Child->PciOwner == Function->Self);
+        ASSERT(!Child->Started);
+        LbpDeleteChild(Child);
+        Link = Bus->Children.Flink;
+    }
+    KeReleaseMutex(&Bus->Lock, FALSE);
+    IoReleaseRemoveLock(&Bus->RemoveLock, Function);
+}
+
 /* The devices behind a bus are removed before it; the ones it still lists go with it */
 static VOID
 LbpDeleteChildren(PBUS_DEVICE Bus)
@@ -923,6 +1077,8 @@ LbpDeleteChildren(PBUS_DEVICE Bus)
         ASSERT(NT_SUCCESS(Status));
         if (NT_SUCCESS(Status))
             IoReleaseRemoveLockAndWait(&Child->RemoveLock, Child);
+        if (Child->Pci && Child->Node)
+            LbpRemoveCompanions(Child);
         KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
         LbpDeleteChild(Child);
         KeReleaseMutex(&Bus->Lock, FALSE);
@@ -953,6 +1109,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
             if (Device->Interface.Buffer)
                 LbpDisableInterface(&Device->Interface);
             KeReleaseMutex(&Device->Lock, FALSE);
+            if (Device->Pci && Device->Node)
+                LbpRemoveCompanions(Device);
             if (Device->Pci)
                 LbpPowerDown(Device);
             /* It is still listed and answers without a driver, also when it could not be started */
@@ -984,6 +1142,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
         IoDeleteDevice(Device->Self);
         return Status;
     }
+    if (Device->Pci && Device->Node)
+        LbpRemoveCompanions(Device);
     ObReferenceObject(Bus->Self);
     KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
     LbpDeleteChild(Device);

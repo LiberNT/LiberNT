@@ -41,6 +41,22 @@ LbpController(AML_NODE *Node)
     return Node->Binding;
 }
 
+PBUS_DEVICE
+LbpScopeFunction(PBUS_DEVICE Child)
+{
+    PBUS_DEVICE Function;
+
+    ASSERT(LbpAmlOwned());
+    ASSERT(Child->Parent->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Child->PciScope != NULL);
+    for (Function = LbpFunctions; Function; Function = Function->NextFunction)
+    {
+        if (Function->Node->Parent == Child->PciScope->Parent && Function->Address == Child->ScopeAddress)
+            return Function;
+    }
+    return NULL;
+}
+
 VOID
 LbpBindFunction(PBUS_DEVICE Device)
 {

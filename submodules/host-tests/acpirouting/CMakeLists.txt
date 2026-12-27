@@ -98,7 +98,7 @@ if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/build.ninja")
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
-    FUNCTIONS LbpRelations)
+    FUNCTIONS LbpRelationChild LbpCollectRelations LbpRelations)
 add_executable(acpi_bus_relations t_relations.c ${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h)
 target_include_directories(acpi_bus_relations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_relations COMMAND acpi_bus_relations)
@@ -268,7 +268,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${REACTOS_HOS
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h SOURCE ${BUS_DIR}/slot.c FUNCTIONS LbpEmptySlot)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelations LbpResources LbpQueryResources)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelationChild LbpInsertCompanion LbpCollectRelations LbpRelations LbpResources LbpQueryResources)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_payload.h SOURCE ${BUS_DIR}/pcicap.c FUNCTIONS LbpFindCapability LbpLimitPayload LbpMatchPayload)
 host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h
@@ -382,6 +382,23 @@ if(ACPI_IASL)
         SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/companion_acpi.h SOURCE ${BUS_DIR}/acpi.c
+        FUNCTIONS LbpFirmwareRoot LbpRequestCheck LbpNotify LbpFindFunction LbpDetachNode LbpInvalidateRoots LbpResetWakes LbpRefreshAcpi)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/companion_eval.h SOURCE ${BUS_DIR}/eval.c
+        FUNCTIONS LbpController LbpScopeFunction LbpBindFunction LbpUnbindFunction)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/companion_pci.h SOURCE ${BUS_DIR}/pci.c
+        FUNCTIONS LbpConfig LbpAddFunction LbpFindChild LbpReadFunctionId LbpScanSlots LbpScanPci
+            LbpAnswers LbpStillThere LbpRefreshPci LbpAnnounceSlot)
+    set(COMPANION_AML ${CMAKE_CURRENT_BINARY_DIR}/companion)
+    add_custom_command(OUTPUT ${COMPANION_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${COMPANION_AML} ${CMAKE_CURRENT_SOURCE_DIR}/companion.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/companion.asl VERBATIM)
+    host_c_test(NAME acpi.pci_companion SOURCE t_companion.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c
+            ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h ${CMAKE_CURRENT_BINARY_DIR}/companion_acpi.h
+            ${CMAKE_CURRENT_BINARY_DIR}/companion_eval.h ${CMAKE_CURRENT_BINARY_DIR}/companion_pci.h ${COMPANION_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${COMPANION_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/table_unload.h SOURCE ${BUS_DIR}/acpi.c
         FUNCTIONS LbpAllocateTable LbpFreeTable LbpCanUnload LbpDetachNode LbpRequestCheck)

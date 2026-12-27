@@ -12,7 +12,7 @@
 #include <stddef.h>
 
 typedef void VOID, *PVOID;
-typedef int NTSTATUS, *PDEVICE_OBJECT;
+typedef int NTSTATUS, BOOLEAN, *PDEVICE_OBJECT;
 typedef size_t SIZE_T;
 typedef uintptr_t ULONG_PTR;
 typedef uint32_t ULONG;
@@ -24,10 +24,12 @@ typedef struct _BUS_DEVICE
     LIST Link, Children;
     int Fdo, Lock, Pci, Started, Absent, Reported, Missing;
     struct _BUS_DEVICE *Parent, *PciRoot;
-    PDEVICE_OBJECT Self;
+    PDEVICE_OBJECT Self, PciOwner;
+    struct _SCOPE { void *Parent; } *PciScope, *Node;
+    ULONG ScopeAddress, Address;
 } BUS_DEVICE, *PBUS_DEVICE;
 typedef enum { BusRelations, TargetDeviceRelation } DEVICE_RELATION_TYPE;
-typedef struct { struct { ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
+typedef struct { struct { ULONG_PTR Information; NTSTATUS Status; } IoStatus; } IRP, *PIRP;
 
 #define ASSERT(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define FIELD_OFFSET(t,m) offsetof(t,m)
@@ -36,6 +38,8 @@ typedef struct { struct { ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
 #define MAXULONG_PTR UINTPTR_MAX
 #define NT_SUCCESS(s) ((s) == STATUS_SUCCESS)
 #define TRUE 1
+#define FALSE 0
+#define LbpInsertCompanion(list,first,child,root) ASSERT(0)
 #define LbpRefreshAcpi(Device) STATUS_SUCCESS
 #define LbpRefreshPci(Device) ASSERT(0)
 #define PAGED_CODE() ((void)0)

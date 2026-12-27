@@ -83,7 +83,7 @@ NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Re
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
 VOID LbpMatchPayload(PBUS_DEVICE Device) { }
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
-AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address) { return NULL; }
+NTSTATUS LbpFindFunction(AML_NODE *Root, ULONG Address, AML_NODE **Found) { *Found = NULL; return STATUS_SUCCESS; }
 
 static VOID
 Function(PBUS_DEVICE Device)

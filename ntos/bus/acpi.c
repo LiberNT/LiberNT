@@ -917,29 +917,43 @@ LbpInteger(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, ULONGLONG Default)
     return Default;
 }
 
-AML_NODE *
-LbpFindFunction(AML_NODE *Root, ULONG Address)
+NTSTATUS
+LbpFindFunction(AML_NODE *Root, ULONG Address, AML_NODE **Found)
 {
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
-    AML_NODE *Node = NULL;
+    AML_NODE *Node;
+    NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(Found != NULL);
+    *Found = NULL;
     if (!Root)
-        return NULL;
+        return STATUS_SUCCESS;
     LbpAcquireAml();
     LbpOpenContext(&Context, &Heap);
     for (Node = Root->Child; Node; Node = Node->Next)
     {
-        if (Node->Value.Kind == AmlDevice && LbpInteger(&Context, Node, "_ADR", MAXULONGLONG) == Address)
+        ULONGLONG Value;
+
+        if (Node->Value.Kind != AmlDevice)
+            continue;
+        Value = LbpInteger(&Context, Node, "_ADR", MAXULONGLONG);
+        if (Context.Error == AmlNoMemory)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+        if (Value == Address)
         {
             if (Node->Table)
                 ++Node->Pins;
+            *Found = Node;
             break;
         }
     }
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
-    return Node;
+    return Status;
 }
 
 ULONGLONG
@@ -1833,15 +1847,22 @@ LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
     return (Resources.Number & 1) != 0;
 }
 
-/* TODO: Windows lists a device below the PCI function that is its parent in the namespace, not below the root */
 static PBUS_DEVICE
-LbpFindRoot(AML_NODE *Node)
+LbpFindRoot(AML_NODE *Node, AML_NODE **PciScope)
 {
+    AML_NODE *Scope = NULL;
+
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     for (Node = Node->Parent; Node && Node != LbpNamespace; Node = Node->Parent)
     {
         if (Node->Binding && LbpPciRoot(Node->Binding))
+        {
+            if (PciScope)
+                *PciScope = Scope;
             return Node->Binding;
+        }
+        if (PciScope && !Scope && Node->Value.Kind == AmlDevice && AmlChild(Node, "_ADR") && !AmlChild(Node, "_HID"))
+            Scope = Node;
     }
     return NULL;
 }
@@ -1876,7 +1897,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     {
         ASSERT(Device->Parent == Bus);
         Device->Absent = Node->Absent;
-        Device->PciRoot = LbpFindRoot(Node);
+        Device->PciRoot = LbpFindRoot(Node, NULL);
         return STATUS_SUCCESS;
     }
     if (Node->Absent)
@@ -1899,7 +1920,18 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     ASSERT(!Node->Binding);
     Device->Node = Node;
     Node->Binding = Device;
-    Device->PciRoot = LbpFindRoot(Node);
+    Device->PciRoot = LbpFindRoot(Node, &Device->PciScope);
+    if (Device->PciScope)
+    {
+        ULONGLONG Address = LbpInteger(Context, Device->PciScope, "_ADR", MAXULONGLONG);
+
+        if (Context->Error == AmlNoMemory)
+        {
+            ExFreePoolWithTag(Names, BUS_TAG);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Device->ScopeAddress = Address <= MAXULONG ? (ULONG)Address : MAXULONG;
+    }
     LbpAssignNames(Device, Names);
     Device->Ejectable = !Names->Processor && AmlChild(Node, "_EJ0");
     Device->Removable = Device->Ejectable || (!Names->Processor && (LbpInteger(Context, Node, "_RMV", 0) & 1));
@@ -1978,7 +2010,7 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
     AML_CONTEXT Context;
     AML_NODE *Node;
     HAL_ACPI_PCI_ROUTE_ENTRY *Routes = NULL;
-    ULONG Count = 0;
+    ULONG Count = 0, Order = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2017,6 +2049,13 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
             LbpFreeHeap(&Heap);
             if (!NT_SUCCESS(Status))
                 break;
+            if (Node->Binding)
+            {
+                PBUS_DEVICE Device = Node->Binding;
+
+                if (Device->PciScope)
+                    Device->DeclarationOrder = ++Order;
+            }
             if (Node->Child)
             {
                 Node = Node->Child;
@@ -2059,13 +2098,27 @@ LbpInvalidateRoots(PBUS_DEVICE Bus)
     {
         PBUS_DEVICE Root = CONTAINING_RECORD(First, BUS_DEVICE, Link);
 
+        if (Root->PciScope)
+        {
+            if (!Root->Missing && Root->Reported == Root->Absent)
+            {
+                PBUS_DEVICE Function;
+
+                LbpAcquireAml();
+                Function = LbpScopeFunction(Root);
+                if (Function)
+                    IoInvalidateDeviceRelations(Function->Self, BusRelations);
+                LbpReleaseAml();
+            }
+            continue;
+        }
         if (!Root->Reported || Root->Absent || Root->Missing || !LbpPciRoot(Root))
             continue;
         for (Second = Bus->Children.Flink; Second != &Bus->Children; Second = Second->Flink)
         {
             PBUS_DEVICE Child = CONTAINING_RECORD(Second, BUS_DEVICE, Link);
 
-            if (Child->PciRoot == Root && !Child->Missing && Child->Reported == Child->Absent)
+            if (!Child->PciScope && Child->PciRoot == Root && !Child->Missing && Child->Reported == Child->Absent)
             {
                 IoInvalidateDeviceRelations(Root->Self, BusRelations);
                 break;

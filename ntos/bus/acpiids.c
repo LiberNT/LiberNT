@@ -538,6 +538,9 @@ LbpAssignNames(PBUS_DEVICE Device, PBUS_NAMES Names)
         {
             Other = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
             if (Other->Names && !Other->Names->Unique && Other->Names->Number >= Names->Number &&
+                Other->PciRoot == Device->PciRoot && ((!Other->PciScope && !Device->PciScope) ||
+                (Other->PciScope && Device->PciScope && Other->PciScope->Parent == Device->PciScope->Parent &&
+                 Other->ScopeAddress == Device->ScopeAddress)) &&
                 !_wcsicmp(Other->Names->Ids[BusQueryDeviceID], Names->Ids[BusQueryDeviceID]))
                 Names->Number = Other->Names->Number + 1;
         }

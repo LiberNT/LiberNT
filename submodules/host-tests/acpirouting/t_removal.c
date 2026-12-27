@@ -48,7 +48,7 @@ typedef struct _BUS_DEVICE
     struct { unsigned Caps; int Waiting, Stopped; } Button;
     struct { int Present; } Thermal;
     int Fan;
-    struct _BUS_DEVICE *FixedButton;
+    struct _BUS_DEVICE *FixedButton, *PciOwner;
     struct _BUS_POWER_REQUEST { struct _BUS_DEVICE *Device; struct _IRP *Irp; int Work; } PowerRequests[2];
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping, WakeStopped;
     int BusNumber, Debugger;
@@ -101,6 +101,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define NT_SUCCESS(status) ((status) >= 0)
 #define IoGetCurrentIrpStackLocation(irp) (&(irp)->Stack)
 #define LbpStart(...) STATUS_NOT_SUPPORTED
+#define LbpRemoveCompanions(device) HOST_CHECK((device)->Pci)
 #define LbpPdo(...) STATUS_NOT_SUPPORTED
 #define LbpRelations(...) STATUS_NOT_SUPPORTED
 #define LbpAcpiControl(...) STATUS_NOT_SUPPORTED

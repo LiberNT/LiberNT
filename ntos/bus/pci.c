@@ -420,7 +420,12 @@ LbpAddFunction(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *H
         return Status;
     Child->SlotNumber = Slot;
     Child->Address = ((ULONG)Slot.u.bits.DeviceNumber << 16) | Slot.u.bits.FunctionNumber;
-    Child->Node = LbpFindFunction(Bus->Node, Child->Address);
+    Status = LbpFindFunction(Bus->Node, Child->Address, &Child->Node);
+    if (!NT_SUCCESS(Status))
+    {
+        LbpDeleteChild(Child);
+        return Status;
+    }
     C_ASSERT(sizeof(*Header) == PCI_COMMON_HDR_LENGTH);
     RtlCopyMemory(&Child->PciConfig, Header, sizeof(*Header));
     LbpFindMessages(Child);

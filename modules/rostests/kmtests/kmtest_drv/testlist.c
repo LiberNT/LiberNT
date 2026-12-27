@@ -708,6 +708,7 @@ KMT_TESTFUNC Test_IoPciDeviceReset;
 KMT_TESTFUNC Test_IoPciExpressInterfaces;
 KMT_TESTFUNC Test_IoPciInterfaceVersion;
 KMT_TESTFUNC Test_IoPciEnumeration;
+KMT_TESTFUNC Test_IoPciCompanion;
 KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
 KMT_TESTFUNC Test_IoPciRanges;
@@ -1143,6 +1144,7 @@ const KMT_TEST TestList[] =
     { "IoPciExpressInterfaces",             Test_IoPciExpressInterfaces },
     { "IoPciInterfaceVersion",              Test_IoPciInterfaceVersion },
     { "IoPciEnumeration",                   Test_IoPciEnumeration },
+    { "-IoPciCompanion",                    Test_IoPciCompanion },
     { "IoPciBridgeWindow",                  Test_IoPciBridgeWindow },
     { "IoPciMaxPayload",                    Test_IoPciMaxPayload },
     { "IoPciRanges",                        Test_IoPciRanges },
