@@ -15,19 +15,60 @@ The adapter creates and discards a writable overlay. Keep the base offline.
 mkdir -p ~/reactos/work ~/win11vm
 export XSHELL_BASE_IMAGE=/absolute/path/to/prepared-windows11.qcow2
 mkdir app-kit driver-kit
-cp "$LIBERNT_SYSTEM32/hostname.exe" app-kit/lnthost.exe
+x86_64-w64-mingw32-clang -municode -DUNICODE -D_UNICODE -O2 \
+    ../../base/applications/cmdutils/hostname/hostname.c \
+    -o app-kit/lntbuilt.exe -lws2_32 -luser32
 cp "$SDK/appverif.msi" app-kit/    # omit if already installed in the guest
-python3 lab.py app basics --target lnthost.exe --vm app-kit results/hostname
+python3 lab.py app basics --target lntbuilt.exe --vm app-kit results/hostname
 python3 lab.py driver standard --target null.sys --vm driver-kit results/null
 ```
 
-The first command exercises a LiberNT console program. The second writes to
-NUL using the Windows inbox driver as a control. For a LiberNT driver use
-a compatible, signed, non-boot driver already installed in a dedicated
-guest. Put a trusted `exercise.cmd` in driver-kit that exercises that device,
-checks the result and exits with zero on success. It runs after reboot.
+The application example uses LLVM-MinGW to build the hostname workload for
+Windows. It exercises the no-argument path and omits localized resources.
+The packaged LiberNT hostname.exe exits with code 50 (ERROR_NOT_SUPPORTED)
+on Windows 11 even with Application Verifier off. The LiberNT CRT checks
+the host before calling wmain. Renaming the executable has no effect.
+Check app-rc.txt and the expected output in basics.log. An empty verifier
+log alone cannot establish that the workload ran.
+
+The driver example writes to NUL using the Windows inbox driver as a
+control. Use a compatible, signed, non-boot LiberNT driver already
+installed in a dedicated guest. Put a trusted `exercise.cmd` in driver-kit
+that exercises the device after reboot, checks the result and exits
+with zero on success.
 Use `%~dp0` to locate any helper files. Pass its exact SYS basename to
 `--target`. Copying a SYS into the kit does not install it.
+
+For example, prepare a disposable Windows 11 test guest with the
+test-signed LiberNT `kmtest_drv.sys` registered as a demand-start service.
+Use a lab that accepts the test certificate and has test signing enabled.
+Use the matching kmtest.exe in the same directory as the driver. The
+example assumes that directory is `C:\kmtest`. Confirm the two cases below
+are present in that build. Save this as `driver-kit\exercise.cmd`.
+
+```bat
+@echo off
+cd /d C:\kmtest || exit /b 1
+kmtest.exe IoRemoveIoCompletionCount >io.txt 2>&1
+if errorlevel 1 exit /b 2
+type io.txt
+findstr /c:"10 tests executed (0 marked as todo, 0 failures), 0 skipped" io.txt >nul || exit /b 3
+kmtest.exe CmQueryMultipleValues >cm.txt 2>&1
+if errorlevel 1 exit /b 4
+type cm.txt
+findstr /c:"39 tests executed (0 marked as todo, 0 failures), 0 skipped" cm.txt >nul || exit /b 5
+exit /b 0
+```
+
+```sh
+python3 lab.py driver standard --target kmtest_drv.sys --vm driver-kit results/kmtest
+```
+
+The counts pin the tested suite. Inspect changes to the cases before
+updating the expected totals. Check exercise.log for both summaries,
+armed-query.txt for a positive load count beside kmtest_drv.sys and
+reset.txt for the reset result. A reset code of 2 requires a reboot to
+take effect. Discard the overlay after collecting the evidence.
 
 For a campaign, give each binary a small kit and a fresh results directory.
 Record build ID and SHA-256. Run self-terminating EXEs and DLL-specific test
