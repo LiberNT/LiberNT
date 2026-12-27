@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "Broadcom BCM5784M Ethernet Driver"
+#define REACTOS_STR_INTERNAL_NAME "bcm57xx"
+#define REACTOS_STR_ORIGINAL_FILENAME "bcm57xx.sys"
+#include <libernt/version.rc>
