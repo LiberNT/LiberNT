@@ -41,12 +41,27 @@ static inline HRESULT Native12StatusToHresult(NTSTATUS status)
 
 extern const GUID Native12DebugObjectNameW;
 
+struct Native12DriverPart
+{
+    SIZE_T offset, size;
+};
+
 class Native12Allocation
 {
 public:
     static void *operator new(size_t size) noexcept { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+    static void *operator new(size_t size, const Native12DriverPart &part) noexcept
+    {
+        if (part.offset < size || part.size > ~(SIZE_T)0 - part.offset) return NULL;
+        return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, part.offset + (part.size ? part.size : 1));
+    }
     static void operator delete(void *ptr) noexcept { HeapFree(GetProcessHeap(), 0, ptr); }
 };
+
+template<typename T> constexpr SIZE_T Native12PartOffset()
+{
+    return (sizeof(T) + MEMORY_ALLOCATION_ALIGNMENT - 1) & ~static_cast<SIZE_T>(MEMORY_ALLOCATION_ALIGNMENT - 1);
+}
 
 class Native12PrivateData
 {

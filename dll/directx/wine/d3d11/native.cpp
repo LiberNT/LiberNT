@@ -8614,6 +8614,8 @@ public:
     RECT back_damage[16] = {};
     UINT back_presents = 0;
     DWM_DX_SURFACE_EXCHANGE publication = {};
+    /* Presents track frames they could not queue, the sending thread those DWM refused; the next one is sent whole */
+    bool present_lost = true, send_lost = true;
     LONG layer_x = 0, layer_y = 0;
     RECT layer_clip = {};
     bool layer_has_clip = false;
@@ -8655,6 +8657,7 @@ public:
     HRESULT EnsureWindowTexture(NativeTexture2D **texture, UINT width, UINT height, bool staging);
     HRESULT WriteWindow(NativeTexture2D *region);
     HRESULT PublishForeign(NativeTexture2D *);
+    bool BeginDirect();
     void DumpTrace();
     bool primary = false;
     bool cross_adapter_primary = false;
@@ -8840,7 +8843,8 @@ public:
     HRESULT WaitForRelease(NativeTexture2D *texture);
     bool AllReleased(DWORD timeout);
     void CloseReleaseEvents();
-    HRESULT Publish(NativeTexture2D *);
+    HRESULT Publish(NativeTexture2D *, const DWM_DX_DIRTY &);
+    NTSTATUS SendPublication(DWM_DX_SURFACE_EXCHANGE *);
     HRESULT FillTransport(UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
@@ -9378,6 +9382,21 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, c
     return S_OK;
 }
 
+NTSTATUS NativeSwapChain::SendPublication(DWM_DX_SURFACE_EXCHANGE *exchange)
+{
+    assert(exchange->Action == DWM_DX_SURFACE_PUBLISH);
+    assert(exchange->Dirty.Count <= DWM_MAX_DX_DIRTY_RECTS);
+    if (send_lost) exchange->Dirty.Count = 0;
+    exchange->UpdateId = publication.UpdateId;
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(exchange), DWM_ROUTINE_DXSURFACE));
+    send_lost = status < 0;
+    if (send_lost) return status;
+    EnterCriticalSection(&publish_lock);
+    publication = *exchange;
+    LeaveCriticalSection(&publish_lock);
+    return status;
+}
+
 /* Runs on the publishing thread, which never takes the device lock. */
 void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 {
@@ -9385,15 +9404,16 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
      * never retires is dropped rather than shown incomplete. */
     bool published = false;
     if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
-        published = static_cast<NTSTATUS>(record->composition
-                ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
-                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+        published = (record->composition
+                ? static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP))
+                : SendPublication(&record->exchange)) >= 0;
+    else if (!record->composition)
+        send_lost = true;
     EnterCriticalSection(&publish_lock);
     assert(record->busy);
     assert(queued_publishes);
     if (!published) SetEvent(record->release);
     else if (record->composition) dcomp_published = true;
-    else publication = record->exchange;
     record->busy = false;
     if (--queued_publishes == 0) SetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
@@ -9482,6 +9502,7 @@ HRESULT NativeSwapChain::RetirePublication()
         (void)AllReleased(5000);
         return S_OK;
     }
+    send_lost = true;
     if (!publication.GlobalShare) return S_OK;
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
@@ -9507,6 +9528,24 @@ static RECT NativePresentDamage(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PR
         if (parameters->pScrollRect) UnionRect(&damage, &damage, parameters->pScrollRect);
     }
     return damage;
+}
+
+static DWM_DX_DIRTY NativePresentDirty(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    DWM_DX_DIRTY dirty = {};
+    if ((desc.SwapEffect != DXGI_SWAP_EFFECT_SEQUENTIAL && desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
+            || !parameters || !parameters->DirtyRectsCount)
+        return dirty;
+    for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+    {
+        const RECT *rect = i ? &parameters->pDirtyRects[i - 1] : parameters->pScrollRect;
+        if (!rect || IsRectEmpty(rect)) continue;
+        assert(rect->left >= 0 && rect->top >= 0);
+        assert(static_cast<UINT>(rect->right) <= desc.Width);
+        assert(static_cast<UINT>(rect->bottom) <= desc.Height);
+        DwmDxDirtyAdd(&dirty, reinterpret_cast<const RECTL *>(rect));
+    }
+    return dirty;
 }
 
 static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
@@ -9889,6 +9928,18 @@ HRESULT NativeSwapChain::EnsureWindowTexture(NativeTexture2D **texture, UINT wid
     return S_OK;
 }
 
+/* GDI draws into a window whose frames are presented: the next frame belongs into the same picture */
+bool NativeSwapChain::BeginDirect()
+{
+    if (composition || DxgiIsFlipEffect(desc.SwapEffect) || !GetPropW(window, DWM_PROP_DIRECT_PRESENT)) return false;
+    DrainPublishes();
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_DIRECT;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    return static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+}
+
 HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
 {
     RECT client;
@@ -9910,7 +9961,9 @@ HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    HDC dc = GetDC(window);
+    DWORD style = GetWindowLongW(window, GWL_STYLE);
+    HDC dc = GetDCEx(window, NULL, DCX_CACHE | (style & WS_CLIPCHILDREN ? DCX_CLIPCHILDREN : 0)
+            | (style & WS_CLIPSIBLINGS ? DCX_CLIPSIBLINGS : 0));
     if (!dc || !SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, mapped.pData, &info, DIB_RGB_COLORS))
         hr = E_FAIL;
     if (dc) ReleaseDC(window, dc);
@@ -9983,7 +10036,7 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
     return FAILED(hr) ? hr : update_hr;
 }
 
-HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
+HRESULT NativeSwapChain::Publish(NativeTexture2D *texture, const DWM_DX_DIRTY &dirty)
 {
     DXGI_FORMAT format = texture->desc.Format;
     if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -10025,8 +10078,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     if (desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT && DwmDxColorSpaceSupported(desc.Format, color_space))
         exchange.ColorSpace = color_space;
     exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
-    /* A transport retains undamaged pixels across Present1 calls, and a flip
-     * buffer holds a complete frame, so the whole image is published. */
+    exchange.Dirty = dirty;
     exchange.UpdateRect.right = desc.Width;
     exchange.UpdateRect.bottom = desc.Height;
     ResetEvent(release);
@@ -10034,12 +10086,8 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     HRESULT hr;
     if (device->software_render)
     {
-        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
-        EnterCriticalSection(&publish_lock);
-        if (status >= 0) publication = exchange;
-        else SetEvent(release);
-        LeaveCriticalSection(&publish_lock);
+        const NTSTATUS status = SendPublication(&exchange);
+        if (status < 0) SetEvent(release);
         hr = PublicationToHresult(status);
     }
     else
@@ -11202,6 +11250,9 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             hr = DXGI_ERROR_WAS_STILL_DRAWING;
         if (FAILED(hr)) return hr;
     }
+    const DWM_DX_DIRTY dirty = present_lost ? DWM_DX_DIRTY{} : NativePresentDirty(desc, parameters);
+    present_lost = true;
+    bool direct = false;
     NativeTexture2D *source = transport && !exclusive ? transport : buffers[sequence ? 0 : desc.BufferCount - 1];
     NativeWaitPendingRelease(source);
     D3DKMT_HANDLE source_allocation = 0;
@@ -11255,9 +11306,17 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
         else if (window)
         {
-            hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
+            NativeTexture2D *region = source;
+            direct = BeginDirect();
+            if (direct)
+            {
+                hr = CropSource(source, &region);
+                if (SUCCEEDED(hr)) hr = WriteWindow(region);
+            }
+            else hr = ForeignAdapter() ? PublishForeign(source) : Publish(source, dirty);
             if (FAILED(hr)) return hr;
         }
+        present_lost = direct;
     }
     first_frame = false;
     statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect), interval);

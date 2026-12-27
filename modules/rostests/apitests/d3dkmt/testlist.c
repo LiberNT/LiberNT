@@ -14,6 +14,7 @@ extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
 extern void func_gpuva_reserve_parallel(void);
+extern void func_gpuva_spread(void);
 extern void func_gpuva_fence(void);
 extern void func_gpuva_fence_place(void);
 extern void func_gpuva_update(void);
@@ -63,6 +64,7 @@ extern void func_ctxvalidate(void);
 extern void func_gpuvareserve(void);
 extern void func_broadcast_signal(void);
 extern void func_gpusync(void);
+extern void func_heldcontext(void);
 extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
@@ -131,6 +133,7 @@ const struct test winetest_testlist[] =
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
     { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
+    { "gpuva_spread", func_gpuva_spread },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
     { "gpuva_update", func_gpuva_update },
@@ -180,6 +183,7 @@ const struct test winetest_testlist[] =
     { "gpuvareserve",  func_gpuvareserve },
     { "broadcast_signal", func_broadcast_signal },
     { "gpusync",       func_gpusync },
+    { "heldcontext",   func_heldcontext },
     { "syncshare",     func_syncshare },
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },

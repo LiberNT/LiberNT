@@ -1418,6 +1418,7 @@ DxgkpCreateContextStream(_Inout_ PDXGKRNL_CONTEXT Context)
     Info.Version = DXGMMS2_CONTEXT_STREAM_VERSION_1;
     Info.NodeOrdinal = Context->NodeOrdinal;
     Info.QueueDepth = VIDSCH_CONTEXT_QUEUE_DEPTH;
+    Info.Flags = DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE;
     Stream = NULL;
     Status = Interface.CreateContextStream(Interface.AdapterHandle, &Info, &Stream);
     if (!NT_SUCCESS(Status))

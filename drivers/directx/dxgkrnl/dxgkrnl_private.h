@@ -563,6 +563,14 @@ DxgkDetachBootScreen(
 #define DXGK_DEVICE_MAX_INFLIGHT 256
 /* Aggregate initial admission cap across all devices of one process/adapter. */
 #define DXGK_PROCESS_MAX_INFLIGHT 512
+#define DXGK_PROCESS_MAX_QUEUED_BYTES (64 * 1024 * 1024)
+
+typedef enum _DXGK_CONTEXT_ORDER_ROOM
+{
+    DxgkContextOrderRoomSync,
+    DxgkContextOrderRoomWork,
+    DxgkContextOrderRoomPresent
+} DXGK_CONTEXT_ORDER_ROOM;
 
 #define DXGKP_PRESENT_RECT_COUNT DXGK_PRESENT_CORE_MAX_SUBRECTS
 
@@ -1909,6 +1917,7 @@ struct _DXGKRNL_CONTEXT
     volatile LONG               StreamWorkerQueued;
     LIST_ENTRY                  PageTableIdleEntry;
     volatile LONG               StreamWaitOperationCount;
+    volatile LONG               StreamFixedFenceCount;
     volatile LONG               StreamStopping;
     KEVENT                      StreamDrainedEvent;
     KEVENT                      StreamRoomEvent;
@@ -2068,6 +2077,7 @@ typedef struct _DXGKRNL_GPUVA_RANGE
     /* Original reservation identity, preserved across logical range splits. */
     D3DGPU_VIRTUAL_ADDRESS      ReservationBase;
     ULONGLONG                   ReservationSize;
+    UINT64                      ReservationDriverProtection;
 
     /*
      * DxgkCbReserveGpuVirtualAddressRange creates process-lifetime ranges
@@ -2135,6 +2145,8 @@ typedef struct _DXGKRNL_GPUVA_PIN
 #define DXGKP_GPU_PAGE_64K          0x10000UL
 #define DXGKP_GPU_PAGES_PER_64K     (DXGKP_GPU_PAGE_64K / PAGE_SIZE)
 #define DXGKP_GPU_PAGES_PER_LEAF    512
+#define DXGKP_GPU_64K_PER_LEAF      (DXGKP_GPU_PAGES_PER_LEAF / DXGKP_GPU_PAGES_PER_64K)
+#define DXGKP_GPU_LARGE_PAGE        (DXGKP_GPU_PAGES_PER_LEAF * PAGE_SIZE)
 
 typedef struct _DXGKVMM_HOST_APERTURE_RUN
 {
@@ -2202,6 +2214,17 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 
     BOOLEAN                     Pages64K;
     ULONG                       Chunk64K[DXGKP_GPU_PAGES_PER_LEAF / 32];
+    ULONG                       ChunkLarge[DXGKP_GPU_PAGES_PER_LEAF / 32];
+
+    /* With dual page tables a leaf has a second table for its 64 KB pages. Slots64K are the pages the GPU reads from there. */
+    struct _DXGKRNL_GPUVA_PAGE_TABLE *Table64K;
+    ULONG                       Slots64K;
+    BOOLEAN                     Is64KTable;
+    BOOLEAN                     Uses4K;
+    BOOLEAN                     LargePage;
+
+    /* The 64 KB half of a level-1 table with dual page tables, else NULL. */
+    DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
 
@@ -2230,6 +2253,8 @@ struct _DXGKRNL_PROCESS
     PDXGKRNL_ADAPTER            Adapter;
     /* The adapter's paging process: same EPROCESS as the System record, own GPU VA space. */
     BOOLEAN                     PagingProcess;
+    /* 4 KB, 64 KB and large pages are mixed as each allocation allows. */
+    BOOLEAN                     DualPageTables;
 
     /*
      * Shared adapter-handle/device ownership and serialized KMD process DDI
@@ -2246,6 +2271,9 @@ struct _DXGKRNL_PROCESS
      * this process on this adapter, including detached devices still retained
      * by queued or committed tracker entries. */
     volatile LONG               InFlightSubmissions;
+
+    /* Kernel memory of the work, waits and signals queued on the contexts of this process. */
+    volatile LONG64             QueuedOrderBytes;
 
     /* D3DKMTSetStablePowerState requests of this process, under the adapter StablePowerMutex. */
     LONG                        StablePowerReferences;
@@ -2361,6 +2389,7 @@ struct _DXGKRNL_PROCESS
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
+    BOOLEAN                     GpuVaPageTableRefused;
 
     /*
      * GPU VA range list: sorted doubly-linked list of DXGKRNL_GPUVA_RANGE.
@@ -2388,6 +2417,7 @@ struct _DXGKRNL_PROCESS
     D3DGPU_VIRTUAL_ADDRESS      LastBindingTablePoolBase;
     FAST_MUTEX                  GpuVaLock;
     ULONG                       GpuVaRangeCount;
+    ULONG                       GpuVaRangeLimit;
 
     /*
      * Total bytes of GPU VA space reserved or mapped by this process.
@@ -3000,6 +3030,7 @@ NTSTATUS
 DxgkYieldKmdTransactionForContextRoom(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
@@ -4949,6 +4980,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKRNL_DEVICE                 Device;
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
+    BOOLEAN                         QueuedPresent;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;

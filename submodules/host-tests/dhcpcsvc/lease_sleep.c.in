@@ -1,0 +1,315 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A DHCP lease over a sleep of any length that starts at any step of its renewal
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "retransmit.h"
+
+typedef int BOOL;
+typedef unsigned char BOOLEAN;
+typedef uint32_t ULONG, DWORD;
+typedef uint64_t ULONGLONG;
+#define TRUE 1
+#define FALSE 0
+#define VOID void
+#define ASSERT CHECK
+#define ASSERT_STATE(state, expected)
+#define MID_TRACE 0
+#define DH_DbgPrint(level, args)
+#define note(...) ((void)0)
+#define warning(...) CHECK(!"warning")
+#define error(...) CHECK(!"error")
+#define piaddr(address) ""
+#define inet_ntoa(address) ""
+#define htons(value) (value)
+#define ntohs(value) (value)
+#define AF_INET 2
+#define INADDR_ANY 0
+#define INADDR_BROADCAST 0xffffffffu
+#define REMOTE_PORT 67
+#define DHO_DHCP_SERVER_IDENTIFIER 0
+
+struct in_addr { ULONG s_addr; };
+struct sockaddr_in { int sin_family, sin_port; struct in_addr sin_addr; };
+struct iaddr { int len; unsigned char iabuf[16]; };
+struct client_lease
+{
+    struct client_lease *next;
+    time_t expiry, renewal, rebind;
+    struct iaddr address;
+    void *medium;
+    int is_bootp;
+    struct { int len; void *data; } options[1];
+};
+struct client_config { int timeout, reboot_timeout; };
+struct packet_out { ULONG xid; int secs; };
+enum dhcp_state { S_REBOOTING, S_INIT, S_SELECTING, S_REQUESTING, S_BOUND, S_RENEWING, S_REBINDING, S_STATIC, S_RELEASED };
+struct client_state
+{
+    int state, discover_cycle, secs, packet_length;
+    unsigned request_sends;
+    ULONG xid;
+    time_t first_sending, interval;
+    struct client_lease *active, *new, *offered_leases;
+    struct client_config *config;
+    struct iaddr destination;
+    struct packet_out packet;
+    void *medium;
+};
+struct interface_info { char *name; int dead; struct client_state *client; };
+struct protocol { struct protocol *next; int fd; void (*handler)(struct protocol *); void *local; };
+struct timeout { struct timeout *next; time_t when; ULONGLONG when_ms; void (*func)(void *); void *what; };
+typedef struct
+{
+    ULONG NteContext, ApipaAddress;
+    ULONGLONG ApipaWaitStart;
+    struct interface_info DhclientInfo;
+    struct client_state DhclientState;
+} DHCP_ADAPTER, *PDHCP_ADAPTER;
+
+static unsigned checks, failures;
+static void check(int good, int line, const char *what)
+{
+    checks++;
+    if (!good && failures++ < 20)
+        printf("line %d: %s\n", line, what);
+}
+#define CHECK(condition) check((condition) != 0, __LINE__, #condition)
+
+#define LEASE 3600
+static const time_t START = 1000;
+static ULONGLONG clock_ms;
+static struct timeout *timeouts, *free_timeouts;
+static struct protocol *protocols;
+static DHCP_ADAPTER adapter;
+static struct client_config config = { 60, 10 };
+static struct iaddr iaddr_broadcast = { 4, { 255, 255, 255, 255 } };
+static unsigned server_address = 0x0202000a;
+static struct client_lease lease;
+static unsigned requests, unicasts, discovers, deletes, listed;
+static unsigned long pick;
+static int replugged;
+
+static ULONGLONG GetTickCount64(void) { return clock_ms; }
+static ULONG GetTickCount(void) { return (ULONG)clock_ms; }
+static time_t GetMonotonicTime(void) { return (time_t)(clock_ms / 1000); }
+static ULONG RtlRandom(ULONG *seed) { (void)seed; return (ULONG)pick; }
+static PDHCP_ADAPTER AdapterFindInfo(struct interface_info *ip) { return listed && ip == &adapter.DhclientInfo ? &adapter : NULL; }
+static DWORD DeleteIPAddress(ULONG context) { CHECK(context == 77); deletes++; return 0; }
+static void set_dhcp_router_discovery(PDHCP_ADAPTER a, BOOL on) { CHECK(a == &adapter && !on); }
+static void free_client_lease(struct client_lease *l) { (void)l; CHECK(!"no lease is freed here"); }
+static void make_request(struct interface_info *ip, struct client_lease *l) { CHECK(l == &lease); ip->client->packet.xid = ip->client->xid; }
+static void make_discover(struct interface_info *ip, struct client_lease *l) { (void)l; ip->client->packet.xid++; }
+static void discover_panic(void *p) { CHECK(p == &adapter.DhclientInfo); }
+static void apipa_check(void *p) { (void)p; }
+static void apipa_watch(void *p) { CHECK(p == &adapter.DhclientInfo && listed); }
+static void state_selecting(void *p) { (void)p; }
+static void got_one(struct protocol *p) { (void)p; }
+
+/* An address is used in a request until its lease ends, and not a moment longer */
+static void send_packet(struct interface_info *ip, struct packet_out *out, int length, struct in_addr from, struct sockaddr_in *to, void *hw)
+{
+    (void)out; (void)length; (void)hw;
+    CHECK(ip == &adapter.DhclientInfo && listed);
+    CHECK(from.s_addr == 0x0f02000a);
+    CHECK(GetMonotonicTime() <= lease.expiry);
+    CHECK(to->sin_port == REMOTE_PORT);
+    if (ip->client->state == S_RENEWING)
+        CHECK(GetMonotonicTime() < lease.rebind || ip->client->request_sends > 0);
+    else
+        CHECK(to->sin_addr.s_addr == INADDR_BROADCAST);
+    CHECK(to->sin_addr.s_addr == INADDR_BROADCAST || to->sin_addr.s_addr == server_address);
+    unicasts += to->sin_addr.s_addr == server_address;
+    requests++;
+}
+
+static void send_discover(void *p);
+static void state_bound(void *p);
+void state_init(void *ipp);
+void send_request(void *ipp);
+void add_timeout(time_t when, void (*where)(void *), void *what);
+void add_timeout_ms(ULONGLONG when_ms, void (*where)(void *), void *what);
+void cancel_timeout(void (*where)(void *), void *what);
+
+@implementation@
+
+static void send_discover(void *p)
+{
+    CHECK(p == &adapter.DhclientInfo && listed);
+    CHECK(adapter.DhclientState.state == S_SELECTING);
+    discovers++;
+    add_timeout_ms(clock_ms + 4000, send_discover, p);
+}
+
+static unsigned count(void (*func)(void *))
+{
+    struct timeout *t;
+    unsigned found = 0;
+
+    for (t = timeouts; t; t = t->next)
+    {
+        found += t->func == func;
+        CHECK(t->next == NULL || t->when_ms <= t->next->when_ms);
+    }
+    return found;
+}
+
+/* One pass of the service loop: the first timer that is due */
+static int fire(void)
+{
+    struct timeout *t = timeouts;
+
+    if (!t || t->when_ms > clock_ms)
+        return 0;
+    timeouts = t->next;
+    t->func(t->what);
+    t->next = free_timeouts;
+    free_timeouts = t;
+    return 1;
+}
+
+static void setup(void)
+{
+    struct timeout *t;
+
+    while ((t = timeouts) != NULL) { timeouts = t->next; free(t); }
+    while ((t = free_timeouts) != NULL) { free_timeouts = t->next; free(t); }
+    while (protocols) { struct protocol *p = protocols; protocols = p->next; free(p); }
+    memset(&adapter, 0, sizeof(adapter));
+    memset(&lease, 0, sizeof(lease));
+    clock_ms = START * 1000ull;
+    lease.renewal = START + LEASE / 2;
+    lease.rebind = START + LEASE * 7 / 8;
+    lease.expiry = START + LEASE;
+    lease.address.len = 4;
+    memcpy(lease.address.iabuf, &(ULONG){ 0x0f02000a }, 4);
+    lease.options[0].len = 4;
+    lease.options[0].data = &server_address;
+    adapter.NteContext = 77;
+    adapter.DhclientInfo.client = &adapter.DhclientState;
+    adapter.DhclientState.config = &config;
+    adapter.DhclientState.active = &lease;
+    adapter.DhclientState.state = S_BOUND;
+    listed = 1;
+    requests = unicasts = discovers = deletes = 0;
+    replugged = 0;
+    add_protocol("net", 5, got_one, &adapter.DhclientInfo);
+    add_timeout(lease.renewal, state_bound, &adapter.DhclientInfo);
+}
+
+static int address_gone(void) { return adapter.NteContext == 0 && deletes == 1; }
+
+static void check_state(void)
+{
+    int state = adapter.DhclientState.state;
+    unsigned bound = count(state_bound), sending = count(send_request), looking = count(send_discover);
+
+    if (state == S_BOUND)
+        CHECK(bound == 1 && !sending && !looking && adapter.NteContext == 77);
+    else if (state == S_RENEWING || state == S_REBINDING || state == S_REBOOTING)
+        CHECK(!bound && sending == 1 && !looking && adapter.NteContext == 77 && deletes == 0);
+    else
+    {
+        CHECK(state == S_SELECTING && !bound && !sending && looking == 1);
+        /* FIXME: after a link loss the address also stays when its lease ends before a server answers */
+        CHECK(address_gone() || replugged);
+    }
+}
+
+/* The server never answers. The machine sleeps before step number "before", for "asleep" seconds. */
+static void sleep_over(unsigned before, unsigned asleep, int unplugged)
+{
+    unsigned step, sent;
+    ULONGLONG woken;
+
+    setup();
+    for (step = 0; step < before && adapter.DhclientState.state != S_SELECTING; step++)
+    {
+        clock_ms = timeouts->when_ms;
+        fire();
+        check_state();
+    }
+    if (unplugged)
+    {
+        remove_protocol(protocols);
+        state_stop(&adapter.DhclientInfo);
+        CHECK(timeouts == NULL && protocols == NULL);
+    }
+    clock_ms += asleep * 1000ull;
+    woken = clock_ms;
+    sent = requests;
+    if (unplugged && unplugged == 2)
+    {
+        CHECK(fire() == 0 && requests == sent);
+        return;
+    }
+    if (unplugged)
+    {
+        replugged = 1;
+        add_protocol("net", 5, got_one, &adapter.DhclientInfo);
+        adapter.DhclientState.state = S_INIT;
+        if (adapter.NteContext)
+            state_reboot(&adapter.DhclientInfo);
+        else
+            return;
+        check_state();
+    }
+    for (step = 0; step < 100 && fire(); step++)
+        check_state();
+    CHECK(step < 5);
+    CHECK(requests - sent <= 2);
+    if (woken / 1000 > (ULONGLONG)lease.expiry && adapter.DhclientState.state != S_BOUND)
+        CHECK(adapter.DhclientState.state == S_SELECTING && address_gone() && discovers >= 1);
+
+    /* Awake again, and still no answer: the lease ends in time, without a storm of requests */
+    for (step = 0; step < 400 && adapter.DhclientState.state != S_SELECTING; step++)
+    {
+        CHECK(timeouts != NULL && timeouts->when_ms >= clock_ms);
+        clock_ms = timeouts->when_ms;
+        CHECK(fire());
+        check_state();
+    }
+    CHECK(adapter.DhclientState.state == S_SELECTING && (address_gone() || replugged));
+    CHECK(clock_ms <= woken || clock_ms <= (lease.expiry + 1) * 1000ull);
+    CHECK(requests <= 60);
+
+    /* The adapter goes away: nothing of it may be left */
+    remove_protocol(protocols);
+    listed = 0;
+    CHECK(timeouts == NULL && protocols == NULL);
+    clock_ms += 1000000;
+    CHECK(fire() == 0);
+}
+
+int main(void)
+{
+    static const unsigned picks[] = { 0, 1000, 2000 };
+    unsigned i, before, asleep, unplugged;
+
+    for (i = 0; i < 3; i++)
+    {
+        pick = picks[i];
+        for (unplugged = 0; unplugged <= 2; unplugged++)
+            for (before = 0; before < 60; before++)
+                for (asleep = 0; asleep <= LEASE + 200; asleep += 49)
+                    sleep_over(before, asleep, unplugged);
+        CHECK(unicasts <= requests);
+    }
+    setup();
+    clock_ms = lease.renewal * 1000ull;
+    CHECK(fire() && requests == 1 && unicasts == 1 && adapter.DhclientState.state == S_RENEWING);
+    setup();
+    clock_ms = lease.rebind * 1000ull;
+    CHECK(fire() && requests == 1 && unicasts == 0 && adapter.DhclientState.state == S_REBINDING);
+    setup();
+    clock_ms = (lease.expiry + 1) * 1000ull;
+    CHECK(fire() && requests == 0 && discovers == 1 && deletes == 1);
+    printf("%u checks, %u failures\n", checks, failures);
+    return failures != 0;
+}

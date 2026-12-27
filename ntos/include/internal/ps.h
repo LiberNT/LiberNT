@@ -637,6 +637,14 @@ PsChangeQuantumTable(
     _In_ ULONG PrioritySeparation);
 
 NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size);
+
+NTSTATUS
 PspAllocateUserStack(
     _In_ HANDLE ProcessHandle,
     _In_ ULONG_PTR ZeroBits,

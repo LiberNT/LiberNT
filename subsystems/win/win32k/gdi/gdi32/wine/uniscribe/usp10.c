@@ -1323,6 +1323,123 @@ static BOOL script_is_numeric(enum usp10_script script)
     return scriptInformation[script].props.fNumeric;
 }
 
+#ifdef __LIBERNT__
+/* Windows 11: tabs and line breaks are items of their own, the other C0 control characters stay together */
+static BOOL continues_control_item(WCHAR previous, WCHAR ch)
+{
+    static const WCHAR separate[] = L"\t\n\r\x1c\x1d\x1e\x85";
+
+    if (wcschr(separate, ch))
+        return FALSE;
+    if (previous == ch)
+        return TRUE;
+    return ch < 0xa0 && previous < 0xa0 && ch != '\v' && ch != 0x1f && previous != '\v' && previous != 0x1f &&
+           !wcschr(separate, previous);
+}
+
+/* The next character that is not a tab or the like: -1 or count when there is none */
+static int skip_control_characters(const WCHAR *text, const enum usp10_script *scripts, int index, int count, int step,
+                                   BOOL line_breaks)
+{
+    do
+        index += step;
+    while (index >= 0 && index < count && scripts[index] == Script_Control && text[index] < 0xa0 &&
+           (line_breaks || !text[index] || !wcschr(L"\n\r\x1c\x1d\x1e\x85", text[index])));
+    return index;
+}
+
+/* Whether left-to-right text or mark comes before the number, with only signs, spaces and numbers after *stop */
+static BOOL follows_left_to_right(const WCHAR *text, const enum usp10_script *scripts, const WORD *levels, int index,
+                                  int *stop)
+{
+    while (--index >= 0 && text[index] != 0x200e)
+    {
+        if (scripts[index] != Script_CR && scripts[index] != Script_Punctuation &&
+            scripts[index] != Script_Punctuation2 && !script_is_numeric(scripts[index]))
+            break;
+    }
+    *stop = index;
+    return index >= 0 && (text[index] == 0x200e || (scripts[index] != Script_Control && !odd(levels[index])));
+}
+
+/* Whether the text is a number, also a fullwidth one with an accent */
+static BOOL is_number(const WCHAR *text, const enum usp10_script *scripts, int index)
+{
+    if (script_is_numeric(scripts[index]))
+        return TRUE;
+    while (index > 0 && text[index] >= 0x300 && text[index] <= 0x36f)
+        index--;
+    return text[index] >= 0xff10 && text[index] <= 0xff19;
+}
+
+/* Windows 11: any other script takes the numbers and signs next to it, a number the signs, a comma the other signs */
+static void merge_neutral_items(const WCHAR *text, enum usp10_script *scripts, const WORD *levels,
+                                const WORD *layout_levels, const WORD *overrides, int count)
+{
+    enum { Space, Punctuation, Punctuation2, Number, Other } kind, own;
+    int pass, i;
+
+    for (i = 0; i < count; i++)
+        if (text[i] == 0x2028 || text[i] == 0x2029)
+            scripts[i] = Script_CR;
+
+    for (kind = Other; kind > Space; kind--)
+    {
+        /* The text right before and after comes first, then the text behind spaces */
+        for (pass = 0; pass < 4; pass++)
+        {
+            int step = pass % 2 ? -1 : 1, source = -1, stop = count, checked = -1;
+            BOOL joins = FALSE, number = FALSE;
+
+            for (i = step > 0 ? 0 : count - 1; i >= 0 && i < count; i += step)
+            {
+                /* An override leaves a number after right-to-left text in a left-to-right line alone */
+                BOOL alone = scripts[i] == Script_Control || (overrides && overrides[i] && !odd(levels[i]) &&
+                             layout_levels[i] > levels[i] && script_is_numeric(scripts[i]));
+
+                if (alone || (levels && source >= 0 && levels[i] != levels[source]))
+                    source = -1;
+                if (pass < 2 && scripts[i] == Script_CR)
+                    source = -1;
+                if (alone || (pass < 2 && scripts[i] == Script_CR))
+                    continue;
+                switch (scripts[i])
+                {
+                    case Script_CR: own = Space; break;
+                    case Script_Punctuation: own = Punctuation; break;
+                    case Script_Punctuation2: own = Punctuation2; break;
+                    case Script_Numeric: own = Number; break;
+                    default: own = Other; break;
+                }
+                if (own == Number && own < kind && source >= 0)
+                {
+                    if (levels && step < 0 && i <= stop)
+                        joins = follows_left_to_right(text, scripts, levels, i, &stop);
+                    if (checked != source)
+                        number = is_number(text, scripts, source);
+                    checked = source;
+                }
+                /* A number in right-to-left text keeps apart from the text after it, a separator that starts a cell from
+                   the number */
+                if (own < kind && source >= 0 && levels && step < 0 && !(overrides && overrides[i]) &&
+                    (own == Number ? !joins :
+                     kind == Number && i > 0 && scripts[i - 1] == Script_Control && text[i - 1] < 0xa0 &&
+                     text[i] && wcschr(L"+-,./:", text[i])))
+                    continue;
+                /* The degree sign goes with the Latin text after it, not with the Chinese text before it */
+                if (own < kind && source >= 0 && text[i] == 0xb0 && scripts[source] == Script_CJK_Han && i + 1 < count &&
+                    scripts[i + 1] == Script_Latin)
+                    continue;
+                if (own < kind && source >= 0 && (own != Number || !number))
+                    scripts[i] = scripts[source];
+                else if (own == kind)
+                    source = i;
+            }
+        }
+    }
+}
+#endif
+
 static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 int cMaxItems, const SCRIPT_CONTROL *psControl,
                 const SCRIPT_STATE *psState, SCRIPT_ITEM *pItems,
@@ -1348,6 +1465,9 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
     BOOL  new_run;
     WORD layoutRTL = 0;
     BOOL forceLevels = FALSE;
+#ifdef __LIBERNT__
+    BOOL controls = FALSE;
+#endif
     unsigned int consumed = 0;
     HRESULT res = E_OUTOFMEMORY;
 
@@ -1389,6 +1509,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             (pwcInChars[i] >= 0x2066 && pwcInChars[i] <= 0x2069)))
 
             forceLevels = TRUE;
+#ifdef __LIBERNT__
+        /* Windows 11: so does a control character */
+        if (scripts[i] == Script_Control)
+            controls = TRUE;
+#endif
 
         /* Diacritical marks merge with other scripts */
         if (scripts[i] == Script_Diacritical)
@@ -1416,7 +1541,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         if (original == Script_Punctuation2)
                             break;
                     }
+#ifdef __LIBERNT__
+                    if (j >= 0 && scripts[j] == first_script && (scriptInformation[scripts[j]].props.fComplex || asian))
+#else
                     if (j >= 0 && (scriptInformation[scripts[j]].props.fComplex || asian))
+#endif
                         scripts[i] = scripts[j];
                 }
             }
@@ -1474,6 +1603,22 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
             }
 
+#ifdef __LIBERNT__
+            /* Windows 11: the override ends at the first line break */
+            if (controls)
+            {
+                SCRIPT_STATE s = *psState;
+                int end = 0;
+
+                while (end < cInChars && (!pwcInChars[end] || !wcschr(L"\n\r\x1c\x1d\x1e\x85", pwcInChars[end])))
+                    end++;
+                s.fOverrideDirection = FALSE;
+                BIDI_DetermineLevels(pwcInChars, cInChars, &s, psControl, levels, overrides);
+                if (end)
+                    BIDI_DetermineLevels(pwcInChars, end, psState, psControl, levels, overrides);
+            }
+            else
+#endif
             BIDI_DetermineLevels(pwcInChars, cInChars, psState, psControl, levels, overrides);
         }
         else
@@ -1486,6 +1631,9 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         for (i = 0; i < cInChars; i++)
             if (levels[i]!=levels[0])
                 break;
+#ifdef __LIBERNT__
+        forceLevels |= controls;
+#endif
         if (i >= cInChars && !odd(baselevel) && !odd(psState->uBidiLevel) && !forceLevels)
         {
             free(levels);
@@ -1511,6 +1659,34 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
 
             /* Math punctuation bordered on both sides by numbers can be
                merged into the number */
+#ifdef __LIBERNT__
+            /* Windows 11: also when control characters are in between */
+            for (i = 0; i < cInChars; i++)
+            {
+                int first, last, end = i + 1;
+                BOOL line_breaks = wcschr(L"#$%", pwcInChars[i]) && ((i > 0 && script_is_numeric(scripts[i - 1])) ||
+                                   (end < cInChars && script_is_numeric(scripts[end])));
+
+                if (scripts[i] == Script_Control || !wcschr(L"#$%+,-./:\x2212\x2044\x00a0", pwcInChars[i]))
+                    continue;
+                first = skip_control_characters(pwcInChars, scripts, i, cInChars, -1, line_breaks);
+                if (first < 0 || !script_is_numeric(scripts[first]))
+                    continue;
+                if (wcschr(L"#$%+-/\x2212\x2044", pwcInChars[i]))
+                    while (end < cInChars && pwcInChars[end] == pwcInChars[i])
+                        end++;
+                last = skip_control_characters(pwcInChars, scripts, end - 1, cInChars, 1, line_breaks);
+                if (last == cInChars || !script_is_numeric(scripts[last]))
+                    continue;
+                for (; i < end; i++)
+                {
+                    scripts[i] = scripts[last];
+                    levels[i] = levels[first];
+                    strength[i] = strength[first];
+                }
+                i = last;
+            }
+#else
             for (i = 0; i < cInChars; i++)
             {
                 if (i > 0 && i < cInChars-1 &&
@@ -1543,6 +1719,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
 
             for (i = 0; i < cInChars; i++)
             {
@@ -1569,16 +1746,21 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                             }
                 }
             }
+#ifdef __LIBERNT__
+            if (psControl->fMergeNeutralItems)
+                merge_neutral_items(pwcInChars, scripts, levels, layout_levels,
+                                    psState->fOverrideDirection ? overrides : NULL, cInChars);
+        }
+
+        if (!levels && psControl->fMergeNeutralItems)
+        {
+            merge_neutral_items(pwcInChars, scripts, NULL, NULL, NULL, cInChars);
+#else
             if (psControl->fMergeNeutralItems)
             {
                 /* Merge the neutrals */
                 for (i = 0; i < cInChars; i++)
                 {
-#ifdef __LIBERNT__
-                    /* A control character is an item of its own: nothing is merged with it */
-                    if (scripts[i] == Script_Control)
-                        continue;
-#endif
                     if (strength[i] == BIDI_NEUTRAL || strength[i] == BIDI_WEAK)
                     {
                         int j;
@@ -1586,10 +1768,6 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
-#ifdef __LIBERNT__
-                            if (scripts[j] == Script_Control)
-                                continue;
-#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1606,10 +1784,6 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
-#ifdef __LIBERNT__
-                            if (scripts[j] == Script_Control)
-                                continue;
-#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1620,6 +1794,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
         }
     }
 
@@ -1739,16 +1914,19 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             TRACE("Level break(%i/%i)\n",pItems[index].a.s.uBidiLevel,levels[cnt]);
             new_run = TRUE;
         }
+#ifndef __LIBERNT__
         /* changes in strength */
         else if (strength && pwcInChars[cnt] != Numeric_space && str != strength[cnt])
         {
             TRACE("Strength break (%i/%i)\n",str,strength[cnt]);
             new_run = TRUE;
         }
+#endif
         /* changes in script */
 #ifdef __LIBERNT__
         else if (((pwcInChars[cnt] != Numeric_space || pItems[index].a.eScript == Script_Control) && (New_Script != -1) &&
-                  (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
+                  (New_Script != pItems[index].a.eScript)) ||
+                 (New_Script == Script_Control && !continues_control_item(pwcInChars[cnt - 1], pwcInChars[cnt])))
 #else
         else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
 #endif

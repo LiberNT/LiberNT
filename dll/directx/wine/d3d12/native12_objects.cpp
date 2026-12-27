@@ -170,23 +170,37 @@ static D3D12DDIARG_BUFFER_PLACEMENT Native12Placement(ID3D12Resource *resource, 
     return placement;
 }
 
-HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Native12CommandAllocator *pool,
-        ID3D12PipelineState *initial_state)
+Native12CommandList::Native12CommandList(Native12Device *owner) : Native12Child(owner)
 {
-    type = list_type;
-    id = static_cast<UINT64>(InterlockedIncrement64(&device->list_sequence));
+    driver.pDrvPrivate = reinterpret_cast<BYTE *>(this) + Native12PartOffset<Native12CommandList>();
     table = &Native12NoListFunctions;
     driver_table = &device->list_functions;
+}
 
+HRESULT Native12CommandList::Create(Native12Device *device, D3D12_COMMAND_LIST_TYPE type,
+        Native12CommandAllocator *pool, ID3D12PipelineState *initial_state, Native12CommandList **out)
+{
     D3D12DDIARG_CREATE_COMMAND_LIST_0040 args = {};
     args.Type = type == D3D12_COMMAND_LIST_TYPE_BUNDLE ? D3D12DDI_COMMAND_LIST_TYPE_BUNDLE
             : D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
     args.QueueFlags = Native12QueueFlags(type);
-    args.ID = id;
+    args.ID = static_cast<UINT64>(InterlockedIncrement64(&device->list_sequence));
     args.NodeMask = 1;
-    SIZE_T size = device->functions.pfnCalcPrivateCommandListSize(device->driver_device, &args);
-    driver.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
-    if (!driver.pDrvPrivate) return E_OUTOFMEMORY;
+    const Native12DriverPart part = { Native12PartOffset<Native12CommandList>(),
+            device->functions.pfnCalcPrivateCommandListSize(device->driver_device, &args) };
+    Native12CommandList *list = new (part) Native12CommandList(device);
+    if (!list) return E_OUTOFMEMORY;
+    list->type = type;
+    list->id = args.ID;
+    HRESULT hr = list->Initialize(args, pool, initial_state);
+    if (FAILED(hr)) list->Release();
+    else *out = list;
+    return hr;
+}
+
+HRESULT Native12CommandList::Initialize(const D3D12DDIARG_CREATE_COMMAND_LIST_0040 &args,
+        Native12CommandAllocator *pool, ID3D12PipelineState *initial_state)
+{
     D3D12DDI_HRTCOMMANDLIST runtime = {};
     runtime.handle = this;
     HRESULT hr = device->functions.pfnCreateCommandList(device->driver_device, &args, driver, runtime);
@@ -199,7 +213,7 @@ HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Nativ
 
     D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 recorder_args = {};
     recorder_args.QueueFlags = args.QueueFlags;
-    size = device->functions.pfnCalcPrivateCommandRecorderSize(device->driver_device, &recorder_args);
+    SIZE_T size = device->functions.pfnCalcPrivateCommandRecorderSize(device->driver_device, &recorder_args);
     recorder.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!recorder.pDrvPrivate) return E_OUTOFMEMORY;
     if (FAILED(hr = device->functions.pfnCreateCommandRecorder(device->driver_device, &recorder_args, recorder)))
@@ -243,7 +257,6 @@ Native12CommandList::~Native12CommandList()
     if (recording && allocator)
         InterlockedCompareExchangePointer(reinterpret_cast<void *volatile *>(&allocator->recording_list), NULL, this);
     if (driver_created) device->functions.pfnDestroyCommandList(device->driver_device, driver);
-    if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
     if (recorder_created) device->functions.pfnDestroyCommandRecorder(device->driver_device, recorder);
     if (recorder.pDrvPrivate) HeapFree(GetProcessHeap(), 0, recorder.pDrvPrivate);
     if (dred_enabled) device->DredListDestroyed(this);
@@ -1763,10 +1776,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D1
         video->Release();
         return hr;
     }
-    Native12CommandList *list = new Native12CommandList(this);
-    if (!list) return E_OUTOFMEMORY;
-    HRESULT hr = list->Initialize(type, static_cast<Native12CommandAllocator *>(allocator), initial_state);
-    if (SUCCEEDED(hr)) hr = list->QueryInterface(iid, out);
+    Native12CommandList *list;
+    HRESULT hr = Native12CommandList::Create(this, type, static_cast<Native12CommandAllocator *>(allocator),
+            initial_state, &list);
+    if (FAILED(hr)) return hr;
+    hr = list->QueryInterface(iid, out);
     list->Release();
     return hr;
 }
@@ -1775,10 +1789,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
 {
     HRESULT hr = d3d12_runtime_check_heap(&validation, desc, out);
     if (hr != S_OK) return hr;
-    Native12Heap *heap = new Native12Heap(this);
-    if (!heap) return E_OUTOFMEMORY;
-    hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
+    Native12Heap *heap;
+    if (FAILED(hr = Native12Heap::Create(this, desc, &heap))) return hr;
+    hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
@@ -1800,13 +1813,12 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
             clear_value, out);
     if (FAILED(hr)) return hr;
     if (!mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
-    Native12Resource *resource = new Native12Resource(this);
+    Native12ResourcePlan plan;
+    hr = plan.Placed(this, static_cast<Native12Heap *>(heap), offset, desc, initial_state, mip_region, layout);
+    if (FAILED(hr)) return hr;
+    Native12Resource *resource = Native12Resource::Allocate(this, plan.sizes.Resource);
     if (!resource) return E_OUTOFMEMORY;
-    if (mip_region) resource->mip_region = *mip_region;
-    resource->creation_layout = layout;
-    hr = resource->InitializePlaced(static_cast<Native12Heap *>(heap), offset, desc, initial_state,
-            clear_value);
-    resource->creation_layout = NULL;
+    hr = resource->InitializePlaced(plan, static_cast<Native12Heap *>(heap), offset, clear_value);
     if (SUCCEEDED(hr)) DredTrack(resource);
     if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : E_UNEXPECTED;
     resource->Release();
@@ -1826,11 +1838,11 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
     HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
     if (Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
-    Native12Resource *resource = new Native12Resource(this);
+    Native12ResourcePlan plan;
+    if (FAILED(hr = plan.Reserved(this, desc, initial_state, layout))) return hr;
+    Native12Resource *resource = Native12Resource::Allocate(this, plan.sizes.Resource);
     if (!resource) return E_OUTOFMEMORY;
-    resource->creation_layout = layout;
-    hr = resource->InitializeReserved(desc, initial_state, clear_value);
-    resource->creation_layout = NULL;
+    hr = resource->InitializeReserved(plan, clear_value);
     if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
     resource->Release();
     return hr;
@@ -2082,20 +2094,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
         bool adopted = false;
         if (object12 && object_data.type == NATIVE12_SHARED_HEAP)
         {
-            if (!(heap = new Native12Heap(this)))
-                hr = E_OUTOFMEMORY;
-            else
-                hr = heap->InitializeOpened(object_data, open.hResource, open.NumAllocations, allocations,
-                        open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
+            hr = Native12Heap::Open(this, object_data, open.hResource, open.NumAllocations, allocations,
+                    open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted, &heap);
             if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
         }
         else
         {
-            if (!(resource = new Native12Resource(this)))
-                hr = E_OUTOFMEMORY;
-            else
-                hr = resource->InitializeOpened(&desc, &heap_properties, heap_flags, open.hResource, open.NumAllocations,
-                        allocations, open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
+            hr = Native12Resource::Open(this, &desc, &heap_properties, heap_flags, open.hResource, open.NumAllocations,
+                    allocations, open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted, &resource);
             if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
         }
         if (adopted) open.hResource = 0;

@@ -367,6 +367,8 @@ extern void func_TimerResolution(void);
 extern void func_SectionCommitRelease(void);
 extern void func_SectionReserveCommit(void);
 extern void func_SehHandlerLocals(void);
+extern void func_ThreadStackReserve(void);
+extern void func_UserAddressLayout(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
@@ -752,6 +754,8 @@ const struct test winetest_testlist[] =
     { "SectionCommitRelease",           func_SectionCommitRelease },
     { "SectionReserveCommit",           func_SectionReserveCommit },
     { "SehHandlerLocals",               func_SehHandlerLocals },
+    { "ThreadStackReserve",             func_ThreadStackReserve },
+    { "UserAddressLayout",              func_UserAddressLayout },
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },

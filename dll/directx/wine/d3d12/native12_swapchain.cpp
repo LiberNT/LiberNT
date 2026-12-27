@@ -27,6 +27,8 @@ extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 #define NATIVE12_SWAPCHAIN_SURFACES (NATIVE12_SWAPCHAIN_BUFFERS + NATIVE12_SWAPCHAIN_TEARING)
 #define NATIVE12_SWAPCHAIN_WAIT 5000
 #define NATIVE12_SWAPCHAIN_RECORDS 16
+#define NATIVE12_SWAPCHAIN_QUEUED_FRAMES 3
+#define NATIVE12_SWAPCHAIN_FRAME_WAIT 2000
 
 struct Native12PresentRecord
 {
@@ -259,7 +261,7 @@ public:
     HRESULT OpenRecordList(UINT slot);
     HRESULT PresentToDriver(UINT slot, UINT buffer, ID3D12Resource *source);
     bool TryTakeTearingSurface(UINT slot, UINT *surface);
-    HRESULT AcquireTearingSurface(UINT *surface);
+    HRESULT AcquireTearingSurface(UINT flags, UINT *surface);
     HRESULT ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target, UINT target_pitch,
             UINT target_width, UINT target_height);
     HRESULT WriteForeign(RECT *rect, ID3D12Resource *readback, UINT width_limit, UINT height_limit);
@@ -267,7 +269,7 @@ public:
     HRESULT PrepareExchange(UINT slot, UINT buffer);
     HRESULT StartWorker();
     void StopWorker();
-    HRESULT AcquireRecord(UINT *slot);
+    HRESULT AcquireRecord(UINT flags, UINT *slot);
     void QueueRecord(UINT slot);
     void FreeRecord(UINT slot);
     void CompleteRecord(UINT slot);
@@ -1492,13 +1494,16 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
         UINT i = n < requested.BufferCount ? n : NATIVE12_SWAPCHAIN_BUFFERS + n - requested.BufferCount;
-        created[i] = new Native12Resource(device);
+        Native12ResourcePlan plan;
+        hr = plan.Committed(device, &properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL, NULL);
+        if (FAILED(hr)) break;
+        created[i] = Native12Resource::Allocate(device, plan.sizes.Resource);
         if (!created[i])
         {
             hr = E_OUTOFMEMORY;
             break;
         }
-        hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+        hr = created[i]->Initialize(plan, NULL);
         if (FAILED(hr)) break;
         hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;
@@ -1706,12 +1711,21 @@ void Native12SwapChain::StopWorker()
     }
 }
 
-HRESULT Native12SwapChain::AcquireRecord(UINT *slot)
+/* On Windows 11 a chain without a waitable object holds three frames, and a present that may wait goes on after two seconds. */
+HRESULT Native12SwapChain::AcquireRecord(UINT flags, UINT *slot)
 {
+    DWORD start = GetTickCount();
+
     for (;;)
     {
+        DWORD elapsed = GetTickCount() - start;
+        UINT busy = 0;
+
         AcquireSRWLockExclusive(&record_lock);
-        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS; ++i)
+        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS; ++i) busy += record_busy[i];
+        bool full = !latency && busy >= NATIVE12_SWAPCHAIN_QUEUED_FRAMES
+                && ((flags & DXGI_PRESENT_DO_NOT_WAIT) || elapsed < NATIVE12_SWAPCHAIN_FRAME_WAIT);
+        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_RECORDS && !full; ++i)
         {
             if (record_busy[i]) continue;
             record_busy[i] = true;
@@ -1721,8 +1735,10 @@ HRESULT Native12SwapChain::AcquireRecord(UINT *slot)
             return S_OK;
         }
         ReleaseSRWLockExclusive(&record_lock);
-        if (WaitForSingleObject(worker_space, NATIVE12_SWAPCHAIN_WAIT) != WAIT_OBJECT_0)
-            return DXGI_ERROR_WAS_STILL_DRAWING;
+        if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
+        DWORD limit = full ? NATIVE12_SWAPCHAIN_FRAME_WAIT : NATIVE12_SWAPCHAIN_WAIT;
+        if (elapsed >= limit) return DXGI_ERROR_WAS_STILL_DRAWING;
+        WaitForSingleObject(worker_space, limit - elapsed);
     }
 }
 
@@ -1848,7 +1864,7 @@ bool Native12SwapChain::TryTakeTearingSurface(UINT slot, UINT *surface)
 }
 
 /* Tearing presents publish a copy, so the compositor never holds a back buffer and the next one is free at once. */
-HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
+HRESULT Native12SwapChain::AcquireTearingSurface(UINT flags, UINT *surface)
 {
     DWORD start = GetTickCount();
 
@@ -1860,6 +1876,7 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
             if (!buffers[NATIVE12_SWAPCHAIN_BUFFERS + slot]) return DXGI_ERROR_INVALID_CALL;
             if (TryTakeTearingSurface(slot, surface)) return S_OK;
         }
+        if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
         if (!tearing_release && !(tearing_release = CreateEventW(NULL, FALSE, FALSE, NULL))) break;
         ResetEvent(tearing_release);
         bool armed = true;
@@ -1910,7 +1927,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
     hr = StartWorker();
-    if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
+    if (SUCCEEDED(hr)) hr = AcquireRecord(flags, &slot);
     if (SUCCEEDED(hr))
     {
         Native12PresentRecord &record = records[slot];
@@ -1922,7 +1939,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         else
         {
             UINT published = current;
-            if (tearing) hr = AcquireTearingSurface(&published);
+            if (tearing) hr = AcquireTearingSurface(flags, &published);
             if (SUCCEEDED(hr)) hr = PresentToDriver(slot, published, tearing ? buffers[current] : NULL);
             record.buffer = published;
             if (SUCCEEDED(hr)) hr = PrepareExchange(slot, published);

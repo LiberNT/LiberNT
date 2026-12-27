@@ -16356,6 +16356,11 @@ static enum vkd3d_result vsir_program_copy_propagation(struct vsir_program *prog
             mov_src = &mov->src[0];
             data_type = src->reg.data_type;
 
+            /* Modifiers mean different things for integers and floats. */
+            if (mov_src->modifiers != VKD3DSPSM_NONE && data_type_is_floating_point(data_type)
+                    != data_type_is_floating_point(mov_src->reg.data_type))
+                continue;
+
             TRACE("Propagating write to sr%u into %s instruction.\n",
                     src->reg.idx[0].offset, vsir_opcode_get_name(ins->opcode, "<unknown>"));
 
