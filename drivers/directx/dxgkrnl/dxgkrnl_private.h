@@ -1010,6 +1010,9 @@ struct _DXGKRNL_ADAPTER
     DXGK_GPUMMUCAPS             GpuMmuCaps;
     BOOLEAN                     GpuMmuCapsValid;
 
+    /* End of the low GPU addresses the miniport asked for with its context allocations, zero when it has not. */
+    volatile LONG64             GpuVaDriverWindow;
+
     /* Miniport-declared page-table geometry, index 0 = leaf level. */
     DXGK_PAGE_TABLE_LEVEL_DESC  PageTableLevels[DXGK_MAX_PAGE_TABLE_LEVELS];
     BOOLEAN                     PageTableLevelsValid;

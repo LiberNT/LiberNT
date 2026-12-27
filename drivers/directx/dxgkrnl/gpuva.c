@@ -4836,6 +4836,26 @@ GpuVaAddressSpaceEnd(
     return GPUVA_DEFAULT_SPACE_SIZE;
 }
 
+static VOID
+GpuVaNoteDriverWindow(
+    _In_ PDXGKRNL_PROCESS       Process,
+    _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress)
+{
+    volatile LONG64 *Window = &Process->Adapter->GpuVaDriverWindow;
+    LONG64 Seen = InterlockedCompareExchange64(Window, 0, 0);
+    LONG64 Wanted = (LONG64)DxgkGpuVaCoreDriverWindow((ULONGLONG)Seen, MaxAddress, GpuVaAddressSpaceEnd(Process));
+
+    ASSERT(Wanted >= Seen);
+    while (Wanted > Seen)
+    {
+        const LONG64 Previous = InterlockedCompareExchange64(Window, Wanted, Seen);
+
+        if (Previous == Seen)
+            return;
+        Seen = Previous;
+    }
+}
+
 static D3DGPU_VIRTUAL_ADDRESS
 GpuVaFindUserRegion(
     _In_ PDXGKRNL_PROCESS       Process,
@@ -4846,8 +4866,9 @@ GpuVaFindUserRegion(
 {
     D3DGPU_VIRTUAL_ADDRESS Address;
     ULONGLONG Floor;
+    ULONGLONG DriverWindow = Process->Adapter != NULL ? (ULONGLONG)InterlockedCompareExchange64(&Process->Adapter->GpuVaDriverWindow, 0, 0) : 0;
 
-    if (DxgkGpuVaCoreUnboundedFloor(MinAddress, MaxAddress, GPUVA_START_ADDRESS, GpuVaAddressSpaceEnd(Process), &Floor))
+    if (DxgkGpuVaCoreUnboundedFloor(MinAddress, MaxAddress, GPUVA_START_ADDRESS, GpuVaAddressSpaceEnd(Process), DriverWindow, &Floor))
     {
         ASSERT(Floor > MinAddress);
         ASSERT(Floor < MaxAddress);
@@ -6183,6 +6204,8 @@ DxgkGpuVaMap(
     {
         const ULONGLONG Alignment = Allocation != NULL ? max(GPUVA_RESERVATION_ALIGNMENT, (ULONGLONG)Allocation->Alignment) : GPUVA_RESERVATION_ALIGNMENT;
 
+        if (Allocation != NULL && Allocation->ContextAllocation)
+            GpuVaNoteDriverWindow(Process, MaxAddress);
         ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, Alignment);
         ASSERT((ActualAddress & (Alignment - 1)) == 0);
         if (ActualAddress == 0)
