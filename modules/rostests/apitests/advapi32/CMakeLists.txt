@@ -104,6 +104,7 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
+    ServiceDriverStatus.c
     ServiceInitialStatus.c
     ServiceDelayedStart.c
     ServiceControlDuringStart.c
