@@ -392,6 +392,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeKernelStackOverflow.c
     ntos_ke/KeBugCheckCbKM.c
     ntos_ke/KeBugCheckStop.c
+    ntos_ke/KeServiceTable.c
     ntos_ke/KeSystemThreadException.c
     ntos_ke/KeUnhandledException.c
     ntos_ke/KeDevQueue.c
