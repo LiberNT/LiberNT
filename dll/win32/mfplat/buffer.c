@@ -1172,6 +1172,14 @@ static HRESULT WINAPI dxgi_surface_buffer_SetCurrentLength(IMFMediaBuffer *iface
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+/* Drivers may leave the chroma plane out of the depth pitch. */
+static DWORD dxgi_surface_buffer_get_mapped_length(const struct buffer *buffer)
+{
+    return (ULONGLONG)buffer->dxgi_surface.map_desc.RowPitch * buffer->_2d.plane_size / buffer->_2d.width;
+}
+#endif
+
 static HRESULT dxgi_surface_buffer_lock(struct buffer *buffer, MF2DBuffer_LockFlags flags,
         BYTE **scanline0, LONG *pitch, BYTE **buffer_start, DWORD *buffer_length)
 {
@@ -1196,7 +1204,11 @@ static HRESULT dxgi_surface_buffer_lock(struct buffer *buffer, MF2DBuffer_LockFl
         if (buffer_start)
             *buffer_start = *scanline0;
         if (buffer_length)
+#ifdef __LIBERNT__
+            *buffer_length = dxgi_surface_buffer_get_mapped_length(buffer);
+#else
             *buffer_length = buffer->dxgi_surface.map_desc.DepthPitch;
+#endif
     }
 
     return hr;
