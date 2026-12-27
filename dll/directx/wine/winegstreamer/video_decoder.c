@@ -364,6 +364,19 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
     if (FAILED(hr = MFCreateVideoMediaTypeFromSubtype(subtype, &video_type)))
         return hr;
 
+    if (output_type && SUCCEEDED(IMFMediaType_GetGUID(decoder->input_type, &MF_MT_SUBTYPE, &input_subtype))
+            && (IsEqualGUID(&input_subtype, &MFVideoFormat_H264) || IsEqualGUID(&input_subtype, &MFVideoFormat_H264_ES)))
+    {
+        hr = IMFMediaType_CopyAllItems(output_type, (IMFAttributes *)video_type);
+        if (SUCCEEDED(hr) && SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
+            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
+        if (FAILED(hr))
+            IMFVideoMediaType_Release(video_type);
+        else
+            *media_type = (IMFMediaType *)video_type;
+        return hr;
+    }
+
     if (FAILED(IMFMediaType_GetUINT64(stream_type, &MF_MT_FRAME_SIZE, &ratio)))
         ratio = (UINT64)1920 << 32 | 1080;
     if (FAILED(hr = IMFVideoMediaType_SetUINT64(video_type, &MF_MT_FRAME_SIZE, ratio)))
@@ -439,13 +452,6 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
         aperture = default_aperture;
     if (FAILED(hr = IMFVideoMediaType_SetBlob(video_type, &MF_MT_PAN_SCAN_APERTURE, (BYTE *)&aperture, sizeof(aperture))))
         goto done;
-
-    if (output_type && SUCCEEDED(IMFMediaType_GetGUID(decoder->input_type, &MF_MT_SUBTYPE, &input_subtype))
-            && (IsEqualGUID(&input_subtype, &MFVideoFormat_H264) || IsEqualGUID(&input_subtype, &MFVideoFormat_H264_ES)))
-    {
-        if (SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
-            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
-    }
 
 done:
     if (SUCCEEDED(hr))
@@ -835,7 +841,14 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
 
 static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
 {
+    static const GUID *const defaults[] =
+    {
+        &MF_MT_ALL_SAMPLES_INDEPENDENT, &MF_MT_DEFAULT_STRIDE, &MF_MT_FIXED_SIZE_SAMPLES, &MF_MT_AVG_BIT_ERROR_RATE
+    };
     struct video_decoder *decoder = impl_from_IMFTransform(iface);
+    IMFMediaType *current;
+    unsigned int i;
+    GUID subtype;
     HRESULT hr;
 
     TRACE("iface %p, id %#lx, type %p\n", iface, id, type);
@@ -843,10 +856,23 @@ static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD i
     if (!decoder->input_type)
         return MF_E_TRANSFORM_TYPE_NOT_SET;
 
-    if (FAILED(hr = MFCreateMediaType(type)))
+    if (FAILED(hr = MFCreateMediaType(&current)))
         return hr;
 
-    return IMFMediaType_CopyAllItems(decoder->input_type, (IMFAttributes *)*type);
+    hr = IMFMediaType_CopyAllItems(decoder->input_type, (IMFAttributes *)current);
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = IMFMediaType_GetGUID(current, &MF_MT_SUBTYPE, &subtype))
+            && (IsEqualGUID(&subtype, &MFVideoFormat_H264) || IsEqualGUID(&subtype, &MFVideoFormat_H264_ES)))
+    {
+        hr = IMFMediaType_SetUINT32(current, &MF_MT_COMPRESSED, TRUE);
+        for (i = 0; SUCCEEDED(hr) && i < ARRAY_SIZE(defaults); ++i)
+            if (IMFMediaType_GetItem(current, defaults[i], NULL) == MF_E_ATTRIBUTENOTFOUND)
+                hr = IMFMediaType_SetUINT32(current, defaults[i], 0);
+    }
+    if (FAILED(hr))
+        IMFMediaType_Release(current);
+    else
+        *type = current;
+    return hr;
 }
 
 static HRESULT WINAPI transform_GetOutputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
@@ -895,6 +921,32 @@ static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFM
     return E_NOTIMPL;
 }
 
+static HRESULT check_dxgi_video_device(IUnknown *manager)
+{
+    IMFDXGIDeviceManager *dxgi;
+    ID3D11VideoDevice *video;
+    HANDLE handle;
+    HRESULT hr;
+
+    assert(manager);
+    hr = IUnknown_QueryInterface(manager, &IID_IMFDXGIDeviceManager, (void **)&dxgi);
+    if (hr == E_NOINTERFACE)
+        return S_OK; /* The allocator also accepts IDirect3DDeviceManager9. */
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMFDXGIDeviceManager_OpenDeviceHandle(dxgi, &handle);
+    if (SUCCEEDED(hr))
+    {
+        hr = IMFDXGIDeviceManager_GetVideoService(dxgi, handle, &IID_ID3D11VideoDevice, (void **)&video);
+        if (SUCCEEDED(hr))
+            ID3D11VideoDevice_Release(video);
+        IMFDXGIDeviceManager_CloseDeviceHandle(dxgi, handle);
+    }
+    IMFDXGIDeviceManager_Release(dxgi);
+    return hr;
+}
+
 static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
 {
     struct video_decoder *decoder = impl_from_IMFTransform(iface);
@@ -905,6 +957,8 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
     switch (message)
     {
     case MFT_MESSAGE_SET_D3D_MANAGER:
+        if (param && FAILED(hr = check_dxgi_video_device((IUnknown *)param)))
+            return hr;
         if (FAILED(hr = IMFVideoSampleAllocatorEx_SetDirectXManager(decoder->allocator, (IUnknown *)param)))
             return hr;
 
