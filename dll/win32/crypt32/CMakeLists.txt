@@ -65,6 +65,8 @@ if(MSVC)
 endif()
 
 set_module_type(crypt32 win32dll)
+target_include_directories(crypt32 PRIVATE ${SYSCATALOG_DIR})
+add_dependencies(crypt32 host-tools)
 target_link_libraries(crypt32 wine ${PSEH_LIB} oldnames)
 add_delay_importlibs(crypt32 cryptnet rpcrt4 bcrypt ncrypt userenv)
 add_importlibs(crypt32 user32 advapi32 msvcrt kernel32 ntdll)
