@@ -127,6 +127,64 @@ static void TestVerb(PCWSTR Folder, PCWSTR Verb, PCWSTR Name, BOOL Runs)
     DeleteFileW(Link);
 }
 
+static HRESULT LoadLink(PCWSTR Path, IShellLinkW **Link)
+{
+    CComPtr<IPersistFile> File;
+    HRESULT hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, Link));
+
+    if (SUCCEEDED(hr))
+        hr = (*Link)->QueryInterface(IID_PPV_ARG(IPersistFile, &File));
+    return SUCCEEDED(hr) ? File->Load(Path, STGM_READ) : hr;
+}
+
+static BOOL MenuOffers(PCWSTR Path, UINT Flags, PCWSTR Verb)
+{
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IContextMenu> Menu;
+    BOOL Found = FALSE;
+    WCHAR Name[64];
+    HMENU Popup;
+    UINT Id;
+    int i;
+
+    if (FAILED(LoadLink(Path, &Link)) || FAILED(Link->QueryInterface(IID_PPV_ARG(IContextMenu, &Menu))))
+        return FALSE;
+    Popup = CreatePopupMenu();
+    if (SUCCEEDED(Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, Flags)))
+    {
+        for (i = 0; i < GetMenuItemCount(Popup); i++)
+        {
+            Id = GetMenuItemID(Popup, i);
+            Name[0] = UNICODE_NULL;
+            if (Id && Id != (UINT)-1 &&
+                SUCCEEDED(Menu->GetCommandString(Id - 1, GCS_VERBW, NULL, (LPSTR)Name, ARRAYSIZE(Name))) &&
+                !_wcsicmp(Name, Verb))
+            {
+                Found = TRUE;
+            }
+        }
+    }
+    DestroyMenu(Popup);
+    return Found;
+}
+
+static void TestTargets(PCWSTR Folder)
+{
+    WCHAR Module[MAX_PATH], Link[MAX_PATH];
+    HRESULT hr;
+
+    GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module));
+    StringCchPrintfW(Link, ARRAYSIZE(Link), L"%sselink-target.lnk", Folder);
+
+    hr = CreateLink(Link, Module, L"");
+    ok_hex(hr, S_OK);
+    ok(MenuOffers(Link, CMF_NORMAL, L"runas"), "The menu has no runas\n");
+    ok(MenuOffers(Link, CMF_DEFAULTONLY, L"open"), "The default menu has no open\n");
+    ok(MenuOffers(Link, CMF_DEFAULTONLY, L"runas"), "The default menu has no runas\n");
+
+    DeleteFileW(Link);
+}
+
 START_TEST(ShellExecuteLink)
 {
     WCHAR Folder[MAX_PATH];
@@ -151,5 +209,6 @@ START_TEST(ShellExecuteLink)
     TestVerb(Folder, L"open", L"open", TRUE);
     TestVerb(Folder, L"OPEN", L"upper", TRUE);
     TestVerb(Folder, L"nosuchverb", L"unknown", FALSE);
+    TestTargets(Folder);
     CoUninitialize();
 }

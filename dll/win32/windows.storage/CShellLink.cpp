@@ -2673,26 +2673,29 @@ HRESULT STDMETHODCALLTYPE CShellLink::QueryContextMenu(HMENU hMenu, UINT indexMe
     if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
         return E_FAIL;
 
-    if ((uFlags & CMF_DEFAULTONLY) || idCmdLast - idCmdFirst < IDCMD_OPENFILELOCATION)
+    if (idCmdLast - idCmdFirst < IDCMD_OPENFILELOCATION)
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, id);
 
-    mii.fMask = MIIM_TYPE | MIIM_ID | MIIM_STATE;
-    mii.dwTypeData = strOpenFileLoc.GetBuffer();
-    mii.cch = wcslen(mii.dwTypeData);
-    mii.wID = idCmdFirst + id++;
     mii.fState = MFS_ENABLED;
-    mii.fType = MFT_STRING;
-    if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
-        return E_FAIL;
+    if (!(uFlags & CMF_DEFAULTONLY))
+    {
+        mii.dwTypeData = strOpenFileLoc.GetBuffer();
+        mii.cch = wcslen(mii.dwTypeData);
+        mii.wID = idCmdFirst + IDCMD_OPENFILELOCATION;
+        if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
+            return E_FAIL;
+        id = IDCMD_OPENFILELOCATION + 1;
+    }
 
     if (idCmdLast - idCmdFirst >= IDCMD_RUNAS && m_sPath && !lstrcmpiW(PathFindExtensionW(m_sPath), L".exe"))
     {
         CStringW strRunAs(MAKEINTRESOURCEW(IDS_RUNAS_VERB));
         mii.dwTypeData = strRunAs.GetBuffer();
         mii.cch = strRunAs.GetLength();
-        mii.wID = idCmdFirst + id++;
+        mii.wID = idCmdFirst + IDCMD_RUNAS;
         if (!InsertMenuItemW(hMenu, indexMenu++, TRUE, &mii))
             return E_FAIL;
+        id = IDCMD_RUNAS + 1;
     }
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, id);
