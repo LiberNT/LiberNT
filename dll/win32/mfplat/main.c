@@ -3737,6 +3737,10 @@ struct async_stream_op
     enum async_stream_op_type type;
 };
 
+#ifdef __LIBERNT__
+#include "bytestream_close.h"
+#endif
+
 static struct async_stream_op *impl_async_stream_op_from_IUnknown(IUnknown *iface)
 {
     return CONTAINING_RECORD(iface, struct async_stream_op, IUnknown_iface);
@@ -3804,7 +3808,11 @@ static HRESULT bytestream_create_io_request(struct bytestream *stream, enum asyn
     op->IUnknown_iface.lpVtbl = &async_stream_op_vtbl;
     op->refcount = 1;
     op->u.src = data;
+#ifdef __LIBERNT__
+    op->actual_length = 0;
+#else
     op->position = stream->position;
+#endif
     op->requested_length = size;
     op->type = type;
     if (FAILED(hr = RtwqCreateAsyncResult((IUnknown *)&stream->IMFByteStream_iface, (IRtwqAsyncCallback *)callback, state,
@@ -3817,7 +3825,11 @@ static HRESULT bytestream_create_io_request(struct bytestream *stream, enum asyn
             &stream->write_callback, NULL, &request)))
         goto failed;
 
+#ifdef __LIBERNT__
+    hr = bytestream_submit_io(stream, request);
+#else
     RtwqPutWorkItem(MFASYNC_CALLBACK_QUEUE_IO, 0, request);
+#endif
     IRtwqAsyncResult_Release(request);
 
 failed:
@@ -3989,13 +4001,21 @@ static HRESULT WINAPI bytestream_file_GetCapabilities(IMFByteStream *iface, DWOR
 
     TRACE("%p, %p.\n", iface, capabilities);
 
+#ifdef __LIBERNT__
+    return bytestream_file_capabilities(stream, capabilities);
+#else
     *capabilities = stream->capabilities;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_SetLength(IMFByteStream *iface, QWORD length)
 {
+#ifdef __LIBERNT__
+    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
+        return E_UNEXPECTED;
+#endif
     FIXME("%p, %s\n", iface, wine_dbgstr_longlong(length));
 
     return E_NOTIMPL;
@@ -4010,13 +4030,20 @@ static HRESULT WINAPI bytestream_GetCurrentPosition(IMFByteStream *iface, QWORD 
     if (!position)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    return bytestream_get_position(stream, position);
+#else
     *position = stream->position;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_GetLength(IMFByteStream *iface, QWORD *length)
 {
+#ifdef __LIBERNT__
+    return bytestream_file_length(impl_from_IMFByteStream(iface), length);
+#else
     struct bytestream *stream = impl_from_IMFByteStream(iface);
     LARGE_INTEGER li;
 
@@ -4031,6 +4058,7 @@ static HRESULT WINAPI bytestream_file_GetLength(IMFByteStream *iface, QWORD *len
         return HRESULT_FROM_WIN32(GetLastError());
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_IsEndOfStream(IMFByteStream *iface, BOOL *ret)
@@ -4041,7 +4069,12 @@ static HRESULT WINAPI bytestream_file_IsEndOfStream(IMFByteStream *iface, BOOL *
 
     TRACE("%p, %p.\n", iface, ret);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = 0;
     if (SetFilePointerEx(stream->hfile, position, &length, FILE_END))
@@ -4063,7 +4096,12 @@ static HRESULT WINAPI bytestream_file_Read(IMFByteStream *iface, BYTE *buffer, U
 
     TRACE("%p, %p, %lu, %p.\n", iface, buffer, size, read_len);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = stream->position;
     if ((ret = SetFilePointerEx(stream->hfile, position, NULL, FILE_BEGIN)))
@@ -4108,7 +4146,12 @@ static HRESULT WINAPI bytestream_file_Write(IMFByteStream *iface, const BYTE *da
 
     TRACE("%p, %p, %lu, %p\n", iface, data, size, written);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = stream->position;
     if ((ret = SetFilePointerEx(stream->hfile, position, NULL, FILE_BEGIN)))
@@ -4152,7 +4195,12 @@ static HRESULT WINAPI bytestream_Seek(IMFByteStream *iface, MFBYTESTREAM_SEEK_OR
 
     TRACE("%p, %u, %s, %#lx, %p.\n", iface, origin, wine_dbgstr_longlong(offset), flags, current);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     switch (origin)
     {
@@ -4176,6 +4224,10 @@ static HRESULT WINAPI bytestream_Seek(IMFByteStream *iface, MFBYTESTREAM_SEEK_OR
 
 static HRESULT WINAPI bytestream_file_Flush(IMFByteStream *iface)
 {
+#ifdef __LIBERNT__
+    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
+        return E_INVALIDARG;
+#endif
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
@@ -4183,9 +4235,13 @@ static HRESULT WINAPI bytestream_file_Flush(IMFByteStream *iface)
 
 static HRESULT WINAPI bytestream_file_Close(IMFByteStream *iface)
 {
+#ifdef __LIBERNT__
+    return bytestream_close_file(impl_from_IMFByteStream(iface));
+#else
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI bytestream_SetCurrentPosition(IMFByteStream *iface, QWORD position)
@@ -4431,7 +4487,11 @@ static HRESULT WINAPI bytestream_read_callback_Invoke(IRtwqAsyncCallback *iface,
 
     EnterCriticalSection(&stream->cs);
 
+#ifdef __LIBERNT__
+    hr = bytestream_run_io_locked(stream, op);
+#else
     hr = IMFByteStream_Read(&stream->IMFByteStream_iface, op->u.dest, op->requested_length, &op->actual_length);
+#endif
     if(FAILED(hr)) TRACE("Read failed: %#lx\n", hr);
     IMFAsyncResult_SetStatus(op->caller, hr);
     list_add_tail(&stream->pending, &op->entry);
@@ -4457,7 +4517,11 @@ static HRESULT WINAPI bytestream_write_callback_Invoke(IRtwqAsyncCallback *iface
 
     EnterCriticalSection(&stream->cs);
 
+#ifdef __LIBERNT__
+    hr = bytestream_run_io_locked(stream, op);
+#else
     hr = IMFByteStream_Write(&stream->IMFByteStream_iface, op->u.src, op->requested_length, &op->actual_length);
+#endif
     if(FAILED(hr)) TRACE("Write failed: %#lx\n", hr);
     IMFAsyncResult_SetStatus(op->caller, hr);
     list_add_tail(&stream->pending, &op->entry);
