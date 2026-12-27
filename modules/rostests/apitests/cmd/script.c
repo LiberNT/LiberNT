@@ -836,6 +836,8 @@ START_TEST(chcp)
         { "--1252", 1, 437, "Invalid code page\r\n" },
         { "+-1252", 1, 437, "Invalid code page\r\n" },
         { "1+252", 1, 437, "Invalid code page\r\n" },
+        { "/? hi", 1, 437, "Parameter format not correct - hi\r\n" },
+        { "1252+5", 0, 1252, "Active code page: 1252\r\n" },
         { "1252+", 0, 1252, "Active code page: 1252\r\n" },
         { "1252-", 0, 1252, "Active code page: 1252\r\n" },
         { "+1252+", 0, 1252, "Active code page: 1252\r\n" },
