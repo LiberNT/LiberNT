@@ -27,6 +27,7 @@ extern void func_more_bom_only(void);
 extern void func_reg(void);
 extern void func_format(void);
 extern void func_replace(void);
+extern void func_retired(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_sort(void);
@@ -79,6 +80,7 @@ const struct test winetest_testlist[] =
     { "reg", func_reg },
     { "format", func_format },
     { "replace", func_replace },
+    { "retired", func_retired },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "sort", func_sort },

@@ -15,6 +15,7 @@ list(APPEND SOURCE
     reg.c
     format.c
     replace.c
+    retired.c
     robocopy.c
     run.c
     setx.c

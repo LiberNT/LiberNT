@@ -949,7 +949,6 @@ windows/system32/wbem/mofcomp.exe
 windows/system32/wbem/mofd.dll
 windows/system32/wbem/wbemdisp.dll
 windows/system32/wbem/wbemprox.dll
-windows/system32/wbem/wmic.exe
 windows/system32/wbem/wmisvc.dll
 windows/system32/wbem/wmiutils.dll
 windows/system32/wdmaud.drv
