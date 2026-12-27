@@ -185,6 +185,8 @@ ExpReadLoadOptions(
         DPRINT1("EXECUTE requested\n");
     }
 
+    MmInitializeCodeIntegrity(ExpFindLoadOption(Options, "DISABLE_INTEGRITY_CHECKS") != NULL);
+
     if (ExpFindLoadOption(Options, "SAFEBOOT") != NULL)
     {
         Value = ExpFindLoadOption(Options, "SAFEBOOT:MINIMAL");

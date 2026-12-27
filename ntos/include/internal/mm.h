@@ -311,6 +311,15 @@ RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
 
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
+
 NTSTATUS
 NTAPI
 MmCheckSystemImage(

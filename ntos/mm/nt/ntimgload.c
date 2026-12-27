@@ -506,6 +506,8 @@ MmPrepareSystemImage(
                                        &PreparedImage->Section, NULL);
     ZwClose(SectionHandle);
     if (NT_SUCCESS(Status))
+        Status = MiValidateDriverSigning(PreparedImage->Section, FileName);
+    if (NT_SUCCESS(Status))
         return STATUS_SUCCESS;
 
 Fail:
