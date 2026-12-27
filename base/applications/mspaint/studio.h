@@ -19,6 +19,8 @@ const int MaxTabs = 32;
 const int MaxTyped = 1024;
 const int MaxLevels = 8;
 const int ToolSlots = 16;
+const int RowHeight = 48;
+const int RowPitch = 49;
 
 enum class Tool
 {

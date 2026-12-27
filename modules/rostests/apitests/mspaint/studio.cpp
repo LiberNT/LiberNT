@@ -52,17 +52,25 @@ TestLayout(Studio &Window)
 {
     const Control *Found = Window.Find(Part::Canvas, 0);
 
-    ok(Found && Found->Area.Left == 85 && Found->Area.Top == 84 && Found->Area.Right == 1010 &&
+    ok(Found && Found->Area.Left == 85 && Found->Area.Top == 84 && Found->Area.Right == 1024 &&
        Found->Area.Bottom == 800, "Wrong canvas\n");
     Found = Window.Find(Part::Tool, (int)Tool::Zoom);
     ok(Found && Found->Area.Left == 44 && Found->Area.Top == 326 && Found->Area.Width() == 36,
        "Wrong last tool\n");
     Found = Window.Find(Part::Wheel, 0);
-    ok(Found && Found->Area.Left == 1024 && Found->Area.Top == 60 && Found->Area.Width() == 132, "Wrong wheel\n");
+    ok(Found && Found->Area.Left == 1031 && Found->Area.Top == 53 && Found->Area.Width() == 132, "Wrong wheel\n");
     Found = Window.Find(Part::Undo, 0);
     ok(Found && Found->Area.Top == 1 && Found->Area.Bottom == 45, "The options are not at the top\n");
     Found = Window.Find(Part::View, 0);
     ok(Found && Found->Area.Top == 1 && Found->Area.Right == 1268, "Wrong view value\n");
+    Found = Window.Find(Part::AddLayer, 0);
+    ok(Found && Found->Area.Left == 1209 && Found->Area.Width() == 32 && Found->Area.Height() == 32,
+       "Wrong button for a new layer\n");
+    Found = Window.Find(Part::DeleteLayer, 0);
+    ok(Found && Found->Area.Left == 1241 && Found->Area.Right == 1273, "Wrong button to delete a layer\n");
+    Found = Window.Find(Part::LayerRow, 0);
+    ok(Found && Found->Area.Left == 1031 && Found->Area.Right == 1273 && Found->Area.Height() == 48,
+       "Wrong layer row\n");
 }
 
 static void
@@ -500,15 +508,15 @@ TestToolPanel(Studio &Window)
 {
     static const struct { Tool Which; bool Color, Brushes, Size, Opacity; int Layers; } Panels[] =
     {
-        { Tool::Move, false, false, false, false, 51 }, { Tool::SelectRect, false, false, false, false, 51 },
-        { Tool::Crop, false, false, false, false, 51 }, { Tool::Wand, false, false, false, false, 51 },
-        { Tool::Ruler, false, false, false, false, 51 }, { Tool::Zoom, false, false, false, false, 51 },
-        { Tool::Pick, true, false, false, false, 211 }, { Tool::Fill, true, false, false, true, 255 },
-        { Tool::Gradient, true, false, false, true, 255 }, { Tool::Text, true, false, false, true, 255 },
-        { Tool::Pencil, true, false, true, true, 299 }, { Tool::Nib, true, false, true, true, 299 },
-        { Tool::Shapes, true, false, true, true, 299 }, { Tool::Eraser, false, false, true, true, 153 },
-        { Tool::Clone, false, false, true, true, 153 }, { Tool::Blur, false, false, true, true, 153 },
-        { Tool::Sponge, false, false, true, true, 153 }, { Tool::Brush, true, true, true, true, 431 },
+        { Tool::Move, false, false, false, false, 49 }, { Tool::SelectRect, false, false, false, false, 49 },
+        { Tool::Crop, false, false, false, false, 49 }, { Tool::Wand, false, false, false, false, 49 },
+        { Tool::Ruler, false, false, false, false, 49 }, { Tool::Zoom, false, false, false, false, 49 },
+        { Tool::Pick, true, false, false, false, 195 }, { Tool::Fill, true, false, false, true, 235 },
+        { Tool::Gradient, true, false, false, true, 235 }, { Tool::Text, true, false, false, true, 235 },
+        { Tool::Pencil, true, false, true, true, 275 }, { Tool::Nib, true, false, true, true, 275 },
+        { Tool::Shapes, true, false, true, true, 275 }, { Tool::Eraser, false, false, true, true, 136 },
+        { Tool::Clone, false, false, true, true, 136 }, { Tool::Blur, false, false, true, true, 136 },
+        { Tool::Sponge, false, false, true, true, 136 }, { Tool::Brush, true, true, true, true, 398 },
     };
 
     for (int i = 0; i < (int)_countof(Panels); i++)

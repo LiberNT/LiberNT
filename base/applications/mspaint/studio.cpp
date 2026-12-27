@@ -472,7 +472,7 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
 int Studio::RowAt(float y) const
 {
     int count = Doc()->LayerCount();
-    return Clamp((int)floorf((y - m_RowsBox.Top + m_RowScroll) / S(58) + 0.5f), 0, count);
+    return Clamp((int)floorf((y - m_RowsBox.Top + m_RowScroll) / S(RowPitch) + 0.5f), 0, count);
 }
 
 void Studio::DragWheel(float x, float y)
@@ -826,15 +826,15 @@ void Studio::DoubleClick(float x, float y)
 
     if (control.Id == Part::LayerRow)
     {
-        int top = m_RowsBox.Top + (Doc()->LayerCount() - 1 - control.Index) * S(58) - m_RowScroll;
+        int top = m_RowsBox.Top + (Doc()->LayerCount() - 1 - control.Index) * S(RowPitch) - m_RowScroll;
         PointerCancel();
-        if (x < m_RowsBox.Left + S(106) && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
+        if (x < m_RowsBox.Left + S(93) && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
         {
             m_Device->Run(CMD_ADJUST_EDIT);
             return;
         }
-        m_Device->EditLayerName(control.Index, MakeBox(m_RowsBox.Left + S(112), top + S(6), m_RowsBox.Right - S(4),
-                                                       top + S(30)));
+        m_Device->EditLayerName(control.Index, MakeBox(m_RowsBox.Left + S(95), top + S(2), m_RowsBox.Right - S(1),
+                                                       top + S(26)));
     }
     else if (control.Id == Part::Canvas && m_Transforming)
         EndTransform(true);
@@ -854,7 +854,7 @@ void Studio::Wheel(float x, float y, float notches, int modifiers, bool sideways
 
     if (m_RowsBox.Contains((int)x, (int)y))
     {
-        m_RowScroll -= Round(notches * S(58));
+        m_RowScroll -= Round(notches * S(RowPitch));
         Layout();
         m_Device->Invalidate(m_RowsBox);
         return;
