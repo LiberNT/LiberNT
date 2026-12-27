@@ -2998,7 +2998,10 @@ HRESULT CShellLink::DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb)
         sei.fMask |= SEE_MASK_HOTKEY;
     }
     CmicPointToSeeMonitor(lpici, &sei);
-    return (ShellExecuteExW(&sei) ? S_OK : E_FAIL);
+    if (ShellExecuteExW(&sei))
+        return S_OK;
+    DWORD dwError = (lpici->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
+    return dwError ? HRESULT_FROM_WIN32(dwError) : E_FAIL;
 }
 
 HRESULT STDMETHODCALLTYPE CShellLink::GetCommandString(UINT_PTR idCmd, UINT uType, UINT* pwReserved, LPSTR pszName, UINT cchMax)
