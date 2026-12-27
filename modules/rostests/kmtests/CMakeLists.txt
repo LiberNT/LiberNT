@@ -334,6 +334,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciRemoveUnstarted.c
     ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
+    ntos_io/IoPciDeviceName.c
     ntos_io/IoPciDevicePresent.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
