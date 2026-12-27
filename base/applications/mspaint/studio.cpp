@@ -210,7 +210,7 @@ void Studio::Say(int id)
 {
     m_Notice = id;
     Layout();
-    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(BarHeight)));
 }
 
 void Studio::Changed(const Box &area)
@@ -385,7 +385,7 @@ void Studio::SetFont(const wchar_t *family, float size, int weight, bool italic,
     if (m_Typing)
         DrawTyped();
     Layout();
-    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(BarHeight)));
 }
 
 void Studio::InvalidateRing()
@@ -514,7 +514,7 @@ void Studio::DragSlider(float x)
     }
     Layout();
     m_Device->Invalidate(m_PanelBox);
-    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(46)));
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(BarHeight)));
 }
 
 void Studio::Activate(const Control &control, int modifiers)

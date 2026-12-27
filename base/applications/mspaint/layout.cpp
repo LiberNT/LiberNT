@@ -256,7 +256,7 @@ int Studio::LayoutOptions(int left)
         if (!text[0])
             continue;
         width = m_Device->TextWidth(text, (int)wcslen(text), Font(14, option == Option::Name ? 600 : 400));
-        AddControl(Part::Option, (int)option, MakeBox(left, S(1), left + width, S(45)));
+        AddControl(Part::Option, (int)option, MakeBox(left, S(1), left + width, S(BarHeight - 1)));
         left += width + S(18);
     }
     return left;
@@ -272,31 +272,31 @@ void Studio::Layout()
     if (m_Focus >= 0 && m_Focus < m_Controls.Count())
         focus = m_Controls[m_Focus];
     m_Controls.Clear();
-    m_ToolBox = MakeBox(0, S(46), S(ToolWidth), m_Height);
-    m_PanelBox = MakeBox(m_Width - S(PanelWidth), S(46), m_Width, m_Height);
-    m_TabsBox = MakeBox(m_ToolBox.Right, S(46), m_PanelBox.Left, S(84));
-    m_CanvasBox = MakeBox(m_ToolBox.Right, S(84), m_PanelBox.Left, m_Height);
+    m_ToolBox = MakeBox(0, S(BarHeight), S(ToolWidth), m_Height);
+    m_PanelBox = MakeBox(m_Width - S(PanelWidth), S(BarHeight), m_Width, m_Height);
+    m_TabsBox = MakeBox(m_ToolBox.Right, S(BarHeight), m_PanelBox.Left, S(BarHeight + TabHeight));
+    m_CanvasBox = MakeBox(m_ToolBox.Right, m_TabsBox.Bottom, m_PanelBox.Left, m_Height);
 
-    AddControl(Part::Undo, 0, MakeBox(S(12), S(1), S(56), S(45)));
-    AddControl(Part::Redo, 0, MakeBox(S(56), S(1), S(100), S(45)));
-    LayoutOptions(S(118));
+    AddControl(Part::Undo, 0, MakeBox(S(5), S(1), S(37), S(BarHeight - 1)));
+    AddControl(Part::Redo, 0, MakeBox(S(37), S(1), S(69), S(BarHeight - 1)));
+    LayoutOptions(S(ToolWidth));
 
-    right = m_Width - S(12);
+    right = m_Width - S(7);
     if (Doc())
     {
         const View &look = m_Tabs[m_Current]->Look;
         Load(IDS_VIEW_VALUE, format, 64);
         Format(text, 160, format, NULL, Round(look.Angle), Max(1, Round(look.Zoom * 100)));
         int wide = m_Device->TextWidth(text, (int)wcslen(text), Font(14));
-        AddControl(Part::View, 0, MakeBox(right - wide, S(1), right, S(45)));
+        AddControl(Part::View, 0, MakeBox(right - wide, S(1), right, S(BarHeight - 1)));
     }
 
     for (int i = 0; i < ToolSlots; i++)
     {
-        int x = S(5.0f + (i & 1) * 39), y = S(53.0f + i / 2 * 39);
+        int x = S(5.0f + (i & 1) * 39), y = S(BarHeight + 5.0f + i / 2 * 39);
         AddControl(Part::Tool, i, MakeBox(x, y, x + S(36), y + S(36)));
     }
-    top = S(53 + 8 * 39 - 3 + 12);
+    top = S(BarHeight + 5 + 8 * 39 - 3 + 12);
     AddControl(Part::Swatch, 1, MakeBox(S(31), top + S(24), S(77), top + S(70)));
     AddControl(Part::Swatch, 0, MakeBox(S(9), top, S(55), top + S(46)));
 
@@ -312,7 +312,7 @@ void Studio::Layout()
     AddControl(Part::Canvas, 0, m_CanvasBox);
 
     panel = m_PanelBox.Left + S(7);
-    y = 53;
+    y = BarHeight + 7;
     if (HasColor(CurrentTool()))
     {
         AddControl(Part::Wheel, 0, MakeBox(panel, S(y), panel + S(132), S(y + 132)));
@@ -338,8 +338,8 @@ void Studio::Layout()
         AddControl(Part::OpacitySlider, 0, MakeBox(panel, S(y), panel + S(242), S(y + 36)));
         y += 40;
     }
-    if (y == 53)
-        y = 46;
+    if (y == BarHeight + 7)
+        y = BarHeight;
     m_LayersTop = S(y);
     AddControl(Part::AddLayer, 0, MakeBox(panel + S(178), S(y + 3), panel + S(210), S(y + 35)));
     AddControl(Part::DeleteLayer, 0, MakeBox(panel + S(210), S(y + 3), panel + S(242), S(y + 35)));
@@ -410,7 +410,7 @@ void Studio::Paint(const Surface &target, const Box &clip)
         void (Studio::*Draw)();
     };
     const Section sections[] = {
-        { MakeBox(0, 0, m_Width, S(46)), &Studio::PaintOptions },
+        { MakeBox(0, 0, m_Width, S(BarHeight)), &Studio::PaintOptions },
         { m_ToolBox, &Studio::PaintToolbar },
         { m_TabsBox, &Studio::PaintTabs },
         { m_CanvasBox, &Studio::PaintCanvas },
@@ -453,14 +453,14 @@ int Studio::OptionLimit() const
 {
     const Control *view = Find(Part::View, 0);
 
-    return view ? view->Area.Left - S(18) : m_Width - S(12);
+    return view ? view->Area.Left - S(18) : m_Width - S(7);
 }
 
 Box Studio::PlaceBox() const
 {
     int right = OptionLimit();
 
-    return MakeBox(right - S(100), S(1), right, S(45));
+    return MakeBox(right - S(100), S(1), right, S(BarHeight - 1));
 }
 
 void Studio::PaintOptions()
@@ -469,9 +469,9 @@ void Studio::PaintOptions()
     const Control *view = Find(Part::View, 0);
     int limit = OptionLimit(), used = 0;
 
-    m_Painter.Fill(MakeBox(0, 0, m_Width, S(46)), m_Palette.Panel);
+    m_Painter.Fill(MakeBox(0, 0, m_Width, S(BarHeight)), m_Palette.Panel);
     m_Painter.Fill(MakeBox(0, 0, m_Width, S(1)), m_Palette.Divider);
-    m_Painter.Fill(MakeBox(0, S(45), m_Width, S(46)), m_Palette.Divider);
+    m_Painter.Fill(MakeBox(0, S(BarHeight - 1), m_Width, S(BarHeight)), m_Palette.Divider);
     PaintButton(*Find(Part::Undo, 0), Icon::Undo, false, Doc() && Doc()->CanUndo());
     PaintButton(*Find(Part::Redo, 0), Icon::Redo, false, Doc() && Doc()->CanRedo());
     for (int i = 0; i < m_Controls.Count(); i++)
