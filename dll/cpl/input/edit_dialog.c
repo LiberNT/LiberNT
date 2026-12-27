@@ -40,6 +40,8 @@ EditDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             {
                 INT iItemIndex;
 
+                if (pCurrentLayout != pInput->pLayout && LayoutList_IsCarrier(pCurrentLayout))
+                    continue;
                 iItemIndex = ComboBox_AddString(hwndList, pCurrentLayout->pszName);
                 ComboBox_SetItemData(hwndList, iItemIndex, pCurrentLayout);
             }
