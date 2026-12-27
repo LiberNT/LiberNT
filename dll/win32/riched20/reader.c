@@ -393,6 +393,10 @@ int RTFGetToken(RTF_Info *info)
 	RTFFuncPtr	p;
 
 	/* don't try to return anything once EOF is reached */
+#ifdef __LIBERNT__
+	if (info->ended)
+		info->rtfClass = rtfEOF;
+#endif
 	if (info->rtfClass == rtfEOF) {
 		return rtfEOF;
 	}
@@ -409,6 +413,10 @@ int RTFGetToken(RTF_Info *info)
 			&& (info->rtfMajor == '\r' || info->rtfMajor == '\n' || info->rtfMajor == '\0')))
 			break;
 	}
+#ifdef __LIBERNT__
+	if (info->rtfClass == rtfEOF)
+		info->ended = TRUE;
+#endif
 	return (info->rtfClass);
 }
 
