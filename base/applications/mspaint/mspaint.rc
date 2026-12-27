@@ -49,6 +49,16 @@ IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
 1024 RCDATA "res/icons/ic_fluent_delete_20_regular.svg"
 1025 RCDATA "res/icons/ic_fluent_eye_20_regular.svg"
 1026 RCDATA "res/icons/ic_fluent_eye_off_20_regular.svg"
+1027 RCDATA "res/icons/ic_fluent_circle_hint_20_regular.svg"
+1028 RCDATA "res/icons/ic_fluent_pentagon_20_regular.svg"
+1029 RCDATA "res/icons/ic_fluent_copy_select_20_regular.svg"
+1030 RCDATA "res/icons/ic_fluent_color_background_20_regular.svg"
+1031 RCDATA "res/icons/ic_fluent_triangle_20_regular.svg"
+1032 RCDATA "res/icons/ic_fluent_hand_point_20_regular.svg"
+1033 RCDATA "res/icons/ic_fluent_weather_sunny_20_regular.svg"
+1034 RCDATA "res/icons/ic_fluent_weather_moon_20_regular.svg"
+1035 RCDATA "res/icons/ic_fluent_drop_20_regular.svg"
+1036 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
 
 MENUGLYPHS RCDATA
 BEGIN
@@ -105,6 +115,20 @@ BEGIN
     "I", CMD_INVERT, VIRTKEY, CONTROL
     "N", CMD_LAYER_NEW, VIRTKEY, CONTROL, SHIFT
     "J", CMD_LAYER_COPY, VIRTKEY, CONTROL
+    "J", CMD_LAYER_CUT, VIRTKEY, CONTROL, SHIFT
+    "E", CMD_LAYER_STAMP, VIRTKEY, CONTROL, SHIFT, ALT
+    "G", CMD_LAYER_CLIP, VIRTKEY, CONTROL, ALT
+    "T", CMD_TRANSFORM, VIRTKEY, CONTROL
+    VK_BACK, CMD_FILL_SECOND, VIRTKEY, CONTROL, SHIFT
+    "L", CMD_EFFECT_FIRST + 2, VIRTKEY, CONTROL
+    "M", CMD_EFFECT_FIRST + 3, VIRTKEY, CONTROL
+    "U", CMD_EFFECT_FIRST + 6, VIRTKEY, CONTROL
+    "B", CMD_EFFECT_FIRST + 7, VIRTKEY, CONTROL
+    "L", CMD_AUTO_TONE, VIRTKEY, CONTROL, SHIFT
+    "U", CMD_GRAY, VIRTKEY, CONTROL, SHIFT
+    "F", CMD_REPEAT_FILTER, VIRTKEY, CONTROL, ALT
+    "D", CMD_RESELECT, VIRTKEY, CONTROL, SHIFT
+    VK_F6, CMD_EFFECT_FIRST + 26, VIRTKEY, SHIFT
     "E", CMD_LAYER_MERGE, VIRTKEY, CONTROL
     VK_F2, CMD_LAYER_RENAME, VIRTKEY
     "A", CMD_SELECT_ALL, VIRTKEY, CONTROL

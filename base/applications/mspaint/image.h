@@ -22,6 +22,10 @@ typedef uint32_t Pixel;
 const int MaxSide = 16384;
 const int64_t MaxPixels = 100000000;
 
+void *Allocate(size_t count, size_t size);
+void *Regrow(void *old, size_t count, size_t size);
+void Free(void *memory);
+
 template <class T> inline T Min(T a, T b) { return a < b ? a : b; }
 template <class T> inline T Max(T a, T b) { return a > b ? a : b; }
 template <class T> inline T Clamp(T v, T low, T high) { return v < low ? low : v > high ? high : v; }
@@ -78,6 +82,16 @@ inline Pixel Mix(Pixel from, Pixel to, unsigned amount)
                      (BlueOf(from) * keep + BlueOf(to) * amount + 127) / 255);
 }
 
+inline unsigned LumaOf(Pixel p) { return (RedOf(p) * 54 + GreenOf(p) * 183 + BlueOf(p) * 19 + 128) >> 8; }
+
+inline Pixel Atop(Pixel top, Pixel bottom)
+{
+    unsigned a = AlphaOf(bottom), keep = 255 - AlphaOf(top);
+    return MakePixel(a, Min(a, Mul255(RedOf(top), a) + Mul255(RedOf(bottom), keep)),
+                     Min(a, Mul255(GreenOf(top), a) + Mul255(GreenOf(bottom), keep)),
+                     Min(a, Mul255(BlueOf(top), a) + Mul255(BlueOf(bottom), keep)));
+}
+
 struct Point
 {
     float X, Y;
@@ -120,7 +134,7 @@ template <class T> class List
 {
 public:
     List() : m_Items(NULL), m_Count(0), m_Room(0) {}
-    ~List() { free(m_Items); }
+    ~List() { Free(m_Items); }
 
     int Count() const { return m_Count; }
     T &operator[](int i) { return m_Items[i]; }
@@ -130,21 +144,39 @@ public:
     T &Last() { return m_Items[m_Count - 1]; }
     void Clear() { m_Count = 0; }
 
+    bool Reserve(int more)
+    {
+        int room = m_Room ? m_Room : 16;
+        T *items;
+        if (more <= m_Room - m_Count)
+            return true;
+        if (more > INT_MAX - m_Count)
+            return false;
+        while (room < m_Count + more)
+            room = room > INT_MAX / 2 ? INT_MAX : room * 2;
+        items = (T *)Regrow(m_Items, (size_t)room, sizeof(T));
+        if (!items)
+            return false;
+        m_Items = items;
+        m_Room = room;
+        return true;
+    }
+
     bool Add(const T &item)
     {
         T copy = item;
-        if (m_Count == m_Room)
-        {
-            if (m_Room > INT_MAX / 2)
-                return false;
-            int room = m_Room ? m_Room * 2 : 16;
-            T *items = (T *)realloc(m_Items, (size_t)room * sizeof(T));
-            if (!items)
-                return false;
-            m_Items = items;
-            m_Room = room;
-        }
+        if (!Reserve(1))
+            return false;
         m_Items[m_Count++] = copy;
+        return true;
+    }
+
+    bool Append(const T *items, int count)
+    {
+        if (!Reserve(count))
+            return false;
+        memcpy(m_Items + m_Count, items, (size_t)count * sizeof(T));
+        m_Count += count;
         return true;
     }
 
@@ -173,16 +205,16 @@ public:
     {
         if (width < 1 || height < 1 || width > MaxSide || height > MaxSide || (int64_t)width * height > MaxPixels)
             return NULL;
-        Raster *raster = (Raster *)malloc(sizeof(Raster));
+        Raster *raster = (Raster *)Allocate(1, sizeof(Raster));
         if (!raster)
             return NULL;
         raster->m_Refs = 1;
         raster->Width = width;
         raster->Height = height;
-        raster->Data = (T *)calloc((size_t)width * height, sizeof(T));
+        raster->Data = (T *)Allocate((size_t)width * height, sizeof(T));
         if (!raster->Data)
         {
-            free(raster);
+            Free(raster);
             return NULL;
         }
         return raster;
@@ -206,8 +238,8 @@ public:
     {
         if (--m_Refs)
             return;
-        free(Data);
-        free(this);
+        Free(Data);
+        Free(this);
     }
 
     size_t Bytes() const { return (size_t)Width * Height * sizeof(T); }
@@ -238,7 +270,17 @@ struct Hsv
 Hsv ToHsv(Pixel color);
 Pixel FromHsv(const Hsv &color);
 
-Image *Resized(const Image *source, int width, int height);
+enum class Sampling
+{
+    Sharp,
+    Smooth,
+    Hard
+};
+
+Image *Resized(const Image *source, int width, int height, Sampling how);
+bool SolidQuad(const Point quad[4]);
+Image *Warped(const Image *source, const Point quad[4], const Box &area, bool fast);
+Mask *WarpedMask(const Mask *source, const Point quad[4], const Box &area);
 Image *Cropped(const Image *source, const Box &box);
 Image *Turned(const Image *source, int quarters);
 Image *Flipped(const Image *source, bool horizontal);
@@ -247,6 +289,13 @@ Mask *FlippedMask(const Mask *source, bool horizontal);
 Mask *CroppedMask(const Mask *source, const Box &box);
 void BoxBlur(Image *image, const Box &area, int radius);
 Box MaskBounds(const Mask *mask);
+Box ImageBounds(const Image *image);
+Mask *FeatheredMask(const Mask *source, float radius);
+Mask *GrownMask(const Mask *source, int by);
+Mask *BorderMask(const Mask *source, int width);
+Mask *SmoothedMask(const Mask *source, int radius);
+Mask *ColorMask(const Image *source, Pixel color, int fuzziness);
+Mask *AlphaMask(const Image *source);
 Mask *FloodMask(const Image *source, int x, int y, int tolerance, bool connected);
 
 }

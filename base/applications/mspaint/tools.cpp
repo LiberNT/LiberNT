@@ -18,15 +18,33 @@ static const float Pi = 3.14159265359f;
 static bool IsStrokeTool(Tool tool)
 {
     return tool == Tool::Brush || tool == Tool::Pencil || tool == Tool::Nib || tool == Tool::Eraser ||
-           tool == Tool::Blur;
+           tool == Tool::Clone || GroupOf(tool) == Tool::Blur;
+}
+
+static StrokeKind KindOf(Tool tool)
+{
+    switch (tool)
+    {
+        case Tool::Eraser: return StrokeKind::Erase;
+        case Tool::Blur: return StrokeKind::Blur;
+        case Tool::Smudge: return StrokeKind::Smudge;
+        case Tool::Clone: return StrokeKind::Clone;
+        case Tool::Sharpen: return StrokeKind::Sharpen;
+        case Tool::Dodge: return StrokeKind::Dodge;
+        case Tool::Burn: return StrokeKind::Burn;
+        case Tool::Sponge: return StrokeKind::Sponge;
+        default: return StrokeKind::Paint;
+    }
 }
 
 static Combine CombineFrom(int modifiers)
 {
+    if ((modifiers & (ModShift | ModAlt)) == (ModShift | ModAlt))
+        return Combine::Intersect;
     return modifiers & ModShift ? Combine::Add : modifiers & ModAlt ? Combine::Subtract : Combine::Replace;
 }
 
-static Box BoxFrom(Point a, Point b)
+Box BoxFrom(Point a, Point b)
 {
     return MakeBox((int)floorf(Min(a.X, b.X) + 0.5f), (int)floorf(Min(a.Y, b.Y) + 0.5f),
                    (int)floorf(Max(a.X, b.X) + 0.5f), (int)floorf(Max(a.Y, b.Y) + 0.5f));
@@ -49,9 +67,9 @@ static Point Straight(Point from, Point to)
 
 bool Studio::CanEditLayer()
 {
-    if (Doc()->ActiveLayer().Visible)
+    if (Doc()->ActiveLayer().Visible && Doc()->CanEdit())
         return true;
-    Say(IDS_LAYER_HIDDEN);
+    Say(Doc()->CanEdit() ? IDS_LAYER_HIDDEN : IDS_ADJUST_ONLY);
     return false;
 }
 
@@ -94,6 +112,14 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
     Point at = ToDocument(x, y);
     int px = (int)floorf(at.X), py = (int)floorf(at.Y);
 
+    if (m_Transforming)
+    {
+        m_Handle = TransformHandle(x, y);
+        m_From = m_To = at;
+        memcpy(m_QuadStart, m_Quad, sizeof(m_Quad));
+        m_Drag = Drag::Transform;
+        return;
+    }
     m_From = m_To = at;
     m_StrokeModifiers = modifiers;
     if (IsStrokeTool(tool))
@@ -108,40 +134,103 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             PickAt(x, y, m_PickSlot);
             return;
         }
+        if (tool == Tool::Clone && (modifiers & ModAlt))
+        {
+            m_CloneFrom = at;
+            m_HasClone = true;
+            m_CloneAligned = false;
+            InvalidateCanvas();
+            return;
+        }
+        if (tool == Tool::Clone && !m_HasClone)
+        {
+            Say(IDS_CLONE_HINT);
+            return;
+        }
         if (!CanEditLayer())
             return;
+        if (tool == Tool::Clone && !m_CloneAligned)
+        {
+            m_CloneX = (int)floorf(m_CloneFrom.X) - px;
+            m_CloneY = (int)floorf(m_CloneFrom.Y) - py;
+            m_CloneAligned = true;
+        }
         style.Shape = tool == Tool::Brush ? Tips[m_Settings.Preset] : tool == Tool::Pencil ? Tip::Pencil :
                       tool == Tool::Nib ? Tip::Nib : Tip::Round;
         style.Size = m_Settings.Size[Slot()];
         style.Opacity = (unsigned)(m_Settings.Opacity[Slot()] * 255 + 50) / 100;
         style.Pressure = m_Settings.Pressure;
         style.Color = m_Settings.Colors[m_PickSlot & 1];
+        style.Hardness = m_Settings.Hardness;
+        style.Smoothing = m_Settings.Smoothing;
+        style.ShiftX = m_CloneX;
+        style.ShiftY = m_CloneY;
         m_SnapStroke = tab->HasRuler &&
                        hypotf(snapped.X - at.X, snapped.Y - at.Y) * tab->Look.Zoom < S(24) + RingRadius();
         if (m_SnapStroke)
             at = snapped;
         m_From = at;
-        if (!m_Stroke.Begin(Doc(), style, tool == Tool::Eraser ? StrokeKind::Erase :
-                                          tool == Tool::Blur ? StrokeKind::Blur : StrokeKind::Paint,
-                            at.X, at.Y, pressure))
+        if (!m_Stroke.Begin(Doc(), style, KindOf(tool), at.X, at.Y, pressure))
             Say(IDS_NO_MEMORY);
         return;
     }
     switch (tool)
     {
         case Tool::Move:
-            if (CanEditLayer() && StartMove())
+            if (CanEditLayer() && StartMove((modifiers & ModAlt) != 0))
                 m_Drag = Drag::Move;
             break;
 
         case Tool::SelectRect:
-            m_Drag = Drag::Select;
-            break;
-
+        case Tool::SelectEllipse:
         case Tool::SelectFree:
+            if (Doc()->Selection() && !(modifiers & (ModShift | ModAlt)) && Doc()->Bounds().Contains(px, py) &&
+                Doc()->Selection()->Row(py)[px] >= 128)
+            {
+                m_MoveMask = const_cast<Mask *>(Doc()->Selection())->AddRef();
+                m_Drag = Drag::Outline;
+                break;
+            }
+            if (tool != Tool::SelectFree)
+            {
+                m_Drag = Drag::Select;
+                break;
+            }
             m_Path.Clear();
             m_Path.Add(at);
             m_Drag = Drag::Lasso;
+            break;
+
+        case Tool::SelectPolygon:
+            if (m_Polygon && m_Path.Count() > 2)
+            {
+                Point first = ToScreen(m_Path[0].X, m_Path[0].Y);
+                if (hypotf(first.X - x, first.Y - y) < S(8))
+                {
+                    ClosePolygon();
+                    break;
+                }
+            }
+            if (m_Polygon && (modifiers & ModShift))
+                at = Straight(m_Path.Last(), at);
+            if (!m_Polygon)
+            {
+                m_Path.Clear();
+                m_MoveBox = MakeBox(modifiers, 0, 0, 0);
+            }
+            m_Polygon = m_Path.Add(at) || m_Polygon;
+            m_To = at;
+            InvalidateCanvas();
+            break;
+
+        case Tool::Gradient:
+            if (CanEditLayer())
+            {
+                if (Doc()->BeginEdit())
+                    m_Drag = Drag::Gradient;
+                else
+                    Say(IDS_NO_MEMORY);
+            }
             break;
 
         case Tool::Crop:
@@ -168,13 +257,18 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
                 break;
             }
             if (tool == Tool::Wand)
-                Doc()->Select(area, CombineFrom(modifiers));
+            {
+                if (!Doc()->Select(area, CombineFrom(modifiers)))
+                    Say(IDS_NO_MEMORY);
+            }
             else
             {
                 Pixel color = ScalePixel(m_Settings.Colors[m_PickSlot & 1],
                                          (unsigned)(m_Settings.Opacity[Slot()] * 255 + 50) / 100);
-                Doc()->Fill(color, area);
+                bool good = Doc()->Fill(color, area);
                 area->Release();
+                if (!good)
+                    Say(IDS_NO_MEMORY);
             }
             Refresh();
             break;
@@ -182,8 +276,13 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
 
         case Tool::Shapes:
             m_MoveBox = MakeBox(0, 0, 0, 0);
-            if (CanEditLayer() && Doc()->BeginEdit())
-                m_Drag = Drag::Shape;
+            if (CanEditLayer())
+            {
+                if (Doc()->BeginEdit())
+                    m_Drag = Drag::Shape;
+                else
+                    Say(IDS_NO_MEMORY);
+            }
             break;
 
         case Tool::Text:
@@ -305,6 +404,20 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             ApplyMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
 
+        case Drag::Outline:
+            m_To = at;
+            InvalidateCanvas();
+            break;
+
+        case Drag::Gradient:
+            m_To = at;
+            DrawGradient(at, modifiers);
+            break;
+
+        case Drag::Transform:
+            DragTransform(at, modifiers);
+            break;
+
         case Drag::Shape:
             m_To = at;
             DrawShape(m_From, at, modifiers);
@@ -343,6 +456,8 @@ void Studio::ToolUp(float x, float y, int modifiers)
     {
         Changed(m_Stroke.End());
         Refresh();
+        if (m_Stroke.Failed())
+            Say(IDS_NO_MEMORY);
         return;
     }
     m_Drag = Drag::None;
@@ -359,8 +474,29 @@ void Studio::ToolUp(float x, float y, int modifiers)
             EndMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
 
+        case Drag::Outline:
+        {
+            int dx = Round(m_To.X - m_From.X), dy = Round(m_To.Y - m_From.Y);
+            Drop(m_MoveMask);
+            if (dx || dy)
+                MoveOutline(dx, dy);
+            else
+                Doc()->Deselect();
+            Refresh();
+            break;
+        }
+
         case Drag::Shape:
-            Doc()->CommitEdit();
+        case Drag::Gradient:
+        {
+            bool good = Doc()->CommitEdit();
+            Refresh();
+            if (!good)
+                Say(IDS_NO_MEMORY);
+            break;
+        }
+
+        case Drag::Transform:
             Refresh();
             break;
 
@@ -381,14 +517,42 @@ void Studio::CancelTool()
         m_Stroke.Cancel();
     else if (m_Drag == Drag::Move)
         EndMove(0, 0);
-    else if (m_Drag == Drag::Shape)
+    else if (m_Drag == Drag::Shape || m_Drag == Drag::Gradient)
         Doc()->CancelEdit();
+    else if (m_Drag == Drag::Outline)
+        Drop(m_MoveMask);
+    else if (m_Drag == Drag::Transform)
+    {
+        memcpy(m_Quad, m_QuadStart, sizeof(m_Quad));
+        DrawTransform(true);
+    }
     else if (m_Drag == Drag::Crop)
         m_HasCrop = false;
     m_Path.Clear();
+    m_Polygon = false;
     m_Drag = Drag::None;
     if (Doc())
         Refresh();
+}
+
+template <class F> static Mask *TracedMask(int width, int height, F trace)
+{
+    Image *image = Image::Create(width, height);
+    Mask *mask = NULL;
+
+    if (!image)
+        return NULL;
+    plutovg_surface_t *surface = plutovg_surface_create_for_data((unsigned char *)image->Data, width, height,
+                                                                 width * 4);
+    plutovg_canvas_t *canvas = plutovg_canvas_create(surface);
+    trace(canvas);
+    plutovg_canvas_set_rgba(canvas, 0, 0, 0, 1);
+    plutovg_canvas_fill(canvas);
+    plutovg_canvas_destroy(canvas);
+    plutovg_surface_destroy(surface);
+    mask = AlphaMask(image);
+    image->Release();
+    return mask;
 }
 
 void Studio::SelectShape(int modifiers)
@@ -406,43 +570,47 @@ void Studio::SelectShape(int modifiers)
             doc->Deselect();
         return;
     }
-    mask = Mask::Create(doc->Width(), doc->Height());
-    if (!mask)
+    if (lasso)
+        mask = TracedMask(doc->Width(), doc->Height(), [&](plutovg_canvas_t *canvas) {
+            plutovg_canvas_move_to(canvas, m_Path[0].X, m_Path[0].Y);
+            for (int i = 1; i < m_Path.Count(); i++)
+                plutovg_canvas_line_to(canvas, m_Path[i].X, m_Path[i].Y);
+            plutovg_canvas_close_path(canvas);
+        });
+    else if (CurrentTool() == Tool::SelectEllipse)
     {
-        Say(IDS_NO_MEMORY);
-        return;
-    }
-    if (!lasso)
-    {
-        for (int y = box.Top; y < box.Bottom; y++)
-            memset(mask->Row(y) + box.Left, 255, (size_t)box.Width());
+        Box whole = BoxFrom(m_From, m_To);
+        mask = TracedMask(doc->Width(), doc->Height(), [&](plutovg_canvas_t *canvas) {
+            plutovg_canvas_ellipse(canvas, (whole.Left + whole.Right) / 2.0f, (whole.Top + whole.Bottom) / 2.0f,
+                                   whole.Width() / 2.0f, whole.Height() / 2.0f);
+        });
     }
     else
     {
-        Image *image = Image::Create(doc->Width(), doc->Height());
-        if (!image)
-        {
-            mask->Release();
-            Say(IDS_NO_MEMORY);
-            return;
-        }
-        plutovg_surface_t *surface = plutovg_surface_create_for_data((unsigned char *)image->Data, image->Width,
-                                                                     image->Height, image->Width * 4);
-        plutovg_canvas_t *canvas = plutovg_canvas_create(surface);
-        plutovg_canvas_move_to(canvas, m_Path[0].X, m_Path[0].Y);
-        for (int i = 1; i < m_Path.Count(); i++)
-            plutovg_canvas_line_to(canvas, m_Path[i].X, m_Path[i].Y);
-        plutovg_canvas_close_path(canvas);
-        plutovg_canvas_set_rgba(canvas, 0, 0, 0, 1);
-        plutovg_canvas_fill(canvas);
-        plutovg_canvas_destroy(canvas);
-        plutovg_surface_destroy(surface);
-        for (size_t i = 0; i < mask->Bytes(); i++)
-            mask->Data[i] = (uint8_t)AlphaOf(image->Data[i]);
-        image->Release();
+        mask = Mask::Create(doc->Width(), doc->Height());
+        for (int y = box.Top; mask && y < box.Bottom; y++)
+            memset(mask->Row(y) + box.Left, 255, (size_t)box.Width());
     }
     if (!doc->Select(mask, how))
         Say(IDS_NO_MEMORY);
+}
+
+void Studio::ClosePolygon()
+{
+    m_Polygon = false;
+    m_StrokeModifiers = m_MoveBox.Left;
+    SelectShape(m_StrokeModifiers);
+    m_Path.Clear();
+    Refresh();
+}
+
+void Studio::MoveOutline(int dx, int dy)
+{
+    Mask *moved = CroppedMask(Doc()->Selection(), Offset(Doc()->Bounds(), -dx, -dy));
+
+    if (!Doc()->Select(moved, Combine::Replace))
+        Say(IDS_NO_MEMORY);
+    Refresh();
 }
 
 static void TracePolygon(plutovg_canvas_t *canvas, const float (*points)[2], int count, const Box &box)
@@ -509,7 +677,7 @@ static void TraceShape(plutovg_canvas_t *canvas, Shape shape, Point from, Point 
 
 static void Stamp(Document *doc, const Image *scratch, const Box &at, unsigned opacity)
 {
-    Image *pixels = doc->ActiveLayer().Pixels;
+    Image *pixels = doc->Work();
     const Mask *mask = doc->Selection();
     Box box = Intersect(at, doc->Bounds());
 
@@ -520,7 +688,8 @@ static void Stamp(Document *doc, const Image *scratch, const Box &at, unsigned o
         for (int x = box.Left; x < box.Right; x++)
         {
             unsigned amount = mask ? Mul255(opacity, mask->Row(y)[x]) : opacity;
-            row[x] = Over(ScalePixel(from[x - at.Left], amount), row[x]);
+            Pixel top = ScalePixel(from[x - at.Left], amount);
+            row[x] = doc->Locked() ? Atop(top, row[x]) : Over(top, row[x]);
         }
     }
     doc->Edited(box);
@@ -577,44 +746,80 @@ void Studio::DrawShape(Point from, Point to, int modifiers)
     m_MoveBox = box;
 }
 
-bool Studio::StartMove()
+void Studio::DrawGradient(Point to, int modifiers)
+{
+    Document *doc = Doc();
+    unsigned opacity = (unsigned)(m_Settings.Opacity[Slot()] * 255 + 50) / 100;
+    int first = m_PickSlot & 1;
+    Pixel from = ScalePixel(m_Settings.Colors[first], opacity);
+    Pixel last = m_Settings.GradientFade ? 0 : ScalePixel(m_Settings.Colors[1 - first], opacity);
+
+    if (modifiers & ModShift)
+        to = Straight(m_From, to);
+    doc->ResetEdit();
+    if (hypotf(to.X - m_From.X, to.Y - m_From.Y) >= 1)
+    {
+        PaintGradient(doc->Before(), doc->Work(), doc->Selection(), m_From, to, (Gradient)m_Settings.CurrentGradient,
+                      from, last, doc->Locked());
+        doc->Edited(doc->Selection() ? MaskBounds(doc->Selection()) : doc->Bounds());
+    }
+    Changed(doc->Bounds());
+    InvalidateCanvas();
+}
+
+bool Studio::StartMove(bool copy)
 {
     const Mask *mask = Doc()->Selection();
 
     m_LiftedBox = mask ? MaskBounds(mask) : Doc()->Bounds();
-    m_Lifted = Doc()->CopySelection(false);
-    if (!m_Lifted || !Doc()->BeginEdit())
+    m_Lifted = Doc()->BeginEdit() ? Doc()->CopySelection(false) : NULL;
+    if (!m_Lifted)
     {
-        Drop(m_Lifted);
+        Doc()->CancelEdit();
         Say(IDS_NO_MEMORY);
         return false;
     }
     m_MoveMask = mask ? const_cast<Mask *>(mask)->AddRef() : NULL;
     m_MoveBox = m_LiftedBox;
+    m_MoveCopy = copy;
     return true;
+}
+
+static void Cut(Document *doc, const Box &box, const Mask *mask)
+{
+    for (int y = box.Top; y < box.Bottom; y++)
+    {
+        Pixel *row = doc->Work()->Row(y);
+        for (int x = box.Left; x < box.Right; x++)
+            row[x] = mask ? ScalePixel(row[x], 255 - mask->Row(y)[x]) : 0;
+    }
+}
+
+static void Lay(Document *doc, const Image *image, const Box &at)
+{
+    Box box = Intersect(at, doc->Bounds());
+
+    for (int y = box.Top; y < box.Bottom; y++)
+    {
+        Pixel *row = doc->Work()->Row(y);
+        const Pixel *from = image->Row(y - at.Top);
+        for (int x = box.Left; x < box.Right; x++)
+            row[x] = Over(from[x - at.Left], row[x]);
+    }
 }
 
 void Studio::ApplyMove(int dx, int dy)
 {
     Document *doc = Doc();
-    Image *pixels = doc->ActiveLayer().Pixels;
     Box to = Offset(m_LiftedBox, dx, dy), box = Intersect(to, doc->Bounds());
 
+    if (box.Empty())
+        box = MakeBox(0, 0, 0, 0);
     doc->ResetEdit();
-    for (int y = m_LiftedBox.Top; y < m_LiftedBox.Bottom; y++)
-    {
-        Pixel *row = pixels->Row(y);
-        for (int x = m_LiftedBox.Left; x < m_LiftedBox.Right; x++)
-            row[x] = m_MoveMask ? ScalePixel(row[x], 255 - m_MoveMask->Row(y)[x]) : 0;
-    }
-    for (int y = box.Top; y < box.Bottom; y++)
-    {
-        Pixel *row = pixels->Row(y);
-        const Pixel *from = m_Lifted->Row(y - to.Top);
-        for (int x = box.Left; x < box.Right; x++)
-            row[x] = Over(from[x - to.Left], row[x]);
-    }
-    doc->Edited(Unite(m_LiftedBox, box));
+    if (!m_MoveCopy)
+        Cut(doc, m_LiftedBox, m_MoveMask);
+    Lay(doc, m_Lifted, to);
+    doc->Edited(Unite(m_LiftedBox, box), true);
     Changed(Unite(m_LiftedBox, Unite(box, m_MoveBox)));
     m_MoveBox = box;
 }
@@ -622,15 +827,17 @@ void Studio::ApplyMove(int dx, int dy)
 void Studio::EndMove(int dx, int dy)
 {
     Mask *moved = NULL;
+    bool good = true;
 
     if (dx || dy)
     {
         if (m_MoveMask)
             moved = CroppedMask(m_MoveMask, Offset(Doc()->Bounds(), -dx, -dy));
-        if (!Doc()->CommitEdit(moved))
-            Say(IDS_NO_MEMORY);
-        if (moved && MaskBounds(moved).Empty())
-            Doc()->Deselect();
+        good = moved || !m_MoveMask;
+        if (good)
+            good = Doc()->CommitMove(moved);
+        else
+            Doc()->CancelEdit();
     }
     else
         Doc()->CancelEdit();
@@ -639,6 +846,231 @@ void Studio::EndMove(int dx, int dy)
     m_MoveBox = MakeBox(0, 0, 0, 0);
     m_Drag = Drag::None;
     Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
+}
+
+void Studio::StartTransform()
+{
+    Document *doc = Doc();
+    const Mask *mask = doc->Selection();
+    Image *whole;
+
+    if (!CanEditLayer())
+        return;
+    whole = doc->BeginEdit() ? doc->CopySelection(false) : NULL;
+    if (!whole)
+    {
+        doc->CancelEdit();
+        Say(IDS_NO_MEMORY);
+        return;
+    }
+    m_LiftedBox = mask ? MaskBounds(mask) : doc->Bounds();
+    Box used = ImageBounds(whole);
+    m_Lifted = used.Empty() ? NULL : Cropped(whole, used);
+    whole->Release();
+    if (!m_Lifted)
+    {
+        doc->CancelEdit();
+        Say(used.Empty() ? IDS_LAYER_EMPTY : IDS_NO_MEMORY);
+        return;
+    }
+    m_LiftedBox = Offset(used, m_LiftedBox.Left, m_LiftedBox.Top);
+    m_MoveMask = mask ? const_cast<Mask *>(mask)->AddRef() : NULL;
+    m_MoveBox = m_LiftedBox;
+    for (int i = 0; i < 4; i++)
+    {
+        m_Quad[i].X = (float)(i == 1 || i == 2 ? m_LiftedBox.Right : m_LiftedBox.Left);
+        m_Quad[i].Y = (float)(i >= 2 ? m_LiftedBox.Bottom : m_LiftedBox.Top);
+    }
+    m_Transforming = true;
+    Layout();
+    m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
+}
+
+static Box QuadBox(const Point quad[4])
+{
+    float left = quad[0].X, right = left, top = quad[0].Y, bottom = top;
+
+    for (int i = 1; i < 4; i++)
+    {
+        left = Min(left, quad[i].X);
+        right = Max(right, quad[i].X);
+        top = Min(top, quad[i].Y);
+        bottom = Max(bottom, quad[i].Y);
+    }
+    return MakeBox((int)floorf(Clamp(left, -1e6f, 1e6f)) - 1, (int)floorf(Clamp(top, -1e6f, 1e6f)) - 1,
+                   (int)ceilf(Clamp(right, -1e6f, 1e6f)) + 1, (int)ceilf(Clamp(bottom, -1e6f, 1e6f)) + 1);
+}
+
+bool Studio::DrawTransform(bool fast)
+{
+    Document *doc = Doc();
+    Box box = Intersect(QuadBox(m_Quad), doc->Bounds());
+    Image *image = NULL;
+
+    doc->ResetEdit();
+    if (box.Empty())
+        box = MakeBox(0, 0, 0, 0);
+    else if (!(image = Warped(m_Lifted, m_Quad, box, fast)))
+    {
+        Changed(Unite(m_LiftedBox, m_MoveBox));
+        return false;
+    }
+    Cut(doc, m_LiftedBox, m_MoveMask);
+    if (image)
+        Lay(doc, image, box);
+    Drop(image);
+    doc->Edited(Unite(m_LiftedBox, box), true);
+    Changed(Unite(m_LiftedBox, Unite(box, m_MoveBox)));
+    m_MoveBox = box;
+    Layout();
+    m_Device->Invalidate(MakeBox(0, S(40), m_Width, m_CanvasBox.Bottom));
+    return true;
+}
+
+int Studio::TransformHandle(float x, float y) const
+{
+    Point p[4];
+    bool inside = false;
+
+    for (int i = 0; i < 4; i++)
+        p[i] = ToScreen(m_Quad[i].X, m_Quad[i].Y);
+    for (int i = 0; i < 8; i++)
+    {
+        const Point &a = p[i / 2], &c = p[(i / 2 + (i & 1)) & 3];
+        if (hypotf((a.X + c.X) / 2 - x, (a.Y + c.Y) / 2 - y) <= S(9))
+            return i;
+    }
+    for (int i = 0, k = 3; i < 4; k = i++)
+    {
+        if ((p[i].Y > y) != (p[k].Y > y) && x < (p[k].X - p[i].X) * (y - p[i].Y) / (p[k].Y - p[i].Y) + p[i].X)
+            inside = !inside;
+    }
+    return inside ? 8 : 9;
+}
+
+void Studio::DragTransform(Point at, int modifiers)
+{
+    const Point *q = m_QuadStart;
+    Point next[4], center = { (q[0].X + q[1].X + q[2].X + q[3].X) / 4, (q[0].Y + q[1].Y + q[2].Y + q[3].Y) / 4 };
+    float dx = at.X - m_From.X, dy = at.Y - m_From.Y;
+
+    memcpy(next, q, sizeof(next));
+    if (m_Handle == 8)
+    {
+        if (modifiers & ModShift)
+        {
+            if (fabsf(dx) > fabsf(dy))
+                dy = 0;
+            else
+                dx = 0;
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            next[i].X += (float)Round(dx);
+            next[i].Y += (float)Round(dy);
+        }
+    }
+    else if (m_Handle == 9)
+    {
+        float turn = atan2f(at.Y - center.Y, at.X - center.X) - atan2f(m_From.Y - center.Y, m_From.X - center.X);
+        if (modifiers & ModShift)
+            turn = floorf(turn / (Pi / 12) + 0.5f) * (Pi / 12);
+        for (int i = 0; i < 4; i++)
+        {
+            float x = q[i].X - center.X, y = q[i].Y - center.Y;
+            next[i].X = center.X + x * cosf(turn) - y * sinf(turn);
+            next[i].Y = center.Y + x * sinf(turn) + y * cosf(turn);
+        }
+    }
+    else if (modifiers & ModControl)
+    {
+        next[m_Handle / 2].X += dx;
+        next[m_Handle / 2].Y += dy;
+        if (m_Handle & 1)
+        {
+            next[(m_Handle / 2 + 1) & 3].X += dx;
+            next[(m_Handle / 2 + 1) & 3].Y += dy;
+        }
+    }
+    else
+    {
+        int corner = m_Handle / 2, other = (corner + (m_Handle & 1)) & 3;
+        Point hold = { (q[corner].X + q[other].X) / 2, (q[corner].Y + q[other].Y) / 2 };
+        Point anchor = { (q[(corner + 2) & 3].X + q[(other + 2) & 3].X) / 2,
+                         (q[(corner + 2) & 3].Y + q[(other + 2) & 3].Y) / 2 };
+        float ax = q[1].X - q[0].X, ay = q[1].Y - q[0].Y, bx = q[3].X - q[0].X, by = q[3].Y - q[0].Y;
+        float area = ax * by - ay * bx, hx, hy, tx, ty, sx, sy;
+        if (modifiers & ModAlt)
+            anchor = center;
+        if (fabsf(area) < 1e-3f)
+            return;
+        hx = hold.X - anchor.X;
+        hy = hold.Y - anchor.Y;
+        tx = hx + dx;
+        ty = hy + dy;
+        if (!(m_Handle & 1) && !(modifiers & ModShift))
+            sx = sy = (tx * hx + ty * hy) / Max(1e-3f, hx * hx + hy * hy);
+        else
+        {
+            float u = (hx * by - hy * bx) / area, v = (ax * hy - ay * hx) / area;
+            float s = (tx * by - ty * bx) / area, t = (ax * ty - ay * tx) / area;
+            sx = fabsf(u) > 1e-4f ? s / u : 1;
+            sy = fabsf(v) > 1e-4f ? t / v : 1;
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            float x = q[i].X - anchor.X, y = q[i].Y - anchor.Y;
+            float u = (x * by - y * bx) / area * sx, v = (ax * y - ay * x) / area * sy;
+            next[i].X = anchor.X + ax * u + bx * v;
+            next[i].Y = anchor.Y + ay * u + by * v;
+        }
+    }
+    m_To = at;
+    if (!SolidQuad(next))
+        return;
+    memcpy(m_Quad, next, sizeof(next));
+    DrawTransform(true);
+}
+
+void Studio::EndTransform(bool keep)
+{
+    Document *doc = Doc();
+    bool same = true, good = true;
+    Mask *moved = NULL;
+
+    if (!m_Transforming)
+        return;
+    m_Transforming = false;
+    for (int i = 0; i < 4; i++)
+        same = same && m_Quad[i].X == (i == 1 || i == 2 ? m_LiftedBox.Right : m_LiftedBox.Left) &&
+               m_Quad[i].Y == (i >= 2 ? m_LiftedBox.Bottom : m_LiftedBox.Top);
+    if (keep && !same)
+    {
+        if (m_MoveMask)
+        {
+            Mask *part = CroppedMask(m_MoveMask, m_LiftedBox);
+            moved = part ? WarpedMask(part, m_Quad, doc->Bounds()) : NULL;
+            Drop(part);
+            good = moved != NULL;
+        }
+        if (good)
+        {
+            good = DrawTransform(false);
+            if (good)
+                good = doc->CommitMove(moved);
+            else
+                Drop(moved);
+        }
+    }
+    doc->CancelEdit();
+    Drop(m_Lifted);
+    Drop(m_MoveMask);
+    m_MoveBox = MakeBox(0, 0, 0, 0);
+    Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
 }
 
 int Studio::CropHandle(float x, float y) const
@@ -662,9 +1094,13 @@ void Studio::ApplyCrop()
     if (!m_HasCrop)
         return;
     m_HasCrop = false;
-    if (Doc()->ResizeCanvas(m_CropBox))
+    bool whole = m_CropBox.Width() == Doc()->Width() && m_CropBox.Height() == Doc()->Height();
+    bool good = whole || Doc()->ResizeCanvas(m_CropBox);
+    if (good && !whole)
         m_Tabs[m_Current]->Look.Fit = true;
     Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
 }
 
 void Studio::StartText(Point at)
@@ -722,12 +1158,15 @@ void Studio::EndText(bool keep)
 {
     if (!m_Typing)
         return;
+    bool good = true;
     m_Typing = false;
     if (keep && m_TypedCount)
-        Doc()->CommitEdit();
+        good = Doc()->CommitEdit();
     else
         Doc()->CancelEdit();
     Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
 }
 
 void Studio::TypedCaret(Point *top, float *height) const

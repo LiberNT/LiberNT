@@ -27,7 +27,13 @@ enum class StrokeKind
 {
     Paint,
     Erase,
-    Blur
+    Blur,
+    Smudge,
+    Clone,
+    Sharpen,
+    Dodge,
+    Burn,
+    Sponge
 };
 
 struct BrushStyle
@@ -37,6 +43,9 @@ struct BrushStyle
     unsigned Opacity;
     bool Pressure;
     Pixel Color;
+    int Hardness;
+    int Smoothing;
+    int ShiftX, ShiftY;
 };
 
 class Stroke
@@ -50,6 +59,7 @@ public:
     Box End();
     void Cancel();
     bool Active() const { return m_Document != NULL; }
+    bool Failed() const { return m_Failed; }
 
 private:
     struct Sample
@@ -61,6 +71,9 @@ private:
     Box Stamp(const Sample &at, float angle);
     void Blend(const Box &area);
     void Soften(const Box &area, const Sample &at, float radius);
+    void Drag(const Box &area, const Sample &at, float radius);
+    Pixel Change(const Image *before, Pixel old, int x, int y, unsigned amount) const;
+    Box Follow(float x, float y, float pressure);
     float Cover(float dx, float dy, float radius, float force, int px, int py) const;
 
     Document *m_Document;
@@ -68,10 +81,12 @@ private:
     StrokeKind m_Kind;
     Image *m_Pixels;
     Coverage *m_Mask;
-    Sample m_Last, m_Middle;
+    Sample m_Last, m_Middle, m_Hand;
+    float *m_Carried;
+    int m_CarrySide;
     float m_Left;
     float m_Cos, m_Sin;
-    bool m_Moved;
+    bool m_Moved, m_Failed;
     uint32_t m_Seed;
     float m_Bristles[64];
 };

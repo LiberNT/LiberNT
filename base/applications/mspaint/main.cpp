@@ -6,6 +6,9 @@
  */
 
 #include "codec.h"
+#include "effectdialog.h"
+#include "psd.h"
+#include "recovery.h"
 #include "resource.h"
 #include "studio.h"
 
@@ -28,7 +31,7 @@ namespace Paint
 static const wchar_t ClassName[] = L"LiberNTPaint";
 static const wchar_t SettingsKey[] = L"Software\\LiberNT\\Paint";
 static const int MinWidth = 960, MinHeight = 640;
-static const UINT_PTR BlinkTimer = 1;
+static const UINT_PTR BlinkTimer = 1, RecoveryTimer = 2;
 
 struct FontEntry
 {
@@ -91,6 +94,10 @@ private:
     void SetWallpaper();
     void NewPicture();
     void SizeDialog(bool canvas);
+    void RunEffect(Effect kind, bool onLayer);
+    void NewAdjustment(Effect kind);
+    bool AcceptsLoss(Tab *item, const wchar_t *path);
+    void Recover();
     void ChooseTextFont();
     void Copy(bool merged, bool cut);
     void Paste();
@@ -121,6 +128,8 @@ private:
     Control m_TipControl;
     bool m_SizeCanvas, m_SizeBusy;
     int m_SizeWidth, m_SizeHeight;
+    Sampling m_SizeMethod;
+    Recovery m_Recovery;
 };
 
 static wchar_t *FileName(const wchar_t *path)
@@ -133,7 +142,7 @@ Shell::Shell(HINSTANCE instance) :
     m_Bitmap(NULL), m_OldBitmap(NULL), m_Dpi(96), m_Studio(NULL), m_FontCount(0), m_EditIndex(-1),
     m_EditClosing(false), m_TrackingMouse(false), m_Releasing(false), m_CaptionDown(-1), m_MenuOpen(NULL), m_MenuIndex(-1),
     m_MenuNext(-1), m_MenuNested(false), m_MenuOnPopup(false), m_SizeCanvas(false), m_SizeBusy(false),
-    m_SizeWidth(0), m_SizeHeight(0)
+    m_SizeWidth(0), m_SizeHeight(0), m_SizeMethod(Sampling::Sharp)
 {
     ZeroMemory(&m_Surface, sizeof(m_Surface));
     ZeroMemory(m_Fonts, sizeof(m_Fonts));
@@ -598,6 +607,23 @@ void Shell::Open(const wchar_t *path)
         SHAddToRecentDocs(SHARD_PATHW, full);
 }
 
+static bool HasLayers(const Document *document)
+{
+    return document->LayerCount() > 1 || document->LayerAt(0).Cover || document->LayerAt(0).Adjust.Kind != Effect::None;
+}
+
+bool Shell::AcceptsLoss(Tab *item, const wchar_t *path)
+{
+    bool photoshop = IsPsdName(path);
+
+    if (item->FlatSaveAccepted || (photoshop ? FitsPsd(item->Doc) : KeepsLayers(path) || !HasLayers(item->Doc)))
+        return true;
+    if (Ask(photoshop ? IDS_PSD_LOST : IDS_LAYERS_LOST, NULL, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+        return false;
+    item->FlatSaveAccepted = true;
+    return true;
+}
+
 static void SplitFilter(wchar_t *filter)
 {
     for (; *filter; filter++)
@@ -610,7 +636,7 @@ static void SplitFilter(wchar_t *filter)
 void Shell::OpenDialog()
 {
     static const DWORD Room = 32768;
-    wchar_t filter[512], *files = (wchar_t *)calloc(Room, sizeof(wchar_t));
+    wchar_t filter[512], *files = (wchar_t *)Allocate(Room, sizeof(wchar_t));
     OPENFILENAMEW open;
 
     if (!files)
@@ -640,14 +666,14 @@ void Shell::OpenDialog()
             }
         }
     }
-    free(files);
+    Free(files);
 }
 
 bool Shell::Save(int tab)
 {
     Tab *item = m_Studio->At(tab);
     static const wchar_t *const Saved[] = { L".lpaint", L".png", L".jpg", L".jpeg", L".jpe", L".jfif", L".bmp",
-                                            L".dib", L".gif", L".tif", L".tiff" };
+                                            L".dib", L".gif", L".tif", L".tiff", L".psd" };
     const wchar_t *extension = PathFindExtensionW(item->Path);
     bool known = false;
 
@@ -656,25 +682,23 @@ bool Shell::Save(int tab)
         known |= !lstrcmpiW(extension, Saved[i]);
     if (!item->Path[0] || !known)
         return SaveAs(tab, false);
-    if (!KeepsLayers(item->Path) && item->Doc->LayerCount() > 1 && !item->FlatSaveAccepted)
-    {
-        if (Ask(IDS_LAYERS_LOST, NULL, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
-            return SaveAs(tab, false);
-        item->FlatSaveAccepted = true;
-    }
+    if (!AcceptsLoss(item, item->Path))
+        return SaveAs(tab, false);
     if (!SavePicture(item->Doc, item->Path))
     {
         Ask(IDS_SAVE_FAILED, item->Title, MB_OK | MB_ICONWARNING);
         return false;
     }
     item->Doc->MarkSaved();
+    m_Recovery.Forget(item);
     m_Studio->Refresh();
     return true;
 }
 
 bool Shell::SaveAs(int tab, bool copy)
 {
-    static const wchar_t *const Extensions[] = { L".lpaint", L".png", L".jpg", L".bmp", L".gif", L".tif" };
+    static const wchar_t *const Extensions[] = { L".lpaint", L".png", L".jpg", L".bmp", L".gif", L".tif",
+                                                 L".psd" };
     int first = copy ? 1 : 0;
     Tab *item = m_Studio->At(tab);
     wchar_t filter[512], path[MaxPathText];
@@ -695,7 +719,7 @@ bool Shell::SaveAs(int tab, bool copy)
     save.lpstrFile = path;
     save.nMaxFile = ARRAYSIZE(path);
     save.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST;
-    if (!copy && item->Doc->LayerCount() == 1)
+    if (!copy && !HasLayers(item->Doc))
     {
         save.nFilterIndex = 2;
         for (int i = 0; i < (int)ARRAYSIZE(Extensions); i++)
@@ -719,12 +743,8 @@ bool Shell::SaveAs(int tab, bool copy)
     if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
         Ask(IDS_REPLACE, FileName(path), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return false;
-    if (!copy && !KeepsLayers(path) && item->Doc->LayerCount() > 1)
-    {
-        if (Ask(IDS_LAYERS_LOST, NULL, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
-            return false;
-        item->FlatSaveAccepted = true;
-    }
+    if ((!copy || IsPsdName(path)) && !AcceptsLoss(item, path))
+        return false;
     SetCursor(LoadCursorW(NULL, IDC_WAIT));
     if (!SavePicture(item->Doc, path))
     {
@@ -735,6 +755,7 @@ bool Shell::SaveAs(int tab, bool copy)
     if (copy)
         return true;
     item->Doc->MarkSaved();
+    m_Recovery.Forget(item);
     m_Studio->SetTabPath(tab, path, FileName(path));
     return true;
 }
@@ -752,6 +773,7 @@ bool Shell::Close(int tab)
         if (answer == IDYES && !Save(tab))
             return false;
     }
+    m_Recovery.Forget(m_Studio->At(tab));
     m_Studio->CloseTab(tab);
     return true;
 }
@@ -898,6 +920,14 @@ INT_PTR CALLBACK Shell::SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARA
             CheckDlgButton(dialog, IDC_KEEP_RATIO, self->m_SizeCanvas ? BST_UNCHECKED : BST_CHECKED);
             CheckDlgButton(dialog, IDC_CENTER, BST_CHECKED);
             ShowWindow(GetDlgItem(dialog, self->m_SizeCanvas ? IDC_KEEP_RATIO : IDC_CENTER), SW_HIDE);
+            for (int i = 0; i < 3; i++)
+            {
+                self->Text(IDS_SHARP + i, label, ARRAYSIZE(label));
+                SendDlgItemMessageW(dialog, IDC_METHOD, CB_ADDSTRING, 0, (LPARAM)label);
+            }
+            SendDlgItemMessageW(dialog, IDC_METHOD, CB_SETCURSEL, (WPARAM)self->m_SizeMethod, 0);
+            ShowWindow(GetDlgItem(dialog, IDC_METHOD), self->m_SizeCanvas ? SW_HIDE : SW_SHOW);
+            ShowWindow(GetDlgItem(dialog, IDC_METHOD_LABEL), self->m_SizeCanvas ? SW_HIDE : SW_SHOW);
             SendDlgItemMessageW(dialog, IDC_WIDTH, EM_SETLIMITTEXT, 5, 0);
             SendDlgItemMessageW(dialog, IDC_HEIGHT, EM_SETLIMITTEXT, 5, 0);
             return TRUE;
@@ -930,6 +960,8 @@ INT_PTR CALLBACK Shell::SizeProc(HWND dialog, UINT message, WPARAM wParam, LPARA
                 }
                 self->m_SizeWidth = width;
                 self->m_SizeHeight = height;
+                self->m_SizeMethod = (Sampling)Clamp((int)SendDlgItemMessageW(dialog, IDC_METHOD, CB_GETCURSEL, 0, 0),
+                                                     0, 2);
                 EndDialog(dialog, IsDlgButtonChecked(dialog, IDC_CENTER) ? IDYES : IDOK);
             }
             return TRUE;
@@ -952,9 +984,55 @@ void Shell::SizeDialog(bool canvas)
         return;
     SetCursor(LoadCursorW(NULL, IDC_WAIT));
     good = canvas ? m_Studio->ResizeCanvas(m_SizeWidth, m_SizeHeight, answer == IDYES) :
-                    m_Studio->ResizeImage(m_SizeWidth, m_SizeHeight);
+                    m_Studio->ResizeImage(m_SizeWidth, m_SizeHeight, m_SizeMethod);
     if (!good)
         Ask(IDS_NO_MEMORY, NULL, MB_OK | MB_ICONWARNING);
+}
+
+void Shell::RunEffect(Effect kind, bool onLayer)
+{
+    const Slider *sliders;
+    Tuning tuning;
+    bool keep;
+
+    if (!m_Studio->StartEffect(kind, onLayer, &tuning))
+        return;
+    keep = !SlidersOf(tuning.Kind, &sliders) || AskEffect(m_Instance, m_Window, m_Studio, &tuning);
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    m_Studio->EndEffect(tuning, keep);
+}
+
+void Shell::NewAdjustment(Effect kind)
+{
+    const Settings &settings = m_Studio->Options();
+    const Slider *sliders;
+    Tuning tuning;
+    bool keep;
+
+    DefaultTuning(kind, settings.Colors[0], settings.Colors[1], &tuning);
+    if (!m_Studio->AddAdjustment(tuning) || !SlidersOf(kind, &sliders) ||
+        !m_Studio->StartEffect(Effect::None, true, &tuning))
+        return;
+    keep = AskEffect(m_Instance, m_Window, m_Studio, &tuning);
+    if (!m_Studio->EndEffect(tuning, false))
+        return;
+    m_Studio->DropAdjustment();
+    if (keep)
+        m_Studio->AddAdjustment(tuning);
+}
+
+void Shell::Recover()
+{
+    wchar_t path[MAX_PATH], format[64];
+
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, path)) ||
+        !PathAppendW(path, L"LiberNT Paint") ||
+        (!CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) ||
+        !PathAppendW(path, L"Recovery") || !m_Recovery.Open(path))
+        return;
+    Text(IDS_RECOVERED, format, ARRAYSIZE(format));
+    m_Recovery.Restore(m_Studio, format);
+    SetTimer(m_Window, RecoveryTimer, 5000, NULL);
 }
 
 void Shell::ChooseTextFont()
@@ -1044,8 +1122,19 @@ void Shell::Run(int command)
     m_Studio->Query(command, &enabled, &checked);
     if (!enabled)
         return;
+    if (command > CMD_EFFECT_FIRST && command < CMD_EFFECT_FIRST + (int)Effect::Count)
+    {
+        RunEffect((Effect)(command - CMD_EFFECT_FIRST), false);
+        return;
+    }
+    if (command > CMD_ADJUST_FIRST && command < CMD_ADJUST_FIRST + (int)Effect::Count)
+    {
+        NewAdjustment((Effect)(command - CMD_ADJUST_FIRST));
+        return;
+    }
     switch (command)
     {
+        case CMD_ADJUST_EDIT: RunEffect(Effect::None, true); break;
         case CMD_NEW: NewPicture(); break;
         case CMD_OPEN: OpenDialog(); break;
         case CMD_SAVE: Save(tab); break;
@@ -1085,17 +1174,10 @@ void Shell::LoadSettings()
     if (RegQueryValueExW(key, L"Tools", NULL, &type, (BYTE *)&saved, &size) == ERROR_SUCCESS && type == REG_BINARY &&
         size == sizeof(saved))
     {
-        bool good = saved.Preset >= 0 && saved.Preset < 4 && saved.CurrentTool >= 0 &&
-                    saved.CurrentTool < (int)Tool::Count && saved.CurrentShape >= 0 &&
-                    saved.CurrentShape < (int)Shape::Count && saved.CurrentShapeMode >= 0 &&
-                    saved.CurrentShapeMode < (int)ShapeMode::Count && saved.Tolerance >= 0 &&
-                    saved.Tolerance <= 255 && saved.FontSize >= 4 && saved.FontSize <= 1000;
-        for (int i = 0; i < (int)ARRAYSIZE(saved.Size); i++)
-            good = good && saved.Size[i] >= 1 && saved.Size[i] <= 500 && saved.Opacity[i] >= 1 &&
-                   saved.Opacity[i] <= 100;
-        if (good)
+        if (ValidSettings(&saved))
         {
             saved.FontName[31] = 0;
+            saved.Shown[(int)GroupOf((Tool)saved.CurrentTool)] = saved.CurrentTool;
             if (saved.CurrentTool == (int)Tool::Crop || saved.CurrentTool == (int)Tool::Ruler)
                 saved.CurrentTool = (int)Tool::Brush;
             m_Studio->Options() = saved;
@@ -1479,7 +1561,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         case WM_KEYDOWN:
             if (m_Studio->Key((int)wParam, Modifiers()))
                 RefreshCursor();
-            else if (wParam == VK_DELETE)
+            else if (wParam == VK_DELETE || (wParam == VK_BACK && !m_Studio->Typing()))
                 m_Studio->Command(CMD_CLEAR);
             return 0;
 
@@ -1524,6 +1606,8 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         case WM_TIMER:
             if (wParam == BlinkTimer)
                 m_Studio->Blink();
+            else if (wParam == RecoveryTimer)
+                m_Recovery.Save(m_Studio, GetTickCount());
             return 0;
 
         case WM_CTLCOLOREDIT:
@@ -1542,7 +1626,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         case WM_DROPFILES:
         {
             HDROP drop = (HDROP)wParam;
-            UINT count = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
+            UINT count = IsWindowEnabled(m_Window) ? DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0) : 0;
             for (UINT i = 0; i < count; i++)
             {
                 wchar_t path[MaxPathText];
@@ -1554,9 +1638,14 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         }
 
         case WM_QUERYENDSESSION:
-            return CloseAll();
+            return IsWindowEnabled(m_Window) && CloseAll();
 
         case WM_CLOSE:
+            if (!IsWindowEnabled(m_Window))
+            {
+                SetForegroundWindow(GetLastActivePopup(m_Window));
+                return 0;
+            }
             SaveSettings();
             if (CloseAll())
                 DestroyWindow(m_Window);
@@ -1564,6 +1653,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
 
         case WM_DESTROY:
             KillTimer(m_Window, BlinkTimer);
+            KillTimer(m_Window, RecoveryTimer);
             PostQuitMessage(0);
             return 0;
     }
@@ -1645,6 +1735,7 @@ int Shell::Run(int argc, wchar_t **argv, int show)
         DestroyWindow(m_Window);
         return 0;
     }
+    Recover();
     if (!m_Studio->TabCount())
         NewPicture();
 

@@ -6,6 +6,7 @@
  */
 
 #include "codec.h"
+#include "psd.h"
 
 #include <objidl.h>
 #include <shlwapi.h>
@@ -180,9 +181,9 @@ LoadResult LoadPicture(const wchar_t *path, const wchar_t *layerName, Document *
     if (!size)
         return LoadResult::Empty;
     data = (const uint8_t *)GlobalLock(memory);
-    if (IsLayerFile(data, size))
+    if (IsLayerFile(data, size) || IsPsd(data, size))
     {
-        *document = LoadLayers(data, size);
+        *document = IsPsd(data, size) ? LoadPsd(data, size, layerName) : LoadLayers(data, size);
         result = *document ? LoadResult::Good : LoadResult::Failed;
         GlobalUnlock(memory);
         GlobalFree(memory);
@@ -201,9 +202,14 @@ LoadResult LoadPicture(const wchar_t *path, const wchar_t *layerName, Document *
     return result == LoadResult::Good && !*document ? LoadResult::Failed : result;
 }
 
+bool IsPsdName(const wchar_t *path)
+{
+    return !lstrcmpiW(PathFindExtensionW(path), L".psd");
+}
+
 bool KeepsLayers(const wchar_t *path)
 {
-    return !lstrcmpiW(PathFindExtensionW(path), L".lpaint");
+    return !lstrcmpiW(PathFindExtensionW(path), L".lpaint") || IsPsdName(path);
 }
 
 static bool FindEncoder(const wchar_t *mime, CLSID *id)
@@ -311,7 +317,8 @@ bool SavePicture(const Document *document, const wchar_t *path)
     if (KeepsLayers(path))
     {
         List<uint8_t> bytes;
-        return SaveLayers(document, &bytes) && WriteWhole(path, bytes.Data(), (DWORD)bytes.Count());
+        return (IsPsdName(path) ? SavePsd(document, &bytes) : SaveLayers(document, &bytes)) &&
+               WriteWhole(path, bytes.Data(), (DWORD)bytes.Count());
     }
     return SaveImage(document->Flat(), path);
 }

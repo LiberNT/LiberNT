@@ -14,7 +14,16 @@ namespace Paint
 {
 
 static const uint8_t Magic[8] = { 'L', 'P', 'A', 'I', 'N', 'T', '\r', '\n' };
-static const uint32_t Version = 1;
+static const uint32_t Version = 2;
+
+enum LayerFlag
+{
+    FlagClipped = 1,
+    FlagLocked = 2,
+    FlagCover = 4,
+    FlagCoverOff = 8,
+    FlagAdjust = 16
+};
 
 static bool Write(List<uint8_t> *out, uint32_t value, int bytes)
 {
@@ -51,10 +60,46 @@ bool IsLayerFile(const uint8_t *data, size_t size)
     return size >= sizeof(Magic) && !memcmp(data, Magic, sizeof(Magic));
 }
 
-static bool PackPixels(const Image *image, List<uint8_t> *out)
+static void PutRow(const Image *image, int y, uint8_t *line)
+{
+    const Pixel *row = image->Row(y);
+
+    for (int x = 0; x < image->Width; x++)
+    {
+        line[x * 4] = (uint8_t)BlueOf(row[x]);
+        line[x * 4 + 1] = (uint8_t)GreenOf(row[x]);
+        line[x * 4 + 2] = (uint8_t)RedOf(row[x]);
+        line[x * 4 + 3] = (uint8_t)AlphaOf(row[x]);
+    }
+}
+
+static void PutRow(const Mask *mask, int y, uint8_t *line)
+{
+    memcpy(line, mask->Row(y), (size_t)mask->Width);
+}
+
+static void GetRow(Image *image, int y, const uint8_t *line)
+{
+    Pixel *row = image->Row(y);
+
+    for (int x = 0; x < image->Width; x++)
+    {
+        unsigned a = line[x * 4 + 3];
+        row[x] = MakePixel(a, Min(a, (unsigned)line[x * 4 + 2]), Min(a, (unsigned)line[x * 4 + 1]),
+                           Min(a, (unsigned)line[x * 4]));
+    }
+}
+
+static void GetRow(Mask *mask, int y, const uint8_t *line)
+{
+    memcpy(mask->Row(y), line, (size_t)mask->Width);
+}
+
+template <class T> static bool Pack(const Raster<T> *raster, List<uint8_t> *out)
 {
     z_stream stream;
-    uint8_t chunk[16384], *line = (uint8_t *)malloc((size_t)image->Width * 4);
+    size_t stride = (size_t)raster->Width * sizeof(T);
+    uint8_t chunk[16384], *line = (uint8_t *)Allocate(stride, 1);
     size_t sizeAt = (size_t)out->Count();
     bool good = line && Write(out, 0, 4);
     int code = Z_OK;
@@ -62,33 +107,26 @@ static bool PackPixels(const Image *image, List<uint8_t> *out)
     memset(&stream, 0, sizeof(stream));
     if (!good || deflateInit(&stream, 4) != Z_OK)
     {
-        free(line);
+        Free(line);
         return false;
     }
-    for (int y = 0; good && y < image->Height; y++)
+    for (int y = 0; good && y < raster->Height; y++)
     {
-        const Pixel *row = image->Row(y);
-        for (int x = 0; x < image->Width; x++)
-        {
-            line[x * 4] = (uint8_t)BlueOf(row[x]);
-            line[x * 4 + 1] = (uint8_t)GreenOf(row[x]);
-            line[x * 4 + 2] = (uint8_t)RedOf(row[x]);
-            line[x * 4 + 3] = (uint8_t)AlphaOf(row[x]);
-        }
+        PutRow(raster, y, line);
         stream.next_in = line;
-        stream.avail_in = (uInt)image->Width * 4;
+        stream.avail_in = (uInt)stride;
         do
         {
             stream.next_out = chunk;
             stream.avail_out = sizeof(chunk);
-            code = deflate(&stream, y == image->Height - 1 ? Z_FINISH : Z_NO_FLUSH);
-            for (size_t i = 0; good && i < sizeof(chunk) - stream.avail_out; i++)
-                good = out->Add(chunk[i]);
+            code = deflate(&stream, y == raster->Height - 1 ? Z_FINISH : Z_NO_FLUSH);
+            good = (code == Z_OK || code == Z_STREAM_END || code == Z_BUF_ERROR) &&
+                   out->Append(chunk, (int)(sizeof(chunk) - stream.avail_out));
         } while (good && stream.avail_out == 0);
     }
     good = good && code == Z_STREAM_END;
     deflateEnd(&stream);
-    free(line);
+    Free(line);
     if (good)
     {
         uint32_t size = (uint32_t)((size_t)out->Count() - sizeAt - 4);
@@ -98,26 +136,33 @@ static bool PackPixels(const Image *image, List<uint8_t> *out)
     return good;
 }
 
-static Image *UnpackPixels(const uint8_t *data, uint32_t size, int width, int height)
+template <class T> static Raster<T> *Unpack(Reader *in, int width, int height)
 {
-    Image *image = Image::Create(width, height);
+    uint32_t size = in->Read(4);
+    size_t stride = (size_t)width * sizeof(T);
+    Raster<T> *raster;
     z_stream stream;
-    uint8_t *line = (uint8_t *)malloc((size_t)width * 4);
-    bool good = image && line;
+    uint8_t *line;
+    bool good;
 
+    if (!in->Good || size > in->Size - in->At)
+        return NULL;
+    raster = Raster<T>::Create(width, height);
+    line = (uint8_t *)Allocate(stride, 1);
+    good = raster && line;
     memset(&stream, 0, sizeof(stream));
     if (!good || inflateInit(&stream) != Z_OK)
     {
-        free(line);
-        Drop(image);
+        Free(line);
+        Drop(raster);
         return NULL;
     }
-    stream.next_in = (Bytef *)data;
+    stream.next_in = (Bytef *)(in->Data + in->At);
     stream.avail_in = size;
     for (int y = 0; good && y < height; y++)
     {
         stream.next_out = line;
-        stream.avail_out = (uInt)width * 4;
+        stream.avail_out = (uInt)stride;
         while (stream.avail_out)
         {
             int code = inflate(&stream, Z_NO_FLUSH);
@@ -127,39 +172,39 @@ static Image *UnpackPixels(const uint8_t *data, uint32_t size, int width, int he
                 break;
             }
         }
-        Pixel *row = image->Row(y);
-        for (int x = 0; good && x < width; x++)
-        {
-            unsigned a = line[x * 4 + 3];
-            row[x] = MakePixel(a, Min(a, (unsigned)line[x * 4 + 2]), Min(a, (unsigned)line[x * 4 + 1]),
-                               Min(a, (unsigned)line[x * 4]));
-        }
+        if (good)
+            GetRow(raster, y, line);
     }
     inflateEnd(&stream);
-    free(line);
+    Free(line);
+    in->At += size;
     if (!good)
-        Drop(image);
-    return image;
+        Drop(raster);
+    return raster;
 }
 
 bool SaveLayers(const Document *document, List<uint8_t> *out)
 {
-    bool good = true;
-
-    for (int i = 0; i < 8; i++)
-        good = good && out->Add(Magic[i]);
-    good = good && Write(out, Version, 4) && Write(out, (uint32_t)document->Width(), 4) &&
+    bool good = out->Append(Magic, sizeof(Magic)) && Write(out, Version, 4) && Write(out, (uint32_t)document->Width(), 4) &&
            Write(out, (uint32_t)document->Height(), 4) && Write(out, (uint32_t)document->LayerCount(), 4) &&
            Write(out, (uint32_t)document->ActiveIndex(), 4);
     for (int i = 0; good && i < document->LayerCount(); i++)
     {
         const Layer &layer = document->LayerAt(i);
         int length = (int)wcslen(layer.Name);
+        bool adjust = layer.Adjust.Kind != Effect::None;
+        uint32_t flags = (layer.Clipped ? FlagClipped : 0) | (layer.Locked ? FlagLocked : 0) |
+                         (layer.Cover ? FlagCover : 0) | (layer.CoverOff ? FlagCoverOff : 0) |
+                         (adjust ? FlagAdjust : 0);
         good = Write(out, (uint32_t)length, 2);
         for (int k = 0; good && k < length; k++)
             good = Write(out, (uint32_t)layer.Name[k], 2);
         good = good && Write(out, layer.Visible, 1) && Write(out, layer.Opacity, 1) &&
-               Write(out, (uint32_t)layer.Mode, 1) && Write(out, 0, 1) && PackPixels(layer.Pixels, out);
+               Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1);
+        good = good && (!adjust || Write(out, (uint32_t)layer.Adjust.Kind, 4));
+        for (int k = 0; good && adjust && k < MaxValues; k++)
+            good = Write(out, (uint32_t)layer.Adjust.Values[k], 4);
+        good = good && (adjust || Pack(layer.Pixels, out)) && (!layer.Cover || Pack(layer.Cover, out));
     }
     return good;
 }
@@ -169,9 +214,13 @@ Document *LoadLayers(const uint8_t *data, size_t size)
     Reader in = { data, size, sizeof(Magic), true };
     Layer layers[MaxLayers];
     int width, height, count, active, read = 0;
+    uint32_t version;
     bool good;
 
-    if (!IsLayerFile(data, size) || in.Read(4) != Version)
+    if (!IsLayerFile(data, size))
+        return NULL;
+    version = in.Read(4);
+    if (version < 1 || version > Version)
         return NULL;
     width = (int)in.Read(4);
     height = (int)in.Read(4);
@@ -183,7 +232,7 @@ Document *LoadLayers(const uint8_t *data, size_t size)
     while (good && read < count)
     {
         Layer &layer = layers[read];
-        uint32_t length = in.Read(2), packed;
+        uint32_t length = in.Read(2), mode, flags;
         good = in.Good && length < (uint32_t)MaxName;
         for (uint32_t k = 0; good && k < length; k++)
             layer.Name[k] = (wchar_t)in.Read(2);
@@ -191,23 +240,41 @@ Document *LoadLayers(const uint8_t *data, size_t size)
             break;
         layer.Visible = in.Read(1) != 0;
         layer.Opacity = (uint8_t)in.Read(1);
-        packed = in.Read(1);
-        good = packed < (uint32_t)Blend::Count;
-        layer.Mode = (Blend)packed;
-        in.Read(1);
-        packed = in.Read(4);
-        good = good && in.Good && packed <= in.Size - in.At;
+        mode = in.Read(1);
+        flags = in.Read(1);
+        good = in.Good && mode < (uint32_t)Blend::Count;
         if (!good)
             break;
-        layer.Pixels = UnpackPixels(in.Data + in.At, packed, width, height);
-        in.At += packed;
+        layer.Mode = (Blend)mode;
+        if (version == 1)
+            flags = 0;
+        layer.Clipped = (flags & FlagClipped) != 0;
+        layer.Locked = (flags & FlagLocked) != 0;
+        layer.CoverOff = (flags & FlagCoverOff) != 0;
+        if (flags & FlagAdjust)
+        {
+            uint32_t kind = in.Read(4);
+            for (int k = 0; k < MaxValues; k++)
+                layer.Adjust.Values[k] = (int32_t)in.Read(4);
+            good = in.Good && kind > 0 && kind < (uint32_t)Effect::Count &&
+                   ClassOf((Effect)kind) == EffectClass::Adjust;
+            layer.Adjust.Kind = good ? (Effect)kind : Effect::None;
+            good = good && ValidTuning(&layer.Adjust);
+        }
+        if (good)
+            layer.Pixels = flags & FlagAdjust ? Image::Create(width, height) : Unpack<Pixel>(&in, width, height);
         good = layer.Pixels != NULL;
         read += good;
+        if (good && (flags & FlagCover))
+            good = (layer.Cover = Unpack<uint8_t>(&in, width, height)) != NULL;
     }
     if (good)
         return Document::FromLayers(width, height, layers, count, active);
     for (int i = 0; i < read; i++)
-        layers[i].Pixels->Release();
+    {
+        Drop(layers[i].Pixels);
+        Drop(layers[i].Cover);
+    }
     return NULL;
 }
 

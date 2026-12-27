@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "image.h"
+#include "effects.h"
 
 namespace Paint
 {
@@ -29,16 +29,35 @@ enum class Blend : uint8_t
     Burn,
     Difference,
     Add,
+    LinearBurn,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    DarkerColor,
+    LighterColor,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
     Count
 };
 
 struct Layer
 {
     Image *Pixels;
+    Mask *Cover;
     wchar_t Name[MaxName];
     bool Visible;
+    bool Clipped;
+    bool Locked;
+    bool CoverOff;
     uint8_t Opacity;
     Blend Mode;
+    Tuning Adjust;
 };
 
 struct State
@@ -53,10 +72,12 @@ enum class Combine
 {
     Replace,
     Add,
-    Subtract
+    Subtract,
+    Intersect
 };
 
 Pixel BlendPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity);
+Pixel ClipPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity);
 void BlendRow(Pixel *bottom, const Pixel *top, int count, Blend mode, unsigned opacity);
 
 class Document
@@ -78,43 +99,71 @@ public:
     const Image *Flat() const { return m_Flat; }
     bool Modified() const { return m_Position != m_SavedAt; }
     void MarkSaved() { m_SavedAt = m_Position; }
+    void MarkChanged() { m_SavedAt = -1; }
+    unsigned Stamp() const { return m_Stamp; }
     void MarkUnsaved() { m_SavedAt = -1; }
     void Compose(const Box &area);
 
     void Activate(int index);
     bool AddLayer(const wchar_t *name, Image *pixels);
+    bool AddAdjustment(const wchar_t *name, const Tuning &tuning);
+    bool SetAdjustment(int index, const Tuning &tuning);
+    void TryAdjustment(const Tuning &tuning);
+    bool AddShadow(const wchar_t *name, const Tuning &tuning);
     bool DuplicateLayer(const wchar_t *name);
+    bool LayerFromSelection(const wchar_t *name, bool cut);
     bool DeleteLayer();
     bool MoveLayer(int from, int to);
+    bool CanMergeDown() const;
     bool MergeDown();
     bool Flatten(const wchar_t *name);
     bool RenameLayer(int index, const wchar_t *name);
     bool ShowLayer(int index, bool visible);
+    bool ShowOnly(int index);
     bool SetLayerBlend(int index, Blend mode);
     bool SetLayerOpacity(int index, uint8_t opacity);
+    bool ClipLayer(int index, bool clipped);
+    bool LockLayer(int index, bool locked);
+
+    bool AddCover(bool hide);
+    bool RemoveCover(bool apply);
+    bool UseCover(bool use);
+    bool InvertCover();
+    void TargetCover(bool cover) { m_CoverTarget = cover && ActiveLayer().Cover && !m_Before; }
+    bool OnCover() const { return ActiveLayer().Cover && (m_CoverTarget || ActiveLayer().Adjust.Kind != Effect::None); }
 
     bool Select(Mask *mask, Combine how);
     bool SelectAll();
     bool Deselect();
+    bool Reselect();
+    bool CanReselect() const { return m_LastSelection && !Selection(); }
     bool InvertSelection();
 
+    bool CanEdit() const { return ActiveLayer().Adjust.Kind == Effect::None || ActiveLayer().Cover; }
     Image *BeginEdit();
     const Image *Before() const { return m_Before; }
+    Image *Work() { return m_Work; }
+    bool Locked() const { return ActiveLayer().Locked && !OnCover(); }
     bool Editing() const { return m_Before != NULL; }
-    void Edited(const Box &area);
+    void Edited(const Box &area, bool moved = false);
     void ResetEdit();
-    bool CommitEdit(Mask *selection = NULL);
+    bool CommitEdit();
+    bool CommitMove(Mask *selection);
     void CancelEdit();
 
+    bool Apply(const Tuning &tuning);
     bool Fill(Pixel color, const Mask *area);
     bool Erase();
     bool InvertColors();
     bool Desaturate();
+    bool StretchLevels(bool perChannel);
     bool FlipLayer(bool horizontal);
 
-    bool Resize(int width, int height);
+    bool Resize(int width, int height, Sampling how);
     bool ResizeCanvas(const Box &area);
+    bool Trim();
     bool Turn(int quarters);
+    bool Rotate(float degrees);
     bool Flip(bool horizontal);
 
     Image *CopySelection(bool merged) const;
@@ -123,12 +172,18 @@ public:
     bool CanRedo() const { return m_Position < m_Steps.Count(); }
     bool Undo();
     bool Redo();
+    void DropRedo();
+    size_t HistoryBytes() const { return m_HistorySize; }
+
+    static void *operator new(size_t size) noexcept { return Allocate(1, size); }
+    static void operator delete(void *memory) { Free(memory); }
 
 private:
     struct Step
     {
         State *Old, *New;
         Image *Pixels;
+        Mask *Cover;
         Box Area;
         Pixel *OldBits, *NewBits;
         size_t Size;
@@ -138,22 +193,36 @@ private:
     bool Start(State *state);
     static State *CopyState(const State *from);
     static void FreeState(State *state);
-    bool Apply(State *state);
+    bool MakeFlat(const State *state, Image **flat, Image **rows) const;
+    void Show(State *state, Image *flat, Image *rows);
     bool Replace(State *state);
-    bool Push(const Step &step);
+    void Push(const Step &step);
+    static size_t Dropped(const State *from, const State *to);
     static void FreeStep(Step &step);
-    void DropRedo();
-    void PasteBits(Image *pixels, const Box &area, const Pixel *bits);
+    bool Travel(bool back);
+    bool Commit(bool move, Mask *selection);
+    static void PasteBits(const Step &step, const Pixel *bits);
+    void PutCover(const Box &area);
+    void ComposeRow(int y, int left, int width, Pixel *out);
+    bool ApplyAdjust(const Tuning &tuning);
+    bool ApplyFilter(const Tuning &tuning);
+    bool ApplyOutline(const Tuning &tuning);
     template <class F> bool EachPixel(F change);
 
     State *m_State;
     Image *m_Flat;
+    Image *m_Rows;
+    Tuner *m_Tuners;
     Image *m_Before;
+    Image *m_Work;
+    bool m_CoverTarget;
+    Mask *m_LastSelection;
     Box m_Dirty;
     List<Step> m_Steps;
     int m_Position;
     int m_SavedAt;
     size_t m_HistorySize;
+    unsigned m_Stamp;
 };
 
 }

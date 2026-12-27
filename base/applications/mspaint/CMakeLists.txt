@@ -6,11 +6,17 @@ include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 list(APPEND SOURCE
     codec.cpp
     document.cpp
+    effectdialog.cpp
+    effects.cpp
+    filters.cpp
     image.cpp
     layerfile.cpp
     layout.cpp
     main.cpp
+    memory.cpp
     painter.cpp
+    psd.cpp
+    recovery.cpp
     stroke.cpp
     studio.cpp
     tools.cpp

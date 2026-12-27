@@ -40,7 +40,13 @@ BEGIN
         MENUITEM "C&lear\tDel", CMD_CLEAR
         MENUITEM SEPARATOR
         MENUITEM "&Fill with drawing color\tCtrl+Backspace", CMD_FILL
+        MENUITEM "Fill with s&econd color\tCtrl+Shift+Backspace", CMD_FILL_SECOND
+        MENUITEM "&Outline...", CMD_EFFECT_FIRST + 32
+        MENUITEM SEPARATOR
+        MENUITEM "Free tr&ansform\tCtrl+T", CMD_TRANSFORM
+        MENUITEM SEPARATOR
         MENUITEM "&Swap colors\tX", CMD_SWAP
+        MENUITEM "&Black and white colors\tD", CMD_DEFAULT_COLORS
     END
 END
 
@@ -51,15 +57,57 @@ BEGIN
         MENUITEM "&Resize...\tCtrl+R", CMD_RESIZE
         MENUITEM "&Canvas size...\tCtrl+Shift+R", CMD_CANVAS_SIZE
         MENUITEM "Cr&op to selection", CMD_CROP
+        MENUITEM "&Trim empty edges", CMD_TRIM
         MENUITEM SEPARATOR
         MENUITEM "Rotate ri&ght", CMD_TURN_RIGHT
         MENUITEM "Rotate &left", CMD_TURN_LEFT
         MENUITEM "Rotate &180°", CMD_TURN_HALF
+        MENUITEM "Rotate b&y angle...", CMD_EFFECT_FIRST + 34
         MENUITEM "Flip &horizontal", CMD_FLIP_H
         MENUITEM "Flip &vertical", CMD_FLIP_V
         MENUITEM SEPARATOR
-        MENUITEM "&Invert layer colors\tCtrl+I", CMD_INVERT
-        MENUITEM "&Black and white layer", CMD_GRAY
+        POPUP "&Adjust colors"
+        BEGIN
+            MENUITEM "&Brightness and contrast...", CMD_EFFECT_FIRST + 1
+            MENUITEM "&Levels...\tCtrl+L", CMD_EFFECT_FIRST + 2
+            MENUITEM "&Curves...\tCtrl+M", CMD_EFFECT_FIRST + 3
+            MENUITEM "&Exposure...", CMD_EFFECT_FIRST + 4
+            MENUITEM SEPARATOR
+            MENUITEM "&Vibrance...", CMD_EFFECT_FIRST + 5
+            MENUITEM "&Hue and saturation...\tCtrl+U", CMD_EFFECT_FIRST + 6
+            MENUITEM "C&olor balance...\tCtrl+B", CMD_EFFECT_FIRST + 7
+            MENUITEM "Bl&ack and white...", CMD_EFFECT_FIRST + 8
+            MENUITEM "&Photo filter...", CMD_EFFECT_FIRST + 9
+            MENUITEM "&Gradient map...", CMD_EFFECT_FIRST + 10
+            MENUITEM SEPARATOR
+            MENUITEM "Po&sterize...", CMD_EFFECT_FIRST + 11
+            MENUITEM "&Threshold...", CMD_EFFECT_FIRST + 12
+            MENUITEM SEPARATOR
+            MENUITEM "Auto to&ne\tCtrl+Shift+L", CMD_AUTO_TONE
+            MENUITEM "Auto contrast", CMD_AUTO_CONTRAST
+            MENUITEM "&Invert\tCtrl+I", CMD_INVERT
+            MENUITEM "&Remove colors\tCtrl+Shift+U", CMD_GRAY
+        END
+        POPUP "&Filter"
+        BEGIN
+            MENUITEM "&Last filter again\tCtrl+Alt+F", CMD_REPEAT_FILTER
+            MENUITEM SEPARATOR
+            MENUITEM "&Gaussian blur...", CMD_EFFECT_FIRST + 14
+            MENUITEM "&Motion blur...", CMD_EFFECT_FIRST + 15
+            MENUITEM "&Zoom blur...", CMD_EFFECT_FIRST + 16
+            MENUITEM SEPARATOR
+            MENUITEM "&Sharpen...", CMD_EFFECT_FIRST + 17
+            MENUITEM "&High pass...", CMD_EFFECT_FIRST + 18
+            MENUITEM SEPARATOR
+            MENUITEM "Add &noise...", CMD_EFFECT_FIRST + 19
+            MENUITEM "Me&dian...", CMD_EFFECT_FIRST + 20
+            MENUITEM SEPARATOR
+            MENUITEM "&Pixelate...", CMD_EFFECT_FIRST + 21
+            MENUITEM "&Emboss...", CMD_EFFECT_FIRST + 22
+            MENUITEM "&Find edges...", CMD_EFFECT_FIRST + 23
+            MENUITEM "&Vignette...", CMD_EFFECT_FIRST + 24
+            MENUITEM "&Clouds...", CMD_EFFECT_FIRST + 25
+        END
     END
 END
 
@@ -69,8 +117,45 @@ BEGIN
     BEGIN
         MENUITEM "&New layer\tCtrl+Shift+N", CMD_LAYER_NEW
         MENUITEM "D&uplicate layer\tCtrl+J", CMD_LAYER_COPY
+        MENUITEM "Layer from c&ut\tCtrl+Shift+J", CMD_LAYER_CUT
+        MENUITEM "Layer from visi&ble\tCtrl+Shift+Alt+E", CMD_LAYER_STAMP
         MENUITEM "&Delete layer", CMD_LAYER_DELETE
         MENUITEM "&Rename...\tF2", CMD_LAYER_RENAME
+        MENUITEM SEPARATOR
+        POPUP "New ad&justment layer"
+        BEGIN
+            MENUITEM "&Brightness and contrast...", CMD_ADJUST_FIRST + 1
+            MENUITEM "&Levels...", CMD_ADJUST_FIRST + 2
+            MENUITEM "&Curves...", CMD_ADJUST_FIRST + 3
+            MENUITEM "&Exposure...", CMD_ADJUST_FIRST + 4
+            MENUITEM SEPARATOR
+            MENUITEM "&Vibrance...", CMD_ADJUST_FIRST + 5
+            MENUITEM "&Hue and saturation...", CMD_ADJUST_FIRST + 6
+            MENUITEM "C&olor balance...", CMD_ADJUST_FIRST + 7
+            MENUITEM "Bl&ack and white...", CMD_ADJUST_FIRST + 8
+            MENUITEM "&Photo filter...", CMD_ADJUST_FIRST + 9
+            MENUITEM "&Gradient map...", CMD_ADJUST_FIRST + 10
+            MENUITEM SEPARATOR
+            MENUITEM "Po&sterize...", CMD_ADJUST_FIRST + 11
+            MENUITEM "&Threshold...", CMD_ADJUST_FIRST + 12
+            MENUITEM "&Invert", CMD_ADJUST_FIRST + 13
+        END
+        MENUITEM "&Edit adjustment...", CMD_ADJUST_EDIT
+        POPUP "Mas&k"
+        BEGIN
+            MENUITEM "Add, &show all or the selection", CMD_MASK_SHOW
+            MENUITEM "Add, &hide all or the selection", CMD_MASK_HIDE
+            MENUITEM SEPARATOR
+            MENUITEM "&Paint on the mask", CMD_MASK_EDIT
+            MENUITEM "&Turn off", CMD_MASK_OFF
+            MENUITEM "&Invert", CMD_MASK_INVERT
+            MENUITEM SEPARATOR
+            MENUITEM "&Apply", CMD_MASK_APPLY
+            MENUITEM "&Delete", CMD_MASK_DELETE
+        END
+        MENUITEM "&Clip to the layer below\tCtrl+Alt+G", CMD_LAYER_CLIP
+        MENUITEM "&Lock transparent pixels", CMD_LAYER_LOCK
+        MENUITEM "Drop &shadow...", CMD_EFFECT_FIRST + 33
         MENUITEM SEPARATOR
         POPUP "&Blend mode"
         BEGIN
@@ -86,6 +171,21 @@ BEGIN
             MENUITEM "Color burn", CMD_BLEND_FIRST + 9
             MENUITEM "Difference", CMD_BLEND_FIRST + 10
             MENUITEM "Add", CMD_BLEND_FIRST + 11
+            MENUITEM SEPARATOR
+            MENUITEM "Linear burn", CMD_BLEND_FIRST + 12
+            MENUITEM "Vivid light", CMD_BLEND_FIRST + 13
+            MENUITEM "Linear light", CMD_BLEND_FIRST + 14
+            MENUITEM "Pin light", CMD_BLEND_FIRST + 15
+            MENUITEM "Hard mix", CMD_BLEND_FIRST + 16
+            MENUITEM "Darker color", CMD_BLEND_FIRST + 17
+            MENUITEM "Lighter color", CMD_BLEND_FIRST + 18
+            MENUITEM "Exclusion", CMD_BLEND_FIRST + 19
+            MENUITEM "Subtract", CMD_BLEND_FIRST + 20
+            MENUITEM "Divide", CMD_BLEND_FIRST + 21
+            MENUITEM "Hue", CMD_BLEND_FIRST + 22
+            MENUITEM "Saturation", CMD_BLEND_FIRST + 23
+            MENUITEM "Color", CMD_BLEND_FIRST + 24
+            MENUITEM "Luminosity", CMD_BLEND_FIRST + 25
         END
         POPUP "&Opacity"
         BEGIN
@@ -117,7 +217,18 @@ BEGIN
     BEGIN
         MENUITEM "Select &all\tCtrl+A", CMD_SELECT_ALL
         MENUITEM "&Deselect\tCtrl+D", CMD_SELECT_NONE
+        MENUITEM "&Reselect\tCtrl+Shift+D", CMD_RESELECT
         MENUITEM "&Invert selection\tCtrl+Shift+I", CMD_SELECT_INVERT
+        MENUITEM SEPARATOR
+        MENUITEM "Color ra&nge...", CMD_EFFECT_FIRST + 31
+        MENUITEM "&Layer pixels", CMD_SELECT_LAYER
+        MENUITEM "Layer &mask", CMD_SELECT_MASK
+        MENUITEM SEPARATOR
+        MENUITEM "&Feather...\tShift+F6", CMD_EFFECT_FIRST + 26
+        MENUITEM "&Expand...", CMD_EFFECT_FIRST + 27
+        MENUITEM "&Contract...", CMD_EFFECT_FIRST + 28
+        MENUITEM "&Border...", CMD_EFFECT_FIRST + 29
+        MENUITEM "&Smooth...", CMD_EFFECT_FIRST + 30
     END
 END
 
@@ -133,6 +244,8 @@ BEGIN
         MENUITEM "Rotate view &left", CMD_ROTATE_LEFT
         MENUITEM "Rotate view &right", CMD_ROTATE_RIGHT
         MENUITEM "Reset ro&tation", CMD_ROTATE_RESET
+        MENUITEM SEPARATOR
+        MENUITEM "Pixel &grid", CMD_PIXEL_GRID
         MENUITEM SEPARATOR
         MENUITEM "A&bout Paint", CMD_ABOUT
     END
@@ -154,6 +267,21 @@ BEGIN
         MENUITEM "Color burn", CMD_BLEND_FIRST + 9
         MENUITEM "Difference", CMD_BLEND_FIRST + 10
         MENUITEM "Add", CMD_BLEND_FIRST + 11
+        MENUITEM SEPARATOR
+        MENUITEM "Linear burn", CMD_BLEND_FIRST + 12
+        MENUITEM "Vivid light", CMD_BLEND_FIRST + 13
+        MENUITEM "Linear light", CMD_BLEND_FIRST + 14
+        MENUITEM "Pin light", CMD_BLEND_FIRST + 15
+        MENUITEM "Hard mix", CMD_BLEND_FIRST + 16
+        MENUITEM "Darker color", CMD_BLEND_FIRST + 17
+        MENUITEM "Lighter color", CMD_BLEND_FIRST + 18
+        MENUITEM "Exclusion", CMD_BLEND_FIRST + 19
+        MENUITEM "Subtract", CMD_BLEND_FIRST + 20
+        MENUITEM "Divide", CMD_BLEND_FIRST + 21
+        MENUITEM "Hue", CMD_BLEND_FIRST + 22
+        MENUITEM "Saturation", CMD_BLEND_FIRST + 23
+        MENUITEM "Color", CMD_BLEND_FIRST + 24
+        MENUITEM "Luminosity", CMD_BLEND_FIRST + 25
         MENUITEM SEPARATOR
         POPUP "&Opacity"
         BEGIN
@@ -242,7 +370,104 @@ BEGIN
     END
 END
 
-IDD_SIZE DIALOGEX 0, 0, 200, 98
+IDM_HARDNESS MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "100%", CMD_HARDNESS_FIRST + 4
+        MENUITEM "75%", CMD_HARDNESS_FIRST + 3
+        MENUITEM "50%", CMD_HARDNESS_FIRST + 2
+        MENUITEM "25%", CMD_HARDNESS_FIRST + 1
+        MENUITEM "0%", CMD_HARDNESS_FIRST + 0
+    END
+END
+
+IDM_SMOOTHING MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "0%", CMD_SMOOTHING_FIRST + 0
+        MENUITEM "25%", CMD_SMOOTHING_FIRST + 1
+        MENUITEM "50%", CMD_SMOOTHING_FIRST + 2
+        MENUITEM "75%", CMD_SMOOTHING_FIRST + 3
+        MENUITEM "100%", CMD_SMOOTHING_FIRST + 4
+    END
+END
+
+IDM_GRADIENT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Linear", CMD_GRADIENT_FIRST + 0
+        MENUITEM "Radial", CMD_GRADIENT_FIRST + 1
+        MENUITEM "Angle", CMD_GRADIENT_FIRST + 2
+        MENUITEM "Reflected", CMD_GRADIENT_FIRST + 3
+        MENUITEM "Diamond", CMD_GRADIENT_FIRST + 4
+        MENUITEM SEPARATOR
+        MENUITEM "Color to transparent", CMD_GRADIENT_FADE
+    END
+END
+
+IDM_GROUP_SELECT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Rectangle select\tM", CMD_TOOL_FIRST + 1
+        MENUITEM "Ellipse select\tM", CMD_TOOL_FIRST + 16
+    END
+END
+
+IDM_GROUP_LASSO MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Free select\tL", CMD_TOOL_FIRST + 2
+        MENUITEM "Polygon select\tL", CMD_TOOL_FIRST + 17
+    END
+END
+
+IDM_GROUP_BRUSH MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Brush\tB", CMD_TOOL_FIRST + 5
+        MENUITEM "Clone\tB", CMD_TOOL_FIRST + 18
+    END
+END
+
+IDM_GROUP_FILL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Fill\tG", CMD_TOOL_FIRST + 8
+        MENUITEM "Gradient\tG", CMD_TOOL_FIRST + 19
+    END
+END
+
+IDM_GROUP_BLUR MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Blur\tU", CMD_TOOL_FIRST + 10
+        MENUITEM "Sharpen\tU", CMD_TOOL_FIRST + 20
+        MENUITEM "Smudge\tU", CMD_TOOL_FIRST + 21
+        MENUITEM "Lighten\tU", CMD_TOOL_FIRST + 22
+        MENUITEM "Darken\tU", CMD_TOOL_FIRST + 23
+        MENUITEM "Fade colors\tU", CMD_TOOL_FIRST + 24
+    END
+END
+
+IDD_EFFECT DIALOGEX 0, 0, 236, 60
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 9, "Segoe UI"
+BEGIN
+    AUTOCHECKBOX "&Preview", IDC_PREVIEW, 10, 40, 60, 12
+    PUSHBUTTON "&Reset", IDC_RESET, 70, 38, 50, 15
+    DEFPUSHBUTTON "OK", IDOK, 124, 38, 50, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 178, 38, 50, 15
+END
+
+IDD_SIZE DIALOGEX 0, 0, 200, 118
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 FONT 9, "Segoe UI"
 BEGIN
@@ -254,8 +479,10 @@ BEGIN
     LTEXT "pixels", IDC_STATIC, 130, 34, 60, 10
     AUTOCHECKBOX "&Keep the proportions", IDC_KEEP_RATIO, 10, 53, 180, 12
     AUTOCHECKBOX "Keep the picture in the &center", IDC_CENTER, 10, 53, 180, 12
-    DEFPUSHBUTTON "OK", IDOK, 86, 76, 50, 15
-    PUSHBUTTON "Cancel", IDCANCEL, 142, 76, 50, 15
+    LTEXT "&Method:", IDC_METHOD_LABEL, 10, 74, 50, 10
+    COMBOBOX IDC_METHOD, 64, 71, 126, 60, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 86, 96, 50, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 142, 96, 50, 15
 END
 
 STRINGTABLE
@@ -357,9 +584,141 @@ BEGIN
     IDS_PASTE_FAILED "The clipboard does not hold a picture."
     IDS_TOO_LARGE "A picture can be up to 16384 pixels on each side and 100 million pixels in all."
     IDS_LAYERS_LOST "This file type keeps one flat picture. Save a copy as a Paint file to keep the layers."
-    IDS_FILTER_OPEN "Pictures|*.lpaint;*.png;*.jpg;*.jpeg;*.jpe;*.jfif;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.emf;*.wmf|All files|*.*|"
-    IDS_FILTER_SAVE "Paint file with layers (*.lpaint)|*.lpaint|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|"
-    IDS_FILTER_EXPORT "PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|"
+    IDS_FILTER_OPEN "Pictures|*.lpaint;*.psd;*.png;*.jpg;*.jpeg;*.jpe;*.jfif;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.emf;*.wmf|All files|*.*|"
+    IDS_FILTER_SAVE "Paint file with layers (*.lpaint)|*.lpaint|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|Photoshop (*.psd)|*.psd|"
+    IDS_FILTER_EXPORT "PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|Photoshop (*.psd)|*.psd|"
     IDS_ABOUT "Paint for LiberNT"
     IDS_REPLACE """%s"" already exists. Do you want to replace it?"
+    IDS_TOOL_ELLIPSE "Ellipse select (M)"
+    IDS_TOOL_POLYGON "Polygon select (L)"
+    IDS_TOOL_CLONE "Clone (B)"
+    IDS_TOOL_GRADIENT "Gradient (G)"
+    IDS_TOOL_SHARPEN "Sharpen (U)"
+    IDS_TOOL_SMUDGE "Smudge (U)"
+    IDS_TOOL_DODGE "Lighten (U)"
+    IDS_TOOL_BURN "Darken (U)"
+    IDS_TOOL_SPONGE "Fade colors (U)"
+    IDS_BLEND_LINEAR_BURN "Linear burn"
+    IDS_BLEND_VIVID "Vivid light"
+    IDS_BLEND_LINEAR_LIGHT "Linear light"
+    IDS_BLEND_PIN "Pin light"
+    IDS_BLEND_HARD_MIX "Hard mix"
+    IDS_BLEND_DARKER "Darker color"
+    IDS_BLEND_LIGHTER "Lighter color"
+    IDS_BLEND_EXCLUSION "Exclusion"
+    IDS_BLEND_SUBTRACT "Subtract"
+    IDS_BLEND_DIVIDE "Divide"
+    IDS_BLEND_HUE "Hue"
+    IDS_BLEND_SATURATION "Saturation"
+    IDS_BLEND_COLOR "Color"
+    IDS_BLEND_LUMINOSITY "Luminosity"
+    IDS_EFFECT_FIRST "Brightness and contrast"
+    IDS_EFFECT_LEVELS "Levels"
+    IDS_EFFECT_CURVES "Curves"
+    IDS_EFFECT_EXPOSURE "Exposure"
+    IDS_EFFECT_VIBRANCE "Vibrance"
+    IDS_EFFECT_HUE "Hue and saturation"
+    IDS_EFFECT_BALANCE "Color balance"
+    IDS_EFFECT_BLACK_WHITE "Black and white"
+    IDS_EFFECT_PHOTO "Photo filter"
+    IDS_EFFECT_GRADIENT_MAP "Gradient map"
+    IDS_EFFECT_POSTERIZE "Posterize"
+    IDS_EFFECT_THRESHOLD "Threshold"
+    IDS_EFFECT_INVERT "Invert"
+    IDS_EFFECT_GAUSSIAN "Gaussian blur"
+    IDS_EFFECT_MOTION "Motion blur"
+    IDS_EFFECT_ZOOM "Zoom blur"
+    IDS_EFFECT_SHARPEN "Sharpen"
+    IDS_EFFECT_HIGH_PASS "High pass"
+    IDS_EFFECT_NOISE "Add noise"
+    IDS_EFFECT_MEDIAN "Median"
+    IDS_EFFECT_PIXELATE "Pixelate"
+    IDS_EFFECT_EMBOSS "Emboss"
+    IDS_EFFECT_EDGES "Find edges"
+    IDS_EFFECT_VIGNETTE "Vignette"
+    IDS_EFFECT_CLOUDS "Clouds"
+    IDS_EFFECT_FEATHER "Feather"
+    IDS_EFFECT_EXPAND "Expand"
+    IDS_EFFECT_CONTRACT "Contract"
+    IDS_EFFECT_BORDER "Border"
+    IDS_EFFECT_SMOOTH "Smooth"
+    IDS_EFFECT_COLOR_RANGE "Color range"
+    IDS_EFFECT_OUTLINE "Outline"
+    IDS_EFFECT_SHADOW "Drop shadow"
+    IDS_EFFECT_ROTATE "Rotate by angle"
+    IDS_GRADIENT_LINEAR "Linear"
+    IDS_GRADIENT_RADIAL "Radial"
+    IDS_GRADIENT_ANGLE "Angle"
+    IDS_GRADIENT_REFLECTED "Reflected"
+    IDS_GRADIENT_DIAMOND "Diamond"
+    IDS_GRADIENT_COLORS "Two colors"
+    IDS_GRADIENT_FADE "Color to transparent"
+    IDS_BRIGHTNESS "Brightness"
+    IDS_CONTRAST "Contrast"
+    IDS_INPUT_BLACK "Input black"
+    IDS_GAMMA "Gamma"
+    IDS_INPUT_WHITE "Input white"
+    IDS_OUTPUT_BLACK "Output black"
+    IDS_OUTPUT_WHITE "Output white"
+    IDS_BLACKS "Blacks"
+    IDS_SHADOWS "Shadows"
+    IDS_MIDTONES "Midtones"
+    IDS_HIGHLIGHTS "Highlights"
+    IDS_WHITES "Whites"
+    IDS_EXPOSURE "Exposure"
+    IDS_OFFSET "Offset"
+    IDS_VIBRANCE "Vibrance"
+    IDS_SATURATION "Saturation"
+    IDS_HUE "Hue"
+    IDS_LIGHTNESS "Lightness"
+    IDS_COLORIZE "Colorize"
+    IDS_SHADOWS_RED "Shadows red"
+    IDS_SHADOWS_GREEN "Shadows green"
+    IDS_SHADOWS_BLUE "Shadows blue"
+    IDS_MIDTONES_RED "Midtones red"
+    IDS_MIDTONES_GREEN "Midtones green"
+    IDS_MIDTONES_BLUE "Midtones blue"
+    IDS_HIGHLIGHTS_RED "Highlights red"
+    IDS_HIGHLIGHTS_GREEN "Highlights green"
+    IDS_HIGHLIGHTS_BLUE "Highlights blue"
+    IDS_REDS "Reds"
+    IDS_YELLOWS "Yellows"
+    IDS_GREENS "Greens"
+    IDS_CYANS "Cyans"
+    IDS_BLUES "Blues"
+    IDS_MAGENTAS "Magentas"
+    IDS_DENSITY "Density"
+    IDS_REVERSE "Reverse"
+    IDS_STEPS "Steps"
+    IDS_LEVEL "Level"
+    IDS_RADIUS "Radius"
+    IDS_ANGLE "Angle"
+    IDS_DISTANCE "Distance"
+    IDS_AMOUNT "Amount"
+    IDS_THRESHOLD "Threshold"
+    IDS_ONE_COLOR "One color"
+    IDS_CELL "Cell size"
+    IDS_HEIGHT "Height"
+    IDS_MIDPOINT "Midpoint"
+    IDS_SCALE "Scale"
+    IDS_PIXEL_COUNT "Pixels"
+    IDS_FUZZINESS "Tolerance"
+    IDS_WIDTH "Width"
+    IDS_PLACE "Inside to outside"
+    IDS_HARDNESS_VALUE "Hardness %d%%"
+    IDS_SMOOTHING_VALUE "Smoothing %d%%"
+    IDS_TRANSFORM "Free transform"
+    IDS_TRANSFORM_HINT "%s, %d°. Enter applies, Esc cancels"
+    IDS_POLYGON_HINT "Enter or a double-click closes the shape"
+    IDS_CLONE_HINT "Alt+click the spot to copy from."
+    IDS_ADJUST_ONLY "This adjustment layer has no pixels. Add a mask to paint on it."
+    IDS_LAYER_EMPTY "This layer is empty."
+    IDS_LOCKED_INFO "%s, locked"
+    IDS_MORE_TOOLS "%s. Right-click for more tools"
+    IDS_MASK_HINT "Layer mask. Click to paint on it, Shift+click turns it off"
+    IDS_SHARP "Sharp (best for photos)"
+    IDS_SMOOTH "Smooth"
+    IDS_HARD "Hard edges (pixel art)"
+    IDS_PSD_LOST "Photoshop files cannot keep some of these adjustment layers. They stay visible in the flat picture only. Save anyway?"
+    IDS_RECOVERED "%s (recovered)"
 END

@@ -57,6 +57,120 @@ WindowPixel(HWND Window, int X, int Y)
     return Color;
 }
 
+static BOOL CALLBACK
+FindDialog(HWND Window, LPARAM Param)
+{
+    WCHAR Name[16];
+
+    if (GetClassNameW(Window, Name, _countof(Name)) && !lstrcmpW(Name, L"#32770"))
+    {
+        *(HWND *)Param = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID CALLBACK
+CommandDone(HWND Window, UINT Message, ULONG_PTR Data, LRESULT Result)
+{
+    *(bool *)Data = true;
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static HWND
+OpenDialog(HWND Main, DWORD Thread, int Command, bool *Finished)
+{
+    HWND Dialog = NULL;
+    DWORD_PTR Result;
+
+    *Finished = false;
+    ok(SendMessageCallbackW(Main, WM_COMMAND, Command, 0, CommandDone, (ULONG_PTR)Finished),
+       "Cannot send, error %lu\n", GetLastError());
+    SendMessageTimeoutW(Main, WM_NULL, 0, 0, SMTO_NORMAL, 10000, &Result);
+    EnumThreadWindows(Thread, FindDialog, (LPARAM)&Dialog);
+    ok(Dialog != NULL, "Command %d shows no dialog\n", Command);
+    return Dialog;
+}
+
+static bool
+EndDialogWith(HWND Dialog, int Button, const bool *Finished)
+{
+    UINT_PTR Guard = SetTimer(NULL, 0, 10000, NULL);
+    DWORD_PTR Result;
+    MSG Message;
+
+    SendMessageTimeoutW(Dialog, WM_COMMAND, Button, 0, SMTO_NORMAL, 10000, &Result);
+    while (!*Finished && GetMessageW(&Message, NULL, 0, 0) > 0 && Message.message != WM_TIMER)
+        DispatchMessageW(&Message);
+    KillTimer(NULL, Guard);
+    return *Finished;
+}
+
+static void
+CheckPlaces(HWND Dialog, int Command)
+{
+    RECT Boxes[40], Client, Common;
+    int Count = 0;
+
+    GetClientRect(Dialog, &Client);
+    MapWindowPoints(Dialog, NULL, (POINT *)&Client, 2);
+    for (HWND Item = GetWindow(Dialog, GW_CHILD); Item && Count < (int)_countof(Boxes);
+         Item = GetWindow(Item, GW_HWNDNEXT))
+    {
+        RECT *Box = &Boxes[Count++];
+        int Id = GetDlgCtrlID(Item);
+        GetWindowRect(Item, Box);
+        ok(Box->left >= Client.left && Box->top >= Client.top && Box->right <= Client.right &&
+           Box->bottom <= Client.bottom && Box->right > Box->left && Box->bottom > Box->top,
+           "Command %d: control %d is outside\n", Command, Id);
+        for (int i = 0; i < Count - 1; i++)
+            ok(!IntersectRect(&Common, Box, &Boxes[i]), "Command %d: control %d covers another one\n", Command, Id);
+    }
+    ok(Count >= 5, "Command %d: only %d controls\n", Command, Count);
+}
+
+static void
+TestDialogs(HWND Main, DWORD Thread)
+{
+    const Slider *Sliders;
+    DWORD_PTR Result;
+    bool Finished;
+    HWND Dialog;
+    int Width, Height;
+
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_SELECT_ALL, 0, SMTO_NORMAL, 10000, &Result);
+    for (int Kind = 1; Kind < (int)Effect::Count; Kind++)
+    {
+        int Command = CMD_EFFECT_FIRST + Kind;
+        if (!SlidersOf((Effect)Kind, &Sliders))
+            continue;
+        if (!(Dialog = OpenDialog(Main, Thread, Command, &Finished)))
+            return;
+        CheckPlaces(Dialog, Command);
+        if (!EndDialogWith(Dialog, IDCANCEL, &Finished))
+        {
+            ok(0, "The dialog of command %d does not end\n", Command);
+            return;
+        }
+    }
+
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
+    if (!(Dialog = OpenDialog(Main, Thread, CMD_ADJUST_FIRST + (int)Effect::Threshold, &Finished)))
+        return;
+    Result = 1;
+    ok(SendMessageTimeoutW(Main, WM_QUERYENDSESSION, 0, 0, SMTO_NORMAL, 10000, &Result) && !Result,
+       "Paint agrees to end with a dialog open\n");
+    SendMessageTimeoutW(Main, WM_CLOSE, 0, 0, SMTO_NORMAL, 10000, &Result);
+    ok(IsWindow(Main) && IsWindow(Dialog), "Paint closes under its dialog\n");
+    if (!IsWindow(Dialog))
+        return;
+    SendMessageTimeoutW(GetDlgItem(Dialog, IDC_VALUE_FIRST), WM_SETTEXT, 0, (LPARAM)L"1", SMTO_NORMAL, 10000, &Result);
+    ok(EndDialogWith(Dialog, IDOK, &Finished), "The dialog does not end\n");
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    ok_hex(ClipboardPixel(&Width, &Height), 0xFFFFFFFF);
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
+}
+
 START_TEST(launch)
 {
     WCHAR Folder[MAX_PATH], File[MAX_PATH], Program[MAX_PATH], Command[2 * MAX_PATH + 8];
@@ -118,6 +232,7 @@ START_TEST(launch)
         ok_int(Width, 24);
         ok_int(Height, 16);
         ok_hex(Color, Doc->Flat()->Data[0]);
+        TestDialogs(Main, Process.dwThreadId);
         SendMessageTimeoutW(Main, WM_CLOSE, 0, 0, SMTO_NORMAL, 10000, &Result);
     }
     if (WaitForSingleObject(Process.hProcess, 10000) != WAIT_OBJECT_0)

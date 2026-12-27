@@ -5,47 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "resource.h"
-#include "studio.h"
+#include "device.h"
+#include "memory.h"
 #include <apitest.h>
 
 using namespace Paint;
 
-static int LastMenu, LastRun;
-
-class FakeDevice : public Device
-{
-public:
-    virtual ~FakeDevice() {}
-    int TextWidth(const wchar_t *, int Count, const Paint::Face &Face) { return (int)(Count * Face.Size / 2); }
-    int LineHeight(const Paint::Face &Face) { return (int)(Face.Size * 1.25f); }
-    void PaintText(const Surface &, const Box &, const Box &, const wchar_t *, int, const Paint::Face &, Align, Pixel) {}
-    Mask *TextMask(const wchar_t *Text, int Count, const Paint::Face &Face, int Margin)
-    {
-        Mask *Result = Mask::Create(TextWidth(Text, Count, Face) + 2 * Margin, LineHeight(Face));
-        for (int y = 0; Result && y < Result->Height; y++)
-            memset(Result->Row(y) + Margin, 255, Result->Width - 2 * Margin);
-        return Result;
-    }
-    void PaintLogo(const Surface &, const Box &, const Box &) {}
-    const char *IconData(Icon, int *Size)
-    {
-        static const char Data[] = "<svg><path d=\"M0 0H20V20H0Z\"/></svg>";
-        *Size = sizeof(Data) - 1;
-        return Data;
-    }
-    void Text(int Id, wchar_t *Out, int Size)
-    {
-        const wchar_t *From = Id == IDS_LAYER_NAME ? L"Layer %d" : Id == IDS_COPY_NAME ? L"%s copy" : L"Text";
-        lstrcpynW(Out, From, Size);
-    }
-    void Invalidate(const Box &) {}
-    void Menu(int Id, const Box &) { LastMenu = Id; }
-    void EditLayerName(int, const Box &) {}
-    void EditColorCode(const Box &) {}
-    void Run(int Command) { LastRun = Command; }
-    void TitleChanged() {}
-};
+static int &LastMenu = FakeDevice::LastMenu, &LastRun = FakeDevice::LastRun;
+int FakeDevice::LastMenu, FakeDevice::LastRun;
 
 static void
 Click(Studio &Window, Part Id, int Index)
@@ -104,7 +71,7 @@ TestControls(Studio &Window)
     ok_int(LastMenu, IDM_LAYER);
     Click(Window, Part::Export, 0);
     ok_int(LastRun, CMD_EXPORT);
-    for (int i = 0; i < (int)Tool::Count; i++)
+    for (int i = 0; i < ToolSlots; i++)
     {
         Click(Window, Part::Tool, i);
         ok_int((int)Window.CurrentTool(), i);
@@ -196,6 +163,283 @@ TestTools(Studio &Window)
 }
 
 static void
+TestGroups(Studio &Window)
+{
+    Click(Window, Part::Tool, (int)Tool::Blur);
+    Window.Key('U', ModShift);
+    ok_int((int)Window.CurrentTool(), (int)Tool::Sharpen);
+    for (int i = 0; i < 5; i++)
+        Window.Key('U', ModShift);
+    ok_int((int)Window.CurrentTool(), (int)Tool::Blur);
+    Window.Command(CMD_TOOL_FIRST + (int)Tool::Gradient);
+    ok_int((int)Window.CurrentTool(), (int)Tool::Gradient);
+    Window.Key('B', 0);
+    Click(Window, Part::Tool, (int)Tool::Fill);
+    ok_int((int)Window.CurrentTool(), (int)Tool::Gradient);
+
+    const Control *Found = Window.Find(Part::Tool, (int)Tool::SelectRect);
+    LastMenu = 0;
+    Window.PointerDown(Found->Area.Left + 5.0f, Found->Area.Top + 5.0f, 1, 0, 1);
+    Window.PointerUp(Found->Area.Left + 5.0f, Found->Area.Top + 5.0f, 0);
+    ok_int(LastMenu, IDM_GROUP_SELECT);
+    ok(ValidSettings(&Window.Options()), "The settings are refused\n");
+    Settings Broken = Window.Options();
+    Broken.Shown[0] = (int)Tool::Clone;
+    ok(!ValidSettings(&Broken), "A tool in the wrong place is taken\n");
+    Broken = Window.Options();
+    Broken.Hardness = 101;
+    ok(!ValidSettings(&Broken), "Too much hardness is taken\n");
+    Window.Key('B', 0);
+    Window.Key('5', 0);
+    ok_int(Window.Options().Opacity[Window.Options().Preset], 50);
+    Window.Key('0', 0);
+    ok_int(Window.Options().Opacity[Window.Options().Preset], 100);
+}
+
+static void
+TestMoreTools(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+
+    Window.Command(CMD_DEFAULT_COLORS);
+    ok_hex(Window.Options().Colors[0], 0xFF000000);
+    ok_hex(Window.Options().Colors[1], 0xFFFFFFFF);
+    Window.SetTool(Tool::SelectEllipse);
+    Drag(Window, 20, 20, 60, 60, 0);
+    ok(Doc->Selection() && Doc->Selection()->Row(40)[40] == 255 && !Doc->Selection()->Row(21)[21] &&
+       Doc->Selection()->Row(40)[21] == 255, "Wrong ellipse\n");
+    Drag(Window, 40, 40, 50, 45, 0);
+    ok(Doc->Selection() && Doc->Selection()->Row(45)[68] == 255 && !Doc->Selection()->Row(45)[29],
+       "Dragging the selection does not move it\n");
+    ok_hex(At(Window, 40, 40), 0xFFFFFFFF);
+    Window.Command(CMD_SELECT_NONE);
+
+    Window.SetTool(Tool::SelectPolygon);
+    Drag(Window, 100, 20, 100, 20, 0);
+    Drag(Window, 160, 20, 160, 20, 0);
+    Drag(Window, 160, 80, 160, 80, 0);
+    ok(!Doc->Selection(), "The polygon closes too early\n");
+    Window.Key(KeyReturn, 0);
+    ok(Doc->Selection() && Doc->Selection()->Row(30)[150] == 255 && !Doc->Selection()->Row(70)[110],
+       "Wrong polygon\n");
+    Window.Command(CMD_SELECT_NONE);
+
+    Window.SetTool(Tool::Gradient);
+    Drag(Window, 100, 150, 300, 150, 0);
+    ok_hex(At(Window, 90, 10), 0xFF000000);
+    ok_hex(At(Window, 310, 290), 0xFFFFFFFF);
+    ok(abs((int)GreenOf(At(Window, 200, 100)) - 128) <= 2, "The middle is %08x\n", At(Window, 200, 100));
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 90, 10), 0xFFFFFFFF);
+
+    Window.SetColor(0, 0xFFFF0000);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 20, 20, 60, 60, 0);
+    Window.Command(CMD_FILL);
+    Window.Command(CMD_SELECT_NONE);
+    Window.SetTool(Tool::Clone);
+    Drag(Window, 40, 40, 40, 40, 0);
+    ok_hex(At(Window, 200, 200), 0xFFFFFFFF);
+    Drag(Window, 40, 40, 40, 40, ModAlt);
+    Drag(Window, 200, 200, 204, 200, 0);
+    ok_hex(At(Window, 202, 200), 0xFFFF0000);
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 202, 200), 0xFFFFFFFF);
+
+    Window.SetTool(Tool::Move);
+    Window.Command(CMD_SELECT_LAYER);
+    Window.Command(CMD_SELECT_NONE);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 20, 20, 60, 60, 0);
+    Window.SetTool(Tool::Move);
+    Drag(Window, 30, 30, 130, 30, ModAlt);
+    ok_hex(At(Window, 30, 30), 0xFFFF0000);
+    ok_hex(At(Window, 130, 30), 0xFFFF0000);
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 130, 30), 0xFFFFFFFF);
+}
+
+static void
+TestTransform(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+
+    Window.Command(CMD_TRANSFORM);
+    ok(Window.Transforming(), "No transform\n");
+    Drag(Window, 60, 60, 100, 100, 0);
+    Window.Key(KeyEscape, 0);
+    ok(!Window.Transforming(), "The transform does not stop\n");
+    ok_hex(At(Window, 90, 90), 0xFFFFFFFF);
+    Window.Command(CMD_TRANSFORM);
+    Drag(Window, 60, 60, 100, 100, 0);
+    Window.Key(KeyReturn, 0);
+    ok_hex(At(Window, 90, 90), 0xFFFF0000);
+    ok_hex(At(Window, 105, 105), 0xFFFFFFFF);
+    ok(Doc->Selection() && Doc->Selection()->Row(90)[90] == 255 && !Doc->Selection()->Row(105)[105],
+       "The selection stays behind\n");
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 90, 90), 0xFFFFFFFF);
+    ok_hex(At(Window, 30, 30), 0xFFFF0000);
+    Window.Command(CMD_TRANSFORM);
+    Window.Key(KeyRight, ModShift);
+    Window.Key(KeyReturn, 0);
+    ok_hex(At(Window, 25, 30), 0);
+    ok_hex(At(Window, 65, 30), 0xFFFF0000);
+    Window.Command(CMD_UNDO);
+
+    Window.Command(CMD_LAYER_CUT);
+    ok_int(Doc->ActiveIndex(), 1);
+    Window.Command(CMD_SELECT_NONE);
+    Window.Command(CMD_LAYER_LOCK);
+    Window.SetTool(Tool::Move);
+    Drag(Window, 30, 30, 130, 30, 0);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(30)[130], 0xFFFF0000);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(30)[30], 0);
+    Window.Command(CMD_TRANSFORM);
+    Window.Key(KeyDown, ModShift);
+    Window.Key(KeyReturn, 0);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(65)[130], 0xFFFF0000);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(25)[130], 0);
+    Window.Command(CMD_UNDO);
+    Window.Command(CMD_UNDO);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(30)[30], 0xFFFF0000);
+    Window.Command(CMD_FILL);
+    ok_hex(Doc->ActiveLayer().Pixels->Row(90)[90], 0);
+    while (Doc->LayerCount() > 1)
+        Window.Command(CMD_UNDO);
+    Window.Command(CMD_SELECT_NONE);
+}
+
+static void
+TestEffects(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    Tuning Values;
+    int Layers = Doc->LayerCount();
+
+    while (Doc->CanRedo())
+        Doc->DropRedo();
+    ok(Window.StartEffect(Effect::Threshold, false, &Values), "No effect\n");
+    Window.TryEffect(Values, true);
+    ok_hex(At(Window, 30, 30), 0xFF000000);
+    ok(Window.Command(CMD_SELECT_ALL) && !Doc->Selection(), "Commands run during an effect\n");
+    Window.EndEffect(Values, false);
+    ok_hex(At(Window, 30, 30), 0xFFFF0000);
+    ok(Window.StartEffect(Effect::Threshold, false, &Values), "No effect\n");
+    ok(Window.EndEffect(Values, true), "The effect fails\n");
+    ok_hex(At(Window, 30, 30), 0xFF000000);
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 30, 30), 0xFFFF0000);
+    ok(!Window.StartEffect(Effect::Invert, true, &Values), "A plain layer has an adjustment\n");
+
+    DefaultTuning(Effect::Threshold, 0, 0, &Values);
+    ok(Window.AddAdjustment(Values), "No adjustment layer\n");
+    ok_int(Doc->LayerCount(), Layers + 1);
+    ok_hex(At(Window, 30, 30), 0xFF000000);
+    ok(Window.Find(Part::LayerMask, Doc->ActiveIndex()) != NULL, "The layer shows no mask\n");
+    ok(Window.StartEffect(Effect::None, true, &Values), "The adjustment does not open\n");
+    Values.Values[0] = 10;
+    Window.TryEffect(Values, true);
+    ok_hex(At(Window, 30, 30), 0xFFFFFFFF);
+    ok(Window.EndEffect(Values, true), "The adjustment is not kept\n");
+    ok_hex(At(Window, 30, 30), 0xFFFFFFFF);
+    Window.Command(CMD_UNDO);
+    ok_hex(At(Window, 30, 30), 0xFF000000);
+    Window.DropAdjustment();
+    ok_int(Doc->LayerCount(), Layers);
+    ok(!Doc->CanRedo(), "A dropped adjustment can come back\n");
+
+    ok(Window.StartEffect(Effect::ColorRange, false, &Values), "No color range\n");
+    Values.Values[FirstColor] = (int)0xFFFF0000;
+    Window.TryEffect(Values, true);
+    ok(!Doc->Selection(), "Trying a selection changes it\n");
+    ok(Window.EndEffect(Values, true), "No selection\n");
+    ok(Doc->Selection() && Doc->Selection()->Row(30)[30] == 255 && !Doc->Selection()->Row(90)[90],
+       "Wrong color range\n");
+    Window.Command(CMD_SELECT_NONE);
+}
+
+static void
+TestStudioLowMemory()
+{
+    FakeDevice Screen;
+
+    for (int Turn = 0; Turn < 16; Turn++)
+    {
+        int Which = Turn / 2;
+        bool Hit = true;
+        RefuseOnce = Turn & 1;
+        for (long Limit = 1; Hit && Limit < 500; Limit++)
+        {
+            Studio Window(&Screen);
+            Window.Resize(1280, 800, 1);
+            Window.AddTab(Document::Create(60, 40, L"Background", true), L"", NULL);
+            Window.SetColor(0, 0xFFFF0000);
+            Window.SetTool(Tool::SelectRect);
+            Drag(Window, 5, 5, 25, 25, 0);
+            Window.Command(CMD_FILL);
+            Refusals = 0;
+            AllocationsLeft = Limit;
+            switch (Which)
+            {
+                case 0:
+                    Window.SetTool(Tool::Move);
+                    Window.Key(KeyRight, 0);
+                    break;
+                case 1:
+                    Window.SetTool(Tool::Move);
+                    Drag(Window, 10, 10, 200, 200, 0);
+                    break;
+                case 2:
+                    Window.Command(CMD_TRANSFORM);
+                    Drag(Window, 25, 25, 35, 38, 0);
+                    Window.Key(KeyReturn, 0);
+                    break;
+                case 3:
+                    Window.SetTool(Tool::SelectPolygon);
+                    Drag(Window, 1, 1, 1, 1, 0);
+                    Drag(Window, 30, 1, 30, 1, 0);
+                    Drag(Window, 30, 30, 30, 30, 0);
+                    Window.Key(KeyReturn, 0);
+                    break;
+                case 4:
+                    Window.SetTool(Tool::Smudge);
+                    Drag(Window, 10, 10, 40, 30, 0);
+                    break;
+                case 5:
+                    Window.SetTool(Tool::Gradient);
+                    Drag(Window, 10, 10, 40, 30, 0);
+                    break;
+                case 6:
+                    Window.ResizeImage(90, 20, Sampling::Sharp);
+                    break;
+                default:
+                {
+                    Tuning Values;
+                    if (Window.StartEffect(Effect::GaussianBlur, false, &Values))
+                    {
+                        Window.TryEffect(Values, true);
+                        Window.EndEffect(Values, true);
+                    }
+                    break;
+                }
+            }
+            Hit = Refusals != 0;
+            AllocationsLeft = NeverFail;
+            ok(!Window.Tracking() && !Window.Transforming() && !Window.Doc()->Editing(),
+               "Work %d hangs at block %d\n", Which, (int)Limit);
+            if (Which == 2)
+                ok(At(Window, 10, 10) == 0xFFFF0000, "The picture is lost at block %d\n", (int)Limit);
+            while (Window.Doc()->CanUndo())
+                Window.Doc()->Undo();
+            ok_hex(At(Window, 10, 10), 0xFFFFFFFF);
+        }
+        ok(!Hit, "Work %d never ends\n", Which);
+    }
+    RefuseOnce = false;
+}
+
+static void
 TestView(Studio &Window)
 {
     for (int Angle = 0; Angle < 24; Angle++)
@@ -249,5 +493,11 @@ START_TEST(studio)
     TestControls(Window);
     TestTools(Window);
     TestView(Window);
+    ok_int(Window.AddTab(Document::Create(400, 300, L"Background", true), L"", NULL), 1);
+    TestGroups(Window);
+    TestMoreTools(Window);
+    TestTransform(Window);
+    TestEffects(Window);
     TestPaint(Window);
+    TestStudioLowMemory();
 }

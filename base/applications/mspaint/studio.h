@@ -18,6 +18,7 @@ const int MaxPathText = 1024;
 const int MaxTabs = 32;
 const int MaxTyped = 1024;
 const int MaxLevels = 8;
+const int ToolSlots = 16;
 
 enum class Tool
 {
@@ -37,6 +38,15 @@ enum class Tool
     Text,
     Ruler,
     Zoom,
+    SelectEllipse,
+    SelectPolygon,
+    Clone,
+    Gradient,
+    Sharpen,
+    Smudge,
+    Dodge,
+    Burn,
+    Sponge,
     Count
 };
 
@@ -85,6 +95,7 @@ enum class Part
     LayerRow,
     LayerEye,
     LayerInfo,
+    LayerMask,
     Caption
 };
 
@@ -99,6 +110,10 @@ enum class Option
     ShapeKind,
     ShapeMode,
     Font,
+    Hardness,
+    Smoothing,
+    GradientKind,
+    GradientFade,
     Info
 };
 
@@ -145,6 +160,12 @@ struct Settings
     int CurrentShape;
     int CurrentShapeMode;
     int Tolerance;
+    int Hardness;
+    int Smoothing;
+    int CurrentGradient;
+    int Shown[ToolSlots];
+    bool GradientFade;
+    bool PixelGrid;
     bool Pressure;
     bool Connected;
     Pixel Colors[2];
@@ -179,9 +200,16 @@ struct Tab
     bool FlatSaveAccepted;
     bool HasRuler;
     Point Ruler[2];
+    unsigned RecoveryId, RecoveryStamp;
 };
 
 void DefaultSettings(Settings *settings);
+bool ValidSettings(const Settings *settings);
+Tool GroupOf(Tool tool);
+Box BoxFrom(Point a, Point b);
+int ToolName(Tool tool);
+int BlendName(Blend mode);
+int EffectName(Effect kind);
 void Format(wchar_t *out, int size, const wchar_t *format, const wchar_t *text, int first, int second);
 
 class Studio
@@ -233,8 +261,15 @@ public:
     void FinishPending();
     bool RenameLayer(int index, const wchar_t *name);
     bool PasteImage(Image *image);
-    bool ResizeImage(int width, int height);
+    bool ResizeImage(int width, int height, Sampling how);
     bool ResizeCanvas(int width, int height, bool center);
+    bool StartEffect(Effect kind, bool onLayer, Tuning *tuning);
+    void TryEffect(const Tuning &tuning, bool preview);
+    bool EndEffect(const Tuning &tuning, bool keep);
+    bool AddAdjustment(const Tuning &tuning);
+    void DropAdjustment();
+    bool Transforming() const { return m_Transforming; }
+    bool Busy() const { return Tracking() || m_Typing || m_Transforming || m_EffectOpen; }
     void Changed(const Box &area);
     void Refresh();
     void Blink();
@@ -260,7 +295,10 @@ private:
         Shape,
         Ruler,
         Row,
-        Pick
+        Pick,
+        Outline,
+        Gradient,
+        Transform
     };
 
     Studio(const Studio &);
@@ -276,6 +314,8 @@ private:
     void Layout();
     void AddControl(Part part, int index, const Box &box);
     int LayoutOptions(int left);
+    int OptionSet(const Option **options) const;
+    int OptionLimit() const;
     void OptionText(Option option, wchar_t *out, int size) const;
     void Say(int id);
     bool Hot(Part part, int index) const { return m_Hot.Id == part && m_Hot.Index == index; }
@@ -291,12 +331,16 @@ private:
     void PaintPreset(const Control &control);
     void PaintSlider(const Box &box, int label, const wchar_t *value, float part);
     void PaintLayer(const Control &control);
-    void PaintThumbnail(const Box &box, const Image *image);
+    void PaintThumbnail(const Box &box, const Image *image, const Mask *mask);
     void PaintArt(const Box &clip);
     void PaintSelection(const Box &clip);
     void PaintOverlays();
     void PaintRuler();
     void PaintCrop();
+    void PaintTransform();
+    void PaintHandles(const Point p[4]);
+    void PaintPath(bool close);
+    void PaintGrid(const Box &clip);
     void PaintButton(const Control &control, Icon icon, bool selected, bool enabled);
     void PaintFocus();
 
@@ -327,7 +371,19 @@ private:
     void PickAt(float x, float y, int which);
     void SelectShape(int modifiers);
     void DrawShape(Point from, Point to, int modifiers);
-    bool StartMove();
+    bool StartMove(bool copy);
+    void MoveOutline(int dx, int dy);
+    void DrawGradient(Point to, int modifiers);
+    void ClosePolygon();
+    void StartTransform();
+    bool DrawTransform(bool fast);
+    void DragTransform(Point at, int modifiers);
+    void EndTransform(bool keep);
+    int TransformHandle(float x, float y) const;
+    Mask *EffectMask(const Tuning &tuning) const;
+    bool RepeatFilter();
+    void CycleTool(int slot);
+    Box PlaceBox() const;
     void ApplyMove(int dx, int dy);
     void EndMove(int dx, int dy);
     void ApplyCrop();
@@ -378,6 +434,21 @@ private:
     Box m_LiftedBox, m_MoveBox;
     Mask *m_MoveMask;
     bool m_SnapStroke;
+    bool m_MoveCopy;
+    bool m_Polygon;
+    bool m_HasClone, m_CloneAligned;
+    Point m_CloneFrom;
+    int m_CloneX, m_CloneY;
+    int m_PlaceX, m_PlaceY;
+
+    bool m_Transforming;
+    Point m_Quad[4], m_QuadStart[4];
+
+    bool m_EffectOpen, m_EffectLayer;
+    Effect m_Effect;
+    Tuning m_EffectOld, m_LastFilter;
+    Mask *m_TryMask;
+    int m_Seed;
 
     bool m_Typing;
     bool m_CaretOn;

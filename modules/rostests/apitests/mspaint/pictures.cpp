@@ -48,7 +48,8 @@ TestFormats()
         { L"c.png", 0x00000000, 0x00000000, 0 },  { L"d.bmp", 0xFF2060A0, 0xFF2060A0, 0 },
         { L"e.bmp", 0x00000000, 0xFFFFFFFF, 0 },  { L"f.tif", 0xFF2060A0, 0xFF2060A0, 0 },
         { L"g.jpg", 0xFF2060A0, 0xFF2060A0, 6 },  { L"h.jpg", 0x00000000, 0xFFFFFFFF, 6 },
-        { L"i.gif", 0xFF0000FF, 0xFF0000FF, 0 },  { L"j.lpaint", 0x80400020, 0x80400020, 0 } };
+        { L"i.gif", 0xFF0000FF, 0xFF0000FF, 0 },  { L"j.lpaint", 0x80400020, 0x80400020, 0 },
+        { L"k.psd", 0x80400020, 0x80400020, 0 },  { L"l.psd", 0x00000000, 0x00000000, 0 } };
 
     for (int i = 0; i < (int)_countof(Cases); i++)
     {

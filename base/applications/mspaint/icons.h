@@ -39,6 +39,16 @@ enum class Icon
     Delete,
     Eye,
     EyeOff,
+    SelectEllipse,
+    SelectPolygon,
+    Clone,
+    Gradient,
+    Sharpen,
+    Smudge,
+    Dodge,
+    Burn,
+    Sponge,
+    Adjustment,
     Count
 };
 

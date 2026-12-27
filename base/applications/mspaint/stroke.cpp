@@ -9,14 +9,6 @@
 
 namespace Paint
 {
-
-static uint32_t Hash(uint32_t v)
-{
-    v = (v ^ (v >> 16)) * 0x45d9f3bu;
-    v = (v ^ (v >> 16)) * 0x45d9f3bu;
-    return v ^ (v >> 16);
-}
-
 static float Grain(int x, int y)
 {
     float fine = (Hash((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u) & 1023) / 1023.0f;
@@ -25,12 +17,14 @@ static float Grain(int x, int y)
 }
 
 Stroke::Stroke() :
-    m_Document(NULL), m_Kind(StrokeKind::Paint), m_Pixels(NULL), m_Mask(NULL), m_Left(0), m_Cos(1), m_Sin(0),
-    m_Moved(false), m_Seed(1)
+    m_Document(NULL), m_Kind(StrokeKind::Paint), m_Pixels(NULL), m_Mask(NULL), m_Carried(NULL),
+    m_CarrySide(0), m_Left(0), m_Cos(1), m_Sin(0),
+    m_Moved(false), m_Failed(false), m_Seed(1)
 {
     memset(&m_Style, 0, sizeof(m_Style));
     memset(&m_Last, 0, sizeof(m_Last));
     memset(&m_Middle, 0, sizeof(m_Middle));
+    memset(&m_Hand, 0, sizeof(m_Hand));
     memset(m_Bristles, 0, sizeof(m_Bristles));
 }
 
@@ -45,8 +39,14 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     m_Pixels = document->BeginEdit();
     if (!m_Pixels)
         return false;
-    m_Mask = kind == StrokeKind::Blur ? NULL : Coverage::Create(document->Width(), document->Height());
-    if (!m_Mask && kind != StrokeKind::Blur)
+    if (kind == StrokeKind::Smudge)
+    {
+        m_CarrySide = 2 * ((int)ceilf(style.Size / 2) + 2) + 1;
+        m_Carried = (float *)Allocate((size_t)m_CarrySide * m_CarrySide, 4 * sizeof(float));
+    }
+    else if (kind != StrokeKind::Blur)
+        m_Mask = Coverage::Create(document->Width(), document->Height());
+    if (!m_Mask && !m_Carried && kind != StrokeKind::Blur)
     {
         document->CancelEdit();
         return false;
@@ -57,9 +57,9 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     m_Last.X = x;
     m_Last.Y = y;
     m_Last.Force = pressure;
-    m_Middle = m_Last;
+    m_Middle = m_Hand = m_Last;
     m_Left = 0;
-    m_Moved = false;
+    m_Moved = m_Failed = false;
     m_Cos = 1;
     m_Sin = 0;
     m_Seed = Hash(m_Seed + 1);
@@ -97,7 +97,13 @@ float Stroke::Cover(float dx, float dy, float radius, float force, int px, int p
             cover = Clamp(radius - sqrtf(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
             return cover <= 0 ? 0 : cover * (0.55f + 0.45f * Grain(px, py)) * (0.5f + 0.5f * force);
         default:
-            return Clamp(radius - sqrtf(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
+            distance = sqrtf(dx * dx + dy * dy);
+            cover = Clamp(radius - distance + 0.5f, 0.0f, 1.0f);
+            at = radius * m_Style.Hardness / 100;
+            if (cover <= 0 || m_Style.Hardness >= 100 || distance <= at)
+                return cover;
+            at = Clamp((distance - at) / (radius - at), 0.0f, 1.0f);
+            return Min(cover, 1 - at * at * (3 - 2 * at));
     }
 }
 
@@ -117,6 +123,11 @@ Box Stroke::Stamp(const Sample &at, float angle)
     if (m_Kind == StrokeKind::Blur)
     {
         Soften(box, at, radius);
+        return box;
+    }
+    if (m_Kind == StrokeKind::Smudge)
+    {
+        Drag(box, at, radius);
         return box;
     }
     for (int y = box.Top; y < box.Bottom; y++)
@@ -164,12 +175,84 @@ void Stroke::Soften(const Box &area, const Sample &at, float radius)
     copy->Release();
 }
 
+void Stroke::Drag(const Box &area, const Sample &at, float radius)
+{
+    const Mask *mask = m_Document->Selection();
+    int left = (int)floorf(at.X) - m_CarrySide / 2, top = (int)floorf(at.Y) - m_CarrySide / 2;
+    float hold = m_Moved ? m_Style.Opacity / 255.0f : 0;
+
+    for (int y = area.Top; y < area.Bottom; y++)
+    {
+        Pixel *row = m_Pixels->Row(y);
+        for (int x = area.Left; x < area.Right; x++)
+        {
+            float *carry = m_Carried + ((size_t)(y - top) * m_CarrySide + x - left) * 4;
+            float cover = Cover(x + 0.5f - at.X, y + 0.5f - at.Y, radius, 1, x, y), out[4];
+            if (mask)
+                cover *= mask->Row(y)[x] / 255.0f;
+            for (int c = 0; c < 4; c++)
+            {
+                float here = (float)((row[x] >> (c * 8)) & 255);
+                carry[c] = here + (carry[c] - here) * hold;
+                out[c] = here + (carry[c] - here) * cover;
+            }
+            if (m_Moved && cover > 0)
+            {
+                int a = Clamp(Round(out[3]), 0, 255);
+                row[x] = MakePixel((unsigned)a, (unsigned)Clamp(Round(out[2]), 0, a),
+                                   (unsigned)Clamp(Round(out[1]), 0, a), (unsigned)Clamp(Round(out[0]), 0, a));
+            }
+        }
+    }
+}
+
+Pixel Stroke::Change(const Image *before, Pixel old, int x, int y, unsigned amount) const
+{
+    Pixel p = Unpremultiply(old);
+    float part = amount / 255.0f, v[3] = { (float)RedOf(p), (float)GreenOf(p), (float)BlueOf(p) }, gray;
+
+    if (!AlphaOf(old))
+        return old;
+    if (m_Kind == StrokeKind::Sharpen)
+    {
+        float sum[3] = { 0, 0, 0 };
+        static const float Weights[3] = { 0.25f, 0.5f, 0.25f };
+        for (int k = 0; k < 9; k++)
+        {
+            Pixel q = Unpremultiply(before->Row(Clamp(y + k / 3 - 1, 0, before->Height - 1))
+                                                    [Clamp(x + k % 3 - 1, 0, before->Width - 1)]);
+            float w = Weights[k / 3] * Weights[k % 3];
+            if (!AlphaOf(q))
+                q = p;
+            sum[0] += w * RedOf(q);
+            sum[1] += w * GreenOf(q);
+            sum[2] += w * BlueOf(q);
+        }
+        for (int c = 0; c < 3; c++)
+            v[c] += (v[c] - sum[c]) * 2 * part;
+    }
+    else if (m_Kind == StrokeKind::Sponge)
+    {
+        gray = 0.2126f * v[0] + 0.7152f * v[1] + 0.0722f * v[2];
+        for (int c = 0; c < 3; c++)
+            v[c] += (gray - v[c]) * part;
+    }
+    else
+    {
+        float power = m_Kind == StrokeKind::Dodge ? 1 / (1 + part) : 1 + part;
+        for (int c = 0; c < 3; c++)
+            v[c] = 255 * powf(v[c] / 255, power);
+    }
+    return Premultiply(MakePixel(AlphaOf(p), (unsigned)Clamp(Round(v[0]), 0, 255),
+                                 (unsigned)Clamp(Round(v[1]), 0, 255), (unsigned)Clamp(Round(v[2]), 0, 255)));
+}
+
 void Stroke::Blend(const Box &area)
 {
     const Mask *mask = m_Document->Selection();
     const Image *before = m_Document->Before();
 
-    for (int y = area.Top; m_Kind != StrokeKind::Blur && y < area.Bottom; y++)
+    for (int y = area.Top; m_Mask && y < area.Bottom; y++)
     {
         Pixel *row = m_Pixels->Row(y);
         const Pixel *old = before->Row(y);
@@ -182,8 +265,20 @@ void Stroke::Blend(const Box &area)
             amount = (cover[x] * m_Style.Opacity + 32767) / 65535;
             if (mask)
                 amount = Mul255(amount, mask->Row(y)[x]);
-            row[x] = m_Kind == StrokeKind::Erase ? ScalePixel(old[x], 255 - amount) :
-                                                   Over(ScalePixel(m_Style.Color, amount), old[x]);
+            if (m_Kind == StrokeKind::Paint || m_Kind == StrokeKind::Clone)
+            {
+                Pixel top = m_Style.Color;
+                if (m_Kind == StrokeKind::Clone)
+                {
+                    int u = x + m_Style.ShiftX, v = y + m_Style.ShiftY;
+                    top = before->Bounds().Contains(u, v) ? before->Row(v)[u] : 0;
+                }
+                top = ScalePixel(top, amount);
+                row[x] = m_Document->Locked() ? Atop(top, old[x]) : Over(top, old[x]);
+            }
+            else
+                row[x] = m_Kind == StrokeKind::Erase ? ScalePixel(old[x], 255 - amount) :
+                                                       Change(before, old[x], x, y, amount);
         }
     }
     m_Document->Edited(area);
@@ -196,10 +291,17 @@ Box Stroke::Curve(const Sample &from, const Sample &control, const Sample &to)
     float gap = Max(0.5f, m_Style.Size * share), at = m_Left;
     Box dirty = { 0, 0, 0, 0 };
 
+    if (m_Kind == StrokeKind::Smudge)
+        gap = 1;
     if (m_Style.Shape == Tip::Nib)
         gap = Max(0.5f, m_Style.Size * 0.03f);
     if (length < 0.01f)
         return dirty;
+    if (m_Kind == StrokeKind::Smudge && !m_Moved)
+    {
+        Stamp(from, 0);
+        m_Moved = true;
+    }
     for (; at <= length; at += gap)
     {
         float t = at / length, u = 1 - t;
@@ -222,6 +324,16 @@ Box Stroke::Curve(const Sample &from, const Sample &control, const Sample &to)
 
 Box Stroke::MoveTo(float x, float y, float pressure)
 {
+    float keep = m_Style.Smoothing / 100.0f * 0.94f;
+
+    m_Hand.X = x;
+    m_Hand.Y = y;
+    m_Hand.Force = pressure;
+    return Follow(m_Last.X * keep + x * (1 - keep), m_Last.Y * keep + y * (1 - keep), pressure);
+}
+
+Box Stroke::Follow(float x, float y, float pressure)
+{
     Sample next = { x, y, pressure }, middle;
     Box dirty;
 
@@ -241,10 +353,12 @@ Box Stroke::MoveTo(float x, float y, float pressure)
 
 Box Stroke::End()
 {
-    Box dirty;
+    Box dirty, caught = { 0, 0, 0, 0 };
 
     if (!m_Document)
-        return MakeBox(0, 0, 0, 0);
+        return caught;
+    if (m_Style.Smoothing)
+        caught = Follow(m_Hand.X, m_Hand.Y, m_Hand.Force);
     dirty = m_Moved ? Curve(m_Middle, m_Last, m_Last) : Stamp(m_Last, 0);
     if (!m_Moved && m_Style.Shape == Tip::Air)
     {
@@ -253,10 +367,12 @@ Box Stroke::End()
     }
     if (!dirty.Empty())
         Blend(dirty);
-    m_Document->CommitEdit();
+    m_Failed = !m_Document->CommitEdit();
     m_Document = NULL;
     Drop(m_Mask);
-    return dirty;
+    Free(m_Carried);
+    m_Carried = NULL;
+    return Unite(dirty, caught);
 }
 
 void Stroke::Cancel()
@@ -265,6 +381,8 @@ void Stroke::Cancel()
         m_Document->CancelEdit();
     m_Document = NULL;
     Drop(m_Mask);
+    Free(m_Carried);
+    m_Carried = NULL;
 }
 
 }

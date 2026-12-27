@@ -4,17 +4,25 @@ set(MSPAINT_DIR ${REACTOS_SOURCE_DIR}/base/applications/mspaint)
 include_directories(${MSPAINT_DIR} ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 add_executable(mspaint_apitest
+    editing.cpp
+    effects.cpp
     engine.cpp
     launch.cpp
+    memory.cpp
     pictures.cpp
+    recovery.cpp
     studio.cpp
     testlist.c
     ${MSPAINT_DIR}/codec.cpp
     ${MSPAINT_DIR}/document.cpp
+    ${MSPAINT_DIR}/effects.cpp
+    ${MSPAINT_DIR}/filters.cpp
     ${MSPAINT_DIR}/image.cpp
     ${MSPAINT_DIR}/layerfile.cpp
     ${MSPAINT_DIR}/layout.cpp
     ${MSPAINT_DIR}/painter.cpp
+    ${MSPAINT_DIR}/psd.cpp
+    ${MSPAINT_DIR}/recovery.cpp
     ${MSPAINT_DIR}/stroke.cpp
     ${MSPAINT_DIR}/studio.cpp
     ${MSPAINT_DIR}/tools.cpp

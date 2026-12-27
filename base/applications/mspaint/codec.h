@@ -26,6 +26,7 @@ LoadResult LoadPicture(const wchar_t *path, const wchar_t *layerName, Document *
 bool SavePicture(const Document *document, const wchar_t *path);
 bool SaveImage(const Image *image, const wchar_t *path);
 bool KeepsLayers(const wchar_t *path);
+bool IsPsdName(const wchar_t *path);
 bool CopyImage(HWND owner, const Image *image);
 Image *PasteClipboard(HWND owner);
 HBITMAP MakeSection(HDC dc, int width, int height, void **bits);

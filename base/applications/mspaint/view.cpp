@@ -246,24 +246,53 @@ void Studio::PaintArt(const Box &clip)
     }
 }
 
+void Studio::PaintGrid(const Box &clip)
+{
+    const Tab *tab = m_Tabs[m_Current];
+    const Surface &target = m_Painter.Target();
+    Point origin = ToScreen(0, 0);
+    float zoom = tab->Look.Zoom;
+    Box box = Intersect(ScreenBox(tab->Doc->Bounds(), 0), clip);
+
+    if (!m_Settings.PixelGrid || zoom < 8 * m_Scale || tab->Look.Angle != 0 || box.Empty())
+        return;
+    for (int i = Max(1, (int)((box.Left - origin.X) / zoom)); i < tab->Doc->Width(); i++)
+    {
+        int x = (int)floorf(origin.X + i * zoom + 0.5f);
+        if (x >= box.Right)
+            break;
+        for (int y = box.Top; x >= box.Left && y < box.Bottom; y++)
+            target.Data[(size_t)y * target.Width + x] = Mix(target.Data[(size_t)y * target.Width + x], 0xFF808080, 90);
+    }
+    for (int i = Max(1, (int)((box.Top - origin.Y) / zoom)); i < tab->Doc->Height(); i++)
+    {
+        int y = (int)floorf(origin.Y + i * zoom + 0.5f);
+        if (y >= box.Bottom)
+            break;
+        for (int x = box.Left; y >= box.Top && x < box.Right; x++)
+            target.Data[(size_t)y * target.Width + x] = Mix(target.Data[(size_t)y * target.Width + x], 0xFF808080, 90);
+    }
+}
+
 void Studio::PaintSelection(const Box &clip)
 {
     const Tab *tab = m_Tabs[m_Current];
-    const Mask *mask = m_Drag == Drag::Move && m_MoveMask ? m_MoveMask : tab->Doc->Selection();
+    bool moving = m_MoveMask && (m_Drag == Drag::Move || m_Drag == Drag::Outline);
+    const Mask *mask = m_TryMask ? m_TryMask : moving ? m_MoveMask : tab->Doc->Selection();
     const Surface &target = m_Painter.Target();
     float zoom = tab->Look.Zoom;
     float c = cosf(tab->Look.Angle * DegreesToRadians) / zoom, s = sinf(tab->Look.Angle * DegreesToRadians) / zoom;
-    int offsetX = m_Drag == Drag::Move && m_MoveMask ? Round(m_To.X - m_From.X) : 0;
-    int offsetY = m_Drag == Drag::Move && m_MoveMask ? Round(m_To.Y - m_From.Y) : 0;
+    int offsetX = moving ? Round(m_To.X - m_From.X) : 0;
+    int offsetY = moving ? Round(m_To.Y - m_From.Y) : 0;
     int dash = Max(4, S(4));
     Box bounds, box;
     uint8_t *above;
 
-    if (!mask)
+    if (!mask || m_Transforming)
         return;
     bounds = Offset(MaskBounds(mask), offsetX, offsetY);
     box = Intersect(ScreenBox(bounds, 2), clip);
-    if (box.Empty() || !(above = (uint8_t *)calloc((size_t)box.Width(), 1)))
+    if (box.Empty() || !(above = (uint8_t *)Allocate((size_t)box.Width(), 1)))
         return;
     for (int y = box.Top - 1; y < box.Bottom; y++)
     {
@@ -284,7 +313,7 @@ void Studio::PaintSelection(const Box &clip)
             before = in;
         }
     }
-    free(above);
+    Free(above);
 }
 
 }

@@ -28,6 +28,16 @@ static float BlendChannel(float top, float bottom, Blend mode)
         case Blend::Burn: return bottom >= 1 ? 1 : top <= 0 ? 0 : 1 - Min(1.0f, (1 - bottom) / top);
         case Blend::Difference: return fabsf(top - bottom);
         case Blend::Add: return Min(1.0f, top + bottom);
+        case Blend::LinearBurn: return Max(0.0f, top + bottom - 1);
+        case Blend::VividLight:
+            return top <= 0.5f ? BlendChannel(2 * top, bottom, Blend::Burn) :
+                                 BlendChannel(2 * top - 1, bottom, Blend::Dodge);
+        case Blend::LinearLight: return Clamp(bottom + 2 * top - 1, 0.0f, 1.0f);
+        case Blend::PinLight: return top <= 0.5f ? Min(bottom, 2 * top) : Max(bottom, 2 * top - 1);
+        case Blend::HardMix: return top + bottom >= 1 ? 1.0f : 0.0f;
+        case Blend::Exclusion: return top + bottom - 2 * top * bottom;
+        case Blend::Subtract: return Max(0.0f, bottom - top);
+        case Blend::Divide: return top <= 0 ? (bottom > 0 ? 1.0f : 0.0f) : Min(1.0f, bottom / top);
         case Blend::SoftLight:
         {
             float root;
@@ -40,24 +50,99 @@ static float BlendChannel(float top, float bottom, Blend mode)
     }
 }
 
-Pixel BlendPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity)
+static float LumaIn(const float *c)
 {
-    unsigned a = Mul255(AlphaOf(top), opacity), back = AlphaOf(bottom), out[3];
-    float at = a / 255.0f, ab = back / 255.0f;
+    return 0.11f * c[0] + 0.59f * c[1] + 0.3f * c[2];
+}
 
-    if (mode == Blend::Normal || back == 0)
-        return Over(ScalePixel(top, opacity), bottom);
-    if (a == 0)
-        return bottom;
+static void SetLuma(const float *color, float luma, float *out)
+{
+    float move = luma - LumaIn(color), low, high, middle;
+
+    for (int c = 0; c < 3; c++)
+        out[c] = color[c] + move;
+    middle = LumaIn(out);
+    low = Min(out[0], Min(out[1], out[2]));
+    high = Max(out[0], Max(out[1], out[2]));
     for (int c = 0; c < 3; c++)
     {
-        int shift = c * 8;
-        float ct = ((top >> shift) & 255) / (float)AlphaOf(top), cb = ((bottom >> shift) & 255) / (float)back;
-        float mixed = BlendChannel(Min(ct, 1.0f), Min(cb, 1.0f), mode);
-        out[c] = Clamp(Round(255 * ((1 - ab) * at * ct + (1 - at) * ab * cb + at * ab * mixed)), 0, 255);
+        if (low < 0)
+            out[c] = middle + (out[c] - middle) * middle / (middle - low);
+        if (high > 1)
+            out[c] = middle + (out[c] - middle) * (1 - middle) / (high - middle);
+        out[c] = Clamp(out[c], 0.0f, 1.0f);
     }
-    a = a + back - Mul255(a, back);
-    return MakePixel(a, Min(a, out[2]), Min(a, out[1]), Min(a, out[0]));
+}
+
+static void SetSaturation(const float *color, const float *from, float *out)
+{
+    float low = Min(color[0], Min(color[1], color[2])), high = Max(color[0], Max(color[1], color[2]));
+    float want = Max(from[0], Max(from[1], from[2])) - Min(from[0], Min(from[1], from[2]));
+
+    for (int c = 0; c < 3; c++)
+        out[c] = high > low ? (color[c] - low) * want / (high - low) : 0;
+}
+
+static void MixColors(const float *top, const float *bottom, Blend mode, float *out)
+{
+    float part[3];
+
+    switch (mode)
+    {
+        case Blend::Hue:
+            SetSaturation(top, bottom, part);
+            SetLuma(part, LumaIn(bottom), out);
+            break;
+        case Blend::Saturation:
+            SetSaturation(bottom, top, part);
+            SetLuma(part, LumaIn(bottom), out);
+            break;
+        case Blend::Color: SetLuma(top, LumaIn(bottom), out); break;
+        case Blend::Luminosity: SetLuma(bottom, LumaIn(top), out); break;
+        case Blend::DarkerColor:
+        case Blend::LighterColor:
+            memcpy(out, (LumaIn(top) < LumaIn(bottom)) == (mode == Blend::DarkerColor) ? top : bottom, sizeof(part));
+            break;
+        default:
+            for (int c = 0; c < 3; c++)
+                out[c] = BlendChannel(top[c], bottom[c], mode);
+            break;
+    }
+}
+
+static Pixel MixPixel(Pixel top, Pixel bottom, Blend mode, unsigned a, bool clip)
+{
+    unsigned back = AlphaOf(bottom), whole = clip ? back : a + back - Mul255(a, back), out[3];
+    float at = a / 255.0f, ab = back / 255.0f, ct[3], cb[3], mixed[3];
+
+    for (int c = 0; c < 3; c++)
+    {
+        ct[c] = Min(1.0f, ((top >> (c * 8)) & 255) / (float)AlphaOf(top));
+        cb[c] = Min(1.0f, ((bottom >> (c * 8)) & 255) / (float)back);
+    }
+    MixColors(ct, cb, mode, mixed);
+    for (int c = 0; c < 3; c++)
+        out[c] = (unsigned)Clamp(Round(255 * ((clip ? 0 : (1 - ab) * at * ct[c]) + (1 - at) * ab * cb[c] +
+                                              at * ab * mixed[c])), 0, (int)whole);
+    return MakePixel(whole, out[2], out[1], out[0]);
+}
+
+Pixel BlendPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity)
+{
+    unsigned a = Mul255(AlphaOf(top), opacity);
+
+    if (mode == Blend::Normal || AlphaOf(bottom) == 0)
+        return Over(ScalePixel(top, opacity), bottom);
+    return a ? MixPixel(top, bottom, mode, a, false) : bottom;
+}
+
+Pixel ClipPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity)
+{
+    unsigned a = Mul255(AlphaOf(top), opacity);
+
+    if (!a || !AlphaOf(bottom))
+        return bottom;
+    return mode == Blend::Normal ? Atop(ScalePixel(top, opacity), bottom) : MixPixel(top, bottom, mode, a, true);
 }
 
 void BlendRow(Pixel *bottom, const Pixel *top, int count, Blend mode, unsigned opacity)
@@ -85,6 +170,7 @@ static void CopyName(wchar_t *to, const wchar_t *from)
 
 static void InitLayer(Layer *layer, Image *pixels, const wchar_t *name)
 {
+    memset(layer, 0, sizeof(*layer));
     layer->Pixels = pixels;
     layer->Visible = true;
     layer->Opacity = 255;
@@ -92,30 +178,49 @@ static void InitLayer(Layer *layer, Image *pixels, const wchar_t *name)
     CopyName(layer->Name, name);
 }
 
+static void FreeLayer(Layer *layer)
+{
+    Drop(layer->Pixels);
+    Drop(layer->Cover);
+}
+
+static bool Plain(const Layer &layer)
+{
+    return layer.Adjust.Kind == Effect::None;
+}
+
 Document::Document() :
-    m_State(NULL), m_Flat(NULL), m_Before(NULL), m_Dirty(MakeBox(0, 0, 0, 0)), m_Position(0), m_SavedAt(0),
-    m_HistorySize(0)
+    m_State(NULL), m_Flat(NULL), m_Rows(NULL), m_Tuners(NULL), m_Before(NULL), m_Work(NULL), m_CoverTarget(false),
+    m_LastSelection(NULL), m_Dirty(MakeBox(0, 0, 0, 0)), m_Position(0), m_SavedAt(0), m_HistorySize(0), m_Stamp(0)
 {
 }
 
 Document::~Document()
 {
     Drop(m_Before);
+    Drop(m_Work);
     for (int i = 0; i < m_Steps.Count(); i++)
         FreeStep(m_Steps[i]);
     FreeState(m_State);
     Drop(m_Flat);
+    Drop(m_Rows);
+    Drop(m_LastSelection);
+    Free(m_Tuners);
 }
 
 State *Document::CopyState(const State *from)
 {
-    State *state = (State *)malloc(sizeof(State));
+    State *state = (State *)Allocate(1, sizeof(State));
 
     if (!state)
         return NULL;
     memcpy(state, from, sizeof(State));
     for (int i = 0; i < state->Count; i++)
+    {
         state->Layers[i].Pixels->AddRef();
+        if (state->Layers[i].Cover)
+            state->Layers[i].Cover->AddRef();
+    }
     if (state->Selection)
         state->Selection->AddRef();
     return state;
@@ -126,30 +231,70 @@ void Document::FreeState(State *state)
     if (!state)
         return;
     for (int i = 0; i < state->Count; i++)
-        state->Layers[i].Pixels->Release();
+        FreeLayer(&state->Layers[i]);
     Drop(state->Selection);
-    free(state);
+    Free(state);
+}
+
+bool Document::MakeFlat(const State *state, Image **flat, Image **rows) const
+{
+    if (m_Flat && state->Width == m_Flat->Width && state->Height == m_Flat->Height)
+    {
+        *flat = m_Flat->AddRef();
+        *rows = m_Rows->AddRef();
+        return true;
+    }
+    *flat = Image::Create(state->Width, state->Height);
+    *rows = *flat ? Image::Create(state->Width, 1) : NULL;
+    if (*rows)
+        return true;
+    Drop(*flat);
+    return false;
+}
+
+void Document::Show(State *state, Image *flat, Image *rows)
+{
+    if (m_State && m_State->Selection && !state->Selection)
+    {
+        Drop(m_LastSelection);
+        m_LastSelection = m_State->Selection->AddRef();
+    }
+    FreeState(m_State);
+    Drop(m_Flat);
+    Drop(m_Rows);
+    m_State = state;
+    m_Flat = flat;
+    m_Rows = rows;
+    for (int i = 0; i < state->Count; i++)
+        m_Tuners[i].Prepare(state->Layers[i].Adjust);
+    if (!ActiveLayer().Cover)
+        m_CoverTarget = false;
+    Compose(Bounds());
 }
 
 bool Document::Start(State *state)
 {
-    m_State = state;
-    m_Flat = Image::Create(state->Width, state->Height);
-    if (!m_Flat)
+    Image *flat, *rows;
+
+    m_Tuners = (Tuner *)Allocate(MaxLayers, sizeof(Tuner));
+    if (!m_Tuners || !MakeFlat(state, &flat, &rows))
+    {
+        FreeState(state);
         return false;
-    Compose(Bounds());
+    }
+    Show(state, flat, rows);
     return true;
 }
 
 Document *Document::FromLayers(int width, int height, Layer *layers, int count, int active)
 {
-    State *state = (State *)calloc(1, sizeof(State));
+    State *state = (State *)Allocate(1, sizeof(State));
     Document *document;
 
     if (!state)
     {
         for (int i = 0; i < count; i++)
-            layers[i].Pixels->Release();
+            FreeLayer(&layers[i]);
         return NULL;
     }
     state->Width = width;
@@ -158,6 +303,11 @@ Document *Document::FromLayers(int width, int height, Layer *layers, int count, 
     state->Active = active;
     memcpy(state->Layers, layers, (size_t)count * sizeof(Layer));
     document = new Document;
+    if (!document)
+    {
+        FreeState(state);
+        return NULL;
+    }
     if (document->Start(state))
         return document;
     delete document;
@@ -168,6 +318,8 @@ Document *Document::FromImage(Image *image, const wchar_t *name)
 {
     Layer layer;
 
+    if (!image)
+        return NULL;
     InitLayer(&layer, image, name);
     return FromLayers(image->Width, image->Height, &layer, 1, 0);
 }
@@ -183,21 +335,85 @@ Document *Document::Create(int width, int height, const wchar_t *background, boo
     return FromImage(image, background);
 }
 
+static void ScaleRow(Pixel *out, const Pixel *in, const uint8_t *cover, int count)
+{
+    for (int i = 0; i < count; i++)
+        out[i] = cover ? ScalePixel(in[i], cover[i]) : in[i];
+}
+
+static void ClipRow(Pixel *bottom, const Pixel *top, const uint8_t *cover, int count, Blend mode, unsigned opacity)
+{
+    for (int i = 0; i < count; i++)
+    {
+        if (AlphaOf(top[i]))
+            bottom[i] = ClipPixel(top[i], bottom[i], mode, cover ? Mul255(opacity, cover[i]) : opacity);
+    }
+}
+
+static void TuneRow(Pixel *bottom, const Tuner &tuner, const uint8_t *cover, int count, Blend mode, unsigned opacity)
+{
+    for (int i = 0; i < count; i++)
+    {
+        unsigned a = AlphaOf(bottom[i]), amount = cover ? Mul255(opacity, cover[i]) : opacity;
+        Pixel p;
+        if (!a || !amount)
+            continue;
+        p = tuner.Tune(Unpremultiply(bottom[i]));
+        bottom[i] = mode == Blend::Normal ? Mix(bottom[i], Premultiply(p), amount) :
+                                            ClipPixel(p | 0xFF000000, bottom[i], mode, amount);
+    }
+}
+
+void Document::ComposeRow(int y, int left, int width, Pixel *out)
+{
+    Pixel *group = m_Rows->Data;
+
+    memset(out, 0, (size_t)width * sizeof(Pixel));
+    for (int i = 0, next; i < m_State->Count; i = next)
+    {
+        const Layer &base = m_State->Layers[i];
+        const uint8_t *cover = base.Cover && !base.CoverOff ? base.Cover->Row(y) + left : NULL;
+        const Pixel *from = base.Pixels->Row(y) + left;
+        bool grouped = false;
+        next = i + 1;
+        while (Plain(base) && next < m_State->Count && m_State->Layers[next].Clipped)
+        {
+            grouped |= m_State->Layers[next].Visible && m_State->Layers[next].Opacity;
+            next++;
+        }
+        if (!base.Visible || !base.Opacity)
+            continue;
+        if (!Plain(base))
+        {
+            TuneRow(out, m_Tuners[i], cover, width, base.Mode, base.Opacity);
+            continue;
+        }
+        if (cover || grouped)
+        {
+            ScaleRow(group, from, cover, width);
+            from = group;
+        }
+        for (int k = i + 1; grouped && k < next; k++)
+        {
+            const Layer &top = m_State->Layers[k];
+            const uint8_t *hide = top.Cover && !top.CoverOff ? top.Cover->Row(y) + left : NULL;
+            if (!top.Visible || !top.Opacity)
+                continue;
+            if (Plain(top))
+                ClipRow(group, top.Pixels->Row(y) + left, hide, width, top.Mode, top.Opacity);
+            else
+                TuneRow(group, m_Tuners[k], hide, width, top.Mode, top.Opacity);
+        }
+        BlendRow(out, from, width, base.Mode, base.Opacity);
+    }
+}
+
 void Document::Compose(const Box &area)
 {
     Box box = Intersect(area, Bounds());
 
-    for (int y = box.Top; y < box.Bottom; y++)
-    {
-        Pixel *out = m_Flat->Row(y) + box.Left;
-        memset(out, 0, (size_t)Max(0, box.Width()) * sizeof(Pixel));
-        for (int i = 0; i < m_State->Count; i++)
-        {
-            const Layer &layer = m_State->Layers[i];
-            if (layer.Visible && layer.Opacity)
-                BlendRow(out, layer.Pixels->Row(y) + box.Left, box.Width(), layer.Mode, layer.Opacity);
-        }
-    }
+    for (int y = box.Top; !box.Empty() && y < box.Bottom; y++)
+        ComposeRow(y, box.Left, box.Width(), m_Flat->Row(y) + box.Left);
 }
 
 void Document::FreeStep(Step &step)
@@ -205,8 +421,9 @@ void Document::FreeStep(Step &step)
     FreeState(step.Old);
     FreeState(step.New);
     Drop(step.Pixels);
-    free(step.OldBits);
-    free(step.NewBits);
+    Drop(step.Cover);
+    Free(step.OldBits);
+    Free(step.NewBits);
 }
 
 void Document::DropRedo()
@@ -221,11 +438,11 @@ void Document::DropRedo()
         m_SavedAt = -1;
 }
 
-bool Document::Push(const Step &step)
+void Document::Push(const Step &step)
 {
     DropRedo();
-    if (!m_Steps.Add(step))
-        return false;
+    m_Steps.Add(step);
+    m_Stamp++;
     m_Position++;
     m_HistorySize += step.Size;
     while (m_HistorySize > HistoryLimit && m_Steps.Count() > 1)
@@ -236,62 +453,65 @@ bool Document::Push(const Step &step)
         m_Position--;
         m_SavedAt = m_SavedAt > 0 ? m_SavedAt - 1 : -1;
     }
-    return true;
 }
 
-bool Document::Apply(State *state)
+size_t Document::Dropped(const State *from, const State *to)
 {
-    if (state->Width != m_Flat->Width || state->Height != m_Flat->Height)
+    size_t size = 0;
+
+    for (int i = 0; i < from->Count; i++)
     {
-        Image *flat = Image::Create(state->Width, state->Height);
-        if (!flat)
-            return false;
-        Drop(m_Flat);
-        m_Flat = flat;
+        const Layer &old = from->Layers[i];
+        bool pixels = false, cover = old.Cover == NULL;
+        for (int k = 0; k < to->Count; k++)
+        {
+            pixels |= to->Layers[k].Pixels == old.Pixels;
+            cover |= to->Layers[k].Cover == old.Cover;
+        }
+        size += pixels ? 0 : old.Pixels->Bytes();
+        size += cover ? 0 : old.Cover->Bytes();
     }
-    FreeState(m_State);
-    m_State = state;
-    Compose(Bounds());
-    return true;
+    if (from->Selection && from->Selection != to->Selection)
+        size += from->Selection->Bytes();
+    return size;
 }
 
 bool Document::Replace(State *state)
 {
-    Step step = { m_State, state, NULL, MakeBox(0, 0, 0, 0), NULL, NULL, sizeof(State) * 2 };
-    State *mine, *old;
+    Step step = { NULL, NULL, NULL, NULL, MakeBox(0, 0, 0, 0), NULL, NULL, 0 };
+    State *mine;
+    Image *flat, *rows;
 
     if (!state)
         return false;
-    for (int i = 0; i < m_State->Count; i++)
-    {
-        bool kept = false;
-        for (int k = 0; k < state->Count; k++)
-            kept |= state->Layers[k].Pixels == m_State->Layers[i].Pixels;
-        if (!kept)
-            step.Size += m_State->Layers[i].Pixels->Bytes();
-    }
-    mine = CopyState(state);
-    old = CopyState(m_State);
-    if (!mine || !old || !Apply(mine))
+    step.New = state;
+    step.Old = CopyState(m_State);
+    mine = step.Old ? CopyState(state) : NULL;
+    if (!mine || !m_Steps.Reserve(1) || !MakeFlat(state, &flat, &rows))
     {
         FreeState(mine);
-        FreeState(old);
-        FreeState(state);
-        return false;
-    }
-    step.Old = old;
-    if (!Push(step))
-    {
         FreeStep(step);
         return false;
     }
+    step.Size = sizeof(State) * 2 + Dropped(step.Old, step.New);
+    Show(mine, flat, rows);
+    Push(step);
     return true;
 }
 
 void Document::Activate(int index)
 {
-    if (index >= 0 && index < m_State->Count && !m_Before)
-        m_State->Active = index;
+    if (index < 0 || index >= m_State->Count || m_Before || index == m_State->Active)
+        return;
+    m_State->Active = index;
+    m_CoverTarget = false;
+}
+
+static void OpenSlot(State *state, int at)
+{
+    memmove(&state->Layers[at + 1], &state->Layers[at], (size_t)(state->Count - at) * sizeof(Layer));
+    state->Count++;
+    state->Active = at;
 }
 
 bool Document::AddLayer(const wchar_t *name, Image *pixels)
@@ -315,10 +535,92 @@ bool Document::AddLayer(const wchar_t *name, Image *pixels)
         pixels->Release();
         return false;
     }
-    memmove(&state->Layers[at + 1], &state->Layers[at], (size_t)(state->Count - at) * sizeof(Layer));
+    OpenSlot(state, at);
     InitLayer(&state->Layers[at], pixels, name);
-    state->Count++;
-    state->Active = at;
+    state->Layers[at].Clipped = at + 1 < state->Count && state->Layers[at + 1].Clipped;
+    return Replace(state);
+}
+
+bool Document::AddAdjustment(const wchar_t *name, const Tuning &tuning)
+{
+    Image *pixels = Image::Create(Width(), Height());
+    Mask *cover = Selection() ? Selection()->Clone() : Mask::Create(Width(), Height());
+    State *state = pixels && cover && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
+    int at = m_State->Active + 1;
+
+    if (!state)
+    {
+        Drop(pixels);
+        Drop(cover);
+        return false;
+    }
+    if (!Selection())
+        memset(cover->Data, 255, cover->Bytes());
+    OpenSlot(state, at);
+    InitLayer(&state->Layers[at], pixels, name);
+    state->Layers[at].Cover = cover;
+    state->Layers[at].Adjust = tuning;
+    state->Layers[at].Clipped = at + 1 < state->Count && state->Layers[at + 1].Clipped;
+    return Replace(state);
+}
+
+bool Document::SetAdjustment(int index, const Tuning &tuning)
+{
+    State *state;
+
+    if (Plain(m_State->Layers[index]) || !memcmp(&m_State->Layers[index].Adjust, &tuning, sizeof(tuning)))
+        return true;
+    if (!(state = CopyState(m_State)))
+        return false;
+    state->Layers[index].Adjust = tuning;
+    return Replace(state);
+}
+
+void Document::TryAdjustment(const Tuning &tuning)
+{
+    if (Plain(ActiveLayer()))
+        return;
+    m_State->Layers[m_State->Active].Adjust = tuning;
+    m_Tuners[m_State->Active].Prepare(tuning);
+    Compose(Bounds());
+}
+
+bool Document::AddShadow(const wchar_t *name, const Tuning &tuning)
+{
+    const Layer &layer = ActiveLayer();
+    const Mask *cover = layer.Cover && !layer.CoverOff ? layer.Cover : NULL;
+    float angle = tuning.Values[1] * 0.01745329252f, size = tuning.Values[3] / 2.0f;
+    int dx = -Round(cosf(angle) * tuning.Values[2]), dy = Round(sinf(angle) * tuning.Values[2]);
+    unsigned opacity = (unsigned)(tuning.Values[0] * 255 + 50) / 100;
+    Image *pixels = Image::Create(Width(), Height());
+    State *state = pixels && Plain(layer) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
+    int at = m_State->Active;
+
+    for (int y = 0; state && y < Height(); y++)
+    {
+        int from = y - dy;
+        for (int x = 0; from >= 0 && from < Height() && x < Width(); x++)
+        {
+            int u = x - dx;
+            unsigned a;
+            if (u < 0 || u >= Width())
+                continue;
+            a = AlphaOf(layer.Pixels->Row(from)[u]);
+            if (cover)
+                a = Mul255(a, cover->Row(from)[u]);
+            pixels->Row(y)[x] = ScalePixel((Pixel)tuning.Values[FirstColor] | 0xFF000000, Mul255(a, opacity));
+        }
+    }
+    if (!state || (size > 0 && !BlurImage(pixels, size)))
+    {
+        Drop(pixels);
+        FreeState(state);
+        return false;
+    }
+    OpenSlot(state, at);
+    InitLayer(&state->Layers[at], pixels, name);
+    state->Layers[at].Mode = Blend::Multiply;
+    state->Active = at + 1;
     return Replace(state);
 }
 
@@ -326,22 +628,52 @@ bool Document::DuplicateLayer(const wchar_t *name)
 {
     Layer layer = ActiveLayer();
     Image *copy = layer.Pixels->Clone();
-    State *state;
+    Mask *cover = layer.Cover ? layer.Cover->Clone() : NULL;
+    State *state = copy && (cover || !layer.Cover) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
 
-    if (!copy)
-        return false;
-    if (m_State->Count == MaxLayers || !(state = CopyState(m_State)))
+    if (!state)
     {
-        copy->Release();
+        Drop(copy);
+        Drop(cover);
         return false;
     }
-    int at = state->Active + 1;
-    memmove(&state->Layers[at + 1], &state->Layers[at], (size_t)(state->Count - at) * sizeof(Layer));
+    OpenSlot(state, state->Active + 1);
     layer.Pixels = copy;
+    layer.Cover = cover;
     CopyName(layer.Name, name);
-    state->Layers[at] = layer;
-    state->Count++;
-    state->Active = at;
+    state->Layers[state->Active] = layer;
+    return Replace(state);
+}
+
+bool Document::LayerFromSelection(const wchar_t *name, bool cut)
+{
+    const Mask *mask = Selection();
+    Image *lifted, *left;
+    State *state;
+
+    if (!mask || !Plain(ActiveLayer()) || m_State->Count == MaxLayers)
+        return false;
+    lifted = Image::Create(Width(), Height());
+    left = cut ? ActiveLayer().Pixels->Clone() : ActiveLayer().Pixels->AddRef();
+    state = lifted && left ? CopyState(m_State) : NULL;
+    if (!state)
+    {
+        Drop(lifted);
+        Drop(left);
+        return false;
+    }
+    for (size_t i = 0; i < mask->Bytes(); i++)
+    {
+        Pixel p = ActiveLayer().Pixels->Data[i];
+        lifted->Data[i] = ScalePixel(p, mask->Data[i]);
+        if (cut)
+            left->Data[i] = ScalePixel(p, 255 - mask->Data[i]);
+    }
+    state->Layers[state->Active].Pixels->Release();
+    state->Layers[state->Active].Pixels = left;
+    OpenSlot(state, state->Active + 1);
+    InitLayer(&state->Layers[state->Active], lifted, name);
+    Drop(state->Selection);
     return Replace(state);
 }
 
@@ -351,7 +683,7 @@ bool Document::DeleteLayer()
 
     if (m_State->Count < 2 || !(state = CopyState(m_State)))
         return false;
-    state->Layers[state->Active].Pixels->Release();
+    FreeLayer(&state->Layers[state->Active]);
     memmove(&state->Layers[state->Active], &state->Layers[state->Active + 1],
             (size_t)(state->Count - state->Active - 1) * sizeof(Layer));
     state->Count--;
@@ -375,32 +707,53 @@ bool Document::MoveLayer(int from, int to)
     return Replace(state);
 }
 
+bool Document::CanMergeDown() const
+{
+    return m_State->Active > 0 && Plain(m_State->Layers[m_State->Active - 1]);
+}
+
 bool Document::MergeDown()
 {
     int at = m_State->Active;
     Image *merged;
     State *state;
 
-    if (at < 1 || !(merged = Image::Create(Width(), Height())))
+    if (!CanMergeDown() || !(merged = Image::Create(Width(), Height())))
         return false;
     for (int y = 0; y < Height(); y++)
     {
         const Layer &under = m_State->Layers[at - 1], &over = m_State->Layers[at];
+        const uint8_t *cover = under.Cover && !under.CoverOff ? under.Cover->Row(y) : NULL;
+        const uint8_t *hide = over.Cover && !over.CoverOff ? over.Cover->Row(y) : NULL;
+        Pixel *row = merged->Row(y), *top = m_Rows->Data;
         if (under.Visible)
-            BlendRow(merged->Row(y), under.Pixels->Row(y), Width(), Blend::Normal, under.Opacity);
-        if (over.Visible)
-            BlendRow(merged->Row(y), over.Pixels->Row(y), Width(), over.Mode, over.Opacity);
+        {
+            ScaleRow(top, under.Pixels->Row(y), cover, Width());
+            BlendRow(row, top, Width(), Blend::Normal, under.Opacity);
+        }
+        if (!over.Visible)
+            continue;
+        if (!Plain(over))
+            TuneRow(row, m_Tuners[at], hide, Width(), over.Mode, over.Opacity);
+        else if (over.Clipped)
+            ClipRow(row, over.Pixels->Row(y), hide, Width(), over.Mode, over.Opacity);
+        else
+        {
+            ScaleRow(top, over.Pixels->Row(y), hide, Width());
+            BlendRow(row, top, Width(), over.Mode, over.Opacity);
+        }
     }
     if (!(state = CopyState(m_State)))
     {
         merged->Release();
         return false;
     }
-    state->Layers[at - 1].Pixels->Release();
+    FreeLayer(&state->Layers[at - 1]);
     state->Layers[at - 1].Pixels = merged;
     state->Layers[at - 1].Opacity = 255;
     state->Layers[at - 1].Visible = true;
-    state->Layers[at].Pixels->Release();
+    state->Layers[at - 1].CoverOff = false;
+    FreeLayer(&state->Layers[at]);
     memmove(&state->Layers[at], &state->Layers[at + 1], (size_t)(state->Count - at - 1) * sizeof(Layer));
     state->Count--;
     state->Active = at - 1;
@@ -418,7 +771,7 @@ bool Document::Flatten(const wchar_t *name)
         return false;
     }
     for (int i = 0; i < state->Count; i++)
-        state->Layers[i].Pixels->Release();
+        FreeLayer(&state->Layers[i]);
     InitLayer(&state->Layers[0], flat, name);
     state->Count = 1;
     state->Active = 0;
@@ -465,6 +818,116 @@ bool Document::SetLayerOpacity(int index, uint8_t opacity)
     return Replace(state);
 }
 
+bool Document::ShowOnly(int index)
+{
+    State *state = CopyState(m_State);
+
+    if (!state)
+        return false;
+    for (int i = 0; i < state->Count; i++)
+        state->Layers[i].Visible = i == index;
+    return Replace(state);
+}
+
+bool Document::ClipLayer(int index, bool clipped)
+{
+    State *state;
+
+    if (index < 1 || m_State->Layers[index].Clipped == clipped || !(state = CopyState(m_State)))
+        return false;
+    state->Layers[index].Clipped = clipped;
+    return Replace(state);
+}
+
+bool Document::LockLayer(int index, bool locked)
+{
+    State *state;
+
+    if (m_State->Layers[index].Locked == locked || !(state = CopyState(m_State)))
+        return false;
+    state->Layers[index].Locked = locked;
+    return Replace(state);
+}
+
+bool Document::AddCover(bool hide)
+{
+    Mask *cover;
+    State *state;
+
+    if (ActiveLayer().Cover)
+        return false;
+    cover = Selection() ? Selection()->Clone() : Mask::Create(Width(), Height());
+    state = cover ? CopyState(m_State) : NULL;
+    if (!state)
+    {
+        Drop(cover);
+        return false;
+    }
+    for (size_t i = 0; i < cover->Bytes(); i++)
+        cover->Data[i] = Selection() ? (hide ? 255 - cover->Data[i] : cover->Data[i]) : hide ? 0 : 255;
+    state->Layers[state->Active].Cover = cover;
+    state->Layers[state->Active].CoverOff = false;
+    if (!Replace(state))
+        return false;
+    m_CoverTarget = true;
+    return true;
+}
+
+bool Document::RemoveCover(bool apply)
+{
+    const Layer &old = ActiveLayer();
+    Image *pixels = NULL;
+    State *state;
+
+    if (!old.Cover)
+        return false;
+    if (apply && Plain(old) && !(pixels = old.Pixels->Clone()))
+        return false;
+    if (!(state = CopyState(m_State)))
+    {
+        Drop(pixels);
+        return false;
+    }
+    Layer &layer = state->Layers[state->Active];
+    if (pixels)
+    {
+        for (size_t i = 0; i < layer.Cover->Bytes(); i++)
+            pixels->Data[i] = ScalePixel(pixels->Data[i], layer.Cover->Data[i]);
+        layer.Pixels->Release();
+        layer.Pixels = pixels;
+    }
+    Drop(layer.Cover);
+    layer.CoverOff = false;
+    return Replace(state);
+}
+
+bool Document::UseCover(bool use)
+{
+    State *state;
+
+    if (!ActiveLayer().Cover || ActiveLayer().CoverOff != use || !(state = CopyState(m_State)))
+        return false;
+    state->Layers[state->Active].CoverOff = !use;
+    return Replace(state);
+}
+
+bool Document::InvertCover()
+{
+    Mask *cover = ActiveLayer().Cover ? ActiveLayer().Cover->Clone() : NULL;
+    State *state = cover ? CopyState(m_State) : NULL;
+
+    if (!state)
+    {
+        Drop(cover);
+        return false;
+    }
+    for (size_t i = 0; i < cover->Bytes(); i++)
+        cover->Data[i] = 255 - cover->Data[i];
+    state->Layers[state->Active].Cover->Release();
+    state->Layers[state->Active].Cover = cover;
+    return Replace(state);
+}
+
 bool Document::Select(Mask *mask, Combine how)
 {
     const Mask *old = m_State->Selection;
@@ -482,6 +945,11 @@ bool Document::Select(Mask *mask, Combine how)
     {
         for (size_t i = 0; i < count; i++)
             mask->Data[i] = (uint8_t)Mul255(255 - mask->Data[i], old ? old->Data[i] : 255);
+    }
+    else if (how == Combine::Intersect && old)
+    {
+        for (size_t i = 0; i < count; i++)
+            mask->Data[i] = Min(mask->Data[i], old->Data[i]);
     }
     if (MaskBounds(mask).Empty())
         Drop(mask);
@@ -516,6 +984,15 @@ bool Document::Deselect()
     return Replace(state);
 }
 
+bool Document::Reselect()
+{
+    if (!CanReselect())
+        return false;
+    if (m_LastSelection->Width != Width() || m_LastSelection->Height != Height())
+        return Select(CroppedMask(m_LastSelection, Bounds()), Combine::Replace);
+    return Select(m_LastSelection->Clone(), Combine::Replace);
+}
+
 bool Document::InvertSelection()
 {
     Mask *mask;
@@ -531,29 +1008,67 @@ bool Document::InvertSelection()
 
 Image *Document::BeginEdit()
 {
-    if (m_Before || !(m_Before = ActiveLayer().Pixels->Clone()))
+    const Layer &layer = ActiveLayer();
+
+    if (m_Before || !CanEdit())
         return NULL;
+    if (OnCover())
+    {
+        m_Work = Image::Create(Width(), Height());
+        for (size_t i = 0; m_Work && i < layer.Cover->Bytes(); i++)
+            m_Work->Data[i] = 0xFF000000 | layer.Cover->Data[i] * 0x010101u;
+    }
+    else
+        m_Work = layer.Pixels->AddRef();
+    m_Before = m_Work ? m_Work->Clone() : NULL;
+    if (!m_Before)
+        Drop(m_Work);
     m_Dirty = MakeBox(0, 0, 0, 0);
-    return ActiveLayer().Pixels;
+    return m_Work;
 }
 
-void Document::Edited(const Box &area)
+void Document::PutCover(const Box &area)
+{
+    Mask *cover = ActiveLayer().Cover;
+
+    for (int y = area.Top; y < area.Bottom; y++)
+    {
+        for (int x = area.Left; x < area.Right; x++)
+            cover->Row(y)[x] = (uint8_t)LumaOf(m_Work->Row(y)[x]);
+    }
+}
+
+void Document::Edited(const Box &area, bool moved)
 {
     Box box = Intersect(area, Bounds());
 
     if (box.Empty())
         return;
     m_Dirty = Unite(m_Dirty, box);
+    if (OnCover())
+        PutCover(box);
+    for (int y = box.Top; !moved && Locked() && y < box.Bottom; y++)
+    {
+        Pixel *row = m_Work->Row(y);
+        const Pixel *old = m_Before->Row(y);
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            unsigned a = AlphaOf(old[x]);
+            if (AlphaOf(row[x]) == a)
+                continue;
+            row[x] = AlphaOf(row[x]) ? ScalePixel(Unpremultiply(row[x]) | 0xFF000000, a) : old[x];
+        }
+    }
     Compose(box);
 }
 
 void Document::ResetEdit()
 {
-    Image *pixels = ActiveLayer().Pixels;
-
     for (int y = m_Dirty.Top; y < m_Dirty.Bottom; y++)
-        memcpy(pixels->Row(y) + m_Dirty.Left, m_Before->Row(y) + m_Dirty.Left,
+        memcpy(m_Work->Row(y) + m_Dirty.Left, m_Before->Row(y) + m_Dirty.Left,
                (size_t)m_Dirty.Width() * sizeof(Pixel));
+    if (OnCover())
+        PutCover(m_Dirty);
     Compose(m_Dirty);
 }
 
@@ -563,11 +1078,12 @@ void Document::CancelEdit()
         return;
     ResetEdit();
     Drop(m_Before);
+    Drop(m_Work);
 }
 
 static Pixel *CopyBits(const Image *image, const Box &area)
 {
-    Pixel *bits = (Pixel *)malloc((size_t)area.Width() * area.Height() * sizeof(Pixel));
+    Pixel *bits = (Pixel *)Allocate((size_t)area.Width() * area.Height(), sizeof(Pixel));
 
     for (int y = area.Top; bits && y < area.Bottom; y++)
         memcpy(bits + (size_t)(y - area.Top) * area.Width(), image->Row(y) + area.Left,
@@ -575,90 +1091,172 @@ static Pixel *CopyBits(const Image *image, const Box &area)
     return bits;
 }
 
-bool Document::CommitEdit(Mask *selection)
+bool Document::CommitEdit()
 {
-    Step step = { NULL, NULL, NULL, m_Dirty, NULL, NULL, 0 };
+    return Commit(false, NULL);
+}
 
-    if (!m_Before)
-        return false;
-    if (!m_Dirty.Empty())
+bool Document::CommitMove(Mask *selection)
+{
+    if (selection && MaskBounds(selection).Empty())
+        Drop(selection);
+    return Commit(true, selection);
+}
+
+bool Document::Commit(bool move, Mask *selection)
+{
+    Step step = { NULL, NULL, NULL, NULL, m_Dirty, NULL, NULL, 0 };
+    bool good = m_Before && (m_Dirty.Empty() || m_Steps.Reserve(1));
+
+    if (good && !m_Dirty.Empty())
     {
         step.OldBits = CopyBits(m_Before, m_Dirty);
-        step.NewBits = CopyBits(ActiveLayer().Pixels, m_Dirty);
-        step.Size = (size_t)m_Dirty.Width() * m_Dirty.Height() * sizeof(Pixel) * 2;
-        if (selection)
+        step.NewBits = CopyBits(m_Work, m_Dirty);
+        step.Size = sizeof(Step) + (size_t)m_Dirty.Width() * m_Dirty.Height() * sizeof(Pixel) * 2;
+        good = step.OldBits && step.NewBits;
+        if (good && move)
         {
             step.Old = CopyState(m_State);
             step.New = CopyState(m_State);
+            good = step.Old && step.New;
         }
-        if (!step.OldBits || !step.NewBits || (selection && (!step.Old || !step.New)))
-        {
-            FreeStep(step);
-            Drop(selection);
-            CancelEdit();
-            return false;
-        }
-        step.Pixels = ActiveLayer().Pixels->AddRef();
-        if (selection)
+    }
+    if (!good)
+    {
+        FreeStep(step);
+        Drop(selection);
+        CancelEdit();
+        return false;
+    }
+    if (!m_Dirty.Empty())
+    {
+        if (OnCover())
+            step.Cover = ActiveLayer().Cover->AddRef();
+        else
+            step.Pixels = ActiveLayer().Pixels->AddRef();
+        if (move)
         {
             Drop(step.New->Selection);
             step.New->Selection = selection;
             Drop(m_State->Selection);
-            m_State->Selection = selection->AddRef();
+            m_State->Selection = selection ? selection->AddRef() : NULL;
+            step.Size += sizeof(State) * 2 + Dropped(step.Old, step.New);
         }
-        if (!Push(step))
-        {
-            FreeStep(step);
-            CancelEdit();
-            return false;
-        }
+        Push(step);
     }
     else
         Drop(selection);
     Drop(m_Before);
+    Drop(m_Work);
     return true;
 }
 
 template <class F> bool Document::EachPixel(F change)
 {
-    Image *pixels = BeginEdit();
     const Mask *mask = Selection();
     Box box = mask ? MaskBounds(mask) : Bounds();
 
-    if (!pixels)
-        return false;
     for (int y = box.Top; y < box.Bottom; y++)
     {
-        Pixel *row = pixels->Row(y);
+        const Pixel *old = m_Before->Row(y);
+        Pixel *row = m_Work->Row(y);
         for (int x = box.Left; x < box.Right; x++)
         {
             unsigned amount = mask ? mask->Row(y)[x] : 255;
-            if (amount)
-                row[x] = Mix(row[x], change(row[x]), amount);
+            row[x] = amount ? Mix(old[x], change(old[x], x, y), amount) : old[x];
         }
     }
     Edited(box);
-    return CommitEdit();
+    return true;
+}
+
+bool Document::ApplyAdjust(const Tuning &tuning)
+{
+    Tuner tuner;
+
+    tuner.Prepare(tuning);
+    return EachPixel([&](Pixel p, int, int) {
+        return AlphaOf(p) ? Premultiply(tuner.Tune(Unpremultiply(p))) : p;
+    });
+}
+
+bool Document::ApplyFilter(const Tuning &tuning)
+{
+    Box box = Selection() ? MaskBounds(Selection()) : Bounds();
+    Image *made = Filtered(m_Before, box, tuning);
+
+    if (!made)
+        return false;
+    EachPixel([&](Pixel, int x, int y) { return made->Row(y - box.Top)[x - box.Left]; });
+    made->Release();
+    return true;
+}
+
+bool Document::ApplyOutline(const Tuning &tuning)
+{
+    int width = tuning.Values[0], outer = tuning.Values[1] < 0 ? 0 : tuning.Values[1] > 0 ? width : (width + 1) / 2;
+    Mask *shape = Selection() ? NULL : AlphaMask(m_Before), *big, *small;
+    const Mask *from = shape ? shape : Selection();
+    unsigned opacity = (unsigned)(tuning.Values[2] * 255 + 50) / 100;
+    Pixel color = (Pixel)tuning.Values[FirstColor] | 0xFF000000;
+    Box box;
+
+    if (!from)
+        return false;
+    big = GrownMask(from, outer);
+    small = GrownMask(from, outer - width);
+    if (big && small)
+    {
+        box = MaskBounds(big);
+        for (int y = box.Top; y < box.Bottom; y++)
+        {
+            for (int x = box.Left; x < box.Right; x++)
+            {
+                unsigned amount = Mul255(Mul255(big->Row(y)[x], 255 - small->Row(y)[x]), opacity);
+                Pixel top = ScalePixel(color, amount), old = m_Before->Row(y)[x];
+                m_Work->Row(y)[x] = Locked() ? Atop(top, old) : Over(top, old);
+            }
+        }
+        Edited(box);
+    }
+    bool good = big && small;
+    Drop(shape);
+    Drop(big);
+    Drop(small);
+    return good;
+}
+
+bool Document::Apply(const Tuning &tuning)
+{
+    if (!m_Before)
+        return false;
+    ResetEdit();
+    switch (ClassOf(tuning.Kind))
+    {
+        case EffectClass::Adjust: return ApplyAdjust(tuning);
+        case EffectClass::Filter: return ApplyFilter(tuning);
+        case EffectClass::Outline: return ApplyOutline(tuning);
+        default: return false;
+    }
 }
 
 bool Document::Fill(Pixel color, const Mask *area)
 {
-    Image *pixels = BeginEdit();
-    const Mask *mask = Selection();
     Box box = area ? MaskBounds(area) : Bounds();
+    const Mask *mask = Selection();
 
-    if (!pixels)
+    if (!BeginEdit())
         return false;
     for (int y = box.Top; y < box.Bottom; y++)
     {
-        Pixel *row = pixels->Row(y);
+        Pixel *row = m_Work->Row(y);
         for (int x = box.Left; x < box.Right; x++)
         {
             unsigned amount = area ? area->Row(y)[x] : 255;
             if (mask)
                 amount = Mul255(amount, mask->Row(y)[x]);
             if (amount)
-                row[x] = Over(ScalePixel(color, amount), row[x]);
+                row[x] = Locked() ? Atop(ScalePixel(color, amount), row[x]) : Over(ScalePixel(color, amount), row[x]);
         }
     }
     Edited(box);
@@ -667,111 +1265,252 @@ bool Document::Fill(Pixel color, const Mask *area)
 
 bool Document::Erase()
 {
-    return EachPixel([](Pixel) { return (Pixel)0; });
+    if (!BeginEdit())
+        return false;
+    EachPixel([](Pixel, int, int) { return (Pixel)0; });
+    return CommitEdit();
 }
 
 bool Document::InvertColors()
 {
-    return EachPixel([](Pixel p) {
+    if (!BeginEdit())
+        return false;
+    EachPixel([](Pixel p, int, int) {
         unsigned a = AlphaOf(p);
         return MakePixel(a, a - RedOf(p), a - GreenOf(p), a - BlueOf(p));
     });
+    return CommitEdit();
 }
 
 bool Document::Desaturate()
 {
-    return EachPixel([](Pixel p) {
-        unsigned gray = (RedOf(p) * 54 + GreenOf(p) * 183 + BlueOf(p) * 19 + 128) >> 8;
+    if (!BeginEdit())
+        return false;
+    EachPixel([](Pixel p, int, int) {
+        unsigned gray = LumaOf(p);
         return MakePixel(AlphaOf(p), gray, gray, gray);
     });
+    return CommitEdit();
+}
+
+bool Document::StretchLevels(bool perChannel)
+{
+    const Mask *mask = Selection();
+    Box box = mask ? MaskBounds(mask) : Bounds();
+    uint32_t counts[3][256];
+    uint8_t curve[3][256];
+    uint64_t total = 0;
+
+    if (!BeginEdit())
+        return false;
+    memset(counts, 0, sizeof(counts));
+    for (int y = box.Top; y < box.Bottom; y++)
+    {
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            Pixel p = Unpremultiply(m_Before->Row(y)[x]);
+            if (!AlphaOf(p) || (mask && mask->Row(y)[x] < 128))
+                continue;
+            for (int c = 0; c < 3; c++)
+                counts[perChannel ? c : 0][(p >> (c * 8)) & 255]++;
+            total += perChannel ? 1 : 3;
+        }
+    }
+    for (int c = 0; c < 3; c++)
+    {
+        const uint32_t *from = counts[perChannel ? c : 0];
+        uint64_t skip = total / 1000, seen = 0;
+        int low = 0, high = 255;
+        while (low < 255 && (seen += from[low]) <= skip)
+            low++;
+        for (seen = 0; high > 0 && (seen += from[high]) <= skip;)
+            high--;
+        for (int i = 0; i < 256; i++)
+            curve[c][i] = high <= low ? (uint8_t)i : (uint8_t)Clamp(((i - low) * 255 + (high - low) / 2) / (high - low), 0, 255);
+    }
+    EachPixel([&](Pixel p, int, int) {
+        Pixel q = Unpremultiply(p);
+        return Premultiply(MakePixel(AlphaOf(q), curve[2][RedOf(q)], curve[1][GreenOf(q)], curve[0][BlueOf(q)]));
+    });
+    return CommitEdit();
 }
 
 bool Document::FlipLayer(bool horizontal)
 {
-    State *state;
-    Image *image = Flipped(ActiveLayer().Pixels, horizontal);
+    const Layer &old = ActiveLayer();
+    Image *image = Flipped(old.Pixels, horizontal);
+    Mask *cover = old.Cover ? FlippedMask(old.Cover, horizontal) : NULL;
+    State *state = image && (cover || !old.Cover) ? CopyState(m_State) : NULL;
 
-    if (!image)
-        return false;
-    if (!(state = CopyState(m_State)))
+    if (!state)
     {
-        image->Release();
+        Drop(image);
+        Drop(cover);
         return false;
     }
-    state->Layers[state->Active].Pixels->Release();
+    FreeLayer(&state->Layers[state->Active]);
     state->Layers[state->Active].Pixels = image;
+    state->Layers[state->Active].Cover = cover;
     return Replace(state);
 }
 
-template <class F, class M> static State *Reshape(State *state, int width, int height, F image, M mask)
+static Mask *Negated(const Mask *mask)
+{
+    Mask *out = mask->Clone();
+
+    for (size_t i = 0; out && i < out->Bytes(); i++)
+        out->Data[i] = 255 - out->Data[i];
+    return out;
+}
+
+template <class F, class M> static bool Reshape(State *state, int width, int height, F image, M mask)
 {
     if (!state)
-        return NULL;
+        return false;
     for (int i = 0; i < state->Count; i++)
     {
-        Image *next = image(state->Layers[i].Pixels);
+        Layer &layer = state->Layers[i];
+        Image *next = Plain(layer) ? image(layer.Pixels) : Image::Create(width, height);
         if (!next)
+            return false;
+        layer.Pixels->Release();
+        layer.Pixels = next;
+        if (layer.Cover)
         {
-            for (int k = 0; k < state->Count; k++)
-                state->Layers[k].Pixels->Release();
-            Drop(state->Selection);
-            free(state);
-            return NULL;
+            Mask *hidden = Negated(layer.Cover), *moved = hidden ? mask(hidden) : NULL;
+            Drop(hidden);
+            hidden = moved ? Negated(moved) : NULL;
+            Drop(moved);
+            if (!hidden)
+                return false;
+            layer.Cover->Release();
+            layer.Cover = hidden;
         }
-        state->Layers[i].Pixels->Release();
-        state->Layers[i].Pixels = next;
     }
     if (state->Selection)
     {
         Mask *next = mask(state->Selection);
-        Drop(state->Selection);
+        if (!next)
+            return false;
+        state->Selection->Release();
         state->Selection = next;
-        if (next && MaskBounds(next).Empty())
+        if (MaskBounds(next).Empty())
             Drop(state->Selection);
     }
     state->Width = width;
     state->Height = height;
-    return state;
+    return true;
 }
 
-bool Document::Resize(int width, int height)
+static Mask *ResizedMask(const Mask *mask, int width, int height, Sampling how)
 {
+    Image *image = Image::Create(mask->Width, mask->Height), *sized = NULL;
+    Mask *out = NULL;
+
+    for (size_t i = 0; image && i < mask->Bytes(); i++)
+        image->Data[i] = mask->Data[i] * 0x01010101u;
+    if (image)
+        sized = Resized(image, width, height, how);
+    if (sized)
+        out = AlphaMask(sized);
+    Drop(image);
+    Drop(sized);
+    return out;
+}
+
+bool Document::Resize(int width, int height, Sampling how)
+{
+    State *state;
+
     if (width == Width() && height == Height())
         return false;
-    return Replace(Reshape(CopyState(m_State), width, height,
-                           [=](const Image *i) { return Resized(i, width, height); },
-                           [](const Mask *) { return (Mask *)NULL; }));
+    state = CopyState(m_State);
+    if (Reshape(state, width, height, [=](const Image *i) { return Resized(i, width, height, how); },
+                [=](const Mask *m) { return ResizedMask(m, width, height, how); }))
+        return Replace(state);
+    FreeState(state);
+    return false;
 }
 
 bool Document::ResizeCanvas(const Box &area)
 {
+    State *state;
+
     if (area.Empty() || (area.Left == 0 && area.Top == 0 && area.Right == Width() && area.Bottom == Height()))
         return false;
-    return Replace(Reshape(CopyState(m_State), area.Width(), area.Height(),
-                           [=](const Image *i) { return Cropped(i, area); },
-                           [=](const Mask *m) { return CroppedMask(m, area); }));
+    state = CopyState(m_State);
+    if (Reshape(state, area.Width(), area.Height(), [=](const Image *i) { return Cropped(i, area); },
+                [=](const Mask *m) { return CroppedMask(m, area); }))
+        return Replace(state);
+    FreeState(state);
+    return false;
+}
+
+bool Document::Trim()
+{
+    Box box = ImageBounds(m_Flat);
+
+    if (box.Empty() || (box.Width() == Width() && box.Height() == Height()))
+        return true;
+    return ResizeCanvas(box);
 }
 
 bool Document::Turn(int quarters)
 {
     bool side = quarters & 1;
+    State *state = CopyState(m_State);
 
-    return Replace(Reshape(CopyState(m_State), side ? Height() : Width(), side ? Width() : Height(),
-                           [=](const Image *i) { return Turned(i, quarters); },
-                           [=](const Mask *m) { return TurnedMask(m, quarters); }));
+    if (Reshape(state, side ? Height() : Width(), side ? Width() : Height(),
+                [=](const Image *i) { return Turned(i, quarters); },
+                [=](const Mask *m) { return TurnedMask(m, quarters); }))
+        return Replace(state);
+    FreeState(state);
+    return false;
+}
+
+bool Document::Rotate(float degrees)
+{
+    float angle = degrees * 0.01745329252f, c = cosf(angle), s = sinf(angle);
+    float w = Width() / 2.0f, h = Height() / 2.0f;
+    int width = (int)ceilf(2 * (fabsf(w * c) + fabsf(h * s)) - 0.01f);
+    int height = (int)ceilf(2 * (fabsf(w * s) + fabsf(h * c)) - 0.01f);
+    Point quad[4];
+    State *state;
+
+    if (degrees == 0)
+        return true;
+    if (width > MaxSide || height > MaxSide)
+        return false;
+    for (int i = 0; i < 4; i++)
+    {
+        float x = i == 1 || i == 2 ? w : -w, y = i >= 2 ? h : -h;
+        quad[i].X = width / 2.0f + x * c - y * s;
+        quad[i].Y = height / 2.0f + x * s + y * c;
+    }
+    state = CopyState(m_State);
+    if (Reshape(state, width, height,
+                [&](const Image *i) { return Warped(i, quad, MakeBox(0, 0, width, height), false); },
+                [&](const Mask *m) { return WarpedMask(m, quad, MakeBox(0, 0, width, height)); }))
+        return Replace(state);
+    FreeState(state);
+    return false;
 }
 
 bool Document::Flip(bool horizontal)
 {
-    return Replace(Reshape(CopyState(m_State), Width(), Height(),
-                           [=](const Image *i) { return Flipped(i, horizontal); },
-                           [=](const Mask *m) { return FlippedMask(m, horizontal); }));
+    State *state = CopyState(m_State);
+
+    if (Reshape(state, Width(), Height(), [=](const Image *i) { return Flipped(i, horizontal); },
+                [=](const Mask *m) { return FlippedMask(m, horizontal); }))
+        return Replace(state);
+    FreeState(state);
+    return false;
 }
 
 Image *Document::CopySelection(bool merged) const
 {
     const Mask *mask = Selection();
-    const Image *from = merged ? m_Flat : ActiveLayer().Pixels;
+    const Image *from = merged ? m_Flat : m_Work ? m_Work : ActiveLayer().Pixels;
     Box box = mask ? MaskBounds(mask) : Bounds();
     Image *out = Cropped(from, box);
 
@@ -783,61 +1522,52 @@ Image *Document::CopySelection(bool merged) const
     return out;
 }
 
-void Document::PasteBits(Image *pixels, const Box &area, const Pixel *bits)
+void Document::PasteBits(const Step &step, const Pixel *bits)
 {
-    for (int y = area.Top; y < area.Bottom; y++)
-        memcpy(pixels->Row(y) + area.Left, bits + (size_t)(y - area.Top) * area.Width(),
-               (size_t)area.Width() * sizeof(Pixel));
+    int width = step.Area.Width();
+
+    for (int y = step.Area.Top; y < step.Area.Bottom; y++, bits += width)
+    {
+        if (step.Pixels)
+            memcpy(step.Pixels->Row(y) + step.Area.Left, bits, (size_t)width * sizeof(Pixel));
+        for (int x = 0; step.Cover && x < width; x++)
+            step.Cover->Row(y)[step.Area.Left + x] = (uint8_t)LumaOf(bits[x]);
+    }
+}
+
+bool Document::Travel(bool back)
+{
+    if (m_Before || (back ? !CanUndo() : !CanRedo()))
+        return false;
+    Step &step = m_Steps[back ? m_Position - 1 : m_Position];
+    const State *target = back ? step.Old : step.New;
+    State *state = target ? CopyState(target) : NULL;
+    Image *flat = NULL, *rows = NULL;
+
+    if (target && (!state || !MakeFlat(state, &flat, &rows)))
+    {
+        FreeState(state);
+        return false;
+    }
+    if (step.Pixels || step.Cover)
+        PasteBits(step, back ? step.OldBits : step.NewBits);
+    if (state)
+        Show(state, flat, rows);
+    else
+        Compose(step.Area);
+    m_Position += back ? -1 : 1;
+    m_Stamp++;
+    return true;
 }
 
 bool Document::Undo()
 {
-    if (!CanUndo() || m_Before)
-        return false;
-    Step &step = m_Steps[m_Position - 1];
-    if (step.Old)
-    {
-        State *state = CopyState(step.Old);
-        if (step.Pixels)
-            PasteBits(step.Pixels, step.Area, step.OldBits);
-        if (!state || !Apply(state))
-        {
-            FreeState(state);
-            return false;
-        }
-    }
-    else
-    {
-        PasteBits(step.Pixels, step.Area, step.OldBits);
-        Compose(step.Area);
-    }
-    m_Position--;
-    return true;
+    return Travel(true);
 }
 
 bool Document::Redo()
 {
-    if (!CanRedo() || m_Before)
-        return false;
-    Step &step = m_Steps[m_Position];
-    if (step.New)
-    {
-        State *state = CopyState(step.New);
-        if (step.Pixels)
-            PasteBits(step.Pixels, step.Area, step.NewBits);
-        if (!state || !Apply(state))
-        {
-            FreeState(state);
-            return false;
-        }
-    }
-    else
-    {
-        PasteBits(step.Pixels, step.Area, step.NewBits);
-        Compose(step.Area);
-    }
-    m_Position++;
-    return true;
+    return Travel(false);
 }
 
 }

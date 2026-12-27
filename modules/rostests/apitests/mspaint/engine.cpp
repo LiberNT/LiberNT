@@ -106,7 +106,7 @@ TestStrokes()
     for (int i = 0; i < (int)_countof(Tips); i++)
     {
         Document *Doc = Document::Create(120, 60, L"Background", false);
-        BrushStyle Style = { Tips[i], 12, 128, false, 0xFF0000FF };
+        BrushStyle Style = { Tips[i], 12, 128, false, 0xFF0000FF, 100, 0, 0, 0 };
         Stroke Line;
         unsigned Most = 0;
 
@@ -128,7 +128,7 @@ TestStrokes()
     }
 
     Document *Doc = Document::Create(60, 60, L"Background", true);
-    BrushStyle Style = { Tip::Round, 20, 255, false, 0 };
+    BrushStyle Style = { Tip::Round, 20, 255, false, 0, 100, 0, 0, 0 };
     Stroke Rubber;
     Doc->Select(Block(Doc, MakeBox(0, 0, 30, 60)), Combine::Replace);
     ok(Rubber.Begin(Doc, Style, StrokeKind::Erase, 30, 30, 1), "The eraser does not start\n");
