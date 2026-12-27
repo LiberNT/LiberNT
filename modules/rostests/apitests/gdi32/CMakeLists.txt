@@ -69,6 +69,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    ItemizeOverride.c
     ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
