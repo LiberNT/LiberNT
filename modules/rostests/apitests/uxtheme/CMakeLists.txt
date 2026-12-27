@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     BufferedPaintMirrored.c
     BufferedPaintMono.c
+    BufferedPaintParams.c
     BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
