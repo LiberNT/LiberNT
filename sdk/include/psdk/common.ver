@@ -18,9 +18,9 @@
 //
 #ifndef VER_LEGALCOPYRIGHT_STR
 #if defined(RC_INVOKED) && !defined(WIN16)
-#define VER_LEGALCOPYRIGHT_STR L"\251 ReactOS and LiberNT contributors. All rights reserved."
+#define VER_LEGALCOPYRIGHT_STR L"\251 ReactOS Project. All rights reserved."
 #else
-#define VER_LEGALCOPYRIGHT_STR "Copyright (c) ReactOS and LiberNT contributors. All rights reserved."
+#define VER_LEGALCOPYRIGHT_STR "Copyright (c) ReactOS Project. All rights reserved."
 #endif
 #endif
 
