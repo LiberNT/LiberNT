@@ -140,6 +140,7 @@
 #include "precomp.h"
 
 #include <appmgmt.h>
+#include <errhandlingapi.h>
 #include <propvarutil.h>
 #include <propkey.h>
 
@@ -1500,23 +1501,35 @@ shelllink_get_msi_component_path(LPWSTR component)
 
 static HRESULT CheckTarget(PWSTR Path)
 {
-    DWORD Attributes, Error;
-    UINT OldMode;
+    static const WCHAR Extensions[][5] = { L".pif", L".com", L".exe", L".bat", L".lnk", L".cmd" };
+    DWORD Attributes, Error, OldMode;
+    size_t Length;
 
     if ((PathGetDriveNumberW(Path) < 0 && !PathIsUNCW(Path)) || PathIsUNCServerW(Path) || PathIsUNCServerShareW(Path))
         return S_OK;
 
-    OldMode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    SetThreadErrorMode(GetThreadErrorMode() | SEM_FAILCRITICALERRORS, &OldMode);
     Attributes = GetFileAttributesW(Path);
     Error = GetLastError();
-    SetErrorMode(OldMode);
+    Length = wcslen(Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES && Error == ERROR_FILE_NOT_FOUND &&
+        !*PathFindExtensionW(Path) && Length + _countof(Extensions[0]) <= MAX_PATH)
+    {
+        for (UINT i = 0; i < _countof(Extensions) && Attributes == INVALID_FILE_ATTRIBUTES; i++)
+        {
+            StringCchCopyW(Path + Length, _countof(Extensions[0]), Extensions[i]);
+            Attributes = GetFileAttributesW(Path);
+        }
+        if (Attributes == INVALID_FILE_ATTRIBUTES)
+            Path[Length] = UNICODE_NULL;
+    }
+    SetThreadErrorMode(OldMode, NULL);
     if (Attributes != INVALID_FILE_ATTRIBUTES)
         return S_OK;
 
     switch (Error)
     {
         case ERROR_FILE_NOT_FOUND:
-            return !*PathFindExtensionW(Path) && PathFileExistsDefExtW(Path, WHICH_DEFAULT) ? S_OK : S_FALSE;
         case ERROR_PATH_NOT_FOUND:
         case ERROR_INVALID_DRIVE:
         case ERROR_INVALID_NAME:

@@ -43,6 +43,21 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+find_package(Threads REQUIRED)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/link_error_mode.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CShellLink.cpp
+             FUNCTIONS CheckTarget)
+add_executable(windows_storage_link_error_mode t_link_error_mode.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/link_error_mode.inc)
+target_compile_features(windows_storage_link_error_mode PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_link_error_mode PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_link_error_mode PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(windows_storage_link_error_mode PRIVATE -fshort-wchar -fno-builtin)
+target_link_libraries(windows_storage_link_error_mode PRIVATE Threads::Threads)
+foreach(CASE overlap extension exits)
+    add_test(NAME windows_storage.link_error_mode_${CASE} COMMAND windows_storage_link_error_mode ${CASE})
+endforeach()
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
              SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
              FROM "#else /* __LIBERNT__ */")
