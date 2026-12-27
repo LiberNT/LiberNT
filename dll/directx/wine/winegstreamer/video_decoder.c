@@ -887,6 +887,32 @@ static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFM
     return E_NOTIMPL;
 }
 
+static HRESULT check_dxgi_video_device(IUnknown *manager)
+{
+    IMFDXGIDeviceManager *dxgi;
+    ID3D11VideoDevice *video;
+    HANDLE handle;
+    HRESULT hr;
+
+    assert(manager);
+    hr = IUnknown_QueryInterface(manager, &IID_IMFDXGIDeviceManager, (void **)&dxgi);
+    if (hr == E_NOINTERFACE)
+        return S_OK; /* The allocator also accepts IDirect3DDeviceManager9. */
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMFDXGIDeviceManager_OpenDeviceHandle(dxgi, &handle);
+    if (SUCCEEDED(hr))
+    {
+        hr = IMFDXGIDeviceManager_GetVideoService(dxgi, handle, &IID_ID3D11VideoDevice, (void **)&video);
+        if (SUCCEEDED(hr))
+            ID3D11VideoDevice_Release(video);
+        IMFDXGIDeviceManager_CloseDeviceHandle(dxgi, handle);
+    }
+    IMFDXGIDeviceManager_Release(dxgi);
+    return hr;
+}
+
 static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
 {
     struct video_decoder *decoder = impl_from_IMFTransform(iface);
@@ -897,6 +923,8 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
     switch (message)
     {
     case MFT_MESSAGE_SET_D3D_MANAGER:
+        if (param && FAILED(hr = check_dxgi_video_device((IUnknown *)param)))
+            return hr;
         if (FAILED(hr = IMFVideoSampleAllocatorEx_SetDirectXManager(decoder->allocator, (IUnknown *)param)))
             return hr;
 
