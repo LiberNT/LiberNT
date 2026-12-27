@@ -1168,6 +1168,7 @@ struct _RTF_Info {
 #ifdef __LIBERNT__
     RTFState        *stack;
     int              stackSize;
+    BOOL             ended;
 #else
     RTFState         stack[maxStack];
 #endif
