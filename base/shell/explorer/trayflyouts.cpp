@@ -7594,6 +7594,8 @@ VOID TrayMixer_Open(const RECT *prcAnchor)
 #include <commctrl.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
+#include <bthioctl.h>
+#include "../../../drivers/bluetooth/include/radiostate.h"
 
 typedef DWORD (WINAPI *PFN_WLANOPENHANDLE)(DWORD, PVOID, PDWORD, PHANDLE);
 typedef DWORD (WINAPI *PFN_WLANCLOSEHANDLE)(HANDLE, PVOID);
@@ -11470,6 +11472,7 @@ struct TFYDEVICES
 {
     WCHAR szInstance[8][MAX_DEVICE_ID_LEN];
     BOOL bDisabled[8];
+    BOOL Bluetooth;
     UINT cDevices;
 };
 
@@ -11490,8 +11493,9 @@ TfyAddDevice(TFYDEVICES *pDevices, DEVINST hDevice, LPCWSTR pszInstance)
     if (pDevices->cDevices >= _countof(pDevices->szInstance))
         return;
     StringCchCopyW(pDevices->szInstance[pDevices->cDevices], MAX_DEVICE_ID_LEN, pszInstance);
-    pDevices->bDisabled[pDevices->cDevices] = CM_Get_DevNode_Status(&ulStatus, &ulProblem, hDevice, 0) == CR_SUCCESS &&
-                                              (ulStatus & DN_HAS_PROBLEM) && ulProblem == CM_PROB_DISABLED;
+    pDevices->bDisabled[pDevices->cDevices] = pDevices->Bluetooth ? BthRadioDisabled(hDevice) :
+        CM_Get_DevNode_Status(&ulStatus, &ulProblem, hDevice, 0) == CR_SUCCESS &&
+        (ulStatus & DN_HAS_PROBLEM) && ulProblem == CM_PROB_DISABLED;
     pDevices->cDevices++;
 }
 
@@ -11545,6 +11549,7 @@ TfyQueryBluetoothRadios(TFYDEVICES *pDevices)
     HDEVINFO hSet;
 
     ZeroMemory(pDevices, sizeof(*pDevices));
+    pDevices->Bluetooth = TRUE;
     hSet = SetupDiGetClassDevsW(&GUID_BTHPORT_DEVICE_INTERFACE, NULL, NULL, DIGCF_DEVICEINTERFACE);
     if (hSet == INVALID_HANDLE_VALUE)
         return;
@@ -11593,19 +11598,52 @@ TfySetDeviceEnabled(LPCWSTR pszInstance, BOOL bEnable)
     SetupDiDestroyDeviceInfoList(hSet);
 }
 
+static DWORD
+TfySetBluetoothRadio(LPCWSTR Instance, BOOL Enable)
+{
+    HDEVINFO Set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    DWORD Error;
+
+    if (Set == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    Error = SetupDiOpenDeviceInfoW(Set, Instance, NULL, 0, &Data) ?
+            BthChangeRadioState(Set, &Data, Enable) : GetLastError();
+    SetupDiDestroyDeviceInfoList(Set);
+    return Error;
+}
+
 static DWORD WINAPI
 TfyDeviceToggleThread(LPVOID lpParameter)
 {
     TFYDEVICETOGGLE *pToggle = (TFYDEVICETOGGLE *)lpParameter;
+    DWORD Error = ERROR_SUCCESS;
 
     for (UINT i = 0; i < pToggle->Devices.cDevices; i++)
     {
-        if (pToggle->Devices.bDisabled[i] == pToggle->bEnable)
+        if (pToggle->Devices.bDisabled[i] != pToggle->bEnable)
+            continue;
+        if (pToggle->Devices.Bluetooth)
+        {
+            DWORD Result = TfySetBluetoothRadio(pToggle->Devices.szInstance[i], pToggle->bEnable);
+            if (!Error)
+                Error = Result;
+        }
+        else
             TfySetDeviceEnabled(pToggle->Devices.szInstance[i], pToggle->bEnable);
     }
     InterlockedExchange(&g_TfyDeviceToggleActive, 0);
     PostMessageW(pToggle->hWnd, TFY_WM_DEVICESCHANGED, 0, 0);
     HeapFree(hProcessHeap, 0, pToggle);
+    if (Error)
+    {
+        WCHAR Message[512];
+
+        if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0,
+                            Message, _countof(Message), NULL))
+            StringCchPrintfW(Message, _countof(Message), L"Bluetooth (0x%08lX)", Error);
+        MessageBoxW(NULL, Message, L"Bluetooth", MB_OK | MB_ICONERROR);
+    }
     return 0;
 }
 
@@ -11626,8 +11664,11 @@ TfyToggleDevices(HWND hWnd, TFYDEVICES *pDevices, BOOL bEnable)
     pToggle->hWnd = hWnd;
     pToggle->bEnable = bEnable;
     pToggle->Devices = *pDevices;
-    for (UINT i = 0; i < pDevices->cDevices; i++)
-        pDevices->bDisabled[i] = !bEnable;
+    if (!pDevices->Bluetooth)
+    {
+        for (UINT i = 0; i < pDevices->cDevices; i++)
+            pDevices->bDisabled[i] = !bEnable;
+    }
     hThread = CreateThread(NULL, 0, TfyDeviceToggleThread, pToggle, 0, NULL);
     if (hThread)
         CloseHandle(hThread);
@@ -11772,13 +11813,15 @@ TfyBluetoothDevices(TFYBTDEVICE *pDevices, UINT cMax)
         pfnRadioClose(hRadioFind);
         SearchParams.fReturnAuthenticated = TRUE;
         SearchParams.fReturnRemembered = TRUE;
-        SearchParams.fReturnConnected = TRUE;
+        SearchParams.fReturnConnected = FALSE;
         SearchParams.hRadio = hRadio;
         hFind = pfnFirstDevice(&SearchParams, &Info);
         if (hFind)
         {
             do
             {
+                if (!Info.fAuthenticated && !Info.fRemembered)
+                    continue;
                 TFYBTDEVICE *pDevice = &pDevices[cDevices++];
 
                 if (Info.szName[0])
@@ -11792,12 +11835,36 @@ TfyBluetoothDevices(TFYBTDEVICE *pDevices, UINT cMax)
                                      Info.Address.rgBytes[2], Info.Address.rgBytes[1], Info.Address.rgBytes[0]);
                 }
                 pDevice->ulClass = Info.ulClassofDevice;
-                pDevice->bConnected = Info.fConnected;
+                pDevice->bConnected = Info.fAuthenticated && Info.fConnected;
                 pDevice->bAuthenticated = Info.fAuthenticated;
                 Info.dwSize = sizeof(Info);
             } while (cDevices < cMax && pfnNextDevice(hFind, &Info));
             pfnDeviceClose(hFind);
         }
+        DWORD Size = sizeof(BTH_DEVICE_INFO_LIST) + 63 * sizeof(BTH_DEVICE_INFO), Bytes;
+        PBTH_DEVICE_INFO_LIST List = (PBTH_DEVICE_INFO_LIST)HeapAlloc(hProcessHeap, 0, Size);
+        if (List && DeviceIoControl(hRadio, IOCTL_BTH_GET_DEVICE_INFO, NULL, 0, List, Size, &Bytes, NULL))
+        {
+            for (DWORD i = 0; i < List->numOfDevices && i < 64 && cDevices < cMax; i++)
+            {
+                const BTH_DEVICE_INFO &Entry = List->deviceList[i];
+                if (Bytes < FIELD_OFFSET(BTH_DEVICE_INFO_LIST, deviceList) + (i + 1) * sizeof(Entry))
+                    break;
+                if (!(Entry.flags & BDIF_LE_PAIRED) || (Entry.flags & BDIF_PAIRED))
+                    continue;
+                TFYBTDEVICE *Device = &pDevices[cDevices++];
+                ZeroMemory(Device, sizeof(*Device));
+                Device->bAuthenticated = TRUE;
+                Device->bConnected = !!(Entry.flags & BDIF_LE_CONNECTED);
+                Device->ulClass = Entry.classOfDevice;
+                MultiByteToWideChar(CP_UTF8, 0, Entry.name, (int)strnlen(Entry.name, sizeof(Entry.name)),
+                                    Device->szName, _countof(Device->szName) - 1);
+                if (!Device->szName[0])
+                    StringCchPrintfW(Device->szName, _countof(Device->szName), L"%012I64X", Entry.address);
+            }
+        }
+        if (List)
+            HeapFree(hProcessHeap, 0, List);
         CloseHandle(hRadio);
     }
     FreeLibrary(hBluetooth);
