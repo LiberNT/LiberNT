@@ -264,6 +264,7 @@ void Native12CommandQueue::AddContext(HANDLE context, UINT node)
     if (context_count < ARRAYSIZE(contexts))
     {
         contexts[context_count] = context;
+        context_nodes[context_count] = node;
         ++context_count;
     }
     else WARN("Queue %p has no room to track context %p.\n", this, context);
@@ -277,7 +278,12 @@ void Native12CommandQueue::RemoveContext(HANDLE context)
     {
         if (contexts[i] != context) continue;
         --context_count;
-        for (UINT j = i; j < context_count; ++j) contexts[j] = contexts[j + 1];
+        for (UINT j = i; j < context_count; ++j)
+        {
+            contexts[j] = contexts[j + 1];
+            context_nodes[j] = context_nodes[j + 1];
+        }
+        if (context_count) clock_node = context_nodes[0];
         break;
     }
     ReleaseSRWLockExclusive(&context_lock);

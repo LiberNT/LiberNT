@@ -64,6 +64,7 @@ main(void)
 {
     Native12Device *Device = static_cast<Native12Device *>(calloc(1, sizeof(*Device)));
     Native12CommandQueue *Queue = static_cast<Native12CommandQueue *>(calloc(1, sizeof(*Queue)));
+    HANDLE Contexts[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
     UINT64 Frequency = 1, Gpu = 2, Cpu = 3;
 
     Device->km_adapter = ADAPTER;
@@ -83,6 +84,20 @@ main(void)
     CHECK(FAILED(Queue->GetTimestampFrequency(&Frequency)) && Frequency == 1);
     CHECK(FAILED(Queue->GetClockCalibration(&Gpu, &Cpu)) && Gpu == 2 && Cpu == 3);
     CHECK(Queries == 2);
+    CHECK(Held == 0);
+
+    Answer = STATUS_SUCCESS;
+    Queue->AddContext((HANDLE)(ULONG_PTR)0x300, 9);
+    Queue->RemoveContext((HANDLE)(ULONG_PTR)0x200);
+    TestNode(Queue, 5);
+    Queue->RemoveContext((HANDLE)(ULONG_PTR)0x100);
+    CHECK(Queue->WaitContexts(Contexts) == 1 && Contexts[0] == (HANDLE)(ULONG_PTR)0x300);
+    TestNode(Queue, 9);
+    Queue->RemoveContext((HANDLE)(ULONG_PTR)0x300);
+    CHECK(Queue->WaitContexts(Contexts) == 0);
+    TestNode(Queue, 9);
+    Queue->AddContext((HANDLE)(ULONG_PTR)0x400, 3);
+    TestNode(Queue, 3);
     CHECK(Held == 0);
 
     printf("%d checks, %d failures\n", Checks, Failures);

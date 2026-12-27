@@ -95,6 +95,7 @@ public:
     SRWLOCK context_lock = SRWLOCK_INIT;
     SRWLOCK submit_lock = SRWLOCK_INIT;
     HANDLE contexts[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
+    UINT context_nodes[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
     UINT context_count = 0;
     UINT clock_node = 0;
 
