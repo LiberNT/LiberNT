@@ -10,6 +10,7 @@ list(APPEND SOURCE
     fc.c
     find.c
     forfiles.c
+    help.c
     hostname.c
     hvpci.c
     more.c
