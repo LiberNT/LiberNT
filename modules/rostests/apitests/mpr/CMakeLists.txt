@@ -10,6 +10,7 @@ list(APPEND SOURCE
     WNetGetResourceParentW.c
     WNetGetUser.c
     WNetNames.c
+    WNetProviderLoad.c
     WNetRestoreSingleConnectionW.c
     WNetSetConnection.c
     testlist.c)

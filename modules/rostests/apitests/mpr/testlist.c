@@ -16,6 +16,7 @@ extern void func_WNetFormatNetworkName(void);
 extern void func_WNetGetResourceParentW(void);
 extern void func_WNetGetUser(void);
 extern void func_WNetNames(void);
+extern void func_WNetProviderLoad(void);
 extern void func_WNetRestoreSingleConnectionW(void);
 extern void func_WNetSetConnection(void);
 
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "WNetGetResourceParentW", func_WNetGetResourceParentW },
     { "WNetGetUser", func_WNetGetUser },
     { "WNetNames", func_WNetNames },
+    { "WNetProviderLoad", func_WNetProviderLoad },
     { "WNetRestoreSingleConnectionW", func_WNetRestoreSingleConnectionW },
     { "WNetSetConnection", func_WNetSetConnection },
     { 0, 0 }

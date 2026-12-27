@@ -151,12 +151,13 @@ typedef struct _WNetEnumerator
 static DWORD _findProviderIndexW(LPCWSTR lpProvider);
 
 static PWNetProviderTable providerTable;
+static HINSTANCE mprInstance;
 
 /*
  * Global provider table functions
  */
 
-static void _tryLoadProvider(PCWSTR provider)
+static void _tryLoadProvider(PWNetProviderTable table, PCWSTR provider)
 {
     WCHAR serviceName[MAX_PATH];
     HKEY hKey;
@@ -209,7 +210,7 @@ static void _tryLoadProvider(PCWSTR provider)
                     {
                         DWORD connectCap;
                         PWNetProvider provider =
-                         &providerTable->table[providerTable->numProviders];
+                         &table->table[table->numProviders];
 
                         provider->hLib = hLib;
                         provider->name = name;
@@ -259,7 +260,7 @@ static void _tryLoadProvider(PCWSTR provider)
                         TRACE("NPAddConnection %p\n", provider->addConnection);
                         TRACE("NPAddConnection3 %p\n", provider->addConnection3);
                         TRACE("NPCancelConnection %p\n", provider->cancelConnection);
-                        providerTable->numProviders++;
+                        table->numProviders++;
                     }
                     else
                     {
@@ -293,8 +294,9 @@ static void _tryLoadProvider(PCWSTR provider)
          debugstr_w(provider));
 }
 
-void wnetInit(HINSTANCE hInstDll)
+static PWNetProviderTable _createProviderTable(void)
 {
+    PWNetProviderTable table = NULL;
     HKEY hKey;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\NetworkProvider\\Order",
@@ -328,32 +330,32 @@ void wnetInit(HINSTANCE hInstDll)
                             ptr++;
                         }
                     }
-                    providerTable =
+                    table =
                      calloc(1, sizeof(WNetProviderTable)
                      + (numToAllocate - 1) * sizeof(WNetProvider));
-                    if (providerTable)
+                    if (table)
                     {
                         PWSTR ptrPrev;
                         int entireNetworkLen;
                         LPCWSTR stringresource;
 
-                        entireNetworkLen = LoadStringW(hInstDll,
+                        entireNetworkLen = LoadStringW(mprInstance,
                          IDS_ENTIRENETWORK, (LPWSTR)&stringresource, 0);
-                        providerTable->entireNetwork = malloc(
+                        table->entireNetwork = malloc(
                          (entireNetworkLen + 1) * sizeof(WCHAR));
-                        if (providerTable->entireNetwork)
+                        if (table->entireNetwork)
                         {
-                            memcpy(providerTable->entireNetwork, stringresource, entireNetworkLen*sizeof(WCHAR));
-                            providerTable->entireNetwork[entireNetworkLen] = 0;
+                            memcpy(table->entireNetwork, stringresource, entireNetworkLen*sizeof(WCHAR));
+                            table->entireNetwork[entireNetworkLen] = 0;
                         }
-                        providerTable->numAllocated = numToAllocate;
+                        table->numAllocated = numToAllocate;
                         for (ptr = providers; ptr; )
                         {
                             ptrPrev = ptr;
                             ptr = wcschr(ptr, ',');
                             if (ptr)
                                 *ptr++ = '\0';
-                            _tryLoadProvider(ptrPrev);
+                            _tryLoadProvider(table, ptrPrev);
                         }
                     }
                 }
@@ -362,21 +364,46 @@ void wnetInit(HINSTANCE hInstDll)
         }
         RegCloseKey(hKey);
     }
+    return table;
+}
+
+static void _freeProviderTable(PWNetProviderTable table)
+{
+    DWORD i;
+
+    for (i = 0; i < table->numProviders; i++)
+    {
+        free(table->table[i].name);
+        FreeModule(table->table[i].hLib);
+    }
+    free(table->entireNetwork);
+    free(table);
+}
+
+/* No lock is held while the providers load, because their DllMain may need the loader lock or call back. */
+static PWNetProviderTable _loadProviders(void)
+{
+    PWNetProviderTable table = ReadPointerAcquire((PVOID *)&providerTable), other;
+
+    if (table || !(table = _createProviderTable()))
+        return table;
+    other = InterlockedCompareExchangePointer((PVOID *)&providerTable, table, NULL);
+    if (!other)
+        return table;
+    _freeProviderTable(table);
+    return other;
+}
+
+void wnetInit(HINSTANCE hInstDll)
+{
+    mprInstance = hInstDll;
 }
 
 void wnetFree(void)
 {
     if (providerTable)
     {
-        DWORD i;
-
-        for (i = 0; i < providerTable->numProviders; i++)
-        {
-            free(providerTable->table[i].name);
-            FreeModule(providerTable->table[i].hLib);
-        }
-        free(providerTable->entireNetwork);
-        free(providerTable);
+        _freeProviderTable(providerTable);
         providerTable = NULL;
     }
 }
@@ -710,7 +737,7 @@ DWORD WINAPI WNetOpenEnumA( DWORD dwScope, DWORD dwType, DWORD dwUsage,
 
     if (!lphEnum)
         ret = WN_BAD_POINTER;
-    else if (!providerTable || providerTable->numProviders == 0)
+    else if (!_loadProviders() || providerTable->numProviders == 0)
     {
         *lphEnum = NULL;
         ret = WN_NO_NETWORK;
@@ -801,7 +828,7 @@ DWORD WINAPI WNetOpenEnumW( DWORD dwScope, DWORD dwType, DWORD dwUsage,
 
     if (!lphEnum)
         ret = WN_BAD_POINTER;
-    else if (!providerTable || providerTable->numProviders == 0)
+    else if (!_loadProviders() || providerTable->numProviders == 0)
     {
         *lphEnum = NULL;
         ret = WN_NO_NETWORK;
@@ -1703,7 +1730,7 @@ DWORD WINAPI WNetGetResourceInformationA( LPNETRESOURCEA lpNetResource,
     TRACE( "(%p, %p, %p, %p)\n",
            lpNetResource, lpBuffer, cbBuffer, lplpSystem );
 
-    if (!providerTable || providerTable->numProviders == 0)
+    if (!_loadProviders() || providerTable->numProviders == 0)
         ret = WN_NO_NETWORK;
     else if (lpNetResource)
     {
@@ -1819,7 +1846,7 @@ DWORD WINAPI WNetGetResourceInformationW( LPNETRESOURCEW lpNetResource,
 
     if (!(lpBuffer))
         ret = WN_OUT_OF_MEMORY;
-    else if (providerTable != NULL)
+    else if (_loadProviders() != NULL)
     {
         /* FIXME: For function value of a variable is indifferent, it does
          * search of all providers in a network.
@@ -1902,7 +1929,7 @@ DWORD WINAPI WNetGetResourceParentW( LPNETRESOURCEW lpNetResource,
         ret = WN_BAD_POINTER;
     else
     {
-        if (providerTable && lpNetResource->lpProvider)
+        if (_loadProviders() && lpNetResource->lpProvider)
             index = _findProviderIndexW( lpNetResource->lpProvider );
         if (index == BAD_PROVIDER_INDEX)
             ret = WN_BAD_PROVIDER;
@@ -2168,7 +2195,7 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
     WCHAR letter[3] = {'Z', ':', 0};
     NETRESOURCEW netres;
 
-    if (!providerTable || providerTable->numProviders == 0)
+    if (!_loadProviders() || providerTable->numProviders == 0)
         return WN_NO_NETWORK;
 
     if (!ctxt->resource)
@@ -2428,7 +2455,7 @@ DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce 
     DWORD ret = WN_NO_NETWORK, best = WN_NO_NETWORK;
     DWORD index;
 
-    if (providerTable != NULL)
+    if (_loadProviders() != NULL)
     {
         for (index = 0; index < providerTable->numProviders; index++)
         {
@@ -2506,7 +2533,7 @@ static DWORD wnet_restore_drive( HWND owner, WCHAR letter, DWORD flags )
         return WN_SUCCESS;
     if (QueryDosDeviceW( drive.local, target, ARRAY_SIZE(target) ))
         return WN_ALREADY_CONNECTED;
-    index = providerTable ? _findProviderIndexW( drive.provider ) : BAD_PROVIDER_INDEX;
+    index = _loadProviders() ? _findProviderIndexW( drive.provider ) : BAD_PROVIDER_INDEX;
     if (index == BAD_PROVIDER_INDEX)
         return WN_BAD_PROVIDER;
     provider = &providerTable->table[index];
@@ -2739,7 +2766,7 @@ static DWORD get_drive_connection( WCHAR letter, LPWSTR remote, LPDWORD size )
     DWORD index;
     WCHAR local[3] = {letter, ':', 0};
 
-    if (providerTable)
+    if (_loadProviders())
     {
         for (index = 0; index < providerTable->numProviders; index++)
         {
@@ -2833,7 +2860,7 @@ static WNetProvider *wnet_find_connected( WCHAR *local, WCHAR *remote, DWORD cha
 {
     DWORD index, size;
 
-    for (index = 0; providerTable && index < providerTable->numProviders; index++)
+    for (index = 0; _loadProviders() && index < providerTable->numProviders; index++)
     {
         WNetProvider *provider = &providerTable->table[index];
 
@@ -3211,7 +3238,7 @@ DWORD WINAPI WNetGetUserW( LPCWSTR lpName, LPWSTR lpUserID, LPDWORD lpBufferSize
         }
     }
 #ifdef __LIBERNT__
-    else if (providerTable)
+    else if (_loadProviders())
     {
         DWORD index;
 
@@ -3446,7 +3473,7 @@ DWORD WINAPI WNetGetNetworkInformationW( LPCWSTR lpProvider,
         ret = WN_BAD_VALUE;
     else
     {
-        if (providerTable && providerTable->numProviders)
+        if (_loadProviders() && providerTable->numProviders)
         {
             DWORD providerIndex = _findProviderIndexW(lpProvider);
 
@@ -3493,7 +3520,7 @@ DWORD WINAPI WNetGetProviderNameA( DWORD dwNetType,
         ret = WN_BAD_POINTER;
     else
     {
-        if (providerTable)
+        if (_loadProviders())
         {
             DWORD i;
 
@@ -3548,7 +3575,7 @@ DWORD WINAPI WNetGetProviderNameW( DWORD dwNetType,
         ret = WN_BAD_POINTER;
     else
     {
-        if (providerTable)
+        if (_loadProviders())
         {
             DWORD i;
 
