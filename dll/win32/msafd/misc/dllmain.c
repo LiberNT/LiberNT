@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include "bindcheck.h"
 #include <mstcpip.h>
 #include <ntsecapi.h>
 
@@ -1173,6 +1174,7 @@ WSPBind(SOCKET Handle,
     PTA_ADDRESS DualStack = NULL;
     DWORD V6Only = TRUE;
     INT V6OnlyLength = sizeof(V6Only);
+    INT Errno;
 
     /* Get the Socket Structure associate to this Socket*/
     Socket = GetSocketStructure(Handle);
@@ -1189,6 +1191,12 @@ WSPBind(SOCKET Handle,
     if (!SocketAddress || SocketAddressLength < Socket->HelperData->MinWSAddressLength)
     {
         if (lpErrno) *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    Errno = MsafdCheckBindFamily(Socket, SocketAddress);
+    if (Errno != NO_ERROR)
+    {
+        if (lpErrno) *lpErrno = Errno;
         return SOCKET_ERROR;
     }
 
@@ -3569,6 +3577,22 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER:
+            /* Only a complete RIO query signals an unsupported feature.
+             * Keep the legacy WSAEINVAL for malformed and foreign queries. */
+            if (lpvInBuffer != NULL && cbInBuffer >= sizeof(GUID) &&
+                lpvOutBuffer != NULL && cbOutBuffer >= sizeof(RIO_EXTENSION_FUNCTION_TABLE))
+            {
+                GUID MultipleRioGUID = WSAID_MULTIPLE_RIO;
+
+                if (IsEqualGUID(&MultipleRioGUID, lpvInBuffer))
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+            }
+            Errno = WSAEINVAL;
+            break;
         case SIO_TCP_INITIAL_RTO:
             if (Socket->SharedData->SocketType == SOCK_STREAM &&
                 (Socket->SharedData->State == SocketConnected ||
@@ -4052,22 +4076,12 @@ WSPSetSockOpt(
               return NO_ERROR;
 
            case SO_REUSEADDR:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ReuseAddresses = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
-
            case SO_EXCLUSIVEADDRUSE:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ExclusiveAddressUse = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
+              Errno = MsafdSetShareOption(Socket, optname, optval, optlen);
+              if (Errno == NO_ERROR)
+                  return NO_ERROR;
+              if (lpErrno) *lpErrno = Errno;
+              return SOCKET_ERROR;
 
            case SO_RANDOMIZE_PORT:
               if (optlen < sizeof(BOOLEAN))
@@ -4114,11 +4128,12 @@ WSPSetSockOpt(
                   return SOCKET_ERROR;
               }
 
-              /* FIXME: We should not have to limit the packet receive buffer size like this. workaround for CORE-15804 */
+              /* Keep the existing limit for non-TCP, non-datagram providers. */
               {
                   ULONG RecvBufferSize = *(PULONG)optval;
 
-                  if (Socket->SharedData->SocketType != SOCK_DGRAM && RecvBufferSize > 0x2000)
+                  if (Socket->SharedData->SocketType != SOCK_DGRAM &&
+                      Socket->SharedData->SocketType != SOCK_STREAM && RecvBufferSize > 0x2000)
                       RecvBufferSize = 0x2000;
 
                   if (SetSocketInformationEx(Socket,

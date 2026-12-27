@@ -14,6 +14,7 @@ extern void func_no_compositor(void);
 extern void func_removed_state(void);
 extern void func_nt_open_bundle(void);
 extern void func_adapter_flags(void);
+extern void func_factory_status(void);
 extern void func_status_events(void);
 extern void func_swapchain_rules(void);
 extern void func_swapchain_size(void);
@@ -45,6 +46,7 @@ extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
 extern void func_control_over_frame(void);
 extern void func_counters(void);
+extern void func_gdi_over_frame(void);
 extern void func_query_order(void);
 extern void func_composition(void);
 extern void func_composition_damage(void);
@@ -94,6 +96,7 @@ const struct test winetest_testlist[] =
     { "removed_state", func_removed_state },
     { "nt_open_bundle", func_nt_open_bundle },
     { "adapter_flags", func_adapter_flags },
+    { "factory_status", func_factory_status },
     { "status_events", func_status_events },
     { "swapchain_rules", func_swapchain_rules },
     { "swapchain_size", func_swapchain_size },
@@ -125,6 +128,7 @@ const struct test winetest_testlist[] =
     { "render_only", func_render_only },
     { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },
+    { "gdi_over_frame", func_gdi_over_frame },
     { "query_order", func_query_order },
     { "composition", func_composition },
     { "composition_damage", func_composition_damage },

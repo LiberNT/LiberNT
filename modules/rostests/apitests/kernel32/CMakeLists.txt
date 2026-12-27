@@ -117,6 +117,7 @@ list(APPEND SOURCE
     DeleteFileOpenHandle.c
     DeviceIoControl.c
     DiskAttributes.c
+    DiskDumpRequests.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c
@@ -318,6 +319,7 @@ list(APPEND SOURCE
     YieldStealSwitch.c
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
+    LocaleDisplayName.c
     ProcessPowerThrottling.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c

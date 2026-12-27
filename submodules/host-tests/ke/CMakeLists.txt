@@ -12,10 +12,15 @@ add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
 host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
 host_c_test(NAME ke.smp_check SOURCE t_smp_check.c COMPONENT ntoskrnl LIBS pthread)
+host_c_test(NAME ke.sleep_tick_count SOURCE t_sleep_tick_count.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.po_sleep_refused SOURCE t_po_sleep_refused.c COMPONENT ntoskrnl)
+host_c_test(NAME wmi.firmware_block SOURCE t_wmi_firmware_block.c COMPONENT ntoskrnl)
+host_c_test(NAME ex.rundown_reuse SOURCE t_rundown_reuse.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.fault_report SOURCE t_fault_report.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
@@ -96,6 +101,7 @@ host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c CO
 host_c_test(NAME inbv.screen_given_up SOURCE t_inbv_screen_given_up.c COMPONENT ntoskrnl)
 host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
+host_c_test(NAME ke.alpc_callback SOURCE t_alpc_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 

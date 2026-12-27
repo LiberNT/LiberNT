@@ -194,6 +194,7 @@ int login(const char *host)
 	int n, aflag = 0;
 
 	user = pass = acct = 0;
+	puser = ppass = pacct = NULL;
 	n = ruserpass(host, &puser, &ppass, &pacct);
 	if (n < 0) {
 		code = -1;
@@ -268,6 +269,7 @@ int command(const char *fmt, ...)
 	va_list ap;
 	int r;
 	void (*oldintr)(int);
+	char buffer[1024];
 
 	abrtflag = 0;
 	if (debug) {
@@ -283,23 +285,25 @@ int command(const char *fmt, ...)
 		code = -1;
 		return (0);
 	}
-	oldintr = signal(SIGINT,cmdabort);
-	{
-		char buffer[1024];
-
-		va_start(ap, fmt);
-		vsprintf(buffer, fmt, ap);
-		va_end(ap);
-//DLJ: to work through  firewalls - send the command as a single message
-		strcat(buffer,"\r\n");
-		fprintfSocket(cout, buffer);
+	va_start(ap, fmt);
+	r = vsnprintf(buffer, sizeof(buffer) - 2, fmt, ap);
+	va_end(ap);
+	if (r < 0 || r >= (int)sizeof(buffer) - 2 || strpbrk(buffer, "\r\n")) {
+		printf("The command is too long or has more than one line.\n");
+		(void) fflush(stdout);
+		code = -1;
+		return (0);
 	}
+	oldintr = signal(SIGINT,cmdabort);
+//DLJ: to work through  firewalls - send the command as a single message
+	strcat(buffer,"\r\n");
+	fputsSocket(buffer, cout);
 //DLJ: the following two lines are replaced by the strcat above - seems to
 // make it work through firewalls.
 //	fprintfSocket(cout, "\r\n");
 //	(void) fflush(cout);
 	cpend = 1;
-	r = getreply(!strcmp(fmt, "QUIT"));
+	r = getreply(!strcmp(buffer, "QUIT\r\n"));
 	if (abrtflag && oldintr != SIG_IGN)
 		(*oldintr)(SIGINT);
 //	(void) signal(SIGINT, oldintr);

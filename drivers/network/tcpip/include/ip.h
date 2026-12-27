@@ -317,9 +317,7 @@ VOID NTAPI IPTimeoutDpcFn(PKDPC Dpc,
                           PVOID SystemArgument1,
                           PVOID SystemArgument2);
 
-VOID IPDispatchProtocol(
-    PIP_INTERFACE Interface,
-    PIP_PACKET IPPacket);
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol);
 
 VOID IPRegisterProtocol(
     UINT ProtocolNumber,

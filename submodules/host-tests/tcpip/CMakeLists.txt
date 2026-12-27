@@ -7,7 +7,7 @@ set(tcpip "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip")
 set(core "${tcpip}/lwip/src/core")
 set(options "${tcpip}/include/lwip/lwipopts.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${options}")
-file(STRINGS "${options}" timers REGEX "^#define (ETH_PAD_SIZE |MEM_ALIGNMENT |TCP_MSS |TCP_TMR_INTERVAL |TCP_MAXRTX |TCP_SYNMAXRTX |LWIP_HOOK_TCP_INITIAL_RTO\\()")
+file(STRINGS "${options}" timers REGEX "^#define (ETH_PAD_SIZE |MEM_ALIGNMENT |TCP_MSS |LWIP_LOOPBACK_MTU |TCP_TMR_INTERVAL |TCP_MAXRTX |TCP_SYNMAXRTX |LWIP_HOOK_TCP_INITIAL_RTO\\()")
 string(REPLACE ";" "\n" timers "${timers}")
 file(STRINGS "${options}" path_data REGEX "^#define LWIP_PBUF_(CUSTOM_DATA |INIT_CUSTOM_DATA\\()")
 foreach(line IN LISTS path_data)
@@ -35,6 +35,7 @@ add_executable(tcpip_join_wire join-wire.c "${tcpip}/../inet/mptcp_wire.c"
 target_include_directories(tcpip_join_wire PRIVATE stream "${tcpip}/../inet"
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
 target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hooks.h"
+    LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)"
     NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
     MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_join_wire PRIVATE c_std_11)
@@ -102,9 +103,21 @@ target_compile_features(tcpip_neighbor PRIVATE c_std_11)
 add_test(NAME tcpip.neighbor COMMAND tcpip_neighbor)
 
 add_executable(tcpip_pool pool/test.c "${tcpip}/ip/lwip_glue/pool.c")
-target_include_directories(tcpip_pool PRIVATE pool)
+target_include_directories(tcpip_pool PRIVATE pool "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_pool PRIVATE NO_SYS=1 LWIP_IPV6=1 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_pool PRIVATE c_std_11)
 add_test(NAME tcpip.pool COMMAND tcpip_pool)
+
+set(worker "${CMAKE_CURRENT_BINARY_DIR}/tcpip-thread.h")
+host_extract("${worker}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread)
+set(append_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-append.h")
+host_extract("${append_input}" SOURCE "${tcpip}/ip/lwip_glue/input.c" FUNCTIONS LibIPAppendInput)
+set(dispatch_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-dispatch.h")
+host_extract("${dispatch_input}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread_input)
+add_executable(tcpip_input_batch input-batch.c "${worker}" "${append_input}" "${dispatch_input}")
+target_include_directories(tcpip_input_batch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(tcpip_input_batch PRIVATE -UNDEBUG)
+add_test(NAME tcpip.input_batch COMMAND tcpip_input_batch)
 
 foreach(header precomp.h lwip/tcpip.h lwip/priv/tcp_priv.h)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/requests/${header}" CONTENT "")
@@ -175,7 +188,7 @@ endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/precomp.h" CONTENT "")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/lwipopts.h" CONTENT
     "${timers}\n#include <stddef.h>\nvoid *WfpTestMalloc(size_t);\n#define mem_clib_malloc WfpTestMalloc\n")
-foreach(test held_receive held_send input_drop)
+foreach(test held_receive held_send input_drop bulk_transfer)
     string(REPLACE "_" "-" source ${test})
     add_executable(tcpip_${test} ${source}.c
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
@@ -193,6 +206,14 @@ foreach(test held_receive held_send input_drop)
     add_test(NAME tcpip.${test} COMMAND tcpip_${test})
 endforeach()
 target_sources(tcpip_input_drop PRIVATE "${core}/tcp_in.c")
+set(stream_read "${CMAKE_CURRENT_BINARY_DIR}/stream-read.h")
+host_extract("${stream_read}" SOURCE "${tcpip}/ip/stream/data.c" FUNCTIONS FreeInput ReadStream)
+set(input_join "${CMAKE_CURRENT_BINARY_DIR}/input-join.h")
+host_extract("${input_join}" SOURCE "${tcpip}/ip/lwip_glue/input.c"
+    FUNCTIONS InputTcpChecksum InputSegmentValid JoinedChecksum JoinInputSegments FinishInputSegments)
+target_sources(tcpip_bulk_transfer PRIVATE "${stream_read}" "${input_join}")
+target_compile_definitions(tcpip_bulk_transfer PRIVATE LWIP_WND_SCALE=1 TCP_RCV_SCALE=4
+    "TCP_WND=(512*1024)" "TCP_SND_BUF=(512*1024)" LWIP_TCP_TIMESTAMPS=1)
 target_compile_definitions(tcpip_input_drop PRIVATE
     REAL_TCP_INPUT=1 CHECKSUM_CHECK_TCP=0 LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)")
 

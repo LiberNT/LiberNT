@@ -1109,6 +1109,37 @@ CmpGetValueData(
     OUT PHCELL_INDEX CellToRelease
 );
 
+BOOLEAN
+NTAPI
+CmpGetBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ PCM_KEY_VALUE Value,
+    _In_ ULONG Length,
+    _Out_ PVOID *Buffer,
+    _Out_ PBOOLEAN Allocated);
+
+VOID
+NTAPI
+CmpFreeBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX BigCell);
+
+BOOLEAN
+NTAPI
+CmpMarkBigValueDataDirty(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX BigCell);
+
+NTSTATUS
+NTAPI
+CmpSetBigValueData(
+    _In_ PHHIVE Hive,
+    _In_ HSTORAGE_TYPE StorageType,
+    _In_ HCELL_INDEX ValueCell,
+    _In_ PVOID Data,
+    _In_ ULONG DataSize,
+    _Out_ PHCELL_INDEX BigCell);
+
 NTSTATUS
 NTAPI
 CmpCopyKeyValueList(

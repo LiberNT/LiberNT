@@ -2006,7 +2006,8 @@ private:
         _In_ ULONG ListBytes,
         _In_ BOOLEAN ListInternal,
         _In_ ULONG RecordSize,
-        _In_ ULONGLONG AllocationUnit);
+        _In_ ULONGLONG AllocationUnit,
+        _Out_opt_ PBOOLEAN PublishAttempted = NULL);
 
     static NTSTATUS
     PlaceIndexAllocationInExtension(

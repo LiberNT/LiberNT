@@ -115,7 +115,7 @@ VOID LibIPInsertPacket(PVOID Context, const void *Data, ULONG Size)
     Received6++;
 }
 
-VOID IPDispatchProtocol(PIP_INTERFACE If, PIP_PACKET Packet)
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE If, PIP_PACKET Packet, UCHAR Protocol)
 {
     ASSERT(Packet->Position == Packet->HeaderSize);
     ASSERT(IPv4CorrectChecksum(Packet->Header, Packet->HeaderSize));
@@ -124,6 +124,7 @@ VOID IPDispatchProtocol(PIP_INTERFACE If, PIP_PACKET Packet)
     memcpy(Last, Packet->Data, Length);
     Largest = Packet->LargestFragment;
     Delivered++;
+    return TRUE;
 }
 
 BOOLEAN NBQueuePacket(PNEIGHBOR_CACHE_ENTRY Entry, PNDIS_PACKET Frame, PNEIGHBOR_PACKET_COMPLETE Complete, PVOID Context)
@@ -196,6 +197,47 @@ static VOID Forward(USHORT Flags, UCHAR Ttl, UINT Size)
     ASSERT(!Routed && !Packet.Free);
 }
 
+static VOID CheckInlineTcp(void)
+{
+    struct { IPv4_HEADER Header; UCHAR Payload[23]; } Frame = {0};
+    UCHAR Wire[sizeof(Frame) + 1];
+    PIPv4_HEADER Header = &Frame.Header;
+    UINT Size = sizeof(*Header) + sizeof(Frame.Payload);
+
+    Header->VerIHL = 0x45;
+    Header->TotalLength = WH2N(Size);
+    Header->Protocol = IPPROTO_TCP;
+    Header->Ttl = 64;
+    Header->SrcAddr = DH2N(0xc0000201);
+    Header->DstAddr = DH2N(0xc6336401);
+    Frame.Payload[12] = 0x50;
+    Frame.Payload[22] = 0xa5;
+    for (unsigned i = 0; i < 6; ++i)
+    {
+        Header->FlagsFragOfs = i == 3 ? WH2N(IPv4_MF_MASK) : 0;
+        Header->Protocol = i == 4 ? 253 : IPPROTO_TCP;
+        Header->Checksum = 0;
+        Header->Checksum = (USHORT)IPv4Checksum(Header, sizeof(*Header), 0);
+        if (i == 1) Header->Checksum ^= 1;
+        if (i == 5) Frame.Payload[12] = 0x40;
+        memcpy(Wire + 1, &Frame, Size);
+        BOOLEAN Consumed = IPTryReceiveTcp(&Link, Wire + 1, i == 2 ? Size - 1 : Size);
+        ASSERT(Consumed == (i != 3 && i != 4));
+        ASSERT(!memcmp(Wire + 1, &Frame, Size));
+        ASSERT(!Allocations);
+        ASSERT(Delivered == 1 && Length == sizeof(Frame.Payload) && Last[22] == 0xa5);
+    }
+    Frame.Payload[12] = 0x50;
+    Incoming.Registered = TRUE;
+    ASSERT(!IPTryReceiveTcp(&Incoming, &Frame, Size));
+    Incoming.Registered = FALSE;
+    ASSERT(!IPTryReceiveTcp(&Incoming, &Frame, Size));
+    ASSERT(!IPTryReceiveTcp(&Link, &Frame, 39));
+    ASSERT(!IPTryReceiveTcp(&Link, &Frame, 65536));
+    ASSERT(!Routed && !Count && !Allocations && Delivered == 1);
+    Delivered = 0;
+}
+
 int main(void)
 {
     UCHAR Vector[] = {0xff, 0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7};
@@ -210,6 +252,7 @@ int main(void)
     Link.TCPContext = &Link;
     Neighbor.Interface = &Link;
     Ip4StartReassembly(1 << 20);
+    CheckInlineTcp();
     Mtu = 68;
     Make(&Packet, 0, 32, 0, 20);
     PNDIS_PACKET Original = Packet.NdisPacket;

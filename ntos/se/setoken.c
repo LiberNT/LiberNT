@@ -738,12 +738,13 @@ SepCloneToken(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* The user is always kept; a group that is off is kept only if it may
-     * still be turned on */
+    /* The user is always kept, and so is a group used for deny only: without
+     * it the copy would pass the deny ACEs that stop the token it copies */
     for (i = 0; i < Token->UserAndGroupCount; i++)
     {
         if (i != 0 && EffectiveOnly &&
             !(Token->UserAndGroups[i].Attributes & SE_GROUP_ENABLED) &&
+            !(Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) &&
             !(Token->UserAndGroups[i].Attributes & SE_GROUP_INTEGRITY))
         {
             continue;

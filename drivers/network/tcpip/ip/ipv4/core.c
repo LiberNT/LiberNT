@@ -57,22 +57,25 @@ IPRegisterProtocol(UINT Number, IP_PROTOCOL_HANDLER Handler)
         InterlockedExchangePointer((PVOID volatile *)&Handlers[Number], (PVOID)Handler);
 }
 
-VOID
-IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet)
+BOOLEAN
+IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol)
 {
-    PIPv4_HEADER Header = Packet->Header;
     IP_PROTOCOL_HANDLER Handler;
 
     ASSERT(Packet->Type == IP_ADDRESS_V4);
     ASSERT(Packet->TotalSize >= Packet->HeaderSize);
     ASSERT(Packet->Position == Packet->HeaderSize);
+    Handler = (IP_PROTOCOL_HANDLER)ReadPointerAcquire((PVOID volatile *)&Handlers[Protocol]);
+    /* Raw sockets and ICMP require an owned packet on the worker. */
+    if (!Handler && !Packet->NdisPacket)
+        return FALSE;
     NBResetNeighborTimeout(Interface, &Packet->SrcAddr);
-    Handler = (IP_PROTOCOL_HANDLER)ReadPointerAcquire((PVOID volatile *)&Handlers[Header->Protocol]);
     if (Handler)
         Handler(Interface, Packet);
     else if (!RawIpReceive(Interface, Packet) && !IsInterfaceBroadcast(Interface, &Packet->DstAddr) &&
-             (DN2H(Header->DstAddr) >> 28) < 14)
+             (DN2H(Packet->DstAddr.Address.IPv4Address) >> 28) < 14)
         ICMPSendDestinationUnreachable(Interface, Packet, Packet->Data, ICMP_CODE_DU_PROTOCOL_UNREACH, 0);
+    return TRUE;
 }
 
 BOOLEAN

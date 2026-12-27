@@ -921,6 +921,7 @@ windows/system32/timeout.exe
 windows/system32/tracert.exe
 windows/system32/traffic.dll
 windows/system32/tree.com
+windows/system32/twinapi.appcore.dll
 windows/system32/twinapi.dll
 windows/system32/tzres.dll
 windows/system32/ucrtbase.dll
@@ -1471,6 +1472,7 @@ windows/syswow64/timeout.exe
 windows/syswow64/tracert.exe
 windows/syswow64/traffic.dll
 windows/syswow64/tree.com
+windows/syswow64/twinapi.appcore.dll
 windows/syswow64/twinapi.dll
 windows/syswow64/tzres.dll
 windows/syswow64/ucrtbase.dll

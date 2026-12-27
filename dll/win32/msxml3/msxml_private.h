@@ -243,6 +243,11 @@ struct domdoc_properties
 #ifdef __LIBERNT__
     bool free_threaded;
     bool runtime;
+    DWORD safeopt;
+    IUri *base_uri;
+    bool allow_xslt_script;
+    bool allow_document_function;
+    bool resolve_externals;
 #endif
 };
 
@@ -511,6 +516,11 @@ extern HRESULT variant_get_int_property(const VARIANT *v, int *ret);
 #include <libxslt/documents.h>
 extern xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int options,
     void *_ctxt, xsltLoadType type);
+#ifdef __LIBERNT__
+extern void xslt_init_security(void);
+extern void xslt_cleanup_security(void);
+extern bool xslt_is_restricted_parser(xmlParserCtxtPtr ctxt);
+#endif
 
 static inline BSTR bstr_from_xmlChar(const xmlChar *str)
 {

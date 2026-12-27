@@ -3839,6 +3839,10 @@ NtGdiExtCreateRegion(
     XFORMOBJ xo;
 
     DPRINT("NtGdiExtCreateRegion\n");
+
+    if (Count < sizeof(RGNDATAHEADER))
+        return NULL;
+
     _SEH2_TRY
     {
         ProbeForRead(RgnData, Count, 1);
@@ -3854,14 +3858,10 @@ NtGdiExtCreateRegion(
     _SEH2_END;
 
     if (!NT_SUCCESS(Status))
-    {
-        SetLastNtError(Status);
         return NULL;
-    }
 
     /* Check parameters, but don't set last error here */
-    if ((Count < sizeof(RGNDATAHEADER)) ||
-        (nCount > (Count - sizeof(RGNDATAHEADER)) / sizeof(RECT)) ||
+    if ((nCount > (Count - sizeof(RGNDATAHEADER)) / sizeof(RECT)) ||
         (iType != RDH_RECTANGLES) ||
         (dwSize != sizeof(RGNDATAHEADER)))
     {

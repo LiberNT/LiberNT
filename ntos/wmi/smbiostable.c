@@ -255,56 +255,84 @@ WmipIsKernelDataBlock(
     return IsEqualGUID(Guid, &MSSmBios_RawSMBiosTables_GUID) != 0;
 }
 
+/* Every instance of the block, or the one of that name */
 NTSTATUS
 NTAPI
 WmipQueryKernelDataBlock(
     _In_ LPCGUID Guid,
+    _In_opt_ PCUNICODE_STRING InstanceName,
     _Inout_ PULONG InOutBufferSize,
     _Out_writes_bytes_opt_(*InOutBufferSize) PVOID OutBuffer)
 {
-    PWNODE_ALL_DATA Wnode;
+    static const UNICODE_STRING TablesName = RTL_CONSTANT_STRING(L"SMBiosData");
+    const ULONG CountedName = sizeof(USHORT) + TablesName.Length;
+    PWNODE_SINGLE_INSTANCE Single = OutBuffer;
+    PWNODE_ALL_DATA All = OutBuffer;
+    ULONG DataOffset, DataSize = 0, Names = 0, NameOffset, Needed;
     NTSTATUS Status;
-    ULONG Available;
-    ULONG DataSize;
-    ULONG Header;
 
     PAGED_CODE();
 
     if (Guid == NULL || InOutBufferSize == NULL) return STATUS_INVALID_PARAMETER;
-
     if (!WmipIsKernelDataBlock(Guid)) return STATUS_WMI_GUID_NOT_FOUND;
-
-    Header = (FIELD_OFFSET(WNODE_ALL_DATA, OffsetInstanceDataAndLength) + 7) & ~7u;
-    Available = *InOutBufferSize;
-    DataSize = 0;
+    if (InstanceName != NULL && !RtlEqualUnicodeString(InstanceName, &TablesName, TRUE))
+    {
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    }
 
     Status = WmipQueryRawSMBiosTables(&DataSize, NULL);
-    if (Status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(Status)) return Status;
+    if (Status != STATUS_BUFFER_TOO_SMALL) return Status;
 
-    if (OutBuffer == NULL || Available < Header + DataSize)
+    if (InstanceName != NULL)
     {
-        *InOutBufferSize = Header + DataSize;
+        NameOffset = FIELD_OFFSET(WNODE_SINGLE_INSTANCE, VariableData);
+        DataOffset = ALIGN_UP_BY(NameOffset + CountedName, sizeof(ULONGLONG));
+        Needed = DataOffset + DataSize;
+    }
+    else
+    {
+        DataOffset = ALIGN_UP_BY(FIELD_OFFSET(WNODE_ALL_DATA, OffsetInstanceDataAndLength) +
+                                 sizeof(OFFSETINSTANCEDATAANDLENGTH), sizeof(ULONGLONG));
+        Names = ALIGN_UP_BY(DataOffset + DataSize, sizeof(ULONG));
+        NameOffset = Names + sizeof(ULONG);
+        Needed = NameOffset + CountedName;
+    }
+
+    if (OutBuffer == NULL || *InOutBufferSize < Needed)
+    {
+        *InOutBufferSize = Needed;
         return STATUS_BUFFER_TOO_SMALL;
     }
 
-    Wnode = OutBuffer;
-    RtlZeroMemory(Wnode, Header);
-
-    Status = WmipQueryRawSMBiosTables(&DataSize, (PUCHAR)Wnode + Header);
+    RtlZeroMemory(OutBuffer, Needed);
+    Status = WmipQueryRawSMBiosTables(&DataSize, (PUCHAR)OutBuffer + DataOffset);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Wnode->WnodeHeader.BufferSize = Header + DataSize;
-    Wnode->WnodeHeader.Guid = *Guid;
-    Wnode->WnodeHeader.Flags = WNODE_FLAG_ALL_DATA |
-                               WNODE_FLAG_FIXED_INSTANCE_SIZE;
-    KeQuerySystemTime(&Wnode->WnodeHeader.TimeStamp);
+    if (InstanceName != NULL)
+    {
+        Single->WnodeHeader.Flags = WNODE_FLAG_SINGLE_INSTANCE | WNODE_FLAG_STATIC_INSTANCE_NAMES;
+        Single->OffsetInstanceName = NameOffset;
+        Single->DataBlockOffset = DataOffset;
+        Single->SizeDataBlock = DataSize;
+    }
+    else
+    {
+        All->WnodeHeader.Flags = WNODE_FLAG_ALL_DATA | WNODE_FLAG_STATIC_INSTANCE_NAMES;
+        All->DataBlockOffset = DataOffset;
+        All->InstanceCount = 1;
+        All->OffsetInstanceNameOffsets = Names;
+        All->OffsetInstanceDataAndLength[0].OffsetInstanceData = DataOffset;
+        All->OffsetInstanceDataAndLength[0].LengthInstanceData = DataSize;
+        *(PULONG)((PUCHAR)OutBuffer + Names) = NameOffset;
+    }
 
-    Wnode->DataBlockOffset = Header;
-    Wnode->InstanceCount = 1;
-    Wnode->FixedInstanceSize = DataSize;
+    All->WnodeHeader.BufferSize = Needed;
+    All->WnodeHeader.Guid = *Guid;
+    KeQuerySystemTime(&All->WnodeHeader.TimeStamp);
+    *(PUSHORT)((PUCHAR)OutBuffer + NameOffset) = TablesName.Length;
+    RtlCopyMemory((PUCHAR)OutBuffer + NameOffset + sizeof(USHORT), TablesName.Buffer, TablesName.Length);
 
-    *InOutBufferSize = Header + DataSize;
-
+    *InOutBufferSize = Needed;
     return STATUS_SUCCESS;
 }
 

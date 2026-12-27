@@ -45,6 +45,7 @@ list(APPEND SOURCE
     d3dkmt_gpuvareserve.c
     d3dkmt_broadcast_signal.c
     d3dkmt_gpusync.c
+    d3dkmt_heldcontext.c
     d3dkmt_syncshare.c
     d3dkmt_stubparity.c
     d3dkmt_badptr.c

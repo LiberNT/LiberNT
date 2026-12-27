@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ../include/msgtrace.c
+    AnimateFrameSize.c
     button.c
     ButtonBoxPlacement.c
     ButtonClickPoint.c

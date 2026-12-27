@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ConnectSession.c
     EnumerateProcessesA.c
+    QuerySession.c
     Qwinsta.c
     RemoteRecord.c
     SessionInformation.c

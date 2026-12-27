@@ -8,6 +8,7 @@
  */
 
 #include <mm/include/mm.h>
+#include "../../kdbg/kdbbreak.h"
 
 #define MI_SEGMENT_CHUNK_SHIFT  9
 #define MI_SEGMENT_CHUNK_PAGES  (1ULL << MI_SEGMENT_CHUNK_SHIFT)
@@ -3007,7 +3008,7 @@ MiCopyOnWrite(
 
     Source = MiPfnMapFrame(&System->Pfn, OldFrame);
     Target = MiPfnMapFrame(&System->Pfn, Frame);
-    RtlCopyMemory(Target, Source, PAGE_SIZE);
+    KdbCopyUserPage(Target, Source, OldFrame);
     MiPfnUnmapFrame(&System->Pfn, Target);
     MiPfnUnmapFrame(&System->Pfn, Source);
 

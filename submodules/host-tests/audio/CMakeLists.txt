@@ -11,11 +11,21 @@ foreach(MMDEVAPI_TEST client_capture client_clock early_position idle_event late
     host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)
 endforeach()
+host_c_test(NAME audio.mmdevapi_session_records SOURCE t_mmdevapi_session_records.c COMPONENT audioses
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address m pthread)
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
 host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT audioses
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
+foreach(ENGINE_TEST capture_shared_format render_slot_bounds)
+    host_c_test(NAME audio.${ENGINE_TEST} SOURCE t_${ENGINE_TEST}.c COMPONENT audioses
+        DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m)
+    if(TARGET audio_${ENGINE_TEST})
+        target_compile_options(audio_${ENGINE_TEST} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(audio_${ENGINE_TEST} PRIVATE -fsanitize=address,undefined)
+    endif()
+endforeach()
 host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT audioses)
 host_c_test(NAME audio.ks_bus_children SOURCE t_ks_bus_children.c COMPONENT ks)
 host_c_test(NAME audio.hdaudio_stream_states SOURCE t_hdaudio_stream_states.cpp COMPONENT hdaudio)

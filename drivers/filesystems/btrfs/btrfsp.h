@@ -194,6 +194,7 @@ typedef struct _BTRFS_FCB
     BOOLEAN Removed;
     ULONGLONG ParentInode;
     UNICODE_STRING LinkName;
+    LIST_ENTRY OpenFiles; /* CCBs protected by Vcb->Resource */
     SHARE_ACCESS ShareAccess;
     FILE_LOCK FileLock;
     FAST_MUTEX ExtentCacheLock;
@@ -204,11 +205,25 @@ typedef struct _BTRFS_FCB
     ULONG ReservedCount;
 } BTRFS_FCB, *PBTRFS_FCB;
 
+typedef struct _BTRFS_RENAME_NAME
+{
+    LONG References;
+    WCHAR Buffer[1];
+} BTRFS_RENAME_NAME, *PBTRFS_RENAME_NAME;
+
+static __inline VOID
+BtrfsReleaseRenameName(_In_opt_ PBTRFS_RENAME_NAME Name)
+{
+    if (Name != NULL && InterlockedDecrement(&Name->References) == 0)
+        ExFreePoolWithTag(Name, TAG_BTRFS);
+}
+
 typedef struct _BTRFS_CCB
 {
     ULONG Signature;
     UNICODE_STRING FullName;
-    PWCHAR AllocatedName;
+    PBTRFS_RENAME_NAME AllocatedName;
+    LIST_ENTRY OpenEntry;
     ULONGLONG ParentInode;
     ULONGLONG ParentRootId;
     BOOLEAN DeleteOnClose;
@@ -283,7 +298,7 @@ NTSTATUS BtrfsUnicodeToUtf8(_In_ PCUNICODE_STRING Name, _Out_writes_bytes_(Buffe
 NTSTATUS BtrfsFindRoot(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Id, _Out_ PBTRFS_ROOT Root);
 NTSTATUS BtrfsLoadInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Out_ PBTRFS_INODE_ITEM Item);
 NTSTATUS BtrfsResolveLocation(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Parent, _In_ const BTRFS_KEY *Location, _Out_ PBTRFS_ROOT Root, _Out_ PULONGLONG Inode);
-NTSTATUS BtrfsLookupName(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IgnoreCase, _Out_ PBTRFS_KEY Location, _Out_ PUCHAR Type);
+NTSTATUS BtrfsLookupName(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IgnoreCase, _Out_ PBTRFS_KEY Location, _Out_ PUCHAR Type, _Inout_updates_bytes_opt_(Name->Length) PWCHAR OpenComponent);
 NTSTATUS BtrfsReadDirEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ ULONGLONG FromIndex, _Out_ PBTRFS_DIR_ENTRY Entry);
 VOID BtrfsFreeDirEntry(_Inout_ PBTRFS_DIR_ENTRY Entry);
 NTSTATUS BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes);

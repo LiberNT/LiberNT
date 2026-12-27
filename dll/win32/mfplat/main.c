@@ -815,6 +815,10 @@ static void release_mft_registration(struct mft_registration *mft)
     free(mft);
 }
 
+#ifdef __LIBERNT__
+#include "plugin_control.h"
+#endif
+
 static HRESULT mft_register_local(IClassFactory *factory, REFCLSID clsid, REFGUID category, LPCWSTR name, UINT32 flags,
         UINT32 input_count, const MFT_REGISTER_TYPE_INFO *input_types, UINT32 output_count,
         const MFT_REGISTER_TYPE_INFO *output_types)
@@ -873,7 +877,11 @@ static HRESULT mft_register_local(IClassFactory *factory, REFCLSID clsid, REFGUI
 
     LIST_FOR_EACH_ENTRY(cur, &local_mfts, struct mft_registration, entry)
     {
+#ifdef __LIBERNT__
+        if (plugin_matches_local(cur, factory, clsid))
+#else
         if (cur->factory == factory)
+#endif
         {
             unreg_mft = cur;
             list_remove(&cur->entry);
@@ -928,7 +936,11 @@ static HRESULT mft_unregister_local(IClassFactory *factory, REFCLSID clsid)
     {
         if (!unregister_all)
         {
+#ifdef __LIBERNT__
+            if (plugin_matches_local(cur, factory, clsid))
+#else
             if ((factory && cur->factory == factory) || IsEqualCLSID(&cur->clsid, clsid))
+#endif
             {
                 list_remove(&cur->entry);
                 list_add_tail(&unreg, &cur->entry);
@@ -1004,11 +1016,13 @@ static BOOL mft_is_type_info_match(struct mft_registration *mft, const GUID *cat
     if (mft->flags & ~flags & (MFT_ENUM_FLAG_FIELDOFUSE | MFT_ENUM_FLAG_TRANSCODE_ONLY))
         return FALSE;
 
+#ifndef __LIBERNT__
     if (flags & MFT_ENUM_FLAG_SORTANDFILTER && !mft->factory && plugin_control
             && IMFPluginControl_IsDisabled(plugin_control, MF_Plugin_Type_MFT, &mft->clsid) == S_OK)
     {
         return FALSE;
     }
+#endif
 
     if (input_type)
     {
@@ -1162,6 +1176,7 @@ static HRESULT mft_collect_machine_reg(struct list *mfts, const GUID *category, 
     return S_OK;
 }
 
+#ifndef __LIBERNT__
 static BOOL mft_is_preferred(IMFPluginControl *plugin_control, const CLSID *clsid)
 {
     CLSID preferred;
@@ -1179,6 +1194,7 @@ static BOOL mft_is_preferred(IMFPluginControl *plugin_control, const CLSID *clsi
 
     return FALSE;
 }
+#endif
 
 static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input_type,
         const MFT_REGISTER_TYPE_INFO *output_type, IMFAttributes *attributes, IMFActivate ***activate, UINT32 *count)
@@ -1258,6 +1274,9 @@ static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INF
         /* FIXME: Sort by merit value, for the ones that got it. Currently not handled. */
 
         /* Preferred transforms. */
+#ifdef __LIBERNT__
+        plugin_sort_transforms(&mfts, &mfts_sorted, &category, input_type, output_type);
+#else
         LIST_FOR_EACH_ENTRY_SAFE(mft, mft2, &mfts, struct mft_registration, entry)
         {
             if (!mft->factory && mft_is_preferred(plugin_control, &mft->clsid))
@@ -1266,6 +1285,7 @@ static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INF
                 list_add_tail(&mfts_sorted, &mft->entry);
             }
         }
+#endif
 
         /* Append the rest. */
         LIST_FOR_EACH_ENTRY_SAFE(mft, mft2, &mfts, struct mft_registration, entry)
@@ -3737,6 +3757,10 @@ struct async_stream_op
     enum async_stream_op_type type;
 };
 
+#ifdef __LIBERNT__
+#include "bytestream_close.h"
+#endif
+
 static struct async_stream_op *impl_async_stream_op_from_IUnknown(IUnknown *iface)
 {
     return CONTAINING_RECORD(iface, struct async_stream_op, IUnknown_iface);
@@ -3804,7 +3828,11 @@ static HRESULT bytestream_create_io_request(struct bytestream *stream, enum asyn
     op->IUnknown_iface.lpVtbl = &async_stream_op_vtbl;
     op->refcount = 1;
     op->u.src = data;
+#ifdef __LIBERNT__
+    op->actual_length = 0;
+#else
     op->position = stream->position;
+#endif
     op->requested_length = size;
     op->type = type;
     if (FAILED(hr = RtwqCreateAsyncResult((IUnknown *)&stream->IMFByteStream_iface, (IRtwqAsyncCallback *)callback, state,
@@ -3817,7 +3845,11 @@ static HRESULT bytestream_create_io_request(struct bytestream *stream, enum asyn
             &stream->write_callback, NULL, &request)))
         goto failed;
 
+#ifdef __LIBERNT__
+    hr = bytestream_submit_io(stream, request);
+#else
     RtwqPutWorkItem(MFASYNC_CALLBACK_QUEUE_IO, 0, request);
+#endif
     IRtwqAsyncResult_Release(request);
 
 failed:
@@ -3989,13 +4021,21 @@ static HRESULT WINAPI bytestream_file_GetCapabilities(IMFByteStream *iface, DWOR
 
     TRACE("%p, %p.\n", iface, capabilities);
 
+#ifdef __LIBERNT__
+    return bytestream_file_capabilities(stream, capabilities);
+#else
     *capabilities = stream->capabilities;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_SetLength(IMFByteStream *iface, QWORD length)
 {
+#ifdef __LIBERNT__
+    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
+        return E_UNEXPECTED;
+#endif
     FIXME("%p, %s\n", iface, wine_dbgstr_longlong(length));
 
     return E_NOTIMPL;
@@ -4010,13 +4050,20 @@ static HRESULT WINAPI bytestream_GetCurrentPosition(IMFByteStream *iface, QWORD 
     if (!position)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    return bytestream_get_position(stream, position);
+#else
     *position = stream->position;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_GetLength(IMFByteStream *iface, QWORD *length)
 {
+#ifdef __LIBERNT__
+    return bytestream_file_length(impl_from_IMFByteStream(iface), length);
+#else
     struct bytestream *stream = impl_from_IMFByteStream(iface);
     LARGE_INTEGER li;
 
@@ -4031,6 +4078,7 @@ static HRESULT WINAPI bytestream_file_GetLength(IMFByteStream *iface, QWORD *len
         return HRESULT_FROM_WIN32(GetLastError());
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI bytestream_file_IsEndOfStream(IMFByteStream *iface, BOOL *ret)
@@ -4041,7 +4089,12 @@ static HRESULT WINAPI bytestream_file_IsEndOfStream(IMFByteStream *iface, BOOL *
 
     TRACE("%p, %p.\n", iface, ret);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = 0;
     if (SetFilePointerEx(stream->hfile, position, &length, FILE_END))
@@ -4063,7 +4116,12 @@ static HRESULT WINAPI bytestream_file_Read(IMFByteStream *iface, BYTE *buffer, U
 
     TRACE("%p, %p, %lu, %p.\n", iface, buffer, size, read_len);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = stream->position;
     if ((ret = SetFilePointerEx(stream->hfile, position, NULL, FILE_BEGIN)))
@@ -4108,7 +4166,12 @@ static HRESULT WINAPI bytestream_file_Write(IMFByteStream *iface, const BYTE *da
 
     TRACE("%p, %p, %lu, %p\n", iface, data, size, written);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     position.QuadPart = stream->position;
     if ((ret = SetFilePointerEx(stream->hfile, position, NULL, FILE_BEGIN)))
@@ -4152,7 +4215,12 @@ static HRESULT WINAPI bytestream_Seek(IMFByteStream *iface, MFBYTESTREAM_SEEK_OR
 
     TRACE("%p, %u, %s, %#lx, %p.\n", iface, origin, wine_dbgstr_longlong(offset), flags, current);
 
+#ifdef __LIBERNT__
+    if (!bytestream_lock_open(stream))
+        return MF_E_INVALIDREQUEST;
+#else
     EnterCriticalSection(&stream->cs);
+#endif
 
     switch (origin)
     {
@@ -4176,6 +4244,10 @@ static HRESULT WINAPI bytestream_Seek(IMFByteStream *iface, MFBYTESTREAM_SEEK_OR
 
 static HRESULT WINAPI bytestream_file_Flush(IMFByteStream *iface)
 {
+#ifdef __LIBERNT__
+    if (!bytestream_file_is_open(impl_from_IMFByteStream(iface)))
+        return E_INVALIDARG;
+#endif
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
@@ -4183,9 +4255,13 @@ static HRESULT WINAPI bytestream_file_Flush(IMFByteStream *iface)
 
 static HRESULT WINAPI bytestream_file_Close(IMFByteStream *iface)
 {
+#ifdef __LIBERNT__
+    return bytestream_close_file(impl_from_IMFByteStream(iface));
+#else
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI bytestream_SetCurrentPosition(IMFByteStream *iface, QWORD position)
@@ -4431,7 +4507,11 @@ static HRESULT WINAPI bytestream_read_callback_Invoke(IRtwqAsyncCallback *iface,
 
     EnterCriticalSection(&stream->cs);
 
+#ifdef __LIBERNT__
+    hr = bytestream_run_io_locked(stream, op);
+#else
     hr = IMFByteStream_Read(&stream->IMFByteStream_iface, op->u.dest, op->requested_length, &op->actual_length);
+#endif
     if(FAILED(hr)) TRACE("Read failed: %#lx\n", hr);
     IMFAsyncResult_SetStatus(op->caller, hr);
     list_add_tail(&stream->pending, &op->entry);
@@ -4457,7 +4537,11 @@ static HRESULT WINAPI bytestream_write_callback_Invoke(IRtwqAsyncCallback *iface
 
     EnterCriticalSection(&stream->cs);
 
+#ifdef __LIBERNT__
+    hr = bytestream_run_io_locked(stream, op);
+#else
     hr = IMFByteStream_Write(&stream->IMFByteStream_iface, op->u.src, op->requested_length, &op->actual_length);
+#endif
     if(FAILED(hr)) TRACE("Write failed: %#lx\n", hr);
     IMFAsyncResult_SetStatus(op->caller, hr);
     list_add_tail(&stream->pending, &op->entry);
@@ -5781,40 +5865,64 @@ static ULONG WINAPI MFPluginControl_Release(IMFPluginControl *iface)
 static HRESULT WINAPI MFPluginControl_GetPreferredClsid(IMFPluginControl *iface, DWORD plugin_type,
         const WCHAR *selector, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_lookup(plugin_type, selector, NULL, clsid);
+#else
     FIXME("(%ld %s %p)\n", plugin_type, debugstr_w(selector), clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_GetPreferredClsidByIndex(IMFPluginControl *iface, DWORD plugin_type,
         DWORD index, WCHAR **selector, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_by_index(plugin_type, FALSE, index, selector, clsid);
+#else
     FIXME("(%ld %ld %p %p)\n", plugin_type, index, selector, clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_SetPreferredClsid(IMFPluginControl *iface, DWORD plugin_type,
         const WCHAR *selector, const CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_set(plugin_type, FALSE, selector, clsid, clsid != NULL);
+#else
     FIXME("(%ld %s %s)\n", plugin_type, debugstr_w(selector), debugstr_guid(clsid));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_IsDisabled(IMFPluginControl *iface, DWORD plugin_type, REFCLSID clsid)
 {
+#ifdef __LIBERNT__
+    return clsid ? plugin_lookup(plugin_type, NULL, clsid, NULL) : E_INVALIDARG;
+#else
     FIXME("(%ld %s)\n", plugin_type, debugstr_guid(clsid));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_GetDisabledByIndex(IMFPluginControl *iface, DWORD plugin_type, DWORD index, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_by_index(plugin_type, TRUE, index, NULL, clsid);
+#else
     FIXME("(%ld %ld %p)\n", plugin_type, index, clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_SetDisabled(IMFPluginControl *iface, DWORD plugin_type, REFCLSID clsid, BOOL disabled)
 {
+#ifdef __LIBERNT__
+    return plugin_set(plugin_type, TRUE, NULL, clsid, disabled);
+#else
     FIXME("(%ld %s %x)\n", plugin_type, debugstr_guid(clsid), disabled);
     return S_OK;
+#endif
 }
 
 static const IMFPluginControlVtbl MFPluginControlVtbl = {
@@ -6113,6 +6221,7 @@ static const IRtwqAsyncCallbackVtbl source_resolver_callback_url_vtbl =
     source_resolver_callback_url_Invoke,
 };
 
+#ifndef __LIBERNT__
 static HRESULT resolver_create_registered_handler(HKEY hkey, REFIID riid, void **handler)
 {
     DWORD name_length, type;
@@ -6139,11 +6248,15 @@ static HRESULT resolver_create_registered_handler(HKEY hkey, REFIID riid, void *
 
     return hr;
 }
+#endif
 
 static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD flags, const WCHAR *mime,
         const WCHAR *extension, IMFByteStreamHandler **handler)
 {
     static const HKEY hkey_roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+#ifdef __LIBERNT__
+    BOOL activation_failed = FALSE;
+#endif
     HRESULT hr = E_FAIL;
     unsigned int i, j;
 
@@ -6187,7 +6300,13 @@ static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD f
 
             if (!RegOpenKeyW(hkey, namesW[j], &hkey_handler))
             {
+#ifdef __LIBERNT__
+                hr = plugin_create_handler(hkey_handler, namesW[j], &IID_IMFByteStreamHandler, (void **)handler);
+                if (hr == MF_E_INVALIDREQUEST)
+                    activation_failed = TRUE;
+#else
                 hr = resolver_create_registered_handler(hkey_handler, &IID_IMFByteStreamHandler, (void **)handler);
+#endif
                 RegCloseKey(hkey_handler);
             }
 
@@ -6201,6 +6320,10 @@ static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD f
             break;
     }
 
+#ifdef __LIBERNT__
+    if (FAILED(hr) && activation_failed)
+        return MF_E_INVALIDREQUEST;
+#endif
     return hr;
 }
 
@@ -6340,13 +6463,22 @@ static HRESULT resolver_get_bytestream_handler(IMFByteStream *stream, const WCHA
     {
         hr = resolver_create_bytestream_handler(stream, flags, mimeW, url_ext, handler);
 
+#ifdef __LIBERNT__
+        if (FAILED(hr) && hr != MF_E_INVALIDREQUEST)
+            hr = resolver_create_gstreamer_handler(handler);
+#else
         if (FAILED(hr))
             hr = resolver_create_gstreamer_handler(handler);
+#endif
     }
 
     CoTaskMemFree(mimeW);
     CoTaskMemFree(urlW);
 
+#ifdef __LIBERNT__
+    if (hr == MF_E_INVALIDREQUEST)
+        return hr;
+#endif
     if (SUCCEEDED(hr))
         return hr;
 
@@ -6358,8 +6490,13 @@ static HRESULT resolver_get_bytestream_handler(IMFByteStream *stream, const WCHA
 
     hr = resolver_create_bytestream_handler(stream, flags, NULL, url_ext, handler);
 
+#ifdef __LIBERNT__
+    if (FAILED(hr) && hr != MF_E_INVALIDREQUEST)
+        hr = resolver_create_gstreamer_handler(handler);
+#else
     if (FAILED(hr))
         hr = resolver_create_gstreamer_handler(handler);
+#endif
 
     return hr;
 }
@@ -6407,7 +6544,11 @@ static HRESULT resolver_create_scheme_handler(const WCHAR *scheme, DWORD flags, 
 
         if (!RegOpenKeyW(hkey, scheme, &hkey_handler))
         {
+#ifdef __LIBERNT__
+            hr = plugin_create_handler(hkey_handler, scheme, &IID_IMFSchemeHandler, (void **)handler);
+#else
             hr = resolver_create_registered_handler(hkey_handler, &IID_IMFSchemeHandler, (void **)handler);
+#endif
             RegCloseKey(hkey_handler);
         }
 
@@ -6687,7 +6828,11 @@ static HRESULT WINAPI source_resolver_CreateObjectFromByteStream(IMFSourceResolv
         return MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS;
 
     if (FAILED(hr = resolver_get_bytestream_handler(stream, url, flags, &handler)))
+#ifdef __LIBERNT__
+        return hr == MF_E_INVALIDREQUEST ? hr : MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+#else
         return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+#endif
 
     hr = RtwqCreateAsyncResult((IUnknown *)handler, NULL, NULL, &result);
     IMFByteStreamHandler_Release(handler);

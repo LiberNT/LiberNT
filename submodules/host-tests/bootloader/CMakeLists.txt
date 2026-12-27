@@ -125,6 +125,7 @@ if(NOT CMAKE_HOST_WIN32)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
+        ${BOOTLOADER_CMLIB}/cmbigvalue.c
         ${BOOTLOADER_CMLIB}/cmcheck.c
         ${BOOTLOADER_CMLIB}/cminit.c
         ${BOOTLOADER_CMLIB}/cmheal.c
@@ -181,6 +182,7 @@ endforeach()
 host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.startup_options SOURCE t_startup_options.c COMPONENT winload)
+host_c_test(NAME bootloader.entry_options SOURCE t_entry_options.c COMPONENT winload)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 host_c_test(NAME bootloader.boot_video_uefi SOURCE t_boot_video_uefi.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 

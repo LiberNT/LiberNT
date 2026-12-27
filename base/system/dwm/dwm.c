@@ -1690,14 +1690,21 @@ DwmComposeLoop(HANDLE hStopEvent)
                         }
                         if (!foundPrev || prevId != wins[i].DxUpdateId)
                         {
-                            RECT wr = {
-                                wins[i].x + wins[i].DxClientX,
-                                wins[i].y + wins[i].DxClientY,
-                                wins[i].x + wins[i].DxClientX + (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
-                                wins[i].y + wins[i].DxClientY + (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)
-                            };
-                            if (wr.right > wr.left && wr.bottom > wr.top)
+                            const RECTL Layer = {0, 0,
+                                (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
+                                (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)};
+                            const BOOL Exact = wins[i].DxPreviousUpdateId != 0;
+                            const ULONG Parts = Exact ? wins[i].DxDirty.Count : 1;
+                            ULONG Part;
+
+                            assert(Parts <= DWM_MAX_DX_DIRTY_RECTS);
+                            for (Part = 0; Part < Parts; ++Part)
                             {
+                                RECT wr = *(const RECT *)(Exact ? &wins[i].DxDirty.Rects[Part] : &Layer);
+
+                                if (IsRectEmpty(&wr))
+                                    continue;
+                                OffsetRect(&wr, wins[i].x + wins[i].DxClientX, wins[i].y + wins[i].DxClientY);
                                 if (splitCount < ARRAYSIZE(splitRects) &&
                                     damagePartCount + splitCount + 3 <= ARRAYSIZE(damageParts))
                                 {

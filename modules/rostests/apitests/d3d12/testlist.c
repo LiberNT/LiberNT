@@ -27,7 +27,9 @@ extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
+extern void func_driver_parts(void);
 extern void func_evict_queued(void);
+extern void func_held_queue(void);
 extern void func_dred(void);
 extern void func_emptyclient(void);
 extern void func_factory(void);
@@ -111,6 +113,7 @@ extern void func_vkinstance_failed(void);
 extern void func_clear_state(void);
 extern void func_raytracing(void);
 extern void func_removedfence(void);
+extern void func_shader_root_signature(void);
 extern void func_state_objects(void);
 extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
@@ -139,7 +142,9 @@ const struct test winetest_testlist[] =
     { "descheap", func_descheap },
     { "device", func_device },
     { "devlevel", func_devlevel },
+    { "driver_parts", func_driver_parts },
     { "evict_queued", func_evict_queued },
+    { "held_queue", func_held_queue },
     { "dred", func_dred },
     { "emptyclient", func_emptyclient },
     { "factory", func_factory },
@@ -223,6 +228,7 @@ const struct test winetest_testlist[] =
     { "clear_state", func_clear_state },
     { "raytracing", func_raytracing },
     { "removedfence", func_removedfence },
+    { "shader_root_signature", func_shader_root_signature },
     { "state_objects", func_state_objects },
     { "shading_rates", func_shading_rates },
     { "vkswapchain", func_vkswapchain },

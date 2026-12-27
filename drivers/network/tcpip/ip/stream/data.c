@@ -142,6 +142,7 @@ ReadStream(PCONNECTION_ENDPOINT Connection, PMDL Mdl, ULONG Length, ULONG Flags,
     PLIST_ENTRY Head = &Connection->PacketQueue, Link;
     PTCP_PCB Pcb = Connection->SocketContext;
     PUCHAR Output;
+    ULONG Credit = 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     ASSERT(LibTCPCoreHeld());
@@ -190,14 +191,17 @@ ReadStream(PCONNECTION_ENDPOINT Connection, PMDL Mdl, ULONG Length, ULONG Flags,
         ASSERT(Part > 0);
         ASSERT(Part <= MAXUSHORT);
         if (pbuf_copy_partial(Record->p, Output + *Count, (u16_t)Part, (u16_t)Offset) != Part)
-            return *Count ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+        {
+            Status = *Count ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+            break;
+        }
         *Count += Part;
         Link = Link->Flink;
         if (!(Flags & TDI_RECEIVE_PEEK))
         {
             Record->Offset += Part;
             if (Pcb && !Record->Injected)
-                tcp_recved(Pcb, (u16_t)Part);
+                Credit += Part;
             if (Record->Offset == Record->p->tot_len)
             {
                 RemoveEntryList(&Record->ListEntry);
@@ -207,16 +211,27 @@ ReadStream(PCONNECTION_ENDPOINT Connection, PMDL Mdl, ULONG Length, ULONG Flags,
         if (Mark)
             break;
     }
+    /* Return only consumed transport bytes. A single TDI read can cover
+     * many packets, while tcp_recved takes a 16-bit credit. */
+    ASSERT(Credit <= *Count);
+    if (Credit && StreamReturnLocalCredit(Pcb, Credit))
+        return Status;
+    while (Credit)
+    {
+        u16_t Chunk = (u16_t)min(Credit, MAXUSHORT);
+
+        ASSERT(Pcb != NULL);
+        tcp_recved(Pcb, Chunk);
+        Credit -= Chunk;
+    }
     return Status;
 }
 
 VOID
-TCPRecvEventHandler(PVOID Context)
+StreamDrainReadsLocked(PCONNECTION_ENDPOINT Connection)
 {
-    PCONNECTION_ENDPOINT Connection = Context;
-
     ASSERT(LibTCPCoreHeld());
-    LockObject(Connection);
+    ASSERT_TCPIP_OBJECT_LOCKED(Connection);
     while (!IsListEmpty(&Connection->ReceiveRequest))
     {
         PSTREAM_REQUEST Request = CONTAINING_RECORD(Connection->ReceiveRequest.Flink, STREAM_REQUEST, Link);
@@ -228,6 +243,16 @@ TCPRecvEventHandler(PVOID Context)
         RemoveEntryList(&Request->Link);
         StreamFinish(Request, Status, Count);
     }
+}
+
+VOID
+TCPRecvEventHandler(PVOID Context)
+{
+    PCONNECTION_ENDPOINT Connection = Context;
+
+    ASSERT(LibTCPCoreHeld());
+    LockObject(Connection);
+    StreamDrainReadsLocked(Connection);
     UnlockObject(Connection);
 }
 
@@ -282,6 +307,7 @@ Transfer(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, PULONG Cou
          PTCP_COMPLETION_ROUTINE Complete, PIRP Irp, BOOLEAN Send)
 {
     PLIST_ENTRY Queue = Send ? &Connection->SendRequest : &Connection->ReceiveRequest;
+    PTCP_PCB Resume = NULL;
     NTSTATUS Status;
     PSTREAM_REQUEST Request;
 
@@ -321,7 +347,13 @@ Transfer(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, PULONG Cou
         else if (Status == STATUS_PENDING)
             Status = STATUS_INSUFFICIENT_RESOURCES;
     }
+    if (!Send && *Count && !(Flags & TDI_RECEIVE_PEEK))
+        Resume = Connection->SocketContext;
     UnlockObject(Connection);
+    /* A resumed sender may immediately deliver to us. Release the receive
+     * resource first, retaining the core lock for PCB lifetime. */
+    if (Resume)
+        StreamResumeLocalSend(Resume);
     UNLOCK_TCPIP_CORE();
     return Status;
 }

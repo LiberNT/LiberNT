@@ -575,6 +575,7 @@ NtUserScrollDC(
    RECTL rcScroll, rcClip, rcUpdate;
 
    TRACE("Enter NtUserScrollDC\n");
+   IntCompositionMergeFrame(hDC);
    UserEnterExclusive();
 
    _SEH2_TRY
@@ -684,6 +685,7 @@ NtUserScrollWindowEx(
    USER_REFERENCE_ENTRY Ref;
 
    TRACE("Enter NtUserScrollWindowEx\n");
+   IntCompositionMergeWindowFrame(hWnd);
    UserEnterExclusive();
 
    Window = UserGetWindowObject(hWnd);
