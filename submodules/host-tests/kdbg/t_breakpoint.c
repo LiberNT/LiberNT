@@ -142,12 +142,49 @@ static VOID Set(VOID)
     HOST_CHECK(Number == 0 && Code == KD_BREAKPOINT_VALUE);
 }
 
+VOID NTAPI ObDereferenceObjectDeferDelete(PVOID Object)
+{
+    HOST_CHECK(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    HOST_CHECK(Object == &Owner || Object == &Other);
+    HOST_CHECK(HostObjectReferences > 0);
+    ObfDereferenceObject(Object);
+}
+
+static VOID TestClearFrozen(VOID)
+{
+    PCHAR Clear[] = {"bc", "0"};
+    LONG Number;
+
+    Reset();
+    HostIrql = HIGH_LEVEL;
+    HOST_CHECK(NT_SUCCESS(KdbpInsertBreakPoint(SITE, KdbBreakPointHardware, 1, KdbAccessExec, NULL, FALSE, &Number)));
+    HOST_CHECK(Number == 0 && !Pins && HostObjectReferences == 1);
+    Select(&Other);
+    KdbpCmdBreakPointClear(2, Clear);
+    HOST_CHECK(KdbpGetNextBreakPointNr(0) < 0 && !KdbIsUserBreakPointTrap(STATUS_BREAKPOINT));
+    HOST_CHECK(HostObjectReferences == 1);
+    HOST_CHECK(NT_SUCCESS(KdbpInsertBreakPoint(SITE, KdbBreakPointSoftware, 0, KdbAccessExec, NULL, FALSE, &Number)));
+    HOST_CHECK(Number != 0 && Pins == 1 && HostObjectReferences == 2);
+    HOST_CHECK(KdbpDeleteBreakPoint(Number, NULL));
+    HostIrql = DISPATCH_LEVEL;
+    KdbReleaseBreakPointPages();
+    HOST_CHECK(Pins == 1 && HostObjectReferences == 2);
+    HostIrql = APC_LEVEL;
+    KdbReleaseBreakPointPages();
+    HOST_CHECK(!Pins && !HostObjectReferences);
+    HostIrql = PASSIVE_LEVEL;
+    KdbReleaseBreakPointPages();
+    HOST_CHECK(!Pins && !HostObjectReferences);
+    Set();
+}
+
 static VOID TestDelete(VOID)
 {
     Set();
     Select(&Other);
     OwnerPage = 0;
     HOST_CHECK(KdbpDeleteBreakPoint(0, NULL));
+    KdbReleaseBreakPointPages();
     HOST_CHECK(Code == 0x90 && !HostObjectReferences);
 
     Set();
@@ -287,6 +324,7 @@ static VOID TestRetry(VOID)
     OwnerPage = 0;
     Select(&Other);
     HOST_CHECK(Hit(STATUS_BREAKPOINT, SITE) == kdContinue);
+    KdbReleaseBreakPointPages();
     HOST_CHECK(!HostObjectReferences && Code == 0x90 && !Stops);
     Owner.ProcessExiting = FALSE;
 
@@ -296,6 +334,7 @@ static VOID TestRetry(VOID)
     HOST_CHECK(HostObjectReferences == 1 && KdbpGetNextBreakPointNr(0) == 0 && Messages);
     FailWrite = FALSE;
     KdbpBreakPointAction(2, Clear, 0);
+    KdbReleaseBreakPointPages();
     HOST_CHECK(!HostObjectReferences && KdbpGetNextBreakPointNr(0) < 0 && Code == 0x90);
 
     Set();
@@ -393,6 +432,7 @@ static VOID TestExecute(VOID)
 int main(void)
 {
     KiProcessorBlock[0] = KeGetCurrentPrcb();
+    TestClearFrozen();
     TestDelete();
     TestShared();
     TestStep();
