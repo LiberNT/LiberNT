@@ -50,7 +50,8 @@ BOOLEAN KdbSingleStepOver = FALSE;
 static KDB_BREAKPOINT KdbpBreakPoints[KDB_MAXIMUM_BREAKPOINT_COUNT];
 static volatile LONG KdbpProcessBreakPoints;
 static volatile LONG KdbpRetiredFrames[KDB_MAXIMUM_BREAKPOINT_COUNT];
-static volatile LONG KdbpPagesPending;
+static PVOID volatile KdbpRetiredProcesses[KDB_MAXIMUM_BREAKPOINT_COUNT];
+static volatile LONG KdbpReleasePending;
 static volatile LONG KdbpPatchEpoch;
 static volatile LONG64 KdbpPatchLocation[KDB_MAXIMUM_BREAKPOINT_COUNT];
 static volatile LONG KdbpOriginalCode[KDB_MAXIMUM_BREAKPOINT_COUNT];
@@ -292,7 +293,7 @@ KdbpRetirePage(
     ASSERT((BreakPoint->Physical >> PAGE_SHIFT) < MAXULONG);
     Previous = InterlockedExchange(&KdbpRetiredFrames[Index], (LONG)((BreakPoint->Physical >> PAGE_SHIFT) + 1));
     ASSERT(Previous == 0);
-    InterlockedExchange(&KdbpPagesPending, TRUE);
+    InterlockedExchange(&KdbpReleasePending, TRUE);
     BreakPoint->Pinned = FALSE;
 }
 
@@ -301,17 +302,21 @@ KdbReleaseBreakPointPages(VOID)
 {
     ULONG Index;
 
-    if (!ReadAcquire(&KdbpPagesPending) || KeGetCurrentIrql() > APC_LEVEL)
+    if (!ReadAcquire(&KdbpReleasePending) || KeGetCurrentIrql() > APC_LEVEL)
         return;
 
-    if (!InterlockedExchange(&KdbpPagesPending, FALSE))
+    if (!InterlockedExchange(&KdbpReleasePending, FALSE))
         return;
 
     for (Index = 0; Index < RTL_NUMBER_OF(KdbpRetiredFrames); Index++)
     {
         ULONG Frame = (ULONG)InterlockedExchange(&KdbpRetiredFrames[Index], 0);
+        PEPROCESS Process = InterlockedExchangePointer(&KdbpRetiredProcesses[Index], NULL);
+
         if (Frame)
             MmDbgReleasePage(Frame - 1);
+        if (Process)
+            ObDereferenceObjectDeferDelete(Process);
     }
 }
 
@@ -804,7 +809,8 @@ KdbpInsertBreakPoint(
 
     for (Index = 0; Index < KDB_MAXIMUM_BREAKPOINT_COUNT; Index++)
     {
-        if (KdbpBreakPoints[Index].Type == KdbBreakPointNone && !ReadAcquire(&KdbpRetiredFrames[Index]))
+        if (KdbpBreakPoints[Index].Type == KdbBreakPointNone && !ReadAcquire(&KdbpRetiredFrames[Index]) &&
+            !ReadPointerAcquire(&KdbpRetiredProcesses[Index]))
         {
             BreakPoint = &KdbpBreakPoints[Index];
             break;
@@ -993,10 +999,13 @@ KdbpDeleteBreakPoint(
     }
     if (BreakPoint->Process != NULL)
     {
+        PVOID Previous;
         LONG Count = InterlockedDecrement(&KdbpProcessBreakPoints);
 
         ASSERT(Count >= 0);
-        ObDereferenceObjectDeferDelete(BreakPoint->Process);
+        Previous = InterlockedExchangePointer(&KdbpRetiredProcesses[BreakPointNr], BreakPoint->Process);
+        ASSERT(Previous == NULL);
+        InterlockedExchange(&KdbpReleasePending, TRUE);
     }
 
     RtlZeroMemory(BreakPoint, sizeof(*BreakPoint));
