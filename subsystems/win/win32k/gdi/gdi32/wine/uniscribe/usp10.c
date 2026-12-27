@@ -1739,12 +1739,14 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             TRACE("Level break(%i/%i)\n",pItems[index].a.s.uBidiLevel,levels[cnt]);
             new_run = TRUE;
         }
+#ifndef __LIBERNT__
         /* changes in strength */
         else if (strength && pwcInChars[cnt] != Numeric_space && str != strength[cnt])
         {
             TRACE("Strength break (%i/%i)\n",str,strength[cnt]);
             new_run = TRUE;
         }
+#endif
         /* changes in script */
 #ifdef __LIBERNT__
         else if (((pwcInChars[cnt] != Numeric_space || pItems[index].a.eScript == Script_Control) && (New_Script != -1) &&
