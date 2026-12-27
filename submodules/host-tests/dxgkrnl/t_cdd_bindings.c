@@ -33,9 +33,19 @@ static SURFACE Primary, Shadow, NewShadow;
 static OPEN Opens[16];
 static ULONG Count, References, Reservations;
 static BOOLEAN FailPrimary;
+static OPEN *FailedOutput;
+static ULONG FailedOpens, Destroyed;
 
-BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { return a == &Adapter; }
-VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { HOST_CHECK(a == &Adapter); }
+BOOLEAN
+DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    HOST_CHECK(a == &Adapter && a->KmdTransactionOwnerThread == NULL);
+    a->KmdTransactionOwnerThread = PsGetCurrentThread();
+    return TRUE;
+}
+
+BOOLEAN DxgkBeginKmdTransactionAcrossReset(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d) { return DxgkBeginKmdTransaction(a); }
+VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { HOST_CHECK(a == &Adapter && a->KmdTransactionOwnerThread == PsGetCurrentThread()); a->KmdTransactionOwnerThread = NULL; }
 BOOLEAN DxgkAcquireMiniportCallback(PDXGKRNL_ADAPTER a) { return a == &Adapter; }
 VOID DxgkReleaseMiniportCallback(PDXGKRNL_ADAPTER a) { HOST_CHECK(a == &Adapter); }
 BOOLEAN DxgkReferenceAdapter(PDXGKRNL_ADAPTER a) { References++; return a == &Adapter; }
@@ -55,6 +65,14 @@ OpenAllocation(CONST HANDLE Device, CONST DXGKARG_OPENALLOCATION *Args)
 
     HOST_CHECK(Args->NumAllocations == 1);
     HOST_CHECK(Device == &Cdd || Device == &Replacement || Device == &Client);
+    if (FailedOutput != NULL)
+    {
+        HOST_CHECK(FailedOutput->Device == Device);
+        HOST_CHECK(Args->Flags.Create == (Surface != &Primary));
+        Info->hDeviceSpecificAllocation = FailedOutput;
+        FailedOpens++;
+        return STATUS_NO_MEMORY;
+    }
     if (Count >= ARRAYSIZE(Opens) || (Surface != &Primary && Surface != &Shadow && Surface != &NewShadow))
         HostFail("unexpected allocation %p at open %u", Surface, Count);
     Creator = Device != &Client && !Surface->Created;
@@ -90,12 +108,23 @@ CloseAllocation(CONST HANDLE Device, CONST DXGKARG_CLOSEALLOCATION *Args)
         HOST_CHECK(Open->Device == Device);
         HOST_CHECK(!Open->Closed);
         HOST_CHECK(Open->Surface->Live != 0);
-        HOST_CHECK(DxgkVidMmGetHandleData(DXGK_HANDLE_ALLOCATION, Open->Handle, TRUE) == NULL);
+        HOST_CHECK_MSG(DxgkVidMmGetHandleData(DXGK_HANDLE_ALLOCATION, Open->Handle, TRUE) == NULL,
+                       "close of published open %u during failure %u", Index, FailedOpens);
+        if (Open->Closed)
+            return STATUS_SUCCESS;
         Open->Closed = TRUE;
         Open->Surface->Live--;
         return STATUS_SUCCESS;
     }
     HostFail("close of an unrecognized open");
+}
+
+static NTSTATUS APIENTRY
+DestroyAllocation(CONST HANDLE Context, CONST DXGKARG_DESTROYALLOCATION *Args)
+{
+    HOST_CHECK(Args->NumAllocations == 1 && Args->pAllocationList[0] == &Destroyed);
+    Destroyed++;
+    return STATUS_SUCCESS;
 }
 
 static VOID
@@ -125,6 +154,80 @@ CurrentPrimary(PDXGKRNL_DEVICE Device)
     return Open;
 }
 
+static VOID
+CheckPresent(OPEN *Expected)
+{
+    PDXGKVMM_ALLOCATION Binding = NULL;
+    HANDLE Handle = NULL;
+
+    HOST_CHECK(DxgkVidMmReferenceOpenBinding((HANDLE)(ULONG_PTR)Expected->Handle, &Adapter, Expected->Device, &Handle, &Binding) == STATUS_SUCCESS);
+    HOST_CHECK(Handle == Expected);
+    HOST_CHECK_MSG(!Expected->Closed, "present found a poisoned handle after failed open %u", FailedOpens);
+    if (Binding != NULL)
+        DxgkVidMmDereferenceLogicalAllocation(Binding);
+}
+
+static VOID
+FailCreator(OPEN *Existing)
+{
+    D3DKMT_CREATEALLOCATION Create = {0};
+    D3DDDI_ALLOCATIONINFO Info = {0};
+    PDXGKVMM_ALLOCATION Allocation;
+    BOOLEAN Owned = FALSE;
+
+    Allocation = ExAllocatePoolZero(NonPagedPool, sizeof(*Allocation), TAG_VIDMM_ALLOC);
+    if (Allocation == NULL)
+        HostFail("creator allocation");
+    DxgkpVidMmInitializeAllocationLifetime(Allocation);
+    KeInitializeMutex(&Allocation->ResidencyLock, 0);
+    Allocation->Magic = DXGKVMM_ALLOCATION_MAGIC;
+    Allocation->Adapter = &Adapter;
+    Allocation->Device = &Client;
+    Allocation->MiniportDeviceHandle = Client.hMiniportDevice;
+    Allocation->MiniportHandle = &Destroyed;
+    Allocation->Initializing = TRUE;
+    Allocation->Handle = DxgkpVidMmAllocateHandle(&DxgkVidMmNextAllocationHandle, DxgkVidMmAllocationHandleCookie);
+    InitializeListHead(&Allocation->ResourceEntry);
+    DxgkpVidMmTrackBacking(&Adapter);
+    ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
+    DxgkpVidMmPublishAllocationLocked(Allocation);
+    ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
+    Info.hAllocation = Allocation->Handle;
+    Create.pAllocationInfo = &Info;
+    Create.NumAllocations = 1;
+    FailedOutput = Existing;
+    HOST_CHECK(DxgkpVidMmOpenCreatorAllocations(&Adapter, &Client, &Create, DxgkpAllocationInfoVersion1, &Owned) == STATUS_NO_MEMORY);
+    FailedOutput = NULL;
+    HOST_CHECK(Owned && Destroyed == 1);
+    CheckPresent(Existing);
+}
+
+static VOID
+FailOtherOpens(OPEN *Persistent, OPEN *ClientOpen)
+{
+    DXGKVMM_RESOURCE Resource = {0};
+    PDXGKVMM_RESOURCE Opened = NULL;
+    PDXGKVMM_ALLOCATION Backing = &Primary.Backing, Binding;
+    HANDLE Handle;
+    LONG ReferencesBefore = Backing->ReferenceCount;
+
+    FailedOutput = Persistent;
+    HOST_CHECK(DxgkVidMmCreatePresentBinding(&Cdd, Backing, FALSE, FALSE, &Handle, &Binding) == STATUS_NO_MEMORY);
+    FailedOutput = NULL;
+    HOST_CHECK(Handle == NULL && Binding == NULL);
+    Retire();
+    CheckPresent(Persistent);
+    Resource.Adapter = &Adapter;
+    DxgkpVidMmInitializeResourceLifetime(&Resource);
+    FailedOutput = ClientOpen;
+    HOST_CHECK(DxgkVidMmCreateOpenResource(&Client, &Resource, &Backing, 1, NULL, 0, NULL, 0, &Opened, &Handle) == STATUS_NO_MEMORY);
+    FailedOutput = NULL;
+    HOST_CHECK(Opened == NULL && Handle == NULL);
+    HOST_CHECK(Resource.ReferenceCount == 1);
+    HOST_CHECK(Backing->ReferenceCount == ReferencesBefore);
+    CheckPresent(ClientOpen);
+}
+
 int main(void)
 {
     DXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot = {0};
@@ -139,6 +242,7 @@ int main(void)
     Adapter.MiniportContext = &Miniport;
     Miniport.InitData.s.DxgkDdiOpenAllocation = OpenAllocation;
     Miniport.InitData.s.DxgkDdiCloseAllocation = CloseAllocation;
+    Miniport.InitData.s.DxgkDdiDestroyAllocation = DestroyAllocation;
     Cdd.Adapter = Replacement.Adapter = Client.Adapter = &Adapter;
     Cdd.hMiniportDevice = &Cdd;
     Replacement.hMiniportDevice = &Replacement;
@@ -184,6 +288,7 @@ int main(void)
     HOST_CHECK(Old->Closed && CurrentPrimary(&Cdd) == Current);
     HOST_CHECK(Primary.Live == 2 && Shadow.Live == 0 && NewShadow.Live == 1);
     HOST_CHECK(!Other->Closed);
+    FailOtherOpens(Current, Other);
     HOST_CHECK(DxgkVidMmDestroyPresentBinding(&Client, Transient) == STATUS_SUCCESS);
     Retire();
     HOST_CHECK(Other->Closed && !Current->Closed && Primary.Live == 1);
@@ -195,6 +300,13 @@ int main(void)
     HOST_CHECK(Current != Old && !Old->Closed && Primary.Live == 2);
     Retire();
     HOST_CHECK(Old->Closed && !Current->Closed && Primary.Live == 1);
+
+    HOST_CHECK(DxgkVidMmCreatePresentBinding(&Client, &Primary.Backing, TRUE, FALSE, &Handle, &Transient) == STATUS_SUCCESS);
+    FailCreator(Handle);
+    HOST_CHECK(FailedOpens == 3);
+    HOST_CHECK(DxgkVidMmDestroyPresentBinding(&Client, Transient) == STATUS_SUCCESS);
+    Retire();
+    CheckPresent(Current);
 
     DxgkPresentCompleteReset(&Adapter);
     HOST_CHECK(DxgkpEnsureCddPresentBindings(&Adapter, &Cdd, &Snapshot) == STATUS_SUCCESS);
