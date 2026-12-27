@@ -55,6 +55,7 @@ list(APPEND SOURCE
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    RioQuery.c
     TransmitFile.c
     udp_connreset.c
     udp_queue.c
