@@ -149,7 +149,7 @@ HKR, , TypesSupported,   0x00010001, 7
 
 [Strings]
 ; Non-localizable
-ReactOS="LiberNT Team"
+ReactOS="ReactOS Team"
 IntelMfg="Intel"
 
 NA="Network Address"

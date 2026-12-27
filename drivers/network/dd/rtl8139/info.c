@@ -179,7 +179,7 @@ MiniportQueryInformation (
 
         case OID_GEN_VENDOR_DESCRIPTION:
         {
-            static UCHAR vendorDesc[] = "LiberNT Team";
+            static UCHAR vendorDesc[] = "ReactOS Team";
             copySource = vendorDesc;
             copyLength = sizeof(vendorDesc);
             break;

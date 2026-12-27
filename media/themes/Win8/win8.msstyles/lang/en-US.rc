@@ -28,10 +28,10 @@ STRINGTABLE
 {
 5000, "LiberNT default"
 5001, "Visual Style"
-5002, "LiberNT Project"
+5002, "ReactOS Project"
 5003, "Flat Windows 8-style theme"
 5004, "Released under GNU/GPL 2.0"
-5005, "https://libernt.com/"
+5005, "https://reactos.org/"
 5006, "1.0"
 5007, "Flat Windows 8 visual style for LiberNT"
 }
