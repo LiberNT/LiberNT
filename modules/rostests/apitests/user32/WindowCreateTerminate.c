@@ -219,7 +219,7 @@ START_TEST(WindowCreateTerminate)
     PVOID Handler;
     HICON Icon;
     HANDLE Thread;
-    ULONG Baseline, Round, Parked = 0;
+    ULONG Baseline, Round, CopyImageExits = 0, CreateExits = 0;
     HWND Window;
 
     /* Warm the per-thread setup objects (input context and friends) before the baseline */
@@ -250,20 +250,19 @@ START_TEST(WindowCreateTerminate)
     for (Round = 0; Round < TERMINATE_ROUNDS; Round++)
     {
         if (TerminateRound(Icon, Round))
-            Parked++;
+            CopyImageExits++;
     }
 
     for (Round = 0; Round < TERMINATE_ROUNDS; Round++)
     {
         if (CreateExitRound(Round))
-            Parked++;
+            CreateExits++;
     }
 
-    if (Parked == 0)
-    {
+    if (CopyImageExits == 0)
         skip("No round reached the COPYIMAGE callout\n");
-    }
-    else
+
+    if (CopyImageExits || CreateExits)
     {
         ok(GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) == Baseline,
            "user objects leaked: %lu to %lu\n", Baseline, GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS));
