@@ -711,6 +711,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                     return Irp->IoStatus.Status;
                 KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
                 Status = LbpFilterMessages(Device, Information);
+                if ((Status == STATUS_NOT_SUPPORTED || NT_SUCCESS(Status)) && LbpFilterEmptyWindow(Device, (PVOID)*Information))
+                    Status = STATUS_SUCCESS;
                 KeReleaseMutex(&Device->Lock, FALSE);
                 return Status;
             }

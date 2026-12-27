@@ -8,6 +8,7 @@
 #include "ntos/io/pnpmgr/pnpresdb.c"
 #include "ntos/io/pnpmgr/pnpresource.c"
 #include "ntos/bus/pciwindow.c"
+#include "ntos/bus/bus.c"
 #include "sdk/lib/drivers/arblib/arblib.c"
 #include <hostrt.h>
 #include "memio.h"
@@ -23,6 +24,14 @@ typedef union _LIST
     CM_RESOURCE_LIST List;
     UCHAR Bytes[sizeof(CM_RESOURCE_LIST) + 39 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)];
 } LIST;
+
+static PKMUTEX FilterLock;
+
+NTSTATUS LbpFilterMessages(PBUS_DEVICE Device, PULONG_PTR Information)
+{
+    HOST_CHECK(Device->Lock.OwnerThread == KeGetCurrentThread());
+    return STATUS_NOT_SUPPORTED;
+}
 
 static LONG Allocated, FailAfter, Depth, Updates;
 
@@ -42,6 +51,12 @@ ULONGLONG NTAPI MmGetPhysicalAddressLimit(VOID) { return 1ULL << 39; }
 NTSTATUS NTAPI
 KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
+    if (FilterLock && Object == FilterLock)
+    {
+        HOST_CHECK(!FilterLock->OwnerThread && !Depth);
+        FilterLock->OwnerThread = KeGetCurrentThread();
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Object == &IopResourceAssignmentLock && Depth < 2);
     HOST_CHECK(IopResourceAssignmentLock.OwnerThread == (Depth ? KeGetCurrentThread() : NULL));
     ++Depth;
@@ -52,6 +67,12 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
 LONG NTAPI
 KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
 {
+    if (FilterLock && Mutex == FilterLock)
+    {
+        HOST_CHECK(FilterLock->OwnerThread == KeGetCurrentThread());
+        FilterLock->OwnerThread = NULL;
+        return 0;
+    }
     HOST_CHECK(Mutex == &IopResourceAssignmentLock && Depth && Mutex->OwnerThread == KeGetCurrentThread());
     if (!--Depth)
         Mutex->OwnerThread = NULL;
@@ -115,6 +136,75 @@ BridgeBar(VOID)
     HOST_CHECK(IopResDbReserve(&Bridge, &Chosen.List, &Conflict) == STATUS_SUCCESS && !Conflict);
     HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x811FF000);
     IopResDbRelease(&Bridge);
+    IopResDbRelease(&Root);
+    HOST_CHECK(!Allocated);
+}
+
+static VOID
+EmptyBridge(VOID)
+{
+    static DEVICE_NODE Root, Child;
+    struct { IO_RESOURCE_REQUIREMENTS_LIST List; IO_RESOURCE_DESCRIPTOR Extra[LBP_WINDOW_REQUESTS]; } Data = {0};
+    PIO_RESOURCE_DESCRIPTOR Request = Data.List.List->Descriptors;
+    BUS_DEVICE Upstream = {0}, Device = {0};
+    PCM_RESOURCE_LIST Assigned = NULL;
+    LIST Windows = {0};
+    BOOLEAN Conflict;
+    IRP Irp = {0};
+    IO_STACK_LOCATION Stack = {0};
+
+    Child.Parent = &Root;
+    Device.Pci = TRUE;
+    Device.Bridge = &Upstream;
+    Device.EmptyPortWindow = TRUE;
+    Device.PciConfig.u.type1.IOBase = 0xf0;
+    Add(&Windows, CmResourceTypeMemory, WINDOW, 0x81000000, 0x200000);
+    Add(&Windows, CmResourceTypePort, CM_RESOURCE_PORT_WINDOW_DECODE | CM_RESOURCE_PORT_IO, 0, 0);
+    HOST_CHECK(IopResDbReserve(&Root, &Windows.List, &Conflict) == STATUS_SUCCESS && !Conflict);
+    Data.List.InterfaceType = PCIBus;
+    Data.List.AlternativeLists = 1;
+    Data.List.ListSize = sizeof(Data);
+    HOST_CHECK(LbpOfferWindows(&Device, Request, &Data.List.List->Count) == STATUS_SUCCESS);
+    HOST_CHECK(Data.List.List->Count <= LBP_WINDOW_REQUESTS);
+    HOST_CHECK(Request->Type == CmResourceTypePort && !Request->u.Port.Length);
+    HOST_CHECK(Request->Option == IO_RESOURCE_PREFERRED && Request->u.Port.Alignment == 0x1000);
+    HOST_CHECK(Data.List.List->Count == 2 && Request[1].Type == CmResourceTypeDevicePrivate);
+    Stack.MinorFunction = IRP_MN_FILTER_RESOURCE_REQUIREMENTS;
+    Stack.Parameters.FilterResourceRequirements.IoResourceRequirementList = &Data.List;
+    Irp.IoStatus.Information = (ULONG_PTR)&Data.List;
+    Irp.IoStatus.Status = STATUS_NOT_SUPPORTED;
+    FilterLock = &Device.Lock;
+    Device.EmptyPortWindow = FALSE;
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_NOT_SUPPORTED && Request->Type == CmResourceTypePort);
+    Device.EmptyPortWindow = TRUE;
+    Request->u.Port.Length = 0x1000;
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_NOT_SUPPORTED && Request->Type == CmResourceTypePort);
+    Request->u.Port.Length = 0;
+    Request[1].u.DevicePrivate.Data[1] = 0;
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_NOT_SUPPORTED && Request->Type == CmResourceTypePort);
+    Request[1].u.DevicePrivate.Data[1] = LBP_FIRST_WINDOW + WindowPort;
+    Data.List.ListSize = sizeof(Data.List);
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_NOT_SUPPORTED && Request->Type == CmResourceTypePort);
+    Data.List.ListSize = sizeof(Data);
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_SUCCESS);
+    HOST_CHECK(LbpPdo(&Device, &Irp, &Stack) == STATUS_NOT_SUPPORTED);
+    HOST_CHECK(!FilterLock->OwnerThread);
+    FilterLock = NULL;
+    HOST_CHECK(Irp.IoStatus.Information == (ULONG_PTR)&Data.List);
+    HOST_CHECK(Request->Type == CmResourceTypeNull);
+    HOST_CHECK(IopFixupResourceListWithRequirements(&Data.List, &Assigned, &Child, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Items = List->PartialDescriptors;
+
+        HOST_CHECK(List->Count == 2 && Items[0].Type == CmResourceTypeNull);
+        HOST_CHECK(List->Count == 2 && Items[0].Flags == (CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE));
+        HOST_CHECK(List->Count == 2 && Items[1].Type == CmResourceTypeDevicePrivate);
+        HOST_CHECK(List->Count == 2 && Items[1].u.DevicePrivate.Data[0] == LBP_PRIVATE_RANGE);
+        HOST_CHECK(List->Count == 2 && Items[1].u.DevicePrivate.Data[1] == LBP_FIRST_WINDOW + WindowPort);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
     IopResDbRelease(&Root);
     HOST_CHECK(!Allocated);
 }
@@ -935,6 +1025,7 @@ int main(void)
     SecondaryStart();
     SegmentTranslation();
     BridgeBar();
+    EmptyBridge();
     ExhaustedPorts();
     ManyWindows();
     FixedBootRanges();

@@ -526,6 +526,48 @@ LbpPrepareBridges(PBUS_DEVICE Bus, PLIST_ENTRY Last)
     }
 }
 
+/* A writable but closed window is queried as a zero-length port and assigned as a null resource. */
+BOOLEAN
+LbpFilterEmptyWindow(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
+{
+    ULONG Header = FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors);
+    ULONG Remaining, Index, I;
+    PIO_RESOURCE_LIST List;
+    BOOLEAN Changed = FALSE;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Device->Pci);
+    ASSERT(!Device->Fdo);
+    if (!Device->EmptyPortWindow || !Requirements || Requirements->ListSize < LBP_REQUEST_HEADER)
+        return FALSE;
+    ASSERT(!Device->FixedPortWindow);
+    ASSERT(!Device->WindowCount);
+    Remaining = Requirements->ListSize - FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List);
+    List = Requirements->List;
+    for (Index = 0; Index < Requirements->AlternativeLists; ++Index)
+    {
+        if (Remaining < Header || List->Count > (Remaining - Header) / sizeof(IO_RESOURCE_DESCRIPTOR))
+            return Changed;
+        for (I = 1; I < List->Count; ++I)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = &List->Descriptors[I - 1];
+
+            if (Request->Type != CmResourceTypePort || !(Request->Flags & CM_RESOURCE_PORT_WINDOW_DECODE) ||
+                Request->u.Port.Length || Request->Option != IO_RESOURCE_PREFERRED ||
+                Request[1].Type != CmResourceTypeDevicePrivate || Request[1].u.DevicePrivate.Data[0] != LBP_PRIVATE_RANGE ||
+                Request[1].u.DevicePrivate.Data[1] != LBP_FIRST_WINDOW + WindowPort)
+                continue;
+            Request->Type = CmResourceTypeNull;
+            RtlZeroMemory(&Request->u, sizeof(Request->u));
+            Changed = TRUE;
+            break;
+        }
+        Remaining -= Header + List->Count * sizeof(IO_RESOURCE_DESCRIPTOR);
+        List = (PVOID)&List->Descriptors[List->Count];
+    }
+    return Changed;
+}
+
 NTSTATUS
 LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Count)
 {

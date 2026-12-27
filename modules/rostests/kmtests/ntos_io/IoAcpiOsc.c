@@ -11,7 +11,7 @@
 #include <initguid.h>
 #include <usbiodef.h>
 
-#define OSC_SCOPES 10
+#define OSC_SCOPES 15
 
 #define NDEBUG
 #include <debug.h>
@@ -32,7 +32,7 @@ static BOOLEAN
 ReadLog(PDEVICE_OBJECT Device, OSC_LOG *Log, BOOLEAN Step)
 {
     ACPI_EVAL_INPUT_BUFFER Input;
-    UCHAR Buffer[768];
+    UCHAR Buffer[FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument[0].Data) + OSC_SCOPES * sizeof(OSC_LOG)];
     PACPI_EVAL_OUTPUT_BUFFER Output = (PVOID)Buffer;
     IO_STATUS_BLOCK IoStatus = {0};
     KEVENT Event;
@@ -227,7 +227,8 @@ START_TEST(IoAcpiOsc)
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
     PDRIVER_OBJECT Driver;
     PDEVICE_OBJECT *List;
-    static const UCHAR Calls[] = {1, 2, 2, 1, 1, 2, 0, 2, 2, 2};
+    static const UCHAR Calls[] = {1, 2, 2, 1, 1, 2, 0, 2, 2, 2, 2, 2, 2, 2, 2};
+    static const UCHAR Granted[] = {0, 0xff, 0, 0, 0, 0x15, 0, 0, 0, 0, 0x1d, 0, 0, 0, 0};
     ULONG Count = 0, Size, I, J, Support, Control;
     BOOLEAN Full;
     NTSTATUS Status;
@@ -235,6 +236,7 @@ START_TEST(IoAcpiOsc)
     PDEVICE_OBJECT Fixture = NULL;
 
     C_ASSERT(RTL_NUMBER_OF(Calls) == OSC_SCOPES);
+    C_ASSERT(RTL_NUMBER_OF(Granted) == OSC_SCOPES);
 
     Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
     if (skip(NT_SUCCESS(Status), "ACPI driver status %lx\n", Status))
@@ -275,11 +277,9 @@ START_TEST(IoAcpiOsc)
             OSC_CALL *Call = &Log[I].Call[J];
 
             Support = I ? (Full ? 0x1f : 0x11) : (Full ? 0x2cde75 : 0x804);
-            Control = I ? (Full ? 0x9d : 0x15) : 0;
-            if (J && (I == 2 || I >= 7))
-                Control = 0;
-            if (J && I == 5)
-                Control &= 0x15;
+            Control = I ? (Full ? 0x9d : 0x1d) : 0;
+            if (J)
+                Control &= Granted[I];
             ok(Call->Uuid == (I ? 2 : 1), "%lu.%lu UUID %u\n", I, J, Call->Uuid);
             ok(Call->Revision == 1, "%lu.%lu revision %u\n", I, J, Call->Revision);
             ok(Call->Count == (I ? 3 : 2), "%lu.%lu count %u\n", I, J, Call->Count);

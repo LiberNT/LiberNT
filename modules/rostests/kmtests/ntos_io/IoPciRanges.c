@@ -93,26 +93,104 @@ NextRange(
 }
 
 static BOOLEAN
-ReadWindowMask(PULONG Mask)
+ReadSetting(PWSTR Name, PULONG Mask)
 {
     RTL_QUERY_REGISTRY_TABLE QueryTable[2] = {0};
 
     QueryTable->Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
-    QueryTable->Name = L"WindowMask";
+    QueryTable->Name = Name;
     QueryTable->EntryContext = Mask;
     QueryTable->DefaultType = REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT;
     return NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\KmtIoPciRanges", QueryTable, NULL, NULL));
 }
 
 static VOID
-CheckPortWindow(PFUNCTION Function)
+CheckEmptyBridge(PFUNCTION Function)
+{
+    PPCI_COMMON_CONFIG Config = &Function->Config;
+    ULONG Flags = 0, Size, Mem = 0, Prefetch = 0, Null = 0;
+    ULONG Header = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors);
+    PCM_RESOURCE_LIST Allocation;
+    DEVPROPTYPE Type;
+    NTSTATUS Status;
+
+    Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(Flags), &Flags, &Size, &Type);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok((Flags & (DN_STARTED | DN_HAS_PROBLEM)) == DN_STARTED, "Empty bridge status %lx\n", Flags);
+    ok_eq_uint(Config->u.type1.SecondaryBus, 2);
+    ok_eq_uint(Config->u.type1.SubordinateBus, 2);
+    ok_eq_uint(Config->u.type1.IOBaseUpper16, 0);
+    ok_eq_uint(Config->u.type1.IOLimitUpper16, 0);
+    Status = IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, 0, NULL, &Size);
+    ok_eq_hex(Status, STATUS_BUFFER_TOO_SMALL);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Size < sizeof(*Allocation))
+        return;
+    Allocation = ExAllocatePoolWithTag(PagedPool, Size, 'rPcK');
+    ok(Allocation != NULL, "No space for allocation\n");
+    if (!Allocation)
+        return;
+    Status = IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, Size, Allocation, &Size);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && Size >= Header && Allocation->Count == 1 &&
+        Allocation->List->PartialResourceList.Count <= (Size - Header) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Allocation->List->PartialResourceList;
+
+        for (ULONG I = 0; I < List->Count; ++I)
+        {
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[I];
+            ULONGLONG Base, End, Length;
+
+            ok(Item->Type != CmResourceTypePort, "Port assignment at %lu\n", I);
+            if (Item->Type == CmResourceTypeNull && (Item->Flags & CM_RESOURCE_PORT_WINDOW_DECODE))
+            {
+                ++Null;
+                ok_eq_uint(Item->Flags, CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE);
+                ok_eq_uint(Item->ShareDisposition, CmResourceShareDeviceExclusive);
+                ok(I + 1 < List->Count && Item[1].Type == CmResourceTypeDevicePrivate &&
+                   Item[1].u.DevicePrivate.Data[0] == 1 && Item[1].u.DevicePrivate.Data[1] == 9, "Missing null window tag\n");
+            }
+            if ((Item->Type != CmResourceTypeMemory && Item->Type != CmResourceTypeMemoryLarge) ||
+                !(Item->Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE))
+                continue;
+            Length = RtlCmDecodeMemIoResource(Item, &Base);
+            End = Base + Length - 1;
+            if (Item->Flags & CM_RESOURCE_MEMORY_PREFETCHABLE)
+            {
+                ++Prefetch;
+                ok_eq_ulonglong(Length, 32ULL << 30);
+                ok_eq_ulonglong(Base, ((ULONGLONG)Config->u.type1.PrefetchBaseUpper32 << 32) | ((Config->u.type1.PrefetchBase & 0xFFF0UL) << 16));
+                ok_eq_ulonglong(End, ((ULONGLONG)Config->u.type1.PrefetchLimitUpper32 << 32) | ((Config->u.type1.PrefetchLimit & 0xFFF0UL) << 16) | 0xFFFFF);
+            }
+            else
+            {
+                ++Mem;
+                ok_eq_ulonglong(Length, 2ULL << 20);
+                ok_eq_ulonglong(Base, (ULONGLONG)Config->u.type1.MemoryBase << 16);
+                ok_eq_ulonglong(End, ((ULONGLONG)Config->u.type1.MemoryLimit << 16) | 0xFFFFF);
+            }
+        }
+    }
+    ok_eq_ulong(Mem, 1UL);
+    ok_eq_ulong(Prefetch, 1UL);
+    ok_eq_ulong(Null, 1UL);
+    ExFreePoolWithTag(Allocation, 'rPcK');
+}
+
+static VOID
+CheckPortWindow(PFUNCTION Function, BOOLEAN Empty)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
     PPCI_COMMON_CONFIG Config = &Function->Config;
     ULONG Mask, Ports = 0;
     NTSTATUS Status;
 
-    if (Function->Bus || (Function->Address != 0xE0000 && Function->Address != 0xF0000) || !ReadWindowMask(&Mask))
+    if (Empty)
+    {
+        CheckEmptyBridge(Function);
+        Mask = 2;
+    }
+    else if (Function->Bus || (Function->Address != 0xE0000 && Function->Address != 0xF0000) || !ReadSetting(L"WindowMask", &Mask))
         return;
 
     /* QEMU fixture bits 0 and 1 allow writes to Command.I/O and the I/O base and limit respectively. */
@@ -180,7 +258,7 @@ CheckPlugInterrupt(PFUNCTION Function, PIO_RESOURCE_REQUIREMENTS_LIST Requiremen
     ULONG Header = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors);
     NTSTATUS Status;
 
-    if (!Requirements || !ReadWindowMask(&Mask))
+    if (!Requirements || !ReadSetting(L"WindowMask", &Mask))
         return;
     Status = IoOpenDeviceRegistryKey(Function->Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &Device);
     ok_eq_hex(Status, STATUS_SUCCESS);
@@ -541,6 +619,10 @@ START_TEST(IoPciRanges)
     FUNCTION Function;
     NTSTATUS Status;
 
+    ULONG EmptyBus = 0;
+    BOOLEAN Found = FALSE;
+
+    ReadSetting(L"EmptyBridgeBus", &EmptyBus);
     CheckTestWindows();
     Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
     ok_eq_hex(Status, STATUS_SUCCESS);
@@ -571,7 +653,12 @@ START_TEST(IoPciRanges)
                     else if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_DEVICE_TYPE)
                         CheckRanges(&Function, &Ranges);
                     else if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_BRIDGE_TYPE)
-                        CheckPortWindow(&Function);
+                    {
+                        BOOLEAN Empty = EmptyBus && Function.Bus == EmptyBus && !Function.Address;
+
+                        CheckPortWindow(&Function, Empty);
+                        Found |= Empty;
+                    }
                     CheckSlot(&Function, &Slots);
                 }
             }
@@ -580,6 +667,7 @@ START_TEST(IoPciRanges)
         ExFreePoolWithTag(Devices, 'gnRP');
     }
     ObDereferenceObject(Driver);
+    ok(!EmptyBus || Found, "Missing empty bridge on bus %lu\n", EmptyBus);
     trace("%lu ranges and %lu slot numbers\n", Ranges, Slots);
     skip(Ranges != 0, "No PCI function has a range\n");
 }

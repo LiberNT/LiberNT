@@ -9,7 +9,7 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
 {
     Scope (\_SB)
     {
-        Name (OLOG, Buffer (680) {})
+        Name (OLOG, Buffer (1020) {})
         Name (OPHS, Zero)
         Method (_INI) { OPHS = One }
         Device (OSCT)
@@ -83,6 +83,11 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
                     If (Arg4 == 7) { CDW3 &= 0x14 CDW1 |= 0x10 }
                     If (Arg4 == 8) { CDW3 &= 0x11 CDW1 |= 0x10 }
                     If (Arg4 == 9) { CDW3 &= 0x05 CDW1 |= 0x10 }
+                    If (Arg4 == 10) { CDW3 &= 0x1D CDW1 |= 0x10 }
+                    If (Arg4 == 11) { CDW3 &= 0x1C CDW1 |= 0x10 }
+                    If (Arg4 == 12) { CDW3 &= 0x19 CDW1 |= 0x10 }
+                    If (Arg4 == 13) { CDW3 &= 0x0D CDW1 |= 0x10 }
+                    If (Arg4 == 14) { CDW3 &= 0x08 CDW1 |= 0x10 }
                     If (Arg4 == 5) { If (CDW3 != (CDW3 & 0x15)) { CDW3 &= 0x15 CDW1 |= 0x10 } }
                 }
             }
@@ -228,6 +233,81 @@ DefinitionBlock ("", "SSDT", 2, "LBRNT0", "OSCTEST", 1)
                 Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xC9, 0xC9, 0, 1) })
             }
             Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 9)) }
+        }
+
+        Device (ORBA)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xCA)
+            Name (_BBN, 0xCA)
+            Method (_INI) { OMRK (10, One) }
+            Method (_CRS)
+            {
+                OMRK (10, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xCA, 0xCA, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 10)) }
+        }
+
+        Device (ORBB)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xCB)
+            Name (_BBN, 0xCB)
+            Method (_INI) { OMRK (11, One) }
+            Method (_CRS)
+            {
+                OMRK (11, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xCB, 0xCB, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 11)) }
+        }
+
+        Device (ORBC)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xCC)
+            Name (_BBN, 0xCC)
+            Method (_INI) { OMRK (12, One) }
+            Method (_CRS)
+            {
+                OMRK (12, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xCC, 0xCC, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 12)) }
+        }
+
+        Device (ORBD)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xCD)
+            Name (_BBN, 0xCD)
+            Method (_INI) { OMRK (13, One) }
+            Method (_CRS)
+            {
+                OMRK (13, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xCD, 0xCD, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 13)) }
+        }
+
+        Device (ORBE)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0xCE)
+            Name (_BBN, 0xCE)
+            Method (_INI) { OMRK (14, One) }
+            Method (_CRS)
+            {
+                OMRK (14, 2)
+                Return (ResourceTemplate () { WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0, 0xCE, 0xCE, 0, 1) })
+            }
+            Method (_OSC, 4, Serialized) { Return (OSAV (Arg0, Arg1, Arg2, Arg3, 14)) }
         }
 
         Device (ORB6)
