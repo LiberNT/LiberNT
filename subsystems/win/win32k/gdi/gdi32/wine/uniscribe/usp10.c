@@ -1346,6 +1346,41 @@ static int skip_control_characters(const WCHAR *text, const enum usp10_script *s
     return index;
 }
 
+/* Windows 11: any other script takes the numbers and signs next to it, a number the signs, a comma the other signs */
+static void merge_neutral_items(enum usp10_script *scripts, const WORD *levels, int count)
+{
+    enum { Space, Punctuation, Punctuation2, Number, Other } kind, own;
+    int step, i;
+
+    for (kind = Other; kind > Space; kind--)
+    {
+        for (step = 1; step >= -1; step -= 2)
+        {
+            int source = -1;
+
+            for (i = step > 0 ? 0 : count - 1; i >= 0 && i < count; i += step)
+            {
+                if (scripts[i] == Script_Control || (source >= 0 && levels[i] != levels[source]))
+                    source = -1;
+                if (scripts[i] == Script_Control)
+                    continue;
+                switch (scripts[i])
+                {
+                    case Script_CR: own = Space; break;
+                    case Script_Punctuation: own = Punctuation; break;
+                    case Script_Punctuation2: own = Punctuation2; break;
+                    case Script_Numeric: own = Number; break;
+                    default: own = Other; break;
+                }
+                if (own < kind && source >= 0 &&
+                    (own != Number || (step > 0 && !script_is_numeric(scripts[source]))))
+                    scripts[i] = scripts[source];
+                else if (own == kind)
+                    source = i;
+            }
+        }
+    }
+}
 #endif
 
 static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
@@ -1626,16 +1661,15 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                             }
                 }
             }
+#ifdef __LIBERNT__
+            if (psControl->fMergeNeutralItems)
+                merge_neutral_items(scripts, levels, cInChars);
+#else
             if (psControl->fMergeNeutralItems)
             {
                 /* Merge the neutrals */
                 for (i = 0; i < cInChars; i++)
                 {
-#ifdef __LIBERNT__
-                    /* A control character is an item of its own: nothing is merged with it */
-                    if (scripts[i] == Script_Control)
-                        continue;
-#endif
                     if (strength[i] == BIDI_NEUTRAL || strength[i] == BIDI_WEAK)
                     {
                         int j;
@@ -1643,10 +1677,6 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
-#ifdef __LIBERNT__
-                            if (scripts[j] == Script_Control)
-                                continue;
-#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1663,10 +1693,6 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
-#ifdef __LIBERNT__
-                            if (scripts[j] == Script_Control)
-                                continue;
-#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1677,6 +1703,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
         }
     }
 
