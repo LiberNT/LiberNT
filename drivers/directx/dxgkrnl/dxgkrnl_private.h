@@ -5517,6 +5517,24 @@ NTAPI
 DxgkFlushDmaBufferForSubmission(
     _In_ PDXGKRNL_DMA_BUFFER DmaBuffer);
 
+/* The two halves of the flush, for a submitter that must not fail once its work is queued. The description covers the
+ * submission range; flushing and releasing it both free it. */
+NTSTATUS
+NTAPI
+DxgkDescribeDmaBufferForFlush(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _Outptr_result_maybenull_ PMDL *OutMdl);
+
+VOID
+NTAPI
+DxgkFlushDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl);
+
+VOID
+NTAPI
+DxgkReleaseDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl);
+
 BOOLEAN
 DxgkMeasureDmaPrivateData(
     _In_opt_ PVOID PrivateData,
