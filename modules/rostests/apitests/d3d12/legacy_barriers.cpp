@@ -20,8 +20,28 @@ static GET_PROC_ADDRESS RealGetProcAddress;
 static PFND3D12DDI_OPENADAPTER RealOpenAdapter;
 static D3D12DDI_ADAPTERFUNCS Real;
 static D3D12DDI_DEVICE_FUNCS_CORE_0109 RealCore;
-static bool OldDriver;
+static PFND3D12DDI_BARRIER_0094 RealBarrier;
+static PFND3D12DDI_RESOURCEBARRIER_0022 RealLegacyBarrier;
+static bool OldDriver, Watching;
+static D3D12DDIARG_BARRIER_0094 Sent[8];
+static UINT SentCount, SentCalls, LegacyCalls;
 static D3D12DDI_BARRIER_LAYOUT Created;
+
+static void APIENTRY RecordBarrier(D3D12DDI_HCOMMANDLIST List, UINT32 Count, CONST D3D12DDIARG_BARRIER_0094 *Barriers)
+{
+    if (Watching)
+    {
+        SentCalls++;
+        for (UINT i = 0; i < Count && SentCount < ARRAYSIZE(Sent); i++) Sent[SentCount++] = Barriers[i];
+    }
+    if (RealBarrier) RealBarrier(List, Count, Barriers);
+}
+
+static void APIENTRY RecordLegacy(D3D12DDI_HCOMMANDLIST List, UINT Count, CONST D3D12DDIARG_RESOURCE_BARRIER_0022 *Barriers)
+{
+    if (Watching) LegacyCalls++;
+    RealLegacyBarrier(List, Count, Barriers);
+}
 
 /* A driver without enhanced barriers finds the initial state in this member */
 static HRESULT APIENTRY
@@ -53,8 +73,17 @@ static HRESULT APIENTRY FillTable(D3D12DDI_HADAPTER Adapter, D3D12DDI_TABLE_TYPE
                               Lists && OldDriver ? FIELD_OFFSET(D3D12DDI_COMMAND_LIST_FUNCS_3D_0108, pfnBarrier) : Size,
                               Number, Runtime);
     if (FAILED(hr)) return hr;
-    if (Type == D3D12DDI_TABLE_TYPE_DEVICE_CORE
-        && Size >= RTL_SIZEOF_THROUGH_FIELD(D3D12DDI_DEVICE_FUNCS_CORE_0109, pfnCreateHeapAndResource))
+    if (Lists)
+    {
+        D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 *Functions = static_cast<D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 *>(Table);
+
+        if (!OldDriver && Functions->pfnBarrier != RecordBarrier) RealBarrier = Functions->pfnBarrier;
+        if (Functions->pfnResourceBarrier != RecordLegacy) RealLegacyBarrier = Functions->pfnResourceBarrier;
+        Functions->pfnBarrier = RecordBarrier;
+        Functions->pfnResourceBarrier = RecordLegacy;
+    }
+    else if (Type == D3D12DDI_TABLE_TYPE_DEVICE_CORE
+             && Size >= RTL_SIZEOF_THROUGH_FIELD(D3D12DDI_DEVICE_FUNCS_CORE_0109, pfnCreateHeapAndResource))
     {
         D3D12DDI_DEVICE_FUNCS_CORE_0109 *Core = static_cast<D3D12DDI_DEVICE_FUNCS_CORE_0109 *>(Table);
 
@@ -178,55 +207,211 @@ static void UnwatchDriver(void)
                 RestoreIat(GetModuleHandleW(Runtimes[i]), Sources[j], "GetProcAddress", Replaced[i][j]);
 }
 
-/* The layout for each state, as Windows 11 sends it */
-static const struct { UINT State, Layout; } States[] =
+/* Sync, access and layout for each state, as Windows 11 sends them */
+static const struct { UINT State, Sync, Access, Layout; } States[] =
 {
-    { 0, 0 },
-    { 0x4, 0x2 },
-    { 0x8, 0x3 },
-    { 0x40, 0x80000002 },
-    { 0x80, 0x80000003 },
-    { 0xC0, 0x1F },
-    { 0x400, 0x80000001 },
-    { 0x800, 0x80000000 },
-    { 0x840, 0x1 },
-    { 0x880, 0x1F },
-    { 0x8C0, 0x1F },
-    { 0x1000, 0xA },
-    { 0x2000, 0x9 },
-    { 0x2040, 0x1F },
-    { 0x2080, 0x13 },
-    { 0x10, 0x4 },
-    { 0x20, 0x5 },
-    { 0x60, 0x1F },
-    { 0xA0, 0x13 },
-    { 0xE0, 0x1F },
-    { 0x2020, 0x13 },
+    { 0, 0x1, 0, 0 },
+    { 0x4, 0x40, 0x8, 0x2 },
+    { 0x8, 0x9000, 0x10, 0x3 },
+    { 0x40, 0x88, 0x80, 0x80000002 },
+    { 0x80, 0x10, 0x80, 0x80000003 },
+    { 0xC0, 0x98, 0x80, 0x1F },
+    { 0x400, 0x200, 0x400, 0x80000001 },
+    { 0x800, 0x200, 0x800, 0x80000000 },
+    { 0x840, 0x288, 0x880, 0x1 },
+    { 0x880, 0x210, 0x880, 0x1F },
+    { 0x8C0, 0x298, 0x880, 0x1F },
+    { 0x1000, 0x400, 0x1000, 0xA },
+    { 0x2000, 0x400, 0x2000, 0x9 },
+    { 0x2040, 0x488, 0x2080, 0x1F },
+    { 0x2080, 0x410, 0x2080, 0x13 },
+    { 0x10, 0x20, 0x20, 0x4 },
+    { 0x20, 0x20, 0x40, 0x5 },
+    { 0x60, 0xA8, 0xC0, 0x1F },
+    { 0xA0, 0x30, 0xC0, 0x13 },
+    { 0xE0, 0xB8, 0xC0, 0x1F },
+    { 0x2020, 0x420, 0x2040, 0x13 },
+};
+static const struct { UINT State, Sync, Access; } BufferStates[] =
+{
+    { 0x1, 0x1000, 0x3 }, { 0x2, 0x4, 0x4 }, { 0x8, 0x180D000, 0x10 }, { 0x40, 0x88, 0x80 }, { 0x100, 0x8, 0x100 },
+    { 0x200, 0x800, 0x200 }, { 0x400, 0x200, 0x400 }, { 0x800, 0x200, 0x800 }, { 0xAC3, 0x1A9C, 0xA87 },
 };
 
 #define DEPTH_ONLY 0x30
 
 static ID3D12Device *Device;
+static ID3D12CommandAllocator *Allocator;
+static ID3D12GraphicsCommandList *List;
 
 static HRESULT CreateResource(UINT Kind, D3D12_RESOURCE_STATES State, ID3D12Resource **Resource)
 {
     D3D12_HEAP_PROPERTIES Heap = { D3D12_HEAP_TYPE_DEFAULT };
     D3D12_RESOURCE_DESC Desc = {};
 
-    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    Desc.Width = 64;
-    Desc.Height = 64;
+    Desc.Dimension = Kind == 3 ? D3D12_RESOURCE_DIMENSION_BUFFER : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Kind == 3 ? 65536 : 64;
+    Desc.Height = Kind == 3 ? 1 : 64;
     Desc.DepthOrArraySize = Kind ? 1 : 2;
     Desc.MipLevels = Kind ? 1 : 3;
-    Desc.Format = Kind == 2 ? DXGI_FORMAT_R24G8_TYPELESS : DXGI_FORMAT_R8G8B8A8_UNORM;
+    Desc.Format = Kind == 3 ? DXGI_FORMAT_UNKNOWN : Kind == 2 ? DXGI_FORMAT_R24G8_TYPELESS : DXGI_FORMAT_R8G8B8A8_UNORM;
     Desc.SampleDesc.Count = 1;
-    Desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    Desc.Layout = Kind == 3 ? D3D12_TEXTURE_LAYOUT_ROW_MAJOR : D3D12_TEXTURE_LAYOUT_UNKNOWN;
     Desc.Flags = Kind == 2 ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     if (Kind < 2) Desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     if (Kind == 1) Desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
     *Resource = NULL;
     return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc, State, NULL, __uuidof(ID3D12Resource),
                                            reinterpret_cast<void **>(Resource));
+}
+
+static void Send(UINT Count, const D3D12_RESOURCE_BARRIER *Barriers, const char *Name)
+{
+    HRESULT hr;
+
+    ZeroMemory(Sent, sizeof(Sent));
+    SentCount = SentCalls = LegacyCalls = 0;
+    Watching = true;
+    List->ResourceBarrier(Count, Barriers);
+    Watching = false;
+    ok(SentCalls == 1, "%s: %u calls with enhanced barriers\n", Name, SentCalls);
+    ok(SentCount == Count, "%s: %u enhanced barriers\n", Name, SentCount);
+    ok(LegacyCalls == 0, "%s: %u calls with resource states\n", Name, LegacyCalls);
+    hr = List->Close();
+    ok(hr == S_OK, "%s: Close returned %#lx\n", Name, hr);
+    hr = List->Reset(Allocator, NULL);
+    ok(hr == S_OK, "%s: Reset returned %#lx\n", Name, hr);
+}
+
+static D3D12_RESOURCE_BARRIER StateBarrier(ID3D12Resource *Resource, UINT Before, UINT After)
+{
+    D3D12_RESOURCE_BARRIER Barrier = {};
+
+    Barrier.Transition.pResource = Resource;
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(Before);
+    Barrier.Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(After);
+    return Barrier;
+}
+
+static void CheckTexture(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barrier, UINT SyncBefore, UINT SyncAfter,
+                         UINT AccessBefore, UINT AccessAfter, UINT LayoutBefore, UINT LayoutAfter, UINT Subresource)
+{
+    const D3D12DDI_TEXTURE_BARRIER_0088 *Texture = &Barrier->TextureBarrier;
+
+    ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_TEXTURE, "%s: type %u\n", Name, Barrier->Type);
+    ok(Texture->SyncBefore == static_cast<int>(SyncBefore), "%s: sync before %#x\n", Name, Texture->SyncBefore);
+    ok(Texture->SyncAfter == static_cast<int>(SyncAfter), "%s: sync after %#x\n", Name, Texture->SyncAfter);
+    ok(Texture->AccessBefore == static_cast<int>(AccessBefore), "%s: access before %#x\n", Name, Texture->AccessBefore);
+    ok(Texture->AccessAfter == static_cast<int>(AccessAfter), "%s: access after %#x\n", Name, Texture->AccessAfter);
+    ok(Texture->LayoutBefore == static_cast<int>(LayoutBefore), "%s: layout before %#x\n", Name, Texture->LayoutBefore);
+    ok(Texture->LayoutAfter == static_cast<int>(LayoutAfter), "%s: layout after %#x\n", Name, Texture->LayoutAfter);
+    ok(Texture->hResource.pDrvPrivate != NULL, "%s: no resource\n", Name);
+    ok(Texture->Subresources.IndexOrFirstMipLevel == Subresource, "%s: subresource %#x\n", Name,
+       Texture->Subresources.IndexOrFirstMipLevel);
+    ok(Texture->Subresources.NumMipLevels == 0, "%s: %u mip levels\n", Name, Texture->Subresources.NumMipLevels);
+    ok(Texture->Flags == 0, "%s: flags %#x\n", Name, Texture->Flags);
+}
+
+static void CheckBuffer(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barrier, UINT SyncBefore, UINT SyncAfter,
+                        UINT AccessBefore, UINT AccessAfter)
+{
+    const D3D12DDI_BUFFER_BARRIER_0088 *Buffer = &Barrier->BufferBarrier;
+
+    ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_BUFFER, "%s: type %u\n", Name, Barrier->Type);
+    ok(Buffer->SyncBefore == static_cast<int>(SyncBefore), "%s: sync before %#x\n", Name, Buffer->SyncBefore);
+    ok(Buffer->SyncAfter == static_cast<int>(SyncAfter), "%s: sync after %#x\n", Name, Buffer->SyncAfter);
+    ok(Buffer->AccessBefore == static_cast<int>(AccessBefore), "%s: access before %#x\n", Name, Buffer->AccessBefore);
+    ok(Buffer->AccessAfter == static_cast<int>(AccessAfter), "%s: access after %#x\n", Name, Buffer->AccessAfter);
+    ok(Buffer->hResource.pDrvPrivate != NULL, "%s: no resource\n", Name);
+}
+
+static void CheckGlobal(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barrier, UINT Sync, UINT Access)
+{
+    const D3D12DDI_GLOBAL_BARRIER_0088 *Global = &Barrier->GlobalBarrier;
+
+    ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_GLOBAL, "%s: type %u\n", Name, Barrier->Type);
+    ok(Global->SyncBefore == static_cast<int>(Sync), "%s: sync before %#x\n", Name, Global->SyncBefore);
+    ok(Global->SyncAfter == static_cast<int>(Sync), "%s: sync after %#x\n", Name, Global->SyncAfter);
+    ok(Global->AccessBefore == static_cast<int>(Access), "%s: access before %#x\n", Name, Global->AccessBefore);
+    ok(Global->AccessAfter == static_cast<int>(Access), "%s: access after %#x\n", Name, Global->AccessAfter);
+}
+
+static void TestTransitions(ID3D12Resource *const *Resources)
+{
+    static const char *const Kinds[] = { "texture", "simultaneous texture", "depth" };
+    char Name[64];
+
+    for (UINT Kind = 0; Kind < 3; Kind++)
+    {
+        for (UINT i = 1; i < ARRAYSIZE(States); i++)
+        {
+            UINT State = States[i].State, Layout = Kind == 1 ? 0 : States[i].Layout;
+            D3D12_RESOURCE_BARRIER Barrier;
+
+            if (Kind == 2 ? State & 0xC : State & DEPTH_ONLY) continue;
+            sprintf(Name, "%s to %#x", Kinds[Kind], State);
+            Barrier = StateBarrier(Resources[Kind], 0, State);
+            Send(1, &Barrier, Name);
+            CheckTexture(Name, &Sent[0], 1, States[i].Sync, 0, States[i].Access, 0, Layout, ~0u);
+            sprintf(Name, "%s from %#x", Kinds[Kind], State);
+            Barrier = StateBarrier(Resources[Kind], State, 0);
+            Send(1, &Barrier, Name);
+            CheckTexture(Name, &Sent[0], States[i].Sync, 1, States[i].Access, 0, Layout, 0, ~0u);
+        }
+    }
+    for (UINT i = 0; i < ARRAYSIZE(BufferStates); i++)
+    {
+        D3D12_RESOURCE_BARRIER Barrier = StateBarrier(Resources[3], 0, BufferStates[i].State);
+
+        sprintf(Name, "buffer to %#x", BufferStates[i].State);
+        Send(1, &Barrier, Name);
+        CheckBuffer(Name, &Sent[0], 1, BufferStates[i].Sync, 0, BufferStates[i].Access);
+    }
+}
+
+static void TestOthers(ID3D12Resource *const *Resources)
+{
+    D3D12_RESOURCE_BARRIER Barrier = StateBarrier(Resources[0], 0x4, 0xC0), Uav = {}, Alias = {}, Group[4];
+
+    Barrier.Transition.Subresource = 4;
+    Send(1, &Barrier, "subresource");
+    CheckTexture("subresource", &Sent[0], 0x40, 0x98, 0x8, 0x80, 0x2, 0x1F, 4);
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+    Send(1, &Barrier, "begin");
+    CheckTexture("begin", &Sent[0], 0x40, 0x80000000, 0x8, 0x80, 0x2, 0x1F, ~0u);
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    Send(1, &Barrier, "end");
+    CheckTexture("end", &Sent[0], 0x80000000, 0x98, 0x8, 0x80, 0x2, 0x1F, ~0u);
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+
+    Uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    for (UINT Kind = 0; Kind < 2; Kind++)
+    {
+        Uav.UAV.pResource = Resources[Kind];
+        Send(1, &Uav, "texture access");
+        CheckTexture("texture access", &Sent[0], 0x9000, 0x9000, 0x10, 0x10, 0x3, 0x3, ~0u);
+    }
+    Uav.UAV.pResource = Resources[3];
+    Send(1, &Uav, "buffer access");
+    CheckBuffer("buffer access", &Sent[0], 0x180D000, 0x180D000, 0xC010, 0xC010);
+    Uav.UAV.pResource = NULL;
+    Send(1, &Uav, "any access");
+    CheckGlobal("any access", &Sent[0], 0x180D000, 0xC010);
+    Alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    Send(1, &Alias, "aliasing");
+    CheckGlobal("aliasing", &Sent[0], 0x1, 0);
+
+    Group[0] = StateBarrier(Resources[0], 0x400, 0x800);
+    Group[1] = Alias;
+    Group[2] = StateBarrier(Resources[3], 0x400, 0x800);
+    Group[3] = Uav;
+    Send(ARRAYSIZE(Group), Group, "group");
+    CheckTexture("group", &Sent[0], 0x200, 0x200, 0x400, 0x800, 0x80000001, 0x80000000, ~0u);
+    CheckGlobal("group", &Sent[1], 0x1, 0);
+    CheckBuffer("group", &Sent[2], 0x200, 0x200, 0x400, 0x800);
+    CheckGlobal("group", &Sent[3], 0x180D000, 0xC010);
 }
 
 static void TestCreation(void)
@@ -255,6 +440,7 @@ START_TEST(legacy_barriers)
     HRESULT (WINAPI *CreateFactory)(REFIID, void **);
     IDXGIFactory4 *Factory = NULL;
     IUnknown *Adapter = NULL;
+    ID3D12Resource *Resources[4] = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS12 Options = {};
     HRESULT hr;
 
@@ -282,7 +468,27 @@ START_TEST(legacy_barriers)
     hr = Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &Options, sizeof(Options));
     ok(hr == S_OK, "CheckFeatureSupport returned %#lx\n", hr);
     ok(Options.EnhancedBarriersSupported, "enhanced barriers are not supported\n");
-    TestCreation();
-    ok(Device->GetDeviceRemovedReason() == S_OK, "the device was removed\n");
+    hr = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator),
+                                        reinterpret_cast<void **>(&Allocator));
+    ok(hr == S_OK, "CreateCommandAllocator returned %#lx\n", hr);
+    if (hr == S_OK)
+        hr = Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator, NULL,
+                                       __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void **>(&List));
+    ok(hr == S_OK, "CreateCommandList returned %#lx\n", hr);
+    for (UINT i = 0; i < ARRAYSIZE(Resources) && hr == S_OK; i++)
+    {
+        hr = CreateResource(i, D3D12_RESOURCE_STATE_COMMON, &Resources[i]);
+        ok(hr == S_OK, "resource %u: %#lx\n", i, hr);
+    }
+    if (hr == S_OK)
+    {
+        TestTransitions(Resources);
+        TestOthers(Resources);
+        TestCreation();
+        ok(Device->GetDeviceRemovedReason() == S_OK, "the device was removed\n");
+    }
+    for (UINT i = 0; i < ARRAYSIZE(Resources); i++) if (Resources[i]) Resources[i]->Release();
+    if (List) List->Release();
+    if (Allocator) Allocator->Release();
     Device->Release();
 }
