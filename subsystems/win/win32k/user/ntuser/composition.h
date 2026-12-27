@@ -114,6 +114,10 @@ typedef struct _WND_REDIRECT
     volatile LONG DxDirectPresents; /* presents left that go into psurf, until GDI draws again */
     LONG      DxDirectLinger;    /* what a drawing over the frame sets DxDirectPresents to */
     PETHREAD  DxDirectWriter;    /* thread whose next drawing is such a present */
+    ULONGLONG DxDirtyBaseId;     /* DxDirty holds what changed after this publication; 0 if unknown */
+    ULONGLONG DxFrameUpdateId;   /* publication the last frame reported; 0 if DxFrameDirty is unknown */
+    DWM_DX_DIRTY DxDirty;
+    DWM_DX_DIRTY DxFrameDirty;   /* what changed after DxFrameUpdateId */
     ULONGLONG GdiIssuedUpdateId;
     ULONGLONG GdiAdmittedUpdateId;
     ULONGLONG GdiPublishedUpdateId;

@@ -7,6 +7,7 @@
 
 #include "material.h"
 #include "backdrop.h"
+#include "framebuttons.h"
 
 static inline BOOL
 DwmGpuDamageIntersects(const RECT *A, const RECT *B)
@@ -55,6 +56,64 @@ DwmGpuDamageUnion(RECT *Damage, const RECT *Bounds)
         Damage->right = max(Damage->right, Bounds->right);
         Damage->bottom = max(Damage->bottom, Bounds->bottom);
     }
+}
+
+static inline void
+DwmGpuMaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
+                     LONG *Left, LONG *Top, LONG *Right, LONG *Bottom)
+{
+    LONG BorderL = max(Window->ResizeBorderLeft, 0L);
+    LONG BorderR = max(Window->ResizeBorderRight, 0L);
+    LONG BorderB = max(Window->ResizeBorderBottom, 0L);
+
+    if ((Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT ||
+         Window->ClientY > ((Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) ? Window->FrameBorderY : 0)) &&
+        ((Window->ChromeFlags & (DWM_CHROME_DWM_FRAME | DWM_CHROME_THEMED)) != 0 ||
+         (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0))
+        BorderL = BorderR = BorderB = 0;
+    *Left = (LONG)Geometry->Left + BorderL;
+    *Top = (LONG)Geometry->Top;
+    *Right = (LONG)(Geometry->Left + Geometry->Width) - BorderR;
+    *Bottom = (LONG)(Geometry->Top + Geometry->Height) - BorderB;
+}
+
+static inline ULONG
+DwmGpuMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
+                DWM_BACKDROP_MASK_KIND Mask, LONG CanvasW, LONG CanvasH, RECT Bands[4])
+{
+    LONG WinL, WinT, WinR, WinB;
+    RECTL LocalInterior;
+    LONGLONG IntL, IntT, IntR, IntB, MidT, MidB;
+    ULONG Count = 0;
+
+    DwmGpuMaterialBounds(Window, Geometry, &WinL, &WinT, &WinR, &WinB);
+    if (WinR <= WinL || WinB <= WinT)
+        return 0;
+    if (Mask == DwmBackdropMaskWindow)
+    {
+        return DwmGpuDamageBounds(&Bands[0], CanvasW, CanvasH, WinL, WinT, WinR, WinB) ? 1u : 0u;
+    }
+
+    DwmFrameInterior(Window, &LocalInterior);
+    IntL = LocalInterior.left + Geometry->Left;
+    IntT = LocalInterior.top + Geometry->Top;
+    IntR = LocalInterior.right + Geometry->Left;
+    IntB = LocalInterior.bottom + Geometry->Top;
+
+    if (IntT > WinT && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, WinT, WinR, IntT))
+        ++Count;
+    if (IntB < WinB && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, IntB, WinR, WinB))
+        ++Count;
+    MidT = max((LONGLONG)WinT, IntT);
+    MidB = min((LONGLONG)WinB, IntB);
+    if (MidB > MidT)
+    {
+        if (IntL > WinL && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, MidT, IntL, MidB))
+            ++Count;
+        if (IntR < WinR && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, IntR, MidT, WinR, MidB))
+            ++Count;
+    }
+    return Count;
 }
 
 static inline BOOL
@@ -122,6 +181,45 @@ DwmGpuServableCapture(const DWM_WIN *Window, const RECTL *BlurRects, ULONG BlurR
     DwmBackdropEvaluatePlan(Window, BlurRadius, &Plan);
     *Filter = Plan.Filter;
     return DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, Width, Height, Capture);
+}
+
+/* Kernel in reduced texels, the two filtered around each strip, one for the bilinear read of the reduction, one to round */
+static inline LONG
+DwmGpuGaussianReach(ULONG Radius)
+{
+    ULONG Scale = DwmGaussianScale(Radius);
+
+    return (LONG)(Scale * ((Radius + Scale - 1) / Scale + 5));
+}
+
+static inline ULONG
+DwmGpuFrameBlurInterests(const DWM_WIN *Window, ULONG BlurRadius, LONG OriginX, LONG OriginY,
+                         LONG Width, LONG Height, RECT Interests[4])
+{
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+    DWM_BACKDROP_PLAN Plan;
+    ULONG Bands, Band, Count = 0;
+    LONG Reach;
+
+    if (Window->AnimFlags != 0 || Window->DCompTargetFlags != 0)
+        return 0;
+    DwmBackdropEvaluatePlan(Window, BlurRadius, &Plan);
+    if (Plan.Policy != DwmBackdropPolicyFullBlur || Plan.Source != DwmBackdropSourceLowerScene ||
+        Plan.Mask != DwmBackdropMaskNonClient || Plan.BlurRadius == 0 ||
+        (Plan.Filter & ~DWM_BACKDROP_FILTER_RADIUS) != 0 ||
+        !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+        return 0;
+    Reach = DwmGpuGaussianReach(Plan.BlurRadius);
+    Bands = DwmGpuMaskBands(Window, &Geometry, Plan.Mask, Width, Height, Interests);
+    for (Band = 0; Band < Bands; ++Band)
+    {
+        const RECT Shown = Interests[Band];
+
+        if (DwmGpuDamageBounds(&Interests[Count], Width, Height, (LONGLONG)Shown.left - Reach, (LONGLONG)Shown.top - Reach,
+                               (LONGLONG)Shown.right + Reach, (LONGLONG)Shown.bottom + Reach))
+            ++Count;
+    }
+    return Count;
 }
 
 static inline const RECTL *

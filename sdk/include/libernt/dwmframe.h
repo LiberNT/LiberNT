@@ -508,6 +508,57 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_MAX_SHAPE_RECTS              4096u
 #define DWM_MAX_NC_EXTEND                4096u
 
+#define DWM_MAX_DX_DIRTY_RECTS 8u
+
+typedef struct _DWM_DX_DIRTY
+{
+    ULONG Count;
+    RECTL Rects[DWM_MAX_DX_DIRTY_RECTS];
+} DWM_DX_DIRTY, *PDWM_DX_DIRTY;
+
+static __inline LONGLONG
+DwmDxDirtyUnionArea(const RECTL *A, const RECTL *B, RECTL *Union)
+{
+    Union->left = A->left < B->left ? A->left : B->left;
+    Union->top = A->top < B->top ? A->top : B->top;
+    Union->right = A->right > B->right ? A->right : B->right;
+    Union->bottom = A->bottom > B->bottom ? A->bottom : B->bottom;
+    return ((LONGLONG)Union->right - Union->left) * ((LONGLONG)Union->bottom - Union->top);
+}
+
+static __inline void
+DwmDxDirtyAdd(PDWM_DX_DIRTY Dirty, const RECTL *Rect)
+{
+    RECTL Added = *Rect, Union;
+
+    for (;;)
+    {
+        LONGLONG Area = DwmDxDirtyUnionArea(&Added, &Added, &Union), Least = 0;
+        ULONG Index, Best = 0;
+
+        for (Index = 0; Index < Dirty->Count; ++Index)
+        {
+            RECTL Other;
+            LONGLONG Waste = DwmDxDirtyUnionArea(&Added, &Dirty->Rects[Index], &Other) - Area -
+                             DwmDxDirtyUnionArea(&Dirty->Rects[Index], &Dirty->Rects[Index], &Union);
+
+            if (Index == 0 || Waste < Least)
+            {
+                Least = Waste;
+                Best = Index;
+            }
+        }
+        if (Dirty->Count == 0 || (Least > 0 && Dirty->Count < DWM_MAX_DX_DIRTY_RECTS))
+        {
+            Dirty->Rects[Dirty->Count++] = Added;
+            return;
+        }
+        (void)DwmDxDirtyUnionArea(&Added, &Dirty->Rects[Best], &Union);
+        Added = Union;
+        Dirty->Rects[Best] = Dirty->Rects[--Dirty->Count];
+    }
+}
+
 typedef struct _DWM_WIN
 {
     LONG  x, y;          /* window top-left in screen coords    */
@@ -599,6 +650,9 @@ typedef struct _DWM_WIN
     LONG  CaptionHeight;   /* top frame + caption bar height in physical px (excludes menu bar) */
     LONG  FrameBorderX;    /* outer left/right frame border thickness in physical px */
     LONG  FrameBorderY;    /* outer top/bottom frame border thickness in physical px */
+    /* DxDirty is what changed in the client layer after DxPreviousUpdateId; 0 there means all of it */
+    ULONGLONG DxPreviousUpdateId;
+    DWM_DX_DIRTY DxDirty;
 } DWM_WIN, *PDWM_WIN;
 
 #define DWM_MAX_CLOSED_WINDOWS 4u
@@ -784,9 +838,10 @@ DwmDxColorSpaceSupported(ULONG Format, ULONG ColorSpace)
  * reset ReadyEvent remains clear until DWM has finished copying that texture;
  * neither replacement nor UNREGISTER may retire an unconsumed publication.
  * The producer must finish GPU writes before PUBLISH and keep its resource
- * alive and unchanged until consumption. PUBLISH currently requires the
- * complete client rectangle; partial client publications need a damage
- * history contract that this frame format does not carry.
+ * alive and unchanged until consumption. UpdateRect is the complete client
+ * rectangle. A producer that knows which pixels differ from its previous
+ * publication passes them in Dirty, and that publication's id in UpdateId;
+ * without either, or when another publication came between, all of them do.
  *
  * A RETAINED publication comes from a producer that owns other buffers. The
  * compositor samples it directly and owns it from the GETFRAME that reports
@@ -821,6 +876,7 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
     ULONG SourceHeight;
     ULONG Rotation;   /* DXGI_MODE_ROTATION */
     ULONG ColorSpace; /* DXGI_COLOR_SPACE_TYPE */
+    DWM_DX_DIRTY Dirty; /* PUBLISH: in pixels of the shared texture */
 } DWM_DX_SURFACE_EXCHANGE, *PDWM_DX_SURFACE_EXCHANGE;
 
 #define DWM_DCOMP_OP_WAIT_CHANNEL     1u
