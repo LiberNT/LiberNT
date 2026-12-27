@@ -1165,7 +1165,12 @@ struct _RTF_Info {
     DWORD    dwMaxCPOutputCount;
     char     *cpOutputBuffer;
 
+#ifdef __LIBERNT__
+    RTFState        *stack;
+    int              stackSize;
+#else
     RTFState         stack[maxStack];
+#endif
     int              stackTop;
     BOOL             styleChanged;
 
