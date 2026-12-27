@@ -38,6 +38,7 @@ host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c)
 host_c_test(NAME dxgkrnl.queue_packet_cap SOURCE t_queue_packet_cap.c COMPONENT dxgmms2)
+host_c_test(NAME dxgkrnl.paging_waiting_work SOURCE t_paging_waiting_work.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.resource_search SOURCE t_resource_search.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_tables SOURCE t_page_tables.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_sizes SOURCE t_page_sizes.c COMPONENT dxgkrnl
