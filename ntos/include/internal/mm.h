@@ -535,6 +535,13 @@ MmCreateProcessAddressSpace(
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
 
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
+
 NTSTATUS
 NTAPI
 MmCreateTeb(

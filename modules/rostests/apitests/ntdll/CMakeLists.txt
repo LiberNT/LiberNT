@@ -352,6 +352,7 @@ list(APPEND SOURCE
     SatisfiedWait.c
     ScanfSecure.c
     SharedUserData.c
+    UserAddressLayout.c
     WorkingSetWatch.c
     WorkingSetWatchRecords.c
     StackOverflow.c
