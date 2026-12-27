@@ -11,6 +11,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mferror.h>
+#include "RecorderStream.h"
 
 STDAPI RtwqStartup(void);
 STDAPI RtwqShutdown(void);
@@ -22,195 +23,8 @@ typedef HRESULT (WINAPI *PFN_CREATE_MP4_SINK)(IMFByteStream *, IMFMediaType *, I
 static const CLSID ClsidAvi = { 0x7afa253e, 0xf823, 0x42f6, { 0xa5, 0xd9, 0x71, 0x4b, 0xde, 0x46, 0x74, 0x12 } };
 static const CLSID ClsidWav = { 0x42c9b9f5, 0x16fc, 0x47ef, { 0xaf, 0x22, 0xda, 0x05, 0xf7, 0xc8, 0x42, 0xe3 } };
 
-typedef struct
-{
-    IMFByteStream IMFByteStream_iface;
-    CRITICAL_SECTION Lock;
-    LONG References;
-    LONG Closes;
-    LONG Moves;
-    DWORD Capabilities;
-    ULONG Length;
-    ULONG Position;
-    BYTE Data[0x60000];
-} RECORDER;
-
 static HANDLE Completed;
 static IMFAsyncResult *Result;
-
-static RECORDER *FromStream(IMFByteStream *This)
-{
-    return CONTAINING_RECORD(This, RECORDER, IMFByteStream_iface);
-}
-
-static HRESULT WINAPI StreamQueryInterface(IMFByteStream *This, REFIID Iid, void **Object)
-{
-    *Object = NULL;
-    if (!IsEqualIID(Iid, &IID_IUnknown) && !IsEqualIID(Iid, &IID_IMFByteStream))
-        return E_NOINTERFACE;
-    *Object = This;
-    IMFByteStream_AddRef(This);
-    return S_OK;
-}
-
-static ULONG WINAPI StreamAddRef(IMFByteStream *This)
-{
-    return InterlockedIncrement(&FromStream(This)->References);
-}
-
-static ULONG WINAPI StreamRelease(IMFByteStream *This)
-{
-    return InterlockedDecrement(&FromStream(This)->References);
-}
-
-static HRESULT WINAPI StreamGetCapabilities(IMFByteStream *This, DWORD *Capabilities)
-{
-    *Capabilities = FromStream(This)->Capabilities;
-    return S_OK;
-}
-
-static HRESULT WINAPI StreamGetLength(IMFByteStream *This, QWORD *Length)
-{
-    *Length = FromStream(This)->Length;
-    return S_OK;
-}
-
-static HRESULT WINAPI StreamSetLength(IMFByteStream *This, QWORD Length)
-{
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI StreamGetCurrentPosition(IMFByteStream *This, QWORD *Position)
-{
-    *Position = FromStream(This)->Position;
-    return S_OK;
-}
-
-static HRESULT Move(RECORDER *Recorder, QWORD Position)
-{
-    HRESULT hr = S_OK;
-
-    EnterCriticalSection(&Recorder->Lock);
-    if (Position != Recorder->Position)
-    {
-        Recorder->Moves++;
-        if (Recorder->Capabilities & MFBYTESTREAM_IS_SEEKABLE)
-            Recorder->Position = (ULONG)min(Position, Recorder->Length);
-        else
-            hr = MF_E_BYTESTREAM_NOT_SEEKABLE;
-    }
-    LeaveCriticalSection(&Recorder->Lock);
-    return hr;
-}
-
-static HRESULT WINAPI StreamSetCurrentPosition(IMFByteStream *This, QWORD Position)
-{
-    return Move(FromStream(This), Position);
-}
-
-static HRESULT WINAPI StreamIsEndOfStream(IMFByteStream *This, BOOL *End)
-{
-    *End = FromStream(This)->Position >= FromStream(This)->Length;
-    return S_OK;
-}
-
-static HRESULT WINAPI StreamRead(IMFByteStream *This, BYTE *Buffer, ULONG Size, ULONG *Count)
-{
-    RECORDER *Recorder = FromStream(This);
-
-    EnterCriticalSection(&Recorder->Lock);
-    *Count = min(Size, Recorder->Length - Recorder->Position);
-    memcpy(Buffer, Recorder->Data + Recorder->Position, *Count);
-    Recorder->Position += *Count;
-    LeaveCriticalSection(&Recorder->Lock);
-    return S_OK;
-}
-
-static HRESULT Complete(HRESULT Status, ULONG Count, IMFAsyncCallback *AsyncCallback, IUnknown *State)
-{
-    IMFAsyncResult *AsyncResult;
-    HRESULT hr = MFCreateAsyncResult(NULL, AsyncCallback, State, &AsyncResult);
-
-    if (FAILED(hr))
-        return hr;
-    IMFAsyncResult_SetStatus(AsyncResult, Status);
-    ((MFASYNCRESULT *)AsyncResult)->dwBytesTransferred = Count;
-    hr = MFInvokeCallback(AsyncResult);
-    IMFAsyncResult_Release(AsyncResult);
-    return hr;
-}
-
-static HRESULT WINAPI StreamBeginRead(IMFByteStream *This, BYTE *Buffer, ULONG Size, IMFAsyncCallback *AsyncCallback,
-                                      IUnknown *State)
-{
-    ULONG Count;
-    HRESULT hr = IMFByteStream_Read(This, Buffer, Size, &Count);
-
-    return Complete(hr, Count, AsyncCallback, State);
-}
-
-static HRESULT WINAPI StreamEnd(IMFByteStream *This, IMFAsyncResult *AsyncResult, ULONG *Count)
-{
-    *Count = ((MFASYNCRESULT *)AsyncResult)->dwBytesTransferred;
-    return IMFAsyncResult_GetStatus(AsyncResult);
-}
-
-static HRESULT WINAPI StreamWrite(IMFByteStream *This, const BYTE *Buffer, ULONG Size, ULONG *Count)
-{
-    RECORDER *Recorder = FromStream(This);
-    HRESULT hr = S_OK;
-
-    EnterCriticalSection(&Recorder->Lock);
-    *Count = 0;
-    if (Size > sizeof(Recorder->Data) - Recorder->Position)
-        hr = E_OUTOFMEMORY;
-    else
-    {
-        memcpy(Recorder->Data + Recorder->Position, Buffer, Size);
-        Recorder->Position += Size;
-        Recorder->Length = max(Recorder->Length, Recorder->Position);
-        *Count = Size;
-    }
-    LeaveCriticalSection(&Recorder->Lock);
-    return hr;
-}
-
-static HRESULT WINAPI StreamBeginWrite(IMFByteStream *This, const BYTE *Buffer, ULONG Size,
-                                       IMFAsyncCallback *AsyncCallback, IUnknown *State)
-{
-    ULONG Count;
-    HRESULT hr = IMFByteStream_Write(This, Buffer, Size, &Count);
-
-    return Complete(hr, Count, AsyncCallback, State);
-}
-
-static HRESULT WINAPI StreamSeek(IMFByteStream *This, MFBYTESTREAM_SEEK_ORIGIN Origin, LONGLONG Offset, DWORD Flags,
-                                 QWORD *Position)
-{
-    HRESULT hr = Move(FromStream(This), (Origin == msoCurrent ? FromStream(This)->Position : 0) + Offset);
-
-    if (Position)
-        *Position = FromStream(This)->Position;
-    return hr;
-}
-
-static HRESULT WINAPI StreamFlush(IMFByteStream *This)
-{
-    return S_OK;
-}
-
-static HRESULT WINAPI StreamClose(IMFByteStream *This)
-{
-    InterlockedIncrement(&FromStream(This)->Closes);
-    return S_OK;
-}
-
-static const IMFByteStreamVtbl StreamVtbl =
-{
-    StreamQueryInterface, StreamAddRef, StreamRelease, StreamGetCapabilities, StreamGetLength, StreamSetLength,
-    StreamGetCurrentPosition, StreamSetCurrentPosition, StreamIsEndOfStream, StreamRead, StreamBeginRead, StreamEnd,
-    StreamWrite, StreamBeginWrite, StreamEnd, StreamSeek, StreamFlush, StreamClose
-};
 
 static HRESULT WINAPI CallbackQueryInterface(IMFAsyncCallback *This, REFIID Iid, void **Object)
 {
@@ -249,43 +63,6 @@ static const IMFAsyncCallbackVtbl CallbackVtbl =
     CallbackQueryInterface, CallbackAddRef, CallbackRelease, CallbackGetParameters, CallbackInvoke
 };
 static IMFAsyncCallback Callback = { &CallbackVtbl };
-
-static void Put(RECORDER *Recorder, const void *Data, ULONG Size)
-{
-    memcpy(Recorder->Data + Recorder->Length, Data, Size);
-    Recorder->Length += Size;
-}
-
-static void PutChunk(RECORDER *Recorder, const char *Name, const void *Data, ULONG Size)
-{
-    Put(Recorder, Name, 4);
-    Put(Recorder, &Size, sizeof(Size));
-    Put(Recorder, Data, Size);
-}
-
-static ULONG OpenList(RECORDER *Recorder, const char *List, const char *Type)
-{
-    ULONG Start = Recorder->Length;
-
-    PutChunk(Recorder, List, Type, 4);
-    return Start;
-}
-
-static void CloseList(RECORDER *Recorder, ULONG Start)
-{
-    ULONG Size = Recorder->Length - Start - 8;
-
-    memcpy(Recorder->Data + Start + 4, &Size, sizeof(Size));
-}
-
-static void InitRecorder(RECORDER *Recorder, DWORD Capabilities)
-{
-    memset(Recorder, 0, sizeof(*Recorder));
-    Recorder->IMFByteStream_iface.lpVtbl = &StreamVtbl;
-    Recorder->References = 1;
-    Recorder->Capabilities = Capabilities;
-    InitializeCriticalSection(&Recorder->Lock);
-}
 
 static void FillSource(RECORDER *Recorder, BOOL Avi)
 {
@@ -531,6 +308,176 @@ static void TestClosedFile(HMODULE Module, BOOL Avi)
     winetest_pop_context();
 }
 
+static void TestGarbage(HMODULE Module, BOOL Avi)
+{
+    IMFMediaSource *Source;
+    RECORDER *Recorder;
+    HRESULT hr;
+
+    winetest_push_context("garbage, avi %d", Avi);
+    Recorder = malloc(sizeof(*Recorder));
+    InitRecorder(Recorder, MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_SEEKABLE);
+    Recorder->Length = 0x1000;
+    hr = CreateSource(Module, Avi ? &ClsidAvi : &ClsidWav, &Recorder->IMFByteStream_iface, &Source);
+    trace("hr %#lx, closes %ld\n", hr, Recorder->Closes);
+    ok_hr(hr, MF_E_INVALID_FILE_FORMAT);
+    winetest_pop_context();
+}
+
+static void TestVideoFormat(HMODULE Module, DWORD Compression, WORD Bits, LONG Height, const GUID *Subtype,
+                            LONG ExpectedStride)
+{
+    IMFPresentationDescriptor *Presentation;
+    IMFMediaTypeHandler *Handler;
+    IMFStreamDescriptor *Stream;
+    IMFMediaSource *Source;
+    IMFMediaType *Type;
+    RECORDER *Recorder;
+    UINT32 Stride = 0, Size = 0, Fixed = 0, Independent = 0, UserData = 0;
+    UINT64 Frame = 0;
+    GUID Actual;
+    HRESULT hr;
+    BOOL Selected;
+
+    winetest_push_context("compression %#lx, %u bits, height %ld", Compression, Bits, Height);
+    Recorder = malloc(sizeof(*Recorder));
+    InitRecorder(Recorder, MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_SEEKABLE);
+    FillVideo(Recorder, Compression, Bits, Height);
+    hr = CreateSource(Module, &ClsidAvi, &Recorder->IMFByteStream_iface, &Source);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        winetest_pop_context();
+        return;
+    }
+    ok_hr(IMFMediaSource_CreatePresentationDescriptor(Source, &Presentation), S_OK);
+    ok_hr(IMFPresentationDescriptor_GetStreamDescriptorByIndex(Presentation, 0, &Selected, &Stream), S_OK);
+    ok_hr(IMFStreamDescriptor_GetMediaTypeHandler(Stream, &Handler), S_OK);
+    ok_hr(IMFMediaTypeHandler_GetCurrentMediaType(Handler, &Type), S_OK);
+    ok_hr(IMFMediaType_GetGUID(Type, &MF_MT_SUBTYPE, &Actual), S_OK);
+    IMFMediaType_GetUINT32(Type, &MF_MT_DEFAULT_STRIDE, &Stride);
+    IMFMediaType_GetUINT32(Type, &MF_MT_SAMPLE_SIZE, &Size);
+    IMFMediaType_GetUINT32(Type, &MF_MT_FIXED_SIZE_SAMPLES, &Fixed);
+    IMFMediaType_GetUINT32(Type, &MF_MT_ALL_SAMPLES_INDEPENDENT, &Independent);
+    IMFMediaType_GetUINT64(Type, &MF_MT_FRAME_SIZE, &Frame);
+    ok(IsEqualGUID(&Actual, Subtype), "Unexpected subtype %s\n", wine_dbgstr_guid(&Actual));
+    ok_long((LONG)Stride, ExpectedStride);
+    ok_long(Size, 64 * 64 * Bits / 8);
+    ok_long(Fixed, TRUE);
+    ok_long(Independent, TRUE);
+    ok(Frame == ((UINT64)64 << 32 | 64), "Unexpected frame size %#I64x\n", Frame);
+    ok_hr(IMFMediaType_GetBlobSize(Type, &MF_MT_USER_DATA, &UserData), MF_E_ATTRIBUTENOTFOUND);
+    IMFMediaType_Release(Type);
+    IMFMediaTypeHandler_Release(Handler);
+    IMFStreamDescriptor_Release(Stream);
+    IMFPresentationDescriptor_Release(Presentation);
+    IMFMediaSource_Shutdown(Source);
+    IMFMediaSource_Release(Source);
+    winetest_pop_context();
+}
+
+static HRESULT Resolve(IMFSourceResolver *Resolver, IMFByteStream *Stream, const WCHAR *Url, DWORD Flags, BOOL Async)
+{
+    MF_OBJECT_TYPE Type = MF_OBJECT_BYTESTREAM;
+    IUnknown *Object = NULL;
+    HRESULT hr, Status;
+
+    if (Async)
+    {
+        hr = IMFSourceResolver_BeginCreateObjectFromByteStream(Resolver, Stream, Url, Flags, NULL, NULL, &Callback,
+                                                               NULL);
+        if (SUCCEEDED(hr))
+        {
+            WaitForSingleObject(Completed, INFINITE);
+            Status = IMFAsyncResult_GetStatus(Result);
+            hr = IMFSourceResolver_EndCreateObjectFromByteStream(Resolver, Result, &Type, &Object);
+            ok_hr(Status, hr);
+            IMFAsyncResult_Release(Result);
+        }
+    }
+    else
+        hr = IMFSourceResolver_CreateObjectFromByteStream(Resolver, Stream, Url, Flags, NULL, &Type, &Object);
+
+    ok(SUCCEEDED(hr) == (Object != NULL), "hr %#lx, object %p\n", hr, Object);
+    if (Object)
+    {
+        ok_int(Type, MF_OBJECT_MEDIASOURCE);
+        IMFMediaSource_Shutdown((IMFMediaSource *)Object);
+        IUnknown_Release(Object);
+    }
+    return hr;
+}
+
+static void TestResolver(BOOL Async)
+{
+    IMFSourceResolver *Resolver;
+    IMFByteStream *Stream;
+    RECORDER *Recorder, *Garbage;
+    ULONG Count, Case;
+    HRESULT hr;
+
+    winetest_push_context("resolver, async %d", Async);
+    hr = MFCreateSourceResolver(&Resolver);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        winetest_pop_context();
+        return;
+    }
+
+    for (Case = 0; Case < 3; Case++)
+    {
+        winetest_push_context("case %lu", Case);
+        Recorder = malloc(sizeof(*Recorder));
+        InitRecorder(Recorder, MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_SEEKABLE);
+        if (Case == 2)
+            FillSource(Recorder, FALSE);
+        else
+            Recorder->Length = 0x1000;
+        hr = Resolve(Resolver, &Recorder->IMFByteStream_iface, L"stream.wav", MF_RESOLUTION_MEDIASOURCE |
+                     (Case ? MF_RESOLUTION_KEEP_BYTE_STREAM_ALIVE_ON_FAIL : 0), Async);
+        trace("hr %#lx, closes %ld\n", hr, Recorder->Closes);
+        ok_hr(hr, Case == 2 ? S_OK : MF_E_UNSUPPORTED_BYTESTREAM_TYPE);
+        ok_long(Recorder->Closes, 1);
+        winetest_pop_context();
+    }
+
+    Garbage = calloc(1, sizeof(*Garbage));
+    for (Case = 0; Case < 8; Case++)
+    {
+        RECORDER *Stream = Case & 2 ? Garbage : Recorder;
+
+        winetest_push_context("seekable %d, garbage %d, closed %d", !(Case & 1), !!(Case & 2), !!(Case & 4));
+        if (Case & 2)
+        {
+            InitRecorder(Garbage, 0);
+            Garbage->Length = 0x1000;
+        }
+        Stream->Closes = Stream->Moves = Stream->Position = 0;
+        Stream->FailClosed = TRUE;
+        Stream->Capabilities = MFBYTESTREAM_IS_READABLE | (Case & 1 ? 0 : MFBYTESTREAM_IS_SEEKABLE);
+        if (Case & 4)
+            IMFByteStream_Close(&Stream->IMFByteStream_iface);
+        hr = Resolve(Resolver, &Stream->IMFByteStream_iface, L"stream.wav", MF_RESOLUTION_MEDIASOURCE, Async);
+        trace("hr %#lx, closes %ld, moves %ld\n", hr, Stream->Closes, Stream->Moves);
+        if (!(Case & 1))
+            ok_hr(hr, Case & 4 ? MF_E_INVALIDREQUEST : Case & 2 ? MF_E_UNSUPPORTED_BYTESTREAM_TYPE : S_OK);
+        else if (Case & 4)
+            ok(FAILED(hr), "hr %#lx\n", hr);
+        winetest_pop_context();
+    }
+
+    ok_hr(MFCreateTempFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &Stream), S_OK);
+    ok_hr(IMFByteStream_Write(Stream, Recorder->Data, Recorder->Length, &Count), S_OK);
+    ok_hr(IMFByteStream_SetCurrentPosition(Stream, 0), S_OK);
+    ok_hr(Resolve(Resolver, Stream, L"stream.wav", MF_RESOLUTION_MEDIASOURCE, Async), S_OK);
+    hr = Resolve(Resolver, Stream, L"stream.wav", MF_RESOLUTION_MEDIASOURCE, Async);
+    ok(hr == MF_E_BYTESTREAM_NOT_SEEKABLE || hr == MF_E_INVALIDREQUEST, "hr %#lx\n", hr);
+    IMFByteStream_Release(Stream);
+    IMFSourceResolver_Release(Resolver);
+    winetest_pop_context();
+}
+
 static void TestSink(BOOL Mp4, IMFMediaType *Type, void *Create, BOOL Finalize)
 {
     IMFFinalizableMediaSink *Finalizable;
@@ -635,6 +582,16 @@ START_TEST(StreamOwnership)
             TestSource(Module, Case & 1, !(Case & 2));
         TestClosedFile(Module, FALSE);
         TestClosedFile(Module, TRUE);
+        TestGarbage(Module, FALSE);
+        TestGarbage(Module, TRUE);
+        TestVideoFormat(Module, BI_RGB, 32, 64, &MFVideoFormat_RGB32, -256);
+        TestVideoFormat(Module, BI_RGB, 32, -64, &MFVideoFormat_RGB32, 256);
+        TestVideoFormat(Module, BI_RGB, 24, 64, &MFVideoFormat_RGB24, -192);
+        TestVideoFormat(Module, BI_RGB, 16, 64, &MFVideoFormat_RGB555, -128);
+        TestVideoFormat(Module, MAKEFOURCC('Y', 'U', 'Y', '2'), 16, 64, &MFVideoFormat_YUY2, 128);
+        TestVideoFormat(Module, MAKEFOURCC('I', '4', '2', '0'), 12, 64, &MFVideoFormat_I420, 64);
+        TestResolver(FALSE);
+        TestResolver(TRUE);
     }
     ok_hr(RtwqShutdown(), S_OK);
     CoUninitialize();

@@ -6030,6 +6030,10 @@ static HRESULT resolver_handler_end_create(struct source_resolver *resolver, enu
         case OBJECT_FROM_BYTESTREAM:
             queued_result->hr = IMFByteStreamHandler_EndCreateObject(handler.stream_handler, (IMFAsyncResult *)result,
                     &queued_result->obj_type, &queued_result->object);
+#ifdef __LIBERNT__
+            if (queued_result->hr == MF_E_INVALID_FILE_FORMAT)
+                queued_result->hr = MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+#endif
             break;
         case OBJECT_FROM_URL:
             queued_result->hr = IMFSchemeHandler_EndCreateObject(handler.scheme_handler, (IMFAsyncResult *)result,
@@ -6041,6 +6045,24 @@ static HRESULT resolver_handler_end_create(struct source_resolver *resolver, enu
 
     IUnknown_Release(handler.handler);
 
+#ifdef __LIBERNT__
+    if (!data->hEvent)
+    {
+        IUnknown *caller_state = IRtwqAsyncResult_GetStateNoAddRef(inner_result);
+        HRESULT hr = RtwqCreateAsyncResult(queued_result->object, data->pCallback, caller_state, &queued_result->inner_result);
+
+        if (FAILED(hr))
+        {
+            if (queued_result->object)
+                IUnknown_Release(queued_result->object);
+            free(queued_result);
+            return hr;
+        }
+        IRtwqAsyncResult_SetStatus(queued_result->inner_result, queued_result->hr);
+        result = queued_result->inner_result;
+        IRtwqAsyncResult_AddRef(result);
+    }
+#endif
     if (data->hEvent)
     {
         queued_result->inner_result = inner_result;
@@ -6054,6 +6076,13 @@ static HRESULT resolver_handler_end_create(struct source_resolver *resolver, enu
 
     if (data->hEvent)
         SetEvent(data->hEvent);
+#ifdef __LIBERNT__
+    else
+    {
+        RtwqInvokeCallback(result);
+        IRtwqAsyncResult_Release(result);
+    }
+#else
     else
     {
         IUnknown *caller_state = IRtwqAsyncResult_GetStateNoAddRef(inner_result);
@@ -6065,6 +6094,7 @@ static HRESULT resolver_handler_end_create(struct source_resolver *resolver, enu
             IRtwqAsyncResult_Release(caller_result);
         }
     }
+#endif
 
     return S_OK;
 }
@@ -6631,17 +6661,25 @@ static HRESULT resolver_end_create_object(struct source_resolver *resolver, enum
         IRtwqAsyncResult *result, MF_OBJECT_TYPE *obj_type, IUnknown **out)
 {
     struct resolver_queued_result *queued_result = NULL, *iter;
+#ifdef __LIBERNT__
+    HRESULT hr;
+#else
     IUnknown *object;
     HRESULT hr;
 
     if (FAILED(hr = IRtwqAsyncResult_GetObject(result, &object)))
         return hr;
+#endif
 
     EnterCriticalSection(&resolver->cs);
 
     LIST_FOR_EACH_ENTRY(iter, &resolver->pending, struct resolver_queued_result, entry)
     {
+#ifdef __LIBERNT__
+        if (iter->inner_result == result && iter->origin == origin)
+#else
         if (iter->inner_result == result || (iter->object == object && iter->origin == origin))
+#endif
         {
             list_remove(&iter->entry);
             queued_result = iter;
@@ -6651,7 +6689,9 @@ static HRESULT resolver_end_create_object(struct source_resolver *resolver, enum
 
     LeaveCriticalSection(&resolver->cs);
 
+#ifndef __LIBERNT__
     IUnknown_Release(object);
+#endif
 
     if (queued_result)
     {
@@ -6714,6 +6754,10 @@ static ULONG WINAPI source_resolver_Release(IMFSourceResolver *iface)
         {
             if (result->object)
                 IUnknown_Release(result->object);
+#ifdef __LIBERNT__
+            if (result->inner_result)
+                IRtwqAsyncResult_Release(result->inner_result);
+#endif
             list_remove(&result->entry);
             free(result);
         }
