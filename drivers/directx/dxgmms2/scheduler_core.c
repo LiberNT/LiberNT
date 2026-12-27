@@ -60,6 +60,7 @@ Dxgmms2SchedCoreInitialize(
         Dxgmms2SchedCoreInitializeEngine(&Core->Engines[Index]);
     InitializeListHead(&Core->RetirementList);
     InitializeListHead(&Core->FreeList);
+    Core->MaxDispatched = DXGMMS2_SCHED_MAX_DISPATCHED;
     Core->NextDispatchSequence = 0;
     Core->AdmissionOpen = FALSE;
     Core->Started = FALSE;
@@ -74,6 +75,7 @@ Dxgmms2SchedCoreStart(
         return STATUS_INVALID_PARAMETER;
     if (Core->Started)
         return STATUS_INVALID_DEVICE_STATE;
+    ASSERT(Core->MaxDispatched != 0);
     Core->NextDispatchSequence = 0;
     Core->EngineCount = EngineCount;
     Core->Started = TRUE;
@@ -237,6 +239,7 @@ Dxgmms2SchedCoreAdmit(
 
 static PDXGMMS2_SCHED_PACKET
 Dxgmms2SchedCoreNextReady(
+    _In_ PDXGMMS2_SCHED_CORE Core,
     _In_ PDXGMMS2_SCHED_ENGINE Engine,
     _Out_ PLIST_ENTRY *First)
 {
@@ -259,7 +262,7 @@ Dxgmms2SchedCoreNextReady(
                 return Best;
             /* A rejected packet holds no slot in the hardware queue. */
             if (NT_SUCCESS(Packet->DeferredStatus) &&
-                ++Dispatched >= DXGMMS2_SCHED_MAX_DISPATCHED)
+                ++Dispatched >= Core->MaxDispatched)
                 return NULL;
             continue;
         }
@@ -339,7 +342,7 @@ Dxgmms2SchedCoreClaim(
 
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
 
@@ -758,7 +761,7 @@ Dxgmms2SchedCorePeekNext(
     *OutPacketCookie = 0;
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
     *OutPacketCookie = Packet->PacketCookie;

@@ -37,6 +37,7 @@ host_c_test(NAME dxgkrnl.desktop_settings SOURCE t_desktop_settings.c COMPONENT 
 host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms2
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c)
+host_c_test(NAME dxgkrnl.queue_packet_cap SOURCE t_queue_packet_cap.c COMPONENT dxgmms2)
 host_c_test(NAME dxgkrnl.resource_search SOURCE t_resource_search.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_tables SOURCE t_page_tables.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_sizes SOURCE t_page_sizes.c COMPONENT dxgkrnl
