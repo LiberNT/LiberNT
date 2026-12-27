@@ -330,6 +330,28 @@ START_TEST(ExHardErrorInteractive)
     TestHardError(TRUE, TRUE, TRUE, TRUE);
 }
 
+static
+VOID
+RunThread(
+    _In_opt_ HANDLE Process,
+    _In_ PKSTART_ROUTINE Routine,
+    _In_ PVOID Context)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Handle, SYNCHRONIZE, &ObjectAttributes, Process, NULL, Routine, Context);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = ZwWaitForSingleObject(Handle, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ObCloseHandle(Handle, KernelMode);
+}
+
 typedef struct _MODE_CASE
 {
     BOOLEAN Override;
@@ -397,21 +419,9 @@ RaiseWithTeb(
     _In_ PVOID Teb)
 {
     TEB_CASE Case = { Teb, NoResponse };
-    PKTHREAD Thread;
-    HANDLE Handle;
-    NTSTATUS Status;
 
     /* A thread that never returns to user mode, in this process */
-    Status = PsCreateSystemThread(&Handle, SYNCHRONIZE, NULL, NtCurrentProcess(), NULL, RaiseWithTebThread, &Case);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
-        return NoResponse;
-
-    Status = ObReferenceObjectByHandle(Handle, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&Thread, NULL);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ObCloseHandle(Handle, KernelMode);
-    if (NT_SUCCESS(Status))
-        KmtFinishThread(Thread, NULL);
+    RunThread(NtCurrentProcess(), RaiseWithTebThread, &Case);
     return Case.Response;
 }
 
@@ -453,7 +463,6 @@ START_TEST(ExHardErrorMode)
     BOOLEAN Override, Disabled;
     KAPC_STATE ApcState;
     MODE_CASE Case;
-    PKTHREAD Thread;
     NTSTATUS Status;
 
     ok(Teb != NULL, "The test thread has no TEB\n");
@@ -486,8 +495,7 @@ START_TEST(ExHardErrorMode)
             Case.Override = Override;
             Case.Disabled = Disabled;
             Case.Response = NoResponse;
-            Thread = KmtStartThread(RaiseWithoutTeb, &Case);
-            KmtFinishThread(Thread, NULL);
+            RunThread(NULL, RaiseWithoutTeb, &Case);
             ok_eq_ulong(Case.Response, (ULONG)(Disabled ? ResponseReturnToCaller : ResponseNotHandled));
 
             Teb->HardErrorMode = RTL_SEM_FAILCRITICALERRORS;
