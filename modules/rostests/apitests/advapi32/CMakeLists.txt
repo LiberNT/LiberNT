@@ -65,7 +65,6 @@ list(APPEND SOURCE
     WindowsVersionValues.c
     OpenTrace.c
     PrivilegeNames.c
-    PrivateObjectOwner.c
     QueryServiceConfig.c
     QueryServiceConfig2.c
     RegCreateKeyBackupRestore.c

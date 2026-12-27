@@ -14,6 +14,7 @@ extern void func_clip_stages(void);
 extern void func_composition_queue(void);
 extern void func_context_state(void);
 extern void func_clear_view(void);
+extern void func_d3d10_ddi(void);
 extern void func_fence_flags(void);
 extern void func_fence_order(void);
 extern void func_format_rules(void);
@@ -119,6 +120,7 @@ const struct test winetest_testlist[] =
     { "composition_queue", func_composition_queue },
     { "context_state", func_context_state },
     { "clear_view", func_clear_view },
+    { "d3d10_ddi", func_d3d10_ddi },
     { "fence_flags", func_fence_flags },
     { "fence_order", func_fence_order },
     { "format_rules", func_format_rules },
