@@ -8,11 +8,11 @@
 
 #pragma once
 
-#define PSP_MAX_CREATE_THREAD_NOTIFY            8
+#define PSP_MAX_CREATE_THREAD_NOTIFY            64
 
-#define PSP_MAX_LOAD_IMAGE_NOTIFY               8
+#define PSP_MAX_LOAD_IMAGE_NOTIFY               64
 
-#define PSP_MAX_CREATE_PROCESS_NOTIFY           8
+#define PSP_MAX_CREATE_PROCESS_NOTIFY           64
 
 #define PSP_JOB_SCHEDULING_CLASS_DEFAULT        5
 
