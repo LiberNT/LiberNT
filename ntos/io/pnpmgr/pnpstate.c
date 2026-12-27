@@ -644,13 +644,15 @@ PiResolveServiceDriver(
     _In_ BOOLEAN SafeBootClassAllowed,
     _Out_ PDRIVER_OBJECT *DriverObject,
     _Out_opt_ PBOOLEAN NoServiceKey,
-    _Out_opt_ PBOOLEAN Disabled)
+    _Out_opt_ PBOOLEAN Disabled,
+    _Out_ PBOOLEAN EntryFailed)
 {
     HANDLE ServicesKey;
     HANDLE ServiceKey;
     NTSTATUS Status;
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
     if (NoServiceKey != NULL) *NoServiceKey = FALSE;
     if (Disabled != NULL) *Disabled = FALSE;
 
@@ -675,7 +677,7 @@ PiResolveServiceDriver(
         return STATUS_DRIVER_UNABLE_TO_LOAD;
     }
 
-    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject);
+    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject, EntryFailed);
     ZwClose(ServiceKey);
 
     ASSERT(NT_SUCCESS(Status) || *DriverObject == NULL);
@@ -693,6 +695,7 @@ PiCollectFilters(
     PKEY_VALUE_FULL_INFORMATION Information = NULL;
     PUNICODE_STRING Filters = NULL;
     PDRIVER_OBJECT DriverObject;
+    BOOLEAN EntryFailed;
     ULONG FilterCount = 0;
     NTSTATUS Status;
     ULONG Index;
@@ -710,7 +713,7 @@ PiCollectFilters(
 
     for (Index = 0; Index < FilterCount; Index++)
     {
-        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL);
+        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL, &EntryFailed);
         if (!NT_SUCCESS(Status))
         {
             /* Before the system drivers can load, the whole stack waits for them */
@@ -758,6 +761,24 @@ PiGetDwordValue(
     return Value;
 }
 
+/* TODO: a driver that is refused with STATUS_DRIVER_BLOCKED counts as one that could not be loaded, not as CM_PROB_DRIVER_BLOCKED */
+static
+ULONG
+PiGetDriverLoadProblem(
+    _In_ NTSTATUS Status,
+    _In_ BOOLEAN EntryFailed)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    if (EntryFailed)
+        return CM_PROB_FAILED_DRIVER_ENTRY;
+    if (Status == STATUS_INVALID_IMAGE_HASH)
+        return CM_PROB_UNSIGNED_DRIVER;
+    if (Status == STATUS_IMAGE_ALREADY_LOADED)
+        return CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD;
+    return CM_PROB_DRIVER_FAILED_LOAD;
+}
+
 static
 NTSTATUS
 PiCollectFunctionDriver(
@@ -771,6 +792,7 @@ PiCollectFunctionDriver(
     UNICODE_STRING ServiceName;
     BOOLEAN NoServiceKey;
     BOOLEAN Disabled;
+    BOOLEAN EntryFailed;
     NTSTATUS Status;
     PWCHAR Buffer;
 
@@ -810,7 +832,7 @@ PiCollectFunctionDriver(
         }
     }
 
-    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled);
+    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled, &EntryFailed);
     ExFreePool(Information);
 
     if (NoServiceKey)
@@ -832,9 +854,7 @@ PiCollectFunctionDriver(
         /* Only boot drivers run before the system root exists; the device gets another pass */
         if (PnPBootDriversInitialized)
         {
-            PiSetDevNodeProblem(DeviceNode,
-                                Status == STATUS_IMAGE_ALREADY_LOADED ?
-                                CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD : CM_PROB_FAILED_DRIVER_ENTRY);
+            PiSetDevNodeProblemStatus(DeviceNode, PiGetDriverLoadProblem(Status, EntryFailed), Status);
         }
 
         return Status;
