@@ -21,7 +21,6 @@ host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
-
 set(win32 "${REACTOS_HOST_SOURCE_ROOT}/dll/win32")
 host_extract(enum_node.inc SOURCE "${win32}/shell32/CEnumIDListBase.h" BLOCKS "struct ENUMLIST" "}")
 host_extract(enum_list.inc SOURCE "${win32}/shell32/CEnumIDListBase.cpp"
