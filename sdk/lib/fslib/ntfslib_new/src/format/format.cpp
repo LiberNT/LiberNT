@@ -264,10 +264,14 @@ FormatComputeLayout(_In_ PFormatContext Ctx)
 
     Ctx->MftRecordSize = Params->MftRecordSize
                              ? Params->MftRecordSize
-                             : NTFS_FORMAT_DEFAULT_MFT_RECORD_SIZE;
+                             : (Ctx->BytesPerSector > NTFS_FORMAT_DEFAULT_MFT_RECORD_SIZE
+                                    ? Ctx->BytesPerSector
+                                    : NTFS_FORMAT_DEFAULT_MFT_RECORD_SIZE);
     Ctx->IndexRecordSize = Params->IndexRecordSize
                                ? Params->IndexRecordSize
-                               : NTFS_FORMAT_DEFAULT_INDEX_RECORD_SIZE;
+                               : (Ctx->BytesPerSector > NTFS_FORMAT_DEFAULT_INDEX_RECORD_SIZE
+                                      ? Ctx->BytesPerSector
+                                      : NTFS_FORMAT_DEFAULT_INDEX_RECORD_SIZE);
 
     if (Ctx->MftRecordSize < Ctx->BytesPerSector ||
         (Ctx->MftRecordSize & (Ctx->MftRecordSize - 1)) != 0 ||
