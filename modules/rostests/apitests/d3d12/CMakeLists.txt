@@ -19,6 +19,7 @@ list(APPEND SOURCE
     device.cpp
     devlevel.cpp
     evict_queued.cpp
+    held_queue.cpp
     dred.cpp
     emptyclient.cpp
     factory.cpp

@@ -23,6 +23,7 @@ static DXGKRNL_DEVICE Device;
 static DXGKRNL_PROCESS Process;
 static DXGKRNL_CONTEXT Context;
 static ULONG SlicesUntilEnd, RoomWaits, Admitted;
+static ULONG Queued;
 static BOOLEAN Full, Terminating;
 static QUEUE_END End;
 
@@ -57,6 +58,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
     {
         case QueueDrains:
             Full = FALSE;
+            if (Queued != 0)
+                Queued = FULL_DEPTH - 1;
             return STATUS_SUCCESS;
         case QueueLosesDevice:
             Device.ExecutionState = D3DKMT_DEVICEEXECUTION_RESET;
@@ -96,7 +99,7 @@ VOID DxgkDereferenceContext(PDXGKRNL_CONTEXT C) { HOST_CHECK(C->ReferenceCount >
 static NTSTATUS NTAPI
 Admit(PULONGLONG Sequence)
 {
-    if (Full)
+    if (Full && Queued == 0)
         return STATUS_DEVICE_BUSY;
     *Sequence = ++Admitted;
     return STATUS_SUCCESS;
@@ -118,8 +121,8 @@ AdmitSignal(DXGMMS2_ADAPTER_HANDLE A, const DXGMMS2_ADMIT_CONTEXT_SIGNAL_V1 *Inf
 static NTSTATUS NTAPI
 QueryStream(DXGMMS2_ADAPTER_HANDLE A, DXGMMS2_CONTEXT_STREAM_HANDLE S, PDXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 Snapshot)
 {
-    Snapshot->QueueDepth = FULL_DEPTH;
-    Snapshot->QueuedEntryCount = Full ? FULL_DEPTH : 0;
+    Snapshot->QueueDepth = Queued != 0 ? DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH : FULL_DEPTH;
+    Snapshot->QueuedEntryCount = Queued != 0 ? Queued : Full ? FULL_DEPTH : 0;
     return STATUS_SUCCESS;
 }
 
@@ -158,6 +161,8 @@ Setup(ULONG Slices, QUEUE_END HowItEnds)
     Admitted = 0;
     Context.ReferenceCount = 1;
     Full = TRUE;
+    Queued = 0;
+    Process.QueuedOrderBytes = 0;
     Terminating = FALSE;
     End = HowItEnds;
 }
@@ -207,8 +212,45 @@ TestOne(BOOLEAN Signal)
     }
 }
 
+static VOID
+TestProcessLimit(BOOLEAN Signal)
+{
+    DXGMMS2_CONTEXT_RETIREMENT_V1 Retirement;
+    LONG64 One;
+
+    Setup(3, QueueDrains);
+    Queued = 1000;
+    HOST_CHECK(Send(Signal) == STATUS_SUCCESS);
+    HOST_CHECK(RoomWaits == 0);
+    One = Process.QueuedOrderBytes;
+    HOST_CHECK_MSG(One > (LONG64)sizeof(DXGKRNL_CONTEXT_SYNC_CAPTURE), "one entry is charged with %lld bytes", (long long)One);
+
+    RtlZeroMemory(&Retirement, sizeof(Retirement));
+    Retirement.Sequence = 1;
+    Retirement.ClientTag = (ULONGLONG)(ULONG_PTR)CONTAINING_RECORD(Context.StreamOperationList.Flink, DXGK_CONTEXT_ORDER_MARKER, ContextEntry)->Operation;
+    DxgkContextOrderRetire(&Context, &Retirement);
+    HOST_CHECK(Process.QueuedOrderBytes == 0);
+    HOST_CHECK(Context.ReferenceCount == 1);
+
+    Setup(3, QueueDrains);
+    Queued = 1000;
+    Process.QueuedOrderBytes = DXGK_PROCESS_MAX_QUEUED_BYTES;
+    HOST_CHECK(Send(Signal) == STATUS_SUCCESS);
+    HOST_CHECK(RoomWaits == 4);
+    HOST_CHECK(Admitted == 1);
+    HOST_CHECK(Process.QueuedOrderBytes == DXGK_PROCESS_MAX_QUEUED_BYTES + One);
+
+    Setup(3, QueueDrains);
+    Queued = FULL_DEPTH - 1;
+    Process.QueuedOrderBytes = DXGK_PROCESS_MAX_QUEUED_BYTES;
+    HOST_CHECK(Send(Signal) == STATUS_SUCCESS);
+    HOST_CHECK(RoomWaits == 0);
+}
+
 int main(void)
 {
+    TestProcessLimit(FALSE);
+    TestProcessLimit(TRUE);
     TestOne(FALSE);
     TestOne(TRUE);
     return HOST_CHECK_DONE();
