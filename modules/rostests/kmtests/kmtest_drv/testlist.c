@@ -381,6 +381,7 @@ KMT_TESTFUNC Test_IoCreateSystemThread;
 KMT_TESTFUNC Test_IoCustomTargetEventReport;
 KMT_TESTFUNC Test_IoPlugPlayEventReport;
 KMT_TESTFUNC Test_IoDeviceInterface;
+KMT_TESTFUNC Test_IoEnumerateDeviceObjectList;
 KMT_TESTFUNC Test_IoDeviceTextProperties;
 KMT_TESTFUNC Test_IoDeviceSecurity;
 KMT_TESTFUNC Test_IoEvent;
@@ -1045,6 +1046,7 @@ const KMT_TEST TestList[] =
     { "-IoPlugPlayEventReport",             Test_IoPlugPlayEventReport },
     { "IoTargetChangeAsync",                Test_IoTargetChangeAsync },
     { "IoDeviceInterface",                  Test_IoDeviceInterface },
+    { "IoEnumerateDeviceObjectList",        Test_IoEnumerateDeviceObjectList },
     { "IoDeviceTextProperties",             Test_IoDeviceTextProperties },
     { "IoDeviceSecurity",                   Test_IoDeviceSecurity },
     { "IoEvent",                            Test_IoEvent },
