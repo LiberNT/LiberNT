@@ -186,6 +186,36 @@ CheckPort(
     }
 }
 
+static VOID
+CheckRestart(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Query[2] = {0};
+    PCI_SLOT_NUMBER Slot = {0};
+    PCI_EXPRESS_CAPABILITY Express;
+    ULONG Bus = 0, Offset, Size;
+
+    Query->Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
+    Query->Name = L"RestartBus";
+    Query->EntryContext = &Bus;
+    Query->DefaultType = REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\KmtIoPciRanges", Query, NULL, NULL)))
+        return;
+
+    /* Native root, 256-byte NVMe, loss on the first D3hot exit after cycling its parent. */
+    Offset = FindExpressCapability(Bus, Slot);
+    ok(Offset != 0, "Missing PCIe capability on %lu:0.0\n", Bus);
+    if (!Offset)
+        return;
+    Size = HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &Express, Offset, sizeof(Express));
+    ok_eq_ulong(Size, (ULONG)sizeof(Express));
+    if (Size != sizeof(Express))
+        return;
+    ok_eq_hex(Express.DeviceControl.AsUSHORT, 0x2030);
+    ok_eq_hex(Express.LinkControl.AsUSHORT, 0);
+    ok_eq_hex(Express.DeviceControl2.AsUSHORT, 6);
+    ok_eq_hex(Express.LinkControl2.AsUSHORT, 1);
+}
+
 START_TEST(IoPciMaxPayload)
 {
     UNICODE_STRING PciName = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
@@ -218,6 +248,7 @@ START_TEST(IoPciMaxPayload)
     }
     ObDereferenceObject(PciDriver);
 
+    CheckRestart();
     if (Checked == 0)
         skip(FALSE, "No PCI Express function below a root or downstream port\n");
 }

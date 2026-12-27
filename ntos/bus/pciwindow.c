@@ -175,26 +175,37 @@ LbpProbeWindow(PBUS_DEVICE Bridge, ULONG Index)
     BOOLEAN Port = Index == WindowPort;
     ULONG Offset = Port ? FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.IOBase) : FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.PrefetchBase);
     ULONG Size = Port ? sizeof(USHORT) : sizeof(ULONG);
-    ULONG Test = Port ? 0xF0 : 0xFFF0, Read = 0, Zero = 0, Restored = 0;
+    ULONG Test = Port ? 0xF0 : 0xFFF0, Read = 0, Saved = 0, Restored = 0;
     BOOLEAN Success;
 
     ASSERT(Index == WindowPort || Index == WindowPrefetch);
     ASSERT(Bridge->Parent->Lock.OwnerThread == KeGetCurrentThread());
     ASSERT(!Bridge->Reported && !Bridge->Started);
+    RtlCopyMemory(&Saved, (PUCHAR)&Bridge->PciConfig + Offset, Size);
+    if (Saved)
+    {
+        ASSERT(Port);
+        Test = Saved ^ 0xF0F0;
+    }
     Success = LbpConfig(Bridge, Offset, &Test, Size, TRUE) && LbpConfig(Bridge, Offset, &Read, Size, FALSE);
-    if (!LbpConfig(Bridge, Offset, &Zero, Size, TRUE) || !LbpConfig(Bridge, Offset, &Restored, Size, FALSE) || Restored)
+    if (!LbpConfig(Bridge, Offset, &Saved, Size, TRUE) || !LbpConfig(Bridge, Offset, &Restored, Size, FALSE) || Restored != Saved)
         return FALSE;
-    if (!(Read & Test))
+    if (Saved)
+    {
+        Bridge->FixedPortWindow = Success && Read == Saved;
+        Bridge->EmptyPortWindow = Success && Read == Test;
+    }
+    else if (!(Read & Test))
         Bridge->Windows[Index].Maximum = 0;
     return Success;
 }
 
 static NTSTATUS
-LbpProbeWindows(PBUS_DEVICE Bridge)
+LbpProbeWindows(PBUS_DEVICE Bridge, BOOLEAN ClosedPort)
 {
     PPCI_COMMON_CONFIG Config = &Bridge->PciConfig;
-    BOOLEAN Port = !Config->u.type1.IOBase && !Config->u.type1.IOLimit;
-    BOOLEAN Prefetch = !Config->u.type1.PrefetchBase && !Config->u.type1.PrefetchLimit;
+    BOOLEAN Port = ClosedPort || (!Config->u.type1.IOBase && !Config->u.type1.IOLimit);
+    BOOLEAN Prefetch = !ClosedPort && !Config->u.type1.PrefetchBase && !Config->u.type1.PrefetchLimit;
     USHORT Command = Config->Command, Quiet = Command & ~LBP_DECODES;
     BOOLEAN Success;
 
@@ -206,9 +217,32 @@ LbpProbeWindows(PBUS_DEVICE Bridge)
         Success = LbpProbeWindow(Bridge, WindowPort);
     if (Success && Prefetch)
         Success = LbpProbeWindow(Bridge, WindowPrefetch);
+    if (!Success && ClosedPort)
+    {
+        USHORT Read;
+
+        /* Never re-enable decoding across an unverified window. */
+        if (!LbpConfig(Bridge, FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.IOBase), &Read, sizeof(Read), FALSE) ||
+            !RtlEqualMemory(&Read, &Config->u.type1.IOBase, sizeof(Read)))
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
     if (Command != Quiet && !LbpWriteCommand(Bridge, Command, LBP_DECODES))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return Success ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
+static BOOLEAN
+LbpClosedPort(PPCI_COMMON_CONFIG Config)
+{
+    ULONG Base = Config->u.type1.IOBase & ~WINDOW_KIND_MASK;
+    ULONG Limit = Config->u.type1.IOLimit & ~WINDOW_KIND_MASK;
+
+    if ((Config->u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE)
+    {
+        Base |= (ULONG)Config->u.type1.IOBaseUpper16 << 8;
+        Limit |= (ULONG)Config->u.type1.IOLimitUpper16 << 8;
+    }
+    return Base > Limit;
 }
 
 typedef struct _BUS_SCAN
@@ -340,7 +374,7 @@ LbpMeasureWindows(PBUS_DEVICE Bridge, ULONG Limit)
         PBUS_SCAN Next;
 
         if (NT_SUCCESS(Status) && !Scan->Next)
-            Status = LbpProbeWindows(Scan->Bridge);
+            Status = LbpProbeWindows(Scan->Bridge, FALSE);
         if (!NT_SUCCESS(Status) || !LbpNextProbe(Scan))
         {
             if (NT_SUCCESS(Status))
@@ -481,6 +515,12 @@ LbpPrepareBridges(PBUS_DEVICE Bus, PLIST_ENTRY Last)
             if (!Numbered)
                 Bridge->BridgeStatus = Status;
         }
+        else if (Numbered && LbpClosedPort(Config))
+        {
+            Bridge->BridgeStatus = LbpProbeWindows(Bridge, TRUE);
+            if (!NT_SUCCESS(Bridge->BridgeStatus))
+                DPRINT1("PCI: cannot probe I/O window at %lx:%lx\n", Bus->BusNumber, Bridge->Address);
+        }
         for (I = Config->u.type1.SecondaryBus; I <= Config->u.type1.SubordinateBus; ++I)
             Used[I] = TRUE;
     }
@@ -491,6 +531,21 @@ LbpOfferWindows(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Request, PULONG Coun
 {
     ULONG I;
 
+    if (Device->EmptyPortWindow)
+    {
+        ASSERT(!Device->WindowCount && !Device->FixedPortWindow);
+        Request->Type = CmResourceTypePort;
+        Request->Option = IO_RESOURCE_PREFERRED;
+        Request->Flags = CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE;
+        Request->ShareDisposition = CmResourceShareDeviceExclusive;
+        Request->u.Port.Alignment = PORT_WINDOW_UNIT;
+        Request->u.Port.MaximumAddress.QuadPart = (Device->PciConfig.u.type1.IOBase & WINDOW_KIND_MASK) == WINDOW_KIND_WIDE ? MAXULONG : MAXUSHORT;
+        Request[1].Type = CmResourceTypeDevicePrivate;
+        Request[1].ShareDisposition = CmResourceShareDeviceExclusive;
+        Request[1].u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
+        Request[1].u.DevicePrivate.Data[1] = LBP_FIRST_WINDOW + WindowPort;
+        *Count += 2;
+    }
     if (!Device->WindowCount)
         return STATUS_SUCCESS;
     ASSERT(Device->WindowCount <= LBP_MAX_WINDOWS);

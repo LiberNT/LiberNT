@@ -92,6 +92,156 @@ NextRange(
     return NULL;
 }
 
+static BOOLEAN
+ReadWindowMask(PULONG Mask)
+{
+    RTL_QUERY_REGISTRY_TABLE QueryTable[2] = {0};
+
+    QueryTable->Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
+    QueryTable->Name = L"WindowMask";
+    QueryTable->EntryContext = Mask;
+    QueryTable->DefaultType = REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT;
+    return NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\KmtIoPciRanges", QueryTable, NULL, NULL));
+}
+
+static VOID
+CheckPortWindow(PFUNCTION Function)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+    PPCI_COMMON_CONFIG Config = &Function->Config;
+    ULONG Mask, Ports = 0;
+    NTSTATUS Status;
+
+    if (Function->Bus || (Function->Address != 0xE0000 && Function->Address != 0xF0000) || !ReadWindowMask(&Mask))
+        return;
+
+    /* QEMU fixture bits 0 and 1 allow writes to Command.I/O and the I/O base and limit respectively. */
+    ok_eq_hex(Config->u.type1.IOBase, 0xF0);
+    ok_eq_hex(Config->u.type1.IOLimit, 0);
+    ok_eq_hex(Config->Command, PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT | (Mask == 1 ? PCI_ENABLE_IO_SPACE : 0));
+    Status = Query(Function->Pdo, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, NULL, (PVOID *)&Requirements);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Requirements != NULL, "No bridge requirements\n");
+    if (!Requirements)
+        return;
+    for (ULONG I = 0; I < Requirements->List->Count; ++I)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = &Requirements->List->Descriptors[I];
+
+        if (Request->Type != CmResourceTypePort || !(Request->Flags & CM_RESOURCE_PORT_WINDOW_DECODE))
+            continue;
+        ++Ports;
+        ok_eq_uint(Request->Option, IO_RESOURCE_PREFERRED);
+        ok_eq_ulong(Request->u.Port.Length, 0);
+        ok_eq_ulong(Request->u.Port.Alignment, 0x1000);
+        ok_eq_ulonglong(Request->u.Port.MinimumAddress.QuadPart, 0ULL);
+        ok_eq_ulonglong(Request->u.Port.MaximumAddress.QuadPart, 0xFFFFULL);
+        ok_eq_uint(Request->ShareDisposition, CmResourceShareDeviceExclusive);
+        ok(I + 1 < Requirements->List->Count && Request[1].Type == CmResourceTypeDevicePrivate &&
+           Request[1].u.DevicePrivate.Data[0] == 1 && Request[1].u.DevicePrivate.Data[1] == 9, "Missing port window tag\n");
+    }
+    ok_eq_ulong(Ports, (Mask >> 1) & 1);
+    ExFreePool(Requirements);
+}
+
+static BOOLEAN
+MsixEnabled(PFUNCTION Function)
+{
+    PCI_SLOT_NUMBER Slot = {0};
+    ULONG Offset = Function->Config.u.type0.CapabilitiesPtr;
+    ULONG Capability;
+
+    Slot.u.bits.DeviceNumber = Function->Address >> 16;
+    Slot.u.bits.FunctionNumber = Function->Address & 0xFFFF;
+    for (ULONG I = 0; I < 48 && Offset >= PCI_COMMON_HDR_LENGTH; ++I)
+    {
+        Offset &= ~3UL;
+        if (HalGetBusDataByOffset(PCIConfiguration, Function->Bus, Slot.u.AsULONG, &Capability, Offset, sizeof(Capability)) != sizeof(Capability))
+            return FALSE;
+        if ((Capability & 0xFF) == PCI_CAPABILITY_ID_MSIX)
+            return (Capability >> 30) == 2;
+        Offset = (Capability >> 8) & 0xFF;
+    }
+    return FALSE;
+}
+
+static VOID
+CheckPlugInterrupt(PFUNCTION Function, PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
+{
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"Interrupt Management\\MessageSignaledInterruptProperties");
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"MSISupported");
+    OBJECT_ATTRIBUTES Attributes;
+    ULONG Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) / sizeof(ULONG) + 2];
+    PKEY_VALUE_PARTIAL_INFORMATION Value = (PVOID)Buffer;
+    ULONG Length, Supported = 0, Messages = 0;
+    HANDLE Device, Key;
+    PCM_RESOURCE_LIST Allocation;
+    ULONG Assigned = 0, Lines = 0, Mask;
+    ULONG Header = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors);
+    NTSTATUS Status;
+
+    if (!Requirements || !ReadWindowMask(&Mask))
+        return;
+    Status = IoOpenDeviceRegistryKey(Function->Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &Device);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Device, NULL);
+    Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
+    ZwClose(Device);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, Buffer, sizeof(Buffer), &Length);
+    ZwClose(Key);
+    ok(NT_SUCCESS(Status) && Value->Type == REG_DWORD && Value->DataLength == sizeof(Supported), "MSISupported query %lx\n", Status);
+    if (!NT_SUCCESS(Status) || Value->Type != REG_DWORD || Value->DataLength != sizeof(Supported))
+        return;
+    RtlCopyMemory(&Supported, Value->Data, sizeof(Supported));
+    for (ULONG I = 0; I < Requirements->List->Count; ++I)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = &Requirements->List->Descriptors[I];
+
+        if (Request->Type == CmResourceTypeInterrupt && (Request->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            ++Messages;
+    }
+    ok_eq_ulong(Supported, 1UL);
+    ok(!!Messages == !!Supported, "MSISupported %lu, %lu messages offered\n", Supported, Messages);
+    Status = IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, 0, NULL, &Length);
+    ok_eq_hex(Status, STATUS_BUFFER_TOO_SMALL);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Length < sizeof(*Allocation))
+        return;
+    Allocation = ExAllocatePoolWithTag(PagedPool, Length, 'rPcK');
+    ok(Allocation != NULL, "No space for allocation\n");
+    if (!Allocation)
+        return;
+    Status = IoGetDeviceProperty(Function->Pdo, DevicePropertyAllocatedResources, Length, Allocation, &Length);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && Length >= Header && Allocation->Count == 1 &&
+        Allocation->List->PartialResourceList.Count <= (Length - Header) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Allocation->List->PartialResourceList;
+
+        for (ULONG I = 0; I < List->Count; ++I)
+        {
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Interrupt = &List->PartialDescriptors[I];
+
+            if (Interrupt->Type != CmResourceTypeInterrupt)
+                continue;
+            if (Interrupt->Flags & CM_RESOURCE_INTERRUPT_MESSAGE)
+                ++Assigned;
+            else
+                ++Lines;
+        }
+    }
+    ExFreePoolWithTag(Allocation, 'rPcK');
+    trace("MSISupported %lu, %lu messages offered, %lu assigned, %lu lines\n", Supported, Messages, Assigned, Lines);
+    ok(MsixEnabled(Function), "Expected MSI-X enabled and unmasked\n");
+    ok(!!Assigned == !!Messages && Lines == !Messages, "Assigned %lu messages, %lu lines\n", Assigned, Lines);
+    ok(!!(Function->Config.Command & PCI_DISABLE_LEVEL_INTERRUPT) == !!Messages, "Command %x for %lu messages\n", Function->Config.Command, Messages);
+}
+
+
 /* Hot insertion at 00:0e.0 (memory and ports) or 00:0f.0 (ports only), with the I/O window shut. */
 static VOID
 CheckClosedPort(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
@@ -136,6 +286,7 @@ CheckClosedPort(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIRE
     {
         PIO_RESOURCE_DESCRIPTOR Request;
 
+        CheckPlugInterrupt(Function, Requirements);
         ok(Requirements && Requirements->List->Count >= 7, "Missing BAR requirements\n");
         if (Requirements && Requirements->List->Count >= 7)
         {
@@ -149,6 +300,14 @@ CheckClosedPort(PFUNCTION Function, PCM_RESOURCE_LIST Boot, PIO_RESOURCE_REQUIRE
     }
     else if (!Mixed)
     {
+        WCHAR Service[256] = {0};
+
+        Status = IoGetDevicePropertyData(Function->Pdo, &DEVPKEY_Device_Service, LOCALE_NEUTRAL, 0, sizeof(Service), Service, &Size, &Type);
+        ok(NT_SUCCESS(Status) || Status == STATUS_NOT_FOUND || Status == STATUS_OBJECT_NAME_NOT_FOUND, "Service query %lx\n", Status);
+        if (NT_SUCCESS(Status))
+            ok_eq_ulong(Type, (ULONG)DEVPROP_TYPE_STRING);
+        ok_eq_ulong(Problem, Service[0] ? (ULONG)CM_PROB_NORMAL_CONFLICT : (ULONG)CM_PROB_FAILED_INSTALL);
+        ok_eq_ulong(Memory, 0UL);
         ok(Requirements && Requirements->List->Count >= 2, "Missing port requirement\n");
         if (Requirements && Requirements->List->Count >= 2)
         {
@@ -411,6 +570,8 @@ START_TEST(IoPciRanges)
                         trace("%lu:%lx is used by the debugger\n", Function.Bus, Function.Address);
                     else if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_DEVICE_TYPE)
                         CheckRanges(&Function, &Ranges);
+                    else if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_BRIDGE_TYPE)
+                        CheckPortWindow(&Function);
                     CheckSlot(&Function, &Slots);
                 }
             }

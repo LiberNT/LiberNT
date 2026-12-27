@@ -264,6 +264,16 @@ LbpReadPowerAbility(PBUS_DEVICE Device)
         Device->PowerAbility = 0;
     else if (Device->NativePme && Offset <= sizeof(PCI_COMMON_CONFIG) - sizeof(PCI_PM_CAPABILITY))
         Device->Wake.Pmcsr = Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    if (Device->PowerAbility && Device->Bridge && Device->Parent)
+    {
+        ASSERT(Device->Parent->Lock.OwnerThread == KeGetCurrentThread());
+        ASSERT(!Device->Reported && !Device->Started);
+        if (Device->Parent->Started)
+            return;
+        KeWaitForSingleObject(&Device->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+        Device->Idle.Rediscovered = Device->Bridge->Idle.LastTransition == LastDStateTransitionD3hot;
+        KeReleaseMutex(&Device->Bridge->Lock, FALSE);
+    }
 }
 
 static BOOLEAN
@@ -340,10 +350,35 @@ LbpWakeFunction(PBUS_DEVICE Device)
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         Lost = TRUE;
     }
+    if (Device->Idle.Rediscovered && !Device->Idle.Saved)
+    {
+        USHORT Offset, Control;
+        KIRQL Irql;
+        BOOLEAN Read;
+
+        ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+        ASSERT(!Device->HotPlugged);
+        Irql = Device->Wake.Pmcsr ? LbpLockPme() : PASSIVE_LEVEL;
+        Read = LbpReadSignal(Device, &Offset, &Control);
+        if (Device->Wake.Pmcsr)
+            LbpUnlockPme(Irql);
+        if (!Read)
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        if ((Control & PCI_PMCSR_STATE) == PowerDeviceD3 - PowerDeviceD0)
+        {
+            /* The new PDO has no MSI-X mapping and D3hot permits only configuration access. */
+            ASSERT(!Device->Idle.Slept);
+            if (!LbpMoveControls(Device, FALSE))
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            RtlCopyMemory(Device->Idle.Header, &Device->PciConfig, sizeof(Device->Idle.Header));
+            Device->Idle.Saved = TRUE;
+        }
+    }
     if (!LbpWriteState(Device, PowerDeviceD0, &Changed) ||
         ((Lost || Changed) && !LbpRestoreHeader(Device, &Device->PciConfig)) ||
         (Device->Idle.Saved && !LbpMoveControls(Device, TRUE)))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Device->Idle.Rediscovered = FALSE;
     Device->Idle.Saved = Device->Idle.Slept = Device->PowerLost = FALSE;
     return STATUS_SUCCESS;
 }

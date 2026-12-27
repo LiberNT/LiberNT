@@ -78,7 +78,7 @@ typedef struct _BUS_MESSAGES
 /* What a function has to get back when it returns to D0 */
 typedef struct _BUS_FUNCTION_POWER
 {
-    BOOLEAN Saved, Slept, ColdEnabled;
+    BOOLEAN Saved, Slept, ColdEnabled, Rediscovered;
     UCHAR ControlCount;
     USHORT Express, Controls[4];
     UCHAR Header[PCI_COMMON_HDR_LENGTH];
@@ -186,6 +186,7 @@ struct _BUS_DEVICE
     NTSTATUS BridgeStatus;
     BUS_WINDOW Windows[LBP_MAX_WINDOWS];
     ULONG WindowCount;
+    BOOLEAN FixedPortWindow, EmptyPortWindow, WindowChanged;
     ULONG SlotName; /* The number the user knows the slot by, MAXULONG without one */
     PBUS_NAMES Names;
     BOOLEAN Ejectable, Removable, Hidden, FirmwareDisabled;
@@ -285,6 +286,7 @@ VOID LbpPublishExpressType(PBUS_DEVICE Device);
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpOwnsPort(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
+NTSTATUS LbpFilterMessages(PBUS_DEVICE Device, PULONG_PTR Information);
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated);
 VOID LbpStopMessages(PBUS_DEVICE Device);

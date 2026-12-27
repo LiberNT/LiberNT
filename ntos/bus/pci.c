@@ -366,6 +366,8 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     }
     /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
     Enabled = Command | PCI_ENABLE_BUS_MASTER;
+    if (Device->EmptyPortWindow)
+        Enabled &= ~PCI_ENABLE_IO_SPACE;
     /* Without an assigned line nothing would answer its interrupt; a bridge still forwards those from behind it */
     Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
     if (Resources && Resources->Count)
@@ -375,7 +377,7 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
             Descriptor = &Resources->List->PartialResourceList.PartialDescriptors[Index];
             if (Descriptor->Type == CmResourceTypeMemory || Descriptor->Type == CmResourceTypeMemoryLarge)
                 Required |= PCI_ENABLE_MEMORY_SPACE;
-            else if (Descriptor->Type == CmResourceTypePort)
+            else if (Descriptor->Type == CmResourceTypePort && (!Device->EmptyPortWindow || Descriptor->u.Port.Length))
                 Required |= PCI_ENABLE_IO_SPACE;
             else if (Descriptor->Type == CmResourceTypeNull && Index + 1 < Resources->List->PartialResourceList.Count &&
                      Descriptor[1].Type == CmResourceTypeDevicePrivate && Descriptor[1].u.DevicePrivate.Data[0] == LBP_PRIVATE_RANGE)
@@ -388,7 +390,21 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     }
     Enabled |= Required;
     ASSERT(Enabled & PCI_ENABLE_BUS_MASTER);
-    if (Enabled != Command && !LbpWriteCommand(Device, Enabled, Required))
+    if (Device->Started && Device->FixedPortWindow)
+    {
+        USHORT Quiet = Command & ~(LBP_DECODES | PCI_ENABLE_BUS_MASTER);
+
+        ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+        ASSERT(PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE);
+        if ((Quiet != Command && !LbpWriteCommand(Device, Quiet, LBP_DECODES)) ||
+            !LbpWriteCommand(Device, Enabled, Required))
+        {
+            if (!LbpWriteCommand(Device, Command, LBP_DECODES))
+                DPRINT1("PCI: cannot restore command at %lx:%lx\n", Device->BusNumber, Device->Address);
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+    }
+    else if (Enabled != Command && !LbpWriteCommand(Device, Enabled, Required))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return LbpStartMessages(Device, Resources, Translated);
 }
@@ -605,6 +621,19 @@ LbpRefreshPci(PBUS_DEVICE Bus)
     Last = Bus->Children.Blink;
     if (!NT_SUCCESS(LbpScanPci(Bus)))
         DPRINT1("PCI: not every device on bus %02lx could be added\n", Bus->BusNumber);
+    if (Bus->Bridge && Last == &Bus->Children && !IsListEmpty(&Bus->Children))
+    {
+        PBUS_DEVICE Port = Bus->Bridge;
+        BOOLEAN Notify;
+
+        KeWaitForSingleObject(&Port->Lock, Executive, KernelMode, FALSE, NULL);
+        Notify = Port->FixedPortWindow && Port->Started && !Port->WindowChanged && LbpAwake(Port) && !Port->SlotBlocked;
+        if (Notify)
+            Port->WindowChanged = TRUE;
+        KeReleaseMutex(&Port->Lock, FALSE);
+        if (Notify)
+            IoInvalidateDeviceState(Port->Self);
+    }
     for (Link = Last->Flink; Link != &Bus->Children; Link = Link->Flink)
     {
         PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);

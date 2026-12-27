@@ -207,7 +207,9 @@ Init(FUNCTION *Function, ULONG BusNumber, ULONG Slot, FUNCTION *Above, ULONG Typ
     KeInitializeMutex(&Device->Lock, 0);
     IoInitializeRemoveLock(&Device->RemoveLock, BUS_TAG, 0, 0);
     LbpCreateWake(Device);
+    KeWaitForSingleObject(&Bus.Lock, Executive, KernelMode, FALSE, NULL);
     LbpReadPowerAbility(Device);
+    KeReleaseMutex(&Bus.Lock, FALSE);
     *Word(Function, EXPRESS) |= 0xc000;
     *Word(Function, 0xc0) = PCI_CAPABILITY_ID_MSI | 0xd000;
     *Word(Function, 0xc2) = 4;
@@ -555,6 +557,7 @@ main(int Count, char **Arguments)
     REQUEST A, B;
 
     LoadFirmware(TEST_AML);
+    KeInitializeMutex(&Bus.Lock, 0);
     LbpInitializeWake();
     if (Count == 2 && !strcmp(Arguments[1], "hotplug"))
     {

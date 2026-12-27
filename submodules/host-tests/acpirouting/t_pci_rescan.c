@@ -34,7 +34,8 @@ static DEVICE_OBJECT BusObject;
 static ULONG Writes, Deleted, Asked, References;
 static BOOLEAN Awake;
 static ULONG Retries, Delays;
-static ULONG PortWrites;
+static ULONG PortWrites, Invalidations, FailProbeWrite;
+static FUNCTION ParentPort;
 static BOOLEAN RefusePayload;
 
 VOID
@@ -59,7 +60,7 @@ HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
     if (Number == Bridge.BusNumber && Slot == Bridge.SlotNumber.u.AsULONG)
     {
         HOST_CHECK(Offset + Length <= sizeof(Bridge.PciConfig));
-        memcpy(Buffer, (PUCHAR)&Bridge.PciConfig + Offset, Length);
+        memcpy(Buffer, (PUCHAR)(ParentPort.Present ? &ParentPort.Config : &Bridge.PciConfig) + Offset, Length);
         return Length;
     }
     if (Number > BUS)
@@ -112,7 +113,12 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
         }
         return Length;
     }
-    if (Number > BUS)
+    if (Number == Bridge.BusNumber && ParentPort.Present)
+    {
+        HOST_CHECK(!Bridge.Started);
+        Function = &ParentPort;
+    }
+    else if (Number > BUS)
         Function = Number == BUS + 1 ? Behind : Deeper;
     HOST_CHECK(Function && Function->Present && Offset + Length <= sizeof(Function->Config));
     if (!Function)
@@ -129,7 +135,11 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
         if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrimaryBus))
             ++Function->BusWrites;
         else
+        {
             ++Function->WindowWrites;
+            if (Function == &ParentPort && Function->WindowWrites == FailProbeWrite)
+                return 0;
+        }
     }
     if (Offset < First || Index >= (PCI_CONFIGURATION_TYPE(&Function->Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : PCI_TYPE0_ADDRESSES))
     {
@@ -191,6 +201,13 @@ KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
     HOST_CHECK(Mutex->OwnerThread == KeGetCurrentThread());
     Mutex->OwnerThread = NULL;
     return 0;
+}
+
+VOID NTAPI
+IoInvalidateDeviceState(PDEVICE_OBJECT Object)
+{
+    HOST_CHECK(Object == &BusObject && Bridge.Started);
+    ++Invalidations;
 }
 
 VOID NTAPI
@@ -326,6 +343,8 @@ StartBus(VOID)
     memset(Functions, 0, sizeof(Functions));
     memset(&Bus, 0, sizeof(Bus));
     memset(&Bridge, 0, sizeof(Bridge));
+    memset(&ParentPort, 0, sizeof(ParentPort));
+    Invalidations = 0;
     Bridge.Pci = TRUE;
     Bridge.BusNumber = 1;
     Bus.Fdo = Bus.Pci = Bus.Started = TRUE;
@@ -1293,7 +1312,33 @@ TestPortOffer(ULONG Home, BOOLEAN Open)
 }
 
 static VOID
-TestClosedPortPlug(BOOLEAN Mixed)
+TestClosedPortFailure(ULONG Fail)
+{
+    BUS_DEVICE Root = {0};
+
+    StartBus();
+    Bridge.Parent = &Root;
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Bridge.PciConfig.Command = DECODES | PCI_ENABLE_BUS_MASTER;
+    Bridge.PciConfig.u.type1.IOBase = 0xF0;
+    ParentPort.Present = TRUE;
+    ParentPort.Config = Bridge.PciConfig;
+    FailProbeWrite = Fail;
+    Root.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(LbpProbeWindows(&Bridge, TRUE) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    Root.Lock.OwnerThread = NULL;
+    HOST_CHECK(!Bridge.FixedPortWindow && !Bridge.EmptyPortWindow);
+    HOST_CHECK(ParentPort.WindowWrites == 2);
+    if (Fail == 1)
+        HOST_CHECK(!memcmp(&ParentPort.Config, &Bridge.PciConfig, sizeof(Bridge.PciConfig)));
+    else
+        HOST_CHECK(!(ParentPort.Config.Command & DECODES));
+    FailProbeWrite = 0;
+    StopBus();
+}
+
+static VOID
+TestClosedPortPlug(BOOLEAN Mixed, BOOLEAN Writable, BOOLEAN Command, BOOLEAN MemoryOnly)
 {
     PCM_PARTIAL_RESOURCE_LIST Windows;
     PIO_RESOURCE_REQUIREMENTS_LIST Requests;
@@ -1302,28 +1347,72 @@ TestClosedPortPlug(BOOLEAN Mixed)
     FUNCTION *Function;
     PBUS_DEVICE Device;
     ULONG At = 0;
+    BUS_DEVICE Root = {0};
 
     StartBus();
-    Bridge.Started = TRUE;
+    Root.BusNumber = Bridge.BusNumber;
+    Root.LastBus = BUS;
+    InitializeListHead(&Root.Children);
+    InsertTailList(&Root.Children, &Bridge.Link);
+    Bridge.Self = &BusObject;
+    Bridge.Parent = &Root;
     Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
-    Bridge.PciConfig.Command = PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER;
+    Bridge.PciConfig.Command = PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT;
+    if (Command)
+        Bridge.PciConfig.Command |= PCI_ENABLE_IO_SPACE;
     Bridge.PciConfig.u.type1.IOBase = 0xF0;
     Bridge.PciConfig.u.type1.MemoryBase = Bridge.PciConfig.u.type1.MemoryLimit = 0x8100;
-    Bridge.Resources = LbpResources(LBP_MAX_WINDOWS, PCIBus, Bridge.BusNumber);
+    ParentPort.Present = TRUE;
+    ParentPort.Config = Before = Bridge.PciConfig;
+    ParentPort.Fixed.u.type1.IOBase = ParentPort.Fixed.u.type1.IOLimit = Writable ? 0x0F : MAXUCHAR;
+    ParentPort.Fixed.Command = Command ? 0 : PCI_ENABLE_IO_SPACE;
+    Root.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(LbpPciResources(&Bridge) == STATUS_SUCCESS);
+    LbpPrepareBridges(&Root, &Root.Children);
+    HOST_CHECK(Bridge.BridgeStatus == STATUS_SUCCESS);
+    Root.Lock.OwnerThread = NULL;
+    HOST_CHECK(!memcmp(&ParentPort.Config, &Before, sizeof(Before)));
     if (!Bridge.Resources)
+        return;
+    Bridge.Started = TRUE;
+    Windows = &Bridge.Resources->List->PartialResourceList;
+    HOST_CHECK(Windows->Count == 1);
+    Discover();
+    HOST_CHECK(!Relations() && !Invalidations);
+    Bridge.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(LbpQueryResources(&Bridge, TRUE, &Information) == STATUS_SUCCESS && Information);
+    Bridge.Lock.OwnerThread = NULL;
+    Requests = (PVOID)Information;
+    if (Requests)
     {
-        HOST_CHECK_MSG(FALSE, "no space for the bridge windows");
+        ULONG Ports = 0;
+
+        for (ULONG I = 0; I < Requests->List->Count; ++I)
+        {
+            PIO_RESOURCE_DESCRIPTOR Request = Requests->List->Descriptors + I;
+
+            if (Request->Type != CmResourceTypePort)
+                continue;
+            ++Ports;
+            HOST_CHECK(Request->Flags & CM_RESOURCE_PORT_WINDOW_DECODE);
+            HOST_CHECK(!Request->u.Port.Length && Request->u.Port.Alignment == 0x1000);
+            HOST_CHECK(I + 1 < Requests->List->Count && Request[1].Type == CmResourceTypeDevicePrivate && Request[1].u.DevicePrivate.Data[1] == 9);
+        }
+        HOST_CHECK(Ports == Writable);
+        free(Requests);
+        Information = 0;
+    }
+    Function = Plug(0, 0, ID(1));
+    if (MemoryOnly)
+    {
+        Range(Function, 0, 0, 0x1000, PCI_TYPE_32BIT);
+        HOST_CHECK(Relations() == 1 && Invalidations == !Writable);
+        HOST_CHECK(Relations() == 1 && Invalidations == !Writable);
         StopBus();
+        free(Bridge.Resources);
         return;
     }
-    Windows = &Bridge.Resources->List->PartialResourceList;
-    LbpAddWindows(&Bridge, Windows);
-    HOST_CHECK(Windows->Count == 1);
-    Before = Bridge.PciConfig;
-    Discover();
-    HOST_CHECK(!Relations());
-    Function = Plug(0, 0, ID(1));
     Range(Function, 0, 0, 8, PCI_ADDRESS_IO_SPACE);
     if (Mixed)
         Range(Function, 1, 0, 0x1000, PCI_TYPE_32BIT);
@@ -1385,6 +1474,8 @@ TestClosedPortPlug(BOOLEAN Mixed)
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == PCI_ADDRESS_IO_SPACE);
     HOST_CHECK(!(Function->Config.Command & PCI_ENABLE_IO_SPACE));
     HOST_CHECK(Bridge.Started && !memcmp(&Bridge.PciConfig, &Before, sizeof(Before)));
+    HOST_CHECK(!memcmp(&ParentPort.Config, &Before, sizeof(Before)));
+    HOST_CHECK(Invalidations == !Writable);
     Bridge.PciConfig.Command |= PCI_ENABLE_IO_SPACE;
     Bridge.PciConfig.u.type1.IOBase = Bridge.PciConfig.u.type1.IOLimit = 0x40;
     Windows->Count = 0;
@@ -1708,8 +1799,12 @@ main(void)
     TestPortOffer(0, TRUE);
     TestPortOffer(0x4000, FALSE);
     TestPortOffer(0, FALSE);
-    TestClosedPortPlug(FALSE);
-    TestClosedPortPlug(TRUE);
+    for (ULONG I = 0; I < 8; ++I)
+        TestClosedPortPlug(!!(I & 1), !!(I & 2), !!(I & 4), FALSE);
+    TestClosedPortPlug(FALSE, FALSE, TRUE, TRUE);
+    TestClosedPortPlug(FALSE, TRUE, TRUE, TRUE);
+    TestClosedPortFailure(1);
+    TestClosedPortFailure(2);
     TestPrimary();
     TestOptionalWindows(FALSE, TRUE);
     TestOptionalWindows(TRUE, FALSE);

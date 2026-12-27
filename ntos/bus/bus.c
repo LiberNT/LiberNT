@@ -448,8 +448,9 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     NTSTATUS Status;
     SIZE_T Size;
     ULONG Count = Boot ? Boot->List[0].PartialResourceList.Count : 0, Filled = 0, I;
+    ULONG Windows = Device->WindowCount + Device->EmptyPortWindow;
 
-    if (!Count && (!Requirements || (!Device->RangeCount && !Device->WindowCount && !Device->FirmwareRequirements)))
+    if (!Count && (!Requirements || (!Device->RangeCount && !Windows && !Device->FirmwareRequirements)))
     {
         *Information = 0;
         return STATUS_SUCCESS;
@@ -540,7 +541,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     }
     ASSERT(Boot != NULL);
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
-           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS + (SIZE_T)Device->WindowCount * LBP_WINDOW_REQUESTS) * sizeof(*Request);
+           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS + (SIZE_T)Windows * LBP_WINDOW_REQUESTS) * sizeof(*Request);
     Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
     if (!Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -604,7 +605,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.Memory.MaximumAddress.QuadPart = Resource->u.Memory.Start.QuadPart + Resource->u.Memory.Length - 1;
         }
     }
-    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS + Device->WindowCount * LBP_WINDOW_REQUESTS);
+    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS + Windows * LBP_WINDOW_REQUESTS);
     Resources->List->Count = Filled;
     Resources->ListSize = (ULONG)(FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Filled * sizeof(*Request));
     if (Device->Pci)
@@ -699,6 +700,16 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         case IRP_MN_QUERY_ID:
             return LbpQueryId(Device, Stack->Parameters.QueryId.IdType, Information);
         case IRP_MN_FILTER_RESOURCE_REQUIREMENTS:
+            if (Device->Pci)
+            {
+                if (Irp->IoStatus.Status != STATUS_NOT_SUPPORTED ||
+                    (PVOID)*Information != Stack->Parameters.FilterResourceRequirements.IoResourceRequirementList)
+                    return Irp->IoStatus.Status;
+                KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+                Status = LbpFilterMessages(Device, Information);
+                KeReleaseMutex(&Device->Lock, FALSE);
+                return Status;
+            }
             Status = LbpPreferBoot(Device, Information);
             return Status == STATUS_NOT_SUPPORTED ? Irp->IoStatus.Status : Status;
         case IRP_MN_QUERY_RESOURCES:
@@ -822,8 +833,11 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
         case IRP_MN_QUERY_PNP_DEVICE_STATE:
             if (!Device->Pci)
                 break;
-            if (LbpMessagesChanged(Device))
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Device->WindowChanged || LbpMessagesChanged(Device))
                 *Information |= PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED;
+            Device->WindowChanged = FALSE;
+            KeReleaseMutex(&Device->Lock, FALSE);
             return STATUS_SUCCESS;
         case IRP_MN_EJECT:
             if (!Device->Ejectable)

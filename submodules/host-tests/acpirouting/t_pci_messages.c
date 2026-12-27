@@ -202,6 +202,65 @@ TestRequirements(VOID)
 }
 
 static VOID
+TestInstalledPolicy(VOID)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST List, Before;
+    PIO_RESOURCE_DESCRIPTOR Request;
+    PIO_RESOURCE_LIST Next;
+    ULONG_PTR Information = 0;
+
+    Setup(TRUE, TRUE);
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED && !Information);
+    PolicySet = FALSE;
+    Before = List = Offer(TRUE);
+    HOST_CHECK(!Device.Messages.Offered && List->AlternativeLists == 1);
+    Request = &List->List->Descriptors[1];
+    Request->Flags = CM_RESOURCE_INTERRUPT_POLICY_INCLUDED;
+    Request->u.Interrupt.AffinityPolicy = IrqPolicySpecifiedProcessors;
+    Request->u.Interrupt.TargetedProcessors = 4;
+    Information = (ULONG_PTR)List;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED && (PVOID)Information == Before);
+    PolicySet = TRUE;
+    PolicyLimit = 3;
+    List->List->Count = 1;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED);
+    List->List->Count = 2;
+    Device.Started = TRUE;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED);
+    Device.Started = FALSE;
+    List->ListSize--;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED);
+    List->ListSize++;
+    Request->Flags |= CM_RESOURCE_INTERRUPT_MESSAGE;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED);
+    Request->Flags &= ~CM_RESOURCE_INTERRUPT_MESSAGE;
+    HostPoolFailAfter = 0;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK((PVOID)Information == Before && !Device.Messages.Offered);
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_SUCCESS);
+    List = (PVOID)Information;
+    HOST_CHECK(LbpFilterMessages(&Device, &Information) == STATUS_NOT_SUPPORTED && (PVOID)Information == List);
+    HOST_CHECK(Device.Messages.Offered && List->AlternativeLists == 3 && List->List->Count == 4);
+    Next = List->List;
+    for (ULONG I = 0; I < List->AlternativeLists; ++I)
+    {
+        HOST_CHECK(Next->Descriptors->Type == CmResourceTypeMemory);
+        for (ULONG J = 1; J < Next->Count; ++J)
+        {
+            Request = &Next->Descriptors[J];
+            HOST_CHECK(Request->Type == CmResourceTypeInterrupt);
+            HOST_CHECK(!!(Request->Flags & CM_RESOURCE_INTERRUPT_MESSAGE) == (I < 2));
+            HOST_CHECK(Request->Flags & CM_RESOURCE_INTERRUPT_POLICY_INCLUDED);
+            HOST_CHECK(Request->u.Interrupt.AffinityPolicy == IrqPolicySpecifiedProcessors);
+            HOST_CHECK(Request->u.Interrupt.TargetedProcessors == 4);
+        }
+        Next = (PVOID)&Next->Descriptors[Next->Count];
+    }
+    HOST_CHECK(Request->u.Interrupt.MinimumVector == 54);
+    ExFreePoolWithTag(List, BUS_TAG);
+}
+
+static VOID
 TestPolicy(VOID)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST List;
@@ -404,6 +463,7 @@ main(void)
 {
     TestRequirements();
     TestPolicy();
+    TestInstalledPolicy();
     TestMsi();
     TestMsix();
     TestAssignedAlternative();

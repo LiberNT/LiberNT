@@ -222,6 +222,11 @@ LbpDescribeInterrupt(PIO_RESOURCE_DESCRIPTOR Request, MESSAGE_KIND Kind, ULONG C
     Request->Type = CmResourceTypeInterrupt;
     Request->ShareDisposition = CmResourceShareDeviceExclusive;
     Request->Flags = CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE;
+    if (Line && (Line->Flags & CM_RESOURCE_INTERRUPT_POLICY_INCLUDED))
+    {
+        Request->Flags |= CM_RESOURCE_INTERRUPT_POLICY_INCLUDED;
+        Request->u.Interrupt = Line->u.Interrupt;
+    }
     Request->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - (Kind == MessageMsi ? Count - 1 : 0);
     Request->u.Interrupt.MaximumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN;
 }
@@ -241,9 +246,11 @@ LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirement
     PAGED_CODE();
     ASSERT(Old->AlternativeLists == 1);
     Limit = LbpMessageLimit(Device);
-    Messages->Offered = Limit != 0;
     if (!Limit)
+    {
+        Messages->Offered = FALSE;
         return STATUS_SUCCESS;
+    }
     Base = Old->List->Count;
     if (Base && Old->List->Descriptors[Base - 1].Type == CmResourceTypeInterrupt)
         Line = &Old->List->Descriptors[--Base];
@@ -297,8 +304,45 @@ LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirement
         List = (PVOID)&List->Descriptors[List->Count];
     }
     ASSERT((PUCHAR)List == (PUCHAR)New + Size);
-    ExFreePoolWithTag(Old, BUS_TAG);
+    ExFreePool(Old);
     *Requirements = New;
+    Messages->Offered = TRUE;
+    return STATUS_SUCCESS;
+}
+
+/* PnP can cache the line before the INF has installed the message policy. */
+NTSTATUS
+LbpFilterMessages(PBUS_DEVICE Device, PULONG_PTR Information)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Current = (PVOID)*Information;
+    ULONG Header = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors);
+    ULONG I, Count;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (Device->Started || (!Device->Messages.Msi && !Device->Messages.Msix) ||
+        !Current || Current->ListSize < Header || Current->AlternativeLists != 1)
+        return STATUS_NOT_SUPPORTED;
+    Count = Current->List->Count;
+    if (!Count || Count > (Current->ListSize - Header) / sizeof(IO_RESOURCE_DESCRIPTOR) ||
+        Current->List->Descriptors[Count - 1].Type != CmResourceTypeInterrupt)
+        return STATUS_NOT_SUPPORTED;
+    for (I = 0; I < Count; ++I)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = &Current->List->Descriptors[I];
+
+        if (Request->Type == CmResourceTypeInterrupt && (I != Count - 1 || Request->Option ||
+            (Request->Flags & CM_RESOURCE_INTERRUPT_MESSAGE)))
+            return STATUS_NOT_SUPPORTED;
+    }
+    Status = LbpOfferMessages(Device, &Current);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!Device->Messages.Offered)
+        return STATUS_NOT_SUPPORTED;
+    *Information = (ULONG_PTR)Current;
     return STATUS_SUCCESS;
 }
 

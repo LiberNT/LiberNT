@@ -32,7 +32,9 @@ static BOOLEAN Dark, Held, WentCold;
 static BOOLEAN Delayed, PowerPending;
 static ULONG RefusedControlOffset;
 static USHORT PendingControl, CommandAtD3;
-static BOOLEAN FailCommand;
+static BOOLEAN FailCommand, LoseControls;
+static USHORT Commands[2];
+static ULONG CommandWrites;
 static ULONG Transitions, NativeWrites;
 
 /* The bridge above the function */
@@ -88,8 +90,14 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     HOST_CHECK(Bus != PORT_BUS);
     if (PowerPending)
         ++Early;
-    if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, Command) && FailCommand)
-        return 0;
+    if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, Command))
+    {
+        if (FailCommand)
+            return 0;
+        if (CommandWrites < RTL_NUMBER_OF(Commands))
+            Commands[CommandWrites] = *(PUSHORT)Buffer;
+        ++CommandWrites;
+    }
     if (Offset == EXPRESS_LINK || Offset == EXPRESS_CONTROL2 || Offset == EXPRESS_LINK2)
     {
         HOST_CHECK(Length == sizeof(USHORT));
@@ -122,6 +130,8 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
             Waited = 0;
             if (!(Before & PMCSR_NO_SOFT_RESET))
                 Reset();
+            else if (LoseControls)
+                *Register(EXPRESS_CONTROL) = *Register(EXPRESS_LINK) = *Register(EXPRESS_CONTROL2) = *Register(EXPRESS_LINK2) = 0;
         }
         return Length;
     }
@@ -645,6 +655,79 @@ TestRemovedBridge(VOID)
 }
 
 static VOID
+TestBridgeRestart(VOID)
+{
+    CM_RESOURCE_LIST Assigned = {0};
+    BUS_DEVICE Device;
+    PCI_COMMON_CONFIG Before;
+
+    Run(&Device, PCI_BRIDGE_TYPE);
+    Config.Command |= PCI_DISABLE_LEVEL_INTERRUPT;
+    Config.u.type1.IOBase = 0xF0;
+    Device.PciConfig = Before = Config;
+    Assigned.Count = 1;
+    Assigned.List->PartialResourceList.Count = 1;
+    Assigned.List->PartialResourceList.PartialDescriptors->Type = CmResourceTypeMemory;
+    Assigned.List->PartialResourceList.PartialDescriptors->Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE;
+    Assigned.List->PartialResourceList.PartialDescriptors->u.Memory.Start.QuadPart = 0xFE000000;
+    Assigned.List->PartialResourceList.PartialDescriptors->u.Memory.Length = 0x200000;
+    CommandWrites = 0;
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(LbpConfigurePci(&Device, &Assigned, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(!CommandWrites);
+    Device.Started = Device.FixedPortWindow = TRUE;
+    HOST_CHECK(LbpConfigurePci(&Device, &Assigned, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(CommandWrites == 2 && Commands[0] == PCI_DISABLE_LEVEL_INTERRUPT && Commands[1] == Before.Command);
+    HOST_CHECK(!memcmp(&Config, &Before, sizeof(Before)));
+    KeReleaseMutex(&Device.Lock, FALSE);
+}
+
+static VOID
+TestNewFunctionInD3(BOOLEAN Native, USHORT Flags, BOOLEAN Restart, BOOLEAN HotPlug)
+{
+    BUS_DEVICE Device, Bus = {0}, Bridge = {0};
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    Device.NativeExpress = Native;
+    Bus.Pci = Bus.Fdo = TRUE;
+    Bus.Started = HotPlug;
+    Bridge.Pci = Bridge.Started = TRUE;
+    Bridge.Idle.LastTransition = Restart ? LastDStateTransitionD3hot : LastDStateTransitionStatusUnknown;
+    Device.Parent = &Bus;
+    Device.Bridge = Bus.Bridge = &Bridge;
+    *Register(EXPRESS_CONTROL) = 0x2030;
+    *Register(EXPRESS_LINK) = 0;
+    *Register(EXPRESS_CONTROL2) = 6;
+    *Register(PM_OFFSET + FIELD_OFFSET(PCI_PM_CAPABILITY, PMC)) = 3;
+    *Register(PMCSR) = 3 | Flags;
+    Device.PciConfig = Config;
+    Bus.Lock.OwnerThread = KeGetCurrentThread();
+    LbpReadPowerAbility(&Device);
+    Bus.Lock.OwnerThread = NULL;
+    Device.HotPlugged = HotPlug;
+    LoseControls = TRUE;
+    HOST_CHECK(!Device.Idle.Saved && Device.PowerAbility == 3);
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    if (Native && Flags && Restart && !HotPlug)
+    {
+        RefusedControlOffset = EXPRESS_LINK2;
+        HOST_CHECK(LbpWakeFunction(&Device) == STATUS_DEVICE_CONFIGURATION_ERROR);
+        HOST_CHECK(Device.Idle.Saved && !*Register(EXPRESS_LINK2));
+        RefusedControlOffset = 0;
+    }
+    HOST_CHECK(LbpWakeFunction(&Device) == STATUS_SUCCESS);
+    HOST_CHECK(!Device.Idle.Saved && !Early && *Register(PMCSR) == Flags);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == (Restart && !HotPlug ? 0x2030 : 0));
+    HOST_CHECK(*Register(EXPRESS_LINK) == 0);
+    HOST_CHECK(*Register(EXPRESS_CONTROL2) == (Native && Restart && !HotPlug ? 6 : 0));
+    HOST_CHECK(*Register(EXPRESS_LINK2) == (Native && Restart && !HotPlug ? 1 : 0));
+    HOST_CHECK(Config.u.type0.BaseAddresses[0] == 0xFE000000);
+    HOST_CHECK(LbpWakeFunction(&Device) == STATUS_SUCCESS);
+    KeReleaseMutex(&Device.Lock, FALSE);
+    LoseControls = FALSE;
+}
+
+static VOID
 TestImmediateRestart(BOOLEAN FirmwareNode)
 {
     BUS_DEVICE Device;
@@ -984,6 +1067,12 @@ main(void)
     TestLinkPower(TRUE, 0);
     TestControlVersion();
     TestTruncatedControls();
+    TestBridgeRestart();
+    TestNewFunctionInD3(TRUE, PMCSR_NO_SOFT_RESET, TRUE, FALSE);
+    TestNewFunctionInD3(TRUE, 0, TRUE, FALSE);
+    TestNewFunctionInD3(FALSE, 0, TRUE, FALSE);
+    TestNewFunctionInD3(TRUE, PMCSR_NO_SOFT_RESET, FALSE, FALSE);
+    TestNewFunctionInD3(TRUE, PMCSR_NO_SOFT_RESET, TRUE, TRUE);
     TestImmediateRestart(FALSE);
     TestImmediateRestart(TRUE);
     TestRemovedBridge();
