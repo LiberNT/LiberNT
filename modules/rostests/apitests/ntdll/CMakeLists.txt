@@ -126,6 +126,7 @@ list(APPEND SOURCE
     NtAcceptConnectPort.c
     NtAccessCheck.c
     NtAccessCheckByType.c
+    AccessCheckAuditByHandle.c
     NtAccessCheckByTypeResultList.c
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
