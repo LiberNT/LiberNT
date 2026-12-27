@@ -40,7 +40,10 @@
 #include "ddk/hidsdi.h"
 #include "initguid.h"
 #include "devguid.h"
+#include "ddk/hidclass.h"
 #include "xinput.h"
+
+#include "hidpad.h"
 
 #include "wine/debug.h"
 
@@ -80,6 +83,9 @@ struct xinput_controller
         BYTE haptics_report;
         HIDP_VALUE_CAPS haptics_rumble_caps;
         HIDP_VALUE_CAPS haptics_buzz_caps;
+
+        HIDPAD pad;
+        OVERLAPPED write_ovl;
     } hid;
 };
 
@@ -301,6 +307,18 @@ static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATIO
     if (!controller->enabled) return ERROR_SUCCESS;
     if (!update_rumble && !update_buzz) return ERROR_SUCCESS;
 
+    if (controller->hid.pad.Active)
+    {
+        DWORD written;
+
+        if (!HidPadBuildRumble(&controller->hid.pad, preparsed, state, report_buf, report_len)) return ERROR_SUCCESS;
+        ret = WriteFile(controller->device, report_buf, report_len, NULL, &controller->hid.write_ovl);
+        if (ret || GetLastError() == ERROR_IO_PENDING)
+            ret = GetOverlappedResult(controller->device, &controller->hid.write_ovl, &written, TRUE);
+        if (!ret) WARN("writing the vibration report failed with error %lu\n", GetLastError());
+        return ERROR_SUCCESS;
+    }
+
     report_id = controller->hid.haptics_report;
     status = HidP_InitializeReportForID(HidP_Output, report_id, preparsed, report_buf, report_len);
     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_InitializeReportForID returned %#lx\n", status);
@@ -366,7 +384,12 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
 
     controller->hid.caps = *caps;
     if (!(controller->hid.feature_report_buf = calloc(1, controller->hid.caps.FeatureReportByteLength))) goto failed;
-    if (!controller_check_caps(controller, device, preparsed)) goto failed;
+    if (HidPadIsCandidate(device_path))
+    {
+        if (!HidPadInitialize(&controller->hid.pad, preparsed, caps, &controller->caps)) goto failed;
+        if (!(controller->hid.write_ovl.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL))) goto failed;
+    }
+    else if (!controller_check_caps(controller, device, preparsed)) goto failed;
 
     TRACE("Found gamepad %s\n", debugstr_w(device_path));
 
@@ -388,6 +411,7 @@ failed:
     free(controller->hid.input_report_buf);
     free(controller->hid.output_report_buf);
     free(controller->hid.feature_report_buf);
+    if (controller->hid.write_ovl.hEvent) CloseHandle(controller->hid.write_ovl.hEvent);
     memset(&controller->hid, 0, sizeof(controller->hid));
     controller->device = NULL;
     return FALSE;
@@ -512,31 +536,36 @@ static void try_remove_device(const WCHAR *device_path)
         controller_destroy(&controllers[i], FALSE);
 }
 
-static void update_controller_list(void)
+static void add_class_devices(const GUID *guid)
 {
     char buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + MAX_PATH * sizeof(WCHAR)];
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
     SP_DEVICE_INTERFACE_DATA iface = {sizeof(iface)};
-    GUID guid = GUID_DEVINTERFACE_WINEXINPUT;
     HDEVINFO set;
     DWORD idx;
 
-    EnterCriticalSection(&xinput_cs);
-
-    set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT);
+    set = SetupDiGetClassDevsW(guid, NULL, NULL, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT);
     detail->cbSize = sizeof(*detail);
 
     idx = 0;
-    while (SetupDiEnumDeviceInterfaces(set, NULL, &guid, idx++, &iface))
+    while (SetupDiEnumDeviceInterfaces(set, NULL, guid, idx++, &iface))
     {
         if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, NULL))
+            continue;
+        if (IsEqualGUID(guid, &GUID_DEVINTERFACE_HID) && !HidPadIsCandidate(detail->DevicePath))
             continue;
         if (!try_add_device(detail->DevicePath))
             break;
     }
 
     SetupDiDestroyDeviceInfoList(set);
+}
 
+static void update_controller_list(void)
+{
+    EnterCriticalSection(&xinput_cs);
+    add_class_devices(&GUID_DEVINTERFACE_WINEXINPUT);
+    add_class_devices(&GUID_DEVINTERFACE_HID);
     LeaveCriticalSection(&xinput_cs);
 }
 
@@ -556,6 +585,7 @@ static void controller_destroy(struct xinput_controller *controller, BOOL alread
         free(controller->hid.input_report_buf);
         free(controller->hid.output_report_buf);
         free(controller->hid.feature_report_buf);
+        if (controller->hid.write_ovl.hEvent) CloseHandle(controller->hid.write_ovl.hEvent);
         HidD_FreePreparsedData(controller->hid.preparsed);
         memset(&controller->hid, 0, sizeof(controller->hid));
     }
@@ -576,6 +606,21 @@ static LONG scale_value(ULONG value, const HIDP_VALUE_CAPS *caps, LONG min, LONG
     return min + MulDiv(tmp - caps->LogicalMin, max - min, caps->LogicalMax - caps->LogicalMin);
 }
 
+/* publish the state and wait for the next report, xinput_cs must be held */
+static void controller_read_next(struct xinput_controller *controller, const XINPUT_STATE *state)
+{
+    ULONG report_len = controller->hid.caps.InputReportByteLength;
+    char *report_buf = controller->hid.input_report_buf;
+    BOOL ret;
+
+    if (!controller->enabled) return;
+    if (state) set_current_state(controller - controllers, state);
+    memset(&controller->hid.read_ovl, 0, sizeof(controller->hid.read_ovl));
+    controller->hid.read_ovl.hEvent = controller->read_event;
+    ret = ReadFile(controller->device, report_buf, report_len, NULL, &controller->hid.read_ovl);
+    if (!ret && GetLastError() != ERROR_IO_PENDING) controller_destroy(controller, TRUE);
+}
+
 /* read the controller state from the HID device, xinput_cs must be held */
 static void read_controller_state(struct xinput_controller *controller)
 {
@@ -585,7 +630,6 @@ static void read_controller_state(struct xinput_controller *controller)
     NTSTATUS status;
     USAGE buttons[11];
     ULONG i, button_length, value;
-    BOOL ret;
 
     if (!GetOverlappedResult(controller->device, &controller->hid.read_ovl, &read_len, TRUE))
     {
@@ -596,6 +640,16 @@ static void read_controller_state(struct xinput_controller *controller)
             controller_destroy(controller, TRUE);
         }
         else ERR("Failed to read input report, GetOverlappedResult failed with error %lu\n", GetLastError());
+        return;
+    }
+
+    if (controller->hid.pad.Active)
+    {
+        get_current_state(controller - controllers, &state);
+        if (read_len < report_len) memset(report_buf + read_len, 0, report_len - read_len);
+        if (!HidPadTranslate(&controller->hid.pad, controller->hid.preparsed, report_buf, report_len, &state.Gamepad))
+            controller_read_next(controller, NULL);
+        else controller_read_next(controller, &state);
         return;
     }
 
@@ -670,14 +724,7 @@ static void read_controller_state(struct xinput_controller *controller)
     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_Z returned %#lx\n", status);
     else state.Gamepad.bLeftTrigger = scale_value(value, &controller->hid.lt_caps, 0, 255);
 
-    if (controller->enabled)
-    {
-        set_current_state(controller - controllers, &state);
-        memset(&controller->hid.read_ovl, 0, sizeof(controller->hid.read_ovl));
-        controller->hid.read_ovl.hEvent = controller->read_event;
-        ret = ReadFile(controller->device, report_buf, report_len, NULL, &controller->hid.read_ovl);
-        if (!ret && GetLastError() != ERROR_IO_PENDING) controller_destroy(controller, TRUE);
-    }
+    controller_read_next(controller, &state);
 }
 
 static LRESULT CALLBACK xinput_devnotify_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -685,6 +732,9 @@ static LRESULT CALLBACK xinput_devnotify_wndproc(HWND hwnd, UINT msg, WPARAM wpa
     if (msg == WM_DEVICECHANGE)
     {
         DEV_BROADCAST_DEVICEINTERFACE_W *iface = (DEV_BROADCAST_DEVICEINTERFACE_W *)lparam;
+
+        if (IsEqualGUID(&iface->dbcc_classguid, &GUID_DEVINTERFACE_HID) && !HidPadIsCandidate(iface->dbcc_name))
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
 
         EnterCriticalSection(&xinput_cs);
         if (wparam == DBT_DEVICEARRIVAL) try_add_device(iface->dbcc_name);
@@ -713,7 +763,7 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
         .lpszClassName = L"__wine_xinput_devnotify",
         .lpfnWndProc = xinput_devnotify_wndproc,
     };
-    HDEVNOTIFY notif;
+    HDEVNOTIFY notif, hid_notif;
     HWND hwnd;
     MSG msg;
 
@@ -723,6 +773,8 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
     hwnd = CreateWindowExW(0, cls.lpszClassName, NULL, 0, 0, 0, 0, 0,
                            HWND_MESSAGE, NULL, NULL, NULL);
     notif = RegisterDeviceNotificationW(hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+    filter.dbcc_classguid = GUID_DEVINTERFACE_HID;
+    hid_notif = RegisterDeviceNotificationW(hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     update_controller_list();
     SetEvent(start_event);
@@ -751,6 +803,7 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
 
     ERR("wait failed in the update thread, ret %lu, error %lu\n", ret, GetLastError());
 
+    UnregisterDeviceNotification(hid_notif);
     UnregisterDeviceNotification(notif);
     DestroyWindow(hwnd);
     UnregisterClassW(cls.lpszClassName, xinput_instance);
