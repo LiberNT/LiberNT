@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include "bindcheck.h"
 #include <mstcpip.h>
 #include <ntsecapi.h>
 
@@ -1173,6 +1174,7 @@ WSPBind(SOCKET Handle,
     PTA_ADDRESS DualStack = NULL;
     DWORD V6Only = TRUE;
     INT V6OnlyLength = sizeof(V6Only);
+    INT Errno;
 
     /* Get the Socket Structure associate to this Socket*/
     Socket = GetSocketStructure(Handle);
@@ -1189,6 +1191,12 @@ WSPBind(SOCKET Handle,
     if (!SocketAddress || SocketAddressLength < Socket->HelperData->MinWSAddressLength)
     {
         if (lpErrno) *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    Errno = MsafdCheckBindFamily(Socket, SocketAddress);
+    if (Errno != NO_ERROR)
+    {
+        if (lpErrno) *lpErrno = Errno;
         return SOCKET_ERROR;
     }
 
@@ -4052,22 +4060,12 @@ WSPSetSockOpt(
               return NO_ERROR;
 
            case SO_REUSEADDR:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ReuseAddresses = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
-
            case SO_EXCLUSIVEADDRUSE:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ExclusiveAddressUse = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
+              Errno = MsafdSetShareOption(Socket, optname, optval, optlen);
+              if (Errno == NO_ERROR)
+                  return NO_ERROR;
+              if (lpErrno) *lpErrno = Errno;
+              return SOCKET_ERROR;
 
            case SO_RANDOMIZE_PORT:
               if (optlen < sizeof(BOOLEAN))
