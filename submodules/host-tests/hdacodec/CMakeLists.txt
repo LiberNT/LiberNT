@@ -18,7 +18,7 @@ set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES
 foreach(Test hdacodec hdacodec_display)
     add_executable(${Test} t_${Test}.c "${HDAUDIO_DIR}/hdacodec.c")
     target_include_directories(${Test} PRIVATE "${HDAUDIO_DIR}")
-    target_compile_options(${Test} PRIVATE -std=gnu11 -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(${Test} PRIVATE -std=gnu11 -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     target_link_options(${Test} PRIVATE -fsanitize=address,undefined)
     add_test(NAME ${Test} COMMAND ${Test})
     set_tests_properties(${Test} PROPERTIES TIMEOUT 20)

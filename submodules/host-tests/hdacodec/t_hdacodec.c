@@ -18,12 +18,14 @@
 #define NID_MIC 5
 #define HP_CONFIG 0x02214010
 #define MIC_CONFIG 0x01A19020
+#define SPEAKER_CONFIG 0x90170110
 #define AMP_CAP 0x80053F3Fu
 #define DAC_POWER_ON_GAIN 0x39
 
 static unsigned Failures;
 static int HeadphonePresent = 1;
 static int Amplifiers = 1;
+static uint32_t OutputConfig = HP_CONFIG;
 static uint32_t Log[4096];
 static unsigned LogCount;
 
@@ -79,7 +81,7 @@ static uint32_t Command(void *Context, uint32_t Verb)
     if (Long == 0xF02)
         return Nid == NID_ADC ? NID_MIC : Nid == NID_HP ? NID_DAC : 0;
     if (Long == 0xF1C)
-        return Nid == NID_HP ? HP_CONFIG : Nid == NID_MIC ? MIC_CONFIG : 0;
+        return Nid == NID_HP ? OutputConfig : Nid == NID_MIC ? MIC_CONFIG : 0;
     if (Long == 0xF09)
         return (Nid == NID_HP && HeadphonePresent) ? 0x80000000u : 0;
     if (Long == 0xF20)
@@ -192,6 +194,30 @@ static void TestNoAmplifier(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *
     LogCount = 0;
 }
 
+/* The built-in speaker of a laptop: a fixed connection, value 2 in the top two bits of the pin configuration */
+static void TestFixedSpeaker(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *Identity)
+{
+    HDACODEC_ENDPOINT Endpoint;
+    HDACODEC *Codec = NULL;
+    unsigned Index, Speakers = 0;
+
+    OutputConfig = SPEAKER_CONFIG;
+    CHECK(HdaCodecAttach(Host, Identity, &Codec) == 0);
+    if (Codec != NULL)
+    {
+        for (Index = 0; Index < HdaCodecEndpointCount(Codec); Index++)
+        {
+            CHECK(HdaCodecGetEndpoint(Codec, Index, &Endpoint) == 0);
+            if (Endpoint.Render && Endpoint.PinCount == 1 && Endpoint.Pins[0].Node == NID_HP && Endpoint.Pins[0].Config == SPEAKER_CONFIG)
+                Speakers++;
+        }
+        CHECK(Speakers == 1);
+        HdaCodecDetach(Codec);
+    }
+    OutputConfig = HP_CONFIG;
+    LogCount = 0;
+}
+
 int main(void)
 {
     HDACODEC_HOST Host = { NULL, Command, UnsolAlloc, UnsolFree, NULL, NULL };
@@ -200,6 +226,7 @@ int main(void)
     HDACODEC *Codec = NULL;
     unsigned Index, RenderIndex = 99, CaptureIndex = 99;
 
+    TestFixedSpeaker(&Host, &Identity);
     TestNoAmplifier(&Host, &Identity);
     CHECK(HdaCodecAttach(&Host, &Identity, &Codec) == 0);
     if (Codec == NULL)
