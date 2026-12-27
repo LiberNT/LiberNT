@@ -198,6 +198,7 @@ list(APPEND SOURCE
     NonClientPaint.c
     NonClientUpdate.c
     OccludedPageSwitch.c
+    OwnedWindowAttach.c
     OwnedZOrder.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
@@ -289,6 +290,7 @@ list(APPEND SOURCE
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
+    WindowCreateTerminate.c
     WndProc.c
     wsprintf.c)
 

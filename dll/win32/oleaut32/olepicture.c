@@ -2011,6 +2011,7 @@ static BOOL serializeIcon(HICON hIcon, void ** ppBuffer, unsigned int * pLength)
 #ifdef __LIBERNT__
             unsigned char *new_data;
             ULONGLONG total_size;
+            LONG lines;
 #endif
 
 #ifdef __LIBERNT__
@@ -2108,8 +2109,15 @@ static BOOL serializeIcon(HICON hIcon, void ** ppBuffer, unsigned int * pLength)
 			pIconEntry->dwDIBSize = iDataSize - (3 * sizeof(WORD) + sizeof(CURSORICONFILEDIRENTRY));
 
 			/* Get the actual bitmap data from the icon bitmap */
+#ifdef __LIBERNT__
+            lines = pIconBitmapHeader->biHeight / 2;
+            if (GetDIBits(hDC, infoIcon.hbmColor, 0, lines, pIconData + iOffsetColorData,
+                          pInfoBitmap, DIB_RGB_COLORS) != lines)
+                goto done;
+#else
 			GetDIBits(hDC, infoIcon.hbmColor, 0, pInfoBitmap->bmiHeader.biHeight,
 				pIconData + iOffsetColorData, pInfoBitmap, DIB_RGB_COLORS);
+#endif
 			if (iNumEntriesPalette > 0) {
 				memcpy(pIconData + iOffsetPalette, pInfoBitmap->bmiColors,
 					iNumEntriesPalette * sizeof(RGBQUAD));
@@ -2129,8 +2137,18 @@ static BOOL serializeIcon(HICON hIcon, void ** ppBuffer, unsigned int * pLength)
 
 			}
 */
+#ifdef __LIBERNT__
+            if (!GetDIBits(hDC, infoIcon.hbmMask, 0, 0, NULL, pInfoBitmap, DIB_RGB_COLORS) ||
+                pInfoBitmap->bmiHeader.biWidth != pIconBitmapHeader->biWidth ||
+                pInfoBitmap->bmiHeader.biHeight != lines ||
+                pInfoBitmap->bmiHeader.biBitCount != 1 ||
+                GetDIBits(hDC, infoIcon.hbmMask, 0, lines, pIconData + iOffsetMaskData,
+                          pInfoBitmap, DIB_RGB_COLORS) != lines)
+                goto done;
+#else
             GetDIBits(hDC, infoIcon.hbmMask, 0, 0, NULL, pInfoBitmap, DIB_RGB_COLORS);
             GetDIBits(hDC, infoIcon.hbmMask, 0, pIconEntry->bHeight, pIconData + iOffsetMaskData, pInfoBitmap, DIB_RGB_COLORS);
+#endif
 
 			/* Write out everything produced so far to the stream */
 			*ppBuffer = pIconData; *pLength = iDataSize;

@@ -778,6 +778,8 @@ RtlGetFullPathName_Ustr(
     ULONG  SourceLength;
 
 
+    Size = min(Size, MAXUSHORT);
+
     /* For now, assume the name is valid */
     DPRINT("Filename: %wZ\n", FileName);
     DPRINT("Size and buffer: %lx %p\n", Size, Buffer);
@@ -960,7 +962,7 @@ RtlGetFullPathName_Ustr(
                         break;
 
                     case STATUS_BUFFER_TOO_SMALL:
-                        reqsize = EnvVarValue.Length + SourceLength + sizeof(UNICODE_NULL);
+                        reqsize = EnvVarValue.Length + sizeof(WCHAR) + SourceLength + sizeof(UNICODE_NULL);
                         goto Quit;
 
                     default:
@@ -1053,14 +1055,6 @@ RtlGetFullPathName_Ustr(
     /* Copy the remaining part of the path */
     RtlMoveMemory(Buffer + PrefixLength / sizeof(WCHAR), Source, SourceLength + sizeof(WCHAR));
 
-    /* Some cleanup */
-    Prefix = NULL;
-    if (EnvVarValue.Buffer)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
-        EnvVarValue.Buffer = NULL;
-    }
-
     /*
      * Finally, put the path in canonical form (remove redundant . and ..,
      * (back)slashes...) and retrieve the length of the full path name
@@ -1091,9 +1085,12 @@ RtlGetFullPathName_Ustr(
     }
 
 Quit:
+    if (EnvVarValue.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
+
     /* Release PEB lock */
     RtlReleasePebLock();
 
+    if (reqsize > UNICODE_STRING_MAX_BYTES) return 0;
     return reqsize;
 }
 
