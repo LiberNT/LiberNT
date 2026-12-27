@@ -380,11 +380,12 @@ OslLoadCoreImage(
     _In_ PCSTR ModuleName,
     _In_ TYPE_OF_MEMORY MemoryType)
 {
-    CHAR Path[OSL_PATH_CHARS];
+    CHAR Path[OSL_PATH_CHARS], FullName[OSL_PATH_CHARS];
     PKLDR_DATA_TABLE_ENTRY Entry;
     PVOID Base;
 
-    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)))
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)) ||
+        !PeGetSystemPath(Path, FullName, sizeof(FullName)))
         return NULL;
 
     Base = PeLoadImage(Device, Path, MemoryType);
@@ -396,7 +397,7 @@ OslLoadCoreImage(
 
     if (!PeLdrAllocateDataTableEntry(&LoaderBlock->LoadOrderListHead,
                                      ModuleName,
-                                     ModuleName,
+                                     FullName,
                                      PaToVa(Base),
                                      &Entry))
     {
