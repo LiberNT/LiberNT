@@ -286,6 +286,7 @@ KMT_TESTFUNC Test_HalPortIo;
 #endif
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
+KMT_TESTFUNC Test_HalDmaMapRegisters;
 KMT_TESTFUNC Test_HdAudBusInterface;
 KMT_TESTFUNC Test_KsClockFunctions;
 KMT_TESTFUNC Test_KsClockObject;
@@ -931,6 +932,7 @@ const KMT_TEST TestList[] =
 #endif
     { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
+    { "HalDmaMapRegisters",                 Test_HalDmaMapRegisters },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsAvCapture",                        Test_KsAvCapture },
     { "KsAvClock",                          Test_KsAvClock },
