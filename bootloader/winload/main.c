@@ -336,7 +336,7 @@ OslLoadDebugTransport(
     _In_ PCSTR Directory,
     _In_ BOOLEAN Network)
 {
-    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : "kdserial.dll";
+    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : OSL_DEBUG_MODULE;
     PKLDR_DATA_TABLE_ENTRY Entry;
     ULONG i;
 
