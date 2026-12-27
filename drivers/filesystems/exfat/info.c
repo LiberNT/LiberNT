@@ -332,10 +332,15 @@ ExFatSetBasicInformation(
     {
         if (Information->FileAttributes)
         {
-            /* Mirror what f_chmod actually wrote, through the shared mapping. */
+            /* Mirror what f_chmod actually wrote, through the shared mapping.
+               TEMPORARY never reaches the disk — Windows keeps it in memory
+               only — so it rides along in the FCB and the directory index. */
             Fcb->FileAttributes =
                 ExFatFatAttributesToNt(Attributes |
-                                       (Fcb->IsDirectory ? AM_DIR : 0));
+                                       (Fcb->IsDirectory ? AM_DIR : 0)) |
+                (Information->FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
         }
         /* Cache exactly what was stored: validated creation and write times.
            ChangeTime has no on-disk field in exFAT, so the input is never
