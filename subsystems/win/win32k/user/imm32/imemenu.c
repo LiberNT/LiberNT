@@ -925,11 +925,11 @@ ImmGetImeMenuItemsAW(
     IMEMENUITEMINFOA ParentA, *pItemA;
     IMEMENUITEMINFOW ParentW, *pItemW;
     PVOID pNewItems = NULL, pNewParent = NULL;
+    DWORD cbNewItems = dwSize;
 
     /* Are text types (ANSI/Wide) different between IME and target? */
     if (bImcIsAnsi != bTargetIsAnsi)
     {
-        DWORD cbTotal;
         if (bTargetIsAnsi)
         {
             /* Convert the parent */
@@ -942,8 +942,8 @@ ImmGetImeMenuItemsAW(
             /* Allocate buffer for new items */
             if (lpImeMenuItems)
             {
-                cbTotal = ((dwSize / sizeof(IMEMENUITEMINFOA)) * sizeof(IMEMENUITEMINFOW));
-                pNewItems = ImmLocalAlloc(0, cbTotal);
+                cbNewItems = ((dwSize / sizeof(IMEMENUITEMINFOA)) * sizeof(IMEMENUITEMINFOW));
+                pNewItems = ImmLocalAlloc(0, cbNewItems);
                 if (!pNewItems)
                 {
                     ERR("!pNewItems\n");
@@ -963,8 +963,8 @@ ImmGetImeMenuItemsAW(
             /* Allocate buffer for new items */
             if (lpImeMenuItems)
             {
-                cbTotal = ((dwSize / sizeof(IMEMENUITEMINFOW)) * sizeof(IMEMENUITEMINFOA));
-                pNewItems = ImmLocalAlloc(0, cbTotal);
+                cbNewItems = ((dwSize / sizeof(IMEMENUITEMINFOW)) * sizeof(IMEMENUITEMINFOA));
+                pNewItems = ImmLocalAlloc(0, cbNewItems);
                 if (!pNewItems)
                 {
                     ERR("!pNewItems\n");
@@ -981,7 +981,7 @@ ImmGetImeMenuItemsAW(
     }
 
     /* Get IME menu items from the IME */
-    ret = pImeDpi->ImeGetImeMenuItems(hIMC, dwFlags, dwType, pNewParent, pNewItems, dwSize);
+    ret = pImeDpi->ImeGetImeMenuItems(hIMC, dwFlags, dwType, pNewParent, pNewItems, cbNewItems);
     if (!ret)
     {
         ERR("ImeGetImeMenuItems failed\n");
@@ -1002,7 +1002,7 @@ ImmGetImeMenuItemsAW(
             /* Convert the items */
             pItemW = pNewItems;
             pItemA = lpImeMenuItems;
-            for (iItem = 0; iItem < ret; ++iItem, ++pItemW, ++pItemA)
+            for (iItem = 0; iItem < min(ret, cbNewItems / sizeof(*pItemW)); ++iItem, ++pItemW, ++pItemA)
             {
                 Imm32ImeMenuWideToAnsi(pItemW, pItemA, pImeDpi->uCodePage);
             }
@@ -1016,7 +1016,7 @@ ImmGetImeMenuItemsAW(
             /* Convert the items */
             pItemA = pNewItems;
             pItemW = lpImeMenuItems;
-            for (iItem = 0; iItem < dwSize; ++iItem, ++pItemA, ++pItemW)
+            for (iItem = 0; iItem < min(ret, cbNewItems / sizeof(*pItemA)); ++iItem, ++pItemA, ++pItemW)
             {
                 Imm32ImeMenuAnsiToWide(pItemA, pItemW, pImeDpi->uCodePage, TRUE);
             }
