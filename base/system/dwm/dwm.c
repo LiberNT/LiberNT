@@ -1588,6 +1588,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             for (i = 0; i < hdr->Count; ++i)
                 DwmDxAcknowledgeSurface(&wins[i]);
+            DwmDxScanoutStopped();
+            DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
             forceFull = TRUE;
             if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -1966,10 +1968,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                     gpuDeferred = TRUE;
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
+                    DwmDxScanoutStopped();
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
                 }
                 DwmGpuComposeShutdown();
+                DwmDxScanoutStopped();
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
                 DwmVisualTreeAcknowledge(dcompBatchSeq);

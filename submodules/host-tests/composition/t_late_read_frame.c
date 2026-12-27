@@ -127,7 +127,8 @@ RETURNS_ZERO(GetProcAddress); RETURNS_ZERO(PeekMessageW); RETURNS_ZERO(QueryPerf
 RETURNS_ZERO(QueryPerformanceFrequency);
 RETURNS_ONE(CloseHandle); RETURNS_ONE(CreateCompatibleDC); RETURNS_ONE(DeleteDC); RETURNS_ONE(DeleteObject);
 RETURNS_ONE(DwmDxAcknowledgeSurface); RETURNS_ONE(DwmDxCleanupSurfaces); RETURNS_ONE(DwmDxHoldFrames);
-RETURNS_ONE(DwmDxIdleFrames); RETURNS_ONE(DwmDxReleaseRedirectionMappings); RETURNS_ONE(DwmDxSweepSurfaces);
+RETURNS_ONE(DwmDxIdleFrames); RETURNS_ONE(DwmDxReleaseRedirectionMappings); RETURNS_ONE(DwmDxScanoutStopped);
+RETURNS_ONE(DwmDxSweepSurfaces);
 RETURNS_ONE(DwmFrameOutlineColor); RETURNS_ONE(DwmGpuComposeBlurWindow); RETURNS_ONE(DwmGpuComposeCaptureBackdrop);
 RETURNS_ONE(DwmGpuComposeClientCopiesRetired); RETURNS_ONE(DwmGpuComposeCommitStableWindow);
 RETURNS_ONE(DwmGpuComposeHasPointerImage); RETURNS_ONE(DwmGpuComposeIsActive); RETURNS_ONE(DwmGpuComposeOutline);
