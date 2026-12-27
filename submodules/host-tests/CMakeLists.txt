@@ -46,6 +46,7 @@ option(HOST_TEST_DEFRAG "Build native drive optimization tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
 option(HOST_TEST_MKHIVE "Build native registry hive maker tests" ON)
+option(HOST_TEST_BOOTDATA "Build native boot registry data tests" ON)
 option(HOST_TEST_NTFSWIM "Build native WIM backed NTFS volume tests" ON)
 option(HOST_TEST_RDSCRATCH "Build native boot RAM volume write space tests" ON)
 option(HOST_TEST_WIMEXTRACT "Build native WIM image extraction tests" ON)
@@ -631,4 +632,9 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_JXR)
     add_subdirectory(jxr)
+endif()
+
+
+if(BUILD_TESTING AND HOST_TEST_BOOTDATA)
+    add_subdirectory(bootdata)
 endif()
