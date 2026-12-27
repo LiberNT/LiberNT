@@ -38,10 +38,27 @@ START_TEST(LocaleDisplayName)
         0x62c9, 0x4e01, 0x8bed, 0xff0c,
         0x585e, 0x5c14, 0x7ef4, 0x4e9a, L')', 0
     };
-    static const WCHAR JaEnUs[] = {
-        0x82f1, 0x8a9e, L' ', L'(',
-        0x30a2, 0x30e1, 0x30ea, 0x30ab, 0x5408, 0x8846, 0x56fd, L')', 0
+    static const struct
+    {
+        PCWSTR Name;
+        LCTYPE Type;
+        PCWSTR Expected;
+    } Japanese[] =
+    {
+        { L"en-US", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u82f1\u8a9e (\u7c73\u56fd)" },
+        { L"en-GB", LOCALE_SLOCALIZEDCOUNTRYNAME, L"\u82f1\u56fd" },
+        { L"zh-HK", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u7e41\u4f53\u4e2d\u56fd\u8a9e (\u9999\u6e2f\u7279\u5225\u884c\u653f\u533a)" },
+        { L"zh-MO", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u7e41\u4f53\u4e2d\u56fd\u8a9e (\u30de\u30ab\u30aa\u7279\u5225\u884c\u653f\u533a)" },
+        { L"zh-MO", LOCALE_SLOCALIZEDCOUNTRYNAME, L"\u30de\u30ab\u30aa" },
+        { L"fa", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u30da\u30eb\u30b7\u30e3\u8a9e" },
+        { L"fa-IR", LOCALE_SLOCALIZEDLANGUAGENAME, L"\u30da\u30eb\u30b7\u30e3\u8a9e" },
+        { L"fa-IR", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u30da\u30eb\u30b7\u30a2\u8a9e (\u30a4\u30e9\u30f3)" },
+        { L"sr-Latn-RS", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u30bb\u30eb\u30d3\u30a2\u8a9e (\u30e9\u30c6\u30f3\u3001\u30bb\u30eb\u30d3\u30a2)" },
+        { L"sr-Cyrl-RS", LOCALE_SLOCALIZEDLANGUAGENAME, L"\u30bb\u30eb\u30d3\u30a2\u8a9e (\u30ad\u30ea\u30eb)" },
+        { L"ff-Adlm", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u30d5\u30e9\u8a9e (\u30a2\u30c9\u30e9\u30e0)" },
+        { L"", LOCALE_SLOCALIZEDDISPLAYNAME, L"\u30ed\u30b1\u30fc\u30eb\u306b\u4f9d\u5b58\u3057\u306a\u3044\u8a00\u8a9e (\u30ed\u30b1\u30fc\u30eb\u306b\u4f9d\u5b58\u3057\u306a\u3044\u56fd)" },
     };
+    UINT i;
     static const WCHAR JaJaJp[] = { 0x65e5, 0x672c, 0x8a9e, L' ', L'(', 0x65e5, 0x672c, L')', 0 };
     static const WCHAR TwEnUs[] = { 0x82f1, 0x6587, L' ', L'(', 0x7f8e, 0x570b, L')', 0 };
     static const WCHAR TwZhTw[] = { 0x4e2d, 0x6587, L' ', L'(', 0x7e41, 0x9ad4, L',', L' ', 0x53f0, 0x7063, L')', 0 };
@@ -96,7 +113,16 @@ START_TEST(LocaleDisplayName)
     ok(wcscmp(Buffer, ZhSrLatnRs) == 0, "sr-Latn-RS got %S\n", Buffer);
 
     ok(pSetThreadUILanguage(0x0411) == 0x0411, "SetThreadUILanguage(0411) failed\n");
-    ExpectLocaleString("ja-JP UI -> en-US disp", 0x0409, LOCALE_SLOCALIZEDDISPLAYNAME, JaEnUs);
+    ExpectLocaleString("ja-JP UI -> en-US disp", 0x0409, LOCALE_SLOCALIZEDDISPLAYNAME,
+                       L"\u82f1\u8a9e (\u7c73\u56fd)");
+    for (i = 0; i < ARRAYSIZE(Japanese); ++i)
+    {
+        ZeroMemory(Buffer, sizeof(Buffer));
+        Ret = pGetLocaleInfoEx(Japanese[i].Name, Japanese[i].Type, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret == (INT)wcslen(Japanese[i].Expected) + 1 && !wcscmp(Buffer, Japanese[i].Expected),
+           "ja-JP UI -> %S type %lu got %S (%d), expected %S\n",
+           Japanese[i].Name, Japanese[i].Type, Buffer, Ret, Japanese[i].Expected);
+    }
     ExpectLocaleString("ja-JP UI -> ja-JP disp", 0x0411, LOCALE_SLOCALIZEDDISPLAYNAME, JaJaJp);
 
     ok(pSetThreadUILanguage(0x0404) == 0x0404, "SetThreadUILanguage(0404) failed\n");

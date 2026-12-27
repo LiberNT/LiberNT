@@ -344,6 +344,40 @@ NlsCopyFormatted(WCHAR *OutBuffer, SIZE_T OutCch, const WCHAR *Format, ...)
     return Written > 0 && (SIZE_T)Written < OutCch;
 }
 
+static const WCHAR *
+NlsJapaneseName(const WCHAR *Name, WORD Length, WORD LcType)
+{
+    SIZE_T Low = 0, High = ARRAY_SIZE(NlsJapaneseNames);
+
+    ASSERT(Name != NULL);
+    while (Low < High)
+    {
+        SIZE_T Mid = Low + (High - Low) / 2;
+        const WCHAR *Key = NlsJapaneseNames[Mid].Name;
+        INT Result = wcsncmp(Name, Key, Length);
+
+        if (Result < 0 || (Result == 0 && Key[Length]))
+            High = Mid;
+        else if (Result > 0)
+            Low = Mid + 1;
+        else
+        {
+            switch (LcType)
+            {
+                case LOCALE_SLOCALIZEDDISPLAYNAME:
+                    return NlsJapaneseNames[Mid].Display;
+                case LOCALE_SLOCALIZEDLANGUAGENAME:
+                    return NlsJapaneseNames[Mid].Language;
+                case LOCALE_SLOCALIZEDCOUNTRYNAME:
+                    return NlsJapaneseNames[Mid].Country;
+                default:
+                    return NULL;
+            }
+        }
+    }
+    return NULL;
+}
+
 BOOL
 NlsFormatLocalizedLocaleInfo(
     const NLS_LOCALE_DATA *Locale,
@@ -408,6 +442,13 @@ NlsFormatLocalizedLocaleInfo(
     }
 
     NameLen = LocaleStrings[Locale->sname];
+    if (Table == &NlsUiDisplayTables[NLS_UI_JA])
+    {
+        const WCHAR *Value = NlsJapaneseName(LocaleStrings + Locale->sname + 1, NameLen, LcType);
+
+        if (Value)
+            return NlsCopyFormatted(OutBuffer, OutCch, L"%s", Value);
+    }
     if (NameLen == 0)
         return FALSE;
 
@@ -487,6 +528,8 @@ NlsFormatLocalizedLocaleInfo(
             return FALSE;
     }
 
+    if (ScriptStr && TerrStr && Table == &NlsUiDisplayTables[NLS_UI_JA])
+        return NlsCopyFormatted(OutBuffer, OutCch, L"%s (%s\x3001%s)", LangStr, ScriptStr, TerrStr);
     if (ScriptStr && TerrStr)
         return NlsCopyFormatted(OutBuffer, OutCch, bZhHans ? L"%s(%s\xFF0C%s)" : L"%s (%s, %s)", LangStr, ScriptStr, TerrStr);
     if (ScriptStr)
