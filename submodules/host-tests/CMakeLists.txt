@@ -98,6 +98,7 @@ option(HOST_TEST_MSI "Build native installer database tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_JXR "Build native JPEG XR decoder tests" ON)
+option(HOST_TEST_XINPUT "Build native XInput controller tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
@@ -650,6 +651,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_JXR)
     add_subdirectory(jxr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_XINPUT)
+    add_subdirectory(xinput)
 endif()
 
 
