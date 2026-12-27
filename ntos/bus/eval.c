@@ -850,31 +850,37 @@ LbpDecodeArgs(AML_CONTEXT *Context, const UCHAR *Bytes, ULONG Size, ULONG Count,
             Args[Index].Kind = AmlInteger;
             RtlCopyMemory(&Args[Index].Number, Data, Arg.DataLength);
         }
-        else if (Arg.Type == ACPI_METHOD_ARGUMENT_BUFFER || Arg.Type == ACPI_METHOD_ARGUMENT_STRING)
+        else if (Arg.Type != ACPI_METHOD_ARGUMENT_PACKAGE_EX)
         {
             if (Arg.Type == ACPI_METHOD_ARGUMENT_STRING && (!Arg.DataLength || Data[Arg.DataLength - 1]))
                 return STATUS_ACPI_INVALID_DATA;
-            Args[Index].Kind = Arg.Type == ACPI_METHOD_ARGUMENT_BUFFER ? AmlBuffer : AmlString;
+            Args[Index].Kind = Arg.Type == ACPI_METHOD_ARGUMENT_STRING ? AmlString : AmlBuffer;
             Args[Index].Size = Arg.DataLength;
             Args[Index].Bytes = Context->Allocate(Context->Heap, Arg.DataLength + 1);
             if (!Args[Index].Bytes)
                 return STATUS_INSUFFICIENT_RESOURCES;
             RtlCopyMemory(Args[Index].Bytes, Data, Arg.DataLength);
         }
-        else if (Arg.Type == ACPI_METHOD_ARGUMENT_PACKAGE)
+        else
         {
             ACPI_METHOD_ARGUMENT Item;
             ULONG Items = 0, Offset;
 
+            if (Arg.DataLength && Arg.DataLength < sizeof(Item))
+                return STATUS_INVALID_PARAMETER;
             for (Offset = 0; Offset < Arg.DataLength; Offset += (ULONG)ACPI_METHOD_ARGUMENT_LENGTH(Item.DataLength))
             {
                 if (Arg.DataLength - Offset < sizeof(Item))
-                    return STATUS_INFO_LENGTH_MISMATCH;
+                    return STATUS_OBJECT_TYPE_MISMATCH;
                 RtlCopyMemory(&Item, Data + Offset, sizeof(Item));
+                if (Item.Type > ACPI_METHOD_ARGUMENT_PACKAGE_EX ||
+                    ACPI_METHOD_ARGUMENT_LENGTH(Item.DataLength) > Arg.DataLength - Offset)
+                {
+                    return STATUS_OBJECT_TYPE_MISMATCH;
+                }
                 ++Items;
             }
-            if (Offset != Arg.DataLength)
-                return STATUS_INFO_LENGTH_MISMATCH;
+            ASSERT(Offset == Arg.DataLength);
             Args[Index].Kind = AmlPackage;
             Args[Index].Size = Items;
             Args[Index].Items = Context->Allocate(Context->Heap, max(Items, 1) * sizeof(AML_VALUE));
@@ -885,8 +891,6 @@ LbpDecodeArgs(AML_CONTEXT *Context, const UCHAR *Bytes, ULONG Size, ULONG Count,
             if (!NT_SUCCESS(Status))
                 return Status;
         }
-        else
-            return STATUS_NOT_SUPPORTED;
         Bytes += Length;
         Size -= Length;
     }

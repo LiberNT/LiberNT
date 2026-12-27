@@ -686,6 +686,7 @@ KMT_TESTFUNC Test_IoStackKM;
 KMT_TESTFUNC Test_IoActivityId;
 KMT_TESTFUNC Test_IoI8042Hook;
 KMT_TESTFUNC Test_IoI8042Sync;
+KMT_TESTFUNC Test_IoAcpiArguments;
 KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
 KMT_TESTFUNC Test_IoAcpiOsc;
@@ -1123,6 +1124,7 @@ const KMT_TEST TestList[] =
     { "IoActivityId",                       Test_IoActivityId },
     { "IoI8042Hook",                        Test_IoI8042Hook },
     { "IoI8042Sync",                        Test_IoI8042Sync },
+    { "IoAcpiArguments",                    Test_IoAcpiArguments },
     { "IoAcpiFaults",                       Test_IoAcpiFaults },
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
     { "IoAcpiOsc",                          Test_IoAcpiOsc },

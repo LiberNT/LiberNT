@@ -908,14 +908,14 @@ PutArgument(UCHAR *Buffer, USHORT Type, const void *Data, USHORT Length)
 }
 
 static NTSTATUS
-EvaluatePackage(const void *Data, USHORT Length, PVOID Output, ULONG OutputLength, ULONG_PTR *Information)
+EvaluatePackage(USHORT Type, const void *Data, USHORT Length, PVOID Output, ULONG OutputLength, ULONG_PTR *Information)
 {
     ACPI_EVAL_INPUT_BUFFER_COMPLEX_EX Input = {ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE_EX, "ECHO", 0, 1, {{0}}};
     ULONG Offset = FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX_EX, Argument), Size;
     UCHAR *Buffer = malloc(Offset + ACPI_METHOD_ARGUMENT_LENGTH(Length));
     NTSTATUS Status;
 
-    Size = Offset + PutArgument(Buffer + Offset, ACPI_METHOD_ARGUMENT_PACKAGE, Data, Length);
+    Size = Offset + PutArgument(Buffer + Offset, Type, Data, Length);
     Input.Size = Size;
     memcpy(Buffer, &Input, Offset);
     Status = Evaluate(1, Buffer, Size, Output, OutputLength, Information);
@@ -923,24 +923,40 @@ EvaluatePackage(const void *Data, USHORT Length, PVOID Output, ULONG OutputLengt
     return Status;
 }
 
+/* A plain package, like any other unknown type, reaches the method as its bytes; an extended package as a package of its items */
 static void
 TestPackageArguments(void)
 {
-    static const ULONG Number = 7;
-    ULONG Storage[64] = {0}, Length, I, Count;
+    static const ULONG Number = 7, Zero = 0;
+    static const USHORT Raw[] = {ACPI_METHOD_ARGUMENT_PACKAGE, ACPI_METHOD_ARGUMENT_PACKAGE_EX + 1, 0xffff};
+    ULONG Storage[64] = {0}, Length, First, Second, I, J, Count;
     PACPI_EVAL_OUTPUT_BUFFER Output = (PVOID)Storage;
     PACPI_METHOD_ARGUMENT Arg = Output->Argument;
     UCHAR Items[64], Inner[16], Deep[1024];
     ULONG_PTR Information;
+    NTSTATUS Status, Expected;
 
-    HOST_CHECK(EvaluatePackage(NULL, 0, Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
+    HOST_CHECK(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, NULL, 0, Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
     HOST_CHECK(Output->Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE && Output->Count == 0);
 
-    Length = PutArgument(Items, ACPI_METHOD_ARGUMENT_INTEGER, &Number, sizeof(Number));
-    Length += PutArgument(Items + Length, ACPI_METHOD_ARGUMENT_BUFFER, "abcde", 5);
+    First = PutArgument(Items, ACPI_METHOD_ARGUMENT_INTEGER, &Number, sizeof(Number));
+    Second = First + PutArgument(Items + First, ACPI_METHOD_ARGUMENT_BUFFER, "abcde", 5);
     I = PutArgument(Inner, ACPI_METHOD_ARGUMENT_STRING, "xyz", 4);
-    Length += PutArgument(Items + Length, ACPI_METHOD_ARGUMENT_PACKAGE, Inner, (USHORT)I);
-    HOST_CHECK(EvaluatePackage(Items, (USHORT)Length, Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
+    Length = Second + PutArgument(Items + Second, ACPI_METHOD_ARGUMENT_PACKAGE, Inner, (USHORT)I);
+
+    /* The request of a HID over I2C driver: a package of one zero without an item header */
+    HOST_CHECK(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE, &Zero, sizeof(Zero), Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
+    HOST_CHECK(Output->Count == 1 && Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER && Arg->DataLength == 4 && !memcmp(Arg->Data, &Zero, 4));
+    for (J = 0; J < RTL_NUMBER_OF(Raw); ++J)
+    {
+        for (I = 0; I <= Length; ++I)
+        {
+            HOST_CHECK(EvaluatePackage(Raw[J], Items, (USHORT)I, Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
+            HOST_CHECK(Output->Count == 1 && Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER && Arg->DataLength == I && !memcmp(Arg->Data, Items, I));
+        }
+    }
+
+    HOST_CHECK(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Items, (USHORT)Length, Storage, sizeof(Storage), &Information) == STATUS_SUCCESS);
     Count = Allocations;
     HOST_CHECK(Output->Count == 3);
     if (Output->Count == 3)
@@ -948,20 +964,32 @@ TestPackageArguments(void)
         HOST_CHECK(Arg->Type == ACPI_METHOD_ARGUMENT_INTEGER && Arg->Argument == Number);
         Arg = ACPI_METHOD_NEXT_ARGUMENT(Arg);
         HOST_CHECK(Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER && Arg->DataLength == 5 && !memcmp(Arg->Data, "abcde", 5));
+        PutArgument(Deep, ACPI_METHOD_ARGUMENT_BUFFER, Inner, 8);
+        HOST_CHECK(!memcmp((PUCHAR)Arg + ACPI_METHOD_ARGUMENT_LENGTH(5), Deep, ACPI_METHOD_ARGUMENT_LENGTH(8)));
+        Arg = Output->Argument;
     }
     for (I = 1; I < Length; ++I)
-        if (I != 8 && I != 17)
-            HOST_CHECK(EvaluatePackage(Items, (USHORT)I, Storage, sizeof(Storage), &Information) == STATUS_INFO_LENGTH_MISMATCH);
+    {
+        Expected = I < 8 ? STATUS_INVALID_PARAMETER : I == First || I == Second ? STATUS_SUCCESS : STATUS_OBJECT_TYPE_MISMATCH;
+        Status = EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Items, (USHORT)I, Storage, sizeof(Storage), &Information);
+        HOST_CHECK(Status == Expected);
+    }
     for (I = 1; I <= Count; ++I)
     {
         FailAt = I;
-        HOST_CHECK(!NT_SUCCESS(EvaluatePackage(Items, (USHORT)Length, Storage, sizeof(Storage), &Information)));
+        HOST_CHECK(!NT_SUCCESS(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Items, (USHORT)Length, Storage, sizeof(Storage), &Information)));
         FailAt = 0;
     }
-    Length = PutArgument(Deep, ACPI_METHOD_ARGUMENT_PACKAGE, NULL, 0);
+
+    PutArgument(Items, ACPI_METHOD_ARGUMENT_PACKAGE_EX + 1, &Number, sizeof(Number));
+    HOST_CHECK(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Items, 8, Storage, sizeof(Storage), &Information) == STATUS_OBJECT_TYPE_MISMATCH);
+    PutArgument(Items, ACPI_METHOD_ARGUMENT_PACKAGE_EX, &Number, sizeof(Number));
+    HOST_CHECK(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Items, 8, Storage, sizeof(Storage), &Information) == STATUS_INVALID_PARAMETER);
+
+    Length = PutArgument(Deep, ACPI_METHOD_ARGUMENT_PACKAGE_EX, NULL, 0);
     for (I = 0; I < 100; ++I)
-        Length = PutArgument(Deep, ACPI_METHOD_ARGUMENT_PACKAGE, Deep, (USHORT)Length);
-    HOST_CHECK(!NT_SUCCESS(EvaluatePackage(Deep, (USHORT)Length, Storage, sizeof(Storage), &Information)));
+        Length = PutArgument(Deep, ACPI_METHOD_ARGUMENT_PACKAGE_EX, Deep, (USHORT)Length);
+    HOST_CHECK(!NT_SUCCESS(EvaluatePackage(ACPI_METHOD_ARGUMENT_PACKAGE_EX, Deep, (USHORT)Length, Storage, sizeof(Storage), &Information)));
 }
 
 int main(int argc, char **argv)
