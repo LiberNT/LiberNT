@@ -50,6 +50,7 @@ extern void func_heapdesc(void);
 extern void func_heaps(void);
 extern void func_heaps_parallel(void);
 extern void func_interfaces(void);
+extern void func_legacy_barriers(void);
 extern void func_nulloutput(void);
 extern void func_packedyuv(void);
 extern void func_pipeline(void);
@@ -165,6 +166,7 @@ const struct test winetest_testlist[] =
     { "heaps", func_heaps },
     { "heaps_parallel", func_heaps_parallel },
     { "interfaces", func_interfaces },
+    { "legacy_barriers", func_legacy_barriers },
     { "nulloutput", func_nulloutput },
     { "packedyuv", func_packedyuv },
     { "pipeline", func_pipeline },
