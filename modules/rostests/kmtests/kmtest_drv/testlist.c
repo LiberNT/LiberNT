@@ -540,6 +540,7 @@ KMT_TESTFUNC Test_KeBugCheckCbKM;
 KMT_TESTFUNC Test_KeBugCheckStop;
 KMT_TESTFUNC Test_KeBadInstructionPointer;
 KMT_TESTFUNC Test_KeKernelStackOverflow;
+KMT_TESTFUNC Test_KeServiceTable;
 KMT_TESTFUNC Test_PsCidTable;
 KMT_TESTFUNC Test_KeSystemThreadException;
 KMT_TESTFUNC Test_KeUnhandledException;
@@ -1205,6 +1206,7 @@ const KMT_TEST TestList[] =
     { "-KeBugCheckStop",                    Test_KeBugCheckStop },
     { "-KeBadInstructionPointer",           Test_KeBadInstructionPointer },
     { "-KeKernelStackOverflow",             Test_KeKernelStackOverflow },
+    { "KeServiceTable",                     Test_KeServiceTable },
     { "PsCidTable",                         Test_PsCidTable },
     { "-KeSystemThreadException",           Test_KeSystemThreadException },
     { "-KeUnhandledException",              Test_KeUnhandledException },
