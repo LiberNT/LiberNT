@@ -216,6 +216,60 @@ RunTestCases(VOID)
     }
 }
 
+static
+ULONG
+CountProcessHeapBlocks(VOID)
+{
+    PROCESS_HEAP_ENTRY Entry;
+    ULONG Count = 0;
+
+    Entry.lpData = NULL;
+    HeapLock(GetProcessHeap());
+    while (HeapWalk(GetProcessHeap(), &Entry))
+    {
+        if (Entry.wFlags & PROCESS_HEAP_ENTRY_BUSY) Count++;
+    }
+    HeapUnlock(GetProcessHeap());
+    return Count;
+}
+
+static
+VOID
+TestDriveDirectoryLeak(VOID)
+{
+    static const ULONG Sizes[] = { 0, 2, 10, 18, 20, 22, 24, 32, 40, 46 };
+    const ULONG Calls = 1000;
+    WCHAR Directory[MAX_PATH], Variable[] = L"=Q:";
+    WCHAR Buffer[MAX_PATH];
+    ULONG Index, Call, Length, Before, After;
+
+    GetCurrentDirectoryW(_countof(Directory), Directory);
+    if (Directory[0] == L'Q')
+    {
+        Variable[1] = L'P';
+    }
+    ok(SetEnvironmentVariableW(Variable, L"C:\\Windows"), "Error %lu\n", GetLastError());
+
+    for (Index = 0; Index < _countof(Sizes); Index++)
+    {
+        WCHAR FileName[] = L"Q:longname.txt";
+
+        FileName[0] = Variable[1];
+        Length = RtlGetFullPathName_U(FileName, Sizes[Index], Buffer, NULL);
+        ok(Length == sizeof(L"C:\\Windows\\longname.txt"), "Size %lu: Length = %lu\n", Sizes[Index], Length);
+
+        Before = CountProcessHeapBlocks();
+        for (Call = 0; Call < Calls; Call++)
+        {
+            RtlGetFullPathName_U(FileName, Sizes[Index], Buffer, NULL);
+        }
+        After = CountProcessHeapBlocks();
+        ok(After < Before + Calls, "Size %lu: %lu blocks before, %lu after\n", Sizes[Index], Before, After);
+    }
+
+    SetEnvironmentVariableW(Variable, NULL);
+}
+
 START_TEST(RtlGetFullPathName_U)
 {
     PCWSTR FileName;
@@ -270,4 +324,5 @@ START_TEST(RtlGetFullPathName_U)
 
     /* Check the actual functionality with different paths */
     RunTestCases();
+    TestDriveDirectoryLeak();
 }

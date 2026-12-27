@@ -299,6 +299,7 @@ typedef struct _DXGKP_COMPOSITOR_SOURCE_OWNER
     ULONGLONG Generation;
     UINT Width;
     UINT Height;
+    LONG64 ScanoutSize;
 } DXGKP_COMPOSITOR_SOURCE_OWNER, *PDXGKP_COMPOSITOR_SOURCE_OWNER;
 
 static LIST_ENTRY g_CompositorSourceOwnerList;
@@ -370,6 +371,17 @@ DxgkpFindCompositorSourceOwnerLocked(
             return Owner;
     }
     return NULL;
+}
+
+static LONG64
+DxgkpReadScanoutSourceSize(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    ASSERT(Adapter != NULL);
+    if (SourceId >= RTL_NUMBER_OF(Adapter->ScanoutSourceSize))
+        return 0;
+    return InterlockedCompareExchange64(&Adapter->ScanoutSourceSize[SourceId], 0, 0);
 }
 
 NTSTATUS
@@ -480,6 +492,7 @@ DxgkpSetCompositorSourceOwner(
             Status = STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
         else
         {
+            NewOwner->ScanoutSize = DxgkpReadScanoutSourceSize(Adapter, Packet->VidPnSourceId);
             InsertTailList(&g_CompositorSourceOwnerList, &NewOwner->Entry);
             NewOwner = NULL;
         }
@@ -553,6 +566,30 @@ DxgkVidPnGetCompositorOutputSize(
     }
     ExReleaseFastMutex(&g_SourceOwnerMutex);
     return Found;
+}
+
+/* FALSE once a mode set gave the source a size that is neither the one at the claim nor the one claimed */
+BOOLEAN
+DxgkVidPnCompositorModeKept(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    PDXGKP_COMPOSITOR_SOURCE_OWNER Owner;
+    ULARGE_INTEGER Size;
+    BOOLEAN Kept = TRUE;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    Owner = DxgkpFindCompositorSourceOwnerLocked(&Adapter->AdapterLuid, SourceId);
+    if (Owner != NULL && Owner->ScanoutSize != 0)
+    {
+        Size.QuadPart = (ULONGLONG)DxgkpReadScanoutSourceSize(Adapter, SourceId);
+        Kept = Owner->ScanoutSize == (LONG64)Size.QuadPart || (Owner->Width == Size.LowPart && Owner->Height == Size.HighPart);
+    }
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Kept;
 }
 
 ULONG64
@@ -6881,7 +6918,6 @@ DxgkpCreateGdiSurface(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = (SIZE_T)SurfaceData.Pitch * SurfaceData.Height;
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -7247,8 +7283,6 @@ DxgkpEnsureSharedShadowSurfaceLocked(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = max((SIZE_T)SurfaceData.Pitch * SurfaceData.Height,
-                         (SIZE_T)SurfaceData.Width * SurfaceData.Height * 4);
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -7572,9 +7606,6 @@ DxgkpEnsureSharedPrimarySizeLocked(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    /* Set the allocation size from the surface dimensions.
-     * The shared primary is always 32bpp XRGB. */
-    AllocInfo.Size = (SIZE_T)SurfaceData.Width * SurfaceData.Height * 4;
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -8032,7 +8063,6 @@ DxgkpCreateSourcePrimaryAllocation(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = (SIZE_T)SurfaceData->Width * SurfaceData->Height * 4;
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
     Status = DxgkVidMmCreateAllocation(Adapter, NULL, &AllocInfo, ResourcePrivateData, ResourcePrivateDataSize, NULL,
@@ -8460,8 +8490,7 @@ DxgkQueryResourceInfo(
     }
     if (Resource->Adapter != Adapter)
     {
-        if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback)
-            Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
         if (!Render || Resource->Adapter != Render)
         {
             Status = STATUS_INVALID_HANDLE;
@@ -8508,9 +8537,9 @@ Cleanup:
 }
 
 NTSTATUS
-NTAPI
-DxgkOpenResource(
-    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource)
+DxgkOpenResourceOnDevice(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_ BOOLEAN AllowRenderPartner)
 {
     PDXGKRNL_ADAPTER Adapter = NULL;
     PDXGKRNL_DEVICE Device = NULL;
@@ -8547,6 +8576,22 @@ DxgkOpenResource(
         return STATUS_INVALID_PARAMETER;
 
     Status = DxgkVidMmReferenceResource(pOpenResource->hGlobalShare, TRUE, NULL, &Resource);
+    if (NT_SUCCESS(Status) && Resource->Adapter != Adapter && AllowRenderPartner)
+    {
+        PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        PDXGKRNL_DEVICE Partner;
+
+        if (Render != NULL)
+        {
+            if (Resource->Adapter == Render && NT_SUCCESS(DxgkReferenceRenderPartner(Device, TRUE, &Partner)))
+            {
+                DxgkDereferenceDevice(Device);
+                Device = Partner;
+                Adapter = Partner->Adapter;
+            }
+            DxgkDereferenceAdapter(Render);
+        }
+    }
     if (!NT_SUCCESS(Status) || Resource->Adapter != Adapter)
     {
         Status = STATUS_INVALID_HANDLE;
@@ -8671,6 +8716,14 @@ Cleanup:
         DxgkVidMmDereferenceResource(Resource);
     DxgkDereferenceDevice(Device);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+DxgkOpenResource(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource)
+{
+    return DxgkOpenResourceOnDevice(pOpenResource, TRUE);
 }
 
 static VOID

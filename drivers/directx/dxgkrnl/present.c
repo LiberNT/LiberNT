@@ -63,6 +63,8 @@
 #define DXGK_MMIO_FLIP_TIMEOUT_100NS  (2000ULL * 10000ULL)
 /* Longest a flip deadline is held while its link is being configured. */
 #define DXGK_MMIO_LINK_CONFIG_GRACE_100NS  (10000ULL * 10000ULL)
+/* Each lost flip keeps its buffer pinned, so only this many wait for a later one */
+#define DXGKP_MMIO_RECLAIM_LIMIT  3
 
 typedef struct _DXGKP_UNCONFIRMED_FLIP
 {
@@ -3390,18 +3392,39 @@ DxgkpReleaseUnconfirmedFlips(
     DxgkpReleaseUnconfirmedFlipList(&Queue->MmioUnconfirmedList);
 }
 
+/* A compositor that lost its device over the flip claims the source again; without this its source stays black until a mode set */
+static BOOLEAN
+DxgkpNewClaimEndsFault(
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ ULONG64 Claim)
+{
+    PLIST_ENTRY Link;
+    ULONG Unconfirmed = 0;
+
+    ASSERT(Queue != NULL);
+    if (NT_SUCCESS(Queue->MmioFault.Status) || Queue->MmioFaultClaim == 0 || Claim <= Queue->MmioFaultClaim)
+        return FALSE;
+    for (Link = Queue->MmioUnconfirmedList.Flink; Link != &Queue->MmioUnconfirmedList; Link = Link->Flink)
+        Unconfirmed++;
+    return Unconfirmed < DXGKP_MMIO_RECLAIM_LIMIT;
+}
+
 /* The hardware may still latch the flip that closed the queue, so its storage
  * stays pinned; the slot is free for the first flip of the new mode. */
 static NTSTATUS
 DxgkpReopenMmioQueue(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ ULONG64 Claim)
 {
     LONG64 ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
     PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
 
-    if (!DxgkFlipCoreFaultSuperseded(&Queue->MmioFault, ModeSetGeneration))
+    if (!DxgkFlipCoreFaultSuperseded(&Queue->MmioFault, ModeSetGeneration) &&
+        !DxgkpNewClaimEndsFault(Queue, Claim))
+    {
         return Queue->MmioFault.Status;
+    }
     ASSERT(Queue->MmioPendingAllocation != NULL);
     Unconfirmed = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Unconfirmed), TAG_DXGK_PRESENT);
     if (Unconfirmed == NULL)
@@ -3413,7 +3436,7 @@ DxgkpReopenMmioQueue(
     Queue->MmioPendingHandle = 0;
     RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
     DxgkpReleaseScanoutOwner(&Queue->MmioPendingOwner);
-    DXGKRNL_INFO("DxgkpReopenMmioQueue: source %u continues after a mode set, its last flip failed 0x%08lX\n",
+    DXGKRNL_INFO("DxgkpReopenMmioQueue: source %u continues after a mode set or a new claim, its last flip failed 0x%08lX\n",
                  Queue->VidPnSourceId, Queue->MmioFault.Status);
     RtlZeroMemory(&Queue->MmioFault, sizeof(Queue->MmioFault));
     return STATUS_SUCCESS;
@@ -4988,6 +5011,7 @@ DxgkpExecuteFullPresentMeasured(
             RtlZeroMemory(&PassTrack, sizeof(PassTrack));
             PassTrack.Device = Device;
             PassTrack.Context = Context;
+            PassTrack.QueuedPresent = TRUE;
             PassTrack.PresentBindingReferences = PresentBindingReferences;
             PassTrack.PresentBindingReferenceCount = PresentBindingReferenceCount;
             PassTrack.AllocationReferences = SubmissionAllocations;
@@ -5004,7 +5028,7 @@ RetryPassSubmit:
                         (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
                 }
                 Status = DxgkYieldKmdTransactionForContextRoom(
-                             Adapter, Context, BackpressureDeadline, &KmdTransaction);
+                             Adapter, Context, DxgkContextOrderRoomPresent, BackpressureDeadline, &KmdTransaction);
                 if (!NT_SUCCESS(Status))
                     goto PresentCleanup;
                 if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) !=
@@ -5210,6 +5234,7 @@ RetryPassSubmit:
         TrackArgs.Device = Device;
         TrackArgs.DeviceWork = Entry->DeviceWork;
         TrackArgs.Context = Context;
+        TrackArgs.QueuedPresent = TRUE;
         TrackArgs.SourceAllocation = Entry->SourceAllocation;
         TrackArgs.RefreshAllocation = TrackRefresh ? Entry->DestinationAllocation : NULL;
         TrackArgs.SourceOpenBindingReference = Entry->SourceOpenBindingReference;
@@ -5253,6 +5278,7 @@ RetryTrackedSubmit:
             Status = DxgkYieldKmdTransactionForContextRoom(
                          Adapter,
                          Context,
+                         DxgkContextOrderRoomPresent,
                          BackpressureDeadline,
                          &KmdTransaction);
             if (!NT_SUCCESS(Status))
@@ -6336,7 +6362,7 @@ DxgkpExecuteMmioFlipOnce(
     KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
     Binding = Entry->MmioFlipBinding;
     Entry->MmioFlipBinding = NULL;
-    Status = DxgkpReopenMmioQueue(Adapter, Queue);
+    Status = DxgkpReopenMmioQueue(Adapter, Queue, Entry->CompositorGeneration);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     ASSERT(Queue->MmioPendingAllocation == NULL);
@@ -6417,6 +6443,12 @@ DxgkpExecuteMmioFlipOnce(
         (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
     {
         Status = STATUS_DEVICE_REMOVED;
+        goto Cleanup;
+    }
+    /* The driver never shows a buffer of the mode before, and the wait for it would cost the device */
+    if (Entry->CompositorGeneration != 0 && !DxgkVidPnCompositorModeKept(Adapter, Entry->VidPnSourceId))
+    {
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
         goto Cleanup;
     }
     ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
@@ -6670,7 +6702,10 @@ Cleanup:
         /* STATUS_RETRY is the driver saying "not now"; this present fails,
          * but the queue stays open for the next one. */
         if (Status != STATUS_RETRY)
+        {
             DxgkFlipCoreRecordFault(&Queue->MmioFault, Status, ModeSetGeneration);
+            Queue->MmioFaultClaim = Entry->CompositorGeneration;
+        }
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         (VOID)DxgkpReadVsyncSample(Adapter, Queue->VidPnSourceId, &Sequence, &Sample);
         DXGKRNL_WARN("DxgkpExecuteMmioFlip: PresentId=%llu failed 0x%08lX "
@@ -7068,6 +7103,22 @@ DxgkpQueuePresent(
         KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &WaitTimeout, NULL);
     }
     Entry->PresentLimitReservationOwned = TRUE;
+
+    while (Entry->Context != NULL && Entry->Context->Mms2ContextStream != NULL)
+    {
+        Status = DxgkpCheckPresentAdmission(Adapter, Entry);
+        if (!NT_SUCCESS(Status))
+            goto RejectPresent;
+        if (Entry->DoNotWait)
+            Status = DxgkContextOrderCheckRoom(Entry->Context, DxgkContextOrderRoomWork);
+        else
+            Status = DxgkContextOrderWaitForRoom(Entry->Context, DxgkContextOrderRoomWork,
+                                                 KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL);
+        if (NT_SUCCESS(Status))
+            break;
+        if (Entry->DoNotWait || Status != STATUS_DEVICE_BUSY)
+            goto RejectPresent;
+    }
 
     if (DxgkpIsMmioFlip(Adapter, Entry))
     {

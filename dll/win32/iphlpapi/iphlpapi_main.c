@@ -74,6 +74,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(iphlpapi);
 #undef interface
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 DWORD IphlpapiCancelMibChangeNotify2(HANDLE handle);
+VOID IphlpapiQueryIfErrors(struct nsi_ndis_ifinfo_dynamic *dyn, const struct nsi_ndis_ifinfo_static *stat, DWORD count, MIB_IF_TABLE_LEVEL level);
 DWORD IphlpapiNotifyIpInterfaceChange(ADDRESS_FAMILY family, PIPINTERFACE_CHANGE_CALLBACK callback, PVOID context, BOOLEAN initial, PHANDLE handle);
 DWORD IphlpapiNotifyRouteChange2(ADDRESS_FAMILY family, PIPFORWARD_CHANGE_CALLBACK callback, PVOID context, BOOLEAN initial, PHANDLE handle);
 DWORD IphlpapiNotifyUnicastIpAddressChange(ADDRESS_FAMILY family, PUNICAST_IPADDRESS_CHANGE_CALLBACK callback, PVOID context, BOOLEAN initial, PHANDLE handle);
@@ -1154,7 +1155,11 @@ static DWORD gateway_and_prefix_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG
                 memset( &sockaddr, 0, sizeof(sockaddr) );
                 if (family == AF_INET)
                 {
+#ifdef __LIBERNT__
+                    if (key4->next_hop.s_addr != 0 && !key4->prefix_len)
+#else
                     if (key4->next_hop.s_addr != 0)
+#endif
                     {
                         sockaddr.si_family = family;
                         sockaddr.Ipv4.sin_addr = key4->next_hop;
@@ -1163,7 +1168,11 @@ static DWORD gateway_and_prefix_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG
                 else
                 {
                     static const IN6_ADDR zero;
+#ifdef __LIBERNT__
+                    if (memcmp( &key6->next_hop, &zero, sizeof(zero) ) && !key6->prefix_len)
+#else
                     if (memcmp( &key6->next_hop, &zero, sizeof(zero) ))
+#endif
                     {
                         sockaddr.si_family = family;
                         sockaddr.Ipv6.sin6_addr = key6->next_hop;
@@ -1942,6 +1951,7 @@ DWORD WINAPI GetIfEntry( MIB_IFROW *row )
     err = NsiGetAllParameters( 1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_IFINFO_TABLE,
                                &luid, sizeof(luid), &rw, sizeof(rw),
                                &dyn, sizeof(dyn), &stat, sizeof(stat) );
+    if (!err) IphlpapiQueryIfErrors( &dyn, &stat, 1, MibIfTableNormal );
     if (!err) if_row_fill( row, &rw, &dyn, &stat );
     return err;
 }
@@ -2003,6 +2013,7 @@ DWORD WINAPI GetIfTable( MIB_IFTABLE *table, ULONG *size, BOOL sort )
         goto err;
     }
 
+    IphlpapiQueryIfErrors( dyn, stat, count, MibIfTableNormal );
     table->dwNumEntries = count;
     for (i = 0; i < count; i++)
     {
@@ -2060,6 +2071,7 @@ DWORD WINAPI AllocateAndGetIfTableFromStack( MIB_IFTABLE **table, BOOL sort, HAN
         goto err;
     }
 
+    IphlpapiQueryIfErrors( dyn, stat, count, MibIfTableNormal );
     (*table)->dwNumEntries = count;
     for (i = 0; i < count; i++)
     {
@@ -2152,6 +2164,7 @@ DWORD WINAPI GetIfEntry2Ex( MIB_IF_TABLE_LEVEL level, MIB_IF_ROW2 *row )
     err = NsiGetAllParameters( 1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_IFINFO_TABLE,
                                &row->InterfaceLuid, sizeof(row->InterfaceLuid),
                                &rw, sizeof(rw), &dyn, sizeof(dyn), &stat, sizeof(stat) );
+    if (!err) IphlpapiQueryIfErrors( &dyn, &stat, 1, level );
     if (!err) if_row2_fill( row, &rw, &dyn, &stat );
     return err;
 }
@@ -2196,6 +2209,7 @@ DWORD WINAPI GetIfTable2Ex( MIB_IF_TABLE_LEVEL level, MIB_IF_TABLE2 **table )
         goto err;
     }
 
+    IphlpapiQueryIfErrors( dyn, stat, count, level );
     (*table)->NumEntries = count;
     for (i = 0; i < count; i++)
     {

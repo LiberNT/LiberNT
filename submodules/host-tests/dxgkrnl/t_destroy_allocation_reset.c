@@ -95,6 +95,18 @@ DxgkReleaseKmdCall(PDXGKRNL_ADAPTER CallAdapter)
     KmdCalls--;
 }
 
+BOOLEAN
+DxgkReserveKmdCall(PDXGKRNL_ADAPTER CallAdapter)
+{
+    return DxgkAcquireKmdCall(CallAdapter);
+}
+
+VOID
+DxgkReleaseReservedKmdCall(PDXGKRNL_ADAPTER CallAdapter)
+{
+    DxgkReleaseKmdCall(CallAdapter);
+}
+
 VOID
 DxgkEndKmdTransaction(PDXGKRNL_ADAPTER CallAdapter)
 {

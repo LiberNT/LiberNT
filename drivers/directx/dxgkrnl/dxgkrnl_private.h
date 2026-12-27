@@ -221,6 +221,24 @@ typedef struct _DXGKRNL_ALLOCATION       *PDXGKRNL_ALLOCATION;
 typedef struct _DXGKRNL_PROCESS           DXGKRNL_PROCESS;
 typedef struct _DXGKRNL_PROCESS          *PDXGKRNL_PROCESS;
 
+/* Fence values of one process in 64-byte slots of one page; DxgkSyncFenceStorageLock protects every field. */
+#define DXGK_FENCE_STORAGE_SLOT_SIZE 0x40
+#define DXGK_FENCE_STORAGE_SLOTS     (PAGE_SIZE / DXGK_FENCE_STORAGE_SLOT_SIZE)
+
+typedef struct _DXGKRNL_FENCE_STORAGE_PAGE
+{
+    LIST_ENTRY                  Link;
+    PDXGKRNL_PROCESS            Process;
+    PEPROCESS                   UserProcess;
+    PVOID                       KernelVa;
+    PMDL                        Mdl;
+    PVOID                       UserVa;
+    ULONGLONG                   GpuVa;
+    ULONG64                     UsedSlots;
+} DXGKRNL_FENCE_STORAGE_PAGE, *PDXGKRNL_FENCE_STORAGE_PAGE;
+
+C_ASSERT(DXGK_FENCE_STORAGE_SLOTS == 8 * sizeof(ULONG64));
+
 typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER DXGKRNL_SUBMIT_DMA_BUFFER;
 typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER *PDXGKRNL_SUBMIT_DMA_BUFFER;
 
@@ -563,6 +581,14 @@ DxgkDetachBootScreen(
 #define DXGK_DEVICE_MAX_INFLIGHT 256
 /* Aggregate initial admission cap across all devices of one process/adapter. */
 #define DXGK_PROCESS_MAX_INFLIGHT 512
+#define DXGK_PROCESS_MAX_QUEUED_BYTES (64 * 1024 * 1024)
+
+typedef enum _DXGK_CONTEXT_ORDER_ROOM
+{
+    DxgkContextOrderRoomSync,
+    DxgkContextOrderRoomWork,
+    DxgkContextOrderRoomPresent
+} DXGK_CONTEXT_ORDER_ROOM;
 
 #define DXGKP_PRESENT_RECT_COUNT DXGK_PRESENT_CORE_MAX_SUBRECTS
 
@@ -1002,6 +1028,9 @@ struct _DXGKRNL_ADAPTER
     DXGK_GPUMMUCAPS             GpuMmuCaps;
     BOOLEAN                     GpuMmuCapsValid;
 
+    /* End of the low GPU addresses the miniport asked for with its context allocations, zero when it has not. */
+    volatile LONG64             GpuVaDriverWindow;
+
     /* Miniport-declared page-table geometry, index 0 = leaf level. */
     DXGK_PAGE_TABLE_LEVEL_DESC  PageTableLevels[DXGK_MAX_PAGE_TABLE_LEVELS];
     BOOLEAN                     PageTableLevelsValid;
@@ -1398,11 +1427,15 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
     /* Set when an OS-handled timed operation expires: the next TDR pass
      * resets the adapter whether or not a submission is stuck. */
     volatile LONG               TdrResetRequested;
+    /* Evictions whose freed memory is still reachable through old GPU mappings. */
+    volatile LONG               StaleMappingRetries;
+    volatile LONG               StaleMappingsUntilReset;
     /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
     volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
@@ -1443,6 +1476,7 @@ struct _DXGKRNL_ADAPTER
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
@@ -1500,6 +1534,8 @@ struct _DXGKRNL_ADAPTER
      * DXGK_INTERRUPT_DMA_COMPLETED for their submission fence.
      */
     KSPIN_LOCK                  SubmitDmaLock;
+    SINGLE_LIST_ENTRY           WithdrawnDma;
+    ULONG                       NodeWithdrawnThrough[DXGK_MAX_TRACKED_NODES];
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
@@ -1520,6 +1556,7 @@ struct _DXGKRNL_ADAPTER
     KEVENT                      SubmitDmaReservationsDrainedEvent;
     volatile LONG               NextSubmissionFenceId;
     KMUTEX                      SubmissionOrderMutex;
+    volatile LONG               RetryAfterSubmission;
     volatile ULONG              LastCompletedSubmissionFenceId;
     volatile ULONG              NodeLastSubmittedFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG              NodeLastCompletedFenceId[DXGK_MAX_TRACKED_NODES];
@@ -1672,6 +1709,14 @@ typedef struct _DXGKRNL_GPUVA_UPDATE_QUEUE
     KEVENT Room;
 } DXGKRNL_GPUVA_UPDATE_QUEUE, *PDXGKRNL_GPUVA_UPDATE_QUEUE;
 
+/* Linked on DXGKRNL_PROCESS->GpuVaPendingUpdateList, all fields protected by GpuVaLock while it is. */
+typedef struct _DXGKRNL_GPUVA_PENDING_UPDATE
+{
+    LIST_ENTRY Link;
+    D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations;
+    UINT NumOperations;
+} DXGKRNL_GPUVA_PENDING_UPDATE, *PDXGKRNL_GPUVA_PENDING_UPDATE;
+
 struct _DXGKRNL_DEVICE
 {
     /* Back-pointer to the owning adapter. */
@@ -1777,6 +1822,9 @@ struct _DXGKRNL_DEVICE
     volatile LONG               StreamWakeQueued;
     WORK_QUEUE_ITEM             StreamWakeWorkItem;
 
+    /* Queued once, by the transition from active into an error state. */
+    WORK_QUEUE_ITEM             FailureWorkItem;
+
     /*
      * List of D3DKMT_SYNCHRONIZATIONOBJECT handles created against this
      * device.  Protected by DeviceMutex.
@@ -1793,6 +1841,9 @@ struct _DXGKRNL_DEVICE
     ULONG                       WindowBltShare;
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
+
+    /* Device on the paired BasicRender that owns what this display-only device opened there. */
+    volatile LONG               RenderPartner;
 
     /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
      * The event is set on every change; the device stays until no batch is admitted. */
@@ -1894,6 +1945,7 @@ struct _DXGKRNL_CONTEXT
     volatile LONG               StreamWorkerQueued;
     LIST_ENTRY                  PageTableIdleEntry;
     volatile LONG               StreamWaitOperationCount;
+    volatile LONG               StreamFixedFenceCount;
     volatile LONG               StreamStopping;
     KEVENT                      StreamDrainedEvent;
     KEVENT                      StreamRoomEvent;
@@ -2053,6 +2105,7 @@ typedef struct _DXGKRNL_GPUVA_RANGE
     /* Original reservation identity, preserved across logical range splits. */
     D3DGPU_VIRTUAL_ADDRESS      ReservationBase;
     ULONGLONG                   ReservationSize;
+    UINT64                      ReservationDriverProtection;
 
     /*
      * DxgkCbReserveGpuVirtualAddressRange creates process-lifetime ranges
@@ -2120,6 +2173,8 @@ typedef struct _DXGKRNL_GPUVA_PIN
 #define DXGKP_GPU_PAGE_64K          0x10000UL
 #define DXGKP_GPU_PAGES_PER_64K     (DXGKP_GPU_PAGE_64K / PAGE_SIZE)
 #define DXGKP_GPU_PAGES_PER_LEAF    512
+#define DXGKP_GPU_64K_PER_LEAF      (DXGKP_GPU_PAGES_PER_LEAF / DXGKP_GPU_PAGES_PER_64K)
+#define DXGKP_GPU_LARGE_PAGE        (DXGKP_GPU_PAGES_PER_LEAF * PAGE_SIZE)
 
 typedef struct _DXGKVMM_HOST_APERTURE_RUN
 {
@@ -2187,6 +2242,17 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 
     BOOLEAN                     Pages64K;
     ULONG                       Chunk64K[DXGKP_GPU_PAGES_PER_LEAF / 32];
+    ULONG                       ChunkLarge[DXGKP_GPU_PAGES_PER_LEAF / 32];
+
+    /* With dual page tables a leaf has a second table for its 64 KB pages. Slots64K are the pages the GPU reads from there. */
+    struct _DXGKRNL_GPUVA_PAGE_TABLE *Table64K;
+    ULONG                       Slots64K;
+    BOOLEAN                     Is64KTable;
+    BOOLEAN                     Uses4K;
+    BOOLEAN                     LargePage;
+
+    /* The 64 KB half of a level-1 table with dual page tables, else NULL. */
+    DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
 
@@ -2215,6 +2281,8 @@ struct _DXGKRNL_PROCESS
     PDXGKRNL_ADAPTER            Adapter;
     /* The adapter's paging process: same EPROCESS as the System record, own GPU VA space. */
     BOOLEAN                     PagingProcess;
+    /* 4 KB, 64 KB and large pages are mixed as each allocation allows. */
+    BOOLEAN                     DualPageTables;
 
     /*
      * Shared adapter-handle/device ownership and serialized KMD process DDI
@@ -2231,6 +2299,9 @@ struct _DXGKRNL_PROCESS
      * this process on this adapter, including detached devices still retained
      * by queued or committed tracker entries. */
     volatile LONG               InFlightSubmissions;
+
+    /* Kernel memory of the work, waits and signals queued on the contexts of this process. */
+    volatile LONG64             QueuedOrderBytes;
 
     /* D3DKMTSetStablePowerState requests of this process, under the adapter StablePowerMutex. */
     LONG                        StablePowerReferences;
@@ -2293,6 +2364,8 @@ struct _DXGKRNL_PROCESS
      * must not run while the lock raises IRQL.  The span touched under the
      * lock is accumulated here and flushed once the lock is released.
      */
+    /* DXGKRNL_FENCE_STORAGE_PAGE.Link entries, under DxgkSyncFenceStorageLock. */
+    LIST_ENTRY                  FenceStoragePageList;
     BOOLEAN                     PageTableUpdatePending;
     D3DGPU_VIRTUAL_ADDRESS      PageTableUpdateStart;
     D3DGPU_VIRTUAL_ADDRESS      PageTableUpdateEnd;
@@ -2346,6 +2419,7 @@ struct _DXGKRNL_PROCESS
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
+    BOOLEAN                     GpuVaPageTableRefused;
 
     /*
      * GPU VA range list: sorted doubly-linked list of DXGKRNL_GPUVA_RANGE.
@@ -2361,6 +2435,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPinList;
+    /* Updates that wait for their fence (DXGKRNL_GPUVA_PENDING_UPDATE). Protected by GpuVaLock. */
+    LIST_ENTRY                  GpuVaPendingUpdateList;
     /* High-water mark for new GPU VA assignments: freed ranges are not
      * reused while untouched space remains, so a stale translation of a
      * freed range can never alias a live mapping. */
@@ -2371,6 +2447,7 @@ struct _DXGKRNL_PROCESS
     D3DGPU_VIRTUAL_ADDRESS      LastBindingTablePoolBase;
     FAST_MUTEX                  GpuVaLock;
     ULONG                       GpuVaRangeCount;
+    ULONG                       GpuVaRangeLimit;
 
     /*
      * Total bytes of GPU VA space reserved or mapped by this process.
@@ -2464,6 +2541,9 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* GPU VA of the value page in the creating process's address space
      * (CPU_VIRTUAL GpuMmu adapters only), 0 when not mapped. */
     D3DGPU_VIRTUAL_ADDRESS      MonitoredValueGpuVa;
+    /* The storage page whose slot holds the value; NULL when the fence owns a page of its own. */
+    PDXGKRNL_FENCE_STORAGE_PAGE FenceStoragePage;
+    ULONG                       FenceStorageSlot;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     UINT                        MonitoredEngineAffinity;
     EX_RUNDOWN_REF              MonitoredInterruptRundown;
@@ -2912,6 +2992,14 @@ DxgkpReadBlockList(
     _In_ BOOLEAN Kernel);
 
 BOOLEAN
+DxgkReserveKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkReleaseReservedKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
 DxgkAcquireKmdCall(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -2975,6 +3063,7 @@ NTSTATUS
 DxgkYieldKmdTransactionForContextRoom(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
@@ -3313,18 +3402,21 @@ DxgkGpuVaFindAllocationMapping(
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
-DxgkGpuVaValidateUpdate(
+DxgkGpuVaTrackUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
+
+VOID
+DxgkGpuVaForgetUpdate(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaApplyUpdate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process,
-    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
-    _In_ UINT NumOperations);
+    _Inout_ PDXGKRNL_GPUVA_PENDING_UPDATE Pending);
 
 NTSTATUS
 DxgkGpuVaMapFencePage(
@@ -3405,7 +3497,7 @@ VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -3658,6 +3750,10 @@ DxgkD3dkmtDeviceCleanup(
 
 NTSTATUS
 DxgkSharedObjectsInitialize(VOID);
+
+ULONG
+DxgkRevokeSharedResources(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
 DxgkSwapChainInitialize(VOID);
@@ -4078,6 +4174,10 @@ DxgkSyncObjectAttachMonitoredPage(
     _Out_opt_ D3DGPU_VIRTUAL_ADDRESS *GpuVa);
 
 VOID
+DxgkSyncDetachProcessFenceStorage(
+    _In_ PDXGKRNL_PROCESS Process);
+
+VOID
 NTAPI
 DxgkTdrResetAdapterSynchronizationObjects(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4255,6 +4355,12 @@ PDXGKRNL_ADAPTER
 DxgkReferenceBasicRender(
     _In_ const LUID *DisplayLuid);
 
+NTSTATUS
+DxgkReferenceRenderPartner(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN Create,
+    _Out_ PDXGKRNL_DEVICE *Partner);
+
 BOOLEAN
 DxgkIsDisplayAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4368,6 +4474,11 @@ NTSTATUS
 NTAPI
 DxgkQueryResourceInfo(
     _Inout_ D3DKMT_QUERYRESOURCEINFO *pQueryResourceInfo);
+
+NTSTATUS
+DxgkOpenResourceOnDevice(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_ BOOLEAN AllowRenderPartner);
 
 NTSTATUS
 NTAPI
@@ -4906,6 +5017,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKRNL_DEVICE                 Device;
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
+    BOOLEAN                         QueuedPresent;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;
@@ -5142,7 +5254,8 @@ DxgkGpuVaMapPagingScratch(
     _In_opt_ PMDL Mdl,
     _In_ ULONGLONG Bytes,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutVa,
-    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa);
+    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa,
+    _Out_ PBOOLEAN Out64KBPages);
 
 VOID
 DxgkGpuVaUnmapPagingScratch(
@@ -5437,6 +5550,24 @@ NTSTATUS
 NTAPI
 DxgkFlushDmaBufferForSubmission(
     _In_ PDXGKRNL_DMA_BUFFER DmaBuffer);
+
+/* The two halves of the flush, for a submitter that must not fail once its work is queued. The description covers the
+ * submission range; flushing and releasing it both free it. */
+NTSTATUS
+NTAPI
+DxgkDescribeDmaBufferForFlush(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _Outptr_result_maybenull_ PMDL *OutMdl);
+
+VOID
+NTAPI
+DxgkFlushDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl);
+
+VOID
+NTAPI
+DxgkReleaseDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl);
 
 BOOLEAN
 DxgkMeasureDmaPrivateData(

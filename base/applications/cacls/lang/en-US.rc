@@ -3,13 +3,18 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 STRINGTABLE
 BEGIN
     IDS_HELP "Displays or modifies access control lists (ACLs) of files\n\n\
-CACLS filename [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
-               [/P user:perm [...]] [/D user [...]]\n\
+CACLS filename [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]] [/P user:perm [...]] [/D user [...]]\n\
    filename      Displays ACLs.\n\
    /T            Changes ACLs of specified files in\n\
                  the current directory and all subdirectories.\n\
    /E            Edit ACL instead of replacing it.\n\
    /C            Continue on access denied errors.\n\
+   /M            Work on the volumes that are mounted in folders.\n\
+   /L            Work on a symbolic link itself, not on its target.\n\
+   /S            Show the ACLs as SDDL strings.\n\
+   /S:SDDL       Replace the ACLs with the one in the SDDL string\n\
+                 (not together with /E, /G, /R, /P or /D).\n\
    /G user:perm  Grant specified user access rights.\n\
                  Perm can be: R  Read\n\
                               W  Write\n\
@@ -31,16 +36,18 @@ Abbreviations:\n\
    OI - Object Inherit.\n\
         The ACE will be inherited by files.\n\
    IO - Inherit Only.\n\
-        The ACE does not apply to the current file/directory.\n"
+        The ACE does not apply to the current file/directory.\n\
+   NP - No Propagate.\n\
+        Only the direct children inherit the ACE.\n\
+   ID - Inherited.\n\
+        The ACE comes from the parent directory.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -69,4 +76,12 @@ Abbreviations:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Account Domain not found>"
+    IDS_NO_ACL "No permissions are set. All user have full control."
+    IDS_PROCESSED_FILE "processed file: "
+    IDS_PROCESSED_DIR "processed dir: "
+    IDS_ARE_YOU_SURE "Are you sure (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Invalid arguments."
 END

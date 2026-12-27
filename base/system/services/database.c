@@ -1313,12 +1313,10 @@ ScmCreateNewServiceRecord(LPCWSTR lpServiceName,
     lpService->Status.dwServiceType = dwServiceType;
     lpService->Status.dwCurrentState = SERVICE_STOPPED;
     lpService->Status.dwControlsAccepted = 0;
-    lpService->Status.dwWin32ExitCode =
-        (dwStartType == SERVICE_DISABLED) ? ERROR_SERVICE_DISABLED : ERROR_SERVICE_NEVER_STARTED;
+    lpService->Status.dwWin32ExitCode = ERROR_SERVICE_NEVER_STARTED;
     lpService->Status.dwServiceSpecificExitCode = 0;
     lpService->Status.dwCheckPoint = 0;
-    lpService->Status.dwWaitHint =
-        (dwServiceType & SERVICE_DRIVER) ? 0 : 2000; /* 2 seconds */
+    lpService->Status.dwWaitHint = 0;
 
     return ERROR_SUCCESS;
 }
@@ -1364,19 +1362,11 @@ ScmDeleteServiceRecord(PSERVICE lpService)
     DPRINT("Done\n");
 }
 
-DWORD
-Int_EnumDependentServicesW(HKEY hServicesKey,
-                           PSERVICE lpService,
-                           DWORD dwServiceState,
-                           PSERVICE *lpServices,
-                           LPDWORD pcbBytesNeeded,
-                           LPDWORD lpServicesReturned);
-
 DWORD ScmDeleteService(PSERVICE lpService)
 {
     DWORD dwError;
-    DWORD pcbBytesNeeded = 0;
-    DWORD dwServicesReturned = 0;
+    PSERVICE *lpDependents;
+    DWORD dwDependents;
     HKEY hServicesKey;
 
     ASSERT(lpService->RefCount == 0);
@@ -1393,16 +1383,14 @@ DWORD ScmDeleteService(PSERVICE lpService)
         return dwError;
     }
 
-    /* Call the function with NULL, just to get bytes we need */
-    Int_EnumDependentServicesW(hServicesKey,
-                               lpService,
-                               SERVICE_ACTIVE,
-                               NULL,
-                               &pcbBytesNeeded,
-                               &dwServicesReturned);
-
-    /* If pcbBytesNeeded returned a value then there are services running that are dependent on this service */
-    if (pcbBytesNeeded)
+    dwError = ScmGetDependentServices(lpService, SERVICE_ACTIVE, &lpDependents, &dwDependents);
+    if (dwError != ERROR_SUCCESS)
+    {
+        RegCloseKey(hServicesKey);
+        return dwError;
+    }
+    HeapFree(GetProcessHeap(), 0, lpDependents);
+    if (dwDependents != 0)
     {
         DPRINT1("Deletion failed due to running dependencies\n");
         RegCloseKey(hServicesKey);
@@ -2797,6 +2785,7 @@ ScmLoadServiceAtDepth(PSERVICE Service,
             ScmLockDatabaseExclusive();
             Service->Status.dwCurrentState = SERVICE_START_PENDING;
             Service->Status.dwControlsAccepted = 0;
+            Service->Status.dwWaitHint = SERVICE_START_WAIT_HINT;
             ScmNotifyServiceStatus(Service);
             ScmReferenceService(Service);
             ScmUnlockDatabase();
@@ -3050,20 +3039,16 @@ ScmIsDelayedAutoStart(
     _In_ PSERVICE Service)
 {
     HKEY hServiceKey;
-    DWORD dwValue = 0;
-    DWORD dwSize = sizeof(dwValue);
-    DWORD dwType;
+    BOOL bDelayed;
 
     if (Service->dwStartType != SERVICE_AUTO_START ||
         !(Service->Status.dwServiceType & SERVICE_WIN32))
         return FALSE;
     if (ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
         return FALSE;
-    if (RegQueryValueExW(hServiceKey, L"DelayedAutostart", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) != ERROR_SUCCESS ||
-        dwType != REG_DWORD)
-        dwValue = 0;
+    bDelayed = ScmReadDelayedAutoStart(hServiceKey);
     RegCloseKey(hServiceKey);
-    return dwValue != 0;
+    return bDelayed;
 }
 
 

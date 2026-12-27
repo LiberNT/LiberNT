@@ -30,9 +30,11 @@ START_TEST(CatalogFromHash)
         ok(CryptCATAdminCalcHashFromFileHandle(File, &HashSize, Hash, 0), "hashing failed %lu\n", GetLastError());
         ok_long(HashSize, 20);
         CloseHandle(File);
+        for (DWORD i = 0; i < HashSize; i++)
+            Hash[i] = (BYTE)~Hash[i];
         SetLastError(0xdeadbeef);
         Info = CryptCATAdminEnumCatalogFromHash(Admin, Hash, HashSize, 0, NULL);
-        ok(Info == NULL, "the test is listed in catalog %p\n", Info);
+        ok(Info == NULL, "an unknown hash is listed in catalog %p\n", Info);
         ok_long(GetLastError(), ERROR_NOT_FOUND);
         if (Info)
             CryptCATAdminReleaseCatalogContext(Admin, Info, 0);

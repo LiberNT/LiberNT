@@ -23,6 +23,10 @@
 
 #define RTK_EPATCH_SIGNATURE        "Realtech"
 #define RTK_EPATCH_HEADER_LENGTH    14
+#define RTK_CORE_SIGNATURE          "RTBTCore"
+#define RTK_CORE_HEADER_LENGTH      20
+#define RTK_CORE_SNIPPETS           1
+#define RTK_CORE_END                8
 #define RTK_CONFIG_SIGNATURE        0x8723AB55
 #define RTK_CONFIG_UART_OFFSET      0x000C
 #define RTK_CONFIG_UART_FLOW_INDEX  12
@@ -167,6 +171,86 @@ RtkBtFixUartConfig(
     }
 }
 
+/*
+ * The USB images for RTL8822CU, RTL8852AU and RTL8852BU contain one
+ * ready-to-download snippet per supported ROM. Validate all section
+ * boundaries before returning a slice. Images needing multiple snippets
+ * or additional sections require their own assembly rules.
+ */
+static
+NTSTATUS
+RtkBtFindCorePatch(
+    _In_reads_bytes_(Size) const UCHAR *Data,
+    _In_ ULONG Size,
+    _In_ UCHAR RomVersion,
+    _Out_ const UCHAR **Payload,
+    _Out_ PULONG Length)
+{
+    ULONG Sections, Pos = RTK_CORE_HEADER_LENGTH;
+    const UCHAR *Match = NULL;
+
+    if (Size < RTK_CORE_HEADER_LENGTH)
+        return STATUS_INVALID_IMAGE_FORMAT;
+
+    Sections = RtkBtGet32(Data + 16);
+    if (!Sections || Sections > (Size - Pos) / 8)
+        return STATUS_INVALID_IMAGE_FORMAT;
+
+    while (Sections--)
+    {
+        ULONG Type, Bytes, End;
+        USHORT Count;
+
+        if (Size - Pos < 8)
+            return STATUS_INVALID_IMAGE_FORMAT;
+        Type = RtkBtGet32(Data + Pos);
+        Bytes = RtkBtGet32(Data + Pos + 4);
+        Pos += 8;
+        if (Bytes > Size - Pos)
+            return STATUS_INVALID_IMAGE_FORMAT;
+        End = Pos + Bytes;
+
+        if (Type == RTK_CORE_END && !Bytes && !Sections)
+            break;
+        if (Type != RTK_CORE_SNIPPETS)
+            return STATUS_NOT_SUPPORTED;
+        if (Bytes < 4)
+            return STATUS_INVALID_IMAGE_FORMAT;
+
+        Count = RtkBtGet16(Data + Pos);
+        Pos += 4;
+        while (Count--)
+        {
+            ULONG PatchBytes;
+            UCHAR Revision;
+
+            if (End - Pos < 8)
+                return STATUS_INVALID_IMAGE_FORMAT;
+            Revision = Data[Pos];
+            PatchBytes = RtkBtGet32(Data + Pos + 4);
+            Pos += 8;
+            if (!PatchBytes || PatchBytes > End - Pos)
+                return STATUS_INVALID_IMAGE_FORMAT;
+
+            if (Revision == RomVersion + 1)
+            {
+                if (Match)
+                    return STATUS_NOT_SUPPORTED;
+                Match = Data + Pos;
+                *Length = PatchBytes;
+            }
+            Pos += PatchBytes;
+        }
+        if (Pos != End)
+            return STATUS_INVALID_IMAGE_FORMAT;
+    }
+
+    if (!Match)
+        return STATUS_NOT_FOUND;
+    *Payload = Match;
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 RtkBtBuildPatch(
@@ -179,52 +263,73 @@ RtkBtBuildPatch(
     _Out_ PUCHAR *Patch,
     _Out_ PULONG PatchLength)
 {
-    USHORT Count, Index;
-    ULONG Version;
+    const UCHAR *Payload = NULL;
+    ULONG Length = 0;
     PUCHAR Buffer;
+    BOOLEAN Core;
 
     *Patch = NULL;
     *PatchLength = 0;
-    if (FirmwareLength < RTK_EPATCH_HEADER_LENGTH ||
-        !RtlEqualMemory(Firmware, RTK_EPATCH_SIGNATURE, sizeof(RTK_EPATCH_SIGNATURE) - 1))
+    if (FirmwareLength < RTK_EPATCH_HEADER_LENGTH)
+        return STATUS_INVALID_IMAGE_FORMAT;
+
+    Core = RtlEqualMemory(Firmware, RTK_CORE_SIGNATURE, sizeof(RTK_CORE_SIGNATURE) - 1);
+    if (Core)
     {
-        return STATUS_INVALID_IMAGE_FORMAT;
+        NTSTATUS Status;
+
+        if (Bus != RtkBtBusUsb)
+            return STATUS_NOT_SUPPORTED;
+        Status = RtkBtFindCorePatch(Firmware, FirmwareLength, RomVersion, &Payload, &Length);
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
-
-    Version = RtkBtGet32(Firmware + 8);
-    Count = RtkBtGet16(Firmware + 12);
-    if (!Count || RTK_EPATCH_HEADER_LENGTH + (ULONG)Count * 8 > FirmwareLength)
-        return STATUS_INVALID_IMAGE_FORMAT;
-
-    for (Index = 0; Index < Count; Index++)
+    else
     {
         const UCHAR *Table = Firmware + RTK_EPATCH_HEADER_LENGTH;
-        USHORT ChipId = RtkBtGet16(Table + Index * 2);
-        USHORT Length = RtkBtGet16(Table + Count * 2 + Index * 2);
-        ULONG Offset = RtkBtGet32(Table + Count * 4 + Index * 4);
+        USHORT Count, Index;
 
-        if (ChipId != RomVersion + 1)
-            continue;
-        if (Length < 4 || Offset > FirmwareLength || Length > FirmwareLength - Offset)
+        if (!RtlEqualMemory(Firmware, RTK_EPATCH_SIGNATURE, sizeof(RTK_EPATCH_SIGNATURE) - 1))
+            return STATUS_INVALID_IMAGE_FORMAT;
+        Count = RtkBtGet16(Firmware + 12);
+        if (!Count || RTK_EPATCH_HEADER_LENGTH + (ULONG)Count * 8 > FirmwareLength)
             return STATUS_INVALID_IMAGE_FORMAT;
 
-        Buffer = ExAllocatePoolWithTag(PagedPool, Length + ConfigLength, RTKBT_TAG);
-        if (!Buffer)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        RtlCopyMemory(Buffer, Firmware + Offset, Length);
-        RtkBtPut32(Buffer + Length - 4, Version);
-        if (Config && ConfigLength)
+        for (Index = 0; Index < Count; Index++)
         {
-            RtlCopyMemory(Buffer + Length, Config, ConfigLength);
-            if (Bus == RtkBtBusUart)
-                RtkBtFixUartConfig(Buffer + Length, ConfigLength);
+            ULONG Offset;
+
+            if (RtkBtGet16(Table + Index * 2) != RomVersion + 1)
+                continue;
+            Length = RtkBtGet16(Table + Count * 2 + Index * 2);
+            Offset = RtkBtGet32(Table + Count * 4 + Index * 4);
+            if (Length < 4 || Offset > FirmwareLength || Length > FirmwareLength - Offset)
+                return STATUS_INVALID_IMAGE_FORMAT;
+            Payload = Firmware + Offset;
+            break;
         }
-        *Patch = Buffer;
-        *PatchLength = Length + ConfigLength;
-        DPRINT1("RTKBTFW: patch for chip %u, version 0x%08lx, %lu bytes\n", ChipId, Version, *PatchLength);
-        return STATUS_SUCCESS;
+        if (!Payload)
+            return STATUS_NOT_FOUND;
     }
-    return STATUS_NOT_FOUND;
+
+    if (ConfigLength > MAXULONG - Length || (ConfigLength && !Config))
+        return STATUS_INVALID_IMAGE_FORMAT;
+    Buffer = ExAllocatePoolWithTag(PagedPool, Length + ConfigLength, RTKBT_TAG);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(Buffer, Payload, Length);
+    if (!Core)
+        RtkBtPut32(Buffer + Length - 4, RtkBtGet32(Firmware + 8));
+    if (ConfigLength)
+    {
+        RtlCopyMemory(Buffer + Length, Config, ConfigLength);
+        if (Bus == RtkBtBusUart)
+            RtkBtFixUartConfig(Buffer + Length, ConfigLength);
+    }
+    *Patch = Buffer;
+    *PatchLength = Length + ConfigLength;
+    DPRINT1("RTKBTFW: patch for chip %u, %lu bytes\n", RomVersion + 1, *PatchLength);
+    return STATUS_SUCCESS;
 }
 
 static

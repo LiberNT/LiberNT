@@ -3087,20 +3087,23 @@ static void test_source_reader_transforms(BOOL enable_processing, BOOL enable_ad
     IMFMediaType_Release(media_type);
 
     /* the H264 decoder transform can now be accessed */
+    transform = NULL;
     hr = IMFSourceReader_GetServiceForStream(reader, 0, &GUID_NULL, &IID_IMFTransform, (void **)&transform);
-    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(hr == S_OK && !!transform, "Failed to get the H264 decoder, hr %#lx.\n", hr);
+    if (hr == S_OK && transform)
+    {
+        hr = IMFTransform_GetInputCurrentType(transform, 0, &media_type);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        check_media_type(media_type, h264_stream_type_desc, -1);
+        IMFMediaType_Release(media_type);
 
-    hr = IMFTransform_GetInputCurrentType(transform, 0, &media_type);
-    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    check_media_type(media_type, h264_stream_type_desc, -1);
-    IMFMediaType_Release(media_type);
+        hr = IMFTransform_GetOutputCurrentType(transform, 0, &media_type);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        check_media_type(media_type, nv12_stream_type_desc, -1);
+        IMFMediaType_Release(media_type);
 
-    hr = IMFTransform_GetOutputCurrentType(transform, 0, &media_type);
-    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    check_media_type(media_type, nv12_stream_type_desc, -1);
-    IMFMediaType_Release(media_type);
-
-    IMFTransform_Release(transform);
+        IMFTransform_Release(transform);
+    }
 
     /* YUY2 output works too */
     hr = MFCreateMediaType(&media_type);

@@ -21,6 +21,9 @@
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
 
 #include <assert.h>
+#ifdef __LIBERNT__
+#include <io.h>
+#endif
 #include <share.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -1733,6 +1736,21 @@ static BOOL find_cached_revocation_status(const CERT_CONTEXT *cert, const CERT_R
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (status->dwError == CRYPT_E_REVOKED)
+    {
+        FILETIME written;
+
+        if (!GetFileTime((HANDLE)_get_osfhandle(_fileno(file)), NULL, NULL, &written)
+                || CompareFileTime(time, &written) < 0)
+        {
+            TRACE("The certificate was possibly revoked later.\n");
+            fclose(file);
+            return FALSE;
+        }
+    }
+#endif
+
     TRACE("Using cached status %#lx, reason %#lx.\n", status->dwError, status->dwReason);
     fclose(file);
     return TRUE;
@@ -1854,6 +1872,20 @@ static DWORD verify_cert_revocation_from_dist_points_ext(const CRYPT_DATA_BLOB *
     error = verify_cert_revocation_with_crl_online(cert, crl, time, status);
 
     *next_update = crl->pCrlInfo->NextUpdate;
+#ifdef __LIBERNT__
+    if (error == CRYPT_E_REVOKED)
+    {
+        PCRL_ENTRY entry = NULL;
+
+        CertFindCertificateInCRL(cert, crl, 0, NULL, &entry);
+        if (entry && CompareFileTime(time, &entry->RevocationDate) < 0)
+        {
+            TRACE("revoked after the time to use\n");
+            error = ERROR_SUCCESS;
+            *next_update = entry->RevocationDate;
+        }
+    }
+#endif
 
     CertFreeCRLContext(crl);
     CryptMemFree(url_array);
@@ -2320,6 +2352,10 @@ static DWORD verify_cert_revocation_with_crl_offline(PCCERT_CONTEXT cert,
     }
 
     CertFindCertificateInCRL(cert, crl, 0, NULL, &entry);
+#ifdef __LIBERNT__
+    if (entry && CompareFileTime(pTime, &entry->RevocationDate) < 0)
+        return ERROR_SUCCESS;
+#endif
     if (entry)
         return CRYPT_E_REVOKED;
 

@@ -7,6 +7,7 @@ list(APPEND SOURCE
     composition.cpp
     editsession.cpp
     inputmode.cpp
+    inputmodefocus.cpp
     keyroute.cpp
     langbar.cpp
     langbarmgr.cpp
@@ -18,6 +19,7 @@ list(APPEND SOURCE
     profiles.cpp
     property.cpp
     range.cpp
+    sinkthreads.cpp
     textedit.cpp
     threadfocus.cpp
     threadmgr.cpp

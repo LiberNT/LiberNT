@@ -28,6 +28,8 @@ typedef struct _DXGKRNL_HANDLE_ENTRY
     volatile LONG *Destroying;
     volatile LONG *TeardownClaimed;
     BOOLEAN OwnsAdapterReference;
+    BOOLEAN AdapterRemoved;
+    BOOLEAN Closed;
 } DXGKRNL_HANDLE_ENTRY, *PDXGKRNL_HANDLE_ENTRY;
 
 static FAST_MUTEX DxgkHandleTableLock;
@@ -210,6 +212,12 @@ DxgkpValidateHandleEntry(
         return STATUS_INVALID_PARAMETER;
     if (Entry->OwnerProcess != OwnerProcess)
         return STATUS_ACCESS_DENIED;
+    if (Entry->AdapterRemoved)
+        return STATUS_DEVICE_REMOVED;
+    ASSERT(Entry->Object != NULL);
+    ASSERT(Entry->Adapter != NULL);
+    if (Type == DxgkHandleTypeDevice && InterlockedCompareExchange(&Entry->Adapter->RundownStarted, 0, 0) != 0)
+        return STATUS_DEVICE_REMOVED;
     if (Entry->Destroying != NULL && InterlockedCompareExchange(Entry->Destroying, 0, 0) != 0)
         return STATUS_DELETE_PENDING;
     if (InterlockedCompareExchange(&Entry->Adapter->RundownStarted, 0, 0) != 0)
@@ -527,6 +535,7 @@ DxgkDetachDeviceHandle(
     _Out_ PDXGKRNL_DEVICE *OutDevice)
 {
     PDXGKRNL_HANDLE_ENTRY Entry;
+    BOOLEAN Release = FALSE;
     NTSTATUS Status;
 
     if (OwnerProcess == NULL || OutDevice == NULL)
@@ -547,9 +556,19 @@ DxgkDetachDeviceHandle(
         DxgkDeviceBeginDestroy((PDXGKRNL_DEVICE)Entry->Object);
         DxgkpUnlinkHandleLocked(Entry);
         *OutDevice = (PDXGKRNL_DEVICE)Entry->Object;
+        Release = TRUE;
+    }
+    else if (Status == STATUS_DEVICE_REMOVED)
+    {
+        if (Entry->Closed)
+            Status = STATUS_INVALID_PARAMETER;
+        Entry->Closed = TRUE;
+        Release = Entry->AdapterRemoved;
+        if (Release)
+            DxgkpUnlinkHandleLocked(Entry);
     }
     ExReleaseFastMutex(&DxgkHandleTableLock);
-    if (NT_SUCCESS(Status))
+    if (Release)
         DxgkpFreeHandleEntry(Entry);
     return Status;
 }
@@ -773,10 +792,23 @@ DxgkpPurgeHandles(
 
         if ((Process == NULL || HandleEntry->OwnerProcess == Process) && (Adapter == NULL || HandleEntry->Adapter == Adapter))
         {
-            if (HandleEntry->Type == DxgkHandleTypeDevice)
+            if (HandleEntry->Type == DxgkHandleTypeDevice && !HandleEntry->AdapterRemoved)
                 DxgkDeviceBeginDestroy((PDXGKRNL_DEVICE)HandleEntry->Object);
             else if (HandleEntry->Type == DxgkHandleTypeContext)
                 InterlockedExchange(&((PDXGKRNL_CONTEXT)HandleEntry->Object)->Destroying, 1);
+            if (Adapter != NULL && HandleEntry->Type == DxgkHandleTypeDevice && !HandleEntry->Closed &&
+                HandleEntry->Handle != Adapter->CddDeviceHandle)
+            {
+                ASSERT(HandleEntry->ProcessRecord == NULL);
+                ASSERT(!HandleEntry->OwnsAdapterReference);
+                HandleEntry->Object = NULL;
+                HandleEntry->Adapter = NULL;
+                HandleEntry->Destroying = NULL;
+                HandleEntry->TeardownClaimed = NULL;
+                HandleEntry->AdapterRemoved = TRUE;
+                Entry = Next;
+                continue;
+            }
             DxgkpUnlinkHandleLocked(HandleEntry);
             InsertTailList(&Retired, &HandleEntry->ListEntry);
         }

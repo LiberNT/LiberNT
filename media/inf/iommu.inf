@@ -1,0 +1,30 @@
+; PROJECT:     LiberNT device installation
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     DMA remapping units, which the kernel drives itself
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature   = "$WINDOWS NT$"
+LayoutFile  = layout.inf
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 12/24/2026,1.00
+PnpLockdown = 1
+
+[Manufacturer]
+%StandardMfg% = StandardMfg
+
+; Class 08 subclass 06 is an IOMMU
+[StandardMfg]
+%Iommu.DeviceDesc% = Iommu_Inst, PCI\CC_0806
+
+[Iommu_Inst.NT]
+
+[Iommu_Inst.NT.Services]
+AddService = , 0x00000002
+
+[Strings]
+LiberNT = "LiberNT Project"
+StandardMfg = "(Standard system devices)"
+Iommu.DeviceDesc = "IOMMU Device"

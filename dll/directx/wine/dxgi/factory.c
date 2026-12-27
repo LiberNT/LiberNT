@@ -28,6 +28,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void);
 
 #ifdef __LIBERNT__
+#include "factory_status.h"
+
 static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter);
 #endif
 
@@ -380,12 +382,34 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFactory *iface,
         HMODULE swrast, IDXGIAdapter **adapter)
 {
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+    struct dxgi_adapter *adapter_object;
+    HMODULE pinned = NULL;
+    HRESULT hr;
+
+    TRACE("iface %p, swrast %p, adapter %p.\n", iface, swrast, adapter);
+
+    if (adapter)
+        *adapter = NULL;
     if (!swrast || !adapter)
         return DXGI_ERROR_INVALID_CALL;
 
-    FIXME("iface %p, swrast %p, adapter %p stub!\n", iface, swrast, adapter);
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)swrast, &pinned))
+        return E_INVALIDARG;
 
-    return E_NOTIMPL;
+    if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
+    {
+        FreeLibrary(pinned);
+        return hr;
+    }
+
+#ifdef __LIBERNT__
+    adapter_object->software_module = pinned;
+#else
+    FreeLibrary(pinned);
+#endif
+    *adapter = (IDXGIAdapter *)&adapter_object->IWineDXGIAdapter_iface;
+    return S_OK;
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
@@ -426,6 +450,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
 
     if (!dxgi_validate_swapchain_desc(desc))
         return DXGI_ERROR_INVALID_CALL;
+#ifdef __LIBERNT__
+    if (desc->Scaling == DXGI_SCALING_ASPECT_RATIO_STRETCH || desc->AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED
+            || desc->AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+    {
+        WARN("Scaling %#x or alpha mode %#x requires a composition swapchain.\n", desc->Scaling, desc->AlphaMode);
+        return DXGI_ERROR_INVALID_CALL;
+    }
+#endif
 
     if (!fullscreen_desc || !dxgi_validate_swapchain_fullscreen_desc(fullscreen_desc))
     {
@@ -490,6 +522,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusWindow(IWin
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_window(&factory->occlusion, window, message, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
@@ -502,6 +538,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusEvent(IWineDXG
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     /* TODO: signal changes once windowed stereo can be enabled */
     return dxgi_status_list_add_event(&factory->stereo, event, TRUE, cookie);
 }
@@ -522,6 +562,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusWindow(IWineDX
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     return dxgi_status_list_add_window(&factory->stereo, window, message, cookie);
 }
 
@@ -533,6 +577,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IWine
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_event(&factory->occlusion, event, TRUE, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
@@ -1188,6 +1236,20 @@ BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
     adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
     IWineDXGIAdapter_Release(wine_adapter);
     return adapter->factory && adapter->factory->null_driver;
+}
+
+HMODULE WINAPI RosDxgiGetSoftwareModule(IDXGIAdapter *iface)
+{
+    IWineDXGIAdapter *wine_adapter;
+    struct dxgi_adapter *adapter;
+
+    if (!iface)
+        return NULL;
+    if (FAILED(IDXGIAdapter_QueryInterface(iface, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
+        return NULL;
+    adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
+    IWineDXGIAdapter_Release(wine_adapter);
+    return adapter->software_module;
 }
 #endif
 

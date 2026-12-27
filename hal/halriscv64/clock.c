@@ -180,6 +180,17 @@ HalpRiscvClockInterrupt(
     ULONG Increment = Clock->Increment;
     ULONG64 Now;
 
+    ASSERT(!Clock->Suspended);
+    ASSERT(Clock->RunTimeElapsed < RISCV_HAL_MAXIMUM_INCREMENT);
+
+    /* STIP can outlive a moved deadline (privileged specification); without Sstc only SBI TIME clears it */
+    Now = HalpRiscvReadTime();
+    if ((LONG64)(Now - Clock->Deadline) < 0)
+    {
+        HalpRiscvWriteClockDeadline(Clock->Deadline);
+        return;
+    }
+
     /* The elapsed period is credited; a HalSetTimeIncrement change applies
      * to the period that starts now. */
     if (HalpRiscvCurrentTimeIncrement != Increment)
@@ -192,7 +203,6 @@ HalpRiscvClockInterrupt(
      * long masked section), rebase on the current time instead of taking a
      * burst of back-to-back ticks; KeQueryPerformanceCounter stays exact. */
     Clock->Deadline += Clock->Period;
-    Now = HalpRiscvReadTime();
     if ((LONG64)(Clock->Deadline - Now) <= 0)
         Clock->Deadline = Now + Clock->Period;
     HalpRiscvWriteClockDeadline(Clock->Deadline);

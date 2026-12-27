@@ -19,6 +19,7 @@
 #include <winnls.h>
 #include <winuser.h>
 
+#include "../textinput.h"
 #include "resource.h"
 
 #define FIND_FOUND 0
@@ -82,6 +83,8 @@ typedef struct _FIND_OPTIONS
 typedef struct _FIND_READER
 {
     HANDLE File;
+    BOOL Pipe;
+    BOOL PipeTerminator;
     BOOL Unicode;
     BOOL Failed;
     BOOL Ended;
@@ -502,23 +505,26 @@ Fill(PFIND_READER Reader)
 static VOID
 StartReader(PFIND_READER Reader, HANDLE File)
 {
-    INT Tests;
+    INT Tests = IS_TEXT_UNICODE_UNICODE_MASK | IS_TEXT_UNICODE_REVERSE_MASK | IS_TEXT_UNICODE_NOT_UNICODE_MASK;
 
     Reader->File = File;
+    Reader->Pipe = GetFileType(File) == FILE_TYPE_PIPE;
+    Reader->PipeTerminator = FALSE;
     Reader->Unicode = FALSE;
     Reader->Failed = FALSE;
     Reader->Ended = FALSE;
     Reader->Used = 0;
     Reader->Filled = 0;
-    if (!Fill(Reader))
+    if (!Fill(Reader) || Reader->Filled < 2)
         return;
-    /* Short byte files pass the statistics and null-byte tests, so only these three count. */
-    Tests = IS_TEXT_UNICODE_ASCII16 | IS_TEXT_UNICODE_CONTROLS | IS_TEXT_UNICODE_SIGNATURE;
-    if (Reader->Filled < 2 || !IsTextUnicode(Reader->Buffer, (int)Reader->Filled, &Tests))
-        return;
-    Reader->Unicode = TRUE;
     if (Reader->Buffer[0] == 0xFF && Reader->Buffer[1] == 0xFE)
+    {
+        Reader->Unicode = TRUE;
+        Reader->PipeTerminator = Reader->Pipe;
         Reader->Used = 2;
+    }
+    else
+        Reader->Unicode = IsUnmarkedUnicode(Reader->Buffer, Reader->Filled, Reader->Pipe, &Tests);
 }
 
 static BOOL
@@ -533,7 +539,14 @@ NextUnit(PFIND_READER Reader, PWCHAR Unit)
     BYTE Low;
 
     if (AtEnd(Reader))
-        return FALSE;
+    {
+        /* A BOM-marked pipe supplies one implicit UTF-16 terminator at EOF. */
+        if (!Reader->PipeTerminator || Reader->Failed)
+            return FALSE;
+        Reader->PipeTerminator = FALSE;
+        *Unit = UNICODE_NULL;
+        return TRUE;
+    }
     Low = Reader->Buffer[Reader->Used++];
     if (!Reader->Unicode)
     {
@@ -541,7 +554,10 @@ NextUnit(PFIND_READER Reader, PWCHAR Unit)
         return TRUE;
     }
     if (AtEnd(Reader))
+    {
+        Reader->PipeTerminator = FALSE;
         return FALSE;
+    }
     *Unit = (WCHAR)(Low | (Reader->Buffer[Reader->Used++] << 8));
     return TRUE;
 }
@@ -596,16 +612,18 @@ GrowText(PWSTR *Text, size_t *Capacity, size_t Length)
 static BOOL
 ReadLine(PFIND_READER Reader, PFIND_LINE Line, PBOOL NoMemory)
 {
-    BOOL Consumed = FALSE;
+    BOOL Delimited = FALSE;
     WCHAR Unit;
 
     Line->Size = 0;
     Line->TextLength = 0;
     while (NextUnit(Reader, &Unit))
     {
-        Consumed = TRUE;
         if (Unit == L'\n' || Unit == UNICODE_NULL)
+        {
+            Delimited = TRUE;
             break;
+        }
         if (Reader->Unicode)
         {
             if (!GrowText(&Line->Text, &Line->TextCapacity, Line->TextLength + 1))
@@ -625,13 +643,13 @@ ReadLine(PFIND_READER Reader, PFIND_LINE Line, PBOOL NoMemory)
             Line->Bytes[Line->Size++] = (BYTE)Unit;
         }
     }
-    if (!Consumed)
-        return FALSE;
     if (Reader->Unicode && Line->TextLength && Line->Text[Line->TextLength - 1] == L'\r')
         --Line->TextLength;
     else if (!Reader->Unicode && Line->Size && Line->Bytes[Line->Size - 1] == '\r')
         --Line->Size;
-    return TRUE;
+    if (Line->TextLength || Line->Size)
+        return TRUE;
+    return Delimited && (Reader->Pipe || !AtEnd(Reader));
 }
 
 static BOOL
@@ -728,7 +746,6 @@ WriteLine(PFIND_READER Reader, PFIND_LINE Line, ULONG Number, BOOL Numbered)
     WriteBytes("\r\n", 2);
 }
 
-/* An empty line that ends the input is not a line. */
 static ULONG
 SearchStream(PFIND_OPTIONS Options, HANDLE File, PBOOL NoMemory)
 {
@@ -739,8 +756,6 @@ SearchStream(PFIND_OPTIONS Options, HANDLE File, PBOOL NoMemory)
     {
         BOOL Found;
 
-        if ((Reader.Unicode ? !Line.TextLength : !Line.Size) && AtEnd(&Reader))
-            break;
         ++Number;
         if (!DecodeLine(&Reader, &Line))
         {

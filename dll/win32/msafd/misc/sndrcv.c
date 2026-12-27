@@ -12,6 +12,55 @@
 
 #include <msafd.h>
 
+static BOOLEAN
+IsMsgWaitAllUnsupported(IN PSOCKET_INFORMATION Socket,
+                        IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           (Socket->SharedData->NonBlocking ||
+            (*ReceiveFlags & (MSG_OOB | MSG_PEEK | MSG_PARTIAL)) ||
+            (Socket->SharedData->ServiceFlags1 & (XP1_CONNECTIONLESS | XP1_MESSAGE_ORIENTED)));
+}
+
+static BOOLEAN
+HasInvalidMsgWaitAllFlags(IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           (*ReceiveFlags & (MSG_OOB | MSG_PEEK | MSG_PARTIAL));
+}
+
+static BOOLEAN
+IsPlainMsgWaitAll(IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           !HasInvalidMsgWaitAllFlags(ReceiveFlags);
+}
+
+static INT
+FailMsgWaitAllUnsupported(IN LPDWORD ReceiveFlags,
+                          OUT LPINT Errno)
+{
+    if (IsPlainMsgWaitAll(ReceiveFlags))
+        *ReceiveFlags = 0;
+    if (Errno)
+        *Errno = WSAEOPNOTSUPP;
+    return SOCKET_ERROR;
+}
+
+static INT
+FailOpenConnectionlessReceive(IN LPDWORD ReceiveFlags,
+                              OUT LPINT Errno)
+{
+    if (IsPlainMsgWaitAll(ReceiveFlags))
+        *ReceiveFlags = 0;
+    if (Errno)
+        *Errno = WSAEINVAL;
+    return SOCKET_ERROR;
+}
+
 INT
 WSPAPI
 WSPAsyncSelect(IN  SOCKET Handle,
@@ -277,6 +326,15 @@ WSPRecv(SOCKET Handle,
             *lpErrno = WSAEINVAL;
         return SOCKET_ERROR;
     }
+    if (HasInvalidMsgWaitAllFlags(ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
+    if ((Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) &&
+        Socket->SharedData->State == SocketOpen)
+    {
+        return FailOpenConnectionlessReceive(ReceiveFlags, lpErrno);
+    }
+    if (IsMsgWaitAllUnsupported(Socket, ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
 
     memset(&RecvInfo, 0, sizeof(RecvInfo));
 
@@ -313,6 +371,11 @@ WSPRecv(SOCKET Handle,
         if (*ReceiveFlags & MSG_PARTIAL)
         {
             RecvInfo.TdiFlags |= TDI_RECEIVE_PARTIAL;
+        }
+
+        if (*ReceiveFlags & MSG_WAITALL)
+        {
+            RecvInfo.AfdFlags |= AFD_WAITALL;
         }
     }
 
@@ -520,6 +583,8 @@ MsafdRecvFrom(SOCKET Handle,
             *lpErrno = WSAEINVAL;
         return SOCKET_ERROR;
     }
+    if (IsMsgWaitAllUnsupported(Socket, ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
     memset(&RecvInfo, 0, sizeof(RecvInfo));
 
     Status = MsafdAcquireEvent(&SockEvent, &SockEventShared);

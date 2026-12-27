@@ -312,6 +312,8 @@ typedef struct _DXGKRNL_FILE_CONTEXT
 
 typedef struct _DXGKRNL_SHARED_RESOURCE_OBJECT
 {
+    LIST_ENTRY Link;
+    /* NULL once the adapter is gone. */
     PDXGKVMM_RESOURCE Resource;
     /* The handle keeps the contents alive after the creator destroys the resource. */
     PDXGKVMM_ALLOCATION *Allocations;
@@ -322,6 +324,75 @@ typedef struct _DXGKRNL_SHARED_RESOURCE_OBJECT
 } DXGKRNL_SHARED_RESOURCE_OBJECT, *PDXGKRNL_SHARED_RESOURCE_OBJECT;
 
 static POBJECT_TYPE DxgkSharedResourceObjectType;
+static FAST_MUTEX DxgkSharedResourceListLock;
+static LIST_ENTRY DxgkSharedResourceList;
+
+/* The caller owns what comes back, and releases it after dropping the lock. */
+static PDXGKVMM_RESOURCE
+DxgkpDetachSharedResourceLocked(
+    _Inout_ PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject,
+    _Outptr_result_maybenull_ PDXGKVMM_ALLOCATION **Allocations)
+{
+    PDXGKVMM_RESOURCE Resource = SharedObject->Resource;
+
+    ASSERT(DxgkSharedResourceListLock.Owner == KeGetCurrentThread());
+    ASSERT((SharedObject->Resource == NULL) == (SharedObject->Allocations == NULL));
+    *Allocations = SharedObject->Allocations;
+    SharedObject->Resource = NULL;
+    SharedObject->Allocations = NULL;
+    return Resource;
+}
+
+static PDXGKVMM_RESOURCE
+DxgkpReferenceSharedObjectResource(
+    _In_ PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject)
+{
+    PDXGKVMM_RESOURCE Resource = NULL;
+
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    if (SharedObject->Resource != NULL)
+        Resource = DxgkVidMmReferenceBackingResource(SharedObject->Resource);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
+    return Resource;
+}
+
+/* A program's handle must not keep the memory of a stopped adapter. */
+ULONG
+DxgkRevokeSharedResources(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Revoked = 0;
+
+    PAGED_CODE();
+    ASSERT(InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0);
+    if (DxgkSharedResourceObjectType == NULL)
+        return 0;
+    for (;;)
+    {
+        PDXGKVMM_ALLOCATION *Allocations = NULL;
+        PDXGKVMM_RESOURCE Resource = NULL;
+        UINT AllocationCount = 0;
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkSharedResourceListLock);
+        for (Entry = DxgkSharedResourceList.Flink; Entry != &DxgkSharedResourceList; Entry = Entry->Flink)
+        {
+            PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject = CONTAINING_RECORD(Entry, DXGKRNL_SHARED_RESOURCE_OBJECT, Link);
+
+            if (SharedObject->Resource == NULL || SharedObject->Resource->Adapter != Adapter)
+                continue;
+            AllocationCount = SharedObject->AllocationCount;
+            Resource = DxgkpDetachSharedResourceLocked(SharedObject, &Allocations);
+            break;
+        }
+        ExReleaseFastMutex(&DxgkSharedResourceListLock);
+        if (Resource == NULL)
+            return Revoked;
+        DxgkVidMmReleaseAllocationSnapshot(Allocations, AllocationCount);
+        DxgkVidMmDereferenceResource(Resource);
+        ++Revoked;
+    }
+}
 
 static VOID
 NTAPI
@@ -329,6 +400,8 @@ DxgkpDeleteSharedResourceObject(
     _In_ PVOID Object)
 {
     PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject = Object;
+    PDXGKVMM_ALLOCATION *Allocations;
+    PDXGKVMM_RESOURCE Resource;
 
     ASSERT((SharedObject->KeyedMutex == NULL) == (SharedObject->SyncObject == NULL));
     if (SharedObject->SyncObject != NULL)
@@ -341,15 +414,14 @@ DxgkpDeleteSharedResourceObject(
         DxgkKeyedMutexDereference(SharedObject->KeyedMutex);
         SharedObject->KeyedMutex = NULL;
     }
-    if (SharedObject->Allocations != NULL)
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    RemoveEntryList(&SharedObject->Link);
+    Resource = DxgkpDetachSharedResourceLocked(SharedObject, &Allocations);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
+    if (Resource != NULL)
     {
-        DxgkVidMmReleaseAllocationSnapshot(SharedObject->Allocations, SharedObject->AllocationCount);
-        SharedObject->Allocations = NULL;
-    }
-    if (SharedObject->Resource != NULL)
-    {
-        DxgkVidMmDereferenceResource(SharedObject->Resource);
-        SharedObject->Resource = NULL;
+        DxgkVidMmReleaseAllocationSnapshot(Allocations, SharedObject->AllocationCount);
+        DxgkVidMmDereferenceResource(Resource);
     }
 }
 
@@ -398,6 +470,8 @@ DxgkSharedObjectsInitialize(VOID)
     TypeInitializer.DeleteProcedure =
         DxgkpDeleteSharedResourceObject;
 
+    ExInitializeFastMutex(&DxgkSharedResourceListLock);
+    InitializeListHead(&DxgkSharedResourceList);
     Status = ObCreateObjectType(&TypeName,
                                 &TypeInitializer,
                                 NULL,
@@ -584,6 +658,9 @@ DxgkpShareObjects(
     SharedObject->Resource = Resource;
     SharedObject->Allocations = Allocations;
     SharedObject->AllocationCount = AllocationCount;
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    InsertTailList(&DxgkSharedResourceList, &SharedObject->Link);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
 
     Status = ObInsertObject(SharedObject,
                             NULL,
@@ -629,7 +706,7 @@ DxgkpResolveSharedResourceNtHandle(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Resource = SharedObject->Resource;
+    Resource = DxgkpReferenceSharedObjectResource(SharedObject);
     if (Resource == NULL ||
         !Resource->Shareable ||
         !Resource->NtSecuritySharing ||
@@ -642,6 +719,8 @@ DxgkpResolveSharedResourceNtHandle(
         Packet->GlobalShareHandle = Resource->GlobalShareHandle;
         Status = STATUS_SUCCESS;
     }
+    if (Resource != NULL)
+        DxgkVidMmDereferenceResource(Resource);
 
     ObDereferenceObject(SharedObject);
     return Status;
@@ -748,6 +827,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_CREATEALLOCATION:
         case IOCTL_D3DKMT_DESTROYALLOCATION:
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         case IOCTL_D3DKMT_UNLOCK:
         case IOCTL_D3DKMT_GETSHAREDPRIMARYHANDLE:
         case IOCTL_D3DKMT_GETSHADOWSURFACE:
@@ -2195,8 +2275,10 @@ DxgkpGetSharedResourceAdapterLuid(
                                            NULL);
         if (!NT_SUCCESS(Status))
             return STATUS_INVALID_PARAMETER;
-        Resource = DxgkVidMmReferenceBackingResource(SharedObject->Resource);
+        Resource = DxgkpReferenceSharedObjectResource(SharedObject);
         ObDereferenceObject(SharedObject);
+        if (Resource == NULL)
+            return STATUS_INVALID_PARAMETER;
     }
     else
     {
@@ -4243,6 +4325,15 @@ DxgkpQueryAdapterOpenGlInfoDirect(
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+DxgkpIsDisplayOnlyAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ASSERT(Adapter != NULL);
+    return Adapter->MiniportContext != NULL &&
+           (Adapter->MiniportContext->IsBasicDisplayFallback || Adapter->MiniportContext->IsDisplayOnlyDriver);
+}
+
 PDXGKRNL_ADAPTER
 DxgkReferenceBasicRender(
     _In_ const LUID *DisplayLuid)
@@ -4260,7 +4351,7 @@ DxgkReferenceBasicRender(
         PDXGKRNL_ADAPTER Candidate = Snapshot[Index];
         if (!Candidate->MiniportContext)
             continue;
-        if (Candidate->MiniportContext->IsBasicDisplayFallback && RtlEqualLuid(DisplayLuid, &Candidate->AdapterLuid))
+        if (DxgkpIsDisplayOnlyAdapter(Candidate) && RtlEqualLuid(DisplayLuid, &Candidate->AdapterLuid))
             DisplayFound = TRUE;
         if (!Render && Candidate->MiniportContext->IsBasicRenderAdapter &&
             DxgkpAdapterSupportsRender(Candidate))
@@ -4294,7 +4385,7 @@ DxgkpQueryAdapterInfoCaptured(
 
 #define DXGKP_QUERY_RETURN(Result) do { NTSTATUS ReturnStatus = (Result); DxgkDereferenceAdapter(Adapter); return ReturnStatus; } while (0)
 
-    if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback &&
+    if (DxgkpIsDisplayOnlyAdapter(Adapter) &&
         (pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERTYPE_RENDER ||
          pQueryAdapterInfo->Type == KMTQAITYPE_DRIVERVERSION_RENDER ||
          pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERGUID_RENDER ||
@@ -4457,8 +4548,7 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
-            if (Adapter->MiniportContext != NULL &&
-                Adapter->MiniportContext->IsBasicDisplayFallback)
+            if (DxgkpIsDisplayOnlyAdapter(Adapter))
             {
                 /* Basic Display names the software render adapter's driver. */
                 PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
@@ -4471,12 +4561,6 @@ DxgkpQueryAdapterInfoCaptured(
                                                     ARRAYSIZE(DriverName.UmdFileName));
                     DxgkDereferenceAdapter(Render);
                 }
-            }
-            else if (Adapter->MiniportContext != NULL &&
-                     Adapter->MiniportContext->IsDisplayOnlyDriver)
-            {
-                /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
-                Status = STATUS_OBJECT_NAME_NOT_FOUND;
             }
             else
             {
@@ -6260,7 +6344,6 @@ DxgkpSubmitVirtGpuCommandEscapeMeasured(
     UINT OpenBindingReferenceCount = 0;
     UINT AllocationReferenceCount = 0;
     UINT AllocationPinCount = 0;
-    ULONGLONG BackpressureDeadline = 0;
     ULONG NodeOrdinal;
     UINT i;
     NTSTATUS Status;
@@ -6512,26 +6595,11 @@ DxgkpSubmitVirtGpuCommandEscapeMeasured(
 
 RetryTrackedSubmit:
     Status = VidSchSubmitCommandTracked(Adapter, NodeOrdinal, 0, DmaBuffer, DmaBufferPrivateData, DmaBufferPrivateDataSize, AllocationList, ResourceHandleCount, EscapePatchList, EscapePatchCount, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Device->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Context->hMiniportContext : NULL, 0, &TrackArgs, 0, 0, &VidSchFence);
-    if (Status == STATUS_RETRY && Context != NULL)
+    if ((Status == STATUS_RETRY || Status == STATUS_DEVICE_BUSY) && Context != NULL && KmdTransaction)
     {
-        if (BackpressureDeadline == 0)
-        {
-            BackpressureDeadline =
-                KeQueryInterruptTime() +
-                (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-        }
-        Status = DxgkYieldKmdTransactionForContextRoom(Adapter,
-                                                       Context,
-                                                       BackpressureDeadline,
-                                                       &KmdTransaction);
+        Status = DxgkContextOrderHoldSubmission(Adapter, Context, Status, &KmdTransaction);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
-        if (!DxgkpDeviceExecutionActive(Device) ||
-            InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0)
-        {
-            Status = STATUS_DEVICE_REMOVED;
-            goto Cleanup;
-        }
         goto RetryTrackedSubmit;
     }
     if (NT_SUCCESS(Status))
@@ -6705,6 +6773,32 @@ DxgkpPrepareSwizzledLock(
     return Status;
 }
 
+/* What a display-only device opened on BasicRender belongs to its partner there, which is returned referenced. */
+static NTSTATUS
+DxgkpReferenceLockAllocation(
+    _In_ D3DKMT_HANDLE Handle,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_DEVICE *Partner,
+    _Out_ PDXGKVMM_ALLOCATION *Allocation)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Partner = NULL;
+    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Handle, Device->Adapter, Device, Allocation);
+    if (NT_SUCCESS(Status) || !NT_SUCCESS(DxgkReferenceRenderPartner(Device, FALSE, Partner)))
+        return Status;
+    ASSERT(*Partner != Device);
+    ASSERT((*Partner)->Adapter != Device->Adapter);
+    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Handle, (*Partner)->Adapter, *Partner, Allocation);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkDereferenceDevice(*Partner);
+        *Partner = NULL;
+    }
+    return Status;
+}
+
 /*
  * DxgkLock -- D3DKMTLock handler.
  *
@@ -6718,6 +6812,7 @@ DxgkLock(
 {
     PDXGKRNL_ADAPTER LockAdapter;
     PDXGKRNL_DEVICE  LockDevice;
+    PDXGKRNL_DEVICE  LockPartner;
     PDXGKVMM_ALLOCATION LockAlloc;
     PVOID LockVa = NULL;
     BOOLEAN SwizzlePrepared;
@@ -6738,12 +6833,18 @@ DxgkLock(
         return STATUS_DEVICE_REMOVED;
     }
 
-    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+    Status = DxgkpReferenceLockAllocation(pLock->hAllocation, LockDevice, &LockPartner, &LockAlloc);
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_WARN("DxgkLock: invalid alloc 0x%X\n", pLock->hAllocation);
         DxgkDereferenceDevice(LockDevice);
         return STATUS_INVALID_PARAMETER;
+    }
+    if (LockPartner != NULL)
+    {
+        DxgkDereferenceDevice(LockDevice);
+        LockDevice = LockPartner;
+        LockAdapter = LockPartner->Adapter;
     }
 
     Status = DxgkpPrepareSwizzledLock(LockAlloc, pLock, &SwizzlePrepared);
@@ -6811,11 +6912,12 @@ DxgkUnlock(
     {
         for (ui = 0; ui < pUnlock->NumAllocations; ui++)
         {
+            PDXGKRNL_DEVICE UnlockPartner;
             PDXGKVMM_ALLOCATION UnlockAlloc;
             D3DKMT_HANDLE UnlockHandle;
 
             UnlockHandle = pUnlock->phAllocations[ui];
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice, &UnlockAlloc);
+            Status = DxgkpReferenceLockAllocation(UnlockHandle, UnlockDevice, &UnlockPartner, &UnlockAlloc);
             if (!NT_SUCCESS(Status))
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -6825,6 +6927,8 @@ DxgkUnlock(
             DxgkVidMmUnmapAllocationCpu(UnlockAlloc);
             DxgkVidMmEndSwizzledLock(UnlockAlloc);
             DxgkVidMmDereferenceAllocation(UnlockAlloc);
+            if (UnlockPartner != NULL)
+                DxgkDereferenceDevice(UnlockPartner);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -8282,6 +8386,21 @@ DxgkpQueryStatisticsResolveProcess(
     *OutProcess = Process;
     (VOID)DxgkReferenceProcessRecordByAdapter(Adapter, Process, OutProcessRecord);
     return STATUS_SUCCESS;
+}
+
+/* The video memory of a display-only adapter is that of the BasicRender it is paired with. */
+static PDXGKRNL_ADAPTER
+DxgkpSelectMemoryAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+
+    PAGED_CODE();
+    if (Render == NULL)
+        return Adapter;
+    ASSERT(Render != Adapter);
+    DxgkDereferenceAdapter(Adapter);
+    return Render;
 }
 
 static BOOLEAN
@@ -10981,7 +11100,7 @@ DxgkCreatePagingQueue(
     RtlZeroMemory(&CreateSync, sizeof(CreateSync));
     CreateSync.hDevice = pData->hDevice;
     CreateSync.Info.Type = D3DDDI_MONITORED_FENCE;
-    CreateSync.Info.Flags.NoGPUAccess = 1;
+    CreateSync.Info.Flags.NoGPUAccess = !DxgkGpuVaCpuUpdatable(Adapter);
     CreateSync.Info.MonitoredFence.InitialFenceValue = 0;
     Status = DxgkCreateSynchronizationObject2(&CreateSync);
     if (!NT_SUCCESS(Status))
@@ -11174,6 +11293,7 @@ DxgkQueryVideoMemoryInfo(
     Adapter = DxgkLookupAdapterByHandle(pData->hAdapter);
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
+    Adapter = DxgkpSelectMemoryAdapter(Adapter);
 
     if (pData->hProcess != NULL)
     {
@@ -11650,6 +11770,7 @@ DxgkChangeVideoMemoryReservation(
     Status = DxgkReferenceAdapterByHandle(pData->hAdapter, PsGetCurrentProcess(), &Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
+    Adapter = DxgkpSelectMemoryAdapter(Adapter);
 
     if (pData->hProcess == NULL)
     {
@@ -11912,6 +12033,7 @@ DxgkSubmitCommand(
     PDXGKRNL_CONTEXT Context;
     NTSTATUS Status;
     BOOLEAN KmdTransaction = FALSE;
+    PVOID ValidatedPrivateData = NULL;
 
     if (SubmitCommand == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -12030,13 +12152,14 @@ DxgkSubmitCommand(
         {
             NTSTATUS RoomStatus;
 
-            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
+            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries, &ValidatedPrivateData);
             if (Status == STATUS_RETRY)
             {
                 ASSERT(KmdTransaction);
                 Status = DxgkYieldKmdTransactionForContextRoom(
                              Adapter,
                              Context,
+                             DxgkContextOrderRoomWork,
                              Deadline,
                              &KmdTransaction);
                 if (Status == STATUS_DELETE_PENDING && !KmdTransaction && InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0 && DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
@@ -12111,6 +12234,8 @@ DxgkSubmitCommand(
     }
     if (KmdTransaction)
         DxgkEndKmdTransaction(Adapter);
+    ASSERT(!NT_SUCCESS(Status) || ValidatedPrivateData == NULL);
+    VidSchFreeValidatedPrivateData(ValidatedPrivateData);
     if (!NT_SUCCESS(Status))
     {
         /* The device can fail after the check above. */
@@ -13267,10 +13392,12 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         {
             D3DKMT_LOCK *pLock;
             PDXGKRNL_ADAPTER LockAdapter;
             PDXGKRNL_DEVICE  LockDevice;
+            PDXGKRNL_DEVICE  LockPartner;
             PDXGKVMM_ALLOCATION LockAlloc;
             PVOID LockVa = NULL;
             BOOLEAN UserMappingCaller;
@@ -13293,12 +13420,23 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_DEVICE_REMOVED;
             }
 
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+            /* Windows 11 refuses D3DKMTLock2 for what the partner owns */
+            LockPartner = NULL;
+            if (IoControlCode == IOCTL_D3DKMT_LOCK2)
+                Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+            else
+                Status = DxgkpReferenceLockAllocation(pLock->hAllocation, LockDevice, &LockPartner, &LockAlloc);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("D3DKMTLock: invalid alloc 0x%X\n", pLock->hAllocation);
                 DxgkDereferenceDevice(LockDevice);
                 return STATUS_INVALID_PARAMETER;
+            }
+            if (LockPartner != NULL)
+            {
+                DxgkDereferenceDevice(LockDevice);
+                LockDevice = LockPartner;
+                LockAdapter = LockPartner->Adapter;
             }
 
             /*
@@ -13384,12 +13522,13 @@ DxgkpDispatchBufferedIoctlWorker(
             {
                 for (ui = 0; ui < pUnlock->NumAllocations; ui++)
                 {
+                    PDXGKRNL_DEVICE UnlockPartner;
                     PDXGKVMM_ALLOCATION UnlockAlloc;
                     D3DKMT_HANDLE UnlockHandle;
                     BOOLEAN Locked;
 
                     UnlockHandle = pUnlock->phAllocations[ui];
-                    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice, &UnlockAlloc);
+                    Status = DxgkpReferenceLockAllocation(UnlockHandle, UnlockDevice, &UnlockPartner, &UnlockAlloc);
                     if (!NT_SUCCESS(Status))
                     {
                         Status = STATUS_INVALID_PARAMETER;
@@ -13410,6 +13549,8 @@ DxgkpDispatchBufferedIoctlWorker(
                         DxgkVidMmEndSwizzledLock(UnlockAlloc);
 
                     DxgkVidMmDereferenceAllocation(UnlockAlloc);
+                    if (UnlockPartner != NULL)
+                        DxgkDereferenceDevice(UnlockPartner);
                     if (!NT_SUCCESS(Status))
                         break;
                 }
@@ -16218,6 +16359,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_CREATEALLOCATION2:
         case IOCTL_D3DKMT_DESTROYALLOCATION:
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         case IOCTL_D3DKMT_UNLOCK:
         case IOCTL_D3DKMT_RENDER:
         case IOCTL_D3DKMT_PRESENT:

@@ -26,6 +26,7 @@
 
 #ifdef __LIBERNT__
 #include <winioctl.h>
+#include <winreg.h>
 #include <drivers/condrv/condrvhost.h>
 #else
 #include "wine/server.h"
@@ -389,6 +390,7 @@ static void init_tty_output( struct console *console )
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
 #ifdef __LIBERNT__
         tty_write( console, "\x1b[m", 3 );
+        tty_write( console, "\x1b[?9001h", 8 );
         set_tty_attr( console, console->active->attr, CLR_INVALID, CLR_INVALID, CELL_DEFAULT_FG | CELL_DEFAULT_BG );
 #else
         set_tty_attr( console, console->active->attr );
@@ -2549,6 +2551,62 @@ static unsigned int process_csi_sequence( struct console *console, const WCHAR *
     }
 }
 
+#ifdef __LIBERNT__
+unsigned int parse_win32_input( const WCHAR *buf, size_t size, INPUT_RECORD *record, BOOL *partial )
+{
+    static const unsigned int limits[6] = { 0xffff, 0xffff, 0xffff, UINT_MAX, UINT_MAX, 0xffff };
+    unsigned int params[6] = { 0, 0, 0, 0, 0, 1 }, params_cnt = 0, count = 2;
+
+    *partial = FALSE;
+    if (!size || buf[0] != 0x1b) return 0;
+    if (size == 1 || buf[1] != '[')
+    {
+        *partial = size == 1;
+        return 0;
+    }
+    for (;;)
+    {
+        unsigned int n = 0;
+        BOOL present = FALSE;
+
+        while (count < size && count < WIN32_INPUT_MAX_LENGTH && '0' <= buf[count] && buf[count] <= '9')
+        {
+            unsigned int digit = buf[count++] - '0';
+
+            if (n > (limits[params_cnt] - digit) / 10) return 0;
+            n = n * 10 + digit;
+            present = TRUE;
+        }
+        if (count == size)
+        {
+            *partial = size < WIN32_INPUT_MAX_LENGTH;
+            return 0;
+        }
+        if (count == WIN32_INPUT_MAX_LENGTH) return 0;
+        if (present) params[params_cnt] = n;
+        params_cnt++;
+        if (buf[count] == '_') break;
+        if (buf[count] != ';' || params_cnt == ARRAY_SIZE(params)) return 0;
+        count++;
+    }
+
+    record->EventType = KEY_EVENT;
+    record->Event.KeyEvent.wVirtualKeyCode = params[0];
+    record->Event.KeyEvent.wVirtualScanCode = params[1];
+    record->Event.KeyEvent.uChar.UnicodeChar = params[2];
+    record->Event.KeyEvent.bKeyDown = params[3] != 0;
+    record->Event.KeyEvent.dwControlKeyState = params[4];
+    record->Event.KeyEvent.wRepeatCount = params[5];
+    return count + 1;
+}
+
+static void win32_key_input( struct console *console, const INPUT_RECORD *record )
+{
+    if ((console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT) && vt_translate_key( console, record )) return;
+    write_console_input( console, record, 1, FALSE );
+}
+#endif
+
 static unsigned int process_input_escape( struct console *console, const WCHAR *buf, size_t size )
 {
     unsigned int vk = 0, count = 0, nlen;
@@ -2586,7 +2644,13 @@ static DWORD WINAPI tty_input( void *param )
     IO_STATUS_BLOCK io;
     HANDLE event;
     char read_buf[4096];
+#ifdef __LIBERNT__
+    WCHAR buf[4096 + WIN32_INPUT_MAX_LENGTH];
+    DWORD held = 0;
+    BOOL win32_peer = FALSE;
+#else
     WCHAR buf[4096];
+#endif
     DWORD count, i;
     BOOL signaled;
     NTSTATUS status;
@@ -2615,7 +2679,13 @@ static DWORD WINAPI tty_input( void *param )
         signaled = console->record_count != 0;
 
         /* FIXME: Handle partial char read */
+#ifdef __LIBERNT__
+        count = held + MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf + held,
+                                            ARRAY_SIZE(buf) - held );
+        held = 0;
+#else
         count = MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf, ARRAY_SIZE(buf) );
+#endif
 
         TRACE( "%s\n", debugstr_wn(buf, count) );
 
@@ -2655,6 +2725,27 @@ static DWORD WINAPI tty_input( void *param )
                 break;
             case 0x1b:
 #ifdef __LIBERNT__
+            {
+                INPUT_RECORD record;
+                unsigned int length;
+                BOOL partial;
+
+                if ((length = parse_win32_input( buf + i, count - i, &record, &partial )))
+                {
+                    win32_peer = TRUE;
+                    win32_key_input( console, &record );
+                    i += length - 1;
+                    break;
+                }
+                if (partial && win32_peer)
+                {
+                    held = count - i;
+                    assert( held < WIN32_INPUT_MAX_LENGTH );
+                    memmove( buf, buf + i, held * sizeof(WCHAR) );
+                    i = count;
+                    break;
+                }
+            }
                 if (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)
                 {
                     key_press( console, ch, VK_ESCAPE, 0 );
@@ -3888,6 +3979,26 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __LIBERNT__
+static NTSTATUS init_console_title( struct console *console, const WCHAR *in_title, size_t size )
+{
+    WCHAR *title, *title_orig;
+
+    assert( !console->title_orig );
+    if (!(title = set_title( in_title, size ))) return STATUS_NO_MEMORY;
+    if (!(title_orig = set_title( in_title, size )))
+    {
+        free( title );
+        return STATUS_NO_MEMORY;
+    }
+    free( console->title );
+    console->title = title;
+    console->title_orig = title_orig;
+    if (console->win) update_window_title( console );
+    return STATUS_SUCCESS;
+}
+#endif
+
+#ifdef __LIBERNT__
 static BOOL tty_prepare_vt_control( struct screen_buffer *screen_buffer, RECT *rect )
 {
     struct console *console = screen_buffer->console;
@@ -3918,6 +4029,7 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT 
         console->tty_cursor_x = console->tty_cursor_y = 0;
     }
     else tty_write( console, "\x1b[!p", 4 );
+    tty_write( console, "\x1b[?9001h", 8 );
     reset_tty_attr( console );
     console->tty_cursor_visible = TRUE;
 }
@@ -4657,6 +4769,12 @@ static NTSTATUS process_console_ioctls( struct console *console )
             else
                 create_screen_buffer( console, output, 80, 150 );
         }
+#ifdef __LIBERNT__
+        else if (code == IOCTL_CONDRV_INIT_TITLE)
+        {
+            if (!console->title_orig) status = init_console_title( console, ioctl_buffer, in_size );
+        }
+#endif
         else if (!output)
         {
             status = console_input_ioctl( console, code, ioctl_buffer, in_size, &out_size );
@@ -4757,6 +4875,82 @@ static void drain_console_requests( struct console *console )
 }
 #endif
 
+#ifdef __LIBERNT__
+#define MAX_CONSOLE_PROCESSES 0x4000
+
+static DWORD close_timeout(void)
+{
+    WCHAR value[16], *end;
+    DWORD size = sizeof(value), timeout;
+
+    if (RegGetValueW( HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"HungAppTimeout", RRF_RT_REG_SZ, NULL, value, &size ))
+        return 5000;
+    timeout = wcstoul( value, &end, 10 );
+    return end == value || *end || timeout == INFINITE ? 5000 : timeout;
+}
+
+static DWORD next_process( struct console *console, DWORD *pids, const DWORD *told, DWORD told_count )
+{
+    IO_STATUS_BLOCK io;
+    DWORD i, j;
+
+    if (NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_GET_PROCESS_LIST,
+                               NULL, 0, pids, MAX_CONSOLE_PROCESSES * sizeof(*pids) ))
+        return 0;
+    for (i = 0; i < io.Information / sizeof(*pids); i++)
+    {
+        for (j = 0; j < told_count; j++) if (told[j] == pids[i]) break;
+        if (j == told_count) return pids[i];
+    }
+    return 0;
+}
+
+static void end_process( struct console *console, DWORD pid, DWORD timeout )
+{
+    CONDRV_END_TASK task = { pid, CTRL_CLOSE_EVENT };
+    HANDLE process = OpenProcess( SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid );
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_END_TASK,
+                                    &task, sizeof(task), NULL, 0 );
+    if (!process) return;
+    if (!status && WaitForSingleObject( process, timeout ) == WAIT_TIMEOUT)
+        TerminateProcess( process, STATUS_CONTROL_C_EXIT );
+    CloseHandle( process );
+}
+
+static DWORD WINAPI close_thread( void *arg )
+{
+    struct console *console = arg;
+    DWORD *pids, *told, count = 0, timeout = close_timeout();
+
+    if ((pids = malloc( 2 * MAX_CONSOLE_PROCESSES * sizeof(*pids) )))
+    {
+        told = pids + MAX_CONSOLE_PROCESSES;
+        while (count < MAX_CONSOLE_PROCESSES && (told[count] = next_process( console, pids, told, count )))
+            end_process( console, told[count++], timeout );
+        free( pids );
+    }
+    SetEvent( console->close_event );
+    return 0;
+}
+
+/* The console keeps serving requests while its processes handle the close event */
+BOOL close_console( struct console *console )
+{
+    HANDLE thread;
+
+    if (console->close_event) return TRUE;
+    if (!(console->close_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return FALSE;
+    if ((thread = CreateThread( NULL, 0, close_thread, console, 0, NULL )))
+        CloseHandle( thread );
+    else
+        SetEvent( console->close_event );
+    return TRUE;
+}
+#endif
+
 static int main_loop( struct console *console, HANDLE signal )
 {
     HANDLE signal_event = NULL;
@@ -4781,9 +4975,22 @@ static int main_loop( struct console *console, HANDLE signal )
     {
         wait_cnt = 0;
         wait_handles[wait_cnt++] = console->server;
+#ifdef __LIBERNT__
+        if (console->close_event)
+        {
+            signal = NULL;
+            wait_handles[wait_cnt++] = console->close_event;
+        }
         if (signal) wait_handles[wait_cnt++] = signal_event;
+#else
+        if (signal) wait_handles[wait_cnt++] = signal_event;
+#endif
         EnterCriticalSection( &console_section );
+#ifdef __LIBERNT__
+        if (console->input_thread && !console->close_event) wait_handles[wait_cnt++] = console->input_thread;
+#else
         if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
+#endif
         LeaveCriticalSection( &console_section );
 
         if (console->win)
@@ -4815,8 +5022,8 @@ static int main_loop( struct console *console, HANDLE signal )
             if (signal && !WaitForSingleObject( signal_event, 0 ))
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
-                if (!ret) drain_console_requests( console );
-                if (ret <= 0) return ret < 0;
+                if (ret < 0) return 1;
+                if (!ret && !close_console( console )) return 0;
             }
 #endif
             EnterCriticalSection( &console_section );
@@ -4826,6 +5033,13 @@ static int main_loop( struct console *console, HANDLE signal )
             break;
 
         case WAIT_OBJECT_0 + 1:
+#ifdef __LIBERNT__
+            if (console->close_event)
+            {
+                drain_console_requests( console );
+                return 0;
+            }
+#endif
             if (!signal)
             {
                 TRACE( "input closed, quit\n" );
@@ -4834,8 +5048,8 @@ static int main_loop( struct console *console, HANDLE signal )
 #ifdef __LIBERNT__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
-                if (!ret) drain_console_requests( console );
-                if (ret <= 0) return ret < 0;
+                if (ret < 0) return 1;
+                if (!ret && !close_console( console )) return 0;
             }
 #else
             if (signal_io.Status || signal_io.Information != sizeof(signal_id))
@@ -4849,6 +5063,13 @@ static int main_loop( struct console *console, HANDLE signal )
             if (status && status != STATUS_PENDING) return 1;
 #endif
             break;
+
+#ifdef __LIBERNT__
+        case WAIT_OBJECT_0 + 2:
+            TRACE( "input closed, quit\n" );
+            if (!close_console( console )) return 0;
+            break;
+#endif
 
         default:
             TRACE( "wait failed, quit\n");
@@ -4870,7 +5091,11 @@ static void teardown( struct console *console )
 #endif
         tty_flush( console );
     }
+#ifdef __LIBERNT__
+    if (console->win && !console->close_event)
+#else
     if (console->win)
+#endif
         teardown_window( console );
 }
 
@@ -5083,6 +5308,9 @@ int __cdecl wmain(int argc, WCHAR *argv[])
     }
 
     ret = main_loop( &console, signal );
+#ifdef __LIBERNT__
+    console.stopped = TRUE;
+#endif
     teardown( &console );
 
     return ret;

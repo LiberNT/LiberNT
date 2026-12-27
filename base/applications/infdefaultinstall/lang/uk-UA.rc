@@ -1,0 +1,12 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_SUCCESS "Операцію успішно завершено."
+    IDS_FAILED "Не вдалося виконати встановлення."
+    IDS_UNSUPPORTED "Вибраний INF-файл не підтримує такий спосіб встановлення"
+    IDS_USAGE "Використання: InfDefaultInstall.exe <INF-файл>"
+    IDS_NO_SECTION "Необхідний розділ не знайдено у файлі INF."
+    IDS_ERROR_TITLE "Помилка"
+    IDS_INSTALL_ERROR "Помилка встановлення"
+END

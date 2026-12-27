@@ -1388,13 +1388,19 @@ DxgkPagingFenceCompleted(
     _In_ ULONG PagingFenceId)
 {
     ULONG Completed;
+    ULONG Terminal;
+    ULONG Node;
 
     if (PagingFenceId == 0)
         return TRUE;
     if (Adapter == NULL)
         return FALSE;
-    Completed = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->LastCompletedSubmissionFenceId, 0, 0);
-    return (LONG)(Completed - PagingFenceId) >= 0;
+    Node = DxgkpPagingNode(Adapter, 0);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    Completed = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0);
+    Terminal = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
+    return (Completed != 0 && (LONG)(Completed - PagingFenceId) >= 0) ||
+           (Terminal != 0 && (LONG)(Terminal - PagingFenceId) >= 0);
 }
 
 VOID

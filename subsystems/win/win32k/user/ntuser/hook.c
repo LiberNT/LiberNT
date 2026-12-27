@@ -1513,6 +1513,44 @@ NtUserSetWindowsHookAW( int idHook,
                                    Ansi);
 }
 
+static
+NTSTATUS
+IntCaptureHookModuleName(
+    _Out_ PUNICODE_STRING ModuleName,
+    _In_ PUNICODE_STRING UnsafeModuleName)
+{
+    UNICODE_STRING Captured;
+    PWSTR Buffer;
+    NTSTATUS Status;
+
+    Status = MmCopyFromCaller(&Captured, UnsafeModuleName, sizeof(Captured));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if ((Captured.Length & 1) || Captured.Length > Captured.MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Captured.Length >= RTL_FIELD_SIZE(HOOKPROC_CALLBACK_ARGUMENTS, ModuleName))
+        return STATUS_DLL_NOT_FOUND;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length + sizeof(UNICODE_NULL), TAG_HOOK);
+    if (!Buffer)
+        return STATUS_NO_MEMORY;
+
+    Status = MmCopyFromCaller(Buffer, Captured.Buffer, Captured.Length);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_HOOK);
+        return Status;
+    }
+
+    Buffer[Captured.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    ModuleName->Buffer = Buffer;
+    ModuleName->Length = Captured.Length;
+    ModuleName->MaximumLength = Captured.Length + sizeof(UNICODE_NULL);
+    return STATUS_SUCCESS;
+}
+
 HHOOK
 APIENTRY
 NtUserSetWindowsHookEx( HINSTANCE Mod,
@@ -1651,10 +1689,23 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
     }
     ObDereferenceObject(WinStaObj);
 
+    RtlInitUnicodeString(&ModuleName, NULL);
+    if (Mod)
+    {
+       Status = IntCaptureHookModuleName(&ModuleName, UnsafeModuleName);
+       if (!NT_SUCCESS(Status))
+       {
+          SetLastNtError(Status);
+          goto Cleanup; // Return NULL
+       }
+    }
+
     Hook = UserCreateObject(gHandleTable, NULL, ptiHook, (PHANDLE)&Handle, TYPE_HOOK, sizeof(HOOK));
 
     if (!Hook)
     {
+       if (ModuleName.Buffer)
+          ExFreePoolWithTag(ModuleName.Buffer, TAG_HOOK);
        goto Cleanup; // Return NULL
     }
 
@@ -1718,44 +1769,10 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
        ptiHook->pClientInfo->phkCurrent = NULL;
     }
 
-    RtlInitUnicodeString(&Hook->ModuleName, NULL);
+    Hook->ModuleName = ModuleName;
 
     if (Mod)
     {
-       Status = MmCopyFromCaller(&ModuleName,
-                                  UnsafeModuleName,
-                                  sizeof(UNICODE_STRING));
-       if (!NT_SUCCESS(Status))
-       {
-          IntRemoveHook(Hook);
-          SetLastNtError(Status);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.Buffer = ExAllocatePoolWithTag( PagedPool,
-                                                        ModuleName.MaximumLength,
-                                                        TAG_HOOK);
-       if (NULL == Hook->ModuleName.Buffer)
-       {
-          IntRemoveHook(Hook);
-          EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.MaximumLength = ModuleName.MaximumLength;
-       Status = MmCopyFromCaller( Hook->ModuleName.Buffer,
-                                  ModuleName.Buffer,
-                                  ModuleName.MaximumLength);
-       if (!NT_SUCCESS(Status))
-       {
-          ExFreePoolWithTag(Hook->ModuleName.Buffer, TAG_HOOK);
-          Hook->ModuleName.Buffer = NULL;
-          IntRemoveHook(Hook);
-          SetLastNtError(Status);
-          goto Cleanup; // Return NULL
-       }
-
-       Hook->ModuleName.Length = ModuleName.Length;
        //// FIXME: Need to load from user32 to verify hMod before calling hook with hMod set!!!!
        //// Mod + offPfn == new HookProc Justin Case module is from another process.
        FIXME("NtUserSetWindowsHookEx Setting process hMod instance addressing.\n");

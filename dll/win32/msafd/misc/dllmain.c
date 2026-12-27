@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include "bindcheck.h"
 #include <mstcpip.h>
 #include <ntsecapi.h>
 
@@ -87,6 +88,8 @@ WSPSocket(int AddressFamily,
 
     TRACE("Creating Socket, getting TDI Name - AddressFamily (%d)  SocketType (%d)  Protocol (%d).\n",
         AddressFamily, SocketType, Protocol);
+
+    RtlInitUnicodeString(&TransportName, NULL);
 
     if (lpProtocolInfo && lpProtocolInfo->dwServiceFlags3 != 0 && lpProtocolInfo->dwServiceFlags4 != 0)
     {
@@ -462,6 +465,9 @@ WSPSocket(int AddressFamily,
                           NULL);
 ok:
 
+    if (TransportName.Buffer)
+        HeapFree(GetProcessHeap(), 0, TransportName.Buffer);
+
     /* Save in Process Sockets List */
     EnterCriticalSection(&SocketListLock);
     Socket->NextSocket = SocketListHead;
@@ -481,6 +487,9 @@ ok:
 
 error:
     TRACE("Ending %x\n", Status);
+
+    if (TransportName.Buffer)
+        HeapFree(GetProcessHeap(), 0, TransportName.Buffer);
 
     if( SharedData )
     {
@@ -1165,6 +1174,7 @@ WSPBind(SOCKET Handle,
     PTA_ADDRESS DualStack = NULL;
     DWORD V6Only = TRUE;
     INT V6OnlyLength = sizeof(V6Only);
+    INT Errno;
 
     /* Get the Socket Structure associate to this Socket*/
     Socket = GetSocketStructure(Handle);
@@ -1181,6 +1191,12 @@ WSPBind(SOCKET Handle,
     if (!SocketAddress || SocketAddressLength < Socket->HelperData->MinWSAddressLength)
     {
         if (lpErrno) *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    Errno = MsafdCheckBindFamily(Socket, SocketAddress);
+    if (Errno != NO_ERROR)
+    {
+        if (lpErrno) *lpErrno = Errno;
         return SOCKET_ERROR;
     }
 
@@ -2229,6 +2245,50 @@ WSPAccept(
     return AcceptSocket;
 }
 
+/* the driver knows of a refused connection before the worker that waits for it */
+static BOOLEAN
+MsafdGetConnectResult(
+    _In_ PSOCKET_INFORMATION Socket,
+    _Out_ PINT Error)
+{
+    AFD_POLL_INFO PollInfo;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE Event;
+    NTSTATUS Status;
+
+    *Error = NO_ERROR;
+    RtlZeroMemory(&PollInfo, sizeof(PollInfo));
+    PollInfo.HandleCount = 1;
+    PollInfo.Handles[0].Handle = Socket->Handle;
+    PollInfo.Handles[0].Events = AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL;
+
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = NtDeviceIoControlFile((HANDLE)Socket->Handle,
+                                   Event,
+                                   NULL,
+                                   NULL,
+                                   &IoStatusBlock,
+                                   IOCTL_AFD_SELECT,
+                                   &PollInfo,
+                                   sizeof(PollInfo),
+                                   &PollInfo,
+                                   sizeof(PollInfo));
+    if (Status == STATUS_PENDING)
+    {
+        MsafdWaitForAlert(Event);
+        Status = IoStatusBlock.Status;
+    }
+    NtClose(Event);
+
+    if (Status != STATUS_SUCCESS || !(PollInfo.Handles[0].Events & (AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL)))
+        return FALSE;
+    if (PollInfo.Handles[0].Events & AFD_EVENT_CONNECT_FAIL)
+        *Error = TranslateNtStatusError(PollInfo.Handles[0].Status);
+    return TRUE;
+}
+
 static VOID
 MsafdCompleteConnect(
     _In_ PMSAFD_CONNECT_CONTEXT Context)
@@ -2344,6 +2404,7 @@ WSPConnect(SOCKET Handle,
     UCHAR                      Buffer[256];
     BOOLEAN                    CompletionHandled = FALSE;
     BOOLEAN                    Disconnect;
+    INT                        ConnectError;
 
     TRACE("WSPConnect(%x)\n", Handle);
 
@@ -2493,6 +2554,16 @@ WSPConnect(SOCKET Handle,
         ConnectContext->Disconnect = Disconnect;
 
         IOSB = &ConnectContext->IoStatusBlock;
+
+        /* the driver forgets the last refusal with the new connect, SO_ERROR keeps it until that one has ended */
+        if (Socket->SharedData->State != SocketConnected && MsafdGetConnectResult(Socket, &ConnectError) &&
+            ConnectError != NO_ERROR)
+        {
+            EnterCriticalSection(&SocketListLock);
+            if (Socket->SharedData->State != SocketConnected)
+                Socket->SharedData->SocketLastError = ConnectError;
+            LeaveCriticalSection(&SocketListLock);
+        }
     }
 
     IOSB->Status = STATUS_PENDING;
@@ -2543,7 +2614,7 @@ WSPConnect(SOCKET Handle,
             Status = IOSB->Status;
         }
 
-        Socket->SharedData->SocketLastError = TranslateNtStatusError(Status);
+        Socket->SharedData->SocketLastError = NO_ERROR;
         if (Status != STATUS_SUCCESS)
             goto Leave;
 
@@ -3506,6 +3577,22 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_GET_MULTIPLE_EXTENSION_FUNCTION_POINTER:
+            /* Only a complete RIO query signals an unsupported feature.
+             * Keep the legacy WSAEINVAL for malformed and foreign queries. */
+            if (lpvInBuffer != NULL && cbInBuffer >= sizeof(GUID) &&
+                lpvOutBuffer != NULL && cbOutBuffer >= sizeof(RIO_EXTENSION_FUNCTION_TABLE))
+            {
+                GUID MultipleRioGUID = WSAID_MULTIPLE_RIO;
+
+                if (IsEqualGUID(&MultipleRioGUID, lpvInBuffer))
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+            }
+            Errno = WSAEINVAL;
+            break;
         case SIO_TCP_INITIAL_RTO:
             if (Socket->SharedData->SocketType == SOCK_STREAM &&
                 (Socket->SharedData->State == SocketConnected ||
@@ -3574,6 +3661,8 @@ WSPGetSockOpt(IN SOCKET Handle,
     BOOLEAN BooleanBuffer;
     DWORD DwordBuffer;
     INT Errno;
+    INT SocketError;
+    INT ConnectError;
 
     TRACE("Called\n");
 
@@ -3680,7 +3769,14 @@ WSPGetSockOpt(IN SOCKET Handle,
                     break;
 
                 case SO_ERROR:
-                    Buffer = &Socket->SharedData->SocketLastError;
+                    SocketError = Socket->SharedData->SocketLastError;
+                    /* the answer of the driver is not stored: a connect that starts or ends meanwhile would not replace it */
+                    if (Socket->SharedData->NonBlocking && Socket->SharedData->State != SocketConnected &&
+                        MsafdGetConnectResult(Socket, &ConnectError))
+                    {
+                        SocketError = ConnectError;
+                    }
+                    Buffer = &SocketError;
                     BufferSize = sizeof(INT);
                     break;
 
@@ -3980,22 +4076,12 @@ WSPSetSockOpt(
               return NO_ERROR;
 
            case SO_REUSEADDR:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ReuseAddresses = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
-
            case SO_EXCLUSIVEADDRUSE:
-              if (optlen < sizeof(BOOL))
-              {
-                  if (lpErrno) *lpErrno = WSAEFAULT;
-                  return SOCKET_ERROR;
-              }
-              Socket->SharedData->ExclusiveAddressUse = (*optval != 0) ? 1 : 0;
-              return NO_ERROR;
+              Errno = MsafdSetShareOption(Socket, optname, optval, optlen);
+              if (Errno == NO_ERROR)
+                  return NO_ERROR;
+              if (lpErrno) *lpErrno = Errno;
+              return SOCKET_ERROR;
 
            case SO_RANDOMIZE_PORT:
               if (optlen < sizeof(BOOLEAN))
@@ -4042,11 +4128,12 @@ WSPSetSockOpt(
                   return SOCKET_ERROR;
               }
 
-              /* FIXME: We should not have to limit the packet receive buffer size like this. workaround for CORE-15804 */
+              /* Keep the existing limit for non-TCP, non-datagram providers. */
               {
                   ULONG RecvBufferSize = *(PULONG)optval;
 
-                  if (Socket->SharedData->SocketType != SOCK_DGRAM && RecvBufferSize > 0x2000)
+                  if (Socket->SharedData->SocketType != SOCK_DGRAM &&
+                      Socket->SharedData->SocketType != SOCK_STREAM && RecvBufferSize > 0x2000)
                       RecvBufferSize = 0x2000;
 
                   if (SetSocketInformationEx(Socket,
