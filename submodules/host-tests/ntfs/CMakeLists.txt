@@ -114,3 +114,9 @@ host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 
 host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
+
+set(format_layout "${CMAKE_CURRENT_BINARY_DIR}/format_compute_layout_extracted.inc")
+host_extract("${format_layout}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/src/format/format.cpp"
+    FUNCTIONS FormatComputeLayout)
+host_c_test(NAME ntfs.format_4kn SOURCE t_format_4kn.c COMPONENT ntfslib
+    SOURCES "${format_layout}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
