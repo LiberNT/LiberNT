@@ -307,7 +307,11 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
 
   do {
     LONG nWideChars = 0;
+#ifdef __LIBERNT__
+    WCHAR wszText[4 + STREAMIN_BUFFER_SIZE];
+#else
     WCHAR wszText[STREAMIN_BUFFER_SIZE+1];
+#endif
 
     if (!stream->dwSize)
     {
@@ -342,14 +346,30 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
           memcpy(conv_buf + copy, buf, size);
           buf = conv_buf;
           size += copy;
+#ifdef __LIBERNT__
+          copy = 0;
+#endif
         }
         end = size;
+#ifdef __LIBERNT__
+        while (end && size - end < 3 && (buf[end-1] & 0xC0) == 0x80)
+#else
         while ((buf[end-1] & 0xC0) == 0x80)
+#endif
         {
           --end;
           --total_bytes_read; /* strange, but seems to match windows */
         }
+#ifdef __LIBERNT__
+        if (!end || (buf[end-1] & 0xC0) != 0xC0)
+        {
+          total_bytes_read += size - end;
+          end = size;
+        }
+        else
+#else
         if (buf[end-1] & 0x80)
+#endif
         {
           DWORD need = 0;
           if ((buf[end-1] & 0xE0) == 0xC0)
@@ -374,14 +394,22 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
       else
         end = size;
 
+#ifdef __LIBERNT__
+      nWideChars = MultiByteToWideChar(cp, 0, buf, end, wszText, ARRAY_SIZE(wszText));
+#else
       nWideChars = MultiByteToWideChar(cp, 0, buf, end, wszText, STREAMIN_BUFFER_SIZE);
+#endif
       pText = wszText;
 
       if (cp == CP_UTF8)
       {
         if (end != size)
         {
+#ifdef __LIBERNT__
+          memmove(conv_buf, buf + end, size - end);
+#else
           memcpy(conv_buf, buf + end, size - end);
+#endif
           copy = size - end;
         }
       }
