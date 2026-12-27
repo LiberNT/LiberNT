@@ -41,6 +41,7 @@ list(APPEND SOURCE
     ControlColorOtherThread.c
     CopyImage.c
     CopyImage_Icon.c
+    CopyImage_DataFile.c
     CursorDisplayChange.c
     CursorPresentation.c
     CreateDialog.c
@@ -158,6 +159,7 @@ list(APPEND SOURCE
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
+    LoadImage_SharedSize.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MainDisplaySettings.c
