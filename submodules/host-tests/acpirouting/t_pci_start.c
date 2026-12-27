@@ -30,7 +30,8 @@ static ULONG Waited, Written, Firmware, Early, Slept, NotReady, SavedMessages, R
 static BOOLEAN Dark, Held, WentCold;
 static BOOLEAN Delayed, PowerPending;
 static BOOLEAN FailLinkWrite;
-static USHORT PendingControl;
+static USHORT PendingControl, CommandAtD3;
+static BOOLEAN FailCommand;
 static ULONG Transitions, LinkWrites;
 
 /* The bridge above the function */
@@ -84,6 +85,8 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     HOST_CHECK(Bus != PORT_BUS);
     if (PowerPending)
         ++Early;
+    if (Offset == FIELD_OFFSET(PCI_COMMON_CONFIG, Command) && FailCommand)
+        return 0;
     if (Offset == EXPRESS_LINK)
     {
         HOST_CHECK(Length == sizeof(USHORT));
@@ -96,6 +99,8 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     {
         HOST_CHECK(Length == sizeof(USHORT));
         Value = *(PUSHORT)Buffer;
+        if ((Value & PMCSR_STATE) == 3)
+            CommandAtD3 = Config.Command;
         if (Delayed && ((Before ^ Value) & PMCSR_STATE))
         {
             HOST_CHECK(Held);
@@ -308,7 +313,7 @@ Wake(UCHAR Header, USHORT Power, DEVICE_POWER_STATE Tracked)
     HOST_CHECK(!(*Register(PMCSR) & PMCSR_STATE));
     HOST_CHECK((*Register(PMCSR) & ~PMCSR_STATE) == (Power & ~PMCSR_STATE));
     HOST_CHECK(!Early);
-    HOST_CHECK(Config.Command == (Header == PCI_DEVICE_TYPE ? Command | PCI_DISABLE_LEVEL_INTERRUPT : Command));
+    HOST_CHECK(Config.Command == (Command | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Config.CacheLineSize == 16);
     HOST_CHECK(!memcmp(&Config.u, &Device.PciConfig.u, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr) - FIELD_OFFSET(PCI_COMMON_CONFIG, u)));
     HOST_CHECK(Config.u.type0.InterruptLine == 11);
@@ -518,7 +523,8 @@ POWER_STATE NTAPI
 PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State)
 {
     HOST_CHECK(!Held && Type == DevicePowerState && State.DeviceState == PowerDeviceD3);
-    HOST_CHECK((*Register(PMCSR) & PMCSR_STATE) == 3 && !PowerPending);
+    if (Config.Status & PCI_STATUS_CAPABILITIES_LIST)
+        HOST_CHECK((*Register(PMCSR) & PMCSR_STATE) == 3 && !PowerPending);
     ++PowerReports;
     return State;
 }
@@ -530,6 +536,8 @@ TestRemovedBridge(VOID)
     CM_RESOURCE_LIST Assigned = {0};
 
     Run(&Device, PCI_BRIDGE_TYPE | PCI_MULTIFUNCTION);
+    Config.Command |= PCI_ENABLE_IO_SPACE | PCI_DISABLE_LEVEL_INTERRUPT;
+    CommandAtD3 = MAXUSHORT;
     *Register(PMCSR) = PMCSR_PME_STATUS;
     LbpDebuggerCount = 1;
     LbpDebuggers[0].Bus = Config.u.type1.SecondaryBus;
@@ -540,11 +548,15 @@ TestRemovedBridge(VOID)
     LbpPowerDown(&Device);
     LbpScreen.Present = FALSE;
     HOST_CHECK(!PowerReports && !Device.Idle.Saved && !Slept && *Register(PMCSR) == PMCSR_PME_STATUS);
+    HOST_CHECK(!Written && Config.Command == (LBP_DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
 
     Delayed = TRUE;
     Transitions = 0;
     LbpPowerDown(&Device);
     HOST_CHECK(!Held && PowerReports == 1 && Device.Idle.Saved);
+    HOST_CHECK(CommandAtD3 == PCI_DISABLE_LEVEL_INTERRUPT);
+    HOST_CHECK(Config.Command == PCI_DISABLE_LEVEL_INTERRUPT);
+    HOST_CHECK(Written == 1 && !Early);
     HOST_CHECK(Transitions == 1 && *Register(PMCSR) == (PMCSR_PME_STATUS | 3));
     Assigned.Count = 1;
     Assigned.List[0].PartialResourceList.Count = 1;
@@ -554,9 +566,25 @@ TestRemovedBridge(VOID)
     KeReleaseMutex(&Device.Lock, FALSE);
     HOST_CHECK(Transitions == 2 && !Early && !Device.Idle.Saved && !PowerPending);
     HOST_CHECK(*Register(PMCSR) == PMCSR_PME_STATUS);
+    Device.PciConfig.Command |= PCI_DISABLE_LEVEL_INTERRUPT;
     HOST_CHECK(!memcmp(&Config, &Device.PciConfig, PCI_COMMON_HDR_LENGTH));
     HOST_CHECK(*Register(EXPRESS_CONTROL) == 0x2937);
     Delayed = FALSE;
+
+    Run(&Device, PCI_BRIDGE_TYPE);
+    Config.Status = 0;
+    Config.Command |= PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT;
+    LbpPowerDown(&Device);
+    LbpPowerDown(&Device);
+    HOST_CHECK(!Held && Written == 1 && !Slept && PowerReports == 3);
+    HOST_CHECK(Config.Command == (PCI_ENABLE_SERR | PCI_DISABLE_LEVEL_INTERRUPT));
+
+    Run(&Device, PCI_BRIDGE_TYPE);
+    FailCommand = TRUE;
+    LbpPowerDown(&Device);
+    FailCommand = FALSE;
+    HOST_CHECK(!Held && !Device.Idle.Saved && !Slept && PowerReports == 3);
+    HOST_CHECK(!*Register(PMCSR) && Config.Command == Device.PciConfig.Command);
 }
 
 static VOID
@@ -875,8 +903,10 @@ main(void)
     HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypePort, CmResourceTypeNull, 0) == (PCI_ENABLE_IO_SPACE | Master | Quiet));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, 0, CmResourceTypeMemory, CmResourceTypeInterrupt, MESSAGE_LINE) == (Memory | Master | Quiet));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, Memory | Master, CmResourceTypeMemory, CmResourceTypeInterrupt, 0) == (Memory | Master));
-    HOST_CHECK(Start(PCI_BRIDGE_TYPE, 0, CmResourceTypeNull, CmResourceTypeNull, 0) == Master);
-    HOST_CHECK(Start(PCI_BRIDGE_TYPE, Memory, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master));
+    HOST_CHECK(Start(PCI_BRIDGE_TYPE, 0, CmResourceTypeNull, CmResourceTypeNull, 0) == (Master | Quiet));
+    HOST_CHECK(Start(PCI_BRIDGE_TYPE, Memory, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master | Quiet));
+    HOST_CHECK(Start(PCI_BRIDGE_TYPE, Quiet, CmResourceTypeMemory, CmResourceTypeInterrupt, 0) == (Memory | Master));
+    HOST_CHECK(Start(PCI_BRIDGE_TYPE, 0, CmResourceTypeMemory, CmResourceTypeInterrupt, MESSAGE_LINE) == (Memory | Master | Quiet));
     HOST_CHECK(Start(PCI_DEVICE_TYPE, PCI_ENABLE_SERR, CmResourceTypeMemory, CmResourceTypeNull, 0) == (Memory | Master | Quiet | PCI_ENABLE_SERR));
     TestStop();
 

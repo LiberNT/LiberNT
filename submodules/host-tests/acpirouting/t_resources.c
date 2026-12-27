@@ -346,7 +346,7 @@ TestWindows(VOID)
     CheckRange(&Device, 2, 3, CmResourceTypeMemoryLarge, 0x380000000000, 0x800000000, PREFETCH_WINDOW);
     Config.Command = 0;
     HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
 
     /* What the bridge does not decode is not forwarded either */
     Config.Command = PCI_ENABLE_MEMORY_SPACE;
@@ -392,10 +392,17 @@ TestWindows(VOID)
     AddRange(0, 0x82400000, 0x100, 0);
     Config.u.type0.InterruptPin = 2;
     Config.u.type0.InterruptLine = 11;
+    Device.Messages.Root = 0x40;
     HOST_CHECK(Windows(&Device) == 3);
     CheckRange(&Device, 0, 3, CmResourceTypeMemory, 0x82400000, 0x100, CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_BAR);
     CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
     HOST_CHECK(Device.Resources->List->PartialResourceList.PartialDescriptors[2].Type == CmResourceTypeInterrupt);
+
+    /* Nothing answers the interrupt of a bridge without services of its own */
+    Device.Messages.Root = 0;
+    HOST_CHECK(Windows(&Device) == 2);
+    CheckRange(&Device, 0, 2, CmResourceTypeMemory, 0x82400000, 0x100, CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_BAR);
+    CheckRange(&Device, 1, 2, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
 
     ExFreePoolWithTag(Device.Resources, BUS_TAG);
     HOST_CHECK(!Allocated);

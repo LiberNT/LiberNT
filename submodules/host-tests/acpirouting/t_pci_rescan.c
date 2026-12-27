@@ -936,7 +936,7 @@ TestNumbers(VOID)
     Bus.LastBus = 9;
     Port(0, 0, 0)->Config.u.type1.PrimaryBus = 0;
     Good = Port(1, 5, 6);
-    Good->Config.Command = DECODES | PCI_ENABLE_BUS_MASTER;
+    Good->Config.Command = DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT;
     Good->Config.u.type1.MemoryBase = 0x8100;
     Good->Config.u.type1.MemoryLimit = 0x81F0;
     Good->Config.u.type1.IOBase = 0x40;
@@ -1083,7 +1083,7 @@ TestWindows(VOID)
     HOST_CHECK(Config->u.type1.PrefetchBase == 0x0C01 && Config->u.type1.PrefetchLimit == 0x0FF1);
     HOST_CHECK(Config->u.type1.PrefetchBaseUpper32 == 0x3800 && Config->u.type1.PrefetchLimitUpper32 == 0x3800);
     HOST_CHECK(Config->u.type1.IOBase == 0x50 && Config->u.type1.IOLimit == 0x50);
-    HOST_CHECK(Config->Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+    HOST_CHECK(Config->Command == (DECODES | PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK(Device->Resources->List->PartialResourceList.Count == 3);
     Writes = 0;
     HOST_CHECK(LbpConfigurePci(Device, &Assigned.List, NULL) == STATUS_SUCCESS && Writes == 0);
@@ -1296,7 +1296,7 @@ TestPrimary(VOID)
     Discover();
     Device = Child(1, 0, FALSE);
     HOST_CHECK(Device && LbpConfigurePci(Device, NULL, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Outer->Config.u.type1.SecondaryBus == BUS + 1 && Outer->Config.Command == PCI_ENABLE_BUS_MASTER);
+    HOST_CHECK(Outer->Config.u.type1.SecondaryBus == BUS + 1 && Outer->Config.Command == (PCI_ENABLE_BUS_MASTER | PCI_DISABLE_LEVEL_INTERRUPT));
     StopBus();
 }
 
@@ -1353,7 +1353,7 @@ TestOptionalWindows(BOOLEAN Ports, BOOLEAN Prefetch)
     Item->Flags = CM_RESOURCE_MEMORY_WINDOW_DECODE | (Prefetch ? CM_RESOURCE_MEMORY_PREFETCHABLE : 0);
     HOST_CHECK(NT_SUCCESS(RtlCmEncodeMemIoResource(Item, CmResourceTypeMemory, 0x200000, 0x81000000)));
     HOST_CHECK(Device && LbpConfigurePci(Device, &Assigned, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Config->Command == (PCI_ENABLE_BUS_MASTER | PCI_ENABLE_MEMORY_SPACE));
+    HOST_CHECK(Config->Command == (PCI_ENABLE_BUS_MASTER | PCI_ENABLE_MEMORY_SPACE | PCI_DISABLE_LEVEL_INTERRUPT));
     HOST_CHECK((Prefetch ? Config->u.type1.PrefetchBase : Config->u.type1.MemoryBase) == 0x8100);
     HOST_CHECK(Prefetch || !Config->u.type1.PrefetchBase);
     HOST_CHECK(!Config->u.type1.IOBase && !Config->u.type1.IOLimit);

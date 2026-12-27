@@ -300,7 +300,8 @@ LbpPciResources(PBUS_DEVICE Device)
 
     Line = Config->u.type0.InterruptLine;
     Pin = Config->u.type0.InterruptPin;
-    if (Pin && Pin <= 4)
+    /* A bridge signals nothing itself but the hot plug and power events of its port */
+    if (Pin && Pin <= 4 && (PCI_CONFIGURATION_TYPE(Config) != PCI_BRIDGE_TYPE || Device->Messages.Root))
     {
         /* A _PRT GSI need not fit in the eight-bit Interrupt Line register. */
         if (!LbpPciRoute(Device, Pin, &Line, &Trigger) &&
@@ -365,9 +366,8 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     }
     /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
     Enabled = Command | PCI_ENABLE_BUS_MASTER;
-    /* Without an assigned line nothing would answer its interrupt */
-    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_DEVICE_TYPE)
-        Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
+    /* Without an assigned line nothing would answer its interrupt; a bridge still forwards those from behind it */
+    Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
     if (Resources && Resources->Count)
     {
         for (Index = 0; Index < Resources->List->PartialResourceList.Count; ++Index)
@@ -407,6 +407,7 @@ LbpAddFunction(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *H
     Child->Node = LbpFindFunction(Bus->Node, Child->Address);
     C_ASSERT(sizeof(*Header) == PCI_COMMON_HDR_LENGTH);
     RtlCopyMemory(&Child->PciConfig, Header, sizeof(*Header));
+    LbpFindMessages(Child);
     Status = LbpPciResources(Child);
     if (!NT_SUCCESS(Status))
     {
@@ -415,7 +416,6 @@ LbpAddFunction(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *H
         LbpDeleteChild(Child);
         return Status == STATUS_INSUFFICIENT_RESOURCES ? Status : STATUS_SUCCESS;
     }
-    LbpFindMessages(Child);
     LbpReadPowerAbility(Child);
     LbpReadSlot(Child);
     return STATUS_SUCCESS;

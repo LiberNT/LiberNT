@@ -407,12 +407,28 @@ LbpReturnFunction(PBUS_DEVICE Device)
     return Status;
 }
 
+/* A bridge without a driver forwards nothing when it goes to sleep; the next start enables it again */
+static BOOLEAN
+LbpQuietBridge(PBUS_DEVICE Device)
+{
+    USHORT Command, Quiet;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE);
+    if (!LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), FALSE) || Command == MAXUSHORT)
+        return TRUE;
+    Quiet = Command & ~(LBP_DECODES | PCI_ENABLE_BUS_MASTER);
+    return Quiet == Command || LbpWriteCommand(Device, Quiet, LBP_DECODES);
+}
+
 static NTSTATUS
 LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Changed;
 
+    if (!Device->Started && PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE && !LbpQuietBridge(Device))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
     /* The driver went on using the function after the system request, so what that saved is out of date; on a quiet link it did not */
     if (Device->Idle.Slept && Device->Quiet)
         Device->Idle.Slept = FALSE;
