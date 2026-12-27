@@ -946,8 +946,7 @@ RtlpCreateAtomHandle(
     ULONG_PTR Index;
     HANDLE Handle;
 
-    HandleEntry.Object = Entry;
-    HandleEntry.GrantedAccess = 1;
+    ExInitializeEntry(&HandleEntry, Entry, 0, 0);
 
     Handle = ExCreateHandle(AtomTable->ExHandleTable, &HandleEntry);
     if (Handle == NULL)
@@ -986,7 +985,7 @@ RtlpGetAtomEntry(
     if (HandleEntry == NULL)
         return NULL;
 
-    Entry = HandleEntry->Object;
+    Entry = ExGetEntryPointer(HandleEntry);
     ExUnlockHandleTableEntry(AtomTable->ExHandleTable, HandleEntry);
     return Entry;
 }

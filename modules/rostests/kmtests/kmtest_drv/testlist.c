@@ -100,6 +100,7 @@ KMT_TESTFUNC Test_Example;
 KMT_TESTFUNC Test_ExAuxKlibFirmwareTable;
 KMT_TESTFUNC Test_ExCallback;
 KMT_TESTFUNC Test_ExDoubleList;
+KMT_TESTFUNC Test_ExEnumHandleTable;
 KMT_TESTFUNC Test_ExFastMutex;
 KMT_TESTFUNC Test_ExHardError;
 KMT_TESTFUNC Test_ExHardErrorInteractive;
@@ -843,6 +844,7 @@ const KMT_TEST TestList[] =
     { "ExAuxKlibFirmwareTable",             Test_ExAuxKlibFirmwareTable },
     { "ExCallback",                         Test_ExCallback },
     { "ExDoubleList",                       Test_ExDoubleList },
+    { "ExEnumHandleTable",                  Test_ExEnumHandleTable },
     { "ExFastMutex",                        Test_ExFastMutex },
     { "ExHardError",                        Test_ExHardError },
     /* Keep the UI-driven variant available by name, but out of automated runs. */
