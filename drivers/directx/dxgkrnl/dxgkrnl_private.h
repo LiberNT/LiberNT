@@ -1411,6 +1411,9 @@ struct _DXGKRNL_ADAPTER
     /* Set when an OS-handled timed operation expires: the next TDR pass
      * resets the adapter whether or not a submission is stuck. */
     volatile LONG               TdrResetRequested;
+    /* Evictions whose freed memory is still reachable through old GPU mappings. */
+    volatile LONG               StaleMappingRetries;
+    volatile LONG               StaleMappingsUntilReset;
     /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
     volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
@@ -3464,7 +3467,7 @@ VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkRefreshAllocationMappings(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -5217,7 +5220,8 @@ DxgkGpuVaMapPagingScratch(
     _In_opt_ PMDL Mdl,
     _In_ ULONGLONG Bytes,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutVa,
-    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa);
+    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa,
+    _Out_ PBOOLEAN Out64KBPages);
 
 VOID
 DxgkGpuVaUnmapPagingScratch(

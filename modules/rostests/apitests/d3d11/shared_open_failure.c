@@ -1358,12 +1358,7 @@ static BYTE *mock_kmt_copy(const VOID *data, UINT size)
     return copy;
 }
 
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdll-attribute-on-redeclaration"
-#endif
-
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateAllocation(D3DKMT_CREATEALLOCATION *args)
+NTSTATUS APIENTRY MockKmtCreateAllocation(D3DKMT_CREATEALLOCATION *args)
 {
     MOCK_KMT_RESOURCE *res = NULL;
     UINT i, n;
@@ -1414,7 +1409,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateAllocation(D3DKMT_CREATEALLO
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTQueryResourceInfo(D3DKMT_QUERYRESOURCEINFO *args)
+NTSTATUS APIENTRY MockKmtQueryResourceInfo(D3DKMT_QUERYRESOURCEINFO *args)
 {
     MOCK_KMT_RESOURCE *res;
     UINT i, total = 0, copy;
@@ -1437,7 +1432,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTQueryResourceInfo(D3DKMT_QUERYRESO
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenResource(D3DKMT_OPENRESOURCE *args)
+NTSTATUS APIENTRY MockKmtOpenResource(D3DKMT_OPENRESOURCE *args)
 {
     MOCK_KMT_RESOURCE *res;
     UINT i, written = 0, copy;
@@ -1502,7 +1497,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenResource(D3DKMT_OPENRESOURCE *
     return STATUS_NO_MEMORY;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTDestroyAllocation(CONST D3DKMT_DESTROYALLOCATION *args)
+NTSTATUS APIENTRY MockKmtDestroyAllocation(CONST D3DKMT_DESTROYALLOCATION *args)
 {
     UINT i;
     if (!args) return STATUS_INVALID_PARAMETER;
@@ -1531,7 +1526,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTDestroyAllocation(CONST D3DKMT_DES
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *args)
+NTSTATUS APIENTRY MockKmtQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *args)
 {
     if (!args) return STATUS_INVALID_PARAMETER;
     switch (args->Type)
@@ -1543,7 +1538,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(CONST D3DKMT_QUER
         if (info->Version != KMTUMDVERSION_DX10 && info->Version != KMTUMDVERSION_DX11)
             return STATUS_INVALID_PARAMETER;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                (LPCWSTR)&D3DKMTQueryAdapterInfo, &self))
+                (LPCWSTR)&MockKmtQueryAdapterInfo, &self))
             return STATUS_UNSUCCESSFUL;
         if (!GetModuleFileNameW(self, info->UmdFileName, MAX_PATH))
             return STATUS_UNSUCCESSFUL;
@@ -1575,7 +1570,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(CONST D3DKMT_QUER
     }
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *args)
+NTSTATUS APIENTRY MockKmtGetDeviceState(D3DKMT_GETDEVICESTATE *args)
 {
     if (!args) return STATUS_INVALID_PARAMETER;
     switch (args->StateType)
@@ -1601,7 +1596,7 @@ static NTSTATUS APIENTRY mock_kmt_open_adapter(D3DKMT_HANDLE *out)
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenAdapterFromGdiDisplayName(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *args)
+NTSTATUS APIENTRY MockKmtOpenAdapterFromGdiDisplayName(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *args)
 {
     NTSTATUS status;
     if (!args) return STATUS_INVALID_PARAMETER;
@@ -1612,7 +1607,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenAdapterFromGdiDisplayName(D3DK
     return status;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenAdapterFromDeviceName(D3DKMT_OPENADAPTERFROMDEVICENAME *args)
+NTSTATUS APIENTRY MockKmtOpenAdapterFromDeviceName(D3DKMT_OPENADAPTERFROMDEVICENAME *args)
 {
     if (!args) return STATUS_INVALID_PARAMETER;
     args->AdapterLuid.LowPart = 0;
@@ -1620,7 +1615,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenAdapterFromDeviceName(D3DKMT_O
     return mock_kmt_open_adapter(&args->hAdapter);
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *args)
+NTSTATUS APIENTRY MockKmtCreateDevice(D3DKMT_CREATEDEVICE *args)
 {
     if (!args) return STATUS_INVALID_PARAMETER;
     g_mock.kmt_create_device_calls++;
@@ -1629,24 +1624,24 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *
 }
 
 #define MOCK_KMT_SUCCESS(name, paramtype) \
-    __declspec(dllexport) NTSTATUS APIENTRY name(paramtype *args) \
+    NTSTATUS APIENTRY name(paramtype *args) \
     { \
         (void)args; \
         return STATUS_SUCCESS; \
     }
 
 #define MOCK_KMT_UNIMPLEMENTED(name, paramtype) \
-    __declspec(dllexport) NTSTATUS APIENTRY name(paramtype *args) \
+    NTSTATUS APIENTRY name(paramtype *args) \
     { \
         (void)args; \
         return STATUS_NOT_IMPLEMENTED; \
     }
 
-MOCK_KMT_SUCCESS(D3DKMTCloseAdapter, CONST D3DKMT_CLOSEADAPTER)
-MOCK_KMT_SUCCESS(D3DKMTDestroyDevice, CONST D3DKMT_DESTROYDEVICE)
-MOCK_KMT_SUCCESS(D3DKMTWaitForVerticalBlankEvent, CONST D3DKMT_WAITFORVERTICALBLANKEVENT)
+MOCK_KMT_SUCCESS(MockKmtCloseAdapter, CONST D3DKMT_CLOSEADAPTER)
+MOCK_KMT_SUCCESS(MockKmtDestroyDevice, CONST D3DKMT_DESTROYDEVICE)
+MOCK_KMT_SUCCESS(MockKmtWaitForVerticalBlankEvent, CONST D3DKMT_WAITFORVERTICALBLANKEVENT)
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateContext(D3DKMT_CREATECONTEXT *args)
+NTSTATUS APIENTRY MockKmtCreateContext(D3DKMT_CREATECONTEXT *args)
 {
     UINT i;
     MOCK_KMT_CONTEXT *context = NULL;
@@ -1681,7 +1676,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateContext(D3DKMT_CREATECONTEXT
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTDestroyContext(CONST D3DKMT_DESTROYCONTEXT *args)
+NTSTATUS APIENTRY MockKmtDestroyContext(CONST D3DKMT_DESTROYCONTEXT *args)
 {
     MOCK_KMT_CONTEXT *context;
     if (!args) return STATUS_INVALID_PARAMETER;
@@ -1691,7 +1686,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTDestroyContext(CONST D3DKMT_DESTRO
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateSynchronizationObject(D3DKMT_CREATESYNCHRONIZATIONOBJECT *args)
+NTSTATUS APIENTRY MockKmtCreateSynchronizationObject(D3DKMT_CREATESYNCHRONIZATIONOBJECT *args)
 {
     if (!args) return STATUS_INVALID_PARAMETER;
     g_mock.kmt_sync_calls++;
@@ -1699,11 +1694,11 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateSynchronizationObject(D3DKMT
     return STATUS_SUCCESS;
 }
 
-MOCK_KMT_SUCCESS(D3DKMTDestroySynchronizationObject, CONST D3DKMT_DESTROYSYNCHRONIZATIONOBJECT)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTEscape, CONST D3DKMT_ESCAPE)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTGetContextSchedulingPriority, D3DKMT_GETCONTEXTSCHEDULINGPRIORITY)
+MOCK_KMT_SUCCESS(MockKmtDestroySynchronizationObject, CONST D3DKMT_DESTROYSYNCHRONIZATIONOBJECT)
+MOCK_KMT_UNIMPLEMENTED(MockKmtEscape, CONST D3DKMT_ESCAPE)
+MOCK_KMT_UNIMPLEMENTED(MockKmtGetContextSchedulingPriority, D3DKMT_GETCONTEXTSCHEDULINGPRIORITY)
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTGetDisplayModeList(D3DKMT_GETDISPLAYMODELIST *args)
+NTSTATUS APIENTRY MockKmtGetDisplayModeList(D3DKMT_GETDISPLAYMODELIST *args)
 {
     D3DKMT_DISPLAYMODE *mode;
 
@@ -1728,11 +1723,11 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTGetDisplayModeList(D3DKMT_GETDISPL
     return STATUS_SUCCESS;
 }
 
-MOCK_KMT_UNIMPLEMENTED(D3DKMTGetMultisampleMethodList, D3DKMT_GETMULTISAMPLEMETHODLIST)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTGetRuntimeData, CONST D3DKMT_GETRUNTIMEDATA)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTGetSharedPrimaryHandle, D3DKMT_GETSHAREDPRIMARYHANDLE)
+MOCK_KMT_UNIMPLEMENTED(MockKmtGetMultisampleMethodList, D3DKMT_GETMULTISAMPLEMETHODLIST)
+MOCK_KMT_UNIMPLEMENTED(MockKmtGetRuntimeData, CONST D3DKMT_GETRUNTIMEDATA)
+MOCK_KMT_UNIMPLEMENTED(MockKmtGetSharedPrimaryHandle, D3DKMT_GETSHAREDPRIMARYHANDLE)
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *args)
+NTSTATUS APIENTRY MockKmtLock(D3DKMT_LOCK *args)
 {
     MOCK_KMT_RESOURCE *res = NULL;
     UINT index = 0;
@@ -1751,7 +1746,7 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *args)
     args->GpuVirtualAddress = 0;
     return STATUS_SUCCESS;
 }
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTPresent(D3DKMT_PRESENT *args)
+NTSTATUS APIENTRY MockKmtPresent(D3DKMT_PRESENT *args)
 {
     MOCK_KMT_RESOURCE *res = NULL;
     UINT index = 0;
@@ -1773,9 +1768,9 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTPresent(D3DKMT_PRESENT *args)
     }
     return STATUS_SUCCESS;
 }
-MOCK_KMT_UNIMPLEMENTED(D3DKMTQueryAllocationResidency, CONST D3DKMT_QUERYALLOCATIONRESIDENCY)
+MOCK_KMT_UNIMPLEMENTED(MockKmtQueryAllocationResidency, CONST D3DKMT_QUERYALLOCATIONRESIDENCY)
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTRender(D3DKMT_RENDER *args)
+NTSTATUS APIENTRY MockKmtRender(D3DKMT_RENDER *args)
 {
     MOCK_KMT_CONTEXT *context;
 
@@ -1794,42 +1789,38 @@ __declspec(dllexport) NTSTATUS APIENTRY D3DKMTRender(D3DKMT_RENDER *args)
     args->NewPatchLocationListSize = MOCK_KMT_LIST_LENGTH;
     return STATUS_SUCCESS;
 }
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetAllocationPriority, CONST D3DKMT_SETALLOCATIONPRIORITY)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetContextSchedulingPriority, CONST D3DKMT_SETCONTEXTSCHEDULINGPRIORITY)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetDisplayMode, CONST D3DKMT_SETDISPLAYMODE)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetDisplayPrivateDriverFormat, CONST D3DKMT_SETDISPLAYPRIVATEDRIVERFORMAT)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetGammaRamp, CONST D3DKMT_SETGAMMARAMP)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSetVidPnSourceOwner, CONST D3DKMT_SETVIDPNSOURCEOWNER)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTSignalSynchronizationObject, CONST D3DKMT_SIGNALSYNCHRONIZATIONOBJECT)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTUnlock, CONST D3DKMT_UNLOCK)
-MOCK_KMT_UNIMPLEMENTED(D3DKMTWaitForSynchronizationObject, CONST D3DKMT_WAITFORSYNCHRONIZATIONOBJECT)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetAllocationPriority, CONST D3DKMT_SETALLOCATIONPRIORITY)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetContextSchedulingPriority, CONST D3DKMT_SETCONTEXTSCHEDULINGPRIORITY)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetDisplayMode, CONST D3DKMT_SETDISPLAYMODE)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetDisplayPrivateDriverFormat, CONST D3DKMT_SETDISPLAYPRIVATEDRIVERFORMAT)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetGammaRamp, CONST D3DKMT_SETGAMMARAMP)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSetVidPnSourceOwner, CONST D3DKMT_SETVIDPNSOURCEOWNER)
+MOCK_KMT_UNIMPLEMENTED(MockKmtSignalSynchronizationObject, CONST D3DKMT_SIGNALSYNCHRONIZATIONOBJECT)
+MOCK_KMT_UNIMPLEMENTED(MockKmtUnlock, CONST D3DKMT_UNLOCK)
+MOCK_KMT_UNIMPLEMENTED(MockKmtWaitForSynchronizationObject, CONST D3DKMT_WAITFORSYNCHRONIZATIONOBJECT)
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTCreateAllocation2(D3DKMT_CREATEALLOCATION *args)
+NTSTATUS APIENTRY MockKmtCreateAllocation2(D3DKMT_CREATEALLOCATION *args)
 {
-    return D3DKMTCreateAllocation(args);
+    return MockKmtCreateAllocation(args);
 }
 
-__declspec(dllexport) NTSTATUS APIENTRY D3DKMTOpenResource2(D3DKMT_OPENRESOURCE *args)
+NTSTATUS APIENTRY MockKmtOpenResource2(D3DKMT_OPENRESOURCE *args)
 {
-    return D3DKMTOpenResource(args);
+    return MockKmtOpenResource(args);
 }
 
 /* not declared in this tree's d3dkmthk.h; same single-argument thunk shape */
 #define MOCK_KMT_UNTYPED(name) \
-    __declspec(dllexport) NTSTATUS APIENTRY name(void *args) \
+    NTSTATUS APIENTRY name(void *args) \
     { \
         (void)args; \
         return STATUS_NOT_IMPLEMENTED; \
     }
 
-MOCK_KMT_UNTYPED(D3DKMTGetDeviceSchedulingPriority)
-MOCK_KMT_UNTYPED(D3DKMTSetDeviceSchedulingPriority)
+MOCK_KMT_UNTYPED(MockKmtGetDeviceSchedulingPriority)
+MOCK_KMT_UNTYPED(MockKmtSetDeviceSchedulingPriority)
 
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-
-__declspec(dllexport) HRESULT APIENTRY OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *args)
+HRESULT APIENTRY OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *args)
 {
     MOCK_ADAPTER *a;
     if (!args || !args->pAdapterFuncs_2) return E_INVALIDARG;

@@ -670,14 +670,14 @@ CDefaultContextMenu::EnumerateDynamicContextHandlerForKey(HKEY hRootKey)
 
         /* Key name or key value is CLSID */
         CLSID clsid;
-        hr = CLSIDFromString(wszName, &clsid);
+        hr = IIDFromString(wszName, &clsid);
         if (hr == S_OK)
             pwszClsid = wszName;
         else
         {
             DWORD cchBuf = _countof(wszBuf);
             if (RegGetValueW(hKey, wszName, NULL, RRF_RT_REG_SZ, NULL, wszBuf, &cchBuf) == ERROR_SUCCESS)
-                hr = CLSIDFromString(wszBuf, &clsid);
+                hr = IIDFromString(wszBuf, &clsid);
             pwszClsid = wszBuf;
         }
 

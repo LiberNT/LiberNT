@@ -67,7 +67,8 @@ static DXGKVMM_ALLOCATION Allocations[ALLOCATIONS];
 static MAPPING Now[WINDOW_PAGES], Before[WINDOW_PAGES];
 static PAGE Old[WINDOW_PAGES];
 static ULONGLONG Stream, DriverProtection;
-static ULONG Updates64K, DualUpdates;
+static ULONG Updates64K, DualUpdates, LeafEntries;
+static BOOLEAN Scratch;
 static LONG Transactions, FlushOwners;
 static PCSTR Name;
 
@@ -255,6 +256,8 @@ Update(const DXGKRNL_PAGING_OP *Op)
     Mix(Op->hMiniportAllocation != NULL ? (PDXGKVMM_ALLOCATION)Op->hMiniportAllocation - Allocations + 1 : 0);
     Updates64K += Op->Use64KBPages;
     DualUpdates += Op->PageTableEntries64KB != NULL;
+    if (Op->PageTableLevel == 0 && !Op->Repeat)
+        LeafEntries += Op->NumPageTableEntries;
     if (Op->InitialUpdate)
     {
         RtlZeroMemory(Table, sizeof(*Table));
@@ -278,7 +281,7 @@ Update(const DXGKRNL_PAGING_OP *Op)
         {
             const DXGKVMM_ALLOCATION *a = Op->hMiniportAllocation;
 
-            HOST_CHECK_MSG(a != NULL && (Page.PageAddress << PAGE_SHIFT) == a->SegmentOffset + Op->AllocationOffsetInBytes + ((ULONGLONG)i << Shift),
+            HOST_CHECK_MSG(Scratch || (a != NULL && (Page.PageAddress << PAGE_SHIFT) == a->SegmentOffset + Op->AllocationOffsetInBytes + ((ULONGLONG)i << Shift)),
                            "%s: level %u entry %u does not belong to the allocation at offset %#llx", Name, Op->PageTableLevel, Op->StartIndex + i, Op->AllocationOffsetInBytes);
         }
         Mix(Entry.Flags ^ (Page.Valid && Op->PageTableLevel == 0 ? Entry.PageAddress << 20 : 0));
@@ -414,7 +417,8 @@ Start(BOOLEAN Dual, BOOLEAN Segment64K, BOOLEAN Placed)
     RtlZeroMemory(Before, sizeof(Before));
     RtlZeroMemory(Allocations, sizeof(Allocations));
     DriverProtection = 0;
-    TablesUsed = TablesPlaced = Updates64K = DualUpdates = 0;
+    TablesUsed = TablesPlaced = Updates64K = DualUpdates = LeafEntries = 0;
+    Scratch = FALSE;
     Stream = 0xCBF29CE484222325ULL;
     Segments[0].SegmentId = SEGMENT_64K;
     Segments[0].Flags.Value = 0;
@@ -530,7 +534,10 @@ Reset(VOID)
     for (i = 0; i < TABLES; i++)
         Gpu[i].Filled = Gpu[i].Is64K = FALSE;
     Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
-    DxgkGpuVaMarkProcessTablesLost(&Adapter, &Process);
+    if (Process.PagingProcess)
+        HOST_CHECK(DxgkGpuVaRestorePagingProcess(&Adapter) == STATUS_SUCCESS);
+    else
+        DxgkGpuVaMarkProcessTablesLost(&Adapter, &Process);
     Adapter.KmdExclusiveOwnerThread = NULL;
     RtlZeroMemory(Before, sizeof(Before));
 }
@@ -912,6 +919,93 @@ TestReservedTiles(VOID)
     Free(First, UNIT);
 }
 
+BOOLEAN DxgkAcquireKmdCallForDispatch(PDXGKRNL_ADAPTER a) { return TRUE; }
+VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER a) { }
+static VOID APIENTRY SetRoot(CONST HANDLE Context, CONST DXGKARG_SETROOTPAGETABLE *Arguments) { }
+
+/* Recorded on Windows 11: the paging process maps memory that it clears or copies with 64 KB pages when all of it can be mapped so */
+static VOID
+TestPagingWindow(BOOLEAN Dual)
+{
+    static const struct
+    {
+        PCSTR Name;
+        ULONGLONG Offset, Size;
+        ULONG Segment, Small, Pages64K;
+    } Cases[] =
+    {
+        { "clear 64K", 0, UNIT, SEGMENT_64K, 0, 1 },
+        { "clear 1M", 3 * UNIT, 16 * UNIT, SEGMENT_64K, 0, 16 },
+        { "clear 4M", 0, 2 * LARGE, SEGMENT_64K, 0, 64 },
+        { "clear 4M + 4K", 0, 2 * LARGE + SMALL, SEGMENT_64K, 1025, 0 },
+        { "clear 64K at 4K", SMALL, UNIT, SEGMENT_64K, 16, 0 },
+        { "clear 4M without 64K pages", 0, 2 * LARGE, SEGMENT_PLAIN, 1024, 0 },
+    };
+    static DXGKRNL_CONTEXT Context;
+    static DXGKRNL_MINIPORT_CONTEXT Miniport;
+    D3DGPU_VIRTUAL_ADDRESS Va, Other, Table;
+    BOOLEAN Pages64;
+    ULONG Row, Entries;
+
+    Start(Dual, TRUE, FALSE);
+    Scratch = TRUE;
+    Process.PagingProcess = TRUE;
+    Process.hMiniportProcess = &Device;
+    Miniport.InitData.s.Version = DXGKDDI_INTERFACE_VERSION;
+    Miniport.InitData.s.DxgkDdiBuildPagingBuffer = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiSetRootPageTable = (PVOID)SetRoot;
+    Adapter.MiniportContext = &Miniport;
+    Adapter.MiniportDeviceContext = &Device;
+    Device.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    Context.Device = &Device;
+    Context.GpuMmuNodeKnown = Context.GpuMmuNode = TRUE;
+    Context.RootPageTablePublished = TRUE;
+    Adapter.PagingSystemDevice = &Device;
+    Adapter.PagingSystemContext = &Context;
+    Adapter.PagingVirtualReady = 1;
+    for (Row = 0; Row < ARRAYSIZE(Cases); Row++)
+    {
+        ULONG Small = Dual ? Cases[Row].Small : (ULONG)(Cases[Row].Size / SMALL);
+        ULONG Pages64K = Dual ? Cases[Row].Pages64K : 0;
+
+        Name = Cases[Row].Name;
+        Allocate(0, Cases[Row].Size, UNIT, Cases[Row].Segment);
+        Allocations[0].SegmentOffset += Cases[Row].Offset;
+        LeafEntries = 0;
+        HOST_CHECK(DxgkGpuVaMapPagingScratch(&Adapter, Cases[Row].Segment, Allocations[0].SegmentOffset, NULL, Cases[Row].Size, &Va, &Table, &Pages64) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Va != 0 && Va % UNIT == 0 && Va + Cases[Row].Size <= WINDOW_PAGES * SMALL, "%s: the window is at %#llx", Name, Va);
+        HOST_CHECK_MSG(Pages64 == (Pages64K != 0), "%s: reported as 64 KB pages: %u", Name, Pages64);
+        Set(PageMapped, 0, 0, Va, Cases[Row].Size);
+        Flush(Cases[Row].Name);
+        CheckSizes(Small, Pages64K, 0);
+        Entries = LeafEntries;
+        HOST_CHECK_MSG(Entries == Small + Pages64K, "%s: %u entries are written instead of %u", Name, Entries, Small + Pages64K);
+
+        Reset();
+        Flush("the window after a reset");
+        CheckSizes(Small, Pages64K, 0);
+
+        Allocate(1, UNIT, UNIT, SEGMENT_64K);
+        HOST_CHECK(DxgkGpuVaMapPagingScratch(&Adapter, SEGMENT_64K, Allocations[1].SegmentOffset, NULL, UNIT, &Other, &Table, &Pages64) == STATUS_SUCCESS);
+        Set(PageMapped, 1, 0, Other, UNIT);
+        Flush("a second window");
+        CheckSizes(Small + (Dual ? 0 : 16), Pages64K + (Dual ? 1 : 0), 0);
+        Set(PageFault, 0, 0, Va, Cases[Row].Size);
+        RtlZeroMemory(Before, sizeof(Before));
+        DxgkGpuVaUnmapPagingScratch(&Adapter, Va);
+        Flush("the first window is unmapped");
+        CheckSizes(Dual ? 0 : 16, Dual ? 1 : 0, 0);
+        Set(PageFault, 0, 0, Other, UNIT);
+        RtlZeroMemory(Before, sizeof(Before));
+        DxgkGpuVaUnmapPagingScratch(&Adapter, Other);
+        Flush("the second window is unmapped");
+        CheckSizes(0, 0, 0);
+    }
+    HOST_CHECK((Updates64K != 0) == Dual);
+    Adapter.PagingVirtualReady = 0;
+    Process.PagingProcess = FALSE;
+}
+
 int
 main(void)
 {
@@ -931,6 +1025,8 @@ main(void)
     TestReset(TRUE);
     TestSystemMemory(FALSE);
     TestSystemMemory(TRUE);
+    TestPagingWindow(TRUE);
+    TestPagingWindow(FALSE);
     Start(TRUE, TRUE, FALSE);
     Random(400);
     HOST_CHECK(Updates64K != 0 && DualUpdates != 0);

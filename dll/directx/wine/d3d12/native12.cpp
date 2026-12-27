@@ -298,7 +298,7 @@ static HRESULT APIENTRY Native12CreateContext(D3D12DDI_HRTCOMMANDQUEUE queue, D3
     HRESULT hr = device->kernel_callbacks.pfnCreateContextCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 
@@ -310,7 +310,7 @@ static HRESULT APIENTRY Native12CreateContextVirtual(D3D12DDI_HRTCOMMANDQUEUE qu
     HRESULT hr = device->kernel_callbacks.pfnCreateContextVirtualCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 

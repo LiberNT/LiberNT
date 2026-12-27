@@ -338,7 +338,8 @@ BtrfsCreateWorker(
 
         if (!Directory) return STATUS_OBJECT_PATH_NOT_FOUND;
 
-        Status = BtrfsLookupName(Vcb, &Root, Inode, &Component, IgnoreCase, &Location, &Type);
+        Status = BtrfsLookupName(Vcb, &Root, Inode, &Component, IgnoreCase, &Location, &Type,
+                                 Last && !TargetDirectory ? Component.Buffer : NULL);
 
         if (Last && TargetDirectory)
         {
@@ -478,6 +479,8 @@ BtrfsCreateWorker(
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
     if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
+    if (Fcb->OpenHandles == 0) InitializeListHead(&Fcb->OpenFiles);
+    InsertTailList(&Fcb->OpenFiles, &Ccb->OpenEntry);
     Ccb->ParentInode = ParentInode;
     Ccb->ParentRootId = ParentRootId;
     Ccb->DeleteOnClose = BooleanFlagOn(Options, FILE_DELETE_ON_CLOSE);

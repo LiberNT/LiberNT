@@ -118,6 +118,7 @@ list(APPEND PCH_SKIP_SOURCE
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringTabs.c
     testlist.c)
 
 add_executable(gdi32_apitest
