@@ -844,7 +844,6 @@ HRESULT Native12Resource::InitializePlaced(const Native12ResourcePlan &plan, Nat
     heap_properties = plan.heap_properties;
     heap_flags = plan.heap_flags;
     castable = plan.resource_args.NumCastableFormats != 0;
-    identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 session = {};
     if (plan.sizes.Heap)
     {
@@ -864,7 +863,6 @@ HRESULT Native12Resource::InitializePlaced(const Native12ResourcePlan &plan, Nat
         else memcpy(clear.Color, clear_value->Color, sizeof(clear.Color));
     }
     D3D12DDI_HRTRESOURCE runtime = {};
-    runtime.handle = identity;
     HRESULT hr = device->functions.pfnCreateHeapAndResource(device->driver_device, NULL, driver_heap, runtime,
             &plan.resource_args, clear_value ? &clear : NULL, session, driver);
     if (FAILED(hr))

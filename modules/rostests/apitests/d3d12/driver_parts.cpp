@@ -248,6 +248,8 @@ static ID3D12Resource *CreateTexture(ID3D12Device *Device, ID3D12Heap *Heap, UIN
     if (Kind == 0)
         ok(!HeapPart && !ResourceRuntime, "reserved: the driver got heap %p and runtime handle %p\n", HeapPart,
            ResourceRuntime);
+    else
+        ok(!ResourceRuntime == (Kind == 2), "%s: the driver got runtime handle %p\n", Names[Kind], ResourceRuntime);
     if (Kind != 0 || HasReserved)
         ok(hr == S_OK, "%s: creation returned %#lx\n", Names[Kind], hr);
     return Resource;
