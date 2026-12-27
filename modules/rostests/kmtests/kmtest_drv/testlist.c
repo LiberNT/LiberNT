@@ -356,6 +356,7 @@ KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
 KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
+KMT_TESTFUNC Test_PcRuntimePower;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
 KMT_TESTFUNC Test_PcWaveCyclic;
@@ -1012,6 +1013,7 @@ const KMT_TEST TestList[] =
     { "PcForward",                          Test_PcForward },
     { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
+    { "PcRuntimePower",                     Test_PcRuntimePower },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
     { "PcWaveCyclic",                       Test_PcWaveCyclic },
