@@ -161,8 +161,8 @@ PageOf(DXGK_PTE Entry, ULONGLONG Protection, ULONGLONG Va, ULONGLONG Size)
         HOST_CHECK_MSG(((Entry.PageAddress << PAGE_SHIFT) & (Size - 1)) == 0, "%s: a page of %#llx bytes is at %#llx", Name, Size, Entry.PageAddress << PAGE_SHIFT);
         Page.Segment = (ULONG)Entry.Segment;
         Page.Address = (Entry.PageAddress << PAGE_SHIFT) + (Va & (Size - 1));
-        Page.Protection = Protection;
     }
+    Page.Protection = Protection;
     return Page;
 }
 
@@ -224,6 +224,8 @@ IsPage(PAGE Page, MAPPING Expected)
         return Page.Kind == PageFault;
     if (Page.Kind != Expected.Kind)
         return FALSE;
+    if (Page.Kind == PageZero)
+        return Page.Protection == Expected.Protection;
     return Page.Kind != PageMapped || (Page.Segment == a->SegmentId && Page.Address == a->SegmentOffset + Expected.Offset && Page.Protection == Expected.Protection);
 }
 
@@ -475,7 +477,7 @@ Set(PAGE_KIND Kind, ULONG Index, ULONGLONG Offset, ULONGLONG Va, ULONGLONG Size)
         Entry->Kind = Kind;
         Entry->Allocation = Index;
         Entry->Offset = Kind == PageMapped ? Offset + Page * SMALL : 0;
-        Entry->Protection = Kind == PageMapped ? DriverProtection : 0;
+        Entry->Protection = Kind != PageFault ? DriverProtection : 0;
     }
 }
 
@@ -500,7 +502,7 @@ MapZero(ULONGLONG Va, ULONGLONG Size)
 
     Set(PageZero, 0, 0, Va, Size);
     Protection.Zero = 1;
-    HOST_CHECK(DxgkGpuVaMap(&Adapter, &Process, NULL, 0, 0, Va, 0, 0, Size, Protection, 0, 0, &Address) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkGpuVaMap(&Adapter, &Process, NULL, 0, 0, Va, 0, 0, Size, Protection, DriverProtection, 0, &Address) == STATUS_SUCCESS);
 }
 
 static VOID
@@ -677,6 +679,13 @@ TestProtection(VOID)
     Map(0, UNIT, LARGE + UNIT, 2 * UNIT);
     Flush("the first driver bits again");
     CheckSizes(0, 0, 2);
+    MapZero(LARGE, 2 * UNIT);
+    Flush("zero pages");
+    CheckSizes(0, 32, 1);
+    DriverProtection = 0x55;
+    MapZero(LARGE + 3 * SMALL, SMALL);
+    Flush("other driver bits for a zero page");
+    CheckSizes(16, 31, 1);
 }
 
 static VOID
@@ -732,6 +741,7 @@ Random(ULONG Steps)
             switch ((Value >> 28) % 8)
             {
                 case 0:
+                    DriverProtection = 0;
                     MapZero(Va, Size);
                     break;
                 case 1:
