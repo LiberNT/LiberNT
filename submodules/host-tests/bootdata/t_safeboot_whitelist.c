@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The SafeBoot whitelists carry every service and driver group Safe Mode needs
+ * PURPOSE:     The SafeBoot whitelists carry PlugPlay and the device classes of the input stacks
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -13,27 +13,32 @@
 
 /* The service manager starts a service in safe boot only when its service name or group
  * name is a subkey of Control\SafeBoot\Minimal or Control\SafeBoot\Network
- * (ScmIsSafeBootServiceAllowed in base/system/services/database.c), and the boot loader
- * applies the same rule to boot-start drivers. Safe Mode therefore needs every entry
- * below under both keys: the user-mode PnP manager service (PlugPlay, which LiveCD
- * setup starts through EnableUserModePnpManager) and the groups of the keyboard and
- * pointer stacks (i8042prt and kbdhid, kbdclass, mouclass and mouhid, hidusb). The
- * default value of each key is the label Windows writes there. */
-static const struct
+ * (ScmIsSafeBootServiceAllowed in base/system/services/database.c), and the driver
+ * loader applies the same rule to boot-start drivers (IopCheckSafeBootDriver in
+ * ntos/io/iomgr/drvobj.c). PlugPlay must therefore be listed under both keys: LiveCD
+ * setup starts it through EnableUserModePnpManager and aborts without it.
+ *
+ * The keyboard and pointer stacks need no service or group entries of their own. A
+ * device whose class GUID is listed with a key loads its whole driver stack through
+ * PiIsSafeBootDeviceClass() (ntos/io/pnpmgr/pnpstate.c) and IopLoadDriverForDevice(),
+ * even when the service and its group are not listed. The classes of the input stacks
+ * are in the stock lists under both keys; the test pins them so that removing one fails
+ * here before Safe Mode loses its input devices. */
+static const char *const RequiredServices[] =
 {
-    const char *Key;
-    const char *Type;
-} Required[] =
-{
-    { "PlugPlay",       "Service" },
-    { "Keyboard Class", "Driver Group" },
-    { "Keyboard Port",  "Driver Group" },
-    { "Pointer Class",  "Driver Group" },
-    { "Pointer Port",   "Driver Group" },
-    { "Extended Base",  "Driver Group" },
+    "PlugPlay",
 };
 
-#define REQUIRED_COUNT (sizeof(Required) / sizeof(Required[0]))
+static const char *const RequiredDeviceClasses[] =
+{
+    "{4D36E96B-E325-11CE-BFC1-08002BE10318}", /* Keyboard */
+    "{4D36E96F-E325-11CE-BFC1-08002BE10318}", /* Mouse */
+    "{745A17A0-74D3-11D0-B6FE-00A0C90F57DA}", /* Human Interface Devices */
+    "{36FC9E60-C465-11CF-8056-444553540000}", /* Universal Serial Bus controllers */
+};
+
+#define SERVICE_COUNT (sizeof(RequiredServices) / sizeof(RequiredServices[0]))
+#define CLASS_COUNT (sizeof(RequiredDeviceClasses) / sizeof(RequiredDeviceClasses[0]))
 
 static const char RegistryHive[] = REACTOS_SOURCE_ROOT "/image/data/hivesys.inf";
 static const char MinimalPrefix[] = "HKLM,\"SYSTEM\\CurrentControlSet\\Control\\SafeBoot\\Minimal\\";
@@ -46,14 +51,15 @@ static void
 CheckSection(const char *Data, const char *Prefix, const char *SectionName)
 {
     const size_t PrefixLen = strlen(Prefix);
-    int Found[REQUIRED_COUNT];
-    char Types[REQUIRED_COUNT][32];
+    int ServiceFound[SERVICE_COUNT], ClassFound[CLASS_COUNT];
+    char ServiceType[SERVICE_COUNT][32];
     const char *Line;
     unsigned i;
 
     Section = SectionName;
-    memset(Found, 0, sizeof(Found));
-    memset(Types, 0, sizeof(Types));
+    memset(ServiceFound, 0, sizeof(ServiceFound));
+    memset(ClassFound, 0, sizeof(ClassFound));
+    memset(ServiceType, 0, sizeof(ServiceType));
 
     for (Line = Data; *Line != '\0'; )
     {
@@ -74,16 +80,16 @@ CheckSection(const char *Data, const char *Prefix, const char *SectionName)
                 {
                     memcpy(Key, KeyStart, KeyLen);
                     Key[KeyLen] = '\0';
-                    for (i = 0; i < REQUIRED_COUNT; i++)
+                    for (i = 0; i < SERVICE_COUNT; i++)
                     {
-                        if (strcmp(Key, Required[i].Key) == 0)
+                        if (strcmp(Key, RequiredServices[i]) == 0)
                         {
                             /* the default value is the last quoted field of the line */
                             const char *Quote;
                             const char *Close = NULL;
                             const char *Open = NULL;
 
-                            Found[i] = 1;
+                            ServiceFound[i] = 1;
                             for (Quote = KeyEnd; Quote < End; Quote++)
                             {
                                 if (*Quote == '"')
@@ -93,14 +99,19 @@ CheckSection(const char *Data, const char *Prefix, const char *SectionName)
                                 }
                             }
                             if (Open != NULL && Close > Open + 1 &&
-                                (size_t)(Close - Open - 1) < sizeof(Types[i]))
+                                (size_t)(Close - Open - 1) < sizeof(ServiceType[i]))
                             {
                                 size_t TypeLen = Close - Open - 1;
 
-                                memcpy(Types[i], Open + 1, TypeLen);
-                                Types[i][TypeLen] = '\0';
+                                memcpy(ServiceType[i], Open + 1, TypeLen);
+                                ServiceType[i][TypeLen] = '\0';
                             }
                         }
+                    }
+                    for (i = 0; i < CLASS_COUNT; i++)
+                    {
+                        if (strcmp(Key, RequiredDeviceClasses[i]) == 0)
+                            ClassFound[i] = 1;
                     }
                 }
             }
@@ -111,11 +122,13 @@ CheckSection(const char *Data, const char *Prefix, const char *SectionName)
         Line = End + 1;
     }
 
-    for (i = 0; i < REQUIRED_COUNT; i++)
+    for (i = 0; i < SERVICE_COUNT; i++)
     {
-        CHECK(Found[i] == 1);
-        CHECK(strcmp(Types[i], Required[i].Type) == 0);
+        CHECK(ServiceFound[i] == 1);
+        CHECK(strcmp(ServiceType[i], "Service") == 0);
     }
+    for (i = 0; i < CLASS_COUNT; i++)
+        CHECK(ClassFound[i] == 1);
 }
 
 int
