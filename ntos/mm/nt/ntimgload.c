@@ -30,7 +30,7 @@ MiAllocateSystemImage(
 
     do
     {
-        Status = MiReserveSystemPtesEx(&MiSystem, Pages, &Base);
+        Status = MiReserveSystemImage(&MiSystem, Pages, &Base);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
     if (!NT_SUCCESS(Status))
         return Status;
@@ -44,7 +44,7 @@ MiAllocateSystemImage(
 
     if (!NT_SUCCESS(Status))
     {
-        MiReleaseSystemPtes(&MiSystem, Base, Pages);
+        MiReleaseSystemImage(&MiSystem, Base, Pages);
         return Status;
     }
 
@@ -57,7 +57,7 @@ BOOLEAN
 MiIsLoadedSystemImage(
     _In_ PVOID ImageBase)
 {
-    return MiSystemPtesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
+    return MiSystemImagesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
 }
 
 static
@@ -70,7 +70,7 @@ MiFreeSystemImage(
         return;
 
     MiSystemDecommitPages(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
-    MiReleaseSystemPtes(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
+    MiReleaseSystemImage(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
 }
 
 static

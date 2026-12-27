@@ -435,6 +435,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmAllocatePagesReclaim.c
     ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
+    ntos_mm/MmDriverImageAddress.c
     ntos_mm/MmDriverMemory.c
     ntos_mm/MmMapIoSpaceLowMemory.c
     ntos_mm/MmMemoryNotification.c

@@ -185,6 +185,124 @@ SysPteGrowth(void)
 }
 
 static void
+SysImageBootRange(void)
+{
+    static TEST_WORLD World;
+    PMI_SYSTEM System = &World.System;
+    PMI_ADDRESS_SPACE Space = &System->SystemSpace;
+    ULONG64 Unit, First, Span, Mapped, Image;
+    MI_VAD Boot = { 0 };
+    ULONG TableFrame;
+
+    SysWorldCreate(&World, 1024, 2);
+    First = System->Arch->SystemImageBase;
+    if (First == 0)
+    {
+        SysWorldDestroy(&World, 1024);
+        return;
+    }
+    Unit = 1ULL << System->Arch->Level[System->Arch->LargePageLevel + 1].Shift;
+    Span = 1ULL << System->Arch->Level[System->Arch->PagingLevels - 1].Shift;
+
+    Boot.Type = MiVadSystem;
+    Boot.Protection = MI_PROT_EXECUTE_READWRITE;
+    Boot.Node.StartingVpn = First >> PAGE_SHIFT;
+    Boot.Node.EndingVpn = ((First + Span) >> PAGE_SHIFT) - 1;
+    CHECK(MiVadInsert(&Space->VadRoot, &Boot.Node));
+
+    Mapped = First + 2 * Unit;
+    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+    CHECK(MiPtEnsure(Space, First, &TableFrame) != NULL && MiPtEnsure(Space, Mapped, &TableFrame) != NULL);
+    MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+
+    CHECK(MiSystemImagesInitialize(System, Span >> PAGE_SHIFT) == STATUS_NO_MEMORY && System->SystemImages == NULL);
+    CHECK(NT_SUCCESS(MiSystemImagesInitialize(System, (2 * Unit) >> PAGE_SHIFT)));
+    CHECK(System->SystemImages->Vad == NULL);
+    CHECK(System->SystemImages->StartingVpn == (Mapped + Unit) >> PAGE_SHIFT);
+    CHECK(System->SystemImages->EndingVpn == ((Mapped + 3 * Unit) >> PAGE_SHIFT) - 1);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 5, &Image)) && Image == Mapped + Unit);
+    CHECK(MiSystemImagesContain(System, Image, 5) && !MiSystemImagesContain(System, Mapped, 1));
+    MiReleaseSystemImage(System, Image, 5);
+    MiSystemImagesUninitialize(System);
+    CHECK(MiVadFind(&Space->VadRoot, First >> PAGE_SHIFT) == &Boot.Node);
+
+    CHECK(NT_SUCCESS(MiSystemImagesInitialize(System, Unit >> PAGE_SHIFT)));
+    CHECK(System->SystemImages->StartingVpn == (First + Unit) >> PAGE_SHIFT);
+    MiSystemImagesUninitialize(System);
+
+    MiVadRemove(&Space->VadRoot, &Boot.Node);
+    MiPtReleaseEmptyRange(Space, First, First + Span);
+    SysWorldDestroy(&World, 1024);
+}
+
+static void
+SysImageRange(void)
+{
+    static TEST_WORLD World;
+    static MI_ARCH_DESCRIPTOR Moved;
+    const ULONG64 Unit = MI_ALLOCATION_GRANULARITY;
+    PMI_SYSTEM System = &World.System;
+    ULONG64 First, Second, Third, Reused, Base;
+    ULONG Pages = 1024;
+    ULONG Tables;
+
+    SysWorldCreate(&World, 1024, 2);
+    CHECK(System->SystemImages == NULL);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 3, &First)));
+    CHECK(MiSystemPtesContain(System, First, 3) && MiSystemImagesContain(System, First, 3));
+    MiReleaseSystemImage(System, First, 3);
+
+    Moved = *System->Arch;
+    Moved.SystemImageBase = 0;
+    System->Arch = &Moved;
+    CHECK(MiSystemImagesInitialize(System, Pages) == STATUS_SUCCESS && System->SystemImages == NULL);
+    Moved.SystemImageBase = MiArchDescribe()->SystemImageBase;
+    if (Moved.SystemImageBase == 0)
+    {
+        SysWorldDestroy(&World, 1024);
+        return;
+    }
+
+    CHECK(NT_SUCCESS(MiSystemImagesInitialize(System, Pages)) && System->SystemImages != NULL);
+    Base = System->SystemImages->StartingVpn << PAGE_SHIFT;
+    CHECK(Base >= Moved.SystemImageBase + ((ULONG64)System->Pfn.FrameCount << PAGE_SHIFT));
+    CHECK(Base + ((ULONG64)Pages << PAGE_SHIFT) <= Moved.SystemImageBase + (1ULL << 39));
+    CHECK(MiVadFind(&System->SystemSpace.VadRoot, Base >> PAGE_SHIFT) == &System->SystemImages->Vad->Node);
+
+    CHECK(MiReserveSystemImage(System, 0, &First) == STATUS_INVALID_PARAMETER && First == 0);
+    CHECK(MiReserveSystemImage(System, Pages + 1, &First) == STATUS_INSUFFICIENT_RESOURCES && First == 0);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 17, &First)) && First == Base);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 1, &Second)) && Second == First + 2 * Unit);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 16, &Third)) && Third == Second + Unit);
+    CHECK(MiSystemImagesContain(System, First, 17) && !MiSystemPtesContain(System, First, 17));
+    CHECK(MiSystemImagesContain(System, Base, Pages) && !MiSystemImagesContain(System, Base, Pages + 1));
+    CHECK(!MiSystemImagesContain(System, Base - PAGE_SIZE, 1) && !MiSystemImagesContain(System, Base, 0));
+    CHECK(!MiSystemImagesContain(System, Base + ((ULONG64)Pages << PAGE_SHIFT), 1));
+
+    Tables = (ULONG)MI_ATOMIC_READ64(&System->SystemSpace.PageTablePages);
+    CHECK(NT_SUCCESS(MiSystemCommitPages(System, First, 17, MI_PROT_EXECUTE_READWRITE)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 1, First + 16 * PAGE_SIZE, 0x494D4147)));
+    CHECK(!NT_SUCCESS(KernelWrite64(&World, 1, First + 17 * PAGE_SIZE, 1)));
+    MiSystemDecommitPages(System, First, 17);
+    CHECK(!NT_SUCCESS(KernelWrite64(&World, 1, First + 16 * PAGE_SIZE, 1)));
+    MiPtReleaseEmptyRange(&System->SystemSpace, Base, Base + ((ULONG64)Pages << PAGE_SHIFT));
+    CHECK((ULONG)MI_ATOMIC_READ64(&System->SystemSpace.PageTablePages) == Tables);
+
+    MiReleaseSystemImage(System, First, 17);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, 32, &Reused)) && Reused == First);
+    MiReleaseSystemImage(System, Reused, 32);
+    MiReleaseSystemImage(System, Second, 1);
+    MiReleaseSystemImage(System, Third, 16);
+    CHECK(NT_SUCCESS(MiReserveSystemImage(System, Pages, &Reused)) && Reused == Base);
+    MiReleaseSystemImage(System, Reused, Pages);
+
+    MiSystemImagesUninitialize(System);
+    CHECK(System->SystemImages == NULL);
+    CHECK(MiVadFind(&System->SystemSpace.VadRoot, Base >> PAGE_SHIFT) == NULL);
+    SysWorldDestroy(&World, 1024);
+}
+
+static void
 SysReservedMapping(void)
 {
     static TEST_WORLD World;
@@ -1487,6 +1605,8 @@ TestSys(void)
     SysBootAdoption();
     SysPteAllocator();
     SysPteGrowth();
+    SysImageRange();
+    SysImageBootRange();
     SysReservedMapping();
     SysPtePopulationFailure();
     SysGraphicsMappingCapacity();
