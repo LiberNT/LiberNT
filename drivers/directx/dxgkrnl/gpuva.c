@@ -4918,7 +4918,11 @@ DxgkGpuVaReserve(
     else
     {
         /* Find a free region. */
-        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, GPUVA_RESERVATION_ALIGNMENT);
+        BOOLEAN Large = Process->Adapter->GpuMmuCapsValid && Process->Adapter->GpuMmuCaps.LargePageSupported && SizeInBytes % DXGKP_GPU_LARGE_PAGE == 0;
+
+        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, Large ? DXGKP_GPU_LARGE_PAGE : GPUVA_RESERVATION_ALIGNMENT);
+        if (ActualAddress == 0 && Large)
+            ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, GPUVA_RESERVATION_ALIGNMENT);
         if (ActualAddress == 0)
         {
             ExReleaseFastMutex(&Process->GpuVaLock);

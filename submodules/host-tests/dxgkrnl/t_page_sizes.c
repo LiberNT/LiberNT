@@ -858,6 +858,60 @@ Random(ULONG Steps)
     }
 }
 
+/* Recorded on Windows 11: a size in whole 2 MB pages starts on one, any other size on the next 64 KB */
+static VOID
+TestReservedPlacement(BOOLEAN LargePages)
+{
+    static const struct { ULONGLONG Size, Large, Plain; } Rows[] =
+    {
+        { UNIT, LARGE, LARGE },
+        { LARGE + UNIT, LARGE + UNIT, LARGE + UNIT },
+        { LARGE, 3 * LARGE, 2 * LARGE + 2 * UNIT },
+        { LARGE / 2, 2 * LARGE + 2 * UNIT, 3 * LARGE + 2 * UNIT },
+        { 2 * LARGE, 4 * LARGE, 3 * LARGE + LARGE / 2 + 2 * UNIT },
+    };
+    D3DGPU_VIRTUAL_ADDRESS Address[ARRAYSIZE(Rows)] = { 0 };
+    ULONG Row;
+
+    Start(TRUE, TRUE, FALSE);
+    if (!LargePages)
+        Adapter.GpuMmuCaps.LargePageSupported = 0;
+    for (Row = 0; Row < ARRAYSIZE(Rows); Row++)
+    {
+        ULONGLONG Expected = LargePages ? Rows[Row].Large : Rows[Row].Plain;
+
+        HOST_CHECK(DxgkGpuVaReserve(&Process, 0, LARGE, WINDOW_PAGES * SMALL - 1, Rows[Row].Size, D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_ACCESS, 0, &Address[Row]) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Address[Row] == Expected, "row %lu, large pages %u: %#llx instead of %#llx", (unsigned long)Row, LargePages, (unsigned long long)Address[Row], (unsigned long long)Expected);
+    }
+    for (Row = 0; Row < ARRAYSIZE(Rows); Row++)
+        Free(Address[Row], Rows[Row].Size);
+    Address[0] = 0;
+    HOST_CHECK(DxgkGpuVaReserve(&Process, 0, LARGE + UNIT, 2 * LARGE + UNIT - 1, LARGE, D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_ACCESS, 0, &Address[0]) == STATUS_SUCCESS);
+    HOST_CHECK(Address[0] == LARGE + UNIT);
+    Free(Address[0], LARGE);
+}
+
+/* Memory mapped piece by piece into a reserved range, the way tiled resources are */
+static VOID
+TestReservedTiles(VOID)
+{
+    D3DGPU_VIRTUAL_ADDRESS First = 0, Address = 0;
+    ULONGLONG Offset;
+
+    Start(TRUE, TRUE, FALSE);
+    Allocate(0, 2 * LARGE, LARGE, SEGMENT_64K);
+    HOST_CHECK(DxgkGpuVaReserve(&Process, 0, LARGE, WINDOW_PAGES * SMALL - 1, UNIT, D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_ACCESS, 0, &First) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkGpuVaReserve(&Process, 0, LARGE, WINDOW_PAGES * SMALL - 1, 2 * LARGE, D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_ACCESS, 0, &Address) == STATUS_SUCCESS);
+    for (Offset = 0; Offset < 2 * LARGE; Offset += UNIT)
+        Map(0, Offset, Address + Offset, UNIT);
+    Flush("tiles in a reserved range");
+    CheckSizes(0, 0, 2);
+    Free(Address, 2 * LARGE);
+    Flush("the reserved range is freed");
+    CheckSizes(0, 0, 0);
+    Free(First, UNIT);
+}
+
 int
 main(void)
 {
@@ -867,6 +921,9 @@ main(void)
     TestSingle(TRUE);
     TestMixed();
     TestLarge();
+    TestReservedTiles();
+    TestReservedPlacement(TRUE);
+    TestReservedPlacement(FALSE);
     TestJoined();
     TestProtection();
     TestFailures();
