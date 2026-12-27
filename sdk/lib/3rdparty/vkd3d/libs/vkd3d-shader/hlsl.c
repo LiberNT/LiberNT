@@ -2848,6 +2848,7 @@ static struct hlsl_ir_node *clone_loop(struct hlsl_ctx *ctx, struct clone_instr_
 
     hlsl_ir_loop(dst)->limiter = src->limiter;
     hlsl_ir_loop(dst)->limiter_component = src->limiter_component;
+    hlsl_ir_loop(dst)->has_nested_loop = src->has_nested_loop;
     return dst;
 }
 
@@ -5250,6 +5251,10 @@ static bool hlsl_ctx_init(struct hlsl_ctx *ctx, struct vkd3d_shader_source_list 
 
             case VKD3D_SHADER_COMPILE_OPTION_UNBOUNDED_DESCRIPTOR_ARRAYS:
                 ctx->unbounded_descriptor_arrays = option->value;
+                break;
+
+            case VKD3D_SHADER_COMPILE_OPTION_AVOID_FLOW_CONTROL:
+                ctx->avoid_flow_control = option->value;
                 break;
 
             default:

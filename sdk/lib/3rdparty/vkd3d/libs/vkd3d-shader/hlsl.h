@@ -736,6 +736,7 @@ struct hlsl_ir_loop
     unsigned int next_index; /* liveness index of the end of the loop */
     struct hlsl_src unroll_limit;
     enum hlsl_loop_unroll_type unroll_type;
+    bool has_nested_loop;
 
     /* Uniform variable that contains an int that defines a limit for the
      * number of iterations, if any. */
@@ -1308,6 +1309,7 @@ struct hlsl_ctx
     bool include_empty_buffers;
     bool warn_implicit_truncation;
     bool unbounded_descriptor_arrays;
+    bool avoid_flow_control;
 };
 
 static inline bool hlsl_version_ge(const struct hlsl_ctx *ctx, unsigned int major, unsigned int minor)

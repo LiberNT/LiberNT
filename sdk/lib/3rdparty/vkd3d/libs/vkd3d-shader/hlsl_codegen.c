@@ -15828,6 +15828,224 @@ fail:
     return NULL;
 }
 
+static bool deref_has_dynamic_index(const struct hlsl_deref *deref)
+{
+    for (unsigned int i = 0; i < deref->path_len; ++i)
+    {
+        if (deref->path[i].node->type != HLSL_IR_CONSTANT)
+            return true;
+    }
+
+    return false;
+}
+
+static bool variable_requires_unrolling(const struct hlsl_deref *deref)
+{
+    return deref->var && !deref->var->is_uniform && !deref->var->is_tgsm && deref_has_dynamic_index(deref);
+}
+
+static bool resource_requires_unrolling(const struct hlsl_ctx *ctx, const struct hlsl_deref *deref)
+{
+    return deref->var && !deref->var->is_tgsm && hlsl_version_lt(ctx, 5, 1) && deref_has_dynamic_index(deref);
+}
+
+static bool src_requires_unrolling(const struct hlsl_src *src)
+{
+    return src->node && src->node->type != HLSL_IR_CONSTANT;
+}
+
+/* The native compiler unrolls a loop that holds one of these instructions
+ * even when it is expensive. */
+static bool instr_requires_unrolling(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    bool *required = context;
+
+    switch (instr->type)
+    {
+        case HLSL_IR_LOAD:
+            *required |= variable_requires_unrolling(&hlsl_ir_load(instr)->src);
+            break;
+
+        case HLSL_IR_STORE:
+            *required |= variable_requires_unrolling(&hlsl_ir_store(instr)->lhs);
+            break;
+
+        case HLSL_IR_RESOURCE_LOAD:
+        {
+            const struct hlsl_ir_resource_load *load = hlsl_ir_resource_load(instr);
+
+            *required |= resource_requires_unrolling(ctx, &load->resource)
+                    || resource_requires_unrolling(ctx, &load->sampler)
+                    || src_requires_unrolling(&load->texel_offset)
+                    || (hlsl_version_lt(ctx, 5, 0) && src_requires_unrolling(&load->sample_index));
+            break;
+        }
+
+        case HLSL_IR_RESOURCE_STORE:
+            *required |= resource_requires_unrolling(ctx, &hlsl_ir_resource_store(instr)->resource);
+            break;
+
+        case HLSL_IR_INTERLOCKED:
+            *required |= resource_requires_unrolling(ctx, &hlsl_ir_interlocked(instr)->dst);
+            break;
+
+        default:
+            break;
+    }
+
+    return false;
+}
+
+static bool instr_uses_derivatives(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    bool *found = context;
+
+    if (instr->type == HLSL_IR_EXPR)
+    {
+        switch (hlsl_ir_expr(instr)->op)
+        {
+            case HLSL_OP1_DSX:
+            case HLSL_OP1_DSX_COARSE:
+            case HLSL_OP1_DSX_FINE:
+            case HLSL_OP1_DSY:
+            case HLSL_OP1_DSY_COARSE:
+            case HLSL_OP1_DSY_FINE:
+                *found = true;
+                break;
+
+            default:
+                break;
+        }
+    }
+    else if (instr->type == HLSL_IR_RESOURCE_LOAD)
+    {
+        switch (hlsl_ir_resource_load(instr)->load_type)
+        {
+            case HLSL_RESOURCE_SAMPLE:
+            case HLSL_RESOURCE_SAMPLE_CMP:
+            case HLSL_RESOURCE_SAMPLE_LOD_BIAS:
+            case HLSL_RESOURCE_SAMPLE_PROJ:
+            case HLSL_RESOURCE_LOD:
+                *found = true;
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    return false;
+}
+
+static bool instr_is_expensive_to_unroll(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    bool *expensive = context;
+
+    switch (instr->type)
+    {
+        case HLSL_IR_IF:
+        case HLSL_IR_LOOP:
+        case HLSL_IR_SWITCH:
+        case HLSL_IR_JUMP:
+        case HLSL_IR_RESOURCE_LOAD:
+        case HLSL_IR_RESOURCE_STORE:
+        case HLSL_IR_INTERLOCKED:
+            *expensive = true;
+            break;
+
+        case HLSL_IR_LOAD:
+            *expensive |= hlsl_ir_load(instr)->src.var->is_tgsm;
+            break;
+
+        case HLSL_IR_STORE:
+            *expensive |= hlsl_ir_store(instr)->lhs.var->is_tgsm;
+            break;
+
+        case HLSL_IR_EXPR:
+            switch (hlsl_ir_expr(instr)->op)
+            {
+                case HLSL_OP1_NEG:
+                    *expensive |= hlsl_type_is_integer(instr->data_type);
+                    break;
+
+                case HLSL_OP1_CLZ:
+                case HLSL_OP1_COS:
+                case HLSL_OP1_COUNTBITS:
+                case HLSL_OP1_CTZ:
+                case HLSL_OP1_EXP2:
+                case HLSL_OP1_F16TOF32:
+                case HLSL_OP1_FIND_MSB:
+                case HLSL_OP1_LOG2:
+                case HLSL_OP1_REVERSEBITS:
+                case HLSL_OP1_SIN:
+                case HLSL_OP1_SQRT:
+                case HLSL_OP2_DIV:
+                case HLSL_OP2_MOD:
+                case HLSL_OP3_TERNARY:
+                    *expensive = true;
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    return false;
+}
+
+static bool find_nested_loop(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    bool *found = context;
+
+    if (instr->type == HLSL_IR_LOOP && hlsl_ir_loop(instr)->unroll_type != HLSL_LOOP_FORCE_UNROLL)
+        *found = true;
+    return false;
+}
+
+static bool mark_nested_loops(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    struct hlsl_ir_loop *loop;
+
+    if (instr->type != HLSL_IR_LOOP)
+        return false;
+
+    loop = hlsl_ir_loop(instr);
+    hlsl_transform_ir(ctx, find_nested_loop, &loop->body, &loop->has_nested_loop);
+    return false;
+}
+
+static bool find_unresolved_jump(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    unsigned int *count = context;
+
+    if (instr->type == HLSL_IR_JUMP)
+        ++*count;
+    return false;
+}
+
+/* The native compiler keeps a loop without an attribute when one of its
+ * iterations is expensive, unless something in it works only unrolled. */
+static bool loop_may_be_kept(struct hlsl_ctx *ctx, struct hlsl_ir_loop *loop)
+{
+    bool required = false, derivatives = false;
+    unsigned int jump_count = 0;
+
+    if (loop->unroll_type != HLSL_LOOP_UNROLL || ctx->avoid_flow_control || hlsl_version_lt(ctx, 4, 0))
+        return false;
+
+    hlsl_transform_ir(ctx, instr_requires_unrolling, &loop->body, &required);
+    hlsl_transform_ir(ctx, instr_requires_unrolling, &loop->iter, &required);
+    hlsl_transform_ir(ctx, instr_uses_derivatives, &loop->body, &derivatives);
+    hlsl_transform_ir(ctx, find_unresolved_jump, &loop->body, &jump_count);
+
+    /* The loop condition is a jump as well. */
+    return !required && !(derivatives && jump_count > 1);
+}
+
 static bool loop_unrolling_check_val(struct copy_propagation_state *state, struct hlsl_ir_var *var)
 {
     struct copy_propagation_value *v;
@@ -15847,6 +16065,7 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
     unsigned int max_iterations, i, index;
     struct copy_propagation_state state;
     struct hlsl_ir_if *target_if;
+    bool may_keep, expensive;
 
     hlsl_block_init(&draft);
     hlsl_block_init(&tmp_dst);
@@ -15862,6 +16081,8 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
 
     max_iterations = loop_unrolling_get_max_iterations(ctx, loop, unroll_limit);
     copy_propagation_state_init(&state, ctx);
+    may_keep = loop_may_be_kept(ctx, loop);
+    expensive = loop->has_nested_loop;
 
     state.stop = &loop->node;
     index_instructions(block, 2);
@@ -15926,6 +16147,14 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
 
         if (loop_unrolling_check_val(&state, broken))
             break;
+
+        if (may_keep)
+        {
+            if (!expensive)
+                hlsl_transform_ir(ctx, instr_is_expensive_to_unroll, &target_if->then_block, &expensive);
+            if (expensive && i)
+                goto fail;
+        }
 
         if (!(target_if = loop_unrolling_generate_var_check(ctx, &tmp_dst, broken, &loop->node.loc)))
             goto fail;
@@ -16122,6 +16351,7 @@ static void loop_unrolling_execute(struct hlsl_ctx *ctx, struct hlsl_block *bloc
     /* These are required by copy propagation, which in turn is required for
      * unrolling. */
     split_copies(ctx, block);
+    hlsl_transform_ir(ctx, mark_nested_loops, block, NULL);
     for (;;)
     {
         hlsl_run_folding_passes(ctx, block);
