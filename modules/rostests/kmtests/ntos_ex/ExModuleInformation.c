@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     SystemModuleInformation compared with the loaded kernel and three drivers
+ * PURPOSE:     SystemModuleInformation compared with the loaded kernel and three drivers, and the path of every module
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -45,6 +45,48 @@ CheckModule(
     ok(RtlEqualMemory(Info->FullPathName, Buffer, Path.Length + 1), "Incorrect path for %wZ\n", &Module->BaseDllName);
     Separator = strrchr(Buffer, '\\');
     ok_eq_uint(Info->OffsetToFileName, Separator ? (USHORT)(Separator + 1 - Buffer) : 0);
+}
+
+/* The driver behind a crash dump is loaded under a name that no file has */
+static
+BOOLEAN
+IsDumpModule(
+    _In_ PCSTR Path)
+{
+    PCSTR Name = strrchr(Path, '\\');
+
+    return _strnicmp(Name ? Name + 1 : Path, "dump_", 5) == 0;
+}
+
+static
+VOID
+CheckPath(
+    _In_ PCSTR Path)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Name;
+    ANSI_STRING Text;
+    NTSTATUS Status;
+    HANDLE File;
+
+    ok(Path[0] == '\\', "No full path for %s\n", Path);
+    if (IsDumpModule(Path))
+        return;
+
+    RtlInitAnsiString(&Text, Path);
+    Status = RtlAnsiStringToUnicodeString(&Name, &Text, TRUE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&File, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &Attributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok(NT_SUCCESS(Status), "%s cannot be opened, status 0x%08lx\n", Path, Status);
+    if (NT_SUCCESS(Status))
+        ZwClose(File);
+    RtlFreeUnicodeString(&Name);
 }
 
 START_TEST(ExModuleInformation)
@@ -106,6 +148,8 @@ START_TEST(ExModuleInformation)
         ExReleaseResourceLite(Lock);
         KeLeaveCriticalRegion();
         ok_eq_hex(Seen, (1UL << RTL_NUMBER_OF(Names)) - 1);
+        for (Index = 0; Index < Modules->NumberOfModules; Index++)
+            CheckPath((PCSTR)Modules->Modules[Index].FullPathName);
     }
     ExFreePoolWithTag(Modules, 'oMxE');
 }
