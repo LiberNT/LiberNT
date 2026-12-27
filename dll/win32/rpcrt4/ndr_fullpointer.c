@@ -35,7 +35,7 @@ PFULL_PTR_XLAT_TABLES WINAPI NdrFullPointerXlatInit(ULONG NumberOfPointers,
 {
     ULONG NumberOfBuckets;
     FULL_PTR_XLAT_TABLES *pXlatTables = malloc(sizeof(*pXlatTables));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pXlatTables)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -90,7 +90,7 @@ static void expand_pointer_table_if_necessary(PFULL_PTR_XLAT_TABLES pXlatTables,
 {
     if (RefId >= pXlatTables->RefIdToPointer.NumberOfEntries)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         void* ptrNew;
         ptrNew = realloc(pXlatTables->RefIdToPointer.XlatTable, sizeof(void *) * RefId * 2);
         if (!ptrNew)
@@ -119,7 +119,7 @@ static void expand_pointer_table_if_necessary(PFULL_PTR_XLAT_TABLES pXlatTables,
 #endif
         if (!pXlatTables->RefIdToPointer.XlatTable || !pXlatTables->RefIdToPointer.StateTable)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             free(pXlatTables->RefIdToPointer.XlatTable);
             free(pXlatTables->RefIdToPointer.StateTable);
             pXlatTables->RefIdToPointer.XlatTable = NULL;
@@ -168,7 +168,7 @@ int WINAPI NdrFullPointerQueryPointer(PFULL_PTR_XLAT_TABLES pXlatTables,
         }
 
     XlatTableEntry = malloc(sizeof(*XlatTableEntry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!XlatTableEntry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -233,7 +233,7 @@ void WINAPI NdrFullPointerInsertRefId(PFULL_PTR_XLAT_TABLES pXlatTables,
         Hash = (Hash * 3) ^ ((unsigned char *)&pPointer)[i];
 
     XlatTableEntry = malloc(sizeof(*XlatTableEntry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!XlatTableEntry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

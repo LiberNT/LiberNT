@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define	ENTRY(name) .text ; .p2align 4 ; .globl name ; name:
 #define	END(name)
 #define	ALIGN_TEXT .p2align 4
@@ -275,7 +275,7 @@ ENTRY(vmx_call_isr)
 	ret
 END(vmx_call_isr)
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * Pushes the L1 data cache out by reading 64 KB, for processors without the
  * flush command. Keeps %rdi, %rsi and %r8.

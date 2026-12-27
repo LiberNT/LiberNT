@@ -19,7 +19,7 @@
 #include "dxgi_private.h"
 #include "d3d11.h"
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 
 static inline struct dxgi_output *impl_from_IDXGIOutput6(IDXGIOutput6 *iface)
 {

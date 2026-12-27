@@ -1,0 +1,176 @@
+/*
+ * PROJECT:     LiberNT Disk Management
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_NEWVOLUME DIALOGEX 0, 0, 360, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Новий том"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "Виберіть, яку частину вільного місця використовуватиме новий том.", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "&Розмір (МБ):", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    LTEXT "&Ім’я:", -1, 12, 114, 74, 10
+    EDITTEXT IDC_SZ_NAME, 90, 112, 150, 14, ES_AUTOHSCROLL
+    LTEXT "&Формат:", -1, 12, 134, 74, 10
+    COMBOBOX IDC_SZ_FS, 90, 132, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Буква диска:", -1, 12, 154, 74, 10
+    COMBOBOX IDC_SZ_LETTER, 90, 152, 100, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "Додати", IDOK, 232, 178, 58, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 294, 178, 58, 14
+END
+
+IDD_RESIZE DIALOGEX 0, 0, 360, 136
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Зміна розміру тому"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "Стисніть том або розширте його за рахунок вільного місця після нього.", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "&Розмір (МБ):", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    DEFPUSHBUTTON "Змінити", IDOK, 232, 114, 58, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 294, 114, 58, 14
+END
+
+IDD_ERASE DIALOGEX 0, 0, 300, 150
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Стирання"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_ER_TITLE, 12, 10, 276, 12
+    LTEXT "Стирання видаляє всі збережені дані, і цю дію неможливо скасувати. Введіть ім’я та виберіть формат.", -1, 12, 26, 276, 18
+    LTEXT "&Ім’я:", -1, 12, 54, 64, 10
+    EDITTEXT IDC_ER_NAME, 80, 52, 150, 14, ES_AUTOHSCROLL
+    LTEXT "&Формат:", -1, 12, 74, 64, 10
+    COMBOBOX IDC_ER_FS, 80, 72, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Схема:", IDC_ER_SCHEME_LABEL, 12, 94, 64, 10
+    COMBOBOX IDC_ER_SCHEME, 80, 92, 150, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Швидке стирання", IDC_ER_QUICK, 80, 94, 150, 10
+    DEFPUSHBUTTON "Стерти", IDOK, 174, 126, 58, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 236, 126, 58, 14
+END
+
+IDD_WORK DIALOGEX 0, 0, 260, 64
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 236, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 236, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 40, 236, 10
+END
+
+IDD_CHECK DIALOGEX 0, 0, 320, 224
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 296, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 296, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 38, 296, 10
+    EDITTEXT IDC_WORK_OUTPUT, 12, 54, 296, 140, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    PUSHBUTTON "Скасувати", IDCANCEL, 250, 202, 58, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPTITLE "Керування дисками"
+    IDS_CAT_INTERNAL "Внутрішні"
+    IDS_CAT_EXTERNAL "Зовнішні"
+    IDS_CAT_IMAGE "Образи дисків"
+    IDS_DISK_N "Диск %lu"
+    IDS_UNKNOWN "Невідомо"
+    IDS_UNTITLED "Без назви"
+    IDS_NONE "Немає"
+    IDS_RAW "RAW"
+    IDS_KIND_DATA "Основний розділ даних"
+    IDS_KIND_PRIMARY "Основний розділ"
+    IDS_KIND_ESP "Системний розділ EFI"
+    IDS_KIND_MSR "Зарезервовано Microsoft"
+    IDS_KIND_RECOVERY "Розділ відновлення"
+    IDS_KIND_OTHER "Розділ"
+    IDS_KIND_FREE "Не розподілено"
+    IDS_SCHEME_GPT "Таблиця розділів GUID"
+    IDS_SCHEME_MBR "Головний завантажувальний запис"
+    IDS_SCHEME_RAW "Не ініціалізовано"
+    IDS_SYSTEM_VOLUME "Системний том LiberNT"
+    IDS_BOOT_PARTITION "Використовується диспетчером завантаження"
+    IDS_CAPTION_PARTITIONS "Розділів: %lu"
+    IDS_LOCATION "Диск %lu, розділ %lu"
+    IDS_USAGE "%s використано • %s вільно"
+    IDS_COL_NAME "Ім’я"
+    IDS_COL_TYPE "Тип"
+    IDS_COL_FS "Файлова система"
+    IDS_COL_CAPACITY "Ємність"
+    IDS_COL_FREE "Вільно"
+    IDS_INFO_UNALLOCATED "Не розподілено:"
+    IDS_INFO_SECTOR "Розмір сектора:"
+    IDS_INFO_DEVICE "Пристрій:"
+    IDS_INFO_DISKID "Ідентифікатор диска:"
+    IDS_INFO_SERIAL "Серійний номер:"
+    IDS_INFO_MOUNT "Точка підключення:"
+    IDS_INFO_OFFSET "Зміщення:"
+    IDS_INFO_VOLSERIAL "Серійний номер тому:"
+    IDS_TB_NEW "&Створити"
+    IDS_TB_DELETE "&Видалити"
+    IDS_TB_CHECK "Пере&вірити"
+    IDS_TB_RESIZE "&Розмір"
+    IDS_TB_ERASE "С&терти"
+    IDS_TB_MOUNT "&Підключити"
+    IDS_TB_UNMOUNT "Від&ключити"
+    IDS_TB_INFO "&Інформація"
+    IDS_TB_REFRESH "&Оновити"
+    IDS_NEW_VOLUME "Новий том"
+    IDS_NEW_TITLE "Додати том до %s"
+    IDS_RESIZE_TITLE "Змінити розмір %s"
+    IDS_SIZE_RANGE "Від %s до %s"
+    IDS_RESIZE_GROW "%s (збільшується на %s)"
+    IDS_RESIZE_SHRINK "%s (звільняється %s)"
+    IDS_LETTER_AUTO "Автоматично"
+    IDS_LETTER_NONE "Немає"
+    IDS_DELETE_MAIN "Видалити %s?"
+    IDS_DELETE_CONTENT "Розділ буде видалено з диска, а всі збережені на ньому дані буде втрачено."
+    IDS_ERASE_TITLE "Стерти %s"
+    IDS_ERASE_MAIN "Стерти %s?"
+    IDS_ERASE_CONTENT "Усі дані, збережені на цьому томі, буде втрачено."
+    IDS_ERASE_DISK_CONTENT "Усі розділи на цьому диску буде видалено, а всі збережені на ньому дані буде втрачено."
+    IDS_WORK_CREATE "Створення тому"
+    IDS_WORK_ERASE "Стирання"
+    IDS_WORK_CHECK "Перевірка тому"
+    IDS_WORK_SHRINK "Стиснення тому"
+    IDS_WORK_EXTEND "Розширення тому"
+    IDS_STATUS_PARTITION "Запис таблиці розділів..."
+    IDS_STATUS_WAITING "Очікування появи тому..."
+    IDS_STATUS_FORMATTING "Форматування..."
+    IDS_STATUS_ERASING "Стирання диска..."
+    IDS_STATUS_SHRINKING "Переміщення даних і стиснення..."
+    IDS_STATUS_EXTENDING "Розширення..."
+    IDS_STATUS_DONE "Готово."
+    IDS_STATUS_FAILED "Не вдалося виконати операцію."
+    IDS_ERR_PARTITION "Не вдалося оновити таблицю розділів."
+    IDS_ERR_NOVOLUME "Новий том не з’явився."
+    IDS_ERR_FORMAT "Не вдалося відформатувати том."
+    IDS_ERR_LETTER "Не вдалося змінити букву диска."
+    IDS_ERR_CHECK "Перевірка виявила проблеми на томі."
+    IDS_ERR_RESIZE "Не вдалося змінити розмір тому."
+    IDS_ERR_NOROOM "Розмір цього тому неможливо змінити: немає місця для звільнення та немає вільного місця після нього."
+    IDS_ERR_INUSE "Том використовується. Закрийте програми, які його використовують, і повторіть спробу."
+    IDS_ERR_BUSY "Скасована перевірка ще зупиняється. Спробуйте ще раз за мить."
+    IDS_ERR_READONLY "Цей том доступний лише для читання, тому його розмір неможливо змінити. Якщо на ньому міститься Windows у режимі глибокого сну або швидкого запуску, запустіть Windows і повністю вимкніть її, а потім повторіть спробу."
+    IDS_CLOSE "Закрити"
+END

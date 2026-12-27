@@ -202,7 +202,11 @@ DamageRunCase(const DAMAGE_CASE *Case, HANDLE Compositor, PVOID Buffer, ULONG Si
             Screen = GetDC(NULL);
             After = GetPixel(Screen, Case->ProbeX, Case->ProbeY);
             ReleaseDC(NULL, Screen);
-            ok(After != Before, "After the %s change the window still shows 0x%06lx\n", Case->Name, After);
+            if (Case->Material)
+                ok(Before == DAMAGE_TINT && After == DAMAGE_TINT, "The painted 0x%06lx shows as 0x%06lx, and as 0x%06lx "
+                   "after the %s change\n", DAMAGE_TINT, Before, After, Case->Name);
+            else
+                ok(After != Before, "After the %s change the window still shows 0x%06lx\n", Case->Name, After);
         }
     }
     DestroyWindow(Glass);

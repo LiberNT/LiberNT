@@ -99,7 +99,7 @@ ULONG CDECL WLDAP32_ldap_count_entries( LDAP *ld, WLDAP32_LDAPMessage *res )
     TRACE( "(%p, %p)\n", ld, res );
 
     if (!res) return 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ldap_count_entries( ld ? CTX(ld) : NULL, MSG(res) );
 #else
     if (!ld) return ~0u;
@@ -152,7 +152,7 @@ static void escape_filter_element( char *src, ULONG srclen, char *dst )
         else
             d += sprintf( d, fmt, (unsigned char)src[i] );
     }
-    *++d = 0;
+    *d = 0;
 }
 
 /***********************************************************************

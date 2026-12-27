@@ -24,7 +24,7 @@ VmWindowsProtection(void)
     {
         PAGE_READONLY, PAGE_READWRITE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY
     };
-    ULONG Win32, Protection, Plain, i;
+    ULONG Win32, Graphics, Protection, Plain, i;
 
     for (Win32 = PAGE_NOACCESS; Win32 <= PAGE_EXECUTE_WRITECOPY; Win32 <<= 1)
     {
@@ -47,6 +47,12 @@ VmWindowsProtection(void)
               (MI_PROT_IS_EXECUTE(Plain) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_4));
         CHECK(Protection == (MI_PROT_IS_EXECUTE(Plain) ? Plain : 0));
     }
+    for (Graphics = PAGE_GRAPHICS_NOACCESS; Graphics <= PAGE_GRAPHICS_NOCACHE; Graphics <<= 1)
+    {
+        CHECK(MiProtectChangeFromWin32(PAGE_READWRITE | Graphics, &Protection) == STATUS_NOT_SUPPORTED);
+        CHECK(MiProtectChangeFromWin32(Graphics, &Protection) == STATUS_INVALID_PAGE_PROTECTION);
+    }
+
     CHECK(!MiAllocationProtectionFromWin32(PAGE_TARGETS_INVALID, &Protection));
     CHECK(!MiAllocationProtectionFromWin32(PAGE_EXECUTE | PAGE_READWRITE | PAGE_TARGETS_INVALID, &Protection));
     CHECK(MiAllocationProtectionFromWin32(PAGE_EXECUTE_READWRITE | PAGE_GUARD | PAGE_TARGETS_INVALID,
@@ -1880,6 +1886,10 @@ FaultGuardAndCounters(void)
     CHECK(MI_ATOMIC_READ64(&Space.DemandZeroFaults) == 2);
     CHECK(MI_ATOMIC_READ64(&Space.TransitionFaults) == 1);
 
+    MI_FAULT_TRACE Trace;
+    CHECK(NT_SUCCESS(MiTraceFault(&Space, Base + 0x3000, MiFaultRead, TRUE, FALSE, &Trace)));
+    CHECK(Trace.Kind == MiSoftDemandZero && !Trace.CopyOnWrite);
+    CHECK(Trace.Bytes == 0 && Trace.File == NULL);
     UserRead64(&World, 0, Base + 0x3000, &Status);
     CHECK(MI_ATOMIC_READ64(&Space.DemandZeroFaults) == 3);
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x3000, 9)));
@@ -2291,6 +2301,11 @@ PagingInPageError(void)
     CHECK(Status == STATUS_IN_PAGE_ERROR);
     World.Paging.FailReads = 0;
 
+    MI_FAULT_TRACE Trace;
+    CHECK(NT_SUCCESS(MiTraceFault(&Space, Base, MiFaultRead, TRUE, FALSE, &Trace)));
+    CHECK(Trace.Kind == MiSoftPageFile && Trace.File == World.Paging.PageFile.Context);
+    CHECK(Trace.Bytes == MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) * PAGE_SIZE);
+    CHECK(Trace.Offset != 0 && Trace.Offset % PAGE_SIZE == 0);
     for (i = 0; i < 16; i++)
         CHECK(UserRead64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, &Status) == i + 1);
     CHECK(MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) == 16);

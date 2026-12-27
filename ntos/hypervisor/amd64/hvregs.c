@@ -15,6 +15,7 @@
 
 #define HV_XSTATE_X87 1
 #define HV_XSTATE_SSE 2
+#define HV_XSTATE_PACKED (1ULL << 63)
 
 static
 int
@@ -267,7 +268,13 @@ HvpSetRegister(
 
     Register = HvpPlainRegister(Name);
     if (Register >= 0)
-        return vm_set_register(vcpu, Register, Data) == 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    {
+        if (vm_set_register(vcpu, Register, Data) != 0)
+            return STATUS_INVALID_PARAMETER;
+        if (Register == VM_REG_GUEST_CR4)
+            HvpNoteCr4(vcpu);
+        return STATUS_SUCCESS;
+    }
 
     Register = HvpSegmentRegister(Name);
     if (Register >= 0)
@@ -419,92 +426,6 @@ HvpSetRegister(
     }
 }
 
-NTSTATUS
-HvpGetState(
-    struct vcpu *vcpu,
-    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
-    PVOID Buffer,
-    ULONG Length,
-    PULONG Written)
-{
-    switch (Type)
-    {
-        case WHvVirtualProcessorStateTypeInterruptControllerState2:
-            *Written = PAGE_SIZE;
-            if (Length < PAGE_SIZE)
-                return STATUS_BUFFER_TOO_SMALL;
-            if (!vcpu->vm->LocalApic)
-                return STATUS_INVALID_DEVICE_REQUEST;
-            HvpGetLocalApicState(vcpu, Buffer);
-            return STATUS_SUCCESS;
-
-        case WHvVirtualProcessorStateTypeXsaveState:
-            *Written = HvpXsaveSize();
-            if (Length < *Written)
-                return STATUS_BUFFER_TOO_SMALL;
-            RtlCopyMemory(Buffer, vcpu->GuestFpu, *Written);
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_NOT_SUPPORTED;
-    }
-}
-
-NTSTATUS
-HvpSetState2(
-    struct vcpu *vcpu,
-    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
-    const VOID *Buffer,
-    ULONG Length)
-{
-    const XSAVE_AREA *Area = Buffer;
-
-    switch (Type)
-    {
-        case WHvVirtualProcessorStateTypeInterruptControllerState2:
-            if (Length < PAGE_SIZE)
-                return STATUS_INVALID_PARAMETER;
-            if (!vcpu->vm->LocalApic)
-                return STATUS_INVALID_DEVICE_REQUEST;
-            HvpSetLocalApicState(vcpu, Buffer);
-            return STATUS_SUCCESS;
-
-        case WHvVirtualProcessorStateTypeXsaveState:
-            /* XRSTOR faults on any of these, and it runs in the host */
-            if (Length < sizeof(XSAVE_AREA) || Length > HvpXsaveSize())
-                return STATUS_INVALID_PARAMETER;
-            if ((Area->Header.Mask & ~vmm_get_host_xcr0()) != 0 || (Area->LegacyState.MxCsr & 0xFFFF0000) != 0)
-                return STATUS_INVALID_PARAMETER;
-            if (Area->Header.CompactionMask != 0)
-                return STATUS_INVALID_PARAMETER;
-            RtlZeroMemory(vcpu->GuestFpu, HvpXsaveSize());
-            RtlCopyMemory(vcpu->GuestFpu, Buffer, Length);
-            RtlZeroMemory(&((PXSAVE_AREA)vcpu->GuestFpu)->Header.Reserved2, sizeof(Area->Header.Reserved2));
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_NOT_SUPPORTED;
-    }
-}
-
-bool
-HvpCpuidExits(
-    struct vcpu *vcpu,
-    uint32_t leaf)
-{
-    struct vm *vm = vcpu->vm;
-    ULONG Index;
-
-    if ((vm->ExtendedVmExits & 1) == 0)
-        return false;
-    for (Index = 0; Index < vm->CpuidExitCount; Index++)
-    {
-        if (vm->CpuidExits[Index] == leaf)
-            return true;
-    }
-    return false;
-}
-
 /* Size of the XSAVE area for these components, in the standard or the compacted format (Intel SDM volume 1, 13.4) */
 static
 ULONG
@@ -532,6 +453,169 @@ HvpXsaveAreaSize(
     return Size;
 }
 
+/* The components that a guest's state has a place for; the first two are in the area that every processor has */
+static
+ULONG64
+HvpStateComponents(VOID)
+{
+    return vmm_get_host_xcr0() | HV_XSTATE_X87 | HV_XSTATE_SSE;
+}
+
+/* Copies the components that are present between the packed form of the interface and the standard one of the processor */
+static
+VOID
+HvpCopyComponents(
+    _Inout_ PUCHAR Packed,
+    _Inout_ PUCHAR Standard,
+    _In_ ULONG64 Components,
+    _In_ ULONG64 Present,
+    _In_ BOOLEAN Pack)
+{
+    ULONG Offset = sizeof(XSAVE_AREA), Index;
+    uint32_t Component[4];
+
+    ASSERT((Present & ~Components) == 0);
+    ASSERT((Present & ~HvpStateComponents()) == 0);
+    for (Index = 2; Index < 63; Index++)
+    {
+        if ((Components & (1ULL << Index)) == 0)
+            continue;
+        cpuid_count(0xD, Index, Component);
+        if (Component[2] & 2)
+            Offset = ROUND_UP(Offset, 64);
+        if (Present & (1ULL << Index))
+        {
+            ASSERT(Component[1] >= sizeof(XSAVE_AREA));
+            ASSERT(Component[0] + Component[1] <= HvpXsaveSize());
+            if (Pack)
+                RtlCopyMemory(Packed + Offset, Standard + Component[1], Component[0]);
+            else
+                RtlCopyMemory(Standard + Component[1], Packed + Offset, Component[0]);
+        }
+        Offset += Component[0];
+    }
+}
+
+static
+NTSTATUS
+HvpGetExtendedState(
+    _In_ struct vcpu *vcpu,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG Written)
+{
+    ULONG64 Components = HvpStateComponents();
+    PXSAVE_AREA Area = vcpu->GuestFpu, Packed = Buffer;
+
+    *Written = HvpXsaveAreaSize(Components, TRUE);
+    if (Length < *Written)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    RtlZeroMemory(Buffer, *Written);
+    Packed->LegacyState = Area->LegacyState;
+    Packed->Header.Mask = Area->Header.Mask;
+    Packed->Header.CompactionMask = Components | HV_XSTATE_PACKED;
+    HvpCopyComponents(Buffer, vcpu->GuestFpu, Components, Area->Header.Mask, TRUE);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+HvpSetExtendedState(
+    _Inout_ struct vcpu *vcpu,
+    _In_reads_bytes_(Length) const VOID *Buffer,
+    _In_ ULONG Length)
+{
+    const XSAVE_AREA *Packed = Buffer;
+    PXSAVE_AREA Area = vcpu->GuestFpu;
+    ULONG64 Components;
+
+    if (Length < sizeof(XSAVE_AREA))
+        return STATUS_INVALID_PARAMETER;
+    Components = Packed->Header.CompactionMask & ~HV_XSTATE_PACKED;
+    if ((Packed->Header.CompactionMask & HV_XSTATE_PACKED) == 0 || Length < HvpXsaveAreaSize(Components, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    /* XRSTOR faults on any of these, and it runs in the host */
+    if ((Packed->Header.Mask & ~(Components & HvpStateComponents())) != 0 || (Packed->LegacyState.MxCsr & 0xFFFF0000) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(Area, max(HvpXsaveSize(), sizeof(XSAVE_AREA)));
+    Area->LegacyState = Packed->LegacyState;
+    Area->Header.Mask = Packed->Header.Mask;
+    HvpCopyComponents((PUCHAR)Buffer, vcpu->GuestFpu, Components, Packed->Header.Mask, FALSE);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+HvpGetState(
+    struct vcpu *vcpu,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
+    PVOID Buffer,
+    ULONG Length,
+    PULONG Written)
+{
+    switch (Type)
+    {
+        case WHvVirtualProcessorStateTypeInterruptControllerState2:
+            *Written = PAGE_SIZE;
+            if (Length < PAGE_SIZE)
+                return STATUS_BUFFER_TOO_SMALL;
+            if (!vcpu->vm->LocalApic)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            HvpGetLocalApicState(vcpu, Buffer);
+            return STATUS_SUCCESS;
+
+        case WHvVirtualProcessorStateTypeXsaveState:
+            return HvpGetExtendedState(vcpu, Buffer, Length, Written);
+
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+NTSTATUS
+HvpSetState2(
+    struct vcpu *vcpu,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
+    const VOID *Buffer,
+    ULONG Length)
+{
+    switch (Type)
+    {
+        case WHvVirtualProcessorStateTypeInterruptControllerState2:
+            if (Length < PAGE_SIZE)
+                return STATUS_INVALID_PARAMETER;
+            if (!vcpu->vm->LocalApic)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            HvpSetLocalApicState(vcpu, Buffer);
+            return STATUS_SUCCESS;
+
+        case WHvVirtualProcessorStateTypeXsaveState:
+            return HvpSetExtendedState(vcpu, Buffer, Length);
+
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+bool
+HvpCpuidExits(
+    struct vcpu *vcpu,
+    uint32_t leaf)
+{
+    struct vm *vm = vcpu->vm;
+    ULONG Index;
+
+    if ((vm->ExtendedVmExits & 1) == 0)
+        return false;
+    for (Index = 0; Index < vm->CpuidExitCount; Index++)
+    {
+        if (vm->CpuidExits[Index] == leaf)
+            return true;
+    }
+    return false;
+}
+
 /* What a guest gets when the owner of the virtual machine has no opinion of its own */
 /* A guest cannot use registers that this system does not save, so it is not told about the instructions either */
 static
@@ -545,6 +629,10 @@ HvpHideStatelessFeatures(
 
     if (Leaf == 1 && (States & XFEATURE_ENABLED_AVX) == 0)
         Regs[2] &= ~(CPUID2_AVX | CPUID2_FMA | CPUID2_F16C);
+    if (Leaf == 0x80000001 && (States & XFEATURE_ENABLED_AVX) == 0)
+        Regs[2] &= ~(AMDID2_XOP | AMDID2_FMA4);
+    if (Leaf == 0x80000021 && (States & XFEATURE_AVX512) != XFEATURE_AVX512)
+        Regs[0] &= ~AMDFE2_AVX512_BMM;
     if (Leaf != 7)
         return;
 
@@ -577,6 +665,104 @@ HvpHideStatelessFeatures(
     }
 }
 
+/* Only the owner of a virtual processor can read its CR4, so it leaves the value where any thread can */
+void
+HvpNoteCr4(
+    struct vcpu *vcpu)
+{
+    uint64_t Cr4 = 0;
+
+    ASSERT(vcpu->Claimed != 0);
+    vm_get_register(vcpu, VM_REG_GUEST_CR4, &Cr4);
+    WriteNoFence64(&vcpu->KnownCr4, (LONG64)Cr4);
+}
+
+/* Leaf 4 has six bits for the number of cores */
+C_ASSERT(HV_MAXIMUM_VPS <= 64);
+
+/* The virtual processors are the cores of one package, with one thread each, and share the caches from level 3 on */
+static
+uint32_t
+HvpCacheSharing(
+    _In_ struct vm *vm,
+    _In_ uint32_t Properties)
+{
+    uint32_t Level = (Properties >> 5) & 7;
+
+    ASSERT(vm->ProcessorCount != 0);
+    return Level >= 3 ? (vm->ProcessorCount - 1) << 14 : 0;
+}
+
+/* A leaf that is not listed says nothing: what it means is not known, or the guest has no use for it */
+static
+void
+HvpExtendedCpuid(
+    _In_ struct vcpu *vcpu,
+    _In_ uint32_t Leaf,
+    _Inout_ uint32_t Regs[4])
+{
+    struct vm *vm = vcpu->vm;
+
+    switch (Leaf)
+    {
+        case 0x80000000:
+        case 0x80000002:
+        case 0x80000003:
+        case 0x80000004:
+        case 0x80000005:
+        case 0x80000006:
+        case 0x80000019:
+        case 0x8000001A:
+            break;
+
+        case 0x80000001:
+            Regs[2] &= AMDID2_LAHF | AMDID2_CR8 | AMDID2_ABM | AMDID2_SSE4A | AMDID2_MAS | AMDID2_PREFETCH | AMDID2_XOP |
+                       AMDID2_FMA4 | AMDID2_TCE | AMDID2_TBM | AMDID2_TOPOLOGY |
+                       (vm->ProcessorCount > 1 ? AMDID2_CMP : 0);
+            Regs[3] &= ~(CPUID_MCE | CPUID_MCA);
+            break;
+
+        case 0x80000007:
+            Regs[0] = Regs[1] = Regs[2] = 0;
+            Regs[3] &= AMDPM_TSC_INVARIANT;
+            break;
+
+        case 0x80000008:
+            Regs[0] &= 0xFFFF;
+            /* TODO: SPEC_CTRL and PRED_CMD of a guest on AMD; until then it has no IBPB, IBRS, STIBP, SSBD and PSFD */
+            Regs[1] &= AMDFEID_CLZERO | AMDFEID_XSAVEERPTR | AMDFEID_WBNOINVD | AMDFEID_INT_WBINVD | AMDFEID_NO_LMSLE |
+                       AMDFEID_SSB_NO | AMDFEID_BTC_NO;
+            /* The same width of the APIC ID as in leaf 0xB */
+            Regs[2] = vmm_is_svm() ? (7 << AMDID_COREID_SIZE_SHIFT) | (vm->ProcessorCount - 1) : 0;
+            Regs[3] = 0;
+            break;
+
+        case 0x8000001D:
+            Regs[0] = (Regs[0] & 0x3FFF) | HvpCacheSharing(vm, Regs[0]);
+            break;
+
+        case 0x8000001E:
+            Regs[0] = Regs[1] = (amd_feature2 & AMDID2_TOPOLOGY) ? vcpu->ApicId : 0;
+            Regs[2] = Regs[3] = 0;
+            break;
+
+        case 0x80000021:
+            /* Not what goes with an MSR the guest lacks, and no upper address ignore, which EFER refuses */
+            Regs[0] &= AMDFE2_NO_NESTED_DATA_BP | AMDFE2_FSGSKGSBASE_NS | AMDFE2_LFENCE_SERIALIZE | AMDFE2_VERW_CLEAR |
+                       AMDFE2_NULL_SEL_CLR_BASE | AMDFE2_AUTOIBRS | AMDFE2_NO_SMM_CTL_MSR | AMDFE2_L2TLB_SIZE_X32 |
+                       AMDFE2_PREFETCHI | AMDFE2_AVX512_BMM | AMDFE2_SRSO_NO | AMDFE2_SRSO_USER_KERNEL_NO |
+                       HV_CPUID_FAST_STRINGS | HV_CPUID_OPCODE_0F017 | HV_CPUID_EPSF;
+            Regs[1] = Regs[3] = 0;
+            Regs[2] &= AMDFE2_ECX_TSA_SQ_NO | AMDFE2_ECX_TSA_L1_NO | AMDFE2_ECX_BTB_CTX_ISOLATION;
+            break;
+
+        default:
+            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
+            break;
+    }
+}
+
+/* Called for a virtual processor that may be running: nothing here may depend on owning it */
 void
 HvpDefaultCpuid(
     struct vcpu *vcpu,
@@ -584,7 +770,8 @@ HvpDefaultCpuid(
     uint32_t Index,
     uint32_t Regs[4])
 {
-    uint64_t Cr4 = 0;
+    /* FIXME: what a running guest has done to CR4 since its last exit to the owner or its last CPUID is not seen */
+    uint64_t Cr4 = (uint64_t)ReadNoFence64(&vcpu->KnownCr4);
 
     if (HvpEnlightenedCpuid(vcpu, Leaf, Regs))
         return;
@@ -598,10 +785,20 @@ HvpDefaultCpuid(
 
     cpuid_count(Leaf, Index, Regs);
     HvpHideStatelessFeatures(Leaf, Index, Regs);
-    vm_get_register(vcpu, VM_REG_GUEST_CR4, &Cr4);
+    if (Leaf >= 0x80000000)
+    {
+        HvpExtendedCpuid(vcpu, Leaf, Regs);
+        return;
+    }
 
     switch (Leaf)
     {
+        case 0:
+        case 2:
+        case 0x15:
+        case 0x16:
+            break;
+
         case 1:
             Regs[1] = (Regs[1] & 0x0000FFFF) | (vcpu->vm->ProcessorCount << 16) | (vcpu->ApicId << 24);
             Regs[2] &= ~(CPUID2_VMX | CPUID2_SMX | CPUID2_MON | CPUID2_EST | CPUID2_TM2 | CPUID2_PDCM |
@@ -618,24 +815,9 @@ HvpDefaultCpuid(
                 Regs[3] |= CPUID_HTT;
             break;
 
-        case 2:
         case 4:
-            break;
-
-        case 5:
-        case 6:
-        case 0xA:
-        case 0xF:
-        case 0x10:
-        case 0x12:
-        case 0x14:
-        case 0x17:
-        case 0x18:
-        case 0x19:
-        case 0x1A:
-        case 0x1B:
-        case 0x1C:
-            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
+            if ((Regs[0] & 0x1F) != 0)
+                Regs[0] = (Regs[0] & 0x3FFF) | HvpCacheSharing(vcpu->vm, Regs[0]) | ((vcpu->vm->ProcessorCount - 1) << 26);
             break;
 
         case 7:
@@ -687,16 +869,9 @@ HvpDefaultCpuid(
             }
             break;
 
-        case 0x80000001:
-            Regs[2] &= ~AMDID2_SVM;
-            break;
-
-        case 0x80000007:
-            Regs[0] = Regs[1] = Regs[2] = 0;
-            Regs[3] &= AMDPM_TSC_INVARIANT;
-            break;
-
+        /* As with the extended leaves, one that is not listed says nothing */
         default:
+            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
             break;
     }
 }
@@ -713,6 +888,7 @@ vcpu_emulate_cpuid(
     struct vm *vm = vcpu->vm;
     ULONG Entry, Part;
 
+    HvpNoteCr4(vcpu);
     HvpDefaultCpuid(vcpu, Leaf, Index, Regs);
     for (Entry = 0; Entry < vm->CpuidResultCount; Entry++)
     {

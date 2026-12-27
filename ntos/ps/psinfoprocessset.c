@@ -264,12 +264,7 @@ PspSetThreadStackAllocation(
     /* The stack is only reserved: whoever builds the thread on it commits what it needs */
     StackBase = NULL;
     ReserveSize = Extended.AllocInfo.ReserveSize;
-    Status = ZwAllocateVirtualMemory(Handle,
-                                     &StackBase,
-                                     Extended.AllocInfo.ZeroBits,
-                                     &ReserveSize,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    Status = PspReserveUserStack(Process, Handle, Extended.AllocInfo.ZeroBits, &StackBase, &ReserveSize);
     ZwClose(Handle);
 
     if (!NT_SUCCESS(Status)) return Status;

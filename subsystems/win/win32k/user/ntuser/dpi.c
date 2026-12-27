@@ -891,3 +891,164 @@ UserDpiIsPhysicalDC(_In_opt_ HDC hDC)
     DC_UnlockDc(pdc);
     return Physical;
 }
+
+static PWND
+UserDpiTopLevel(_In_ PWND Wnd)
+{
+    while ((Wnd->style & WS_CHILD) && Wnd->spwndParent != NULL && !UserIsDesktopWindow(Wnd->spwndParent))
+        Wnd = Wnd->spwndParent;
+    return Wnd;
+}
+
+static UINT
+UserDpiForWindowRect(_In_ PWND Wnd)
+{
+    PMONITOR Monitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+
+    return Monitor != NULL ? Monitor->Dpi : UserGetSystemDpi();
+}
+
+VOID
+UserDpiInitWindow(_Inout_ PWND Wnd)
+{
+    Wnd->Dpi = UserDpiForWindowRect(Wnd);
+    ASSERT(Wnd->Dpi >= USER_SYSTEM_DPI_MIN && Wnd->Dpi <= USER_SYSTEM_DPI_MAX);
+}
+
+UINT
+UserDpiGetWindowDpi(_In_ PWND Wnd)
+{
+    Wnd = UserDpiTopLevel(Wnd);
+    ASSERT(Wnd->Dpi == 0 || (Wnd->Dpi >= USER_SYSTEM_DPI_MIN && Wnd->Dpi <= USER_SYSTEM_DPI_MAX));
+    return Wnd->Dpi != 0 ? Wnd->Dpi : UserGetSystemDpi();
+}
+
+/* The windows below Wnd, each one after its parent */
+static HWND *
+UserDpiListDescendants(_In_ PWND Wnd, _Out_ PULONG Count)
+{
+    PWND Next;
+    HWND *List = NULL;
+    ULONG Pass, Total = 0;
+
+    *Count = 0;
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        ULONG Index = 0;
+
+        Next = Wnd->spwndChild;
+        while (Next != NULL)
+        {
+            if (List != NULL)
+                List[Index] = UserHMGetHandle(Next);
+            Index++;
+            if (Next->spwndChild != NULL)
+            {
+                Next = Next->spwndChild;
+                continue;
+            }
+            while (Next != Wnd && Next->spwndNext == NULL)
+                Next = Next->spwndParent;
+            Next = Next != Wnd ? Next->spwndNext : NULL;
+        }
+        ASSERT(Pass == 0 || Index == Total);
+        Total = Index;
+        if (Total == 0)
+            return NULL;
+        if (Pass == 0)
+        {
+            List = ExAllocatePoolWithTag(PagedPool, Total * sizeof(*List), USERTAG_WINDOWLIST);
+            if (List == NULL)
+                return NULL;
+        }
+    }
+    *Count = Total;
+    return List;
+}
+
+static VOID
+co_UserDpiTellDescendants(_In_ PWND Wnd, _In_ UINT Message)
+{
+    ULONG Count, i;
+    HWND *List;
+
+    ASSERT_REFS_CO(Wnd);
+    ASSERT(Message == WM_DPICHANGED_BEFOREPARENT || Message == WM_DPICHANGED_AFTERPARENT);
+    if (NTUSER_DPI_CONTEXT_GET_VERSION(Wnd->DpiContext) != 2)
+        return;
+    List = UserDpiListDescendants(Wnd, &Count);
+    for (i = 0; i < Count; i++)
+        co_IntSendMessage(List[Message == WM_DPICHANGED_BEFOREPARENT ? Count - 1 - i : i], Message, 0, 0);
+    if (List != NULL)
+        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}
+
+VOID
+co_UserDpiFollowMonitor(_In_ PWND Wnd)
+{
+    RECT Suggested;
+    UINT OldDpi, NewDpi;
+
+    ASSERT_REFS_CO(Wnd);
+    if (Wnd->spwndParent == NULL || UserDpiTopLevel(Wnd) != Wnd ||
+        UserIsMessageWindow(Wnd->spwndParent) || Wnd->Dpi == 0)
+    {
+        return;
+    }
+    OldDpi = Wnd->Dpi;
+    NewDpi = UserDpiForWindowRect(Wnd);
+    if (NewDpi == OldDpi)
+        return;
+    Wnd->Dpi = NewDpi;
+    ASSERT(Wnd->Dpi == NewDpi);
+    if (NTUSER_DPI_CONTEXT_GET_AWARENESS(Wnd->DpiContext) != DPI_AWARENESS_PER_MONITOR_AWARE)
+        return;
+    Suggested.left = Wnd->rcWindow.left;
+    Suggested.top = Wnd->rcWindow.top;
+    Suggested.right = Suggested.left + UserDpiMulDiv(Wnd->rcWindow.right - Wnd->rcWindow.left, NewDpi, OldDpi);
+    Suggested.bottom = Suggested.top + UserDpiMulDiv(Wnd->rcWindow.bottom - Wnd->rcWindow.top, NewDpi, OldDpi);
+    co_UserDpiTellDescendants(Wnd, WM_DPICHANGED_BEFOREPARENT);
+    co_IntSendMessage(UserHMGetHandle(Wnd), WM_DPICHANGED, MAKEWPARAM(NewDpi, NewDpi), (LPARAM)&Suggested);
+    co_UserDpiTellDescendants(Wnd, WM_DPICHANGED_AFTERPARENT);
+}
+
+VOID
+co_UserDpiMonitorChanged(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+    HWND *List;
+    PWND Wnd;
+    USER_REFERENCE_ENTRY Ref;
+    ULONG i;
+
+    if (Desktop == NULL || !(List = IntWinListChildren(Desktop)))
+        return;
+    for (i = 0; List[i]; i++)
+    {
+        Wnd = ValidateHwndNoErr(List[i]);
+        if (Wnd == NULL)
+            continue;
+        UserRefObjectCo(Wnd, &Ref);
+        co_UserDpiFollowMonitor(Wnd);
+        UserDerefObjectCo(Wnd);
+    }
+    ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}
+
+VOID
+UserDpiDisplaysChanged(_In_opt_ PWND Desktop)
+{
+    HWND *List;
+    PWND Wnd;
+    ULONG i;
+
+    if (Desktop == NULL || !(List = IntWinListChildren(Desktop)))
+        return;
+    for (i = 0; List[i]; i++)
+    {
+        Wnd = ValidateHwndNoErr(List[i]);
+        if (Wnd != NULL && !(Wnd->style & WS_MINIMIZE))
+            co_IntSendMessageNoWait(List[i], WM_ASYNC_UPDATEDPI, 0, 0);
+    }
+    ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}

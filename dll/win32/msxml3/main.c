@@ -161,6 +161,9 @@ static void init_libxslt(void)
         (const xmlChar *)"node-set",
         (const xmlChar *)"urn:schemas-microsoft-com:xslt",
         xsltFunctionNodeSet);
+#ifdef __LIBERNT__
+    xslt_init_security();
+#endif
 }
 
 static int to_utf8(int cp, unsigned char *out, int *outlen, const unsigned char *in, int *inlen)
@@ -384,6 +387,9 @@ BOOL WINAPI DllMain(HINSTANCE hInstDLL, DWORD fdwReason, LPVOID reserved)
         break;
     case DLL_PROCESS_DETACH:
         if (reserved) break;
+#ifdef __LIBERNT__
+        xslt_cleanup_security();
+#endif
         xsltCleanupGlobals();
         /* Restore default Callbacks */
         xmlCleanupInputCallbacks();

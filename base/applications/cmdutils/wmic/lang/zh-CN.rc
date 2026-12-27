@@ -8,6 +8,6 @@ STRINGTABLE
     STRING_ALIAS_NOT_FOUND, "错误：未找到别名\n"
     STRING_INVALID_QUERY, "错误：无效的查询\n"
     STRING_INVALID_PATH, "错误：PATH 中存在无效的语法\n"
-    STRING_USAGE, "Supply a command\n"
-    STRING_HELP, "Example usage: wmic ALIAS get PROPERTY[,PROPERTY2,...]\n"
+    STRING_USAGE, "请提供命令\n"
+    STRING_HELP, "用法示例：wmic ALIAS get PROPERTY[,PROPERTY2,...]\n"
 }

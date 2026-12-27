@@ -1321,6 +1321,15 @@ static HRESULT compile_assignment(compile_ctx_t *ctx, expression_t *left, expres
         if(call_expr->call_expr->type != EXPR_MEMBER) {
             /* Chained call assignment, e.g. aryOrder(0)(1) = 5:
              * compile the inner expression as a read, then assign to the result. */
+#ifdef __LIBERNT__
+            hres = compile_expression(ctx, value_expr);
+            if(FAILED(hres))
+                return hres;
+
+            hres = compile_expression(ctx, call_expr->call_expr);
+            if(FAILED(hres))
+                return hres;
+#else
             hres = compile_expression(ctx, call_expr->call_expr);
             if(FAILED(hres))
                 return hres;
@@ -1328,6 +1337,7 @@ static HRESULT compile_assignment(compile_ctx_t *ctx, expression_t *left, expres
             hres = compile_expression(ctx, value_expr);
             if(FAILED(hres))
                 return hres;
+#endif
 
             hres = compile_args(ctx, call_expr->args, &args_cnt);
             if(FAILED(hres))
@@ -2221,7 +2231,7 @@ static HRESULT compile_class(compile_ctx_t *ctx, class_decl_t *class_decl)
                 return E_FAIL;
             }
             if(func_decl->args) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ctx->loc = func_decl->decl_end_loc;
 #else
                 ctx->loc = func_decl->loc;
@@ -2236,7 +2246,7 @@ static HRESULT compile_class(compile_ctx_t *ctx, class_decl_t *class_decl)
                 return E_FAIL;
             }
             if(func_decl->args) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ctx->loc = func_decl->decl_end_loc;
 #else
                 ctx->loc = func_decl->loc;
@@ -2506,7 +2516,7 @@ HRESULT compile_script(script_ctx_t *script, const WCHAR *src, const WCHAR *item
     HRESULT hres;
 
     if(item_name) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         item = lookup_context_named_item(script, item_name);
 #else
         item = lookup_named_item(script, item_name, 0);

@@ -59,7 +59,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         return E_INVALIDARG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (device)
         *device = NULL;
     if (flags & D3D10_CREATE_DEVICE_DEBUG)
@@ -128,7 +128,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
             }
 
             case D3D10_DRIVER_TYPE_NULL:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
 
@@ -185,7 +185,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
             }
 
             default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 WARN("Invalid driver type %#x.\n", driver_type);
                 IDXGIFactory_Release(factory);
                 return E_INVALIDARG;
@@ -197,7 +197,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = RosD3D10CoreCreateDevice(adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
 #else
     hr = D3D10CoreCreateDevice(factory, adapter, flags, D3D_FEATURE_LEVEL_10_0, device);

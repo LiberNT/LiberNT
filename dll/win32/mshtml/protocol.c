@@ -317,7 +317,7 @@ static HRESULT create_protocol_instance(const IInternetProtocolVtbl *protocol_vt
     }
 
     protocol = calloc(1, sizeof(InternetProtocol));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!protocol)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

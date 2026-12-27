@@ -172,7 +172,7 @@ enum {
     WIN32_OPTION,
     WIN64_OPTION,
     WINMD_OPTION,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINMD_NAMESPACE_OPTION,
 #endif
 };
@@ -203,7 +203,7 @@ static const struct long_option long_options[] = {
     { "win32", 0, WIN32_OPTION },
     { "win64", 0, WIN64_OPTION },
     { "winmd", 0, WINMD_OPTION },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "winmd-namespace", 1, WINMD_NAMESPACE_OPTION },
 #endif
     { NULL }
@@ -533,7 +533,7 @@ static void option_callback( int optc, char *optarg )
       winrt_mode = 1;
       do_metadata = 1;
       break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WINMD_NAMESPACE_OPTION:
       add_winmd_namespace(optarg);
       break;

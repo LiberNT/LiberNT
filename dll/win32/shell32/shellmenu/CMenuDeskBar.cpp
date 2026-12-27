@@ -379,8 +379,10 @@ HRESULT STDMETHODCALLTYPE CMenuDeskBar::Popup(POINTL *ppt, RECTL *prcExclude, MP
         rc.right += MulDiv(bm.bmWidth, dpi, USER_DEFAULT_SCREEN_DPI);
     }
 
-    RECT rcWorkArea;
-    ::GetWindowRect(GetDesktopWindow(), &rcWorkArea);
+    const POINT ptMenu = { ppt->x, ppt->y };
+    MONITORINFO monitor = { sizeof(monitor) };
+    ::GetMonitorInfoW(::MonitorFromPoint(ptMenu, MONITOR_DEFAULTTONEAREST), &monitor);
+    const RECT rcWorkArea = monitor.rcMonitor;
     int cxWorkArea = rcWorkArea.right - rcWorkArea.left;
     int cyWorkArea = rcWorkArea.bottom - rcWorkArea.top;
 

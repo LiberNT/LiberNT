@@ -1,0 +1,204 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_FRAME DIALOGEX 0, 0, 600, 330
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Інсталятор драйверів LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_FRAME_TITLE, 120, 10, 470, 14, SS_NOPREFIX
+    LTEXT "", IDC_FRAME_SUBTITLE, 120, 26, 470, 18, SS_NOPREFIX
+    LTEXT "", IDC_FRAME_PAGE, 120, 48, 470, 250, NOT WS_VISIBLE
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 120, 302, 480, 1
+    CONTROL "", IDC_CATALOG_LINK, "SysLink", WS_TABSTOP, 120, 312, 90, 9
+    PUSHBUTTON "&Назад", IDC_FRAME_BACK, 430, 309, 50, 14
+    DEFPUSHBUTTON "&Далі", IDC_FRAME_NEXT, 485, 309, 50, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 540, 309, 50, 14
+END
+
+IDD_DEVICES DIALOGEX 0, 0, 470, 250
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_DEVICES_STATUS, 0, 0, 470, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_DEVICES, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 12, 470, 206
+    LTEXT "", IDC_DEVICES_NOTE, 0, 222, 470, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    PUSHBUTTON "&Подробиці", IDC_DETAILS, 0, 236, 56, 14
+    PUSHBUTTON "Вибрати &все", IDC_SELECT_ALL, 60, 236, 56, 14
+    PUSHBUTTON "&Очистити все", IDC_SELECT_NONE, 120, 236, 56, 14
+    PUSHBUTTON "&Журнал", IDC_HISTORY, 414, 236, 56, 14
+END
+
+IDD_PROGRESS DIALOGEX 0, 0, 470, 250
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_PROGRESS_TEXT, 0, 0, 470, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_DETAIL, 0, 14, 400, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_SPEED, 402, 14, 68, 9, SS_NOPREFIX | SS_RIGHT
+    CONTROL "", IDC_PROGRESS_ITEM, "msctls_progress32", PBS_SMOOTH, 0, 26, 470, 8
+    CONTROL "", IDC_PROGRESS_TOTAL, "msctls_progress32", PBS_SMOOTH, 0, 44, 470, 8
+    LTEXT "", IDC_PROGRESS_COUNT, 0, 55, 470, 9, SS_NOPREFIX
+END
+
+IDD_DONE DIALOGEX 0, 0, 470, 250
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_RESULTS, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 470, 226
+    LTEXT "", IDC_DONE_NOTE, 0, 230, 470, 18, SS_NOPREFIX
+END
+
+IDD_HISTORY DIALOGEX 0, 0, 470, 250
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_HISTORY_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 470, 230
+    PUSHBUTTON "&Відкотити", IDC_ROLLBACK, 0, 236, 56, 14
+    PUSHBUTTON "&Вилучити драйвер", IDC_REMOVE, 60, 236, 64, 14
+    LTEXT "", IDC_HISTORY_NOTE, 130, 239, 340, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+END
+
+IDD_DETAILS DIALOGEX 0, 0, 300, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Відомості про пристрій"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    EDITTEXT IDC_DETAILS_TEXT, 7, 7, 286, 166, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 243, 179, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CAPTION "Інсталятор драйверів LiberNT"
+    IDS_BACK "&Назад"
+    IDS_NEXT "&Далі"
+    IDS_CANCEL "Скасувати"
+    IDS_INSTALL "&Установити"
+    IDS_FINISH "&Готово"
+    IDS_DEVICES_TITLE "Драйвери для цього ПК"
+    IDS_DEVICES_SUBTITLE "Пристрої без драйвера або зі стороннім драйвером, для яких є новіший драйвер у каталозі Microsoft Update. Позначте ті, які потрібно встановити."
+    IDS_ABOUT_MENU "&Про Інсталятор драйверів LiberNT..."
+    IDS_ABOUT_TEXT "Інсталятор драйверів LiberNT\nCopyright (C) 2026 Ahmed ARIF\nПоширюється за ліцензією GNU General Public License версії 3 або пізнішої.\n\nДрайвери завантажуються з Windows Update і каталогу Microsoft Update — служб корпорації Майкрософт.\nWindows Update, Microsoft Update Catalog: Copyright (c) Microsoft Corporation. Усі права захищено.\nКожен пакет драйвера належить його видавцеві й підпорядковується його ліцензійним умовам."
+    IDS_INSTALL_TITLE "Установлення драйверів"
+    IDS_DONE_TITLE "Готово"
+    IDS_DONE_SUBTITLE "Результат для кожного пристрою."
+    IDS_HISTORY_TITLE "Драйвери, установлені з каталогу"
+    IDS_HISTORY_SUBTITLE "Усі зміни, виконані Інсталятором драйверів LiberNT на цьому ПК, від найновіших."
+    IDS_COL_DEVICE "Пристрій"
+    IDS_COL_VERSION "Версія"
+    IDS_COL_DRIVER "Драйвер"
+    IDS_COL_RESULT "Результат"
+    IDS_COL_DATE "Дата"
+    IDS_COL_ACTION "Дія"
+    IDS_DEVICES_NOTE "Пристроїв: %1, без драйвера: %2, позначено: %3. Пошук драйверів для %4."
+    IDS_INSTALL_START "Установлення драйверів: %1"
+    IDS_INSTALL_STEP "Драйвер %1 із %2: %3"
+    IDS_INSTALL_CANCELLING "Зупинення після поточного кроку..."
+    IDS_PROGRESS_QUERY "Запит пакета з каталогу Microsoft Update"
+    IDS_PROGRESS_DOWNLOAD "Завантаження %1 (%2 КБ)"
+    IDS_PROGRESS_UNPACK "Розпакування пакета"
+    IDS_PROGRESS_VERIFY "Перевірка підпису пакета"
+    IDS_PROGRESS_CHECK "Перевірка сумісності драйвера з цим пристроєм"
+    IDS_PROGRESS_INSTALL "Установлення: %1"
+    IDS_RESULT_INSTALLED "Установлено"
+    IDS_RESULT_REBOOT "Установлено, потрібне перезавантаження"
+    IDS_RESULT_SKIPPED "Драйвер уже встановлено"
+    IDS_RESULT_FILE "%1 (%2)"
+    IDS_DONE_FAILED "Не вдалося встановити драйверів: %1."
+    IDS_DONE_OK "Драйвери встановлено."
+    IDS_DONE_REBOOT "Перезавантажте ПК, щоб завершити встановлення."
+    IDS_DONE_CANCELLED "Установлення зупинено."
+    IDS_ACTION_INSTALL "Установити"
+    IDS_ACTION_ROLLBACK "Відкотити"
+    IDS_ACTION_REMOVE "Вилучити"
+    IDS_ROLLBACK_CONFIRM "Повернути драйвер, який %1 використовував раніше (версія %2)?"
+    IDS_REMOVE_CONFIRM "Вилучити драйвер із каталогу для %1? Після цього LiberNT установить найкращий наявний драйвер для цього пристрою."
+    IDS_ACTION_DONE "Готово."
+    IDS_ACTION_DONE_REBOOT "Готово. Перезавантажте ПК для завершення."
+    IDS_ACTION_FAILED "Не вдалося виконати зміну: %1"
+    IDS_HISTORY_WORKING "Виконується..."
+    IDS_ADMIN_REQUIRED "Для встановлення й вилучення драйверів потрібні права адміністратора."
+    IDS_ADMIN_RESTART "Перезапустити Інсталятор драйверів LiberNT від імені адміністратора?"
+    IDS_WORKER_FAILED "Не вдалося запустити робочий потік: %1"
+    IDS_ERROR_CHECKSUM "Завантажений файл не відповідає контрольній сумі, опублікованій у каталозі."
+    IDS_ERROR_SERVER "Каталог Microsoft Update повернув неочікувану відповідь."
+    IDS_ERROR_CANCELLED "Скасовано."
+    IDS_ERROR_NOT_BETTER "Уже встановлений драйвер краще підходить для цього пристрою."
+    IDS_ERROR_NO_COMPAT "У пакеті немає драйвера для цього пристрою на цьому ПК."
+    IDS_ERROR_FORMAT "Сторінка каталогу Microsoft Update змінилася й не може бути прочитана. Інсталятор драйверів LiberNT потребує оновлення."
+    IDS_ERROR_PROGRAM "Пакет із каталогу є програмою, а не пакетом драйвера. Запустіть її самостійно, якщо довіряєте їй."
+    IDS_ERROR_ALREADY "Цей драйвер уже встановлено."
+    IDS_ERROR_NOT_NEWER "Установлений драйвер новіший за цей."
+    IDS_ERROR_NOT_COVERED "Файл із пакета не охоплений його підписом."
+    IDS_ERROR_NOT_IN_USE "Пристрій більше не використовує цей драйвер із каталогу."
+    IDS_ERROR_NO_SIGNATURE "Пакет не має підпису."
+    IDS_ERROR_OFFLINE "Не вдається підключитися до каталогу Microsoft Update. Перевірте підключення цього ПК до Інтернету."
+    IDS_ERROR_THROTTLED "Каталог Microsoft Update обмежує кількість запитів пошуку з цього ПК. Повторіть спробу через кілька хвилин."
+    IDS_ERROR_SIGNATURE "Підпис пакета не є надійним: %1"
+    IDS_ERROR_CODE "Помилка %1"
+    IDS_STATUS_MISSING "Драйвер відсутній"
+    IDS_STATUS_PROBLEM "Код проблеми %1"
+    IDS_STATUS_WORKING "Працює"
+    IDS_STATUS_STOPPED "Не запущено"
+    IDS_STATUS_NO_DRIVER_NEEDED "Працює, драйвер не потрібен"
+    IDS_PROGRESS_QUERY_UPDATE "Запит пакета з Windows Update"
+    IDS_SOURCE_CATALOG "Каталог Microsoft Update"
+    IDS_SOURCE_THIRD_PARTY "Сторонній постачальник"
+    IDS_DETAIL_NAME "Ім'я: %1"
+    IDS_DETAIL_STATUS "Стан: %1"
+    IDS_DETAIL_CLASS "Клас: %1"
+    IDS_DETAIL_INSTANCE "ІД екземпляра: %1"
+    IDS_DETAIL_DRIVER "Драйвер: %1 %2 %3"
+    IDS_DETAIL_INF "INF: %1"
+    IDS_DETAIL_SOURCE "Джерело: %1"
+    IDS_DETAIL_SERVICE "Служба: %1"
+    IDS_DETAIL_HARDWARE "ІД обладнання:"
+    IDS_DETAIL_COMPATIBLE "Сумісні ІД:"
+    IDS_DETAIL_QUERIES "ІД для пошуку в каталозі:"
+    IDS_DETAIL_NONE "немає"
+    IDS_NOTE_NOT_SEARCHABLE "Неможливо знайти"
+    IDS_NOTE_NOT_FOUND "Немає в каталозі"
+    IDS_NOTE_FAILED "Помилка пошуку: %1"
+    IDS_NOTE_AVAILABLE "Доступний драйвер: %1"
+    IDS_NOTE_NEWER "Новіший драйвер: %1"
+    IDS_NOTE_CURRENT "Актуальний"
+    IDS_CLI_LIST_ERROR "Не вдається отримати список пристроїв: %1"
+    IDS_CLI_LIST_TOTAL "Пристроїв: %1, архітектура: %2"
+    IDS_CLI_MISSING_TOTAL "Пристроїв без драйвера: %1"
+    IDS_CLI_ALREADY "%1: драйвер уже встановлено"
+    IDS_CLI_INSTALLING "%1 (%2): установлення"
+    IDS_CLI_INSTALLED "%1: установлено %2"
+    IDS_CLI_INSTALLED_REBOOT "%1: установлено %2, потрібне перезавантаження"
+    IDS_CLI_FAILED "%1: %2"
+    IDS_CLI_SUMMARY "Установлено: %1, немає в каталозі: %2, помилок: %3."
+    IDS_CLI_RESTART "Потрібне перезавантаження."
+    IDS_CLI_NO_DEVICE "Немає наявного пристрою з ІД екземпляра %1."
+    IDS_CLI_USAGE "Використання: lntdrv [/list | /scan | /installall [/generic] | /search <ІД екземпляра> | /install <ІД екземпляра> [ІД оновлення]]"
+    IDS_NOTE_OTHER_ARCH "У каталозі немає драйвера для %1; доступні лише драйвери для %2"
+    IDS_NOTE_OTHER_WINDOWS "У каталозі є драйвери лише для інших версій Windows"
+    IDS_ERROR_OTHER_ARCH "У каталозі немає драйвера для архітектури цього ПК."
+    IDS_CLI_GROUP "%1 (%2, пристроїв: %3)"
+    IDS_DONE_NOTHING "Жодного драйвера не встановлено."
+    IDS_SCAN_PROGRESS "Пошук у каталозі Microsoft Update... пристрій %1 із %2"
+    IDS_SCAN_FOUND "Знайдено новіший драйвер для пристроїв: %1."
+    IDS_SCAN_NONE "Каталог Microsoft Update не містить нових драйверів для цього ПК."
+    IDS_RESULT_UNSIGNED "підпис не перевірено"
+    IDS_SCAN_THROTTLED "Пошук відновиться о %1. Каталог Microsoft Update обмежує запити з цього ПК."
+    IDS_CATALOG_LINK "<a>Юридична інформація</a>"
+    IDS_CATALOG_NOTICE "Драйвери завантажуються з Windows Update і каталогу Microsoft Update — служб корпорації Майкрософт.\nWindows Update, Microsoft Update Catalog: Copyright (c) Microsoft Corporation. Усі права захищено.\nMicrosoft і Windows є торговельними марками групи компаній Microsoft. LiberNT не пов'язана з Microsoft Corporation.\n\nКожен пакет драйвера належить його видавцеві й підпорядковується його ліцензійним умовам."
+    IDS_PROGRESS_DOWNLOADING "Завантаження %1"
+    IDS_SPEED_KB "%1 КБ/с"
+    IDS_SPEED_MB "%1 МБ/с"
+    IDS_ERROR_PROTECTED "Пакет замінив би захищений системний файл."
+    IDS_ERROR_DRIVERLESS_FUNCTION "Драйвер залишив частину цього пристрою без драйвера, тому відновлено попередній драйвер."
+    IDS_QUEUE_QUEUED "Очікування"
+    IDS_QUEUE_DOWNLOADING "Завантаження"
+    IDS_QUEUE_PERCENT "Завантаження %lu%%"
+    IDS_QUEUE_DOWNLOADED "Очікування встановлення"
+    IDS_QUEUE_INSTALLING "Установлення..."
+    IDS_QUEUE_INSTALLED "Установлено"
+    IDS_QUEUE_FAILED "Не вдалося встановити"
+    IDS_QUEUE_CANCELLED "Пропущено"
+    IDS_QUEUE_SUMMARY "Установлено %lu із %lu"
+    IDS_QUEUE_ACTIVE "Виконується: %lu"
+END

@@ -99,7 +99,7 @@ include(sdk/cmake/compilerflags.cmake)
 include(sdk/cmake/set_wine_module.cmake)
 
 add_definitions(
-    -D__REACTOS__
+    -D__LIBERNT__
 )
 
 # There doesn't seem to be a standard for __FILE__ being relative or absolute, so detect it at runtime.
@@ -275,18 +275,11 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
                     -DVER_PRODUCTMAJORVERSION=${_NT_MAJOR}
                     -DVER_PRODUCTMINORVERSION=${_NT_MINOR})
 
-    if(REACTOS_USE_WDDM)
-        add_definitions(
-            -DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
-        add_compile_definitions(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM=1)
-        message(STATUS
-            "Display driver model: WDDM ${REACTOS_WDDM_LEVEL} compatibility ceiling "
-            "(UMD ABI ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})")
-    else()
-        add_definitions(-DD3D_UMD_INTERFACE_VERSION=0x000C) # Vista
-        add_compile_definitions(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM=1)
-        message(STATUS "Display driver model: XPDM")
-    endif()
+    add_definitions(
+        -DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
+    message(STATUS
+        "Display driver model: WDDM ${REACTOS_WDDM_LEVEL} compatibility ceiling "
+        "(UMD ABI ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})")
 
     if(_NT_VALUE GREATER_EQUAL 2560)
         add_definitions(-DVER_PRODUCTBUILD=26100 -DVER_PRODUCTBUILD_QFE=1)
@@ -299,11 +292,6 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
             add_definitions(-D_M_IX86)
         endif()
         add_definitions(-D_X86_ -D__i386__ -Di386)
-        if(SARCH STREQUAL "xbox")
-            add_definitions(-DSARCH_XBOX)
-        elseif(SARCH STREQUAL "pc98")
-            add_definitions(-DSARCH_PC98)
-        endif()
     elseif(ARCH STREQUAL "amd64")
         # clang-cl defines this one for itself
         if (NOT (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang"))
@@ -418,6 +406,13 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     add_subdirectory(image ${CMAKE_BINARY_DIR}/boot)
     add_subdirectory(bootloader)
     add_subdirectory(image/bcd ${CMAKE_BINARY_DIR}/bootloader/image)
+    if(ARCH MATCHES "^(amd64|i386|arm64|riscv64)$" AND NOT ARM64EC_RUNTIME AND
+       (NOT WOW64_I386_RUNTIME OR _mesa_swcore_source))
+        include(submodules/mesa-llvmpipe-payload.cmake)
+    endif()
+    if(MESA_LLVMPIPE_WOW64_PAYLOAD AND NOT MESA_SWCORE_WOW64)
+        message(FATAL_ERROR "MESA_LLVMPIPE_WOW64_PAYLOAD requires WoW64 and a native swcore-v1 payload.")
+    endif()
     add_subdirectory(base)
     add_subdirectory(dll)
     set(FEX_ARM64EC_AVAILABLE OFF)

@@ -26,7 +26,7 @@
 #include "weakref.h"
 #include "hidusage.h"
 #include "setupapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "bcrypt.h"
 #endif
 
@@ -161,7 +161,7 @@ static HRESULT WINAPI wine_provider_GetTrustLevel( IWineGameControllerProvider *
 
 static HRESULT WINAPI wine_provider_get_NonRoamableId( IWineGameControllerProvider *iface, HSTRING *value )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
     WCHAR path[MAX_PATH], id[64];
     BCRYPT_ALG_HANDLE alg;

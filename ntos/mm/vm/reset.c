@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT NT Virtual Memory Subsystem
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Tracking of pages whose contents MEM_RESET gave up
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */

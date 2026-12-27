@@ -5,7 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * It follows the Microsoft Learn page "RtlQueryRegistryValues function (wdm.h)" for RTL_QUERY_REGISTRY_DIRECT and
- * RTL_QUERY_REGISTRY_TYPECHECK: a string goes into the UNICODE_STRING that EntryContext points at, a value of at most
+ * RTL_QUERY_REGISTRY_TYPECHECK, and hands a named value, or the default of an entry without one, to the QueryRoutine of
+ * an entry that is not DIRECT: a string goes into the UNICODE_STRING that EntryContext points at, a value of at most
  * four bytes is copied to EntryContext, and a longer one goes into a buffer whose size the first LONG at EntryContext
  * gives, negative for the data alone or positive for the data after its length and type. An entry whose value is not
  * stored fails with RTL_QUERY_REGISTRY_REQUIRED, and otherwise takes its default unless that is REG_NONE. The check
@@ -125,10 +126,26 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG RelativeTo, PCWSTR Path, PRTL_QUERY_
 
     for (; Table->QueryRoutine || Table->Name; Table++)
     {
-        if (!(Table->Flags & RTL_QUERY_REGISTRY_DIRECT))
+        if (!(Table->Flags & RTL_QUERY_REGISTRY_DIRECT) && (!Table->QueryRoutine || !Table->Name))
             continue;
         for (Value = HostRegistryValues; Value->Name && wcscmp(Table->Name, Value->Name); Value++)
             ;
+        if (!(Table->Flags & RTL_QUERY_REGISTRY_DIRECT))
+        {
+            if (Value->Name)
+                Status = Table->QueryRoutine((PWSTR)Table->Name, Value->Type, Value->Data, Value->Length, Context,
+                                             Table->EntryContext);
+            else if (Table->Flags & RTL_QUERY_REGISTRY_REQUIRED)
+                return STATUS_OBJECT_NAME_NOT_FOUND;
+            else if ((Table->DefaultType & 0xff) != REG_NONE)
+                Status = Table->QueryRoutine((PWSTR)Table->Name, Table->DefaultType & 0xff, Table->DefaultData,
+                                             Table->DefaultLength, Context, Table->EntryContext);
+            else
+                continue;
+            if (!NT_SUCCESS(Status))
+                return Status;
+            continue;
+        }
         if (!Value->Name)
         {
             if (Table->Flags & RTL_QUERY_REGISTRY_REQUIRED)

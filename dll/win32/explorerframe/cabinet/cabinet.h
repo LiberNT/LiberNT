@@ -116,8 +116,8 @@ public:
     void OnSelectionChanged();
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
-    void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
     BOOL DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    void ShowNavigationMenu(IShellItem *item);
     void NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void OnViewEvent(DISPID dispid);
 
@@ -131,6 +131,10 @@ public:
     void OnAddressCancel() override;
 
 private:
+    class NavigationPinDropTarget;
+
+    void RegisterNavigationPinDrop(HWND tree);
+    void RevokeNavigationPinDrop();
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT OnNotify(NMHDR *header);
@@ -185,6 +189,13 @@ private:
     void CreateNavigationPane();
     void LoadNavigationRoots();
     void ReloadNavigationRoots();
+    void ReloadNavigationPins();
+    BOOL AppendNavigationRoot(IShellItem *item, SHCONTF flags);
+    UINT QueryNavigationPins(IShellItem **pins, UINT limit);
+    void WatchPins();
+    UINT QueryNavigationDrives(IShellItem **drives, UINT limit);
+    void ReloadNavigationDrives(IShellItem *changed);
+    void WatchDrives();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -236,6 +247,10 @@ private:
                                                 DWORD_PTR data);
     void SizeToolbarButtons();
     void ApplyNavigationTitles();
+    BOOL NavigationDivider(UINT index) const { return index && (index == m_PinStart || index == m_LocationStart); }
+    BOOL DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    BOOL NavigationMouse(HWND tree, UINT msg, LPARAM lParam);
+    void SetNavigationHot(HWND tree, HTREEITEM item);
     int NavigationRoot(IShellItem *item);
     HICON NavigationIcon(int index, int image);
     void SetViewToggleSpacing();
@@ -277,7 +292,7 @@ private:
     HWND m_PreviewText;
     HWND m_PreviewImage;
     HWND m_PreviewLabel;
-    HIMAGELIST m_Images[8];
+    HIMAGELIST m_Images[9];
     HFONT m_Font;
     HFONT m_TitleFont;
     HFONT m_IconFont;
@@ -287,6 +302,7 @@ private:
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
+    NavigationPinDropTarget *m_NavigationPinDrop = NULL;
     IShellItem *m_NavigationRoots[40];
     UINT m_NavigationRootCount;
     HICON m_NavigationIcons[40];
@@ -302,9 +318,15 @@ private:
     } m_NavigationGlassText[48];
     UINT m_NavigationGlassTextCount;
     BOOL m_NavigationGlassPrinting;
+    UINT m_PinStart;
     UINT m_PinnedCount;
     UINT m_LocationStart;
+    UINT m_DriveOffset;
+    UINT m_DriveCount;
     BOOL m_QuickAccess;
+    BOOL m_NavigationSpec;
+    HTREEITEM m_NavigationHot;
+    IContextMenu3 *m_NavigationMenu;
     HWND m_FocusSave;
     RECT m_PanelRect;
     RECT m_ViewRect;
@@ -315,6 +337,7 @@ private:
     IPreviewHandler *m_PreviewHandler;
     HBITMAP m_PreviewBitmap;
     PIDLIST_ABSOLUTE m_PreviewPidl;
+    HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
     BOOL m_InHistoryNavigation;
@@ -322,6 +345,8 @@ private:
     ULONG m_NavigationDepth;
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
+    ULONG m_PinNotify;
+    ULONG m_DriveNotify;
     BOOL m_NavigationVisible;
     IExplorerBrowser *m_SearchBrowser;
     WCHAR m_SearchQuery[MAX_PATH];

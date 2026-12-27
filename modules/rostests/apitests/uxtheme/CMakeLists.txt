@@ -1,14 +1,18 @@
 
 list(APPEND SOURCE
+    BufferedPaintMirrored.c
+    BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
+    GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
@@ -24,8 +28,10 @@ list(APPEND SOURCE
     SystemStyleColors.c
     TabPageParts.c
     TextScaling.c
+    ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    IsThemeBackgroundPartiallyTransparent.c
     ThemeParts.c
     SetThemeAppProperties.c
     ThemeReload.c
@@ -33,6 +39,7 @@ list(APPEND SOURCE
     ThemeShellTransition.c
     ThemeSysSize.c
     ../include/msgtrace.c
+    WindowDcPixels.c
     testlist.c)
 
 add_executable(uxtheme_apitest ${SOURCE})

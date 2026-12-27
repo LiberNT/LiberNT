@@ -117,7 +117,7 @@ static void mark_cert_imported( HKEY import_key, const CERT_CONTEXT *cert )
     RegSetValueExW( import_key, hash_str, 0, REG_DWORD, (BYTE *)&value, sizeof(value) );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Root program properties ride along with an AuthRoot certificate's blob. */
 static void apply_authroot_properties( const CERT_CONTEXT *cert )
 {
@@ -647,6 +647,10 @@ static const BYTE rootcertauthority2011[] = {
 0xad,0x95,0x54,0xec,0x65,0x22,0x10,0x49,0x17,0xb8,0xc0,0x1e,0xc7,0x0f,0xac,0x54,
 0x47 };
 
+#ifdef __LIBERNT__
+#include <syscatalog_root.h>
+#endif
+
 static const struct CONST_BLOB {
     const BYTE *pb;
     DWORD       cb;
@@ -656,6 +660,9 @@ static const struct CONST_BLOB {
     { rootcertauthority, sizeof(rootcertauthority) },
     { rootcertauthority2010, sizeof(rootcertauthority2010) },
     { rootcertauthority2011, sizeof(rootcertauthority2011) },
+#ifdef __LIBERNT__
+    { system_files_root, sizeof(system_files_root) },
+#endif
 };
 
 static void add_ms_root_certs(HKEY key, HCERTSTORE cached)
@@ -764,7 +771,7 @@ static void sync_trusted_roots_from_known_locations( HKEY key, HCERTSTORE cached
         }
 
         CertAddEncodedCertificateToStore( cached, X509_ASN_ENCODING, params.buffer, needed, CERT_STORE_ADD_ALWAYS, &cert );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apply_authroot_properties( cert );
 #endif
         is_new = 1;
@@ -810,7 +817,7 @@ void CRYPT_ImportSystemRootCertsToReg(void)
     HCERTSTORE cached = NULL;
     HKEY key = NULL;
     LONG rc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE mutex;
     DWORD wait;
 #else
@@ -822,7 +829,7 @@ void CRYPT_ImportSystemRootCertsToReg(void)
     if (root_certs_imported)
         return;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     mutex = CreateMutexW(NULL, FALSE, L"crypt32_root_mutex");
     if (!mutex)
     {
@@ -872,7 +879,7 @@ done:
     RegCloseKey(key);
     CertCloseStore(cached, 0);
     root_certs_imported = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ReleaseMutex(mutex);
     CloseHandle(mutex);
 #else

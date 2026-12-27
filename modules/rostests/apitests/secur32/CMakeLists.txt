@@ -1,12 +1,14 @@
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
 
 list(APPEND SOURCE
+    AppDllNames.c
     LocalGroupsBounds.c
     LogonAliasGroups.c
     LogonFailure.c
     LogonLocalGroups.c
     LogonRights.c
     LogonTypes.c
+    LsaConnection.c
     Negotiate.c
     S4ULogon.c
     SchannelAlgs.c

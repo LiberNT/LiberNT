@@ -570,6 +570,28 @@ PkgqViewAddItem(
 }
 
 VOID
+PkgqViewSetTitle(
+    _In_ HWND View,
+    _In_ int Item,
+    _In_ PCWSTR Title)
+{
+    PPKGQ_LIST List = PkgqListGet(View);
+    PWSTR Copy;
+    RECT Rect;
+
+    assert(Title != NULL);
+    if (!List || Item < 0 || Item >= List->Count)
+        return;
+    Copy = PkgqDuplicate(Title);
+    if (!Copy)
+        return;
+    HeapFree(GetProcessHeap(), 0, List->Rows[Item].Title);
+    List->Rows[Item].Title = Copy;
+    PkgqListRowRect(List, Item, &Rect);
+    InvalidateRect(View, &Rect, FALSE);
+}
+
+VOID
 PkgqViewSetState(
     _In_ HWND View,
     _In_ int Item,

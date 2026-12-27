@@ -93,8 +93,8 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "新調色板", IDM_COLORSMODERNPALETTE
         MENUITEM "舊調色板", IDM_COLORSOLDPALETTE
-        MENUITEM "Grayscale palette", IDM_COLORSGRAYSCALE
-        MENUITEM "Monochrome palette", IDM_COLORSMONOCHROME
+        MENUITEM "灰階調色盤", IDM_COLORSGRAYSCALE
+        MENUITEM "單色調色盤", IDM_COLORSMONOCHROME
     END
     POPUP "說明(&H)"
     BEGIN
@@ -106,7 +106,7 @@ END
 
 ID_POPUPMENU MENU
 BEGIN
-    POPUP "Popup #0"
+    POPUP "快顯功能表 #0"
     BEGIN
         MENUITEM "剪下(&T)\tCtrl+X", IDM_EDITCUT
         MENUITEM "複製(&C)\tCtrl+C", IDM_EDITCOPY

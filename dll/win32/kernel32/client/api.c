@@ -8,6 +8,10 @@
 /* INCLUDES *******************************************************************/
 
 #include "k32_api.h"
+#include <ndk/cmfuncs.h>
+#ifndef REG_DWORD
+#define REG_DWORD 4
+#endif
 
 // This is defined only in ntifs.h
 #define REPARSE_DATA_BUFFER_HEADER_SIZE   FIELD_OFFSET(REPARSE_DATA_BUFFER, GenericReparseBuffer)
@@ -140,6 +144,58 @@ GetApplicationRestart(IN HANDLE hProcess,
 }
 
 
+static
+BOOLEAN
+BasepIsDeveloperModeEnabled(VOID)
+{
+    static const UNICODE_STRING PolicyKeyPath =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Policies\\Microsoft\\Windows\\Appx");
+    static const UNICODE_STRING UnlockKeyPath =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock");
+    static const UNICODE_STRING ValueName =
+        RTL_CONSTANT_STRING(L"AllowDevelopmentWithoutDevLicense");
+    const UNICODE_STRING *Paths[2] = { &PolicyKeyPath, &UnlockKeyPath };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Paths); Index++)
+    {
+        OBJECT_ATTRIBUTES ObjectAttributes;
+        HANDLE KeyHandle;
+        UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+        PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+        ULONG ResultLength;
+        NTSTATUS Status;
+
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   (PUNICODE_STRING)Paths[Index],
+                                   OBJ_CASE_INSENSITIVE,
+                                   NULL,
+                                   NULL);
+        Status = NtOpenKey(&KeyHandle, KEY_QUERY_VALUE, &ObjectAttributes);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        Status = NtQueryValueKey(KeyHandle,
+                                 (PUNICODE_STRING)&ValueName,
+                                 KeyValuePartialInformation,
+                                 Info,
+                                 sizeof(Buffer),
+                                 &ResultLength);
+        NtClose(KeyHandle);
+        if (NT_SUCCESS(Status) && Info->Type == REG_DWORD && Info->DataLength == sizeof(ULONG))
+        {
+            ULONG Value;
+            RtlCopyMemory(&Value, Info->Data, sizeof(Value));
+            if (Index == 0 && Value <= 1)
+                return Value == 1;
+            if (Index == 1)
+                return Value == 1;
+        }
+    }
+
+    return FALSE;
+}
+
 /*
  * @implemented
  */
@@ -166,7 +222,6 @@ CreateSymbolicLinkW(IN LPCWSTR lpSymlinkFileName,
     ULONG Privilege = SE_CREATE_SYMBOLIC_LINK_PRIVILEGE;
     PVOID PrivilegeState = NULL;
 
-    /* FIXME: SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE does not lift the privilege requirement in Developer Mode */
     if(!lpSymlinkFileName || !lpTargetFileName)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -176,8 +231,13 @@ CreateSymbolicLinkW(IN LPCWSTR lpSymlinkFileName,
     Status = RtlAcquirePrivilege(&Privilege, 1, 0, &PrivilegeState);
     if (!NT_SUCCESS(Status))
     {
-        BaseSetLastNTError(Status);
-        return FALSE;
+        if (!(dwFlags & SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) ||
+            !BasepIsDeveloperModeEnabled())
+        {
+            BaseSetLastNTError(Status);
+            return FALSE;
+        }
+        PrivilegeState = NULL;
     }
 
     if(dwFlags & SYMBOLIC_LINK_FLAG_DIRECTORY)
@@ -329,7 +389,8 @@ Cleanup:
     if(hSymlink)
         NtClose(hSymlink);
 
-    RtlReleasePrivilege(PrivilegeState);
+    if (PrivilegeState)
+        RtlReleasePrivilege(PrivilegeState);
     RtlFreeUnicodeString(&SymlinkFileName);
     if (bAllocatedTarget)
     {

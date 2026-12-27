@@ -112,6 +112,8 @@ private:
     HRESULT SetAdvertiseInfo(LPCWSTR str);
     HRESULT WriteAdvertiseInfo(LPCWSTR string, DWORD dwSig);
     HRESULT SetTargetFromPIDLOrPath(LPCITEMIDLIST pidl, LPCWSTR pszFile);
+    BOOL GetTargetPath(PWSTR Path);
+    HRESULT ResolveTarget(PWSTR Path);
 
     HRESULT EnsurePropertyStore();
     HRESULT DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb = NULL);

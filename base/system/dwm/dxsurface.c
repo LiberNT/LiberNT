@@ -270,6 +270,37 @@ DwmDxRetireRemovedDevice(ULONG DeviceIndex)
     DwmDxCloseDevice(&g_Devices[DeviceIndex]);
 }
 
+BOOL
+DwmDxGetShareAdapter(ULONG GlobalShare, LUID *AdapterLuid)
+{
+    DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID QueryLuid;
+    NTSTATUS Status;
+
+    if (!g_GetSharedResourceAdapterLuidResolved)
+    {
+        HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
+
+        if (Gdi32 != NULL)
+        {
+            g_GetSharedResourceAdapterLuid =
+                (PFN_DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID)
+                    GetProcAddress(Gdi32,
+                                   "D3DKMTGetSharedResourceAdapterLuid");
+        }
+        g_GetSharedResourceAdapterLuidResolved = TRUE;
+    }
+    if (g_GetSharedResourceAdapterLuid == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&QueryLuid, sizeof(QueryLuid));
+    QueryLuid.hGlobalShare = GlobalShare;
+    Status = g_GetSharedResourceAdapterLuid(&QueryLuid);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    *AdapterLuid = QueryLuid.AdapterLuid;
+    return TRUE;
+}
+
 static BOOL
 DwmDxOpenView(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
 {
@@ -287,32 +318,9 @@ DwmDxOpenView(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
     {
         AdapterLuid = *Source->AdapterLuid;
     }
-    else
+    else if (!DwmDxGetShareAdapter(Source->GlobalShare, &AdapterLuid))
     {
-        DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID QueryLuid;
-
-        if (!g_GetSharedResourceAdapterLuidResolved)
-        {
-            HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
-
-            if (Gdi32 != NULL)
-            {
-                g_GetSharedResourceAdapterLuid =
-                    (PFN_DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID)
-                        GetProcAddress(Gdi32,
-                                       "D3DKMTGetSharedResourceAdapterLuid");
-            }
-            g_GetSharedResourceAdapterLuidResolved = TRUE;
-        }
-        if (g_GetSharedResourceAdapterLuid == NULL)
-            return FALSE;
-
-        RtlZeroMemory(&QueryLuid, sizeof(QueryLuid));
-        QueryLuid.hGlobalShare = Source->GlobalShare;
-        Status = g_GetSharedResourceAdapterLuid(&QueryLuid);
-        if (!NT_SUCCESS(Status))
-            return FALSE;
-        AdapterLuid = QueryLuid.AdapterLuid;
+        return FALSE;
     }
 
     Status = DwmDxGetDevice(&AdapterLuid, &DeviceIndex);
@@ -472,7 +480,7 @@ DwmDxMapRedirection(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
     if (Source->UpdateId != View->LastUpdateId)
     {
         if (!NT_SUCCESS(DwmDxInvalidateView(View)))
-            return View->LastUpdateId != 0 ? View->Mapped : NULL;
+            return NULL;
         View->LastUpdateId = Source->UpdateId;
     }
     return View->Mapped;
@@ -555,7 +563,7 @@ DwmDxGetSnapshot(const DWM_DX_SOURCE *Source)
             return NULL;
         }
         if (!NT_SUCCESS(Status) || Lock.pData == NULL)
-            return View->LastUpdateId != 0 ? View->Snapshot : NULL;
+            return NULL;
 
         if (!g_InvalidateCacheResolved)
         {
@@ -590,7 +598,7 @@ DwmDxGetSnapshot(const DWM_DX_SOURCE *Source)
         (void)D3DKMTUnlock(&Unlock);
     }
 
-    return View->LastUpdateId != 0 ? View->Snapshot : NULL;
+    return View->LastUpdateId == Source->UpdateId ? View->Snapshot : NULL;
 }
 
 const BYTE *

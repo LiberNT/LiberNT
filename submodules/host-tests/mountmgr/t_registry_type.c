@@ -9,6 +9,8 @@
 #include <hostrt.h>
 #include <hostregistry.h>
 
+PWSTR OfflinePath = L"\\Registry\\Machine\\System\\MountedDevices\\Offline";
+
 int main(void)
 {
     static WCHAR VolumeBuffer[] = L"\\??\\Volume{00000000-0000-0000-0000-000000000001}";

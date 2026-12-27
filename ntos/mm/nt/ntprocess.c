@@ -32,11 +32,11 @@ static PVOID MiStackCache[2][MI_STACK_CACHE_DEPTH];
 static ULONG MiStackCacheCount[2];
 static KSPIN_LOCK MiStackCacheLock;
 
+static
 PVOID
-NTAPI
-MmCreateKernelStack(
+MiAllocateKernelStack(
     _In_ BOOLEAN GuiStack,
-    _In_ UCHAR Node)
+    _In_ BOOLEAN Wait)
 {
     ULONG Reserve = (ULONG)((GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     ULONG Commit = (ULONG)((GuiStack ? KERNEL_LARGE_STACK_COMMIT : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
@@ -46,8 +46,6 @@ MmCreateKernelStack(
     NTSTATUS Status;
     KIRQL OldIrql;
     ULONG64 Top;
-
-    UNREFERENCED_PARAMETER(Node);
 
     KeAcquireSpinLock(&MiStackCacheLock, &OldIrql);
     if (MiStackCacheCount[Index] != 0)
@@ -62,9 +60,31 @@ MmCreateKernelStack(
     do
     {
         Status = MiCreateKernelStack(&MiSystem, Reserve, Commit, &Top);
-    } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
+    } while (Wait && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     return NT_SUCCESS(Status) ? (PVOID)(ULONG_PTR)Top : NULL;
+}
+
+PVOID
+NTAPI
+MmCreateKernelStack(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node)
+{
+    UNREFERENCED_PARAMETER(Node);
+
+    return MiAllocateKernelStack(GuiStack, TRUE);
+}
+
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node)
+{
+    UNREFERENCED_PARAMETER(Node);
+
+    return MiAllocateKernelStack(GuiStack, FALSE);
 }
 
 VOID
@@ -251,7 +271,8 @@ MiSelectBottomUpBase(
     ULONG64 Floor = Space->LowestVa;
     ULONG64 Slots = MI_NT_BOTTOM_UP_SLOTS;
     ULONG64 TopDownCeiling = 0;
-    ULONG64 HighEntropyLimit;
+    ULONG64 HighEntropyUnit;
+    BOOLEAN HighEntropy;
     ULONG Seed;
 
     if (!Control->Image || !(DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) ||
@@ -264,12 +285,13 @@ MiSelectBottomUpBase(
     if (Control->Image64 && Space->HighestVa > MI_NT_TOP_DOWN_GAP)
         TopDownCeiling = Space->HighestVa - MI_NT_TOP_DOWN_GAP;
 
-    HighEntropyLimit = min(MI_NT_HIGH_ENTROPY_LIMIT, (TopDownCeiling + 1) / 2);
-    if (Control->Image64 && (DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) &&
-        HighEntropyLimit > MI_NT_HIGH_ENTROPY_FLOOR)
+    HighEntropyUnit = min(MI_NT_HIGH_ENTROPY_UNIT, (TopDownCeiling + 1) / 6) & ~(ULONG64)(MI_ALLOCATION_GRANULARITY - 1);
+    HighEntropy = Control->Image64 && (DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) &&
+                  HighEntropyUnit > MI_NT_HIGH_ENTROPY_FLOOR;
+    if (HighEntropy)
     {
         Floor = MI_NT_HIGH_ENTROPY_FLOOR;
-        Slots = (HighEntropyLimit - MI_NT_HIGH_ENTROPY_FLOOR) / MI_ALLOCATION_GRANULARITY;
+        Slots = (HighEntropyUnit - MI_NT_HIGH_ENTROPY_FLOOR) / MI_ALLOCATION_GRANULARITY;
     }
 
     if (Floor < Space->LowestVa || Floor + Slots * MI_ALLOCATION_GRANULARITY > Space->HighestVa)
@@ -278,11 +300,20 @@ MiSelectBottomUpBase(
         return;
     }
 
-    if (Floor == MI_NT_HIGH_ENTROPY_FLOOR)
-        Process->MitigationFlagsValues.HighEntropyASLREnabled = 1;
-
     Seed = KeQueryPerformanceCounter(NULL).LowPart ^ (ULONG)KeQueryInterruptTime() ^ (ULONG)(ULONG_PTR)Process;
     Space->BottomUpVa = Floor + (RtlRandomEx(&Seed) % Slots) * MI_ALLOCATION_GRANULARITY;
+    if (HighEntropy)
+    {
+        Process->MitigationFlagsValues.HighEntropyASLREnabled = 1;
+        Space->StackVa = Space->BottomUpVa;
+        Space->BottomUpVa += HighEntropyUnit +
+                             (RtlRandomEx(&Seed) % (HighEntropyUnit / MI_ALLOCATION_GRANULARITY)) *
+                             MI_ALLOCATION_GRANULARITY;
+        ASSERT(Space->StackVa < HighEntropyUnit);
+        ASSERT(Space->BottomUpVa >= Space->StackVa + HighEntropyUnit);
+        ASSERT(Space->BottomUpVa < 3 * HighEntropyUnit);
+        ASSERT(Space->BottomUpVa < TopDownCeiling);
+    }
 
     if (TopDownCeiling != 0)
     {
@@ -444,6 +475,7 @@ MmInitializeProcessAddressSpace(
         }
         MiCleanAddressSpace(&Target->Space);
         Target->Space.BottomUpVa = Source->Space.BottomUpVa;
+        Target->Space.StackVa = Source->Space.StackVa;
         Target->Space.TopDownVa = Source->Space.TopDownVa;
         Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
@@ -578,6 +610,24 @@ MmDeleteProcessAddressSpace(
     Process->HasAddressSpace = FALSE;
 }
 
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress)
+{
+    PMI_ADDRESS_SPACE Space = MiSpaceOfProcess(Process);
+
+    if (Space->StackVa == 0)
+        return FALSE;
+
+    ASSERT(Space->StackVa < Space->BottomUpVa);
+    *LowestAddress = Space->StackVa;
+    *HighestAddress = Space->BottomUpVa - 1;
+    return TRUE;
+}
+
 static
 NTSTATUS
 MiCreatePebOrTeb(
@@ -588,8 +638,18 @@ MiCreatePebOrTeb(
 {
     ULONG64 Address = 0;
     ULONG64 RegionSize = ROUND_TO_PAGES(Size);
+    ULONG64 Lowest, Highest;
     ULONG Attempts = 0;
     NTSTATUS Status;
+
+    if (MmGetUserStackRange(Process, &Lowest, &Highest) && Highest <= HighestAddress)
+    {
+        Status = MiAllocateVirtualMemoryBounded(MiSpaceOfProcess(Process), &Address, &RegionSize,
+                                                MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE,
+                                                Lowest, Highest, 0, FALSE);
+        if (NT_SUCCESS(Status))
+            goto Done;
+    }
 
     do
     {
@@ -597,6 +657,7 @@ MiCreatePebOrTeb(
                                            MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE, HighestAddress);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
+Done:
     if (NT_SUCCESS(Status))
         MiSetVadNoChange(MiSpaceOfProcess(Process), Address, TRUE);
 
