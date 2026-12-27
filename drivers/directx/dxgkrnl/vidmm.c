@@ -2797,7 +2797,6 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     PDXGKVMM_ALLOCATION RollbackAllocations[1];
     DXGK_OPENALLOCATIONINFO OpenInfo;
     DXGKARG_OPENALLOCATION OpenArgs;
-    HANDLE OpenHandles[1];
     PVOID AllocationPrivateCopy = NULL;
     PVOID ResourcePrivateCopy = NULL;
     UINT ResourcePrivateSize = 0;
@@ -2806,7 +2805,6 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     BOOLEAN OpenSucceeded = FALSE;
     BOOLEAN Published = FALSE;
     NTSTATUS ActivationStatus;
-    NTSTATUS CloseStatus;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -2966,23 +2964,12 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     goto Cleanup;
 
 RollbackPublished:
+    ASSERT(!OpenSucceeded || OpenInfo.hDeviceSpecificAllocation == NULL);
     RollbackAllocations[0] = Binding;
-    OpenHandles[0] = OpenInfo.hDeviceSpecificAllocation;
-    ActivationStatus = DxgkpVidMmActivateUnpublishedDestroyBatch(RollbackBatch, RollbackAllocations, NULL, OpenHandles, OpenInfo.hDeviceSpecificAllocation != NULL ? OpenBindingGroup : NULL, Status, TRUE, OpenSucceeded && OpenInfo.hDeviceSpecificAllocation == NULL);
+    ActivationStatus = DxgkpVidMmActivateUnpublishedDestroyBatch(RollbackBatch, RollbackAllocations, NULL, NULL, NULL, Status, TRUE, OpenSucceeded);
     ASSERT(NT_SUCCESS(ActivationStatus));
     if (NT_SUCCESS(ActivationStatus))
     {
-        if (OpenInfo.hDeviceSpecificAllocation != NULL)
-        {
-            CloseStatus = DxgkpVidMmCloseReadyBindingGroup(Adapter, OpenBindingGroup);
-            if (NT_SUCCESS(CloseStatus))
-                DxgkpVidMmTryCommitDestroyBatch(RollbackBatch);
-            else
-            {
-                RollbackBatch->AwaitingStopBoundary = TRUE;
-                DxgkpVidMmQuarantineDestroyBatch(RollbackBatch);
-            }
-        }
         DxgkpVidMmFreeDestroyBatch(RollbackBatch);
         RollbackBatch = NULL;
         DxgkpVidMmDereferenceOpenBindingGroup(OpenBindingGroup);
@@ -4038,15 +4025,16 @@ Cleanup:
         RtlZeroMemory(Resource->OpenBindingScratch, (SIZE_T)AllocationCount * sizeof(*Resource->OpenBindingScratch));
         for (Index = 0; Index < AllocationCount; ++Index)
         {
-            Resource->OpenBindingScratch[Index] = OpenInfo[Index].hDeviceSpecificAllocation;
+            Resource->OpenBindingScratch[Index] = OpenSucceeded ? OpenInfo[Index].hDeviceSpecificAllocation : NULL;
             if (Resource->OpenBindingScratch[Index] != NULL)
                 CloseCount++;
         }
-        if (CloseCount != 0 || OpenSucceeded)
+        if (OpenSucceeded)
         {
             NTSTATUS CloseStatus;
-            BOOLEAN AwaitStopBoundary = OpenSucceeded && CloseCount == 0;
+            BOOLEAN AwaitStopBoundary = CloseCount == 0;
 
+            ASSERT(OpenBindingGroup != NULL);
             InterlockedExchange(&RollbackBatch->CompletionWaiter, AwaitStopBoundary ? 0 : 1);
             CloseStatus = DxgkpVidMmActivateUnpublishedDestroyBatch(RollbackBatch, Resource->OpenAllocations, Resource, Resource->OpenBindingScratch, CloseCount != 0 ? OpenBindingGroup : NULL, Status, TRUE, AwaitStopBoundary);
             ASSERT(NT_SUCCESS(CloseStatus));
@@ -4105,7 +4093,7 @@ Cleanup:
             }
         }
     }
-    if (!CleanupTransferred && Resource != NULL && OpenInfo != NULL)
+    if (!CleanupTransferred && OpenSucceeded && Resource != NULL && OpenInfo != NULL)
     {
         CloseCount = 0;
         for (Index = 0; Index < AllocationCount; ++Index)
@@ -9867,12 +9855,13 @@ DxgkpVidMmOpenCreatorAllocations(
     goto Cleanup;
 
 RollbackOpen:
-    for (Index = 0; Index < AllocationCount; ++Index)
+    for (Index = 0; OpenSucceeded && Index < AllocationCount; ++Index)
     {
         CloseHandles[Index] = OpenInfo[Index].hDeviceSpecificAllocation;
         if (OpenInfo[Index].hDeviceSpecificAllocation != NULL)
             CloseCount++;
     }
+    ASSERT(OpenSucceeded || CloseCount == 0);
     {
         PDXGKVMM_RESOURCE RollbackResource = Allocations[0]->Resource;
         NTSTATUS CloseStatus;
