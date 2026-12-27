@@ -271,9 +271,10 @@ static HRESULT WINAPI dinput7_RunControlPanel( IDirectInput7W *iface, HWND owner
 
 static HRESULT WINAPI dinput7_FindDevice( IDirectInput7W *iface, const GUID *guid, const WCHAR *name, GUID *instance_guid )
 {
-    FIXME( "iface %p, guid %s, name %s, instance_guid %s stub!\n", iface, debugstr_guid( guid ),
-           debugstr_w(name), debugstr_guid( instance_guid ) );
-    return DI_OK;
+    if (!name) return DIERR_INVALIDPARAM;
+    if (!guid || !instance_guid) return E_POINTER;
+
+    return hid_joystick_find_device( guid, name, instance_guid );
 }
 
 static HRESULT WINAPI dinput7_CreateDeviceEx( IDirectInput7W *iface, const GUID *guid,
@@ -709,15 +710,23 @@ static HRESULT WINAPI joy_config_DeleteType( IDirectInputJoyConfig8 *iface, cons
 struct find_device_from_index_params
 {
     UINT index;
-    DIDEVICEINSTANCEW instance;
+    BOOL found;
+    GUID guid;
 };
 
 static BOOL CALLBACK find_device_from_index( const DIDEVICEINSTANCEW *instance, void *context )
 {
     struct find_device_from_index_params *params = context;
-    params->instance = *instance;
-    if (!params->index--) return DIENUM_STOP;
-    return DIENUM_CONTINUE;
+
+    if (params->index)
+    {
+        --params->index;
+        return DIENUM_CONTINUE;
+    }
+
+    params->guid = instance->guidInstance;
+    params->found = TRUE;
+    return DIENUM_STOP;
 }
 
 static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT id, DIJOYCONFIG *info, DWORD flags )
@@ -725,6 +734,12 @@ static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT 
     struct dinput *impl = impl_from_IDirectInputJoyConfig8( iface );
     struct find_device_from_index_params params = {.index = id};
     HRESULT hr;
+
+    if (!info) return E_POINTER;
+    if (info->dwSize != sizeof(*info) && info->dwSize != sizeof(DIJOYCONFIG_DX5)) return DIERR_INVALIDPARAM;
+    if (flags & ~(DIJC_GUIDINSTANCE | DIJC_REGHWCONFIGTYPE | DIJC_GAIN | DIJC_CALLOUT | DIJC_WDMGAMEPORT))
+        return DIERR_INVALIDPARAM;
+    if ((flags & DIJC_WDMGAMEPORT) && info->dwSize == sizeof(DIJOYCONFIG_DX5)) return DIERR_INVALIDPARAM;
 
     FIXME( "iface %p, id %u, info %p, flags %#lx stub!\n", iface, id, info, flags );
 
@@ -738,8 +753,8 @@ static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT 
     hr = IDirectInput8_EnumDevices( &impl->IDirectInput8W_iface, DI8DEVCLASS_GAMECTRL,
                                     find_device_from_index, &params, 0 );
     if (FAILED(hr)) return hr;
-    if (params.index != ~0) return DIERR_NOMOREITEMS;
-    if (flags & DIJC_GUIDINSTANCE) info->guidInstance = params.instance.guidInstance;
+    if (!params.found) return DIERR_NOMOREITEMS;
+    if (flags & DIJC_GUIDINSTANCE) info->guidInstance = params.guid;
     return DI_OK;
 }
 
