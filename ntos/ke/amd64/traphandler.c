@@ -8,8 +8,11 @@
 #include <ntoskrnl.h>
 #include <libernt/smpdbg.h>
 
-#define MAX_SYSCALL_PARAMS 16
+#define MAX_SYSCALL_PARAMS (MAX_SYSCALL_PARAM_SIZE / sizeof(ULONG64))
 #define KI_REGISTER_PARAMS 4
+
+/* The parameters lie below a trap frame that has to stay on a 16-byte boundary */
+C_ASSERT(MAX_SYSCALL_PARAM_SIZE % 16 == 0);
 
 VOID
 KiRetireDpcListInDpcStack(
