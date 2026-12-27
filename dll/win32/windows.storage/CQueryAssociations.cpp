@@ -101,7 +101,21 @@ CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeN
 
 CQueryAssociations::~CQueryAssociations()
 {
+#ifdef __LIBERNT__
+    CloseKeys();
+#endif
 }
+
+#ifdef __LIBERNT__
+void CQueryAssociations::CloseKeys()
+{
+    if (hkeySource)
+        RegCloseKey(hkeySource);
+    if (hkeyProgID && hkeyProgID != hkeySource)
+        RegCloseKey(hkeyProgID);
+    hkeySource = hkeyProgID = NULL;
+}
+#endif
 
 /**************************************************************************
  *  IQueryAssociations_Init
@@ -140,10 +154,14 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
         FIXME("unsupported flags: %x\n", cfFlags);
     }
 
+#ifdef __LIBERNT__
+    CloseKeys();
+#else
     RegCloseKey(this->hkeySource);
     if (this->hkeyProgID != this->hkeySource)
         RegCloseKey(this->hkeyProgID);
     this->hkeySource = this->hkeyProgID = NULL;
+#endif
     this->bByExeName = FALSE;
     this->bUserChoice = FALSE;
     if (pszAssoc != NULL)
