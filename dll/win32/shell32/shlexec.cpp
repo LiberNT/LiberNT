@@ -2007,6 +2007,11 @@ static LONG ShellExecute_FromContextMenuHandlers( LPSHELLEXECUTEINFOW sei )
                     r = ERROR_CANCELLED;
                     break;
                 }
+                if (hr == E_ACCESSDENIED && IsEqualGUID(guid, CLSID_ShellLink))
+                {
+                    r = ERROR_ACCESS_DENIED;
+                    break;
+                }
             }
         }
         RegCloseKey(hkeycm);
@@ -2371,18 +2376,21 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
         return FALSE;
     }
 
-    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH];
+    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH], expanded[MAX_PATH];
     INT show = SW_SHOWNORMAL;
-    if (FAILED(link->GetPath(target, _countof(target), NULL, SLGP_RAWPATH)) || !target[0])
+    if (FAILED(link->GetPath(target, _countof(target), NULL, 0)) || !target[0])
         return FALSE;
     if (FAILED(link->GetArguments(args, _countof(args))))
         args[0] = UNICODE_NULL;
     if (FAILED(link->GetWorkingDirectory(dir, _countof(dir))))
         dir[0] = UNICODE_NULL;
+    DWORD length = ExpandEnvironmentStringsW(dir, expanded, _countof(expanded));
+    if (length && length <= _countof(expanded))
+        StringCchCopyW(dir, _countof(dir), expanded);
     link->GetShowCmd(&show);
 
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_DOENVSUBST |
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS |
                 (psei->fMask & (SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI));
     sei.hwnd = psei->hwnd;
     sei.lpFile = target;
@@ -2614,6 +2622,12 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             return TRUE;
         }
         UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
+        if (err == ERROR_CANCELLED)
+        {
+            sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+            SetLastError(ERROR_CANCELLED);
+            return FALSE;
+        }
         SetLastError(err ? err : ERROR_ACCESS_DENIED);
         return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
     }
@@ -2638,6 +2652,11 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
         SetLastError(ERROR_CANCELLED);
         return FALSE;
+    }
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return ExecuteFailed(SE_ERR_ACCESSDENIED, *sei, NULL, FALSE) > 32;
     }
 
     if (sei_tmp.fMask & SEE_MASK_CLASSALL)

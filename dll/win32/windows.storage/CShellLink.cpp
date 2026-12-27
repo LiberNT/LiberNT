@@ -1498,16 +1498,39 @@ shelllink_get_msi_component_path(LPWSTR component)
     return path;
 }
 
-static BOOL IsTargetMissing(PCWSTR Path)
+static HRESULT CheckTarget(PWSTR Path)
 {
-    WCHAR Expanded[MAX_PATH];
-    DWORD Length = ExpandEnvironmentStringsW(Path, Expanded, _countof(Expanded));
+    DWORD Attributes, Error;
+    UINT OldMode;
 
-    if (!Length || Length > _countof(Expanded))
-        return FALSE;
-    if (PathGetDriveNumberW(Expanded) < 0 && !PathIsUNCW(Expanded))
-        return FALSE;
-    return !PathFileExistsW(Expanded) && !PathIsUNCServerW(Expanded) && !PathIsUNCServerShareW(Expanded);
+    if ((PathGetDriveNumberW(Path) < 0 && !PathIsUNCW(Path)) || PathIsUNCServerW(Path) || PathIsUNCServerShareW(Path))
+        return S_OK;
+
+    OldMode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    Attributes = GetFileAttributesW(Path);
+    Error = GetLastError();
+    SetErrorMode(OldMode);
+    if (Attributes != INVALID_FILE_ATTRIBUTES)
+        return S_OK;
+
+    switch (Error)
+    {
+        case ERROR_FILE_NOT_FOUND:
+            return !*PathFindExtensionW(Path) && PathFileExistsDefExtW(Path, WHICH_DEFAULT) ? S_OK : S_FALSE;
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_DRIVE:
+        case ERROR_INVALID_NAME:
+        case ERROR_BAD_PATHNAME:
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_NET_NAME:
+        case ERROR_NETWORK_UNREACHABLE:
+        case ERROR_HOST_UNREACHABLE:
+            return S_FALSE;
+        case ERROR_ACCESS_DENIED:
+            return PathIsUNCW(Path) ? S_OK : E_ACCESSDENIED;
+        default:
+            return S_OK;
+    }
 }
 
 static void ShowMissingTarget(HWND hwnd, PCWSTR Path)
@@ -1522,6 +1545,65 @@ static void ShowMissingTarget(HWND hwnd, PCWSTR Path)
     }
     Text.Format(L"%s\n\n%s", Path, Message);
     MessageBoxW(hwnd, Text, NULL, MB_OK | MB_ICONERROR);
+}
+
+BOOL CShellLink::GetTargetPath(PWSTR Path)
+{
+    LPEXP_SZ_LINK Block = NULL;
+    DWORD Length;
+
+    if (m_Header.dwFlags & SLDF_HAS_EXP_SZ)
+        Block = (LPEXP_SZ_LINK)SHFindDataBlock(m_pDBList, EXP_SZ_LINK_SIG);
+    if (Block && Block->cbSize == sizeof(*Block))
+    {
+        WCHAR Raw[_countof(Block->szwTarget)];
+
+        StringCchCopyNW(Raw, _countof(Raw), Block->szwTarget, _countof(Block->szwTarget) - 1);
+        Length = ExpandEnvironmentStringsW(Raw, Path, MAX_PATH);
+        if (Length > 1 && Length <= MAX_PATH)
+            return TRUE;
+    }
+    if (m_pPidl)
+        return SHGetPathFromIDListW(m_pPidl, Path) && *Path;
+    return m_sPath && *m_sPath && SUCCEEDED(StringCchCopyW(Path, MAX_PATH, m_sPath));
+}
+
+HRESULT CShellLink::ResolveTarget(PWSTR Path)
+{
+    WCHAR Current[MAX_PATH], Other[MAX_PATH];
+    LPWSTR Relative = NULL;
+    BOOL Found;
+    HRESULT hr;
+
+    if (!GetTargetPath(Path))
+        return S_OK;
+
+    hr = CheckTarget(Path);
+    /* TODO: search for the moved target and offer to delete the shortcut */
+    if (hr == S_FALSE)
+    {
+        Found = m_sPath && (m_Header.dwFlags & SLDF_HAS_LINK_INFO) && SUCCEEDED(StringCchCopyW(Other, _countof(Other), m_sPath)) &&
+                !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
+        if (!Found && m_sPathRel && m_sLinkPath)
+        {
+            ShellLink_UpdatePath(m_sPathRel, m_sLinkPath, NULL, &Relative);
+            Found = Relative && SUCCEEDED(StringCchCopyW(Other, _countof(Other), Relative)) &&
+                    !PathIsRelativeW(Other) && CheckTarget(Other) == S_OK;
+            HeapFree(GetProcessHeap(), 0, Relative);
+        }
+        if (!Found)
+            return S_FALSE;
+        StringCchCopyW(Path, MAX_PATH, Other);
+        m_Header.dwFlags &= ~SLDF_HAS_EXP_SZ;
+        RemoveDataBlock(EXP_SZ_LINK_SIG);
+        return SetTargetFromPIDLOrPath(NULL, Path);
+    }
+    if (hr == S_OK && (m_Header.dwFlags & SLDF_HAS_EXP_SZ) && !PathIsRelativeW(Path) &&
+        (!m_pPidl || !SHGetPathFromIDListW(m_pPidl, Current) || lstrcmpiW(Current, Path)))
+    {
+        return SetTargetFromPIDLOrPath(NULL, Path);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
@@ -1589,14 +1671,13 @@ HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
         m_bDirty = TRUE;
     }
 
-    /* TODO: search for the moved target and offer to delete the shortcut */
-    if (hr == S_OK && m_sPath && IsTargetMissing(m_sPath))
-    {
-        if (!(fFlags & SLR_NO_UI))
-            ShowMissingTarget(hwnd, m_sPath);
-        return S_FALSE;
-    }
+    if (hr != S_OK || (m_Header.dwFlags & SLDF_HAS_DARWINID))
+        return hr;
 
+    WCHAR Target[MAX_PATH];
+    hr = ResolveTarget(Target);
+    if (hr == S_FALSE && !(fFlags & SLR_NO_UI))
+        ShowMissingTarget(hwnd, Target);
     return hr;
 }
 
@@ -2721,7 +2802,8 @@ HRESULT STDMETHODCALLTYPE CShellLink::QueryContextMenu(HMENU hMenu, UINT indexMe
         id = IDCMD_OPENFILELOCATION + 1;
     }
 
-    if (idCmdLast - idCmdFirst >= IDCMD_RUNAS && m_sPath && !lstrcmpiW(PathFindExtensionW(m_sPath), L".exe"))
+    WCHAR Target[MAX_PATH];
+    if (idCmdLast - idCmdFirst >= IDCMD_RUNAS && GetTargetPath(Target) && !lstrcmpiW(PathFindExtensionW(Target), L".exe"))
     {
         CStringW strRunAs(MAKEINTRESOURCEW(IDS_RUNAS_VERB));
         mii.dwTypeData = strRunAs.GetBuffer();
@@ -2782,7 +2864,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
     // NOTE: We might need an extended version of Resolve that provides us with paths...
     BOOL bStarts = idCmd != IDCMD_OPENFILELOCATION;
     HRESULT hr = Resolve(lpici->hwnd, (!bStarts || (lpici->fMask & CMIC_MASK_FLAG_NO_UI)) ? SLR_NO_UI : 0);
-    if (FAILED(hr))
+    if (FAILED(hr) && (bStarts || hr != E_ACCESSDENIED))
     {
         TRACE("failed to resolve component error 0x%08x\n", hr);
         return hr;
