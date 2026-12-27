@@ -1323,6 +1323,18 @@ static BOOL script_is_numeric(enum usp10_script script)
     return scriptInformation[script].props.fNumeric;
 }
 
+#ifdef __LIBERNT__
+/* The next character that is not a tab, a line break or the like: -1 or count when there is none */
+static int skip_control_characters(const WCHAR *text, const enum usp10_script *scripts, int index, int count, int step)
+{
+    do
+        index += step;
+    while (index >= 0 && index < count && scripts[index] == Script_Control && text[index] < 0xa0);
+    return index;
+}
+
+#endif
+
 static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 int cMaxItems, const SCRIPT_CONTROL *psControl,
                 const SCRIPT_STATE *psState, SCRIPT_ITEM *pItems,
@@ -1389,6 +1401,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             (pwcInChars[i] >= 0x2066 && pwcInChars[i] <= 0x2069)))
 
             forceLevels = TRUE;
+#ifdef __LIBERNT__
+        /* Windows 11: so does a control character */
+        if (scripts[i] == Script_Control)
+            forceLevels = TRUE;
+#endif
 
         /* Diacritical marks merge with other scripts */
         if (scripts[i] == Script_Diacritical)
@@ -1511,6 +1528,32 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
 
             /* Math punctuation bordered on both sides by numbers can be
                merged into the number */
+#ifdef __LIBERNT__
+            /* Windows 11: also when control characters are in between */
+            for (i = 0; i < cInChars; i++)
+            {
+                int first, last, end = i + 1;
+
+                if (scripts[i] == Script_Control || !wcschr(L"#$%+,-./:\x2212\x2044\x00a0", pwcInChars[i]))
+                    continue;
+                first = skip_control_characters(pwcInChars, scripts, i, cInChars, -1);
+                if (first < 0 || !script_is_numeric(scripts[first]))
+                    continue;
+                if (wcschr(L"#$%+-/\x2212\x2044", pwcInChars[i]))
+                    while (end < cInChars && pwcInChars[end] == pwcInChars[i])
+                        end++;
+                last = skip_control_characters(pwcInChars, scripts, end - 1, cInChars, 1);
+                if (last == cInChars || !script_is_numeric(scripts[last]))
+                    continue;
+                for (; i < end; i++)
+                {
+                    scripts[i] = scripts[last];
+                    levels[i] = levels[first];
+                    strength[i] = strength[first];
+                }
+                i = last;
+            }
+#else
             for (i = 0; i < cInChars; i++)
             {
                 if (i > 0 && i < cInChars-1 &&
@@ -1543,6 +1586,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     }
                 }
             }
+#endif
 
             for (i = 0; i < cInChars; i++)
             {
