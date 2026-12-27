@@ -420,7 +420,7 @@ static Image *FromDib(const BITMAPINFOHEADER *header, SIZE_T size)
     bool alpha;
 
     if (size < sizeof(*header) || header->biSize < sizeof(*header) || header->biSize > size ||
-        header->biWidth <= 0 || header->biHeight == MINLONG || header->biHeight == 0 ||
+        header->biWidth <= 0 || header->biHeight == (LONG)MINLONG || header->biHeight == 0 ||
         (header->biBitCount != 1 && header->biBitCount != 4 && header->biBitCount != 8 &&
          header->biBitCount != 16 && header->biBitCount != 24 && header->biBitCount != 32) ||
         header->biClrUsed > 256)

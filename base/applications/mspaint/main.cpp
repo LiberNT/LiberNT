@@ -981,7 +981,7 @@ void Shell::ChooseTextFont()
     if (choose.rgbColors != RGB(RedOf(settings.Colors[0]), GreenOf(settings.Colors[0]), BlueOf(settings.Colors[0])))
         m_Studio->SetColor(0, MakePixel(255, GetRValue(choose.rgbColors), GetGValue(choose.rgbColors),
                                         GetBValue(choose.rgbColors)));
-    m_Studio->SetFont(font.lfFaceName, (float)abs(font.lfHeight), font.lfWeight, font.lfItalic != 0,
+    m_Studio->SetFont(font.lfFaceName, (float)abs((int)font.lfHeight), font.lfWeight, font.lfItalic != 0,
                       font.lfUnderline != 0);
 }
 
