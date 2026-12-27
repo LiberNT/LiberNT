@@ -2365,10 +2365,10 @@ PdoMergePlatformWake(
 
     DeviceCapabilities->SystemWake = (SYSTEM_POWER_STATE)Information.SystemWake;
     DeviceCapabilities->DeviceWake = DeviceWake;
-    DeviceCapabilities->WakeFromD0 = TRUE;
-    DeviceCapabilities->WakeFromD1 = DeviceCapabilities->DeviceD1 && DeviceWake >= PowerDeviceD1;
-    DeviceCapabilities->WakeFromD2 = DeviceCapabilities->DeviceD2 && DeviceWake >= PowerDeviceD2;
-    DeviceCapabilities->WakeFromD3 = DeviceWake >= PowerDeviceD3;
+    DeviceCapabilities->WakeFromD0 = DeviceWake == PowerDeviceD0;
+    DeviceCapabilities->WakeFromD1 = DeviceWake == PowerDeviceD1;
+    DeviceCapabilities->WakeFromD2 = DeviceWake == PowerDeviceD2;
+    DeviceCapabilities->WakeFromD3 = DeviceWake == PowerDeviceD3;
     DeviceExtension->SystemWake = DeviceCapabilities->SystemWake;
 }
 
