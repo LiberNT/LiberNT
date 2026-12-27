@@ -480,6 +480,16 @@ IopFinishPortIrp(
 
     IopReturnRequestBuffers(Irp, Report);
 
+    /* The bytes belong to the process that issued the request, which is the current one here */
+    if (Report && !NT_ERROR(Irp->IoStatus.Status))
+    {
+        ASSERT(Process == PsGetCurrentProcess());
+        if (Irp->Flags & IRP_READ_OPERATION)
+            IopUpdateTransferCount(IopReadTransfer, (ULONG)Irp->IoStatus.Information);
+        else if (Irp->Flags & IRP_WRITE_OPERATION)
+            IopUpdateTransferCount(IopWriteTransfer, (ULONG)Irp->IoStatus.Information);
+    }
+
     FileObject->FinalStatus = Irp->IoStatus.Status;
 
     if (Report && Irp->UserIosb != NULL)

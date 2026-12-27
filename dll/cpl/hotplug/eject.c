@@ -56,6 +56,29 @@ FillConfirmDeviceList(
 }
 
 static
+DEVINST
+GetEjectTarget(
+    _In_ DEVINST DevInst)
+{
+    DEVINST Node = DevInst, Parent;
+    ULONG Capabilities, Size;
+
+    for (;;)
+    {
+        Capabilities = 0;
+        Size = sizeof(Capabilities);
+        if (CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_CAPABILITIES, NULL, &Capabilities, &Size, 0) == CR_SUCCESS &&
+            (Capabilities & CM_DEVCAP_REMOVABLE))
+        {
+            return Node;
+        }
+        if (CM_Get_Parent(&Parent, Node, 0) != CR_SUCCESS)
+            return DevInst;
+        Node = Parent;
+    }
+}
+
+static
 VOID
 SafeRemoveDevice(
     _In_ DEVINST DevInst,
@@ -64,7 +87,7 @@ SafeRemoveDevice(
     PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
     CONFIGRET cr;
 
-    cr = CM_Request_Device_EjectW(DevInst, &VetoType, NULL, 0, 0);
+    cr = CM_Request_Device_EjectW(GetEjectTarget(DevInst), &VetoType, NULL, 0, 0);
     if (cr != CR_SUCCESS && VetoType == PNP_VetoTypeUnknown)
     {
         LPCWSTR pszFormat = L"";

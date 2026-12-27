@@ -123,6 +123,7 @@
 944 stdcall RtlGetFunctionTableListHead() ChpeRtlGetFunctionTableListHead
 947 stdcall RtlGetLastNtStatus() ChpeRtlGetLastNtStatus
 948 stdcall RtlGetLastWin32Error() ChpeRtlGetLastWin32Error
+2065 stdcall -version=0x601+ RtlSetSearchPathMode(long) ChpeRtlSetSearchPathMode
 927 stdcall RtlGetCurrentProcessorNumber() ChpeRtlGetCurrentProcessorNumber
 928 stdcall -version=0x601+ RtlGetCurrentProcessorNumberEx(ptr) ChpeRtlGetCurrentProcessorNumberEx
 961 stdcall -version=0x600+ RtlGetProductInfo(long long long long ptr) ChpeRtlGetProductInfo
@@ -822,7 +823,7 @@
 646 stdcall RtlAddAuditAccessAceEx(ptr long long long ptr long long) ChpeAutoRtlAddAuditAccessAceEx
 647 stdcall RtlAddAuditAccessObjectAce(ptr long long long ptr ptr ptr long long) ChpeAutoRtlAddAuditAccessObjectAce
 648 stdcall  RtlAddCompoundAce(ptr long long long ptr ptr) ChpeStubRtlAddCompoundAce
-651 stdcall -version=0x600+ RtlAddMandatoryAce(ptr long long long long ptr) ChpeAutoRtlAddMandatoryAce
+651 stdcall -version=0x600+ RtlAddMandatoryAce(ptr long long ptr long long) ChpeAutoRtlAddMandatoryAce
 652 stdcall RtlAddRefActivationContext(ptr) ChpeAutoRtlAddRefActivationContext
 653 stdcall RtlAddRefMemoryStream(ptr) ChpeAutoRtlAddRefMemoryStream
 654 stdcall -version=0x600+ RtlAddSIDToBoundaryDescriptor(ptr ptr) ChpeAutoRtlAddSIDToBoundaryDescriptor

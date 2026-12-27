@@ -1,4 +1,3 @@
-
 # Hack to replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
 list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
@@ -11,26 +10,61 @@ endif()
 
 list(APPEND SOURCE
     _ismbchira_l.c
+    env_validation.c
     wcsncat_s.c
     wcsncpy_s.c
     wcsdup.c
     wcsrev.c
     C99Math.c
+    CxxFrameHandler4.c
     bessel.c
     memory_casecmp.c
     fenv_flags.c
     fenv_update.c
     fenv_rounding.c
     math_edge.c
+    fpflags.c
+    trig_x87.c
     startup_command_line.c
+    runtime_app_type.c
+    runtime_fmode.c
+    runtime_maxstdio.c
+    runtime_printf_count.c
+    runtime_new_handler.c
     startup_argv_config.c
     startup_environment.c
+    lowio_get_osfhandle.c
+    lowio_open_osfhandle.c
+    lowio_position.c
+    lowio_resize.c
+    lowio_open.c
+    lowio_locking.c
+    lowio_state.c
+    lowio_create.c
+    locking_modes.c
+    locking_regions.c
+    locking_validation.c
+    string_token.c
+    wstring_token.c
+    wstring_token_legacy.c
+    memory_memcpy.c
+    memory_memmove.c
+    memory_memmove_overlap.c
+    memory_swab.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
     math_norm.c
+    rand.c
+    mbstring_ncopy.c
+    mbstring_plainncopy.c
+    mbstring_ncat.c
+    math_nan.c
     memset.c
     runtime_fma3.c
+    thread_begin.c
+    thread_beginex.c
+    thread_beginex_suspend.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
@@ -75,16 +109,32 @@ list(APPEND SOURCE
     wstring_collate.c
     string_xfrm.c
     wstring_xfrm.c
+    mbstring_count.c
+    mbstring_plaincount.c
+    mbstring_plainlength.c
+    mbstring_plainnlength.c
+    mbstring_to_mbc.c
+    mbstring_to_mbb.c
+    mbstring_plaincharconv.c
     wcsupr_s.c
     complex_math.c
+    math_scale.c
+    math_internal_longdouble.c
+    math_poly_log.c
+    math_trig_internal.c
+    math_dint.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
     iswblank.c
     ../crt/_finite.c
     _mbstowcs_l.c
+    mbsconv_to_multibyte.c
+    mbsconv_to_wide.c
+    mbsconv_wctomb.c
     iswxdigit.c
     fmod_special.c
+    float_legacy.c
     _wctomb_l.c
     mbstowcs_s.c
     ../crt/_isnan.c
@@ -103,6 +153,18 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
+fpclassf_classify.c
+search_lfind.c
+    search_lsearch.c
+    wctype_alpha_digit_l.c
+    wctype_space_print_l.c
+    wctype_mask_symbol_l.c
+    wctype_case_ascii_l.c
+    ctype_symbol.c
+    ctype_isctype.c
+    ctype_locale.c
+    ctype_case.c
+    ctype_classify.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -115,6 +177,8 @@ list(APPEND SOURCE
     btowc.c
     ../crt/atan.c
     _strrev.c
+    strtoi_boundary.c
+    atoi_boundary.c
     wcscmp.c
     wcsncpy.c
     wcsncat.c
@@ -128,6 +192,7 @@ list(APPEND SOURCE
     _mblen_l.c
     iswalpha.c
     copysign_special.c
+    sign_nan.c
     _ismbbkalnum_l.c
     wctob.c
     ../crt/cos.c
@@ -168,6 +233,7 @@ list(APPEND SOURCE
     ../crt/ldexp.c
     _wcsnicoll_l.c
     gmtime32.c
+    itoa_boundary.c
     heap_alloc.c
     heap_resize.c
     heap_aligned_alloc.c
@@ -175,6 +241,19 @@ list(APPEND SOURCE
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
+    ../crt/_ui64toa.c
+    ../crt/_i64toa.c
+    ../crt/_ultoa.c
+    ../crt/_ltoa.c
+    ../crt/_itoa.c
+    intstring_narrow32.c
+    intstring_narrow64.c
+    intstring_wide32.c
+    intstring_wide64.c
+    ../crt/fpcontrol.c
+    fpcontrol_set.c
+    fpcontrol_reset.c
+    fpcontrol_native.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
@@ -202,6 +281,19 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    byteswap_ushort.c
+    byteswap_ulong.c
+    byteswap_uint64.c
+    bit_rotate64.c
+    bit_lrotate.c
+    bit_rotate32.c
+    doserrno_access.c
+    errno_access.c
+    errno_independence.c
+    error_strerror.c
+    error_strcustom.c
+    error_wcserror.c
+    error_wcscustom.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
@@ -222,6 +314,9 @@ list(APPEND SOURCE
     mbstring_bytecompare.c
     mbstring_casecompare.c
     mbstring_bytecasecompare.c
+    string_case.c
+    character_case.c
+    wstring_case.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
@@ -234,6 +329,16 @@ list(APPEND SOURCE
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_info.c
+    locale_create.c
+    locale_accessors.c
+    thread_locale_config.c
+    thread_locale_lock.c
+    thread_locale_current.c
+    thread_locale_wide.c
+    stdio_fdopen.c
+    stdio_fdopen_append.c
+    stdio_fdopen_translation.c
     _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
@@ -242,6 +347,7 @@ list(APPEND SOURCE
     remainder.c
     _ismbblead_l.c
     wcsrtombs.c
+    sig_validation.c
     sinh_range.c
     strpbrk.c
     mbtowc.c
@@ -252,7 +358,11 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     _mbtowc_l.c
     asctime_s.c
+    strtod_boundary.c
+    strtold_boundary.c
+    wcstod_boundary.c
     strtof_hex.c
+    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
@@ -275,6 +385,16 @@ list(APPEND SOURCE
     round_mode.c
     _ismbbtrail_l.c
     difftime64.c
+    time_measure_clock.c
+    time_measure_timespec.c
+    time_measure_ftime.c
+    time_measure_time.c
+    time_mktime64.c
+    time_mktime_zone.c
+    time_mktime32_invalid.c
+    time_locale_names_narrow.c
+    time_locale_names_wide.c
+    time_locale_names_struct.c
     time_format.c
     trunc.c
     _wcreate_locale.c
@@ -292,6 +412,10 @@ list(APPEND SOURCE
     asinh_range.c
     _ismbbgraph_l.c
     wcsicmp.c
+    wstring_casecmp.c
+    wstring_casecmp_locale.c
+    wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     nextafter.c
     strlwr_s.c
     strupr_s.c
@@ -300,6 +424,9 @@ list(APPEND SOURCE
     strset_s.c
     intcvt_s.c
     wintcvt_s.c
+    fltcvt_ecvt.c
+    fltcvt_fcvt.c
+    fltcvt_gcvt.c
     secure_fltcvt.c
     secure_path.c
     secure_env.c
@@ -316,6 +443,9 @@ list(APPEND SOURCE
     makepath.c
     fullpath.c
     searchenv.c
+    filesearch_narrow.c
+    filesearch_wide.c
+    filesearch_variants.c
     cwd.c
     directory.c
     environment.c
@@ -325,6 +455,10 @@ list(APPEND SOURCE
     stdio_wide_transfer.c
     stdio_buffering.c
     stdio_file_reopen.c
+    stdio_nolock_narrow.c
+    stdio_nolock_wide.c
+    stdio_nolock_fileops.c
+    stdio_lock_file.c
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
@@ -332,12 +466,34 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_asctime.c
+    time_ctime.c
+    time_strdate.c
+    time_strftime_locale.c
+    time_strtime.c
+    filetime_utime.c
+    filetime_wutime.c
+    filetime_futime.c
+    filemeta_stat.c
+    filemeta_fstat.c
+    filemeta_access.c
+    filemeta_chmod.c
     stdio_format_out.c
     stdio_format_in.c
+    printfa.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdio_secure_vformat_out.c
+    stdio_secure_vformat_in.c
+    stdio_secure_counted_in.c
+    stdio_secure_vformat_out_locale.c
+    stdio_secure_vformat_in_locale.c
+    stdio_secure_counted_in_locale.c
+    stdlib_integer_locale.c
+    stdlib_numeric_locale.c
+    stdlib_simple_numeric.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
@@ -371,6 +527,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
 elseif(ARCH STREQUAL "amd64")

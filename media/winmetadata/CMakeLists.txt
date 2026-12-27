@@ -1,5 +1,6 @@
 
 get_property(WINMD_SOURCES GLOBAL PROPERTY WINMD_SOURCES)
+set(WINMD_CONTRACTS ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windowscontracts.idl)
 
 set(WINMD_GROUPS "")
 foreach(IDL ${WINMD_SOURCES})
@@ -35,11 +36,14 @@ foreach(GROUP ${WINMD_GROUPS})
     endforeach()
 
     set(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/winmd/${GROUP}.winmd)
-    add_winmd_file(${OUTPUT} ${AGGREGATE} NAMESPACES ${NAMESPACES} DEPENDS ${WINMD_GROUP_${GROUP}})
+    add_winmd_file(${OUTPUT} ${AGGREGATE} NAMESPACES ${NAMESPACES} DEPENDS ${WINMD_SOURCES} ${WINMD_CONTRACTS})
     list(APPEND WINMD_OUTPUTS ${OUTPUT})
 endforeach()
 
 add_custom_target(winmetadata DEPENDS ${WINMD_OUTPUTS})
 foreach(OUTPUT ${WINMD_OUTPUTS})
     add_cd_file(TARGET winmetadata FILE ${OUTPUT} DESTINATION reactos/system32/WinMetadata FOR all)
+    if(ENABLE_WOW64)
+        add_cd_file(TARGET winmetadata FILE ${OUTPUT} DESTINATION reactos/SysWOW64/WinMetadata FOR all)
+    endif()
 endforeach()

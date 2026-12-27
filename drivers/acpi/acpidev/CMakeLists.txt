@@ -1,0 +1,5 @@
+add_library(acpidev MODULE acpidev.c acpidev.rc)
+set_module_type(acpidev kernelmodedriver)
+add_importlibs(acpidev ntoskrnl hal)
+add_cd_file(TARGET acpidev DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(acpidev acpidev.inf)

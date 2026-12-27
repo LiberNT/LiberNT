@@ -837,6 +837,8 @@ ProcFragmentationRelief(void)
     Size = Pages * PAGE_SIZE;
     CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process.Space, &Base, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
                                              MI_PROT_READWRITE)));
+    for (i = 0; i < Pages; i += World.System.Arch->LargePageSize / PAGE_SIZE)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0xF7A60000ULL + i)));
     for (i = 0; i < Pages; i++)
         CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0xF7A60000ULL + i)));
 
@@ -1057,9 +1059,95 @@ TestProcess(void)
     ProcCommitOwner();
 }
 
+static
+void
+ProcWriteBackPolicy(void)
+{
+    static TEST_WORLD World;
+    MI_PROCESS_MANAGER Manager;
+    MI_PROCESS Process;
+    PMI_SEGMENT Shared, File;
+    TEST_FILE Data;
+    ULONG64 Base[2] = { 0, 0 };
+    ULONG64 Private = 0, Size;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 2048, 1, 100000);
+    WorldAttachPageFile(&World, 512);
+    FileCreate(&Data, 4 * PAGE_SIZE);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 4096, 1)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process)));
+    WorldAttach(&World, 0, &Process.Space);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, 16 * PAGE_SIZE, MI_PROT_READWRITE,
+                                     NULL, NULL, NULL, 0, &Shared)));
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 4 * PAGE_SIZE, MI_PROT_READWRITE,
+                                     &TestFileOps, &Data, NULL, 0, &File)));
+
+    Size = 8 * PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process.Space, &Private, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
+                                             MI_PROT_READWRITE)));
+    for (i = 0; i < 8; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Private + i * PAGE_SIZE, 0x1000 + i)));
+    CHECK(MiTrimRange(&Process.Space, Private, Private + Size) == 8);
+
+    Size = 0;
+    CHECK(NT_SUCCESS(MiMapView(&Process.Space, Shared, &Base[0], 0, &Size, MI_PROT_READWRITE, 0)));
+    Size = 0;
+    CHECK(NT_SUCCESS(MiMapView(&Process.Space, File, &Base[1], 0, &Size, MI_PROT_READWRITE, 0)));
+    for (i = 0; i < 16; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base[0] + i * PAGE_SIZE, 0x2000 + i)));
+    for (i = 0; i < 4; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base[1] + i * PAGE_SIZE, 0x3000 + i)));
+    CHECK(NT_SUCCESS(MiUnmapView(&Process.Space, Base[0])));
+    CHECK(NT_SUCCESS(MiUnmapView(&Process.Space, Base[1])));
+    CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 28);
+
+    /* With memory to spare only file data goes to the disk */
+    Manager.AvailableHigh = MiPfnAvailablePages(&World.System.Pfn);
+    Manager.AvailableLow = Manager.AvailableHigh / 2;
+    CHECK(MiBalanceMemory(&World.System, &Manager) == 0);
+    CHECK(World.Paging.WriteCalls == 0);
+    CHECK(File->PagesWritten == 4);
+    for (i = 0; i < 4; i++)
+        CHECK(*(ULONG64 *)(Data.Data + i * PAGE_SIZE) == 0x3000 + i);
+    CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 24);
+    CHECK(WorldCheck(&World) == 0);
+
+    /* Once memory runs low the rest follows, before anything is trimmed */
+    Manager.AvailableHigh = MiPfnAvailablePages(&World.System.Pfn) + 1;
+    CHECK(MiBalanceMemory(&World.System, &Manager) == 0);
+    CHECK(World.Paging.WriteCalls != 0);
+    CHECK(MI_ATOMIC_READ64(&World.Paging.PageFile.PagesWritten) == 24);
+    CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 0);
+    CHECK(WorldCheck(&World) == 0);
+
+    Base[0] = Size = 0;
+    CHECK(NT_SUCCESS(MiMapView(&Process.Space, Shared, &Base[0], 0, &Size, MI_PROT_READWRITE, 0)));
+    for (i = 0; i < 16; i++)
+        CHECK(UserRead64(&World, 0, Base[0] + i * PAGE_SIZE, &Status) == 0x2000 + i && NT_SUCCESS(Status));
+    for (i = 0; i < 8; i++)
+        CHECK(UserRead64(&World, 0, Private + i * PAGE_SIZE, &Status) == 0x1000 + i && NT_SUCCESS(Status));
+    CHECK(NT_SUCCESS(MiUnmapView(&Process.Space, Base[0])));
+
+    WorldAttach(&World, 0, NULL);
+    MiProcessDelete(&Manager, &Process);
+    CHECK(MiSegmentDereferenceAndClose(File));
+    CHECK(MiSegmentDereferenceAndClose(Shared));
+    MiProcessManagerUninitialize(&World.System, &Manager);
+    MiSystemPtesUninitialize(&World.System);
+    CHECK(WorldCheck(&World) == 0);
+    WorldExpectClean(&World, 2048);
+    FileDestroy(&Data);
+    WorldDestroy(&World);
+}
+
 void
 TestReclaim(void)
 {
     ProcBalanceClasses();
-    ProcFragmentationRelief();
+    ProcWriteBackPolicy();
+    if (MiArchDescribe()->SupportsLargePages)
+        ProcFragmentationRelief();
 }

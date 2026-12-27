@@ -77,7 +77,8 @@ if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
     set(_mesa_zink_enabled ${_mesa_llvmpipe_from_source})
 endif()
 set(_mesa_d3d12_enabled OFF)
-if(NOT ARCH STREQUAL "i386" AND NOT ARM64EC_RUNTIME AND NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86))
+if(MESA_GALLIUM_FROM_SOURCE AND NOT ARCH STREQUAL "i386" AND NOT ARM64EC_RUNTIME AND
+   NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86))
     set(_mesa_d3d12_enabled ON)
 endif()
 set(_mesa_dozen_enabled OFF)
@@ -97,8 +98,11 @@ list(APPEND _mesa_features
     -DMESA_DOZEN:BOOL=${_mesa_dozen_enabled}
     -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
 if(_mesa_lavapipe_enabled)
-    list(APPEND _mesa_features
-        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
+    set(_headers "${MESA_DIRECTX_HEADERS_ROOT}")
+    if(NOT _headers)
+        set(_headers "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-source")
+    endif()
+    list(APPEND _mesa_features -DMESA_DIRECTX_HEADERS_ROOT:PATH=${_headers})
     find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
     if(NOT MESA_GLSLANG_VALIDATOR)
         message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
@@ -120,7 +124,7 @@ endif()
 
 set(MESA_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/mesa-source")
 set(MESA_BINARY_DIR "${MESA_WORK_DIR}/cmake-build")
-set(MESA_SDK_LIBDIR "${MESA_WORK_DIR}/reactos-sdk-lib")
+set(MESA_SDK_LIBDIR "${MESA_WORK_DIR}/libernt-sdk-lib")
 
 set(_mesa_sdk_targets
     msvcrtex libucrtbase libmsvcrt libkernel32 libntdll ucrtoldnames libuser32 libgdi32
@@ -131,21 +135,21 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND _mesa_sdk_targets setjmp loadconfig)
 endif()
 list(APPEND _mesa_support_targets vkd3d_shader_core)
-export_sdk_libraries(mesa_reactos_sdk_libs "${MESA_SDK_LIBDIR}"
+export_sdk_libraries(mesa_libernt_sdk_libs "${MESA_SDK_LIBDIR}"
     LIBRARIES ${_mesa_sdk_targets}
     DEPENDS ${_mesa_sdk_targets} ucrtoldnames_target ${_mesa_support_targets})
 
 set(_mesa_assertions ${MESA_GALLIUM_ASSERTIONS})
 
 set(MESA_WGL_DLL "${MESA_BINARY_DIR}/src/gallium/targets/wgl/mesa_gallium.dll")
-set(_mesa_build_targets mesa_gallium)
-set(_mesa_build_byproducts "${MESA_WGL_DLL}")
-set(_mesa_softgpu_d3d ${_mesa_llvmpipe_from_source})
-if(_mesa_softgpu_d3d)
-    set(MESA_SOFTGPU_D3D_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/softgpud3d.dll")
-    set(MESA_SOFTGPU_D3D12_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d12umd/softgpud3d12.dll")
-    list(APPEND _mesa_build_targets softgpud3d softgpud3d12)
-    list(APPEND _mesa_build_byproducts "${MESA_SOFTGPU_D3D_DLL}" "${MESA_SOFTGPU_D3D12_DLL}")
+set(_mesa_build_targets)
+set(_mesa_build_byproducts)
+if(MESA_GALLIUM_FROM_SOURCE)
+    list(APPEND _mesa_build_targets mesa_gallium)
+    list(APPEND _mesa_build_byproducts "${MESA_WGL_DLL}")
+endif()
+if(_mesa_d3d_umd_name AND NOT MESA_GALLIUM_FROM_SOURCE)
+    set(_mesa_d3d_umd_name)
 endif()
 if(_mesa_d3d_umd_name)
     set(MESA_D3D_UMD_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/${_mesa_d3d_umd_name}.dll")
@@ -173,12 +177,6 @@ if(ARCH STREQUAL "riscv64")
     set(MESA_PVR_MANIFEST "${MESA_BINARY_DIR}/src/imagination/vulkan/powervr_mesa_icd.json")
     list(APPEND _mesa_build_targets vulkan_powervr_mesa powervr_icd)
     list(APPEND _mesa_build_byproducts "${MESA_PVR_DLL}" "${MESA_PVR_MANIFEST}")
-endif()
-if(_mesa_lavapipe_enabled)
-    list(APPEND _mesa_build_targets vulkan_lvp lvp_icd)
-    list(APPEND _mesa_build_byproducts
-        "${MESA_BINARY_DIR}/src/gallium/targets/lavapipe/vulkan_lvp.dll"
-        "${MESA_BINARY_DIR}/src/gallium/targets/lavapipe/lvp_icd.json")
 endif()
 
 # OpenGL through a native D3D12 driver, for a GPU whose driver package ships no OpenGL ICD.
@@ -250,7 +248,7 @@ ExternalProject_Add(mesa_gallium_build
     BUILD_BYPRODUCTS ${_mesa_build_byproducts}
     USES_TERMINAL_CONFIGURE TRUE
     USES_TERMINAL_BUILD TRUE)
-ExternalProject_Add_StepDependencies(mesa_gallium_build configure mesa_reactos_sdk_libs)
+ExternalProject_Add_StepDependencies(mesa_gallium_build configure mesa_libernt_sdk_libs)
 if(_mesa_d3d12_headers_target)
     ExternalProject_Add_StepDependencies(mesa_gallium_build configure ${_mesa_d3d12_headers_target})
 endif()
@@ -309,7 +307,7 @@ if(ARCH STREQUAL "riscv64" AND ENABLE_FELIX86)
         INSTALL_COMMAND ""
         USES_TERMINAL_CONFIGURE TRUE
         USES_TERMINAL_BUILD TRUE)
-    ExternalProject_Add_StepDependencies(mesa_host_build configure mesa_reactos_sdk_libs)
+    ExternalProject_Add_StepDependencies(mesa_host_build configure mesa_libernt_sdk_libs)
 endif()
 
 function(mesa_stage_dll _target _dll _stage_dir)
@@ -339,14 +337,11 @@ function(mesa_stage_dll _target _dll _stage_dir)
     set(_mesa_stage "${_stage}" PARENT_SCOPE)
 endfunction()
 
-mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
-if(NOT _mesa_lavapipe_enabled)
-    add_optional_registry_inf(INF mesa-gallium.inf REQUIRES "${_mesa_stage}")
-endif()
-if(_mesa_softgpu_d3d)
-    mesa_stage_dll(mesa_softgpud3d_umd "${MESA_SOFTGPU_D3D_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
-    mesa_stage_dll(mesa_softgpud3d12_umd "${MESA_SOFTGPU_D3D12_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
-    add_dependencies(mesa_gallium mesa_softgpud3d_umd mesa_softgpud3d12_umd)
+if(MESA_GALLIUM_FROM_SOURCE)
+    mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
+    if(NOT MESA_SWCORE_BUILTIN AND NOT _mesa_lavapipe_enabled)
+        add_optional_registry_inf(INF mesa-gallium.inf REQUIRES "${_mesa_stage}")
+    endif()
 endif()
 if(_mesa_d3d_umd_name)
     mesa_stage_dll(mesa_d3d_umd "${MESA_D3D_UMD_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d")

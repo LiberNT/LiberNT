@@ -724,6 +724,7 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->W32CallbackListHead);
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
+    CoreMsgInitThread(ptiCurrent);
     InitializeListHead(&ptiCurrent->PtiLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
@@ -1159,6 +1160,9 @@ ExitThreadCallback(PETHREAD Thread)
 
     IntSetThreadDesktop(NULL, TRUE);
 
+    CoreMsgCleanupThread(ptiCurrent);
+    DelegateThreadExit(ptiCurrent);
+
     if (ptiCurrent->hEventQueueClient != NULL)
     {
        ObCloseHandle(ptiCurrent->hEventQueueClient, UserMode);
@@ -1337,10 +1341,10 @@ DriverEntry(
     KdSystemDebugControl('CsoR', DbgPostServiceHook, ID_Win32PostServiceHook, 0, 0, 0, 0);
 #endif
 
-    /* Create the global USER heap */
+    /* Create the global USER heap. The handle table takes 768 KB of it. */
     GlobalUserHeap = UserCreateHeap(&GlobalUserHeapSection,
                                     &GlobalUserHeapBase,
-                                    1 * 1024 * 1024); /* FIXME: 1 MB for now... */
+                                    4 * 1024 * 1024);
     if (GlobalUserHeap == NULL)
     {
         DPRINT1("Failed to initialize the global heap!\n");

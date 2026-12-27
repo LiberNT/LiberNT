@@ -46,6 +46,7 @@ DxgkpContextSyncInitializeCoreObject(
     CoreObject->ObjectFlags = SyncObject->Flags.Value;
     CoreObject->Destroying = &SyncObject->Destroying;
     CoreObject->FenceValue = &SyncObject->FenceValue;
+    CoreObject->FenceQueuedValue = &SyncObject->FenceQueuedValue;
     CoreObject->MutexOwned = &SyncObject->MutexOwned;
     CoreObject->SemaphoreCount = &SyncObject->SemaphoreCount;
     CoreObject->SemaphoreLimit = SyncObject->SemaphoreLimit;
@@ -67,6 +68,35 @@ DxgkpContextSyncRetain(
 
     ASSERT(NT_SUCCESS(Status));
     return Status;
+}
+
+static BOOLEAN
+DxgkpContextSyncWaits(
+    _In_ const DXGKRNL_CONTEXT_SYNC_CAPTURE *Capture)
+{
+    return Capture->Operation == DxgkContextSyncOperationLegacyWait || Capture->Operation == DxgkContextSyncOperationWait2;
+}
+
+/* Runs without the locks of the batch: a wake reaches devices other than its own. */
+static VOID
+DxgkpContextSyncSharedFences(
+    _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture,
+    _In_ BOOLEAN Advance)
+{
+    ULONG Index;
+
+    ASSERT(!DxgkpContextSyncWaits(Capture));
+    for (Index = 0; Index < Capture->ObjectCount; ++Index)
+    {
+        if (!DxgkSyncObjectIsSharedFence(Capture->Objects[Index]))
+            continue;
+        if (Advance)
+        {
+            DxgkContextSyncCoreAdvanceFence(&Capture->CoreObjects[Index],
+                                            Capture->PerObjectValues ? Capture->PayloadValues[Index] : Capture->PayloadValue, FALSE);
+        }
+        DxgkSyncWakeStreamWaiters(Capture->Objects[Index]);
+    }
 }
 
 NTSTATUS
@@ -151,9 +181,11 @@ DxgkContextSyncCapture(
         Status = DxgkpReferenceSyncObjectView(ObjectHandles[Index], OwnerProcess, &Capture->Objects[Index], &ViewDevice, &ViewFlags);
         if (!NT_SUCCESS(Status))
             goto Failure;
-        /* TODO: legacy objects opened on another device; their state changes serialize per device */
-        if (ViewDevice != Device || !DxgkSyncObjectOnAdapter(Capture->Objects[Index], Device->Adapter) ||
-            (Capture->Objects[Index]->PublicType != D3DDDI_MONITORED_FENCE && !DxgkSyncObjectIsHomeDevice(Capture->Objects[Index], Device)))
+        /* TODO: mutexes and semaphores opened on another device; their state changes serialize per device */
+        if (!DxgkSyncObjectOnAdapter(Capture->Objects[Index], Device->Adapter) ||
+            (!DxgkSyncObjectIsSharedFence(Capture->Objects[Index]) &&
+             (ViewDevice != Device ||
+              (Capture->Objects[Index]->PublicType != D3DDDI_MONITORED_FENCE && !DxgkSyncObjectIsHomeDevice(Capture->Objects[Index], Device)))))
         {
             DxgkpDereferenceSyncObject(Capture->Objects[Index]);
             Capture->Objects[Index] = NULL;
@@ -173,6 +205,11 @@ DxgkContextSyncCapture(
     Status = DxgkContextSyncCoreValidate(Operation, Capture->CoreObjects, ObjectCount, SignalFlags, (SignalFlags & DXGK_CONTEXT_SYNC_ENQUEUE_CPU_EVENT) != 0 ? 0 : PayloadValue, Capture->PerObjectValues ? Capture->PayloadValues : NULL, Capture->EnqueueEvent != NULL);
     if (!NT_SUCCESS(Status))
         goto Failure;
+    for (Index = 0; DxgkpContextSyncWaits(Capture) && Index < ObjectCount; ++Index)
+    {
+        if (DxgkSyncObjectIsSharedFence(Capture->Objects[Index]))
+            DxgkSyncLinkStreamWaiter(Capture->Objects[Index], Device, &Capture->StreamWaiters[Index]);
+    }
     return STATUS_SUCCESS;
 
 Failure:
@@ -221,6 +258,8 @@ DxgkContextSyncExecute(
     KIRQL CaptureOldIrql;
     KIRQL OldIrql;
     NTSTATUS Status;
+    ULONG Index;
+    BOOLEAN Removed = FALSE;
 
     if (Capture == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -251,10 +290,14 @@ DxgkContextSyncExecute(
         Capture->Executed = 1;
         KeReleaseSpinLock(&Capture->Lock, CaptureOldIrql);
 
-        Status = DxgkSyncPublishFenceBatch(Capture->Objects, Capture->PayloadValues,
-                                           Capture->ObjectCount,
-                                           (Capture->SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0,
-                                           FALSE);
+        Status = STATUS_SUCCESS;
+        for (Index = 0; NT_SUCCESS(Status) && Index < Capture->ObjectCount; ++Index)
+        {
+            Status = DxgkSyncPublishFenceBatch(&Capture->Objects[Index], &Capture->PayloadValues[Index], 1,
+                                               (Capture->SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0,
+                                               FALSE);
+            Status = DxgkSyncWaitCoreRetiredStatus(Status, &Capture->Objects[Index]->FenceValue, Capture->PayloadValues[Index]);
+        }
         if (!NT_SUCCESS(Status) && Status != STATUS_PENDING)
         {
             KeAcquireSpinLock(&Capture->Lock, &CaptureOldIrql);
@@ -270,13 +313,14 @@ DxgkContextSyncExecute(
     else if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
     {
         Status = STATUS_DEVICE_REMOVED;
+        Removed = TRUE;
         /* Executed below also records terminal errors. Release a CPU-event
          * waiter here before marking this operation executed; the retirement
          * path then avoids signalling an auto-reset event a second time. */
         if (Capture->EnqueueEvent != NULL)
             KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
     }
-    else if (Capture->Operation == DxgkContextSyncOperationLegacyWait || Capture->Operation == DxgkContextSyncOperationWait2)
+    else if (DxgkpContextSyncWaits(Capture))
         Status = DxgkContextSyncCoreExecuteWait(Capture->CoreObjects, Capture->ObjectCount, Capture->PayloadValue, Capture->PerObjectValues ? Capture->PayloadValues : NULL);
     else
         Status = DxgkContextSyncCoreExecuteSignal(Capture->CoreObjects, Capture->ObjectCount, Capture->SignalFlags, Capture->PayloadValue, Capture->PerObjectValues ? Capture->PayloadValues : NULL, Capture->EnqueueEvent);
@@ -286,7 +330,27 @@ DxgkContextSyncExecute(
         Capture->Executed = 1;
     KeReleaseSpinLock(&Device->SyncWaitRegistry.Lock, OldIrql);
     KeReleaseSpinLock(&Capture->Lock, CaptureOldIrql);
+    if (!DxgkpContextSyncWaits(Capture) && (Removed || Status == STATUS_SUCCESS))
+        DxgkpContextSyncSharedFences(Capture, Removed);
     return Status;
+}
+
+VOID
+DxgkContextSyncAbandonSignal(
+    _Inout_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
+{
+    BOOLEAN Abandoned;
+    KIRQL OldIrql;
+
+    if (DxgkpContextSyncWaits(Capture))
+        return;
+    KeAcquireSpinLock(&Capture->Lock, &OldIrql);
+    Abandoned = Capture->Executed == 0 && Capture->Device != NULL;
+    if (Abandoned)
+        Capture->Executed = 1;
+    KeReleaseSpinLock(&Capture->Lock, OldIrql);
+    if (Abandoned)
+        DxgkpContextSyncSharedFences(Capture, TRUE);
 }
 
 NTSTATUS
@@ -313,6 +377,14 @@ DxgkContextSyncCancelWaitState(
     Capture->WaitAdmitted = FALSE;
 }
 
+NTSTATUS
+DxgkContextSyncAdmitFenceValues(
+    _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
+{
+    return DxgkContextSyncCoreAdmitFenceValues(Capture->CoreObjects, Capture->ObjectCount, Capture->SignalFlags,
+                                               Capture->PayloadValue, Capture->PerObjectValues ? Capture->PayloadValues : NULL);
+}
+
 VOID
 DxgkContextSyncAdmitSignalState(
     _Inout_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
@@ -326,6 +398,7 @@ DxgkContextSyncRelease(
 {
     BOOLEAN Claimed;
     KIRQL OldIrql;
+    ULONG Index;
 
     PAGED_CODE();
     if (Capture == NULL)
@@ -345,6 +418,12 @@ DxgkContextSyncRelease(
         Capture->ObjectCount = 0;
     }
     KeReleaseSpinLock(&Capture->Lock, OldIrql);
-    if (Claimed)
-        DxgkContextSyncCoreReleaseClaimed(&Capture->Retention);
+    if (!Claimed)
+        return;
+    for (Index = 0; Index < RTL_NUMBER_OF(Capture->StreamWaiters); ++Index)
+    {
+        if (Capture->StreamWaiters[Index].Device != NULL)
+            DxgkSyncUnlinkStreamWaiter(&Capture->StreamWaiters[Index]);
+    }
+    DxgkContextSyncCoreReleaseClaimed(&Capture->Retention);
 }

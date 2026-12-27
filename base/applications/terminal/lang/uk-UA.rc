@@ -1,0 +1,123 @@
+/*
+ * PROJECT:     LiberNT Terminal
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE               "Термінал"
+    IDS_NEW_TAB                 "Нова вкладка"
+    IDS_SETTINGS                "Параметри"
+    IDS_ABOUT                   "Про програму"
+    IDS_CLOSE_ALL_TABS          "У цьому вікні відкрито кілька вкладок. Закрити їх усі?"
+    IDS_CLOSE_ALL_TABS_TITLE    "Закрити всі вкладки"
+    IDS_PROCESS_EXITED          "[Процес завершився з кодом %lu. Натисніть Enter, щоб закрити цю вкладку.]"
+    IDS_START_FAILED            "Не вдалося запустити цей профіль.\r\n\r\n%s"
+    IDS_SETTINGS_ERROR          "Параметри термінала"
+    IDS_FIND_HINT               "Пошук"
+    IDS_FIND_COUNT              "%d із %d"
+    IDS_FIND_NONE               "Немає результатів"
+    IDS_RENAME_TAB              "Перейменувати вкладку"
+    IDS_OPEN_SETTINGS_FILE      "Відкрити файл параметрів"
+    IDS_DUPLICATE_TAB           "Дублювати вкладку"
+    IDS_CLOSE_TAB               "Закрити вкладку"
+    IDS_CLOSE_OTHER_TABS        "Закрити інші вкладки"
+    IDS_CLOSE_TABS_RIGHT        "Закрити вкладки праворуч"
+    IDS_COPYRIGHT               "(C) Copyright 2026 LiberNT Team."
+    IDS_VERSION_LINE            "Версія 1.0"
+    IDS_DESCRIPTION             "Термінал із вкладками для командного рядка, PowerShell та оболонок Linux."
+    IDS_COPY                    "Копіювати"
+    IDS_PASTE                   "Вставити"
+    IDS_SELECT_ALL              "Виділити все"
+    IDS_FIND                    "Знайти"
+    IDS_CLEAR_BUFFER            "Очистити буфер"
+    IDS_PROFILE_NEW             "Новий профіль"
+    IDS_SCHEME_NEW              "Нова схема"
+    IDS_SETTINGS_SAVED          "Параметри збережено."
+    IDS_SETTINGS_SAVE_FAILED    "Параметри не збережено"
+
+    IDS_THEME_SYSTEM            "Використовувати системний параметр"
+    IDS_THEME_LIGHT             "Світла"
+    IDS_THEME_DARK              "Темна"
+    IDS_CURSOR_BAR              "Вертикальна риска"
+    IDS_CURSOR_BLOCK            "Заповнений прямокутник"
+    IDS_CURSOR_UNDERLINE        "Підкреслення"
+    IDS_EXIT_GRACEFUL           "Закривати в разі успішного завершення"
+    IDS_EXIT_ALWAYS             "Завжди закривати"
+    IDS_EXIT_NEVER              "Залишати вкладку відкритою"
+    IDS_COLUMN_ACTION           "Дія"
+    IDS_COLUMN_KEYS             "Клавіші"
+    IDS_COLOR_FOREGROUND        "Колір тексту"
+    IDS_COLOR_BACKGROUND        "Колір тла"
+    IDS_COLOR_CURSOR            "Курсор"
+    IDS_COLOR_SELECTION         "Виділення"
+
+    IDS_SETTINGS_WINDOW         "Параметри термінала"
+    IDS_SET_SECTION_PROFILES    "Профілі"
+    IDS_SET_SECTION_COLORS      "Кольори"
+    IDS_SET_SECTION_WINDOW      "Вікно"
+    IDS_SET_SECTION_KEYS        "Клавіші"
+    IDS_SET_ADD                 "Створити"
+    IDS_SET_NAME                "Назва"
+    IDS_SET_COMMAND             "Командний рядок"
+    IDS_SET_DIRECTORY           "Початковий каталог"
+    IDS_SET_TAB_TITLE           "Заголовок вкладки"
+    IDS_SET_FONT                "Шрифт і розмір"
+    IDS_SET_BOLD                "Напівжирний"
+    IDS_SET_CURSOR              "Курсор"
+    IDS_SET_BLINK               "Блимання"
+    IDS_SET_HISTORY             "Рядків історії"
+    IDS_SET_PADDING             "Відступ"
+    IDS_SET_ON_EXIT             "Після завершення процесу"
+    IDS_SET_KEEP_TITLE          "Зберігати вказаний тут заголовок вкладки"
+    IDS_SET_BELL_SOUND          "Відтворювати звук для сигналу"
+    IDS_SET_HIDDEN              "Приховати з меню нової вкладки"
+    IDS_SET_SCHEME_NAME         "Назва схеми"
+    IDS_SET_SCHEME_COLORS       "Текст і курсор"
+    IDS_SET_PALETTE             "Палітра"
+    IDS_SET_DEFAULT_PROFILE     "Профіль за замовчуванням"
+    IDS_SET_THEME               "Тема"
+    IDS_SET_WINDOW_SIZE         "Розмір нового вікна"
+    IDS_SET_COLUMNS             "стовпців"
+    IDS_SET_ROWS                "рядків"
+    IDS_SET_WORD_DELIMITERS     "Роздільники слів"
+    IDS_SET_COPY_ON_SELECT      "Копіювати текст одразу після виділення"
+    IDS_SET_CONFIRM_CLOSE       "Запитувати перед закриттям вікна з кількома вкладками"
+    IDS_SET_BELL_MARK           "Позначати фонові вкладки зі звуковим сигналом"
+    IDS_SET_DUPLICATE           "Дублювати"
+    IDS_SET_DELETE              "Видалити"
+    IDS_SET_BROWSE              "Огляд..."
+    IDS_SET_ASSIGN              "Призначити"
+    IDS_SET_REMOVE              "Вилучити"
+    IDS_SET_RESET               "Скинути все"
+    IDS_SET_SAVE                "Зберегти"
+    IDS_SET_CANCEL              "Скасувати"
+    IDS_SET_OPEN_JSON           "Редагувати settings.json"
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 250, 104
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Про Термінал"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            "", IDC_ABOUT_ICON, 12, 12, 32, 32
+    LTEXT           "", IDC_ABOUT_NAME, 54, 12, 186, 10
+    LTEXT           "", IDC_ABOUT_VERSION, 54, 25, 186, 10
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 54, 38, 186, 10
+    LTEXT           "", IDC_ABOUT_DESCRIPTION, 54, 54, 186, 22
+    DEFPUSHBUTTON   "OK", IDOK, 190, 82, 50, 14
+END
+
+IDD_RENAME DIALOGEX 0, 0, 220, 58
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Перейменувати вкладку"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    EDITTEXT        IDC_RENAME_EDIT, 7, 9, 206, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 108, 36, 50, 14
+    PUSHBUTTON      "Скасувати", IDCANCEL, 163, 36, 50, 14
+END

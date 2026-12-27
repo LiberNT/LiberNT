@@ -506,8 +506,11 @@ NtAdjustGroupsToken(
             ULONG Attributes = Token->UserAndGroups[Index].Attributes;
             ULONG Wanted = Attributes & ~SE_GROUP_ENABLED;
 
-            if (Attributes & SE_GROUP_ENABLED_BY_DEFAULT)
+            if ((Attributes & SE_GROUP_ENABLED_BY_DEFAULT) &&
+                !(Attributes & SE_GROUP_USE_FOR_DENY_ONLY))
+            {
                 Wanted |= SE_GROUP_ENABLED;
+            }
 
             if (Wanted == Attributes) continue;
 
@@ -544,6 +547,16 @@ NtAdjustGroupsToken(
                     SeReleaseSidAndAttributesArray(Request, PreviousMode, TRUE);
                     ObDereferenceObject(Token);
                     return STATUS_CANT_DISABLE_MANDATORY;
+                }
+
+                if ((Attributes & SE_GROUP_USE_FOR_DENY_ONLY) &&
+                    (Request[Entry].Attributes & SE_GROUP_ENABLED))
+                {
+                    SepReleaseTokenLock(Token);
+                    ExFreePoolWithTag(Changes, TAG_SE);
+                    SeReleaseSidAndAttributesArray(Request, PreviousMode, TRUE);
+                    ObDereferenceObject(Token);
+                    return STATUS_CANT_ENABLE_DENY_ONLY;
                 }
 
                 Changes[ChangeCount].Index = Index;

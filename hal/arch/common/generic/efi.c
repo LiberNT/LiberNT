@@ -11,6 +11,9 @@
 #include <ndk/halfuncs.h>
 #include "../include/halefi.h"
 
+#define NDEBUG
+#include <debug.h>
+
 #define HALP_EFI_ERROR(Code)        (((ULONG_PTR)1 << (sizeof(ULONG_PTR) * 8 - 1)) | (Code))
 #define HALP_EFI_SUCCESS            0
 #define HALP_EFI_INVALID_PARAMETER  HALP_EFI_ERROR(2)
@@ -18,18 +21,6 @@
 #define HALP_EFI_BUFFER_TOO_SMALL   HALP_EFI_ERROR(5)
 #define HALP_EFI_OUT_OF_RESOURCES   HALP_EFI_ERROR(9)
 #define HALP_EFI_NOT_FOUND          HALP_EFI_ERROR(14)
-
-typedef ULONG_PTR (*PHALP_EFI_GET_VARIABLE)(PWSTR VariableName,
-                                            LPCGUID VendorGuid,
-                                            PULONG Attributes,
-                                            PULONG_PTR DataSize,
-                                            PVOID Data);
-
-typedef ULONG_PTR (*PHALP_EFI_SET_VARIABLE)(PWSTR VariableName,
-                                            LPCGUID VendorGuid,
-                                            ULONG Attributes,
-                                            ULONG_PTR DataSize,
-                                            PVOID Data);
 
 #define HALP_EFI_UNSPECIFIED_TIMEZONE 0x07FF
 
@@ -50,15 +41,11 @@ typedef struct _HALP_EFI_TIME
 
 C_ASSERT(sizeof(HALP_EFI_TIME) == 16);
 
-typedef ULONG_PTR (*PHALP_EFI_GET_TIME)(PHALP_EFI_TIME Time,
-                                        PVOID Capabilities);
-
-typedef ULONG_PTR (*PHALP_EFI_SET_TIME)(PHALP_EFI_TIME Time);
-
 static VIRTUAL_EFI_RUNTIME_SERVICES HalpEfiRuntimeServices;
 static KGUARDED_MUTEX HalpEfiRuntimeLock;
 static KSPIN_LOCK HalpEfiTimeLock;
 static BOOLEAN HalpEfiFirmwareResources;
+static LONG HalpEfiRuntimeFaulted;
 
 VOID
 NTAPI
@@ -87,6 +74,26 @@ NTAPI
 HalpEfiHasFirmwareResources(VOID)
 {
     return HalpEfiFirmwareResources;
+}
+
+static
+BOOLEAN
+HalpEfiCall(
+    _In_ PVOID Service,
+    _In_reads_(HALP_EFI_ARGUMENTS) const ULONG_PTR *Arguments,
+    _Out_ PULONG_PTR Status)
+{
+    ASSERT(Service != NULL);
+
+    if (ReadAcquire(&HalpEfiRuntimeFaulted) != 0)
+        return FALSE;
+
+    if (HalpArchCallEfiRuntime(Service, Arguments, Status))
+        return TRUE;
+
+    if (InterlockedExchange(&HalpEfiRuntimeFaulted, 1) == 0)
+        DPRINT1("UEFI runtime service %p faulted; runtime services are disabled\n", Service);
+    return FALSE;
 }
 
 static
@@ -122,10 +129,12 @@ HalGetEnvironmentVariableEx(
     _Inout_ PULONG ValueLength,
     _Out_opt_ PULONG Attributes)
 {
-    PHALP_EFI_GET_VARIABLE GetVariable = (PHALP_EFI_GET_VARIABLE)HalpEfiRuntimeServices.GetVariable;
+    PVOID GetVariable = (PVOID)HalpEfiRuntimeServices.GetVariable;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS];
     ULONG_PTR DataSize;
     ULONG_PTR Status;
     ULONG EfiAttributes = 0;
+    BOOLEAN Returned;
 
     PAGED_CODE();
 
@@ -137,9 +146,18 @@ HalGetEnvironmentVariableEx(
 
     DataSize = Value ? *ValueLength : 0;
 
+    Arguments[0] = (ULONG_PTR)VariableName;
+    Arguments[1] = (ULONG_PTR)VendorGuid;
+    Arguments[2] = (ULONG_PTR)&EfiAttributes;
+    Arguments[3] = (ULONG_PTR)&DataSize;
+    Arguments[4] = (ULONG_PTR)Value;
+
     KeAcquireGuardedMutex(&HalpEfiRuntimeLock);
-    Status = GetVariable(VariableName, VendorGuid, &EfiAttributes, &DataSize, Value);
+    Returned = HalpEfiCall(GetVariable, Arguments, &Status);
     KeReleaseGuardedMutex(&HalpEfiRuntimeLock);
+
+    if (!Returned)
+        return STATUS_UNSUCCESSFUL;
 
     if (Status == HALP_EFI_SUCCESS || Status == HALP_EFI_BUFFER_TOO_SMALL)
     {
@@ -163,8 +181,10 @@ HalSetEnvironmentVariableEx(
     _In_ ULONG ValueLength,
     _In_ ULONG Attributes)
 {
-    PHALP_EFI_SET_VARIABLE SetVariable = (PHALP_EFI_SET_VARIABLE)HalpEfiRuntimeServices.SetVariable;
+    PVOID SetVariable = (PVOID)HalpEfiRuntimeServices.SetVariable;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS];
     ULONG_PTR Status;
+    BOOLEAN Returned;
 
     PAGED_CODE();
 
@@ -176,9 +196,18 @@ HalSetEnvironmentVariableEx(
 
     Attributes |= VARIABLE_ATTRIBUTE_BOOTSERVICE_ACCESS | VARIABLE_ATTRIBUTE_RUNTIME_ACCESS;
 
+    Arguments[0] = (ULONG_PTR)VariableName;
+    Arguments[1] = (ULONG_PTR)VendorGuid;
+    Arguments[2] = Attributes;
+    Arguments[3] = ValueLength;
+    Arguments[4] = (ULONG_PTR)Value;
+
     KeAcquireGuardedMutex(&HalpEfiRuntimeLock);
-    Status = SetVariable(VariableName, VendorGuid, Attributes, ValueLength, Value);
+    Returned = HalpEfiCall(SetVariable, Arguments, &Status);
     KeReleaseGuardedMutex(&HalpEfiRuntimeLock);
+
+    if (!Returned)
+        return STATUS_UNSUCCESSFUL;
 
     return HalpEfiStatusToNtStatus(Status);
 }
@@ -188,20 +217,27 @@ NTAPI
 HalpEfiQueryTime(
     _Out_ PTIME_FIELDS TimeFields)
 {
-    PHALP_EFI_GET_TIME GetTime = (PHALP_EFI_GET_TIME)HalpEfiRuntimeServices.GetTime;
+    PVOID GetTime = (PVOID)HalpEfiRuntimeServices.GetTime;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS] = { 0 };
     HALP_EFI_TIME Time;
     ULONG_PTR Status;
     KIRQL OldIrql;
+    BOOLEAN Returned;
 
     if (!GetTime)
         return STATUS_NOT_IMPLEMENTED;
 
     RtlZeroMemory(&Time, sizeof(Time));
+    Arguments[0] = (ULONG_PTR)&Time;
+
     KeRaiseIrql(HIGH_LEVEL, &OldIrql);
     KeAcquireSpinLockAtDpcLevel(&HalpEfiTimeLock);
-    Status = GetTime(&Time, NULL);
+    Returned = HalpEfiCall(GetTime, Arguments, &Status);
     KeReleaseSpinLockFromDpcLevel(&HalpEfiTimeLock);
     KeLowerIrql(OldIrql);
+
+    if (!Returned)
+        return STATUS_UNSUCCESSFUL;
 
     if (Status != HALP_EFI_SUCCESS)
         return HalpEfiStatusToNtStatus(Status);
@@ -228,10 +264,12 @@ NTAPI
 HalpEfiSetTime(
     _In_ PTIME_FIELDS TimeFields)
 {
-    PHALP_EFI_SET_TIME SetTime = (PHALP_EFI_SET_TIME)HalpEfiRuntimeServices.SetTime;
+    PVOID SetTime = (PVOID)HalpEfiRuntimeServices.SetTime;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS] = { 0 };
     HALP_EFI_TIME Time;
     ULONG_PTR Status;
     KIRQL OldIrql;
+    BOOLEAN Returned;
 
     if (!SetTime)
         return STATUS_NOT_IMPLEMENTED;
@@ -246,11 +284,38 @@ HalpEfiSetTime(
     Time.Nanosecond = (ULONG)TimeFields->Milliseconds * 1000000;
     Time.TimeZone = HALP_EFI_UNSPECIFIED_TIMEZONE;
 
+    Arguments[0] = (ULONG_PTR)&Time;
+
     KeRaiseIrql(HIGH_LEVEL, &OldIrql);
     KeAcquireSpinLockAtDpcLevel(&HalpEfiTimeLock);
-    Status = SetTime(&Time);
+    Returned = HalpEfiCall(SetTime, Arguments, &Status);
     KeReleaseSpinLockFromDpcLevel(&HalpEfiTimeLock);
     KeLowerIrql(OldIrql);
 
+    if (!Returned)
+        return STATUS_UNSUCCESSFUL;
+
     return HalpEfiStatusToNtStatus(Status);
+}
+
+VOID
+NTAPI
+HalpEfiResetSystem(
+    _In_ ULONG ResetType)
+{
+    PVOID ResetSystem = (PVOID)HalpEfiRuntimeServices.ResetSystem;
+    ULONG_PTR Arguments[HALP_EFI_ARGUMENTS] = { 0 };
+    ULONG_PTR Status;
+
+    ASSERT(ResetType == HALP_EFI_RESET_COLD || ResetType == HALP_EFI_RESET_SHUTDOWN);
+
+    if (!ResetSystem)
+        return;
+
+    Arguments[0] = ResetType;
+    Arguments[1] = HALP_EFI_SUCCESS;
+
+    /* Tried even after another service faulted: this is the last call, and a fault only leaves the caller to halt. */
+    if (!HalpArchCallEfiRuntime(ResetSystem, Arguments, &Status))
+        DPRINT1("UEFI ResetSystem(%lu) faulted\n", ResetType);
 }

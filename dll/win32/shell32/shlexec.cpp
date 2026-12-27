@@ -1723,6 +1723,7 @@ static HRESULT shellex_run_context_menu_default(IShellExtInit *obj,
     ici.lpVerb = MAKEINTRESOURCEA(def);
     ici.hwnd = sei->hwnd;
     ici.lpParametersW = sei->lpParameters;
+    SeeMonitorToCmicPoint(sei, &ici);
 
     r = cm->InvokeCommand((LPCMINVOKECOMMANDINFO)&ici);
 
@@ -1844,6 +1845,7 @@ static HRESULT ShellExecute_ContextMenuVerb(LPSHELLEXECUTEINFOW sei)
     ici.hIcon = sei->hIcon;
     if (ici.fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE))
         ici.lpTitleW = sei->lpClass;
+    SeeMonitorToCmicPoint(sei, &ici);
 
     enum { idFirst = 1, idLast = 0x7fff };
     HMENU hMenu = CreatePopupMenu();
@@ -2379,6 +2381,11 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
     sei.lpParameters = args[0] ? args : NULL;
     sei.lpDirectory = dir[0] ? dir : NULL;
     sei.nShow = show;
+    if ((psei->fMask & (SEE_MASK_HMONITOR | SEE_MASK_ICON)) == SEE_MASK_HMONITOR)
+    {
+        sei.fMask |= SEE_MASK_HMONITOR;
+        sei.hMonitor = psei->hMonitor;
+    }
     if (!ShellExecuteExW(&sei))
         return FALSE;
 

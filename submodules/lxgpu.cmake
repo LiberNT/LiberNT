@@ -45,7 +45,7 @@ include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 include(ExternalProject)
 
 set(LXGPU_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/lxgpu")
-set(LXGPU_SDK_LIBDIR "${LXGPU_WORK_DIR}/reactos-sdk-lib")
+set(LXGPU_SDK_LIBDIR "${LXGPU_WORK_DIR}/libernt-sdk-lib")
 set(LXGPU_VIRGL_SOURCE_DIR "${LXGPU_WORK_DIR}/virglrenderer-source")
 set(LXGPU_EPOXY_SOURCE_DIR "${LXGPU_WORK_DIR}/libepoxy-source")
 set(LXGPU_BINARY_DIR "${LXGPU_WORK_DIR}/build")

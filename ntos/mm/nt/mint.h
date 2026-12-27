@@ -20,6 +20,10 @@
 
 #include <mm/nt/mmkernel.h>
 
+#define MI_PAGE_GRAPHICS_MASK \
+    (PAGE_GRAPHICS_NOACCESS | PAGE_GRAPHICS_READONLY | PAGE_GRAPHICS_READWRITE | PAGE_GRAPHICS_EXECUTE | \
+     PAGE_GRAPHICS_EXECUTE_READ | PAGE_GRAPHICS_EXECUTE_READWRITE | PAGE_GRAPHICS_COHERENT | PAGE_GRAPHICS_NOCACHE)
+
 #ifndef PAGE_ENCLAVE_UNVALIDATED
 #define PAGE_ENCLAVE_UNVALIDATED 0x20000000
 #endif
@@ -27,9 +31,10 @@
 #define MI_NT_UNUSED_SEGMENT_LIMIT 1024
 #define MI_NT_BOTTOM_UP_SLOTS 256
 #define MI_NT_HIGH_ENTROPY_FLOOR 0x100000000ULL
-#define MI_NT_HIGH_ENTROPY_LIMIT 0x10000000000ULL
+#define MI_NT_HIGH_ENTROPY_UNIT 0x10000000000ULL
 #define MI_NT_TOP_DOWN_GAP 0x9FFFF0000ULL
 #define MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE 0xFFFFF000000ULL
+#define MI_NT_MAXIMUM_RESERVED_SECTION_SIZE (1ULL << 51)
 NTSTATUS MiSetDirectFrameCache(_In_ ULONG Frame, _In_ ULONG Count, _In_ ULONG Flags);
 VOID MiDbgInitializeMapping(VOID);
 #define MI_NT_SECTION_TYPE_CODE 0x80
@@ -211,7 +216,10 @@ VOID MiSyncProcessCounters(_Inout_ PEPROCESS Process);
 BOOLEAN MiChargeProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 VOID MiReturnProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 BOOLEAN MiDynamicCodeBlocked(_In_ PEPROCESS Process);
+NTSTATUS MiVerifyImageSigning(_In_ PFILE_OBJECT FileObject, _Out_ PBOOLEAN VerifiedOut);
+NTSTATUS MiQueryImageSigning(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState, _Out_ PLONG StateOut);
 NTSTATUS MiValidateImageSigningPolicy(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
+NTSTATUS MiValidateDriverSigning(_In_ PSECTION Section, _In_ PCUNICODE_STRING FileName);
 BOOLEAN MiFrameIsRam(_In_ ULONG64 Frame);
 BOOLEAN MiSecureRangeConflict(_In_ PEPROCESS Process, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ BOOLEAN Release,
                               _In_ ULONG NewProtection);

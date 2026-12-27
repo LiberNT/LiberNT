@@ -4,11 +4,12 @@ list(APPEND SOURCE
     DsRoleGetPrimaryDomainInformation.c
     NetGetAadJoinInformation.c
     NetLocalGroupAddMembers.c
+    NetLocalGroupEnum.c
     NetQueryDisplayInformation.c
     NetScheduleJobEnum.c
     NetStatisticsGet.c
     NetWkstaGetInfo.c
-    NetUserAddHandles.c
+    NetUserAddSid.c
     NetUserEnum.c
     NetUserGetLocalGroups.c
     RemoteComputerSupports.c

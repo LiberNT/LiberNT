@@ -83,6 +83,16 @@ PKL NTAPI UserHklToTranslationKbl(HKL hKl);
 BOOL NTAPI UserSetDefaultInputLang(HKL hKl);
 VOID FASTCALL co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti);
 VOID FASTCALL IntSetForegroundKeyboardLayout(_In_ HKL hKL);
+typedef enum _KEYBOARD_LAYOUT_FILTER
+{
+    KeyboardLayoutOtherLanguages,
+    KeyboardLayoutSameLanguage,
+    KeyboardLayoutAnyLanguage
+} KEYBOARD_LAYOUT_FILTER;
+
+VOID FASTCALL IntLanguageToggle(_In_ PUSER_MESSAGE_QUEUE pFocusQueue,
+                                _In_ KEYBOARD_LAYOUT_FILTER Filter,
+                                _In_ INT nKeyState);
 extern DWORD gdwLanguageToggleKey;
 extern DWORD gdwLayoutToggleKey;
 extern BOOL gbEnableHexNumpad;
@@ -196,8 +206,15 @@ VOID NTAPI PointerDestroyTouchSource(struct _POINTER_TOUCH_SOURCE *Source);
 VOID NTAPI PointerProcessTouchFrame(struct _POINTER_TOUCH_SOURCE *Source, const TOUCH_CONTACT *Contacts, ULONG Count);
 VOID FASTCALL co_PointerRouteMessage(PTHREADINFO pti, MSG *Msg, LONG_PTR ExtraInfo);
 VOID FASTCALL PointerDefWindowProc(PWND Wnd, UINT Msg, WPARAM wParam);
+BOOLEAN FASTCALL co_PointerMouseToSink(PWND TopLevel, PWND Window, const MSG *Msg, LONG_PTR ExtraInfo);
+BOOL FASTCALL PointerGetInputTransform(UINT32 PointerId, INPUT_TRANSFORM *Transform);
+BOOLEAN FASTCALL PointerHasFrame(PTHREADINFO pti, UINT32 PointerId);
+BOOLEAN FASTCALL PointerSeenByWindow(PTHREADINFO pti, const MSG *Msg, LONG_PTR ExtraInfo, BOOLEAN Remove);
+NTSTATUS InputSinkReference(_In_ HANDLE SinkHandle, _Out_ PVOID *Sink);
+HWND InputSinkGetMouseWindow(_In_ PVOID Object);
 BOOL FASTCALL PointerGetTouchInfoList(UINT32 PointerId, ULONG PointerType, SIZE_T EntrySize, PULONG EntriesCount,
                                       PULONG PointerCount, PVOID PointerInfo);
+BOOL FASTCALL PointerGetRawData(UINT32 PointerId, UINT32 PropertiesCount, const POINTER_DEVICE_PROPERTY *Properties, PLONG Values);
 BOOL FASTCALL PointerInitializeTouchInjection(PPROCESSINFO ppi, UINT32 MaxCount, DWORD Mode);
 BOOL FASTCALL PointerInjectTouchInput(PPROCESSINFO ppi, UINT32 Count, const POINTER_TOUCH_INFO *Contacts);
 VOID FASTCALL PointerCleanupProcess(PPROCESSINFO ppi);

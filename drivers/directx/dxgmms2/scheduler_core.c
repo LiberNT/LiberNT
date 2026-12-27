@@ -60,6 +60,7 @@ Dxgmms2SchedCoreInitialize(
         Dxgmms2SchedCoreInitializeEngine(&Core->Engines[Index]);
     InitializeListHead(&Core->RetirementList);
     InitializeListHead(&Core->FreeList);
+    Core->MaxDispatched = DXGMMS2_SCHED_MAX_DISPATCHED;
     Core->NextDispatchSequence = 0;
     Core->AdmissionOpen = FALSE;
     Core->Started = FALSE;
@@ -74,6 +75,7 @@ Dxgmms2SchedCoreStart(
         return STATUS_INVALID_PARAMETER;
     if (Core->Started)
         return STATUS_INVALID_DEVICE_STATE;
+    ASSERT(Core->MaxDispatched != 0);
     Core->NextDispatchSequence = 0;
     Core->EngineCount = EngineCount;
     Core->Started = TRUE;
@@ -89,11 +91,59 @@ Dxgmms2SchedCoreSetAdmission(
     Core->AdmissionOpen = Open;
 }
 
+/* Gives Packet the place and the fence of First; everything between them moves back by one. The queue keeps its set of
+ * fences and their order. */
+static VOID
+Dxgmms2SchedCoreMoveAhead(
+    _Inout_ PDXGMMS2_SCHED_PACKET Packet,
+    _Inout_ PLIST_ENTRY First)
+{
+    PLIST_ENTRY Entry;
+    ULONG Fence = CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->SubmissionFenceId;
+
+    for (Entry = First; Entry != &Packet->Entry; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        PDXGMMS2_SCHED_PACKET Next = CONTAINING_RECORD(Entry->Flink, DXGMMS2_SCHED_PACKET, Entry);
+
+        ASSERT(!Earlier->FenceBound && !Earlier->Dispatched && !Earlier->Claimed);
+        Earlier->SubmissionFenceId = Next->SubmissionFenceId;
+    }
+    Packet->SubmissionFenceId = Fence;
+    RemoveEntryList(&Packet->Entry);
+    InsertTailList(First, &Packet->Entry);
+}
+
+/* A packet whose fence is fixed at admission cannot change places later, so it takes the place of the first packet that
+ * waits for a dependency of another context. It never passes a fixed fence or its own context. */
+static PLIST_ENTRY
+Dxgmms2SchedCoreFindWaitingWork(
+    _In_ PDXGMMS2_SCHED_ENGINE Engine,
+    _In_ PDXGMMS2_SCHED_PACKET Packet)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY First = NULL;
+
+    /* FIXME: a fixed fence behind waiting work of its own context still holds back every context */
+    for (Entry = Packet->Entry.Blink; Entry != &Engine->RunQueue; Entry = Entry->Blink)
+    {
+        PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (Earlier->FenceBound || Earlier->Dispatched || Earlier->Claimed || Earlier->OwnerCookie == Packet->OwnerCookie)
+            break;
+        if (!Earlier->Ready)
+            First = Entry;
+    }
+    return First;
+}
+
 /*
  * Dxgmms2SchedCoreAdmit
  *
  * Reserve a monotonically ordered fence slot. Unbound virtual submissions
  * receive their final slot when ready; patched and published fences are fixed.
+ * A virtual submission with a fixed fence may get an earlier slot than the
+ * one it asked for; OutFenceId is the one it keeps.
  */
 NTSTATUS
 Dxgmms2SchedCoreAdmit(
@@ -176,12 +226,20 @@ Dxgmms2SchedCoreAdmit(
         Engine->ReservedPacketCount--;
     Engine->LastSubmittedFenceId = FenceId;
     Core->TotalPackets++;
-    *OutFenceId = FenceId;
+    if (Packet->FenceBound && Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)
+    {
+        PLIST_ENTRY First = Dxgmms2SchedCoreFindWaitingWork(Engine, Packet);
+
+        if (First != NULL)
+            Dxgmms2SchedCoreMoveAhead(Packet, First);
+    }
+    *OutFenceId = Packet->SubmissionFenceId;
     return STATUS_SUCCESS;
 }
 
 static PDXGMMS2_SCHED_PACKET
 Dxgmms2SchedCoreNextReady(
+    _In_ PDXGMMS2_SCHED_CORE Core,
     _In_ PDXGMMS2_SCHED_ENGINE Engine,
     _Out_ PLIST_ENTRY *First)
 {
@@ -204,7 +262,7 @@ Dxgmms2SchedCoreNextReady(
                 return Best;
             /* A rejected packet holds no slot in the hardware queue. */
             if (NT_SUCCESS(Packet->DeferredStatus) &&
-                ++Dispatched >= DXGMMS2_SCHED_MAX_DISPATCHED)
+                ++Dispatched >= Core->MaxDispatched)
                 return NULL;
             continue;
         }
@@ -284,29 +342,14 @@ Dxgmms2SchedCoreClaim(
 
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
 
+    /* Keep the reserved identity set and queue's fence order intact while
+     * moving ready work ahead of contexts waiting for dependencies. */
     if (&Packet->Entry != First)
-    {
-        PLIST_ENTRY Entry;
-        ULONG Fence = CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->SubmissionFenceId;
-
-        /* Keep the reserved identity set and queue's fence order intact while
-         * moving ready work ahead of contexts waiting for dependencies. */
-        for (Entry = First; Entry != &Packet->Entry; Entry = Entry->Flink)
-        {
-            PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
-            PDXGMMS2_SCHED_PACKET Next = CONTAINING_RECORD(Entry->Flink, DXGMMS2_SCHED_PACKET, Entry);
-
-            ASSERT(!Earlier->FenceBound && !Earlier->Dispatched && !Earlier->Claimed);
-            Earlier->SubmissionFenceId = Next->SubmissionFenceId;
-        }
-        Packet->SubmissionFenceId = Fence;
-        RemoveEntryList(&Packet->Entry);
-        InsertTailList(First, &Packet->Entry);
-    }
+        Dxgmms2SchedCoreMoveAhead(Packet, First);
 
     Packet->Claimed = TRUE;
     Packet->ClaimToken = Engine->NextClaimToken++;
@@ -718,7 +761,7 @@ Dxgmms2SchedCorePeekNext(
     *OutPacketCookie = 0;
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
     *OutPacketCookie = Packet->PacketCookie;

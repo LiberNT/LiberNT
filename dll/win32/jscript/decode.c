@@ -112,6 +112,9 @@ HRESULT decode_source(WCHAR *code)
 {
     const WCHAR *src = code;
     WCHAR *dst = code;
+#ifdef __LIBERNT__
+    const WCHAR *end = code + lstrlenW(code);
+#endif
 
     static const WCHAR decode_beginW[] = L"#@~^";
     static const WCHAR decode_endW[] = L"^#~@";
@@ -126,6 +129,11 @@ HRESULT decode_source(WCHAR *code)
                 return JS_E_INVALID_CHAR;
 
             src += 8;
+
+#ifdef __LIBERNT__
+            if(len > end - src)
+                return JS_E_INVALID_CHAR;
+#endif
 
             for(i=0; i<len; i++) {
                 if (src[i] == '@') {

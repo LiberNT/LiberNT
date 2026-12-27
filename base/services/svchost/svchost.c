@@ -116,6 +116,10 @@ BuildCommandOptions (
                 pOptions->HasServiceGroup = TRUE;
                 pGroupName = &pOptions->ServiceGroupName;
             }
+            else if (*pch == 's' || *pch == 'S')
+            {
+                pGroupName = &pOptions->ServiceName;
+            }
 
             /* Keep going -- the name follows between spaces or quotes */
             pch++;
@@ -271,6 +275,17 @@ ReadPerInstanceRegistryParameters (
     return dwError;
 }
 
+static
+BOOL
+HostsService (
+    _In_ PSVCHOST_OPTIONS lpOptions,
+    _In_ LPCWSTR pszServiceName
+    )
+{
+    return (lpOptions->ServiceName == NULL) ||
+           (lstrcmpiW(lpOptions->ServiceName, pszServiceName) == 0);
+}
+
 VOID
 WINAPI
 BuildServiceArray (
@@ -303,7 +318,7 @@ BuildServiceArray (
     while (*pszServiceName != UNICODE_NULL)
     {
         /* For each one, increment the amount of services we'llhost */
-        ServiceCount++;
+        if (HostsService(lpOptions, pszServiceName)) ServiceCount++;
         pszServiceName += lstrlenW(pszServiceName) + 1;
     }
 
@@ -322,7 +337,7 @@ BuildServiceArray (
         while (*pszServiceName != UNICODE_NULL)
         {
             /* Save the service's name and move to the next entry */
-            pService++->pszServiceName = pszServiceName;
+            if (HostsService(lpOptions, pszServiceName)) pService++->pszServiceName = pszServiceName;
             pszServiceName += lstrlenW(pszServiceName) + 1;
         }
 

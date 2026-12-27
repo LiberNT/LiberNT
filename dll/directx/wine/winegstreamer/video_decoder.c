@@ -326,7 +326,7 @@ static HRESULT try_create_wg_transform(struct video_decoder *decoder, IMFMediaTy
      * transform to be able to queue its input buffers. We need to use a buffer list
      * to match its expectations.
      */
-    UINT32 low_latency;
+    UINT32 low_latency, count;
 
     if (decoder->wg_transform)
     {
@@ -336,6 +336,15 @@ static HRESULT try_create_wg_transform(struct video_decoder *decoder, IMFMediaTy
 
     if (SUCCEEDED(IMFAttributes_GetUINT32(decoder->attributes, &MF_LOW_LATENCY, &low_latency)))
         decoder->wg_transform_attrs.low_latency = !!low_latency;
+
+    if (FAILED(IMFAttributes_GetUINT32(decoder->attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT_PROGRESSIVE, &count))
+            && FAILED(IMFAttributes_GetUINT32(decoder->attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, &count))
+            && FAILED(IMFAttributes_GetUINT32(decoder->output_attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, &count)))
+        count = 10;
+    decoder->wg_transform_attrs.output_sample_count = max(3, min(count, 32));
+    if (FAILED(IMFAttributes_GetUINT32(decoder->output_attributes, &MF_SA_D3D11_BINDFLAGS, &count)))
+        count = 0;
+    decoder->wg_transform_attrs.output_bind_flags = count;
 
     return wg_transform_create_mf(decoder->input_type, output_type, &decoder->wg_transform_attrs, &decoder->wg_transform);
 }
@@ -348,6 +357,7 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
     IMFVideoMediaType *video_type;
     LONG default_stride, stride;
     UINT32 value, width, height;
+    GUID input_subtype;
     UINT64 ratio;
     HRESULT hr;
 
@@ -429,6 +439,13 @@ static HRESULT create_output_media_type(struct video_decoder *decoder, const GUI
         aperture = default_aperture;
     if (FAILED(hr = IMFVideoMediaType_SetBlob(video_type, &MF_MT_PAN_SCAN_APERTURE, (BYTE *)&aperture, sizeof(aperture))))
         goto done;
+
+    if (output_type && SUCCEEDED(IMFMediaType_GetGUID(decoder->input_type, &MF_MT_SUBTYPE, &input_subtype))
+            && (IsEqualGUID(&input_subtype, &MFVideoFormat_H264) || IsEqualGUID(&input_subtype, &MFVideoFormat_H264_ES)))
+    {
+        if (SUCCEEDED(hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_COMPRESSED, FALSE)))
+            hr = IMFVideoMediaType_SetUINT32(video_type, &MF_MT_AVG_BIT_ERROR_RATE, 0);
+    }
 
 done:
     if (SUCCEEDED(hr))
@@ -878,6 +895,32 @@ static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFM
     return E_NOTIMPL;
 }
 
+static HRESULT check_dxgi_video_device(IUnknown *manager)
+{
+    IMFDXGIDeviceManager *dxgi;
+    ID3D11VideoDevice *video;
+    HANDLE handle;
+    HRESULT hr;
+
+    assert(manager);
+    hr = IUnknown_QueryInterface(manager, &IID_IMFDXGIDeviceManager, (void **)&dxgi);
+    if (hr == E_NOINTERFACE)
+        return S_OK; /* The allocator also accepts IDirect3DDeviceManager9. */
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMFDXGIDeviceManager_OpenDeviceHandle(dxgi, &handle);
+    if (SUCCEEDED(hr))
+    {
+        hr = IMFDXGIDeviceManager_GetVideoService(dxgi, handle, &IID_ID3D11VideoDevice, (void **)&video);
+        if (SUCCEEDED(hr))
+            ID3D11VideoDevice_Release(video);
+        IMFDXGIDeviceManager_CloseDeviceHandle(dxgi, handle);
+    }
+    IMFDXGIDeviceManager_Release(dxgi);
+    return hr;
+}
+
 static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
 {
     struct video_decoder *decoder = impl_from_IMFTransform(iface);
@@ -888,6 +931,8 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
     switch (message)
     {
     case MFT_MESSAGE_SET_D3D_MANAGER:
+        if (param && FAILED(hr = check_dxgi_video_device((IUnknown *)param)))
+            return hr;
         if (FAILED(hr = IMFVideoSampleAllocatorEx_SetDirectXManager(decoder->allocator, (IUnknown *)param)))
             return hr;
 
@@ -980,6 +1025,8 @@ static HRESULT read_d3d11_sample(struct video_decoder *decoder, IMFSample **out,
     HRESULT hr;
 
     *out = NULL;
+    if ((hr = wg_transform_get_d3d11_sample(decoder->wg_transform, out, preserve_timestamps)) != MF_E_SAMPLEALLOCATOR_EMPTY)
+        return hr;
     if (FAILED(hr = init_allocator(decoder)))
     {
         ERR("Failed to initialize allocator, hr %#lx.\n", hr);
@@ -1845,7 +1892,7 @@ HRESULT h264_decoder_create(REFIID riid, void **out)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* TODO: VP8 input, once the FFmpeg payload carries a VP8 decoder */
 static const GUID *const vpx_decoder_input_types[] =
 {

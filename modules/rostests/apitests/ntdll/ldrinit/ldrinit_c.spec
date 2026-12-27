@@ -1,0 +1,2 @@
+@ stdcall LdrInitCReady()
+@ stdcall LdrInitCReserved()

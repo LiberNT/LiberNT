@@ -337,6 +337,7 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
     Logfile->CurrentEvent = Event;
     if (Logfile->EventCallback)
         Logfile->EventCallback(&Event);
+    EtwpDispatchClassCallback(&Event);
 }
 
 static VOID
@@ -442,6 +443,7 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     Logfile->CurrentEvent = Event;
     if (Logfile->EventCallback)
         Logfile->EventCallback(&Event);
+    EtwpDispatchClassCallback(&Event);
 }
 
 static BOOL

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 machine initialization for UEFI
  * COPYRIGHT:   Copyright 2025 Ahmed Arif (arif.ing@outlook.com)

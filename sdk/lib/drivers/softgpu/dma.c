@@ -59,6 +59,75 @@ SoftGpuTraceElapsedUs(
     return (End100ns - Start100ns) / 10ULL;
 }
 
+SIZE_T
+SoftGpuSegmentSize(
+    _In_ PSOFTGPU_DEVICE Device)
+{
+    return Device->RenderOnly ? Device->ApertureSize : Device->FrameBufferSize;
+}
+
+static VOID
+SoftGpuDropApertureRange(
+    _In_ PSOFTGPU_APERTURE_RANGE Range);
+
+static NTSTATUS
+SoftGpuAcquireSegmentView(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length,
+    _Out_ PSOFTGPU_SEGMENT_VIEW View)
+{
+    PLIST_ENTRY Entry;
+    SIZE_T Offset;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    RtlZeroMemory(View, sizeof(*View));
+    if (!Device->RenderOnly)
+    {
+        Status = SoftGpu2dResolveSlabRange((ULONGLONG)Device->FrameBufferPhys.QuadPart,
+                                           Device->FrameBufferSize,
+                                           Address,
+                                           Length,
+                                           &Offset);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        View->Base = (PUCHAR)Device->FrameBuffer + Offset;
+        View->Size = Device->FrameBufferSize - Offset;
+        return STATUS_SUCCESS;
+    }
+
+    Status = STATUS_INVALID_ADDRESS;
+    KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+    {
+        PSOFTGPU_APERTURE_RANGE Range = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
+
+        Status = SoftGpu2dResolveSlabRange(Range->Address, Range->Size, Address, Length, &Offset);
+        if (NT_SUCCESS(Status))
+        {
+            LONG References = InterlockedIncrement(&Range->References);
+
+            ASSERT(References > 1);
+            DBG_UNREFERENCED_LOCAL_VARIABLE(References);
+            View->Base = Range->SystemVa + Offset;
+            View->Size = Range->Size - Offset;
+            View->Range = Range;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+    return Status;
+}
+
+static VOID
+SoftGpuReleaseSegmentView(
+    _In_ PSOFTGPU_SEGMENT_VIEW View)
+{
+    if (View->Range != NULL)
+        SoftGpuDropApertureRange(View->Range);
+}
+
 /* =========================================================================
  * SoftGpuDpcRoutine  — KDPC callback
  * =========================================================================
@@ -78,37 +147,28 @@ SoftGpuExecuteBlt(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ CONST SOFTGPU_CMD *Cmd)
 {
-    ULONGLONG SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
-    SIZE_T SrcOffset;
-    SIZE_T DstOffset;
+    SOFTGPU_SEGMENT_VIEW Source;
+    SOFTGPU_SEGMENT_VIEW Destination;
     NTSTATUS Status;
 
-    Status = SoftGpu2dResolveSlabRange(
-                 SlabBase,
-                 Device->FrameBufferSize,
-                 Cmd->SrcAddress,
-                 1,
-                 &SrcOffset);
+    Status = SoftGpuAcquireSegmentView(Device, Cmd->SrcAddress, 1, &Source);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = SoftGpu2dResolveSlabRange(
-                 SlabBase,
-                 Device->FrameBufferSize,
-                 Cmd->DstAddress,
-                 1,
-                 &DstOffset);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    return SoftGpu2dCopyRect(
-        (PUCHAR)Device->FrameBuffer + SrcOffset,
-        Device->FrameBufferSize - SrcOffset,
-        Cmd->SrcPitch,
-        &Cmd->SrcRect,
-        (PUCHAR)Device->FrameBuffer + DstOffset,
-        Device->FrameBufferSize - DstOffset,
-        Cmd->DstPitch,
-        &Cmd->DstRect);
+    Status = SoftGpuAcquireSegmentView(Device, Cmd->DstAddress, 1, &Destination);
+    if (NT_SUCCESS(Status))
+    {
+        Status = SoftGpu2dCopyRect(Source.Base,
+                                   Source.Size,
+                                   Cmd->SrcPitch,
+                                   &Cmd->SrcRect,
+                                   Destination.Base,
+                                   Destination.Size,
+                                   Cmd->DstPitch,
+                                   &Cmd->DstRect);
+        SoftGpuReleaseSegmentView(&Destination);
+    }
+    SoftGpuReleaseSegmentView(&Source);
+    return Status;
 }
 
 static NTSTATUS
@@ -116,25 +176,19 @@ SoftGpuExecuteFill(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ CONST SOFTGPU_CMD *Cmd)
 {
-    ULONGLONG SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
-    SIZE_T DstOffset;
+    SOFTGPU_SEGMENT_VIEW Destination;
     NTSTATUS Status;
 
-    Status = SoftGpu2dResolveSlabRange(
-                 SlabBase,
-                 Device->FrameBufferSize,
-                 Cmd->DstAddress,
-                 1,
-                 &DstOffset);
+    Status = SoftGpuAcquireSegmentView(Device, Cmd->DstAddress, 1, &Destination);
     if (!NT_SUCCESS(Status))
         return Status;
-
-    return SoftGpu2dFillRect(
-        (PUCHAR)Device->FrameBuffer + DstOffset,
-        Device->FrameBufferSize - DstOffset,
-        Cmd->DstPitch,
-        &Cmd->DstRect,
-        Cmd->Color);
+    Status = SoftGpu2dFillRect(Destination.Base,
+                               Destination.Size,
+                               Cmd->DstPitch,
+                               &Cmd->DstRect,
+                               Cmd->Color);
+    SoftGpuReleaseSegmentView(&Destination);
+    return Status;
 }
 
 static BOOLEAN
@@ -449,27 +503,20 @@ SoftGpuExecutePage(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ CONST SOFTGPU_CMD *Cmd)
 {
-    ULONGLONG SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
-    SIZE_T SlabOffset;
-    PUCHAR SlabVa;
+    SOFTGPU_SEGMENT_VIEW View;
     NTSTATUS Status;
 
-    Status = SoftGpu2dResolveSlabRange(
-                 SlabBase,
-                 Device->FrameBufferSize,
-                 Cmd->SlabAddress,
-                 Cmd->ByteCount,
-                 &SlabOffset);
-    if (!NT_SUCCESS(Status))
-        return Status;
     if (Cmd->SystemAddress == 0)
         return STATUS_INVALID_ADDRESS;
+    Status = SoftGpuAcquireSegmentView(Device, Cmd->SlabAddress, Cmd->ByteCount, &View);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    SlabVa = (PUCHAR)Device->FrameBuffer + SlabOffset;
     if ((Cmd->Flags & SOFTGPU_CMD_FLAG_TO_SLAB) != 0)
-        RtlCopyMemory(SlabVa, (PVOID)(ULONG_PTR)Cmd->SystemAddress, (SIZE_T)Cmd->ByteCount);
+        RtlCopyMemory(View.Base, (PVOID)(ULONG_PTR)Cmd->SystemAddress, (SIZE_T)Cmd->ByteCount);
     else
-        RtlCopyMemory((PVOID)(ULONG_PTR)Cmd->SystemAddress, SlabVa, (SIZE_T)Cmd->ByteCount);
+        RtlCopyMemory((PVOID)(ULONG_PTR)Cmd->SystemAddress, View.Base, (SIZE_T)Cmd->ByteCount);
+    SoftGpuReleaseSegmentView(&View);
     return STATUS_SUCCESS;
 }
 
@@ -478,8 +525,7 @@ SoftGpuExecuteFillLinear(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ CONST SOFTGPU_CMD *Cmd)
 {
-    ULONGLONG SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
-    SIZE_T SlabOffset;
+    SOFTGPU_SEGMENT_VIEW View;
     PULONG SlabVa;
     SIZE_T Count;
     SIZE_T Index;
@@ -489,19 +535,15 @@ SoftGpuExecuteFillLinear(
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
-    Status = SoftGpu2dResolveSlabRange(
-                 SlabBase,
-                 Device->FrameBufferSize,
-                 Cmd->SlabAddress,
-                 Cmd->ByteCount,
-                 &SlabOffset);
+    Status = SoftGpuAcquireSegmentView(Device, Cmd->SlabAddress, Cmd->ByteCount, &View);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    SlabVa = (PULONG)((PUCHAR)Device->FrameBuffer + SlabOffset);
+    SlabVa = (PULONG)View.Base;
     Count = (SIZE_T)(Cmd->ByteCount / sizeof(ULONG));
     for (Index = 0; Index < Count; Index++)
         SlabVa[Index] = Cmd->Color;
+    SoftGpuReleaseSegmentView(&View);
     return STATUS_SUCCESS;
 }
 
@@ -637,25 +679,15 @@ SoftGpuTestFenceWait(
                : SoftGpuFenceWaitPending;
 }
 
-static volatile LONG64 *
-SoftGpuResolveSlabFence(
+static BOOLEAN
+SoftGpuAcquireSegmentFence(
     _In_ PSOFTGPU_DEVICE Device,
-    _In_ ULONGLONG Address)
+    _In_ ULONGLONG Address,
+    _Out_ PSOFTGPU_SEGMENT_VIEW View)
 {
-    SIZE_T Offset;
-
-    if (Address == 0 ||
-        (Address & (sizeof(UINT64) - 1)) != 0 ||
-        !NT_SUCCESS(SoftGpu2dResolveSlabRange(
-            (ULONGLONG)Device->FrameBufferPhys.QuadPart,
-            Device->FrameBufferSize,
-            Address,
-            sizeof(UINT64),
-            &Offset)))
-    {
-        return NULL;
-    }
-    return (volatile LONG64 *)((PUCHAR)Device->FrameBuffer + Offset);
+    return Address != 0 &&
+           (Address & (sizeof(UINT64) - 1)) == 0 &&
+           NT_SUCCESS(SoftGpuAcquireSegmentView(Device, Address, sizeof(UINT64), View));
 }
 
 /*
@@ -899,9 +931,10 @@ SoftGpuExecuteDmaBuffer(
         if (Cmd->Op == SOFTGPU_CMD_OP_WAIT_FENCE &&
             !Submit->VirtualAddressing && Cmd->FenceGpuVa == 0)
         {
-            volatile LONG64 *Fence = SoftGpuResolveSlabFence(Device, Cmd->DstAddress);
+            SOFTGPU_SEGMENT_VIEW Fence;
+            ULONGLONG Value;
 
-            if (Fence == NULL)
+            if (!SoftGpuAcquireSegmentFence(Device, Cmd->DstAddress, &Fence))
             {
                 Result->ResumeOffset = Offset;
                 SoftGpuSetExecutionFault(Result,
@@ -911,7 +944,9 @@ SoftGpuExecuteDmaBuffer(
                                          DXGK_GENERAL_ERROR_INVALID_INSTRUCTION);
                 break;
             }
-            if ((ULONGLONG)ReadAcquire64(Fence) < Cmd->FenceValue)
+            Value = (ULONGLONG)ReadAcquire64((volatile LONG64 *)Fence.Base);
+            SoftGpuReleaseSegmentView(&Fence);
+            if (Value < Cmd->FenceValue)
             {
                 Result->ResumeOffset = Offset;
                 Result->Outcome = SoftGpuExecutionPending;
@@ -969,9 +1004,9 @@ SoftGpuExecuteDmaBuffer(
         if (Cmd->Op == SOFTGPU_CMD_OP_SIGNAL_FENCE &&
             !Submit->VirtualAddressing && Cmd->FenceGpuVa == 0)
         {
-            volatile LONG64 *Fence = SoftGpuResolveSlabFence(Device, Cmd->DstAddress);
+            SOFTGPU_SEGMENT_VIEW Fence;
 
-            if (Fence == NULL)
+            if (!SoftGpuAcquireSegmentFence(Device, Cmd->DstAddress, &Fence))
             {
                 Result->ResumeOffset = Offset;
                 SoftGpuSetExecutionFault(Result,
@@ -981,7 +1016,8 @@ SoftGpuExecuteDmaBuffer(
                                          DXGK_GENERAL_ERROR_INVALID_INSTRUCTION);
                 break;
             }
-            WriteRelease64(Fence, (LONG64)Cmd->FenceValue);
+            WriteRelease64((volatile LONG64 *)Fence.Base, (LONG64)Cmd->FenceValue);
+            SoftGpuReleaseSegmentView(&Fence);
         }
         else if (Cmd->Op == SOFTGPU_CMD_OP_SIGNAL_FENCE)
         {
@@ -1796,7 +1832,7 @@ SoftGpuValidateAllocationOpen(
     {
         return STATUS_INVALID_HANDLE;
     }
-    if (Open->Size == 0 || Open->Size > KmdDevice->Adapter->FrameBufferSize)
+    if (Open->Size == 0 || Open->Size > SoftGpuSegmentSize(KmdDevice->Adapter))
         return STATUS_INVALID_BUFFER_SIZE;
     return STATUS_SUCCESS;
 }
@@ -1846,8 +1882,8 @@ SoftGpuResolveRenderPlacement(
     _In_ PSOFTGPU_OPENALLOC Open,
     _Out_ PULONGLONG Address)
 {
-    SIZE_T SlabOffset;
-    SIZE_T Remaining;
+    SOFTGPU_SEGMENT_VIEW View;
+    NTSTATUS Status;
 
     if (Device == NULL || Allocation == NULL || Patch == NULL ||
         Open == NULL || Address == NULL)
@@ -1871,13 +1907,13 @@ SoftGpuResolveRenderPlacement(
     *Address =
         (ULONGLONG)Allocation->PhysicalAddress.QuadPart +
         Patch->AllocationOffset;
-    Remaining = Open->Size - Patch->AllocationOffset;
-    return SoftGpu2dResolveSlabRange(
-               (ULONGLONG)Device->FrameBufferPhys.QuadPart,
-               Device->FrameBufferSize,
-               *Address,
-               Remaining,
-               &SlabOffset);
+    Status = SoftGpuAcquireSegmentView(Device,
+                                       *Address,
+                                       Open->Size - Patch->AllocationOffset,
+                                       &View);
+    if (NT_SUCCESS(Status))
+        SoftGpuReleaseSegmentView(&View);
+    return Status;
 }
 
 static NTSTATUS
@@ -2258,6 +2294,145 @@ SoftGpuDdiRender(
  * =========================================================================
  */
 
+static NTSTATUS
+SoftGpuMapAperture(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ CONST DXGK_BUILDPAGINGBUFFER_MAP_APERTURE *Map)
+{
+    PSOFTGPU_APERTURE_RANGE Range;
+    PLIST_ENTRY Entry;
+    ULONGLONG Address;
+    SIZE_T Size;
+    SIZE_T SourceOffset = (SIZE_T)Map->MdlOffset << PAGE_SHIFT;
+    PVOID SystemVa;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    if (!Device->RenderOnly || Map->SegmentId != SOFTGPU_SEGMENT_ID || Map->pMdl == NULL ||
+        Map->NumberOfPages == 0 ||
+        Map->NumberOfPages > (Device->ApertureSize >> PAGE_SHIFT) ||
+        Map->OffsetInPages > (Device->ApertureSize >> PAGE_SHIFT) - Map->NumberOfPages)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Address = SOFTGPU_APERTURE_BASE + ((ULONGLONG)Map->OffsetInPages << PAGE_SHIFT);
+    Size = Map->NumberOfPages << PAGE_SHIFT;
+    if (MmGetMdlByteOffset(Map->pMdl) != 0 ||
+        SourceOffset > ROUND_TO_PAGES(MmGetMdlByteCount(Map->pMdl)) ||
+        Size > ROUND_TO_PAGES(MmGetMdlByteCount(Map->pMdl)) - SourceOffset)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    SystemVa = MmGetSystemAddressForMdlSafe(Map->pMdl, NormalPagePriority | MdlMappingNoExecute);
+    if (SystemVa == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Range = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Range), SOFTGPU_POOL_TAG);
+    if (Range == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Range->Address = Address;
+    Range->Size = Size;
+    Range->SystemVa = (PUCHAR)SystemVa + SourceOffset;
+    Range->References = 1;
+    KeInitializeEvent(&Range->ZeroEvent, NotificationEvent, FALSE);
+
+    KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+    {
+        PSOFTGPU_APERTURE_RANGE Other = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
+
+        if (Address < Other->Address + Other->Size && Other->Address < Address + Size)
+        {
+            KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+            ASSERTMSG("aperture pages mapped twice", FALSE);
+            ExFreePoolWithTag(Range, SOFTGPU_POOL_TAG);
+            return STATUS_CONFLICTING_ADDRESSES;
+        }
+    }
+    InsertTailList(&Device->ApertureRanges, &Range->Link);
+    KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+SoftGpuDropApertureRange(
+    _In_ PSOFTGPU_APERTURE_RANGE Range)
+{
+    LONG References = InterlockedDecrement(&Range->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+        KeSetEvent(&Range->ZeroEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID
+SoftGpuFreeApertureRange(
+    _In_ PSOFTGPU_APERTURE_RANGE Range)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    SoftGpuDropApertureRange(Range);
+    (VOID)KeWaitForSingleObject(&Range->ZeroEvent, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Range->References == 0);
+    ExFreePoolWithTag(Range, SOFTGPU_POOL_TAG);
+}
+
+static NTSTATUS
+SoftGpuUnmapAperture(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ UINT SegmentId,
+    _In_ SIZE_T OffsetInPages,
+    _In_ SIZE_T NumberOfPages)
+{
+    PSOFTGPU_APERTURE_RANGE Range = NULL;
+    PLIST_ENTRY Entry;
+    ULONGLONG Address;
+    KIRQL OldIrql;
+
+    if (!Device->RenderOnly || SegmentId != SOFTGPU_SEGMENT_ID || NumberOfPages == 0 ||
+        NumberOfPages > (Device->ApertureSize >> PAGE_SHIFT) ||
+        OffsetInPages > (Device->ApertureSize >> PAGE_SHIFT) - NumberOfPages)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Address = SOFTGPU_APERTURE_BASE + ((ULONGLONG)OffsetInPages << PAGE_SHIFT);
+
+    KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+    {
+        PSOFTGPU_APERTURE_RANGE Other = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
+
+        if (Other->Address == Address)
+        {
+            ASSERT(Other->Size == NumberOfPages << PAGE_SHIFT);
+            RemoveEntryList(&Other->Link);
+            Range = Other;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+    if (Range != NULL)
+        SoftGpuFreeApertureRange(Range);
+    return STATUS_SUCCESS;
+}
+
+VOID
+SoftGpuReleaseApertureRanges(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    LIST_ENTRY Ranges;
+    KIRQL OldIrql;
+
+    InitializeListHead(&Ranges);
+    KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+    while (!IsListEmpty(&Device->ApertureRanges))
+        InsertTailList(&Ranges, RemoveHeadList(&Device->ApertureRanges));
+    KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+
+    while (!IsListEmpty(&Ranges))
+        SoftGpuFreeApertureRange(CONTAINING_RECORD(RemoveHeadList(&Ranges), SOFTGPU_APERTURE_RANGE, Link));
+}
+
 static PSOFTGPU_CMD
 SoftGpuBeginPagingCommand(
     _Inout_ PDXGKARG_BUILDPAGINGBUFFER BuildPagingBuffer)
@@ -2289,8 +2464,8 @@ SoftGpuEndPagingCommand(
  * engine executes at submission time.  The framebuffer slab is the memory
  * segment, so a transfer is a linear move between a slab physical address and
  * the kernel mapping of the backing MDL dxgkrnl supplied.  Operations this
- * software device genuinely has nothing to execute for (aperture mapping,
- * discard, residency notification) still emit an ordered no-op record so the
+ * software device genuinely has nothing to execute for (discard, residency
+ * notification) still emit an ordered no-op record so the
  * packet retires through the normal fence path rather than reporting false
  * completion without a packet.
  *
@@ -2312,10 +2487,33 @@ SoftGpuDdiBuildPagingBuffer(
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC || BuildPagingBuffer == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
+    SlabBase = Device->RenderOnly ? SOFTGPU_APERTURE_BASE : (ULONGLONG)Device->FrameBufferPhys.QuadPart;
 
     switch (BuildPagingBuffer->Operation)
     {
+        case DXGK_OPERATION_MAP_APERTURE_SEGMENT:
+        case DXGK_OPERATION_UNMAP_APERTURE_SEGMENT:
+        {
+            NTSTATUS Status;
+
+            /* A retirement outside the paging node supplies no DMA buffer. */
+            if (BuildPagingBuffer->pDmaBuffer != NULL &&
+                SoftGpuBeginPagingCommand(BuildPagingBuffer) == NULL)
+            {
+                return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+            }
+            if (BuildPagingBuffer->Operation == DXGK_OPERATION_MAP_APERTURE_SEGMENT)
+                Status = SoftGpuMapAperture(Device, &BuildPagingBuffer->MapApertureSegment);
+            else
+                Status = SoftGpuUnmapAperture(Device,
+                                              BuildPagingBuffer->UnmapApertureSegment.SegmentId,
+                                              BuildPagingBuffer->UnmapApertureSegment.OffsetInPages,
+                                              BuildPagingBuffer->UnmapApertureSegment.NumberOfPages);
+            if (NT_SUCCESS(Status) && BuildPagingBuffer->pDmaBuffer != NULL)
+                SoftGpuEndPagingCommand(BuildPagingBuffer);
+            return Status;
+        }
+
         case DXGK_OPERATION_TRANSFER:
         {
             CONST DXGK_BUILDPAGINGBUFFER_TRANSFER *Transfer = &BuildPagingBuffer->Transfer;
@@ -2341,7 +2539,7 @@ SoftGpuDdiBuildPagingBuffer(
             }
             if (Mdl == NULL)
                 return STATUS_INVALID_PARAMETER;
-            if (SlabOffset + Transfer->TransferSize > Device->FrameBufferSize)
+            if (SlabOffset + Transfer->TransferSize > SoftGpuSegmentSize(Device))
                 return STATUS_INVALID_PARAMETER;
 
             SystemVa = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
@@ -2367,7 +2565,7 @@ SoftGpuDdiBuildPagingBuffer(
             if (Fill->Destination.SegmentId != SOFTGPU_SEGMENT_ID || Fill->FillSize == 0)
                 return STATUS_NOT_SUPPORTED;
             SlabOffset = (ULONGLONG)Fill->Destination.SegmentAddress.QuadPart;
-            if (SlabOffset + Fill->FillSize > Device->FrameBufferSize)
+            if (SlabOffset + Fill->FillSize > SoftGpuSegmentSize(Device))
                 return STATUS_INVALID_PARAMETER;
 
             Cmd = SoftGpuBeginPagingCommand(BuildPagingBuffer);

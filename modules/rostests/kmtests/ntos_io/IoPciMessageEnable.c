@@ -8,6 +8,7 @@
 #include <kmt_test.h>
 #include <initguid.h>
 #include <devpkey.h>
+#include <cfg.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -153,6 +154,22 @@ EnabledCountFor(
     return Shift;
 }
 
+/* A stopped or failed function keeps its enable bit and has no resources: only a started one is checked */
+static
+BOOLEAN
+IsStarted(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    ULONG DevNodeStatus = 0, Required;
+    DEVPROPTYPE Type;
+    NTSTATUS Status;
+
+    Status = IoGetDevicePropertyData(Pdo, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(DevNodeStatus),
+                                     &DevNodeStatus, &Required, &Type);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return NT_SUCCESS(Status) && (DevNodeStatus & DN_STARTED);
+}
+
 START_TEST(IoPciMessageEnable)
 {
     OBJECT_ATTRIBUTES Attributes;
@@ -188,17 +205,26 @@ START_TEST(IoPciMessageEnable)
             PKEY_VALUE_PARTIAL_INFORMATION Value;
             ULONG Bus, Address, Length, Slot, Messages;
             PCI_SLOT_NUMBER SlotNumber;
-            USHORT Control = 0;
+            USHORT Control = 0, Vendor = PCI_INVALID_VENDORID;
             UCHAR Capability;
 
             if ((List[Index]->Flags & DO_BUS_ENUMERATED_DEVICE) &&
                 NT_SUCCESS(IoGetDeviceProperty(List[Index], DevicePropertyBusNumber, sizeof(Bus), &Bus, &Length)) &&
-                NT_SUCCESS(IoGetDeviceProperty(List[Index], DevicePropertyAddress, sizeof(Address), &Address, &Length)))
+                NT_SUCCESS(IoGetDeviceProperty(List[Index], DevicePropertyAddress, sizeof(Address), &Address, &Length)) &&
+                IsStarted(List[Index]))
             {
                 SlotNumber.u.AsULONG = 0;
                 SlotNumber.u.bits.DeviceNumber = Address >> 16;
                 SlotNumber.u.bits.FunctionNumber = Address & 0xFFFF;
                 Slot = SlotNumber.u.AsULONG;
+
+                if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot, &Vendor, 0, sizeof(Vendor)) != sizeof(Vendor) ||
+                    Vendor == PCI_INVALID_VENDORID)
+                {
+                    trace("%02lx:%02lx.%lx is started and its configuration cannot be read\n", Bus, Address >> 16,
+                          Address & 0xFFFF);
+                    continue;
+                }
 
                 Capability = FindMsiCapability(Bus, Slot);
                 if (Capability != 0 &&

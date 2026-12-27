@@ -259,6 +259,115 @@ IntGdiBlackOutExcludedPlg(
     }
 }
 
+typedef enum _GDI_COPY_KIND
+{
+    GdiCopyStretch,
+    GdiCopyBitBlt,
+    GdiCopyMask,
+} GDI_COPY_KIND;
+
+static
+BOOL
+IntGdiStretchBlt(
+    _In_ HDC hDCDest,
+    _In_ INT XOriginDest,
+    _In_ INT YOriginDest,
+    _In_ INT WidthDest,
+    _In_ INT HeightDest,
+    _In_ HDC hDCSrc,
+    _In_ INT XOriginSrc,
+    _In_ INT YOriginSrc,
+    _In_ INT WidthSrc,
+    _In_ INT HeightSrc,
+    _In_ DWORD dwRop3,
+    _In_ DWORD dwBackColor,
+    _In_ GDI_COPY_KIND Kind);
+
+/* A mapping that mirrors the x axis gives the last pixel of a span and not the one after it */
+static
+VOID
+IntCloseMirroredSpan(
+    _In_ PDC pdc,
+    _In_ LONG Width,
+    _Inout_ PRECTL prcl)
+{
+    if ((pdc->pdcattr->dwLayout & LAYOUT_RTL) && (prcl->left > prcl->right) == (Width > 0))
+    {
+        prcl->left++;
+        prcl->right++;
+    }
+}
+
+/* A copy without mirroring lands one pixel beside the rectangle, as on Windows 11 */
+static
+VOID
+IntCloseUnmirroredSpan(
+    _In_ PDC pdc,
+    _In_ LONG Width,
+    _Inout_ PRECTL prcl)
+{
+    if ((pdc->pdcattr->dwLayout & LAYOUT_RTL) && (prcl->left > prcl->right) == (Width > 0))
+    {
+        LONG Left = prcl->left;
+        LONG Shift = (Width < 0) ? 2 : 0;
+
+        prcl->left = prcl->right + Shift;
+        prcl->right = Left + Shift;
+    }
+}
+
+static
+VOID
+IntSwapSpan(
+    _Inout_ PRECTL prcl)
+{
+    LONG Left = prcl->left;
+
+    prcl->left = prcl->right;
+    prcl->right = Left;
+}
+
+static
+BOOL
+IntIsMirroredDC(
+    _In_opt_ HDC hdc)
+{
+    PDC pdc = (hdc != NULL) ? DC_LockDc(hdc) : NULL;
+    BOOL Mirrored;
+
+    if (pdc == NULL)
+        return FALSE;
+    Mirrored = (pdc->pdcattr->dwLayout & LAYOUT_RTL) != 0;
+    DC_UnlockDc(pdc);
+    return Mirrored;
+}
+
+static
+PSURFACE
+IntCreateMirroredCopy(
+    _In_ PSURFACE psurfSrc,
+    _In_ PRECTL prclSrc)
+{
+    RECTL rclCopy = { prclSrc->right - prclSrc->left, 0, 0, prclSrc->bottom - prclSrc->top };
+    RECTL rclSrc = *prclSrc;
+    PSURFACE psurf;
+
+    ASSERT(rclCopy.left > 0);
+    ASSERT(rclCopy.bottom > 0);
+    psurf = SURFACE_AllocSurface(STYPE_BITMAP, rclCopy.left, rclCopy.bottom,
+                                 psurfSrc->SurfObj.iBitmapFormat, 0, 0, 0, NULL);
+    if (psurf == NULL)
+        return NULL;
+    SURFACE_vSetPalette(psurf, psurfSrc->ppal);
+    if (!IntEngStretchBlt(&psurf->SurfObj, &psurfSrc->SurfObj, NULL, NULL, NULL, NULL, &rclCopy, &rclSrc,
+                          NULL, NULL, NULL, COLORONCOLOR, ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY), FALSE))
+    {
+        GDIOBJ_vDeleteObject(&psurf->BaseObject);
+        return NULL;
+    }
+    return psurf;
+}
+
 static
 BOOL
 IntGdiAlphaBlend(
@@ -279,9 +388,9 @@ IntGdiAlphaBlend(
     PDC DCSrc;
     HDC ahDC[2];
     PGDIOBJ apObj[2];
-    SURFACE *BitmapDest, *BitmapSrc;
+    SURFACE *BitmapDest, *BitmapSrc, *BitmapMirrored = NULL;
     RECTL DestRect, SourceRect;
-    BOOL bResult;
+    BOOL bResult, bMirror = FALSE;
     EXLATEOBJ exlo;
     BLENDOBJ BlendObj;
     BlendObj.BlendFunction = BlendFunc;
@@ -325,6 +434,15 @@ IntGdiAlphaBlend(
     DestRect.right  = XOriginDest + WidthDest;
     DestRect.bottom = YOriginDest + HeightDest;
     IntLPtoDP(DCDest, (LPPOINT)&DestRect, 2);
+    if (DCDest->pdcattr->dwLayout & LAYOUT_BITMAPORIENTATIONPRESERVED)
+        IntCloseUnmirroredSpan(DCDest, WidthDest, &DestRect);
+    else
+        IntCloseMirroredSpan(DCDest, WidthDest, &DestRect);
+    if ((DCDest->pdcattr->dwLayout & LAYOUT_RTL) && DestRect.left > DestRect.right)
+    {
+        IntSwapSpan(&DestRect);
+        bMirror = !bMirror;
+    }
 
     DestRect.left   += DCDest->ptlDCOrig.x;
     DestRect.top    += DCDest->ptlDCOrig.y;
@@ -341,6 +459,12 @@ IntGdiAlphaBlend(
     SourceRect.right  = XOriginSrc + WidthSrc;
     SourceRect.bottom = YOriginSrc + HeightSrc;
     IntLPtoDP(DCSrc, (LPPOINT)&SourceRect, 2);
+    IntCloseMirroredSpan(DCSrc, WidthSrc, &SourceRect);
+    if ((DCSrc->pdcattr->dwLayout & LAYOUT_RTL) && SourceRect.left > SourceRect.right)
+    {
+        IntSwapSpan(&SourceRect);
+        bMirror = !bMirror;
+    }
 
     SourceRect.left   += DCSrc->ptlDCOrig.x;
     SourceRect.top    += DCSrc->ptlDCOrig.y;
@@ -418,6 +542,21 @@ IntGdiAlphaBlend(
         }
     }
 
+    if (bMirror && !RECTL_bIsEmptyRect(&SourceRect))
+    {
+        BitmapMirrored = IntCreateMirroredCopy(BitmapSrc, &SourceRect);
+        if (BitmapMirrored == NULL)
+        {
+            EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            bResult = FALSE;
+            goto leave;
+        }
+        BitmapSrc = BitmapMirrored;
+        SourceRect.right -= SourceRect.left;
+        SourceRect.bottom -= SourceRect.top;
+        SourceRect.left = SourceRect.top = 0;
+    }
+
     /* Create the XLATEOBJ. */
     EXLATEOBJ_vInitXlateFromDCs(&exlo, DCSrc, DCDest);
 
@@ -432,6 +571,8 @@ IntGdiAlphaBlend(
                                &BlendObj);
 
     EXLATEOBJ_vCleanup(&exlo);
+    if (BitmapMirrored != NULL)
+        GDIOBJ_vDeleteObject(&BitmapMirrored->BaseObject);
 leave :
     TRACE("Finishing blit\n");
     DC_vFinishBlit(DCDest, DCSrc);
@@ -461,6 +602,7 @@ NtGdiAlphaBlend(
     PREGION prgnExcluded = UserCaptureExcludedRegion(hDCSrc);
     BOOL Ret;
 
+    IntCompositionMergeRect(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest);
     Ret = IntGdiAlphaBlend(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest,
                            hDCSrc, XOriginSrc, YOriginSrc, WidthSrc, HeightSrc, BlendFunc, hcmXform);
     if (prgnExcluded != NULL)
@@ -487,35 +629,45 @@ NtGdiBitBlt(
     IN FLONG fl)
 {
 
+    IntCompositionMergeRect(hDCDest, XDest, YDest, Width, Height);
     IntCompositionPrepareScreenRead(hDCSrc);
 
-    BOOL bRtlDest = FALSE;
+    BOOL bRtl = FALSE;
+    BOOL bScaledDest = FALSE;
     PDC pdcPeek;
 
-    /* An RTL destination needs the mirroring-capable stretch path */
+    /* An RTL or scaled (e.g. MM_ANISOTROPIC DPI-virtualized) destination needs
+     * the mirroring/scaling-capable stretch path rather than 1:1 IntEngBitBlt. */
     pdcPeek = DC_LockDc(hDCDest);
     if (!pdcPeek)
     {
         EngSetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    bRtlDest = (pdcPeek->pdcattr->dwLayout & LAYOUT_RTL) != 0;
+    bRtl = (pdcPeek->pdcattr->dwLayout & LAYOUT_RTL) != 0;
+    bScaledDest = (hDCSrc != NULL) &&
+                  (pdcPeek->pdcattr->iMapMode != MM_TEXT ||
+                   pdcPeek->pdcattr->iGraphicsMode == GM_ADVANCED);
     DC_UnlockDc(pdcPeek);
 
-    if ((dwRop & CAPTUREBLT) || bRtlDest)
+    if (!bRtl && IntRop3UsesSource(dwRop & 0x00FF0000))
+        bRtl = IntIsMirroredDC(hDCSrc);
+
+    if ((dwRop & CAPTUREBLT) || bRtl || bScaledDest)
     {
-       return NtGdiStretchBlt(hDCDest,
-                              XDest,
-                              YDest,
-                              Width,
-                              Height,
-                              hDCSrc,
-                              XSrc,
-                              YSrc,
-                              Width,
-                              Height,
-                              dwRop,
-                              crBackColor);
+       return IntGdiStretchBlt(hDCDest,
+                               XDest,
+                               YDest,
+                               Width,
+                               Height,
+                               hDCSrc,
+                               XSrc,
+                               YSrc,
+                               Width,
+                               Height,
+                               dwRop,
+                               crBackColor,
+                               (dwRop & CAPTUREBLT) ? GdiCopyStretch : GdiCopyBitBlt);
     }
 
     dwRop = dwRop & ~(NOMIRRORBITMAP|CAPTUREBLT);
@@ -594,6 +746,9 @@ IntGdiTransparentBlt(
     rcDest.right  = rcDest.left + cxDst;
     rcDest.bottom = rcDest.top + cyDst;
     IntLPtoDP(DCDest, (LPPOINT)&rcDest, 2);
+    IntCloseMirroredSpan(DCDest, cxDst, &rcDest);
+    if ((DCDest->pdcattr->dwLayout & LAYOUT_RTL) && rcDest.left > rcDest.right)
+        IntSwapSpan(&rcDest);
 
     rcDest.left   += DCDest->ptlDCOrig.x;
     rcDest.top    += DCDest->ptlDCOrig.y;
@@ -605,6 +760,9 @@ IntGdiTransparentBlt(
     rcSrc.right  = rcSrc.left + cxSrc;
     rcSrc.bottom = rcSrc.top + cySrc;
     IntLPtoDP(DCSrc, (LPPOINT)&rcSrc, 2);
+    IntCloseMirroredSpan(DCSrc, cxSrc, &rcSrc);
+    if ((DCSrc->pdcattr->dwLayout & LAYOUT_RTL) && rcSrc.left > rcSrc.right)
+        IntSwapSpan(&rcSrc);
 
     rcSrc.left   += DCSrc->ptlDCOrig.x;
     rcSrc.top    += DCSrc->ptlDCOrig.y;
@@ -669,6 +827,7 @@ NtGdiTransparentBlt(
     PREGION prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
     BOOL Ret;
 
+    IntCompositionMergeRect(hdcDst, xDst, yDst, cxDst, cyDst);
     Ret = IntGdiTransparentBlt(hdcDst, xDst, yDst, cxDst, cyDst, hdcSrc, xSrc, ySrc, cxSrc, cySrc, TransColor);
     if (prgnExcluded != NULL)
     {
@@ -677,6 +836,39 @@ NtGdiTransparentBlt(
         REGION_Delete(prgnExcluded);
     }
     return Ret;
+}
+
+VOID
+IntGdiCompositeChrome(PSURFACE Chrome, PSURFACE Backing, const POINTL *Origin)
+{
+    SURFOBJ *Dst = &Chrome->SurfObj;
+    SURFOBJ *Src = &Backing->SurfObj;
+    LONG x, y;
+
+    ASSERT(Src->iBitmapFormat == BMF_32BPP);
+    ASSERT(Origin->x >= 0 && Origin->x <= Src->sizlBitmap.cx - Dst->sizlBitmap.cx);
+    ASSERT(Origin->y >= 0 && Origin->y <= Src->sizlBitmap.cy - Dst->sizlBitmap.cy);
+    for (y = 0; y < Dst->sizlBitmap.cy; ++y)
+    {
+        PULONG Row = (PULONG)((PUCHAR)Dst->pvScan0 + (LONG_PTR)y * Dst->lDelta);
+        PULONG Base = (PULONG)((PUCHAR)Src->pvScan0 + (LONG_PTR)(Origin->y + y) * Src->lDelta) + Origin->x;
+        for (x = 0; x < Dst->sizlBitmap.cx; ++x)
+        {
+            ULONG Alpha = Row[x] >> 24;
+            if (!Alpha)
+                Row[x] = Base[x];
+            else if (Alpha != 255)
+            {
+                ULONG Shift, Pixel = 0;
+                for (Shift = 0; Shift < 32; Shift += 8)
+                {
+                    ULONG Channel = ((Row[x] >> Shift) & 255) + (((Base[x] >> Shift) & 255) * (255 - Alpha) + 127) / 255;
+                    Pixel |= min(255UL, Channel) << Shift;
+                }
+                Row[x] = Pixel;
+            }
+        }
+    }
 }
 
 static
@@ -694,7 +886,9 @@ IntGdiMaskBlt(
     INT xMask,
     INT yMask,
     DWORD dwRop4,
-    IN DWORD crBackColor)
+    IN DWORD crBackColor,
+    PSURFACE Chrome,
+    PSURFACE Backing)
 {
     PDC DCDest;
     PDC DCSrc = NULL;
@@ -862,6 +1056,14 @@ IntGdiMaskBlt(
         if (!BitmapSrc)
             goto cleanup;
 
+        if (Chrome && BitmapSrc == Backing && BitmapSrc != BitmapDest)
+        {
+            const POINTL Origin = {0, 0};
+
+            IntGdiCompositeChrome(Chrome, Backing, &Origin);
+            BitmapSrc = Chrome;
+        }
+
         /* Create the XLATEOBJ. */
         EXLATEOBJ_vInitXlateFromDCsEx(&exlo, DCSrc, DCDest, crBackColor);
         XlateObj = &exlo.xlo;
@@ -920,6 +1122,31 @@ cleanup:
     return Status;
 }
 
+/* The pixels that a copy without a mask takes from the surface of its source */
+static BOOL
+IntGdiGetSourceArea(HDC hdcDest, INT nXDest, INT nYDest, INT nWidth, INT nHeight, HDC hdcSrc, INT nXSrc, INT nYSrc,
+                    RECTL *Area)
+{
+    RECTL Dest = {nXDest, nYDest, nXDest + nWidth, nYDest + nHeight};
+    POINTL Source = {nXSrc, nYSrc};
+    PDC pdc;
+
+    pdc = DC_LockDc(hdcDest);
+    if (!pdc)
+        return FALSE;
+    IntLPtoDP(pdc, (PPOINTL)&Dest, 2);
+    DC_UnlockDc(pdc);
+    pdc = DC_LockDc(hdcSrc);
+    if (!pdc)
+        return FALSE;
+    IntLPtoDP(pdc, &Source, 1);
+    RECTL_vSetRect(Area, Source.x + pdc->ptlDCOrig.x, Source.y + pdc->ptlDCOrig.y,
+                   Source.x + pdc->ptlDCOrig.x + Dest.right - Dest.left,
+                   Source.y + pdc->ptlDCOrig.y + Dest.bottom - Dest.top);
+    DC_UnlockDc(pdc);
+    return TRUE;
+}
+
 BOOL APIENTRY
 NtGdiMaskBlt(
     HDC hdcDest,
@@ -936,14 +1163,37 @@ NtGdiMaskBlt(
     DWORD dwRop4,
     IN DWORD crBackColor)
 {
+    IntCompositionMergeRect(hdcDest, nXDest, nYDest, nWidth, nHeight);
     PREGION prgnExcluded = NULL;
     BOOL Ret;
+
+    /* TODO: mirror a copy with a mask */
+    if (!ROP4_USES_MASK(WIN32_ROP4_TO_ENG_ROP4(dwRop4)) &&
+        (IntIsMirroredDC(hdcDest) ||
+         (IntRop3UsesSource(dwRop4 & 0x00FF0000) && IntIsMirroredDC(hdcSrc))))
+    {
+        return IntGdiStretchBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc, nWidth, nHeight,
+                                dwRop4 & 0x00FFFFFF, crBackColor, GdiCopyMask);
+    }
 
     if (IntRop3UsesSource(dwRop4 & 0x00FF0000) || IntRop3UsesSource((dwRop4 >> 8) & 0x00FF0000))
         prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
 
+    PSURFACE Backing = NULL, Chrome = NULL;
+    RECTL Area;
+    if (hdcSrc && hdcSrc != hdcDest && !hbmMask && (dwRop4 & 0x00FFFFFF) == SRCCOPY)
+    {
+        BOOL Known = IntGdiGetSourceArea(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc, &Area);
+
+        Chrome = IntCompositionReadChrome(hdcSrc, NULL, Known ? &Area : NULL, FALSE, &Backing, NULL);
+    }
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
-                        hbmMask, xMask, yMask, dwRop4, crBackColor);
+                        hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     if (prgnExcluded != NULL)
     {
@@ -952,6 +1202,49 @@ NtGdiMaskBlt(
                                    hdcSrc, nXSrc, nYSrc, nWidth, nHeight, prgnExcluded);
         REGION_Delete(prgnExcluded);
     }
+    return Ret;
+}
+
+BOOL
+NTAPI
+GreStretchBltMask(
+    HDC hDCDest,
+    INT XOriginDest,
+    INT YOriginDest,
+    INT WidthDest,
+    INT HeightDest,
+    HDC hDCSrc,
+    INT XOriginSrc,
+    INT YOriginSrc,
+    INT WidthSrc,
+    INT HeightSrc,
+    DWORD dwRop4,
+    IN DWORD dwBackColor,
+    HDC hDCMask,
+    INT XOriginMask,
+    INT YOriginMask,
+    BOOL bNoMirror,
+    GDI_COPY_KIND Kind,
+    PSURFACE Chrome,
+    PSURFACE Backing);
+
+BOOL
+FASTCALL
+IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
+{
+    PSURFACE Backing, Content = IntCompositionReadChrome(hdcSrc, NULL, NULL, TRUE, &Backing, NULL);
+    BOOL Ret;
+
+    if (!Content)
+        return FALSE;
+    if (IntIsMirroredDC(hdcSrc))
+        Ret = GreStretchBltMask(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, cx, cy, MAKEROP4(SRCCOPY, SRCCOPY), CLR_INVALID,
+                                NULL, 0, 0, FALSE, GdiCopyBitBlt, Content, Backing);
+    else
+        Ret = IntGdiMaskBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, NULL, 0, 0, SRCCOPY, CLR_INVALID, Content,
+                            Backing);
+    SURFACE_ShareUnlockSurface(Content);
+    GDIOBJ_vDereferenceObject(&Backing->BaseObject);
     return Ret;
 }
 
@@ -1068,7 +1361,7 @@ IntGdiPlgBlt(
     for (Index = 0; Index < ARRAYSIZE(TargetTransformed); ++Index)
     {
         Coordinate = (LONGLONG)TargetTransformed[Index].x +
-                     (LONGLONG)DCDest->ptlDCOrig.x * 16 - 8;
+                     ((LONGLONG)DCDest->ptlDCOrig.x + ((DCDest->pdcattr->dwLayout & LAYOUT_RTL) ? 1 : 0)) * 16 - 8;
         if (Coordinate < MinimumLong || Coordinate > MAXLONG)
         {
             EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -1115,7 +1408,7 @@ IntGdiPlgBlt(
     for (Index = 0; Index < ARRAYSIZE(SourcePoints); ++Index)
     {
         Coordinate = (LONGLONG)SourcePoints[Index].x +
-                     DCSrc->ptlDCOrig.x;
+                     DCSrc->ptlDCOrig.x + ((DCSrc->pdcattr->dwLayout & LAYOUT_RTL) ? 1 : 0);
         if (Coordinate < MinimumLong || Coordinate > MAXLONG)
         {
             EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -1266,6 +1559,7 @@ NtGdiPlgBlt(
     }
     _SEH2_END;
 
+    IntCompositionMergeFrame(hdcTrg);
     prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
     if (prgnExcluded != NULL && cxSrc > 0 && cySrc > 0)
     {
@@ -1410,7 +1704,10 @@ GreStretchBltMask(
     HDC hDCMask,
     INT XOriginMask,
     INT YOriginMask,
-    BOOL bNoMirror)
+    BOOL bNoMirror,
+    GDI_COPY_KIND Kind,
+    PSURFACE Chrome,
+    PSURFACE Backing)
 {
     PDC DCDest;
     PDC DCSrc  = NULL;
@@ -1527,7 +1824,8 @@ GreStretchBltMask(
     Case1010 = ((WidthDest > 0) && (HeightDest < 0) && (WidthSrc > 0) && (HeightSrc < 0));
     /* Paired negative extents copy without the mirror shift only when nothing is stretched */
     CaseExcept = (Case0000 || Case0101 || Case1010) &&
-                 (abs(WidthDest) == abs(WidthSrc)) && (abs(HeightDest) == abs(HeightSrc));
+                 (abs(WidthDest) == abs(WidthSrc)) && (abs(HeightDest) == abs(HeightSrc)) &&
+                 !((DCDest->pdcattr->dwLayout | (UsesSource ? DCSrc->pdcattr->dwLayout : 0)) & LAYOUT_RTL);
 
     pdcattr = DCDest->pdcattr;
 
@@ -1564,25 +1862,14 @@ GreStretchBltMask(
     if (pdcattr->dwLayout & LAYOUT_BITMAPORIENTATIONPRESERVED)
         bNoMirror = TRUE;
 
-    /* An RTL layout mirrors the mapped rect; the corners are then
-       inclusive, so shift them to the exclusive convention. With
-       NOMIRRORBITMAP the rect is normalized instead and the content
-       stays unmirrored. */
-    if ((pdcattr->dwLayout & LAYOUT_RTL) && (WidthDest > 0) &&
-        (DestRect.left > DestRect.right))
-    {
-        if (bNoMirror)
-        {
-            LONG lTmpRtl = DestRect.left;
-            DestRect.left = DestRect.right;
-            DestRect.right = lTmpRtl;
-        }
-        else
-        {
-            DestRect.left++;
-            DestRect.right++;
-        }
-    }
+    /* BitBlt from another mirrored DC and MaskBlt mirror nevertheless */
+    if (Kind == GdiCopyMask || (Kind == GdiCopyBitBlt && UsesSource && (DCSrc->pdcattr->dwLayout & LAYOUT_RTL)))
+        bNoMirror = FALSE;
+
+    if (bNoMirror)
+        IntCloseUnmirroredSpan(DCDest, WidthDest, &DestRect);
+    else
+        IntCloseMirroredSpan(DCDest, WidthDest, &DestRect);
 
     if (DCDest->fs & (DC_ACCUM_APP|DC_ACCUM_WMGR))
     {
@@ -1613,6 +1900,14 @@ GreStretchBltMask(
         {
             Status = TRUE;
             goto unlock;
+        }
+        IntCloseMirroredSpan(DCSrc, WidthSrc, &SourceRect);
+
+        /* Two mirrored rectangles are a plain copy */
+        if (!UsesMask && DestRect.left > DestRect.right && SourceRect.left > SourceRect.right)
+        {
+            IntSwapSpan(&DestRect);
+            IntSwapSpan(&SourceRect);
         }
 
         SourceRect.left   += DCSrc->ptlDCOrig.x;
@@ -1646,6 +1941,14 @@ GreStretchBltMask(
         BitmapSrc = DCSrc->dclevel.pSurface;
         if (BitmapSrc == NULL)
             goto failed;
+
+        if (Chrome && BitmapSrc == Backing && BitmapSrc != BitmapDest)
+        {
+            const POINTL Origin = {0, 0};
+
+            IntGdiCompositeChrome(Chrome, Backing, &Origin);
+            BitmapSrc = Chrome;
+        }
 
         /* Create the XLATEOBJ. */
         EXLATEOBJ_vInitXlateFromDCsEx(&exlo, DCSrc, DCDest, dwBackColor);
@@ -1743,30 +2046,37 @@ unlock:
 }
 
 
-BOOL APIENTRY
-NtGdiStretchBlt(
-    HDC hDCDest,
-    INT XOriginDest,
-    INT YOriginDest,
-    INT WidthDest,
-    INT HeightDest,
-    HDC hDCSrc,
-    INT XOriginSrc,
-    INT YOriginSrc,
-    INT WidthSrc,
-    INT HeightSrc,
-    DWORD dwRop3,
-    IN DWORD dwBackColor)
+static
+BOOL
+IntGdiStretchBlt(
+    _In_ HDC hDCDest,
+    _In_ INT XOriginDest,
+    _In_ INT YOriginDest,
+    _In_ INT WidthDest,
+    _In_ INT HeightDest,
+    _In_ HDC hDCSrc,
+    _In_ INT XOriginSrc,
+    _In_ INT YOriginSrc,
+    _In_ INT WidthSrc,
+    _In_ INT HeightSrc,
+    _In_ DWORD dwRop3,
+    _In_ DWORD dwBackColor,
+    _In_ GDI_COPY_KIND Kind)
 {
     BOOL bNoMirror = (dwRop3 & NOMIRRORBITMAP) != 0;
     PREGION prgnExcluded = NULL;
+    PSURFACE Chrome = NULL, Backing = NULL;
     BOOL Ret;
 
+    IntCompositionMergeRect(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest);
     IntCompositionPrepareScreenRead(hDCSrc);
     if (IntRop3UsesSource(dwRop3 & 0x00FF0000))
         prgnExcluded = UserCaptureExcludedRegion(hDCSrc);
 
     dwRop3 = dwRop3 & ~(NOMIRRORBITMAP|CAPTUREBLT);
+
+    if (Kind != GdiCopyStretch && hDCSrc && hDCSrc != hDCDest && (dwRop3 & 0x00FFFFFF) == SRCCOPY)
+        Chrome = IntCompositionReadChrome(hDCSrc, NULL, NULL, FALSE, &Backing, NULL);
 
     Ret = GreStretchBltMask(
                 hDCDest,
@@ -1784,7 +2094,15 @@ NtGdiStretchBlt(
                 NULL,
                 0,
                 0,
-                bNoMirror);
+                bNoMirror,
+                Kind,
+                Chrome,
+                Backing);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     if (prgnExcluded != NULL)
     {
@@ -1794,6 +2112,26 @@ NtGdiStretchBlt(
         REGION_Delete(prgnExcluded);
     }
     return Ret;
+}
+
+BOOL APIENTRY
+NtGdiStretchBlt(
+    HDC hDCDest,
+    INT XOriginDest,
+    INT YOriginDest,
+    INT WidthDest,
+    INT HeightDest,
+    HDC hDCSrc,
+    INT XOriginSrc,
+    INT YOriginSrc,
+    INT WidthSrc,
+    INT HeightSrc,
+    DWORD dwRop3,
+    IN DWORD dwBackColor)
+{
+    return IntGdiStretchBlt(hDCDest, XOriginDest, YOriginDest, WidthDest, HeightDest,
+                            hDCSrc, XOriginSrc, YOriginSrc, WidthSrc, HeightSrc,
+                            dwRop3, dwBackColor, GdiCopyStretch);
 }
 
 
@@ -1879,6 +2217,7 @@ IntPatBlt(
     DC_vPrepareDCsForBlit(pdc, &DestRect, NULL, NULL);
 
     psurf = pdc->dclevel.pSurface;
+    ASSERT(psurf != NULL);
 
     ret = IntEngBitBlt(&psurf->SurfObj,
                        NULL,
@@ -1917,7 +2256,7 @@ IntGdiPolyPatBlt(
         return FALSE;
     }
 
-    if (pdc->dctype == DCTYPE_INFO)
+    if ((pdc->dctype == DCTYPE_INFO) || (pdc->dclevel.pSurface == NULL))
     {
         DC_UnlockDc(pdc);
         /* Yes, Windows really returns TRUE in this case */
@@ -1980,6 +2319,7 @@ NtGdiPatBlt(
         return FALSE;
     }
 
+    IntCompositionMergeRect(hdcDest, x, y, cx, cy);
     /* Lock the DC */
     pdc = DC_LockDc(hdcDest);
     if (pdc == NULL)
@@ -2020,6 +2360,8 @@ NtGdiPolyPatBlt(
     PPATRECT rb = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOL Ret;
+    RECTL Bounds = {0, 0, 0, 0};
+    DWORD i;
 
     if ((ULONG_PTR)cRects > MAXULONG_PTR / sizeof(PATRECT))
     {
@@ -2058,6 +2400,15 @@ NtGdiPolyPatBlt(
         }
     }
 
+    for (i = 0; i < cRects; ++i)
+    {
+        RECTL Rect = {rb[i].r.left, rb[i].r.top, rb[i].r.left + rb[i].r.right, rb[i].r.top + rb[i].r.bottom};
+
+        RECTL_vMakeWellOrdered(&Rect);
+        RECTL_bUnionRect(&Bounds, &Bounds, &Rect);
+    }
+    if (cRects > 0)
+        IntCompositionMergeFrameEx(hDC, &Bounds, FALSE);
     Ret = IntGdiPolyPatBlt(hDC, dwRop, rb, cRects, Mode);
 
     if (cRects > 0)
@@ -2286,6 +2637,7 @@ NtGdiFillRgn(
     PBRUSH pbrFill;
     BOOL bResult;
 
+    IntCompositionMergeFrame(hdc);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (pdc == NULL)
@@ -2365,6 +2717,7 @@ NtGdiInvertRgn(
     PDC pdc;
     PREGION prgn;
 
+    IntCompositionMergeFrame(hdc);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (pdc == NULL)
@@ -2418,6 +2771,7 @@ NtGdiSetPixel(
     EXLATEOBJ exlo;
     POINTL ptl;
 
+    IntCompositionMergeRect(hdc, x, y, 1, 1);
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (!pdc)
@@ -2524,14 +2878,22 @@ IntGdiGetPixel(
     BOOL Prepared = FALSE;
     POINTL ptlSrc;
     RECT rcDest;
-    PSURFACE psurfSrc, psurfDest;
+    PSURFACE psurfSrc, psurfDest, Chrome, Backing;
 
+    ptlSrc.x = x;
+    ptlSrc.y = y;
+    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, NULL, FALSE, &Backing, NULL);
     IntCompositionPrepareScreenRead(hdc);
 
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (!pdc)
     {
+        if (Chrome)
+        {
+            SURFACE_ShareUnlockSurface(Chrome);
+            GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+        }
         EngSetLastError(ERROR_INVALID_HANDLE);
         return CLR_INVALID;
     }
@@ -2582,6 +2944,13 @@ IntGdiGetPixel(
         goto leave;
     }
 
+    if (Chrome && psurfSrc == Backing)
+    {
+        IntGdiCompositeChrome(Chrome, Backing, &ptlSrc);
+        psurfSrc = Chrome;
+        ptlSrc.x = ptlSrc.y = 0;
+    }
+
     /* Allocate a surface */
     psurfDest = SURFACE_AllocSurface(STYPE_BITMAP,
                                      1,
@@ -2598,7 +2967,7 @@ IntGdiGetPixel(
 
         /* Translate from the source palette to RGB color without BkColor */
         EXLATEOBJ_vInitialize(&exlo,
-                              psurfSrc->ppal,
+                              pdc->dclevel.pSurface->ppal,
                               &gpalRGB,
                               CLR_INVALID,
                               CLR_INVALID,
@@ -2629,6 +2998,11 @@ leave:
     if (Prepared)
         DC_vFinishRead(pdc);
     DC_UnlockDc(pdc);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     /* Return the new RGB color or -1 on failure */
     return ulRGBColor;

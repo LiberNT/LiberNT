@@ -3,6 +3,7 @@ add_idl_headers(windows_storage_private_idl async_private.idl)
 
 list(APPEND SOURCE
     async.c
+    filestream.c
     inetfolder.c
     main.c
     streams.c)
@@ -57,6 +58,7 @@ list(APPEND SHELL_SOURCE
     folders/CFSFolder.cpp
     folders/CFSPropertyStore.cpp
     folders/CRegFolder.cpp
+    folders/CQuickAccessFolder.cpp
     folders/CSearchFolder.cpp
     folders/CUsersFilesFolder.cpp
     folders/virtualdrive.cpp

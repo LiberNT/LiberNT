@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Não foi possível desconectar (Código de erro: %lu)."
     IDS_SHV_COLUMN_NAME "Nome"
     IDS_SHV_COLUMN_TYPE "Tipo"
+    IDS_SHV_COLUMN_ITEMTYPE "Tipo"
     IDS_SHV_COLUMN_DISK_CAPACITY "Tamanho"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Disponível"
     IDS_SHV_COLUMN_COMMENTS "Comentários"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Programas"
     IDS_SHORTCUT_INFOTIP_LOCATION "Localização: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Programas\\Ficheiros comuns"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

@@ -193,6 +193,9 @@ typedef struct _VIDSCH_DMA_PACKET
     BOOLEAN                     FenceIdentityReserved;
     /* Claims and retirement records own the current reserved identity. */
     BOOLEAN                     UnboundFence;
+    /* Nonzero until the submitter has published the fence that admission
+     * assigned; the packet is not dispatched before. */
+    volatile LONG               FencePending;
     ULONG                       FenceIdentityEpoch;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Set before the provider retires a faulted packet as a fence watermark. */
@@ -306,6 +309,7 @@ typedef struct _VIDSCH_ENGINE
     /* Set by the ISR when a DMA_PREEMPTED notification must be consumed. */
     volatile LONG               PreemptionInterruptPending;
     volatile LONG               PendingPreemptionFenceId;
+    volatile LONG               ResetFaultSequence;
     ULONG                       PendingPreemptionEngineOrdinal;
     /* 0 = not issued, 1 = DDI in flight, 2 = awaiting DMA_PREEMPTED. */
     volatile LONG               PreemptionDdiState;
@@ -418,6 +422,13 @@ typedef struct _VIDSCH_CONTEXT
     PETHREAD                    ContextOrderThread;
     volatile LONG               ContextOrderThreadStopping;
 
+    volatile LONG               FaultResetPending;
+
+    volatile LONG64             ResetHoldNodes;
+
+    KEVENT                      EngineResetLock;
+    PKTHREAD                    EngineResetOwner;
+
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 
@@ -467,6 +478,9 @@ VidSchPrepareForStop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 VOID VidSchCancelContextPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_CONTEXT *Context, _In_ NTSTATUS CompletionStatus);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID VidSchCancelDevicePackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_DEVICE *Device, _In_ NTSTATUS CompletionStatus);
+#endif
 VOID VidSchAbortAllPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ NTSTATUS CompletionStatus);
 
 /*
@@ -506,7 +520,12 @@ VidSchSubmitCommandVirtual(
     _In_ BOOLEAN NullRendering,
     _In_ BOOLEAN RedirectedPresent,
     _In_ ULONG NumPrimaries,
-    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries);
+    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries,
+    _Inout_ PVOID *ValidatedPrivateData);
+
+VOID
+VidSchFreeValidatedPrivateData(
+    _In_opt_ PVOID ValidatedPrivateData);
 
 /*
  * VidSchSubmitCommandTracked
@@ -693,6 +712,22 @@ VidSchKickEngines(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 NTSTATUS
+VidSchIdleAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchReleaseAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchOpenAddressSpaceEngine(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process,
+    _In_ ULONG NodeOrdinal);
+
+NTSTATUS
 VidSchResetEngine(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_ ULONG                    EngineOrdinal,
@@ -735,6 +770,7 @@ VidSchGetEngineTdrInfo(
     _Out_ PVOID                    TdrInfo);
 
 VOID VidSchDumpEngineDiagnostics(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ BOOLEAN Detailed);
+struct _DXGKRNL_DEVICE *VidSchReferenceDeviceOfFence(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG FenceId);
 BOOLEAN VidSchGetOldestKickedPacket(_In_ struct _DXGKRNL_ADAPTER *Adapter, _Out_ PULONG FenceId, _Out_ PULONG NodeOrdinal, _Out_ PULONG EngineOrdinal);
 
 VOID VidSchReferenceContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet);
@@ -743,9 +779,10 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet);
 VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet);
 BOOLEAN VidSchIsContextOrderPacketResubmittable(_In_ PVIDSCH_DMA_PACKET Packet);
 BOOLEAN VidSchDispatchContextOrderPacketResubmission(_Inout_ PVIDSCH_DMA_PACKET Packet);
-NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet);
-NTSTATUS DxgkContextOrderCheckRoom(_Inout_ PDXGKRNL_CONTEXT Context);
-NTSTATUS DxgkContextOrderWaitForRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ ULONGLONG Deadline);
+NTSTATUS DxgkContextOrderAdmitPacket(_Inout_ PDXGKRNL_CONTEXT Context, _Inout_ PVIDSCH_DMA_PACKET Packet, _In_ DXGK_CONTEXT_ORDER_ROOM Room);
+NTSTATUS DxgkContextOrderCheckRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_ORDER_ROOM Room);
+NTSTATUS DxgkContextOrderWaitForRoom(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_ORDER_ROOM Room, _In_ ULONGLONG Deadline);
+NTSTATUS DxgkContextOrderHoldSubmission(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_CONTEXT Context, _In_ NTSTATUS SubmitStatus, _Inout_ PBOOLEAN TransactionHeld);
 VOID DxgkContextOrderKickContext(_Inout_ PDXGKRNL_CONTEXT Context);
 VOID DxgkContextOrderScheduleReferenced(_Inout_ PDXGKRNL_CONTEXT Context);
 VOID DxgkContextOrderCommitPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS SubmissionStatus);

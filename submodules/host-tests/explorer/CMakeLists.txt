@@ -3,9 +3,84 @@
 # PURPOSE:     Shell taskbar host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
 find_program(HOST_TEST_CXX NAMES c++ g++ clang++)
-if(Python3_Interpreter_FOUND AND HOST_TEST_CXX)
-    add_test(NAME explorer.tray_endsession COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tray-endsession-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cxx ${HOST_TEST_CXX})
-endif()
+
+enable_language(CXX)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_lifetime.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             FUNCTIONS CQueryAssociations::CQueryAssociations CQueryAssociations::~CQueryAssociations
+                       CQueryAssociations::CloseKeys? CQueryAssociations::Init)
+add_executable(windows_storage_association_lifetime t_association_lifetime.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/association_lifetime.inc)
+target_compile_features(windows_storage_association_lifetime PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_association_lifetime PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_association_lifetime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.association_lifetime COMMAND windows_storage_association_lifetime)
+
+host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
+host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/association_command.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CQueryAssociations.cpp
+             FUNCTIONS CQueryAssociations::GetExecutable)
+add_executable(windows_storage_association_command t_association_command.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/association_command.inc)
+target_compile_features(windows_storage_association_command PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_association_command PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_association_command PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.association_command COMMAND windows_storage_association_command)
+
+host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
+             FROM "#else /* __LIBERNT__ */")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom.inc
+             SOURCE ${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
+             FUNCTIONS SHGetNameFromIDList)
+add_executable(windows_storage_pidl_oom t_pidl_oom.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pidl_oom.inc)
+target_compile_features(windows_storage_pidl_oom PRIVATE c_std_11)
+target_compile_definitions(windows_storage_pidl_oom PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_pidl_oom PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME windows_storage.pidl_oom COMMAND windows_storage_pidl_oom)
+
+add_executable(systemsettings_network_rows t_network_rows.cpp)
+add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/utils.cpp
+             FUNCTIONS SHFindComputer)
+add_executable(shell32_findcomputer_activation t_shellfind.cpp ${CMAKE_CURRENT_BINARY_DIR}/shellfind.inc)
+target_compile_features(shell32_findcomputer_activation PRIVATE cxx_std_11)
+target_compile_definitions(shell32_findcomputer_activation PRIVATE __LIBERNT__)
+target_include_directories(shell32_findcomputer_activation PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME shell32.findcomputer_activation COMMAND shell32_findcomputer_activation)
+
+add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
+target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
+add_test(NAME explorer.tray_icon_alpha COMMAND explorer_tray_icon_alpha)
+
+set(clock "${CMAKE_CURRENT_BINARY_DIR}/tray_update.h")
+set(calendar "${CMAKE_CURRENT_BINARY_DIR}/plasma_cells.h")
+set(refresh "${CMAKE_CURRENT_BINARY_DIR}/plasma_update.h")
+set(shell_dir "${REACTOS_HOST_SOURCE_ROOT}/base/shell/explorer")
+host_extract("${clock}" SOURCE "${shell_dir}/trayclock.cpp" BLOCKS "VOID CTrayClockWnd::Update()" "}")
+host_extract("${calendar}" SOURCE "${shell_dir}/plasmaclock.cpp"
+    BLOCKS "    BOOL CellEnabled(" "    }" "    INT DecadeYear(" "    }" "    BYTE CellHighlight(" "    }")
+host_extract("${refresh}" SOURCE "${shell_dir}/plasmaclock.cpp" FUNCTIONS PlasmaClock_UpdateDate?)
+add_executable(explorer_plasma_date t_plasma_date.cpp "${clock}" "${calendar}" "${refresh}")
+target_include_directories(explorer_plasma_date PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME explorer.plasma_date COMMAND explorer_plasma_date)

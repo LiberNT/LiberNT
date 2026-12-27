@@ -210,6 +210,26 @@ static BOOL WaitForRemoteDisplay(int width, int height)
     return TRUE;
 }
 
+static BOOL RemoteDisplayHasInterface(void)
+{
+    WCHAR interfaces[512];
+    return CM_Get_Device_Interface_ListW((LPGUID)&GUID_DISPLAY_DEVICE_ARRIVAL, RemoteDisplayInstance, interfaces,
+                                         ARRAYSIZE(interfaces), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS &&
+           interfaces[0];
+}
+
+/* The creation callback comes once the device is enumerated, before its driver registers the interface */
+static BOOL WaitForRemoteInterface(void)
+{
+    DWORD start = GetTickCount();
+    while (!RemoteDisplayHasInterface())
+    {
+        if (GetTickCount() - start > 15000) return FALSE;
+        Sleep(100);
+    }
+    return TRUE;
+}
+
 static BOOL WaitForRemoteDisplayMode(int width, int height)
 {
     WCHAR name[ARRAYSIZE(((DISPLAY_DEVICEW *)0)->DeviceName)];
@@ -467,7 +487,7 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
         RemoteDisplay = NULL;
         error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
     }
-    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 &&
+    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 && WaitForRemoteInterface() &&
              SetRemoteDisplayMode(request->ClientWidth, request->ClientHeight) &&
              WaitForRemoteDisplay(request->ClientWidth, request->ClientHeight))
     {

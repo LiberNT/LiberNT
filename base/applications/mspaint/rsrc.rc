@@ -40,6 +40,52 @@ IDI_VERTSKEW ICON "img/vertskew.ico"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "mspaint.exe.manifest"
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_FILENEW, "document_add_16_regular\0",
+    IDM_FILEOPEN, "folder_open_16_regular\0",
+    IDM_FILESAVE, "save_16_regular\0",
+    IDM_FILESAVEAS, "save_edit_20_regular\0",
+    IDM_FILEFROMSCANNERORCAMERA, "image_16_regular\0",
+    IDM_FILEPAGEVIEW, "preview_link_16_regular\0",
+    IDM_FILEPAGESETUP, "document_settings_16_regular\0",
+    IDM_FILEPRINT, "print_16_regular\0",
+    IDM_FILESEND, "send_16_regular\0",
+    IDM_FILEASWALLPAPERPLANE, "desktop_16_regular\0",
+    IDM_FILEASWALLPAPERCENTERED, "desktop_16_regular\0",
+    IDM_FILEASWALLPAPERSTRETCHED, "desktop_16_regular\0",
+    IDM_FILEEXIT, "arrow_exit_20_regular\0",
+    IDM_EDITUNDO, "arrow_undo_16_regular\0",
+    IDM_EDITREDO, "arrow_redo_16_regular\0",
+    IDM_EDITCUT, "cut_16_regular\0",
+    IDM_EDITCOPY, "copy_16_regular\0",
+    IDM_EDITPASTE, "clipboard_paste_16_regular\0",
+    IDM_CROPSELECTION, "crop_16_regular\0",
+    IDM_EDITDELETESELECTION, "delete_16_regular\0",
+    IDM_EDITINVERTSELECTION, "select_all_off_16_regular\0",
+    IDM_EDITSELECTALL, "select_all_on_16_regular\0",
+    IDM_EDITCOPYTO, "arrow_export_ltr_20_regular\0",
+    IDM_EDITPASTEFROM, "arrow_import_16_regular\0",
+    IDM_VIEWTOOLBOX, "toolbox_16_regular\0",
+    IDM_VIEWCOLORPALETTE, "color_16_regular\0",
+    IDM_VIEWSTATUSBAR, "panel_bottom_20_regular\0",
+    IDM_FORMATICONBAR, "text_font_16_regular\0",
+    IDM_VIEWSHOWGRID, "border_all_16_regular\0",
+    IDM_VIEWSHOWMINIATURE, "image_multiple_20_regular\0",
+    IDM_VIEWFULLSCREEN, "full_screen_maximize_16_regular\0",
+    IDM_IMAGEROTATEMIRROR, "arrow_rotate_clockwise_16_regular\0",
+    IDM_IMAGESTRETCHSKEW, "resize_20_regular\0",
+    IDM_IMAGECROP, "crop_16_regular\0",
+    IDM_IMAGEINVERTCOLORS, "dark_theme_20_regular\0",
+    IDM_IMAGEATTRIBUTES, "wrench_16_regular\0",
+    IDM_IMAGEDELETEIMAGE, "eraser_20_regular\0",
+    IDM_IMAGEDRAWOPAQUE, "paint_bucket_16_regular\0",
+    IDM_COLORSEDITPALETTE, "color_16_regular\0",
+    IDM_HELPHELPTOPICS, "question_circle_16_regular\0",
+    IDM_HELPINFO, "info_16_regular\0",
+    IDM_VIEWZOOM125, ">zoom_in_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

@@ -193,7 +193,11 @@ SepDeleteLogonSession(
 
     if (Notify) SepNotifyLogonSessionTerminated(&Ended);
 
-    if (DeviceMap != NULL) ObfDereferenceDeviceMap(DeviceMap);
+    if (DeviceMap != NULL)
+    {
+        ObpCleanupLogonDeviceMap(DeviceMap);
+        ObfDereferenceDeviceMap(DeviceMap);
+    }
 
     ExFreePoolWithTag(Session, TAG_SE);
 
@@ -690,7 +694,11 @@ SepRmDereferenceLogonSession(
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 
     if (Notify) SepNotifyLogonSessionTerminated(&Ended);
-    if (DeviceMap != NULL) ObfDereferenceDeviceMap(DeviceMap);
+    if (DeviceMap != NULL)
+    {
+        ObpCleanupLogonDeviceMap(DeviceMap);
+        ObfDereferenceDeviceMap(DeviceMap);
+    }
 
     ExFreePoolWithTag(Session, TAG_SE);
 
@@ -866,6 +874,80 @@ SeGetLogonIdDeviceMap(
 
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 
+    return Status;
+}
+
+static
+PSID
+SepCopySidToPool(
+    _In_ PSID Sid)
+{
+    ULONG Length = RtlLengthSid(Sid);
+    PSID Copy = ExAllocatePoolWithTag(PagedPool, Length, TAG_SE);
+
+    if (Copy != NULL) RtlCopyMemory(Copy, Sid, Length);
+    return Copy;
+}
+
+/* The map of the token's logon session, made for it the first time it is needed */
+NTSTATUS
+NTAPI
+SeGetTokenDeviceMap(
+    _In_ PACCESS_TOKEN Token,
+    _Out_ PDEVICE_MAP *DeviceMap)
+{
+    PTOKEN Subject = (PTOKEN)Token;
+    PSEP_LOGON_SESSION_REFERENCES Session;
+    PDEVICE_MAP Fresh = NULL;
+    PSID User, Group;
+    LUID LogonId;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *DeviceMap = NULL;
+    LogonId = Subject->AuthenticationId;
+
+    Status = SeGetLogonIdDeviceMap(&LogonId, DeviceMap);
+    if (Status != STATUS_OBJECT_NAME_NOT_FOUND) return Status;
+
+    SepAcquireTokenLockShared(Subject);
+    User = SepCopySidToPool(Subject->UserAndGroups[0].Sid);
+    Group = SepCopySidToPool(Subject->PrimaryGroup);
+    SepReleaseTokenLock(Subject);
+
+    if (User == NULL || Group == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    else
+        Status = ObpCreateLogonDeviceMap(&LogonId, User, Group, &Fresh);
+
+    if (User != NULL) ExFreePoolWithTag(User, TAG_SE);
+    if (Group != NULL) ExFreePoolWithTag(Group, TAG_SE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(Fresh != NULL);
+
+    KeAcquireGuardedMutex(&SepLogonSessionLock);
+
+    Session = SepFindLogonSession(&LogonId);
+    if (Session == NULL)
+    {
+        Status = STATUS_NO_SUCH_LOGON_SESSION;
+    }
+    else if (Session->pDeviceMap == NULL)
+    {
+        Session->pDeviceMap = Fresh;
+        Fresh = NULL;
+        *DeviceMap = Session->pDeviceMap;
+    }
+    else
+    {
+        *DeviceMap = Session->pDeviceMap;
+    }
+
+    KeReleaseGuardedMutex(&SepLogonSessionLock);
+
+    if (Fresh != NULL) ObfDereferenceDeviceMap(Fresh);
     return Status;
 }
 

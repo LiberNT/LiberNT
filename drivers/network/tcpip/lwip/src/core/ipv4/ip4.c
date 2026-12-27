@@ -418,7 +418,9 @@ ip4_input_accept(struct netif *netif)
     /* unicast to this interface address? */
     if (ip4_addr_eq(ip4_current_dest_addr(), netif_ip4_addr(netif)) ||
         /* or broadcast on this interface network address? */
-        ip4_addr_isbroadcast(ip4_current_dest_addr(), netif)
+        ip4_addr_isbroadcast(ip4_current_dest_addr(), netif) ||
+        /* or any address of the loopback network? */
+        (ip4_addr_isloopback(ip4_current_dest_addr()) && ip4_addr_isloopback(netif_ip4_addr(netif)))
 #if LWIP_NETIF_LOOPBACK && !LWIP_HAVE_LOOPIF
         || (ip4_addr_get_u32(ip4_current_dest_addr()) == PP_HTONL(IPADDR_LOOPBACK))
 #endif /* LWIP_NETIF_LOOPBACK && !LWIP_HAVE_LOOPIF */

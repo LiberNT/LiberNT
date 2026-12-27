@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Emri"
     IDS_SHV_COLUMN_TYPE "Tipi"
+    IDS_SHV_COLUMN_ITEMTYPE "Tipi"
     IDS_SHV_COLUMN_DISK_CAPACITY "Masë"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Masa në dispozicion"
     IDS_SHV_COLUMN_COMMENTS "Komente"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Dokumente Programi"
     IDS_SHORTCUT_INFOTIP_LOCATION "Vendnodhje: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Dokumente Programi\\Dokumente Zakonshëm"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

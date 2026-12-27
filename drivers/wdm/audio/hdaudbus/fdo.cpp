@@ -768,17 +768,19 @@ Fdo_EvtDevicePrepareHardware(
         return STATUS_NO_MEMORY;
     }
 
+    PHYSICAL_ADDRESS zeroAddr;
+    zeroAddr.QuadPart = 0;
     PHYSICAL_ADDRESS maxAddr;
     maxAddr.QuadPart = fdoCtx->is64BitOK ? MAXULONG64 : MAXULONG32;
 
-    fdoCtx->posbuf = MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->posbuf = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
     if (!fdoCtx->posbuf) {
         return STATUS_NO_MEMORY;
     }
 
     RtlZeroMemory(fdoCtx->posbuf, PAGE_SIZE);
 
-    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
     if (!fdoCtx->rb) {
         return STATUS_NO_MEMORY;
     }
@@ -805,6 +807,7 @@ Fdo_EvtDevicePrepareHardware(
 
                 PHDAC_STREAM stream = &fdoCtx->streams[i];
                 stream->FdoContext = fdoCtx;
+                KeInitializeSpinLock(&stream->eventLock);
                 /* offset: SDI0=0x80, SDI1=0xa0, ... SDO3=0x160 */
                 stream->sdAddr = fdoCtx->m_BAR0.Base.baseptr + (0x20 * idx + 0x80);
                 /* int mask: SDI0=0x01, SDI1=0x02, ... SDO3=0x80 */
@@ -822,7 +825,7 @@ Fdo_EvtDevicePrepareHardware(
                     stream->spib_addr = fdoCtx->spbcap + HDA_SPB_BASE + (HDA_SPB_INTERVAL * idx) + HDA_SPB_SPIB;
                 }
 
-                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemory(BDL_SIZE, maxAddr);
+                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemorySpecifyCache(BDL_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
                 if (stream->bdl) {
                     RtlZeroMemory(stream->bdl, BDL_SIZE);
                 }
@@ -867,8 +870,10 @@ Fdo_EvtDevicePrepareHardware(
         NTSTATUS status2 = GetSOFTplg(Device, &sofTplg);
         if (NT_SUCCESS(status2) && sofTplg.magic == SOFTPLG_MAGIC) {
             fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPool, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
-            RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
-            fdoCtx->sofTplgSz = sofTplg.length;
+            if (fdoCtx->sofTplg) {
+                RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
+                fdoCtx->sofTplgSz = sofTplg.length;
+            }
         }
     }
 
@@ -925,12 +930,12 @@ Fdo_EvtDeviceReleaseHardware(
 
     if (fdoCtx->posbuf)
     {
-        MmFreeContiguousMemory(fdoCtx->posbuf);
+        MmFreeContiguousMemorySpecifyCache(fdoCtx->posbuf, PAGE_SIZE, MmNonCached);
         fdoCtx->posbuf = NULL;
     }
     if (fdoCtx->rb)
     {
-        MmFreeContiguousMemory(fdoCtx->rb);
+        MmFreeContiguousMemorySpecifyCache(fdoCtx->rb, PAGE_SIZE, MmNonCached);
         fdoCtx->rb = NULL;
     }
 
@@ -938,7 +943,7 @@ Fdo_EvtDeviceReleaseHardware(
         for (UINT32 i = 0; i < fdoCtx->numStreams; i++) {
             PHDAC_STREAM stream = &fdoCtx->streams[i];
             if (stream->bdl) {
-                MmFreeContiguousMemory(stream->bdl);
+                MmFreeContiguousMemorySpecifyCache(stream->bdl, BDL_SIZE, MmNonCached);
                 stream->bdl = NULL;
             }
         }
@@ -1029,7 +1034,7 @@ Fdo_EvtDeviceD0Entry(
         val = val | INTEL_HDA_CGCTL_MISCBDCGE;
         pci_write_cfg_dword(&fdoCtx->BusInterface, INTEL_HDA_CGCTL, val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fdoCtx->mlcap)
             hda_update32(fdoCtx, VS_EM2, HDA_VS_EM2_DUM, HDA_VS_EM2_DUM);
 #else
