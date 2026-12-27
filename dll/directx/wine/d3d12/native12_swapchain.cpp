@@ -196,6 +196,7 @@ public:
     ID3D12Resource *record_readback[NATIVE12_SWAPCHAIN_RECORDS] = {};
     ID3D12CommandAllocator *record_allocator[NATIVE12_SWAPCHAIN_RECORDS] = {};
     ID3D12GraphicsCommandList *record_list[NATIVE12_SWAPCHAIN_RECORDS] = {};
+    void *record_data[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_order[NATIVE12_SWAPCHAIN_RECORDS] = {};
     bool record_busy[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_head = 0, record_count = 0;
@@ -1258,15 +1259,17 @@ HRESULT Native12SwapChain::PresentToDriver(UINT slot, UINT buffer, ID3D12Resourc
     args.Flags.Blt = 1;
     if (device->functions.pfnGetPresentPrivateDriverDataSize)
         args.PrivateDriverDataSize = device->functions.pfnGetPresentPrivateDriverDataSize(device->driver_device, &args);
-    if (args.PrivateDriverDataSize
-            && !(args.pPrivateDriverData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, args.PrivateDriverDataSize)))
+    HeapFree(GetProcessHeap(), 0, record_data[slot]);
+    record_data[slot] = args.PrivateDriverDataSize
+            ? HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, args.PrivateDriverDataSize) : NULL;
+    if (args.PrivateDriverDataSize && !record_data[slot])
     {
         record_list[slot]->Close();
         return E_OUTOFMEMORY;
     }
+    args.pPrivateDriverData = record_data[slot];
     device->list_functions.pfnPresent(static_cast<Native12CommandList *>(record_list[slot])->driver,
             queue->driver, &args, &output, &contexts, &hw_queues);
-    HeapFree(GetProcessHeap(), 0, args.pPrivateDriverData);
     if (FAILED(hr = record_list[slot]->Close())) return hr;
     if (output.AddedGpuWork || source)
     {
@@ -1451,10 +1454,12 @@ void Native12SwapChain::ReleaseForeign()
         if (record_readback[i]) record_readback[i]->Release();
         if (record_list[i]) record_list[i]->Release();
         if (record_allocator[i]) record_allocator[i]->Release();
+        HeapFree(GetProcessHeap(), 0, record_data[i]);
         if (record_events[i]) CloseHandle(record_events[i]);
         record_readback[i] = NULL;
         record_list[i] = NULL;
         record_allocator[i] = NULL;
+        record_data[i] = NULL;
         record_events[i] = NULL;
     }
     if (copy_fence) copy_fence->Release();
