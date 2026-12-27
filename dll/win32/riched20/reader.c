@@ -318,7 +318,18 @@ void RTFRouteToken(RTF_Info *info)
 		p = RTFGetDestinationCallback (info, info->rtfMinor);
 		if (p != NULL)
 		{
+#ifdef __LIBERNT__
+			if (info->destDepth >= maxDestDepth)
+			{
+				RTFSkipGroup (info);
+				return;
+			}
+			info->destDepth++;
+#endif
 			(*p) (info);
+#ifdef __LIBERNT__
+			info->destDepth--;
+#endif
 			return;
 		}
 	}
@@ -2491,7 +2502,13 @@ static void SpecialChar (RTF_Info *info)
 	case rtfOptDest:
 		/* the next token determines destination, if it's unknown, skip the group */
 		/* this way we filter out the garbage coming from unknown destinations */ 
+#ifdef __LIBERNT__
+		do
+			RTFGetToken(info);
+		while (RTFCheckCMM(info, rtfControl, rtfSpecialChar, rtfOptDest));
+#else
 		RTFGetToken(info); 
+#endif
 		if (info->rtfClass != rtfDestination)
 			RTFSkipGroup(info);
 		else
