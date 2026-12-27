@@ -673,6 +673,57 @@ static void test_registry(void)
     IWshShell3_Release(sh3);
 }
 
+static void test_registry_root_value(void)
+{
+    static const WCHAR valueW[] = L"wshom_root_value";
+    WCHAR data[16];
+    DWORD size;
+    VARIANT value, type;
+    IWshShell3 *sh3;
+    HRESULT hr;
+    BSTR name;
+    LONG ret;
+
+    hr = CoCreateInstance(&CLSID_WshShell, NULL, CLSCTX_INPROC_SERVER|CLSCTX_INPROC_HANDLER,
+            &IID_IWshShell3, (void**)&sh3);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, valueW);
+
+    name = SysAllocString(L"HKCU\\wshom_root_value");
+    V_VT(&value) = VT_BSTR;
+    V_BSTR(&value) = SysAllocString(L"root");
+    V_VT(&type) = VT_BSTR;
+    V_BSTR(&type) = SysAllocString(L"REG_SZ");
+    hr = IWshShell3_RegWrite(sh3, name, &value, &type);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    VariantClear(&value);
+    VariantClear(&type);
+
+    size = sizeof(data);
+    ret = RegGetValueW(HKEY_CURRENT_USER, NULL, valueW, RRF_RT_REG_SZ, NULL, data, &size);
+    ok(!ret, "Unexpected retval %ld.\n", ret);
+    ok(!ret && !wcscmp(data, L"root"), "Unexpected value %s.\n", wine_dbgstr_w(ret ? NULL : data));
+
+    V_VT(&value) = VT_EMPTY;
+    hr = IWshShell3_RegRead(sh3, name, &value);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(V_VT(&value) == VT_BSTR, "Unexpected type %d.\n", V_VT(&value));
+    ok(V_VT(&value) == VT_BSTR && !wcscmp(V_BSTR(&value), L"root"), "Unexpected value %s.\n",
+            V_VT(&value) == VT_BSTR ? wine_dbgstr_w(V_BSTR(&value)) : "");
+    VariantClear(&value);
+    SysFreeString(name);
+
+    name = SysAllocString(L"HKCU\\wshom_root_missing");
+    V_VT(&value) = VT_EMPTY;
+    hr = IWshShell3_RegRead(sh3, name, &value);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "Unexpected hr %#lx.\n", hr);
+    SysFreeString(name);
+
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, valueW);
+    IWshShell3_Release(sh3);
+}
+
 static void test_popup(void)
 {
     VARIANT timeout, type, title, optional;
@@ -881,6 +932,7 @@ START_TEST(wshom)
 
     test_wshshell();
     test_registry();
+    test_registry_root_value();
     test_popup();
     test_wshnetwork();
     test_wshshortcut();

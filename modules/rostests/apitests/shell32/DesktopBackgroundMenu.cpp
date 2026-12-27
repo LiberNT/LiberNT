@@ -443,6 +443,140 @@ START_TEST(DesktopBackgroundMenu)
     OleUninitialize();
 }
 
+static const WCHAR NewTypeName[] = L"New menu test document";
+
+static int CountNewType(PCWSTR folder)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    CComPtr<IShellExtInit> init;
+    CComPtr<IContextMenu3> menu;
+    HRESULT hr = SHParseDisplayName(folder, NULL, &pidl, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(CLSID_NewMenu, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellExtInit, &init));
+    if (SUCCEEDED(hr))
+        hr = init->Initialize(pidl, NULL, NULL);
+    if (SUCCEEDED(hr))
+        hr = init->QueryInterface(IID_PPV_ARG(IContextMenu3, &menu));
+    if (FAILED(hr))
+        return -1;
+
+    HMENU root = CreatePopupMenu();
+    if (!root)
+        return -1;
+    hr = menu->QueryContextMenu(root, 0, 1, 1000, CMF_EXPLORE);
+    HMENU sub = GetSubMenu(root, 0);
+    LRESULT result = 0;
+    if (SUCCEEDED(hr) && sub)
+        hr = menu->HandleMenuMsg2(WM_INITMENUPOPUP, (WPARAM)sub, 0, &result);
+
+    int matches = -1;
+    int count = GetMenuItemCount(sub);
+    if (SUCCEEDED(hr) && count > 0)
+    {
+        matches = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            WCHAR text[MAX_PATH];
+            if (GetMenuStringW(sub, i, text, _countof(text), MF_BYPOSITION) && !lstrcmpW(text, NewTypeName))
+                ++matches;
+        }
+    }
+    DestroyMenu(root);
+    return matches;
+}
+
+static BOOL CheckNewTypeAbsent(void)
+{
+    WCHAR exe[MAX_PATH], command[] = L"shell32_apitest.exe NewMenuRegistration absent";
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    DWORD code;
+    DWORD length = GetModuleFileNameW(NULL, exe, _countof(exe));
+    if (!length || length >= _countof(exe) ||
+        !CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+        return FALSE;
+    CloseHandle(process.hThread);
+    BOOL success = WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+                   GetExitCodeProcess(process.hProcess, &code) && code == 0;
+    CloseHandle(process.hProcess);
+    return success;
+}
+
+static HKEY CreateNewTypeKey(PCWSTR path)
+{
+    HKEY key;
+    DWORD disposition;
+    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE, NULL, &key, &disposition);
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        skip("Registering machine file types requires elevation\n");
+        return NULL;
+    }
+    ok_long(error, ERROR_SUCCESS);
+    if (error != ERROR_SUCCESS)
+        return NULL;
+    if (disposition == REG_CREATED_NEW_KEY)
+        return key;
+    RegCloseKey(key);
+    skip("The key %ls already exists\n", path);
+    return NULL;
+}
+
+START_TEST(NewMenuRegistration)
+{
+    static const WCHAR extension[] = L"Software\\Classes\\.lntnewmenu";
+    static const WCHAR type[] = L"Software\\Classes\\NewMenuTest.Document";
+    static const WCHAR progId[] = L"NewMenuTest.Document";
+    static const WCHAR command[] = L"notepad.exe \"%1\"";
+    WCHAR folder[MAX_PATH], model[MAX_PATH];
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
+    DWORD length = GetTempPathW(_countof(folder), folder);
+    ok(length && length < _countof(folder), "No temporary folder\n");
+    if (!length || length >= _countof(folder))
+        return;
+    HRESULT hr = OleInitialize(NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    if (argc > 2 && !strcmp(argv[2], "absent"))
+    {
+        int count = CountNewType(folder);
+        OleUninitialize();
+        ExitProcess(count == 0 ? 0 : 1);
+    }
+
+    ok(CheckNewTypeAbsent(), "Could not open the initial New menu without the test type\n");
+    HKEY ext = CreateNewTypeKey(extension);
+    if (ext)
+    {
+        HKEY cls = CreateNewTypeKey(type);
+        if (cls)
+        {
+            BOOL created = GetTempFileNameW(folder, L"new", 0, model) != 0;
+            ok(created, "Cannot create template, error %lu\n", GetLastError());
+            if (created)
+            {
+                ok_long(RegSetValueExW(cls, NULL, 0, REG_SZ, (const BYTE *)NewTypeName, sizeof(NewTypeName)), ERROR_SUCCESS);
+                ok_long(RegSetKeyValueW(cls, L"shell\\open\\command", NULL, REG_SZ, command, sizeof(command)), ERROR_SUCCESS);
+                ok_long(RegSetValueExW(ext, NULL, 0, REG_SZ, (const BYTE *)progId, sizeof(progId)), ERROR_SUCCESS);
+                ok_long(RegSetKeyValueW(ext, L"NewMenuTest.Document\\ShellNew", L"FileName", REG_SZ, model,
+                                        (lstrlenW(model) + 1) * sizeof(WCHAR)), ERROR_SUCCESS);
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, NULL, NULL);
+                ok_int(CountNewType(folder), 1);
+                ok(DeleteFileW(model), "Cannot remove template, error %lu\n", GetLastError());
+            }
+            RegCloseKey(cls);
+            ok_long(RegDeleteTreeW(HKEY_LOCAL_MACHINE, type), ERROR_SUCCESS);
+        }
+        RegCloseKey(ext);
+        ok_long(RegDeleteTreeW(HKEY_LOCAL_MACHINE, extension), ERROR_SUCCESS);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, NULL, NULL);
+        ok(CheckNewTypeAbsent(), "The unregistered type is still in the New menu\n");
+    }
+    OleUninitialize();
+}
+
 static HRESULT InvokeBackgroundVerb(HKEY hKey, PCWSTR pszFolder, PCWSTR pszVerb, BOOL *pbFound)
 {
     CComHeapPtr<ITEMIDLIST> pidlFolder;

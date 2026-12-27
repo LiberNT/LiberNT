@@ -1195,6 +1195,8 @@ typedef struct _LX_WINSIZE
 #define LX_IPPROTO_IP       0
 #define LX_IPPROTO_ICMP     1
 #define LX_IPPROTO_TCP      6
+#define LX_IPPROTO_MPTCP    262
+#define LX_SOL_MPTCP        284
 #define LX_IPPROTO_UDP      17
 #define LX_IPPROTO_IPV6     41
 #define LX_IPPROTO_ICMPV6   58
@@ -1249,6 +1251,12 @@ typedef struct _LX_WINSIZE
 #define LX_TCP_FASTOPEN     23
 #define LX_TCP_NOTSENT_LOWAT 25
 #define LX_TCP_FASTOPEN_CONNECT 30
+#define LX_TCP_IS_MPTCP     43
+#define LX_MPTCP_INFO       1
+#define LX_MPTCP_TCPINFO    2
+#define LX_MPTCP_SUBFLOW_ADDRS 3
+#define LX_MPTCP_FULL_INFO  4
+#define LX_MPTCP_REMOTE_KEY_RECEIVED 2
 
 typedef struct _LX_SOCKADDR_IN
 {
@@ -1266,6 +1274,140 @@ typedef struct _LX_SOCKADDR_IN6
     UCHAR Address[16];
     ULONG ScopeId;
 } LX_SOCKADDR_IN6, *PLX_SOCKADDR_IN6;
+
+typedef struct _LX_MPTCP_SOCKET_INFO
+{
+    UCHAR Subflows;
+    UCHAR Announced;
+    UCHAR Accepted;
+    UCHAR MaxSubflows;
+    UCHAR MaxAnnounced;
+    UCHAR MaxAccepted;
+    ULONG Flags;
+    ULONG Token;
+    ULONG64 WriteSeq;
+    ULONG64 SendUna;
+    ULONG64 ReceiveNext;
+    UCHAR LocalUsed;
+    UCHAR MaxLocal;
+    UCHAR Checksum;
+    ULONG Retransmits;
+    ULONG64 BytesRetransmitted;
+    ULONG64 BytesSent;
+    ULONG64 BytesReceived;
+    ULONG64 BytesAcked;
+    UCHAR Total;
+    UCHAR Reserved[3];
+    ULONG LastDataSent;
+    ULONG LastDataReceived;
+    ULONG LastAckReceived;
+} LX_MPTCP_SOCKET_INFO;
+
+typedef struct _LX_MPTCP_HEADER
+{
+    ULONG HeaderSize;
+    ULONG Count;
+    ULONG KernelSize;
+    ULONG UserSize;
+} LX_MPTCP_HEADER;
+
+typedef union _LX_MPTCP_ADDRESS
+{
+    LX_SOCKADDR_IN V4;
+    LX_SOCKADDR_IN6 V6;
+    ULONG64 Storage[16];
+} LX_MPTCP_ADDRESS;
+
+typedef struct _LX_MPTCP_SUBFLOW
+{
+    ULONG Id;
+    LX_MPTCP_ADDRESS Local;
+    LX_MPTCP_ADDRESS Remote;
+} LX_MPTCP_SUBFLOW;
+
+typedef struct _LX_MPTCP_FULL
+{
+    ULONG TcpKernelSize;
+    ULONG TcpUserSize;
+    ULONG PathKernelSize;
+    ULONG PathUserSize;
+    ULONG Count;
+    ULONG Capacity;
+    ULONG64 Paths;
+    ULONG64 Tcp;
+    LX_MPTCP_SOCKET_INFO Info;
+} LX_MPTCP_FULL;
+
+typedef struct _LX_TCP_PATH_INFO
+{
+    UCHAR State;
+    UCHAR CongestionState;
+    UCHAR Retries;
+    UCHAR Probes;
+    UCHAR Backoff;
+    UCHAR Options;
+    UCHAR Scale;
+    UCHAR Delivery;
+    ULONG Rto;
+    ULONG Ato;
+    ULONG SendMss;
+    ULONG ReceiveMss;
+    ULONG Unacked;
+    ULONG Sack[4];
+    ULONG Times[4];
+    ULONG PathMtu;
+    ULONG ReceiveThreshold;
+    ULONG Rtt;
+    ULONG RttVariance;
+    ULONG SendThreshold;
+    ULONG Cwnd;
+    ULONG AdvertisedMss;
+    ULONG Reordering;
+    ULONG ReceiveRtt;
+    ULONG ReceiveSpace;
+    ULONG TotalRetrans;
+    ULONG64 PacingRate;
+    ULONG64 MaxPacingRate;
+    ULONG64 BytesAcked;
+    ULONG64 BytesReceived;
+    ULONG SegmentsOut;
+    ULONG SegmentsIn;
+    ULONG Pending;
+    ULONG MinRtt;
+    ULONG DataIn;
+    ULONG DataOut;
+    ULONG64 DeliveryRate;
+    ULONG64 BusyTime;
+    ULONG64 ReceiveLimited;
+    ULONG64 SendLimited;
+    ULONG Delivered;
+    ULONG DeliveredCe;
+    ULONG64 BytesSent;
+    ULONG64 BytesRetransmitted;
+    ULONG DsackDuplicates;
+    ULONG Reordered;
+    ULONG OutOfOrder;
+    ULONG SendWindow;
+    ULONG ReceiveWindow;
+    ULONG Rehash;
+    USHORT TotalRto;
+    USHORT Recoveries;
+    ULONG RtoTime;
+} LX_TCP_PATH_INFO;
+
+C_ASSERT(sizeof(LX_MPTCP_SOCKET_INFO) == 96);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_SOCKET_INFO, Flags) == 8);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_SOCKET_INFO, BytesSent) == 56);
+C_ASSERT(sizeof(LX_MPTCP_HEADER) == 16);
+C_ASSERT(sizeof(LX_MPTCP_ADDRESS) == 128);
+C_ASSERT(sizeof(LX_MPTCP_SUBFLOW) == 264);
+C_ASSERT(sizeof(LX_MPTCP_FULL) == 136);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_FULL, Info) == 40);
+C_ASSERT(sizeof(LX_TCP_PATH_INFO) == 248);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesAcked) == 120);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesSent) == 200);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, SendWindow) == 228);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, Rtt) == 68);
 
 #define LX_SO_DEBUG         1
 #define LX_SO_REUSEADDR     2

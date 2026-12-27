@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/cdefs.h>
@@ -203,7 +203,7 @@ vmcb_read(struct svm_vcpu *vcpu, int ident, uint64_t *retval)
 		break;
 
 	case VM_REG_GUEST_EFER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* The VMCB keeps SVME set for VMRUN; the guest has no SVM */
 		*retval = state->efer & ~EFER_SVM;
 #else

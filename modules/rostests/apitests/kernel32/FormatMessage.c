@@ -28,6 +28,39 @@ static void TestSystemMessageBranding(void)
     }
 }
 
+static void TestRegistryClassMessages(void)
+{
+    static const struct
+    {
+        HRESULT Code;
+        PCWSTR Text;
+    } Messages[] =
+    {
+        { REGDB_E_READREGDB, L"Could not read key from registry\r\n" },
+        { REGDB_E_WRITEREGDB, L"Could not write key to registry\r\n" },
+        { REGDB_E_KEYMISSING, L"Could not find the key in the registry\r\n" },
+        { REGDB_E_INVALIDVALUE, L"Invalid value for registry\r\n" },
+        { REGDB_E_CLASSNOTREG, L"Class not registered\r\n" },
+        { REGDB_E_IIDNOTREG, L"Interface not registered\r\n" },
+        { REGDB_E_BADTHREADINGMODEL, L"Threading model entry is not valid\r\n" },
+        { REGDB_E_PACKAGEPOLICYVIOLATION, L"A registration in a package violates package-specific policies\r\n" },
+    };
+    WCHAR Buffer[512];
+    DWORD Written;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Messages); i++)
+    {
+        SetLastError(0xdeadbeef);
+        Written = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Messages[i].Code,
+                                 MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Written == wcslen(Messages[i].Text), "Message %#lx: %lu characters, error %lu\n",
+           Messages[i].Code, Written, GetLastError());
+        if (Written)
+            ok(wcscmp(Buffer, Messages[i].Text) == 0, "Message %#lx: %S\n", Messages[i].Code, Buffer);
+    }
+}
+
 START_TEST(FormatMessage)
 {
     PWSTR Buffer;
@@ -67,4 +100,5 @@ START_TEST(FormatMessage)
     ok(GetLastError() == 0x13d, "Unexpected error: %lx\n", GetLastError());
 
     TestSystemMessageBranding();
+    TestRegistryClassMessages();
 }

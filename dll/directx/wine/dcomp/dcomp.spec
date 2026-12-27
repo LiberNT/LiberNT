@@ -3,9 +3,9 @@
 1028 stub -noname Ordinal1028
 1031 stub -noname Ordinal1031
 1033 stub -noname Ordinal1033
-1038 stub -noname Ordinal1038
+1038 stdcall -noname DCompositionCreateTargetForHandle(ptr ptr)
 1039 stub -noname Ordinal1039
-1040 stub -noname Ordinal1040
+1040 stdcall -noname DCompositionCreateSharedVisualHandle(ptr)
 1041 stub -noname Ordinal1041
 1042 stub -noname Ordinal1042
 

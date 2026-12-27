@@ -34,7 +34,7 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     0x00007FFFFFFEFFFFULL,
     0xFFFF800000000000ULL,
     0xFFFFFFFFFFFFFFFFULL,
-    FALSE,
+    TRUE,
     TRUE,
     TRUE,
     TRUE,
@@ -52,7 +52,8 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     0,
     /* TODO: region rotation suits the BCM2712 memory controller; no board can ask for it yet, so it is off. */
     FALSE,
-    MI_ARM64_SESSION_TOP_ENTRIES
+    MI_ARM64_SESSION_TOP_ENTRIES,
+    .RecursiveMapBase = 0xFFFFF68000000000ULL
 };
 
 const MI_ARCH_DESCRIPTOR *

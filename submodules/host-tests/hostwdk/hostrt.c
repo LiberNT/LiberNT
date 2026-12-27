@@ -26,6 +26,7 @@ static WCHAR HostDowncase(WCHAR c);
 
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
+BOOLEAN SmpDbgEnabled WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
 _Thread_local ULONG64 HostCr8;
@@ -131,6 +132,7 @@ WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
 WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
 WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
+WEAK void _mm_clflushopt(void const *Address) { __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address)); }
 
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
@@ -192,6 +194,7 @@ WEAK UCHAR _bittest64(LONG64 const *Base, LONG64 Bit) { return (UCHAR)((Base[Bit
 WEAK UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] |= (LONG64)(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] &= (LONG64)~(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] ^= (LONG64)(1ULL << (Bit & 63)); return Old; }
+WEAK ULONG64 _byteswap_uint64(ULONG64 Value) { return __builtin_bswap64(Value); }
 
 /* Debug output and checks */
 WEAK ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
@@ -288,7 +291,7 @@ static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
         signal(Signal, SIG_DFL);
         return;
     }
-    HostSehRaise(Signal == SIGBUS ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+    HostSehRaise(Signal == SIGBUS && Info->si_code == BUS_ADRALN ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
 }
 
 __attribute__((constructor)) static VOID HostSehInstall(VOID)
@@ -541,8 +544,10 @@ WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber
 WEAK KAFFINITY KeQueryActiveProcessors(VOID) { return ((KAFFINITY)1 << KeNumberProcessors) - 1; }
 WEAK ULONG KeQueryMaximumProcessorCount(VOID) { return (ULONG)KeNumberProcessors; }
 WEAK ULONG KeQueryMaximumProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
-WEAK VOID KeEnterCriticalRegion(VOID) { }
-WEAK VOID KeLeaveCriticalRegion(VOID) { }
+static _Thread_local LONG HostCriticalRegions;
+WEAK VOID KeEnterCriticalRegion(VOID) { HostCriticalRegions++; }
+WEAK VOID KeLeaveCriticalRegion(VOID) { HostCriticalRegions--; }
+WEAK BOOLEAN KeAreApcsDisabled(VOID) { return HostCriticalRegions != 0 || KeGetCurrentIrql() >= APC_LEVEL; }
 WEAK VOID KeEnterGuardedRegion(VOID) { }
 WEAK VOID KeLeaveGuardedRegion(VOID) { }
 WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return KeGetCurrentIrql() >= APC_LEVEL; }
@@ -690,6 +695,7 @@ WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Co
 WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
 WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
 WEAK VOID ExRundownCompleted(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 1; }
+WEAK VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 WEAK VOID ExReInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 
 /* Lists under a lock */
@@ -752,6 +758,10 @@ WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
 WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
 WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+#if defined(_WIN64) && !defined(_NTSYSTEM_) && (defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_) || !defined(_NTOSP_))
+/* Outside the kernel image the 64-bit headers import this routine instead of expanding it */
+WEAK VOID InitializeSListHead(PSLIST_HEADER ListHead) { RtlInitializeSListHead(ListHead); }
+#endif
 
 /* A host thread has no processor context the kernel could use: the capture is empty */
 WEAK VOID NTAPI RtlCaptureContext(PCONTEXT ContextRecord) { RtlZeroMemory(ContextRecord, sizeof(*ContextRecord)); }
@@ -870,11 +880,15 @@ WEAK VOID IoReuseIrp(PIRP Irp, NTSTATUS Status)
     Irp->AllocationFlags = AllocationFlags;
     Irp->IoStatus.Status = Status;
 }
+/* The type of a packet the runtime has completed, until IoInitializeIrp makes a packet of it again */
+#define HOST_IRP_COMPLETED ((CSHORT)(IO_TYPE_IRP | 0x4000))
 WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
     if (Irp->CurrentLocation <= 1)
         HostFail("IRP %p has no stack location left", (void *)Irp);
+    if (Irp->Type == HOST_IRP_COMPLETED)
+        HostFail("IRP %p was sent after its completion", (void *)Irp);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->DeviceObject = DeviceObject;
@@ -891,7 +905,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
         HostFail("IRP %p completed with STATUS_PENDING", (void *)Irp);
     if (Irp->CancelRoutine)
         HostFail("IRP %p completed with a cancel routine set", (void *)Irp);
-    if (Irp->CurrentLocation > Irp->StackCount + 1)
+    if (Irp->Type == HOST_IRP_COMPLETED || Irp->CurrentLocation > Irp->StackCount + 1)
         HostFail("IRP %p completed twice", (void *)Irp);
     for (Stack = IoGetCurrentIrpStackLocation(Irp); Irp->CurrentLocation <= Irp->StackCount; Stack++)
     {
@@ -913,6 +927,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
             IoMarkIrpPending(Irp);
         }
     }
+    Irp->Type = HOST_IRP_COMPLETED; /* One a completion routine held keeps its type and is completed from where it stopped */
     HostCompletedIrps++;
     if (Irp->UserIosb)
         *Irp->UserIosb = Irp->IoStatus;
@@ -1554,10 +1569,10 @@ WCHAR *wcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { 
 WCHAR *wcsstr(const WCHAR *s, const WCHAR *n) { size_t l = wcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!wcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
 int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
 {
-    /* Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
+    /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out + 1 < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { WCHAR HostPutChar = (WCHAR)(c); if (Out < Count) Buffer[Out] = HostPutChar; Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;
@@ -1706,9 +1721,9 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
         if (*Format)
             Format++;
     }
-    if (Count)
-        Buffer[Out < Count ? Out : Count - 1] = 0;
-    return Out < Count ? (int)Out : -1;
+    if (Out < Count)
+        Buffer[Out] = 0;
+    return Out <= Count ? (int)Out : -1;
 #undef HOST_PUT
 }
 int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
@@ -1736,6 +1751,7 @@ WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredSt
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+unsigned long long _strtoui64(const char *String, char **End, int Base) { return strtoull(String, End, Base); }
 int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
 WCHAR *_wcsupr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostUpcase(*p); return s; }
 WCHAR *_wcslwr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostDowncase(*p); return s; }

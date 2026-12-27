@@ -11,6 +11,8 @@
 #include <mm/include/miproc.h>
 #include "ntmappingshim.h"
 
+VOID CheckMdlProtection(PMDL Mdl);
+
 PMI_SYSTEM MiMappingTestSystem;
 jmp_buf MiMappingTestBugCheck;
 ULONG_PTR MiMappingTestBugCheckCode;
@@ -225,8 +227,9 @@ SysReservedMapping(void)
         CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address + i * PAGE_SIZE, &Physical, NULL));
         CHECK((Physical >> PAGE_SHIFT) == Buffer.Frames[i]);
     }
+    CheckMdlProtection(&Buffer.Mdl);
     MmUnmapReservedMapping(Address, Tag, &Buffer.Mdl);
-    CHECK(Buffer.Mdl.MappedSystemVa == NULL);
+    CHECK(Buffer.Mdl.MappedSystemVa == (PUCHAR)Address + 31);
     CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     Buffer.Mdl.ByteCount = 257 * PAGE_SIZE;
     CHECK(MmMapLockedPagesWithReservedMapping(Address, Tag, &Buffer.Mdl, MmCached) == NULL);
@@ -1149,13 +1152,23 @@ SysBootAdoption(void)
             if (MiArchIsSelfMapAddress(Arch->SystemAddressStart + (ULONG64)(Self - First) * TopSpan))
                 break;
         }
-        CHECK(Self < Arch->Level[Top].IndexMask);
         CHECK(ProcessRoot[TopIndex] == SystemRoot[TopIndex] && SystemRoot[TopIndex] != 0);
         CHECK(ProcessRoot[Populated + 100] == SystemRoot[Populated + 100] && SystemRoot[Populated + 100] != 0);
-        CHECK(MiArchPteIsValid(ProcessRoot[Self]));
-        CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
-        CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
-        CHECK(ProcessRoot[Self + 1] == 0);
+        CHECK(Arch->HasRecursiveMap == (Self <= Arch->Level[Top].IndexMask));
+        if (Self <= Arch->Level[Top].IndexMask)
+        {
+            CHECK(MiArchPteIsValid(ProcessRoot[Self]));
+            CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
+            CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
+            CHECK(Self < Arch->Level[Top].IndexMask);
+            if (Self < Arch->Level[Top].IndexMask)
+                CHECK(ProcessRoot[Self + 1] == 0);
+        }
+        else
+        {
+            for (i = First; i <= Arch->Level[Top].IndexMask; ++i)
+                CHECK(MiArchPteFrame(ProcessRoot[i]) != Process.Space.RootFrame);
+        }
     }
 
     CHECK(UserWrite64(&World, 1, MI_SHARED_USER_DATA_VA, 0) == STATUS_ACCESS_VIOLATION);

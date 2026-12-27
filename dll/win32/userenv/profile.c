@@ -689,9 +689,7 @@ CopySystemProfile(
     WCHAR szRawProfilePath[MAX_PATH];
     WCHAR szProfilePath[MAX_PATH];
     WCHAR szDefaultProfilePath[MAX_PATH];
-    UNICODE_STRING SidString = {0, 0, NULL};
-    HANDLE hToken = NULL;
-    PSID pUserSid = NULL;
+    PSID pSystemSid = NULL;
     HKEY hProfileKey = NULL;
     HANDLE hProfileMutex;
     WCHAR szSystemSid[] = L"S-1-5-18";
@@ -702,42 +700,21 @@ CopySystemProfile(
 
     DPRINT1("CopySystemProfile()\n");
 
-    if (!OpenProcessToken(GetCurrentProcess(),
-                          TOKEN_QUERY | TOKEN_IMPERSONATE,
-                          &hToken))
-    {
-        DPRINT1("Failed to open the process token (Error %lu)\n", GetLastError());
-        return FALSE;
-    }
-
     /* Made under the lock a load of the system profile takes, so a profile loaded first is never written over */
     hProfileMutex = CreateProfileMutex(szSystemSid);
     if (hProfileMutex == NULL)
-    {
-        CloseHandle(hToken);
         return FALSE;
-    }
     WaitForSingleObject(hProfileMutex, INFINITE);
 
-    pUserSid = GetUserSid(hToken);
-    if (pUserSid == NULL)
+    if (!ConvertStringSidToSidW(szSystemSid, &pSystemSid))
     {
-        DPRINT1("Failed to get the users SID (Error %lu)\n", GetLastError());
-        goto done;
-    }
-
-    /* Get the user SID string */
-    if (!GetUserSidStringFromToken(hToken, &SidString))
-    {
-        DPRINT1("GetUserSidStringFromToken() failed\n");
+        DPRINT1("Failed to build the system SID (Error %lu)\n", GetLastError());
         goto done;
     }
 
     StringCbCopyW(szKeyName, sizeof(szKeyName),
                   L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\");
-    StringCbCatW(szKeyName, sizeof(szKeyName), SidString.Buffer);
-
-    RtlFreeUnicodeString(&SidString);
+    StringCbCatW(szKeyName, sizeof(szKeyName), szSystemSid);
 
     dwError = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                               szKeyName,
@@ -748,8 +725,8 @@ CopySystemProfile(
                               &dwDisposition);
     if (dwError != ERROR_SUCCESS)
     {
-        DPRINT1("Failed to create the profile key for the %s profile (Error %lu)\n",
-                SidString.Buffer, dwError);
+        DPRINT1("Failed to create the profile key for the %S profile (Error %lu)\n",
+                szSystemSid, dwError);
         goto done;
     }
 
@@ -757,8 +734,8 @@ CopySystemProfile(
                              L"Sid",
                              0,
                              REG_BINARY,
-                             (PBYTE)pUserSid,
-                             RtlLengthSid(pUserSid));
+                             (PBYTE)pSystemSid,
+                             GetLengthSid(pSystemSid));
     if (dwError != ERROR_SUCCESS)
     {
         DPRINT1("Failed to set the SID value (Error %lu)\n", dwError);
@@ -838,13 +815,8 @@ done:
     if (hProfileKey != NULL)
         RegCloseKey(hProfileKey);
 
-    RtlFreeUnicodeString(&SidString);
-
-    if (pUserSid != NULL)
-        LocalFree(pUserSid);
-
-    if (hToken != NULL)
-        CloseHandle(hToken);
+    if (pSystemSid != NULL)
+        LocalFree(pSystemSid);
 
     ReleaseMutex(hProfileMutex);
     CloseHandle(hProfileMutex);
@@ -2190,6 +2162,137 @@ CreateLocalLowDirectory(
 }
 
 
+static
+BOOL
+SetProfileListImagePath(
+    _In_ PCWSTR pszSid,
+    _In_ PCWSTR pszRawPath)
+{
+    WCHAR szKeyName[MAX_PATH];
+    HKEY hKey;
+    LONG lError;
+
+    if (FAILED(StringCchPrintfW(szKeyName, ARRAYSIZE(szKeyName),
+                                L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\%s",
+                                pszSid)))
+    {
+        return FALSE;
+    }
+
+    lError = RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKeyName, 0, KEY_SET_VALUE, &hKey);
+    if (lError != ERROR_SUCCESS)
+        return FALSE;
+
+    lError = RegSetValueExW(hKey, L"ProfileImagePath", 0, REG_EXPAND_SZ, (const BYTE *)pszRawPath,
+                            (DWORD)((wcslen(pszRawPath) + 1) * sizeof(WCHAR)));
+    RegCloseKey(hKey);
+    return (lError == ERROR_SUCCESS);
+}
+
+
+static
+BOOL
+GetProfilesDirectoryPaths(
+    _Out_writes_(cchPath) PWSTR pszRawPath,
+    _Out_writes_(cchPath) PWSTR pszPath,
+    _In_ DWORD cchPath)
+{
+    HKEY hKey;
+    DWORD dwType, dwSize;
+    LONG lError;
+
+    lError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                           L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
+                           0, KEY_QUERY_VALUE, &hKey);
+    if (lError != ERROR_SUCCESS)
+        return FALSE;
+
+    dwSize = (cchPath - 1) * sizeof(WCHAR);
+    lError = RegQueryValueExW(hKey, L"ProfilesDirectory", NULL, &dwType, (PBYTE)pszRawPath, &dwSize);
+    RegCloseKey(hKey);
+    if (lError != ERROR_SUCCESS || (dwType != REG_SZ && dwType != REG_EXPAND_SZ) || dwSize < sizeof(WCHAR))
+        return FALSE;
+    pszRawPath[dwSize / sizeof(WCHAR)] = UNICODE_NULL;
+
+    dwSize = ExpandEnvironmentStringsW(pszRawPath, pszPath, cchPath);
+    return (dwSize != 0 && dwSize <= cchPath);
+}
+
+
+/* Installs made before the system profile was registered under S-1-5-18 gave it to the account that ran setup */
+static
+VOID
+MoveUserProfileOutOfSystemProfile(
+    _In_ PCWSTR pszSid,
+    _In_ PCWSTR pszUserName,
+    _Inout_updates_(cchPath) PWSTR pszPath,
+    _In_ DWORD cchPath)
+{
+    WCHAR szSystemProfile[MAX_PATH];
+    WCHAR szRawProfiles[MAX_PATH];
+    WCHAR szProfiles[MAX_PATH];
+    WCHAR szName[MAX_PATH];
+    WCHAR szTarget[MAX_PATH];
+    WCHAR szRawTarget[MAX_PATH];
+    DWORD cchSize;
+    UINT i;
+
+    ASSERT(pszSid != NULL);
+    ASSERT(pszUserName != NULL);
+    ASSERT(pszPath != NULL);
+
+    if (!_wcsicmp(pszSid, L"S-1-5-18"))
+        return;
+
+    cchSize = ExpandEnvironmentStringsW(L"%SystemRoot%\\system32\\config\\systemprofile",
+                                        szSystemProfile, ARRAYSIZE(szSystemProfile));
+    if (cchSize == 0 || cchSize > ARRAYSIZE(szSystemProfile) || _wcsicmp(pszPath, szSystemProfile) != 0)
+        return;
+
+    if (!GetProfilesDirectoryPaths(szRawProfiles, szProfiles, ARRAYSIZE(szProfiles)))
+    {
+        DPRINT1("The profile of %S is the system profile and the profiles directory is unknown\n", pszSid);
+        return;
+    }
+
+    for (i = 0; i <= 1000; i++)
+    {
+        if ((i == 0 && FAILED(StringCchCopyW(szName, ARRAYSIZE(szName), pszUserName))) ||
+            (i != 0 && FAILED(StringCchPrintfW(szName, ARRAYSIZE(szName), L"%s.%03u", pszUserName, i - 1))) ||
+            FAILED(StringCchPrintfW(szTarget, ARRAYSIZE(szTarget), L"%s\\%s", szProfiles, szName)) ||
+            FAILED(StringCchPrintfW(szRawTarget, ARRAYSIZE(szRawTarget), L"%s\\%s", szRawProfiles, szName)))
+        {
+            return;
+        }
+        if (GetFileAttributesW(szTarget) == INVALID_FILE_ATTRIBUTES)
+            break;
+    }
+    if (i > 1000 || cchPath <= wcslen(szTarget))
+        return;
+
+    if (!MoveFileExW(szSystemProfile, szTarget, 0))
+    {
+        DPRINT1("Moving the profile of %S from %S to %S failed (Error %lu)\n",
+                pszSid, szSystemProfile, szTarget, GetLastError());
+        return;
+    }
+
+    if (!SetProfileListImagePath(pszSid, szRawTarget))
+    {
+        DPRINT1("Registering %S for %S failed (Error %lu)\n", szRawTarget, pszSid, GetLastError());
+        if (!MoveFileExW(szTarget, szSystemProfile, 0))
+            DPRINT1("Moving %S back failed (Error %lu)\n", szTarget, GetLastError());
+        return;
+    }
+
+    DPRINT1("Moved the profile of %S from %S to %S\n", pszSid, szSystemProfile, szTarget);
+    StringCchCopyW(pszPath, cchPath, szTarget);
+
+    if (!CopySystemProfile(0))
+        DPRINT1("Making the system profile again failed (Error %lu)\n", GetLastError());
+}
+
+
 BOOL
 WINAPI
 LoadUserProfileW(
@@ -2265,6 +2368,8 @@ LoadUserProfileW(
         }
         else if (GetProfileListImagePath(SidString.Buffer, szProfileListPath, ARRAYSIZE(szProfileListPath)))
         {
+            MoveUserProfileOutOfSystemProfile(SidString.Buffer, lpProfileInfo->lpUserName,
+                                              szProfileListPath, ARRAYSIZE(szProfileListPath));
             StringCbCopyW(szUserHivePath, sizeof(szUserHivePath), szProfileListPath);
             bProfileListPath = TRUE;
         }

@@ -1,0 +1,20 @@
+/*
+ * PROJECT:     ReactOS CabView Shell Extension
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian (Ukraine) resource file
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_COL_NAME    "Ім'я"
+    IDS_COL_SIZE    "Розмір"
+    IDS_COL_TYPE    "Тип"
+    IDS_COL_MDATE   "Дата змінення"
+    IDS_COL_PATH    "Шлях"
+    IDS_COL_ATT     "Атрибути"
+
+    IDS_EXTRACT     "Видобути..."
+    IDS_EXTRACTALL  "Видобути &все..."
+END

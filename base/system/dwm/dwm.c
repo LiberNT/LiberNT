@@ -17,6 +17,7 @@
 #include <libernt/ntdcomp.h>
 
 #include "backdrop.h"
+#include "canvas.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "gpucomp.h"
@@ -361,7 +362,9 @@ DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
         Window.BlurFlags = 0;
         Window.BlurRectBase = Window.BlurRectCount = 0;
         Window.ShapeRectBase = Window.ShapeRectCount = 0;
-        Window.LayerFlags &= ~DWM_WINDOW_SHAPED;
+        Window.DxShownBase = Window.DxShownCount = 0;
+        /* FIXME: a closing window shows its frame over the controls above it */
+        Window.LayerFlags &= ~(DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED);
         {
             ULONG Position = *Count, Index;
 
@@ -677,16 +680,17 @@ DwmPointerLoadImage(HDC hdcScreen, HCURSOR Cursor, ULONG Step)
 }
 
 static BOOL
-DwmPrimaryOutputChanged(WCHAR *LastDevice)
+DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays)
 {
     MONITORINFOEXW Info;
 
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) ||
-        !lstrcmpiW(Info.szDevice, LastDevice))
+        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays))
         return FALSE;
     lstrcpynW(LastDevice, Info.szDevice, CCHDEVICENAME);
+    *LastDisplays = Displays;
     return TRUE;
 }
 
@@ -1106,6 +1110,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
+    BOOL backdropStale = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;
     ULONG screenCaptureProbes = 0;
@@ -1117,6 +1122,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWORD gpuLastOutputCheck = 0;
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
+    int outputDisplays = 0;
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -1173,6 +1179,11 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     if (!DwmGpuComposePrepare())
         DwmLog("DWM: Direct3D device could not be prepared\n");
+    if (!DwmGpuComposeWaitPrepared(hStopEvent))
+    {
+        ReleaseDC(NULL, hdcScreen);
+        return;
+    }
 
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 1;
@@ -1211,7 +1222,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
-        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1236,8 +1247,9 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
+        DwmSettingsUpdateBlurScale(&Settings);
         if (InterlockedExchange(&Settings.Changed, FALSE))
-            forceFull = TRUE;
+            forceFull = backdropStale = TRUE;
 
         if (WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
             break;
@@ -1318,7 +1330,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
-                DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
+                DwmLog(prepared ? "DWM: Direct3D composition enabled\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
@@ -1411,6 +1423,8 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
+        if (hdr->FullDamage)
+            backdropStale = TRUE;
         wins = (PDWM_WIN)(g_buf + hdr->WinArrayBase);
         g_DwmShapeRects = (const RECTL *)(g_buf + hdr->ShapeRectArrayBase);
         g_DwmShapeRectTotal = hdr->ShapeRectCount;
@@ -1432,7 +1446,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             for (i = 0; i < hdr->Count; ++i)
                 if (wins[i].WindowHandle == hdr->ChromeWindow)
                     break;
-            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+            if (!DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest, hdr->ChromeContent,
+                                         g_originX, g_originY))
+                forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
@@ -1446,7 +1462,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             forceFull = TRUE;
         }
 
-        if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
+        if (DwmCanvasMoved(primW, primH, g_originX, g_originY, (LONG)hdr->ScreenW, (LONG)hdr->ScreenH,
+                           GetSystemMetrics(SM_CXVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
+                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0))
         {
             LONG newPrimW = (LONG)hdr->ScreenW;
             LONG newPrimH = (LONG)hdr->ScreenH;
@@ -1483,7 +1501,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DwmLog("DWM: native Direct3D compositor available\n");
             }
             g_lastFrameQpc = 0;
-            forceFull = TRUE;
+            forceFull = backdropStale = TRUE;
             DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
@@ -1491,7 +1509,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
-        if (DwmPrimaryOutputChanged(primaryOutput))
+        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays))
         {
             if (DwmGpuComposeOutputMoved())
             {
@@ -1512,7 +1530,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DwmLog("DWM: native Direct3D compositor available on the new output\n");
             }
             g_lastFrameQpc = 0;
-            forceFull = TRUE;
+            forceFull = backdropStale = TRUE;
             DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
@@ -1579,14 +1597,14 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         {
             LONG pl, pt, pr, pb;
-            BOOL refreshBackdrop = forceFull || hdr->FullDamage;
+            BOOL redrawAll = forceFull || backdropStale;
             BOOL windowDamage = hdr->DmgR > hdr->DmgL && hdr->DmgB > hdr->DmgT;
             BOOL contentDamage = hdr->ContentR > hdr->ContentL && hdr->ContentB > hdr->ContentT;
             RECT damageParts[16];
             ULONG damagePartCount = 0;
             BOOL damageOverflow = FALSE;
 
-            if (forceFull || hdr->FullDamage ||
+            if (redrawAll ||
                 (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0 && !dcompChanged && !dcompAnimating))
             {
                 pl = 0; pt = 0; pr = g_W; pb = g_H;
@@ -1764,14 +1782,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                 RECT gpuShadowMargins = {g_shadowMarginLeft, g_shadowMarginTop,
                                          g_shadowMarginRight, g_shadowMarginBottom};
 
-                if (refreshBackdrop)
+                if (backdropStale)
                 {
                     RECT fullBackdrop = {0, 0, g_W, g_H};
 
-                    pl = 0; pt = 0; pr = g_W; pb = g_H;
-                    gpuDamage[0] = fullBackdrop;
-                    gpuDamageCount = 1;
-                    if (!PaintDesktop(g_hdcBackdrop) &&
+                    POINT backdropViewport = DwmCanvasViewportOrigin(g_originX, g_originY);
+                    BOOL backdropPainted;
+
+                    SetViewportOrgEx(g_hdcBackdrop, backdropViewport.x, backdropViewport.y, NULL);
+                    backdropPainted = PaintDesktop(g_hdcBackdrop);
+                    SetViewportOrgEx(g_hdcBackdrop, 0, 0, NULL);
+                    if (!backdropPainted &&
                         !FillRect(g_hdcBackdrop, &fullBackdrop,
                                   GetSysColorBrush(COLOR_DESKTOP)))
                     {
@@ -1789,7 +1810,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     FrameTrace.Start = FetchTrace.Start;
                 assert(damagePartCount <= ARRAYSIZE(damageParts));
                 assert(!damageOverflow || damagePartCount == 0);
-                if (!refreshBackdrop && damagePartCount != 0)
+                if (!redrawAll && damagePartCount != 0)
                 {
                     memcpy(gpuDamage, damageParts, damagePartCount * sizeof(damageParts[0]));
                     gpuDamageCount = damagePartCount;
@@ -1797,10 +1818,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                 DwmGpuComposeScene(wins, hdr->Count,
                                    (const RECTL *)(g_buf + hdr->BlurRectArrayBase),
                                    hdr->BlurRectCount, g_originX, g_originY,
-                                   refreshBackdrop, DwmBlurRadius(), &gpuShadowMargins);
+                                   redrawAll, DwmBlurRadius(), &gpuShadowMargins);
                 gpuFrame = DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP),
-                                              g_backdropBits, refreshBackdrop,
-                                              gpuDamage, gpuDamageCount);
+                                              g_backdropBits, backdropStale,
+                                              redrawAll ? NULL : gpuDamage, gpuDamageCount);
+                if (gpuFrame)
+                    backdropStale = FALSE;
 
                 DwmStatCounter(&statBackdropEnd);
                 if (FrameTrace.Epoch)

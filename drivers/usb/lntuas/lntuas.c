@@ -399,9 +399,10 @@ UasHwAdapterControl(
 {
     PUAS_ADAPTER Adapter = DeviceExtension;
     PSCSI_SUPPORTED_CONTROL_TYPE_LIST List;
+    PROS_ADAPTER_CONTROL_DUMP Dump;
     KIRQL OldIrql;
 
-    switch (ControlType)
+    switch ((ULONG)ControlType)
     {
         case ScsiQuerySupportedControlTypes:
             List = Parameters;
@@ -411,6 +412,16 @@ UasHwAdapterControl(
                 List->SupportedTypeList[ScsiStopAdapter] = TRUE;
             if (ScsiRestartAdapter < List->MaxControlType)
                 List->SupportedTypeList[ScsiRestartAdapter] = TRUE;
+            if (ROS_ADAPTER_CONTROL_DUMP_INTERFACE < List->MaxControlType)
+                ((PBOOLEAN)List->SupportedTypeList)[ROS_ADAPTER_CONTROL_DUMP_INTERFACE] = TRUE;
+            return ScsiAdapterControlSuccess;
+
+        case ROS_ADAPTER_CONTROL_DUMP_INTERFACE:
+            Dump = Parameters;
+            if (Dump->Size < sizeof(*Dump) || Dump->PathId != 0 || Dump->TargetId != 0)
+                Dump->Status = STATUS_INVALID_PARAMETER;
+            else
+                Dump->Status = UasGetDumpInterface(Adapter, Dump->Lun, Dump->Interface);
             return ScsiAdapterControlSuccess;
 
         case ScsiStopAdapter:
@@ -455,11 +466,14 @@ UasHwFreeAdapterResources(
     for (Index = 0; Index < UAS_MAX_TASKS; Index++)
         UasFreeTask(&Adapter->Task[Index]);
     UasFreeTask(&Adapter->ManagementTask);
+    if (Adapter->Dump)
+        ExFreePoolWithTag(Adapter->Dump, UAS_POOL_TAG);
     if (Adapter->Interface)
         ExFreePoolWithTag(Adapter->Interface, UAS_POOL_TAG);
     if (Adapter->Configuration)
         ExFreePoolWithTag(Adapter->Configuration, UAS_POOL_TAG);
     IoFreeWorkItem(Adapter->PortResetWorkItem);
+    Adapter->Dump = NULL;
     Adapter->Interface = NULL;
     Adapter->Configuration = NULL;
     Adapter->PortResetWorkItem = NULL;

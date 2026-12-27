@@ -338,6 +338,92 @@ D3dkmtTestIsSoftGpuAdapter(
 }
 
 static void
+EscapeCpuEventUsage(PFN_D3DKMTEscape pEscape, D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice,
+                    D3DKMT_HANDLE hSyncObject, NTSTATUS *Status, UINT64 *Cookie)
+{
+    D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE Usage;
+    D3DKMT_ESCAPE Escape;
+
+    memset(&Usage, 0, sizeof(Usage));
+    Usage.EscapeType = D3DDDI_DRIVERESCAPETYPE_CPUEVENTUSAGE;
+    Usage.hSyncObject = hSyncObject;
+    Usage.Usage[0] = 1;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hAdapter = hAdapter;
+    Escape.hDevice = hDevice;
+    Escape.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+    Escape.Flags.DriverKnownEscape = 1;
+    Escape.Flags.NoAdapterSynchronization = 1;
+    Escape.pPrivateDriverData = &Usage;
+    Escape.PrivateDriverDataSize = sizeof(Usage);
+    *Status = pEscape(&Escape);
+    *Cookie = Usage.hKmdCpuEvent;
+}
+
+static void
+Test_KmdCpuEvent_OtherDevice(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate, PFN_D3DKMTEscape pEscape,
+                             D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice, HANDLE Event)
+{
+    PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT pDestroy;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create = {0};
+    D3DKMT_HANDLE hOther;
+    NTSTATUS Status;
+    UINT64 Cookie;
+
+    pDestroy = (PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT)LoadD3DKMTProc("D3DKMTDestroySynchronizationObject");
+    hOther = CreateTestDevice(hAdapter);
+    ok(hOther != 0, "second CreateDevice failed\n");
+    if (hOther == 0 || pDestroy == NULL)
+        return;
+
+    Create.hDevice = hOther;
+    Create.Info.Type = D3DDDI_CPU_NOTIFICATION;
+    Create.Info.Flags.SignalByKmd = 1;
+    Create.Info.CPUNotification.Event = Event;
+    Status = pCreate(&Create);
+    ok_succeeded(Status, "SignalByKmd creation on a second device failed 0x%08lX\n", (long)Status);
+    if (NT_SUCCESS(Status))
+    {
+        EscapeCpuEventUsage(pEscape, hAdapter, hDevice, Create.hSyncObject, &Status, &Cookie);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(Cookie == 0, "escape through the wrong device wrote cookie %I64x\n", Cookie);
+
+        EscapeCpuEventUsage(pEscape, hAdapter, 0, Create.hSyncObject, &Status, &Cookie);
+        ok_succeeded(Status, "escape without a device handle on the second device's CPU event failed 0x%08lX\n", (long)Status);
+        ok(Cookie == 0, "escape without a device handle on the second device leaked cookie %I64x\n", Cookie);
+
+        D3dkmtTestDestroySyncObject(pDestroy, Create.hSyncObject);
+    }
+    DestroyTestDevice(hOther);
+}
+
+static void
+Test_KmdCpuEvent_NotSignalByKmd(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate, PFN_D3DKMTEscape pEscape,
+                                D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice, HANDLE Event)
+{
+    PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT pDestroy;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create = {0};
+    NTSTATUS Status;
+    UINT64 Cookie;
+
+    pDestroy = (PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT)LoadD3DKMTProc("D3DKMTDestroySynchronizationObject");
+    if (pDestroy == NULL)
+        return;
+    Create.hDevice = hDevice;
+    Create.Info.Type = D3DDDI_CPU_NOTIFICATION;
+    Create.Info.CPUNotification.Event = Event;
+    Status = pCreate(&Create);
+    ok_succeeded(Status, "CPU notification creation without SignalByKmd failed 0x%08lX\n", (long)Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    EscapeCpuEventUsage(pEscape, hAdapter, 0, Create.hSyncObject, &Status, &Cookie);
+    ok_failed(Status, "escape without a device handle accepted a CPU event the driver does not signal\n");
+    ok(Cookie == 0, "escape on a CPU event the driver does not signal wrote cookie %I64x\n", Cookie);
+    D3dkmtTestDestroySyncObject(pDestroy, Create.hSyncObject);
+}
+
+static void
 Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
 {
     PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate;
@@ -435,6 +521,35 @@ Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
        "known escape leaked KMD CPU-event cookie %I64x\n",
        Usage.hKmdCpuEvent);
 
+    Escape.hDevice = 0;
+    Status = pEscape(&Escape);
+    ok_succeeded(Status,
+                 "CPUEVENTUSAGE known escape without a device handle failed 0x%08lX\n",
+                 (long)Status);
+    ok(Usage.hKmdCpuEvent == 0,
+       "known escape without a device handle leaked KMD CPU-event cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+
+    Usage.hKmdCpuEvent = 0x1122334455667788ULL;
+    Status = pEscape(&Escape);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok(Usage.hKmdCpuEvent == 0x1122334455667788ULL,
+       "refused escape without a device handle rewrote caller cookie to %I64x\n",
+       Usage.hKmdCpuEvent);
+    Usage.hKmdCpuEvent = 0;
+
+    Escape.hContext = 0x40000040;
+    Status = pEscape(&Escape);
+    ok_failed(Status, "known escape without a device handle accepted a context handle\n");
+    ok(Usage.hKmdCpuEvent == 0,
+       "refused escape with a context handle wrote cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+    Escape.hContext = 0;
+    Escape.hDevice = hDevice;
+
+    Test_KmdCpuEvent_OtherDevice(pCreate, pEscape, hAdapter, hDevice, Event);
+    Test_KmdCpuEvent_NotSignalByKmd(pCreate, pEscape, hAdapter, hDevice, Event);
+
     Usage.hKmdCpuEvent = 0x1122334455667788ULL;
     Status = pEscape(&Escape);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
@@ -448,6 +563,13 @@ Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
 
     Status = pEscape(&Escape);
     ok_failed(Status, "known escape accepted a destroyed CPU event\n");
+    Escape.hDevice = 0;
+    Status = pEscape(&Escape);
+    ok_failed(Status, "known escape without a device handle accepted a destroyed CPU event\n");
+    ok(Usage.hKmdCpuEvent == 0,
+       "escape on a destroyed CPU event wrote cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+    Escape.hDevice = hDevice;
 
     /*
      * The device cleanup path owns the same exactly-once DestroyCpuEvent

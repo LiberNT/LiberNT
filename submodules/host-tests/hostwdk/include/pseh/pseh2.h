@@ -19,12 +19,18 @@ typedef struct _HOST_SEH_FRAME
     void *Address;
 } HOST_SEH_FRAME;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void HostSehPush(HOST_SEH_FRAME *Frame);
 void HostSehPop(HOST_SEH_FRAME *Frame);
 void HostSehUnwind(void *StackFrame);
 __attribute__((noreturn)) void HostSehRaise(int Code, void *Address);
 int HostSehFilter(HOST_SEH_FRAME *Frame, int Disposition);
 void *HostSehInformation(HOST_SEH_FRAME *Frame);
+#ifdef __cplusplus
+}
+#endif
 
 #define _SEH2_TRY \
     { \
@@ -61,7 +67,7 @@ void *HostSehInformation(HOST_SEH_FRAME *Frame);
     }
 #define _SEH2_LEAVE goto _HostSehLeave
 /* FIXME: a return out of a guarded block skips the finally block it leaves */
-#define _SEH2_YIELD(Statement) do { HostSehUnwind(__builtin_frame_address(0)); Statement; } while (0)
+#define _SEH2_YIELD(Statement) { HostSehUnwind(__builtin_frame_address(0)); Statement; }
 #define _SEH2_GetExceptionCode() ((NTSTATUS)_HostSeh.Code)
 #define _SEH2_GetExceptionInformation() ((PEXCEPTION_POINTERS)HostSehInformation(&_HostSeh))
 #define _SEH2_AbnormalTermination() (_HostSehRaised)

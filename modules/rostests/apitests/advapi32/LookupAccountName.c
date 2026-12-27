@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <sddl.h>
+#include <ntsecapi.h>
 
 typedef struct
 {
@@ -95,4 +96,77 @@ START_TEST(LookupAccountName)
         TestAccount(&Tests[i]);
     for (i = 0; i < ARRAYSIZE(UnmappedNames); i++)
         TestUnmappedName(UnmappedNames[i]);
+}
+
+static void
+TestServiceTranslation(PCWSTR Qualified, SID_NAME_USE LegacyUse)
+{
+    LSA_OBJECT_ATTRIBUTES Attributes = {0};
+    PLSA_REFERENCED_DOMAIN_LIST Domains = NULL;
+    PLSA_TRANSLATED_SID Translated = NULL;
+    LSA_UNICODE_STRING Name;
+    LSA_HANDLE Policy;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&Name, Qualified);
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES, &Policy);
+    ok(Status == STATUS_SUCCESS, "LsaOpenPolicy returned %#lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = LsaLookupNames(Policy, 1, &Name, &Domains, &Translated);
+    ok(Status == STATUS_SUCCESS, "LsaLookupNames(%s) returned %#lx\n", wine_dbgstr_w(Qualified), Status);
+    if (NT_SUCCESS(Status) && Translated)
+    {
+        ULONG ExpectedRid = LegacyUse == SidTypeDomain ? MAXULONG : 0;
+        ok(Translated->Use == LegacyUse, "%s: legacy SID use %d\n", wine_dbgstr_w(Qualified), Translated->Use);
+        ok(Translated->RelativeId == ExpectedRid, "%s: legacy RID %lu\n", wine_dbgstr_w(Qualified), Translated->RelativeId);
+    }
+    if (Translated)
+        LsaFreeMemory(Translated);
+    if (Domains)
+        LsaFreeMemory(Domains);
+    LsaClose(Policy);
+}
+
+START_TEST(ServiceAccountName)
+{
+    static const ACCOUNT_TEST Tests[] =
+    {
+        {L"NT SERVICE", L"S-1-5-80", L"NT SERVICE", SidTypeDomain},
+        {L"NT SERVICE\\", L"S-1-5-80", L"NT SERVICE", SidTypeWellKnownGroup},
+        {L"NT SERVICE\\ALL SERVICES", L"S-1-5-80-0", L"NT SERVICE", SidTypeWellKnownGroup},
+    };
+    static const PCWSTR Names[] = {L"NT SERVICE", L"ALL SERVICES"};
+    PSID Sid;
+    DWORD i, NameSize, DomainSize;
+    WCHAR Name[64], Domain[64];
+    SID_NAME_USE Use;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        TestAccount(&Tests[i]);
+        TestServiceTranslation(Tests[i].Name, Tests[i].Use == SidTypeDomain ? SidTypeDomain : SidTypeUnknown);
+    }
+    TestUnmappedName(L"ALL SERVICES");
+    TestUnmappedName(L"NT SERVICE\\NT SERVICE");
+    for (i = 0; i < ARRAYSIZE(Names); i++)
+    {
+        const ACCOUNT_TEST *Test = &Tests[i ? 2 : 0];
+        Ret = ConvertStringSidToSidW(Test->Sid, &Sid);
+        ok(Ret, "ConvertStringSidToSidW failed: %lu\n", GetLastError());
+        if (!Ret)
+            continue;
+        NameSize = ARRAYSIZE(Name);
+        DomainSize = ARRAYSIZE(Domain);
+        Ret = LookupAccountSidW(NULL, Sid, Name, &NameSize, Domain, &DomainSize, &Use);
+        ok(Ret, "LookupAccountSidW failed: %lu\n", GetLastError());
+        if (Ret)
+        {
+            ok(!wcscmp(Name, Names[i]), "name %s\n", wine_dbgstr_w(Name));
+            ok(!wcscmp(Domain, Test->Domain), "domain %s\n", wine_dbgstr_w(Domain));
+            ok(Use == Test->Use, "use %d\n", Use);
+        }
+        LocalFree(Sid);
+    }
 }

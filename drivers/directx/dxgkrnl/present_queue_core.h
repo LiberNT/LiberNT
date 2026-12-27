@@ -11,6 +11,7 @@
 
 #define DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT 3
 #define DXGKRNL_DEFAULT_PENDING_FLIP_LIMIT 1
+#define DXGK_PRESENT_LIMIT_SOURCES 16
 
 typedef BOOLEAN (NTAPI *PDXGK_PRESENT_QUEUE_MATCH)(_In_ const VOID *Entry, _In_opt_ PVOID Context);
 
@@ -40,6 +41,16 @@ VOID DxgkPresentLimitCoreRelease(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 BOOLEAN DxgkPresentLimitCoreIsReached(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 ULONG DxgkPresentLimitCoreGetLimit(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 ULONG DxgkPresentLimitCoreGetReserved(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
+
+/* The limit is one per device, and each video present source counts its own presents against it */
+typedef struct _DXGK_DEVICE_PRESENT_LIMIT
+{
+    DXGK_PRESENT_LIMIT_CORE Source[DXGK_PRESENT_LIMIT_SOURCES];
+} DXGK_DEVICE_PRESENT_LIMIT, *PDXGK_DEVICE_PRESENT_LIMIT;
+
+VOID DxgkDevicePresentLimitInitialize(_Out_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG DefaultLimit);
+NTSTATUS DxgkDevicePresentLimitSet(_Inout_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG RequestedLimit, _In_ ULONG DefaultLimit, _In_ ULONG MaximumLimit);
+PDXGK_PRESENT_LIMIT_CORE DxgkDevicePresentLimitForSource(_In_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG SourceId);
 
 /* Match executes under Lock at DISPATCH_LEVEL. The removed entry is returned
  * after Lock has been released so its owner can release resources safely. */

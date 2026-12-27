@@ -1014,6 +1014,74 @@ Ndis6CreateWdfLogicalAdapter(
     return NDIS_STATUS_SUCCESS;
 }
 
+static VOID NTAPI
+Ndis6ShutdownOnBugCheck(
+    _In_ PVOID Buffer,
+    _In_ ULONG Length)
+{
+    UNREFERENCED_PARAMETER(Length);
+    Ndis6CallMiniportShutdownEx((PLOGICAL_ADAPTER)Buffer, NdisShutdownBugCheck);
+}
+
+static VOID
+Ndis6ArmMiniportShutdown(
+    _In_ PLOGICAL_ADAPTER Adapter)
+{
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
+    LONG Previous;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Ext->ShutdownBugCheckRegistered);
+    Previous = InterlockedExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_ARMED);
+    ASSERT(Previous == NDIS6_SHUTDOWN_NONE);
+    KeInitializeCallbackRecord(&Ext->ShutdownBugCheckRecord);
+    Ext->ShutdownBugCheckRegistered = KeRegisterBugCheckCallback(&Ext->ShutdownBugCheckRecord,
+                                                                 Ndis6ShutdownOnBugCheck,
+                                                                 Adapter,
+                                                                 sizeof(*Adapter),
+                                                                 (PUCHAR)"NDIS");
+}
+
+static VOID
+Ndis6DisarmMiniportShutdown(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Ext->ShutdownBugCheckRegistered)
+        return;
+    NT_VERIFY(KeDeregisterBugCheckCallback(&Ext->ShutdownBugCheckRecord));
+    Ext->ShutdownBugCheckRegistered = FALSE;
+}
+
+VOID
+Ndis6CallMiniportShutdownEx(
+    _In_ PLOGICAL_ADAPTER Adapter,
+    _In_ NDIS_SHUTDOWN_ACTION ShutdownAction)
+{
+    PNDIS6_ADAPTER_EXT Ext;
+    LONG Previous;
+
+    ASSERT(ShutdownAction == NdisShutdownPowerOff || ShutdownAction == NdisShutdownBugCheck);
+    ASSERT(ShutdownAction != NdisShutdownPowerOff || KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Adapter == NULL || !Adapter->IsNdis6)
+        return;
+    Ext = NDIS6_EXT(Adapter);
+    if (Ext == NULL || Ext->DriverBlock == NULL)
+        return;
+
+    Previous = InterlockedCompareExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_DONE, NDIS6_SHUTDOWN_ARMED);
+    if (Previous != NDIS6_SHUTDOWN_ARMED)
+        return;
+
+    if (ShutdownAction == NdisShutdownPowerOff)
+        MiniStopHangTimer(Adapter);
+
+    ASSERT(Ext->MiniportAdapterContext != NULL);
+    ASSERT(Ext->DriverBlock->Characteristics.ShutdownHandlerEx != NULL);
+    Ext->DriverBlock->Characteristics.ShutdownHandlerEx(Ext->MiniportAdapterContext, ShutdownAction);
+}
+
 /* ============================================================================
  *  Ndis6CallMiniportInitializeEx
  *
@@ -1112,6 +1180,9 @@ Ndis6CallMiniportInitializeEx(
             Adapter->NdisMiniportBlock.CheckForHangSeconds = 2;
         MiniStartHangTimer(Adapter);
     }
+
+    if (Status == NDIS_STATUS_SUCCESS)
+        Ndis6ArmMiniportShutdown(Adapter);
 
     return Status;
 }
@@ -1213,7 +1284,9 @@ Ndis6CallMiniportHaltEx(
     ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
     Ext->LegacyRequestsClosed = TRUE;
 
-    if (Ext->DriverBlock->Characteristics.HaltHandlerEx != NULL &&
+    Ndis6DisarmMiniportShutdown(Ext);
+    if (InterlockedCompareExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_NONE, NDIS6_SHUTDOWN_ARMED) == NDIS6_SHUTDOWN_ARMED &&
+        Ext->DriverBlock->Characteristics.HaltHandlerEx != NULL &&
         Ext->MiniportAdapterContext != NULL)
     {
         Ext->DriverBlock->Characteristics.HaltHandlerEx(
@@ -1636,7 +1709,10 @@ Ndis6DestroyLogicalAdapter(
     KeLeaveCriticalRegion();
 
     if (Ext)
+    {
         ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
+        ASSERT(!Ext->ShutdownBugCheckRegistered);
+    }
 
     /* The normal halt path already emptied these lists. Keep destruction
      * symmetric for partial initialization and failed-start paths too. */

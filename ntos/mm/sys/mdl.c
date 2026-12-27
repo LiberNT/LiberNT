@@ -102,7 +102,16 @@ MiUnlockFrames(
             continue;
 
         if (WriteAccess)
+        {
             MiPfnSetModified(Db, (ULONG)Frames[i]);
+            if (MI_PFN_FLAGS(&Db->Pfn[Frames[i]]) & MI_PFN_FLAG_PROTOTYPE)
+            {
+                KIRQL OldIrql = MiPfnLock(Db, (ULONG)Frames[i]);
+
+                MiSegmentWriteUnlockFrame(System, (ULONG)Frames[i]);
+                MiPfnUnlock(Db, (ULONG)Frames[i], OldIrql);
+            }
+        }
 
         MiPfnDereference(Db, (ULONG)Frames[i]);
     }
@@ -157,6 +166,8 @@ MiLockPagesWorker(
                         MI_ATOMIC_WRITE32(&Db->Pfn[Frame].CacheFlags,
                                           MiArchPteLeafFlags(Pte) & MI_LEAF_CACHE_MASK);
                     MiPfnReferenceLocked(Db, (ULONG)Frame);
+                    if (WriteAccess)
+                        MiSegmentWriteLockFrame(Space->System, (ULONG)Frame);
                     MiPfnUnlock(Db, (ULONG)Frame, OldIrql);
                 }
 

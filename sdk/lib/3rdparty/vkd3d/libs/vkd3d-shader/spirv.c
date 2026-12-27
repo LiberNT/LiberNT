@@ -8137,6 +8137,59 @@ static void spirv_compiler_emit_f16tof32(struct spirv_compiler *compiler,
 static void spirv_compiler_emit_f32tof16(struct spirv_compiler *compiler,
         const struct vkd3d_shader_instruction *instruction)
 {
+#ifdef __LIBERNT__
+    struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
+    const struct vsir_dst_operand *dst = instruction->dst;
+    uint32_t type_id, bool_id, bits_id, sign_id, magnitude_id, exponent_id, mantissa_id;
+    uint32_t shift_id, denorm_id, normal_id, condition_id, inf_id, special_id, result_id;
+    unsigned int count = vsir_write_mask_component_count(dst->write_mask);
+
+    /* D3D11.3 sections 22.13.2 and 3.2.2 require truncation, which PackHalf2x16 cannot request. */
+    type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, count);
+    bool_id = spirv_get_type_id(compiler, VSIR_DATA_BOOL, count);
+    bits_id = spirv_compiler_emit_load_src_with_type(compiler, instruction->src, dst->write_mask, VSIR_DATA_U32);
+    sign_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 16, count));
+    sign_id = vkd3d_spirv_build_op_and(builder, type_id, sign_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x8000, count));
+    magnitude_id = vkd3d_spirv_build_op_and(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fffffff, count));
+
+    normal_id = vkd3d_spirv_build_op_isub(builder, type_id, magnitude_id,
+            spirv_compiler_get_constant_uint_vector(compiler, (127 - 15) << 23, count));
+    normal_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, normal_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 23 - 10, count));
+    normal_id = vkd3d_spirv_build_op_glsl_std450_umin(builder, type_id, normal_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7bff, count));
+
+    /* Half subnormals are multiples of 2^-24. A shift of 24 discards the entire significand. */
+    exponent_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, magnitude_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 23, count));
+    mantissa_id = vkd3d_spirv_build_op_and(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fffff, count));
+    mantissa_id = vkd3d_spirv_build_op_iadd(builder, type_id, mantissa_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x800000, count));
+    shift_id = vkd3d_spirv_build_op_isub(builder, type_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 127 + 23 - 24, count), exponent_id);
+    shift_id = vkd3d_spirv_build_op_glsl_std450_umin(builder, type_id, shift_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 24, count));
+    denorm_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, mantissa_id, shift_id);
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, exponent_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 127 - 14, count));
+    result_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id, denorm_id, normal_id);
+
+    inf_id = spirv_compiler_get_constant_uint_vector(compiler, 0x7f800000, count);
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, inf_id, magnitude_id);
+    special_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fff, count),
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7c00, count));
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, magnitude_id, inf_id);
+    result_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id, result_id, special_id);
+    result_id = vkd3d_spirv_build_op_iadd(builder, type_id, sign_id, result_id);
+    if (dst->reg.data_type != VSIR_DATA_U32)
+        result_id = vkd3d_spirv_build_op_bitcast(builder, spirv_get_type_id(compiler, dst->reg.data_type, count), result_id);
+    spirv_compiler_emit_store_dst(compiler, dst, result_id);
+#else
     uint32_t instr_set_id, type_id, scalar_type_id, src_id, zero_id, constituents[2];
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
     const struct vsir_src_operand *src = instruction->src;
@@ -8167,6 +8220,7 @@ static void spirv_compiler_emit_f32tof16(struct spirv_compiler *compiler,
     }
 
     spirv_compiler_emit_store_dst_components(compiler, dst, dst->reg.data_type, components);
+#endif
 }
 
 static void spirv_compiler_emit_comparison_instruction(struct spirv_compiler *compiler,

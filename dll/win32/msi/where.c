@@ -792,7 +792,7 @@ static struct join_table **ordertables( MSIWHEREVIEW *wv )
     struct join_table *table, **tables;
 
     tables = calloc(wv->table_count + 1, sizeof(*tables));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!tables)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -852,7 +852,7 @@ static UINT WHERE_execute( struct tagMSIVIEW *view, MSIRECORD *record )
     ordered_tables = ordertables( wv );
 
     rows = malloc(wv->table_count * sizeof(*rows));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!rows)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

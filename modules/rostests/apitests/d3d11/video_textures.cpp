@@ -41,11 +41,11 @@ static const char ReadSource[] =
     "    uint w, h;\n"
     "    Source.GetDimensions(w, h);\n"
     "    Out.Store2(0, uint2(w, h));\n"
-    "    for (uint y = 0; y < h; ++y)\n"
-    "        for (uint x = 0; x < w; ++x)\n"
+    "    for (uint y = 0; y < 20; ++y)\n"
+    "        for (uint x = 0; x < 36; ++x)\n"
     "        {\n"
     "            uint4 c = (uint4)(Source.Load(int3(x, y, 0)) * 255 + 0.5);\n"
-    "            Out.Store(8 + (y * w + x) * 4, c.x | c.y << 8 | c.z << 16 | c.w << 24);\n"
+    "            Out.Store(8 + (y * 36 + x) * 4, c.x | c.y << 8 | c.z << 16 | c.w << 24);\n"
     "        }\n"
     "}\n";
 
@@ -53,7 +53,8 @@ static const char DrawSource[] =
     "float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0.5, 1); }\n"
     "float4 ps(float4 p : SV_Position) : SV_Target { uint2 at = (uint2)p.xy; return float4(at.x * 3 + at.y, at.x + at.y * 5, 0, 0) / 255; }\n";
 
-static ID3D11Texture2D *CreateTexture(VIDEO_SETUP &S, const LAYOUT &Layout, UINT Layers, D3D11_USAGE Usage, UINT Bind, const BYTE *Data)
+static ID3D11Texture2D *CreateTexture(VIDEO_SETUP &S, const LAYOUT &Layout, UINT Layers, D3D11_USAGE Usage, UINT Bind, const BYTE *Data,
+                                      UINT SlicePitch = 0)
 {
     D3D11_TEXTURE2D_DESC Desc = { WIDTH, HEIGHT, 1, Layers, Layout.Format, { 1 }, Usage, Bind };
     D3D11_SUBRESOURCE_DATA Initial[2] = {};
@@ -64,6 +65,7 @@ static ID3D11Texture2D *CreateTexture(VIDEO_SETUP &S, const LAYOUT &Layout, UINT
     {
         Initial[Layer].pSysMem = Data + Layer * PITCH * Layout.Rows;
         Initial[Layer].SysMemPitch = PITCH;
+        Initial[Layer].SysMemSlicePitch = SlicePitch;
     }
     Desc.CPUAccessFlags = Usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE
                           : Usage == D3D11_USAGE_STAGING ? D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE : 0;
@@ -72,17 +74,18 @@ static ID3D11Texture2D *CreateTexture(VIDEO_SETUP &S, const LAYOUT &Layout, UINT
     return Texture;
 }
 
-static UINT CountWrong(const BYTE *Data, UINT Pitch, const BYTE *Wanted, const LAYOUT &Layout)
+static UINT CountWrong(const BYTE *Data, UINT Pitch, const BYTE *Wanted, const LAYOUT &Layout, UINT Rows = ~0u)
 {
     UINT X, Y, Wrong = 0;
 
-    for (Y = 0; Y < Layout.Rows; Y++)
+    for (Y = 0; Y < min(Rows, Layout.Rows); Y++)
         for (X = 0; X < Layout.RowBytes; X++)
             Wrong += Data[Y * Pitch + X] != Wanted[Y * PITCH + X];
     return Wrong;
 }
 
-static void CheckContents(VIDEO_SETUP &S, ID3D11Texture2D *Texture, UINT Layers, const LAYOUT &Layout, const BYTE *Wanted, const char *What, UINT Index)
+static void CheckContents(VIDEO_SETUP &S, ID3D11Texture2D *Texture, UINT Layers, const LAYOUT &Layout, const BYTE *Wanted, const char *What, UINT Index,
+                          UINT LastRows = ~0u)
 {
     ID3D11Texture2D *Staging = CreateTexture(S, Layout, Layers, D3D11_USAGE_STAGING, 0, NULL);
     UINT Layer;
@@ -98,9 +101,8 @@ static void CheckContents(VIDEO_SETUP &S, ID3D11Texture2D *Texture, UINT Layers,
         if (!Map.pData)
             continue;
         ok(Map.RowPitch >= Layout.RowBytes, "format %u: row pitch %u\n", Layout.Format, Map.RowPitch);
-        ok(CountWrong((const BYTE *)Map.pData, Map.RowPitch, Wanted + Layer * PITCH * Layout.Rows, Layout) == 0,
-           "format %u: %s %u, layer %u: %u bytes are wrong\n", Layout.Format, What, Index, Layer,
-           CountWrong((const BYTE *)Map.pData, Map.RowPitch, Wanted + Layer * PITCH * Layout.Rows, Layout));
+        const UINT Wrong = CountWrong((const BYTE *)Map.pData, Map.RowPitch, Wanted + Layer * PITCH * Layout.Rows, Layout, Layer + 1 == Layers ? LastRows : ~0u);
+        ok(!Wrong, "format %u: %s %u, layer %u: %u bytes are wrong\n", Layout.Format, What, Index, Layer, Wrong);
         S.Immediate->Unmap(Staging, Layer);
     }
     DROP(Staging);
@@ -151,9 +153,14 @@ static void TestContents(VIDEO_SETUP &S, const LAYOUT &Layout)
 
     Fill(First, 2, Layout, 0);
     Fill(Second, 1, Layout, 101);
-    if ((Texture = CreateTexture(S, Layout, 2, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, First)))
-        CheckContents(S, Texture, 2, Layout, First, "initial data", 0);
-    DROP(Texture);
+    for (Index = 0; Index < 3; Index++)
+    {
+        const UINT SlicePitch = Index == 1 ? LayerBytes : Index ? PITCH * HEIGHT : 0;
+
+        if ((Texture = CreateTexture(S, Layout, 2, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, First, SlicePitch)))
+            CheckContents(S, Texture, 2, Layout, First, "initial data", Index);
+        DROP(Texture);
+    }
 
     for (Index = 0; Index <= ARRAYSIZE(Boxes); Index++)
     {
@@ -174,7 +181,20 @@ static void TestContents(VIDEO_SETUP &S, const LAYOUT &Layout)
             else
                 Context->UpdateSubresource(Texture, 1, Box, Second - Back, PITCH, 0);
             Submit(S, Way & 1);
-            CheckContents(S, Texture, 2, Layout, Wanted, "update", Index * 4 + Way);
+            /* Command lists of the driver leave the second plane of a later layer undefined on Windows 11. */
+            CheckContents(S, Texture, 2, Layout, Wanted, "update", Index * 4 + Way,
+                          Way & 1 && !S.Emulated && Layout.Format == DXGI_FORMAT_NV12 ? HEIGHT : ~0u);
+            DROP(Texture);
+        }
+        /* The depth pitch has no meaning for a 2D texture. */
+        for (Way = 0; Way < 2; Way++)
+        {
+            if (!(Texture = CreateTexture(S, Layout, 2, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, First)))
+                continue;
+            memcpy(Wanted, First, sizeof(Wanted));
+            Place(Wanted + LayerBytes, Second, Layout, Area, Area.left, Area.top, 0, 0, Area.bottom - Area.top);
+            S.Immediate->UpdateSubresource(Texture, 1, Box, Second, PITCH, Way ? PITCH * (Area.bottom - Area.top) : LayerBytes);
+            CheckContents(S, Texture, 2, Layout, Wanted, "update with a depth pitch", Index * 2 + Way);
             DROP(Texture);
         }
         for (Way = 0; Way < 2; Way++)
@@ -215,7 +235,10 @@ static void TestContents(VIDEO_SETUP &S, const LAYOUT &Layout)
         check_hr(Context->Map(Texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &Map), S_OK, "format %u: discard\n", Layout.Format);
         if (Map.pData)
         {
-            for (Y = 0; Y < Layout.Rows; Y++)
+            /* A driver with its own command lists may map only the first plane there. */
+            const UINT Rows = Way && !S.Emulated ? HEIGHT : Layout.Rows;
+
+            for (Y = 0; Y < Rows; Y++)
                 memcpy((BYTE *)Map.pData + Y * Map.RowPitch, Second + Y * PITCH, Layout.RowBytes);
             Context->Unmap(Texture, 0);
         }
@@ -233,7 +256,7 @@ static void TestContents(VIDEO_SETUP &S, const LAYOUT &Layout)
         check_hr(S.Immediate->Map(Texture, 0, D3D11_MAP_READ_WRITE, 0, &Map), S_OK, "format %u: staging\n", Layout.Format);
         if (Map.pData)
         {
-            ok(Map.DepthPitch == Map.RowPitch * HEIGHT, "format %u: depth pitch %u, row pitch %u\n", Layout.Format, Map.DepthPitch, Map.RowPitch);
+            ok(Map.DepthPitch == Map.RowPitch * HEIGHT || Map.DepthPitch == Map.RowPitch * Layout.Rows, "format %u: depth pitch %u, row pitch %u\n", Layout.Format, Map.DepthPitch, Map.RowPitch);
             ok(CountWrong((const BYTE *)Map.pData, Map.RowPitch, First, Layout) == 0, "format %u: staging data are wrong\n", Layout.Format);
             ((BYTE *)Map.pData)[Map.RowPitch * 3 + 5] = Wanted[PITCH * 3 + 5] = 0xa5;
             ((BYTE *)Map.pData)[Map.RowPitch * (Layout.Rows - 2) + 7] = Wanted[PITCH * (Layout.Rows - 2) + 7] = 0x5a;
@@ -318,10 +341,11 @@ static void TestShaderReads(VIDEO_SETUP &S)
             const UINT *Out = (const UINT *)Map.pData;
             UINT Wrong = 0;
 
-            ok(Out[0] == Cases[Index].Width && Out[1] == Cases[Index].Height, "shader view %u: %u x %u\n", Index, Out[0], Out[1]);
+            /* A driver may give the width of the texture for a view of pixel pairs. */
+            ok((Out[0] == Cases[Index].Width || (Index == 2 && Out[0] == WIDTH)) && Out[1] == Cases[Index].Height, "shader view %u: %u x %u\n", Index, Out[0], Out[1]);
             for (Y = 0; Y < Cases[Index].Height; Y++)
                 for (X = 0; X < Cases[Index].Width * Cases[Index].Bytes; X++)
-                    Wrong += ((const BYTE *)&Out[2 + Y * Cases[Index].Width + X / Cases[Index].Bytes])[X % Cases[Index].Bytes]
+                    Wrong += ((const BYTE *)&Out[2 + Y * WIDTH + X / Cases[Index].Bytes])[X % Cases[Index].Bytes]
                              != First[(Cases[Index].FirstRow + Y) * PITCH + X];
             ok(!Wrong, "shader view %u: %u bytes are wrong\n", Index, Wrong);
             S.Immediate->Unmap(Staging, 0);

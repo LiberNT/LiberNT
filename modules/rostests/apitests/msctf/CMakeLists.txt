@@ -7,11 +7,13 @@ list(APPEND SOURCE
     composition.cpp
     editsession.cpp
     inputmode.cpp
+    inputmodefocus.cpp
     keyroute.cpp
     langbar.cpp
     langbarmgr.cpp
     layouttip.cpp
     mtaproxy.cpp
+    notify.cpp
     owner.cpp
     profilemgr.cpp
     profiles.cpp

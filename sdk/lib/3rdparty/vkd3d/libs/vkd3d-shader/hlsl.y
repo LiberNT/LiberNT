@@ -2512,15 +2512,29 @@ static void declare_var(struct hlsl_ctx *ctx, struct parse_variable_def *v)
 
     if (unbounded_res_array)
     {
-        if (v->arrays.count == 1)
-        {
-            hlsl_fixme(ctx, &v->loc, "Unbounded resource arrays.");
-            return;
-        }
-        else
-        {
+        if (!ctx->unbounded_descriptor_arrays)
             hlsl_error(ctx, &v->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
-                    "Unbounded resource arrays cannot be multi-dimensional.");
+                    "Unbounded resource arrays need D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES.");
+        else if (ctx->cur_scope != ctx->globals)
+            hlsl_error(ctx, &v->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
+                    "Unbounded resource arrays must be global.");
+
+        for (i = 0; i < v->arrays.count; ++i)
+        {
+            unsigned int size = v->arrays.sizes[i];
+
+            if (size == HLSL_ARRAY_ELEMENTS_COUNT_IMPLICIT)
+            {
+                if (i < v->arrays.count - 1)
+                {
+                    hlsl_error(ctx, &v->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
+                            "Only the outermost dimension of a resource array can be unbounded.");
+                    type = ctx->builtin_types.error;
+                    break;
+                }
+                size = 1;
+            }
+            type = hlsl_new_array_type(ctx, type, size, HLSL_ARRAY_GENERIC);
         }
     }
     else
@@ -2570,15 +2584,6 @@ static void declare_var(struct hlsl_ctx *ctx, struct parse_variable_def *v)
         }
     }
 
-    if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
-    {
-        /* SM 5.1/6.x descriptor arrays act differently from previous versions.
-         * Not only are they treated as a single object in reflection, but they
-         * act as a single component for the purposes of assignment and
-         * initialization. */
-        hlsl_fixme(ctx, &v->loc, "Shader model 5.1+ resource array.");
-    }
-
     stream_output = !!hlsl_get_stream_output_type(type);
     if (stream_output)
         check_invalid_stream_output_object(ctx, type, v->name, &v->loc);
@@ -2606,6 +2611,7 @@ static void declare_var(struct hlsl_ctx *ctx, struct parse_variable_def *v)
         vkd3d_free(var_name);
         return;
     }
+    var->is_unbounded = unbounded_res_array && type->class == HLSL_CLASS_ARRAY;
 
     var->annotations = v->annotations;
 
@@ -5554,6 +5560,24 @@ static bool intrinsic_InterlockedXor(struct hlsl_ctx *ctx,
     return intrinsic_interlocked(ctx, HLSL_INTERLOCKED_XOR, params, loc, "InterlockedXor");
 }
 
+static bool intrinsic_NonUniformResourceIndex(struct hlsl_ctx *ctx,
+        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
+    struct hlsl_ir_node *arg;
+
+    if (hlsl_version_lt(ctx, 5, 1))
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "NonUniformResourceIndex() requires shader model 5.1 or higher.");
+
+    if (!(arg = add_implicit_conversion(ctx, params->instrs, params->args[0],
+            hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT), loc)))
+        return false;
+
+    operands[0] = arg;
+    return !!add_expr(ctx, params->instrs, HLSL_OP1_NONUNIFORM, operands, arg->data_type, loc);
+}
+
 static bool intrinsic_AllMemoryBarrier(struct hlsl_ctx *ctx,
         const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
 {
@@ -5738,6 +5762,7 @@ intrinsic_functions[] =
     {"InterlockedMin",                     -1, true,  intrinsic_InterlockedMin},
     {"InterlockedOr",                      -1, true,  intrinsic_InterlockedOr},
     {"InterlockedXor",                     -1, true,  intrinsic_InterlockedXor},
+    {"NonUniformResourceIndex",             1, true,  intrinsic_NonUniformResourceIndex},
     {"abs",                                 1, true,  intrinsic_abs},
     {"acos",                                1, true,  intrinsic_acos},
     {"all",                                 1, true,  intrinsic_all},
@@ -8676,9 +8701,6 @@ parameter_decl:
             }
 
             $$.type = type;
-
-            if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
-                hlsl_fixme(ctx, &@2, "Shader model 5.1+ resource array.");
 
             $$.name = $3;
             $$.semantic = $5.semantic;

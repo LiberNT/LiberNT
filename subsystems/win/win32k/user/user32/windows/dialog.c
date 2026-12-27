@@ -913,10 +913,17 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             /* We convert the size to pixels and then make it -ve.  This works
              * for both +ve and -ve template.pointSize */
             int pixels = MulDiv(template.pointSize, GetDeviceCaps(dc , LOGPIXELSY), 72);
+            LPCWSTR faceName = template.faceName;
+
+            if (template.dialogEx && (template.style & DS_SHELLFONT) == DS_SHELLFONT &&
+                !lstrcmpiW(faceName, L"MS Shell Dlg"))
+            {
+                faceName = L"MS Shell Dlg 2";
+            }
             hUserFont = CreateFontW( -pixels, 0, 0, 0, template.weight,
                                               template.italic, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
                                               PROOF_QUALITY, FF_DONTCARE,
-                                              template.faceName );
+                                              faceName );
         }
 
         if (hUserFont)
@@ -1281,7 +1288,7 @@ static BOOL DEFDLG_SetDefButton( HWND hwndDlg, DIALOGINFO *dlgInfo, HWND hwndNew
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void DEFDLG_Reposition(HWND hwnd)
 {
     HMONITOR hMon;
@@ -1402,7 +1409,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             }
             return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case DM_REPOSITION:
             DEFDLG_Reposition(hwnd);
             return 0;
@@ -1888,7 +1895,7 @@ DefDlgProcInt(
             case WM_SETFOCUS:
             case DM_SETDEFID:
             case DM_GETDEFID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case DM_REPOSITION:
 #endif
             case WM_NEXTDLGCTL:

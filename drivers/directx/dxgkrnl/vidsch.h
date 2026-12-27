@@ -309,6 +309,7 @@ typedef struct _VIDSCH_ENGINE
     /* Set by the ISR when a DMA_PREEMPTED notification must be consumed. */
     volatile LONG               PreemptionInterruptPending;
     volatile LONG               PendingPreemptionFenceId;
+    volatile LONG               ResetFaultSequence;
     ULONG                       PendingPreemptionEngineOrdinal;
     /* 0 = not issued, 1 = DDI in flight, 2 = awaiting DMA_PREEMPTED. */
     volatile LONG               PreemptionDdiState;
@@ -423,6 +424,11 @@ typedef struct _VIDSCH_CONTEXT
 
     volatile LONG               FaultResetPending;
 
+    volatile LONG64             ResetHoldNodes;
+
+    KEVENT                      EngineResetLock;
+    PKTHREAD                    EngineResetOwner;
+
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 
@@ -472,6 +478,9 @@ VidSchPrepareForStop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 VOID VidSchCancelContextPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_CONTEXT *Context, _In_ NTSTATUS CompletionStatus);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID VidSchCancelDevicePackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_DEVICE *Device, _In_ NTSTATUS CompletionStatus);
+#endif
 VOID VidSchAbortAllPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ NTSTATUS CompletionStatus);
 
 /*
@@ -698,6 +707,22 @@ VidSchKickEngines(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 NTSTATUS
+VidSchIdleAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchReleaseAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchOpenAddressSpaceEngine(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process,
+    _In_ ULONG NodeOrdinal);
+
+NTSTATUS
 VidSchResetEngine(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_ ULONG                    EngineOrdinal,
@@ -740,6 +765,7 @@ VidSchGetEngineTdrInfo(
     _Out_ PVOID                    TdrInfo);
 
 VOID VidSchDumpEngineDiagnostics(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ BOOLEAN Detailed);
+struct _DXGKRNL_DEVICE *VidSchReferenceDeviceOfFence(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG FenceId);
 BOOLEAN VidSchGetOldestKickedPacket(_In_ struct _DXGKRNL_ADAPTER *Adapter, _Out_ PULONG FenceId, _Out_ PULONG NodeOrdinal, _Out_ PULONG EngineOrdinal);
 
 VOID VidSchReferenceContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet);

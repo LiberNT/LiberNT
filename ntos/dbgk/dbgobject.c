@@ -316,6 +316,7 @@ DbgkpQueueMessage(
     {
         /* A debugger that is only being caught up owns the list already */
         DebugObject = TargetObject;
+        Flags |= DEBUG_EVENT_NOWAIT;
         DebugEvent->Flags |= DEBUG_EVENT_NOWAIT;
     }
     else
@@ -362,7 +363,7 @@ DbgkpQueueMessage(
         return Status;
     }
 
-    if (DebugEvent->Flags & DEBUG_EVENT_NOWAIT) return STATUS_SUCCESS;
+    if (Flags & DEBUG_EVENT_NOWAIT) return STATUS_SUCCESS;
 
     /* The thread that reported waits here until the debugger has answered */
     KeWaitForSingleObject(&DebugEvent->ContinueEvent,

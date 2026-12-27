@@ -26,6 +26,7 @@ struct display_info_statics
 {
     IActivationFactory IActivationFactory_iface;
     IDisplayInformationStatics IDisplayInformationStatics_iface;
+    IDisplayInformationStaticsInterop IDisplayInformationStaticsInterop_iface;
     LONG ref;
 };
 
@@ -52,6 +53,12 @@ static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID 
     {
         *out = &impl->IDisplayInformationStatics_iface;
         IDisplayInformationStatics_AddRef( *out );
+        return S_OK;
+    }
+    else if (IsEqualGUID( iid, &IID_IDisplayInformationStaticsInterop ))
+    {
+        *out = &impl->IDisplayInformationStaticsInterop_iface;
+        IDisplayInformationStaticsInterop_AddRef( *out );
         return S_OK;
     }
 
@@ -168,10 +175,40 @@ static const struct IDisplayInformationStaticsVtbl display_info_statics_vtbl =
     display_info_statics_remove_DisplayContentsInvalidated
 };
 
+DEFINE_IINSPECTABLE( display_info_interop, IDisplayInformationStaticsInterop, struct display_info_statics,
+                     IActivationFactory_iface )
+
+static HRESULT WINAPI display_info_interop_GetForWindow( IDisplayInformationStaticsInterop *iface, HWND window,
+        REFIID riid, void **display_info )
+{
+    return display_info_get_for_window( window, riid, display_info );
+}
+
+static HRESULT WINAPI display_info_interop_GetForMonitor( IDisplayInformationStaticsInterop *iface, HMONITOR monitor,
+        REFIID riid, void **display_info )
+{
+    return display_info_get_for_monitor( monitor, riid, display_info );
+}
+
+static const struct IDisplayInformationStaticsInteropVtbl display_info_interop_vtbl =
+{
+    display_info_interop_QueryInterface,
+    display_info_interop_AddRef,
+    display_info_interop_Release,
+    /* IInspectable methods */
+    display_info_interop_GetIids,
+    display_info_interop_GetRuntimeClassName,
+    display_info_interop_GetTrustLevel,
+    /* IDisplayInformationStaticsInterop methods */
+    display_info_interop_GetForWindow,
+    display_info_interop_GetForMonitor,
+};
+
 static struct display_info_statics display_info_statics =
 {
     {&factory_vtbl},
     {&display_info_statics_vtbl},
+    {&display_info_interop_vtbl},
     1,
 };
 

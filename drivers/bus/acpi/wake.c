@@ -23,6 +23,7 @@ typedef struct _ACPI_WAKE_CONTEXT
     BOOLEAN WorkQueued;
     BOOLEAN Removed;
     WORK_QUEUE_ITEM WorkItem;
+    KEVENT Idle;
 } ACPI_WAKE_CONTEXT, *PACPI_WAKE_CONTEXT;
 
 static KSPIN_LOCK AcpiWakeLock;
@@ -112,6 +113,7 @@ AcpiWakeProbeDevice(
 
     Context->Device = Device;
     ExInitializeWorkItem(&Context->WorkItem, AcpiWakeWorker, Context);
+    KeInitializeEvent(&Context->Idle, NotificationEvent, FALSE);
 
     Device->wakeup.gpe_device = GpeDevice;
     Device->wakeup.gpe_number = GpeNumber;
@@ -233,20 +235,20 @@ AcpiWakeWorker(
     PACPI_WAKE_CONTEXT Context = Parameter;
     struct acpi_device *Device = Context->Device;
     BOOLEAN Wanted;
-    BOOLEAN Free;
     KIRQL OldIrql;
 
     for (;;)
     {
         KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+        ASSERT(Context->WorkQueued);
         Wanted = (Context->Irp != NULL) && !Context->Removed;
         if (Wanted == Context->Armed)
         {
             Context->WorkQueued = FALSE;
-            Free = Context->Removed;
+            /* An IRP still recorded is being cancelled: its cancel routine queues the worker again */
+            if (Context->Removed && Context->Irp == NULL)
+                KeSetEvent(&Context->Idle, IO_NO_INCREMENT, FALSE);
             KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
-            if (Free)
-                ExFreePoolWithTag(Context, ACPI_WAKE_TAG);
             return;
         }
         KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
@@ -270,7 +272,9 @@ AcpiWakeWorker(
             Context->SleepMasked = FALSE;
             Context->Armed = FALSE;
             KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
-            acpi_disable_wakeup_device_power(Device);
+            /* FIXME: the _PRW power resources of a departed device stay on: their handles may be in the unloaded table */
+            if (Device->handle != AcpiDepartedHandle)
+                acpi_disable_wakeup_device_power(Device);
         }
     }
 }
@@ -388,17 +392,13 @@ AcpiWakeQueueIrp(
 
 static
 VOID
-AcpiWakeComplete(
-    _In_ ACPI_HANDLE Handle,
+AcpiWakeCompleteDevice(
+    _In_ struct acpi_device *Device,
     _In_ NTSTATUS Status)
 {
-    struct acpi_device *Device = NULL;
     PACPI_WAKE_CONTEXT Context;
     KIRQL OldIrql;
     PIRP Irp;
-
-    if (acpi_bus_get_device(Handle, &Device) != 0 || Device == NULL)
-        return;
 
     Context = Device->wakeup.context;
     if (Context == NULL)
@@ -414,6 +414,20 @@ AcpiWakeComplete(
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+VOID
+AcpiWakeComplete(
+    _In_ ACPI_HANDLE Handle,
+    _In_ NTSTATUS Status)
+{
+    struct acpi_device *Device = NULL;
+
+    if (acpi_bus_get_device(Handle, &Device) != 0 || Device == NULL)
+        return;
+
+    AcpiWakeCompleteDevice(Device, Status);
 }
 
 VOID
@@ -435,29 +449,39 @@ AcpiWakeRemoveDevice(
     _Inout_ struct acpi_device *Device)
 {
     PACPI_WAKE_CONTEXT Context = Device->wakeup.context;
-    BOOLEAN Free = FALSE;
+    BOOLEAN Wait;
     KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     if (Context == NULL)
         return;
 
-    AcpiWakeComplete(Device->handle, STATUS_NO_SUCH_DEVICE);
+    ASSERT(Context->Device == Device);
+
+    AcpiWakeCompleteDevice(Device, STATUS_NO_SUCH_DEVICE);
 
     KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+    ASSERT(!Context->Removed);
     RemoveEntryList(&Context->Link);
     Context->Removed = TRUE;
     Device->wakeup.context = NULL;
-    if (!Context->WorkQueued)
-    {
-        if (Context->Armed)
-            AcpiWakeQueueWorkLocked(Context);
-        else
-            Free = TRUE;
-    }
+    if (Context->Armed)
+        AcpiWakeQueueWorkLocked(Context);
+    ASSERT(Context->WorkQueued || Context->Irp == NULL);
+    Wait = Context->WorkQueued;
     KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
 
-    if (Free)
-        ExFreePoolWithTag(Context, ACPI_WAKE_TAG);
+    if (Wait)
+        KeWaitForSingleObject(&Context->Idle, Executive, KernelMode, FALSE, NULL);
+
+    KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+    ASSERT(!Context->WorkQueued);
+    ASSERT(!Context->Armed);
+    ASSERT(Context->Irp == NULL);
+    KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
+
+    ExFreePoolWithTag(Context, ACPI_WAKE_TAG);
 }
 
 VOID

@@ -421,6 +421,66 @@ AdapterRemove(
     ApiSignalLeaseChange();
 }
 
+static
+VOID
+AdapterLinkUpdate(
+    PDHCP_ADAPTER Adapter,
+    const MIB_IFROW *IfEntry)
+{
+    struct protocol *proto = find_protocol_by_adapter(&Adapter->DhclientInfo);
+
+    ASSERT(IfEntry->dwIndex == Adapter->IfMib.dwIndex);
+    ASSERT(!Adapter->MediaDisconnected || Adapter->DhclientState.state != S_STATIC);
+
+    /* This is an existing adapter */
+    if (InterfaceConnected(IfEntry)) {
+        if (Adapter->MediaDisconnected)
+        {
+            Adapter->MediaDisconnected = FALSE;
+            if (proto)
+                remove_protocol(proto);
+            add_protocol(Adapter->DhclientInfo.name,
+                         Adapter->DhclientInfo.rfdesc,
+                         got_one, &Adapter->DhclientInfo);
+            Adapter->DhclientInfo.client->state = S_INIT;
+            state_reboot(&Adapter->DhclientInfo);
+
+            SetEvent(hAdapterStateChangedEvent);
+        }
+        /* This is a hack because IP helper API sucks */
+        else if (IsReconnectHackNeeded(Adapter, IfEntry))
+        {
+            /* This handles a disconnect/reconnect */
+
+            if (proto)
+                remove_protocol(proto);
+            Adapter->DhclientInfo.client->state = S_INIT;
+
+            /* These are already invalid since the media state change */
+            Adapter->RouterMib.dwForwardNextHop = 0;
+
+            add_protocol(Adapter->DhclientInfo.name,
+                         Adapter->DhclientInfo.rfdesc,
+                         got_one, &Adapter->DhclientInfo);
+            Adapter->DhclientInfo.client->discover_cycle = 0;
+            state_init(&Adapter->DhclientInfo);
+
+            SetEvent(hAdapterStateChangedEvent);
+        }
+
+    } else if (Adapter->DhclientState.state == S_STATIC) {
+        /* We've lost our link so out we go */
+        AdapterRemove(Adapter);
+    } else if (!Adapter->MediaDisconnected) {
+        /* Windows 11 keeps the lease, address and route over a link loss and re-requests the lease on reconnect */
+        if (proto)
+            remove_protocol(proto);
+        state_stop(&Adapter->DhclientInfo);
+        Adapter->MediaDisconnected = TRUE;
+        ApiSignalLeaseChange();
+    }
+}
+
 static VOID NETIOAPI_API_ AdapterInterfaceChanged(PVOID Context, PMIB_IPINTERFACE_ROW Row, MIB_NOTIFICATION_TYPE NotificationType) {
     SetEvent((HANDLE)Context);
 }
@@ -447,7 +507,6 @@ DWORD WINAPI AdapterDiscoveryThread(LPVOID Context) {
     HANDLE hNotification = NULL, hAddressNotification = NULL;
     HANDLE Waits[2];
     struct interface_info *ifi = NULL;
-    struct protocol *proto;
     PLIST_ENTRY ListEntry, NextEntry;
     DWORD Entry;
     int i, Broadcast;
@@ -506,38 +565,11 @@ DWORD WINAPI AdapterDiscoveryThread(LPVOID Context) {
 
             if ((Adapter = AdapterFindIndex(Table->table[i].dwIndex)))
             {
-                proto = find_protocol_by_adapter(&Adapter->DhclientInfo);
-
-                /* This is an existing adapter */
-                if (InterfaceConnected(&Table->table[i])) {
-                    /* We're still active so we stay in the list */
+                /* We're still active so we stay in the list */
+                if (InterfaceConnected(&Table->table[i]))
                     ifi = &Adapter->DhclientInfo;
 
-                    /* This is a hack because IP helper API sucks */
-                    if (IsReconnectHackNeeded(Adapter, &Table->table[i]))
-                    {
-                        /* This handles a disconnect/reconnect */
-
-                        if (proto)
-                            remove_protocol(proto);
-                        Adapter->DhclientInfo.client->state = S_INIT;
-
-                        /* These are already invalid since the media state change */
-                        Adapter->RouterMib.dwForwardNextHop = 0;
-
-                        add_protocol(Adapter->DhclientInfo.name,
-                                     Adapter->DhclientInfo.rfdesc,
-                                     got_one, &Adapter->DhclientInfo);
-                        Adapter->DhclientInfo.client->discover_cycle = 0;
-                        state_init(&Adapter->DhclientInfo);
-
-                        SetEvent(hAdapterStateChangedEvent);
-                    }
-
-                } else {
-                    /* We've lost our link so out we go */
-                    AdapterRemove(Adapter);
-                }
+                AdapterLinkUpdate(Adapter, &Table->table[i]);
 
                 ApiUnlock();
 

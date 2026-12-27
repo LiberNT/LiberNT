@@ -769,7 +769,7 @@ UINT ACTION_RegisterClassInfo(MSIPACKAGE *package)
             size += lstrlenW(cls->Argument)+1;
 
         argument = malloc( size * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!argument)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1162,7 +1162,7 @@ static UINT register_verb(MSIPACKAGE *package, LPCWSTR progid,
      size += 4;
 
      command = calloc(size, sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      if (!command)
          RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1286,7 +1286,7 @@ UINT ACTION_RegisterExtensionInfo(MSIPACKAGE *package)
             msi_reg_set_val_str( hkey, NULL, progid );
 
             newkey = malloc( wcslen(progid) * sizeof(WCHAR) + sizeof(L"\\ShellNew") );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!newkey)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

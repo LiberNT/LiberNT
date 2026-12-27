@@ -63,7 +63,7 @@ extern IActivationFactory *recognizer_factory;
 
 extern IActivationFactory *synthesizer_factory;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "sapi_synthesis.h"
 #endif
 
@@ -77,7 +77,7 @@ struct vector_iids
     const GUID *view;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT async_action_create( IUnknown *invoker, async_operation_callback callback, UINT32 id, IAsyncAction **out );
 HRESULT async_operation_inspectable_create( const GUID *iid, IUnknown *invoker, IUnknown *param, async_operation_callback callback,
                                             UINT32 id, HRESULT taken_hr, IAsyncOperation_IInspectable **out );

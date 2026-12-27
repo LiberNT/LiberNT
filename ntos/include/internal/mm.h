@@ -506,6 +506,12 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(
@@ -815,5 +821,19 @@ NTAPI
 MmPopulateContiguousUserPages(
     _In_ PVOID Address,
     _In_ ULONG Pages);
+
+/* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
+NTSTATUS
+NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount);
 
 #include <internal/arch/mm.h>

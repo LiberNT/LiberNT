@@ -1443,8 +1443,9 @@ NtQueryMultipleValueKey(
     PVOID Data;
     NTSTATUS Status;
     ULONG Available = 0;
-    ULONG Required = 0;
     ULONG Offset = 0;
+    ULONG Used = 0;
+    ULONG64 TotalSize = 0;
     ULONG Position;
     ULONG Length;
     ULONG Index;
@@ -1541,16 +1542,20 @@ NtQueryMultipleValueKey(
             CmpReleaseName(&Captured);
             CmpIsKeyValueSmall(&Length, Value->DataLength);
 
-            Offset = ALIGN_UP_BY(Required, sizeof(ULONGLONG));
-            Required = Offset + Length;
+            /* The positions of the answer are a ULONG wide and told as such, so they wrap; the copy decides in full width */
+            TotalSize = (TotalSize + sizeof(ULONG) - 1) & ~(ULONG64)(sizeof(ULONG) - 1);
+            Offset = (ULONG)TotalSize;
+            TotalSize += Length;
 
-            ValueEntries[Index].Type = Value->Type;
-            ValueEntries[Index].DataLength = Length;
-            ValueEntries[Index].DataOffset = Offset;
-
-            if (Required <= Available && Length != 0)
+            if (TotalSize <= Available)
             {
-                if (CmpGetValueDataFromCache(Kcb,
+                ValueEntries[Index].Type = Value->Type;
+                ValueEntries[Index].DataLength = Length;
+                ValueEntries[Index].DataOffset = Offset;
+                Used = (ULONG)TotalSize;
+
+                if (Length != 0 &&
+                    CmpGetValueDataFromCache(Kcb,
                                              Cached,
                                              (PCELL_DATA)Value,
                                              ValueIsCached,
@@ -1567,6 +1572,12 @@ NtQueryMultipleValueKey(
                     }
                 }
             }
+            else
+            {
+                ValueEntries[Index].Type = 0;
+                ValueEntries[Index].DataLength = 0;
+                ValueEntries[Index].DataOffset = 0;
+            }
 
             if (CellToRelease != HCELL_NIL)
             {
@@ -1577,9 +1588,9 @@ NtQueryMultipleValueKey(
 
         if (NT_SUCCESS(Status))
         {
-            *BufferLength = (Required <= Available) ? Required : Available;
-            if (RequiredBufferLength != NULL) *RequiredBufferLength = Required;
-            if (Required > Available) Status = STATUS_BUFFER_OVERFLOW;
+            *BufferLength = Used;
+            if (RequiredBufferLength != NULL) *RequiredBufferLength = (ULONG)TotalSize;
+            if (TotalSize > Available) Status = STATUS_BUFFER_OVERFLOW;
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)

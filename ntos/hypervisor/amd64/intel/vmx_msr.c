@@ -26,7 +26,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include "opt_bhyve_snapshot.h"
@@ -43,7 +43,7 @@
 #include <machine/vmm.h>
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "vmx_cpufunc.h"
 #endif
 #include "vmx.h"
@@ -324,7 +324,7 @@ vmx_msr_guest_init(struct vmx *vmx, struct vmx_vcpu *vcpu)
 	 * The permissions bitmap is shared between all vcpus so initialize it
 	 * once when initializing the vBSP.
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define hv_bitmap_owner vcpu
 #define guest_msr_once guest_msr_ro
 	{
@@ -333,13 +333,13 @@ vmx_msr_guest_init(struct vmx *vmx, struct vmx_vcpu *vcpu)
 #define guest_msr_once guest_msr_rw
 	if (vcpu->vcpuid == 0) {
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* A barrier only slows down whoever asks for it */
 		if (cpu_stdext_feature3 & CPUID_STDEXT3_IBPB)
 			msr_bitmap_change_access(vcpu->msr_bitmap, MSR_IA32_PRED_CMD, MSR_BITMAP_ACCESS_WRITE);
 #endif
 		guest_msr_once(hv_bitmap_owner, MSR_LSTAR);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		guest_msr_once(hv_bitmap_owner, MSR_CSTAR);
 #endif
 		guest_msr_once(hv_bitmap_owner, MSR_STAR);
@@ -362,7 +362,7 @@ vmx_msr_guest_init(struct vmx *vmx, struct vmx_vcpu *vcpu)
 	return;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A guest value equal to the host's is already in the processor, so neither direction writes it */
 static __inline void
 vmx_msr_switch(struct vmx_vcpu *vcpu, u_int num, int idx, bool to_guest)
@@ -381,7 +381,7 @@ vmx_msr_guest_enter(struct vmx_vcpu *vcpu)
 {
 
 	/* Save host MSRs (in particular, KGSBASE) and restore guest MSRs */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vcpu->host_kgsbase = rdmsr(MSR_KGSBASE);
 	/* Host code may run with the restrictions of the guest, so this changes only here */
 	if (vcpu->vcpu->SpecCtrl != 0) {
@@ -392,7 +392,7 @@ vmx_msr_guest_enter(struct vmx_vcpu *vcpu)
 #else
 	update_pcb_bases(curpcb);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vmx_msr_switch(vcpu, MSR_LSTAR, IDX_MSR_LSTAR, true);
 	vmx_msr_switch(vcpu, MSR_STAR, IDX_MSR_STAR, true);
 	vmx_msr_switch(vcpu, MSR_SF_MASK, IDX_MSR_SF_MASK, true);
@@ -420,7 +420,7 @@ vmx_msr_guest_exit(struct vmx_vcpu *vcpu)
 {
 
 	/* Save guest MSRs */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	vcpu->guest_msrs[IDX_MSR_LSTAR] = rdmsr(MSR_LSTAR);
 	vcpu->guest_msrs[IDX_MSR_CSTAR] = rdmsr(MSR_CSTAR);
 	vcpu->guest_msrs[IDX_MSR_STAR] = rdmsr(MSR_STAR);
@@ -429,7 +429,7 @@ vmx_msr_guest_exit(struct vmx_vcpu *vcpu)
 	vcpu->guest_msrs[IDX_MSR_KGSBASE] = rdmsr(MSR_KGSBASE);
 
 	/* Restore host MSRs */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vmx_msr_switch(vcpu, MSR_LSTAR, IDX_MSR_LSTAR, false);
 	vmx_msr_switch(vcpu, MSR_STAR, IDX_MSR_STAR, false);
 	vmx_msr_switch(vcpu, MSR_SF_MASK, IDX_MSR_SF_MASK, false);
@@ -440,7 +440,7 @@ vmx_msr_guest_exit(struct vmx_vcpu *vcpu)
 	wrmsr(MSR_SF_MASK, host_msrs[IDX_MSR_SF_MASK]);
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	wrmsr(MSR_KGSBASE, vcpu->host_kgsbase);
 	if (vcpu->vcpu->SpecCtrl != 0 && vcpu->vcpu->HostSpecCtrl != vcpu->vcpu->SpecCtrl)
 		wrmsr(MSR_IA32_SPEC_CTRL, vcpu->vcpu->HostSpecCtrl);
@@ -537,7 +537,7 @@ vmx_rdmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t *val, bool *retu)
 	case MSR_PAT:
 		*val = vcpu->guest_msrs[IDX_MSR_PAT];
 		break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* Intel processors never use CSTAR, so it stays out of the processor and every access to it exits */
 	case MSR_CSTAR:
 		*val = vcpu->guest_msrs[IDX_MSR_CSTAR];
@@ -550,7 +550,7 @@ vmx_rdmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t *val, bool *retu)
 	return (error);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * IA32_EFER as the SDM defines it (Vol. 4, table 2-2, and Vol. 3A, 9.8.5): SCE, LME and NXE can be
  * written, LMA is read only, the other bits are reserved, and LME cannot change while paging is on.
@@ -584,7 +584,7 @@ vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 	error = 0;
 
 	switch (num) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case MSR_LSTAR:
 	case MSR_CSTAR:
 		if ((int64_t)(val << 16) >> 16 != (int64_t)val) {
@@ -639,7 +639,7 @@ vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 
 		break;
 	case MSR_PAT:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (pat_valid(val)) {
 			vcpu->guest_msrs[IDX_MSR_PAT] = val;
 			vcpu->loaded_pat = val;
@@ -660,7 +660,7 @@ vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 		 * Bits 63:32 are reserved.  Reject them here, since the
 		 * value is later written to the host's MSR.
 		 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vmx_have_msr_tsc_aux && (val >> 32) == 0) {
 			vcpu->guest_msrs[IDX_MSR_TSC_AUX] = val;
 			wrmsr(MSR_TSC_AUX, val);

@@ -6,11 +6,13 @@ extern void func_compartment(void);
 extern void func_composition(void);
 extern void func_editsession(void);
 extern void func_inputmode(void);
+extern void func_inputmodefocus(void);
 extern void func_keyroute(void);
 extern void func_langbar(void);
 extern void func_langbarmgr(void);
 extern void func_layouttip(void);
 extern void func_mtaproxy(void);
+extern void func_notify(void);
 extern void func_owner(void);
 extern void func_profilemgr(void);
 extern void func_profiles(void);
@@ -29,11 +31,13 @@ const struct test winetest_testlist[] =
     { "composition", func_composition },
     { "editsession", func_editsession },
     { "inputmode", func_inputmode },
+    { "inputmodefocus", func_inputmodefocus },
     { "keyroute", func_keyroute },
     { "langbar", func_langbar },
     { "langbarmgr", func_langbarmgr },
     { "layouttip", func_layouttip },
     { "mtaproxy", func_mtaproxy },
+    { "notify", func_notify },
     { "owner", func_owner },
     { "profilemgr", func_profilemgr },
     { "profiles", func_profiles },

@@ -27,6 +27,8 @@
 #define BCD_DEVICE_PARTITION 6
 #define BCD_STYLE_MBR      1
 #define UPDATE_OPTION      L"HTTPSYNCURL="
+/* The options of the boot menu's Debugging, see StartupProfiles in bootloader/winload/startup.c */
+#define DEBUGGING_OPTIONS  L"DEBUG DEBUGPORT=NET DEBUGPORT=COM1 DEBUGPORT=FILE DEBUGPORT=SCREEN LOCAL_BROADCAST=1 CRASH_RELAY=1"
 #define UPDATE_ARCHIVE     L"/sync.tar"
 #define UPDATE_SERVER      L"10.42.0.1"
 #define UPDATE_URL_CHARS   256
@@ -760,26 +762,140 @@ NetworkUpdateUrl(HKEY root, const std::wstring &id)
     return options.substr(start, options.find(L' ', start) - start);
 }
 
+static bool
+HasOption(const std::wstring &options, const std::wstring &option)
+{
+    return (L" " + options + L" ").find(L" " + option + L" ") != std::wstring::npos;
+}
+
+/* The loader finds these drivers where the firmware has no network support; a system installed without them gets them here */
 static DWORD
-SetNetworkUpdate(HKEY root, const std::wstring &id, const std::wstring &url)
+CopyNetworkDrivers(const std::wstring &source, const std::wstring &target)
+{
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW((source + L"\\*.efi").c_str(), &data);
+    DWORD error = ERROR_SUCCESS;
+
+    if (find == INVALID_HANDLE_VALUE)
+        return ERROR_SUCCESS;
+    if (!CreateDirectoryW(target.c_str(), NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        error = GetLastError();
+    while (error == ERROR_SUCCESS)
+    {
+        std::wstring file = target + L"\\" + data.cFileName;
+
+        if (!CopyFileW((source + L"\\" + data.cFileName).c_str(), file.c_str(), TRUE) &&
+            GetLastError() != ERROR_FILE_EXISTS)
+        {
+            error = GetLastError();
+            DeleteFileW(file.c_str());
+        }
+        if (!FindNextFileW(find, &data))
+            break;
+    }
+    FindClose(find);
+    return error;
+}
+
+static DWORD
+InstallNetworkDrivers()
+{
+    std::wstring partition = ReadString(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"SystemPartition"), boot;
+    WCHAR windows[MAX_PATH];
+
+    if (partition.empty() || !GetWindowsDirectoryW(windows, _countof(windows)))
+        return ERROR_SUCCESS;
+    boot = L"\\\\?\\GLOBALROOT" + partition + L"\\EFI\\BOOT";
+    /* A BIOS machine starts through a loader without UEFI drivers */
+    if (GetFileAttributesW(boot.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return ERROR_SUCCESS;
+    return CopyNetworkDrivers(std::wstring(windows) + L"\\Boot\\EFI\\drivers", boot + L"\\drivers");
+}
+
+/* An update over the network carries files only, so a server it brought has no service yet; see rdpserver_reg.inf */
+static DWORD
+InstallRemoteDesktopService()
+{
+    WCHAR windows[MAX_PATH];
+    std::wstring folder;
+    SC_HANDLE manager, service;
+    DWORD error = ERROR_SUCCESS;
+
+    if (!GetWindowsDirectoryW(windows, _countof(windows)))
+        return GetLastError();
+    folder = std::wstring(windows) + L"\\system32\\rdpserver\\";
+    if (GetFileAttributesW((folder + L"rdpserver.exe").c_str()) == INVALID_FILE_ATTRIBUTES)
+        return ERROR_SUCCESS;
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
+    if (!manager)
+        return GetLastError();
+    service = CreateServiceW(manager, L"LiberNTRDPServer", L"LiberNT RDP Console Server", SERVICE_START,
+                             SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                             (folder + L"rdpserver.exe /service " + folder + L"rdpserver.ini").c_str(),
+                             NULL, NULL, NULL, NULL, NULL);
+    if (!service && (error = GetLastError()) == ERROR_SERVICE_EXISTS)
+        error = ERROR_SUCCESS;
+    if (service)
+    {
+        if (!StartServiceW(service, 0, NULL))
+            error = GetLastError();
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    return error;
+}
+
+/* Whether Option belongs to the debugging mode, alone or as a name with any value */
+static bool
+IsDebuggingOption(const std::wstring &option)
+{
+    static const LPCWSTR Names[] = { L"LOCAL_BROADCAST=", L"CRASH_RELAY=", UPDATE_OPTION };
+
+    if (!lstrcmpiW(option.c_str(), L"NODEBUG") || HasOption(DEBUGGING_OPTIONS, option))
+        return true;
+    for (LPCWSTR name : Names)
+    {
+        if (!option.compare(0, wcslen(name), name))
+            return true;
+    }
+    return false;
+}
+
+/* A system that only starts the debugger is not in the mode, so that turning it on there completes it */
+static bool
+DebuggingModeOn(HKEY root, const std::wstring &id)
+{
+    return !NetworkUpdateUrl(root, id).empty() &&
+           (HasOption(ElementString(root, id, BcdLoadOptions), L"DEBUG") || ElementBoolean(root, id, BcdKernelDebugger));
+}
+
+/* One mode: the debugger with its log, the update from Url at each start, and remote desktop. An empty Url turns it off */
+static DWORD
+SetDebuggingMode(HKEY root, const std::wstring &id, const std::wstring &url)
 {
     std::wstring options = ElementString(root, id, BcdLoadOptions), kept;
     size_t start = 0, end;
+    DWORD error;
 
     for (; start < options.length(); start = end + 1)
     {
         end = min(options.find(L' ', start), options.length());
         std::wstring option = options.substr(start, end - start);
 
-        if (option.empty() || !option.compare(0, wcslen(UPDATE_OPTION), UPDATE_OPTION))
-            continue;
-        kept += (kept.empty() ? L"" : L" ") + option;
+        if (!option.empty() && !IsDebuggingOption(option))
+            kept += (kept.empty() ? L"" : L" ") + option;
     }
     if (!url.empty())
-        kept += (kept.empty() ? L"" : L" ") + (UPDATE_OPTION + url);
+        kept += (kept.empty() ? L"" : L" ") + (DEBUGGING_OPTIONS L" " UPDATE_OPTION + url);
     if (kept.length() >= LOAD_OPTIONS_CHARS)
         return ERROR_BUFFER_OVERFLOW;
-    return SetKernelOptions(root, id, kept);
+    error = SetKernelOptions(root, id, kept);
+    if (error == ERROR_SUCCESS && ElementBoolean(root, id, BcdKernelDebugger))
+        error = Commit(root, DeleteElement(root, id, BcdKernelDebugger));
+    if (error == ERROR_SUCCESS && !url.empty() &&
+        !WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 0))
+        error = ERROR_ACCESS_DENIED;
+    return error;
 }
 
 /* The loader resolves no names: the server is an IPv4 address, alone or in an http:// URL */
@@ -921,7 +1037,7 @@ Report(SettingsHost *host, DWORD error)
 
 #if DBG
 static void
-SwitchNetworkUpdate(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
+SwitchDebuggingMode(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
 {
     std::wstring url;
     DWORD error;
@@ -944,7 +1060,11 @@ SwitchNetworkUpdate(SettingsHost *host, HKEY root, const std::wstring &id, bool 
         }
         WriteString(HKEY_LOCAL_MACHINE, UPDATE_KEY, UPDATE_VALUE, url);
     }
-    error = SetNetworkUpdate(root, id, url);
+    error = enable ? InstallNetworkDrivers() : ERROR_SUCCESS;
+    if (error == ERROR_SUCCESS)
+        error = SetDebuggingMode(root, id, url);
+    if (error == ERROR_SUCCESS && enable)
+        error = InstallRemoteDesktopService();
     Report(host, error);
     if (error == ERROR_SUCCESS)
         PromptRestart(host->Window(), Str(IDS_BOOT_NETUPDATE_RESTART));
@@ -1086,10 +1206,9 @@ BuildBootLoader(PageBuilder &page)
     {
         std::wstring url = NetworkUpdateUrl(root, state.Default);
 
-        /* TODO: put the UEFI network drivers on the system partition of a device whose firmware has no network support */
         page.Toggle(Str(IDS_BOOT_NETUPDATE), url.empty() ? Str(IDS_BOOT_NETUPDATE_DESC) : url,
-                    L"arrow_download_20_regular", !url.empty(),
-                    [host, root, state](int on) { SwitchNetworkUpdate(host, root, state.Default, on != 0); });
+                    L"code_20_regular", DebuggingModeOn(root, state.Default),
+                    [host, root, state](int on) { SwitchDebuggingMode(host, root, state.Default, on != 0); });
     }
 #endif
 
@@ -1199,6 +1318,11 @@ BuildBootEntry(PageBuilder &page)
     {
         DWORD element = BootOptions[i].Element;
 
+#if DBG
+        /* Part of the debugging mode */
+        if (element == BcdKernelDebugger)
+            continue;
+#endif
         page.Toggle(Str(BootOptions[i].Title), Str(BootOptions[i].Detail), BootOptions[i].Icon,
                     ElementBoolean(root, entry.Id, element),
                     [host, root, entry, element](int on) { Report(host, SetEntryOption(root, entry.Id, element, on != 0)); });
@@ -1403,7 +1527,9 @@ TestStoreOperations(SelfTest &test, HKEY root)
             { L"https://10.42.0.1/", L"" }, { L"10.42.0.1/a b", L"" },
         };
         std::wstring defaultOptions = ElementString(root, defaultId, BcdLoadOptions);
-        LPCWSTR other = SELFTEST_TOKEN L"=1 DEBUGPORT=COM1";
+        LPCWSTR other = SELFTEST_TOKEN L"=1 BAUDRATE=57600";
+        std::wstring on = std::wstring(other) + L" " DEBUGGING_OPTIONS L" " UPDATE_OPTION;
+        DWORD remoteDesktop = ReadDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1);
 
         for (size_t i = 0; i < _countof(Servers); i++)
         {
@@ -1411,19 +1537,76 @@ TestStoreOperations(SelfTest &test, HKEY root)
 
             test.Check(url == Servers[i].Url, L"server \"%s\" gives \"%s\"", Servers[i].Input, url.c_str());
         }
-        test.Check(SetKernelOptions(root, copy, other) == ERROR_SUCCESS && NetworkUpdateUrl(root, copy).empty(),
-                   L"network update is off");
-        test.Check(SetNetworkUpdate(root, copy, Servers[0].Url) == ERROR_SUCCESS &&
+        test.Check(SetKernelOptions(root, copy, other) == ERROR_SUCCESS &&
+                   SetEntryOption(root, copy, BcdKernelDebugger, false) == ERROR_SUCCESS && !DebuggingModeOn(root, copy),
+                   L"debugging mode is off");
+        test.Check(SetEntryOption(root, copy, BcdKernelDebugger, true) == ERROR_SUCCESS && !DebuggingModeOn(root, copy),
+                   L"the debugger alone is not the debugging mode");
+        test.Check(WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1),
+                   L"remote desktop refused before the debugging mode");
+        test.Check(SetDebuggingMode(root, copy, Servers[0].Url) == ERROR_SUCCESS && DebuggingModeOn(root, copy) &&
                    NetworkUpdateUrl(root, copy) == Servers[0].Url &&
-                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[0].Url,
-                   L"network update on keeps the other options");
-        test.Check(SetNetworkUpdate(root, copy, Servers[1].Url) == ERROR_SUCCESS &&
-                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[1].Url,
+                   ElementString(root, copy, BcdLoadOptions) == on + Servers[0].Url,
+                   L"debugging mode on starts the debugger, its log and the update, and keeps the other options");
+        test.Check(ReadDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1) == 0,
+                   L"debugging mode on allows remote desktop");
+        test.Check(SetDebuggingMode(root, copy, Servers[1].Url) == ERROR_SUCCESS &&
+                   ElementString(root, copy, BcdLoadOptions) == on + Servers[1].Url,
                    L"another server replaces the first");
-        test.Check(SetNetworkUpdate(root, copy, std::wstring()) == ERROR_SUCCESS &&
-                   ElementString(root, copy, BcdLoadOptions) == other, L"network update off restores the options");
+        test.Check(SetEntryOption(root, copy, BcdKernelDebugger, true) == ERROR_SUCCESS &&
+                   SetDebuggingMode(root, copy, std::wstring()) == ERROR_SUCCESS && !DebuggingModeOn(root, copy) &&
+                   ElementString(root, copy, BcdLoadOptions) == other,
+                   L"debugging mode off removes all of it");
+        test.Check(SetKernelOptions(root, copy, SELFTEST_TOKEN L"=1 NODEBUG BAUDRATE=57600 DEBUGPORT=NET LOCAL_BROADCAST=0") ==
+                       ERROR_SUCCESS &&
+                   SetDebuggingMode(root, copy, Servers[0].Url) == ERROR_SUCCESS &&
+                   ElementString(root, copy, BcdLoadOptions) == on + Servers[0].Url,
+                   L"debugging mode on replaces older debugger options");
+        test.Check(WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", remoteDesktop),
+                   L"remote desktop setting restored");
         test.Check(ElementString(root, defaultId, BcdLoadOptions) == defaultOptions,
                    L"the default system keeps its options");
+        {
+            static const LPCWSTR Names[] = { L"One.efi", L"Two.efi", L"Other.txt" };
+            WCHAR temp[MAX_PATH];
+            std::wstring from, to;
+            auto size = [](const std::wstring &path) -> DWORD
+            {
+                WIN32_FILE_ATTRIBUTE_DATA data;
+                return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) ? data.nFileSizeLow : MAXDWORD;
+            };
+            auto write = [](const std::wstring &path, DWORD bytes)
+            {
+                HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+                DWORD done;
+                WriteFile(file, L"drivers", bytes, &done, NULL);
+                CloseHandle(file);
+            };
+
+            GetTempPathW(_countof(temp), temp);
+            from = std::wstring(temp) + SELFTEST_TOKEN L"from";
+            to = std::wstring(temp) + SELFTEST_TOKEN L"to";
+            test.Check(CopyNetworkDrivers(from, to) == ERROR_SUCCESS && size(to) == MAXDWORD,
+                       L"no network drivers to copy is no error");
+            CreateDirectoryW(from.c_str(), NULL);
+            for (LPCWSTR name : Names)
+                write(from + L"\\" + name, 8);
+            test.Check(CopyNetworkDrivers(from, to) == ERROR_SUCCESS && size(to + L"\\One.efi") == 8 &&
+                       size(to + L"\\Two.efi") == 8 && size(to + L"\\Other.txt") == MAXDWORD,
+                       L"missing network drivers are copied");
+            write(to + L"\\One.efi", 4);
+            DeleteFileW((to + L"\\Two.efi").c_str());
+            test.Check(CopyNetworkDrivers(from, to) == ERROR_SUCCESS && size(to + L"\\One.efi") == 4 &&
+                       size(to + L"\\Two.efi") == 8,
+                       L"a driver that is already there stays as it is");
+            for (LPCWSTR name : Names)
+            {
+                DeleteFileW((from + L"\\" + name).c_str());
+                DeleteFileW((to + L"\\" + name).c_str());
+            }
+            RemoveDirectoryW(from.c_str());
+            RemoveDirectoryW(to.c_str());
+        }
         test.Check(SetKernelOptions(root, copy, std::wstring()) == ERROR_SUCCESS, L"kernel options cleared again");
     }
 #endif

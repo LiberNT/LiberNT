@@ -40,6 +40,7 @@ extern "C" {
 #define WM_COPYGLOBALDATA   0x00000049
 #define WM_LOGONNOTIFY      0x0000004C
 #define WM_KEYF1            0x0000004D
+#define WM_DISPATCHNOTIFICATION 0x00000060 // Private name, behavior seen on Windows 11
 #define WM_FINALDESTROY     0x00000070
 #define WM_KLUDGEMINRECT    0x0000008B
 #define WM_UAHDRAWMENU      0x00000091

@@ -109,6 +109,7 @@ typedef struct _EXT4_FCB
     /* The last name of the inode is gone; the inode is released when the FCB goes away */
     BOOLEAN Orphaned;
     BOOLEAN TimesDirty;
+    BOOLEAN ArchiveDirty;
     /* The link that a pending delete removes */
     ULONG DeleteParent;
     ULONG DeleteNameLength;
@@ -215,6 +216,7 @@ NTSTATUS Ext4DismountVolume(_In_ PEXT4_VCB Vcb);
 
 /* fastio.c */
 VOID Ext4InitializeFastIo(_Out_ PFAST_IO_DISPATCH Dispatch, _Out_ PCACHE_MANAGER_CALLBACKS Callbacks);
+NTSTATUS NTAPI Ext4PreAcquireForSectionSynchronization(_In_ PFS_FILTER_CALLBACK_DATA Data, _Out_ PVOID *CompletionContext);
 
 DRIVER_DISPATCH Ext4DispatchCreate;
 DRIVER_DISPATCH Ext4DispatchCleanup;

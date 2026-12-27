@@ -27,7 +27,7 @@
 #include "shlguid.h"
 #include "shldisp.h"
 #include "shlobj.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <tlhelp32.h>
 #endif
 
@@ -449,7 +449,7 @@ static HRESULT string_enumerator_create(void **ppv, WCHAR **suggestions, int cou
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static FILETIME input_time;
 
 /* Thread ids are reused, so a thread counts as started by the input from its creation time */
@@ -488,7 +488,7 @@ static UINT get_running_threads_since_input(HANDLE *threads, UINT max)
 static void dispatch_messages(void)
 {
     MSG msg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE threads[16];
     DWORD start = GetTickCount(), elapsed;
     UINT count, i;
@@ -518,7 +518,7 @@ static void dispatch_messages(void)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetSystemTimeAsFileTime(&input_time);
 #endif
 }
@@ -887,7 +887,7 @@ static void test_custom_source(void)
     ok(hr == S_OK, "IAutoComplete_Init failed: %lx\n", hr);
 
     SetFocus(hwnd_edit);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetSystemTimeAsFileTime(&input_time);
 #endif
     SendMessageW(hwnd_edit, WM_CHAR, 'a', 1);

@@ -1293,6 +1293,133 @@ Ndis6AddDevice(
     return STATUS_SUCCESS;
 }
 
+/* Second half of IRP_MN_START_DEVICE, once the bus driver has started the device. The caller completes the request. */
+static NTSTATUS
+Ndis6StartAdapter(
+    _In_ PLOGICAL_ADAPTER Adapter,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PNDIS6_ADAPTER_EXT Ext = (Adapter->IsNdis6) ? NDIS6_EXT(Adapter) : NULL;
+    NDIS_STATUS NdisStatus;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MajorFunction == IRP_MJ_PNP);
+    ASSERT(Stack->MinorFunction == IRP_MN_START_DEVICE);
+
+    /* Save resources AFTER PCI has run. The resource lists live
+     * in the incoming stack location. Don't deep-copy; PnP
+     * guarantees the lists stay live until REMOVE. */
+    if (Ext)
+    {
+        PCM_RESOURCE_LIST raw        = Stack->Parameters.StartDevice.AllocatedResources;
+        PCM_RESOURCE_LIST translated = Stack->Parameters.StartDevice.AllocatedResourcesTranslated;
+
+        Ext->AllocatedResources           = raw;
+        Ext->AllocatedResourcesTranslated = translated;
+        Adapter->NdisMiniportBlock.AllocatedResources           = raw;
+        Adapter->NdisMiniportBlock.AllocatedResourcesTranslated = translated;
+
+        if (translated && translated->Count > 0)
+        {
+            ULONG i;
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR p =
+                translated->List[0].PartialResourceList.PartialDescriptors;
+            for (i = 0; i < translated->List[0].PartialResourceList.Count; i++, p++)
+            {
+                if (p->Type == CmResourceTypeInterrupt)
+                {
+                    Ext->InterruptVector   = p->u.Interrupt.Vector;
+                    Ext->InterruptIrql     = (KIRQL)p->u.Interrupt.Level;
+                    Ext->InterruptAffinity = p->u.Interrupt.Affinity;
+                    Ext->InterruptFlags    = p->Flags;
+                }
+            }
+        }
+    }
+
+    /* Now call the miniport's InitializeHandlerEx. If it succeeds,
+     * mark the adapter as initialized so the matching HaltEx will
+     * run on REMOVE. If it fails, the driver has cleaned up
+     * internally — we must NOT call HaltEx (MS DDK contract). */
+    if (Ndis6HasMandatoryKeywords(Adapter->NdisMiniportBlock.PhysicalDeviceObject))
+    {
+        NdisStatus = Ndis6CallMiniportInitializeEx(Adapter);
+    }
+    else
+    {
+        DbgPrint("NDIS6: adapter registry lacks *IfType, *MediaType or *PhysicalMediaType\n");
+        NdisStatus = NDIS_STATUS_FAILURE;
+    }
+    if (NdisStatus == NDIS_STATUS_SUCCESS)
+    {
+        if (Ext)
+        {
+            Ext->Initialized = TRUE;
+            InterlockedExchange(&Ext->ProtocolBindingsClosing, 0);
+        }
+        Ndis6SetNetInterfaceState(Adapter, TRUE);
+
+        /* Build the paused stack first: filter modules attach below
+         * protocol bindings. Then restart bottom-up and only expose a
+         * Running binding after the miniport restart succeeds. */
+        {
+            extern VOID Ndis6BindAllProtocolsToAdapter(PLOGICAL_ADAPTER);
+            NdisStatus = Ndis6AttachFiltersToAdapter(Adapter);
+            if (NdisStatus == NDIS_STATUS_SUCCESS)
+                Ndis6BindAllProtocolsToAdapter(Adapter);
+        }
+
+        if (NdisStatus == NDIS_STATUS_SUCCESS)
+            NdisStatus = Ndis6RestartDriverStack(Adapter);
+        if (NdisStatus == NDIS_STATUS_SUCCESS)
+        {
+            Status = STATUS_SUCCESS;
+            ndisQueueProtocolBinding();
+        }
+        else
+        {
+            DbgPrint("NDIS6: initial stack activation failed 0x%08lx\n", (ULONG)NdisStatus);
+            Ndis6CallMiniportHaltEx(Adapter, NdisHaltDeviceInitializationFailed);
+            if (Ext)
+                Ext->Initialized = FALSE;
+            Status = STATUS_UNSUCCESSFUL;
+        }
+    }
+    else
+    {
+        Status = STATUS_UNSUCCESSFUL;
+    }
+
+    return Status;
+}
+
+/* The Plug and Play manager goes on with other devices while the start of an NDIS 6.30 miniport is pending */
+static BOOLEAN
+Ndis6StartsInWorkItem(
+    _In_ PNDIS6_DRIVER_BLOCK Block)
+{
+    return Block->Characteristics.MajorNdisVersion > 6 ||
+           (Block->Characteristics.MajorNdisVersion == 6 && Block->Characteristics.MinorNdisVersion >= 30);
+}
+
+static VOID NTAPI
+Ndis6StartAdapterWorker(
+    _In_ PVOID IoObject,
+    _In_opt_ PVOID Context,
+    _In_ PIO_WORKITEM WorkItem)
+{
+    PDEVICE_OBJECT DeviceObject = IoObject;
+    PIRP Irp = Context;
+
+    ASSERT(Irp != NULL);
+    ASSERT((IoGetCurrentIrpStackLocation(Irp)->Control & SL_PENDING_RETURNED) != 0);
+
+    IoFreeWorkItem(WorkItem);
+    Ndis6CompleteIrp(Irp, Ndis6StartAdapter((PLOGICAL_ADAPTER)DeviceObject->DeviceExtension, Irp));
+}
+
 static NTSTATUS NTAPI
 Ndis6DispatchPnp(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -1302,6 +1429,7 @@ Ndis6DispatchPnp(
     PLOGICAL_ADAPTER   Adapter;
     PNDIS6_ADAPTER_EXT Ext;
     PDEVICE_OBJECT     LowerDevice;
+    PIO_WORKITEM       WorkItem;
     NDIS_STATUS        NdisStatus;
     NTSTATUS           Status;
 
@@ -1328,6 +1456,14 @@ Ndis6DispatchPnp(
     {
         case IRP_MN_START_DEVICE:
         {
+            /* A start can reach a started adapter with another resource set (IRP_MN_START_DEVICE documentation) */
+            if (Ext != NULL && Ext->Initialized)
+            {
+                Ndis6CallMiniportHaltEx(Adapter, NdisHaltDeviceStopped);
+                Ext->Initialized = FALSE;
+            }
+            ASSERT(Ext == NULL || !Ext->Initialized);
+
             /* MiniportStartDevice removes any private resources that the
              * optional post-bus FilterResourceRequirements callback added.
              * Windows invokes it before the START reaches lower drivers. */
@@ -1357,94 +1493,16 @@ Ndis6DispatchPnp(
                 return Ndis6CompleteIrp(Irp, Status);
             }
 
-            /* Save resources AFTER PCI has run. The resource lists live
-             * in the incoming stack location. Don't deep-copy; PnP
-             * guarantees the lists stay live until REMOVE. */
-            if (Ext)
-            {
-                PCM_RESOURCE_LIST raw        = Stack->Parameters.StartDevice.AllocatedResources;
-                PCM_RESOURCE_LIST translated = Stack->Parameters.StartDevice.AllocatedResourcesTranslated;
+            if (Ext == NULL || !Ndis6StartsInWorkItem(Ext->DriverBlock))
+                return Ndis6CompleteIrp(Irp, Ndis6StartAdapter(Adapter, Irp));
 
-                Ext->AllocatedResources           = raw;
-                Ext->AllocatedResourcesTranslated = translated;
-                Adapter->NdisMiniportBlock.AllocatedResources           = raw;
-                Adapter->NdisMiniportBlock.AllocatedResourcesTranslated = translated;
+            WorkItem = IoAllocateWorkItem(DeviceObject);
+            if (WorkItem == NULL)
+                return Ndis6CompleteIrp(Irp, STATUS_INSUFFICIENT_RESOURCES);
 
-                if (translated && translated->Count > 0)
-                {
-                    ULONG i;
-                    PCM_PARTIAL_RESOURCE_DESCRIPTOR p =
-                        translated->List[0].PartialResourceList.PartialDescriptors;
-                    for (i = 0; i < translated->List[0].PartialResourceList.Count; i++, p++)
-                    {
-                        if (p->Type == CmResourceTypeInterrupt)
-                        {
-                            Ext->InterruptVector   = p->u.Interrupt.Vector;
-                            Ext->InterruptIrql     = (KIRQL)p->u.Interrupt.Level;
-                            Ext->InterruptAffinity = p->u.Interrupt.Affinity;
-                            Ext->InterruptFlags    = p->Flags;
-                        }
-                    }
-                }
-            }
-
-            /* Now call the miniport's InitializeHandlerEx. If it succeeds,
-             * mark the adapter as initialized so the matching HaltEx will
-             * run on REMOVE. If it fails, the driver has cleaned up
-             * internally — we must NOT call HaltEx (MS DDK contract). */
-            if (Ndis6HasMandatoryKeywords(Adapter->NdisMiniportBlock.PhysicalDeviceObject))
-            {
-                NdisStatus = Ndis6CallMiniportInitializeEx(Adapter);
-            }
-            else
-            {
-                DbgPrint("NDIS6: adapter registry lacks *IfType, *MediaType or *PhysicalMediaType\n");
-                NdisStatus = NDIS_STATUS_FAILURE;
-            }
-            if (NdisStatus == NDIS_STATUS_SUCCESS)
-            {
-                if (Ext)
-                {
-                    Ext->Initialized = TRUE;
-                    InterlockedExchange(&Ext->ProtocolBindingsClosing, 0);
-                }
-                Ndis6SetNetInterfaceState(Adapter, TRUE);
-                Status = STATUS_SUCCESS;
-
-                /* Build the paused stack first: filter modules attach below
-                 * protocol bindings. Then restart bottom-up and only expose a
-                 * Running binding after the miniport restart succeeds. */
-                {
-                    extern VOID Ndis6BindAllProtocolsToAdapter(PLOGICAL_ADAPTER);
-                    NdisStatus = Ndis6AttachFiltersToAdapter(Adapter);
-                    if (NdisStatus == NDIS_STATUS_SUCCESS)
-                        Ndis6BindAllProtocolsToAdapter(Adapter);
-                }
-
-                if (NdisStatus == NDIS_STATUS_SUCCESS)
-                    NdisStatus = Ndis6RestartDriverStack(Adapter);
-                if (NdisStatus == NDIS_STATUS_SUCCESS)
-                {
-                    Status = STATUS_SUCCESS;
-                    ndisQueueProtocolBinding();
-                }
-                else
-                {
-                    DbgPrint("NDIS6: initial stack activation failed 0x%08lx\n", (ULONG)NdisStatus);
-                    Ndis6CallMiniportHaltEx(Adapter, NdisHaltDeviceInitializationFailed);
-                    if (Ext)
-                        Ext->Initialized = FALSE;
-                    Status = STATUS_UNSUCCESSFUL;
-                }
-            }
-            else
-            {
-                Status = STATUS_UNSUCCESSFUL;
-            }
-
-            /* The IRP has already been sent down and the completion
-             * routine blocked it; we now complete it ourselves. */
-            return Ndis6CompleteIrp(Irp, Status);
+            IoMarkIrpPending(Irp);
+            IoQueueWorkItemEx(WorkItem, Ndis6StartAdapterWorker, DelayedWorkQueue, Irp);
+            return STATUS_PENDING;
         }
 
         case IRP_MN_SURPRISE_REMOVAL:
@@ -1875,6 +1933,15 @@ Ndis6DispatchPower(
         return Ndis6CompleteIrp(Irp, STATUS_INVALID_DEVICE_STATE);
 
     Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (Ext != NULL &&
+        Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
+    {
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+    }
 
     /* NDIS power sequencing has two separate contracts: Pause/Restart gates
      * network traffic, while OID_PNP_SET_POWER makes the miniport save or

@@ -244,7 +244,12 @@ struct hlsl_type
 
     bool is_typedef;
 
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision of a variant of float or int. */
+    uint32_t is_minimum_precision : 3;
+#else
     uint32_t is_minimum_precision : 1;
+#endif
 };
 
 /* In HLSL, a semantic is a string linked to a variable (or a field) to be recognized across
@@ -487,6 +492,10 @@ struct hlsl_ir_var
     struct hlsl_buffer *buffer;
     /* Bitfield for storage modifiers (type modifiers are stored in data_type->modifiers). */
     uint32_t storage_modifiers;
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision that a semantic variable has in the signature. */
+    uint32_t min_precision;
+#endif
     /* Optional reservations of registers and/or offsets for variables within constant buffers. */
     struct hlsl_reg_reservation reg_reservation;
 
@@ -576,6 +585,7 @@ struct hlsl_ir_var
     uint32_t is_synthetic : 1;
     uint32_t is_tgsm : 1;
     uint32_t has_explicit_bind_point : 1;
+    uint32_t is_unbounded : 1;
 };
 
 /* This struct is used to represent assignments in state block entries:
@@ -782,6 +792,7 @@ enum hlsl_ir_expr_op
     HLSL_OP1_LOGIC_NOT,
     HLSL_OP1_NOISE,
     HLSL_OP1_NEG,
+    HLSL_OP1_NONUNIFORM,
     HLSL_OP1_RCP,
     HLSL_OP1_REINTERPRET,
     HLSL_OP1_ROUND,
@@ -1296,6 +1307,7 @@ struct hlsl_ctx
     bool child_effect;
     bool include_empty_buffers;
     bool warn_implicit_truncation;
+    bool unbounded_descriptor_arrays;
 };
 
 static inline bool hlsl_version_ge(const struct hlsl_ctx *ctx, unsigned int major, unsigned int minor)
@@ -1937,6 +1949,7 @@ struct extern_resource
 
     enum hlsl_regset regset;
     unsigned int id, space, index, bind_count;
+    bool unbounded;
     bool uav_counter;
 
     struct vkd3d_shader_location loc;

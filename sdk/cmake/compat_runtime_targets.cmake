@@ -10,6 +10,7 @@
 set(COMPAT_RUNTIME_MODULES
     aclui
     activeds
+    adsnt
     actxprxy
     advapi32
     advpack
@@ -17,18 +18,23 @@ set(COMPAT_RUNTIME_MODULES
     apphelp
     appxalluserstore
     atl
+    atlthunk
+    audioses
     authz
     avicap32
     avifil32
     avrt
     bcp47langs
+    bcp47mrm
     bcrypt
     bcryptprimitives
     bluetoothapis
     browseui
+    bthprops
     cabinet
     cabview
     cfgmgr32
+    clbcatq
     clusapi
     colorcnv
     combase
@@ -37,6 +43,7 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    comsvcs
     concrt140
     credui
     crypt32
@@ -121,6 +128,7 @@ set(COMPAT_RUNTIME_MODULES
     ddraw
     devmgr
     dhcpcsvc
+    diasymreader
     dinput8
     directmanipulation
     dnsapi
@@ -131,6 +139,7 @@ set(COMPAT_RUNTIME_MODULES
     dxcore
     dxgi
     dxva2
+    elscore
     esent
     evr
     explorerframe
@@ -182,6 +191,7 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lntcmd
     lnttheme
     loadperf
     logoncli
@@ -189,7 +199,6 @@ set(COMPAT_RUNTIME_MODULES
     lz32
     magnification
     mapi32
-    mbedtls
     mciavi32
     mcicda
     mciqtz32
@@ -197,6 +206,7 @@ set(COMPAT_RUNTIME_MODULES
     mciwave
     mf
     mf3216
+    mfaacenc
     mfasfsrcsnk
     mferror
     mfh264enc
@@ -207,16 +217,21 @@ set(COMPAT_RUNTIME_MODULES
     mfreadwrite
     mfsrcsnk
     mgmtapi
+    mi
     midimap
     mlang
     mmcshext
     mmdevapi
+    mofd
+    monofusion
+    monohost
     mp3dmod
     mpr
     mprapi
     msacm32
     msacm32.drv
     msadp32.acm
+    msado15
     msafd
     msasn1
     msauddecmft
@@ -255,6 +270,7 @@ set(COMPAT_RUNTIME_MODULES
     msvcp60
     msvcp70
     msvcp71
+    msvcp_win
     msvcr100
     msvcr110
     msvcr120
@@ -283,12 +299,12 @@ set(COMPAT_RUNTIME_MODULES
     netutils
     newdev
     nfs41_np
+    ninput
     normaliz
     nsi
     ntdsapi
     ntlanman
     ntmarta
-    ntobjshex
     objsel
     odbc32
     odbccp32
@@ -299,6 +315,10 @@ set(COMPAT_RUNTIME_MODULES
     opcservices
     opengl32
     pdh
+    perfctrs
+    perfdisk
+    perfos
+    perfproc
     photometadatahandler
     portabledevicetypes
     powrprof
@@ -308,6 +328,7 @@ set(COMPAT_RUNTIME_MODULES
     profapi
     propsys
     psapi
+    pwrshsip
     qasf
     qcap
     qedit
@@ -422,6 +443,7 @@ set(COMPAT_RUNTIME_MODULES
     wmi
     wmiutils
     wmvcore
+    wofutil
     ws2_32
     ws2help
     wsdapi
@@ -485,13 +507,14 @@ if(MSVC)
     # TODO: list these again once they build with MSVC
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth lnttheme msvcp100 msvcp110 msvcp120
         msvcp120_app msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids msvcp60
-        msvcp70 msvcp71 msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
+        msvcp70 msvcp71 msvcp_win msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
         vcomp110 vcomp120 vcomp140 vcomp90)
 endif()
 
 # Modules that another module loads at run time, where the import checks of the
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
+    "activeds=adsnt"
     "uxtheme=lnttheme")
 
 if(MSVC)

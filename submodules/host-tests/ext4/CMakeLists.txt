@@ -28,3 +28,5 @@ foreach(LAYOUT default bs1k smalljournal)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.powercut.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endforeach()
+
+host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)

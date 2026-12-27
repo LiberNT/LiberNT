@@ -584,6 +584,44 @@ VOID PortFreeDumpContext(_In_opt_ PPORT_DUMP_CONTEXT DumpContext)
     ExFreePoolWithTag(DumpContext, TAG_DUMP_CONTEXT);
 }
 
+static NTSTATUS PortGetVirtualDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface)
+{
+    PMINIPORT Miniport = &PdoExtension->FdoExtension->Miniport;
+    PVOID HwDeviceExtension = &Miniport->MiniportExtension->HwDeviceExtension;
+    PSCSI_SUPPORTED_CONTROL_TYPE_LIST Supported;
+    ROS_ADAPTER_CONTROL_DUMP Request;
+    BOOLEAN Offered;
+    ULONG Size;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Miniport->InitData->HwAdapterControl == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    Size = FIELD_OFFSET(SCSI_SUPPORTED_CONTROL_TYPE_LIST, SupportedTypeList) + (ROS_ADAPTER_CONTROL_DUMP_INTERFACE + 1) * sizeof(BOOLEAN);
+    Supported = ExAllocatePoolWithTag(NonPagedPool, Size, TAG_DUMP_CONTEXT);
+    if (Supported == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Supported, Size);
+    Supported->MaxControlType = ROS_ADAPTER_CONTROL_DUMP_INTERFACE + 1;
+    Offered = (Miniport->InitData->HwAdapterControl(HwDeviceExtension, ScsiQuerySupportedControlTypes, Supported) == ScsiAdapterControlSuccess) &&
+              ((PBOOLEAN)Supported->SupportedTypeList)[ROS_ADAPTER_CONTROL_DUMP_INTERFACE];
+    ExFreePoolWithTag(Supported, TAG_DUMP_CONTEXT);
+    if (!Offered)
+        return STATUS_NOT_SUPPORTED;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Size = sizeof(Request);
+    Request.PathId = (UCHAR)PdoExtension->Bus;
+    Request.TargetId = (UCHAR)PdoExtension->Target;
+    Request.Lun = (UCHAR)PdoExtension->Lun;
+    Request.Status = STATUS_NOT_SUPPORTED;
+    Request.Interface = Interface;
+    if (Miniport->InitData->HwAdapterControl(HwDeviceExtension, (SCSI_ADAPTER_CONTROL_TYPE)ROS_ADAPTER_CONTROL_DUMP_INTERFACE, &Request) != ScsiAdapterControlSuccess)
+        return STATUS_NOT_SUPPORTED;
+    return Request.Status;
+}
+
 NTSTATUS PortGetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Out_ PROS_STORAGE_DUMP_INTERFACE Interface)
 {
     PFDO_DEVICE_EXTENSION FdoExtension;
@@ -596,6 +634,8 @@ NTSTATUS PortGetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Out_ PRO
     BytesPerSector = Interface->BytesPerSector;
     if (!RosDumpIsValidSectorSize(BytesPerSector))
         return STATUS_INVALID_PARAMETER;
+    if (FdoExtension->Miniport.PortConfig.VirtualDevice)
+        return PortGetVirtualDumpInterface(PdoExtension, Interface);
 
     DumpContext = PdoExtension->DumpContext;
     if (DumpContext == NULL)

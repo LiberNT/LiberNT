@@ -139,6 +139,7 @@ AlpcpDeliverLegacyMessage(
 static
 NTSTATUS
 AlpcpFinishSynchronousRequest(
+    _In_ PALPC_PORT Port,
     _In_ PKALPC_MESSAGE RequestMessage,
     _In_opt_ PKALPC_MESSAGE ReceivedMessage,
     _In_ NTSTATUS WaitStatus,
@@ -163,7 +164,7 @@ AlpcpFinishSynchronousRequest(
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
             {
-                _SEH2_YIELD(return _SEH2_GetExceptionCode());
+                WaitStatus = _SEH2_GetExceptionCode();
             }
             _SEH2_END;
         }
@@ -171,7 +172,8 @@ AlpcpFinishSynchronousRequest(
         {
             RtlCopyMemory(LpcReply, &Message->PortMessage, sizeof(PORT_MESSAGE) + CopyLength);
         }
-        return STATUS_SUCCESS;
+        AlpcpMarkCallbackReceived(Port, Message);
+        return WaitStatus;
     }
 
     if (!(Message->State & ALPC_MSG_STATE_REPLIED))
@@ -268,7 +270,7 @@ AlpcpLegacyRequestWaitReply(
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = AlpcpWaitForReply(Message, WaitMode, FALSE, NULL, &ReceivedMessage);
-    return AlpcpFinishSynchronousRequest(Message, ReceivedMessage, Status, LpcReply, PreviousMode);
+    return AlpcpFinishSynchronousRequest(Port, Message, ReceivedMessage, Status, LpcReply, PreviousMode);
 }
 
 NTSTATUS
@@ -435,6 +437,7 @@ NTSTATUS
 AlpcpLegacyReply(
     _In_ PALPC_PORT Port,
     _In_ PPORT_MESSAGE ReplyMessage,
+    _In_ BOOLEAN KeepRequest,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     NTSTATUS Status;
@@ -485,6 +488,7 @@ AlpcpLegacyReply(
     if (!Message ||
         (Message->State & ALPC_MSG_STATE_CONNECTION) ||
         (Message->PortMessage.CallbackId != Header.CallbackId) ||
+        ((Message->State & (ALPC_MSG_STATE_CALLBACK | ALPC_MSG_STATE_CALLBACK_RECEIVED)) == ALPC_MSG_STATE_CALLBACK) ||
         Message->ActiveCallback)
     {
         AlpcpReleasePortLock(Port);
@@ -504,12 +508,7 @@ AlpcpLegacyReply(
     Message->PortMessage.u2.s2.Type = LPC_REPLY;
     Message->PortMessage.ClientViewSize = Header.ClientViewSize;
     if (CopyLength) RtlCopyMemory(&Message->PortMessage + 1, Buffer, CopyLength);
-    if (Message->CallbackParent &&
-        Message->CallbackParent->ActiveCallback == Message)
-    {
-        Message->CallbackParent->ActiveCallback = NULL;
-        Message->CallbackParent = NULL;
-    }
+    AlpcpFinishCallback(Message, KeepRequest);
     AlpcpCompleteReply(Message);
     AlpcpReleasePortLock(Port);
 
@@ -532,7 +531,7 @@ NtReplyPort(
     Status = AlpcpReferencePortByHandle(PortHandle, 0, PreviousMode, &Port);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+    Status = AlpcpLegacyReply(Port, ReplyMessage, FALSE, PreviousMode);
     ObDereferenceObject(Port);
     return Status;
 }
@@ -680,7 +679,7 @@ NtReplyWaitReceivePortEx(
 
     if (ReplyMessage)
     {
-        Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+        Status = AlpcpLegacyReply(Port, ReplyMessage, FALSE, PreviousMode);
         if (!NT_SUCCESS(Status))
         {
             ObDereferenceObject(ReceivePort);
@@ -742,19 +741,15 @@ NtReplyWaitReplyPort(
     Parent = Callback->CallbackParent;
     AlpcpReleasePortLock(Port);
 
-    Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+    Status = AlpcpLegacyReply(Port, ReplyMessage, TRUE, PreviousMode);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(Port);
         return Status;
     }
 
-    AlpcpAcquirePortLock(Port);
-    AlpcpSetThreadMessage(Thread, Parent);
-    AlpcpReleasePortLock(Port);
-
     Status = AlpcpWaitForReply(Parent, AlpcpLegacyWaitMode(PreviousMode), FALSE, NULL, &ReceivedMessage);
-    Status = AlpcpFinishSynchronousRequest(Parent, ReceivedMessage, Status, ReplyMessage, PreviousMode);
+    Status = AlpcpFinishSynchronousRequest(Port, Parent, ReceivedMessage, Status, ReplyMessage, PreviousMode);
     ObDereferenceObject(Port);
     return Status;
 }
