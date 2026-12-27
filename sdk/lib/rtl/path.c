@@ -778,6 +778,8 @@ RtlGetFullPathName_Ustr(
     ULONG  SourceLength;
 
 
+    Size = min(Size, MAXUSHORT);
+
     /* For now, assume the name is valid */
     DPRINT("Filename: %wZ\n", FileName);
     DPRINT("Size and buffer: %lx %p\n", Size, Buffer);
@@ -1088,6 +1090,7 @@ Quit:
     /* Release PEB lock */
     RtlReleasePebLock();
 
+    if (reqsize > UNICODE_STRING_MAX_BYTES) return 0;
     return reqsize;
 }
 
