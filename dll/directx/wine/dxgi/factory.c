@@ -28,6 +28,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void);
 
 #ifdef __LIBERNT__
+#include "factory_status.h"
+
 static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter);
 #endif
 
@@ -520,6 +522,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusWindow(IWin
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_window(&factory->occlusion, window, message, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
@@ -532,6 +538,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusEvent(IWineDXG
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     /* TODO: signal changes once windowed stereo can be enabled */
     return dxgi_status_list_add_event(&factory->stereo, event, TRUE, cookie);
 }
@@ -552,6 +562,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusWindow(IWineDX
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     return dxgi_status_list_add_window(&factory->stereo, window, message, cookie);
 }
 
@@ -563,6 +577,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IWine
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_event(&factory->occlusion, event, TRUE, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
