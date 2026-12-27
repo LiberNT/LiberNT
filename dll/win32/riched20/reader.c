@@ -714,6 +714,10 @@ static int GetChar(RTF_Info *info)
 
 	if ((c = _RTFGetChar(info)) != EOF)
 	{
+#ifdef __LIBERNT__
+		if (info->rtfTextLen >= rtfBufSiz - 1)
+			info->rtfTextLen = rtfBufSiz - 2;
+#endif
 		info->rtfTextBuf[info->rtfTextLen++] = c;
 		info->rtfTextBuf[info->rtfTextLen] = '\0';
 	}
@@ -882,6 +886,9 @@ static void ReadFontTbl(RTF_Info *info)
                                 while (info->rtfClass == rtfText
                                         && !RTFCheckCM (info, rtfText, ';'))
 				{
+#ifdef __LIBERNT__
+					if (bp < buf + sizeof(buf) - 1)
+#endif
 					*bp++ = info->rtfMajor;
 					RTFGetToken (info);
 				}
@@ -1136,6 +1143,9 @@ static void ReadStyleSheet(RTF_Info *info)
 						RTFUngetToken (info);
 						break;
 					}
+#ifdef __LIBERNT__
+					if (bp < buf + sizeof(buf) - 1)
+#endif
 					*bp++ = info->rtfMajor;
 					RTFGetToken (info);
 				}
