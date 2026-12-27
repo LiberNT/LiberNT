@@ -83,7 +83,7 @@ void Studio::OptionText(Option option, wchar_t *out, int size) const
         case Option::Name:
             if (tool == Tool::Brush && !m_Transforming)
             {
-                Load(IDS_BRUSH_FLAT + m_Settings.Preset, out, size);
+                Load(BrushName(m_Settings.Preset), out, size);
                 break;
             }
             Load(m_Transforming ? IDS_TRANSFORM : ToolName(tool), out, size);
@@ -151,6 +151,8 @@ void Studio::OptionText(Option option, wchar_t *out, int size) const
             }
             else if (m_Polygon)
                 Load(IDS_POLYGON_HINT, out, size);
+            else if (Doc() && Doc()->QuickMask())
+                Load(IDS_QUICK_HINT, out, size);
             else if (tool == Tool::Heal && !m_HasClone)
                 Load(IDS_FIND_SOURCE, out, size);
             else if (tool == Tool::Crop && m_HasCrop)
@@ -329,6 +331,11 @@ void Studio::Layout()
             AddControl(Part::Preset, i, MakeBox(x, at, x + S(119), at + S(56)));
         }
         y += 123;
+        if (m_Tip)
+        {
+            AddControl(Part::Preset, BrushCount - 1, MakeBox(panel, S(y - 3), panel + S(242), S(y + 53)));
+            y += 60;
+        }
     }
     if (HasSize(CurrentTool()))
     {
@@ -875,13 +882,35 @@ void Studio::PaintWheel(const Box &box)
     m_Painter.Ring(x, y, 7 * unit, 2 * unit, 0xFFFFFFFF);
 }
 
+void Studio::PaintTip(const Box &box)
+{
+    float zoom = Min(1.0f, Min((float)box.Width() / m_Tip->Width, (float)box.Height() / m_Tip->Height));
+    Mask *mask = ResizedMask(m_Tip, Max(1, Round(m_Tip->Width * zoom)), Max(1, Round(m_Tip->Height * zoom)),
+                             Sampling::Smooth);
+    const Surface &target = m_Painter.Target();
+    Box area, clip;
+
+    if (!mask)
+        return;
+    area = Offset(mask->Bounds(), (box.Left + box.Right - mask->Width) / 2, (box.Top + box.Bottom - mask->Height) / 2);
+    clip = Intersect(area, m_Painter.Clip());
+    for (int y = clip.Top; y < clip.Bottom; y++)
+    {
+        Pixel *row = target.Data + (size_t)y * target.Width;
+        for (int x = clip.Left; x < clip.Right; x++)
+            row[x] = Mix(row[x], m_Palette.Ink, mask->Row(y - area.Top)[x - area.Left]);
+    }
+    mask->Release();
+}
+
 void Studio::PaintPreset(const Control &control)
 {
     static const float Curves[4][8] = { { 4, 14, 30, 2, 60, 26, 96, 10 }, { 4, 16, 30, 2, 60, 26, 96, 8 },
                                         { 4, 14, 30, 2, 60, 26, 96, 10 }, { 6, 14, 30, 4, 60, 24, 94, 10 } };
     static const float Widths[] = { 9, 3, 9, 13 };
     static const float Dashes[] = { 3, 2, 7, 1, 2, 3 };
-    const float *c = Curves[control.Index];
+    bool own = control.Index == BrushCount - 1;
+    const float *c = Curves[own ? 0 : control.Index];
     bool chosen = control.Index == m_Settings.Preset;
     plutovg_canvas_t *canvas = m_Painter.Canvas();
     wchar_t text[64];
@@ -891,6 +920,14 @@ void Studio::PaintPreset(const Control &control)
     if (Hot(Part::Preset, control.Index))
         m_Painter.Round(box, (float)S(6), Down(Part::Preset, control.Index) ? PressTint : HoverTint);
     m_Painter.Frame(box, (float)S(6), (float)Max(1, S(chosen ? 2 : 1)), chosen ? m_Palette.Accent : m_Palette.Track);
+    Load(BrushName(control.Index), text, 64);
+    if (own)
+    {
+        PaintTip(MakeBox(box.Left + S(10), box.Top + S(8), box.Left + S(110), box.Bottom - S(8)));
+        m_Painter.Text(text, MakeBox(box.Left + S(123), box.Top, box.Right, box.Bottom), Font(12), Align::Center,
+                       m_Palette.Ink);
+        return;
+    }
     plutovg_canvas_save(canvas);
     plutovg_canvas_translate(canvas, box.Left + (box.Width() - 100 * m_Scale) / 2, box.Top + 7 * m_Scale);
     plutovg_canvas_scale(canvas, m_Scale, m_Scale);
@@ -902,7 +939,6 @@ void Studio::PaintPreset(const Control &control)
     m_Painter.FinishPath(control.Index == 3 ? (m_Palette.Ink & 0x00FFFFFF) | 0x66000000 : m_Palette.Ink,
                          Widths[control.Index]);
     plutovg_canvas_restore(canvas);
-    Load(IDS_BRUSH_FLAT + control.Index, text, 64);
     m_Painter.Text(text, MakeBox(box.Left, box.Top + S(33), box.Right, box.Top + S(49)), Font(12), Align::Center,
                    m_Palette.Ink);
 }
@@ -1068,7 +1104,7 @@ void Studio::PaintPanel()
                                          top + S(62.9f + i * 24.2f)), Font(13), Align::Left, m_Palette.Muted);
         }
     }
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < BrushCount; i++)
     {
         const Control *preset = Find(Part::Preset, i);
         if (preset)

@@ -68,7 +68,7 @@ static Point Straight(Point from, Point to)
 
 bool Studio::CanEditLayer()
 {
-    if (Doc()->ActiveLayer().Visible && Doc()->CanEdit())
+    if (Doc()->QuickMask() || (Doc()->ActiveLayer().Visible && Doc()->CanEdit()))
         return true;
     Say(Doc()->CanEdit() ? IDS_LAYER_HIDDEN : IDS_ADJUST_ONLY);
     return false;
@@ -205,7 +205,7 @@ int Studio::GuideAt(float x, float y, int *axis) const
 
 void Studio::ToolDown(float x, float y, int modifiers, float pressure)
 {
-    static const Tip Tips[] = { Tip::Flat, Tip::Ink, Tip::Chalk, Tip::Air };
+    static const Tip Tips[] = { Tip::Flat, Tip::Ink, Tip::Chalk, Tip::Air, Tip::Print };
     Tool tool = CurrentTool();
     Tab *tab = m_Tabs[m_Current];
     Point at = ToDocument(x, y);
@@ -266,6 +266,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         style.ShiftX = m_CloneX;
         style.ShiftY = m_CloneY;
         style.Mirror = m_Settings.Mirror;
+        style.Print = m_Tip;
         style.FindSource = tool == Tool::Heal && !m_HasClone;
         m_SnapStroke = tab->HasRuler &&
                        hypotf(snapped.X - at.X, snapped.Y - at.Y) * tab->Look.Zoom < S(24) + RingRadius();

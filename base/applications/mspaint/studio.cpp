@@ -52,6 +52,11 @@ static int ToolMenu(int slot)
     }
 }
 
+int BrushName(int preset)
+{
+    return preset < BrushCount - 1 ? IDS_BRUSH_FLAT + preset : IDS_BRUSH_OWN;
+}
+
 int ToolName(Tool tool)
 {
     return tool == Tool::Heal ? IDS_TOOL_HEAL : (int)tool < ToolSlots ? IDS_TOOL_MOVE + (int)tool : IDS_TOOL_ELLIPSE + (int)tool - ToolSlots;
@@ -78,7 +83,7 @@ int Studio::ToolStep() const
 {
     Tool tool = CurrentTool();
 
-    return tool == Tool::Brush ? IDS_BRUSH_FLAT + m_Settings.Preset : ToolName(tool);
+    return tool == Tool::Brush ? BrushName(m_Settings.Preset) : ToolName(tool);
 }
 
 void Studio::StepText(int id, wchar_t *out, int size) const
@@ -102,24 +107,24 @@ void DefaultSettings(Settings *settings)
     static const wchar_t Name[] = L"Segoe UI";
 
     memset(settings, 0, sizeof(*settings));
-    for (int i = 0; i < 4 + (int)Tool::Count; i++)
+    for (int i = 0; i < BrushCount + (int)Tool::Count; i++)
     {
         settings->Size[i] = i < 4 ? Sizes[i] : 40;
         settings->Opacity[i] = i < 4 ? Opacities[i] : 100;
     }
-    settings->Size[4 + (int)Tool::Pencil] = 2;
-    settings->Size[4 + (int)Tool::Nib] = 14;
-    settings->Size[4 + (int)Tool::Shapes] = 4;
-    settings->Opacity[4 + (int)Tool::Blur] = 60;
+    settings->Size[BrushCount + (int)Tool::Pencil] = 2;
+    settings->Size[BrushCount + (int)Tool::Nib] = 14;
+    settings->Size[BrushCount + (int)Tool::Shapes] = 4;
+    settings->Opacity[BrushCount + (int)Tool::Blur] = 60;
     settings->CurrentTool = (int)Tool::Brush;
     settings->CurrentShape = (int)Shape::Rectangle;
     settings->Tolerance = 32;
     settings->Hardness = 100;
     settings->PixelGrid = true;
     settings->Snap = true;
-    settings->Opacity[4 + (int)Tool::Sharpen] = settings->Opacity[4 + (int)Tool::Dodge] = 50;
-    settings->Opacity[4 + (int)Tool::Burn] = settings->Opacity[4 + (int)Tool::Sponge] = 50;
-    settings->Opacity[4 + (int)Tool::Smudge] = 60;
+    settings->Opacity[BrushCount + (int)Tool::Sharpen] = settings->Opacity[BrushCount + (int)Tool::Dodge] = 50;
+    settings->Opacity[BrushCount + (int)Tool::Burn] = settings->Opacity[BrushCount + (int)Tool::Sponge] = 50;
+    settings->Opacity[BrushCount + (int)Tool::Smudge] = 60;
     for (int i = 0; i < ToolSlots; i++)
         settings->Shown[i] = i;
     settings->Pressure = true;
@@ -133,14 +138,14 @@ void DefaultSettings(Settings *settings)
 
 bool ValidSettings(const Settings *s)
 {
-    bool good = s->Preset >= 0 && s->Preset < 4 && s->CurrentTool >= 0 && s->CurrentTool < (int)Tool::Count &&
+    bool good = s->Preset >= 0 && s->Preset < BrushCount && s->CurrentTool >= 0 && s->CurrentTool < (int)Tool::Count &&
                 s->CurrentShape >= 0 && s->CurrentShape < (int)Shape::Count && s->CurrentShapeMode >= 0 &&
                 s->CurrentShapeMode < (int)ShapeMode::Count && s->Tolerance >= 0 && s->Tolerance <= 255 &&
                 s->Hardness >= 0 && s->Hardness <= 100 && s->Smoothing >= 0 && s->Smoothing <= 100 &&
                 s->CurrentGradient >= 0 && s->CurrentGradient < (int)Gradient::Count && s->Mirror >= 0 && s->Mirror <= 3 && s->FontSize >= 4 &&
                 s->FontSize <= 1000 && s->FontWeight >= 0 && s->FontWeight <= 1000;
 
-    for (int i = 0; i < 4 + (int)Tool::Count; i++)
+    for (int i = 0; i < BrushCount + (int)Tool::Count; i++)
         good = good && s->Size[i] >= 1 && s->Size[i] <= 500 && s->Opacity[i] >= 1 && s->Opacity[i] <= 100;
     for (int i = 0; i < ToolSlots; i++)
         good = good && s->Shown[i] >= 0 && s->Shown[i] < (int)Tool::Count && (int)GroupOf((Tool)s->Shown[i]) == i;
@@ -150,7 +155,7 @@ bool ValidSettings(const Settings *s)
 Studio::Studio(Device *device) :
     m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
     m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_ShowSteps(false),
-    m_StepSeen(-1), m_GuideAxis(0), m_GuideStart(0), m_Pattern(NULL), m_Focus(-1), m_Notice(0),
+    m_StepSeen(-1), m_GuideAxis(0), m_GuideStart(0), m_Pattern(NULL), m_Tip(NULL), m_Focus(-1), m_Notice(0),
     m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
     m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
@@ -184,11 +189,12 @@ Studio::~Studio()
     Drop(m_WheelImage);
     Drop(m_TryMask);
     Drop(m_Pattern);
+    Drop(m_Tip);
 }
 
 int Studio::SlotOf(Tool tool) const
 {
-    return tool == Tool::Brush ? m_Settings.Preset : 4 + (int)tool;
+    return tool == Tool::Brush ? m_Settings.Preset : BrushCount + (int)tool;
 }
 
 int Studio::Slot() const
@@ -1127,6 +1133,8 @@ bool Studio::Key(int code, int modifiers)
         return Command(CMD_SWAP);
     if (code == 'D')
         return Command(CMD_DEFAULT_COLORS);
+    if (code == 'Q')
+        return Command(CMD_QUICK_MASK);
     if (code >= '0' && code <= '9' && !(modifiers & ModShift) && !m_Transforming)
         return Command(CMD_OPACITY_FIRST + (code == '0' ? 9 : code - '1'));
     for (int i = 0; ToolKeys[i]; i++)
@@ -1371,7 +1379,12 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
             *enabled = doc && m_Tabs[m_Current]->GuideCount[id - CMD_GUIDE_FIRST] < MaxGuides;
             break;
         case CMD_GUIDE_SELECTION: *enabled = doc && doc->Selection(); break;
-        case CMD_PATTERN_SET: *enabled = doc != NULL; break;
+        case CMD_PATTERN_SET:
+        case CMD_TIP_SET: *enabled = doc != NULL; break;
+        case CMD_QUICK_MASK:
+            *enabled = doc != NULL;
+            *checked = doc && doc->QuickMask();
+            break;
         case CMD_PATTERN_FILL: *enabled = doc && m_Pattern; break;
         case CMD_GUIDE_CLEAR:
             *enabled = doc && (m_Tabs[m_Current]->GuideCount[0] || m_Tabs[m_Current]->GuideCount[1]);
@@ -1583,6 +1596,27 @@ bool Studio::Command(int id)
             }
             break;
         }
+        case CMD_TIP_SET:
+        {
+            Image *image = doc->CopySelection(true);
+            Mask *tip = NULL;
+            done = image && MakeTip(image, &tip);
+            Drop(image);
+            if (tip)
+            {
+                Drop(m_Tip);
+                m_Tip = tip;
+                m_Settings.Size[BrushCount - 1] = (float)Max(tip->Width, tip->Height);
+                SetPreset(BrushCount - 1);
+            }
+            else if (done)
+            {
+                Say(IDS_TIP_EMPTY);
+                return true;
+            }
+            break;
+        }
+        case CMD_QUICK_MASK: done = doc->UseQuickMask(!doc->QuickMask()); break;
         case CMD_PATTERN_FILL: done = !m_Pattern || !CanEditLayer() || doc->FillPattern(m_Pattern); break;
         case CMD_AUTO_TONE: done = !CanEditLayer() || doc->StretchLevels(true); break;
         case CMD_AUTO_CONTRAST: done = !CanEditLayer() || doc->StretchLevels(false); break;

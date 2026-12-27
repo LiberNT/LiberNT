@@ -43,7 +43,7 @@ static uint32_t
 Print(const Document *Doc)
 {
     uint32_t Result = 2166136261u;
-    int Size[4] = { Doc->Width(), Doc->Height(), Doc->LayerCount(), Doc->Selection() != NULL };
+    int Size[4] = { Doc->Width(), Doc->Height(), Doc->LayerCount(), Doc->Selection() ? 1 : Doc->QuickMask() ? 2 : 0 };
 
     Result = Sum(Result, Size, sizeof(Size));
     for (int i = 0; i < Doc->LayerCount(); i++)
@@ -60,6 +60,8 @@ Print(const Document *Doc)
     }
     if (Doc->Selection())
         Result = Sum(Result, Doc->Selection()->Data, Doc->Selection()->Bytes());
+    if (Doc->QuickMask())
+        Result = Sum(Result, Doc->QuickMask()->Data, Doc->QuickMask()->Bytes());
     return Sum(Result, Doc->Flat()->Data, Doc->Flat()->Bytes());
 }
 
@@ -311,6 +313,63 @@ TestSelections()
     ok_hex(Doc->LayerAt(0).Pixels->Row(9)[9], 0);
     ok_hex(Doc->LayerAt(1).Pixels->Row(9)[9], 0xFFFF0000);
     ok_hex(Doc->LayerAt(1).Pixels->Row(3)[3], 0);
+    delete Doc;
+}
+
+static void
+TestQuickMask()
+{
+    Document *Doc = Document::Create(40, 30, L"Background", true);
+    uint32_t Plain = Print(Doc), Chosen, Painted;
+    Mask *Half = Block(Doc, MakeBox(0, 0, 20, 30));
+
+    ok(Doc->UseQuickMask(true) && Doc->QuickMask() && !Doc->Selection(), "The quick mask does not start\n");
+    ok(!Doc->UseQuickMask(true), "The quick mask starts twice\n");
+    ok_int(Doc->QuickMask()->Row(5)[5], 255);
+    ok(Doc->UseQuickMask(false) && !Doc->Selection() && !Doc->QuickMask(), "An untouched mask selects something\n");
+    ok(!Doc->CanReselect(), "The quick mask can be selected again\n");
+    while (Doc->Undo())
+        ;
+    ok(Print(Doc) == Plain, "The picture changed\n");
+
+    Doc->LockLayer(0, true);
+    Doc->ShowLayer(0, false);
+    Doc->UseQuickMask(true);
+    ok(Doc->CanEdit() && Doc->Fill(0xFF000000, Half), "The mask is not painted\n");
+    ok_int(Doc->QuickMask()->Row(5)[19], 0);
+    ok_int(Doc->QuickMask()->Row(5)[20], 255);
+    ok_hex(Doc->LayerAt(0).Pixels->Row(5)[5], 0xFFFFFFFF);
+    ok(Doc->Fill(0xFF808080, Half), "The mask is not painted again\n");
+    ok_int(Doc->QuickMask()->Row(5)[5], 128);
+    Painted = Print(Doc);
+    ok(Doc->InvertSelection() && Doc->QuickMask()->Row(5)[20] == 0, "The mask is not inverted\n");
+    ok(Doc->Undo() && Print(Doc) == Painted, "The inverted mask stays\n");
+    ok(Doc->UseQuickMask(false) && Doc->Selection() && !Doc->QuickMask(), "Nothing is selected\n");
+    ok_int(Doc->Selection()->Row(5)[5], 128);
+    ok_int(Doc->Selection()->Row(5)[20], 255);
+    Chosen = Print(Doc);
+    ok(Doc->Undo() && Print(Doc) == Painted, "The mask does not come back\n");
+    ok(Doc->Undo() && Doc->QuickMask()->Row(5)[5] == 0, "The first color does not come back\n");
+    ok(Doc->Undo() && Doc->QuickMask()->Row(5)[5] == 255, "The clean mask does not come back\n");
+    ok(Doc->Undo() && !Doc->QuickMask() && !Doc->Selection(), "The quick mask stays\n");
+    while (Doc->Redo())
+        ;
+    ok(Print(Doc) == Chosen, "The selection does not come back\n");
+
+    Doc->UseQuickMask(true);
+    ok(Doc->BeginEdit() && Doc->CommitMove(Block(Doc, MakeBox(0, 0, 3, 3))), "The move fails\n");
+    ok(Doc->BeginEdit() != NULL, "The mask is not moved\n");
+    Doc->Work()->Row(1)[1] = 0xFFFFFFFF;
+    Doc->Edited(MakeBox(1, 1, 2, 2), true);
+    ok(Doc->CommitMove(Block(Doc, MakeBox(0, 0, 3, 3))), "The move fails\n");
+    ok(Doc->QuickMask() && Doc->QuickMask()->Row(1)[1] == 255 && Doc->QuickMask()->Row(2)[2] == 128,
+       "The move replaces the mask\n");
+    ok(Doc->ResizeCanvas(MakeBox(0, 0, 50, 30)) && Doc->QuickMask() && Doc->QuickMask()->Width == 50,
+       "The mask keeps its size\n");
+    ok(Doc->Fill(0xFF000000, NULL) && Doc->QuickMask(), "The mask is lost\n");
+    ok(Doc->ResizeCanvas(MakeBox(0, 0, 40, 30)) && Doc->QuickMask(), "The empty mask is lost\n");
+    ok(Doc->UseQuickMask(false) && !Doc->Selection(), "An empty selection is left\n");
+    Drop(Half);
     delete Doc;
 }
 
@@ -743,6 +802,19 @@ Change(Document *Doc, int Which)
             Drop(Pattern);
             return Done;
         }
+        case 38: return Doc->UseQuickMask(true);
+        case 39:
+        {
+            Mask *Shape = Block(Doc, MakeBox(0, 0, 40, 20));
+            bool Done;
+            Style.Shape = Tip::Print;
+            Style.Print = Shape;
+            Done = Shape && Line.Begin(Doc, Style, StrokeKind::Paint, 10, 10, 1);
+            if (Done)
+                Line.End();
+            Drop(Shape);
+            return Done && !Line.Failed();
+        }
         default:
             if (!Line.Begin(Doc, Style, Which == 25 ? StrokeKind::Paint : Which == 26 ? StrokeKind::Smudge :
                             StrokeKind::Heal, 10, 10, 1))
@@ -758,7 +830,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 76; Turn++)
+    for (int Turn = 0; Turn < 80; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;
@@ -842,6 +914,7 @@ START_TEST(editing)
     TestApply();
     TestShapes();
     TestSelections();
+    TestQuickMask();
     TestHistorySize();
     TestStyles();
     TestSetsInFiles();

@@ -277,6 +277,64 @@ TestMirror()
     }
 }
 
+static void
+TestOwnTip()
+{
+    Image *Picture = Image::Create(12, 9);
+    Document *Doc = Document::Create(60, 40, L"Background", false);
+    BrushStyle Style = { Tip::Print, 6, 255, false, 0xFF0000FF, 100, 0, 0, 0, 0, false, NULL };
+    Stroke Line;
+    Mask *Shape;
+
+    ok(MakeTip(Picture, &Shape) && !Shape, "An empty picture makes a tip\n");
+    for (size_t i = 0; i < 12 * 9; i++)
+        Picture->Data[i] = 0xFFFFFFFF;
+    ok(MakeTip(Picture, &Shape) && !Shape, "A white picture makes a tip\n");
+    for (int i = 0; i < 6; i++)
+        Picture->Row(2)[3 + i] = Picture->Row(5)[3] = 0xFF000000;
+    Picture->Row(3)[3] = 0xFF808080;
+    ok(MakeTip(Picture, &Shape) && Shape, "There is no tip\n");
+    if (!Shape)
+        return;
+    ok(Shape->Width == 6 && Shape->Height == 4, "The tip is %d x %d\n", Shape->Width, Shape->Height);
+    ok_int(Shape->Row(0)[5], 255);
+    ok_int(Shape->Row(1)[0], 127);
+    ok_int(Shape->Row(1)[1], 0);
+    Style.Print = Shape;
+    ok(Line.Begin(Doc, Style, StrokeKind::Paint, 20, 20, 1), "The tip does not start\n");
+    Line.End();
+    for (int y = 0; y < 40; y++)
+    {
+        for (int x = 0; x < 60; x++)
+        {
+            bool Inside = x >= 17 && x < 23 && y >= 18 && y < 22;
+            unsigned Expected = Inside ? Shape->Row(y - 18)[x - 17] : 0;
+            ok(AlphaOf(Flat(Doc, x, y)) == Expected, "%d,%d is 0x%08x\n", x, y, Flat(Doc, x, y));
+        }
+    }
+    Doc->Undo();
+    Style.Mirror = MirrorSides;
+    Style.Size = 12;
+    ok(Line.Begin(Doc, Style, StrokeKind::Paint, 10, 20, 1), "The larger tip does not start\n");
+    Line.End();
+    ok_hex(Flat(Doc, 4, 16), 0xFF0000FF);
+    ok_hex(Flat(Doc, 15, 16), 0xFF0000FF);
+    ok_hex(Flat(Doc, 16, 16), 0);
+    ok_hex(Flat(Doc, 15, 22), 0);
+    ok_hex(Flat(Doc, 55, 16), 0xFF0000FF);
+    ok_hex(Flat(Doc, 55, 22), Flat(Doc, 4, 22));
+    ok_hex(Flat(Doc, 43, 16), 0);
+    Shape->Release();
+    Picture->Release();
+    Picture = Image::Create(1400, 70);
+    for (size_t i = 0; i < 1400 * 70; i++)
+        Picture->Data[i] = 0xFF000000;
+    ok(MakeTip(Picture, &Shape) && Shape && Shape->Width == 500 && Shape->Height == 25, "The large tip is wrong\n");
+    Drop(Shape);
+    Picture->Release();
+    delete Doc;
+}
+
 static int
 Shade(int x, int y)
 {
@@ -358,6 +416,7 @@ START_TEST(engine)
     TestHistory();
     TestStrokes();
     TestMirror();
+    TestOwnTip();
     TestHeal();
     TestFlood();
     TestLayerFile();

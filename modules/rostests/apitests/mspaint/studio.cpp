@@ -95,7 +95,7 @@ TestControls(Studio &Window)
     Window.Key('E', 0);
     ok_int((int)Window.CurrentTool(), (int)Tool::Eraser);
     Click(Window, Part::OpacitySlider, 0);
-    ok_int(Window.Options().Opacity[4 + (int)Tool::Eraser], 50);
+    ok_int(Window.Options().Opacity[BrushCount + (int)Tool::Eraser], 50);
     Click(Window, Part::AddLayer, 0);
     ok_int(Window.Doc()->LayerCount(), 2);
     ok_wstr(Window.Doc()->ActiveLayer().Name, L"Layer 2");
@@ -263,7 +263,7 @@ TestMoreTools(Studio &Window)
     ok_hex(At(Window, 202, 200), 0xFFFFFFFF);
 
     Window.Command(CMD_TOOL_FIRST + (int)Tool::Heal);
-    Window.Options().Size[4 + (int)Tool::Heal] = 80;
+    Window.Options().Size[BrushCount + (int)Tool::Heal] = 80;
     Drag(Window, 40, 40, 42, 40, 0);
     ok_hex(At(Window, 40, 40), 0xFFFFFFFF);
     ok_hex(At(Window, 58, 58), 0xFFFFFFFF);
@@ -448,6 +448,84 @@ TestPattern(Studio &Window)
     }
     ok_hex(At(Window, 102, 99), 0xFFFFFFFF);
     ok_hex(At(Window, 102, 140), 0xFFFFFFFF);
+    while (Doc->Position() > Start)
+        Window.Command(CMD_UNDO);
+}
+
+static void
+TestOwnTip(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    int Start = Doc->Position();
+    float Size = Window.Options().Size[0];
+
+    Window.Command(CMD_DEFAULT_COLORS);
+    Window.Command(CMD_SELECT_NONE);
+    Window.Command(CMD_FILL_SECOND);
+    Window.SetPreset(1);
+    ok(!Window.Find(Part::Preset, BrushCount - 1), "There is an own tip already\n");
+    Window.Command(CMD_TIP_SET);
+    ok(!Window.Find(Part::Preset, BrushCount - 1), "A white picture makes a tip\n");
+    ok_int(Window.Options().Preset, 1);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 20, 20, 24, 30, 0);
+    Window.Command(CMD_FILL);
+    Drag(Window, 30, 40, 10, 10, 0);
+    Window.Command(CMD_TIP_SET);
+    ok(Window.Find(Part::Preset, BrushCount - 1) != NULL, "There is no own tip\n");
+    ok_int(Window.Options().Preset, BrushCount - 1);
+    ok_int((int)Window.Options().Size[BrushCount - 1], 10);
+    ok(Window.Options().Size[0] == Size, "Another brush changes its size\n");
+    Window.Command(CMD_SELECT_NONE);
+    Window.Options().Opacity[BrushCount - 1] = 100;
+    Window.Options().Pressure = false;
+    Drag(Window, 100, 100, 100, 100, 0);
+    for (int y = 92; y < 108; y++)
+    {
+        for (int x = 92; x < 108; x++)
+        {
+            Pixel Expected = x >= 98 && x < 102 && y >= 95 && y < 105 ? 0xFF000000 : 0xFFFFFFFF;
+            ok(At(Window, x, y) == Expected, "%d,%d is 0x%08x\n", x, y, At(Window, x, y));
+        }
+    }
+    Window.Options().Pressure = true;
+    Click(Window, Part::Preset, 0);
+    ok_int(Window.Options().Preset, 0);
+    while (Doc->Position() > Start)
+        Window.Command(CMD_UNDO);
+}
+
+static void
+TestQuickMask(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    int Start = Doc->Position();
+    bool Enabled, Checked;
+    Pixel Before;
+
+    Window.Command(CMD_DEFAULT_COLORS);
+    Window.Command(CMD_SELECT_NONE);
+    Before = At(Window, 60, 60);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 50, 50, 100, 100, 0);
+    ok(Window.Key('Q', 0), "Q does nothing\n");
+    ok(Window.Query(CMD_QUICK_MASK, &Enabled, &Checked) && Enabled && Checked, "The quick mask is not shown as on\n");
+    ok(Window.Query(CMD_SELECT_NONE, &Enabled, &Checked) && !Enabled, "There is a selection inside the quick mask\n");
+    ok_int(Doc->QuickMask()->Row(60)[60], 255);
+    ok_int(Doc->QuickMask()->Row(40)[60], 0);
+    Window.SetTool(Tool::Pencil);
+    Drag(Window, 60, 60, 80, 60, 0);
+    ok(Doc->QuickMask()->Row(60)[70] < 128, "The pencil does not reach the mask\n");
+    ok_hex(At(Window, 60, 60), Before);
+    Window.Command(CMD_FILL_SECOND);
+    ok(Window.Key('Q', 0), "Q does nothing the second time\n");
+    ok(!Doc->QuickMask() && !Doc->Selection(), "A white mask selects a part\n");
+    ok(Window.Query(CMD_QUICK_MASK, &Enabled, &Checked) && !Checked, "The quick mask is still on\n");
+    Window.Command(CMD_UNDO);
+    Window.Command(CMD_UNDO);
+    Window.Command(CMD_QUICK_MASK);
+    ok(Doc->Selection() && Doc->Selection()->Row(60)[70] < 128 && Doc->Selection()->Row(90)[90] == 255,
+       "The painted mask is not the selection\n");
     while (Doc->Position() > Start)
         Window.Command(CMD_UNDO);
 }
@@ -698,7 +776,7 @@ TestToolPanel(Studio &Window)
         { Tool::Shapes, true, false, true, true, 263 }, { Tool::Eraser, false, false, true, true, 124 },
         { Tool::Heal, false, false, true, true, 124 },
         { Tool::Clone, false, false, true, true, 124 }, { Tool::Blur, false, false, true, true, 124 },
-        { Tool::Sponge, false, false, true, true, 124 }, { Tool::Brush, true, true, true, true, 386 },
+        { Tool::Sponge, false, false, true, true, 124 }, { Tool::Brush, true, true, true, true, 446 },
     };
 
     for (int i = 0; i < (int)_countof(Panels); i++)
@@ -726,7 +804,7 @@ TestFocus(Studio &Window)
     int Count = Window.Doc()->LayerCount();
 
     Window.SetTool(Tool::Brush);
-    for (int i = 0; i < 11; i++)
+    for (int i = 0; i < 12; i++)
         Window.Key(KeyTab, 0);
     Window.SetTool(Tool::Move);
     Window.Key(KeyReturn, 0);
@@ -754,6 +832,8 @@ START_TEST(studio)
     TestSteps(Window);
     TestGuides(Window);
     TestPattern(Window);
+    TestOwnTip(Window);
+    TestQuickMask(Window);
     TestTransform(Window);
     TestEffects(Window);
     TestToolPanel(Window);

@@ -1116,6 +1116,8 @@ void Shell::LoadSettings()
             saved.Shown[(int)GroupOf((Tool)saved.CurrentTool)] = saved.CurrentTool;
             if (saved.CurrentTool == (int)Tool::Crop || saved.CurrentTool == (int)Tool::Ruler)
                 saved.CurrentTool = (int)Tool::Brush;
+            if (saved.Preset == BrushCount - 1)
+                saved.Preset = 0;
             m_Studio->Options() = saved;
             m_Studio->SetColor(1, saved.Colors[1]);
             m_Studio->SetColor(0, saved.Colors[0]);

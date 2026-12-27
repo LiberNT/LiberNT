@@ -201,6 +201,7 @@ void Studio::PaintArt(const Box &clip)
     const Tab *tab = m_Tabs[m_Current];
     const Surface &target = m_Painter.Target();
     const Image *image = tab->Doc->Flat();
+    const Mask *quick = tab->Doc->QuickMask();
     Box box = Intersect(ScreenBox(tab->Doc->Bounds(), 1), clip);
     float zoom = tab->Look.Zoom, level = 1;
     float c = cosf(tab->Look.Angle * DegreesToRadians), s = sinf(tab->Look.Angle * DegreesToRadians);
@@ -241,6 +242,8 @@ void Studio::PaintArt(const Box &clip)
                 bool dark = ((x / square) ^ (y / square)) & 1;
                 p = Over(p, dark ? 0xFFC8C8C8 : 0xFFE4E4E4);
             }
+            if (quick)
+                p = Mix(p | 0xFF000000, 0xFFFF0000, (255 - quick->Row((int)v)[(int)u]) / 2);
             row[x] = p | 0xFF000000;
         }
     }

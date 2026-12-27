@@ -161,10 +161,12 @@ enum KeyCode
     KeyDelete = 0x2E
 };
 
+const int BrushCount = 5;
+
 struct Settings
 {
-    float Size[4 + (int)Tool::Count];
-    int Opacity[4 + (int)Tool::Count];
+    float Size[BrushCount + (int)Tool::Count];
+    int Opacity[BrushCount + (int)Tool::Count];
     int Preset;
     int CurrentTool;
     int CurrentShape;
@@ -225,6 +227,7 @@ bool ValidSettings(const Settings *settings);
 Tool GroupOf(Tool tool);
 Box BoxFrom(Point a, Point b);
 int ToolName(Tool tool);
+int BrushName(int preset);
 int BlendName(Blend mode);
 int EffectName(Effect kind);
 void Format(wchar_t *out, int size, const wchar_t *format, const wchar_t *text, int first, int second);
@@ -349,6 +352,7 @@ private:
     void PaintCanvas();
     void PaintPanel();
     void PaintWheel(const Box &box);
+    void PaintTip(const Box &box);
     void PaintPreset(const Control &control);
     void PaintSlider(const Box &box, int label, const wchar_t *value, float part);
     void PaintLayer(const Control &control);
@@ -446,6 +450,7 @@ private:
     int m_StepSeen;
     int m_GuideAxis, m_GuideStart;
     Image *m_Pattern;
+    Mask *m_Tip;
     Box m_PullBox;
     Control m_Hot, m_Press;
     int m_Focus;

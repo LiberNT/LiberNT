@@ -66,6 +66,7 @@ struct State
     int Count, Active;
     Layer Layers[MaxLayers];
     Mask *Selection;
+    bool Quick;
 };
 
 enum class Combine
@@ -79,6 +80,8 @@ enum class Combine
 Pixel BlendPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity);
 Pixel ClipPixel(Pixel top, Pixel bottom, Blend mode, unsigned opacity);
 void BlendRow(Pixel *bottom, const Pixel *top, int count, Blend mode, unsigned opacity);
+
+Mask *ResizedMask(const Mask *mask, int width, int height, Sampling how);
 
 class Document
 {
@@ -95,7 +98,8 @@ public:
     int ActiveIndex() const { return m_State->Active; }
     const Layer &LayerAt(int i) const { return m_State->Layers[i]; }
     const Layer &ActiveLayer() const { return m_State->Layers[m_State->Active]; }
-    const Mask *Selection() const { return m_State->Selection; }
+    const Mask *Selection() const { return m_State->Quick ? NULL : m_State->Selection; }
+    const Mask *QuickMask() const { return m_State->Quick ? m_State->Selection : NULL; }
     const Image *Flat() const { return m_Flat; }
     bool Modified() const { return m_Position != m_SavedAt; }
     void MarkSaved() { m_SavedAt = m_Position; }
@@ -130,7 +134,7 @@ public:
     bool UseCover(bool use);
     bool InvertCover();
     void TargetCover(bool cover) { m_CoverTarget = cover && ActiveLayer().Cover && !m_Before; }
-    bool OnCover() const { return ActiveLayer().Cover && (m_CoverTarget || ActiveLayer().Adjust.Kind != Effect::None); }
+    bool OnCover() const { return !m_State->Quick && ActiveLayer().Cover && (m_CoverTarget || ActiveLayer().Adjust.Kind != Effect::None); }
 
     bool Select(Mask *mask, Combine how);
     bool SelectAll();
@@ -138,12 +142,13 @@ public:
     bool Reselect();
     bool CanReselect() const { return m_LastSelection && !Selection(); }
     bool InvertSelection();
+    bool UseQuickMask(bool use);
 
-    bool CanEdit() const { return ActiveLayer().Adjust.Kind == Effect::None || ActiveLayer().Cover; }
+    bool CanEdit() const { return m_State->Quick || ActiveLayer().Adjust.Kind == Effect::None || ActiveLayer().Cover; }
     Image *BeginEdit();
     const Image *Before() const { return m_Before; }
     Image *Work() { return m_Work; }
-    bool Locked() const { return ActiveLayer().Locked && !OnCover(); }
+    bool Locked() const { return ActiveLayer().Locked && !Target(); }
     bool Editing() const { return m_Before != NULL; }
     void Edited(const Box &area, bool moved = false);
     void ResetEdit();
@@ -210,6 +215,7 @@ private:
     bool Travel(bool back);
     bool Commit(bool move, Mask *selection);
     static void PasteBits(const Step &step, const Pixel *bits);
+    Mask *Target() const { return m_State->Quick ? m_State->Selection : OnCover() ? ActiveLayer().Cover : NULL; }
     void PutCover(const Box &area);
     void ComposeRow(int y, int left, int width, Pixel *out);
     bool ApplyAdjust(const Tuning &tuning);

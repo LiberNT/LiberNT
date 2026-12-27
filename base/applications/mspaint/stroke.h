@@ -20,7 +20,8 @@ enum class Tip
     Air,
     Pencil,
     Nib,
-    Round
+    Round,
+    Print
 };
 
 enum class StrokeKind
@@ -36,6 +37,8 @@ enum class StrokeKind
     Sponge,
     Heal
 };
+
+const int MaxTip = 500;
 
 enum MirrorAxis
 {
@@ -55,7 +58,10 @@ struct BrushStyle
     int ShiftX, ShiftY;
     int Mirror;
     bool FindSource;
+    const Mask *Print;
 };
+
+bool MakeTip(const Image *image, Mask **tip);
 
 class Stroke
 {
@@ -88,6 +94,7 @@ private:
     void Drag(const Box &area, const Sample &at, float radius);
     Pixel Change(const Image *before, Pixel old, int x, int y, unsigned amount) const;
     Box Follow(float x, float y, float pressure);
+    float PrintAt(float dx, float dy, float radius) const;
     float Cover(float dx, float dy, float radius, float force, int px, int py) const;
 
     Document *m_Document;
@@ -95,6 +102,7 @@ private:
     StrokeKind m_Kind;
     Image *m_Pixels;
     Coverage *m_Mask;
+    Mask *m_Print;
     Sample m_Last, m_Middle, m_Hand;
     Box m_Touched;
     float *m_Carried;

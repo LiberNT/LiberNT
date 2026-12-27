@@ -16,8 +16,34 @@ static float Grain(int x, int y)
     return fine * 0.45f + coarse * 0.55f;
 }
 
+bool MakeTip(const Image *image, Mask **tip)
+{
+    Mask *mask = Mask::Create(image->Width, image->Height), *cut = NULL;
+    Box box;
+    int side;
+
+    *tip = NULL;
+    if (!mask)
+        return false;
+    for (size_t i = 0; i < mask->Bytes(); i++)
+        mask->Data[i] = (uint8_t)(255 - LumaOf(Over(image->Data[i], 0xFFFFFFFF)));
+    box = MaskBounds(mask);
+    side = Max(box.Width(), box.Height());
+    if (!box.Empty())
+        cut = CroppedMask(mask, box);
+    mask->Release();
+    if (cut && side > MaxTip)
+    {
+        mask = ResizedMask(cut, Max(1, cut->Width * MaxTip / side), Max(1, cut->Height * MaxTip / side), Sampling::Smooth);
+        cut->Release();
+        cut = mask;
+    }
+    *tip = cut;
+    return cut || box.Empty();
+}
+
 Stroke::Stroke() :
-    m_Document(NULL), m_Kind(StrokeKind::Paint), m_Pixels(NULL), m_Mask(NULL), m_Carried(NULL),
+    m_Document(NULL), m_Kind(StrokeKind::Paint), m_Pixels(NULL), m_Mask(NULL), m_Print(NULL), m_Carried(NULL),
     m_CarrySide(0), m_Left(0), m_Cos(1), m_Sin(0), m_HeadX(0), m_HeadY(0),
     m_Moved(false), m_Failed(false), m_Seed(1)
 {
@@ -47,8 +73,18 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     }
     else if (kind != StrokeKind::Blur)
         m_Mask = Coverage::Create(document->Width(), document->Height());
-    if (!m_Mask && !m_Carried && kind != StrokeKind::Blur)
+    if (style.Shape == Tip::Print)
     {
+        float scale = style.Size / Max(style.Print->Width, style.Print->Height);
+        m_Print = ResizedMask(style.Print, Max(1, Round(style.Print->Width * scale)),
+                              Max(1, Round(style.Print->Height * scale)), Sampling::Smooth);
+    }
+    if ((!m_Mask && !m_Carried && kind != StrokeKind::Blur) || (!m_Print && style.Shape == Tip::Print))
+    {
+        Drop(m_Mask);
+        Drop(m_Print);
+        Free(m_Carried);
+        m_Carried = NULL;
         document->CancelEdit();
         return false;
     }
@@ -73,6 +109,25 @@ bool Stroke::Begin(Document *document, const BrushStyle &style, StrokeKind kind,
     return true;
 }
 
+float Stroke::PrintAt(float dx, float dy, float radius) const
+{
+    float scale = m_Style.Size / (2 * radius), sum = 0;
+    float u = dx * scale + m_Print->Width / 2.0f - 0.5f, v = dy * scale + m_Print->Height / 2.0f - 0.5f;
+
+    if (scale == 1)
+    {
+        u = floorf(u + 0.5f);
+        v = floorf(v + 0.5f);
+    }
+    for (int i = 0; i < 4; i++)
+    {
+        int x = (int)floorf(u) + (i & 1), y = (int)floorf(v) + (i >> 1);
+        if (x >= 0 && y >= 0 && x < m_Print->Width && y < m_Print->Height)
+            sum += m_Print->Row(y)[x] / 255.0f * (1 - fabsf(u - x)) * (1 - fabsf(v - y));
+    }
+    return sum;
+}
+
 float Stroke::Cover(float dx, float dy, float radius, float force, int px, int py) const
 {
     float along = dx * m_Cos + dy * m_Sin, across = dy * m_Cos - dx * m_Sin, distance, cover, at;
@@ -86,6 +141,8 @@ float Stroke::Cover(float dx, float dy, float radius, float force, int px, int p
                 return cover;
             at = Clamp((across / radius + 1) * 31.5f, 0.0f, 62.99f);
             return cover * (m_Bristles[(int)at] * (1 - (at - (int)at)) + m_Bristles[(int)at + 1] * (at - (int)at));
+        case Tip::Print:
+            return PrintAt(dx, dy, radius);
         case Tip::Air:
             distance = (dx * dx + dy * dy) / (radius * radius);
             return distance >= 1 ? 0 : (1 - distance) * (1 - distance);
@@ -492,7 +549,7 @@ float Stroke::Heading(float x, float y, float gap)
 Box Stroke::Curve(const Sample &from, const Sample &control, const Sample &to)
 {
     float length = hypotf(control.X - from.X, control.Y - from.Y) + hypotf(to.X - control.X, to.Y - control.Y);
-    float share = m_Style.Shape == Tip::Air ? 0.12f : m_Kind == StrokeKind::Blur ? 0.2f : 0.05f;
+    float share = m_Style.Shape == Tip::Air ? 0.12f : m_Kind == StrokeKind::Blur ? 0.2f : m_Style.Shape == Tip::Print ? 0.25f : 0.05f;
     float gap = Max(0.5f, m_Style.Size * share), at = m_Left;
     Box dirty = { 0, 0, 0, 0 };
 
@@ -588,6 +645,7 @@ Box Stroke::End()
     m_Failed = !m_Document->CommitEdit();
     m_Document = NULL;
     Drop(m_Mask);
+    Drop(m_Print);
     Free(m_Carried);
     m_Carried = NULL;
     return Unite(dirty, caught);
@@ -599,6 +657,7 @@ void Stroke::Cancel()
         m_Document->CancelEdit();
     m_Document = NULL;
     Drop(m_Mask);
+    Drop(m_Print);
     Free(m_Carried);
     m_Carried = NULL;
 }

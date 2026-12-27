@@ -39,6 +39,7 @@ BEGIN
         MENUITEM "Fill with s&econd color\tCtrl+Shift+Backspace", CMD_FILL_SECOND
         MENUITEM "Fill with patter&n", CMD_PATTERN_FILL
         MENUITEM "Use selection as patte&rn", CMD_PATTERN_SET
+        MENUITEM "Use selection as brush t&ip", CMD_TIP_SET
         MENUITEM "&Outline...", CMD_EFFECT_FIRST + 32
         MENUITEM SEPARATOR
         MENUITEM "Free tr&ansform\tCtrl+T", CMD_TRANSFORM
@@ -224,6 +225,7 @@ BEGIN
         MENUITEM "&Deselect\tCtrl+D", CMD_SELECT_NONE
         MENUITEM "&Reselect\tCtrl+Shift+D", CMD_RESELECT
         MENUITEM "&Invert selection\tCtrl+Shift+I", CMD_SELECT_INVERT
+        MENUITEM "&Quick mask\tQ", CMD_QUICK_MASK
         MENUITEM SEPARATOR
         MENUITEM "Color ra&nge...", CMD_EFFECT_FIRST + 31
         MENUITEM "&Layer pixels", CMD_SELECT_LAYER
@@ -759,4 +761,7 @@ BEGIN
     IDS_STEP_EDIT "Edit"
     IDS_STEP_ORDER "Layer order"
     IDS_STEP_RENAME "Rename layer"
+    IDS_BRUSH_OWN "Own tip"
+    IDS_TIP_EMPTY "There is nothing dark here to make a brush tip from."
+    IDS_QUICK_HINT "Quick mask: black hides, white selects, Q ends it"
 END

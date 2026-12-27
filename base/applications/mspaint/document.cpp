@@ -254,7 +254,7 @@ bool Document::MakeFlat(const State *state, Image **flat, Image **rows) const
 
 void Document::Show(State *state, Image *flat, Image *rows)
 {
-    if (m_State && m_State->Selection && !state->Selection)
+    if (m_State && Selection() && !state->Selection)
     {
         Drop(m_LastSelection);
         m_LastSelection = m_State->Selection->AddRef();
@@ -973,7 +973,7 @@ bool Document::Select(Mask *mask, Combine how)
         for (size_t i = 0; i < count; i++)
             mask->Data[i] = Min(mask->Data[i], old->Data[i]);
     }
-    if (MaskBounds(mask).Empty())
+    if (!m_State->Quick && MaskBounds(mask).Empty())
         Drop(mask);
     if (!mask && !old)
         return true;
@@ -1028,17 +1028,49 @@ bool Document::InvertSelection()
     return Select(mask, Combine::Replace);
 }
 
+bool Document::UseQuickMask(bool use)
+{
+    const Mask *from = m_State->Selection;
+    Mask *mask = !use ? m_State->Selection : from ? from->Clone() : Mask::Create(Width(), Height());
+    State *state = use != m_State->Quick && mask ? CopyState(m_State) : NULL;
+    bool all = true;
+
+    if (!state)
+    {
+        if (use)
+            Drop(mask);
+        return false;
+    }
+    if (use)
+    {
+        if (!from)
+            memset(mask->Data, 255, mask->Bytes());
+        Drop(state->Selection);
+        state->Selection = mask;
+    }
+    else
+    {
+        for (size_t i = 0; all && i < mask->Bytes(); i++)
+            all = mask->Data[i] == 255;
+        if (all || MaskBounds(mask).Empty())
+            Drop(state->Selection);
+    }
+    state->Quick = use;
+    return Replace(state);
+}
+
 Image *Document::BeginEdit()
 {
     const Layer &layer = ActiveLayer();
+    const Mask *cover = Target();
 
     if (m_Before || !CanEdit())
         return NULL;
-    if (OnCover())
+    if (cover)
     {
         m_Work = Image::Create(Width(), Height());
-        for (size_t i = 0; m_Work && i < layer.Cover->Bytes(); i++)
-            m_Work->Data[i] = 0xFF000000 | layer.Cover->Data[i] * 0x010101u;
+        for (size_t i = 0; m_Work && i < cover->Bytes(); i++)
+            m_Work->Data[i] = 0xFF000000 | cover->Data[i] * 0x010101u;
     }
     else
         m_Work = layer.Pixels->AddRef();
@@ -1051,7 +1083,7 @@ Image *Document::BeginEdit()
 
 void Document::PutCover(const Box &area)
 {
-    Mask *cover = ActiveLayer().Cover;
+    Mask *cover = Target();
 
     for (int y = area.Top; y < area.Bottom; y++)
     {
@@ -1067,7 +1099,7 @@ void Document::Edited(const Box &area, bool moved)
     if (box.Empty())
         return;
     m_Dirty = Unite(m_Dirty, box);
-    if (OnCover())
+    if (Target())
         PutCover(box);
     for (int y = box.Top; !moved && Locked() && y < box.Bottom; y++)
     {
@@ -1089,7 +1121,7 @@ void Document::ResetEdit()
     for (int y = m_Dirty.Top; y < m_Dirty.Bottom; y++)
         memcpy(m_Work->Row(y) + m_Dirty.Left, m_Before->Row(y) + m_Dirty.Left,
                (size_t)m_Dirty.Width() * sizeof(Pixel));
-    if (OnCover())
+    if (Target())
         PutCover(m_Dirty);
     Compose(m_Dirty);
 }
@@ -1130,6 +1162,7 @@ bool Document::Commit(bool move, Mask *selection)
     Step step = { 0, NULL, NULL, NULL, NULL, m_Dirty, NULL, NULL, 0 };
     bool good = m_Before && (m_Dirty.Empty() || m_Steps.Reserve(1));
 
+    move = move && !m_State->Quick;
     if (good && !m_Dirty.Empty())
     {
         step.OldBits = CopyBits(m_Before, m_Dirty);
@@ -1152,8 +1185,8 @@ bool Document::Commit(bool move, Mask *selection)
     }
     if (!m_Dirty.Empty())
     {
-        if (OnCover())
-            step.Cover = ActiveLayer().Cover->AddRef();
+        if (Target())
+            step.Cover = Target()->AddRef();
         else
             step.Pixels = ActiveLayer().Pixels->AddRef();
         if (move)
@@ -1164,6 +1197,8 @@ bool Document::Commit(bool move, Mask *selection)
             m_State->Selection = selection ? selection->AddRef() : NULL;
             step.Size += sizeof(State) * 2 + Dropped(step.Old, step.New);
         }
+        else
+            Drop(selection);
         Push(step);
     }
     else
@@ -1427,7 +1462,7 @@ template <class F, class M> static bool Reshape(State *state, int width, int hei
             return false;
         state->Selection->Release();
         state->Selection = next;
-        if (MaskBounds(next).Empty())
+        if (!state->Quick && MaskBounds(next).Empty())
             Drop(state->Selection);
     }
     state->Width = width;
@@ -1435,7 +1470,7 @@ template <class F, class M> static bool Reshape(State *state, int width, int hei
     return true;
 }
 
-static Mask *ResizedMask(const Mask *mask, int width, int height, Sampling how)
+Mask *ResizedMask(const Mask *mask, int width, int height, Sampling how)
 {
     Image *image = Image::Create(mask->Width, mask->Height), *sized = NULL;
     Mask *out = NULL;
