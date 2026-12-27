@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The work to split a text grows no faster than the text
+ * PURPOSE:     The work and the memory to split a text grow no faster than the text
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <windef.h>
@@ -23,13 +23,17 @@
 #define LENGTH 1000
 #define DOUBLED 2
 
-static unsigned long long Steps;
+static unsigned long long Steps, Bytes;
 
 /* The compiler calls this in every branch of the code under test */
 NOT_COUNTED void __sanitizer_cov_trace_pc(void)
 {
     Steps++;
 }
+
+void *TestMalloc(size_t Size) { Bytes += Size; return __builtin_malloc(Size); }
+void *TestCalloc(size_t Count, size_t Size) { Bytes += Count * Size; return __builtin_calloc(Count, Size); }
+void *TestRealloc(void *Block, size_t Size) { Bytes += Size; return __builtin_realloc(Block, Size); }
 
 BOOL WINAPI
 GetStringTypeW(DWORD Kind, LPCWCH Text, int Length, LPWORD Type)
@@ -70,7 +74,7 @@ static const struct { const char *Name; const WCHAR *Unit; } Texts[] =
 };
 
 static int
-Split(const WCHAR *Unit, int Length, int Level, unsigned long long *StepsUsed)
+Split(const WCHAR *Unit, int Length, int Level, unsigned long long *StepsUsed, unsigned long long *BytesUsed)
 {
     static WCHAR Text[LENGTH << DOUBLED];
     static SCRIPT_ITEM Items[(LENGTH << DOUBLED) + 2];
@@ -85,9 +89,10 @@ Split(const WCHAR *Unit, int Length, int Level, unsigned long long *StepsUsed)
     memset(&Control, 0, sizeof(Control));
     memset(&State, 0, sizeof(State));
     State.uBidiLevel = Level;
-    Steps = 0;
+    Steps = Bytes = 0;
     HOST_CHECK(ScriptItemize(Text, Length, Length + 2, &Control, &State, Items, &Count) == S_OK);
     *StepsUsed = Steps;
+    *BytesUsed = Bytes;
     HOST_CHECK(Items[Count].iCharPos == Length);
     return Count;
 }
@@ -95,7 +100,7 @@ Split(const WCHAR *Unit, int Length, int Level, unsigned long long *StepsUsed)
 int
 main(void)
 {
-    unsigned long long StepsUsed[DOUBLED + 1];
+    unsigned long long StepsUsed[DOUBLED + 1], BytesUsed[DOUBLED + 1];
     int Level, i, n;
 
     for (i = 0; i < (int)(sizeof(Texts) / sizeof(Texts[0])); i++)
@@ -103,11 +108,15 @@ main(void)
         for (Level = 0; Level < 2; Level++)
         {
             for (n = 0; n <= DOUBLED; n++)
-                Split(Texts[i].Unit, LENGTH << n, Level, &StepsUsed[n]);
+                Split(Texts[i].Unit, LENGTH << n, Level, &StepsUsed[n], &BytesUsed[n]);
             HOST_CHECK(StepsUsed[0] > LENGTH);
             for (n = 1; n <= DOUBLED; n++)
+            {
                 HOST_CHECK_MSG(StepsUsed[n] * 10 <= StepsUsed[n - 1] * 22, "%s, level %d, %d characters: %llu steps, %llu for half of them",
                                Texts[i].Name, Level, LENGTH << n, StepsUsed[n], StepsUsed[n - 1]);
+                HOST_CHECK_MSG(BytesUsed[n] * 10 <= BytesUsed[n - 1] * 22, "%s, level %d, %d characters: %llu bytes, %llu for half of them",
+                               Texts[i].Name, Level, LENGTH << n, BytesUsed[n], BytesUsed[n - 1]);
+            }
         }
     }
     return HOST_CHECK_DONE();

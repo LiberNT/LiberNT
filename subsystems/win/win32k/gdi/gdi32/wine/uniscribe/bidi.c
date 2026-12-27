@@ -1022,6 +1022,22 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL iso_run_reserve(IsolatedRun **iso_run, int *capacity, int length)
+{
+    IsolatedRun *grown;
+
+    if (length <= *capacity)
+        return TRUE;
+    length = max(length, *capacity * 2);
+    if (!(grown = realloc(*iso_run, offsetof(IsolatedRun, item[length]))))
+        return FALSE;
+    *iso_run = grown;
+    *capacity = length;
+    return TRUE;
+}
+#endif
+
 static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *pLevel,
         const WCHAR *string, unsigned int uCount, struct list *set)
 {
@@ -1058,9 +1074,17 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
         {
             int type_fence, real_end;
             int j;
+#ifdef __LIBERNT__
+            int capacity = 0;
+
+            current_isolated = NULL;
+            if (!iso_run_reserve(&current_isolated, &capacity, runs[k].end - runs[k].start + 1))
+                break;
+#else
 
             if (!(current_isolated = malloc(offsetof(IsolatedRun, item[uCount]))))
                 break;
+#endif
 
             run_start = runs[k].start;
             current_isolated->e = runs[k].e;
@@ -1095,6 +1119,13 @@ search:
                     int m;
                     int l = current_isolated->length;
 
+#ifdef __LIBERNT__
+                    if (!iso_run_reserve(&current_isolated, &capacity, l + runs[j].end - runs[j].start + 1))
+                    {
+                        run_end = uCount;
+                        break;
+                    }
+#endif
                     current_isolated->length += (runs[j].end - runs[j].start)+1;
                     for (m = 0; l < current_isolated->length; l++, m++)
                     {
