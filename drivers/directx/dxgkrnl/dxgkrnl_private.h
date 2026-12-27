@@ -563,6 +563,7 @@ DxgkDetachBootScreen(
 #define DXGK_DEVICE_MAX_INFLIGHT 256
 /* Aggregate initial admission cap across all devices of one process/adapter. */
 #define DXGK_PROCESS_MAX_INFLIGHT 512
+#define DXGK_PROCESS_MAX_QUEUED_BYTES (64 * 1024 * 1024)
 
 #define DXGKP_PRESENT_RECT_COUNT DXGK_PRESENT_CORE_MAX_SUBRECTS
 
@@ -2261,6 +2262,9 @@ struct _DXGKRNL_PROCESS
      * this process on this adapter, including detached devices still retained
      * by queued or committed tracker entries. */
     volatile LONG               InFlightSubmissions;
+
+    /* Kernel memory of the work, waits and signals queued on the contexts of this process. */
+    volatile LONG64             QueuedOrderBytes;
 
     /* D3DKMTSetStablePowerState requests of this process, under the adapter StablePowerMutex. */
     LONG                        StablePowerReferences;

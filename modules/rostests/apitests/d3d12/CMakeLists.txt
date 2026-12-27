@@ -20,6 +20,7 @@ list(APPEND SOURCE
     devlevel.cpp
     driver_parts.cpp
     evict_queued.cpp
+    held_queue.cpp
     dred.cpp
     emptyclient.cpp
     factory.cpp

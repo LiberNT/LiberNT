@@ -29,6 +29,7 @@ extern void func_device(void);
 extern void func_devlevel(void);
 extern void func_driver_parts(void);
 extern void func_evict_queued(void);
+extern void func_held_queue(void);
 extern void func_dred(void);
 extern void func_emptyclient(void);
 extern void func_factory(void);
@@ -142,6 +143,7 @@ const struct test winetest_testlist[] =
     { "devlevel", func_devlevel },
     { "driver_parts", func_driver_parts },
     { "evict_queued", func_evict_queued },
+    { "held_queue", func_held_queue },
     { "dred", func_dred },
     { "emptyclient", func_emptyclient },
     { "factory", func_factory },
