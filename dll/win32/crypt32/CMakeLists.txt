@@ -30,6 +30,7 @@ list(APPEND SOURCE
     msg.c
     object.c
     oid.c
+    oidtext.c
     pfx.c
     predefstore.c
     proplist.c
