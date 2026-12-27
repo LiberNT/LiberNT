@@ -116,6 +116,16 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
     Hr = WINDOW(Window, 0x20000, &Cookie);
     ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: message 0x20000 returned %#lx, cookie %lu\n", Name, Hr, Cookie);
     if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    static const UINT Synchronous[] = {WM_CREATE, WM_SETTEXT, WM_GETMINMAXINFO, WM_NCCREATE};
+    for (UINT Id : Synchronous)
+    {
+        Cookie = 0xdead;
+        Hr = WINDOW(Window, Id, &Cookie);
+        ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead,
+                "%s: synchronous message %#x returned %#lx, cookie %lu\n", Name, Id, Hr, Cookie);
+        if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    }
+    Cookie = 0xdead;
     Hr = WINDOW(Window, 0x1ffff, &Cookie);
     ok(Hr == S_OK && Cookie == 1, "%s: message 0x1ffff returned %#lx, cookie %lu\n", Name, Hr, Cookie);
     if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
