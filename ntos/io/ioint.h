@@ -405,7 +405,7 @@ NTSTATUS IopNormalizeImagePath(_Inout_ PUNICODE_STRING ImagePath,
 BOOLEAN IopCheckSafeBootDriver(_In_ HANDLE ServiceHandle, _In_ PUNICODE_STRING ServiceName);
 BOOLEAN IopIsSafeBootDeviceClass(_In_ PUNICODE_STRING ClassGuid);
 NTSTATUS IopLoadDriverForDevice(_In_ HANDLE ServiceHandle, _In_ BOOLEAN SafeBootClassAllowed,
-                                _Out_ PDRIVER_OBJECT *DriverObject);
+                                _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 BOOLEAN NTAPI IopConfigureDeviceFromDriverDatabase(_In_ PDEVICE_NODE DeviceNode);
 VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
@@ -425,7 +425,7 @@ NTSTATUS LdrProcessDriverModule(_In_ PKLDR_DATA_TABLE_ENTRY LdrEntry,
                                 _In_ PUNICODE_STRING FileName,
                                 _Out_ PKLDR_DATA_TABLE_ENTRY *ModuleObject);
 NTSTATUS IopLoadServiceModule(_In_ HANDLE ServiceHandle,
-                              _Out_ PDRIVER_OBJECT *DriverObject);
+                              _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 
 extern ULONG InitSafeBootMode;
 
