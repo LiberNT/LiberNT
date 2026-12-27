@@ -9,6 +9,7 @@ struct tagPOPUPMENU;
 
 #define FIRST_USER_HANDLE 0x0020 /* first possible value for low word of user handle */
 #define LAST_USER_HANDLE 0xffef /* last possible value for low word of user handle */
+#define USER_HANDLE_COUNT ((LAST_USER_HANDLE - FIRST_USER_HANDLE + 1) >> 1) /* number of handles the low word can address */
 
 #define HANDLEENTRY_DESTROY 1
 #define HANDLEENTRY_INDESTROY 2
