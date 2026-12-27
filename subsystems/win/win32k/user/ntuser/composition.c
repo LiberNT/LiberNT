@@ -871,6 +871,134 @@ static DWM_DX_PUBLICATION g_DxPublications[COMPOSITION_MAX_WINDOWS];
 
 static BOOL IntCompositionTreeHasPendingPaint(_In_ PWND Root);
 
+static BOOLEAN
+IntCompositionFrameHidden(_In_ const WND_REDIRECT *Redirect)
+{
+    return Redirect->DxPublishedUpdateId != 0 && Redirect->DxHiddenUpdateId == Redirect->DxPublishedUpdateId;
+}
+
+static VOID
+IntCompositionForgetDxDirty(_Inout_ PWND_REDIRECT Redirect)
+{
+    ASSERT(UserIsEnteredExclusive());
+    Redirect->DxDirtyBaseId = 0;
+    Redirect->DxFrameUpdateId = 0;
+    Redirect->DxDirty.Count = 0;
+    Redirect->DxFrameDirty.Count = 0;
+}
+
+static BOOLEAN
+IntCompositionValidDxDirty(_In_ const DWM_DX_SURFACE_EXCHANGE *Request)
+{
+    ULONG Index;
+
+    if (Request->Dirty.Count > ARRAYSIZE(Request->Dirty.Rects))
+        return FALSE;
+    for (Index = 0; Index < Request->Dirty.Count; ++Index)
+    {
+        const RECTL *Rect = &Request->Dirty.Rects[Index];
+
+        if (Rect->left < 0 || Rect->top < 0 || Rect->left >= Rect->right || Rect->top >= Rect->bottom ||
+            (ULONG)Rect->right > Request->Info.Width || (ULONG)Rect->bottom > Request->Info.Height)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOLEAN
+IntCompositionIsDxDirtyExact(_In_ const WND_REDIRECT *Redirect, _In_ const DWM_DX_SURFACE_EXCHANGE *Request)
+{
+    const BOOLEAN Region = (Request->Flags & DWM_DX_PUBLISH_SOURCE_REGION) != 0;
+
+    return Request->Dirty.Count != 0 && Request->UpdateId != 0 &&
+           Request->UpdateId == Redirect->DxPublishedUpdateId &&
+           Request->Window == Redirect->DxWindow &&
+           !(Request->Flags & DWM_DX_PUBLISH_LAYER) &&
+           Request->Flags == Redirect->DxFlags &&
+           Request->Rotation == Redirect->DxRotation &&
+           Request->ColorSpace == Redirect->DxColorSpace &&
+           RtlEqualMemory(&Request->Info, &Redirect->DxInfo, sizeof(Request->Info)) &&
+           (Region ? Request->SourceX : 0) == Redirect->DxSourceX &&
+           (Region ? Request->SourceY : 0) == Redirect->DxSourceY &&
+           (Region ? Request->SourceWidth : Request->Info.Width) == Redirect->DxSourceWidth &&
+           (Region ? Request->SourceHeight : Request->Info.Height) == Redirect->DxSourceHeight;
+}
+
+static VOID
+IntCompositionAddDxDirty(_Inout_ PWND_REDIRECT Redirect, _In_ const DWM_DX_DIRTY *Dirty)
+{
+    ULONG Index;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Dirty->Count != 0);
+    ASSERT(Dirty->Count <= ARRAYSIZE(Dirty->Rects));
+    for (Index = 0; Index < Dirty->Count; ++Index)
+    {
+        if (Redirect->DxDirtyBaseId != 0)
+            DwmDxDirtyAdd(&Redirect->DxDirty, &Dirty->Rects[Index]);
+        if (Redirect->DxFrameUpdateId != 0)
+            DwmDxDirtyAdd(&Redirect->DxFrameDirty, &Dirty->Rects[Index]);
+    }
+    ASSERT(Redirect->DxDirty.Count <= ARRAYSIZE(Redirect->DxDirty.Rects));
+    ASSERT(Redirect->DxFrameDirty.Count <= ARRAYSIZE(Redirect->DxFrameDirty.Rects));
+}
+
+static VOID
+IntCompositionAcceptDxDirty(_Inout_ PWND_REDIRECT Redirect, _In_ ULONGLONG UpdateId)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(UpdateId != 0);
+    if (Redirect->DxFrameUpdateId != UpdateId)
+        return;
+    ASSERT(Redirect->DxDirtyBaseId <= UpdateId);
+    Redirect->DxDirty = Redirect->DxFrameDirty;
+    Redirect->DxDirtyBaseId = UpdateId;
+}
+
+static VOID
+IntCompositionExportDxDirty(_Inout_ PWND_REDIRECT Redirect, _In_ BOOLEAN Exact, _Inout_ PDWM_WIN Window)
+{
+    ULONG Index;
+
+    ASSERT(UserIsEnteredExclusive());
+    Window->DxPreviousUpdateId = 0;
+    RtlZeroMemory(&Window->DxDirty, sizeof(Window->DxDirty));
+    if (Redirect->DxPublishedUpdateId == 0)
+        return;
+    if (IntCompositionFrameHidden(Redirect))
+    {
+        ASSERT(Window->DxUpdateId == 0 || !Exact);
+        IntCompositionForgetDxDirty(Redirect);
+        return;
+    }
+    if (Redirect->DxFrameUpdateId != Redirect->DxPublishedUpdateId)
+    {
+        Redirect->DxFrameUpdateId = Redirect->DxPublishedUpdateId;
+        Redirect->DxFrameDirty.Count = 0;
+    }
+    /* TODO: map the rectangles of a rotated or scaled layer; the whole layer is refreshed */
+    if (!Exact || Redirect->DxDirtyBaseId == 0 || Redirect->DxRotation > DWM_DX_ROTATION_IDENTITY ||
+        Window->DxDrawWidth != Window->DxSourceWidth || Window->DxDrawHeight != Window->DxSourceHeight)
+    {
+        return;
+    }
+    ASSERT(Window->DxUpdateId == Redirect->DxPublishedUpdateId);
+    ASSERT(Redirect->DxDirtyBaseId <= Window->DxUpdateId);
+    ASSERT(Redirect->DxDirty.Count <= ARRAYSIZE(Redirect->DxDirty.Rects));
+    for (Index = 0; Index < Redirect->DxDirty.Count; ++Index)
+    {
+        const RECTL Layer = {0, 0, (LONG)Window->DxDrawWidth, (LONG)Window->DxDrawHeight};
+        RECTL Rect = Redirect->DxDirty.Rects[Index];
+
+        RECTL_vOffsetRect(&Rect, -(LONG)Window->DxSourceX, -(LONG)Window->DxSourceY);
+        if (RECTL_bIntersectRect(&Rect, &Rect, &Layer))
+            Window->DxDirty.Rects[Window->DxDirty.Count++] = Rect;
+    }
+    Window->DxPreviousUpdateId = Redirect->DxDirtyBaseId;
+}
+
 static VOID
 IntCompositionCompleteDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
 {
@@ -951,6 +1079,7 @@ IntCompositionOrphanDxPublications(_In_ PEPROCESS Compositor)
         Publication->Delivered = FALSE;
         Publication->Idle = FALSE;
         Entry->Redirect.DxConsumedUpdateId = 0;
+        IntCompositionForgetDxDirty(&Entry->Redirect);
         ObDereferenceObject(Compositor);
     }
 }
@@ -1719,12 +1848,6 @@ IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd)
     return (TopWnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP) != 0;
 }
 
-static BOOLEAN
-IntCompositionFrameHidden(_In_ const WND_REDIRECT *Redirect)
-{
-    return Redirect->DxPublishedUpdateId != 0 && Redirect->DxHiddenUpdateId == Redirect->DxPublishedUpdateId;
-}
-
 static REDIRECT_ENTRY *
 IntCompositionFind(_In_ PWND Wnd)
 {
@@ -1899,6 +2022,7 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
     r->DxDirectPresents = 0;
     r->DxDirectLinger = 0;
     r->DxDirectWriter = NULL;
+    IntCompositionForgetDxDirty(r);
     RtlZeroMemory(&r->DxInfo, sizeof(r->DxInfo));
 }
 
@@ -5643,6 +5767,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             g_DwmFrameWindows[count].DxPitch = e->AnimDxInfo.Pitch;
             g_DwmFrameWindows[count].DxFormat = e->AnimDxInfo.Format;
         }
+        IntCompositionExportDxDirty(&e->Redirect,
+                                    !Held && !Frozen && !(e->AnimDxValid && e->AnimFlags == DWM_ANIM_MINIMIZE),
+                                    &g_DwmFrameWindows[count]);
         g_DwmFrameWindows[count].BaseGlobalShare =
             NoRedirection ? 0 : e->Redirect.FrontGlobalShare;
         g_DwmFrameWindows[count].BaseGeneration =
@@ -6155,13 +6282,19 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 e->Redirect.DxFrameClientX == e->Redirect.DxClientX &&
                 e->Redirect.DxFrameClientY == e->Redirect.DxClientY)
             {
-                RECTL Bounds;
+                const DWM_WIN *Window = &g_DwmFrameWindows[count - 1];
+                const RECTL Layer = {0, 0, (LONG)DxDrawWidth, (LONG)DxDrawHeight};
+                const BOOLEAN Exact = Window->DxPreviousUpdateId != 0;
+                ULONG Index;
 
-                Bounds.left = Shown.left + e->Redirect.DxClientX;
-                Bounds.top = Shown.top + e->Redirect.DxClientY;
-                Bounds.right = Bounds.left + (LONG)DxDrawWidth;
-                Bounds.bottom = Bounds.top + (LONG)DxDrawHeight;
-                RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
+                ASSERT(Window->SurfaceId == (ULONG)(e - g_Redirects));
+                for (Index = 0; Index < (Exact ? Window->DxDirty.Count : 1); ++Index)
+                {
+                    RECTL Bounds = Exact ? Window->DxDirty.Rects[Index] : Layer;
+
+                    RECTL_vOffsetRect(&Bounds, Shown.left + e->Redirect.DxClientX, Shown.top + e->Redirect.DxClientY);
+                    RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
+                }
             }
             else if (wasDamaged)
             {
@@ -6170,8 +6303,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
                 /* BACK->FRONT already records the exact pixels published. A small
                  * GDI update must not invalidate its entire top-level window.
-                 * Position/metadata damage is accumulated independently above;
-                 * DX publications still cover the complete client layer. */
+                 * Position/metadata damage is accumulated independently above. */
                 if (BackingChanged && !DxPending)
                 {
                     Bounds = e->Redirect.BaseDirtyRect;
@@ -7075,6 +7207,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->Generation == Request.Generation &&
                 Publication->UpdateId == Request.UpdateId)
             {
+                if (Request.Action == DWM_DX_SURFACE_CONSUMED && Publication->SurfaceId < g_RedirectHighWater)
+                    IntCompositionAcceptDxDirty(&g_Redirects[Publication->SurfaceId].Redirect, Request.UpdateId);
                 if (Request.Action == DWM_DX_SURFACE_IDLE)
                 {
                     if (!Publication->Retained || !Publication->Delivered)
@@ -7212,6 +7346,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             BOOL Layer = Publish && (Request.Flags & DWM_DX_PUBLISH_LAYER) != 0;
             BOOL Supersede;
             BOOL SameResource;
+            BOOLEAN ExactDirty;
             PKEVENT ReadyEvent;
             DWM_DX_PUBLICATION *Publication = NULL;
 
@@ -7259,7 +7394,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                      Request.Info.Format != DWM_DX_FORMAT_R16G16B16A16_FLOAT) ||
                     Request.UpdateRect.left != 0 || Request.UpdateRect.top != 0 ||
                     (ULONG)Request.UpdateRect.right != Request.Info.Width ||
-                    (ULONG)Request.UpdateRect.bottom != Request.Info.Height)
+                    (ULONG)Request.UpdateRect.bottom != Request.Info.Height ||
+                    !IntCompositionValidDxDirty(&Request))
                 {
                     return STATUS_INVALID_PARAMETER;
                 }
@@ -7329,6 +7465,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                                           &Request.AdapterLuid, sizeof(Request.AdapterLuid)) &&
                            RtlEqualMemory(&Entry->Redirect.DxInfo, &Request.Info, sizeof(Request.Info));
 
+            ExactDirty = Publish && IntCompositionIsDxDirtyExact(&Entry->Redirect, &Request);
+
             if (Publish)
             {
                 Request.SurfaceId = (ULONG)(Entry - g_Redirects);
@@ -7383,6 +7521,10 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 ObDereferenceObject(Entry->Redirect.DxReadyEvent);
             }
 
+            if (ExactDirty)
+                IntCompositionAddDxDirty(&Entry->Redirect, &Request.Dirty);
+            else
+                IntCompositionForgetDxDirty(&Entry->Redirect);
             Entry->Redirect.DxGlobalShare = Request.GlobalShare;
             Entry->Redirect.DxAdapterLuid = Request.AdapterLuid;
             Entry->Redirect.DxInfo = Request.Info;
@@ -7672,6 +7814,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
 
             Entry->Redirect.DxPublishedUpdateId = Request.UpdateId;
             InterlockedExchange(&g_DxFrameSeen, TRUE);
+            IntCompositionForgetDxDirty(&Entry->Redirect);
             /* The next frame damages the pending client layer itself. */
             if (!Entry->Redirect.FrontValid)
                 Entry->Damaged = TRUE;

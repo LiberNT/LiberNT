@@ -155,11 +155,19 @@ struct ClientSource
     }
 };
 
+struct ShownParts
+{
+    RECT Parts[4];
+    ULONG Count;
+};
+
 struct BlurTarget
 {
     Texture Horizontal, Result;
     DWM_WIN Owner;
-    RECT Bounds, Shown; /* Result holds only what Shown samples */
+    RECT Bounds;
+    ShownParts Shown;
+    ULONG Stale; /* parts of Shown to filter again */
     LONG Width, Height; /* filtered texels in Result */
     ULONG Radius, Call, Frame;
     ULONG ValidFrame; /* last frame whose lower scene the result matches */
@@ -314,9 +322,10 @@ struct Compositor
     BlurTarget Blurs[8];
     Texture FilterLevels[4];
     DWM_GPU_SCENE_CACHE Scene;
-    BOOL LowerUnchanged[DWM_MAX_WINDOWS];
+    ULONG LowerChanges[DWM_MAX_WINDOWS];
     /* The window redraws its material from last frame's filtered capture. */
     BOOL CachedCapture[DWM_MAX_WINDOWS];
+    BOOL StaleCapture[DWM_MAX_WINDOWS];
     DWM_WIN BlurOwner;
     ULONGLONG BlurOwnerBase, BlurOwnerClient;
     BOOL BlurOwnerValid;
@@ -2138,7 +2147,7 @@ void BuildWeights(ULONG Radius, Constants &Data)
 
 /* An earlier result of this capture that still matches this frame's lower
  * scene. */
-BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
+BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call, const ShownParts &Shown)
 {
     if (!State.BlurOwnerValid)
         return NULL;
@@ -2147,14 +2156,15 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT 
         BlurTarget *Target = &State.Blurs[Index];
         /* A later capture also samples the layers its owner drew first. */
         if (Target->Valid && Target->ValidFrame == State.Frame && Target->Call == Call &&
-            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) && EqualRect(&Target->Shown, &Shown) &&
+            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) && Target->Shown.Count == Shown.Count &&
+            memcmp(Target->Shown.Parts, Shown.Parts, Shown.Count * sizeof(RECT)) == 0 &&
             memcmp(&Target->Owner, &State.BlurOwner, sizeof(Target->Owner)) == 0 &&
             (Call == 0 || (Target->OwnerBase == State.BlurOwnerBase &&
                            Target->OwnerClient == State.BlurOwnerClient)))
         {
             Target->Frame = State.Frame;
             Target->LastUse = ++State.BlurUse;
-            ++State.Reused;
+            ++(Target->Stale != 0 ? State.Filtered : State.Reused);
             return Target;
         }
     }
@@ -2393,7 +2403,7 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
     return TRUE;
 }
 
-BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL Mirror, const RECT &Shown)
+BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL Mirror, const ShownParts &Shown)
 {
     LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
     ULONG Scale = DwmGaussianScale(Radius);
@@ -2401,24 +2411,41 @@ BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL M
     const Texture *Source = &State.Canvas;
     RECT Region = Bounds;
     LONG Reach = (LONG)((Radius + Scale - 1) / Scale) + 2;
-    RECT Clip = FilterPart(Shown, Bounds, FilterWidth, FilterHeight, 2);
-    RECT Rows = {Clip.left, max(Clip.top - Reach, 0L), Clip.right, min(Clip.bottom + Reach, FilterHeight)};
+    RECT Clips[ARRAYSIZE(Shown.Parts)], Rows[ARRAYSIZE(Shown.Parts)];
+    ULONG Part;
+
+    assert(Shown.Count != 0);
+    assert(Shown.Count <= ARRAYSIZE(Shown.Parts));
+    for (Part = 0; Part < Shown.Count; ++Part)
+    {
+        Clips[Part] = FilterPart(Shown.Parts[Part], Bounds, FilterWidth, FilterHeight, 2);
+        SetRect(&Rows[Part], Clips[Part].left, max(Clips[Part].top - Reach, 0L), Clips[Part].right,
+                min(Clips[Part].bottom + Reach, FilterHeight));
+    }
 
     /* The first pass already halves its source: a smaller target needs the canvas halved before it */
     if (Scale > 2)
     {
         LONG HalfWidth = (Width + 1) / 2, HalfHeight = (Height + 1) / 2;
         const RECT Whole = {0, 0, FilterWidth, FilterHeight};
-        const RECT Read = {max(Clip.left - Reach - 2, 0L), max(Rows.top - 2, 0L),
-                           min(Clip.right + Reach + 2, FilterWidth), min(Rows.bottom + 2, FilterHeight)};
-        const RECT HalfRead = FilterPart(Read, Whole, HalfWidth, HalfHeight, 2);
+        RECT Read[ARRAYSIZE(Shown.Parts)];
 
-        if (!FilterCopy(State.FilterLevels[0], HalfWidth, HalfHeight, *Source, Region, &HalfRead))
-            return FALSE;
+        for (Part = 0; Part < Shown.Count; ++Part)
+        {
+            SetRect(&Read[Part], max(Clips[Part].left - Reach - 2, 0L), max(Rows[Part].top - 2, 0L),
+                    min(Clips[Part].right + Reach + 2, FilterWidth), min(Rows[Part].bottom + 2, FilterHeight));
+            const RECT HalfRead = FilterPart(Read[Part], Whole, HalfWidth, HalfHeight, 2);
+
+            if (!FilterCopy(State.FilterLevels[0], HalfWidth, HalfHeight, *Source, Region, &HalfRead))
+                return FALSE;
+        }
         Source = &State.FilterLevels[0];
         SetRect(&Region, 0, 0, HalfWidth, HalfHeight);
-        if (!FilterCopy(State.FilterLevels[1], FilterWidth, FilterHeight, *Source, Region, &Read))
-            return FALSE;
+        for (Part = 0; Part < Shown.Count; ++Part)
+        {
+            if (!FilterCopy(State.FilterLevels[1], FilterWidth, FilterHeight, *Source, Region, &Read[Part]))
+                return FALSE;
+        }
         Source = &State.FilterLevels[1];
         SetRect(&Region, 0, 0, FilterWidth, FilterHeight);
     }
@@ -2432,21 +2459,31 @@ BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL M
     BuildWeights((Radius + Scale - 1) / Scale, Data);
     SetSampleRegion(Data, *Source, Region);
     Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
-    if (Mirror ? !DrawMirrored(Target->Horizontal, Rows, FilterWidth, Reach, FALSE, Data, *Source) :
-                 !Draw(Target->Horizontal, Filter, Rows, Data, Source->View))
-        return FALSE;
+    for (Part = 0; Part < Shown.Count; ++Part)
+    {
+        Constants Pass = Data;
+
+        if (Mirror ? !DrawMirrored(Target->Horizontal, Rows[Part], FilterWidth, Reach, FALSE, Pass, *Source) :
+                     !Draw(Target->Horizontal, Filter, Rows[Part], Pass, Source->View))
+            return FALSE;
+    }
     SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
     Data.Filter[0] = 0;
     Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
-    if (Mirror ? !DrawMirrored(Target->Result, Clip, FilterHeight, Reach, TRUE, Data, Target->Horizontal) :
-                 !Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
-        return FALSE;
+    for (Part = 0; Part < Shown.Count; ++Part)
+    {
+        Constants Pass = Data;
+
+        if (Mirror ? !DrawMirrored(Target->Result, Clips[Part], FilterHeight, Reach, TRUE, Pass, Target->Horizontal) :
+                     !Draw(Target->Result, Filter, Clips[Part], Pass, Target->Horizontal.View))
+            return FALSE;
+    }
     Target->Width = FilterWidth;
     Target->Height = FilterHeight;
     return TRUE;
 }
 
-BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
+BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, const ShownParts &Shown)
 {
     BlurTarget *Oldest = NULL, *Reusable = NULL;
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
@@ -2474,6 +2511,7 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, cons
         return NULL;
     Target->Bounds = Bounds;
     Target->Shown = Shown;
+    Target->Stale = 0;
     Target->Radius = Radius;
     Target->Call = Call;
     Target->Frame = State.Frame;
@@ -2486,23 +2524,47 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, cons
     return Target;
 }
 
-BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Part = NULL)
+/* The canvas holds this frame's lower scene only around the stale parts. */
+BlurTarget *RefreshBlur(BlurTarget *Target, const ShownParts &Stale)
+{
+    assert((Target->Radius & ~DWM_BACKDROP_FILTER_RADIUS) == 0);
+    assert(Target->Call == 0);
+    Target->Valid = FilterGaussian(Target, Target->Bounds, Target->Radius, FALSE, Stale);
+    Target->Stale = 0;
+    return Target->Valid ? Target : NULL;
+}
+
+BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Parts = NULL, ULONG PartCount = 0)
 {
     ULONG Call = State.BlurCall++;
-    RECT Shown = Bounds;
-    if (Part != NULL && !IntersectRect(&Shown, &Bounds, Part))
-        Shown = Bounds;
+    ULONGLONG Pixels = 0;
+    ShownParts Shown = {}, Stale = {};
+
+    assert(PartCount <= ARRAYSIZE(Shown.Parts));
+    for (ULONG Part = 0; Part < PartCount; ++Part)
+        Shown.Count += IntersectRect(&Shown.Parts[Shown.Count], &Bounds, &Parts[Part]) != FALSE;
+    if (Shown.Count == 0)
+        Shown.Parts[Shown.Count++] = Bounds;
     BlurTarget *Target = CachedBlur(Bounds, Radius, Call, Shown);
-    if (Target != NULL)
+    if (Target != NULL && Target->Stale == 0)
     {
         DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT,
                  (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4);
         return Target;
     }
+    assert(Target == NULL || Target->Stale >> Shown.Count == 0);
+    for (ULONG Part = 0; Part < Shown.Count; ++Part)
+    {
+        const RECT &Strip = Shown.Parts[Part];
+
+        if (Target != NULL && !(Target->Stale & (1u << Part)))
+            continue;
+        Stale.Parts[Stale.Count++] = Strip;
+        Pixels += (ULONGLONG)(Strip.right - Strip.left) * (Strip.bottom - Strip.top);
+    }
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR_FILTER);
-    Target = FilterCaptureImpl(Bounds, Radius, Call, Shown);
-    DptEnd(&g_DwmPresentTrace, Trace, Target != NULL,
-           Target != NULL ? (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4 : 0);
+    Target = Target != NULL ? RefreshBlur(Target, Stale) : FilterCaptureImpl(Bounds, Radius, Call, Shown);
+    DptEnd(&g_DwmPresentTrace, Trace, Target != NULL, Target != NULL ? Pixels * 4 : 0);
     return Target;
 }
 
@@ -3552,7 +3614,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
         return;
     }
     DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height, BlurRadius, *ShadowMargins};
-    DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerUnchanged);
+    DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerChanges);
     State.SceneCurrent = TRUE;
     PruneClientSources(Windows, Count);
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Surfaces); ++Index)
@@ -3568,7 +3630,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
     {
         BlurTarget *Target = &State.Blurs[Index];
-        BOOL Current = FALSE;
+        ULONG Changes = DWM_GPU_LOWER_UNKNOWN;
         if (!DwmGpuSceneHasSurface(Windows, Count, Target->Owner.SurfaceId, FALSE))
         {
             Target->Reset();
@@ -3583,11 +3645,18 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
             if (Windows[Owner].SurfaceId == Target->Owner.SurfaceId &&
                 Windows[Owner].Generation == Target->Owner.Generation)
             {
-                Current = State.LowerUnchanged[Owner] && Windows[Owner].AnimFlags == 0;
+                if (Windows[Owner].AnimFlags == 0)
+                    Changes = State.LowerChanges[Owner];
                 break;
             }
         }
-        Target->ValidFrame = Current ? State.Frame + 1 : 0;
+        if (Changes == 0 || (Changes != DWM_GPU_LOWER_UNKNOWN && Target->Call == 0))
+        {
+            Target->Stale |= Changes;
+            Target->ValidFrame = State.Frame + 1;
+        }
+        else
+            Target->ValidFrame = 0;
     }
 }
 
@@ -3818,16 +3887,36 @@ SelectOverlays(void)
     }
 }
 
+static void
+RepairStaleStrips(const BlurTarget *Target)
+{
+    const DWM_GPU_SCENE_SPACE *Space = &State.Scene.Space;
+    RECT Interests[4];
+    ULONG Count;
+
+    if (Target->Stale == 0)
+        return;
+    Count = DwmGpuFrameBlurInterests(&Target->Owner, Space->BlurRadius, Space->OriginX, Space->OriginY,
+                                     State.Width, State.Height, Interests);
+    assert(Count == Target->Shown.Count);
+    assert(Target->Stale >> Count == 0);
+    for (ULONG Index = 0; Index < Count; ++Index)
+        if (Target->Stale & (1u << Index))
+            DwmRepairAdd(&State.Repair, Interests[Index]);
+}
+
 /* A material window whose lower scene is unchanged redraws from last frame's
- * filtered capture. That capture adds no damage and reads no canvas pixels,
- * so pin it where this frame's other captures cannot evict it. Keep one
- * target free for captures that are taken. */
+ * filtered capture. That capture adds damage and reads canvas pixels only
+ * around the strips to filter again, so pin it where this frame's other
+ * captures cannot evict it. Keep one target free for captures that are
+ * taken. */
 static void
 PinCachedCaptures(void)
 {
     ULONG Pinned = 0;
 
     ZeroMemory(State.CachedCapture, sizeof(State.CachedCapture));
+    ZeroMemory(State.StaleCapture, sizeof(State.StaleCapture));
     for (ULONG Slot = 0; Slot < ARRAYSIZE(State.Blurs); ++Slot)
         State.Blurs[Slot].Pinned = FALSE;
     for (ULONG Index = 0; State.SceneCurrent && Index < State.Scene.Count &&
@@ -3839,7 +3928,7 @@ PinCachedCaptures(void)
         RECT Bounds;
 
         Rectangles = DwmGpuWindowBlurRects(Window, State.Scene.BlurRects, State.Scene.BlurRectCount);
-        if (!State.LowerUnchanged[Index] ||
+        if (State.LowerChanges[Index] == DWM_GPU_LOWER_UNKNOWN ||
             !DwmGpuServableCapture(Window, Rectangles, State.Scene.Space.BlurRadius, State.Scene.Space.OriginX,
                                    State.Scene.Space.OriginY, State.Width, State.Height, &Filter, &Bounds))
             continue;
@@ -3853,6 +3942,8 @@ PinCachedCaptures(void)
             {
                 Target->Pinned = TRUE;
                 State.CachedCapture[Index] = TRUE;
+                State.StaleCapture[Index] = Target->Stale != 0;
+                RepairStaleStrips(Target);
                 ++Pinned;
                 break;
             }
@@ -3891,7 +3982,7 @@ SelectOccluder(void)
             Base = TRUE;
         }
         /* A capture served from cache reads no canvas pixels. */
-        if (!State.CachedCapture[Index] &&
+        if ((!State.CachedCapture[Index] || State.StaleCapture[Index]) &&
             DwmGpuSceneWindowBounds(Window, &State.Scene.Space, TRUE, &Capture))
         {
             ULONG CaptureRadius = 0;
@@ -3904,7 +3995,7 @@ SelectOccluder(void)
             continue;
         for (ULONG Lower = 0; Clear && Lower < Index; ++Lower)
         {
-            if (!State.CachedCapture[Lower] &&
+            if ((!State.CachedCapture[Lower] || State.StaleCapture[Lower]) &&
                 DwmGpuSceneWindowBounds(&State.Scene.Windows[Lower], &State.Scene.Space, TRUE, &Capture) &&
                 DwmGpuDamageIntersects(&Capture, &Visible))
                 Clear = FALSE;
@@ -5259,11 +5350,12 @@ DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT &Clip
 }
 
 BOOL
-DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, DwmGpuBlurResult *Out)
+DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, ULONG ShownCount,
+                            DwmGpuBlurResult *Out)
 {
     if (State.Canvas.View == NULL)
         return FALSE;
-    BlurTarget *Blur = FilterCapture(Bounds, Radius, Shown);
+    BlurTarget *Blur = FilterCapture(Bounds, Radius, Shown, ShownCount);
     if (Blur == NULL)
         return FALSE;
     Out->Texture = &Blur->Result;
