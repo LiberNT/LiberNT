@@ -2115,7 +2115,11 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
         return DECR_INPUT;
 
       /* clear two bytes after read-in data */
+#ifdef __LIBERNT__
+      data[len] = data[len+1] = 0;
+#else
       data[len+1] = data[len+2] = 0;
+#endif
 
       /* perform checksum test on the block (if one is stored) */
       cksum = EndGetI32(buf+cfdata_CheckSum);
