@@ -45,8 +45,95 @@ CheckFullPath(
     ok(Length == ExpectedBytes, "'%S' %lu: RtlGetFullPathName_U returned %lu, expected %lu\n", FileName, Size, Length, ExpectedBytes);
 }
 
+#define LARGE_BUFFER_SIZE 0x20000
+#define FILL_BYTE 0x55
+
+static
+VOID
+CheckLargeSize(
+    _In_ PCWSTR FileName,
+    _In_ ULONG Size,
+    _In_ PCWSTR ExpectedPath)
+{
+    const ULONG ExpectedBytes = (ULONG)(wcslen(ExpectedPath) * sizeof(WCHAR));
+    const ULONG ExpectedCleared = min(Size, MAXUSHORT);
+    PUCHAR Buffer;
+    ULONG Bytes = 0xDEADBEEF;
+    ULONG Offset;
+    NTSTATUS Status;
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, LARGE_BUFFER_SIZE);
+    if (!Buffer)
+    {
+        skip("Out of memory\n");
+        return;
+    }
+
+    RtlFillMemory(Buffer, LARGE_BUFFER_SIZE, FILL_BYTE);
+    Status = RtlGetFullPathName_UEx(FileName, Size, (PWSTR)Buffer, NULL, &Bytes);
+    ok(Status == STATUS_SUCCESS, "'%S' 0x%lx: status 0x%lx\n", FileName, Size, Status);
+    ok(Bytes == ExpectedBytes, "'%S' 0x%lx: %lu bytes, expected %lu\n", FileName, Size, Bytes, ExpectedBytes);
+    ok(RtlEqualMemory(Buffer, ExpectedPath, ExpectedBytes), "'%S' 0x%lx: wrong path\n", FileName, Size);
+
+    for (Offset = ExpectedBytes; Offset < LARGE_BUFFER_SIZE && Buffer[Offset] == 0; Offset++);
+    ok(Offset == ExpectedCleared, "'%S' 0x%lx: cleared up to 0x%lx, expected 0x%lx\n", FileName, Size, Offset, ExpectedCleared);
+
+    for (; Offset < LARGE_BUFFER_SIZE && Buffer[Offset] == FILL_BYTE; Offset++);
+    ok(Offset == LARGE_BUFFER_SIZE, "'%S' 0x%lx: written at 0x%lx\n", FileName, Size, Offset);
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+}
+
+static
+VOID
+CheckLongestPath(
+    _In_ ULONG FullBytes,
+    _In_ NTSTATUS ExpectedStatus)
+{
+    WCHAR Directory[MAX_PATH];
+    PWSTR FileName, Buffer;
+    ULONG DirectoryChars, NameChars, Index, Bytes;
+    NTSTATUS Status;
+
+    DirectoryChars = GetCurrentDirectoryW(_countof(Directory), Directory);
+    if (DirectoryChars == 0 || DirectoryChars >= _countof(Directory))
+    {
+        skip("No usable current directory\n");
+        return;
+    }
+    if (Directory[DirectoryChars - 1] != L'\\') DirectoryChars++;
+    NameChars = FullBytes / sizeof(WCHAR) - DirectoryChars;
+
+    FileName = RtlAllocateHeap(RtlGetProcessHeap(), 0, (NameChars + 1) * sizeof(WCHAR));
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, LARGE_BUFFER_SIZE);
+    if (FileName && Buffer)
+    {
+        for (Index = 0; Index < NameChars; Index++) FileName[Index] = L'a';
+        FileName[NameChars] = UNICODE_NULL;
+
+        Bytes = 0xDEADBEEF;
+        Status = RtlGetFullPathName_UEx(FileName, 0, NULL, NULL, &Bytes);
+        ok(Status == ExpectedStatus, "0x%lx: status 0x%lx, expected 0x%lx\n", FullBytes, Status, ExpectedStatus);
+        ok(Bytes == (NT_SUCCESS(ExpectedStatus) ? FullBytes + sizeof(UNICODE_NULL) : 0), "0x%lx: needs 0x%lx bytes\n", FullBytes, Bytes);
+
+        Bytes = 0xDEADBEEF;
+        Status = RtlGetFullPathName_UEx(FileName, LARGE_BUFFER_SIZE, Buffer, NULL, &Bytes);
+        ok(Status == ExpectedStatus, "0x%lx: status 0x%lx, expected 0x%lx\n", FullBytes, Status, ExpectedStatus);
+        ok(Bytes == (NT_SUCCESS(ExpectedStatus) ? FullBytes : 0), "0x%lx: returned 0x%lx bytes\n", FullBytes, Bytes);
+    }
+    else
+    {
+        skip("Out of memory\n");
+    }
+
+    if (Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    if (FileName) RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
+}
+
 START_TEST(RtlGetFullPathName_UEx)
 {
+    static const ULONG LargeSizes[] = { 0xFFFE, 0xFFFF, 0x10000, 0x10001, 0x1FFFE, 0x20000 };
+    ULONG Index;
     WCHAR Buffer[MAX_PATH];
     PWSTR Part = UNTOUCHED_PART;
     ULONG Bytes = 0xDEADBEEF;
@@ -73,4 +160,15 @@ START_TEST(RtlGetFullPathName_UEx)
     Status = RtlGetFullPathName_UEx(L"C:\\dir\\file.txt", sizeof(Buffer), Buffer, &Part, NULL);
     ok(Status == STATUS_SUCCESS, "Status 0x%lx\n", Status);
     ok(Part == Buffer + 7, "File part %p, expected %p\n", Part, Buffer + 7);
+
+    for (Index = 0; Index < _countof(LargeSizes); Index++)
+    {
+        CheckLargeSize(L"C:\\dir\\file.txt", LargeSizes[Index], L"C:\\dir\\file.txt");
+        CheckLargeSize(L"C:\\a\\b\\..\\c.txt", LargeSizes[Index], L"C:\\a\\c.txt");
+        CheckLargeSize(L"CON", LargeSizes[Index], L"\\\\.\\CON");
+    }
+
+    CheckLongestPath(0xFFFC, STATUS_SUCCESS);
+    CheckLongestPath(0xFFFE, STATUS_OBJECT_NAME_INVALID);
+    CheckLongestPath(0x10000, STATUS_OBJECT_NAME_INVALID);
 }

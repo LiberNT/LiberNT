@@ -778,6 +778,8 @@ RtlGetFullPathName_Ustr(
     ULONG  SourceLength;
 
 
+    Size = min(Size, MAXUSHORT);
+
     /* For now, assume the name is valid */
     DPRINT("Filename: %wZ\n", FileName);
     DPRINT("Size and buffer: %lx %p\n", Size, Buffer);
@@ -1042,6 +1044,7 @@ RtlGetFullPathName_Ustr(
     {
         /* Not enough space, return needed size (including terminating '\0') */
         reqsize += SourceLength + sizeof(WCHAR);
+        if (reqsize > UNICODE_STRING_MAX_BYTES) reqsize = 0;
         goto Quit;
     }
 
