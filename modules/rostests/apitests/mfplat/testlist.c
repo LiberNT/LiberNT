@@ -7,6 +7,7 @@ extern void func_D3D12Surface(void);
 extern void func_DxgiSurfaceLength(void);
 extern void func_MediaBufferWrapper(void);
 extern void func_PluginControl(void);
+extern void func_StreamOwnership(void);
 
 const struct test winetest_testlist[] =
 {
@@ -16,5 +17,6 @@ const struct test winetest_testlist[] =
     { "DxgiSurfaceLength", func_DxgiSurfaceLength },
     { "MediaBufferWrapper", func_MediaBufferWrapper },
     { "PluginControl", func_PluginControl },
+    { "StreamOwnership", func_StreamOwnership },
     { 0, 0 }
 };
