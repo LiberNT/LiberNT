@@ -240,6 +240,7 @@ struct ExtraOutput
     Texture Part, Scaled;
     WCHAR DisplayName[CCHDEVICENAME];
     ULONG PresentedBuffers;
+    DWM_OUTPUT_HISTORY History;
     BOOL Registered;
 };
 
@@ -5709,7 +5710,8 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * The canvas holds the complete frame, so copying whole 64-pixel blocks is
  * exact and lets tiled GPUs store whole tiles without shading or loading the
  * destination. */
-static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy)
+static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy,
+                         const DWM_OUTPUT_HISTORY &History)
 {
     RECT Block;
     Copy.Count = 0;
@@ -5720,7 +5722,7 @@ static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_
     }
     for (ULONG Frame = 0; Frame < DWM_OUTPUT_BUFFERS; ++Frame)
     {
-        const DWM_REPAIR_SET &Repair = Frame == 0 ? State.Repair : State.History.Repairs[Frame - 1];
+        const DWM_REPAIR_SET &Repair = Frame == 0 ? State.Repair : History.Repairs[Frame - 1];
         for (ULONG Index = 0; Index < Repair.Count; ++Index)
         {
             if (OutputBlock(Output, Repair.Parts[Index], &Block))
@@ -5729,10 +5731,11 @@ static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_
     }
 }
 
-static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
+static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers,
+                       const DWM_OUTPUT_HISTORY &History = State.History)
 {
     DWM_REPAIR_SET Copy;
-    OutputBlocks(Output, PresentedBuffers, Copy);
+    OutputBlocks(Output, PresentedBuffers, Copy, History);
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
 }
@@ -5760,10 +5763,11 @@ static BOOL CopyBlocksThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceConte
 }
 
 static BOOL CopyThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
-                               const RECT &Output, ULONG PresentedBuffers)
+                               const RECT &Output, ULONG PresentedBuffers,
+                               const DWM_OUTPUT_HISTORY &History = State.History)
 {
     DWM_REPAIR_SET Copy;
-    OutputBlocks(Output, PresentedBuffers, Copy);
+    OutputBlocks(Output, PresentedBuffers, Copy, History);
     return CopyBlocksThroughStaging(Staging, Context, Target, Output, Copy, State.Canvas.Resource);
 }
 
@@ -5784,7 +5788,7 @@ static BOOL CopyScaledOutput(ExtraOutput &Output)
     DWM_REPAIR_SET Changed, Copy;
     RECT Whole;
     SetRect(&Whole, 0, 0, Output.Width, Output.Height);
-    OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed);
+    OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed, Output.History);
     Copy.Count = 0;
     if (Output.PresentedBuffers < DWM_OUTPUT_BUFFERS)
         DwmRepairAdd(&Copy, Whole);
@@ -5814,8 +5818,9 @@ static BOOL CopyExtraOutput(ExtraOutput &Output)
     if (IsScaled(Output))
         return CopyScaledOutput(Output);
     if (Output.Device != NULL)
-        return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
-    CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+        return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers,
+                                  Output.History);
+    CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers, Output.History);
     return TRUE;
 }
 
@@ -5833,6 +5838,13 @@ static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
     }
 }
 
+/* The monitor shows the canvas already and accepted what it shows. */
+static BOOL OutputUnchanged(const ExtraOutput &Output, DWM_REPAIR_SET &Damage)
+{
+    OutputDamage(Output.Rect, Damage);
+    return Output.PresentedBuffers != 0 && Damage.Count == 0;
+}
+
 /* Further monitors show the same frame; one that refused it is repainted whole when it next accepts one. */
 static BOOL PresentExtraOutputs()
 {
@@ -5840,7 +5852,8 @@ static BOOL PresentExtraOutputs()
     {
         ExtraOutput &Output = State.Extras[Index];
         DWM_REPAIR_SET Damage;
-        OutputDamage(Output.Rect, Damage);
+        if (OutputUnchanged(Output, Damage))
+            continue;
         /* Nothing of the output is on the monitor yet, and no damage stands for all of it */
         if (Output.PresentedBuffers == 0)
             Damage.Count = 0;
@@ -5853,6 +5866,7 @@ static BOOL PresentExtraOutputs()
         if (Status == DXGI_ERROR_DEVICE_REMOVED || Status == DXGI_ERROR_DEVICE_RESET)
             return Result(Status, "Present1(output)");
         Output.PresentedBuffers = Status == S_OK ? DwmOutputCount(Output.PresentedBuffers) : 0;
+        DwmOutputPresented(&Output.History, &State.Repair);
     }
     return TRUE;
 }
@@ -5871,7 +5885,8 @@ DwmD3dEnd(void)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         ExtraOutput &Output = State.Extras[Index];
-        if (!CopyExtraOutput(Output))
+        DWM_REPAIR_SET Damage;
+        if (!OutputUnchanged(Output, Damage) && !CopyExtraOutput(Output))
             return DWM_GPU_FAILED;
     }
     State.WorkPending = TRUE;
