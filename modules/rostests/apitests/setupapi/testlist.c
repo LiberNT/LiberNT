@@ -33,6 +33,7 @@ extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
 extern void func_DriverFilesNeedsSection(void);
 extern void func_DriverInfoDetailIds(void);
+extern void func_DriverLoadProblem(void);
 extern void func_DriverPackageIncludes(void);
 extern void func_DriverPackageSignerScore(void);
 extern void func_DriverStoreDestination(void);
@@ -126,6 +127,7 @@ const struct test winetest_testlist[] =
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
     { "DriverFilesNeedsSection", func_DriverFilesNeedsSection },
     { "DriverInfoDetailIds", func_DriverInfoDetailIds },
+    { "DriverLoadProblem", func_DriverLoadProblem },
     { "DriverPackageIncludes", func_DriverPackageIncludes },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
     { "DriverStoreDestination", func_DriverStoreDestination },
