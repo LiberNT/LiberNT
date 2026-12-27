@@ -270,6 +270,7 @@ NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);
 BOOLEAN LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed);
 VOID LbpHoldFunction(PBUS_DEVICE Device);
 NTSTATUS LbpReturnFunction(PBUS_DEVICE Device);
+VOID LbpLimitPayload(PBUS_DEVICE Bus);
 VOID LbpMatchPayload(PBUS_DEVICE Device);
 NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action);
 NTSTATUS LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State);

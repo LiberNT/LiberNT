@@ -9,6 +9,7 @@
 #include "ntos/bus/pciwindow.c"
 #include "ntos/bus/pcirange.c"
 #include "ntos/bus/pcicap.c"
+#include "pci_remove_power.h"
 #include <hostrt.h>
 
 #define MESSAGE_LINE (CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE)
@@ -511,6 +512,53 @@ TestLinkPower(BOOLEAN Native, USHORT Link)
     HOST_CHECK(Native || !LinkWrites);
 }
 
+static ULONG PowerReports;
+
+POWER_STATE NTAPI
+PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State)
+{
+    HOST_CHECK(!Held && Type == DevicePowerState && State.DeviceState == PowerDeviceD3);
+    HOST_CHECK((*Register(PMCSR) & PMCSR_STATE) == 3 && !PowerPending);
+    ++PowerReports;
+    return State;
+}
+
+static VOID
+TestRemovedBridge(VOID)
+{
+    BUS_DEVICE Device;
+    CM_RESOURCE_LIST Assigned = {0};
+
+    Run(&Device, PCI_BRIDGE_TYPE | PCI_MULTIFUNCTION);
+    *Register(PMCSR) = PMCSR_PME_STATUS;
+    LbpDebuggerCount = 1;
+    LbpDebuggers[0].Bus = Config.u.type1.SecondaryBus;
+    LbpPowerDown(&Device);
+    LbpDebuggerCount = 0;
+    LbpScreen.Present = TRUE;
+    LbpScreen.Bus = Config.u.type1.SubordinateBus;
+    LbpPowerDown(&Device);
+    LbpScreen.Present = FALSE;
+    HOST_CHECK(!PowerReports && !Device.Idle.Saved && !Slept && *Register(PMCSR) == PMCSR_PME_STATUS);
+
+    Delayed = TRUE;
+    Transitions = 0;
+    LbpPowerDown(&Device);
+    HOST_CHECK(!Held && PowerReports == 1 && Device.Idle.Saved);
+    HOST_CHECK(Transitions == 1 && *Register(PMCSR) == (PMCSR_PME_STATUS | 3));
+    Assigned.Count = 1;
+    Assigned.List[0].PartialResourceList.Count = 1;
+    Assigned.List[0].PartialResourceList.PartialDescriptors[0].Type = CmResourceTypeMemory;
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(LbpConfigurePci(&Device, &Assigned, NULL) == STATUS_SUCCESS);
+    KeReleaseMutex(&Device.Lock, FALSE);
+    HOST_CHECK(Transitions == 2 && !Early && !Device.Idle.Saved && !PowerPending);
+    HOST_CHECK(*Register(PMCSR) == PMCSR_PME_STATUS);
+    HOST_CHECK(!memcmp(&Config, &Device.PciConfig, PCI_COMMON_HDR_LENGTH));
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == 0x2937);
+    Delayed = FALSE;
+}
+
 static VOID
 TestImmediateRestart(BOOLEAN FirmwareNode)
 {
@@ -848,6 +896,7 @@ main(void)
     TestLinkPower(TRUE, 0);
     TestImmediateRestart(FALSE);
     TestImmediateRestart(TRUE);
+    TestRemovedBridge();
 
     for (UCHAR Version = 1; Version <= 2; ++Version)
         for (DEVICE_POWER_STATE State = PowerDeviceD1; State <= PowerDeviceD3; ++State)

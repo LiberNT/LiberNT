@@ -250,7 +250,9 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${REACTOS_HOST_SOURCE_RO
 host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_messages SOURCE t_pci_messages.c COMPONENT ntoskrnl)
-host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpPowerDown)
+host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_functions SOURCE t_pci_functions.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_query.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources LbpQueryResources)
 host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
@@ -267,8 +269,10 @@ host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h SOURCE ${BUS_DIR}/slot.c FUNCTIONS LbpEmptySlot)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelations LbpResources LbpQueryResources)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_payload.h SOURCE ${BUS_DIR}/pcicap.c FUNCTIONS LbpFindCapability LbpLimitPayload LbpMatchPayload)
 host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/empty_slot.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h
+        ${CMAKE_CURRENT_BINARY_DIR}/pci_payload.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

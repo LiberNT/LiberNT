@@ -514,7 +514,16 @@ LbpScanPci(PBUS_DEVICE Bus)
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
     Status = LbpScanSlots(Bus);
     if (Last->Flink != &Bus->Children)
+    {
+        if (NT_SUCCESS(Status) && Last == &Bus->Children && Bus->NativeExpress && Bus->Bridge &&
+            Bus->Bridge->Wake.ExpressType == PciExpressRootPort)
+        {
+            KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+            LbpLimitPayload(Bus);
+            KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
+        }
         LbpPrepareBridges(Bus, Last);
+    }
     return Status;
 }
 

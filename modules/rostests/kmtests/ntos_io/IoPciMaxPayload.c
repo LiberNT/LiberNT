@@ -6,9 +6,14 @@
  */
 
 #include <kmt_test.h>
+#include <cfg.h>
+#include <initguid.h>
+#include <devpkey.h>
 
 #define NDEBUG
 #include <debug.h>
+
+#define DevProp_PciDevice_BridgeType_PciExpressRootPort 8
 
 static
 UCHAR
@@ -66,18 +71,44 @@ ReadExpress(
                                  sizeof(Control->AsUSHORT)) == sizeof(Control->AsUSHORT);
 }
 
+static BOOLEAN
+Unstarted(PDEVICE_OBJECT *List, ULONG Count, ULONG Bus, ULONG Address)
+{
+    ULONG Number, Location, Size, Flags;
+    DEVPROPTYPE Type;
+
+    for (ULONG I = 0; I < Count; ++I)
+    {
+        PDEVICE_OBJECT Pdo = List[I];
+
+        if ((Pdo->Flags & DO_BUS_ENUMERATED_DEVICE) &&
+            NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusNumber, sizeof(Number), &Number, &Size)) && Number == Bus &&
+            NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyAddress, sizeof(Location), &Location, &Size)) && Location == Address)
+        {
+            return NT_SUCCESS(IoGetDevicePropertyData(Pdo, &DEVPKEY_Device_DevNodeStatus, LOCALE_NEUTRAL, 0, sizeof(Flags), &Flags, &Size, &Type)) &&
+                   Type == DEVPROP_TYPE_UINT32 && Size == sizeof(Flags) && !(Flags & DN_STARTED);
+        }
+    }
+    return FALSE;
+}
+
 static
 VOID
 CheckPort(
     _In_ PDEVICE_OBJECT Pdo,
+    _In_reads_(Count) PDEVICE_OBJECT *List,
+    _In_ ULONG Count,
     _Inout_ PULONG Checked)
 {
+    static const DEVPROPKEY DEVPKEY_PciDevice_DeviceType = {{0x3ab22e31, 0x8264, 0x4b4e, {0x9a, 0xf5, 0xa8, 0xd2, 0xd8, 0xe3, 0x3e, 0x62}}, 1};
     PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER PortCapabilities, Capabilities;
     PCI_EXPRESS_DEVICE_CONTROL_REGISTER PortControl, Control;
     PCI_EXPRESS_CAPABILITIES_REGISTER PortExpress, Express;
     PCI_COMMON_HEADER Header;
     PCI_SLOT_NUMBER Slot, Child;
-    ULONG Bus, Address, Size, Device, Function;
+    ULONG Bus, Address, Size, Device, Function, Kind;
+    DEVPROPTYPE Type;
+    BOOLEAN NativeRoot;
     USHORT VendorId;
 
     if (!NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Size)) ||
@@ -97,6 +128,8 @@ CheckPort(
         return;
     }
 
+    NativeRoot = NT_SUCCESS(IoGetDevicePropertyData(Pdo, &DEVPKEY_PciDevice_DeviceType, LOCALE_NEUTRAL, 0, sizeof(Kind), &Kind, &Size, &Type)) &&
+                 Type == DEVPROP_TYPE_UINT32 && Size == sizeof(Kind) && Kind == DevProp_PciDevice_BridgeType_PciExpressRootPort;
     for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
     {
         for (Function = 0; Function < PCI_MAX_FUNCTION; Function++)
@@ -117,12 +150,22 @@ CheckPort(
                   Bus, Address >> 16, Address & 0xFFFF, 128U << PortControl.MaxPayloadSize,
                   Header.u.type1.SecondaryBus, Device, Function, 128U << Control.MaxPayloadSize,
                   128U << Capabilities.MaxPayloadSizeSupported);
-            if (Capabilities.MaxPayloadSizeSupported < PortControl.MaxPayloadSize)
+            if (NativeRoot && (Express.DeviceType == PciExpressEndpoint || Express.DeviceType == PciExpressLegacyEndpoint))
+            {
+                ok(PortControl.MaxPayloadSize <= Capabilities.MaxPayloadSizeSupported,
+                   "Root port %lu:%lx limits payload to %u bytes, %u:%lx.%lx supports %u\n", Bus, Address,
+                   128U << PortControl.MaxPayloadSize, Header.u.type1.SecondaryBus, Device, Function, 128U << Capabilities.MaxPayloadSizeSupported);
+                (*Checked)++;
+            }
+            else if (Capabilities.MaxPayloadSizeSupported < PortControl.MaxPayloadSize)
             {
                 skip(FALSE, "%u:%lx.%lx cannot receive the %u bytes of its port\n", Header.u.type1.SecondaryBus, Device,
                      Function, 128U << PortControl.MaxPayloadSize);
                 continue;
             }
+            /* Windows leaves the firmware setting on a function without a driver. */
+            if (Unstarted(List, Count, Header.u.type1.SecondaryBus, (Device << 16) | Function))
+                continue;
             ok(Control.MaxPayloadSize == PortControl.MaxPayloadSize,
                "%u:%lx.%lx max payload %u bytes, its port %lu:%lx.%lx %u bytes\n",
                Header.u.type1.SecondaryBus, Device, Function, 128U << Control.MaxPayloadSize,
@@ -154,7 +197,10 @@ START_TEST(IoPciMaxPayload)
         for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
         {
             if (List[Index]->Flags & DO_BUS_ENUMERATED_DEVICE)
-                CheckPort(List[Index], &Checked);
+                CheckPort(List[Index], List, Count, &Checked);
+        }
+        for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+        {
             ObDereferenceObject(List[Index]);
         }
         ExFreePoolWithTag(List, 'pMpK');

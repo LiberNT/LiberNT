@@ -110,6 +110,50 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     return TRUE;
 }
 
+VOID
+LbpLimitPayload(PBUS_DEVICE Bus)
+{
+    PBUS_DEVICE Port = Bus->Bridge;
+    PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER Limits;
+    PCI_EXPRESS_DEVICE_CONTROL_REGISTER Control, Read;
+    ULONG Size = MaxPayload4096Bytes;
+    PLIST_ENTRY Link;
+    USHORT Offset;
+
+    PAGED_CODE();
+    ASSERT(Bus->Pci && Bus->Fdo && Bus->NativeExpress);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Port && Port->Wake.ExpressType == PciExpressRootPort);
+    ASSERT(Port->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Port->Started || Port->PowerLost || Port->Idle.Saved || Port->Quiet || Port->SlotBlocked || LbpBootPath(Port))
+        return;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        ASSERT(Child->Parent == Bus);
+        ASSERT(Child->Self->Flags & DO_DEVICE_INITIALIZING);
+        ASSERT(!Child->Started && !Child->Reported);
+        if (PCI_CONFIGURATION_TYPE(&Child->PciConfig) != PCI_DEVICE_TYPE ||
+            (Child->Wake.ExpressType != PciExpressEndpoint && Child->Wake.ExpressType != PciExpressLegacyEndpoint) ||
+            !LbpFindCapability(Child, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) ||
+            !LbpConfig(Child, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities), &Limits, sizeof(Limits), FALSE) ||
+            Limits.MaxPayloadSizeSupported > MaxPayload4096Bytes)
+            return;
+        Size = min(Size, Limits.MaxPayloadSizeSupported);
+    }
+    if (!LbpFindCapability(Port, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset))
+        return;
+    Offset += FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl);
+    if (!LbpConfig(Port, Offset, &Control, sizeof(Control), FALSE) || Control.MaxPayloadSize > MaxPayload4096Bytes ||
+        Control.MaxPayloadSize <= Size)
+        return;
+    Control.MaxPayloadSize = Size;
+    if (!LbpConfig(Port, Offset, &Control, sizeof(Control), TRUE) || !LbpConfig(Port, Offset, &Read, sizeof(Read), FALSE) ||
+        Read.MaxPayloadSize != Size)
+        DPRINT1("PCI: root port %02lx:%lx did not accept a payload of %u bytes\n", Port->BusNumber, Port->Address, 128U << Size);
+}
+
 /* A function drops a packet that is larger than it is set to receive, so it takes what the bridge above it is set to send */
 VOID
 LbpMatchPayload(PBUS_DEVICE Device)
@@ -129,7 +173,7 @@ LbpMatchPayload(PBUS_DEVICE Device)
         return;
     if (Limits.MaxPayloadSizeSupported < Above.MaxPayloadSize)
     {
-        /* FIXME: the bridge and the other functions below it are not lowered to what this function can receive */
+        /* FIXME: a live bus or a switch hierarchy needs coordinated quiescing before lowering its payload */
         DPRINT1("PCI: %02lx:%02x.%u receives at most %u bytes, but the bridge above it sends up to %u\n", Device->BusNumber,
                 Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber,
                 128U << Limits.MaxPayloadSizeSupported, 128U << Above.MaxPayloadSize);

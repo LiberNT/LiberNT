@@ -12,6 +12,7 @@
 #include "memio.h"
 #include "rescan_bus.h"
 #include "empty_slot.h"
+#include "pci_payload.h"
 
 #define BUS 3
 #define DECODES (PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE)
@@ -33,6 +34,8 @@ static DEVICE_OBJECT BusObject;
 static ULONG Writes, Deleted, Asked, References;
 static BOOLEAN Awake;
 static ULONG Retries, Delays;
+static ULONG PortWrites;
+static BOOLEAN RefusePayload;
 
 VOID
 LbpWaitForFunction(ULONG Milliseconds)
@@ -91,6 +94,24 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
     ULONG Index = (Offset - First) / sizeof(ULONG);
     PULONG Range;
 
+    if (Offset == PCI_COMMON_HDR_LENGTH + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl))
+    {
+        HOST_CHECK(Length == sizeof(USHORT));
+        if (Number == Bridge.BusNumber)
+        {
+            HOST_CHECK(!Slot && Bus.Lock.OwnerThread && Bridge.Lock.OwnerThread);
+            HOST_CHECK(Bridge.NativeExpress && Bridge.Started);
+            ++PortWrites;
+            if (!RefusePayload)
+                memcpy((PUCHAR)&Bridge.PciConfig + Offset, Buffer, Length);
+        }
+        else
+        {
+            HOST_CHECK(Number == BUS && Function->Present);
+            memcpy((PUCHAR)&Function->Config + Offset, Buffer, Length);
+        }
+        return Length;
+    }
     if (Number > BUS)
         Function = Number == BUS + 1 ? Behind : Deeper;
     HOST_CHECK(Function && Function->Present && Offset + Length <= sizeof(Function->Config));
@@ -216,7 +237,6 @@ VOID LbpFindMessages(PBUS_DEVICE Device) { }
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *List) { return STATUS_SUCCESS; }
 VOID LbpReadPowerAbility(PBUS_DEVICE Device) { }
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
-VOID LbpMatchPayload(PBUS_DEVICE Device) { }
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address) { return NULL; }
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Number, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger) { return FALSE; }
@@ -361,6 +381,66 @@ TestPort(PCI_EXPRESS_DEVICE_TYPE Type)
     Plug(0, 7, ID(2));
     HOST_CHECK(Relations() == ((1ULL << 56) | 0x81));
     HOST_CHECK(Child(7, 0, FALSE) != Child(0, 0, FALSE));
+    StopBus();
+}
+
+static VOID
+TestPayload(BOOLEAN Native, ULONG Limit, BOOLEAN Refuse)
+{
+    PPCI_EXPRESS_CAPABILITY Port, First, Second;
+    PPCI_COMMON_CONFIG Config;
+    PBUS_DEVICE Device;
+    BOOLEAN Lower = Native && Limit < MaxPayload512Bytes;
+    ULONG Expected = Lower && !Refuse ? Limit : MaxPayload512Bytes;
+
+    StartBus();
+    PortWrites = 0;
+    RefusePayload = Refuse;
+    Bus.NativeExpress = Bridge.NativeExpress = Native;
+    Bridge.Started = TRUE;
+    Bridge.Wake.ExpressType = PciExpressRootPort;
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
+    Bridge.PciConfig.Status = PCI_STATUS_CAPABILITIES_LIST;
+    Bridge.PciConfig.u.type1.CapabilitiesPtr = PCI_COMMON_HDR_LENGTH;
+    Port = (PVOID)((PUCHAR)&Bridge.PciConfig + PCI_COMMON_HDR_LENGTH);
+    Port->Header.CapabilityID = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    Port->ExpressCapabilities.DeviceType = PciExpressRootPort;
+    Port->DeviceCapabilities.MaxPayloadSizeSupported = MaxPayload512Bytes;
+    Port->DeviceControl.AsUSHORT = 0x1047;
+    Port->DeviceStatus.AsUSHORT = 0x000f;
+    Config = &Plug(0, 0, ID(1))->Config;
+    Config->HeaderType = PCI_MULTIFUNCTION;
+    Config->Status = PCI_STATUS_CAPABILITIES_LIST;
+    Config->u.type0.CapabilitiesPtr = PCI_COMMON_HDR_LENGTH;
+    First = (PVOID)((PUCHAR)Config + PCI_COMMON_HDR_LENGTH);
+    First->Header.CapabilityID = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    First->DeviceCapabilities.MaxPayloadSizeSupported = MaxPayload512Bytes;
+    First->DeviceControl.AsUSHORT = 0x2040;
+    Config = &Plug(0, 1, ID(2))->Config;
+    Config->Status = PCI_STATUS_CAPABILITIES_LIST;
+    Config->u.type0.CapabilitiesPtr = PCI_COMMON_HDR_LENGTH;
+    Second = (PVOID)((PUCHAR)Config + PCI_COMMON_HDR_LENGTH);
+    Second->Header.CapabilityID = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    Second->DeviceCapabilities.MaxPayloadSizeSupported = Limit;
+    Discover();
+    HOST_CHECK(PortWrites == Lower && !Bridge.Lock.OwnerThread);
+    HOST_CHECK(Port->DeviceControl.AsUSHORT == (0x1007 | (Expected << 5)));
+    HOST_CHECK(Port->DeviceStatus.AsUSHORT == 0x000f);
+    HOST_CHECK(First->DeviceControl.AsUSHORT == 0x2040 && !Second->DeviceControl.AsUSHORT);
+    HOST_CHECK(Relations() == 3);
+    Device = Child(0, 0, FALSE);
+    HOST_CHECK(Device && NT_SUCCESS(LbpConfigurePci(Device, NULL, NULL)));
+    HOST_CHECK(First->DeviceControl.AsUSHORT == (0x2000 | (Expected << 5)));
+    if (Device)
+        Device->Started = TRUE;
+    Config = &Plug(0, 2, ID(3))->Config;
+    Config->Status = PCI_STATUS_CAPABILITIES_LIST;
+    Config->u.type0.CapabilitiesPtr = PCI_COMMON_HDR_LENGTH;
+    Config->DeviceSpecific[0] = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    HOST_CHECK(Relations() == 7);
+    HOST_CHECK(PortWrites == Lower && Port->DeviceControl.MaxPayloadSize == Expected);
+    HOST_CHECK(First->DeviceControl.MaxPayloadSize == Expected);
     StopBus();
 }
 
@@ -1452,6 +1532,11 @@ main(void)
     TestPort(PciExpressRootPort);
     TestPort(PciExpressDownstreamSwitchPort);
     TestPort(PciExpressToPciXBridge);
+    TestPayload(TRUE, MaxPayload128Bytes, FALSE);
+    TestPayload(TRUE, MaxPayload256Bytes, FALSE);
+    TestPayload(TRUE, MaxPayload1024Bytes, FALSE);
+    TestPayload(FALSE, MaxPayload128Bytes, FALSE);
+    TestPayload(TRUE, MaxPayload128Bytes, TRUE);
     TestPlug();
     TestSlotBounce();
     TestSilence();
