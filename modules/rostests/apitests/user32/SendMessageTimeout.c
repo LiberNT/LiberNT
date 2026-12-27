@@ -337,6 +337,225 @@ TestBlockDoesNotDispatch(void)
     CloseHandle(hNotifySent);
 }
 
+
+#define WM_FLAGS_TEST (WM_USER + 22)
+#define WM_EXIT_TEST (WM_USER + 23)
+
+static
+LRESULT
+CALLBACK
+FlagsWndProc(
+    _In_ HWND hWnd,
+    _In_ UINT message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (message == WM_FLAGS_TEST)
+        return 0x1234;
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+typedef struct _EXIT_TEST_CASE
+{
+    HWND Window;
+    HANDLE ReadyEvent;
+    HANDLE EnteredEvent;
+    HANDLE ReceiverThread;
+    HANDLE SenderThread;
+    DWORD ReceiverThreadId;
+    DWORD SenderThreadId;
+    UINT Flags;
+    LRESULT Ret;
+    DWORD Error;
+    DWORD_PTR Result;
+} EXIT_TEST_CASE;
+
+static EXIT_TEST_CASE *ExitTestCase;
+
+static
+LRESULT
+CALLBACK
+ExitWndProc(
+    _In_ HWND hWnd,
+    _In_ UINT message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (message == WM_EXIT_TEST)
+    {
+        SetEvent(ExitTestCase->EnteredEvent);
+        ExitThread(0);
+    }
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+static
+DWORD
+WINAPI
+ExitReceiverThread(
+    _Inout_opt_ PVOID Parameter)
+{
+    EXIT_TEST_CASE *TestCase = Parameter;
+    MSG msg;
+
+    TestCase->Window = CreateWindowExW(0, L"SendExitTest", NULL, 0, 10, 10, 20, 20, NULL, NULL, 0, NULL);
+    ok(TestCase->Window != NULL, "CreateWindow failed\n");
+    SetEvent(TestCase->ReadyEvent);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&msg);
+
+    if (TestCase->Window)
+        DestroyWindow(TestCase->Window);
+    return 0;
+}
+
+static
+DWORD
+WINAPI
+ExitSenderThread(
+    _Inout_opt_ PVOID Parameter)
+{
+    EXIT_TEST_CASE *TestCase = Parameter;
+
+    TestCase->Result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    TestCase->Ret = SendMessageTimeoutW(TestCase->Window,
+                                        WM_EXIT_TEST,
+                                        0,
+                                        0,
+                                        TestCase->Flags,
+                                        1000,
+                                        &TestCase->Result);
+    TestCase->Error = GetLastError();
+    return 0;
+}
+
+static
+void
+RunExitTestCase(
+    _In_ UINT Flags,
+    _In_ BOOL ExpectErrorOnExit)
+{
+    EXIT_TEST_CASE TestCase;
+    BOOL Entered;
+
+    ZeroMemory(&TestCase, sizeof(TestCase));
+    TestCase.Flags = Flags;
+    TestCase.ReadyEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(TestCase.ReadyEvent != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    TestCase.EnteredEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(TestCase.EnteredEvent != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    if (!TestCase.ReadyEvent || !TestCase.EnteredEvent)
+        return;
+
+    ExitTestCase = &TestCase;
+    TestCase.ReceiverThread = CreateThread(NULL, 0, ExitReceiverThread, &TestCase, 0, &TestCase.ReceiverThreadId);
+    ok(TestCase.ReceiverThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!TestCase.ReceiverThread)
+        goto Cleanup;
+    WaitForSingleObject(TestCase.ReadyEvent, INFINITE);
+
+    TestCase.SenderThread = CreateThread(NULL, 0, ExitSenderThread, &TestCase, 0, &TestCase.SenderThreadId);
+    ok(TestCase.SenderThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!TestCase.SenderThread)
+        goto Cleanup;
+    WaitForSingleObject(TestCase.SenderThread, INFINITE);
+
+    Entered = WaitForSingleObject(TestCase.EnteredEvent, 0) == WAIT_OBJECT_0;
+    ok(Entered, "receiver did not enter the test message\n");
+    if (ExpectErrorOnExit)
+    {
+        ok(TestCase.Ret == 0, "SMTO_ERRORONEXIT: ret = %Id\n", (ptrdiff_t)TestCase.Ret);
+        ok(TestCase.Error == ERROR_INVALID_WINDOW_HANDLE, "SMTO_ERRORONEXIT: error %lu\n", TestCase.Error);
+    }
+    else
+    {
+        ok(TestCase.Ret != 0, "SMTO_NORMAL: ret = %Id\n", (ptrdiff_t)TestCase.Ret);
+        ok(TestCase.Error == 0xdeadbeef, "SMTO_NORMAL: error %lx\n", TestCase.Error);
+    }
+    ok(TestCase.Result == 0, "result = %Iu\n", (size_t)TestCase.Result);
+
+Cleanup:
+    if (TestCase.ReceiverThread)
+    {
+        PostThreadMessageW(TestCase.ReceiverThreadId, WM_QUIT, 0, 0);
+        WaitForSingleObject(TestCase.ReceiverThread, INFINITE);
+        CloseHandle(TestCase.ReceiverThread);
+    }
+    if (TestCase.SenderThread)
+        CloseHandle(TestCase.SenderThread);
+    if (TestCase.ReadyEvent)
+        CloseHandle(TestCase.ReadyEvent);
+    if (TestCase.EnteredEvent)
+        CloseHandle(TestCase.EnteredEvent);
+    ExitTestCase = NULL;
+}
+
+static
+void
+TestErrorOnExit(void)
+{
+    HWND hWnd;
+    DWORD_PTR result;
+    DWORD error;
+    LRESULT ret;
+
+    RegisterSimpleClass(FlagsWndProc, L"SendFlagsTest");
+    RegisterSimpleClass(ExitWndProc, L"SendExitTest");
+
+    hWnd = CreateWindowExW(0, L"SendFlagsTest", NULL, 0, 10, 10, 20, 20, NULL, NULL, 0, NULL);
+    ok(hWnd != NULL, "CreateWindow failed\n");
+    if (!hWnd)
+        return;
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutW(hWnd, WM_FLAGS_TEST, 0, 0, SMTO_ERRORONEXIT, 1000, &result);
+    error = GetLastError();
+    ok(ret != 0, "W acceptance: ret = %Id\n", (ptrdiff_t)ret);
+    ok(error == 0xdeadbeef, "W acceptance: error %lx\n", error);
+    ok(result == 0x1234, "W acceptance: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutA(hWnd, WM_FLAGS_TEST, 0, 0, SMTO_ERRORONEXIT, 1000, &result);
+    error = GetLastError();
+    ok(ret != 0, "A acceptance: ret = %Id\n", (ptrdiff_t)ret);
+    ok(error == 0xdeadbeef, "A acceptance: error %lx\n", error);
+    ok(result == 0x1234, "A acceptance: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutW(hWnd, WM_FLAGS_TEST, 0, 0, 0x40, 1000, &result);
+    error = GetLastError();
+    ok(ret != 0, "flag 0x40: ret = %Id\n", (ptrdiff_t)ret);
+    ok(error == 0xdeadbeef, "flag 0x40: error %lx\n", error);
+    ok(result == 0x1234, "flag 0x40: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutW(hWnd, WM_FLAGS_TEST, 0, 0, 0x80, 1000, &result);
+    error = GetLastError();
+    ok(ret == 0, "flag 0x80 W: ret = %Id\n", (ptrdiff_t)ret);
+    ok(error == 0xdeadbeef, "flag 0x80 W: error %lx\n", error);
+    ok(result == 0x55555555, "flag 0x80 W: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutA(hWnd, WM_FLAGS_TEST, 0, 0, 0x80, 1000, &result);
+    error = GetLastError();
+    ok(ret == 0, "flag 0x80 A: ret = %Id\n", (ptrdiff_t)ret);
+    ok(error == 0xdeadbeef, "flag 0x80 A: error %lx\n", error);
+    ok(result == 0x55555555, "flag 0x80 A: result = %Iu\n", (size_t)result);
+
+    DestroyWindow(hWnd);
+
+    RunExitTestCase(SMTO_NORMAL, FALSE);
+    RunExitTestCase(SMTO_ERRORONEXIT, TRUE);
+    RunExitTestCase(SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, TRUE);
+}
+
 static
 void
 TestInfiniteTimeout(void)
@@ -385,6 +604,8 @@ TestInfiniteTimeout(void)
 
 START_TEST(SendMessageTimeout)
 {
+    TestErrorOnExit();
+
     TestInfiniteTimeout();
 
     TestSendMessageTimeout(NULL, WM_USER);

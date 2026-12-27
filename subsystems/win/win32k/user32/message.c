@@ -32,6 +32,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(msg);
 
 #define MAX_ATOM_LEN  255
+#define SMTO_VALID_FLAGS 0x7f
 
 /* pack a pointer into a 32/64 portable format */
 static inline ULONGLONG pack_ptr( const void *ptr )
@@ -520,6 +521,8 @@ LRESULT WINAPI SendMessageTimeoutW( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     struct send_message_timeout_params params = { .flags = flags, .timeout = timeout };
     LRESULT res;
 
+    if (flags & ~SMTO_VALID_FLAGS)
+        return 0;
     res = NtUserMessageCall( hwnd, msg, wparam, lparam, &params, NtUserSendMessageTimeout, FALSE );
     if (res_ptr) *res_ptr = res;
     return params.result;
@@ -534,6 +537,8 @@ LRESULT WINAPI SendMessageTimeoutA( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     struct send_message_timeout_params params = { .flags = flags, .timeout = timeout };
     LRESULT res = 0;
 
+    if (flags & ~SMTO_VALID_FLAGS)
+        return 0;
     if (msg != WM_CHAR || WIN_IsCurrentThread( hwnd ))
     {
         res = NtUserMessageCall( hwnd, msg, wparam, lparam, &params,
