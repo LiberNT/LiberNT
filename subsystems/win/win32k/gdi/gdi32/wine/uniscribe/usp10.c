@@ -2107,7 +2107,11 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
     }
     else
     {
+#ifdef __LIBERNT__
+        if (cTabStops && pTabdef->iScale)
+#else
         if (pTabdef->iScale)
+#endif
             defWidth = (32 * pTabdef->iScale) / 4;
         else
             defWidth = 8 * psc->tm.tmAveCharWidth;
