@@ -52,6 +52,7 @@ host_c_test(NAME dxgkrnl.moved_mappings SOURCE t_moved_mappings.c COMPONENT dxgk
 host_c_test(NAME dxgkrnl.shared_mappings SOURCE t_shared_mappings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.shared_owner SOURCE t_shared_owner.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.present_destroy SOURCE t_present_destroy.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.cdd_bindings SOURCE t_cdd_bindings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.forced_batch_drain SOURCE t_forced_batch_drain.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.stop_shared_handles SOURCE t_stop_shared_handles.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.render_partner SOURCE t_render_partner.c COMPONENT dxgkrnl

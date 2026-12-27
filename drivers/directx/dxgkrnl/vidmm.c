@@ -2917,7 +2917,10 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     OpenArgs.pPrivateDriverData = ResourcePrivateCopy;
     OpenArgs.PrivateDriverSize = ResourcePrivateSize;
     OpenArgs.Flags.ReadOnly = ReadOnly;
-    OpenArgs.Flags.Create = DxgkPresentCoreBindingCreatesOpen(BackingAllocation->Device != NULL, CddOwner);
+    ASSERT(!CddOwner || Adapter->CddPresentMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(!CddOwner || BackingAllocation->BackingAllocation == NULL);
+    OpenArgs.Flags.Create = DxgkPresentCoreBindingCreatesOpen(BackingAllocation->Device != NULL, CddOwner) &&
+                            !BackingAllocation->CddCreatorOpened;
     ASSERT(!OpenArgs.Flags.Create || BackingAllocation->Device == NULL);
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -2933,6 +2936,12 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     {
         Status = STATUS_INVALID_PARAMETER;
         goto RollbackPublished;
+    }
+    if (OpenArgs.Flags.Create)
+    {
+        ASSERT(CddOwner);
+        ASSERT(!BackingAllocation->CddCreatorOpened);
+        BackingAllocation->CddCreatorOpened = TRUE;
     }
 
     DxgkpVidMmTrackBacking(Adapter);
