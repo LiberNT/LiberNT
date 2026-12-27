@@ -86,6 +86,7 @@ host_c_test(NAME dxgkrnl.stop_screen_without_firmware SOURCE t_stop_screen_witho
 host_c_test(NAME dxgkrnl.stop_screen_targets SOURCE t_stop_screen_targets.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_up_failure SOURCE t_power_up_failure.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.start_completions SOURCE t_start_completions.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_down_failure SOURCE t_power_down_failure.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.stopped_program_call SOURCE t_stopped_program_call.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.dependent_engine_reset SOURCE t_dependent_engine_reset.c COMPONENT dxgkrnl LIBS pthread)
