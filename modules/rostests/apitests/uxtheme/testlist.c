@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_BufferedPaintMirrored(void);
+extern void func_BufferedPaintMono(void);
 extern void func_BufferedPaintSetAlpha(void);
 extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
@@ -58,6 +59,7 @@ extern void func_WindowDcPixels(void);
 const struct test winetest_testlist[] =
 {
     { "BufferedPaintMirrored", func_BufferedPaintMirrored },
+    { "BufferedPaintMono", func_BufferedPaintMono },
     { "BufferedPaintSetAlpha", func_BufferedPaintSetAlpha },
     { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
