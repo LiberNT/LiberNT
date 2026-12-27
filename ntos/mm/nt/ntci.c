@@ -193,7 +193,6 @@ MiImageInDriverCatalogs(
     return Listed;
 }
 
-static
 NTSTATUS
 MiVerifyImageSigning(
     _In_ PFILE_OBJECT FileObject,
@@ -282,21 +281,18 @@ MiVerifyImageSigning(
 }
 
 NTSTATUS
-MiValidateImageSigningPolicy(
+MiQueryImageSigning(
     _In_ PFILE_OBJECT FileObject,
-    _Inout_ PLONG SigningState)
+    _Inout_ PLONG SigningState,
+    _Out_ PLONG StateOut)
 {
-    ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
+    LONG State = InterlockedCompareExchange(SigningState, MI_IMAGE_SIGNING_UNKNOWN, MI_IMAGE_SIGNING_UNKNOWN);
     BOOLEAN Verified;
     NTSTATUS Status;
-    LONG State;
 
     PAGED_CODE();
 
-    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
-        return STATUS_SUCCESS;
-
-    State = InterlockedCompareExchange(SigningState, MI_IMAGE_SIGNING_UNKNOWN, MI_IMAGE_SIGNING_UNKNOWN);
+    *StateOut = MI_IMAGE_SIGNING_UNKNOWN;
     if (State == MI_IMAGE_SIGNING_UNKNOWN)
     {
         Status = MiVerifyImageSigning(FileObject, &Verified);
@@ -308,6 +304,27 @@ MiValidateImageSigningPolicy(
     }
 
     ASSERT(State == MI_IMAGE_SIGNING_VERIFIED || State == MI_IMAGE_SIGNING_UNVERIFIED);
+    *StateOut = State;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+MiValidateImageSigningPolicy(
+    _In_ PFILE_OBJECT FileObject,
+    _Inout_ PLONG SigningState)
+{
+    ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
+    NTSTATUS Status;
+    LONG State;
+
+    PAGED_CODE();
+
+    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
+        return STATUS_SUCCESS;
+
+    Status = MiQueryImageSigning(FileObject, SigningState, &State);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     if (State == MI_IMAGE_SIGNING_VERIFIED || !(Policy & 1))
         return STATUS_SUCCESS;

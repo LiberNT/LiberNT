@@ -1580,6 +1580,7 @@
 @ stdcall ZwAdjustGroupsToken(long long long long long long)
 @ stdcall ZwAdjustPrivilegesToken(long long long long long long)
 @ stdcall ZwAlertResumeThread(long ptr)
+@ stdcall -version=0xA00+ ZwAlertMultipleThreadByThreadId(ptr long ptr ptr)
 @ stdcall ZwAlertThread(long)
 @ stdcall ZwAlertThreadByThreadId(long)
 @ stdcall ZwAllocateLocallyUniqueId(ptr)
@@ -2181,3 +2182,4 @@
 @ cdecl -arch=arm64 ChpeVsnwscanf_s(wstr long wstr ptr)
 @ stdcall -arch=arm64 ChpeVDbgPrintReturnControlC(str ptr)
 @ stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise()
+@ stdcall -version=0x601+ RtlSetSearchPathMode(long)

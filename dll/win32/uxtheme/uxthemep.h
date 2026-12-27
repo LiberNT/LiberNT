@@ -157,6 +157,7 @@ BOOL ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi);
 void ThemeDwmRepaintCaptionButtons(HWND hWnd);
 void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);
+void ThemeScreenRectToWindow(const WINDOWINFO *wi, RECT *Rect);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
 void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r);

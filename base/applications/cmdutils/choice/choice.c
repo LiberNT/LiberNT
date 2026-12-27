@@ -54,8 +54,8 @@ typedef struct _KEY_READER
 static WCHAR
 FoldKey(_In_ WCHAR Key)
 {
-    if (!Options[OptionCase].Present)
-        CharUpperBuffW(&Key, 1);
+    if (!Options[OptionCase].Present && Key >= L'a' && Key <= L'z')
+        Key -= L'a' - L'A';
     return Key;
 }
 
@@ -76,7 +76,8 @@ FindKey(_In_ WCHAR Key)
 static BOOL
 IsKeyAllowed(_In_ WCHAR Key)
 {
-    return (Key >= L'a' && Key <= L'z') || (Key >= L'A' && Key <= L'Z') || (Key >= L'0' && Key <= L'9') || Key >= 128;
+    return (Key >= L'a' && Key <= L'z') || (Key >= L'A' && Key <= L'Z') || (Key >= L'0' && Key <= L'9') ||
+           (Key >= 0x7f && Key != 0xa0);
 }
 
 static BOOL
@@ -119,9 +120,13 @@ CheckTimeout(_Out_ PLONG Seconds)
     if (!Options[OptionTimeout].Present)
         return Fail(IDS_DEFAULT_ALONE, TRUE);
 
+    Text += wcsspn(Text, L" \t");
+    if (!*Text)
+        return Fail(IDS_TIMEOUT_EMPTY, FALSE);
+
     _set_errno(0);
     *Seconds = wcstol(Text, &End, 10);
-    if (End == Text || *End || errno == ERANGE)
+    if (End == Text || errno == ERANGE || End[wcsspn(End, L" \t")])
         return Fail(IDS_TIMEOUT_INVALID, FALSE);
     if (*Seconds < 0 || *Seconds > MAX_SECONDS)
         return Fail(IDS_TIMEOUT_RANGE, TRUE);
@@ -238,19 +243,36 @@ ReadKey(_In_ DWORD Timeout)
     DWORD Mode;
     ULONG Choice;
 
+    if (!Timeout)
+        return FindKey(*Options[OptionDefault].Value);
+    /* A positive /T leaves a pipe read pending until an answer or EOF. */
+    if (GetFileType(Input) == FILE_TYPE_PIPE)
+    {
+        KEY_READER Reader = { Input };
+
+        ReadFileKeys(&Reader);
+        return Reader.Choice;
+    }
     if (!GetConsoleMode(Input, &Mode))
-        return ReadFileKey(Input, Timeout);
-    SetConsoleCtrlHandler(HandleBreak, TRUE);
-    SetConsoleMode(Input, ENABLE_PROCESSED_INPUT);
-    Choice = ReadConsoleKey(Input, Timeout);
-    SetConsoleMode(Input, Mode);
+    {
+        Choice = ReadFileKey(Input, Timeout);
+    }
+    else
+    {
+        SetConsoleCtrlHandler(HandleBreak, TRUE);
+        SetConsoleMode(Input, ENABLE_PROCESSED_INPUT);
+        Choice = ReadConsoleKey(Input, Timeout);
+        SetConsoleMode(Input, Mode);
+    }
+    if (!Choice && Timeout != INFINITE)
+        return FindKey(*Options[OptionDefault].Value);
     return Choice;
 }
 
 int
 wmain(int Count, WCHAR **Arguments)
 {
-    ULONG Choice = 0;
+    ULONG Choice;
     LONG Seconds;
 
     if (!CmdParseOptions(CHOICE_TOOL, Count, Arguments, Options, OptionCount, NULL))
@@ -271,10 +293,7 @@ wmain(int Count, WCHAR **Arguments)
     /* A key pressed before the question is not an answer to it */
     FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
     PrintPrompt();
-    if (Seconds || !Options[OptionTimeout].Present)
-        Choice = ReadKey(Options[OptionTimeout].Present ? Seconds * 1000 : INFINITE);
-    if (!Choice && Options[OptionTimeout].Present)
-        Choice = FindKey(*Options[OptionDefault].Value);
+    Choice = ReadKey(Options[OptionTimeout].Present ? Seconds * 1000 : INFINITE);
     if (!Choice)
     {
         Fail(IDS_NO_INPUT, FALSE);

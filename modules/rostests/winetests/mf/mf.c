@@ -12828,6 +12828,10 @@ static void test_network_bytestream(void)
     ok(hr == S_OK, "Shutdown failure, hr %#lx.\n", hr);
 }
 
+#ifdef __LIBERNT__
+#include "session_errors.h"
+#endif
+
 START_TEST(mf)
 {
     init_functions();

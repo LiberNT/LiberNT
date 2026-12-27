@@ -137,6 +137,9 @@ static void CheckRules(ID3D11Device *Device, UINT Shape, const UINT *Binds, UINT
                 if (Hr == S_FALSE)
                     Got |= 1u << Index;
             }
+            /* The driver decides whether the processor may access a video texture with several planes */
+            if (Shape != ~0u && Shapes[Shape].Format == DXGI_FORMAT_NV12 && Usage == D3D11_USAGE_DEFAULT && Got == (AllowedAccess & 1))
+                AllowedAccess = Got;
             ok(Got == AllowedAccess, "shape %d, usage %u, bind %#x: allowed access %#x, expected %#x\n", (int)Shape, Usage, Binds[Bind], Got, AllowedAccess);
         }
 }

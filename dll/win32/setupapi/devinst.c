@@ -1532,64 +1532,6 @@ HKEY WINAPI SetupDiCreateDevRegKeyA(
     return key;
 }
 
-/***********************************************************************
- *              SetupDiRemoveDevice (SETUPAPI.@)
- */
-BOOL WINAPI
-SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
-{
-    struct DeviceInfoSet *Set = (struct DeviceInfoSet *)DeviceInfoSet;
-    struct DeviceInfo *Device;
-    PLIST_ENTRY ListEntry;
-    CONFIGRET cr;
-    PNP_VETO_TYPE VetoType;
-    WCHAR VetoName[MAX_PATH];
-
-    if (!Set || DeviceInfoSet == INVALID_HANDLE_VALUE || Set->magic != SETUP_DEVICE_INFO_SET_MAGIC)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    if (!DeviceInfoData || DeviceInfoData->cbSize != sizeof(*DeviceInfoData) || !DeviceInfoData->Reserved)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Device = (struct DeviceInfo *)DeviceInfoData->Reserved;
-    if (Device->set != Set || !Device->dnDevInst)
-    {
-        SetLastError(ERROR_NO_SUCH_DEVINST);
-        return FALSE;
-    }
-    if (!pSetupIsUserAdmin())
-    {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-
-    cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
-                                       ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr == CR_REMOVE_VETOED)
-        Device->InstallParams.Flags |= DI_NEEDREBOOT;
-    else if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    cr = CM_Uninstall_DevNode_Ex(Device->dnDevInst, 0, Set->hMachine);
-    if (cr != CR_SUCCESS)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    for (ListEntry = Device->InterfaceListHead.Flink; ListEntry != &Device->InterfaceListHead; ListEntry = ListEntry->Flink)
-        CONTAINING_RECORD(ListEntry, struct DeviceInterface, ListEntry)->Flags |= SPINT_REMOVED;
-    Device->dnDevInst = 0;
-    DeviceInfoData->DevInst = 0;
-    SetLastError(ERROR_SUCCESS);
-    return TRUE;
-}
-
 static HKEY
 OpenHardwareProfileKey(
     IN HKEY HKLM,
@@ -6946,7 +6888,6 @@ SetupDiChangeState(
     struct DeviceInfo *deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
     PSP_PROPCHANGE_PARAMS PropChange;
     HKEY hRootKey = INVALID_HANDLE_VALUE, hKey = INVALID_HANDLE_VALUE;
-    LPCWSTR RegistryValueName;
     DWORD dwConfigFlags, dwLength, dwRegType;
     LONG rc;
     BOOL ret = FALSE;
@@ -6963,24 +6904,17 @@ SetupDiChangeState(
         goto cleanup;
     }
 
-    if (PropChange->Scope == DICS_FLAG_GLOBAL)
-        RegistryValueName = REGSTR_VAL_CONFIGFLAGS;
-    else
-        RegistryValueName = REGSTR_VAL_CSCONFIGFLAGS;
-
     switch (PropChange->StateChange)
     {
         case DICS_ENABLE:
         case DICS_DISABLE:
         {
             if (PropChange->Scope == DICS_FLAG_GLOBAL)
-                hRootKey = set->HKLM;
-            else /* PropChange->Scope == DICS_FLAG_CONFIGSPECIFIC */
-            {
-                hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
-                if (hRootKey == INVALID_HANDLE_VALUE)
-                    goto cleanup;
-            }
+                return SETUPAPI_ChangeGlobalState(set, deviceInfo, PropChange->StateChange);
+
+            hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
+            if (hRootKey == INVALID_HANDLE_VALUE)
+                goto cleanup;
 
             /* Enable/disable device in registry */
             hKey = SETUPDI_OpenDrvKey(hRootKey, deviceInfo, KEY_QUERY_VALUE | KEY_SET_VALUE);
@@ -6991,7 +6925,7 @@ SetupDiChangeState(
             dwLength = sizeof(DWORD);
             rc = RegQueryValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 NULL,
                 &dwRegType,
                 (LPBYTE)&dwConfigFlags, &dwLength);
@@ -7008,12 +6942,12 @@ SetupDiChangeState(
                 goto cleanup;
             }
             if (PropChange->StateChange == DICS_ENABLE)
-                dwConfigFlags &= ~(PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags &= ~CSCONFIGFLAG_DISABLED;
             else
-                dwConfigFlags |= (PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags |= CSCONFIGFLAG_DISABLED;
             rc = RegSetValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 0,
                 REG_DWORD,
                 (LPBYTE)&dwConfigFlags, sizeof(DWORD));
@@ -7024,8 +6958,7 @@ SetupDiChangeState(
             }
 
             /* Enable/disable device if needed */
-            if (PropChange->Scope == DICS_FLAG_GLOBAL
-                || PropChange->HwProfile == 0
+            if (PropChange->HwProfile == 0
                 || PropChange->HwProfile == SETUPAPI_GetCurrentHwProfile(DeviceInfoSet))
             {
                 if (PropChange->StateChange == DICS_ENABLE)
@@ -8164,6 +8097,8 @@ SetupDiInstallDevice(
 
     if (ret)
     {
+        *pSectionName = UNICODE_NULL;
+        SETUPAPI_RecordDeviceInstall(DeviceInfoSet, DeviceInfoData, SelectedDriver, SectionName);
         strcpyW(pSectionName, DotSoftware);
         InstallDeviceSoftware(SelectedDriver->InfFileDetails->hInf, SectionName, DeviceInfoSet, DeviceInfoData);
         for (ExtensionIndex = 0; ExtensionIndex < ExtensionCount; ExtensionIndex++)

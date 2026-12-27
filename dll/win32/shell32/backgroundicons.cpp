@@ -358,3 +358,15 @@ void CloseIconLoader(CIconLoader *Loader)
 {
     Loader->Close();
 }
+
+void ApplyLoadedIcon(HWND List, INT Item, INT Current, INT Image)
+{
+    if (Current == Image)
+        ListView_RedrawItems(List, Item, Item);
+    else
+    {
+        LVITEMW Entry = { LVIF_IMAGE, Item };
+        Entry.iImage = Image;
+        SendMessageW(List, LVM_SETITEMW, 0, (LPARAM)&Entry);
+    }
+}

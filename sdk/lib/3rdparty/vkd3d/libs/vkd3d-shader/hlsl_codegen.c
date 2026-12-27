@@ -8981,7 +8981,29 @@ static void fold_attribute_arguments(struct hlsl_ctx *ctx, struct hlsl_attribute
     hlsl_block_add_block(&attr->instrs, &expr);
 }
 
-static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir_function_decl *entry_func)
+static void parse_root_signature_attribute(struct hlsl_ctx *ctx, const struct hlsl_attribute *attr,
+        struct vkd3d_shader_code *root_signature)
+{
+    if (attr->args_count != 1 || attr->args[0].node->data_type->class != HLSL_CLASS_STRING)
+    {
+        hlsl_warning(ctx, &attr->loc, VKD3D_SHADER_WARNING_HLSL_IGNORED_ATTRIBUTE,
+                "Ignoring the [RootSignature] attribute, which takes one string.");
+        return;
+    }
+
+    if (ctx->profile->major_version < 5)
+    {
+        hlsl_error(ctx, &attr->loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "The [RootSignature] attribute requires shader model 5.0 or higher.");
+        return;
+    }
+
+    /* TODO: check that the root signature binds every resource the shader uses */
+    hlsl_parse_root_signature(ctx, &attr->loc, get_string_argument_value(ctx, attr, 0), root_signature);
+}
+
+static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir_function_decl *entry_func,
+        struct vkd3d_shader_code *root_signature)
 {
     const struct hlsl_profile_info *profile = ctx->profile;
     unsigned int i;
@@ -9010,6 +9032,8 @@ static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir
             parse_maxvertexcount_attribute(ctx, attr);
         else if (!strcmp(attr->name, "instance") && profile->type == VKD3D_SHADER_TYPE_GEOMETRY)
             parse_instance_attribute(ctx, attr);
+        else if (!strcmp(attr->name, "RootSignature"))
+            parse_root_signature_attribute(ctx, attr, root_signature);
         else
             hlsl_warning(ctx, &entry_func->attrs[i]->loc, VKD3D_SHADER_WARNING_HLSL_UNKNOWN_ATTRIBUTE,
                     "Ignoring unknown attribute \"%s\".", entry_func->attrs[i]->name);
@@ -9518,28 +9542,57 @@ static bool nodes_are_equivalent(const struct hlsl_ir_node *c1, const struct hls
     return false;
 }
 
+struct evaluated_node
+{
+    struct rb_entry entry;
+    const struct hlsl_ir_node *instr;
+    struct hlsl_ir_node *result;
+};
+
+static int evaluated_node_compare(const void *key, const struct rb_entry *entry)
+{
+    const struct evaluated_node *node = RB_ENTRY_VALUE(entry, struct evaluated_node, entry);
+    uintptr_t a = (uintptr_t)key, b = (uintptr_t)node->instr;
+
+    return (a > b) - (a < b);
+}
+
+static void evaluated_node_destroy(struct rb_entry *entry, void *context)
+{
+    vkd3d_free(RB_ENTRY_VALUE(entry, struct evaluated_node, entry));
+}
+
 /* Replaces all conditionals in an expression chain of the form (cond ? x : y)
  * with x or y, assuming cond = cond_value. */
 static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
         struct hlsl_block *block, const struct hlsl_ir_node *cond, bool cond_value,
-        struct hlsl_ir_node *instr, const struct vkd3d_shader_location *loc)
+        struct hlsl_ir_node *instr, struct rb_tree *evaluated, const struct vkd3d_shader_location *loc)
 {
     struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
     struct hlsl_ir_expr *expr;
+    struct evaluated_node *node;
     struct hlsl_ir_node *res;
+    struct rb_entry *entry;
     bool progress = false;
+    bool shared;
     unsigned int i;
 
     if (instr->type != HLSL_IR_EXPR)
         return NULL;
     expr = hlsl_ir_expr(instr);
 
+    /* The number of paths to a node can grow exponentially with the depth of the expression. */
+    shared = list_head(&instr->uses) != list_tail(&instr->uses);
+    if (shared && (entry = rb_get(evaluated, instr)))
+        return RB_ENTRY_VALUE(entry, struct evaluated_node, entry)->result;
+
     if (expr->op == HLSL_OP3_TERNARY && nodes_are_equivalent(cond, expr->operands[0].node))
     {
         struct hlsl_ir_node *x = cond_value ? expr->operands[1].node : expr->operands[2].node;
 
-        res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, x, loc);
-        return res ? res : x;
+        if (!(res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, x, evaluated, loc)))
+            res = x;
+        goto done;
     }
 
     for (i = 0; i < HLSL_MAX_OPERANDS; ++i)
@@ -9547,7 +9600,8 @@ static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
         if (!expr->operands[i].node)
             break;
 
-        operands[i] = evaluate_conditionals_recurse(ctx, block, cond, cond_value, expr->operands[i].node, loc);
+        operands[i] = evaluate_conditionals_recurse(ctx, block, cond, cond_value,
+                expr->operands[i].node, evaluated, loc);
 
         if (operands[i])
             progress = true;
@@ -9555,10 +9609,30 @@ static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
             operands[i] = expr->operands[i].node;
     }
 
-    if (progress)
-        return hlsl_block_add_expr(ctx, block, expr->op, operands, expr->node.data_type, loc);
+    res = progress ? hlsl_block_add_expr(ctx, block, expr->op, operands, expr->node.data_type, loc) : NULL;
 
-    return NULL;
+done:
+    if (shared && (node = hlsl_alloc(ctx, sizeof(*node))))
+    {
+        node->instr = instr;
+        node->result = res;
+        rb_put(evaluated, instr, &node->entry);
+    }
+
+    return res;
+}
+
+static struct hlsl_ir_node *evaluate_conditionals(struct hlsl_ctx *ctx, struct hlsl_block *block,
+        const struct hlsl_ir_node *cond, bool cond_value, struct hlsl_ir_node *instr,
+        const struct vkd3d_shader_location *loc)
+{
+    struct rb_tree evaluated;
+    struct hlsl_ir_node *res;
+
+    rb_init(&evaluated, evaluated_node_compare);
+    res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, instr, &evaluated, loc);
+    rb_destroy(&evaluated, evaluated_node_destroy, NULL);
+    return res;
 }
 
 static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
@@ -9616,8 +9690,8 @@ static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
     if (ec && ec->op == HLSL_OP1_LOGIC_NOT)
         return hlsl_add_conditional(ctx, block, ec->operands[0].node, y, x);
 
-    res_x = evaluate_conditionals_recurse(ctx, block, c, true, x, &instr->loc);
-    res_y = evaluate_conditionals_recurse(ctx, block, c, false, y, &instr->loc);
+    res_x = evaluate_conditionals(ctx, block, c, true, x, &instr->loc);
+    res_y = evaluate_conditionals(ctx, block, c, false, y, &instr->loc);
     if (res_x || res_y)
         return hlsl_add_conditional(ctx, block, c, res_x ? res_x : x, res_y ? res_y : y);
 
@@ -16778,7 +16852,7 @@ int hlsl_emit_vsir(struct hlsl_ctx *ctx, const struct vkd3d_shader_compile_info 
     struct hlsl_ir_var *var;
 
     hlsl_ctx_init_entry_function_attributes(ctx);
-    parse_entry_function_attributes(ctx, entry_func);
+    parse_entry_function_attributes(ctx, entry_func, &program->root_signature);
     if (ctx->result)
         return ctx->result;
 

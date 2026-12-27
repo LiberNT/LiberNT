@@ -48,6 +48,7 @@
 #include <acpiioct.h>
 #ifdef __LIBERNT__
 #include <cfgmgr32.h>
+#include <batclass.h>
 #include <lm.h>
 #include <shlobj.h>
 #include <wmistr.h>
@@ -1105,6 +1106,35 @@ static const struct column col_timezone[] =
     { L"StandardSecond",      CIM_UINT32 },
     { L"StandardYear",        CIM_UINT32 },
 };
+#define DEVICE_CLASS_COLUMNS \
+    { L"Caption",                CIM_STRING|COL_FLAG_DYNAMIC }, \
+    { L"ConfigManagerErrorCode", CIM_UINT32|COL_FLAG_NULLABLE }, \
+    { L"CreationClassName",      CIM_STRING }, \
+    { L"Description",            CIM_STRING|COL_FLAG_DYNAMIC }, \
+    { L"DeviceID",               CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY }, \
+    { L"Name",                   CIM_STRING|COL_FLAG_DYNAMIC }, \
+    { L"PNPDeviceID",            CIM_STRING|COL_FLAG_DYNAMIC }, \
+    { L"Status",                 CIM_STRING }, \
+    { L"SystemCreationClassName",CIM_STRING }, \
+    { L"SystemName",             CIM_STRING|COL_FLAG_DYNAMIC }
+
+static const struct column col_device_class[] = { DEVICE_CLASS_COLUMNS };
+static const struct column col_battery[] =
+{
+    DEVICE_CLASS_COLUMNS,
+    { L"BatteryStatus",            CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"DesignCapacity",           CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"EstimatedChargeRemaining", CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"FullChargeCapacity",       CIM_UINT32|COL_FLAG_NULLABLE },
+};
+#undef DEVICE_CLASS_COLUMNS
+
+static const struct column col_usbcontrollerdevice[] =
+{
+    { L"Antecedent", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"Dependent",  CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+};
+
 static const struct column col_usbhub[] =
 {
     { L"Availability",                CIM_UINT16|COL_FLAG_NULLABLE },
@@ -2177,6 +2207,32 @@ struct record_timezone
     UINT32       standardsecond;
     UINT32       standardyear;
 };
+struct record_device_class
+{
+    const WCHAR *caption;
+    UINT32       error;
+    const WCHAR *creation_class;
+    const WCHAR *description;
+    const WCHAR *device_id;
+    const WCHAR *name;
+    const WCHAR *pnp_device_id;
+    const WCHAR *status;
+    const WCHAR *system_class;
+    const WCHAR *system_name;
+};
+struct record_battery
+{
+    struct record_device_class device;
+    UINT16 battery_status;
+    UINT32 design_capacity;
+    UINT16 charge;
+    UINT32 full_capacity;
+};
+struct record_usbcontrollerdevice
+{
+    const WCHAR *antecedent;
+    const WCHAR *dependent;
+};
 struct record_usbhub
 {
     UINT16       availability;
@@ -3164,7 +3220,7 @@ static enum fill_status fill_rawbiosdata( struct table *table, const struct expr
     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
 
     len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 );
-    if (!(buf = malloc( len ))) return FILL_STATUS_FAILED;
+    if (len < sizeof(*buf) || !(buf = malloc( len ))) return FILL_STATUS_FAILED;
     GetSystemFirmwareTable( RSMB, 0, buf, len );
 
     rec = (struct record_rawsmbiostables *)table->data;
@@ -7207,7 +7263,7 @@ static enum fill_status fill_cache_memory( struct table *table, const struct exp
         rec->level = i + 2;
         rec->max_cache_size = rec->installed_size;
         rec->number_of_blocks = rec->installed_size;
-        swprintf( str, sizeof(str), L"Cache Memory %u", idx );
+        swprintf( str, ARRAY_SIZE(str), L"Cache Memory %u", idx );
         rec->device_id = wcsdup( str );
         rec->status = L"OK";
         if (!match_row( table, idx, cond, &status ))
@@ -7319,7 +7375,7 @@ static enum fill_status fill_processor( struct table *table, const struct expr *
     }
 
     RtlGetNativeSystemInformation( SystemCpuInformation, &info, sizeof(info), NULL );
-    swprintf( version, sizeof(version), L"Model %u, Stepping %u",
+    swprintf( version, ARRAY_SIZE(version), L"Model %u, Stepping %u",
               HIBYTE(info.ProcessorRevision), LOBYTE(info.ProcessorRevision) );
 
 #ifdef __LIBERNT__
@@ -9309,6 +9365,209 @@ static BOOL is_usb_child( DEVINST device )
            SUCCEEDED(CLSIDFromString( class_guid, &class )) && IsEqualGUID( &class, &GUID_DEVCLASS_USB );
 }
 
+/* The battery interface excludes AC adapters in the battery setup class.
+ * Query the tagged pack, never project the system aggregate onto every row. */
+static void read_battery( struct record_battery *rec, const WCHAR *path )
+{
+    BATTERY_QUERY_INFORMATION query = {0};
+    BATTERY_WAIT_STATUS wait = {0};
+    BATTERY_INFORMATION info;
+    BATTERY_STATUS state;
+    DWORD size, timeout = 0;
+    HANDLE file;
+
+    rec->battery_status = rec->charge = WBEMPROX_NULL_UINT16;
+    rec->design_capacity = rec->full_capacity = WBEMPROX_NULL_UINT32;
+    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                        OPEN_EXISTING, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return;
+
+    if (!DeviceIoControl( file, IOCTL_BATTERY_QUERY_TAG, &timeout, sizeof(timeout),
+                          &query.BatteryTag, sizeof(query.BatteryTag), &size, NULL ) ||
+        size != sizeof(query.BatteryTag) || !query.BatteryTag) goto done;
+
+    query.InformationLevel = BatteryInformation;
+    if (!DeviceIoControl( file, IOCTL_BATTERY_QUERY_INFORMATION, &query, sizeof(query),
+                          &info, sizeof(info), &size, NULL ) || size < sizeof(info)) goto done;
+
+    if (!(info.Capabilities & BATTERY_CAPACITY_RELATIVE))
+    {
+        rec->design_capacity = info.DesignedCapacity;
+        rec->full_capacity = info.FullChargedCapacity;
+    }
+    wait.BatteryTag = query.BatteryTag;
+    if (!DeviceIoControl( file, IOCTL_BATTERY_QUERY_STATUS, &wait, sizeof(wait),
+                          &state, sizeof(state), &size, NULL ) || size < sizeof(state)) goto done;
+
+    if (info.FullChargedCapacity && info.FullChargedCapacity != BATTERY_UNKNOWN_CAPACITY &&
+        state.Capacity != BATTERY_UNKNOWN_CAPACITY)
+        rec->charge = min( 100, (UINT64)state.Capacity * 100 / info.FullChargedCapacity );
+    if (state.PowerState & BATTERY_CHARGING) rec->battery_status = 6;
+    else if (state.PowerState & BATTERY_CRITICAL) rec->battery_status = 5;
+    else if (state.PowerState & BATTERY_DISCHARGING) rec->battery_status = 1;
+    else if (rec->charge == 100) rec->battery_status = 3;
+    else if (state.PowerState & BATTERY_POWER_ON_LINE) rec->battery_status = 2;
+
+done:
+    CloseHandle( file );
+}
+
+static enum fill_status fill_device_class( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    SP_DEVICE_INTERFACE_DATA iface = {sizeof(iface)};
+    SP_DEVINFO_DATA dev = {sizeof(dev)};
+    const GUID *class;
+    HDEVINFO devices;
+    UINT i, row = 0, size = sizeof(struct record_device_class);
+    DWORD flags = DIGCF_PRESENT;
+
+    if (!wcsicmp( table->name, L"Win32_Keyboard" )) class = &GUID_DEVCLASS_KEYBOARD;
+    else if (!wcsicmp( table->name, L"Win32_PointingDevice" )) class = &GUID_DEVCLASS_MOUSE;
+    else if (!wcsicmp( table->name, L"Win32_SCSIController" )) class = &GUID_DEVCLASS_SCSIADAPTER;
+    else if (!wcsicmp( table->name, L"Win32_USBController" )) class = &GUID_DEVCLASS_USB;
+    else
+    {
+        class = &GUID_DEVICE_BATTERY;
+        flags |= DIGCF_DEVICEINTERFACE;
+        size = sizeof(struct record_battery);
+    }
+
+    devices = SetupDiGetClassDevsW( class, NULL, NULL, flags );
+    if (devices == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
+    for (i = 0; ; ++i)
+    {
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = NULL;
+        struct record_device_class *rec;
+        ULONG dev_status, problem;
+        WCHAR *name, *id;
+
+        if (flags & DIGCF_DEVICEINTERFACE)
+        {
+            if (!SetupDiEnumDeviceInterfaces( devices, NULL, class, i, &iface )) break;
+            if (!(detail = get_device_interface_detail( devices, &iface, &dev ))) continue;
+        }
+        else
+        {
+            if (!SetupDiEnumDeviceInfo( devices, i, &dev )) break;
+            if (class == &GUID_DEVCLASS_USB && is_usb_child( dev.DevInst )) continue;
+        }
+
+        id = get_device_instance_id( devices, &dev );
+        if (!id || !resize_table( table, row + 1, size ))
+        {
+            free( detail );
+            free( id );
+            status = FILL_STATUS_FAILED;
+            break;
+        }
+
+        rec = (struct record_device_class *)(table->data + row * size);
+        memset( rec, 0, size );
+        rec->device_id = id;
+        rec->pnp_device_id = wcsdup( id );
+        rec->creation_class = table->name;
+        rec->system_class = L"Win32_ComputerSystem";
+        rec->system_name = get_computername();
+        rec->description = get_device_registry_string( devices, &dev, SPDRP_DEVICEDESC );
+        if (!(name = get_device_registry_string( devices, &dev, SPDRP_FRIENDLYNAME )) && rec->description)
+            name = wcsdup( rec->description );
+        rec->name = name;
+        rec->caption = name ? wcsdup( name ) : NULL;
+        rec->error = WBEMPROX_NULL_UINT32;
+        if (CM_Get_DevNode_Status( &dev_status, &problem, dev.DevInst, 0 ) == CR_SUCCESS)
+        {
+            rec->error = problem;
+            rec->status = problem ? L"Error" : L"OK";
+        }
+        if (detail)
+        {
+            read_battery( (struct record_battery *)rec, detail->DevicePath );
+            free( detail );
+        }
+        if (match_row( table, row, cond, &status )) row++;
+        else free_row_values( table, row );
+    }
+    SetupDiDestroyDeviceInfoList( devices );
+    table->num_rows = row;
+    return status;
+}
+
+static WCHAR *usb_device_reference( const WCHAR *class, const WCHAR *id )
+{
+    static const WCHAR format[] = L"\\\\%s\\ROOT\\CIMV2:%s.DeviceID=\"%s\"";
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1], escaped[2 * MAX_DEVICE_ID_LEN], *path;
+    DWORD count = ARRAY_SIZE(computer);
+    UINT i, j;
+    SIZE_T size;
+
+    if (!GetComputerNameW( computer, &count )) return NULL;
+    for (i = j = 0; id[i]; ++i)
+    {
+        if (j + 2 >= ARRAY_SIZE(escaped)) return NULL;
+        if (id[i] == '\\' || id[i] == '"') escaped[j++] = '\\';
+        escaped[j++] = id[i];
+    }
+    escaped[j] = 0;
+    size = ARRAY_SIZE(format) + count + wcslen(class) + j;
+    if ((path = malloc( size * sizeof(WCHAR) )))
+        swprintf( path, size, format, computer, class, escaped );
+    return path;
+}
+
+static enum fill_status fill_usbcontrollerdevice( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    SP_DEVINFO_DATA dev = {sizeof(dev)};
+    WCHAR id[MAX_DEVICE_ID_LEN], controller[MAX_DEVICE_ID_LEN];
+    HDEVINFO devices;
+    UINT i, row = 0;
+
+    devices = SetupDiGetClassDevsW( NULL, L"USB", NULL, DIGCF_PRESENT | DIGCF_ALLCLASSES );
+    if (devices == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
+    for (i = 0; SetupDiEnumDeviceInfo( devices, i, &dev ); ++i)
+    {
+        struct record_usbcontrollerdevice *rec;
+        DEVINST node = dev.DevInst, parent;
+        UINT depth;
+
+        if (!SetupDiGetDeviceInstanceIdW( devices, &dev, id, ARRAY_SIZE(id), NULL )) continue;
+        /* Follow hubs and composite parents to the controller on this bus. */
+        for (depth = 0; depth < 64; ++depth)
+        {
+            if (CM_Get_Parent( &parent, node, 0 ) != CR_SUCCESS || parent == node) break;
+            if (CM_Get_Device_IDW( parent, controller, ARRAY_SIZE(controller), 0 ) != CR_SUCCESS) break;
+            if (!wcsnicmp( controller, L"USB\\", 4 ))
+            {
+                node = parent;
+                continue;
+            }
+            if (!is_usb_child( node ) || is_usb_child( parent )) break;
+
+            if (!resize_table( table, row + 1, sizeof(*rec) ))
+            {
+                status = FILL_STATUS_FAILED;
+                break;
+            }
+            rec = (struct record_usbcontrollerdevice *)(table->data + row * sizeof(*rec));
+            rec->antecedent = usb_device_reference( L"Win32_USBController", controller );
+            rec->dependent = usb_device_reference( L"Win32_PnPEntity", id );
+            if (!rec->antecedent || !rec->dependent)
+            {
+                free_row_values( table, row );
+                status = FILL_STATUS_FAILED;
+            }
+            else if (match_row( table, row, cond, &status )) row++;
+            else free_row_values( table, row );
+            break;
+        }
+        if (status == FILL_STATUS_FAILED) break;
+    }
+    SetupDiDestroyDeviceInfoList( devices );
+    table->num_rows = row;
+    return status;
+}
+
 static enum fill_status fill_usbhub( struct table *table, const struct expr *cond )
 {
     struct record_usbhub *rec;
@@ -9474,6 +9733,12 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_SystemEnclosure", C(col_systemenclosure), 0, 0, NULL, fill_systemenclosure },
 #ifdef __LIBERNT__
     { L"Win32_TimeZone", C(col_timezone), 0, 0, NULL, fill_timezone },
+    { L"Win32_Battery", C(col_battery), 0, 0, NULL, fill_device_class },
+    { L"Win32_Keyboard", C(col_device_class), 0, 0, NULL, fill_device_class },
+    { L"Win32_PointingDevice", C(col_device_class), 0, 0, NULL, fill_device_class },
+    { L"Win32_SCSIController", C(col_device_class), 0, 0, NULL, fill_device_class },
+    { L"Win32_USBController", C(col_device_class), 0, 0, NULL, fill_device_class },
+    { L"Win32_USBControllerDevice", C(col_usbcontrollerdevice), 0, 0, NULL, fill_usbcontrollerdevice },
     { L"Win32_USBHub", C(col_usbhub), 0, 0, NULL, fill_usbhub },
     { L"Win32_UserAccount", C(col_useraccount), 0, 0, NULL, fill_useraccount },
 #endif

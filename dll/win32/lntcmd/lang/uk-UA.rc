@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT Command Line Tool Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CMD_UNKNOWN_OPTION   "ПОМИЛКА: неприпустимий аргумент або параметр - '%s'.\n"
+    IDS_CMD_BAD_VALUE        "ПОМИЛКА: неприпустимий синтаксис. Значення '%s' недозволене для параметра '%.*s'.\n"
+    IDS_CMD_REPEATED         "ПОМИЛКА: неприпустимий синтаксис. Параметр '%.*s' не можна вказувати більше '1' разу(ів).\n"
+    IDS_CMD_VALUE_EXPECTED   "ПОМИЛКА: неприпустимий синтаксис. Очікується значення для '%.*s'.\n"
+    IDS_CMD_VALUE_EMPTY      "ПОМИЛКА: значення параметра '%.*s' не може бути порожнім.\n"
+    IDS_CMD_VALUE_UNEXPECTED "ПОМИЛКА: неприпустимий синтаксис. Значення не можна вказувати з параметром '%.*s'.\n"
+    IDS_CMD_INVALID_SYNTAX   "ПОМИЛКА: неприпустимий синтаксис.\n"
+    IDS_CMD_USAGE_HINT       "Введіть ""%s /?"", щоб переглянути довідку з використання.\n"
+    IDS_CMD_ERROR_PREFIX     "ПОМИЛКА: %s\r\n"
+    IDS_CMD_TOO_MANY         "ПОМИЛКА: неприпустимий синтаксис. Стандартний параметр не можна вказувати більше '%lu' разу(ів).\n"
+    IDS_CMD_USER_ALONE       "ПОМИЛКА: неприпустимий синтаксис. Параметр /U можна вказувати, лише якщо вказано /S.\n"
+    IDS_CMD_PASSWORD_ALONE   "ПОМИЛКА: неприпустимий синтаксис. Параметр /P можна вказувати, лише якщо вказано /U.\n"
+    IDS_CMD_LOCAL_LOGON      "ПОПЕРЕДЖЕННЯ: облікові дані користувача не можна використовувати для локальних підключень.\n"
+    IDS_CMD_PASSWORD_PROMPT  "Введіть пароль для %s:"
+END

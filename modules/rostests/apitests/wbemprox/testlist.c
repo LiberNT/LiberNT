@@ -24,6 +24,7 @@ extern void func_ObjectPath(void);
 extern void func_PhysicalMemory(void);
 extern void func_PhysicalMemoryArray(void);
 extern void func_PnPEntity(void);
+extern void func_DeviceClasses(void);
 extern void func_ProcessCommandLine(void);
 extern void func_ProcessMethod(void);
 extern void func_ProcessorStatus(void);
@@ -55,6 +56,7 @@ const struct test winetest_testlist[] =
     { "PhysicalMemory", func_PhysicalMemory },
     { "PhysicalMemoryArray", func_PhysicalMemoryArray },
     { "PnPEntity", func_PnPEntity },
+    { "DeviceClasses", func_DeviceClasses },
     { "ProcessCommandLine", func_ProcessCommandLine },
     { "ProcessMethod", func_ProcessMethod },
     { "ProcessorStatus", func_ProcessorStatus },

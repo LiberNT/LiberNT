@@ -47,6 +47,19 @@ ThemeWindowPoint(const WINDOWINFO *wi, POINT Point)
     return pt;
 }
 
+void
+ThemeScreenRectToWindow(const WINDOWINFO *wi, RECT *Rect)
+{
+    LONG Right = Rect->right;
+
+    OffsetRect(Rect, -wi->rcWindow.left, -wi->rcWindow.top);
+    if (wi->dwExStyle & WS_EX_LAYOUTRTL)
+    {
+        Rect->right = wi->rcWindow.right - wi->rcWindow.left - Rect->left;
+        Rect->left = wi->rcWindow.right - Right;
+    }
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
@@ -296,7 +309,7 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
 
     pcontext->hDC = GetDCEx(hWnd, hRgn, DCX_WINDOW | DCX_INTERSECTRGN | DCX_USESTYLE | DCX_KEEPCLIPRGN);
     ClientRect = pcontext->wi.rcClient;
-    OffsetRect(&ClientRect, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &ClientRect);
     /* A scrollbar control is drawn in its client area */
     if (!(pcontext->scrolltheme && !(pcontext->wi.dwStyle & (WS_HSCROLL | WS_VSCROLL))))
         ExcludeClipRect(pcontext->hDC, ClientRect.left, ClientRect.top, ClientRect.right, ClientRect.bottom);
@@ -1425,7 +1438,7 @@ static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG i
         return;
 
     rc = sbi.rcScrollBar;
-    OffsetRect(&rc, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &rc);
     pwndData->ScrollBarPainted[nBar] = RectVisible(pcontext->hDC, &rc);
 }
 
@@ -1893,6 +1906,9 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
             InflateRect(&WindowRect, -2 * GetSystemMetrics(SM_CXBORDER),
                         -2 * GetSystemMetrics(SM_CYBORDER));
         }
+
+        if (wi.dwExStyle & WS_EX_LAYOUTRTL)
+            wi.dwExStyle ^= WS_EX_LEFTSCROLLBAR;
 
         if ((wi.dwStyle & WS_VSCROLL) && (wi.dwStyle & WS_HSCROLL) &&
             (WindowRect.bottom - WindowRect.top) > GetSystemMetrics(SM_CYHSCROLL))

@@ -1,0 +1,70 @@
+/*
+ * FILE:        base/applications/network/route/lang/uk-UA.rc
+ * PURPOSE:     Ukrainian translations for LiberNT Route Command
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE1 "\n\
+Керує таблицями мережевої маршрутизації.\n\n\
+ROUTE [-f] [-p] command [destination]\n\
+                [MASK netmask] [gateway] [METRIC metric]\n\n\
+  -f           Очищає таблицю маршрутизації від усіх записів шлюзів перед\n\
+               виконанням команди. Можна використовувати з командами ADD і\n\
+               DELETE.\n\n\
+  -p           Робить маршрут постійним між перезавантаженнями системи. За\n\
+               замовчуванням маршрути не зберігаються після перезавантаження\n\
+               системи. Можна використовувати з командою ADD.\n\n\
+  command      Одна з таких команд:\n\
+                 PRINT   Виводить маршрути.\n\
+                 ADD     Додає новий маршрут.\n\
+                 DELETE  Видаляє маршрут.\n\
+  destination  Указує вузол призначення.\n\
+  netmask      Указує значення маски мережі для запису маршруту.\n\
+               Якщо не вказано, за замовчуванням 255.255.255.255.\n\
+  gateway      Указує шлюз.\n\
+  metric       Указує метрику, тобто вартість маршруту до призначення.\n\
+  interface    Указує номер інтерфейсу для вказаного маршруту.\n"
+
+    IDS_USAGE2 "\n\
+Використання route add:\n\
+route add <target> [mask <mask>] <gw> [metric <m>]\n\
+  Додає маршрут до таблиці маршрутизації IP.\n\
+  <target> — мережа або вузол, для якого додається маршрут.\n\
+  <mask>   — маска мережі (визначається автоматично, якщо не вказано).\n\
+  <gw>     — шлюз для доступу до мережі.\n\
+  <m>      — метрика (менше значення має вищий пріоритет).\n"
+
+    IDS_USAGE3 "\n\
+Приклади:\n\
+    > route PRINT               ... виводить усі маршрути\n\
+    > route PRINT 156*          ... виводить усі маршрути, що відповідають 156*\n\
+    > route ADD 156.0.0.0 MASK 255.0.0.0 156.0.1.12 METRIC 5\n\
+             призначення^       маска^     шлюз^     метрика^\n\n\
+    > route DELETE 156.0.0.0    ... видаляє маршрут\n\
+    > route DELETE 156*         ... видаляє всі маршрути, що відповідають 156*\n"
+
+    IDS_ROUTE_ADD_ERROR "Не вдалося додати маршрут\n"
+    IDS_ROUTE_DEL_ERROR "Не вдалося видалити маршрут\n"
+    IDS_ROUTE_ENUM_ERROR "Не вдалося перерахувати маршрути\n"
+    IDS_SEPARATOR "===========================================================================\n"
+    IDS_INTERFACE_LIST "Список інтерфейсів\n"
+    IDS_INTERFACE_ENTRY "0x%-2lx ........................... %s\n"
+    IDS_ETHERNET_ENTRY "0x%-2lx ...%s...... %s\n"
+    IDS_IPV4_ROUTE_TABLE "\nТаблиця маршрутів IPv4\n"
+    IDS_ACTIVE_ROUTES "Активні маршрути:\n"
+    IDS_ROUTES_ENTRY "  %15s  %15s  %15s  %15s  %6ld\n"
+    IDS_PERSISTENT_ROUTES "Постійні маршрути:\n"
+    IDS_PERSISTENT_ENTRY "  %15s  %15s  %15s  %8s\n"
+    IDS_DEFAULT_GATEWAY "Основний шлюз:%18s\n"
+    IDS_ROUTES_HEADER "Мережа призначення       Маска мережі     Шлюз           Інтерфейс  Метрика\n"
+    IDS_PERSISTENT_HEADER "Мережа призначення       Маска мережі     Шлюз       Метрика\n"
+    IDS_NONE "  Немає\n"
+    IDS_IPV6_ROUTE_TABLE "\nТаблиця маршрутів IPv6\n"
+    IDS_ROUTES6_HEADER " Іф Метрика Мережа призначення     Шлюз\n"
+    IDS_ROUTES6_ENTRY "%3lu %6lu %-24s %s\n"
+    IDS_ROUTES6_LONG_ENTRY "%3lu %6lu %s\n                                    %s\n"
+    IDS_ONLINK "На каналі"
+END

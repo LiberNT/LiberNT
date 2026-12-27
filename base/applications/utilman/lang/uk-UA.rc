@@ -1,0 +1,14 @@
+/*
+ * PROJECT:         ReactOS Utility Manager (Accessibility)
+ * LICENSE:         GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:         Ukrainian translation resource
+ * COPYRIGHT:       Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_FAIL_INIT "Не вдалося ініціалізувати бібліотеку диспетчера службових програм! Код помилки: %lu."
+    IDS_FAIL_INIT_TITLE "Помилка ініціалізації"
+END

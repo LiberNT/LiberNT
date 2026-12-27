@@ -1,0 +1,7 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_DESKLINK, "Робочий стіл (створити ярлик)"
+    IDS_SHORTCUT, "Ярлик для %s"
+}

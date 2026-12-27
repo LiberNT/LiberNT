@@ -277,14 +277,13 @@ AfdSetDisconnectDataSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 }
 
 static NTSTATUS NTAPI
-AfdOpenUserTdiHandle(PFILE_OBJECT Object, PHANDLE Handle)
+AfdOpenTdiHandle(PFILE_OBJECT Object, ULONG Attributes, PHANDLE Handle)
 {
     *Handle = NULL;
     if (Object == NULL)
         return STATUS_SUCCESS;
 
-    return ObOpenObjectByPointer(Object, 0, NULL, GENERIC_READ | GENERIC_WRITE,
-                                 *IoFileObjectType, KernelMode, Handle);
+    return ObOpenObjectByPointer(Object, Attributes, NULL, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, Handle);
 }
 
 /* The TDI handles AFD keeps are kernel handles; the caller gets its own handles in its process and closes them */
@@ -299,6 +298,7 @@ AfdGetTdiHandles(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PAFD_TDI_HANDLE_DATA32 HandleData32 = Irp->UserBuffer;
     BOOLEAN Is32Bit = AfdIs32bitIoctl(Irp);
     HANDLE AddressHandle = NULL, ConnectionHandle = NULL;
+    ULONG Attributes = Irp->RequestorMode == KernelMode ? OBJ_KERNEL_HANDLE : 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -320,11 +320,11 @@ AfdGetTdiHandles(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     ASSERT(IoGetRequestorProcess(Irp) == PsGetCurrentProcess());
 
     if ((*HandleFlags) & AFD_ADDRESS_HANDLE)
-        Status = AfdOpenUserTdiHandle(FCB->AddressFile.Object, &AddressHandle);
+        Status = AfdOpenTdiHandle(FCB->AddressFile.Object, Attributes, &AddressHandle);
 
     if (NT_SUCCESS(Status) && ((*HandleFlags) & AFD_CONNECTION_HANDLE))
     {
-        Status = AfdOpenUserTdiHandle(FCB->Connection.Object, &ConnectionHandle);
+        Status = AfdOpenTdiHandle(FCB->Connection.Object, Attributes, &ConnectionHandle);
         if (!NT_SUCCESS(Status) && AddressHandle != NULL)
         {
             ZwClose(AddressHandle);
@@ -758,12 +758,17 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         ExFreePoolWithTag(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
 
     if (FCB->Recv.Window)
-        ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+    {
+        if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+            ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+        else
+            AfdFreeWindow(FCB->Recv.Window);
+    }
 
     if (FCB->Send.Window)
-        ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->Send.Window);
     if (FCB->PendingSendWindow)
-        ExFreePoolWithTag(FCB->PendingSendWindow, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->PendingSendWindow);
 
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -1820,9 +1825,17 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject,
 
         if (CurrentIrp == Irp)
         {
+            NTSTATUS CompletionStatus = STATUS_CANCELLED;
+
             RemoveEntryList(CurrentEntry);
+            if (Function == FUNCTION_RECV)
+            {
+                PAFD_RECV_INFO RecvReq = GetLockedData(Irp, IrpSp);
+                if ((RecvReq->AfdFlags & AFD_WAITALL) && Irp->IoStatus.Information)
+                    CompletionStatus = STATUS_SUCCESS;
+            }
             CleanupPendingIrp(FCB, Irp, IrpSp, NULL);
-            UnlockAndMaybeComplete(FCB, STATUS_CANCELLED, Irp, 0);
+            UnlockAndMaybeComplete(FCB, CompletionStatus, Irp, 0);
             ObDereferenceObject(FileObject);
             return;
         }
@@ -1856,6 +1869,9 @@ AfdFastIoDeviceControl(
 
     if (IoControlCode == IOCTL_AFD_RECV)
         return AfdFastConnectedSocketReadData(FileObject, InputBuffer, InputBufferLength, IoStatus);
+
+    if (Wait && IoControlCode == IOCTL_AFD_SEND)
+        return AfdFastConnectedSocketWriteData(FileObject, InputBuffer, InputBufferLength, IoStatus);
 
     return FALSE;
 }

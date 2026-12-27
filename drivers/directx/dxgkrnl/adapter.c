@@ -16291,19 +16291,15 @@ DxgkAdapterStart(
     Progress.RundownReinitialized = TRUE;
     if (DxgkAdapterStartRoleRequiresScheduler(Role))
     {
+        /* Watch for stuck submissions (documented TDR recovery). */
+        DxgkpStartTdrWatchdog(Adapter);
+        Progress.TdrStarted = TRUE;
         InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
         InterlockedExchange(&Adapter->VidSchStopping, 0);
         (VOID)DxgkGpuVaInitializePageTablePool(Adapter);
     }
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
         DxgkPresentResume(Adapter);
-
-    /* Watch for stuck submissions (documented TDR recovery). */
-    if (DxgkAdapterStartRoleRequiresScheduler(Role))
-    {
-        DxgkpStartTdrWatchdog(Adapter);
-        Progress.TdrStarted = TRUE;
-    }
 
     /*
      * Ask the miniport to deliver vsync notifications. A WDDM 2.7 miniport

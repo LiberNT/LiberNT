@@ -493,7 +493,8 @@ IntLayeredMustStepAside(PLRD_PROP pLrdProp)
    PLIST_ENTRY Entry;
    PLRD_PROP Lower;
 
-   if (pLrdProp->Changes)
+   /* Only the compositor can show a protected window without letting others read it */
+   if (pLrdProp->Changes || IntGetWindowDisplayAffinity(pLrdProp->pWnd) != WDA_NONE)
       return TRUE;
    if (!IntIsWindowVisible(pLrdProp->pWnd))
       return FALSE;
@@ -696,6 +697,72 @@ IntLayeredFreePicture(PLRD_PROP pLrdProp)
    IntLayeredFreeBitmap(&pLrdProp->hbmPicture);
    IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
    pLrdProp->Aside = FALSE;
+}
+
+/* The compositor stopped: the window shows its picture from now on */
+VOID FASTCALL
+IntLayeredKeepPicture(PWND pWnd, PSURFACE psurf)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+   PSURFACE psurfPicture;
+   RECTL Whole = { 0 };
+   HBITMAP hbm;
+   BOOL Ret;
+
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(!IntCompositionIsEnabled());
+   /* Windows 11 drops a protected picture together with the compositor */
+   if (!psurf || !IntIsUpdateLayeredWindow(pWnd) || IntGetWindowDisplayAffinity(pWnd) != WDA_NONE)
+      return;
+   ASSERT(pLrdProp->hbmPicture == NULL);
+   ASSERT(pLrdProp->hbmBeneath == NULL);
+   Whole.right = psurf->SurfObj.sizlBitmap.cx;
+   Whole.bottom = psurf->SurfObj.sizlBitmap.cy;
+   hbm = GreCreateBitmapEx(Whole.right, Whole.bottom, 0, psurf->SurfObj.iBitmapFormat, 0, 0, NULL, 0);
+   psurfPicture = hbm ? SURFACE_ShareLockSurface(hbm) : NULL;
+   if (!psurfPicture)
+      return;
+   SURFACE_vSetPalette(psurfPicture, psurf->ppal);
+   Ret = IntCompositionCopySurface(psurfPicture, psurf, &Whole);
+   SURFACE_ShareUnlockSurface(psurfPicture);
+   if (!Ret || !GreSetObjectOwner(hbm, GDI_OBJ_HMGR_PUBLIC))
+   {
+      GreDeleteObject(hbm);
+      return;
+   }
+   pLrdProp->hbmPicture = hbm;
+   pLrdProp->Size.cx = Whole.right;
+   pLrdProp->Size.cy = Whole.bottom;
+   pLrdProp->Aside = TRUE;
+}
+
+/* The compositor runs again and shows the pictures of the top-level windows */
+VOID FASTCALL
+IntLayeredRestorePictures(VOID)
+{
+   PLIST_ENTRY Entry;
+   PLRD_PROP pLrdProp;
+   HBITMAP hbmOld;
+   RECTL Whole = { 0 };
+   HDC hdc;
+
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(IntCompositionIsEnabled());
+   for (Entry = g_LayeredProps.Flink; Entry != &g_LayeredProps; Entry = Entry->Flink)
+   {
+      pLrdProp = CONTAINING_RECORD(Entry, LRD_PROP, Entry);
+      if (!pLrdProp->hbmPicture || !IntLayeredIsComposed(pLrdProp->pWnd))
+         continue;
+      Whole.right = pLrdProp->Size.cx;
+      Whole.bottom = pLrdProp->Size.cy;
+      hdc = IntLayeredOpenBitmap(NULL, pLrdProp->hbmPicture, &hbmOld);
+      if (!hdc || !IntCompositionCopyLayeredBits(pLrdProp->pWnd, hdc, &Whole, 0, 0))
+         ERR("The picture of window %p is lost\n", pLrdProp->pWnd);
+      if (hdc)
+         IntLayeredCloseBitmap(hdc, hbmOld);
+      IntLayeredFreePicture(pLrdProp);
+      DceResetActiveDCEs(pLrdProp->pWnd);
+   }
 }
 
 VOID FASTCALL

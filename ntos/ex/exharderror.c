@@ -243,6 +243,7 @@ ExpRaiseHardError(
     PETHREAD Thread = PsGetCurrentThread();
     HARDERROR_MSG Message;
     SIZE_T BufferLength = sizeof(Message);
+    ULONG Flags = ALPC_MSGFLG_SYNC_REQUEST;
     PVOID ErrorPort;
     NTSTATUS Status;
 
@@ -341,8 +342,13 @@ ExpRaiseHardError(
                       NumberOfParameters * sizeof(ULONG_PTR));
     }
 
+    if (ExGetPreviousMode() != KernelMode)
+    {
+        Flags |= ALPC_MSGFLG_WAIT_USER_MODE;
+    }
+
     Status = LpcSendWaitReceivePort(ErrorPort,
-                                    ALPC_MSGFLG_SYNC_REQUEST,
+                                    Flags,
                                     &Message.h,
                                     &Message.h,
                                     &BufferLength,

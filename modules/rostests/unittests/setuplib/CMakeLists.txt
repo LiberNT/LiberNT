@@ -28,7 +28,5 @@ add_importlibs(setuplib_unittest advapi32 setupapi user32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET setuplib_unittest)
 
 # The catalog is generated here, because the test runs take only the files under modules/rostests of the build
-file(GENERATE
-     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/setup-catalog.$<CONFIG>.sif
-     INPUT ${REACTOS_SOURCE_DIR}/image/data/txtsetup.sif)
+create_txtsetup_sif("${CMAKE_CURRENT_BINARY_DIR}/setup-catalog.$<CONFIG>.sif")
 add_rostests_file(FILE ${CMAKE_CURRENT_BINARY_DIR}/setup-catalog.$<CONFIG>.sif SUBDIR testdata RENAME setup-catalog.sif)

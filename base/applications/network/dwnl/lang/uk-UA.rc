@@ -1,0 +1,25 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Використання: dwnl URL [DESTINATION]\n"
+    IDS_RESOLVING "Розпізнавання %s... "
+    IDS_DONE "готово.\n"
+    IDS_LENGTH_FULL "Розмір: %I64u [%s]\n"
+    IDS_LENGTH "Розмір: %I64u\n"
+    IDS_FILE_SAVED "\nФайл збережено.\n"
+    IDS_CONNECTING_TO_FULL "Підключення до %s [%s]... "
+    IDS_CONNECTING_TO "Підключення до %s... "
+    IDS_REDIRECTING_TO "Перенаправлення на %s... "
+    IDS_SEND_REQUEST "Надсилання запиту... "
+    IDS_BYTES_DOWNLOADED "Завантажено %I64u байт"
+    IDS_BYTES_DOWNLOADED_FULL "%2d%% (завантажено %I64u байт)"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ERROR_DOWNLOAD "\nПОМИЛКА: Не вдалося завантажити файл.\n"
+    IDS_ERROR_CODE "\nПОМИЛКА: %u\n"
+    IDS_ERROR_FILENAME "\nПОМИЛКА: Не вдалося визначити ім’я файлу, укажіть ім’я цільового файлу.\n"
+    IDS_ERROR_PROTOCOL "\nПОМИЛКА: Непідтримуваний протокол.\n"
+END

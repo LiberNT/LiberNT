@@ -1454,7 +1454,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa)
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault)
 {
     PPSP_WS_WATCH Watch = (PPSP_WS_WATCH)Process->WorkingSetWatch;
     KIRQL OldIrql;
@@ -1472,7 +1473,7 @@ PsWatchWorkingSet(
     if (Watch->Count < PSP_WS_WATCH_RECORDS)
     {
         Watch->Records[Watch->Count].FaultingPc = FaultingPc;
-        Watch->Records[Watch->Count].FaultingVa = FaultingVa;
+        Watch->Records[Watch->Count].FaultingVa = (PVOID)(((ULONG_PTR)FaultingVa & ~(ULONG_PTR)1) | (SoftFault != FALSE));
         Watch->Records[Watch->Count].FaultingThreadId = PsGetCurrentThreadId();
         Watch->Count++;
     }

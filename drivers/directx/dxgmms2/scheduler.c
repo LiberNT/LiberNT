@@ -12,6 +12,8 @@
  */
 
 #include "dxgmms2_private.h"
+#include <windef.h>
+#include <d3dkmddi.h>
 
 static PDXGMMS2_ADAPTER_CONTEXT
 Dxgmms2SchedulerContext(
@@ -591,10 +593,16 @@ Dxgmms2SchedulerStartAdapter(
     _Inout_ PDXGMMS2_ADAPTER_CONTEXT Context,
     _In_ ULONG NodeCount)
 {
+    DXGK_VIDSCHCAPS Caps;
+    ULONG MaxDispatched = 0;
     KIRQL OldIrql;
     NTSTATUS Status;
 
+    Caps.Value = Context->SchedulingCaps;
+    if (Context->MiniportDdiVersion >= DXGKDDI_INTERFACE_VERSION_WDDM2_3)
+        MaxDispatched = Caps.HwQueuePacketCap;
     KeAcquireSpinLock(&Context->SchedulerLock, &OldIrql);
+    Context->SchedulerCore.MaxDispatched = MaxDispatched != 0 ? MaxDispatched : DXGMMS2_SCHED_MAX_DISPATCHED;
     Status = Dxgmms2SchedCoreStart(&Context->SchedulerCore, NodeCount != 0 ? NodeCount : 1);
     KeReleaseSpinLock(&Context->SchedulerLock, OldIrql);
     return Status;
