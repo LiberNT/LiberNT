@@ -175,6 +175,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/PcGuid.cpp
     ks/PcMidi.cpp
     ks/PcPacket.cpp
+    ks/PcRuntimePower.cpp
     ks/PcTest.cpp
     usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
