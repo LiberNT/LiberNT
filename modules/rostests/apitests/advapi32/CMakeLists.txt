@@ -90,6 +90,7 @@ list(APPEND SOURCE
     RegQueryValueExW.c
     RegRenameKeySaved.c
     RegSetValueEx.c
+    RegUserView.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
