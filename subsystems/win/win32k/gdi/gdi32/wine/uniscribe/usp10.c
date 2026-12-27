@@ -1324,6 +1324,19 @@ static BOOL script_is_numeric(enum usp10_script script)
 }
 
 #ifdef __LIBERNT__
+/* Windows 11: tabs and line breaks are items of their own, the other C0 control characters stay together */
+static BOOL continues_control_item(WCHAR previous, WCHAR ch)
+{
+    static const WCHAR separate[] = L"\t\n\r\x1c\x1d\x1e\x85";
+
+    if (wcschr(separate, ch))
+        return FALSE;
+    if (previous == ch)
+        return TRUE;
+    return ch < 0xa0 && previous < 0xa0 && ch != '\v' && ch != 0x1f && previous != '\v' && previous != 0x1f &&
+           !wcschr(separate, previous);
+}
+
 /* The next character that is not a tab, a line break or the like: -1 or count when there is none */
 static int skip_control_characters(const WCHAR *text, const enum usp10_script *scripts, int index, int count, int step)
 {
@@ -1794,7 +1807,8 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         /* changes in script */
 #ifdef __LIBERNT__
         else if (((pwcInChars[cnt] != Numeric_space || pItems[index].a.eScript == Script_Control) && (New_Script != -1) &&
-                  (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
+                  (New_Script != pItems[index].a.eScript)) ||
+                 (New_Script == Script_Control && !continues_control_item(pwcInChars[cnt - 1], pwcInChars[cnt])))
 #else
         else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
 #endif
