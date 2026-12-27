@@ -735,6 +735,9 @@ Ndis6InitializeLogicalAdapter(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
 
     /* Per-adapter native NDIS 6 protocol binding list. Populated by
      * NdisOpenAdapterEx, walked by the native send/receive datapath. */
@@ -2035,6 +2038,9 @@ Ndis6CreateImInstance(
     InitializeListHead(&Ext->FilterModuleList);
     KeInitializeSpinLock(&Ext->FilterOidContextListLock);
     InitializeListHead(&Ext->FilterOidContextList);
+    KeInitializeSpinLock(&Ext->OidQueueLock);
+    InitializeListHead(&Ext->OidQueue);
+    ExInitializeWorkItem(&Ext->OidQueueWorkItem, Ndis6FilterOidQueueWorker, Adapter);
     KeInitializeSpinLock(&Ext->ProtocolBindingListLock);
     InitializeListHead(&Ext->ProtocolBindingList);
 
