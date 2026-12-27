@@ -13960,15 +13960,57 @@ DxgkpVidMmPlaceWithApertureEviction(
     }
 }
 
+/* The segments the allocation can live in, the ones its miniport prefers first. */
+static ULONG
+DxgkpVidMmGetPlacementOrder(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _Out_writes_to_(VIDMM_MAX_SEGMENTS, return) PULONG SegmentIds)
+{
+    D3DDDI_SEGMENTPREFERENCE Preferred = Allocation->PreferredSegment;
+    ULONG Preferences[5];
+    ULONG Ordered = 0;
+    ULONG Count = 0;
+    ULONG Index;
+
+    ASSERT(Adapter->SegmentCount <= VIDMM_MAX_SEGMENTS);
+
+    Preferences[0] = Preferred.SegmentId0;
+    Preferences[1] = Preferred.SegmentId1;
+    Preferences[2] = Preferred.SegmentId2;
+    Preferences[3] = Preferred.SegmentId3;
+    Preferences[4] = Preferred.SegmentId4;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Preferences) + Adapter->SegmentCount; ++Index)
+    {
+        ULONG SegmentId = Index < RTL_NUMBER_OF(Preferences) ? Preferences[Index]
+                                                             : Index - RTL_NUMBER_OF(Preferences) + 1;
+
+        if (SegmentId > Adapter->SegmentCount ||
+            !VidMmAllocationSupportsSegment(Allocation, SegmentId) ||
+            (Ordered & (1UL << (SegmentId - 1))) != 0)
+        {
+            continue;
+        }
+        Ordered |= 1UL << (SegmentId - 1);
+        SegmentIds[Count++] = SegmentId;
+    }
+    ASSERT(Count <= Adapter->SegmentCount);
+    return Count;
+}
+
 static NTSTATUS
-DxgkpVidMmMakeResidentOwned(
+DxgkpVidMmPlaceResidentOwned(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN ApertureOnly,
     _In_ BOOLEAN DeferAperturePaging,
     _Out_opt_ PBOOLEAN OutAperturePagingRequired)
 {
     PDXGKRNL_SEGMENT Segments;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG SegmentIds[VIDMM_MAX_SEGMENTS];
+    ULONG SegmentIdCount;
     ULONG i;
     BOOLEAN Placed = FALSE;
     BOOLEAN UserMapped;
@@ -14003,15 +14045,14 @@ DxgkpVidMmMakeResidentOwned(
     }
 
     Segments = ADAPTER_SEGMENTS(Adapter);
-    for (i = 0; i < Adapter->SegmentCount && !Placed; i++)
+    SegmentIdCount = DxgkpVidMmGetPlacementOrder(Adapter, Allocation, SegmentIds);
+    for (i = 0; i < SegmentIdCount && !Placed; i++)
     {
-        PDXGKRNL_SEGMENT Seg = &Segments[i];
+        PDXGKRNL_SEGMENT Seg = &Segments[SegmentIds[i] - 1];
 
-        if (!VidMmAllocationSupportsSegment(Allocation, Seg->SegmentId))
-            continue;
         if (VidMmSegmentIsAperture(Seg) && Allocation->SystemMemory == NULL)
             continue;
-        if (UserMapped && !VidMmSegmentIsAperture(Seg))
+        if ((UserMapped || ApertureOnly) && !VidMmSegmentIsAperture(Seg))
             continue;
         Status = DxgkVidMmTryPlaceInSegment(Seg, Allocation);
         if (NT_SUCCESS(Status))
@@ -14051,18 +14092,16 @@ DxgkpVidMmMakeResidentOwned(
         goto Cleanup;
     }
 
-    for (i = 0; i < Adapter->SegmentCount && !Placed; i++)
+    for (i = 0; i < SegmentIdCount && !Placed; i++)
     {
-        PDXGKRNL_SEGMENT Seg = &Segments[i];
+        PDXGKRNL_SEGMENT Seg = &Segments[SegmentIds[i] - 1];
         PDXGKVMM_ALLOCATION Victim;
         BOOLEAN VictimOffered;
         ULONG VictimPriority;
         ULONG AllocationPriority;
         ULONG VictimOwnerToken;
 
-        if (!VidMmAllocationSupportsSegment(Allocation, Seg->SegmentId))
-            continue;
-        if (VidMmSegmentIsAperture(Seg) || UserMapped)
+        if (VidMmSegmentIsAperture(Seg) || UserMapped || ApertureOnly)
             continue;
         ExAcquireFastMutex(&Seg->Lock);
         Victim = VidMmFindLowestPriorityResident(Seg);
@@ -14109,12 +14148,11 @@ DxgkpVidMmMakeResidentOwned(
         }
     }
 
-    for (i = 0; i < Adapter->SegmentCount && !Placed; i++)
+    for (i = 0; i < SegmentIdCount && !Placed; i++)
     {
-        PDXGKRNL_SEGMENT Seg = &Segments[i];
+        PDXGKRNL_SEGMENT Seg = &Segments[SegmentIds[i] - 1];
 
-        if (!VidMmAllocationSupportsSegment(Allocation, Seg->SegmentId) ||
-            !VidMmSegmentIsAperture(Seg) ||
+        if (!VidMmSegmentIsAperture(Seg) ||
             Seg->Flags.PitchAlignment ||
             Allocation->SystemMemory == NULL)
             continue;
@@ -14163,6 +14201,26 @@ DxgkpVidMmMakeResidentOwned(
                                              OutAperturePagingRequired);
 
 Cleanup:
+    return Status;
+}
+
+static NTSTATUS
+DxgkpVidMmMakeResidentOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN DeferAperturePaging,
+    _Out_opt_ PBOOLEAN OutAperturePagingRequired)
+{
+    NTSTATUS Status;
+
+    Status = DxgkpVidMmPlaceResidentOwned(Allocation, Adapter, FALSE, DeferAperturePaging, OutAperturePagingRequired);
+    /* Without a paging engine the content can only stay in system memory, where an aperture reaches it. */
+    if ((Status == STATUS_NOT_SUPPORTED || Status == STATUS_DEVICE_NOT_READY) && Allocation->SystemMemory != NULL)
+    {
+        ASSERT(!Allocation->Resident);
+        if (NT_SUCCESS(DxgkpVidMmPlaceResidentOwned(Allocation, Adapter, TRUE, DeferAperturePaging, OutAperturePagingRequired)))
+            Status = STATUS_SUCCESS;
+    }
     return Status;
 }
 
