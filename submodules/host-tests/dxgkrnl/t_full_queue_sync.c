@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A wait or a signal behind a full queue is held back until there is room instead of failing
+ * PURPOSE:     Work, a wait or a signal behind a full queue is held back until there is room instead of failing
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -24,7 +24,8 @@ static DXGKRNL_PROCESS Process;
 static DXGKRNL_CONTEXT Context;
 static ULONG SlicesUntilEnd, RoomWaits, Admitted;
 static ULONG Queued;
-static BOOLEAN Full, Terminating;
+static ULONG WorkAdmitted, Transactions;
+static BOOLEAN Full, Terminating, TransactionOpen;
 static QUEUE_END End;
 
 PETHREAD NTAPI PsGetCurrentThread(VOID) { return (PETHREAD)(ULONG_PTR)0x1000; }
@@ -43,7 +44,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
         Context.StreamAdmissionMutex.Header.SignalState = 0;
         return STATUS_SUCCESS;
     }
-    HOST_CHECK(Object == &Context.StreamRoomEvent);
+    HOST_CHECK(Object == &Context.StreamRoomEvent || Object == &Adapter.FenceProgressEvent);
+    HOST_CHECK(!TransactionOpen);
     HOST_CHECK(Context.StreamAdmissionMutex.Header.SignalState == 1);
     HOST_CHECK_MSG(Timeout != NULL && Timeout->QuadPart < 0, "a wait for room cannot notice that its thread is being ended");
     HOST_CHECK(RoomWaits < 64);
@@ -60,6 +62,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
             Full = FALSE;
             if (Queued != 0)
                 Queued = FULL_DEPTH - 1;
+            if (Context.StreamFixedFenceCount == FULL_DEPTH)
+                Context.StreamFixedFenceCount--;
             return STATUS_SUCCESS;
         case QueueLosesDevice:
             Device.ExecutionState = D3DKMT_DEVICEEXECUTION_RESET;
@@ -119,6 +123,45 @@ AdmitSignal(DXGMMS2_ADAPTER_HANDLE A, const DXGMMS2_ADMIT_CONTEXT_SIGNAL_V1 *Inf
 }
 
 static NTSTATUS NTAPI
+AdmitWork(DXGMMS2_ADAPTER_HANDLE A, DXGMMS2_CONTEXT_STREAM_HANDLE S, const DXGMMS2_ADMIT_CONTEXT_WORK_V1 *Info, PULONGLONG Sequence)
+{
+    WorkAdmitted++;
+    return Admit(Sequence);
+}
+
+VOID VidSchReferenceContextOrderPacket(PVIDSCH_DMA_PACKET Packet) { }
+VOID VidSchDereferenceContextOrderPacket(PVIDSCH_DMA_PACKET Packet) { }
+
+BOOLEAN
+DxgkBeginKmdTransactionPastMonitorPower(PDXGKRNL_ADAPTER A)
+{
+    HOST_CHECK(!TransactionOpen);
+    TransactionOpen = TRUE;
+    Transactions++;
+    return TRUE;
+}
+
+VOID
+DxgkEndKmdTransaction(PDXGKRNL_ADAPTER A)
+{
+    HOST_CHECK(TransactionOpen);
+    TransactionOpen = FALSE;
+}
+
+NTSTATUS
+DxgkYieldKmdTransactionForContextRoom(PDXGKRNL_ADAPTER A, PDXGKRNL_CONTEXT C, DXGK_CONTEXT_ORDER_ROOM Room, ULONGLONG Deadline, PBOOLEAN Held)
+{
+    NTSTATUS Status;
+
+    DxgkEndKmdTransaction(A);
+    *Held = FALSE;
+    Status = DxgkContextOrderWaitForRoom(C, Room, Deadline);
+    if (NT_SUCCESS(Status))
+        *Held = DxgkBeginKmdTransactionPastMonitorPower(A);
+    return Status;
+}
+
+static NTSTATUS NTAPI
 QueryStream(DXGMMS2_ADAPTER_HANDLE A, DXGMMS2_CONTEXT_STREAM_HANDLE S, PDXGMMS2_CONTEXT_STREAM_SNAPSHOT_V1 Snapshot)
 {
     Snapshot->QueueDepth = Queued != 0 ? DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH : FULL_DEPTH;
@@ -147,6 +190,7 @@ Setup(ULONG Slices, QUEUE_END HowItEnds)
     Interface->AdmitWait = AdmitWait;
     Interface->ResolveWait = (PVOID)(ULONG_PTR)1;
     Interface->AdmitSignal = AdmitSignal;
+    Interface->AdmitWork = AdmitWork;
     Device.Adapter = &Adapter;
     Device.ProcessRecord = &Process;
     Device.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
@@ -164,6 +208,9 @@ Setup(ULONG Slices, QUEUE_END HowItEnds)
     Queued = 0;
     Process.QueuedOrderBytes = 0;
     Terminating = FALSE;
+    TransactionOpen = FALSE;
+    Transactions = 0;
+    WorkAdmitted = 0;
     End = HowItEnds;
 }
 
@@ -247,8 +294,124 @@ TestProcessLimit(BOOLEAN Signal)
     HOST_CHECK(RoomWaits == 0);
 }
 
+/* What a render call does: submit, and ask to be held back when that is refused */
+static NTSTATUS
+Render(PVIDSCH_DMA_PACKET Packet, NTSTATUS Refusal)
+{
+    BOOLEAN Held = DxgkBeginKmdTransactionPastMonitorPower(&Adapter);
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Status = Refusal == STATUS_DEVICE_BUSY && Full ? STATUS_DEVICE_BUSY : DxgkContextOrderCheckRoom(&Context, DxgkContextOrderRoomWork);
+        if (NT_SUCCESS(Status))
+        {
+            Status = DxgkContextOrderAdmitPacket(&Context, Packet, DxgkContextOrderRoomWork);
+            break;
+        }
+        HOST_CHECK(Status == STATUS_DEVICE_BUSY);
+        Status = DxgkContextOrderHoldSubmission(&Adapter, &Context, Refusal, &Held);
+        HOST_CHECK(Held == TransactionOpen);
+        if (!NT_SUCCESS(Status))
+            break;
+        HOST_CHECK(Held);
+    }
+    if (Held)
+        DxgkEndKmdTransaction(&Adapter);
+    return Status;
+}
+
+static VOID
+FillWithFixedFences(ULONG Slices, QUEUE_END HowItEnds)
+{
+    Setup(Slices, HowItEnds);
+    Queued = FULL_DEPTH;
+    Context.StreamFixedFenceCount = FULL_DEPTH;
+}
+
+static VOID
+TestWork(NTSTATUS Refusal)
+{
+    static const struct { QUEUE_END End; NTSTATUS Status; } Losses[] =
+    {
+        { QueueLosesDevice, STATUS_DEVICE_REMOVED },
+        { QueueLosesContext, STATUS_DEVICE_REMOVED },
+        { QueueLosesThread, STATUS_THREAD_IS_TERMINATING }
+    };
+    DXGMMS2_CONTEXT_RETIREMENT_V1 Retirement;
+    VIDSCH_DMA_PACKET Packet;
+    ULONG Slices, Index;
+    NTSTATUS Status;
+
+    for (Slices = 0; Slices <= 20; Slices++)
+    {
+        FillWithFixedFences(Slices, QueueDrains);
+        RtlZeroMemory(&Packet, sizeof(Packet));
+        Packet.Context = &Context;
+        Status = Render(&Packet, Refusal);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "work behind a queue that stays full for %u waits fails with 0x%08X", Slices, (unsigned)Status);
+        HOST_CHECK(WorkAdmitted == 1);
+        HOST_CHECK(RoomWaits == Slices + 1);
+        HOST_CHECK(Transactions == Slices + 2);
+        HOST_CHECK(Context.StreamFixedFenceCount == FULL_DEPTH);
+
+        RtlZeroMemory(&Retirement, sizeof(Retirement));
+        Retirement.Sequence = 1;
+        Retirement.ClientTag = (ULONGLONG)(ULONG_PTR)Packet.ContextOrderOperation;
+        DxgkContextOrderRetire(&Context, &Retirement);
+        HOST_CHECK(Context.StreamFixedFenceCount == FULL_DEPTH - 1);
+        HOST_CHECK(Process.QueuedOrderBytes == 0);
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Losses); Index++)
+    {
+        FillWithFixedFences(3, Losses[Index].End);
+        RtlZeroMemory(&Packet, sizeof(Packet));
+        Packet.Context = &Context;
+        Status = Render(&Packet, Refusal);
+        HOST_CHECK_MSG(Status == Losses[Index].Status, "work ends with 0x%08X", (unsigned)Status);
+        HOST_CHECK(WorkAdmitted == 0);
+        HOST_CHECK(!TransactionOpen);
+        HOST_CHECK(Context.StreamFixedFenceCount == FULL_DEPTH);
+    }
+}
+
+/* Only packets with a fixed fence fill a queue that is not virtual, and a present past admission never waits */
+static VOID
+TestFixedFences(VOID)
+{
+    VIDSCH_DMA_PACKET Packet;
+
+    FillWithFixedFences(0, QueueDrains);
+    HOST_CHECK(DxgkContextOrderCheckRoom(&Context, DxgkContextOrderRoomWork) == STATUS_DEVICE_BUSY);
+    HOST_CHECK(DxgkContextOrderCheckRoom(&Context, DxgkContextOrderRoomSync) == STATUS_SUCCESS);
+    HOST_CHECK(DxgkContextOrderCheckRoom(&Context, DxgkContextOrderRoomPresent) == STATUS_SUCCESS);
+    HOST_CHECK(Send(FALSE) == STATUS_SUCCESS);
+    HOST_CHECK(Send(TRUE) == STATUS_SUCCESS);
+    HOST_CHECK(Context.StreamFixedFenceCount == FULL_DEPTH);
+
+    Process.QueuedOrderBytes = DXGK_PROCESS_MAX_QUEUED_BYTES;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Context = &Context;
+    HOST_CHECK(DxgkContextOrderAdmitPacket(&Context, &Packet, DxgkContextOrderRoomPresent) == STATUS_SUCCESS);
+    HOST_CHECK(Context.StreamFixedFenceCount == FULL_DEPTH + 1);
+    HOST_CHECK(RoomWaits == 0);
+
+    FillWithFixedFences(0, QueueDrains);
+    Queued = 1000;
+    Context.VirtualAddressing = TRUE;
+    Context.StreamFixedFenceCount = 0;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Context = &Context;
+    HOST_CHECK(DxgkContextOrderAdmitPacket(&Context, &Packet, DxgkContextOrderRoomWork) == STATUS_SUCCESS);
+    HOST_CHECK(Context.StreamFixedFenceCount == 0);
+    HOST_CHECK(RoomWaits == 0);
+}
+
 int main(void)
 {
+    TestWork(STATUS_RETRY);
+    TestWork(STATUS_DEVICE_BUSY);
+    TestFixedFences();
     TestProcessLimit(FALSE);
     TestProcessLimit(TRUE);
     TestOne(FALSE);

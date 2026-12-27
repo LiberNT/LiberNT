@@ -63,6 +63,7 @@ extern void func_ctxvalidate(void);
 extern void func_gpuvareserve(void);
 extern void func_broadcast_signal(void);
 extern void func_gpusync(void);
+extern void func_heldcontext(void);
 extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
@@ -180,6 +181,7 @@ const struct test winetest_testlist[] =
     { "gpuvareserve",  func_gpuvareserve },
     { "broadcast_signal", func_broadcast_signal },
     { "gpusync",       func_gpusync },
+    { "heldcontext",   func_heldcontext },
     { "syncshare",     func_syncshare },
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },
