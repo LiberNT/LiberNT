@@ -57,6 +57,7 @@ extern void func_pipelib(void);
 extern void func_placedres(void);
 extern void func_planar(void);
 extern void func_predication(void);
+extern void func_present_data(void);
 extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
@@ -172,6 +173,7 @@ const struct test winetest_testlist[] =
     { "placedres", func_placedres },
     { "planar", func_planar },
     { "predication", func_predication },
+    { "present_data", func_present_data },
     { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },

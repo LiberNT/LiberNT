@@ -53,6 +53,7 @@ list(APPEND SOURCE
     pipelib.cpp
     placedres.cpp
     planar.cpp predication.cpp
+    present_data.cpp
     presentwait.cpp
     psodesc.cpp
     queryheap.cpp
@@ -108,7 +109,7 @@ list(APPEND SOURCE
     word_views.cpp
     testlist.c)
 
-set_source_files_properties(alias_barrier.cpp ddibuild.cpp driver_parts.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
+set_source_files_properties(alias_barrier.cpp ddibuild.cpp driver_parts.cpp present_data.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
 add_executable(d3d12_apitest ${SOURCE})
 set_module_type(d3d12_apitest win32cui)
 target_compile_definitions(d3d12_apitest PRIVATE WIDL_EXPLICIT_AGGREGATE_RETURNS)
