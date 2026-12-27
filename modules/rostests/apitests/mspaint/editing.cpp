@@ -736,6 +736,13 @@ Change(Document *Doc, int Which)
                 return Doc->CommitEdit();
             Doc->CancelEdit();
             return false;
+        case 37:
+        {
+            Image *Pattern = Image::Create(3, 2);
+            bool Done = Pattern && Doc->FillPattern(Pattern);
+            Drop(Pattern);
+            return Done;
+        }
         default:
             if (!Line.Begin(Doc, Style, Which == 25 ? StrokeKind::Paint : Which == 26 ? StrokeKind::Smudge :
                             StrokeKind::Heal, 10, 10, 1))
@@ -751,7 +758,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 74; Turn++)
+    for (int Turn = 0; Turn < 76; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;

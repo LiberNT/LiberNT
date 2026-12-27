@@ -105,6 +105,104 @@ void Studio::PickAt(float x, float y, int which)
         SetColor(which, p | 0xFF000000);
 }
 
+float Studio::GridStep() const
+{
+    float step = 10;
+
+    for (bool five = true; step * m_Tabs[m_Current]->Look.Zoom < 16 * m_Scale && step < 10000; five = !five)
+        step *= five ? 5 : 2;
+    return step;
+}
+
+bool Studio::Pull(int axis, float *value, float *reach, bool edges) const
+{
+    const Tab *tab = m_Tabs[m_Current];
+    int extent = axis ? tab->Doc->Height() : tab->Doc->Width();
+    float start = *value, nearest = *value, lines[MaxGuides + 4];
+    int count = 0;
+
+    for (int i = 0; i < tab->GuideCount[axis]; i++)
+        lines[count++] = (float)tab->Guides[axis][i];
+    if (m_Settings.Grid)
+        lines[count++] = floorf(start / GridStep() + 0.5f) * GridStep();
+    for (int i = 0; edges && i < 3; i++)
+        lines[count++] = extent * i / 2.0f;
+    for (int i = 0; i < count; i++)
+    {
+        if (fabsf(lines[i] - start) < *reach)
+        {
+            *reach = fabsf(lines[i] - start);
+            nearest = lines[i];
+        }
+    }
+    *value = nearest;
+    return nearest != start;
+}
+
+Point Studio::PullPoint(Point at) const
+{
+    float reach = 6 * m_Scale / m_Tabs[m_Current]->Look.Zoom, other = reach;
+
+    if (m_Settings.Snap)
+    {
+        Pull(0, &at.X, &reach, false);
+        Pull(1, &at.Y, &other, false);
+    }
+    return at;
+}
+
+void Studio::PullMove()
+{
+    bool edges = m_PullBox.Width() < Doc()->Width() || m_PullBox.Height() < Doc()->Height();
+
+    if (!m_Settings.Snap || m_PullBox.Empty())
+        return;
+    for (int axis = 0; axis < 2; axis++)
+    {
+        float *to = axis ? &m_To.Y : &m_To.X, from = axis ? m_From.Y : m_From.X, moved = *to - from, best = moved;
+        float low = (float)(axis ? m_PullBox.Top : m_PullBox.Left), high = (float)(axis ? m_PullBox.Bottom : m_PullBox.Right);
+        float reach = 6 * m_Scale / m_Tabs[m_Current]->Look.Zoom;
+        for (int i = 0; i < 3 && moved != 0; i++)
+        {
+            float edge = low + (high - low) * i / 2, place = edge + moved;
+            if (Pull(axis, &place, &reach, edges))
+                best = place - edge;
+        }
+        *to = from + best;
+    }
+}
+
+bool Studio::AddGuide(int axis, int place)
+{
+    Tab *tab = m_Tabs[m_Current];
+
+    for (int i = 0; i < tab->GuideCount[axis]; i++)
+    {
+        if (tab->Guides[axis][i] == place)
+            return false;
+    }
+    if (tab->GuideCount[axis] == MaxGuides)
+        return false;
+    tab->Guides[axis][tab->GuideCount[axis]++] = place;
+    return true;
+}
+
+int Studio::GuideAt(float x, float y, int *axis) const
+{
+    const Tab *tab = m_Tabs[m_Current];
+    Point at = ToDocument(x, y);
+
+    for (*axis = 0; *axis < 2; ++*axis)
+    {
+        for (int i = tab->GuideCount[*axis] - 1; i >= 0; i--)
+        {
+            if (fabsf(tab->Guides[*axis][i] - (*axis ? at.Y : at.X)) * tab->Look.Zoom <= 4 * m_Scale)
+                return i;
+        }
+    }
+    return -1;
+}
+
 void Studio::ToolDown(float x, float y, int modifiers, float pressure)
 {
     static const Tip Tips[] = { Tip::Flat, Tip::Ink, Tip::Chalk, Tip::Air };
@@ -181,6 +279,13 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
     switch (tool)
     {
         case Tool::Move:
+            m_Handle = GuideAt(x, y, &m_GuideAxis);
+            if (m_Handle >= 0)
+            {
+                m_GuideStart = tab->Guides[m_GuideAxis][m_Handle];
+                m_Drag = Drag::Guide;
+                break;
+            }
             if (CanEditLayer() && StartMove((modifiers & ModAlt) != 0))
                 m_Drag = Drag::Move;
             break;
@@ -197,6 +302,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             }
             if (tool != Tool::SelectFree)
             {
+                m_From = m_To = PullPoint(at);
                 m_Drag = Drag::Select;
                 break;
             }
@@ -217,6 +323,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             }
             if (m_Polygon && (modifiers & ModShift))
                 at = Straight(m_Path.Last(), at);
+            at = PullPoint(at);
             if (!m_Polygon)
             {
                 m_Path.Clear();
@@ -230,6 +337,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         case Tool::Gradient:
             if (CanEditLayer())
             {
+                m_From = m_To = PullPoint(at);
                 if (Doc()->BeginEdit())
                     m_Drag = Drag::Gradient;
                 else
@@ -240,6 +348,8 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         case Tool::Crop:
             m_Handle = m_HasCrop ? CropHandle(x, y) : -1;
             m_CropStart = m_CropBox;
+            if (m_Handle < 0)
+                m_From = m_To = PullPoint(at);
             m_Drag = Drag::Crop;
             break;
 
@@ -282,6 +392,7 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             m_MoveBox = MakeBox(0, 0, 0, 0);
             if (CanEditLayer())
             {
+                m_From = m_To = PullPoint(at);
                 if (Doc()->BeginEdit())
                     m_Drag = Drag::Shape;
                 else
@@ -354,6 +465,7 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             break;
 
         case Drag::Select:
+            at = PullPoint(at);
             m_To = (modifiers & ModShift) && !(m_StrokeModifiers & ModShift) ? Square(m_From, at) : at;
             Layout();
             m_Device->Invalidate(MakeBox(0, 0, m_Width, m_CanvasBox.Bottom));
@@ -369,7 +481,7 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             int dx = Round(at.X - m_From.X), dy = Round(at.Y - m_From.Y);
             Box box = m_CropStart;
             if (m_Handle < 0)
-                box = BoxFrom(m_From, modifiers & ModShift ? Square(m_From, at) : at);
+                box = BoxFrom(m_From, modifiers & ModShift ? Square(m_From, PullPoint(at)) : PullPoint(at));
             else if (m_Handle == 8)
             {
                 dx = Clamp(dx, -box.Left, Doc()->Width() - box.Right);
@@ -380,14 +492,18 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             {
                 static const int8_t Sides[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { 1, 0 },
                                                     { 1, 1 },   { 0, 1 },  { -1, 1 }, { -1, 0 } };
+                Point first = { (float)box.Left + dx, (float)box.Top + dy };
+                Point last = { (float)box.Right + dx, (float)box.Bottom + dy };
+                first = PullPoint(first);
+                last = PullPoint(last);
                 if (Sides[m_Handle][0] < 0)
-                    box.Left = Min(box.Left + dx, box.Right - 1);
+                    box.Left = Min(Round(first.X), box.Right - 1);
                 if (Sides[m_Handle][0] > 0)
-                    box.Right = Max(box.Right + dx, box.Left + 1);
+                    box.Right = Max(Round(last.X), box.Left + 1);
                 if (Sides[m_Handle][1] < 0)
-                    box.Top = Min(box.Top + dy, box.Bottom - 1);
+                    box.Top = Min(Round(first.Y), box.Bottom - 1);
                 if (Sides[m_Handle][1] > 0)
-                    box.Bottom = Max(box.Bottom + dy, box.Top + 1);
+                    box.Bottom = Max(Round(last.Y), box.Top + 1);
             }
             m_CropBox = Intersect(box, Doc()->Bounds());
             m_HasCrop = !m_CropBox.Empty();
@@ -405,6 +521,7 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
                 else
                     m_To.X = m_From.X;
             }
+            PullMove();
             ApplyMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
 
@@ -413,8 +530,13 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             InvalidateCanvas();
             break;
 
+        case Drag::Guide:
+            tab->Guides[m_GuideAxis][m_Handle] = Round(m_GuideAxis ? at.Y : at.X);
+            InvalidateCanvas();
+            break;
+
         case Drag::Gradient:
-            m_To = at;
+            m_To = at = PullPoint(at);
             DrawGradient(at, modifiers);
             break;
 
@@ -423,7 +545,7 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
             break;
 
         case Drag::Shape:
-            m_To = at;
+            m_To = at = PullPoint(at);
             DrawShape(m_From, at, modifiers);
             break;
 
@@ -477,6 +599,15 @@ void Studio::ToolUp(float x, float y, int modifiers)
         case Drag::Move:
             EndMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
+
+        case Drag::Guide:
+        {
+            int *guides = tab->Guides[m_GuideAxis], place = guides[m_Handle];
+            if (place < 0 || place > (m_GuideAxis ? tab->Doc->Height() : tab->Doc->Width()))
+                guides[m_Handle] = guides[--tab->GuideCount[m_GuideAxis]];
+            InvalidateCanvas();
+            break;
+        }
 
         case Drag::Outline:
         {
@@ -532,6 +663,8 @@ void Studio::CancelTool()
     }
     else if (m_Drag == Drag::Crop)
         m_HasCrop = false;
+    else if (m_Drag == Drag::Guide)
+        m_Tabs[m_Current]->Guides[m_GuideAxis][m_Handle] = m_GuideStart;
     m_Path.Clear();
     m_Polygon = false;
     m_Drag = Drag::None;
@@ -786,6 +919,7 @@ bool Studio::StartMove(bool copy)
     }
     m_MoveMask = mask ? const_cast<Mask *>(mask)->AddRef() : NULL;
     m_MoveBox = m_LiftedBox;
+    m_PullBox = Offset(ImageBounds(m_Lifted), m_LiftedBox.Left, m_LiftedBox.Top);
     m_MoveCopy = copy;
     return true;
 }

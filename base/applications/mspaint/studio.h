@@ -177,6 +177,8 @@ struct Settings
     int Shown[ToolSlots];
     bool GradientFade;
     bool PixelGrid;
+    bool Grid;
+    bool Snap;
     bool Pressure;
     bool Connected;
     Pixel Colors[2];
@@ -200,6 +202,8 @@ struct View
     bool Fit;
 };
 
+const int MaxGuides = 16;
+
 struct Tab
 {
     Document *Doc;
@@ -211,6 +215,8 @@ struct Tab
     bool FlatSaveAccepted;
     bool HasRuler;
     Point Ruler[2];
+    int GuideCount[2];
+    int Guides[2][MaxGuides];
     unsigned RecoveryId, RecoveryStamp;
 };
 
@@ -310,7 +316,8 @@ private:
         Pick,
         Outline,
         Gradient,
-        Transform
+        Transform,
+        Guide
     };
 
     Studio(const Studio &);
@@ -387,6 +394,13 @@ private:
     void CancelTool();
     bool CanEditLayer();
     Point Snap(Point at) const;
+    float GridStep() const;
+    bool Pull(int axis, float *value, float *reach, bool edges) const;
+    Point PullPoint(Point at) const;
+    void PullMove();
+    bool AddGuide(int axis, int place);
+    int GuideAt(float x, float y, int *axis) const;
+    void PaintGuides();
     void PickAt(float x, float y, int which);
     void SelectShape(int modifiers);
     void DrawShape(Point from, Point to, int modifiers);
@@ -430,6 +444,9 @@ private:
     int m_RowScroll, m_LayersTop;
     bool m_ShowSteps;
     int m_StepSeen;
+    int m_GuideAxis, m_GuideStart;
+    Image *m_Pattern;
+    Box m_PullBox;
     Control m_Hot, m_Press;
     int m_Focus;
     int m_Notice;

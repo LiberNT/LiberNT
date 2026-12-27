@@ -167,6 +167,7 @@ public:
     bool Flip(bool horizontal);
 
     Image *CopySelection(bool merged) const;
+    bool FillPattern(const Image *pattern);
 
     bool CanUndo() const { return m_Position > 0; }
     bool CanRedo() const { return m_Position < m_Steps.Count(); }

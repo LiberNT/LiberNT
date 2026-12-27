@@ -37,6 +37,8 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Fill with drawing color\tCtrl+Backspace", CMD_FILL
         MENUITEM "Fill with s&econd color\tCtrl+Shift+Backspace", CMD_FILL_SECOND
+        MENUITEM "Fill with patter&n", CMD_PATTERN_FILL
+        MENUITEM "Use selection as patte&rn", CMD_PATTERN_SET
         MENUITEM "&Outline...", CMD_EFFECT_FIRST + 32
         MENUITEM SEPARATOR
         MENUITEM "Free tr&ansform\tCtrl+T", CMD_TRANSFORM
@@ -245,6 +247,16 @@ BEGIN
         MENUITEM "Reset ro&tation", CMD_ROTATE_RESET
         MENUITEM SEPARATOR
         MENUITEM "Pixel &grid", CMD_PIXEL_GRID
+        POPUP "G&uides and grid"
+        BEGIN
+            MENUITEM "&Vertical guide", CMD_GUIDE_FIRST
+            MENUITEM "&Horizontal guide", CMD_GUIDE_FIRST + 1
+            MENUITEM "Guides around the &selection", CMD_GUIDE_SELECTION
+            MENUITEM "&Clear guides", CMD_GUIDE_CLEAR
+            MENUITEM SEPARATOR
+            MENUITEM "Show &grid", CMD_GRID
+            MENUITEM "S&nap", CMD_SNAP
+        END
         POPUP "Mirror &painting"
         BEGIN
             MENUITEM "&Off", CMD_MIRROR_FIRST

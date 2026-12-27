@@ -53,8 +53,8 @@ IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
 1028 RCDATA "res/icons/ic_fluent_weather_sunny_20_regular.svg"
 1029 RCDATA "res/icons/ic_fluent_weather_moon_20_regular.svg"
 1030 RCDATA "res/icons/ic_fluent_drop_20_regular.svg"
-1031 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
-1032 RCDATA "res/icons/ic_fluent_patch_20_regular.svg"
+1031 RCDATA "res/icons/ic_fluent_patch_20_regular.svg"
+1032 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
 
 MENUGLYPHS RCDATA
 BEGIN

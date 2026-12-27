@@ -532,6 +532,9 @@ void Studio::PaintOptions()
 
 void Studio::PaintToolbar()
 {
+    static_assert((int)Icon::SelectEllipse + (int)Tool::Count - ToolSlots == (int)Icon::Adjustment,
+                  "Every tool needs its icon");
+
     m_Painter.Fill(m_ToolBox, m_Palette.Panel);
     for (int i = 0; i < ToolSlots; i++)
     {
@@ -633,11 +636,38 @@ void Studio::PaintTransform()
     PaintHandles(p);
 }
 
+void Studio::PaintGuides()
+{
+    const Tab *tab = m_Tabs[m_Current];
+
+    for (int axis = 0; axis < 2; axis++)
+    {
+        int extent = axis ? tab->Doc->Height() : tab->Doc->Width();
+        float other = (float)(axis ? tab->Doc->Width() : tab->Doc->Height()), step = GridStep();
+        for (int i = 1; m_Settings.Grid && i * step < extent; i++)
+        {
+            Point a = axis ? ToScreen(0, i * step) : ToScreen(i * step, 0);
+            Point b = axis ? ToScreen(other, i * step) : ToScreen(i * step, other);
+            m_Painter.Line(a.X, a.Y, b.X, b.Y, m_Scale, i % 5 ? 0x40808080 : 0x90808080);
+        }
+        for (int i = 0; i < tab->GuideCount[axis]; i++)
+        {
+            float place = (float)tab->Guides[axis][i];
+            Point a = axis ? ToScreen(0, place) : ToScreen(place, 0), b = axis ? ToScreen(other, place) : ToScreen(place, other);
+            if (place < 0 || place > extent)
+                continue;
+            m_Painter.Line(a.X, a.Y, b.X, b.Y, 3 * m_Scale, 0x99000000);
+            m_Painter.Line(a.X, a.Y, b.X, b.Y, 1.5f * m_Scale, m_Palette.Accent);
+        }
+    }
+}
+
 void Studio::PaintOverlays()
 {
     Tool tool = CurrentTool();
     plutovg_canvas_t *canvas = m_Painter.Canvas();
 
+    PaintGuides();
     if (m_Drag == Drag::Select)
     {
         Point p[4] = { ToScreen(m_From.X, m_From.Y), ToScreen(m_To.X, m_From.Y), ToScreen(m_To.X, m_To.Y),

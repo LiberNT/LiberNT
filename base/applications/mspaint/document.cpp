@@ -1285,6 +1285,17 @@ bool Document::Fill(Pixel color, const Mask *area)
     return CommitEdit();
 }
 
+bool Document::FillPattern(const Image *pattern)
+{
+    if (!BeginEdit())
+        return false;
+    EachPixel([&](Pixel p, int x, int y) {
+        Pixel q = pattern->Row(y % pattern->Height)[x % pattern->Width];
+        return Locked() ? Atop(q, p) : Over(q, p);
+    });
+    return CommitEdit();
+}
+
 bool Document::Erase()
 {
     if (!BeginEdit())

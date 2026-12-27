@@ -116,6 +116,7 @@ void DefaultSettings(Settings *settings)
     settings->Tolerance = 32;
     settings->Hardness = 100;
     settings->PixelGrid = true;
+    settings->Snap = true;
     settings->Opacity[4 + (int)Tool::Sharpen] = settings->Opacity[4 + (int)Tool::Dodge] = 50;
     settings->Opacity[4 + (int)Tool::Burn] = settings->Opacity[4 + (int)Tool::Sponge] = 50;
     settings->Opacity[4 + (int)Tool::Smudge] = 60;
@@ -149,7 +150,7 @@ bool ValidSettings(const Settings *s)
 Studio::Studio(Device *device) :
     m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
     m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_ShowSteps(false),
-    m_StepSeen(-1), m_Focus(-1), m_Notice(0),
+    m_StepSeen(-1), m_GuideAxis(0), m_GuideStart(0), m_Pattern(NULL), m_Focus(-1), m_Notice(0),
     m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
     m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
@@ -158,7 +159,7 @@ Studio::Studio(Device *device) :
 {
     memset(m_Tabs, 0, sizeof(m_Tabs));
     memset(&m_CanvasBox, 0, sizeof(m_CanvasBox));
-    m_PanelBox = m_ToolBox = m_RowsBox = m_TabsBox = m_CropBox = m_CropStart = m_CanvasBox;
+    m_PullBox = m_PanelBox = m_ToolBox = m_RowsBox = m_TabsBox = m_CropBox = m_CropStart = m_CanvasBox;
     m_LiftedBox = m_MoveBox = m_TextBox = m_CanvasBox;
     memset(&m_Hot, 0, sizeof(m_Hot));
     m_Press = m_Hot;
@@ -182,6 +183,7 @@ Studio::~Studio()
         CloseTab(m_TabCount - 1);
     Drop(m_WheelImage);
     Drop(m_TryMask);
+    Drop(m_Pattern);
 }
 
 int Studio::SlotOf(Tool tool) const
@@ -1359,6 +1361,21 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
             *enabled = true;
             *checked = m_Settings.PixelGrid;
             break;
+        case CMD_GRID:
+        case CMD_SNAP:
+            *enabled = true;
+            *checked = id == CMD_GRID ? m_Settings.Grid : m_Settings.Snap;
+            break;
+        case CMD_GUIDE_FIRST:
+        case CMD_GUIDE_FIRST + 1:
+            *enabled = doc && m_Tabs[m_Current]->GuideCount[id - CMD_GUIDE_FIRST] < MaxGuides;
+            break;
+        case CMD_GUIDE_SELECTION: *enabled = doc && doc->Selection(); break;
+        case CMD_PATTERN_SET: *enabled = doc != NULL; break;
+        case CMD_PATTERN_FILL: *enabled = doc && m_Pattern; break;
+        case CMD_GUIDE_CLEAR:
+            *enabled = doc && (m_Tabs[m_Current]->GuideCount[0] || m_Tabs[m_Current]->GuideCount[1]);
+            break;
         case CMD_RESELECT: *enabled = doc && doc->CanReselect(); break;
         case CMD_REPEAT_FILTER: *enabled = doc && m_LastFilter.Kind != Effect::None; break;
         case CMD_LAYER_CUT:
@@ -1445,6 +1462,10 @@ bool Studio::Command(int id)
         m_Settings.GradientFade = !m_Settings.GradientFade;
     else if (id == CMD_PIXEL_GRID)
         m_Settings.PixelGrid = !m_Settings.PixelGrid;
+    else if (id == CMD_GRID)
+        m_Settings.Grid = !m_Settings.Grid;
+    else if (id == CMD_SNAP)
+        m_Settings.Snap = !m_Settings.Snap;
     else if (id == CMD_PRESSURE)
         m_Settings.Pressure = !m_Settings.Pressure;
     else if (id == CMD_CONTIGUOUS)
@@ -1485,6 +1506,35 @@ bool Studio::Command(int id)
         case CMD_ROTATE_LEFT: SetAngle(m_Tabs[m_Current]->Look.Angle - 15); return true;
         case CMD_ROTATE_RIGHT: SetAngle(m_Tabs[m_Current]->Look.Angle + 15); return true;
         case CMD_ROTATE_RESET: SetAngle(0); return true;
+        case CMD_GUIDE_FIRST:
+        case CMD_GUIDE_FIRST + 1:
+        {
+            int extent = id == CMD_GUIDE_FIRST ? doc->Width() : doc->Height();
+            for (int i = 0; i < 8; i++)
+            {
+                if (AddGuide(id - CMD_GUIDE_FIRST, (extent * (4 + (i & 1 ? (i + 1) / 2 : -i / 2)) + 4) / 8))
+                    break;
+            }
+            InvalidateCanvas();
+            return true;
+        }
+        case CMD_GUIDE_SELECTION:
+        {
+            Box box = doc->Selection() ? MaskBounds(doc->Selection()) : MakeBox(0, 0, 0, 0);
+            if (!box.Empty())
+            {
+                AddGuide(0, box.Left);
+                AddGuide(0, box.Right);
+                AddGuide(1, box.Top);
+                AddGuide(1, box.Bottom);
+            }
+            InvalidateCanvas();
+            return true;
+        }
+        case CMD_GUIDE_CLEAR:
+            m_Tabs[m_Current]->GuideCount[0] = m_Tabs[m_Current]->GuideCount[1] = 0;
+            InvalidateCanvas();
+            return true;
         case CMD_NEXT_TAB: SelectTab((m_Current + 1) % m_TabCount); return true;
         case CMD_PREVIOUS_TAB: SelectTab((m_Current + m_TabCount - 1) % m_TabCount); return true;
         default: break;
@@ -1522,6 +1572,18 @@ bool Studio::Command(int id)
         case CMD_CLEAR: done = !CanEditLayer() || doc->Erase(); break;
         case CMD_FILL: done = !CanEditLayer() || doc->Fill(m_Settings.Colors[0], NULL); break;
         case CMD_FILL_SECOND: done = !CanEditLayer() || doc->Fill(m_Settings.Colors[1], NULL); break;
+        case CMD_PATTERN_SET:
+        {
+            Image *pattern = doc->CopySelection(true);
+            done = pattern != NULL;
+            if (done)
+            {
+                Drop(m_Pattern);
+                m_Pattern = pattern;
+            }
+            break;
+        }
+        case CMD_PATTERN_FILL: done = !m_Pattern || !CanEditLayer() || doc->FillPattern(m_Pattern); break;
         case CMD_AUTO_TONE: done = !CanEditLayer() || doc->StretchLevels(true); break;
         case CMD_AUTO_CONTRAST: done = !CanEditLayer() || doc->StretchLevels(false); break;
         case CMD_TRIM:

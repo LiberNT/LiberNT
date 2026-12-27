@@ -337,6 +337,122 @@ TestSteps(Studio &Window)
 }
 
 static void
+CheckSelection(Studio &Window, int Left, int Top, int Right, int Bottom, int Line)
+{
+    const Mask *Area = Window.Doc()->Selection();
+    Box Found = Area ? MaskBounds(Area) : MakeBox(0, 0, 0, 0);
+
+    ok_(__FILE__, Line)(Found.Left == Left && Found.Top == Top && Found.Right == Right && Found.Bottom == Bottom,
+                        "Selected %d,%d to %d,%d\n", Found.Left, Found.Top, Found.Right, Found.Bottom);
+}
+
+static void
+TestGuides(Studio &Window)
+{
+    Tab *Sheet = Window.At(Window.CurrentTab());
+    Document *Doc = Window.Doc();
+    int Start = Doc->Position(), First;
+    bool Enabled, Checked;
+
+    Window.Command(CMD_ZOOM_FULL);
+    Window.Command(CMD_SELECT_NONE);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 52, 43, 197, 148, 0);
+    CheckSelection(Window, 52, 43, 197, 148, __LINE__);
+    Window.Command(CMD_GUIDE_FIRST);
+    Window.Command(CMD_GUIDE_FIRST);
+    Window.Command(CMD_GUIDE_FIRST + 1);
+    ok_int(Sheet->GuideCount[0], 2);
+    ok_int(Sheet->GuideCount[1], 1);
+    ok_int(Sheet->Guides[0][0], 200);
+    ok_int(Sheet->Guides[0][1], 250);
+    ok_int(Sheet->Guides[1][0], 150);
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 52, 43, 197, 148, 0);
+    CheckSelection(Window, 52, 43, 200, 150, __LINE__);
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 203, 152, 247, 180, 0);
+    CheckSelection(Window, 200, 150, 250, 180, __LINE__);
+    Window.Command(CMD_SNAP);
+    ok(Window.Query(CMD_SNAP, &Enabled, &Checked) && Enabled && !Checked, "Snapping stays on\n");
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 52, 43, 197, 148, 0);
+    CheckSelection(Window, 52, 43, 197, 148, __LINE__);
+    Window.Command(CMD_SNAP);
+
+    Window.Command(CMD_GRID);
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 48, 53, 103, 98, 0);
+    CheckSelection(Window, 50, 50, 100, 100, __LINE__);
+    Window.Command(CMD_GRID);
+
+    Window.Command(CMD_FILL);
+    Window.SetTool(Tool::Move);
+    Drag(Window, 70, 70, 168, 73, 0);
+    CheckSelection(Window, 150, 53, 200, 103, __LINE__);
+    Drag(Window, 170, 70, 170, 118, 0);
+    CheckSelection(Window, 150, 100, 200, 150, __LINE__);
+    Window.Command(CMD_UNDO);
+    Window.Command(CMD_UNDO);
+
+    First = Doc->Position();
+    Drag(Window, 200, 20, 230, 24, 0);
+    ok_int(Sheet->Guides[0][0], 230);
+    Drag(Window, 230, 20, -20, 24, 0);
+    ok_int(Sheet->GuideCount[0], 1);
+    ok_int(Sheet->Guides[0][0], 250);
+    ok_int(Doc->Position(), First);
+    Window.Command(CMD_GUIDE_CLEAR);
+    ok_int(Sheet->GuideCount[0] + Sheet->GuideCount[1], 0);
+    ok(Window.Query(CMD_GUIDE_CLEAR, &Enabled, &Checked) && !Enabled, "There is still a guide to clear\n");
+    Window.Command(CMD_GUIDE_SELECTION);
+    ok_int(Sheet->GuideCount[0], 2);
+    ok_int(Sheet->Guides[0][1], 100);
+    ok_int(Sheet->Guides[1][0], 50);
+    Window.Command(CMD_GUIDE_SELECTION);
+    ok_int(Sheet->GuideCount[0], 2);
+    for (int i = 0; i < MaxGuides + 4; i++)
+        Window.Command(CMD_GUIDE_FIRST);
+    ok(Sheet->GuideCount[0] <= MaxGuides, "Too many guides\n");
+    Window.Command(CMD_GUIDE_CLEAR);
+    while (Doc->Position() > Start)
+        Window.Command(CMD_UNDO);
+}
+
+static void
+TestPattern(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    int Start = Doc->Position();
+    bool Enabled, Checked;
+
+    ok(Window.Query(CMD_PATTERN_FILL, &Enabled, &Checked) && !Enabled, "There is a pattern already\n");
+    Window.Command(CMD_DEFAULT_COLORS);
+    Window.Command(CMD_SELECT_NONE);
+    Window.Command(CMD_FILL_SECOND);
+    Window.SetTool(Tool::SelectRect);
+    Drag(Window, 20, 20, 23, 25, 0);
+    Window.Command(CMD_FILL);
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 20, 20, 26, 25, 0);
+    Window.Command(CMD_PATTERN_SET);
+    ok(Window.Query(CMD_PATTERN_FILL, &Enabled, &Checked) && Enabled, "There is no pattern\n");
+    Window.Command(CMD_SELECT_NONE);
+    Drag(Window, 100, 100, 160, 140, 0);
+    Window.Command(CMD_PATTERN_FILL);
+    ok_int(Doc->StepName(Doc->Position() - 1), CMD_PATTERN_FILL);
+    for (int x = 96; x < 166; x++)
+    {
+        Pixel Expected = x >= 100 && x < 160 && x % 6 < 3 ? 0xFF000000 : 0xFFFFFFFF;
+        ok(At(Window, x, 120) == Expected, "Column %d is 0x%08x\n", x, At(Window, x, 120));
+    }
+    ok_hex(At(Window, 102, 99), 0xFFFFFFFF);
+    ok_hex(At(Window, 102, 140), 0xFFFFFFFF);
+    while (Doc->Position() > Start)
+        Window.Command(CMD_UNDO);
+}
+
+static void
 TestTransform(Studio &Window)
 {
     Document *Doc = Window.Doc();
@@ -636,6 +752,8 @@ START_TEST(studio)
     TestGroups(Window);
     TestMoreTools(Window);
     TestSteps(Window);
+    TestGuides(Window);
+    TestPattern(Window);
     TestTransform(Window);
     TestEffects(Window);
     TestToolPanel(Window);

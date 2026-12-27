@@ -43,8 +43,8 @@ enum class Icon
     Dodge,
     Burn,
     Sponge,
-    Adjustment,
     Heal,
+    Adjustment,
     Count
 };
 
