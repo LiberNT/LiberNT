@@ -6698,8 +6698,10 @@ static HRESULT resolver_end_create_object(struct source_resolver *resolver, enum
         *out = queued_result->object;
 #ifdef __LIBERNT__
         if (SUCCEEDED(queued_result->hr))
-#endif
+            *obj_type = queued_result->obj_type;
+#else
         *obj_type = queued_result->obj_type;
+#endif
         hr = queued_result->hr;
         if (queued_result->inner_result)
             IRtwqAsyncResult_Release(queued_result->inner_result);
