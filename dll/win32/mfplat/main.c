@@ -815,6 +815,10 @@ static void release_mft_registration(struct mft_registration *mft)
     free(mft);
 }
 
+#ifdef __LIBERNT__
+#include "plugin_control.h"
+#endif
+
 static HRESULT mft_register_local(IClassFactory *factory, REFCLSID clsid, REFGUID category, LPCWSTR name, UINT32 flags,
         UINT32 input_count, const MFT_REGISTER_TYPE_INFO *input_types, UINT32 output_count,
         const MFT_REGISTER_TYPE_INFO *output_types)
@@ -873,7 +877,11 @@ static HRESULT mft_register_local(IClassFactory *factory, REFCLSID clsid, REFGUI
 
     LIST_FOR_EACH_ENTRY(cur, &local_mfts, struct mft_registration, entry)
     {
+#ifdef __LIBERNT__
+        if (plugin_matches_local(cur, factory, clsid))
+#else
         if (cur->factory == factory)
+#endif
         {
             unreg_mft = cur;
             list_remove(&cur->entry);
@@ -928,7 +936,11 @@ static HRESULT mft_unregister_local(IClassFactory *factory, REFCLSID clsid)
     {
         if (!unregister_all)
         {
+#ifdef __LIBERNT__
+            if (plugin_matches_local(cur, factory, clsid))
+#else
             if ((factory && cur->factory == factory) || IsEqualCLSID(&cur->clsid, clsid))
+#endif
             {
                 list_remove(&cur->entry);
                 list_add_tail(&unreg, &cur->entry);
@@ -1004,11 +1016,13 @@ static BOOL mft_is_type_info_match(struct mft_registration *mft, const GUID *cat
     if (mft->flags & ~flags & (MFT_ENUM_FLAG_FIELDOFUSE | MFT_ENUM_FLAG_TRANSCODE_ONLY))
         return FALSE;
 
+#ifndef __LIBERNT__
     if (flags & MFT_ENUM_FLAG_SORTANDFILTER && !mft->factory && plugin_control
             && IMFPluginControl_IsDisabled(plugin_control, MF_Plugin_Type_MFT, &mft->clsid) == S_OK)
     {
         return FALSE;
     }
+#endif
 
     if (input_type)
     {
@@ -1162,6 +1176,7 @@ static HRESULT mft_collect_machine_reg(struct list *mfts, const GUID *category, 
     return S_OK;
 }
 
+#ifndef __LIBERNT__
 static BOOL mft_is_preferred(IMFPluginControl *plugin_control, const CLSID *clsid)
 {
     CLSID preferred;
@@ -1179,6 +1194,7 @@ static BOOL mft_is_preferred(IMFPluginControl *plugin_control, const CLSID *clsi
 
     return FALSE;
 }
+#endif
 
 static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input_type,
         const MFT_REGISTER_TYPE_INFO *output_type, IMFAttributes *attributes, IMFActivate ***activate, UINT32 *count)
@@ -1258,6 +1274,9 @@ static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INF
         /* FIXME: Sort by merit value, for the ones that got it. Currently not handled. */
 
         /* Preferred transforms. */
+#ifdef __LIBERNT__
+        plugin_sort_transforms(&mfts, &mfts_sorted, &category, input_type, output_type);
+#else
         LIST_FOR_EACH_ENTRY_SAFE(mft, mft2, &mfts, struct mft_registration, entry)
         {
             if (!mft->factory && mft_is_preferred(plugin_control, &mft->clsid))
@@ -1266,6 +1285,7 @@ static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INF
                 list_add_tail(&mfts_sorted, &mft->entry);
             }
         }
+#endif
 
         /* Append the rest. */
         LIST_FOR_EACH_ENTRY_SAFE(mft, mft2, &mfts, struct mft_registration, entry)
@@ -5845,40 +5865,64 @@ static ULONG WINAPI MFPluginControl_Release(IMFPluginControl *iface)
 static HRESULT WINAPI MFPluginControl_GetPreferredClsid(IMFPluginControl *iface, DWORD plugin_type,
         const WCHAR *selector, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_lookup(plugin_type, selector, NULL, clsid);
+#else
     FIXME("(%ld %s %p)\n", plugin_type, debugstr_w(selector), clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_GetPreferredClsidByIndex(IMFPluginControl *iface, DWORD plugin_type,
         DWORD index, WCHAR **selector, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_by_index(plugin_type, FALSE, index, selector, clsid);
+#else
     FIXME("(%ld %ld %p %p)\n", plugin_type, index, selector, clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_SetPreferredClsid(IMFPluginControl *iface, DWORD plugin_type,
         const WCHAR *selector, const CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_set(plugin_type, FALSE, selector, clsid, clsid != NULL);
+#else
     FIXME("(%ld %s %s)\n", plugin_type, debugstr_w(selector), debugstr_guid(clsid));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_IsDisabled(IMFPluginControl *iface, DWORD plugin_type, REFCLSID clsid)
 {
+#ifdef __LIBERNT__
+    return clsid ? plugin_lookup(plugin_type, NULL, clsid, NULL) : E_INVALIDARG;
+#else
     FIXME("(%ld %s)\n", plugin_type, debugstr_guid(clsid));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_GetDisabledByIndex(IMFPluginControl *iface, DWORD plugin_type, DWORD index, CLSID *clsid)
 {
+#ifdef __LIBERNT__
+    return plugin_by_index(plugin_type, TRUE, index, NULL, clsid);
+#else
     FIXME("(%ld %ld %p)\n", plugin_type, index, clsid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI MFPluginControl_SetDisabled(IMFPluginControl *iface, DWORD plugin_type, REFCLSID clsid, BOOL disabled)
 {
+#ifdef __LIBERNT__
+    return plugin_set(plugin_type, TRUE, NULL, clsid, disabled);
+#else
     FIXME("(%ld %s %x)\n", plugin_type, debugstr_guid(clsid), disabled);
     return S_OK;
+#endif
 }
 
 static const IMFPluginControlVtbl MFPluginControlVtbl = {
@@ -6177,6 +6221,7 @@ static const IRtwqAsyncCallbackVtbl source_resolver_callback_url_vtbl =
     source_resolver_callback_url_Invoke,
 };
 
+#ifndef __LIBERNT__
 static HRESULT resolver_create_registered_handler(HKEY hkey, REFIID riid, void **handler)
 {
     DWORD name_length, type;
@@ -6203,11 +6248,15 @@ static HRESULT resolver_create_registered_handler(HKEY hkey, REFIID riid, void *
 
     return hr;
 }
+#endif
 
 static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD flags, const WCHAR *mime,
         const WCHAR *extension, IMFByteStreamHandler **handler)
 {
     static const HKEY hkey_roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+#ifdef __LIBERNT__
+    BOOL activation_failed = FALSE;
+#endif
     HRESULT hr = E_FAIL;
     unsigned int i, j;
 
@@ -6251,7 +6300,13 @@ static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD f
 
             if (!RegOpenKeyW(hkey, namesW[j], &hkey_handler))
             {
+#ifdef __LIBERNT__
+                hr = plugin_create_handler(hkey_handler, namesW[j], &IID_IMFByteStreamHandler, (void **)handler);
+                if (hr == MF_E_INVALIDREQUEST)
+                    activation_failed = TRUE;
+#else
                 hr = resolver_create_registered_handler(hkey_handler, &IID_IMFByteStreamHandler, (void **)handler);
+#endif
                 RegCloseKey(hkey_handler);
             }
 
@@ -6265,6 +6320,10 @@ static HRESULT resolver_create_bytestream_handler(IMFByteStream *stream, DWORD f
             break;
     }
 
+#ifdef __LIBERNT__
+    if (FAILED(hr) && activation_failed)
+        return MF_E_INVALIDREQUEST;
+#endif
     return hr;
 }
 
@@ -6404,13 +6463,22 @@ static HRESULT resolver_get_bytestream_handler(IMFByteStream *stream, const WCHA
     {
         hr = resolver_create_bytestream_handler(stream, flags, mimeW, url_ext, handler);
 
+#ifdef __LIBERNT__
+        if (FAILED(hr) && hr != MF_E_INVALIDREQUEST)
+            hr = resolver_create_gstreamer_handler(handler);
+#else
         if (FAILED(hr))
             hr = resolver_create_gstreamer_handler(handler);
+#endif
     }
 
     CoTaskMemFree(mimeW);
     CoTaskMemFree(urlW);
 
+#ifdef __LIBERNT__
+    if (hr == MF_E_INVALIDREQUEST)
+        return hr;
+#endif
     if (SUCCEEDED(hr))
         return hr;
 
@@ -6422,8 +6490,13 @@ static HRESULT resolver_get_bytestream_handler(IMFByteStream *stream, const WCHA
 
     hr = resolver_create_bytestream_handler(stream, flags, NULL, url_ext, handler);
 
+#ifdef __LIBERNT__
+    if (FAILED(hr) && hr != MF_E_INVALIDREQUEST)
+        hr = resolver_create_gstreamer_handler(handler);
+#else
     if (FAILED(hr))
         hr = resolver_create_gstreamer_handler(handler);
+#endif
 
     return hr;
 }
@@ -6471,7 +6544,11 @@ static HRESULT resolver_create_scheme_handler(const WCHAR *scheme, DWORD flags, 
 
         if (!RegOpenKeyW(hkey, scheme, &hkey_handler))
         {
+#ifdef __LIBERNT__
+            hr = plugin_create_handler(hkey_handler, scheme, &IID_IMFSchemeHandler, (void **)handler);
+#else
             hr = resolver_create_registered_handler(hkey_handler, &IID_IMFSchemeHandler, (void **)handler);
+#endif
             RegCloseKey(hkey_handler);
         }
 
@@ -6751,7 +6828,11 @@ static HRESULT WINAPI source_resolver_CreateObjectFromByteStream(IMFSourceResolv
         return MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS;
 
     if (FAILED(hr = resolver_get_bytestream_handler(stream, url, flags, &handler)))
+#ifdef __LIBERNT__
+        return hr == MF_E_INVALIDREQUEST ? hr : MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+#else
         return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+#endif
 
     hr = RtwqCreateAsyncResult((IUnknown *)handler, NULL, NULL, &result);
     IMFByteStreamHandler_Release(handler);
