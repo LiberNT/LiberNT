@@ -1623,6 +1623,46 @@ NtQueryVirtualMemory(
 
 static
 NTSTATUS
+MiWatchCopyFaults(
+    _In_ PEPROCESS Process,
+    _In_ PVOID Address,
+    _In_ ULONG Size,
+    _In_ BOOLEAN UserMode,
+    _In_ BOOLEAN WriteAccess)
+{
+    PMI_ADDRESS_SPACE Space = MiSpaceOfProcess(Process);
+    ULONG64 Va = (ULONG64)(ULONG_PTR)Address;
+    ULONG64 End = Va + Size;
+
+    ASSERT(Process == PsGetCurrentProcess());
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    for (; Va < End; Va = (Va & ~((ULONG64)PAGE_SIZE - 1)) + PAGE_SIZE)
+    {
+        MI_FAULT_TRACE Trace;
+        ULONG64 Physical;
+        NTSTATUS Status;
+        BOOLEAN Present;
+        MI_PTE Pte;
+
+        MI_RW_ACQUIRE_SHARED(&Space->Lock);
+        Present = MiPtTranslate(Space, Va, &Physical, &Pte) && (!UserMode || MiArchPteIsUser(Pte)) &&
+                  (!WriteAccess || (MiArchPteIsWritable(Pte) && MiArchPteIsDirty(Pte)));
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        if (Present)
+            continue;
+
+        Status = MiFaultForCopy(Space, Va, UserMode, WriteAccess, &Trace);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        PsWatchWorkingSet(Process, (PVOID)(ULONG_PTR)MiWatchCopyFaults, (PVOID)(ULONG_PTR)Va, Trace.Bytes == 0);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 MiCopyAddressSpace(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ PVOID Address,
@@ -1645,7 +1685,11 @@ MiCopyAddressSpace(
     {
         for (;;)
         {
-            Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+            Status = STATUS_SUCCESS;
+            if (ReadPointerAcquire((PVOID *)&PsGetCurrentProcess()->WorkingSetWatch) != NULL)
+                Status = MiWatchCopyFaults(PsGetCurrentProcess(), Address, Size, UserMode, WriteAccess);
+            if (NT_SUCCESS(Status))
+                Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
             if (Status != STATUS_NO_MEMORY)
                 break;
 

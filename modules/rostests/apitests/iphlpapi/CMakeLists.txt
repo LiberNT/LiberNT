@@ -11,6 +11,7 @@ list(APPEND SOURCE
     GetIfStackTable.c
     GetInterfaceDnsSettings.c
     GetInterfaceName.c
+    GetIpErrorString.c
     GetIpForwardTable.c
     GetIpNetEntry2.c
     GetNetworkParams.c

@@ -4521,7 +4521,8 @@ static void tpf_write_shdr(struct tpf_compiler *tpf)
 
     set_u32(&buffer, token_count_position, bytecode_get_size(&buffer) / sizeof(uint32_t));
 
-    add_section(tpf, TAG_SHDR, &buffer);
+    add_section(tpf, version->type == VKD3D_SHADER_TYPE_COMPUTE || vkd3d_shader_ver_ge(version, 5, 0)
+            ? TAG_SHEX : TAG_SHDR, &buffer);
     tpf->buffer = NULL;
 }
 
@@ -4696,14 +4697,18 @@ int tpf_compile(struct vsir_program *program, uint64_t config_flags,
     init_sm4_lookup_tables(&tpf.lookup);
     dxbc_writer_init(&tpf.dxbc);
 
-    tpf_write_signature(&tpf, &program->input_signature, TAG_ISGN);
-    tpf_write_signature(&tpf, &program->output_signature, TAG_OSGN);
-    if (shader_type == VKD3D_SHADER_TYPE_HULL || shader_type == VKD3D_SHADER_TYPE_DOMAIN)
-        tpf_write_signature(&tpf, &program->patch_constant_signature, TAG_PCSG);
     tpf_write_section(&tpf, TAG_RDEF, rdef);
+    tpf_write_signature(&tpf, &program->input_signature, TAG_ISGN);
+    if (shader_type == VKD3D_SHADER_TYPE_DOMAIN)
+        tpf_write_signature(&tpf, &program->patch_constant_signature, TAG_PCSG);
+    tpf_write_signature(&tpf, &program->output_signature, TAG_OSGN);
+    if (shader_type == VKD3D_SHADER_TYPE_HULL)
+        tpf_write_signature(&tpf, &program->patch_constant_signature, TAG_PCSG);
     tpf_write_shdr(&tpf);
     tpf_write_sfi0(&tpf);
     tpf_write_stat(&tpf);
+    if (program->root_signature.size)
+        tpf_write_section(&tpf, TAG_RTS0, &program->root_signature);
 
     if (!(ret = vkd3d_result_from_shader_error(tpf.first_error)))
         ret = dxbc_writer_write(&tpf.dxbc, out);

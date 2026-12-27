@@ -311,6 +311,15 @@ RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
 
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
+
 NTSTATUS
 NTAPI
 MmCheckSystemImage(
@@ -525,6 +534,13 @@ MmCreateProcessAddressSpace(
     _In_ ULONG MinWs,
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
+
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
 
 NTSTATUS
 NTAPI

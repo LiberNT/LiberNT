@@ -11,6 +11,7 @@ typedef struct _OOBE_APP
 {
     WCHAR Section[64];
     WCHAR ReplacedBy[64];
+    WCHAR Requires[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -26,11 +27,13 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SelectionChanged;
     BOOL TermsAccepted;
-    BOOL SoftwareGraphics;
-    DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL SoftwareGraphics;
+    BOOL RestartRequired;
+    DWORD Result;
     ULONG RemoveCount;
     WCHAR Removes[2][39];
     BOOL ProductsRemoved;
@@ -44,6 +47,12 @@ typedef struct _OOBE_PROGRESS
     HWND hwndProgress;
 } OOBE_PROGRESS, *POOBE_PROGRESS;
 
+typedef struct _OOBE_INPUT_PLAN
+{
+    WCHAR PrimaryProfile[96];
+    WCHAR SecondaryProfile[96];
+} OOBE_INPUT_PLAN, *POOBE_INPUT_PLAN;
+
 ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
@@ -54,6 +63,24 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+LANGID
+ParseOobeTipLanguage(
+    _In_opt_ PCWSTR ChoiceId);
+
+VOID
+NormalizeOobeLayoutOrTip(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR ChoiceId,
+    _Out_writes_(cchProfile) PWSTR Profile,
+    _In_ SIZE_T cchProfile);
+
+VOID
+BuildOobeInputPlan(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR PrimaryChoice,
+    _In_opt_ PCWSTR SecondaryChoice,
+    _Out_ POOBE_INPUT_PLAN Plan);
 
 BOOL
 IsSoftwareGraphicsCleared(
@@ -69,6 +96,35 @@ AreOobeAppsRivals(
 /* The component to install when App, which replaces it, was not installed; NULL when it is still there. */
 POOBE_APP
 FindOobeAppSubstitute(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+POOBE_APP
+FindOobeAppRequirement(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+ULONG
+DropOobeAppsWithoutRequirement(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+VOID
+SelectOobeAppRequirements(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+BOOL
+IsOobeAppChosen(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ ULONG Index,
+    _In_ BOOL UnattendedOnly);
+
+BOOL
+IsOobeAppRequirementMet(
     _In_reads_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ const OOBE_APP* App);
@@ -130,6 +186,11 @@ InstallOobeApps(
     _In_ ULONG Count,
     _In_ BOOL UnattendedOnly,
     _In_opt_ HWND Notify);
+
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
+    _In_ DWORD Code);
 
 VOID
 OobeResultText(

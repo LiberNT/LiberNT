@@ -101,7 +101,7 @@ typedef struct _PCP_SIGNAL
 
 class CPortBase : public IPcpPort, public IPortEvents, public IDrmPort2, public IPortClsVersion, public IUnregisterSubdevice,
                   public IUnregisterPhysicalConnection, public IPortClsPower, public IPortClsPnp, public IPortClsStreamResourceManager2,
-                  public IPortClsEtwHelper, public CUnknown
+                  public IPortClsEtwHelper, public IPortClsRuntimePower, public CUnknown
 {
 private:
     const PCFILTER_DESCRIPTOR *m_Descriptor;
@@ -247,6 +247,14 @@ public:
     STDMETHODIMP_(NTSTATUS) RemoveStreamResource(_In_ PCSTREAMRESOURCE ResourceHandle);
     STDMETHODIMP_(NTSTATUS) AddStreamResource2(_In_ PDEVICE_OBJECT PhysicalDeviceObject, _In_opt_ PVOID ResourceSet,
                                                _In_ PPCSTREAMRESOURCE_DESCRIPTOR ResourceDescriptor, _Out_ PCSTREAMRESOURCE *ResourceHandle);
+
+    /* IPortClsRuntimePower */
+    STDMETHODIMP_(NTSTATUS) SendPowerControl(_In_ PDEVICE_OBJECT DeviceObject, _In_ LPCGUID PowerControlCode, _In_opt_ PVOID InBuffer,
+                                             _In_ SIZE_T InBufferSize, _Out_opt_ PVOID OutBuffer, _In_ SIZE_T OutBufferSize,
+                                             _Out_opt_ PSIZE_T BytesReturned);
+    STDMETHODIMP_(NTSTATUS) RegisterPowerControlCallback(_In_ PDEVICE_OBJECT DeviceObject, _In_ PCPFNRUNTIME_POWER_CONTROL_CALLBACK Callback,
+                                                         _In_opt_ PVOID Context);
+    STDMETHODIMP_(NTSTATUS) UnregisterPowerControlCallback(_In_ PDEVICE_OBJECT DeviceObject);
 
     /* IPortClsEtwHelper */
     STDMETHODIMP_(NTSTATUS) MiniportWriteEtwEvent(_In_ EPcMiniportEngineEvent MiniportEventType, _In_ ULONGLONG Data1, _In_ ULONGLONG Data2,

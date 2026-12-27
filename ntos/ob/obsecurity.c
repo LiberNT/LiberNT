@@ -1000,7 +1000,7 @@ ObQueryObjectAuditingByHandle(
         return STATUS_INVALID_HANDLE;
     }
 
-    *GenerateOnClose = ((Entry->ObAttributes & OBJ_AUDIT_OBJECT_CLOSE) != 0);
+    *GenerateOnClose = ((ExGetEntryAttributes(Entry) & OBJ_AUDIT_OBJECT_CLOSE) != 0);
     ExUnlockHandleTableEntry(Table, Entry);
 
     KeLeaveCriticalRegion();

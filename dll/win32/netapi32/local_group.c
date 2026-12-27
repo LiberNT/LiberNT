@@ -22,25 +22,21 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
 
-typedef enum _ENUM_PHASE
+typedef struct _ENUM_ALIAS
 {
-    BuiltinPhase,
-    AccountPhase,
-    DonePhase
-} ENUM_PHASE;
+    SAM_HANDLE DomainHandle;
+    ULONG RelativeId;
+} ENUM_ALIAS, *PENUM_ALIAS;
 
 typedef struct _ENUM_CONTEXT
 {
     SAM_HANDLE ServerHandle;
-    SAM_HANDLE DomainHandle;
     SAM_HANDLE BuiltinDomainHandle;
     SAM_HANDLE AccountDomainHandle;
 
-    SAM_ENUMERATE_HANDLE EnumerationContext;
-    PSAM_RID_ENUMERATION Buffer;
-    ULONG Returned;
+    PENUM_ALIAS Aliases;
+    ULONG Count;
     ULONG Index;
-    ENUM_PHASE Phase;
 
 } ENUM_CONTEXT, *PENUM_CONTEXT;
 
@@ -57,6 +53,24 @@ typedef struct _MEMBER_ENUM_CONTEXT
     PLSA_TRANSLATED_NAME Names;
 
 } MEMBER_ENUM_CONTEXT, *PMEMBER_ENUM_CONTEXT;
+
+
+static
+BOOL
+GetArraySize(ULONG Count,
+             ULONG More,
+             SIZE_T ElementSize,
+             SIZE_T Limit,
+             PSIZE_T Size)
+{
+    ASSERT(ElementSize != 0);
+
+    if (More > MAXDWORD - Count || Count + More > Limit / ElementSize)
+        return FALSE;
+
+    *Size = ((SIZE_T)Count + More) * ElementSize;
+    return TRUE;
+}
 
 
 static
@@ -236,10 +250,19 @@ BuildSidListFromDomainAndName(IN PUNICODE_STRING ServerName,
     PLSA_REFERENCED_DOMAIN_LIST Domains = NULL;
     PLSA_TRANSLATED_SID Sids = NULL;
     PLOCALGROUP_MEMBERS_INFO_0 MemberBuffer = NULL;
+    SIZE_T NamesSize;
     NET_API_STATUS ApiStatus = NERR_Success;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    ApiStatus = NetApiBufferAllocate(sizeof(UNICODE_STRING) * EntryCount,
+    C_ASSERT(sizeof(LOCALGROUP_MEMBERS_INFO_0) <= sizeof(UNICODE_STRING));
+
+    if (!GetArraySize(0, EntryCount, sizeof(UNICODE_STRING), MAXDWORD, &NamesSize))
+    {
+        ApiStatus = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+
+    ApiStatus = NetApiBufferAllocate((DWORD)NamesSize,
                                      (LPVOID*)&NamesArray);
     if (ApiStatus != NERR_Success)
     {
@@ -976,6 +999,120 @@ done:
 }
 
 
+static
+NET_API_STATUS
+CollectAliases(PENUM_CONTEXT EnumContext,
+               SAM_HANDLE DomainHandle)
+{
+    SAM_ENUMERATE_HANDLE EnumerationContext = 0;
+    PSAM_RID_ENUMERATION Buffer;
+    PENUM_ALIAS Grown;
+    ULONG Returned, i;
+    SIZE_T Size;
+    NTSTATUS Status;
+
+    do
+    {
+        Buffer = NULL;
+        Returned = 0;
+        Status = SamEnumerateAliasesInDomain(DomainHandle,
+                                             &EnumerationContext,
+                                             (PVOID *)&Buffer,
+                                             MAX_PREFERRED_LENGTH,
+                                             &Returned);
+        if (Status == STATUS_NO_MORE_ENTRIES)
+            return NERR_Success;
+        if (!NT_SUCCESS(Status))
+        {
+            ERR("SamEnumerateAliasesInDomain failed (Status %08lx)\n", Status);
+            return NetpNtStatusToApiStatus(Status);
+        }
+
+        Grown = NULL;
+        if (Returned != 0 &&
+            GetArraySize(EnumContext->Count, Returned, sizeof(*Grown), (SIZE_T)-1, &Size))
+        {
+            Grown = EnumContext->Aliases
+                        ? HeapReAlloc(GetProcessHeap(), 0, EnumContext->Aliases, Size)
+                        : HeapAlloc(GetProcessHeap(), 0, Size);
+        }
+        if (Grown != NULL)
+            EnumContext->Aliases = Grown;
+
+        for (i = 0; i < Returned; i++)
+        {
+            if (Grown != NULL)
+            {
+                Grown[EnumContext->Count].DomainHandle = DomainHandle;
+                Grown[EnumContext->Count].RelativeId = Buffer[i].RelativeId;
+                EnumContext->Count++;
+            }
+            SamFreeMemory(Buffer[i].Name.Buffer);
+        }
+        SamFreeMemory(Buffer);
+
+        if (Returned != 0 && Grown == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+    } while (Status == STATUS_MORE_ENTRIES && Returned != 0);
+
+    return NERR_Success;
+}
+
+
+static
+NET_API_STATUS
+PackAliasInfoBuffers(DWORD level,
+                     LPVOID *Buffers,
+                     ULONG Count,
+                     LPVOID *Packed)
+{
+    SIZE_T StructSize = (level == 0) ? sizeof(LOCALGROUP_INFO_0) : sizeof(LOCALGROUP_INFO_1);
+    ULONG PointerCount = StructSize / sizeof(PVOID);
+    DWORD Size, Total = 0;
+    PBYTE Output, Source, Tail;
+    PVOID *Slots;
+    ULONG i, j;
+    NET_API_STATUS ApiStatus;
+
+    C_ASSERT(sizeof(LOCALGROUP_INFO_0) == sizeof(PVOID));
+    C_ASSERT(sizeof(LOCALGROUP_INFO_1) == 2 * sizeof(PVOID));
+    ASSERT(level <= 1);
+
+    for (i = 0; i < Count; i++)
+    {
+        NetApiBufferSize(Buffers[i], &Size);
+        ASSERT(Size >= StructSize);
+        ASSERT(Size <= MAXDWORD - Total);
+        Total += Size;
+    }
+
+    ApiStatus = NetApiBufferAllocate(Total, (PVOID *)&Output);
+    if (ApiStatus != NERR_Success)
+        return ApiStatus;
+
+    Tail = Output + Count * StructSize;
+    for (i = 0; i < Count; i++)
+    {
+        Source = Buffers[i];
+        NetApiBufferSize(Source, &Size);
+        Slots = (PVOID *)(Output + i * StructSize);
+        memcpy(Slots, Source, StructSize);
+        memcpy(Tail, Source + StructSize, Size - StructSize);
+        for (j = 0; j < PointerCount; j++)
+        {
+            ASSERT((PBYTE)Slots[j] >= Source + StructSize);
+            ASSERT((PBYTE)Slots[j] < Source + Size);
+            Slots[j] = Tail + ((PBYTE)Slots[j] - (Source + StructSize));
+        }
+        Tail += Size - StructSize;
+    }
+
+    ASSERT(Tail == Output + Total);
+    *Packed = Output;
+    return NERR_Success;
+}
+
+
 /************************************************************
  *                NetLocalGroupEnum  (NETAPI32.@)
  */
@@ -991,16 +1128,19 @@ NetLocalGroupEnum(
     PDWORD_PTR resumehandle)
 {
     UNICODE_STRING ServerName;
-    PSAM_RID_ENUMERATION CurrentAlias;
+    PENUM_ALIAS CurrentAlias;
     PENUM_CONTEXT EnumContext = NULL;
     ULONG i;
     SAM_HANDLE AliasHandle = NULL;
     PALIAS_GENERAL_INFORMATION AliasInfo = NULL;
     LPVOID Buffer = NULL;
+    LPVOID *Entries = NULL;
+    ULONG EntryCount = 0;
+    DWORD UsedSize = 0;
     NET_API_STATUS ApiStatus = NERR_Success;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    TRACE("(%s %d %p %d %p %p %p) stub!\n", debugstr_w(servername),
+    TRACE("(%s %d %p %d %p %p %p)\n", debugstr_w(servername),
           level, bufptr, prefmaxlen, entriesread, totalentries, resumehandle);
 
     *entriesread = 0;
@@ -1020,10 +1160,7 @@ NetLocalGroupEnum(
         if (ApiStatus != NERR_Success)
             goto done;
 
-        EnumContext->EnumerationContext = 0;
-        EnumContext->Buffer = NULL;
-        EnumContext->Returned = 0;
-        EnumContext->Index = 0;
+        ZeroMemory(EnumContext, sizeof(*EnumContext));
 
         Status = SamConnect((servername != NULL) ? &ServerName : NULL,
                             &EnumContext->ServerHandle,
@@ -1057,51 +1194,28 @@ NetLocalGroupEnum(
             goto done;
         }
 
-        EnumContext->Phase = BuiltinPhase;
-        EnumContext->DomainHandle = EnumContext->BuiltinDomainHandle;
+        ApiStatus = CollectAliases(EnumContext, EnumContext->BuiltinDomainHandle);
+        if (ApiStatus != NERR_Success)
+            goto done;
+
+        ApiStatus = CollectAliases(EnumContext, EnumContext->AccountDomainHandle);
+        if (ApiStatus != NERR_Success)
+            goto done;
     }
 
+    ASSERT(EnumContext->Index <= EnumContext->Count);
+    *totalentries = EnumContext->Count - EnumContext->Index;
 
-//    while (TRUE)
-//    {
-        TRACE("EnumContext->Index: %lu\n", EnumContext->Index);
-        TRACE("EnumContext->Returned: %lu\n", EnumContext->Returned);
+    while (EnumContext->Index < EnumContext->Count)
+    {
+        LPVOID AliasBuffer = NULL, *Grown;
+        DWORD AliasSize = 0;
 
-        if (EnumContext->Index >= EnumContext->Returned)
-        {
-            TRACE("Calling SamEnumerateAliasesInDomain\n");
-
-            Status = SamEnumerateAliasesInDomain(EnumContext->DomainHandle,
-                                                 &EnumContext->EnumerationContext,
-                                                 (PVOID *)&EnumContext->Buffer,
-                                                 prefmaxlen,
-                                                 &EnumContext->Returned);
-
-            TRACE("SamEnumerateAliasesInDomain returned (Status %08lx)\n", Status);
-            if (!NT_SUCCESS(Status))
-            {
-                ERR("SamEnumerateAliasesInDomain failed (Status %08lx)\n", Status);
-                ApiStatus = NetpNtStatusToApiStatus(Status);
-                goto done;
-            }
-
-            if (Status == STATUS_MORE_ENTRIES)
-            {
-                ApiStatus = NERR_BufTooSmall;
-                goto done;
-            }
-        }
-
-        TRACE("EnumContext: %lu\n", EnumContext);
-        TRACE("EnumContext->Returned: %lu\n", EnumContext->Returned);
-        TRACE("EnumContext->Buffer: %p\n", EnumContext->Buffer);
-
-        /* Get a pointer to the current alias */
-        CurrentAlias = &EnumContext->Buffer[EnumContext->Index];
+        CurrentAlias = &EnumContext->Aliases[EnumContext->Index];
 
         TRACE("RID: %lu\n", CurrentAlias->RelativeId);
 
-        Status = SamOpenAlias(EnumContext->DomainHandle,
+        Status = SamOpenAlias(CurrentAlias->DomainHandle,
                               ALIAS_READ_INFORMATION,
                               CurrentAlias->RelativeId,
                               &AliasHandle);
@@ -1125,62 +1239,57 @@ NetLocalGroupEnum(
         SamCloseHandle(AliasHandle);
         AliasHandle = NULL;
 
-        TRACE("Name: %S\n", AliasInfo->Name.Buffer);
-        TRACE("Comment: %S\n", AliasInfo->AdminComment.Buffer);
-
         ApiStatus = BuildAliasInfoBuffer(AliasInfo,
                                          level,
-                                         &Buffer);
+                                         &AliasBuffer);
         if (ApiStatus != NERR_Success)
             goto done;
 
-        if (AliasInfo != NULL)
+        FreeAliasInfo(AliasInfo);
+        AliasInfo = NULL;
+
+        NetApiBufferSize(AliasBuffer, &AliasSize);
+        if (EntryCount == 0 && AliasSize > prefmaxlen)
         {
-            FreeAliasInfo(AliasInfo);
-            AliasInfo = NULL;
+            NetApiBufferFree(AliasBuffer);
+            ApiStatus = NERR_BufTooSmall;
+            goto done;
         }
+        /* Windows 11 rounds the page up to 8 bytes and lets one in that is up to 7 bytes larger than asked for */
+        if (EntryCount != 0 &&
+            (AliasSize > MAXDWORD - UsedSize ||
+             (prefmaxlen != MAX_PREFERRED_LENGTH &&
+              (((ULONGLONG)UsedSize + AliasSize + 7) & ~7ULL) > (ULONGLONG)prefmaxlen + 7)))
+        {
+            NetApiBufferFree(AliasBuffer);
+            break;
+        }
+
+        Grown = Entries ? HeapReAlloc(GetProcessHeap(), 0, Entries, ((SIZE_T)EntryCount + 1) * sizeof(*Entries))
+                        : HeapAlloc(GetProcessHeap(), 0, sizeof(*Entries));
+        if (Grown == NULL)
+        {
+            NetApiBufferFree(AliasBuffer);
+            ApiStatus = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
+        Entries = Grown;
+        Entries[EntryCount++] = AliasBuffer;
+        UsedSize += AliasSize;
 
         EnumContext->Index++;
+    }
 
-        (*entriesread)++;
-
-        if (EnumContext->Index == EnumContext->Returned)
-        {
-            switch (EnumContext->Phase)
-            {
-                case BuiltinPhase:
-                    EnumContext->Phase = AccountPhase;
-                    EnumContext->DomainHandle = EnumContext->AccountDomainHandle;
-                    EnumContext->EnumerationContext = 0;
-                    EnumContext->Index = 0;
-                    EnumContext->Returned = 0;
-
-                    if (EnumContext->Buffer != NULL)
-                    {
-                        for (i = 0; i < EnumContext->Returned; i++)
-                        {
-                            SamFreeMemory(EnumContext->Buffer[i].Name.Buffer);
-                        }
-
-                        SamFreeMemory(EnumContext->Buffer);
-                        EnumContext->Buffer = NULL;
-                    }
-                    break;
-
-                case AccountPhase:
-                case DonePhase:
-                    EnumContext->Phase = DonePhase;
-                    break;
-            }
-        }
-//    }
+    if (EntryCount != 0)
+    {
+        ApiStatus = PackAliasInfoBuffers(level, Entries, EntryCount, &Buffer);
+        if (ApiStatus == NERR_Success)
+            *entriesread = EntryCount;
+    }
 
 done:
-    if (ApiStatus == NERR_Success && EnumContext != NULL && EnumContext->Phase != DonePhase)
+    if (ApiStatus == NERR_Success && EnumContext != NULL && EnumContext->Index < EnumContext->Count)
         ApiStatus = ERROR_MORE_DATA;
-
-    if (EnumContext != NULL)
-        *totalentries = EnumContext->Returned;
 
     if (resumehandle == NULL || ApiStatus != ERROR_MORE_DATA)
     {
@@ -1195,15 +1304,8 @@ done:
             if (EnumContext->ServerHandle != NULL)
                 SamCloseHandle(EnumContext->ServerHandle);
 
-            if (EnumContext->Buffer != NULL)
-            {
-                for (i = 0; i < EnumContext->Returned; i++)
-                {
-                    SamFreeMemory(EnumContext->Buffer[i].Name.Buffer);
-                }
-
-                SamFreeMemory(EnumContext->Buffer);
-            }
+            if (EnumContext->Aliases != NULL)
+                HeapFree(GetProcessHeap(), 0, EnumContext->Aliases);
 
             NetApiBufferFree(EnumContext);
             EnumContext = NULL;
@@ -1215,6 +1317,11 @@ done:
 
     if (AliasInfo != NULL)
         FreeAliasInfo(AliasInfo);
+
+    for (i = 0; i < EntryCount; i++)
+        NetApiBufferFree(Entries[i]);
+    if (Entries != NULL)
+        HeapFree(GetProcessHeap(), 0, Entries);
 
     if (resumehandle != NULL)
         *resumehandle = (DWORD_PTR)EnumContext;
@@ -1381,7 +1488,7 @@ NetLocalGroupGetMembers(
     PLOCALGROUP_MEMBERS_INFO_2 MembersInfo2 = NULL;
     PLOCALGROUP_MEMBERS_INFO_3 MembersInfo3 = NULL;
     LPWSTR Ptr = NULL;
-    ULONG Size = 0;
+    ULONGLONG Size = 0;
     ULONG SidLength;
     ULONG i;
     NET_API_STATUS ApiStatus = NERR_Success;
@@ -1571,11 +1678,17 @@ NetLocalGroupGetMembers(
     }
 
     /* Allocate the member buffer */
-    ApiStatus = NetApiBufferAllocate(Size, &Buffer);
+    if (Size > MAXDWORD)
+    {
+        ApiStatus = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+
+    ApiStatus = NetApiBufferAllocate((DWORD)Size, &Buffer);
     if (ApiStatus != NERR_Success)
         goto done;
 
-    ZeroMemory(Buffer, Size);
+    ZeroMemory(Buffer, (SIZE_T)Size);
 
     /* Fill the member buffer */
     switch (level)

@@ -28,7 +28,7 @@ typedef struct _ETWP_PERIODIC_CAPTURE
     KTIMER Timer;
     KDPC Dpc;
     WORK_QUEUE_ITEM WorkItem;
-    KEVENT Idle;
+    EX_RUNDOWN_REF Rundown;
     volatile LONG WorkQueued;
     ULONG LoggerId;
     ULONG ProviderCount;
@@ -255,7 +255,8 @@ EtwpPeriodicCaptureWorker(
     }
 
     InterlockedExchange(&Capture->WorkQueued, 0);
-    KeSetEvent(&Capture->Idle, IO_NO_INCREMENT, FALSE);
+    KeMemoryBarrier();
+    ExReleaseRundownProtection(&Capture->Rundown);
 }
 
 static
@@ -274,11 +275,14 @@ EtwpPeriodicCaptureDpc(
     UNREFERENCED_PARAMETER(SystemArgument2);
 
     ASSERT(Capture != NULL);
-    if (InterlockedCompareExchange(&Capture->WorkQueued, 1, 0) == 0)
+    if (InterlockedCompareExchange(&Capture->WorkQueued, 1, 0) != 0)
+        return;
+    if (!ExAcquireRundownProtection(&Capture->Rundown))
     {
-        KeClearEvent(&Capture->Idle);
-        ExQueueWorkItem(&Capture->WorkItem, DelayedWorkQueue);
+        InterlockedExchange(&Capture->WorkQueued, 0);
+        return;
     }
+    ExQueueWorkItem(&Capture->WorkItem, DelayedWorkQueue);
 }
 
 static
@@ -290,8 +294,7 @@ EtwpStopPeriodicCapture(
 
     KeCancelTimer(&Capture->Timer);
     KeFlushQueuedDpcs();
-    if (ReadAcquire(&Capture->WorkQueued) != 0)
-        KeWaitForSingleObject(&Capture->Idle, Executive, KernelMode, FALSE, NULL);
+    ExWaitForRundownProtectionRelease(&Capture->Rundown);
     ASSERT(ReadAcquire(&Capture->WorkQueued) == 0);
     ExFreePoolWithTag(Capture, ETWP_ENABLE_TAG);
 }
@@ -360,7 +363,7 @@ EtwpSetPeriodicCapture(
         KeInitializeTimerEx(&Capture->Timer, NotificationTimer);
         KeInitializeDpc(&Capture->Dpc, EtwpPeriodicCaptureDpc, Capture);
         ExInitializeWorkItem(&Capture->WorkItem, EtwpPeriodicCaptureWorker, Capture);
-        KeInitializeEvent(&Capture->Idle, NotificationEvent, TRUE);
+        ExInitializeRundownProtection(&Capture->Rundown);
     }
 
     ExAcquireFastMutex(&EtwpPeriodicMutex);

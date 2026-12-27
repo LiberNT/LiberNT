@@ -1,4 +1,5 @@
 list(APPEND SOURCE
+    alias_barrier.cpp
     allocator.cpp
     barrier.cpp
     blend_rules.cpp
@@ -17,7 +18,9 @@ list(APPEND SOURCE
     descheap.cpp
     device.cpp
     devlevel.cpp
+    driver_parts.cpp
     evict_queued.cpp
+    held_queue.cpp
     dred.cpp
     emptyclient.cpp
     factory.cpp
@@ -25,6 +28,7 @@ list(APPEND SOURCE
     clear_formats.cpp
     clip_cull.cpp
     removedfence.cpp
+    shader_root_signature.cpp
     so_declarations.cpp
     so_streams.cpp
     so_values.cpp
@@ -104,7 +108,7 @@ list(APPEND SOURCE
     word_views.cpp
     testlist.c)
 
-set_source_files_properties(ddibuild.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
+set_source_files_properties(alias_barrier.cpp ddibuild.cpp driver_parts.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
 add_executable(d3d12_apitest ${SOURCE})
 set_module_type(d3d12_apitest win32cui)
 target_compile_definitions(d3d12_apitest PRIVATE WIDL_EXPLICIT_AGGREGATE_RETURNS)

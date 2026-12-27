@@ -1281,9 +1281,19 @@ Ndis6FilterIssueSynchronousOidRequest(
         MINIPORT_SYNCHRONOUS_OID_REQUEST_HANDLER Handler =
             Ext->DriverBlock->Characteristics.SynchronousOidRequestHandler;
 
-        Status = Handler != NULL
-            ? Handler(Ext->MiniportAdapterContext, OidRequest)
-            : NDIS_STATUS_NOT_SUPPORTED;
+        if (Handler == NULL)
+        {
+            Status = NDIS_STATUS_NOT_SUPPORTED;
+        }
+        else if (Ndis6AcquireMiniport(Ext))
+        {
+            Status = Handler(Ext->MiniportAdapterContext, OidRequest);
+            Ndis6ReleaseMiniport(Ext);
+        }
+        else
+        {
+            Status = NDIS_STATUS_ADAPTER_NOT_READY;
+        }
         if (Status == NDIS_STATUS_PENDING ||
             Status == NDIS_STATUS_REQUEST_ABORTED ||
             Status == NDIS_STATUS_ALREADY_COMPLETE)
@@ -1472,6 +1482,7 @@ typedef struct _NDIS6_FILTER_OID_CONTEXT
     PNDIS_OID_REQUEST QueuedRequest;
     BOOLEAN Queued;
     NDIS6_OID_CALL MiniportCall;
+    volatile LONG MiniportHeld;
 } NDIS6_FILTER_OID_CONTEXT, *PNDIS6_FILTER_OID_CONTEXT;
 
 #define NDIS6_FILTER_OID_CONTEXT_SIGNATURE 'oFNn'
@@ -2110,6 +2121,15 @@ Ndis6FilterDispatchOidRequest(
     return Status;
 }
 
+static VOID
+Ndis6FilterLetMiniportGo(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _Inout_ PNDIS6_FILTER_OID_CONTEXT Context)
+{
+    if (InterlockedExchange(&Context->MiniportHeld, FALSE) != FALSE)
+        Ndis6ReleaseMiniport(Ext);
+}
+
 static
 BOOLEAN
 Ndis6QueryCachedMediumOid(
@@ -2154,6 +2174,29 @@ Ndis6QueryCachedMediumOid(
     return TRUE;
 }
 
+/* The miniport must not go away before it is done with the request, however late that is */
+static NDIS_STATUS
+Ndis6FilterCallMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ MINIPORT_OID_REQUEST_HANDLER Handler,
+    _In_ PNDIS_OID_REQUEST OidRequest)
+{
+    PNDIS6_FILTER_OID_CONTEXT Context = Ndis6FilterOidGetContext(OidRequest);
+    NDIS_STATUS Status;
+    LONG Held;
+
+    ASSERT(Context != NULL);
+    if (!Ndis6AcquireMiniport(Ext))
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+
+    Held = InterlockedExchange(&Context->MiniportHeld, TRUE);
+    ASSERT(Held == FALSE);
+    Status = Handler(Ext->MiniportAdapterContext, OidRequest);
+    if (Status != NDIS_STATUS_PENDING)
+        Ndis6FilterLetMiniportGo(Ext, Context);
+    return Status;
+}
+
 /* A cancel that comes during the call waits for its end: until then the miniport may not know the request */
 static NDIS_STATUS
 Ndis6FilterOidCallMiniport(
@@ -2176,7 +2219,7 @@ Ndis6FilterOidCallMiniport(
     Ndis6FilterOidReferenceContext(Context);
     KeReleaseSpinLock(&Context->Lock, OldIrql);
 
-    Status = Ext->DriverBlock->Characteristics.OidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+    Status = Ndis6FilterCallMiniport(Ext, Ext->DriverBlock->Characteristics.OidRequestHandler, OidRequest);
 
     KeAcquireSpinLock(&Context->Lock, &OldIrql);
     Context->MiniportCall = Ndis6OidCalled;
@@ -2184,9 +2227,11 @@ Ndis6FilterOidCallMiniport(
     RequestId = Context->ActiveRequestId;
     KeReleaseSpinLock(&Context->Lock, OldIrql);
 
-    if (Cancel && Ext->DriverBlock->Characteristics.CancelOidRequestHandler != NULL)
+    /* The request may complete at any time, and its hold on the miniport goes with it */
+    if (Cancel && Ext->DriverBlock->Characteristics.CancelOidRequestHandler != NULL && Ndis6AcquireMiniport(Ext))
     {
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler(Ext->MiniportAdapterContext, RequestId);
+        Ndis6ReleaseMiniport(Ext);
     }
     Ndis6FilterOidDereferenceContext(Context);
     return Status;
@@ -2211,7 +2256,7 @@ Ndis6FilterTerminalOidRequest(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized)
         return NDIS_STATUS_ADAPTER_NOT_READY;
 
     if (Ndis6QueryCachedMediumOid(Ext, OidRequest, &Status))
@@ -2222,7 +2267,7 @@ Ndis6FilterTerminalOidRequest(
 
     /* A request that waits holds off HaltEx until OidQueueWorkItem or a cancel is done with it */
     if (!ExAcquireRundownProtection(&Ext->LegacyRequestRundown))
-        return NDIS_STATUS_CLOSING;
+        return NDIS_STATUS_ADAPTER_NOT_READY;
     if (!Ndis6FilterOidQueueEnter(Ext, Context, OidRequest))
         return NDIS_STATUS_PENDING;
 
@@ -2253,6 +2298,7 @@ Ndis6FilterCompleteOidFromMiniport(
     }
 
     Ndis6FilterOidReferenceContext(Context);
+    Ndis6FilterLetMiniportGo(NDIS6_EXT(Adapter), Context);
     Ndis6FilterOidQueueLeave(NDIS6_EXT(Adapter), Context);
     if (!Ndis6FilterOidBeginCompletion(Context, OidRequest))
     {
@@ -2282,7 +2328,7 @@ Ndis6FilterOidQueueWorker(
     OidRequest = Context->QueuedRequest;
     KeReleaseSpinLock(&Ext->OidQueueLock, OldIrql);
 
-    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized)
         Status = NDIS_STATUS_ADAPTER_NOT_READY;
     else
         Status = Ndis6FilterOidCallMiniport(Ext, Context, OidRequest);
@@ -2309,10 +2355,10 @@ Ndis6FilterTerminalDirectOidRequest(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized)
         return NDIS_STATUS_ADAPTER_NOT_READY;
 
-    return Ext->DriverBlock->Characteristics.DirectOidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+    return Ndis6FilterCallMiniport(Ext, Ext->DriverBlock->Characteristics.DirectOidRequestHandler, OidRequest);
 }
 
 NDIS_STATUS
@@ -2389,6 +2435,7 @@ Ndis6FilterCompleteDirectOidFromMiniport(
     }
 
     Ndis6FilterOidReferenceContext(Context);
+    Ndis6FilterLetMiniportGo(NDIS6_EXT(Adapter), Context);
     if (!Ndis6FilterOidBeginCompletion(Context, OidRequest))
     {
         Ndis6FilterOidDereferenceContext(Context);
@@ -2858,6 +2905,9 @@ Ndis6FilterOidCancelContext(
         return;
     }
 
+    if (!Ndis6AcquireMiniport(Ext))
+        return;
+
     if (DirectRequest)
     {
         if (Ext->DriverBlock->Characteristics.CancelDirectOidRequestHandler != NULL)
@@ -2869,6 +2919,7 @@ Ndis6FilterOidCancelContext(
     {
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler(Ext->MiniportAdapterContext, RequestId);
     }
+    Ndis6ReleaseMiniport(Ext);
 }
 
 static PNDIS6_FILTER_OID_CONTEXT

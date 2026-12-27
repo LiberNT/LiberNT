@@ -151,6 +151,7 @@ VOID NTAPI MiniRequestComplete(NDIS_HANDLE Handle, NDIS_STATUS Status) { (void)H
 NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT DeviceObject, DEVICE_REGISTRY_PROPERTY Property, ULONG Length, PVOID Buffer, PULONG ResultLength) { (void)DeviceObject; (void)Property; (void)Length; (void)Buffer; (void)ResultLength; return STATUS_UNSUCCESSFUL; }
 NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT DeviceObject, CONST GUID *Class, PUNICODE_STRING Reference, PUNICODE_STRING Link) { (void)DeviceObject; (void)Class; (void)Reference; (void)Link; return STATUS_UNSUCCESSFUL; }
 NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT DeviceObject, ULONG DevInstKeyType, ACCESS_MASK DesiredAccess, PHANDLE DevInstRegKey) { (void)DeviceObject; (void)DevInstKeyType; (void)DesiredAccess; (void)DevInstRegKey; return STATUS_UNSUCCESSFUL; }
+VOID Ndis6InitializeWake(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; }
 VOID MiniInsertAdapter(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
 VOID Ndis6CompleteDirectOidRequestToOrigin(PLOGICAL_ADAPTER LogicalAdapter, PNDIS_OID_REQUEST OidRequest, NDIS_STATUS Status) { (void)LogicalAdapter; (void)OidRequest; DirectStatus = Status; }
 

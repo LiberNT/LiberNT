@@ -3875,7 +3875,7 @@ BOOL
 CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
 {
     HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
-    TVHITTESTINFO hit = { { 0, rc.bottom - 1 } };
+    TVHITTESTINFO hit = { { 0, 0 } };
     TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
     CabinetPalette palette;
     COLORREF back, ink, fill;
@@ -3887,6 +3887,8 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
 
     if (!tree || !item)
         return FALSE;
+    GetClientRect(tree, &client);
+    hit.pt.y = min(rc.bottom, client.bottom) - 1;
     data.hItem = TreeView_HitTest(tree, &hit);
     if (!data.hItem || !TreeView_GetItem(tree, &data))
         return FALSE;
@@ -3897,7 +3899,6 @@ CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOM
     ink = TreeView_GetTextColor(tree);
     if (ink == CLR_NONE)
         ink = GetSysColor(COLOR_WINDOWTEXT);
-    GetClientRect(tree, &client);
     SetRect(&row, client.left, rc.top, client.right, rc.bottom);
     brush = CreateSolidBrush(back);
     FillRect(dc, &row, brush);

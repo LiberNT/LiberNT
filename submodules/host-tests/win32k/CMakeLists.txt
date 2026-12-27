@@ -12,6 +12,17 @@ host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
 host_c_test(NAME win32k.debug_channels SOURCE t_debug_channels.c COMPONENT win32k
     OPTIONS -fsanitize=pointer-overflow -fno-sanitize-recover=pointer-overflow
     LIBS -fsanitize=pointer-overflow)
+host_c_test(NAME win32k.rle_delta SOURCE t_rle_delta.c COMPONENT win32k
+    OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    LIBS -fsanitize=address,undefined)
+host_c_test(NAME win32k.dib_color_table SOURCE t_dib_color_table.c COMPONENT win32k
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer
+    LIBS -fsanitize=address)
+host_c_test(NAME win32k.dde_post_data SOURCE t_dde_post_data.c COMPONENT win32k
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer
+    LIBS -fsanitize=address)
+host_c_test(NAME win32k.text_break SOURCE t_text_break.c COMPONENT win32k
+    OPTIONS -Wno-incompatible-pointer-types)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
@@ -31,3 +42,11 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
+    FUNCTIONS FindBestFontFromList)
+add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
+target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.font_match_replay COMMAND font_replay)

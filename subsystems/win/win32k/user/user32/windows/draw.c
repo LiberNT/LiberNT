@@ -416,7 +416,7 @@ cleanup:
 BOOL WINAPI
 RealDrawFrameControl(HDC hDC, LPRECT rc, UINT uType, UINT uState)
 {
-    if (!rc || GetMapMode(hDC) != MM_TEXT)
+    if (!rc)
         return FALSE;
 
     switch(uType)

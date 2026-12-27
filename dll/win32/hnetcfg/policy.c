@@ -722,8 +722,18 @@ static HRESULT WINAPI fwpolicy2_get_LocalPolicyModifyState(INetFwPolicy2 *iface,
 {
     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
 
+#ifdef __LIBERNT__
+    TRACE("%p %p\n", This, modifyState);
+
+    if (!modifyState)
+        return E_POINTER;
+    /* TODO: a group policy or blocked inbound traffic can keep local changes from working */
+    *modifyState = NET_FW_MODIFY_STATE_OK;
+    return S_OK;
+#else
     FIXME("%p %p\n", This, modifyState);
     return E_NOTIMPL;
+#endif
 }
 
 static const struct INetFwPolicy2Vtbl fw_policy2_vtbl =

@@ -999,7 +999,7 @@ SectionReservedCommitAllocationFailure(void)
     CHECK(MiSegmentCommitPages(Segment, 16, 2048) == STATUS_INSUFFICIENT_RESOURCES);
     CHECK(MiHostFailAllocationSize == 0);
     CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 1 && Segment->CommitCharge == 1);
-    MiHostFailAllocationSize = 32 * sizeof(PVOID);
+    MiHostFailAllocationSize = 32 * (sizeof(PVOID) + sizeof(ULONG64));
     CHECK(MiSegmentCommitPages(Segment, 1ULL << 30, 1) == STATUS_INSUFFICIENT_RESOURCES);
     CHECK(MiHostFailAllocationSize == 0);
     Allocated = SegmentChunks(Segment);
@@ -2817,6 +2817,200 @@ SectionFlushWaitsForWriter(void)
     }
 }
 
+#define SECTION_CLEAN_PAGES 64
+
+typedef struct _SECTION_FLUSH_LOCKED
+{
+    PMI_PFN_DATABASE Pfn;
+    ULONG Frame;
+    ULONG Finished;
+} SECTION_FLUSH_LOCKED;
+
+static
+void
+SectionFlushLockedFinish(PVOID Context)
+{
+    SECTION_FLUSH_LOCKED *State = Context;
+
+    if (State->Finished++ == 0)
+    {
+        MiPfnSetModified(State->Pfn, State->Frame);
+        MiPfnUnlockAtDispatch(State->Pfn, State->Frame);
+    }
+}
+
+static
+void
+SectionFlushCleanPages(void)
+{
+    const ULONG64 Size = SECTION_CLEAN_PAGES * PAGE_SIZE;
+    SECTION_FLUSH_LOCKED State = {0};
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    TEST_WORLD World;
+    TEST_FILE File;
+    ULONG64 Base = 0;
+    ULONG64 Value;
+    ULONG64 Raises;
+    ULONG Writes;
+    ULONG64 Frame;
+    ULONG64 Leaf;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    FileCreate(&File, Size);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, Size, MI_PROT_READWRITE,
+                                     &TestFileOps, &File, NULL, 0, &Segment)));
+    CHECK(NT_SUCCESS(Map(System, Segment, &Base, 0, Size, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, 0, Size)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes != 0);
+
+    Writes = File.Writes;
+    Raises = MiHostIrqlRaises;
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(MiHostIrqlRaises == Raises);
+    CHECK(File.Writes == Writes);
+
+    CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base + (SECTION_CLEAN_PAGES - 1) * PAGE_SIZE, &Value, 8,
+                                         MachineRead, FALSE)));
+    CHECK(MachineProbe(&World.Machine, 0, Base + (SECTION_CLEAN_PAGES - 1) * PAGE_SIZE, &Frame, &Leaf));
+    State.Frame = (ULONG)Frame;
+    State.Pfn = &World.System.Pfn;
+    CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, (SECTION_CLEAN_PAGES / 2) * PAGE_SIZE, PAGE_SIZE)));
+    MiPfnLockAtDispatch(State.Pfn, State.Frame);
+    MiHostPauseHook = SectionFlushLockedFinish;
+    MiHostPauseHookContext = &State;
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    MiHostPauseHook = NULL;
+    CHECK(State.Finished == 1);
+    if (State.Finished == 0)
+        SectionFlushLockedFinish(&State);
+    CHECK(File.Writes == Writes + 2);
+    CHECK(!(MI_PFN_FLAGS(&State.Pfn->Pfn[State.Frame]) & MI_PFN_FLAG_MODIFIED));
+
+    CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
+typedef struct _SECTION_FLUSH_EARLIER
+{
+    PMI_PFN_DATABASE Pfn;
+    ULONG Locked;
+    ULONG Earlier;
+    ULONG Finished;
+} SECTION_FLUSH_EARLIER;
+
+static
+void
+SectionFlushEarlierFinish(PVOID Context)
+{
+    SECTION_FLUSH_EARLIER *State = Context;
+
+    if (State->Finished++ == 0)
+    {
+        MiPfnSetModified(State->Pfn, State->Earlier);
+        MiPfnUnlockAtDispatch(State->Pfn, State->Locked);
+    }
+}
+
+static
+ULONG
+SectionFlushFrame(TEST_WORLD *World, ULONG64 Va)
+{
+    ULONG64 Frame = 0;
+    ULONG64 Leaf;
+    ULONG64 Value;
+
+    CHECK(NT_SUCCESS(MachineAccessMemory(&World->Machine, 0, Va, &Value, 8, MachineRead, FALSE)));
+    CHECK(MachineProbe(&World->Machine, 0, Va, &Frame, &Leaf));
+    return (ULONG)Frame;
+}
+
+static
+void
+SectionFlushSkipsCleanChunks(void)
+{
+    const ULONG64 Size = SECTION_CLEAN_PAGES * PAGE_SIZE;
+    SECTION_FLUSH_EARLIER State = {0};
+    PMI_PFN_DATABASE Pfn;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    TEST_WORLD World;
+    TEST_FILE File;
+    ULONG64 Base = 0;
+    ULONG Writes;
+    ULONG Frame;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    FileCreate(&File, Size);
+    System = &World.System.SystemSpace;
+    Pfn = &World.System.Pfn;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, Size, MI_PROT_READWRITE,
+                                     &TestFileOps, &File, NULL, 0, &Segment)));
+    CHECK(NT_SUCCESS(Map(System, Segment, &Base, 0, Size, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, 0, Size)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    Frame = SectionFlushFrame(&World, Base + 40 * PAGE_SIZE);
+
+    Writes = File.Writes;
+    MI_ATOMIC_OR8(&Pfn->Pfn[Frame].Flags, MI_PFN_FLAG_MODIFIED);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes == Writes);
+    MiPfnSetModified(Pfn, Frame);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes == Writes + 1);
+
+    MiPfnSetModified(Pfn, Frame);
+    File.FailWrites = 1;
+    CHECK(!NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(!NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    File.FailWrites = 0;
+    Writes = File.Writes;
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes == Writes + 1);
+
+    MiPfnSetModified(Pfn, Frame);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 20 * PAGE_SIZE)));
+    CHECK(File.Writes == Writes + 1);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 50 * PAGE_SIZE, Size - 50 * PAGE_SIZE)));
+    CHECK(File.Writes == Writes + 1);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes == Writes + 2);
+
+    State.Pfn = Pfn;
+    State.Earlier = Frame;
+    State.Locked = SectionFlushFrame(&World, Base + 60 * PAGE_SIZE);
+    MiPfnLockAtDispatch(Pfn, State.Locked);
+    MiHostPauseHook = SectionFlushEarlierFinish;
+    MiHostPauseHookContext = &State;
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    MiHostPauseHook = NULL;
+    CHECK(State.Finished == 1);
+    if (State.Finished == 0)
+        SectionFlushEarlierFinish(&State);
+    CHECK(File.Writes == Writes + 2);
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, Size)));
+    CHECK(File.Writes == Writes + 3);
+    CHECK(!(MI_PFN_FLAGS(&Pfn->Pfn[Frame]) & MI_PFN_FLAG_MODIFIED));
+
+    CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    CHECK(MiPfnAvailablePages(Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
 static PMI_PTE SectionDirtySlot;
 
 static void
@@ -3278,6 +3472,8 @@ TestSection(void)
     SectionPurgeWaitsForWriter();
     SectionPurgeFlushWriterNoCycle();
     SectionFlushWaitsForWriter();
+    SectionFlushCleanPages();
+    SectionFlushSkipsCleanChunks();
     SectionFullUnmapBatches();
     SectionSharedDataFile();
     SectionSparseDataFile();

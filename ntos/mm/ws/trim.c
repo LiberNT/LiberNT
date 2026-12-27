@@ -254,9 +254,17 @@ MiReleaseViewRange(
     while (Va < End)
     {
         ULONG TableFrame;
-        PMI_PTE Slot = MiPtLookup(Space, Va, &TableFrame);
+        PMI_PTE Slot;
+        ULONG64 Next;
         MI_PTE Pte;
 
+        if (Space->LockRangeCount != 0 && MiLockRangeLocked(Space, Va, &Next))
+        {
+            Va = (Next < End) ? Next : End;
+            continue;
+        }
+
+        Slot = MiPtLookup(Space, Va, &TableFrame);
         if (Slot == NULL)
         {
             Va = MiPtNextTableBoundary(Space, Va);
@@ -300,7 +308,7 @@ MiVisitSegmentViewsLocked(
         Views++;
         if (Search)
             break;
-        if (MI_VAD_IS_DIRECT(Vad) || (!Release && (Vad->CopyOnWrite || !MI_PROT_IS_WRITABLE(Vad->Protection))))
+        if (Release ? MI_VAD_IS_DIRECT(Vad) : !MiViewWritesFile(Vad))
             continue;
 
         ViewStart = Vad->SegmentPageOffset << PAGE_SHIFT;

@@ -426,7 +426,7 @@ MiVisitSegment(
     LONG Changes = MI_ATOMIC_READ32(&Segment->TruncationViewChanges);
     LONG Views = 0;
 
-    if (MI_ATOMIC_READ32(&Segment->TruncationViews) == 0)
+    if (MI_ATOMIC_READ32(Release ? &Segment->TruncationViews : &Segment->WritableViews) == 0)
         return;
 
     if (Manager != NULL)

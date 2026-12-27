@@ -1240,6 +1240,75 @@ IntProcessOwnerSwap(PWND Wnd, PWND WndNewOwner, PWND WndOldOwner)
    // FIXME: System Tray checks.
 }
 
+BOOL
+FASTCALL
+IntIsWindowCloaked(
+    _In_ PWND pWnd)
+{
+    ASSERT(UserIsEntered());
+    ASSERT(pWnd != NULL);
+
+    return UserGetProp(pWnd, AtomDwmCloak, FALSE) != NULL;
+}
+
+static
+BOOL
+IntMarkWindowCloaked(
+    _In_ PWND pWnd,
+    _In_ BOOL Cloaked)
+{
+    ASSERT(UserIsEnteredExclusive());
+
+    if (IntIsWindowCloaked(pWnd) == Cloaked)
+        return TRUE;
+    if (!Cloaked)
+        UserRemoveProp(pWnd, AtomDwmCloak, FALSE);
+    else if (!UserSetProp(pWnd, AtomDwmCloak, (HANDLE)TRUE, FALSE))
+        return FALSE;
+    ASSERT(IntIsWindowCloaked(pWnd) == Cloaked);
+    IntCompositionDamageWindowMetadata(pWnd);
+    return TRUE;
+}
+
+/* Cloaking a window or uncloaking it does the same to every window it owns */
+static
+NTSTATUS
+IntMarkOwnedCloaked(
+    _In_ PWND pWnd,
+    _In_ BOOL Cloaked)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PWND Window, Owner;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pWnd->spwndParent != NULL);
+
+    for (Window = pWnd->spwndParent->spwndChild; Window != NULL; Window = Window->spwndNext)
+    {
+        for (Owner = Window; Owner != NULL && Owner != pWnd; Owner = Owner->spwndOwner);
+        if (Owner == pWnd && !IntMarkWindowCloaked(Window, Cloaked))
+            Status = STATUS_NO_MEMORY;
+    }
+    return Status;
+}
+
+NTSTATUS
+FASTCALL
+IntSetWindowCloak(
+    _In_opt_ PWND pWnd,
+    _In_ BOOL Cloaked)
+{
+    ASSERT(UserIsEnteredExclusive());
+
+    if (pWnd == NULL || pWnd->spwndParent == NULL || pWnd->spwndParent != co_GetDesktopWindow(pWnd))
+        return STATUS_INVALID_HANDLE;
+    if (pWnd->head.pti == NULL || pWnd->head.pti->ppi != PsGetCurrentProcessWin32Process())
+        return STATUS_ACCESS_DENIED;
+    if (!Cloaked && pWnd->spwndOwner != NULL && IntIsWindowCloaked(pWnd->spwndOwner))
+        return STATUS_INVALID_PARAMETER;
+    return IntMarkOwnedCloaked(pWnd, Cloaked);
+}
+
 static
 HWND FASTCALL
 IntSetOwner(HWND hWnd, HWND hWndNewOwner)
@@ -1270,6 +1339,8 @@ IntSetOwner(HWND hWnd, HWND hWndNewOwner)
    if (IntValidateOwnerDepth(Wnd, WndNewOwner))
    {
       WndSetOwner(Wnd, WndNewOwner);
+      if (WndNewOwner != NULL && IntIsWindowCloaked(WndNewOwner))
+         IntMarkOwnedCloaked(Wnd, TRUE);
    }
    else
    {
@@ -2102,6 +2173,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    PTHREADINFO pti;
    BOOL MenuChanged;
    BOOL bUnicodeWindow;
+   ULONG cbWndExtra;
    PCALLPROCDATA pcpd;
 
    pti = pdeskCreated ? UserGetDesktopThread() : GetW32ThreadInfo();
@@ -2145,13 +2217,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    bUnicodeWindow =!(Cs->dwExStyle & WS_EX_SETANSICREATOR);
    Cs->dwExStyle &= ~WS_EX_SETANSICREATOR;
 
+   cbWndExtra = max(Class->cbwndExtra, 0);
+
    /* Allocate the new window */
    pWnd = (PWND) UserCreateObject( gHandleTable,
                                    pdeskCreated ? pdeskCreated : pti->rpdesk,
                                    pti,
                                   (PHANDLE)&hWnd,
                                    TYPE_WINDOW,
-                                   sizeof(WND) + Class->cbwndExtra);
+                                   sizeof(WND) + cbWndExtra);
 
    if (!pWnd)
    {
@@ -2197,7 +2271,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->hModule = Cs->hInstance;
    pWnd->style = Cs->style & ~WS_VISIBLE;
    pWnd->ExStyle = Cs->dwExStyle & ~WS_EX_LAYERED;
-   pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
+   pWnd->cbwndExtra = cbWndExtra;
    pWnd->pActCtx = acbiBuffer;
 
    if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
@@ -2221,6 +2295,8 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    InitializeListHead(&pWnd->ThreadListEntry);
    InitializeListHead(&pWnd->PropListHead);
    pWnd->PropListItems = 0;
+   if (OwnerWindow != NULL && IntIsWindowCloaked(OwnerWindow))
+      IntMarkWindowCloaked(pWnd, TRUE);
    pWnd->head.pti->cWindows++;
 
    if (Class->spicn && !Class->spicnSm)
@@ -4423,6 +4499,14 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
 
    if ((INT)Index >= 0)
    {
+      if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+          (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+      {
+         EngSetLastError(ERROR_ACCESS_DENIED);
+         OldValue = 0;
+         goto Exit;
+      }
+
       if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
           (ULONG)Index > Window->cbwndExtra ||
           (Window->cbwndExtra - (ULONG)Index) < Size)
@@ -4800,6 +4884,13 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
+   if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+       (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+   {
+      EngSetLastError(ERROR_ACCESS_DENIED);
+      goto Exit; // Return 0
+   }
+
    if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
        (ULONG)Index > Window->cbwndExtra ||
        (Window->cbwndExtra - (ULONG)Index) < sizeof(WORD))
@@ -4991,8 +5082,8 @@ NtUserSetWindowFNID(HWND hWnd,
    // From user land we only set these.
    if (fnID != FNID_DESTROY)
    {
-      /* HACK: The minimum should be FNID_BUTTON, but menu code relies on this */
       if (fnID < FNID_FIRST || fnID > FNID_GHOST ||
+          (fnID >= FNID_ICONTITLE && fnID <= FNID_DEFWINDOWPROC) ||
           Wnd->fnid != 0)
       {
          EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -5393,6 +5484,7 @@ IntSetWindowDisplayAffinity(
         UserRemoveProp(pWnd, AtomDisplayAffinity, TRUE);
         return TRUE;
     }
+    IntCompositionDropChrome(pWnd);
     return UserSetProp(pWnd, AtomDisplayAffinity, (HANDLE)(ULONG_PTR)dwAffinity, TRUE);
 }
 
@@ -5449,6 +5541,7 @@ NtUserGetWindowDisplayAffinity(
 }
 
 /* FIXME: WDA_EXCLUDEFROMCAPTURE windows come out black like WDA_MONITOR ones instead of being left out of the capture */
+/* FIXME: a protected layered window without a picture reads black; Windows 11 shows what lies beneath it */
 /* FIXME: another process reading a protected window through that window's own DC still gets its content */
 /* TODO: DXGI desktop duplication, Windows.Graphics.Capture and the AlphaBlend, TransparentBlt and PlgBlt screen reads do not exclude protected windows */
 /* Another process reading a protected window through a DC of that window gets none of its content (documented-safe:
