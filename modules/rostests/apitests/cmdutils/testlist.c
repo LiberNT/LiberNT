@@ -10,6 +10,7 @@ extern void func_choice_pipe_input(void);
 extern void func_choice_timeout_values(void);
 extern void func_clip(void);
 extern void func_comp(void);
+extern void func_doskey(void);
 extern void func_comp_oem_case(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
@@ -63,6 +64,7 @@ const struct test winetest_testlist[] =
     { "choice_timeout_values", func_choice_timeout_values },
     { "clip", func_clip },
     { "comp", func_comp },
+    { "doskey", func_doskey },
     { "comp_oem_case", func_comp_oem_case },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     choice.c
     clip.c
     comp.c
+    doskey.c
     eventmanifest.c
     fc.c
     find.c
