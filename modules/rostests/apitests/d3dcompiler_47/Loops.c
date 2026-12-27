@@ -16,11 +16,17 @@
 #define TAG_SHEX 0x58454853
 #define TAG_SHDR 0x52444853
 #define OP_CUSTOMDATA 0x35
+#define OP_ADD 0x00
 #define OP_LOOP 0x30
+#define OP_LT 0x31
+#define OP_MAX 0x34
 #define OP_MUL 0x38
 #define OP_DCL_GLOBAL_FLAGS 0x6a
 #define REFACTORING_ALLOWED (1u << 11)
 #define PRECISE_MASK (0xfu << 19)
+#define PRECISE_SHIFT 19
+#define WRITE_MASK_SHIFT 4
+#define MATHS 4
 #define VALUES 16
 
 typedef struct _CODE_FACTS
@@ -28,6 +34,8 @@ typedef struct _CODE_FACTS
     UINT Loops;
     UINT Multiplications;
     UINT PreciseMultiplications;
+    UINT Components[MATHS][2];
+    BOOL StrayPrecise;
     BOOL Refactoring;
 } CODE_FACTS;
 
@@ -98,7 +106,164 @@ static const char PixelSource[] =
     "RESOURCE\n"
     "float4 main(float4 p : TEXCOORD0) : SV_Target { return p * f VALUE; }\n";
 
-static ID3D10Blob *Compile(const char *Source, const D3D_SHADER_MACRO *Macros, const char *Profile, UINT Flags)
+static const UINT MathsOpcodes[MATHS] = { OP_ADD, OP_MUL, OP_MAX, OP_LT };
+static const char * const MathsNames[MATHS] = { "add", "mul", "max", "lt" };
+
+static const char PreciseGlobals[] =
+    "float f, g, h; float4 v; int n, k; float4x4 m; Texture2D t; SamplerState s;\n";
+
+#define MAIN(Body) "float4 main(float4 p : TEXCOORD0) : SV_Target { " Body " }"
+
+/* RefactoringInModel41 is FALSE when a precise variable gets a computed value,
+ * even when nothing uses it. Components has for each operation of MathsOpcodes
+ * how many components it writes and how many of them are precise. */
+static const struct
+{
+    const char *Name, *Source;
+    BOOL RefactoringInModel41;
+    UINT Components[MATHS][2];
+} PreciseTests[] =
+{
+    { "none", MAIN("float x = p.x * f; float y = p.y * g; return float4(x, y, 0, 1);"),
+      TRUE, { { 0, 0 }, { 2, 0 }, { 0, 0 }, { 0, 0 } } },
+    { "mixed", MAIN("precise float x = p.x * f; float y = p.y * g; return float4(x, y, 0, 1);"),
+      FALSE, { { 0, 0 }, { 2, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "reader", MAIN("precise float x = p.x * f; float y = x * g; return float4(x, y, 0, 1);"),
+      FALSE, { { 0, 0 }, { 2, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "max reader", MAIN("precise float u = p.x + f; float x = max(u, p.y * g); return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 0 }, { 1, 0 }, { 0, 0 } } },
+    { "unused", MAIN("precise float u = 1; float x = p.x * f; float y = p.y * g; return float4(x, y, 0, 1);"),
+      TRUE, { { 0, 0 }, { 2, 0 }, { 0, 0 }, { 0, 0 } } },
+    { "unused calc", MAIN("precise float u = p.x * f; float x = p.x * f; float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 0 }, { 0, 0 }, { 0, 0 } } },
+    { "chain", MAIN("float a = p.x * f; precise float x = a + g; float y = max(p.y, h); return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "assign later", MAIN("precise float x; x = p.x * f; float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "compound", MAIN("precise float x = p.x; x *= f; float y = p.y; y += g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "overwritten", MAIN("float a = p.x * f; float y = a; a = p.y + g; precise float x = a; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 0 }, { 0, 0 }, { 0, 0 } } },
+    { "reassign", MAIN("precise float x = p.x * f; float y = x; x = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "reused", MAIN("float a; [branch] if (p.x > f) a = p.x * f; else a = p.y; precise float x = a; [branch] if (p.y > g) a = max(a, g); else a = a + h; return float4(x, a, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 1, 0 }, { 2, 1 } } },
+    { "swizzle write", MAIN("precise float2 x; x.yx = float2(p.x * f, p.y + g); return float4(x, max(p.zw, h));"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 2, 0 }, { 0, 0 } } },
+    { "component write", MAIN("precise float4 w = 0; w.x = p.x * f; float y = p.y + g; return float4(w.x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "vector part", MAIN("float4 w; w.x = p.x * f; w.y = p.y + g; w.zw = max(p.zw, h); precise float2 x = w.xz; return float4(x, w.yw);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 2, 1 }, { 0, 0 } } },
+    { "call", "float fn(float a) { return a * f; } "
+      MAIN("precise float x = fn(p.x); float y = fn(p.y); return float4(x, y, 0, 1);"),
+      FALSE, { { 0, 0 }, { 2, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "call inside", "float fn(float a) { precise float q = a * f; return q; } "
+      MAIN("float x = fn(p.x); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "call return", "precise float fn(float a) { return a * f; } "
+      MAIN("float x = fn(p.x); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "call out", "void fn(float a, out precise float r) { r = a * f; } "
+      MAIN("float x; fn(p.x, x); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "call inout", "void fn(inout float r) { r = r * f; } "
+      MAIN("precise float x = p.x; fn(x); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "param assign", "float fn(precise float a) { a = a * f; return a; } "
+      MAIN("float x = fn(p.x); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "param reader", "float fn(precise float a) { return max(a, g); } "
+      MAIN("float x = fn(p.x * f); return float4(x, 0, 0, 1);"),
+      FALSE, { { 0, 0 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "param inout", "void fn(inout precise float a) { a = a * f; } "
+      MAIN("float x = p.x + g; fn(x); float y = max(p.y, g); return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "branch", MAIN("precise float x; [branch] if (p.z * h > 0) x = p.x + f; else x = max(p.x, g); return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 1, 1 } } },
+    { "branch both", MAIN("precise float x = p.x; float y = p.y; [branch] if (p.y > 0) { x = p.x * f; y = p.y + g; } return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 } } },
+    { "other branch", MAIN("precise float x = p.x * f; float y; [branch] if (p.y + g > 0) y = max(p.y, h); else y = p.z; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 1, 0 }, { 1, 0 } } },
+    { "nested if", MAIN("precise float x = p.x; [branch] if (p.y * g > 0) { [branch] if (p.z + h > 0) x = max(p.x, f); } return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 2, 2 } } },
+    { "flatten", MAIN("precise float x; [flatten] if (p.z * h > 0) x = p.x + f; else x = max(p.x, g); return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 1, 1 } } },
+    { "switch", MAIN("precise float x; [branch] switch (n + k) { case 0: x = p.x * f; break; case 1: x = max(p.x, g); break; default: x = p.x; break; } float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 1, 1 }, { 0, 0 } } },
+    { "loop", MAIN("precise float x = 0; float y = 0; [loop] for (int i = 0; i < n; ++i) { x += p.x * f; y = max(y, p.y) - g; } return float4(x, y, 0, 1);"),
+      FALSE, { { 2, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "loop carried", MAIN("float a = p.x, b = p.y; [loop] for (int i = 0; i < n; ++i) { a = a * f; b = b + g; } precise float x = a; return float4(x, b, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "loop swap", MAIN("float a = p.x, b = p.y; [loop] for (int i = 0; i < n; ++i) { float q = a; a = b * f; b = q + g; } precise float x = a; return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "loop break", MAIN("precise float x = p.x; [loop] for (int i = 0; i < n; ++i) { x = max(x, f); if (p.y * g > i) break; } return float4(x, 0, 0, 1);"),
+      FALSE, { { 0, 0 }, { 1, 1 }, { 1, 1 }, { 1, 1 } } },
+    { "loop continue", MAIN("precise float x = p.x; [loop] for (int i = 0; i < n; ++i) { if (p.y * g > i) continue; x = max(x, f); } return float4(x, 0, 0, 1);"),
+      FALSE, { { 0, 0 }, { 1, 1 }, { 1, 1 }, { 1, 1 } } },
+    { "loop other", MAIN("precise float x = p.x * f; float y = p.y; [loop] for (int i = 0; i < n; ++i) y = y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "loop reused", MAIN("float a = p.x; [loop] for (int i = 0; i < n; ++i) a = a * f; precise float x = a; [loop] for (int j = 0; j < k; ++j) a = a + g; return float4(x, a, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "nested loop", MAIN("precise float x = p.x; float y = p.y; [loop] for (int i = 0; i < n; ++i) { [loop] for (int j = 0; j < k; ++j) y = y + g; x = x * f; } return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "unroll", MAIN("precise float x = 0; float y = 0; [unroll] for (int i = 0; i < 2; ++i) { x += p[i] * f; y = max(y, p[i]); } return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 1 }, { 2, 2 }, { 2, 0 }, { 0, 0 } } },
+    { "member", "struct S { precise float a; float b; }; "
+      MAIN("S q; q.a = p.x * f; q.b = p.y + g; return float4(q.a, q.b, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "struct", "struct S { float a; float b; }; "
+      MAIN("precise S q; q.a = p.x * f; q.b = p.y + g; float z = max(p.z, h); return float4(q.a, q.b, z, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "struct copy", "struct S { float a; float b; }; "
+      MAIN("S q; q.a = p.x * f; q.b = p.y + g; S r = q; precise float x = r.a; return float4(x, r.b, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "struct init", "struct S { precise float a; float b; }; "
+      MAIN("S q = { p.x * f, p.y + g }; return float4(q.a, q.b, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "nested member", "struct I { precise float a; float b; }; struct S { I i; float c; }; "
+      MAIN("S q; q.i.a = p.x * f; q.i.b = p.y + g; q.c = max(p.z, h); return float4(q.i.a, q.i.b, q.c, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "array", MAIN("float a[4] = { p.x * f, p.y + g, 1, 2 }; precise float x = a[0]; return float4(x, a[1], 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "array dynamic", MAIN("float a[4] = { p.x, p.y, 1, 2 }; a[n] = p.x * f; a[k] = p.y + g; precise float x = a[1]; return float4(x, max(a[2], h), 0, 1);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "array member", "struct S { precise float a; float b; }; "
+      MAIN("S q[2]; q[0].a = p.x * f; q[0].b = p.y + g; q[1] = q[0]; return float4(q[1].a, q[1].b, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "array precise", MAIN("precise float a[2] = { p.x * f, p.y + g }; float b[2] = { max(p.z, h), 1 }; return float4(a[0], a[1], b[0], b[1]);"),
+      FALSE, { { 1, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "static", "static precise float x; " MAIN("x = p.x * f; float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "entry return", "precise float4 main(float4 p : TEXCOORD0) : SV_Target { return p * f; }",
+      FALSE, { { 0, 0 }, { 4, 4 }, { 0, 0 }, { 0, 0 } } },
+    { "entry out", "void main(float4 p : TEXCOORD0, out precise float4 a : SV_Target0, out float4 b : SV_Target1) { a = p * f; b = p + g; }",
+      FALSE, { { 4, 0 }, { 4, 4 }, { 0, 0 }, { 0, 0 } } },
+    { "entry member", "struct O { precise float4 a : SV_Target0; float4 b : SV_Target1; }; O main(float4 p : TEXCOORD0) { O o; o.a = p * f; o.b = p + g; return o; }",
+      FALSE, { { 4, 0 }, { 4, 4 }, { 0, 0 }, { 0, 0 } } },
+    { "entry struct", "struct O { float4 a : SV_Target0; float4 b : SV_Target1; }; precise O main(float4 p : TEXCOORD0) { O o; o.a = p * f; o.b = p + g; return o; }",
+      FALSE, { { 4, 4 }, { 4, 4 }, { 0, 0 }, { 0, 0 } } },
+    { "entry in", "float4 main(precise float4 p : TEXCOORD0) : SV_Target { return p * f; }",
+      FALSE, { { 0, 0 }, { 4, 0 }, { 0, 0 }, { 0, 0 } } },
+    { "lerp", MAIN("precise float x = lerp(p.x, f, p.z); float y = max(p.y, g); return float4(x, y, 0, 1);"),
+      FALSE, { { 2, 2 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } },
+    { "normalize", MAIN("precise float3 x = normalize(p.xyz); float y = p.y + g; return float4(x, y);"),
+      FALSE, { { 1, 0 }, { 3, 3 }, { 0, 0 }, { 0, 0 } } },
+    { "sample", MAIN("precise float x = t.Sample(s, p.xy * f).x; return float4(x, 0, 0, 1);"),
+      FALSE, { { 0, 0 }, { 2, 2 }, { 0, 0 }, { 0, 0 } } },
+    { "derivative", MAIN("precise float x = ddx(p.x * f); return float4(x, p.y + g, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "cast", MAIN("precise int x = (int)(p.x * f); float y = p.y + g; return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "matrix var", MAIN("float4x4 q = m * f; precise float x = q[1][2]; return float4(x, q[0][0], 0, 1);"),
+      FALSE, { { 0, 0 }, { 2, 1 }, { 0, 0 }, { 0, 0 } } },
+    { "clip", MAIN("precise float x = p.x * f; clip(p.y + g); return float4(x, 0, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 0 } } },
+    { "saturate", MAIN("precise float x = saturate(p.x * f); float y = saturate(p.y + g); return float4(x, y, 0, 1);"),
+      FALSE, { { 1, 0 }, { 1, 1 }, { 0, 0 }, { 0, 0 } } },
+};
+
+static ID3D10Blob *Compile(
+const char *Source, const D3D_SHADER_MACRO *Macros, const char *Profile, UINT Flags)
 {
     ID3D10Blob *Code = NULL, *Errors = NULL;
     HRESULT Hr;
@@ -111,10 +276,19 @@ static ID3D10Blob *Compile(const char *Source, const D3D_SHADER_MACRO *Macros, c
     return Hr == S_OK ? Code : NULL;
 }
 
+static UINT CountBits(UINT Mask)
+{
+    UINT Count = 0;
+
+    for (; Mask; Mask &= Mask - 1)
+        Count++;
+    return Count;
+}
+
 static void ReadCode(ID3D10Blob *Code, CODE_FACTS *Facts)
 {
     const UINT *Data = ID3D10Blob_GetBufferPointer(Code);
-    UINT Chunk, Position, End, Length;
+    UINT Chunk, Position, End, Length, i;
 
     memset(Facts, 0, sizeof(*Facts));
     for (Chunk = 0; Chunk < Data[7]; Chunk++)
@@ -132,6 +306,20 @@ static void ReadCode(ID3D10Blob *Code, CODE_FACTS *Facts)
             ok(Length != 0, "an instruction has no length\n");
             if (Length == 0)
                 return;
+            for (i = 0; i < MATHS; i++)
+            {
+                UINT Operand = Position + 1, Written, Precise = (Token & PRECISE_MASK) >> PRECISE_SHIFT;
+
+                if ((Token & 0x7ff) != MathsOpcodes[i])
+                    continue;
+                while (Part[Operand - 1] & 0x80000000)
+                    Operand++;
+                Written = (Part[Operand] >> WRITE_MASK_SHIFT) & 0xf;
+                Facts->Components[i][0] += CountBits(Written);
+                Facts->Components[i][1] += CountBits(Precise & Written);
+                if (Precise & ~Written)
+                    Facts->StrayPrecise = TRUE;
+            }
             switch (Token & 0x7ff)
             {
                 case OP_LOOP:
@@ -265,7 +453,60 @@ static void TestStrictness(void)
     }
 }
 
-static BOOL Run(ID3D11Device *Device, ID3D11DeviceContext *Context, ID3D10Blob *Code, UINT Results[2 * VALUES])
+static void TestPrecise(void)
+{
+    D3D_SHADER_MACRO Macros[] = { { "NAME" }, { NULL } };
+    char Source[2048];
+    ID3D10Blob *Code;
+    CODE_FACTS Facts;
+    UINT i, j;
+
+    for (i = 0; i < ARRAYSIZE(PreciseTests); i++)
+    {
+        Macros[0].Definition = PreciseTests[i].Name;
+        strcpy(Source, PreciseGlobals);
+        strcat(Source, PreciseTests[i].Source);
+
+        Code = Compile(Source, Macros, "ps_5_0", 0);
+        if (Code == NULL)
+            continue;
+        ReadCode(Code, &Facts);
+        for (j = 0; j < MATHS; j++)
+        {
+            const UINT *Expected = PreciseTests[i].Components[j];
+
+            ok(Facts.Components[j][0] == Expected[0] && Facts.Components[j][1] == Expected[1],
+               "%s: %s writes %u components, %u of them precise, expected %u and %u\n", PreciseTests[i].Name,
+               MathsNames[j], Facts.Components[j][0], Facts.Components[j][1], Expected[0], Expected[1]);
+        }
+        ok(!Facts.StrayPrecise, "%s: a component that is not written is precise\n", PreciseTests[i].Name);
+        ok(Facts.Refactoring, "%s: the driver may not simplify the maths\n", PreciseTests[i].Name);
+        ID3D10Blob_Release(Code);
+
+        Code = Compile(Source, Macros, "ps_4_1", 0);
+        if (Code == NULL)
+            continue;
+        ReadCode(Code, &Facts);
+        ok(Facts.Refactoring == PreciseTests[i].RefactoringInModel41, "%s: the driver may simplify the maths in shader model 4.1: %d\n",
+           PreciseTests[i].Name, Facts.Refactoring);
+        for (j = 0; j < MATHS; j++)
+            ok(Facts.Components[j][1] == 0, "%s: %s is precise in shader model 4.1\n", PreciseTests[i].Name, MathsNames[j]);
+        ID3D10Blob_Release(Code);
+
+        Code = Compile(Source, Macros, "ps_5_0", D3DCOMPILE_IEEE_STRICTNESS);
+        if (Code == NULL)
+            continue;
+        ReadCode(Code, &Facts);
+        for (j = 0; j < MATHS; j++)
+            ok(MathsOpcodes[j] == OP_LT || Facts.Components[j][0] == Facts.Components[j][1], "%s: %s writes %u components, %u of them precise with D3DCOMPILE_IEEE_STRICTNESS\n",
+               PreciseTests[i].Name, MathsNames[j], Facts.Components[j][0], Facts.Components[j][1]);
+        ok(!Facts.StrayPrecise, "%s: a component that is not written is precise with D3DCOMPILE_IEEE_STRICTNESS\n", PreciseTests[i].Name);
+        ID3D10Blob_Release(Code);
+    }
+}
+
+static BOOL Run(ID3D11Device
+ *Device, ID3D11DeviceContext *Context, ID3D10Blob *Code, UINT Results[2 * VALUES])
 {
     D3D11_BUFFER_DESC Desc = { 2 * VALUES * sizeof(UINT), D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS };
     D3D11_BUFFER_DESC ReadDesc = { 2 * VALUES * sizeof(UINT), D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ };
@@ -404,5 +645,6 @@ START_TEST(Loops)
 {
     TestLoops();
     TestStrictness();
+    TestPrecise();
     TestResults();
 }

@@ -2703,6 +2703,7 @@ static bool clone_block(struct hlsl_ctx *ctx, struct hlsl_block *dst_block,
             hlsl_block_cleanup(dst_block);
             return false;
         }
+        dst->precise_mask = src->precise_mask;
         hlsl_block_add_instr(dst_block, dst);
 
         if (!list_empty(&src->uses))
@@ -4381,6 +4382,32 @@ void hlsl_dump_var_default_values(const struct hlsl_ir_var *var)
     vkd3d_string_buffer_cleanup(&buffer);
 }
 
+/* Mark components of a value as precise. A swizzle can be dropped once its
+ * source is used directly, so its source is marked at the same time. */
+void hlsl_mark_precise(struct hlsl_ir_node *node, unsigned int mask)
+{
+    while (mask)
+    {
+        const struct hlsl_type *type = node->data_type;
+        unsigned int source_mask = 0;
+
+        if (!type || type->class > HLSL_CLASS_VECTOR)
+            return;
+        mask &= (1u << type->e.numeric.dimx) - 1;
+        node->precise_mask |= mask;
+        if (node->type != HLSL_IR_SWIZZLE)
+            return;
+
+        for (unsigned int i = 0; i < type->e.numeric.dimx; ++i)
+        {
+            if (mask & (1u << i))
+                source_mask |= 1u << hlsl_swizzle_get_component(hlsl_ir_swizzle(node)->u.vector, i);
+        }
+        node = hlsl_ir_swizzle(node)->val.node;
+        mask = source_mask;
+    }
+}
+
 void hlsl_replace_node(struct hlsl_ir_node *old, struct hlsl_ir_node *new)
 {
     const struct hlsl_type *old_type = old->data_type, *new_type = new->data_type;
@@ -4398,6 +4425,7 @@ void hlsl_replace_node(struct hlsl_ir_node *old, struct hlsl_ir_node *new)
         hlsl_src_remove(src);
         hlsl_src_from_node(src, new);
     }
+    hlsl_mark_precise(new, old->precise_mask);
     list_remove(&old->entry);
     hlsl_free_instr(old);
 }
@@ -5254,7 +5282,7 @@ static bool hlsl_ctx_init(struct hlsl_ctx *ctx, struct vkd3d_shader_source_list 
                 break;
 
             case VKD3D_SHADER_COMPILE_OPTION_IEEE_STRICTNESS:
-                ctx->precise = option->value;
+                ctx->ieee_strictness = option->value;
                 break;
 
             case VKD3D_SHADER_COMPILE_OPTION_AVOID_FLOW_CONTROL:

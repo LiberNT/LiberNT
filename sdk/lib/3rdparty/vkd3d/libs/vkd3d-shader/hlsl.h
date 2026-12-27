@@ -383,6 +383,8 @@ struct hlsl_ir_node
      * true even for loops, since currently we can't have a reference to a
      * value generated in an earlier iteration of the loop. */
     unsigned int index, last_read;
+    /* The components that a precise value is computed from. */
+    unsigned int precise_mask;
     /* Temp. register allocated to store the result of this instruction (if any). */
     struct hlsl_reg reg;
 };
@@ -536,6 +538,8 @@ struct hlsl_ir_var
      *   range). The IR instructions are numerated starting from 2, because 0 means unused, and 1
      *   means function entry. */
     unsigned int first_write, last_read;
+    /* The first component of the variable among those that mark_precise_values() tracks. */
+    unsigned int precise_base;
     /* Whether the variable is read in any entry function. */
     bool is_read;
     /* Offset where the variable's value is stored within its buffer in numeric register components.
@@ -1309,7 +1313,11 @@ struct hlsl_ctx
     bool include_empty_buffers;
     bool warn_implicit_truncation;
     bool unbounded_descriptor_arrays;
-    bool precise;
+    bool ieee_strictness;
+    /* Whether the source uses the "precise" modifier. */
+    bool uses_precise;
+    /* Whether a value that is not a constant is stored to a precise variable. */
+    bool has_precise_values;
     bool avoid_flow_control;
 };
 
@@ -1733,6 +1741,7 @@ void hlsl_free_ir_switch_case(struct hlsl_ir_switch_case *c);
 
 void hlsl_ctx_init_entry_function_attributes(struct hlsl_ctx *ctx);
 
+void hlsl_mark_precise(struct hlsl_ir_node *node, unsigned int mask);
 void hlsl_replace_node(struct hlsl_ir_node *old, struct hlsl_ir_node *new);
 
 void hlsl_free_attribute(struct hlsl_attribute *attr);
