@@ -9,6 +9,7 @@ add_definitions(
 spec2def(crypt32.dll crypt32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    autoresync.c
     base64.c
     cert.c
     certfind.c
