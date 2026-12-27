@@ -17,6 +17,7 @@
 
 #include "dxgkrnl_private.h"
 #include "present.h"
+#include "fliprequest.h"
 #include "present_contract_core.h"
 #include "vidmm.h"
 #include "vidpn.h"
@@ -1280,7 +1281,8 @@ DxgkpPresent(
     _In_reads_opt_(OverlayCount) const RXGK_PRESENT_OVERLAY *Overlays,
     _In_ UINT OverlayCount,
     _In_ UINT HdrMetadata,
-    _In_opt_ const RXGK_HDR10_METADATA *Hdr10)
+    _In_opt_ const RXGK_HDR10_METADATA *Hdr10,
+    _In_opt_ const RXGK_FLIP_REQUEST *Flip)
 {
     PDXGKRNL_ADAPTER         Adapter = NULL;
     PDXGKRNL_DEVICE          Device = NULL;
@@ -1742,7 +1744,31 @@ DxgkpPresent(
             Entry.Hdr10 = *Hdr10;
     }
 
-    if (DxgkPresentCoreFlipMayTargetOtherAdapter(Entry.Type == DxgkPresentTypeFlip, Entry.hDestination != 0, Entry.Window != 0) &&
+    if (Flip)
+    {
+        if (!DxgkpFlipAdmit(Adapter, &Entry, Flip))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        }
+        Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Flip->Frame.Released, EVENT_MODIFY_STATE,
+                                           *ExEventObjectType, UserMode, (PVOID *)&Entry.FlipReleased, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
+        if (Entry.FlipReleased->Header.Type != NotificationEvent)
+        {
+            ObDereferenceObject(Entry.FlipReleased);
+            Entry.FlipReleased = NULL;
+            DxgkpReleasePresentEntry(&Entry);
+            return STATUS_INVALID_PARAMETER;
+        }
+        KeClearEvent(Entry.FlipReleased);
+    }
+
+    if (!Flip && DxgkPresentCoreFlipMayTargetOtherAdapter(Entry.Type == DxgkPresentTypeFlip, Entry.hDestination != 0, Entry.Window != 0) &&
         InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 &&
         InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE &&
         (Context == NULL || InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0))
@@ -1772,13 +1798,29 @@ DxgkpPresent(
 }
 
 NTSTATUS
+DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request)
+{
+    D3DKMT_PRESENT Present = {0};
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Request != NULL);
+    Status = DxgkpBuildIndependentPresent(Request, &Present);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Present.FlipInterval >= D3DDDI_FLIPINTERVAL_ONE);
+    ASSERT(Present.FlipInterval == Request->Frame.Interval);
+    return DxgkpPresent(&Present, sizeof(Present), NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, Request);
+}
+
+NTSTATUS
 NTAPI
 DxgkPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
     _In_ ULONG InputLength)
 {
     return DxgkpPresent(pPresent, InputLength, NULL, 0,
-                        RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL);
+                        RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, NULL);
 }
 
 /* A compositor flip carrying overlay planes; see RXGK_PRESENT_OVERLAYS. */
@@ -1800,7 +1842,7 @@ DxgkPresentWithOverlays(
     Present = (D3DKMT_PRESENT *)(Request + 1);
     return DxgkpPresent(Present, InputLength - sizeof(*Request),
                         Request->Overlays, Request->OverlayCount,
-                        Request->HdrMetadata, &Request->Hdr10);
+                        Request->HdrMetadata, &Request->Hdr10, NULL);
 }
 
 NTSTATUS
