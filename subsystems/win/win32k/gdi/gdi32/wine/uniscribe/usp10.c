@@ -1469,6 +1469,10 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
     BOOL controls = FALSE;
 #endif
     unsigned int consumed = 0;
+#ifdef __LIBERNT__
+    int next_text = 0, joiner_end = 0, space_end = 0, text_start = 0;
+    WORD joiner_level = 0;
+#endif
     HRESULT res = E_OUTOFMEMORY;
 
     TRACE("%s,%d,%d,%p,%p,%p,%p\n", debugstr_wn(pwcInChars, cInChars), cInChars, cMaxItems, 
@@ -1562,7 +1566,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 scripts[i] = scripts[i-1];
             else
             {
+#ifdef __LIBERNT__
+                for (j = max(i+1, next_text); j < cInChars; j++)
+#else
                 for (j = i+1; j < cInChars; j++)
+#endif
                 {
                     if (pwcInChars[j] != ZWJ && pwcInChars[j] != ZWNJ
                             && pwcInChars[j] != ZWSP && pwcInChars[j] != Numeric_space)
@@ -1571,6 +1579,9 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         break;
                     }
                 }
+#ifdef __LIBERNT__
+                next_text = j;
+#endif
             }
         }
     }
@@ -1737,13 +1748,24 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     if (i+1 == cInChars && levels[i-1] == levels[i])
                         strength[i] = strength[i-1];
                     else
+#ifdef __LIBERNT__
+                    {
+                        for (j = levels[i] == joiner_level ? max(i+1, joiner_end) : i+1;
+                             j < cInChars && levels[i] == levels[j]; j++)
+#else
                         for (j = i+1; j < cInChars && levels[i] == levels[j]; j++)
+#endif
                             if (pwcInChars[j] != ZWJ && pwcInChars[j] != ZWNJ
                                     && pwcInChars[j] != ZWSP && pwcInChars[j] != Numeric_space)
                             {
                                 strength[i] = strength[j];
                                 break;
                             }
+#ifdef __LIBERNT__
+                        joiner_end = j;
+                        joiner_level = levels[i];
+                    }
+#endif
                 }
             }
 #ifdef __LIBERNT__
@@ -1874,9 +1896,16 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             New_Script = scripts[cnt];
         else if (levels)
         {
+#ifdef __LIBERNT__
+            int j = max(1, space_end - cnt);
+#else
             int j = 1;
+#endif
             while (cnt + j < cInChars - 1 && pwcInChars[cnt+j] == Numeric_space && levels[cnt] == levels[cnt+j])
                 j++;
+#ifdef __LIBERNT__
+            space_end = cnt + j;
+#endif
             if (cnt + j < cInChars && levels[cnt] == levels[cnt+j])
                 New_Script = scripts[cnt+j];
             else
@@ -1887,10 +1916,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         if (pwcInChars[cnt] == Numeric_space &&
             (New_Script == Script_Control || (New_Script == -1 && pItems[index].a.eScript == Script_Control)))
         {
-            int j = cnt + 1;
+            int j = max(cnt + 1, text_start);
 
             while (j < cInChars && pwcInChars[j] == Numeric_space)
                 j++;
+            text_start = j;
             if (pItems[index].a.eScript != Script_Control && (!levels || levels[cnt] == pItems[index].a.s.uBidiLevel))
                 New_Script = pItems[index].a.eScript;
             else if (!levels && psState && psControl && j < cInChars && scripts[j] != Script_Control)
