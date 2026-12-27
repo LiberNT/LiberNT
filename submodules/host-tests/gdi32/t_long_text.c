@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The work and the memory to split a text grow no faster than the text
+ * PURPOSE:     The work and the memory to split a text grow no faster than the text, and missing memory does no harm
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <windef.h>
@@ -24,6 +24,7 @@
 #define DOUBLED 2
 
 static unsigned long long Steps, Bytes;
+static int Requests, Refused = -1;
 
 /* The compiler calls this in every branch of the code under test */
 NOT_COUNTED void __sanitizer_cov_trace_pc(void)
@@ -31,9 +32,9 @@ NOT_COUNTED void __sanitizer_cov_trace_pc(void)
     Steps++;
 }
 
-void *TestMalloc(size_t Size) { Bytes += Size; return __builtin_malloc(Size); }
-void *TestCalloc(size_t Count, size_t Size) { Bytes += Count * Size; return __builtin_calloc(Count, Size); }
-void *TestRealloc(void *Block, size_t Size) { Bytes += Size; return __builtin_realloc(Block, Size); }
+void *TestMalloc(size_t Size) { Bytes += Size; return Requests++ == Refused ? NULL : __builtin_malloc(Size); }
+void *TestCalloc(size_t Count, size_t Size) { Bytes += Count * Size; return Requests++ == Refused ? NULL : __builtin_calloc(Count, Size); }
+void *TestRealloc(void *Block, size_t Size) { Bytes += Size; return Requests++ == Refused ? NULL : __builtin_realloc(Block, Size); }
 
 BOOL WINAPI
 GetStringTypeW(DWORD Kind, LPCWCH Text, int Length, LPWORD Type)
@@ -97,6 +98,34 @@ Split(const WCHAR *Unit, int Length, int Level, unsigned long long *StepsUsed, u
     return Count;
 }
 
+static void
+SplitWithoutMemory(void)
+{
+    static const WCHAR Text[] = { 0x5D0, ' ', '1', 'a', 0x2067, 'b', 0x2069, 'c' };
+    SCRIPT_ITEM Items[ARRAYSIZE(Text) + 2];
+    SCRIPT_CONTROL Control;
+    SCRIPT_STATE State;
+    HRESULT Result;
+    int Count, Number;
+
+    memset(&Control, 0, sizeof(Control));
+    memset(&State, 0, sizeof(State));
+    for (Number = 0; ; Number++)
+    {
+        Count = 0;
+        Requests = 0;
+        Refused = Number;
+        Result = ScriptItemize(Text, ARRAYSIZE(Text), ARRAYSIZE(Text) + 1, &Control, &State, Items, &Count);
+        Refused = -1;
+        HOST_CHECK_MSG(Result == S_OK || Result == E_OUTOFMEMORY, "request %d refused: 0x%x", Number, (unsigned)Result);
+        if (Result == S_OK)
+            HOST_CHECK_MSG(Items[Count].iCharPos == ARRAYSIZE(Text), "request %d refused: the items end at %d", Number, Items[Count].iCharPos);
+        if (Requests <= Number)
+            break;
+    }
+    HOST_CHECK(Number > 3);
+}
+
 int
 main(void)
 {
@@ -119,5 +148,6 @@ main(void)
             }
         }
     }
+    SplitWithoutMemory();
     return HOST_CHECK_DONE();
 }

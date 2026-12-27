@@ -1046,10 +1046,10 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
     Run *runs;
     IsolatedRun *current_isolated;
 
+    list_init(set);
+
     if (!(runs = calloc(uCount, sizeof(*runs))))
         return;
-
-    list_init(set);
 
     /* Build Runs */
     run_start = 0;
