@@ -1125,7 +1125,7 @@ try {{
 def initialize_control(xs, deadline, transcript):
     last_error = None
     for attempt in range(1, 4):
-        timeout = timeout_for(deadline, 20, "control directory initialization")
+        timeout = timeout_for(deadline, 90, "control directory initialization")
         try:
             out = xs.ps64(control_init_script(), timeout)
         except XshellTimeout as exc:
@@ -1200,7 +1200,7 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
 
 def install_launcher(xs, job_name, deadline, transcript):
     launcher = launcher_text(job_name).encode("ascii")
-    timeout = timeout_for(deadline, 20, "launcher installation")
+    timeout = timeout_for(deadline, 90, "launcher installation")
     out = xs.ps64(install_launcher_script(launcher), timeout)
     transcript.command("PS64 install-launcher", timeout, out)
     if "LAUNCHER-READY" not in out:
@@ -1209,7 +1209,7 @@ def install_launcher(xs, job_name, deadline, transcript):
 
 
 def start_guest_job(xs, deadline, transcript):
-    timeout = timeout_for(deadline, 20, "job start")
+    timeout = timeout_for(deadline, 90, "job start")
     out = xs.ps64(start_job_script(), timeout)
     transcript.command("PS64 start-job", timeout, out)
     if "JOB-STARTED" not in out:
@@ -1273,7 +1273,7 @@ def poll_guest_job(xs, deadline, transcript, alive=None):
                 "last_output": last_output[-500:],
             }
         try:
-            timeout = timeout_for(deadline, 20, "job status poll")
+            timeout = timeout_for(deadline, 90, "job status poll")
             out = xs.ps64(poll_job_script(), timeout)
         except XshellTimeout as exc:
             polls += 1
@@ -1467,7 +1467,7 @@ def redact_download_batch_output(output):
 def download_remote_batch(xs, relatives, total_size, deadline, transcript):
     if not relatives:
         return {}, {}
-    requested = max(30, 20 + (total_size // (1024 * 1024)) * 10)
+    requested = max(90, 20 + (total_size // (1024 * 1024)) * 10)
     timeout = timeout_for(deadline, requested, "batched file download")
     out = xs.ps64(download_batch_script(relatives), timeout)
     transcript.command(

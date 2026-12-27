@@ -115,7 +115,7 @@ class Jobs(unittest.TestCase):
         for layer in ("basics", "lowres", "cuzz"):
             app = self.cli("app", layer, "--target", "probe.exe", *flags)
             self.assertLess(app.index("-enable"), app.index("APP_RC="))
-            self.assertLess(app.index("-disable"), app.index("%APP_RC%"))
+            self.assertLess(app.index("-disable"), app.index('if not "%APP_RC%"'))
         self.assertIn("/s:3", self.cli("power", "s3", *flags))
         heap = self.cli("heap", "snapshots", *flags)
         self.assertIn("+ust", heap)
@@ -1342,6 +1342,18 @@ class ControlInit(unittest.TestCase):
             self.reconnects += 1
             self.conn = object()
 
+    def test_slow_guest_launch_still_obeys_job_deadline(self):
+        from machines import xshell
+        from unittest.mock import Mock
+
+        channel = Mock()
+        channel.ps64.return_value = "JOB-STARTED"
+        for budget in (45, 180):
+            xshell.start_guest_job(channel, time.monotonic() + budget, self.Transcript())
+            timeout = channel.ps64.call_args.args[1]
+            self.assertGreater(timeout, 20)
+            self.assertLessEqual(timeout, min(90, budget))
+
     def test_control_init_success_does_not_reconnect(self):
         xs = self.SuccessfulXshell()
         transcript = self.Transcript()
@@ -1468,6 +1480,7 @@ class AppJobGenerationTest(unittest.TestCase):
         self.assertNotIn('if not "%APP_RC%"=="0" goto failed', gui_text)
         direct_text = "\n".join(self._generate())
         self.assertIn('if not "%APP_RC%"=="0" goto failed', direct_text)
+        self.assertIn('>"app-rc.txt" echo %APP_RC%', direct_text)
 
 
 class DriverRebootJobTest(unittest.TestCase):

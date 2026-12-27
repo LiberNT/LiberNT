@@ -595,6 +595,7 @@ def generate(a):
                 pass
             elif step.startswith("@rcap "):
                 lines.append('set "APP_RC=%ERRORLEVEL%"')
+                lines.append('>"app-rc.txt" echo %APP_RC%')
             elif " -query " in step:
                 lines.append('>"query-rc.txt" echo %ERRORLEVEL%')
             elif " -export " in step:
