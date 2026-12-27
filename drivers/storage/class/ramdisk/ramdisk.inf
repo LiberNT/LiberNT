@@ -72,28 +72,28 @@ RamdiskClassName = "Ramdisk"
 RamdiskBus.Desc = "RAM disk controller"
 RamdiskVolume.Desc = "RAM disk device (volume)"
 RamdiskRoot.Desc = "RAM disk boot device"
-Ramdisk.ServiceDesc = "ReactOS RAM Disk Driver"
+Ramdisk.ServiceDesc = "LiberNT RAM Disk Driver"
 
 [Strings.040C]
 RamdiskClassName = "Ramdisk"
 RamdiskBus.Desc = "Controleur de disque virtuel"
 RamdiskVolume.Desc = "Disque virtuel (volume)"
 RamdiskRoot.Desc = "Disque virtuel d'amorçage"
-Ramdisk.ServiceDesc = "Pilote de disque virtuel ReactOS"
+Ramdisk.ServiceDesc = "Pilote de disque virtuel LiberNT"
 
 [Strings.0415]
 RamdiskClassName = "Ramdisk"
 RamdiskBus.Desc = "Kontroler dysku RAM"
 RamdiskVolume.Desc = "Urządzenie dysku RAM (wolumin)"
 RamdiskRoot.Desc = "Rozruchowe urządzenie dysku RAM"
-Ramdisk.ServiceDesc = "Sterownik dysku RAM systemu ReactOS"
+Ramdisk.ServiceDesc = "Sterownik dysku RAM systemu LiberNT"
 
 [Strings.0419]
 RamdiskClassName = "RAM-диски"
 RamdiskBus.Desc = "Контроллер RAM-диска"
 RamdiskVolume.Desc = "Устройство RAM-диска (том)"
 RamdiskRoot.Desc = "Загрузочное устройство RAM-диска"
-Ramdisk.ServiceDesc = "Драйвер RAM-диска ReactOS"
+Ramdisk.ServiceDesc = "Драйвер RAM-диска LiberNT"
 
 [Strings.0804]
 ReactOS = "LiberNT 项目"

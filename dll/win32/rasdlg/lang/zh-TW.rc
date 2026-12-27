@@ -1106,7 +1106,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 9, "新細明體"
 BEGIN
     LTEXT "輸入名稱或您正在連線的路由器的 IP 位址。", 1535, 10, 8, 289, 18
-    LTEXT "主機名稱或 IP 位址（如 reactos.org 或 145.52.0.1）(&H)：", 1537, 21, 35, 285, 8
+    LTEXT "主機名稱或 IP 位址（如 libernt.com 或 145.52.0.1）(&H)：", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1462,7 +1462,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "一般"
 FONT 9, "新細明體"
 BEGIN
-    LTEXT "主機名或 IP 位址的目標（如 reactos.org 或 145.52.0.1）(&H)：", 1430, 7, 5, 217, 18
+    LTEXT "主機名或 IP 位址的目標（如 libernt.com 或 145.52.0.1）(&H)：", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "第一次連線", 1431, 9, 48, 213, 78
     LTEXT "LiberNT 可以在嘗試建立這個虛擬連線前首先連線公共網路，例如網際網路。", 1432, 17, 63, 199, 24
@@ -1495,7 +1495,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 9, "新細明體"
 BEGIN
     LTEXT "輸入的主機名稱或您連線到的電腦的網際網路協定（IP）位址。", -1, 10, 6, 275, 16
-    LTEXT "主機名稱或 IP 位址（例如，reactos.org 或 145.52.0.1）(&H)：", -1, 21, 28, 277, 11
+    LTEXT "主機名稱或 IP 位址（例如，libernt.com 或 145.52.0.1）(&H)：", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 
