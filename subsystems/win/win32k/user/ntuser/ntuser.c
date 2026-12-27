@@ -60,6 +60,7 @@ ATOM AtomDwmBackdropGlass;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmNcRenderingPolicy;
+ATOM AtomDwmCloak;
 ATOM AtomDwmNcRtlLayout;
 ATOM AtomDwmBorderColor;
 ATOM AtomDwmCaptionColor;
@@ -149,7 +150,7 @@ static const PCWSTR PrivatePropertyNames[] =
     L"LiberNT.Dwm.HasIconicBitmap",
     L"LiberNT.Dwm.DisallowPeek",
     L"LiberNT.Dwm.ExcludedFromPeek",
-    L"LiberNT.Dwm.Cloak",
+    DWM_PROP_CLOAK,
     L"LiberNT.Dwm.FreezeRepresentation",
     L"LiberNT.Dwm.PassiveUpdateMode",
     L"LiberNT.Dwm.UseHostBackdropBrush",
@@ -293,6 +294,7 @@ InitUserAtoms(VOID)
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
+    AtomDwmCloak = IntAddUserPropertyAtom(DWM_PROP_CLOAK);
     AtomDwmNcRtlLayout = IntAddUserPropertyAtom(DWM_PROP_NC_RTL_LAYOUT);
     AtomDwmBorderColor = IntAddUserPropertyAtom(DWM_PROP_BORDER_COLOR);
     AtomDwmCaptionColor = IntAddUserPropertyAtom(DWM_PROP_CAPTION_COLOR);

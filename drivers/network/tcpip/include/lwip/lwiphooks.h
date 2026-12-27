@@ -8,6 +8,8 @@
 #pragma once
 
 #include "lwip/err.h"
+#include "../../../inet/mptcp.h"
+#include "../../../inet/mptcp_tcp.h"
 
 struct tcp_pcb;
 struct tcp_hdr;
@@ -26,9 +28,13 @@ u8_t LibIP6WeakSend(const ip6_addr_t *Source);
 u8_t LibIP6AddressIsManaged(struct netif *Netif, s8_t Slot);
 void LibIP6StableAddress(struct netif *Netif, const ip6_addr_t *Prefix, ip6_addr_t *Address);
 s8_t LibIP6SourceRank(struct netif *Netif, s8_t Slot);
-u16_t LibIP4PathMtu(const ip4_addr_t *Destination, struct netif *Netif);
+void LibTCPConfirmV4(const struct tcp_pcb *Pcb, const struct pbuf *Buffer);
+u16_t LibIP4PathMtu(const struct tcp_pcb *Pcb, struct netif *Netif);
 void LibIP6PathOutput(struct netif *Netif, const ip6_addr_t *Source, const ip6_addr_t *Destination, u8_t NextHeader,
                       struct pbuf *p);
 void TiSignalChange(void);
 err_t LibTCPWfpInPacket(struct tcp_pcb *pcb, struct tcp_hdr *hdr);
+err_t LibTCPJoinOnly(void *Context, struct tcp_pcb *Child, err_t Error);
+#define LWIP_HOOK_TCP_JOIN_ONLY LibTCPJoinOnly
+#define LWIP_HOOK_TCP_UNMATCHED_SYN MpUnmatchedSyn
 void LibTCPInitialRto(struct tcp_pcb *pcb);

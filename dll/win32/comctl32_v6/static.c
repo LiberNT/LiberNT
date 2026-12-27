@@ -750,6 +750,8 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
 
     if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_RIGHT)
         format = DT_RIGHT | (format & ~(DT_LEFT | DT_CENTER));
+    if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_RTLREADING)
+        format |= DT_RTLREADING;
 
     if (style & SS_NOPREFIX)
         format |= DT_NOPREFIX;
@@ -795,7 +797,7 @@ static void STATIC_PaintTextfn( HWND hwnd, HDC hdc, HBRUSH hbrush, DWORD style )
         /* Windows uses the faster ExtTextOut() to draw the text and
            to paint the whole client rectangle with the text background
            color. Reference: "Static Controls" by Kyle Marsh, 1992 */
-        ExtTextOutW( hdc, rc.left, rc.top, ETO_CLIPPED | ETO_OPAQUE,
+        ExtTextOutW( hdc, rc.left, rc.top, ETO_CLIPPED | ETO_OPAQUE | (format & DT_RTLREADING ? ETO_RTLREADING : 0),
                      &rc, text, len, NULL );
     }
     else

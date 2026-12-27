@@ -16,6 +16,7 @@ extern void func_gpuva_parallel(void);
 extern void func_gpuva_reserve_parallel(void);
 extern void func_gpuva_fence(void);
 extern void func_gpuva_fence_place(void);
+extern void func_gpuva_update(void);
 extern void func_basicrender(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
@@ -132,6 +133,7 @@ const struct test winetest_testlist[] =
     { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
+    { "gpuva_update", func_gpuva_update },
     { "basicrender", func_basicrender },
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },

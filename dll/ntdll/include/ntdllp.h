@@ -155,6 +155,34 @@ NTSTATUS NTAPI
 LdrpWalkImportDescriptor(IN LPWSTR DllPath OPTIONAL,
                          IN PLDR_DATA_TABLE_ENTRY LdrEntry);
 
+/* ldrfind.c */
+BOOLEAN
+NTAPI
+LdrpCheckForLoadedDll(
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN BaseNameOnly,
+    _In_ BOOLEAN Redirected,
+    _Out_ PLDR_DATA_TABLE_ENTRY *LdrEntry);
+
+BOOLEAN
+NTAPI
+LdrpFindForwarderTarget(
+    _In_ PVOID OwnerBase,
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN Redirected,
+    _Out_ PVOID *TargetBase);
+
+NTSTATUS
+NTAPI
+LdrpFindReferencedForwarder(
+    _In_ PVOID OwnerBase,
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN Redirected,
+    _Out_ PVOID *TargetBase);
+
 BOOLEAN
 NTAPI
 LdrpReferenceLoadedDll(
@@ -331,12 +359,15 @@ NTAPI
 LdrpCheckForLoadedDllHandle(IN PVOID Base,
                             OUT PLDR_DATA_TABLE_ENTRY *LdrEntry);
 
-BOOLEAN NTAPI
-LdrpCheckForLoadedDll(IN PWSTR DllPath,
-                      IN PUNICODE_STRING DllName,
-                      IN BOOLEAN Flag,
-                      IN BOOLEAN RedirectedDll,
-                      OUT PLDR_DATA_TABLE_ENTRY *LdrEntry);
+extern const UNICODE_STRING LdrpWow64Directory;
+extern const UNICODE_STRING LdrpLogicalDirectory;
+
+BOOLEAN
+NTAPI
+LdrpGetWow64SystemDllSuffix(
+    _In_ PCUNICODE_STRING Name,
+    _In_ PCUNICODE_STRING Directory,
+    _Out_ PUNICODE_STRING Suffix);
 
 NTSTATUS NTAPI
 LdrpMapDll(IN PWSTR SearchPath OPTIONAL,

@@ -13,6 +13,7 @@ list(APPEND SOURCE
     oid.c
     protectdata.c
     sip.c
+    RegistryControl.c
     store.c
     str.c)
 

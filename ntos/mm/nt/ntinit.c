@@ -698,6 +698,8 @@ MiInitializePhase0(
         KPROCESS_DTB1(&PsIdleProcess->Pcb) = KPROCESS_DTB1(&Process->Pcb);
     }
 
+    /* FIXME: the entries are laid out as MI_PFN, not as the Windows MMPFN. */
+    MmPfnDatabase = (PMMPFN)MiSystem.Pfn.Pfn;
     MmAvailablePages = (PFN_NUMBER)MiPfnAvailablePages(&MiSystem.Pfn);
     MmResidentAvailablePages = MmAvailablePages;
     MiSystem.CommitLimit = (LONG64)MmAvailablePages + MI_ATOMIC_READ64(&MiSystem.CommittedPages);

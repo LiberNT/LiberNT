@@ -506,6 +506,8 @@ MmPrepareSystemImage(
                                        &PreparedImage->Section, NULL);
     ZwClose(SectionHandle);
     if (NT_SUCCESS(Status))
+        Status = MiValidateDriverSigning(PreparedImage->Section, FileName);
+    if (NT_SUCCESS(Status))
         return STATUS_SUCCESS;
 
 Fail:
@@ -536,6 +538,7 @@ MiCreateImageEntry(
     Entry->EntryPoint = (PUCHAR)ImageBase + Headers->OptionalHeader.AddressOfEntryPoint;
     Entry->SizeOfImage = ImageSize;
     Entry->CheckSum = Headers->OptionalHeader.CheckSum;
+    Entry->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
     Entry->SectionPointer = Section;
     Entry->LoadCount = 1;
     Entry->LoadedImports = MM_SYSLDR_NO_IMPORTS;
@@ -939,7 +942,10 @@ MmUnloadSystemImage(
 
     Published = (BOOLEAN)(Entry->InLoadOrderLinks.Flink != NULL);
     if (Published)
+    {
         MiWithdrawSystemImage(Entry);
+        MiRememberUnloadedDriver(Entry);
+    }
 
     MiFreeSystemImage(Entry->DllBase, (ULONG)(ROUND_TO_PAGES(Entry->SizeOfImage) >> PAGE_SHIFT));
 

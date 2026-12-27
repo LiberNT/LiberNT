@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
+#include "../kdbg/kdbbreak.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -85,7 +86,12 @@ KdIsThisAKdTrap(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     UNREFERENCED_PARAMETER(Context);
+#ifdef KDBG
+    if (PreviousMode == UserMode && KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+        return TRUE;
+#else
     UNREFERENCED_PARAMETER(PreviousMode);
+#endif
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -121,7 +127,12 @@ KdpReport(
 
     /* An exception in a process somebody else is debugging is not ours */
     if ((PreviousMode == UserMode) && KdIgnoreUmExceptions)
-        return FALSE;
+    {
+#ifdef KDBG
+        if (!KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+#endif
+            return FALSE;
+    }
 
     if (!KdDebuggerEnabled)
     {

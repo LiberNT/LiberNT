@@ -72,6 +72,7 @@ extern ATOM AtomDwmBackdropGlass;
 extern ATOM AtomDwmCornerPreference;
 extern ATOM AtomDwmThemedFrame;
 extern ATOM AtomDwmNcRenderingPolicy;
+extern ATOM AtomDwmCloak;
 extern ATOM AtomDwmNcRtlLayout;
 extern ATOM AtomDwmBorderColor;
 extern ATOM AtomDwmCaptionColor;

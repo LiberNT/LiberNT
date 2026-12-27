@@ -743,9 +743,11 @@ typedef struct _MI_SEGMENT
     volatile LONG MappedViews;
     volatile LONG TruncationViews;
     volatile LONG TruncationViewChanges;
+    volatile LONG WritableViews;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
     volatile LONG WritableSections;
+    volatile LONG WriteLockedPages;
     ULONG ActiveWriters;
     UCHAR Kind;
     BOOLEAN Reserved;
@@ -806,6 +808,14 @@ MiAdjustTruncationViews(_Inout_ PMI_SEGMENT Segment, _In_ LONG Delta)
     MI_ATOMIC_ADD32(&Segment->TruncationViewChanges, 1);
 }
 
+FORCEINLINE
+BOOLEAN
+MiViewWritesFile(_In_ PMI_VAD Vad)
+{
+    return (BOOLEAN)(!Vad->CacheView && !MI_VAD_IS_DIRECT(Vad) && !Vad->CopyOnWrite &&
+                     MI_PROT_IS_WRITABLE(Vad->Protection));
+}
+
 #define MI_IMAGE_WINDOW_MAXIMUM_SLOTS 0x100000ULL
 
 typedef struct _MI_IMAGE_WINDOW
@@ -837,6 +847,8 @@ NTSTATUS MiSegmentCreateLarge(_Inout_ PMI_SYSTEM System, _In_ ULONG64 SizeInByte
                               _In_opt_ PMI_FILE_OPS FileOps, _In_opt_ PVOID FileContext,
                               _Out_ PMI_SEGMENT *SegmentOut);
 VOID MiSegmentReleaseAdoptedFrame(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page);
+VOID MiSegmentWriteLockFrame(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);
+VOID MiSegmentWriteUnlockFrame(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);
 VOID MiSegmentReference(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentTryReference(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiTlbBatchBegin(_Inout_ PMI_ADDRESS_SPACE Space, _Out_ PMI_TLB_BATCH Batch);
@@ -857,6 +869,7 @@ NTSTATUS MiSegmentFlush(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ U
 BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurgeUnmodified(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurgeTruncation(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
+VOID MiSegmentZeroPageTail(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset);
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentMakeResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);

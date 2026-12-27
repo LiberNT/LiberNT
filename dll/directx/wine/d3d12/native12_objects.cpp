@@ -343,6 +343,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
     static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_RECT scissors[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
     const D3D12DDI_HRESOURCE no_resource = {};
 
@@ -363,7 +364,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
         table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
         table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
         table->pfnRsSetViewports(driver, 0, NULL);
-        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, ARRAYSIZE(scissors), scissors);
         table->pfnOmSetBlendFactor(driver, blend_factor);
         table->pfnOmSetStencilRef(driver, 0);
         if (device->options.DepthBoundsTestSupported)
@@ -591,6 +592,24 @@ void STDMETHODCALLTYPE Native12CommandList::SetPipelineState(ID3D12PipelineState
     table->pfnSetPipelineState(driver, pipeline->driver);
 }
 
+static void Native12AliasingBarrier(ID3D12Resource *resource, UINT flags, D3D12DDIARG_RESOURCE_BARRIER_0022 *barrier)
+{
+    ZeroMemory(barrier, sizeof(*barrier));
+    barrier->Type = D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
+    barrier->Flags = static_cast<D3D12DDI_RESOURCE_BARRIER_FLAGS>(D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING | flags);
+    if (resource) barrier->Ranged.hResource = Native12UnwrapResource(resource)->driver;
+    barrier->Ranged.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier->Ranged.Range.End = ~static_cast<UINT64>(0);
+}
+
+D3D12DDIARG_RESOURCE_BARRIER_0022 *Native12AllocateBarriers(UINT count)
+{
+    SIZE_T bytes;
+
+    if (!Native12BarrierBytes(count, &bytes)) return NULL;
+    return static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(HeapAlloc(GetProcessHeap(), 0, bytes));
+}
+
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted)
 {
@@ -618,15 +637,19 @@ UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *b
                 if (barriers[i].UAV.pResource)
                     target.UAV.hResource = Native12UnwrapResource(barriers[i].UAV.pResource)->driver;
                 break;
+            case D3D12_RESOURCE_BARRIER_TYPE_ALIASING:
+                if (!barriers[i].Aliasing.pResourceBefore && !barriers[i].Aliasing.pResourceAfter)
+                {
+                    Native12AliasingBarrier(NULL, D3D12DDI_RESOURCE_BARRIER_FLAG_NONE, &target);
+                    break;
+                }
+                Native12AliasingBarrier(barriers[i].Aliasing.pResourceBefore, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+                        &target);
+                Native12AliasingBarrier(barriers[i].Aliasing.pResourceAfter, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY,
+                        &converted[++used]);
+                break;
             default:
-            {
-                static LONG reported;
-
-                /* FIXME: aliasing barriers are dropped; INFO_NEEDED how the 0022 DDI ranged form encodes them */
-                if (!InterlockedExchange(&reported, 1))
-                    FIXME("Barrier type %u is not implemented.\n", barriers[i].Type);
                 continue;
-            }
         }
         ++used;
     }
@@ -653,10 +676,9 @@ void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3
                 Native12ListResource(second).Get())))
             return;
     }
-    if (count > ARRAYSIZE(local))
+    if (count > ARRAYSIZE(local) / NATIVE12_DDI_PER_BARRIER)
     {
-        converted = static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(
-                HeapAlloc(GetProcessHeap(), 0, count * sizeof(*converted)));
+        converted = Native12AllocateBarriers(count);
         if (!converted)
         {
             Fail(E_OUTOFMEMORY);

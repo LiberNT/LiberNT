@@ -62,6 +62,7 @@ list(APPEND SOURCE
     client/dllmain.c
     client/environ.c
     client/except.c
+    client/faultlog.c
     client/fiber.c
     client/handle.c
     client/heapmem.c
@@ -227,8 +228,8 @@ target_link_libraries(kernel32 psapi_static kernel32_shared wine chkstk symz ${P
 add_importlibs(kernel32 kernelbase ntdll)
 add_pch(kernel32 k32.h SOURCE)
 if(CLANG_NATIVE_SEH AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_PSEH)
-    set_property(SOURCE client/except.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-    set_property(SOURCE client/except.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
+    set_property(SOURCE client/except.c client/faultlog.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+    set_property(SOURCE client/except.c client/faultlog.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
 endif()
 add_dependencies(kernel32 psdk errcodes asm)
 add_cd_file(TARGET kernel32 DESTINATION reactos/system32 FOR all)

@@ -297,13 +297,10 @@ FileRecord::ApplyListedSecurityId(
     PUCHAR OwnerBackup = NULL;
     PUCHAR OldList = NULL;
     PUCHAR NewList = NULL;
-    LARGE_INTEGER ListOffset;
     ULONG OldListLength = 0;
     ULONG NewListLength = 0;
-    ULONG WrittenLength;
     ULONG Offset;
     BOOLEAN Found = FALSE;
-    BOOLEAN ListWriteAttempted = FALSE;
     BOOLEAN BaseWriteAttempted = FALSE;
     NTSTATUS Status;
 
@@ -388,34 +385,11 @@ FileRecord::ApplyListedSecurityId(
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Restore;
     }
-    if (SecurityAttribute && ListAttribute->IsNonResident)
+    if (SecurityAttribute && ListAttribute->IsNonResident &&
+        ListAttribute->NonResident.DataSize != OldListLength)
     {
-        if (ListAttribute->NonResident.DataSize != OldListLength)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Restore;
-        }
-        ListWriteAttempted = TRUE;
-        WrittenLength = NewListLength;
-        ListOffset.QuadPart = 0;
-        Status = WriteFileData(TypeAttributeList,
-                               NULL,
-                               NewList,
-                               &WrittenLength,
-                               &ListOffset);
-        if (NT_SUCCESS(Status) && WrittenLength != NewListLength)
-            Status = STATUS_END_OF_FILE;
-        if (!NT_SUCCESS(Status))
-            goto Restore;
-        RtlCopyMemory(Data, BaseBackup, RecordBufferSize);
-        Header = reinterpret_cast<PFileRecordHeader>(Data);
-        ClearDataRunCache();
-        SecurityAttribute = GetAttribute(TypeSecurityDescriptor, NULL);
-        if (!SecurityAttribute || GetAttributeOwner(SecurityAttribute) != Owner)
-        {
-            Status = STATUS_FILE_CORRUPT_ERROR;
-            goto Restore;
-        }
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Restore;
     }
 
     if (SecurityAttribute)
@@ -460,8 +434,9 @@ FileRecord::ApplyListedSecurityId(
         }
         else
         {
-            ListAttribute->NonResident.DataSize = NewListLength;
-            ListAttribute->NonResident.InitalizedDataSize = NewListLength;
+            Status = StageAttributeList(NewList, NewListLength);
+            if (!NT_SUCCESS(Status))
+                goto Restore;
         }
     }
 
@@ -508,29 +483,16 @@ Restore:
         Owner->Header = reinterpret_cast<PFileRecordHeader>(Owner->Data);
         Owner->ClearDataRunCache();
     }
-    if (ListWriteAttempted)
-    {
-        NTSTATUS RestoreStatus;
-
-        WrittenLength = OldListLength;
-        ListOffset.QuadPart = 0;
-        RestoreStatus = WriteFileData(TypeAttributeList,
-                                      NULL,
-                                      OldList,
-                                      &WrittenLength,
-                                      &ListOffset);
-        if (!NT_SUCCESS(RestoreStatus))
-            Status = RestoreStatus;
-        RtlCopyMemory(Data, BaseBackup, RecordBufferSize);
-        Header = reinterpret_cast<PFileRecordHeader>(Data);
-        ClearDataRunCache();
-    }
-    if (BaseWriteAttempted || ListWriteAttempted)
+    if (BaseWriteAttempted)
     {
         NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(this);
 
         if (!NT_SUCCESS(RestoreStatus))
             Status = RestoreStatus;
+    }
+    else
+    {
+        SettleAttributeList(FALSE);
     }
     delete[] AttributeListData;
     AttributeListData = NULL;
