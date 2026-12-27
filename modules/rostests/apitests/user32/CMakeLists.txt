@@ -135,6 +135,7 @@ list(APPEND SOURCE
     GetWindowPlacement.c
     GhostWindow.c
     GW_ENABLEDPOPUP.c
+    HardErrorTerminate.c
     HiddenChildWindowPos.c
     HiddenTopmostActivation.c
     ImeWindow.c
