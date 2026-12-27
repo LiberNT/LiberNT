@@ -376,6 +376,7 @@ WINECRYPT_CERTSTORE *CRYPT_ProvOpenStore(LPCSTR lpszStoreProvider,
  const void *pvPara);
 #ifdef __LIBERNT__
 BOOL CRYPT_EnableAutoResync(LONG *Enabled);
+DWORD CRYPT_FormatOid(const BYTE *Data, DWORD Size, char *Text);
 BOOL CRYPT_AutoResync(LONG *Enabled, PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider);
 BOOL CRYPT_RegStartEnum(PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider, const context_t *Prev);
 HCERTSTORE CRYPT_OpenMissingSystemStore(PCWSTR Name, DWORD Flags);
