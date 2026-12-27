@@ -331,7 +331,7 @@ static bool accept_float(struct root_signature_parser *parser, float *value)
 {
     const char *digits;
     char *end;
-    double v;
+    float v;
 
     skip_spaces(parser);
     digits = parser->ptr;
@@ -341,7 +341,9 @@ static bool accept_float(struct root_signature_parser *parser, float *value)
         ++digits;
     if (*digits < '0' || *digits > '9')
         return false;
-    v = strtod(parser->ptr, &end);
+    v = vkd3d_parse_float(parser->ptr, &end, parser->ctx->c_locale);
+    if (end == parser->ptr)
+        return false;
     if (*end == 'f' || *end == 'F')
         ++end;
     parser->ptr = end;

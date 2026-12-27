@@ -7,6 +7,7 @@
 
 #define COBJMACROS
 #include <apitest.h>
+#include <locale.h>
 #include <stdio.h>
 #include <initguid.h>
 #include <d3dcompiler.h>
@@ -318,9 +319,40 @@ static void Test_Parts(void)
     ID3D10Blob_Release(Code);
 }
 
+static void Test_DecimalSeparator(void)
+{
+    static const struct
+    {
+        const char *Name;
+        const char *Separator;
+    } Locales[] = { { "C", "." }, { "German_Germany.1252", "," }, { "French_France.1252", "," } };
+    static const char Source[] = "[RootSignature(\"StaticSampler(s0, mipLODBias=0.5f, minLOD=.25, maxLOD=2.5)\")] [numthreads(1,1,1)] void main() {}";
+    static const char Expected[] = "2 0 18 1 18 0 55 1 1 1 3f000000 10 4 2 3e800000 40200000 0 0 0";
+    char Parts[256], Words[1024];
+    ID3DBlob *Code;
+    HRESULT Hr;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); i++)
+    {
+        ok(setlocale(LC_NUMERIC, Locales[i].Name) != NULL, "%s: the locale is missing\n", Locales[i].Name);
+        ok(!strcmp(localeconv()->decimal_point, Locales[i].Separator), "%s: decimal separator '%s'\n",
+           Locales[i].Name, localeconv()->decimal_point);
+        Hr = Compile(Source, "cs_5_1", &Code);
+        ok(Hr == S_OK, "%s: %#lx\n", Locales[i].Name, Hr);
+        if (!Code)
+            continue;
+        ListParts(Code, Parts, sizeof(Parts), Words, sizeof(Words));
+        ok(!strcmp(Words, Expected), "%s: '%s', expected '%s'\n", Locales[i].Name, Words, Expected);
+        ID3D10Blob_Release(Code);
+    }
+    setlocale(LC_NUMERIC, "C");
+}
+
 START_TEST(RootSignatures)
 {
     Test_Text();
+    Test_DecimalSeparator();
     Test_Profiles();
     Test_Parts();
 }
