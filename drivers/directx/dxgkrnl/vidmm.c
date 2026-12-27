@@ -16140,8 +16140,7 @@ DxgkVidMmGetAllocationPrimaryAddress(
  * The GpuMmu content move Windows VidMm makes: both sides are mapped into
  * the paging process scratch area (UpdatePageTable + FlushTlb), the
  * miniport is asked for DXGK_OPERATION_VIRTUAL_TRANSFER between them, and
- * the scratch mappings are taken down once the move has retired.  The
- * scratch PTEs are 4 KB, so neither side is described as 64 KB pages.
+ * the scratch mappings are taken down once the move has retired.
  * STATUS_NOT_SUPPORTED lets the caller use the physical transfer.
  */
 static NTSTATUS
@@ -16153,6 +16152,7 @@ DxgkpVidMmTransferVirtual(
 {
     D3DGPU_VIRTUAL_ADDRESS SegmentVa = 0, SegmentTable = 0;
     D3DGPU_VIRTUAL_ADDRESS SystemVa = 0, SystemTable = 0;
+    BOOLEAN Segment64K = FALSE, System64K = FALSE;
     ULONG MdlOffset = MmGetMdlByteOffset(Mdl);
     DXGKRNL_PAGING_OP Op;
     NTSTATUS Status;
@@ -16165,10 +16165,10 @@ DxgkpVidMmTransferVirtual(
         return STATUS_NOT_SUPPORTED;
     }
     Status = DxgkGpuVaMapPagingScratch(Adapter, Allocation->SegmentId, Allocation->SegmentOffset,
-                                       NULL, Allocation->Size, &SegmentVa, &SegmentTable);
+                                       NULL, Allocation->Size, &SegmentVa, &SegmentTable, &Segment64K);
     if (NT_SUCCESS(Status))
         Status = DxgkGpuVaMapPagingScratch(Adapter, 0, 0, Mdl, (ULONGLONG)MdlOffset + Allocation->Size,
-                                           &SystemVa, &SystemTable);
+                                           &SystemVa, &SystemTable, &System64K);
     if (!NT_SUCCESS(Status))
     {
         /* No scratch space: the physical transfer still moves it. */
@@ -16202,7 +16202,12 @@ DxgkpVidMmTransferVirtual(
         Op.TransferDirection = DXGK_MEMORY_TRANSFER_LOCAL_TO_SYSTEM;
     }
     /* The table addresses are defined only with this legacy behaviour. */
-    if (!Adapter->GpuMmuCaps.LegacyBehaviors.SourcePageTableVaInTransfer)
+    if (Adapter->GpuMmuCaps.LegacyBehaviors.SourcePageTableVaInTransfer)
+    {
+        Op.Source64KBPages = ToSegment ? System64K : Segment64K;
+        Op.Destination64KBPages = ToSegment ? Segment64K : System64K;
+    }
+    else
     {
         Op.SourcePageTableVa = 0;
         Op.DestinationPageTableVa = 0;
@@ -16310,6 +16315,7 @@ DxgkpVidMmZeroFillPlacement(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
     D3DGPU_VIRTUAL_ADDRESS Va = 0, Table = 0;
+    BOOLEAN Pages64K = FALSE;
     DXGKRNL_PAGING_OP Op;
     PDXGKRNL_SEGMENT Segment;
     NTSTATUS Status;
@@ -16339,7 +16345,7 @@ DxgkpVidMmZeroFillPlacement(
         DxgkGpuVaPagingScratchAvailable(Adapter) &&
         Adapter->PagingSystemDevice->hMiniportDevice != NULL &&
         NT_SUCCESS(DxgkGpuVaMapPagingScratch(Adapter, Allocation->SegmentId, Allocation->SegmentOffset,
-                                             NULL, Allocation->Size, &Va, &Table)))
+                                             NULL, Allocation->Size, &Va, &Table, &Pages64K)))
     {
         Op.Type = DxgkPagingOpFillVirtual;
         Op.hMiniportDevice = Adapter->PagingSystemDevice->hMiniportDevice;

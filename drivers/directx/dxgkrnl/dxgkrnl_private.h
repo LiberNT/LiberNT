@@ -5217,7 +5217,8 @@ DxgkGpuVaMapPagingScratch(
     _In_opt_ PMDL Mdl,
     _In_ ULONGLONG Bytes,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutVa,
-    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa);
+    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPageTableVa,
+    _Out_ PBOOLEAN Out64KBPages);
 
 VOID
 DxgkGpuVaUnmapPagingScratch(
