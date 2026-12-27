@@ -362,12 +362,15 @@ DWORD ScmReadFailureActions(HKEY hServiceKey,
 DWORD ScmInitializeSecurity(VOID);
 VOID ScmShutdownSecurity(VOID);
 
-PSECURITY_DESCRIPTOR
-ScmGetManagerSD(VOID);
-
 DWORD
 ScmCreateDefaultServiceSD(
     PSECURITY_DESCRIPTOR *ppSecurityDescriptor);
+
+
+/* objsecurity.c */
+
+DWORD ScmLoadManagerDescriptor(VOID);
+DWORD ScmCopyManagerDescriptor(_Out_ PSECURITY_DESCRIPTOR *Descriptor);
 
 
 /* services.c */

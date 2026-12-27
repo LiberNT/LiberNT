@@ -65,7 +65,6 @@ list(APPEND SOURCE
     WindowsVersionValues.c
     OpenTrace.c
     PrivilegeNames.c
-    PrivateObjectOwner.c
     QueryServiceConfig.c
     QueryServiceConfig2.c
     RegCreateKeyBackupRestore.c
@@ -118,6 +117,7 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceRemovalNotify.c
     ServiceNetwork.c
+    ServiceManagerObjectSecurity.c
     ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
