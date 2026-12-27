@@ -1333,9 +1333,9 @@ ObpQueryHandleFlags(
         return STATUS_INVALID_HANDLE;
     }
 
-    Flags->Inherit = ((Entry->ObAttributes & OBJ_INHERIT) != 0);
+    Flags->Inherit = ((ExGetEntryAttributes(Entry) & OBJ_INHERIT) != 0);
     Flags->ProtectFromClose =
-        ((Entry->GrantedAccess & ObpAccessProtectCloseBit) != 0);
+        ((ExGetEntryAttributes(Entry) & OBJ_PROTECT_CLOSE) != 0);
 
     ExUnlockHandleTableEntry(Table, Entry);
     KeLeaveCriticalRegion();
