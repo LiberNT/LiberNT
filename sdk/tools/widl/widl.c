@@ -847,6 +847,7 @@ int main(int argc,char *argv[])
   if (do_regscript) regscript_token = dup_basename_token(regscript_name,"_r.rgs");
 
   add_widl_version_define();
+  if (do_metadata) wpp_add_cmdline_define("__WIDL_WINMD__=1");
   wpp_add_cmdline_define("_WIN32=1");
 
   atexit(rm_tempfile);
