@@ -2029,7 +2029,7 @@ GpuVaHasOneProtection(
 
         if (Range->GpuVirtualAddress >= Start + Size)
             break;
-        if (Range->State != GpuVaStateMapped)
+        if (!DxgkGpuVaCoreRangeIsUpdateSpan(Range->State == GpuVaStateMapped, Range->State == GpuVaStateReserved))
             continue;
         if (Found && Range->DriverProtection != DriverProtection)
             return FALSE;
