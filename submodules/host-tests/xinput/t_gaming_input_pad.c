@@ -217,6 +217,7 @@ ULONG weak_reference_strong_add_ref(struct weak_reference_source *Source) { retu
 ULONG weak_reference_strong_release(struct weak_reference_source *Source) { return (ULONG)(ULONG_PTR)(Source->weak_reference = (IWeakReference *)((ULONG_PTR)Source->weak_reference - 1)); }
 
 DWORD WINAPI GetLastError(void) { return LastError; }
+VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 ULONGLONG WINAPI GetTickCount64(void) { return 1; }
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { }

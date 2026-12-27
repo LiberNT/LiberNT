@@ -111,6 +111,9 @@ static CRITICAL_SECTION_DEBUG xinput_cs_debug =
       0, 0, { (DWORD_PTR)(__FILE__ ": xinput_cs") }
 };
 
+/* how often the update thread looks for devices, in milliseconds */
+#define UPDATE_INTERVAL 2000
+
 static struct xinput_controller controllers[XUSER_MAX_COUNT];
 static HMODULE xinput_instance;
 static HANDLE start_event;
@@ -118,6 +121,8 @@ static HANDLE update_event;
 static struct rumble_write *cancelled_writes;
 static BOOL hid_changed = TRUE;
 static BOOL hid_retry;
+static BOOL hid_polling;
+static ULONGLONG hid_retry_time;
 
 static SRWLOCK state_lock = SRWLOCK_INIT;
 static XINPUT_STATE current_state[XUSER_MAX_COUNT];
@@ -437,6 +442,19 @@ static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATIO
 
 static void controller_destroy(struct xinput_controller *controller, BOOL already_removed);
 
+/* let the update thread search the HID devices again, xinput_cs must be held */
+static void schedule_hid_retry(void)
+{
+    hid_retry = TRUE;
+    hid_retry_time = GetTickCount64() + UPDATE_INTERVAL;
+}
+
+/* a gamepad could not be opened, but may be usable later, xinput_cs must be held */
+static void retry_device(const WCHAR *device_path)
+{
+    if (HidPadIsCandidate(device_path)) schedule_hid_retry();
+}
+
 /* enable an opened controller, xinput_cs must be held */
 static BOOL controller_enable(struct xinput_controller *controller)
 {
@@ -479,12 +497,17 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
                             HIDP_CAPS *caps, HANDLE device, const WCHAR *device_path)
 {
     XINPUT_STATE state = {0};
+    BOOL unsupported = FALSE;
 
     controller->hid.caps = *caps;
     if (!(controller->hid.feature_report_buf = calloc(1, controller->hid.caps.FeatureReportByteLength))) goto failed;
     if (HidPadIsCandidate(device_path))
     {
-        if (!HidPadInitialize(&controller->hid.pad, preparsed, caps, &controller->caps)) goto failed;
+        if (!HidPadInitialize(&controller->hid.pad, preparsed, caps, &controller->caps))
+        {
+            unsupported = GetLastError() == ERROR_NOT_SUPPORTED;
+            goto failed;
+        }
         if (controller->hid.pad.Rumble && !(controller->hid.write = alloc_rumble_write(caps->OutputReportByteLength))) goto failed;
     }
     else if (!controller_check_caps(controller, device, preparsed)) goto failed;
@@ -507,6 +530,7 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
     return TRUE;
 
 failed:
+    if (!unsupported) retry_device(device_path);
     free(controller->hid.input_report_buf);
     free(controller->hid.output_report_buf);
     free(controller->hid.feature_report_buf);
@@ -575,13 +599,17 @@ static BOOL open_device_at_index(const WCHAR *device_path, int index)
                          NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL);
     if (device == INVALID_HANDLE_VALUE)
     {
-        if (GetLastError() == ERROR_SHARING_VIOLATION) hid_retry = TRUE;
+        WARN("failed to open device %s, error %lu\n", debugstr_w(device_path), GetLastError());
+        retry_device(device_path);
         return TRUE;
     }
 
     preparsed = NULL;
     if (!HidD_GetPreparsedData(device, &preparsed))
+    {
         WARN("ignoring HID device, HidD_GetPreparsedData failed with error %lu\n", GetLastError());
+        retry_device(device_path);
+    }
     else if ((status = HidP_GetCaps(preparsed, &caps)) != HIDP_STATUS_SUCCESS)
         WARN("ignoring HID device, HidP_GetCaps returned %#lx\n", status);
     else if (caps.UsagePage != HID_USAGE_PAGE_GENERIC)
@@ -645,6 +673,7 @@ static void add_class_devices(const GUID *guid)
     char buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + MAX_PATH * sizeof(WCHAR)];
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
     SP_DEVICE_INTERFACE_DATA iface = {sizeof(iface)};
+    BOOL hid = IsEqualGUID(guid, &GUID_DEVINTERFACE_HID);
     HDEVINFO set;
     DWORD idx;
 
@@ -652,17 +681,37 @@ static void add_class_devices(const GUID *guid)
     detail->cbSize = sizeof(*detail);
 
     idx = 0;
-    while (SetupDiEnumDeviceInterfaces(set, NULL, guid, idx++, &iface))
+    for (;;)
     {
+        if (!SetupDiEnumDeviceInterfaces(set, NULL, guid, idx++, &iface))
+        {
+            if (hid && GetLastError() != ERROR_NO_MORE_ITEMS) schedule_hid_retry();
+            break;
+        }
         if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, NULL))
+        {
+            /* a path that is too long stays too long */
+            if (hid && GetLastError() != ERROR_INSUFFICIENT_BUFFER) schedule_hid_retry();
             continue;
-        if (IsEqualGUID(guid, &GUID_DEVINTERFACE_HID) && !HidPadIsCandidate(detail->DevicePath))
+        }
+        if (hid && !HidPadIsCandidate(detail->DevicePath))
             continue;
         if (!try_add_device(detail->DevicePath))
             break;
     }
 
     SetupDiDestroyDeviceInfoList(set);
+}
+
+/* the reports of a controller can keep the update thread from ever reaching its timeout */
+static BOOL hid_retry_due(void)
+{
+    BOOL due;
+
+    EnterCriticalSection(&xinput_cs);
+    due = hid_retry && GetTickCount64() >= hid_retry_time;
+    LeaveCriticalSection(&xinput_cs);
+    return due;
 }
 
 static void update_controller_list(BOOL retry)
@@ -673,6 +722,7 @@ static void update_controller_list(BOOL retry)
     {
         hid_changed = hid_retry = FALSE;
         add_class_devices(&GUID_DEVINTERFACE_HID);
+        if (hid_polling) schedule_hid_retry();
     }
     free_cancelled_writes();
     LeaveCriticalSection(&xinput_cs);
@@ -896,7 +946,11 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
     filter.dbcc_classguid = GUID_DEVINTERFACE_HID;
     hid_notif = RegisterDeviceNotificationW(hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
 
-    if (!hid_notif) WARN("no notification for HID devices, error %lu\n", GetLastError());
+    if (!hid_notif)
+    {
+        WARN("no notification for HID devices, error %lu\n", GetLastError());
+        hid_polling = hid_changed = TRUE;
+    }
 
     update_controller_list(TRUE);
     SetEvent(start_event);
@@ -904,11 +958,7 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
     do
     {
         if (ret == count) while (PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
-        if (ret == WAIT_TIMEOUT)
-        {
-            if (!hid_notif) hid_changed = TRUE;
-            update_controller_list(TRUE);
-        }
+        if (ret == WAIT_TIMEOUT || hid_retry_due()) update_controller_list(TRUE);
 
         EnterCriticalSection(&xinput_cs);
         if (ret < readers && devices[ret]->device) read_controller_state(devices[ret]);
@@ -931,7 +981,7 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
         events[count++] = update_event;
         LeaveCriticalSection(&xinput_cs);
     }
-    while ((ret = MsgWaitForMultipleObjectsEx(count, events, 2000, QS_ALLINPUT, MWMO_ALERTABLE)) <= count ||
+    while ((ret = MsgWaitForMultipleObjectsEx(count, events, UPDATE_INTERVAL, QS_ALLINPUT, MWMO_ALERTABLE)) <= count ||
             ret == WAIT_TIMEOUT);
 
     ERR("wait failed in the update thread, ret %lu, error %lu\n", ret, GetLastError());

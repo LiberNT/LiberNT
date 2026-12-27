@@ -216,6 +216,7 @@ HidPadFindRumble(
     free(Values);
 }
 
+/* Fails with ERROR_NOT_SUPPORTED when the layout is unknown, with another error when it may succeed later */
 BOOL
 HidPadInitialize(
     _Out_ PHIDPAD Pad,
@@ -236,6 +237,13 @@ HidPadInitialize(
     {
         Values = calloc(ValueCount, sizeof(*Values));
         Buttons = calloc(ButtonCount, sizeof(*Buttons));
+        if (!Values || !Buttons)
+        {
+            free(Values);
+            free(Buttons);
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
     }
     if (Values && Buttons && HidP_GetValueCaps(HidP_Input, Values, &ValueCount, Preparsed) == HIDP_STATUS_SUCCESS &&
         HidP_GetButtonCaps(HidP_Input, Buttons, &ButtonCount, Preparsed) == HIDP_STATUS_SUCCESS)
@@ -259,7 +267,10 @@ HidPadInitialize(
     free(Values);
     free(Buttons);
     if (!Pad->Active)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
+    }
 
     HidPadFindRumble(Pad, Preparsed, Caps);
     Capabilities->Type = XINPUT_DEVTYPE_GAMEPAD;
