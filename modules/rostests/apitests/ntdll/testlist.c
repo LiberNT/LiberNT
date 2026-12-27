@@ -78,6 +78,7 @@ extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
+extern void func_DriverLoadSignature(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
@@ -463,6 +464,7 @@ const struct test winetest_testlist[] =
     { "ApiSetMap",                      func_ApiSetMap },
     { "Breakpoint",                     func_Breakpoint },
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
+    { "DriverLoadSignature",            func_DriverLoadSignature },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "ExceptionTrapFlag",              func_ExceptionTrapFlag },
     { "FastFail",                       func_FastFail },

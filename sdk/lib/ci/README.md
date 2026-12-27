@@ -38,6 +38,25 @@ The PE and SignedData readers are independently authored from the public
 [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652) and
 [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161).
 
+Drivers
+-------
+
+On 64-bit systems the kernel applies the same check to every driver it loads,
+and refuses a driver that does not pass it with `STATUS_INVALID_IMAGE_HASH`.
+`catalog.py` lists the drivers of the build beside its system DLLs, so a rebuilt
+driver needs the kernel built with it. The kernel loads the keyboard layouts the
+same way, so they are listed too. Drivers of the kernel-mode tests are not.
+
+As on Windows, there are two ways to load an unsigned driver:
+
+* attach a kernel debugger. `HKLM\SYSTEM\CurrentControlSet\Control\CI`,
+  `DebugFlags` 0x10, keeps the check although one is attached;
+* start with `bcdedit /set {current} nointegritychecks on`.
+
+`SystemCodeIntegrityInformation` reports what is in force. It reports the check
+as enabled only when the files of the boot images, which the loader brings in
+unchecked, pass it as well.
+
 Root certificates
 -----------------
 
@@ -54,6 +73,9 @@ Current boundary
 Supported embedded signatures use one PKCS#7 WIN_CERTIFICATE, one signer,
 RSA PKCS#1 v1.5, and SHA-256, SHA-384 or SHA-512. Certificate data is bounded to
 1 MiB and 16 public-key certificates. Unsupported formats are rejected.
+A SHA-1 signature, a chain to the Microsoft Code Verification Root and the test
+signing mode are not supported, so a driver that carries only such a signature
+is refused.
 Online revocation, external Microsoft catalogs, legacy countersignatures,
 Store signing levels and creation-time signing policies are not implemented.
 Store-only audit returns `STATUS_NOT_SUPPORTED`. The process creation mitigation

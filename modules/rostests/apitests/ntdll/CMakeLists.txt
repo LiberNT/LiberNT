@@ -107,6 +107,7 @@ list(APPEND SOURCE
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
+    DriverLoadSignature.c
     ExceptionLoaderList.c
     ExceptionTrapFlag.c
     FastFail.c

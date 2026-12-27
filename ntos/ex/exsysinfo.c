@@ -1366,8 +1366,7 @@ NtQuerySystemInformation(
                     break;
                 }
 
-                /* TODO: kernel-mode code integrity is not enforced, so no option is reported */
-                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = 0;
+                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = MmQueryCodeIntegrityOptions();
                 Status = STATUS_SUCCESS;
                 break;
             }
