@@ -13,6 +13,7 @@
 #include "drivers/network/ndis/ndis/60oid.c"
 #include <hostrt.h>
 
+#define Holds (Ext->MiniportRundown.Count / 2)
 #define FIRST_STATUS ((NDIS_STATUS)0x7E570000)
 
 typedef enum { MiniportPends, MiniportCompletesThenPends, MiniportReturns } MINIPORT_MODE;
@@ -92,6 +93,7 @@ static NDIS_STATUS NTAPI FakeOidRequest(NDIS_HANDLE MiniportAdapterContext, PNDI
     (void)MiniportAdapterContext;
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     HOST_CHECK_MSG(!Completing, "a request entered the miniport from its own completion\n");
+    HOST_CHECK_MSG(Holds == 1, "%lu holds of the miniport during a request\n", (ULONG)Holds);
     if (InWorker)
         HOST_CHECK_MSG(Ext->LegacyRequestRundown.Count != 0, "HaltEx does not wait for the call of a request that waited\n");
     if (InMiniport != NULL)
@@ -123,6 +125,7 @@ static VOID NTAPI FakeCancelOidRequest(NDIS_HANDLE MiniportAdapterContext, PVOID
 
     (void)MiniportAdapterContext;
     Cancels++;
+    HOST_CHECK_MSG(Holds == 2, "%lu holds of the miniport during a cancel\n", (ULONG)Holds);
     HOST_CHECK_MSG(InMiniport != NULL && RequestId == &InMiniport->Waiter, "the miniport does not have the canceled request\n");
     if (CancelCompletes && InMiniport != NULL)
     {
@@ -221,6 +224,8 @@ static VOID Finish(VOID)
     HOST_CHECK_MSG(Overlaps == 0, "%lu requests entered the miniport while another was pending\n", Overlaps);
     HOST_CHECK(QueuedItem == NULL);
     HOST_CHECK(IsListEmpty(&Ext->FilterOidContextList));
+    HOST_CHECK_MSG(Holds == 0, "%lu holds of the miniport are left\n", (ULONG)Holds);
+    ExWaitForRundownProtectionRelease(&Ext->MiniportRundown);
     ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
     ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
     ExFreePoolWithTag(Ext, NDIS6_ADAPTER_TAG);
@@ -300,6 +305,7 @@ static VOID TestCancel(VOID)
     /* A request that waits is over at once, and the miniport hears nothing of it */
     Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[1].Waiter, FALSE);
     HOST_CHECK(Requests[1].Calls == 0 && Cancels == 0);
+    HOST_CHECK_MSG(Holds == 1, "%lu holds of the miniport after the cancel of a request that waited\n", (ULONG)Holds);
     HOST_CHECK(Requests[1].Waiter.CompletionStatus == NDIS_STATUS_REQUEST_ABORTED);
     HOST_CHECK(Requests[0].Waiter.CompletionStatus == NDIS_STATUS_PENDING);
 
@@ -409,6 +415,22 @@ static VOID TestHandoffTeardown(VOID)
     Finish();
 }
 
+/* The sleep closes the requests, lets the ones that wait through, and then closes the miniport */
+static VOID TestSleep(VOID)
+{
+    Start(MiniportReturns);
+    ReturnStatus = NDIS_STATUS_SUCCESS;
+    ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
+    HOST_CHECK(Send(0) == NDIS_STATUS_ADAPTER_NOT_READY);
+    ExReInitializeRundownProtection(&Ext->LegacyRequestRundown);
+    ExWaitForRundownProtectionRelease(&Ext->MiniportRundown);
+    HOST_CHECK(Send(1) == NDIS_STATUS_ADAPTER_NOT_READY);
+    HOST_CHECK(Calls == 0 && QueuedItem == NULL);
+    ExReInitializeRundownProtection(&Ext->MiniportRundown);
+    HOST_CHECK(Send(2) == NDIS_STATUS_SUCCESS && Calls == 1);
+    Finish();
+}
+
 /* A direct request does not wait for a regular one, and its completion does not let another one in */
 static VOID TestDirectRequest(VOID)
 {
@@ -514,6 +536,7 @@ int main(void)
     TestHandoff(FALSE);
     TestHandoff(TRUE);
     TestHandoffTeardown();
+    TestSleep();
     TestDirectRequest();
     return HOST_CHECK_DONE();
 }
