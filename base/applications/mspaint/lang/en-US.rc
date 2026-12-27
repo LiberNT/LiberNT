@@ -1,278 +1,365 @@
 /*
- * PROJECT:     PAINT for ReactOS
- * LICENSE:     LGPL-2.0-or-later (https://spdx.org/licenses/LGPL-2.0-or-later)
- * PURPOSE:     English (United States) resource file
- * TRANSLATORS: Copyright 2009 Benedikt Freisen <b.freisen@gmx.net>
- *              Copyright 2009 Mário Kačmár aka Kario <kario@szm.sk>
+ * PROJECT:     LiberNT Paint
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     English resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
-IDB_FONTSTOOLBAR BITMAP "img/fontstoolbar.bmp"
-
-ID_MENU MENU
+IDM_FILE MENU
 BEGIN
-    POPUP "&File"
+    POPUP ""
     BEGIN
-        MENUITEM "&New\tCtrl+N", IDM_FILENEW
-        MENUITEM "&Open...\tCtrl+O", IDM_FILEOPEN
-        MENUITEM "&Save\tCtrl+S", IDM_FILESAVE
-        MENUITEM "Save &As...", IDM_FILESAVEAS
+        MENUITEM "&New\tCtrl+N", CMD_NEW
+        MENUITEM "&Open...\tCtrl+O", CMD_OPEN
         MENUITEM SEPARATOR
-        MENUITEM "From Scanner or Camera...", IDM_FILEFROMSCANNERORCAMERA
+        MENUITEM "&Save\tCtrl+S", CMD_SAVE
+        MENUITEM "Save &as...\tCtrl+Shift+S", CMD_SAVE_AS
+        MENUITEM "&Export...\tCtrl+Shift+E", CMD_EXPORT
         MENUITEM SEPARATOR
-        MENUITEM "Page View", IDM_FILEPAGEVIEW
-        MENUITEM "Page Setup...", IDM_FILEPAGESETUP
-        MENUITEM "&Print...\tCtrl+P", IDM_FILEPRINT
+        MENUITEM "&Print...\tCtrl+P", CMD_PRINT
+        MENUITEM "Set as &desktop background", CMD_WALLPAPER
         MENUITEM SEPARATOR
-        MENUITEM "Send...", IDM_FILESEND
-        MENUITEM SEPARATOR
-        MENUITEM "Set as wallpaper (Tiled)", IDM_FILEASWALLPAPERPLANE
-        MENUITEM "Set as wallpaper (Centered)", IDM_FILEASWALLPAPERCENTERED
-        MENUITEM "Set as wallpaper (Stretched)", IDM_FILEASWALLPAPERSTRETCHED
-        MENUITEM SEPARATOR
-        MENUITEM "Most recently used file", IDM_FILEMOSTRECENTLYUSEDFILE, GRAYED
-        MENUITEM SEPARATOR
-        MENUITEM "E&xit\tAlt+F4", IDM_FILEEXIT
+        MENUITEM "&Close picture\tCtrl+W", CMD_CLOSE
+        MENUITEM "E&xit\tAlt+F4", CMD_EXIT
     END
-    POPUP "&Edit"
+END
+
+IDM_EDIT MENU
+BEGIN
+    POPUP ""
     BEGIN
-        MENUITEM "&Undo\tCtrl+Z", IDM_EDITUNDO
-        MENUITEM "&Redo\tCtrl+Y", IDM_EDITREDO
+        MENUITEM "&Undo\tCtrl+Z", CMD_UNDO
+        MENUITEM "&Redo\tCtrl+Y", CMD_REDO
         MENUITEM SEPARATOR
-        MENUITEM "Cu&t\tCtrl+X", IDM_EDITCUT
-        MENUITEM "&Copy\tCtrl+C", IDM_EDITCOPY
-        MENUITEM "&Paste\tCtrl+V", IDM_EDITPASTE
+        MENUITEM "Cu&t\tCtrl+X", CMD_CUT
+        MENUITEM "&Copy\tCtrl+C", CMD_COPY
+        MENUITEM "Copy &merged\tCtrl+Shift+C", CMD_COPY_MERGED
+        MENUITEM "&Paste\tCtrl+V", CMD_PASTE
+        MENUITEM "C&lear\tDel", CMD_CLEAR
         MENUITEM SEPARATOR
-        MENUITEM "Crop &selection", IDM_CROPSELECTION
-        MENUITEM "De&lete selection\tDel", IDM_EDITDELETESELECTION
-        MENUITEM "&Invert selection", IDM_EDITINVERTSELECTION
-        MENUITEM "Select &All\tCtrl+A", IDM_EDITSELECTALL
-        MENUITEM SEPARATOR
-        MENUITEM "C&opy to...", IDM_EDITCOPYTO
-        MENUITEM "Paste &from...", IDM_EDITPASTEFROM
+        MENUITEM "&Fill with drawing color\tCtrl+Backspace", CMD_FILL
+        MENUITEM "&Swap colors\tX", CMD_SWAP
     END
-    POPUP "&View"
+END
+
+IDM_IMAGE MENU
+BEGIN
+    POPUP ""
     BEGIN
-        MENUITEM "&Tool box\tCtrl+T", IDM_VIEWTOOLBOX, CHECKED
-        MENUITEM "&Color palette\tCtrl+L", IDM_VIEWCOLORPALETTE, CHECKED
-        MENUITEM "&Status bar", IDM_VIEWSTATUSBAR, CHECKED
-        MENUITEM "T&ext Toolbar", IDM_FORMATICONBAR, CHECKED, GRAYED
+        MENUITEM "&Resize...\tCtrl+R", CMD_RESIZE
+        MENUITEM "&Canvas size...\tCtrl+Shift+R", CMD_CANVAS_SIZE
+        MENUITEM "Cr&op to selection", CMD_CROP
         MENUITEM SEPARATOR
-        POPUP "&Zoom"
+        MENUITEM "Rotate ri&ght", CMD_TURN_RIGHT
+        MENUITEM "Rotate &left", CMD_TURN_LEFT
+        MENUITEM "Rotate &180°", CMD_TURN_HALF
+        MENUITEM "Flip &horizontal", CMD_FLIP_H
+        MENUITEM "Flip &vertical", CMD_FLIP_V
+        MENUITEM SEPARATOR
+        MENUITEM "&Invert layer colors\tCtrl+I", CMD_INVERT
+        MENUITEM "&Black and white layer", CMD_GRAY
+    END
+END
+
+IDM_LAYER MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&New layer\tCtrl+Shift+N", CMD_LAYER_NEW
+        MENUITEM "D&uplicate layer\tCtrl+J", CMD_LAYER_COPY
+        MENUITEM "&Delete layer", CMD_LAYER_DELETE
+        MENUITEM "&Rename...\tF2", CMD_LAYER_RENAME
+        MENUITEM SEPARATOR
+        POPUP "&Blend mode"
         BEGIN
-            POPUP "&User defined"
-            BEGIN
-                MENUITEM "12.5%", IDM_VIEWZOOM125
-                MENUITEM "25%", IDM_VIEWZOOM25
-                MENUITEM "50%", IDM_VIEWZOOM50
-                MENUITEM "100%", IDM_VIEWZOOM100
-                MENUITEM "200%", IDM_VIEWZOOM200
-                MENUITEM "400%", IDM_VIEWZOOM400
-                MENUITEM "800%", IDM_VIEWZOOM800
-            END
-            MENUITEM SEPARATOR
-            MENUITEM "Show &grid\tCtrl+G", IDM_VIEWSHOWGRID
-            MENUITEM "S&how miniature", IDM_VIEWSHOWMINIATURE
+            MENUITEM "Normal", CMD_BLEND_FIRST
+            MENUITEM "Multiply", CMD_BLEND_FIRST + 1
+            MENUITEM "Screen", CMD_BLEND_FIRST + 2
+            MENUITEM "Overlay", CMD_BLEND_FIRST + 3
+            MENUITEM "Soft light", CMD_BLEND_FIRST + 4
+            MENUITEM "Hard light", CMD_BLEND_FIRST + 5
+            MENUITEM "Darken", CMD_BLEND_FIRST + 6
+            MENUITEM "Lighten", CMD_BLEND_FIRST + 7
+            MENUITEM "Color dodge", CMD_BLEND_FIRST + 8
+            MENUITEM "Color burn", CMD_BLEND_FIRST + 9
+            MENUITEM "Difference", CMD_BLEND_FIRST + 10
+            MENUITEM "Add", CMD_BLEND_FIRST + 11
         END
-        MENUITEM "&Full screen\tCtrl+F", IDM_VIEWFULLSCREEN
+        POPUP "&Opacity"
+        BEGIN
+            MENUITEM "100%", CMD_LAYER_OPACITY_FIRST + 9
+            MENUITEM "90%", CMD_LAYER_OPACITY_FIRST + 8
+            MENUITEM "80%", CMD_LAYER_OPACITY_FIRST + 7
+            MENUITEM "70%", CMD_LAYER_OPACITY_FIRST + 6
+            MENUITEM "60%", CMD_LAYER_OPACITY_FIRST + 5
+            MENUITEM "50%", CMD_LAYER_OPACITY_FIRST + 4
+            MENUITEM "40%", CMD_LAYER_OPACITY_FIRST + 3
+            MENUITEM "30%", CMD_LAYER_OPACITY_FIRST + 2
+            MENUITEM "20%", CMD_LAYER_OPACITY_FIRST + 1
+            MENUITEM "10%", CMD_LAYER_OPACITY_FIRST
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "Move u&p", CMD_LAYER_UP
+        MENUITEM "Move do&wn", CMD_LAYER_DOWN
+        MENUITEM "Flip &horizontal", CMD_LAYER_FLIP_H
+        MENUITEM "Flip &vertical", CMD_LAYER_FLIP_V
+        MENUITEM SEPARATOR
+        MENUITEM "&Merge down\tCtrl+E", CMD_LAYER_MERGE
+        MENUITEM "&Flatten picture", CMD_LAYER_FLATTEN
     END
-    POPUP "&Image"
+END
+
+IDM_SELECT MENU
+BEGIN
+    POPUP ""
     BEGIN
-        MENUITEM "Rotate/&Mirror...\tCtrl+R", IDM_IMAGEROTATEMIRROR
-        MENUITEM "&Stretch/Skew...\tCtrl+W", IDM_IMAGESTRETCHSKEW
-        MENUITEM "C&rop", IDM_IMAGECROP
-        MENUITEM "&Invert colors\tCtrl+I", IDM_IMAGEINVERTCOLORS
-        MENUITEM "&Attributes...\tCtrl+E", IDM_IMAGEATTRIBUTES
-        MENUITEM "&Clear image\tCtrl+Shft+N", IDM_IMAGEDELETEIMAGE
-        MENUITEM "&Draw opaque", IDM_IMAGEDRAWOPAQUE
+        MENUITEM "Select &all\tCtrl+A", CMD_SELECT_ALL
+        MENUITEM "&Deselect\tCtrl+D", CMD_SELECT_NONE
+        MENUITEM "&Invert selection\tCtrl+Shift+I", CMD_SELECT_INVERT
     END
-    POPUP "&Colors"
+END
+
+IDM_VIEW MENU
+BEGIN
+    POPUP ""
     BEGIN
-        MENUITEM "&Edit palette...", IDM_COLORSEDITPALETTE
+        MENUITEM "Zoom &in\tCtrl++", CMD_ZOOM_IN
+        MENUITEM "Zoom &out\tCtrl+-", CMD_ZOOM_OUT
+        MENUITEM "&Actual size\tCtrl+1", CMD_ZOOM_FULL
+        MENUITEM "&Fit in window\tCtrl+0", CMD_ZOOM_FIT
         MENUITEM SEPARATOR
-        MENUITEM "Modern palette", IDM_COLORSMODERNPALETTE
-        MENUITEM "Old palette", IDM_COLORSOLDPALETTE
-        MENUITEM "Grayscale palette", IDM_COLORSGRAYSCALE
-        MENUITEM "Monochrome palette", IDM_COLORSMONOCHROME
+        MENUITEM "Rotate view &left", CMD_ROTATE_LEFT
+        MENUITEM "Rotate view &right", CMD_ROTATE_RIGHT
+        MENUITEM "Reset ro&tation", CMD_ROTATE_RESET
+        MENUITEM SEPARATOR
+        MENUITEM "A&bout Paint", CMD_ABOUT
     END
-    POPUP "&Help"
+END
+
+IDM_BLEND MENU
+BEGIN
+    POPUP ""
     BEGIN
-        MENUITEM "&Help Topics", IDM_HELPHELPTOPICS
+        MENUITEM "Normal", CMD_BLEND_FIRST
+        MENUITEM "Multiply", CMD_BLEND_FIRST + 1
+        MENUITEM "Screen", CMD_BLEND_FIRST + 2
+        MENUITEM "Overlay", CMD_BLEND_FIRST + 3
+        MENUITEM "Soft light", CMD_BLEND_FIRST + 4
+        MENUITEM "Hard light", CMD_BLEND_FIRST + 5
+        MENUITEM "Darken", CMD_BLEND_FIRST + 6
+        MENUITEM "Lighten", CMD_BLEND_FIRST + 7
+        MENUITEM "Color dodge", CMD_BLEND_FIRST + 8
+        MENUITEM "Color burn", CMD_BLEND_FIRST + 9
+        MENUITEM "Difference", CMD_BLEND_FIRST + 10
+        MENUITEM "Add", CMD_BLEND_FIRST + 11
         MENUITEM SEPARATOR
-        MENUITEM "&Info", IDM_HELPINFO
+        POPUP "&Opacity"
+        BEGIN
+            MENUITEM "100%", CMD_LAYER_OPACITY_FIRST + 9
+            MENUITEM "90%", CMD_LAYER_OPACITY_FIRST + 8
+            MENUITEM "80%", CMD_LAYER_OPACITY_FIRST + 7
+            MENUITEM "70%", CMD_LAYER_OPACITY_FIRST + 6
+            MENUITEM "60%", CMD_LAYER_OPACITY_FIRST + 5
+            MENUITEM "50%", CMD_LAYER_OPACITY_FIRST + 4
+            MENUITEM "40%", CMD_LAYER_OPACITY_FIRST + 3
+            MENUITEM "30%", CMD_LAYER_OPACITY_FIRST + 2
+            MENUITEM "20%", CMD_LAYER_OPACITY_FIRST + 1
+            MENUITEM "10%", CMD_LAYER_OPACITY_FIRST
+        END
     END
 END
 
-ID_POPUPMENU MENU
+IDM_SHAPE MENU
 BEGIN
-    POPUP "Popup #0"
+    POPUP ""
     BEGIN
-        MENUITEM "Cu&t\tCtrl+X", IDM_EDITCUT
-        MENUITEM "&Copy\tCtrl+C", IDM_EDITCOPY
-        MENUITEM "&Paste\tCtrl+V", IDM_EDITPASTE
+        MENUITEM "Line", CMD_SHAPE_FIRST
+        MENUITEM "Arrow", CMD_SHAPE_FIRST + 1
+        MENUITEM "Rectangle", CMD_SHAPE_FIRST + 2
+        MENUITEM "Rounded rectangle", CMD_SHAPE_FIRST + 3
+        MENUITEM "Ellipse", CMD_SHAPE_FIRST + 4
+        MENUITEM "Triangle", CMD_SHAPE_FIRST + 5
+        MENUITEM "Diamond", CMD_SHAPE_FIRST + 6
+        MENUITEM "Hexagon", CMD_SHAPE_FIRST + 7
+        MENUITEM "Star", CMD_SHAPE_FIRST + 8
         MENUITEM SEPARATOR
-        MENUITEM "Crop &selection", IDM_CROPSELECTION
-        MENUITEM "De&lete selection\tDel", IDM_EDITDELETESELECTION
-        MENUITEM "Select &All\tCtrl+A", IDM_EDITSELECTALL
-        MENUITEM SEPARATOR
-        MENUITEM "C&opy to...", IDM_EDITCOPYTO
-        MENUITEM "Paste &from...", IDM_EDITPASTEFROM
-        MENUITEM SEPARATOR
-        MENUITEM "Rotate/&Mirror...\tCtrl+R", IDM_IMAGEROTATEMIRROR
-        MENUITEM "&Stretch/Skew...\tCtrl+W", IDM_IMAGESTRETCHSKEW
-        MENUITEM "&Invert colors\tCtrl+I", IDM_IMAGEINVERTCOLORS
+        MENUITEM "Outline", CMD_SHAPE_MODE_FIRST
+        MENUITEM "Filled", CMD_SHAPE_MODE_FIRST + 1
+        MENUITEM "Filled with outline", CMD_SHAPE_MODE_FIRST + 2
     END
 END
 
-ID_ACCELERATORS ACCELERATORS
+IDM_SIZE MENU
 BEGIN
-    "^N", IDM_FILENEW
-    "^O", IDM_FILEOPEN
-    "^S", IDM_FILESAVE
-    "^Z", IDM_EDITUNDO
-    "^Y", IDM_EDITREDO
-    "^X", IDM_EDITCUT
-    "^C", IDM_EDITCOPY
-    "^V", IDM_EDITPASTE
-    VK_DELETE, IDM_EDITDELETESELECTION, VIRTKEY
-    "^A", IDM_EDITSELECTALL
-    "^T", IDM_VIEWTOOLBOX
-    "^L", IDM_VIEWCOLORPALETTE
-    "^G", IDM_VIEWSHOWGRID
-    "^F", IDM_VIEWFULLSCREEN
-    "^R", IDM_IMAGEROTATEMIRROR
-    "^W", IDM_IMAGESTRETCHSKEW
-    "^I", IDM_IMAGEINVERTCOLORS
-    "^E", IDM_IMAGEATTRIBUTES
-    "N", IDM_IMAGEDELETEIMAGE, CONTROL, SHIFT, VIRTKEY
-    VK_ADD, IDM_CTRL_PLUS, CONTROL, VIRTKEY
-    VK_SUBTRACT, IDM_CTRL_MINUS, CONTROL, VIRTKEY
-    VK_OEM_PLUS, IDM_CTRL_PLUS, CONTROL, VIRTKEY
-    VK_OEM_MINUS, IDM_CTRL_MINUS, CONTROL, VIRTKEY
+    POPUP ""
+    BEGIN
+        MENUITEM "1 px", CMD_SIZE_FIRST
+        MENUITEM "2 px", CMD_SIZE_FIRST + 1
+        MENUITEM "3 px", CMD_SIZE_FIRST + 2
+        MENUITEM "5 px", CMD_SIZE_FIRST + 3
+        MENUITEM "8 px", CMD_SIZE_FIRST + 4
+        MENUITEM "12 px", CMD_SIZE_FIRST + 5
+        MENUITEM "20 px", CMD_SIZE_FIRST + 6
+        MENUITEM "32 px", CMD_SIZE_FIRST + 7
+        MENUITEM "48 px", CMD_SIZE_FIRST + 8
+        MENUITEM "80 px", CMD_SIZE_FIRST + 9
+        MENUITEM "120 px", CMD_SIZE_FIRST + 10
+        MENUITEM "200 px", CMD_SIZE_FIRST + 11
+        MENUITEM "300 px", CMD_SIZE_FIRST + 12
+        MENUITEM "500 px", CMD_SIZE_FIRST + 13
+    END
 END
 
-IDD_MIRRORROTATE DIALOGEX 100, 100, 180, 100
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Rotate and mirror image"
+IDM_OPACITY MENU
 BEGIN
-    GROUPBOX "Rotate or mirror", IDD_MIRRORROTATEGROUP, 6, 6, 112, 86
-    AUTORADIOBUTTON "Mirror &horizontally", IDD_MIRRORROTATERB1, 12, 18, 100, 10, WS_GROUP
-    AUTORADIOBUTTON "Mirror &vertically", IDD_MIRRORROTATERB2, 12, 30, 100, 10
-    AUTORADIOBUTTON "&Rotate by an angle of", IDD_MIRRORROTATERB3, 12, 42, 100, 10
-    AUTORADIOBUTTON "&90°", IDD_MIRRORROTATERB4, 42, 54, 50, 10, WS_GROUP | WS_DISABLED
-    AUTORADIOBUTTON "&180°", IDD_MIRRORROTATERB5, 42, 66, 50, 10, WS_DISABLED
-    AUTORADIOBUTTON "&270°", IDD_MIRRORROTATERB6, 42, 78, 50, 10, WS_DISABLED
-    DEFPUSHBUTTON "OK", IDOK, 125, 8, 48, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 125, 24, 48, 14
+    POPUP ""
+    BEGIN
+        MENUITEM "100%", CMD_OPACITY_FIRST + 9
+        MENUITEM "90%", CMD_OPACITY_FIRST + 8
+        MENUITEM "80%", CMD_OPACITY_FIRST + 7
+        MENUITEM "70%", CMD_OPACITY_FIRST + 6
+        MENUITEM "60%", CMD_OPACITY_FIRST + 5
+        MENUITEM "50%", CMD_OPACITY_FIRST + 4
+        MENUITEM "40%", CMD_OPACITY_FIRST + 3
+        MENUITEM "30%", CMD_OPACITY_FIRST + 2
+        MENUITEM "20%", CMD_OPACITY_FIRST + 1
+        MENUITEM "10%", CMD_OPACITY_FIRST
+    END
 END
 
-IDD_ATTRIBUTES DIALOGEX 100, 100, 225, 120
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Attributes"
+IDM_TOLERANCE MENU
 BEGIN
-    LTEXT "&Width:", IDD_ATTRIBUTESTEXT1, 10, 42, 35, 10
-    EDITTEXT IDD_ATTRIBUTESEDIT1, 48, 40, 35, 12
-    LTEXT "&Height:", IDD_ATTRIBUTESTEXT2, 90, 42, 35, 10
-    EDITTEXT IDD_ATTRIBUTESEDIT2, 128, 40, 35, 12
-    LTEXT "File date:", IDD_ATTRIBUTESTEXT3, 10, 5, 60, 10
-    LTEXT "File size:", IDD_ATTRIBUTESTEXT4, 10, 15, 60, 10
-    LTEXT "Resolution:", IDD_ATTRIBUTESTEXT5, 10, 25, 60, 10
-    LTEXT "Not available", IDD_ATTRIBUTESTEXT6, 60, 5, 90, 10
-    LTEXT "Not available", IDD_ATTRIBUTESTEXT7, 60, 15, 90, 10
-    LTEXT "dpi", IDD_ATTRIBUTESTEXT8, 60, 25, 90, 10 /* This unit must match IDS_PRINTRES */
-    GROUPBOX "Units", IDD_ATTRIBUTESGROUP1, 6, 57, 158, 27
-    AUTORADIOBUTTON "&Inches", IDD_ATTRIBUTESRB1, 12, 69, 45, 10, WS_GROUP
-    AUTORADIOBUTTON "c&m", IDD_ATTRIBUTESRB2, 62, 69, 45, 10
-    AUTORADIOBUTTON "&Pixels", IDD_ATTRIBUTESRB3, 112, 69, 45, 10
-    GROUPBOX "Colors", IDD_ATTRIBUTESGROUP2, 6, 88, 158, 27
-    AUTORADIOBUTTON "&Black and white", IDD_ATTRIBUTESRB4, 12, 100, 70, 10, WS_GROUP
-    AUTORADIOBUTTON "Co&lors", IDD_ATTRIBUTESRB5, 92, 100, 42, 10
-    DEFPUSHBUTTON "OK", IDOK, 170, 8, 48, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 170, 24, 48, 14
-    PUSHBUTTON "&Default", IDD_ATTRIBUTESSTANDARD, 170, 40, 48, 14
+    POPUP ""
+    BEGIN
+        MENUITEM "0", CMD_TOLERANCE_FIRST
+        MENUITEM "8", CMD_TOLERANCE_FIRST + 1
+        MENUITEM "16", CMD_TOLERANCE_FIRST + 2
+        MENUITEM "32", CMD_TOLERANCE_FIRST + 3
+        MENUITEM "64", CMD_TOLERANCE_FIRST + 4
+        MENUITEM "128", CMD_TOLERANCE_FIRST + 5
+    END
 END
 
-IDD_STRETCHSKEW DIALOGEX 100, 100, 225, 150
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Stretch and skew image"
+IDD_SIZE DIALOGEX 0, 0, 200, 98
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 9, "Segoe UI"
 BEGIN
-    GROUPBOX "Stretch", IDD_STRETCHSKEWGROUPSTRETCH, 6, 6, 158, 66
-    ICON IDI_HORZSTRETCH, IDD_STRETCHSKEWICONHSTRETCH, 12, 18, 32, 32
-    LTEXT "Horizontally:", IDD_STRETCHSKEWTEXTHSTRETCH, 45, 24, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITHSTRETCH, 90, 23, 32, 12
-    LTEXT "%", IDD_STRETCHSKEWTEXTHPERCENT, 125, 24, 15, 10
-    ICON IDI_VERTSTRETCH, IDD_STRETCHSKEWICONVSTRETCH, 12, 43, 32, 32
-    LTEXT "Vertically:", IDD_STRETCHSKEWTEXTVSTRETCH, 45, 49, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITVSTRETCH, 90, 48, 32, 12
-    LTEXT "%", IDD_STRETCHSKEWTEXTVPERCENT, 125, 49, 15, 10
-    GROUPBOX "Skew", IDD_STRETCHSKEWGROUPSKEW, 6, 76, 158, 66
-    ICON IDI_HORZSKEW, IDD_STRETCHSKEWICONHSKEW, 12, 88, 32, 32
-    LTEXT "Horizontally:", IDD_STRETCHSKEWTEXTHSKEW, 45, 94, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITHSKEW, 90, 93, 32, 12
-    LTEXT "degrees", IDD_STRETCHSKEWTEXTHDEG, 125, 94, 30, 10
-    ICON IDI_VERTSKEW, IDD_STRETCHSKEWICONVSKEW, 12, 113, 32, 32
-    LTEXT "Vertically:", IDD_STRETCHSKEWTEXTVSKEW, 45, 119, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITVSKEW, 90, 118, 32, 12
-    LTEXT "degrees", IDD_STRETCHSKEWTEXTVDEG, 125, 119, 30, 10
-    DEFPUSHBUTTON "OK", IDOK, 170, 8, 48, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 170, 24, 48, 14
-END
-
-IDD_FONTS DIALOG 0, 0, 225, 25
-CAPTION "Fonts"
-STYLE DS_CENTER | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
-EXSTYLE WS_EX_TOOLWINDOW
-FONT 8, "MS Shell Dlg"
-BEGIN
-    COMBOBOX IDD_FONTSNAMES, 5, 5, 110, 200, CBS_HASSTRINGS | CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
-    COMBOBOX IDD_FONTSSIZES, 120, 5, 35, 250, CBS_HASSTRINGS | CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    CONTROL "", IDD_FONTSTOOLBAR, "ToolbarWindow32", TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NOMOVEY, 160, 5, 60, 20
+    LTEXT "&Width:", IDC_STATIC, 10, 14, 50, 10
+    EDITTEXT IDC_WIDTH, 64, 11, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "pixels", IDC_STATIC, 130, 14, 60, 10
+    LTEXT "&Height:", IDC_STATIC, 10, 34, 50, 10
+    EDITTEXT IDC_HEIGHT, 64, 31, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "pixels", IDC_STATIC, 130, 34, 60, 10
+    AUTOCHECKBOX "&Keep the proportions", IDC_KEEP_RATIO, 10, 53, 180, 12
+    AUTOCHECKBOX "Keep the picture in the &center", IDC_CENTER, 10, 53, 180, 12
+    DEFPUSHBUTTON "OK", IDOK, 86, 76, 50, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 142, 76, 50, 15
 END
 
 STRINGTABLE
 BEGIN
-    IDS_PROGRAMNAME "Paint"
-    IDS_WINDOWTITLE "%s - Paint"
-    IDS_INFOTITLE "Paint for LiberNT"
-    IDS_INFOTEXT "Available under the GNU Lesser General Public License (LGPL, see www.gnu.org)"
-    IDS_SAVEPROMPTTEXT "Do you want to save the changes to %s?"
-    IDS_DEFAULTFILENAME "Unnamed"
-    IDS_MINIATURETITLE "Miniature"
-    IDS_TOOLTIP1 "Free selection"
-    IDS_TOOLTIP2 "Selection"
-    IDS_TOOLTIP3 "Eraser"
-    IDS_TOOLTIP4 "Fill with color"
-    IDS_TOOLTIP5 "Select color"
-    IDS_TOOLTIP6 "Zoom"
-    IDS_TOOLTIP7 "Pencil"
-    IDS_TOOLTIP8 "Brush"
-    IDS_TOOLTIP9 "Airbrush"
-    IDS_TOOLTIP10 "Text"
-    IDS_TOOLTIP11 "Line"
-    IDS_TOOLTIP12 "Bezier curve"
-    IDS_TOOLTIP13 "Rectangle"
-    IDS_TOOLTIP14 "Polygon"
-    IDS_TOOLTIP15 "Ellipse"
-    IDS_TOOLTIP16 "Rounded rectangle"
-    IDS_ALLFILES "All Files"
-    IDS_ALLPICTUREFILES "All Picture Files"
-    IDS_FILESIZE "%d bytes"
-    IDS_INTNUMBERS "Please enter integral numbers only!"
-    IDS_PERCENTAGE "The percentage must be between 1 and 500."
-    IDS_ANGLE "The angle must be between -89 and 89."
-    IDS_LOADERRORTEXT "The file %s could not be loaded."
-    IDS_ENLARGEPROMPTTEXT "The image in the clipboard is larger than the bitmap.\nWould you like the bitmap enlarged?"
-    IDS_BOLD "Bold"
-    IDS_ITALIC "Italic"
-    IDS_UNDERLINE "Underline"
-    IDS_VERTICAL "Vertical"
-    IDS_PRINTRES "%d x %d dots per inch"
-    IDS_CANTPASTE "Failed to paste from the clipboard. The data format is either incorrect or not supported."
-    IDS_SAVEERROR "Failed to save the bitmap to file:\n\n%s"
-    IDS_CANTSENDMAIL "Failed to send a mail."
-    IDS_LOSECOLOR "The color information will be lost in this operation. Are you sure to proceed?"
+    IDS_APP "Paint"
+    IDS_MENU_FILE "File"
+    IDS_MENU_EDIT "Edit"
+    IDS_MENU_IMAGE "Image"
+    IDS_MENU_LAYER "Layer"
+    IDS_MENU_SELECT "Select"
+    IDS_MENU_VIEW "View"
+    IDS_TOOL_MOVE "Move (V)"
+    IDS_TOOL_SELECT "Rectangle select (M)"
+    IDS_TOOL_LASSO "Free select (L)"
+    IDS_TOOL_CROP "Crop (C)"
+    IDS_TOOL_PICK "Pick color (I)"
+    IDS_TOOL_BRUSH "Brush (B)"
+    IDS_TOOL_PENCIL "Pencil (P)"
+    IDS_TOOL_NIB "Ink pen (K)"
+    IDS_TOOL_FILL "Fill (G)"
+    IDS_TOOL_ERASER "Eraser (E)"
+    IDS_TOOL_BLUR "Blur (U)"
+    IDS_TOOL_WAND "Magic select (W)"
+    IDS_TOOL_SHAPES "Shapes (S)"
+    IDS_TOOL_TEXT "Text (T)"
+    IDS_TOOL_RULER "Ruler (R)"
+    IDS_TOOL_ZOOM "Zoom (Z)"
+    IDS_BRUSH_FLAT "Oil, flat"
+    IDS_BRUSH_INK "Ink"
+    IDS_BRUSH_CHALK "Dry chalk"
+    IDS_BRUSH_AIR "Soft air"
+    IDS_BLEND_NORMAL "Normal"
+    IDS_BLEND_MULTIPLY "Multiply"
+    IDS_BLEND_SCREEN "Screen"
+    IDS_BLEND_OVERLAY "Overlay"
+    IDS_BLEND_SOFTLIGHT "Soft light"
+    IDS_BLEND_HARDLIGHT "Hard light"
+    IDS_BLEND_DARKEN "Darken"
+    IDS_BLEND_LIGHTEN "Lighten"
+    IDS_BLEND_DODGE "Color dodge"
+    IDS_BLEND_BURN "Color burn"
+    IDS_BLEND_DIFFERENCE "Difference"
+    IDS_BLEND_ADD "Add"
+    IDS_SHAPE_LINE "Line"
+    IDS_SHAPE_ARROW "Arrow"
+    IDS_SHAPE_RECT "Rectangle"
+    IDS_SHAPE_ROUND "Rounded rectangle"
+    IDS_SHAPE_ELLIPSE "Ellipse"
+    IDS_SHAPE_TRIANGLE "Triangle"
+    IDS_SHAPE_DIAMOND "Diamond"
+    IDS_SHAPE_HEXAGON "Hexagon"
+    IDS_SHAPE_STAR "Star"
+    IDS_SHAPE_OUTLINE "Outline"
+    IDS_SHAPE_FILLED "Filled"
+    IDS_SHAPE_BOTH "Filled with outline"
+    IDS_SIZE "Size"
+    IDS_OPACITY "Opacity"
+    IDS_SIZE_VALUE "Size %d"
+    IDS_OPACITY_VALUE "Opacity %d%%"
+    IDS_TOLERANCE_VALUE "Tolerance %d"
+    IDS_PIXELS "%d px"
+    IDS_PERCENT "%d%%"
+    IDS_PRESSURE_ON "Pressure on"
+    IDS_PRESSURE_OFF "Pressure off"
+    IDS_VIEW_VALUE "Rotate %d°, %d%%"
+    IDS_CROP_HINT "Enter crops, Esc cancels"
+    IDS_RULER_VALUE "%d px, %d°"
+    IDS_SELECTION_VALUE "%d x %d px"
+    IDS_LAYERS "Layers"
+    IDS_HIDDEN "Hidden"
+    IDS_LAYER_INFO "%s, %d%%"
+    IDS_EXPORT "Export"
+    IDS_UNDO "Undo (Ctrl+Z)"
+    IDS_REDO "Redo (Ctrl+Y)"
+    IDS_MINIMIZE "Minimize"
+    IDS_MAXIMIZE "Maximize"
+    IDS_RESTORE "Restore Down"
+    IDS_CLOSE "Close"
+    IDS_ADD_LAYER "Add layer"
+    IDS_DELETE_LAYER "Delete layer"
+    IDS_SHOW_LAYER "Show or hide layer"
+    IDS_FOREGROUND "Drawing color"
+    IDS_BACKGROUND "Second color (X swaps)"
+    IDS_WHEEL "Color"
+    IDS_HEX "Color code"
+    IDS_BACKGROUND_LAYER "Background"
+    IDS_LAYER_NAME "Layer %d"
+    IDS_COPY_NAME "%s copy"
+    IDS_PASTED_LAYER "Pasted"
+    IDS_UNTITLED "Untitled %d"
+    IDS_CONTIGUOUS "Connected area"
+    IDS_EVERYWHERE "Whole picture"
+    IDS_LAYER_HIDDEN "This layer is hidden. Show it to paint on it."
+    IDS_NO_MEMORY "There is not enough memory for this."
+    IDS_OPEN_FAILED "Paint cannot open ""%s""."
+    IDS_SAVE_FAILED "Paint cannot save ""%s""."
+    IDS_SAVE_CHANGES "Do you want to save the changes to ""%s""?"
+    IDS_PRINT_FAILED "The picture could not be printed."
+    IDS_PASTE_FAILED "The clipboard does not hold a picture."
+    IDS_TOO_LARGE "A picture can be up to 16384 pixels on each side and 100 million pixels in all."
+    IDS_LAYERS_LOST "This file type keeps one flat picture. Save a copy as a Paint file to keep the layers."
+    IDS_FILTER_OPEN "Pictures|*.lpaint;*.png;*.jpg;*.jpeg;*.jpe;*.jfif;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.emf;*.wmf|All files|*.*|"
+    IDS_FILTER_SAVE "Paint file with layers (*.lpaint)|*.lpaint|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|"
+    IDS_FILTER_EXPORT "PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|"
+    IDS_ABOUT "Paint for LiberNT"
+    IDS_REPLACE """%s"" already exists. Do you want to replace it?"
 END
