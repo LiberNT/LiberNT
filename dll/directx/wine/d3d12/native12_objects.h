@@ -197,7 +197,7 @@ struct Native12ResourcePlan
     HRESULT Placed(Native12Device *device, Native12Heap *parent, UINT64 offset, const D3D12_RESOURCE_DESC *input,
             D3D12_RESOURCE_STATES initial_state, const D3D12_MIP_REGION *mip_region,
             const Native12CreationLayout *layout);
-    void Reserved(Native12Device *device, const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
+    HRESULT Reserved(Native12Device *device, const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
             const Native12CreationLayout *layout);
 
 private:

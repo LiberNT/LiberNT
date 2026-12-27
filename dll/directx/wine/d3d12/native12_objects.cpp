@@ -1839,7 +1839,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
     if (FAILED(hr)) return hr;
     if (Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     Native12ResourcePlan plan;
-    plan.Reserved(this, desc, initial_state, layout);
+    if (FAILED(hr = plan.Reserved(this, desc, initial_state, layout))) return hr;
     Native12Resource *resource = Native12Resource::Allocate(this, plan.sizes.Resource);
     if (!resource) return E_OUTOFMEMORY;
     hr = resource->InitializeReserved(plan, clear_value);
