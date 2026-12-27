@@ -275,6 +275,11 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
             return TRUE;
         }
 
+#ifdef __LIBERNT__
+        case fdintNEXT_CABINET:
+            return pfdin->fdie == FDIERROR_NONE ? 0 : -1;
+#endif
+
         default:
             return 0;
     }

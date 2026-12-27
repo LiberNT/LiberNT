@@ -52,6 +52,9 @@ typedef struct
     char cab_path[MAX_PATH];
     char last_cab[MAX_PATH];
     char most_recent_target[MAX_PATH];
+#ifdef __LIBERNT__
+    BOOL bad_cabinet;
+#endif
 } SC_HSC_A, *PSC_HSC_A;
 
 #ifndef __LIBERNT__
@@ -227,6 +230,12 @@ static INT_PTR CDECL sc_FNNOTIFY_A(FDINOTIFICATIONTYPE fdint, PFDINOTIFICATION p
     } else
       return TRUE;
   case fdintNEXT_CABINET:
+#ifdef __LIBERNT__
+    if (pfdin->fdie != FDIERROR_NONE && pfdin->fdie != FDIERROR_WRONG_CABINET) {
+      phsc->bad_cabinet = TRUE;
+      return -1;
+    }
+#endif
     TRACE("Need new cabinet, path %s, file %s, disk %s, set %u, number %u.\n",
             debugstr_a(pfdin->psz3), debugstr_a(pfdin->psz1),
             debugstr_a(pfdin->psz2), pfdin->setID, pfdin->iCabinet);
@@ -317,6 +326,9 @@ BOOL WINAPI SetupIterateCabinetA(const char *file, DWORD reserved,
 
     my_hsc.msghandler = callback;
     my_hsc.context = context;
+#ifdef __LIBERNT__
+    my_hsc.bad_cabinet = FALSE;
+#endif
     hfdi = FDICreate(sc_cb_alloc, sc_cb_free, sc_cb_open, sc_cb_read,
             sc_cb_write, sc_cb_close, sc_cb_lseek, cpuUNKNOWN, &erf);
 
@@ -325,6 +337,10 @@ BOOL WINAPI SetupIterateCabinetA(const char *file, DWORD reserved,
     ret = FDICopy(hfdi, pszCabinet, pszCabPath, 0, sc_FNNOTIFY_A, NULL, &my_hsc);
     if (!ret && (erf.erfOper == FDIERROR_NOT_A_CABINET || erf.erfOper == FDIERROR_CORRUPT_CABINET))
         SetLastError(ERROR_INVALID_DATA);
+#ifdef __LIBERNT__
+    if (!ret && my_hsc.bad_cabinet)
+        SetLastError(ERROR_INVALID_DATA);
+#endif
 
     FDIDestroy(hfdi);
     return ret;
