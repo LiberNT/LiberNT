@@ -789,11 +789,13 @@ MmProtectMdlSystemAddress(
 {
     ULONG Protection;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Mdl != NULL);
     if (!(Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) || !MI_IS_SYSTEM_VA(Mdl->MappedSystemVa))
         return STATUS_NOT_MAPPED_VIEW;
 
     if (!MiProtectionFromWin32(NewProtect, &Protection) || MI_PROT_IS_COPY(Protection) ||
-        (Protection & MI_PROT_NOACCESS) == MI_PROT_GUARD)
+        MI_PROT_IS_GUARD(Protection) || MI_PROT_CACHE(Protection) != 0)
     {
         return STATUS_INVALID_PAGE_PROTECTION;
     }
