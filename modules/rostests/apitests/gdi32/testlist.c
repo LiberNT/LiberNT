@@ -95,6 +95,7 @@ extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
 extern void func_ScriptShapeCache(void);
 extern void func_ScriptIsComplex(void);
+extern void func_ScriptStringTabs(void);
 extern void func_SelectObject(void);
 extern void func_SetBoundsRect(void);
 extern void func_SetBrushOrgEx(void);
@@ -211,6 +212,7 @@ const struct test winetest_testlist[] =
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
     { "ScriptShapeCache", func_ScriptShapeCache },
     { "ScriptIsComplex", func_ScriptIsComplex },
+    { "ScriptStringTabs", func_ScriptStringTabs },
     { "SelectObject", func_SelectObject },
     { "SetBoundsRect", func_SetBoundsRect },
     { "SetBrushOrgEx", func_SetBrushOrgEx },

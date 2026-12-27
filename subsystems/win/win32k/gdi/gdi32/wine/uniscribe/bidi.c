@@ -505,6 +505,9 @@ static inline void iso_dump_types(const char* header, IsolatedRun *iso_run)
 static void resolveWeak(IsolatedRun * iso_run)
 {
     int i;
+#ifdef __LIBERNT__
+    WORD strong;
+#endif
 
     /* W1 */
     for (i=0; i < iso_run->length; i++)
@@ -522,6 +525,17 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W2 */
+#ifdef __LIBERNT__
+    for (i = 0, strong = ON; i < iso_run->length; i++)
+    {
+        WORD *pcls = iso_run->item[i].pcls;
+
+        if (*pcls == R || *pcls == L || *pcls == AL)
+            strong = *pcls;
+        else if (*pcls == EN && strong == AL)
+            *pcls = AN;
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == EN)
@@ -539,6 +553,7 @@ static void resolveWeak(IsolatedRun * iso_run)
             }
         }
     }
+#endif
 
     /* W3 */
     for (i = 0; i < iso_run->length; i++)
@@ -571,6 +586,28 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W5 */
+#ifdef __LIBERNT__
+    for (i = 0; i < iso_run->length; i++)
+    {
+        BOOL number = FALSE;
+        int start = i;
+
+        for (; i < iso_run->length; i++)
+        {
+            WORD cls = *iso_run->item[i].pcls;
+
+            if (cls == EN)
+                number = TRUE;
+            else if (cls != ET && cls != BN)
+                break;
+        }
+        for (; number && start < i; start++)
+        {
+            if (*iso_run->item[start].pcls == ET)
+                *iso_run->item[start].pcls = EN;
+        }
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == ET)
@@ -595,6 +632,7 @@ static void resolveWeak(IsolatedRun * iso_run)
             }
         }
     }
+#endif
 
     /* W6 */
     for (i = 0; i < iso_run->length; i++)
@@ -613,6 +651,17 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W7 */
+#ifdef __LIBERNT__
+    for (i = 0, strong = iso_run->sos; i < iso_run->length; i++)
+    {
+        WORD *pcls = iso_run->item[i].pcls;
+
+        if (*pcls == R || *pcls == L)
+            strong = *pcls;
+        else if (*pcls == EN && strong == L)
+            *pcls = L;
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == EN)
@@ -629,6 +678,7 @@ static void resolveWeak(IsolatedRun * iso_run)
                 *iso_run->item[i].pcls = L;
         }
     }
+#endif
 }
 
 typedef struct tagBracketPair
@@ -972,6 +1022,22 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL iso_run_reserve(IsolatedRun **iso_run, int *capacity, int length)
+{
+    IsolatedRun *grown;
+
+    if (length <= *capacity)
+        return TRUE;
+    length = max(length, *capacity * 2);
+    if (!(grown = realloc(*iso_run, offsetof(IsolatedRun, item[length]))))
+        return FALSE;
+    *iso_run = grown;
+    *capacity = length;
+    return TRUE;
+}
+#endif
+
 static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *pLevel,
         const WCHAR *string, unsigned int uCount, struct list *set)
 {
@@ -980,10 +1046,10 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
     Run *runs;
     IsolatedRun *current_isolated;
 
+    list_init(set);
+
     if (!(runs = calloc(uCount, sizeof(*runs))))
         return;
-
-    list_init(set);
 
     /* Build Runs */
     run_start = 0;
@@ -1008,9 +1074,17 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
         {
             int type_fence, real_end;
             int j;
+#ifdef __LIBERNT__
+            int capacity = 0;
+
+            current_isolated = NULL;
+            if (!iso_run_reserve(&current_isolated, &capacity, runs[k].end - runs[k].start + 1))
+                break;
+#else
 
             if (!(current_isolated = malloc(offsetof(IsolatedRun, item[uCount]))))
                 break;
+#endif
 
             run_start = runs[k].start;
             current_isolated->e = runs[k].e;
@@ -1045,6 +1119,13 @@ search:
                     int m;
                     int l = current_isolated->length;
 
+#ifdef __LIBERNT__
+                    if (!iso_run_reserve(&current_isolated, &capacity, l + runs[j].end - runs[j].start + 1))
+                    {
+                        run_end = uCount;
+                        break;
+                    }
+#endif
                     current_isolated->length += (runs[j].end - runs[j].start)+1;
                     for (m = 0; l < current_isolated->length; l++, m++)
                     {
