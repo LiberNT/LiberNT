@@ -137,6 +137,7 @@ extern void func_GetWindowPlacement(void);
 extern void func_GuiThreadConversion(void);
 extern void func_GhostWindow(void);
 extern void func_GW_ENABLEDPOPUP(void);
+extern void func_HardErrorTerminate(void);
 extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
@@ -434,6 +435,7 @@ const struct test winetest_testlist[] =
     { "GuiThreadConversion", func_GuiThreadConversion },
     { "GhostWindow", func_GhostWindow },
     { "GW_ENABLEDPOPUP", func_GW_ENABLEDPOPUP },
+    { "HardErrorTerminate", func_HardErrorTerminate },
     { "HiddenChildWindowPos", func_HiddenChildWindowPos },
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
