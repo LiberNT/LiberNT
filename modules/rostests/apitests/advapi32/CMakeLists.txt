@@ -118,6 +118,7 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceRemovalNotify.c
     ServiceNetwork.c
+    ServiceManagerObjectSecurity.c
     ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
