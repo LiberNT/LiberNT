@@ -1141,11 +1141,30 @@ try {{
 """
 
 
-def upload_payload_archive(xs, archive, file_count, deadline, transcript):
-    out = xs.ps64(control_init_script(), timeout_for(deadline, 20, "control directory initialization"))
-    transcript.command("PS64 control-init", 20, out)
-    if "CONTROL-INIT-OK" not in out:
+def initialize_control(xs, deadline, transcript):
+    last_error = None
+    for attempt in range(1, 4):
+        timeout = timeout_for(deadline, 20, "control directory initialization")
+        try:
+            out = xs.ps64(control_init_script(), timeout)
+        except XshellTimeout as exc:
+            last_error = exc
+            transcript.command(f"PS64 control-init (attempt {attempt})", timeout, "(timeout)")
+            if xs.conn is None:
+                transcript.event("control-init timed out before the first response; waiting for xshell reconnect")
+                xs.reconnect(deadline)
+            else:
+                transcript.event("control-init timed out but was resynchronised; retrying the idempotent probe")
+            continue
+        transcript.command(f"PS64 control-init (attempt {attempt})", timeout, out)
+        if "CONTROL-INIT-OK" in out:
+            return
         raise XshellChannelError("guest control directory initialization failed: " + out[-240:])
+    raise XshellChannelError("guest control directory initialization did not answer after 3 attempts") from last_error
+
+
+def upload_payload_archive(xs, archive, file_count, deadline, transcript):
+    initialize_control(xs, deadline, transcript)
     chunks = 0
     with archive["gzip_path"].open("rb") as source:
         while True:

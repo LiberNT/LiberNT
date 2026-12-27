@@ -1303,6 +1303,65 @@ class TrafficOracleTest(unittest.TestCase):
             self.assertEqual(verdict[0], "failed")
 
 
+class ControlInit(unittest.TestCase):
+    class Transcript:
+        def __init__(self):
+            self.events = []
+            self.commands = []
+
+        def event(self, message):
+            self.events.append(message)
+
+        def command(self, *args):
+            self.commands.append(args)
+
+    class SuccessfulXshell:
+        def __init__(self):
+            self.calls = 0
+            self.reconnects = 0
+            self.conn = object()
+
+        def ps64(self, _script, _timeout):
+            self.calls += 1
+            return "CONTROL-INIT-OK\r\n"
+
+        def reconnect(self, _deadline):
+            self.reconnects += 1
+
+    class TimeoutOnceXshell(SuccessfulXshell):
+        def ps64(self, _script, _timeout):
+            from machines import xshell as control_xshell
+
+            self.calls += 1
+            if self.calls == 1:
+                self.conn = None
+                raise control_xshell.XshellTimeout("first response timed out")
+            return "CONTROL-INIT-OK\r\n"
+
+        def reconnect(self, _deadline):
+            self.reconnects += 1
+            self.conn = object()
+
+    def test_control_init_success_does_not_reconnect(self):
+        xs = self.SuccessfulXshell()
+        transcript = self.Transcript()
+        from machines import xshell
+
+        xshell.initialize_control(xs, time.monotonic() + 1000, transcript)
+        self.assertEqual(xs.calls, 1)
+        self.assertEqual(xs.reconnects, 0)
+
+    def test_control_init_timeout_reconnects_and_retries(self):
+        xs = self.TimeoutOnceXshell()
+        transcript = self.Transcript()
+        from machines import xshell
+
+        xshell.initialize_control(xs, time.monotonic() + 1000, transcript)
+        self.assertEqual(xs.calls, 2)
+        self.assertEqual(xs.reconnects, 1)
+        self.assertEqual(transcript.commands[0][2], "(timeout)")
+
+
 class UploadProtocolTest(unittest.TestCase):
     def test_chunk_batch_uses_sequence_file_with_overwrite(self):
         from machines import xshell
