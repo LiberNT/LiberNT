@@ -848,7 +848,9 @@ DwmDxColorSpaceSupported(ULONG Format, ULONG ColorSpace)
  * it; CONSUMED then only acknowledges the frame. The compositor RELEASEs it
  * after a later GETFRAME reports a newer frame of that surface, and calls
  * GETFRAME only once its GPU reads of earlier frames are complete. Window
- * teardown releases it too. RELEASE sets the ReadyEvent. A newer retained
+ * teardown releases it too, but a delivered SCANOUT frame can be on the
+ * display: after a teardown only RELEASE, IDLE or the compositor's exit
+ * releases it. RELEASE sets the ReadyEvent. A newer retained
  * publication supersedes one no GETFRAME reported yet, releasing it at once.
  * IDLE says that the compositor finished reading a retained frame and reads it
  * again only if a later GETFRAME reports it: the next publication releases it
