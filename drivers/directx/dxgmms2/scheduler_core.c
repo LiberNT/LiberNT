@@ -142,8 +142,8 @@ Dxgmms2SchedCoreFindWaitingWork(
  *
  * Reserve a monotonically ordered fence slot. Unbound virtual submissions
  * receive their final slot when ready; patched and published fences are fixed.
- * A virtual submission with a fixed fence may get an earlier slot than the
- * one it asked for; OutFenceId is the one it keeps.
+ * A virtual submission with a fixed fence and paging work may get an earlier
+ * slot than the one they asked for; OutFenceId is the one they keep.
  */
 NTSTATUS
 Dxgmms2SchedCoreAdmit(
@@ -154,6 +154,7 @@ Dxgmms2SchedCoreAdmit(
 {
     PDXGMMS2_SCHED_ENGINE Engine;
     ULONG FenceId;
+    BOOLEAN Paging = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING) != 0;
 
     *OutFenceId = 0;
     if (!Core->AdmissionOpen)
@@ -218,7 +219,7 @@ Dxgmms2SchedCoreAdmit(
     Packet->Claimed = FALSE;
     Packet->ClaimToken = 0;
     Packet->FenceBound = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE) == 0;
-    Packet->Ready = Packet->FenceBound;
+    Packet->Ready = Packet->FenceBound && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
 
     InsertTailList(&Engine->RunQueue, &Packet->Entry);
     Engine->PendingPacketCount++;
@@ -226,7 +227,8 @@ Dxgmms2SchedCoreAdmit(
         Engine->ReservedPacketCount--;
     Engine->LastSubmittedFenceId = FenceId;
     Core->TotalPackets++;
-    if (Packet->FenceBound && Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)
+    /* The contexts that wait may need this very paging work before they become ready. */
+    if (Packet->FenceBound && (Paging || (Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)))
     {
         PLIST_ENTRY First = Dxgmms2SchedCoreFindWaitingWork(Engine, Packet);
 
@@ -313,7 +315,7 @@ Dxgmms2SchedCoreMarkReady(
         {
             PDXGMMS2_SCHED_PACKET Previous = CONTAINING_RECORD(Earlier, DXGMMS2_SCHED_PACKET, Entry);
 
-            if (!Previous->Dispatched && Previous->OwnerCookie == Packet->OwnerCookie)
+            if (!Previous->Dispatched && Packet->OwnerCookie != 0 && Previous->OwnerCookie == Packet->OwnerCookie)
                 return STATUS_DEVICE_BUSY;
         }
         Packet->Ready = TRUE;

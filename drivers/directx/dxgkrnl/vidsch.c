@@ -785,7 +785,7 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
 
             if (Packet == NULL)
                 continue;
-            if (Packet->UnboundFence || Packet->VirtualAddressing)
+            if (Packet->UnboundFence || Packet->VirtualAddressing || (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0)
                 Packet->SubmissionFenceId = Records[Index].SubmissionFenceId;
             if ((Records[Index].Flags & DXGMMS2_SCHEDULER_RETIRE_FENCE_RELEASED) != 0)
                 Packet->FenceIdentityReserved = FALSE;
@@ -4132,6 +4132,72 @@ VidSchSubmitCommandVirtual(
     return STATUS_SUCCESS;
 }
 
+/* Lets the driver put physical addresses, and the fence the packet has now, into its commands. The caller holds a
+ * miniport call. */
+static NTSTATUS
+VidSchpPatchDmaBuffer(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _In_reads_opt_(AllocationListCount) CONST DXGK_ALLOCATIONLIST *AllocationList,
+    _In_ ULONG AllocationListCount,
+    _In_reads_opt_(PatchLocationListCount) CONST D3DDDI_PATCHLOCATIONLIST *PatchLocationList,
+    _In_ ULONG PatchLocationListCount)
+{
+    DXGKARG_PATCH PatchArgs;
+    NTSTATUS Status;
+    DPT_SCOPE Trace;
+
+    PAGED_CODE();
+    ASSERT(Packet->SubmissionFenceId != 0);
+    ASSERT(!Packet->Kicked);
+    RtlZeroMemory(&PatchArgs, sizeof(PatchArgs));
+    if (Adapter->SchedulingCaps.MultiEngineAware)
+        PatchArgs.hContext = Packet->MiniportContextHandle;
+    else
+        PatchArgs.hDevice = Packet->MiniportDeviceHandle;
+    PatchArgs.DmaBufferSegmentId = DmaBuffer->SegmentId;
+    PatchArgs.DmaBufferPhysicalAddress = DmaBuffer->SegmentAddress;
+    PatchArgs.pDmaBuffer = DmaBuffer->VirtualAddress;
+    PatchArgs.DmaBufferSize = DmaBuffer->Capacity;
+    PatchArgs.DmaBufferSubmissionStartOffset = DmaBuffer->SubmissionStartOffset;
+    PatchArgs.DmaBufferSubmissionEndOffset = DmaBuffer->SubmissionEndOffset;
+    PatchArgs.pDmaBufferPrivateData = Packet->DriverPrivateData;
+    PatchArgs.DmaBufferPrivateDataSize = Packet->DriverPrivateDataSize;
+    PatchArgs.DmaBufferPrivateDataSubmissionStartOffset = 0;
+    PatchArgs.DmaBufferPrivateDataSubmissionEndOffset = Packet->DriverPrivateDataSubmissionEndOffset;
+    /* Patch completes before this call returns. The caller's captured
+     * lists remain valid here; only DMA/private data and residency pins
+     * must survive asynchronous scheduler dispatch and retirement. */
+    PatchArgs.pAllocationList = AllocationList;
+    PatchArgs.AllocationListSize = AllocationListCount;
+    PatchArgs.pPatchLocationList = PatchLocationList;
+    PatchArgs.PatchLocationListSize = PatchLocationListCount;
+    PatchArgs.PatchLocationListSubmissionStart = 0;
+    PatchArgs.PatchLocationListSubmissionLength = PatchLocationListCount;
+    PatchArgs.SubmissionFenceId = Packet->SubmissionFenceId;
+    PatchArgs.Flags.Value = Packet->SubmitFlags & 0x0fu;
+    PatchArgs.EngineOrdinal = Packet->EngineOrdinal;
+
+    Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_PATCH);
+    DxgkEnterSchedulerClass(Adapter);
+    Status = DXGK_CB_FULL(Adapter, DxgkDdiPatch)(Adapter->MiniportDeviceContext, &PatchArgs);
+    DxgkLeaveSchedulerClass(Adapter);
+    DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
+    return Status;
+}
+
+static VOID
+VidSchpEndPagingPreparation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN HeldCall,
+    _In_opt_ PMDL FlushMdl)
+{
+    DxgkReleaseDescribedDmaBuffer(FlushMdl);
+    if (HeldCall)
+        DxgkReleaseKmdCall(Adapter);
+}
+
 static NTSTATUS
 VidSchSubmitCommandTrackedMeasured(
     _In_  PDXGKRNL_ADAPTER Adapter,
@@ -4161,8 +4227,11 @@ VidSchSubmitCommandTrackedMeasured(
     PDXGKRNL_DEVICE PacketDevice;
     BOOLEAN OrderedPacket;
     BOOLEAN AssignFence;
+    BOOLEAN Paging;
+    BOOLEAN Patch;
+    BOOLEAN HeldCall;
+    PMDL FlushMdl = NULL;
     DXGKRNL_TRACK_DMA_ARGS LocalTrackArgs;
-    DXGKARG_PATCH PatchArgs;
     KIRQL OldIrql;
     ULONG FenceId;
     ULONG AdmittedFenceId;
@@ -4335,52 +4404,20 @@ VidSchSubmitCommandTrackedMeasured(
     Packet->FenceIdentityReserved = TRUE;
     Reservation->SubmissionFenceId = Packet->SubmissionFenceId;
 
-    if (!Packet->VirtualAddressing && DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL)
+    Paging = (SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 && Packet->Context == NULL;
+    Patch = !Packet->VirtualAddressing && DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL;
+    if (Patch && !DxgkAcquireKmdCall(Adapter))
     {
-        RtlZeroMemory(&PatchArgs, sizeof(PatchArgs));
-        if (Adapter->SchedulingCaps.MultiEngineAware)
-            PatchArgs.hContext = MiniportContextHandle;
-        else
-            PatchArgs.hDevice = MiniportDeviceHandle;
-        PatchArgs.DmaBufferSegmentId = DmaBuffer->SegmentId;
-        PatchArgs.DmaBufferPhysicalAddress = DmaBuffer->SegmentAddress;
-        PatchArgs.pDmaBuffer = DmaBuffer->VirtualAddress;
-        PatchArgs.DmaBufferSize = DmaBuffer->Capacity;
-        PatchArgs.DmaBufferSubmissionStartOffset = DmaBuffer->SubmissionStartOffset;
-        PatchArgs.DmaBufferSubmissionEndOffset = DmaBuffer->SubmissionEndOffset;
-        PatchArgs.pDmaBufferPrivateData = Packet->DriverPrivateData;
-        PatchArgs.DmaBufferPrivateDataSize = Packet->DriverPrivateDataSize;
-        PatchArgs.DmaBufferPrivateDataSubmissionStartOffset = 0;
-        PatchArgs.DmaBufferPrivateDataSubmissionEndOffset = Packet->DriverPrivateDataSubmissionEndOffset;
-        /* Patch completes before this call returns. The caller's captured
-         * lists remain valid here; only DMA/private data and residency pins
-         * must survive asynchronous scheduler dispatch and retirement. */
-        PatchArgs.pAllocationList = AllocationList;
-        PatchArgs.AllocationListSize = AllocationListCount;
-        PatchArgs.pPatchLocationList = PatchLocationList;
-        PatchArgs.PatchLocationListSize = PatchLocationListCount;
-        PatchArgs.PatchLocationListSubmissionStart = 0;
-        PatchArgs.PatchLocationListSubmissionLength = PatchLocationListCount;
-        PatchArgs.SubmissionFenceId = Packet->SubmissionFenceId;
-        PatchArgs.Flags.Value = SubmitFlags & 0x0fu;
-        PatchArgs.EngineOrdinal = EngineOrdinal;
-
-        if (!DxgkAcquireKmdCall(Adapter))
-        {
-            VidSchpReleaseSubmissionOrder(Adapter);
-            DxgkCancelTrackedDmaBuffer(Reservation);
-            VidSchpDereferencePacket(Packet);
-            VidSchpReleaseCall(Adapter);
-            return STATUS_DELETE_PENDING;
-        }
-
-        Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_PATCH);
-        DxgkEnterSchedulerClass(Adapter);
-        Status = DXGK_CB_FULL(Adapter, DxgkDdiPatch)(Adapter->MiniportDeviceContext, &PatchArgs);
-        DxgkLeaveSchedulerClass(Adapter);
-        DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
+        VidSchpReleaseSubmissionOrder(Adapter);
+        DxgkCancelTrackedDmaBuffer(Reservation);
+        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseCall(Adapter);
+        return STATUS_DELETE_PENDING;
+    }
+    if (Patch && !Paging)
+    {
+        Status = VidSchpPatchDmaBuffer(Adapter, Packet, DmaBuffer, AllocationList, AllocationListCount, PatchLocationList, PatchLocationListCount);
         DxgkReleaseKmdCall(Adapter);
-
         if (!NT_SUCCESS(Status))
         {
             VidSchpReleaseSubmissionOrder(Adapter);
@@ -4390,16 +4427,18 @@ VidSchSubmitCommandTrackedMeasured(
             return Status;
         }
     }
+    HeldCall = Patch && Paging;
 
     /* Render, BuildPagingBuffer, and Patch write a cached CPU mapping while
      * the adapter consumes the physical DMA buffer directly.  Publish the
      * final byte range itself instead of relying on an unrelated allocation
      * cache clean to evict these writes as a side effect. */
     Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_DMA_CLEAN);
-    Status = DxgkFlushDmaBufferForSubmission(DmaBuffer);
+    Status = Paging ? DxgkDescribeDmaBufferForFlush(DmaBuffer, &FlushMdl) : DxgkFlushDmaBufferForSubmission(DmaBuffer);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
     if (!NT_SUCCESS(Status))
     {
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4414,6 +4453,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerRunning)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4425,6 +4465,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (Sched == NULL)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4435,6 +4476,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (!NT_SUCCESS(Status))
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4448,14 +4490,15 @@ VidSchSubmitCommandTrackedMeasured(
     {
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
-    /* The scheduler may give ordered virtual work an earlier fence than the one it asks for. */
-    AssignFence = Packet->VirtualAddressing && Packet->Context != NULL;
+    /* The scheduler may give paging and ordered virtual work an earlier fence than the one it asks for. */
+    AssignFence = Paging || (Packet->VirtualAddressing && Packet->Context != NULL);
     if (AssignFence)
     {
         InterlockedIncrement(&Packet->ReferenceCount);
@@ -4507,12 +4550,13 @@ VidSchSubmitCommandTrackedMeasured(
     if (OrderedPacket && DxgkReferenceContext((PDXGKRNL_CONTEXT)Packet->Context))
         KickContext = (PDXGKRNL_CONTEXT)Packet->Context;
     Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_SCHED_ADMIT);
-    Status = VidSchpAdmitPacket(Adapter, Packet, DXGMMS2_SCHEDULER_ADMIT_CONSUME_RESERVATION, &AdmittedFenceId);
+    Status = VidSchpAdmitPacket(Adapter, Packet, DXGMMS2_SCHEDULER_ADMIT_CONSUME_RESERVATION | (Paging ? DXGMMS2_SCHEDULER_ADMIT_PAGING | DXGMMS2_SCHEDULER_ADMIT_HOLD : 0), &AdmittedFenceId);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
     if (!NT_SUCCESS(Status))
     {
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkReturnAdoptedTrackedDmaBufferDeviceWork(Reservation);
         if (OrderedPacket)
@@ -4538,6 +4582,23 @@ VidSchSubmitCommandTrackedMeasured(
         WriteRelease(&Packet->FencePending, 0);
     }
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
+    if (Paging)
+    {
+        /* The commands may carry the fence, so the driver writes them once the place in the queue is known. */
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        ASSERT(FenceId != 0);
+        if (Patch)
+        {
+            Status = VidSchpPatchDmaBuffer(Adapter, Packet, DmaBuffer, AllocationList, AllocationListCount, PatchLocationList, PatchLocationListCount);
+            if (!NT_SUCCESS(Status))
+                KeBugCheckEx(0x119, 0x3, (ULONG_PTR)Status, (ULONG_PTR)Packet, (ULONG_PTR)Engine);
+        }
+        DxgkFlushDescribedDmaBuffer(FlushMdl);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, NULL);
+        /* Work that an adapter teardown has taken out of the queue is not found any more. */
+        Status = Sched->MarkPacketReady(Sched->SchedulerHandle, Engine->SchedulerOrdinal, (ULONGLONG)(ULONG_PTR)Packet);
+        ASSERT(NT_SUCCESS(Status) || Status == STATUS_NOT_FOUND);
+    }
     VidSchpReleaseSubmissionOrder(Adapter);
     if (AssignFence)
         VidSchpDereferencePacket(Packet);

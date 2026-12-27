@@ -3987,13 +3987,15 @@ DxgkpDrainDmaBufferCache(
 
 NTSTATUS
 NTAPI
-DxgkFlushDmaBufferForSubmission(
-    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer)
+DxgkDescribeDmaBufferForFlush(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _Outptr_result_maybenull_ PMDL *OutMdl)
 {
     PVOID StartAddress;
     ULONG Length;
     PMDL Mdl;
 
+    *OutMdl = NULL;
     if (DmaBuffer == NULL || DmaBuffer->VirtualAddress == NULL ||
         (DmaBuffer->BackingKind != DxgkDmaBackingContiguousMemory &&
          DmaBuffer->BackingKind != DxgkDmaBackingVidMm) ||
@@ -4017,10 +4019,42 @@ DxgkFlushDmaBufferForSubmission(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     MmBuildMdlForNonPagedPool(Mdl);
+    *OutMdl = Mdl;
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+DxgkFlushDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl)
+{
+    if (Mdl == NULL)
+        return;
     KeFlushIoBuffers(Mdl, FALSE, TRUE);
     IoFreeMdl(Mdl);
     KeMemoryBarrier();
-    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+DxgkReleaseDescribedDmaBuffer(
+    _In_opt_ PMDL Mdl)
+{
+    if (Mdl != NULL)
+        IoFreeMdl(Mdl);
+}
+
+NTSTATUS
+NTAPI
+DxgkFlushDmaBufferForSubmission(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer)
+{
+    PMDL Mdl;
+    NTSTATUS Status = DxgkDescribeDmaBufferForFlush(DmaBuffer, &Mdl);
+
+    if (NT_SUCCESS(Status))
+        DxgkFlushDescribedDmaBuffer(Mdl);
+    return Status;
 }
 
 static VOID DxgkpAssertSubmitDmaReservationInvariantLocked(_In_ PDXGKRNL_ADAPTER Adapter)
