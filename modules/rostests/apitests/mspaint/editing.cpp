@@ -49,8 +49,8 @@ Print(const Document *Doc)
     for (int i = 0; i < Doc->LayerCount(); i++)
     {
         const Layer &Item = Doc->LayerAt(i);
-        int Facts[8] = { Item.Visible, Item.Clipped, Item.Locked, Item.CoverOff, Item.Opacity, (int)Item.Mode,
-                         (int)Item.Adjust.Kind, Item.Cover != NULL };
+        int Facts[10] = { Item.Visible, Item.Clipped, Item.Locked, Item.CoverOff, Item.Opacity, (int)Item.Mode,
+                         (int)Item.Adjust.Kind, Item.Cover != NULL, Item.Group, Item.Depth };
         Result = Sum(Result, Facts, sizeof(Facts));
         Result = Sum(Result, Item.Adjust.Values, sizeof(Item.Adjust.Values));
         Result = Sum(Result, Item.Name, wcslen(Item.Name) * sizeof(wchar_t));
@@ -316,6 +316,233 @@ TestSelections()
     delete Doc;
 }
 
+static const char *
+Tree(const Document *Doc)
+{
+    static char Text[3 * MaxLayers + 1];
+    int At = 0;
+
+    for (int i = Doc->LayerCount() - 1; i >= 0; i--)
+    {
+        Text[At++] = (char)Doc->LayerAt(i).Name[0];
+        Text[At++] = (char)('0' + Doc->LayerAt(i).Depth);
+    }
+    Text[At] = 0;
+    return Text;
+}
+
+static bool
+Sound(const Document *Doc)
+{
+    int Most = 0;
+
+    for (int i = Doc->LayerCount() - 1; i >= 0; i--)
+    {
+        const Layer &Item = Doc->LayerAt(i);
+        if (Item.Depth > Most || (Item.Group && Item.Depth == MaxDepth) || (Item.Group && Item.Clipped))
+            return false;
+        Most = Item.Depth + Item.Group;
+    }
+    return Doc->ActiveIndex() >= 0 && Doc->ActiveIndex() < Doc->LayerCount();
+}
+
+static Document *
+Stack(const wchar_t *Names)
+{
+    Document *Doc = Document::Create(8, 8, L"a", true);
+    wchar_t Name[2] = { 0, 0 };
+
+    for (int i = 0; Names[i]; i++)
+    {
+        Name[0] = Names[i];
+        Doc->AddLayer(Name, NULL);
+        Doc->Fill(MakePixel(160, (unsigned)(i * 50) % 160, (unsigned)(90 + i * 30) % 160, 40),
+                  NULL);
+        Doc->SetLayerBlend(i + 1, i & 1 ? Blend::Multiply : Blend::Difference);
+    }
+    return Doc;
+}
+
+static void
+TestGroupTree()
+{
+    Document *Doc = Stack(L"bcd");
+    Pixel Before = Flat(Doc, 3, 3), Below;
+
+    ok_str(Tree(Doc), "d0c0b0a0");
+    Doc->Activate(2);
+    ok(Doc->GroupLayer(L"G"), "No group\n");
+    ok_str(Tree(Doc), "d0G0c1b0a0");
+    ok_int(Doc->ActiveIndex(), 3);
+    ok_int(Doc->FirstOf(3), 2);
+    ok_int(Doc->ParentOf(2), 3);
+    ok_int(Doc->ParentOf(3), -1);
+    ok_int((int)Doc->LayerAt(3).Mode, (int)Blend::Through);
+    ok_hex(Flat(Doc, 3, 3), Before);
+    ok(!Doc->CanEdit(), "A group can be painted on\n");
+    ok(!Doc->ClipLayer(3, true), "A group is clipped\n");
+    ok(!Doc->SetLayerBlend(4, Blend::Through), "A layer lets the group mode in\n");
+    ok(Doc->PlaceLayer(1, 3, 1), "The layer does not go into the group\n");
+    ok_str(Tree(Doc), "d0G0b1c1a0");
+    ok_int(Doc->ActiveIndex(), 2);
+    ok(Doc->ShiftLayer(true), "The layer does not leave the group\n");
+    ok_str(Tree(Doc), "d0b0G0c1a0");
+    ok(Doc->ShiftLayer(false), "The layer does not come back\n");
+    ok_str(Tree(Doc), "d0G0b1c1a0");
+    ok(Doc->ShiftLayer(false), "The layer does not go down\n");
+    ok_str(Tree(Doc), "d0G0c1b1a0");
+    ok_hex(Flat(Doc, 3, 3), Before);
+    ok(Doc->ShiftLayer(false), "The layer does not leave below\n");
+    ok_str(Tree(Doc), "d0G0c1b0a0");
+    ok(Doc->ShiftLayer(true), "The layer does not enter from below\n");
+    ok_str(Tree(Doc), "d0G0c1b1a0");
+    ok(Doc->GroupLayer(L"H"), "No inner group\n");
+    ok_str(Tree(Doc), "d0G0c1H1b2a0");
+    ok_hex(Flat(Doc, 3, 3), Before);
+    Doc->Activate(4);
+    ok(!Doc->PlaceLayer(4, 2, 2), "A group goes into itself\n");
+    Doc->CloseGroup(4, true);
+    Doc->Activate(0);
+    ok(Doc->ShiftLayer(true), "The layer does not pass the closed group\n");
+    ok_str(Tree(Doc), "d0a0G0c1H1b2");
+    Doc->Undo();
+    Doc->Activate(3);
+    Doc->CloseGroup(4, true);
+    ok_int(Doc->ActiveIndex(), 4);
+    ok(Doc->DuplicateLayer(L"I"), "The group is not copied\n");
+    ok_str(Tree(Doc), "d0I0c1H1b2G0c1H1b2a0");
+    ok_int(Doc->ActiveIndex(), 8);
+    ok(Doc->LayerAt(5).Pixels != Doc->LayerAt(1).Pixels, "The copy shares its pixels\n");
+    ok(Doc->DeleteLayer(), "The group is not deleted\n");
+    ok_str(Tree(Doc), "d0G0c1H1b2a0");
+    ok(Doc->Ungroup(), "The group stays\n");
+    ok_str(Tree(Doc), "d0c0H0b1a0");
+    ok_hex(Flat(Doc, 3, 3), Before);
+    Doc->Activate(1);
+    ok(Doc->Ungroup(), "The group around the layer stays\n");
+    ok_str(Tree(Doc), "d0c0b0a0");
+    ok(!Doc->Ungroup(), "There is one more group\n");
+
+    Doc->Activate(2);
+    Doc->GroupLayer(L"G");
+    Doc->PlaceLayer(1, 2, 1);
+    Doc->Activate(3);
+    ok(Doc->SetLayerBlend(3, Blend::Normal), "The group keeps its mode\n");
+    Below = Flat(Doc, 3, 3);
+    ok(Below != Before, "The group does not hold its layers together\n");
+    ok(Doc->CanMergeDown() && Doc->MergeDown(), "The group is not merged\n");
+    ok_str(Tree(Doc), "d0G0a0");
+    ok(Doc->CanEdit(), "The merged group is no layer\n");
+    ok_hex(Flat(Doc, 3, 3), Below);
+    Doc->Undo();
+    ok(Doc->ShowLayer(3, false) && !Doc->Shown(1) && Doc->Shown(0), "The layers of a hidden group show\n");
+    ok(Doc->ShowOnly(1) && Doc->Shown(1) && !Doc->LayerAt(2).Visible && !Doc->LayerAt(0).Visible,
+       "The layer is not alone\n");
+    ok(Doc->ShowOnly(3) && Doc->LayerAt(1).Visible && !Doc->LayerAt(2).Visible && !Doc->LayerAt(4).Visible,
+       "The group changes inside\n");
+    delete Doc;
+
+    Doc = Document::Create(8, 8, L"a", true);
+    for (int i = 0; i < MaxDepth; i++)
+        ok(Doc->GroupLayer(L"G") == true, "Group %d fails\n", i), Doc->Activate(0);
+    ok(!Doc->CanGroup() && !Doc->GroupLayer(L"G"), "The groups go too deep\n");
+    ok_hex(Flat(Doc, 3, 3), 0xFFFFFFFF);
+    ok(Sound(Doc), "The groups are broken\n");
+    Doc->Activate(MaxDepth);
+    ok(!Doc->CanDelete() && !Doc->DeleteLayer(), "The last group is deleted\n");
+    delete Doc;
+}
+
+static void
+TestGroupLook()
+{
+    Document *Doc = Document::Create(8, 8, L"a", false);
+    Mask *Half;
+
+    Doc->Fill(0xFF204060, NULL);
+    Doc->AddLayer(L"b", NULL);
+    Half = Block(Doc, MakeBox(0, 0, 4, 8));
+    Doc->Fill(0xFFC08040, Half);
+    Doc->GroupLayer(L"G");
+    Doc->Activate(1);
+    Doc->AddAdjustment(L"i", Setup(Effect::Invert));
+    ok_str(Tree(Doc), "G0i1b1a0");
+    ok_hex(Flat(Doc, 1, 1), 0xFF3F7FBF);
+    ok_hex(Flat(Doc, 6, 1), 0xFFDFBF9F);
+    Doc->Activate(3);
+    Doc->SetLayerOpacity(3, 128);
+    ok_hex(Flat(Doc, 1, 1), Mix(0xFF204060, 0xFF3F7FBF, 128));
+    ok_hex(Flat(Doc, 6, 1), Mix(0xFF204060, 0xFFDFBF9F, 128));
+    Doc->SetLayerOpacity(3, 255);
+    Doc->Select(Block(Doc, MakeBox(0, 0, 8, 4)), Combine::Replace);
+    ok(Doc->AddCover(false), "The group takes no mask\n");
+    Doc->Deselect();
+    ok_hex(Flat(Doc, 6, 1), 0xFFDFBF9F);
+    ok_hex(Flat(Doc, 6, 6), 0xFF204060);
+    ok_hex(Flat(Doc, 1, 6), 0xFF204060);
+    ok(Doc->CanEdit() && Doc->OnCover(), "The mask of the group is not painted\n");
+    Doc->SetLayerBlend(3, Blend::Normal);
+    ok_hex(Flat(Doc, 1, 1), 0xFF3F7FBF);
+    ok_hex(Flat(Doc, 6, 1), 0xFF204060);
+    Doc->SetLayerBlend(3, Blend::Multiply);
+    ok_hex(Flat(Doc, 1, 1), BlendPixel(0xFF3F7FBF, 0xFF204060, Blend::Multiply, 255));
+    Doc->ShowLayer(3, false);
+    ok_hex(Flat(Doc, 1, 1), 0xFF204060);
+    ok_hex(Flat(Doc, 6, 1), 0xFF204060);
+    ok(Doc->Resize(16, 16, Sampling::Hard) && Doc->LayerAt(3).Group && Doc->LayerAt(3).Cover->Width == 16,
+       "The group is lost\n");
+    Drop(Half);
+    delete Doc;
+}
+
+static void
+TestGroupsAtRandom()
+{
+    Document *Doc = Stack(L"bcdef"), *Read;
+    uint32_t Seed = 7, Last;
+
+    for (int Turn = 0; Turn < 600; Turn++)
+    {
+        List<uint8_t> Own, Photoshop;
+        int Count = Doc->LayerCount(), Kind, Position = Doc->Position();
+        bool Bad = false;
+        Seed = Hash(Seed + 1);
+        Kind = (int)(Seed >> 8) % 9;
+        Doc->Activate((int)(Seed >> 16) % Count);
+        Last = Print(Doc);
+        switch (Kind)
+        {
+            case 0: Doc->GroupLayer(L"G"); break;
+            case 1: Doc->PlaceLayer(Doc->ActiveIndex(), (int)(Seed >> 4) % (Count + 1), (int)(Seed >> 20) % 4); break;
+            case 2: Doc->ShiftLayer(true); break;
+            case 3: Doc->ShiftLayer(false); break;
+            case 4: Count > 5 ? Doc->DeleteLayer() : Doc->AddLayer(L"n", NULL); break;
+            case 5: Count < 14 ? Doc->DuplicateLayer(L"k") : Doc->Ungroup(); break;
+            case 6: Doc->ClipLayer(Doc->ActiveIndex(), !Doc->ActiveLayer().Clipped); break;
+            case 7: Doc->SetLayerBlend(Doc->ActiveIndex(), Seed & 1 ? Blend::Normal : Blend::Screen); break;
+            case 8: Doc->SetLayerOpacity(Doc->ActiveIndex(), (uint8_t)(Seed >> 12)); break;
+        }
+        ok(Sound(Doc), "Turn %d, change %d breaks the groups: %s\n", Turn, Kind, Tree(Doc));
+        if (Doc->Position() != Position)
+        {
+            uint32_t Now = Print(Doc);
+            Bad = !Doc->Undo() || Print(Doc) != Last || !Doc->Redo() || Print(Doc) != Now;
+            ok(!Bad, "Turn %d, change %d is not undone\n", Turn, Kind);
+        }
+        if (Turn % 10)
+            continue;
+        Last = Print(Doc);
+        ok(SaveLayers(Doc, &Own) && SavePsd(Doc, &Photoshop), "Turn %d: no files\n", Turn);
+        Read = LoadLayers(Own.Data(), (size_t)Own.Count());
+        ok(Read && Print(Read) == Last, "Turn %d: the file changes the picture\n", Turn);
+        delete Read;
+        Read = LoadPsd(Photoshop.Data(), (size_t)Photoshop.Count(), L"a");
+        ok(Read && Print(Read) == Last, "Turn %d: the Photoshop file changes the picture\n", Turn);
+        delete Read;
+    }
+    delete Doc;
+}
+
 static void
 TestQuickMask()
 {
@@ -499,7 +726,9 @@ TestSetsInFiles()
     while (At + 6 + MaxValues * 4 < Bytes.Count() && memcmp(Bytes.Data() + At, Mark, sizeof(Mark)))
         At++;
     ok(!memcmp(Bytes.Data() + At, Mark, sizeof(Mark)), "The values are not in the file\n");
-    Older.Append(Bytes.Data(), At + 4);
+    Older.Append(Bytes.Data(), 54);
+    Older.Append(Bytes.Data() + 55, At - 56);
+    Older.Append(Bytes.Data() + At, 4);
     Older.Append(Bytes.Data() + At + 6, OldValues * 4);
     Older.Append(Bytes.Data() + At + 6 + MaxValues * 4, Bytes.Count() - At - 6 - MaxValues * 4);
     Older.Data()[8] = 2;
@@ -803,6 +1032,12 @@ Change(Document *Doc, int Which)
             return Done;
         }
         case 38: return Doc->UseQuickMask(true);
+        case 40: return Doc->GroupLayer(L"Group");
+        case 41: return Doc->Ungroup();
+        case 42: return Doc->MergeDown();
+        case 43: return Doc->DuplicateLayer(L"Copy");
+        case 44: return Doc->PlaceLayer(3, 0, 0);
+        case 45: return Doc->DeleteLayer();
         case 39:
         {
             Mask *Shape = Block(Doc, MakeBox(0, 0, 40, 20));
@@ -830,7 +1065,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 80; Turn++)
+    for (int Turn = 0; Turn < 92; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;
@@ -840,6 +1075,8 @@ TestLowMemory()
         {
             Document *Doc = Sample();
             Doc->Activate(1);
+            if (Which > 40)
+                Doc->GroupLayer(L"Group");
             uint32_t Before = Print(Doc);
             Refusals = 0;
             AllocationsLeft = Limit;
@@ -915,6 +1152,9 @@ START_TEST(editing)
     TestShapes();
     TestSelections();
     TestQuickMask();
+    TestGroupTree();
+    TestGroupLook();
+    TestGroupsAtRandom();
     TestHistorySize();
     TestStyles();
     TestSetsInFiles();

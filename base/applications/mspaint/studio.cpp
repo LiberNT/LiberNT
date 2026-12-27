@@ -64,6 +64,8 @@ int ToolName(Tool tool)
 
 int BlendName(Blend mode)
 {
+    if (mode == Blend::Through)
+        return IDS_BLEND_THROUGH;
     return mode <= Blend::Add ? IDS_BLEND_NORMAL + (int)mode : IDS_BLEND_LINEAR_BURN + (int)mode - (int)Blend::LinearBurn;
 }
 
@@ -157,7 +159,7 @@ Studio::Studio(Device *device) :
     m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_ShowSteps(false),
     m_StepSeen(-1), m_GuideAxis(0), m_GuideStart(0), m_Pattern(NULL), m_Tip(NULL), m_Focus(-1), m_Notice(0),
     m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
-    m_StartY(0), m_Handle(0), m_DropRow(-1), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
+    m_StartY(0), m_Handle(0), m_DropRow(-1), m_DropAt(0), m_DropDepth(0), m_RowCount(0), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
     m_CloneAligned(false), m_CloneX(0), m_CloneY(0), m_PlaceX(-1), m_PlaceY(-1), m_Transforming(false),
     m_EffectOpen(false), m_EffectLayer(false), m_Effect(Effect::None), m_TryMask(NULL), m_Seed(0), m_Typing(false), m_CaretOn(false), m_TypedCount(0), m_CaretAt(0)
@@ -268,7 +270,14 @@ void Studio::Changed(const Box &area)
 void Studio::Refresh()
 {
     if (Doc())
+    {
         RebuildLevels();
+        for (int i = Doc()->ParentOf(Doc()->ActiveIndex()); i >= 0; i = Doc()->ParentOf(i))
+        {
+            if (Doc()->LayerAt(i).Closed)
+                Doc()->CloseGroup(i, true);
+        }
+    }
     Layout();
     if (Doc() && m_Tabs[m_Current]->Look.Fit)
         FitView();
@@ -469,7 +478,7 @@ Cursor Studio::CursorAt(float x, float y) const
         return control.Index == (int)Option::Name || control.Index == (int)Option::Info ? Cursor::Arrow : Cursor::Hand;
     if (control.Id == Part::Code || control.Id == Part::View || control.Id == Part::LayerInfo)
         return Cursor::Hand;
-    if (control.Id == Part::LayerMask)
+    if (control.Id == Part::LayerMask || control.Id == Part::LayerFold)
         return Cursor::Hand;
     if (control.Id != Part::Canvas || !Doc())
         return Cursor::Arrow;
@@ -508,6 +517,7 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
         case Part::AddLayer: id = IDS_ADD_LAYER; break;
         case Part::DeleteLayer: id = IDS_DELETE_LAYER; break;
         case Part::LayerEye: id = IDS_SHOW_LAYER; break;
+        case Part::LayerFold: id = IDS_FOLD_GROUP; break;
         case Part::Tab:
             CopyText(out, m_Tabs[control.Index]->Path, size);
             return out[0] != 0;
@@ -517,10 +527,34 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
     return true;
 }
 
-int Studio::RowAt(float y) const
+int Studio::RowTop(int index) const
 {
-    int count = Doc()->LayerCount();
-    return Clamp((int)floorf((y - m_RowsBox.Top + m_RowScroll) / S(RowPitch) + 0.5f), 0, count);
+    int row = 0;
+
+    while (row < m_RowCount && m_RowList[row] != index)
+        row++;
+    return m_RowsBox.Top + row * S(RowPitch) - m_RowScroll;
+}
+
+void Studio::DropAt(float y)
+{
+    float place = (y - m_RowsBox.Top + m_RowScroll) / S(RowPitch);
+    int above, below;
+
+    m_DropRow = Clamp((int)floorf(place + 0.5f), 0, m_RowCount);
+    above = m_DropRow ? m_RowList[m_DropRow - 1] : -1;
+    below = m_DropRow < m_RowCount ? m_RowList[m_DropRow] : -1;
+    if (above < 0)
+    {
+        m_DropAt = Doc()->LayerCount();
+        m_DropDepth = 0;
+        return;
+    }
+    const Layer &over = Doc()->LayerAt(above);
+    m_DropAt = over.Closed ? Doc()->FirstOf(above) : above;
+    m_DropDepth = over.Depth + (over.Group && !over.Closed);
+    if (place > m_DropRow && !(over.Group && !over.Closed))
+        m_DropDepth = below < 0 ? 0 : Doc()->LayerAt(below).Depth;
 }
 
 void Studio::DragWheel(float x, float y)
@@ -619,6 +653,11 @@ void Studio::Activate(const Control &control, int modifiers)
             Refresh();
             break;
         case Part::LayerInfo: m_Device->Menu(IDM_BLEND, control.Area); break;
+        case Part::LayerFold:
+            FinishPending();
+            Doc()->CloseGroup(control.Index, !Doc()->LayerAt(control.Index).Closed);
+            Refresh();
+            break;
         case Part::Option:
             switch ((Option)control.Index)
             {
@@ -693,7 +732,7 @@ void Studio::PointerDown(float x, float y, int button, int modifiers, float pres
             return;
         }
         if (control.Id == Part::LayerRow || control.Id == Part::LayerInfo || control.Id == Part::LayerEye ||
-            control.Id == Part::LayerMask)
+            control.Id == Part::LayerMask || control.Id == Part::LayerFold)
         {
             Control row = { Part::LayerRow, control.Index, control.Area };
             Activate(row, 0);
@@ -778,13 +817,13 @@ void Studio::PointerMove(float x, float y, int modifiers, float pressure)
             if (m_Press.Id == Part::LayerRow && fabsf(y - m_StartY) > S(6) && Doc()->LayerCount() > 1)
             {
                 m_Drag = Drag::Row;
-                m_DropRow = RowAt(y);
+                DropAt(y);
                 m_Device->Invalidate(m_RowsBox);
             }
             break;
 
         case Drag::Row:
-            m_DropRow = RowAt(y);
+            DropAt(y);
             m_Device->Invalidate(m_RowsBox);
             break;
 
@@ -839,11 +878,11 @@ void Studio::PointerUp(float x, float y, int modifiers)
 
         case Drag::Row:
         {
-            int count = Doc()->LayerCount(), from = press.Index, slot = count - m_DropRow;
+            int from = press.Index;
             m_Drag = Drag::None;
             m_DropRow = -1;
             Name(IDS_STEP_ORDER);
-            Doc()->MoveLayer(from, slot > from ? slot - 1 : slot);
+            Doc()->PlaceLayer(from, m_DropAt, m_DropDepth);
             Refresh();
             break;
         }
@@ -889,14 +928,14 @@ void Studio::DoubleClick(float x, float y)
 
     if (control.Id == Part::LayerRow)
     {
-        int top = m_RowsBox.Top + (Doc()->LayerCount() - 1 - control.Index) * S(RowPitch) - m_RowScroll;
+        int top = RowTop(control.Index), indent = Indent(control.Index);
         PointerCancel();
-        if (x < m_RowsBox.Left + S(93) && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
+        if (x < m_RowsBox.Left + indent + S(93) && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
         {
             m_Device->Run(CMD_ADJUST_EDIT);
             return;
         }
-        m_Device->EditLayerName(control.Index, MakeBox(m_RowsBox.Left + S(95), top + S(2), m_RowsBox.Right - S(1),
+        m_Device->EditLayerName(control.Index, MakeBox(m_RowsBox.Left + indent + S(95), top + S(2), m_RowsBox.Right - S(1),
                                                        top + S(26)));
     }
     else if (control.Id == Part::Canvas && m_Transforming)
@@ -1308,7 +1347,10 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
     else if (id >= CMD_SHAPE_MODE_FIRST && id < CMD_SHAPE_MODE_FIRST + (int)ShapeMode::Count)
         *checked = m_Settings.CurrentShapeMode == id - CMD_SHAPE_MODE_FIRST;
     else if (id >= CMD_BLEND_FIRST && id < CMD_BLEND_FIRST + (int)Blend::Count)
+    {
+        *enabled = doc && (doc->ActiveLayer().Group || id != CMD_BLEND_FIRST + (int)Blend::Through);
         *checked = doc && (int)doc->ActiveLayer().Mode == id - CMD_BLEND_FIRST;
+    }
     else if (id >= CMD_OPACITY_FIRST && id < CMD_OPACITY_FIRST + 10)
         *checked = m_Settings.Opacity[Slot()] == (id - CMD_OPACITY_FIRST + 1) * 10;
     else if (id >= CMD_LAYER_OPACITY_FIRST && id < CMD_LAYER_OPACITY_FIRST + 10)
@@ -1331,7 +1373,7 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         EffectClass type = ClassOf(kind);
         *enabled = doc && !m_EffectOpen &&
                    (type != EffectClass::Select || kind == Effect::ColorRange || doc->Selection()) &&
-                   (type != EffectClass::Layer || (doc->ActiveLayer().Adjust.Kind == Effect::None &&
+                   (type != EffectClass::Layer || (IsPlain(doc->ActiveLayer()) &&
                                                    doc->LayerCount() < MaxLayers));
     }
     else if (id > CMD_ADJUST_FIRST && id < CMD_ADJUST_FIRST + (int)Effect::Count)
@@ -1355,11 +1397,15 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         case CMD_SELECT_NONE: *enabled = doc && doc->Selection(); break;
         case CMD_LAYER_NEW:
         case CMD_LAYER_COPY: *enabled = doc && doc->LayerCount() < MaxLayers; break;
-        case CMD_LAYER_DELETE:
+        case CMD_LAYER_DELETE: *enabled = doc && doc->CanDelete(); break;
+        case CMD_LAYER_GROUP: *enabled = doc && doc->CanGroup(); break;
+        case CMD_LAYER_UNGROUP:
+            *enabled = doc && (doc->ActiveLayer().Group ? doc->CanMergeDown() : doc->ActiveLayer().Depth != 0);
+            break;
         case CMD_LAYER_FLATTEN: *enabled = doc && doc->LayerCount() > 1; break;
         case CMD_LAYER_MERGE: *enabled = doc && doc->CanMergeDown(); break;
-        case CMD_LAYER_DOWN: *enabled = doc && doc->ActiveIndex() > 0; break;
-        case CMD_LAYER_UP: *enabled = doc && doc->ActiveIndex() < doc->LayerCount() - 1; break;
+        case CMD_LAYER_DOWN: *enabled = doc && doc->CanShiftLayer(false); break;
+        case CMD_LAYER_UP: *enabled = doc && doc->CanShiftLayer(true); break;
         case CMD_DEFAULT_COLORS: *enabled = true; break;
         case CMD_GRADIENT_FADE:
             *enabled = true;
@@ -1393,11 +1439,11 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         case CMD_REPEAT_FILTER: *enabled = doc && m_LastFilter.Kind != Effect::None; break;
         case CMD_LAYER_CUT:
             *enabled = doc && doc->Selection() && doc->LayerCount() < MaxLayers &&
-                       doc->ActiveLayer().Adjust.Kind == Effect::None;
+                       IsPlain(doc->ActiveLayer());
             break;
         case CMD_LAYER_STAMP: *enabled = doc && doc->LayerCount() < MaxLayers; break;
         case CMD_LAYER_CLIP:
-            *enabled = doc && doc->ActiveIndex() > 0;
+            *enabled = doc && doc->ActiveIndex() > 0 && !doc->ActiveLayer().Group;
             *checked = doc && doc->ActiveLayer().Clipped;
             break;
         case CMD_LAYER_LOCK: *checked = doc && doc->ActiveLayer().Locked; break;
@@ -1413,7 +1459,7 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
             *checked = doc && doc->ActiveLayer().CoverOff;
             break;
         case CMD_MASK_APPLY:
-            *enabled = doc && doc->ActiveLayer().Cover && doc->ActiveLayer().Adjust.Kind == Effect::None;
+            *enabled = doc && doc->ActiveLayer().Cover && IsPlain(doc->ActiveLayer());
             break;
         case CMD_MASK_DELETE:
         case CMD_MASK_INVERT:
@@ -1650,7 +1696,7 @@ bool Studio::Command(int id)
         case CMD_LAYER_COPY:
             Load(IDS_COPY_NAME, format, 64);
             Format(name, MaxName, format, doc->ActiveLayer().Name, 0, 0);
-            done = doc->Selection() && doc->ActiveLayer().Adjust.Kind == Effect::None ?
+            done = doc->Selection() && IsPlain(doc->ActiveLayer()) ?
                    doc->LayerFromSelection(name, false) : doc->DuplicateLayer(name);
             break;
         case CMD_LAYER_CUT:
@@ -1664,6 +1710,11 @@ bool Studio::Command(int id)
             done = flat && doc->AddLayer(name, flat);
             break;
         }
+        case CMD_LAYER_GROUP:
+            Load(IDS_GROUP_NAME, name, MaxName);
+            done = doc->GroupLayer(name);
+            break;
+        case CMD_LAYER_UNGROUP: done = doc->Ungroup(); break;
         case CMD_LAYER_CLIP: done = doc->ClipLayer(doc->ActiveIndex(), !doc->ActiveLayer().Clipped); break;
         case CMD_LAYER_LOCK: done = doc->LockLayer(doc->ActiveIndex(), !doc->ActiveLayer().Locked); break;
         case CMD_MASK_SHOW: done = doc->AddCover(false); break;
@@ -1686,8 +1737,8 @@ bool Studio::Command(int id)
             Load(IDS_BACKGROUND_LAYER, name, MaxName);
             done = doc->Flatten(name);
             break;
-        case CMD_LAYER_UP: done = doc->MoveLayer(doc->ActiveIndex(), doc->ActiveIndex() + 1); break;
-        case CMD_LAYER_DOWN: done = doc->MoveLayer(doc->ActiveIndex(), doc->ActiveIndex() - 1); break;
+        case CMD_LAYER_UP: done = doc->ShiftLayer(true); break;
+        case CMD_LAYER_DOWN: done = doc->ShiftLayer(false); break;
         case CMD_LAYER_FLIP_H: done = doc->FlipLayer(true); break;
         case CMD_LAYER_FLIP_V: done = doc->FlipLayer(false); break;
         case CMD_LAYER_RENAME:

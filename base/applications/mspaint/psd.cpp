@@ -15,7 +15,7 @@ namespace Paint
 
 static const char BlendKeys[][5] = { "norm", "mul ", "scrn", "over", "sLit", "hLit", "dark", "lite", "div ",
                                      "idiv", "diff", "lddg", "lbrn", "vLit", "lLit", "pLit", "hMix", "dkCl",
-                                     "lgCl", "smud", "fsub", "fdiv", "hue ", "sat ", "colr", "lum " };
+                                     "lgCl", "smud", "fsub", "fdiv", "hue ", "sat ", "colr", "lum ", "pass" };
 
 static_assert(sizeof(BlendKeys) / sizeof(BlendKeys[0]) == (size_t)Blend::Count, "Every blend mode needs a key");
 
@@ -596,6 +596,18 @@ static bool IsTone(const char *key)
     return false;
 }
 
+static void ReadBlend(Input *in, Blend *mode)
+{
+    if (!in->Has(4))
+        return;
+    for (int i = 0; i < (int)Blend::Count; i++)
+    {
+        if (!memcmp(in->Data + in->At, BlendKeys[i], 4))
+            *mode = (Blend)i;
+    }
+    in->Skip(4);
+}
+
 static void ReadBlock(Input *in, const char *key, Record *record)
 {
     Tuning *tuning = &record->Item.Adjust;
@@ -605,7 +617,11 @@ static void ReadBlock(Input *in, const char *key, Record *record)
     if (!memcmp(key, "luni", 4))
         ReadName(in, record->Item.Name);
     else if (!memcmp(key, "lsct", 4) || !memcmp(key, "lsdk", 4))
+    {
         record->Section = in->Long();
+        if (in->Good && in->Has(8) && in->Is("8BIM"))
+            ReadBlend(in, &record->Item.Mode);
+    }
     else if (!memcmp(key, "nvrt", 4))
         kind = Effect::Invert;
     else if (!memcmp(key, "thrs", 4))
@@ -708,12 +724,7 @@ static bool ReadRecord(Input *in, Record *record)
     }
     if (!in->Is("8BIM") || !in->Has(4))
         return false;
-    for (int i = 0; i < (int)Blend::Count; i++)
-    {
-        if (!memcmp(in->Data + in->At, BlendKeys[i], 4))
-            record->Item.Mode = (Blend)i;
-    }
-    in->Skip(4);
+    ReadBlend(in, &record->Item.Mode);
     record->Item.Opacity = (uint8_t)in->Read(1);
     record->Item.Clipped = in->Read(1) != 0;
     flags = (uint8_t)in->Read(1);
@@ -841,8 +852,7 @@ static Document *ReadLayers(Input in, const Header &header)
     Record *records;
     Layer layers[MaxLayers];
     Document *document = NULL;
-    bool good, hidden[33] = { false };
-    unsigned faded[33] = { 255 };
+    bool good;
 
     if (!in.Good || !count || !(records = (Record *)Allocate((size_t)count, sizeof(Record))))
         return NULL;
@@ -854,32 +864,23 @@ static Document *ReadLayers(Input in, const Header &header)
     for (int i = count - 1; good && i >= 0; i--)
     {
         Record &record = records[i];
+        record.Item.Depth = (uint8_t)depth;
         if (record.Section == 1 || record.Section == 2)
         {
-            if (depth == 32)
-                good = false;
-            else
-            {
-                hidden[depth + 1] = hidden[depth] || !record.Item.Visible;
-                faded[depth + 1] = Mul255(faded[depth], record.Item.Opacity);
-                depth++;
-            }
+            record.Item.Group = true;
+            record.Item.Closed = record.Section == 2;
+            good = good && ++depth <= MaxDepth;
         }
         else if (record.Section == 3)
             depth = Max(0, depth - 1);
-        else
-        {
-            record.Item.Visible = record.Item.Visible && !hidden[depth];
-            record.Item.Opacity = (uint8_t)Mul255(record.Item.Opacity, faded[depth]);
-        }
         good = good && record.Known;
-        kept += !record.Section;
+        kept += record.Section != 3;
     }
     good = good && kept && kept <= MaxLayers;
     kept = 0;
     for (int i = 0; i < count; i++)
     {
-        if (good && !records[i].Section)
+        if (good && records[i].Section != 3)
             layers[kept++] = records[i].Item;
         else
         {
@@ -1378,7 +1379,7 @@ static bool WriteAdjustment(Output *out, const Tuning &tuning)
     return true;
 }
 
-static void WriteRecord(Output *out, const Layer &layer, const Box &box, int *lengths)
+static void WriteRecord(Output *out, const Layer &layer, const Box &box, int *lengths, bool floor)
 {
     int planes = layer.Cover ? 5 : 4, extra, hole, name = 0;
     char plain[MaxName];
@@ -1398,7 +1399,7 @@ static void WriteRecord(Output *out, const Layer &layer, const Box &box, int *le
     out->Write(layer.Opacity, 1);
     out->Write(layer.Clipped, 1);
     out->Write((layer.Locked ? 1u : 0) | (layer.Visible ? 0 : 2u) | 8u |
-               (layer.Adjust.Kind != Effect::None ? 16u : 0), 1);
+               (layer.Adjust.Kind != Effect::None || layer.Group || floor ? 16u : 0), 1);
     out->Write(0, 1);
     extra = out->Hole();
     out->Write(layer.Cover ? 20 : 0, 4);
@@ -1428,6 +1429,15 @@ static void WriteRecord(Output *out, const Layer &layer, const Box &box, int *le
     out->Close(hole, 4);
     if (layer.Adjust.Kind != Effect::None)
         WriteAdjustment(out, layer.Adjust);
+    if (layer.Group || floor)
+    {
+        out->Key("8BIM");
+        out->Key("lsct");
+        out->Write(12, 4);
+        out->Write(floor ? 3 : layer.Closed ? 2 : 1, 4);
+        out->Key("8BIM");
+        out->Key(BlendKeys[(int)layer.Mode]);
+    }
     out->Close(extra, 2);
 }
 
@@ -1464,12 +1474,15 @@ bool FitsPsd(const Document *document)
     return true;
 }
 
+static const wchar_t FloorName[] = L"</Layer group>";
+
 bool SavePsd(const Document *document, List<uint8_t> *bytes)
 {
     Output out = { bytes, true };
     const Image *flat = document->Flat();
-    int lengths[MaxLayers][5], section, info, sizes, kept[MaxLayers], count = 0;
-    Box boxes[MaxLayers];
+    int lengths[2 * MaxLayers][5], section, info, sizes, kept[2 * MaxLayers], count = 0;
+    Box boxes[2 * MaxLayers];
+    Layer floor;
 
     out.Key("8BPS");
     out.Write(1, 2);
@@ -1485,22 +1498,32 @@ bool SavePsd(const Document *document, List<uint8_t> *bytes)
     for (int i = 0; i < document->LayerCount(); i++)
     {
         const Tuning &tuning = document->LayerAt(i).Adjust;
+        for (int k = document->LayerCount() - 1; k >= i; k--)
+        {
+            if (document->LayerAt(k).Group && document->FirstOf(k) == i)
+                kept[count++] = -1;
+        }
         if (tuning.Kind == Effect::None || WriteAdjustment(NULL, tuning))
             kept[count++] = i;
     }
+    memset(&floor, 0, sizeof(floor));
+    floor.Visible = true;
+    floor.Opacity = 255;
+    for (int i = 0; FloorName[i]; i++)
+        floor.Name[i] = FloorName[i];
     section = out.Hole();
     info = out.Hole();
     out.Write((uint32_t)-count, 2);
     for (int i = 0; i < count; i++)
     {
-        const Layer &layer = document->LayerAt(kept[i]);
-        boxes[i] = ImageBounds(layer.Pixels);
+        const Layer &layer = kept[i] < 0 ? floor : document->LayerAt(kept[i]);
+        boxes[i] = layer.Pixels ? ImageBounds(layer.Pixels) : MakeBox(0, 0, 0, 0);
         if (boxes[i].Empty())
             boxes[i] = MakeBox(0, 0, 0, 0);
-        WriteRecord(&out, layer, boxes[i], lengths[i]);
+        WriteRecord(&out, layer, boxes[i], lengths[i], kept[i] < 0);
     }
     for (int i = 0; i < count; i++)
-        WriteLayerPixels(&out, document->LayerAt(kept[i]), boxes[i], lengths[i]);
+        WriteLayerPixels(&out, kept[i] < 0 ? floor : document->LayerAt(kept[i]), boxes[i], lengths[i]);
     out.Close(info, 4);
     out.Write(0, 4);
     out.Close(section, 2);

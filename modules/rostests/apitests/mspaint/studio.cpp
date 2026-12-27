@@ -531,6 +531,75 @@ TestQuickMask(Studio &Window)
 }
 
 static void
+DragRow(Studio &Window, int From, int To, float Part)
+{
+    const Control *Row = Window.Find(Part::LayerRow, From), *Target = Window.Find(Part::LayerRow, To);
+    float x, y, End;
+
+    ok(Row && Target, "Row %d or %d is missing\n", From, To);
+    if (!Row || !Target)
+        return;
+    x = Row->Area.Left + 150.0f;
+    y = Row->Area.Top + 10.0f;
+    End = Target->Area.Top + Part * Target->Area.Height();
+    Window.PointerDown(x, y, 0, 0, 1);
+    Window.PointerMove(x, y + 20, 0, 1);
+    Window.PointerMove(x, End, 0, 1);
+    Window.PointerUp(x, End, 0);
+}
+
+static void
+TestLayerGroups(Studio &Window)
+{
+    Document *Doc = Window.Doc();
+    int Start = Doc->Position(), Left;
+    bool Enabled, Checked;
+
+    ok(Window.Query(CMD_BLEND_FIRST + (int)Blend::Through, &Enabled, &Checked) && !Enabled,
+       "A layer can pass through\n");
+    Window.Command(CMD_LAYER_NEW);
+    Window.Command(CMD_LAYER_NEW);
+    Window.Command(CMD_LAYER_GROUP);
+    ok_int(Doc->LayerCount(), 4);
+    ok_int(Doc->ActiveIndex(), 3);
+    ok(Doc->ActiveLayer().Group, "The new layer is no group\n");
+    ok(Window.Query(CMD_BLEND_FIRST + (int)Blend::Through, &Enabled, &Checked) && Enabled && Checked,
+       "The group does not pass through\n");
+    DragRow(Window, 1, 3, 0.9f);
+    ok_int(Doc->LayerAt(1).Depth, 1);
+    ok_int(Doc->LayerAt(2).Depth, 1);
+    ok_int(Doc->ActiveIndex(), 2);
+    Left = Window.Find(Part::LayerFold, 3)->Area.Left;
+    ok(!Window.Find(Part::LayerFold, 2), "A layer can be folded\n");
+    Click(Window, Part::LayerFold, 3);
+    ok(Doc->LayerAt(3).Closed && Doc->ActiveIndex() == 3, "The group is not closed\n");
+    ok(!Window.Find(Part::LayerRow, 2) && !Window.Find(Part::LayerRow, 1), "The layers of a closed group show\n");
+    ok(Window.Find(Part::LayerRow, 0) &&
+       Window.Find(Part::LayerRow, 0)->Area.Top - Window.Find(Part::LayerRow, 3)->Area.Top == RowPitch,
+       "The rows are apart\n");
+    DragRow(Window, 0, 3, 0.1f);
+    ok_int(Doc->ActiveIndex(), 3);
+    ok(Doc->LayerAt(2).Group && Doc->LayerAt(3).Depth == 0, "The layer is not above the closed group\n");
+    Window.Command(CMD_UNDO);
+    Click(Window, Part::LayerFold, 3);
+    ok(Window.Find(Part::LayerRow, 1) != NULL, "The group stays closed\n");
+    DragRow(Window, 1, 0, 0.1f);
+    ok_int(Doc->LayerAt(1).Depth, 0);
+    ok_int(Doc->LayerAt(2).Depth, 1);
+    Window.Command(CMD_UNDO);
+    Click(Window, Part::LayerRow, 3);
+    Window.Command(CMD_MASK_SHOW);
+    ok_int(Window.Find(Part::LayerMask, 3)->Area.Left, Left + 60);
+    Window.SetTool(Tool::Brush);
+    Window.Command(CMD_LAYER_UNGROUP);
+    ok_int(Doc->LayerCount(), 3);
+    ok_int(Doc->LayerAt(1).Depth + Doc->LayerAt(2).Depth, 0);
+    ok(Window.Query(CMD_LAYER_UNGROUP, &Enabled, &Checked) && !Enabled, "There is one more group\n");
+    while (Doc->Position() > Start)
+        Window.Command(CMD_UNDO);
+}
+
+static void
 TestTransform(Studio &Window)
 {
     Document *Doc = Window.Doc();
@@ -834,6 +903,7 @@ START_TEST(studio)
     TestPattern(Window);
     TestOwnTip(Window);
     TestQuickMask(Window);
+    TestLayerGroups(Window);
     TestTransform(Window);
     TestEffects(Window);
     TestToolPanel(Window);

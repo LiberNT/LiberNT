@@ -184,9 +184,20 @@ static void FreeLayer(Layer *layer)
     Drop(layer->Cover);
 }
 
-static bool Plain(const Layer &layer)
+static void SettleGroups(Layer *layers, int count)
 {
-    return layer.Adjust.Kind == Effect::None;
+    int most = 0;
+
+    for (int i = count - 1; i >= 0; i--)
+    {
+        Layer &layer = layers[i];
+        layer.Depth = (uint8_t)Min((int)layer.Depth, most);
+        most = Min(layer.Depth + layer.Group, MaxDepth);
+        if (layer.Mode == Blend::Through && !layer.Group)
+            layer.Mode = Blend::Normal;
+        if (layer.Group)
+            layer.Clipped = false;
+    }
 }
 
 Document::Document() :
@@ -245,7 +256,7 @@ bool Document::MakeFlat(const State *state, Image **flat, Image **rows) const
         return true;
     }
     *flat = Image::Create(state->Width, state->Height);
-    *rows = *flat ? Image::Create(state->Width, 1) : NULL;
+    *rows = *flat ? Image::Create(state->Width, 2 * (MaxDepth + 1)) : NULL;
     if (*rows)
         return true;
     Drop(*flat);
@@ -302,6 +313,7 @@ Document *Document::FromLayers(int width, int height, Layer *layers, int count, 
     state->Count = count;
     state->Active = active;
     memcpy(state->Layers, layers, (size_t)count * sizeof(Layer));
+    SettleGroups(state->Layers, count);
     document = new Document;
     if (!document)
     {
@@ -364,34 +376,69 @@ static void TuneRow(Pixel *bottom, const Tuner &tuner, const uint8_t *cover, int
     }
 }
 
-void Document::ComposeRow(int y, int left, int width, Pixel *out)
+void Document::ComposeGroup(int y, int left, int width, Pixel *out, int from, int header)
 {
-    Pixel *group = m_Rows->Data;
+    const Layer &group = m_State->Layers[header];
+    const uint8_t *cover = group.Cover && !group.CoverOff ? group.Cover->Row(y) + left : NULL;
+    Pixel *row = m_Rows->Row(2 * group.Depth + 1);
 
-    memset(out, 0, (size_t)width * sizeof(Pixel));
-    for (int i = 0, next; i < m_State->Count; i = next)
+    if (!group.Visible || !group.Opacity || from == header)
+        return;
+    if (group.Mode != Blend::Through)
+    {
+        memset(row, 0, (size_t)width * sizeof(Pixel));
+        ComposeRow(y, left, width, row, from, header, group.Depth + 1);
+        ScaleRow(row, row, cover, width);
+        BlendRow(out, row, width, group.Mode, group.Opacity);
+        return;
+    }
+    if (!cover && group.Opacity == 255)
+    {
+        ComposeRow(y, left, width, out, from, header, group.Depth + 1);
+        return;
+    }
+    memcpy(row, out, (size_t)width * sizeof(Pixel));
+    ComposeRow(y, left, width, row, from, header, group.Depth + 1);
+    for (int x = 0; x < width; x++)
+        out[x] = Mix(out[x], row[x], cover ? Mul255(group.Opacity, cover[x]) : group.Opacity);
+}
+
+void Document::ComposeRow(int y, int left, int width, Pixel *out, int from, int end, int level)
+{
+    Pixel *group = m_Rows->Row(2 * level);
+
+    for (int i = from, next; i < end; i = next)
     {
         const Layer &base = m_State->Layers[i];
         const uint8_t *cover = base.Cover && !base.CoverOff ? base.Cover->Row(y) + left : NULL;
-        const Pixel *from = base.Pixels->Row(y) + left;
+        const Pixel *pixels = base.Pixels->Row(y) + left;
         bool grouped = false;
         next = i + 1;
-        while (Plain(base) && next < m_State->Count && m_State->Layers[next].Clipped)
+        if (base.Depth > level || base.Group)
+        {
+            int header = i;
+            while (m_State->Layers[header].Depth > level)
+                header++;
+            ComposeGroup(y, left, width, out, i, header);
+            next = header + 1;
+            continue;
+        }
+        while (IsPlain(base) && next < end && m_State->Layers[next].Clipped && m_State->Layers[next].Depth == level)
         {
             grouped |= m_State->Layers[next].Visible && m_State->Layers[next].Opacity;
             next++;
         }
         if (!base.Visible || !base.Opacity)
             continue;
-        if (!Plain(base))
+        if (!IsPlain(base))
         {
             TuneRow(out, m_Tuners[i], cover, width, base.Mode, base.Opacity);
             continue;
         }
         if (cover || grouped)
         {
-            ScaleRow(group, from, cover, width);
-            from = group;
+            ScaleRow(group, pixels, cover, width);
+            pixels = group;
         }
         for (int k = i + 1; grouped && k < next; k++)
         {
@@ -399,12 +446,12 @@ void Document::ComposeRow(int y, int left, int width, Pixel *out)
             const uint8_t *hide = top.Cover && !top.CoverOff ? top.Cover->Row(y) + left : NULL;
             if (!top.Visible || !top.Opacity)
                 continue;
-            if (Plain(top))
+            if (IsPlain(top))
                 ClipRow(group, top.Pixels->Row(y) + left, hide, width, top.Mode, top.Opacity);
             else
                 TuneRow(group, m_Tuners[k], hide, width, top.Mode, top.Opacity);
         }
-        BlendRow(out, from, width, base.Mode, base.Opacity);
+        BlendRow(out, pixels, width, base.Mode, base.Opacity);
     }
 }
 
@@ -413,7 +460,11 @@ void Document::Compose(const Box &area)
     Box box = Intersect(area, Bounds());
 
     for (int y = box.Top; !box.Empty() && y < box.Bottom; y++)
-        ComposeRow(y, box.Left, box.Width(), m_Flat->Row(y) + box.Left);
+    {
+        Pixel *row = m_Flat->Row(y) + box.Left;
+        memset(row, 0, (size_t)box.Width() * sizeof(Pixel));
+        ComposeRow(y, box.Left, box.Width(), row, 0, m_State->Count, 0);
+    }
 }
 
 void Document::FreeStep(Step &step)
@@ -539,6 +590,7 @@ bool Document::AddLayer(const wchar_t *name, Image *pixels)
     }
     OpenSlot(state, at);
     InitLayer(&state->Layers[at], pixels, name);
+    state->Layers[at].Depth = ActiveLayer().Depth;
     state->Layers[at].Clipped = at + 1 < state->Count && state->Layers[at + 1].Clipped;
     return Replace(state);
 }
@@ -562,6 +614,7 @@ bool Document::AddAdjustment(const wchar_t *name, const Tuning &tuning)
     InitLayer(&state->Layers[at], pixels, name);
     state->Layers[at].Cover = cover;
     state->Layers[at].Adjust = tuning;
+    state->Layers[at].Depth = ActiveLayer().Depth;
     state->Layers[at].Clipped = at + 1 < state->Count && state->Layers[at + 1].Clipped;
     return Replace(state);
 }
@@ -570,7 +623,7 @@ bool Document::SetAdjustment(int index, const Tuning &tuning)
 {
     State *state;
 
-    if (Plain(m_State->Layers[index]) || !memcmp(&m_State->Layers[index].Adjust, &tuning, sizeof(tuning)))
+    if (IsPlain(m_State->Layers[index]) || !memcmp(&m_State->Layers[index].Adjust, &tuning, sizeof(tuning)))
         return true;
     if (!(state = CopyState(m_State)))
         return false;
@@ -580,7 +633,7 @@ bool Document::SetAdjustment(int index, const Tuning &tuning)
 
 void Document::TryAdjustment(const Tuning &tuning)
 {
-    if (Plain(ActiveLayer()))
+    if (IsPlain(ActiveLayer()))
         return;
     m_State->Layers[m_State->Active].Adjust = tuning;
     m_Tuners[m_State->Active].Prepare(tuning);
@@ -598,7 +651,7 @@ bool Document::AddStyle(const wchar_t *name, const Tuning &tuning)
     int dx = -Round(cosf(angle) * reach), dy = Round(sinf(angle) * reach);
     unsigned opacity = (unsigned)(tuning.Values[0] * 255 + 50) / 100;
     Image *pixels = Image::Create(Width(), Height());
-    State *state = pixels && Plain(layer) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
+    State *state = pixels && IsPlain(layer) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
     int at = m_State->Active;
 
     for (int y = 0; state && y < Height(); y++)
@@ -640,6 +693,7 @@ bool Document::AddStyle(const wchar_t *name, const Tuning &tuning)
     }
     OpenSlot(state, at + above);
     InitLayer(&state->Layers[at + above], pixels, name);
+    state->Layers[at + above].Depth = layer.Depth;
     state->Layers[at + above].Mode = cast ? Blend::Multiply : glow ? Blend::Screen : Blend::Normal;
     state->Layers[at + above].Clipped = above || layer.Clipped;
     state->Active = above ? at : at + 1;
@@ -648,22 +702,46 @@ bool Document::AddStyle(const wchar_t *name, const Tuning &tuning)
 
 bool Document::DuplicateLayer(const wchar_t *name)
 {
-    Layer layer = ActiveLayer();
-    Image *copy = layer.Pixels->Clone();
-    Mask *cover = layer.Cover ? layer.Cover->Clone() : NULL;
-    State *state = copy && (cover || !layer.Cover) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
+    int from = m_State->Active, first = FirstOf(from), count = from - first + 1;
+    State *state = m_State->Count + count <= MaxLayers ? CopyState(m_State) : NULL;
+    bool good = state != NULL;
 
     if (!state)
+        return false;
+    memmove(&state->Layers[from + 1 + count], &state->Layers[from + 1],
+            (size_t)(state->Count - from - 1) * sizeof(Layer));
+    state->Count += count;
+    for (int i = 0; i < count; i++)
     {
-        Drop(copy);
-        Drop(cover);
+        Layer &layer = state->Layers[from + 1 + i];
+        layer = state->Layers[first + i];
+        layer.Pixels->AddRef();
+        if (layer.Cover)
+            layer.Cover->AddRef();
+    }
+    for (int i = 0; good && i < count; i++)
+    {
+        Layer &layer = state->Layers[from + 1 + i];
+        Image *pixels = layer.Pixels->Clone();
+        Mask *cover = layer.Cover ? layer.Cover->Clone() : NULL;
+        good = pixels && (cover || !layer.Cover);
+        if (!good)
+        {
+            Drop(pixels);
+            Drop(cover);
+            break;
+        }
+        FreeLayer(&layer);
+        layer.Pixels = pixels;
+        layer.Cover = cover;
+    }
+    if (!good)
+    {
+        FreeState(state);
         return false;
     }
-    OpenSlot(state, state->Active + 1);
-    layer.Pixels = copy;
-    layer.Cover = cover;
-    CopyName(layer.Name, name);
-    state->Layers[state->Active] = layer;
+    state->Active = from + count;
+    CopyName(state->Layers[state->Active].Name, name);
     return Replace(state);
 }
 
@@ -673,7 +751,7 @@ bool Document::LayerFromSelection(const wchar_t *name, bool cut)
     Image *lifted, *left;
     State *state;
 
-    if (!mask || !Plain(ActiveLayer()) || m_State->Count == MaxLayers)
+    if (!mask || !IsPlain(ActiveLayer()) || m_State->Count == MaxLayers)
         return false;
     lifted = Image::Create(Width(), Height());
     left = cut ? ActiveLayer().Pixels->Clone() : ActiveLayer().Pixels->AddRef();
@@ -695,43 +773,219 @@ bool Document::LayerFromSelection(const wchar_t *name, bool cut)
     state->Layers[state->Active].Pixels = left;
     OpenSlot(state, state->Active + 1);
     InitLayer(&state->Layers[state->Active], lifted, name);
+    state->Layers[state->Active].Depth = ActiveLayer().Depth;
     Drop(state->Selection);
     return Replace(state);
 }
 
+int Document::FirstOf(int index) const
+{
+    int first = index;
+
+    while (m_State->Layers[index].Group && first > 0 &&
+           m_State->Layers[first - 1].Depth > m_State->Layers[index].Depth)
+        first--;
+    return first;
+}
+
+int Document::ParentOf(int index) const
+{
+    int depth = m_State->Layers[index].Depth;
+
+    if (!depth)
+        return -1;
+    while (m_State->Layers[index].Depth >= depth)
+        index++;
+    return index;
+}
+
+bool Document::Shown(int index) const
+{
+    while (index >= 0 && m_State->Layers[index].Visible)
+        index = ParentOf(index);
+    return index < 0;
+}
+
+static void TakeLayers(State *state, int first, int count)
+{
+    memmove(&state->Layers[first], &state->Layers[first + count],
+            (size_t)(state->Count - first - count) * sizeof(Layer));
+    state->Count -= count;
+}
+
 bool Document::DeleteLayer()
 {
+    int at = m_State->Active, first = FirstOf(at);
     State *state;
 
-    if (m_State->Count < 2 || !(state = CopyState(m_State)))
+    if (!CanDelete() || !(state = CopyState(m_State)))
         return false;
-    FreeLayer(&state->Layers[state->Active]);
-    memmove(&state->Layers[state->Active], &state->Layers[state->Active + 1],
-            (size_t)(state->Count - state->Active - 1) * sizeof(Layer));
-    state->Count--;
-    state->Active = Max(0, state->Active - 1);
+    for (int i = first; i <= at; i++)
+        FreeLayer(&state->Layers[i]);
+    TakeLayers(state, first, at - first + 1);
+    state->Active = Max(0, first - 1);
     return Replace(state);
+}
+
+bool Document::PlaceLayer(int from, int at, int depth)
+{
+    int first = FirstOf(from), count = from - first + 1, most, least, change;
+    State *state;
+    Layer *moved;
+    bool good = true;
+
+    at = at > from ? at - count : Min(at, first);
+    if (at < 0 || at > m_State->Count - count)
+        return false;
+    moved = (Layer *)Allocate((size_t)count, sizeof(Layer));
+    state = moved ? CopyState(m_State) : NULL;
+    if (!state)
+    {
+        Free(moved);
+        return false;
+    }
+    memcpy(moved, &state->Layers[first], (size_t)count * sizeof(Layer));
+    TakeLayers(state, first, count);
+    most = at < state->Count ? state->Layers[at].Depth + state->Layers[at].Group : 0;
+    least = at > 0 ? state->Layers[at - 1].Depth : 0;
+    change = Clamp(depth, least, Max(least, most)) - m_State->Layers[from].Depth;
+    memmove(&state->Layers[at + count], &state->Layers[at], (size_t)(state->Count - at) * sizeof(Layer));
+    state->Count += count;
+    for (int i = 0; i < count; i++)
+    {
+        good = good && moved[i].Depth + change + moved[i].Group <= MaxDepth;
+        moved[i].Depth = (uint8_t)(moved[i].Depth + change);
+        state->Layers[at + i] = moved[i];
+    }
+    state->Active = at + count - 1;
+    Free(moved);
+    if (good && (at != first || change))
+        return Replace(state);
+    FreeState(state);
+    return false;
 }
 
 bool Document::MoveLayer(int from, int to)
 {
-    State *state;
-    Layer layer;
-
-    if (from == to || from < 0 || to < 0 || from >= m_State->Count || to >= m_State->Count ||
-        !(state = CopyState(m_State)))
+    if (from == to || from < 0 || to < 0 || from >= m_State->Count || to >= m_State->Count)
         return false;
-    layer = state->Layers[from];
-    memmove(&state->Layers[from], &state->Layers[from + 1], (size_t)(state->Count - from - 1) * sizeof(Layer));
-    memmove(&state->Layers[to + 1], &state->Layers[to], (size_t)(state->Count - 1 - to) * sizeof(Layer));
-    state->Layers[to] = layer;
-    state->Active = to;
+    return PlaceLayer(from, to > from ? to + 1 : to, m_State->Layers[from].Depth);
+}
+
+bool Document::CanShiftLayer(bool up) const
+{
+    return up ? m_State->Active + 1 < m_State->Count : FirstOf(m_State->Active) > 0 || ActiveLayer().Depth;
+}
+
+bool Document::ShiftLayer(bool up)
+{
+    int at = m_State->Active, first = FirstOf(at), depth = ActiveLayer().Depth, next = up ? at + 1 : first - 1;
+
+    if (!CanShiftLayer(up))
+        return false;
+    if (next < 0 || m_State->Layers[next].Depth < depth)
+        return up ? PlaceLayer(at, next + 1, m_State->Layers[next].Depth) : PlaceLayer(at, first, depth - 1);
+    while (up && m_State->Layers[next].Depth > depth)
+        next++;
+    if (m_State->Layers[next].Group && !m_State->Layers[next].Closed)
+        return PlaceLayer(at, up ? first : next, depth + 1);
+    return PlaceLayer(at, up ? next + 1 : FirstOf(next), depth);
+}
+
+void Document::CloseGroup(int index, bool closed)
+{
+    m_State->Layers[index].Closed = closed;
+    if (closed && m_State->Active < index && m_State->Active >= FirstOf(index))
+        Activate(index);
+}
+
+bool Document::CanGroup() const
+{
+    int at = m_State->Active;
+
+    if (m_State->Count == MaxLayers)
+        return false;
+    for (int i = FirstOf(at); i <= at; i++)
+    {
+        if (m_State->Layers[i].Depth + m_State->Layers[i].Group >= MaxDepth)
+            return false;
+    }
+    return true;
+}
+
+bool Document::GroupLayer(const wchar_t *name)
+{
+    int first = FirstOf(m_State->Active), end = m_State->Active + 1, depth = ActiveLayer().Depth;
+    Image *pixels = CanGroup() ? Image::Create(Width(), Height()) : NULL;
+    State *state = pixels ? CopyState(m_State) : NULL;
+
+    if (!state)
+    {
+        Drop(pixels);
+        return false;
+    }
+    while (state->Layers[first].Clipped && first > 0 && state->Layers[first - 1].Depth == depth &&
+           !state->Layers[first - 1].Group)
+        first--;
+    while (!ActiveLayer().Group && end < state->Count && state->Layers[end].Clipped && state->Layers[end].Depth == depth)
+        end++;
+    for (int i = first; i < end; i++)
+        state->Layers[i].Depth++;
+    OpenSlot(state, end);
+    InitLayer(&state->Layers[end], pixels, name);
+    state->Layers[end].Group = true;
+    state->Layers[end].Depth = (uint8_t)depth;
+    state->Layers[end].Mode = Blend::Through;
+    return Replace(state);
+}
+
+bool Document::Ungroup()
+{
+    int at = ActiveLayer().Group ? m_State->Active : ParentOf(m_State->Active), first = at < 0 ? 0 : FirstOf(at);
+    State *state = at >= 0 && first < at ? CopyState(m_State) : NULL;
+
+    if (!state)
+        return false;
+    for (int i = first; i < at; i++)
+        state->Layers[i].Depth--;
+    FreeLayer(&state->Layers[at]);
+    TakeLayers(state, at, 1);
+    state->Active -= state->Active == at;
     return Replace(state);
 }
 
 bool Document::CanMergeDown() const
 {
-    return m_State->Active > 0 && Plain(m_State->Layers[m_State->Active - 1]);
+    int at = m_State->Active;
+
+    if (ActiveLayer().Group)
+        return FirstOf(at) < at;
+    return at > 0 && IsPlain(m_State->Layers[at - 1]) && m_State->Layers[at - 1].Depth == ActiveLayer().Depth;
+}
+
+bool Document::MergeGroup()
+{
+    int at = m_State->Active, first = FirstOf(at);
+    Image *merged = Image::Create(Width(), Height());
+    State *state = merged ? CopyState(m_State) : NULL;
+
+    if (!state)
+    {
+        Drop(merged);
+        return false;
+    }
+    for (int y = 0; y < Height(); y++)
+        ComposeRow(y, 0, Width(), merged->Row(y), first, at, ActiveLayer().Depth + 1);
+    for (int i = first; i < at; i++)
+        FreeLayer(&state->Layers[i]);
+    TakeLayers(state, first, at - first);
+    Layer &layer = state->Layers[first];
+    layer.Pixels->Release();
+    layer.Pixels = merged;
+    layer.Group = layer.Closed = false;
+    layer.Mode = layer.Mode == Blend::Through ? Blend::Normal : layer.Mode;
+    state->Active = first;
+    return Replace(state);
 }
 
 bool Document::MergeDown()
@@ -740,6 +994,8 @@ bool Document::MergeDown()
     Image *merged;
     State *state;
 
+    if (CanMergeDown() && ActiveLayer().Group)
+        return MergeGroup();
     if (!CanMergeDown() || !(merged = Image::Create(Width(), Height())))
         return false;
     for (int y = 0; y < Height(); y++)
@@ -755,7 +1011,7 @@ bool Document::MergeDown()
         }
         if (!over.Visible)
             continue;
-        if (!Plain(over))
+        if (!IsPlain(over))
             TuneRow(row, m_Tuners[at], hide, Width(), over.Mode, over.Opacity);
         else if (over.Clipped)
             ClipRow(row, over.Pixels->Row(y), hide, Width(), over.Mode, over.Opacity);
@@ -824,7 +1080,8 @@ bool Document::SetLayerBlend(int index, Blend mode)
 {
     State *state;
 
-    if (m_State->Layers[index].Mode == mode || !(state = CopyState(m_State)))
+    if (m_State->Layers[index].Mode == mode || (mode == Blend::Through && !m_State->Layers[index].Group) ||
+        !(state = CopyState(m_State)))
         return false;
     state->Layers[index].Mode = mode;
     return Replace(state);
@@ -847,7 +1104,12 @@ bool Document::ShowOnly(int index)
     if (!state)
         return false;
     for (int i = 0; i < state->Count; i++)
-        state->Layers[i].Visible = i == index;
+    {
+        if (i > index || i < FirstOf(index))
+            state->Layers[i].Visible = false;
+    }
+    for (int i = index; i >= 0; i = ParentOf(i))
+        state->Layers[i].Visible = true;
     return Replace(state);
 }
 
@@ -855,7 +1117,7 @@ bool Document::ClipLayer(int index, bool clipped)
 {
     State *state;
 
-    if (index < 1 || m_State->Layers[index].Clipped == clipped || !(state = CopyState(m_State)))
+    if (index < 1 || m_State->Layers[index].Group || m_State->Layers[index].Clipped == clipped || !(state = CopyState(m_State)))
         return false;
     state->Layers[index].Clipped = clipped;
     return Replace(state);
@@ -903,7 +1165,7 @@ bool Document::RemoveCover(bool apply)
 
     if (!old.Cover)
         return false;
-    if (apply && Plain(old) && !(pixels = old.Pixels->Clone()))
+    if (apply && IsPlain(old) && !(pixels = old.Pixels->Clone()))
         return false;
     if (!(state = CopyState(m_State)))
     {
@@ -1438,7 +1700,7 @@ template <class F, class M> static bool Reshape(State *state, int width, int hei
     for (int i = 0; i < state->Count; i++)
     {
         Layer &layer = state->Layers[i];
-        Image *next = Plain(layer) ? image(layer.Pixels) : Image::Create(width, height);
+        Image *next = IsPlain(layer) ? image(layer.Pixels) : Image::Create(width, height);
         if (!next)
             return false;
         layer.Pixels->Release();

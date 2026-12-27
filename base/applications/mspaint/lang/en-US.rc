@@ -157,6 +157,8 @@ BEGIN
             MENUITEM "&Apply", CMD_MASK_APPLY
             MENUITEM "&Delete", CMD_MASK_DELETE
         END
+        MENUITEM "&Group\tCtrl+G", CMD_LAYER_GROUP
+        MENUITEM "Ungr&oup\tCtrl+Shift+G", CMD_LAYER_UNGROUP
         MENUITEM "&Clip to the layer below\tCtrl+Alt+G", CMD_LAYER_CLIP
         MENUITEM "&Lock transparent pixels", CMD_LAYER_LOCK
         POPUP "Layer &effects"
@@ -169,6 +171,7 @@ BEGIN
         MENUITEM SEPARATOR
         POPUP "&Blend mode"
         BEGIN
+            MENUITEM "Pass through", CMD_BLEND_FIRST + 26
             MENUITEM "Normal", CMD_BLEND_FIRST
             MENUITEM "Multiply", CMD_BLEND_FIRST + 1
             MENUITEM "Screen", CMD_BLEND_FIRST + 2
@@ -275,6 +278,7 @@ IDM_BLEND MENU
 BEGIN
     POPUP ""
     BEGIN
+        MENUITEM "Pass through", CMD_BLEND_FIRST + 26
         MENUITEM "Normal", CMD_BLEND_FIRST
         MENUITEM "Multiply", CMD_BLEND_FIRST + 1
         MENUITEM "Screen", CMD_BLEND_FIRST + 2
@@ -764,4 +768,8 @@ BEGIN
     IDS_BRUSH_OWN "Own tip"
     IDS_TIP_EMPTY "There is nothing dark here to make a brush tip from."
     IDS_QUICK_HINT "Quick mask: black hides, white selects, Q ends it"
+    IDS_BLEND_THROUGH "Pass through"
+    IDS_GROUP_NAME "Group"
+    IDS_GROUP_ONLY "This is a group. Choose a layer in it to paint on."
+    IDS_FOLD_GROUP "Open or close the group"
 END

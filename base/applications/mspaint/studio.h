@@ -104,6 +104,7 @@ enum class Part
     LayerRow,
     LayerEye,
     LayerInfo,
+    LayerFold,
     LayerMask,
     Page,
     Step
@@ -430,7 +431,9 @@ private:
     void EndText(bool keep);
     void TypedCaret(Point *top, float *height) const;
     void NextLayerName(wchar_t *out, int size) const;
-    int RowAt(float y) const;
+    void DropAt(float y);
+    int RowTop(int index) const;
+    int Indent(int index) const { return S(10.0f * Min((int)Doc()->LayerAt(index).Depth, 5)); }
 
     Device *m_Device;
     Painter m_Painter;
@@ -468,7 +471,8 @@ private:
     View m_StartView;
     Point m_From, m_To;
     int m_Handle;
-    int m_DropRow;
+    int m_DropRow, m_DropAt, m_DropDepth;
+    int m_RowList[MaxLayers], m_RowCount;
     int m_PickSlot;
     int m_StrokeModifiers;
     List<Point> m_Path;

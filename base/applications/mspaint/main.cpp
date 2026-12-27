@@ -548,7 +548,7 @@ void Shell::Open(const wchar_t *path)
 
 static bool HasLayers(const Document *document)
 {
-    return document->LayerCount() > 1 || document->LayerAt(0).Cover || document->LayerAt(0).Adjust.Kind != Effect::None;
+    return document->LayerCount() > 1 || document->LayerAt(0).Cover || !IsPlain(document->LayerAt(0));
 }
 
 bool Shell::AcceptsLoss(Tab *item, const wchar_t *path)

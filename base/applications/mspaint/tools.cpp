@@ -68,9 +68,9 @@ static Point Straight(Point from, Point to)
 
 bool Studio::CanEditLayer()
 {
-    if (Doc()->QuickMask() || (Doc()->ActiveLayer().Visible && Doc()->CanEdit()))
+    if (Doc()->QuickMask() || (Doc()->Shown(Doc()->ActiveIndex()) && Doc()->CanEdit()))
         return true;
-    Say(Doc()->CanEdit() ? IDS_LAYER_HIDDEN : IDS_ADJUST_ONLY);
+    Say(Doc()->CanEdit() ? IDS_LAYER_HIDDEN : Doc()->ActiveLayer().Group ? IDS_GROUP_ONLY : IDS_ADJUST_ONLY);
     return false;
 }
 

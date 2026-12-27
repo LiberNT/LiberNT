@@ -45,6 +45,8 @@ enum class Icon
     Sponge,
     Heal,
     Adjustment,
+    Folder,
+    FolderOpen,
     Count
 };
 

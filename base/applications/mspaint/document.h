@@ -12,7 +12,8 @@
 namespace Paint
 {
 
-const int MaxLayers = 64;
+const int MaxLayers = 128;
+const int MaxDepth = 10;
 const int MaxName = 64;
 
 enum class Blend : uint8_t
@@ -43,6 +44,7 @@ enum class Blend : uint8_t
     Saturation,
     Color,
     Luminosity,
+    Through,
     Count
 };
 
@@ -55,10 +57,15 @@ struct Layer
     bool Clipped;
     bool Locked;
     bool CoverOff;
+    bool Group;
+    bool Closed;
+    uint8_t Depth;
     uint8_t Opacity;
     Blend Mode;
     Tuning Adjust;
 };
+
+inline bool IsPlain(const Layer &layer) { return layer.Adjust.Kind == Effect::None && !layer.Group; }
 
 struct State
 {
@@ -118,6 +125,17 @@ public:
     bool LayerFromSelection(const wchar_t *name, bool cut);
     bool DeleteLayer();
     bool MoveLayer(int from, int to);
+    bool PlaceLayer(int from, int at, int depth);
+    bool CanShiftLayer(bool up) const;
+    bool ShiftLayer(bool up);
+    int FirstOf(int index) const;
+    int ParentOf(int index) const;
+    bool Shown(int index) const;
+    bool CanGroup() const;
+    bool GroupLayer(const wchar_t *name);
+    bool Ungroup();
+    void CloseGroup(int index, bool closed);
+    bool CanDelete() const { return ActiveIndex() - FirstOf(ActiveIndex()) + 1 < LayerCount(); }
     bool CanMergeDown() const;
     bool MergeDown();
     bool Flatten(const wchar_t *name);
@@ -134,7 +152,7 @@ public:
     bool UseCover(bool use);
     bool InvertCover();
     void TargetCover(bool cover) { m_CoverTarget = cover && ActiveLayer().Cover && !m_Before; }
-    bool OnCover() const { return !m_State->Quick && ActiveLayer().Cover && (m_CoverTarget || ActiveLayer().Adjust.Kind != Effect::None); }
+    bool OnCover() const { return !m_State->Quick && ActiveLayer().Cover && (m_CoverTarget || !IsPlain(ActiveLayer())); }
 
     bool Select(Mask *mask, Combine how);
     bool SelectAll();
@@ -144,7 +162,7 @@ public:
     bool InvertSelection();
     bool UseQuickMask(bool use);
 
-    bool CanEdit() const { return m_State->Quick || ActiveLayer().Adjust.Kind == Effect::None || ActiveLayer().Cover; }
+    bool CanEdit() const { return m_State->Quick || IsPlain(ActiveLayer()) || ActiveLayer().Cover; }
     Image *BeginEdit();
     const Image *Before() const { return m_Before; }
     Image *Work() { return m_Work; }
@@ -217,7 +235,9 @@ private:
     static void PasteBits(const Step &step, const Pixel *bits);
     Mask *Target() const { return m_State->Quick ? m_State->Selection : OnCover() ? ActiveLayer().Cover : NULL; }
     void PutCover(const Box &area);
-    void ComposeRow(int y, int left, int width, Pixel *out);
+    void ComposeRow(int y, int left, int width, Pixel *out, int from, int end, int level);
+    bool MergeGroup();
+    void ComposeGroup(int y, int left, int width, Pixel *out, int from, int header);
     bool ApplyAdjust(const Tuning &tuning);
     bool ApplyFilter(const Tuning &tuning);
     bool ApplyOutline(const Tuning &tuning);

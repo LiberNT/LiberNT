@@ -55,6 +55,8 @@ IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
 1030 RCDATA "res/icons/ic_fluent_drop_20_regular.svg"
 1031 RCDATA "res/icons/ic_fluent_patch_20_regular.svg"
 1032 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
+1033 RCDATA "res/icons/ic_fluent_folder_20_regular.svg"
+1034 RCDATA "res/icons/ic_fluent_folder_open_20_regular.svg"
 
 MENUGLYPHS RCDATA
 BEGIN
@@ -114,6 +116,8 @@ BEGIN
     "J", CMD_LAYER_CUT, VIRTKEY, CONTROL, SHIFT
     "E", CMD_LAYER_STAMP, VIRTKEY, CONTROL, SHIFT, ALT
     "G", CMD_LAYER_CLIP, VIRTKEY, CONTROL, ALT
+    "G", CMD_LAYER_GROUP, VIRTKEY, CONTROL
+    "G", CMD_LAYER_UNGROUP, VIRTKEY, CONTROL, SHIFT
     "T", CMD_TRANSFORM, VIRTKEY, CONTROL
     VK_BACK, CMD_FILL_SECOND, VIRTKEY, CONTROL, SHIFT
     "L", CMD_EFFECT_FIRST + 2, VIRTKEY, CONTROL

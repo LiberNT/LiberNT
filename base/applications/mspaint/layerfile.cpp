@@ -14,7 +14,7 @@ namespace Paint
 {
 
 static const uint8_t Magic[8] = { 'L', 'P', 'A', 'I', 'N', 'T', '\r', '\n' };
-static const uint32_t Version = 3;
+static const uint32_t Version = 4;
 
 enum LayerFlag
 {
@@ -22,7 +22,9 @@ enum LayerFlag
     FlagLocked = 2,
     FlagCover = 4,
     FlagCoverOff = 8,
-    FlagAdjust = 16
+    FlagAdjust = 16,
+    FlagGroup = 32,
+    FlagClosed = 64
 };
 
 static bool Write(List<uint8_t> *out, uint32_t value, int bytes)
@@ -195,16 +197,16 @@ bool SaveLayers(const Document *document, List<uint8_t> *out)
         bool adjust = layer.Adjust.Kind != Effect::None;
         uint32_t flags = (layer.Clipped ? FlagClipped : 0) | (layer.Locked ? FlagLocked : 0) |
                          (layer.Cover ? FlagCover : 0) | (layer.CoverOff ? FlagCoverOff : 0) |
-                         (adjust ? FlagAdjust : 0);
+                         (adjust ? FlagAdjust : 0) | (layer.Group ? FlagGroup : 0) | (layer.Closed ? FlagClosed : 0);
         good = Write(out, (uint32_t)length, 2);
         for (int k = 0; good && k < length; k++)
             good = Write(out, (uint32_t)layer.Name[k], 2);
         good = good && Write(out, layer.Visible, 1) && Write(out, layer.Opacity, 1) &&
-               Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1);
+               Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1) && Write(out, layer.Depth, 1);
         good = good && (!adjust || (Write(out, (uint32_t)layer.Adjust.Kind, 4) && Write(out, MaxValues, 2)));
         for (int k = 0; good && adjust && k < MaxValues; k++)
             good = Write(out, (uint32_t)layer.Adjust.Values[k], 4);
-        good = good && (adjust || Pack(layer.Pixels, out)) && (!layer.Cover || Pack(layer.Cover, out));
+        good = good && (!IsPlain(layer) || Pack(layer.Pixels, out)) && (!layer.Cover || Pack(layer.Cover, out));
     }
     return good;
 }
@@ -242,12 +244,20 @@ Document *LoadLayers(const uint8_t *data, size_t size)
         layer.Opacity = (uint8_t)in.Read(1);
         mode = in.Read(1);
         flags = in.Read(1);
+        layer.Depth = (uint8_t)(version < 4 ? 0 : in.Read(1));
         good = in.Good && mode < (uint32_t)Blend::Count;
         if (!good)
             break;
         layer.Mode = (Blend)mode;
         if (version == 1)
             flags = 0;
+        layer.Group = version >= 4 && (flags & FlagGroup);
+        layer.Closed = layer.Group && (flags & FlagClosed);
+        if (layer.Group && (flags & FlagAdjust))
+        {
+            good = false;
+            break;
+        }
         layer.Clipped = (flags & FlagClipped) != 0;
         layer.Locked = (flags & FlagLocked) != 0;
         layer.CoverOff = (flags & FlagCoverOff) != 0;
@@ -264,7 +274,7 @@ Document *LoadLayers(const uint8_t *data, size_t size)
             good = good && ValidTuning(&layer.Adjust);
         }
         if (good)
-            layer.Pixels = flags & FlagAdjust ? Image::Create(width, height) : Unpack<Pixel>(&in, width, height);
+            layer.Pixels = !IsPlain(layer) ? Image::Create(width, height) : Unpack<Pixel>(&in, width, height);
         good = layer.Pixels != NULL;
         read += good;
         if (good && (flags & FlagCover))
