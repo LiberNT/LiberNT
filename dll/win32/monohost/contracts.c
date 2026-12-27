@@ -32,6 +32,9 @@
 WINE_DEFAULT_DEBUG_CHANNEL(mscoree);
 
 #define COMPILE_TIMEOUT (10 * 60 * 1000)
+#define HASH_SEED 0xcbf29ce484222325ull
+
+static const WCHAR manifest_name[] = L"build.sum";
 
 static const BYTE ecma_key[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0 };
 
@@ -108,34 +111,54 @@ static BOOL is_administrator(void)
     return member;
 }
 
-static BOOL get_source_hash(const WCHAR *source_directory, ULONGLONG *hash)
+static BOOL hash_file(const WCHAR *path, ULONGLONG *hash)
 {
-    ULONGLONG value = 0xcbf29ce484222325ull;
-    WCHAR path[MAX_PATH];
+    ULONGLONG value = *hash;
     BYTE buffer[4096];
     DWORD size, i;
     HANDLE file;
     BOOL ok;
-    int source;
 
-    for (source = 0; source < ARRAY_SIZE(sources); source++)
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    while ((ok = ReadFile(file, buffer, sizeof(buffer), &size, NULL)) && size)
     {
-        if (FAILED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%s", source_directory, sources[source])))
-            return FALSE;
-        file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-        if (file == INVALID_HANDLE_VALUE)
-            return FALSE;
-        while ((ok = ReadFile(file, buffer, sizeof(buffer), &size, NULL)) && size)
-        {
-            for (i = 0; i < size; i++)
-                value = (value ^ buffer[i]) * 0x100000001b3ull;
-        }
-        CloseHandle(file);
-        if (!ok)
+        for (i = 0; i < size; i++)
+            value = (value ^ buffer[i]) * 0x100000001b3ull;
+    }
+    CloseHandle(file);
+    *hash = value;
+    return ok;
+}
+
+static BOOL get_source_hash(const WCHAR *source_directory, ULONGLONG *hash)
+{
+    WCHAR path[MAX_PATH];
+    int i;
+
+    *hash = HASH_SEED;
+    for (i = 0; i < ARRAY_SIZE(sources); i++)
+    {
+        if (FAILED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%s", source_directory, sources[i])) ||
+            !hash_file(path, hash))
             return FALSE;
     }
+    return TRUE;
+}
 
-    *hash = value;
+static BOOL get_build_hashes(const WCHAR *directory, ULONGLONG *hashes)
+{
+    WCHAR path[MAX_PATH];
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(contracts); i++)
+    {
+        hashes[i] = HASH_SEED;
+        if (FAILED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%S.dll", directory, contracts[i].name)) ||
+            !hash_file(path, &hashes[i]))
+            return FALSE;
+    }
     return TRUE;
 }
 
@@ -152,6 +175,12 @@ static BOOL create_directories(WCHAR *path)
     return CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
+static void delete_entry(const WCHAR *path)
+{
+    if (!DeleteFileW(path))
+        RemoveDirectoryW(path);
+}
+
 static void delete_build(const WCHAR *directory)
 {
     WCHAR path[MAX_PATH];
@@ -160,14 +189,16 @@ static void delete_build(const WCHAR *directory)
     for (i = 0; i < ARRAY_SIZE(contracts); i++)
     {
         if (SUCCEEDED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%S.dll", directory, contracts[i].name)))
-            DeleteFileW(path);
+            delete_entry(path);
     }
     if (SUCCEEDED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\ecma.pub", directory)))
-        DeleteFileW(path);
+        delete_entry(path);
+    if (SUCCEEDED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%s", directory, manifest_name)))
+        delete_entry(path);
     RemoveDirectoryW(directory);
 }
 
-static BOOL write_key(const WCHAR *path)
+static BOOL write_file(const WCHAR *path, const void *data, DWORD size)
 {
     DWORD written;
     HANDLE file;
@@ -176,9 +207,19 @@ static BOOL write_key(const WCHAR *path)
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return FALSE;
-    ok = WriteFile(file, ecma_key, sizeof(ecma_key), &written, NULL) && written == sizeof(ecma_key);
+    ok = WriteFile(file, data, size, &written, NULL) && written == size;
     CloseHandle(file);
     return ok;
+}
+
+static BOOL write_manifest(const WCHAR *directory)
+{
+    ULONGLONG hashes[ARRAY_SIZE(contracts)];
+    WCHAR path[MAX_PATH];
+
+    return get_build_hashes(directory, hashes) &&
+           SUCCEEDED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%s", directory, manifest_name)) &&
+           write_file(path, hashes, sizeof(hashes));
 }
 
 static BOOL run_compiler(const WCHAR *compiler, WCHAR *command_line)
@@ -223,7 +264,7 @@ static BOOL compile_contracts(const WCHAR *mono_path, const WCHAR *source_direct
     int i, j;
 
     if (FAILED(StringCchPrintfW(compiler, ARRAY_SIZE(compiler), L"%s\\lib\\mono\\4.5\\mcs.exe", mono_path)) ||
-        FAILED(StringCchPrintfW(key, ARRAY_SIZE(key), L"%s\\ecma.pub", output)) || !write_key(key))
+        FAILED(StringCchPrintfW(key, ARRAY_SIZE(key), L"%s\\ecma.pub", output)) || !write_file(key, ecma_key, sizeof(ecma_key)))
         return FALSE;
 
     for (i = 0; i < ARRAY_SIZE(contracts); i++)
@@ -253,19 +294,25 @@ static BOOL compile_contracts(const WCHAR *mono_path, const WCHAR *source_direct
     }
 
     DeleteFileW(key);
-    return TRUE;
+    return write_manifest(output);
 }
 
 static BOOL is_built(const WCHAR *directory)
 {
-    int i;
+    ULONGLONG expected[ARRAY_SIZE(contracts)], actual[ARRAY_SIZE(contracts)];
+    WCHAR path[MAX_PATH];
+    DWORD size = 0;
+    HANDLE file;
+    BOOL ok;
 
-    for (i = 0; i < ARRAY_SIZE(contracts); i++)
-    {
-        if (!file_exists(directory, L"", contracts[i].name))
-            return FALSE;
-    }
-    return TRUE;
+    if (FAILED(StringCchPrintfW(path, ARRAY_SIZE(path), L"%s\\%s", directory, manifest_name)))
+        return FALSE;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = ReadFile(file, expected, sizeof(expected), &size, NULL) && size == sizeof(expected);
+    CloseHandle(file);
+    return ok && get_build_hashes(directory, actual) && !memcmp(expected, actual, sizeof(expected));
 }
 
 static BOOL get_contract_directory(const WCHAR *mono_path, WCHAR *directory, DWORD count)

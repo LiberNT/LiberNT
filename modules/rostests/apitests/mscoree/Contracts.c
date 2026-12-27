@@ -88,6 +88,7 @@ static VOID RemoveBuilds(PCWSTR Base)
         L"System.Runtime.WindowsRuntime.dll",
         L"Windows.Foundation.FoundationContract.dll",
         L"Windows.Foundation.UniversalApiContract.dll",
+        L"build.sum",
     };
     WCHAR Path[MAX_PATH];
     WIN32_FIND_DATAW Data;
@@ -197,23 +198,70 @@ static VOID CheckLimitedUser(PCWSTR Program, const char *Name)
     CloseHandle(Token);
 }
 
+typedef enum _DAMAGE
+{
+    DamageMissing,
+    DamageEmpty,
+    DamageOverwritten,
+    DamageCount
+} DAMAGE;
+
+static BOOL Damage(PCWSTR Path, DAMAGE Kind)
+{
+    BYTE Garbage[512];
+    DWORD Size, Chunk, Written;
+    BOOL Success = TRUE;
+    HANDLE File;
+
+    if (Kind == DamageMissing)
+        return DeleteFileW(Path);
+
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Size = GetFileSize(File, NULL);
+    if (Kind == DamageEmpty)
+    {
+        Success = SetEndOfFile(File);
+    }
+    else
+    {
+        FillMemory(Garbage, sizeof(Garbage), 0xa5);
+        while (Success && Size)
+        {
+            Chunk = min(Size, sizeof(Garbage));
+            Success = WriteFile(File, Garbage, Chunk, &Written, NULL) && Written == Chunk;
+            Size -= Chunk;
+        }
+    }
+    CloseHandle(File);
+    return Success;
+}
+
 static VOID CheckRebuild(VOID)
 {
-    WCHAR Base[MAX_PATH], Build[MAX_PATH], Path[MAX_PATH];
+    WCHAR Base[MAX_PATH], Build[MAX_PATH], Probe[MAX_PATH], Path[MAX_PATH];
     DWORD Code;
+    int Kind;
 
     GetWindowsDirectoryW(Base, RTL_NUMBER_OF(Base));
     StringCchCatW(Base, RTL_NUMBER_OF(Base), L"\\Microsoft.NET\\LiberNT");
-    if (!FindBuild(Base, Build))
+    MakePath(Probe, L"probe.exe");
+    for (Kind = DamageMissing; Kind < DamageCount; Kind++)
     {
-        ok(FALSE, "No build to damage\n");
-        return;
+        RemoveAllBuilds();
+        Code = Run(Probe, L"\"Windows.Foundation.FoundationContract\"");
+        ok(Code == FROM_SYSTEM, "Damage %d: no build: got %lu\n", Kind, Code);
+        if (!FindBuild(Base, Build))
+        {
+            ok(FALSE, "Damage %d: no build to damage\n", Kind);
+            continue;
+        }
+        StringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"%s\\Windows.Foundation.FoundationContract.dll", Build);
+        ok(Damage(Path, Kind), "Damage %d failed with %lu\n", Kind, GetLastError());
+        Code = Run(Probe, L"\"Windows.Foundation.FoundationContract\"");
+        ok(Code == FROM_SYSTEM, "Damage %d was not repaired: got %lu\n", Kind, Code);
     }
-    StringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"%s\\Windows.Foundation.FoundationContract.dll", Build);
-    ok(DeleteFileW(Path), "DeleteFileW failed with %lu\n", GetLastError());
-    MakePath(Path, L"probe.exe");
-    Code = Run(Path, L"\"Windows.Foundation.FoundationContract\"");
-    ok(Code == FROM_SYSTEM, "A damaged build was not repaired: got %lu\n", Code);
 }
 
 static VOID Check(PCWSTR Program, const char *Name, DWORD Expected, int Line)
