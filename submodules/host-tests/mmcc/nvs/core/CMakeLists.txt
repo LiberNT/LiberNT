@@ -52,6 +52,10 @@ set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_
 list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc SOURCE ${NVS_ROOT}/nt/ntmdl.c
+    FUNCTIONS MiMdlPages MmProtectMdlSystemAddress)
+set_source_files_properties(t_protectmdl.c PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
+list(APPEND MM_TESTS t_protectmdl.c ${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc)
 list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
 set(LXCORE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)

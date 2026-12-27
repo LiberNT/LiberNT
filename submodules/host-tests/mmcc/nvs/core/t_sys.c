@@ -11,6 +11,8 @@
 #include <mm/include/miproc.h>
 #include "ntmappingshim.h"
 
+VOID CheckMdlProtection(PMDL Mdl);
+
 PMI_SYSTEM MiMappingTestSystem;
 jmp_buf MiMappingTestBugCheck;
 ULONG_PTR MiMappingTestBugCheckCode;
@@ -225,8 +227,9 @@ SysReservedMapping(void)
         CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address + i * PAGE_SIZE, &Physical, NULL));
         CHECK((Physical >> PAGE_SHIFT) == Buffer.Frames[i]);
     }
+    CheckMdlProtection(&Buffer.Mdl);
     MmUnmapReservedMapping(Address, Tag, &Buffer.Mdl);
-    CHECK(Buffer.Mdl.MappedSystemVa == NULL);
+    CHECK(Buffer.Mdl.MappedSystemVa == (PUCHAR)Address + 31);
     CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     Buffer.Mdl.ByteCount = 257 * PAGE_SIZE;
     CHECK(MmMapLockedPagesWithReservedMapping(Address, Tag, &Buffer.Mdl, MmCached) == NULL);
