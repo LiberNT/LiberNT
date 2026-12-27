@@ -791,7 +791,9 @@ private:
             SFGAOF Attributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_STREAM;
 
             /* The item can remove items of this tree or destroy its window */
-            Items[i]->GetAttributes(Attributes, &Attributes);
+            if (FAILED(Items[i]->GetAttributes(Attributes, &Attributes)))
+                continue;
+
             for (HTREEITEM TreeItem = m_Tree ? TreeView_GetRoot(m_Tree) : NULL; TreeItem; TreeItem = GetNextDepthFirst(TreeItem))
             {
                 TreeItemData *Data = GetTreeItemData(TreeItem);

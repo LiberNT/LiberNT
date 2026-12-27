@@ -180,12 +180,13 @@ class CReactingItem : public IShellItem
 
 public:
     REACTION m_Reaction;
+    HRESULT m_Failure;
     UINT m_Calls;
     INameSpaceTreeControl *m_Control;
     HWND m_Host;
 
-    CReactingItem(IShellItem *Item, HWND Host) : m_Refs(1), m_Item(Item), m_Reaction(Nothing), m_Calls(0),
-        m_Control(NULL), m_Host(Host) { }
+    CReactingItem(IShellItem *Item, HWND Host) : m_Refs(1), m_Item(Item), m_Reaction(Nothing), m_Failure(S_OK),
+        m_Calls(0), m_Control(NULL), m_Host(Host) { }
     virtual ~CReactingItem() { }
 
     STDMETHOD(QueryInterface)(REFIID riid, void **ppv) override
@@ -229,6 +230,8 @@ public:
 
         m_Reaction = Nothing;
         m_Calls++;
+        if (FAILED(m_Failure))
+            return m_Failure;
         if (Reaction == RemoveRoots || Reaction == RebuildRoots)
             m_Control->RemoveAllRoots();
         if (Reaction == RebuildRoots)
@@ -296,6 +299,52 @@ static void TestReaction(HWND host, PCWSTR folder, PCWSTR child, REACTION reacti
     winetest_pop_context();
 }
 
+/* An item that cannot tell its attributes when the tree hears of a change */
+static void TestFailure(HWND host, PCWSTR folder, PCWSTR child)
+{
+    CComPtr<IShellItem> item;
+    RECT rc = { 0, 0, 300, 200 };
+    HWND tree = NULL;
+    HRESULT hr;
+
+    ok(CreateDirectoryW(child, NULL), "The child could not be created: %lu\n", GetLastError());
+    hr = SHCreateItemFromParsingName(folder, NULL, IID_PPV_ARG(IShellItem, &item));
+    ok_hex(hr, S_OK);
+    CReactingItem *reacting = new CReactingItem(item, host);
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(INameSpaceTreeControl, &reacting->m_Control));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = reacting->m_Control->Initialize(host, &rc, NSTCS_HASEXPANDOS);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = reacting->m_Control->AppendRoot(reacting, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    EnumChildWindows(host, FindTreeProc, (LPARAM)&tree);
+    ok(tree != NULL, "The control has no tree view\n");
+    if (SUCCEEDED(hr) && tree)
+    {
+        ok(WaitFor(HasButton, tree, TRUE, folder), "The folder has no expand button at first\n");
+        reacting->m_Failure = E_FAIL;
+        Notify(SHCNE_UPDATEDIR, folder, NULL, NULL);
+        ok(NextRound(folder), "The listener is gone\n");
+        ok(HasButton(tree), "The folder lost its expand button\n");
+        reacting->m_Failure = S_OK;
+        ok(RemoveDirectoryW(child), "The child could not be removed: %lu\n", GetLastError());
+        Notify(SHCNE_UPDATEDIR, folder, NULL, NULL);
+        ok(WaitFor(HasButton, tree, FALSE, folder), "The folder keeps its expand button\n");
+    }
+    if (reacting->m_Control)
+    {
+        reacting->m_Control->RemoveAllRoots();
+        reacting->m_Control->Release();
+    }
+    while (HWND window = GetWindow(host, GW_CHILD))
+        DestroyWindow(window);
+    reacting->Release();
+    RemoveDirectoryW(child);
+}
+
 START_TEST(NamespaceTreeNotify)
 {
     CComHeapPtr<ITEMIDLIST> pidl;
@@ -340,6 +389,7 @@ START_TEST(NamespaceTreeNotify)
             TestButton(host, folder, child, outside, i);
         for (UINT i = Nothing; i <= DestroyAndReleaseTree; i++)
             TestReaction(host, folder, child, (REACTION)i);
+        TestFailure(host, folder, child);
         SHChangeNotifyDeregister(id);
     }
     if (host)
