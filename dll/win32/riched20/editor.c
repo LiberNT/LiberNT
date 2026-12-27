@@ -2375,9 +2375,11 @@ int set_selection( ME_TextEditor *editor, int to, int from )
 typedef struct tagME_GlobalDestStruct
 {
   HGLOBAL hData;
-  int nLength;
 #ifdef __LIBERNT__
+  SIZE_T nLength;
   DWORD edit_style;
+#else
+  int nLength;
 #endif
 } ME_GlobalDestStruct;
 
@@ -2385,11 +2387,23 @@ static DWORD CALLBACK ME_ReadFromHGLOBALUnicode(DWORD_PTR dwCookie, LPBYTE lpBuf
 {
   ME_GlobalDestStruct *pData = (ME_GlobalDestStruct *)dwCookie;
   int i;
+#ifdef __LIBERNT__
+  SIZE_T total;
+#endif
   WORD *pSrc, *pDest;
 
   cb = cb >> 1;
   pDest = (WORD *)lpBuff;
   pSrc = GlobalLock(pData->hData);
+#ifdef __LIBERNT__
+  if (!pSrc)
+  {
+    *pcb = 0;
+    return 0;
+  }
+  total = GlobalSize(pData->hData) / sizeof(*pSrc);
+  cb = total > pData->nLength ? min((SIZE_T)cb, total - pData->nLength) : 0;
+#endif
   for (i = 0; i<cb && pSrc[pData->nLength+i]; i++) {
     pDest[i] = pSrc[pData->nLength+i];
   }
@@ -2409,10 +2423,22 @@ static DWORD CALLBACK ME_ReadFromHGLOBALRTF(DWORD_PTR dwCookie, LPBYTE lpBuff, L
 {
   ME_GlobalDestStruct *pData = (ME_GlobalDestStruct *)dwCookie;
   int i;
+#ifdef __LIBERNT__
+  SIZE_T total;
+#endif
   BYTE *pSrc, *pDest;
 
   pDest = lpBuff;
   pSrc = GlobalLock(pData->hData);
+#ifdef __LIBERNT__
+  if (!pSrc)
+  {
+    *pcb = 0;
+    return 0;
+  }
+  total = GlobalSize(pData->hData) / sizeof(*pSrc);
+  cb = total > pData->nLength ? min((SIZE_T)cb, total - pData->nLength) : 0;
+#endif
   for (i = 0; i<cb && pSrc[pData->nLength+i]; i++) {
     pDest[i] = pSrc[pData->nLength+i];
   }
@@ -2539,6 +2565,14 @@ static BOOL paste_special(ME_TextEditor *editor, UINT cf, REPASTESPECIAL *ps, BO
             {
                 hr = IDataObject_GetData( data, &format->fmt, &med );
                 if (hr != S_OK) goto done;
+#ifdef __LIBERNT__
+                if (med.tymed != format->fmt.tymed)
+                {
+                    ReleaseStgMedium( &med );
+                    hr = DV_E_TYMED;
+                    goto done;
+                }
+#endif
                 hr = format->paste( editor, &format->fmt, &med );
             }
             break;
