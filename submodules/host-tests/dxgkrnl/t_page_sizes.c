@@ -520,6 +520,30 @@ Free(ULONGLONG Va, ULONGLONG Size)
     HOST_CHECK(DxgkGpuVaFree(&Process, Va, Size) == STATUS_SUCCESS);
 }
 
+/* The adapter is reset: video memory and the tables in it are lost */
+static VOID
+Reset(VOID)
+{
+    ULONG i;
+
+    RtlFillMemory(Gpu, sizeof(Gpu), 0xCC);
+    for (i = 0; i < TABLES; i++)
+        Gpu[i].Filled = Gpu[i].Is64K = FALSE;
+    Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+    DxgkGpuVaMarkProcessTablesLost(&Adapter, &Process);
+    Adapter.KmdExclusiveOwnerThread = NULL;
+    RtlZeroMemory(Before, sizeof(Before));
+}
+
+static VOID
+Refuse(PCSTR Step)
+{
+    Name = Step;
+    FailBatches = 1;
+    HOST_CHECK_MSG(DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, &Device, NULL) == STATUS_INSUFFICIENT_RESOURCES, "%s: the update was not refused", Name);
+    HOST_CHECK_MSG(Process.PageTableUpdatePending && Process.GpuVaChangedTableCount != 0 && FailBatches == 0, "%s: the update is lost", Name);
+}
+
 static VOID
 TestSingle(BOOLEAN Placed)
 {
@@ -565,12 +589,7 @@ TestSingle(BOOLEAN Placed)
         Flush("resident again");
         CheckSizes(Cases[i].Small, Cases[i].Pages64K, Cases[i].Large);
 
-        RtlFillMemory(Gpu, sizeof(Gpu), 0xCC);
-        for (ULONG j = 0; j < TABLES; j++)
-            Gpu[j].Filled = Gpu[j].Is64K = FALSE;
-        Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
-        DxgkGpuVaMarkProcessTablesLost(&Adapter, &Process);
-        RtlZeroMemory(Before, sizeof(Before));
+        Reset();
         Flush("after a reset");
         CheckSizes(Cases[i].Small, Cases[i].Pages64K, Cases[i].Large);
 
@@ -700,13 +719,91 @@ TestFailures(VOID)
     CheckSizes(32, 0, 0);
     FailTables = 0;
     Map(0, 0, LARGE, 4 * UNIT);
-    FailBatches = 1;
-    Name = "a refused update";
-    HOST_CHECK(DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, &Device, NULL) == STATUS_INSUFFICIENT_RESOURCES);
-    HOST_CHECK(Process.PageTableUpdatePending && FailBatches == 0);
+    Refuse("a refused update");
     Free(LARGE + 2 * UNIT, UNIT);
     Flush("the update after a refused one");
     CheckSizes(0, 3, 0);
+}
+
+static VOID
+TestReset(BOOLEAN Placed)
+{
+    Start(TRUE, TRUE, Placed);
+    Allocate(0, 2 * LARGE, LARGE, SEGMENT_64K);
+    Allocate(1, LARGE, UNIT, SEGMENT_64K);
+    Reserve(LARGE, 2 * LARGE);
+    Map(0, 0, LARGE, 2 * LARGE);
+    Map(1, 0, LARGE + LARGE / 2, SMALL);
+    Flush("all three page sizes");
+    CheckSizes(16, 31, 1);
+    Reset();
+    Flush("all three page sizes after a reset");
+    CheckSizes(16, 31, 1);
+
+    Map(0, 0, LARGE, LARGE);
+    Reset();
+    Flush("a reset before the large page is written");
+    CheckSizes(0, 0, 2);
+    Map(1, 0, LARGE + 8 * UNIT, UNIT);
+    Refuse("64K inside a large page, refused");
+    Reset();
+    Flush("a reset after a refused update");
+    CheckSizes(0, 32, 1);
+    Map(0, 0, LARGE, 2 * LARGE);
+    Reset();
+    Refuse("the first update after a reset, refused");
+    Reset();
+    Flush("a second reset");
+    CheckSizes(0, 0, 2);
+
+    Map(1, 0, LARGE + 8 * UNIT, UNIT);
+    Flush("two allocations in one leaf");
+    Allocations[0].Resident = FALSE;
+    Reset();
+    Flush("one allocation is lost in a reset");
+    CheckSizes(0, 1, 0);
+    Allocations[0].Resident = TRUE;
+    Allocations[0].SegmentOffset += 4 * LARGE;
+    DxgkGpuVaRefreshAllocation(&Adapter, &Process, &Allocations[0]);
+    Flush("the lost allocation is back at another place");
+    CheckSizes(0, 32, 1);
+}
+
+static VOID
+TestSystemMemory(BOOLEAN Backing64K)
+{
+    PDXGKVMM_ALLOCATION a = &Allocations[0];
+    ULONGLONG Offset;
+
+    Start(TRUE, TRUE, FALSE);
+    Allocate(0, LARGE, LARGE, SEGMENT_64K);
+    Allocate(1, LARGE, UNIT, SEGMENT_64K);
+    Reserve(LARGE, 2 * LARGE);
+    Map(0, 0, LARGE, LARGE / 2);
+    Map(1, 0, LARGE + LARGE / 2, LARGE / 2);
+    Map(0, 0, 2 * LARGE, LARGE);
+    Flush("in video memory");
+    CheckSizes(0, 32, 1);
+
+    Offset = a->SegmentOffset;
+    a->SysMem64KBacking = Backing64K;
+    a->SystemMemory = (PVOID)(ULONG_PTR)(16 * LARGE);
+    a->SegmentId = 0;
+    a->SegmentOffset = 16 * LARGE;
+    DxgkGpuVaRefreshAllocation(&Adapter, &Process, a);
+    Refuse("moved to system memory, refused");
+    Flush("moved to system memory");
+    CheckSizes(Backing64K ? 0 : 256 + 512, Backing64K ? 64 : 16, 0);
+    Reset();
+    Flush("system memory after a reset");
+    CheckSizes(Backing64K ? 0 : 256 + 512, Backing64K ? 64 : 16, 0);
+
+    a->SystemMemory = NULL;
+    a->SegmentId = SEGMENT_64K;
+    a->SegmentOffset = Offset;
+    DxgkGpuVaRefreshAllocation(&Adapter, &Process, a);
+    Flush("back in video memory");
+    CheckSizes(0, 32, 1);
 }
 
 static VOID
@@ -773,6 +870,10 @@ main(void)
     TestJoined();
     TestProtection();
     TestFailures();
+    TestReset(FALSE);
+    TestReset(TRUE);
+    TestSystemMemory(FALSE);
+    TestSystemMemory(TRUE);
     Start(TRUE, TRUE, FALSE);
     Random(400);
     HOST_CHECK(Updates64K != 0 && DualUpdates != 0);
