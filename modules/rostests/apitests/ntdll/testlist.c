@@ -105,6 +105,7 @@ extern void func_NtContinue(void);
 extern void func_NtConvertAuxiliaryCounter(void);
 extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
+extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
@@ -489,6 +490,7 @@ const struct test winetest_testlist[] =
     { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
     { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
+    { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
     { "RtlAceHelpers", func_RtlAceHelpers },
