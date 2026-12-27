@@ -1479,6 +1479,15 @@ static void ME_RTFReadObjectGroup(RTF_Info *info)
         return;
       if (RTFCheckCMM(info, rtfControl, rtfDestination, rtfObjResult))
       {
+#ifdef __LIBERNT__
+	int	depth = info->stackTop;
+
+	while (RTFGetToken (info) != rtfEOF && info->stackTop >= depth)
+	{
+          RTFRouteToken(info);
+          if (info->stackTop < depth) break;
+	}
+#else
 	int	level = 1;
 
 	while (RTFGetToken (info) != rtfEOF)
@@ -1490,6 +1499,7 @@ static void ME_RTFReadObjectGroup(RTF_Info *info)
           }
           RTFRouteToken(info);
 	}
+#endif
       }
       else RTFSkipGroup(info);
       continue;
