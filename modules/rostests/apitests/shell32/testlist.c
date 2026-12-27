@@ -34,6 +34,7 @@ extern void func_DesktopWallpaper(void);
 extern void func_DesktopBackgroundMenu(void);
 extern void func_NewMenuRegistration(void);
 extern void func_BackgroundStaticVerb(void);
+extern void func_ShellExtensionNames(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
 extern void func_DesktopHideUsersFiles(void);
@@ -225,6 +226,7 @@ const struct test winetest_testlist[] =
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
     { "NewMenuRegistration", func_NewMenuRegistration },
     { "BackgroundStaticVerb", func_BackgroundStaticVerb },
+    { "ShellExtensionNames", func_ShellExtensionNames },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
     { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },

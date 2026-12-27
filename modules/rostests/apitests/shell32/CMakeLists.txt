@@ -99,6 +99,7 @@ list(APPEND SOURCE
     TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
+    ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp
