@@ -137,6 +137,49 @@ static HRESULT LoadLink(PCWSTR Path, IShellLinkW **Link)
     return SUCCEEDED(hr) ? File->Load(Path, STGM_READ) : hr;
 }
 
+static HRESULT InvokeLink(PCWSTR Path, PCSTR Verb)
+{
+    CMINVOKECOMMANDINFO Info = { sizeof(Info), CMIC_MASK_FLAG_NO_UI };
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IContextMenu> Menu;
+    HMENU Popup;
+    HRESULT hr = LoadLink(Path, &Link);
+
+    if (SUCCEEDED(hr))
+        hr = Link->QueryInterface(IID_PPV_ARG(IContextMenu, &Menu));
+    if (FAILED(hr))
+        return hr;
+    Popup = CreatePopupMenu();
+    hr = Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, CMF_NORMAL);
+    if (SUCCEEDED(hr))
+    {
+        Info.lpVerb = Verb;
+        Info.nShow = SW_SHOWMINNOACTIVE;
+        hr = Menu->InvokeCommand(&Info);
+    }
+    DestroyMenu(Popup);
+    return hr;
+}
+
+static void TestResolve(PCWSTR Path, PCSTR Name, HRESULT Expected)
+{
+    static const DWORD Flags[] = { SLR_NO_UI, SLR_NO_UI | SLR_NOUPDATE | SLR_NOSEARCH | SLR_NOTRACK };
+    CComPtr<IShellLinkW> Link;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Flags); i++)
+    {
+        Link.Release();
+        hr = LoadLink(Path, &Link);
+        ok(hr == S_OK, "%s: loading the shortcut failed with 0x%lx\n", Name, hr);
+        if (FAILED(hr))
+            return;
+        hr = Link->Resolve(NULL, Flags[i]);
+        ok(hr == Expected, "%s: Resolve with 0x%lx returned 0x%lx\n", Name, Flags[i], hr);
+    }
+}
+
 static BOOL MenuOffers(PCWSTR Path, UINT Flags, PCWSTR Verb)
 {
     CComPtr<IShellLinkW> Link;
@@ -168,9 +211,28 @@ static BOOL MenuOffers(PCWSTR Path, UINT Flags, PCWSTR Verb)
     return Found;
 }
 
+static void TestMissingVerb(PCWSTR Link, PCSTR Name, PCWSTR Verb, ULONG Mask)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+    BOOL Success;
+
+    Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Mask;
+    Info.lpVerb = Verb;
+    Info.lpFile = Link;
+    Info.nShow = SW_SHOWMINNOACTIVE;
+    SetLastError(0xdeadbeef);
+    Success = ShellExecuteExW(&Info);
+    ok(!Success, "%s, %S: ShellExecuteExW succeeded\n", Name, Verb ? Verb : L"default");
+    ok(GetLastError() == ERROR_CANCELLED, "%s, %S: error %lu\n", Name, Verb ? Verb : L"default", GetLastError());
+    ok((UINT_PTR)Info.hInstApp == SE_ERR_ACCESSDENIED, "%s, %S: hInstApp is %Iu\n", Name, Verb ? Verb : L"default", (UINT_PTR)Info.hInstApp);
+    ok(Info.hProcess == NULL, "%s, %S: a process was returned\n", Name, Verb ? Verb : L"default");
+    if (Info.hProcess)
+        CloseHandle(Info.hProcess);
+}
+
 static void TestTargets(PCWSTR Folder)
 {
-    WCHAR Module[MAX_PATH], Link[MAX_PATH];
+    WCHAR Module[MAX_PATH], Target[MAX_PATH], Link[MAX_PATH];
     HRESULT hr;
 
     GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module));
@@ -178,10 +240,32 @@ static void TestTargets(PCWSTR Folder)
 
     hr = CreateLink(Link, Module, L"");
     ok_hex(hr, S_OK);
+    TestResolve(Link, "program", S_OK);
     ok(MenuOffers(Link, CMF_NORMAL, L"runas"), "The menu has no runas\n");
     ok(MenuOffers(Link, CMF_DEFAULTONLY, L"open"), "The default menu has no open\n");
     ok(MenuOffers(Link, CMF_DEFAULTONLY, L"runas"), "The default menu has no runas\n");
 
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%sselink-folder", Folder);
+    ok(CreateDirectoryW(Target, NULL), "CreateDirectoryW failed with %lu\n", GetLastError());
+    hr = CreateLink(Link, Target, L"");
+    ok_hex(hr, S_OK);
+    TestResolve(Link, "folder", S_OK);
+    ok(RemoveDirectoryW(Target), "RemoveDirectoryW failed with %lu\n", GetLastError());
+    TestResolve(Link, "missing folder", S_FALSE);
+    TestMissingVerb(Link, "missing folder", NULL, 0);
+
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%sselink-gone.exe", Folder);
+    ok(CopyFileW(Module, Target, FALSE), "CopyFileW failed with %lu\n", GetLastError());
+    hr = CreateLink(Link, Target, L"");
+    ok_hex(hr, S_OK);
+    ok(DeleteFileW(Target), "DeleteFileW failed with %lu\n", GetLastError());
+    TestResolve(Link, "missing program", S_FALSE);
+    TestMissingVerb(Link, "missing program", NULL, 0);
+    TestMissingVerb(Link, "missing program", L"open", 0);
+    TestMissingVerb(Link, "missing program", L"runas", 0);
+    TestMissingVerb(Link, "missing program", NULL, SEE_MASK_NOCLOSEPROCESS);
+    ok_hex(InvokeLink(Link, "open"), HRESULT_FROM_WIN32(ERROR_CANCELLED));
+    ok_hex(InvokeLink(Link, "runas"), HRESULT_FROM_WIN32(ERROR_CANCELLED));
     DeleteFileW(Link);
 }
 

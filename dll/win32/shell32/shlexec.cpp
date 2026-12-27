@@ -2002,6 +2002,11 @@ static LONG ShellExecute_FromContextMenuHandlers( LPSHELLEXECUTEINFOW sei )
                 hr = shellex_load_object_and_run(hkey, &guid, sei);
                 if (SUCCEEDED(hr))
                     break;
+                if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                {
+                    r = ERROR_CANCELLED;
+                    break;
+                }
             }
         }
         RegCloseKey(hkeycm);
@@ -2360,8 +2365,11 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     CComPtr<IPersistFile> file;
     if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
-        FAILED(file->Load(psei->lpFile, STGM_READ)))
+        FAILED(file->Load(psei->lpFile, STGM_READ)) ||
+        link->Resolve(psei->hwnd, SLR_NO_UI) != S_OK)
+    {
         return FALSE;
+    }
 
     WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH];
     INT show = SW_SHOWNORMAL;
@@ -2619,10 +2627,17 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         return TRUE;
     }
 
-    if (ERROR_SUCCESS == ShellExecute_FromContextMenuHandlers(&sei_tmp))
+    LONG error = ShellExecute_FromContextMenuHandlers(&sei_tmp);
+    if (error == ERROR_SUCCESS)
     {
         sei->hInstApp = (HINSTANCE) 33;
         return TRUE;
+    }
+    if (error == ERROR_CANCELLED)
+    {
+        sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+        SetLastError(ERROR_CANCELLED);
+        return FALSE;
     }
 
     if (sei_tmp.fMask & SEE_MASK_CLASSALL)

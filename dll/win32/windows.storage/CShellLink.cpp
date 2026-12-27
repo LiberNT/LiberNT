@@ -1498,6 +1498,32 @@ shelllink_get_msi_component_path(LPWSTR component)
     return path;
 }
 
+static BOOL IsTargetMissing(PCWSTR Path)
+{
+    WCHAR Expanded[MAX_PATH];
+    DWORD Length = ExpandEnvironmentStringsW(Path, Expanded, _countof(Expanded));
+
+    if (!Length || Length > _countof(Expanded))
+        return FALSE;
+    if (PathGetDriveNumberW(Expanded) < 0 && !PathIsUNCW(Expanded))
+        return FALSE;
+    return !PathFileExistsW(Expanded) && !PathIsUNCServerW(Expanded) && !PathIsUNCServerShareW(Expanded);
+}
+
+static void ShowMissingTarget(HWND hwnd, PCWSTR Path)
+{
+    CStringW Text;
+    WCHAR Message[512];
+
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, ERROR_FILE_NOT_FOUND,
+                        LANG_USER_DEFAULT, Message, _countof(Message), NULL))
+    {
+        Message[0] = UNICODE_NULL;
+    }
+    Text.Format(L"%s\n\n%s", Path, Message);
+    MessageBoxW(hwnd, Text, NULL, MB_OK | MB_ICONERROR);
+}
+
 HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
 {
     HRESULT hr = S_OK;
@@ -1561,6 +1587,14 @@ HRESULT STDMETHODCALLTYPE CShellLink::Resolve(HWND hwnd, DWORD fFlags)
 
         m_Header.nIconIndex = 0;
         m_bDirty = TRUE;
+    }
+
+    /* TODO: search for the moved target and offer to delete the shortcut */
+    if (hr == S_OK && m_sPath && IsTargetMissing(m_sPath))
+    {
+        if (!(fFlags & SLR_NO_UI))
+            ShowMissingTarget(hwnd, m_sPath);
+        return S_FALSE;
     }
 
     return hr;
@@ -2746,12 +2780,15 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
     // as the parent window handle... ?
     /* FIXME: get using interface set from IObjectWithSite?? */
     // NOTE: We might need an extended version of Resolve that provides us with paths...
-    HRESULT hr = Resolve(lpici->hwnd, (lpici->fMask & CMIC_MASK_FLAG_NO_UI) ? SLR_NO_UI : 0);
+    BOOL bStarts = idCmd != IDCMD_OPENFILELOCATION;
+    HRESULT hr = Resolve(lpici->hwnd, (!bStarts || (lpici->fMask & CMIC_MASK_FLAG_NO_UI)) ? SLR_NO_UI : 0);
     if (FAILED(hr))
     {
         TRACE("failed to resolve component error 0x%08x\n", hr);
         return hr;
     }
+    if (hr == S_FALSE && bStarts)
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
     TRACE("idCmd: %d\n", idCmd);
 
