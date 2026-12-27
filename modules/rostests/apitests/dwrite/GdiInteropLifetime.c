@@ -25,7 +25,18 @@ typedef struct _TEST_LOADER
     LONG RefCount;
     IDWriteFactory *Factory;
     HRESULT NestedResult;
+    IDWriteFactory *Owner;
+    LONG UnregisterOnRelease;
+    HRESULT UnregisterResult;
 } TEST_LOADER;
+
+typedef struct _TEST_STREAM
+{
+    IDWriteFontFileStream IDWriteFontFileStream_iface;
+    LONG RefCount;
+    BYTE *Data;
+    UINT64 Size;
+} TEST_STREAM;
 
 static HOOKED_VTABLE FactoryHook, InteropHook;
 static IDWriteGdiInterop *NestedInterop;
@@ -209,9 +220,108 @@ Loader_Release(
     IDWriteFontFileLoader *Iface)
 {
     TEST_LOADER *Loader = CONTAINING_RECORD(Iface, TEST_LOADER, IDWriteFontFileLoader_iface);
+    ULONG Refs = InterlockedDecrement(&Loader->RefCount);
 
-    return InterlockedDecrement(&Loader->RefCount);
+    if (InterlockedExchange(&Loader->UnregisterOnRelease, FALSE))
+        Loader->UnregisterResult = IDWriteFactory_UnregisterFontFileLoader(Loader->Owner, Iface);
+    return Refs;
 }
+
+static HRESULT STDMETHODCALLTYPE
+Stream_QueryInterface(
+    IDWriteFontFileStream *Iface,
+    REFIID Iid,
+    void **Object)
+{
+    if (IsEqualIID(Iid, &IID_IDWriteFontFileStream) || IsEqualIID(Iid, &IID_IUnknown))
+    {
+        *Object = Iface;
+        IDWriteFontFileStream_AddRef(Iface);
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE
+Stream_AddRef(
+    IDWriteFontFileStream *Iface)
+{
+    TEST_STREAM *Stream = CONTAINING_RECORD(Iface, TEST_STREAM, IDWriteFontFileStream_iface);
+
+    return InterlockedIncrement(&Stream->RefCount);
+}
+
+static ULONG STDMETHODCALLTYPE
+Stream_Release(
+    IDWriteFontFileStream *Iface)
+{
+    TEST_STREAM *Stream = CONTAINING_RECORD(Iface, TEST_STREAM, IDWriteFontFileStream_iface);
+    ULONG Refs = InterlockedDecrement(&Stream->RefCount);
+
+    if (!Refs)
+    {
+        HeapFree(GetProcessHeap(), 0, Stream->Data);
+        HeapFree(GetProcessHeap(), 0, Stream);
+    }
+    return Refs;
+}
+
+static HRESULT STDMETHODCALLTYPE
+Stream_ReadFileFragment(
+    IDWriteFontFileStream *Iface,
+    const void **Start,
+    UINT64 Offset,
+    UINT64 Size,
+    void **Context)
+{
+    TEST_STREAM *Stream = CONTAINING_RECORD(Iface, TEST_STREAM, IDWriteFontFileStream_iface);
+
+    *Start = NULL;
+    *Context = NULL;
+    if (Offset > Stream->Size || Size > Stream->Size - Offset)
+        return E_FAIL;
+    *Start = Stream->Data + Offset;
+    return S_OK;
+}
+
+static VOID STDMETHODCALLTYPE
+Stream_ReleaseFileFragment(
+    IDWriteFontFileStream *Iface,
+    void *Context)
+{
+}
+
+static HRESULT STDMETHODCALLTYPE
+Stream_GetFileSize(
+    IDWriteFontFileStream *Iface,
+    UINT64 *Size)
+{
+    TEST_STREAM *Stream = CONTAINING_RECORD(Iface, TEST_STREAM, IDWriteFontFileStream_iface);
+
+    *Size = Stream->Size;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE
+Stream_GetLastWriteTime(
+    IDWriteFontFileStream *Iface,
+    UINT64 *Time)
+{
+    *Time = 0;
+    return S_OK;
+}
+
+static IDWriteFontFileStreamVtbl StreamVtbl =
+{
+    Stream_QueryInterface,
+    Stream_AddRef,
+    Stream_Release,
+    Stream_ReadFileFragment,
+    Stream_ReleaseFileFragment,
+    Stream_GetFileSize,
+    Stream_GetLastWriteTime,
+};
 
 static HRESULT STDMETHODCALLTYPE
 Loader_CreateStreamFromKey(
@@ -220,8 +330,46 @@ Loader_CreateStreamFromKey(
     UINT32 KeySize,
     IDWriteFontFileStream **Stream)
 {
+    WCHAR Path[MAX_PATH];
+    LARGE_INTEGER Size;
+    TEST_STREAM *Data;
+    DWORD Read = 0;
+    HANDLE File;
+    HRESULT hr = E_FAIL;
+
     *Stream = NULL;
-    return E_NOTIMPL;
+    if (KeySize >= sizeof(Path) || KeySize % sizeof(WCHAR))
+        return E_INVALIDARG;
+    CopyMemory(Path, Key, KeySize);
+    Path[KeySize / sizeof(WCHAR)] = UNICODE_NULL;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return E_FAIL;
+    if (GetFileSizeEx(File, &Size) && Size.QuadPart > 0 && Size.QuadPart < MAXDWORD)
+    {
+        Data = HeapAlloc(GetProcessHeap(), 0, sizeof(*Data));
+        if (Data)
+        {
+            Data->Data = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Size.QuadPart);
+            if (Data->Data && ReadFile(File, Data->Data, (DWORD)Size.QuadPart, &Read, NULL) &&
+                Read == Size.QuadPart)
+            {
+                Data->IDWriteFontFileStream_iface.lpVtbl = &StreamVtbl;
+                Data->RefCount = 1;
+                Data->Size = Size.QuadPart;
+                *Stream = &Data->IDWriteFontFileStream_iface;
+                hr = S_OK;
+            }
+            if (hr != S_OK)
+            {
+                HeapFree(GetProcessHeap(), 0, Data->Data);
+                HeapFree(GetProcessHeap(), 0, Data);
+            }
+        }
+    }
+    CloseHandle(File);
+    return hr;
 }
 
 static IDWriteFontFileLoaderVtbl LoaderVtbl =
@@ -261,9 +409,59 @@ TestRegisterDuringRegister(VOID)
     ok(Refs == 0, "The factory has %lu references left\n", Refs);
 }
 
+static VOID
+TestUnregisterDuringRelease(VOID)
+{
+    TEST_LOADER Loader = { { &LoaderVtbl }, 1, NULL, S_OK };
+    IDWriteFontFileLoader *Iface = &Loader.IDWriteFontFileLoader_iface;
+    IDWriteFontFace *Face = NULL;
+    IDWriteFontFile *File = NULL;
+    IDWriteFactory *Factory;
+    BOOL Fired;
+    WCHAR Path[MAX_PATH];
+    HRESULT hr;
+    ULONG Refs;
+
+    Factory = CreateFactory();
+    if (!Factory)
+        return;
+
+    GetWindowsDirectoryW(Path, ARRAYSIZE(Path));
+    lstrcatW(Path, L"\\Fonts\\tahoma.ttf");
+    hr = IDWriteFactory_RegisterFontFileLoader(Factory, Iface);
+    ok(hr == S_OK, "RegisterFontFileLoader returned %#lx\n", hr);
+    hr = IDWriteFactory_CreateCustomFontFileReference(Factory, Path, lstrlenW(Path) * sizeof(WCHAR), Iface,
+                                                      &File);
+    ok(hr == S_OK && File != NULL, "CreateCustomFontFileReference returned %#lx\n", hr);
+    if (hr == S_OK && File)
+    {
+        Loader.Owner = Factory;
+        InterlockedExchange(&Loader.UnregisterOnRelease, TRUE);
+        hr = IDWriteFactory_CreateFontFace(Factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &File, 0,
+                                           DWRITE_FONT_SIMULATIONS_NONE, &Face);
+        Fired = !InterlockedExchange(&Loader.UnregisterOnRelease, FALSE);
+        ok(hr == S_OK, "CreateFontFace returned %#lx\n", hr);
+        if (Face)
+            ok(IDWriteFontFace_GetGlyphCount(Face) > 0, "The face has no glyphs\n");
+        if (Fired)
+            ok(Loader.UnregisterResult == S_OK, "The loader unregistered itself with %#lx\n",
+               Loader.UnregisterResult);
+        hr = IDWriteFactory_UnregisterFontFileLoader(Factory, Iface);
+        ok(hr == (Fired ? E_INVALIDARG : S_OK), "UnregisterFontFileLoader returned %#lx\n", hr);
+        if (Face)
+            IDWriteFontFace_Release(Face);
+        IDWriteFontFile_Release(File);
+    }
+
+    Refs = IDWriteFactory_Release(Factory);
+    ok(Refs == 0, "The factory has %lu references left\n", Refs);
+    ok(Loader.RefCount == 1, "The loader has %ld references\n", Loader.RefCount);
+}
+
 START_TEST(GdiInteropLifetime)
 {
     TestReleaseDuringGet();
     TestGetDuringRelease();
     TestRegisterDuringRegister();
+    TestUnregisterDuringRelease();
 }

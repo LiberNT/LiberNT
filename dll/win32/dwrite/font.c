@@ -3418,7 +3418,6 @@ static HRESULT get_fontface_from_font(struct dwrite_font *font, IDWriteFontFace7
 {
     struct dwrite_font_data *data = font->data;
     struct fontface_desc desc = {0};
-    struct list *cached_list;
     HRESULT hr;
 
     *fontface = NULL;
@@ -3436,14 +3435,14 @@ static HRESULT get_fontface_from_font(struct dwrite_font *font, IDWriteFontFace7
     desc.reference_axis_values = data->axis;
     desc.reference_axis_value_count = ARRAY_SIZE(data->axis);
 
-    hr = factory_get_cached_fontface(&desc, &cached_list, &IID_IDWriteFontFace4, (void **)fontface);
+    hr = factory_get_cached_fontface(&desc, &IID_IDWriteFontFace4, (void **)fontface);
     if (hr == S_OK)
         return hr;
 
     if (FAILED(hr = get_filestream_from_file(data->file, &desc.stream)))
         return hr;
 
-    hr = create_fontface(&desc, cached_list, fontface);
+    hr = create_fontface(&desc, fontface);
 
     IDWriteFontFileStream_Release(desc.stream);
     return hr;
@@ -6920,7 +6919,7 @@ static UINT64 dwrite_fontface_get_font_object(struct dwrite_fontface *fontface)
     return fontface->font_object;
 }
 
-HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_list, IDWriteFontFace7 **ret)
+HRESULT create_fontface(const struct fontface_desc *desc, IDWriteFontFace7 **ret)
 {
     struct file_stream_desc stream_desc;
     struct dwrite_font_data *font_data;
@@ -7065,7 +7064,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
         return DWRITE_E_FILEFORMAT;
     }
 #endif
-    fontface->cached = factory_cache_fontface(fontface->factory, cached_list, &fontface->IDWriteFontFace7_iface);
+    fontface->cached = factory_cache_fontface(fontface->factory, desc->file, &fontface->IDWriteFontFace7_iface);
     fontface->get_font_object = dwrite_fontface_get_font_object;
 
     *ret = &fontface->IDWriteFontFace7_iface;
