@@ -811,13 +811,35 @@ static VOID DxgkpContextOrderSortContexts(_Out_writes_(ContextCount) PDXGKRNL_CO
     }
 }
 
+/* A full stream holds a wait or a signal back until it drains, like a submission. */
+static NTSTATUS
+DxgkpContextOrderHoldUntilRoom(
+    _Inout_ PDXGKRNL_CONTEXT Context)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Context != NULL);
+    ASSERT(Context->Device != NULL);
+    ASSERT(Context->Device->Adapter == NULL || Context->Device->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+    do
+    {
+        Status = DxgkContextOrderWaitForRoom(Context, KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL);
+        if (Status != STATUS_DEVICE_BUSY)
+            return Status;
+        Status = VidSchPolicySubmitRoomStatus(InterlockedCompareExchange(&Context->Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                              InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                              PsIsThreadTerminating(PsGetCurrentThread()));
+    } while (Status == STATUS_PENDING);
+    return Status;
+}
+
 NTSTATUS DxgkContextOrderAdmitWait(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_CONTEXT_SYNC_OPERATION SyncOperation, _In_reads_(ObjectCount) const D3DKMT_HANDLE *ObjectHandles, _In_ ULONG ObjectCount, _In_ UINT64 FenceValue, _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray, _In_ KPROCESSOR_MODE AccessMode)
 {
     PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture;
     PDXGK_CONTEXT_ORDER_OPERATION Operation;
     DXGMMS2_CONTEXT_STREAM_INTERFACE_V1 Interface;
     DXGMMS2_ADMIT_CONTEXT_WAIT_V1 Info;
-    ULONGLONG Deadline = 0;
     ULONGLONG Sequence = 0;
     BOOLEAN QueuedStateClaimed = FALSE;
     NTSTATUS Status;
@@ -878,11 +900,6 @@ RetryAdmission:
     Status = Interface.AdmitWait(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
     if (Status == STATUS_DEVICE_BUSY)
     {
-        if (Deadline == 0)
-        {
-            Deadline = KeQueryInterruptTime() +
-                       (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-        }
         if (Context->Device != NULL &&
             Context->Device->Adapter != NULL &&
             Context->Device->Adapter->KmdTransactionOwnerThread ==
@@ -893,7 +910,7 @@ RetryAdmission:
         }
 
         KeReleaseMutex(&Context->StreamAdmissionMutex, FALSE);
-        Status = DxgkContextOrderWaitForRoom(Context, Deadline);
+        Status = DxgkpContextOrderHoldUntilRoom(Context);
         (VOID)KeWaitForSingleObject(&Context->StreamAdmissionMutex,
                                     Executive,
                                     KernelMode,
@@ -1061,7 +1078,6 @@ Failure:
 
 NTSTATUS DxgkContextOrderAdmitSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT const *Contexts, _In_ ULONG ContextCount, _In_ DXGK_CONTEXT_SYNC_OPERATION SyncOperation, _In_reads_opt_(ObjectCount) const D3DKMT_HANDLE *ObjectHandles, _In_ ULONG ObjectCount, _In_ ULONG SignalFlags, _In_ UINT64 PayloadValue, _In_reads_opt_(ObjectCount) CONST UINT64 *PayloadValueArray, _In_ KPROCESSOR_MODE AccessMode)
 {
-    ULONGLONG Deadline = 0;
     ULONG Index;
     NTSTATUS Status;
 
@@ -1076,11 +1092,9 @@ NTSTATUS DxgkContextOrderAdmitSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT c
         if (Contexts[0]->Device->Adapter != NULL &&
             Contexts[0]->Device->Adapter->KmdTransactionOwnerThread == PsGetCurrentThread())
             return Status;
-        if (Deadline == 0)
-            Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
         for (Index = 0; Index < ContextCount; ++Index)
         {
-            Status = DxgkContextOrderWaitForRoom(Contexts[Index], Deadline);
+            Status = DxgkpContextOrderHoldUntilRoom(Contexts[Index]);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
