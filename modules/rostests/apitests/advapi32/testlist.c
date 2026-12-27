@@ -42,6 +42,7 @@ extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
 extern void func_SystemFunction004(void);
 extern void func_SystemFunction005(void);
+extern void func_TimeZoneEffectiveYears(void);
 extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
@@ -179,6 +180,7 @@ const struct test winetest_testlist[] =
     { "IsTextUnicode" , func_IsTextUnicode },
     { "SystemFunction004", func_SystemFunction004 },
     { "SystemFunction005", func_SystemFunction005 },
+    { "TimeZoneEffectiveYears", func_TimeZoneEffectiveYears },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
