@@ -93,6 +93,21 @@ foreach(CASE overlap extension exits)
     add_test(NAME windows_storage.link_error_mode_${CASE} COMMAND windows_storage_link_error_mode ${CASE})
 endforeach()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/link_lengths.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/CShellLink.cpp
+             FUNCTIONS Stream_LoadString Stream_ReadChunk Stream_LoadVolume Stream_LoadPath Stream_LoadLocation
+                       ShellLink_TerminateStrings? ShellLink_UpdatePath)
+add_executable(windows_storage_link_lengths t_link_lengths.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/link_lengths.inc)
+target_compile_features(windows_storage_link_lengths PRIVATE cxx_std_11)
+target_compile_definitions(windows_storage_link_lengths PRIVATE __LIBERNT__)
+target_include_directories(windows_storage_link_lengths PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(windows_storage_link_lengths PRIVATE -g -O1 -fshort-wchar -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(windows_storage_link_lengths PRIVATE -fsanitize=address)
+foreach(CASE relative folder string label volume blocks valid)
+    add_test(NAME windows_storage.link_lengths_${CASE} COMMAND windows_storage_link_lengths ${CASE})
+endforeach()
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pidl_oom_libernt.inc
              SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/windows.storage/wine/pidl.c
              FROM "#else /* __LIBERNT__ */")
