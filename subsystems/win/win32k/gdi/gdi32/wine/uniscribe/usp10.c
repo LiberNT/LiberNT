@@ -1360,7 +1360,7 @@ static void merge_neutral_items(enum usp10_script *scripts, const WORD *levels, 
 
             for (i = step > 0 ? 0 : count - 1; i >= 0 && i < count; i += step)
             {
-                if (scripts[i] == Script_Control || (source >= 0 && levels[i] != levels[source]))
+                if (scripts[i] == Script_Control || (levels && source >= 0 && levels[i] != levels[source]))
                     source = -1;
                 if (scripts[i] == Script_Control)
                     continue;
@@ -1373,7 +1373,7 @@ static void merge_neutral_items(enum usp10_script *scripts, const WORD *levels, 
                     default: own = Other; break;
                 }
                 if (own < kind && source >= 0 &&
-                    (own != Number || (step > 0 && !script_is_numeric(scripts[source]))))
+                    (own != Number || ((!levels || step > 0) && !script_is_numeric(scripts[source]))))
                     scripts[i] = scripts[source];
                 else if (own == kind)
                     source = i;
@@ -1664,6 +1664,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
 #ifdef __LIBERNT__
             if (psControl->fMergeNeutralItems)
                 merge_neutral_items(scripts, levels, cInChars);
+        }
+
+        if (!levels && psControl->fMergeNeutralItems)
+        {
+            merge_neutral_items(scripts, NULL, cInChars);
 #else
             if (psControl->fMergeNeutralItems)
             {
