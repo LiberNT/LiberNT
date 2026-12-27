@@ -16,6 +16,7 @@ extern void func_gpuva_parallel(void);
 extern void func_gpuva_reserve_parallel(void);
 extern void func_gpuva_spread(void);
 extern void func_gpuva_fence(void);
+extern void func_gpuva_fence_low(void);
 extern void func_gpuva_fence_place(void);
 extern void func_gpuva_update(void);
 extern void func_basicrender(void);
@@ -126,6 +127,7 @@ const struct test winetest_testlist[] =
     { "D3dkmtAlloc",   func_D3dkmtAlloc },
     { "D3dkmtSync",    func_D3dkmtSync },
     { "D3dkmtDisplay", func_D3dkmtDisplay },
+    { "gpuva_fence_low", func_gpuva_fence_low },
     { "D3dkmtPresent", func_D3dkmtPresent },
     { "pagingqueue",   func_pagingqueue },
     { "residency",     func_residency },

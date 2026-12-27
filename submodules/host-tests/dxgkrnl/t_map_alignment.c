@@ -8,6 +8,12 @@
 #include "drivers/directx/dxgkrnl/gpuva.c"
 #include <hostrt.h>
 
+VOID
+DxgkSyncDetachProcessFenceStorage(PDXGKRNL_PROCESS Process)
+{
+    HOST_CHECK(IsListEmpty(&Process->FenceStoragePageList));
+}
+
 #define LEVELS 4
 #define INDEX_BITS 9
 #define TABLES 64
@@ -80,6 +86,7 @@ Start(VOID)
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPinList);
+    InitializeListHead(&Process.FenceStoragePageList);
     InitializeListHead(&Process.GpuVaPageTableList);
     InitializeListHead(&Process.GpuVaChangedTableList);
     ExInitializeFastMutex(&Process.GpuVaLock);

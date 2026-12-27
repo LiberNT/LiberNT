@@ -8,6 +8,12 @@
 #include "drivers/directx/dxgkrnl/gpuva.c"
 #include <hostrt.h>
 
+VOID
+DxgkSyncDetachProcessFenceStorage(PDXGKRNL_PROCESS Process)
+{
+    HOST_CHECK(IsListEmpty(&Process->FenceStoragePageList));
+}
+
 #define TABLE_BYTES   0x10000
 #define LEAF_BITS     9
 #define ROOT_BITS     10

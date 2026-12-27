@@ -4603,6 +4603,7 @@ DxgkGpuVaCreateProcess(
     /* Initialize the WDDM 2.0 GPU VA space. */
     GpuVaInitializeRanges(Process);
     InitializeListHead(&Process->GpuVaPinList);
+    InitializeListHead(&Process->FenceStoragePageList);
     ExInitializeFastMutex(&Process->GpuVaLock);
     KeInitializeMutex(&Process->PageTableFlushMutex, 0);
     KeInitializeSpinLock(&Process->PageTableIdleLock);
@@ -4752,6 +4753,8 @@ DxgkGpuVaDestroyProcess(
         return;
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+    DxgkSyncDetachProcessFenceStorage(Process);
+
     /* Free all GPU VA ranges. */
     ExAcquireFastMutex(&Process->GpuVaLock);
     ASSERT(IsListEmpty(&Process->GpuVaPendingUpdateList));
