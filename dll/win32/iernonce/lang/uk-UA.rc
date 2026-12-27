@@ -1,0 +1,27 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_INVALIDFORMAT "Неприпустимий формат запису RunEx або RunOnceEx %1. Після імені функції потрібна вертикальна риска ('|'), а функція має підтримувати параметри WinMain()."
+    IDS_LOADERROR "Сталася помилка під час завантаження %1. Файл може бути не інстальований або пошкоджений."
+    IDS_CALLERROR "Сталася помилка або виняток під час виклику функції %1 у %2."
+    IDS_INCORRECTFORMAT "Неправильний формат такої команди RunEx або RunOnceEx: %1. Команда запуску оболонки має починатися з ||."
+    IDS_NOEXPORT "Не вдається викликати функцію %1 у файлі %2, оскільки ця функція не існує або не експортується."
+    IDS_EXECUTEERROR "Сталася помилка або виняток під час виконання %1."
+    IDS_NOFUNCTION "Не вдається знайти функцію %1 у файлі %2."
+    IDS_NODEPENDENCY "Не вдається завантажити файл залежності %1."
+    IDS_SETUPERROR "Сталася помилка під час налаштування %1. Цю помилку записано до журналу, інсталяцію буде продовжено."
+    IDS_INCOMPLETE "Попередню інсталяцію програми не завершено.\n\nУвійдіть з обліковим записом адміністратора, щоб завершити інсталяцію."
+    IDS_SETUP "Інсталяція LiberNT"
+    IDS_SERVICEERROR "Деякі служби не вдалося запустити. Програмі інсталяції потрібно перезавантажити систему, щоб запустити ці служби."
+END
+
+IDD_DIALOG DIALOGEX 0, 0, 206, 166
+STYLE DS_MODALFRAME | DS_NOIDLEMSG | WS_POPUP | WS_VISIBLE | WS_CAPTION
+CAPTION "Інсталяція LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "LiberNT зараз налаштовує такі елементи:", -1, 36, 13, 163, 11
+    LISTBOX IDC_LB_ITEMS, 36, 32, 163, 127, LBS_NOTIFY | LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_CHILD | WS_VISIBLE | WS_DISABLED | WS_VSCROLL | WS_TABSTOP
+    ICON IDI_ICON, -1, 7, 7, 20, 20
+END

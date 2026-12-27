@@ -20,6 +20,8 @@ extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
+extern void func_SocketTimeouts(void);
+extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -39,6 +41,7 @@ extern void func_getnameinfo(void);
 extern void func_getservbyname(void);
 extern void func_getservbyport(void);
 extern void func_ioctlsocket(void);
+extern void func_memory(void);
 extern void func_nonblocking(void);
 extern void func_nostartup(void);
 extern void func_open_osfhandle(void);
@@ -48,10 +51,12 @@ extern void func_LoopbackRange(void);
 extern void func_recv(void);
 extern void func_send(void);
 extern void func_sendto_neighbor(void);
+extern void func_mptcp(void);
 extern void func_tcp_connected_options(void);
 extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
+extern void func_RioQuery(void);
 extern void func_TransmitFile(void);
 extern void func_udp_connreset(void);
 extern void func_udp_queue(void);
@@ -86,6 +91,8 @@ const struct test winetest_testlist[] =
     { "AcceptNullAddress", func_AcceptNullAddress },
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
+    { "SocketTimeouts", func_SocketTimeouts },
+    { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
@@ -105,6 +112,7 @@ const struct test winetest_testlist[] =
     { "getservbyname", func_getservbyname },
     { "getservbyport", func_getservbyport },
     { "ioctlsocket", func_ioctlsocket },
+    { "memory", func_memory },
     { "nonblocking", func_nonblocking },
     { "nostartup", func_nostartup },
     { "open_osfhandle", func_open_osfhandle },
@@ -114,6 +122,7 @@ const struct test winetest_testlist[] =
     { "recv", func_recv },
     { "send", func_send },
     { "sendto_neighbor", func_sendto_neighbor },
+    { "mptcp", func_mptcp },
     { "tcp_connected_options", func_tcp_connected_options },
     { "tcp_failover", func_tcp_failover },
     { "tcp_keepalive", func_tcp_keepalive },
@@ -126,6 +135,7 @@ const struct test winetest_testlist[] =
     { "WSAIoctl", func_WSAIoctl },
     { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
+    { "RioQuery", func_RioQuery },
     { "TransmitFile", func_TransmitFile },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },

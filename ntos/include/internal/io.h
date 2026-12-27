@@ -1338,6 +1338,10 @@ PiUpdateServiceEnum(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ BOOLEAN Add);
 
+HANDLE
+PiOpenDeviceClassKey(
+    _In_ HANDLE InstanceKey);
+
 PDEVICE_NODE
 PipAllocateDeviceNode(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject);
@@ -1538,7 +1542,8 @@ BOOLEAN
 IopResDbCheckBootDescriptor(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_opt_ PVOID Claimant);
+    _In_opt_ PVOID Claimant,
+    _In_ BOOLEAN AllowBootConflict);
 
 BOOLEAN
 IopResDbGetDecodingWindows(

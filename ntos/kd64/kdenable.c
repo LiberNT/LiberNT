@@ -9,6 +9,7 @@
 #include "kdpriv.h"
 #ifdef KDBG
 #include "../kdbg/kdb.h"
+#include "../kdbg/kdbbreak.h"
 #endif
 #define NDEBUG
 #include <debug.h>
@@ -85,6 +86,9 @@ KdExitDebugger(
     }
 
     KeThawExecution(Enable);
+#ifdef KDBG
+    KdbReleaseBreakPointPages();
+#endif
 
     /* Only now: a frozen processor may hold a lock the display driver needs to get its picture back */
     InbvRestoreDriverDisplay();

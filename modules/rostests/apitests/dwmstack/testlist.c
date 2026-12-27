@@ -22,6 +22,7 @@ extern void func_partial_redraw(void);
 extern void func_repair_set(void);
 extern void func_web_page(void);
 extern void func_present_cost(void);
+extern void func_present_damage(void);
 extern void func_resize_frames(void);
 extern void func_layered_flush(void);
 extern void func_background_effect(void);
@@ -48,6 +49,7 @@ extern void func_close_transition_order(void);
 extern void func_close_transition_wallpaper(void);
 extern void func_composition_hold(void);
 extern void func_minimized_buffer(void);
+extern void func_publish_flags(void);
 extern void func_replaced_buffer(void);
 extern void func_desktop_erase(void);
 extern void func_event_poll(void);
@@ -114,6 +116,7 @@ const struct test winetest_testlist[] =
     { "repair_set", func_repair_set },
     { "web_page", func_web_page },
     { "present_cost", func_present_cost },
+    { "present_damage", func_present_damage },
     { "resize_frames", func_resize_frames },
     { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },
@@ -137,6 +140,7 @@ const struct test winetest_testlist[] =
     { "close_transition_wallpaper", func_close_transition_wallpaper },
     { "composition_hold", func_composition_hold },
     { "minimized_buffer", func_minimized_buffer },
+    { "publish_flags", func_publish_flags },
     { "replaced_buffer", func_replaced_buffer },
     { "desktop_erase", func_desktop_erase },
     { "event_poll", func_event_poll },

@@ -1,0 +1,191 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_DEVICES DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_DEVICE_HINT, 7, 7, 238, 10
+    LISTBOX IDC_DEVICE_LIST, 7, 20, 238, 170, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON "&Перевірити", IDC_TEST, 7, 197, 60, 14
+    PUSHBUTTON "З&а замовчуванням", IDC_SET_DEFAULT, 121, 197, 60, 14
+    PUSHBUTTON "&Властивості", IDC_PROPERTIES, 185, 197, 60, 14
+END
+
+IDD_SCHEME DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Звукова схема — це набір звуків для подій у системі та програмах. Виберіть схему або збережіть змінену.", -1, 7, 7, 238, 18
+    LTEXT "Звукова &схема:", -1, 7, 30, 120, 8
+    COMBOBOX IDC_SCHEMES, 7, 40, 130, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "З&берегти як...", IDC_SAVE_SCHEME, 141, 39, 50, 14
+    PUSHBUTTON "&Видалити", IDC_DELETE_SCHEME, 195, 39, 50, 14
+    LTEXT "Щоб змінити звук, виберіть подію програми у списку, а потім оберіть для неї звук.", -1, 7, 60, 238, 18
+    LTEXT "&Події програм:", -1, 7, 83, 120, 8
+    CONTROL "", IDC_EVENTS, WC_TREEVIEW, TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 93, 238, 88
+    LTEXT "&Звуки:", -1, 7, 186, 100, 8
+    COMBOBOX IDC_SOUNDS, 7, 197, 130, 150, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Перевірити", IDC_TEST, 141, 196, 50, 14
+    PUSHBUTTON "&Огляд...", IDC_BROWSE, 195, 196, 50, 14
+END
+
+IDD_COMMUNICATIONS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Гучність різних звуків може автоматично регулюватися під час здійснення або приймання телефонних викликів на ПК.", -1, 7, 7, 238, 18
+    LTEXT "Коли виявлено активність зв'язку:", -1, 7, 34, 238, 8
+    AUTORADIOBUTTON "&Вимкнути всі інші звуки", IDC_MUTE_OTHERS, 14, 47, 220, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Зменшити гучність інших звуків на 80%", IDC_REDUCE_80, 14, 60, 220, 10
+    AUTORADIOBUTTON "З&меншити гучність інших звуків на 50%", IDC_REDUCE_50, 14, 73, 220, 10
+    AUTORADIOBUTTON "&Нічого не робити", IDC_DO_NOTHING, 14, 86, 220, 10
+END
+
+IDD_SAVE_SCHEME DIALOGEX 0, 0, 200, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Збереження схеми як"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Зберегти цю звукову схему &як:", -1, 7, 7, 186, 8
+    EDITTEXT IDC_SCHEME_NAME, 7, 18, 186, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 89, 41, 50, 14, WS_DISABLED
+    PUSHBUTTON "Скасувати", IDCANCEL, 143, 41, 50, 14
+END
+
+IDD_DEVICE_GENERAL DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICE_ICON, 7, 7, 21, 20
+    EDITTEXT IDC_DEVICE_NAME, 40, 10, 205, 13, ES_AUTOHSCROLL | ES_READONLY
+    GROUPBOX "Відомості про контролер", -1, 7, 36, 238, 34
+    LTEXT "", IDC_CONTROLLER, 16, 50, 220, 10, SS_ENDELLIPSIS | SS_NOPREFIX
+    GROUPBOX "Відомості про роз'єми", -1, 7, 78, 238, 60
+    LTEXT "", IDC_JACKS, 16, 92, 220, 40, SS_NOPREFIX
+END
+
+IDD_DEVICE_LEVELS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "&Гучність", -1, 7, 7, 238, 52
+    CONTROL "", IDC_LEVEL, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 12, 20, 200, 18
+    RTEXT "", IDC_LEVEL_TEXT, 214, 24, 24, 8
+    AUTOCHECKBOX "&Вимкнути звук", IDC_MUTE, 16, 42, 100, 10, WS_TABSTOP
+    GROUPBOX "&Баланс", -1, 7, 66, 238, 40
+    LTEXT "Лівий", -1, 16, 84, 24, 8
+    CONTROL "", IDC_BALANCE, TRACKBAR_CLASS, TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 42, 80, 168, 20
+    RTEXT "Правий", -1, 212, 84, 26, 8
+END
+
+IDD_DEVICE_ADVANCED DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Формат за замовчуванням", -1, 7, 7, 238, 60
+    LTEXT "Виберіть частоту дискретизації та розрядність для використання у спільному режимі.", -1, 16, 20, 220, 18
+    COMBOBOX IDC_FORMATS, 16, 44, 165, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Перевірити", IDC_TEST, 186, 43, 50, 14
+    PUSHBUTTON "Відновити &за замовчуванням", IDC_RESTORE, 165, 196, 80, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NAME "Звук"
+    IDS_DESCRIPTION "Налаштування аудіопристроїв або змінення звукової схеми комп'ютера."
+    IDS_PLAYBACK "Відтворення"
+    IDS_RECORDING "Запис"
+    IDS_SOUNDS "Звуки"
+    IDS_COMMUNICATIONS "Зв'язок"
+    IDS_PLAYBACK_HINT "Виберіть пристрій відтворення нижче, щоб змінити його параметри:"
+    IDS_RECORDING_HINT "Виберіть пристрій запису нижче, щоб змінити його параметри:"
+    IDS_NO_PLAYBACK "Аудіопристрої не інстальовано."
+    IDS_NO_RECORDING "Пристрої запису не інстальовано."
+    IDS_DEFAULT_DEVICE "Пристрій за замовчуванням"
+    IDS_DEFAULT_CALLS "Пристрій зв'язку за замовчуванням"
+    IDS_READY "Готово"
+    IDS_DISABLED "Вимкнено"
+    IDS_UNPLUGGED "Не підключено"
+    IDS_MENU_DEFAULT "Установити як пристрій за &замовчуванням"
+    IDS_MENU_CALLS "Установити як пристрій &зв'язку за замовчуванням"
+    IDS_MENU_TEST "&Перевірити"
+    IDS_MENU_DISCONNECTED "Показати &відключені пристрої"
+    IDS_MENU_PROPERTIES "&Властивості"
+    IDS_GENERAL "Загальні"
+    IDS_LEVELS "Рівні"
+    IDS_ADVANCED "Додатково"
+    IDS_FORMAT "%u кан., %u біт, %u Гц"
+    IDS_NO_JACK "Відомості про роз'єми недоступні."
+    IDS_JACK "%s %s"
+    IDS_NO_SOUND "(Немає)"
+    IDS_NO_SCHEME "Без звуку"
+    IDS_MODIFIED " (змінено)"
+    IDS_WAVE_FILTER "Файли Wave (*.wav)|*.wav|"
+    IDS_BROWSE_TITLE "Пошук звуку"
+    IDS_DELETE_SCHEME "Видалити цю звукову схему?"
+    IDS_REPLACE_SCHEME "Звукова схема з таким іменем уже існує. Замінити її?"
+    IDS_CANNOT_PLAY "Не вдається відтворити звук. Пристрій або файл може використовуватися іншою програмою."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_JACK_PLACE + 1 "Задній"
+    IDS_JACK_PLACE + 2 "Передній"
+    IDS_JACK_PLACE + 3 "Лівий"
+    IDS_JACK_PLACE + 4 "Правий"
+    IDS_JACK_PLACE + 5 "Верхній"
+    IDS_JACK_PLACE + 6 "Нижній"
+    IDS_JACK_PLACE + 7 "Задня панель"
+    IDS_JACK_PLACE + 8 "Плата розширення"
+    IDS_JACK_PLACE + 9 "Усередині кришки"
+    IDS_JACK_PLACE + 10 "Відсік накопичувачів"
+    IDS_JACK_PLACE + 11 "HDMI"
+    IDS_JACK_PLACE + 12 "Зовні кришки"
+    IDS_JACK_PLACE + 13 "ATAPI"
+    IDS_JACK_KIND + 1 "роз'єм 3,5 мм"
+    IDS_JACK_KIND + 2 "роз'єм 6,3 мм"
+    IDS_JACK_KIND + 3 "внутрішній роз'єм"
+    IDS_JACK_KIND + 4 "роз'єм RCA"
+    IDS_JACK_KIND + 5 "оптичний роз'єм"
+    IDS_JACK_KIND + 6 "цифровий роз'єм"
+    IDS_JACK_KIND + 7 "аналоговий роз'єм"
+    IDS_JACK_KIND + 8 "роз'єм DIN"
+    IDS_JACK_KIND + 9 "роз'єм XLR"
+    IDS_JACK_KIND + 10 "модемний роз'єм"
+    IDS_JACK_KIND + 11 "комбінований роз'єм"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_EVENT_FIRST "Стандартний звук"
+    IDS_EVENT_FIRST + 1 "Помилка програми"
+    IDS_EVENT_FIRST + 2 "Закриття програми"
+    IDS_EVENT_FIRST + 3 "Сигнал критично низького заряду акумулятора"
+    IDS_EVENT_FIRST + 4 "Підключення пристрою"
+    IDS_EVENT_FIRST + 5 "Відключення пристрою"
+    IDS_EVENT_FIRST + 6 "Помилка підключення пристрою"
+    IDS_EVENT_FIRST + 7 "Очищення кошика"
+    IDS_EVENT_FIRST + 8 "Сигнал низького заряду акумулятора"
+    IDS_EVENT_FIRST + 9 "Розгортання"
+    IDS_EVENT_FIRST + 10 "Команда меню"
+    IDS_EVENT_FIRST + 11 "Контекстне меню"
+    IDS_EVENT_FIRST + 12 "Згортання"
+    IDS_EVENT_FIRST + 13 "Сповіщення про нову пошту"
+    IDS_EVENT_FIRST + 14 "Початок навігації"
+    IDS_EVENT_FIRST + 15 "Відкриття програми"
+    IDS_EVENT_FIRST + 16 "Завершення друку"
+    IDS_EVENT_FIRST + 17 "Відновлення до меншого розміру"
+    IDS_EVENT_FIRST + 18 "Відновлення до більшого розміру"
+    IDS_EVENT_FIRST + 19 "Зірочка"
+    IDS_EVENT_FIRST + 21 "Знак оклику"
+    IDS_EVENT_FIRST + 22 "Завершення роботи Windows"
+    IDS_EVENT_FIRST + 23 "Критична зупинка"
+    IDS_EVENT_FIRST + 24 "Системне сповіщення"
+    IDS_EVENT_FIRST + 25 "Знак питання"
+    IDS_EVENT_FIRST + 26 "Запуск Windows"
+    IDS_EVENT_FIRST + 27 "Меню «Пуск»"
+    IDS_EVENT_FIRST + 28 "Вихід із системи"
+    IDS_EVENT_FIRST + 29 "Вхід у систему"
+    IDS_EVENT_FIRST + 30 "Провідник"
+    IDS_EVENT_FIRST + 32 "LiberNT"
+END

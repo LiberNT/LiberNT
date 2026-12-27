@@ -36,6 +36,7 @@
 #include "winuser.h"
 #include "winternl.h"
 #include "kernelbase.h"
+#include "nls_display.h"
 #ifdef __LIBERNT__
 #include "../UnknownLocale.h"
 #endif
@@ -1178,6 +1179,20 @@ static const WCHAR *get_locale_sortname( LCID lcid )
 }
 
 
+static int locale_return_localized( const NLS_LOCALE_DATA *locale, DWORD fallback_pos,
+                                    LCTYPE type, WCHAR *buffer, int len )
+{
+    WCHAR localized[256];
+
+    if (!(type & LOCALE_RETURN_NUMBER) &&
+        NlsFormatLocalizedLocaleInfo( locale, locale_strings, LOWORD(type), localized, ARRAY_SIZE(localized) ))
+    {
+        return locale_return_data( localized, wcslen(localized) + 1, type, buffer, len );
+    }
+    return locale_return_string( fallback_pos, type, buffer, len );
+}
+
+
 /* get locale information from the locale.nls file */
 static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE type,
                             WCHAR *buffer, int len )
@@ -1201,8 +1216,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_number( val, type, buffer, len );
 
     case LOCALE_SLOCALIZEDDISPLAYNAME:
-        /* FIXME: localization */
-        return locale_return_string( locale->sengdisplayname, type, buffer, len );
+        return locale_return_localized( locale, locale->sengdisplayname, type, buffer, len );
 
     case LOCALE_SABBREVLANGNAME:
         return locale_return_string( locale->sabbrevlangname, type, buffer, len );
@@ -1215,8 +1229,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_number( locale->icountry, type, buffer, len );
 
     case LOCALE_SLOCALIZEDCOUNTRYNAME:
-        /* FIXME: localization */
-        return locale_return_string( locale->sengcountry, type, buffer, len );
+        return locale_return_localized( locale, locale->sengcountry, type, buffer, len );
 
     case LOCALE_SABBREVCTRYNAME:
         return locale_return_string( locale->sabbrevctryname, type, buffer, len );
@@ -1544,8 +1557,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_string( locale->sconsolefallbackname, type, buffer, len );
 
     case LOCALE_SLOCALIZEDLANGUAGENAME:
-        /* FIXME: localization */
-        return locale_return_string( locale->senglanguage, type, buffer, len );
+        return locale_return_localized( locale, locale->senglanguage, type, buffer, len );
 
     case LOCALE_IREADINGLAYOUT:
         return locale_return_number( locale->ireadinglayout, type, buffer, len );

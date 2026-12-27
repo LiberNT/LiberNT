@@ -9,22 +9,51 @@
 #include <stdlib.h>
 
 static int Outstanding, FailAllocation;
+static int LastPool, FailResident;
 static PCHAR TransportWindow;
 
-PCHAR Allocate(size_t Size)
+void *Allocate(int Pool, size_t Size)
 {
-    if (FailAllocation) return NULL;
+    LastPool = Pool;
+    if (FailAllocation || (FailResident && Pool == NonPagedPoolNx)) return NULL;
     PCHAR Pointer = malloc(Size);
     assert(Pointer != NULL);
     ++Outstanding;
     return Pointer;
 }
 
-void Release(PCHAR Pointer)
+void Release(void *Pointer)
 {
-    assert(Pointer && Pointer != TransportWindow);
+    assert(Pointer && (PCHAR)Pointer + SYSTEM_CACHE_ALIGNMENT_SIZE != TransportWindow);
     --Outstanding;
     free(Pointer);
+}
+
+static void CheckResidentLimit(void)
+{
+    PCHAR Buffers[17], Extra;
+    ULONG i, Resident = 0;
+
+    assert(!AfdAllocateWindow(0));
+    assert(!AfdAllocateWindow(UINT32_MAX));
+    FailResident = 1;
+    Extra = AfdAllocateWindow(65536);
+    assert(Extra && !AfdWindowResident(Extra) && LastPool == PagedPool);
+    AfdFreeWindow(Extra);
+    FailResident = 0;
+    for (i = 0; i < 17; ++i)
+    {
+        Buffers[i] = AfdAllocateWindow(2 * 1024 * 1024 - SYSTEM_CACHE_ALIGNMENT_SIZE);
+        assert(Buffers[i]);
+        Resident += AfdWindowResident(Buffers[i]);
+    }
+    assert(Resident == 16 && !AfdWindowResident(Buffers[16]));
+    AfdFreeWindow(Buffers[0]);
+    Buffers[0] = AfdAllocateWindow(2 * 1024 * 1024 - SYSTEM_CACHE_ALIGNMENT_SIZE);
+    assert(Buffers[0] && AfdWindowResident(Buffers[0]));
+    for (i = 0; i < 17; ++i)
+        AfdFreeWindow(Buffers[i]);
+    assert(Outstanding == 0);
 }
 
 int main(void)
@@ -62,7 +91,25 @@ int main(void)
         assert(Fcb.Send.Window[i] == (char)(32 + i));
     assert(AfdSetSendWindowSize(&Fcb, 128) == STATUS_SUCCESS);
     assert(Fcb.Send.Size == 128 && Fcb.Send.BytesUsed == 16);
-    Release(Fcb.Send.Window);
+    Fcb.Flags = AFD_ENDPOINT_CONNECTIONLESS;
+    assert(AfdSetSendWindowSize(&Fcb, 1024 * 1024) == STATUS_SUCCESS);
+    assert(LastPool == NonPagedPoolNx);
+    assert(Fcb.Send.Size == 128 && Outstanding == 1);
+    Fcb.Flags = 0;
+    assert(AfdSetSendWindowSize(&Fcb, UINT32_MAX) == STATUS_SUCCESS);
+    assert(Fcb.Send.Size == 128 && Outstanding == 1);
+    Fcb.SendIrp.InFlightRequest = &Fcb;
+    TransportWindow = Fcb.Send.Window;
+    assert(AfdSetSendWindowSize(&Fcb, 1024 * 1024) == STATUS_SUCCESS);
+    assert(Fcb.Send.Window == TransportWindow && Fcb.PendingSendWindowSize == 1024 * 1024);
+    TransportWindow = NULL;
+    Fcb.SendIrp.InFlightRequest = NULL;
+    AfdApplySendWindow(&Fcb);
+    assert(Fcb.Send.Size == 1024 * 1024 && Outstanding == 1);
+    for (ULONG i = 0; i < 16; ++i)
+        assert(Fcb.Send.Window[i] == (char)(32 + i));
+    AfdFreeWindow(Fcb.Send.Window);
     assert(Outstanding == 0);
+    CheckResidentLimit();
     return 0;
 }

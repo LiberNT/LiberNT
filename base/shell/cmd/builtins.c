@@ -1964,6 +1964,22 @@ RETURN_CODE WCMD_goto(void)
     return ERROR_INVALID_FUNCTION;
 }
 
+#ifdef __LIBERNT__
+static BOOL WCMD_dirstack_has_slash(const WCHAR *args)
+{
+    BOOL quoted = FALSE;
+
+    for (; *args; ++args)
+    {
+        if (*args == '"')
+            quoted = !quoted;
+        else if (*args == '/' && !quoted)
+            return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
 /*****************************************************************************
  * WCMD_pushd
  *
@@ -1976,28 +1992,40 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
     WCHAR *thisdir;
     RETURN_CODE return_code;
 
+#ifdef __LIBERNT__
+    if (!wcsncmp(args, L"\"\"", 2))
+    {
+        const WCHAR *rest = args + 2;
+
+        rest += wcsspn(rest, L" \t");
+        if (!*rest)
+            args = rest;
+    }
+    if (!*args)
+    {
+        for (curdir = pushd_directories; curdir; curdir = curdir->next)
+        {
+            WCMD_output_asis(curdir->strings);
+            WCMD_output_asis(L"\r\n");
+        }
+        return errorlevel = NO_ERROR;
+    }
+#else
     if (!*args)
         return errorlevel = NO_ERROR;
+#endif
 
+#ifdef __LIBERNT__
+    if (WCMD_dirstack_has_slash(args))
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+#else
     if (*args == '/') {
       SetLastError(ERROR_INVALID_PARAMETER);
       WCMD_print_error();
       return errorlevel = ERROR_INVALID_FUNCTION;
-    }
-
-#ifdef __LIBERNT__
-    {
-      BOOL quoted = FALSE;
-      const WCHAR *pos;
-
-      for (pos = args; *pos; pos++) {
-        if (*pos == '"')
-          quoted = !quoted;
-        else if (*pos == '/' && !quoted) {
-          WCMD_output_stderr(WCMD_LoadMessage(WCMD_SYNTAXERR));
-          return errorlevel = ERROR_INVALID_FUNCTION;
-        }
-      }
     }
 #endif
 
@@ -2034,18 +2062,35 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
  *	Pop a directory from the stack
  */
 
-RETURN_CODE WCMD_popd(void)
+RETURN_CODE WCMD_popd(const WCHAR *args)
 {
     struct env_stack *temp = pushd_directories;
+    BOOL restored;
+
+#ifdef __LIBERNT__
+    if (*param1 == '/' || WCMD_dirstack_has_slash(args))
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+#else
+    UNREFERENCED_PARAMETER(args);
+#endif
 
     if (!pushd_directories)
         return ERROR_INVALID_FUNCTION;
 
     /* pop the old environment from the stack, and make it the current dir */
     pushd_directories = temp->next;
-    SetCurrentDirectoryW(temp->strings);
+    restored = SetCurrentDirectoryW(temp->strings);
     free(temp->strings);
     free(temp);
+#ifdef __LIBERNT__
+    if (!restored)
+        return ERROR_INVALID_FUNCTION;
+#else
+    UNREFERENCED_PARAMETER(restored);
+#endif
     return NO_ERROR;
 }
 
@@ -3723,15 +3768,18 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
     {
       /* Output the prompt */
       *p++ = '\0';
+#ifdef __LIBERNT__
+      while (*p == L' ' || *p == L'\t') p++;
+#endif
       if (*p) {
         if (*p == L'"') {
           WCHAR* last = wcsrchr(p+1, L'"');
           p++;
           if (last) *last = L'\0';
-        }
 #ifdef __LIBERNT__
-        while (*p == L' ' || *p == L'\t') p++;
+          while (*p == L' ' || *p == L'\t') p++;
 #endif
+        }
         WCMD_output_asis(p);
         WCMD_output_asis(NULL);
       }
@@ -3741,8 +3789,17 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
       {
         TRACE("set /p: Setting var '%s' to '%s'\n", wine_dbgstr_w(s),
               wine_dbgstr_w(string));
+#ifdef __LIBERNT__
+        if (!SetEnvironmentVariableW(s, string))
+          return_code = ERROR_INVALID_FUNCTION;
+#else
         if (*string) SetEnvironmentVariableW(s, string);
+#endif
       }
+#ifdef __LIBERNT__
+      else
+        return_code = ERROR_INVALID_FUNCTION;
+#endif
     }
 
   /* See if /A supplied, and if so calculate the results of all the expressions */
@@ -4227,15 +4284,18 @@ RETURN_CODE WCMD_start(WCHAR *args)
     if (CreateProcessW( file, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &st, &pi ))
     {
         DWORD exit_code;
-        WaitForSingleObject( pi.hProcess, INFINITE );
-        GetExitCodeProcess( pi.hProcess, &exit_code );
 #ifdef __LIBERNT__
+        if (WaitForSingleObject(pi.hProcess, INFINITE) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(pi.hProcess, &exit_code))
+            return_code = errorlevel = GetLastError();
         /* Without /WAIT start.exe exits with its own status, not the program's */
-        if (wait)
-            errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
+        else if (wait)
+            errorlevel = exit_code;
         else if (exit_code != NO_ERROR)
             return_code = errorlevel = exit_code;
 #else
+        WaitForSingleObject( pi.hProcess, INFINITE );
+        GetExitCodeProcess( pi.hProcess, &exit_code );
         errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
 #endif
         CloseHandle(pi.hProcess);

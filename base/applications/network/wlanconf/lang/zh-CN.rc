@@ -34,6 +34,6 @@ WLANCONF [-c SSID [-w WEP] [-a]] [-d] [-s]\n\n\
     IDS_MSG_RTS_THRESHOLD "RTS 阈值: %d 个字节\n"
     IDS_YES "是"
     IDS_NO "否"
-    IDS_ADHOC "Adhoc"
+    IDS_ADHOC "点对点 (Adhoc)"
     IDS_INFRASTRUCTURE "基础设施"
 END

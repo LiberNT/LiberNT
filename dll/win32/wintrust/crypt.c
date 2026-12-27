@@ -373,6 +373,10 @@ static BOOL catalog_keep_found_member(struct cryptcat *cc, CRYPTCATMEMBER *membe
     cc->found[cc->found_count++] = member;
     return TRUE;
 }
+
+static BOOL catalog_is_v2(const struct cryptcat *cc);
+static CRYPTCATMEMBER *catalog_find_tag(struct cryptcat *cc, const WCHAR *tag);
+static BOOL catalog_lists_hash(struct cryptcat *cc, const BYTE *hash, DWORD size);
 #endif
 
 struct catadmin
@@ -914,6 +918,15 @@ BOOL WINAPI CryptCATAdminCalcHashFromFileHandle2(HCATADMIN catAdmin, HANDLE hFil
     return catadmin_calc_hash_from_filehandle(catAdmin, hFile, pcbHash, pbHash, dwFlags);
 }
 
+#ifdef __LIBERNT__
+DWORD WINTRUST_CatalogHashSize(HANDLE admin)
+{
+    struct catadmin *ca = admin;
+
+    return ca->magic == CATADMIN_MAGIC ? ca->hashLength : 0;
+}
+
+#endif
 
 /***********************************************************************
  *             CryptCATAdminEnumCatalogFromHash (WINTRUST.@)
@@ -980,7 +993,9 @@ HCATINFO WINAPI CryptCATAdminEnumCatalogFromHash(HCATADMIN hCatAdmin, BYTE* pbHa
     while (1)
     {
         WCHAR *filename;
+#ifndef __LIBERNT__
         CRYPTCATMEMBER *member = NULL;
+#endif
         struct catinfo *ci;
         HANDLE hcat;
 
@@ -995,13 +1010,34 @@ HCATINFO WINAPI CryptCATAdminEnumCatalogFromHash(HCATADMIN hCatAdmin, BYTE* pbHa
         lstrcatW(filename, slashW);
         lstrcatW(filename, data.cFileName);
 
+#ifdef __LIBERNT__
+        hcat = CryptCATOpen(filename, CRYPTCAT_OPEN_EXISTING, 0, 0, 0);
+#else
         hcat = CryptCATOpen(filename, CRYPTCAT_OPEN_EXISTING, prov, 0, 0);
+#endif
         if (hcat == INVALID_HANDLE_VALUE)
         {
             WARN("couldn't open %s (%lu)\n", debugstr_w(filename), GetLastError());
             free(filename);
             goto next_catalog;
         }
+#ifdef __LIBERNT__
+        if (catalog_lists_hash(hcat, pbHash, cbHash))
+        {
+            TRACE("file %s matches\n", debugstr_w(data.cFileName));
+
+            CryptCATClose(hcat);
+            CryptReleaseContext(prov, 0);
+            if (!phPrevCatInfo)
+            {
+                FindClose(ca->find);
+                ca->find = INVALID_HANDLE_VALUE;
+            }
+            ci = create_catinfo(filename);
+            free(filename);
+            return ci;
+        }
+#else
         while ((member = CryptCATEnumerateMember(hcat, member)))
         {
             if (member->pIndirectData->Digest.cbData != cbHash)
@@ -1025,6 +1061,7 @@ HCATINFO WINAPI CryptCATAdminEnumCatalogFromHash(HCATADMIN hCatAdmin, BYTE* pbHa
                 return ci;
             }
         }
+#endif
         CryptCATClose(hcat);
         free(filename);
 
@@ -1366,7 +1403,7 @@ CRYPTCATMEMBER * WINAPI CryptCATGetMemberInfo(HANDLE hCatalog, LPWSTR tag)
 {
     struct cryptcat *cc = hCatalog;
 #ifdef __LIBERNT__
-    CRYPTCATMEMBER *member = NULL;
+    CRYPTCATMEMBER *member;
     DWORD i, error;
 
     TRACE("%p, %s\n", hCatalog, debugstr_w(tag));
@@ -1385,19 +1422,14 @@ CRYPTCATMEMBER * WINAPI CryptCATGetMemberInfo(HANDLE hCatalog, LPWSTR tag)
         if (!wcscmp(cc->found[i]->pwszReferenceTag, tag)) return cc->found[i];
     }
     error = GetLastError();
-    while ((member = CryptCATEnumerateMember(hCatalog, member)))
+    member = catalog_find_tag(cc, tag);
+    if (member && !catalog_keep_found_member(cc, member))
     {
-        if (!member->pwszReferenceTag || wcscmp(member->pwszReferenceTag, tag)) continue;
-        if (!catalog_keep_found_member(cc, member))
-        {
-            catalog_free_found_member(member);
-            return NULL;
-        }
-        SetLastError(error);
-        return member;
+        catalog_free_found_member(member);
+        return NULL;
     }
     SetLastError(error);
-    return NULL;
+    return member;
 #else
 
     FIXME("%p, %s\n", hCatalog, debugstr_w(tag));
@@ -1835,6 +1867,116 @@ error:
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static CTL_ENTRY *catalog_entry(const struct cryptcat *cc, DWORD position)
+{
+    return &cc->inner->rgCTLEntry[cc->inner->cCTLEntry - position - 1];
+}
+
+static CRYPTCATMEMBER *catalog_member_at(struct cryptcat *cc, DWORD position)
+{
+    CRYPTCATMEMBER *member = calloc(1, sizeof(*member));
+
+    if (!member)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return NULL;
+    }
+    member->cbStruct = sizeof(*member);
+    member->gSubjectType = cc->subject;
+    member->dwCertVersion = cc->inner->dwVersion;
+    member->dwReserved = position - 1;
+    return CryptCATEnumerateMember(cc, member);
+}
+
+static BOOL catalog_entry_may_have_tag(const struct cryptcat *cc, const CTL_ENTRY *entry, const WCHAR *tag, BOOL v2)
+{
+    static const WCHAR hex[] = L"0123456789ABCDEF";
+    const CRYPT_DATA_BLOB *identifier = &entry->SubjectIdentifier;
+    DWORD i;
+
+    if (v2)
+    {
+        for (i = 0; i < identifier->cbData; i++)
+        {
+            if (tag[i * 2] != hex[identifier->pbData[i] >> 4] || tag[i * 2 + 1] != hex[identifier->pbData[i] & 0xf])
+                return FALSE;
+        }
+        return !tag[i * 2];
+    }
+    if (cc->version != CRYPTCAT_VERSION_1)
+        return TRUE;
+    for (i = 0; i < identifier->cbData / sizeof(WCHAR); i++)
+    {
+        if (tag[i] != (WCHAR)(identifier->pbData[i * 2] | identifier->pbData[i * 2 + 1] << 8))
+            return FALSE;
+        if (!tag[i])
+            return TRUE;
+    }
+    return !tag[i];
+}
+
+static CRYPTCATMEMBER *catalog_find_tag(struct cryptcat *cc, const WCHAR *tag)
+{
+    CRYPTCATMEMBER *member;
+    DWORD position;
+    BOOL v2;
+
+    if (!cc->inner)
+        return NULL;
+    v2 = catalog_is_v2(cc);
+    for (position = 0; position < cc->inner->cCTLEntry; position++)
+    {
+        if (!catalog_entry_may_have_tag(cc, catalog_entry(cc, position), tag, v2) || !(member = catalog_member_at(cc, position)))
+            continue;
+        if (member->pwszReferenceTag && !wcscmp(member->pwszReferenceTag, tag))
+            return member;
+        catalog_free_found_member(member);
+    }
+    return NULL;
+}
+
+/* The digest ends the encoded indirect data. A version 2 member without indirect data has the digest as its identifier. */
+static BOOL catalog_entry_may_have_hash(const CTL_ENTRY *entry, const BYTE *hash, DWORD size, BOOL v2)
+{
+    DWORD i;
+
+    if (v2 && entry->SubjectIdentifier.cbData == size && !memcmp(entry->SubjectIdentifier.pbData, hash, size))
+        return TRUE;
+    for (i = 0; i < entry->cAttribute; i++)
+    {
+        const CRYPT_ATTRIBUTE *attr = &entry->rgAttribute[i];
+
+        if (attr->cValue == 1 && attr->rgValue->cbData >= size && !strcmp(attr->pszObjId, SPC_INDIRECT_DATA_OBJID) &&
+            !memcmp(attr->rgValue->pbData + attr->rgValue->cbData - size, hash, size))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL catalog_lists_hash(struct cryptcat *cc, const BYTE *hash, DWORD size)
+{
+    CRYPTCATMEMBER *member;
+    DWORD position;
+    BOOL v2, found;
+
+    if (!cc->inner)
+        return FALSE;
+    v2 = catalog_is_v2(cc);
+    for (position = 0; position < cc->inner->cCTLEntry; position++)
+    {
+        if (!catalog_entry_may_have_hash(catalog_entry(cc, position), hash, size, v2) || !(member = catalog_member_at(cc, position)))
+            continue;
+        found = member->pIndirectData && member->pIndirectData->Digest.cbData == size &&
+                !memcmp(member->pIndirectData->Digest.pbData, hash, size);
+        catalog_free_found_member(member);
+        if (found)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+#endif
 static CTL_INFO *decode_inner_content(HANDLE hmsg, DWORD encoding, DWORD *len)
 {
     DWORD size;

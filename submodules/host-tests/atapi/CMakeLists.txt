@@ -6,3 +6,4 @@ COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 ]=]
 
 host_c_test(NAME atapi.mode_pages SOURCE t_mode_pages.c COMPONENT atapi)
+host_c_test(NAME atapi.six_byte_lba SOURCE t_six_byte_lba.c COMPONENT atapi)

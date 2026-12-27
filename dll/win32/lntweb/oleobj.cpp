@@ -1821,8 +1821,10 @@ DispatchEx::GetNextDispID(DWORD, DISPID Id, DISPID *Next)
 
 STDMETHODIMP
 DispatchEx::InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
-                     IServiceProvider *)
+                     IServiceProvider *Caller)
 {
+    if (m_Owner->RefusesCaller(Caller))
+        return PermissionDenied(Exception);
     if (Flags == (DISPATCH_METHOD | DISPATCH_PROPERTYGET) && (!Params || !Params->cArgs) && !LegacyDispatchMode(m_Owner))
         Flags = DISPATCH_PROPERTYGET;
     return m_Owner->Invoke(Id, IID_NULL, Lcid, Flags, Params, Result, Exception, nullptr);

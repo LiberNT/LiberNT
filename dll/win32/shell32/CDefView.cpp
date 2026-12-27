@@ -2769,12 +2769,9 @@ LRESULT CDefView::OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
         iItem = image >= 0 ? (INT)m_ListView.SendMessageW(LVM_FINDITEMW, -1, (LPARAM)&find) : -1;
         /* the address may belong to a newer item by now */
         if (iItem >= 0 && ILGetSize(_PidlByItem(iItem)) == ILGetSize(pidl) &&
-            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)) && PeekItemImage(iItem) != image)
+            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)))
         {
-            LVITEMW lvItem = { LVIF_IMAGE, iItem };
-
-            lvItem.iImage = image;
-            m_ListView.SetItem(&lvItem);
+            ApplyLoadedIcon(m_ListView, iItem, PeekItemImage(iItem), image);
         }
         ILFree(pidl);
     }
@@ -3126,17 +3123,22 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
         if (!nAreas)
             rcAreas[nAreas++] = rcClient;
 
-        RECT requested = rcBounds;
-        OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
-        for (UINT i = 0; i < nAreas; ++i)
+        /* A free point can snap onto an occupied cell. Only free positioning
+         * can use the drop coordinates without checking the grid below. */
+        if (_GetSnapToGrid() != S_OK)
         {
-            const RECT &area = rcAreas[i];
-            if (requested.left >= area.left && requested.top >= area.top &&
-                requested.right <= area.right && requested.bottom <= area.bottom)
+            RECT requested = rcBounds;
+            OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
+            for (UINT i = 0; i < nAreas; ++i)
             {
-                POINT position = *desired;
-                m_ListView.SetItemPosition(nItem, &position);
-                return;
+                const RECT &area = rcAreas[i];
+                if (requested.left >= area.left && requested.top >= area.top &&
+                    requested.right <= area.right && requested.bottom <= area.bottom)
+                {
+                    POINT position = *desired;
+                    m_ListView.SetItemPosition(nItem, &position);
+                    return;
+                }
             }
         }
 

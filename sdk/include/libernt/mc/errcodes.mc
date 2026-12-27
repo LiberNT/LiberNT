@@ -25,7 +25,9 @@ LanguageNames=(English=0x409:MSG00409
                Russian=0x419:MSG00419
                Polish=0x415:MSG00415
                Romanian=0x418:MSG00418
-               Japanese=0x411:MSG00411)
+               Japanese=0x411:MSG00411
+               Chinese=0x804:MSG00804
+               Taiwanese=0x404:MSG00404)
 
 MessageId=0
 Severity=Success
@@ -45,6 +47,12 @@ Operația a fost finalizată cu succes.
 .
 Language=Japanese
 操作は正常に完了しました。
+.
+Language=Chinese
+操作成功完成。
+.
+Language=Taiwanese
+操作順利完成。
 .
 
 MessageId=1
@@ -66,6 +74,12 @@ Funcție eronată.
 Language=Japanese
 関数が正しくありません。
 .
+Language=Chinese
+函数不正确。
+.
+Language=Taiwanese
+不正確的函式。
+.
 
 MessageId=2
 Severity=Success
@@ -85,6 +99,12 @@ Fișierul specificat nu poate fi găsit.
 .
 Language=Japanese
 指定されたファイルが見つかりません。
+.
+Language=Chinese
+系统找不到指定的文件。
+.
+Language=Taiwanese
+系統找不到指定的檔案。
 .
 
 MessageId=3
@@ -106,6 +126,12 @@ Calea specificată nu a fost găsită.
 Language=Japanese
 指定されたパスが見つかりません。
 .
+Language=Chinese
+系统找不到指定的路径。
+.
+Language=Taiwanese
+系統找不到指定的路徑。
+.
 
 MessageId=4
 Severity=Success
@@ -125,6 +151,12 @@ Fișierul nu poate fi deschis.
 .
 Language=Japanese
 システムがファイルを開けません。
+.
+Language=Chinese
+系统无法打开文件。
+.
+Language=Taiwanese
+系統無法開啟檔案。
 .
 
 MessageId=5
@@ -146,6 +178,12 @@ Acces respins.
 Language=Japanese
 アクセスが拒否されました。
 .
+Language=Chinese
+拒绝访问。
+.
+Language=Taiwanese
+存取被拒。
+.
 
 MessageId=6
 Severity=Success
@@ -165,6 +203,12 @@ Identificator de gestiune eronat.
 .
 Language=Japanese
 ハンドルが無効です。
+.
+Language=Chinese
+句柄无效。
+.
+Language=Taiwanese
+控制代碼無效。
 .
 
 MessageId=7
@@ -186,6 +230,12 @@ Blocurile de control al stocării au fost deteriorate.
 Language=Japanese
 ストレージ制御ブロックが破壊されました。
 .
+Language=Chinese
+存储控制块已被损坏。
+.
+Language=Taiwanese
+儲存體控制區塊已損毀。
+.
 
 MessageId=8
 Severity=Success
@@ -205,6 +255,12 @@ Spațiul de stocare disponibil este insuficient pentru procesarea acestei comanz
 .
 Language=Japanese
 このコマンドを処理するのに十分なメモリ リソースがありません。
+.
+Language=Chinese
+存储空间不足，无法处理此命令。
+.
+Language=Taiwanese
+儲存體空間不足，無法處理此命令。
 .
 
 MessageId=9
@@ -226,6 +282,12 @@ Adresa blocului de control al stocării nu este validă.
 Language=Japanese
 ストレージ コントロール ブロック アドレスが無効です。
 .
+Language=Chinese
+存储控制块地址无效。
+.
+Language=Taiwanese
+儲存體控制區塊位址無效。
+.
 
 MessageId=10
 Severity=Success
@@ -245,6 +307,12 @@ Mediul current nu corespunde.
 .
 Language=Japanese
 環境が不正です。
+.
+Language=Chinese
+环境不正确。
+.
+Language=Taiwanese
+環境不正確。
 .
 
 MessageId=11
@@ -266,6 +334,12 @@ Program cu format necorespunzător.
 Language=Japanese
 不正なフォーマットでプログラムをロードしようとしました。
 .
+Language=Chinese
+试图加载格式不正确的程序。
+.
+Language=Taiwanese
+嘗試載入格式錯誤的程式。
+.
 
 MessageId=12
 Severity=Success
@@ -285,6 +359,12 @@ Codul de acces nu este valid.
 .
 Language=Japanese
 アクセス コードが無効です。
+.
+Language=Chinese
+访问码无效。
+.
+Language=Taiwanese
+存取碼無效。
 .
 
 MessageId=13
@@ -306,6 +386,12 @@ Date nevalide.
 Language=Japanese
 データが無効です。
 .
+Language=Chinese
+数据无效。
+.
+Language=Taiwanese
+資料無效。
+.
 
 MessageId=14
 Severity=Success
@@ -325,6 +411,12 @@ Spațiul de stocare disponibil este insuficient pentru completarea acestei opera
 .
 Language=Japanese
 この操作を完了するのに十分なメモリ リソースがありません。
+.
+Language=Chinese
+存储空间不足，无法完成此操作。
+.
+Language=Taiwanese
+儲存空間不足，無法完成這項操作。
 .
 
 MessageId=15
@@ -346,6 +438,12 @@ Unitatea de stocare specificată a fost găsită.
 Language=Japanese
 指定されたドライブが見つかりません。
 .
+Language=Chinese
+系统找不到指定的驱动器。
+.
+Language=Taiwanese
+系統找不到指定的磁碟機。
+.
 
 MessageId=16
 Severity=Success
@@ -365,6 +463,12 @@ Directorul nu poate fi eliminat.
 .
 Language=Japanese
 ディレクトリを削除できません。
+.
+Language=Chinese
+无法删除该目录。
+.
+Language=Taiwanese
+無法移除此目錄。
 .
 
 MessageId=17
@@ -386,6 +490,12 @@ Fișierul nu poate fi mutat pe o altă unitate de stocare.
 Language=Japanese
 システムはファイルを別のディスク ドライブに移動できません。
 .
+Language=Chinese
+系统无法将文件移到不同的磁盘驱动器。
+.
+Language=Taiwanese
+系統無法將檔案移至不同的磁碟機。
+.
 
 MessageId=18
 Severity=Success
@@ -405,6 +515,12 @@ Fișierul nu poate fi mutat pe o altă unitate de stocare.
 .
 Language=Japanese
 ファイルがありません。
+.
+Language=Chinese
+没有更多文件。
+.
+Language=Taiwanese
+沒有其他檔案。
 .
 
 MessageId=19
@@ -426,6 +542,12 @@ Mediul de stocare este protejat la scriere.
 Language=Japanese
 メディアが書き込み保護されています。
 .
+Language=Chinese
+介质受写入保护。
+.
+Language=Taiwanese
+媒體有寫入保護。
+.
 
 MessageId=20
 Severity=Success
@@ -445,6 +567,12 @@ Dispozitivul specificat a fost găsit.
 .
 Language=Japanese
 指定されたデバイスが見つかりません。
+.
+Language=Chinese
+系统找不到指定的设备。
+.
+Language=Taiwanese
+系統找不到指定的裝置。
 .
 
 MessageId=21
@@ -466,6 +594,12 @@ Dispozitivul nu este disponibil.
 Language=Japanese
 デバイスの準備ができていません。
 .
+Language=Chinese
+设备未就绪。
+.
+Language=Taiwanese
+裝置未就緒。
+.
 
 MessageId=22
 Severity=Success
@@ -485,6 +619,12 @@ Dispozitivul nu recunoaște comanda.
 .
 Language=Japanese
 デバイスがコマンドを認識しません。
+.
+Language=Chinese
+设备不识别此命令。
+.
+Language=Taiwanese
+裝置無法辨識此命令。
 .
 
 MessageId=23
@@ -506,6 +646,12 @@ Eroare de date (sumă de control necorespunzătoare).
 Language=Japanese
 データエラー (巡回冗長検査) です。
 .
+Language=Chinese
+数据错误（循环冗余检查）。
+.
+Language=Taiwanese
+資料錯誤（循環冗餘檢查）。
+.
 
 MessageId=24
 Severity=Success
@@ -525,6 +671,12 @@ Comanda emisă de program are o lungime necorespunzătoare.
 .
 Language=Japanese
 プログラムがコマンドを発行しましたが、コマンド長が正しくありません。
+.
+Language=Chinese
+程序发出命令，但命令长度不正确。
+.
+Language=Taiwanese
+程式發出命令，但命令長度不正確。
 .
 
 MessageId=25
@@ -546,6 +698,12 @@ Unitatea de stocare nu poate localiza o anumită zonă sau pistă de pe disc.
 Language=Japanese
 ドライブがディスク上の特定の領域またはトラックを検索できません。
 .
+Language=Chinese
+驱动器找不到磁盘上的特定区域或磁道。
+.
+Language=Taiwanese
+磁碟機找不到磁碟上的特定區域或磁軌。
+.
 
 MessageId=26
 Severity=Success
@@ -565,6 +723,12 @@ Discul dur sau flexibil specificat nu poate fi accesat.
 .
 Language=Japanese
 指定されたディスクまたはディスケットにアクセスできません。
+.
+Language=Chinese
+无法访问指定的磁盘或软盘。
+.
+Language=Taiwanese
+無法存取指定的磁碟或磁片。
 .
 
 MessageId=27
@@ -586,6 +750,12 @@ Unitatea de stocare nu poate găsi sectorul solicitat.
 Language=Japanese
 ドライブが要求されたセクタを見つけることができません。
 .
+Language=Chinese
+驱动器找不到请求的扇区。
+.
+Language=Taiwanese
+磁碟機找不到要求的磁區。
+.
 
 MessageId=28
 Severity=Success
@@ -605,6 +775,12 @@ Imprimanta nu mai are hârtie.
 .
 Language=Japanese
 プリンタの用紙がありません。
+.
+Language=Chinese
+打印机缺纸。
+.
+Language=Taiwanese
+印表機缺紙。
 .
 
 MessageId=29
@@ -626,6 +802,12 @@ Imprimanta nu mai are hârtie.
 Language=Japanese
 システムは指定されたデバイスに書き込めません。
 .
+Language=Chinese
+系统无法写入指定的设备。
+.
+Language=Taiwanese
+系統無法寫入指定的裝置。
+.
 
 MessageId=30
 Severity=Success
@@ -645,6 +827,12 @@ Eșec la citirea de pe dispozitivul specificat.
 .
 Language=Japanese
 指定されたデバイスから読み取ることができません。
+.
+Language=Chinese
+系统无法从指定的设备读取。
+.
+Language=Taiwanese
+系統無法從指定的裝置讀取。
 .
 
 MessageId=31
@@ -666,6 +854,12 @@ Dispozitivul atașat nu funcționează.
 Language=Japanese
 システムに接続されたデバイスが機能していません。
 .
+Language=Chinese
+连到系统上的设备没有发挥作用。
+.
+Language=Taiwanese
+連接到系統的裝置沒有作用。
+.
 
 MessageId=32
 Severity=Success
@@ -685,6 +879,12 @@ Fișierul nu poate fi accesat în acest proces deoarece este utilizat într-un a
 .
 Language=Japanese
 他のプロセスによって使用されているため、プロセスはファイルにアクセスできません。
+.
+Language=Chinese
+进程无法访问该文件，因为另一个进程正在使用它。
+.
+Language=Taiwanese
+處理程序無法存取檔案，因為檔案正由另一個處理程序使用。
 .
 
 MessageId=33
@@ -706,6 +906,12 @@ Fișierul nu poate fi accesat în acest proces deoarece o porțiune a sa a fost 
 Language=Japanese
 他のプロセスがファイルの一部をロックしたため、プロセスがファイルにアクセスできません。
 .
+Language=Chinese
+进程无法访问该文件，因为另一个进程已锁定文件的一部分。
+.
+Language=Taiwanese
+處理程序無法存取檔案，因為另一個處理程序已鎖定檔案的一部分。
+.
 
 MessageId=34
 Severity=Success
@@ -725,6 +931,12 @@ Discul flexibil din unitate nu este necorespunzător. Introduceți %2 (Număr Se
 .
 Language=Japanese
 誤ったディスケットがドライブに入っています。ドライブ %1 に %2 (ボリューム シリアル番号: %3)  を挿入してください。
+.
+Language=Chinese
+驱动器中的软盘不对。请将 %2（卷序列号：%3）插入驱动器 %1。
+.
+Language=Taiwanese
+磁碟機中的磁片不正確。請將 %2（磁碟區序號：%3）插入磁碟機 %1。
 .
 
 MessageId=36
@@ -746,6 +958,12 @@ Numărul de fișiere deschise pentru partajare este prea mare.
 Language=Japanese
 共有で開いているファイルが多すぎます。
 .
+Language=Chinese
+打开的共享文件太多。
+.
+Language=Taiwanese
+開啟太多共用檔案。
+.
 
 MessageId=38
 Severity=Success
@@ -765,6 +983,12 @@ Sfârșitul fișierului a fost atins.
 .
 Language=Japanese
 ファイルの最後に到達しました。
+.
+Language=Chinese
+已到达文件结尾。
+.
+Language=Taiwanese
+已到達檔案結尾。
 .
 
 MessageId=39
@@ -786,6 +1010,12 @@ Discul este plin.
 Language=Japanese
 ディスクがいっぱいです。
 .
+Language=Chinese
+磁盘已满。
+.
+Language=Taiwanese
+磁碟已滿。
+.
 
 MessageId=50
 Severity=Success
@@ -805,6 +1035,12 @@ Solicitarea nu este acceptată.
 .
 Language=Japanese
 そのリクエストはサポートされていません。
+.
+Language=Chinese
+不支持该请求。
+.
+Language=Taiwanese
+不支援這個要求。
 .
 
 MessageId=51
@@ -826,6 +1062,12 @@ Calea în rețea nu a fost găsită. Asigurați-vă că este corectă și că de
 Language=Japanese
 LiberNTでネットワークパスが見つかりません。ネットワークパスが正しく、宛先コンピュータがビジー状態または電源オフになっていないことを確認します。それでもLiberNTがネットワークパスを見つけられない場合は、ネットワーク管理者に連絡してください。
 .
+Language=Chinese
+LiberNT 找不到网络路径。请确认网络路径是否正确以及目标计算机是否正忙或已关闭。如果 LiberNT 仍然找不到网络路径，请与网络管理员联系。
+.
+Language=Taiwanese
+LiberNT 找不到網路路徑。請確認網路路徑正確，且目的地電腦並非忙碌中或已關閉。如果 LiberNT 仍然找不到網路路徑，請連絡您的網路系統管理員。
+.
 
 MessageId=52
 Severity=Success
@@ -845,6 +1087,12 @@ Nu poate fi realizată o conexiune deoarece un nume duplicat există deja în re
 .
 Language=Japanese
 ネットワーク上に重複した名前が存在するため、接続できませんでした。ドメインに参加している場合は、コントロールパネルの[システム]でコンピュータ名を変更し、再試行してください。ワークグループに参加している場合は、別のワークグループ名を選択してください。
+.
+Language=Chinese
+由于网络上有重名，因此没有连接。请到“控制面板”中的“系统”更改计算机名称，然后重试。
+.
+Language=Taiwanese
+由於網路上有重複的名稱，所以無法連線。請移至控制台中的「系統」變更電腦名稱，然後再試一次。
 .
 
 MessageId=53
@@ -866,6 +1114,12 @@ Calea în rețea a fost găsită.
 Language=Japanese
 ネットワークパスが見つかりませんでした。
 .
+Language=Chinese
+找不到网络路径。
+.
+Language=Taiwanese
+找不到網路路徑。
+.
 
 MessageId=54
 Severity=Success
@@ -885,6 +1139,12 @@ Rețeaua este ocupată.
 .
 Language=Japanese
 ネットワークがビジーです。
+.
+Language=Chinese
+网络正忙。
+.
+Language=Taiwanese
+網路忙碌中。
 .
 
 MessageId=55
@@ -906,6 +1166,12 @@ Dispozitivul specificat sau resursa în rețea nu mai este disponibilă.
 Language=Japanese
 指定されたネットワークリソースまたはデバイスは使用できなくなりました。
 .
+Language=Chinese
+指定的网络资源或设备已不再可用。
+.
+Language=Taiwanese
+指定的網路資源或裝置已無法使用。
+.
 
 MessageId=56
 Severity=Success
@@ -925,6 +1191,12 @@ Limita pentru comanda BIOS de rețea a fost atinsă.
 .
 Language=Japanese
 ネットワーク BIOS コマンドの上限に達しました。
+.
+Language=Chinese
+已达到网络 BIOS 命令限制。
+.
+Language=Taiwanese
+已達到網路 BIOS 命令限制。
 .
 
 MessageId=57
@@ -946,6 +1218,12 @@ Dispozitivul de rețea a raportat o eroare.
 Language=Japanese
 ネットワーク アダプタのハードウェア エラーが発生しました。
 .
+Language=Chinese
+发生网络适配器硬件错误。
+.
+Language=Taiwanese
+發生網路介面卡硬體錯誤。
+.
 
 MessageId=58
 Severity=Success
@@ -965,6 +1243,12 @@ Serverul specificat nu poate îndeplini operația solicitată.
 .
 Language=Japanese
 指定されたサーバーは要求された操作を実行できません。
+.
+Language=Chinese
+指定的服务器无法执行请求的操作。
+.
+Language=Taiwanese
+指定的伺服器無法執行所要求的操作。
 .
 
 MessageId=59
@@ -986,6 +1270,12 @@ Eroare neașteptată de rețea.
 Language=Japanese
 予期しないネットワーク エラーが発生しました。
 .
+Language=Chinese
+发生意外的网络错误。
+.
+Language=Taiwanese
+發生未預期的網路錯誤。
+.
 
 MessageId=60
 Severity=Success
@@ -1005,6 +1295,12 @@ Adaptor de rețea necompatibil.
 .
 Language=Japanese
 リモート アダプタに互換性がありません。
+.
+Language=Chinese
+远程适配器不兼容。
+.
+Language=Taiwanese
+遠端介面卡不相容。
 .
 
 MessageId=61
@@ -1026,6 +1322,12 @@ Lista comenzilor de imprimare este plină.
 Language=Japanese
 プリンタキューがいっぱいです。
 .
+Language=Chinese
+打印机队列已满。
+.
+Language=Taiwanese
+印表機佇列已滿。
+.
 
 MessageId=62
 Severity=Success
@@ -1045,6 +1347,12 @@ Serviciul de imprimare nu mai dispune de spațiu pentru fișierele în așteptar
 .
 Language=Japanese
 印刷待機中のファイルを保存する領域がサーバーにありません。
+.
+Language=Chinese
+服务器上没有可用空间来存储等待打印的文件。
+.
+Language=Taiwanese
+伺服器上沒有空間可儲存等待列印的檔案。
 .
 
 MessageId=63
@@ -1066,6 +1374,12 @@ Fișierul dvs. în așteptarea imprimării a fost eliminat.
 Language=Japanese
 印刷待機中のファイルが削除されました。
 .
+Language=Chinese
+等待打印的文件已被删除。
+.
+Language=Taiwanese
+您等待列印的檔案已遭刪除。
+.
 
 MessageId=64
 Severity=Success
@@ -1085,6 +1399,12 @@ Numele de rețea specificat nu mai este disponibil.
 .
 Language=Japanese
 指定されたネットワーク名は使用できなくなりました。
+.
+Language=Chinese
+指定的网络名不再可用。
+.
+Language=Taiwanese
+指定的網路名稱已經無法使用。
 .
 
 MessageId=65
@@ -1106,6 +1426,12 @@ Accesul la rețea este respins.
 Language=Japanese
 ネットワークアクセスが拒否されました。
 .
+Language=Chinese
+拒绝网络访问。
+.
+Language=Taiwanese
+拒絕網路存取。
+.
 
 MessageId=66
 Severity=Success
@@ -1125,6 +1451,12 @@ Tipul resursei de rețea nu este corespunzător.
 .
 Language=Japanese
 ネットワークリソースのタイプが正しくありません。
+.
+Language=Chinese
+网络资源类型不正确。
+.
+Language=Taiwanese
+網路資源類型不正確。
 .
 
 MessageId=67
@@ -1146,6 +1478,12 @@ Numele de rețea nu este găsit.
 Language=Japanese
 ネットワーク名が見つかりません。
 .
+Language=Chinese
+找不到网络名。
+.
+Language=Taiwanese
+找不到網路名稱。
+.
 
 MessageId=68
 Severity=Success
@@ -1165,6 +1503,12 @@ Limita pentru numele plăcii adaptorului de rețea al calculatorului local a fos
 .
 Language=Japanese
 ローカル コンピュータのネットワーク アダプタ カードの名前の制限を超えました。
+.
+Language=Chinese
+超出了本地计算机网络适配器的名称限制。
+.
+Language=Taiwanese
+已超出本機電腦網路介面卡的名稱限制。
 .
 
 MessageId=69
@@ -1186,6 +1530,12 @@ Limita pentru sesiunea BIOS de rețea a fost depășită.
 Language=Japanese
 ネットワークBIOSセッションの制限を超えました。
 .
+Language=Chinese
+已超出网络 BIOS 会话限制。
+.
+Language=Taiwanese
+已超過網路 BIOS 工作階段限制。
+.
 
 MessageId=70
 Severity=Success
@@ -1205,6 +1555,12 @@ Serverul accesat la distanță fie este în pauză fie este în curs de repornir
 .
 Language=Japanese
 リモートサーバーが一時停止されたか、起動中です。
+.
+Language=Chinese
+远程服务器已暂停或正在启动。
+.
+Language=Taiwanese
+遠端伺服器已暫停或正在啟動中。
 .
 
 MessageId=71
@@ -1226,6 +1582,12 @@ Calculatorul accesat la distanță nu acceptă mai multe conexiuni deoarece limi
 Language=Japanese
 このコンピュータが受け入れられるだけの接続がすでにあるため、現時点ではこのリモートコンピュータにこれ以上接続できません。
 .
+Language=Chinese
+现在无法再连接到此远程计算机，因为已达到该计算机可接受的连接数上限。
+.
+Language=Taiwanese
+目前無法再連線到此遠端電腦，因為已達到該電腦可接受的連線數上限。
+.
 
 MessageId=72
 Severity=Success
@@ -1245,6 +1607,12 @@ Dispozitivul de disc sau imprimanta specificată este în pauză.
 .
 Language=Japanese
 指定されたプリンタまたはディスクデバイスが一時停止しました。
+.
+Language=Chinese
+指定的打印机或磁盘设备已暂停。
+.
+Language=Taiwanese
+指定的印表機或磁碟裝置已暫停。
 .
 
 MessageId=80
@@ -1266,6 +1634,12 @@ Fișierul există.
 Language=Japanese
 ファイルが存在します。
 .
+Language=Chinese
+文件存在。
+.
+Language=Taiwanese
+檔案存在。
+.
 
 MessageId=82
 Severity=Success
@@ -1285,6 +1659,12 @@ Fișierul sau directorul dat nu poate fi creat.
 .
 Language=Japanese
 ディレクトリまたはファイルを作成できません。
+.
+Language=Chinese
+无法创建目录或文件。
+.
+Language=Taiwanese
+無法建立目錄或檔案。
 .
 
 MessageId=83
@@ -1306,6 +1686,12 @@ Eroare la INT 24.
 Language=Japanese
 INT 24で失敗しました。
 .
+Language=Chinese
+INT 24 失败。
+.
+Language=Taiwanese
+INT 24 失敗。
+.
 
 MessageId=84
 Severity=Success
@@ -1325,6 +1711,12 @@ Necesarul de spațiu pentru această solicitare nu este disponibil.
 .
 Language=Japanese
 この要求を処理するストレージがありません。
+.
+Language=Chinese
+没有可用于处理此请求的存储空间。
+.
+Language=Taiwanese
+沒有可用於處理此要求的儲存空間。
 .
 
 MessageId=85
@@ -1346,6 +1738,12 @@ Acest nume de dispozitiv local este deja în uz.
 Language=Japanese
 ローカルデバイス名はすでに使用中です。
 .
+Language=Chinese
+本地设备名已在使用中。
+.
+Language=Taiwanese
+本機裝置名稱已在使用中。
+.
 
 MessageId=86
 Severity=Success
@@ -1365,6 +1763,12 @@ Parola specificată de rețea nu este corectă.
 .
 Language=Japanese
 指定されたネットワークパスワードが正しくありません。
+.
+Language=Chinese
+指定的网络密码不正确。
+.
+Language=Taiwanese
+指定的網路密碼不正確。
 .
 
 MessageId=87
@@ -1386,6 +1790,12 @@ Parametru necorespunzător.
 Language=Japanese
 パラメータが不正です。
 .
+Language=Chinese
+参数错误。
+.
+Language=Taiwanese
+參數錯誤。
+.
 
 MessageId=88
 Severity=Success
@@ -1405,6 +1815,12 @@ Eroare de scriere în rețea.
 .
 Language=Japanese
 ネットワークで書き込みエラーが発生しました。
+.
+Language=Chinese
+网络上发生写入错误。
+.
+Language=Taiwanese
+網路上發生寫入錯誤。
 .
 
 MessageId=89
@@ -1426,6 +1842,12 @@ La moment în sistem nu pot fi lansate noi procese.
 Language=Japanese
 システムは現時点で別のプロセスを開始できません。
 .
+Language=Chinese
+系统此时无法启动另一个进程。
+.
+Language=Taiwanese
+系統此時無法啟動另一個處理程序。
+.
 
 MessageId=100
 Severity=Success
@@ -1445,6 +1867,12 @@ Un semafor nou de sistem nu poate fi creat.
 .
 Language=Japanese
 別のシステム セマフォを作成できません。
+.
+Language=Chinese
+无法创建更多系统信号量。
+.
+Language=Taiwanese
+無法建立另一個系統號誌。
 .
 
 MessageId=101
@@ -1466,6 +1894,12 @@ Semaforul exclusiv aparține unui alt proces.
 Language=Japanese
 排他セマフォが他のプロセスによって所有されています。
 .
+Language=Chinese
+另一个进程已拥有独占信号量。
+.
+Language=Taiwanese
+獨佔號誌已被另一個處理程序所擁有。
+.
 
 MessageId=102
 Severity=Success
@@ -1485,6 +1919,12 @@ Semaforul este activ și nu poate fi închis.
 .
 Language=Japanese
 セマフォが設定されていて閉じることができない
+.
+Language=Chinese
+信号量已设置，无法关闭。
+.
+Language=Taiwanese
+號誌已設定，無法關閉。
 .
 
 MessageId=103
@@ -1506,6 +1946,12 @@ Semaforul nu poate fi reactivat.
 Language=Japanese
 セマフォを再び設定できません。
 .
+Language=Chinese
+无法再次设置信号量。
+.
+Language=Taiwanese
+無法再次設定號誌。
+.
 
 MessageId=104
 Severity=Success
@@ -1525,6 +1971,12 @@ Cererea de acces exclusiv la semafoare nu este permisă în timpul unei întreru
 .
 Language=Japanese
 割り込み時に排他セマフォを要求できません。
+.
+Language=Chinese
+无法在中断时请求独占信号量。
+.
+Language=Taiwanese
+無法在中斷時要求獨佔號誌。
 .
 
 MessageId=105
@@ -1546,6 +1998,12 @@ Apartenența acestui semafor la procesul său a luat sfârșit.
 Language=Japanese
 このセマフォの以前の所有権は終了しました。
 .
+Language=Chinese
+此信号量的前一个所有权已结束。
+.
+Language=Taiwanese
+此號誌先前的擁有權已結束。
+.
 
 MessageId=106
 Severity=Success
@@ -1565,6 +2023,12 @@ Introduceți discul flexibil pentru unitatea %1.
 .
 Language=Japanese
 ドライブ %1 用のディスケットを挿入してください。
+.
+Language=Chinese
+请插入驱动器 %1 的软盘。
+.
+Language=Taiwanese
+請插入磁碟機 %1 的磁片。
 .
 
 MessageId=107
@@ -1586,6 +2050,12 @@ Programul a fost oprit deoarece nu a fost introdus un disc flexibil alternativ.
 Language=Japanese
 代替ディスケットが挿入されていないため、プログラムが停止しました。
 .
+Language=Chinese
+因为没有插入备用软盘，程序已停止。
+.
+Language=Taiwanese
+程式已停止，因為沒有插入替代磁片。
+.
 
 MessageId=108
 Severity=Success
@@ -1605,6 +2075,12 @@ Discul este în uz sau este blocat de un alt proces.
 .
 Language=Japanese
 ディスクが使用中か、他のプロセスによってロックされています。
+.
+Language=Chinese
+磁盘正在使用中或被另一个进程锁定。
+.
+Language=Taiwanese
+磁碟正在使用中或被另一個處理程序鎖定。
 .
 
 MessageId=109
@@ -1626,6 +2102,12 @@ Canalul a fost închis.
 Language=Japanese
 パイプが終了しました。
 .
+Language=Chinese
+管道已结束。
+.
+Language=Taiwanese
+管線已結束。
+.
 
 MessageId=110
 Severity=Success
@@ -1645,6 +2127,12 @@ Dispozitivul sau fișierul specificat nu poate fi deschis.
 .
 Language=Japanese
 システムは指定されたデバイスまたはファイルを開けません。
+.
+Language=Chinese
+系统无法打开指定的设备或文件。
+.
+Language=Taiwanese
+系統無法開啟指定的裝置或檔案。
 .
 
 MessageId=111
@@ -1666,6 +2154,12 @@ Numele de fișier este prea lung.
 Language=Japanese
 ファイル名が長すぎます。
 .
+Language=Chinese
+文件名太长。
+.
+Language=Taiwanese
+檔案名稱太長。
+.
 
 MessageId=112
 Severity=Success
@@ -1685,6 +2179,12 @@ Nu mai este spațiu suficient pe disc.
 .
 Language=Japanese
 ディスクに十分な空き容量がありません。
+.
+Language=Chinese
+磁盘空间不足。
+.
+Language=Taiwanese
+磁碟空間不足。
 .
 
 MessageId=113
@@ -1706,6 +2206,12 @@ Nu mai sunt disponibili identificatori interni de fișier.
 Language=Japanese
 使用可能な内部ファイル識別子がありません。
 .
+Language=Chinese
+没有更多可用的内部文件标识符。
+.
+Language=Taiwanese
+沒有其他可用的內部檔案識別碼。
+.
 
 MessageId=114
 Severity=Success
@@ -1725,6 +2231,12 @@ Identificatorul intern de fișier țintă este necorespunzător.
 .
 Language=Japanese
 対象の内部ファイル識別子が不正です。
+.
+Language=Chinese
+目标内部文件标识符不正确。
+.
+Language=Taiwanese
+目標內部檔案識別碼不正確。
 .
 
 MessageId=117
@@ -1746,6 +2258,12 @@ Apelul IOCTL efectuat de programul aplicație nu este corespunzător.
 Language=Japanese
 アプリケーション プログラムが行った IOCTL コールが正しくありません。
 .
+Language=Chinese
+应用程序所做的 IOCTL 调用不正确。
+.
+Language=Taiwanese
+應用程式所發出的 IOCTL 呼叫不正確。
+.
 
 MessageId=118
 Severity=Success
@@ -1765,6 +2283,12 @@ Valoarea parametrului de verificare la scriere nu este corespunzătoare.
 .
 Language=Japanese
 ベリファイ オン ライトのスイッチパラメータ値が正しくありません。
+.
+Language=Chinese
+写入时验证开关参数值不正确。
+.
+Language=Taiwanese
+寫入驗證切換參數值不正確。
 .
 
 MessageId=119
@@ -1786,6 +2310,12 @@ Comanda solicitată nu este acceptată.
 Language=Japanese
 システムは要求されたコマンドをサポートしていません。
 .
+Language=Chinese
+系统不支持所请求的命令。
+.
+Language=Taiwanese
+系統不支援所要求的命令。
+.
 
 MessageId=120
 Severity=Success
@@ -1805,6 +2335,12 @@ Această funcție nu este acceptată în acest sistem.
 .
 Language=Japanese
 この機能はこのシステムではサポートされていません。
+.
+Language=Chinese
+此系统不支持该功能。
+.
+Language=Taiwanese
+這個系統不支援這個功能。
 .
 
 MessageId=121
@@ -1826,6 +2362,12 @@ Perioada de valabilitate a semaforului a expirat.
 Language=Japanese
 セマフォのタイムアウト期間が切れました。
 .
+Language=Chinese
+信号量超时时间已到。
+.
+Language=Taiwanese
+號誌逾時期間已到期。
+.
 
 MessageId=122
 Severity=Success
@@ -1845,6 +2387,12 @@ Zona de date pasată unui apelul de sistem este prea mică.
 .
 Language=Japanese
 システムコールに渡されたデータ領域が小さすぎます。
+.
+Language=Chinese
+传递给系统调用的数据区域太小。
+.
+Language=Taiwanese
+傳遞給系統呼叫的資料區域太小。
 .
 
 MessageId=123
@@ -1866,6 +2414,12 @@ Zona de date pasată unui apelul de sistem este prea mică.
 Language=Japanese
 ファイル名、ディレクトリ名、またはボリューム ラベルの構文が正しくありません。
 .
+Language=Chinese
+文件名、目录名或卷标语法不正确。
+.
+Language=Taiwanese
+檔案名稱、目錄名稱或磁碟區標籤語法不正確。
+.
 
 MessageId=124
 Severity=Success
@@ -1885,6 +2439,12 @@ Nivelul apelului de sistem nu este corespunzător.
 .
 Language=Japanese
 システム コール レベルが正しくありません。
+.
+Language=Chinese
+系统调用级别不正确。
+.
+Language=Taiwanese
+系統呼叫層級不正確。
 .
 
 MessageId=125
@@ -1906,6 +2466,12 @@ Discul nu are etichetă de volum.
 Language=Japanese
 ディスクにボリューム ラベルがありません。
 .
+Language=Chinese
+磁盘没有卷标。
+.
+Language=Taiwanese
+磁碟沒有磁碟區標籤。
+.
 
 MessageId=126
 Severity=Success
@@ -1925,6 +2491,12 @@ Modulul specificat nu a fost găsit.
 .
 Language=Japanese
 指定されたモジュールが見つかりません。
+.
+Language=Chinese
+找不到指定的模块。
+.
+Language=Taiwanese
+找不到指定的模組。
 .
 
 MessageId=127
@@ -1946,6 +2518,12 @@ Procedura specificată nu a fost găsită.
 Language=Japanese
 指定されたプロシージャが見つかりません。
 .
+Language=Chinese
+找不到指定的程序。
+.
+Language=Taiwanese
+找不到指定的程序。
+.
 
 MessageId=128
 Severity=Success
@@ -1965,6 +2543,12 @@ Nu a mai rămas de așteptat nici un sub-proces.
 .
 Language=Japanese
 待機する子プロセスがありません。
+.
+Language=Chinese
+没有等待的子进程。
+.
+Language=Taiwanese
+沒有要等待的子處理程序。
 .
 
 MessageId=129
@@ -1986,6 +2570,12 @@ Aplicația «%1» nu poate fi lansată în mod Win32.
 Language=Japanese
 %1 アプリケーションは Win32 モードで実行できません。
 .
+Language=Chinese
+无法在 Win32 模式中运行 %1 应用程序。
+.
+Language=Taiwanese
+無法在 Win32 模式中執行 %1 應用程式。
+.
 
 MessageId=130
 Severity=Success
@@ -2005,6 +2595,12 @@ Language=Romanian
 .
 Language=Japanese
 開いているディスク パーティションへのファイル ハンドルを生のディスク I/O 以外の操作に使用しようとしました。
+.
+Language=Chinese
+尝试将打开的磁盘分区的文件句柄用于原始磁盘 I/O 以外的操作。
+.
+Language=Taiwanese
+嘗試將已開啟磁碟分割的檔案控制代碼用於原始磁碟 I/O 以外的操作。
 .
 
 MessageId=131
@@ -2026,6 +2622,12 @@ Language=Romanian
 Language=Japanese
 ファイルポインタをファイルの先頭より前に移動しようとしました。
 .
+Language=Chinese
+试图将文件指针移到文件开头之前。
+.
+Language=Taiwanese
+嘗試將檔案指標移到檔案開頭之前。
+.
 
 MessageId=132
 Severity=Success
@@ -2045,6 +2647,12 @@ Indicatorul de fișier nu poate fi plasat pe fișierul sau dispozitivul specific
 .
 Language=Japanese
 指定されたデバイスまたはファイルにファイルポインタを設定できません。
+.
+Language=Chinese
+无法在指定的设备或文件上设置文件指针。
+.
+Language=Taiwanese
+無法在指定的裝置或檔案上設定檔案指標。
 .
 
 MessageId=133
@@ -2066,6 +2674,12 @@ O comandă JOIN sau SUBST nu poate fi lansată pentru o unitate de stocare care 
 Language=Japanese
 JOIN または SUBST コマンドは、以前に結合されたドライブを含むドライブには使用できません。
 .
+Language=Chinese
+不能将 JOIN 或 SUBST 命令用于包含以前已联接驱动器的驱动器。
+.
+Language=Taiwanese
+無法對包含先前已聯結磁碟機的磁碟機使用 JOIN 或 SUBST 命令。
+.
 
 MessageId=134
 Severity=Success
@@ -2085,6 +2699,12 @@ Language=Romanian
 .
 Language=Japanese
 すでに結合されているドライブでJOINまたはSUBSTコマンドを使用しようとしました。
+.
+Language=Chinese
+试图对已经联接的驱动器使用 JOIN 或 SUBST 命令。
+.
+Language=Taiwanese
+嘗試在已經聯結的磁碟機上使用 JOIN 或 SUBST 命令。
 .
 
 MessageId=135
@@ -2106,6 +2726,12 @@ Language=Romanian
 Language=Japanese
 既に置換されているドライブで JOIN コマンドまたは SUBST コマンドを使用しようとしました。
 .
+Language=Chinese
+试图在已替代的驱动器上使用 JOIN 或 SUBST 命令。
+.
+Language=Taiwanese
+嘗試在已被取代的磁碟機上使用 JOIN 或 SUBST 命令。
+.
 
 MessageId=136
 Severity=Success
@@ -2125,6 +2751,12 @@ Language=Romanian
 .
 Language=Japanese
 参加していないドライブの JOIN を削除しようとしました。
+.
+Language=Chinese
+系统试图删除未联接驱动器的 JOIN。
+.
+Language=Taiwanese
+系統嘗試刪除未聯結磁碟機的 JOIN。
 .
 
 MessageId=137
@@ -2146,6 +2778,12 @@ Language=Romanian
 Language=Japanese
 システムは、置換されていないドライブの置換を削除しようとしました。
 .
+Language=Chinese
+系统试图删除未替代驱动器的替代。
+.
+Language=Taiwanese
+系統嘗試刪除未取代磁碟機的取代。
+.
 
 MessageId=138
 Severity=Success
@@ -2165,6 +2803,12 @@ Language=Romanian
 .
 Language=Japanese
 システムは、結合されたドライブ上のディレクトリにドライブを結合しようとしました。
+.
+Language=Chinese
+系统试图将驱动器联接到已联接驱动器上的目录。
+.
+Language=Taiwanese
+系統嘗試將磁碟機聯結至已聯結磁碟機上的目錄。
 .
 
 MessageId=139
@@ -2186,6 +2830,12 @@ Language=Romanian
 Language=Japanese
 システムは、置換されたドライブ上のディレクトリにドライブを置換しようとしました。
 .
+Language=Chinese
+系统试图将一个驱动器替代为已替代驱动器上的目录。
+.
+Language=Taiwanese
+系統嘗試將磁碟機替代為已替代磁碟機上的目錄。
+.
 
 MessageId=140
 Severity=Success
@@ -2205,6 +2855,12 @@ Language=Romanian
 .
 Language=Japanese
 システムは、置換されたドライブ上のディレクトリにドライブを結合しようとしました。
+.
+Language=Chinese
+系统试图将一个驱动器联接到已替代驱动器上的目录。
+.
+Language=Taiwanese
+系統嘗試將磁碟機聯結到已替代磁碟機上的目錄。
 .
 
 MessageId=141
@@ -2226,6 +2882,12 @@ Language=Romanian
 Language=Japanese
 システムは、結合されたドライブ上のディレクトリにドライブをサブストしようとしました。
 .
+Language=Chinese
+系统试图将驱动器 SUBST 到已联结驱动器上的目录。
+.
+Language=Taiwanese
+系統嘗試將磁碟機 SUBST 至已聯結磁碟機上的目錄。
+.
 
 MessageId=142
 Severity=Success
@@ -2245,6 +2907,12 @@ Deocamdată nu pot fi efectuate operații de asociere sau substituție.
 .
 Language=Japanese
 システムは現在 JOIN または SUBST を実行できません。
+.
+Language=Chinese
+系统此时无法执行 JOIN 或 SUBST。
+.
+Language=Taiwanese
+系統此時無法執行 JOIN 或 SUBST。
 .
 
 MessageId=143
@@ -2266,6 +2934,12 @@ O unitate de stocare la sau pentru un director de pe aceiași unitate de stocare
 Language=Japanese
 システムは、同じドライブ上のディレクトリに、または同じドライブ上のディレクトリを結合または置換できません。
 .
+Language=Chinese
+系统无法将驱动器联接或替代到同一驱动器上的目录。
+.
+Language=Taiwanese
+系統無法將磁碟機聯結或替代為同一磁碟機上的目錄。
+.
 
 MessageId=144
 Severity=Success
@@ -2285,6 +2959,12 @@ Directorul nu este subdirector al directorului rădăcină.
 .
 Language=Japanese
 ディレクトリはルート ディレクトリのサブディレクトリではありません。
+.
+Language=Chinese
+该目录不是根目录的子目录。
+.
+Language=Taiwanese
+此目錄不是根目錄的子目錄。
 .
 
 MessageId=145
@@ -2306,6 +2986,12 @@ Directorul nu este gol.
 Language=Japanese
 ディレクトリが空ではありません。
 .
+Language=Chinese
+目录不是空的。
+.
+Language=Taiwanese
+目錄不是空的。
+.
 
 MessageId=146
 Severity=Success
@@ -2325,6 +3011,12 @@ Calea specificată este deja utilizată într-o substituție.
 .
 Language=Japanese
 指定されたパスが置換で使用されています。
+.
+Language=Chinese
+指定的路径正用于替代。
+.
+Language=Taiwanese
+指定的路徑正用於替代。
 .
 
 MessageId=147
@@ -2346,6 +3038,12 @@ Nu există suficiente resurse disponibile pentru a executa această comandă.
 Language=Japanese
 このコマンドを処理するのに十分なリソースがありません。
 .
+Language=Chinese
+没有足够的资源可用，无法处理此命令。
+.
+Language=Taiwanese
+沒有足夠的資源可以處理此命令。
+.
 
 MessageId=148
 Severity=Success
@@ -2365,6 +3063,12 @@ Calea specificată nu poate fi utilizată deocamdată.
 .
 Language=Japanese
 指定されたパスは現在使用できません。
+.
+Language=Chinese
+此时无法使用指定的路径。
+.
+Language=Taiwanese
+目前無法使用指定的路徑。
 .
 
 MessageId=149
@@ -2386,6 +3090,12 @@ Language=Romanian
 Language=Japanese
 ドライブ上のディレクトリが以前の置換の対象であるドライブに参加または置換しようとしました。
 .
+Language=Chinese
+试图联接或替代驱动器，而该驱动器上的目录是先前替代的目标。
+.
+Language=Taiwanese
+嘗試聯結或替代磁碟機，而該磁碟機上的目錄已是先前替代的目標。
+.
 
 MessageId=150
 Severity=Success
@@ -2405,6 +3115,12 @@ Language=Romanian
 .
 Language=Japanese
 システム トレース情報がCONFIG.SYSファイルで指定されていないか、トレースが許可されていません。
+.
+Language=Chinese
+CONFIG.SYS 文件中未指定系统跟踪信息，或者不允许跟踪。
+.
+Language=Taiwanese
+您的 CONFIG.SYS 檔案中未指定系統追蹤資訊，或是不允許追蹤。
 .
 
 MessageId=151
@@ -2426,6 +3142,12 @@ Numărul evenimentelor de semafor specificate pentru DosMuxSemWait nu este cores
 Language=Japanese
 DosMuxSemWaitの指定されたセマフォ イベント数が正しくありません。
 .
+Language=Chinese
+为 DosMuxSemWait 指定的信号量事件数不正确。
+.
+Language=Taiwanese
+為 DosMuxSemWait 指定的號誌事件數目不正確。
+.
 
 MessageId=152
 Severity=Success
@@ -2445,6 +3167,12 @@ DosMuxSemWait nu a fost lansat; deja sunt prea multe semafoare active.
 .
 Language=Japanese
 DosMuxSemWaitが実行されませんでした。すでに設定されているセマフォが多すぎます。
+.
+Language=Chinese
+DosMuxSemWait 未执行；已设置的信号量太多。
+.
+Language=Taiwanese
+DosMuxSemWait 未執行；已設定太多號誌。
 .
 
 MessageId=153
@@ -2466,6 +3194,12 @@ Lista DosMuxSemWait nu este corespunzătoare.
 Language=Japanese
 DosMuxSemWaitリストが正しくありません。
 .
+Language=Chinese
+DosMuxSemWait 列表不正确。
+.
+Language=Taiwanese
+DosMuxSemWait 清單不正確。
+.
 
 MessageId=154
 Severity=Success
@@ -2485,6 +3219,12 @@ Lungimea pentru eticheta de volum depășește limita corespunzătoare etichetei
 .
 Language=Japanese
 入力したボリュームラベルがターゲットファイルシステムのラベル文字数制限を超えています。
+.
+Language=Chinese
+您输入的卷标超出了目标文件系统的卷标字符数限制。
+.
+Language=Taiwanese
+您輸入的磁碟區標籤超過目標檔案系統的標籤字元限制。
 .
 
 MessageId=155
@@ -2506,6 +3246,12 @@ Un alt fir de execuție nu poate fi creat.
 Language=Japanese
 別のスレッドを作成できません。
 .
+Language=Chinese
+无法再创建其他线程。
+.
+Language=Taiwanese
+無法建立另一個執行緒。
+.
 
 MessageId=156
 Severity=Success
@@ -2525,6 +3271,12 @@ Procesul recipient a refuzat semnalul.
 .
 Language=Japanese
 受け側のプロセスがシグナルを拒否しました。
+.
+Language=Chinese
+接收进程已拒绝该信号。
+.
+Language=Taiwanese
+接收處理程序已拒絕該訊號。
 .
 
 MessageId=157
@@ -2546,6 +3298,12 @@ Segmentul deja a fost înlăturat și nu poate fi blocat.
 Language=Japanese
 セグメントはすでに破棄されており、ロックできません。
 .
+Language=Chinese
+该段已被丢弃，无法锁定。
+.
+Language=Taiwanese
+該區段已捨棄且無法鎖定。
+.
 
 MessageId=158
 Severity=Success
@@ -2565,6 +3323,12 @@ Segmentul deja este deblocat.
 .
 Language=Japanese
 セグメントはすでにアンロックされています。
+.
+Language=Chinese
+该段已解锁。
+.
+Language=Taiwanese
+該區段已解除鎖定。
 .
 
 MessageId=159
@@ -2586,6 +3350,12 @@ Adresa pentru ID de fir de execuție nu este corespunzător.
 Language=Japanese
 スレッド ID のアドレスが正しくありません。
 .
+Language=Chinese
+线程 ID 的地址不正确。
+.
+Language=Taiwanese
+執行緒識別碼的位址不正確。
+.
 
 MessageId=160
 Severity=Success
@@ -2605,6 +3375,12 @@ Language=Romanian
 .
 Language=Japanese
 1つ以上の引数が正しくありません。
+.
+Language=Chinese
+传递给 DosExecPgm 的参数字符串不正确。
+.
+Language=Taiwanese
+傳遞給 DosExecPgm 的引數字串不正確。
 .
 
 MessageId=161
@@ -2626,6 +3402,12 @@ Calea specificată nu este validă.
 Language=Japanese
 指定されたパスが無効です。
 .
+Language=Chinese
+指定的路径无效。
+.
+Language=Taiwanese
+指定的路徑無效。
+.
 
 MessageId=162
 Severity=Success
@@ -2645,6 +3427,12 @@ Semnalul deja este în așteptare.
 .
 Language=Japanese
 信号が既に保留されています。
+.
+Language=Chinese
+已有信号处于挂起状态。
+.
+Language=Taiwanese
+已有訊號擱置中。
 .
 
 MessageId=164
@@ -2666,6 +3454,12 @@ Mai multe fire de execuție nu pot fi create.
 Language=Japanese
 システム内にスレッドを作成できません。
 .
+Language=Chinese
+无法在系统中创建更多线程。
+.
+Language=Taiwanese
+無法在系統中建立更多執行緒。
+.
 
 MessageId=167
 Severity=Success
@@ -2685,6 +3479,12 @@ O parte din fișier nu a putut fi blocată.
 .
 Language=Japanese
 ファイルの領域をロックできません。
+.
+Language=Chinese
+无法锁定文件的一个区域。
+.
+Language=Taiwanese
+無法鎖定檔案的一個區域。
 .
 
 MessageId=170
@@ -2706,6 +3506,12 @@ Resursa solicitată este deja în uz.
 Language=Japanese
 要求されたリソースは使用中です。
 .
+Language=Chinese
+请求的资源在使用中。
+.
+Language=Taiwanese
+要求的資源正在使用中。
+.
 
 MessageId=173
 Severity=Success
@@ -2725,6 +3531,12 @@ Pentru zona de anulare furnizată există o cerere de blocare neadresată.
 .
 Language=Japanese
 供給されたキャンセル領域に対するロック要求が未処理です。
+.
+Language=Chinese
+没有针对所提供的取消区域的未完成锁定请求。
+.
+Language=Taiwanese
+所提供的取消區域沒有未完成的鎖定要求。
 .
 
 MessageId=174
@@ -2746,6 +3558,12 @@ Sistemul de fișiere nu permite blocări pentru modificări atomice.
 Language=Japanese
 ファイルシステムはロックタイプのアトミックな変更に対応していません。
 .
+Language=Chinese
+文件系统不支持对锁定类型的原子更改。
+.
+Language=Taiwanese
+檔案系統不支援對鎖定類型進行不可部分完成的變更。
+.
 
 MessageId=180
 Severity=Success
@@ -2765,6 +3583,12 @@ Un număr de segment a fost identificat ca fiind necorespunzător.
 .
 Language=Japanese
 正常でないセグメント番号が検出されました。
+.
+Language=Chinese
+系统检测到不正确的段号。
+.
+Language=Taiwanese
+系統偵測到不正確的區段編號。
 .
 
 MessageId=182
@@ -2786,6 +3610,12 @@ Language=Romanian
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=183
 Severity=Success
@@ -2805,6 +3635,12 @@ Nu poate fi creat un fișier când acesta deja există.
 .
 Language=Japanese
 ファイルが既に存在する場合はファイルを作成できません。
+.
+Language=Chinese
+当文件已存在时，无法创建该文件。
+.
+Language=Taiwanese
+當檔案已存在時，無法建立該檔案。
 .
 
 MessageId=186
@@ -2826,6 +3662,12 @@ Fanionul furnizat nu este corespunzător.
 Language=Japanese
 渡されたフラグが正しくありません。
 .
+Language=Chinese
+传递的标志不正确。
+.
+Language=Taiwanese
+傳遞的旗標不正確。
+.
 
 MessageId=187
 Severity=Success
@@ -2845,6 +3687,12 @@ Numele de semafor specificat nu a fost găsit.
 .
 Language=Japanese
 指定されたシステム セマフォ名が見つかりません。
+.
+Language=Chinese
+找不到指定的系统信号量名称。
+.
+Language=Taiwanese
+找不到指定的系統號誌名稱。
 .
 
 MessageId=188
@@ -2866,6 +3714,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=189
 Severity=Success
@@ -2885,6 +3739,12 @@ Sistemul de operare nu poate lansa «%1».
 .
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
+.
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
 .
 
 MessageId=190
@@ -2906,6 +3766,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=191
 Severity=Success
@@ -2925,6 +3791,12 @@ Language=Romanian
 .
 Language=Japanese
 Win32 モードで %1 を実行できません。
+.
+Language=Chinese
+无法在 Win32 模式下运行 %1。
+.
+Language=Taiwanese
+無法在 Win32 模式中執行 %1。
 .
 
 MessageId=192
@@ -2946,6 +3818,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=193
 Severity=Success
@@ -2965,6 +3843,12 @@ Language=Romanian
 .
 Language=Japanese
 %1 は有効な Win32 アプリケーションではありません。
+.
+Language=Chinese
+%1 不是有效的 Win32 应用程序。
+.
+Language=Taiwanese
+%1 不是有效的 Win32 應用程式。
 .
 
 MessageId=194
@@ -2986,6 +3870,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=195
 Severity=Success
@@ -3005,6 +3895,12 @@ Sistemul de operare nu poate lansa «%1».
 .
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
+.
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
 .
 
 MessageId=196
@@ -3026,6 +3922,12 @@ Aplicația program nu poate fi lansată.
 Language=Japanese
 オペレーティング システムはこのアプリケーション プログラムを実行できません。
 .
+Language=Chinese
+操作系统无法运行此应用程序。
+.
+Language=Taiwanese
+作業系統無法執行這個應用程式。
+.
 
 MessageId=197
 Severity=Success
@@ -3045,6 +3947,12 @@ Sistemul de operare nu este deocamdată configurat pentru a putea lansa această
 .
 Language=Japanese
 オペレーティング システムは現在、このアプリケーションを実行するように構成されていません。
+.
+Language=Chinese
+操作系统当前未配置为运行此应用程序。
+.
+Language=Taiwanese
+作業系統目前未設定為執行這個應用程式。
 .
 
 MessageId=198
@@ -3066,6 +3974,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=199
 Severity=Success
@@ -3085,6 +3999,12 @@ Aplicația program nu poate fi lansată.
 .
 Language=Japanese
 オペレーティング システムはこのアプリケーション プログラムを実行できません。
+.
+Language=Chinese
+操作系统无法运行此应用程序。
+.
+Language=Taiwanese
+作業系統無法執行這個應用程式。
 .
 
 MessageId=200
@@ -3106,6 +4026,12 @@ Lungimea codului de segment nu poate fi egală cu sau depăși 64 Кo.
 Language=Japanese
 コードセグメントが 64K 以上ではありません。
 .
+Language=Chinese
+代码段不能大于或等于 64K。
+.
+Language=Taiwanese
+程式碼區段不可大於或等於 64K。
+.
 
 MessageId=201
 Severity=Success
@@ -3125,6 +4051,12 @@ Sistemul de operare nu poate lansa «%1».
 .
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
+.
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
 .
 
 MessageId=202
@@ -3146,6 +4078,12 @@ Sistemul de operare nu poate lansa «%1».
 Language=Japanese
 オペレーティング システムは %1 を実行できません。
 .
+Language=Chinese
+操作系统无法运行 %1。
+.
+Language=Taiwanese
+作業系統無法執行 %1。
+.
 
 MessageId=203
 Severity=Success
@@ -3165,6 +4103,12 @@ Opțiunea de mediu introdusă nu a fost găsită.
 .
 Language=Japanese
 入力された環境オプションが見つかりません。
+.
+Language=Chinese
+系统找不到输入的环境选项。
+.
+Language=Taiwanese
+系統找不到輸入的環境選項。
 .
 
 MessageId=205
@@ -3186,6 +4130,12 @@ Nici un proces din subarborele de comandă nu are un identificator de gestiune p
 Language=Japanese
 コマンドのサブツリーにシグナル ハンドラを持つプロセスがありません。
 .
+Language=Chinese
+命令子树中的任何进程都没有信号处理程序。
+.
+Language=Taiwanese
+命令子樹狀結構中沒有任何處理程序具有訊號處理常式。
+.
 
 MessageId=206
 Severity=Success
@@ -3205,6 +4155,12 @@ Lungimea numelui de fișier sau a extensiei sale este prea mare.
 .
 Language=Japanese
 ファイル名または拡張子が長すぎます。
+.
+Language=Chinese
+文件名或扩展名太长。
+.
+Language=Taiwanese
+檔案名稱或副檔名太長。
 .
 
 MessageId=207
@@ -3226,6 +4182,12 @@ Stiva pentru inelul 2 este în uz.
 Language=Japanese
 リング2スタックが使用中です。
 .
+Language=Chinese
+第 2 环堆栈正在使用中。
+.
+Language=Taiwanese
+第 2 環堆疊正在使用中。
+.
 
 MessageId=208
 Severity=Success
@@ -3245,6 +4207,12 @@ Fie are loc o utilizare greșită a caracterelor-mască «*» sau «?», fie sun
 .
 Language=Japanese
 グローバル ファイル名で文字 * または ? が間違って入力されたか、グローバル ファイル名文字が多すぎます。
+.
+Language=Chinese
+全局文件名字符 * 或 ? 输入不正确，或指定的全局文件名字符太多。
+.
+Language=Taiwanese
+全域檔案名稱字元 * 或 ? 輸入不正確，或指定了過多的全域檔案名稱字元。
 .
 
 MessageId=209
@@ -3266,6 +4234,12 @@ Semnalul postat nu este corespunzător.
 Language=Japanese
 書き込まれた信号が正しくありません。
 .
+Language=Chinese
+发送的信号不正确。
+.
+Language=Taiwanese
+傳送的訊號不正確。
+.
 
 MessageId=210
 Severity=Success
@@ -3285,6 +4259,12 @@ Identificatorul de gestiune de semnale nu poate fi activat.
 .
 Language=Japanese
 シグナル ハンドラを設定できません。
+.
+Language=Chinese
+无法设置信号处理程序。
+.
+Language=Taiwanese
+無法設定訊號處理常式。
 .
 
 MessageId=212
@@ -3306,6 +4286,12 @@ Segmentul este blocat și nu poate fi realocat.
 Language=Japanese
 セグメントがロックされており、再割り当てできません。
 .
+Language=Chinese
+段已锁定，无法重新分配。
+.
+Language=Taiwanese
+區段已鎖定，無法重新配置。
+.
 
 MessageId=214
 Severity=Success
@@ -3325,6 +4311,12 @@ Către acest program sau modul dinamic au fost atașate prea multe module dinami
 .
 Language=Japanese
 このプログラムまたは動的リンク モジュールにアタッチされている動的リンク モジュールが多すぎます。
+.
+Language=Chinese
+附加到此程序或动态链接模块的动态链接模块太多。
+.
+Language=Taiwanese
+附加至此程式或動態連結模組的動態連結模組過多。
 .
 
 MessageId=215
@@ -3346,6 +4338,12 @@ LoadModule nu poate conține apeluri imbricate.
 Language=Japanese
 LoadModule への呼び出しをネストできません。
 .
+Language=Chinese
+无法嵌套调用 LoadModule。
+.
+Language=Taiwanese
+無法巢狀呼叫 LoadModule。
+.
 
 MessageId=216
 Severity=Success
@@ -3365,6 +4363,12 @@ Fișierul imagine «%1» este valid, însă nu pentru tipul mașinii de calcul c
 .
 Language=Japanese
 このバージョンの %1 は、実行している LiberNT のバージョンと互換性がありません。コンピュータのシステム情報を確認してから、ソフトウェア発行元に連絡してください。
+.
+Language=Chinese
+映像文件 %1 有效，但适用于当前计算机以外的计算机类型。
+.
+Language=Taiwanese
+映像檔案 %1 有效，但適用於目前電腦以外的電腦類型。
 .
 
 MessageId=217
@@ -3386,6 +4390,12 @@ Fișierul imagine «%1» este semnat electronic, nu poate fi modificat.
 Language=Japanese
 イメージファイル %1 は署名されています。
 .
+Language=Chinese
+映像文件 %1 已签名，无法修改。
+.
+Language=Taiwanese
+映像檔案 %1 已簽署，無法修改。
+.
 
 MessageId=218
 Severity=Success
@@ -3405,6 +4415,12 @@ Fișierul imagine «%1» este semnat electronic puternic, nu poate fi modificat.
 .
 Language=Japanese
 イメージ ファイル %1 は強く署名されています。
+.
+Language=Chinese
+映像文件 %1 具有强签名，无法修改。
+.
+Language=Taiwanese
+映像檔案 %1 具有強式簽署，無法修改。
 .
 
 MessageId=230
@@ -3426,6 +4442,12 @@ Starea canalului nu este validă.
 Language=Japanese
 パイプの状態が無効です。
 .
+Language=Chinese
+管道状态无效。
+.
+Language=Taiwanese
+管線狀態無效。
+.
 
 MessageId=231
 Severity=Success
@@ -3445,6 +4467,12 @@ Toate instanțele canalului sunt ocupate.
 .
 Language=Japanese
 すべてのパイプインスタンスがビジーです。
+.
+Language=Chinese
+所有的管道实例都在使用中。
+.
+Language=Taiwanese
+所有的管線執行個體都在忙碌中。
 .
 
 MessageId=232
@@ -3466,6 +4494,12 @@ Canalul este închis.
 Language=Japanese
 パイプが閉じられています。
 .
+Language=Chinese
+管道正在被关闭。
+.
+Language=Taiwanese
+正在關閉管線。
+.
 
 MessageId=233
 Severity=Success
@@ -3485,6 +4519,12 @@ La celălalt capăt al canalului nu se află nici un proces.
 .
 Language=Japanese
 パイプのもう一方の端にプロセスがありません。
+.
+Language=Chinese
+管道的另一端上没有任何进程。
+.
+Language=Taiwanese
+管線的另一端沒有任何處理程序。
 .
 
 MessageId=234
@@ -3506,6 +4546,12 @@ Sunt disponibile mai multe date.
 Language=Japanese
 より多くのデータが利用可能です。
 .
+Language=Chinese
+有更多可用数据。
+.
+Language=Taiwanese
+有更多可用資料。
+.
 
 MessageId=240
 Severity=Success
@@ -3525,6 +4571,12 @@ Sesiunea a fost anulată.
 .
 Language=Japanese
 セッションがキャンセルされました。
+.
+Language=Chinese
+会话已取消。
+.
+Language=Taiwanese
+工作階段已取消。
 .
 
 MessageId=254
@@ -3546,6 +4598,12 @@ Numele atributului extins care a fost specificat nu este corespunzător.
 Language=Japanese
 指定された拡張属性名が無効です。
 .
+Language=Chinese
+指定的扩展属性名无效。
+.
+Language=Taiwanese
+指定的延伸屬性名稱無效。
+.
 
 MessageId=255
 Severity=Success
@@ -3565,6 +4623,12 @@ Atributele extinse nu sunt consistente.
 .
 Language=Japanese
 拡張属性に矛盾があります。
+.
+Language=Chinese
+扩展属性不一致。
+.
+Language=Taiwanese
+延伸屬性不一致。
 .
 
 MessageId=258
@@ -3586,6 +4650,12 @@ Operația de așteptare a expirat.
 Language=Japanese
 待機操作はタイムアウトしました。
 .
+Language=Chinese
+等待操作超时。
+.
+Language=Taiwanese
+等候作業逾時。
+.
 
 MessageId=259
 Severity=Success
@@ -3605,6 +4675,12 @@ Nu sunt disponibile mai multe date.
 .
 Language=Japanese
 使用可能なデータはありません。
+.
+Language=Chinese
+没有更多可用数据。
+.
+Language=Taiwanese
+沒有其他可用資料。
 .
 
 MessageId=266
@@ -3626,6 +4702,12 @@ Funcțiile de copiere nu pot fi utilizate.
 Language=Japanese
 コピー関数は使用できません。
 .
+Language=Chinese
+无法使用复制功能。
+.
+Language=Taiwanese
+無法使用複製功能。
+.
 
 MessageId=267
 Severity=Success
@@ -3645,6 +4727,12 @@ Numele directorului nu este corespunzător.
 .
 Language=Japanese
 ディレクトリ名が無効です。
+.
+Language=Chinese
+目录名称无效。
+.
+Language=Taiwanese
+目錄名稱無效。
 .
 
 MessageId=275
@@ -3666,6 +4754,12 @@ Atributul extins nu a încăput în memorie.
 Language=Japanese
 拡張属性がバッファに収まりませんでした。
 .
+Language=Chinese
+扩展属性无法放入缓冲区。
+.
+Language=Taiwanese
+延伸屬性無法放入緩衝區。
+.
 
 MessageId=276
 Severity=Success
@@ -3685,6 +4779,12 @@ Fișierul cu tabela de atribute extinse de pe sistemul de fișiere montat este d
 .
 Language=Japanese
 マウントされたファイルシステムの拡張属性ファイルが壊れています。
+.
+Language=Chinese
+已装入的文件系统上的扩展属性文件已损坏。
+.
+Language=Taiwanese
+已掛接檔案系統上的延伸屬性檔案已損毀。
 .
 
 MessageId=277
@@ -3706,6 +4806,12 @@ Fișierul cu tabela de atribute extinse este plin.
 Language=Japanese
 拡張属性テーブルファイルがいっぱいです。
 .
+Language=Chinese
+扩展属性表文件已满。
+.
+Language=Taiwanese
+延伸屬性表檔案已滿。
+.
 
 MessageId=278
 Severity=Success
@@ -3725,6 +4831,12 @@ Identificatorul de gestiune al atributului extins nu este valid.
 .
 Language=Japanese
 指定された拡張属性ハンドルが無効です。
+.
+Language=Chinese
+指定的扩展属性句柄无效。
+.
+Language=Taiwanese
+指定的延伸屬性控制代碼無效。
 .
 
 MessageId=282
@@ -3746,6 +4858,12 @@ Sistemul de fișiere atașat nu permite atribute extinse.
 Language=Japanese
 マウントされたファイルシステムは拡張属性をサポートしていません。
 .
+Language=Chinese
+已装入的文件系统不支持扩展属性。
+.
+Language=Taiwanese
+已掛接的檔案系統不支援延伸屬性。
+.
 
 MessageId=288
 Severity=Success
@@ -3765,6 +4883,12 @@ Tentativă de cedare a unui mutex în afara posesiei curente.
 .
 Language=Japanese
 呼び出し元が所有していないミューテックスを解放しようとしました。
+.
+Language=Chinese
+试图释放并非调用方所拥有的互斥体。
+.
+Language=Taiwanese
+嘗試釋放不屬於呼叫端的 Mutex。
 .
 
 MessageId=298
@@ -3786,6 +4910,12 @@ Număr de plasamente peste limită adresate unui semafor.
 Language=Japanese
 セマフォへのポストが多すぎます。
 .
+Language=Chinese
+向信号量发出的发布请求过多。
+.
+Language=Taiwanese
+向號誌發出的張貼要求過多。
+.
 
 MessageId=299
 Severity=Success
@@ -3805,6 +4935,12 @@ Cererea ReadProcessMemory sau WriteProcessMemory a fost îndeplinită doar parț
 .
 Language=Japanese
 ReadProcessMemoryまたはWriteProcessMemory要求の一部のみが完了しました。
+.
+Language=Chinese
+仅完成了部分的 ReadProcessMemory 或 WriteProcessMemory 请求。
+.
+Language=Taiwanese
+僅完成部分的 ReadProcessMemory 或 WriteProcessMemory 要求。
 .
 
 MessageId=300
@@ -3826,6 +4962,12 @@ Cererea pentru blocare oportună (oplock) a fost respintă.
 Language=Japanese
 オプロック要求が拒否されました。
 .
+Language=Chinese
+机会锁请求被拒绝。
+.
+Language=Taiwanese
+機會鎖定要求遭到拒絕。
+.
 
 MessageId=301
 Severity=Success
@@ -3845,6 +4987,12 @@ Confirmarea primită pentru blocarea oportună (oplock) nu este validă.
 .
 Language=Japanese
 無効なオプロック承認がシステムによって受信されました。
+.
+Language=Chinese
+系统收到无效的 oplock 确认。
+.
+Language=Taiwanese
+系統收到無效的 oplock 確認。
 .
 
 MessageId=302
@@ -3866,6 +5014,12 @@ Volumul este prea fragmentat pentru a îndeplini această operație.
 Language=Japanese
 ボリュームが断片化されているため、この操作を完了できません。
 .
+Language=Chinese
+卷的碎片太多，无法完成此操作。
+.
+Language=Taiwanese
+磁碟區過於分散，無法完成此操作。
+.
 
 MessageId=303
 Severity=Success
@@ -3885,6 +5039,12 @@ Fișierul nu poate fi deschis deoarece este în curs de ștergere.
 .
 Language=Japanese
 ファイルは削除中なので開けません。
+.
+Language=Chinese
+无法打开文件，因为该文件正在删除过程中。
+.
+Language=Taiwanese
+無法開啟檔案，因為它正在刪除中。
 .
 
 MessageId=317
@@ -3906,6 +5066,12 @@ Textul pentru mesajul cu numărul 0x%1 din fișierul de mesaja pentru %2 nu a pu
 Language=Japanese
 %2 のメッセージ ファイルにメッセージ番号 0x%1 のメッセージ テキストが見つかりません。
 .
+Language=Chinese
+系统无法在 %2 的消息文件中找到消息号为 0x%1 的消息文本。
+.
+Language=Taiwanese
+系統在 %2 的訊息檔案中找不到訊息號碼 0x%1 的訊息文字。
+.
 
 MessageId=318
 Severity=Success
@@ -3925,6 +5091,12 @@ Domeniul de acțiune specificat nu a fost găsit.
 .
 Language=Japanese
 指定されたスコープが見つかりません。
+.
+Language=Chinese
+找不到指定的作用域。
+.
+Language=Taiwanese
+找不到指定的範圍。
 .
 
 MessageId=487
@@ -3946,6 +5118,12 @@ Tentativă de acces a unei adrese nevalide.
 Language=Japanese
 無効なアドレスへのアクセスを試みました。
 .
+Language=Chinese
+试图访问无效的地址。
+.
+Language=Taiwanese
+嘗試存取無效的位址。
+.
 
 MessageId=534
 Severity=Success
@@ -3965,6 +5143,12 @@ Rezultatul aritmetic depășește 32 de biți.
 .
 Language=Japanese
 演算結果が32ビットを超えた。
+.
+Language=Chinese
+算术结果超过 32 位。
+.
+Language=Taiwanese
+算術結果超過 32 位元。
 .
 
 MessageId=535
@@ -3986,6 +5170,12 @@ La celălalt capăt al conectorului (pipe) deja există un proces.
 Language=Japanese
 パイプの反対側にプロセスがある。
 .
+Language=Chinese
+管道的另一端上有一个进程。
+.
+Language=Taiwanese
+管線的另一端有一個處理程序。
+.
 
 MessageId=536
 Severity=Success
@@ -4006,6 +5196,12 @@ Un proces este așteptat la capătul complementar al conectorului (pipe).
 Language=Japanese
 パイプのもう一方の端を開くプロセスを待機している。
 .
+Language=Chinese
+正在等待进程打开管道的另一端。
+.
+Language=Taiwanese
+正在等待處理程序開啟管線的另一端。
+.
 
 MessageId=537
 Severity=Success
@@ -4025,6 +5221,12 @@ Language=Romanian
 .
 Language=Japanese
 ACPIサブシステムでエラーが発生しました。
+.
+Language=Chinese
+ACPI 子系统中发生错误。
+.
+Language=Taiwanese
+ACPI 子系統發生錯誤。
 .
 
 
@@ -4047,6 +5249,12 @@ Language=Romanian
 Language=Japanese
 ABIOSサブシステムでエラーが発生しました。
 .
+Language=Chinese
+ABIOS 子系统中发生错误
+.
+Language=Taiwanese
+ABIOS 子系統發生錯誤
+.
 
 MessageId=539
 Severity=Success
@@ -4066,6 +5274,12 @@ Există un avertisment referitor la subsistemul WX86.
 .
 Language=Japanese
 WX86サブシステムで警告が発生しました。
+.
+Language=Chinese
+WX86 子系统中发生警告。
+.
+Language=Taiwanese
+WX86 子系統發生警告。
 .
 
 MessageId=540
@@ -4087,6 +5301,12 @@ Language=Romanian
 Language=Japanese
 WX86サブシステムでエラーが発生しました。
 .
+Language=Chinese
+WX86 子系统中发生错误。
+.
+Language=Taiwanese
+WX86 子系統發生錯誤。
+.
 
 MessageId=541
 Severity=Success
@@ -4106,6 +5326,12 @@ A avut loc o încercare de a institui sau destitui un cronometru cu un APC asoci
 .
 Language=Japanese
 関連する APC を持つタイマーをキャンセルまたは設定しようとしましたが、対象のスレッドは、関連する APC ルーチンを持つタイマーを最初に設定したスレッドではありません。
+.
+Language=Chinese
+试图取消或设置一个有关联 APC 的计时器，但当前线程不是最初使用关联 APC 例程设置该计时器的线程。
+.
+Language=Taiwanese
+嘗試取消或設定具有關聯 APC 的計時器，但主體執行緒並非原本使用關聯 APC 常式設定該計時器的執行緒。
 .
 
 MessageId=542
@@ -4127,6 +5353,12 @@ Eșec la deducția codului de eroare.
 Language=Japanese
 巻き戻し例外コードです。
 .
+Language=Chinese
+展开异常代码。
+.
+Language=Taiwanese
+回溯例外狀況代碼。
+.
 
 MessageId=543
 Severity=Success
@@ -4146,6 +5378,12 @@ Stivă nealiniată sau nevalidă în operația de deducție a unui cod de eroare
 .
 Language=Japanese
 巻き戻し操作中に無効なスタックまたはアラインされていないスタックに遭遇しました。
+.
+Language=Chinese
+在展开操作期间遇到无效或未对齐的堆栈。
+.
+Language=Taiwanese
+在回溯作業期間遇到無效或未對齊的堆疊。
 .
 
 MessageId=544
@@ -4167,6 +5405,12 @@ Destinație nevalidă în operația de deducție a unui cod de eroare.
 Language=Japanese
 巻き戻し操作中に無効な巻き戻しターゲットに遭遇しました。
 .
+Language=Chinese
+在展开操作期间遇到无效的展开目标。
+.
+Language=Taiwanese
+在回溯作業期間遇到無效的回溯目標。
+.
 
 MessageId=545
 Severity=Success
@@ -4186,6 +5430,12 @@ Atribute nevalide de obiect sau de port specificate către NtCreatePort sau resp
 .
 Language=Japanese
 NtCreatePort に指定されたオブジェクト属性が無効、または NtConnectPort に指定されたポート属性が無効です。
+.
+Language=Chinese
+为 NtCreatePort 指定了无效的对象属性，或为 NtConnectPort 指定了无效的端口属性
+.
+Language=Taiwanese
+指定給 NtCreatePort 的物件屬性無效，或指定給 NtConnectPort 的連接埠屬性無效
 .
 
 MessageId=546
@@ -4207,6 +5457,12 @@ Lungimea mesajului specificat în NtRequestPort sau NtRequestWaitReplyPort depă
 Language=Japanese
 NtRequestPortまたはNtRequestWaitReplyPortに渡されたメッセージの長さが、ポートで許容される最大メッセージより長いです。
 .
+Language=Chinese
+传递给 NtRequestPort 或 NtRequestWaitReplyPort 的消息长度超过了端口允许的最大消息长度。
+.
+Language=Taiwanese
+傳遞至 NtRequestPort 或 NtRequestWaitReplyPort 的訊息長度超過連接埠允許的最大訊息長度。
+.
 
 MessageId=547
 Severity=Success
@@ -4226,6 +5482,12 @@ A avut loc o încercare de a scădea limita cotei sub cea utilizată.
 .
 Language=Japanese
 クォータ制限を現在の使用量より低くしようとしました。
+.
+Language=Chinese
+试图将配额限制降低到当前使用量以下。
+.
+Language=Taiwanese
+嘗試將配額限制降低到目前使用量以下。
 .
 
 MessageId=548
@@ -4247,6 +5509,12 @@ A avut loc o încercare de a atașa un dispozitiv deja atașat de un alt dispozi
 Language=Japanese
 すでに別のデバイスにアタッチされているデバイスにアタッチしようとしました。
 .
+Language=Chinese
+试图附加到已附加到另一个设备的设备。
+.
+Language=Taiwanese
+嘗試連結到已連結至其他裝置的裝置。
+.
 
 MessageId=549
 Severity=Success
@@ -4266,6 +5534,12 @@ A avut loc o încercare de a executa o instrucțiune de la o adresă nealiniată
 .
 Language=Japanese
 非整列アドレスで命令を実行しようとしましたが、ホスト システムは非整列命令参照をサポートしていません。
+.
+Language=Chinese
+试图在未对齐的地址上执行指令，而主机系统不支持未对齐的指令引用。
+.
+Language=Taiwanese
+嘗試在未對齊的位址執行指令，但主機系統不支援未對齊的指令參考。
 .
 
 MessageId=550
@@ -4287,6 +5561,12 @@ Profilarea nu este pornită.
 Language=Japanese
 プロファイリングが開始されていません。
 .
+Language=Chinese
+未启动分析。
+.
+Language=Taiwanese
+尚未啟動分析。
+.
 
 MessageId=551
 Severity=Success
@@ -4306,6 +5586,12 @@ Profiling not stopped.
 .
 Language=Japanese
 プロファイリングが停止していません。
+.
+Language=Chinese
+未停止分析。
+.
+Language=Taiwanese
+尚未停止分析。
 .
 
 MessageId=552
@@ -4327,6 +5613,12 @@ The passed ACL did not contain the minimum required information.
 Language=Japanese
 渡されたACLに必要最低限の情報が含まれていません。
 .
+Language=Chinese
+传递的 ACL 未包含所需的最低限度信息。
+.
+Language=Taiwanese
+傳遞的 ACL 未包含所需的最基本資訊。
+.
 
 MessageId=553
 Severity=Success
@@ -4346,6 +5638,12 @@ The number of active profiling objects is at the maximum and no more may be star
 .
 Language=Japanese
 アクティブなプロファイリング オブジェクトの数が最大です。
+.
+Language=Chinese
+活动分析对象的数量已达到最大值，无法再启动更多对象。
+.
+Language=Taiwanese
+作用中的分析物件數量已達上限，無法再啟動更多物件。
 .
 
 MessageId=554
@@ -4367,6 +5665,12 @@ Used to indicate that an operation cannot continue without blocking for I/O.
 Language=Japanese
 操作がI/Oのためにブロックされずに継続できないことを示すために使用されます。
 .
+Language=Chinese
+用于指示如果不因 I/O 而阻塞，操作就无法继续。
+.
+Language=Taiwanese
+用來指出若不因 I/O 而封鎖，作業便無法繼續。
+.
 
 MessageId=555
 Severity=Success
@@ -4386,6 +5690,12 @@ Indicates that a thread attempted to terminate itself by default (called NtTermi
 .
 Language=Japanese
 スレッドがデフォルトで終了しようとし (NULLでNtTerminateThreadを呼び出し) 、それが現在のプロセスの最後のスレッドであったことを示します。
+.
+Language=Chinese
+指示线程试图按默认方式终止自身（使用 NULL 调用了 NtTerminateThread），并且它是当前进程中的最后一个线程。
+.
+Language=Taiwanese
+指出執行緒嘗試依預設終止自身（以 NULL 呼叫 NtTerminateThread），且該執行緒為目前處理程序中的最後一個執行緒。
 .
 
 MessageId=556
@@ -4408,6 +5718,12 @@ Language=Japanese
 標準のFsRtlフィルタで定義されていないMMエラーが返された場合、フィルタで保証されている以下のエラーの1つに変換されます。
 この場合、情報は失われますが、フィルタは例外を正しく処理します。
 .
+Language=Chinese
+如果返回的 MM 错误未在标准 FsRtl 筛选器中定义，则会将其转换为以下保证位于该筛选器中的错误之一。在这种情况下信息会丢失，但筛选器仍能正确处理该异常。
+.
+Language=Taiwanese
+如果傳回的 MM 錯誤未在標準 FsRtl 篩選條件中定義，則會將其轉換為下列保證位於該篩選條件中的錯誤之一。在此情況下資訊將會遺失，但篩選條件仍會正確處理該例外狀況。
+.
 
 MessageId=557
 Severity=Success
@@ -4428,6 +5744,12 @@ If an MM error is returned which is not defined in the standard FsRtl filter, it
 Language=Japanese
 標準のFsRtlフィルタで定義されていないMMエラーが返された場合、フィルタで保証されている以下のエラーのいずれかに変換されます。
 この場合、情報は失われますが、フィルタは例外を正しく処理します。
+.
+Language=Chinese
+如果返回的 MM 错误未在标准 FsRtl 筛选器中定义，则会将其转换为以下保证位于该筛选器中的错误之一。在这种情况下信息会丢失，但筛选器仍能正确处理该异常。
+.
+Language=Taiwanese
+如果傳回的 MM 錯誤未在標準 FsRtl 篩選條件中定義，則會將其轉換為下列保證位於該篩選條件中的錯誤之一。在此情況下資訊將會遺失，但篩選條件仍會正確處理該例外狀況。
 .
 
 MessageId=558
@@ -4450,6 +5772,12 @@ Language=Japanese
 標準のFsRtlフィルタで定義されていないMMエラーが返された場合、フィルタで保証されている以下のエラーのいずれかに変換されます。
 この場合、情報は失われますが、フィルタは例外を正しく処理します。
 .
+Language=Chinese
+如果返回的 MM 错误未在标准 FsRtl 筛选器中定义，则会将其转换为以下保证位于该筛选器中的错误之一。在这种情况下信息会丢失，但筛选器仍能正确处理该异常。
+.
+Language=Taiwanese
+如果傳回的 MM 錯誤未在標準 FsRtl 篩選條件中定義，則會將其轉換為下列保證位於該篩選條件中的錯誤之一。在此情況下資訊將會遺失，但篩選條件仍會正確處理該例外狀況。
+.
 
 MessageId=559
 Severity=Success
@@ -4469,6 +5797,12 @@ A malformed function table was encountered during an unwind operation.
 .
 Language=Japanese
 巻き戻し操作中に不正なファンクション テーブルが発生しました。
+.
+Language=Chinese
+在展开操作期间遇到格式错误的函数表。
+.
+Language=Taiwanese
+在回溯作業期間遇到格式不正確的函式表。
 .
 
 MessageId=560
@@ -4491,6 +5825,12 @@ Language=Japanese
 ファイルシステムのファイルまたはディレクトリに保護を割り当てようとしたときに、セキュリティ記述子のSIDの1つをファイルシステムに格納できるGUIDに変換できなかったことを示します。
 このため、保護の試みが失敗し、ファイル作成の試みが失敗することがあります。
 .
+Language=Chinese
+指示试图向文件系统文件或目录分配保护，但安全描述符中的一个 SID 无法转换为可由该文件系统存储的 GUID。这会导致保护尝试失败，从而可能导致创建文件尝试失败。
+.
+Language=Taiwanese
+指出嘗試指派保護給檔案系統檔案或目錄，但安全性描述元中的其中一個 SID 無法轉譯為可供檔案系統儲存的 GUID。這會導致指派保護的嘗試失敗，進而可能造成建立檔案的嘗試失敗。
+.
 
 MessageId=561
 Severity=Success
@@ -4510,6 +5850,12 @@ Indicates that an attempt was made to grow an LDT by setting its size, or that t
 .
 Language=Japanese
 LDTのサイズを設定してLDTを大きくしようとした、またはサイズがセレクタの偶数でなかったことを示します。
+.
+Language=Chinese
+指示试图通过设置 LDT 的大小来扩展它，或者该大小不是选择符的偶数倍。
+.
+Language=Taiwanese
+指出嘗試藉由設定大小來擴充 LDT，或該大小不是選取器的偶數倍。
 .
 
 MessageId=563
@@ -4531,6 +5877,12 @@ Indicates that the starting value for the LDT information was not an integral mu
 Language=Japanese
 LDT情報の開始値がセレクタ サイズの整数倍でなかったことを示す。
 .
+Language=Chinese
+指示 LDT 信息的起始值不是选择符大小的整数倍。
+.
+Language=Taiwanese
+指出 LDT 資訊的起始值不是選取器大小的整數倍。
+.
 
 MessageId=564
 Severity=Success
@@ -4550,6 +5902,12 @@ Indicates that the user supplied an invalid descriptor when trying to set up Ldt
 .
 Language=Japanese
 LDTディスクリプタを設定しようとしたときに、ユーザーが無効なディスクリプタを提供したことを示します。
+.
+Language=Chinese
+表示用户在试图设置 Ldt 描述符时提供了无效的描述符。
+.
+Language=Taiwanese
+表示使用者在嘗試設定 Ldt 描述元時提供了無效的描述元。
 .
 
 MessageId=565
@@ -4571,6 +5929,12 @@ Indicates a process has too many threads to perform the requested action. For ex
 Language=Japanese
 プロセスに要求されたアクションを実行するスレッドが多すぎることを示します。例えば、プライマリ トークンの割り当ては、プロセスのスレッド数が0または1の場合にのみ実行できます。
 .
+Language=Chinese
+表示进程拥有的线程过多，无法执行请求的操作。例如，仅当进程拥有零个或一个线程时，才可以指派主令牌。
+.
+Language=Taiwanese
+表示處理程序擁有過多執行緒，無法執行所要求的動作。例如，只有當處理程序擁有零個或一個執行緒時，才能指派主要權杖。
+.
 
 MessageId=566
 Severity=Success
@@ -4590,6 +5954,12 @@ An attempt was made to operate on a thread within a specific process, but the th
 .
 Language=Japanese
 特定のプロセス内のスレッドを操作しようとしましたが、指定されたスレッドは指定されたプロセス内にありません。
+.
+Language=Chinese
+试图对特定进程中的线程进行操作，但指定的线程不在指定的进程中。
+.
+Language=Taiwanese
+嘗試對特定處理程序內的執行緒進行操作，但指定的執行緒並不在指定的處理程序中。
 .
 
 MessageId=567
@@ -4611,6 +5981,12 @@ Page file quota was exceeded.
 Language=Japanese
 ページファイルのクォータを超過しました。
 .
+Language=Chinese
+已超过分页文件配额。
+.
+Language=Taiwanese
+已超過分頁檔配額。
+.
 
 MessageId=568
 Severity=Success
@@ -4630,6 +6006,12 @@ The Netlogon service cannot start because another Netlogon service running in th
 .
 Language=Japanese
 ドメインで実行されている別のNetlogonサービスが指定されたロールと競合するため、Netlogonサービスを開始できません。
+.
+Language=Chinese
+Netlogon 服务无法启动，因为域中运行的另一个 Netlogon 服务与指定的角色冲突。
+.
+Language=Taiwanese
+Netlogon 服務無法啟動，因為網域中執行的另一個 Netlogon 服務與指定的角色衝突。
 .
 
 MessageId=569
@@ -4651,6 +6033,12 @@ The SAM database on a Windows Server is significantly out of synchronization wit
 Language=Japanese
 LiberNT Server上のSAMデータベースがドメイン コントローラー上のコピーと同期していません。完全な同期が必要です。
 .
+Language=Chinese
+Windows Server 上的 SAM 数据库与域控制器上的副本严重不同步。需要进行完全同步。
+.
+Language=Taiwanese
+Windows Server 上的 SAM 資料庫與網域控制站上的複本嚴重不同步。必須進行完整同步處理。
+.
 
 MessageId=570
 Severity=Success
@@ -4670,6 +6058,12 @@ The NtCreateFile API failed. This error should never be returned to an applicati
 .
 Language=Japanese
 NtCreateFile APIが失敗しました。このエラーはLiberNT Lan Manager Redirectorが内部のエラーマップルーチンで使用するプレースホルダーです。
+.
+Language=Chinese
+NtCreateFile API 失败。此错误绝不应返回给应用程序，它是供 Windows Lan Manager 重定向器在其内部错误映射例程中使用的占位符。
+.
+Language=Taiwanese
+NtCreateFile API 失敗。此錯誤絕不應傳回給應用程式，它是供 Windows Lan Manager 重新導向器在其內部錯誤對應常式中所使用的預留位置。
 .
 
 MessageId=571
@@ -4691,6 +6085,12 @@ The I/O permissions for the process could not be changed.
 Language=Japanese
 プロセスのI/O権限を変更できませんでした。
 .
+Language=Chinese
+无法更改进程的 I/O 权限。
+.
+Language=Taiwanese
+無法變更處理程序的 I/O 權限。
+.
 
 MessageId=572
 Severity=Success
@@ -4710,6 +6110,12 @@ The application terminated as a result of a CTRL+C.
 .
 Language=Japanese
 CTRL+Cの結果としてアプリケーションが終了しました。
+.
+Language=Chinese
+由于 CTRL+C，应用程序已终止。
+.
+Language=Taiwanese
+應用程式因為 CTRL+C 而終止。
 .
 
 MessageId=573
@@ -4731,6 +6137,12 @@ The required system file %hs is bad or missing.
 Language=Japanese
 必要なシステム ファイル %hs が壊れているか見つかりません。
 .
+Language=Chinese
+所需的系统文件 %hs 已损坏或丢失。
+.
+Language=Taiwanese
+所需的系統檔案 %hs 已損毀或遺失。
+.
 
 MessageId=574
 Severity=Success
@@ -4750,6 +6162,12 @@ The exception %s (0x%08lx) occurred in the application at location 0x%08lx.
 .
 Language=Japanese
 例外 %s (0x)  が発生しました。
+.
+Language=Chinese
+应用程序发生异常 %s（0x%08lx），位置为 0x%08lx。
+.
+Language=Taiwanese
+應用程式發生例外狀況 %s（0x%08lx），位置在 0x%08lx。
 .
 
 MessageId=575
@@ -4771,6 +6189,12 @@ The application failed to initialize properly (0x%lx). Click on OK to terminate 
 Language=Japanese
 アプリケーションを正しく起動できませんでした (0x%lx) 。OK]をクリックしてアプリケーションを閉じます。
 .
+Language=Chinese
+应用程序正常初始化失败（0x%lx）。请单击“确定”终止应用程序。
+.
+Language=Taiwanese
+應用程式無法正確初始化（0x%lx）。請按一下「確定」終止應用程式。
+.
 
 MessageId=576
 Severity=Success
@@ -4790,6 +6214,12 @@ The creation of the paging file %hs failed (%lx). The requested size was %ld.
 .
 Language=Japanese
 ページング ファイル %hs の作成に失敗しました (%lx) 。要求されたサイズは %ld です。
+.
+Language=Chinese
+创建分页文件 %hs 失败（%lx）。请求的大小为 %ld。
+.
+Language=Taiwanese
+建立分頁檔 %hs 失敗（%lx）。要求的大小為 %ld。
 .
 
 MessageId=578
@@ -4811,6 +6241,12 @@ No paging file was specified in the system configuration.
 Language=Japanese
 システム構成でページング ファイルが指定されていません。
 .
+Language=Chinese
+系统配置中未指定分页文件。
+.
+Language=Taiwanese
+系統設定中未指定分頁檔。
+.
 
 MessageId=579
 Severity=Success
@@ -4830,6 +6266,12 @@ A real-mode application issued a floating-point instruction and floating-point h
 .
 Language=Japanese
  リアルモードアプリケーションが浮動小数点命令を発行しましたが、浮動小数点ハードウェアが存在しませんでした。
+.
+Language=Chinese
+实模式应用程序发出了浮点指令，但不存在浮点硬件。
+.
+Language=Taiwanese
+真實模式應用程式發出了浮點指令，但沒有浮點硬體。
 .
 
 MessageId=580
@@ -4851,6 +6293,12 @@ An event pair synchronization operation was performed using the thread specific 
 Language=Japanese
 イベント ペア同期操作がスレッド固有のクライアント/サーバー イベント ペア オブジェクトを使用して実行されましたが、イベント ペア オブジェクトがスレッドに関連付けられていませんでした。
 .
+Language=Chinese
+使用线程特定的客户端/服务器事件对对象执行了事件对同步操作，但没有与该线程关联的事件对对象。
+.
+Language=Taiwanese
+使用了執行緒特定的用戶端/伺服器事件組物件來執行事件組同步處理操作，但沒有與該執行緒關聯的事件組物件。
+.
 
 MessageId=581
 Severity=Success
@@ -4870,6 +6318,12 @@ A Windows Server has an incorrect configuration.
 .
 Language=Japanese
 LiberNTサーバーの構成が正しくありません。
+.
+Language=Chinese
+Windows Server 的配置不正确。
+.
+Language=Taiwanese
+Windows Server 的設定不正確。
 .
 
 MessageId=582
@@ -4891,6 +6345,12 @@ An illegal character was encountered. For a multi-byte character set this includ
 Language=Japanese
 不正な文字が見つかりました。マルチバイト文字セットには、後続のトレールバイトがないリードバイトが含まれます。Unicode文字セットの場合、これには0xFFFFと0xFFFEが含まれます。
 .
+Language=Chinese
+遇到非法字符。对于多字节字符集，这包括后面没有尾随字节的前导字节。对于 Unicode 字符集，这包括字符 0xFFFF 和 0xFFFE。
+.
+Language=Taiwanese
+遇到不合法的字元。對於多位元組字元集而言，這包括後方沒有尾隨位元組的前導位元組。對於 Unicode 字元集而言，這包括字元 0xFFFF 和 0xFFFE。
+.
 
 MessageId=583
 Severity=Success
@@ -4910,6 +6370,12 @@ The Unicode character is not defined in the Unicode character set installed on t
 .
 Language=Japanese
 そのUnicode文字はシステムにインストールされているUnicode文字セットに定義されていません。
+.
+Language=Chinese
+在系统上安装的 Unicode 字符集中未定义该 Unicode 字符。
+.
+Language=Taiwanese
+在系統上安裝的 Unicode 字元集中未定義該 Unicode 字元。
 .
 
 MessageId=584
@@ -4931,6 +6397,12 @@ The paging file cannot be created on a floppy diskette.
 Language=Japanese
 ページング ファイルをフロッピー ディスク上に作成できません。
 .
+Language=Chinese
+无法在软盘上创建分页文件。
+.
+Language=Taiwanese
+無法在軟碟上建立分頁檔。
+.
 
 MessageId=585
 Severity=Success
@@ -4950,6 +6422,12 @@ The system bios failed to connect a system interrupt to the device or bus for wh
 .
 Language=Japanese
 システムBIOSが、デバイスが接続されているデバイスまたはバスへのシステム割り込みの接続に失敗しました。
+.
+Language=Chinese
+系统 BIOS 未能将系统中断连接到设备或该设备所连接的总线。
+.
+Language=Taiwanese
+系統 BIOS 無法將系統中斷連線至裝置或該裝置所連接的匯流排。
 .
 
 MessageId=586
@@ -4971,6 +6449,12 @@ This operation is only allowed for the Primary Domain Controller of the domain.
 Language=Japanese
 この操作はドメインのプライマリドメイン コントローラーにのみ許可されています。
 .
+Language=Chinese
+此操作仅允许针对域的主域控制器执行。
+.
+Language=Taiwanese
+此操作僅允許在網域的主網域控制站上執行。
+.
 
 MessageId=587
 Severity=Success
@@ -4990,6 +6474,12 @@ An attempt was made to acquire a mutant such that its maximum count would have b
 .
 Language=Japanese
 変異体の最大カウントを超える変異体を取得しようとしました。
+.
+Language=Chinese
+试图获取突变体，使其超过最大计数。
+.
+Language=Taiwanese
+嘗試取得突變體，但這麼做會超過其計數上限。
 .
 
 MessageId=588
@@ -5011,6 +6501,12 @@ A volume has been accessed for which a file system driver is required that has n
 Language=Japanese
 まだロードされていないファイル システム ドライバが必要なボリュームにアクセスされました。
 .
+Language=Chinese
+已访问一个卷，但该卷所需的文件系统驱动程序尚未加载。
+.
+Language=Taiwanese
+已存取一個磁碟區，但該磁碟區所需的檔案系統驅動程式尚未載入。
+.
 
 MessageId=589
 Severity=Success
@@ -5030,6 +6526,12 @@ The registry cannot load the hive (file): %hs or its log or alternate. It is cor
 .
 Language=Japanese
 レジストリはハイブ (ファイル): %hs またはそのログまたは代替ファイルをロードできません。
+.
+Language=Chinese
+注册表无法加载配置单元（文件）：%hs 或其日志或替换文件。它已损坏、不存在或不可写。
+.
+Language=Taiwanese
+登錄無法載入 Hive（檔案）：%hs 或其記錄或替代檔案。它已損毀、不存在或無法寫入。
 .
 
 MessageId=590
@@ -5051,6 +6553,12 @@ An unexpected failure occurred while processing a DebugActiveProcess API request
 Language=Japanese
 DebugActiveProcess API要求の処理中に予期しない失敗が発生しました。プロセスを終了する場合は [OK] を、エラーを無視する場合は [キャンセル] を選択してください。
 .
+Language=Chinese
+处理 DebugActiveProcess API 请求时发生意外失败。您可以选择“确定”来终止进程，或选择“取消”来忽略此错误。
+.
+Language=Taiwanese
+處理 DebugActiveProcess API 要求時發生未預期的失敗。您可以選擇「確定」以終止處理程序，或選擇「取消」以忽略該錯誤。
+.
 
 MessageId=591
 Severity=Success
@@ -5070,6 +6578,12 @@ The %hs system process terminated unexpectedly with a status of 0x%08x (0x%08x 0
 .
 Language=Japanese
 %hs システム プロセスがステータス 0x で予期せず終了しました。
+.
+Language=Chinese
+%hs 系统进程意外终止，状态为 0x%08x (0x%08x 0x%08x)。系统已关闭。
+.
+Language=Taiwanese
+%hs 系統處理程序意外終止，狀態為 0x%08x (0x%08x 0x%08x)。系統已關機。
 .
 
 MessageId=592
@@ -5091,6 +6605,12 @@ The TDI client could not handle the data received during an indication.
 Language=Japanese
  TDI クライアントが指示中に受信したデータを処理できませんでした。
 .
+Language=Chinese
+TDI 客户端无法处理指示期间收到的数据。
+.
+Language=Taiwanese
+TDI 用戶端無法處理指示期間收到的資料。
+.
 
 MessageId=593
 Severity=Success
@@ -5110,6 +6630,12 @@ NTVDM encountered a hard error.
 .
 Language=Japanese
 NTVDMでハードエラーが発生しました。
+.
+Language=Chinese
+NTVDM 遇到硬错误。
+.
+Language=Taiwanese
+NTVDM 發生硬錯誤。
 .
 
 MessageId=594
@@ -5131,6 +6657,12 @@ The driver %hs failed to complete a cancelled I/O request in the allotted time.
 Language=Japanese
 ドライバ %hs が割り当てられた時間内にキャンセルされた I/O 要求を完了できませんでした。
 .
+Language=Chinese
+驱动程序 %hs 未能在分配的时间内完成已取消的 I/O 请求。
+.
+Language=Taiwanese
+驅動程式 %hs 無法在分配的時間內完成已取消的 I/O 要求。
+.
 
 MessageId=595
 Severity=Success
@@ -5150,6 +6682,12 @@ An attempt was made to reply to an LPC message, but the thread specified by the 
 .
 Language=Japanese
 LPC メッセージに返信しようとしましたが、メッセージ内のクライアント ID で指定されたスレッドはそのメッセージを待機していませんでした。
+.
+Language=Chinese
+试图回复 LPC 消息，但消息中客户端 ID 指定的线程未在等待该消息。
+.
+Language=Taiwanese
+嘗試回覆 LPC 訊息，但訊息中用戶端 ID 所指定的執行緒並未等候該訊息。
 .
 
 MessageId=596
@@ -5172,6 +6710,12 @@ Language=Japanese
 LiberNT はファイル %hs のすべてのデータを保存できませんでした。
 このエラーは、コンピュータのハードウェアまたはネットワーク接続の障害によって発生した可能性があります。このファイルを別の場所に保存してください。
 .
+Language=Chinese
+LiberNT 无法为文件 %hs 保存所有数据。数据已丢失。此错误可能是由您的计算机硬件或网络连接故障引起的。请尝试将此文件保存到其他位置。
+.
+Language=Taiwanese
+LiberNT 無法為檔案 %hs 儲存所有資料。資料已經遺失。這個錯誤可能是因為您的電腦硬體或網路連線故障所造成的。請嘗試將這個檔案儲存到其他位置。
+.
 
 MessageId=597
 Severity=Success
@@ -5191,6 +6735,12 @@ The parameter(s) passed to the server in the client/server shared memory window 
 .
 Language=Japanese
 クライアント/サーバー共有メモリ ウィンドウでサーバーに渡されたパラメータが無効です。共有メモリ ウィンドウにデータが多すぎる可能性があります。
+.
+Language=Chinese
+在客户端/服务器共享内存窗口中传递给服务器的参数无效。放入共享内存窗口的数据可能过多。
+.
+Language=Taiwanese
+在用戶端/伺服器共用記憶體視窗中傳遞給伺服器的參數無效。放置在共用記憶體視窗中的資料可能太多。
 .
 
 MessageId=598
@@ -5212,6 +6762,12 @@ The stream is not a tiny stream.
 Language=Japanese
 ストリームがタイニー ストリームではありません。
 .
+Language=Chinese
+该流不是微小流。
+.
+Language=Taiwanese
+該資料流不是微資料流。
+.
 
 MessageId=599
 Severity=Success
@@ -5231,6 +6787,12 @@ The request must be handled by the stack overflow code.
 .
 Language=Japanese
 リクエストはスタック オーバーフロー コードで処理する必要があります。
+.
+Language=Chinese
+该请求必须由堆栈溢出代码处理。
+.
+Language=Taiwanese
+此要求必須由堆疊溢位程式碼處理。
 .
 
 MessageId=600
@@ -5252,6 +6814,12 @@ Internal OFS status codes indicating how an allocation operation is handled. Eit
 Language=Japanese
 割り当て操作がどのように処理されるかを示す内部 OFS ステータスコード。含むオノードが移動された後に再試行されるか、エクステントストリームがラージストリームに変換されます。
 .
+Language=Chinese
+内部 OFS 状态代码，指示如何处理分配操作。在移动包含它的 onode 后重试，或者将扩展流转换为大型流。
+.
+Language=Taiwanese
+內部 OFS 狀態碼，指出如何處理配置作業。在移動包含的 onode 之後重試，或將範圍資料流轉換為大型資料流。
+.
 
 MessageId=601
 Severity=Success
@@ -5271,6 +6839,12 @@ The attempt to find the object found an object matching by ID on the volume but 
 .
 Language=Japanese
 オブジェクトを検索しようとしたところ、ボリューム上にIDが一致するオブジェクトが見つかりましたが、操作に使用したハンドルの範囲外でした。
+.
+Language=Chinese
+尝试查找对象时，在卷上找到了按 ID 匹配的对象，但它超出了用于该操作的句柄的范围。
+.
+Language=Taiwanese
+嘗試尋找物件時，在磁碟區上找到依 ID 相符的物件，但它超出用於此作業的控制代碼範圍。
 .
 
 MessageId=602
@@ -5292,6 +6866,12 @@ The bucket array must be grown. Retry transaction after doing so.
 Language=Japanese
 バケット配列を成長させる必要があります。そうしてからトランザクションを再試行してください。
 .
+Language=Chinese
+必须扩大存储桶数组。执行此操作后请重试事务。
+.
+Language=Taiwanese
+必須擴增貯體陣列。請在擴增之後重試交易。
+.
 
 MessageId=603
 Severity=Success
@@ -5311,6 +6891,12 @@ The user/kernel marshalling buffer has overflowed.
 .
 Language=Japanese
 ユーザー/カーネルのマーシャリング バッファがオーバーフローしました。
+.
+Language=Chinese
+用户/内核封送缓冲区已溢出。
+.
+Language=Taiwanese
+使用者/核心封送處理緩衝區已溢位。
 .
 
 MessageId=604
@@ -5332,6 +6918,12 @@ The supplied variant structure contains invalid data.
 Language=Japanese
 指定されたバリアント構造体に無効なデータが含まれています。
 .
+Language=Chinese
+提供的变体结构包含无效数据。
+.
+Language=Taiwanese
+提供的變體結構包含無效資料。
+.
 
 MessageId=605
 Severity=Success
@@ -5351,6 +6943,12 @@ The specified buffer contains ill-formed data.
 .
 Language=Japanese
 指定されたバッファに不正なデータが含まれています。
+.
+Language=Chinese
+指定的缓冲区包含格式错误的数据。
+.
+Language=Taiwanese
+指定的緩衝區包含格式錯誤的資料。
 .
 
 MessageId=606
@@ -5372,6 +6970,12 @@ An attempt to generate a security audit failed.
 Language=Japanese
 セキュリティ監査の生成に失敗しました。
 .
+Language=Chinese
+尝试生成安全审核失败。
+.
+Language=Taiwanese
+嘗試產生安全性稽核失敗。
+.
 
 MessageId=607
 Severity=Success
@@ -5391,6 +6995,12 @@ The timer resolution was not previously set by the current process.
 .
 Language=Japanese
 タイマー分解能が現在のプロセスによって以前に設定されていません。
+.
+Language=Chinese
+当前进程先前未设置计时器分辨率。
+.
+Language=Taiwanese
+目前的處理程序先前未設定計時器解析度。
 .
 
 MessageId=608
@@ -5412,6 +7022,12 @@ There is insufficient account information to log you on.
 Language=Japanese
 ログオンするためのアカウント情報が不足しています。
 .
+Language=Chinese
+帐户信息不足，无法为您登录。
+.
+Language=Taiwanese
+帳戶資訊不足，無法讓您登入。
+.
 
 MessageId=609
 Severity=Success
@@ -5431,6 +7047,12 @@ The dynamic link library %hs is not written correctly. The stack pointer has bee
 .
 Language=Japanese
 動的リンク ライブラリ %hs が正しく記述されていません。エントリポイントは WINAPI または STDCALL として宣言する必要があります。DLL ロードに失敗するには「はい」を選択してください。実行を続行するには「いいえ」を選択します。いいえを選択すると、アプリケーションが正しく動作しないことがあります。
+.
+Language=Chinese
+动态链接库 %hs 编写不正确。堆栈指针处于不一致状态。入口点应声明为 WINAPI 或 STDCALL。选择“是”以使 DLL 加载失败。选择“否”以继续执行。选择“否”可能会导致应用程序运行不正确。
+.
+Language=Taiwanese
+動態連結程式庫 %hs 撰寫不正確。堆疊指標處於不一致的狀態。進入點應宣告為 WINAPI 或 STDCALL。選取「是」使 DLL 載入失敗。選取「否」繼續執行。選取「否」可能會導致應用程式無法正確運作。
 .
 
 MessageId=610
@@ -5453,6 +7075,12 @@ Language=Japanese
 %hs サービスが正しく書き込まれていません。
 コールバック エントリポイントは WINAPI または STDCALL として宣言する必要があります。OKを選択すると、サービスは動作を継続します。ただし、サービス プロセスが正しく動作しない可能性があります。
 .
+Language=Chinese
+%hs 服务编写不正确。堆栈指针处于不一致状态。回调入口点应声明为 WINAPI 或 STDCALL。选择“确定”将使服务继续运行。但是，该服务进程可能运行不正确。
+.
+Language=Taiwanese
+%hs 服務撰寫不正確。堆疊指標處於不一致的狀態。回呼進入點應宣告為 WINAPI 或 STDCALL。選取「確定」將使服務繼續運作。不過，服務處理程序可能無法正確運作。
+.
 
 MessageId=611
 Severity=Success
@@ -5472,6 +7100,12 @@ There is an IP address conflict with another system on the network
 .
 Language=Japanese
 ネットワーク上の他のシステムとIPアドレスが競合しています。
+.
+Language=Chinese
+与网络上的另一个系统发生 IP 地址冲突
+.
+Language=Taiwanese
+與網路上的另一個系統發生 IP 位址衝突
 .
 
 MessageId=612
@@ -5493,6 +7127,12 @@ There is an IP address conflict with another system on the network
 Language=Japanese
 ネットワーク上の他のシステムとIPアドレスが競合しています。
 .
+Language=Chinese
+与网络上的另一个系统发生 IP 地址冲突
+.
+Language=Taiwanese
+與網路上的另一個系統發生 IP 位址衝突
+.
 
 MessageId=613
 Severity=Success
@@ -5512,6 +7152,12 @@ The system has reached the maximum size allowed for the system part of the regis
 .
 Language=Japanese
  システムはレジストリのシステム部分で許容される最大サイズに達しました。追加のストレージ要求は無視されます。
+.
+Language=Chinese
+系统已达到注册表系统部分允许的最大大小。其他存储请求将被忽略。
+.
+Language=Taiwanese
+系統已達到登錄系統部分允許的最大大小。其他的儲存要求將會被忽略。
 .
 
 MessageId=614
@@ -5533,6 +7179,12 @@ A callback return system service cannot be executed when no callback is active.
 Language=Japanese
 コールバックがアクティブでない場合、コールバック リターン システム サービスは実行できません。
 .
+Language=Chinese
+当没有活动的回调时，无法执行回调返回系统服务。
+.
+Language=Taiwanese
+當沒有使用中的回呼時，無法執行回呼傳回系統服務。
+.
 
 MessageId=615
 Severity=Success
@@ -5553,6 +7205,12 @@ The password provided is too short to meet the policy of your user account. Plea
 Language=Japanese
 指定されたパスワードが短すぎて、ユーザー アカウントのポリシーに適合しません。
 長いパスワードを選択してください。
+.
+Language=Chinese
+提供的密码太短，不符合您的用户帐户策略。请选择更长的密码。
+.
+Language=Taiwanese
+提供的密碼太短，不符合您使用者帳戶的原則。請選擇較長的密碼。
 .
 
 MessageId=616
@@ -5576,6 +7234,12 @@ Language=Japanese
 これは、ユーザーが使い慣れた、しかし発見される可能性のあるパスワードに変更することを防ぐために行われます。
 パスワードが漏洩したと思われる場合は、すぐに管理者に連絡して新しいパスワードを割り当ててください。
 .
+Language=Chinese
+您的用户帐户策略不允许过于频繁地更改密码。这是为了防止用户改回熟悉但可能已泄露的密码。如果您觉得您的密码已泄露，请立即联系您的管理员以分配新密码。
+.
+Language=Taiwanese
+您的使用者帳戶原則不允許您過於頻繁地變更密碼。這是為了防止使用者改回熟悉但可能已被發現的密碼。如果您覺得您的密碼已遭洩漏，請立即連絡您的系統管理員以指派新密碼。
+.
 
 MessageId=617
 Severity=Success
@@ -5598,6 +7262,12 @@ Language=Japanese
 ユーザー アカウントのポリシーでは許可されていません。
 過去に使用したことのないパスワードを選択してください。
 .
+Language=Chinese
+您尝试将密码更改为过去使用过的密码。您的用户帐户策略不允许这样做。请选择您以前未使用过的密码。
+.
+Language=Taiwanese
+您已嘗試將密碼變更為過去曾使用過的密碼。您的使用者帳戶原則不允許這樣做。請選取您先前未使用過的密碼。
+.
 
 MessageId=618
 Severity=Success
@@ -5617,6 +7287,12 @@ The specified compression format is unsupported.
 .
 Language=Japanese
 指定された圧縮形式はサポートされていません。
+.
+Language=Chinese
+不支持指定的压缩格式。
+.
+Language=Taiwanese
+不支援指定的壓縮格式。
 .
 
 MessageId=619
@@ -5638,6 +7314,12 @@ The specified hardware profile configuration is invalid.
 Language=Japanese
 指定されたハードウェア プロファイル構成が無効です。
 .
+Language=Chinese
+指定的硬件配置文件配置无效。
+.
+Language=Taiwanese
+指定的硬體設定檔組態無效。
+.
 
 MessageId=620
 Severity=Success
@@ -5657,6 +7339,12 @@ The specified Plug and Play registry device path is invalid.
 .
 Language=Japanese
 指定された プラグ＆プレイ レジストリ デバイス パスが無効です。
+.
+Language=Chinese
+指定的即插即用注册表设备路径无效。
+.
+Language=Taiwanese
+指定的隨插即用登錄裝置路徑無效。
 .
 
 MessageId=621
@@ -5678,6 +7366,12 @@ The specified quota list is internally inconsistent with its descriptor.
 Language=Japanese
 指定されたクォータ リストは、その記述子と内部的に矛盾しています。
 .
+Language=Chinese
+指定的配额列表在其内部与描述符不一致。
+.
+Language=Taiwanese
+指定的配額清單內部與其描述元不一致。
+.
 
 MessageId=622
 Severity=Success
@@ -5697,6 +7391,12 @@ The evaluation period for this installation of Windows has expired. This system 
 .
 Language=Japanese
 このLiberNTインストールの評価期間が終了しました。このシステムは1時間後にシャットダウンされます。LiberNTのこのインストールへのアクセスを回復するには、この製品のライセンス配布を使用してこのインストールをアップグレードしてください。
+.
+Language=Chinese
+此 Windows 安装的评估期已过期。此系统将在 1 小时后关机。若要恢复对此 Windows 安装的访问权限，请使用此产品的许可分发版本升级此安装。
+.
+Language=Taiwanese
+此 Windows 安裝的評估期間已過期。此系統將在 1 小時後關機。若要還原對此 Windows 安裝的存取權，請使用此產品的授權散發版本升級此安裝。
 .
 
 MessageId=623
@@ -5718,6 +7418,12 @@ The system DLL %hs was relocated in memory. The application will not run properl
 Language=Japanese
 システム DLL %hs がメモリ内に再配置されました。アプリは適切に動作しないかもしれません。再配置は、DLL %hs が LiberNT システム DLL 用に予約されているアドレス範囲を占有していたために発生しました。DLL を提供しているベンダーに連絡して、新しい DLL を入手してください。
 .
+Language=Chinese
+系统 DLL %hs 在内存中重定位。应用程序将无法正常运行。发生重定位是因为 DLL %hs 占用了为 LiberNT 系统 DLL 保留的地址范围。应与提供该 DLL 的供应商联系以获取新的 DLL。
+.
+Language=Taiwanese
+系統 DLL %hs 在記憶體中重新定位。應用程式將無法正常執行。發生重新定位是因為 DLL %hs 佔用了保留給 LiberNT 系統 DLL 的位址範圍。應連絡提供該 DLL 的廠商以取得新的 DLL。
+.
 
 MessageId=624
 Severity=Success
@@ -5737,6 +7443,12 @@ The application failed to initialize because the window station is shutting down
 .
 Language=Japanese
 ウィンドウ ステーションがシャットダウンされたため、アプリケーションの初期化に失敗しました。
+.
+Language=Chinese
+应用程序初始化失败，因为窗口工作站正在关闭。
+.
+Language=Taiwanese
+應用程式初始化失敗，因為視窗工作站正在關閉。
 .
 
 MessageId=625
@@ -5758,6 +7470,12 @@ The validation process needs to continue on to the next step.
 Language=Japanese
 検証プロセスを次のステップに続行する必要があります。
 .
+Language=Chinese
+验证过程需要继续进行下一步。
+.
+Language=Taiwanese
+驗證程序需要繼續進行下一個步驟。
+.
 
 MessageId=626
 Severity=Success
@@ -5777,6 +7495,12 @@ There are no more matches for the current index enumeration.
 .
 Language=Japanese
 現在のインデックス列挙に一致するものはありません。
+.
+Language=Chinese
+当前索引枚举没有更多匹配项。
+.
+Language=Taiwanese
+目前的索引列舉沒有其他相符項目。
 .
 
 MessageId=627
@@ -5798,6 +7522,12 @@ The range could not be added to the range list because of a conflict.
 Language=Japanese
 範囲が競合しているため、範囲を範囲リストに追加できませんでした。
 .
+Language=Chinese
+由于存在冲突，无法将该范围添加到范围列表。
+.
+Language=Taiwanese
+因為發生衝突，無法將範圍新增至範圍清單。
+.
 
 MessageId=628
 Severity=Success
@@ -5817,6 +7547,12 @@ The server process is running under a SID different than that required by client
 .
 Language=Japanese
 サーバー プロセスがクライアントが要求するSIDと異なるSIDで実行されています。
+.
+Language=Chinese
+服务器进程正在不同于客户端所需的 SID 下运行。
+.
+Language=Taiwanese
+伺服器處理程序正在與用戶端所需不同的 SID 下執行。
 .
 
 MessageId=629
@@ -5838,6 +7574,12 @@ A group marked use for deny only cannot be enabled.
 Language=Japanese
 拒否にのみ使用するようにマークされたグループを有効にできません。
 .
+Language=Chinese
+不能启用标记为仅用于拒绝的组。
+.
+Language=Taiwanese
+無法啟用標記為僅用於拒絕的群組。
+.
 
 MessageId=630
 Severity=Success
@@ -5857,6 +7599,12 @@ Multiple floating point faults.
 .
 Language=Japanese
 複数の浮動小数点フォールトです。
+.
+Language=Chinese
+多个浮点错误。
+.
+Language=Taiwanese
+多個浮點錯誤。
 .
 
 MessageId=631
@@ -5878,6 +7626,12 @@ Multiple floating point traps.
 Language=Japanese
 複数の浮動小数点トラップ複数の浮動小数点トラップです。
 .
+Language=Chinese
+多个浮点陷阱。
+.
+Language=Taiwanese
+多個浮點設陷。
+.
 
 MessageId=632
 Severity=Success
@@ -5897,6 +7651,12 @@ The requested interface is not supported.
 .
 Language=Japanese
 要求されたインタフェースはサポートされていません。
+.
+Language=Chinese
+不支持请求的接口。
+.
+Language=Taiwanese
+不支援要求的介面。
 .
 
 MessageId=633
@@ -5918,6 +7678,12 @@ The driver %hs does not support standby mode. Updating this driver may allow the
 Language=Japanese
 ドライバ %hs はスタンバイ モードをサポートしていません。このドライバを更新すると、システムがスタンバイ モードになることがあります。
 .
+Language=Chinese
+驱动程序 %hs 不支持待机模式。更新此驱动程序可能会允许系统进入待机模式。
+.
+Language=Taiwanese
+驅動程式 %hs 不支援待命模式。更新此驅動程式可能會讓系統進入待命模式。
+.
 
 MessageId=634
 Severity=Success
@@ -5937,6 +7703,12 @@ The system file %1 has become corrupt and has been replaced.
 .
 Language=Japanese
 システム ファイル %1 が破損したので置換しました。
+.
+Language=Chinese
+系统文件 %1 已损坏并已被替换。
+.
+Language=Taiwanese
+系統檔案 %1 已損毀並已被取代。
 .
 
 MessageId=635
@@ -5958,6 +7730,12 @@ Your system is low on virtual memory. LiberNT is increasing the size of your vir
 Language=Japanese
 システムの仮想メモリが不足しています。このプロセスの間、一部のアプリケーションのメモリ要求が拒否されることがあります。詳細については、ヘルプを参照してください。
 .
+Language=Chinese
+您的系统虚拟内存不足。LiberNT 正在增加虚拟内存分页文件的大小。在此过程中，某些应用程序的内存请求可能会被拒绝。有关详细信息，请参阅“帮助”。
+.
+Language=Taiwanese
+您的系統虛擬記憶體不足。LiberNT 正在增加虛擬記憶體分頁檔的大小。在此過程中，部分應用程式的記憶體要求可能會遭到拒絕。如需詳細資訊，請參閱「說明」。
+.
 
 MessageId=636
 Severity=Success
@@ -5977,6 +7755,12 @@ A device was removed so enumeration must be restarted.
 .
 Language=Japanese
 デバイスが削除されたため、列挙を再開する必要があります。
+.
+Language=Chinese
+已移除一个设备，因此必须重新启动枚举。
+.
+Language=Taiwanese
+已移除某個裝置，因此必須重新啟動列舉。
 .
 
 MessageId=637
@@ -6000,6 +7784,12 @@ Language=Japanese
 ファイルは署名されたファイルに置き換えられました。
 システムはシャットダウンされました。
 .
+Language=Chinese
+系统映像 %s 未正确签名。该文件已替换为已签名文件。系统已关闭。
+.
+Language=Taiwanese
+系統映像 %s 未正確簽署。該檔案已取代為已簽署的檔案。系統已關機。
+.
 
 MessageId=638
 Severity=Success
@@ -6019,6 +7809,12 @@ Device will not start without a reboot.
 .
 Language=Japanese
 再起動しないとデバイスが起動しない
+.
+Language=Chinese
+如果不重新启动，设备将无法启动。
+.
+Language=Taiwanese
+如果不重新啟動，裝置將無法啟動。
 .
 
 MessageId=639
@@ -6040,6 +7836,12 @@ There is not enough power to complete the requested operation.
 Language=Japanese
 要求された操作を完了するのに十分な電力がありません。
 .
+Language=Chinese
+没有足够的电源来完成请求的操作。
+.
+Language=Taiwanese
+電源不足，無法完成要求的操作。
+.
 
 MessageId=641
 Severity=Success
@@ -6059,6 +7861,12 @@ The system is in the process of shutting down.
 .
 Language=Japanese
 システムがシャットダウン中です。
+.
+Language=Chinese
+系统正在关机。
+.
+Language=Taiwanese
+系統正在關機中。
 .
 
 MessageId=642
@@ -6080,6 +7888,12 @@ An attempt to remove a processes DebugPort was made, but a port was not already 
 Language=Japanese
 プロセスのDebugPortを削除しようとしましたが、ポートがまだプロセスに関連付けられていませんでした。
 .
+Language=Chinese
+试图删除进程的 DebugPort，但尚无端口与该进程关联。
+.
+Language=Taiwanese
+嘗試移除處理程序的 DebugPort，但該處理程序尚未關聯連接埠。
+.
 
 MessageId=643
 Severity=Success
@@ -6099,6 +7913,12 @@ This version of LiberNT is not compatible with the behavior version of directory
 .
 Language=Japanese
 このバージョンのLiberNTは、ディレクトリ フォレスト、ドメイン、またはドメイン コントローラの動作バージョンと互換性がありません。
+.
+Language=Chinese
+此版本的 LiberNT 与目录林、域或域控制器的行为版本不兼容。
+.
+Language=Taiwanese
+此版本的 LiberNT 與目錄樹系、網域或網域控制站的行為版本不相容。
 .
 
 MessageId=644
@@ -6120,6 +7940,12 @@ The specified range could not be found in the range list.
 Language=Japanese
 指定された範囲が範囲リストに見つかりませんでした。
 .
+Language=Chinese
+在范围列表中找不到指定的范围。
+.
+Language=Taiwanese
+在範圍清單中找不到指定的範圍。
+.
 
 MessageId=646
 Severity=Success
@@ -6139,6 +7965,12 @@ The driver was not loaded because the system is booting into safe mode.
 .
 Language=Japanese
 システムがセーフ モードで起動しているため、ドライバがロードされませんでした。
+.
+Language=Chinese
+由于系统正在启动到安全模式，未加载该驱动程序。
+.
+Language=Taiwanese
+因為系統正在開機進入安全模式，所以未載入該驅動程式。
 .
 
 MessageId=647
@@ -6160,6 +7992,12 @@ The driver was not loaded because it failed its initialization call.
 Language=Japanese
 ドライバの初期化コールに失敗したため、ドライバがロードされませんでした。
 .
+Language=Chinese
+由于驱动程序初始化调用失败，未加载该驱动程序。
+.
+Language=Taiwanese
+因為驅動程式初始化呼叫失敗，所以未載入該驅動程式。
+.
 
 MessageId=648
 Severity=Success
@@ -6179,6 +8017,12 @@ The \"%hs\" encountered an error while applying power or reading the device conf
 .
 Language=Japanese
 「%hs」は、電源の投入またはデバイス構成の読み取り中にエラーが発生しました。<CR><LF>ハードウェアの故障または接続不良が原因である可能性があります。
+.
+Language=Chinese
+\"%hs\" 在供电或读取设备配置时遇到错误。这可能是由硬件故障或连接不良引起的。
+.
+Language=Taiwanese
+\"%hs\" 在套用電源或讀取裝置設定時發生錯誤。這可能是您的硬體故障或連線不良所導致。
 .
 
 MessageId=649
@@ -6200,6 +8044,12 @@ The create operation failed because the name contained at least one mount point 
 Language=Japanese
 名前に、指定されたデバッグ対象のボリュームに解決するマウント ポイントが少なくとも 1 つ含まれていたため、作成操作に失敗しました。
 .
+Language=Chinese
+创建操作失败，因为名称中至少包含一个装载点，该装载点解析为指定的设备对象未附加到的卷。
+.
+Language=Taiwanese
+建立作業失敗，因為名稱包含至少一個掛接點，該掛接點會解析為未連結指定裝置物件的磁碟區。
+.
 
 MessageId=650
 Severity=Success
@@ -6219,6 +8069,12 @@ The device object parameter is either not a valid device object or is not attach
 .
 Language=Japanese
 デバイス オブジェクト パラメータが有効なデバイス オブジェクトでないか、ファイル名で指定されたボリュームにアタッチされていません。
+.
+Language=Chinese
+设备对象参数不是有效的设备对象，或者未附加到文件名指定的卷。
+.
+Language=Taiwanese
+裝置物件參數不是有效的裝置物件，或未連結至檔案名稱所指定的磁碟區。
 .
 
 MessageId=651
@@ -6240,6 +8096,12 @@ A Machine Check Error has occurred. Please check the system eventlog for additio
 Language=Japanese
 マシン チェック エラーが発生しました。追加情報については、システムのイベントログを確認してください。
 .
+Language=Chinese
+发生了机器检查错误。请检查系统事件日志以获取更多信息。
+.
+Language=Taiwanese
+發生電腦檢查錯誤。請查看系統事件記錄檔以取得其他資訊。
+.
 
 MessageId=652
 Severity=Success
@@ -6259,6 +8121,12 @@ There was error [%2] processing the driver database.
 .
 Language=Japanese
 ドライバ データベースを処理するエラー [%2] が発生しました。
+.
+Language=Chinese
+处理驱动程序数据库时出错 [%2]。
+.
+Language=Taiwanese
+處理驅動程式資料庫時發生錯誤 [%2]。
 .
 
 MessageId=653
@@ -6280,6 +8148,12 @@ System hive size has exceeded its limit.
 Language=Japanese
 システム ハイブのサイズが制限を超えました。
 .
+Language=Chinese
+系统配置单元大小已超过其限制。
+.
+Language=Taiwanese
+系統登錄區大小已超過其限制。
+.
 
 MessageId=654
 Severity=Success
@@ -6299,6 +8173,12 @@ The driver could not be loaded because a previous version of the driver is still
 .
 Language=Japanese
 以前のバージョンのドライバがメモリ内に残っているため、ドライバをロードできませんでした。
+.
+Language=Chinese
+无法加载该驱动程序，因为该驱动程序的以前版本仍在内存中。
+.
+Language=Taiwanese
+無法載入驅動程式，因為記憶體中仍有舊版的驅動程式。
 .
 
 MessageId=655
@@ -6320,6 +8200,12 @@ Please wait while the Volume Shadow Copy Service prepares volume %hs for hiberna
 Language=Japanese
 ボリューム シャドウ コピー サービスがボリューム %hs をハイバネーション用に準備するまでお待ちください。
 .
+Language=Chinese
+卷影复制服务正在为卷 %hs 准备休眠，请稍候。
+.
+Language=Taiwanese
+磁碟區陰影複製服務正在為磁碟區 %hs 準備休眠，請稍候。
+.
 
 MessageId=656
 Severity=Success
@@ -6339,6 +8225,12 @@ The system has failed to hibernate (The error code is %hs). Hibernation will be 
 .
 Language=Japanese
 システムの休止に失敗しました (エラー コードは %hs) 。システムが再起動されるまで休止は無効になります。
+.
+Language=Chinese
+系统休眠失败（错误代码为 %hs）。在重新启动系统之前，休眠功能将被禁用。
+.
+Language=Taiwanese
+系統休眠失敗（錯誤碼為 %hs）。在重新啟動系統之前，休眠將會停用。
 .
 
 MessageId=657
@@ -6360,6 +8252,12 @@ The %hs display driver has stopped working normally. Save your work and reboot t
 Language=Japanese
 ディスプレイドライバ%hsが正常に動作しなくなりました。作業を保存してシステムを再起動し、ディスプレイ機能を完全に回復してください。次にマシンを再起動するとダイアログが表示され、LiberNTにこの障害を報告することができます。
 .
+Language=Chinese
+%hs 显示驱动程序已停止正常工作。请保存您的工作并重启系统，以恢复完整的显示功能。下次重新启动计算机时，将显示一个对话框，使您有机会向 Microsoft 报告此故障。
+.
+Language=Taiwanese
+%hs 顯示驅動程式已停止正常運作。請儲存您的工作並重新啟動系統，以還原完整的顯示功能。下次重新啟動電腦時，會顯示一個對話方塊，讓您有機會將此失敗報告給 Microsoft。
+.
 
 MessageId=665
 Severity=Success
@@ -6379,6 +8277,12 @@ The requested operation could not be completed due to a file system limitation.
 .
 Language=Japanese
 ファイル システムの制限により、要求された操作を完了できませんでした。
+.
+Language=Chinese
+由于文件系统限制，无法完成请求的操作。
+.
+Language=Taiwanese
+由於檔案系統限制，無法完成要求的操作。
 .
 
 MessageId=668
@@ -6400,6 +8304,12 @@ An assertion failure has occurred.
 Language=Japanese
 アサーションに失敗しました。
 .
+Language=Chinese
+发生了断言失败。
+.
+Language=Taiwanese
+發生判斷提示失敗。
+.
 
 MessageId=669
 Severity=Success
@@ -6420,6 +8330,12 @@ Application verifier has found an error in the current process.
 Language=Japanese
 ACPIサブシステムでエラーが発生しました。
 .
+Language=Chinese
+应用程序验证程序在当前进程中发现了一个错误。
+.
+Language=Taiwanese
+應用程式驗證工具在目前的處理程序中發現錯誤。
+.
 
 MessageId=670
 Severity=Success
@@ -6439,6 +8355,12 @@ WOW Assertion Error.
 .
 Language=Japanese
 WOWアサーション エラーです。
+.
+Language=Chinese
+WOW 断言错误。
+.
+Language=Taiwanese
+WOW 判斷提示錯誤。
 .
 
 MessageId=671
@@ -6461,6 +8383,12 @@ Language=Japanese
 システム BIOS MPS テーブルにデバイスがありません。
 システムBIOSのアップデートについては、システムベンダにお問い合わせください。
 .
+Language=Chinese
+系统 BIOS MPS 表中缺少某个设备。将不使用此设备。请联系您的系统供应商以获取系统 BIOS 更新。
+.
+Language=Taiwanese
+系統 BIOS MPS 表格中遺漏某個裝置。將不會使用此裝置。請連絡您的系統廠商以取得系統 BIOS 更新。
+.
 
 MessageId=672
 Severity=Success
@@ -6480,6 +8408,12 @@ A translator failed to translate resources.
 .
 Language=Japanese
 トランスレータがリソースの翻訳に失敗しました。
+.
+Language=Chinese
+转换器未能转换资源。
+.
+Language=Taiwanese
+轉譯器無法轉譯資源。
 .
 
 MessageId=673
@@ -6501,6 +8435,12 @@ A IRQ translator failed to translate resources.
 Language=Japanese
 IRQ トランスレータがリソースの変換に失敗しました。
 .
+Language=Chinese
+IRQ 转换器未能转换资源。
+.
+Language=Taiwanese
+IRQ 轉譯器無法轉譯資源。
+.
 
 MessageId=674
 Severity=Success
@@ -6520,6 +8460,12 @@ Driver %2 returned invalid ID for a child device (%3).
 .
 Language=Japanese
 ドライバ %2 は子デバイス (%3)  に対して無効な ID を返しました。
+.
+Language=Chinese
+驱动程序 %2 为子设备（%3）返回了无效 ID。
+.
+Language=Taiwanese
+驅動程式 %2 傳回子裝置（%3）的無效識別碼。
 .
 
 MessageId=675
@@ -6541,6 +8487,12 @@ The system debugger was awakened by an interrupt.
 Language=Japanese
 割り込みによってシステム デバッガが起動されました。
 .
+Language=Chinese
+系统调试程序被中断唤醒。
+.
+Language=Taiwanese
+系統偵錯工具已被中斷喚醒。
+.
 
 MessageId=676
 Severity=Success
@@ -6561,6 +8513,12 @@ Handles to objects have been automatically closed as a result of the requested o
 Language=Japanese
 要求された操作の結果、オブジェクトへのハンドルが自動的に閉じられました。
 .
+Language=Chinese
+作为请求操作的结果，对象句柄已自动关闭。
+.
+Language=Taiwanese
+因要求的操作，物件的控制代碼已自動關閉。
+.
 
 MessageId=677
 Severity=Success
@@ -6580,6 +8538,12 @@ The specified access control list (ACL) contained more information than was expe
 .
 Language=Japanese
 指定されたアクセス制御リスト (ACL) に予想以上の情報が含まれていました。
+.
+Language=Chinese
+指定的访问控制列表（ACL）包含的信息超出预期。
+.
+Language=Taiwanese
+指定的存取控制清單（ACL）包含的資訊超出預期。
 .
 
 MessageId=678
@@ -6602,6 +8566,12 @@ Language=Japanese
 この警告レベルのステータスは、レジストリ サブツリーに対してトランザクション状態がすでに存在するが、トランザクション コミットが以前に中止されたことを示します。
 コミットは完了していませんが、ロールバックもされていません (そのため、必要であればまだコミットできます) 。
 .
+Language=Chinese
+此警告级别状态指示注册表子树已存在事务状态，但先前中止了事务提交。提交尚未完成，但也尚未回滚（因此如有需要仍可提交）。
+.
+Language=Taiwanese
+此警告層級狀態表示登錄子樹狀目錄的交易狀態已經存在，但先前已中止交易認可。尚未完成認可，但也尚未回復（因此若需要仍可予以認可）。
+.
 
 MessageId=679
 Severity=Success
@@ -6621,6 +8591,12 @@ The media may have changed.
 .
 Language=Japanese
 メディアが変更された可能性があります。
+.
+Language=Chinese
+媒体可能已更改。
+.
+Language=Taiwanese
+媒體可能已變更。
 .
 
 MessageId=680
@@ -6642,6 +8618,12 @@ During the translation of a global identifier (GUID) to a Windows security ID (S
 Language=Japanese
 グローバル識別子 (GUID)  から LiberNT セキュリティ ID (SID)  への変換中に、管理上定義された GUID 接頭辞が見つかりませんでした。システムのセキュリティを損なわない代替接頭辞が使用されました。代替接頭辞が使用されました。
 .
+Language=Chinese
+在将全局标识符 (GUID) 转换为 Windows 安全 ID (SID) 的过程中，未找到管理员定义的 GUID 前缀。已使用替代前缀，这不会危及系统安全。但这样做可能会提供比预期更严格的访问限制。
+.
+Language=Taiwanese
+在將全域識別碼 (GUID) 轉譯為 Windows 安全性識別碼 (SID) 的過程中，找不到系統管理員定義的 GUID 首碼。已改用替代首碼，這不會危害系統安全性。不過，這可能會提供比預期更嚴格的存取限制。
+.
 
 MessageId=681
 Severity=Success
@@ -6661,6 +8643,12 @@ The create operation stopped after reaching a symbolic link.
 .
 Language=Japanese
 作成操作がシンボリック リンクに達した後に停止しました。
+.
+Language=Chinese
+创建操作在到达符号链接后已停止。
+.
+Language=Taiwanese
+建立作業在到達符號連結後已停止。
 .
 
 MessageId=682
@@ -6682,6 +8670,12 @@ A long jump has been executed.
 Language=Japanese
 ロング ジャンプが実行されました。
 .
+Language=Chinese
+已执行长跳转。
+.
+Language=Taiwanese
+已執行長距離跳躍。
+.
 
 MessageId=683
 Severity=Success
@@ -6701,6 +8695,12 @@ The Plug and Play query operation was not successful.
 .
 Language=Japanese
 プラグ アンド プレイのクエリ操作は成功しませんでした。
+.
+Language=Chinese
+即插即用查询操作未成功。
+.
+Language=Taiwanese
+隨插即用查詢作業未成功。
 .
 
 MessageId=684
@@ -6722,6 +8722,12 @@ A frame consolidation has been executed.
 Language=Japanese
 フレーム連結が実行されました。
 .
+Language=Chinese
+已执行帧合并。
+.
+Language=Taiwanese
+已執行框架合併。
+.
 
 MessageId=685
 Severity=Success
@@ -6741,6 +8747,12 @@ Registry hive (file): %hs was corrupted and it has been recovered. Some data mig
 .
 Language=Japanese
 レジストリ ハイブ (ファイル): %hs が破損していたため回復しました。一部のデータが失われた可能性があります。
+.
+Language=Chinese
+注册表配置单元(文件): %hs 已损坏，现已恢复。某些数据可能已丢失。
+.
+Language=Taiwanese
+登錄區 (檔案): %hs 已損毀，並已復原。部分資料可能已遺失。
 .
 
 MessageId=686
@@ -6762,6 +8774,12 @@ The application is attempting to run executable code from the module %hs. This m
 Language=Japanese
 アプリケーションは、モジュール %hs から実行可能コードを実行しようとしています。これは安全でない可能性があります。代替のモジュール %hs を使用できます。アプリケーションは安全なモジュール %hs を使用しますか?
 .
+Language=Chinese
+应用程序正试图从模块 %hs 运行可执行代码。这可能不安全。有替代模块 %hs 可用。应用程序是否应使用安全模块 %hs？
+.
+Language=Taiwanese
+應用程式正嘗試從模組 %hs 執行可執行程式碼。這可能不安全。已有替代項目 %hs 可用。應用程式是否應使用安全模組 %hs？
+.
 
 MessageId=687
 Severity=Success
@@ -6781,6 +8799,12 @@ The application is loading executable code from the module %hs. This is secure, 
 .
 Language=Japanese
 アプリケーションは、モジュール %hs から実行可能コードをロードしています。これは安全ですが、オペレーティング システムの以前のリリースと互換性がない可能性があります。代替のモジュール %hs を使用できます。アプリケーションは安全なモジュール %hs を使用しますか?
+.
+Language=Chinese
+应用程序正在从模块 %hs 加载可执行代码。这是安全的，但可能与操作系统的以前版本不兼容。有替代模块 %hs 可用。应用程序是否应使用安全模块 %hs？
+.
+Language=Taiwanese
+應用程式正在從模組 %hs 載入可執行程式碼。這是安全的，但可能與先前的作業系統版本不相容。已有替代項目 %hs 可用。應用程式是否應使用安全模組 %hs？
 .
 
 MessageId=688
@@ -6802,6 +8826,12 @@ Debugger did not handle the exception.
 Language=Japanese
 デバッガが例外を処理しませんでした。
 .
+Language=Chinese
+调试器未处理异常。
+.
+Language=Taiwanese
+偵錯工具未處理例外狀況。
+.
 
 MessageId=689
 Severity=Success
@@ -6821,6 +8851,12 @@ Debugger will reply later.
 .
 Language=Japanese
 デバッガは後で応答します。
+.
+Language=Chinese
+调试器将在稍后答复。
+.
+Language=Taiwanese
+偵錯工具將於稍後回覆。
 .
 
 MessageId=690
@@ -6842,6 +8878,12 @@ Debugger can not provide handle.
 Language=Japanese
 デバッガはハンドルを提供できません。
 .
+Language=Chinese
+调试器无法提供句柄。
+.
+Language=Taiwanese
+偵錯工具無法提供控制代碼。
+.
 
 MessageId=691
 Severity=Success
@@ -6861,6 +8903,12 @@ Debugger terminated thread.
 .
 Language=Japanese
 デバッガがスレッドを終了しました。
+.
+Language=Chinese
+调试器已终止线程。
+.
+Language=Taiwanese
+偵錯工具已終止執行緒。
 .
 
 MessageId=692
@@ -6882,6 +8930,12 @@ Debugger terminated process.
 Language=Japanese
 デバッガがプロセスを終了しました。
 .
+Language=Chinese
+调试器已终止进程。
+.
+Language=Taiwanese
+偵錯工具已終止處理程序。
+.
 
 MessageId=693
 Severity=Success
@@ -6901,6 +8955,12 @@ Debugger got control C.
 .
 Language=Japanese
 デバッガがコントロールCを取得しました。
+.
+Language=Chinese
+调试器收到 Control+C。
+.
+Language=Taiwanese
+偵錯工具收到 Control+C。
 .
 
 MessageId=694
@@ -6922,6 +8982,12 @@ Debugger printed exception on control C.
 Language=Japanese
 デバッガがコントロール C に例外を出力しました。
 .
+Language=Chinese
+调试器在收到 Control+C 时打印了异常。
+.
+Language=Taiwanese
+偵錯工具在收到 Control+C 時列印了例外狀況。
+.
 
 MessageId=695
 Severity=Success
@@ -6941,6 +9007,12 @@ Debugger received RIP exception.
 .
 Language=Japanese
 デバッガが RIP 例外を受信しました。
+.
+Language=Chinese
+调试器收到 RIP 异常。
+.
+Language=Taiwanese
+偵錯工具收到 RIP 例外狀況。
 .
 
 MessageId=696
@@ -6962,6 +9034,12 @@ Debugger received control break.
 Language=Japanese
 デバッガが制御ブレークを受信しました。
 .
+Language=Chinese
+调试器收到 Control+Break。
+.
+Language=Taiwanese
+偵錯工具收到 Control+Break。
+.
 
 MessageId=697
 Severity=Success
@@ -6981,6 +9059,12 @@ Debugger command communication exception.
 .
 Language=Japanese
 デバッガコマンド通信例外です。
+.
+Language=Chinese
+调试器命令通信异常。
+.
+Language=Taiwanese
+偵錯工具命令通訊例外狀況。
 .
 
 MessageId=698
@@ -7002,6 +9086,12 @@ An attempt was made to create an object and the object name already existed.
 Language=Japanese
 オブジェクトを作成しようとしましたが、オブジェクト名が既に存在しました。
 .
+Language=Chinese
+试图创建对象，但对象名称已存在。
+.
+Language=Taiwanese
+嘗試建立物件，但物件名稱已存在。
+.
 
 MessageId=699
 Severity=Success
@@ -7021,6 +9111,12 @@ A thread termination occurred while the thread was suspended. The thread was res
 .
 Language=Japanese
 スレッドのサスペンド中にスレッドの終了が発生しました。スレッドは再開され、終了が続行されました。
+.
+Language=Chinese
+线程挂起时发生线程终止。该线程已恢复，并继续执行终止。
+.
+Language=Taiwanese
+執行緒在暫停時發生執行緒終止。已繼續該執行緒，並進行終止。
 .
 
 MessageId=700
@@ -7042,6 +9138,12 @@ An image file could not be mapped at the address specified in the image file. Lo
 Language=Japanese
 イメージ ファイルで指定されたアドレスにイメージ ファイルをマッピングできませんでした。このイメージに対してローカル フィックスアップを実行する必要があります。
 .
+Language=Chinese
+无法将映像文件映射到映像文件中指定的地址。必须对此映像执行本地修正。
+.
+Language=Taiwanese
+映像檔無法對應到映像檔中指定的位址。必須對此映像執行本機修正。
+.
 
 MessageId=701
 Severity=Success
@@ -7061,6 +9163,12 @@ This informational level status indicates that a specified registry sub-tree tra
 .
 Language=Japanese
 この情報レベルのステータスは、指定されたレジストリのサブツリーのトランザクション状態がまだ存在せず、作成する必要があることを示します。
+.
+Language=Chinese
+此信息级别状态表明指定的注册表子树事务状态尚不存在，必须创建。
+.
+Language=Taiwanese
+此資訊層級狀態表示指定的登錄子樹交易狀態尚未存在，必須加以建立。
 .
 
 MessageId=702
@@ -7082,6 +9190,12 @@ A virtual DOS machine (VDM) is loading, unloading, or moving an MS-DOS or Win16 
 Language=Japanese
 仮想DOSマシン (VDM) がMS-DOSまたはWin16プログラムセグメントイメージをロード、アンロード、または移動しています。デバッガがこれらの16ビットセグメント内のシンボルとブレークポイントをロード、アンロード、または追跡できるように例外が発生します。
 .
+Language=Chinese
+虚拟 DOS 机 (VDM) 正在加载、卸载或移动 MS-DOS 或 Win16 程序段映像。已引发异常，以便调试器可以在这些 16 位段中加载、卸载或跟踪符号和断点。
+.
+Language=Taiwanese
+虛擬 DOS 機器 (VDM) 正在載入、卸載或移動 MS-DOS 或 Win16 程式區段映像。系統已引發例外狀況，讓偵錯工具可以在這些 16 位元區段內載入、卸載或追蹤符號與中斷點。
+.
 
 MessageId=703
 Severity=Success
@@ -7101,6 +9215,12 @@ The process cannot switch to the startup current directory %hs. Select OK to set
 .
 Language=Japanese
 プロセスが起動時のカレント ディレクトリ %hs に切り替えられません。[OK] を選択してカレント ディレクトリを %hs に設定するか、[キャンセル] を選択して終了します。
+.
+Language=Chinese
+进程无法切换到启动时的当前目录 %hs。请选择“确定”将当前目录设为 %hs，或选择“取消”退出。
+.
+Language=Taiwanese
+處理程序無法切換到啟動目前目錄 %hs。請選取「確定」將目前目錄設為 %hs，或選取「取消」結束。
 .
 
 MessageId=704
@@ -7122,6 +9242,12 @@ To satisfy a read request, the NT fault-tolerant file system successfully read t
 Language=Japanese
 読み取り要求を満たすために、NTフォールト トレラント ファイル システムは要求されたデータを冗長コピーから正常に読み取りました。これは、ファイル システムでフォールト トレラント ボリュームのメンバに障害が発生したが、デバイスの障害領域を再割り当てできなかったためです。
 .
+Language=Chinese
+为满足读取请求，NT 容错文件系统已成功从冗余副本中读取请求的数据。发生这种情况是因为文件系统在容错卷的某个成员上遇到故障，但无法重新分配设备的故障区域。
+.
+Language=Taiwanese
+為了滿足讀取要求，NT 容錯檔案系統已成功從備援複本讀取要求的資料。發生此情況是因為檔案系統在容錯磁碟區的某個成員上發生失敗，但無法重新指派裝置的失敗區域。
+.
 
 MessageId=705
 Severity=Success
@@ -7141,6 +9267,12 @@ To satisfy a write request, the NT fault-tolerant file system successfully wrote
 .
 Language=Japanese
 書き込み要求を満たすために、NTフォールト トレラント ファイル システムは情報の冗長コピーを正常に書き込みました。これは、ファイル システムでフォールト トレラント ボリュームのメンバに障害が発生したが、デバイスの障害領域を再割り当てできなかったためです。
+.
+Language=Chinese
+为满足写入请求，NT 容错文件系统已成功写入信息的冗余副本。发生这种情况是因为文件系统在容错卷的某个成员上遇到故障，但无法重新分配设备的故障区域。
+.
+Language=Taiwanese
+為了滿足寫入要求，NT 容錯檔案系統已成功寫入資訊的備援複本。發生此情況是因為檔案系統在容錯磁碟區的某個成員上發生失敗，但無法重新指派裝置的失敗區域。
 .
 
 MessageId=706
@@ -7162,6 +9294,12 @@ The image file %hs is valid, but is for a machine type other than the current ma
 Language=Japanese
 イメージ ファイル %hs は有効ですが、現在のマシン以外のマシン タイプ用です。続行するにはOKを、DLLのロードに失敗するにはキャンセルを選択してください。
 .
+Language=Chinese
+映像文件 %hs 有效，但它适用于与当前计算机不同的计算机类型。选择“确定”继续，或选择“取消”使 DLL 加载失败。
+.
+Language=Taiwanese
+映像檔案 %hs 有效，但適用於不同於目前電腦的電腦類型。請選取「確定」繼續，或選取「取消」使 DLL 載入失敗。
+.
 
 MessageId=707
 Severity=Success
@@ -7181,6 +9319,12 @@ The network transport returned partial data to its client. The remaining data wi
 .
 Language=Japanese
 ネットワーク トランスポートがクライアントに部分的なデータを返しました。残りのデータは後で送信されます。
+.
+Language=Chinese
+网络传输向其客户端返回了部分数据。其余数据将在稍后发送。
+.
+Language=Taiwanese
+網路傳輸向其用戶端傳回了部分資料。其餘資料將於稍後傳送。
 .
 
 MessageId=708
@@ -7202,6 +9346,12 @@ The network transport returned data to its client that was marked as expedited b
 Language=Japanese
 ネットワークトランスポートは、リモートシステムによって迅速化としてマークされたデータをクライアントに返しました。
 .
+Language=Chinese
+网络传输向其客户端返回了被远程系统标记为加急的数据。
+.
+Language=Taiwanese
+網路傳輸向其用戶端傳回了由遠端系統標記為緊急的資料。
+.
 
 MessageId=709
 Severity=Success
@@ -7221,6 +9371,12 @@ The network transport returned partial data to its client and this data was mark
 .
 Language=Japanese
 ネットワーク トランスポートはクライアントに部分的なデータを返しました。残りのデータは後で送信されます。
+.
+Language=Chinese
+网络传输向其客户端返回了部分数据，且这些数据被远程系统标记为加急。其余数据将在稍后发送。
+.
+Language=Taiwanese
+網路傳輸向其用戶端傳回了部分資料，且此資料由遠端系統標記為緊急。其餘資料將於稍後傳送。
 .
 
 MessageId=710
@@ -7242,6 +9398,12 @@ The TDI indication has completed successfully.
 Language=Japanese
 TDI指示が正常に完了しました。
 .
+Language=Chinese
+TDI 指示已成功完成。
+.
+Language=Taiwanese
+TDI 指示已成功完成。
+.
 
 MessageId=711
 Severity=Success
@@ -7261,6 +9423,12 @@ The TDI indication has entered the pending state.
 .
 Language=Japanese
 TDI指示が保留状態に入りました。
+.
+Language=Chinese
+TDI 指示已进入挂起状态。
+.
+Language=Taiwanese
+TDI 指示已進入擱置狀態。
 .
 
 MessageId=712
@@ -7282,6 +9450,12 @@ Checking file system on %wZ.
 Language=Japanese
 %wZ でファイル システムをチェックしています。
 .
+Language=Chinese
+正在检查 %wZ 上的文件系统。
+.
+Language=Taiwanese
+正在檢查 %wZ 上的檔案系統。
+.
 
 MessageId=714
 Severity=Success
@@ -7301,6 +9475,12 @@ The specified registry key is referenced by a predefined handle.
 .
 Language=Japanese
 指定されたレジストリ キーは定義済みのハンドルによって参照されます。
+.
+Language=Chinese
+指定的注册表项由预定义句柄引用。
+.
+Language=Taiwanese
+指定的登錄機碼由預先定義的控制代碼所參考。
 .
 
 MessageId=715
@@ -7322,6 +9502,12 @@ The page protection of a locked page was changed to 'No Access' and the page was
 Language=Japanese
 ロックされたページのページ保護が「アクセスなし」に変更され、メモリからもプロセスからもロックが解除されました。
 .
+Language=Chinese
+已将锁定页面的页保护更改为“无访问权限”，并已从内存和进程中解锁该页面。
+.
+Language=Taiwanese
+已將鎖定分頁的分頁保護變更為「無法存取」，且該分頁已從記憶體與處理程序中解除鎖定。
+.
 
 MessageId=717
 Severity=Success
@@ -7341,6 +9527,12 @@ One of the pages to lock was already locked.
 .
 Language=Japanese
 ロックするページの1つが既にロックされています。
+.
+Language=Chinese
+要锁定的其中一个页面已被锁定。
+.
+Language=Taiwanese
+要鎖定的其中一個分頁已經被鎖定。
 .
 
 MessageId=720
@@ -7362,6 +9554,12 @@ The image file %hs is valid, but is for a machine type other than the current ma
 Language=Japanese
 イメージ ファイル %hs は有効ですが、現在のマシン以外のマシン タイプ用です。
 .
+Language=Chinese
+映像文件 %hs 有效，但它适用于与当前计算机不同的计算机类型。
+.
+Language=Taiwanese
+映像檔 %hs 有效，但適用於與目前電腦不同的電腦類型。
+.
 
 MessageId=721
 Severity=Success
@@ -7381,6 +9579,12 @@ A yield execution was performed and no thread was available to run.
 .
 Language=Japanese
 降伏実行が実行され、実行可能なスレッドがありませんでした。
+.
+Language=Chinese
+已执行让出执行操作，但没有可运行的线程。
+.
+Language=Taiwanese
+已執行讓出執行作業，但沒有可執行的執行緒。
 .
 
 MessageId=722
@@ -7402,6 +9606,12 @@ The resumable flag to a timer API was ignored.
 Language=Japanese
 タイマーAPIへの再開可能フラグが無視されました。
 .
+Language=Chinese
+计时器 API 的可恢复标志被忽略。
+.
+Language=Taiwanese
+已忽略計時器 API 的可繼續旗標。
+.
 
 MessageId=723
 Severity=Success
@@ -7421,6 +9631,12 @@ The arbiter has deferred arbitration of these resources to its parent.
 .
 Language=Japanese
 アービタはこれらのリソースのアービトレーションを親に延期しました。
+.
+Language=Chinese
+仲裁器已将这些资源的仲裁推迟给其父级。
+.
+Language=Taiwanese
+仲裁器已將這些資源的仲裁延後至其父系。
 .
 
 MessageId=724
@@ -7442,6 +9658,12 @@ The device \"%hs\" has detected a CardBus card in its slot, but the firmware on 
 Language=Japanese
 「%hs」の設定エラーのため、挿入されたCardBusデバイスが起動できません。
 .
+Language=Chinese
+设备 \"%hs\" 在其插槽中检测到 CardBus 卡，但此系统上的固件未配置为允许 CardBus 控制器在 CardBus 模式下运行。操作系统当前在此控制器上只接受 16 位 (R2) PC 卡。
+.
+Language=Taiwanese
+裝置 \"%hs\" 在其插槽中偵測到 CardBus 卡，但此系統上的韌體並未設定為允許 CardBus 控制器在 CardBus 模式下執行。作業系統目前在此控制器上僅接受 16 位元 (R2) PC 卡。
+.
 
 MessageId=725
 Severity=Success
@@ -7461,6 +9683,12 @@ The CPUs in this multiprocessor system are not all the same revision level. To u
 .
 Language=Japanese
 このマルチ プロセッサ システムのCPUは、すべて同じリビジョン レベルではありません。すべてのプロセッサを使用するために、オペレーティング システムはシステム内で最も性能の低いプロセッサの機能に制限しています。このシステムで問題が発生した場合は、CPUメーカーに問い合わせて、このプロセッサの組み合わせがサポートされているかどうかを確認してください。
+.
+Language=Chinese
+此多处理器系统中的 CPU 修订级别并不完全相同。为了使用所有处理器，操作系统将自身限制为只使用系统中功能最弱的处理器的特性。如果此系统出现问题，请联系 CPU 制造商以确认是否支持此处理器组合。
+.
+Language=Taiwanese
+此多處理器系統中的 CPU 修訂層級並非完全相同。為了使用所有處理器，作業系統會將自身限制為僅使用系統中功能最弱的處理器特性。若此系統發生問題，請聯絡 CPU 製造商，確認是否支援此種處理器混用。
 .
 
 MessageId=726
@@ -7482,6 +9710,12 @@ The system was put into hibernation.
 Language=Japanese
 システムは休止状態になりました。
 .
+Language=Chinese
+系统已进入休眠状态。
+.
+Language=Taiwanese
+系統已進入休眠狀態。
+.
 
 MessageId=727
 Severity=Success
@@ -7501,6 +9735,12 @@ The system was resumed from hibernation.
 .
 Language=Japanese
 システムは休止状態から再開されました。
+.
+Language=Chinese
+系统已从休眠状态恢复。
+.
+Language=Taiwanese
+系統已從休眠狀態恢復。
 .
 
 MessageId=728
@@ -7522,6 +9762,12 @@ LiberNT has detected that the system firmware (BIOS) was updated [previous firmw
 Language=Japanese
 LiberNT はシステムのファームウェア (BIOS)  が更新されたことを検出しました [以前のファームウェアの日付 = %2、現在のファームウェアの日付 %3]。
 .
+Language=Chinese
+LiberNT 检测到系统固件 (BIOS) 已更新 [先前的固件日期 = %2，当前固件日期 %3]。
+.
+Language=Taiwanese
+LiberNT 偵測到系統韌體 (BIOS) 已更新 [先前的韌體日期 = %2，目前的韌體日期 %3]。
+.
 
 MessageId=729
 Severity=Success
@@ -7541,6 +9787,12 @@ A device driver is leaking locked I/O pages causing system degradation. The syst
 .
 Language=Japanese
 デバイス ドライバがロックされた I/O ページをリークしてシステムの低下を引き起こしています。システムは自動的に追跡コードを有効にして、犯人を捕まえようとしています。
+.
+Language=Chinese
+某设备驱动程序正在泄漏锁定的 I/O 页面，导致系统性能下降。系统已自动启用跟踪代码，以尝试找出问题根源。
+.
+Language=Taiwanese
+某個裝置驅動程式正在洩漏已鎖定的 I/O 分頁，導致系統效能下降。系統已自動啟用追蹤程式碼，以嘗試找出問題來源。
 .
 
 MessageId=730
@@ -7562,6 +9814,12 @@ The system has awoken
 Language=Japanese
 システムが起動しました。
 .
+Language=Chinese
+系统已唤醒
+.
+Language=Taiwanese
+系統已喚醒
+.
 
 MessageId=740
 Severity=Success
@@ -7581,6 +9839,12 @@ The requested operation requires elevation.
 .
 Language=Japanese
 The requested operation requires elevation.
+.
+Language=Chinese
+请求的操作需要提升。
+.
+Language=Taiwanese
+要求的操作需要提高權限。
 .
 
 MessageId=741
@@ -7602,6 +9866,12 @@ A reparse should be performed by the Object Manager since the name of the file r
 Language=Japanese
 ファイル名がシンボリック リンクであったため、オブジェクト マネージャで再解析を実行する必要があります。
 .
+Language=Chinese
+由于文件名解析为符号链接，对象管理器应执行重解析。
+.
+Language=Taiwanese
+由於檔案名稱解析為符號連結，物件管理員應執行重新剖析。
+.
 
 MessageId=742
 Severity=Success
@@ -7621,6 +9891,12 @@ An open/create operation completed while an oplock break is underway.
 .
 Language=Japanese
 オプロック解除中にオープン/クリエイト操作が完了しました。
+.
+Language=Chinese
+在机会锁中断正在进行时，打开/创建操作已完成。
+.
+Language=Taiwanese
+在機會鎖中斷進行期間，開啟/建立作業已完成。
 .
 
 MessageId=743
@@ -7642,6 +9918,12 @@ A new volume has been mounted by a file system.
 Language=Japanese
 新しいボリュームがファイルシステムによってマウントされました。
 .
+Language=Chinese
+文件系统已装载新卷。
+.
+Language=Taiwanese
+檔案系統已掛載新的磁碟區。
+.
 
 MessageId=744
 Severity=Success
@@ -7661,6 +9943,12 @@ This success level status indicates that the transaction state already exists fo
 .
 Language=Japanese
 この成功レベルのステータスは、レジストリ サブツリーに対してトランザクション状態がすでに存在するが、トランザクション コミットが以前に中止されたことを示します。
+.
+Language=Chinese
+此成功级别状态指示注册表子树已存在事务状态，但先前中止了事务提交。现已完成提交。
+.
+Language=Taiwanese
+此成功層級狀態表示登錄子樹狀目錄已存在交易狀態，但先前曾中止交易認可。現在已完成認可。
 .
 
 MessageId=745
@@ -7682,6 +9970,12 @@ This indicates that a notify change request has been completed due to closing th
 Language=Japanese
 これは、通知変更要求を行ったハンドルを閉じることにより、通知変更要求が完了したことを示します。
 .
+Language=Chinese
+这指示由于关闭了发出更改通知请求的句柄，更改通知请求已完成。
+.
+Language=Taiwanese
+這表示由於關閉了發出變更通知要求的控制代碼，變更通知要求已完成。
+.
 
 MessageId=746
 Severity=Success
@@ -7701,6 +9995,12 @@ An attempt was made to connect to the remote server %hs on the primary transport
 .
 Language=Japanese
 プライマリ トランスポートでリモート サーバ %hs に接続しようとしましたが、接続に失敗しました。
+.
+Language=Chinese
+曾尝试在主传输上连接到远程服务器 %hs，但连接失败。计算机能够在辅助传输上连接。
+.
+Language=Taiwanese
+曾嘗試在主要傳輸上連線到遠端伺服器 %hs，但連線失敗。電腦能夠透過次要傳輸連線。
 .
 
 MessageId=747
@@ -7722,6 +10022,12 @@ Page fault was a transition fault.
 Language=Japanese
 ページフォルトはトランジションフォルトでした。
 .
+Language=Chinese
+页错误为转换错误。
+.
+Language=Taiwanese
+分頁錯誤為轉換錯誤。
+.
 
 MessageId=748
 Severity=Success
@@ -7741,6 +10047,12 @@ Page fault was a demand zero fault.
 .
 Language=Japanese
 ページフォルトはデマンドゼロのフォールトでした。
+.
+Language=Chinese
+页错误为请求置零错误。
+.
+Language=Taiwanese
+分頁錯誤為要求歸零錯誤。
 .
 
 MessageId=749
@@ -7762,6 +10074,12 @@ Page fault was a demand zero fault.
 Language=Japanese
 ページフォルトはデマンドゼロのフォールトでした。
 .
+Language=Chinese
+页错误为请求置零错误。
+.
+Language=Taiwanese
+分頁錯誤為要求歸零錯誤。
+.
 
 MessageId=750
 Severity=Success
@@ -7781,6 +10099,12 @@ Page fault was a demand zero fault.
 .
 Language=Japanese
 ページフォルトはデマンドゼロのフォールトでした。
+.
+Language=Chinese
+页错误为请求置零错误。
+.
+Language=Taiwanese
+分頁錯誤為要求歸零錯誤。
 .
 
 MessageId=751
@@ -7802,6 +10126,12 @@ Page fault was satisfied by reading from a secondary storage device.
 Language=Japanese
 ページフォルトはセカンダリストレージデバイスからの読み取りによって満たされました。
 .
+Language=Chinese
+已通过从辅助存储设备读取来满足页错误。
+.
+Language=Taiwanese
+已透過從次要儲存裝置讀取來處理分頁錯誤。
+.
 
 MessageId=752
 Severity=Success
@@ -7821,6 +10151,12 @@ Cached page was locked during operation.
 .
 Language=Japanese
 操作中にキャッシュされたページがロックされました。
+.
+Language=Chinese
+操作期间缓存页已锁定。
+.
+Language=Taiwanese
+作業期間快取分頁已鎖定。
 .
 
 MessageId=753
@@ -7842,6 +10178,12 @@ Crash dump exists in paging file.
 Language=Japanese
 ページング ファイルにクラッシュ ダンプが存在します。
 .
+Language=Chinese
+分页文件中存在崩溃转储。
+.
+Language=Taiwanese
+分頁檔中存在損毀傾印。
+.
 
 MessageId=754
 Severity=Success
@@ -7861,6 +10203,12 @@ Specified buffer contains all zeros.
 .
 Language=Japanese
 指定されたバッファにすべてのゼロが含まれています。
+.
+Language=Chinese
+指定的缓冲区全为零。
+.
+Language=Taiwanese
+指定的緩衝區全為零。
 .
 
 MessageId=755
@@ -7882,6 +10230,12 @@ A reparse should be performed by the Object Manager since the name of the file r
 Language=Japanese
 ファイル名がシンボリック リンクであったため、オブジェクト マネージャで再解析を実行する必要があります。
 .
+Language=Chinese
+由于文件名解析为符号链接，对象管理器应执行重解析。
+.
+Language=Taiwanese
+由於檔案名稱解析為符號連結，物件管理員應執行重新剖析。
+.
 
 MessageId=756
 Severity=Success
@@ -7901,6 +10255,12 @@ The device has succeeded a query-stop and its resource requirements have changed
 .
 Language=Japanese
 デバイスがクエリ停止に成功し、リソース要件が変更されました。
+.
+Language=Chinese
+设备已成功响应停止查询，且其资源需求已更改。
+.
+Language=Taiwanese
+裝置已成功完成查詢停止，且其資源需求已變更。
 .
 
 MessageId=757
@@ -7922,6 +10282,12 @@ The translator has translated these resources into the global space and no furth
 Language=Japanese
 トランスレータはこれらのリソースをグローバル空間に変換しました。
 .
+Language=Chinese
+转换器已将这些资源转换到全局空间，不应再执行进一步转换。
+.
+Language=Taiwanese
+轉譯器已將這些資源轉譯至全域空間，不應再執行進一步的轉譯。
+.
 
 MessageId=758
 Severity=Success
@@ -7941,6 +10307,12 @@ A process being terminated has no threads to terminate.
 .
 Language=Japanese
 終了するプロセスには終了するスレッドがありません。
+.
+Language=Chinese
+正在终止的进程没有要终止的线程。
+.
+Language=Taiwanese
+正在終止的處理程序沒有要終止的執行緒。
 .
 
 MessageId=759
@@ -7962,6 +10334,12 @@ The specified process is not part of a job.
 Language=Japanese
 指定されたプロセスはジョブの一部ではありません。
 .
+Language=Chinese
+指定的进程不是作业的一部分。
+.
+Language=Taiwanese
+指定的處理程序不是工作的一部分。
+.
 
 MessageId=760
 Severity=Success
@@ -7981,6 +10359,12 @@ The specified process is part of a job.
 .
 Language=Japanese
 指定されたプロセスはジョブの一部です。
+.
+Language=Chinese
+指定的进程是作业的一部分。
+.
+Language=Taiwanese
+指定的處理程序是工作的一部分。
 .
 
 MessageId=761
@@ -8002,6 +10386,12 @@ The system is now ready for hibernation.
 Language=Japanese
 システムは休止状態への準備が整いました。
 .
+Language=Chinese
+系统现已准备好休眠。
+.
+Language=Taiwanese
+系統現在已準備好進入休眠。
+.
 
 MessageId=762
 Severity=Success
@@ -8021,6 +10411,12 @@ A file system or file system filter driver has successfully completed an FsFilte
 .
 Language=Japanese
 ファイル システムまたはファイル システム フィルタ ドライバーが FsFilter 操作を正常に完了しました。
+.
+Language=Chinese
+文件系统或文件系统筛选器驱动程序已成功完成 FsFilter 操作。
+.
+Language=Taiwanese
+檔案系統或檔案系統篩選器驅動程式已成功完成 FsFilter 作業。
 .
 
 MessageId=763
@@ -8042,6 +10438,12 @@ The specified interrupt vector was already connected.
 Language=Japanese
 指定された割り込みベクタはすでに接続されています。
 .
+Language=Chinese
+指定的中断向量已连接。
+.
+Language=Taiwanese
+指定的中斷向量已連線。
+.
 
 MessageId=764
 Severity=Success
@@ -8061,6 +10463,12 @@ The specified interrupt vector is still connected.
 .
 Language=Japanese
 指定された割り込みベクタはまだ接続されています。
+.
+Language=Chinese
+指定的中断向量仍处于连接状态。
+.
+Language=Taiwanese
+指定的中斷向量仍處於連線狀態。
 .
 
 MessageId=765
@@ -8082,6 +10490,12 @@ An operation is blocked waiting for an oplock.
 Language=Japanese
 操作がブロックされました。
 .
+Language=Chinese
+操作因等待机会锁而被阻止。
+.
+Language=Taiwanese
+作業因等待機會鎖而遭到封鎖。
+.
 
 MessageId=766
 Severity=Success
@@ -8101,6 +10515,12 @@ Debugger handled exception.
 .
 Language=Japanese
 デバッガが例外を処理しました。
+.
+Language=Chinese
+调试器已处理异常。
+.
+Language=Taiwanese
+偵錯工具已處理例外狀況。
 .
 
 MessageId=767
@@ -8122,6 +10542,12 @@ Debugger continued
 Language=Japanese
 デバッガ継続。
 .
+Language=Chinese
+调试器已继续
+.
+Language=Taiwanese
+偵錯工具已繼續
+.
 
 MessageId=768
 Severity=Success
@@ -8141,6 +10567,12 @@ An exception occurred in a user mode callback and the kernel callback frame shou
 .
 Language=Japanese
 ユーザー モード コールバックで例外が発生したため、カーネル コールバック フレームを削除する必要があります。
+.
+Language=Chinese
+用户模式回调中发生异常，应移除内核回调帧。
+.
+Language=Taiwanese
+使用者模式回呼中發生例外狀況，應該移除核心回呼框架。
 .
 
 MessageId=769
@@ -8162,6 +10594,12 @@ Compression is disabled for this volume.
 Language=Japanese
 このボリュームでは圧縮が無効になっています。
 .
+Language=Chinese
+此卷已禁用压缩。
+.
+Language=Taiwanese
+已對此磁碟區停用壓縮。
+.
 
 MessageId=770
 Severity=Success
@@ -8181,6 +10619,12 @@ The data provider cannot fetch backwards through a result set.
 .
 Language=Japanese
 データ プロバイダーは結果セットを後方にフェッチできません。
+.
+Language=Chinese
+数据提供程序无法在结果集中向后提取。
+.
+Language=Taiwanese
+資料提供者無法在結果集中向後擷取。
 .
 
 MessageId=771
@@ -8202,6 +10646,12 @@ The data provider cannot scroll backwards through a result set.
 Language=Japanese
 データ プロバイダーは結果セットを逆方向にスクロールできません。
 .
+Language=Chinese
+数据提供程序无法在结果集中向后滚动。
+.
+Language=Taiwanese
+資料提供者無法在結果集中向後捲動。
+.
 
 MessageId=772
 Severity=Success
@@ -8221,6 +10671,12 @@ The data provider requires that previously fetched data is released before askin
 .
 Language=Japanese
 データ プロバイダーは、さらにデータを要求する前に、以前にフェッチされたデータを解放する必要があります。
+.
+Language=Chinese
+数据提供程序要求在请求更多数据之前释放先前提取的数据。
+.
+Language=Taiwanese
+資料提供者要求在要求更多資料之前，先釋放先前擷取的資料。
 .
 
 MessageId=773
@@ -8242,6 +10698,12 @@ The data provider was not able to interpret the flags set for a column binding i
 Language=Japanese
 データ プロバイダーが、アクセサ内の列バインディングに設定されたフラグを解釈できませんでした。
 .
+Language=Chinese
+数据提供程序无法解释在访问器中为列绑定设置的标志。
+.
+Language=Taiwanese
+資料提供者無法解譯在存取子中為資料行繫結所設定的旗標。
+.
 
 MessageId=774
 Severity=Success
@@ -8261,6 +10723,12 @@ One or more errors occurred while processing the request.
 .
 Language=Japanese
 要求の処理中に1つ以上のエラーが発生しました。
+.
+Language=Chinese
+处理请求时发生一个或多个错误。
+.
+Language=Taiwanese
+處理要求時發生一個或多個錯誤。
 .
 
 MessageId=775
@@ -8282,6 +10750,12 @@ The implementation is not capable of performing the request.
 Language=Japanese
 実装が要求を実行できません。
 .
+Language=Chinese
+该实现无法执行该请求。
+.
+Language=Taiwanese
+該實作無法執行此要求。
+.
 
 MessageId=776
 Severity=Success
@@ -8301,6 +10775,12 @@ The client of a component requested an operation which is not valid given the st
 .
 Language=Japanese
 コンポーネントのクライアントが、コンポーネント インスタンスの状態を考慮して有効でない操作を要求しました。
+.
+Language=Chinese
+鉴于组件实例的状态，组件的客户端请求了无效的操作。
+.
+Language=Taiwanese
+根據元件執行個體的狀態，元件的用戶端所要求的作業無效。
 .
 
 MessageId=777
@@ -8322,6 +10802,12 @@ A version number could not be parsed.
 Language=Japanese
 バージョン番号を解析できませんでした。
 .
+Language=Chinese
+无法分析版本号。
+.
+Language=Taiwanese
+無法剖析版本號碼。
+.
 
 MessageId=778
 Severity=Success
@@ -8341,6 +10827,12 @@ The iterator's start position is invalid.
 .
 Language=Japanese
 イテレータの開始位置が無効です。
+.
+Language=Chinese
+迭代器的起始位置无效。
+.
+Language=Taiwanese
+反覆運算器的起始位置無效。
 .
 
 MessageId=994
@@ -8362,6 +10854,12 @@ Access to the extended attribute was denied.
 Language=Japanese
 拡張属性へのアクセスが拒否されました。
 .
+Language=Chinese
+拒绝访问扩展属性。
+.
+Language=Taiwanese
+拒絕存取延伸屬性。
+.
 
 MessageId=995
 Severity=Success
@@ -8381,6 +10879,12 @@ The I/O operation has been aborted because of either a thread exit or an applica
 .
 Language=Japanese
 スレッド終了またはアプリケーション要求によりI/O操作が中断されました。
+.
+Language=Chinese
+由于线程退出或应用程序请求，已中止 I/O 操作。
+.
+Language=Taiwanese
+因為執行緒結束或應用程式要求，所以已中止 I/O 作業。
 .
 
 MessageId=996
@@ -8402,6 +10906,12 @@ Overlapped I/O event is not in a signaled state.
 Language=Japanese
 オーバーラップしたI/Oイベントがシグナルされた状態にありません。
 .
+Language=Chinese
+重叠 I/O 事件不在信号状态中。
+.
+Language=Taiwanese
+重疊的 I/O 事件不是處於通知狀態。
+.
 
 MessageId=997
 Severity=Success
@@ -8421,6 +10931,12 @@ Overlapped I/O operation is in progress.
 .
 Language=Japanese
 オーバーラップI/Oオペレーションが進行中です。
+.
+Language=Chinese
+重叠 I/O 操作正在进行中。
+.
+Language=Taiwanese
+重疊的 I/O 操作正在進行中。
 .
 
 MessageId=998
@@ -8442,6 +10958,12 @@ Invalid access to memory location.
 Language=Japanese
 メモリー ロケーションへのアクセスが無効です。
 .
+Language=Chinese
+内存位置访问无效。
+.
+Language=Taiwanese
+記憶體位置存取無效。
+.
 
 MessageId=999
 Severity=Success
@@ -8461,6 +10983,12 @@ Error performing inpage operation.
 .
 Language=Japanese
 ページ内操作の実行エラーです。
+.
+Language=Chinese
+执行页内操作时出错。
+.
+Language=Taiwanese
+執行頁內操作時發生錯誤。
 .
 
 MessageId=1001
@@ -8482,6 +11010,12 @@ Recursion too deep; the stack overflowed.
 Language=Japanese
 再帰が深すぎます。スタックがオーバーフローしました。
 .
+Language=Chinese
+递归太深；堆栈溢出。
+.
+Language=Taiwanese
+遞迴太深；堆疊溢位。
+.
 
 MessageId=1002
 Severity=Success
@@ -8501,6 +11035,12 @@ The window cannot act on the sent message.
 .
 Language=Japanese
 ウィンドウは送信されたメッセージを処理できません。
+.
+Language=Chinese
+窗口无法处理已发送的消息。
+.
+Language=Taiwanese
+視窗無法對送出的訊息採取動作。
 .
 
 MessageId=1003
@@ -8522,6 +11062,12 @@ Cannot complete this function.
 Language=Japanese
 この関数を完了できません。
 .
+Language=Chinese
+无法完成此功能。
+.
+Language=Taiwanese
+無法完成此功能。
+.
 
 MessageId=1004
 Severity=Success
@@ -8541,6 +11087,12 @@ Invalid flags.
 .
 Language=Japanese
 無効なフラグです。
+.
+Language=Chinese
+无效标志。
+.
+Language=Taiwanese
+無效的旗標。
 .
 
 MessageId=1005
@@ -8563,6 +11115,12 @@ Language=Japanese
 ボリュームに認識されるファイル システムが含まれていません。
 必要なファイル システム ドライバがすべてロードされていること、およびボリュームが壊れていないことを確認してください。
 .
+Language=Chinese
+卷不包含可识别的文件系统。请确保所有必需的文件系统驱动程序都已加载，并且卷未损坏。
+.
+Language=Taiwanese
+磁碟區未包含可辨識的檔案系統。請確定已載入所有必要的檔案系統驅動程式，且磁碟區未損毀。
+.
 
 MessageId=1006
 Severity=Success
@@ -8582,6 +11140,12 @@ The volume for a file has been externally altered so that the opened file is no 
 .
 Language=Japanese
 ファイルのボリュームが外部から変更されたため、オープンされたファイルが無効になりました。
+.
+Language=Chinese
+文件所在的卷已被外部更改，因此打开的文件不再有效。
+.
+Language=Taiwanese
+檔案所在的磁碟區已在外部變更，因此開啟的檔案不再有效。
 .
 
 MessageId=1007
@@ -8603,6 +11167,12 @@ The requested operation cannot be performed in full-screen mode.
 Language=Japanese
 要求された操作はフルスクリーンモードでは実行できません。
 .
+Language=Chinese
+无法在全屏模式下执行请求的操作。
+.
+Language=Taiwanese
+無法在全螢幕模式下執行要求的操作。
+.
 
 MessageId=1008
 Severity=Success
@@ -8622,6 +11192,12 @@ An attempt was made to reference a token that does not exist.
 .
 Language=Japanese
 存在しないトークンを参照しようとしました。
+.
+Language=Chinese
+试图引用不存在的令牌。
+.
+Language=Taiwanese
+嘗試參考不存在的權杖。
 .
 
 MessageId=1009
@@ -8643,6 +11219,12 @@ The configuration registry database is corrupt.
 Language=Japanese
 構成レジストリ データベースが壊れています。
 .
+Language=Chinese
+配置注册表数据库已损坏。
+.
+Language=Taiwanese
+設定登錄資料庫已損毀。
+.
 
 MessageId=1010
 Severity=Success
@@ -8662,6 +11244,12 @@ The configuration registry key is invalid.
 .
 Language=Japanese
 構成レジストリ キーが無効です。
+.
+Language=Chinese
+配置注册表项无效。
+.
+Language=Taiwanese
+設定登錄機碼無效。
 .
 
 MessageId=1011
@@ -8683,6 +11271,12 @@ The configuration registry key could not be opened.
 Language=Japanese
 構成レジストリ キーを開けませんでした。
 .
+Language=Chinese
+无法打开配置注册表项。
+.
+Language=Taiwanese
+無法開啟組態登錄機碼。
+.
 
 MessageId=1012
 Severity=Success
@@ -8702,6 +11296,12 @@ The configuration registry key could not be read.
 .
 Language=Japanese
 構成レジストリ キーを読み取れませんでした。
+.
+Language=Chinese
+无法读取配置注册表项。
+.
+Language=Taiwanese
+無法讀取組態登錄機碼。
 .
 
 MessageId=1013
@@ -8723,6 +11323,12 @@ The configuration registry key could not be written.
 Language=Japanese
 構成レジストリ キーを書き込めませんでした。
 .
+Language=Chinese
+无法写入配置注册表项。
+.
+Language=Taiwanese
+無法寫入組態登錄機碼。
+.
 
 MessageId=1014
 Severity=Success
@@ -8742,6 +11348,12 @@ One of the files in the registry database had to be recovered by use of a log or
 .
 Language=Japanese
 レジストリ データベースのファイルの 1 つは、ログまたは代替コピーを使用して回復する必要がありました。回復に成功しました。
+.
+Language=Chinese
+必须使用日志或备用副本恢复注册表数据库中的一个文件。恢复成功。
+.
+Language=Taiwanese
+必須使用記錄檔或替代複本來復原登錄資料庫中的其中一個檔案。復原成功。
 .
 
 MessageId=1015
@@ -8763,6 +11375,12 @@ The registry is corrupted. The structure of one of the files containing registry
 Language=Japanese
 レジストリが壊れています。レジストリ データを含むファイルの構造が壊れているか、ファイルのシステム キャッシュ メモリ イメージが壊れているか、代替コピーまたはログが存在しないか壊れているため、ファイルを回復できませんでした。
 .
+Language=Chinese
+注册表已损坏。包含注册表数据的某一个文件的结构已损坏，或者该文件的系统内存映像已损坏，或者由于备用副本或日志不存在或已损坏而无法恢复该文件。
+.
+Language=Taiwanese
+登錄已損毀。包含登錄資料的其中一個檔案結構已損毀，或該檔案的系統記憶體映像已損毀，或因為替代複本或記錄檔不存在或已損毀而無法復原該檔案。
+.
 
 MessageId=1016
 Severity=Success
@@ -8782,6 +11400,12 @@ An I/O operation initiated by the registry failed unrecoverably. The registry co
 .
 Language=Japanese
 レジストリによって開始されたI/O操作が回復不能に失敗しました。レジストリが、レジストリのシステムイメージを含むファイルの1つを読み込めなかったか、書き込めなかったか、フラッシュできなかった。
+.
+Language=Chinese
+由注册表发起的 I/O 操作发生不可恢复的失败。注册表无法读入、写出或刷新包含注册表系统映像的其中一个文件。
+.
+Language=Taiwanese
+登錄起始的 I/O 作業失敗且無法復原。登錄無法讀入、寫出或清除包含登錄系統映像的其中一個檔案。
 .
 
 MessageId=1017
@@ -8803,6 +11427,12 @@ The system has attempted to load or restore a file into the registry, but the sp
 Language=Japanese
 レジストリにファイルをロードまたは復元しようとしましたが、指定されたファイルはレジストリファイル形式ではありません。
 .
+Language=Chinese
+系统尝试将文件加载或还原到注册表中，但指定的文件不是注册表文件格式。
+.
+Language=Taiwanese
+系統已嘗試將檔案載入或還原到登錄中，但指定的檔案不是登錄檔案格式。
+.
 
 MessageId=1018
 Severity=Success
@@ -8822,6 +11452,12 @@ Illegal operation attempted on a registry key that has been marked for deletion.
 .
 Language=Japanese
 削除マークが付けられたレジストリ キーに対して不正な操作を試みました。
+.
+Language=Chinese
+试图在已标记为删除的注册表项上执行非法操作。
+.
+Language=Taiwanese
+嘗試對已標記為刪除的登錄機碼進行不合法的操作。
 .
 
 MessageId=1019
@@ -8843,6 +11479,12 @@ System could not allocate the required space in a registry log.
 Language=Japanese
 レジストリ ログに必要な領域を割り当てられませんでした。
 .
+Language=Chinese
+系统无法在注册表日志中分配所需的空间。
+.
+Language=Taiwanese
+系統無法在登錄記錄檔中配置所需的空間。
+.
 
 MessageId=1020
 Severity=Success
@@ -8862,6 +11504,12 @@ Cannot create a symbolic link in a registry key that already has subkeys or valu
 .
 Language=Japanese
 すでにサブキーまたは値を持つレジストリ キーにシンボリック リンクを作成できません。
+.
+Language=Chinese
+无法在已有子项或值的注册表项中创建符号链接。
+.
+Language=Taiwanese
+無法在已經有子機碼或值的登錄機碼中建立符號連結。
 .
 
 MessageId=1021
@@ -8883,6 +11531,12 @@ Cannot create a stable subkey under a volatile parent key.
 Language=Japanese
 揮発性の親キーの下に安定したサブキーを作成できません。
 .
+Language=Chinese
+无法在易失父项下创建稳定的子项。
+.
+Language=Taiwanese
+無法在變動父機碼下建立穩定的子機碼。
+.
 
 MessageId=1022
 Severity=Success
@@ -8902,6 +11556,12 @@ A notify change request is being completed and the information is not being retu
 .
 Language=Japanese
 通知変更要求が完了しましたが、呼び出し元のバッファに情報が返されていません。呼び出し元は変更点を見つけるためにファイルを列挙する必要があります。
+.
+Language=Chinese
+更改通知请求正在完成，且信息未在调用方的缓冲区中返回。调用方现在需要枚举文件以查找更改。
+.
+Language=Taiwanese
+通知變更要求正在完成，且資訊未在呼叫端的緩衝區中傳回。呼叫端現在必須列舉檔案以尋找變更。
 .
 
 MessageId=1051
@@ -8923,6 +11583,12 @@ A stop control has been sent to a service that other running services are depend
 Language=Japanese
 他の実行中のサービスが依存しているサービスに停止制御が送信されました。
 .
+Language=Chinese
+停止控制已发送给其他正在运行的服务所依赖的服务。
+.
+Language=Taiwanese
+已將停止控制傳送給其他正在執行的服務所相依的服務。
+.
 
 MessageId=1052
 Severity=Success
@@ -8942,6 +11608,12 @@ The requested control is not valid for this service.
 .
 Language=Japanese
 要求されたコントロールは、このサービスに対して有効ではありません。
+.
+Language=Chinese
+请求的控制对此服务无效。
+.
+Language=Taiwanese
+要求的控制對此服務無效。
 .
 
 MessageId=1053
@@ -8963,6 +11635,12 @@ The service did not respond to the start or control request in a timely fashion.
 Language=Japanese
 サービスがタイムリーに開始または制御要求に応答しませんでした。
 .
+Language=Chinese
+服务没有及时响应启动或控制请求。
+.
+Language=Taiwanese
+服務並未及時回應啟動或控制要求。
+.
 
 MessageId=1054
 Severity=Success
@@ -8982,6 +11660,12 @@ A thread could not be created for the service.
 .
 Language=Japanese
 サービスにスレッドを作成できませんでした。
+.
+Language=Chinese
+无法为该服务创建线程。
+.
+Language=Taiwanese
+無法為服務建立執行緒。
 .
 
 MessageId=1055
@@ -9003,6 +11687,12 @@ The service database is locked.
 Language=Japanese
 サービスデータベースがロックされました。
 .
+Language=Chinese
+服务数据库已锁定。
+.
+Language=Taiwanese
+服務資料庫已鎖定。
+.
 
 MessageId=1056
 Severity=Success
@@ -9022,6 +11712,12 @@ An instance of the service is already running.
 .
 Language=Japanese
 サービスのインスタンスがすでに実行されています。
+.
+Language=Chinese
+该服务的实例已在运行。
+.
+Language=Taiwanese
+服務的執行個體已經在執行。
 .
 
 MessageId=1057
@@ -9043,6 +11739,12 @@ The account name is invalid or does not exist, or the password is invalid for th
 Language=Japanese
 アカウント名が無効か存在しないか、指定されたアカウント名のパスワードが無効です。
 .
+Language=Chinese
+帐户名无效或不存在，或者对于指定的帐户名密码无效。
+.
+Language=Taiwanese
+帳戶名稱無效或不存在，或指定帳戶名稱的密碼無效。
+.
 
 MessageId=1058
 Severity=Success
@@ -9062,6 +11764,12 @@ The service cannot be started, either because it is disabled or because it has n
 .
 Language=Japanese
 サービスが無効になっているか、有効なデバイスが関連付けられていないため、サービスを開始できません。
+.
+Language=Chinese
+无法启动服务，原因可能是已被禁用或与其相关联的设备没有启动。
+.
+Language=Taiwanese
+無法啟動服務，可能是因為已停用，或因為沒有任何已啟用的裝置與其關聯。
 .
 
 MessageId=1059
@@ -9083,6 +11791,12 @@ Circular service dependency was specified.
 Language=Japanese
 円形のサービス依存関係が指定されました。
 .
+Language=Chinese
+指定了循环服务依赖。
+.
+Language=Taiwanese
+指定了循環服務相依性。
+.
 
 MessageId=1060
 Severity=Success
@@ -9102,6 +11816,12 @@ The specified service does not exist as an installed service.
 .
 Language=Japanese
 指定されたサービスがインストールされたサービスとして存在しません。
+.
+Language=Chinese
+指定的服务未安装。
+.
+Language=Taiwanese
+指定的服務不存在為已安裝的服務。
 .
 
 MessageId=1061
@@ -9123,6 +11843,12 @@ The service cannot accept control messages at this time.
 Language=Japanese
 サービスは現在、制御メッセージを受け付けることができません。
 .
+Language=Chinese
+服务此时无法接受控制消息。
+.
+Language=Taiwanese
+服務此時無法接受控制訊息。
+.
 
 MessageId=1062
 Severity=Success
@@ -9142,6 +11868,12 @@ The service has not been started.
 .
 Language=Japanese
 サービスが開始されていません。
+.
+Language=Chinese
+尚未启动服务。
+.
+Language=Taiwanese
+尚未啟動服務。
 .
 
 MessageId=1063
@@ -9163,6 +11895,12 @@ The service process could not connect to the service controller.
 Language=Japanese
 サービスプロセスがサービスコントローラに接続できませんでした。
 .
+Language=Chinese
+服务进程无法连接到服务控制器。
+.
+Language=Taiwanese
+服務處理程序無法連線至服務控制站。
+.
 
 MessageId=1064
 Severity=Success
@@ -9182,6 +11920,12 @@ An exception occurred in the service when handling the control request.
 .
 Language=Japanese
 制御要求の処理中にサービスで例外が発生しました。
+.
+Language=Chinese
+服务在处理控制请求时发生异常。
+.
+Language=Taiwanese
+處理控制要求時，服務發生例外狀況。
 .
 
 MessageId=1065
@@ -9203,6 +11947,12 @@ The database specified does not exist.
 Language=Japanese
 指定されたデータベースが存在しません。
 .
+Language=Chinese
+指定的数据库不存在。
+.
+Language=Taiwanese
+指定的資料庫不存在。
+.
 
 MessageId=1066
 Severity=Success
@@ -9222,6 +11972,12 @@ The service has returned a service-specific error code.
 .
 Language=Japanese
 サービス固有のエラーコードが返されました。
+.
+Language=Chinese
+服务已返回特定于服务的错误代码。
+.
+Language=Taiwanese
+服務傳回了服務特定的錯誤碼。
 .
 
 MessageId=1067
@@ -9243,6 +11999,12 @@ The process terminated unexpectedly.
 Language=Japanese
 プロセスが予期せず終了しました。
 .
+Language=Chinese
+进程意外终止。
+.
+Language=Taiwanese
+處理程序意外終止。
+.
 
 MessageId=1068
 Severity=Success
@@ -9262,6 +12024,12 @@ The dependency service or group failed to start.
 .
 Language=Japanese
 依存サービスまたはグループが開始できませんでした。
+.
+Language=Chinese
+依赖服务或组无法启动。
+.
+Language=Taiwanese
+相依服務或群組無法啟動。
 .
 
 MessageId=1069
@@ -9283,6 +12051,12 @@ The service did not start due to a logon failure.
 Language=Japanese
 ログオンの失敗によりサービスが開始されませんでした。
 .
+Language=Chinese
+由于登录失败而无法启动服务。
+.
+Language=Taiwanese
+由於登入失敗，服務無法啟動。
+.
 
 MessageId=1070
 Severity=Success
@@ -9302,6 +12076,12 @@ After starting, the service hung in a start-pending state.
 .
 Language=Japanese
 開始後、サービスが開始待ち状態でハングしました。
+.
+Language=Chinese
+启动后，服务停留在启动挂起状态。
+.
+Language=Taiwanese
+啟動後，服務停滯在擱置啟動的狀態。
 .
 
 MessageId=1071
@@ -9323,6 +12103,12 @@ The specified service database lock is invalid.
 Language=Japanese
 指定されたサービス データベース ロックが無効です。
 .
+Language=Chinese
+指定的服务数据库锁定无效。
+.
+Language=Taiwanese
+指定的服務資料庫鎖定無效。
+.
 
 MessageId=1072
 Severity=Success
@@ -9342,6 +12128,12 @@ The specified service has been marked for deletion.
 .
 Language=Japanese
 指定されたサービスは削除マークが付けられました。
+.
+Language=Chinese
+指定的服务已标记为删除。
+.
+Language=Taiwanese
+指定的服務已標記為刪除。
 .
 
 MessageId=1073
@@ -9363,6 +12155,12 @@ The specified service already exists.
 Language=Japanese
 指定されたサービスは既に存在します。
 .
+Language=Chinese
+指定的服务已存在。
+.
+Language=Taiwanese
+指定的服務已經存在。
+.
 
 MessageId=1074
 Severity=Success
@@ -9382,6 +12180,12 @@ The system is currently running with the last-known-good configuration.
 .
 Language=Japanese
 システムは現在、最終既知の構成で動作しています。
+.
+Language=Chinese
+系统当前正在使用上一次正确的配置运行。
+.
+Language=Taiwanese
+系統目前正使用上次的正確設定執行。
 .
 
 MessageId=1075
@@ -9403,6 +12207,12 @@ The dependency service does not exist or has been marked for deletion.
 Language=Japanese
 依存サービスが存在しないか、削除マークが付けられています。
 .
+Language=Chinese
+依存服务不存在或已被标记为删除。
+.
+Language=Taiwanese
+相依服務不存在或已標記為刪除。
+.
 
 MessageId=1076
 Severity=Success
@@ -9422,6 +12232,12 @@ The current boot has already been accepted for use as the last-known-good contro
 .
 Language=Japanese
 現在のブートは、Last-Known-Goodコントロールセットとして使用するために既に受け入れられました。
+.
+Language=Chinese
+当前启动已被接受作为上一次正确的控制集。
+.
+Language=Taiwanese
+目前的開機已被接受做為上次的正確控制組。
 .
 
 MessageId=1077
@@ -9443,6 +12259,12 @@ No attempts to start the service have been made since the last boot.
 Language=Japanese
 最後のブート以降、サービスの開始を試みていません。
 .
+Language=Chinese
+自上次启动以来，尚未尝试启动此服务。
+.
+Language=Taiwanese
+自上次開機後，尚未嘗試啟動這個服務。
+.
 
 MessageId=1078
 Severity=Success
@@ -9462,6 +12284,12 @@ The name is already in use as either a service name or a service display name.
 .
 Language=Japanese
 サービス名またはサービス表示名として既に使用されています。
+.
+Language=Chinese
+该名称已用作服务名或服务显示名。
+.
+Language=Taiwanese
+這個名稱已經被使用作為服務名稱或服務顯示名稱。
 .
 
 MessageId=1079
@@ -9483,6 +12311,12 @@ The account specified for this service is different from the account specified f
 Language=Japanese
 このサービスに指定されたアカウントが、同じプロセスで実行されている他のサービスに指定されたアカウントと異なります。
 .
+Language=Chinese
+为此服务指定的帐户不同于为运行在同一进程中的其他服务指定的帐户。
+.
+Language=Taiwanese
+指定給這個服務的帳戶不同於在相同處理程序中執行的其他服務所指定的帳戶。
+.
 
 MessageId=1080
 Severity=Success
@@ -9502,6 +12336,12 @@ Failure actions can only be set for Win32 services, not for drivers.
 .
 Language=Japanese
 失敗アクションはWin32サービスに対してのみ設定でき、ドライバに対しては設定できません。
+.
+Language=Chinese
+只能为 Win32 服务设置失败操作，而不能为驱动程序设置。
+.
+Language=Taiwanese
+失敗動作只能設定給 Win32 服務，不能設定給驅動程式。
 .
 
 MessageId=1081
@@ -9524,6 +12364,12 @@ Language=Japanese
 このサービスはサービスコントロールマネージャと同じプロセスで実行されます。
 そのため、このサービスのプロセスが予期せず終了した場合、サービスコントロールマネージャはアクションを実行できません。
 .
+Language=Chinese
+此服务与服务控制管理器运行在同一进程中。因此，如果此服务的进程意外终止，服务控制管理器将无法采取操作。
+.
+Language=Taiwanese
+這個服務與服務控制管理員在相同的處理程序中執行。因此，如果這個服務的處理程序意外終止，服務控制管理員將無法採取動作。
+.
 
 MessageId=1082
 Severity=Success
@@ -9543,6 +12389,12 @@ No recovery program has been configured for this service.
 .
 Language=Japanese
 このサービスに回復プログラムが設定されていません。
+.
+Language=Chinese
+尚未为此服务配置恢复程序。
+.
+Language=Taiwanese
+尚未為這個服務設定復原程式。
 .
 
 MessageId=1083
@@ -9564,6 +12416,12 @@ The executable program that this service is configured to run in does not implem
 Language=Japanese
 このサービスが実行されるように構成されている実行可能プログラムは、サービスを実装していません。
 .
+Language=Chinese
+配置为运行此服务的可执行程序并未实现该服务。
+.
+Language=Taiwanese
+設定用來執行這個服務的可執行程式並未實作該服務。
+.
 
 MessageId=1084
 Severity=Success
@@ -9583,6 +12441,12 @@ This service cannot be started in Safe Mode.
 .
 Language=Japanese
 このサービスはセーフ モードで起動できません。
+.
+Language=Chinese
+无法在安全模式下启动此服务。
+.
+Language=Taiwanese
+無法在安全模式下啟動這個服務。
 .
 
 MessageId=1100
@@ -9604,6 +12468,12 @@ The physical end of the tape has been reached.
 Language=Japanese
 テープの物理的な終端に達しました。
 .
+Language=Chinese
+已到达磁带的物理结尾。
+.
+Language=Taiwanese
+已到達磁帶的實體結尾。
+.
 
 MessageId=1101
 Severity=Success
@@ -9623,6 +12493,12 @@ A tape access reached a filemark.
 .
 Language=Japanese
 テープ アクセスがファイルマークに到達しました。
+.
+Language=Chinese
+磁带访问到达文件标记。
+.
+Language=Taiwanese
+磁帶存取到達檔案標記。
 .
 
 MessageId=1102
@@ -9644,6 +12520,12 @@ The beginning of the tape or a partition was encountered.
 Language=Japanese
 テープの先頭またはパーティションに遭遇しました。
 .
+Language=Chinese
+已到达磁带或分区的开头。
+.
+Language=Taiwanese
+已到達磁帶或磁碟分割的開頭。
+.
 
 MessageId=1103
 Severity=Success
@@ -9663,6 +12545,12 @@ A tape access reached the end of a set of files.
 .
 Language=Japanese
 テープ アクセスがファイル セットの最後に到達しました。
+.
+Language=Chinese
+磁带访问到达一组文件的结尾。
+.
+Language=Taiwanese
+磁帶存取到達一組檔案的結尾。
 .
 
 MessageId=1104
@@ -9684,6 +12572,12 @@ No more data is on the tape.
 Language=Japanese
 テープにデータがありません。
 .
+Language=Chinese
+磁带上没有其他数据。
+.
+Language=Taiwanese
+磁帶上沒有其他資料。
+.
 
 MessageId=1105
 Severity=Success
@@ -9703,6 +12597,12 @@ Tape could not be partitioned.
 .
 Language=Japanese
 テープをパーティション分割できませんでした。
+.
+Language=Chinese
+磁带无法分区。
+.
+Language=Taiwanese
+無法分割磁帶。
 .
 
 MessageId=1106
@@ -9724,6 +12624,12 @@ When accessing a new tape of a multivolume partition, the current block size is 
 Language=Japanese
 マルチボリューム パーティションの新しいテープにアクセスすると、現在のブロック サイズが正しくありません。
 .
+Language=Chinese
+访问多卷分区的新磁带时，当前块大小不正确。
+.
+Language=Taiwanese
+當存取多重磁碟區分割的新磁帶時，目前的區塊大小不正確。
+.
 
 MessageId=1107
 Severity=Success
@@ -9743,6 +12649,12 @@ Tape partition information could not be found when loading a tape.
 .
 Language=Japanese
 テープの読み込み時にテープ パーティション情報が見つかりませんでした。
+.
+Language=Chinese
+加载磁带时找不到磁带分区信息。
+.
+Language=Taiwanese
+載入磁帶時找不到磁帶磁碟分割資訊。
 .
 
 MessageId=1108
@@ -9764,6 +12676,12 @@ Unable to lock the media eject mechanism.
 Language=Japanese
 メディア取り出し機構をロックできません。
 .
+Language=Chinese
+无法锁定媒体弹出机构。
+.
+Language=Taiwanese
+無法鎖定媒體退出機制。
+.
 
 MessageId=1109
 Severity=Success
@@ -9783,6 +12701,12 @@ Unable to unload the media.
 .
 Language=Japanese
 メディアをアンロードできません。
+.
+Language=Chinese
+无法卸载媒体。
+.
+Language=Taiwanese
+無法卸載媒體。
 .
 
 MessageId=1110
@@ -9804,6 +12728,12 @@ The media in the drive may have changed.
 Language=Japanese
 ドライブ内のメディアが変更された可能性があります。
 .
+Language=Chinese
+驱动器中的媒体可能已更改。
+.
+Language=Taiwanese
+磁碟機中的媒體可能已變更。
+.
 
 MessageId=1111
 Severity=Success
@@ -9823,6 +12753,12 @@ The I/O bus was reset.
 .
 Language=Japanese
 I/O バスがリセットされました。
+.
+Language=Chinese
+I/O 总线已重置。
+.
+Language=Taiwanese
+I/O 匯流排已重設。
 .
 
 MessageId=1112
@@ -9844,6 +12780,12 @@ No media in drive.
 Language=Japanese
 ドライブにメディアがありません。
 .
+Language=Chinese
+驱动器中没有媒体。
+.
+Language=Taiwanese
+磁碟機中沒有媒體。
+.
 
 MessageId=1113
 Severity=Success
@@ -9863,6 +12805,12 @@ No mapping for the Unicode character exists in the target multi-byte code page.
 .
 Language=Japanese
 ターゲットのマルチバイト コード ページにUnicode文字のマッピングがありません。
+.
+Language=Chinese
+在目标多字节代码页中，没有此 Unicode 字符的映射。
+.
+Language=Taiwanese
+在目標多位元組字碼頁中，沒有這個 Unicode 字元的對應。
 .
 
 MessageId=1114
@@ -9884,6 +12832,12 @@ A dynamic link library (DLL) initialization routine failed.
 Language=Japanese
 動的リンク ライブラリ (DLL) の初期化ルーチンが失敗しました。
 .
+Language=Chinese
+动态链接库（DLL）初始化例程失败。
+.
+Language=Taiwanese
+動態連結程式庫（DLL）初始化常式失敗。
+.
 
 MessageId=1115
 Severity=Success
@@ -9903,6 +12857,12 @@ A system shutdown is in progress.
 .
 Language=Japanese
 システムのシャットダウンが進行中です。
+.
+Language=Chinese
+系统关机正在进行。
+.
+Language=Taiwanese
+正在進行系統關機。
 .
 
 MessageId=1116
@@ -9924,6 +12884,12 @@ Unable to abort the system shutdown because no shutdown was in progress.
 Language=Japanese
 シャットダウンが進行中でないため、システムのシャットダウンを中止できません。
 .
+Language=Chinese
+因为没有正在进行的关机，所以无法中止系统关机。
+.
+Language=Taiwanese
+無法中止系統關機，因為沒有正在進行中的關機。
+.
 
 MessageId=1117
 Severity=Success
@@ -9943,6 +12909,12 @@ The request could not be performed because of an I/O device error.
 .
 Language=Japanese
 要求はI/Oデバイスエラーのため実行できませんでした。
+.
+Language=Chinese
+由于 I/O 设备错误，无法执行该请求。
+.
+Language=Taiwanese
+因為 I/O 裝置錯誤，無法執行該要求。
 .
 
 MessageId=1118
@@ -9964,6 +12936,12 @@ No serial device was successfully initialized. The serial driver will unload.
 Language=Japanese
 シリアル デバイスが正常に初期化されませんでした。シリアル ドライバはアンロードします。
 .
+Language=Chinese
+没有成功初始化任何串行设备。串行驱动程序将被卸载。
+.
+Language=Taiwanese
+沒有序列裝置成功初始化。序列驅動程式將會卸載。
+.
 
 MessageId=1119
 Severity=Success
@@ -9983,6 +12961,12 @@ Unable to open a device that was sharing an interrupt request (IRQ) with other d
 .
 Language=Japanese
 他のデバイスと割り込み要求 (IRQ)  を共有しているデバイスを開くことができません。そのIRQを使用する少なくとも1つの他のデバイスがすでにオープンされています。
+.
+Language=Chinese
+无法打开与其他设备共享中断请求（IRQ）的设备。至少已经打开了另一个使用该 IRQ 的设备。
+.
+Language=Taiwanese
+無法開啟與其他裝置共用中斷要求（IRQ）的裝置。至少已有一個使用該 IRQ 的其他裝置處於開啟狀態。
 .
 
 MessageId=1120
@@ -10005,6 +12989,12 @@ Language=Japanese
 シリアルI/O操作がシリアルポートへの別の書き込みによって完了しました。
  (IOCTL_SERIAL_XOFF_COUNTERが0になりました。)
 .
+Language=Chinese
+通过另一次写入串行端口完成了串行 I/O 操作。（IOCTL_SERIAL_XOFF_COUNTER 已达到零。）
+.
+Language=Taiwanese
+另一項對序列埠的寫入作業已完成序列 I/O 作業。（IOCTL_SERIAL_XOFF_COUNTER 已達零。）
+.
 
 MessageId=1121
 Severity=Success
@@ -10024,6 +13014,12 @@ A serial I/O operation completed because the timeout period expired. (The IOCTL_
 .
 Language=Japanese
 タイムアウト期間が切れたため、シリアルI/Oオペレーションが完了しました (IOCTL_SERIAL_XOFF_COUNTERが0になりませんでした)。
+.
+Language=Chinese
+因为已过超时时间，所以串行 I/O 操作已完成。（IOCTL_SERIAL_XOFF_COUNTER 未达到零。）
+.
+Language=Taiwanese
+因為逾時期間已過，所以序列 I/O 作業已完成。（IOCTL_SERIAL_XOFF_COUNTER 並未達零。）
 .
 
 MessageId=1122
@@ -10045,6 +13041,12 @@ No ID address mark was found on the floppy disk.
 Language=Japanese
 フロッピーディスクにIDアドレスマークが見つかりませんでした。
 .
+Language=Chinese
+在软盘上找不到 ID 地址标记。
+.
+Language=Taiwanese
+在磁片上找不到 ID 位址標記。
+.
 
 MessageId=1123
 Severity=Success
@@ -10064,6 +13066,12 @@ Mismatch between the floppy disk sector ID field and the floppy disk controller 
 .
 Language=Japanese
 フロッピーディスクのセクタIDフィールドとフロッピーディスクコントローラのトラックアドレスが一致しません。
+.
+Language=Chinese
+软盘扇区 ID 字段与软盘控制器磁道地址不匹配。
+.
+Language=Taiwanese
+磁片磁區 ID 欄位與磁片控制卡磁軌位址不符。
 .
 
 MessageId=1124
@@ -10085,6 +13093,12 @@ The floppy disk controller reported an error that is not recognized by the flopp
 Language=Japanese
 フロッピーディスクコントローラから、フロッピーディスクドライバが認識できないエラーが報告されました。
 .
+Language=Chinese
+软盘控制器报告了一个软盘驱动程序无法识别的错误。
+.
+Language=Taiwanese
+磁片控制卡回報了磁片驅動程式無法辨識的錯誤。
+.
 
 MessageId=1125
 Severity=Success
@@ -10104,6 +13118,12 @@ The floppy disk controller returned inconsistent results in its registers.
 .
 Language=Japanese
 フロッピーディスクコントローラがレジスタに矛盾した結果を返しました。
+.
+Language=Chinese
+软盘控制器在其寄存器中返回不一致的结果。
+.
+Language=Taiwanese
+磁片控制卡在其暫存器中傳回不一致的結果。
 .
 
 MessageId=1126
@@ -10125,6 +13145,12 @@ While accessing the hard disk, a recalibrate operation failed, even after retrie
 Language=Japanese
 ハードディスクにアクセス中に、再試行しても再キャリブレーションに失敗しました。
 .
+Language=Chinese
+访问硬盘时，重新校准操作在重试后仍然失败。
+.
+Language=Taiwanese
+存取硬碟時，即使在重試之後，重新校正作業仍失敗。
+.
 
 MessageId=1127
 Severity=Success
@@ -10144,6 +13170,12 @@ While accessing the hard disk, a disk operation failed even after retries.
 .
 Language=Japanese
 ハードディスクにアクセス中、再試行してもディスク操作に失敗しました。
+.
+Language=Chinese
+访问硬盘时，磁盘操作在重试后仍然失败。
+.
+Language=Taiwanese
+存取硬碟時，即使在重試之後，磁碟作業仍失敗。
 .
 
 MessageId=1128
@@ -10165,6 +13197,12 @@ While accessing the hard disk, a disk controller reset was needed, but even that
 Language=Japanese
 ハードディスクへのアクセス中にディスクコントローラのリセットが必要でしたが、それにも失敗しました。
 .
+Language=Chinese
+访问硬盘时，需要重置磁盘控制器，但该操作也失败了。
+.
+Language=Taiwanese
+存取硬碟時，需要重設磁碟控制卡，但連該作業也失敗。
+.
 
 MessageId=1129
 Severity=Success
@@ -10184,6 +13222,12 @@ Physical end of tape encountered.
 .
 Language=Japanese
 テープの物理的な終端に遭遇しました。
+.
+Language=Chinese
+已到达磁带的物理末尾。
+.
+Language=Taiwanese
+已到達磁帶的實體結尾。
 .
 
 MessageId=1130
@@ -10205,6 +13249,12 @@ Not enough server storage is available to process this command.
 Language=Japanese
 このコマンドを処理するのに十分なサーバー メモリ リソースがありません。
 .
+Language=Chinese
+服务器存储空间不足，无法处理此命令。
+.
+Language=Taiwanese
+沒有足夠的伺服器儲存空間可處理此命令。
+.
 
 MessageId=1131
 Severity=Success
@@ -10224,6 +13274,12 @@ A potential deadlock condition has been detected.
 .
 Language=Japanese
 デッドロックの可能性が検出されました。
+.
+Language=Chinese
+已检测到潜在的死锁条件。
+.
+Language=Taiwanese
+已偵測到潛在的死結狀況。
 .
 
 MessageId=1132
@@ -10245,6 +13301,12 @@ The base address or the file offset specified does not have the proper alignment
 Language=Japanese
 指定されたベースアドレスまたはファイルオフセットに適切なアライメントがありません。
 .
+Language=Chinese
+指定的基址或文件偏移量没有正确对齐。
+.
+Language=Taiwanese
+指定的基底位址或檔案位移未正確對齊。
+.
 
 MessageId=1140
 Severity=Success
@@ -10264,6 +13326,12 @@ An attempt to change the system power state was vetoed by another application or
 .
 Language=Japanese
 システムの電源状態を変更しようとしましたが、他のアプリケーションまたはドライバによって拒否されました。
+.
+Language=Chinese
+更改系统电源状态的尝试被另一个应用程序或驱动程序否决。
+.
+Language=Taiwanese
+變更系統電源狀態的嘗試遭到另一個應用程式或驅動程式否決。
 .
 
 MessageId=1141
@@ -10285,6 +13353,12 @@ The system BIOS failed an attempt to change the system power state.
 Language=Japanese
 システム BIOS がシステム電源状態の変更の試みに失敗しました。
 .
+Language=Chinese
+系统 BIOS 尝试更改系统电源状态失败。
+.
+Language=Taiwanese
+系統 BIOS 嘗試變更系統電源狀態失敗。
+.
 
 MessageId=1142
 Severity=Success
@@ -10304,6 +13378,12 @@ An attempt was made to create more links on a file than the file system supports
 .
 Language=Japanese
 ファイル システムでサポートされているよりも多くのリンクをファイルに作成しようとしました。
+.
+Language=Chinese
+试图在文件上创建比文件系统支持的更多的链接。
+.
+Language=Taiwanese
+嘗試在檔案上建立超過檔案系統所支援數量的連結。
 .
 
 MessageId=1150
@@ -10325,6 +13405,12 @@ The specified program requires a newer version of LiberNT.
 Language=Japanese
 指定されたプログラムには新しいバージョンの LiberNT が必要です。
 .
+Language=Chinese
+指定的程序需要更高版本的 LiberNT。
+.
+Language=Taiwanese
+指定的程式需要較新版本的 LiberNT。
+.
 
 MessageId=1151
 Severity=Success
@@ -10344,6 +13430,12 @@ The specified program is not a Windows or MS-DOS program.
 .
 Language=Japanese
 指定されたプログラムは LiberNT または MS-DOS プログラムではありません。
+.
+Language=Chinese
+指定的程序不是 Windows 或 MS-DOS 程序。
+.
+Language=Taiwanese
+指定的程式不是 Windows 或 MS-DOS 程式。
 .
 
 MessageId=1152
@@ -10365,6 +13457,12 @@ Cannot start more than one instance of the specified program.
 Language=Japanese
 指定されたプログラムの複数のインスタンスを起動できません。
 .
+Language=Chinese
+无法启动指定程序的多个实例。
+.
+Language=Taiwanese
+無法啟動超過一個以上指定程式的執行個體。
+.
 
 MessageId=1153
 Severity=Success
@@ -10384,6 +13482,12 @@ The specified program was written for an earlier version of LiberNT.
 .
 Language=Japanese
 指定されたプログラムは以前のバージョンの LiberNT 用に作成されました。
+.
+Language=Chinese
+指定的程序是为早期版本的 LiberNT 编写的。
+.
+Language=Taiwanese
+指定的程式是針對較早版本的 LiberNT 所撰寫。
 .
 
 MessageId=1154
@@ -10405,6 +13509,12 @@ One of the library files needed to run this application is damaged.
 Language=Japanese
 このアプリケーションを実行するために必要なライブラリ ファイルの 1 つが壊れています。
 .
+Language=Chinese
+运行此应用程序所需的库文件之一已损坏。
+.
+Language=Taiwanese
+執行此應用程式所需的其中一個程式庫檔案已損毀。
+.
 
 MessageId=1155
 Severity=Success
@@ -10424,6 +13534,12 @@ No application is associated with the specified file for this operation.
 .
 Language=Japanese
 この操作で指定されたファイルに関連付けられたアプリケーションはありません。
+.
+Language=Chinese
+没有应用程序与该操作的指定文件关联。
+.
+Language=Taiwanese
+沒有應用程式與此作業的指定檔案相關聯。
 .
 
 MessageId=1156
@@ -10445,6 +13561,12 @@ An error occurred in sending the command to the application.
 Language=Japanese
 アプリケーションへのコマンド送信でエラーが発生しました。
 .
+Language=Chinese
+向应用程序发送命令时出错。
+.
+Language=Taiwanese
+傳送命令至應用程式時發生錯誤。
+.
 
 MessageId=1157
 Severity=Success
@@ -10464,6 +13586,12 @@ One of the library files needed to run this application cannot be found.
 .
 Language=Japanese
 このアプリケーションの実行に必要なライブラリ ファイルが見つかりません。
+.
+Language=Chinese
+找不到运行此应用程序所需的库文件之一。
+.
+Language=Taiwanese
+找不到執行此應用程式所需的其中一個程式庫檔案。
 .
 
 MessageId=1158
@@ -10485,6 +13613,12 @@ The current process has used all of its system allowance of handles for Window M
 Language=Japanese
 現在のプロセスがウィンドウ マネージャ オブジェクトのハンドルのシステム許容量をすべて使用しました。
 .
+Language=Chinese
+当前进程已用尽其系统允许的窗口管理器对象句柄。
+.
+Language=Taiwanese
+目前的處理程序已用盡系統允許的所有視窗管理員物件控制代碼。
+.
 
 MessageId=1159
 Severity=Success
@@ -10504,6 +13638,12 @@ The message can be used only with synchronous operations.
 .
 Language=Japanese
 メッセージは同期操作でのみ使用できます。
+.
+Language=Chinese
+此消息只能与同步操作一起使用。
+.
+Language=Taiwanese
+此訊息只能用於同步作業。
 .
 
 MessageId=1160
@@ -10525,6 +13665,12 @@ The indicated source element has no media.
 Language=Japanese
 指定されたソース要素にメディアがありません。
 .
+Language=Chinese
+指定的源元素没有媒体。
+.
+Language=Taiwanese
+指出的來源項目沒有媒體。
+.
 
 MessageId=1161
 Severity=Success
@@ -10544,6 +13690,12 @@ The indicated destination element already contains media.
 .
 Language=Japanese
 指定された宛先エレメントは既にメディアを含んでいます。
+.
+Language=Chinese
+指定的目标元素已包含媒体。
+.
+Language=Taiwanese
+指出的目標項目已包含媒體。
 .
 
 MessageId=1162
@@ -10565,6 +13717,12 @@ The indicated element does not exist.
 Language=Japanese
 指定された要素は存在しません。
 .
+Language=Chinese
+指定的元素不存在。
+.
+Language=Taiwanese
+指出的項目不存在。
+.
 
 MessageId=1163
 Severity=Success
@@ -10584,6 +13742,12 @@ The indicated element is part of a magazine that is not present.
 .
 Language=Japanese
 指定された要素は存在しないマガジンの一部です。
+.
+Language=Chinese
+指定的元素属于不存在的介质盒。
+.
+Language=Taiwanese
+指出的項目屬於不存在的媒體匣。
 .
 
 MessageId=1164
@@ -10605,6 +13769,12 @@ The indicated device requires reinitialization due to hardware errors.
 Language=Japanese
 指定されたデバイスは、ハードウェア エラーにより再初期化が必要です。
 .
+Language=Chinese
+由于硬件错误，指定的设备需要重新初始化。
+.
+Language=Taiwanese
+由於硬體錯誤，指出的裝置需要重新初始化。
+.
 
 MessageId=1165
 Severity=Success
@@ -10624,6 +13794,12 @@ The device has indicated that cleaning is required before further operations are
 .
 Language=Japanese
 デバイスは、さらなる操作を試みる前にクリーニングが必要であることを示しました。
+.
+Language=Chinese
+设备已指出在尝试进一步操作之前需要进行清洁。
+.
+Language=Taiwanese
+裝置指出必須先進行清潔，才能嘗試進一步的作業。
 .
 
 MessageId=1166
@@ -10645,6 +13821,12 @@ The device has indicated that its door is open.
 Language=Japanese
 デバイスのドアが開いていることが確認されました。
 .
+Language=Chinese
+设备已指出其门已打开。
+.
+Language=Taiwanese
+裝置指出其艙門已開啟。
+.
 
 MessageId=1167
 Severity=Success
@@ -10664,6 +13846,12 @@ The device is not connected.
 .
 Language=Japanese
 デバイスが接続されていません。
+.
+Language=Chinese
+设备未连接。
+.
+Language=Taiwanese
+裝置未連線。
 .
 
 MessageId=1168
@@ -10685,6 +13873,12 @@ Element not found.
 Language=Japanese
 エレメントが見つかりません。
 .
+Language=Chinese
+找不到元素。
+.
+Language=Taiwanese
+找不到項目。
+.
 
 MessageId=1169
 Severity=Success
@@ -10704,6 +13898,12 @@ There was no match for the specified key in the index.
 .
 Language=Japanese
 インデックスに指定されたキーに一致するものがありませんでした。
+.
+Language=Chinese
+索引中没有与指定键相匹配的项。
+.
+Language=Taiwanese
+索引中沒有符合指定索引鍵的項目。
 .
 
 MessageId=1170
@@ -10725,6 +13925,12 @@ The property set specified does not exist on the object.
 Language=Japanese
 指定されたプロパティ セットがオブジェクトに存在しません。
 .
+Language=Chinese
+对象上不存在指定的属性集。
+.
+Language=Taiwanese
+物件上不存在指定的內容集。
+.
 
 MessageId=1171
 Severity=Success
@@ -10744,6 +13950,12 @@ The point passed to GetMouseMovePointsEx is not in the buffer.
 .
 Language=Japanese
 GetMouseMovePointsに渡されたポイントがバッファにありません。
+.
+Language=Chinese
+传递到 GetMouseMovePointsEx 的点不在缓冲区中。
+.
+Language=Taiwanese
+傳遞到 GetMouseMovePointsEx 的點不在緩衝區中。
 .
 
 MessageId=1172
@@ -10765,6 +13977,12 @@ The tracking (workstation) service is not running.
 Language=Japanese
 トラッキング (ワークステーション) サービスが実行されていません。
 .
+Language=Chinese
+跟踪（工作站）服务没有运行。
+.
+Language=Taiwanese
+追蹤（工作站）服務沒有執行。
+.
 
 MessageId=1173
 Severity=Success
@@ -10784,6 +14002,12 @@ The Volume ID could not be found.
 .
 Language=Japanese
 ボリュームIDが見つかりません。
+.
+Language=Chinese
+找不到卷 ID。
+.
+Language=Taiwanese
+找不到磁碟區 ID。
 .
 
 MessageId=1175
@@ -10805,6 +14029,12 @@ Unable to remove the file to be replaced.
 Language=Japanese
 置換するファイルを削除できません。
 .
+Language=Chinese
+无法删除要被替换的文件。
+.
+Language=Taiwanese
+無法移除要被取代的檔案。
+.
 
 MessageId=1176
 Severity=Success
@@ -10824,6 +14054,12 @@ Unable to move the replacement file to the file to be replaced. The file to be r
 .
 Language=Japanese
 置換ファイルを置換対象ファイルに移動できません。置換するファイルは元の名前を保持しています。
+.
+Language=Chinese
+无法将替换文件移动到要被替换的文件。要被替换的文件保留了其原名称。
+.
+Language=Taiwanese
+無法將取代檔案移至要被取代的檔案。要被取代的檔案仍保留其原始名稱。
 .
 
 MessageId=1177
@@ -10845,6 +14081,12 @@ Unable to move the replacement file to the file to be replaced. The file to be r
 Language=Japanese
 置換するファイルを置換するファイルに移動できません。置換対象のファイルはバックアップ名を使用して名前が変更されています。
 .
+Language=Chinese
+无法将替换文件移动到要被替换的文件。要被替换的文件已使用备份名称重命名。
+.
+Language=Taiwanese
+無法將取代檔案移至要被取代的檔案。要被取代的檔案已使用備份名稱重新命名。
+.
 
 MessageId=1178
 Severity=Success
@@ -10864,6 +14106,12 @@ The volume change journal is being deleted.
 .
 Language=Japanese
 ボリューム変更ジャーナルが削除されました。
+.
+Language=Chinese
+正在删除卷更改日志。
+.
+Language=Taiwanese
+正在刪除磁碟區變更日誌。
 .
 
 MessageId=1179
@@ -10885,6 +14133,12 @@ The volume change journal is not active.
 Language=Japanese
 ボリューム変更ジャーナルがアクティブではありません。
 .
+Language=Chinese
+卷更改日志未处于活动状态。
+.
+Language=Taiwanese
+磁碟區變更日誌不在使用中。
+.
 
 MessageId=1180
 Severity=Success
@@ -10904,6 +14158,12 @@ A file was found, but it may not be the correct file.
 .
 Language=Japanese
 ファイルが見つかりましたが、正しいファイルではないかもしれません。
+.
+Language=Chinese
+已找到一个文件，但可能不是正确的文件。
+.
+Language=Taiwanese
+已找到一個檔案，但可能不是正確的檔案。
 .
 
 MessageId=1181
@@ -10925,6 +14185,12 @@ The journal entry has been deleted from the journal.
 Language=Japanese
 ジャーナル エントリがジャーナルから削除されました。
 .
+Language=Chinese
+日志条目已从日志中删除。
+.
+Language=Taiwanese
+日誌項目已從日誌中刪除。
+.
 
 MessageId=1200
 Severity=Success
@@ -10944,6 +14210,12 @@ The specified device name is invalid.
 .
 Language=Japanese
 指定されたデバイス名が無効です。
+.
+Language=Chinese
+指定的设备名称无效。
+.
+Language=Taiwanese
+指定的裝置名稱無效。
 .
 
 MessageId=1201
@@ -10965,6 +14237,12 @@ The device is not currently connected but it is a remembered connection.
 Language=Japanese
 デバイスは現在接続されていませんが、記憶された接続です。
 .
+Language=Chinese
+设备当前未连接，但它是记住的连接。
+.
+Language=Taiwanese
+裝置目前並未連線，但它是已記住的連線。
+.
 
 MessageId=1202
 Severity=Success
@@ -10984,6 +14262,12 @@ The local device name has a remembered connection to another network resource.
 .
 Language=Japanese
 ローカルデバイス名は別のネットワークリソースへの接続を記憶しています。
+.
+Language=Chinese
+本地设备名称已具有到另一网络资源的记住的连接。
+.
+Language=Taiwanese
+本機裝置名稱已有到另一個網路資源的已記住連線。
 .
 
 MessageId=1203
@@ -11005,6 +14289,12 @@ The network path was either typed incorrectly, does not exist, or the network pr
 Language=Japanese
 ネットワーク パスの入力が間違っているか、存在しないか、ネットワーク プロバイダが現在利用できません。パスを再入力するか、ネットワーク管理者にお問い合わせください。
 .
+Language=Chinese
+网络路径键入不正确、不存在，或者网络提供程序当前不可用。请尝试重新键入路径或与网络管理员联系。
+.
+Language=Taiwanese
+網路路徑輸入不正確、不存在，或網路提供者目前無法使用。請嘗試重新輸入路徑或連絡您的網路系統管理員。
+.
 
 MessageId=1204
 Severity=Success
@@ -11024,6 +14314,12 @@ The specified network provider name is invalid.
 .
 Language=Japanese
 指定されたネットワーク プロバイダ名が無効です。
+.
+Language=Chinese
+指定的网络提供程序名称无效。
+.
+Language=Taiwanese
+指定的網路提供者名稱無效。
 .
 
 MessageId=1205
@@ -11045,6 +14341,12 @@ Unable to open the network connection profile.
 Language=Japanese
 ネットワーク接続プロファイルを開くことができません。
 .
+Language=Chinese
+无法打开网络连接配置文件。
+.
+Language=Taiwanese
+無法開啟網路連線設定檔。
+.
 
 MessageId=1206
 Severity=Success
@@ -11064,6 +14366,12 @@ The network connection profile is corrupted.
 .
 Language=Japanese
 ネットワーク接続プロファイルが壊れています。
+.
+Language=Chinese
+网络连接配置文件已损坏。
+.
+Language=Taiwanese
+網路連線設定檔已損毀。
 .
 
 MessageId=1207
@@ -11085,6 +14393,12 @@ Cannot enumerate a noncontainer.
 Language=Japanese
 コンテナ以外を列挙できません。
 .
+Language=Chinese
+无法枚举非容器。
+.
+Language=Taiwanese
+無法列舉非容器。
+.
 
 MessageId=1208
 Severity=Success
@@ -11104,6 +14418,12 @@ An extended error has occurred.
 .
 Language=Japanese
 拡張エラーが発生しました。
+.
+Language=Chinese
+发生了扩展错误。
+.
+Language=Taiwanese
+發生擴充錯誤。
 .
 
 MessageId=1209
@@ -11125,6 +14445,12 @@ The format of the specified group name is invalid.
 Language=Japanese
 指定されたグループ名の形式が無効です。
 .
+Language=Chinese
+指定的组名格式无效。
+.
+Language=Taiwanese
+指定的群組名稱格式無效。
+.
 
 MessageId=1210
 Severity=Success
@@ -11144,6 +14470,12 @@ The format of the specified computer name is invalid.
 .
 Language=Japanese
 指定されたコンピュータ名の書式が無効です。
+.
+Language=Chinese
+指定的计算机名格式无效。
+.
+Language=Taiwanese
+指定的電腦名稱格式無效。
 .
 
 MessageId=1211
@@ -11165,6 +14497,12 @@ The format of the specified event name is invalid.
 Language=Japanese
 指定されたイベント名の書式が無効です。
 .
+Language=Chinese
+指定的事件名格式无效。
+.
+Language=Taiwanese
+指定的事件名稱格式無效。
+.
 
 MessageId=1212
 Severity=Success
@@ -11184,6 +14522,12 @@ The format of the specified domain name is invalid.
 .
 Language=Japanese
 指定されたドメイン名の書式が無効です。
+.
+Language=Chinese
+指定的域名格式无效。
+.
+Language=Taiwanese
+指定的網域名稱格式無效。
 .
 
 MessageId=1213
@@ -11205,6 +14549,12 @@ The format of the specified service name is invalid.
 Language=Japanese
 指定されたサービス名の書式が無効です。
 .
+Language=Chinese
+指定的服务名格式无效。
+.
+Language=Taiwanese
+指定的服務名稱格式無效。
+.
 
 MessageId=1214
 Severity=Success
@@ -11224,6 +14574,12 @@ The format of the specified network name is invalid.
 .
 Language=Japanese
 指定されたネットワーク名の書式が無効です。
+.
+Language=Chinese
+指定的网络名格式无效。
+.
+Language=Taiwanese
+指定的網路名稱格式無效。
 .
 
 MessageId=1215
@@ -11245,6 +14601,12 @@ The format of the specified share name is invalid.
 Language=Japanese
 指定された共有名の書式が無効です。
 .
+Language=Chinese
+指定的共享名格式无效。
+.
+Language=Taiwanese
+指定的共用名稱格式無效。
+.
 
 MessageId=1216
 Severity=Success
@@ -11264,6 +14626,12 @@ The format of the specified password is invalid.
 .
 Language=Japanese
 指定されたパスワードの書式が無効です。
+.
+Language=Chinese
+指定的密码格式无效。
+.
+Language=Taiwanese
+指定的密碼格式無效。
 .
 
 MessageId=1217
@@ -11285,6 +14653,12 @@ The format of the specified message name is invalid.
 Language=Japanese
 指定されたメッセージ名の書式が無効です。
 .
+Language=Chinese
+指定的消息名格式无效。
+.
+Language=Taiwanese
+指定的訊息名稱格式無效。
+.
 
 MessageId=1218
 Severity=Success
@@ -11304,6 +14678,12 @@ The format of the specified message destination is invalid.
 .
 Language=Japanese
 指定されたメッセージ宛先の書式が無効です。
+.
+Language=Chinese
+指定的消息目标格式无效。
+.
+Language=Taiwanese
+指定的訊息目的地格式無效。
 .
 
 MessageId=1219
@@ -11325,6 +14705,12 @@ Multiple connections to a server or shared resource by the same user, using more
 Language=Japanese
 同一ユーザーによる、複数のユーザー名を使用したサーバーまたは共有リソースへの複数接続は許可されていません。サーバーまたは共有リソースへの以前の接続をすべて切断して再試行してください。
 .
+Language=Chinese
+不允许一个用户使用一个以上用户名与服务器或共享资源的多重连接。中断与此服务器或共享资源的所有连接，然后再试一次。
+.
+Language=Taiwanese
+不允許相同的使用者使用一個以上的使用者名稱，同時連線到一個伺服器或共用資源。中斷所有先前與伺服器或共用資源的連線，然後再試一次。
+.
 
 MessageId=1220
 Severity=Success
@@ -11344,6 +14730,12 @@ An attempt was made to establish a session to a network server, but there are al
 .
 Language=Japanese
 ネットワーク サーバーへのセッションを確立しようとしましたが、そのサーバーへのセッションがすでに多すぎます。
+.
+Language=Chinese
+试图与网络服务器建立会话，但与该服务器建立的会话太多。
+.
+Language=Taiwanese
+曾嘗試建立與網路伺服器的工作階段，但已與該伺服器建立過多工作階段。
 .
 
 MessageId=1221
@@ -11365,6 +14757,12 @@ The workgroup or domain name is already in use by another computer on the networ
 Language=Japanese
 ワークグループ名またはドメイン名は、ネットワーク上の別のコンピュータによってすでに使用されています。
 .
+Language=Chinese
+网络上的另一台计算机已在使用此工作组或域名。
+.
+Language=Taiwanese
+網路上的另一部電腦已正在使用此工作群組或網域名稱。
+.
 
 MessageId=1222
 Severity=Success
@@ -11384,6 +14782,12 @@ The network is not present or not started.
 .
 Language=Japanese
 ネットワークが存在しないか、開始されていません。
+.
+Language=Chinese
+网络不存在或尚未启动。
+.
+Language=Taiwanese
+網路不存在或尚未啟動。
 .
 
 MessageId=1223
@@ -11405,6 +14809,12 @@ The operation was canceled by the user.
 Language=Japanese
 ユーザーによって操作がキャンセルされました。
 .
+Language=Chinese
+操作已被用户取消。
+.
+Language=Taiwanese
+操作已被使用者取消。
+.
 
 MessageId=1224
 Severity=Success
@@ -11424,6 +14834,12 @@ The requested operation cannot be performed on a file with a user-mapped section
 .
 Language=Japanese
 要求された操作は、ユーザ マップされたセクションが開いているファイルでは実行できません。
+.
+Language=Chinese
+无法在使用用户映射区域打开的文件上执行请求的操作。
+.
+Language=Taiwanese
+無法在有開啟使用者對應區段的檔案上執行所要求的操作。
 .
 
 MessageId=1225
@@ -11445,6 +14861,12 @@ The remote system refused the network connection.
 Language=Japanese
 リモート コンピューターがネットワーク接続を拒否しました。
 .
+Language=Chinese
+远程系统拒绝网络连接。
+.
+Language=Taiwanese
+遠端系統拒絕網路連線。
+.
 
 MessageId=1226
 Severity=Success
@@ -11464,6 +14886,12 @@ The network connection was gracefully closed.
 .
 Language=Japanese
 ネットワーク接続が強制終了されました。
+.
+Language=Chinese
+网络连接已被正常关闭。
+.
+Language=Taiwanese
+網路連線已正常關閉。
 .
 
 MessageId=1227
@@ -11485,6 +14913,12 @@ The network transport endpoint already has an address associated with it.
 Language=Japanese
 ネットワーク トランスポート エンドポイントには、すでにアドレスが関連付けられています。
 .
+Language=Chinese
+网络传输终结点已有一个与其关联的地址。
+.
+Language=Taiwanese
+網路傳輸端點已有與其關聯的位址。
+.
 
 MessageId=1228
 Severity=Success
@@ -11504,6 +14938,12 @@ An address has not yet been associated with the network endpoint.
 .
 Language=Japanese
 ネットワークエンドポイントにアドレスがまだ関連付けられていません。
+.
+Language=Chinese
+地址尚未与网络终结点关联。
+.
+Language=Taiwanese
+位址尚未與網路端點關聯。
 .
 
 MessageId=1229
@@ -11525,6 +14965,12 @@ An operation was attempted on a nonexistent network connection.
 Language=Japanese
 存在しないネットワーク接続に対して操作を試みました。
 .
+Language=Chinese
+企图在不存在的网络连接上进行操作。
+.
+Language=Taiwanese
+嘗試在不存在的網路連線上進行操作。
+.
 
 MessageId=1230
 Severity=Success
@@ -11544,6 +14990,12 @@ An invalid operation was attempted on an active network connection.
 .
 Language=Japanese
 有効なネットワーク接続に対して無効な操作を試行しました。
+.
+Language=Chinese
+企图在活动的网络连接上进行无效的操作。
+.
+Language=Taiwanese
+嘗試在作用中的網路連線上進行無效的操作。
 .
 
 MessageId=1231
@@ -11565,6 +15017,12 @@ The network location cannot be reached. For information about network troublesho
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
 .
+Language=Chinese
+无法访问网络位置。有关网络疑难解答的信息，请参阅 LiberNT 帮助。
+.
+Language=Taiwanese
+無法連線到網路位置。如需網路疑難排解的資訊，請參閱 LiberNT 說明。
+.
 
 MessageId=1232
 Severity=Success
@@ -11584,6 +15042,12 @@ The network location cannot be reached. For information about network troublesho
 .
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
+.
+Language=Chinese
+无法访问网络位置。有关网络疑难解答的信息，请参阅 LiberNT 帮助。
+.
+Language=Taiwanese
+無法連線到網路位置。如需網路疑難排解的資訊，請參閱 LiberNT 說明。
 .
 
 MessageId=1233
@@ -11605,6 +15069,12 @@ The network location cannot be reached. For information about network troublesho
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
 .
+Language=Chinese
+无法访问网络位置。有关网络疑难解答的信息，请参阅 LiberNT 帮助。
+.
+Language=Taiwanese
+無法連線到網路位置。如需網路疑難排解的資訊，請參閱 LiberNT 說明。
+.
 
 MessageId=1234
 Severity=Success
@@ -11624,6 +15094,12 @@ No service is operating at the destination network endpoint on the remote system
 .
 Language=Japanese
 リモート システムの宛先ネットワーク エンドポイントで動作しているサービスはありません。
+.
+Language=Chinese
+没有任何服务正在远程系统的目标网络终结点上运行。
+.
+Language=Taiwanese
+沒有服務正在遠端系統的目的地網路端點上執行。
 .
 
 MessageId=1235
@@ -11645,6 +15121,12 @@ The request was aborted.
 Language=Japanese
 要求は中止されました。
 .
+Language=Chinese
+请求被中止。
+.
+Language=Taiwanese
+要求已中止。
+.
 
 MessageId=1236
 Severity=Success
@@ -11664,6 +15146,12 @@ The network connection was aborted by the local system.
 .
 Language=Japanese
 ネットワーク接続がローカルシステムによって中止されました。
+.
+Language=Chinese
+网络连接已被本地系统中止。
+.
+Language=Taiwanese
+網路連線已由本機系統中止。
 .
 
 MessageId=1237
@@ -11685,6 +15173,12 @@ The operation could not be completed. A retry should be performed.
 Language=Japanese
 操作を完了できませんでした。再試行が必要です。
 .
+Language=Chinese
+操作无法完成。应该重试。
+.
+Language=Taiwanese
+無法完成操作。應該重試。
+.
 
 MessageId=1238
 Severity=Success
@@ -11704,6 +15198,12 @@ A connection to the server could not be made because the limit on the number of 
 .
 Language=Japanese
 このアカウントの同時接続数の制限に達したため、サーバーに接続できませんでした。
+.
+Language=Chinese
+无法连接到服务器，因为已达到此帐户的同时连接数限制。
+.
+Language=Taiwanese
+無法連線到伺服器，因為已達到此帳戶的同時連線數目限制。
 .
 
 MessageId=1239
@@ -11725,6 +15225,12 @@ Attempting to log in during an unauthorized time of day for this account.
 Language=Japanese
 このアカウントで許可されていない時間帯にログインを試みています。
 .
+Language=Chinese
+尝试在此帐户未获授权的时间登录。
+.
+Language=Taiwanese
+嘗試在未經授權的時段以此帳戶登入。
+.
 
 MessageId=1240
 Severity=Success
@@ -11744,6 +15250,12 @@ The account is not authorized to log in from this station.
 .
 Language=Japanese
 このアカウントは、このステーションからログインする権限がありません。
+.
+Language=Chinese
+此帐户未被授权从此工作站登录。
+.
+Language=Taiwanese
+此帳戶未被授權從這個工作站登入。
 .
 
 MessageId=1241
@@ -11765,6 +15277,12 @@ The network address could not be used for the operation requested.
 Language=Japanese
 ネットワークアドレスは要求された操作に使用できませんでした。
 .
+Language=Chinese
+网络地址无法用于所请求的操作。
+.
+Language=Taiwanese
+網路位址無法用於要求的操作。
+.
 
 MessageId=1242
 Severity=Success
@@ -11784,6 +15302,12 @@ The service is already registered.
 .
 Language=Japanese
 サービスはすでに登録されています。
+.
+Language=Chinese
+服务已注册。
+.
+Language=Taiwanese
+此服務已經註冊。
 .
 
 MessageId=1243
@@ -11805,6 +15329,12 @@ The specified service does not exist.
 Language=Japanese
 指定されたサービスは存在しません。
 .
+Language=Chinese
+指定的服务不存在。
+.
+Language=Taiwanese
+指定的服務不存在。
+.
 
 MessageId=1244
 Severity=Success
@@ -11824,6 +15354,12 @@ The operation being requested was not performed because the user has not been au
 .
 Language=Japanese
 ユーザーが認証されていないため、要求された操作は実行されませんでした。
+.
+Language=Chinese
+未执行所请求的操作，因为用户尚未经过身份验证。
+.
+Language=Taiwanese
+未執行要求的操作，因為使用者尚未經過驗證。
 .
 
 MessageId=1245
@@ -11845,6 +15381,12 @@ The operation being requested was not performed because the user has not logged 
 Language=Japanese
 ユーザーがネットワークにログオンしていないため、要求された操作は実行されませんでした。指定されたサービスは存在しません。
 .
+Language=Chinese
+未执行所请求的操作，因为用户尚未登录到网络。指定的服务不存在。
+.
+Language=Taiwanese
+未執行要求的操作，因為使用者尚未登入網路。指定的服務不存在。
+.
 
 MessageId=1246
 Severity=Success
@@ -11864,6 +15406,12 @@ Continue with work in progress.
 .
 Language=Japanese
 進行中の作業を続行してください。
+.
+Language=Chinese
+继续进行中的工作。
+.
+Language=Taiwanese
+繼續進行中的工作。
 .
 
 MessageId=1247
@@ -11885,6 +15433,12 @@ An attempt was made to perform an initialization operation when initialization h
 Language=Japanese
 初期化がすでに完了しているときに初期化操作を実行しようとしました。
 .
+Language=Chinese
+尝试在初始化已完成时执行初始化操作。
+.
+Language=Taiwanese
+在初始化已完成的情況下嘗試執行初始化作業。
+.
 
 MessageId=1248
 Severity=Success
@@ -11904,6 +15458,12 @@ No more local devices.
 .
 Language=Japanese
 ローカル デバイスがありません。
+.
+Language=Chinese
+没有更多的本地设备。
+.
+Language=Taiwanese
+沒有其他本機裝置。
 .
 
 MessageId=1249
@@ -11925,6 +15485,12 @@ The specified site does not exist.
 Language=Japanese
 指定されたサイトは存在しません。
 .
+Language=Chinese
+指定的站点不存在。
+.
+Language=Taiwanese
+指定的站台不存在。
+.
 
 MessageId=1250
 Severity=Success
@@ -11944,6 +15510,12 @@ A domain controller with the specified name already exists.
 .
 Language=Japanese
 指定された名前のドメイン コントローラーはすでに存在します。
+.
+Language=Chinese
+具有指定名称的域控制器已存在。
+.
+Language=Taiwanese
+具有指定名稱的網域控制站已經存在。
 .
 
 MessageId=1251
@@ -11965,6 +15537,12 @@ This operation is supported only when you are connected to the server.
 Language=Japanese
 この操作はサーバーに接続しているときのみサポートされます。
 .
+Language=Chinese
+仅当连接到服务器时才支持此操作。
+.
+Language=Taiwanese
+只有在連線到伺服器時才支援此操作。
+.
 
 MessageId=1252
 Severity=Success
@@ -11984,6 +15562,12 @@ The group policy framework should call the extension even if there are no change
 .
 Language=Japanese
 グループ ポリシー フレームワークは、変更がなくても拡張機能を呼び出す必要があります。
+.
+Language=Chinese
+即使没有更改，组策略框架也应调用扩展。
+.
+Language=Taiwanese
+即使沒有變更，群組原則架構也應該呼叫延伸模組。
 .
 
 MessageId=1253
@@ -12005,6 +15589,12 @@ The specified user does not have a valid profile.
 Language=Japanese
 指定されたユーザーに有効なプロファイルがありません。
 .
+Language=Chinese
+指定的用户没有有效的配置文件。
+.
+Language=Taiwanese
+指定的使用者沒有有效的設定檔。
+.
 
 MessageId=1254
 Severity=Success
@@ -12024,6 +15614,12 @@ This operation is not supported on a computer running Windows Server 2003 for Sm
 .
 Language=Japanese
 この操作は、LiberNT Server を実行しているコンピュータではサポートされていません。
+.
+Language=Chinese
+在运行 Windows Server 2003 for Small Business Server 的计算机上不支持此操作。
+.
+Language=Taiwanese
+在執行 Windows Server 2003 for Small Business Server 的電腦上不支援此操作。
 .
 
 MessageId=1255
@@ -12045,6 +15641,12 @@ The server machine is shutting down.
 Language=Japanese
 サーバー マシンがシャットダウンしています。
 .
+Language=Chinese
+服务器正在关机。
+.
+Language=Taiwanese
+伺服器電腦正在關機。
+.
 
 MessageId=1256
 Severity=Success
@@ -12064,6 +15666,12 @@ The remote system is not available. For information about network troubleshootin
 .
 Language=Japanese
 リモート システムが使用できません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
+.
+Language=Chinese
+远程系统不可用。有关网络疑难解答的信息，请参阅 LiberNT 帮助。
+.
+Language=Taiwanese
+遠端系統無法使用。如需網路疑難排解的資訊，請參閱 LiberNT 說明。
 .
 
 MessageId=1257
@@ -12085,6 +15693,12 @@ The security identifier provided is not from an account domain.
 Language=Japanese
 指定されたセキュリティ識別子はアカウント ドメインのものではありません。
 .
+Language=Chinese
+提供的安全标识符不是来自帐户域。
+.
+Language=Taiwanese
+提供的安全性識別碼並非來自帳戶網域。
+.
 
 MessageId=1258
 Severity=Success
@@ -12104,6 +15718,12 @@ The security identifier provided does not have a domain component.
 .
 Language=Japanese
 指定されたセキュリティ識別子にドメイン コンポーネントがありません。
+.
+Language=Chinese
+提供的安全标识符没有域组件。
+.
+Language=Taiwanese
+提供的安全性識別碼沒有網域元件。
 .
 
 MessageId=1259
@@ -12125,6 +15745,12 @@ AppHelp dialog canceled thus preventing the application from starting.
 Language=Japanese
 AppHelpダイアログがキャンセルされ、アプリケーションが起動できません。
 .
+Language=Chinese
+AppHelp 对话框已取消，从而阻止了应用程序启动。
+.
+Language=Taiwanese
+AppHelp 對話方塊已取消，因此無法啟動應用程式。
+.
 
 MessageId=1260
 Severity=Success
@@ -12144,6 +15770,12 @@ LiberNT cannot open this program because it has been prevented by a software res
 .
 Language=Japanese
 このプログラムはグループ ポリシーでブロックされています。詳細については、システム管理者にお問い合わせください。
+.
+Language=Chinese
+LiberNT 无法打开此程序，因为它已被软件限制策略阻止。有关详细信息，请打开事件查看器或联系系统管理员。
+.
+Language=Taiwanese
+LiberNT 無法開啟此程式，因為它已遭到軟體限制原則封鎖。如需詳細資訊，請開啟事件檢視器或連絡您的系統管理員。
 .
 
 MessageId=1261
@@ -12165,6 +15797,12 @@ A program attempt to use an invalid register value. Normally caused by an uninit
 Language=Japanese
 プログラムが無効なレジスタ値を使用しようとしました。通常、初期化されていないレジスタが原因です。このエラーはItanium固有のものです。
 .
+Language=Chinese
+程序尝试使用无效的寄存器值。通常由未初始化的寄存器引起。此错误是特定于 Itanium 的。
+.
+Language=Taiwanese
+程式嘗試使用無效的暫存器值。通常是由未初始化的暫存器所造成。這是 Itanium 特有的錯誤。
+.
 
 MessageId=1262
 Severity=Success
@@ -12184,6 +15822,12 @@ The share is currently offline or does not exist.
 .
 Language=Japanese
 共有が現在オフラインであるか、存在しません。
+.
+Language=Chinese
+该共享当前处于脱机状态或不存在。
+.
+Language=Taiwanese
+該共用目前處於離線狀態或不存在。
 .
 
 MessageId=1263
@@ -12205,6 +15849,12 @@ The kerberos protocol encountered an error while validating the KDC certificate 
 Language=Japanese
 スマートカードログオン中にKDC証明書を検証しているときに、Kerberosプロトコルでエラーが発生しました。システム イベント ログに詳細な情報があります。
 .
+Language=Chinese
+在智能卡登录期间，Kerberos 协议在验证 KDC 证书时遇到错误。
+.
+Language=Taiwanese
+在智慧卡登入期間，Kerberos 通訊協定在驗證 KDC 憑證時發生錯誤。
+.
 
 MessageId=1264
 Severity=Success
@@ -12224,6 +15874,12 @@ The kerberos protocol encountered an error while attempting to utilize the smart
 .
 Language=Japanese
 スマートカードサブシステムを使用しようとしたときにKerberosプロトコルでエラーが発生しました。
+.
+Language=Chinese
+Kerberos 协议在尝试使用智能卡子系统时遇到错误。
+.
+Language=Taiwanese
+Kerberos 通訊協定在嘗試使用智慧卡子系統時發生錯誤。
 .
 
 MessageId=1265
@@ -12245,6 +15901,12 @@ The system detected a possible attempt to compromise security. Please ensure tha
 Language=Japanese
 システムは認証要求を処理するドメイン コントローラーに接続できません。後で再試行してください。
 .
+Language=Chinese
+系统检测到可能危及安全性的企图。请确保您可以联系对您进行身份验证的服务器。
+.
+Language=Taiwanese
+系統偵測到可能危害安全性的嘗試。請確定您可以連線到驗證您身分的伺服器。
+.
 
 MessageId=1266
 Severity=Success
@@ -12264,6 +15926,12 @@ The smartcard certificate used for authentication has been revoked. Please conta
 .
 Language=Japanese
 認証に使用したスマートカード証明書が失効しました。システム管理者に連絡してください。イベントログに追加情報があるかもしれません。
+.
+Language=Chinese
+用于身份验证的智能卡证书已被吊销。请联系您的系统管理员。事件日志中可能还有其他信息。
+.
+Language=Taiwanese
+用於驗證的智慧卡憑證已被撤銷。請連絡您的系統管理員。事件記錄檔中可能會有其他資訊。
 .
 
 MessageId=1267
@@ -12285,6 +15953,12 @@ An untrusted certificate authority was detected while processing the smartcard c
 Language=Japanese
 認証に使用されたスマートカード証明書の処理中に、信頼されていない認証局が検出されました。システム管理者に連絡してください。
 .
+Language=Chinese
+在处理用于身份验证的智能卡证书时，检测到不受信任的证书颁发机构。请联系您的系统管理员。
+.
+Language=Taiwanese
+處理用於驗證的智慧卡憑證時，偵測到不受信任的憑證授權單位。請連絡您的系統管理員。
+.
 
 MessageId=1268
 Severity=Success
@@ -12304,6 +15978,12 @@ The revocation status of the smartcard certificate used for authentication could
 .
 Language=Japanese
 認証に使用されているスマートカード証明書の失効ステータスを確認できませんでした。システム管理者にお問い合わせください。
+.
+Language=Chinese
+无法确定用于身份验证的智能卡证书的吊销状态。请联系您的系统管理员。
+.
+Language=Taiwanese
+無法判斷用於驗證的智慧卡憑證撤銷狀態。請連絡您的系統管理員。
 .
 
 MessageId=1269
@@ -12325,6 +16005,12 @@ The smartcard certificate used for authentication was not trusted. Please contac
 Language=Japanese
 認証に使用されたスマートカード証明書が信頼されていません。システム管理者に連絡してください。
 .
+Language=Chinese
+用于身份验证的智能卡证书不受信任。请联系您的系统管理员。
+.
+Language=Taiwanese
+用於驗證的智慧卡憑證不受信任。請連絡您的系統管理員。
+.
 
 MessageId=1270
 Severity=Success
@@ -12344,6 +16030,12 @@ The smartcard certificate used for authentication has expired. Please contact yo
 .
 Language=Japanese
 認証に使用したスマートカード証明書の有効期限が切れています。システム管理者に連絡してください。
+.
+Language=Chinese
+用于身份验证的智能卡证书已过期。请联系您的系统管理员。
+.
+Language=Taiwanese
+用於驗證的智慧卡憑證已過期。請連絡您的系統管理員。
 .
 
 MessageId=1271
@@ -12365,6 +16057,12 @@ The machine is locked and cannot be shut down without the force option.
 Language=Japanese
 マシンがロックされているため、強制オプションを使用しないとシャットダウンできません。
 .
+Language=Chinese
+计算机已锁定，如果不使用强制选项，则无法关机。
+.
+Language=Taiwanese
+電腦已鎖定，若未使用強制選項則無法關機。
+.
 
 MessageId=1273
 Severity=Success
@@ -12384,6 +16082,12 @@ An application-defined callback gave invalid data when called.
 .
 Language=Japanese
 アプリケーション定義のコールバックが呼び出されたときに無効なデータを与えました。
+.
+Language=Chinese
+调用应用程序定义的回调时，它提供了无效数据。
+.
+Language=Taiwanese
+呼叫應用程式定義的回呼時，回呼提供了無效的資料。
 .
 
 MessageId=1274
@@ -12405,6 +16109,12 @@ The group policy framework should call the extension in the synchronous foregrou
 Language=Japanese
 グループ ポリシー フレームワークは、同期フォアグラウンド ポリシー更新で拡張機能を呼び出す必要があります。
 .
+Language=Chinese
+组策略框架应在同步前台策略刷新中调用扩展。
+.
+Language=Taiwanese
+群組原則架構應該在同步前景原則重新整理中呼叫延伸模組。
+.
 
 MessageId=1275
 Severity=Success
@@ -12424,6 +16134,12 @@ This driver has been blocked from loading.
 .
 Language=Japanese
 このドライバのロードがブロックされました。
+.
+Language=Chinese
+此驱动程序已被阻止加载。
+.
+Language=Taiwanese
+已封鎖載入此驅動程式。
 .
 
 MessageId=1276
@@ -12445,6 +16161,12 @@ A dynamic link library (DLL) referenced a module that was neither a DLL nor the 
 Language=Japanese
 動的リンク ライブラリ (DLL) が、DLLでもプロセスの実行イメージでもないモジュールを参照しました。
 .
+Language=Chinese
+动态链接库 (DLL) 引用了既不是 DLL 也不是进程的可执行映像的模块。
+.
+Language=Taiwanese
+動態連結程式庫 (DLL) 參考了既不是 DLL 也不是處理程序可執行檔映像的模組。
+.
 
 MessageId=1277
 Severity=Success
@@ -12464,6 +16186,12 @@ LiberNT cannot open this program since it has been disabled.
 .
 Language=Japanese
 LiberNTが無効になっているため、このプログラムを開くことができません。
+.
+Language=Chinese
+LiberNT 无法打开此程序，因为它已被禁用。
+.
+Language=Taiwanese
+LiberNT 無法開啟此程式，因為它已被停用。
 .
 
 MessageId=1278
@@ -12485,6 +16213,12 @@ LiberNT cannot open this program because the license enforcement system has been
 Language=Japanese
 ライセンス実施システムが改ざんされたか破損しているため、LiberNT でこのプログラムを開くことができません。
 .
+Language=Chinese
+LiberNT 无法打开此程序，因为许可证强制实施系统已被篡改或已损坏。
+.
+Language=Taiwanese
+LiberNT 無法開啟此程式，因為授權強制執行系統已遭到竄改或已損毀。
+.
 
 MessageId=1279
 Severity=Success
@@ -12504,6 +16238,12 @@ A transaction recovery failed.
 .
 Language=Japanese
 トランザクションのリカバリに失敗しました。
+.
+Language=Chinese
+事务恢复失败。
+.
+Language=Taiwanese
+交易復原失敗。
 .
 
 MessageId=1280
@@ -12525,6 +16265,12 @@ The current thread has already been converted to a fiber.
 Language=Japanese
 現在のスレッドはすでにファイバーに変換されています。
 .
+Language=Chinese
+当前线程已转换为纤程。
+.
+Language=Taiwanese
+目前的執行緒已經轉換為纖程。
+.
 
 MessageId=1281
 Severity=Success
@@ -12544,6 +16290,12 @@ The current thread has already been converted from a fiber.
 .
 Language=Japanese
 現在のスレッドはファイバーから変換済みです。
+.
+Language=Chinese
+当前线程已从纤程转换。
+.
+Language=Taiwanese
+目前的執行緒已經從纖程轉換。
 .
 
 MessageId=1282
@@ -12565,6 +16317,12 @@ The system detected an overrun of a stack-based buffer in this application. This
 Language=Japanese
 このアプリケーションでスタックベースのバッファのオーバーランが検出されました。このオーバーランにより、悪意のあるユーザーがこのアプリケーションを制御できる可能性があります。
 .
+Language=Chinese
+系统检测到此应用程序中基于堆栈的缓冲区溢出。此溢出可能允许恶意用户获得此应用程序的控制权。
+.
+Language=Taiwanese
+系統偵測到此應用程式中的堆疊式緩衝區溢位。此溢位可能會讓惡意使用者取得此應用程式的控制權。
+.
 
 MessageId=1283
 Severity=Success
@@ -12584,6 +16342,12 @@ Data present in one of the parameters is more than the function can operate on.
 .
 Language=Japanese
 パラメータの1つに存在するデータは、関数が操作できる範囲を超えています。
+.
+Language=Chinese
+某个参数中的数据超出了函数可以操作的范围。
+.
+Language=Taiwanese
+其中一個參數中的資料超過函式可運作的範圍。
 .
 
 MessageId=1284
@@ -12605,6 +16369,12 @@ An attempt to do an operation on a debug object failed because the object is in 
 Language=Japanese
 オブジェクトが削除中であるため、デバッグ オブジェクトに対する操作に失敗しました。
 .
+Language=Chinese
+尝试对调试对象执行操作失败，因为该对象正在被删除。
+.
+Language=Taiwanese
+嘗試對偵錯物件執行操作失敗，因為該物件正在刪除中。
+.
 
 MessageId=1285
 Severity=Success
@@ -12624,6 +16394,12 @@ An attempt to delay-load a .dll or get a function address in a delay-loaded .dll
 .
 Language=Japanese
 .dllの遅延ロードまたは遅延ロードされた.dll内の関数アドレスの取得に失敗しました。
+.
+Language=Chinese
+尝试延迟加载 .dll 或获取延迟加载的 .dll 中的函数地址失败。
+.
+Language=Taiwanese
+嘗試延遲載入 .dll 或在延遲載入的 .dll 中取得函式位址失敗。
 .
 
 MessageId=1286
@@ -12645,6 +16421,12 @@ Language=Romanian
 Language=Japanese
 %1 は 16 ビット アプリケーションです。16 ビット アプリケーションを実行する権限がありません。システム管理者に権限を確認してください。
 .
+Language=Chinese
+%1 是 16 位应用程序。您没有执行 16 位应用程序的权限。请向系统管理员查询您的权限。
+.
+Language=Taiwanese
+%1 是 16 位元應用程式。您沒有執行 16 位元應用程式的權限。請向系統管理員查詢您的權限。
+.
 
 MessageId=1287
 Severity=Success
@@ -12664,6 +16446,12 @@ Insufficient information exists to identify the cause of failure.
 .
 Language=Japanese
 障害の原因を特定するための情報が不足しています。
+.
+Language=Chinese
+没有足够的信息来确定失败原因。
+.
+Language=Taiwanese
+沒有足夠的資訊來識別失敗的原因。
 .
 
 MessageId=1288
@@ -12685,6 +16473,12 @@ An invalid budget or period parameter was specified.
 Language=Japanese
 C ランタイム関数に渡されたパラメーターが正しくありません。
 .
+Language=Chinese
+指定了无效的预算或周期参数。
+.
+Language=Taiwanese
+指定了無效的預算或週期參數。
+.
 
 MessageId=1289
 Severity=Success
@@ -12704,6 +16498,12 @@ An attempt was made to join a thread to a reserve whose affinity did not interse
 .
 Language=Japanese
 操作がファイルの有効なデータ長を超えて発生しました。
+.
+Language=Chinese
+尝试将线程加入其关联性与保留区关联性不相交的保留区，或尝试将进程关联到其关联性与保留区关联性不相交的保留区。
+.
+Language=Taiwanese
+嘗試將執行緒加入至其親和性與保留區親和性沒有交集的保留區，或嘗試將處理程序與其親和性與保留區親和性沒有交集的保留區產生關聯。
 .
 
 MessageId=1290
@@ -12725,6 +16525,12 @@ An attempt was made to join a thread to a reserve which was already joined to an
 Language=Japanese
 同じプロセス内の1つ以上のサービスのSIDタイプの設定が互換性がないため、サービスの開始に失敗しました。サービスSIDタイプが制限されたサービスは、制限されたSIDタイプを持つ他のサービスと同じプロセスでのみ共存できます。このサービスのサービスSIDタイプが構成されたばかりの場合は、このサービスを開始するためにホスト プロセスを再起動する必要があります。
 .
+Language=Chinese
+尝试将已加入另一个保留区的线程加入保留区。
+.
+Language=Taiwanese
+嘗試將已經加入至另一個保留區的執行緒加入至保留區。
+.
 
 MessageId=1291
 Severity=Success
@@ -12744,6 +16550,12 @@ An attempt was made to disjoin a thread from a reserve, but the thread was not j
 .
 Language=Japanese
 このサービスをホストしているプロセスは、このサービスを開始するために再起動する必要があります。
+.
+Language=Chinese
+尝试将线程从保留区脱离，但该线程并未加入该保留区。
+.
+Language=Taiwanese
+嘗試將執行緒從保留區分離，但該執行緒並未加入該保留區。
 .
 
 MessageId=1292
@@ -12765,6 +16577,12 @@ An attempt was made to disjoin a thread from a reserve whose process is associat
 Language=Japanese
 操作が実装で定義された制限を超えようとした。
 .
+Language=Chinese
+尝试从保留区脱离其进程已关联到保留区的线程。
+.
+Language=Taiwanese
+嘗試從保留區分離其處理程序已與保留區產生關聯的執行緒。
+.
 
 MessageId=1293
 Severity=Success
@@ -12785,6 +16603,12 @@ An attempt was made to associate a process with a reserve that was already assoc
 Language=Japanese
 ターゲット プロセス、またはターゲット スレッドの含むプロセスのどちらかが保護されたプロセスです。
 .
+Language=Chinese
+尝试将已与保留区关联的进程与保留区关联。
+.
+Language=Taiwanese
+嘗試將已經與保留區關聯的處理程序與保留區關聯。
+.
 
 MessageId=1294
 Severity=Success
@@ -12804,6 +16628,12 @@ An attempt was made to disassociate a process from a reserve, but the process di
 .
 Language=Japanese
 サービス通知クライアントがマシン内のサービスの現在の状態から遅れすぎています。
+.
+Language=Chinese
+尝试取消进程与保留区的关联，但该进程没有关联的保留区。
+.
+Language=Taiwanese
+嘗試取消處理程序與保留區的關聯，但該處理程序沒有關聯的保留區。
 .
 
 MessageId=1295
@@ -12826,6 +16656,12 @@ Language=Japanese
 ストレージクォータを超えているため、要求されたファイル操作に失敗しました。
 ディスクスペースを確保するには、ファイルを別の場所に移動するか、不要なファイルを削除してください。詳細については、システム管理者にお問い合わせください。
 .
+Language=Chinese
+尝试将进程与保留区关联，但该进程包含已加入保留区的线程。
+.
+Language=Taiwanese
+嘗試將處理程序與保留區關聯，但該處理程序包含已加入至保留區的執行緒。
+.
 
 MessageId=1296
 Severity=Success
@@ -12845,6 +16681,12 @@ An attempt was made to set the affinity of a thread or a process, but the thread
 .
 Language=Japanese
 ストレージ ポリシーでその種類のファイルがブロックされているため、要求されたファイル操作に失敗しました。詳細については、システム管理者にお問い合わせください。
+.
+Language=Chinese
+尝试设置线程或进程的关联性，但该线程或进程已加入或关联到保留区。
+.
+Language=Taiwanese
+嘗試設定執行緒或處理程序的親和性，但該執行緒或處理程序已加入至保留區或與保留區關聯。
 .
 
 MessageId=1297
@@ -12866,6 +16708,12 @@ An operation attempted to exceed an implementation-defined limit.
 Language=Japanese
 サービス LiberNT 管理コンソール (MMC) スナップイン (services.msc) およびローカルセキュリティ設定MMCスナップイン (secpol.msc) を使用して、サービス構成とアカウント構成を表示できます。
 .
+Language=Chinese
+操作尝试超出实现定义的限制。
+.
+Language=Taiwanese
+操作嘗試超過實作定義的限制。
+.
 
 MessageId=1298
 Severity=Success
@@ -12885,6 +16733,12 @@ The requested object is for internal DS operations only.
 .
 Language=Japanese
 この操作に関与しているスレッドが応答していないようです。
+.
+Language=Chinese
+请求的对象仅用于内部 DS 操作。
+.
+Language=Taiwanese
+要求的物件僅供內部 DS 作業使用。
 .
 
 MessageId=1300
@@ -12906,6 +16760,12 @@ Not all privileges referenced are assigned to the caller.
 Language=Japanese
 参照されたすべての特権またはグループが呼び出し元に割り当てられていません。
 .
+Language=Chinese
+并非所有被引用的特权都已分配给调用方。
+.
+Language=Taiwanese
+並非所有參考的權限都已指派給呼叫端。
+.
 
 MessageId=1301
 Severity=Success
@@ -12925,6 +16785,12 @@ Some mapping between account names and security IDs was not done.
 .
 Language=Japanese
 アカウント名とセキュリティIDのマッピングが行われていません。
+.
+Language=Chinese
+帐户名称与安全 ID 之间的某些映射未完成。
+.
+Language=Taiwanese
+某些帳戶名稱與安全性識別碼之間的對應尚未完成。
 .
 
 MessageId=1302
@@ -12946,6 +16812,12 @@ No system quota limits are specifically set for this account.
 Language=Japanese
 システムのクォータ制限がこのアカウントに設定されていません。
 .
+Language=Chinese
+没有专门为此帐户设置系统配额限制。
+.
+Language=Taiwanese
+沒有特別為這個帳戶設定系統配額限制。
+.
 
 MessageId=1303
 Severity=Success
@@ -12965,6 +16837,12 @@ No encryption key is available. A well-known encryption key was returned.
 .
 Language=Japanese
 暗号化キーがありません。既知の暗号化キーが返されました。
+.
+Language=Chinese
+无可用的加密密钥。返回了一个众所周知的加密密钥。
+.
+Language=Taiwanese
+沒有可用的加密金鑰。已傳回已知的加密金鑰。
 .
 
 MessageId=1304
@@ -12986,6 +16864,12 @@ The password is too complex to be converted to a LAN Manager password. The LAN M
 Language=Japanese
 パスワードが複雑すぎて LAN マネージャ パスワードに変換できません。返されたLAN マネージャ パスワードはNULL文字列です。
 .
+Language=Chinese
+密码太复杂，无法转换为 LAN Manager 密码。返回的 LAN Manager 密码是一个 NULL 字符串。
+.
+Language=Taiwanese
+密碼太複雜，無法轉換成 LAN Manager 密碼。傳回的 LAN Manager 密碼是 NULL 字串。
+.
 
 MessageId=1305
 Severity=Success
@@ -13005,6 +16889,12 @@ The revision level is unknown.
 .
 Language=Japanese
 リビジョン レベルが不明です。
+.
+Language=Chinese
+未知修订级别。
+.
+Language=Taiwanese
+修訂層級不明。
 .
 
 MessageId=1306
@@ -13026,6 +16916,12 @@ Indicates two revision levels are incompatible.
 Language=Japanese
 2つのリビジョン レベルに互換性がないことを示します。
 .
+Language=Chinese
+指示两个修订级别不兼容。
+.
+Language=Taiwanese
+表示兩個修訂層級不相容。
+.
 
 MessageId=1307
 Severity=Success
@@ -13045,6 +16941,12 @@ This security ID may not be assigned as the owner of this object.
 .
 Language=Japanese
 このセキュリティ ID は、このオブジェクトの所有者として割り当てられていない可能性があります。
+.
+Language=Chinese
+不能将此安全 ID 指派为这个对象的所有者。
+.
+Language=Taiwanese
+這個安全性識別碼可能無法指派為這個物件的擁有者。
 .
 
 MessageId=1308
@@ -13066,6 +16968,12 @@ This security ID may not be assigned as the primary group of an object.
 Language=Japanese
 このセキュリティ ID は、オブジェクトのプライマリ グループとして割り当てられていません。
 .
+Language=Chinese
+不能将此安全 ID 指派为对象的主组。
+.
+Language=Taiwanese
+這個安全性識別碼可能無法指派為物件的主要群組。
+.
 
 MessageId=1309
 Severity=Success
@@ -13085,6 +16993,12 @@ An attempt has been made to operate on an impersonation token by a thread that i
 .
 Language=Japanese
 現在クライアントになりすましていないスレッドが、なりすましトークンを操作しようとしました。
+.
+Language=Chinese
+当前未模拟客户端的线程试图对模拟令牌进行操作。
+.
+Language=Taiwanese
+目前未模擬用戶端的執行緒嘗試對模擬權杖進行操作。
 .
 
 MessageId=1310
@@ -13106,6 +17020,12 @@ The group may not be disabled.
 Language=Japanese
 グループが無効になっていない可能性があります。
 .
+Language=Chinese
+不能禁用此组。
+.
+Language=Taiwanese
+無法停用群組。
+.
 
 MessageId=1311
 Severity=Success
@@ -13125,6 +17045,12 @@ There are currently no logon servers available to service the logon request.
 .
 Language=Japanese
 ドメインが利用可能でないため、このクレデンシャルでサインインできません。デバイスが組織のネットワークに接続されていることを確認して、再試行してください。以前に別の資格情報でこのデバイスにサインインした場合は、その資格情報でサインインできます。
+.
+Language=Chinese
+当前没有可用的登录服务器来服务登录请求。
+.
+Language=Taiwanese
+目前沒有可用的登入伺服器來處理登入要求。
 .
 
 MessageId=1312
@@ -13146,6 +17072,12 @@ A specified logon session does not exist. It may already have been terminated.
 Language=Japanese
 指定されたログオンセッションが存在しません。すでに終了されている可能性があります。
 .
+Language=Chinese
+指定的登录会话不存在。该会话可能已被终止。
+.
+Language=Taiwanese
+指定的登入工作階段不存在。該工作階段可能已經終止。
+.
 
 MessageId=1313
 Severity=Success
@@ -13165,6 +17097,12 @@ A specified privilege does not exist.
 .
 Language=Japanese
 指定された権限が存在しません。
+.
+Language=Chinese
+指定的特权不存在。
+.
+Language=Taiwanese
+指定的權限不存在。
 .
 
 MessageId=1314
@@ -13186,6 +17124,12 @@ A required privilege is not held by the client.
 Language=Japanese
 必要な権限がクライアントにありません。
 .
+Language=Chinese
+客户端没有所需的特权。
+.
+Language=Taiwanese
+用戶端未保有必要的權限。
+.
 
 MessageId=1315
 Severity=Success
@@ -13205,6 +17149,12 @@ The name provided is not a properly formed account name.
 .
 Language=Japanese
 指定された名前はアカウント名ではありません。
+.
+Language=Chinese
+提供的名称不是格式正确的帐户名称。
+.
+Language=Taiwanese
+提供的名稱不是格式正確的帳戶名稱。
 .
 
 MessageId=1316
@@ -13226,6 +17176,12 @@ The specified user already exists.
 Language=Japanese
 指定されたアカウントはすでに存在します。
 .
+Language=Chinese
+指定的用户已存在。
+.
+Language=Taiwanese
+指定的使用者已存在。
+.
 
 MessageId=1317
 Severity=Success
@@ -13245,6 +17201,12 @@ The specified user does not exist.
 .
 Language=Japanese
 指定されたアカウントは存在しません。
+.
+Language=Chinese
+指定的用户不存在。
+.
+Language=Taiwanese
+指定的使用者不存在。
 .
 
 MessageId=1318
@@ -13266,6 +17228,12 @@ The specified group already exists.
 Language=Japanese
 指定されたグループは既に存在します。
 .
+Language=Chinese
+指定的组已存在。
+.
+Language=Taiwanese
+指定的群組已存在。
+.
 
 MessageId=1319
 Severity=Success
@@ -13285,6 +17253,12 @@ The specified group does not exist.
 .
 Language=Japanese
 指定されたグループは存在しません。
+.
+Language=Chinese
+指定的组不存在。
+.
+Language=Taiwanese
+指定的群組不存在。
 .
 
 MessageId=1320
@@ -13306,6 +17280,12 @@ Either the specified user account is already a member of the specified group, or
 Language=Japanese
 指定されたユーザ アカウントがすでに指定されたグループのメンバであるか、指定されたグループにメンバが含まれているため削除できません。
 .
+Language=Chinese
+指定的用户帐户已是指定组的成员，或者指定的组因包含成员而无法删除。
+.
+Language=Taiwanese
+指定的使用者帳戶已經是指定群組的成員，或是因為指定的群組包含成員而無法刪除。
+.
 
 MessageId=1321
 Severity=Success
@@ -13325,6 +17305,12 @@ The specified user account is not a member of the specified group account.
 .
 Language=Japanese
 指定されたユーザー アカウントは、指定されたグループ アカウントのメンバーではありません。
+.
+Language=Chinese
+指定的用户帐户不是指定组帐户的成员。
+.
+Language=Taiwanese
+指定的使用者帳戶不是指定群組帳戶的成員。
 .
 
 MessageId=1322
@@ -13346,6 +17332,12 @@ The last remaining administration account cannot be disabled or deleted.
 Language=Japanese
 管理者アカウントが無効になるか、削除されるか、またはログオンできなくなる可能性があるため、この操作は許可されません。
 .
+Language=Chinese
+无法禁用或删除最后一个剩余的管理帐户。
+.
+Language=Taiwanese
+無法停用或刪除最後剩下的系統管理帳戶。
+.
 
 MessageId=1323
 Severity=Success
@@ -13365,6 +17357,12 @@ Unable to update the password. The value provided as the current password is inc
 .
 Language=Japanese
 パスワードを更新できません。現在のパスワードとして提供された値が正しくありません。
+.
+Language=Chinese
+无法更新密码。作为当前密码提供的值不正确。
+.
+Language=Taiwanese
+無法更新密碼。您所提供目前密碼的值不正確。
 .
 
 MessageId=1324
@@ -13386,6 +17384,12 @@ Unable to update the password. The value provided for the new password contains 
 Language=Japanese
 パスワードを更新できません。新しいパスワードに指定された値には、パスワードで使用できない値が含まれています。
 .
+Language=Chinese
+无法更新密码。为新密码提供的值包含密码中不允许的值。
+.
+Language=Taiwanese
+無法更新密碼。為新密碼提供的值包含密碼中不允許的值。
+.
 
 MessageId=1325
 Severity=Success
@@ -13405,6 +17409,12 @@ Unable to update the password. The value provided for the new password does not 
 .
 Language=Japanese
 パスワードを更新できません。新しいパスワードに指定された値は、ドメインの長さ、複雑さ、または履歴の要件を満たしていません。
+.
+Language=Chinese
+无法更新密码。为新密码提供的值不满足域的长度、复杂性或历史记录要求。
+.
+Language=Taiwanese
+無法更新密碼。為新密碼提供的值不符合網域的長度、複雜性或歷程記錄需求。
 .
 
 MessageId=1326
@@ -13426,6 +17436,12 @@ Logon failure: unknown user name or bad password.
 Language=Japanese
 ログオン失敗: ユーザー名またはパスワードが正しくありません。
 .
+Language=Chinese
+登录失败：未知的用户名或错误密码。
+.
+Language=Taiwanese
+登入失敗：不明的使用者名稱或錯誤的密碼。
+.
 
 MessageId=1327
 Severity=Success
@@ -13445,6 +17461,12 @@ Logon failure: user account restriction. Possible reasons are blank passwords no
 .
 Language=Japanese
 ログオン失敗: アカウント制限により、このユーザーがサインインできません。空白のパスワードが許可されていない、サインイン時間が制限されている、またはポリシーによる制限が適用されているのかもしれません。
+.
+Language=Chinese
+登录失败：用户帐户限制。可能的原因包括不允许空密码、登录时间限制或已强制实施策略限制。
+.
+Language=Taiwanese
+登入失敗：使用者帳戶限制。可能的原因為不允許空白密碼、登入時數限制，或已強制執行原則限制。
 .
 
 MessageId=1328
@@ -13466,6 +17488,12 @@ Logon failure: account logon time restriction violation.
 Language=Japanese
 ログオン失敗: アカウントに時間制限があるため、今すぐサインインできません。
 .
+Language=Chinese
+登录失败：违反帐户登录时间限制。
+.
+Language=Taiwanese
+登入失敗：違反帳戶登入時間限制。
+.
 
 MessageId=1329
 Severity=Success
@@ -13485,6 +17513,12 @@ Logon failure: user not allowed to log on to this computer.
 .
 Language=Japanese
 ログオン失敗: このユーザはこのコンピュータにサインインできません。
+.
+Language=Chinese
+登录失败：用户无权登录到此计算机。
+.
+Language=Taiwanese
+登入失敗：使用者無法登入這部電腦。
 .
 
 MessageId=1330
@@ -13506,6 +17540,12 @@ Logon failure: the specified account password has expired.
 Language=Japanese
 ログオン: このアカウントのパスワードの有効期限が切れています。
 .
+Language=Chinese
+登录失败：指定的帐户密码已过期。
+.
+Language=Taiwanese
+登入失敗：指定的帳戶密碼已過期。
+.
 
 MessageId=1331
 Severity=Success
@@ -13525,6 +17565,12 @@ Logon failure: account currently disabled.
 .
 Language=Japanese
 ログオン失敗: このアカウントは現在無効になっているため、このユーザはサインインできません。
+.
+Language=Chinese
+登录失败：当前已禁用帐户。
+.
+Language=Taiwanese
+登入失敗：目前帳戶已停用。
 .
 
 MessageId=1332
@@ -13546,6 +17592,12 @@ No mapping between account names and security IDs was done.
 Language=Japanese
 アカウント名とセキュリティIDの間のマッピングが行われませんでした。
 .
+Language=Chinese
+帐户名与安全 ID 之间未完成任何映射。
+.
+Language=Taiwanese
+帳戶名稱與安全性識別碼之間未進行任何對應。
+.
 
 MessageId=1333
 Severity=Success
@@ -13565,6 +17617,12 @@ Too many local user identifiers (LUIDs) were requested at one time.
 .
 Language=Japanese
 一度に要求されたローカル ユーザー識別子 (LUID)  の数が多すぎます。
+.
+Language=Chinese
+一次请求了过多的本地用户标识符（LUID）。
+.
+Language=Taiwanese
+一次要求過多的本機使用者識別碼（LUID）。
 .
 
 MessageId=1334
@@ -13586,6 +17644,12 @@ No more local user identifiers (LUIDs) are available.
 Language=Japanese
 利用可能なローカル ユーザー識別子 (LUID)  がなくなりました。
 .
+Language=Chinese
+没有更多可用的本地用户标识符（LUID）。
+.
+Language=Taiwanese
+沒有其他可用的本機使用者識別碼（LUID）。
+.
 
 MessageId=1335
 Severity=Success
@@ -13605,6 +17669,12 @@ The subauthority part of a security ID is invalid for this particular use.
 .
 Language=Japanese
 セキュリティ ID のサブ権限部分は、この特定の用途では無効です。
+.
+Language=Chinese
+安全 ID 的子颁发机构部分对于此特定用途无效。
+.
+Language=Taiwanese
+安全性識別碼的子授權單位部分對這個特定用途無效。
 .
 
 MessageId=1336
@@ -13626,6 +17696,12 @@ The access control list (ACL) structure is invalid.
 Language=Japanese
 アクセス制御リスト (ACL)  構造が無効です。
 .
+Language=Chinese
+访问控制列表（ACL）结构无效。
+.
+Language=Taiwanese
+存取控制清單（ACL）結構無效。
+.
 
 MessageId=1337
 Severity=Success
@@ -13645,6 +17721,12 @@ The security ID structure is invalid.
 .
 Language=Japanese
 セキュリティ ID 構造体が無効です。
+.
+Language=Chinese
+安全 ID 结构无效。
+.
+Language=Taiwanese
+安全性識別碼結構無效。
 .
 
 MessageId=1338
@@ -13666,6 +17748,12 @@ The security descriptor structure is invalid.
 Language=Japanese
 セキュリティ記述子構造が無効です。
 .
+Language=Chinese
+安全描述符结构无效。
+.
+Language=Taiwanese
+安全性描述元結構無效。
+.
 
 MessageId=1340
 Severity=Success
@@ -13685,6 +17773,12 @@ The inherited access control list (ACL) or access control entry (ACE) could not 
 .
 Language=Japanese
 継承されたアクセス制御リスト (ACL)  またはアクセス制御エントリ (ACE)  を構築できませんでした。
+.
+Language=Chinese
+无法生成继承的访问控制列表（ACL）或访问控制项（ACE）。
+.
+Language=Taiwanese
+無法建置繼承的存取控制清單（ACL）或存取控制項目（ACE）。
 .
 
 MessageId=1341
@@ -13706,6 +17800,12 @@ The server is currently disabled.
 Language=Japanese
 サーバーは現在無効です。
 .
+Language=Chinese
+当前已禁用该服务器。
+.
+Language=Taiwanese
+目前伺服器已停用。
+.
 
 MessageId=1342
 Severity=Success
@@ -13725,6 +17825,12 @@ The server is currently enabled.
 .
 Language=Japanese
 サーバーは現在有効です。
+.
+Language=Chinese
+当前已启用该服务器。
+.
+Language=Taiwanese
+目前伺服器已啟用。
 .
 
 MessageId=1343
@@ -13746,6 +17852,12 @@ The value provided was an invalid value for an identifier authority.
 Language=Japanese
 指定された値は、識別子の権限に対して無効な値です。
 .
+Language=Chinese
+所提供的值对于标识符颁发机构是无效值。
+.
+Language=Taiwanese
+對識別碼授權單位而言，提供的值無效。
+.
 
 MessageId=1344
 Severity=Success
@@ -13765,6 +17877,12 @@ No more memory is available for security information updates.
 .
 Language=Japanese
 セキュリティ情報の更新に使用できるメモリがありません。
+.
+Language=Chinese
+没有更多可用于安全信息更新的内存。
+.
+Language=Taiwanese
+沒有足夠的記憶體可供更新安全性資訊。
 .
 
 MessageId=1345
@@ -13786,6 +17904,12 @@ The specified attributes are invalid, or incompatible with the attributes for th
 Language=Japanese
 指定された属性が無効、またはグループ全体の属性と互換性がありません。
 .
+Language=Chinese
+指定的属性无效，或者与整个组的属性不兼容。
+.
+Language=Taiwanese
+指定的屬性無效，或是與群組整體的屬性不相容。
+.
 
 MessageId=1346
 Severity=Success
@@ -13805,6 +17929,12 @@ Either a required impersonation level was not provided, or the provided imperson
 .
 Language=Japanese
 必要な偽装レベルが指定されていないか、指定された偽装レベルが無効です。
+.
+Language=Chinese
+未提供所需的模拟级别，或提供的模拟级别无效。
+.
+Language=Taiwanese
+未提供必要的模擬層級，或提供的模擬層級無效。
 .
 
 MessageId=1347
@@ -13826,6 +17956,12 @@ Cannot open an anonymous level security token.
 Language=Japanese
 匿名レベルのセキュリティ トークンを開けません。
 .
+Language=Chinese
+无法打开匿名级别的安全令牌。
+.
+Language=Taiwanese
+無法開啟匿名層級的安全性權杖。
+.
 
 MessageId=1348
 Severity=Success
@@ -13845,6 +17981,12 @@ The validation information class requested was invalid.
 .
 Language=Japanese
 要求された検証情報クラスが無効です。
+.
+Language=Chinese
+请求的验证信息类无效。
+.
+Language=Taiwanese
+要求的驗證資訊類別無效。
 .
 
 MessageId=1349
@@ -13866,6 +18008,12 @@ The type of the token is inappropriate for its attempted use.
 Language=Japanese
 トークンの型が使用目的に対して不適切です。
 .
+Language=Chinese
+令牌类型不适合其试图执行的用途。
+.
+Language=Taiwanese
+權杖的類型不適用於其嘗試的用途。
+.
 
 MessageId=1350
 Severity=Success
@@ -13885,6 +18033,12 @@ Unable to perform a security operation on an object that has no associated secur
 .
 Language=Japanese
 セキュリティに関連付けられていないオブジェクトに対してセキュリティ操作を実行できません。
+.
+Language=Chinese
+无法在没有关联安全性的对象上执行安全操作。
+.
+Language=Taiwanese
+無法在沒有關聯安全性的物件上執行安全性作業。
 .
 
 MessageId=1351
@@ -13906,6 +18060,12 @@ Configuration information could not be read from the domain controller, either b
 Language=Japanese
 マシンが使用できないか、アクセスが拒否されたため、ドメイン コントローラから構成情報を読み取れませんでした。
 .
+Language=Chinese
+无法从域控制器读取配置信息，可能是由于计算机不可用，或是访问被拒绝。
+.
+Language=Taiwanese
+無法從網域控制站讀取設定資訊，可能是因為電腦無法使用或存取被拒。
+.
 
 MessageId=1352
 Severity=Success
@@ -13925,6 +18085,12 @@ The security account manager (SAM) or local security authority (LSA) server was 
 .
 Language=Japanese
 セキュリティ アカウント マネージャ (SAM)  またはローカル セキュリティ権限 (LSA)  サーバーが、セキュリティ操作を実行するのに不適切な状態でした。
+.
+Language=Chinese
+安全帐户管理器 (SAM) 或本地安全机构 (LSA) 服务器处于错误状态，无法执行安全操作。
+.
+Language=Taiwanese
+安全性帳戶管理員 (SAM) 或本機安全性授權 (LSA) 伺服器處於錯誤的狀態，無法執行安全性作業。
 .
 
 MessageId=1353
@@ -13946,6 +18112,12 @@ The domain was in the wrong state to perform the security operation.
 Language=Japanese
 ドメインがセキュリティ操作を実行するために間違った状態にありました。
 .
+Language=Chinese
+域处于错误状态，无法执行安全操作。
+.
+Language=Taiwanese
+網域處於錯誤的狀態，無法執行安全性作業。
+.
 
 MessageId=1354
 Severity=Success
@@ -13965,6 +18137,12 @@ This operation is only allowed for the Primary Domain Controller of the domain.
 .
 Language=Japanese
 この操作はドメインのプライマリドメイン コントローラーにのみ許可されています。
+.
+Language=Chinese
+此操作仅允许域的主域控制器执行。
+.
+Language=Taiwanese
+只允許網域的主網域控制站執行這項作業。
 .
 
 MessageId=1355
@@ -13986,6 +18164,12 @@ The specified domain either does not exist or could not be contacted.
 Language=Japanese
 指定されたドメインが存在しないか、連絡できませんでした。
 .
+Language=Chinese
+指定的域不存在或无法联系。
+.
+Language=Taiwanese
+指定的網域不存在或無法連線。
+.
 
 MessageId=1356
 Severity=Success
@@ -14005,6 +18189,12 @@ The specified domain already exists.
 .
 Language=Japanese
 指定されたドメインはすでに存在します。
+.
+Language=Chinese
+指定的域已存在。
+.
+Language=Taiwanese
+指定的網域已經存在。
 .
 
 MessageId=1357
@@ -14026,6 +18216,12 @@ An attempt was made to exceed the limit on the number of domains per server.
 Language=Japanese
 サーバーあたりのドメイン数の制限を超えようとしました。
 .
+Language=Chinese
+试图超过每台服务器的域数量限制。
+.
+Language=Taiwanese
+嘗試超過每部伺服器的網域數量上限。
+.
 
 MessageId=1358
 Severity=Success
@@ -14045,6 +18241,12 @@ Unable to complete the requested operation because of either a catastrophic medi
 .
 Language=Japanese
 メディアの致命的な障害またはディスク上のデータ構造の破損のため、要求された操作を完了できません。
+.
+Language=Chinese
+由于严重的媒体故障或磁盘上的数据结构损坏，无法完成请求的操作。
+.
+Language=Taiwanese
+由於嚴重的媒體失敗或磁碟上的資料結構損毀，因此無法完成要求的作業。
 .
 
 MessageId=1359
@@ -14066,6 +18268,12 @@ An internal error occurred.
 Language=Japanese
 内部エラーが発生しました。
 .
+Language=Chinese
+发生内部错误。
+.
+Language=Taiwanese
+發生內部錯誤。
+.
 
 MessageId=1360
 Severity=Success
@@ -14085,6 +18293,12 @@ Generic access types were contained in an access mask which should already be ma
 .
 Language=Japanese
 汎用アクセス タイプが、汎用タイプ以外のタイプにマップされているはずのアクセス マスクに含まれていました。
+.
+Language=Chinese
+访问掩码中包含了应已映射到非通用类型的通用访问类型。
+.
+Language=Taiwanese
+存取遮罩中包含應該已對應至非泛型類型的泛型存取類型。
 .
 
 MessageId=1361
@@ -14106,6 +18320,12 @@ A security descriptor is not in the right format (absolute or self-relative).
 Language=Japanese
 セキュリティ記述子の形式が正しくありません (絶対形式または自己相対形式) 。
 .
+Language=Chinese
+安全描述符的格式不正确（绝对或自相对）。
+.
+Language=Taiwanese
+安全性描述元的格式不正確（絕對或自我相對）。
+.
 
 MessageId=1362
 Severity=Success
@@ -14125,6 +18345,12 @@ The requested action is restricted for use by logon processes only. The calling 
 .
 Language=Japanese
 要求されたアクションはログオンプロセスによってのみ使用できるように制限されています。呼び出し元のプロセスはログオンプロセスとして登録されていません。
+.
+Language=Chinese
+请求的操作仅限登录进程使用。调用进程尚未注册为登录进程。
+.
+Language=Taiwanese
+要求的動作僅供登入處理程序使用。呼叫端處理程序尚未註冊為登入處理程序。
 .
 
 MessageId=1363
@@ -14146,6 +18372,12 @@ Cannot start a new logon session with an ID that is already in use.
 Language=Japanese
 すでに使用されているIDで新しいログオンセッションを開始できません。
 .
+Language=Chinese
+无法使用已在使用的 ID 启动新的登录会话。
+.
+Language=Taiwanese
+無法使用已在使用的識別碼啟動新的登入工作階段。
+.
 
 MessageId=1364
 Severity=Success
@@ -14165,6 +18397,12 @@ A specified authentication package is unknown.
 .
 Language=Japanese
 指定された認証パッケージが不明です。
+.
+Language=Chinese
+指定的身份验证包未知。
+.
+Language=Taiwanese
+指定的驗證封裝為未知。
 .
 
 MessageId=1365
@@ -14186,6 +18424,12 @@ The logon session is not in a state that is consistent with the requested operat
 Language=Japanese
 ログオン セッションの状態が要求された操作と一致しません。
 .
+Language=Chinese
+登录会话的状态与请求的操作不一致。
+.
+Language=Taiwanese
+登入工作階段的狀態與要求的作業不一致。
+.
 
 MessageId=1366
 Severity=Success
@@ -14205,6 +18449,12 @@ The logon session ID is already in use.
 .
 Language=Japanese
 ログオンセッションIDがすでに使用されています。
+.
+Language=Chinese
+登录会话 ID 已在使用中。
+.
+Language=Taiwanese
+登入工作階段識別碼已在使用中。
 .
 
 MessageId=1367
@@ -14226,6 +18476,12 @@ A logon request contained an invalid logon type value.
 Language=Japanese
 ログオン要求に無効なログオン タイプ値が含まれていました。
 .
+Language=Chinese
+登录请求包含无效的登录类型值。
+.
+Language=Taiwanese
+登入要求包含無效的登入類型值。
+.
 
 MessageId=1368
 Severity=Success
@@ -14245,6 +18501,12 @@ Unable to impersonate using a named pipe until data has been read from that pipe
 .
 Language=Japanese
 名前付きパイプからデータが読み込まれるまで、名前付きパイプを使用したなりすましができません。
+.
+Language=Chinese
+在从命名管道读取数据之前，无法使用该管道进行模拟。
+.
+Language=Taiwanese
+在從具名管道讀取資料之前，無法使用該管道進行模擬。
 .
 
 MessageId=1369
@@ -14266,6 +18528,12 @@ The transaction state of a registry subtree is incompatible with the requested o
 Language=Japanese
 レジストリ サブツリーのトランザクション状態が要求された操作と互換性がありません。
 .
+Language=Chinese
+注册表子树的事务状态与请求的操作不兼容。
+.
+Language=Taiwanese
+登錄子樹的交易狀態與要求的作業不相容。
+.
 
 MessageId=1370
 Severity=Success
@@ -14285,6 +18553,12 @@ An internal security database corruption has been encountered.
 .
 Language=Japanese
 内部セキュリティ データベースの破損が発生しました。
+.
+Language=Chinese
+遇到内部安全数据库损坏。
+.
+Language=Taiwanese
+發現內部安全性資料庫損毀。
 .
 
 MessageId=1371
@@ -14306,6 +18580,12 @@ Cannot perform this operation on built-in accounts.
 Language=Japanese
 組み込みアカウントでこの操作を実行できません。
 .
+Language=Chinese
+无法对内置帐户执行此操作。
+.
+Language=Taiwanese
+無法對內建帳戶執行此作業。
+.
 
 MessageId=1372
 Severity=Success
@@ -14325,6 +18605,12 @@ Cannot perform this operation on this built-in special group.
 .
 Language=Japanese
 この組み込みの特別グループに対してこの操作は実行できません。
+.
+Language=Chinese
+无法对此内置特殊组执行此操作。
+.
+Language=Taiwanese
+無法對此內建特殊群組執行此作業。
 .
 
 MessageId=1373
@@ -14346,6 +18632,12 @@ Cannot perform this operation on this built-in special user.
 Language=Japanese
 この組み込みの特別ユーザーに対してこの操作は実行できません。
 .
+Language=Chinese
+无法对此内置特殊用户执行此操作。
+.
+Language=Taiwanese
+無法對此內建特殊使用者執行此作業。
+.
 
 MessageId=1374
 Severity=Success
@@ -14365,6 +18657,12 @@ The user cannot be removed from a group because the group is currently the user'
 .
 Language=Japanese
 グループが現在ユーザのプライマリ グループであるため、ユーザをグループから削除できません。
+.
+Language=Chinese
+无法从组中删除该用户，因为该组当前是该用户的主组。
+.
+Language=Taiwanese
+無法從群組中移除使用者，因為該群組目前是使用者的主要群組。
 .
 
 MessageId=1375
@@ -14386,6 +18684,12 @@ The token is already in use as a primary token.
 Language=Japanese
 トークンはすでにプライマリ トークンとして使用されています。
 .
+Language=Chinese
+令牌已被用作主令牌。
+.
+Language=Taiwanese
+權杖已作為主要權杖使用中。
+.
 
 MessageId=1376
 Severity=Success
@@ -14405,6 +18709,12 @@ The specified local group does not exist.
 .
 Language=Japanese
 指定されたローカル グループが存在しません。
+.
+Language=Chinese
+指定的本地组不存在。
+.
+Language=Taiwanese
+指定的本機群組不存在。
 .
 
 MessageId=1377
@@ -14426,6 +18736,12 @@ The specified account name is not a member of the local group.
 Language=Japanese
 指定されたアカウント名はグループのメンバーではありません。
 .
+Language=Chinese
+指定的帐户名不是本地组的成员。
+.
+Language=Taiwanese
+指定的帳戶名稱不是本機群組的成員。
+.
 
 MessageId=1378
 Severity=Success
@@ -14445,6 +18761,12 @@ The specified account name is already a member of the local group.
 .
 Language=Japanese
 指定されたアカウント名はすでにグループのメンバーです。
+.
+Language=Chinese
+指定的帐户名已是本地组的成员。
+.
+Language=Taiwanese
+指定的帳戶名稱已經是本機群組的成員。
 .
 
 MessageId=1379
@@ -14466,6 +18788,12 @@ The specified local group already exists.
 Language=Japanese
 指定されたローカル グループは既に存在します。
 .
+Language=Chinese
+指定的本地组已存在。
+.
+Language=Taiwanese
+指定的本機群組已經存在。
+.
 
 MessageId=1380
 Severity=Success
@@ -14485,6 +18813,12 @@ Logon failure: the user has not been granted the requested logon type at this co
 .
 Language=Japanese
 ログオン失敗: ユーザーはこのコンピューターで要求されたログオン タイプを許可されていません。
+.
+Language=Chinese
+登录失败：未授予用户在此计算机上请求登录类型的权限。
+.
+Language=Taiwanese
+登入失敗：尚未授與使用者在此電腦上要求登入類型的權限。
 .
 
 MessageId=1381
@@ -14506,6 +18840,12 @@ The maximum number of secrets that may be stored in a single system has been exc
 Language=Japanese
 1つのシステムに保存できる秘密の最大数を超えました。
 .
+Language=Chinese
+已超过单个系统中可存储的最大机密数。
+.
+Language=Taiwanese
+已超過單一系統中可儲存的機密數量上限。
+.
 
 MessageId=1382
 Severity=Success
@@ -14525,6 +18865,12 @@ The length of a secret exceeds the maximum length allowed.
 .
 Language=Japanese
 秘密の長さが許容される最大長を超えました。
+.
+Language=Chinese
+机密的长度超过了允许的最大长度。
+.
+Language=Taiwanese
+機密的長度超過允許的最大長度。
 .
 
 MessageId=1383
@@ -14546,6 +18892,12 @@ The local security authority database contains an internal inconsistency.
 Language=Japanese
 ローカルのセキュリティ権限データベースに内部不整合があります。
 .
+Language=Chinese
+本地安全机构数据库包含内部不一致。
+.
+Language=Taiwanese
+本機安全性授權資料庫包含內部不一致。
+.
 
 MessageId=1384
 Severity=Success
@@ -14565,6 +18917,12 @@ During a logon attempt, the user's security context accumulated too many securit
 .
 Language=Japanese
 ログオン試行中、ユーザーのセキュリティ コンテキストにセキュリティIDが蓄積されすぎました。
+.
+Language=Chinese
+在尝试登录时，用户的安全上下文累积了太多的安全 ID。
+.
+Language=Taiwanese
+在嘗試登入期間，使用者的安全性內容累積了太多安全性識別碼。
 .
 
 MessageId=1385
@@ -14586,6 +18944,12 @@ Logon failure: the user has not been granted the requested logon type at this co
 Language=Japanese
 ログオン失敗: ユーザーはこのコンピュータで要求されたログオン タイプを許可されていません。
 .
+Language=Chinese
+登录失败：未授予用户在此计算机上的请求登录类型。
+.
+Language=Taiwanese
+登入失敗：使用者在此電腦上未獲授與所要求的登入類型。
+.
 
 MessageId=1386
 Severity=Success
@@ -14605,6 +18969,12 @@ A cross-encrypted password is necessary to change a user password.
 .
 Language=Japanese
 ユーザーパスワードを変更するには、暗号化されたパスワードが必要です。
+.
+Language=Chinese
+需要交叉加密的密码才能更改用户密码。
+.
+Language=Taiwanese
+必須使用交叉加密的密碼才能變更使用者密碼。
 .
 
 MessageId=1387
@@ -14626,6 +18996,12 @@ A new member could not be added to or removed from the local group because the m
 Language=Japanese
 メンバが存在しないため、メンバをローカル グループに追加またはローカル グループから削除できませんでした。
 .
+Language=Chinese
+无法将新成员添加到本地组或从本地组中删除，因为该成员不存在。
+.
+Language=Taiwanese
+無法將新成員新增到本機群組或從本機群組移除，因為該成員不存在。
+.
 
 MessageId=1388
 Severity=Success
@@ -14645,6 +19021,12 @@ A new member could not be added to a local group because the member has the wron
 .
 Language=Japanese
 メンバのアカウント タイプが正しくないため、新しいメンバをローカル グループに追加できませんでした。
+.
+Language=Chinese
+无法将新成员添加到本地组，因为该成员的帐户类型错误。
+.
+Language=Taiwanese
+無法將新成員新增到本機群組，因為該成員的帳戶類型錯誤。
 .
 
 MessageId=1389
@@ -14666,6 +19048,12 @@ Too many security IDs have been specified.
 Language=Japanese
 セキュリティIDが多すぎます。
 .
+Language=Chinese
+指定的安全 ID 太多。
+.
+Language=Taiwanese
+指定的安全性識別碼太多。
+.
 
 MessageId=1390
 Severity=Success
@@ -14685,6 +19073,12 @@ A cross-encrypted password is necessary to change this user password.
 .
 Language=Japanese
 このユーザーパスワードを変更するには、暗号化されたパスワードが必要です。
+.
+Language=Chinese
+要更改此用户密码，必须使用交叉加密密码。
+.
+Language=Taiwanese
+必須使用交叉加密的密碼才能變更此使用者密碼。
 .
 
 MessageId=1391
@@ -14706,6 +19100,12 @@ Indicates an ACL contains no inheritable components.
 Language=Japanese
 ACLに継承可能なコンポーネントがないことを示します。
 .
+Language=Chinese
+指示 ACL 不包含任何可继承的组件。
+.
+Language=Taiwanese
+表示 ACL 不包含可繼承的元件。
+.
 
 MessageId=1392
 Severity=Success
@@ -14725,6 +19125,12 @@ The file or directory is corrupted and unreadable.
 .
 Language=Japanese
 ファイルまたはディレクトリが壊れて読み取り不可能です。
+.
+Language=Chinese
+文件或目录损坏且无法读取。
+.
+Language=Taiwanese
+檔案或目錄損毀且無法讀取。
 .
 
 MessageId=1393
@@ -14746,6 +19152,12 @@ The disk structure is corrupted and unreadable.
 Language=Japanese
 ディスク構造が壊れて読み取りできません。
 .
+Language=Chinese
+磁盘结构损坏且无法读取。
+.
+Language=Taiwanese
+磁碟結構損毀且無法讀取。
+.
 
 MessageId=1394
 Severity=Success
@@ -14765,6 +19177,12 @@ There is no user session key for the specified logon session.
 .
 Language=Japanese
 指定されたログオン セッションのユーザー セッション キーがありません。
+.
+Language=Chinese
+指定的登录会话没有用户会话密钥。
+.
+Language=Taiwanese
+指定的登入工作階段沒有使用者工作階段金鑰。
 .
 
 MessageId=1395
@@ -14786,6 +19204,12 @@ The service being accessed is licensed for a particular number of connections. N
 Language=Japanese
 アクセスされているサービスは、特定の接続数に対してライセンスされています。サービスが受け入れることができる接続数がすでにあるため、現時点ではこれ以上の接続を行うことはできません。
 .
+Language=Chinese
+正在访问的服务已获许可支持特定数量的连接。由于连接数已达到该服务可接受的上限，此时无法再建立到该服务的连接。
+.
+Language=Taiwanese
+正在存取的服務獲授權允許特定數目的連線。此時無法再連線到此服務，因為連線數目已達此服務可接受的上限。
+.
 
 MessageId=1396
 Severity=Success
@@ -14805,6 +19229,12 @@ Logon Failure: The target account name is incorrect.
 .
 Language=Japanese
 ログオン失敗: アクセス先のアカウント名が正しくありません。
+.
+Language=Chinese
+登录失败：目标帐户名称不正确。
+.
+Language=Taiwanese
+登入失敗：目標帳戶名稱不正確。
 .
 
 MessageId=1397
@@ -14826,6 +19256,12 @@ Mutual Authentication failed. The server's password is out of date at the domain
 Language=Japanese
 相互認証に失敗しました。ドメイン コントローラーでサーバーのパスワードが無効です。
 .
+Language=Chinese
+相互身份验证失败。域控制器上该服务器的密码已过期。
+.
+Language=Taiwanese
+相互驗證失敗。網域控制站上的伺服器密碼已過期。
+.
 
 MessageId=1398
 Severity=Success
@@ -14845,6 +19281,12 @@ There is a time and/or date difference between the client and server.
 .
 Language=Japanese
 クライアントとサーバーの間で時差があります。
+.
+Language=Chinese
+客户端与服务器之间存在时间和/或日期差异。
+.
+Language=Taiwanese
+用戶端與伺服器之間存在時間及/或日期差異。
 .
 
 MessageId=1399
@@ -14866,6 +19308,12 @@ This operation cannot be performed on the current domain.
 Language=Japanese
 この操作は現在のドメインでは実行できません。
 .
+Language=Chinese
+无法在当前域上执行此操作。
+.
+Language=Taiwanese
+無法在目前的網域上執行此操作。
+.
 
 MessageId=1400
 Severity=Success
@@ -14885,6 +19333,12 @@ Invalid window handle.
 .
 Language=Japanese
 無効なウィンドウハンドルです。
+.
+Language=Chinese
+无效的窗口句柄。
+.
+Language=Taiwanese
+無效的視窗控制代碼。
 .
 
 MessageId=1401
@@ -14906,6 +19360,12 @@ Invalid menu handle.
 Language=Japanese
 無効なメニューハンドルです。
 .
+Language=Chinese
+无效的菜单句柄。
+.
+Language=Taiwanese
+無效的功能表控制代碼。
+.
 
 MessageId=1402
 Severity=Success
@@ -14925,6 +19385,12 @@ Invalid cursor handle.
 .
 Language=Japanese
 無効なカーソルハンドルです。
+.
+Language=Chinese
+无效的光标句柄。
+.
+Language=Taiwanese
+無效的游標控制代碼。
 .
 
 MessageId=1403
@@ -14946,6 +19412,12 @@ Invalid accelerator table handle.
 Language=Japanese
 無効なアクセラレータテーブルハンドルです。
 .
+Language=Chinese
+无效的加速键表句柄。
+.
+Language=Taiwanese
+無效的快速鍵對應表控制代碼。
+.
 
 MessageId=1404
 Severity=Success
@@ -14965,6 +19437,12 @@ Invalid hook handle.
 .
 Language=Japanese
 無効なフックハンドルです。
+.
+Language=Chinese
+无效的挂钩句柄。
+.
+Language=Taiwanese
+無效的攔截控制代碼。
 .
 
 MessageId=1405
@@ -14986,6 +19464,12 @@ Invalid handle to a multiple-window position structure.
 Language=Japanese
 複数ウィンドウ位置構造体のハンドルが無効です。
 .
+Language=Chinese
+多窗口位置结构的句柄无效。
+.
+Language=Taiwanese
+多重視窗位置結構的控制代碼無效。
+.
 
 MessageId=1406
 Severity=Success
@@ -15005,6 +19489,12 @@ Cannot create a top-level child window.
 .
 Language=Japanese
 トップレベルの子ウィンドウを作成できません。
+.
+Language=Chinese
+无法创建顶级子窗口。
+.
+Language=Taiwanese
+無法建立最上層子視窗。
 .
 
 MessageId=1407
@@ -15026,6 +19516,12 @@ Cannot find window class.
 Language=Japanese
 ウィンドウ クラスが見つかりません。
 .
+Language=Chinese
+找不到窗口类。
+.
+Language=Taiwanese
+找不到視窗類別。
+.
 
 MessageId=1408
 Severity=Success
@@ -15045,6 +19541,12 @@ Invalid window; it belongs to other thread.
 .
 Language=Japanese
 無効なウィンドウです。
+.
+Language=Chinese
+无效的窗口；它属于其他线程。
+.
+Language=Taiwanese
+無效的視窗；它屬於其他執行緒。
 .
 
 MessageId=1409
@@ -15066,6 +19568,12 @@ Hot key is already registered.
 Language=Japanese
 ホットキーは既に登録されています。
 .
+Language=Chinese
+热键已注册。
+.
+Language=Taiwanese
+快速鍵已註冊。
+.
 
 MessageId=1410
 Severity=Success
@@ -15085,6 +19593,12 @@ Class already exists.
 .
 Language=Japanese
 クラスはすでに存在します。
+.
+Language=Chinese
+类已存在。
+.
+Language=Taiwanese
+類別已存在。
 .
 
 MessageId=1411
@@ -15106,6 +19620,12 @@ Class does not exist.
 Language=Japanese
 クラスが存在しません。
 .
+Language=Chinese
+类不存在。
+.
+Language=Taiwanese
+類別不存在。
+.
 
 MessageId=1412
 Severity=Success
@@ -15125,6 +19645,12 @@ Class still has open windows.
 .
 Language=Japanese
 クラスはまだウィンドウを開いています。
+.
+Language=Chinese
+类仍有打开的窗口。
+.
+Language=Taiwanese
+類別仍有開啟的視窗。
 .
 
 MessageId=1413
@@ -15146,6 +19672,12 @@ Invalid index.
 Language=Japanese
 無効なインデックスです。
 .
+Language=Chinese
+无效索引。
+.
+Language=Taiwanese
+無效的索引。
+.
 
 MessageId=1414
 Severity=Success
@@ -15165,6 +19697,12 @@ Invalid icon handle.
 .
 Language=Japanese
 無効なアイコンハンドルです。
+.
+Language=Chinese
+无效的图标句柄。
+.
+Language=Taiwanese
+無效的圖示控制代碼。
 .
 
 MessageId=1415
@@ -15186,6 +19724,12 @@ Using private DIALOG window words.
 Language=Japanese
 プライベート DIALOG ウィンドウの単語を使用しています。
 .
+Language=Chinese
+正在使用专用 DIALOG 窗口字。
+.
+Language=Taiwanese
+正在使用私用 DIALOG 視窗字組。
+.
 
 MessageId=1416
 Severity=Success
@@ -15205,6 +19749,12 @@ The list box identifier was not found.
 .
 Language=Japanese
 リスト ボックスの識別子が見つかりませんでした。
+.
+Language=Chinese
+找不到列表框标识符。
+.
+Language=Taiwanese
+找不到清單方塊識別碼。
 .
 
 MessageId=1417
@@ -15226,6 +19776,12 @@ No wildcards were found.
 Language=Japanese
 ワイルド カードが見つかりませんでした。
 .
+Language=Chinese
+找不到通配符。
+.
+Language=Taiwanese
+找不到萬用字元。
+.
 
 MessageId=1418
 Severity=Success
@@ -15245,6 +19801,12 @@ Thread does not have a clipboard open.
 .
 Language=Japanese
 スレッドがクリップボードを開いていません。
+.
+Language=Chinese
+线程没有打开剪贴板。
+.
+Language=Taiwanese
+執行緒未開啟剪貼簿。
 .
 
 MessageId=1419
@@ -15266,6 +19828,12 @@ Hot key is not registered.
 Language=Japanese
 ホットキーが登録されていません。
 .
+Language=Chinese
+热键未注册。
+.
+Language=Taiwanese
+未註冊快速鍵。
+.
 
 MessageId=1420
 Severity=Success
@@ -15285,6 +19853,12 @@ The window is not a valid dialog window.
 .
 Language=Japanese
 ウィンドウは有効なダイアログウィンドウではありません。
+.
+Language=Chinese
+该窗口不是有效的对话框窗口。
+.
+Language=Taiwanese
+該視窗不是有效的對話方塊視窗。
 .
 
 MessageId=1421
@@ -15306,6 +19880,12 @@ Control ID not found.
 Language=Japanese
 コントロールIDが見つかりません。
 .
+Language=Chinese
+找不到控件 ID。
+.
+Language=Taiwanese
+找不到控制項識別碼。
+.
 
 MessageId=1422
 Severity=Success
@@ -15325,6 +19905,12 @@ Invalid message for a combo box because it does not have an edit control.
 .
 Language=Japanese
 コンボボックスに編集コントロールがないので無効なメッセージです。
+.
+Language=Chinese
+发送给组合框的消息无效，因为它没有编辑控件。
+.
+Language=Taiwanese
+下拉式方塊的訊息無效，因為它沒有編輯控制項。
 .
 
 MessageId=1423
@@ -15346,6 +19932,12 @@ The window is not a combo box.
 Language=Japanese
 ウィンドウはコンボボックスではありません。
 .
+Language=Chinese
+该窗口不是组合框。
+.
+Language=Taiwanese
+該視窗不是下拉式方塊。
+.
 
 MessageId=1424
 Severity=Success
@@ -15365,6 +19957,12 @@ Height must be less than 256.
 .
 Language=Japanese
 高さが256未満である必要があります。
+.
+Language=Chinese
+高度必须小于 256。
+.
+Language=Taiwanese
+高度必須小於 256。
 .
 
 MessageId=1425
@@ -15386,6 +19984,12 @@ Invalid device context (DC) handle.
 Language=Japanese
 無効なデバイスコンテキスト (DC) ハンドル
 .
+Language=Chinese
+无效的设备上下文 (DC) 句柄。
+.
+Language=Taiwanese
+無效的裝置內容 (DC) 控制代碼。
+.
 
 MessageId=1426
 Severity=Success
@@ -15405,6 +20009,12 @@ Invalid hook procedure type.
 .
 Language=Japanese
 無効なフック プロシージャ タイプです。
+.
+Language=Chinese
+无效的挂钩过程类型。
+.
+Language=Taiwanese
+無效的攔截程序類型。
 .
 
 MessageId=1427
@@ -15426,6 +20036,12 @@ Invalid hook procedure.
 Language=Japanese
 無効なフック プロシージャです。
 .
+Language=Chinese
+无效的挂钩过程。
+.
+Language=Taiwanese
+無效的攔截程序。
+.
 
 MessageId=1428
 Severity=Success
@@ -15445,6 +20061,12 @@ Cannot set nonlocal hook without a module handle.
 .
 Language=Japanese
 モジュールハンドルを持たない非ローカルフックを設定できません。
+.
+Language=Chinese
+没有模块句柄时无法设置非本地挂钩。
+.
+Language=Taiwanese
+沒有模組控制代碼就無法設定非本機攔截。
 .
 
 MessageId=1429
@@ -15466,6 +20088,12 @@ This hook procedure can only be set globally.
 Language=Japanese
 このフック プロシージャはグローバルにしか設定できません。
 .
+Language=Chinese
+该挂钩过程只能全局设置。
+.
+Language=Taiwanese
+此勾點程序只能全域設定。
+.
 
 MessageId=1430
 Severity=Success
@@ -15485,6 +20113,12 @@ The journal hook procedure is already installed.
 .
 Language=Japanese
 ジャーナル フック プロシージャは既にインストールされています。
+.
+Language=Chinese
+日志挂钩过程已安装。
+.
+Language=Taiwanese
+已安裝日誌勾點程序。
 .
 
 MessageId=1431
@@ -15506,6 +20140,12 @@ The hook procedure is not installed.
 Language=Japanese
 フック プロシージャがインストールされていません。
 .
+Language=Chinese
+挂钩过程未安装。
+.
+Language=Taiwanese
+未安裝勾點程序。
+.
 
 MessageId=1432
 Severity=Success
@@ -15525,6 +20165,12 @@ Invalid message for single-selection list box.
 .
 Language=Japanese
 単一選択リスト ボックスのメッセージが無効です。
+.
+Language=Chinese
+单选列表框的消息无效。
+.
+Language=Taiwanese
+單一選取清單方塊的訊息無效。
 .
 
 MessageId=1433
@@ -15546,6 +20192,12 @@ LB_SETCOUNT sent to non-lazy list box.
 Language=Japanese
 非レイジーリストボックスに LB_SETCOUNT を送信しました。
 .
+Language=Chinese
+LB_SETCOUNT 已发送到非延迟列表框。
+.
+Language=Taiwanese
+LB_SETCOUNT 已傳送至非延遲清單方塊。
+.
 
 MessageId=1434
 Severity=Success
@@ -15565,6 +20217,12 @@ This list box does not support tab stops.
 .
 Language=Japanese
 このリストボックスはタブストップをサポートしていません。
+.
+Language=Chinese
+此列表框不支持制表位。
+.
+Language=Taiwanese
+此清單方塊不支援定位停駐點。
 .
 
 MessageId=1435
@@ -15586,6 +20244,12 @@ Cannot destroy object created by another thread.
 Language=Japanese
 他のスレッドによって作成されたオブジェクトを破棄できません。
 .
+Language=Chinese
+无法销毁另一个线程创建的对象。
+.
+Language=Taiwanese
+無法終結由其他執行緒建立的物件。
+.
 
 MessageId=1436
 Severity=Success
@@ -15605,6 +20269,12 @@ Child windows cannot have menus.
 .
 Language=Japanese
 子ウィンドウはメニューを持つことができません。
+.
+Language=Chinese
+子窗口不能有菜单。
+.
+Language=Taiwanese
+子視窗不能有功能表。
 .
 
 MessageId=1437
@@ -15626,6 +20296,12 @@ The window does not have a system menu.
 Language=Japanese
 ウィンドウにシステム メニューがありません。
 .
+Language=Chinese
+该窗口没有系统菜单。
+.
+Language=Taiwanese
+這個視窗沒有系統功能表。
+.
 
 MessageId=1438
 Severity=Success
@@ -15645,6 +20321,12 @@ Invalid message box style.
 .
 Language=Japanese
 メッセージ ボックスのスタイルが無効です。
+.
+Language=Chinese
+无效的消息框样式。
+.
+Language=Taiwanese
+無效的訊息方塊樣式。
 .
 
 MessageId=1439
@@ -15666,6 +20348,12 @@ Invalid system-wide (SPI_*) parameter.
 Language=Japanese
 無効なシステム全体 (SPI_*) パラメータ
 .
+Language=Chinese
+系统范围 (SPI_*) 参数无效。
+.
+Language=Taiwanese
+無效的系統範圍 (SPI_*) 參數。
+.
 
 MessageId=1440
 Severity=Success
@@ -15685,6 +20373,12 @@ Screen already locked.
 .
 Language=Japanese
 画面が既にロックされています。
+.
+Language=Chinese
+屏幕已被锁定。
+.
+Language=Taiwanese
+螢幕已經鎖定。
 .
 
 MessageId=1441
@@ -15706,6 +20400,12 @@ All handles to windows in a multiple-window position structure must have the sam
 Language=Japanese
 複数ウィンドウの位置構造内のウィンドウへのすべてのハンドルは、同じ親を持つ必要があります。
 .
+Language=Chinese
+多窗口位置结构中的所有窗口句柄必须具有相同的父级。
+.
+Language=Taiwanese
+多視窗位置結構中的所有視窗控制代碼都必須擁有相同的父代。
+.
 
 MessageId=1442
 Severity=Success
@@ -15725,6 +20425,12 @@ The window is not a child window.
 .
 Language=Japanese
 ウィンドウは子ウィンドウではありません。
+.
+Language=Chinese
+该窗口不是子窗口。
+.
+Language=Taiwanese
+這個視窗不是子視窗。
 .
 
 MessageId=1443
@@ -15746,6 +20452,12 @@ Invalid GW_* command.
 Language=Japanese
 無効なGW_*コマンドです。
 .
+Language=Chinese
+无效的 GW_* 命令。
+.
+Language=Taiwanese
+無效的 GW_* 命令。
+.
 
 MessageId=1444
 Severity=Success
@@ -15765,6 +20477,12 @@ Invalid thread identifier.
 .
 Language=Japanese
 無効なスレッド識別子です。
+.
+Language=Chinese
+无效的线程标识符。
+.
+Language=Taiwanese
+無效的執行緒識別碼。
 .
 
 MessageId=1445
@@ -15786,6 +20504,12 @@ Cannot process a message from a window that is not a multiple document interface
 Language=Japanese
 MDI (複数文書インターフェイス)  ウィンドウではないウィンドウからのメッセージを処理できません。
 .
+Language=Chinese
+无法处理来自非多文档界面 (MDI) 窗口的消息。
+.
+Language=Taiwanese
+無法處理來自非多文件介面 (MDI) 視窗的訊息。
+.
 
 MessageId=1446
 Severity=Success
@@ -15805,6 +20529,12 @@ Popup menu already active.
 .
 Language=Japanese
 ポップアップメニューはすでにアクティブです。
+.
+Language=Chinese
+弹出菜单已处于活动状态。
+.
+Language=Taiwanese
+快顯功能表已處於使用中狀態。
 .
 
 MessageId=1447
@@ -15826,6 +20556,12 @@ The window does not have scroll bars.
 Language=Japanese
 ウィンドウにスクロール バーがありません。
 .
+Language=Chinese
+该窗口没有滚动条。
+.
+Language=Taiwanese
+這個視窗沒有捲軸。
+.
 
 MessageId=1448
 Severity=Success
@@ -15845,6 +20581,12 @@ Scroll bar range cannot be greater than MAXLONG.
 .
 Language=Japanese
 スクロールバーの範囲をMAXLONGより大きくできません。
+.
+Language=Chinese
+滚动条范围不能大于 MAXLONG。
+.
+Language=Taiwanese
+捲軸範圍不能大於 MAXLONG。
 .
 
 MessageId=1449
@@ -15866,6 +20608,12 @@ Cannot show or remove the window in the way specified.
 Language=Japanese
 指定された方法でウィンドウを表示または削除できません。
 .
+Language=Chinese
+无法按指定的方式显示或删除窗口。
+.
+Language=Taiwanese
+無法以指定的方式顯示或移除視窗。
+.
 
 MessageId=1450
 Severity=Success
@@ -15885,6 +20633,12 @@ Insufficient system resources exist to complete the requested service.
 .
 Language=Japanese
 要求されたサービスを完了するためのシステム リソースが不足しています。
+.
+Language=Chinese
+系统资源不足，无法完成请求的服务。
+.
+Language=Taiwanese
+系統資源不足，無法完成要求的服務。
 .
 
 MessageId=1451
@@ -15906,6 +20660,12 @@ Insufficient system resources exist to complete the requested service.
 Language=Japanese
 要求されたサービスを完了するにはシステム リソースが不足しています。
 .
+Language=Chinese
+系统资源不足，无法完成请求的服务。
+.
+Language=Taiwanese
+系統資源不足，無法完成要求的服務。
+.
 
 MessageId=1452
 Severity=Success
@@ -15925,6 +20685,12 @@ Insufficient system resources exist to complete the requested service.
 .
 Language=Japanese
 要求されたサービスを完了するにはシステム リソースが不足しています。
+.
+Language=Chinese
+系统资源不足，无法完成请求的服务。
+.
+Language=Taiwanese
+系統資源不足，無法完成要求的服務。
 .
 
 MessageId=1453
@@ -15946,6 +20712,12 @@ Insufficient quota to complete the requested service.
 Language=Japanese
 要求されたサービスを完了するためのクォータが不足しています。
 .
+Language=Chinese
+配额不足，无法完成请求的服务。
+.
+Language=Taiwanese
+配額不足，無法完成要求的服務。
+.
 
 MessageId=1454
 Severity=Success
@@ -15965,6 +20737,12 @@ Insufficient quota to complete the requested service.
 .
 Language=Japanese
 要求されたサービスを完了するためのクォータが不足しています。
+.
+Language=Chinese
+配额不足，无法完成请求的服务。
+.
+Language=Taiwanese
+配額不足，無法完成要求的服務。
 .
 
 MessageId=1455
@@ -15986,6 +20764,12 @@ The paging file is too small for this operation to complete.
 Language=Japanese
 ページング ファイルが小さすぎるため、この操作を完了できません。
 .
+Language=Chinese
+页面文件太小，无法完成操作。
+.
+Language=Taiwanese
+分頁檔太小，無法完成這項操作。
+.
 
 MessageId=1456
 Severity=Success
@@ -16005,6 +20789,12 @@ A menu item was not found.
 .
 Language=Japanese
 メニュー項目が見つかりませんでした。
+.
+Language=Chinese
+找不到菜单项。
+.
+Language=Taiwanese
+找不到功能表項目。
 .
 
 MessageId=1457
@@ -16026,6 +20816,12 @@ Invalid keyboard layout handle.
 Language=Japanese
 無効なキーボードレイアウトハンドルです。
 .
+Language=Chinese
+键盘布局句柄无效。
+.
+Language=Taiwanese
+鍵盤配置控制代碼無效。
+.
 
 MessageId=1458
 Severity=Success
@@ -16045,6 +20841,12 @@ Hook type not allowed.
 .
 Language=Japanese
 フックタイプが許可されていません。
+.
+Language=Chinese
+不允许使用该挂钩类型。
+.
+Language=Taiwanese
+不允許的勾點類型。
 .
 
 MessageId=1459
@@ -16066,6 +20868,12 @@ This operation requires an interactive window station.
 Language=Japanese
 この操作には対話型ウィンドウ ステーションが必要です。
 .
+Language=Chinese
+此操作需要交互式窗口站。
+.
+Language=Taiwanese
+此操作需要互動式視窗工作站。
+.
 
 MessageId=1460
 Severity=Success
@@ -16085,6 +20893,12 @@ This operation returned because the timeout period expired.
 .
 Language=Japanese
 タイムアウト時間が過ぎたため、この操作は返されました。
+.
+Language=Chinese
+由于超时时间已过，该操作已返回。
+.
+Language=Taiwanese
+因為逾時期間已過，所以傳回這個操作。
 .
 
 MessageId=1461
@@ -16106,6 +20920,12 @@ Invalid monitor handle.
 Language=Japanese
 無効なモニタハンドルです。
 .
+Language=Chinese
+监视器句柄无效。
+.
+Language=Taiwanese
+無效的監視器控制代碼。
+.
 
 MessageId=1500
 Severity=Success
@@ -16125,6 +20945,12 @@ The event log file is corrupted.
 .
 Language=Japanese
 イベント ログ ファイルが壊れています。
+.
+Language=Chinese
+事件日志文件已损坏。
+.
+Language=Taiwanese
+事件記錄檔已損毀。
 .
 
 MessageId=1501
@@ -16146,6 +20972,12 @@ No event log file could be opened, so the event logging service did not start.
 Language=Japanese
 イベント ログ ファイルを開くことができませんでした。
 .
+Language=Chinese
+无法打开任何事件日志文件，因此事件日志记录服务没有启动。
+.
+Language=Taiwanese
+無法開啟任何事件記錄檔，因此事件記錄服務並未啟動。
+.
 
 MessageId=1502
 Severity=Success
@@ -16165,6 +20997,12 @@ The event log file is full.
 .
 Language=Japanese
 イベント ログ ファイルがいっぱいです。
+.
+Language=Chinese
+事件日志文件已满。
+.
+Language=Taiwanese
+事件記錄檔已滿。
 .
 
 MessageId=1503
@@ -16186,6 +21024,12 @@ The event log file has changed between read operations.
 Language=Japanese
 イベント ログ ファイルが読み取り操作の間に変更されました。
 .
+Language=Chinese
+在两次读取操作之间，事件日志文件已更改。
+.
+Language=Taiwanese
+在讀取作業之間，事件記錄檔已變更。
+.
 
 MessageId=1601
 Severity=Success
@@ -16205,6 +21049,12 @@ The ReactOS Installer service could not be accessed. This can occur if you are r
 .
 Language=Japanese
 ReactOS Installer サービスにアクセスできませんでした。ReactOS Installerが正しくインストールされていない場合に発生する可能性があります。サポート担当者にお問い合わせください。
+.
+Language=Chinese
+无法访问 LiberNT Installer 服务。如果您在安全模式下运行 LiberNT，或者未正确安装 LiberNT Installer，则可能会发生此问题。请与支持人员联系以获得帮助。
+.
+Language=Taiwanese
+無法存取 LiberNT Installer 服務。如果您在安全模式下執行 LiberNT，或者未正確安裝 LiberNT Installer，就可能會發生這個問題。請洽詢您的支援人員以取得協助。
 .
 
 MessageId=1602
@@ -16226,6 +21076,12 @@ User cancelled installation.
 Language=Japanese
 ユーザーがインストールをキャンセルしました。
 .
+Language=Chinese
+用户已取消安装。
+.
+Language=Taiwanese
+使用者已取消安裝。
+.
 
 MessageId=1603
 Severity=Success
@@ -16245,6 +21101,12 @@ Fatal error during installation.
 .
 Language=Japanese
 インストール中に致命的なエラーが発生しました。
+.
+Language=Chinese
+安装时发生严重错误。
+.
+Language=Taiwanese
+安裝期間發生嚴重錯誤。
 .
 
 MessageId=1604
@@ -16266,6 +21128,12 @@ Installation suspended, incomplete.
 Language=Japanese
 インストールが中断されました。
 .
+Language=Chinese
+安装已挂起，尚未完成。
+.
+Language=Taiwanese
+安裝已暫停，尚未完成。
+.
 
 MessageId=1605
 Severity=Success
@@ -16285,6 +21153,12 @@ This action is only valid for products that are currently installed.
 .
 Language=Japanese
 この操作は、現在インストールされている製品に対してのみ有効です。
+.
+Language=Chinese
+此操作仅对当前已安装的产品有效。
+.
+Language=Taiwanese
+此動作只對目前已安裝的產品有效。
 .
 
 MessageId=1606
@@ -16306,6 +21180,12 @@ Feature ID not registered.
 Language=Japanese
 フィーチャーIDが登録されていません。
 .
+Language=Chinese
+功能 ID 未注册。
+.
+Language=Taiwanese
+功能識別碼未登錄。
+.
 
 MessageId=1607
 Severity=Success
@@ -16325,6 +21205,12 @@ Component ID not registered.
 .
 Language=Japanese
 コンポーネントIDが登録されていません。
+.
+Language=Chinese
+组件 ID 未注册。
+.
+Language=Taiwanese
+元件識別碼未登錄。
 .
 
 MessageId=1608
@@ -16346,6 +21232,12 @@ Unknown property.
 Language=Japanese
 不明なプロパティ
 .
+Language=Chinese
+未知属性。
+.
+Language=Taiwanese
+未知的內容。
+.
 
 MessageId=1609
 Severity=Success
@@ -16365,6 +21257,12 @@ Handle is in an invalid state.
 .
 Language=Japanese
 ハンドルの状態が無効です。
+.
+Language=Chinese
+句柄处于无效状态。
+.
+Language=Taiwanese
+控制代碼處於無效狀態。
 .
 
 MessageId=1610
@@ -16386,6 +21284,12 @@ The configuration data for this product is corrupt. Contact your support personn
 Language=Japanese
 この製品の設定データが壊れています。サポート担当者に連絡してください。
 .
+Language=Chinese
+此产品的配置数据已损坏。请与支持人员联系。
+.
+Language=Taiwanese
+此產品的設定資料已損毀。請洽詢您的支援人員。
+.
 
 MessageId=1611
 Severity=Success
@@ -16405,6 +21309,12 @@ Component qualifier not present.
 .
 Language=Japanese
 コンポーネント修飾子が存在しません。
+.
+Language=Chinese
+组件限定符不存在。
+.
+Language=Taiwanese
+元件限定詞不存在。
 .
 
 MessageId=1612
@@ -16426,6 +21336,12 @@ The installation source for this product is not available. Verify that the sourc
 Language=Japanese
 この製品のインストール ソースがありません。ソースが存在し、アクセスできることを確認してください。
 .
+Language=Chinese
+此产品的安装源不可用。请验证该源是否存在，以及您是否可以访问它。
+.
+Language=Taiwanese
+無法使用此產品的安裝來源。請驗證來源是否存在，以及您是否可以存取。
+.
 
 MessageId=1613
 Severity=Success
@@ -16445,6 +21361,12 @@ This installation package cannot be installed by the ReactOS Installer service. 
 .
 Language=Japanese
 このインストール パッケージは ReactOS Installer サービスではインストールできません。新しいバージョンのReactOS Installerサービスが含まれているLiberNTサービスパックをインストールする必要があります。
+.
+Language=Chinese
+LiberNT Installer 服务无法安装此安装程序包。您必须安装包含较新版本 LiberNT Installer 服务的 LiberNT Service Pack。
+.
+Language=Taiwanese
+LiberNT Installer 服務無法安裝此安裝套件。您必須安裝含有較新版本 LiberNT Installer 服務的 LiberNT Service Pack。
 .
 
 MessageId=1614
@@ -16466,6 +21388,12 @@ Product is uninstalled.
 Language=Japanese
 製品がアンインストールされました。
 .
+Language=Chinese
+产品已卸载。
+.
+Language=Taiwanese
+已解除安裝產品。
+.
 
 MessageId=1615
 Severity=Success
@@ -16485,6 +21413,12 @@ SQL query syntax invalid or unsupported.
 .
 Language=Japanese
 SQL クエリの構文が無効、またはサポートされていません。
+.
+Language=Chinese
+SQL 查询语法无效或不受支持。
+.
+Language=Taiwanese
+SQL 查詢語法無效或不支援。
 .
 
 MessageId=1616
@@ -16506,6 +21440,12 @@ Record field does not exist.
 Language=Japanese
 レコード フィールドが存在しません。
 .
+Language=Chinese
+记录字段不存在。
+.
+Language=Taiwanese
+記錄欄位不存在。
+.
 
 MessageId=1617
 Severity=Success
@@ -16525,6 +21465,12 @@ The device has been removed.
 .
 Language=Japanese
 デバイスが削除されました。
+.
+Language=Chinese
+设备已被移除。
+.
+Language=Taiwanese
+已移除該裝置。
 .
 
 MessageId=1618
@@ -16546,6 +21492,12 @@ Another installation is already in progress. Complete that installation before p
 Language=Japanese
 別のインストールがすでに進行中です。このインストールを続行する前に、そのインストールを完了してください。
 .
+Language=Chinese
+另一个安装正在进行中。请先完成该安装，然后再继续此安装。
+.
+Language=Taiwanese
+另一個安裝已在進行中。請先完成該安裝，再繼續進行此安裝。
+.
 
 MessageId=1619
 Severity=Success
@@ -16565,6 +21517,12 @@ This installation package could not be opened. Verify that the package exists an
 .
 Language=Japanese
 このインストール パッケージを開けませんでした。パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに問い合わせて、このパッケージが有効な ReactOS Installer パッケージであることを確認してください。
+.
+Language=Chinese
+无法打开此安装程序包。请验证该程序包是否存在且可以访问，或者与应用程序供应商联系，以验证这是有效的 Windows Installer 程序包。
+.
+Language=Taiwanese
+無法開啟此安裝套件。請驗證套件是否存在且可供存取，或連絡應用程式廠商，確認這是有效的 Windows Installer 套件。
 .
 
 MessageId=1620
@@ -16586,6 +21544,12 @@ This installation package could not be opened. Contact the application vendor to
 Language=Japanese
 このインストール パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な ReactOS Installer パッケージであることを確認してください。
 .
+Language=Chinese
+无法打开此安装程序包。请与应用程序供应商联系，以验证这是有效的 Windows Installer 程序包。
+.
+Language=Taiwanese
+無法開啟此安裝套件。請連絡應用程式廠商，確認這是有效的 Windows Installer 套件。
+.
 
 MessageId=1621
 Severity=Success
@@ -16605,6 +21569,12 @@ There was an error starting the ReactOS Installer service user interface. Contac
 .
 Language=Japanese
 ReactOS Installerサービスのユーザーインターフェイスの起動にエラーが発生しました。サポート担当者にお問い合わせください。
+.
+Language=Chinese
+启动 LiberNT Installer 服务用户界面时出错。请与您的支持人员联系。
+.
+Language=Taiwanese
+啟動 LiberNT Installer 服務使用者介面時發生錯誤。請連絡您的支援人員。
 .
 
 MessageId=1622
@@ -16626,6 +21596,12 @@ Error opening installation log file. Verify that the specified log file location
 Language=Japanese
 インストール ログ ファイルを開くときにエラーが発生しました。指定されたログファイルの場所が存在し、書き込めることを確認してください。
 .
+Language=Chinese
+打开安装日志文件时出错。请验证指定的日志文件位置是否存在，以及您是否可以写入该位置。
+.
+Language=Taiwanese
+開啟安裝記錄檔時發生錯誤。請驗證指定的記錄檔位置是否存在，以及您是否可以寫入。
+.
 
 MessageId=1623
 Severity=Success
@@ -16645,6 +21621,12 @@ The language of this installation package is not supported by your system.
 .
 Language=Japanese
 このインストール パッケージの言語は、システムでサポートされていません。
+.
+Language=Chinese
+您的系统不支持此安装程序包的语言。
+.
+Language=Taiwanese
+您的系統不支援此安裝套件的語言。
 .
 
 MessageId=1624
@@ -16666,6 +21648,12 @@ Error applying transforms. Verify that the specified transform paths are valid.
 Language=Japanese
 トランスフォームの適用でエラーが発生しました。指定された変換パスが有効であることを確認してください。
 .
+Language=Chinese
+应用转换时出错。请验证指定的转换路径是否有效。
+.
+Language=Taiwanese
+套用轉換時發生錯誤。請驗證指定的轉換路徑是否有效。
+.
 
 MessageId=1625
 Severity=Success
@@ -16685,6 +21673,12 @@ This installation is forbidden by system policy. Contact your system administrat
 .
 Language=Japanese
 このインストールはシステム ポリシーで禁止されています。システム管理者にお問い合わせください。
+.
+Language=Chinese
+系统策略禁止此安装。请与您的系统管理员联系。
+.
+Language=Taiwanese
+系統原則禁止此安裝。請連絡您的系統管理員。
 .
 
 MessageId=1626
@@ -16706,6 +21700,12 @@ Function could not be executed.
 Language=Japanese
 関数を実行できませんでした。
 .
+Language=Chinese
+无法执行函数。
+.
+Language=Taiwanese
+無法執行函式。
+.
 
 MessageId=1627
 Severity=Success
@@ -16725,6 +21725,12 @@ Function failed during execution.
 .
 Language=Japanese
 関数の実行に失敗しました。
+.
+Language=Chinese
+函数在执行期间失败。
+.
+Language=Taiwanese
+函式在執行期間失敗。
 .
 
 MessageId=1628
@@ -16746,6 +21752,12 @@ Invalid or unknown table specified.
 Language=Japanese
 指定されたテーブルが無効または不明です。
 .
+Language=Chinese
+指定了无效或未知的表。
+.
+Language=Taiwanese
+指定了無效或未知的資料表。
+.
 
 MessageId=1629
 Severity=Success
@@ -16765,6 +21777,12 @@ Data supplied is of wrong type.
 .
 Language=Japanese
 指定されたデータの型が間違っています。
+.
+Language=Chinese
+提供的数据类型错误。
+.
+Language=Taiwanese
+提供的資料類型不正確。
 .
 
 MessageId=1630
@@ -16786,6 +21804,12 @@ Data of this type is not supported.
 Language=Japanese
 この型のデータはサポートされていません。
 .
+Language=Chinese
+不支持此类型的数据。
+.
+Language=Taiwanese
+不支援此類型的資料。
+.
 
 MessageId=1631
 Severity=Success
@@ -16805,6 +21829,12 @@ The ReactOS Installer service failed to start. Contact your support personnel.
 .
 Language=Japanese
 ReactOS Installer サービスの起動に失敗しました。サポート担当者にお問い合わせください。
+.
+Language=Chinese
+LiberNT Installer 服务启动失败。请与您的支持人员联系。
+.
+Language=Taiwanese
+LiberNT Installer 服務啟動失敗。請連絡您的支援人員。
 .
 
 MessageId=1632
@@ -16826,6 +21856,12 @@ The Temp folder is on a drive that is full or inaccessible. Free up space on the
 Language=Japanese
 Temp フォルダがドライブにあるか、アクセスできません。ドライブの空き容量を確保するか、Tempフォルダの書き込み権限があることを確認してください。
 .
+Language=Chinese
+Temp 文件夹所在的驱动器已满或无法访问。请释放驱动器上的空间，或验证您是否具有 Temp 文件夹的写入权限。
+.
+Language=Taiwanese
+Temp 資料夾所在的磁碟機已滿或無法存取。請釋放磁碟機上的空間，或驗證您是否具有 Temp 資料夾的寫入權限。
+.
 
 MessageId=1633
 Severity=Success
@@ -16845,6 +21881,12 @@ This installation package is not supported by this processor type. Contact your 
 .
 Language=Japanese
 このインストールパッケージは、このプロセッサタイプではサポートされていません。製品ベンダーにお問い合わせください。
+.
+Language=Chinese
+此处理器类型不支持此安装程序包。请与您的产品供应商联系。
+.
+Language=Taiwanese
+此處理器類型不支援此安裝套件。請連絡您的產品廠商。
 .
 
 MessageId=1634
@@ -16866,6 +21908,12 @@ Component not used on this computer.
 Language=Japanese
 このコンピュータではコンポーネントが使用されていません。
 .
+Language=Chinese
+此计算机上未使用组件。
+.
+Language=Taiwanese
+此電腦未使用元件。
+.
 
 MessageId=1635
 Severity=Success
@@ -16885,6 +21933,12 @@ This patch package could not be opened. Verify that the patch package exists and
 .
 Language=Japanese
 この更新パッケージを開けませんでした。更新パッケージが存在し、アクセスできることを確認するか、アプリケーション ベンダーに連絡して、この更新パッケージが有効な ReactOS Installer 更新パッケージであることを確認してください。
+.
+Language=Chinese
+无法打开此修补程序包。请验证该修补程序包是否存在且可以访问，或者与应用程序供应商联系，以验证这是有效的 Windows Installer 修补程序包。
+.
+Language=Taiwanese
+無法開啟此修補程式套件。請驗證修補程式套件是否存在且可供存取，或連絡應用程式廠商，確認這是有效的 Windows Installer 修補程式套件。
 .
 
 MessageId=1636
@@ -16906,6 +21960,12 @@ This patch package could not be opened. Contact the application vendor to verify
 Language=Japanese
 この更新パッケージを開けませんでした。アプリケーション ベンダーに連絡して、これが有効な ReactOS Installer 更新パッケージであることを確認してください。
 .
+Language=Chinese
+无法打开此修补程序包。请与应用程序供应商联系，以验证这是有效的 Windows Installer 修补程序包。
+.
+Language=Taiwanese
+無法開啟此修補程式套件。請連絡應用程式廠商，確認這是有效的 Windows Installer 修補程式套件。
+.
 
 MessageId=1637
 Severity=Success
@@ -16925,6 +21985,12 @@ This patch package cannot be processed by the ReactOS Installer service. You mus
 .
 Language=Japanese
 この更新パッケージは ReactOS Installer サービスで処理できません。新しいバージョンの ReactOS Installer サービスが含まれている LiberNT サービス パックをインストールする必要があります。
+.
+Language=Chinese
+LiberNT Installer 服务无法处理此修补程序包。您必须安装包含较新版本 LiberNT Installer 服务的 LiberNT Service Pack。
+.
+Language=Taiwanese
+LiberNT Installer 服務無法處理此修補程式套件。您必須安裝含有較新版本 LiberNT Installer 服務的 LiberNT Service Pack。
 .
 
 MessageId=1638
@@ -16946,6 +22012,12 @@ Another version of this product is already installed. Installation of this versi
 Language=Japanese
 この製品の別のバージョンがすでにインストールされています。このバージョンのインストールを続行できません。この製品の既存のバージョンを設定または削除するには、コントロールパネルの[プログラムの追加と削除]を使用します。
 .
+Language=Chinese
+已安装此产品的另一个版本。无法继续安装此版本。若要配置或删除此产品的现有版本，请使用控制面板上的“添加/删除程序”。
+.
+Language=Taiwanese
+已安裝此產品的另一個版本。無法繼續安裝此版本。若要設定或移除此產品的現有版本，請使用「控制台」上的「新增或移除程式」。
+.
 
 MessageId=1639
 Severity=Success
@@ -16965,6 +22037,12 @@ Invalid command line argument. Consult the Windows Installer SDK for detailed co
 .
 Language=Japanese
 コマンド ライン引数が無効です。コマンド ライン ヘルプの詳細については、ReactOS Installer SDK を参照してください。
+.
+Language=Chinese
+命令行参数无效。有关详细的命令行帮助，请查阅 Windows Installer SDK。
+.
+Language=Taiwanese
+命令列引數無效。如需詳細的命令列說明，請參閱 Windows Installer SDK。
 .
 
 MessageId=1640
@@ -16986,6 +22064,12 @@ Only administrators have permission to add, remove, or configure server software
 Language=Japanese
 管理者だけがターミナルサービスのリモートセッション中にサーバーソフトウェアを追加、削除、または構成する権限を持っています。サーバーにソフトウェアをインストールまたは設定する場合は、ネットワーク管理者に連絡してください。
 .
+Language=Chinese
+只有管理员才有权限在终端服务远程会话期间添加、删除或配置服务器软件。如果您要在服务器上安装或配置软件，请与您的网络管理员联系。
+.
+Language=Taiwanese
+只有系統管理員有權限在終端機服務遠端工作階段期間新增、移除或設定伺服器軟體。如果您要在伺服器上安裝或設定軟體，請連絡您的網路管理員。
+.
 
 MessageId=1641
 Severity=Success
@@ -17005,6 +22089,12 @@ The requested operation completed successfully. The system will be restarted so 
 .
 Language=Japanese
 要求された操作は正常に完了しました。変更を有効にするためにシステムが再起動されます。
+.
+Language=Chinese
+请求的操作已成功完成。系统将重新启动，以便使更改生效。
+.
+Language=Taiwanese
+要求的作業已成功完成。系統將重新啟動，以便讓變更生效。
 .
 
 MessageId=1642
@@ -17026,6 +22116,12 @@ The upgrade patch cannot be installed by the ReactOS Installer service because t
 Language=Japanese
 アップグレード対象のプログラムが存在しないか、アップグレードによって異なるバージョンのプログラムが更新される可能性があるため、ReactOS Installerサービスによってアップグレードをインストールできません。アップグレードするプログラムがコンピュータに存在すること、および正しいアップグレードがあることを確認してください。
 .
+Language=Chinese
+LiberNT Installer 服务无法安装升级修补程序，因为要升级的程序可能已丢失，或者升级修补程序可能更新该程序的不同版本。请验证要升级的程序是否存在于您的计算机上，以及您是否拥有正确的升级修补程序。
+.
+Language=Taiwanese
+LiberNT Installer 服務無法安裝升級修補程式，因為要升級的程式可能遺失，或升級修補程式可能會更新該程式的不同版本。請驗證您的電腦上是否存在要升級的程式，以及您是否有正確的升級修補程式。
+.
 
 MessageId=1643
 Severity=Success
@@ -17045,6 +22141,12 @@ The patch package is not permitted by software restriction policy.
 .
 Language=Japanese
 アップデート パッケージは、ソフトウェア制限ポリシーで許可されていません。
+.
+Language=Chinese
+软件限制策略不允许此修补程序包。
+.
+Language=Taiwanese
+軟體限制原則不允許此修補程式套件。
 .
 
 MessageId=1644
@@ -17066,6 +22168,12 @@ One or more customizations are not permitted by software restriction policy.
 Language=Japanese
 1つまたは複数のカスタマイズがソフトウェア制限ポリシーで許可されていません。
 .
+Language=Chinese
+软件限制策略不允许一个或多个自定义。
+.
+Language=Taiwanese
+軟體限制原則不允許一個或多個自訂。
+.
 
 MessageId=1645
 Severity=Success
@@ -17085,6 +22193,12 @@ The ReactOS Installer does not permit installation from a Remote Desktop Connect
 .
 Language=Japanese
 LiberNT インストーラは、リモート デスクトップ接続からのインストールを許可しません。
+.
+Language=Chinese
+LiberNT 安装程序不允许从远程桌面连接进行安装。
+.
+Language=Taiwanese
+LiberNT 安裝程式不允許從遠端桌面連線進行安裝。
 .
 
 MessageId=1654
@@ -17106,6 +22220,12 @@ The app that you are trying to run is not supported on this version of Windows.
 Language=Japanese
 The app that you are trying to run is not supported on this version of Windows.
 .
+Language=Chinese
+此版本的 Windows 不支持你尝试运行的应用。
+.
+Language=Taiwanese
+此版本的 Windows 不支援您嘗試執行的應用程式。
+.
 
 MessageId=1700
 Severity=Success
@@ -17125,6 +22245,12 @@ The string binding is invalid.
 .
 Language=Japanese
 文字列バインディングが無効です。
+.
+Language=Chinese
+字符串绑定无效。
+.
+Language=Taiwanese
+字串繫結無效。
 .
 
 MessageId=1701
@@ -17146,6 +22272,12 @@ The binding handle is not the correct type.
 Language=Japanese
 バインディング ハンドルの型が正しくありません。
 .
+Language=Chinese
+绑定句柄的类型不正确。
+.
+Language=Taiwanese
+繫結控制代碼不是正確的類型。
+.
 
 MessageId=1702
 Severity=Success
@@ -17165,6 +22297,12 @@ The binding handle is invalid.
 .
 Language=Japanese
 バインディング ハンドルが無効です。
+.
+Language=Chinese
+绑定句柄无效。
+.
+Language=Taiwanese
+繫結控制代碼無效。
 .
 
 MessageId=1703
@@ -17186,6 +22324,12 @@ The RPC protocol sequence is not supported.
 Language=Japanese
 RPCプロトコル シーケンスがサポートされていません。
 .
+Language=Chinese
+不支持 RPC 协议序列。
+.
+Language=Taiwanese
+不支援 RPC 通訊協定順序。
+.
 
 MessageId=1704
 Severity=Success
@@ -17205,6 +22349,12 @@ The RPC protocol sequence is invalid.
 .
 Language=Japanese
 RPCプロトコルシーケンスが無効です。
+.
+Language=Chinese
+RPC 协议序列无效。
+.
+Language=Taiwanese
+RPC 通訊協定順序無效。
 .
 
 MessageId=1705
@@ -17226,6 +22376,12 @@ The string universal unique identifier (UUID) is invalid.
 Language=Japanese
 汎用一意識別子 (UUID)  文字列が無効です。
 .
+Language=Chinese
+字符串通用唯一标识符 (UUID) 无效。
+.
+Language=Taiwanese
+字串通用唯一識別碼 (UUID) 無效。
+.
 
 MessageId=1706
 Severity=Success
@@ -17245,6 +22401,12 @@ The endpoint format is invalid.
 .
 Language=Japanese
 エンドポイントの形式が無効です。
+.
+Language=Chinese
+终结点格式无效。
+.
+Language=Taiwanese
+端點格式無效。
 .
 
 MessageId=1707
@@ -17266,6 +22428,12 @@ The network address is invalid.
 Language=Japanese
 ネットワークアドレスが無効です。
 .
+Language=Chinese
+网络地址无效。
+.
+Language=Taiwanese
+網路位址無效。
+.
 
 MessageId=1708
 Severity=Success
@@ -17285,6 +22453,12 @@ No endpoint was found.
 .
 Language=Japanese
 エンドポイントが見つかりません。
+.
+Language=Chinese
+找不到终结点。
+.
+Language=Taiwanese
+找不到端點。
 .
 
 MessageId=1709
@@ -17306,6 +22480,12 @@ The timeout value is invalid.
 Language=Japanese
 タイムアウト値が無効です。
 .
+Language=Chinese
+超时值无效。
+.
+Language=Taiwanese
+逾時值無效。
+.
 
 MessageId=1710
 Severity=Success
@@ -17325,6 +22505,12 @@ The object universal unique identifier (UUID) was not found.
 .
 Language=Japanese
 オブジェクトの汎用一意識別子 (UUID) が見つかりませんでした。
+.
+Language=Chinese
+找不到对象通用唯一标识符 (UUID)。
+.
+Language=Taiwanese
+找不到物件通用唯一識別碼 (UUID)。
 .
 
 MessageId=1711
@@ -17346,6 +22532,12 @@ The object universal unique identifier (UUID) has already been registered.
 Language=Japanese
 オブジェクト汎用一意識別子 (UUID) は既に登録されています。
 .
+Language=Chinese
+对象通用唯一标识符 (UUID) 已注册。
+.
+Language=Taiwanese
+物件通用唯一識別碼 (UUID) 已經註冊。
+.
 
 MessageId=1712
 Severity=Success
@@ -17365,6 +22557,12 @@ The type universal unique identifier (UUID) has already been registered.
 .
 Language=Japanese
 型の汎用一意識別子 (UUID) はすでに登録されています。
+.
+Language=Chinese
+类型通用唯一标识符 (UUID) 已注册。
+.
+Language=Taiwanese
+類型通用唯一識別碼 (UUID) 已經註冊。
 .
 
 MessageId=1713
@@ -17386,6 +22584,12 @@ The RPC server is already listening.
 Language=Japanese
 RPCサーバーはすでにリッスン中です。
 .
+Language=Chinese
+RPC 服务器已在侦听。
+.
+Language=Taiwanese
+RPC 伺服器已經在接聽。
+.
 
 MessageId=1714
 Severity=Success
@@ -17405,6 +22609,12 @@ No protocol sequences have been registered.
 .
 Language=Japanese
 プロトコルシーケンスが登録されていません。
+.
+Language=Chinese
+没有已注册的协议序列。
+.
+Language=Taiwanese
+沒有已註冊的通訊協定順序。
 .
 
 MessageId=1715
@@ -17426,6 +22636,12 @@ The RPC server is not listening.
 Language=Japanese
 RPCサーバーはリッスンしていません。
 .
+Language=Chinese
+RPC 服务器没有在侦听。
+.
+Language=Taiwanese
+RPC 伺服器並未接聽。
+.
 
 MessageId=1716
 Severity=Success
@@ -17445,6 +22661,12 @@ The manager type is unknown.
 .
 Language=Japanese
 マネージャタイプが不明です。
+.
+Language=Chinese
+管理器类型未知。
+.
+Language=Taiwanese
+管理員類型不明。
 .
 
 MessageId=1717
@@ -17466,6 +22688,12 @@ The interface is unknown.
 Language=Japanese
 インターフェースが不明です。
 .
+Language=Chinese
+接口未知。
+.
+Language=Taiwanese
+介面不明。
+.
 
 MessageId=1718
 Severity=Success
@@ -17485,6 +22713,12 @@ There are no bindings.
 .
 Language=Japanese
 バインディングがありません。
+.
+Language=Chinese
+没有绑定。
+.
+Language=Taiwanese
+沒有任何繫結。
 .
 
 MessageId=1719
@@ -17506,6 +22740,12 @@ There are no protocol sequences.
 Language=Japanese
 プロトコルシーケンスがありません。
 .
+Language=Chinese
+没有协议序列。
+.
+Language=Taiwanese
+沒有任何通訊協定順序。
+.
 
 MessageId=1720
 Severity=Success
@@ -17525,6 +22765,12 @@ The endpoint cannot be created.
 .
 Language=Japanese
 エンドポイントを作成できません。
+.
+Language=Chinese
+无法创建终结点。
+.
+Language=Taiwanese
+無法建立端點。
 .
 
 MessageId=1721
@@ -17546,6 +22792,12 @@ Not enough resources are available to complete this operation.
 Language=Japanese
 この操作を完了するのに十分なリソースがありません。
 .
+Language=Chinese
+没有足够的资源来完成此操作。
+.
+Language=Taiwanese
+沒有足夠的資源來完成這項作業。
+.
 
 MessageId=1722
 Severity=Success
@@ -17565,6 +22817,12 @@ The RPC server is unavailable.
 .
 Language=Japanese
 RPC サーバーが使用できません。
+.
+Language=Chinese
+RPC 服务器不可用。
+.
+Language=Taiwanese
+RPC 伺服器無法使用。
 .
 
 MessageId=1723
@@ -17586,6 +22844,12 @@ The RPC server is too busy to complete this operation.
 Language=Japanese
 RPC サーバーがビジー状態でこの操作を完了できません。
 .
+Language=Chinese
+RPC 服务器太忙，无法完成此操作。
+.
+Language=Taiwanese
+RPC 伺服器太忙碌，無法完成這項作業。
+.
 
 MessageId=1724
 Severity=Success
@@ -17605,6 +22869,12 @@ The network options are invalid.
 .
 Language=Japanese
 ネットワーク オプションが無効です。
+.
+Language=Chinese
+网络选项无效。
+.
+Language=Taiwanese
+網路選項無效。
 .
 
 MessageId=1725
@@ -17626,6 +22896,12 @@ There are no remote procedure calls active on this thread.
 Language=Japanese
 このスレッドでアクティブなリモート プロシージャ コールはありません。
 .
+Language=Chinese
+此线程上没有活动的远程过程调用。
+.
+Language=Taiwanese
+這個執行緒上沒有使用中的遠端程序呼叫。
+.
 
 MessageId=1726
 Severity=Success
@@ -17645,6 +22921,12 @@ The remote procedure call failed.
 .
 Language=Japanese
 リモート プロシージャ呼び出しに失敗しました。
+.
+Language=Chinese
+远程过程调用失败。
+.
+Language=Taiwanese
+遠端程序呼叫失敗。
 .
 
 MessageId=1727
@@ -17666,6 +22948,12 @@ The remote procedure call failed and did not execute.
 Language=Japanese
 リモート プロシージャ呼び出しに失敗しました。
 .
+Language=Chinese
+远程过程调用失败且未执行。
+.
+Language=Taiwanese
+遠端程序呼叫失敗，並未執行。
+.
 
 MessageId=1728
 Severity=Success
@@ -17685,6 +22973,12 @@ A remote procedure call (RPC) protocol error occurred.
 .
 Language=Japanese
 リモート プロシージャ コール (RPC)  プロトコル エラーが発生しました。
+.
+Language=Chinese
+出现远程过程调用 (RPC) 协议错误。
+.
+Language=Taiwanese
+發生遠端程序呼叫 (RPC) 通訊協定錯誤。
 .
 
 MessageId=1730
@@ -17706,6 +23000,12 @@ The transfer syntax is not supported by the RPC server.
 Language=Japanese
 転送構文は RPC サーバーによってサポートされていません。
 .
+Language=Chinese
+RPC 服务器不支持传输语法。
+.
+Language=Taiwanese
+RPC 伺服器不支援傳送語法。
+.
 
 MessageId=1732
 Severity=Success
@@ -17725,6 +23025,12 @@ The universal unique identifier (UUID) type is not supported.
 .
 Language=Japanese
 ユニバーサル一意識別子 (UUID) タイプはサポートされていません。
+.
+Language=Chinese
+不支持通用唯一标识符 (UUID) 类型。
+.
+Language=Taiwanese
+不支援通用唯一識別碼 (UUID) 類型。
 .
 
 MessageId=1733
@@ -17746,6 +23052,12 @@ The tag is invalid.
 Language=Japanese
 タグが無効です。
 .
+Language=Chinese
+标记无效。
+.
+Language=Taiwanese
+標記無效。
+.
 
 MessageId=1734
 Severity=Success
@@ -17765,6 +23077,12 @@ The array bounds are invalid.
 .
 Language=Japanese
 配列の境界が無効です。
+.
+Language=Chinese
+数组边界无效。
+.
+Language=Taiwanese
+陣列界限無效。
 .
 
 MessageId=1735
@@ -17786,6 +23104,12 @@ The binding does not contain an entry name.
 Language=Japanese
 バインディングにエントリ名がありません。
 .
+Language=Chinese
+绑定不包含项名称。
+.
+Language=Taiwanese
+繫結未包含項目名稱。
+.
 
 MessageId=1736
 Severity=Success
@@ -17805,6 +23129,12 @@ The name syntax is invalid.
 .
 Language=Japanese
 名前の構文が無効です。
+.
+Language=Chinese
+名称语法无效。
+.
+Language=Taiwanese
+名稱語法無效。
 .
 
 MessageId=1737
@@ -17826,6 +23156,12 @@ The name syntax is not supported.
 Language=Japanese
 名前の構文はサポートされていません。
 .
+Language=Chinese
+不支持名称语法。
+.
+Language=Taiwanese
+不支援名稱語法。
+.
 
 MessageId=1739
 Severity=Success
@@ -17845,6 +23181,12 @@ No network address is available to use to construct a universal unique identifie
 .
 Language=Japanese
 汎用一意識別子 (UUID) を構築するために使用できるネットワーク アドレスがありません。
+.
+Language=Chinese
+没有可用于构造通用唯一标识符 (UUID) 的网络地址。
+.
+Language=Taiwanese
+沒有可用來建構通用唯一識別碼 (UUID) 的網路位址。
 .
 
 MessageId=1740
@@ -17866,6 +23208,12 @@ The endpoint is a duplicate.
 Language=Japanese
 エンドポイントが重複しています。
 .
+Language=Chinese
+终结点重复。
+.
+Language=Taiwanese
+端點重複。
+.
 
 MessageId=1741
 Severity=Success
@@ -17885,6 +23233,12 @@ The authentication type is unknown.
 .
 Language=Japanese
 認証タイプが不明です。
+.
+Language=Chinese
+身份验证类型未知。
+.
+Language=Taiwanese
+驗證類型不明。
 .
 
 MessageId=1742
@@ -17906,6 +23260,12 @@ The maximum number of calls is too small.
 Language=Japanese
 最大コール数が少なすぎます。
 .
+Language=Chinese
+最大调用数太小。
+.
+Language=Taiwanese
+最大呼叫數太小。
+.
 
 MessageId=1743
 Severity=Success
@@ -17925,6 +23285,12 @@ The string is too long.
 .
 Language=Japanese
 文字列が長すぎます。
+.
+Language=Chinese
+字符串太长。
+.
+Language=Taiwanese
+字串太長。
 .
 
 MessageId=1744
@@ -17946,6 +23312,12 @@ The RPC protocol sequence was not found.
 Language=Japanese
 RPC プロトコル シーケンスが見つかりません。
 .
+Language=Chinese
+找不到 RPC 协议序列。
+.
+Language=Taiwanese
+找不到 RPC 通訊協定順序。
+.
 
 MessageId=1745
 Severity=Success
@@ -17965,6 +23337,12 @@ The procedure number is out of range.
 .
 Language=Japanese
 プロシージャ番号が範囲外です。
+.
+Language=Chinese
+过程号超出范围。
+.
+Language=Taiwanese
+程序號碼超出範圍。
 .
 
 MessageId=1746
@@ -17986,6 +23364,12 @@ The binding does not contain any authentication information.
 Language=Japanese
 バインディングに認証情報が含まれていません。
 .
+Language=Chinese
+绑定不包含任何身份验证信息。
+.
+Language=Taiwanese
+繫結未包含任何驗證資訊。
+.
 
 MessageId=1747
 Severity=Success
@@ -18005,6 +23389,12 @@ The authentication service is unknown.
 .
 Language=Japanese
 認証サービスが不明です。
+.
+Language=Chinese
+身份验证服务未知。
+.
+Language=Taiwanese
+驗證服務不明。
 .
 
 MessageId=1748
@@ -18026,6 +23416,12 @@ The authentication level is unknown.
 Language=Japanese
 認証レベルが不明です。
 .
+Language=Chinese
+身份验证级别未知。
+.
+Language=Taiwanese
+驗證層級不明。
+.
 
 MessageId=1749
 Severity=Success
@@ -18045,6 +23441,12 @@ The security context is invalid.
 .
 Language=Japanese
 セキュリティコンテキストが無効です。
+.
+Language=Chinese
+安全上下文无效。
+.
+Language=Taiwanese
+安全性內容無效。
 .
 
 MessageId=1750
@@ -18066,6 +23468,12 @@ The authorization service is unknown.
 Language=Japanese
 認証サービスが不明です。
 .
+Language=Chinese
+未知的授权服务。
+.
+Language=Taiwanese
+授權服務不明。
+.
 
 MessageId=1751
 Severity=Success
@@ -18085,6 +23493,12 @@ The entry is invalid.
 .
 Language=Japanese
 エントリが無効です。
+.
+Language=Chinese
+该项无效。
+.
+Language=Taiwanese
+項目無效。
 .
 
 MessageId=1752
@@ -18106,6 +23520,12 @@ The server endpoint cannot perform the operation.
 Language=Japanese
 サーバーエンドポイントは操作を実行できません。
 .
+Language=Chinese
+服务器终结点无法执行此操作。
+.
+Language=Taiwanese
+伺服器端點無法執行此作業。
+.
 
 MessageId=1753
 Severity=Success
@@ -18125,6 +23545,12 @@ There are no more endpoints available from the endpoint mapper.
 .
 Language=Japanese
 エンドポイントマッパーから利用可能なエンドポイントはありません。
+.
+Language=Chinese
+终结点映射器中没有更多的终结点可用。
+.
+Language=Taiwanese
+端點對應器中沒有其他可用的端點。
 .
 
 MessageId=1754
@@ -18146,6 +23572,12 @@ No interfaces have been exported.
 Language=Japanese
 インターフェイスがエクスポートされていません。
 .
+Language=Chinese
+没有已导出的接口。
+.
+Language=Taiwanese
+沒有匯出任何介面。
+.
 
 MessageId=1755
 Severity=Success
@@ -18165,6 +23597,12 @@ The entry name is incomplete.
 .
 Language=Japanese
 エントリ名が不完全です。
+.
+Language=Chinese
+项名称不完整。
+.
+Language=Taiwanese
+項目名稱不完整。
 .
 
 MessageId=1756
@@ -18186,6 +23624,12 @@ The version option is invalid.
 Language=Japanese
 バージョン オプションが無効です。
 .
+Language=Chinese
+版本选项无效。
+.
+Language=Taiwanese
+版本選項無效。
+.
 
 MessageId=1757
 Severity=Success
@@ -18205,6 +23649,12 @@ There are no more members.
 .
 Language=Japanese
 メンバがありません。
+.
+Language=Chinese
+没有更多成员。
+.
+Language=Taiwanese
+沒有其他成員。
 .
 
 MessageId=1758
@@ -18226,6 +23676,12 @@ There is nothing to unexport.
 Language=Japanese
 エクスポートするものがありません。
 .
+Language=Chinese
+没有可取消导出的内容。
+.
+Language=Taiwanese
+沒有可取消匯出的項目。
+.
 
 MessageId=1759
 Severity=Success
@@ -18245,6 +23701,12 @@ The interface was not found.
 .
 Language=Japanese
 インターフェイスが見つかりませんでした。
+.
+Language=Chinese
+找不到接口。
+.
+Language=Taiwanese
+找不到介面。
 .
 
 MessageId=1760
@@ -18266,6 +23728,12 @@ The entry already exists.
 Language=Japanese
 エントリはすでに存在します。
 .
+Language=Chinese
+该项已存在。
+.
+Language=Taiwanese
+項目已經存在。
+.
 
 MessageId=1761
 Severity=Success
@@ -18285,6 +23753,12 @@ The entry is not found.
 .
 Language=Japanese
 エントリが見つかりません。
+.
+Language=Chinese
+找不到该项。
+.
+Language=Taiwanese
+找不到項目。
 .
 
 MessageId=1762
@@ -18306,6 +23780,12 @@ The name service is unavailable.
 Language=Japanese
 ネーム サービスは使用できません。
 .
+Language=Chinese
+名称服务不可用。
+.
+Language=Taiwanese
+名稱服務無法使用。
+.
 
 MessageId=1763
 Severity=Success
@@ -18325,6 +23805,12 @@ The network address family is invalid.
 .
 Language=Japanese
 ネットワーク アドレス ファミリが無効です。
+.
+Language=Chinese
+网络地址族无效。
+.
+Language=Taiwanese
+網路位址系列無效。
 .
 
 MessageId=1764
@@ -18346,6 +23832,12 @@ The requested operation is not supported.
 Language=Japanese
 要求された操作はサポートされていません。
 .
+Language=Chinese
+不支持请求的操作。
+.
+Language=Taiwanese
+不支援要求的作業。
+.
 
 MessageId=1765
 Severity=Success
@@ -18365,6 +23857,12 @@ No security context is available to allow impersonation.
 .
 Language=Japanese
 なりすましを許可するセキュリティ コンテキストがありません。
+.
+Language=Chinese
+没有可用的安全上下文来允许模拟。
+.
+Language=Taiwanese
+沒有可用的安全性內容以允許模擬。
 .
 
 MessageId=1766
@@ -18386,6 +23884,12 @@ An internal error occurred in a remote procedure call (RPC).
 Language=Japanese
 リモートプロシージャコール (RPC) で内部エラーが発生しました。
 .
+Language=Chinese
+远程过程调用 (RPC) 中发生内部错误。
+.
+Language=Taiwanese
+遠端程序呼叫 (RPC) 發生內部錯誤。
+.
 
 MessageId=1767
 Severity=Success
@@ -18405,6 +23909,12 @@ The RPC server attempted an integer division by zero.
 .
 Language=Japanese
 RPC サーバーがゼロによる整数除算を試みました。
+.
+Language=Chinese
+RPC 服务器尝试进行整数除以零。
+.
+Language=Taiwanese
+RPC 伺服器嘗試執行整數除以零。
 .
 
 MessageId=1768
@@ -18426,6 +23936,12 @@ An addressing error occurred in the RPC server.
 Language=Japanese
 RPC サーバーでアドレス指定エラーが発生しました。
 .
+Language=Chinese
+RPC 服务器中发生寻址错误。
+.
+Language=Taiwanese
+RPC 伺服器發生定址錯誤。
+.
 
 MessageId=1769
 Severity=Success
@@ -18445,6 +23961,12 @@ A floating-point operation at the RPC server caused a division by zero.
 .
 Language=Japanese
 RPC サーバーで浮動小数点演算によりゼロによる除算が発生しました。
+.
+Language=Chinese
+RPC 服务器上的浮点操作导致除以零。
+.
+Language=Taiwanese
+RPC 伺服器上的浮點運算造成除以零。
 .
 
 MessageId=1770
@@ -18466,6 +23988,12 @@ A floating-point underflow occurred at the RPC server.
 Language=Japanese
 RPCサーバーで浮動小数点アンダーフローが発生しました。
 .
+Language=Chinese
+RPC 服务器上发生浮点下溢。
+.
+Language=Taiwanese
+RPC 伺服器發生浮點向下溢位。
+.
 
 MessageId=1771
 Severity=Success
@@ -18485,6 +24013,12 @@ A floating-point overflow occurred at the RPC server.
 .
 Language=Japanese
 RPCサーバーで浮動小数点のオーバーフローが発生しました。
+.
+Language=Chinese
+RPC 服务器上发生浮点溢出。
+.
+Language=Taiwanese
+RPC 伺服器發生浮點溢位。
 .
 
 MessageId=1772
@@ -18506,6 +24040,12 @@ The list of RPC servers available for the binding of auto handles has been exhau
 Language=Japanese
 オートハンドルのバインディングに使用できるRPCサーバーのリストを使い果たしました。
 .
+Language=Chinese
+可用于绑定自动句柄的 RPC 服务器列表已用尽。
+.
+Language=Taiwanese
+可用於繫結自動控制代碼的 RPC 伺服器清單已用盡。
+.
 
 MessageId=1773
 Severity=Success
@@ -18525,6 +24065,12 @@ Unable to open the character translation table file.
 .
 Language=Japanese
 文字変換テーブル ファイルを開くことができません。
+.
+Language=Chinese
+无法打开字符转换表文件。
+.
+Language=Taiwanese
+無法開啟字元轉換表檔案。
 .
 
 MessageId=1774
@@ -18546,6 +24092,12 @@ The file containing the character translation table has fewer than 512 bytes.
 Language=Japanese
 文字変換テーブルを含むファイルのバイト数が 512 バイト未満です。
 .
+Language=Chinese
+包含字符转换表的文件少于 512 字节。
+.
+Language=Taiwanese
+包含字元轉換表的檔案少於 512 個位元組。
+.
 
 MessageId=1775
 Severity=Success
@@ -18565,6 +24117,12 @@ A null context handle was passed from the client to the host during a remote pro
 .
 Language=Japanese
 リモート プロシージャ呼び出し中にクライアントからホストに NULL コンテキスト ハンドルが渡されました。
+.
+Language=Chinese
+远程过程调用期间，从客户端向主机传递了一个空上下文句柄。
+.
+Language=Taiwanese
+遠端程序呼叫期間，從用戶端傳遞了 Null 內容控制代碼至主機。
 .
 
 MessageId=1777
@@ -18586,6 +24144,12 @@ The context handle changed during a remote procedure call.
 Language=Japanese
 リモート プロシージャ呼び出し中にコンテキスト ハンドルが変更されました。
 .
+Language=Chinese
+在远程过程调用期间，上下文句柄已更改。
+.
+Language=Taiwanese
+在遠端程序呼叫期間，內容控制代碼已變更。
+.
 
 MessageId=1778
 Severity=Success
@@ -18605,6 +24169,12 @@ The binding handles passed to a remote procedure call do not match.
 .
 Language=Japanese
 リモート プロシージャ呼び出しに渡されたバインディング ハンドルが一致しません。
+.
+Language=Chinese
+传递到远程过程调用的绑定句柄不匹配。
+.
+Language=Taiwanese
+傳遞給遠端程序呼叫的繫結控制代碼不相符。
 .
 
 MessageId=1779
@@ -18626,6 +24196,12 @@ The stub is unable to get the remote procedure call handle.
 Language=Japanese
 スタブがリモート プロシージャ コール ハンドルを取得できません。
 .
+Language=Chinese
+存根无法获取远程过程调用句柄。
+.
+Language=Taiwanese
+虛設常式無法取得遠端程序呼叫控制代碼。
+.
 
 MessageId=1780
 Severity=Success
@@ -18645,6 +24221,12 @@ A null reference pointer was passed to the stub.
 .
 Language=Japanese
 NULL 参照ポインタがスタブに渡されました。
+.
+Language=Chinese
+向存根传递了一个空引用指针。
+.
+Language=Taiwanese
+已將 Null 參考指標傳遞給虛設常式。
 .
 
 MessageId=1781
@@ -18666,6 +24248,12 @@ The enumeration value is out of range.
 Language=Japanese
 列挙値が範囲外です。
 .
+Language=Chinese
+枚举值超出范围。
+.
+Language=Taiwanese
+列舉值超出範圍。
+.
 
 MessageId=1782
 Severity=Success
@@ -18685,6 +24273,12 @@ The byte count is too small.
 .
 Language=Japanese
 バイト数が少なすぎます。
+.
+Language=Chinese
+字节计数太小。
+.
+Language=Taiwanese
+位元組計數太小。
 .
 
 MessageId=1783
@@ -18706,6 +24300,12 @@ The stub received bad data.
 Language=Japanese
 スタブが不正なデータを受信しました。
 .
+Language=Chinese
+存根接收到错误数据。
+.
+Language=Taiwanese
+虛設常式收到錯誤的資料。
+.
 
 MessageId=1784
 Severity=Success
@@ -18725,6 +24325,12 @@ The supplied user buffer is not valid for the requested operation.
 .
 Language=Japanese
 指定されたユーザー バッファは要求された操作に対して有効ではありません。
+.
+Language=Chinese
+提供的用户缓冲区对于请求的操作无效。
+.
+Language=Taiwanese
+提供的使用者緩衝區對要求的作業無效。
 .
 
 MessageId=1785
@@ -18746,6 +24352,12 @@ The disk media is not recognized. It may not be formatted.
 Language=Japanese
 ディスク メディアが認識されません。フォーマットされていない可能性があります。
 .
+Language=Chinese
+无法识别磁盘媒体。它可能未格式化。
+.
+Language=Taiwanese
+無法辨識磁碟媒體。它可能尚未格式化。
+.
 
 MessageId=1786
 Severity=Success
@@ -18765,6 +24377,12 @@ The workstation does not have a trust secret.
 .
 Language=Japanese
 ワークステーションにトラストシークレットがありません。
+.
+Language=Chinese
+工作站没有信任机密。
+.
+Language=Taiwanese
+工作站沒有信任秘密。
 .
 
 MessageId=1787
@@ -18786,6 +24404,12 @@ The security database on the server does not have a computer account for this wo
 Language=Japanese
 サーバーのセキュリティ データベースに、このワークステーションの信頼関係のコンピュータ アカウントがありません。
 .
+Language=Chinese
+服务器上的安全数据库没有此工作站信任关系的计算机帐户。
+.
+Language=Taiwanese
+伺服器上的安全性資料庫沒有這個工作站信任關係的電腦帳戶。
+.
 
 MessageId=1788
 Severity=Success
@@ -18805,6 +24429,12 @@ The trust relationship between the primary domain and the trusted domain failed.
 .
 Language=Japanese
 プライマリ ドメインと信頼されたドメイン間の信頼関係に失敗しました。
+.
+Language=Chinese
+主域和受信任域之间的信任关系失败。
+.
+Language=Taiwanese
+主要網域和受信任網域之間的信任關係失敗。
 .
 
 MessageId=1789
@@ -18826,6 +24456,12 @@ The trust relationship between this workstation and the primary domain failed.
 Language=Japanese
 このワークステーションとプライマリドメインの信頼関係に失敗しました。
 .
+Language=Chinese
+此工作站和主域之间的信任关系失败。
+.
+Language=Taiwanese
+此工作站和主要網域之間的信任關係失敗。
+.
 
 MessageId=1790
 Severity=Success
@@ -18845,6 +24481,12 @@ The network logon failed.
 .
 Language=Japanese
 ネットワーク ログオンに失敗しました。
+.
+Language=Chinese
+网络登录失败。
+.
+Language=Taiwanese
+網路登入失敗。
 .
 
 MessageId=1791
@@ -18866,6 +24508,12 @@ A remote procedure call is already in progress for this thread.
 Language=Japanese
 このスレッドでは、リモート プロシージャ呼び出しがすでに進行中です。
 .
+Language=Chinese
+此线程的远程过程调用已在进行中。
+.
+Language=Taiwanese
+這個執行緒的遠端程序呼叫已在進行中。
+.
 
 MessageId=1792
 Severity=Success
@@ -18885,6 +24533,12 @@ An attempt was made to logon, but the network logon service was not started.
 .
 Language=Japanese
 ログオンしようとしましたが、ネットワーク ログオン サービスが開始されていません。
+.
+Language=Chinese
+试图登录，但网络登录服务没有启动。
+.
+Language=Taiwanese
+嘗試登入，但是網路登入服務尚未啟動。
 .
 
 MessageId=1793
@@ -18906,6 +24560,12 @@ The user's account has expired.
 Language=Japanese
 ユーザーアカウントの有効期限が切れました。
 .
+Language=Chinese
+用户帐户已过期。
+.
+Language=Taiwanese
+使用者帳戶已過期。
+.
 
 MessageId=1794
 Severity=Success
@@ -18925,6 +24585,12 @@ The redirector is in use and cannot be unloaded.
 .
 Language=Japanese
 リダイレクタが使用中で、アンロードできません。
+.
+Language=Chinese
+重定向器正在使用中，无法卸载。
+.
+Language=Taiwanese
+重新導向器正在使用中，無法卸載。
 .
 
 MessageId=1795
@@ -18946,6 +24612,12 @@ The specified printer driver is already installed.
 Language=Japanese
 指定されたプリンタ ドライバはすでにインストールされています。
 .
+Language=Chinese
+指定的打印机驱动程序已安装。
+.
+Language=Taiwanese
+指定的印表機驅動程式已經安裝。
+.
 
 MessageId=1796
 Severity=Success
@@ -18965,6 +24637,12 @@ The specified port is unknown.
 .
 Language=Japanese
 指定されたポートが不明です。
+.
+Language=Chinese
+指定的端口未知。
+.
+Language=Taiwanese
+指定的連接埠不明。
 .
 
 MessageId=1797
@@ -18986,6 +24664,12 @@ The printer driver is unknown.
 Language=Japanese
 プリンタドライバが不明です。
 .
+Language=Chinese
+未知的打印机驱动程序。
+.
+Language=Taiwanese
+印表機驅動程式不明。
+.
 
 MessageId=1798
 Severity=Success
@@ -19005,6 +24689,12 @@ The print processor is unknown.
 .
 Language=Japanese
 プリント プロセッサが不明です。
+.
+Language=Chinese
+未知的打印处理器。
+.
+Language=Taiwanese
+列印處理器不明。
 .
 
 MessageId=1799
@@ -19026,6 +24716,12 @@ The specified separator file is invalid.
 Language=Japanese
 指定されたセパレータファイルが無効です。
 .
+Language=Chinese
+指定的分隔文件无效。
+.
+Language=Taiwanese
+指定的分隔檔案無效。
+.
 
 MessageId=1800
 Severity=Success
@@ -19045,6 +24741,12 @@ The specified priority is invalid.
 .
 Language=Japanese
 指定された優先順位が無効です。
+.
+Language=Chinese
+指定的优先级无效。
+.
+Language=Taiwanese
+指定的優先權無效。
 .
 
 MessageId=1801
@@ -19066,6 +24768,12 @@ The printer name is invalid.
 Language=Japanese
 プリンタ名が無効です。
 .
+Language=Chinese
+打印机名称无效。
+.
+Language=Taiwanese
+印表機名稱無效。
+.
 
 MessageId=1802
 Severity=Success
@@ -19085,6 +24793,12 @@ The printer already exists.
 .
 Language=Japanese
 プリンタは既に存在します。
+.
+Language=Chinese
+打印机已存在。
+.
+Language=Taiwanese
+印表機已經存在。
 .
 
 MessageId=1803
@@ -19106,6 +24820,12 @@ The printer command is invalid.
 Language=Japanese
 プリンタコマンドが無効です。
 .
+Language=Chinese
+打印机命令无效。
+.
+Language=Taiwanese
+印表機命令無效。
+.
 
 MessageId=1804
 Severity=Success
@@ -19125,6 +24845,12 @@ The specified datatype is invalid.
 .
 Language=Japanese
 指定されたデータ型が無効です。
+.
+Language=Chinese
+指定的数据类型无效。
+.
+Language=Taiwanese
+指定的資料類型無效。
 .
 
 MessageId=1805
@@ -19146,6 +24872,12 @@ The environment specified is invalid.
 Language=Japanese
 指定された環境が無効です。
 .
+Language=Chinese
+指定的环境无效。
+.
+Language=Taiwanese
+指定的環境無效。
+.
 
 MessageId=1806
 Severity=Success
@@ -19165,6 +24897,12 @@ There are no more bindings.
 .
 Language=Japanese
 バインディングがありません。
+.
+Language=Chinese
+没有更多的绑定。
+.
+Language=Taiwanese
+沒有其他的繫結。
 .
 
 MessageId=1807
@@ -19186,6 +24924,12 @@ The account used is an interdomain trust account. Use your global user account o
 Language=Japanese
 使用されたアカウントはドメイン間信頼アカウントです。このサーバーにアクセスするには、グローバルユーザーアカウントまたはローカルユーザーアカウントを使用してください。
 .
+Language=Chinese
+使用的帐户是域间信任帐户。请使用您的全局用户帐户或本地用户帐户来访问此服务器。
+.
+Language=Taiwanese
+使用的帳戶是網域間信任帳戶。請使用您的全域使用者帳戶或本機使用者帳戶來存取此伺服器。
+.
 
 MessageId=1808
 Severity=Success
@@ -19205,6 +24949,12 @@ The account used is a computer account. Use your global user account or local us
 .
 Language=Japanese
 使用されたアカウントはコンピュータアカウントです。このサーバにアクセスするには、グローバルユーザアカウントまたはローカルユーザアカウントを使用してください。
+.
+Language=Chinese
+使用的帐户是计算机帐户。请使用您的全局用户帐户或本地用户帐户来访问此服务器。
+.
+Language=Taiwanese
+使用的帳戶是電腦帳戶。請使用您的全域使用者帳戶或本機使用者帳戶來存取此伺服器。
 .
 
 MessageId=1809
@@ -19226,6 +24976,12 @@ The account used is a server trust account. Use your global user account or loca
 Language=Japanese
 使用されたアカウントはサーバーの信頼アカウントです。このサーバーにアクセスするには、グローバルユーザーアカウントまたはローカルユーザーアカウントを使用してください。
 .
+Language=Chinese
+使用的帐户是服务器信任帐户。请使用您的全局用户帐户或本地用户帐户来访问此服务器。
+.
+Language=Taiwanese
+使用的帳戶是伺服器信任帳戶。請使用您的全域使用者帳戶或本機使用者帳戶來存取此伺服器。
+.
 
 MessageId=1810
 Severity=Success
@@ -19245,6 +25001,12 @@ The name or security ID (SID) of the domain specified is inconsistent with the t
 .
 Language=Japanese
 指定されたドメインの名前またはセキュリティ ID (SID)  が、そのドメインの信頼情報と一致しません。
+.
+Language=Chinese
+指定的域的名称或安全 ID (SID) 与该域的信任信息不一致。
+.
+Language=Taiwanese
+指定的網域名稱或安全性識別碼 (SID) 與該網域的信任資訊不一致。
 .
 
 MessageId=1811
@@ -19266,6 +25028,12 @@ The server is in use and cannot be unloaded.
 Language=Japanese
 サーバーが使用中で、アンロードできません。
 .
+Language=Chinese
+服务器正在使用中，无法卸载。
+.
+Language=Taiwanese
+伺服器正在使用中，無法卸載。
+.
 
 MessageId=1812
 Severity=Success
@@ -19285,6 +25053,12 @@ The specified image file did not contain a resource section.
 .
 Language=Japanese
 指定されたイメージ ファイルにリソース セクションが含まれていません。
+.
+Language=Chinese
+指定的映像文件不包含资源节。
+.
+Language=Taiwanese
+指定的映像檔不包含資源區段。
 .
 
 MessageId=1813
@@ -19306,6 +25080,12 @@ The specified resource type cannot be found in the image file.
 Language=Japanese
 指定されたリソース タイプがイメージ ファイルに見つかりません。
 .
+Language=Chinese
+在映像文件中找不到指定的资源类型。
+.
+Language=Taiwanese
+在映像檔中找不到指定的資源類型。
+.
 
 MessageId=1814
 Severity=Success
@@ -19325,6 +25105,12 @@ The specified resource name cannot be found in the image file.
 .
 Language=Japanese
 指定されたリソース名がイメージファイルで見つかりません。
+.
+Language=Chinese
+在映像文件中找不到指定的资源名称。
+.
+Language=Taiwanese
+在映像檔中找不到指定的資源名稱。
 .
 
 MessageId=1815
@@ -19346,6 +25132,12 @@ The specified resource language ID cannot be found in the image file.
 Language=Japanese
 指定されたリソース言語IDがイメージファイルに見つかりません。
 .
+Language=Chinese
+在映像文件中找不到指定的资源语言 ID。
+.
+Language=Taiwanese
+在映像檔中找不到指定的資源語言 ID。
+.
 
 MessageId=1816
 Severity=Success
@@ -19365,6 +25157,12 @@ Not enough quota is available to process this command.
 .
 Language=Japanese
 このコマンドを処理するのに十分なクォータがありません。
+.
+Language=Chinese
+配额不足，无法处理此命令。
+.
+Language=Taiwanese
+配額不足，無法處理此命令。
 .
 
 MessageId=1817
@@ -19386,6 +25184,12 @@ No interfaces have been registered.
 Language=Japanese
 インターフェイスが登録されていません。
 .
+Language=Chinese
+没有已注册的接口。
+.
+Language=Taiwanese
+沒有已登錄的介面。
+.
 
 MessageId=1818
 Severity=Success
@@ -19405,6 +25209,12 @@ The remote procedure call was cancelled.
 .
 Language=Japanese
 リモート プロシージャ コールがキャンセルされました。
+.
+Language=Chinese
+远程过程调用已取消。
+.
+Language=Taiwanese
+遠端程序呼叫已取消。
 .
 
 MessageId=1819
@@ -19426,6 +25236,12 @@ The binding handle does not contain all required information.
 Language=Japanese
 バインディング ハンドルに必要な情報がすべて含まれていません。
 .
+Language=Chinese
+绑定句柄不包含所有必需的信息。
+.
+Language=Taiwanese
+繫結控制代碼不包含所有必要的資訊。
+.
 
 MessageId=1820
 Severity=Success
@@ -19445,6 +25261,12 @@ A communications failure occurred during a remote procedure call.
 .
 Language=Japanese
 リモート プロシージャ呼び出し中に通信エラーが発生しました。
+.
+Language=Chinese
+在远程过程调用期间发生通信故障。
+.
+Language=Taiwanese
+遠端程序呼叫期間發生通訊失敗。
 .
 
 MessageId=1821
@@ -19466,6 +25288,12 @@ The requested authentication level is not supported.
 Language=Japanese
 要求された認証レベルはサポートされていません。
 .
+Language=Chinese
+不支持请求的身份验证级别。
+.
+Language=Taiwanese
+不支援要求的驗證層級。
+.
 
 MessageId=1822
 Severity=Success
@@ -19485,6 +25313,12 @@ No principal name registered.
 .
 Language=Japanese
 プリンシパル名が登録されていません。
+.
+Language=Chinese
+没有注册主体名称。
+.
+Language=Taiwanese
+沒有登錄主要名稱。
 .
 
 MessageId=1823
@@ -19506,6 +25340,12 @@ The error specified is not a valid Windows RPC error code.
 Language=Japanese
 指定されたエラーは有効な LiberNT RPC エラーコードではありません。
 .
+Language=Chinese
+指定的错误不是有效的 Windows RPC 错误代码。
+.
+Language=Taiwanese
+指定的錯誤不是有效的 Windows RPC 錯誤碼。
+.
 
 MessageId=1824
 Severity=Success
@@ -19525,6 +25365,12 @@ A UUID that is valid only on this computer has been allocated.
 .
 Language=Japanese
 このコンピュータでのみ有効なUUIDが割り当てられました。
+.
+Language=Chinese
+已分配仅在此计算机上有效的 UUID。
+.
+Language=Taiwanese
+已配置僅在這部電腦上有效的 UUID。
 .
 
 MessageId=1825
@@ -19546,6 +25392,12 @@ A security package specific error occurred.
 Language=Japanese
 セキュリティパッケージ固有のエラーが発生しました。
 .
+Language=Chinese
+发生了特定于安全包的错误。
+.
+Language=Taiwanese
+發生安全性套件特有的錯誤。
+.
 
 MessageId=1826
 Severity=Success
@@ -19565,6 +25417,12 @@ Thread is not canceled.
 .
 Language=Japanese
 スレッドがキャンセルされていません。
+.
+Language=Chinese
+线程未取消。
+.
+Language=Taiwanese
+執行緒未取消。
 .
 
 MessageId=1827
@@ -19586,6 +25444,12 @@ Invalid operation on the encoding/decoding handle.
 Language=Japanese
 エンコード/デコード ハンドルに対する操作が無効です。
 .
+Language=Chinese
+对编码/解码句柄的操作无效。
+.
+Language=Taiwanese
+對編碼/解碼控制代碼的操作無效。
+.
 
 MessageId=1828
 Severity=Success
@@ -19605,6 +25469,12 @@ Incompatible version of the serializing package.
 .
 Language=Japanese
 シリアル化パッケージの互換性のないバージョンです。
+.
+Language=Chinese
+序列化包的版本不兼容。
+.
+Language=Taiwanese
+序列化套件的版本不相容。
 .
 
 MessageId=1829
@@ -19626,6 +25496,12 @@ Incompatible version of the RPC stub.
 Language=Japanese
 RPC スタブの互換性のないバージョンです。
 .
+Language=Chinese
+RPC 存根的版本不兼容。
+.
+Language=Taiwanese
+RPC 虛設常式的版本不相容。
+.
 
 MessageId=1830
 Severity=Success
@@ -19645,6 +25521,12 @@ The RPC pipe object is invalid or corrupted.
 .
 Language=Japanese
 RPCパイプ オブジェクトが無効または壊れています。
+.
+Language=Chinese
+RPC 管道对象无效或已损坏。
+.
+Language=Taiwanese
+RPC 管道物件無效或已損毀。
 .
 
 MessageId=1831
@@ -19666,6 +25548,12 @@ An invalid operation was attempted on an RPC pipe object.
 Language=Japanese
 RPCパイプオブジェクトに対して無効な操作が試みられました。
 .
+Language=Chinese
+尝试对 RPC 管道对象执行无效操作。
+.
+Language=Taiwanese
+嘗試對 RPC 管道物件執行無效的操作。
+.
 
 MessageId=1832
 Severity=Success
@@ -19685,6 +25573,12 @@ Unsupported RPC pipe version.
 .
 Language=Japanese
 サポートされていないRPCパイプのバージョンです。
+.
+Language=Chinese
+不支持的 RPC 管道版本。
+.
+Language=Taiwanese
+不支援的 RPC 管道版本。
 .
 
 MessageId=1898
@@ -19706,6 +25600,12 @@ The group member was not found.
 Language=Japanese
 グループ メンバが見つかりません。
 .
+Language=Chinese
+找不到组成员。
+.
+Language=Taiwanese
+找不到群組成員。
+.
 
 MessageId=1899
 Severity=Success
@@ -19725,6 +25625,12 @@ The endpoint mapper database entry could not be created.
 .
 Language=Japanese
 エンドポイントマッパーのデータベースエントリを作成できませんでした。
+.
+Language=Chinese
+无法创建终结点映射器数据库项。
+.
+Language=Taiwanese
+無法建立端點對應程式資料庫項目。
 .
 
 MessageId=1900
@@ -19746,6 +25652,12 @@ The object universal unique identifier (UUID) is the nil UUID.
 Language=Japanese
 オブジェクトの一意識別子 (UUID)  が nil UUID です。
 .
+Language=Chinese
+对象通用唯一标识符 (UUID) 是空 UUID。
+.
+Language=Taiwanese
+物件通用唯一識別碼 (UUID) 是 nil UUID。
+.
 
 MessageId=1901
 Severity=Success
@@ -19765,6 +25677,12 @@ The specified time is invalid.
 .
 Language=Japanese
 指定された時間は無効です。
+.
+Language=Chinese
+指定的时间无效。
+.
+Language=Taiwanese
+指定的時間無效。
 .
 
 MessageId=1902
@@ -19786,6 +25704,12 @@ The specified form name is invalid.
 Language=Japanese
 指定されたフォーム名が無効です。
 .
+Language=Chinese
+指定的表单名称无效。
+.
+Language=Taiwanese
+指定的表單名稱無效。
+.
 
 MessageId=1903
 Severity=Success
@@ -19805,6 +25729,12 @@ The specified form size is invalid.
 .
 Language=Japanese
 指定されたフォームのサイズが無効です。
+.
+Language=Chinese
+指定的表单大小无效。
+.
+Language=Taiwanese
+指定的表單大小無效。
 .
 
 MessageId=1904
@@ -19826,6 +25756,12 @@ The specified printer handle is already being waited on
 Language=Japanese
 指定されたプリンタ ハンドルは既に待ち受け中です。
 .
+Language=Chinese
+指定的打印机句柄已在等待中
+.
+Language=Taiwanese
+指定的印表機控制代碼已在等候中
+.
 
 MessageId=1905
 Severity=Success
@@ -19845,6 +25781,12 @@ The specified printer has been deleted.
 .
 Language=Japanese
 指定されたプリンタは削除されました。
+.
+Language=Chinese
+指定的打印机已被删除。
+.
+Language=Taiwanese
+指定的印表機已被刪除。
 .
 
 MessageId=1906
@@ -19866,6 +25808,12 @@ The state of the printer is invalid.
 Language=Japanese
 プリンタの状態が無効です。
 .
+Language=Chinese
+打印机的状态无效。
+.
+Language=Taiwanese
+印表機的狀態無效。
+.
 
 MessageId=1907
 Severity=Success
@@ -19885,6 +25833,12 @@ The user's password must be changed before logging on the first time.
 .
 Language=Japanese
 サインインする前にユーザのパスワードを変更する必要があります。
+.
+Language=Chinese
+在首次登录之前，必须更改用户密码。
+.
+Language=Taiwanese
+在第一次登入之前，必須變更使用者的密碼。
 .
 
 MessageId=1908
@@ -19906,6 +25860,12 @@ Could not find the domain controller for this domain.
 Language=Japanese
 このドメインのドメイン コントローラーが見つかりませんでした。
 .
+Language=Chinese
+找不到此域的域控制器。
+.
+Language=Taiwanese
+找不到這個網域的網域控制站。
+.
 
 MessageId=1909
 Severity=Success
@@ -19925,6 +25885,12 @@ The referenced account is currently locked out and may not be used to log on.
 .
 Language=Japanese
 参照されているアカウントは現在ロックアウトされているため、ログオンできません。
+.
+Language=Chinese
+引用的帐户当前已锁定，且可能无法用于登录。
+.
+Language=Taiwanese
+所參照的帳戶目前已鎖定，可能無法用來登入。
 .
 
 MessageId=1910
@@ -19946,6 +25912,12 @@ The object exporter specified was not found.
 Language=Japanese
 指定されたオブジェクト エクスポーターが見つかりませんでした。
 .
+Language=Chinese
+找不到指定的对象导出程序。
+.
+Language=Taiwanese
+找不到指定的物件匯出程式。
+.
 
 MessageId=1911
 Severity=Success
@@ -19965,6 +25937,12 @@ The object specified was not found.
 .
 Language=Japanese
 指定されたオブジェクトが見つかりません。
+.
+Language=Chinese
+找不到指定的对象。
+.
+Language=Taiwanese
+找不到指定的物件。
 .
 
 MessageId=1912
@@ -19986,6 +25964,12 @@ The object resolver set specified was not found.
 Language=Japanese
 指定されたオブジェクト リゾルバ セットが見つかりません。
 .
+Language=Chinese
+找不到指定的对象解析程序集。
+.
+Language=Taiwanese
+找不到指定的物件解析程式集。
+.
 
 MessageId=1913
 Severity=Success
@@ -20005,6 +25989,12 @@ Some data remains to be sent in the request buffer.
 .
 Language=Japanese
 要求バッファに送信するデータが残っています。
+.
+Language=Chinese
+请求缓冲区中仍有数据等待发送。
+.
+Language=Taiwanese
+要求緩衝區中仍有資料等待傳送。
 .
 
 MessageId=1914
@@ -20026,6 +26016,12 @@ Invalid asynchronous remote procedure call handle.
 Language=Japanese
 無効な非同期リモート プロシージャ コール ハンドルです。
 .
+Language=Chinese
+异步远程过程调用句柄无效。
+.
+Language=Taiwanese
+無效的非同步遠端程序呼叫控制代碼。
+.
 
 MessageId=1915
 Severity=Success
@@ -20045,6 +26041,12 @@ Invalid asynchronous RPC call handle for this operation.
 .
 Language=Japanese
 この操作の無効な非同期RPCコールハンドルです。
+.
+Language=Chinese
+此操作的异步 RPC 调用句柄无效。
+.
+Language=Taiwanese
+這個操作的非同步 RPC 呼叫控制代碼無效。
 .
 
 MessageId=1916
@@ -20066,6 +26068,12 @@ The RPC pipe object has already been closed.
 Language=Japanese
 RPC パイプ オブジェクトは既に閉じられています。
 .
+Language=Chinese
+RPC 管道对象已被关闭。
+.
+Language=Taiwanese
+RPC 管道物件已經關閉。
+.
 
 MessageId=1917
 Severity=Success
@@ -20085,6 +26093,12 @@ The RPC call completed before all pipes were processed.
 .
 Language=Japanese
 すべてのパイプが処理される前にRPCコールが完了しました。
+.
+Language=Chinese
+在处理完所有管道之前，RPC 调用就已完成。
+.
+Language=Taiwanese
+在處理完所有管道之前，RPC 呼叫便已完成。
 .
 
 MessageId=1918
@@ -20106,6 +26120,12 @@ No more data is available from the RPC pipe.
 Language=Japanese
 RPCパイプから利用可能なデータはありません。
 .
+Language=Chinese
+RPC 管道中没有更多可用数据。
+.
+Language=Taiwanese
+RPC 管道中沒有更多可用的資料。
+.
 
 MessageId=1919
 Severity=Success
@@ -20125,6 +26145,12 @@ No site name is available for this machine.
 .
 Language=Japanese
 このマシンで使用可能なサイト名がありません。
+.
+Language=Chinese
+此计算机没有可用的站点名称。
+.
+Language=Taiwanese
+這部電腦沒有可用的站台名稱。
 .
 
 MessageId=1920
@@ -20146,6 +26172,12 @@ The file cannot be accessed by the system.
 Language=Japanese
 ファイルはシステムからアクセスできません。
 .
+Language=Chinese
+系统无法访问该文件。
+.
+Language=Taiwanese
+系統無法存取這個檔案。
+.
 
 MessageId=1921
 Severity=Success
@@ -20165,6 +26197,12 @@ The name of the file cannot be resolved by the system.
 .
 Language=Japanese
 ファイル名はシステムで解決できません。
+.
+Language=Chinese
+系统无法解析该文件的名称。
+.
+Language=Taiwanese
+系統無法解析這個檔案的名稱。
 .
 
 MessageId=1922
@@ -20186,6 +26224,12 @@ The entry is not of the expected type.
 Language=Japanese
 エントリが予期されたタイプではありません。
 .
+Language=Chinese
+该项不是预期的类型。
+.
+Language=Taiwanese
+該項目不是預期的類型。
+.
 
 MessageId=1923
 Severity=Success
@@ -20205,6 +26249,12 @@ Not all object UUIDs could be exported to the specified entry.
 .
 Language=Japanese
 すべてのオブジェクト UUID を指定されたエントリにエクスポートできませんでした。
+.
+Language=Chinese
+无法将所有对象 UUID 导出到指定的项。
+.
+Language=Taiwanese
+並非所有的物件 UUID 都可以匯出到指定的項目。
 .
 
 MessageId=1924
@@ -20226,6 +26276,12 @@ Interface could not be exported to the specified entry.
 Language=Japanese
 指定されたエントリにインターフェイスをエクスポートできませんでした。
 .
+Language=Chinese
+无法将接口导出到指定的项。
+.
+Language=Taiwanese
+介面無法匯出到指定的項目。
+.
 
 MessageId=1925
 Severity=Success
@@ -20245,6 +26301,12 @@ The specified profile entry could not be added.
 .
 Language=Japanese
 指定されたプロファイル エントリを追加できませんでした。
+.
+Language=Chinese
+无法添加指定的配置文件项。
+.
+Language=Taiwanese
+無法新增指定的設定檔項目。
 .
 
 MessageId=1926
@@ -20266,6 +26328,12 @@ The specified profile element could not be added.
 Language=Japanese
 指定されたプロファイル要素を追加できませんでした。
 .
+Language=Chinese
+无法添加指定的配置文件元素。
+.
+Language=Taiwanese
+無法新增指定的設定檔元素。
+.
 
 MessageId=1927
 Severity=Success
@@ -20285,6 +26353,12 @@ The specified profile element could not be removed.
 .
 Language=Japanese
 指定されたプロファイル要素を削除できませんでした。
+.
+Language=Chinese
+无法删除指定的配置文件元素。
+.
+Language=Taiwanese
+無法移除指定的設定檔元素。
 .
 
 MessageId=1928
@@ -20306,6 +26380,12 @@ The group element could not be added.
 Language=Japanese
 グループ要素を追加できませんでした。
 .
+Language=Chinese
+无法添加组元素。
+.
+Language=Taiwanese
+無法新增群組元素。
+.
 
 MessageId=1929
 Severity=Success
@@ -20325,6 +26405,12 @@ The group element could not be removed.
 .
 Language=Japanese
 グループ要素を削除できませんでした。
+.
+Language=Chinese
+无法删除组元素。
+.
+Language=Taiwanese
+無法移除群組元素。
 .
 
 MessageId=1930
@@ -20346,6 +26432,12 @@ The printer driver is not compatible with a policy enabled on your computer that
 Language=Japanese
 プリンタ ドライバは、NT 4.0 ドライバをブロックするコンピュータで有効になっているポリシーと互換性がありません。
 .
+Language=Chinese
+该打印机驱动程序与您计算机上启用的阻止 NT 4.0 驱动程序的策略不兼容。
+.
+Language=Taiwanese
+印表機驅動程式與您電腦上所啟用封鎖 NT 4.0 驅動程式的原則不相容。
+.
 
 MessageId=1931
 Severity=Success
@@ -20365,6 +26457,12 @@ The context has expired and can no longer be used.
 .
 Language=Japanese
 コンテキストの有効期限が切れたため、使用できなくなりました。
+.
+Language=Chinese
+上下文已过期，无法再使用。
+.
+Language=Taiwanese
+內容已過期，無法再使用。
 .
 
 MessageId=1932
@@ -20386,6 +26484,12 @@ The current user's delegated trust creation quota has been exceeded.
 Language=Japanese
 現在のユーザーの委任トラスト作成クォータを超えています。
 .
+Language=Chinese
+已超出当前用户的委派信任创建配额。
+.
+Language=Taiwanese
+已超過目前使用者的委派信任建立配額。
+.
 
 MessageId=1933
 Severity=Success
@@ -20405,6 +26509,12 @@ The total delegated trust creation quota has been exceeded.
 .
 Language=Japanese
 委任されたトラストの作成クォータの合計を超えました。
+.
+Language=Chinese
+已超出总委派信任创建配额。
+.
+Language=Taiwanese
+已超過委派信任建立總配額。
 .
 
 MessageId=1934
@@ -20426,6 +26536,12 @@ The current user's delegated trust deletion quota has been exceeded.
 Language=Japanese
 現在のユーザの委任されたトラストの削除クオータを超えています。
 .
+Language=Chinese
+已超出当前用户的委派信任删除配额。
+.
+Language=Taiwanese
+已超過目前使用者的委派信任刪除配額。
+.
 
 MessageId=2000
 Severity=Success
@@ -20445,6 +26561,12 @@ The pixel format is invalid.
 .
 Language=Japanese
 ピクセル形式が無効です。
+.
+Language=Chinese
+像素格式无效。
+.
+Language=Taiwanese
+像素格式無效。
 .
 
 MessageId=2001
@@ -20466,6 +26588,12 @@ The specified driver is invalid.
 Language=Japanese
 指定されたドライバが無効です。
 .
+Language=Chinese
+指定的驱动程序无效。
+.
+Language=Taiwanese
+指定的驅動程式無效。
+.
 
 MessageId=2002
 Severity=Success
@@ -20485,6 +26613,12 @@ The window style or class attribute is invalid for this operation.
 .
 Language=Japanese
 ウィンドウのスタイルまたはクラス属性が無効です。
+.
+Language=Chinese
+窗口样式或类属性对此操作无效。
+.
+Language=Taiwanese
+視窗樣式或類別屬性對於這個操作無效。
 .
 
 MessageId=2003
@@ -20506,6 +26640,12 @@ The requested metafile operation is not supported.
 Language=Japanese
 要求されたメタファイル操作はサポートされていません。
 .
+Language=Chinese
+不支持请求的图元文件操作。
+.
+Language=Taiwanese
+不支援所要求的中繼檔操作。
+.
 
 MessageId=2004
 Severity=Success
@@ -20525,6 +26665,12 @@ The requested transformation operation is not supported.
 .
 Language=Japanese
 要求された変換操作はサポートされていません。
+.
+Language=Chinese
+不支持请求的转换操作。
+.
+Language=Taiwanese
+不支援所要求的轉換操作。
 .
 
 MessageId=2005
@@ -20546,6 +26692,12 @@ The requested clipping operation is not supported.
 Language=Japanese
 要求されたクリッピング操作はサポートされていません。
 .
+Language=Chinese
+不支持请求的剪辑操作。
+.
+Language=Taiwanese
+不支援所要求的裁剪操作。
+.
 
 MessageId=2010
 Severity=Success
@@ -20565,6 +26717,12 @@ The specified color management module is invalid.
 .
 Language=Japanese
 指定されたカラー マネージメント モジュールが無効です。
+.
+Language=Chinese
+指定的颜色管理模块无效。
+.
+Language=Taiwanese
+指定的色彩管理模組無效。
 .
 
 MessageId=2011
@@ -20586,6 +26744,12 @@ The specified color profile is invalid.
 Language=Japanese
 指定されたカラープロファイルが無効です。
 .
+Language=Chinese
+指定的颜色配置文件无效。
+.
+Language=Taiwanese
+指定的色彩設定檔無效。
+.
 
 MessageId=2012
 Severity=Success
@@ -20605,6 +26769,12 @@ The specified tag was not found.
 .
 Language=Japanese
 指定されたタグが見つかりません。
+.
+Language=Chinese
+找不到指定的标记。
+.
+Language=Taiwanese
+找不到指定的標記。
 .
 
 MessageId=2013
@@ -20626,6 +26796,12 @@ A required tag is not present.
 Language=Japanese
 必須タグが存在しません。
 .
+Language=Chinese
+所需标记不存在。
+.
+Language=Taiwanese
+缺少必要的標記。
+.
 
 MessageId=2014
 Severity=Success
@@ -20645,6 +26821,12 @@ The specified tag is already present.
 .
 Language=Japanese
 指定されたタグは既に存在します。
+.
+Language=Chinese
+指定的标记已存在。
+.
+Language=Taiwanese
+指定的標記已經存在。
 .
 
 MessageId=2015
@@ -20666,6 +26848,12 @@ The specified color profile is not associated with any device.
 Language=Japanese
 指定されたカラープロファイルが指定されたデバイスに関連付けられていません。
 .
+Language=Chinese
+指定的颜色配置文件未与任何设备关联。
+.
+Language=Taiwanese
+指定的色彩設定檔未與任何裝置關聯。
+.
 
 MessageId=2016
 Severity=Success
@@ -20685,6 +26873,12 @@ The specified color profile was not found.
 .
 Language=Japanese
 指定されたカラープロファイルが見つかりません。
+.
+Language=Chinese
+找不到指定的颜色配置文件。
+.
+Language=Taiwanese
+找不到指定的色彩設定檔。
 .
 
 MessageId=2017
@@ -20706,6 +26900,12 @@ The specified color space is invalid.
 Language=Japanese
 指定された色空間が無効です。
 .
+Language=Chinese
+指定的颜色空间无效。
+.
+Language=Taiwanese
+指定的色彩空間無效。
+.
 
 MessageId=2018
 Severity=Success
@@ -20725,6 +26925,12 @@ Image Color Management is not enabled.
 .
 Language=Japanese
 イメージ カラー マネージメントが有効になっていません。
+.
+Language=Chinese
+未启用图像颜色管理。
+.
+Language=Taiwanese
+未啟用影像色彩管理。
 .
 
 MessageId=2019
@@ -20746,6 +26952,12 @@ There was an error while deleting the color transform.
 Language=Japanese
 色変換の削除中にエラーが発生しました。
 .
+Language=Chinese
+删除颜色转换时出错。
+.
+Language=Taiwanese
+刪除色彩轉換時發生錯誤。
+.
 
 MessageId=2020
 Severity=Success
@@ -20765,6 +26977,12 @@ The specified color transform is invalid.
 .
 Language=Japanese
 指定された色変換が無効です。
+.
+Language=Chinese
+指定的颜色转换无效。
+.
+Language=Taiwanese
+指定的色彩轉換無效。
 .
 
 MessageId=2021
@@ -20786,6 +27004,12 @@ The specified transform does not match the bitmap's color space.
 Language=Japanese
 指定されたトランスフォームはビットマップの色空間と一致しません。
 .
+Language=Chinese
+指定的转换与位图的颜色空间不匹配。
+.
+Language=Taiwanese
+指定的轉換與點陣圖的色彩空間不相符。
+.
 
 MessageId=2022
 Severity=Success
@@ -20805,6 +27029,12 @@ The specified named color index is not present in the profile.
 .
 Language=Japanese
 指定されたカラーインデックスがプロファイルに存在しません。
+.
+Language=Chinese
+配置文件中不存在指定的命名颜色索引。
+.
+Language=Taiwanese
+設定檔中沒有指定的具名色彩索引。
 .
 
 MessageId=2108
@@ -20826,6 +27056,12 @@ The network connection was made successfully, but the user had to be prompted fo
 Language=Japanese
 ネットワーク接続に成功しましたが、最初に指定されたパスワード以外のパスワードを入力する必要がありました。
 .
+Language=Chinese
+已成功建立网络连接，但必须提示用户输入与最初指定的密码不同的密码。
+.
+Language=Taiwanese
+已成功建立網路連線，但必須提示使用者輸入不同於最初指定密碼的密碼。
+.
 
 MessageId=2109
 Severity=Success
@@ -20845,6 +27081,12 @@ The network connection was made successfully using default credentials.
 .
 Language=Japanese
 既定の認証情報を使用してネットワーク接続に成功しました。
+.
+Language=Chinese
+已使用默认凭据成功建立网络连接。
+.
+Language=Taiwanese
+已使用預設認證成功建立網路連線。
 .
 
 MessageId=2202
@@ -20866,6 +27108,12 @@ The specified username is invalid.
 Language=Japanese
 指定されたユーザー名が無効です。
 .
+Language=Chinese
+指定的用户名无效。
+.
+Language=Taiwanese
+指定的使用者名稱無效。
+.
 
 MessageId=2250
 Severity=Success
@@ -20885,6 +27133,12 @@ This network connection does not exist.
 .
 Language=Japanese
 このネットワーク接続は存在しません。
+.
+Language=Chinese
+此网络连接不存在。
+.
+Language=Taiwanese
+此網路連線不存在。
 .
 
 MessageId=2401
@@ -20906,6 +27160,12 @@ This network connection has files open or requests pending.
 Language=Japanese
 このネットワーク接続には、開いているファイルまたは保留中の要求があります。
 .
+Language=Chinese
+此网络连接有打开的文件或挂起的请求。
+.
+Language=Taiwanese
+此網路連線有開啟的檔案或擱置中的要求。
+.
 
 MessageId=2402
 Severity=Success
@@ -20925,6 +27185,12 @@ Active connections still exist.
 .
 Language=Japanese
 アクティブな接続がまだ存在します。
+.
+Language=Chinese
+仍然存在活动连接。
+.
+Language=Taiwanese
+仍然存在使用中的連線。
 .
 
 MessageId=2404
@@ -20946,6 +27212,12 @@ The device is in use by an active process and cannot be disconnected.
 Language=Japanese
 デバイスはアクティブなプロセスによって使用中であり、切断できません。
 .
+Language=Chinese
+设备正由一个活动进程使用，无法断开连接。
+.
+Language=Taiwanese
+裝置正由使用中的處理程序使用，無法中斷連線。
+.
 
 MessageId=3000
 Severity=Success
@@ -20965,6 +27237,12 @@ The specified print monitor is unknown.
 .
 Language=Japanese
 指定されたプリントモニタが不明です。
+.
+Language=Chinese
+指定的打印监视器未知。
+.
+Language=Taiwanese
+指定的列印監視器不明。
 .
 
 MessageId=3001
@@ -20986,6 +27264,12 @@ The specified printer driver is currently in use.
 Language=Japanese
 指定されたプリンタドライバは現在使用中です。
 .
+Language=Chinese
+指定的打印机驱动程序当前正在使用中。
+.
+Language=Taiwanese
+指定的印表機驅動程式目前正在使用中。
+.
 
 MessageId=3002
 Severity=Success
@@ -21005,6 +27289,12 @@ The spool file was not found.
 .
 Language=Japanese
 スプールファイルが見つかりません。
+.
+Language=Chinese
+找不到后台打印文件。
+.
+Language=Taiwanese
+找不到多工緩衝處理檔案。
 .
 
 MessageId=3003
@@ -21026,6 +27316,12 @@ A StartDocPrinter call was not issued.
 Language=Japanese
 StartDocPrinterコールが発行されませんでした。
 .
+Language=Chinese
+尚未发出 StartDocPrinter 调用。
+.
+Language=Taiwanese
+尚未發出 StartDocPrinter 呼叫。
+.
 
 MessageId=3004
 Severity=Success
@@ -21045,6 +27341,12 @@ An AddJob call was not issued.
 .
 Language=Japanese
 AddJob呼び出しが発行されませんでした。
+.
+Language=Chinese
+尚未发出 AddJob 调用。
+.
+Language=Taiwanese
+尚未發出 AddJob 呼叫。
 .
 
 MessageId=3005
@@ -21066,6 +27368,12 @@ The specified print processor has already been installed.
 Language=Japanese
 指定されたプリント プロセッサはすでにインストールされています。
 .
+Language=Chinese
+指定的打印处理器已经安装。
+.
+Language=Taiwanese
+已經安裝指定的列印處理器。
+.
 
 MessageId=3006
 Severity=Success
@@ -21085,6 +27393,12 @@ The specified print monitor has already been installed.
 .
 Language=Japanese
 指定されたプリントモニターはすでにインストールされています。
+.
+Language=Chinese
+指定的打印监视器已安装。
+.
+Language=Taiwanese
+已經安裝指定的列印監視器。
 .
 
 MessageId=3007
@@ -21106,6 +27420,12 @@ The specified print monitor does not have the required functions.
 Language=Japanese
 指定されたプリントモニターに必要な機能がありません。
 .
+Language=Chinese
+指定的打印监视器没有所需的功能。
+.
+Language=Taiwanese
+指定的列印監視器沒有必要的功能。
+.
 
 MessageId=3008
 Severity=Success
@@ -21125,6 +27445,12 @@ The specified print monitor is currently in use.
 .
 Language=Japanese
 指定された印刷モニターは現在使用中です。
+.
+Language=Chinese
+指定的打印监视器正在使用中。
+.
+Language=Taiwanese
+指定的列印監視器正在使用中。
 .
 
 MessageId=3009
@@ -21146,6 +27472,12 @@ The requested operation is not allowed when there are jobs queued to the printer
 Language=Japanese
 プリンタにキューイングされているジョブがある場合、要求された操作は許可されません。
 .
+Language=Chinese
+当有作业排入打印机队列时，不允许执行请求的操作。
+.
+Language=Taiwanese
+印表機佇列中有工作時，不允許執行要求的操作。
+.
 
 MessageId=3010
 Severity=Success
@@ -21165,6 +27497,12 @@ The requested operation is successful. Changes will not be effective until the s
 .
 Language=Japanese
 要求された操作は成功しました。要求された操作は成功しました。
+.
+Language=Chinese
+请求的操作成功。直到重新启动系统，更改才会生效。
+.
+Language=Taiwanese
+要求的操作成功。系統重新啟動後，變更才會生效。
 .
 
 MessageId=3011
@@ -21186,6 +27524,12 @@ The requested operation is successful. Changes will not be effective until the s
 Language=Japanese
 要求された操作は成功しました。サービスが再起動されるまで変更は有効になりません。
 .
+Language=Chinese
+请求的操作成功。直到重新启动服务，更改才会生效。
+.
+Language=Taiwanese
+要求的操作成功。服務重新啟動後，變更才會生效。
+.
 
 MessageId=3012
 Severity=Success
@@ -21205,6 +27549,12 @@ No printers were found.
 .
 Language=Japanese
 プリンタが見つかりませんでした。
+.
+Language=Chinese
+找不到打印机。
+.
+Language=Taiwanese
+找不到印表機。
 .
 
 MessageId=3013
@@ -21226,6 +27576,12 @@ The printer driver is known to be unreliable.
 Language=Japanese
 プリンタドライバが信頼できないことが判明しました。
 .
+Language=Chinese
+已知该打印机驱动程序不可靠。
+.
+Language=Taiwanese
+已知印表機驅動程式不可靠。
+.
 
 MessageId=3014
 Severity=Success
@@ -21245,6 +27601,12 @@ The printer driver is known to harm the system.
 .
 Language=Japanese
 プリンタドライバがシステムに悪影響を与えることが判明しました。
+.
+Language=Chinese
+已知该打印机驱动程序会损害系统。
+.
+Language=Taiwanese
+已知印表機驅動程式會損害系統。
 .
 
 MessageId=3100
@@ -21266,6 +27628,12 @@ The XML contains an entity reference to an undefined entity.
 Language=Japanese
 ネットワークソフトウェアエラーが発生したため、操作に失敗しました。
 .
+Language=Chinese
+XML 包含对未定义实体的实体引用。
+.
+Language=Taiwanese
+XML 包含未定義實體的實體參考。
+.
 
 MessageId=3101
 Severity=Success
@@ -21285,6 +27653,12 @@ The XML contains a malformed entity reference.
 .
 Language=Japanese
 オプション %1 で制御されるリソースが不足しました。
+.
+Language=Chinese
+XML 包含格式不正确的实体引用。
+.
+Language=Taiwanese
+XML 包含格式錯誤的實體參考。
 .
 
 MessageId=3102
@@ -21307,6 +27681,12 @@ Language=Japanese
 サービスがネットワーク制御ブロック (NCB)  のセグメントで長期ロックを取得できませんでした。
 エラーコードはデータです。
 .
+Language=Chinese
+XML 包含 XML 中不允许的字符。
+.
+Language=Taiwanese
+XML 包含 XML 不允許的字元。
+.
 
 MessageId=3200
 Severity=Success
@@ -21326,6 +27706,12 @@ The manifest contained a duplicate definition for external proxy stub %1 at (%1:
 .
 Language=Japanese
 マニフェストは、(%1:%2,%3)における外部プロキシ スタブ %1 に重複する定義が含まれています。
+.
+Language=Chinese
+清单在 (%1:%2,%3) 处包含外部代理存根 %1 的重复定义
+.
+Language=Taiwanese
+資訊清單在 (%1:%2,%3) 包含外部 Proxy Stub %1 的重複定義
 .
 
 MessageId=3201
@@ -21347,6 +27733,12 @@ The manifest already contains a reference to %4 - a second reference was found a
 Language=Japanese
 マニフェストはすでに %4 への参照を含んでいます。2 番目の参照は (%1:%2,%3) で見つかりました。
 .
+Language=Chinese
+清单已包含对 %4 的引用 - 在 (%1:%2,%3) 处找到第二个引用
+.
+Language=Taiwanese
+資訊清單已經包含 %4 的參考 - 在 (%1:%2,%3) 找到第二個參考
+.
 
 MessageId=3202
 Severity=Success
@@ -21366,6 +27758,12 @@ The assembly reference at (%1:%2,%3) is invalid.
 .
 Language=Japanese
 (%1:%2,%3) におけるアセンブリ参照は無効です。
+.
+Language=Chinese
+位于 (%1:%2,%3) 的程序集引用无效。
+.
+Language=Taiwanese
+位於 (%1:%2,%3) 的組件參考無效。
 .
 
 MessageId=3203
@@ -21387,6 +27785,12 @@ The assembly definition at (%1:%2,%3) is invalid.
 Language=Japanese
 (%1:%2,%3) におけるアセンブリ定義は無効です。
 .
+Language=Chinese
+位于 (%1:%2,%3) 的程序集定义无效。
+.
+Language=Taiwanese
+位於 (%1:%2,%3) 的組件定義無效。
+.
 
 MessageId=3204
 Severity=Success
@@ -21406,6 +27810,12 @@ The manifest already contained the window class %4, found a second declaration a
 .
 Language=Japanese
 マニフェストはすでにウィンドウ クラス %4 を含んでいます。2 番目の宣言は (%1:%2,%3) で見つかりました。
+.
+Language=Chinese
+清单已包含窗口类 %4，在 (%1:%2,%3) 处找到第二个声明
+.
+Language=Taiwanese
+資訊清單已經包含視窗類別 %4，在 (%1:%2,%3) 找到第二個宣告
 .
 
 MessageId=3205
@@ -21427,6 +27837,12 @@ The manifest already declared the progId %4, found a second declaration at (%1:%
 Language=Japanese
 マニフェストはすでに progId %4 を宣言しています。2 番目の定義は (%1:%2,%3) で見つかりました。
 .
+Language=Chinese
+清单已声明 progId %4，在 (%1:%2,%3) 处找到第二个声明
+.
+Language=Taiwanese
+資訊清單已經宣告 progId %4，在 (%1:%2,%3) 找到第二個宣告
+.
 
 MessageId=3206
 Severity=Success
@@ -21446,6 +27862,12 @@ Only one noInherit tag may be present in a manifest, found a second tag at (%1:%
 .
 Language=Japanese
 マニフェスト内部に noInherit タグが一つだけなければなりません。2 番目のタグが (%1:%2,%3) で見つかりました。
+.
+Language=Chinese
+清单中只能存在一个 noInherit 标记，在 (%1:%2,%3) 处找到第二个标记
+.
+Language=Taiwanese
+資訊清單中只能有一個 noInherit 標記，在 (%1:%2,%3) 找到第二個標記
 .
 
 MessageId=3207
@@ -21467,6 +27889,12 @@ Only one noInheritable tag may be present in a manifest, found a second tag at (
 Language=Japanese
 マニフェストには、noInheritable タグが 1 つだけ存在する可能性があります。2 番目のタグが (%1:%2,%3) で見つかりました。
 .
+Language=Chinese
+清单中只能存在一个 noInheritable 标记，在 (%1:%2,%3) 处找到第二个标记
+.
+Language=Taiwanese
+資訊清單中只能有一個 noInheritable 標記，在 (%1:%2,%3) 找到第二個標記
+.
 
 MessageId=3208
 Severity=Success
@@ -21486,6 +27914,12 @@ The manifest contained a duplicate declaration of COM class %4 at (%1:%2,%3)
 .
 Language=Japanese
 マニフェスト内部の (%1:%2,%3) において COM クラス %4 の重複宣言が含まれていました。
+.
+Language=Chinese
+清单在 (%1:%2,%3) 处包含 COM 类 %4 的重复声明
+.
+Language=Taiwanese
+資訊清單在 (%1:%2,%3) 包含 COM 類別 %4 的重複宣告
 .
 
 MessageId=3209
@@ -21507,6 +27941,12 @@ The manifest already declared the file %4, a second definition was found at (%1:
 Language=Japanese
 マニフェストでファイル %4 が既に宣言されていますが、(%1:%2,%3) に 2 番目の定義が見つかりました。
 .
+Language=Chinese
+清单已声明文件 %4，在 (%1:%2,%3) 处找到第二个定义
+.
+Language=Taiwanese
+資訊清單已經宣告檔案 %4，在 (%1:%2,%3) 找到第二個定義
+.
 
 MessageId=3210
 Severity=Success
@@ -21526,6 +27966,12 @@ CLR surrogate %1 was already defined, second definition at (%1:%2,%3) is invalid
 .
 Language=Japanese
 CLR サロゲート %1 は既に定義されています。(%1:%2,%3) での 2 番目の定義は無効です。
+.
+Language=Chinese
+CLR 代理项 %1 已定义，位于 (%1:%2,%3) 的第二个定义无效。
+.
+Language=Taiwanese
+CLR 代理 %1 已經定義，位於 (%1:%2,%3) 的第二個定義無效。
 .
 
 MessageId=3211
@@ -21547,6 +27993,12 @@ Type library %1 was already defined, second definition at (%1:%2,%3) is invalid.
 Language=Japanese
 型ライブラリ %1 は既に定義されています。(%1:%2,%3) での 2 番目の定義は無効です。
 .
+Language=Chinese
+类型库 %1 已定义，位于 (%1:%2,%3) 的第二个定义无效。
+.
+Language=Taiwanese
+類型程式庫 %1 已經定義，位於 (%1:%2,%3) 的第二個定義無效。
+.
 
 MessageId=3212
 Severity=Success
@@ -21566,6 +28018,12 @@ Proxy stub definition %1 was already defined, second definition at (%1:%2,%3) is
 .
 Language=Japanese
 プロキシ・スタブ定義 %1 は既に定義されているので、(%1:%2,%3) での 2 番目の定義は無効です。
+.
+Language=Chinese
+代理存根定义 %1 已定义，位于 (%1:%2,%3) 的第二个定义无效。
+.
+Language=Taiwanese
+Proxy Stub 定義 %1 已經定義，位於 (%1:%2,%3) 的第二個定義無效。
 .
 
 MessageId=3213
@@ -21587,6 +28045,12 @@ Category friendly name %4 was already used, second definition was found at (%1:%
 Language=Japanese
 カテゴリ・フレンドリー名 %4 は既に使用されています。(%1:%2,%3) に 2 番目の定義が見つかりましたが、無効です。
 .
+Language=Chinese
+类别友好名称 %4 已被使用，在 (%1:%2,%3) 处找到的第二个定义无效。
+.
+Language=Taiwanese
+類別易記名稱 %4 已經使用，在 (%1:%2,%3) 找到的第二個定義無效。
+.
 
 MessageId=3214
 Severity=Success
@@ -21606,6 +28070,12 @@ Only one top-level assemblyIdentity tag may be present in a manifest. A second t
 .
 Language=Japanese
 マニフェストには、トップレベルの assemblyIdentity タグを 1 つだけ含めることができます。ID %4 を持つ 2 番目のタグが (%1:%2,%3) に見つかりました。
+.
+Language=Chinese
+清单中只能存在一个顶级 assemblyIdentity 标记。在 (%1:%2,%3) 处找到具有标识 %4 的第二个标记
+.
+Language=Taiwanese
+資訊清單中只能有一個最上層 assemblyIdentity 標記。在 (%1:%2,%3) 找到識別為 %4 的第二個標記
 .
 
 MessageId=3215
@@ -21627,6 +28097,12 @@ The root element for a manifest found at (%1:%2,%3) was not expected or was of t
 Language=Japanese
 (%1:%2,%3) で見つかったマニフェストのルート要素が予期されていないか、間違ったバージョンでした。
 .
+Language=Chinese
+在 (%1:%2,%3) 处找到的清单根元素不是预期的元素或版本错误。
+.
+Language=Taiwanese
+在 (%1:%2,%3) 找到的資訊清單根項目不是預期的項目，或版本不正確。
+.
 
 MessageId=3216
 Severity=Success
@@ -21646,6 +28122,12 @@ The element found at (%1:%2,%3) was not expected according to the manifest schem
 .
 Language=Japanese
 (%1:%2,%3) で見つかった要素は、マニフェスト スキーマに従って予期されていませんでした。
+.
+Language=Chinese
+根据清单架构，在 (%1:%2,%3) 处找到的元素不是预期的元素。
+.
+Language=Taiwanese
+根據資訊清單結構描述，在 (%1:%2,%3) 找到的項目不是預期的項目。
 .
 
 MessageId=3217
@@ -21667,6 +28149,12 @@ The element found at (%1:%2,%3) was missing the required attribute '%4'. See the
 Language=Japanese
 (%1:%2,%3) で見つかった要素には必須属性 '%4' がありませんでした。詳細は、マニフェスト スキーマを参照してください。
 .
+Language=Chinese
+在 (%1:%2,%3) 处找到的元素缺少必需的属性 '%4'。有关详细信息，请参阅清单架构
+.
+Language=Taiwanese
+在 (%1:%2,%3) 找到的項目缺少必要的屬性 '%4'。如需詳細資訊，請參閱資訊清單結構描述
+.
 
 MessageId=3218
 Severity=Success
@@ -21686,6 +28174,12 @@ The attribute value %4 at (%1:%2,%3) was invalid according to the schema.
 .
 Language=Japanese
 (%1:%2,%3) の属性値 %4 はスキーマに従って無効でした。
+.
+Language=Chinese
+根据架构，位于 (%1:%2,%3) 的属性值 %4 无效。
+.
+Language=Taiwanese
+根據結構描述，位於 (%1:%2,%3) 的屬性值 %4 無效。
 .
 
 MessageId=3219
@@ -21707,6 +28201,12 @@ PCDATA or CDATA found at (%1:%2,%3) in the source document was not expected in t
 Language=Japanese
 ソース ドキュメント内の (%1:%2,%3) で見つかった PCDATA または CDATA は、親要素 %4 では予期されませんでした。
 .
+Language=Chinese
+在源文档中 (%1:%2,%3) 处找到的 PCDATA 或 CDATA 不是父元素 %4 中预期的内容。
+.
+Language=Taiwanese
+在來源文件中 (%1:%2,%3) 找到的 PCDATA 或 CDATA 不是父項目 %4 中預期的內容。
+.
 
 MessageId=3220
 Severity=Success
@@ -21726,6 +28226,12 @@ The string table entry with culture %4, name %5, and value '%6' at (%1:%2,%3) du
 .
 Language=Japanese
 (%1:%2,%3) のカルチャ %4、名前 %5、値 '%6' を持つ文字列テーブル・エントリが前のエントリと重複しています。
+.
+Language=Chinese
+位于 (%1:%2,%3)、区域性为 %4、名称为 %5 且值为 '%6' 的字符串表项与上一项重复。
+.
+Language=Taiwanese
+位於 (%1:%2,%3)、文化特性為 %4、名稱為 %5 且值為 '%6' 的字串表項目與先前的項目重複。
 .
 
 MessageId=4000
@@ -21747,6 +28253,12 @@ WINS encountered an error while processing the command.
 Language=Japanese
 コマンドの処理中に WINS でエラーが発生しました。
 .
+Language=Chinese
+WINS 在处理命令时遇到错误。
+.
+Language=Taiwanese
+WINS 在處理命令時發生錯誤。
+.
 
 MessageId=4001
 Severity=Success
@@ -21766,6 +28278,12 @@ The local WINS cannot be deleted.
 .
 Language=Japanese
 ローカル WINS を削除できません。
+.
+Language=Chinese
+无法删除本地 WINS。
+.
+Language=Taiwanese
+無法刪除本機 WINS。
 .
 
 MessageId=4002
@@ -21787,6 +28305,12 @@ The importation from the file failed.
 Language=Japanese
 ファイルからのインポートに失敗しました。
 .
+Language=Chinese
+从文件导入失败。
+.
+Language=Taiwanese
+從檔案匯入失敗。
+.
 
 MessageId=4003
 Severity=Success
@@ -21806,6 +28330,12 @@ The backup failed. Was a full backup done before?
 .
 Language=Japanese
 バックアップに失敗しました。前に完全バックアップが行われましたか。
+.
+Language=Chinese
+备份失败。此前是否进行过完整备份？
+.
+Language=Taiwanese
+備份失敗。先前是否進行過完整備份？
 .
 
 MessageId=4004
@@ -21827,6 +28357,12 @@ The backup failed. Check the directory to which you are backing the database.
 Language=Japanese
 バックアップに失敗しました。データベースのバックアップ先ディレクトリを確認してください。
 .
+Language=Chinese
+备份失败。请检查要将数据库备份到的目录。
+.
+Language=Taiwanese
+備份失敗。請檢查您要將資料庫備份到的目錄。
+.
 
 MessageId=4005
 Severity=Success
@@ -21846,6 +28382,12 @@ The name does not exist in the WINS database.
 .
 Language=Japanese
 名前が WINS データベースに存在しません。
+.
+Language=Chinese
+WINS 数据库中不存在该名称。
+.
+Language=Taiwanese
+該名稱不存在於 WINS 資料庫中。
 .
 
 MessageId=4006
@@ -21867,6 +28409,12 @@ Replication with a nonconfigured partner is not allowed.
 Language=Japanese
 構成されていないパートナーとのレプリケーションは許可されていません。
 .
+Language=Chinese
+不允许与未配置的伙伴进行复制。
+.
+Language=Taiwanese
+不允許與未設定的夥伴進行複寫。
+.
 
 MessageId=4100
 Severity=Success
@@ -21886,6 +28434,12 @@ The DHCP client has obtained an IP address that is already in use on the network
 .
 Language=Japanese
 DHCPクライアントが、ネットワーク上ですでに使用されているIPアドレスを取得しました。DHCPクライアントが新しいアドレスを取得できるようになるまで、ローカル インタフェースは無効になります。
+.
+Language=Chinese
+DHCP 客户端获得了网络上已在使用的 IP 地址。在 DHCP 客户端能够获得新地址之前，本地接口将被禁用。
+.
+Language=Taiwanese
+DHCP 用戶端已取得網路上正在使用的 IP 位址。在 DHCP 用戶端能取得新位址之前，將會停用本機介面。
 .
 
 MessageId=4200
@@ -21907,6 +28461,12 @@ The GUID passed was not recognized as valid by a WMI data provider.
 Language=Japanese
 渡された GUID が WMI データプロバイダによって有効であると認識されませんでした。
 .
+Language=Chinese
+WMI 数据提供程序无法将传递的 GUID 识别为有效。
+.
+Language=Taiwanese
+WMI 資料提供者無法將傳遞的 GUID 辨識為有效。
+.
 
 MessageId=4201
 Severity=Success
@@ -21926,6 +28486,12 @@ The instance name passed was not recognized as valid by a WMI data provider.
 .
 Language=Japanese
 渡されたインスタンス名は、WMI データ プロバイダによって有効であると認識されませんでした。
+.
+Language=Chinese
+WMI 数据提供程序无法将传递的实例名识别为有效。
+.
+Language=Taiwanese
+WMI 資料提供者無法將傳遞的執行個體名稱辨識為有效。
 .
 
 MessageId=4202
@@ -21947,6 +28513,12 @@ The data item ID passed was not recognized as valid by a WMI data provider.
 Language=Japanese
 渡されたデータ項目 ID は、WMI データ プロバイダーによって有効であると認識されませんでした。
 .
+Language=Chinese
+WMI 数据提供程序无法将传递的数据项 ID 识别为有效。
+.
+Language=Taiwanese
+WMI 資料提供者無法將傳遞的資料項目識別碼辨識為有效。
+.
 
 MessageId=4203
 Severity=Success
@@ -21966,6 +28538,12 @@ The WMI request could not be completed and should be retried.
 .
 Language=Japanese
 WMI 要求を完了できませんでした。
+.
+Language=Chinese
+无法完成 WMI 请求，应该重试。
+.
+Language=Taiwanese
+無法完成 WMI 要求，應該重試。
 .
 
 MessageId=4204
@@ -21987,6 +28565,12 @@ The WMI data provider could not be located.
 Language=Japanese
 WMI データ プロバイダーが見つかりません。
 .
+Language=Chinese
+找不到 WMI 数据提供程序。
+.
+Language=Taiwanese
+找不到 WMI 資料提供者。
+.
 
 MessageId=4205
 Severity=Success
@@ -22006,6 +28590,12 @@ The WMI data provider references an instance set that has not been registered.
 .
 Language=Japanese
 WMI データ プロバイダーは、登録されていないインスタンス セットを参照しています。
+.
+Language=Chinese
+WMI 数据提供程序引用了尚未注册的实例集。
+.
+Language=Taiwanese
+WMI 資料提供者參考到尚未登錄的執行個體集。
 .
 
 MessageId=4206
@@ -22027,6 +28617,12 @@ The WMI data block or event notification has already been enabled.
 Language=Japanese
 WMI データ ブロックまたはイベント通知はすでに有効になっています。
 .
+Language=Chinese
+已启用 WMI 数据块或事件通知。
+.
+Language=Taiwanese
+WMI 資料區塊或事件通知已經啟用。
+.
 
 MessageId=4207
 Severity=Success
@@ -22046,6 +28642,12 @@ The WMI data block is no longer available.
 .
 Language=Japanese
 WMI データ ブロックは使用できなくなりました。
+.
+Language=Chinese
+WMI 数据块不再可用。
+.
+Language=Taiwanese
+WMI 資料區塊已無法使用。
 .
 
 MessageId=4208
@@ -22067,6 +28669,12 @@ The WMI data service is not available.
 Language=Japanese
 WMI データ サービスは使用できません。
 .
+Language=Chinese
+WMI 数据服务不可用。
+.
+Language=Taiwanese
+WMI 資料服務無法使用。
+.
 
 MessageId=4209
 Severity=Success
@@ -22086,6 +28694,12 @@ The WMI data provider failed to carry out the request.
 .
 Language=Japanese
 WMI データ プロバイダーが要求を実行できませんでした。
+.
+Language=Chinese
+WMI 数据提供程序未能执行请求。
+.
+Language=Taiwanese
+WMI 資料提供者無法執行要求。
 .
 
 MessageId=4210
@@ -22107,6 +28721,12 @@ The WMI MOF information is not valid.
 Language=Japanese
 WMI MOF 情報が無効です。
 .
+Language=Chinese
+WMI MOF 信息无效。
+.
+Language=Taiwanese
+WMI MOF 資訊無效。
+.
 
 MessageId=4211
 Severity=Success
@@ -22126,6 +28746,12 @@ The WMI registration information is not valid.
 .
 Language=Japanese
 WMI 登録情報が無効です。
+.
+Language=Chinese
+WMI 注册信息无效。
+.
+Language=Taiwanese
+WMI 登錄資訊無效。
 .
 
 MessageId=4212
@@ -22147,6 +28773,12 @@ The WMI data block or event notification has already been disabled.
 Language=Japanese
 WMI データ ブロックまたはイベント通知はすでに無効になっています。
 .
+Language=Chinese
+已禁用 WMI 数据块或事件通知。
+.
+Language=Taiwanese
+WMI 資料區塊或事件通知已經停用。
+.
 
 MessageId=4213
 Severity=Success
@@ -22166,6 +28798,12 @@ The WMI data item or data block is read-only.
 .
 Language=Japanese
 WMI データ項目またはデータ ブロックは読み取り専用です。
+.
+Language=Chinese
+WMI 数据项或数据块是只读的。
+.
+Language=Taiwanese
+WMI 資料項目或資料區塊為唯讀。
 .
 
 MessageId=4214
@@ -22187,6 +28825,12 @@ The WMI data item or data block could not be changed.
 Language=Japanese
 WMI データ項目またはデータ ブロックを変更できませんでした。
 .
+Language=Chinese
+无法更改 WMI 数据项或数据块。
+.
+Language=Taiwanese
+無法變更 WMI 資料項目或資料區塊。
+.
 
 MessageId=4300
 Severity=Success
@@ -22206,6 +28850,12 @@ The media identifier does not represent a valid medium.
 .
 Language=Japanese
 メディア識別子が有効なメディアを表していません。
+.
+Language=Chinese
+媒体标识符不代表有效媒体。
+.
+Language=Taiwanese
+媒體識別碼不代表有效的媒體。
 .
 
 MessageId=4301
@@ -22227,6 +28877,12 @@ The library identifier does not represent a valid library.
 Language=Japanese
 ライブラリ識別子が有効なライブラリを表していません。
 .
+Language=Chinese
+库标识符不代表有效库。
+.
+Language=Taiwanese
+媒體庫識別碼不代表有效的媒體庫。
+.
 
 MessageId=4302
 Severity=Success
@@ -22246,6 +28902,12 @@ The media pool identifier does not represent a valid media pool.
 .
 Language=Japanese
 メディアプール識別子が有効なメディアプールを表していません。
+.
+Language=Chinese
+媒体池标识符不代表有效媒体池。
+.
+Language=Taiwanese
+媒體集區識別碼不代表有效的媒體集區。
 .
 
 MessageId=4303
@@ -22267,6 +28929,12 @@ The drive and medium are not compatible or exist in different libraries.
 Language=Japanese
 ドライブとメディアに互換性がないか、異なるライブラリに存在します。
 .
+Language=Chinese
+驱动器和媒体不兼容，或存在于不同的库中。
+.
+Language=Taiwanese
+磁碟機與媒體不相容，或位於不同的媒體庫中。
+.
 
 MessageId=4304
 Severity=Success
@@ -22286,6 +28954,12 @@ The medium currently exists in an offline library and must be online to perform 
 .
 Language=Japanese
 メディアは現在オフラインのライブラリに存在するため、この操作を実行するにはオンラインにする必要があります。
+.
+Language=Chinese
+媒体当前存在于脱机库中，必须联机才能执行此操作。
+.
+Language=Taiwanese
+媒體目前位於離線媒體庫中，必須上線才能執行此操作。
 .
 
 MessageId=4305
@@ -22307,6 +28981,12 @@ The operation cannot be performed on an offline library.
 Language=Japanese
 この操作はオフラインのライブラリでは実行できません。
 .
+Language=Chinese
+无法对脱机库执行此操作。
+.
+Language=Taiwanese
+無法在離線媒體庫上執行此操作。
+.
 
 MessageId=4306
 Severity=Success
@@ -22326,6 +29006,12 @@ The library, drive, or media pool is empty.
 .
 Language=Japanese
 ライブラリ、ドライブ、またはメディアプールが空です。
+.
+Language=Chinese
+库、驱动器或媒体池为空。
+.
+Language=Taiwanese
+媒體庫、磁碟機或媒體集區是空的。
 .
 
 MessageId=4307
@@ -22347,6 +29033,12 @@ The library, drive, or media pool must be empty to perform this operation.
 Language=Japanese
 この操作を実行するには、ライブラリ、ドライブ、またはメディア プールが空である必要があります。
 .
+Language=Chinese
+库、驱动器或媒体池必须为空才能执行此操作。
+.
+Language=Taiwanese
+媒體庫、磁碟機或媒體集區必須是空的才能執行此操作。
+.
 
 MessageId=4308
 Severity=Success
@@ -22366,6 +29058,12 @@ No media is currently available in this media pool or library.
 .
 Language=Japanese
 このメディアプールまたはライブラリで現在使用可能なメディアはありません。
+.
+Language=Chinese
+此媒体池或库中当前没有可用媒体。
+.
+Language=Taiwanese
+此媒體集區或媒體庫中目前沒有可用的媒體。
 .
 
 MessageId=4309
@@ -22387,6 +29085,12 @@ A resource required for this operation is disabled.
 Language=Japanese
 この操作に必要なリソースが無効です。
 .
+Language=Chinese
+此操作所需的资源已禁用。
+.
+Language=Taiwanese
+此操作所需的資源已停用。
+.
 
 MessageId=4310
 Severity=Success
@@ -22406,6 +29110,12 @@ The media identifier does not represent a valid cleaner.
 .
 Language=Japanese
 メディア識別子が有効なクリーナーを表していません。
+.
+Language=Chinese
+媒体标识符不代表有效的清洗器。
+.
+Language=Taiwanese
+媒體識別碼不代表有效的清潔器。
 .
 
 MessageId=4311
@@ -22427,6 +29137,12 @@ The drive cannot be cleaned or does not support cleaning.
 Language=Japanese
 ドライブをクリーニングできないか、クリーニングをサポートしていません。
 .
+Language=Chinese
+驱动器无法清洗或不支持清洗。
+.
+Language=Taiwanese
+磁碟機無法清潔或不支援清潔。
+.
 
 MessageId=4312
 Severity=Success
@@ -22446,6 +29162,12 @@ The object identifier does not represent a valid object.
 .
 Language=Japanese
 オブジェクト識別子が有効なオブジェクトを表していません。
+.
+Language=Chinese
+对象标识符不代表有效对象。
+.
+Language=Taiwanese
+物件識別碼不代表有效的物件。
 .
 
 MessageId=4313
@@ -22467,6 +29189,12 @@ Unable to read from or write to the database.
 Language=Japanese
 データベースからの読み取りまたはデータベースへの書き込みができません。
 .
+Language=Chinese
+无法读取或写入数据库。
+.
+Language=Taiwanese
+無法讀取或寫入資料庫。
+.
 
 MessageId=4314
 Severity=Success
@@ -22486,6 +29214,12 @@ The database is full.
 .
 Language=Japanese
 データベースがいっぱいです。
+.
+Language=Chinese
+数据库已满。
+.
+Language=Taiwanese
+資料庫已滿。
 .
 
 MessageId=4315
@@ -22507,6 +29241,12 @@ The medium is not compatible with the device or media pool.
 Language=Japanese
 メディアがデバイスまたはメディア プールと互換性がありません。
 .
+Language=Chinese
+媒体与设备或媒体池不兼容。
+.
+Language=Taiwanese
+媒體與裝置或媒體集區不相容。
+.
 
 MessageId=4316
 Severity=Success
@@ -22526,6 +29266,12 @@ The resource required for this operation does not exist.
 .
 Language=Japanese
 この操作に必要なリソースが存在しません。
+.
+Language=Chinese
+此操作所需的资源不存在。
+.
+Language=Taiwanese
+此操作所需的資源不存在。
 .
 
 MessageId=4317
@@ -22547,6 +29293,12 @@ The operation identifier is not valid.
 Language=Japanese
 操作識別子が無効です。
 .
+Language=Chinese
+操作标识符无效。
+.
+Language=Taiwanese
+操作識別碼無效。
+.
 
 MessageId=4318
 Severity=Success
@@ -22566,6 +29318,12 @@ The media is not mounted or ready for use.
 .
 Language=Japanese
 メディアがマウントされていないか、使用可能な状態になっていません。
+.
+Language=Chinese
+媒体尚未装入或未准备好使用。
+.
+Language=Taiwanese
+媒體未掛載或尚未準備就緒。
 .
 
 MessageId=4319
@@ -22587,6 +29345,12 @@ The device is not ready for use.
 Language=Japanese
 デバイスは使用できません。
 .
+Language=Chinese
+设备尚未准备好使用。
+.
+Language=Taiwanese
+裝置尚未準備就緒。
+.
 
 MessageId=4320
 Severity=Success
@@ -22606,6 +29370,12 @@ The operator or administrator has refused the request.
 .
 Language=Japanese
 オペレータまたは管理者が要求を拒否しました。
+.
+Language=Chinese
+操作员或管理员已拒绝该请求。
+.
+Language=Taiwanese
+操作員或系統管理員已拒絕該要求。
 .
 
 MessageId=4321
@@ -22627,6 +29397,12 @@ The drive identifier does not represent a valid drive.
 Language=Japanese
 ドライブ識別子が有効なドライブを表していません。
 .
+Language=Chinese
+驱动器标识符不代表有效驱动器。
+.
+Language=Taiwanese
+磁碟機識別碼不代表有效的磁碟機。
+.
 
 MessageId=4322
 Severity=Success
@@ -22646,6 +29422,12 @@ Library is full. No slot is available for use.
 .
 Language=Japanese
 ライブラリがいっぱいです。使用可能なスロットがありません。
+.
+Language=Chinese
+库已满。没有可用的插槽。
+.
+Language=Taiwanese
+媒體庫已滿。沒有可用的插槽。
 .
 
 MessageId=4323
@@ -22667,6 +29449,12 @@ The transport cannot access the medium.
 Language=Japanese
 トランスポートがメディアにアクセスできません。
 .
+Language=Chinese
+传送器无法访问媒体。
+.
+Language=Taiwanese
+傳輸器無法存取媒體。
+.
 
 MessageId=4324
 Severity=Success
@@ -22686,6 +29474,12 @@ Unable to load the medium into the drive.
 .
 Language=Japanese
 ドライブに媒体をロードできません。
+.
+Language=Chinese
+无法将媒体加载到驱动器中。
+.
+Language=Taiwanese
+無法將媒體載入磁碟機中。
 .
 
 MessageId=4325
@@ -22707,6 +29501,12 @@ Unable to retrieve status about the drive.
 Language=Japanese
 ドライブのステータスを取得できません。
 .
+Language=Chinese
+无法检索驱动器的状态。
+.
+Language=Taiwanese
+無法擷取磁碟機的狀態。
+.
 
 MessageId=4326
 Severity=Success
@@ -22726,6 +29526,12 @@ Unable to retrieve status about the slot.
 .
 Language=Japanese
 ドライブのステータスを取得できません: スロットのステータスを取得できません。
+.
+Language=Chinese
+无法检索插槽的状态。
+.
+Language=Taiwanese
+無法擷取插槽的狀態。
 .
 
 MessageId=4327
@@ -22747,6 +29553,12 @@ Unable to retrieve status about the transport.
 Language=Japanese
 スロットのステータスを取得できません: トランスポートのステータスを取得できません。
 .
+Language=Chinese
+无法检索传送器的状态。
+.
+Language=Taiwanese
+無法擷取傳輸器的狀態。
+.
 
 MessageId=4328
 Severity=Success
@@ -22766,6 +29578,12 @@ Cannot use the transport because it is already in use.
 .
 Language=Japanese
 トランスポートは既に使用されているため使用できません。
+.
+Language=Chinese
+无法使用传送器，因为它已在使用中。
+.
+Language=Taiwanese
+無法使用傳輸器，因為它已經在使用中。
 .
 
 MessageId=4329
@@ -22787,6 +29605,12 @@ Unable to open or close the inject/eject port.
 Language=Japanese
 インジェクト/イジェクトポートを開閉できません。
 .
+Language=Chinese
+无法打开或关闭插入/弹出端口。
+.
+Language=Taiwanese
+無法開啟或關閉插入/退出連接埠。
+.
 
 MessageId=4330
 Severity=Success
@@ -22806,6 +29630,12 @@ Unable to eject the media because it is in a drive.
 .
 Language=Japanese
 ドライブ内にあるためメディアをイジェクトできない。
+.
+Language=Chinese
+无法弹出媒体，因为它位于驱动器中。
+.
+Language=Taiwanese
+無法退出媒體，因為它位於磁碟機中。
 .
 
 MessageId=4331
@@ -22827,6 +29657,12 @@ A cleaner slot is already reserved.
 Language=Japanese
 クリーナー スロットが既に予約されています。
 .
+Language=Chinese
+已保留清洗插槽。
+.
+Language=Taiwanese
+已保留清潔插槽。
+.
 
 MessageId=4332
 Severity=Success
@@ -22846,6 +29682,12 @@ A cleaner slot is not reserved.
 .
 Language=Japanese
 クリーナー スロットが予約されていません。
+.
+Language=Chinese
+未保留清洗插槽。
+.
+Language=Taiwanese
+未保留清潔插槽。
 .
 
 MessageId=4333
@@ -22867,6 +29709,12 @@ The cleaner cartridge has performed the maximum number of drive cleanings.
 Language=Japanese
 クリーナー カートリッジが最大数のドライブ クリーニングを実行しました。
 .
+Language=Chinese
+清洗盒已执行了最多次数的驱动器清洗。
+.
+Language=Taiwanese
+清潔匣已執行最大次數的磁碟機清潔。
+.
 
 MessageId=4334
 Severity=Success
@@ -22886,6 +29734,12 @@ Unexpected on-medium identifier.
 .
 Language=Japanese
 予期しないオンメディア識別子。
+.
+Language=Chinese
+意外的媒体上标识符。
+.
+Language=Taiwanese
+非預期的媒體上識別碼。
 .
 
 MessageId=4335
@@ -22907,6 +29761,12 @@ The last remaining item in this group or resource cannot be deleted.
 Language=Japanese
 このグループまたはリソースの最後に残っているアイテムは削除できません。
 .
+Language=Chinese
+无法删除此组或资源中的最后一个剩余项。
+.
+Language=Taiwanese
+無法刪除此群組或資源中最後一個剩餘的項目。
+.
 
 MessageId=4336
 Severity=Success
@@ -22926,6 +29786,12 @@ The message provided exceeds the maximum size allowed for this parameter.
 .
 Language=Japanese
 指定されたメッセージは、このパラメータで許可される最大サイズを超えます。
+.
+Language=Chinese
+提供的消息超出了此参数允许的最大大小。
+.
+Language=Taiwanese
+提供的訊息超過這個參數允許的大小上限。
 .
 
 MessageId=4337
@@ -22947,6 +29813,12 @@ The volume contains system or paging files.
 Language=Japanese
 ボリュームにシステム ファイルまたはページング ファイルが含まれています。
 .
+Language=Chinese
+该卷包含系统文件或分页文件。
+.
+Language=Taiwanese
+磁碟區包含系統或分頁檔案。
+.
 
 MessageId=4338
 Severity=Success
@@ -22966,6 +29838,12 @@ The media type cannot be removed from this library since at least one drive in t
 .
 Language=Japanese
 ライブラリ内の少なくとも1つのドライブがこのメディア タイプをサポートできると報告しているため、このメディア タイプをこのライブラリから削除できません。
+.
+Language=Chinese
+无法从此媒体库中删除该媒体类型，因为媒体库中至少有一个驱动器报告可以支持此媒体类型。
+.
+Language=Taiwanese
+無法從這個媒體櫃移除媒體類型，因為媒體櫃中至少有一部磁碟機回報支援這個媒體類型。
 .
 
 MessageId=4339
@@ -22987,6 +29865,12 @@ This offline media cannot be mounted on this system since no enabled drives are 
 Language=Japanese
 このオフライン メディアは、使用可能なドライブが存在しないため、このシステムにマウントできません。
 .
+Language=Chinese
+无法在此系统上装入此脱机媒体，因为不存在可用的已启用驱动器。
+.
+Language=Taiwanese
+無法在這個系統上掛載這個離線媒體，因為沒有任何已啟用的可用磁碟機。
+.
 
 MessageId=4340
 Severity=Success
@@ -23006,6 +29890,12 @@ A cleaner cartridge is present in the tape library.
 .
 Language=Japanese
 テープ ライブラリにクリーナー カートリッジがあります。
+.
+Language=Chinese
+磁带库中存在清洗磁带盒。
+.
+Language=Taiwanese
+磁帶櫃中有清潔卡匣。
 .
 
 MessageId=4350
@@ -23027,6 +29917,12 @@ The remote storage service was not able to recall the file.
 Language=Japanese
 このファイルは現在このコンピュータでは使用できません。
 .
+Language=Chinese
+远程存储服务无法召回该文件。
+.
+Language=Taiwanese
+遠端儲存服務無法回收該檔案。
+.
 
 MessageId=4351
 Severity=Success
@@ -23046,6 +29942,12 @@ The remote storage service is not operational at this time.
 .
 Language=Japanese
 リモート ストレージ サービスは現在動作していません。
+.
+Language=Chinese
+远程存储服务此时无法运行。
+.
+Language=Taiwanese
+遠端儲存服務目前無法運作。
 .
 
 MessageId=4352
@@ -23067,6 +29969,12 @@ The remote storage service encountered a media error.
 Language=Japanese
 リモート ストレージ サービスでメディア エラーが発生しました。
 .
+Language=Chinese
+远程存储服务遇到媒体错误。
+.
+Language=Taiwanese
+遠端儲存服務發生媒體錯誤。
+.
 
 MessageId=4390
 Severity=Success
@@ -23086,6 +29994,12 @@ The file or directory is not a reparse point.
 .
 Language=Japanese
 ファイルまたはディレクトリはリパース ポイントではありません。
+.
+Language=Chinese
+此文件或目录不是重解析点。
+.
+Language=Taiwanese
+該檔案或目錄不是重新分析點。
 .
 
 MessageId=4391
@@ -23107,6 +30021,12 @@ The reparse point attribute cannot be set because it conflicts with an existing 
 Language=Japanese
 リパース ポイント属性は既存の属性と競合するため設定できません。
 .
+Language=Chinese
+无法设置重解析点属性，因为它与现有属性冲突。
+.
+Language=Taiwanese
+無法設定重新分析點屬性，因為它與現有屬性衝突。
+.
 
 MessageId=4392
 Severity=Success
@@ -23126,6 +30046,12 @@ The data present in the reparse point buffer is invalid.
 .
 Language=Japanese
 リパース ポイント バッファに存在するデータが無効です。
+.
+Language=Chinese
+存在于重解析点缓冲区中的数据无效。
+.
+Language=Taiwanese
+重新分析點緩衝區中的資料無效。
 .
 
 MessageId=4393
@@ -23147,6 +30073,12 @@ The tag present in the reparse point buffer is invalid.
 Language=Japanese
 リパース ポイントバッファに存在するタグは無効です。
 .
+Language=Chinese
+存在于重解析点缓冲区中的标记无效。
+.
+Language=Taiwanese
+重新分析點緩衝區中的標記無效。
+.
 
 MessageId=4394
 Severity=Success
@@ -23166,6 +30098,12 @@ There is a mismatch between the tag specified in the request and the tag present
 .
 Language=Japanese
 要求で指定されたタグとリパース ポイントに存在するタグの間に不一致があります。
+.
+Language=Chinese
+请求中指定的标记与重解析点中存在的标记不匹配。
+.
+Language=Taiwanese
+要求中所指定的標記與重新分析點中的標記不符。
 .
 
 MessageId=4500
@@ -23187,6 +30125,12 @@ Single Instance Storage is not available on this volume.
 Language=Japanese
 シングル インスタンス ストレージはこのボリュームでは使用できません。
 .
+Language=Chinese
+此卷上单实例存储不可用。
+.
+Language=Taiwanese
+這個磁碟區不支援單一執行個體儲存。
+.
 
 MessageId=5001
 Severity=Success
@@ -23206,6 +30150,12 @@ The cluster resource cannot be moved to another group because other resources ar
 .
 Language=Japanese
 他のリソースがそのリソースに依存しているため、クラスタ リソースを他のグループに移動することはできません。
+.
+Language=Chinese
+无法将群集资源移到另一个组，因为有其他资源依赖于它。
+.
+Language=Taiwanese
+無法將叢集資源移到另一個群組，因為有其他資源相依於它。
 .
 
 MessageId=5002
@@ -23227,6 +30177,12 @@ The cluster resource dependency cannot be found.
 Language=Japanese
 クラスタ リソースの依存関係が見つかりません。
 .
+Language=Chinese
+找不到群集资源依赖关系。
+.
+Language=Taiwanese
+找不到叢集資源相依性。
+.
 
 MessageId=5003
 Severity=Success
@@ -23246,6 +30202,12 @@ The cluster resource cannot be made dependent on the specified resource because 
 .
 Language=Japanese
 クラスタ リソースはすでに依存関係にあるため、指定されたリソースに依存させることはできません。
+.
+Language=Chinese
+无法使群集资源依赖于指定资源，因为它已处于依赖状态。
+.
+Language=Taiwanese
+無法使叢集資源相依於指定的資源，因為它已經相依。
 .
 
 MessageId=5004
@@ -23267,6 +30229,12 @@ The cluster resource is not online.
 Language=Japanese
 クラスタ リソースがオンラインではありません。
 .
+Language=Chinese
+群集资源未联机。
+.
+Language=Taiwanese
+叢集資源不在線上。
+.
 
 MessageId=5005
 Severity=Success
@@ -23286,6 +30254,12 @@ A cluster node is not available for this operation.
 .
 Language=Japanese
 クラスタ ノードがこの操作で使用できません。
+.
+Language=Chinese
+群集节点不适用于此操作。
+.
+Language=Taiwanese
+叢集節點無法執行這項作業。
 .
 
 MessageId=5006
@@ -23307,6 +30281,12 @@ The cluster resource is not available.
 Language=Japanese
 クラスタ リソースが使用できません。
 .
+Language=Chinese
+群集资源不可用。
+.
+Language=Taiwanese
+叢集資源無法使用。
+.
 
 MessageId=5007
 Severity=Success
@@ -23326,6 +30306,12 @@ The cluster resource could not be found.
 .
 Language=Japanese
 クラスタ リソースが見つかりませんでした。
+.
+Language=Chinese
+找不到群集资源。
+.
+Language=Taiwanese
+找不到叢集資源。
 .
 
 MessageId=5008
@@ -23347,6 +30333,12 @@ The cluster is being shut down.
 Language=Japanese
 クラスタがシャットダウンされました。
 .
+Language=Chinese
+正在关闭群集。
+.
+Language=Taiwanese
+正在關閉叢集。
+.
 
 MessageId=5009
 Severity=Success
@@ -23366,6 +30358,12 @@ A cluster node cannot be evicted from the cluster unless the node is down.
 .
 Language=Japanese
 ノードがダウンしているか最後のノードでない限り、クラスタ ノードをクラスタから退去させることはできません。
+.
+Language=Chinese
+除非群集节点已关闭，否则无法将其从群集逐出。
+.
+Language=Taiwanese
+除非叢集節點已關閉，否則無法將該節點從叢集逐出。
 .
 
 MessageId=5010
@@ -23387,6 +30385,12 @@ The object already exists.
 Language=Japanese
 オブジェクトはすでに存在します。
 .
+Language=Chinese
+对象已存在。
+.
+Language=Taiwanese
+物件已經存在。
+.
 
 MessageId=5011
 Severity=Success
@@ -23406,6 +30410,12 @@ The object is already in the list.
 .
 Language=Japanese
 オブジェクトはすでにリストにあります。
+.
+Language=Chinese
+对象已在列表中。
+.
+Language=Taiwanese
+物件已經在清單中。
 .
 
 MessageId=5012
@@ -23427,6 +30437,12 @@ The cluster group is not available for any new requests.
 Language=Japanese
 クラスタ グループは新しい要求に対して使用できません。
 .
+Language=Chinese
+群集组无法接收任何新请求。
+.
+Language=Taiwanese
+叢集群組無法接受任何新要求。
+.
 
 MessageId=5013
 Severity=Success
@@ -23446,6 +30462,12 @@ The cluster group could not be found.
 .
 Language=Japanese
 クラスタ グループが見つかりません。
+.
+Language=Chinese
+找不到群集组。
+.
+Language=Taiwanese
+找不到叢集群組。
 .
 
 MessageId=5014
@@ -23467,6 +30489,12 @@ The operation could not be completed because the cluster group is not online.
 Language=Japanese
 クラスタ グループがオンラインではないため、操作を完了できませんでした。
 .
+Language=Chinese
+由于群集组未联机，因此无法完成操作。
+.
+Language=Taiwanese
+因為叢集群組不在線上，所以無法完成作業。
+.
 
 MessageId=5015
 Severity=Success
@@ -23486,6 +30514,12 @@ The cluster node is not the owner of the resource.
 .
 Language=Japanese
 指定されたクラスタ ノードはリソースの所有者ではありません。
+.
+Language=Chinese
+群集节点不是资源的所有者。
+.
+Language=Taiwanese
+叢集節點不是資源的擁有者。
 .
 
 MessageId=5016
@@ -23507,6 +30541,12 @@ The cluster node is not the owner of the group.
 Language=Japanese
 指定されたクラスタ ノードはグループの所有者ではありません。
 .
+Language=Chinese
+群集节点不是组的所有者。
+.
+Language=Taiwanese
+叢集節點不是群組的擁有者。
+.
 
 MessageId=5017
 Severity=Success
@@ -23526,6 +30566,12 @@ The cluster resource could not be created in the specified resource monitor.
 .
 Language=Japanese
 指定されたリソース モニタにクラスタ リソースを作成できませんでした。
+.
+Language=Chinese
+无法在指定的资源监视器中创建群集资源。
+.
+Language=Taiwanese
+無法在指定的資源監視器中建立叢集資源。
 .
 
 MessageId=5018
@@ -23547,6 +30593,12 @@ The cluster resource could not be brought online by the resource monitor.
 Language=Japanese
 クラスタ リソースをリソース モニタでオンラインにできませんでした。
 .
+Language=Chinese
+资源监视器无法使群集资源联机。
+.
+Language=Taiwanese
+資源監視器無法使叢集資源上線。
+.
 
 MessageId=5019
 Severity=Success
@@ -23566,6 +30618,12 @@ The operation could not be completed because the cluster resource is online.
 .
 Language=Japanese
 クラスタ リソースがオンラインであるため、操作を完了できませんでした。
+.
+Language=Chinese
+由于群集资源已联机，因此无法完成操作。
+.
+Language=Taiwanese
+因為叢集資源在線上，所以無法完成作業。
 .
 
 MessageId=5020
@@ -23587,6 +30645,12 @@ The cluster resource could not be deleted or brought offline because it is the q
 Language=Japanese
 クラスタ リソースがクォーラム リソースであるため、削除またはオフラインにできませんでした。
 .
+Language=Chinese
+无法删除或使群集资源脱机，因为它是仲裁资源。
+.
+Language=Taiwanese
+無法刪除叢集資源或使其離線，因為它是仲裁資源。
+.
 
 MessageId=5021
 Severity=Success
@@ -23606,6 +30670,12 @@ The cluster could not make the specified resource a quorum resource because it i
 .
 Language=Japanese
 クラスタが指定されたリソースをクォーラム リソースにできませんでした。
+.
+Language=Chinese
+群集无法使指定资源成为仲裁资源，因为它不具备成为仲裁资源的能力。
+.
+Language=Taiwanese
+叢集無法使指定的資源成為仲裁資源，因為它無法作為仲裁資源。
 .
 
 MessageId=5022
@@ -23627,6 +30697,12 @@ The cluster software is shutting down.
 Language=Japanese
 クラスタ ソフトウェアをシャットダウンしています。
 .
+Language=Chinese
+群集软件正在关闭。
+.
+Language=Taiwanese
+叢集軟體正在關閉。
+.
 
 MessageId=5023
 Severity=Success
@@ -23646,6 +30722,12 @@ The group or resource is not in the correct state to perform the requested opera
 .
 Language=Japanese
 グループまたはリソースが要求された操作を実行するのに適切な状態ではありません。
+.
+Language=Chinese
+组或资源未处于执行请求操作的正确状态。
+.
+Language=Taiwanese
+群組或資源的狀態不正確，無法執行要求的操作。
 .
 
 MessageId=5024
@@ -23667,6 +30749,12 @@ The properties were stored but not all changes will take effect until the next t
 Language=Japanese
 プロパティは保存されましたが、リソースが次回オンラインになるまですべての変更が反映されません。
 .
+Language=Chinese
+属性已存储，但在下次使资源联机之前，并非所有更改都会生效。
+.
+Language=Taiwanese
+內容已儲存，但必須等到下次資源上線時，所有變更才會生效。
+.
 
 MessageId=5025
 Severity=Success
@@ -23686,6 +30774,12 @@ The cluster could not make the specified resource a quorum resource because it d
 .
 Language=Japanese
 指定されたリソースが共有ストレージ クラスに属していないため、クラスタをクォーラム リソースにできませんでした。
+.
+Language=Chinese
+群集无法使指定资源成为仲裁资源，因为它不属于共享存储类。
+.
+Language=Taiwanese
+叢集無法使指定的資源成為仲裁資源，因為它不屬於共用儲存類別。
 .
 
 MessageId=5026
@@ -23707,6 +30801,12 @@ The cluster resource could not be deleted since it is a core resource.
 Language=Japanese
 クラスタ リソースはコア リソースであるため削除できませんでした。
 .
+Language=Chinese
+无法删除群集资源，因为它是核心资源。
+.
+Language=Taiwanese
+無法刪除叢集資源，因為它是核心資源。
+.
 
 MessageId=5027
 Severity=Success
@@ -23726,6 +30826,12 @@ The quorum resource failed to come online.
 .
 Language=Japanese
 クォーラム リソースのオンライン化に失敗しました。
+.
+Language=Chinese
+仲裁资源未能联机。
+.
+Language=Taiwanese
+仲裁資源上線失敗。
 .
 
 MessageId=5028
@@ -23747,6 +30853,12 @@ The quorum log could not be created or mounted successfully.
 Language=Japanese
 クォーラム ログを正常に作成またはマウントできませんでした。
 .
+Language=Chinese
+无法成功创建或装入仲裁日志。
+.
+Language=Taiwanese
+無法成功建立或掛載仲裁記錄。
+.
 
 MessageId=5029
 Severity=Success
@@ -23766,6 +30878,12 @@ The cluster log is corrupt.
 .
 Language=Japanese
 クラスタ ログが壊れています。
+.
+Language=Chinese
+群集日志已损坏。
+.
+Language=Taiwanese
+叢集記錄已損毀。
 .
 
 MessageId=5030
@@ -23787,6 +30905,12 @@ The record could not be written to the cluster log since it exceeds the maximum 
 Language=Japanese
 レコードが最大サイズを超えるため、クラスタ ログに書き込めませんでした。
 .
+Language=Chinese
+无法将记录写入群集日志，因为它超过了最大大小。
+.
+Language=Taiwanese
+無法將記錄寫入叢集記錄，因為它超過大小上限。
+.
 
 MessageId=5031
 Severity=Success
@@ -23806,6 +30930,12 @@ The cluster log exceeds its maximum size.
 .
 Language=Japanese
 クラスタ ログが最大サイズを超えました。
+.
+Language=Chinese
+群集日志超过了其最大大小。
+.
+Language=Taiwanese
+叢集記錄超過大小上限。
 .
 
 MessageId=5032
@@ -23827,6 +30957,12 @@ No checkpoint record was found in the cluster log.
 Language=Japanese
 クラスタ ログにチェックポイント レコードが見つかりませんでした。
 .
+Language=Chinese
+在群集日志中未找到检查点记录。
+.
+Language=Taiwanese
+在叢集記錄中找不到檢查點記錄。
+.
 
 MessageId=5033
 Severity=Success
@@ -23846,6 +30982,12 @@ The minimum required disk space needed for logging is not available.
 .
 Language=Japanese
 ロギングに必要な最小限のディスク領域がありません。
+.
+Language=Chinese
+日志记录所需的最小磁盘空间不可用。
+.
+Language=Taiwanese
+沒有足夠的最小所需磁碟空間可供記錄。
 .
 
 MessageId=5034
@@ -23867,6 +31009,12 @@ The cluster node failed to take control of the quorum resource because the resou
 Language=Japanese
 クラスタ ノードがクォーラム リソースの制御に失敗しました。
 .
+Language=Chinese
+群集节点未能获得对仲裁资源的控制权，因为该资源归另一个活动节点所有。
+.
+Language=Taiwanese
+叢集節點無法取得仲裁資源的控制權，因為該資源為另一個作用中節點所擁有。
+.
 
 MessageId=5035
 Severity=Success
@@ -23886,6 +31034,12 @@ A cluster network is not available for this operation.
 .
 Language=Japanese
 クラスタ ネットワークがこの操作で使用できません。
+.
+Language=Chinese
+群集网络不适用于此操作。
+.
+Language=Taiwanese
+叢集網路無法執行這項作業。
 .
 
 MessageId=5036
@@ -23907,6 +31061,12 @@ A cluster node is not available for this operation.
 Language=Japanese
 この操作ではクラスタ ノードを使用できません。
 .
+Language=Chinese
+群集节点不适用于此操作。
+.
+Language=Taiwanese
+叢集節點無法執行這項作業。
+.
 
 MessageId=5037
 Severity=Success
@@ -23926,6 +31086,12 @@ All cluster nodes must be running to perform this operation.
 .
 Language=Japanese
 この操作を実行するには、すべてのクラスタ ノードが実行中である必要があります。
+.
+Language=Chinese
+必须运行所有群集节点才能执行此操作。
+.
+Language=Taiwanese
+所有的叢集節點都必須在執行中，才能執行這項作業。
 .
 
 MessageId=5038
@@ -23947,6 +31113,12 @@ A cluster resource failed.
 Language=Japanese
 クラスタ リソースが失敗しました。
 .
+Language=Chinese
+群集资源失败。
+.
+Language=Taiwanese
+叢集資源失敗。
+.
 
 MessageId=5039
 Severity=Success
@@ -23966,6 +31138,12 @@ The cluster node is not valid.
 .
 Language=Japanese
 クラスタ ノードが無効です。
+.
+Language=Chinese
+群集节点无效。
+.
+Language=Taiwanese
+叢集節點無效。
 .
 
 MessageId=5040
@@ -23987,6 +31165,12 @@ The cluster node already exists.
 Language=Japanese
 クラスタノードはすでに存在します。
 .
+Language=Chinese
+群集节点已存在。
+.
+Language=Taiwanese
+叢集節點已存在。
+.
 
 MessageId=5041
 Severity=Success
@@ -24006,6 +31190,12 @@ A node is in the process of joining the cluster.
 .
 Language=Japanese
 ノードがクラスタに参加中です。
+.
+Language=Chinese
+某个节点正在加入群集。
+.
+Language=Taiwanese
+有節點正在加入叢集。
 .
 
 MessageId=5042
@@ -24027,6 +31217,12 @@ The cluster node was not found.
 Language=Japanese
 クラスタ ノードが見つかりませんでした。
 .
+Language=Chinese
+找不到群集节点。
+.
+Language=Taiwanese
+找不到叢集節點。
+.
 
 MessageId=5043
 Severity=Success
@@ -24046,6 +31242,12 @@ The cluster local node information was not found.
 .
 Language=Japanese
 クラスタのローカル ノード情報が見つかりませんでした。
+.
+Language=Chinese
+找不到群集本地节点信息。
+.
+Language=Taiwanese
+找不到叢集本機節點資訊。
 .
 
 MessageId=5044
@@ -24067,6 +31269,12 @@ The cluster network already exists.
 Language=Japanese
 クラスタ ネットワークは既に存在します。
 .
+Language=Chinese
+群集网络已存在。
+.
+Language=Taiwanese
+叢集網路已存在。
+.
 
 MessageId=5045
 Severity=Success
@@ -24086,6 +31294,12 @@ The cluster network was not found.
 .
 Language=Japanese
 クラスタ ネットワークが見つかりませんでした。
+.
+Language=Chinese
+找不到群集网络。
+.
+Language=Taiwanese
+找不到叢集網路。
 .
 
 MessageId=5046
@@ -24107,6 +31321,12 @@ The cluster network interface already exists.
 Language=Japanese
 クラスタ ネットワーク インタフェースは既に存在します。
 .
+Language=Chinese
+群集网络接口已存在。
+.
+Language=Taiwanese
+叢集網路介面已存在。
+.
 
 MessageId=5047
 Severity=Success
@@ -24126,6 +31346,12 @@ The cluster network interface was not found.
 .
 Language=Japanese
 クラスタ ネットワーク インタフェースが見つかりませんでした。
+.
+Language=Chinese
+找不到群集网络接口。
+.
+Language=Taiwanese
+找不到叢集網路介面。
 .
 
 MessageId=5048
@@ -24147,6 +31373,12 @@ The cluster request is not valid for this object.
 Language=Japanese
 クラスタ要求はこのオブジェクトに対して有効ではありません。
 .
+Language=Chinese
+群集请求对此对象无效。
+.
+Language=Taiwanese
+叢集要求對此物件無效。
+.
 
 MessageId=5049
 Severity=Success
@@ -24166,6 +31398,12 @@ The cluster network provider is not valid.
 .
 Language=Japanese
 クラスタ ネットワーク プロバイダが無効です。
+.
+Language=Chinese
+群集网络提供程序无效。
+.
+Language=Taiwanese
+叢集網路提供者無效。
 .
 
 MessageId=5050
@@ -24187,6 +31425,12 @@ The cluster node is down.
 Language=Japanese
 クラスタ ノードがダウンしています。
 .
+Language=Chinese
+群集节点已关闭。
+.
+Language=Taiwanese
+叢集節點已關閉。
+.
 
 MessageId=5051
 Severity=Success
@@ -24206,6 +31450,12 @@ The cluster node is not reachable.
 .
 Language=Japanese
 クラスタ ノードにアクセスできません。
+.
+Language=Chinese
+无法访问群集节点。
+.
+Language=Taiwanese
+無法連線到叢集節點。
 .
 
 MessageId=5052
@@ -24227,6 +31477,12 @@ The cluster node is not a member of the cluster.
 Language=Japanese
 クラスタノードはクラスタのメンバではありません。
 .
+Language=Chinese
+该群集节点不是群集的成员。
+.
+Language=Taiwanese
+該叢集節點不是叢集的成員。
+.
 
 MessageId=5053
 Severity=Success
@@ -24246,6 +31502,12 @@ A cluster join operation is not in progress.
 .
 Language=Japanese
 クラスタ参加操作が進行中ではありません。
+.
+Language=Chinese
+没有正在进行的群集加入操作。
+.
+Language=Taiwanese
+沒有正在進行的叢集加入作業。
 .
 
 MessageId=5054
@@ -24267,6 +31529,12 @@ The cluster network is not valid.
 Language=Japanese
 クラスタ ネットワークが無効です。
 .
+Language=Chinese
+群集网络无效。
+.
+Language=Taiwanese
+叢集網路無效。
+.
 
 MessageId=5056
 Severity=Success
@@ -24286,6 +31554,12 @@ The cluster node is up.
 .
 Language=Japanese
 クラスタ ノードがアップしました。
+.
+Language=Chinese
+群集节点已启动。
+.
+Language=Taiwanese
+叢集節點已啟動。
 .
 
 MessageId=5057
@@ -24307,6 +31581,12 @@ The cluster IP address is already in use.
 Language=Japanese
 クラスタIPアドレスはすでに使用されています。
 .
+Language=Chinese
+群集 IP 地址已被使用。
+.
+Language=Taiwanese
+叢集 IP 位址已被使用。
+.
 
 MessageId=5058
 Severity=Success
@@ -24326,6 +31606,12 @@ The cluster node is not paused.
 .
 Language=Japanese
 クラスタノードは一時停止していません。
+.
+Language=Chinese
+群集节点未暂停。
+.
+Language=Taiwanese
+叢集節點未暫停。
 .
 
 MessageId=5059
@@ -24347,6 +31633,12 @@ No cluster security context is available.
 Language=Japanese
 クラスタ セキュリティ コンテキストがありません。
 .
+Language=Chinese
+没有可用的群集安全上下文。
+.
+Language=Taiwanese
+沒有可用的叢集安全性內容。
+.
 
 MessageId=5060
 Severity=Success
@@ -24366,6 +31658,12 @@ The cluster network is not configured for internal cluster communication.
 .
 Language=Japanese
 クラスタ ネットワークがクラスタ内部通信用に構成されていません。
+.
+Language=Chinese
+群集网络未配置为用于群集内部通信。
+.
+Language=Taiwanese
+叢集網路未設定為用於叢集內部通訊。
 .
 
 MessageId=5061
@@ -24387,6 +31685,12 @@ The cluster node is already up.
 Language=Japanese
 クラスタ ノードがすでに起動しています。
 .
+Language=Chinese
+群集节点已经启动。
+.
+Language=Taiwanese
+叢集節點已經啟動。
+.
 
 MessageId=5062
 Severity=Success
@@ -24406,6 +31710,12 @@ The cluster node is already down.
 .
 Language=Japanese
 クラスタ ノードはすでにダウンしています。
+.
+Language=Chinese
+群集节点已经关闭。
+.
+Language=Taiwanese
+叢集節點已經關閉。
 .
 
 MessageId=5063
@@ -24427,6 +31737,12 @@ The cluster network is already online.
 Language=Japanese
 クラスタ ネットワークはすでにオンラインです。
 .
+Language=Chinese
+群集网络已经联机。
+.
+Language=Taiwanese
+叢集網路已經上線。
+.
 
 MessageId=5064
 Severity=Success
@@ -24446,6 +31762,12 @@ The cluster network is already offline.
 .
 Language=Japanese
 クラスタ ネットワークはすでにオフラインです。
+.
+Language=Chinese
+群集网络已经脱机。
+.
+Language=Taiwanese
+叢集網路已經離線。
 .
 
 MessageId=5065
@@ -24467,6 +31789,12 @@ The cluster node is already a member of the cluster.
 Language=Japanese
 クラスタノードはすでにクラスタのメンバです。
 .
+Language=Chinese
+该群集节点已是群集的成员。
+.
+Language=Taiwanese
+該叢集節點已是叢集的成員。
+.
 
 MessageId=5066
 Severity=Success
@@ -24486,6 +31814,12 @@ The cluster network is the only one configured for internal cluster communicatio
 .
 Language=Japanese
 クラスタ ネットワークは、2つ以上のアクティブなクラスタ ノード間のクラスタ内部通信用に構成されたものだけです。内部通信機能はネットワークから削除できません。
+.
+Language=Chinese
+此群集网络是唯一配置用于在两个或多个活动群集节点之间进行群集内部通信的网络。无法从此网络移除内部通信功能。
+.
+Language=Taiwanese
+此叢集網路是唯一設定用於兩個或多個使用中叢集節點之間內部通訊的網路。無法從此網路移除內部通訊功能。
 .
 
 MessageId=5067
@@ -24507,6 +31841,12 @@ One or more cluster resources depend on the network to provide service to client
 Language=Japanese
 1つ以上のクラスタ リソースがクライアントにサービスを提供するためにネットワークに依存しています。クライアント アクセス ケイパビリティをネットワークから削除できません。
 .
+Language=Chinese
+一个或多个群集资源依赖此网络向客户端提供服务。无法从此网络移除客户端访问功能。
+.
+Language=Taiwanese
+一個或多個叢集資源依賴此網路為用戶端提供服務。無法從此網路移除用戶端存取功能。
+.
 
 MessageId=5068
 Severity=Success
@@ -24526,6 +31866,12 @@ This operation cannot be performed on the cluster resource as it the quorum reso
 .
 Language=Japanese
 この操作はクォーラム リソースを含むクラスタ グループでは現在実行できません。
+.
+Language=Chinese
+无法对该群集资源执行此操作，因为它是仲裁资源。您不能使仲裁资源脱机或修改其可能的所有者列表。
+.
+Language=Taiwanese
+無法對該叢集資源執行此作業，因為它是仲裁資源。您不能讓仲裁資源離線或修改其可能的擁有者清單。
 .
 
 MessageId=5069
@@ -24547,6 +31893,12 @@ The cluster quorum resource is not allowed to have any dependencies.
 Language=Japanese
 クラスタ クォーラム リソースは依存関係を持つことを許可されていません。
 .
+Language=Chinese
+不允许群集仲裁资源有任何依赖项。
+.
+Language=Taiwanese
+不允許叢集仲裁資源有任何相依性。
+.
 
 MessageId=5070
 Severity=Success
@@ -24566,6 +31918,12 @@ The cluster node is paused.
 .
 Language=Japanese
 クラスタ ノードが一時停止しています。
+.
+Language=Chinese
+群集节点已暂停。
+.
+Language=Taiwanese
+叢集節點已暫停。
 .
 
 MessageId=5071
@@ -24588,6 +31946,12 @@ Language=Japanese
 クラスタ リソースをオンラインにできません。
 所有ノードはこのリソースを実行できません。
 .
+Language=Chinese
+无法使群集资源联机。所有者节点无法运行此资源。
+.
+Language=Taiwanese
+無法讓叢集資源上線。擁有者節點無法執行此資源。
+.
 
 MessageId=5072
 Severity=Success
@@ -24607,6 +31971,12 @@ The cluster node is not ready to perform the requested operation.
 .
 Language=Japanese
 クラスタ ノードが要求された操作を実行する準備ができていません。
+.
+Language=Chinese
+群集节点尚未准备好执行请求的操作。
+.
+Language=Taiwanese
+叢集節點尚未準備好執行要求的作業。
 .
 
 MessageId=5073
@@ -24628,6 +31998,12 @@ The cluster node is shutting down.
 Language=Japanese
 クラスタ ノードをシャットダウンしています。
 .
+Language=Chinese
+群集节点正在关闭。
+.
+Language=Taiwanese
+叢集節點正在關閉。
+.
 
 MessageId=5074
 Severity=Success
@@ -24647,6 +32023,12 @@ The cluster join operation was aborted.
 .
 Language=Japanese
 クラスタ参加操作が中断されました。
+.
+Language=Chinese
+群集加入操作已中止。
+.
+Language=Taiwanese
+叢集加入作業已中止。
 .
 
 MessageId=5075
@@ -24668,6 +32050,12 @@ The cluster join operation failed due to incompatible software versions between 
 Language=Japanese
 参加ノードとクラスタ内の他のノードのオペレーティング システムのバージョンに互換性がないため、ノードのクラスタ参加に失敗しました。
 .
+Language=Chinese
+由于加入节点与其发起节点之间的软件版本不兼容，群集加入操作失败。
+.
+Language=Taiwanese
+由於加入的節點與其發起節點之間的軟體版本不相容，叢集加入作業失敗。
+.
 
 MessageId=5076
 Severity=Success
@@ -24687,6 +32075,12 @@ This resource cannot be created because the cluster has reached the limit on the
 .
 Language=Japanese
 クラスタが監視できるリソース数の上限に達したため、このリソースを作成できません。
+.
+Language=Chinese
+无法创建此资源，因为群集已达到其可监视的资源数量上限。
+.
+Language=Taiwanese
+無法建立此資源，因為叢集已達到其可監視的資源數量上限。
 .
 
 MessageId=5077
@@ -24708,6 +32102,12 @@ The system configuration changed during the cluster join or form operation. The 
 Language=Japanese
 クラスタ参加またはフォーム操作中にシステム構成が変更されました。参加またはフォーム操作は中止されました。
 .
+Language=Chinese
+在加入或形成群集操作期间，系统配置发生更改。加入或形成操作已中止。
+.
+Language=Taiwanese
+在加入或建立叢集作業期間，系統組態已變更。加入或建立作業已中止。
+.
 
 MessageId=5078
 Severity=Success
@@ -24727,6 +32127,12 @@ The specified resource type was not found.
 .
 Language=Japanese
 指定されたリソース タイプが見つかりませんでした。
+.
+Language=Chinese
+找不到指定的资源类型。
+.
+Language=Taiwanese
+找不到指定的資源類型。
 .
 
 MessageId=5079
@@ -24748,6 +32154,12 @@ The specified node does not support a resource of this type. This may be due to 
 Language=Japanese
 指定されたノードはこのタイプのリソースをサポートしていません。これは、バージョンの不一致、またはこのノードにリソースDLLがないことが原因です。
 .
+Language=Chinese
+指定的节点不支持此类型的资源。这可能是由于版本不一致或此节点上缺少资源 DLL 所致。
+.
+Language=Taiwanese
+指定的節點不支援此類型的資源。這可能是因為版本不一致，或此節點上缺少資源 DLL 所致。
+.
 
 MessageId=5080
 Severity=Success
@@ -24767,6 +32179,12 @@ The specified resource name is supported by this resource DLL. This may be due t
 .
 Language=Japanese
 指定されたリソース名は、このリソースDLLではサポートされていません。これは、リソースDLLに提供された名前が間違っている (または変更された) ことが原因である可能性があります。
+.
+Language=Chinese
+此资源 DLL 不支持指定的资源名称。这可能是因为向资源 DLL 提供了错误（或已更改）的名称。
+.
+Language=Taiwanese
+此資源 DLL 不支援指定的資源名稱。這可能是因為提供給資源 DLL 的名稱錯誤（或已變更）。
 .
 
 MessageId=5081
@@ -24788,6 +32206,12 @@ No authentication package could be registered with the RPC server.
 Language=Japanese
 認証パッケージを RPC サーバーに登録できませんでした。
 .
+Language=Chinese
+无法向 RPC 服务器注册任何身份验证包。
+.
+Language=Taiwanese
+無法向 RPC 伺服器註冊任何驗證套件。
+.
 
 MessageId=5082
 Severity=Success
@@ -24807,6 +32231,12 @@ You cannot bring the group online because the owner of the group is not in the p
 .
 Language=Japanese
 グループの所有者がグループの優先リストにないため、グループをオンラインにできません。グループの所有者ノードを変更するには、グループを移動してください。
+.
+Language=Chinese
+无法使该组联机，因为该组的所有者不在该组的首选列表中。若要更改该组的所有者节点，请移动该组。
+.
+Language=Taiwanese
+無法讓該群組上線，因為該群組的擁有者不在該群組的慣用清單中。若要變更該群組的擁有者節點，請移動該群組。
 .
 
 MessageId=5083
@@ -24828,6 +32258,12 @@ The join operation failed because the cluster database sequence number has chang
 Language=Japanese
 クラスタ データベースのシーケンス番号が変更されたか、ロッカー ノードと互換性がないため、参加操作に失敗しました。これは、参加中にクラスタ データベースが変更された場合に、参加操作中に発生する可能性があります。
 .
+Language=Chinese
+加入操作失败，因为群集数据库序列号已更改或与锁定节点不兼容。如果在加入期间群集数据库正在发生更改，则在加入操作期间可能会出现此情况。
+.
+Language=Taiwanese
+加入作業失敗，因為叢集資料庫序號已變更或與鎖定節點不相容。如果在加入期間叢集資料庫正在變更，則在加入作業期間可能會發生這種情況。
+.
 
 MessageId=5084
 Severity=Success
@@ -24847,6 +32283,12 @@ The resource monitor will not allow the fail operation to be performed while the
 .
 Language=Japanese
 リソースが現在の状態の間、リソース モニタはフェイル操作の実行を許可しません。リソースがペンディング状態の場合に発生する可能性があります。
+.
+Language=Chinese
+当资源处于当前状态时，资源监视器不允许执行故障操作。如果资源处于挂起状态，则可能会发生此情况。
+.
+Language=Taiwanese
+當資源處於目前狀態時，資源監視器不允許執行失敗作業。如果資源處於擱置狀態，則可能會發生這種情況。
 .
 
 MessageId=5085
@@ -24868,6 +32310,12 @@ A non locker code got a request to reserve the lock for making global updates.
 Language=Japanese
 非ロッカー コードがグローバル更新のためのロック予約要求を受け取りました。
 .
+Language=Chinese
+非锁定器代码收到保留锁以进行全局更新的请求。
+.
+Language=Taiwanese
+非鎖定器程式碼收到保留鎖定以進行全域更新的要求。
+.
 
 MessageId=5086
 Severity=Success
@@ -24887,6 +32335,12 @@ The quorum disk could not be located by the cluster service.
 .
 Language=Japanese
 クラスタサービスによってクォーラムディスクを検出できませんでした。
+.
+Language=Chinese
+群集服务找不到仲裁磁盘。
+.
+Language=Taiwanese
+叢集服務找不到仲裁磁碟。
 .
 
 MessageId=5087
@@ -24908,6 +32362,12 @@ The backup up cluster database is possibly corrupt.
 Language=Japanese
 バックアップされたクラスタ データベースが破損している可能性があります。
 .
+Language=Chinese
+备份的群集数据库可能已损坏。
+.
+Language=Taiwanese
+備份的叢集資料庫可能已損毀。
+.
 
 MessageId=5088
 Severity=Success
@@ -24927,6 +32387,12 @@ A DFS root already exists in this cluster node.
 .
 Language=Japanese
 DFSルートがこのクラスタノードにすでに存在します。
+.
+Language=Chinese
+此群集节点中已存在 DFS 根。
+.
+Language=Taiwanese
+此叢集節點中已存在 DFS 根目錄。
 .
 
 MessageId=5089
@@ -24948,6 +32414,12 @@ An attempt to modify a resource property failed because it conflicts with anothe
 Language=Japanese
 リソース プロパティを変更しようとしましたが、既存のプロパティと競合したため変更できませんでした。
 .
+Language=Chinese
+尝试修改资源属性失败，因为它与另一个现有属性冲突。
+.
+Language=Taiwanese
+嘗試修改資源內容失敗，因為它與另一個現有內容衝突。
+.
 
 MessageId=5890
 Severity=Success
@@ -24967,6 +32439,12 @@ An operation was attempted that is incompatible with the current membership stat
 .
 Language=Japanese
 ノードの現在のメンバシップ状態と互換性のない操作を試みました。
+.
+Language=Chinese
+试图执行与节点当前成员身份状态不兼容的操作。
+.
+Language=Taiwanese
+嘗試執行與節點目前成員資格狀態不相容的操作。
 .
 
 MessageId=5891
@@ -24988,6 +32466,12 @@ The quorum resource does not contain the quorum log.
 Language=Japanese
 クォーラムリソースにクォーラム ログが含まれていません。
 .
+Language=Chinese
+仲裁资源不包含仲裁日志。
+.
+Language=Taiwanese
+仲裁資源不包含仲裁記錄。
+.
 
 MessageId=5892
 Severity=Success
@@ -25007,6 +32491,12 @@ The membership engine requested shutdown of the cluster service on this node.
 .
 Language=Japanese
 メンバーシップ エンジンがこのノードのクラスタ サービスのシャットダウンを要求しました。
+.
+Language=Chinese
+成员身份引擎请求关闭此节点上的群集服务。
+.
+Language=Taiwanese
+成員資格引擎要求關閉此節點上的叢集服務。
 .
 
 MessageId=5893
@@ -25028,6 +32518,12 @@ The join operation failed because the cluster instance ID of the joining node do
 Language=Japanese
 参加ノードのクラスタ インスタンスIDがスポンサー ノードのクラスタ インスタンスIDと一致しないため、参加操作は失敗しました。
 .
+Language=Chinese
+加入操作失败，因为正在加入的节点的群集实例 ID 与发起节点的群集实例 ID 不匹配。
+.
+Language=Taiwanese
+加入操作失敗，因為正在加入的節點之叢集執行個體識別碼與贊助節點的叢集執行個體識別碼不相符。
+.
 
 MessageId=5894
 Severity=Success
@@ -25047,6 +32543,12 @@ A matching network for the specified IP address could not be found. Please also 
 .
 Language=Japanese
 指定されたIPアドレスに一致するクラスタ ネットワークが見つかりませんでした。
+.
+Language=Chinese
+找不到与指定 IP 地址匹配的网络。请同时指定子网掩码和群集网络。
+.
+Language=Taiwanese
+找不到與指定 IP 位址相符的網路。請同時指定子網路遮罩和叢集網路。
 .
 
 MessageId=5895
@@ -25068,6 +32570,12 @@ The actual data type of the property did not match the expected data type of the
 Language=Japanese
 プロパティの実際のデータ型がプロパティの予想されるデータ型と一致しませんでした。
 .
+Language=Chinese
+属性的实际数据类型与属性的预期数据类型不匹配。
+.
+Language=Taiwanese
+內容的實際資料類型與內容的預期資料類型不相符。
+.
 
 MessageId=5896
 Severity=Success
@@ -25087,6 +32595,12 @@ The cluster node was evicted from the cluster successfully, but the node was not
 .
 Language=Japanese
 クラスタ ノードは正常にクラスタから削除されましたが、ノードはクリーンアップされませんでした。どのクリーンアップ手順が失敗し、どのように回復するかを確認するには、イベントビューアを使用してFailover Clusteringアプリケーションのイベントログを参照してください。
+.
+Language=Chinese
+群集节点已成功从群集中逐出，但未能清理该节点。有关未清理该节点的原因的扩展状态信息可用。
+.
+Language=Taiwanese
+已成功將叢集節點從叢集逐出，但尚未清除該節點。有可用的延伸狀態資訊可說明未清除該節點的原因。
 .
 
 MessageId=5897
@@ -25108,6 +32622,12 @@ Two or more parameter values specified for a resource's properties are in confli
 Language=Japanese
 リソースのプロパティに指定された2つ以上のパラメータ値が競合しています。
 .
+Language=Chinese
+为资源的属性指定的两个或多个参数值存在冲突。
+.
+Language=Taiwanese
+為資源的內容指定的兩個或多個參數值發生衝突。
+.
 
 MessageId=5898
 Severity=Success
@@ -25127,6 +32647,12 @@ This computer cannot be made a member of a cluster.
 .
 Language=Japanese
 このコンピュータをクラスタのメンバにできません。
+.
+Language=Chinese
+此计算机无法成为群集的成员。
+.
+Language=Taiwanese
+這部電腦無法成為叢集的成員。
 .
 
 MessageId=5899
@@ -25148,6 +32674,12 @@ This computer cannot be made a member of a cluster because it does not have the 
 Language=Japanese
 このコンピュータには正しいバージョンのLiberNTがインストールされていないため、クラスタのメンバにできません。
 .
+Language=Chinese
+此计算机无法成为群集的成员，因为它没有安装正确版本的 Windows。
+.
+Language=Taiwanese
+這部電腦無法成為叢集的成員，因為它未安裝正確版本的 Windows。
+.
 
 MessageId=5900
 Severity=Success
@@ -25167,6 +32699,12 @@ A cluster cannot be created with the specified cluster name because that cluster
 .
 Language=Japanese
 指定したクラスタ名がすでに使用されているため、指定したクラスタ名でクラスタを作成できません。別のクラスタ名を指定してください。
+.
+Language=Chinese
+无法使用指定的群集名称创建群集，因为该群集名称已被使用。请为群集指定其他名称。
+.
+Language=Taiwanese
+無法使用指定的叢集名稱建立叢集，因為該叢集名稱已經在使用中。請為叢集指定其他名稱。
 .
 
 MessageId=5901
@@ -25188,6 +32726,12 @@ The cluster configuration action has already been committed.
 Language=Japanese
 クラスタ構成アクションはすでにコミットされています。
 .
+Language=Chinese
+已提交群集配置操作。
+.
+Language=Taiwanese
+已經認可叢集設定動作。
+.
 
 MessageId=5902
 Severity=Success
@@ -25207,6 +32751,12 @@ The cluster configuration action could not be rolled back.
 .
 Language=Japanese
 クラスタ構成アクションをロールバックできませんでした。
+.
+Language=Chinese
+无法回滚群集配置操作。
+.
+Language=Taiwanese
+無法回復叢集設定動作。
 .
 
 MessageId=5903
@@ -25228,6 +32778,12 @@ The drive letter assigned to a system disk on one node conflicted with the drive
 Language=Japanese
 あるノードのシステム ディスクに割り当てられたドライブ文字と、別のノードのディスクに割り当てられたドライブ文字が競合しました。
 .
+Language=Chinese
+一个节点上分配给系统磁盘的驱动器号与另一个节点上分配给磁盘的驱动器号冲突。
+.
+Language=Taiwanese
+指派給某個節點上系統磁碟的磁碟機代號與指派給另一個節點上磁碟的磁碟機代號發生衝突。
+.
 
 MessageId=5904
 Severity=Success
@@ -25247,6 +32803,12 @@ One or more nodes in the cluster are running a version of Windows that does not 
 .
 Language=Japanese
 クラスタ内の1つまたは複数のノードで、この操作をサポートしないバージョンのLiberNTが実行されています。
+.
+Language=Chinese
+群集中的一个或多个节点正在运行不支持此操作的 Windows 版本。
+.
+Language=Taiwanese
+叢集中的一個或多個節點正在執行不支援此作業的 Windows 版本。
 .
 
 MessageId=5905
@@ -25268,6 +32830,12 @@ The name of the corresponding computer account doesn't match the Network Name fo
 Language=Japanese
 対応するコンピュータのアカウント名がこのリソースのネットワーク名に一致しません。
 .
+Language=Chinese
+对应计算机帐户的名称与此资源的“网络名称”不匹配。
+.
+Language=Taiwanese
+對應電腦帳戶的名稱與此資源的「網路名稱」不相符。
+.
 
 MessageId=5906
 Severity=Success
@@ -25287,6 +32855,12 @@ No network adapters are available.
 .
 Language=Japanese
 使用可能なネットワーク アダプタがありません。
+.
+Language=Chinese
+没有可用的网络适配器。
+.
+Language=Taiwanese
+沒有可用的網路介面卡。
 .
 
 MessageId=5907
@@ -25308,6 +32882,12 @@ The cluster node has been poisoned.
 Language=Japanese
 クラスタ ノードがポイズンされました。
 .
+Language=Chinese
+群集节点已被毒化。
+.
+Language=Taiwanese
+叢集節點已遭毒化。
+.
 
 MessageId=6000
 Severity=Success
@@ -25327,6 +32907,12 @@ The specified file could not be encrypted.
 .
 Language=Japanese
 指定されたファイルを暗号化できませんでした。
+.
+Language=Chinese
+无法加密指定的文件。
+.
+Language=Taiwanese
+無法加密指定的檔案。
 .
 
 MessageId=6001
@@ -25348,6 +32934,12 @@ The specified file could not be decrypted.
 Language=Japanese
 指定されたファイルは復号化できませんでした。
 .
+Language=Chinese
+无法解密指定的文件。
+.
+Language=Taiwanese
+無法解密指定的檔案。
+.
 
 MessageId=6002
 Severity=Success
@@ -25367,6 +32959,12 @@ The specified file is encrypted and the user does not have the ability to decryp
 .
 Language=Japanese
 指定されたファイルは暗号化されており、ユーザーには復号化する権限がありません。
+.
+Language=Chinese
+指定的文件已加密，用户无权解密该文件。
+.
+Language=Taiwanese
+指定的檔案已加密，且使用者沒有能力解密。
 .
 
 MessageId=6003
@@ -25388,6 +32986,12 @@ There is no valid encryption recovery policy configured for this system.
 Language=Japanese
 このシステムに有効な暗号化回復ポリシーが構成されていません。
 .
+Language=Chinese
+没有为此系统配置有效的加密恢复策略。
+.
+Language=Taiwanese
+沒有為此系統設定有效的加密復原原則。
+.
 
 MessageId=6004
 Severity=Success
@@ -25407,6 +33011,12 @@ The required encryption driver is not loaded for this system.
 .
 Language=Japanese
 必要な暗号化ドライバがこのシステムにロードされていません。
+.
+Language=Chinese
+未为此系统加载所需的加密驱动程序。
+.
+Language=Taiwanese
+此系統未載入所需的加密驅動程式。
 .
 
 MessageId=6005
@@ -25428,6 +33038,12 @@ The file was encrypted with a different encryption driver than is currently load
 Language=Japanese
 ファイルは現在ロードされている暗号化ドライバとは異なる暗号化ドライバで暗号化されました。
 .
+Language=Chinese
+该文件是使用与当前加载的不同的加密驱动程序加密的。
+.
+Language=Taiwanese
+該檔案所使用的加密驅動程式與目前載入的不同。
+.
 
 MessageId=6006
 Severity=Success
@@ -25447,6 +33063,12 @@ There are no EFS keys defined for the user.
 .
 Language=Japanese
 ユーザーに定義されたEFSキーがありません。
+.
+Language=Chinese
+没有为用户定义 EFS 密钥。
+.
+Language=Taiwanese
+沒有為使用者定義 EFS 金鑰。
 .
 
 MessageId=6007
@@ -25468,6 +33090,12 @@ The specified file is not encrypted.
 Language=Japanese
 指定されたファイルは暗号化されていません。
 .
+Language=Chinese
+指定的文件未加密。
+.
+Language=Taiwanese
+指定的檔案未加密。
+.
 
 MessageId=6008
 Severity=Success
@@ -25487,6 +33115,12 @@ The specified file is not in the defined EFS export format.
 .
 Language=Japanese
 指定されたファイルは定義されたEFSエクスポート形式ではありません。
+.
+Language=Chinese
+指定的文件不是所定义的 EFS 导出格式。
+.
+Language=Taiwanese
+指定的檔案不是所定義的 EFS 匯出格式。
 .
 
 MessageId=6009
@@ -25508,6 +33142,12 @@ The specified file is read-only.
 Language=Japanese
 指定されたファイルは読み取り専用です。
 .
+Language=Chinese
+指定的文件是只读的。
+.
+Language=Taiwanese
+指定的檔案是唯讀的。
+.
 
 MessageId=6010
 Severity=Success
@@ -25527,6 +33167,12 @@ The directory has been disabled for encryption.
 .
 Language=Japanese
 ディレクトリは暗号化が無効になっています。
+.
+Language=Chinese
+该目录已禁用加密。
+.
+Language=Taiwanese
+此目錄已停用加密。
 .
 
 MessageId=6011
@@ -25548,6 +33194,12 @@ The server is not trusted for remote encryption operation.
 Language=Japanese
 サーバーはリモート暗号化操作に対して信頼されていません。
 .
+Language=Chinese
+不信任该服务器执行远程加密操作。
+.
+Language=Taiwanese
+遠端加密作業不信任此伺服器。
+.
 
 MessageId=6012
 Severity=Success
@@ -25567,6 +33219,12 @@ Recovery policy configured for this system contains invalid recovery certificate
 .
 Language=Japanese
 このシステムに設定されている回復ポリシーに無効な回復証明書が含まれています。
+.
+Language=Chinese
+为此系统配置的恢复策略包含无效的恢复证书。
+.
+Language=Taiwanese
+為此系統設定的復原原則包含無效的復原憑證。
 .
 
 MessageId=6013
@@ -25588,6 +33246,12 @@ The encryption algorithm used on the source file needs a bigger key buffer than 
 Language=Japanese
 ソース ファイルで使用される暗号化アルゴリズムには、宛先ファイルで使用されるものより大きなキー バッファが必要です。
 .
+Language=Chinese
+源文件上使用的加密算法所需的密钥缓冲区比目标文件上的更大。
+.
+Language=Taiwanese
+來源檔案上使用的加密演算法需要比目的檔案更大的金鑰緩衝區。
+.
 
 MessageId=6014
 Severity=Success
@@ -25607,6 +33271,12 @@ The disk partition does not support file encryption.
 .
 Language=Japanese
 ディスク パーティションはファイル暗号化をサポートしていません。
+.
+Language=Chinese
+该磁盘分区不支持文件加密。
+.
+Language=Taiwanese
+該磁碟分割不支援檔案加密。
 .
 
 MessageId=6015
@@ -25628,6 +33298,12 @@ This machine is disabled for file encryption.
 Language=Japanese
 このマシンではファイル暗号化は無効です。
 .
+Language=Chinese
+此计算机已禁用文件加密。
+.
+Language=Taiwanese
+此電腦已停用檔案加密。
+.
 
 MessageId=6016
 Severity=Success
@@ -25647,6 +33323,12 @@ A newer system is required to decrypt this encrypted file.
 .
 Language=Japanese
 この暗号化されたファイルを復号化するには、新しいシステムが必要です。
+.
+Language=Chinese
+需要更新的系统才能解密此加密文件。
+.
+Language=Taiwanese
+需要較新的系統才能解密此加密檔案。
 .
 
 MessageId=6118
@@ -25668,6 +33350,12 @@ The list of servers for this workgroup is not currently available.
 Language=Japanese
 このワークグループのサーバーのリストは現在利用できません。
 .
+Language=Chinese
+此工作组的服务器列表当前不可用。
+.
+Language=Taiwanese
+此工作群組的伺服器清單目前無法使用。
+.
 
 MessageId=6200
 Severity=Success
@@ -25687,6 +33375,12 @@ The Task Scheduler service must be configured to run in the System account to fu
 .
 Language=Japanese
 タスクスケジューラサービスを正しく機能させるには、システムアカウントで実行するように構成する必要があります。個々のタスクは他のアカウントで実行するように構成できます。
+.
+Language=Chinese
+任务计划程序服务必须配置为在 System 帐户中运行才能正常工作。各个任务可以配置为在其他帐户中运行。
+.
+Language=Taiwanese
+工作排程器服務必須設定為在系統帳戶中執行才能正常運作。個別工作可設定為在其他帳戶中執行。
 .
 
 MessageId=7001
@@ -25708,6 +33402,12 @@ The specified session name is invalid.
 Language=Japanese
 指定されたセッション名が無効です。
 .
+Language=Chinese
+指定的会话名称无效。
+.
+Language=Taiwanese
+指定的工作階段名稱無效。
+.
 
 MessageId=7002
 Severity=Success
@@ -25727,6 +33427,12 @@ The specified protocol driver is invalid.
 .
 Language=Japanese
 指定されたプロトコルドライバーが無効です。
+.
+Language=Chinese
+指定的协议驱动程序无效。
+.
+Language=Taiwanese
+指定的通訊協定驅動程式無效。
 .
 
 MessageId=7003
@@ -25748,6 +33454,12 @@ The specified protocol driver was not found in the system path.
 Language=Japanese
 指定されたプロトコルドライバーがシステムパスに見つかりません。
 .
+Language=Chinese
+在系统路径中找不到指定的协议驱动程序。
+.
+Language=Taiwanese
+在系統路徑中找不到指定的通訊協定驅動程式。
+.
 
 MessageId=7004
 Severity=Success
@@ -25767,6 +33479,12 @@ The specified terminal connection driver was not found in the system path.
 .
 Language=Japanese
 指定されたターミナル接続ドライバがシステムパスで見つかりません。
+.
+Language=Chinese
+在系统路径中找不到指定的终端连接驱动程序。
+.
+Language=Taiwanese
+在系統路徑中找不到指定的終端機連線驅動程式。
 .
 
 MessageId=7005
@@ -25788,6 +33506,12 @@ A registry key for event logging could not be created for this session.
 Language=Japanese
 イベントログ用のレジストリキーがこのセッションに作成できませんでした。
 .
+Language=Chinese
+无法为此会话创建用于事件日志记录的注册表项。
+.
+Language=Taiwanese
+無法為此工作階段建立用於事件記錄的登錄機碼。
+.
 
 MessageId=7006
 Severity=Success
@@ -25807,6 +33531,12 @@ A service with the same name already exists on the system.
 .
 Language=Japanese
 同じ名前のサービスがすでにシステムに存在します。
+.
+Language=Chinese
+系统上已存在同名服务。
+.
+Language=Taiwanese
+系統上已存在同名的服務。
 .
 
 MessageId=7007
@@ -25828,6 +33558,12 @@ A close operation is pending on the session.
 Language=Japanese
 セッションでクローズ操作が保留されています。
 .
+Language=Chinese
+该会话上有一个关闭操作正在挂起。
+.
+Language=Taiwanese
+此工作階段上有一個擱置中的關閉作業。
+.
 
 MessageId=7008
 Severity=Success
@@ -25847,6 +33583,12 @@ There are no free output buffers available.
 .
 Language=Japanese
 空き出力バッファがありません。
+.
+Language=Chinese
+没有可用的空闲输出缓冲区。
+.
+Language=Taiwanese
+沒有可用的閒置輸出緩衝區。
 .
 
 MessageId=7009
@@ -25868,6 +33610,12 @@ The MODEM.INF file was not found.
 Language=Japanese
 MODEM.INFファイルが見つかりませんでした。
 .
+Language=Chinese
+找不到 MODEM.INF 文件。
+.
+Language=Taiwanese
+找不到 MODEM.INF 檔案。
+.
 
 MessageId=7010
 Severity=Success
@@ -25887,6 +33635,12 @@ The modem name was not found in MODEM.INF.
 .
 Language=Japanese
 モデム名が MODEM.INF に見つかりませんでした。
+.
+Language=Chinese
+在 MODEM.INF 中找不到调制解调器名称。
+.
+Language=Taiwanese
+在 MODEM.INF 中找不到數據機名稱。
 .
 
 MessageId=7011
@@ -25908,6 +33662,12 @@ The modem did not accept the command sent to it. Verify that the configured mode
 Language=Japanese
 モデムが送信されたコマンドを受け付けませんでした。設定されているモデム名が接続されているモデムと一致しているか確認してください。
 .
+Language=Chinese
+调制解调器不接受发送给它的命令。请验证配置的调制解调器名称是否与连接的调制解调器匹配。
+.
+Language=Taiwanese
+數據機不接受傳送給它的命令。請確認設定的數據機名稱是否與連接的數據機相符。
+.
 
 MessageId=7012
 Severity=Success
@@ -25927,6 +33687,12 @@ The modem did not respond to the command sent to it. Verify that the modem is pr
 .
 Language=Japanese
 モデムが送信されたコマンドに応答しませんでした。モデムが正しくケーブル接続され、電源が入っていることを確認してください。
+.
+Language=Chinese
+调制解调器未响应发送给它的命令。请验证调制解调器是否已正确连接电缆并已开启电源。
+.
+Language=Taiwanese
+數據機未回應傳送給它的命令。請確認數據機已正確接線並開啟電源。
 .
 
 MessageId=7013
@@ -25948,6 +33714,12 @@ Carrier detect has failed or carrier has been dropped due to disconnect.
 Language=Japanese
 キャリア検出に失敗したか、キャリアが切断されました。
 .
+Language=Chinese
+载波检测失败，或者由于断开连接而导致载波丢失。
+.
+Language=Taiwanese
+載波偵測失敗，或是因為中斷連線而導致載波中斷。
+.
 
 MessageId=7014
 Severity=Success
@@ -25967,6 +33739,12 @@ Dial tone not detected within the required time. Verify that the phone cable is 
 .
 Language=Japanese
 必要な時間内にダイヤルトーンが検出されませんでした。電話ケーブルが正しく接続され、機能していることを確認してください。
+.
+Language=Chinese
+在规定时间内未检测到拨号音。请验证电话线是否已正确连接且工作正常。
+.
+Language=Taiwanese
+在規定的時間內未偵測到撥號音。請確認電話線已正確連接且運作正常。
 .
 
 MessageId=7015
@@ -25988,6 +33766,12 @@ Busy signal detected at remote site on callback.
 Language=Japanese
 コールバック時にリモート サイトでビジー信号が検出されました。
 .
+Language=Chinese
+回叫时在远程站点检测到占线信号。
+.
+Language=Taiwanese
+回撥時在遠端站台偵測到忙線訊號。
+.
 
 MessageId=7016
 Severity=Success
@@ -26007,6 +33791,12 @@ Voice detected at remote site on callback.
 .
 Language=Japanese
 コールバック時にリモート サイトで音声を検出しました。
+.
+Language=Chinese
+回叫时在远程站点检测到语音。
+.
+Language=Taiwanese
+回撥時在遠端站台偵測到語音。
 .
 
 MessageId=7017
@@ -26028,6 +33818,12 @@ Transport driver error
 Language=Japanese
 トランスポート ドライバ エラーです。
 .
+Language=Chinese
+传输驱动程序错误
+.
+Language=Taiwanese
+傳輸驅動程式錯誤
+.
 
 MessageId=7022
 Severity=Success
@@ -26047,6 +33843,12 @@ The specified session cannot be found.
 .
 Language=Japanese
 指定されたセッションが見つかりません。
+.
+Language=Chinese
+找不到指定的会话。
+.
+Language=Taiwanese
+找不到指定的工作階段。
 .
 
 MessageId=7023
@@ -26068,6 +33870,12 @@ The specified session name is already in use.
 Language=Japanese
 指定されたセッション名はすでに使用されています。
 .
+Language=Chinese
+指定的会话名称已在使用中。
+.
+Language=Taiwanese
+指定的工作階段名稱已經在使用中。
+.
 
 MessageId=7024
 Severity=Success
@@ -26087,6 +33895,12 @@ The requested operation cannot be completed because the terminal connection is c
 .
 Language=Japanese
 Remote Desktop Servicesがビジー状態のため、実行しようとしているタスクを完了できません。数分後に再試行してください。他のユーザーはログオンできるはずです。
+.
+Language=Chinese
+无法完成请求的操作，因为终端连接当前正忙于处理连接、断开连接、重置或删除操作。
+.
+Language=Taiwanese
+無法完成要求的操作，因為終端機連線目前正忙於處理連線、中斷連線、重設或刪除作業。
 .
 
 MessageId=7025
@@ -26108,6 +33922,12 @@ An attempt has been made to connect to a session whose video mode is not support
 Language=Japanese
 ビデオモードが現在のクライアントでサポートされていないセッションに接続しようとしました。
 .
+Language=Chinese
+已尝试连接到当前客户端不支持其视频模式的会话。
+.
+Language=Taiwanese
+已嘗試連線到目前用戶端不支援其視訊模式的工作階段。
+.
 
 MessageId=7035
 Severity=Success
@@ -26127,6 +33947,12 @@ The application attempted to enable DOS graphics mode. DOS graphics mode is not 
 .
 Language=Japanese
 アプリケーションが DOS グラフィック モードを有効にしようとしました。DOS グラフィック モードはサポートされていません。
+.
+Language=Chinese
+应用程序试图启用 DOS 图形模式。不支持 DOS 图形模式。
+.
+Language=Taiwanese
+應用程式嘗試啟用 DOS 圖形模式。不支援 DOS 圖形模式。
 .
 
 MessageId=7037
@@ -26148,6 +33974,12 @@ Your interactive logon privilege has been disabled. Please contact your administ
 Language=Japanese
 対話ログオン権限が無効になりました。管理者に連絡してください。
 .
+Language=Chinese
+您的交互式登录权限已被禁用。请与管理员联系。
+.
+Language=Taiwanese
+您的互動式登入權限已停用。請連絡您的系統管理員。
+.
 
 MessageId=7038
 Severity=Success
@@ -26167,6 +33999,12 @@ The requested operation can be performed only on the system console. This is mos
 .
 Language=Japanese
 要求された操作はシステム コンソールでのみ実行できます。これは多くの場合、コンソールへの直接アクセスを必要とするドライバまたはシステムDLLが原因です。
+.
+Language=Chinese
+请求的操作只能在系统控制台上执行。这通常是由于驱动程序或系统 DLL 需要直接访问控制台所致。
+.
+Language=Taiwanese
+要求的作業只能在系統主控台上執行。這通常是因為驅動程式或系統 DLL 需要直接存取主控台所致。
 .
 
 MessageId=7040
@@ -26188,6 +34026,12 @@ The client failed to respond to the server connect message.
 Language=Japanese
 クライアントはサーバーの接続メッセージに応答できませんでした。
 .
+Language=Chinese
+客户端未能响应服务器连接消息。
+.
+Language=Taiwanese
+用戶端無法回應伺服器連線訊息。
+.
 
 MessageId=7041
 Severity=Success
@@ -26207,6 +34051,12 @@ Disconnecting the console session is not supported.
 .
 Language=Japanese
 コンソールセッションの切断はサポートされていません。
+.
+Language=Chinese
+不支持断开控制台会话的连接。
+.
+Language=Taiwanese
+不支援中斷主控台工作階段的連線。
 .
 
 MessageId=7042
@@ -26228,6 +34078,12 @@ Reconnecting a disconnected session to the console is not supported.
 Language=Japanese
 切断されたセッションをコンソールに再接続することはサポートされていません。
 .
+Language=Chinese
+不支持将已断开连接的会话重新连接到控制台。
+.
+Language=Taiwanese
+不支援將已中斷連線的工作階段重新連線到主控台。
+.
 
 MessageId=7044
 Severity=Success
@@ -26247,6 +34103,12 @@ The request to control another session remotely was denied.
 .
 Language=Japanese
 別のセッションをリモートで制御する要求が拒否されました。
+.
+Language=Chinese
+远程控制另一个会话的请求被拒绝。
+.
+Language=Taiwanese
+從遠端控制另一個工作階段的要求遭到拒絕。
 .
 
 MessageId=7045
@@ -26268,6 +34130,12 @@ The requested session access is denied.
 Language=Japanese
 要求されたセッションへのアクセスが拒否されました。
 .
+Language=Chinese
+请求的会话访问被拒绝。
+.
+Language=Taiwanese
+要求的工作階段存取遭到拒絕。
+.
 
 MessageId=7049
 Severity=Success
@@ -26287,6 +34155,12 @@ The specified terminal connection driver is invalid.
 .
 Language=Japanese
 指定されたターミナル接続ドライバが無効です。
+.
+Language=Chinese
+指定的终端连接驱动程序无效。
+.
+Language=Taiwanese
+指定的終端機連線驅動程式無效。
 .
 
 MessageId=7050
@@ -26309,6 +34183,12 @@ Language=Japanese
 要求されたセッションをリモート制御できません。
 セッションが切断されているか、現在ログオンしているユーザーがいない可能性があります。
 .
+Language=Chinese
+无法远程控制请求的会话。这可能是因为该会话已断开连接，或者当前没有用户登录。
+.
+Language=Taiwanese
+無法從遠端控制要求的工作階段。這可能是因為工作階段已中斷連線，或是目前沒有使用者登入。
+.
 
 MessageId=7051
 Severity=Success
@@ -26329,6 +34209,12 @@ The requested session is not configured to allow remote control.
 Language=Japanese
 要求されたセッションはリモート コントロールを許可するように構成されていません。
 .
+Language=Chinese
+请求的会话未配置为允许远程控制。
+.
+Language=Taiwanese
+要求的工作階段未設定為允許遠端控制。
+.
 
 MessageId=7052
 Severity=Success
@@ -26348,6 +34234,12 @@ Your request to connect to this Terminal Server has been rejected. Your Terminal
 .
 Language=Japanese
 このターミナル サーバーへの接続要求は拒否されました。ターミナル サーバーのクライアントライセンス番号は、現在別のユーザーによって使用されています。システム管理者に連絡して、固有のライセンス番号を取得してください。
+.
+Language=Chinese
+您连接到此终端服务器的请求已被拒绝。您的终端服务器客户端许可证号当前正被其他用户使用。请致电您的系统管理员以获取唯一的许可证号。
+.
+Language=Taiwanese
+您連線到此終端機伺服器的要求已遭拒絕。您的終端機伺服器用戶端授權號碼目前正由其他使用者使用。請致電您的系統管理員以取得唯一的授權號碼。
 .
 
 MessageId=7053
@@ -26370,6 +34262,12 @@ Language=Japanese
 このターミナル サーバーへの接続要求は拒否されました。ターミナル サーバー クライアントのライセンス番号が、ターミナル サーバー クライアントのこのコピーに入力されていません。
 システム管理者に連絡してください。
 .
+Language=Chinese
+您连接到此终端服务器的请求已被拒绝。尚未为此终端服务器客户端副本输入终端服务器客户端许可证号。请与您的系统管理员联系。
+.
+Language=Taiwanese
+您連線到此終端機伺服器的要求已遭拒絕。尚未為此終端機伺服器用戶端複本輸入終端機伺服器用戶端授權號碼。請連絡您的系統管理員。
+.
 
 MessageId=7054
 Severity=Success
@@ -26389,6 +34287,12 @@ The system has reached its licensed logon limit. Please try again later.
 .
 Language=Japanese
 このコンピューターへの接続数には制限があり、現在すべての接続が使用中です。後で接続するか、システム管理者に連絡してください。
+.
+Language=Chinese
+系统已达到其许可的登录限制。请稍后重试。
+.
+Language=Taiwanese
+系統已達到其授權登入限制。請稍後再試。
 .
 
 MessageId=7055
@@ -26410,6 +34314,12 @@ The client you are using is not licensed to use this system. Your logon request 
 Language=Japanese
 使用しているクライアントは、このシステムを使用するライセンスがありません。ログオン要求は拒否されました。
 .
+Language=Chinese
+您使用的客户端未获得使用此系统的许可。您的登录请求被拒绝。
+.
+Language=Taiwanese
+您使用的用戶端未獲得使用此系統的授權。您的登入要求遭到拒絕。
+.
 
 MessageId=7056
 Severity=Success
@@ -26429,6 +34339,12 @@ The system license has expired. Your logon request is denied.
 .
 Language=Japanese
 システムのライセンスの有効期限が切れています。ログオン要求は拒否されました。
+.
+Language=Chinese
+系统许可证已过期。您的登录请求被拒绝。
+.
+Language=Taiwanese
+系統授權已過期。您的登入要求遭到拒絕。
 .
 
 MessageId=7057
@@ -26450,6 +34366,12 @@ Remote control could not be terminated because the specified session is not curr
 Language=Japanese
 指定されたセッションは現在リモート制御されていないため、リモート制御を終了できませんでした。
 .
+Language=Chinese
+无法终止远程控制，因为指定的会话当前未处于远程控制状态。
+.
+Language=Taiwanese
+無法終止遠端控制，因為目前並未從遠端控制指定的工作階段。
+.
 
 MessageId=7058
 Severity=Success
@@ -26469,6 +34391,12 @@ The remote control of the console was terminated because the display mode was ch
 .
 Language=Japanese
 コンソールの表示モードが変更されたため、リモート コントロールを終了しました。リモート コントロールセッションでの表示モードの変更はサポートされていません。
+.
+Language=Chinese
+控制台的远程控制已终止，因为显示模式已更改。不支持在远程控制会话中更改显示模式。
+.
+Language=Taiwanese
+主控台的遠端控制已終止，因為顯示模式已變更。不支援在遠端控制工作階段中變更顯示模式。
 .
 
 MessageId=7059
@@ -26490,6 +34418,12 @@ Activation has already been reset the maximum number of times for this installat
 Language=Japanese
 アクティベーションが、このインストールの最大回数までリセットされています。アクティベーション タイマーはクリアされません。
 .
+Language=Chinese
+此安装的激活重置次数已达上限。您的激活计时器将不会被清除。
+.
+Language=Taiwanese
+此安裝的啟用已重設達最大次數上限。將不會清除您的啟用計時器。
+.
 
 MessageId=7060
 Severity=Success
@@ -26509,6 +34443,12 @@ Remote logins are currently disabled.
 .
 Language=Japanese
 リモートログインは現在無効になっています。
+.
+Language=Chinese
+远程登录当前已禁用。
+.
+Language=Taiwanese
+遠端登入目前已停用。
 .
 
 MessageId=7061
@@ -26530,6 +34470,12 @@ You do not have the proper encryption level to access this Session.
 Language=Japanese
 このセッションにアクセスするための適切な暗号化レベルがありません。
 .
+Language=Chinese
+您没有访问此会话所需的适当加密级别。
+.
+Language=Taiwanese
+您沒有存取此工作階段所需的適當加密層級。
+.
 
 MessageId=7062
 Severity=Success
@@ -26549,6 +34495,12 @@ The user %s\\%s is currently logged on to this computer. Only the current user o
 .
 Language=Japanese
 現在、ユーザ %s\\\\%s がこのコンピュータにログオンしています。現在のユーザまたは管理者のみがこのコンピュータにログオンできます。
+.
+Language=Chinese
+用户 %s\\%s 当前已登录到此计算机。只有当前用户或管理员才能登录到此计算机。
+.
+Language=Taiwanese
+使用者 %s\\%s 目前已登入這部電腦。只有目前的使用者或系統管理員可以登入這部電腦。
 .
 
 MessageId=7063
@@ -26570,6 +34522,12 @@ The user %s\\%s is already logged on to the console of this computer. You do not
 Language=Japanese
 ユーザ %s\\\\%s は、このコンピュータのコンソールに既にログオンしています。現時点ではログインする権限がありません。この問題を解決するには、%sに連絡してログオフさせてください。
 .
+Language=Chinese
+用户 %s\\%s 已登录到此计算机的控制台。您目前没有登录权限。要解决此问题，请联系 %s\\%s 并让其注销。
+.
+Language=Taiwanese
+使用者 %s\\%s 已登入這部電腦的主控台。您目前沒有登入權限。若要解決此問題，請連絡 %s\\%s 並請他們登出。
+.
 
 MessageId=7064
 Severity=Success
@@ -26589,6 +34547,12 @@ Unable to log you on because of an account restriction.
 .
 Language=Japanese
 アカウント制限のためログオンできません。
+.
+Language=Chinese
+由于帐户限制，无法为您登录。
+.
+Language=Taiwanese
+因為帳戶限制，所以無法讓您登入。
 .
 
 MessageId=7065
@@ -26610,6 +34574,12 @@ The RDP protocol component %2 detected an error in the protocol stream and has d
 Language=Japanese
 RDP プロトコル コンポーネント %2 がプロトコル ストリームでエラーを検出したので、クライアントを切断しました。
 .
+Language=Chinese
+RDP 协议组件 %2 在协议流中检测到错误，并已断开客户端连接。
+.
+Language=Taiwanese
+RDP 通訊協定元件 %2 在通訊協定資料流中偵測到錯誤，並已中斷用戶端連線。
+.
 
 MessageId=7066
 Severity=Success
@@ -26629,6 +34599,12 @@ The Client Drive Mapping Service Has Connected on Terminal Connection.
 .
 Language=Japanese
 クライアント ドライブ マッピング サービスがターミナル接続に接続されました。
+.
+Language=Chinese
+客户端驱动器映射服务已在终端连接上建立连接。
+.
+Language=Taiwanese
+用戶端磁碟機對應服務已在終端機連線上連線。
 .
 
 MessageId=7067
@@ -26650,6 +34626,12 @@ The Client Drive Mapping Service Has Disconnected on Terminal Connection.
 Language=Japanese
 クライアント ドライブ マッピング サービスがターミナル接続で切断されました。
 .
+Language=Chinese
+客户端驱动器映射服务已在终端连接上断开连接。
+.
+Language=Taiwanese
+用戶端磁碟機對應服務已在終端機連線上中斷連線。
+.
 
 MessageId=8001
 Severity=Success
@@ -26669,6 +34651,12 @@ The file replication service API was called incorrectly.
 .
 Language=Japanese
 ファイル レプリケーション サービス API の呼び出しに誤りがありました。
+.
+Language=Chinese
+文件复制服务 API 调用不正确。
+.
+Language=Taiwanese
+檔案複寫服務 API 呼叫不正確。
 .
 
 MessageId=8002
@@ -26690,6 +34678,12 @@ The file replication service cannot be started.
 Language=Japanese
 ファイル レプリケーション サービスを開始できません。
 .
+Language=Chinese
+无法启动文件复制服务。
+.
+Language=Taiwanese
+無法啟動檔案複寫服務。
+.
 
 MessageId=8003
 Severity=Success
@@ -26709,6 +34703,12 @@ The file replication service cannot be stopped.
 .
 Language=Japanese
 ファイル レプリケーション サービスを停止できません。
+.
+Language=Chinese
+无法停止文件复制服务。
+.
+Language=Taiwanese
+無法停止檔案複寫服務。
 .
 
 MessageId=8004
@@ -26730,6 +34730,12 @@ The file replication service API terminated the request. The event log may have 
 Language=Japanese
 ファイル レプリケーション サービス API が要求を終了しました。イベントログに詳細情報が記載されている場合があります。
 .
+Language=Chinese
+文件复制服务 API 终止了该请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+檔案複寫服務 API 已終止要求。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8005
 Severity=Success
@@ -26749,6 +34755,12 @@ The file replication service terminated the request. The event log may have more
 .
 Language=Japanese
 ファイル レプリケーション サービスが要求を終了しました。イベント ログに詳細情報が記載されている場合があります。
+.
+Language=Chinese
+文件复制服务终止了该请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+檔案複寫服務已終止要求。事件記錄檔中可能有詳細資訊。
 .
 
 MessageId=8006
@@ -26770,6 +34782,12 @@ The file replication service cannot be contacted. The event log may have more in
 Language=Japanese
 ファイル レプリケーション サービスにアクセスできません。イベントログに詳細が記録されている可能性があります。
 .
+Language=Chinese
+无法联系文件复制服务。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+無法連絡檔案複寫服務。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8007
 Severity=Success
@@ -26789,6 +34807,12 @@ The file replication service cannot satisfy the request because the user has ins
 .
 Language=Japanese
 ユーザーに十分な権限がないため、ファイル レプリケーション サービスは要求を満たすことができません。イベント ログに詳細情報が記載されている場合があります。
+.
+Language=Chinese
+由于用户权限不足，文件复制服务无法满足请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為使用者的權限不足，檔案複寫服務無法滿足要求。事件記錄檔中可能有詳細資訊。
 .
 
 MessageId=8008
@@ -26810,6 +34834,12 @@ The file replication service cannot satisfy the request because authenticated RP
 Language=Japanese
 認証されたRPCが使用できないため、ファイル レプリケーション サービスは要求を満たすことができません。イベント ログに詳細情報が記載されている場合があります。
 .
+Language=Chinese
+由于经过身份验证的 RPC 不可用，文件复制服务无法满足请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為沒有經過驗證的 RPC 可用，檔案複寫服務無法滿足要求。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8009
 Severity=Success
@@ -26829,6 +34859,12 @@ The file replication service cannot satisfy the request because the user has ins
 .
 Language=Japanese
 ユーザーにドメイン コントローラー上で十分な権限がないため、ファイル レプリケーション サービスは要求を満たすことができません。イベントログに詳細情報が記載されている場合があります。
+.
+Language=Chinese
+由于用户在域控制器上的权限不足，文件复制服务无法满足请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為使用者在網域控制站上的權限不足，檔案複寫服務無法滿足要求。事件記錄檔中可能有詳細資訊。
 .
 
 MessageId=8010
@@ -26850,6 +34886,12 @@ The file replication service cannot satisfy the request because authenticated RP
 Language=Japanese
 認証されたRPCがドメイン コントローラーで使用できないため、ファイルレプリケーションサービスは要求を満たすことができません。イベント ログに詳細情報が記載されている場合があります。
 .
+Language=Chinese
+由于域控制器上经过身份验证的 RPC 不可用，文件复制服务无法满足请求。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為網域控制站上沒有經過驗證的 RPC 可用，檔案複寫服務無法滿足要求。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8011
 Severity=Success
@@ -26869,6 +34911,12 @@ The file replication service cannot communicate with the file replication servic
 .
 Language=Japanese
 ファイルレプリケーションサービスは、ドメインコントローラのファイルレプリケーションサービスと通信できません。イベントログに詳細情報が記載されている可能性があります。
+.
+Language=Chinese
+文件复制服务无法与域控制器上的文件复制服务通信。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+檔案複寫服務無法與網域控制站上的檔案複寫服務通訊。事件記錄檔中可能有詳細資訊。
 .
 
 MessageId=8012
@@ -26890,6 +34938,12 @@ The file replication service on the domain controller cannot communicate with th
 Language=Japanese
 ドメインコントローラのファイルレプリケーションサービスは、このコンピュータのファイルレプリケーションサービスと通信できません。イベントログに詳細が記載されている場合があります。
 .
+Language=Chinese
+域控制器上的文件复制服务无法与此计算机上的文件复制服务通信。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+網域控制站上的檔案複寫服務無法與這部電腦上的檔案複寫服務通訊。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8013
 Severity=Success
@@ -26909,6 +34963,12 @@ The file replication service cannot populate the system volume because of an int
 .
 Language=Japanese
 内部エラーが発生したため、ファイルレプリケーションサービスがシステムボリュームを作成できません。イベントログに詳細情報が記載されている場合があります。
+.
+Language=Chinese
+由于内部错误，文件复制服务无法填充系统卷。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為內部錯誤，檔案複寫服務無法填入系統磁碟區。事件記錄檔中可能有詳細資訊。
 .
 
 MessageId=8014
@@ -26930,6 +34990,12 @@ The file replication service cannot populate the system volume because of an int
 Language=Japanese
 ファイル レプリケーション サービスがシステム ボリュームに入力できません。
 .
+Language=Chinese
+由于内部超时，文件复制服务无法填充系统卷。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為內部逾時，檔案複寫服務無法填入系統磁碟區。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8015
 Severity=Success
@@ -26949,6 +35015,12 @@ The file replication service cannot process the request. The system volume is bu
 .
 Language=Japanese
 ファイル レプリケーション サービスは要求を処理できません。システム ボリュームは前の要求でビジー状態です。
+.
+Language=Chinese
+文件复制服务无法处理该请求。系统卷正忙于处理先前的请求。
+.
+Language=Taiwanese
+檔案複寫服務無法處理要求。系統磁碟區正忙於先前的要求。
 .
 
 MessageId=8016
@@ -26970,6 +35042,12 @@ The file replication service cannot stop replicating the system volume because o
 Language=Japanese
 内部エラーが発生したため、ファイル レプリケーション サービスはシステム ボリュームのレプリケーションを停止できません。イベント ログに詳細情報が記載されている場合があります。
 .
+Language=Chinese
+由于内部错误，文件复制服务无法停止复制系统卷。事件日志中可能有详细信息。
+.
+Language=Taiwanese
+因為內部錯誤，檔案複寫服務無法停止複寫系統磁碟區。事件記錄檔中可能有詳細資訊。
+.
 
 MessageId=8017
 Severity=Success
@@ -26989,6 +35067,12 @@ The file replication service detected an invalid parameter.
 .
 Language=Japanese
 ファイル レプリケーション サービスが無効なパラメータを検出しました。
+.
+Language=Chinese
+文件复制服务检测到无效参数。
+.
+Language=Taiwanese
+檔案複寫服務偵測到無效的參數。
 .
 
 MessageId=8200
@@ -27010,6 +35094,12 @@ An error occurred while installing the directory service. For more information, 
 Language=Japanese
 ディレクトリサービスのインストール中にエラーが発生しました。詳細については、イベントログを参照してください。
 .
+Language=Chinese
+安装目录服务时出错。有关详细信息，请参阅事件日志。
+.
+Language=Taiwanese
+安裝目錄服務時發生錯誤。如需詳細資訊，請參閱事件記錄檔。
+.
 
 MessageId=8201
 Severity=Success
@@ -27029,6 +35119,12 @@ The directory service evaluated group memberships locally.
 .
 Language=Japanese
 ディレクトリ サービスがローカルでグループ メンバーシップを評価しました。
+.
+Language=Chinese
+目录服务在本地评估了组成员身份。
+.
+Language=Taiwanese
+目錄服務已在本機評估群組成員資格。
 .
 
 MessageId=8202
@@ -27050,6 +35146,12 @@ The specified directory service attribute or value does not exist.
 Language=Japanese
 指定されたディレクトリ サービス属性または値が存在しません。
 .
+Language=Chinese
+指定的目录服务属性或值不存在。
+.
+Language=Taiwanese
+指定的目錄服務屬性或值不存在。
+.
 
 MessageId=8203
 Severity=Success
@@ -27069,6 +35171,12 @@ The attribute syntax specified to the directory service is invalid.
 .
 Language=Japanese
 ディレクトリ サービスに指定された属性構文が無効です。
+.
+Language=Chinese
+指定给目录服务的属性语法无效。
+.
+Language=Taiwanese
+指定給目錄服務的屬性語法無效。
 .
 
 MessageId=8204
@@ -27090,6 +35198,12 @@ The attribute type specified to the directory service is not defined.
 Language=Japanese
 ディレクトリ サービスに指定された属性タイプが定義されていません。
 .
+Language=Chinese
+指定给目录服务的属性类型未定义。
+.
+Language=Taiwanese
+指定給目錄服務的屬性類型未定義。
+.
 
 MessageId=8205
 Severity=Success
@@ -27109,6 +35223,12 @@ The specified directory service attribute or value already exists.
 .
 Language=Japanese
 指定されたディレクトリ サービスの属性または値は既に存在します。
+.
+Language=Chinese
+指定的目录服务属性或值已存在。
+.
+Language=Taiwanese
+指定的目錄服務屬性或值已經存在。
 .
 
 MessageId=8206
@@ -27130,6 +35250,12 @@ The directory service is busy.
 Language=Japanese
 ディレクトリ サービスがビジーです。
 .
+Language=Chinese
+目录服务正忙。
+.
+Language=Taiwanese
+目錄服務忙碌中。
+.
 
 MessageId=8207
 Severity=Success
@@ -27149,6 +35275,12 @@ The directory service is unavailable.
 .
 Language=Japanese
 ディレクトリサービスは利用できません。
+.
+Language=Chinese
+目录服务不可用。
+.
+Language=Taiwanese
+無法使用目錄服務。
 .
 
 MessageId=8208
@@ -27170,6 +35302,12 @@ The directory service was unable to allocate a relative identifier.
 Language=Japanese
 ディレクトリ サービスが相対識別子を割り当てられませんでした。
 .
+Language=Chinese
+目录服务无法分配相对标识符。
+.
+Language=Taiwanese
+目錄服務無法配置相對識別碼。
+.
 
 MessageId=8209
 Severity=Success
@@ -27189,6 +35327,12 @@ The directory service has exhausted the pool of relative identifiers.
 .
 Language=Japanese
 ディレクトリ サービスは相対識別子のプールを使い果たしました。
+.
+Language=Chinese
+目录服务已用尽相对标识符池。
+.
+Language=Taiwanese
+目錄服務已耗盡相對識別碼集區。
 .
 
 MessageId=8210
@@ -27210,6 +35354,12 @@ The requested operation could not be performed because the directory service is 
 Language=Japanese
 ディレクトリ サービスがそのタイプの操作のマスターではないため、要求された操作を実行できませんでした。
 .
+Language=Chinese
+无法执行请求的操作，因为目录服务不是该类操作的主控。
+.
+Language=Taiwanese
+無法執行要求的操作，因為目錄服務不是該類型操作的主控。
+.
 
 MessageId=8211
 Severity=Success
@@ -27229,6 +35379,12 @@ The directory service was unable to initialize the subsystem that allocates rela
 .
 Language=Japanese
 ディレクトリ サービスは相対識別子を割り当てるサブシステムを初期化できませんでした。
+.
+Language=Chinese
+目录服务无法初始化分配相对标识符的子系统。
+.
+Language=Taiwanese
+目錄服務無法初始化配置相對識別碼的子系統。
 .
 
 MessageId=8212
@@ -27250,6 +35406,12 @@ The requested operation did not satisfy one or more constraints associated with 
 Language=Japanese
 要求された操作は、オブジェクトのクラスに関連付けられた1つ以上の制約を満たしていません。
 .
+Language=Chinese
+请求的操作不满足与对象类关联的一个或多个约束。
+.
+Language=Taiwanese
+要求的操作未滿足與物件類別相關聯的一或多個限制條件。
+.
 
 MessageId=8213
 Severity=Success
@@ -27269,6 +35431,12 @@ The directory service can perform the requested operation only on a leaf object.
 .
 Language=Japanese
 ディレクトリ サービスは要求された操作をリーフ オブジェクトに対してのみ実行できます。
+.
+Language=Chinese
+目录服务只能对叶对象执行请求的操作。
+.
+Language=Taiwanese
+目錄服務只能對分葉物件執行要求的操作。
 .
 
 MessageId=8214
@@ -27290,6 +35458,12 @@ The directory service cannot perform the requested operation on the RDN attribut
 Language=Japanese
 ディレクトリ サービスはオブジェクトのRDN属性に対して要求された操作を実行できません。
 .
+Language=Chinese
+目录服务无法对对象的 RDN 属性执行请求的操作。
+.
+Language=Taiwanese
+目錄服務無法對物件的 RDN 屬性執行要求的操作。
+.
 
 MessageId=8215
 Severity=Success
@@ -27309,6 +35483,12 @@ The directory service detected an attempt to modify the object class of an objec
 .
 Language=Japanese
 ディレクトリ サービスがオブジェクトのオブジェクト クラスを変更しようとする試みを検出しました。
+.
+Language=Chinese
+目录服务检测到试图修改对象的对象类。
+.
+Language=Taiwanese
+目錄服務偵測到嘗試修改物件的物件類別。
 .
 
 MessageId=8216
@@ -27330,6 +35510,12 @@ The requested cross-domain move operation could not be performed.
 Language=Japanese
 要求されたクロスドメイン移動操作を実行できませんでした。
 .
+Language=Chinese
+无法执行请求的跨域移动操作。
+.
+Language=Taiwanese
+無法執行要求的跨網域移動操作。
+.
 
 MessageId=8217
 Severity=Success
@@ -27349,6 +35535,12 @@ Unable to contact the global catalog server.
 .
 Language=Japanese
 グローバルカタログサーバーに接続できません。
+.
+Language=Chinese
+无法与全局编录服务器联系。
+.
+Language=Taiwanese
+無法連絡全域編錄伺服器。
 .
 
 MessageId=8218
@@ -27370,6 +35562,12 @@ The policy object is shared and can only be modified at the root.
 Language=Japanese
 ポリシー オブジェクトは共有され、ルートでのみ変更できます。
 .
+Language=Chinese
+策略对象是共享的，只能在根位置修改。
+.
+Language=Taiwanese
+原則物件是共用的，只能在根位置修改。
+.
 
 MessageId=8219
 Severity=Success
@@ -27389,6 +35587,12 @@ The policy object does not exist.
 .
 Language=Japanese
 ポリシー オブジェクトが存在しません。
+.
+Language=Chinese
+策略对象不存在。
+.
+Language=Taiwanese
+原則物件不存在。
 .
 
 MessageId=8220
@@ -27410,6 +35614,12 @@ The requested policy information is only in the directory service.
 Language=Japanese
 要求されたポリシー情報はディレクトリ サービスにしかありません。
 .
+Language=Chinese
+请求的策略信息仅存在于目录服务中。
+.
+Language=Taiwanese
+要求的原則資訊只存在於目錄服務中。
+.
 
 MessageId=8221
 Severity=Success
@@ -27429,6 +35639,12 @@ A domain controller promotion is currently active.
 .
 Language=Japanese
 ドメインコントローラのプロモーションが現在アクティブです。
+.
+Language=Chinese
+域控制器升级当前处于活动状态。
+.
+Language=Taiwanese
+網域控制站升級目前處於使用中狀態。
 .
 
 MessageId=8222
@@ -27450,6 +35666,12 @@ A domain controller promotion is not currently active
 Language=Japanese
 ドメイン コントローラーのプロモーションは現在アクティブではありません。
 .
+Language=Chinese
+域控制器升级当前未处于活动状态
+.
+Language=Taiwanese
+網域控制站升級目前未處於使用中狀態
+.
 
 MessageId=8224
 Severity=Success
@@ -27469,6 +35691,12 @@ An operations error occurred.
 .
 Language=Japanese
 操作エラーが発生しました。
+.
+Language=Chinese
+发生操作错误。
+.
+Language=Taiwanese
+發生操作錯誤。
 .
 
 MessageId=8225
@@ -27490,6 +35718,12 @@ A protocol error occurred.
 Language=Japanese
 プロトコルエラーが発生しました。
 .
+Language=Chinese
+发生协议错误。
+.
+Language=Taiwanese
+發生通訊協定錯誤。
+.
 
 MessageId=8226
 Severity=Success
@@ -27509,6 +35743,12 @@ The time limit for this request was exceeded.
 .
 Language=Japanese
 この要求の制限時間を超えました。
+.
+Language=Chinese
+已超出此请求的时间限制。
+.
+Language=Taiwanese
+已超過此要求的時間限制。
 .
 
 MessageId=8227
@@ -27530,6 +35770,12 @@ The size limit for this request was exceeded.
 Language=Japanese
 このリクエストのサイズ制限を超えました。
 .
+Language=Chinese
+已超出此请求的大小限制。
+.
+Language=Taiwanese
+已超過此要求的大小限制。
+.
 
 MessageId=8228
 Severity=Success
@@ -27549,6 +35795,12 @@ The administrative limit for this request was exceeded.
 .
 Language=Japanese
 この要求の管理者リミットを超えました。
+.
+Language=Chinese
+已超出此请求的管理限制。
+.
+Language=Taiwanese
+已超過此要求的系統管理限制。
 .
 
 MessageId=8229
@@ -27571,6 +35823,12 @@ Language=Japanese
 比較応答が偽です 
  。
 .
+Language=Chinese
+比较响应为假。
+.
+Language=Taiwanese
+比較回應為假。
+.
 
 MessageId=8230
 Severity=Success
@@ -27590,6 +35848,12 @@ The compare response was true.
 .
 Language=Japanese
 比較応答はtrueでした。
+.
+Language=Chinese
+比较响应为真。
+.
+Language=Taiwanese
+比較回應為真。
 .
 
 MessageId=8231
@@ -27611,6 +35875,12 @@ The requested authentication method is not supported by the server.
 Language=Japanese
 要求された認証方法はサーバーによってサポートされていません。
 .
+Language=Chinese
+服务器不支持请求的身份验证方法。
+.
+Language=Taiwanese
+伺服器不支援要求的驗證方法。
+.
 
 MessageId=8232
 Severity=Success
@@ -27630,6 +35900,12 @@ A more secure authentication method is required for this server.
 .
 Language=Japanese
 このサーバーにはより安全な認証方法が必要です。
+.
+Language=Chinese
+此服务器需要更安全的身份验证方法。
+.
+Language=Taiwanese
+此伺服器需要更安全的驗證方法。
 .
 
 MessageId=8233
@@ -27651,6 +35927,12 @@ Inappropriate authentication.
 Language=Japanese
 不適切な認証です。
 .
+Language=Chinese
+身份验证不恰当。
+.
+Language=Taiwanese
+驗證不當。
+.
 
 MessageId=8234
 Severity=Success
@@ -27670,6 +35952,12 @@ The authentication mechanism is unknown.
 .
 Language=Japanese
 認証メカニズムが不明です。
+.
+Language=Chinese
+身份验证机制未知。
+.
+Language=Taiwanese
+驗證機制不明。
 .
 
 MessageId=8235
@@ -27691,6 +35979,12 @@ A referral was returned from the server.
 Language=Japanese
 認証メカニズムが不明です: サーバーから照会が返されました。
 .
+Language=Chinese
+服务器返回了一个引用。
+.
+Language=Taiwanese
+伺服器傳回了轉介。
+.
 
 MessageId=8236
 Severity=Success
@@ -27710,6 +36004,12 @@ The server does not support the requested critical extension.
 .
 Language=Japanese
 サーバーは要求された重要な拡張をサポートしていません。
+.
+Language=Chinese
+服务器不支持请求的关键扩展。
+.
+Language=Taiwanese
+伺服器不支援要求的重要擴充功能。
 .
 
 MessageId=8237
@@ -27731,6 +36031,12 @@ This request requires a secure connection.
 Language=Japanese
 この要求には安全な接続が必要です。
 .
+Language=Chinese
+此请求需要安全连接。
+.
+Language=Taiwanese
+此要求需要安全連線。
+.
 
 MessageId=8238
 Severity=Success
@@ -27750,6 +36056,12 @@ Inappropriate matching.
 .
 Language=Japanese
 不適切なマッチングです。
+.
+Language=Chinese
+匹配不恰当。
+.
+Language=Taiwanese
+比對不當。
 .
 
 MessageId=8239
@@ -27771,6 +36083,12 @@ A constraint violation occurred.
 Language=Japanese
 制約違反が発生しました: 制約違反が発生しました。
 .
+Language=Chinese
+发生约束冲突。
+.
+Language=Taiwanese
+發生限制條件違規。
+.
 
 MessageId=8240
 Severity=Success
@@ -27790,6 +36108,12 @@ There is no such object on the server.
 .
 Language=Japanese
 サーバー上にそのようなオブジェクトはありません。
+.
+Language=Chinese
+服务器上没有此对象。
+.
+Language=Taiwanese
+伺服器上沒有這個物件。
 .
 
 MessageId=8241
@@ -27811,6 +36135,12 @@ There is an alias problem.
 Language=Japanese
 エイリアスに問題があります。
 .
+Language=Chinese
+存在别名问题。
+.
+Language=Taiwanese
+別名發生問題。
+.
 
 MessageId=8242
 Severity=Success
@@ -27830,6 +36160,12 @@ An invalid dn syntax has been specified.
 .
 Language=Japanese
 無効な dn 構文が指定されました。
+.
+Language=Chinese
+指定的 dn 语法无效。
+.
+Language=Taiwanese
+指定了無效的 dn 語法。
 .
 
 MessageId=8243
@@ -27851,6 +36187,12 @@ The object is a leaf object.
 Language=Japanese
 オブジェクトがリーフ オブジェクトです。
 .
+Language=Chinese
+该对象是叶对象。
+.
+Language=Taiwanese
+該物件為分葉物件。
+.
 
 MessageId=8244
 Severity=Success
@@ -27870,6 +36212,12 @@ There is an alias dereferencing problem.
 .
 Language=Japanese
 エイリアスの再参照に問題があります。
+.
+Language=Chinese
+存在别名取消引用问题。
+.
+Language=Taiwanese
+取消參照別名時發生問題。
 .
 
 MessageId=8245
@@ -27891,6 +36239,12 @@ The server is unwilling to process the request.
 Language=Japanese
 サーバーはリクエストを処理する気がありません。
 .
+Language=Chinese
+服务器不愿意处理该请求。
+.
+Language=Taiwanese
+伺服器不願意處理該要求。
+.
 
 MessageId=8246
 Severity=Success
@@ -27910,6 +36264,12 @@ A loop has been detected.
 .
 Language=Japanese
 ループが検出されました。
+.
+Language=Chinese
+检测到循环。
+.
+Language=Taiwanese
+偵測到迴圈。
 .
 
 MessageId=8247
@@ -27931,6 +36291,12 @@ There is a naming violation.
 Language=Japanese
 ネーミング違反があります。
 .
+Language=Chinese
+存在命名冲突。
+.
+Language=Taiwanese
+發生命名違規。
+.
 
 MessageId=8248
 Severity=Success
@@ -27950,6 +36316,12 @@ The result set is too large.
 .
 Language=Japanese
 結果セットが大きすぎます。
+.
+Language=Chinese
+结果集太大。
+.
+Language=Taiwanese
+結果集太大。
 .
 
 MessageId=8249
@@ -27971,6 +36343,12 @@ The operation affects multiple DSAs
 Language=Japanese
 操作が複数のDSAに影響します。
 .
+Language=Chinese
+该操作影响多个 DSA
+.
+Language=Taiwanese
+該操作會影響多個 DSA
+.
 
 MessageId=8250
 Severity=Success
@@ -27990,6 +36368,12 @@ The server is not operational.
 .
 Language=Japanese
 サーバーが稼動していません。
+.
+Language=Chinese
+服务器未在运行。
+.
+Language=Taiwanese
+伺服器無法運作。
 .
 
 MessageId=8251
@@ -28011,6 +36395,12 @@ A local error has occurred.
 Language=Japanese
 ローカルエラーが発生しました。
 .
+Language=Chinese
+发生本地错误。
+.
+Language=Taiwanese
+發生本機錯誤。
+.
 
 MessageId=8252
 Severity=Success
@@ -28030,6 +36420,12 @@ An encoding error has occurred.
 .
 Language=Japanese
 エンコード エラーが発生しました。
+.
+Language=Chinese
+发生编码错误。
+.
+Language=Taiwanese
+發生編碼錯誤。
 .
 
 MessageId=8253
@@ -28051,6 +36447,12 @@ A decoding error has occurred.
 Language=Japanese
 デコードエラーが発生しました。
 .
+Language=Chinese
+发生解码错误。
+.
+Language=Taiwanese
+發生解碼錯誤。
+.
 
 MessageId=8254
 Severity=Success
@@ -28070,6 +36472,12 @@ The search filter cannot be recognized.
 .
 Language=Japanese
 検索フィルタを認識できません。
+.
+Language=Chinese
+无法识别搜索筛选器。
+.
+Language=Taiwanese
+無法辨識搜尋篩選條件。
 .
 
 MessageId=8255
@@ -28091,6 +36499,12 @@ One or more parameters are illegal.
 Language=Japanese
 1つ以上のパラメータが不正です。
 .
+Language=Chinese
+一个或多个参数非法。
+.
+Language=Taiwanese
+一或多個參數不合法。
+.
 
 MessageId=8256
 Severity=Success
@@ -28110,6 +36524,12 @@ The specified method is not supported.
 .
 Language=Japanese
 指定されたメソッドはサポートされていません。
+.
+Language=Chinese
+不支持指定的方法。
+.
+Language=Taiwanese
+不支援指定的方法。
 .
 
 MessageId=8257
@@ -28131,6 +36551,12 @@ No results were returned.
 Language=Japanese
 結果が返されませんでした。
 .
+Language=Chinese
+未返回任何结果。
+.
+Language=Taiwanese
+未傳回任何結果。
+.
 
 MessageId=8258
 Severity=Success
@@ -28150,6 +36576,12 @@ The specified control is not supported by the server.
 .
 Language=Japanese
 指定されたコントロールはサーバーによってサポートされていません。
+.
+Language=Chinese
+服务器不支持指定的控制。
+.
+Language=Taiwanese
+伺服器不支援指定的控制項。
 .
 
 MessageId=8259
@@ -28171,6 +36603,12 @@ A referral loop was detected by the client.
 Language=Japanese
 クライアントによって参照ループが検出されました。
 .
+Language=Chinese
+客户端检测到引用循环。
+.
+Language=Taiwanese
+用戶端偵測到轉介迴圈。
+.
 
 MessageId=8260
 Severity=Success
@@ -28190,6 +36628,12 @@ The preset referral limit was exceeded.
 .
 Language=Japanese
 プリセットの参照制限を超えました。
+.
+Language=Chinese
+超出了预设的引用限制。
+.
+Language=Taiwanese
+超過預先設定的轉介限制。
 .
 
 MessageId=8261
@@ -28211,6 +36655,12 @@ The search requires a SORT control.
 Language=Japanese
 検索にはSORTコントロールが必要です。
 .
+Language=Chinese
+搜索需要 SORT 控件。
+.
+Language=Taiwanese
+搜尋需要 SORT 控制項。
+.
 
 MessageId=8262
 Severity=Success
@@ -28230,6 +36680,12 @@ The search results exceed the offset range specified.
 .
 Language=Japanese
 検索結果が指定されたオフセット範囲を超えています。
+.
+Language=Chinese
+搜索结果超过指定的偏移量范围。
+.
+Language=Taiwanese
+搜尋結果超過指定的位移範圍。
 .
 
 MessageId=8301
@@ -28251,6 +36707,12 @@ The root object must be the head of a naming context. The root object cannot hav
 Language=Japanese
 ルート オブジェクトはネーミング コンテキストの先頭でなければなりません。ルート オブジェクトはインスタンス化された親を持つことはできません。
 .
+Language=Chinese
+根对象必须是命名上下文的头。根对象不能有实例化的父级。
+.
+Language=Taiwanese
+根物件必須是命名內容的開頭。根物件不能有具現化的父物件。
+.
 
 MessageId=8302
 Severity=Success
@@ -28270,6 +36732,12 @@ The add replica operation cannot be performed. The naming context must be writea
 .
 Language=Japanese
 レプリカの追加操作は実行できません。レプリカを作成するには、ネーム コンテキストが書き込み可能である必要があります。
+.
+Language=Chinese
+无法执行添加副本操作。必须使命名上下文可写才能创建副本。
+.
+Language=Taiwanese
+無法執行新增複本操作。命名內容必須為可寫入，才能建立複本。
 .
 
 MessageId=8303
@@ -28291,6 +36759,12 @@ A reference to an attribute that is not defined in the schema occurred.
 Language=Japanese
 スキーマで定義されていない属性への参照が発生しました。
 .
+Language=Chinese
+发生了对架构中未定义的属性的引用。
+.
+Language=Taiwanese
+發生對結構描述中未定義之屬性的參照。
+.
 
 MessageId=8304
 Severity=Success
@@ -28310,6 +36784,12 @@ The maximum size of an object has been exceeded.
 .
 Language=Japanese
 オブジェクトの最大サイズを超えました。
+.
+Language=Chinese
+已超过对象的最大大小。
+.
+Language=Taiwanese
+已超過物件的大小上限。
 .
 
 MessageId=8305
@@ -28331,6 +36811,12 @@ An attempt was made to add an object to the directory with a name that is alread
 Language=Japanese
 既に使用されている名前のオブジェクトをディレクトリに追加しようとしました。
 .
+Language=Chinese
+尝试向目录中添加一个名称已在使用中的对象。
+.
+Language=Taiwanese
+嘗試將物件新增至目錄，但使用的名稱已在使用中。
+.
 
 MessageId=8306
 Severity=Success
@@ -28350,6 +36836,12 @@ An attempt was made to add an object of a class that does not have an RDN define
 .
 Language=Japanese
 スキーマにRDNが定義されていないクラスのオブジェクトを追加しようとしました。
+.
+Language=Chinese
+尝试添加其类在架构中没有定义 RDN 的对象。
+.
+Language=Taiwanese
+嘗試新增一個在結構描述中未定義 RDN 之類別的物件。
 .
 
 MessageId=8307
@@ -28371,6 +36863,12 @@ An attempt was made to add an object using an RDN that is not the RDN defined in
 Language=Japanese
 スキーマで定義されている RDN ではない RDN を使用してオブジェクトを追加しようとしました。
 .
+Language=Chinese
+尝试使用不是架构中定义的 RDN 来添加对象。
+.
+Language=Taiwanese
+嘗試使用非結構描述中定義的 RDN 來新增物件。
+.
 
 MessageId=8308
 Severity=Success
@@ -28390,6 +36888,12 @@ None of the requested attributes were found on the objects.
 .
 Language=Japanese
 要求された属性がオブジェクトに見つかりませんでした。
+.
+Language=Chinese
+在对象上找不到任何请求的属性。
+.
+Language=Taiwanese
+在物件上找不到任何要求的屬性。
 .
 
 MessageId=8309
@@ -28411,6 +36915,12 @@ The user buffer is too small.
 Language=Japanese
 ユーザー バッファが小さすぎます。
 .
+Language=Chinese
+用户缓冲区太小。
+.
+Language=Taiwanese
+使用者緩衝區太小。
+.
 
 MessageId=8310
 Severity=Success
@@ -28430,6 +36940,12 @@ The attribute specified in the operation is not present on the object.
 .
 Language=Japanese
 操作で指定された属性がオブジェクトに存在しません。
+.
+Language=Chinese
+操作中指定的属性不在该对象上。
+.
+Language=Taiwanese
+操作中指定的屬性不存在於該物件上。
 .
 
 MessageId=8311
@@ -28451,6 +36967,12 @@ Illegal modify operation. Some aspect of the modification is not permitted.
 Language=Japanese
 不正な変更操作です。改造の様相は許されません。
 .
+Language=Chinese
+非法的修改操作。不允许进行修改的某些方面。
+.
+Language=Taiwanese
+不合法的修改操作。不允許修改的某些部分。
+.
 
 MessageId=8312
 Severity=Success
@@ -28470,6 +36992,12 @@ The specified object is too large.
 .
 Language=Japanese
 指定されたオブジェクトが大きすぎます。
+.
+Language=Chinese
+指定的对象太大。
+.
+Language=Taiwanese
+指定的物件太大。
 .
 
 MessageId=8313
@@ -28491,6 +37019,12 @@ The specified instance type is not valid.
 Language=Japanese
 指定されたインスタンス タイプが無効です。
 .
+Language=Chinese
+指定的实例类型无效。
+.
+Language=Taiwanese
+指定的執行個體類型無效。
+.
 
 MessageId=8314
 Severity=Success
@@ -28510,6 +37044,12 @@ The operation must be performed at a master DSA.
 .
 Language=Japanese
 操作はマスターDSAで実行する必要があります。
+.
+Language=Chinese
+必须在主 DSA 上执行该操作。
+.
+Language=Taiwanese
+必須在主要 DSA 上執行此操作。
 .
 
 MessageId=8315
@@ -28531,6 +37071,12 @@ The object class attribute must be specified.
 Language=Japanese
 オブジェクト クラス属性を指定する必要があります。
 .
+Language=Chinese
+必须指定对象类属性。
+.
+Language=Taiwanese
+必須指定物件類別屬性。
+.
 
 MessageId=8316
 Severity=Success
@@ -28550,6 +37096,12 @@ A required attribute is missing.
 .
 Language=Japanese
 必須属性がありません。
+.
+Language=Chinese
+缺少必需的属性。
+.
+Language=Taiwanese
+遺漏必要的屬性。
 .
 
 MessageId=8317
@@ -28571,6 +37123,12 @@ An attempt was made to modify an object to include an attribute that is not lega
 Language=Japanese
 オブジェクトを変更して、そのクラスで有効でない属性を含めようとしました。
 .
+Language=Chinese
+尝试修改对象以包含对其类非法的属性
+.
+Language=Taiwanese
+嘗試修改物件，以包含對其類別不合法的屬性
+.
 
 MessageId=8318
 Severity=Success
@@ -28590,6 +37148,12 @@ The specified attribute is already present on the object.
 .
 Language=Japanese
 指定された属性はオブジェクトに既に存在します。
+.
+Language=Chinese
+指定的属性已存在于该对象上。
+.
+Language=Taiwanese
+指定的屬性已存在於該物件上。
 .
 
 MessageId=8320
@@ -28611,6 +37175,12 @@ The specified attribute is not present, or has no values.
 Language=Japanese
 指定された属性が存在しないか、値がありません。
 .
+Language=Chinese
+指定的属性不存在，或没有值。
+.
+Language=Taiwanese
+指定的屬性不存在，或沒有值。
+.
 
 MessageId=8321
 Severity=Success
@@ -28630,6 +37200,12 @@ Multiple values were specified for an attribute that can have only one value.
 .
 Language=Japanese
 値が 1 つしかない属性に複数の値が指定されました。
+.
+Language=Chinese
+为只能有一个值的属性指定了多个值。
+.
+Language=Taiwanese
+為只能有一個值的屬性指定了多個值。
 .
 
 MessageId=8322
@@ -28651,6 +37227,12 @@ A value for the attribute was not in the acceptable range of values.
 Language=Japanese
 属性の値が許容される値の範囲にありませんでした。
 .
+Language=Chinese
+属性的值不在可接受的值范围内。
+.
+Language=Taiwanese
+屬性的值不在可接受的值範圍內。
+.
 
 MessageId=8323
 Severity=Success
@@ -28670,6 +37252,12 @@ The specified value already exists.
 .
 Language=Japanese
 指定された値は既に存在します。
+.
+Language=Chinese
+指定的值已存在。
+.
+Language=Taiwanese
+指定的值已存在。
 .
 
 MessageId=8324
@@ -28691,6 +37279,12 @@ The attribute cannot be removed because it is not present on the object.
 Language=Japanese
 属性がオブジェクトに存在しないため削除できません。
 .
+Language=Chinese
+由于属性不在对象上，因此无法将其删除。
+.
+Language=Taiwanese
+因為物件上沒有該屬性，所以無法將其移除。
+.
 
 MessageId=8325
 Severity=Success
@@ -28710,6 +37304,12 @@ The attribute value cannot be removed because it is not present on the object.
 .
 Language=Japanese
 属性値がオブジェクトに存在しないため、削除できません。
+.
+Language=Chinese
+由于属性值不在对象上，因此无法将其删除。
+.
+Language=Taiwanese
+因為物件上沒有該屬性值，所以無法將其移除。
 .
 
 MessageId=8326
@@ -28731,6 +37331,12 @@ The specified root object cannot be a subref.
 Language=Japanese
 指定されたルート オブジェクトをサブ参照にすることはできません。
 .
+Language=Chinese
+指定的根对象不能是子引用。
+.
+Language=Taiwanese
+指定的根物件不能是子參照。
+.
 
 MessageId=8327
 Severity=Success
@@ -28750,6 +37356,12 @@ Chaining is not permitted.
 .
 Language=Japanese
 チェーンは許可されていません。
+.
+Language=Chinese
+不允许链接。
+.
+Language=Taiwanese
+不允許鏈結。
 .
 
 MessageId=8328
@@ -28771,6 +37383,12 @@ Chained evaluation is not permitted.
 Language=Japanese
 連鎖評価は許可されていません。
 .
+Language=Chinese
+不允许链接评估。
+.
+Language=Taiwanese
+不允許鏈結評估。
+.
 
 MessageId=8329
 Severity=Success
@@ -28790,6 +37408,12 @@ The operation could not be performed because the object's parent is either unins
 .
 Language=Japanese
 オブジェクトの親がインスタンス化されていないか削除されているため、操作を実行できませんでした。
+.
+Language=Chinese
+无法执行该操作，因为对象的父级未实例化或已被删除。
+.
+Language=Taiwanese
+無法執行操作，因為物件的父物件未具現化或已刪除。
 .
 
 MessageId=8330
@@ -28811,6 +37435,12 @@ Having a parent that is an alias is not permitted. Aliases are leaf objects.
 Language=Japanese
 エイリアスを親に持つことは許可されていません。エイリアスはリーフ オブジェクトです。
 .
+Language=Chinese
+不允许将别名作为父级。别名是叶对象。
+.
+Language=Taiwanese
+不允許使用別名作為父物件。別名是分葉物件。
+.
 
 MessageId=8331
 Severity=Success
@@ -28830,6 +37460,12 @@ The object and parent must be of the same type, either both masters or both repl
 .
 Language=Japanese
 オブジェクトと親は、両方のマスタまたは両方のレプリカで同じ型でなければなりません。
+.
+Language=Chinese
+对象和父级必须属于同一类型，要么都是主对象，要么都是副本。
+.
+Language=Taiwanese
+物件與父物件必須屬於相同類型，兩者皆為主要物件或兩者皆為複本。
 .
 
 MessageId=8332
@@ -28851,6 +37487,12 @@ The operation cannot be performed because child objects exist. This operation ca
 Language=Japanese
 子オブジェクトが存在するため、操作を実行できません。この操作はリーフ オブジェクトに対してのみ実行できます。
 .
+Language=Chinese
+由于存在子对象，因此无法执行该操作。只能对叶对象执行此操作。
+.
+Language=Taiwanese
+因為子物件存在，所以無法執行操作。此操作只能在分葉物件上執行。
+.
 
 MessageId=8333
 Severity=Success
@@ -28870,6 +37512,12 @@ Directory object not found.
 .
 Language=Japanese
 ディレクトリ オブジェクトが見つかりません。
+.
+Language=Chinese
+找不到目录对象。
+.
+Language=Taiwanese
+找不到目錄物件。
 .
 
 MessageId=8334
@@ -28891,6 +37539,12 @@ The aliased object is missing.
 Language=Japanese
 エイリアスされたオブジェクトがありません。
 .
+Language=Chinese
+缺少别名的对象。
+.
+Language=Taiwanese
+遺漏已設定別名的物件。
+.
 
 MessageId=8335
 Severity=Success
@@ -28910,6 +37564,12 @@ The object name has bad syntax.
 .
 Language=Japanese
 オブジェクト名の構文が正しくありません。
+.
+Language=Chinese
+对象名称的语法不正确。
+.
+Language=Taiwanese
+物件名稱的語法不正確。
 .
 
 MessageId=8336
@@ -28931,6 +37591,12 @@ It is not permitted for an alias to refer to another alias.
 Language=Japanese
 エイリアスが別のエイリアスを参照することは許可されていません。
 .
+Language=Chinese
+不允许别名引用另一个别名。
+.
+Language=Taiwanese
+不允許別名參照另一個別名。
+.
 
 MessageId=8337
 Severity=Success
@@ -28950,6 +37616,12 @@ The alias cannot be dereferenced.
 .
 Language=Japanese
 エイリアスを参照解除できません。
+.
+Language=Chinese
+无法取消对别名的引用。
+.
+Language=Taiwanese
+無法取消參照別名。
 .
 
 MessageId=8338
@@ -28971,6 +37643,12 @@ The operation is out of scope.
 Language=Japanese
 操作が範囲外です。
 .
+Language=Chinese
+该操作超出范围。
+.
+Language=Taiwanese
+操作超出範圍。
+.
 
 MessageId=8339
 Severity=Success
@@ -28990,6 +37668,12 @@ The operation cannot continue because the object is in the process of being remo
 .
 Language=Japanese
 オブジェクトが削除中なので操作を続行できません。
+.
+Language=Chinese
+操作无法继续，因为对象正在被删除。
+.
+Language=Taiwanese
+操作無法繼續，因為正在移除物件。
 .
 
 MessageId=8340
@@ -29011,6 +37695,12 @@ The DSA object cannot be deleted.
 Language=Japanese
 DSA オブジェクトを削除できません。
 .
+Language=Chinese
+无法删除 DSA 对象。
+.
+Language=Taiwanese
+無法刪除 DSA 物件。
+.
 
 MessageId=8341
 Severity=Success
@@ -29030,6 +37720,12 @@ A directory service error has occurred.
 .
 Language=Japanese
 ディレクトリサービスエラーが発生しました。
+.
+Language=Chinese
+发生目录服务错误。
+.
+Language=Taiwanese
+發生目錄服務錯誤。
 .
 
 MessageId=8342
@@ -29051,6 +37747,12 @@ The operation can only be performed on an internal master DSA object.
 Language=Japanese
 この操作は内部マスターDSAオブジェクトに対してのみ実行できます。
 .
+Language=Chinese
+只能在内部主 DSA 对象上执行该操作。
+.
+Language=Taiwanese
+只能在內部主要 DSA 物件上執行此操作。
+.
 
 MessageId=8343
 Severity=Success
@@ -29070,6 +37772,12 @@ The object must be of class DSA.
 .
 Language=Japanese
 オブジェクトはDSAクラスでなければなりません。
+.
+Language=Chinese
+对象必须属于 DSA 类。
+.
+Language=Taiwanese
+物件必須屬於 DSA 類別。
 .
 
 MessageId=8344
@@ -29091,6 +37799,12 @@ Insufficient access rights to perform the operation.
 Language=Japanese
 操作を実行するためのアクセス権が不足しています。
 .
+Language=Chinese
+访问权限不足，无法执行该操作。
+.
+Language=Taiwanese
+存取權限不足，無法執行操作。
+.
 
 MessageId=8345
 Severity=Success
@@ -29110,6 +37824,12 @@ The object cannot be added because the parent is not on the list of possible sup
 .
 Language=Japanese
 親が可能な上位のリストにないため、オブジェクトを追加できません。
+.
+Language=Chinese
+无法添加对象，因为父级不在可能的上级列表中。
+.
+Language=Taiwanese
+無法新增物件，因為父物件不在可能的上層清單中。
 .
 
 MessageId=8346
@@ -29131,6 +37851,12 @@ Access to the attribute is not permitted because the attribute is owned by the S
 Language=Japanese
 属性がセキュリティ アカウント マネージャ (SAM) によって所有されているため、属性へのアクセスが許可されていません。
 .
+Language=Chinese
+不允许访问该属性，因为该属性归安全帐户管理器 (SAM) 所有。
+.
+Language=Taiwanese
+不允許存取該屬性，因為該屬性為安全性帳戶管理員 (SAM) 所擁有。
+.
 
 MessageId=8347
 Severity=Success
@@ -29150,6 +37876,12 @@ The name has too many parts.
 .
 Language=Japanese
 名前の部分が多すぎます。
+.
+Language=Chinese
+名称的组成部分太多。
+.
+Language=Taiwanese
+名稱包含太多部分。
 .
 
 MessageId=8348
@@ -29171,6 +37903,12 @@ The name is too long.
 Language=Japanese
 名前が長すぎます。
 .
+Language=Chinese
+名称太长。
+.
+Language=Taiwanese
+名稱太長。
+.
 
 MessageId=8349
 Severity=Success
@@ -29190,6 +37928,12 @@ The name value is too long.
 .
 Language=Japanese
 名前の値が長すぎます。
+.
+Language=Chinese
+名称值太长。
+.
+Language=Taiwanese
+名稱值太長。
 .
 
 MessageId=8350
@@ -29211,6 +37955,12 @@ The directory service encountered an error parsing a name.
 Language=Japanese
 ディレクトリ サービスで名前の解析エラーが発生しました。
 .
+Language=Chinese
+目录服务在分析名称时遇到错误。
+.
+Language=Taiwanese
+目錄服務在剖析名稱時發生錯誤。
+.
 
 MessageId=8351
 Severity=Success
@@ -29230,6 +37980,12 @@ The directory service cannot get the attribute type for a name.
 .
 Language=Japanese
 ディレクトリ サービスは名前の属性タイプを取得できません。
+.
+Language=Chinese
+目录服务无法获取名称的属性类型。
+.
+Language=Taiwanese
+目錄服務無法取得名稱的屬性類型。
 .
 
 MessageId=8352
@@ -29251,6 +38007,12 @@ The name does not identify an object; the name identifies a phantom.
 Language=Japanese
 名前がオブジェクトを識別していません。
 .
+Language=Chinese
+该名称不标识对象；该名称标识幻影。
+.
+Language=Taiwanese
+該名稱並未識別物件；該名稱識別幻影。
+.
 
 MessageId=8353
 Severity=Success
@@ -29270,6 +38032,12 @@ The security descriptor is too short.
 .
 Language=Japanese
 セキュリティ記述子が短すぎます。
+.
+Language=Chinese
+安全描述符太短。
+.
+Language=Taiwanese
+安全性描述元太短。
 .
 
 MessageId=8354
@@ -29291,6 +38059,12 @@ The security descriptor is invalid.
 Language=Japanese
 セキュリティ記述子が無効です。
 .
+Language=Chinese
+安全描述符无效。
+.
+Language=Taiwanese
+安全性描述元無效。
+.
 
 MessageId=8355
 Severity=Success
@@ -29310,6 +38084,12 @@ Failed to create name for deleted object.
 .
 Language=Japanese
 削除されたオブジェクトの名前の作成に失敗しました。
+.
+Language=Chinese
+未能为已删除的对象创建名称。
+.
+Language=Taiwanese
+無法為已刪除的物件建立名稱。
 .
 
 MessageId=8356
@@ -29331,6 +38111,12 @@ The parent of a new subref must exist.
 Language=Japanese
 新しいサブ参照の親が存在する必要があります。
 .
+Language=Chinese
+新子引用的父级必须存在。
+.
+Language=Taiwanese
+新子參考的父項目必須存在。
+.
 
 MessageId=8357
 Severity=Success
@@ -29350,6 +38136,12 @@ The object must be a naming context.
 .
 Language=Japanese
 オブジェクトはネーミング コンテキストでなければなりません。
+.
+Language=Chinese
+对象必须是命名上下文。
+.
+Language=Taiwanese
+物件必須是命名內容。
 .
 
 MessageId=8358
@@ -29371,6 +38163,12 @@ It is not permitted to add an attribute which is owned by the system.
 Language=Japanese
 システムが所有する属性を追加することは許可されていません。
 .
+Language=Chinese
+不允许添加系统拥有的属性。
+.
+Language=Taiwanese
+不允許新增系統所擁有的屬性。
+.
 
 MessageId=8359
 Severity=Success
@@ -29390,6 +38188,12 @@ The class of the object must be structural; you cannot instantiate an abstract c
 .
 Language=Japanese
 オブジェクトのクラスは構造的でなければなりません。
+.
+Language=Chinese
+对象的类必须是结构化的；不能实例化抽象类。
+.
+Language=Taiwanese
+物件的類別必須是結構化的；您無法具現化抽象類別。
 .
 
 MessageId=8360
@@ -29411,6 +38215,12 @@ The schema object could not be found.
 Language=Japanese
 スキーマ オブジェクトが見つかりません。
 .
+Language=Chinese
+找不到架构对象。
+.
+Language=Taiwanese
+找不到結構描述物件。
+.
 
 MessageId=8361
 Severity=Success
@@ -29430,6 +38240,12 @@ A local object with this GUID (dead or alive) already exists.
 .
 Language=Japanese
 スキーマ オブジェクトが見つかりません: このGUID (デッドまたはアライブ) を持つローカル オブジェクトがすでに存在します。
+.
+Language=Chinese
+具有此 GUID 的本地对象（非活动或活动）已存在。
+.
+Language=Taiwanese
+已經存在具有此 GUID 的本機物件（非作用中或作用中）。
 .
 
 MessageId=8362
@@ -29451,6 +38267,12 @@ The operation cannot be performed on a back link.
 Language=Japanese
 バック リンクに対して操作を実行できません。
 .
+Language=Chinese
+无法对反向链接执行此操作。
+.
+Language=Taiwanese
+無法對反向連結執行此操作。
+.
 
 MessageId=8363
 Severity=Success
@@ -29470,6 +38292,12 @@ The cross reference for the specified naming context could not be found.
 .
 Language=Japanese
 指定されたネーミング コンテキストの相互参照が見つかりません。
+.
+Language=Chinese
+找不到指定命名上下文的交叉引用。
+.
+Language=Taiwanese
+找不到指定命名內容的交叉參考。
 .
 
 MessageId=8364
@@ -29491,6 +38319,12 @@ The operation could not be performed because the directory service is shutting d
 Language=Japanese
 ディレクトリ サービスがシャットダウンしているため、操作を実行できませんでした。
 .
+Language=Chinese
+目录服务正在关闭，因此无法执行此操作。
+.
+Language=Taiwanese
+無法執行此操作，因為目錄服務正在關機。
+.
 
 MessageId=8365
 Severity=Success
@@ -29510,6 +38344,12 @@ The directory service request is invalid.
 .
 Language=Japanese
 ディレクトリ サービス要求が無効です。
+.
+Language=Chinese
+目录服务请求无效。
+.
+Language=Taiwanese
+目錄服務要求無效。
 .
 
 MessageId=8366
@@ -29531,6 +38371,12 @@ The role owner attribute could not be read.
 Language=Japanese
 ロール所有者属性を読み取れませんでした。
 .
+Language=Chinese
+无法读取角色所有者属性。
+.
+Language=Taiwanese
+無法讀取角色擁有者屬性。
+.
 
 MessageId=8367
 Severity=Success
@@ -29550,6 +38396,12 @@ The requested FSMO operation failed. The current FSMO holder could not be reache
 .
 Language=Japanese
 要求されたFSMO操作は失敗しました。現在のFSMO保持者に連絡できませんでした。
+.
+Language=Chinese
+请求的 FSMO 操作失败。无法联系当前的 FSMO 持有者。
+.
+Language=Taiwanese
+要求的 FSMO 操作失敗。無法連線到目前的 FSMO 持有者。
 .
 
 MessageId=8368
@@ -29571,6 +38423,12 @@ Modification of a DN across a naming context is not permitted.
 Language=Japanese
 ネーミング コンテキスト全体でDNの変更は許可されていません。
 .
+Language=Chinese
+不允许跨命名上下文修改 DN。
+.
+Language=Taiwanese
+不允許跨命名內容修改 DN。
+.
 
 MessageId=8369
 Severity=Success
@@ -29590,6 +38448,12 @@ The attribute cannot be modified because it is owned by the system.
 .
 Language=Japanese
 属性はシステムによって所有されているため変更できません。
+.
+Language=Chinese
+无法修改该属性，因为它由系统拥有。
+.
+Language=Taiwanese
+無法修改該屬性，因為它為系統所擁有。
 .
 
 MessageId=8370
@@ -29611,6 +38475,12 @@ Only the replicator can perform this function.
 Language=Japanese
 レプリケータのみがこの機能を実行できます。
 .
+Language=Chinese
+只有复制器才能执行此功能。
+.
+Language=Taiwanese
+只有複寫器才能執行此功能。
+.
 
 MessageId=8371
 Severity=Success
@@ -29630,6 +38500,12 @@ The specified class is not defined.
 .
 Language=Japanese
 指定されたクラスは定義されていません。
+.
+Language=Chinese
+未定义指定的类。
+.
+Language=Taiwanese
+未定義指定的類別。
 .
 
 MessageId=8372
@@ -29651,6 +38527,12 @@ The specified class is not a subclass.
 Language=Japanese
 指定されたクラスはサブクラスではありません。
 .
+Language=Chinese
+指定的类不是子类。
+.
+Language=Taiwanese
+指定的類別不是子類別。
+.
 
 MessageId=8373
 Severity=Success
@@ -29670,6 +38552,12 @@ The name reference is invalid.
 .
 Language=Japanese
 名前の参照が無効です。
+.
+Language=Chinese
+名称引用无效。
+.
+Language=Taiwanese
+名稱參考無效。
 .
 
 MessageId=8374
@@ -29691,6 +38579,12 @@ A cross reference already exists.
 Language=Japanese
 相互参照は既に存在します。
 .
+Language=Chinese
+交叉引用已存在。
+.
+Language=Taiwanese
+交叉參考已存在。
+.
 
 MessageId=8375
 Severity=Success
@@ -29710,6 +38604,12 @@ It is not permitted to delete a master cross reference.
 .
 Language=Japanese
 マスター相互参照の削除は許可されていません。
+.
+Language=Chinese
+不允许删除主交叉引用。
+.
+Language=Taiwanese
+不允許刪除主交叉參考。
 .
 
 MessageId=8376
@@ -29731,6 +38631,12 @@ Subtree notifications are only supported on NC heads.
 Language=Japanese
 サブツリー通知はNCヘッドでのみサポートされます。
 .
+Language=Chinese
+仅在 NC 头上支持子树通知。
+.
+Language=Taiwanese
+僅在 NC 標頭上支援子樹狀目錄通知。
+.
 
 MessageId=8377
 Severity=Success
@@ -29750,6 +38656,12 @@ Notification filter is too complex.
 .
 Language=Japanese
 通知フィルタが複雑すぎます。
+.
+Language=Chinese
+通知筛选器太复杂。
+.
+Language=Taiwanese
+通知篩選器太複雜。
 .
 
 MessageId=8378
@@ -29771,6 +38683,12 @@ Schema update failed: duplicate RDN.
 Language=Japanese
 スキーマの更新に失敗しました: RDNが重複しています。
 .
+Language=Chinese
+架构更新失败：重复的 RDN。
+.
+Language=Taiwanese
+結構描述更新失敗：重複的 RDN。
+.
 
 MessageId=8379
 Severity=Success
@@ -29790,6 +38708,12 @@ Schema update failed: duplicate OID
 .
 Language=Japanese
 スキーマの更新に失敗しました: OID が重複しています。
+.
+Language=Chinese
+架构更新失败：重复的 OID
+.
+Language=Taiwanese
+結構描述更新失敗：重複的 OID
 .
 
 MessageId=8380
@@ -29811,6 +38735,12 @@ Schema update failed: duplicate MAPI identifier.
 Language=Japanese
 スキーマの更新に失敗しました: MAPI 識別子が重複しています。
 .
+Language=Chinese
+架构更新失败：重复的 MAPI 标识符。
+.
+Language=Taiwanese
+結構描述更新失敗：重複的 MAPI 識別碼。
+.
 
 MessageId=8381
 Severity=Success
@@ -29830,6 +38760,12 @@ Schema update failed: duplicate schema-id GUID.
 .
 Language=Japanese
 スキーマの更新に失敗しました: スキーマ ID GUID が重複しています。
+.
+Language=Chinese
+架构更新失败：重复的 schema-id GUID。
+.
+Language=Taiwanese
+結構描述更新失敗：重複的 schema-id GUID。
 .
 
 MessageId=8382
@@ -29851,6 +38787,12 @@ Schema update failed: duplicate LDAP display name.
 Language=Japanese
 スキーマの更新に失敗しました: LDAP 表示名が重複しています。
 .
+Language=Chinese
+架构更新失败：重复的 LDAP 显示名称。
+.
+Language=Taiwanese
+結構描述更新失敗：重複的 LDAP 顯示名稱。
+.
 
 MessageId=8383
 Severity=Success
@@ -29870,6 +38812,12 @@ Schema update failed: range-lower less than range upper
 .
 Language=Japanese
 スキーマの更新に失敗しました: range-lower が range upper よりも小さいです。
+.
+Language=Chinese
+架构更新失败：range-lower 小于 range upper
+.
+Language=Taiwanese
+結構描述更新失敗：range-lower 小於 range upper
 .
 
 MessageId=8384
@@ -29891,6 +38839,12 @@ Schema update failed: syntax mismatch
 Language=Japanese
 スキーマの更新に失敗しました: 構文の不一致です。
 .
+Language=Chinese
+架构更新失败：语法不匹配
+.
+Language=Taiwanese
+結構描述更新失敗：語法不符
+.
 
 MessageId=8385
 Severity=Success
@@ -29910,6 +38864,12 @@ Schema deletion failed: attribute is used in must-contain
 .
 Language=Japanese
 スキーマの削除に失敗しました: 属性が must-contain で使用されています。
+.
+Language=Chinese
+架构删除失败：属性已在 must-contain 中使用
+.
+Language=Taiwanese
+結構描述刪除失敗：屬性已用於 must-contain
 .
 
 MessageId=8386
@@ -29931,6 +38891,12 @@ Schema deletion failed: attribute is used in may-contain
 Language=Japanese
 スキーマの削除に失敗しました: 属性が may-contain で使用されています。
 .
+Language=Chinese
+架构删除失败：属性已在 may-contain 中使用
+.
+Language=Taiwanese
+結構描述刪除失敗：屬性已用於 may-contain
+.
 
 MessageId=8387
 Severity=Success
@@ -29950,6 +38916,12 @@ Schema update failed: attribute in may-contain does not exist
 .
 Language=Japanese
 スキーマの更新に失敗しました: may-contain 内に属性が存在しません。
+.
+Language=Chinese
+架构更新失败：may-contain 中的属性不存在
+.
+Language=Taiwanese
+結構描述更新失敗：may-contain 中的屬性不存在
 .
 
 MessageId=8388
@@ -29971,6 +38943,12 @@ Schema update failed: attribute in must-contain does not exist
 Language=Japanese
 スキーマ更新に失敗しました: must-contain 内の属性が存在しません。
 .
+Language=Chinese
+架构更新失败：must-contain 中的属性不存在
+.
+Language=Taiwanese
+結構描述更新失敗：must-contain 中的屬性不存在
+.
 
 MessageId=8389
 Severity=Success
@@ -29990,6 +38968,12 @@ Schema update failed: class in aux-class list does not exist or is not an auxili
 .
 Language=Japanese
 スキーマの更新に失敗しました: aux-class リスト内のクラスが存在しないか、補助クラスではありません。
+.
+Language=Chinese
+架构更新失败：aux-class 列表中的类不存在或不是辅助类
+.
+Language=Taiwanese
+結構描述更新失敗：aux-class 清單中的類別不存在或不是輔助類別
 .
 
 MessageId=8390
@@ -30011,6 +38995,12 @@ Schema update failed: class in poss-superiors does not exist
 Language=Japanese
 スキーマの更新に失敗しました: poss-superiors 内のクラスが存在しません。
 .
+Language=Chinese
+架构更新失败：poss-superiors 中的类不存在
+.
+Language=Taiwanese
+結構描述更新失敗：poss-superiors 中的類別不存在
+.
 
 MessageId=8391
 Severity=Success
@@ -30030,6 +39020,12 @@ Schema update failed: class in subclassof list does not exist or does not satisf
 .
 Language=Japanese
 スキーマの更新に失敗しました: subclassof リスト内のクラスが存在しないか、階層ルールを満たしていません。
+.
+Language=Chinese
+架构更新失败：subclassof 列表中的类不存在或不满足层次结构规则
+.
+Language=Taiwanese
+結構描述更新失敗：subclassof 清單中的類別不存在或不符合階層規則
 .
 
 MessageId=8392
@@ -30051,6 +39047,12 @@ Schema update failed: Rdn-Att-Id has wrong syntax
 Language=Japanese
 スキーマの更新に失敗しました: Rdn-Att-Idの構文が間違っています。
 .
+Language=Chinese
+架构更新失败：Rdn-Att-Id 的语法错误
+.
+Language=Taiwanese
+結構描述更新失敗：Rdn-Att-Id 的語法錯誤
+.
 
 MessageId=8393
 Severity=Success
@@ -30070,6 +39072,12 @@ Schema deletion failed: class is used as auxiliary class
 .
 Language=Japanese
 スキーマの削除に失敗しました: クラスが補助クラスとして使用されています。
+.
+Language=Chinese
+架构删除失败：类已用作辅助类
+.
+Language=Taiwanese
+結構描述刪除失敗：類別已用作輔助類別
 .
 
 MessageId=8394
@@ -30091,6 +39099,12 @@ Schema deletion failed: class is used as sub class
 Language=Japanese
 スキーマの削除に失敗しました: クラスがサブクラスとして使用されています。
 .
+Language=Chinese
+架构删除失败：类已用作子类
+.
+Language=Taiwanese
+結構描述刪除失敗：類別已用作子類別
+.
 
 MessageId=8395
 Severity=Success
@@ -30110,6 +39124,12 @@ Schema deletion failed: class is used as poss superior
 .
 Language=Japanese
 スキーマの削除に失敗しました。
+.
+Language=Chinese
+架构删除失败：类已用作可能的父级
+.
+Language=Taiwanese
+結構描述刪除失敗：類別已用作可能的父類別
 .
 
 MessageId=8396
@@ -30131,6 +39151,12 @@ Schema update failed in recalculating validation cache.
 Language=Japanese
 検証キャッシュの再計算でスキーマの更新に失敗しました。
 .
+Language=Chinese
+架构更新在重新计算验证缓存时失败。
+.
+Language=Taiwanese
+在重新計算驗證快取時，結構描述更新失敗。
+.
 
 MessageId=8397
 Severity=Success
@@ -30150,6 +39176,12 @@ The tree deletion is not finished.
 .
 Language=Japanese
 ツリーの削除が完了していません。ツリーの削除を続行するには、再度要求する必要があります。
+.
+Language=Chinese
+树删除尚未完成。
+.
+Language=Taiwanese
+樹狀目錄刪除尚未完成。
 .
 
 MessageId=8398
@@ -30171,6 +39203,12 @@ The requested delete operation could not be performed.
 Language=Japanese
 要求された削除操作を実行できませんでした。
 .
+Language=Chinese
+无法执行请求的删除操作。
+.
+Language=Taiwanese
+無法執行要求的刪除操作。
+.
 
 MessageId=8399
 Severity=Success
@@ -30190,6 +39228,12 @@ Cannot read the governs class identifier for the schema record.
 .
 Language=Japanese
 スキーマ レコードのガバメント クラス識別子を読み取ることができません。
+.
+Language=Chinese
+无法读取架构记录的控制类标识符。
+.
+Language=Taiwanese
+無法讀取結構描述記錄的控制類別識別碼。
 .
 
 MessageId=8400
@@ -30211,6 +39255,12 @@ The attribute schema has bad syntax.
 Language=Japanese
 属性スキーマの構文が正しくありません。
 .
+Language=Chinese
+属性架构的语法错误。
+.
+Language=Taiwanese
+屬性結構描述的語法錯誤。
+.
 
 MessageId=8401
 Severity=Success
@@ -30230,6 +39280,12 @@ The attribute could not be cached.
 .
 Language=Japanese
 属性をキャッシュできませんでした。
+.
+Language=Chinese
+无法缓存该属性。
+.
+Language=Taiwanese
+無法快取該屬性。
 .
 
 MessageId=8402
@@ -30251,6 +39307,12 @@ The class could not be cached.
 Language=Japanese
 クラスをキャッシュできませんでした。
 .
+Language=Chinese
+无法缓存该类。
+.
+Language=Taiwanese
+無法快取該類別。
+.
 
 MessageId=8403
 Severity=Success
@@ -30270,6 +39332,12 @@ The attribute could not be removed from the cache.
 .
 Language=Japanese
 属性をキャッシュから削除できませんでした。
+.
+Language=Chinese
+无法从缓存中删除该属性。
+.
+Language=Taiwanese
+無法從快取中移除該屬性。
 .
 
 MessageId=8404
@@ -30291,6 +39359,12 @@ The class could not be removed from the cache.
 Language=Japanese
 クラスをキャッシュから削除できませんでした。
 .
+Language=Chinese
+无法从缓存中删除该类。
+.
+Language=Taiwanese
+無法從快取中移除該類別。
+.
 
 MessageId=8405
 Severity=Success
@@ -30310,6 +39384,12 @@ The distinguished name attribute could not be read.
 .
 Language=Japanese
 識別名属性を読み取れませんでした。
+.
+Language=Chinese
+无法读取可分辨名称属性。
+.
+Language=Taiwanese
+無法讀取辨別名稱屬性。
 .
 
 MessageId=8406
@@ -30331,6 +39411,12 @@ No superior reference has been configured for the directory service. The directo
 Language=Japanese
 ディレクトリ サービスに上位参照が構成されていません。したがって、ディレクトリサービスはこのフォレスト外のオブジェクトへの参照を発行できません。
 .
+Language=Chinese
+没有为目录服务配置上级引用。因此，目录服务无法向此林之外的对象发出引用。
+.
+Language=Taiwanese
+尚未為目錄服務設定上層參考。因此，目錄服務無法對這個樹系之外的物件發出參照。
+.
 
 MessageId=8407
 Severity=Success
@@ -30350,6 +39436,12 @@ The instance type attribute could not be retrieved.
 .
 Language=Japanese
 インスタンス タイプ属性を取得できませんでした。
+.
+Language=Chinese
+无法检索实例类型属性。
+.
+Language=Taiwanese
+無法擷取執行個體類型屬性。
 .
 
 MessageId=8408
@@ -30371,6 +39463,12 @@ An internal error has occurred.
 Language=Japanese
 内部エラーが発生しました。
 .
+Language=Chinese
+发生内部错误。
+.
+Language=Taiwanese
+發生內部錯誤。
+.
 
 MessageId=8409
 Severity=Success
@@ -30390,6 +39488,12 @@ A database error has occurred.
 .
 Language=Japanese
 データベースエラーが発生しました。
+.
+Language=Chinese
+发生数据库错误。
+.
+Language=Taiwanese
+發生資料庫錯誤。
 .
 
 MessageId=8410
@@ -30411,6 +39515,12 @@ The attribute GOVERNSID is missing.
 Language=Japanese
 属性GOVERNSIDが見つかりません。
 .
+Language=Chinese
+缺少属性 GOVERNSID。
+.
+Language=Taiwanese
+遺漏屬性 GOVERNSID。
+.
 
 MessageId=8411
 Severity=Success
@@ -30430,6 +39540,12 @@ An expected attribute is missing.
 .
 Language=Japanese
 指定された属性が見つかりません。
+.
+Language=Chinese
+缺少预期属性。
+.
+Language=Taiwanese
+遺漏預期的屬性。
 .
 
 MessageId=8412
@@ -30451,6 +39567,12 @@ The specified naming context is missing a cross reference.
 Language=Japanese
 指定された名前コンテキストに相互参照がありません。
 .
+Language=Chinese
+指定的命名上下文缺少交叉引用。
+.
+Language=Taiwanese
+指定的命名內容遺漏交叉參考。
+.
 
 MessageId=8413
 Severity=Success
@@ -30470,6 +39592,12 @@ A security checking error has occurred.
 .
 Language=Japanese
 セキュリティ チェック エラーが発生しました。
+.
+Language=Chinese
+发生安全检查错误。
+.
+Language=Taiwanese
+發生安全性檢查錯誤。
 .
 
 MessageId=8414
@@ -30491,6 +39619,12 @@ The schema is not loaded.
 Language=Japanese
 スキーマがロードされていません。
 .
+Language=Chinese
+未加载架构。
+.
+Language=Taiwanese
+未載入結構描述。
+.
 
 MessageId=8415
 Severity=Success
@@ -30510,6 +39644,12 @@ Schema allocation failed. Please check if the machine is running low on memory.
 .
 Language=Japanese
 スキーマの割り当てに失敗しました。マシンのメモリが不足していないか確認してください。
+.
+Language=Chinese
+架构分配失败。请检查计算机内存是否不足。
+.
+Language=Taiwanese
+結構描述配置失敗。請檢查電腦是否記憶體不足。
 .
 
 MessageId=8416
@@ -30531,6 +39671,12 @@ Failed to obtain the required syntax for the attribute schema.
 Language=Japanese
 スキーマの割り当てに失敗しました: 属性スキーマに必要な構文の取得に失敗しました。
 .
+Language=Chinese
+未能获取属性架构所需的语法。
+.
+Language=Taiwanese
+無法取得屬性結構描述所需的語法。
+.
 
 MessageId=8417
 Severity=Success
@@ -30550,6 +39696,12 @@ The global catalog verification failed. The global catalog is not available or d
 .
 Language=Japanese
 グローバル カタログの検証に失敗しました。グローバル カタログが使用できないか、操作をサポートしていません。ディレクトリの一部は現在使用できません。
+.
+Language=Chinese
+全局编录验证失败。全局编录不可用或不支持该操作。目录的某些部分当前不可用。
+.
+Language=Taiwanese
+通用類別目錄驗證失敗。通用類別目錄無法使用或不支援此操作。目錄的某些部分目前無法使用。
 .
 
 MessageId=8418
@@ -30571,6 +39723,12 @@ The replication operation failed because of a schema mismatch between the server
 Language=Japanese
 関係するサーバ間でスキーマが一致しなかったため、レプリケーション操作に失敗しました。
 .
+Language=Chinese
+由于涉及的服务器之间的架构不匹配，复制操作失败。
+.
+Language=Taiwanese
+因為相關伺服器之間的結構描述不相符，複寫操作失敗。
+.
 
 MessageId=8419
 Severity=Success
@@ -30590,6 +39748,12 @@ The DSA object could not be found.
 .
 Language=Japanese
 DSA オブジェクトが見つかりませんでした。
+.
+Language=Chinese
+找不到 DSA 对象。
+.
+Language=Taiwanese
+找不到 DSA 物件。
 .
 
 MessageId=8420
@@ -30611,6 +39775,12 @@ The naming context could not be found.
 Language=Japanese
 ネーミング コンテキストが見つかりません。
 .
+Language=Chinese
+找不到命名上下文。
+.
+Language=Taiwanese
+找不到命名內容。
+.
 
 MessageId=8421
 Severity=Success
@@ -30630,6 +39800,12 @@ The naming context could not be found in the cache.
 .
 Language=Japanese
 ネーミング コンテキストがキャッシュに見つかりませんでした。
+.
+Language=Chinese
+在缓存中找不到命名上下文。
+.
+Language=Taiwanese
+在快取中找不到命名內容。
 .
 
 MessageId=8422
@@ -30651,6 +39827,12 @@ The child object could not be retrieved.
 Language=Japanese
 子オブジェクトを取得できませんでした。
 .
+Language=Chinese
+无法检索子对象。
+.
+Language=Taiwanese
+無法擷取子物件。
+.
 
 MessageId=8423
 Severity=Success
@@ -30670,6 +39852,12 @@ The modification was not permitted for security reasons.
 .
 Language=Japanese
 セキュリティ上の理由で変更が許可されませんでした。
+.
+Language=Chinese
+出于安全原因，不允许进行此修改。
+.
+Language=Taiwanese
+基於安全性原因，不允許進行此修改。
 .
 
 MessageId=8424
@@ -30691,6 +39879,12 @@ The operation cannot replace the hidden record.
 Language=Japanese
 操作は非表示レコードを置換できません。
 .
+Language=Chinese
+该操作无法替换隐藏记录。
+.
+Language=Taiwanese
+此操作無法取代隱藏記錄。
+.
 
 MessageId=8425
 Severity=Success
@@ -30710,6 +39904,12 @@ The hierarchy file is invalid.
 .
 Language=Japanese
 階層ファイルが無効です。
+.
+Language=Chinese
+层次结构文件无效。
+.
+Language=Taiwanese
+階層檔案無效。
 .
 
 MessageId=8426
@@ -30731,6 +39931,12 @@ The attempt to build the hierarchy table failed.
 Language=Japanese
 階層テーブルの構築に失敗しました。
 .
+Language=Chinese
+尝试生成层次结构表失败。
+.
+Language=Taiwanese
+嘗試建立階層資料表失敗。
+.
 
 MessageId=8427
 Severity=Success
@@ -30750,6 +39956,12 @@ The directory configuration parameter is missing from the registry.
 .
 Language=Japanese
 ディレクトリ構成パラメータがレジストリにありません。
+.
+Language=Chinese
+注册表中缺少目录配置参数。
+.
+Language=Taiwanese
+登錄中遺漏目錄設定參數。
 .
 
 MessageId=8428
@@ -30771,6 +39983,12 @@ The attempt to count the address book indices failed.
 Language=Japanese
 アドレス帳インデックスのカウントに失敗しました。
 .
+Language=Chinese
+尝试计算通讯簿索引失败。
+.
+Language=Taiwanese
+嘗試計算通訊錄索引失敗。
+.
 
 MessageId=8429
 Severity=Success
@@ -30790,6 +40008,12 @@ The allocation of the hierarchy table failed.
 .
 Language=Japanese
 階層テーブルの割り当てに失敗しました。
+.
+Language=Chinese
+层次结构表分配失败。
+.
+Language=Taiwanese
+階層資料表配置失敗。
 .
 
 MessageId=8430
@@ -30811,6 +40035,12 @@ The directory service encountered an internal failure.
 Language=Japanese
 ディレクトリ サービスで内部障害が発生しました。
 .
+Language=Chinese
+目录服务遇到内部故障。
+.
+Language=Taiwanese
+目錄服務發生內部失敗。
+.
 
 MessageId=8431
 Severity=Success
@@ -30830,6 +40060,12 @@ The directory service encountered an unknown failure.
 .
 Language=Japanese
 ディレクトリ サービスで不明な障害が発生しました。
+.
+Language=Chinese
+目录服务遇到未知故障。
+.
+Language=Taiwanese
+目錄服務發生未知的失敗。
 .
 
 MessageId=8432
@@ -30851,6 +40087,12 @@ A root object requires a class of 'top'.
 Language=Japanese
 ルート オブジェクトがtopのクラスを必要とします。
 .
+Language=Chinese
+根对象需要“top”类。
+.
+Language=Taiwanese
+根物件需要 'top' 類別。
+.
 
 MessageId=8433
 Severity=Success
@@ -30870,6 +40112,12 @@ This directory server is shutting down, and cannot take ownership of new floatin
 .
 Language=Japanese
 このディレクトリサーバーはシャットダウン中で、新しいフローティングシングルマスター操作ロールの所有権を取得できません。
+.
+Language=Chinese
+此目录服务器正在关闭，无法接管新的浮动单主机操作角色的所有权。
+.
+Language=Taiwanese
+此目錄伺服器正在關機，無法取得新浮動單一主機操作角色的擁有權。
 .
 
 MessageId=8434
@@ -30891,6 +40139,12 @@ The directory service is missing mandatory configuration information, and is una
 Language=Japanese
 ディレクトリサービスに必須の構成情報がなく、フローティング シングルマスター操作ロールの所有権を決定できません。
 .
+Language=Chinese
+目录服务缺少必需的配置信息，无法确定浮动单主机操作角色的所有权。
+.
+Language=Taiwanese
+目錄服務遺漏必要的設定資訊，無法判斷浮動單一主機操作角色的擁有權。
+.
 
 MessageId=8435
 Severity=Success
@@ -30910,6 +40164,12 @@ The directory service was unable to transfer ownership of one or more floating s
 .
 Language=Japanese
 ディレクトリサービスは、1つ以上のフローティングシングルマスターオペレーションロールの所有権を他のサーバーに転送できませんでした。
+.
+Language=Chinese
+目录服务无法将一个或多个浮动单主机操作角色的所有权传输到其他服务器。
+.
+Language=Taiwanese
+目錄服務無法將一或多個浮動單一主機操作角色的擁有權轉移至其他伺服器。
 .
 
 MessageId=8436
@@ -30931,6 +40191,12 @@ The replication operation failed.
 Language=Japanese
 レプリケーション操作に失敗しました。
 .
+Language=Chinese
+复制操作失败。
+.
+Language=Taiwanese
+複寫操作失敗。
+.
 
 MessageId=8437
 Severity=Success
@@ -30950,6 +40216,12 @@ An invalid parameter was specified for this replication operation.
 .
 Language=Japanese
 このレプリケーション操作に無効なパラメータが指定されました。
+.
+Language=Chinese
+为此复制操作指定了无效参数。
+.
+Language=Taiwanese
+為此複寫操作指定了無效的參數。
 .
 
 MessageId=8438
@@ -30971,6 +40243,12 @@ The directory service is too busy to complete the replication operation at this 
 Language=Japanese
 ディレクトリ サービスがビジー状態で、レプリケーション操作を完了できません。
 .
+Language=Chinese
+目录服务当前太忙，无法完成复制操作。
+.
+Language=Taiwanese
+目錄服務目前過於忙碌，無法完成複寫操作。
+.
 
 MessageId=8439
 Severity=Success
@@ -30990,6 +40268,12 @@ The distinguished name specified for this replication operation is invalid.
 .
 Language=Japanese
 このレプリケーション操作に指定された識別名は無効です。
+.
+Language=Chinese
+为此复制操作指定的可分辨名称无效。
+.
+Language=Taiwanese
+為此複寫操作指定的辨別名稱無效。
 .
 
 MessageId=8440
@@ -31011,6 +40295,12 @@ The naming context specified for this replication operation is invalid.
 Language=Japanese
 このレプリケーション操作に指定された名前コンテキストが無効です。
 .
+Language=Chinese
+为此复制操作指定的命名上下文无效。
+.
+Language=Taiwanese
+為此複寫操作指定的命名內容無效。
+.
 
 MessageId=8441
 Severity=Success
@@ -31030,6 +40320,12 @@ The distinguished name specified for this replication operation already exists.
 .
 Language=Japanese
 このレプリケーション操作に指定された識別名はすでに存在します。
+.
+Language=Chinese
+为此复制操作指定的可分辨名称已存在。
+.
+Language=Taiwanese
+為此複寫操作指定的辨別名稱已存在。
 .
 
 MessageId=8442
@@ -31051,6 +40347,12 @@ The replication system encountered an internal error.
 Language=Japanese
 レプリケーション システムで内部エラーが発生しました。
 .
+Language=Chinese
+复制系统遇到内部错误。
+.
+Language=Taiwanese
+複寫系統發生內部錯誤。
+.
 
 MessageId=8443
 Severity=Success
@@ -31070,6 +40372,12 @@ The replication operation encountered a database inconsistency.
 .
 Language=Japanese
 レプリケーション操作でデータベースの不整合が発生しました。
+.
+Language=Chinese
+复制操作遇到数据库不一致。
+.
+Language=Taiwanese
+複寫操作發生資料庫不一致。
 .
 
 MessageId=8444
@@ -31091,6 +40399,12 @@ The server specified for this replication operation could not be contacted.
 Language=Japanese
 このレプリケーション操作で指定されたサーバーにアクセスできませんでした。
 .
+Language=Chinese
+无法联系为此复制操作指定的服务器。
+.
+Language=Taiwanese
+無法連絡為此複寫操作指定的伺服器。
+.
 
 MessageId=8445
 Severity=Success
@@ -31110,6 +40424,12 @@ The replication operation encountered an object with an invalid instance type.
 .
 Language=Japanese
 レプリケーション操作で無効なインスタンス型を持つオブジェクトに遭遇しました。
+.
+Language=Chinese
+复制操作遇到具有无效实例类型的对象。
+.
+Language=Taiwanese
+複寫操作遇到具有無效執行個體類型的物件。
 .
 
 MessageId=8446
@@ -31131,6 +40451,12 @@ The replication operation failed to allocate memory.
 Language=Japanese
 レプリケーション操作はメモリの割り当てに失敗しました。
 .
+Language=Chinese
+复制操作分配内存失败。
+.
+Language=Taiwanese
+複寫操作無法配置記憶體。
+.
 
 MessageId=8447
 Severity=Success
@@ -31150,6 +40476,12 @@ The replication operation encountered an error with the mail system.
 .
 Language=Japanese
 レプリケーション操作でメール システムでエラーが発生しました。
+.
+Language=Chinese
+复制操作遇到邮件系统错误。
+.
+Language=Taiwanese
+複寫操作發生郵件系統錯誤。
 .
 
 MessageId=8448
@@ -31171,6 +40503,12 @@ The replication reference information for the target server already exists.
 Language=Japanese
 ターゲット サーバのレプリケーション参照情報はすでに存在します。
 .
+Language=Chinese
+目标服务器的复制引用信息已存在。
+.
+Language=Taiwanese
+目標伺服器的複寫參考資訊已存在。
+.
 
 MessageId=8449
 Severity=Success
@@ -31190,6 +40528,12 @@ The replication reference information for the target server does not exist.
 .
 Language=Japanese
 対象サーバーのレプリケーション参照情報が存在しません。
+.
+Language=Chinese
+目标服务器的复制引用信息不存在。
+.
+Language=Taiwanese
+目標伺服器的複寫參考資訊不存在。
 .
 
 MessageId=8450
@@ -31211,6 +40555,12 @@ The naming context cannot be removed because it is replicated to another server.
 Language=Japanese
 ネーミング コンテキストは別のサーバにレプリケートされているため削除できません。
 .
+Language=Chinese
+无法删除该命名上下文，因为它已复制到另一台服务器。
+.
+Language=Taiwanese
+無法移除此命名內容，因為它已複寫至另一部伺服器。
+.
 
 MessageId=8451
 Severity=Success
@@ -31230,6 +40580,12 @@ The replication operation encountered a database error.
 .
 Language=Japanese
 レプリケーション操作でデータベース エラーが発生しました。
+.
+Language=Chinese
+复制操作遇到数据库错误。
+.
+Language=Taiwanese
+複寫操作發生資料庫錯誤。
 .
 
 MessageId=8452
@@ -31251,6 +40607,12 @@ The naming context is in the process of being removed or is not replicated from 
 Language=Japanese
 ネーミング コンテキストが削除処理中です。
 .
+Language=Chinese
+该命名上下文正在被删除，或者未从指定的服务器复制。
+.
+Language=Taiwanese
+此命名內容正在移除中，或未從指定的伺服器複寫。
+.
 
 MessageId=8453
 Severity=Success
@@ -31270,6 +40632,12 @@ Replication access was denied.
 .
 Language=Japanese
 レプリケーション アクセスが拒否されました。
+.
+Language=Chinese
+复制访问被拒绝。
+.
+Language=Taiwanese
+複寫存取被拒。
 .
 
 MessageId=8454
@@ -31291,6 +40659,12 @@ The requested operation is not supported by this version of the directory servic
 Language=Japanese
 要求された操作は、このバージョンのディレクトリ サービスではサポートされていません。
 .
+Language=Chinese
+此版本的目录服务不支持请求的操作。
+.
+Language=Taiwanese
+此版本的目錄服務不支援所要求的操作。
+.
 
 MessageId=8455
 Severity=Success
@@ -31310,6 +40684,12 @@ The replication remote procedure call was cancelled.
 .
 Language=Japanese
 レプリケーション リモート プロシージャ呼び出しがキャンセルされました。
+.
+Language=Chinese
+复制远程过程调用已取消。
+.
+Language=Taiwanese
+複寫遠端程序呼叫已取消。
 .
 
 MessageId=8456
@@ -31331,6 +40711,12 @@ The source server is currently rejecting replication requests.
 Language=Japanese
 ソース サーバーは現在レプリケーション要求を拒否しています。
 .
+Language=Chinese
+源服务器当前正在拒绝复制请求。
+.
+Language=Taiwanese
+來源伺服器目前拒絕複寫要求。
+.
 
 MessageId=8457
 Severity=Success
@@ -31350,6 +40736,12 @@ The destination server is currently rejecting replication requests.
 .
 Language=Japanese
 コピー先サーバーは現在レプリケーション要求を拒否しています。
+.
+Language=Chinese
+目标服务器当前正在拒绝复制请求。
+.
+Language=Taiwanese
+目的地伺服器目前拒絕複寫要求。
 .
 
 MessageId=8458
@@ -31371,6 +40763,12 @@ The replication operation failed due to a collision of object names.
 Language=Japanese
 オブジェクト名の衝突によりレプリケーション操作に失敗しました。
 .
+Language=Chinese
+由于对象名称冲突，复制操作失败。
+.
+Language=Taiwanese
+因為物件名稱衝突，複寫操作失敗。
+.
 
 MessageId=8459
 Severity=Success
@@ -31390,6 +40788,12 @@ The replication source has been reinstalled.
 .
 Language=Japanese
 レプリケーション ソースが再インストールされました。
+.
+Language=Chinese
+复制源已重新安装。
+.
+Language=Taiwanese
+複寫來源已重新安裝。
 .
 
 MessageId=8460
@@ -31411,6 +40815,12 @@ The replication operation failed because a required parent object is missing.
 Language=Japanese
 必要な親オブジェクトが見つからないため、レプリケーション操作に失敗しました。
 .
+Language=Chinese
+由于缺少所需的父对象，复制操作失败。
+.
+Language=Taiwanese
+因為缺少所需的父物件，所以複寫作業失敗。
+.
 
 MessageId=8461
 Severity=Success
@@ -31430,6 +40840,12 @@ The replication operation was preempted.
 .
 Language=Japanese
 レプリケーション操作が先取りされました。
+.
+Language=Chinese
+复制操作被抢占。
+.
+Language=Taiwanese
+複寫作業已被先佔。
 .
 
 MessageId=8462
@@ -31451,6 +40867,12 @@ The replication synchronization attempt was abandoned because of a lack of updat
 Language=Japanese
 更新がないため、レプリケーションの同期化を中止しました。
 .
+Language=Chinese
+由于缺少更新，复制同步尝试被放弃。
+.
+Language=Taiwanese
+因為缺少更新，所以已放棄複寫同步處理嘗試。
+.
 
 MessageId=8463
 Severity=Success
@@ -31470,6 +40892,12 @@ The replication operation was terminated because the system is shutting down.
 .
 Language=Japanese
 システムがシャットダウンしているため、レプリケーション操作を終了しました。
+.
+Language=Chinese
+由于系统正在关机，复制操作已终止。
+.
+Language=Taiwanese
+因為系統正在關機，所以複寫作業已終止。
 .
 
 MessageId=8464
@@ -31491,6 +40919,12 @@ Synchronization attempt failed because the destination DC is currently waiting t
 Language=Japanese
 宛先DCがソースからの新しい部分属性の同期を待機中のため、同期に失敗しました。この状態は、最近のスキーマ変更によって部分属性セットが変更された場合は正常です。宛先の部分属性セットはソースの部分属性セットのサブセットではありません。
 .
+Language=Chinese
+同步尝试失败，因为目标 DC 当前正在等待从源同步新的部分属性。如果最近的架构更改修改了部分属性集，则此情况是正常的。目标部分属性集不是源部分属性集的子集。
+.
+Language=Taiwanese
+同步處理嘗試失敗，因為目的地 DC 目前正在等待從來源同步處理新的部分屬性。如果最近的結構描述變更修改了部分屬性集，這是正常情況。目的地部分屬性集不是來源部分屬性集的子集合。
+.
 
 MessageId=8465
 Severity=Success
@@ -31510,6 +40944,12 @@ The replication synchronization attempt failed because a master replica attempte
 .
 Language=Japanese
 マスター レプリカが部分レプリカから同期しようとしたため、レプリケーションの同期に失敗しました。
+.
+Language=Chinese
+复制同步尝试失败，因为主副本尝试从部分副本同步。
+.
+Language=Taiwanese
+複寫同步處理嘗試失敗，因為主要複本嘗試從部分複本進行同步處理。
 .
 
 MessageId=8466
@@ -31531,6 +40971,12 @@ The server specified for this replication operation was contacted, but that serv
 Language=Japanese
 このレプリケーション操作に指定されたサーバーに連絡しましたが、そのサーバーが操作を完了するために必要な追加のサーバーに連絡できませんでした。
 .
+Language=Chinese
+已联系为此复制操作指定的服务器，但该服务器无法联系完成该操作所需的其他服务器。
+.
+Language=Taiwanese
+已連絡此複寫作業指定的伺服器，但該伺服器無法連絡完成作業所需的其他伺服器。
+.
 
 MessageId=8467
 Severity=Success
@@ -31550,6 +40996,12 @@ The version of the Active Directory schema of the source forest is not compatibl
 .
 Language=Japanese
 ソース フォレストのディレクトリ サービス スキーマのバージョンは、このコンピュータのディレクトリ サービスのバージョンと互換性がありません。
+.
+Language=Chinese
+源林的 Active Directory 架构版本与此计算机上的 Active Directory 版本不兼容。
+.
+Language=Taiwanese
+來源樹系的 Active Directory 結構描述版本與這台電腦上的 Active Directory 版本不相容。
 .
 
 MessageId=8468
@@ -31571,6 +41023,12 @@ Schema update failed: An attribute with the same link identifier already exists.
 Language=Japanese
 スキーマの更新に失敗しました。
 .
+Language=Chinese
+架构更新失败：已存在具有相同链接标识符的属性。
+.
+Language=Taiwanese
+結構描述更新失敗：已經存在具有相同連結識別碼的屬性。
+.
 
 MessageId=8469
 Severity=Success
@@ -31590,6 +41048,12 @@ Name translation: Generic processing error.
 .
 Language=Japanese
 名前変換: 汎用処理エラーです。
+.
+Language=Chinese
+名称转换：常规处理错误。
+.
+Language=Taiwanese
+名稱轉譯：一般處理錯誤。
 .
 
 MessageId=8470
@@ -31611,6 +41075,12 @@ Name translation: Could not find the name or insufficient right to see name.
 Language=Japanese
 名前変換: 名前が見つかりません。
 .
+Language=Chinese
+名称转换：找不到名称或没有足够的权限查看名称。
+.
+Language=Taiwanese
+名稱轉譯：找不到名稱或權限不足而無法看到名稱。
+.
 
 MessageId=8471
 Severity=Success
@@ -31630,6 +41100,12 @@ Name translation: Input name mapped to more than one output name.
 .
 Language=Japanese
 名前変換: 入力名が複数の出力名にマップされました。
+.
+Language=Chinese
+名称转换：输入名称映射到多个输出名称。
+.
+Language=Taiwanese
+名稱轉譯：輸入名稱對應到一個以上的輸出名稱。
 .
 
 MessageId=8472
@@ -31651,6 +41127,12 @@ Name translation: Input name found, but not the associated output format.
 Language=Japanese
 名前変換: 入力名は見つかりましたが、関連する出力形式は見つかりませんでした。
 .
+Language=Chinese
+名称转换：找到输入名称，但找不到关联的输出格式。
+.
+Language=Taiwanese
+名稱轉譯：找到輸入名稱，但找不到關聯的輸出格式。
+.
 
 MessageId=8473
 Severity=Success
@@ -31670,6 +41152,12 @@ Name translation: Unable to resolve completely, only the domain was found.
 .
 Language=Japanese
 名前変換: 完全に解決できません。ドメインのみが見つかりました。
+.
+Language=Chinese
+名称转换：无法完全解析，仅找到域。
+.
+Language=Taiwanese
+名稱轉譯：無法完全解析，只找到網域。
 .
 
 MessageId=8474
@@ -31691,6 +41179,12 @@ Name translation: Unable to perform purely syntactical mapping at the client wit
 Language=Japanese
 名前変換：クライアント側で純粋な構文マッピングを行うことができません。
 .
+Language=Chinese
+名称转换：如果不通过网络，则无法在客户端执行纯语法映射。
+.
+Language=Taiwanese
+名稱轉譯：如果不透過網路，無法在用戶端執行純語法對應。
+.
 
 MessageId=8475
 Severity=Success
@@ -31710,6 +41204,12 @@ Modification of a constructed attribute is not allowed.
 .
 Language=Japanese
 構築された属性の変更は許可されていません。
+.
+Language=Chinese
+不允许修改构造属性。
+.
+Language=Taiwanese
+不允許修改建構屬性。
 .
 
 MessageId=8476
@@ -31731,6 +41231,12 @@ The OM-Object-Class specified is incorrect for an attribute with the specified s
 Language=Japanese
 指定された構文の属性に対して、指定された OM-Object-Class が不正です。
 .
+Language=Chinese
+对于具有指定语法的属性，指定的 OM-Object-Class 不正确。
+.
+Language=Taiwanese
+對於具有指定語法的屬性，指定的 OM-Object-Class 不正確。
+.
 
 MessageId=8477
 Severity=Success
@@ -31750,6 +41256,12 @@ The replication request has been posted; waiting for reply.
 .
 Language=Japanese
 レプリケーション要求が投稿されました。
+.
+Language=Chinese
+复制请求已发布；正在等待答复。
+.
+Language=Taiwanese
+複寫要求已張貼；正在等待回覆。
 .
 
 MessageId=8478
@@ -31771,6 +41283,12 @@ The requested operation requires a directory service, and none was available.
 Language=Japanese
 要求された操作にはディレクトリ サービスが必要です。
 .
+Language=Chinese
+请求的操作需要目录服务，但没有可用的目录服务。
+.
+Language=Taiwanese
+要求的作業需要目錄服務，但沒有可用的目錄服務。
+.
 
 MessageId=8479
 Severity=Success
@@ -31790,6 +41308,12 @@ The LDAP display name of the class or attribute contains non-ASCII characters.
 .
 Language=Japanese
 クラスまたは属性のLDAP表示名にASCII以外の文字が含まれています。
+.
+Language=Chinese
+类或属性的 LDAP 显示名称包含非 ASCII 字符。
+.
+Language=Taiwanese
+類別或屬性的 LDAP 顯示名稱包含非 ASCII 字元。
 .
 
 MessageId=8480
@@ -31811,6 +41335,12 @@ The requested search operation is only supported for base searches.
 Language=Japanese
 要求された検索操作はベース検索でのみサポートされています。
 .
+Language=Chinese
+请求的搜索操作仅支持基本搜索。
+.
+Language=Taiwanese
+要求的搜尋作業僅支援基底搜尋。
+.
 
 MessageId=8481
 Severity=Success
@@ -31830,6 +41360,12 @@ The search failed to retrieve attributes from the database.
 .
 Language=Japanese
 データベースからの属性の取得に失敗しました。
+.
+Language=Chinese
+搜索未能从数据库检索属性。
+.
+Language=Taiwanese
+搜尋無法從資料庫擷取屬性。
 .
 
 MessageId=8482
@@ -31851,6 +41387,12 @@ The schema update operation tried to add a backward link attribute that has no c
 Language=Japanese
 スキーマ更新操作は、対応する前方リンクがない後方リンク属性を追加しようとしました。
 .
+Language=Chinese
+架构更新操作尝试添加没有对应正向链接的反向链接属性。
+.
+Language=Taiwanese
+結構描述更新作業嘗試新增沒有對應正向連結的反向連結屬性。
+.
 
 MessageId=8483
 Severity=Success
@@ -31870,6 +41412,12 @@ Source and destination of a cross domain move do not agree on the object's epoch
 .
 Language=Japanese
 オブジェクトのエポック番号でドメイン間移動の送信元と送信先が一致しません。移動元または移動先のどちらかがオブジェクトの最新バージョンを持っていません。
+.
+Language=Chinese
+跨域移动的源和目标在对象的纪元号上不一致。源或目标没有该对象的最新版本。
+.
+Language=Taiwanese
+跨網域移動的來源和目的地對物件的 Epoch 號碼不一致。來源或目的地沒有該物件的最新版本。
 .
 
 MessageId=8484
@@ -31891,6 +41439,12 @@ Source and destination of a cross domain move do not agree on the object's curre
 Language=Japanese
 クロスドメイン移動の移動元と移動先でオブジェクトの現在の名前が一致しません。移動元または移動先のどちらかがオブジェクトの最新バージョンを持っていません。
 .
+Language=Chinese
+跨域移动的源和目标在对象的当前名称上不一致。源或目标没有该对象的最新版本。
+.
+Language=Taiwanese
+跨網域移動的來源和目的地對物件的目前名稱不一致。來源或目的地沒有該物件的最新版本。
+.
 
 MessageId=8485
 Severity=Success
@@ -31910,6 +41464,12 @@ Source and destination of a cross domain move operation are identical. Caller sh
 .
 Language=Japanese
 クロスドメイン移動操作の移動元と移動先が同じです。呼び出し元では、クロスドメイン移動操作の代わりにローカル移動操作を使用してください。
+.
+Language=Chinese
+跨域移动操作的源和目标相同。调用方应使用本地移动操作，而不是跨域移动操作。
+.
+Language=Taiwanese
+跨網域移動作業的來源和目的地相同。呼叫端應該使用本機移動作業，而不是跨網域移動作業。
 .
 
 MessageId=8486
@@ -31931,6 +41491,12 @@ Source and destination for a cross domain move are not in agreement on the namin
 Language=Japanese
 クロスドメイン移動の移動元と移動先がフォレスト内の名前コンテキストで一致していません。移動元または移動先のいずれかがパーティション コンテナの最新バージョンを持っていません。
 .
+Language=Chinese
+跨域移动的源和目标在林中的命名上下文上不一致。源或目标没有“分区”容器的最新版本。
+.
+Language=Taiwanese
+跨網域移動的來源和目的地對樹系中的命名內容不一致。來源或目的地沒有 Partitions 容器的最新版本。
+.
 
 MessageId=8487
 Severity=Success
@@ -31950,6 +41516,12 @@ Destination of a cross domain move is not authoritative for the destination nami
 .
 Language=Japanese
 クロスドメイン移動の移動先が、移動先のネーム コンテキストに対して権限を持っていません。
+.
+Language=Chinese
+跨域移动的目标对目标命名上下文不具有权威性。
+.
+Language=Taiwanese
+跨網域移動的目的地對目的地命名內容不具授權性。
 .
 
 MessageId=8488
@@ -31971,6 +41543,12 @@ Source and destination of a cross domain move do not agree on the identity of th
 Language=Japanese
 クロスドメイン移動の移動元と移動先が、移動先のネーミング コンテキストで一致していません。
 .
+Language=Chinese
+跨域移动的源和目标在源对象的标识上不一致。源或目标没有源对象的最新版本。
+.
+Language=Taiwanese
+跨網域移動的來源和目的地對來源物件的識別不一致。來源或目的地沒有來源物件的最新版本。
+.
 
 MessageId=8489
 Severity=Success
@@ -31990,6 +41568,12 @@ Object being moved across domains is already known to be deleted by the destinat
 .
 Language=Japanese
 ドメインをまたいで移動されるオブジェクトは、移動先のサーバーですでに削除されていることがわかっています。移動元サーバに移動元オブジェクトの最新バージョンがありません。
+.
+Language=Chinese
+目标服务器已知正在跨域移动的对象已被删除。源服务器没有源对象的最新版本。
+.
+Language=Taiwanese
+目的地伺服器已知跨網域移動的物件已遭刪除。來源伺服器沒有來源物件的最新版本。
 .
 
 MessageId=8490
@@ -32011,6 +41595,12 @@ Another operation, which requires exclusive access to the PDC PSMO, is already i
 Language=Japanese
 PDC FSMOへの排他アクセスを必要とする別の操作がすでに進行中です。
 .
+Language=Chinese
+另一个需要独占访问 PDC PSMO 的操作已在进行中。
+.
+Language=Taiwanese
+另一個需要獨佔存取 PDC PSMO 的作業已在進行中。
+.
 
 MessageId=8491
 Severity=Success
@@ -32030,6 +41620,12 @@ A cross domain move operation failed such that the two versions of the moved obj
 .
 Language=Japanese
 移動元ドメインと移動先ドメインにそれぞれ1つずつ、移動されたオブジェクトの2つのバージョンが存在するようなクロスドメインの移動操作に失敗しました。システムを一貫性のある状態に復元するには、移動先のオブジェクトを削除する必要があります。
+.
+Language=Chinese
+跨域移动操作失败，导致已移动的对象存在两个版本——源域和目标域中各有一个。需要删除目标对象以将系统恢复到一致状态。
+.
+Language=Taiwanese
+跨網域移動作業失敗，導致移動的物件存在兩個版本 — 來源網域及目標網域中各一個。必須移除目標物件，才能將系統還原為一致的狀態。
 .
 
 MessageId=8492
@@ -32051,6 +41647,12 @@ This object may not be moved across domain boundaries either because cross domai
 Language=Japanese
 このクラスのドメイン間の移動が禁止されているか、オブジェクトに特別な特性 (信頼アカウントや制限付きRIDなど) があるため、このオブジェクトをドメイン境界を越えて移動できません。
 .
+Language=Chinese
+无法跨过域边界移动此对象，因为不允许对此类进行跨域移动，或者该对象具有某些阻止其移动的特殊特征（例如：信任帐户或受限 RID）。
+.
+Language=Taiwanese
+此物件不可跨越網域界限移動，原因可能是不允許此類別進行跨網域移動，或是此物件具有某些特殊性質（例如：信任帳戶或受限制的 RID），使其無法移動。
+.
 
 MessageId=8493
 Severity=Success
@@ -32070,6 +41672,12 @@ Can't move objects with memberships across domain boundaries as once moved, this
 .
 Language=Japanese
 一度移動するとアカウント グループのメンバシップ条件に違反するため、ドメイン境界を越えてメンバシップを持つオブジェクトを移動できません。オブジェクトをアカウント グループのメンバシップから削除して再試行してください。
+.
+Language=Chinese
+无法跨过域边界移动具有成员身份的对象，因为一旦移动，就会违反帐户组的成员身份条件。请从所有帐户组成员身份中删除该对象，然后重试。
+.
+Language=Taiwanese
+無法跨越網域界限移動具有成員資格的物件，因為一旦移動，將會違反帳戶群組的成員資格條件。請從所有帳戶群組成員資格中移除該物件，然後再試一次。
 .
 
 MessageId=8494
@@ -32091,6 +41699,12 @@ A naming context head must be the immediate child of another naming context head
 Language=Japanese
 名前付けコンテキスト ヘッドは、内部ノードではなく別の名前付けコンテキスト ヘッドの直接の子でなければなりません。
 .
+Language=Chinese
+命名上下文头必须是另一个命名上下文头的直接子级，而不能是内部节点的子级。
+.
+Language=Taiwanese
+命名內容標頭必須是另一個命名內容標頭的直接子系，而不能是內部節點的子系。
+.
 
 MessageId=8495
 Severity=Success
@@ -32110,6 +41724,12 @@ The directory cannot validate the proposed naming context name because it does n
 .
 Language=Japanese
 ディレクトリが提案されたネーミング コンテキストの上のネーミング コンテキストのレプリカを保持していないため、提案されたネーミング コンテキスト名を検証できません。グローバルカタログサーバーとして構成されているサーバーによってドメインネーミングマスターの役割が保持され、そのサーバーがレプリケーションパートナーと最新であることを確認してください。 (LiberNT 2000ドメイン ネーミング マスターにのみ適用されます) 。
+.
+Language=Chinese
+目录无法验证所建议的命名上下文名称，因为它没有保存所建议命名上下文之上的命名上下文的副本。请确保域命名主机角色由配置为全局编录服务器的服务器担任，并且该服务器与其复制伙伴保持同步。（仅适用于 Windows 2000 域命名主机）
+.
+Language=Taiwanese
+目錄無法驗證建議的命名內容名稱，因為它並未保留位於建議命名內容之上的命名內容複本。請確認網域命名主機角色是由設定為全域編錄伺服器的伺服器所擔任，且該伺服器與其複寫夥伴保持最新狀態。（僅適用於 Windows 2000 網域命名主機）
 .
 
 MessageId=8496
@@ -32131,6 +41751,12 @@ Destination domain must be in native mode.
 Language=Japanese
 宛先ドメインがネイティブモードである必要があります。
 .
+Language=Chinese
+目标域必须处于本机模式。
+.
+Language=Taiwanese
+目標網域必須處於原生模式。
+.
 
 MessageId=8497
 Severity=Success
@@ -32150,6 +41776,12 @@ The operation cannot be performed because the server does not have an infrastruc
 .
 Language=Japanese
 サーバーが対象のドメインにインフラストラクチャ コンテナを持っていないため、操作を実行できません。
+.
+Language=Chinese
+无法执行该操作，因为服务器在相关域中没有基础结构容器。
+.
+Language=Taiwanese
+無法執行該作業，因為伺服器在相關網域中沒有基礎結構容器。
 .
 
 MessageId=8498
@@ -32171,6 +41803,12 @@ Cross-domain move of non-empty account groups is not allowed.
 Language=Japanese
 空でないアカウントグループのクロスドメイン移動は許可されていません。
 .
+Language=Chinese
+不允许跨域移动非空帐户组。
+.
+Language=Taiwanese
+不允許跨網域移動非空的帳戶群組。
+.
 
 MessageId=8499
 Severity=Success
@@ -32190,6 +41828,12 @@ Cross-domain move of non-empty resource groups is not allowed.
 .
 Language=Japanese
 空でないリソースグループのクロスドメイン移動は許可されていません。
+.
+Language=Chinese
+不允许跨域移动非空资源组。
+.
+Language=Taiwanese
+不允許跨網域移動非空的資源群組。
 .
 
 MessageId=8500
@@ -32211,6 +41855,12 @@ The search flags for the attribute are invalid. The ANR bit is valid only on att
 Language=Japanese
 属性の検索フラグが無効です。ANRビットはUnicodeまたはTeletex文字列の属性でのみ有効です。
 .
+Language=Chinese
+属性的搜索标志无效。ANR 位仅对 Unicode 或 Teletex 字符串的属性有效。
+.
+Language=Taiwanese
+屬性的搜尋旗標無效。ANR 位元僅對 Unicode 或 Teletex 字串的屬性有效。
+.
 
 MessageId=8501
 Severity=Success
@@ -32230,6 +41880,12 @@ Tree deletions starting at an object which has an NC head as a descendant are no
 .
 Language=Japanese
 NCヘッドを子孫に持つオブジェクトからツリーを削除することはできません。
+.
+Language=Chinese
+不允许从具有 NC 头作为后代的对象开始执行树删除。
+.
+Language=Taiwanese
+不允許從含有 NC 標頭作為子代的物件開始進行樹狀刪除。
 .
 
 MessageId=8502
@@ -32251,6 +41907,12 @@ The directory service failed to lock a tree in preparation for a tree deletion b
 Language=Japanese
 ツリーが使用中であるため、ディレクトリ サービスがツリーの削除に備えてツリーをロックできませんでした。
 .
+Language=Chinese
+目录服务未能锁定树以准备树删除，因为该树正在使用中。
+.
+Language=Taiwanese
+目錄服務無法鎖定樹狀目錄以準備進行樹狀刪除，因為該樹狀目錄正在使用中。
+.
 
 MessageId=8503
 Severity=Success
@@ -32270,6 +41932,12 @@ The directory service failed to identify the list of objects to delete while att
 .
 Language=Japanese
 ツリーの削除を試みているときに、ディレクトリ サービスが削除するオブジェクトのリストを識別できませんでした。
+.
+Language=Chinese
+目录服务在尝试树删除时未能识别要删除的对象列表。
+.
+Language=Taiwanese
+目錄服務在嘗試進行樹狀刪除時，無法識別要刪除的物件清單。
 .
 
 MessageId=8504
@@ -32297,6 +41965,14 @@ Language=Japanese
 エラー ステータス: 0x%2
 このシステムをシャットダウンし、ディレクトリ サービス リストア モードに再起動してください。詳細についてはイベント ログを確認してください。
 .
+Language=Chinese
+安全帐户管理器初始化失败，原因如下：%1。
+错误状态：0x%2。请单击“确定”以关闭系统并重新启动进入目录服务还原模式。请查看事件日志以获取详细信息。
+.
+Language=Taiwanese
+安全性帳戶管理員初始化失敗，因為發生下列錯誤：%1。
+錯誤狀態：0x%2。請按一下「確定」關閉系統並重新啟動進入目錄服務還原模式。請檢查事件記錄檔以取得詳細資訊。
+.
 
 MessageId=8505
 Severity=Success
@@ -32316,6 +41992,12 @@ Only an administrator can modify the membership list of an administrative group.
 .
 Language=Japanese
 管理グループのメンバーシップ リストを変更できるのは管理者のみです。
+.
+Language=Chinese
+只有管理员才能修改管理组的成员列表。
+.
+Language=Taiwanese
+只有系統管理員才能修改管理群組的成員清單。
 .
 
 MessageId=8506
@@ -32337,6 +42019,12 @@ Cannot change the primary group ID of a domain controller account.
 Language=Japanese
 ドメイン コントローラ アカウントのプライマリグループIDを変更できません。
 .
+Language=Chinese
+无法更改域控制器帐户的主组 ID。
+.
+Language=Taiwanese
+無法變更網域控制站帳戶的主要群組 ID。
+.
 
 MessageId=8507
 Severity=Success
@@ -32356,6 +42044,12 @@ An attempt is made to modify the base schema.
 .
 Language=Japanese
 ベース スキーマを変更しようとしました。
+.
+Language=Chinese
+尝试修改基本架构。
+.
+Language=Taiwanese
+嘗試修改基礎結構描述。
 .
 
 MessageId=8508
@@ -32377,6 +42071,12 @@ Adding a new mandatory attribute to an existing class, deleting a mandatory attr
 Language=Japanese
 既存のクラスに新しい必須属性を追加すること、既存のクラスから必須属性を削除すること、または特別なクラスTopにバックリンク属性ではないオプション属性を追加すること (直接、または補助クラスを追加または削除するなど継承によって) は許可されていません。
 .
+Language=Chinese
+不允许向现有类添加新的强制属性、从现有类中删除强制属性，或向特殊类 Top 添加不是反向链接属性的可选属性（直接或通过继承，例如通过添加或删除辅助类）。
+.
+Language=Taiwanese
+不允許將新的必要屬性新增至現有類別、從現有類別中刪除必要屬性，或將非反向連結屬性的選擇性屬性新增至特殊類別 Top（無論是直接或透過繼承，例如透過新增或刪除輔助類別）。
+.
 
 MessageId=8509
 Severity=Success
@@ -32396,6 +42096,12 @@ Schema update is not allowed on this DC because the DC is not the schema FSMO Ro
 .
 Language=Japanese
 DC がスキーマ FSMO ロール所有者ではないため、この DC でのスキーマ更新は許可されません。
+.
+Language=Chinese
+不允许在此 DC 上进行架构更新，因为此 DC 不是架构 FSMO 角色所有者。
+.
+Language=Taiwanese
+不允許在此 DC 上進行結構描述更新，因為此 DC 不是結構描述 FSMO 角色擁有者。
 .
 
 MessageId=8510
@@ -32417,6 +42123,12 @@ An object of this class cannot be created under the schema container. You can on
 Language=Japanese
 このクラスのオブジェクトはスキーマ コンテナの下に作成できません。スキーマ コンテナの下に作成できるのは、属性スキーマ オブジェクトとクラス スキーマ オブジェクトのみです。
 .
+Language=Chinese
+无法在架构容器下创建此类的对象。您只能在架构容器下创建属性架构和类架构对象。
+.
+Language=Taiwanese
+無法在結構描述容器下建立此類別的物件。您只能在結構描述容器下建立屬性結構描述和類別結構描述物件。
+.
 
 MessageId=8511
 Severity=Success
@@ -32436,6 +42148,12 @@ The replica/child install failed to get the objectVersion attribute on the schem
 .
 Language=Japanese
 レプリカ/チャイルド インストールで、ソース DC のスキーマ コンテナの objectVersion 属性の取得に失敗しました。スキーマ コンテナに属性がないか、提供された資格情報に読み取り権限がありません。
+.
+Language=Chinese
+副本/子级安装未能获取源 DC 上架构容器的 objectVersion 属性。架构容器上缺少该属性，或者提供的凭据没有读取该属性的权限。
+.
+Language=Taiwanese
+複本/子系安裝無法取得來源 DC 上結構描述容器的 objectVersion 屬性。結構描述容器上缺少該屬性，或是所提供的認證沒有讀取它的權限。
 .
 
 MessageId=8512
@@ -32457,6 +42175,12 @@ The replica/child install failed to read the objectVersion attribute in the SCHE
 Language=Japanese
 レプリカ/チャイルドのインストールで、system32 ディレクトリのファイル schema.ini の SCHEMA セクションにある objectVersion 属性の読み取りに失敗しました。
 .
+Language=Chinese
+副本/子级安装未能读取 system32 目录中 schema.ini 文件的 SCHEMA 节中的 objectVersion 属性。
+.
+Language=Taiwanese
+複本/子系安裝無法讀取 system32 目錄中 schema.ini 檔案之 SCHEMA 區段內的 objectVersion 屬性。
+.
 
 MessageId=8513
 Severity=Success
@@ -32476,6 +42200,12 @@ The specified group type is invalid.
 .
 Language=Japanese
 指定されたグループ タイプが無効です。
+.
+Language=Chinese
+指定的组类型无效。
+.
+Language=Taiwanese
+指定的群組類型無效。
 .
 
 MessageId=8514
@@ -32497,6 +42227,12 @@ Cannot nest global groups in a mixed domain if the group is security-enabled.
 Language=Japanese
 グループがセキュリティ有効の場合、混合ドメインにグローバル グループをネストできません。
 .
+Language=Chinese
+如果组已启用安全功能，则无法在混合域中嵌套全局组。
+.
+Language=Taiwanese
+如果群組已啟用安全性，則無法在混合網域中巢狀化全域群組。
+.
 
 MessageId=8515
 Severity=Success
@@ -32516,6 +42252,12 @@ Cannot nest local groups in a mixed domain if the group is security-enabled.
 .
 Language=Japanese
 グループがセキュリティ対応の場合、混合ドメインにローカルグループをネストできません。
+.
+Language=Chinese
+如果组已启用安全功能，则无法在混合域中嵌套本地组。
+.
+Language=Taiwanese
+如果群組已啟用安全性，則無法在混合網域中巢狀化本機群組。
 .
 
 MessageId=8516
@@ -32537,6 +42279,12 @@ A global group cannot have a local group as a member.
 Language=Japanese
 グローバルグループにローカルグループをメンバとして含めることはできません。
 .
+Language=Chinese
+全局组不能将本地组作为成员。
+.
+Language=Taiwanese
+全域群組不能將本機群組作為成員。
+.
 
 MessageId=8517
 Severity=Success
@@ -32556,6 +42304,12 @@ A global group cannot have a universal group as a member.
 .
 Language=Japanese
 グローバル グループにユニバーサル グループをメンバに持つことはできません。
+.
+Language=Chinese
+全局组不能有通用组作为成员。
+.
+Language=Taiwanese
+全域群組不能有萬用群組作為成員。
 .
 
 MessageId=8518
@@ -32577,6 +42331,12 @@ A universal group cannot have a local group as a member.
 Language=Japanese
 ユニバーサル グループにローカル グループをメンバに持つことはできません。
 .
+Language=Chinese
+通用组不能有本地组作为成员。
+.
+Language=Taiwanese
+萬用群組不能有本機群組作為成員。
+.
 
 MessageId=8519
 Severity=Success
@@ -32596,6 +42356,12 @@ A global group cannot have a cross-domain member.
 .
 Language=Japanese
 グローバルグループにクロスドメインのメンバを持つことはできません。
+.
+Language=Chinese
+全局组不能有跨域成员。
+.
+Language=Taiwanese
+全域群組不能有跨網域成員。
 .
 
 MessageId=8520
@@ -32617,6 +42383,12 @@ A local group cannot have another cross-domain local group as a member.
 Language=Japanese
 ローカルグループにクロスドメインのローカルグループをメンバとして持つことはできません。
 .
+Language=Chinese
+本地组不能将另一个跨域本地组作为成员。
+.
+Language=Taiwanese
+本機群組不能有另一個跨網域的本機群組作為成員。
+.
 
 MessageId=8521
 Severity=Success
@@ -32636,6 +42408,12 @@ A group with primary members cannot change to a security-disabled group.
 .
 Language=Japanese
 プライマリ メンバを持つグループをセキュリティ無効グループに変更できません。
+.
+Language=Chinese
+具有主成员的组不能更改为禁用安全的组。
+.
+Language=Taiwanese
+具有主要成員的群組無法變更為已停用安全性的群組。
 .
 
 MessageId=8522
@@ -32657,6 +42435,12 @@ The schema cache load failed to convert the string default SD on a class-schema 
 Language=Japanese
 グループがセキュリティ無効グループに変更されました。
 .
+Language=Chinese
+架构缓存加载未能转换类架构对象上的字符串默认 SD。
+.
+Language=Taiwanese
+結構描述快取載入無法轉換類別結構描述物件上的字串預設 SD。
+.
 
 MessageId=8523
 Severity=Success
@@ -32676,6 +42460,12 @@ Only DSAs configured to be Global Catalog servers should be allowed to hold the 
 .
 Language=Japanese
 グローバルカタログサーバーとして構成されたDSAのみがドメインネーミングマスターFSMOロールを保持できます。 (LiberNT 2000サーバーにのみ適用されます) 。
+.
+Language=Chinese
+只应允许配置为全局编录服务器的 DSA 持有域命名主机 FSMO 角色。（仅适用于 Windows 2000 服务器）
+.
+Language=Taiwanese
+應該只允許設定為通用類別目錄伺服器的 DSA 持有網域命名主機 FSMO 角色。（只適用於 Windows 2000 伺服器）
 .
 
 MessageId=8524
@@ -32697,6 +42487,12 @@ The DSA operation is unable to proceed because of a DNS lookup failure.
 Language=Japanese
 DNS検索に失敗したため、DSA操作を続行できません。
 .
+Language=Chinese
+由于 DNS 查找失败，DSA 操作无法继续。
+.
+Language=Taiwanese
+因為 DNS 查閱失敗，所以無法繼續執行 DSA 操作。
+.
 
 MessageId=8525
 Severity=Success
@@ -32716,6 +42512,12 @@ While processing a change to the DNS Host Name for an object, the Service Princi
 .
 Language=Japanese
 オブジェクトのDNSホスト名の変更処理中に、サービス プリンシパル名の値を同期できませんでした。
+.
+Language=Chinese
+在处理对象的 DNS 主机名更改时，无法使服务主体名称值保持同步。
+.
+Language=Taiwanese
+處理物件的 DNS 主機名稱變更時，服務主要名稱值無法保持同步。
 .
 
 MessageId=8526
@@ -32737,6 +42539,12 @@ The Security Descriptor attribute could not be read.
 Language=Japanese
 セキュリティ記述子属性を読み取れませんでした。
 .
+Language=Chinese
+无法读取安全描述符属性。
+.
+Language=Taiwanese
+無法讀取安全性描述元屬性。
+.
 
 MessageId=8527
 Severity=Success
@@ -32756,6 +42564,12 @@ The object requested was not found, but an object with that key was found.
 .
 Language=Japanese
 要求されたオブジェクトは見つかりませんでしたが、そのキーを持つオブジェクトが見つかりました。
+.
+Language=Chinese
+找不到请求的对象，但找到了具有该键的对象。
+.
+Language=Taiwanese
+找不到要求的物件，但找到具有該索引鍵的物件。
 .
 
 MessageId=8528
@@ -32777,6 +42591,12 @@ The syntax of the linked attributed being added is incorrect. Forward links can 
 Language=Japanese
 追加されるリンク属性の構文が正しくありません。フォワード リンクの構文は2.5.5.1、2.5.5.7、および2.5.5.14のみ、バックリンクの構文は2.5.5.1のみです。
 .
+Language=Chinese
+正在添加的链接属性的语法不正确。前向链接只能使用语法 2.5.5.1、2.5.5.7 和 2.5.5.14，反向链接只能使用语法 2.5.5.1。
+.
+Language=Taiwanese
+正在新增的連結屬性語法不正確。向前連結只能使用語法 2.5.5.1、2.5.5.7 和 2.5.5.14，反向連結只能使用語法 2.5.5.1。
+.
 
 MessageId=8529
 Severity=Success
@@ -32796,6 +42616,12 @@ Security Account Manager needs to get the boot password.
 .
 Language=Japanese
 セキュリティ アカウント マネージャでブート パスワードを取得する必要があります。
+.
+Language=Chinese
+安全帐户管理器需要获取启动密码。
+.
+Language=Taiwanese
+安全性帳戶管理員需要取得開機密碼。
 .
 
 MessageId=8530
@@ -32817,6 +42643,12 @@ Security Account Manager needs to get the boot key from floppy disk.
 Language=Japanese
 セキュリティ アカウント マネージャは、フロッピー ディスクからブート キーを取得する必要があります。
 .
+Language=Chinese
+安全帐户管理器需要从软盘获取启动密钥。
+.
+Language=Taiwanese
+安全性帳戶管理員需要從軟碟片取得開機金鑰。
+.
 
 MessageId=8531
 Severity=Success
@@ -32836,6 +42668,12 @@ Directory Service cannot start.
 .
 Language=Japanese
 ディレクトリサービスを開始できません。
+.
+Language=Chinese
+目录服务无法启动。
+.
+Language=Taiwanese
+目錄服務無法啟動。
 .
 
 MessageId=8532
@@ -32857,6 +42695,12 @@ Directory Services could not start.
 Language=Japanese
 ディレクトリサービスを開始できませんでした。
 .
+Language=Chinese
+无法启动目录服务。
+.
+Language=Taiwanese
+無法啟動目錄服務。
+.
 
 MessageId=8533
 Severity=Success
@@ -32876,6 +42720,12 @@ The connection between client and server requires packet privacy or better.
 .
 Language=Japanese
 クライアントとサーバー間の接続には、パケット プライバシー以上が必要です。
+.
+Language=Chinese
+客户端和服务器之间的连接需要数据包隐私或更高级别的安全性。
+.
+Language=Taiwanese
+用戶端與伺服器之間的連線需要封包隱私權或更佳的層級。
 .
 
 MessageId=8534
@@ -32897,6 +42747,12 @@ The source domain may not be in the same forest as destination.
 Language=Japanese
 送信元ドメインが宛先と同じフォレストにない可能性があります。
 .
+Language=Chinese
+源域不能与目标位于同一林中。
+.
+Language=Taiwanese
+來源網域不可與目的地位於同一個樹系中。
+.
 
 MessageId=8535
 Severity=Success
@@ -32916,6 +42772,12 @@ The destination domain must be in the forest.
 .
 Language=Japanese
 宛先ドメインがフォレスト内にある必要があります。
+.
+Language=Chinese
+目标域必须位于林中。
+.
+Language=Taiwanese
+目的地網域必須位於樹系中。
 .
 
 MessageId=8536
@@ -32937,6 +42799,12 @@ The operation requires that destination domain auditing be enabled.
 Language=Japanese
 この操作では、宛先ドメインの監査が有効になっている必要があります。
 .
+Language=Chinese
+此操作要求启用目标域审核。
+.
+Language=Taiwanese
+這個操作需要啟用目的地網域稽核。
+.
 
 MessageId=8537
 Severity=Success
@@ -32956,6 +42824,12 @@ The operation couldn't locate a DC for the source domain.
 .
 Language=Japanese
 この操作はソースドメインのDCを見つけられませんでした。
+.
+Language=Chinese
+该操作找不到源域的 DC。
+.
+Language=Taiwanese
+這個操作找不到來源網域的 DC。
 .
 
 MessageId=8538
@@ -32977,6 +42851,12 @@ The source object must be a group or user.
 Language=Japanese
 ソース オブジェクトはグループまたはユーザーでなければなりません。
 .
+Language=Chinese
+源对象必须是组或用户。
+.
+Language=Taiwanese
+來源物件必須是群組或使用者。
+.
 
 MessageId=8539
 Severity=Success
@@ -32997,6 +42877,12 @@ The source object's SID already exists in destination forest.
 Language=Japanese
 送信元オブジェクトのSIDが宛先フォレストに既に存在します。
 .
+Language=Chinese
+源对象的 SID 已存在于目标林中。
+.
+Language=Taiwanese
+來源物件的 SID 已經存在於目的地樹系中。
+.
 
 MessageId=8540
 Severity=Success
@@ -33016,6 +42902,12 @@ The source and destination object must be of the same type.
 .
 Language=Japanese
 送信元オブジェクトと宛先オブジェクトは同じタイプでなければなりません。
+.
+Language=Chinese
+源对象和目标对象必须是同一类型。
+.
+Language=Taiwanese
+來源物件與目的地物件必須是相同類型。
 .
 
 MessageId=8541
@@ -33043,6 +42935,14 @@ Language=Japanese
 エラー ステータス: 0x%2
 OKをクリックしてシステムをシャットダウンし、セーフモードで再起動します。詳細情報については、イベント ログを確認してください。
 .
+Language=Chinese
+由于以下错误，安全帐户管理器初始化失败：%1。
+错误状态：0x%2。请单击“确定”关闭系统并重新启动进入安全模式。查看事件日志以获取详细信息。
+.
+Language=Taiwanese
+安全性帳戶管理員初始化失敗，因為發生下列錯誤：%1。
+錯誤狀態：0x%2。請按一下 [確定] 關閉系統，並重新啟動進入安全模式。請查看事件記錄檔以取得詳細資訊。
+.
 
 MessageId=8542
 Severity=Success
@@ -33062,6 +42962,12 @@ Schema information could not be included in the replication request.
 .
 Language=Japanese
 スキーマ情報をレプリケーション要求に含めることができませんでした。
+.
+Language=Chinese
+复制请求中无法包含架构信息。
+.
+Language=Taiwanese
+複寫要求中無法包含結構描述資訊。
 .
 
 MessageId=8543
@@ -33083,6 +42989,12 @@ The replication operation could not be completed due to a schema incompatibility
 Language=Japanese
 スキーマの互換性がないため、レプリケーション操作を完了できませんでした。
 .
+Language=Chinese
+由于架构不兼容，无法完成复制操作。
+.
+Language=Taiwanese
+由於結構描述不相容，無法完成複寫操作。
+.
 
 MessageId=8544
 Severity=Success
@@ -33102,6 +43014,12 @@ The replication operation could not be completed due to a previous schema incomp
 .
 Language=Japanese
 以前のスキーマの互換性がないため、レプリケーション操作を完了できませんでした。
+.
+Language=Chinese
+由于先前的架构不兼容，无法完成复制操作。
+.
+Language=Taiwanese
+由於先前的結構描述不相容，無法完成複寫操作。
 .
 
 MessageId=8545
@@ -33123,6 +43041,12 @@ The replication update could not be applied because either the source or the des
 Language=Japanese
 送信元または送信先のいずれかが最近のクロスドメイン移動操作に関する情報をまだ受信していないため、レプリケーション更新を適用できませんでした。
 .
+Language=Chinese
+无法应用复制更新，因为源或目标尚未收到有关最近跨域移动操作的信息。
+.
+Language=Taiwanese
+無法套用複寫更新，因為來源或目的地尚未收到有關最近跨網域移動操作的資訊。
+.
 
 MessageId=8546
 Severity=Success
@@ -33142,6 +43066,12 @@ The requested domain could not be deleted because there exist domain controllers
 .
 Language=Japanese
 まだこのドメインをホストしているドメイン コントローラーが存在するため、要求されたドメインを削除できませんでした。
+.
+Language=Chinese
+无法删除请求的域，因为仍有托管此域的域控制器。
+.
+Language=Taiwanese
+無法刪除要求的網域，因為仍有裝載此網域的網域控制站。
 .
 
 MessageId=8547
@@ -33163,6 +43093,12 @@ The requested operation can be performed only on a global catalog server.
 Language=Japanese
 要求された操作はグローバル カタログ サーバーでのみ実行できます。
 .
+Language=Chinese
+请求的操作只能在全局编录服务器上执行。
+.
+Language=Taiwanese
+要求的操作只能在通用類別目錄伺服器上執行。
+.
 
 MessageId=8548
 Severity=Success
@@ -33182,6 +43118,12 @@ A local group can only be a member of other local groups in the same domain.
 .
 Language=Japanese
 ローカルグループは同じドメイン内の他のローカルグループのメンバにしかなれません。
+.
+Language=Chinese
+本地组只能作为同一域中其他本地组的成员。
+.
+Language=Taiwanese
+本機群組只能成為相同網域中其他本機群組的成員。
 .
 
 MessageId=8549
@@ -33203,6 +43145,12 @@ Foreign security principals cannot be members of universal groups.
 Language=Japanese
 外部セキュリティプリンシパルをユニバーサルグループのメンバにすることはできません。
 .
+Language=Chinese
+外部安全主体不能作为通用组的成员。
+.
+Language=Taiwanese
+外部安全性主體不能成為萬用群組的成員。
+.
 
 MessageId=8550
 Severity=Success
@@ -33222,6 +43170,12 @@ The attribute is not allowed to be replicated to the GC because of security reas
 .
 Language=Japanese
 属性は、セキュリティ上の理由から GC 2011 に複製することはできません。
+.
+Language=Chinese
+出于安全原因，不允许将该属性复制到 GC。
+.
+Language=Taiwanese
+基於安全性原因，不允許將該屬性複寫到 GC。
 .
 
 MessageId=8551
@@ -33243,6 +43197,12 @@ The checkpoint with the PDC could not be taken because there are too many modifi
 Language=Japanese
 現在処理中の変更が多すぎるため、PDCとのチェックポイントを取ることができませんでした。
 .
+Language=Chinese
+无法与 PDC 建立检查点，因为当前正在处理的修改过多。
+.
+Language=Taiwanese
+無法取得 PDC 的檢查點，因為目前正在處理的修改過多。
+.
 
 MessageId=8552
 Severity=Success
@@ -33262,6 +43222,12 @@ The operation requires that source domain auditing be enabled.
 .
 Language=Japanese
 この操作では、ソース ドメインの監査が有効になっている必要があります。
+.
+Language=Chinese
+此操作要求启用源域审核。
+.
+Language=Taiwanese
+這個操作需要啟用來源網域稽核。
 .
 
 MessageId=8553
@@ -33283,6 +43249,12 @@ Security principal objects can only be created inside domain naming contexts.
 Language=Japanese
 セキュリティプリンシパルオブジェクトはドメイン命名コンテキスト内でのみ作成できます。
 .
+Language=Chinese
+只能在域命名上下文中创建安全主体对象。
+.
+Language=Taiwanese
+只能於網域命名內容內建立安全性主體物件。
+.
 
 MessageId=8554
 Severity=Success
@@ -33302,6 +43274,12 @@ A Service Principal Name (SPN) could not be constructed because the provided hos
 .
 Language=Japanese
 指定されたホスト名が必要な形式でないため、サービスプリンシパル名 (SPN) を構築できませんでした。
+.
+Language=Chinese
+由于提供的主机名格式不正确，无法构造服务主体名称（SPN）。
+.
+Language=Taiwanese
+因為提供的主機名稱格式不符合要求，所以無法建構服務主要名稱（SPN）。
 .
 
 MessageId=8555
@@ -33323,6 +43301,12 @@ A Filter was passed that uses constructed attributes.
 Language=Japanese
 構築された属性を使用するフィルタが渡されました。
 .
+Language=Chinese
+传递的筛选器使用了构造属性。
+.
+Language=Taiwanese
+傳遞的篩選器使用了建構的屬性。
+.
 
 MessageId=8556
 Severity=Success
@@ -33342,6 +43326,12 @@ The unicodePwd attribute value must be enclosed in double quotes.
 .
 Language=Japanese
 unicodePwd 属性値は二重引用符で囲む必要があります。
+.
+Language=Chinese
+unicodePwd 属性值必须用双引号括起来。
+.
+Language=Taiwanese
+unicodePwd 屬性值必須用雙引號括起來。
 .
 
 MessageId=8557
@@ -33363,6 +43353,12 @@ Your computer could not be joined to the domain. You have exceeded the maximum n
 Language=Japanese
 コンピュータをドメインに参加できませんでした。このドメインで作成できるコンピュータアカウントの最大数を超えています。システム管理者に連絡して、この上限をリセットするか、上限を増やしてください。
 .
+Language=Chinese
+无法将你的计算机加入到该域。已超出允许在此域中创建的计算机帐户数量上限。请与系统管理员联系以重置或提高此限制。
+.
+Language=Taiwanese
+您的電腦無法加入網域。您已超過允許在此網域中建立的電腦帳戶數目上限。請連絡您的系統管理員以重設或增加此限制。
+.
 
 MessageId=8558
 Severity=Success
@@ -33382,6 +43378,12 @@ For security reasons, the operation must be run on the destination DC.
 .
 Language=Japanese
 セキュリティ上の理由から、この操作は宛先DCで実行する必要があります。
+.
+Language=Chinese
+出于安全原因，必须在目标 DC 上运行该操作。
+.
+Language=Taiwanese
+基於安全性原因，必須在目的地 DC 上執行此操作。
 .
 
 MessageId=8559
@@ -33403,6 +43405,12 @@ For security reasons, the source DC must be NT4SP4 or greater.
 Language=Japanese
 セキュリティ上の理由から、ソースDCはNT4SP4以上でなければなりません。
 .
+Language=Chinese
+出于安全原因，源域控制器必须是 NT4SP4 或更高版本。
+.
+Language=Taiwanese
+基於安全性理由，來源網域控制站必須是 NT4SP4 或更新版本。
+.
 
 MessageId=8560
 Severity=Success
@@ -33422,6 +43430,12 @@ Critical Directory Service System objects cannot be deleted during tree delete o
 .
 Language=Japanese
 ツリーの削除操作中に、重要なディレクトリ サービス システム オブジェクトを削除できません。ツリーの削除が部分的に実行された可能性があります。
+.
+Language=Chinese
+在树删除操作期间无法删除关键的目录服务系统对象。树删除可能已部分执行。
+.
+Language=Taiwanese
+樹狀刪除作業期間無法刪除重要的目錄服務系統物件。樹狀刪除可能已部分執行。
 .
 
 MessageId=8561
@@ -33449,6 +43463,14 @@ Language=Japanese
 エラー ステータス: 0x%2
 [OK] をクリックしてシステムをシャットダウンしてください。回復コンソールを使用してシステムをさらに診断できます。
 .
+Language=Chinese
+由于以下错误，目录服务无法启动：%1。
+错误状态：0x%2。请单击“确定”以关闭系统。您可以使用恢复控制台进一步诊断系统。
+.
+Language=Taiwanese
+由於下列錯誤，目錄服務無法啟動：%1。
+錯誤狀態：0x%2。請按一下「確定」以關閉系統。您可以使用修復主控台進一步診斷系統。
+.
 
 MessageId=8562
 Severity=Success
@@ -33475,6 +43497,14 @@ Language=Japanese
 エラー ステータス: 0x%2
 [OK] をクリックしてシステムをシャットダウンしてください。回復コンソールを使用してシステムをさらに診断できます。
 .
+Language=Chinese
+由于以下错误，安全帐户管理器初始化失败：%1。
+错误状态：0x%2。请单击“确定”以关闭系统。您可以使用恢复控制台进一步诊断系统。
+.
+Language=Taiwanese
+由於下列錯誤，安全性帳戶管理員初始化失敗：%1。
+錯誤狀態：0x%2。請按一下「確定」以關閉系統。您可以使用修復主控台進一步診斷系統。
+.
 
 MessageId=8563
 Severity=Success
@@ -33494,6 +43524,12 @@ The version of the operating system installed is incompatible with the current f
 .
 Language=Japanese
 オペレーティング システムのバージョンは現在の AD DS フォレスト機能ルと互換性がありません。
+.
+Language=Chinese
+安装的操作系统版本与当前林功能级别不兼容。必须升级到新版本的操作系统，此服务器才能成为此林中的域控制器。
+.
+Language=Taiwanese
+安裝的作業系統版本與目前的樹系功能等級不相容。您必須升級至新版本的作業系統，此伺服器才能成為此樹系中的網域控制站。
 .
 
 MessageId=8564
@@ -33515,6 +43551,12 @@ The version of the operating system installed is incompatible with the current d
 Language=Japanese
 インストールされているオペレーティングシステムのバージョンは、現在のドメイン機能レベルと互換性がありません。このサーバーがこのドメインのドメイン コントローラーになる前に、新しいバージョンのオペレーティングシステムにアップグレードする必要があります。
 .
+Language=Chinese
+安装的操作系统版本与当前域功能级别不兼容。必须升级到新版本的操作系统，此服务器才能成为此域中的域控制器。
+.
+Language=Taiwanese
+安裝的作業系統版本與目前的網域功能等級不相容。您必須升級至新版本的作業系統，此伺服器才能成為此網域中的網域控制站。
+.
 
 MessageId=8565
 Severity=Success
@@ -33534,6 +43576,12 @@ This version of the operating system installed on this server no longer supports
 .
 Language=Japanese
 このサーバーにインストールされているオペレーティングシステムのバージョンは、現在のAD DSフォレスト機能レベルまたはAD LDS構成セット機能レベルをサポートしなくなりました。このサーバーがこのフォレストまたは構成セットでAD DSドメイン コントローラーまたはAD LDSインスタンスになるには、AD DSフォレスト機能レベルまたはAD LDS構成セット機能レベルを上げる必要があります。
+.
+Language=Chinese
+此服务器上安装的此版本操作系统不再支持当前林功能级别。必须先提高林功能级别，此服务器才能成为此林中的域控制器。
+.
+Language=Taiwanese
+此伺服器上安裝的此作業系統版本已不再支援目前的樹系功能等級。您必須先提升樹系功能等級，此伺服器才能成為此樹系中的網域控制站。
 .
 
 MessageId=8566
@@ -33555,6 +43603,12 @@ This version of the operating system installed on this server no longer supports
 Language=Japanese
 このサーバーにインストールされているオペレーティング システムのバージョンは、現在のドメイン機能レベルをサポートしていません。このサーバーがこのドメインのドメイン コントローラーになる前に、ドメイン機能レベルを上げる必要があります。
 .
+Language=Chinese
+此服务器上安装的此版本操作系统不再支持当前域功能级别。必须先提高域功能级别，此服务器才能成为此域中的域控制器。
+.
+Language=Taiwanese
+此伺服器上安裝的此作業系統版本已不再支援目前的網域功能等級。您必須先提升網域功能等級，此伺服器才能成為此網域中的網域控制站。
+.
 
 MessageId=8567
 Severity=Success
@@ -33574,6 +43628,12 @@ The version of the operating system installed on this server is incompatible wit
 .
 Language=Japanese
 このサーバーにインストールされているオペレーティング システムのバージョンは、ドメインまたはフォレストの機能レベルと互換性がありません。
+.
+Language=Chinese
+此服务器上安装的操作系统版本与域或林的功能级别不兼容。
+.
+Language=Taiwanese
+此伺服器上安裝的作業系統版本與網域或樹系的功能等級不相容。
 .
 
 MessageId=8568
@@ -33595,6 +43655,12 @@ The functional level of the domain (or forest) cannot be raised to the requested
 Language=Japanese
 ドメイン (またはフォレスト) の機能レベルは、ドメイン (またはフォレスト) 内に互換性のない下位の機能レベルにある1つまたは複数のドメイン コントローラーが存在するため、要求された値まで上げることができません。
 .
+Language=Chinese
+无法将域（或林）的功能级别提高到请求的值，因为域（或林）中存在一个或多个处于较低的不兼容功能级别的域控制器。
+.
+Language=Taiwanese
+無法將網域（或樹系）的功能等級提升至要求的值，因為網域（或樹系）中存在一個或多個處於較低不相容功能等級的網域控制站。
+.
 
 MessageId=8569
 Severity=Success
@@ -33614,6 +43680,12 @@ The forest functional level cannot be raised to the requested level since one or
 .
 Language=Japanese
 1つ以上のドメインが混合ドメインモードのままであるため、フォレスト機能レベルを要求された値まで上げることができません。フォレスト機能レベルを上げるには、フォレスト内のすべてのドメインがネイティブ モードである必要があります。
+.
+Language=Chinese
+无法将林功能级别提高到请求的级别，因为一个或多个域仍处于混合域模式。必须先将林中的所有域都设为本机模式，才能提高林功能级别。
+.
+Language=Taiwanese
+無法將樹系功能等級提升至要求的等級，因為一個或多個網域仍處於混合網域模式。樹系中的所有網域都必須處於原生模式，您才能提升樹系功能等級。
 .
 
 MessageId=8570
@@ -33635,6 +43707,12 @@ The sort order requested is not supported.
 Language=Japanese
 要求されたソート順序はサポートされていません。
 .
+Language=Chinese
+不支持请求的排序顺序。
+.
+Language=Taiwanese
+不支援要求的排序順序。
+.
 
 MessageId=8571
 Severity=Success
@@ -33654,6 +43732,12 @@ The requested name already exists as a unique identifier.
 .
 Language=Japanese
 要求された名前は一意識別子として既に存在します。
+.
+Language=Chinese
+请求的名称已作为唯一标识符存在。
+.
+Language=Taiwanese
+要求的名稱已作為唯一識別碼存在。
 .
 
 MessageId=8572
@@ -33675,6 +43759,12 @@ The machine account was created pre-NT4. The account needs to be recreated.
 Language=Japanese
 マシン アカウントがNT4以前に作成されました。アカウントを再作成する必要があります。
 .
+Language=Chinese
+该计算机帐户是在 NT4 之前创建的。需要重新创建该帐户。
+.
+Language=Taiwanese
+該電腦帳戶是在 NT4 之前建立的。必須重新建立該帳戶。
+.
 
 MessageId=8573
 Severity=Success
@@ -33694,6 +43784,12 @@ The database is out of version store.
 .
 Language=Japanese
 データベースがバージョンストアから外れています。
+.
+Language=Chinese
+数据库的版本存储不足。
+.
+Language=Taiwanese
+資料庫的版本存放區不足。
 .
 
 MessageId=8574
@@ -33715,6 +43811,12 @@ Unable to continue operation because multiple conflicting controls were used.
 Language=Japanese
 複数の競合するコントロールが使用されたため、操作を続行できません。
 .
+Language=Chinese
+无法继续操作，因为使用了多个相互冲突的控件。
+.
+Language=Taiwanese
+無法繼續作業，因為使用了多個衝突的控制項。
+.
 
 MessageId=8575
 Severity=Success
@@ -33734,6 +43836,12 @@ Unable to find a valid security descriptor reference domain for this partition.
 .
 Language=Japanese
 このパーティションの有効なセキュリティ記述子参照ドメインが見つかりません。
+.
+Language=Chinese
+无法为此分区找到有效的安全描述符引用域。
+.
+Language=Taiwanese
+找不到此磁碟分割的有效安全性描述元參考網域。
 .
 
 MessageId=8576
@@ -33755,6 +43863,12 @@ Schema update failed: The link identifier is reserved.
 Language=Japanese
 スキーマの更新に失敗しました: リンク識別子は予約されています。
 .
+Language=Chinese
+架构更新失败：链接标识符已被保留。
+.
+Language=Taiwanese
+結構描述更新失敗：連結識別碼已保留。
+.
 
 MessageId=8577
 Severity=Success
@@ -33774,6 +43888,12 @@ Schema update failed: There are no link identifiers available.
 .
 Language=Japanese
 スキーマの更新に失敗しました。
+.
+Language=Chinese
+架构更新失败：没有可用的链接标识符。
+.
+Language=Taiwanese
+結構描述更新失敗：沒有可用的連結識別碼。
 .
 
 MessageId=8578
@@ -33795,6 +43915,12 @@ An account group cannot have a universal group as a member.
 Language=Japanese
 アカウント グループにユニバーサル グループをメンバとして含めることはできません。
 .
+Language=Chinese
+帐户组不能将通用组作为成员。
+.
+Language=Taiwanese
+帳戶群組不能包含萬用群組作為成員。
+.
 
 MessageId=8579
 Severity=Success
@@ -33814,6 +43940,12 @@ Rename or move operations on naming context heads or read-only objects are not a
 .
 Language=Japanese
 名前付けコンテキスト ヘッドまたは読み取り専用オブジェクトに対する名前の変更または移動操作は許可されていません。
+.
+Language=Chinese
+不允许对命名上下文头或只读对象执行重命名或移动操作。
+.
+Language=Taiwanese
+不允許對命名內容標頭或唯讀物件執行重新命名或移動作業。
 .
 
 MessageId=8580
@@ -33835,6 +43967,12 @@ Move operations on objects in the schema naming context are not allowed.
 Language=Japanese
 スキーマ名前コンテキスト内のオブジェクトに対する移動操作は許可されていません。
 .
+Language=Chinese
+不允许对架构命名上下文中的对象执行移动操作。
+.
+Language=Taiwanese
+不允許對結構描述命名內容中的物件執行移動作業。
+.
 
 MessageId=8581
 Severity=Success
@@ -33854,6 +43992,12 @@ A system flag has been set on the object and does not allow the object to be mov
 .
 Language=Japanese
 システム フラグがオブジェクトに設定されているため、オブジェクトの移動または名前の変更ができません。
+.
+Language=Chinese
+已在该对象上设置了系统标志，不允许移动或重命名该对象。
+.
+Language=Taiwanese
+已在此物件上設定系統旗標，不允許移動或重新命名該物件。
 .
 
 MessageId=8582
@@ -33875,6 +44019,12 @@ This object is not allowed to change its grandparent container. Moves are not fo
 Language=Japanese
 このオブジェクトは祖父母コンテナを変更できません。このオブジェクトでは移動は禁止されていませんが、兄弟コンテナに制限されています。
 .
+Language=Chinese
+不允许此对象更改其祖父容器。不禁止移动此对象，但仅限于移动到同级容器。
+.
+Language=Taiwanese
+不允許此物件變更其祖父系容器。不禁止移動此物件，但只限於移動到同層級容器。
+.
 
 MessageId=8583
 Severity=Success
@@ -33894,6 +44044,12 @@ Unable to resolve completely, a referral to another forest is generated.
 .
 Language=Japanese
 完全に解決できないため、別のフォレストへの参照が生成されます。
+.
+Language=Chinese
+无法完全解析，已生成指向另一个林的引用。
+.
+Language=Taiwanese
+無法完全解析，已產生指向另一個樹系的轉介。
 .
 
 MessageId=8584
@@ -33915,6 +44071,12 @@ The requested action is not supported on standard server.
 Language=Japanese
 要求されたアクションは標準サーバーでサポートされていません。
 .
+Language=Chinese
+标准服务器不支持请求的操作。
+.
+Language=Taiwanese
+標準伺服器不支援要求的動作。
+.
 
 MessageId=8585
 Severity=Success
@@ -33934,6 +44096,12 @@ Could not access a partition of the Active Directory located on a remote server.
 .
 Language=Japanese
 リモートサーバーにあるディレクトリサービスのパーティションにアクセスできませんでした。問題のパーティションに対して少なくとも1つのサーバーが実行されていることを確認してください。
+.
+Language=Chinese
+无法访问位于远程服务器上的 Active Directory 分区。请确保至少有一台服务器正在为该分区运行。
+.
+Language=Taiwanese
+無法存取位於遠端伺服器上的 Active Directory 磁碟分割。請確定至少有一部伺服器正在為該磁碟分割執行。
 .
 
 MessageId=8586
@@ -33955,6 +44123,12 @@ The directory cannot validate the proposed naming context (or partition) name be
 Language=Japanese
 ディレクトリがレプリカを保持していないため、提案されたネーミング コンテキスト (またはパーティション) 名を検証できません。親ネーミング コンテキストがDNSに正しく登録されており、このネーミング コンテキストの少なくとも1つのレプリカがドメイン ネーミング マスターによって到達可能であることを確認してください。
 .
+Language=Chinese
+目录无法验证拟议的命名上下文（或分区）名称，因为它既没有保留副本，也无法联系拟议命名上下文之上的命名上下文的副本。请确保父命名上下文已在 DNS 中正确注册，并且域命名主机至少可以访问此命名上下文的一个副本。
+.
+Language=Taiwanese
+目錄無法驗證擬議的命名內容（或磁碟分割）名稱，因為它未保留複本，也無法連絡擬議命名內容之上的命名內容的複本。請確保上層命名內容已在 DNS 中正確註冊，且網域命名主機至少可以連線到此命名內容的一個複本。
+.
 
 MessageId=8587
 Severity=Success
@@ -33974,6 +44148,12 @@ The thread limit for this request was exceeded.
 .
 Language=Japanese
 この要求のスレッド制限を超えました。
+.
+Language=Chinese
+超过了此请求的线程限制。
+.
+Language=Taiwanese
+已超過此要求的執行緒限制。
 .
 
 MessageId=8588
@@ -33995,6 +44175,12 @@ The Global catalog server is not in the closet site.
 Language=Japanese
 グローバル カタログ サーバーが最も近いサイトにありません。
 .
+Language=Chinese
+全局编录服务器不在最近的站点中。
+.
+Language=Taiwanese
+通用類別目錄伺服器不在最近的站台中。
+.
 
 MessageId=8589
 Severity=Success
@@ -34014,6 +44200,12 @@ The DS cannot derive a service principal name (SPN) with which to mutually authe
 .
 Language=Japanese
 ローカル DS データベース内の対応するサーバー オブジェクトに serverReference 属性がないため、DS はターゲット サーバーを相互に認証するためのサービス プリンシパル名 (SPN)  を導き出すことができません。
+.
+Language=Chinese
+DS 无法派生用于对目标服务器进行相互身份验证的服务主体名称（SPN），因为本地 DS 数据库中的相应服务器对象没有 serverReference 属性。
+.
+Language=Taiwanese
+DS 無法衍生用於與目標伺服器相互驗證的服務主要名稱（SPN），因為本機 DS 資料庫中對應的伺服器物件沒有 serverReference 屬性。
 .
 
 MessageId=8590
@@ -34035,6 +44227,12 @@ The Directory Service failed to enter single user mode.
 Language=Japanese
 ディレクトリ サービスがシングル ユーザー モードに移行できませんでした。
 .
+Language=Chinese
+目录服务无法进入单用户模式。
+.
+Language=Taiwanese
+目錄服務無法進入單一使用者模式。
+.
 
 MessageId=8591
 Severity=Success
@@ -34054,6 +44252,12 @@ The Directory Service cannot parse the script because of a syntax error.
 .
 Language=Japanese
 構文エラーにより、ディレクトリ サービスはスクリプトを解析できません。
+.
+Language=Chinese
+由于出现语法错误，目录服务无法解析脚本。
+.
+Language=Taiwanese
+因為語法錯誤，目錄服務無法剖析指令碼。
 .
 
 MessageId=8592
@@ -34075,6 +44279,12 @@ The Directory Service cannot process the script because of an error.
 Language=Japanese
 ディレクトリ サービスはエラーによりスクリプトを処理できません。
 .
+Language=Chinese
+由于出现错误，目录服务无法处理脚本。
+.
+Language=Taiwanese
+因為發生錯誤，目錄服務無法處理指令碼。
+.
 
 MessageId=8593
 Severity=Success
@@ -34094,6 +44304,12 @@ The directory service cannot perform the requested operation because the servers
 .
 Language=Japanese
 関係するサーバーのレプリケーション エポックが異なるため、ディレクトリ サービスは要求された操作を実行できません (これは通常、進行中のドメイン名の変更に関連しています) 。
+.
+Language=Chinese
+目录服务无法执行所请求的操作，因为涉及的服务器处于不同的复制纪元（这通常与正在进行的域重命名有关）。
+.
+Language=Taiwanese
+目錄服務無法執行要求的作業，因為涉及的伺服器屬於不同的複寫時期（這通常與正在進行的網域重新命名有關）。
 .
 
 MessageId=8594
@@ -34115,6 +44331,12 @@ The directory service binding must be renegotiated due to a change in the server
 Language=Japanese
 サーバー拡張情報の変更により、ディレクトリサービスのバインディングを再交渉する必要があります。
 .
+Language=Chinese
+由于服务器扩展信息发生更改，必须重新协商目录服务绑定。
+.
+Language=Taiwanese
+由於伺服器擴充功能資訊變更，必須重新交涉目錄服務繫結。
+.
 
 MessageId=8595
 Severity=Success
@@ -34134,6 +44356,12 @@ Operation not allowed on a disabled cross ref.
 .
 Language=Japanese
 無効化されたCross Refに対する操作は許可されていません。
+.
+Language=Chinese
+不允许对已禁用的交叉引用执行操作。
+.
+Language=Taiwanese
+不允許對已停用的交叉參考執行作業。
 .
 
 MessageId=8596
@@ -34155,6 +44383,12 @@ Schema update failed: No values for msDS-IntId are available.
 Language=Japanese
 スキーマの更新に失敗しました。
 .
+Language=Chinese
+架构更新失败：没有可用于 msDS-IntId 的值。
+.
+Language=Taiwanese
+結構描述更新失敗：沒有可用的 msDS-IntId 值。
+.
 
 MessageId=8597
 Severity=Success
@@ -34174,6 +44408,12 @@ Schema update failed: Duplicate msDS-IntId. Retry the operation.
 .
 Language=Japanese
 スキーマの更新に失敗しました: msDS-INtId が重複しています。操作を再試行してください。
+.
+Language=Chinese
+架构更新失败：msDS-IntId 重复。请重试该操作。
+.
+Language=Taiwanese
+結構描述更新失敗：msDS-IntId 重複。請重試該作業。
 .
 
 MessageId=8598
@@ -34195,6 +44435,12 @@ Schema deletion failed: attribute is used in rDNAttID.
 Language=Japanese
 スキーマの削除に失敗しました: 属性がrDNAで使用されています。
 .
+Language=Chinese
+架构删除失败：属性已在 rDNAttID 中使用。
+.
+Language=Taiwanese
+結構描述刪除失敗：屬性已用於 rDNAttID 中。
+.
 
 MessageId=8599
 Severity=Success
@@ -34214,6 +44460,12 @@ The directory service failed to authorize the request.
 .
 Language=Japanese
 ディレクトリ サービスは要求の認証に失敗しました。
+.
+Language=Chinese
+目录服务未能授权该请求。
+.
+Language=Taiwanese
+目錄服務無法授權該要求。
 .
 
 MessageId=8600
@@ -34235,6 +44487,12 @@ The Directory Service cannot process the script because it is invalid.
 Language=Japanese
 スクリプトが無効なため、ディレクトリ サービスで処理できません。
 .
+Language=Chinese
+目录服务无法处理该脚本，因为它无效。
+.
+Language=Taiwanese
+目錄服務無法處理指令碼，因為它無效。
+.
 
 MessageId=8601
 Severity=Success
@@ -34254,6 +44512,12 @@ The remote create cross reference operation failed on the Domain Naming Master F
 .
 Language=Japanese
 ドメインネーミングマスターFSMOでリモートの相互参照の作成操作に失敗しました。操作のエラーは拡張データにあります。
+.
+Language=Chinese
+在域命名主机 FSMO 上远程创建交叉引用操作失败。该操作的错误位于扩展数据中。
+.
+Language=Taiwanese
+在網域命名主機 FSMO 上遠端建立交叉參考作業失敗。該作業的錯誤位於擴充資料中。
 .
 
 MessageId=8602
@@ -34275,6 +44539,12 @@ A cross reference is in use locally with the same name.
 Language=Japanese
 ローカルで同じ名前の相互参照が使用されています。
 .
+Language=Chinese
+本地正在使用具有相同名称的交叉引用。
+.
+Language=Taiwanese
+本機正在使用具有相同名稱的交叉參考。
+.
 
 MessageId=8603
 Severity=Success
@@ -34294,6 +44564,12 @@ The DS cannot derive a service principal name (SPN) with which to mutually authe
 .
 Language=Japanese
 サーバーのドメインがフォレストから削除されたため、DSがターゲットサーバーを相互認証するためのサービスプリンシパル名 (SPN) を導出できません。
+.
+Language=Chinese
+DS 无法派生用于对目标服务器进行相互身份验证的服务主体名称（SPN），因为已从林中删除该服务器的域。
+.
+Language=Taiwanese
+DS 無法衍生用於與目標伺服器相互驗證的服務主要名稱（SPN），因為已從樹系中刪除該伺服器的網域。
 .
 
 MessageId=8604
@@ -34315,6 +44591,12 @@ Writeable NCs prevent this DC from demoting.
 Language=Japanese
 書き込み可能なNCにより、このDCは降格できません。
 .
+Language=Chinese
+可写 NC 阻止此 DC 降级。
+.
+Language=Taiwanese
+可寫入的 NC 防止此 DC 降級。
+.
 
 MessageId=8605
 Severity=Success
@@ -34334,6 +44616,12 @@ The requested object has a non-unique identifier and cannot be retrieved.
 .
 Language=Japanese
 要求されたオブジェクトに一意でない識別子があり、取得できません。
+.
+Language=Chinese
+请求的对象具有非唯一标识符，无法检索。
+.
+Language=Taiwanese
+要求的物件具有非唯一的識別碼，無法擷取。
 .
 
 MessageId=8606
@@ -34355,6 +44643,12 @@ Insufficient attributes were given to create an object. This object may not exis
 Language=Japanese
 オブジェクトを作成するための属性が不足しています。このオブジェクトは削除され、すでにガベージ コレクトされている可能性があるため、存在しない可能性があります。
 .
+Language=Chinese
+为创建对象提供的属性不足。此对象可能不存在，因为它可能已被删除并已被垃圾回收。
+.
+Language=Taiwanese
+提供的屬性不足，無法建立物件。此物件可能不存在，因為它可能已被刪除且已經過記憶體回收。
+.
 
 MessageId=8607
 Severity=Success
@@ -34374,6 +44668,12 @@ The group cannot be converted due to attribute restrictions on the requested gro
 .
 Language=Japanese
 要求されたグループ タイプの属性制限のため、グループを変換できません。
+.
+Language=Chinese
+由于对所请求的组类型存在属性限制，因此无法转换该组。
+.
+Language=Taiwanese
+由於對所要求群組類型的屬性限制，無法轉換該群組。
 .
 
 MessageId=8608
@@ -34395,6 +44695,12 @@ Cross-domain move of non-empty basic application groups is not allowed.
 Language=Japanese
 空でない基本アプリケーション グループのクロスドメイン移動は許可されていません。
 .
+Language=Chinese
+不允许跨域移动非空的基本应用程序组。
+.
+Language=Taiwanese
+不允許跨網域移動非空白的基本應用程式群組。
+.
 
 MessageId=8609
 Severity=Success
@@ -34414,6 +44720,12 @@ Cross-domain move on non-empty query based application groups is not allowed.
 .
 Language=Japanese
 空でないクエリベースのアプリケーショングループのクロスドメイン移動は許可されていません。
+.
+Language=Chinese
+不允许跨域移动基于查询的非空应用程序组。
+.
+Language=Taiwanese
+不允許跨網域移動非空白的查詢型應用程式群組。
 .
 
 MessageId=8610
@@ -34435,6 +44747,12 @@ The role owner could not be verified because replication of its partition has no
 Language=Japanese
 ディレクトリ パーティションが少なくとも1つのレプリケーション パートナーと正常にレプリケートされていないため、FSMOロールの所有権を検証できませんでした。
 .
+Language=Chinese
+无法验证角色所有者，因为最近未对其分区进行复制。
+.
+Language=Taiwanese
+無法驗證角色擁有者，因為最近未複寫其磁碟分割。
+.
 
 MessageId=8611
 Severity=Success
@@ -34454,6 +44772,12 @@ The target container for a redirection of a well-known object container cannot a
 .
 Language=Japanese
 既知のオブジェクト コンテナのリダイレクトのターゲット コンテナは、すでに特殊コンテナであることはできません。
+.
+Language=Chinese
+重定向已知对象容器的目标容器不能已经是特殊容器。
+.
+Language=Taiwanese
+重新導向已知物件容器的目標容器不能已經是特殊容器。
 .
 
 MessageId=8612
@@ -34475,6 +44799,12 @@ The Directory Service cannot perform the requested operation because a domain re
 Language=Japanese
 ドメイン名の変更操作が進行中のため、ディレクトリ サービスは要求された操作を実行できません。
 .
+Language=Chinese
+目录服务无法执行所请求的操作，因为域重命名操作正在进行中。
+.
+Language=Taiwanese
+目錄服務無法執行要求的作業，因為網域重新命名作業正在進行中。
+.
 
 MessageId=8613
 Severity=Success
@@ -34494,6 +44824,12 @@ The Active Directory detected an Active Directory child partition below the requ
 .
 Language=Japanese
 ディレクトリ サービスは要求されたパーティション名の下に子パーティションを検出しました。パーティション階層はトップダウン方式で作成する必要があります。
+.
+Language=Chinese
+Active Directory 在所请求的新分区名称下面检测到 Active Directory 子分区。必须以自上而下的方法创建 Active Directory 的分区层次结构。
+.
+Language=Taiwanese
+Active Directory 在要求的新磁碟分割名稱之下偵測到 Active Directory 子磁碟分割。Active Directory 的磁碟分割階層必須以由上而下的方式建立。
 .
 
 MessageId=8614
@@ -34515,6 +44851,12 @@ The Active Directory cannot replicate with this server because the time since th
 Language=Japanese
 このサーバーとの最後のレプリケーションからの時間が墓碑銘の有効期間を超えているため、ディレクトリ サービスはこのサーバーとレプリケーションできません。
 .
+Language=Chinese
+Active Directory 无法与此服务器复制，因为自上次与此服务器复制以来的时间已超过了逻辑删除生存期。
+.
+Language=Taiwanese
+Active Directory 無法與此伺服器複寫，因為自上次與此伺服器複寫以來經過的時間已超過標記存留期。
+.
 
 MessageId=8615
 Severity=Success
@@ -34534,6 +44876,12 @@ The requested operation is not allowed on an object under the system container.
 .
 Language=Japanese
 要求された操作は、システム コンテナ配下のオブジェクトでは許可されていません。
+.
+Language=Chinese
+不允许对系统容器下的对象执行所请求的操作。
+.
+Language=Taiwanese
+不允許對系統容器下的物件執行要求的作業。
 .
 
 MessageId=8616
@@ -34555,6 +44903,12 @@ The LDAP servers network send queue has filled up because the client is not proc
 Language=Japanese
 クライアントが要求の結果を十分に速く処理できないため、LDAPサーバーのネットワーク送信キューがいっぱいになりました。クライアントが追いつくまで、これ以上のリクエストは処理されません。クライアントが追いつかない場合、クライアントは切断されます。
 .
+Language=Chinese
+LDAP 服务器的网络发送队列已满，因为客户端处理其请求结果的速度不够快。在客户端赶上之前，将不再处理任何请求。如果客户端仍未赶上，则会将其断开连接。
+.
+Language=Taiwanese
+LDAP 伺服器的網路傳送佇列已滿，因為用戶端處理其要求結果的速度不夠快。在用戶端趕上之前，將不再處理任何要求。如果用戶端未趕上，將會中斷連線。
+.
 
 MessageId=8617
 Severity=Success
@@ -34574,6 +44928,12 @@ The scheduled replication did not take place because the system was too busy to 
 .
 Language=Japanese
 システムがビジー状態でスケジュール ウィンドウ内に要求を実行できなかったため、スケジュールされたレプリケーションが実行されませんでした。レプリケーション キューが過負荷です。パートナーの数を減らすか、スケジュールされたレプリケーションの頻度を減らしてください。
+.
+Language=Chinese
+计划的复制没有进行，因为系统太忙，无法在计划时间窗口内执行请求。复制队列已过载。请考虑减少伙伴数目或降低计划的复制频率。
+.
+Language=Taiwanese
+排程的複寫並未進行，因為系統太忙碌，無法在排程時間範圍內執行要求。複寫佇列已超過負荷。請考慮減少夥伴數目或降低排程的複寫頻率。
 .
 
 MessageId=9001
@@ -34595,6 +44955,12 @@ DNS server unable to interpret format.
 Language=Japanese
 DNSサーバーがフォーマットを解釈できません。
 .
+Language=Chinese
+DNS 服务器无法解释格式。
+.
+Language=Taiwanese
+DNS 伺服器無法解譯格式。
+.
 
 MessageId=9002
 Severity=Success
@@ -34614,6 +44980,12 @@ DNS server failure.
 .
 Language=Japanese
 DNSサーバーの失敗です。
+.
+Language=Chinese
+DNS 服务器失败。
+.
+Language=Taiwanese
+DNS 伺服器失敗。
 .
 
 MessageId=9003
@@ -34635,6 +45007,12 @@ DNS name does not exist.
 Language=Japanese
 DNS名が存在しません。
 .
+Language=Chinese
+DNS 名称不存在。
+.
+Language=Taiwanese
+DNS 名稱不存在。
+.
 
 MessageId=9004
 Severity=Success
@@ -34654,6 +45032,12 @@ DNS request not supported by name server.
 .
 Language=Japanese
 DNS リクエストがネームサーバーによってサポートされていません。
+.
+Language=Chinese
+名称服务器不支持 DNS 请求。
+.
+Language=Taiwanese
+名稱伺服器不支援 DNS 要求。
 .
 
 MessageId=9005
@@ -34675,6 +45059,12 @@ DNS operation refused.
 Language=Japanese
 DNS 操作が拒否されました。
 .
+Language=Chinese
+DNS 操作被拒绝。
+.
+Language=Taiwanese
+DNS 作業被拒絕。
+.
 
 MessageId=9006
 Severity=Success
@@ -34694,6 +45084,12 @@ DNS name that ought not exist, does exist.
 .
 Language=Japanese
 存在しないはずのDNS名が存在する。
+.
+Language=Chinese
+不应该存在的 DNS 名称确实存在。
+.
+Language=Taiwanese
+不應該存在的 DNS 名稱確實存在。
 .
 
 MessageId=9007
@@ -34715,6 +45111,12 @@ DNS RR set that ought not exist, does exist.
 Language=Japanese
 存在しないはずのDNS RRセットが存在します。
 .
+Language=Chinese
+不应该存在的 DNS RR 集确实存在。
+.
+Language=Taiwanese
+不應該存在的 DNS RR 集確實存在。
+.
 
 MessageId=9008
 Severity=Success
@@ -34734,6 +45136,12 @@ DNS RR set that ought to exist, does not exist.
 .
 Language=Japanese
 存在しないはずのDNS RRセットが存在しない。
+.
+Language=Chinese
+应该存在的 DNS RR 集不存在。
+.
+Language=Taiwanese
+應該存在的 DNS RR 集不存在。
 .
 
 MessageId=9009
@@ -34755,6 +45163,12 @@ DNS server not authoritative for zone.
 Language=Japanese
 DNSサーバーがゾーンの権威ではありません。
 .
+Language=Chinese
+DNS 服务器对区域没有权威性。
+.
+Language=Taiwanese
+DNS 伺服器對區域沒有權威性。
+.
 
 MessageId=9010
 Severity=Success
@@ -34774,6 +45188,12 @@ DNS name in update or prereq is not in zone.
 .
 Language=Japanese
 更新または prereq の DNS 名がゾーンにありません。
+.
+Language=Chinese
+更新或先决条件中的 DNS 名称不在区域中。
+.
+Language=Taiwanese
+更新或必要條件中的 DNS 名稱不在區域中。
 .
 
 MessageId=9016
@@ -34795,6 +45215,12 @@ DNS signature failed to verify.
 Language=Japanese
 DNS署名の検証に失敗しました。
 .
+Language=Chinese
+DNS 签名验证失败。
+.
+Language=Taiwanese
+DNS 簽章驗證失敗。
+.
 
 MessageId=9017
 Severity=Success
@@ -34814,6 +45240,12 @@ DNS bad key.
 .
 Language=Japanese
 DNSキーが不正です。
+.
+Language=Chinese
+DNS 密钥错误。
+.
+Language=Taiwanese
+DNS 金鑰錯誤。
 .
 
 MessageId=9018
@@ -34835,6 +45267,12 @@ DNS signature validity expired.
 Language=Japanese
 DNS署名の有効期限が切れました。
 .
+Language=Chinese
+DNS 签名有效期已过。
+.
+Language=Taiwanese
+DNS 簽章有效期限已過。
+.
 
 MessageId=9501
 Severity=Success
@@ -34854,6 +45292,12 @@ No records found for given DNS query.
 .
 Language=Japanese
 指定されたDNSクエリのレコードが見つかりません。
+.
+Language=Chinese
+未找到给定 DNS 查询的记录。
+.
+Language=Taiwanese
+找不到指定 DNS 查詢的記錄。
 .
 
 MessageId=9502
@@ -34875,6 +45319,12 @@ Bad DNS packet.
 Language=Japanese
 不正なDNSパケットです。
 .
+Language=Chinese
+错误的 DNS 数据包。
+.
+Language=Taiwanese
+錯誤的 DNS 封包。
+.
 
 MessageId=9503
 Severity=Success
@@ -34894,6 +45344,12 @@ No DNS packet.
 .
 Language=Japanese
 DNS パケットがありません。
+.
+Language=Chinese
+没有 DNS 数据包。
+.
+Language=Taiwanese
+沒有 DNS 封包。
 .
 
 MessageId=9504
@@ -34915,6 +45371,12 @@ DNS error, check rcode.
 Language=Japanese
 DNSエラー、rcodeをチェックしてください。
 .
+Language=Chinese
+DNS 错误，请检查 rcode。
+.
+Language=Taiwanese
+DNS 錯誤，請檢查 rcode。
+.
 
 MessageId=9505
 Severity=Success
@@ -34934,6 +45396,12 @@ Unsecured DNS packet.
 .
 Language=Japanese
 安全でないDNSパケットです。
+.
+Language=Chinese
+不安全的 DNS 数据包。
+.
+Language=Taiwanese
+不安全的 DNS 封包。
 .
 
 MessageId=9551
@@ -34955,6 +45423,12 @@ Invalid DNS type.
 Language=Japanese
 無効なDNSタイプです。
 .
+Language=Chinese
+无效的 DNS 类型。
+.
+Language=Taiwanese
+無效的 DNS 類型。
+.
 
 MessageId=9552
 Severity=Success
@@ -34974,6 +45448,12 @@ Invalid IP address.
 .
 Language=Japanese
 無効なIPアドレスです。
+.
+Language=Chinese
+无效的 IP 地址。
+.
+Language=Taiwanese
+無效的 IP 位址。
 .
 
 MessageId=9553
@@ -34995,6 +45475,12 @@ Invalid property.
 Language=Japanese
 無効なプロパティです。
 .
+Language=Chinese
+无效的属性。
+.
+Language=Taiwanese
+無效的內容。
+.
 
 MessageId=9554
 Severity=Success
@@ -35014,6 +45500,12 @@ Try DNS operation again later.
 .
 Language=Japanese
 DNS操作を後で再試行してください。
+.
+Language=Chinese
+请稍后再尝试 DNS 操作。
+.
+Language=Taiwanese
+請稍後再嘗試 DNS 作業。
 .
 
 MessageId=9555
@@ -35035,6 +45527,12 @@ Record for given name and type is not unique.
 Language=Japanese
 指定された名前と型のレコードは一意ではありません。
 .
+Language=Chinese
+给定名称和类型的记录不唯一。
+.
+Language=Taiwanese
+指定名稱及類型的記錄不是唯一的。
+.
 
 MessageId=9556
 Severity=Success
@@ -35054,6 +45552,12 @@ DNS name does not comply with RFC specifications.
 .
 Language=Japanese
 DNS 名が RFC 仕様に準拠していません。
+.
+Language=Chinese
+DNS 名称不符合 RFC 规范。
+.
+Language=Taiwanese
+DNS 名稱不符合 RFC 規格。
 .
 
 MessageId=9557
@@ -35075,6 +45579,12 @@ DNS name is a fully-qualified DNS name.
 Language=Japanese
 DNS名は完全修飾DNS名です。
 .
+Language=Chinese
+DNS 名称是完全限定的 DNS 名称。
+.
+Language=Taiwanese
+DNS 名稱是完整合格的 DNS 名稱。
+.
 
 MessageId=9558
 Severity=Success
@@ -35094,6 +45604,12 @@ DNS name is dotted (multi-label).
 .
 Language=Japanese
 DNS名がドット (マルチラベル) です。
+.
+Language=Chinese
+DNS 名称带点（多标签）。
+.
+Language=Taiwanese
+DNS 名稱帶有圓點（多標籤）。
 .
 
 MessageId=9559
@@ -35116,6 +45632,12 @@ Language=Japanese
 DNS名がシングルパート名 
  です。
 .
+Language=Chinese
+DNS 名称是单一部分名称。
+.
+Language=Taiwanese
+DNS 名稱是單一部分名稱。
+.
 
 MessageId=9560
 Severity=Success
@@ -35135,6 +45657,12 @@ DSN name contains an invalid character.
 .
 Language=Japanese
 DNS名に無効な文字が含まれています。
+.
+Language=Chinese
+DNS 名称包含无效字符。
+.
+Language=Taiwanese
+DNS 名稱包含無效字元。
 .
 
 MessageId=9561
@@ -35156,6 +45684,12 @@ DNS name is entirely numeric.
 Language=Japanese
 DNS名がすべて数字です。
 .
+Language=Chinese
+DNS 名称全部为数字。
+.
+Language=Taiwanese
+DNS 名稱完全是數字。
+.
 
 MessageId=9562
 Severity=Success
@@ -35175,6 +45709,12 @@ The operation requested is not permitted on a DNS root server.
 .
 Language=Japanese
 要求された操作はDNSルート サーバーで許可されていません。
+.
+Language=Chinese
+DNS 根服务器上不允许所请求的操作。
+.
+Language=Taiwanese
+DNS 根伺服器上不允許要求的作業。
 .
 
 MessageId=9563
@@ -35196,6 +45736,12 @@ The record could not be created because this part of the DNS namespace has been 
 Language=Japanese
 DNSネームスペースのこの部分が別のサーバーに委譲されているため、レコードを作成できませんでした。
 .
+Language=Chinese
+无法创建记录，因为 DNS 命名空间的这一部分已委派给另一台服务器。
+.
+Language=Taiwanese
+無法建立記錄，因為此部分的 DNS 命名空間已委派給另一台伺服器。
+.
 
 MessageId=9564
 Severity=Success
@@ -35215,6 +45761,12 @@ The DNS server could not find a set of root hints.
 .
 Language=Japanese
 DNSサーバーがルートヒントのセットを見つけられませんでした。
+.
+Language=Chinese
+DNS 服务器找不到一组根提示。
+.
+Language=Taiwanese
+DNS 伺服器找不到一組根提示。
 .
 
 MessageId=9565
@@ -35236,6 +45788,12 @@ The DNS server found root hints but they were not consistent across all adapters
 Language=Japanese
 DNSサーバーがルートヒントを見つけましたが、すべてのアダプターで一貫していませんでした。
 .
+Language=Chinese
+DNS 服务器找到根提示，但它们在所有适配器上不一致。
+.
+Language=Taiwanese
+DNS 伺服器找到根提示，但它們在所有介面卡上並不一致。
+.
 
 MessageId=9601
 Severity=Success
@@ -35255,6 +45813,12 @@ DNS zone does not exist.
 .
 Language=Japanese
 DNSゾーンが存在しません。
+.
+Language=Chinese
+DNS 区域不存在。
+.
+Language=Taiwanese
+DNS 區域不存在。
 .
 
 MessageId=9602
@@ -35276,6 +45840,12 @@ DNS zone information not available.
 Language=Japanese
 DNSゾーン情報が利用できません。
 .
+Language=Chinese
+DNS 区域信息不可用。
+.
+Language=Taiwanese
+DNS 區域資訊無法使用。
+.
 
 MessageId=9603
 Severity=Success
@@ -35295,6 +45865,12 @@ Invalid operation for DNS zone.
 .
 Language=Japanese
 DNSゾーンの操作が無効です。
+.
+Language=Chinese
+对 DNS 区域的无效操作。
+.
+Language=Taiwanese
+對 DNS 區域的無效作業。
 .
 
 MessageId=9604
@@ -35316,6 +45892,12 @@ Invalid DNS zone configuration.
 Language=Japanese
 無効なDNSゾーン構成です。
 .
+Language=Chinese
+无效的 DNS 区域配置。
+.
+Language=Taiwanese
+無效的 DNS 區域設定。
+.
 
 MessageId=9605
 Severity=Success
@@ -35335,6 +45917,12 @@ DNS zone has no start of authority (SOA) record.
 .
 Language=Japanese
 DNSゾーンにSOAレコードがありません。
+.
+Language=Chinese
+DNS 区域没有起始授权机构（SOA）记录。
+.
+Language=Taiwanese
+DNS 區域沒有授權起始（SOA）記錄。
 .
 
 MessageId=9606
@@ -35356,6 +45944,12 @@ DNS zone has no name server (NS) record.
 Language=Japanese
 DNSゾーンにネームサーバー (NS) レコードがありません。
 .
+Language=Chinese
+DNS 区域没有名称服务器（NS）记录。
+.
+Language=Taiwanese
+DNS 區域沒有名稱伺服器（NS）記錄。
+.
 
 MessageId=9607
 Severity=Success
@@ -35375,6 +45969,12 @@ DNS zone is locked.
 .
 Language=Japanese
 DNSゾーンがロックされています。
+.
+Language=Chinese
+DNS 区域已锁定。
+.
+Language=Taiwanese
+DNS 區域已鎖定。
 .
 
 MessageId=9608
@@ -35396,6 +45996,12 @@ DNS zone creation failed.
 Language=Japanese
 DNSゾーンの作成に失敗しました。
 .
+Language=Chinese
+DNS 区域创建失败。
+.
+Language=Taiwanese
+DNS 區域建立失敗。
+.
 
 MessageId=9609
 Severity=Success
@@ -35415,6 +46021,12 @@ DNS zone already exists.
 .
 Language=Japanese
 DNSゾーンはすでに存在します。
+.
+Language=Chinese
+DNS 区域已存在。
+.
+Language=Taiwanese
+DNS 區域已經存在。
 .
 
 MessageId=9610
@@ -35436,6 +46048,12 @@ DNS automatic zone already exists.
 Language=Japanese
 DNS自動ゾーンはすでに存在します。
 .
+Language=Chinese
+DNS 自动区域已存在。
+.
+Language=Taiwanese
+DNS 自動區域已經存在。
+.
 
 MessageId=9611
 Severity=Success
@@ -35455,6 +46073,12 @@ Invalid DNS zone type.
 .
 Language=Japanese
 無効なDNSゾーンタイプです。
+.
+Language=Chinese
+无效的 DNS 区域类型。
+.
+Language=Taiwanese
+無效的 DNS 區域類型。
 .
 
 MessageId=9612
@@ -35476,6 +46100,12 @@ Secondary DNS zone requires master IP address.
 Language=Japanese
 セカンダリDNSゾーンにはマスターIPアドレスが必要です。
 .
+Language=Chinese
+辅助 DNS 区域需要主 IP 地址。
+.
+Language=Taiwanese
+次要 DNS 區域需要主要 IP 位址。
+.
 
 MessageId=9613
 Severity=Success
@@ -35495,6 +46125,12 @@ DNS zone not secondary.
 .
 Language=Japanese
 DNSゾーンはセカンダリではありません。
+.
+Language=Chinese
+DNS 区域不是辅助区域。
+.
+Language=Taiwanese
+DNS 區域不是次要區域。
 .
 
 MessageId=9614
@@ -35516,6 +46152,12 @@ Need secondary IP address.
 Language=Japanese
 セカンダリIPアドレスが必要です。
 .
+Language=Chinese
+需要辅助 IP 地址。
+.
+Language=Taiwanese
+需要次要 IP 位址。
+.
 
 MessageId=9615
 Severity=Success
@@ -35535,6 +46177,12 @@ WINS initialization failed.
 .
 Language=Japanese
 WINSの初期化に失敗しました。
+.
+Language=Chinese
+WINS 初始化失败。
+.
+Language=Taiwanese
+WINS 初始化失敗。
 .
 
 MessageId=9616
@@ -35556,6 +46204,12 @@ Need WINS servers.
 Language=Japanese
 WINSサーバーが必要です。
 .
+Language=Chinese
+需要 WINS 服务器。
+.
+Language=Taiwanese
+需要 WINS 伺服器。
+.
 
 MessageId=9617
 Severity=Success
@@ -35575,6 +46229,12 @@ NBTSTAT initialization call failed.
 .
 Language=Japanese
 NBTSTAT初期化コールに失敗しました。
+.
+Language=Chinese
+NBTSTAT 初始化调用失败。
+.
+Language=Taiwanese
+NBTSTAT 初始化呼叫失敗。
 .
 
 MessageId=9618
@@ -35596,6 +46256,12 @@ Invalid delete of start of authority (SOA)
 Language=Japanese
 権限の開始 (SOA) の無効な削除です。
 .
+Language=Chinese
+对起始授权机构 (SOA) 的删除无效
+.
+Language=Taiwanese
+起始授權單位 (SOA) 的刪除無效
+.
 
 MessageId=9619
 Severity=Success
@@ -35615,6 +46281,12 @@ A conditional forwarding zone already exists for that name.
 .
 Language=Japanese
 その名前に対して条件付き転送ゾーンがすでに存在します。
+.
+Language=Chinese
+该名称的条件转发区域已存在。
+.
+Language=Taiwanese
+該名稱的條件式轉寄區域已經存在。
 .
 
 MessageId=9620
@@ -35636,6 +46308,12 @@ This zone must be configured with one or more master DNS server IP addresses.
 Language=Japanese
 このゾーンは1つ以上のマスターDNSサーバーIPアドレスで構成されている必要があります。
 .
+Language=Chinese
+必须使用一个或多个主 DNS 服务器 IP 地址配置此区域。
+.
+Language=Taiwanese
+這個區域必須設定一個或多個主要 DNS 伺服器 IP 位址。
+.
 
 MessageId=9621
 Severity=Success
@@ -35655,6 +46333,12 @@ The operation cannot be performed because this zone is shutdown.
 .
 Language=Japanese
 このゾーンはシャットダウンされているため、操作は実行できません。
+.
+Language=Chinese
+无法执行该操作，因为此区域已关闭。
+.
+Language=Taiwanese
+無法執行此操作，因為這個區域已關閉。
 .
 
 MessageId=9651
@@ -35676,6 +46360,12 @@ Primary DNS zone requires datafile.
 Language=Japanese
 プライマリDNSゾーンにはデータファイルが必要です。
 .
+Language=Chinese
+主要 DNS 区域需要数据文件。
+.
+Language=Taiwanese
+主要 DNS 區域需要資料檔案。
+.
 
 MessageId=9652
 Severity=Success
@@ -35695,6 +46385,12 @@ Invalid datafile name for DNS zone.
 .
 Language=Japanese
 DNSゾーンのデータファイル名が無効です。
+.
+Language=Chinese
+DNS 区域的数据文件名无效。
+.
+Language=Taiwanese
+DNS 區域的資料檔案名稱無效。
 .
 
 MessageId=9653
@@ -35716,6 +46412,12 @@ Failed to open datafile for DNS zone.
 Language=Japanese
 DNSゾーンのデータファイルを開けませんでした。
 .
+Language=Chinese
+打开 DNS 区域的数据文件失败。
+.
+Language=Taiwanese
+開啟 DNS 區域的資料檔案失敗。
+.
 
 MessageId=9654
 Severity=Success
@@ -35735,6 +46437,12 @@ Failed to write datafile for DNS zone.
 .
 Language=Japanese
 DNSゾーンのデータファイルの書き込みに失敗しました。
+.
+Language=Chinese
+写入 DNS 区域的数据文件失败。
+.
+Language=Taiwanese
+寫入 DNS 區域的資料檔案失敗。
 .
 
 MessageId=9655
@@ -35756,6 +46464,12 @@ Failure while reading datafile for DNS zone.
 Language=Japanese
 DNSゾーンのデータファイルの読み込みに失敗しました
 .
+Language=Chinese
+读取 DNS 区域的数据文件时失败。
+.
+Language=Taiwanese
+讀取 DNS 區域的資料檔案時失敗。
+.
 
 MessageId=9701
 Severity=Success
@@ -35775,6 +46489,12 @@ DNS record does not exist.
 .
 Language=Japanese
 DNSレコードが存在しません。
+.
+Language=Chinese
+DNS 记录不存在。
+.
+Language=Taiwanese
+DNS 記錄不存在。
 .
 
 MessageId=9702
@@ -35796,6 +46516,12 @@ DNS record format error.
 Language=Japanese
 DNSレコードのフォーマットエラーです。
 .
+Language=Chinese
+DNS 记录格式错误。
+.
+Language=Taiwanese
+DNS 記錄格式錯誤。
+.
 
 MessageId=9703
 Severity=Success
@@ -35815,6 +46541,12 @@ Node creation failure in DNS.
 .
 Language=Japanese
 DNSのノード作成に失敗しました。
+.
+Language=Chinese
+在 DNS 中创建节点失败。
+.
+Language=Taiwanese
+在 DNS 中建立節點失敗。
 .
 
 MessageId=9704
@@ -35836,6 +46568,12 @@ Unknown DNS record type.
 Language=Japanese
 不明な DNS レコード タイプです。
 .
+Language=Chinese
+未知的 DNS 记录类型。
+.
+Language=Taiwanese
+未知的 DNS 記錄類型。
+.
 
 MessageId=9705
 Severity=Success
@@ -35855,6 +46593,12 @@ DNS record timed out.
 .
 Language=Japanese
 DNSレコードがタイムアウトしました。
+.
+Language=Chinese
+DNS 记录超时。
+.
+Language=Taiwanese
+DNS 記錄逾時。
 .
 
 MessageId=9706
@@ -35876,6 +46620,12 @@ Name not in DNS zone.
 Language=Japanese
 DNSゾーンに名前がありません。
 .
+Language=Chinese
+名称不在 DNS 区域中。
+.
+Language=Taiwanese
+名稱不在 DNS 區域中。
+.
 
 MessageId=9707
 Severity=Success
@@ -35895,6 +46645,12 @@ CNAME loop detected.
 .
 Language=Japanese
 CNAMEループが検出されました。
+.
+Language=Chinese
+检测到 CNAME 循环。
+.
+Language=Taiwanese
+偵測到 CNAME 迴圈。
 .
 
 MessageId=9708
@@ -35916,6 +46672,12 @@ Node is a CNAME DNS record.
 Language=Japanese
 ノードはCNAME DNSレコードです。
 .
+Language=Chinese
+节点是一个 CNAME DNS 记录。
+.
+Language=Taiwanese
+節點是一個 CNAME DNS 記錄。
+.
 
 MessageId=9709
 Severity=Success
@@ -35935,6 +46697,12 @@ A CNAME record already exists for given name.
 .
 Language=Japanese
 指定された名前のCNAMEレコードは既に存在します。
+.
+Language=Chinese
+给定名称的 CNAME 记录已存在。
+.
+Language=Taiwanese
+指定名稱的 CNAME 記錄已經存在。
 .
 
 MessageId=9710
@@ -35956,6 +46724,12 @@ Record only at DNS zone root.
 Language=Japanese
 レコードはDNSゾーンルートにのみ存在します。
 .
+Language=Chinese
+记录仅位于 DNS 区域根目录。
+.
+Language=Taiwanese
+記錄只位於 DNS 區域根目錄。
+.
 
 MessageId=9711
 Severity=Success
@@ -35975,6 +46749,12 @@ DNS record already exists.
 .
 Language=Japanese
 DNSレコードはすでに存在します。
+.
+Language=Chinese
+DNS 记录已存在。
+.
+Language=Taiwanese
+DNS 記錄已經存在。
 .
 
 MessageId=9712
@@ -35996,6 +46776,12 @@ Secondary DNS zone data error.
 Language=Japanese
 セカンダリDNSゾーンのデータ エラーです。
 .
+Language=Chinese
+辅助 DNS 区域数据错误。
+.
+Language=Taiwanese
+次要 DNS 區域資料錯誤。
+.
 
 MessageId=9713
 Severity=Success
@@ -36015,6 +46801,12 @@ Could not create DNS cache data.
 .
 Language=Japanese
 DNSキャッシュデータを作成できませんでした。
+.
+Language=Chinese
+无法创建 DNS 缓存数据。
+.
+Language=Taiwanese
+無法建立 DNS 快取資料。
 .
 
 MessageId=9714
@@ -36036,6 +46828,12 @@ DNS name does not exist.
 Language=Japanese
 DNS名が存在しません。
 .
+Language=Chinese
+DNS 名称不存在。
+.
+Language=Taiwanese
+DNS 名稱不存在。
+.
 
 MessageId=9715
 Severity=Success
@@ -36055,6 +46853,12 @@ Could not create pointer (PTR) record.
 .
 Language=Japanese
 ポインタ (PTR) レコードを作成できませんでした。
+.
+Language=Chinese
+无法创建指针 (PTR) 记录。
+.
+Language=Taiwanese
+無法建立指標 (PTR) 記錄。
 .
 
 MessageId=9716
@@ -36076,6 +46880,12 @@ DNS domain was undeleted.
 Language=Japanese
 DNSドメインが削除されました。
 .
+Language=Chinese
+DNS 域已取消删除。
+.
+Language=Taiwanese
+DNS 網域已取消刪除。
+.
 
 MessageId=9717
 Severity=Success
@@ -36095,6 +46905,12 @@ The directory service is unavailable.
 .
 Language=Japanese
 ディレクトリ サービスは使用できません。
+.
+Language=Chinese
+目录服务不可用。
+.
+Language=Taiwanese
+目錄服務無法使用。
 .
 
 MessageId=9718
@@ -36116,6 +46932,12 @@ DNS zone already exists in the directory service.
 Language=Japanese
 DNSゾーンはすでにディレクトリサービスに存在します。
 .
+Language=Chinese
+目录服务中已存在 DNS 区域。
+.
+Language=Taiwanese
+目錄服務中已存在 DNS 區域。
+.
 
 MessageId=9719
 Severity=Success
@@ -36135,6 +46957,12 @@ DNS server not creating or reading the boot file for the directory service integ
 .
 Language=Japanese
 DNSサーバーがディレクトリサービス統合DNSゾーンのブートファイルを作成または読み込んでいません。
+.
+Language=Chinese
+DNS 服务器未为目录服务集成的 DNS 区域创建或读取启动文件。
+.
+Language=Taiwanese
+DNS 伺服器沒有為整合目錄服務的 DNS 區域建立或讀取開機檔案。
 .
 
 MessageId=9751
@@ -36156,6 +46984,12 @@ DNS AXFR (zone transfer) complete.
 Language=Japanese
 DNS AXFR (ゾーン転送) が完了しました。
 .
+Language=Chinese
+DNS AXFR (区域传送) 已完成。
+.
+Language=Taiwanese
+DNS AXFR (區域傳送) 已完成。
+.
 
 MessageId=9752
 Severity=Success
@@ -36175,6 +47009,12 @@ DNS zone transfer failed.
 .
 Language=Japanese
 DNS AXFR (ゾーン転送)  が完了しました: DNSゾーン転送に失敗しました。
+.
+Language=Chinese
+DNS 区域传送失败。
+.
+Language=Taiwanese
+DNS 區域傳送失敗。
 .
 
 MessageId=9753
@@ -36196,6 +47036,12 @@ Added local WINS server.
 Language=Japanese
 ローカルWINSサーバーを追加しました。
 .
+Language=Chinese
+已添加本地 WINS 服务器。
+.
+Language=Taiwanese
+已新增本機 WINS 伺服器。
+.
 
 MessageId=9801
 Severity=Success
@@ -36215,6 +47061,12 @@ Secure update call needs to continue update request.
 .
 Language=Japanese
 Secure Updateコールは更新要求を続行する必要があります。
+.
+Language=Chinese
+安全更新调用需要继续更新请求。
+.
+Language=Taiwanese
+安全更新呼叫需要繼續更新要求。
 .
 
 MessageId=9851
@@ -36236,6 +47088,12 @@ TCP/IP network protocol not installed.
 Language=Japanese
 TCP/IPネットワークプロトコルがインストールされていません。
 .
+Language=Chinese
+未安装 TCP/IP 网络协议。
+.
+Language=Taiwanese
+未安裝 TCP/IP 網路通訊協定。
+.
 
 MessageId=9852
 Severity=Success
@@ -36255,6 +47113,12 @@ No DNS servers configured for local system.
 .
 Language=Japanese
 ローカル システムに構成された DNS サーバーがありません。
+.
+Language=Chinese
+没有为本地系统配置 DNS 服务器。
+.
+Language=Taiwanese
+未為本機系統設定 DNS 伺服器。
 .
 
 MessageId=9901
@@ -36276,6 +47140,12 @@ The specified directory partition does not exist.
 Language=Japanese
 指定されたディレクトリ パーティションが存在しません。
 .
+Language=Chinese
+指定的目录分区不存在。
+.
+Language=Taiwanese
+指定的目錄磁碟分割不存在。
+.
 
 MessageId=9902
 Severity=Success
@@ -36295,6 +47165,12 @@ The specified directory partition already exists.
 .
 Language=Japanese
 指定されたディレクトリ パーティションはすでに存在します。
+.
+Language=Chinese
+指定的目录分区已存在。
+.
+Language=Taiwanese
+指定的目錄磁碟分割已經存在。
 .
 
 MessageId=9903
@@ -36316,6 +47192,12 @@ The DNS server is not enlisted in the specified directory partition.
 Language=Japanese
 この DNS サーバーは指定されたディレクトリ パーティションに登録されていません。
 .
+Language=Chinese
+DNS 服务器未在指定的目录分区中登记。
+.
+Language=Taiwanese
+DNS 伺服器未登記在指定的目錄磁碟分割中。
+.
 
 MessageId=9904
 Severity=Success
@@ -36335,6 +47217,12 @@ The DNS server is already enlisted in the specified directory partition.
 .
 Language=Japanese
 このDNSサーバーは、指定されたディレクトリ パーティションにすでに登録されています。
+.
+Language=Chinese
+DNS 服务器已在指定的目录分区中登记。
+.
+Language=Taiwanese
+DNS 伺服器已經登記在指定的目錄磁碟分割中。
 .
 
 MessageId=9905
@@ -36356,6 +47244,12 @@ The directory partition is not available at this time. Please wait a few minutes
 Language=Japanese
 ディレクトリ パーティションは現在使用できません。数分待ってから再試行してください。
 .
+Language=Chinese
+该目录分区此时不可用。请等待几分钟再重试。
+.
+Language=Taiwanese
+目錄磁碟分割目前無法使用。請稍候幾分鐘後再試一次。
+.
 
 MessageId=9906
 Severity=Success
@@ -36375,6 +47269,12 @@ The application directory partition operation failed. The domain controller hold
 .
 Language=Japanese
 ドメインネーミングマスターFSMOロールに到達できなかったため、操作は失敗しました。ドメイン ネーミング マスター FSMO ロールを保持するドメイン コントローラーがダウンしているか、要求を処理できないか、LiberNT Server 2003 以降が実行されていません。
+.
+Language=Chinese
+应用程序目录分区操作失败。持有域命名主机角色的域控制器已关闭或无法处理该请求，或者未运行 Windows Server 2003。
+.
+Language=Taiwanese
+應用程式目錄磁碟分割作業失敗。擁有網域命名主機角色的網域控制站已關機或無法處理要求，或未執行 Windows Server 2003。
 .
 
 MessageId=10004
@@ -36396,6 +47296,12 @@ A blocking operation was interrupted by a call to WSACancelBlockingCall.
 Language=Japanese
 WSACancelBlockingCall の呼び出しによってブロック操作が中断されました。
 .
+Language=Chinese
+一个阻止操作被对 WSACancelBlockingCall 的调用中断。
+.
+Language=Taiwanese
+呼叫 WSACancelBlockingCall 中斷了封鎖作業。
+.
 
 MessageId=10009
 Severity=Success
@@ -36415,6 +47321,12 @@ The file handle supplied is not valid.
 .
 Language=Japanese
 指定されたファイルハンドルが無効です。
+.
+Language=Chinese
+提供的文件句柄无效。
+.
+Language=Taiwanese
+提供的檔案控制代碼無效。
 .
 
 MessageId=10013
@@ -36436,6 +47348,12 @@ An attempt was made to access a socket in a way forbidden by its access permissi
 Language=Japanese
 アクセス許可で禁止されている方法でソケットにアクセスしようとしました。
 .
+Language=Chinese
+以一种访问权限不允许的方式做了一个访问套接字的尝试。
+.
+Language=Taiwanese
+嘗試以存取權限不允許的方式存取通訊端。
+.
 
 MessageId=10014
 Severity=Success
@@ -36455,6 +47373,12 @@ The system detected an invalid pointer address in attempting to use a pointer ar
 .
 Language=Japanese
 呼び出しでポインタ引数を使用しようとして、システムが無効なポインタアドレスを検出しました。
+.
+Language=Chinese
+系统检测到在一个调用中使用指针参数时有一个无效的指针地址。
+.
+Language=Taiwanese
+系統在嘗試於呼叫中使用指標引數時，偵測到無效的指標位址。
 .
 
 MessageId=10022
@@ -36476,6 +47400,12 @@ An invalid argument was supplied.
 Language=Japanese
 無効な引数が指定されました。
 .
+Language=Chinese
+提供了一个无效的参数。
+.
+Language=Taiwanese
+提供了一個無效的引數。
+.
 
 MessageId=10024
 Severity=Success
@@ -36495,6 +47425,12 @@ Too many open sockets.
 .
 Language=Japanese
 オープンしているソケットが多すぎます。
+.
+Language=Chinese
+打开的套接字太多。
+.
+Language=Taiwanese
+開啟太多通訊端。
 .
 
 MessageId=10035
@@ -36516,6 +47452,12 @@ A non-blocking socket operation could not be completed immediately.
 Language=Japanese
 ノンブロッキングソケット操作を直ちに完了できませんでした。
 .
+Language=Chinese
+无法立即完成一个非阻止性套接字操作。
+.
+Language=Taiwanese
+無法立即完成非封鎖通訊端作業。
+.
 
 MessageId=10036
 Severity=Success
@@ -36535,6 +47477,12 @@ A blocking operation is currently executing.
 .
 Language=Japanese
 ブロック操作は現在実行中です。
+.
+Language=Chinese
+目前正在执行一个阻止操作。
+.
+Language=Taiwanese
+目前正在執行封鎖作業。
 .
 
 MessageId=10037
@@ -36556,6 +47504,12 @@ An operation was attempted on a non-blocking socket that already had an operatio
 Language=Japanese
 既に実行中の操作があるノンブロッキングソケットで操作を試みました。
 .
+Language=Chinese
+在一个非阻止套接字上尝试了一个已经在进行的操作。
+.
+Language=Taiwanese
+在已經有作業正在進行的非封鎖通訊端上嘗試進行作業。
+.
 
 MessageId=10038
 Severity=Success
@@ -36575,6 +47529,12 @@ An operation was attempted on something that is not a socket.
 .
 Language=Japanese
 ソケットではない何かに対して操作を試みました。
+.
+Language=Chinese
+在一个非套接字上尝试了一个操作。
+.
+Language=Taiwanese
+在不是通訊端的項目上嘗試進行作業。
 .
 
 MessageId=10039
@@ -36596,6 +47556,12 @@ A required address was omitted from an operation on a socket.
 Language=Japanese
 ソケットに対する操作で必要なアドレスが省略されました。
 .
+Language=Chinese
+在套接字上的一个操作中，省略了必需的地址。
+.
+Language=Taiwanese
+在通訊端上的作業中遺漏了必要的位址。
+.
 
 MessageId=10040
 Severity=Success
@@ -36615,6 +47581,12 @@ A message sent on a datagram socket was larger than the internal message buffer 
 .
 Language=Japanese
 データグラムソケットで送信されたメッセージが内部メッセージ バッファまたは他のネットワーク制限よりも大きかったか、データグラムを受信するために使用されたバッファがデータグラム自体よりも小さかったです。
+.
+Language=Chinese
+在数据报套接字上发送的消息大于内部消息缓冲区或某些其他网络限制，或者用于接收数据报的缓冲区小于数据报本身。
+.
+Language=Taiwanese
+在資料包通訊端上傳送的訊息大於內部訊息緩衝區或其他網路限制，或用來接收資料包的緩衝區小於資料包本身。
 .
 
 MessageId=10041
@@ -36636,6 +47608,12 @@ A protocol was specified in the socket function call that does not support the s
 Language=Japanese
 要求されたソケットタイプのセマンティクスをサポートしていないプロトコルがソケット関数呼び出しに指定されました。
 .
+Language=Chinese
+在套接字函数调用中指定的协议不支持请求的套接字类型的语义。
+.
+Language=Taiwanese
+通訊端函式呼叫中指定的通訊協定，不支援所要求通訊端類型的語意。
+.
 
 MessageId=10042
 Severity=Success
@@ -36655,6 +47633,12 @@ An unknown, invalid, or unsupported option or level was specified in a getsockop
 .
 Language=Japanese
 getsockoptまたはsetsockopt呼び出しで未知の、無効な、またはサポートされていないオプションまたはレベルが指定されました。
+.
+Language=Chinese
+在 getsockopt 或 setsockopt 调用中指定了未知、无效或不受支持的选项或级别。
+.
+Language=Taiwanese
+在 getsockopt 或 setsockopt 呼叫中指定了不明、無效或不支援的選項或層級。
 .
 
 MessageId=10043
@@ -36676,6 +47660,12 @@ The requested protocol has not been configured into the system, or no implementa
 Language=Japanese
 要求されたプロトコルがシステムに設定されていないか、そのプロトコルの実装が存在しません。
 .
+Language=Chinese
+请求的协议尚未配置到系统中，或没有它的实现。
+.
+Language=Taiwanese
+要求的通訊協定尚未設定到系統中，或不存在該通訊協定的實作。
+.
 
 MessageId=10044
 Severity=Success
@@ -36695,6 +47685,12 @@ The support for the specified socket type does not exist in this address family.
 .
 Language=Japanese
 指定されたソケットタイプのサポートがこのアドレスファミリに存在しない。
+.
+Language=Chinese
+此地址系列中不支持指定的套接字类型。
+.
+Language=Taiwanese
+此位址系列中不支援指定的通訊端類型。
 .
 
 MessageId=10045
@@ -36716,6 +47712,12 @@ The attempted operation is not supported for the type of object referenced.
 Language=Japanese
 試行された操作は参照されたオブジェクトのタイプではサポートされていません。
 .
+Language=Chinese
+尝试的操作不支持所引用的对象类型。
+.
+Language=Taiwanese
+所參考的物件類型不支援嘗試的操作。
+.
 
 MessageId=10046
 Severity=Success
@@ -36735,6 +47737,12 @@ The protocol family has not been configured into the system or no implementation
 .
 Language=Japanese
 プロトコルファミリがシステムに設定されていないか、その実装が存在しません。
+.
+Language=Chinese
+协议系列尚未配置到系统中，或没有它的实现。
+.
+Language=Taiwanese
+通訊協定系列尚未設定到系統中，或不存在該通訊協定系列的實作。
 .
 
 MessageId=10047
@@ -36756,6 +47764,12 @@ An address incompatible with the requested protocol was used.
 Language=Japanese
 要求されたプロトコルと互換性のないアドレスが使用されました。
 .
+Language=Chinese
+使用了与请求的协议不兼容的地址。
+.
+Language=Taiwanese
+使用了與要求通訊協定不相容的位址。
+.
 
 MessageId=10048
 Severity=Success
@@ -36775,6 +47789,12 @@ Only one usage of each socket address (protocol/network address/port) is normall
 .
 Language=Japanese
 各ソケットアドレス (プロトコル/ネットワークアドレス/ポート) の使用は通常1回のみ許可されます。
+.
+Language=Chinese
+通常只允许使用一次每个套接字地址（协议/网络地址/端口）。
+.
+Language=Taiwanese
+通常每個通訊端位址（通訊協定/網路位址/連接埠）僅允許使用一次。
 .
 
 MessageId=10049
@@ -36796,6 +47816,12 @@ The requested address is not valid in its context.
 Language=Japanese
 要求されたアドレスはそのコンテキストでは無効です。
 .
+Language=Chinese
+在其上下文中，该请求的地址无效。
+.
+Language=Taiwanese
+要求的位址在其內容中無效。
+.
 
 MessageId=10050
 Severity=Success
@@ -36815,6 +47841,12 @@ A socket operation encountered a dead network.
 .
 Language=Japanese
 要求されたアドレスが無効です: ソケット操作がデッドネットワークに遭遇しました。
+.
+Language=Chinese
+套接字操作遇到已断开的网络。
+.
+Language=Taiwanese
+通訊端操作遇到已停用的網路。
 .
 
 MessageId=10051
@@ -36836,6 +47868,12 @@ A socket operation was attempted to an unreachable network.
 Language=Japanese
 到達不能なネットワークに対してソケット操作を試みました。
 .
+Language=Chinese
+向一个无法访问的网络尝试了一个套接字操作。
+.
+Language=Taiwanese
+嘗試對無法連線的網路執行通訊端操作。
+.
 
 MessageId=10052
 Severity=Success
@@ -36855,6 +47893,12 @@ The connection has been broken due to keep-alive activity detecting a failure wh
 .
 Language=Japanese
 操作の進行中にキープアライブアクティビティが障害を検出したため、接続が切断されました。
+.
+Language=Chinese
+当该操作正在进行中时，由于保持活动状态的操作检测到故障，因此该连接已中断。
+.
+Language=Taiwanese
+因為保持運作活動在操作進行時偵測到失敗，連線已經中斷。
 .
 
 MessageId=10053
@@ -36876,6 +47920,12 @@ An established connection was aborted by the software in your host machine.
 Language=Japanese
 確立された接続がホスト マシンのソフトウェアによって中断されました。
 .
+Language=Chinese
+您的主机中的软件中止了一个已建立的连接。
+.
+Language=Taiwanese
+您主機中的軟體已中止建立的連線。
+.
 
 MessageId=10054
 Severity=Success
@@ -36895,6 +47945,12 @@ An existing connection was forcibly closed by the remote host.
 .
 Language=Japanese
 既存の接続が強制的に閉じられました: 既存の接続がリモートホストによって強制的に閉じられました。
+.
+Language=Chinese
+远程主机强行关闭了一个现有的连接。
+.
+Language=Taiwanese
+遠端主機已強制關閉一個現存的連線。
 .
 
 MessageId=10055
@@ -36916,6 +47972,12 @@ An operation on a socket could not be performed because the system lacked suffic
 Language=Japanese
 既存の接続がリモートホストによって強制的に閉じられました: システムに十分なバッファ領域がないか、キューが満杯であるため、ソケットに対する操作を実行できませんでした。
 .
+Language=Chinese
+由于系统缓冲区空间不足或队列已满，不能执行套接字上的操作。
+.
+Language=Taiwanese
+因為系統緩衝區空間不足或佇列已滿，無法執行通訊端上的操作。
+.
 
 MessageId=10056
 Severity=Success
@@ -36935,6 +47997,12 @@ A connect request was made on an already connected socket.
 .
 Language=Japanese
 既に接続されているソケットに対して接続要求を行いました。
+.
+Language=Chinese
+在一个已经连接的套接字上做了一个连接请求。
+.
+Language=Taiwanese
+在已經連線的通訊端上提出了連線要求。
 .
 
 MessageId=10057
@@ -36956,6 +48024,12 @@ A request to send or receive data was disallowed because the socket is not conne
 Language=Japanese
 ソケットが接続されておらず、 (sendto 呼び出しでデータグラムソケットに送信する場合)  アドレスが指定されなかったため、データの送受信要求を拒否しました。
 .
+Language=Chinese
+由于套接字没有连接并且（当使用一个 sendto 调用发送数据报套接字时）没有提供地址，发送或接收数据的请求没有被允许。
+.
+Language=Taiwanese
+因為通訊端尚未連線，而且（使用 sendto 呼叫在資料包通訊端上傳送時）沒有提供位址，所以不允許傳送或接收資料的要求。
+.
 
 MessageId=10058
 Severity=Success
@@ -36975,6 +48049,12 @@ A request to send or receive data was disallowed because the socket had already 
 .
 Language=Japanese
 以前のシャットダウン呼び出しでその方向のソケットが既にシャットダウンされていたため、データの送受信要求が許可されませんでした。
+.
+Language=Chinese
+由于以前的关闭调用已将该套接字在那个方向上关闭，所以不允许发送或接收数据的请求。
+.
+Language=Taiwanese
+因為先前的 shutdown 呼叫已將該通訊端在該方向上關閉，所以不允許傳送或接收資料的要求。
 .
 
 MessageId=10059
@@ -36996,6 +48076,12 @@ Too many references to some kernel object.
 Language=Japanese
 カーネルオブジェクトへの参照が多すぎます。
 .
+Language=Chinese
+对某个内核对象的引用太多。
+.
+Language=Taiwanese
+對某個核心物件的參考太多。
+.
 
 MessageId=10060
 Severity=Success
@@ -37015,6 +48101,12 @@ A connection attempt failed because the connected party did not properly respond
 .
 Language=Japanese
 接続された相手が一定時間経っても適切に応答しないか、接続に失敗したため、または接続ホストが応答しなかったため、接続に失敗しました。
+.
+Language=Chinese
+由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。
+.
+Language=Taiwanese
+連線嘗試失敗，因為連線對象在一段時間後並未正確回應，或是連線的主機沒有回應而導致已建立的連線失敗。
 .
 
 MessageId=10061
@@ -37036,6 +48128,12 @@ No connection could be made because the target machine actively refused it.
 Language=Japanese
 ターゲットマシンがアクティブに拒否したため、接続できませんでした。
 .
+Language=Chinese
+由于目标计算机积极拒绝，无法连接。
+.
+Language=Taiwanese
+無法連線，因為目標電腦拒絕連線。
+.
 
 MessageId=10062
 Severity=Success
@@ -37055,6 +48153,12 @@ Cannot translate name.
 .
 Language=Japanese
 名前を変換できません。
+.
+Language=Chinese
+无法翻译名称。
+.
+Language=Taiwanese
+無法轉譯名稱。
 .
 
 MessageId=10063
@@ -37076,6 +48180,12 @@ Name component or name was too long.
 Language=Japanese
 名前のコンポーネントまたは名前が長すぎます。
 .
+Language=Chinese
+名称组件或名称太长。
+.
+Language=Taiwanese
+名稱元件或名稱太長。
+.
 
 MessageId=10064
 Severity=Success
@@ -37095,6 +48205,12 @@ A socket operation failed because the destination host was down.
 .
 Language=Japanese
 宛先ホストがダウンしていたため、ソケット操作に失敗しました。
+.
+Language=Chinese
+由于目标主机已关闭，套接字操作失败。
+.
+Language=Taiwanese
+因為目的地主機已關閉，通訊端操作失敗。
 .
 
 MessageId=10065
@@ -37116,6 +48232,12 @@ A socket operation was attempted to an unreachable host.
 Language=Japanese
 ソケット操作に失敗しました: 到達不能なホストに対してソケット操作を試行しました。
 .
+Language=Chinese
+套接字操作尝试连接到一个无法访问的主机。
+.
+Language=Taiwanese
+嘗試對無法連線的主機執行通訊端操作。
+.
 
 MessageId=10066
 Severity=Success
@@ -37135,6 +48257,12 @@ Cannot remove a directory that is not empty.
 .
 Language=Japanese
 空ではないディレクトリを削除できません。
+.
+Language=Chinese
+无法删除非空目录。
+.
+Language=Taiwanese
+無法移除非空的目錄。
 .
 
 MessageId=10067
@@ -37156,6 +48284,12 @@ A Windows Sockets implementation may have a limit on the number of applications 
 Language=Japanese
 LiberNT ソケットの実装では、同時に使用できるアプリケーションの数に制限がある場合があります。
 .
+Language=Chinese
+Windows 套接字实现可能对同时可以使用的应用程序数量有所限制。
+.
+Language=Taiwanese
+Windows Sockets 實作可能會限制可同時使用的應用程式數目。
+.
 
 MessageId=10068
 Severity=Success
@@ -37175,6 +48309,12 @@ Ran out of quota.
 .
 Language=Japanese
 クォータを使い果たしました。
+.
+Language=Chinese
+配额不足。
+.
+Language=Taiwanese
+配額用盡。
 .
 
 MessageId=10069
@@ -37196,6 +48336,12 @@ Ran out of disk quota.
 Language=Japanese
 ディスククォータを使い果たしました。
 .
+Language=Chinese
+磁盘配额不足。
+.
+Language=Taiwanese
+磁碟配額用盡。
+.
 
 MessageId=10070
 Severity=Success
@@ -37215,6 +48361,12 @@ File handle reference is no longer available.
 .
 Language=Japanese
 ファイル ハンドル参照が使用できなくなりました。
+.
+Language=Chinese
+文件句柄引用不再可用。
+.
+Language=Taiwanese
+檔案控制代碼參考不再可用。
 .
 
 MessageId=10071
@@ -37236,6 +48388,12 @@ Item is not available locally.
 Language=Japanese
 アイテムはローカルでは使用できません。
 .
+Language=Chinese
+项目在本地不可用。
+.
+Language=Taiwanese
+本機上沒有可用的項目。
+.
 
 MessageId=10091
 Severity=Success
@@ -37255,6 +48413,12 @@ WSAStartup cannot function at this time because the underlying system it uses to
 .
 Language=Japanese
 WSAStartup がネットワーク サービスを提供するために使用する基礎となるシステムが現在使用できないため、WSAStartup は現在機能できません。
+.
+Language=Chinese
+此时 WSAStartup 无法正常工作，因为它用来提供网络服务的基础系统目前不可用。
+.
+Language=Taiwanese
+WSAStartup 目前無法運作，因為用來提供網路服務的基礎系統目前無法使用。
 .
 
 MessageId=10092
@@ -37276,6 +48440,12 @@ The Windows Sockets version requested is not supported.
 Language=Japanese
 要求された LiberNT ソケットのバージョンはサポートされていません。
 .
+Language=Chinese
+不支持请求的 Windows 套接字版本。
+.
+Language=Taiwanese
+不支援要求的 Windows Sockets 版本。
+.
 
 MessageId=10093
 Severity=Success
@@ -37295,6 +48465,12 @@ Either the application has not called WSAStartup, or WSAStartup failed.
 .
 Language=Japanese
 アプリケーションがWSAStartupを呼び出していないか、WSAStartupが失敗しました。
+.
+Language=Chinese
+应用程序没有调用 WSAStartup，或者 WSAStartup 失败。
+.
+Language=Taiwanese
+應用程式尚未呼叫 WSAStartup，或 WSAStartup 失敗。
 .
 
 MessageId=10101
@@ -37316,6 +48492,12 @@ Returned by WSARecv or WSARecvFrom to indicate the remote party has initiated a 
 Language=Japanese
 WSARecvまたはWSARecvFromがリモート パーティがグレースフル シャットダウン シーケンスを開始したことを示すために返します。
 .
+Language=Chinese
+由 WSARecv 或 WSARecvFrom 返回，表示远程方已启动正常关闭序列。
+.
+Language=Taiwanese
+由 WSARecv 或 WSARecvFrom 傳回，指出遠端已經起始順利關閉順序。
+.
 
 MessageId=10102
 Severity=Success
@@ -37335,6 +48517,12 @@ No more results can be returned by WSALookupServiceNext.
 .
 Language=Japanese
 WSALookupServiceNext によって返される結果はありません。
+.
+Language=Chinese
+WSALookupServiceNext 无法返回更多结果。
+.
+Language=Taiwanese
+WSALookupServiceNext 無法傳回其他結果。
 .
 
 MessageId=10103
@@ -37356,6 +48544,12 @@ A call to WSALookupServiceEnd was made while this call was still processing. The
 Language=Japanese
 この呼び出しの処理中に WSALookupServiceEnd への呼び出しが行われました。この呼び出しはキャンセルされました。
 .
+Language=Chinese
+仍在处理此调用时，就调用了 WSALookupServiceEnd。该调用已被取消。
+.
+Language=Taiwanese
+仍在處理此呼叫時，就呼叫了 WSALookupServiceEnd。此呼叫已取消。
+.
 
 MessageId=10104
 Severity=Success
@@ -37375,6 +48569,12 @@ The procedure call table is invalid.
 .
 Language=Japanese
 プロシージャ呼び出しテーブルが無効です。
+.
+Language=Chinese
+过程调用表无效。
+.
+Language=Taiwanese
+程序呼叫表無效。
 .
 
 MessageId=10105
@@ -37396,6 +48596,12 @@ The requested service provider is invalid.
 Language=Japanese
 要求されたサービス プロバイダが無効です。
 .
+Language=Chinese
+请求的服务提供程序无效。
+.
+Language=Taiwanese
+要求的服務提供者無效。
+.
 
 MessageId=10106
 Severity=Success
@@ -37415,6 +48621,12 @@ The requested service provider could not be loaded or initialized.
 .
 Language=Japanese
 要求されたサービス プロバイダをロードまたは初期化できませんでした。
+.
+Language=Chinese
+无法加载或初始化请求的服务提供程序。
+.
+Language=Taiwanese
+無法載入或初始化要求的服務提供者。
 .
 
 MessageId=10107
@@ -37436,6 +48648,12 @@ A system call that should never fail has failed.
 Language=Japanese
 システムコールに失敗しました。
 .
+Language=Chinese
+不应该失败的系统调用失败。
+.
+Language=Taiwanese
+不應失敗的系統呼叫失敗。
+.
 
 MessageId=10108
 Severity=Success
@@ -37455,6 +48673,12 @@ No such service is known. The service cannot be found in the specified name spac
 .
 Language=Japanese
 そのようなサービスはありません。指定された名前空間にサービスが見つかりません。
+.
+Language=Chinese
+没有此已知服务。在指定的命名空间中找不到该服务。
+.
+Language=Taiwanese
+沒有此已知服務。在指定的命名空間中找不到此服務。
 .
 
 MessageId=10109
@@ -37476,6 +48700,12 @@ The specified class was not found.
 Language=Japanese
 指定されたクラスが見つかりません。
 .
+Language=Chinese
+找不到指定的类。
+.
+Language=Taiwanese
+找不到指定的類別。
+.
 
 MessageId=10110
 Severity=Success
@@ -37495,6 +48725,12 @@ No more results can be returned by WSALookupServiceNext.
 .
 Language=Japanese
 WSALookupServiceNext によって返される結果はありません。
+.
+Language=Chinese
+WSALookupServiceNext 无法再返回更多结果。
+.
+Language=Taiwanese
+WSALookupServiceNext 無法傳回更多結果。
 .
 
 MessageId=10111
@@ -37516,6 +48752,12 @@ A call to WSALookupServiceEnd was made while this call was still processing. The
 Language=Japanese
 この呼び出しの処理中に WSALookupServiceEnd への呼び出しが行われました。この呼び出しはキャンセルされました。
 .
+Language=Chinese
+仍在处理此调用时，就调用了 WSALookupServiceEnd。该调用已被取消。
+.
+Language=Taiwanese
+仍在處理此呼叫時，就呼叫了 WSALookupServiceEnd。此呼叫已取消。
+.
 
 MessageId=10112
 Severity=Success
@@ -37535,6 +48777,12 @@ A database query failed because it was actively refused.
 .
 Language=Japanese
 アクティブに拒否されたため、データベース照会に失敗しました。
+.
+Language=Chinese
+由于积极拒绝，数据库查询失败。
+.
+Language=Taiwanese
+資料庫查詢失敗，因為遭到主動拒絕。
 .
 
 MessageId=11001
@@ -37556,6 +48804,12 @@ No such host is known.
 Language=Japanese
 そのようなホストは存在しません。
 .
+Language=Chinese
+不知道这样的主机。
+.
+Language=Taiwanese
+找不到這樣的主機。
+.
 
 MessageId=11002
 Severity=Success
@@ -37575,6 +48829,12 @@ This is usually a temporary error during hostname resolution and means that the 
 .
 Language=Japanese
 これは通常、ホスト名解決中の一時的なエラーで、ローカルサーバーが権威サーバーからの応答を受信しなかったことを意味します。
+.
+Language=Chinese
+这通常是在主机名解析期间发生的暂时错误，意味着本地服务器没有从权威服务器上收到响应。
+.
+Language=Taiwanese
+這通常是在主機名稱解析期間發生的暫時錯誤，表示本機伺服器未收到授權伺服器的回應。
 .
 
 MessageId=11003
@@ -37596,6 +48856,12 @@ A non-recoverable error occurred during a database lookup.
 Language=Japanese
 データベースの検索中に回復不能なエラーが発生しました。
 .
+Language=Chinese
+在数据库查找期间发生了一个不可恢复的错误。
+.
+Language=Taiwanese
+在資料庫查閱期間發生無法復原的錯誤。
+.
 
 MessageId=11004
 Severity=Success
@@ -37615,6 +48881,12 @@ The requested name is valid, but no data of the requested type was found.
 .
 Language=Japanese
 要求された名前は有効ですが、要求された型のデータが見つかりませんでした。
+.
+Language=Chinese
+请求的名称有效，但是找不到请求类型的数据。
+.
+Language=Taiwanese
+要求的名稱有效，但找不到要求類型的資料。
 .
 
 MessageId=11005
@@ -37636,6 +48908,12 @@ At least one reserve has arrived.
 Language=Japanese
 少なくとも1つのリザーブが到着しました。
 .
+Language=Chinese
+至少已到达一个保留。
+.
+Language=Taiwanese
+至少已有一個保留到達。
+.
 
 MessageId=11006
 Severity=Success
@@ -37655,6 +48933,12 @@ At least one path has arrived.
 .
 Language=Japanese
 少なくとも1つのパスが到着しました。
+.
+Language=Chinese
+至少已到达一个路径。
+.
+Language=Taiwanese
+至少已有一個路徑到達。
 .
 
 MessageId=11007
@@ -37676,6 +48960,12 @@ There are no senders.
 Language=Japanese
 送信者がありません。
 .
+Language=Chinese
+没有发送方。
+.
+Language=Taiwanese
+沒有傳送者。
+.
 
 MessageId=11008
 Severity=Success
@@ -37695,6 +48985,12 @@ There are no receivers.
 .
 Language=Japanese
 受信者がありません。
+.
+Language=Chinese
+没有接收方。
+.
+Language=Taiwanese
+沒有接收者。
 .
 
 MessageId=11009
@@ -37716,6 +49012,12 @@ Reserve has been confirmed.
 Language=Japanese
 リザーブが確認されました。
 .
+Language=Chinese
+保留已确认。
+.
+Language=Taiwanese
+已確認保留。
+.
 
 MessageId=11010
 Severity=Success
@@ -37735,6 +49037,12 @@ Error due to lack of resources.
 .
 Language=Japanese
 リソース不足によるエラーです。
+.
+Language=Chinese
+由于缺少资源而出现错误。
+.
+Language=Taiwanese
+因資源不足而發生錯誤。
 .
 
 MessageId=11011
@@ -37756,6 +49064,12 @@ Rejected for administrative reasons - bad credentials.
 Language=Japanese
 管理上の理由で拒否されました - 不正な資格情報です。
 .
+Language=Chinese
+由于管理原因被拒绝 - 错误的凭据。
+.
+Language=Taiwanese
+因系統管理原因遭到拒絕 - 錯誤的認證。
+.
 
 MessageId=11012
 Severity=Success
@@ -37775,6 +49089,12 @@ Unknown or conflicting style.
 .
 Language=Japanese
 不明なスタイルまたは競合するスタイルです。
+.
+Language=Chinese
+未知或冲突的样式。
+.
+Language=Taiwanese
+未知或衝突的樣式。
 .
 
 MessageId=11013
@@ -37796,6 +49116,12 @@ Problem with some part of the filterspec or providerspecific buffer in general.
 Language=Japanese
 フィルタスペックまたはプロバイダ固有のバッファの一部に問題があります。
 .
+Language=Chinese
+filterspec 或 providerspecific 缓冲区的某部分存在一般性问题。
+.
+Language=Taiwanese
+filterspec 或 providerspecific 緩衝區的某些部分發生一般性問題。
+.
 
 MessageId=11014
 Severity=Success
@@ -37815,6 +49141,12 @@ Problem with some part of the flowspec.
 .
 Language=Japanese
 flowpecの一部に問題があります。
+.
+Language=Chinese
+flowspec 的某部分存在问题。
+.
+Language=Taiwanese
+flowspec 的某些部分發生問題。
 .
 
 MessageId=11015
@@ -37836,6 +49168,12 @@ General QOS error.
 Language=Japanese
 一般的なQOSエラーです。
 .
+Language=Chinese
+一般 QOS 错误。
+.
+Language=Taiwanese
+一般 QOS 錯誤。
+.
 
 MessageId=11016
 Severity=Success
@@ -37855,6 +49193,12 @@ An invalid or unrecognized service type was found in the flowspec.
 .
 Language=Japanese
 フロー仕様で無効または認識できないサービスタイプが見つかりました。
+.
+Language=Chinese
+在 flowspec 中发现无效或无法识别的服务类型。
+.
+Language=Taiwanese
+在 flowspec 中發現無效或無法識別的服務類型。
 .
 
 MessageId=11017
@@ -37876,6 +49220,12 @@ An invalid or inconsistent flowspec was found in the QOS structure.
 Language=Japanese
 QOS構造に無効な、または一貫性のないフロー仕様が見つかりました。
 .
+Language=Chinese
+在 QOS 结构中发现无效或不一致的 flowspec。
+.
+Language=Taiwanese
+在 QOS 結構中發現無效或不一致的 flowspec。
+.
 
 MessageId=11018
 Severity=Success
@@ -37895,6 +49245,12 @@ Invalid QOS provider-specific buffer.
 .
 Language=Japanese
 無効なQOSプロバイダ固有バッファです。
+.
+Language=Chinese
+无效的 QOS 提供程序特定缓冲区。
+.
+Language=Taiwanese
+無效的 QOS 提供者特定緩衝區。
 .
 
 MessageId=11019
@@ -37916,6 +49272,12 @@ An invalid QOS filter style was used.
 Language=Japanese
 無効なQOSフィルタ スタイルが使用されました。
 .
+Language=Chinese
+使用了无效的 QOS 筛选器样式。
+.
+Language=Taiwanese
+使用了無效的 QOS 篩選器樣式。
+.
 
 MessageId=11020
 Severity=Success
@@ -37935,6 +49297,12 @@ An invalid QOS filter type was used.
 .
 Language=Japanese
 無効なQOSフィルタ タイプが使用されました。
+.
+Language=Chinese
+使用了无效的 QOS 筛选器类型。
+.
+Language=Taiwanese
+使用了無效的 QOS 篩選器類型。
 .
 
 MessageId=11021
@@ -37956,6 +49324,12 @@ An incorrect number of QOS FILTERSPECs were specified in the FLOWDESCRIPTOR.
 Language=Japanese
 FLOWDESCRIPTORに不正な数のQOS FILTERSPECが指定されました。
 .
+Language=Chinese
+在 FLOWDESCRIPTOR 中指定的 QOS FILTERSPEC 数量不正确。
+.
+Language=Taiwanese
+在 FLOWDESCRIPTOR 中指定的 QOS FILTERSPEC 數目不正確。
+.
 
 MessageId=11022
 Severity=Success
@@ -37975,6 +49349,12 @@ An object with an invalid ObjectLength field was specified in the QOS provider-s
 .
 Language=Japanese
 無効なObjectLengthフィールドを持つオブジェクトがQOSプロバイダ固有バッファに指定されました。
+.
+Language=Chinese
+在 QOS 提供程序特定缓冲区中指定了带有无效 ObjectLength 字段的对象。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中指定了含有無效 ObjectLength 欄位的物件。
 .
 
 MessageId=11023
@@ -37996,6 +49376,12 @@ An incorrect number of flow descriptors was specified in the QOS structure.
 Language=Japanese
 QOS構造体に不正な数のフロー記述子が指定されました。
 .
+Language=Chinese
+在 QOS 结构中指定的流描述符数量不正确。
+.
+Language=Taiwanese
+在 QOS 結構中指定的流程描述元數目不正確。
+.
 
 MessageId=11024
 Severity=Success
@@ -38015,6 +49401,12 @@ An unrecognized object was found in the QOS provider-specific buffer.
 .
 Language=Japanese
 QOSプロバイダ固有バッファで認識できないオブジェクトが見つかりました。
+.
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无法识别的对象。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無法識別的物件。
 .
 
 MessageId=11025
@@ -38036,6 +49428,12 @@ An invalid policy object was found in the QOS provider-specific buffer.
 Language=Japanese
 QOSプロバイダ固有のバッファで無効なポリシーオブジェクトが見つかりました。
 .
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无效的策略对象。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無效的原則物件。
+.
 
 MessageId=11026
 Severity=Success
@@ -38055,6 +49453,12 @@ An invalid QOS flow descriptor was found in the flow descriptor list.
 .
 Language=Japanese
 フロー記述子リストで無効なQOSフロー記述子が見つかりました。
+.
+Language=Chinese
+在流描述符列表中发现无效的 QOS 流描述符。
+.
+Language=Taiwanese
+在流程描述元清單中發現無效的 QOS 流程描述元。
 .
 
 MessageId=11027
@@ -38076,6 +49480,12 @@ An invalid or inconsistent flowspec was found in the QOS provider-specific buffe
 Language=Japanese
 QOSプロバイダ固有のバッファに無効な、または一貫性のないフロー仕様が見つかりました。
 .
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无效或不一致的 flowspec。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無效或不一致的 flowspec。
+.
 
 MessageId=11028
 Severity=Success
@@ -38095,6 +49505,12 @@ An invalid FILTERSPEC was found in the QOS provider-specific buffer.
 .
 Language=Japanese
 QOSプロバイダ固有のバッファで無効なFILTERSPECが見つかりました。
+.
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无效的 FILTERSPEC。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無效的 FILTERSPEC。
 .
 
 MessageId=11029
@@ -38116,6 +49532,12 @@ An invalid shape discard mode object was found in the QOS provider-specific buff
 Language=Japanese
 無効な形状破棄モードオブジェクトがQOSプロバイダ固有のバッファで見つかりました。
 .
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无效的整形丢弃模式对象。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無效的整形捨棄模式物件。
+.
 
 MessageId=11030
 Severity=Success
@@ -38135,6 +49557,12 @@ An invalid shaping rate object was found in the QOS provider-specific buffer.
 .
 Language=Japanese
 無効なシェーピングレートオブジェクトがQOSプロバイダ固有のバッファで見つかりました。
+.
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现无效的整形速率对象。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現無效的整形速率物件。
 .
 
 MessageId=11031
@@ -38156,6 +49584,12 @@ A reserved policy element was found in the QOS provider-specific buffer.
 Language=Japanese
 QOSプロバイダ固有のバッファで予約されたポリシー要素が見つかりました。
 .
+Language=Chinese
+在 QOS 提供程序特定缓冲区中发现保留的策略元素。
+.
+Language=Taiwanese
+在 QOS 提供者特定緩衝區中發現保留的原則項目。
+.
 
 MessageId=13000
 Severity=Success
@@ -38175,6 +49609,12 @@ The specified quick mode policy already exists.
 .
 Language=Japanese
 指定されたクイック モード ポリシーは既に存在します。
+.
+Language=Chinese
+指定的快速模式策略已存在。
+.
+Language=Taiwanese
+指定的快速模式原則已經存在。
 .
 
 MessageId=13001
@@ -38196,6 +49636,12 @@ The specified quick mode policy was not found.
 Language=Japanese
 指定されたクイック モード ポリシーが見つかりません。
 .
+Language=Chinese
+找不到指定的快速模式策略。
+.
+Language=Taiwanese
+找不到指定的快速模式原則。
+.
 
 MessageId=13002
 Severity=Success
@@ -38215,6 +49661,12 @@ The specified quick mode policy is being used.
 .
 Language=Japanese
 指定されたクイック モード ポリシーが使用されています。
+.
+Language=Chinese
+指定的快速模式策略正在使用中。
+.
+Language=Taiwanese
+指定的快速模式原則正在使用中。
 .
 
 MessageId=13003
@@ -38236,6 +49688,12 @@ The specified main mode policy already exists.
 Language=Japanese
 指定されたメイン モード ポリシーは既に存在します。
 .
+Language=Chinese
+指定的主模式策略已存在。
+.
+Language=Taiwanese
+指定的主模式原則已經存在。
+.
 
 MessageId=13004
 Severity=Success
@@ -38255,6 +49713,12 @@ The specified main mode policy was not found.
 .
 Language=Japanese
 指定されたメイン モード ポリシーが見つかりません。
+.
+Language=Chinese
+找不到指定的主模式策略。
+.
+Language=Taiwanese
+找不到指定的主模式原則。
 .
 
 MessageId=13005
@@ -38276,6 +49740,12 @@ The specified main mode policy is being used.
 Language=Japanese
 指定されたメインモード ポリシーが使用されています。
 .
+Language=Chinese
+指定的主模式策略正在使用中。
+.
+Language=Taiwanese
+指定的主模式原則正在使用中。
+.
 
 MessageId=13006
 Severity=Success
@@ -38295,6 +49765,12 @@ The specified main mode filter already exists.
 .
 Language=Japanese
 指定されたメインモード フィルタは既に存在します。
+.
+Language=Chinese
+指定的主模式筛选器已存在。
+.
+Language=Taiwanese
+指定的主模式篩選器已經存在。
 .
 
 MessageId=13007
@@ -38316,6 +49792,12 @@ The specified main mode filter was not found.
 Language=Japanese
 指定されたメイン モード フィルタが見つかりません。
 .
+Language=Chinese
+找不到指定的主模式筛选器。
+.
+Language=Taiwanese
+找不到指定的主模式篩選器。
+.
 
 MessageId=13008
 Severity=Success
@@ -38335,6 +49817,12 @@ The specified transport mode filter already exists.
 .
 Language=Japanese
 指定されたトランスポートモード フィルタは既に存在します。
+.
+Language=Chinese
+指定的传输模式筛选器已存在。
+.
+Language=Taiwanese
+指定的傳輸模式篩選器已經存在。
 .
 
 MessageId=13009
@@ -38356,6 +49844,12 @@ The specified transport mode filter does not exist.
 Language=Japanese
 指定されたトランスポートモード フィルタは存在しません。
 .
+Language=Chinese
+指定的传输模式筛选器不存在。
+.
+Language=Taiwanese
+指定的傳輸模式篩選器不存在。
+.
 
 MessageId=13010
 Severity=Success
@@ -38375,6 +49869,12 @@ The specified main mode authentication list exists.
 .
 Language=Japanese
 指定されたメインモード認証リストが存在します。
+.
+Language=Chinese
+指定的主模式身份验证列表存在。
+.
+Language=Taiwanese
+指定的主模式驗證清單存在。
 .
 
 MessageId=13011
@@ -38396,6 +49896,12 @@ The specified main mode authentication list was not found.
 Language=Japanese
 指定されたメインモード認証リストが見つかりません。
 .
+Language=Chinese
+找不到指定的主模式身份验证列表。
+.
+Language=Taiwanese
+找不到指定的主模式驗證清單。
+.
 
 MessageId=13012
 Severity=Success
@@ -38415,6 +49921,12 @@ The specified quick mode policy is being used.
 .
 Language=Japanese
 指定されたメインモード認証リストが使用されています。
+.
+Language=Chinese
+指定的快速模式策略正在使用中。
+.
+Language=Taiwanese
+指定的快速模式原則正在使用中。
 .
 
 MessageId=13013
@@ -38436,6 +49948,12 @@ The specified main mode policy was not found.
 Language=Japanese
 指定されたデフォルトのメインモード ポリシーが見つかりません。
 .
+Language=Chinese
+找不到指定的主模式策略。
+.
+Language=Taiwanese
+找不到指定的主模式原則。
+.
 
 MessageId=13014
 Severity=Success
@@ -38455,6 +49973,12 @@ The specified quick mode policy was not found.
 .
 Language=Japanese
 指定されたデフォルトのメインモード認証リストが見つかりません。
+.
+Language=Chinese
+找不到指定的快速模式策略。
+.
+Language=Taiwanese
+找不到指定的快速模式原則。
 .
 
 MessageId=13015
@@ -38476,6 +50000,12 @@ The manifest file contains one or more syntax errors.
 Language=Japanese
 指定されたデフォルトのクイック モード ポリシーが見つかりません。
 .
+Language=Chinese
+清单文件包含一个或多个语法错误。
+.
+Language=Taiwanese
+資訊清單檔案包含一或多個語法錯誤。
+.
 
 MessageId=13016
 Severity=Success
@@ -38495,6 +50025,12 @@ The application attempted to activate a disabled activation context.
 .
 Language=Japanese
 指定されたトンネル モード フィルタが存在します。
+.
+Language=Chinese
+应用程序尝试激活已禁用的激活上下文。
+.
+Language=Taiwanese
+應用程式嘗試啟用已停用的啟用內容。
 .
 
 MessageId=13017
@@ -38516,6 +50052,12 @@ The requested lookup key was not found in any active activation context.
 Language=Japanese
 指定されたトンネルモード フィルタが見つかりません。
 .
+Language=Chinese
+在任何活动的激活上下文中都找不到请求的查找键。
+.
+Language=Taiwanese
+在任何使用中的啟用內容中都找不到要求的查閱索引鍵。
+.
 
 MessageId=13018
 Severity=Success
@@ -38535,6 +50077,12 @@ The Main Mode filter is pending deletion.
 .
 Language=Japanese
 メインモード フィルタは削除待ちです。
+.
+Language=Chinese
+主模式筛选器正在等待删除。
+.
+Language=Taiwanese
+主模式篩選器正在等待刪除。
 .
 
 MessageId=13019
@@ -38556,6 +50104,12 @@ The transport filter is pending deletion.
 Language=Japanese
 トランスポートフィルタは削除待ちです。
 .
+Language=Chinese
+传输筛选器正在等待删除。
+.
+Language=Taiwanese
+傳輸篩選器正在等待刪除。
+.
 
 MessageId=13020
 Severity=Success
@@ -38575,6 +50129,12 @@ The tunnel filter is pending deletion.
 .
 Language=Japanese
 トンネルフィルタが削除待ちです。
+.
+Language=Chinese
+隧道筛选器正在等待删除。
+.
+Language=Taiwanese
+通道篩選器正在等待刪除。
 .
 
 MessageId=13021
@@ -38596,6 +50156,12 @@ The Main Mode policy is pending deletion.
 Language=Japanese
 メインモード ポリシーが削除待ちです。
 .
+Language=Chinese
+主模式策略正在等待删除。
+.
+Language=Taiwanese
+主模式原則正在等候刪除。
+.
 
 MessageId=13022
 Severity=Success
@@ -38615,6 +50181,12 @@ The Main Mode authentication bundle is pending deletion.
 .
 Language=Japanese
 メインモード認証バンドルが削除待ちです。
+.
+Language=Chinese
+主模式身份验证捆绑包正在等待删除。
+.
+Language=Taiwanese
+主模式驗證組合正在等候刪除。
 .
 
 MessageId=13023
@@ -38636,6 +50208,12 @@ The Quick Mode policy is pending deletion.
 Language=Japanese
 クイック モード ポリシーが削除待ちです。
 .
+Language=Chinese
+快速模式策略正在等待删除。
+.
+Language=Taiwanese
+快速模式原則正在等候刪除。
+.
 
 MessageId=13024
 Severity=Success
@@ -38655,6 +50233,12 @@ The Main Mode policy was successfully added, but some of the requested offers ar
 .
 Language=Japanese
 メイン モード ポリシーが正常に追加されましたが、要求されたオファーの一部がサポートされていません。
+.
+Language=Chinese
+已成功添加主模式策略，但不支持某些请求的提议。
+.
+Language=Taiwanese
+已成功新增主模式原則，但不支援部分要求的建議。
 .
 
 MessageId=13025
@@ -38676,6 +50260,12 @@ The Quick Mode policy was successfully added, but some of the requested offers a
 Language=Japanese
 クイック モード ポリシーが正常に追加されましたが、要求されたオファーの一部がサポートされていません。
 .
+Language=Chinese
+已成功添加快速模式策略，但不支持某些请求的提议。
+.
+Language=Taiwanese
+已成功新增快速模式原則，但不支援部分要求的建議。
+.
 
 MessageId=13801
 Severity=Success
@@ -38695,6 +50285,12 @@ IKE authentication credentials are unacceptable.
 .
 Language=Japanese
 IKE認証資格情報が受け入れられません。
+.
+Language=Chinese
+不接受 IKE 身份验证凭据。
+.
+Language=Taiwanese
+不接受 IKE 驗證認證。
 .
 
 MessageId=13802
@@ -38716,6 +50312,12 @@ IKE security attributes are unacceptable.
 Language=Japanese
 IKEセキュリティ属性が受け入れられません。
 .
+Language=Chinese
+不接受 IKE 安全属性。
+.
+Language=Taiwanese
+不接受 IKE 安全性屬性。
+.
 
 MessageId=13803
 Severity=Success
@@ -38735,6 +50337,12 @@ IKE Negotiation in progress.
 .
 Language=Japanese
 IKE ネゴシエーションが進行中です。
+.
+Language=Chinese
+正在进行 IKE 协商。
+.
+Language=Taiwanese
+正在進行 IKE 交涉。
 .
 
 MessageId=13804
@@ -38756,6 +50364,12 @@ General processing error.
 Language=Japanese
 一般処理エラーです。
 .
+Language=Chinese
+常规处理错误。
+.
+Language=Taiwanese
+一般處理錯誤。
+.
 
 MessageId=13805
 Severity=Success
@@ -38775,6 +50389,12 @@ Negotiation timed out.
 .
 Language=Japanese
 ネゴシエーションがタイムアウトしました
+.
+Language=Chinese
+协商超时。
+.
+Language=Taiwanese
+交涉逾時。
 .
 
 MessageId=13806
@@ -38796,6 +50416,12 @@ IKE failed to find valid machine certificate.
 Language=Japanese
 IKEが有効なマシン証明書を見つけられませんでした。
 .
+Language=Chinese
+IKE 未能找到有效的计算机证书。
+.
+Language=Taiwanese
+IKE 找不到有效的電腦憑證。
+.
 
 MessageId=13807
 Severity=Success
@@ -38815,6 +50441,12 @@ IKE SA deleted by peer before establishment completed.
 .
 Language=Japanese
 確立完了前にピアによってIKE SAが削除されました。
+.
+Language=Chinese
+在建立完成前，对等方删除了 IKE SA。
+.
+Language=Taiwanese
+在建立完成之前，對等端已刪除 IKE SA。
 .
 
 MessageId=13808
@@ -38836,6 +50468,12 @@ IKE SA deleted before establishment completed.
 Language=Japanese
 確立完了前にIKE SAが削除されました。
 .
+Language=Chinese
+在建立完成前删除了 IKE SA。
+.
+Language=Taiwanese
+在建立完成之前已刪除 IKE SA。
+.
 
 MessageId=13809
 Severity=Success
@@ -38855,6 +50493,12 @@ Negotiation request sat in Queue too long.
 .
 Language=Japanese
 ネゴシエーション要求がキューに長すぎます。
+.
+Language=Chinese
+协商请求在队列中等待时间过长。
+.
+Language=Taiwanese
+交涉要求在佇列中等待太久。
 .
 
 MessageId=13810
@@ -38876,6 +50520,12 @@ Negotiation request sat in Queue too long.
 Language=Japanese
 ネゴシエーションリクエストがキューに長すぎます。
 .
+Language=Chinese
+协商请求在队列中等待时间过长。
+.
+Language=Taiwanese
+交涉要求在佇列中等待太久。
+.
 
 MessageId=13811
 Severity=Success
@@ -38895,6 +50545,12 @@ Negotiation request sat in Queue too long.
 .
 Language=Japanese
 キューに入れられた交渉要求が長すぎます。
+.
+Language=Chinese
+协商请求在队列中等待时间过长。
+.
+Language=Taiwanese
+交涉要求在佇列中等待太久。
 .
 
 MessageId=13812
@@ -38916,6 +50572,12 @@ Negotiation request sat in Queue too long.
 Language=Japanese
 キューに入れられた交渉要求が長すぎます。
 .
+Language=Chinese
+协商请求在队列中等待时间过长。
+.
+Language=Taiwanese
+交涉要求在佇列中等待太久。
+.
 
 MessageId=13813
 Severity=Success
@@ -38935,6 +50597,12 @@ No response from peer.
 .
 Language=Japanese
 相手からの応答がありません。
+.
+Language=Chinese
+对等方无响应。
+.
+Language=Taiwanese
+對等端沒有回應。
 .
 
 MessageId=13814
@@ -38956,6 +50624,12 @@ Negotiation took too long.
 Language=Japanese
 ネゴシエーションに時間がかかりすぎました。
 .
+Language=Chinese
+协商耗时过长。
+.
+Language=Taiwanese
+交涉時間過長。
+.
 
 MessageId=13815
 Severity=Success
@@ -38975,6 +50649,12 @@ Negotiation took too long.
 .
 Language=Japanese
 ネゴシエーションに時間がかかりすぎました。
+.
+Language=Chinese
+协商耗时过长。
+.
+Language=Taiwanese
+交涉時間過長。
 .
 
 MessageId=13816
@@ -38996,6 +50676,12 @@ Unknown error occurred.
 Language=Japanese
 不明なエラーが発生しました。
 .
+Language=Chinese
+发生未知错误。
+.
+Language=Taiwanese
+發生未知的錯誤。
+.
 
 MessageId=13817
 Severity=Success
@@ -39015,6 +50701,12 @@ Certificate Revocation Check failed.
 .
 Language=Japanese
 証明書の失効チェックに失敗しました。
+.
+Language=Chinese
+证书吊销检查失败。
+.
+Language=Taiwanese
+憑證撤銷檢查失敗。
 .
 
 MessageId=13818
@@ -39036,6 +50728,12 @@ Invalid certificate key usage.
 Language=Japanese
 無効な証明書キーの使用です。
 .
+Language=Chinese
+无效的证书密钥用法。
+.
+Language=Taiwanese
+無效的憑證金鑰使用方式。
+.
 
 MessageId=13819
 Severity=Success
@@ -39055,6 +50753,12 @@ Invalid certificate type.
 .
 Language=Japanese
 証明書のタイプが無効です。
+.
+Language=Chinese
+无效的证书类型。
+.
+Language=Taiwanese
+無效的憑證類型。
 .
 
 MessageId=13820
@@ -39076,6 +50780,12 @@ No private key associated with machine certificate.
 Language=Japanese
 使用されているマシン証明書に秘密鍵がないため、IKEネゴシエーションに失敗しました。IPsec証明書には秘密鍵が必要です。プライベートキーを持つ証明書への置き換えについては、ネットワークセキュリティ管理者にお問い合わせください。
 .
+Language=Chinese
+没有与计算机证书关联的私钥。
+.
+Language=Taiwanese
+沒有與電腦憑證相關聯的私密金鑰。
+.
 
 MessageId=13822
 Severity=Success
@@ -39095,6 +50805,12 @@ Failure in Diffie-Hellman computation.
 .
 Language=Japanese
 Diffie-Hellmanの計算に失敗しました。
+.
+Language=Chinese
+Diffie-Hellman 计算失败。
+.
+Language=Taiwanese
+Diffie-Hellman 計算失敗。
 .
 
 MessageId=13824
@@ -39116,6 +50832,12 @@ Invalid header.
 Language=Japanese
 無効なヘッダーです。
 .
+Language=Chinese
+无效标头。
+.
+Language=Taiwanese
+無效的標頭。
+.
 
 MessageId=13825
 Severity=Success
@@ -39135,6 +50857,12 @@ No policy configured.
 .
 Language=Japanese
 ポリシーが設定されていません。
+.
+Language=Chinese
+未配置策略。
+.
+Language=Taiwanese
+未設定原則。
 .
 
 MessageId=13826
@@ -39156,6 +50884,12 @@ Failed to verify signature.
 Language=Japanese
 署名の検証に失敗しました。
 .
+Language=Chinese
+验证签名失败。
+.
+Language=Taiwanese
+無法驗證簽章。
+.
 
 MessageId=13827
 Severity=Success
@@ -39175,6 +50909,12 @@ Failed to authenticate using Kerberos.
 .
 Language=Japanese
 Kerberosを使用した認証に失敗しました。
+.
+Language=Chinese
+使用 Kerberos 进行身份验证失败。
+.
+Language=Taiwanese
+無法使用 Kerberos 進行驗證。
 .
 
 MessageId=13828
@@ -39196,6 +50936,12 @@ Peer's certificate did not have a public key.
 Language=Japanese
 Peerの証明書に公開鍵がありませんでした。
 .
+Language=Chinese
+对等方的证书没有公钥。
+.
+Language=Taiwanese
+對等方的憑證沒有公開金鑰。
+.
 
 MessageId=13829
 Severity=Success
@@ -39215,6 +50961,12 @@ Error processing error payload.
 .
 Language=Japanese
 エラーペイロードの処理エラーです。
+.
+Language=Chinese
+处理错误负载时出错。
+.
+Language=Taiwanese
+處理錯誤承載時發生錯誤。
 .
 
 MessageId=13830
@@ -39236,6 +50988,12 @@ Error processing SA payload.
 Language=Japanese
 SAペイロードの処理エラーです。
 .
+Language=Chinese
+处理 SA 负载时出错。
+.
+Language=Taiwanese
+處理 SA 承載時發生錯誤。
+.
 
 MessageId=13831
 Severity=Success
@@ -39255,6 +51013,12 @@ Error processing Proposal payload.
 .
 Language=Japanese
 Proposalペイロードの処理エラーです。
+.
+Language=Chinese
+处理提议负载时出错。
+.
+Language=Taiwanese
+處理提議承載時發生錯誤。
 .
 
 MessageId=13832
@@ -39276,6 +51040,12 @@ Error processing Transform payload.
 Language=Japanese
 Transformペイロードの処理エラーです。
 .
+Language=Chinese
+处理转换负载时出错。
+.
+Language=Taiwanese
+處理轉換承載時發生錯誤。
+.
 
 MessageId=13833
 Severity=Success
@@ -39295,6 +51065,12 @@ Error processing KE payload.
 .
 Language=Japanese
 KE ペイロードの処理エラーです。
+.
+Language=Chinese
+处理 KE 负载时出错。
+.
+Language=Taiwanese
+處理 KE 承載時發生錯誤。
 .
 
 MessageId=13834
@@ -39316,6 +51092,12 @@ Error processing ID payload.
 Language=Japanese
 IDペイロードの処理エラーです。
 .
+Language=Chinese
+处理 ID 负载时出错。
+.
+Language=Taiwanese
+處理 ID 承載時發生錯誤。
+.
 
 MessageId=13835
 Severity=Success
@@ -39335,6 +51117,12 @@ Error processing Cert payload.
 .
 Language=Japanese
 Cert ペイロードの処理エラーです。
+.
+Language=Chinese
+处理 Cert 负载时出错。
+.
+Language=Taiwanese
+處理 Cert 承載時發生錯誤。
 .
 
 MessageId=13836
@@ -39356,6 +51144,12 @@ Error processing Certificate Request payload.
 Language=Japanese
 証明書要求ペイロードの処理エラーです。
 .
+Language=Chinese
+处理证书请求负载时出错。
+.
+Language=Taiwanese
+處理憑證要求承載時發生錯誤。
+.
 
 MessageId=13837
 Severity=Success
@@ -39375,6 +51169,12 @@ Error processing Hash payload.
 .
 Language=Japanese
 ハッシュペイロードの処理エラーです。
+.
+Language=Chinese
+处理哈希负载时出错。
+.
+Language=Taiwanese
+處理雜湊承載時發生錯誤。
 .
 
 MessageId=13838
@@ -39396,6 +51196,12 @@ Error processing Signature payload.
 Language=Japanese
 署名ペイロードの処理エラーです。
 .
+Language=Chinese
+处理签名负载时出错。
+.
+Language=Taiwanese
+處理簽章承載時發生錯誤。
+.
 
 MessageId=13839
 Severity=Success
@@ -39415,6 +51221,12 @@ Error processing Nonce payload.
 .
 Language=Japanese
 Nonceペイロードの処理エラーです。
+.
+Language=Chinese
+处理 Nonce 负载时出错。
+.
+Language=Taiwanese
+處理 Nonce 承載時發生錯誤。
 .
 
 MessageId=13840
@@ -39436,6 +51248,12 @@ Error processing Notify payload.
 Language=Japanese
 通知ペイロードの処理エラーです。
 .
+Language=Chinese
+处理通知负载时出错。
+.
+Language=Taiwanese
+處理通知承載時發生錯誤。
+.
 
 MessageId=13841
 Severity=Success
@@ -39455,6 +51273,12 @@ Error processing Delete Payload.
 .
 Language=Japanese
 削除ペイロードの処理エラーです。
+.
+Language=Chinese
+处理删除负载时出错。
+.
+Language=Taiwanese
+處理刪除承載時發生錯誤。
 .
 
 MessageId=13842
@@ -39476,6 +51300,12 @@ Error processing VendorId payload.
 Language=Japanese
 VendorId ペイロードの処理エラーです。
 .
+Language=Chinese
+处理 VendorId 负载时出错。
+.
+Language=Taiwanese
+處理 VendorId 承載時發生錯誤。
+.
 
 MessageId=13843
 Severity=Success
@@ -39495,6 +51325,12 @@ Invalid payload received.
 .
 Language=Japanese
 無効なペイロードを受信しました。
+.
+Language=Chinese
+收到无效负载。
+.
+Language=Taiwanese
+收到無效的承載。
 .
 
 MessageId=13844
@@ -39516,6 +51352,12 @@ Soft SA loaded.
 Language=Japanese
 ソフトSAをロードしました。
 .
+Language=Chinese
+已加载软 SA。
+.
+Language=Taiwanese
+已載入軟式 SA。
+.
 
 MessageId=13845
 Severity=Success
@@ -39535,6 +51377,12 @@ Soft SA torn down.
 .
 Language=Japanese
 ソフト SA を破棄しました。
+.
+Language=Chinese
+软 SA 已拆毁。
+.
+Language=Taiwanese
+軟式 SA 已卸除。
 .
 
 MessageId=13846
@@ -39556,6 +51404,12 @@ Invalid cookie received.
 Language=Japanese
 無効なクッキーを受信しました。
 .
+Language=Chinese
+收到无效 Cookie。
+.
+Language=Taiwanese
+收到無效的 Cookie。
+.
 
 MessageId=13847
 Severity=Success
@@ -39575,6 +51429,12 @@ Peer failed to send valid machine certificate.
 .
 Language=Japanese
 ピアが有効なマシン証明書を送信できませんでした。
+.
+Language=Chinese
+对等方未能发送有效的计算机证书。
+.
+Language=Taiwanese
+對等方無法傳送有效的電腦憑證。
 .
 
 MessageId=13848
@@ -39596,6 +51456,12 @@ Certification Revocation check of peer's certificate failed.
 Language=Japanese
 ピア証明書の証明書失効チェックに失敗しました。
 .
+Language=Chinese
+对等方证书的证书吊销检查失败。
+.
+Language=Taiwanese
+對等方憑證的憑證撤銷檢查失敗。
+.
 
 MessageId=13849
 Severity=Success
@@ -39615,6 +51481,12 @@ New policy invalidated SAs formed with old policy.
 .
 Language=Japanese
 新しいポリシーは古いポリシーで形成されたSAを無効にしました。
+.
+Language=Chinese
+新策略使按旧策略形成的 SA 无效。
+.
+Language=Taiwanese
+新原則使以舊原則建立的 SA 無效。
 .
 
 MessageId=13850
@@ -39636,6 +51508,12 @@ There is no available Main Mode IKE policy.
 Language=Japanese
 利用可能なメインモードIKEポリシーがありません。
 .
+Language=Chinese
+没有可用的主模式 IKE 策略。
+.
+Language=Taiwanese
+沒有可用的主模式 IKE 原則。
+.
 
 MessageId=13851
 Severity=Success
@@ -39655,6 +51533,12 @@ Failed to enabled TCB privilege.
 .
 Language=Japanese
 TCB特権の有効化に失敗しました。
+.
+Language=Chinese
+未能启用 TCB 特权。
+.
+Language=Taiwanese
+無法啟用 TCB 權限。
 .
 
 MessageId=13852
@@ -39676,6 +51560,12 @@ Failed to load SECURITY.DLL.
 Language=Japanese
 SECURITY.DLLのロードに失敗しました。
 .
+Language=Chinese
+未能加载 SECURITY.DLL。
+.
+Language=Taiwanese
+無法載入 SECURITY.DLL。
+.
 
 MessageId=13853
 Severity=Success
@@ -39695,6 +51585,12 @@ Failed to obtain security function table dispatch address from SSPI.
 .
 Language=Japanese
 SSPI からセキュリティ関数テーブルのディスパッチアドレスを取得できませんでした。
+.
+Language=Chinese
+未能从 SSPI 获取安全函数表分派地址。
+.
+Language=Taiwanese
+無法從 SSPI 取得安全性函式資料表分派位址。
 .
 
 MessageId=13854
@@ -39716,6 +51612,12 @@ Failed to query Kerberos package to obtain max token size.
 Language=Japanese
 トークンの最大サイズを取得するための Kerberos パッケージへのクエリに失敗しました。
 .
+Language=Chinese
+未能查询 Kerberos 程序包以获取最大令牌大小。
+.
+Language=Taiwanese
+無法查詢 Kerberos 封裝以取得最大權杖大小。
+.
 
 MessageId=13855
 Severity=Success
@@ -39735,6 +51637,12 @@ Failed to obtain Kerberos server credentials for ISAKMP/ERROR_IPSEC_IKE service.
 .
 Language=Japanese
 ISAKMP/ERROR_IPSEC_IKEサービスのKerberosサーバー認証情報の取得に失敗しました。Kerberos認証は機能しません。最も考えられる原因は、ドメインメンバーシップがないことです。コンピュータがワークグループのメンバーであれば、これは正常です。
+.
+Language=Chinese
+未能获取 ISAKMP/ERROR_IPSEC_IKE 服务的 Kerberos 服务器凭据。Kerberos 身份验证将无法正常工作。最可能的原因是缺少域成员身份。如果您的计算机是工作组的成员，这是正常现象。
+.
+Language=Taiwanese
+無法取得 ISAKMP/ERROR_IPSEC_IKE 服務的 Kerberos 伺服器認證。Kerberos 驗證將無法運作。最可能的原因是缺乏網域成員資格。如果您的電腦是工作群組的成員，這是正常現象。
 .
 
 MessageId=13856
@@ -39756,6 +51664,12 @@ Failed to determine SSPI principal name for ISAKMP/ERROR_IPSEC_IKE service (Quer
 Language=Japanese
 ISAKMP/ERROR_IPSEC_IKEサービス (QueryCredentialsAttributes) のSSPIプリンシパル名の決定に失敗しました。
 .
+Language=Chinese
+未能确定 ISAKMP/ERROR_IPSEC_IKE 服务的 SSPI 主体名称（QueryCredentialsAttributes）。
+.
+Language=Taiwanese
+無法判斷 ISAKMP/ERROR_IPSEC_IKE 服務的 SSPI 主體名稱（QueryCredentialsAttributes）。
+.
 
 MessageId=13857
 Severity=Success
@@ -39775,6 +51689,12 @@ Failed to obtain new SPI for the inbound SA from IPSec driver. The most common c
 .
 Language=Japanese
 IPsec ドライバから受信 SA の新しい SPI を取得できませんでした。この最も一般的な原因は、ドライバが正しいフィルタを持っていないことです。フィルタを確認するためにポリシーをチェックしてください。
+.
+Language=Chinese
+未能从 IPSec 驱动程序获取入站 SA 的新 SPI。最常见的原因是驱动程序没有正确的筛选器。请检查您的策略以验证筛选器。
+.
+Language=Taiwanese
+無法從 IPSec 驅動程式取得連入 SA 的新 SPI。最常見的原因是驅動程式沒有正確的篩選器。請檢查您的原則以驗證篩選器。
 .
 
 MessageId=13858
@@ -39796,6 +51716,12 @@ Given filter is invalid.
 Language=Japanese
 指定されたフィルタは無効です。
 .
+Language=Chinese
+指定的筛选器无效。
+.
+Language=Taiwanese
+指定的篩選器無效。
+.
 
 MessageId=13859
 Severity=Success
@@ -39815,6 +51741,12 @@ Memory allocation failed.
 .
 Language=Japanese
 メモリの割り当てに失敗しました。
+.
+Language=Chinese
+内存分配失败。
+.
+Language=Taiwanese
+記憶體配置失敗。
 .
 
 MessageId=13860
@@ -39836,6 +51768,12 @@ Failed to add Security Association to IPSec Driver. The most common cause for th
 Language=Japanese
 IPsec Driver へのセキュリティアソシエーションの追加に失敗しました。この問題の最も一般的な原因は、IKEネゴシエーションの完了に時間がかかりすぎた場合です。問題が解決しない場合は、障害が発生しているマシンの負荷を下げてください。
 .
+Language=Chinese
+未能将安全关联添加到 IPSec 驱动程序。最常见的原因是 IKE 协商完成时间过长。如果问题仍然存在，请减少出错计算机上的负载。
+.
+Language=Taiwanese
+無法將安全性關聯新增至 IPSec 驅動程式。最常見的原因是 IKE 交涉花費太長時間才完成。如果問題持續發生，請降低發生錯誤電腦的負載。
+.
 
 MessageId=13861
 Severity=Success
@@ -39855,6 +51793,12 @@ Invalid policy.
 .
 Language=Japanese
 無効なポリシーです。
+.
+Language=Chinese
+无效策略。
+.
+Language=Taiwanese
+無效的原則。
 .
 
 MessageId=13862
@@ -39876,6 +51820,12 @@ Invalid DOI.
 Language=Japanese
 無効なDOIです。
 .
+Language=Chinese
+无效 DOI。
+.
+Language=Taiwanese
+無效的 DOI。
+.
 
 MessageId=13863
 Severity=Success
@@ -39895,6 +51845,12 @@ Invalid situation.
 .
 Language=Japanese
 無効な状況です。
+.
+Language=Chinese
+无效情况。
+.
+Language=Taiwanese
+無效的情況。
 .
 
 MessageId=13864
@@ -39916,6 +51872,12 @@ Diffie-Hellman failure.
 Language=Japanese
 Diffie-Hellmanの失敗です。
 .
+Language=Chinese
+Diffie-Hellman 失败。
+.
+Language=Taiwanese
+Diffie-Hellman 失敗。
+.
 
 MessageId=13865
 Severity=Success
@@ -39935,6 +51897,12 @@ Invalid Diffie-Hellman group.
 .
 Language=Japanese
 無効なDiffie-Hellmanグループです。
+.
+Language=Chinese
+无效的 Diffie-Hellman 组。
+.
+Language=Taiwanese
+無效的 Diffie-Hellman 群組。
 .
 
 MessageId=13866
@@ -39956,6 +51924,12 @@ Error encrypting payload.
 Language=Japanese
 ペイロードの暗号化エラーです。
 .
+Language=Chinese
+加密负载时出错。
+.
+Language=Taiwanese
+加密承載時發生錯誤。
+.
 
 MessageId=13867
 Severity=Success
@@ -39975,6 +51949,12 @@ Error decrypting payload.
 .
 Language=Japanese
 ペイロードの復号化エラーです。
+.
+Language=Chinese
+解密负载时出错。
+.
+Language=Taiwanese
+解密承載時發生錯誤。
 .
 
 MessageId=13868
@@ -39996,6 +51976,12 @@ Policy match error.
 Language=Japanese
 ポリシー一致エラーです。
 .
+Language=Chinese
+策略匹配错误。
+.
+Language=Taiwanese
+原則符合錯誤。
+.
 
 MessageId=13869
 Severity=Success
@@ -40015,6 +52001,12 @@ Unsupported ID.
 .
 Language=Japanese
 サポートされていないID。
+.
+Language=Chinese
+不支持的 ID。
+.
+Language=Taiwanese
+不支援的 ID。
 .
 
 MessageId=13870
@@ -40036,6 +52028,12 @@ Hash verification failed.
 Language=Japanese
 ハッシュ検証に失敗しました。
 .
+Language=Chinese
+哈希验证失败。
+.
+Language=Taiwanese
+雜湊驗證失敗。
+.
 
 MessageId=13871
 Severity=Success
@@ -40055,6 +52053,12 @@ Invalid hash algorithm.
 .
 Language=Japanese
 無効なハッシュアルゴリズムです。
+.
+Language=Chinese
+无效的哈希算法。
+.
+Language=Taiwanese
+無效的雜湊演算法。
 .
 
 MessageId=13872
@@ -40076,6 +52080,12 @@ Invalid hash size.
 Language=Japanese
 無効なハッシュサイズです。
 .
+Language=Chinese
+无效的哈希大小。
+.
+Language=Taiwanese
+無效的雜湊大小。
+.
 
 MessageId=13873
 Severity=Success
@@ -40095,6 +52105,12 @@ Invalid encryption algorithm.
 .
 Language=Japanese
 無効な暗号化アルゴリズムです。
+.
+Language=Chinese
+无效的加密算法。
+.
+Language=Taiwanese
+無效的加密演算法。
 .
 
 MessageId=13874
@@ -40116,6 +52132,12 @@ Invalid authentication algorithm.
 Language=Japanese
 無効な認証アルゴリズムです。
 .
+Language=Chinese
+无效的身份验证算法。
+.
+Language=Taiwanese
+無效的驗證演算法。
+.
 
 MessageId=13875
 Severity=Success
@@ -40135,6 +52157,12 @@ Invalid certificate signature.
 .
 Language=Japanese
 無効な証明書署名です。
+.
+Language=Chinese
+无效的证书签名。
+.
+Language=Taiwanese
+無效的憑證簽章。
 .
 
 MessageId=13876
@@ -40156,6 +52184,12 @@ Load failed.
 Language=Japanese
 ロードに失敗しました。
 .
+Language=Chinese
+加载失败。
+.
+Language=Taiwanese
+載入失敗。
+.
 
 MessageId=13877
 Severity=Success
@@ -40175,6 +52209,12 @@ Deleted via RPC call.
 .
 Language=Japanese
 RPCコールで削除されました。
+.
+Language=Chinese
+已通过 RPC 调用删除。
+.
+Language=Taiwanese
+已透過 RPC 呼叫刪除。
 .
 
 MessageId=13878
@@ -40196,6 +52236,12 @@ Temporary state created to perform reinit. This is not a real failure.
 Language=Japanese
 再初期化を実行するために一時的な状態が作成されました。これは本当の失敗ではありません。
 .
+Language=Chinese
+为执行重新初始化而创建的临时状态。这不是真正的失败。
+.
+Language=Taiwanese
+為了執行重新初始化而建立的暫時狀態。這並非真正的失敗。
+.
 
 MessageId=13879
 Severity=Success
@@ -40215,6 +52261,12 @@ The lifetime value received in the Responder Lifetime Notify is below the Window
 .
 Language=Japanese
 レスポンダライフタイム通知で受信したライフタイム値が、LiberNT 2000で設定されている最小値を下回っています。対向マシンのポリシーを修正してください。
+.
+Language=Chinese
+在响应方生存期通知中收到的生存期值低于 Windows 2000 配置的最小值。请修复对等计算机上的策略。
+.
+Language=Taiwanese
+在回應端存留時間通知中收到的存留時間值低於 Windows 2000 設定的最小值。請修正對等電腦上的原則。
 .
 
 MessageId=13881
@@ -40236,6 +52288,12 @@ Key length in certificate is too small for configured security requirements.
 Language=Japanese
 証明書の鍵の長さが、構成されたセキュリティ要件に対して小さすぎます。
 .
+Language=Chinese
+证书中的密钥长度对于所配置的安全要求来说太小。
+.
+Language=Taiwanese
+憑證中的金鑰長度對於設定的安全性需求而言太小。
+.
 
 MessageId=13882
 Severity=Success
@@ -40255,6 +52313,12 @@ Max number of established MM SAs to peer exceeded.
 .
 Language=Japanese
 ピアに対して確立されたMM SAの最大数を超えました。
+.
+Language=Chinese
+已超出与对等方建立的 MM SA 的最大数量。
+.
+Language=Taiwanese
+已超過與對等方建立的 MM SA 數目上限。
 .
 
 MessageId=13883
@@ -40276,6 +52340,12 @@ IKE received a policy that disables negotiation.
 Language=Japanese
 IKEはネゴシエーションを無効にするポリシーを受信しました。
 .
+Language=Chinese
+IKE 收到禁用协商的策略。
+.
+Language=Taiwanese
+IKE 收到停用交涉的原則。
+.
 
 MessageId=13884
 Severity=Success
@@ -40295,6 +52365,12 @@ ERROR_IPSEC_IKE_NEG_STATUS_END
 .
 Language=Japanese
 メインモードのクイックモードの上限に達しました。新しいメインモードが開始されます。
+.
+Language=Chinese
+ERROR_IPSEC_IKE_NEG_STATUS_END
+.
+Language=Taiwanese
+ERROR_IPSEC_IKE_NEG_STATUS_END
 .
 
 MessageId=14000
@@ -40316,6 +52392,12 @@ The requested section was not present in the activation context.
 Language=Japanese
 アクティブ化コンテキストに要求されたセクションがありません。
 .
+Language=Chinese
+请求的节不在激活上下文中。
+.
+Language=Taiwanese
+啟用內容中沒有要求的區段。
+.
 
 MessageId=14001
 Severity=Success
@@ -40335,6 +52417,12 @@ This application has failed to start because the application configuration is in
 .
 Language=Japanese
 サイドバイサイド構成が正しくないため、アプリケーションの起動に失敗しました。詳細については、アプリケーションのイベントログを参照するか、コマンドラインのsxstrace.exeツールを使用してください。
+.
+Language=Chinese
+由于应用程序配置不正确，应用程序未能启动。重新安装应用程序可能会解决此问题。
+.
+Language=Taiwanese
+因為應用程式設定不正確，所以無法啟動此應用程式。重新安裝應用程式可能可以解決此問題。
 .
 
 MessageId=14002
@@ -40356,6 +52444,12 @@ The application binding data format is invalid.
 Language=Japanese
 アプリケーション バインディング データ形式が無効です。
 .
+Language=Chinese
+应用程序绑定数据格式无效。
+.
+Language=Taiwanese
+應用程式繫結資料格式無效。
+.
 
 MessageId=14003
 Severity=Success
@@ -40375,6 +52469,12 @@ The referenced assembly is not installed on your system.
 .
 Language=Japanese
 参照されたアセンブリがシステムにインストールされていません。
+.
+Language=Chinese
+引用的程序集未安装在系统上。
+.
+Language=Taiwanese
+您的系統上並未安裝參照的組件。
 .
 
 MessageId=14004
@@ -40396,6 +52496,12 @@ The manifest file does not begin with the required tag and format information.
 Language=Japanese
 マニフェスト ファイルが必要なタグおよびフォーマット情報で始まっていません。
 .
+Language=Chinese
+清单文件不是以必需的标记和格式信息开头。
+.
+Language=Taiwanese
+資訊清單檔案開頭沒有必要的標記和格式資訊。
+.
 
 MessageId=14005
 Severity=Success
@@ -40415,6 +52521,12 @@ The manifest file contains one or more syntax errors.
 .
 Language=Japanese
 マニフェスト ファイルに 1 つ以上の構文エラーがあります。
+.
+Language=Chinese
+清单文件包含一个或多个语法错误。
+.
+Language=Taiwanese
+資訊清單檔案包含一或多個語法錯誤。
 .
 
 MessageId=14006
@@ -40436,6 +52548,12 @@ The application attempted to activate a disabled activation context.
 Language=Japanese
 アプリケーションが無効なアクティブ化コンテキストをアクティブ化しようとしました。
 .
+Language=Chinese
+应用程序试图激活已禁用的激活上下文。
+.
+Language=Taiwanese
+應用程式嘗試啟用已停用的啟用內容。
+.
 
 MessageId=14007
 Severity=Success
@@ -40455,6 +52573,12 @@ The requested lookup key was not found in any active activation context.
 .
 Language=Japanese
 要求された検索キーがアクティブなアクティブ化コンテキストに見つかりませんでした。
+.
+Language=Chinese
+在任何活动的激活上下文中都找不到请求的查找键。
+.
+Language=Taiwanese
+在任何作用中的啟用內容中都找不到要求的查閱索引鍵。
 .
 
 MessageId=14008
@@ -40476,6 +52600,12 @@ A component version required by the application conflicts with another component
 Language=Japanese
 アプリケーションで必要なコンポーネントのバージョンが、すでにアクティブな別のコンポーネントのバージョンと競合しています。
 .
+Language=Chinese
+应用程序所需的组件版本与已处于活动状态的另一个组件版本冲突。
+.
+Language=Taiwanese
+應用程式需要的元件版本與另一個已經在使用中的元件版本衝突。
+.
 
 MessageId=14009
 Severity=Success
@@ -40495,6 +52625,12 @@ The type requested activation context section does not match the query API used.
 .
 Language=Japanese
 要求されたアクティベーション コンテキスト セクションのタイプが、使用されたクエリ API と一致しません。
+.
+Language=Chinese
+请求的激活上下文节类型与所使用的查询 API 不匹配。
+.
+Language=Taiwanese
+要求的啟用內容區段類型與使用的查詢 API 不相符。
 .
 
 MessageId=14010
@@ -40516,6 +52652,12 @@ Lack of system resources has required isolated activation to be disabled for the
 Language=Japanese
 システム リソースの不足により、現在の実行スレッドで隔離されたアクティブ化を無効にする必要があります。
 .
+Language=Chinese
+由于缺乏系统资源，必须为当前执行线程禁用独立激活。
+.
+Language=Taiwanese
+系統資源不足，必須為目前的執行緒停用隔離啟用。
+.
 
 MessageId=14011
 Severity=Success
@@ -40535,6 +52677,12 @@ An attempt to set the process default activation context failed because the proc
 .
 Language=Japanese
 プロセスの既定のアクティブ化コンテキストがすでに設定されていたため、プロセスの既定のアクティブ化コンテキストを設定しようとしましたが失敗しました。
+.
+Language=Chinese
+试图设置进程默认激活上下文失败，因为已设置进程默认激活上下文。
+.
+Language=Taiwanese
+嘗試設定處理程序預設啟用內容失敗，因為已經設定了處理程序預設啟用內容。
 .
 
 MessageId=14012
@@ -40556,6 +52704,12 @@ The encoding group identifier specified is not recognized.
 Language=Japanese
 指定されたエンコード グループ識別子が認識されません。
 .
+Language=Chinese
+无法识别指定的编码组标识符。
+.
+Language=Taiwanese
+無法辨識指定的編碼群組識別碼。
+.
 
 MessageId=14013
 Severity=Success
@@ -40575,6 +52729,12 @@ The encoding requested is not recognized.
 .
 Language=Japanese
 要求されたエンコーディングが認識されません。
+.
+Language=Chinese
+无法识别请求的编码。
+.
+Language=Taiwanese
+無法辨識要求的編碼。
 .
 
 MessageId=14014
@@ -40596,6 +52756,12 @@ The manifest contains a reference to an invalid URI.
 Language=Japanese
 マニフェストに無効な URI への参照が含まれています。
 .
+Language=Chinese
+清单包含对无效 URI 的引用。
+.
+Language=Taiwanese
+資訊清單包含無效 URI 的參照。
+.
 
 MessageId=14015
 Severity=Success
@@ -40615,6 +52781,12 @@ The application manifest contains a reference to a dependent assembly which is n
 .
 Language=Japanese
 アプリケーション マニフェストに、インストールされていない依存アセンブリへの参照が含まれています。
+.
+Language=Chinese
+应用程序清单包含对未安装的依赖程序集的引用。
+.
+Language=Taiwanese
+應用程式資訊清單包含未安裝的相依組件參照。
 .
 
 MessageId=14016
@@ -40636,6 +52808,12 @@ The manifest for an assembly used by the application has a reference to a depend
 Language=Japanese
 アプリケーションが使用するアセンブリのマニフェストに、インストールされていない依存アセンブリへの参照があります。
 .
+Language=Chinese
+应用程序所用程序集的清单包含对未安装的依赖程序集的引用。
+.
+Language=Taiwanese
+應用程式所使用組件的資訊清單包含未安裝的相依組件參照。
+.
 
 MessageId=14017
 Severity=Success
@@ -40655,6 +52833,12 @@ The manifest contains an attribute for the assembly identity which is not valid.
 .
 Language=Japanese
 マニフェストに有効でないアセンブリ ID の属性が含まれています。
+.
+Language=Chinese
+清单包含无效的程序集标识属性。
+.
+Language=Taiwanese
+資訊清單包含無效的組件識別屬性。
 .
 
 MessageId=14018
@@ -40676,6 +52860,12 @@ The manifest is missing the required default namespace specification on the asse
 Language=Japanese
 マニフェストに、アセンブリ要素に必要なデフォルト名前空間指定がありません。
 .
+Language=Chinese
+清单在 assembly 元素上缺少必需的默认命名空间规范。
+.
+Language=Taiwanese
+資訊清單的 assembly 元素上遺漏必要的預設命名空間規格。
+.
 
 MessageId=14019
 Severity=Success
@@ -40695,6 +52885,12 @@ The manifest has a default namespace specified on the assembly element but its v
 .
 Language=Japanese
 マニフェストにはアセンブリ要素で指定された既定のネームスペースがありますが、その値は \"urn:schemas-microsoft-com:asm.v1\" ではありません。
+.
+Language=Chinese
+清单在程序集元素上指定了默认命名空间，但其值不是 \"urn:schemas-microsoft-com:asm.v1\"。
+.
+Language=Taiwanese
+資訊清單在組件元素上指定了預設的命名空間，但其值不是 \"urn:schemas-microsoft-com:asm.v1\"。
 .
 
 MessageId=14020
@@ -40716,6 +52912,12 @@ The private manifest probe has crossed the reparse-point-associated path.
 Language=Japanese
 プローブされたプライベート マニフェストがサポートされていないリパース ポイントを持つパスを横切りました。
 .
+Language=Chinese
+专用清单探测跨越了与重分析点关联的路径。
+.
+Language=Taiwanese
+私用資訊清單探查已跨過與重新分析點關聯的路徑。
+.
 
 MessageId=14021
 Severity=Success
@@ -40735,6 +52937,12 @@ Two or more components referenced directly or indirectly by the application mani
 .
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される 2 つ以上のコンポーネントに、同じ名前のファイルがあります。
+.
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有同名的文件。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同名稱的檔案。
 .
 
 MessageId=14022
@@ -40756,6 +52964,12 @@ Two or more components referenced directly or indirectly by the application mani
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントに、同じ名前のウィンドウ クラスがあります。
 .
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有同名的窗口类。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同名稱的視窗類別。
+.
 
 MessageId=14023
 Severity=Success
@@ -40775,6 +52989,12 @@ Two or more components referenced directly or indirectly by the application mani
 .
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントに、同じCOMサーバーCLSIDがあります。
+.
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有相同的 COM 服务器 CLSID。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同的 COM 伺服器 CLSID。
 .
 
 MessageId=14024
@@ -40796,6 +53016,12 @@ Two or more components referenced directly or indirectly by the application mani
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントが、同じCOMインターフェイスIIDのプロキシを持っています。
 .
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有相同 COM 接口 IID 的代理。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同 COM 介面 IID 的代理程式。
+.
 
 MessageId=14025
 Severity=Success
@@ -40815,6 +53041,12 @@ Two or more components referenced directly or indirectly by the application mani
 .
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントが同じCOMタイプライブラリTLBIDsを持っています。
+.
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有相同的 COM 类型库 TLBID。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同的 COM 類型程式庫 TLBID。
 .
 
 MessageId=14026
@@ -40836,6 +53068,12 @@ Two or more components referenced directly or indirectly by the application mani
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントが同じ COM ProgIDs を持っています。
 .
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件具有相同的 COM ProgID。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件含有相同的 COM ProgID。
+.
 
 MessageId=14027
 Severity=Success
@@ -40855,6 +53093,12 @@ Two or more components referenced directly or indirectly by the application mani
 .
 Language=Japanese
 アプリケーション マニフェストによって直接または間接的に参照される2つ以上のコンポーネントは、許可されていない同じコンポーネントの異なるバージョンです。
+.
+Language=Chinese
+应用程序清单直接或间接引用的两个或多个组件是同一组件的不同版本，这是不允许的。
+.
+Language=Taiwanese
+應用程式資訊清單直接或間接參照的兩個或多個元件為同一元件的不同版本，這是不允許的。
 .
 
 MessageId=14028
@@ -40876,6 +53120,12 @@ A component's file does not match the verification information present in the co
 Language=Japanese
 コンポーネントのファイルがコンポーネント マニフェストに存在する検証情報と一致しません。
 .
+Language=Chinese
+组件的文件与组件清单中提供的验证信息不匹配。
+.
+Language=Taiwanese
+元件的檔案與元件資訊清單中提供的驗證資訊不符。
+.
 
 MessageId=14029
 Severity=Success
@@ -40895,6 +53145,12 @@ The policy manifest contains one or more syntax errors.
 .
 Language=Japanese
 ポリシー マニフェストに1つ以上の構文エラーがあります。
+.
+Language=Chinese
+策略清单包含一个或多个语法错误。
+.
+Language=Taiwanese
+原則資訊清單包含一個或多個語法錯誤。
 .
 
 MessageId=14030
@@ -40916,6 +53172,12 @@ Manifest Parse Error : A string literal was expected, but no opening quote chara
 Language=Japanese
 マニフェスト解析エラー: 文字列リテラルが期待されましたが、開始引用符が見つかりませんでした。
 .
+Language=Chinese
+清单解析错误：需要字符串文本，但未找到左引号字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：預期為字串常值，但找不到開頭引號字元。
+.
 
 MessageId=14031
 Severity=Success
@@ -40935,6 +53197,12 @@ Manifest Parse Error : Incorrect syntax was used in a comment.
 .
 Language=Japanese
 マニフェスト解析エラー : コメントに不正な構文が使用されました。
+.
+Language=Chinese
+清单解析错误：注释中使用了错误的语法。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：註解中使用了不正確的語法。
 .
 
 MessageId=14032
@@ -40956,6 +53224,12 @@ Manifest Parse Error : A name was started with an invalid character.
 Language=Japanese
 マニフェスト解析エラー: 名前が無効な文字で始まっています。
 .
+Language=Chinese
+清单解析错误：名称以无效字符开头。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：名稱以無效的字元開頭。
+.
 
 MessageId=14033
 Severity=Success
@@ -40975,6 +53249,12 @@ Manifest Parse Error : A name contained an invalid character.
 .
 Language=Japanese
 マニフェスト解析エラー: 名前に無効な文字が含まれています。
+.
+Language=Chinese
+清单解析错误：名称包含无效字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：名稱包含無效的字元。
 .
 
 MessageId=14034
@@ -40996,6 +53276,12 @@ Manifest Parse Error : A string literal contained an invalid character.
 Language=Japanese
 マニフェスト解析エラー: 文字列リテラルに無効な文字が含まれていました。
 .
+Language=Chinese
+清单解析错误：字符串文本包含无效字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：字串常值包含無效的字元。
+.
 
 MessageId=14035
 Severity=Success
@@ -41015,6 +53301,12 @@ Manifest Parse Error : Invalid syntax for an XML declaration.
 .
 Language=Japanese
 マニフェスト解析エラー : xml 宣言の構文が無効です。
+.
+Language=Chinese
+清单解析错误：XML 声明的语法无效。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：XML 宣告的語法無效。
 .
 
 MessageId=14036
@@ -41036,6 +53328,12 @@ Manifest Parse Error : An invalid character was found in text content.
 Language=Japanese
 マニフェスト解析エラー: テキスト内容に無効な文字が見つかりました。
 .
+Language=Chinese
+清单解析错误：文本内容中发现无效字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：在文字內容中發現無效的字元。
+.
 
 MessageId=14037
 Severity=Success
@@ -41055,6 +53353,12 @@ Manifest Parse Error : Required white space was missing.
 .
 Language=Japanese
 マニフェスト解析エラー: 必要な空白文字が見つかりませんでした。
+.
+Language=Chinese
+清单解析错误：缺少必需的空白。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：缺少必要的空白字元。
 .
 
 MessageId=14038
@@ -41076,6 +53380,12 @@ Manifest Parse Error : The character '>' was expected.
 Language=Japanese
 マニフェスト解析エラーです: 文字が期待されました。
 .
+Language=Chinese
+清单解析错误：需要字符 '>'。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：預期為字元 '>'。
+.
 
 MessageId=14039
 Severity=Success
@@ -41095,6 +53405,12 @@ Manifest Parse Error : A semi colon character was expected.
 .
 Language=Japanese
 マニフェスト解析エラーです: セミコロン文字が予期されました。
+.
+Language=Chinese
+清单解析错误：需要分号字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：預期為分號字元。
 .
 
 MessageId=14040
@@ -41116,6 +53432,12 @@ Manifest Parse Error : Unbalanced parentheses.
 Language=Japanese
 マニフェスト解析エラー: カッコのバランスが取れていません。
 .
+Language=Chinese
+清单解析错误：括号不匹配。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：括號不成對。
+.
 
 MessageId=14041
 Severity=Success
@@ -41135,6 +53457,12 @@ Manifest Parse Error : Internal error.
 .
 Language=Japanese
 マニフェスト解析エラー : 内部エラーです。
+.
+Language=Chinese
+清单解析错误：内部错误。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：內部錯誤。
 .
 
 MessageId=14042
@@ -41156,6 +53484,12 @@ Manifest Parse Error : White space is not allowed at this location.
 Language=Japanese
 マニフェスト解析エラー: この場所では空白文字は使用できません。
 .
+Language=Chinese
+清单解析错误：此位置不允许出现空白。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：此位置不允許使用空白字元。
+.
 
 MessageId=14043
 Severity=Success
@@ -41175,6 +53509,12 @@ Manifest Parse Error : End of file reached in invalid state for current encoding
 .
 Language=Japanese
 マニフェスト解析エラー : 現在のエンコーディングでは無効な状態でファイルの最後に到達しました。
+.
+Language=Chinese
+清单解析错误：对于当前编码，在无效状态下到达文件末尾。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：在目前編碼的無效狀態下到達檔案結尾。
 .
 
 MessageId=14044
@@ -41196,6 +53536,12 @@ Manifest Parse Error : Missing parenthesis.
 Language=Japanese
 マニフェスト解析エラー : カッコがありません。
 .
+Language=Chinese
+清单解析错误：缺少括号。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：缺少括號。
+.
 
 MessageId=14045
 Severity=Success
@@ -41215,6 +53561,12 @@ Manifest Parse Error : A single or double closing quote character (\' or \") is 
 .
 Language=Japanese
 マニフェスト 解析エラー : カッコがありません。
+.
+Language=Chinese
+清单解析错误：缺少单右引号或双右引号字符（\' 或 \"）。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：缺少單結尾引號或雙結尾引號字元（\' 或 \"）。
 .
 
 MessageId=14046
@@ -41236,6 +53588,12 @@ Manifest Parse Error : Multiple colons are not allowed in a name.
 Language=Japanese
 マニフェスト解析エラー : 名前に複数のコロンは使用できません。
 .
+Language=Chinese
+清单解析错误：名称中不允许有多个冒号。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：名稱中不允許有多個冒號。
+.
 
 MessageId=14047
 Severity=Success
@@ -41255,6 +53613,12 @@ Manifest Parse Error : Invalid character for decimal digit.
 .
 Language=Japanese
 マニフェスト解析エラー : 小数桁に無効な文字があります。
+.
+Language=Chinese
+清单解析错误：无效的十进制数字字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：無效的十進位數字字元。
 .
 
 MessageId=14048
@@ -41276,6 +53640,12 @@ Manifest Parse Error : Invalid character for hexadecimal digit.
 Language=Japanese
 マニフェスト解析エラー : 16進数に無効な文字があります。
 .
+Language=Chinese
+清单解析错误：无效的十六进制数字字符。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：無效的十六進位數字字元。
+.
 
 MessageId=14049
 Severity=Success
@@ -41295,6 +53665,12 @@ Manifest Parse Error : Invalid Unicode character value for this platform.
 .
 Language=Japanese
 マニフェスト解析エラー : このプラットフォームのユニコード文字値が無効です。
+.
+Language=Chinese
+清单解析错误：此平台的 Unicode 字符值无效。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：此平台的 Unicode 字元值無效。
 .
 
 MessageId=14050
@@ -41316,6 +53692,12 @@ Manifest Parse Error : Expecting white space or '?'.
 Language=Japanese
 マニフェスト解析エラー: 空白または？を予期しています。
 .
+Language=Chinese
+清单解析错误：需要空白或 '?'。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：預期為空白字元或 '?'。
+.
 
 MessageId=14051
 Severity=Success
@@ -41335,6 +53717,12 @@ Manifest Parse Error : End tag was not expected at this location.
 .
 Language=Japanese
 マニフェスト解析エラー: 終了タグはこの場所では期待されませんでした。
+.
+Language=Chinese
+清单解析错误：此位置不应出现结束标记。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：此位置不預期出現結束標記。
 .
 
 MessageId=14052
@@ -41356,6 +53744,12 @@ Manifest Parse Error : The following tags were not closed: %1.
 Language=Japanese
 マニフェスト 解析エラー: 次のタグが閉じられていません: %1
 .
+Language=Chinese
+清单解析错误：以下标记未关闭：%1。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：下列標記未關閉：%1。
+.
 
 MessageId=14053
 Severity=Success
@@ -41375,6 +53769,12 @@ Manifest Parse Error : Duplicate attribute.
 .
 Language=Japanese
 マニフェスト解析エラー: 属性が重複しています。
+.
+Language=Chinese
+清单解析错误：属性重复。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：重複的屬性。
 .
 
 MessageId=14054
@@ -41396,6 +53796,12 @@ Manifest Parse Error : Only one top level element is allowed in an XML document.
 Language=Japanese
 マニフェスト解析エラー: XML ドキュメントで許可されるトップレベル要素は 1 つだけです。
 .
+Language=Chinese
+清单解析错误：XML 文档中只允许有一个顶级元素。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：XML 文件中只允許有一個最上層元素。
+.
 
 MessageId=14055
 Severity=Success
@@ -41415,6 +53821,12 @@ Manifest Parse Error : Invalid at the top level of the document.
 .
 Language=Japanese
 マニフェスト解析エラー : ドキュメントのトップ レベルが無効です。
+.
+Language=Chinese
+清单解析错误：在文档的顶级无效。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：在文件的最上層無效。
 .
 
 MessageId=14056
@@ -41436,6 +53848,12 @@ Manifest Parse Error : Invalid XML declaration.
 Language=Japanese
 マニフェスト解析エラー : 無効な xml 宣言です。
 .
+Language=Chinese
+清单解析错误：XML 声明无效。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：無效的 XML 宣告。
+.
 
 MessageId=14057
 Severity=Success
@@ -41455,6 +53873,12 @@ Manifest Parse Error : XML document must have a top level element.
 .
 Language=Japanese
 マニフェスト解析エラー: XML ドキュメントにはトップレベル要素が必要です。
+.
+Language=Chinese
+清单解析错误：XML 文档必须有一个顶级元素。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：XML 文件必須有最上層元素。
 .
 
 MessageId=14058
@@ -41476,6 +53900,12 @@ Manifest Parse Error : Unexpected end of file.
 Language=Japanese
 マニフェスト解析エラー : 予期しないファイルの終了です。
 .
+Language=Chinese
+清单解析错误：意外的文件末尾。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：非預期的檔案結尾。
+.
 
 MessageId=14059
 Severity=Success
@@ -41495,6 +53925,12 @@ Manifest Parse Error : Parameter entities cannot be used inside markup declarati
 .
 Language=Japanese
 マニフェスト解析エラー: パラメータ エンティティは内部サブセットのマークアップ宣言内では使用できません。
+.
+Language=Chinese
+清单解析错误：不能在内部子集的标记声明中使用参数实体。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：參數實體無法在內部子集的標記宣告內使用。
 .
 
 MessageId=14060
@@ -41516,6 +53952,12 @@ Manifest Parse Error : Element was not closed.
 Language=Japanese
 マニフェスト解析エラー: 要素が閉じられていません。
 .
+Language=Chinese
+清单解析错误：元素未关闭。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：元素未關閉。
+.
 
 MessageId=14061
 Severity=Success
@@ -41535,6 +53977,12 @@ Manifest Parse Error : End element was missing the character '>'.
 .
 Language=Japanese
 マニフェスト解析エラー: End要素に文字がありません。
+.
+Language=Chinese
+清单解析错误：结束元素缺少字符 '>'。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：結束元素缺少字元 '>'。
 .
 
 MessageId=14062
@@ -41556,6 +54004,12 @@ Manifest Parse Error : A string literal was not closed.
 Language=Japanese
 マニフェスト解析エラー: 文字列リテラルが閉じられていません。
 .
+Language=Chinese
+清单解析错误：字符串文本未关闭。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：字串常值未關閉。
+.
 
 MessageId=14063
 Severity=Success
@@ -41575,6 +54029,12 @@ Manifest Parse Error : A comment was not closed.
 .
 Language=Japanese
 マニフェスト解析エラー: コメントが閉じられていません。
+.
+Language=Chinese
+清单解析错误：注释未关闭。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：註解未關閉。
 .
 
 MessageId=14064
@@ -41596,6 +54056,12 @@ Manifest Parse Error : A declaration was not closed.
 Language=Japanese
 マニフェスト 解析エラー: 宣言が閉じられていません。
 .
+Language=Chinese
+清单解析错误：声明未关闭。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：宣告未關閉。
+.
 
 MessageId=14065
 Severity=Success
@@ -41615,6 +54081,12 @@ Manifest Parse Error : A CDATA section was not closed.
 .
 Language=Japanese
 マニフェスト解析エラー: CDATA セクションが閉じられていません。
+.
+Language=Chinese
+清单解析错误：CDATA 节未关闭。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：CDATA 區段未關閉。
 .
 
 MessageId=14066
@@ -41636,6 +54108,12 @@ Manifest Parse Error : The namespace prefix is not allowed to start with the res
 Language=Japanese
 マニフェスト解析エラー: 名前空間接頭辞を予約文字列で開始することはできません。
 .
+Language=Chinese
+清单解析错误：命名空间前缀不允许以保留字符串 \"xml\" 开头。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：命名空間前置詞不允許以保留字串 \"xml\" 開頭。
+.
 
 MessageId=14067
 Severity=Success
@@ -41655,6 +54133,12 @@ Manifest Parse Error : System does not support the specified encoding.
 .
 Language=Japanese
 マニフェスト解析エラー : システムが指定されたエンコードをサポートしていません。
+.
+Language=Chinese
+清单解析错误：系统不支持指定的编码。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：系統不支援指定的編碼。
 .
 
 MessageId=14068
@@ -41676,6 +54160,12 @@ Manifest Parse Error : Switch from current encoding to specified encoding not su
 Language=Japanese
 マニフェスト解析エラー : 現在のエンコーディングから指定されたエンコーディングへの切り替えがサポートされていません。
 .
+Language=Chinese
+清单解析错误：不支持从当前编码切换到指定编码。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：不支援從目前的編碼切換至指定的編碼。
+.
 
 MessageId=14069
 Severity=Success
@@ -41695,6 +54185,12 @@ Manifest Parse Error : The name 'xml' is reserved and must be lower case.
 .
 Language=Japanese
 マニフェスト解析エラーです: 名前'xml'は予約されているため、小文字にする必要があります。
+.
+Language=Chinese
+清单解析错误：名称 'xml' 是保留名称，必须为小写。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：名稱 'xml' 為保留名稱，且必須為小寫。
 .
 
 MessageId=14070
@@ -41716,6 +54212,12 @@ Manifest Parse Error : The standalone attribute must have the value 'yes' or 'no
 Language=Japanese
 マニフェスト解析エラー : スタンドアロン属性は、値 'yes'または 'no'が必要です。
 .
+Language=Chinese
+清单解析错误：standalone 属性的值必须为 'yes' 或 'no'。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：standalone 屬性的值必須為 'yes' 或 'no'。
+.
 
 MessageId=14071
 Severity=Success
@@ -41735,6 +54237,12 @@ Manifest Parse Error : The standalone attribute cannot be used in external entit
 .
 Language=Japanese
 マニフェスト解析エラー : スタンドアロン属性は外部エンティティでは使用できません。
+.
+Language=Chinese
+清单解析错误：standalone 属性不能用于外部实体。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：standalone 屬性無法用於外部實體。
 .
 
 MessageId=14072
@@ -41756,6 +54264,12 @@ Manifest Parse Error : Invalid version number.
 Language=Japanese
 マニフェスト解析エラー : 無効なバージョン番号です。
 .
+Language=Chinese
+清单解析错误：无效的版本号。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：無效的版本號碼。
+.
 
 MessageId=14073
 Severity=Success
@@ -41775,6 +54289,12 @@ Manifest Parse Error : Missing equals sign between attribute and attribute value
 .
 Language=Japanese
 マニフェスト解析エラー: 属性と属性値の間に等号がありません。
+.
+Language=Chinese
+清单解析错误：属性和属性值之间缺少等号。
+.
+Language=Taiwanese
+資訊清單剖析錯誤：屬性與屬性值之間遺漏等號。
 .
 
 MessageId=14074
@@ -41796,6 +54316,12 @@ Assembly Protection Error: Unable to recover the specified assembly.
 Language=Japanese
 アセンブリ保護エラー : 指定されたアセンブリを回復できません。
 .
+Language=Chinese
+程序集保护错误：无法恢复指定的程序集。
+.
+Language=Taiwanese
+組件保護錯誤：無法復原指定的組件。
+.
 
 MessageId=14075
 Severity=Success
@@ -41815,6 +54341,12 @@ Assembly Protection Error: The public key for an assembly was too short to be al
 .
 Language=Japanese
 アセンブリ保護エラー : アセンブリの公開キーが短すぎて許可されませんでした。
+.
+Language=Chinese
+程序集保护错误：程序集的公钥太短，无法允许。
+.
+Language=Taiwanese
+組件保護錯誤：組件的公開金鑰太短而不允許。
 .
 
 MessageId=14076
@@ -41836,6 +54368,12 @@ Assembly Protection Error: The catalog for an assembly is not valid, or does not
 Language=Japanese
 アセンブリ保護エラー: アセンブリのカタログが有効でないか、アセンブリのマニフェストと一致しません。
 .
+Language=Chinese
+程序集保护错误：程序集的目录无效，或与程序集的清单不匹配。
+.
+Language=Taiwanese
+組件保護錯誤：組件的類別目錄無效，或與組件的資訊清單不相符。
+.
 
 MessageId=14077
 Severity=Success
@@ -41855,6 +54393,12 @@ An HRESULT could not be translated to a corresponding Win32 error code.
 .
 Language=Japanese
 HRESULT を対応する Win32 エラー コードに変換できませんでした。
+.
+Language=Chinese
+无法将 HRESULT 转换为对应的 Win32 错误代码。
+.
+Language=Taiwanese
+無法將 HRESULT 轉譯成對應的 Win32 錯誤碼。
 .
 
 MessageId=14078
@@ -41876,6 +54420,12 @@ Assembly Protection Error: The catalog for an assembly is missing.
 Language=Japanese
 アセンブリ保護エラー: アセンブリのカタログがありません。
 .
+Language=Chinese
+程序集保护错误：缺少程序集的目录。
+.
+Language=Taiwanese
+組件保護錯誤：遺漏組件的類別目錄。
+.
 
 MessageId=14079
 Severity=Success
@@ -41895,6 +54445,12 @@ The supplied assembly identity is missing one or more attributes which must be p
 .
 Language=Japanese
 指定されたアセンブリ ID に、このコンテキストに存在する必要がある属性が 1 つ以上ありません。
+.
+Language=Chinese
+提供的程序集标识缺少在此上下文中必须存在的一个或多个属性。
+.
+Language=Taiwanese
+提供的組件識別缺少此內容中必須存在的一或多個屬性。
 .
 
 MessageId=14080
@@ -41916,6 +54472,12 @@ The supplied assembly identity has one or more attribute names that contain char
 Language=Japanese
 指定されたアセンブリ ID には、XML 名で許可されていない文字を含む属性名が 1 つ以上あります。
 .
+Language=Chinese
+提供的程序集标识包含一个或多个属性名称，其中含有 XML 名称中不允许的字符。
+.
+Language=Taiwanese
+提供的組件識別有一或多個屬性名稱包含 XML 名稱中不允許的字元。
+.
 
 MessageId=14081
 Severity=Success
@@ -41935,6 +54497,12 @@ The referenced assembly could not be found.
 .
 Language=Japanese
 参照されたアセンブリが見つかりません。
+.
+Language=Chinese
+找不到引用的程序集。
+.
+Language=Taiwanese
+找不到參考的組件。
 .
 
 MessageId=14082
@@ -41956,6 +54524,12 @@ The activation context activation stack for the running thread of execution is c
 Language=Japanese
 実行スレッドのアクティブ化コンテキストのアクティブ化スタックが壊れています。
 .
+Language=Chinese
+正在运行的执行线程的激活上下文激活堆栈已损坏。
+.
+Language=Taiwanese
+執行中執行緒的啟用內容啟用堆疊已損毀。
+.
 
 MessageId=14083
 Severity=Success
@@ -41975,6 +54549,12 @@ The application isolation metadata for this process or thread has become corrupt
 .
 Language=Japanese
 このプロセスまたはスレッドのアプリケーション分離メタデータが破損しています。
+.
+Language=Chinese
+此进程或线程的应用程序隔离元数据已损坏。
+.
+Language=Taiwanese
+此處理程序或執行緒的應用程式隔離中繼資料已損毀。
 .
 
 MessageId=14084
@@ -41996,6 +54576,12 @@ The activation context being deactivated is not the most recently activated one.
 Language=Japanese
 アクティブ化解除されるアクティブ化コンテキストは、最近アクティブ化されたものではありません。
 .
+Language=Chinese
+正在停用的激活上下文不是最近激活的上下文。
+.
+Language=Taiwanese
+正在停用的啟用內容並非最近啟用的啟用內容。
+.
 
 MessageId=14085
 Severity=Success
@@ -42015,6 +54601,12 @@ The activation context being deactivated is not active for the current thread of
 .
 Language=Japanese
 アクティブ化解除されたアクティブ化コンテキストは、現在の実行スレッドに対してアクティブではありません。
+.
+Language=Chinese
+正在停用的激活上下文对于当前执行线程未处于激活状态。
+.
+Language=Taiwanese
+正在停用的啟用內容對於目前的執行執行緒並非使用中。
 .
 
 MessageId=14086
@@ -42036,6 +54628,12 @@ The activation context being deactivated has already been deactivated.
 Language=Japanese
 アクティブ化解除されるアクティブ化コンテキストは既にアクティブ化解除されています。
 .
+Language=Chinese
+正在停用的激活上下文已被停用。
+.
+Language=Taiwanese
+正在停用的啟用內容已經停用。
+.
 
 MessageId=14087
 Severity=Success
@@ -42055,6 +54653,12 @@ A component used by the isolation facility has requested to terminate the proces
 .
 Language=Japanese
 分離機能で使用されているコンポーネントがプロセスの終了を要求しました。
+.
+Language=Chinese
+隔离功能使用的组件已请求终止进程。
+.
+Language=Taiwanese
+隔離設施使用的元件已要求終止處理程序。
 .
 
 MessageId=14088
@@ -42076,6 +54680,12 @@ A kernel mode component is releasing a reference on an activation context.
 Language=Japanese
 カーネルモードのコンポーネントがアクティブ化コンテキストの参照を解放しています。
 .
+Language=Chinese
+内核模式组件正在释放对激活上下文的引用。
+.
+Language=Taiwanese
+核心模式元件正在釋放啟用內容的參考。
+.
 
 MessageId=14089
 Severity=Success
@@ -42095,6 +54705,12 @@ The activation context of system default assembly could not be generated.
 .
 Language=Japanese
 システム デフォルト アセンブリのアクティブ化コンテキストを生成できませんでした。
+.
+Language=Chinese
+无法生成系统默认程序集的激活上下文。
+.
+Language=Taiwanese
+無法產生系統預設組件的啟用內容。
 .
 
 MessageId=14090
@@ -42116,6 +54732,12 @@ The value of an attribute in an identity is not within the legal range.
 Language=Japanese
 ID の属性の値が正当な範囲内にありません。
 .
+Language=Chinese
+标识中某个属性的值不在合法范围内。
+.
+Language=Taiwanese
+識別中屬性的值不在合法範圍內。
+.
 
 MessageId=14091
 Severity=Success
@@ -42135,6 +54757,12 @@ The name of an attribute in an identity is not within the legal range.
 .
 Language=Japanese
 ID の属性名が有効な範囲内にありません。
+.
+Language=Chinese
+标识中某个属性的名称不在合法范围内。
+.
+Language=Taiwanese
+識別中屬性的名稱不在合法範圍內。
 .
 
 MessageId=14092
@@ -42156,6 +54784,12 @@ An identity contains two definitions for the same attribute.
 Language=Japanese
 ID に同じ属性の定義が 2 つ含まれています。
 .
+Language=Chinese
+标识包含同一属性的两个定义。
+.
+Language=Taiwanese
+識別包含相同屬性的兩個定義。
+.
 
 MessageId=14093
 Severity=Success
@@ -42175,6 +54809,12 @@ The identity string is malformed. This may be due to a trailing comma, more than
 .
 Language=Japanese
 ID 文字列が不正です。これは、末尾のカンマ、2つ以上の名前のない属性、属性名の欠落、または属性値の欠落が原因です。
+.
+Language=Chinese
+标识字符串格式错误。这可能是由于尾部逗号、超过两个未命名属性、缺少属性名称或缺少属性值所致。
+.
+Language=Taiwanese
+識別字串格式錯誤。這可能是因為結尾逗號、超過兩個未命名屬性、遺漏屬性名稱或遺漏屬性值所致。
 .
 
 MessageId=15000
@@ -42196,6 +54836,12 @@ The specified channel path is invalid.
 Language=Japanese
 The specified channel path is invalid.
 .
+Language=Chinese
+指定的通道路径无效。
+.
+Language=Taiwanese
+指定的通道路徑無效。
+.
 
 MessageId=15001
 Severity=Success
@@ -42215,6 +54861,12 @@ The specified query is invalid.
 .
 Language=Japanese
 The specified query is invalid.
+.
+Language=Chinese
+指定的查询无效。
+.
+Language=Taiwanese
+指定的查詢無效。
 .
 
 MessageId=15002
@@ -42236,6 +54888,12 @@ The publisher metadata cannot be found in the resource.
 Language=Japanese
 The publisher metadata cannot be found in the resource.
 .
+Language=Chinese
+在资源中找不到发布者元数据。
+.
+Language=Taiwanese
+在資源中找不到發行者中繼資料。
+.
 
 MessageId=15003
 Severity=Success
@@ -42255,6 +54913,12 @@ The template for an event definition cannot be found in the resource (error = %1
 .
 Language=Japanese
 The template for an event definition cannot be found in the resource (error = %1).
+.
+Language=Chinese
+在资源中找不到事件定义的模板(错误 = %1)。
+.
+Language=Taiwanese
+在資源中找不到事件定義的範本 (錯誤 = %1)。
 .
 
 MessageId=15004
@@ -42276,6 +54940,12 @@ The specified publisher name is invalid.
 Language=Japanese
 The specified publisher name is invalid.
 .
+Language=Chinese
+指定的发布者名称无效。
+.
+Language=Taiwanese
+指定的發行者名稱無效。
+.
 
 MessageId=15005
 Severity=Success
@@ -42295,6 +54965,12 @@ The event data raised by the publisher is not compatible with the event template
 .
 Language=Japanese
 The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
+.
+Language=Chinese
+发布者引发的事件数据与发布者清单中的事件模板定义不兼容。
+.
+Language=Taiwanese
+發行者引發的事件資料與發行者資訊清單中的事件範本定義不相容。
 .
 
 MessageId=15007
@@ -42316,6 +54992,12 @@ The specified channel could not be found.
 Language=Japanese
 The specified channel could not be found.
 .
+Language=Chinese
+找不到指定的通道。
+.
+Language=Taiwanese
+找不到指定的通道。
+.
 
 MessageId=15008
 Severity=Success
@@ -42335,6 +55017,12 @@ The specified XML text was not well-formed. See Extended Error for more details.
 .
 Language=Japanese
 The specified XML text was not well-formed. See Extended Error for more details.
+.
+Language=Chinese
+指定的 XML 文本格式不正确。有关详细信息，请参阅扩展错误。
+.
+Language=Taiwanese
+指定的 XML 文字格式不正確。請參閱擴充錯誤以取得詳細資訊。
 .
 
 MessageId=15009
@@ -42356,6 +55044,12 @@ The events for a direct channel go directly to a log file and cannot be subscrib
 Language=Japanese
 The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
+Language=Chinese
+直接通道的事件直接转到日志文件，无法订阅。
+.
+Language=Taiwanese
+直接通道的事件會直接傳送到記錄檔，因此無法訂閱。
+.
 
 MessageId=15010
 Severity=Success
@@ -42375,6 +55069,12 @@ Configuration error.
 .
 Language=Japanese
 Configuration error.
+.
+Language=Chinese
+配置错误。
+.
+Language=Taiwanese
+設定錯誤。
 .
 
 MessageId=15011
@@ -42396,6 +55096,12 @@ The query result is stale or invalid and must be recreated. This may be due to t
 Language=Japanese
 The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
 .
+Language=Chinese
+查询结果已过时或无效，必须重新创建。这可能是由于创建查询结果后日志被清除或滚动覆盖所致。
+.
+Language=Taiwanese
+查詢結果已過時或無效，必須重新建立。這可能是因為建立查詢結果後記錄已清除或循環覆寫所致。
+.
 
 MessageId=15012
 Severity=Success
@@ -42415,6 +55121,12 @@ The query result is currently at an invalid position.
 .
 Language=Japanese
 The query result is currently at an invalid position.
+.
+Language=Chinese
+查询结果当前处于无效位置。
+.
+Language=Taiwanese
+查詢結果目前位於無效的位置。
 .
 
 MessageId=15013
@@ -42436,6 +55148,12 @@ Registered MSXML doesn't support validation.
 Language=Japanese
 Registered MSXML doesn't support validation.
 .
+Language=Chinese
+已注册的 MSXML 不支持验证。
+.
+Language=Taiwanese
+已登錄的 MSXML 不支援驗證。
+.
 
 MessageId=15014
 Severity=Success
@@ -42455,6 +55173,12 @@ An expression can only be followed by a change-of-scope operation if the express
 .
 Language=Japanese
 An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+Language=Chinese
+只有当表达式的计算结果为节点集且尚不属于其他更改作用域操作时，该表达式后面才能跟更改作用域操作。
+.
+Language=Taiwanese
+只有當運算式評估為節點集且不屬於另一個變更範圍作業的一部分時，運算式後面才可以接著變更範圍作業。
 .
 
 MessageId=15015
@@ -42476,6 +55200,12 @@ Cannot perform a step operation from a term that does not represent an element s
 Language=Japanese
 Cannot perform a step operation from a term that does not represent an element set.
 .
+Language=Chinese
+无法从不表示元素集的项执行步进操作。
+.
+Language=Taiwanese
+無法從不代表元素集的詞彙執行步驟作業。
+.
 
 MessageId=15016
 Severity=Success
@@ -42495,6 +55225,12 @@ Left-hand side arguments to binary operators must be either attributes, nodes or
 .
 Language=Japanese
 Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+Language=Chinese
+二元运算符的左侧参数必须是属性、节点或变量。右侧参数必须是常量。
+.
+Language=Taiwanese
+二元運算子的左側引數必須是屬性、節點或變數。右側引數必須是常數。
 .
 
 MessageId=15017
@@ -42516,6 +55252,12 @@ A step operation must involve a node test or, in the case of a predicate, an alg
 Language=Japanese
 A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
 .
+Language=Chinese
+步进操作必须涉及节点测试，或者在谓词的情况下，必须涉及一个代数表达式，用于测试前一个节点集中的每个节点。
+.
+Language=Taiwanese
+步驟作業必須包含節點測試，或在述詞的情況下，包含用來測試前面節點集中每個節點的代數運算式。
+.
 
 MessageId=15018
 Severity=Success
@@ -42535,6 +55277,12 @@ This data type is currently unsupported.
 .
 Language=Japanese
 This data type is currently unsupported.
+.
+Language=Chinese
+当前不支持此数据类型。
+.
+Language=Taiwanese
+目前不支援此資料類型。
 .
 
 MessageId=15019
@@ -42556,6 +55304,12 @@ A syntax error occurred at position %1!d!
 Language=Japanese
 A syntax error occurred at position %1!d!
 .
+Language=Chinese
+在位置 %1!d! 处发生语法错误
+.
+Language=Taiwanese
+位置 %1!d! 發生語法錯誤
+.
 
 MessageId=15020
 Severity=Success
@@ -42575,6 +55329,12 @@ This operator is unsupported by this implementation of the filter.
 .
 Language=Japanese
 This operator is unsupported by this implementation of the filter.
+.
+Language=Chinese
+筛选器的此实现不支持此运算符。
+.
+Language=Taiwanese
+此篩選器實作不支援這個運算子。
 .
 
 MessageId=15021
@@ -42596,6 +55356,12 @@ An unexpected token was encountered.
 Language=Japanese
 An unexpected token was encountered.
 .
+Language=Chinese
+遇到意外的令牌。
+.
+Language=Taiwanese
+遇到未預期的權杖。
+.
 
 MessageId=15022
 Severity=Success
@@ -42615,6 +55381,12 @@ The requested operation cannot be performed over an enabled direct channel. The 
 .
 Language=Japanese
 The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+Language=Chinese
+无法对已启用的直接通道执行所请求的操作。必须先禁用该通道。
+.
+Language=Taiwanese
+無法在已啟用的直接通道上執行所要求的作業。必須先停用此通道。
 .
 
 MessageId=15023
@@ -42636,6 +55408,12 @@ Channel property %1 contains an invalid value. The value has an invalid type, is
 Language=Japanese
 Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
 .
+Language=Chinese
+通道属性 %1 包含无效值。该值的类型无效、超出其有效范围、无法更改，或者不受此类型的通道支持。
+.
+Language=Taiwanese
+通道屬性 %1 包含無效的值。該值的類型無效、超出其有效範圍、無法變更，或不支援這種類型的通道。
+.
 
 MessageId=15024
 Severity=Success
@@ -42655,6 +55433,12 @@ Publisher property %1 contains an invalid value. The value has an invalid type, 
 .
 Language=Japanese
 Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+Language=Chinese
+发布者属性 %1 包含无效值。该值的类型无效、超出其有效范围、无法更改，或者不受此类型的发布者支持。
+.
+Language=Taiwanese
+發行者屬性 %1 包含無效的值。該值的類型無效、超出其有效範圍、無法變更，或不支援這種類型的發行者。
 .
 
 MessageId=15025
@@ -42676,6 +55460,12 @@ The channel failed to activate.
 Language=Japanese
 The channel failed to activate.
 .
+Language=Chinese
+通道激活失败。
+.
+Language=Taiwanese
+通道啟用失敗。
+.
 
 MessageId=15026
 Severity=Success
@@ -42695,6 +55485,12 @@ The XPath expression exceeded the supported complexity. Simplify the expression 
 .
 Language=Japanese
 The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+Language=Chinese
+XPath 表达式超出了支持的复杂度。请简化表达式或将其拆分为多个表达式。
+.
+Language=Taiwanese
+XPath 運算式超過支援的複雜度。請簡化運算式或將其拆分成多個運算式。
 .
 
 MessageId=15027
@@ -42716,6 +55512,12 @@ The message resource is present but the message was not found in the message tab
 Language=Japanese
 The message resource is present but the message was not found in the message table.
 .
+Language=Chinese
+消息资源存在，但在消息表中找不到该消息。
+.
+Language=Taiwanese
+訊息資源存在，但在訊息表中找不到該訊息。
+.
 
 MessageId=15028
 Severity=Success
@@ -42735,6 +55537,12 @@ The message ID for the desired message could not be found.
 .
 Language=Japanese
 The message ID for the desired message could not be found.
+.
+Language=Chinese
+找不到所需消息的消息 ID。
+.
+Language=Taiwanese
+找不到所需訊息的訊息識別碼。
 .
 
 MessageId=15029
@@ -42756,6 +55564,12 @@ The substitution string for insert index (%1) could not be found.
 Language=Japanese
 The substitution string for insert index (%1) could not be found.
 .
+Language=Chinese
+找不到插入索引（%1）的替换字符串。
+.
+Language=Taiwanese
+找不到插入索引（%1）的替代字串。
+.
 
 MessageId=15030
 Severity=Success
@@ -42775,6 +55589,12 @@ The description string for parameter reference (%1) could not be found.
 .
 Language=Japanese
 The description string for parameter reference (%1) could not be found.
+.
+Language=Chinese
+找不到参数引用（%1）的描述字符串。
+.
+Language=Taiwanese
+找不到參數參考（%1）的描述字串。
 .
 
 MessageId=15031
@@ -42796,6 +55616,12 @@ The maximum number of replacements has been reached.
 Language=Japanese
 The maximum number of replacements has been reached.
 .
+Language=Chinese
+已达到最大替换次数。
+.
+Language=Taiwanese
+已達到取代次數上限。
+.
 
 MessageId=15032
 Severity=Success
@@ -42815,6 +55641,12 @@ The event definition could not be found for event ID (%1).
 .
 Language=Japanese
 The event definition could not be found for event ID (%1).
+.
+Language=Chinese
+找不到事件 ID（%1）的事件定义。
+.
+Language=Taiwanese
+找不到事件識別碼（%1）的事件定義。
 .
 
 MessageId=15033
@@ -42836,6 +55668,12 @@ The locale specific resource for the desired message is not present.
 Language=Japanese
 The locale specific resource for the desired message is not present.
 .
+Language=Chinese
+所需消息的特定于区域设置的资源不存在。
+.
+Language=Taiwanese
+所需訊息的地區設定專屬資源不存在。
+.
 
 MessageId=15034
 Severity=Success
@@ -42855,6 +55693,12 @@ The resource is too old and is not supported.
 .
 Language=Japanese
 The resource is too old and is not supported.
+.
+Language=Chinese
+该资源版本过旧，不受支持。
+.
+Language=Taiwanese
+該資源太舊，不受支援。
 .
 
 MessageId=15035
@@ -42876,6 +55720,12 @@ The resource is too new and is not supported.
 Language=Japanese
 The resource is too new and is not supported.
 .
+Language=Chinese
+该资源版本过新，不受支持。
+.
+Language=Taiwanese
+該資源太新，不受支援。
+.
 
 MessageId=15036
 Severity=Success
@@ -42895,6 +55745,12 @@ The channel at index %1!d! of the query can't be opened.
 .
 Language=Japanese
 The channel at index %1!d! of the query can't be opened.
+.
+Language=Chinese
+无法打开查询中索引为 %1!d! 的通道。
+.
+Language=Taiwanese
+無法開啟查詢中索引為 %1!d! 的通道。
 .
 
 MessageId=15037
@@ -42916,6 +55772,12 @@ The publisher has been disabled and its resource is not available. This usually 
 Language=Japanese
 The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
 .
+Language=Chinese
+发布者已被禁用，其资源不可用。这通常发生在发布者正在卸载或升级的过程中。
+.
+Language=Taiwanese
+發行者已停用，其資源無法使用。這通常會在發行者正在解除安裝或升級時發生。
+.
 
 MessageId=15038
 Severity=Success
@@ -42935,6 +55797,12 @@ Attempted to create a numeric type that is outside of its valid range.
 .
 Language=Japanese
 Attempted to create a numeric type that is outside of its valid range.
+.
+Language=Chinese
+试图创建超出其有效范围的数值类型。
+.
+Language=Taiwanese
+嘗試建立超出其有效範圍的數值類型。
 .
 
 MessageId=0x4001
@@ -42956,6 +55824,12 @@ Not implemented
 Language=Japanese
 Not implemented
 .
+Language=Chinese
+未实现
+.
+Language=Taiwanese
+尚未實作
+.
 
 MessageId=0x4004
 Severity=Warning
@@ -42975,6 +55849,12 @@ Operation aborted
 .
 Language=Japanese
 Operation aborted
+.
+Language=Chinese
+操作已中止
+.
+Language=Taiwanese
+作業已中止
 .
 
 MessageId=0x4005
@@ -42996,6 +55876,12 @@ Unspecified error
 Language=Japanese
 Unspecified error
 .
+Language=Chinese
+未指定的错误
+.
+Language=Taiwanese
+未指定的錯誤
+.
 
 MessageId=0xFFFF
 Severity=Warning
@@ -43015,6 +55901,12 @@ Catastrophic failure
 .
 Language=Japanese
 Catastrophic failure
+.
+Language=Chinese
+灾难性故障
+.
+Language=Taiwanese
+嚴重失敗
 .
 
 MessageId=0x000E
@@ -43036,6 +55928,12 @@ Out of memory
 Language=Japanese
 この操作を完了するのに十分なメモリ リソースがありません。
 .
+Language=Chinese
+内存不足
+.
+Language=Taiwanese
+記憶體不足
+.
 
 MessageId=0x0057
 Severity=Warning
@@ -43055,6 +55953,12 @@ One or more arguments are invalid
 .
 Language=Japanese
 パラメータが不正です。
+.
+Language=Chinese
+一个或多个参数无效
+.
+Language=Taiwanese
+一或多個引數無效
 .
 
 MessageId=0x0006
@@ -43076,6 +55980,12 @@ Invalid handle
 Language=Japanese
 ハンドルが無効です。
 .
+Language=Chinese
+无效的句柄
+.
+Language=Taiwanese
+無效的控制代碼
+.
 
 MessageId=0x0005
 Severity=Warning
@@ -43095,6 +56005,12 @@ General access denied error
 .
 Language=Japanese
 一般的なアクセス拒否エラーです。
+.
+Language=Chinese
+常规拒绝访问错误
+.
+Language=Taiwanese
+一般存取遭拒錯誤
 .
 
 
@@ -43117,6 +56033,12 @@ Invalid OLEVERB structure
 Language=Japanese
 無効な OLEVERB 構造体です。
 .
+Language=Chinese
+无效的 OLEVERB 结构
+.
+Language=Taiwanese
+無效的 OLEVERB 結構
+.
 
 MessageId=0x0001
 Severity=Warning
@@ -43138,6 +56060,12 @@ Language=Japanese
 無効なアドバイス フラグです。
 
 .
+Language=Chinese
+无效的建议标志
+.
+Language=Taiwanese
+無效的建議旗標
+.
 
 MessageId=0x0002
 Severity=Warning
@@ -43158,6 +56086,12 @@ Can't enumerate any more, because the associated data is missing
 Language=Japanese
 関連データがないため、これ以上列挙できません。
 .
+Language=Chinese
+由于缺少关联数据，无法继续枚举
+.
+Language=Taiwanese
+由於遺失相關資料，無法繼續列舉
+.
 
 MessageId=0x0003
 Severity=Warning
@@ -43177,6 +56111,12 @@ This implementation doesn't take advises
 .
 Language=Japanese
 この実装はアドバイスを受けません。
+.
+Language=Chinese
+此实现不接受建议
+.
+Language=Taiwanese
+此實作不接受建議
 .
 
 MessageId=0x0004
@@ -43199,6 +56139,12 @@ Language=Japanese
 この接続IDには接続がありません。
 
 .
+Language=Chinese
+没有此连接 ID 的连接
+.
+Language=Taiwanese
+沒有此連線識別碼的連線
+.
 
 MessageId=0x0005
 Severity=Warning
@@ -43218,6 +56164,12 @@ Need to run the object to perform this operation
 .
 Language=Japanese
 この操作を実行するには、オブジェクトを実行する必要があります。
+.
+Language=Chinese
+需要运行对象才能执行此操作
+.
+Language=Taiwanese
+需要執行物件才能執行此操作
 .
 
 MessageId=0x0006
@@ -43239,6 +56191,12 @@ There is no cache to operate on
 Language=Japanese
 操作するキャッシュがありません。
 .
+Language=Chinese
+没有可供操作的缓存
+.
+Language=Taiwanese
+沒有可供操作的快取
+.
 
 MessageId=0x0007
 Severity=Warning
@@ -43258,6 +56216,12 @@ Uninitialized object
 .
 Language=Japanese
 初期化されていないオブジェクトです。
+.
+Language=Chinese
+未初始化的对象
+.
+Language=Taiwanese
+未初始化的物件
 .
 
 MessageId=0x0008
@@ -43280,6 +56244,12 @@ Language=Japanese
 リンクされたオブジェクトのソース クラスが変更されました。
 
 .
+Language=Chinese
+链接对象的源类已更改
+.
+Language=Taiwanese
+連結物件的來源類別已變更
+.
 
 MessageId=0x0009
 Severity=Warning
@@ -43299,6 +56269,12 @@ Not able to get the moniker of the object
 .
 Language=Japanese
 オブジェクトのモニカを取得できません。
+.
+Language=Chinese
+无法获取对象的名字对象
+.
+Language=Taiwanese
+無法取得物件的 Moniker
 .
 
 MessageId=0x000A
@@ -43320,6 +56296,12 @@ Not able to bind to the source
 Language=Japanese
 ソースにバインドできません。
 .
+Language=Chinese
+无法绑定到源
+.
+Language=Taiwanese
+無法繫結至來源
+.
 
 MessageId=0x000B
 Severity=Warning
@@ -43339,6 +56321,12 @@ Object is static; operation not allowed
 .
 Language=Japanese
 オブジェクトは静的です。操作できません。
+.
+Language=Chinese
+对象是静态的；不允许执行该操作
+.
+Language=Taiwanese
+物件為靜態；不允許執行操作
 .
 
 MessageId=0x000C
@@ -43360,6 +56348,12 @@ User canceled out of save dialog
 Language=Japanese
 ユーザーが保存ダイアログからキャンセルしました。
 .
+Language=Chinese
+用户从保存对话框中取消
+.
+Language=Taiwanese
+使用者已從儲存對話方塊取消
+.
 
 MessageId=0x000D
 Severity=Warning
@@ -43379,6 +56373,12 @@ Invalid rectangle
 .
 Language=Japanese
 無効な長方形です。
+.
+Language=Chinese
+无效的矩形
+.
+Language=Taiwanese
+無效的矩形
 .
 
 MessageId=0x000E
@@ -43400,6 +56400,12 @@ compobj.dll is too old for the ole2.dll initialized
 Language=Japanese
 compobj.dll は ole2.dll が初期化されるには古すぎます。
 .
+Language=Chinese
+compobj.dll 版本太旧，无法满足已初始化的 ole2.dll 的要求
+.
+Language=Taiwanese
+compobj.dll 版本太舊，無法搭配已初始化的 ole2.dll 使用
+.
 
 MessageId=0x000F
 Severity=Warning
@@ -43419,6 +56425,12 @@ Invalid window handle
 .
 Language=Japanese
 無効なウィンドウハンドルです。
+.
+Language=Chinese
+无效的窗口句柄
+.
+Language=Taiwanese
+無效的視窗控制代碼
 .
 
 MessageId=0x0010
@@ -43440,6 +56452,12 @@ Object is not in any of the inplace active states
 Language=Japanese
 オブジェクトがいずれのインプレース アクティブ状態でもありません。
 .
+Language=Chinese
+对象未处于任何就地活动状态
+.
+Language=Taiwanese
+物件未處於任何就地作用中狀態
+.
 
 MessageId=0x0011
 Severity=Warning
@@ -43459,6 +56477,12 @@ Not able to convert object
 .
 Language=Japanese
 オブジェクトを変換できません。
+.
+Language=Chinese
+无法转换对象
+.
+Language=Taiwanese
+無法轉換物件
 .
 
 MessageId=0x0012
@@ -43480,6 +56504,12 @@ Not able to perform the operation because object is not given storage yet
 Language=Japanese
 オブジェクトにまだストレージが与えられていないため、操作を実行できません。
 .
+Language=Chinese
+由于尚未为对象提供存储，因此无法执行该操作
+.
+Language=Taiwanese
+由於尚未指定物件的儲存空間，因此無法執行操作
+.
 
 MessageId=0x0064
 Severity=Warning
@@ -43499,6 +56529,12 @@ Invalid FORMATETC structure
 .
 Language=Japanese
 無効な FORMATETC 構造体です。
+.
+Language=Chinese
+无效的 FORMATETC 结构
+.
+Language=Taiwanese
+無效的 FORMATETC 結構
 .
 
 MessageId=0x0065
@@ -43520,6 +56556,12 @@ Invalid DVTARGETDEVICE structure
 Language=Japanese
 無効な DVTARGETDEVICE 構造体です。
 .
+Language=Chinese
+无效的 DVTARGETDEVICE 结构
+.
+Language=Taiwanese
+無效的 DVTARGETDEVICE 結構
+.
 
 MessageId=0x0066
 Severity=Warning
@@ -43539,6 +56581,12 @@ Invalid STDGMEDIUM structure
 .
 Language=Japanese
 無効な STDGMEDIUM 構造体です。
+.
+Language=Chinese
+无效的 STDGMEDIUM 结构
+.
+Language=Taiwanese
+無效的 STDGMEDIUM 結構
 .
 
 MessageId=0x0067
@@ -43560,6 +56608,12 @@ Invalid STATDATA structure
 Language=Japanese
 無効な STATDATA 構造体です。
 .
+Language=Chinese
+无效的 STATDATA 结构
+.
+Language=Taiwanese
+無效的 STATDATA 結構
+.
 
 MessageId=0x0068
 Severity=Warning
@@ -43579,6 +56633,12 @@ Invalid lindex
 .
 Language=Japanese
 無効な lindex です。
+.
+Language=Chinese
+无效的 lindex
+.
+Language=Taiwanese
+無效的 lindex
 .
 
 MessageId=0x0069
@@ -43600,6 +56660,12 @@ Invalid tymed
 Language=Japanese
 無効な tymed です。
 .
+Language=Chinese
+无效的 tymed
+.
+Language=Taiwanese
+無效的 tymed
+.
 
 MessageId=0x006A
 Severity=Warning
@@ -43619,6 +56685,12 @@ Invalid clipboard format
 .
 Language=Japanese
 無効なクリップボード形式です。
+.
+Language=Chinese
+无效的剪贴板格式
+.
+Language=Taiwanese
+無效的剪貼簿格式
 .
 
 MessageId=0x006B
@@ -43640,6 +56712,12 @@ Invalid aspect(s)
 Language=Japanese
 無効なアスペクトです。
 .
+Language=Chinese
+无效的方面
+.
+Language=Taiwanese
+無效的外觀
+.
 
 MessageId=0x006C
 Severity=Warning
@@ -43659,6 +56737,12 @@ tdSize parameter of the DVTARGETDEVICE structure is invalid
 .
 Language=Japanese
 DVTARGETDEVICE 構造体の tdSize パラメータが無効です。
+.
+Language=Chinese
+DVTARGETDEVICE 结构的 tdSize 参数无效
+.
+Language=Taiwanese
+DVTARGETDEVICE 結構的 tdSize 參數無效
 .
 
 MessageId=0x006D
@@ -43680,6 +56764,12 @@ Object doesn't support IViewObject interface
 Language=Japanese
 オブジェクトがIViewObjectインターフェイスをサポートしていません。
 .
+Language=Chinese
+对象不支持 IViewObject 接口
+.
+Language=Taiwanese
+物件不支援 IViewObject 介面
+.
 
 MessageId=0x0100
 Severity=Warning
@@ -43699,6 +56789,12 @@ Trying to revoke a drop target that has not been registered
 .
 Language=Japanese
 登録されていないドロップ目標を取り消そうとしています。
+.
+Language=Chinese
+试图撤消尚未注册的拖放目标
+.
+Language=Taiwanese
+嘗試撤銷尚未註冊的置放目標
 .
 
 MessageId=0x0101
@@ -43720,6 +56816,12 @@ This window has already been registered as a drop target
 Language=Japanese
 このウィンドウはすでにドロップターゲットとして登録されています。
 .
+Language=Chinese
+此窗口已被注册为拖放目标
+.
+Language=Taiwanese
+此視窗已註冊為置放目標
+.
 
 MessageId=0x0102
 Severity=Warning
@@ -43739,6 +56841,12 @@ Invalid window handle
 .
 Language=Japanese
 無効なウィンドウ ハンドルです。
+.
+Language=Chinese
+无效的窗口句柄
+.
+Language=Taiwanese
+無效的視窗控制代碼
 .
 
 MessageId=0x0110
@@ -43760,6 +56868,12 @@ Class does not support aggregation (or class object is remote)
 Language=Japanese
 クラスが集約をサポートしていません (またはクラス・オブジェクトがリモートです)。
 .
+Language=Chinese
+类不支持聚合（或类对象是远程的）
+.
+Language=Taiwanese
+類別不支援彙總（或類別物件是遠端的）
+.
 
 MessageId=0x0111
 Severity=Warning
@@ -43779,6 +56893,12 @@ ClassFactory cannot supply requested class
 .
 Language=Japanese
 ClassFactory が要求されたクラスを提供できません。
+.
+Language=Chinese
+ClassFactory 无法提供请求的类
+.
+Language=Taiwanese
+ClassFactory 無法提供要求的類別
 .
 
 MessageId=0x0112
@@ -43800,6 +56920,12 @@ Class is not licensed for use
 Language=Japanese
 クラスの使用が許可されていません。
 .
+Language=Chinese
+类未获得使用许可
+.
+Language=Taiwanese
+類別尚未取得使用授權
+.
 
 MessageId=0x0150
 Severity=Warning
@@ -43819,6 +56945,12 @@ Could not read key from registry
 .
 Language=Japanese
 Could not read key from registry
+.
+Language=Chinese
+无法从注册表读取项
+.
+Language=Taiwanese
+無法從登錄讀取機碼
 .
 
 MessageId=0x0151
@@ -43840,6 +56972,12 @@ Could not write key to registry
 Language=Japanese
 Could not write key to registry
 .
+Language=Chinese
+无法将项写入注册表
+.
+Language=Taiwanese
+無法將機碼寫入登錄
+.
 
 MessageId=0x0152
 Severity=Warning
@@ -43859,6 +56997,12 @@ Could not find the key in the registry
 .
 Language=Japanese
 Could not find the key in the registry
+.
+Language=Chinese
+无法在注册表中找到该项
+.
+Language=Taiwanese
+在登錄中找不到機碼
 .
 
 MessageId=0x0153
@@ -43880,6 +57024,12 @@ Invalid value for registry
 Language=Japanese
 Invalid value for registry
 .
+Language=Chinese
+注册表的值无效
+.
+Language=Taiwanese
+登錄的值無效
+.
 
 MessageId=0x0154
 Severity=Warning
@@ -43899,6 +57049,12 @@ Class not registered
 .
 Language=Japanese
 Class not registered
+.
+Language=Chinese
+没有注册类
+.
+Language=Taiwanese
+未註冊類別
 .
 
 MessageId=0x0155
@@ -43920,6 +57076,12 @@ Interface not registered
 Language=Japanese
 Interface not registered
 .
+Language=Chinese
+没有注册接口
+.
+Language=Taiwanese
+未註冊介面
+.
 
 MessageId=0x0156
 Severity=Warning
@@ -43940,6 +57102,12 @@ Threading model entry is not valid
 Language=Japanese
 Threading model entry is not valid
 .
+Language=Chinese
+线程模型条目无效
+.
+Language=Taiwanese
+執行緒模型項目無效
+.
 
 MessageId=0x0157
 Severity=Warning
@@ -43959,6 +57127,12 @@ A registration in a package violates package-specific policies
 .
 Language=Japanese
 A registration in a package violates package-specific policies
+.
+Language=Chinese
+程序包中的注册违反了特定于程序包的策略
+.
+Language=Taiwanese
+套件中的註冊違反套件特定原則
 .
 
 ; TODO: the other FACILITY_ITF messages, VIEW_E_DRAW and CAT_E_ to CO_E_, are missing
@@ -43982,6 +57156,12 @@ Unknown trust provider.
 Language=Japanese
 Unknown trust provider.
 .
+Language=Chinese
+未知的信任提供程序。
+.
+Language=Taiwanese
+未知的信任提供者。
+.
 
 MessageId=0x0002
 Severity=Warning
@@ -44001,6 +57181,12 @@ The trust verification action specified is not supported by the specified trust 
 .
 Language=Japanese
 The trust verification action specified is not supported by the specified trust provider.
+.
+Language=Chinese
+指定的信任提供程序不支持指定的信任验证操作。
+.
+Language=Taiwanese
+指定的信任提供者不支援指定的信任驗證動作。
 .
 
 MessageId=0x0003
@@ -44022,6 +57208,12 @@ The form specified for the subject is not one supported or known by the specifie
 Language=Japanese
 The form specified for the subject is not one supported or known by the specified trust provider.
 .
+Language=Chinese
+为主题指定的格式不受指定的信任提供程序支持或不被其识别。
+.
+Language=Taiwanese
+為主旨指定的格式不受指定的信任提供者支援或不為其所知。
+.
 
 MessageId=0x0004
 Severity=Warning
@@ -44041,6 +57233,12 @@ The subject is not trusted for the specified action.
 .
 Language=Japanese
 The subject is not trusted for the specified action.
+.
+Language=Chinese
+不信任该主题执行指定的操作。
+.
+Language=Taiwanese
+該主旨未受信任以執行指定的動作。
 .
 
 MessageId=0x0005
@@ -44062,6 +57260,12 @@ Error due to problem in ASN.1 encoding process.
 Language=Japanese
 Error due to problem in ASN.1 encoding process.
 .
+Language=Chinese
+由于 ASN.1 编码过程中的问题而导致的错误。
+.
+Language=Taiwanese
+由於 ASN.1 編碼程序發生問題而導致的錯誤。
+.
 
 MessageId=0x0006
 Severity=Warning
@@ -44081,6 +57285,12 @@ Error due to problem in ASN.1 decoding process.
 .
 Language=Japanese
 Error due to problem in ASN.1 decoding process.
+.
+Language=Chinese
+由于 ASN.1 解码过程中的问题而导致的错误。
+.
+Language=Taiwanese
+由於 ASN.1 解碼程序發生問題而導致的錯誤。
 .
 
 MessageId=0x0007
@@ -44102,6 +57312,12 @@ Reading / writing Extensions where Attributes are appropriate, and vice versa.
 Language=Japanese
 Reading / writing Extensions where Attributes are appropriate, and vice versa.
 .
+Language=Chinese
+在适合使用属性的位置读/写扩展，反之亦然。
+.
+Language=Taiwanese
+在適合使用屬性的位置讀取/寫入延伸，反之亦然。
+.
 
 MessageId=0x0008
 Severity=Warning
@@ -44121,6 +57337,12 @@ Unspecified cryptographic failure.
 .
 Language=Japanese
 Unspecified cryptographic failure.
+.
+Language=Chinese
+未指定的加密失败。
+.
+Language=Taiwanese
+未指定的密碼編譯失敗。
 .
 
 MessageId=0x0009
@@ -44142,6 +57364,12 @@ The size of the data could not be determined.
 Language=Japanese
 The size of the data could not be determined.
 .
+Language=Chinese
+无法确定数据的大小。
+.
+Language=Taiwanese
+無法判斷資料的大小。
+.
 
 MessageId=0x000A
 Severity=Warning
@@ -44161,6 +57389,12 @@ The size of the indefinite-sized data could not be determined.
 .
 Language=Japanese
 The size of the indefinite-sized data could not be determined.
+.
+Language=Chinese
+无法确定不定大小数据的大小。
+.
+Language=Taiwanese
+無法判斷不定大小資料的大小。
 .
 
 MessageId=0x000B
@@ -44182,6 +57416,12 @@ This object does not read and write self-sizing data.
 Language=Japanese
 This object does not read and write self-sizing data.
 .
+Language=Chinese
+此对象不读写自调整大小的数据。
+.
+Language=Taiwanese
+此物件不會讀取與寫入自動調整大小的資料。
+.
 
 MessageId=0x0100
 Severity=Warning
@@ -44201,6 +57441,12 @@ No signature was present in the subject.
 .
 Language=Japanese
 No signature was present in the subject.
+.
+Language=Chinese
+主题中没有签名。
+.
+Language=Taiwanese
+主旨中沒有簽章。
 .
 
 MessageId=0x0101
@@ -44222,6 +57468,12 @@ A required certificate is not within its validity period when verifying against 
 Language=Japanese
 A required certificate is not within its validity period when verifying against the current system clock or the timestamp in the signed file.
 .
+Language=Chinese
+根据当前系统时钟或签名文件中的时间戳验证时，必需的证书不在其有效期内。
+.
+Language=Taiwanese
+與目前的系統時鐘或已簽署檔案中的時間戳記驗證時，所需的憑證不在其有效期間內。
+.
 
 MessageId=0x0102
 Severity=Warning
@@ -44241,6 +57493,12 @@ The validity periods of the certification chain do not nest correctly.
 .
 Language=Japanese
 The validity periods of the certification chain do not nest correctly.
+.
+Language=Chinese
+证书链的有效期没有正确嵌套。
+.
+Language=Taiwanese
+憑證鏈結的有效期間未正確巢狀。
 .
 
 MessageId=0x0103
@@ -44262,6 +57520,12 @@ A certificate that can only be used as an end-entity is being used as a CA or vi
 Language=Japanese
 A certificate that can only be used as an end-entity is being used as a CA or vice versa.
 .
+Language=Chinese
+只能用作最终实体的证书被用作 CA，反之亦然。
+.
+Language=Taiwanese
+只能當成終端實體使用的憑證正在被當成 CA 使用，反之亦然。
+.
 
 MessageId=0x0104
 Severity=Warning
@@ -44281,6 +57545,12 @@ A path length constraint in the certification chain has been violated.
 .
 Language=Japanese
 A path length constraint in the certification chain has been violated.
+.
+Language=Chinese
+违反了证书链中的路径长度限制。
+.
+Language=Taiwanese
+違反憑證鏈結中的路徑長度限制。
 .
 
 MessageId=0x0105
@@ -44302,6 +57572,12 @@ A certificate contains an unknown extension that is marked 'critical'.
 Language=Japanese
 A certificate contains an unknown extension that is marked 'critical'.
 .
+Language=Chinese
+证书包含一个标记为“关键”的未知扩展。
+.
+Language=Taiwanese
+憑證包含一個標示為「關鍵」的未知擴充功能。
+.
 
 MessageId=0x0106
 Severity=Warning
@@ -44321,6 +57597,12 @@ A certificate being used for a purpose other than the ones specified by its CA.
 .
 Language=Japanese
 A certificate being used for a purpose other than the ones specified by its CA.
+.
+Language=Chinese
+证书正用于其 CA 指定用途之外的用途。
+.
+Language=Taiwanese
+憑證正用於其 CA 指定用途以外的用途。
 .
 
 MessageId=0x0107
@@ -44342,6 +57624,12 @@ A parent of a given certificate in fact did not issue that child certificate.
 Language=Japanese
 A parent of a given certificate in fact did not issue that child certificate.
 .
+Language=Chinese
+给定证书的父证书实际上并未颁发该子证书。
+.
+Language=Taiwanese
+指定憑證的父系憑證事實上並未簽發該子系憑證。
+.
 
 MessageId=0x0108
 Severity=Warning
@@ -44361,6 +57649,12 @@ A certificate is missing or has an empty value for an important field, such as a
 .
 Language=Japanese
 A certificate is missing or has an empty value for an important field, such as a subject or issuer name.
+.
+Language=Chinese
+证书缺少重要字段（如使用者或颁发者名称）或该字段值为空。
+.
+Language=Taiwanese
+憑證遺漏重要欄位或重要欄位的值為空白，例如主體或簽發者名稱。
 .
 
 MessageId=0x0109
@@ -44382,6 +57676,12 @@ A certificate chain processed, but terminated in a root certificate which is not
 Language=Japanese
 A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider.
 .
+Language=Chinese
+已处理证书链，但终止于不受信任提供程序信任的根证书。
+.
+Language=Taiwanese
+已處理憑證鏈結，但終止於不被信任提供者信任的根憑證。
+.
 
 MessageId=0x010A
 Severity=Warning
@@ -44401,6 +57701,12 @@ A certificate chain could not be built to a trusted root authority.
 .
 Language=Japanese
 A certificate chain could not be built to a trusted root authority.
+.
+Language=Chinese
+无法建立到受信任根颁发机构的证书链。
+.
+Language=Taiwanese
+無法建立通往受信任根授權單位的憑證鏈結。
 .
 
 MessageId=0x010B
@@ -44422,6 +57728,12 @@ Generic trust failure.
 Language=Japanese
 Generic trust failure.
 .
+Language=Chinese
+一般性信任失败。
+.
+Language=Taiwanese
+一般性信任失敗。
+.
 
 MessageId=0x010C
 Severity=Warning
@@ -44441,6 +57753,12 @@ A certificate was explicitly revoked by its issuer.
 .
 Language=Japanese
 A certificate was explicitly revoked by its issuer.
+.
+Language=Chinese
+证书已被其颁发者显式吊销。
+.
+Language=Taiwanese
+憑證已由其簽發者明確撤銷。
 .
 
 MessageId=0x010D
@@ -44462,6 +57780,12 @@ The certification path terminates with the test root which is not trusted with t
 Language=Japanese
 The certification path terminates with the test root which is not trusted with the current policy settings.
 .
+Language=Chinese
+证书路径终止于测试根证书，当前策略设置不信任该测试根证书。
+.
+Language=Taiwanese
+憑證路徑終止於測試根憑證，在目前的原則設定下不受信任。
+.
 
 MessageId=0x010E
 Severity=Warning
@@ -44481,6 +57805,12 @@ The revocation process could not continue - the certificate(s) could not be chec
 .
 Language=Japanese
 The revocation process could not continue - the certificate(s) could not be checked.
+.
+Language=Chinese
+吊销过程无法继续 - 无法检查证书。
+.
+Language=Taiwanese
+無法繼續撤銷程序 - 無法檢查憑證。
 .
 
 MessageId=0x010F
@@ -44502,6 +57832,12 @@ The certificate's CN name does not match the passed value.
 Language=Japanese
 The certificate's CN name does not match the passed value.
 .
+Language=Chinese
+证书的 CN 名称与传递的值不匹配。
+.
+Language=Taiwanese
+憑證的 CN 名稱與傳遞的值不符。
+.
 
 MessageId=0x0110
 Severity=Warning
@@ -44521,6 +57857,12 @@ The certificate is not valid for the requested usage.
 .
 Language=Japanese
 The certificate is not valid for the requested usage.
+.
+Language=Chinese
+该证书对请求的用法无效。
+.
+Language=Taiwanese
+此憑證對要求的用法無效。
 .
 
 MessageId=0x0111
@@ -44542,6 +57884,12 @@ The certificate was explicitly marked as untrusted by the user.
 Language=Japanese
 The certificate was explicitly marked as untrusted by the user.
 .
+Language=Chinese
+该证书已被用户显式标记为不受信任。
+.
+Language=Taiwanese
+使用者已明確將此憑證標示為不受信任。
+.
 
 MessageId=0x0112
 Severity=Warning
@@ -44561,6 +57909,12 @@ A certification chain processed correctly, but one of the CA certificates is not
 .
 Language=Japanese
 A certification chain processed correctly, but one of the CA certificates is not trusted by the policy provider.
+.
+Language=Chinese
+已正确处理证书链，但其中一个 CA 证书不受策略提供程序信任。
+.
+Language=Taiwanese
+已正確處理憑證鏈結，但原則提供者不信任其中一個 CA 憑證。
 .
 
 MessageId=0x0113
@@ -44582,6 +57936,12 @@ The certificate has invalid policy.
 Language=Japanese
 The certificate has invalid policy.
 .
+Language=Chinese
+该证书具有无效策略。
+.
+Language=Taiwanese
+憑證的原則無效。
+.
 
 MessageId=0x0114
 Severity=Warning
@@ -44601,4 +57961,10 @@ The certificate has an invalid name. The name is not included in the permitted l
 .
 Language=Japanese
 The certificate has an invalid name. The name is not included in the permitted list or is explicitly excluded.
+.
+Language=Chinese
+证书名称无效。该名称未包含在允许列表中或已被显式排除。
+.
+Language=Taiwanese
+憑證具有無效的名稱。該名稱未包含在允許清單中，或是已明確排除。
 .

@@ -1133,3 +1133,94 @@ START_TEST(more)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(more_bom_only)
+{
+    static const BYTE BomOnly[] = { 0xFF, 0xFE };
+    static const BYTE BomNul[] = { 0xFF, 0xFE, 0, 0 };
+    static const BYTE BomLf[] = { 0xFF, 0xFE, '\n', 0 };
+    static const BYTE BomOdd[] = { 0xFF, 0xFE, 'a' };
+    static const MORE_TEST Files[] =
+    {
+        { L"bom.txt", NULL, 0, "\r\n", "" },
+        { L"/E +0 bom.txt", NULL, 0, "\r\n", "" },
+        { L"/E +1 bom.txt", NULL, 0, "", "" },
+        { L"/E /S bom.txt", NULL, 0, "\r\n", "" },
+        { L"empty.txt", NULL, 0, "", "" },
+        { L"nul.txt", NULL, 0, "\r\n", "" },
+        { L"lf.txt", NULL, 0, "\r\n", "" },
+        { L"odd.txt", NULL, 0, "\r\n", "" },
+        { L"wide.txt", NULL, 0, "alpha\r\nbeta\r\n", "" },
+        { L"/E +1 wide.txt", NULL, 0, "beta\r\n", "" },
+    };
+    static const MORE_BYTES_TEST Streams[] =
+    {
+        { L"", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"/E +0", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"/E +1", BomOnly, sizeof(BomOnly), 0, "", "" },
+        { L"/E /S", BomOnly, sizeof(BomOnly), 0, "\r\n", "" },
+        { L"", BomOnly, 0, 0, "", "" },
+        { L"", BomNul, sizeof(BomNul), 0, "\r\n", "" },
+        { L"", BomLf, sizeof(BomLf), 0, "\r\n", "" },
+        { L"", BomOdd, sizeof(BomOdd), 0, "\r\n", "" },
+        { L"", Utf16, sizeof(Utf16), 0, "alpha\r\nbeta\r\n", "" },
+        { L"/E +1", Utf16, sizeof(Utf16), 0, "beta\r\n", "" },
+    };
+    WCHAR Current[MAX_PATH];
+    DWORD Length;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "Cannot enter the test folder '%ls'\n", Folder);
+    if (Entered && MakeData(L"bom.txt", BomOnly, sizeof(BomOnly)) &&
+        MakeData(L"empty.txt", "", 0) && MakeData(L"nul.txt", BomNul, sizeof(BomNul)) &&
+        MakeData(L"lf.txt", BomLf, sizeof(BomLf)) && MakeData(L"odd.txt", BomOdd, sizeof(BomOdd)) &&
+        MakeData(L"wide.txt", Utf16, sizeof(Utf16)))
+    {
+        RunCases(Files, ARRAYSIZE(Files));
+        RunByteCases(Streams, ARRAYSIZE(Streams));
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
+
+START_TEST(more_pipe_input)
+{
+#define ROW(Data, Pipe, File) { L"/E /T1", Data, sizeof(Data) - 1, 0, Pipe, 0, File }
+    static const REDIRECT_TEST Tests[] =
+    {
+        ROW("", "\r\n", ""),
+        ROW("abc", "abc\r\n", "abc\r\n"),
+        ROW("\r", "\r\n", "\r\n"),
+        ROW("\n", "\r\n\r\n", "\r\n"),
+        ROW("\r\n", "\r\n\r\n", "\r\n"),
+        ROW("\0", "\r\n\r\n", "\r\n"),
+        ROW("a\r\n\r\n", "a\r\n\r\n\r\n", "a\r\n\r\n"),
+        ROW("abc\0d", "abc\r\nd\r\n", "abc\r\nd\r\n"),
+        ROW("a\0b\0", "a\r\nb\r\n\r\n", "ab\r\n"),
+        ROW("a\0l\0p\0h\0a\0", "a\r\nl\r\np\r\nh\r\na\r\n\r\n", "alpha\r\n"),
+        ROW("\xff\xfe", "\r\n\r\n", "\r\n"),
+        ROW("\xff\xfe" "a\0b\0", "ab\r\n\r\n", "ab\r\n"),
+        ROW("\xff\xfe" "a\0\n\0", "a\r\n\r\n\r\n", "a\r\n"),
+        ROW("\xff\xfe" "a\0\n\0b\0", "a\r\nb\r\n\r\n", "a\r\nb\r\n"),
+        { L"/E /S", "a\r\n\r\n", 5, 0, "a\r\n\r\n", 0, "a\r\n\r\n" },
+    };
+    static const REDIRECT_TEST Latin[] =
+    {
+        ROW("a\1b\1\n\0\0\0", "a\1b\1\r\n\r\n\r\n\r\n\r\n", "sT\r\n\r\n"),
+        ROW("a\1b\1", "sT\r\n", "sT\r\n"),
+        ROW("a\1b\1\n\0", "sT\r\n\r\n", "sT\r\n"),
+        ROW("a\1b\1\0\0", "sT\r\n\r\n", "sT\r\n"),
+    };
+#undef ROW
+
+    CheckRedirectedInput(L"more.com", Tests, ARRAYSIZE(Tests));
+    if (GetOEMCP() == 437)
+        CheckRedirectedInput(L"more.com", Latin, ARRAYSIZE(Latin));
+    else
+        skip("The best-fit spelling of U+0161 and U+0162 depends on the code page.\n");
+}

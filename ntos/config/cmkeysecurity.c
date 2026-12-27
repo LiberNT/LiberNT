@@ -186,23 +186,32 @@ CmpAttachSecurityCell(
  * so it stays readable for as long as the hive is loaded and the control
  * block can hold on to it.
  */
+static
 NTSTATUS
-CmpGetKeySecurityDescriptor(
+CmpGetKeySecurityDescriptorInternal(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
-    _Out_ PSECURITY_DESCRIPTOR *Descriptor)
+    _Out_ PSECURITY_DESCRIPTOR *Descriptor,
+    _In_ BOOLEAN SecurityLockHeld)
 {
     PCM_KEY_SECURITY_CACHE Cached;
     PCMHIVE CmHive;
     PCM_KEY_NODE Node;
     HCELL_INDEX Cell;
 
+    ASSERT(!CmpRegistryLockCreated || CmpTestRegistryLock() || CmpTestRegistryLockExclusive());
+
     *Descriptor = NULL;
+
+    if (!SecurityLockHeld) CmpLockHiveSecurityShared(Kcb->KeyHive);
 
     if (Kcb->CachedSecurity != NULL)
     {
         *Descriptor = (PSECURITY_DESCRIPTOR)&Kcb->CachedSecurity->Descriptor;
+        if (!SecurityLockHeld) CmpUnlockHiveSecurityShared(Kcb->KeyHive);
         return STATUS_SUCCESS;
     }
+
+    if (!SecurityLockHeld) CmpUnlockHiveSecurityShared(Kcb->KeyHive);
 
     Node = (PCM_KEY_NODE)HvGetCell(Kcb->KeyHive, Kcb->KeyCell);
     if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
@@ -214,12 +223,28 @@ CmpGetKeySecurityDescriptor(
 
     CmHive = CONTAINING_RECORD(Kcb->KeyHive, CMHIVE, Hive);
 
+    if (!SecurityLockHeld) CmpLockHiveSecurity(Kcb->KeyHive);
+
     Cached = CmpGetSecurityCacheEntry(CmHive, Cell);
-    if (Cached == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (Cached == NULL)
+    {
+        if (!SecurityLockHeld) CmpUnlockHiveSecurity(Kcb->KeyHive);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     Kcb->CachedSecurity = Cached;
     *Descriptor = (PSECURITY_DESCRIPTOR)&Cached->Descriptor;
+
+    if (!SecurityLockHeld) CmpUnlockHiveSecurity(Kcb->KeyHive);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+CmpGetKeySecurityDescriptor(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _Out_ PSECURITY_DESCRIPTOR *Descriptor)
+{
+    return CmpGetKeySecurityDescriptorInternal(Kcb, Descriptor, FALSE);
 }
 
 VOID
@@ -259,7 +284,7 @@ CmpAssignSecurityDescriptorLocked(
 
     if (Kcb->ParentKcb != NULL)
     {
-        Status = CmpGetKeySecurityDescriptor(Kcb->ParentKcb, &Parent);
+        Status = CmpGetKeySecurityDescriptorInternal(Kcb->ParentKcb, &Parent, TRUE);
         if (!NT_SUCCESS(Status)) return Status;
     }
 
@@ -398,13 +423,13 @@ CmpSetSecurityDescriptor(
                                    Working,
                                    Length,
                                    &SecurityCell);
+    if (NT_SUCCESS(Status)) CmpAssignSecurityToKcb(Kcb, SecurityCell, FALSE);
     CmpUnlockHiveSecurity(Kcb->KeyHive);
 
     ExFreePool(Working);
 
     if (!NT_SUCCESS(Status)) return Status;
 
-    CmpAssignSecurityToKcb(Kcb, SecurityCell, FALSE);
     CmpTouchKey(Kcb->KeyHive, Kcb->KeyCell);
     CmpReportNotify(Kcb,
                     Kcb->KeyHive,
