@@ -52,6 +52,23 @@ struct Input
     int Short() { return (int16_t)Read(2); }
     int Long() { return (int32_t)Read(4); }
 
+    float Single()
+    {
+        uint32_t bits = Read(4);
+        float value;
+        memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+
+    double Double()
+    {
+        uint64_t bits = (uint64_t)Read(4) << 32;
+        double value;
+        bits |= Read(4);
+        memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+
     void Skip(size_t bytes)
     {
         if (Has(bytes))
@@ -97,7 +114,7 @@ struct Record
     int ChannelCount;
     uint8_t CoverFill;
     int Section;
-    bool Known;
+    bool Known, Newer;
     Layer Item;
 };
 
@@ -224,6 +241,361 @@ static void ReadName(Input *in, wchar_t *name)
         name[at] = 0;
 }
 
+static bool ReadId(Input *in, const char *const *keys, int count, int *which)
+{
+    uint32_t length = in->Read(4);
+    Input id = in->Part(length ? length : 4);
+
+    *which = -1;
+    for (int i = 0; id.Good && i < count; i++)
+    {
+        if (strlen(keys[i]) == id.Size && !memcmp(keys[i], id.Data, id.Size))
+            *which = i;
+    }
+    return id.Good;
+}
+
+static void SkipText(Input *in)
+{
+    uint32_t count = in->Read(4);
+
+    in->Skip((size_t)count * 2);
+}
+
+static uint32_t ReadItems(Input *in, const char *const *keys, int count, int32_t *values, int depth)
+{
+    uint32_t found = 0, items;
+    int which;
+
+    SkipText(in);
+    ReadId(in, NULL, 0, &which);
+    items = in->Read(4);
+    for (uint32_t i = 0; in->Good && i < items; i++)
+    {
+        const uint8_t *type;
+        double value = 0;
+        bool number = true;
+        ReadId(in, keys, count, &which);
+        type = in->Data + in->At;
+        in->Skip(4);
+        if (!in->Good)
+            break;
+        if (!memcmp(type, "long", 4))
+            value = in->Long();
+        else if (!memcmp(type, "bool", 4))
+            value = in->Read(1) != 0;
+        else if (!memcmp(type, "doub", 4))
+            value = in->Double();
+        else if (!memcmp(type, "UntF", 4))
+        {
+            in->Skip(4);
+            value = in->Double();
+        }
+        else
+        {
+            int other;
+            number = false;
+            if (!memcmp(type, "TEXT", 4))
+                SkipText(in);
+            else if (!memcmp(type, "enum", 4))
+            {
+                ReadId(in, NULL, 0, &other);
+                ReadId(in, NULL, 0, &other);
+            }
+            else if (!memcmp(type, "Objc", 4) && depth < 8)
+                ReadItems(in, NULL, 0, NULL, depth + 1);
+            else
+                in->Good = false;
+        }
+        if (in->Good && number && which >= 0 && value >= -100000 && value <= 100000)
+        {
+            values[which] = Round((float)value);
+            found |= 1u << which;
+        }
+    }
+    return in->Good ? found : 0;
+}
+
+static Pixel FromXyz(float x, float y, float z)
+{
+    const float linear[3] = { 3.1338561f * x - 1.6168667f * y - 0.4906146f * z,
+                              -0.9787684f * x + 1.9161415f * y + 0.0334540f * z,
+                              0.0719453f * x - 0.2289914f * y + 1.4052427f * z };
+    unsigned level[3];
+
+    for (int c = 0; c < 3; c++)
+    {
+        float v = Clamp(linear[c], 0.0f, 1.0f);
+        level[c] = (unsigned)Round((v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1 / 2.4f) - 0.055f) * 255);
+    }
+    return MakePixel(255, level[0], level[1], level[2]);
+}
+
+static float FromLab(float t)
+{
+    return t > 6 / 29.0f ? t * t * t : (t - 4 / 29.0f) * 108 / 841;
+}
+
+static bool ReadColor(Input *in, Pixel *color)
+{
+    uint32_t space = in->Read(2), part[4];
+
+    for (int i = 0; i < 4; i++)
+        part[i] = in->Read(2);
+    if (space == 0)
+        *color = MakePixel(255, (part[0] * 255 + 32767) / 65535, (part[1] * 255 + 32767) / 65535,
+                           (part[2] * 255 + 32767) / 65535);
+    else if (space == 7)
+    {
+        float y = (part[0] / 100.0f + 16) / 116, x = y + (int16_t)part[1] / 50000.0f;
+        float z = y - (int16_t)part[2] / 20000.0f;
+        *color = FromXyz(0.9642f * FromLab(x), FromLab(y), 0.8249f * FromLab(z));
+    }
+    else if (space == 8)
+    {
+        uint32_t gray = 255 - (Min(part[0], 10000u) * 255 + 5000) / 10000;
+        *color = MakePixel(255, gray, gray, gray);
+    }
+    else
+        return false;
+    return in->Good;
+}
+
+static bool FitCurve(const float *x, const float *y, int count, int32_t *moves)
+{
+    static const int X[5] = { 0, 64, 128, 192, 255 };
+    float bend[19] = { 0 }, rest[19] = { 0 }, wide, part, up;
+    uint8_t curve[256], ours[256];
+    bool same = count == 5;
+
+    for (int i = 0; i < count; i++)
+    {
+        same = same && x[i] == X[i];
+        if (i && x[i] <= x[i - 1])
+            return false;
+    }
+    for (int i = 1; i < count - 1; i++)
+    {
+        part = (x[i] - x[i - 1]) / (x[i + 1] - x[i - 1]);
+        up = part * bend[i - 1] + 2;
+        bend[i] = (part - 1) / up;
+        rest[i] = (y[i + 1] - y[i]) / (x[i + 1] - x[i]) - (y[i] - y[i - 1]) / (x[i] - x[i - 1]);
+        rest[i] = (6 * rest[i] / (x[i + 1] - x[i - 1]) - part * rest[i - 1]) / up;
+    }
+    bend[count - 1] = 0;
+    for (int i = count - 2; i >= 0; i--)
+        bend[i] = bend[i] * bend[i + 1] + rest[i];
+    for (int v = 0, i = 0; v < 256; v++)
+    {
+        while (i < count - 2 && v > x[i + 1])
+            i++;
+        wide = x[i + 1] - x[i];
+        part = Clamp((x[i + 1] - v) / wide, 0.0f, 1.0f);
+        up = 1 - part;
+        curve[v] = (uint8_t)Clamp(Round(part * y[i] + up * y[i + 1] + ((part * part * part - part) * bend[i] +
+                                        (up * up * up - up) * bend[i + 1]) * wide * wide / 6), 0, 255);
+    }
+    for (int i = 0; i < 5; i++)
+        moves[i] = Clamp(Round((curve[X[i]] - X[i]) / 0.64f), -100, 100);
+    MakeSpline(moves, ours);
+    for (int v = 0; !same && v < 256; v++)
+    {
+        if (abs(ours[v] - curve[v]) > 6)
+            return false;
+    }
+    return true;
+}
+
+static bool ReadCurves(Input *in, int32_t *values)
+{
+    bool drawn = in->Read(1) != 0;
+    uint32_t version = in->Read(2), sets = in->Read(4);
+    int count = 0;
+
+    if (drawn || (version != 1 && version != 4))
+        return false;
+    for (int set = 0; in->Good && set < 32; set++)
+    {
+        float x[19], y[19];
+        if (version == 1 ? !(sets >> set & 1) : (uint32_t)set >= sets)
+            continue;
+        count = (int)in->Read(2);
+        if (count < 2 || count > 19)
+            return false;
+        for (int i = 0; i < count; i++)
+        {
+            y[i] = (float)in->Short();
+            x[i] = (float)in->Short();
+        }
+        if (set < 4 && !FitCurve(x, y, count, values + ValueAt(Effect::Curves, set, 0)))
+            return false;
+    }
+    return in->Good;
+}
+
+static bool ReadGradient(Input *in, int32_t *values)
+{
+    uint32_t version = in->Read(2), count;
+    Pixel colors[2] = { 0, 0 };
+
+    values[0] = in->Read(1) != 0;
+    in->Skip(1);
+    if (version == 3 && in->Has(1) && in->Data[in->At])
+        in->Skip(4);
+    SkipText(in);
+    count = in->Read(2);
+    if (!in->Good || (version != 1 && version != 3) || count != 2)
+        return false;
+    for (uint32_t i = 0; i < 2; i++)
+    {
+        uint32_t place = in->Read(4), middle = in->Read(4);
+        if (place != i * 4096 || (i && middle != 50) || !ReadColor(in, &colors[i]))
+            return false;
+        in->Skip(2);
+    }
+    values[FirstColor] = (int32_t)colors[0];
+    values[SecondColor] = (int32_t)colors[1];
+    return in->Good;
+}
+
+static bool ReadTone(Input *in, const char *key, Tuning *tuning)
+{
+    static const char *const Bright[] = { "Brgh", "Cntr", "useLegacy" };
+    static const char *const Vivid[] = { "vibrance", "Strt" };
+    static const char *const Inks[] = { "Rd  ", "Yllw", "Grn ", "Cyn ", "Bl  ", "Mgnt", "useTint" };
+    int32_t *v = tuning->Values, more[7] = { 0 };
+
+    if (!memcmp(key, "CgEd", 4))
+    {
+        in->Skip(4);
+        if ((ReadItems(in, Bright, 3, more, 0) & 3) != 3)
+            return false;
+        tuning->Kind = Effect::Brightness;
+        v[0] = more[0];
+        v[1] = more[1];
+        return !more[2] || (!more[0] && !more[1]);
+    }
+    if (!memcmp(key, "brit", 4))
+    {
+        tuning->Kind = Effect::Brightness;
+        v[0] = in->Short();
+        v[1] = in->Short();
+        return !v[0] && !v[1];
+    }
+    if (!memcmp(key, "curv", 4))
+    {
+        tuning->Kind = Effect::Curves;
+        return ReadCurves(in, v);
+    }
+    if (!memcmp(key, "expA", 4))
+    {
+        float step[3];
+        tuning->Kind = Effect::Exposure;
+        in->Skip(2);
+        for (int i = 0; i < 3; i++)
+        {
+            step[i] = in->Single();
+            if (!(step[i] >= -20 && step[i] <= 20))
+                return false;
+            v[i] = Round(step[i] * 100);
+        }
+        return true;
+    }
+    if (!memcmp(key, "vibA", 4))
+    {
+        tuning->Kind = Effect::Vibrance;
+        in->Skip(4);
+        ReadItems(in, Vivid, 2, v, 0);
+        return true;
+    }
+    if (!memcmp(key, "blwh", 4))
+    {
+        tuning->Kind = Effect::BlackWhite;
+        in->Skip(4);
+        if ((ReadItems(in, Inks, 7, more, 0) & 63) != 63)
+            return false;
+        memcpy(v, more, 6 * sizeof(int32_t));
+        return !more[6];
+    }
+    if (!memcmp(key, "blnc", 4))
+    {
+        tuning->Kind = Effect::ColorBalance;
+        for (int i = 0; i < 9; i++)
+            v[i] = in->Short();
+        return true;
+    }
+    if (!memcmp(key, "phfl", 4))
+    {
+        uint32_t version = in->Read(2);
+        Pixel color = 0;
+        tuning->Kind = Effect::PhotoFilter;
+        if (version == 3)
+        {
+            float x = in->Long() / 32768.0f, y = in->Long() / 32768.0f, z = in->Long() / 32768.0f;
+            color = FromXyz(x, y, z);
+        }
+        else if (version != 2 || !ReadColor(in, &color))
+            return false;
+        v[0] = in->Long();
+        v[FirstColor] = (int32_t)color;
+        return true;
+    }
+    if (!memcmp(key, "mixr", 4))
+    {
+        bool gray;
+        tuning->Kind = Effect::ChannelMixer;
+        in->Skip(2);
+        gray = in->Read(2) != 0;
+        for (int set = 0; set < 3; set++)
+        {
+            int32_t *own = v + ValueAt(Effect::ChannelMixer, set, 0);
+            if (set && gray)
+            {
+                memcpy(own, v, 4 * sizeof(int32_t));
+                continue;
+            }
+            for (int i = 0; i < 3; i++)
+                own[i] = in->Short();
+            in->Skip(2);
+            own[3] = in->Short();
+        }
+        return true;
+    }
+    if (!memcmp(key, "selc", 4))
+    {
+        int moved = 0;
+        bool absolute;
+        tuning->Kind = Effect::SelectiveColor;
+        in->Skip(2);
+        absolute = in->Read(2) != 0;
+        in->Skip(8);
+        for (int set = 0; set < 9; set++)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                int amount = in->Short();
+                v[ValueAt(Effect::SelectiveColor, set, i)] = amount;
+                moved |= amount;
+            }
+        }
+        return !absolute || !moved;
+    }
+    tuning->Kind = Effect::GradientMap;
+    return ReadGradient(in, v);
+}
+
+static bool IsTone(const char *key)
+{
+    static const char Keys[] = "britcurvexpAvibAblwhblncphflmixrselcgrdmCgEd";
+
+    for (int i = 0; Keys[i]; i += 4)
+    {
+        if (!memcmp(key, Keys + i, 4))
+            return true;
+    }
+    return false;
+}
+
 static void ReadBlock(Input *in, const char *key, Record *record)
 {
     Tuning *tuning = &record->Item.Adjust;
@@ -283,10 +655,25 @@ static void ReadBlock(Input *in, const char *key, Record *record)
             v[1] = v[1] * 2 - 100;
         }
     }
-    else if (!memcmp(key, "brit", 4) || !memcmp(key, "curv", 4) || !memcmp(key, "expA", 4) ||
-             !memcmp(key, "vibA", 4) || !memcmp(key, "hue ", 4) || !memcmp(key, "blnc", 4) ||
-             !memcmp(key, "blwh", 4) || !memcmp(key, "phfl", 4) || !memcmp(key, "mixr", 4) ||
-             !memcmp(key, "clrL", 4) || !memcmp(key, "grdm", 4) || !memcmp(key, "selc", 4))
+    else if (IsTone(key))
+    {
+        Tuning tone;
+        bool newer = !memcmp(key, "CgEd", 4), good;
+        if (!memcmp(key, "brit", 4) && record->Newer)
+            return;
+        memset(&tone, 0, sizeof(tone));
+        good = ReadTone(in, key, &tone);
+        if (newer && tone.Kind == Effect::None)
+            return;
+        good = good && in->Good && ValidTuning(&tone);
+        record->Newer = newer;
+        record->Known = good;
+        *tuning = tone;
+        if (!good)
+            memset(tuning, 0, sizeof(*tuning));
+        return;
+    }
+    else if (!memcmp(key, "hue ", 4) || !memcmp(key, "clrL", 4))
         record->Known = false;
     if (kind == Effect::None)
         return;
@@ -645,6 +1032,53 @@ struct Output
     }
 
     void Key(const char *key) { Good = Good && Bytes->Append((const uint8_t *)key, 4); }
+
+    void Single(float value)
+    {
+        uint32_t bits;
+        memcpy(&bits, &value, sizeof(bits));
+        Write(bits, 4);
+    }
+
+    void Id(const char *key)
+    {
+        int length = (int)strlen(key);
+        Write(length == 4 ? 0 : (uint32_t)length, 4);
+        Good = Good && Bytes->Append((const uint8_t *)key, length);
+    }
+
+    void Items(int count)
+    {
+        Write(16, 4);
+        Write(1, 4);
+        Write(0, 2);
+        Id("null");
+        Write((uint32_t)count, 4);
+    }
+
+    void Item(const char *key, int value)
+    {
+        Id(key);
+        Key("long");
+        Write((uint32_t)value, 4);
+    }
+
+    void Flag(const char *key, bool value)
+    {
+        Id(key);
+        Key("bool");
+        Write(value, 1);
+    }
+
+    void Color(Pixel color)
+    {
+        Write(0, 2);
+        Write(RedOf(color) * 257, 2);
+        Write(GreenOf(color) * 257, 2);
+        Write(BlueOf(color) * 257, 2);
+        Write(0, 2);
+    }
+
     int Hole()
     {
         Write(0, 4);
@@ -715,26 +1149,193 @@ static int WriteSizes(Output *out, int rows)
     return at;
 }
 
+static const char *KeyOf(Effect kind)
+{
+    switch (kind)
+    {
+        case Effect::Brightness: return "CgEd";
+        case Effect::Levels: return "levl";
+        case Effect::Curves: return "curv";
+        case Effect::Exposure: return "expA";
+        case Effect::Vibrance: return "vibA";
+        case Effect::HueSaturation: return "hue2";
+        case Effect::ColorBalance: return "blnc";
+        case Effect::BlackWhite: return "blwh";
+        case Effect::PhotoFilter: return "phfl";
+        case Effect::GradientMap: return "grdm";
+        case Effect::Posterize: return "post";
+        case Effect::Threshold: return "thrs";
+        case Effect::Invert: return "nvrt";
+        case Effect::ChannelMixer: return "mixr";
+        case Effect::SelectiveColor: return "selc";
+        default: return NULL;
+    }
+}
+
+static void WriteCurves(Output *out, const int32_t *values)
+{
+    static const int X[5] = { 0, 64, 128, 192, 255 };
+
+    out->Write(0, 1);
+    out->Write(1, 2);
+    out->Write(15, 4);
+    for (int pass = 0; pass < 2; pass++)
+    {
+        if (pass)
+        {
+            out->Key("Crv ");
+            out->Write(4, 2);
+            out->Write(4, 4);
+        }
+        for (int set = 0; set < 4; set++)
+        {
+            const int32_t *own = values + ValueAt(Effect::Curves, set, 0);
+            if (pass)
+                out->Write((uint32_t)set, 2);
+            out->Write(5, 2);
+            for (int i = 0; i < 5; i++)
+            {
+                out->Write((uint32_t)Clamp(Round(X[i] + own[i] * 0.64f), 0, 255), 2);
+                out->Write((uint32_t)X[i], 2);
+            }
+        }
+    }
+}
+
+static void WriteGradient(Output *out, const int32_t *values)
+{
+    out->Write(1, 2);
+    out->Write(values[0] != 0, 1);
+    out->Write(0, 1);
+    out->Write(1, 4);
+    out->Write(0, 2);
+    out->Write(2, 2);
+    for (int i = 0; i < 2; i++)
+    {
+        out->Write((uint32_t)i * 4096, 4);
+        out->Write(50, 4);
+        out->Color((Pixel)values[i ? SecondColor : FirstColor]);
+        out->Write(0, 2);
+    }
+    out->Write(2, 2);
+    for (int i = 0; i < 2; i++)
+    {
+        out->Write((uint32_t)i * 4096, 4);
+        out->Write(50, 4);
+        out->Write(255, 2);
+    }
+    out->Write(2, 2);
+    out->Write(4096, 2);
+    out->Write(32, 2);
+    out->Write(0, 2);
+    out->Write(0, 4);
+    out->Write(0, 2);
+    out->Write(0, 2);
+    out->Write(2048, 4);
+    out->Write(3, 2);
+    out->Write(0, 4);
+    out->Write(0, 4);
+    for (int i = 0; i < 4; i++)
+        out->Write(32768, 2);
+    out->Write(0, 2);
+}
+
 static bool WriteAdjustment(Output *out, const Tuning &tuning)
 {
     const int32_t *v = tuning.Values;
-    const char *key = tuning.Kind == Effect::Invert ? "nvrt" : tuning.Kind == Effect::Threshold ? "thrs" :
-                      tuning.Kind == Effect::Posterize ? "post" : tuning.Kind == Effect::Levels ? "levl" :
-                      tuning.Kind == Effect::HueSaturation ? "hue2" : NULL;
+    const char *key = KeyOf(tuning.Kind);
     int hole;
 
-    if (!key)
+    if (!key || (tuning.Kind == Effect::Brightness && v[1] < -50))
         return false;
     if (!out)
         return true;
+    if (tuning.Kind == Effect::Brightness)
+    {
+        out->Key("8BIM");
+        out->Key("brit");
+        out->Write(8, 4);
+        out->Write(0, 4);
+        out->Write(127, 2);
+        out->Write(0, 2);
+    }
     out->Key("8BIM");
     out->Key(key);
     hole = out->Hole();
     switch (tuning.Kind)
     {
+        case Effect::Brightness:
+            out->Items(7);
+            out->Item("Vrsn", 1);
+            out->Item("Brgh", v[0]);
+            out->Item("Cntr", v[1]);
+            out->Item("means", 127);
+            out->Flag("Lab ", false);
+            out->Flag("useLegacy", false);
+            out->Flag("Auto", false);
+            break;
+        case Effect::Curves:
+            WriteCurves(out, v);
+            break;
+        case Effect::Exposure:
+            out->Write(1, 2);
+            for (int i = 0; i < 3; i++)
+                out->Single(v[i] / 100.0f);
+            break;
+        case Effect::Vibrance:
+            out->Items(2);
+            out->Item("vibrance", v[0]);
+            out->Item("Strt", v[1]);
+            break;
+        case Effect::ColorBalance:
+            for (int i = 0; i < 9; i++)
+                out->Write((uint32_t)v[i], 2);
+            out->Write(0, 2);
+            break;
+        case Effect::BlackWhite:
+        {
+            static const char *const Inks[] = { "Rd  ", "Yllw", "Grn ", "Cyn ", "Bl  ", "Mgnt" };
+            out->Items(7);
+            for (int i = 0; i < 6; i++)
+                out->Item(Inks[i], v[i]);
+            out->Flag("useTint", false);
+            break;
+        }
+        case Effect::PhotoFilter:
+            out->Write(2, 2);
+            out->Color((Pixel)v[FirstColor]);
+            out->Write((uint32_t)v[0], 4);
+            out->Write(1, 1);
+            break;
+        case Effect::GradientMap:
+            WriteGradient(out, v);
+            break;
+        case Effect::ChannelMixer:
+            out->Write(1, 2);
+            out->Write(0, 2);
+            for (int set = 0; set < 4; set++)
+            {
+                static const int32_t Gray[4] = { 40, 40, 20, 0 };
+                const int32_t *own = set < 3 ? v + ValueAt(tuning.Kind, set, 0) : Gray;
+                for (int i = 0; i < 5; i++)
+                    out->Write(i == 3 ? 0 : (uint32_t)own[i == 4 ? 3 : i], 2);
+            }
+            break;
+        case Effect::SelectiveColor:
+            out->Write(1, 2);
+            out->Write(0, 2);
+            out->Write(0, 4);
+            out->Write(0, 4);
+            for (int set = 0; set < 9; set++)
+            {
+                for (int i = 0; i < 4; i++)
+                    out->Write((uint32_t)v[ValueAt(tuning.Kind, set, i)], 2);
+            }
+            break;
         case Effect::Threshold:
         case Effect::Posterize:
             out->Write((uint32_t)v[0], 2);
+            out->Write(0, 2);
             break;
         case Effect::Levels:
             out->Write(2, 2);

@@ -110,6 +110,7 @@ EffectClass ClassOf(Effect kind);
 int SlidersOf(Effect kind, const Slider **sliders);
 int SetsOf(Effect kind, const int **names);
 int ValueAt(Effect kind, int set, int slider);
+void MakeSpline(const int32_t *moves, uint8_t *curve);
 int StartOf(Effect kind, int set, int slider);
 bool Seeded(Effect kind);
 void DefaultTuning(Effect kind, Pixel first, Pixel second, Tuning *tuning);

@@ -193,7 +193,7 @@ static uint8_t Byte(float v)
     return (uint8_t)Round(Clamp(v, 0.0f, 1.0f) * 255);
 }
 
-static void MakeSpline(const int32_t *moves, uint8_t *curve)
+void MakeSpline(const int32_t *moves, uint8_t *curve)
 {
     static const float X[5] = { 0, 64, 128, 192, 255 };
     float y[5], slope[4], tangent[5];

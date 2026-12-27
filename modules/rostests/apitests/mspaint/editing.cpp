@@ -79,13 +79,15 @@ Farthest(const Image *A, const Image *B)
 }
 
 static Tuning
-Setup(Effect Kind, int First)
+Setup(Effect Kind, int First = 0, int Second = 0)
 {
     Tuning Result;
 
     DefaultTuning(Kind, 0xFF000000, 0xFFFFFFFF, &Result);
     if (Kind != Effect::Invert)
         Result.Values[0] = First;
+    if (Second)
+        Result.Values[1] = Second;
     return Result;
 }
 
@@ -515,8 +517,158 @@ TestPhotoshop()
     delete Read;
     for (int i = 0; i < Bytes.Count(); i += 3)
         delete LoadPsd(Bytes.Data(), (size_t)i, L"Background");
-    ok(Doc->AddAdjustment(L"Curves", Setup(Effect::Curves, 20)), "No adjustment\n");
-    ok(!FitsPsd(Doc), "Curves fit\n");
+    ok(Doc->AddAdjustment(L"Dull", Setup(Effect::Brightness, 0, -51)), "No adjustment\n");
+    ok(!FitsPsd(Doc), "A contrast below the range of the file fits\n");
+    delete Doc;
+}
+
+static Document *
+Toned(const Tuning &Values)
+{
+    Document *Doc = Document::Create(16, 16, L"Background", true);
+    Image *Picture = Doc->LayerAt(0).Pixels;
+
+    for (int i = 0; i < 256; i++)
+        Picture->Data[i] = MakePixel(255, (unsigned)i, (unsigned)(i * 7) & 255, (unsigned)(i * 31) & 255);
+    Doc->Edited(Doc->Bounds());
+    ok(Doc->AddAdjustment(L"Tone", Values), "No adjustment\n");
+    return Doc;
+}
+
+static void
+TestPhotoshopTones()
+{
+    for (int k = 1; k < (int)Effect::Count; k++)
+    {
+        Effect Kind = (Effect)k;
+        const Slider *Sliders;
+        const int *Names;
+        int Count = SlidersOf(Kind, &Sliders), Wrong = 0, Curved = Kind == Effect::Curves;
+        List<uint8_t> Bytes;
+        Tuning Values;
+        Document *Doc, *Read;
+
+        if (ClassOf(Kind) != EffectClass::Adjust)
+            continue;
+        DefaultTuning(Kind, 0xFF204060, 0xFFE0C090, &Values);
+        for (int Set = 0; Set < SetsOf(Kind, &Names); Set++)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                int Value = StartOf(Kind, Set, i) + (Curved && i == 4 ? -8 : 2) * (Set + i + 1);
+                Values.Values[ValueAt(Kind, Set, i)] = Sliders[i].Switch ? 1 :
+                                                       Clamp(Value, Sliders[i].Low, Sliders[i].High);
+            }
+        }
+        Doc = Toned(Values);
+        ok(FitsPsd(Doc), "Effect %d does not fit\n", k);
+        ok(SavePsd(Doc, &Bytes), "Effect %d is not saved\n", k);
+        Read = LoadPsd(Bytes.Data(), (size_t)Bytes.Count(), L"B");
+        ok(Read && Read->LayerCount() == 2, "Effect %d flattens the picture\n", k);
+        if (Read && Read->LayerCount() == 2)
+        {
+            ok_int((int)Read->LayerAt(1).Adjust.Kind, k);
+            for (int Set = 0; Set < SetsOf(Kind, &Names); Set++)
+            {
+                for (int i = 0; i < Count; i++)
+                {
+                    int At = ValueAt(Kind, Set, i);
+                    Wrong += abs(Read->LayerAt(1).Adjust.Values[At] - Values.Values[At]) > Curved;
+                }
+            }
+            ok(!Wrong, "Effect %d changes %d values\n", k, Wrong);
+            ok(Farthest(Doc->Flat(), Read->Flat()) <= (Curved ? 2 : Kind == Effect::HueSaturation), "Effect %d is off by %d\n",
+               k, Farthest(Doc->Flat(), Read->Flat()));
+        }
+        delete Read;
+        for (int i = 0; i < Bytes.Count(); i++)
+            delete LoadPsd(Bytes.Data(), (size_t)i, L"B");
+        delete Doc;
+    }
+}
+
+static void
+Grow(List<uint8_t> *Bytes, int At, int By)
+{
+    uint8_t *p = Bytes->Data() + At;
+    uint32_t Value = (uint32_t)(p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) + (uint32_t)By;
+
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(Value >> (24 - i * 8));
+}
+
+static void
+TestForeignTones()
+{
+    static const uint8_t Bent[] = { '8', 'B', 'I', 'M', 'c', 'u', 'r', 'v', 0, 0, 0, 22, 0, 0, 1, 0, 0, 0, 1, 0, 3,
+                                    0, 0, 0, 0, 0, 120, 0, 100, 0, 255, 0, 255, 0 };
+    static const uint8_t Steep[] = { '8', 'B', 'I', 'M', 'c', 'u', 'r', 'v', 0, 0, 0, 26, 0, 0, 1, 0, 0, 0, 1, 0, 4,
+                                     0, 255, 0, 0, 0, 0, 0, 20, 0, 255, 0, 40, 0, 0, 0, 255, 0 };
+    static const uint8_t Back[] = { '8', 'B', 'I', 'M', 'c', 'u', 'r', 'v', 0, 0, 0, 22, 0, 0, 1, 0, 0, 0, 1, 0, 3,
+                                    0, 0, 0, 0, 0, 120, 0, 0, 0, 255, 0, 255, 0 };
+    static const uint8_t Legacy[] = { '8', 'B', 'I', 'M', 'b', 'r', 'i', 't', 0, 0, 0, 8, 0, 40, 255, 236, 0, 127,
+                                      0, 0 };
+    static const uint8_t Gray[] = { '8', 'B', 'I', 'M', 'm', 'i', 'x', 'r', 0, 0, 0, 14, 0, 1, 0, 1, 0, 40, 0, 50,
+                                    0, 20, 0, 0, 0, 3 };
+    static const struct
+    {
+        const uint8_t *Block;
+        int Size, Layers;
+        Effect Kind;
+        int Values[5];
+    } Tests[] = {
+        { Bent, sizeof(Bent), 2, Effect::Curves, { 0, 23, 33, 20, 0 } },
+        { Steep, sizeof(Steep), 1, Effect::None, { 0 } },
+        { Back, sizeof(Back), 1, Effect::None, { 0 } },
+        { Legacy, sizeof(Legacy), 1, Effect::None, { 0 } },
+        { Gray, sizeof(Gray), 2, Effect::ChannelMixer, { 40, 50, 20, 3, 0 } },
+    };
+    Document *Doc = Toned(Setup(Effect::Invert)), *Read;
+    List<uint8_t> Bytes;
+    int At = 0, Mode;
+
+    ok(SavePsd(Doc, &Bytes), "No file\n");
+    while (At + 12 < Bytes.Count() && memcmp(Bytes.Data() + At, "8BIMnvrt", 8))
+        At++;
+    for (Mode = At; Mode > 0 && memcmp(Bytes.Data() + Mode, "8BIMnorm", 8);)
+        Mode--;
+    ok(At + 12 < Bytes.Count() && Mode, "The layer is not in the file\n");
+    for (int i = 0; i < (int)_countof(Tests); i++)
+    {
+        List<uint8_t> Other;
+        int More = Tests[i].Size - 12;
+        Other.Append(Bytes.Data(), At);
+        Other.Append(Tests[i].Block, Tests[i].Size);
+        Other.Append(Bytes.Data() + At + 12, Bytes.Count() - At - 12);
+        Grow(&Other, 34, More);
+        Grow(&Other, 38, More);
+        Grow(&Other, Mode + 12, More);
+        Read = LoadPsd(Other.Data(), (size_t)Other.Count(), L"B");
+        ok(Read && Read->LayerCount() == Tests[i].Layers, "Block %d gives %d layers\n", i,
+           Read ? Read->LayerCount() : -1);
+        if (Read && Read->LayerCount() == 2 && Tests[i].Layers == 2)
+        {
+            const Tuning &Values = Read->LayerAt(1).Adjust;
+            ok_int((int)Values.Kind, (int)Tests[i].Kind);
+            for (int k = 0; k < 4; k++)
+            {
+                ok_int(Values.Values[k], Tests[i].Values[k]);
+                if (Tests[i].Kind == Effect::ChannelMixer)
+                    ok_int(Values.Values[ValueAt(Effect::ChannelMixer, 2, k)], Tests[i].Values[k]);
+            }
+        }
+        else if (Read)
+            ok(!memcmp(Read->Flat()->Data, Doc->Flat()->Data, Doc->Flat()->Bytes()), "Block %d changes the picture\n", i);
+        delete Read;
+    }
+    delete Doc;
+
+    Doc = Toned(Setup(Effect::Threshold, 100));
+    Bytes.Clear();
+    ok(SavePsd(Doc, &Bytes), "No file\n");
+    for (At = 0; At + 16 < Bytes.Count() && memcmp(Bytes.Data() + At, "8BIMthrs", 8);)
+        At++;
+    ok(!memcmp(Bytes.Data() + At + 8, "\0\0\0\4\0\144\0", 8), "Wrong threshold block\n");
     delete Doc;
 }
 
@@ -688,6 +840,8 @@ START_TEST(editing)
     TestSetsInFiles();
     TestFiles();
     TestPhotoshop();
+    TestPhotoshopTones();
+    TestForeignTones();
     TestLowMemory();
     TestLowMemoryFiles();
 }
