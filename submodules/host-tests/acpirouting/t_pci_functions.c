@@ -329,6 +329,7 @@ TestReset(VOID)
     NTSTATUS Status;
 
     Prepare();
+    WORD(0, EXPRESS_REG(DeviceControl)) |= 7;
     memcpy(Before, Space[0], sizeof(Before));
     Parameters.Size = sizeof(Parameters);
     Parameters.DeviceResetCompletion = (PVOID)Complete;
@@ -483,9 +484,40 @@ TestFirmwareControl(VOID)
     HOST_CHECK(!Resets && !Saves && !Restores);
 }
 
+static VOID
+TestErrorBus(VOID)
+{
+    BUS_DEVICE Root = {0};
+    PBUS_DEVICE Found;
+
+    Prepare();
+    LbpInitializeBusList();
+    InitializeListHead(&Bus.Link);
+    KeInitializeMutex(&Bus.Lock, 0);
+    Bus.BusNumber = 3;
+    Root.Wake.ExpressType = PciExpressRootPort;
+    Root.NativeAer = Bus.NativeAer = TRUE;
+    LbpListBus(&Bus, TRUE);
+    HOST_CHECK(!LbpReferenceErrorBus(&Root, 3));
+    Port.Bridge = &Root;
+    HOST_CHECK(!LbpReferenceErrorBus(&Root, 2));
+    Bus.Segment = 1;
+    HOST_CHECK(!LbpReferenceErrorBus(&Root, 3));
+    Bus.Segment = 0;
+    Found = LbpReferenceErrorBus(&Root, 3);
+    HOST_CHECK(Found == &Bus && Bus.RemoveLock.Common.IoCount == 2);
+    if (Found)
+        IoReleaseRemoveLock(&Found->RemoveLock, &Root);
+    Bus.NativeAer = FALSE;
+    HOST_CHECK(!LbpReferenceErrorBus(&Root, 3));
+    HOST_CHECK(Bus.RemoveLock.Common.IoCount == 1);
+    LbpListBus(&Bus, FALSE);
+}
+
 int
 main(void)
 {
+    TestErrorBus();
     TestFirmwareControl();
     TestQuietLink();
     TestReset();

@@ -173,6 +173,262 @@ LbpUpdatePorts(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
     }
 }
 
+static USHORT
+LbpFindAer(PBUS_DEVICE Device)
+{
+    PCI_EXPRESS_ENHANCED_CAPABILITY_HEADER Header;
+    ULONG Offset = sizeof(PCI_COMMON_CONFIG);
+    ULONG Size = Device->Wake.ExpressType == PciExpressRootPort ? sizeof(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY) :
+                 RTL_SIZEOF_THROUGH_FIELD(PCI_EXPRESS_AER_CAPABILITY, CorrectableErrorStatus);
+
+    ASSERT(Device->NativeAer && Device->NativeExpress);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    for (ULONG I = 0; I < (PCI_EXTENDED_CONFIG_LENGTH - sizeof(PCI_COMMON_CONFIG)) / sizeof(Header); ++I)
+    {
+        if (Offset < sizeof(PCI_COMMON_CONFIG) || (Offset & 3) ||
+            !LbpConfig(Device, Offset, &Header, sizeof(Header), FALSE) || Header.CapabilityID == MAXUSHORT)
+            break;
+        if (Header.CapabilityID == PCI_EXPRESS_ADVANCED_ERROR_REPORTING_CAP_ID)
+            return Header.Version && Offset <= PCI_EXTENDED_CONFIG_LENGTH - Size ? (USHORT)Offset : 0;
+        if (Header.Next == Offset)
+            break;
+        Offset = Header.Next;
+    }
+    return 0;
+}
+
+static BOOLEAN
+LbpAerCommand(PBUS_DEVICE Device, USHORT Aer, BOOLEAN Enable)
+{
+    PCI_EXPRESS_ROOT_ERROR_COMMAND Command;
+    ULONG Offset = Aer + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, RootErrorCommand);
+
+    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+    ASSERT(Device->NativeAer);
+    ASSERT(Aer != 0);
+    if (!LbpConfig(Device, Offset, &Command, sizeof(Command), FALSE) || Command.AsULONG == MAXULONG)
+        return FALSE;
+    Command.CorrectableErrorReportingEnable = Enable;
+    Command.NonFatalErrorReportingEnable = Enable;
+    Command.FatalErrorReportingEnable = Enable;
+    return LbpConfig(Device, Offset, &Command, sizeof(Command), TRUE);
+}
+
+static BOOLEAN
+LbpAerInterrupt(BUS_PME_PORT *Port)
+{
+    PCI_EXPRESS_ROOT_ERROR_STATUS Status;
+    KIRQL Irql = LbpLockPme();
+    ULONG Offset = Port->Aer + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, RootErrorStatus);
+    BOOLEAN Handled = FALSE;
+
+    if (Port->AerEnabled && !Port->AerPending && LbpConfig(Port->Device, Offset, &Status, sizeof(Status), FALSE) &&
+        Status.AsULONG != MAXULONG && (Status.CorrectableErrorReceived || Status.UncorrectableErrorReceived))
+    {
+        ASSERT(Port->Powered);
+        ASSERT(Port->Aer);
+        Handled = TRUE;
+        if (LbpAerCommand(Port->Device, Port->Aer, FALSE))
+        {
+            Port->AerPending = TRUE;
+            KeInsertQueueDpc(&Port->Dpc, NULL, NULL);
+        }
+    }
+    LbpUnlockPme(Irql);
+    return Handled;
+}
+
+VOID
+LbpPowerAer(PBUS_DEVICE Device, BOOLEAN Powered)
+{
+    BUS_PME_PORT *Port = Device->Pme;
+    BOOLEAN Success;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Port->Aer && Device->NativeAer);
+    Irql = LbpLockPme();
+    if (!Powered && !Port->AerEnabled)
+    {
+        LbpUnlockPme(Irql);
+        return;
+    }
+    if (!Powered)
+        Port->AerPending = FALSE;
+    Success = LbpAerCommand(Port->Device, Port->Aer, Powered && !Port->AerPending);
+    Port->AerEnabled = Powered && Success;
+    LbpUnlockPme(Irql);
+    if (!Success)
+        DPRINT1("PCI: %02lx:%lx cannot set AER interrupt enables\n", Device->BusNumber, Device->Address);
+    else if (Powered)
+        LbpAerInterrupt(Port);
+}
+
+VOID
+LbpStartAer(PBUS_DEVICE Device)
+{
+    PCI_EXPRESS_DEVICE_CONTROL_REGISTER Control;
+    USHORT Offset;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Device->NativeAer);
+    ASSERT(Device->NativeExpress);
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_BRIDGE_TYPE ||
+        (Device->Wake.ExpressType == PciExpressRootPort ? !Device->Pme || !Device->Pme->Aer : !LbpFindAer(Device)) ||
+        !LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset))
+        return;
+    Offset += FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl);
+    if (Offset > sizeof(PCI_COMMON_CONFIG) - sizeof(Control) ||
+        !LbpConfig(Device, Offset, &Control, sizeof(Control), FALSE) || Control.AsUSHORT == MAXUSHORT)
+        return;
+    Control.CorrectableErrorEnable = TRUE;
+    Control.NonFatalErrorEnable = TRUE;
+    Control.FatalErrorEnable = TRUE;
+    if (!LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE))
+        DPRINT1("PCI: %02lx:%lx cannot enable error reporting\n", Device->BusNumber, Device->Address);
+}
+
+static ULONG
+LbpClearError(PBUS_DEVICE Device, ULONG Offset)
+{
+    ULONG Bits;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Device->NativeAer);
+    if (!LbpConfig(Device, Offset, &Bits, sizeof(Bits), FALSE) || Bits == MAXULONG ||
+        (Bits && !LbpConfig(Device, Offset, &Bits, sizeof(Bits), TRUE)))
+        return MAXULONG;
+    return Bits;
+}
+
+static VOID
+LbpReportError(BUS_PME_PORT *Port, USHORT Id, ULONG RootStatus)
+{
+    PBUS_DEVICE Root = Port->Device;
+    PBUS_DEVICE Bus = LbpReferenceErrorBus(Root, Id >> 8);
+    ULONG Corrected = 0, Uncorrected = 0, Status = 0;
+    BOOLEAN Found = FALSE;
+    PLIST_ENTRY Link;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Bus)
+    {
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        for (Link = Bus->Children.Flink; !Bus->Missing && Link != &Bus->Children; Link = Link->Flink)
+        {
+            PBUS_DEVICE Device = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+            USHORT Express, Aer;
+
+            if (!Device->NativeAer || !Device->Reported || Device->Absent || Device->Missing || LbpRequester(Device) != Id ||
+                (Bus == Root->Parent && Device != Root))
+                continue;
+            KeWaitForSingleObject(&Root->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Device != Root)
+                KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Root->Pme == Port && Port->Powered && !Root->Idle.Saved && Device->Started && !Device->PowerLost && !Device->Idle.Saved &&
+                LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Express) &&
+                Express <= sizeof(PCI_COMMON_CONFIG) - RTL_SIZEOF_THROUGH_FIELD(PCI_EXPRESS_CAPABILITY, DeviceStatus))
+            {
+                USHORT Flags;
+                ULONG Offset = Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceStatus);
+
+                Aer = LbpFindAer(Device);
+                if (Aer)
+                {
+                    Corrected = LbpClearError(Device, Aer + FIELD_OFFSET(PCI_EXPRESS_AER_CAPABILITY, CorrectableErrorStatus));
+                    Uncorrected = LbpClearError(Device, Aer + FIELD_OFFSET(PCI_EXPRESS_AER_CAPABILITY, UncorrectableErrorStatus));
+                }
+                if (LbpConfig(Device, Offset, &Flags, sizeof(Flags), FALSE) && Flags != MAXUSHORT)
+                {
+                    Flags &= 0xf;
+                    Status = Flags;
+                    Found = (!Flags || LbpConfig(Device, Offset, &Flags, sizeof(Flags), TRUE)) &&
+                            Corrected != MAXULONG && Uncorrected != MAXULONG;
+                }
+            }
+            if (Device != Root)
+                KeReleaseMutex(&Device->Lock, FALSE);
+            KeReleaseMutex(&Root->Lock, FALSE);
+            break;
+        }
+        KeReleaseMutex(&Bus->Lock, FALSE);
+        IoReleaseRemoveLock(&Bus->RemoveLock, Root);
+    }
+    /* TODO: Submit uncorrectable errors to WHEA for recovery or fatal containment. */
+    DPRINT1("PCI: AER %04lx:%02x:%02x.%u root %lx device %lx corrected %lx uncorrected %lx%s\n",
+            (ULONG)Root->Segment, Id >> 8, (Id >> 3) & 31, Id & 7, RootStatus, Status, Corrected, Uncorrected, Found ? "" : " unavailable");
+}
+
+static VOID NTAPI
+LbpAerWorker(PVOID Context)
+{
+    BUS_PME_PORT *Port = Context;
+    PBUS_DEVICE Device = Port->Device;
+    PCI_EXPRESS_ROOT_ERROR_STATUS Status;
+    PCI_EXPRESS_ERROR_SOURCE_ID Source;
+    ULONG Offset = Port->Aer + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, RootErrorStatus);
+    KIRQL Irql;
+    BOOLEAN Report = FALSE, Retry = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    Irql = LbpLockPme();
+    ASSERT(Port->AerQueued);
+    if (Device->Pme == Port && Port->AerEnabled && Port->AerPending &&
+        LbpConfig(Device, Offset, &Status, sizeof(Status), FALSE) && Status.AsULONG != MAXULONG &&
+        (Status.CorrectableErrorReceived || Status.UncorrectableErrorReceived) &&
+        LbpConfig(Device, Port->Aer + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, ErrorSourceId), &Source, sizeof(Source), FALSE))
+    {
+        Status.AsULONG &= 0x7f;
+        Report = LbpConfig(Device, Offset, &Status, sizeof(Status), TRUE);
+    }
+    LbpUnlockPme(Irql);
+    KeReleaseMutex(&Device->Lock, FALSE);
+    if (Report)
+    {
+        USHORT Corrected = (USHORT)Source.AsULONG, Uncorrected = (USHORT)(Source.AsULONG >> 16);
+
+        if (Status.CorrectableErrorReceived)
+            LbpReportError(Port, Corrected, Status.AsULONG);
+        if (Status.UncorrectableErrorReceived && (!Status.CorrectableErrorReceived || Uncorrected != Corrected))
+            LbpReportError(Port, Uncorrected, Status.AsULONG);
+    }
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    Irql = LbpLockPme();
+    Port->AerQueued = FALSE;
+    if (Port->AerPending)
+    {
+        ASSERT(Device->Pme == Port);
+        Port->AerPending = FALSE;
+        Retry = Port->AerEnabled = Report && LbpAerCommand(Port->Device, Port->Aer, TRUE);
+    }
+    LbpUnlockPme(Irql);
+    if (Retry)
+        LbpAerInterrupt(Port);
+    else if (Device->Pme == Port && Port->Powered && !Device->Idle.Saved)
+        DPRINT1("PCI: %02lx:%lx could not service AER interrupt\n", Device->BusNumber, Device->Address);
+    KeReleaseMutex(&Device->Lock, FALSE);
+    LbpReleasePort(Port);
+}
+
+static VOID
+LbpQueueAer(BUS_PME_PORT *Port)
+{
+    KIRQL Irql = LbpLockPme();
+    BOOLEAN Queue = Port->AerPending && !Port->AerQueued;
+
+    ASSERT(Irql == DISPATCH_LEVEL);
+    if (Queue)
+    {
+        Port->AerQueued = TRUE;
+        LbpReferencePort(Port);
+    }
+    LbpUnlockPme(Irql);
+    if (Queue)
+        ExQueueWorkItem(&Port->AerWork, DelayedWorkQueue);
+}
+
 VOID
 LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered)
 {
@@ -183,6 +439,8 @@ LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered)
     ASSERT(Port != NULL);
     ASSERT(Port->Device == Device);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Powered && Port->Aer)
+        LbpPowerAer(Device, FALSE);
     if (!Powered && Port->Caps.HotPlugCapable)
         LbpPowerSlot(Port, FALSE);
     Irql = LbpLockPme();
@@ -193,6 +451,8 @@ LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered)
         LbpUpdatePort(Port, TRUE);
     Powered = Powered && !Port->Sleeping;
     LbpUnlockPme(Irql);
+    if (Powered && Port->Aer)
+        LbpPowerAer(Device, TRUE);
     if (Powered && Port->Caps.HotPlugCapable)
         LbpPowerSlot(Port, TRUE);
 }
@@ -205,6 +465,7 @@ LbpPmeDpc(PKDPC Dpc, PVOID Context, PVOID First, PVOID Second)
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT(Dpc == &Port->Dpc);
+    LbpQueueAer(Port);
     if (Port->Caps.HotPlugCapable)
         LbpQueueSlot(Port);
     if (Port->Downstream)
@@ -269,6 +530,8 @@ LbpPmeInterrupt(PKINTERRUPT Interrupt, PVOID Context)
         Handled = LbpSlotInterrupt(Port);
     if (Port->Downstream)
         return Handled;
+    if (Device->NativeAer && LbpAerInterrupt(Port))
+        Handled = TRUE;
     Ack.PMEStatus = 1;
     for (I = 0; I < 32; ++I)
     {
@@ -331,7 +594,7 @@ LbpCollectorFunctions(BUS_PME_PORT *Port)
 }
 
 static NTSTATUS
-LbpPmeVector(BUS_PME_PORT *Port, PCM_PARTIAL_RESOURCE_LIST List, ULONG Number)
+LbpPmeVector(BUS_PME_PORT *Port, PCM_PARTIAL_RESOURCE_LIST List, ULONG Number, PKINTERRUPT *Interrupt)
 {
     PBUS_DEVICE Device = Port->Device;
     BOOLEAN Messages = Device->Messages.Active != 0;
@@ -370,7 +633,7 @@ LbpPmeVector(BUS_PME_PORT *Port, PCM_PARTIAL_RESOURCE_LIST List, ULONG Number)
         if (!Port->Downstream)
             LbpPmeControl(Port, FALSE);
         LbpUnlockPme(Irql);
-        return IoConnectInterrupt(&Port->Interrupt, LbpPmeInterrupt, Port, NULL, Vector, Level, Level, Mode, Shared, Item->u.Interrupt.Affinity, FALSE);
+        return IoConnectInterrupt(Interrupt, LbpPmeInterrupt, Port, NULL, Vector, Level, Level, Mode, Shared, Item->u.Interrupt.Affinity, FALSE);
     }
     return STATUS_NOT_FOUND;
 }
@@ -380,13 +643,31 @@ LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated)
 {
     PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
     BUS_PME_PORT *Port;
+    PCI_EXPRESS_ROOT_ERROR_STATUS Error;
+    USHORT Aer = 0;
     NTSTATUS Status;
     KIRQL Irql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
     ASSERT(Device->NativePme);
-    if (Device->Pme || !Translated || !Translated->Count ||
+    if (Device->Pme)
+        return;
+    if (Device->NativeAer && Device->Wake.ExpressType == PciExpressRootPort)
+    {
+        Aer = LbpFindAer(Device);
+        if (Aer)
+        {
+            BOOLEAN Masked;
+
+            Irql = LbpLockPme();
+            Masked = LbpAerCommand(Device, Aer, FALSE);
+            LbpUnlockPme(Irql);
+            if (!Masked)
+                DPRINT1("PCI: %02lx:%lx cannot mask AER interrupts\n", Device->BusNumber, Device->Address);
+        }
+    }
+    if (!Translated || !Translated->Count ||
         !LbpConfig(Device, Device->Messages.Root + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE) ||
         Kind.DeviceType != Device->Wake.ExpressType)
         return;
@@ -402,12 +683,30 @@ LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated)
     if (Port->Collector)
         LbpCollectorFunctions(Port);
     KeInitializeDpc(&Port->Dpc, LbpPmeDpc, Port);
-    Status = LbpPmeVector(Port, &Translated->List->PartialResourceList, Kind.InterruptMessageNumber);
+    Status = LbpPmeVector(Port, &Translated->List->PartialResourceList, Kind.InterruptMessageNumber, &Port->Interrupt);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("PCI: %02lx:%lx cannot connect its PME interrupt, 0x%08lx\n", Device->BusNumber, Device->Address, Status);
         ExFreePoolWithTag(Port, BUS_TAG);
         return;
+    }
+    if (Aer && LbpConfig(Device, Aer + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, RootErrorStatus), &Error, sizeof(Error), FALSE) &&
+        Error.AsULONG != MAXULONG)
+    {
+        if (Device->Messages.Active && Error.AdvancedErrorInterruptMessageNumber != Kind.InterruptMessageNumber)
+            Status = LbpPmeVector(Port, &Translated->List->PartialResourceList, Error.AdvancedErrorInterruptMessageNumber, &Port->AerInterrupt);
+        if (NT_SUCCESS(Status))
+        {
+            ExInitializeWorkItem(&Port->AerWork, LbpAerWorker, Port);
+            Irql = LbpLockPme();
+            Port->Aer = Aer;
+            LbpUnlockPme(Irql);
+        }
+        else
+        {
+            Port->AerInterrupt = NULL;
+            DPRINT1("PCI: %02lx:%lx cannot connect its AER interrupt, 0x%08lx\n", Device->BusNumber, Device->Address, Status);
+        }
     }
     ObReferenceObject(Device->Self);
     Port->References = 1;
@@ -441,6 +740,8 @@ LbpDisconnectPme(PBUS_DEVICE Device)
             LbpEndWaitsLocked(Child, STATUS_NO_SUCH_DEVICE, FALSE);
     }
     KeReleaseSpinLock(&LbpWakeLock, Irql);
+    if (Port->AerInterrupt)
+        IoDisconnectInterrupt(Port->AerInterrupt);
     IoDisconnectInterrupt(Port->Interrupt);
     if (Port->Caps.HotPlugCapable)
     {

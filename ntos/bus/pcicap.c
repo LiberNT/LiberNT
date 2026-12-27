@@ -431,6 +431,8 @@ LbpHoldFunction(PBUS_DEVICE Device)
         return;
     LbpSaveFunction(Device);
     Device->Idle.Slept = Device->Idle.Saved;
+    if (Device->Idle.Slept && Device->Pme && Device->Pme->Aer)
+        LbpPowerAer(Device, FALSE);
 }
 
 NTSTATUS
@@ -443,6 +445,8 @@ LbpReturnFunction(PBUS_DEVICE Device)
     if (!Device->Idle.Slept)
         return STATUS_SUCCESS;
     Status = LbpResumeFunction(Device);
+    if (NT_SUCCESS(Status) && Device->Pme && Device->Pme->Aer)
+        LbpPowerAer(Device, TRUE);
     ASSERT(!NT_SUCCESS(Status) || !Device->Idle.Slept);
     return Status;
 }
@@ -504,8 +508,13 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
     {
         if (Device->Pme && Action == PowerActionNone)
             LbpPowerPme(Device, FALSE);
-        else if (Device->Pme && Device->Pme->Caps.HotPlugCapable)
-            LbpPowerSlot(Device->Pme, FALSE);
+        else if (Device->Pme)
+        {
+            if (Device->Pme->Aer)
+                LbpPowerAer(Device, FALSE);
+            if (Device->Pme->Caps.HotPlugCapable)
+                LbpPowerSlot(Device->Pme, FALSE);
+        }
         Status = LbpSuspendFunction(Device, State, State == PowerDeviceD3 && Device->Idle.ColdEnabled && Action == PowerActionNone);
     }
     if (Device->Pme && (State == PowerDeviceD0 ? NT_SUCCESS(Status) : !NT_SUCCESS(Status)))

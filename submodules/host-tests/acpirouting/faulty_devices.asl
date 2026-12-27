@@ -75,6 +75,9 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "FAULTDEV", 1)
                 If (MODE == 13 && (STAT & One)) { CTRL &= 0x14 STAT |= 0x10 }
                 If (MODE == 14 && (STAT & One)) { CTRL &= 0x11 STAT |= 0x10 }
                 If (MODE == 15 && (STAT & One)) { CTRL &= 0x05 STAT |= 0x10 }
+                If (MODE == 17 && (STAT & One)) { CTRL &= 0x15 STAT |= 0x10 }
+                If (MODE == 18 && !(STAT & One)) { CTRL &= 0x15 STAT |= 0x10 }
+                If (MODE == 19 && (STAT & One)) { CTRL &= 0x0D STAT |= 0x10 }
                 If (!(STAT & One))
                 {
                     If (MODE == 4) { STAT |= 4 }

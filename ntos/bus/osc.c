@@ -74,6 +74,7 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
 {
     static const GUID Id = {0x33db4d5b, 0x1ff7, 0x401c, {0x96, 0x57, 0x74, 0x41, 0xc0, 0x3d, 0xd7, 0x66}};
     AML_NODE *Method = AmlChild(Node, "_OSC");
+    const ULONG Required = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP | HAL_ACPI_OSC_CONTROL_NATIVE_PME | HAL_ACPI_OSC_CONTROL_NATIVE_HOTPLUG;
     ULONG Words[3];
 
     ASSERT(LbpAmlOwned());
@@ -86,10 +87,9 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
     /* TODO: Some firmware withholds hot plug until we manage ASPM and clock PM and can set support bits 1 and 2. */
     Osc->SupportSet = HAL_ACPI_OSC_SUPPORT_EXTENDED_CONFIG | HAL_ACPI_OSC_SUPPORT_MSI;
     /* TODO: Control bit 1 needs the standard hot plug controller. */
-    /* TODO: Control bit 3 needs advanced error reporting. */
     /* TODO: Control bit 5 needs latency tolerance reporting. */
     /* TODO: Control bit 7 needs downstream port containment. */
-    Osc->ControlRequest = HAL_ACPI_OSC_CONTROL_EXPRESS_CAP | HAL_ACPI_OSC_CONTROL_NATIVE_PME | HAL_ACPI_OSC_CONTROL_NATIVE_HOTPLUG;
+    Osc->ControlRequest = Required | HAL_ACPI_OSC_CONTROL_NATIVE_AER;
     Words[0] = OSC_QUERY;
     Words[1] = Osc->SupportSet;
     Words[2] = Osc->ControlRequest;
@@ -99,15 +99,14 @@ LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc)
         Osc->StatusFlags = Words[0];
         return;
     }
-    if ((Words[2] & Osc->ControlRequest) != Osc->ControlRequest)
-        Osc->ControlRequest = 0;
+    Osc->ControlRequest = (Words[2] & Required) == Required ? Words[2] & Osc->ControlRequest : 0;
     Words[0] = 0;
     Words[1] = Osc->SupportSet;
     Words[2] = Osc->ControlRequest;
     Osc->Failed = !LbpCallOsc(Context, Method, &Id, RTL_NUMBER_OF(Words), Words);
     Osc->StatusFlags = Words[0];
-    if (!Osc->Failed && (Words[2] & Osc->ControlRequest) == Osc->ControlRequest)
-        Osc->ControlGranted = Osc->ControlRequest;
+    if (!Osc->Failed && (Words[2] & Required) == Required)
+        Osc->ControlGranted = Words[2] & Osc->ControlRequest;
     ASSERT(!(Osc->ControlGranted & ~Osc->ControlRequest));
     ASSERT(!Osc->Failed || !Osc->ControlGranted);
 }

@@ -11,7 +11,10 @@ typedef struct _BUS_PME_PORT
 {
     LIST_ENTRY Link;
     PBUS_DEVICE Device;
-    PKINTERRUPT Interrupt;
+    PKINTERRUPT Interrupt, AerInterrupt;
+    WORK_QUEUE_ITEM AerWork;
+    USHORT Aer;
+    BOOLEAN AerEnabled, AerPending, AerQueued;
     KDPC Dpc;
     ULONG Bitmap;
     UCHAR FirstBus, LastBus;
@@ -32,4 +35,5 @@ VOID LbpInitializeSlot(BUS_PME_PORT *Port);
 VOID LbpPowerSlot(BUS_PME_PORT *Port, BOOLEAN Enable);
 BOOLEAN LbpSlotInterrupt(BUS_PME_PORT *Port);
 VOID LbpQueueSlot(BUS_PME_PORT *Port);
+PBUS_DEVICE LbpReferenceErrorBus(PBUS_DEVICE Root, ULONG Number);
 PBUS_DEVICE LbpReferenceSlotBus(PBUS_DEVICE Device);

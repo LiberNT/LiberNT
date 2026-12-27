@@ -158,7 +158,8 @@ struct _BUS_DEVICE
     struct _BUS_PME_PORT *Pme;
     volatile LONG NativeSlot;
     BOOLEAN SlotBlocked, NativeEject, HotPlugged;
-    BOOLEAN Fdo, Pci, NativeExpress, NativePme, Started, Absent, Reported, Missing, Rescan, AmlStopping;
+    enum { SlotEjectIdle, SlotEjectRequested, SlotEjectQueued } SlotEject;
+    BOOLEAN Fdo, Pci, NativeExpress, NativePme, NativeAer, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;
@@ -356,6 +357,8 @@ BOOLEAN LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Fina
 KIRQL LbpLockPme(VOID);
 VOID LbpUnlockPme(KIRQL Irql);
 BOOLEAN LbpPmeAllowed(PBUS_DEVICE Device);
+VOID LbpStartAer(PBUS_DEVICE Device);
+VOID LbpPowerAer(PBUS_DEVICE Device, BOOLEAN Powered);
 VOID LbpConnectPme(PBUS_DEVICE Device, PCM_RESOURCE_LIST Translated);
 VOID LbpPowerPme(PBUS_DEVICE Device, BOOLEAN Powered);
 VOID LbpInitializeWake(VOID);

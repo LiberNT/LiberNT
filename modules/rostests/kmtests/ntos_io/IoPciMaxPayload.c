@@ -186,19 +186,74 @@ CheckPort(
     }
 }
 
+static BOOLEAN
+ReadFixture(PWSTR Name, PULONG Value)
+{
+    RTL_QUERY_REGISTRY_TABLE Query[2] = {0};
+
+    Query->Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
+    Query->Name = Name;
+    Query->EntryContext = Value;
+    Query->DefaultType = REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT;
+    return NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\KmtIoPciRanges", Query, NULL, NULL));
+}
+
+static VOID
+CheckAer(VOID)
+{
+    static const struct
+    {
+        UCHAR Bus, Device, Type;
+    } Functions[] =
+    {
+        {0, 14, PciExpressRootPort},
+        {0, 15, PciExpressRootPort},
+        {3, 0, PciExpressUpstreamSwitchPort},
+        {4, 0, PciExpressDownstreamSwitchPort},
+        {5, 0, PciExpressEndpoint},
+        {6, 0, PciExpressToPciXBridge},
+        {2, 0, PciExpressEndpoint},
+    };
+    ULONG Native = 0;
+
+    if (!ReadFixture(L"AerControl", &Native))
+        return;
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Functions); ++I)
+    {
+        PCI_SLOT_NUMBER Slot = {0};
+        PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
+        PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER Caps;
+        PCI_EXPRESS_DEVICE_CONTROL_REGISTER Control;
+        ULONG Bus = Functions[I].Bus, Size, Command;
+        BOOLEAN Found;
+
+        Slot.u.bits.DeviceNumber = Functions[I].Device;
+        Found = ReadExpress(Bus, Slot, &Kind, &Caps, &Control);
+        ok(Found, "Missing PCIe function %lu:%u.0\n", Bus, Functions[I].Device);
+        if (!Found)
+            continue;
+        ok_eq_uint(Kind.DeviceType, Functions[I].Type);
+        ok_eq_hex(Control.AsUSHORT & 0xf, Native && Functions[I].Type != PciExpressEndpoint ? 7 : 0);
+        if (Kind.DeviceType == PciExpressRootPort)
+        {
+            Size = HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &Command,
+                                         sizeof(PCI_COMMON_CONFIG) + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, RootErrorCommand),
+                                         sizeof(Command));
+            ok_eq_ulong(Size, (ULONG)sizeof(Command));
+            if (Size == sizeof(Command))
+                ok_eq_hex(Command, Native ? 7 : 0);
+        }
+    }
+}
+
 static VOID
 CheckRestart(VOID)
 {
-    RTL_QUERY_REGISTRY_TABLE Query[2] = {0};
     PCI_SLOT_NUMBER Slot = {0};
     PCI_EXPRESS_CAPABILITY Express;
     ULONG Bus = 0, Offset, Size;
 
-    Query->Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
-    Query->Name = L"RestartBus";
-    Query->EntryContext = &Bus;
-    Query->DefaultType = REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT;
-    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\KmtIoPciRanges", Query, NULL, NULL)))
+    if (!ReadFixture(L"RestartBus", &Bus))
         return;
 
     /* Native root, 256-byte NVMe, loss on the first D3hot exit after cycling its parent. */
@@ -248,6 +303,7 @@ START_TEST(IoPciMaxPayload)
     }
     ObDereferenceObject(PciDriver);
 
+    CheckAer();
     CheckRestart();
     if (Checked == 0)
         skip(FALSE, "No PCI Express function below a root or downstream port\n");

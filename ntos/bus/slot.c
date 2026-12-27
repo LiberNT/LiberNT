@@ -437,11 +437,81 @@ LbpEmptySlot(PBUS_DEVICE Bus)
     }
 }
 
+static BOOLEAN
+LbpEjectTargets(PBUS_DEVICE Bus, PBUS_DEVICE Ejected)
+{
+    PLIST_ENTRY Link;
+    BOOLEAN Pending = FALSE;
+    BOOLEAN Request;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Bus->Bridge->Lock.OwnerThread == KeGetCurrentThread());
+    Request = !Ejected || Ejected->SlotEject == SlotEjectIdle;
+    if (Ejected)
+        Ejected->SlotEject = SlotEjectIdle;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        if (Child == Ejected || !Child->Reported || Child->Missing || Child->Absent || !Child->Ejectable)
+            continue;
+        ASSERT(Child->NativeEject);
+        if (!Request && Child->SlotEject == SlotEjectIdle)
+        {
+            BOOLEAN Started;
+
+            KeWaitForSingleObject(&Child->Lock, Executive, KernelMode, FALSE, NULL);
+            Started = Child->Started;
+            KeReleaseMutex(&Child->Lock, FALSE);
+            if (!Started)
+                continue;
+        }
+        if (Request || Child->SlotEject == SlotEjectIdle)
+            Child->SlotEject = SlotEjectRequested;
+        Pending = TRUE;
+    }
+    return Pending;
+}
+
+static VOID
+LbpRequestEjects(PBUS_DEVICE Bus)
+{
+    PDEVICE_OBJECT Target;
+    PLIST_ENTRY Link;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    do
+    {
+        Target = NULL;
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        for (Link = Bus->Children.Flink; !Bus->Missing && Link != &Bus->Children; Link = Link->Flink)
+        {
+            PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+            if (Child->SlotEject != SlotEjectRequested || Child->Missing || Child->Absent)
+                continue;
+            ASSERT(Child->Reported && Child->Ejectable);
+            Child->SlotEject = SlotEjectQueued;
+            Target = Child->Self;
+            ObReferenceObject(Target);
+            break;
+        }
+        KeReleaseMutex(&Bus->Lock, FALSE);
+        if (Target)
+        {
+            IoRequestDeviceEject(Target);
+            ObDereferenceObject(Target);
+        }
+    } while (Target);
+}
+
 static NTSTATUS
 LbpEjectSlot(PBUS_DEVICE Device)
 {
     PBUS_DEVICE Bus = Device->Parent, Bridge = Device->Bridge;
     BUS_PME_PORT *Port;
+    BOOLEAN Pending = FALSE;
     NTSTATUS Status = STATUS_NO_SUCH_DEVICE;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -452,7 +522,10 @@ LbpEjectSlot(PBUS_DEVICE Device)
     if (Port && Port->Active && !Device->Absent && !Device->Missing && !Bus->Missing)
     {
         LbpCancelButton(Port);
-        if (LbpSlotCommand(Port, TRUE, FALSE, FALSE))
+        Pending = LbpEjectTargets(Bus, Device);
+        if (Pending)
+            Status = STATUS_SUCCESS;
+        else if (LbpSlotCommand(Port, TRUE, FALSE, FALSE))
         {
             Port->Ejected = TRUE;
             Bridge->SlotBlocked = TRUE;
@@ -464,28 +537,11 @@ LbpEjectSlot(PBUS_DEVICE Device)
     }
     KeReleaseMutex(&Bridge->Lock, FALSE);
     KeReleaseMutex(&Bus->Lock, FALSE);
-    if (NT_SUCCESS(Status))
+    if (Pending)
+        LbpRequestEjects(Bus);
+    else if (NT_SUCCESS(Status))
         IoInvalidateDeviceRelations(Bus->Physical, BusRelations);
     return Status;
-}
-
-static PDEVICE_OBJECT
-LbpButtonTarget(PBUS_DEVICE Bus)
-{
-    PLIST_ENTRY Link;
-
-    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
-    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
-    {
-        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
-
-        if (Child->Reported && !Child->Missing && !Child->Absent && Child->Ejectable)
-        {
-            ObReferenceObject(Child->Self);
-            return Child->Self;
-        }
-    }
-    return NULL;
 }
 
 static BOOLEAN
@@ -517,7 +573,7 @@ LbpLinkLost(BUS_PME_PORT *Port, PBUS_DEVICE Bus)
 }
 
 static BOOLEAN
-LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PDEVICE_OBJECT *Eject)
+LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PBOOLEAN Eject)
 {
     PBUS_DEVICE Device = Port->Device;
     PCI_EXPRESS_SLOT_STATUS_REGISTER Events, Status;
@@ -593,7 +649,7 @@ LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PDEVICE_OBJECT *Eject)
         else
             Port->Ejected = FALSE;
         if (Online)
-            *Eject = LbpButtonTarget(Bus);
+            *Eject = LbpEjectTargets(Bus, NULL);
     }
     if (Present && !Online && !Port->Button && !Port->Ejected && !Port->Fault &&
         (Changed || Expired || (Events.DataLinkStateChanged && Port->ReportsLink && LbpLinkStateIs(Port, TRUE))))
@@ -617,8 +673,7 @@ LbpSlotWorker(PVOID Context)
     BUS_PME_PORT *Port = Context;
     PBUS_DEVICE Device = Port->Device;
     PBUS_DEVICE Bus = LbpReferenceSlotBus(Device);
-    PDEVICE_OBJECT Eject = NULL;
-    BOOLEAN Invalidate = FALSE;
+    BOOLEAN Eject = FALSE, Invalidate = FALSE;
     KIRQL Irql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -640,10 +695,7 @@ LbpSlotWorker(PVOID Context)
         if (Invalidate)
             IoInvalidateDeviceRelations(Device->Self, BusRelations);
         if (Eject)
-        {
-            IoRequestDeviceEject(Eject);
-            ObDereferenceObject(Eject);
-        }
+            LbpRequestEjects(Bus);
         IoReleaseRemoveLock(&Bus->RemoveLock, Device);
     }
     LbpReleasePort(Port);

@@ -47,6 +47,36 @@ LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed)
 }
 
 PBUS_DEVICE
+LbpReferenceErrorBus(PBUS_DEVICE Root, ULONG Number)
+{
+    PBUS_DEVICE Found = NULL;
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    ASSERT(Root->NativeAer);
+    ASSERT(Root->Wake.ExpressType == PciExpressRootPort);
+    KeWaitForSingleObject(&LbpPciBusLock, Executive, KernelMode, FALSE, NULL);
+    for (Link = LbpPciBuses.Flink; Link != &LbpPciBuses; Link = Link->Flink)
+    {
+        PBUS_DEVICE Bus = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+        PBUS_DEVICE Step;
+
+        if (Bus->Segment != Root->Segment || Bus->BusNumber != Number || !Bus->NativeAer)
+            continue;
+        Step = Bus->Bridge;
+        while (Step && Step != Root)
+            Step = Step->Bridge;
+        if ((Step || Bus == Root->Parent) && NT_SUCCESS(IoAcquireRemoveLock(&Bus->RemoveLock, Root)))
+        {
+            Found = Bus;
+            break;
+        }
+    }
+    KeReleaseMutex(&LbpPciBusLock, FALSE);
+    return Found;
+}
+
+PBUS_DEVICE
 LbpReferenceSlotBus(PBUS_DEVICE Device)
 {
     PBUS_DEVICE Found = NULL;

@@ -65,6 +65,7 @@ LbpAttach(PDRIVER_OBJECT Driver, PDEVICE_OBJECT Physical, BOOLEAN Pci)
         Bus->Node = Parent->Node;
         Bus->NativeExpress = Parent->NativeExpress;
         Bus->NativePme = Parent->NativePme;
+        Bus->NativeAer = Parent->NativeAer;
         Bus->Segment = Parent->Segment;
         Bus->BusNumber = Parent->BusNumber;
         Bus->LastBus = Parent->LastBus;
@@ -124,6 +125,7 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
     Device->Bridge = Bus->Bridge;
     Device->NativeExpress = Bus->NativeExpress;
     Device->NativePme = Bus->NativePme;
+    Device->NativeAer = Bus->NativeAer;
     Object->Flags |= DO_BUS_ENUMERATED_DEVICE;
     InsertTailList(&Bus->Children, &Device->Link);
     *Child = Device;
@@ -283,6 +285,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
             Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
         if (NT_SUCCESS(Status) && Device->NativePme && Device->Messages.Root)
             LbpConnectPme(Device, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
+        if (NT_SUCCESS(Status) && Device->NativeAer)
+            LbpStartAer(Device);
         if (NT_SUCCESS(Status))
             PoSetPowerState(Device->Self, DevicePowerState, State);
     }

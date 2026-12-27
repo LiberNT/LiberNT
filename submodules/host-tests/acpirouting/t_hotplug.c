@@ -12,6 +12,8 @@
 
 static BUS_DEVICE Down;
 static ULONG Changes, Ejects, Commands, Waited, SlotAcks;
+static ULONG EjectMask;
+static BOOLEAN PullSibling;
 static USHORT Again, PowerOffControl;
 static ULONG PowerOffTime, IndicatorOffTime;
 static BOOLEAN SuppressCompletion, LateLink, PullDuringSettle, FailAck, ColdCard;
@@ -99,8 +101,23 @@ IoInvalidateDeviceRelations(PDEVICE_OBJECT Object, DEVICE_RELATION_TYPE Type)
 VOID NTAPI
 IoRequestDeviceEject(PDEVICE_OBJECT Object)
 {
-    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && Object == First.Device.Self);
+    PBUS_DEVICE Child = Object->DeviceExtension;
+    ULONG Mask = 1u << Child->SlotNumber.u.bits.FunctionNumber;
+
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(!Down.Lock.OwnerThread && !Port.Device.Lock.OwnerThread);
+    HOST_CHECK(Object == First.Device.Self || Object == Second.Device.Self);
+    HOST_CHECK(!(EjectMask & Mask));
+    EjectMask |= Mask;
     ++Ejects;
+    if (PullSibling)
+    {
+        HOST_CHECK(Object == First.Device.Self);
+        KeWaitForSingleObject(&Down.Lock, Executive, KernelMode, FALSE, NULL);
+        Second.Device.Absent = TRUE;
+        KeReleaseMutex(&Down.Lock, FALSE);
+        PullSibling = FALSE;
+    }
 }
 
 PBUS_DEVICE
@@ -136,7 +153,7 @@ MakeSlot(ULONG Type, ULONG Caps, ULONG Messages, BOOLEAN Extended)
         SLOT_STATUS = 0x40;
         LINK_STATUS = 0x2000;
     }
-    Changes = Ejects = Commands = Waited = SlotAcks = 0;
+    Changes = Ejects = EjectMask = Commands = Waited = SlotAcks = 0;
     PowerOffControl = PowerOffTime = IndicatorOffTime = 0;
     ButtonTimer = NULL;
     SuppressCompletion = LateEnable || (Caps & (1u << 18));
@@ -234,6 +251,87 @@ TestButton(VOID)
     HOST_CHECK(!(SLOT_CONTROL & 0x400));
     ServeSlot(0x103);
     HOST_CHECK((SLOT_CONTROL & 0x400) && Ejects == 1);
+    Stop();
+}
+
+static VOID
+TestCard(BOOLEAN Direct, BOOLEAN Reverse, BOOLEAN Pull)
+{
+    PBUS_DEVICE A = Reverse ? &Second.Device : &First.Device;
+    PBUS_DEVICE B = Reverse ? &First.Device : &Second.Device;
+    ULONG Before;
+    LONG References;
+
+    ColdCard = TRUE;
+    MakeSlot(PciExpressRootPort, 0x7b, 4, TRUE);
+    ColdCard = FALSE;
+    Init(&Second, 1, 0, &Port, PciExpressEndpoint);
+    Init(&Other, 1, 0, &Port, PciExpressEndpoint);
+    Init(&Bridge, 1, 0, &Port, PciExpressEndpoint);
+    Second.Device.SlotNumber.u.bits.FunctionNumber = 3;
+    Other.Device.SlotNumber.u.bits.FunctionNumber = 1;
+    Bridge.Device.SlotNumber.u.bits.FunctionNumber = 7;
+    Second.Device.Parent = Other.Device.Parent = Bridge.Device.Parent = &Down;
+    Second.Device.Reported = Other.Device.Reported = Bridge.Device.Reported = TRUE;
+    Other.Device.Missing = Bridge.Device.Absent = TRUE;
+    InsertTailList(&Down.Children, &Other.Device.Link);
+    InsertTailList(&Down.Children, &First.Device.Link);
+    InsertTailList(&Down.Children, &Bridge.Device.Link);
+    InsertTailList(&Down.Children, &Second.Device.Link);
+    LbpReadSlot(&First.Device);
+    LbpReadSlot(&Second.Device);
+    LbpReadSlot(&Other.Device);
+    LbpReadSlot(&Bridge.Device);
+    HOST_CHECK(A->Ejectable && B->Ejectable);
+    B->Started = !Reverse;
+    PullSibling = Pull;
+    Before = Changes;
+    References = HostObjectReferences;
+    if (!Direct)
+    {
+        ServeSlot(1);
+        HOST_CHECK(ButtonTimer && HostTimerSet(ButtonTimer) && !Ejects);
+        if (ButtonTimer && HostTimerSet(ButtonTimer))
+        {
+            HostExpireTimer(ButtonTimer);
+            Drain();
+            HOST_CHECK(!Ejects);
+            HostRunWorkItems();
+        }
+        if (Pull)
+        {
+            HOST_CHECK(!PullSibling && Ejects == 1 && EjectMask == 1);
+            HOST_CHECK(B->Absent && !A->Absent);
+            HOST_CHECK(LbpEject(A) == STATUS_SUCCESS);
+            HOST_CHECK(A->Absent && (SLOT_CONTROL & 0x400));
+            HOST_CHECK(HostObjectReferences == References);
+            Stop();
+            return;
+        }
+        HOST_CHECK(Ejects == 2 && EjectMask == 9);
+        HOST_CHECK(HostObjectReferences == References);
+    }
+    HOST_CHECK(!(SLOT_CONTROL & 0x400) && !A->Absent && !B->Absent);
+    HOST_CHECK(LbpEject(A) == STATUS_SUCCESS);
+    HOST_CHECK(Changes == Before && !Port.Device.SlotBlocked);
+    HOST_CHECK(!(SLOT_CONTROL & 0x400) && !A->Absent && !B->Absent);
+    if (Direct)
+        HOST_CHECK(Ejects == 1 && EjectMask == (1u << B->SlotNumber.u.bits.FunctionNumber));
+    B->Started = FALSE;
+    if (Direct)
+        A->Started = TRUE;
+    HOST_CHECK(LbpEject(B) == STATUS_SUCCESS);
+    if (Direct)
+    {
+        HOST_CHECK(Ejects == 2 && EjectMask == 9);
+        HOST_CHECK(Changes == Before && !(SLOT_CONTROL & 0x400));
+        A->Started = FALSE;
+        HOST_CHECK(LbpEject(A) == STATUS_SUCCESS);
+    }
+    HOST_CHECK((SLOT_CONTROL & 0x400) && A->Absent && B->Absent);
+    HOST_CHECK(Changes == Before + 1 && Port.Device.SlotBlocked);
+    HOST_CHECK(HostObjectReferences == References);
+    HOST_CHECK(Down.RemoveLock.Common.IoCount == 1);
     Stop();
 }
 
@@ -518,6 +616,10 @@ TestHotPlug(VOID)
     Stop();
     TestSlotPower();
     TestButton();
+    TestCard(FALSE, FALSE, FALSE);
+    TestCard(FALSE, TRUE, FALSE);
+    TestCard(FALSE, FALSE, TRUE);
+    TestCard(TRUE, FALSE, FALSE);
     TestSlotStop();
     TestColdLink(FALSE);
     TestColdLink(TRUE);
@@ -525,4 +627,42 @@ TestHotPlug(VOID)
     TestLostLink(FALSE);
     TestLink();
     TestInterleavings();
+}
+
+/* Q35 pci_cfg_write trace, device_del on function 0 of a two-function e1000e card. */
+static VOID
+TestCardTrace(const char *Path)
+{
+    FILE *File = fopen(Path, "r");
+    char Line[256];
+    BOOLEAN Pressed = FALSE, Off = FALSE;
+    unsigned int Function, Value, Disabled = 0, D3 = 0;
+
+    HOST_CHECK(File != NULL);
+    if (!File)
+        return;
+    while (fgets(Line, sizeof(Line), File))
+    {
+        if (sscanf(Line, "pci_cfg_write pcie-root-port 00:10.0 @0x6e <- %x", &Value) == 1 && (Value & 1))
+            Pressed = TRUE;
+        if (!Pressed)
+            continue;
+        if (sscanf(Line, "pci_cfg_write pcie-root-port 00:10.0 @0x6c <- %x", &Value) == 1 && (Value & 0x400))
+        {
+            Off = TRUE;
+            break;
+        }
+        if (sscanf(Line, "pci_cfg_write e1000e 08:00.%u @0xa2 <- %x", &Function, &Value) == 2 &&
+            Function < PCI_MAX_FUNCTION && !(Value & 0x8000))
+            Disabled |= 1u << Function;
+        if (sscanf(Line, "pci_cfg_write e1000e 08:00.%u @0xcc <- %x", &Function, &Value) == 2 &&
+            Function < PCI_MAX_FUNCTION && (Value & 3) == 3)
+            D3 |= 1u << Function;
+    }
+    HOST_CHECK(!ferror(File));
+    fclose(File);
+    HOST_CHECK(Pressed);
+    HOST_CHECK(Off);
+    HOST_CHECK(Disabled == 9);
+    HOST_CHECK(D3 == 9);
 }

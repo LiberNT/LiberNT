@@ -28,12 +28,19 @@ typedef struct
 } REQUEST;
 
 static FUNCTION Port, First, Second, Bridge, Other;
-static PKSERVICE_ROUTINE Handler;
+static PKSERVICE_ROUTINE Handler, ErrorHandler;
 static PVOID Context;
 static PKDPC Queued;
 static ULONG Vector, Disconnects, Acks, Clears, Pending, Expected;
 static BOOLEAN Fail, Share, FailClear, PendingOnly;
 static DEVICE_OBJECT Upper;
+
+#define AER_OFFSET 0x140
+#define AER_REG(Member) (AER_OFFSET + FIELD_OFFSET(PCI_EXPRESS_ROOTPORT_AER_CAPABILITY, Member))
+#define AER_VALUE(F, Member) (*(PULONG)((F).Config + AER_REG(Member)))
+#define DEV_CONTROL(F) (*Word(&(F), EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl)))
+#define DEV_STATUS(F) (*Word(&(F), EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceStatus)))
+static ULONG AerAccesses;
 
 static BOOLEAN WriteSlot(ULONG Offset, USHORT Value);
 
@@ -71,6 +78,8 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     USHORT *Register = Word(Function, Offset);
 
     HOST_CHECK(Offset + Size <= sizeof(Function->Config));
+    if (Offset >= sizeof(PCI_COMMON_CONFIG))
+        ++AerAccesses;
     if (Function->Gone)
     {
         HOST_CHECK(!Write);
@@ -89,6 +98,19 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     }
     else if (Function == &Port && Size == 2 && WriteSlot(Offset, *(PUSHORT)Data))
         return TRUE;
+    else if (Offset == AER_REG(RootErrorStatus) || Offset == AER_REG(CorrectableErrorStatus) || Offset == AER_REG(UncorrectableErrorStatus))
+    {
+        HOST_CHECK(Size == 4);
+        HOST_CHECK(!(*(PULONG)Data & ~*(PULONG)Register));
+        if (Offset == AER_REG(RootErrorStatus))
+            HOST_CHECK(Function == &Port && !(*(PULONG)Data & ~0x7f));
+        *(PULONG)Register &= ~*(PULONG)Data;
+    }
+    else if (Offset == EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceStatus))
+    {
+        HOST_CHECK(Size == 2 && !(*(PUSHORT)Data & ~0xf));
+        *Register &= ~*(PUSHORT)Data;
+    }
     else if (Offset == STATUS_REG)
     {
         HOST_CHECK(Function == &Port && Size == 4 && *(PULONG)Data == 0x10000);
@@ -124,7 +146,14 @@ NTSTATUS NTAPI
 IoConnectInterrupt(PKINTERRUPT *Interrupt, PKSERVICE_ROUTINE Routine, PVOID Argument, PKSPIN_LOCK Lock, ULONG Number,
                    KIRQL Irql, KIRQL Sync, KINTERRUPT_MODE Mode, BOOLEAN Shared, KAFFINITY Affinity, BOOLEAN Save)
 {
-    HOST_CHECK(!Handler && Irql == 6 && Sync == 6 && Affinity == 2 && !Save);
+    HOST_CHECK(Irql == 6 && Sync == 6 && Affinity == 2 && !Save);
+    if (Handler)
+    {
+        HOST_CHECK(!ErrorHandler && Number == 0x65 && !Shared && Argument == Context);
+        ErrorHandler = Routine;
+        *Interrupt = (PKINTERRUPT)&ErrorHandler;
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Mode == (Number == 0x60 ? LevelSensitive : Latched));
     if (Fail)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -141,7 +170,13 @@ IoDisconnectInterrupt(PKINTERRUPT Interrupt)
 {
     KIRQL Irql;
 
-    HOST_CHECK(Handler && Interrupt == (PKINTERRUPT)&Handler);
+    if (Interrupt == (PKINTERRUPT)&ErrorHandler)
+    {
+        HOST_CHECK(ErrorHandler && !AER_VALUE(Port, RootErrorCommand));
+        ErrorHandler = NULL;
+        return;
+    }
+    HOST_CHECK(!ErrorHandler && Handler && Interrupt == (PKINTERRUPT)&Handler);
     KeRaiseIrql(6, &Irql);
     HOST_CHECK(!Handler(Interrupt, Context));
     KeLowerIrql(Irql);
@@ -315,7 +350,7 @@ Stop(VOID)
     LbpStopWake(&Port.Device);
     Drain();
     HostRunWorkItems();
-    HOST_CHECK(!Handler && !Queued);
+    HOST_CHECK(!Handler && !ErrorHandler && !Queued);
     HOST_CHECK(Port.Device.RemoveLock.Common.IoCount == 1);
     HOST_CHECK(IsListEmpty(&LbpArmed));
 }
@@ -551,6 +586,157 @@ TestCollector(VOID)
 
 #include "t_hotplug.c"
 
+PBUS_DEVICE
+LbpReferenceErrorBus(PBUS_DEVICE Root, ULONG Number)
+{
+    PBUS_DEVICE Parent = Number ? &Down : &Bus;
+
+    HOST_CHECK(Root == &Port.Device && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    return Number <= 1 && NT_SUCCESS(IoAcquireRemoveLock(&Parent->RemoveLock, Root)) ? Parent : NULL;
+}
+
+static VOID
+MakeAer(FUNCTION *Function)
+{
+    *(PULONG)(Function->Config + 256) = (AER_OFFSET << 20) | 0x10003;
+    *(PULONG)(Function->Config + AER_OFFSET) = 0x10001;
+    DEV_CONTROL(*Function) = 0x2020;
+}
+
+static VOID
+TestAer(VOID)
+{
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    MakeAer(&Port);
+    AerAccesses = 0;
+    Start(0, FALSE);
+    HOST_CHECK(!AerAccesses && DEV_CONTROL(Port) == 0x2020 && !AER_VALUE(Port, RootErrorCommand));
+    HOST_CHECK(!Interrupt(0, 0) && !AerAccesses);
+    Stop();
+
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    InitializeListHead(&Bus.Children);
+    IoInitializeRemoveLock(&Bus.RemoveLock, BUS_TAG, 0, 0);
+    InsertTailList(&Bus.Children, &Port.Device.Link);
+    Port.Device.Reported = TRUE;
+    Port.Device.NativeAer = TRUE;
+    MakeAer(&Port);
+    AER_VALUE(Port, RootErrorStatus) = 2UL << 27;
+    Start(4, TRUE);
+    HOST_CHECK(DEV_CONTROL(Port) == 0x2027);
+    HOST_CHECK(AER_VALUE(Port, RootErrorCommand) == 7);
+    HOST_CHECK(!Interrupt(0, 0));
+    AER_VALUE(Port, RootErrorStatus) |= 1;
+    AER_VALUE(Port, ErrorSourceId) = 0x20;
+    AER_VALUE(Port, CorrectableErrorStatus) = 0x41;
+    DEV_STATUS(Port) = 0x31;
+    HOST_CHECK(Interrupt(0, 0));
+    Drain();
+    HostRunWorkItems();
+    HOST_CHECK(AER_VALUE(Port, RootErrorStatus) == (2UL << 27));
+    HOST_CHECK(!AER_VALUE(Port, CorrectableErrorStatus));
+    HOST_CHECK(DEV_STATUS(Port) == 0x30);
+    HOST_CHECK(AER_VALUE(Port, RootErrorCommand) == 7);
+    HOST_CHECK(LbpSetFunctionPower(&Port.Device, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(!AER_VALUE(Port, RootErrorCommand));
+    DEV_CONTROL(Port) = 0;
+    HOST_CHECK(LbpSetFunctionPower(&Port.Device, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(AER_VALUE(Port, RootErrorCommand) == 7 && DEV_CONTROL(Port) == 0x2027);
+    KeWaitForSingleObject(&Port.Device.Lock, Executive, KernelMode, FALSE, NULL);
+    LbpHoldFunction(&Port.Device);
+    DEV_CONTROL(Port) = 0;
+    AER_VALUE(Port, RootErrorCommand) = 0;
+    HOST_CHECK(LbpReturnFunction(&Port.Device) == STATUS_SUCCESS);
+    KeReleaseMutex(&Port.Device.Lock, FALSE);
+    HOST_CHECK(AER_VALUE(Port, RootErrorCommand) == 7 && DEV_CONTROL(Port) == 0x2027);
+    Stop();
+    HOST_CHECK(!AER_VALUE(Port, RootErrorCommand));
+    HOST_CHECK(Bus.RemoveLock.Common.IoCount == 1);
+
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    Init(&First, 1, 0, &Port, PciExpressUpstreamSwitchPort);
+    Init(&Second, 1, 0, &Port, PciExpressEndpoint);
+    InitializeListHead(&Down.Children);
+    KeInitializeMutex(&Down.Lock, 0);
+    IoInitializeRemoveLock(&Down.RemoveLock, BUS_TAG, 0, 0);
+    First.Device.Parent = Second.Device.Parent = &Down;
+    First.Device.Reported = Second.Device.Reported = TRUE;
+    First.Device.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Second.Device.SlotNumber.u.bits.FunctionNumber = 3;
+    InsertTailList(&Down.Children, &First.Device.Link);
+    InsertTailList(&Down.Children, &Second.Device.Link);
+    Port.Device.NativeAer = First.Device.NativeAer = Second.Device.NativeAer = TRUE;
+    MakeAer(&Port);
+    MakeAer(&First);
+    MakeAer(&Second);
+    AER_VALUE(Port, RootErrorStatus) = 1UL << 27;
+    Start(4, TRUE);
+    HOST_CHECK(ErrorHandler != NULL);
+    {
+        struct { IRP Irp; IO_STACK_LOCATION Stack[2]; } StartIrp = {0};
+
+        StartIrp.Irp.Tail.Overlay.CurrentStackLocation = StartIrp.Stack;
+        StartIrp.Irp.StackCount = StartIrp.Irp.CurrentLocation = 1;
+        HOST_CHECK(LbpStart(&First.Device, &StartIrp.Irp) == STATUS_SUCCESS);
+        HOST_CHECK(LbpStart(&Second.Device, &StartIrp.Irp) == STATUS_SUCCESS);
+    }
+    HOST_CHECK(DEV_CONTROL(First) == 0x2027 && DEV_CONTROL(Second) == 0x2020);
+    AER_VALUE(Port, RootErrorStatus) |= 0x25;
+    AER_VALUE(Port, ErrorSourceId) = 0x01030100;
+    AER_VALUE(First, CorrectableErrorStatus) = 0x40;
+    AER_VALUE(Second, UncorrectableErrorStatus) = 0x4000;
+    DEV_STATUS(First) = 0x11;
+    DEV_STATUS(Second) = 0x22;
+    if (ErrorHandler)
+    {
+        KIRQL Irql;
+
+        KeRaiseIrql(6, &Irql);
+        HOST_CHECK(ErrorHandler((PKINTERRUPT)&ErrorHandler, Context));
+        KeLowerIrql(Irql);
+    }
+    Drain();
+    HostRunWorkItems();
+    HOST_CHECK(AER_VALUE(Port, RootErrorStatus) == (1UL << 27));
+    HOST_CHECK(!AER_VALUE(First, CorrectableErrorStatus) && DEV_STATUS(First) == 0x10);
+    HOST_CHECK(!AER_VALUE(Second, UncorrectableErrorStatus) && DEV_STATUS(Second) == 0x20);
+    HOST_CHECK(Down.RemoveLock.Common.IoCount == 1);
+    AER_VALUE(Port, RootErrorStatus) |= 1;
+    AER_VALUE(First, CorrectableErrorStatus) = 0x80;
+    HOST_CHECK(Interrupt(0, 0));
+    Drain();
+    Stop();
+    HOST_CHECK(AER_VALUE(First, CorrectableErrorStatus) == 0x80);
+    HOST_CHECK(!AER_VALUE(Port, RootErrorCommand));
+
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    Port.Device.NativeAer = TRUE;
+    *(PULONG)(Port.Config + 256) = (0xffcUL << 20) | 0x10003;
+    *(PULONG)(Port.Config + 0xffc) = 0x10001;
+    Start(0, FALSE);
+    HOST_CHECK(!Port.Device.Pme->Aer && !DEV_CONTROL(Port));
+    Stop();
+
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    Port.Device.NativeAer = TRUE;
+    MakeAer(&Port);
+    AER_VALUE(Port, RootErrorCommand) = 7;
+    Fail = TRUE;
+    Start(0, FALSE);
+    Fail = FALSE;
+    HOST_CHECK(!Port.Device.Pme && !AER_VALUE(Port, RootErrorCommand) && DEV_CONTROL(Port) == 0x2020);
+
+    Init(&Port, 0, 4, NULL, PciExpressRootPort);
+    Port.Device.NativeAer = TRUE;
+    MakeAer(&Port);
+    AER_VALUE(Port, RootErrorCommand) = 7;
+    AER_VALUE(Port, RootErrorStatus) = 5UL << 27;
+    Start(4, TRUE);
+    HOST_CHECK(Handler && !ErrorHandler && !AER_VALUE(Port, RootErrorCommand));
+    HOST_CHECK(!Interrupt(0, 0));
+    Stop();
+}
+
 int
 main(int Count, char **Arguments)
 {
@@ -559,6 +745,12 @@ main(int Count, char **Arguments)
     LoadFirmware(TEST_AML);
     KeInitializeMutex(&Bus.Lock, 0);
     LbpInitializeWake();
+    if (Count == 3 && !strcmp(Arguments[1], "card-trace"))
+    {
+        TestCardTrace(Arguments[2]);
+        LbpFreeHeap(&LbpNamespaceHeap);
+        return HOST_CHECK_DONE();
+    }
     if (Count == 2 && !strcmp(Arguments[1], "hotplug"))
     {
         TestHotPlug();
@@ -598,6 +790,7 @@ main(int Count, char **Arguments)
         TestPower();
         TestCollector();
         HOST_CHECK(Disconnects == 8);
+        TestAer();
     }
     LbpFreeHeap(&LbpNamespaceHeap);
     return HOST_CHECK_DONE();
