@@ -91,7 +91,8 @@ typedef struct _DRIVER_OBJECT_EXTENSION
 typedef struct _MINIPORT_DEVICE_EXTENSION
 {
     struct _MINIPORT *Miniport;
-    UCHAR HwDeviceExtension[0];
+    /* Keep HwDeviceExtension 16-byte aligned for SLIST_HEADER and cmpxchg16b. */
+    DECLSPEC_ALIGN(16) UCHAR HwDeviceExtension[0];
 } MINIPORT_DEVICE_EXTENSION, *PMINIPORT_DEVICE_EXTENSION;
 
 typedef struct _MINIPORT
