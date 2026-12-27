@@ -1,0 +1,65 @@
+/*
+ * PROJECT:     LiberNT Snipping Tool
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Resource script (version info, manifest, public Papirus ICO pairs)
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ *
+ * CREDITS:
+ *   All icons are generated from the Papirus Icon Theme (GPL-3.0):
+ *   https://github.com/PapirusDevelopmentTeam/papirus-icon-theme
+ *   using D:\LiberNT\PapyrusIconTheme\scripts\convertico.py
+ */
+
+#include <windef.h>
+#include <winuser.h>
+#include "resource.h"
+
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Snipping Tool"
+#define REACTOS_STR_INTERNAL_NAME     "snippingtool"
+#define REACTOS_STR_ORIGINAL_FILENAME "snippingtool.exe"
+#include <libernt/version.rc>
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* Main application icon (public RT_GROUP_ICON) */
+IDI_SNIPPINGTOOL ICON "res/icons/snippingtool.ico"
+
+/* Public Light-mode icons (Papirus base, dark glyphs for light backgrounds) */
+IDI_LIGHT_SCISSORS      ICON "res/icons/light/scissors.ico"
+IDI_LIGHT_MODE_RECT     ICON "res/icons/light/mode-rect.ico"
+IDI_LIGHT_MODE_FREEFORM ICON "res/icons/light/mode-free.ico"
+IDI_LIGHT_MODE_WINDOW   ICON "res/icons/light/mode-window.ico"
+IDI_LIGHT_CLOCK         ICON "res/icons/light/clock.ico"
+IDI_LIGHT_PEN           ICON "res/icons/light/pen.ico"
+IDI_LIGHT_HIGHLIGHTER   ICON "res/icons/light/highlighter.ico"
+IDI_LIGHT_ERASER        ICON "res/icons/light/eraser.ico"
+IDI_LIGHT_UNDO          ICON "res/icons/light/undo.ico"
+IDI_LIGHT_TRASH         ICON "res/icons/light/trash.ico"
+IDI_LIGHT_OPTIONS       ICON "res/icons/light/options.ico"
+IDI_LIGHT_COPY          ICON "res/icons/light/copy.ico"
+IDI_LIGHT_SAVE          ICON "res/icons/light/save.ico"
+IDI_LIGHT_CHEV_D        ICON "res/icons/light/chev-d.ico"
+IDI_LIGHT_CHECK         ICON "res/icons/light/check.ico"
+IDI_LIGHT_CLOSE         ICON "res/icons/light/close.ico"
+IDI_LIGHT_BACK          ICON "res/icons/light/back.ico"
+
+/* Public Dark-mode icons (Papirus-Dark, light glyphs for dark backgrounds) */
+IDI_DARK_SCISSORS       ICON "res/icons/dark/scissors.ico"
+IDI_DARK_MODE_RECT      ICON "res/icons/dark/mode-rect.ico"
+IDI_DARK_MODE_FREEFORM  ICON "res/icons/dark/mode-free.ico"
+IDI_DARK_MODE_WINDOW    ICON "res/icons/dark/mode-window.ico"
+IDI_DARK_CLOCK          ICON "res/icons/dark/clock.ico"
+IDI_DARK_PEN            ICON "res/icons/dark/pen.ico"
+IDI_DARK_HIGHLIGHTER    ICON "res/icons/dark/highlighter.ico"
+IDI_DARK_ERASER         ICON "res/icons/dark/eraser.ico"
+IDI_DARK_UNDO           ICON "res/icons/dark/undo.ico"
+IDI_DARK_TRASH          ICON "res/icons/dark/trash.ico"
+IDI_DARK_OPTIONS        ICON "res/icons/dark/options.ico"
+IDI_DARK_COPY           ICON "res/icons/dark/copy.ico"
+IDI_DARK_SAVE           ICON "res/icons/dark/save.ico"
+IDI_DARK_CHEV_D         ICON "res/icons/dark/chev-d.ico"
+IDI_DARK_CHECK          ICON "res/icons/dark/check.ico"
+IDI_DARK_CLOSE          ICON "res/icons/dark/close.ico"
+IDI_DARK_BACK           ICON "res/icons/dark/back.ico"
+
+1 RT_MANIFEST "res/snippingtool.exe.manifest"
