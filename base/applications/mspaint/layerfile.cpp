@@ -14,7 +14,7 @@ namespace Paint
 {
 
 static const uint8_t Magic[8] = { 'L', 'P', 'A', 'I', 'N', 'T', '\r', '\n' };
-static const uint32_t Version = 2;
+static const uint32_t Version = 3;
 
 enum LayerFlag
 {
@@ -201,7 +201,7 @@ bool SaveLayers(const Document *document, List<uint8_t> *out)
             good = Write(out, (uint32_t)layer.Name[k], 2);
         good = good && Write(out, layer.Visible, 1) && Write(out, layer.Opacity, 1) &&
                Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1);
-        good = good && (!adjust || Write(out, (uint32_t)layer.Adjust.Kind, 4));
+        good = good && (!adjust || (Write(out, (uint32_t)layer.Adjust.Kind, 4) && Write(out, MaxValues, 2)));
         for (int k = 0; good && adjust && k < MaxValues; k++)
             good = Write(out, (uint32_t)layer.Adjust.Values[k], 4);
         good = good && (adjust || Pack(layer.Pixels, out)) && (!layer.Cover || Pack(layer.Cover, out));
@@ -253,12 +253,14 @@ Document *LoadLayers(const uint8_t *data, size_t size)
         layer.CoverOff = (flags & FlagCoverOff) != 0;
         if (flags & FlagAdjust)
         {
-            uint32_t kind = in.Read(4);
-            for (int k = 0; k < MaxValues; k++)
-                layer.Adjust.Values[k] = (int32_t)in.Read(4);
-            good = in.Good && kind > 0 && kind < (uint32_t)Effect::Count &&
+            uint32_t kind = in.Read(4), values = version < 3 ? OldValues : in.Read(2);
+            good = in.Good && kind > 0 && kind < (uint32_t)Effect::Count && values <= (uint32_t)MaxValues &&
                    ClassOf((Effect)kind) == EffectClass::Adjust;
-            layer.Adjust.Kind = good ? (Effect)kind : Effect::None;
+            if (good)
+                DefaultTuning((Effect)kind, 0, 0, &layer.Adjust);
+            for (uint32_t k = 0; good && k < values; k++)
+                layer.Adjust.Values[k] = (int32_t)in.Read(4);
+            good = good && in.Good;
             good = good && ValidTuning(&layer.Adjust);
         }
         if (good)

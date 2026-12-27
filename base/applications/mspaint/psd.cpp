@@ -255,6 +255,15 @@ static void ReadBlock(Input *in, const char *key, Record *record)
         v[3] = in->Short();
         v[4] = in->Short();
         v[1] = in->Short();
+        for (int set = 1; set < 4; set++)
+        {
+            int32_t *own = v + ValueAt(kind, set, 0);
+            own[0] = in->Short();
+            own[2] = in->Short();
+            own[3] = in->Short();
+            own[4] = in->Short();
+            own[1] = in->Short();
+        }
     }
     else if (!memcmp(key, "hue2", 4))
     {
@@ -731,11 +740,12 @@ static bool WriteAdjustment(Output *out, const Tuning &tuning)
             out->Write(2, 2);
             for (int i = 0; i < 29; i++)
             {
-                out->Write(i ? 0 : (uint32_t)v[0], 2);
-                out->Write(i ? 255 : (uint32_t)v[2], 2);
-                out->Write(i ? 0 : (uint32_t)v[3], 2);
-                out->Write(i ? 255 : (uint32_t)v[4], 2);
-                out->Write(i ? 100 : (uint32_t)v[1], 2);
+                const int32_t *own = i < 4 ? v + ValueAt(tuning.Kind, i, 0) : NULL;
+                out->Write(own ? (uint32_t)own[0] : 0, 2);
+                out->Write(own ? (uint32_t)own[2] : 255, 2);
+                out->Write(own ? (uint32_t)own[3] : 0, 2);
+                out->Write(own ? (uint32_t)own[4] : 255, 2);
+                out->Write(own ? (uint32_t)own[1] : 100, 2);
             }
             break;
         case Effect::HueSaturation:

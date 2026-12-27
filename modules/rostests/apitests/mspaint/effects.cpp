@@ -67,7 +67,8 @@ static void
 TestNeutral()
 {
     static const Effect Kinds[] = { Effect::Brightness, Effect::Levels, Effect::Curves, Effect::Exposure,
-                                    Effect::Vibrance, Effect::HueSaturation, Effect::ColorBalance };
+                                    Effect::Vibrance, Effect::HueSaturation, Effect::ColorBalance, Effect::ChannelMixer,
+                                    Effect::SelectiveColor };
 
     for (int k = 0; k < (int)_countof(Kinds); k++)
     {
@@ -109,6 +110,43 @@ TestAdjustments()
     ok_hex(Tuned(Effect::PhotoFilter, Warm, 1, 0xFF000000), 0xFF000000);
 }
 
+static Pixel
+TunedSet(Effect Kind, int Set, const int *Values, Pixel Color)
+{
+    const Slider *Sliders;
+    int Count = SlidersOf(Kind, &Sliders);
+    Tuning Setup;
+    Tuner Tool;
+
+    DefaultTuning(Kind, 0xFF000000, 0xFFFFFFFF, &Setup);
+    for (int i = 0; i < Count; i++)
+        Setup.Values[ValueAt(Kind, Set, i)] = Values[i];
+    ok(ValidTuning(&Setup), "Effect %d refuses the values of set %d\n", (int)Kind, Set);
+    Tool.Prepare(Setup);
+    return Tool.Tune(Color);
+}
+
+static void
+TestSets()
+{
+    static const int Dim[] = { 0, 100, 255, 0, 128 }, Lift[] = { 100, 0, 0, 0, 0 };
+    static const int Sink[] = { 0, 0, 0, 0, -100 };
+    static const int Green[] = { 0, 100, 0, 0 }, Full[] = { 0, 0, 0, 100 };
+    static const int NoMagenta[] = { 0, -100, 0, 0 }, NoBlack[] = { 0, 0, 0, -100 };
+
+    ok_hex(TunedSet(Effect::Levels, 1, Dim, 0xFFFFFFFF), 0xFF80FFFF);
+    ok_hex(TunedSet(Effect::Levels, 2, Dim, 0xFFFFFFFF), 0xFFFF80FF);
+    ok_hex(TunedSet(Effect::Levels, 3, Dim, 0xFFFFFFFF), 0xFFFFFF80);
+    ok_hex(TunedSet(Effect::Curves, 1, Lift, 0xFF000000), 0xFF400000);
+    ok_hex(TunedSet(Effect::Curves, 3, Sink, 0xFFFFFFFF), 0xFFFFFFBF);
+    ok_hex(TunedSet(Effect::ChannelMixer, 0, Green, 0xFF204060), 0xFF404060);
+    ok_hex(TunedSet(Effect::ChannelMixer, 2, Full, 0xFF204060), 0xFF2040FF);
+    ok_hex(TunedSet(Effect::SelectiveColor, 0, NoMagenta, 0xFFFF0000), 0xFFFFFF00);
+    ok_hex(TunedSet(Effect::SelectiveColor, 0, NoMagenta, 0xFF0000FF), 0xFF0000FF);
+    ok_hex(TunedSet(Effect::SelectiveColor, 8, NoBlack, 0xFF000000), 0xFFFFFFFF);
+    ok_hex(TunedSet(Effect::SelectiveColor, 8, NoBlack, 0xFFC0C0C0), 0xFFC0C0C0);
+}
+
 static void
 TestLimits()
 {
@@ -119,13 +157,17 @@ TestLimits()
         Tuning Setup;
         DefaultTuning((Effect)k, 0, 0, &Setup);
         ok(ValidTuning(&Setup), "Effect %d starts outside its range\n", k);
-        for (int i = 0; i < Count; i++)
+        const int *Names;
+        for (int i = 0; i < Count * SetsOf((Effect)k, &Names); i++)
         {
-            Setup.Values[i] = Sliders[i].High + 1;
+            const Slider &Range = Sliders[i % Count];
+            int32_t &Value = Setup.Values[ValueAt((Effect)k, i / Count, i % Count)];
+            int Start = Value;
+            Value = Range.High + 1;
             ok(!ValidTuning(&Setup), "Effect %d takes too much for value %d\n", k, i);
-            Setup.Values[i] = Sliders[i].Low - 1;
+            Value = Range.Low - 1;
             ok(!ValidTuning(&Setup), "Effect %d takes too little for value %d\n", k, i);
-            Setup.Values[i] = Sliders[i].Start;
+            Value = Start;
         }
     }
 }
@@ -279,10 +321,12 @@ TestFilters()
     Box Area = MakeBox(5, 5, 55, 35);
 
     Source->Row(20)[30] = 0xFFFFFFFF;
-    for (int k = (int)Effect::GaussianBlur; k <= (int)Effect::Clouds; k++)
+    for (int k = (int)Effect::GaussianBlur; k <= (int)Effect::Grain; k++)
     {
         Tuning Setup;
         int Broken = 0;
+        if (k == (int)Effect::Clouds + 1)
+            k = (int)Effect::ShadowsHighlights;
         DefaultTuning((Effect)k, 0xFF102030, 0xFFE0D0C0, &Setup);
         Made = Filtered(Source, Area, Setup);
         ok(Made && Made->Width == 50 && Made->Height == 30, "Filter %d gives no picture\n", k);
@@ -296,6 +340,118 @@ TestFilters()
             ok_hex(Made->Row(15)[25], 0xFF406080);
         Drop(Made);
     }
+    Drop(Source);
+}
+
+static Pixel
+FilteredAt(const Image *Source, Effect Kind, int First, int Second, int Third, int X, int Y)
+{
+    Tuning Setup;
+    Image *Made;
+    Pixel Result = 0;
+
+    DefaultTuning(Kind, 0xFF000000, 0xFFFFFFFF, &Setup);
+    Setup.Values[0] = First;
+    Setup.Values[1] = Second;
+    Setup.Values[2] = Third;
+    Made = Filtered(Source, Source->Bounds(), Setup);
+    ok(Made != NULL, "Effect %d gives no picture\n", (int)Kind);
+    if (Made)
+        Result = Made->Row(Y)[X];
+    Drop(Made);
+    return Result;
+}
+
+static void
+TestPhotoFilters()
+{
+    static const Effect Even[] = { Effect::Clarity, Effect::SurfaceBlur, Effect::LensBlur, Effect::OilPaint };
+    Image *Dark = Filled(48, 48, 0xFF303030), *Light = Filled(48, 48, 0xFFD0D0D0), *Gray = Filled(48, 48, 0xFF808080);
+    Image *Step = Filled(48, 48, 0xFF606060), *Dot = Filled(48, 48, 0xFF000000), *Made;
+    Tuning Setup;
+    int Sum = 0, Colored = 0;
+
+    for (int k = 0; k < (int)_countof(Even); k++)
+    {
+        DefaultTuning(Even[k], 0, 0, &Setup);
+        Made = Filtered(Gray, Gray->Bounds(), Setup);
+        ok(Worst(Made, Gray) == 0, "Effect %d changes an even picture by %d\n", (int)Even[k], Worst(Made, Gray));
+        Drop(Made);
+    }
+    ok(GreenOf(FilteredAt(Dark, Effect::ShadowsHighlights, 50, 0, 100, 20, 20)) > 0x40, "The shadows stay dark\n");
+    ok_hex(FilteredAt(Light, Effect::ShadowsHighlights, 50, 0, 100, 20, 20), 0xFFD0D0D0);
+    ok(GreenOf(FilteredAt(Light, Effect::ShadowsHighlights, 0, 50, 100, 20, 20)) < 0xC0, "The highlights stay\n");
+    ok_hex(FilteredAt(Dark, Effect::ShadowsHighlights, 0, 50, 100, 20, 20), 0xFF303030);
+
+    for (int y = 0; y < 48; y++)
+    {
+        for (int x = 0; x < 48; x++)
+            Step->Row(y)[x] = x < 24 ? (x + y) & 1 ? 0xFF646464 : 0xFF5C5C5C : 0xFFC8C8C8;
+    }
+    ok(abs((int)GreenOf(FilteredAt(Step, Effect::SurfaceBlur, 4, 15, 0, 22, 20)) - 0x60) <= 1, "The grain stays\n");
+    ok_hex(FilteredAt(Step, Effect::SurfaceBlur, 4, 15, 0, 24, 20), 0xFFC8C8C8);
+    ok(GreenOf(FilteredAt(Step, Effect::Clarity, 100, 100, 0, 25, 20)) > 0xC8, "The edge gets no contrast\n");
+
+    Dot->Row(20)[20] = 0xFFFFFFFF;
+    ok_hex(FilteredAt(Dot, Effect::LensBlur, 3, 0, 0, 20, 20), 0xFF070707);
+    ok_hex(FilteredAt(Dot, Effect::LensBlur, 3, 0, 0, 23, 21), 0xFF070707);
+    ok_hex(FilteredAt(Dot, Effect::LensBlur, 3, 0, 0, 22, 23), 0xFF000000);
+    ok(GreenOf(FilteredAt(Dot, Effect::LensBlur, 3, 100, 0, 20, 20)) > 0x40, "Bright spots do not grow\n");
+    ok_hex(FilteredAt(Dot, Effect::OilPaint, 2, 20, 0, 20, 20), 0xFF000000);
+
+    ok_hex(FilteredAt(Dark, Effect::Glow, 100, 50, 160, 20, 20), 0xFF303030);
+    ok(GreenOf(FilteredAt(Light, Effect::Glow, 100, 50, 160, 20, 20)) > 0xE0, "Light parts do not glow\n");
+
+    for (int k = 0; k < 2; k++)
+    {
+        Image *Plain = Filled(48, 48, k ? 0xFFFFFFFF : 0xFF000000);
+        ok_hex(FilteredAt(Plain, Effect::Halftone, 8, 45, 0, 20, 20), k ? 0xFFFFFFFF : 0xFF000000);
+        Drop(Plain);
+    }
+    DefaultTuning(Effect::Halftone, 0, 0, &Setup);
+    Setup.Values[2] = 1;
+    Made = Filtered(Gray, Gray->Bounds(), Setup);
+    for (int i = 0; Made && i < 48 * 48; i++)
+    {
+        Sum += GreenOf(Made->Data[i]);
+        Colored += RedOf(Made->Data[i]) != GreenOf(Made->Data[i]) || GreenOf(Made->Data[i]) != BlueOf(Made->Data[i]);
+    }
+    ok(abs(Sum / (48 * 48) - 0x80) <= 6, "The dots of a middle gray give %d\n", Sum / (48 * 48));
+    ok(!Colored, "%d pixels are not gray\n", Colored);
+    Drop(Made);
+
+    DefaultTuning(Effect::Grain, 0, 0, &Setup);
+    Image *All = Filtered(Gray, Gray->Bounds(), Setup), *Part = Filtered(Gray, MakeBox(10, 12, 40, 44), Setup);
+    int Other = 0;
+    Sum = 0;
+    for (int i = 0; All && i < 48 * 48; i++)
+        Sum += GreenOf(All->Data[i]);
+    for (int y = 12; All && Part && y < 44; y++)
+        Other += memcmp(All->Row(y) + 10, Part->Row(y - 12), 30 * sizeof(Pixel)) != 0;
+    ok(abs(Sum / (48 * 48) - 0x80) <= 4, "The grain moves the tone to %d\n", Sum / (48 * 48));
+    ok(All && Part && !Other, "%d rows of the grain depend on the area\n", Other);
+    ok(Worst(All, Gray) > 8, "There is no grain\n");
+    Drop(All);
+    Drop(Part);
+    Drop(Dark);
+    Drop(Light);
+    Drop(Gray);
+    Drop(Step);
+    Drop(Dot);
+}
+
+static void
+TestHistogram()
+{
+    Image *Source = Filled(10, 10, 0xFF102030);
+    uint32_t Counts[4][256];
+
+    Source->Row(0)[0] = 0;
+    Histogram(Source, NULL, Counts);
+    ok_int(Counts[1][0x10], 99);
+    ok_int(Counts[2][0x20], 99);
+    ok_int(Counts[3][0x30], 99);
+    ok_int(Counts[0][LumaOf(0xFF102030)], 99);
     Drop(Source);
 }
 
@@ -321,11 +477,14 @@ START_TEST(effects)
 {
     TestNeutral();
     TestAdjustments();
+    TestSets();
     TestLimits();
     TestBlur();
     TestResize();
     TestWarp();
     TestMasks();
     TestFilters();
+    TestPhotoFilters();
+    TestHistogram();
     TestGradient();
 }

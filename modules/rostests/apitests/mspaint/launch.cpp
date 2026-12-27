@@ -169,6 +169,16 @@ CheckPlaces(HWND Dialog, int Command)
 }
 
 static void
+ShowSet(HWND Dialog, int Set)
+{
+    HWND Sets = GetDlgItem(Dialog, IDC_SET);
+    DWORD_PTR Result;
+
+    SendMessageTimeoutW(Sets, CB_SETCURSEL, Set, 0, SMTO_NORMAL, 10000, &Result);
+    SendMessageTimeoutW(Dialog, WM_COMMAND, MAKEWPARAM(IDC_SET, CBN_SELCHANGE), (LPARAM)Sets, SMTO_NORMAL, 10000, &Result);
+}
+
+static void
 TestDialogs(HWND Main, DWORD Thread)
 {
     const Slider *Sliders;
@@ -207,6 +217,23 @@ TestDialogs(HWND Main, DWORD Thread)
     ok(EndDialogWith(Dialog, IDOK, &Finished), "The dialog does not end\n");
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
     ok_hex(ClipboardPixel(&Width, &Height), 0xFFFFFFFF);
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
+
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    Pixel Before = ClipboardPixel(&Width, &Height);
+    ok(RedOf(Before) != 0, "The picture has no red\n");
+    if (!(Dialog = OpenDialog(Main, Thread, CMD_ADJUST_FIRST + (int)Effect::Levels, &Finished)))
+        return;
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_SET, CB_GETCOUNT, 0, 0), 4);
+    ShowSet(Dialog, 1);
+    SendMessageTimeoutW(GetDlgItem(Dialog, IDC_VALUE_FIRST + 4), WM_SETTEXT, 0, (LPARAM)L"0", SMTO_NORMAL, 10000, &Result);
+    ShowSet(Dialog, 0);
+    ok_int((int)GetDlgItemInt(Dialog, IDC_VALUE_FIRST + 4, NULL, FALSE), 255);
+    ShowSet(Dialog, 1);
+    ok_int((int)GetDlgItemInt(Dialog, IDC_VALUE_FIRST + 4, NULL, FALSE), 0);
+    ok(EndDialogWith(Dialog, IDOK, &Finished), "The dialog does not end\n");
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    ok_hex(ClipboardPixel(&Width, &Height), Before & 0xFF00FFFF);
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
 }
 

@@ -109,7 +109,7 @@ public:
     bool AddAdjustment(const wchar_t *name, const Tuning &tuning);
     bool SetAdjustment(int index, const Tuning &tuning);
     void TryAdjustment(const Tuning &tuning);
-    bool AddShadow(const wchar_t *name, const Tuning &tuning);
+    bool AddStyle(const wchar_t *name, const Tuning &tuning);
     bool DuplicateLayer(const wchar_t *name);
     bool LayerFromSelection(const wchar_t *name, bool cut);
     bool DeleteLayer();

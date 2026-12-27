@@ -23,9 +23,10 @@ struct EffectState
     Studio *Window;
     Tuning Now;
     const Slider *Sliders;
-    int Count;
+    const int *Sets;
+    int Count, SetCount, Set;
     bool Busy, Graph;
-    uint32_t Counts[256];
+    uint32_t Counts[4][256];
     Pixel Mixed[16];
 };
 
@@ -38,7 +39,10 @@ static int ColorCount(Effect kind)
         case Effect::PhotoFilter:
         case Effect::ColorRange:
         case Effect::Outline:
-        case Effect::Shadow: return 1;
+        case Effect::Shadow:
+        case Effect::InnerShadow:
+        case Effect::OuterGlow:
+        case Effect::ColorOverlay: return 1;
         default: return 0;
     }
 }
@@ -91,6 +95,11 @@ static bool GetValue(const Slider &slider, const wchar_t *text, int *value)
     return any;
 }
 
+static int32_t &ValueOf(EffectState *state, int slider)
+{
+    return state->Now.Values[ValueAt(state->Now.Kind, state->Set, slider)];
+}
+
 static void ShowValues(HWND dialog, EffectState *state)
 {
     state->Busy = true;
@@ -100,11 +109,11 @@ static void ShowValues(HWND dialog, EffectState *state)
         wchar_t text[32];
         if (slider.Switch)
         {
-            CheckDlgButton(dialog, IDC_TRACK_FIRST + i, state->Now.Values[i] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(dialog, IDC_TRACK_FIRST + i, ValueOf(state, i) ? BST_CHECKED : BST_UNCHECKED);
             continue;
         }
-        PutValue(slider, state->Now.Values[i], text, ARRAYSIZE(text));
-        SendDlgItemMessageW(dialog, IDC_TRACK_FIRST + i, TBM_SETPOS, TRUE, state->Now.Values[i]);
+        PutValue(slider, ValueOf(state, i), text, ARRAYSIZE(text));
+        SendDlgItemMessageW(dialog, IDC_TRACK_FIRST + i, TBM_SETPOS, TRUE, ValueOf(state, i));
         SetDlgItemTextW(dialog, IDC_VALUE_FIRST + i, text);
     }
     state->Busy = false;
@@ -145,6 +154,18 @@ static void Build(HWND dialog, EffectState *state)
 
     LoadStringW(instance, (UINT)EffectName(state->Now.Kind), text, ARRAYSIZE(text));
     SetWindowTextW(dialog, text);
+    if (state->SetCount > 1)
+    {
+        HWND sets = Place(dialog, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SET, 10, y, 216, 120,
+                          instance);
+        for (int i = 0; i < state->SetCount; i++)
+        {
+            LoadStringW(instance, (UINT)state->Sets[i], text, ARRAYSIZE(text));
+            SendMessageW(sets, CB_ADDSTRING, 0, (LPARAM)text);
+        }
+        SendMessageW(sets, CB_SETCURSEL, 0, 0);
+        y += 20;
+    }
     if (state->Graph)
     {
         Place(dialog, L"STATIC", L"", SS_OWNERDRAW, IDC_GRAPH, 10, y, 216, 72, instance);
@@ -220,26 +241,29 @@ static void DrawGraph(const DRAWITEMSTRUCT *item, const EffectState *state)
     HBITMAP bitmap = CreateCompatibleBitmap(item->hDC, width, height);
     HGDIOBJ old = SelectObject(dc, bitmap);
     RECT all = { 0, 0, width, height };
+    const uint32_t *counts = state->Counts[state->SetCount == 4 ? state->Set : 0];
+    bool split = state->Now.Kind == Effect::ColorBalance;
     uint32_t most = 1;
     Tuner tuner;
 
     FillRect(dc, &all, (HBRUSH)GetStockObject(WHITE_BRUSH));
     for (int i = 1; i < 255; i++)
-        most = Max(most, state->Counts[i]);
+        most = Max(most, counts[i]);
     SetDCBrushColor(dc, RGB(0xB8, 0xB4, 0xAC));
     for (int x = 0; x < width; x++)
     {
         uint32_t level = 0;
         for (int i = x * 256 / width; i <= Min(255, ((x + 1) * 256 - 1) / width); i++)
-            level = Max(level, Min(state->Counts[i], most));
+            level = Max(level, Min(counts[i], most));
         RECT bar = { x, height - (int)((int64_t)level * (height - 2) / most), x + 1, height };
         FillRect(dc, &bar, (HBRUSH)GetStockObject(DC_BRUSH));
     }
     tuner.Prepare(state->Now);
+    for (int i = 0; tuner.HasCurve() && i < 256; i++)
+        split |= tuner.CurveAt(0, i) != tuner.CurveAt(1, i) || tuner.CurveAt(1, i) != tuner.CurveAt(2, i);
     for (int c = 0; c < 3; c++)
     {
         static const COLORREF Inks[3] = { RGB(0xC4, 0x31, 0x2B), RGB(0x2B, 0x8A, 0x3E), RGB(0x2B, 0x5F, 0xC4) };
-        bool split = state->Now.Kind == Effect::ColorBalance;
         HPEN pen = CreatePen(PS_SOLID, 2, split ? Inks[c] : RGB(0x20, 0x20, 0x20));
         HGDIOBJ before = SelectObject(dc, pen);
         for (int i = 0; i < 256; i++)
@@ -317,7 +341,7 @@ static INT_PTR CALLBACK EffectProc(HWND dialog, UINT message, WPARAM wParam, LPA
             int index = GetDlgCtrlID((HWND)lParam) - IDC_TRACK_FIRST;
             if (!lParam || index < 0 || index >= state->Count)
                 break;
-            state->Now.Values[index] = (int32_t)SendMessageW((HWND)lParam, TBM_GETPOS, 0, 0);
+            ValueOf(state, index) = (int32_t)SendMessageW((HWND)lParam, TBM_GETPOS, 0, 0);
             ShowValues(dialog, state);
             Retry(dialog, state);
             return TRUE;
@@ -348,7 +372,7 @@ static INT_PTR CALLBACK EffectProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 GetDlgItemTextW(dialog, id, text, ARRAYSIZE(text));
                 if (GetValue(state->Sliders[index], text, &value))
                 {
-                    state->Now.Values[index] = value;
+                    ValueOf(state, index) = value;
                     SendDlgItemMessageW(dialog, IDC_TRACK_FIRST + index, TBM_SETPOS, TRUE, value);
                     Retry(dialog, state);
                 }
@@ -362,8 +386,15 @@ static INT_PTR CALLBACK EffectProc(HWND dialog, UINT message, WPARAM wParam, LPA
             index = id - IDC_TRACK_FIRST;
             if (HIWORD(wParam) == BN_CLICKED && index >= 0 && index < state->Count && state->Sliders[index].Switch)
             {
-                state->Now.Values[index] = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
+                ValueOf(state, index) = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
                 Retry(dialog, state);
+            }
+            else if (id == IDC_SET && HIWORD(wParam) == CBN_SELCHANGE)
+            {
+                state->Set = Clamp((int)SendMessageW((HWND)lParam, CB_GETCURSEL, 0, 0), 0, state->SetCount - 1);
+                ShowValues(dialog, state);
+                if (state->Graph)
+                    InvalidateRect(GetDlgItem(dialog, IDC_GRAPH), NULL, FALSE);
             }
             else if (id == IDC_COLOR_FIRST || id == IDC_COLOR_SECOND)
                 PickColor(dialog, state, id - IDC_COLOR_FIRST);
@@ -371,8 +402,9 @@ static INT_PTR CALLBACK EffectProc(HWND dialog, UINT message, WPARAM wParam, LPA
                 Retry(dialog, state);
             else if (id == IDC_RESET)
             {
-                for (int i = 0; i < state->Count; i++)
-                    state->Now.Values[i] = state->Sliders[i].Start;
+                for (int i = 0; i < state->SetCount * state->Count; i++)
+                    state->Now.Values[ValueAt(state->Now.Kind, i / state->Count, i % state->Count)] =
+                        StartOf(state->Now.Kind, i / state->Count, i % state->Count);
                 ShowValues(dialog, state);
                 Retry(dialog, state);
             }
@@ -396,6 +428,7 @@ bool AskEffect(HINSTANCE instance, HWND owner, Studio *studio, Tuning *tuning)
     state.Window = studio;
     state.Now = *tuning;
     state.Count = SlidersOf(tuning->Kind, &state.Sliders);
+    state.SetCount = SetsOf(tuning->Kind, &state.Sets);
     state.Graph = HasGraph(tuning->Kind);
     for (int i = 0; i < 16; i++)
         state.Mixed[i] = 0xFFFFFFFF;

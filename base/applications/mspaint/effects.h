@@ -12,10 +12,12 @@
 namespace Paint
 {
 
-const int MaxValues = 12;
+const int MaxValues = 44;
+const int OldValues = 12;
 const int SeedValue = 9;
 const int FirstColor = 10;
 const int SecondColor = 11;
+const int NextSets = 12;
 
 enum class Effect : uint8_t
 {
@@ -54,6 +56,19 @@ enum class Effect : uint8_t
     Outline,
     Shadow,
     Rotate,
+    ChannelMixer,
+    SelectiveColor,
+    ShadowsHighlights,
+    Clarity,
+    SurfaceBlur,
+    LensBlur,
+    OilPaint,
+    Halftone,
+    Glow,
+    Grain,
+    InnerShadow,
+    OuterGlow,
+    ColorOverlay,
     Count
 };
 
@@ -93,6 +108,10 @@ enum class Gradient
 
 EffectClass ClassOf(Effect kind);
 int SlidersOf(Effect kind, const Slider **sliders);
+int SetsOf(Effect kind, const int **names);
+int ValueAt(Effect kind, int set, int slider);
+int StartOf(Effect kind, int set, int slider);
+bool Seeded(Effect kind);
 void DefaultTuning(Effect kind, Pixel first, Pixel second, Tuning *tuning);
 bool ValidTuning(const Tuning *tuning);
 
@@ -116,7 +135,7 @@ bool BlurImage(Image *image, float radius);
 Image *Filtered(const Image *source, const Box &area, const Tuning &tuning);
 void PaintGradient(const Image *before, Image *out, const Mask *mask, Point from, Point to, Gradient kind, Pixel first,
                    Pixel last, bool locked);
-void Histogram(const Image *image, const Mask *mask, uint32_t counts[256]);
+void Histogram(const Image *image, const Mask *mask, uint32_t counts[4][256]);
 uint32_t Hash(uint32_t v);
 
 }

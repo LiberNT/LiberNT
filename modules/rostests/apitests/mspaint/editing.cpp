@@ -335,6 +335,126 @@ TestHistorySize()
     delete Doc;
 }
 
+static Document *
+Styled(Effect Kind, int Opacity, Pixel Color, bool Clipped)
+{
+    Document *Doc = Document::Create(40, 40, L"Background", true);
+    Tuning Values;
+
+    Doc->Fill(0xFFFFFFFF, NULL);
+    if (Clipped)
+    {
+        Doc->AddLayer(L"Base", NULL);
+        Doc->Select(Block(Doc, MakeBox(5, 5, 30, 30)), Combine::Replace);
+        Doc->Fill(0xFF808080, NULL);
+        Doc->Deselect();
+    }
+    Doc->AddLayer(L"Ink", NULL);
+    Doc->Select(Block(Doc, MakeBox(10, 10, 20, 20)), Combine::Replace);
+    Doc->Fill(0xFFFF0000, NULL);
+    Doc->Deselect();
+    if (Clipped)
+        Doc->ClipLayer(2, true);
+    DefaultTuning(Kind, Color, 0, &Values);
+    Values.Values[0] = Opacity;
+    ok(Doc->AddStyle(L"Style", Values), "Effect %d fails\n", (int)Kind);
+    return Doc;
+}
+
+static void
+TestStyles()
+{
+    Document *Doc = Styled(Effect::ColorOverlay, 100, 0xFF00FF00, false);
+
+    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 1, "Wrong layers\n");
+    ok(Doc->LayerAt(2).Clipped && !wcscmp(Doc->LayerAt(2).Name, L"Style"), "The color is not on its layer\n");
+    ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
+    ok_hex(Flat(Doc, 9, 15), 0xFFFFFFFF);
+    ok(Doc->Undo() && Doc->LayerCount() == 2, "One step does not undo it\n");
+    ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
+    delete Doc;
+
+    Doc = Styled(Effect::InnerShadow, 100, 0xFF000000, false);
+    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 1 && Doc->LayerAt(2).Clipped, "Wrong layers\n");
+    ok(RedOf(Flat(Doc, 10, 10)) < RedOf(Flat(Doc, 19, 19)), "The shadow is not at the light side\n");
+    ok_hex(Flat(Doc, 9, 9), 0xFFFFFFFF);
+    delete Doc;
+
+    Doc = Styled(Effect::OuterGlow, 100, 0xFF0000FF, false);
+    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 2, "Wrong layers\n");
+    ok(AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[8]) > 64 &&
+       AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[8]) > AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[2]) + 16, "Wrong glow\n");
+    ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
+    delete Doc;
+
+    for (int k = 0; k < 4; k++)
+    {
+        static const Effect Kinds[4] = { Effect::Shadow, Effect::InnerShadow, Effect::OuterGlow, Effect::ColorOverlay };
+        Doc = Styled(Kinds[k], 100, 0xFF00FF00, true);
+        ok(Doc->LayerAt(2).Clipped && Doc->LayerAt(3).Clipped, "Effect %d leaves the group\n", k);
+        ok_hex(Flat(Doc, 31, 25), 0xFFFFFFFF);
+        if (k & 1)
+            ok_hex(Flat(Doc, 9, 15), 0xFF808080);
+        if (k == 0 || k == 2)
+            ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
+        if (k == 3)
+            ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
+        delete Doc;
+    }
+}
+
+static void
+TestSetsInFiles()
+{
+    Document *Doc = Document::Create(8, 8, L"Background", true), *Read;
+    List<uint8_t> Bytes, Photoshop, Older;
+    Tuning Values = Setup(Effect::Levels, 7);
+    const uint8_t Mark[6] = { (uint8_t)Effect::Levels, 0, 0, 0, MaxValues, 0 };
+    int At = 0;
+
+    Values.Values[ValueAt(Effect::Levels, 1, 0)] = 30;
+    Values.Values[ValueAt(Effect::Levels, 3, 4)] = 99;
+    Doc->Fill(0xFFFFFFFF, NULL);
+    ok(Doc->AddAdjustment(L"Levels", Values), "No adjustment\n");
+    ok(SaveLayers(Doc, &Bytes) && SavePsd(Doc, &Photoshop), "No files\n");
+    for (int k = 0; k < 2; k++)
+    {
+        Read = k ? LoadPsd(Photoshop.Data(), (size_t)Photoshop.Count(), L"Background") :
+                   LoadLayers(Bytes.Data(), (size_t)Bytes.Count());
+        ok(Read && Read->LayerCount() == 2, "File %d does not open\n", k);
+        if (Read && Read->LayerCount() == 2)
+        {
+            for (int i = 0; i < NextSets + 15; i++)
+            {
+                if (i < 5 || i >= NextSets)
+                    ok(Read->LayerAt(1).Adjust.Values[i] == Values.Values[i], "File %d changes value %d to %d\n", k, i,
+                       (int)Read->LayerAt(1).Adjust.Values[i]);
+            }
+            ok_hex(Flat(Read, 2, 2), 0xFFFFFF5F);
+        }
+        delete Read;
+    }
+
+    while (At + 6 + MaxValues * 4 < Bytes.Count() && memcmp(Bytes.Data() + At, Mark, sizeof(Mark)))
+        At++;
+    ok(!memcmp(Bytes.Data() + At, Mark, sizeof(Mark)), "The values are not in the file\n");
+    Older.Append(Bytes.Data(), At + 4);
+    Older.Append(Bytes.Data() + At + 6, OldValues * 4);
+    Older.Append(Bytes.Data() + At + 6 + MaxValues * 4, Bytes.Count() - At - 6 - MaxValues * 4);
+    Older.Data()[8] = 2;
+    Read = LoadLayers(Older.Data(), (size_t)Older.Count());
+    ok(Read && Read->LayerCount() == 2, "A file of the second version does not open\n");
+    if (Read && Read->LayerCount() == 2)
+    {
+        ok_int(Read->LayerAt(1).Adjust.Values[0], 7);
+        ok_int(Read->LayerAt(1).Adjust.Values[ValueAt(Effect::Levels, 1, 0)], 0);
+        ok_int(Read->LayerAt(1).Adjust.Values[ValueAt(Effect::Levels, 3, 4)], 255);
+        ok_hex(Flat(Read, 2, 2), 0xFFFFFFFF);
+    }
+    delete Read;
+    delete Doc;
+}
+
 static void
 TestFiles()
 {
@@ -404,6 +524,8 @@ static bool
 Change(Document *Doc, int Which)
 {
     static const Pixel Colors[2] = { 0xFFFF0000, 0x80004000 };
+    static const Effect Kinds[] = { Effect::SurfaceBlur, Effect::LensBlur, Effect::OilPaint, Effect::Glow,
+                                    Effect::Halftone, Effect::Clarity };
     BrushStyle Style = { Tip::Round, 9, 200, false, 0xFF00FF00, 50, 40, 3, 3 };
     Stroke Line;
     Tuning Values;
@@ -433,12 +555,29 @@ Change(Document *Doc, int Which)
         case 20: return Doc->Undo();
         case 21:
             DefaultTuning(Effect::Shadow, 0xFF000000, 0, &Values);
-            return Doc->AddShadow(L"Shadow", Values);
+            return Doc->AddStyle(L"Shadow", Values);
         case 22:
         case 23:
         case 24:
             DefaultTuning(Which == 22 ? Effect::Median : Which == 23 ? Effect::Sharpen : Effect::Outline, Colors[0], 0,
                           &Values);
+            if (!Doc->BeginEdit())
+                return false;
+            if (Doc->Apply(Values))
+                return Doc->CommitEdit();
+            Doc->CancelEdit();
+            return false;
+        case 27:
+        case 28:
+            DefaultTuning(Which == 27 ? Effect::InnerShadow : Effect::OuterGlow, 0xFF000000, 0, &Values);
+            return Doc->AddStyle(L"Style", Values);
+        case 29:
+        case 30:
+        case 31:
+        case 32:
+        case 33:
+        case 34:
+            DefaultTuning(Kinds[Which - 29], Colors[0], 0, &Values);
             if (!Doc->BeginEdit())
                 return false;
             if (Doc->Apply(Values))
@@ -459,7 +598,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 54; Turn++)
+    for (int Turn = 0; Turn < 70; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;
@@ -544,6 +683,8 @@ START_TEST(editing)
     TestShapes();
     TestSelections();
     TestHistorySize();
+    TestStyles();
+    TestSetsInFiles();
     TestFiles();
     TestPhotoshop();
     TestLowMemory();

@@ -71,9 +71,14 @@ BEGIN
             MENUITEM "Bl&ack and white...", CMD_EFFECT_FIRST + 8
             MENUITEM "&Photo filter...", CMD_EFFECT_FIRST + 9
             MENUITEM "&Gradient map...", CMD_EFFECT_FIRST + 10
+            MENUITEM "Channel &mixer...", CMD_EFFECT_FIRST + 35
+            MENUITEM "&Selective color...", CMD_EFFECT_FIRST + 36
             MENUITEM SEPARATOR
-            MENUITEM "Po&sterize...", CMD_EFFECT_FIRST + 11
-            MENUITEM "&Threshold...", CMD_EFFECT_FIRST + 12
+            MENUITEM "Sha&dows and highlights...", CMD_EFFECT_FIRST + 37
+            MENUITEM "Clarit&y...", CMD_EFFECT_FIRST + 38
+            MENUITEM SEPARATOR
+            MENUITEM "Pos&terize...", CMD_EFFECT_FIRST + 11
+            MENUITEM "T&hreshold...", CMD_EFFECT_FIRST + 12
             MENUITEM SEPARATOR
             MENUITEM "Auto to&ne\tCtrl+Shift+L", CMD_AUTO_TONE
             MENUITEM "Auto contrast", CMD_AUTO_CONTRAST
@@ -87,17 +92,23 @@ BEGIN
             MENUITEM "&Gaussian blur...", CMD_EFFECT_FIRST + 14
             MENUITEM "&Motion blur...", CMD_EFFECT_FIRST + 15
             MENUITEM "&Zoom blur...", CMD_EFFECT_FIRST + 16
+            MENUITEM "L&ens blur...", CMD_EFFECT_FIRST + 40
+            MENUITEM "Sur&face blur...", CMD_EFFECT_FIRST + 39
             MENUITEM SEPARATOR
             MENUITEM "&Sharpen...", CMD_EFFECT_FIRST + 17
             MENUITEM "&High pass...", CMD_EFFECT_FIRST + 18
             MENUITEM SEPARATOR
             MENUITEM "Add &noise...", CMD_EFFECT_FIRST + 19
+            MENUITEM "Film g&rain...", CMD_EFFECT_FIRST + 44
             MENUITEM "Me&dian...", CMD_EFFECT_FIRST + 20
             MENUITEM SEPARATOR
             MENUITEM "&Pixelate...", CMD_EFFECT_FIRST + 21
             MENUITEM "&Emboss...", CMD_EFFECT_FIRST + 22
             MENUITEM "&Find edges...", CMD_EFFECT_FIRST + 23
             MENUITEM "&Vignette...", CMD_EFFECT_FIRST + 24
+            MENUITEM "Gl&ow...", CMD_EFFECT_FIRST + 43
+            MENUITEM "O&il paint...", CMD_EFFECT_FIRST + 41
+            MENUITEM "Half&tone...", CMD_EFFECT_FIRST + 42
             MENUITEM "&Clouds...", CMD_EFFECT_FIRST + 25
         END
     END
@@ -123,6 +134,8 @@ BEGIN
             MENUITEM "Bl&ack and white...", CMD_ADJUST_FIRST + 8
             MENUITEM "&Photo filter...", CMD_ADJUST_FIRST + 9
             MENUITEM "&Gradient map...", CMD_ADJUST_FIRST + 10
+            MENUITEM "Channel &mixer...", CMD_ADJUST_FIRST + 35
+            MENUITEM "&Selective color...", CMD_ADJUST_FIRST + 36
             MENUITEM SEPARATOR
             MENUITEM "Po&sterize...", CMD_ADJUST_FIRST + 11
             MENUITEM "&Threshold...", CMD_ADJUST_FIRST + 12
@@ -143,7 +156,13 @@ BEGIN
         END
         MENUITEM "&Clip to the layer below\tCtrl+Alt+G", CMD_LAYER_CLIP
         MENUITEM "&Lock transparent pixels", CMD_LAYER_LOCK
-        MENUITEM "Drop &shadow...", CMD_EFFECT_FIRST + 33
+        POPUP "Layer &effects"
+        BEGIN
+            MENUITEM "&Drop shadow...", CMD_EFFECT_FIRST + 33
+            MENUITEM "&Inner shadow...", CMD_EFFECT_FIRST + 45
+            MENUITEM "Outer &glow...", CMD_EFFECT_FIRST + 46
+            MENUITEM "&Color overlay...", CMD_EFFECT_FIRST + 47
+        END
         MENUITEM SEPARATOR
         POPUP "&Blend mode"
         BEGIN
@@ -690,4 +709,27 @@ BEGIN
     IDS_HARD "Hard edges (pixel art)"
     IDS_PSD_LOST "Photoshop files cannot keep some of these adjustment layers. They stay visible in the flat picture only. Save anyway?"
     IDS_RECOVERED "%s (recovered)"
+    IDS_EFFECT_MORE "Channel mixer"
+    IDS_EFFECT_SELECTIVE "Selective color"
+    IDS_EFFECT_SHADOWS "Shadows and highlights"
+    IDS_EFFECT_CLARITY "Clarity"
+    IDS_EFFECT_SURFACE "Surface blur"
+    IDS_EFFECT_LENS "Lens blur"
+    IDS_EFFECT_OIL "Oil paint"
+    IDS_EFFECT_HALFTONE "Halftone"
+    IDS_EFFECT_GLOW "Glow"
+    IDS_EFFECT_GRAIN "Film grain"
+    IDS_EFFECT_INNER_SHADOW "Inner shadow"
+    IDS_EFFECT_OUTER_GLOW "Outer glow"
+    IDS_EFFECT_OVERLAY "Color overlay"
+    IDS_ALL_CHANNELS "All colors"
+    IDS_RED "Red"
+    IDS_GREEN "Green"
+    IDS_BLUE "Blue"
+    IDS_CONSTANT "Constant"
+    IDS_CYAN "Cyan"
+    IDS_MAGENTA "Magenta"
+    IDS_YELLOW "Yellow"
+    IDS_BLACK "Black"
+    IDS_NEUTRALS "Neutrals"
 END

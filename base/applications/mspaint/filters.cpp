@@ -327,6 +327,221 @@ static bool TakeMedian(const Image *source, const Box &area, Image *out, int rad
     return true;
 }
 
+template <class T> static void SlideWindow(const Image *source, const Box &area, int radius, T *window, Image *out)
+{
+    for (int y = area.Top; y < area.Bottom; y++)
+    {
+        window->Clear();
+        for (int x = area.Left - radius; x < area.Right + radius; x++)
+        {
+            int gone = x - 2 * radius - 1;
+            for (int k = -radius; k <= radius; k++)
+            {
+                const Pixel *row = source->Row(Clamp(y + k, 0, source->Height - 1));
+                window->Put(row[Clamp(x, 0, source->Width - 1)], 1);
+                if (gone >= area.Left - radius)
+                    window->Put(row[Clamp(gone, 0, source->Width - 1)], -1);
+            }
+            if (x >= area.Left + radius)
+                out->Row(y - area.Top)[x - radius - area.Left] = window->Take(source->Row(y)[x - radius]);
+        }
+    }
+}
+
+struct CloseColors
+{
+    int Counts[4][256];
+    int Reach;
+    float Weights[256];
+
+    void Prepare(int threshold)
+    {
+        for (int i = 0; i < 256; i++)
+            Weights[i] = Max(0.0f, 1 - i / (2.5f * threshold));
+        Reach = Min(255, (threshold * 5 + 1) / 2);
+    }
+
+    void Clear() { memset(Counts, 0, sizeof(Counts)); }
+
+    void Put(Pixel p, int sign)
+    {
+        for (int c = 0; c < 4; c++)
+            Counts[c][(p >> (c * 8)) & 255] += sign;
+    }
+
+    Pixel Take(Pixel at) const
+    {
+        int level[4];
+        for (int c = 0; c < 4; c++)
+        {
+            int middle = (int)((at >> (c * 8)) & 255);
+            float sum = 0, total = 0;
+            for (int i = Max(0, middle - Reach); i <= Min(255, middle + Reach); i++)
+            {
+                float w = Counts[c][i] * Weights[i < middle ? middle - i : i - middle];
+                sum += w * i;
+                total += w;
+            }
+            level[c] = Round(sum / total);
+        }
+        for (int c = 0; c < 3; c++)
+            level[c] = Min(level[c], level[3]);
+        return MakePixel((unsigned)level[3], (unsigned)level[2], (unsigned)level[1], (unsigned)level[0]);
+    }
+};
+
+struct CommonTone
+{
+    int Steps;
+    int Counts[64];
+    int64_t Sums[64][4];
+
+    void Clear()
+    {
+        memset(Counts, 0, sizeof(Counts));
+        memset(Sums, 0, sizeof(Sums));
+    }
+
+    void Put(Pixel p, int sign)
+    {
+        int bin = (int)LumaOf(Unpremultiply(p)) * Steps / 256;
+        Counts[bin] += sign;
+        for (int c = 0; c < 4; c++)
+            Sums[bin][c] += sign * (int)((p >> (c * 8)) & 255);
+    }
+
+    Pixel Take(Pixel) const
+    {
+        int best = 0;
+        unsigned level[4];
+        for (int i = 1; i < Steps; i++)
+            best = Counts[i] > Counts[best] ? i : best;
+        for (int c = 0; c < 4; c++)
+            level[c] = (unsigned)((Sums[best][c] + Counts[best] / 2) / Counts[best]);
+        return MakePixel(level[3], Min(level[3], level[2]), Min(level[3], level[1]), Min(level[3], level[0]));
+    }
+};
+
+template <class T, class F> static bool WithWindow(const Image *source, const Box &area, int radius, Image *out, F prepare)
+{
+    T *window = (T *)Allocate(1, sizeof(T));
+
+    if (!window)
+        return false;
+    prepare(window);
+    SlideWindow(source, area, radius, window, out);
+    Free(window);
+    return true;
+}
+
+static bool BlurDisc(const Image *source, const Box &area, Image *out, int radius, int boost)
+{
+    int width = area.Width(), rows = 2 * radius + 1, stride = (width + 2 * radius + 1) * 5;
+    double *sums = (double *)Allocate((size_t)rows * stride, sizeof(double));
+    float weights[256];
+    int reach[61];
+
+    if (!sums)
+        return false;
+    for (int i = 0; i < 256; i++)
+        weights[i] = 1 + boost * 0.3f * powf(i / 255.0f, 6);
+    for (int i = 0; i <= radius; i++)
+        reach[i] = (int)sqrtf((radius + 0.5f) * (radius + 0.5f) - i * i);
+    for (int y = area.Top - radius; y < area.Bottom + radius; y++)
+    {
+        const Pixel *in = source->Row(Clamp(y, 0, source->Height - 1));
+        double *line = sums + (size_t)((y - area.Top + radius) % rows) * stride;
+        int top = y - radius;
+        for (int x = 0; x < width + 2 * radius; x++, line += 5)
+        {
+            Pixel p = in[Clamp(area.Left - radius + x, 0, source->Width - 1)];
+            float w = weights[LumaOf(p)];
+            line[5] = line[0] + w;
+            line[6] = line[1] + w * AlphaOf(p);
+            line[7] = line[2] + w * RedOf(p);
+            line[8] = line[3] + w * GreenOf(p);
+            line[9] = line[4] + w * BlueOf(p);
+        }
+        if (top < area.Top)
+            continue;
+        for (int x = 0; x < width; x++)
+        {
+            double sum[5] = { 0, 0, 0, 0, 0 };
+            float level[4];
+            for (int k = -radius; k <= radius; k++)
+            {
+                int wide = reach[k < 0 ? -k : k];
+                const double *row = sums + (size_t)((top + k - area.Top + radius) % rows) * stride;
+                const double *from = row + (x + radius - wide) * 5, *to = row + (x + radius + wide + 1) * 5;
+                for (int c = 0; c < 5; c++)
+                    sum[c] += to[c] - from[c];
+            }
+            for (int c = 0; c < 4; c++)
+                level[c] = (float)(sum[c + 1] / sum[0]);
+            out->Row(top - area.Top)[x] = Pack(level, 1);
+        }
+    }
+    Free(sums);
+    return true;
+}
+
+static void MakeDots(const Image *soft, const Box &area, Image *out, const Tuning &t)
+{
+    static const int Turns[3] = { 15, 75, 0 };
+    float cell = (float)t.Values[0], c[3], s[3];
+    bool single = t.Values[2] != 0;
+
+    for (int k = 0; k < 3; k++)
+    {
+        c[k] = cosf((t.Values[1] + (single ? 0 : Turns[k])) * Pi / 180);
+        s[k] = sinf((t.Values[1] + (single ? 0 : Turns[k])) * Pi / 180);
+    }
+    for (int y = 0; y < out->Height; y++)
+    {
+        for (int x = 0; x < out->Width; x++)
+        {
+            float level[3];
+            for (int k = 0; k < (single ? 1 : 3); k++)
+            {
+                float px = area.Left + x + 0.5f, py = area.Top + y + 0.5f;
+                float u = (floorf((px * c[k] + py * s[k]) / cell) + 0.5f) * cell;
+                float v = (floorf((py * c[k] - px * s[k]) / cell) + 0.5f) * cell;
+                float cx = u * c[k] - v * s[k], cy = v * c[k] + u * s[k], ink, radius;
+                Pixel p = Unpremultiply(soft->Row(Clamp((int)floorf(cy) - area.Top, 0, soft->Height - 1))
+                                                 [Clamp((int)floorf(cx) - area.Left, 0, soft->Width - 1)]);
+                ink = 1 - (single ? LumaOf(p) : k == 0 ? RedOf(p) : k == 1 ? GreenOf(p) : BlueOf(p)) / 255.0f;
+                radius = ink < 0.785f ? sqrtf(ink / Pi) : 0.5f + (ink - 0.785f);
+                level[k] = ink <= 0 ? 255 : 255 * (1 - Clamp(radius * cell - hypotf(px - cx, py - cy) + 0.5f, 0.0f, 1.0f));
+            }
+            out->Row(y)[x] = Solid(AlphaOf(out->Row(y)[x]), level[0], level[single ? 0 : 1], level[single ? 0 : 2]);
+        }
+    }
+}
+
+static Image *Shining(const Image *source, const Box &area, float radius, int threshold)
+{
+    Box wide = Intersect(Inflate(area, (int)ceilf(radius * 3.2f) + 2), source->Bounds());
+    Image *image = Cropped(source, wide), *out = NULL;
+
+    for (size_t i = 0; image && i < image->Bytes() / sizeof(Pixel); i++)
+    {
+        Pixel p = image->Data[i];
+        float part = Max(0, (int)LumaOf(p) - threshold) / (float)(255 - threshold);
+        image->Data[i] = Solid(255, RedOf(p) * part, GreenOf(p) * part, BlueOf(p) * part);
+    }
+    if (image && BlurImage(image, radius))
+        out = Cropped(image, Offset(area, -wide.Left, -wide.Top));
+    Drop(image);
+    return out;
+}
+
+static float Recovered(float level, float low, float high)
+{
+    if (low > 0)
+        level = powf(level, 1 / (1 + 2 * low));
+    return high > 0 ? 1 - powf(1 - level, 1 / (1 + 2 * high)) : level;
+}
+
 static void MakeCells(const Image *source, const Box &area, Image *out, int cell)
 {
     for (int top = area.Top; top < area.Bottom; top += cell)
@@ -420,9 +635,15 @@ Image *Filtered(const Image *source, const Box &area, const Tuning &t)
         return Blurred(source, area, v[0] / 10.0f);
     if (!(out = Image::Create(area.Width(), area.Height())))
         return NULL;
-    if (t.Kind == Effect::Sharpen || t.Kind == Effect::HighPass)
+    if (t.Kind == Effect::Sharpen || t.Kind == Effect::HighPass || t.Kind == Effect::ShadowsHighlights ||
+        t.Kind == Effect::Clarity || t.Kind == Effect::Halftone || t.Kind == Effect::Glow)
     {
-        soft = Blurred(source, area, v[t.Kind == Effect::Sharpen ? 1 : 0] / 10.0f);
+        if (t.Kind == Effect::Glow)
+            soft = Shining(source, area, v[1] / 10.0f, v[2]);
+        else
+            soft = Blurred(source, area, t.Kind == Effect::Halftone ? v[0] / 2.5f :
+                                         v[t.Kind == Effect::HighPass ? 0 :
+                                           t.Kind == Effect::ShadowsHighlights ? 2 : 1] / 10.0f);
         if (!soft)
         {
             out->Release();
@@ -443,6 +664,17 @@ Image *Filtered(const Image *source, const Box &area, const Tuning &t)
     if (t.Kind == Effect::Pixelate)
     {
         MakeCells(source, area, out, v[0]);
+        return out;
+    }
+    if (t.Kind == Effect::SurfaceBlur || t.Kind == Effect::OilPaint || t.Kind == Effect::LensBlur)
+    {
+        bool good = t.Kind == Effect::LensBlur ? BlurDisc(source, area, out, v[0], v[1]) :
+                    t.Kind == Effect::OilPaint ? WithWindow<CommonTone>(source, area, v[0], out,
+                                                                        [=](CommonTone *w) { w->Steps = v[1]; }) :
+                                                 WithWindow<CloseColors>(source, area, v[0], out,
+                                                                         [=](CloseColors *w) { w->Prepare(v[1]); });
+        if (!good)
+            Drop(out);
         return out;
     }
     for (int y = area.Top; y < area.Bottom; y++)
@@ -510,6 +742,41 @@ Image *Filtered(const Image *source, const Box &area, const Tuning &t)
                 case Effect::Clouds:
                     q = MakeCloud(x, y, t);
                     break;
+                case Effect::ShadowsHighlights:
+                {
+                    float luma = LumaOf(Unpremultiply(soft->Row(y - area.Top)[x - area.Left])) / 255.0f;
+                    float low = Smoothed(Clamp(1 - 2 * luma, 0.0f, 1.0f)) * v[0] / 100;
+                    float high = Smoothed(Clamp(2 * luma - 1, 0.0f, 1.0f)) * v[1] / 100;
+                    float r = RedOf(p) / 255.0f, g = GreenOf(p) / 255.0f, b = BlueOf(p) / 255.0f;
+                    q = Solid(a, 255 * Recovered(r, low, high), 255 * Recovered(g, low, high),
+                              255 * Recovered(b, low, high));
+                    break;
+                }
+                case Effect::Clarity:
+                {
+                    float luma = (float)LumaOf(p), middle = luma / 127.5f - 1;
+                    float move = (luma - LumaOf(Unpremultiply(soft->Row(y - area.Top)[x - area.Left]))) *
+                                 (1 - middle * middle) * v[0] / 100;
+                    q = Solid(a, RedOf(p) + move, GreenOf(p) + move, BlueOf(p) + move);
+                    break;
+                }
+                case Effect::Glow:
+                {
+                    Pixel light = soft->Row(y - area.Top)[x - area.Left];
+                    float part = v[0] / 100.0f;
+                    q = Solid(a, RedOf(p) + (255 - RedOf(p)) * Min(1.0f, RedOf(light) * part / 255),
+                              GreenOf(p) + (255 - GreenOf(p)) * Min(1.0f, GreenOf(light) * part / 255),
+                              BlueOf(p) + (255 - BlueOf(p)) * Min(1.0f, BlueOf(light) * part / 255));
+                    break;
+                }
+                case Effect::Grain:
+                {
+                    float scale = 10.0f / v[1], middle = LumaOf(p) / 127.5f - 1;
+                    float move = (ValueNoise(x * scale, y * scale, (uint32_t)v[SeedValue]) - 0.5f) * 2.2f * v[0] *
+                                 (1 - 0.75f * middle * middle);
+                    q = Solid(a, RedOf(p) + move, GreenOf(p) + move, BlueOf(p) + move);
+                    break;
+                }
                 default:
                     q = in[x];
                     break;
@@ -517,6 +784,8 @@ Image *Filtered(const Image *source, const Box &area, const Tuning &t)
             row[x - area.Left] = q;
         }
     }
+    if (t.Kind == Effect::Halftone)
+        MakeDots(soft, area, out, t);
     Drop(soft);
     return out;
 }

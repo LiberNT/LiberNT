@@ -63,7 +63,8 @@ int BlendName(Blend mode)
 
 int EffectName(Effect kind)
 {
-    return IDS_EFFECT_FIRST + (int)kind - 1;
+    return kind > Effect::Rotate ? IDS_EFFECT_MORE + (int)kind - (int)Effect::ChannelMixer :
+                                   IDS_EFFECT_FIRST + (int)kind - 1;
 }
 
 void DefaultSettings(Settings *settings)
@@ -1563,11 +1564,13 @@ bool Studio::StartEffect(Effect kind, bool onLayer, Tuning *tuning)
     }
     type = ClassOf(kind);
     if (kind == Effect::ColorRange || kind == Effect::PhotoFilter || kind == Effect::Outline ||
-        kind == Effect::GradientMap || kind == Effect::Clouds)
+        kind == Effect::GradientMap || kind == Effect::Clouds || kind == Effect::ColorOverlay)
         DefaultTuning(kind, m_Settings.Colors[0], m_Settings.Colors[1], tuning);
+    else if (kind == Effect::OuterGlow)
+        DefaultTuning(kind, 0xFFFFFFFF, 0xFFFFFFFF, tuning);
     else
         DefaultTuning(kind, 0xFF000000, 0xFFFFFFFF, tuning);
-    if (kind == Effect::Noise || kind == Effect::Clouds)
+    if (Seeded(kind))
         tuning->Values[SeedValue] = ++m_Seed;
     else if (kind == m_LastFilter.Kind)
         *tuning = m_LastFilter;
@@ -1669,7 +1672,7 @@ bool Studio::EndEffect(const Tuning &tuning, bool keep)
                 break;
             case EffectClass::Layer:
                 Load(EffectName(m_Effect), name, MaxName);
-                good = doc->AddShadow(name, tuning);
+                good = doc->AddStyle(name, tuning);
                 break;
             case EffectClass::Picture:
                 good = doc->Rotate(tuning.Values[0] / 10.0f);
@@ -1690,7 +1693,7 @@ bool Studio::RepeatFilter()
 
     if (!StartEffect(last.Kind, false, &tuning))
         return true;
-    if (last.Kind == Effect::Noise || last.Kind == Effect::Clouds)
+    if (Seeded(last.Kind))
         last.Values[SeedValue] = tuning.Values[SeedValue];
     EndEffect(last, true);
     return true;

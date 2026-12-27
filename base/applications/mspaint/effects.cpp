@@ -74,6 +74,25 @@ static const EffectInfo Infos[] = {
     { EffectClass::Layer, 4, { { IDS_OPACITY, 1, 100, 60, 0, false }, { IDS_ANGLE, -180, 180, 120, 0, false },
                                { IDS_DISTANCE, 0, 500, 10, 0, false }, { IDS_SIZE, 0, 250, 10, 0, false } } },
     { EffectClass::Picture, 1, { { IDS_ANGLE, -1800, 1800, 0, 1, false } } },
+    { EffectClass::Adjust, 4, { { IDS_RED, -200, 200, 0, 0, false }, { IDS_GREEN, -200, 200, 0, 0, false },
+                                { IDS_BLUE, -200, 200, 0, 0, false }, { IDS_CONSTANT, -200, 200, 0, 0, false } } },
+    { EffectClass::Adjust, 4, { { IDS_CYAN, -100, 100, 0, 0, false }, { IDS_MAGENTA, -100, 100, 0, 0, false },
+                                { IDS_YELLOW, -100, 100, 0, 0, false }, { IDS_BLACK, -100, 100, 0, 0, false } } },
+    { EffectClass::Filter, 3, { { IDS_SHADOWS, 0, 100, 35, 0, false }, { IDS_HIGHLIGHTS, 0, 100, 0, 0, false },
+                                { IDS_RADIUS, 1, 2500, 300, 1, false } } },
+    { EffectClass::Filter, 2, { { IDS_AMOUNT, -100, 100, 30, 0, false }, { IDS_RADIUS, 1, 2500, 400, 1, false } } },
+    { EffectClass::Filter, 2, { { IDS_RADIUS, 1, 50, 5, 0, false }, { IDS_THRESHOLD, 1, 255, 15, 0, false } } },
+    { EffectClass::Filter, 2, { { IDS_RADIUS, 1, 60, 8, 0, false }, { IDS_HIGHLIGHTS, 0, 100, 0, 0, false } } },
+    { EffectClass::Filter, 2, { { IDS_RADIUS, 1, 20, 4, 0, false }, { IDS_STEPS, 2, 64, 20, 0, false } } },
+    { EffectClass::Filter, 3, { { IDS_CELL, 3, 100, 8, 0, false }, { IDS_ANGLE, -180, 180, 45, 0, false },
+                                { IDS_ONE_COLOR, 0, 1, 0, 0, true } } },
+    { EffectClass::Filter, 3, { { IDS_AMOUNT, 1, 200, 60, 0, false }, { IDS_RADIUS, 1, 2500, 150, 1, false },
+                                { IDS_THRESHOLD, 0, 254, 160, 0, false } } },
+    { EffectClass::Filter, 2, { { IDS_AMOUNT, 1, 100, 25, 0, false }, { IDS_SIZE, 10, 200, 15, 1, false } } },
+    { EffectClass::Layer, 4, { { IDS_OPACITY, 1, 100, 60, 0, false }, { IDS_ANGLE, -180, 180, 120, 0, false },
+                               { IDS_DISTANCE, 0, 500, 6, 0, false }, { IDS_SIZE, 0, 250, 10, 0, false } } },
+    { EffectClass::Layer, 2, { { IDS_OPACITY, 1, 100, 75, 0, false }, { IDS_SIZE, 1, 250, 16, 0, false } } },
+    { EffectClass::Layer, 1, { { IDS_OPACITY, 1, 100, 100, 0, false } } },
 };
 
 static_assert(sizeof(Infos) / sizeof(Infos[0]) == (size_t)Effect::Count, "Every effect needs its sliders");
@@ -89,15 +108,51 @@ int SlidersOf(Effect kind, const Slider **sliders)
     return Infos[(int)kind].Count;
 }
 
+int SetsOf(Effect kind, const int **names)
+{
+    static const int Channels[] = { IDS_ALL_CHANNELS, IDS_RED, IDS_GREEN, IDS_BLUE };
+    static const int Ranges[] = { IDS_REDS, IDS_YELLOWS, IDS_GREENS, IDS_CYANS, IDS_BLUES, IDS_MAGENTAS, IDS_WHITES,
+                                  IDS_NEUTRALS, IDS_BLACKS };
+
+    static_assert(NextSets + 3 * 5 <= MaxValues && NextSets + 8 * 4 <= MaxValues, "The sets do not fit");
+    switch (kind)
+    {
+        case Effect::Levels:
+        case Effect::Curves: *names = Channels; return 4;
+        case Effect::ChannelMixer: *names = Channels + 1; return 3;
+        case Effect::SelectiveColor: *names = Ranges; return 9;
+        default: *names = NULL; return 1;
+    }
+}
+
+int ValueAt(Effect kind, int set, int slider)
+{
+    return set ? NextSets + (set - 1) * Infos[(int)kind].Count + slider : slider;
+}
+
+int StartOf(Effect kind, int set, int slider)
+{
+    return kind == Effect::ChannelMixer ? (set == slider ? 100 : 0) : Infos[(int)kind].Sliders[slider].Start;
+}
+
+bool Seeded(Effect kind)
+{
+    return kind == Effect::Noise || kind == Effect::Clouds || kind == Effect::Grain;
+}
+
 void DefaultTuning(Effect kind, Pixel first, Pixel second, Tuning *tuning)
 {
     const Slider *sliders;
+    const int *names;
     int count = SlidersOf(kind, &sliders);
 
     memset(tuning, 0, sizeof(*tuning));
     tuning->Kind = kind;
-    for (int i = 0; i < count; i++)
-        tuning->Values[i] = sliders[i].Start;
+    for (int set = SetsOf(kind, &names) - 1; set >= 0; set--)
+    {
+        for (int i = 0; i < count; i++)
+            tuning->Values[ValueAt(kind, set, i)] = StartOf(kind, set, i);
+    }
     tuning->Values[FirstColor] = (int32_t)first;
     tuning->Values[SecondColor] = (int32_t)second;
 }
@@ -105,15 +160,20 @@ void DefaultTuning(Effect kind, Pixel first, Pixel second, Tuning *tuning)
 bool ValidTuning(const Tuning *tuning)
 {
     const Slider *sliders;
+    const int *names;
     int count;
 
     if ((int)tuning->Kind >= (int)Effect::Count)
         return false;
     count = SlidersOf(tuning->Kind, &sliders);
-    for (int i = 0; i < count; i++)
+    for (int set = SetsOf(tuning->Kind, &names) - 1; set >= 0; set--)
     {
-        if (tuning->Values[i] < sliders[i].Low || tuning->Values[i] > sliders[i].High)
-            return false;
+        for (int i = 0; i < count; i++)
+        {
+            int value = tuning->Values[ValueAt(tuning->Kind, set, i)];
+            if (value < sliders[i].Low || value > sliders[i].High)
+                return false;
+        }
     }
     return true;
 }
@@ -156,6 +216,14 @@ static void MakeSpline(const int32_t *moves, uint8_t *curve)
     }
 }
 
+static uint8_t LevelAt(const int32_t *v, int i)
+{
+    float y = Clamp((i - v[0]) / (float)Max(1, v[2] - v[0]), 0.0f, 1.0f);
+
+    y = v[1] == 100 ? y : powf(y, 100.0f / v[1]);
+    return Byte((v[3] + y * (v[4] - v[3])) / 255);
+}
+
 void Tuner::Prepare(const Tuning &tuning)
 {
     const int32_t *v = tuning.Values;
@@ -175,11 +243,6 @@ void Tuner::Prepare(const Tuning &tuning)
                 y = (y - 0.5f) * slope + 0.5f;
                 break;
             }
-            case Effect::Levels:
-                y = Clamp((i - v[0]) / (float)Max(1, v[2] - v[0]), 0.0f, 1.0f);
-                y = v[1] == 100 ? y : powf(y, 100.0f / v[1]);
-                y = (v[3] + y * (v[4] - v[3])) / 255;
-                break;
             case Effect::Exposure:
                 y = Max(0.0f, ToLinear(x) * powf(2, v[0] / 100.0f) + v[1] / 100.0f);
                 y = FromLinear(v[2] == 100 ? y : powf(y, 100.0f / v[2]));
@@ -190,6 +253,7 @@ void Tuner::Prepare(const Tuning &tuning)
             case Effect::Invert:
                 y = 1 - x;
                 break;
+            case Effect::Levels:
             case Effect::Curves:
             case Effect::ColorBalance:
                 break;
@@ -209,11 +273,22 @@ void Tuner::Prepare(const Tuning &tuning)
                 m_Curve[c][i] = Byte(x + (v[c] * dark + v[3 + c] * middle + v[6 + c] * light) / 100.0f);
         }
     }
-    if (tuning.Kind == Effect::Curves)
+    if (tuning.Kind == Effect::Levels || tuning.Kind == Effect::Curves)
     {
-        MakeSpline(v, m_Curve[0]);
-        memcpy(m_Curve[1], m_Curve[0], 256);
-        memcpy(m_Curve[2], m_Curve[0], 256);
+        uint8_t curves[4][256];
+        for (int set = 0; set < 4; set++)
+        {
+            const int32_t *own = v + ValueAt(tuning.Kind, set, 0);
+            if (tuning.Kind == Effect::Curves)
+                MakeSpline(own, curves[set]);
+            for (int i = 0; tuning.Kind == Effect::Levels && i < 256; i++)
+                curves[set][i] = LevelAt(own, i);
+        }
+        for (int c = 0; c < 3; c++)
+        {
+            for (int i = 0; i < 256; i++)
+                m_Curve[c][i] = curves[0][curves[c + 1][i]];
+        }
     }
 }
 
@@ -309,6 +384,43 @@ void Tuner::Tone(float *r, float *g, float *b) const
             *b = (BlueOf(a) * (1 - luma) + BlueOf(z) * luma) / 255;
             break;
         }
+        case Effect::ChannelMixer:
+        {
+            float from[3] = { *r, *g, *b }, out[3];
+            for (int c = 0; c < 3; c++)
+            {
+                const int32_t *part = v + ValueAt(Effect::ChannelMixer, c, 0);
+                out[c] = (from[0] * part[0] + from[1] * part[1] + from[2] * part[2] + part[3]) / 100;
+            }
+            *r = out[0];
+            *g = out[1];
+            *b = out[2];
+            break;
+        }
+        case Effect::SelectiveColor:
+        {
+            float color[3] = { *r, *g, *b }, move[3] = { 0, 0, 0 }, weight[9];
+            float high = Max(*r, Max(*g, *b)), low = Min(*r, Min(*g, *b)), middle = *r + *g + *b - high - low;
+            weight[0] = high == *r ? high - middle : 0;
+            weight[1] = low == *b ? middle - low : 0;
+            weight[2] = high == *g ? high - middle : 0;
+            weight[3] = low == *r ? middle - low : 0;
+            weight[4] = high == *b ? high - middle : 0;
+            weight[5] = low == *g ? middle - low : 0;
+            weight[6] = Max(0.0f, low * 2 - 1);
+            weight[7] = 1 - fabsf(high - 0.5f) - fabsf(low - 0.5f);
+            weight[8] = Max(0.0f, 1 - high * 2);
+            for (int set = 0; set < 9; set++)
+            {
+                const int32_t *ink = v + ValueAt(Effect::SelectiveColor, set, 0);
+                for (int c = 0; c < 3; c++)
+                    move[c] += weight[set] * ((1 + ink[c] / 100.0f) * (1 + ink[3] / 100.0f) - 1) * (1 - color[c]);
+            }
+            *r -= move[0];
+            *g -= move[1];
+            *b -= move[2];
+            break;
+        }
         case Effect::Threshold:
             *r = *g = *b = Round(luma * 255) >= v[0] ? 1.0f : 0.0f;
             break;
@@ -331,18 +443,23 @@ Pixel Tuner::Tune(Pixel solid) const
     return MakePixel(AlphaOf(solid), Byte(r), Byte(g), Byte(b));
 }
 
-void Histogram(const Image *image, const Mask *mask, uint32_t counts[256])
+void Histogram(const Image *image, const Mask *mask, uint32_t counts[4][256])
 {
     Box box = mask ? MaskBounds(mask) : image->Bounds();
 
-    memset(counts, 0, 256 * sizeof(counts[0]));
+    memset(counts, 0, 4 * sizeof(counts[0]));
     for (int y = box.Top; y < box.Bottom; y++)
     {
         for (int x = box.Left; x < box.Right; x++)
         {
             Pixel p = image->Row(y)[x];
-            if (AlphaOf(p) && (!mask || mask->Row(y)[x] >= 128))
-                counts[LumaOf(Unpremultiply(p))]++;
+            if (!AlphaOf(p) || (mask && mask->Row(y)[x] < 128))
+                continue;
+            p = Unpremultiply(p);
+            counts[0][LumaOf(p)]++;
+            counts[1][RedOf(p)]++;
+            counts[2][GreenOf(p)]++;
+            counts[3][BlueOf(p)]++;
         }
     }
 }

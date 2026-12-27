@@ -585,12 +585,15 @@ void Document::TryAdjustment(const Tuning &tuning)
     Compose(Bounds());
 }
 
-bool Document::AddShadow(const wchar_t *name, const Tuning &tuning)
+bool Document::AddStyle(const wchar_t *name, const Tuning &tuning)
 {
     const Layer &layer = ActiveLayer();
     const Mask *cover = layer.Cover && !layer.CoverOff ? layer.Cover : NULL;
-    float angle = tuning.Values[1] * 0.01745329252f, size = tuning.Values[3] / 2.0f;
-    int dx = -Round(cosf(angle) * tuning.Values[2]), dy = Round(sinf(angle) * tuning.Values[2]);
+    bool glow = tuning.Kind == Effect::OuterGlow, inner = tuning.Kind == Effect::InnerShadow;
+    bool cast = inner || tuning.Kind == Effect::Shadow, above = inner || tuning.Kind == Effect::ColorOverlay;
+    float angle = cast ? tuning.Values[1] * 0.01745329252f : 0, reach = cast ? (float)tuning.Values[2] : 0;
+    float size = (cast ? tuning.Values[3] : glow ? tuning.Values[1] : 0) / 2.0f;
+    int dx = -Round(cosf(angle) * reach), dy = Round(sinf(angle) * reach);
     unsigned opacity = (unsigned)(tuning.Values[0] * 255 + 50) / 100;
     Image *pixels = Image::Create(Width(), Height());
     State *state = pixels && Plain(layer) && m_State->Count < MaxLayers ? CopyState(m_State) : NULL;
@@ -598,17 +601,18 @@ bool Document::AddShadow(const wchar_t *name, const Tuning &tuning)
 
     for (int y = 0; state && y < Height(); y++)
     {
-        int from = y - dy;
-        for (int x = 0; from >= 0 && from < Height() && x < Width(); x++)
+        for (int x = 0; x < Width(); x++)
         {
-            int u = x - dx;
-            unsigned a;
-            if (u < 0 || u >= Width())
-                continue;
-            a = AlphaOf(layer.Pixels->Row(from)[u]);
-            if (cover)
-                a = Mul255(a, cover->Row(from)[u]);
-            pixels->Row(y)[x] = ScalePixel((Pixel)tuning.Values[FirstColor] | 0xFF000000, Mul255(a, opacity));
+            int u = x - dx, v = y - dy;
+            unsigned a = 0;
+            if (Bounds().Contains(u, v))
+            {
+                a = AlphaOf(layer.Pixels->Row(v)[u]);
+                if (cover)
+                    a = Mul255(a, cover->Row(v)[u]);
+            }
+            pixels->Row(y)[x] = ScalePixel((Pixel)tuning.Values[FirstColor] | 0xFF000000,
+                                            inner ? 255 - a : above && !layer.Clipped ? 255 : a);
         }
     }
     if (!state || (size > 0 && !BlurImage(pixels, size)))
@@ -617,10 +621,26 @@ bool Document::AddShadow(const wchar_t *name, const Tuning &tuning)
         FreeState(state);
         return false;
     }
-    OpenSlot(state, at);
-    InitLayer(&state->Layers[at], pixels, name);
-    state->Layers[at].Mode = Blend::Multiply;
-    state->Active = at + 1;
+    for (int y = 0; y < Height(); y++)
+    {
+        for (int x = 0; x < Width(); x++)
+        {
+            Pixel p = pixels->Row(y)[x];
+            unsigned amount = opacity;
+            if (inner && layer.Clipped)
+                amount = Mul255(amount, AlphaOf(layer.Pixels->Row(y)[x]));
+            if (inner && layer.Clipped && cover)
+                amount = Mul255(amount, cover->Row(y)[x]);
+            if (glow && AlphaOf(p))
+                p = ScalePixel(Unpremultiply(p) | 0xFF000000, Min(255u, AlphaOf(p) * 2));
+            pixels->Row(y)[x] = ScalePixel(p, amount);
+        }
+    }
+    OpenSlot(state, at + above);
+    InitLayer(&state->Layers[at + above], pixels, name);
+    state->Layers[at + above].Mode = cast ? Blend::Multiply : glow ? Blend::Screen : Blend::Normal;
+    state->Layers[at + above].Clipped = above || layer.Clipped;
+    state->Active = above ? at : at + 1;
     return Replace(state);
 }
 
