@@ -5,9 +5,13 @@
  * COPYRIGHT:   Copyright 2026 Rivaldo Freitas de Carvalho <rivaldo.freitas.106@gmail.com>
  */
 
+#ifndef __MINGW_ATTRIB_UNUSED
+#define __MINGW_ATTRIB_UNUSED __attribute__((unused))
+#endif
 #include "drivers/directx/dxgkrnl/sync_wait_core.c"
 #include "drivers/directx/dxgkrnl/fence_core.c"
 #include "drivers/directx/dxgkrnl/sync.c"
+#include "drivers/directx/dxgkrnl/context.c"
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include <hostrt.h>
 
