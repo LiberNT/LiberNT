@@ -113,6 +113,7 @@ BEGIN
     IDS_SM2_UNPIN "从开始菜单取消固定"
     IDS_SM2_MOVELEFT "向左移动"
     IDS_SM2_MOVERIGHT "向右移动"
+    IDS_SM2_UNINSTALL "卸载"
     IDS_SM2_SEARCH "搜索程序和文件"
     IDS_SM2_APPS "应用"
     IDS_SM2_RECENTFILES "最近使用的文件"

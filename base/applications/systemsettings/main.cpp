@@ -1245,6 +1245,15 @@ private:
         }
         m_RebuildWaiting = false;
 
+        if (m_Page == PageId::InstalledApp && !InstalledAppExists(m_Param))
+        {
+            m_Page = PageId::InstalledApps;
+            m_Param.clear();
+            if (!m_Back.empty() && m_Back.back().first == m_Page)
+                m_Back.pop_back();
+            resetScroll = TRUE;
+        }
+
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
@@ -1259,7 +1268,7 @@ private:
         }
         DestroyControls();
         FreeImages();
-        m_Apps.Reset(m_Page == PageId::InstalledApps);
+        m_Apps.Reset(m_Page == PageId::InstalledApps || m_Page == PageId::InstalledApp);
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)
@@ -5166,7 +5175,8 @@ private:
             page.Navigate(entry.Title, entry.Path, entry.Icon, entry.Page);
             matches++;
         }
-        if (!matches)
+        SearchInstalledApps(page, query);
+        if (page.Groups.back().Rows.empty())
             page.Text(Str(IDS_NO_RESULTS));
     }
 
@@ -5208,7 +5218,7 @@ private:
             if (m_Page == PageId::Search && row.Kind == RowKind::Navigate)
             {
                 PageId target = row.Target;
-                Navigate(target, std::wstring(), TRUE);
+                Navigate(target, std::wstring(row.Param), TRUE);
                 return;
             }
         }
@@ -5323,6 +5333,15 @@ PageFromCommandLine(LPCWSTR commandLine, PageId *page, std::wstring *param)
             if (part == length && !StrCmpNIW(list, name, (int)part))
             {
                 *page = table[i].Id;
+                if (*page == PageId::InstalledApp && uri[length] == L'?')
+                {
+                    WCHAR key[1024];
+
+                    uri += length + 1;
+                    if (SUCCEEDED(StringCchCopyNW(key, _countof(key), uri, StrCSpnW(uri, L"\" "))) &&
+                        SUCCEEDED(UrlUnescapeInPlace(key, URL_UNESCAPE_AS_UTF8)))
+                        *param = key;
+                }
                 return;
             }
             list = end ? end + 1 : NULL;

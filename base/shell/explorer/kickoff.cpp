@@ -1688,7 +1688,7 @@ public:
             case KO_MANAGE:
                 if (!m_bPinned)
                     Hide();
-                StartMenu2_Execute(NULL, L"ms-settings:appsfeatures");
+                StartMenu2_Execute(NULL, StartMenu2_UninstallLink(pItem, Target) ? (PCWSTR)Target : L"ms-settings:appsfeatures");
                 break;
         }
     }

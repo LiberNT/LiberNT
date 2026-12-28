@@ -32,6 +32,7 @@ list(APPEND SOURCE
     TrayChevron.c
     TrayNotify.c
     TrayPanelFullScreen.c
+    UninstallLink.c
     VolumeOsd.c
     ZoomedWorkArea.c
     testlist.c)
