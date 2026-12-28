@@ -1472,6 +1472,31 @@ def _reconcile_state(profile_dir, run_id, tool, profile, jobs):
     return state
 
 
+def _run_dirs(adapter_results_dir):
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return []
+    return [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+
+
+def _checked_run(adapter_results_dir, mode):
+    import collect as collector
+
+    runs = _run_dirs(adapter_results_dir)
+    if not runs:
+        return None, None, None
+    if len(runs) != 1:
+        reason = f"harvest contains {len(runs)} guest run directories; the evidence is ambiguous and no verdict can be earned from it"
+        return None, None, ("incomplete", reason)
+    status = collector.case_insensitive_child(runs[0], mode + ".status")
+    marker = status.read_bytes().replace(b"\x00", b"").strip() if status.is_file() else b""
+    return runs[0], marker, None
+
+
+def _guest_text(path):
+    return path.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+
+
 def _sqlite_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Apply the collector's mptest oracle to a harvested guest log.
 
@@ -1481,10 +1506,7 @@ def _sqlite_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    run_dirs = _run_dirs(adapter_results_dir)
     if not run_dirs:
         return None
     log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
@@ -1545,10 +1567,7 @@ def _fio_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    run_dirs = _run_dirs(adapter_results_dir)
     if not run_dirs:
         return None
     log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
@@ -1558,7 +1577,7 @@ def _fio_log_oracle(adapter_results_dir, mode, kit_dir=None):
     if status is None or not status.is_file():
         return "incomplete", f"fio log {log.name} has no status marker"
     marker = status.read_bytes().replace(b"\x00", b"").strip()
-    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    text = _guest_text(log)
     failures = [sig for sig in ("verify: bad", "type mismatch", "bad crc", "fio: io error", "error=1") if sig in text.lower()]
     completed = "Run status group" in text
     if marker == b"FAILED":
@@ -1645,12 +1664,12 @@ def _load_fs_baselines(kit_dir):
     for candidate in kit_dir.glob("fs-baseline-cases-*.txt"):
         fsname = candidate.stem.rsplit("-", 1)[-1].upper()
         baselines[fsname] = parse_fs_cases(
-            candidate.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+            _guest_text(candidate)
         )
     legacy = kit_dir / "fs-baseline-cases.txt"
     if "NTFS" not in baselines and legacy.is_file():
         baselines["NTFS"] = parse_fs_cases(
-            legacy.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+            _guest_text(legacy)
         )
     return baselines
 
@@ -1670,10 +1689,7 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    run_dirs = _run_dirs(adapter_results_dir)
     if not run_dirs:
         return None
     run_dir = run_dirs[0]
@@ -1689,14 +1705,14 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
     volumes = {}
     volumes_file = collector.case_insensitive_child(run_dir, "volumes.txt")
     if volumes_file is not None and volumes_file.is_file():
-        volumes = parse_fs_volumes(volumes_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+        volumes = parse_fs_volumes(_guest_text(volumes_file))
 
     per_letter = {}
     for entry in sorted(run_dir.iterdir()):
         name = entry.name.lower()
         if entry.is_file() and name.startswith("cases-") and name.endswith(".txt") and len(name) == len("cases-x.txt"):
             letter = entry.name[6].upper()
-            per_letter[letter] = parse_fs_cases(entry.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+            per_letter[letter] = parse_fs_cases(_guest_text(entry))
 
     baselines = _load_fs_baselines(kit_dir)
 
@@ -1706,7 +1722,7 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
         cases_file = collector.case_insensitive_child(run_dir, "cases.txt")
         if cases_file is None or not cases_file.is_file():
             return "incomplete", "no harvested cases files from FileSystemTest run"
-        cases = parse_fs_cases(cases_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace"))
+        cases = parse_fs_cases(_guest_text(cases_file))
         verdict, detail = _compare_fs_cases(cases, baselines.get("NTFS"))
         return verdict, f"legacy single-volume shape: {detail}"
 
@@ -1749,22 +1765,9 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
     """Require an attached session, no stops and successful cleanup."""
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
-    if not run_dirs:
-        return None
-    if len(run_dirs) != 1:
-        return "incomplete", (
-            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
-            "ambiguous and no verdict can be earned from it"
-        )
-    run_dir = run_dirs[0]
-    status = collector.case_insensitive_child(run_dir, mode + ".status")
-    marker = b""
-    if status.is_file():
-        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    run_dir, marker, verdict = _checked_run(adapter_results_dir, mode)
+    if not run_dir:
+        return verdict
     if marker == b"FAILED":
         return "failed", (
             "application verifier chain failed before completion; check the harvested "
@@ -1776,7 +1779,7 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
     query = collector.case_insensitive_child(run_dir, "query.txt")
     query_text = ""
     if query is not None and query.is_file():
-        query_text = query.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        query_text = _guest_text(query)
     if not query_text.strip():
         return "incomplete", "no enablement evidence: query.txt is missing or empty"
 
@@ -1793,7 +1796,7 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
     export = collector.case_insensitive_child(run_dir, "export.xml")
     export_text = ""
     if export is not None and export.is_file():
-        export_text = export.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        export_text = _guest_text(export)
     # Documented export shape (Microsoft devtest docs): entries are avrf:logEntry
     # elements — namespaced as {Application Verifier}logEntry — carrying
     # LayerName, StopCode and Severity. A log entry only exists when a check
@@ -1841,22 +1844,9 @@ def _heap_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
-    if not run_dirs:
-        return None
-    if len(run_dirs) != 1:
-        return "incomplete", (
-            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
-            "ambiguous and no verdict can be earned from it"
-        )
-    run_dir = run_dirs[0]
-    status = collector.case_insensitive_child(run_dir, mode + ".status")
-    marker = b""
-    if status is not None and status.is_file():
-        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    run_dir, marker, verdict = _checked_run(adapter_results_dir, mode)
+    if not run_dir:
+        return verdict
     if marker == b"FAILED":
         return "failed", "heap job chain failed before completion; inspect the harvested snapshots.log"
     if marker != b"EXIT_ZERO":
@@ -1865,7 +1855,7 @@ def _heap_log_oracle(adapter_results_dir, mode, kit_dir=None):
     pid_file = collector.case_insensitive_child(run_dir, "pid.txt")
     pid_text = ""
     if pid_file is not None and pid_file.is_file():
-        pid_text = pid_file.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        pid_text = _guest_text(pid_file)
     pid_match = re.search(r"target-pid=(\d+)", pid_text)
     if not pid_match:
         return "incomplete", "no target pid captured: the positive-control process never launched"
@@ -1890,11 +1880,11 @@ def _heap_log_oracle(adapter_results_dir, mode, kit_dir=None):
     canary = collector.case_insensitive_child(run_dir, "canary-out.txt")
     canary_text = ""
     if canary is not None and canary.is_file():
-        canary_text = canary.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        canary_text = _guest_text(canary)
     control_proven = "burst2 done" in canary_text
 
     delta = collector.case_insensitive_child(run_dir, "delta.txt")
-    delta_text = delta.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    delta_text = _guest_text(delta)
     # UMDH diff output marks growth entries with a leading + and byte counts,
     # and totals them in increase summary lines; allocation stacks carry
     # BackTrace identities. Either surface is capture-pipeline evidence, but
@@ -1944,22 +1934,9 @@ def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
-    if not run_dirs:
-        return None
-    if len(run_dirs) != 1:
-        return "incomplete", (
-            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
-            "ambiguous and no verdict can be earned from it"
-        )
-    run_dir = run_dirs[0]
-    status = collector.case_insensitive_child(run_dir, mode + ".status")
-    marker = b""
-    if status is not None and status.is_file():
-        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    run_dir, marker, verdict = _checked_run(adapter_results_dir, mode)
+    if not run_dir:
+        return verdict
     if marker == b"FAILED":
         return "failed", "power job chain failed before completion; inspect the harvested sleep-resume.log"
     if marker != b"EXIT_ZERO":
@@ -1968,11 +1945,11 @@ def _power_log_oracle(adapter_results_dir, mode, kit_dir=None):
     states = collector.case_insensitive_child(run_dir, "powercfg-states.txt")
     if states is None or not states.is_file() or not states.stat().st_size:
         return "incomplete", "no powercfg /a capture: the sleep-state inventory is missing"
-    states_text = states.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    states_text = _guest_text(states)
     out = collector.case_insensitive_child(run_dir, "pwrtest-out.txt")
     out_text = ""
     if out is not None and out.is_file():
-        out_text = out.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+        out_text = _guest_text(out)
     rc_match = re.search(r"pwrtest-rc=(-?\d+)", out_text)
     if not rc_match:
         return "incomplete", "pwrtest never reported its exit code; the capture is truncated"
@@ -2023,7 +2000,7 @@ def _driver_reboot_oracle(run_dir, mode, marker, collector, target):
     armed = collector.case_insensitive_child(run_dir, "armed-query.txt")
     if armed is None or not armed.is_file() or not armed.stat().st_size:
         return "incomplete", "continuation completed but armed-query.txt is missing"
-    text = armed.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    text = _guest_text(armed)
     # Bit-position constants (0x00000001 ...) print even when disarmed; the
     # armed state is carried by the [X] enable markers and the driver names.
     enabled = {int(x, 16) for x in re.findall(r"\[X\]\s*0x([\da-fA-F]{8})", text)}
@@ -2065,28 +2042,15 @@ def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
-    if not run_dirs:
-        return None
-    if len(run_dirs) != 1:
-        return "incomplete", (
-            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
-            "ambiguous and no verdict can be earned from it"
-        )
-    run_dir = run_dirs[0]
-    status = collector.case_insensitive_child(run_dir, mode + ".status")
-    marker = b""
-    if status.is_file():
-        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    run_dir, marker, verdict = _checked_run(adapter_results_dir, mode)
+    if not run_dir:
+        return verdict
     if mode in ("standard", "systematic"):
         return _driver_reboot_oracle(run_dir, mode, marker, collector, target)
     log = collector.case_insensitive_child(run_dir, mode + ".log")
     if not log.is_file() or not log.stat().st_size:
         return "incomplete", f"no harvested {mode}.log; the verifier query never produced output"
-    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    text = _guest_text(log)
     if marker == b"FAILED":
         return "failed", "verifier.exe query exited nonzero; the driver verifier control plane is broken"
     if marker != b"EXIT_ZERO":
@@ -2135,10 +2099,7 @@ def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """
     import collect as collector
 
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    run_dirs = _run_dirs(adapter_results_dir)
     if not run_dirs:
         return None
     run_dir = run_dirs[0]
@@ -2157,7 +2118,7 @@ def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
     if (not client.is_file() or not client.stat().st_size) and (not server.is_file() or not server.stat().st_size):
         serial = adapter_results_dir / "serial.log"
         if serial.is_file():
-            serial_text = serial.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+            serial_text = _guest_text(serial)
             missing = []
             fastfail = False
             for line in serial_text.splitlines():
@@ -2189,7 +2150,7 @@ def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
                 )
     if not client.is_file() or not client.stat().st_size:
         return "incomplete", "no client.txt evidence; the client never ran or produced no output"
-    client_text = client.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    client_text = _guest_text(client)
     crash_markers = ("unhandled exception", "c0000409", "c0000005", "application error")
     if any(m in client_text.lower() for m in crash_markers):
         return "failed", f"client crashed inside the guest ({client.name})"
@@ -2223,7 +2184,7 @@ def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
         )
     if bytes_recv == 0:
         return "failed", "ctsTraffic reports zero bytes received; the exchange never carried data"
-    server_text = server.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    server_text = _guest_text(server)
     if any(m in server_text.lower() for m in crash_markers):
         return "failed", "server crashed inside the guest"
     return "passed", (
@@ -2258,10 +2219,7 @@ def _blkdebug_log_oracle(adapter_results_dir, mode, kit_dir=None):
             "adapter did not attach a blkdebug scratch disk; injection was never applied "
             "(adapter lacks blkdebug support or VALPIPE_BLKDEBUG_RULES was ignored)"
         )
-    harvested = adapter_results_dir / "harvested"
-    if not harvested.is_dir():
-        return None
-    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    run_dirs = _run_dirs(adapter_results_dir)
     if not run_dirs:
         return None
     log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
@@ -2271,7 +2229,7 @@ def _blkdebug_log_oracle(adapter_results_dir, mode, kit_dir=None):
     marker = b""
     if status is not None and status.is_file():
         marker = status.read_bytes().replace(b"\x00", b"").strip()
-    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    text = _guest_text(log)
     if marker == b"FAILED":
         return "failed", f"blkdebug job aborted early in {log.name}; matrix did not complete"
     if marker != b"EXIT_ZERO":

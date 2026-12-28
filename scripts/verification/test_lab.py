@@ -28,6 +28,25 @@ class Jobs(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_guest_evidence(self):
+        from machines import guest, valpipe, xshell
+
+        harvest = self.root / "harvested"
+        self.assertIsNone(guest.parse_job_exit_code(harvest))
+        results = harvest / "RESULTS"
+        results.mkdir(parents=True)
+        for adapter_error in (valpipe.ValpipeError, xshell.XshellAdapterError):
+            with self.assertRaises(adapter_error):
+                guest.prepare_results_dir(harvest, adapter_error)
+        (results / "JOB.EXITCODE").write_bytes("17".encode("utf-16le"))
+        (results / "job.STATUS").write_bytes(b"FAILED\r\n")
+        self.assertEqual(guest.parse_job_exit_code(harvest), 17)
+        self.assertEqual(guest.collect_status_files(harvest), {"RESULTS/job.STATUS": "FAILED"})
+        (self.root / "xshell-console.log").write_bytes(b"console")
+        hashes = guest.file_sha256_map(self.root, harvest, ("xshell-console.log",))
+        self.assertEqual(hashes["xshell-console.log"], guest.sha256_bytes(b"console"))
+        self.assertNotIn("xshell-console.log", guest.file_sha256_map(self.root, harvest, ("serial.log",)))
+
     def cli(self, *args, code=0):
         result = subprocess.run(
             [sys.executable, str(HERE / "lab.py"), *args],
@@ -1537,8 +1556,6 @@ query-rc-0
     ARMED += "".join(f"[X] 0x{flag:08x}\n" for flag in (8, 16, 32, 128, 256, 2048, 131072))
 
     def _stage(self, root, status="EXIT_ZERO", armed=ARMED, reset="reset-rc-0"):
-        import tempfile
-
         run = root / "harvested" / "run-drvtest"
         run.mkdir(parents=True)
         (run / "exercise-rc.txt").write_text("0")
