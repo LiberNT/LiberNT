@@ -4,6 +4,10 @@ host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT w
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
+host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win32k
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
 host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONENT win32k)
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
@@ -31,6 +35,7 @@ host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT w
 host_c_test(NAME win32k.keyboard_layout_filter SOURCE t_keyboard_layout_filter.c COMPONENT win32k)
 host_c_test(NAME win32k.printscreen_snap SOURCE t_printscreen_snap.c COMPONENT win32k)
 host_c_test(NAME win32k.video_callout SOURCE t_video_callout.c COMPONENT win32k)
+host_c_test(NAME win32k.user_handle_table SOURCE t_user_handle_table.c COMPONENT win32k)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
     BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
@@ -50,3 +55,9 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
 add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
 target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.font_match_replay COMMAND font_replay)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/wow64win/user.c
+    BLOCKS "    POINTER_INPUT_TYPE pointerType" "} POINTER_PEN_INFO32"
+    FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
+host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

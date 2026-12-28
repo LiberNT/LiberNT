@@ -11,6 +11,7 @@ list(APPEND SOURCE
     Registration.c
     SignedCatalog.c
     SipCaps.c
+    SystemCatalog.c
     TrustHelpers.c
     TrustSteps.c
     TrustedRoot.c

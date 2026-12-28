@@ -87,3 +87,19 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
+
+find_package(Git QUIET)
+if(GIT_FOUND)
+    add_test(NAME buildsys.version_from_tag
+        COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-from-tag
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
+        WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
+endif()
+
+add_test(NAME buildsys.utf8_manifest_read
+    COMMAND ${CMAKE_COMMAND}
+            -DPACK_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/pack_rosprofiler_symbols.cmake
+            -DFORMAT_SCRIPT=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/format_ram_partition.cmake
+            -DCC=${CMAKE_C_COMPILER}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)

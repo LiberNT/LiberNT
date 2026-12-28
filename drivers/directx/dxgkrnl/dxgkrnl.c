@@ -239,6 +239,7 @@ NTSTATUS
 DxgkYieldKmdTransactionForContextRoom(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_CONTEXT Context,
+    _In_ DXGK_CONTEXT_ORDER_ROOM Room,
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld)
 {
@@ -257,7 +258,7 @@ DxgkYieldKmdTransactionForContextRoom(
 
     DxgkEndKmdTransaction(Adapter);
     *TransactionHeld = FALSE;
-    Status = DxgkContextOrderWaitForRoom(Context, Deadline);
+    Status = DxgkContextOrderWaitForRoom(Context, Room, Deadline);
     if (!NT_SUCCESS(Status))
         return Status;
     Trace = DxgPresentTraceProducerBegin(Context, DxgTraceTransactionReacquire);

@@ -10,6 +10,7 @@ add_executable(dxgi_apitest
     hwnd_source.cpp
     hwnd_damage.cpp
     window_read.cpp
+    print_children.cpp
     print_content.cpp
     print_state.cpp
     frameless_present.c
@@ -19,6 +20,7 @@ add_executable(dxgi_apitest
     held_frame.c
     no_compositor.c
     removed_state.cpp
+    gdi_over_frame.cpp
     nt_open_bundle.cpp
     adapter_flags.cpp
     status_events.cpp
@@ -55,6 +57,7 @@ add_executable(dxgi_apitest
     wait_vblank.cpp
     window_cloak.cpp
     window_frames.cpp
+    child_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
@@ -72,6 +75,7 @@ add_executable(dxgi_apitest
     window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
+    exclusive_frames.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

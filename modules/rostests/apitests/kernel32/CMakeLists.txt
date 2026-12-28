@@ -141,6 +141,7 @@ list(APPEND SOURCE
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
+    FindFirstFileExFlags.c
     FindPackagesByPackageFamily.c
     FLS.c
     FlushProcessWriteBuffers.c
@@ -270,6 +271,7 @@ list(APPEND SOURCE
     RenameAsyncHandle.c
     RenameDirectoryOldPath.c
     RenameReplaceRestore.c
+    RenameRootDirectory.c
     ResizePseudoConsole.c
     SetCalendarInfo.c
     SetComputerNameExW.c
@@ -319,6 +321,7 @@ list(APPEND SOURCE
     YieldStealSwitch.c
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
+    LocaleDisplayName.c
     ProcessPowerThrottling.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c

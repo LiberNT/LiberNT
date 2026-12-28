@@ -157,6 +157,9 @@ static HICON STATIC_SetIcon( HWND hwnd, HICON hicon, DWORD style )
 
     prevIcon = extra->image.hicon;
     extra->image.hicon = hicon;
+#ifdef __LIBERNT__
+    extra->image_has_alpha = FALSE;
+#endif
     if (hicon && !(style & SS_CENTERIMAGE) && !(style & SS_REALSIZECONTROL))
     {
         /* Windows currently doesn't implement SS_RIGHTJUST */
@@ -310,6 +313,9 @@ static HENHMETAFILE STATIC_SetEnhMetaFile( HWND hwnd, HENHMETAFILE hEnhMetaFile,
 
     old_hemf = extra->image.hemf;
     extra->image.hemf = hEnhMetaFile;
+#ifdef __LIBERNT__
+    extra->image_has_alpha = FALSE;
+#endif
 
     return old_hemf;
 }
@@ -475,15 +481,25 @@ static LRESULT CALLBACK STATIC_WindowProc( HWND hwnd, UINT uMsg, WPARAM wParam, 
     }
 
     case WM_NCDESTROY:
+#ifdef __LIBERNT__
+        {
+            struct static_extra_info *extra = (struct static_extra_info *)SetWindowLongPtrW( hwnd, 0, 0 );
+#else
         if (style == SS_ICON)
         {
             struct static_extra_info *extra = get_extra_ptr( hwnd, FALSE );
+#endif
             if (extra)
             {
                 if (extra->image_has_alpha)
                     DeleteObject( extra->image.hbitmap );
                 Free( extra );
             }
+#ifdef __LIBERNT__
+        }
+        if (style == SS_ICON)
+        {
+#endif
 /*
  * FIXME
  *           DestroyIcon32( STATIC_SetIcon( wndPtr, 0 ) );

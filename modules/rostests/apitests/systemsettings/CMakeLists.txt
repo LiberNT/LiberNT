@@ -10,6 +10,7 @@ list(APPEND SOURCE
     InputPrompt.c
     InstalledApps.c
     InstalledAppIcon.cpp
+    LanguagePage.c
     ArrangeControl.c
     ArrangeLayout.c
     DisplayArrangement.c

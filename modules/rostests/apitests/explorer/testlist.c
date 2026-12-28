@@ -54,6 +54,7 @@ extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_StartSearchPrefix(void);
+extern void func_StartUninstall(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
@@ -67,6 +68,7 @@ extern void func_TrayNotifyRegistry(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
+extern void func_UninstallMatch(void);
 extern void func_VolumeOsd(void);
 extern void func_ZoomedWorkArea(void);
 
@@ -124,6 +126,7 @@ const struct test winetest_testlist[] =
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
     { "StartSearchPrefix", func_StartSearchPrefix },
+    { "StartUninstall", func_StartUninstall },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
     { "TaskIconScale", func_TaskIconScale },
@@ -137,6 +140,7 @@ const struct test winetest_testlist[] =
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
+    { "UninstallMatch", func_UninstallMatch },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
     { "AutostartUser", func_AutostartUser },

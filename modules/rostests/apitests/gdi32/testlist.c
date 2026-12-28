@@ -73,6 +73,7 @@ extern void func_GetStockObject(void);
 extern void func_GetTextExtentExPoint(void);
 extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
+extern void func_ItemizeOverride(void);
 extern void func_ItemizeSpaces(void);
 extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
@@ -94,6 +95,7 @@ extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
 extern void func_ScriptShapeCache(void);
 extern void func_ScriptIsComplex(void);
+extern void func_ScriptStringTabs(void);
 extern void func_SelectObject(void);
 extern void func_SetBoundsRect(void);
 extern void func_SetBrushOrgEx(void);
@@ -188,6 +190,7 @@ const struct test winetest_testlist[] =
     { "GetTextExtentExPoint", func_GetTextExtentExPoint },
     { "GetTextMetrics", func_GetTextMetrics },
     { "GetTextFace", func_GetTextFace },
+    { "ItemizeOverride", func_ItemizeOverride },
     { "ItemizeSpaces", func_ItemizeSpaces },
     { "LPtoDP", func_LPtoDP },
     { "LongFamilyName", func_LongFamilyName },
@@ -209,6 +212,7 @@ const struct test winetest_testlist[] =
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
     { "ScriptShapeCache", func_ScriptShapeCache },
     { "ScriptIsComplex", func_ScriptIsComplex },
+    { "ScriptStringTabs", func_ScriptStringTabs },
     { "SelectObject", func_SelectObject },
     { "SetBoundsRect", func_SetBoundsRect },
     { "SetBrushOrgEx", func_SetBrushOrgEx },

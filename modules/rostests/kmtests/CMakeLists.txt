@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalBusData.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
+    hal/HalDmaMapRegisters.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
@@ -175,6 +176,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/PcGuid.cpp
     ks/PcMidi.cpp
     ks/PcPacket.cpp
+    ks/PcRuntimePower.cpp
     ks/PcTest.cpp
     usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
@@ -307,7 +309,6 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoFilesystem.c
     ntos_io/IoInterrupt.c
     ntos_io/IoIommu.c
-    ntos_io/IoIommuDma.c
     ntos_io/IoIrp.c
     ntos_io/IoWaitCompletionPacket.c
     ntos_io/IoSafeBootPolicy.c

@@ -56,8 +56,10 @@ extern void func_tcp_connected_options(void);
 extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
+extern void func_RioQuery(void);
 extern void func_TransmitFile(void);
 extern void func_udp_connreset(void);
+extern void func_udp_firstsend(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
 extern void func_WSAAsync(void);
@@ -127,6 +129,7 @@ const struct test winetest_testlist[] =
     { "tcp_keepalive", func_tcp_keepalive },
     { "tcp_nodelay", func_tcp_nodelay },
     { "udp_connreset", func_udp_connreset },
+    { "udp_firstsend", func_udp_firstsend },
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
     { "WSAAsync", func_WSAAsync },
@@ -134,6 +137,7 @@ const struct test winetest_testlist[] =
     { "WSAIoctl", func_WSAIoctl },
     { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
+    { "RioQuery", func_RioQuery },
     { "TransmitFile", func_TransmitFile },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },

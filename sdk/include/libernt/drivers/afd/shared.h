@@ -439,6 +439,7 @@ typedef struct _SOCK_SHARED_INFO {
         BOOLEAN					SendShutdown:1;
         BOOLEAN					UseDelayedAcceptance:1;
 		BOOLEAN					UseSAN:1;
+        BOOLEAN					NonBlockingConnect:1;
     }; // Flags
     DWORD						CreateFlags;
     DWORD						ServiceFlags1;

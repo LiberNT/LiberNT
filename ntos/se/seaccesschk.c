@@ -535,7 +535,16 @@ SepCheckList(
                           Context->Token->RestrictedSidCount != 0);
     BOOLEAN LowBox = (Context->Token != NULL && Context->Token->LowBoxInfo != NULL);
     ACCESS_MASK MandatoryDenied = SepMandatoryDeniedRights(Context);
+    ACCESS_MASK RestrictedMask = MAXULONG;
     ULONG Entry;
+
+    if (Restricted && (Context->Token->TokenFlags & TOKEN_WRITE_RESTRICTED))
+    {
+        PGENERIC_MAPPING Mapping = Context->GenericMapping;
+
+        RestrictedMask = (Mapping->GenericWrite & ~(Mapping->GenericRead | Mapping->GenericExecute)) |
+                         DELETE | WRITE_DAC | WRITE_OWNER;
+    }
 
     for (Entry = 0; Entry < Entries; Entry++)
     {
@@ -555,13 +564,14 @@ SepCheckList(
         Status = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
                                &Granted);
 
-        if (Restricted && NT_SUCCESS(Status))
+        if (Restricted && NT_SUCCESS(Status) && (Desired & (RestrictedMask | MAXIMUM_ALLOWED)))
         {
             ACCESS_MASK Second = 0;
             NTSTATUS Status2;
 
             Context->SidSet = SEP_SID_SET_RESTRICTED;
-            Status2 = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
+            Status2 = SepCheckEntry(Context, Entry, Desired & (RestrictedMask | MAXIMUM_ALLOWED),
+                                    (AlreadyGranted & ~MandatoryDenied) | (Granted & ~RestrictedMask),
                                     &Second);
 
             if (!NT_SUCCESS(Status2)) Status = Status2;

@@ -2562,19 +2562,13 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
             pti->timeLast = msg.time;
             pti->ptLast   = msg.pt;
             MessageQueue->ExtraInfo = ExtraInfo;
-            if (pti->pClientInfo)
+            if (!(msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) &&
+                !(msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST))
             {
-               if ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
-                   (msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST))
-               {
-                  pti->pClientInfo->MsgSource = Source;
-               }
-               else
-               {
-                  pti->pClientInfo->MsgSource.deviceType = IMDT_UNAVAILABLE;
-                  pti->pClientInfo->MsgSource.originId = IMO_UNAVAILABLE;
-               }
+               Source.deviceType = IMDT_UNAVAILABLE;
+               Source.originId = IMO_UNAVAILABLE;
             }
+            UserSetMessageSource(pti, Source);
             Ret = TRUE;
             break;
          }

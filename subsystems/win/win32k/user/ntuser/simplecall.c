@@ -290,7 +290,6 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETCURSORPOS:
         case ONEPARAM_ROUTINE_GETPROCDEFLAYOUT:
         case ONEPARAM_ROUTINE_DWMISENABLED:
-        case ONEPARAM_ROUTINE_GETINPUTEVENT:
         case ONEPARAM_ROUTINE_GETQUEUESTATUS:
             UserEnterShared();
             break;

@@ -11,3 +11,5 @@ host_c_test(NAME redirection.read_wait SOURCE t_read_wait.c COMPONENT win32k
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME redirection.print_wait SOURCE t_print_wait.c COMPONENT win32k
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME redirection.present_damage SOURCE t_present_damage.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)

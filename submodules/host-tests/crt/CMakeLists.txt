@@ -9,6 +9,11 @@ target_compile_options(crt_fltround PRIVATE -fno-builtin -Wall -Wextra)
 target_link_libraries(crt_fltround PRIVATE m)
 add_test(NAME crt.fltround COMMAND crt_fltround)
 
+add_executable(crt_div t_div.c)
+target_include_directories(crt_div PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/math)
+target_compile_options(crt_div PRIVATE -fno-builtin -Wall -Wextra -Werror)
+add_test(NAME crt.div COMMAND crt_div)
+
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     return()
 endif()

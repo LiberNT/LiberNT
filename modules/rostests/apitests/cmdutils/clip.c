@@ -90,6 +90,7 @@ START_TEST(clip)
     UINT InputCP = GetConsoleCP(), OutputCP = GetConsoleOutputCP(), Index;
     CHAR Chunked[4099];
     WCHAR Expected[4099], Detached[ARRAYSIZE(Oem)];
+    DWORD Result;
 
     if (!InputCP || !OutputCP)
     {
@@ -135,4 +136,10 @@ START_TEST(clip)
 
     ok(SetConsoleCP(InputCP), "Cannot restore input code page: %lu\n", GetLastError());
     ok(SetConsoleOutputCP(OutputCP), "Cannot restore output code page: %lu\n", GetLastError());
+
+    Result = RunTool(L"clip", L"/?", NULL);
+    ok(!Result && OutputLength && !Errors[0], "clip /? returned %lu: %s\n", Result, Errors);
+    Result = RunTool(L"clip", L"/x", NULL);
+    ok(Result == 1 && !OutputLength && strstr(Errors, "/x"), "clip /x returned %lu: %s\n", Result, Errors);
+    ok(!CountClipboardFormats(), "A switch changed the contents of the clipboard\n");
 }

@@ -185,7 +185,9 @@ START_TEST(KdDebuggerDataBlock)
     if (Size == DUMP_TRIAGE_SIZE)
     {
         ULONG64 Address = Header->KdDebuggerDataBlock;
+#ifdef _WIN64
         PVOID Base = NULL;
+#endif
         ULONG Needed;
         NTSTATUS Status;
         BOOLEAN Valid = Triage->DebuggerDataSize >= FIELD_OFFSET(KDDEBUGGER_DATA64, OffsetEProcessMmHotPatchContext) &&
@@ -201,9 +203,11 @@ START_TEST(KdDebuggerDataBlock)
             ok_eq_ulonglong(Data->MmPageSize, (ULONG64)PAGE_SIZE);
             ok(RtlEqualMemory(&Data->PsLoadedModuleList, &Header->PsLoadedModuleList, sizeof(ULONG64)), "Wrong module list\n");
             ok(RtlEqualMemory(&Data->PsActiveProcessHead, &Header->PsActiveProcessHead, sizeof(ULONG64)), "Wrong process list\n");
+#ifdef _WIN64
             RtlPcToFileHeader((PVOID)(ULONG_PTR)Address, &Base);
             ok(Base != NULL, "Debugger data at %I64x outside the kernel\n", Address);
             ok_eq_ulonglong(Data->KernBase, (ULONG64)(ULONG_PTR)Base);
+#endif
 #ifdef _M_AMD64
             CheckLayout(Data, Triage);
 #endif

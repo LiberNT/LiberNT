@@ -3182,7 +3182,11 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
         SetLastError(E_INVALIDARG);
         return FALSE;
     }
+#ifdef __LIBERNT__
+    if (!pCertContext->pCertInfo->SignatureAlgorithm.pszObjId || !*pCertContext->pCertInfo->SignatureAlgorithm.pszObjId)
+#else
     if (!pCertContext->pCertInfo->SignatureAlgorithm.pszObjId)
+#endif
     {
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;

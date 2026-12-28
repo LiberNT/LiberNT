@@ -174,7 +174,7 @@ BtrfsNextListed(
     Listed->FileId = BtrfsFileId(&Root, Inode);
     Listed->Directory = ((Listed->Inode.Mode & BTRFS_S_IFMT) == BTRFS_S_IFDIR);
     Listed->Attributes = BtrfsInodeAttributes(&Listed->Inode, &Listed->Name, &Listed->ReparseTag);
-    Status = BtrfsReadArchive(Vcb, &Root, Inode, &Listed->Attributes);
+    Status = BtrfsReadDosAttributes(Vcb, &Root, Inode, &Listed->Attributes);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Listed->Name.Buffer, TAG_BTRFS);
@@ -323,17 +323,33 @@ BtrfsDispatchDirectoryControl(
             return BtrfsCompleteRequest(Irp, Status, Information);
 
         case IRP_MN_NOTIFY_CHANGE_DIRECTORY:
+        {
+            PBTRFS_RENAME_NAME Storage;
+            UNICODE_STRING Name;
+
+            /* The register call can complete the IRP. Pin the name across it
+             * without holding the resource while completion routines run. */
+            KeEnterCriticalRegion();
+            ExAcquireResourceSharedLite(&Fcb->MainResource, TRUE);
+            Storage = Ccb->AllocatedName;
+            if (Storage != NULL) InterlockedIncrement(&Storage->References);
+            Name = Ccb->FullName;
+            ExReleaseResourceLite(&Fcb->MainResource);
+            KeLeaveCriticalRegion();
+
             FsRtlNotifyFullChangeDirectory(Fcb->Vcb->NotifySync,
                                            &Fcb->Vcb->DirNotifyList,
                                            Ccb,
-                                           (PSTRING)&Ccb->FullName,
+                                           (PSTRING)&Name,
                                            BooleanFlagOn(Stack->Flags, SL_WATCH_TREE),
                                            FALSE,
                                            Stack->Parameters.NotifyDirectory.CompletionFilter,
                                            Irp,
                                            NULL,
                                            NULL);
+            BtrfsReleaseRenameName(Storage);
             return STATUS_PENDING;
+        }
 
         default:
             return BtrfsCompleteRequest(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);

@@ -462,7 +462,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa);
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault);
 
 VOID
 NTAPI
@@ -634,6 +635,14 @@ NTAPI
 PsChangeQuantumTable(
     _In_ BOOLEAN Immediate,
     _In_ ULONG PrioritySeparation);
+
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size);
 
 NTSTATUS
 PspAllocateUserStack(

@@ -194,6 +194,7 @@ typedef struct _BTRFS_FCB
     BOOLEAN Removed;
     ULONGLONG ParentInode;
     UNICODE_STRING LinkName;
+    LIST_ENTRY OpenFiles; /* CCBs protected by Vcb->Resource */
     SHARE_ACCESS ShareAccess;
     FILE_LOCK FileLock;
     FAST_MUTEX ExtentCacheLock;
@@ -204,14 +205,29 @@ typedef struct _BTRFS_FCB
     ULONG ReservedCount;
 } BTRFS_FCB, *PBTRFS_FCB;
 
+typedef struct _BTRFS_RENAME_NAME
+{
+    LONG References;
+    WCHAR Buffer[1];
+} BTRFS_RENAME_NAME, *PBTRFS_RENAME_NAME;
+
+static __inline VOID
+BtrfsReleaseRenameName(_In_opt_ PBTRFS_RENAME_NAME Name)
+{
+    if (Name != NULL && InterlockedDecrement(&Name->References) == 0)
+        ExFreePoolWithTag(Name, TAG_BTRFS);
+}
+
 typedef struct _BTRFS_CCB
 {
     ULONG Signature;
     UNICODE_STRING FullName;
-    PWCHAR AllocatedName;
+    PBTRFS_RENAME_NAME AllocatedName;
+    LIST_ENTRY OpenEntry;
     ULONGLONG ParentInode;
     ULONGLONG ParentRootId;
     BOOLEAN DeleteOnClose;
+    BOOLEAN IgnoreReadOnlyOnClose;
     UNICODE_STRING SearchPattern;
     BOOLEAN PatternHasWildcards;
     BOOLEAN SearchStarted;
@@ -283,11 +299,21 @@ NTSTATUS BtrfsUnicodeToUtf8(_In_ PCUNICODE_STRING Name, _Out_writes_bytes_(Buffe
 NTSTATUS BtrfsFindRoot(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Id, _Out_ PBTRFS_ROOT Root);
 NTSTATUS BtrfsLoadInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Out_ PBTRFS_INODE_ITEM Item);
 NTSTATUS BtrfsResolveLocation(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Parent, _In_ const BTRFS_KEY *Location, _Out_ PBTRFS_ROOT Root, _Out_ PULONGLONG Inode);
-NTSTATUS BtrfsLookupName(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IgnoreCase, _Out_ PBTRFS_KEY Location, _Out_ PUCHAR Type);
+NTSTATUS BtrfsLookupName(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IgnoreCase, _Out_ PBTRFS_KEY Location, _Out_ PUCHAR Type, _Inout_updates_bytes_opt_(Name->Length) PWCHAR OpenComponent);
 NTSTATUS BtrfsReadDirEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ ULONGLONG FromIndex, _Out_ PBTRFS_DIR_ENTRY Entry);
 VOID BtrfsFreeDirEntry(_Inout_ PBTRFS_DIR_ENTRY Entry);
-NTSTATUS BtrfsReadArchive(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes);
-NTSTATUS BtrfsWriteArchive(_In_ PBTRFS_FCB Fcb, _In_ BOOLEAN Archive);
+/* The attribute bits NTFS persists through FileBasicInformation, which the
+   user.DOSATTRIB xattr round-trips: measured on LiberNT NTFS as the set that
+   reads back after a SetFileAttributes, where the reparse/compressed/encrypted
+   and virtual bits do not stick. */
+#define BTRFS_DOS_ATTRIBUTES (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | \
+                              FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | \
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | \
+                              FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
+
+NTSTATUS BtrfsReadDosAttributes(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _Inout_ PULONG Attributes);
+NTSTATUS BtrfsWriteDosAttributes(_In_ PBTRFS_FCB Fcb, _In_ ULONG Attributes);
+NTSTATUS BtrfsWriteDosAttributesInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _In_ ULONG BaseAttributes, _In_ ULONG Attributes);
 ULONG BtrfsInodeAttributes(_In_ const BTRFS_INODE_ITEM *Item, _In_opt_ PCUNICODE_STRING Name, _Out_opt_ PULONG ReparseTag);
 LARGE_INTEGER BtrfsTime(_In_ const BTRFS_TIME *Time);
 ULONGLONG BtrfsFileId(_In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode);
@@ -310,7 +336,7 @@ NTSTATUS BtrfsVerifyVolume(_In_ PIRP Irp);
 NTSTATUS BtrfsDismountVolume(_In_ PBTRFS_VCB Vcb);
 
 /* fileinfo.c */
-NTSTATUS BtrfsMarkDeletePending(_In_ PBTRFS_FCB Fcb, _In_ PBTRFS_CCB Ccb, _In_ PFILE_OBJECT FileObject, _In_ BOOLEAN Delete);
+NTSTATUS BtrfsMarkDeletePending(_In_ PBTRFS_FCB Fcb, _In_ PBTRFS_CCB Ccb, _In_ PFILE_OBJECT FileObject, _In_ BOOLEAN Delete, _In_ BOOLEAN IgnoreReadOnly);
 
 /* write.c */
 VOID BtrfsNotifyChange(_In_ PBTRFS_VCB Vcb, _In_ PCUNICODE_STRING FullName, _In_ ULONG Filter, _In_ ULONG Action);
@@ -395,7 +421,7 @@ NTSTATUS BtrfsWriteLogical(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Logical, _In_read
 
 /* modify.c */
 NTSTATUS BtrfsWriteInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode, _In_ const BTRFS_INODE_ITEM *Item);
-NTSTATUS BtrfsCreateEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IsDirectory, _Out_ PULONGLONG Inode);
+NTSTATUS BtrfsCreateEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ BOOLEAN IsDirectory, _In_ ULONG FileAttributes, _Out_ PULONGLONG Inode);
 NTSTATUS BtrfsUnlinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode);
 NTSTATUS BtrfsLinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode, _In_ UCHAR Type);
 NTSTATUS BtrfsWriteFileData(_In_ PBTRFS_FCB Fcb, _In_ ULONGLONG Offset, _In_reads_bytes_(Length) const UCHAR *Buffer, _In_ ULONG Length);
