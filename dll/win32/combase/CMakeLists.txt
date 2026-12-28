@@ -18,6 +18,7 @@ list(APPEND SOURCE
     hglobalstream.c
     malloc.c
     marshal.c
+    parameterizediid.c
     restrictederror.c
     roapi.c
     rpc.c
