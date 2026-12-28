@@ -216,6 +216,7 @@ typedef struct _VIDSCH_DMA_PACKET
     /* Borrowed after first kick so preemption can resubmit the same DMA. */
     PDXGKRNL_SUBMIT_DMA_BUFFER  TrackerReservation;
     BOOLEAN                     TrackerOwnsDmaBuffer;
+    struct _DXGK_PRESENT_DISPATCH *PresentDispatch;
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     D3DKMT_HANDLE               SignalSyncObject;   /* fired at retire */
     ULONG64                     SignalFenceValue;

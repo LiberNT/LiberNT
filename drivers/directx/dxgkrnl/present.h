@@ -342,7 +342,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     volatile LONG                   FrameEpoch;
 
     /* First DMA flip of FlipEpoch that has not reached scanout yet, under
-     * ExecutionMutex. */
+     * QueueLock. */
     volatile LONG64                 FlipPresentId;
     LONG                            FlipEpoch;
 
@@ -373,7 +373,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     PKEVENT                        PendingReleased;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
-    BOOLEAN                         DmaFlipActive;
+    volatile LONG                   DmaFlipActive;
     DXGKRNL_SCANOUT_OWNER           MmioCurrentOwner;
     DXGKRNL_SCANOUT_OWNER           MmioPendingOwner;
     /* Pinned overlay planes of the scanned and the armed flip. */

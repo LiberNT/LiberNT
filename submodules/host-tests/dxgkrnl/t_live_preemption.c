@@ -42,6 +42,7 @@ static VOID Notify(ULONG Id, ULONG Preemption, BOOLEAN Drain);
 
 PDXGMMS2_ADAPTER_CONTEXT Dxgmms2ReferenceAdapterContext(DXGMMS2_ADAPTER_HANDLE Handle) { return (PDXGMMS2_ADAPTER_CONTEXT)Handle; }
 VOID Dxgmms2DereferenceAdapterContext(PDXGMMS2_ADAPTER_CONTEXT Object) { (void)Object; }
+BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK Lock) { return !*Lock; }
 BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter); ++Calls; return TRUE; }
 BOOLEAN DxgkAcquireKmdCallForDispatch(PDXGKRNL_ADAPTER A) { return DxgkAcquireKmdCall(A); }
 VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER A) { HOST_CHECK(A == &Adapter && Calls > 0); --Calls; }
@@ -292,6 +293,7 @@ static VOID Admit(ULONG Id, ULONG Owner, LONG Class)
         Packet->Tracked = TRUE;
         Packet->SubmitFlags = VIDSCH_SUBMITFLAG_PRESENT;
         Packet->TrackerReservation = &Tracker;
+        Tracker.Adapter = &Adapter;
         Tracker.SubmissionFenceId = Packet->SubmissionFenceId;
     }
     HOST_CHECK(Dxgmms2TimelineReserveFence(&Provider.Timeline, Generation, 0, Packet->SubmissionFenceId));

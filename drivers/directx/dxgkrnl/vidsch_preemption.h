@@ -40,7 +40,9 @@ VidSchpPacketClass(_In_ ULONGLONG Cookie)
         return MAXULONG;
     if (Packet->UnboundFence)
     {
-        ASSERT(Packet->TrackerReservation == NULL);
+        if (Packet->TrackerOwnsDmaBuffer)
+            return MAXULONG;
+        ASSERT(!Packet->TrackerReservation || Packet->Tracked);
         ASSERT(Packet->FenceIdentityReserved);
     }
     return (ULONG)ReadAcquire(&Packet->Device->PriorityClass);

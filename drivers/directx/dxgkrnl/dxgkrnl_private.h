@@ -491,6 +491,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
 #endif
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     BOOLEAN                     DeviceWorkSupplied;
+    BOOLEAN                     PresentPending;
     DXGK_SUBMISSION_ACCOUNTING  SubmissionAccounting;
 
     /* Optional monitored-fence signal fired when this submission's
@@ -5018,6 +5019,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     BOOLEAN                         QueuedPresent;
+    struct _DXGK_PRESENT_DISPATCH   *PresentDispatch;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;

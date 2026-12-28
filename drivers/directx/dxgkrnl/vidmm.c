@@ -8307,6 +8307,8 @@ DxgkpVidMmWaitForAllocationReferences(
                 }
             }
         }
+        if (Allocation->PendingPresentReferences)
+            Outstanding = TRUE;
         if (!Outstanding &&
             Allocation->LastRefEpoch ==
             InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0))
@@ -12516,7 +12518,8 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
          * alias waits for work submitted by another device or process too. */
         DxgkRetireCompletedDmaBuffers(Adapter);
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
-        if (Allocation->LastRefEpoch ==
+        Outstanding = (WriteOnly ? Allocation->PendingPresentWrites : Allocation->PendingPresentReferences) != 0;
+        if (!Outstanding && Allocation->LastRefEpoch ==
             InterlockedCompareExchange(
                 &Adapter->SubmittedFenceIdentityEpoch, 0, 0))
         {
