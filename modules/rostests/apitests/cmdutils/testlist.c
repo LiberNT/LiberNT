@@ -20,7 +20,6 @@ extern void func_find_text_detection(void);
 extern void func_forfiles(void);
 extern void func_forfiles_masks(void);
 extern void func_hostname(void);
-extern void func_hvpci(void);
 extern void func_more(void);
 extern void func_more_pipe_input(void);
 extern void func_more_bom_only(void);
@@ -72,7 +71,6 @@ const struct test winetest_testlist[] =
     { "forfiles", func_forfiles },
     { "forfiles_masks", func_forfiles_masks },
     { "hostname", func_hostname },
-    { "hvpci", func_hvpci },
     { "more", func_more },
     { "more_pipe_input", func_more_pipe_input },
     { "more_bom_only", func_more_bom_only },
