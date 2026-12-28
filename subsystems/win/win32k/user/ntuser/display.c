@@ -1030,8 +1030,16 @@ UserNotifyDisplayChange(
 
 static volatile LONG gUserDisplayConfigurationPending;
 static volatile LONG gDisplayJoinEvents;
-/* The thread that lets displays join the desktop; the driver announces the sources it switches on that thread */
+/* The thread that lets displays join the desktop, which it does without giving up the user lock; the driver announces
+ * the sources it switches on that thread */
 static PKTHREAD volatile gpDisplayJoinThread;
+
+static VOID
+UserBeginDisplayJoin(
+    _In_ DWORD flags);
+
+static VOID
+UserEndDisplayJoin(VOID);
 
 static VOID
 UserSetDisplayOnDesktop(
@@ -1537,6 +1545,7 @@ UserShowChangedDesktop(
     PDESKTOP pdesk = IntGetActiveDesktop();
 
     ASSERT(gDisplayBatch == DisplayBatchNone);
+    ASSERT(gpDisplayJoinThread == NULL);
     if (pdesk != NULL)
         co_IntShowDesktop(pdesk, gpsi->aiSysMet[SM_CXVIRTUALSCREEN], gpsi->aiSysMet[SM_CYVIRTUALSCREEN], FALSE);
     UserMoveWindowsWithMonitors(pWindows);
@@ -1583,6 +1592,7 @@ UserDisplayChangeDone(
         gDisplayBatch = DisplayBatchChanged;
         return;
     }
+    UserEndDisplayJoin();
     UserShowChangedDesktop(pWindows, gpsi->BitCount);
 }
 
@@ -1987,10 +1997,23 @@ UserHasNewDetachedDisplay(VOID)
     return bNew;
 }
 
+/* A source that was taken off the desktop drives no output, so its device lists no modes for the monitor it has: a display
+ * that may join has its source on until the join ends. A trial switches nothing. */
+static BOOL
+UserListJoiningModes(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    if (gpDisplayJoinThread == KeGetCurrentThread() && pGraphicsDevice->DeviceObject != NULL &&
+        !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+    {
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+    }
+    return EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+}
+
 static BOOL
 UserNewDisplayMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
-    _In_ DWORD flags,
     _Out_ PDEVMODEW pdm)
 {
     PDEVMODEW pdmDefault = NULL;
@@ -1999,12 +2022,8 @@ UserNewDisplayMode(
     ASSERT(gpmdev != NULL);
     if (!EngpIsNewDisplay(pGraphicsDevice))
         return FALSE;
-    /* A source that was taken off the desktop drives no output, so it lists no modes for the monitor it got since */
-    if (!(flags & CDS_TEST))
-    {
-        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
-        (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
-    }
+    if (gpDisplayJoinThread != NULL)
+        (VOID)UserListJoiningModes(pGraphicsDevice);
     RtlZeroMemory(&dmEmpty, sizeof(dmEmpty));
     dmEmpty.dmSize = sizeof(dmEmpty);
     if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
@@ -2021,8 +2040,15 @@ typedef struct _STORED_DISPLAY
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
     BOOL bAttach;
+    BOOL bNew;
     DEVMODEW dm;
 } STORED_DISPLAY;
+
+static VOID
+UserPlaceJoiningDisplay(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ ULONG iJoining);
 
 /* Of displays duplicated at the origin, the one the caller names first is main */
 static VOID
@@ -2229,12 +2255,14 @@ UserApplyDisplaySettings(
     LONG lResult;
 
     ASSERT(gDisplayBatch == DisplayBatchNone);
+    UserBeginDisplayJoin(flags);
     pWindows = UserListWindowMonitors();
     gDisplayBatch = DisplayBatchOpen;
     lResult = UserApplyDisplayChanges(aStored, cStored, flags, pgdMain);
     ASSERT(gDisplayBatch != DisplayBatchNone);
     bChanged = gDisplayBatch == DisplayBatchChanged;
     gDisplayBatch = DisplayBatchNone;
+    UserEndDisplayJoin();
     if (bChanged)
     {
         UserShowChangedDesktop(pWindows, OrigBC);
@@ -2425,11 +2453,37 @@ UserReturningDisplayListsSize(
     _In_ const DEVMODEW *pdm)
 {
     if (!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
-    {
-        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
-        EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
-    }
+        (VOID)UserListJoiningModes(pGraphicsDevice);
     return UserDeviceListsSize(pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight);
+}
+
+/* The place of a new display takes only the desktop into account, not the others that join with it; one that duplicates the
+ * main display shares its place on purpose */
+static VOID
+UserSeparateNewDisplays(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    DEVMODEW *pdm;
+    ULONG i, j;
+
+    for (i = 0; i < cStored; i++)
+    {
+        pdm = &aStored[i].dm;
+        if (!aStored[i].bNew || (pdm->dmPosition.x == 0 && pdm->dmPosition.y == 0))
+            continue;
+        ASSERT(aStored[i].bAttach && (pdm->dmFields & DM_POSITION));
+        for (j = 0; j < cStored; j++)
+        {
+            if (j != i && aStored[j].bAttach && (j < i || !aStored[j].bNew) && (aStored[j].dm.dmFields & DM_POSITION) &&
+                aStored[j].dm.dmPosition.x == pdm->dmPosition.x && aStored[j].dm.dmPosition.y == pdm->dmPosition.y)
+            {
+                pdm->dmFields &= ~DM_POSITION;
+                UserPlaceJoiningDisplay(aStored, cStored, i);
+                break;
+            }
+        }
+    }
 }
 
 /* Displays that were on one desktop before take the modes, the places and the main display they had there */
@@ -2489,15 +2543,21 @@ UserRecallDisplayLayout(
 }
 
 static VOID
-UserBeginDisplayJoin(VOID)
+UserBeginDisplayJoin(
+    _In_ DWORD flags)
 {
+    if (flags & CDS_TEST)
+        return;
     ASSERT(UserIsEnteredExclusive());
-    ASSERT(gpDisplayJoinThread == NULL);
+    ASSERT(gpDisplayJoinThread == NULL || gpDisplayJoinThread == KeGetCurrentThread());
+    if (gpDisplayJoinThread != NULL)
+        return;
     InterlockedExchange(&gDisplayJoinEvents, 0);
     InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, KeGetCurrentThread());
 }
 
-/* A source that went on for a display that could not join goes off again */
+/* A source that went on for a display that could not join goes off again. The join ends before the changed desktop is
+ * shown, which gives up the user lock, so that later calls find it ended. */
 static VOID
 UserEndDisplayJoin(VOID)
 {
@@ -2507,6 +2567,9 @@ UserEndDisplayJoin(VOID)
     ULONG i;
     BOOL bSwitchedOff = FALSE;
 
+    if (gpDisplayJoinThread == NULL)
+        return;
+    ASSERT(UserIsEnteredExclusive());
     ASSERT(gpDisplayJoinThread == KeGetCurrentThread());
     for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
@@ -2547,8 +2610,7 @@ UserApplyStoredDisplaySettings(
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
     if (aStored == NULL)
         return DISP_CHANGE_FAILED;
-    if (!(flags & CDS_TEST))
-        UserBeginDisplayJoin();
+    UserBeginDisplayJoin(flags);
     for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
         STORED_DISPLAY *pStored = &aStored[cStored];
@@ -2579,18 +2641,18 @@ UserApplyStoredDisplaySettings(
         {
             RtlZeroMemory(&pStored->dm, sizeof(pStored->dm));
             pStored->dm.dmSize = sizeof(pStored->dm);
-            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, flags, &pStored->dm))
+            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &pStored->dm))
                 continue;
+            pStored->bNew = TRUE;
         }
         pStored->bAttach = TRUE;
         cStored++;
     }
     cStored = UserStoreDuplicatesOfMain(aStored, cStored);
     cStored = UserStoreUnarrangedDisplays(aStored, cStored);
+    UserSeparateNewDisplays(aStored, cStored);
     lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY,
                                        bKeepSessionDetach ? UserRecallDisplayLayout(aStored, cStored) : NULL);
-    if (!(flags & CDS_TEST))
-        UserEndDisplayJoin();
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }
@@ -2681,6 +2743,7 @@ UserNotifyDisplayChange(
         gDisplayBatch = DisplayBatchChanged;
         return;
     }
+    ASSERT(gpDisplayJoinThread == NULL);
 
     /* Remove all cursor clipping */
     UserClipCursor(NULL);
@@ -2908,7 +2971,7 @@ IntChangeDisplaySettings(
     WORD OrigBC;
     //PDESKTOP pdesk;
     PDEVMODEW newDevMode = NULL;
-    BOOL bSameMode;
+    BOOL bSameMode, bChanged;
 
     /* If no DEVMODE is given, use registry settings */
     if (!pdm)
@@ -2952,11 +3015,12 @@ IntChangeDisplaySettings(
 
     if (!pdm && !pustrDevice && gpmdev != NULL && (gpmdev->cDev > 1 || UserDisplayTopologyChanged()))
         return UserApplyStoredDisplaySettings(flags, FALSE);
-    if (UserChangeDisplayRearranged(pustrDevice, &dm, flags, &lResult) ||
-        UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
-    {
+    UserBeginDisplayJoin(flags);
+    bChanged = UserChangeDisplayRearranged(pustrDevice, &dm, flags, &lResult) ||
+               UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult);
+    UserEndDisplayJoin();
+    if (bChanged)
         return lResult;
-    }
 
     /* FIXME: the stored displays of the desktop apply at the next start */
     if (!pdm && !pustrDevice && UserDisplayTopologyChanged())
@@ -3142,7 +3206,7 @@ UserSelectExternalDisplayMode(
     DEVMODEW dm;
     ULONG i;
 
-    if (!EngpBuildDetachedModeList(pGraphicsDevice, TRUE) || pGraphicsDevice->cDevModes == 0)
+    if (!UserListJoiningModes(pGraphicsDevice) || pGraphicsDevice->cDevModes == 0)
         return NULL;
 
     RtlInitUnicodeString(&ustrDevice, pGraphicsDevice->szWinDeviceName);
@@ -3200,6 +3264,7 @@ UserMoveDesktopDisplay(
         return FALSE;
 
     UserUpdateDisplayInfo(ppdev);
+    UserEndDisplayJoin();
     UserNotifyDisplayChange(OrigBC, 0);
     return TRUE;
 }
@@ -3253,6 +3318,7 @@ UserSetSpanningTopology(
     PDEVMODEW pdm;
     PPDEVOBJ ppdev, ppdevMain;
     ULONG i, cx, cy, cStored = 0, cOff = 0;
+    ULONG cNeeded = Topology == SDC_TOPOLOGY_INTERNAL ? 1 : Topology == SDC_TOPOLOGY_EXTERNAL ? 2 : MAXULONG;
     LONG lRet = ERROR_SUCCESS, lResult, x = 0;
 
     ASSERT(gpmdev != NULL);
@@ -3262,7 +3328,8 @@ UserSetSpanningTopology(
         return ERROR_NOT_ENOUGH_MEMORY;
     ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
     EngpUpdateGraphicsDeviceList();
-    for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    UserBeginDisplayJoin(bApply ? 0 : CDS_TEST);
+    for (i = 0; cStored + cOff < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
             continue;
@@ -3271,6 +3338,13 @@ UserSetSpanningTopology(
         if (ppdev != NULL && ppdev->pdmwDev != NULL)
         {
             RtlCopyMemory(&aStored[cStored].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(aStored[cStored].dm)));
+        }
+        else if (ppdev == NULL && cStored >= cNeeded)
+        {
+            /* It stays off, which takes no mode */
+            if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+                apgdOff[cOff++] = pGraphicsDevice;
+            continue;
         }
         else if (ppdev == NULL && UserIsExternalDisplay(pGraphicsDevice, ppdevMain) &&
                  (pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain)) != NULL)
@@ -3290,6 +3364,7 @@ UserSetSpanningTopology(
     if (cStored == 0 || (cStored == 1 && Topology != SDC_TOPOLOGY_INTERNAL) ||
         (Topology == SDC_TOPOLOGY_CLONE && !UserSharedDisplaySize(aStored, cStored, &cx, &cy)))
     {
+        UserEndDisplayJoin();
         ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
         return ERROR_GEN_FAILURE;
     }
@@ -3400,6 +3475,7 @@ UserSetDisplayTopology(
     if (!bApply)
         goto leave;
 
+    UserBeginDisplayJoin(0);
     pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
     if (!pdm || !UserMoveDesktopDisplay(ppdev, pGraphicsDevice, pdm))
         lRet = ERROR_GEN_FAILURE;
@@ -3407,6 +3483,7 @@ UserSetDisplayTopology(
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
 
 leave:
+    UserEndDisplayJoin();
     if (ppdev)
         PDEVOBJ_vRelease(ppdev);
     return lRet;
@@ -3493,6 +3570,7 @@ UserAttachConsole(VOID)
         if (pGraphicsDevice->DeviceObject && UserIsExternalDisplay(pGraphicsDevice, ppdev))
             break;
     }
+    UserBeginDisplayJoin(0);
     if (pGraphicsDevice)
         pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
     if (!pdm)
@@ -3515,6 +3593,7 @@ UserAttachConsole(VOID)
     UserChangeConsoleInput();
 
 leave:
+    UserEndDisplayJoin();
     if (pdm)
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
     PDEVOBJ_vRelease(ppdev);
@@ -3605,6 +3684,7 @@ UserSetSuppliedDisplayConfig(
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
     if (aStored == NULL)
         return ERROR_NOT_ENOUGH_MEMORY;
+    UserBeginDisplayJoin((flags & SDC_VALIDATE) ? CDS_TEST : 0);
     for (i = 0; lRet == ERROR_SUCCESS && cStored < MULTI_LAYOUT_MAX_DISPLAYS &&
                 (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
@@ -3716,6 +3796,7 @@ UserSetSuppliedDisplayConfig(
         else if (lResult != DISP_CHANGE_SUCCESSFUL)
             lRet = ERROR_GEN_FAILURE;
     }
+    UserEndDisplayJoin();
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lRet;
 }

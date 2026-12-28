@@ -122,7 +122,9 @@ static VOID TestRecall(ULONG Width, ULONG Height, BOOL Recalled)
 
     Store(&Stored[0], 0, 0, 0, 1280, 800);
     Store(&Stored[1], 1, 1280, 0, 1024, 768);
+    UserBeginDisplayJoin(0);
     Main = UserRecallDisplayLayout(Stored, 2);
+    UserEndDisplayJoin();
     gapDisplayLayouts[3] = NULL;
     ExFreePoolWithTag(Layout, USERTAG_DISPLAYINFO);
     if (Recalled)
