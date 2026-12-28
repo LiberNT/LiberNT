@@ -1313,6 +1313,31 @@ static VOID TestStoredPlaces(VOID)
     CheckNothingHeld();
 }
 
+/* Settings that are only stored need the output of the display just when its device lists nothing without it */
+static VOID TestStoreOnly(VOID)
+{
+    ULONG Changes, Lists;
+
+    for (Lists = 0; Lists < 2; Lists++)
+    {
+        ListsWhileOff = Lists != 0;
+        Start(2);
+        SetLost(2);
+        Lost[1] = FALSE;
+        Changes = SourceChanges[1];
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+        CheckDesktop("settings that are only stored", 1);
+        HOST_CHECK_MSG(SourceChanges[1] - Changes == (Lists ? 0 : 2) && !SourceOn[1], "store only, lists while off %u: the source was set %u times",
+                       Lists, SourceChanges[1] - Changes);
+        HOST_CHECK(ChangeSecond(CDS_NORESET, 1111) == DISP_CHANGE_BADMODE);
+        Changes = SourceChanges[1];
+        HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_SUCCESSFUL);
+        CheckDesktop("after the settings were stored", 3);
+        HOST_CHECK_MSG(SourceOn[1] && SourceChanges[1] != Changes, "a change that applies leaves the source off");
+    }
+    ListsWhileOff = FALSE;
+}
+
 int main(void)
 {
     ULONG i, Change, First;
@@ -1365,6 +1390,7 @@ int main(void)
     TestDuplicateFreed();
     TestKeptOff();
     TestTrial();
+    TestStoreOnly();
     ForgetLayouts();
     TestSharedPlace();
     TestSharedMainPlace(FALSE);

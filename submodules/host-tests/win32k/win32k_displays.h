@@ -16,7 +16,7 @@ static DEVMODEW Modes[DISPLAY_COUNT][DISPLAY_MODES];
 static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
 static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
-static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch, FailAttach, FailDetach;
+static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], ListsWhileOff, FailSwitch, FailAttach, FailDetach;
 /* Displays without saved settings, which join the desktop when they have a monitor */
 static BOOL Unarranged[DISPLAY_COUNT];
 /* A driver without the query for monitors */
@@ -181,13 +181,13 @@ VOID NTAPI PDEVOBJ_vRelease(PPDEVOBJ ppdev)
     ppdev->cPdevRefs--;
 }
 
-/* A device lists the modes of its monitor only while its source is on the desktop */
+/* A device lists the modes of its monitor only while its source is on the desktop, unless its driver answers for one that is off */
 BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
 {
     ULONG Index = IndexOfDevice(pGraphicsDevice);
 
     HOST_CHECK(bRefresh);
-    pGraphicsDevice->cDevModes = SourceOn[Index] && !Lost[Index] ? ModeCounts[Index] : 0;
+    pGraphicsDevice->cDevModes = (SourceOn[Index] || ListsWhileOff) && !Lost[Index] ? ModeCounts[Index] : 0;
     return pGraphicsDevice->cDevModes != 0;
 }
 

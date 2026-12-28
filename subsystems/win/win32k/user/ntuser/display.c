@@ -1995,7 +1995,7 @@ UserChangeDisplayTopology(
     PDEVMODEW newDevMode = NULL;
     UNICODE_STRING ustrPrimary;
     PPDEVOBJ ppdev;
-    BOOL bOnDesktop, bDetach, bCurrent;
+    BOOL bOnDesktop, bDetach, bCurrent, bCaptured = FALSE;
     LONG lResult;
 
     if (gpmdev == NULL)
@@ -2055,7 +2055,10 @@ UserChangeDisplayTopology(
 
     if (!(flags & CDS_TEST))
         pGraphicsDevice->bLeftThisSession = FALSE;
-    if (!bOnDesktop && !(flags & CDS_TEST))
+    /* Settings that are only stored leave the output off when its device lists the mode without it */
+    if (!bOnDesktop && !(flags & CDS_TEST) && (flags & CDS_NORESET) && EngpBuildDetachedModeList(pGraphicsDevice, TRUE))
+        bCaptured = UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode);
+    if (!bOnDesktop && !(flags & CDS_TEST) && !bCaptured)
     {
         if (!UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
         {
@@ -2066,7 +2069,8 @@ UserChangeDisplayTopology(
         InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
         (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
     }
-    if (!UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
+    if (!bCaptured &&
+        !UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
     {
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
