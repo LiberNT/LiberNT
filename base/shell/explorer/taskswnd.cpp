@@ -4790,7 +4790,7 @@ public:
     {
         const RECT *pRect;
         HMONITOR hTargetMonitor;
-        ITrayWindow *pTray;
+        CTaskSwitchWnd *pThis;
     } FULLSCREENDATA, *PFULLSCREENDATA;
 
     // Notify ABN_FULLSCREENAPP for each monitor
@@ -4808,8 +4808,11 @@ public:
             bFullOpening = ::EqualRect(&rc, &rcMon);
         }
 
+        if (!bFullOpening)
+            bFullOpening = pData->pThis->FindRudeApp(NULL, hMonitor) != NULL;
+
         // Notify ABN_FULLSCREENAPP to appbars
-        pData->pTray->NotifyFullScreenToAppBars(hMonitor, bFullOpening);
+        pData->pThis->m_Tray->NotifyFullScreenToAppBars(hMonitor, bFullOpening);
         return TRUE;
     }
 
@@ -4823,8 +4826,9 @@ public:
             Data.pRect = &rc;
             Data.hTargetMonitor = ::MonitorFromWindow(hwndRude, MONITOR_DEFAULTTONULL);
         }
-        Data.pTray = m_Tray;
-        ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
+        Data.pThis = this;
+        if (IsMainTaskbar())
+            ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
 
         HWND hwndTray = m_Tray->GetHWND();
         if (!hwndRude && m_bTrayLoweredForRude)
@@ -4847,10 +4851,17 @@ public:
         }
     }
 
+    /* Each taskbar looks at its own monitor only */
     HWND FindRudeApp(_In_opt_ HWND hwndFirstCheck)
     {
+        return FindRudeApp(hwndFirstCheck, ::MonitorFromWindow(m_Tray->GetHWND(), MONITOR_DEFAULTTONEAREST));
+    }
+
+    HWND FindRudeApp(_In_opt_ HWND hwndFirstCheck, _In_ HMONITOR hMon)
+    {
+        ATLASSERT(hMon != NULL);
+
         // Quick check
-        HMONITOR hMon = MonitorFromWindow(hwndFirstCheck, MONITOR_DEFAULTTONEAREST);
         RUDEAPPDATA data = { hMon, NULL, hwndFirstCheck, this };
         if (::IsWindow(hwndFirstCheck) && !IsRudeEnumProc(hwndFirstCheck, (LPARAM)&data))
             return hwndFirstCheck;
