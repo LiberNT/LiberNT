@@ -23,6 +23,7 @@ list(APPEND SOURCE
     ListViewFirstPaint.c
     ListViewFocusCues.c
     StatusBarHeight.c
+    ListViewGroupCells.c
     ListViewGroups.c
     ListViewHeaderSync.c
     ListViewHover.c

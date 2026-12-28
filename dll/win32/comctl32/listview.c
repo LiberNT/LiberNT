@@ -212,6 +212,7 @@ typedef struct tagITEM_INFO
 #ifdef __LIBERNT__
   GROUP_INFO *group;
   ULONGLONG groupOrder;    /* items are shown in this order inside their group */
+  INT groupLabelWidth;     /* 0 when not measured yet */
   BOOL position_pending;
 #endif
 } ITEM_INFO;
@@ -411,6 +412,9 @@ typedef struct tagLISTVIEW_INFO
   INT groupViewWidth;
   DWORD groupLayoutView;
   INT groupLayoutItemHeight;
+  INT groupLayoutItemWidth;
+  BOOL groupLabelsChanged;
+  INT groupCellWidth;      /* set with LVM_SETCOLUMNWIDTH, 0 for the default */
   INT nestedStateChange;
 #endif
 } LISTVIEW_INFO;
@@ -530,8 +534,12 @@ static GROUP_INFO *LISTVIEW_FindGroup(const LISTVIEW_INFO *, INT, INT *);
 static BOOL LISTVIEW_IsGroupLayout(const LISTVIEW_INFO *);
 static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *);
 static void LISTVIEW_InvalidateGroupLayout(LISTVIEW_INFO *);
+static void LISTVIEW_GroupsChanged(LISTVIEW_INFO *);
 static const POINT *LISTVIEW_GroupItemPos(const LISTVIEW_INFO *, INT);
 static ITEM_INFO *LISTVIEW_GetItemInfo(const LISTVIEW_INFO *, INT);
+static BOOL LISTVIEW_IsGroupCellLayout(const LISTVIEW_INFO *);
+static INT LISTVIEW_GetItemDisplayWidth(const LISTVIEW_INFO *, INT);
+static INT LISTVIEW_GetGroupStateWidth(const LISTVIEW_INFO *);
 static INT LISTVIEW_GroupNextShown(const LISTVIEW_INFO *, INT, BOOL);
 static INT LISTVIEW_GroupNextPage(const LISTVIEW_INFO *, INT, BOOL);
 static INT LISTVIEW_GroupEndItem(const LISTVIEW_INFO *, BOOL);
@@ -1588,7 +1596,7 @@ static BOOL iterator_frameditems_absolute(ITERATOR* i, const LISTVIEW_INFO* info
             else
             {
                 rcItem.left = pt->x;
-                rcItem.right = pt->x + infoPtr->nItemWidth;
+                rcItem.right = pt->x + LISTVIEW_GetItemDisplayWidth(infoPtr, nItem);
             }
             rcItem.top = pt->y;
             rcItem.bottom = pt->y + infoPtr->nItemHeight;
@@ -1772,7 +1780,11 @@ static BOOL iterator_visibleitems(ITERATOR *i, const LISTVIEW_INFO *infoPtr, HDC
 	LISTVIEW_GetItemOrigin(infoPtr, i->nItem, &Position);
 	rcItem.left = (infoPtr->uView == LV_VIEW_DETAILS) ? Origin.x : Position.x + Origin.x;
 	rcItem.top = Position.y + Origin.y;
+#ifdef __LIBERNT__
+	rcItem.right = rcItem.left + LISTVIEW_GetItemDisplayWidth(infoPtr, i->nItem);
+#else
 	rcItem.right = rcItem.left + infoPtr->nItemWidth;
+#endif
 	rcItem.bottom = rcItem.top + infoPtr->nItemHeight;
 	if (!RectVisible(hdc, &rcItem))
 	    ranges_delitem(i->ranges, i->nItem);
@@ -2719,7 +2731,11 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
     else
     {
 	Box.left = 0;
+#ifdef __LIBERNT__
+	Box.right = LISTVIEW_GetItemDisplayWidth(infoPtr, lpLVItem->iItem);
+#else
 	Box.right = infoPtr->nItemWidth;
+#endif
     }
     Box.top = 0;
     Box.bottom = infoPtr->nItemHeight;
@@ -2733,6 +2749,10 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
 
 	if (infoPtr->himlState && lpLVItem->iSubItem == 0)
 	    state_width = infoPtr->iconStateSize.cx;
+#ifdef __LIBERNT__
+	if (LISTVIEW_IsGroupCellLayout(infoPtr))
+	    state_width = LISTVIEW_GetGroupStateWidth(infoPtr);
+#endif
 
 	if (infoPtr->uView == LV_VIEW_ICON)
 	{
@@ -2806,6 +2826,14 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
 	   goto calc_label;
 	}
 	
+#ifdef __LIBERNT__
+	if (LISTVIEW_IsGroupCellLayout(infoPtr))
+	{
+	    labelSize.cx = Box.right - Icon.right;
+	    goto calc_label;
+	}
+#endif
+
 	/* we need the text in non owner draw mode */
 	assert(lpLVItem->mask & LVIF_TEXT);
 	if (is_text(lpLVItem->pszText))
@@ -3507,6 +3535,15 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
             nItemWidth = rcHeader.right;
 	}
     }
+#ifdef __LIBERNT__
+    else if (LISTVIEW_IsGroupCellLayout(infoPtr))
+    {
+        nItemWidth = LIST_COLUMN_DEFAULT_CHARS * infoPtr->nLabelCharWidth;
+        if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
+        nItemWidth = max(nItemWidth + LISTVIEW_GetGroupStateWidth(infoPtr), 1);
+        if (infoPtr->groupCellWidth) nItemWidth = infoPtr->groupCellWidth;
+    }
+#endif
     else /* LV_VIEW_SMALLICON, or LV_VIEW_LIST */
     {
 	WCHAR szDispText[DISP_TEXT_SIZE] = { '\0' };
@@ -5411,6 +5448,17 @@ static BOOL LISTVIEW_SetItemT(LISTVIEW_INFO *infoPtr, LVITEMW *lpLVItem, BOOL is
     if (!IsWindow(hwndSelf))
 	return FALSE;
 
+#ifdef __LIBERNT__
+    if ((lpLVItem->mask & LVIF_TEXT) && !lpLVItem->iSubItem && !infoPtr->bIsDrawing)
+    {
+        ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, lpLVItem->iItem);
+
+        if (item) item->groupLabelWidth = 0;
+        /* the new label can move the items after it, Windows 11 does that when it paints */
+        infoPtr->groupLabelsChanged = TRUE;
+    }
+#endif
+
     /* redraw item, if necessary */
     if (bChanged && !infoPtr->bIsDrawing)
     {
@@ -5757,7 +5805,12 @@ static BOOL LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
     }
     if (!(format & (DT_RIGHT | DT_CENTER)))
     {
+#ifdef __LIBERNT__
+        if ((himl && item->iImage >= 0 && !IsRectEmpty(&rcIcon)) || LISTVIEW_IsGroupCellLayout(infoPtr))
+            rcLabel.left += IMAGE_PADDING;
+#else
         if (himl && item->iImage >= 0 && !IsRectEmpty(&rcIcon)) rcLabel.left += IMAGE_PADDING;
+#endif
         else rcLabel.left += LABEL_HOR_PADDING;
     }
     else if (format & DT_RIGHT) rcLabel.right -= LABEL_HOR_PADDING;
@@ -5983,7 +6036,11 @@ static void LISTVIEW_RefreshOwnerDraw(const LISTVIEW_INFO *infoPtr, ITERATOR *i,
 	dis.hDC = hdc;
 	LISTVIEW_GetItemOrigin(infoPtr, dis.itemID, &Position);
 	dis.rcItem.left = Position.x + Origin.x;
+#ifdef __LIBERNT__
+	dis.rcItem.right = dis.rcItem.left + LISTVIEW_GetItemDisplayWidth(infoPtr, dis.itemID);
+#else
 	dis.rcItem.right = dis.rcItem.left + infoPtr->nItemWidth;
+#endif
 	dis.rcItem.top = Position.y + Origin.y;
 	dis.rcItem.bottom = dis.rcItem.top + infoPtr->nItemHeight;
 	dis.itemData = item.lParam;
@@ -9480,7 +9537,11 @@ static BOOL LISTVIEW_IsItemVisible(const LISTVIEW_INFO *infoPtr, INT nItem)
     LISTVIEW_GetItemOrigin(infoPtr, nItem, &Position);
     rcItem.left = Position.x + Origin.x;
     rcItem.top  = Position.y + Origin.y;
+#ifdef __LIBERNT__
+    rcItem.right  = rcItem.left + LISTVIEW_GetItemDisplayWidth(infoPtr, nItem);
+#else
     rcItem.right  = rcItem.left + infoPtr->nItemWidth;
+#endif
     rcItem.bottom = rcItem.top + infoPtr->nItemHeight;
 
     hdc = GetDC(infoPtr->hwndSelf);
@@ -9943,6 +10004,20 @@ static BOOL LISTVIEW_SetColumnWidth(LISTVIEW_INFO *infoPtr, INT nColumn, INT cx)
     HDITEMW hdi;
 
     TRACE("(nColumn=%d, cx=%d)\n", nColumn, cx);
+
+#ifdef __LIBERNT__
+    if (infoPtr->uView == LV_VIEW_SMALLICON && cx > 0)
+    {
+        infoPtr->groupCellWidth = cx;
+        if (LISTVIEW_IsGroupCellLayout(infoPtr))
+        {
+            LISTVIEW_UpdateItemSize(infoPtr);
+            LISTVIEW_GroupsChanged(infoPtr);
+        }
+        /* Windows 11 sets the width of the cells and still returns FALSE */
+        return FALSE;
+    }
+#endif
 
     /* set column width only if in report or list mode */
     if (infoPtr->uView != LV_VIEW_DETAILS && infoPtr->uView != LV_VIEW_LIST) return FALSE;
@@ -10431,6 +10506,9 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
     case LVSIL_SMALL:
         himlOld = infoPtr->himlSmall;
         infoPtr->himlSmall = himl;
+#ifdef __LIBERNT__
+        infoPtr->groupCellWidth = 0;
+#endif
         if (infoPtr->uView != LV_VIEW_ICON && infoPtr->uView != LV_VIEW_TILE)
             set_icon_size(&infoPtr->iconSize, himl, TRUE);
         if (infoPtr->hwndHeader)
@@ -10467,6 +10545,12 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
 
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
 #ifdef __LIBERNT__
+    if (LISTVIEW_IsGroupCellLayout(infoPtr))
+    {
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_GroupsChanged(infoPtr);
+        return himlOld;
+    }
     if (infoPtr->nItemHeight != oldHeight && infoPtr->nItemCount > 0)
 #else
     if (infoPtr->nItemHeight != oldHeight)
@@ -10954,6 +11038,7 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
   if (infoPtr->uView == LV_VIEW_ICON)
 #endif
       infoPtr->bListWidthFitted = TRUE;
+  infoPtr->groupCellWidth = 0;
 #endif
   infoPtr->uView = nView;
 #if __WINE_COMCTL32_VERSION == 6
@@ -12734,6 +12819,14 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 	LISTVIEW_UpdateScroll(infoPtr);
     }
 
+#ifdef __LIBERNT__
+    if (infoPtr->groupLabelsChanged)
+    {
+        infoPtr->groupLabelsChanged = FALSE;
+        if (LISTVIEW_IsGroupCellLayout(infoPtr)) LISTVIEW_GroupsChanged(infoPtr);
+    }
+#endif
+
     if (infoPtr->hwndHeader)
     {
         RECT rect;
@@ -13000,6 +13093,9 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
 {
     HFONT oldFont = infoPtr->hFont;
     INT oldHeight = infoPtr->nItemHeight;
+#ifdef __LIBERNT__
+    INT i;
+#endif
 
     TRACE("(hfont=%p,redraw=%hu)\n", hFont, fRedraw);
 
@@ -13007,6 +13103,13 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
     if (infoPtr->hFont == oldFont) return 0;
     
     LISTVIEW_SaveTextMetrics(infoPtr);
+#ifdef __LIBERNT__
+    for (i = 0; i < infoPtr->nItemCount; i++)
+    {
+        ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, i);
+        if (item) item->groupLabelWidth = 0;
+    }
+#endif
 
 #if __WINE_COMCTL32_VERSION == 6
     if (infoPtr->uView == LV_VIEW_TILE)
@@ -13021,6 +13124,15 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
 
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
 
+#ifdef __LIBERNT__
+    if (LISTVIEW_IsGroupCellLayout(infoPtr))
+    {
+        LISTVIEW_InvalidateGroupLayout(infoPtr);
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_UpdateScroll(infoPtr);
+    }
+    else
+#endif
     if (infoPtr->uView == LV_VIEW_DETAILS)
     {
 	SendMessageW(infoPtr->hwndHeader, WM_SETFONT, (WPARAM)hFont, MAKELPARAM(fRedraw, 0));
@@ -13238,6 +13350,7 @@ static INT LISTVIEW_StyleChanged(LISTVIEW_INFO *infoPtr, WPARAM wStyleType,
         if (uOldView == LVS_ICON)
 #endif
             infoPtr->bListWidthFitted = TRUE;
+        infoPtr->groupCellWidth = 0;
 #endif
 
         /* LVM_SETVIEW doesn't change window style bits within LVS_TYPEMASK,
@@ -13403,6 +13516,12 @@ static LRESULT LISTVIEW_SetVersion(LISTVIEW_INFO *infoPtr, INT iVersion)
 #define GROUP_LABEL_TOP      2
 #define GROUP_HEADER_EXTRA   6
 #define GROUP_BOTTOM_PADDING 3
+#define GROUP_LABEL_PADDING 4
+#if __WINE_COMCTL32_VERSION == 6
+#define GROUP_STATE_PADDING 3
+#else
+#define GROUP_STATE_PADDING 0
+#endif
 
 static void LISTVIEW_FreeGroup(GROUP_INFO *group)
 {
@@ -13467,6 +13586,57 @@ static BOOL LISTVIEW_GroupIsShown(const LISTVIEW_INFO *infoPtr, const GROUP_INFO
     return FALSE;
 }
 
+static BOOL LISTVIEW_IsGroupCellLayout(const LISTVIEW_INFO *infoPtr)
+{
+    return infoPtr->uView == LV_VIEW_SMALLICON && LISTVIEW_IsGroupLayout(infoPtr);
+}
+
+static INT LISTVIEW_GetGroupStateWidth(const LISTVIEW_INFO *infoPtr)
+{
+    return infoPtr->himlState ? infoPtr->iconStateSize.cx + GROUP_STATE_PADDING : 0;
+}
+
+static INT LISTVIEW_GetItemDisplayWidth(const LISTVIEW_INFO *infoPtr, INT nItem)
+{
+    WCHAR szDispText[DISP_TEXT_SIZE] = { '\0' };
+    ITEM_INFO *item;
+    LVITEMW lvItem;
+    INT width;
+
+    item = LISTVIEW_IsGroupCellLayout(infoPtr) ? LISTVIEW_GetItemInfo(infoPtr, nItem) : NULL;
+    if (!item)
+        return infoPtr->nItemWidth;
+
+    width = item->groupLabelWidth;
+    if (!width)
+    {
+        /* the owner can use the control while it is asked for the text */
+        width = GetSystemMetrics(SM_CXICONSPACING) - GetSystemMetrics(SM_CXICON);
+        if (!infoPtr->autoSpacing) width = infoPtr->iconSpacing.cx;
+        item->groupLabelWidth = width = max(width, 1);
+        lvItem.mask = LVIF_TEXT;
+        lvItem.iItem = nItem;
+        lvItem.iSubItem = 0;
+        lvItem.pszText = szDispText;
+        lvItem.cchTextMax = DISP_TEXT_SIZE;
+        if (LISTVIEW_GetItemW(infoPtr, &lvItem) && is_text(lvItem.pszText) && lvItem.pszText[0])
+            width = LISTVIEW_GetStringWidthT(infoPtr, lvItem.pszText, TRUE) + GROUP_LABEL_PADDING;
+        if (LISTVIEW_GetItemInfo(infoPtr, nItem) == item) item->groupLabelWidth = width;
+    }
+    if (infoPtr->himlSmall) width += infoPtr->iconSize.cx;
+    return width + LISTVIEW_GetGroupStateWidth(infoPtr);
+}
+
+/* Windows 11 keeps room for the vertical scroll bar even when it is not shown */
+static INT LISTVIEW_GetGroupRowWidth(const LISTVIEW_INFO *infoPtr)
+{
+    INT width = infoPtr->rcList.right - infoPtr->rcList.left;
+
+    if (!(GetWindowLongW(infoPtr->hwndSelf, GWL_STYLE) & (WS_VSCROLL | LVS_NOSCROLL)))
+        width -= GetSystemMetrics(SM_CXVSCROLL);
+    return width;
+}
+
 typedef struct tagGROUP_ENTRY
 {
     ULONGLONG order;
@@ -13483,7 +13653,7 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 {
     INT width = infoPtr->rcList.right - infoPtr->rcList.left;
     INT header = infoPtr->ntmHeight + GROUP_HEADER_EXTRA;
-    INT g, i, y = 0, rowWidth = 0, entryCount = 0, orderedCount = 0;
+    INT g, i, y = 0, rowWidth = 0, rowLimit, entryCount = 0, orderedCount = 0;
     BOOL sorted = TRUE;
     GROUP_ENTRY *entries;
     INT *ordered;
@@ -13491,8 +13661,17 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 
     if (infoPtr->groupItemCount == infoPtr->nItemCount && infoPtr->groupViewWidth == width &&
         infoPtr->groupLayoutView == infoPtr->uView && infoPtr->groupLayoutItemHeight == infoPtr->nItemHeight &&
-        infoPtr->groupItemPos)
+        infoPtr->groupLayoutItemWidth == infoPtr->nItemWidth && infoPtr->groupItemPos)
         return;
+
+    if (LISTVIEW_IsGroupCellLayout(infoPtr))
+    {
+        /* the owner can change the list while it is asked for texts, so measure before the layout */
+        infoPtr->nItemWidth = LISTVIEW_CalculateItemWidth(infoPtr);
+        for (i = 0; i < infoPtr->nItemCount; i++)
+            LISTVIEW_GetItemDisplayWidth(infoPtr, i);
+    }
+    rowLimit = LISTVIEW_GetGroupRowWidth(infoPtr);
 
     pos = Alloc(max(infoPtr->nItemCount, 1) * sizeof(*pos));
     ordered = Alloc(max(infoPtr->nItemCount, 1) * sizeof(*ordered));
@@ -13559,14 +13738,15 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
             }
             else
             {
-                if (any && x + infoPtr->nItemWidth > width)
+                if (any && x + infoPtr->nItemWidth > rowLimit)
                 {
                     x = 0;
                     rowsBottom += infoPtr->nItemHeight;
                 }
                 pos[i].x = x;
                 pos[i].y = rowsBottom;
-                x += infoPtr->nItemWidth;
+                do x += infoPtr->nItemWidth;
+                while (x < pos[i].x + LISTVIEW_GetItemDisplayWidth(infoPtr, i));
             }
             any = TRUE;
         }
@@ -13599,6 +13779,7 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
     infoPtr->groupViewHeight = y;
     infoPtr->groupLayoutView = infoPtr->uView;
     infoPtr->groupLayoutItemHeight = infoPtr->nItemHeight;
+    infoPtr->groupLayoutItemWidth = infoPtr->nItemWidth;
 }
 
 static const POINT *LISTVIEW_GroupItemPos(const LISTVIEW_INFO *infoPtr, INT nItem)
@@ -13752,6 +13933,7 @@ static LRESULT LISTVIEW_EnableGroupView(LISTVIEW_INFO *infoPtr, BOOL fEnable)
     if (!!fEnable == infoPtr->bGroupView) return 0;
     infoPtr->bGroupView = !!fEnable;
     LISTVIEW_InvalidateGroupLayout(infoPtr);
+    if (infoPtr->uView == LV_VIEW_SMALLICON) LISTVIEW_UpdateItemSize(infoPtr);
     LISTVIEW_UpdateScroll(infoPtr);
     LISTVIEW_InvalidateList(infoPtr);
     return 1;
