@@ -19,6 +19,18 @@
 #define MOD_COUNT 8
 
 static const WORD ModifierScans[] = { 0x2A, 0x1D, 0x38 };
+static const WORD ModeKeys[] =
+{
+    VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR,
+    VK_DBE_ROMAN, VK_DBE_NOROMAN, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT
+};
+static const WORD ChangedKeys[] =
+{
+    VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR,
+    VK_DBE_ROMAN, VK_DBE_NOROMAN, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT,
+    VK_DBE_ENTERWORDREGISTERMODE, VK_DBE_ENTERIMECONFIGMODE,
+    VK_CAPITAL, VK_KANA, VK_KANJI, VK_CONVERT, VK_NONCONVERT
+};
 static char Events[256];
 static HKL LayoutUnderTest;
 
@@ -323,6 +335,55 @@ static void TestModeSelection(HKL UsLayout)
     }
 }
 
+static BOOL IsAnyKeyDown(void)
+{
+    UINT i;
+
+    for (i = 0; i < RTL_NUMBER_OF(ChangedKeys); ++i)
+    {
+        if (GetAsyncKeyState(ChangedKeys[i]) & 0x8000)
+            return TRUE;
+    }
+    for (i = VK_SHIFT; i <= VK_MENU; ++i)
+    {
+        if (GetAsyncKeyState(i) & 0x8000)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void SaveKeys(UINT *States)
+{
+    UINT i;
+
+    for (i = 0; i < RTL_NUMBER_OF(ChangedKeys); ++i)
+        States[i] = GetAsyncState(ChangedKeys[i]);
+}
+
+static void RestoreKeys(HKL UsLayout, const UINT *States)
+{
+    UINT i;
+
+    ActivateKeyboardLayout(UsLayout, 0);
+    for (i = 0; i < RTL_NUMBER_OF(ChangedKeys); ++i)
+    {
+        winetest_push_context("restore key %02x", ChangedKeys[i]);
+        ClearKey(ChangedKeys[i]);
+        if (States[i] & 1)
+        {
+            SendKey(ChangedKeys[i], FALSE);
+            SendKey(ChangedKeys[i], TRUE);
+        }
+        winetest_pop_context();
+    }
+    for (i = 0; i < RTL_NUMBER_OF(ChangedKeys); ++i)
+    {
+        winetest_push_context("restored key %02x", ChangedKeys[i]);
+        ok_int(GetAsyncState(ChangedKeys[i]), States[i]);
+        winetest_pop_context();
+    }
+}
+
 static void DispatchMessages(void)
 {
     MSG Msg;
@@ -351,11 +412,7 @@ static void TestJapaneseLayout(HKL UsLayout)
 
 START_TEST(JapaneseKeyboard)
 {
-    static const WORD ModeKeys[] =
-    {
-        VK_DBE_ALPHANUMERIC, VK_DBE_KATAKANA, VK_DBE_HIRAGANA, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR,
-        VK_DBE_ROMAN, VK_DBE_NOROMAN, VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT
-    };
+    UINT States[RTL_NUMBER_OF(ChangedKeys)];
     HKL OldLayout = GetKeyboardLayout(0), UsLayout;
     HWND Window;
 
@@ -376,14 +433,20 @@ START_TEST(JapaneseKeyboard)
     ok(GetKeyboardLayout(0) == LayoutUnderTest, "the layout is %p\n", GetKeyboardLayout(0));
     ok(GetFocus() == Window, "the test window has no focus\n");
 
-    if (GetForegroundWindow() == Window)
+    if (IsAnyKeyDown())
     {
+        skip("a key is held down\n");
+    }
+    else if (GetForegroundWindow() == Window)
+    {
+        SaveKeys(States);
         TestPlainKeys(UsLayout, UsLayout, ModeKeys, RTL_NUMBER_OF(ModeKeys));
         ActivateKeyboardLayout(LayoutUnderTest, 0);
         if (is_reactos() || MapVirtualKeyW(SCAN_KANJI, MAPVK_VSC_TO_VK) == VK_DBE_SBCSCHAR)
             TestJapaneseLayout(UsLayout);
         else
             skip("Windows does not use the 106-key layout\n");
+        RestoreKeys(UsLayout, States);
     }
     ActivateKeyboardLayout(OldLayout, 0);
     DispatchMessages();
