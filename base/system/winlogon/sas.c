@@ -1958,10 +1958,16 @@ UnregisterHotKeys(
     UnregisterHotKey(hwndSAS, IDHK_CTRL_ALT_DEL);
 
     if (Session->TaskManHotkey)
+    {
         UnregisterHotKey(hwndSAS, IDHK_CTRL_SHIFT_ESC);
+        Session->TaskManHotkey = FALSE;
+    }
 
     if (Session->LockWkStaHotkey)
+    {
         UnregisterHotKey(hwndSAS, IDHK_WIN_L);
+        Session->LockWkStaHotkey = FALSE;
+    }
 
     return TRUE;
 }
@@ -2253,6 +2259,21 @@ SASWindowProc(
         }
         case WL_WM_SETUP_DONE:
         {
+            if (Session->LiveSystem)
+            {
+                HANDLE DwmProcess = Session->DwmProcess;
+                Session->DwmProcess = NULL;
+                KillTimer(hwndDlg, WL_TIMER_COMPOSITOR);
+                StopDesktopCompositorWatch(Session);
+                if (DwmProcess != NULL)
+                {
+                    TerminateProcess(DwmProcess, 0);
+                    WaitForSingleObject(DwmProcess, 2000);
+                    CloseHandle(DwmProcess);
+                }
+                UnregisterHotKeys(Session, hwndDlg);
+                Session->LiveSystem = FALSE;
+            }
             RegisterHotKeys(Session, hwndDlg);
             if (!StartRemoteConsole(Session))
                 TRACE("WL: No remote console for this session\n");
