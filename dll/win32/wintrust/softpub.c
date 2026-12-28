@@ -356,6 +356,13 @@ static BOOL SOFTPUB_HashPEFile(HANDLE file, HCRYPTHASH hash)
 }
 
 #ifdef __LIBERNT__
+static BOOL SOFTPUB_IsImageSubject(CRYPT_PROVIDER_DATA *data)
+{
+    static const GUID imageSubject = { 0xC689AAB8, 0x8E78, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
+
+    return IsEqualGUID(&data->pPDSip->gSubject, &imageSubject);
+}
+
 static DWORD SOFTPUB_VerifySubjectHash(CRYPT_PROVIDER_DATA *data)
 {
     DWORD err;
@@ -381,6 +388,9 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
     ALG_ID algID;
 
     if (((ULONG_PTR)indirect->Data.pszObjId >> 16) == 0 ||
+#ifdef __LIBERNT__
+        !SOFTPUB_IsImageSubject(data) ||
+#endif
         strcmp(indirect->Data.pszObjId, SPC_PE_IMAGE_DATA_OBJID))
     {
 #ifdef __LIBERNT__
