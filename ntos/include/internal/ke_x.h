@@ -1654,6 +1654,12 @@ KiReadyQueueRemove(
     if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
         Marks->Chosen[Priority] = NULL;
 
+    if (Marks->Passed == &Thread->WaitListEntry)
+    {
+        ASSERT(Marks->PassedPriority == Priority);
+        Marks->Passed = Thread->WaitListEntry.Blink;
+    }
+
     if (RemoveEntryList(&Thread->WaitListEntry))
         Prcb->ReadySummary &= ~PRIORITY_MASK(Priority);
 
