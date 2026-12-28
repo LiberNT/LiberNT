@@ -1600,6 +1600,11 @@ HKEY WINAPI SetupDiCreateDevRegKeyW(
     }
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
+    if (!deviceInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
+        return INVALID_HANDLE_VALUE;
+    }
 
         if (Scope == DICS_FLAG_GLOBAL)
             RootKey = set->HKLM;
@@ -8140,7 +8145,7 @@ cleanup:
 
 HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegCreateKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &enumKey, NULL);
@@ -8150,7 +8155,10 @@ HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDe
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8321,7 +8329,7 @@ cleanup:
 
 HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegOpenKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, READ_CONTROL, &enumKey);
@@ -8331,7 +8339,10 @@ HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesi
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8458,6 +8469,11 @@ HKEY WINAPI SetupDiOpenDevRegKey(
     if (devInfo->set != set)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
         return INVALID_HANDLE_VALUE;
     }
     if (devInfo->Phantom)
@@ -8594,6 +8610,11 @@ BOOL WINAPI SetupDiDeleteDevRegKey(
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
     if (devInfo->Phantom)
     {

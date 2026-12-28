@@ -993,8 +993,8 @@ NtQueryInformationProcess(
             MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
-            Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
-            Counters.CountersEx.VirtualSize = Process->VirtualSize;
+            MmQueryProcessVirtualSize(Process, &Counters.CountersEx.VirtualSize,
+                                      &Counters.CountersEx.PeakVirtualSize);
             Counters.CountersEx.PageFaultCount =
                 Process->Vm.Instance.PageFaultCount;
             Counters.CountersEx.PeakWorkingSetSize =

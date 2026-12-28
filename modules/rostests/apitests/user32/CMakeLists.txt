@@ -67,6 +67,7 @@ list(APPEND SOURCE
     CreateWindowEx.c
     CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
+    ChildPosParentMove.c
     CrossThreadWindowPos.c
     DefaultWindowMonitor.c
     DeferWindowPos.c
