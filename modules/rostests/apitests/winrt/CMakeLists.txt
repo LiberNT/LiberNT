@@ -19,6 +19,7 @@ list(APPEND SOURCE
     NotificationData.c
     NumberFormatting.c
     PackageManager.c
+    ParameterizedIid.c
     PdfRenderer.c
     PenDevice.c
     PowerManager.c
