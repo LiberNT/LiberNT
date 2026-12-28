@@ -266,7 +266,7 @@ static int drm_gem_shmem_get_pages(struct drm_gem_shmem_object *shmem)
     if (!shmem->lc_pfns || !shmem->pages || !pages)
         goto fail;
     shmem->lc_pages_allocation = lc_nt_alloc_pages(shmem->base.size, lc_get_page_allocation_limit(), LC_NT_CACHE_WRITECOMBINED,
-                                                    shmem->lc_pfns, count);
+                                                    shmem->lc_pfns, count, 0);
     if (!shmem->lc_pages_allocation)
         goto fail;
     for (i = 0; i < count; ++i)
