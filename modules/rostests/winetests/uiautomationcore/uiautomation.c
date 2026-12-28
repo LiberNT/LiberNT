@@ -14677,7 +14677,24 @@ static struct pattern_test_provider
     BOOL read_only;
     double h_percent, v_percent;
     BOOL selected;
+
+    HANDLE released;
+    HANDLE disconnected;
 } pattern_test_prov;
+
+static ULONG pattern_test_release(void)
+{
+    LONG ref = InterlockedDecrement(&pattern_test_prov.ref);
+
+    SetEvent(pattern_test_prov.released);
+    return ref;
+}
+
+static void wait_pattern_test_refs(LONG ref)
+{
+    while (pattern_test_prov.ref > ref && WaitForSingleObject(pattern_test_prov.released, 10000) == WAIT_OBJECT_0)
+        ;
+}
 
 static HRESULT pattern_test_action(enum pattern_test_action action)
 {
@@ -14705,7 +14722,7 @@ static ULONG WINAPI pattern_test_raw_AddRef(IRawElementProviderSimple *iface)
 
 static ULONG WINAPI pattern_test_raw_Release(IRawElementProviderSimple *iface)
 {
-    return InterlockedDecrement(&pattern_test_prov.ref);
+    return pattern_test_release();
 }
 
 static HRESULT WINAPI pattern_test_raw_get_ProviderOptions(IRawElementProviderSimple *iface,
@@ -14782,7 +14799,7 @@ static ULONG WINAPI pattern_test_value_AddRef(IValueProvider *iface)
 
 static ULONG WINAPI pattern_test_value_Release(IValueProvider *iface)
 {
-    return InterlockedDecrement(&pattern_test_prov.ref);
+    return pattern_test_release();
 }
 
 static HRESULT WINAPI pattern_test_value_SetValue(IValueProvider *iface, LPCWSTR val)
@@ -14834,7 +14851,7 @@ static ULONG WINAPI pattern_test_scroll_AddRef(IScrollProvider *iface)
 
 static ULONG WINAPI pattern_test_scroll_Release(IScrollProvider *iface)
 {
-    return InterlockedDecrement(&pattern_test_prov.ref);
+    return pattern_test_release();
 }
 
 static HRESULT WINAPI pattern_test_scroll_Scroll(IScrollProvider *iface, enum ScrollAmount h, enum ScrollAmount v)
@@ -14931,7 +14948,7 @@ static ULONG WINAPI pattern_test_selection_item_AddRef(ISelectionItemProvider *i
 
 static ULONG WINAPI pattern_test_selection_item_Release(ISelectionItemProvider *iface)
 {
-    return InterlockedDecrement(&pattern_test_prov.ref);
+    return pattern_test_release();
 }
 
 static HRESULT pattern_test_selection_item_set(enum pattern_test_action action, BOOL selected)
@@ -15030,6 +15047,7 @@ static LRESULT WINAPI pattern_test_wnd_proc(HWND hwnd, UINT message, WPARAM wpar
 
     case WM_PATTERN_DISCONNECT:
         pattern_test_prov.disconnect_hr = pUiaDisconnectProvider(&pattern_test_prov.IRawElementProviderSimple_iface);
+        SetEvent(pattern_test_prov.disconnected);
         return 0;
 
     case WM_PATTERN_STOP:
@@ -15497,7 +15515,6 @@ static void test_element_patterns_disconnect(HWND hwnd)
     HRESULT hr;
     double val;
     LONG ref;
-    int i;
 
     hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia_iface);
     ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
@@ -15519,11 +15536,10 @@ static void test_element_patterns_disconnect(HWND hwnd)
 
     /* UiaDisconnectProvider fails inside of a sent message. */
     PostMessageA(hwnd, WM_PATTERN_DISCONNECT, 0, 0);
-    for (i = 0; i < 100 && pattern_test_prov.disconnect_hr == E_PENDING; i++)
-        Sleep(50);
+    ok(WaitForSingleObject(pattern_test_prov.disconnected, 10000) == WAIT_OBJECT_0,
+            "Provider was not disconnected\n");
     ok(pattern_test_prov.disconnect_hr == S_OK, "Unexpected hr %#lx\n", pattern_test_prov.disconnect_hr);
-    for (i = 0; i < 100 && pattern_test_prov.ref > ref; i++)
-        Sleep(50);
+    wait_pattern_test_refs(ref);
     ok(pattern_test_prov.ref <= ref, "Unexpected refcnt %ld, was %ld\n", pattern_test_prov.ref, ref);
 
     if (value)
@@ -15560,13 +15576,14 @@ static void test_element_patterns(const char *name)
     STARTUPINFOA startup;
     HANDLE thread;
     HWND hwnd;
-    int i;
 
     pattern_test_prov.IRawElementProviderSimple_iface.lpVtbl = &pattern_test_raw_vtbl;
     pattern_test_prov.IValueProvider_iface.lpVtbl = &pattern_test_value_vtbl;
     pattern_test_prov.IScrollProvider_iface.lpVtbl = &pattern_test_scroll_vtbl;
     pattern_test_prov.ISelectionItemProvider_iface.lpVtbl = &pattern_test_selection_item_vtbl;
     pattern_test_prov.ref = 1;
+    pattern_test_prov.released = CreateEventA(NULL, FALSE, FALSE, NULL);
+    pattern_test_prov.disconnected = CreateEventA(NULL, FALSE, FALSE, NULL);
 
     winetest_push_context("same thread");
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -15602,8 +15619,7 @@ static void test_element_patterns(const char *name)
     }
     stop_pattern_test_window_thread(&args, thread);
 
-    for (i = 0; i < 100 && pattern_test_prov.ref != 1; i++)
-        Sleep(50);
+    wait_pattern_test_refs(1);
     ok(pattern_test_prov.ref == 1, "Unexpected refcnt %ld\n", pattern_test_prov.ref);
 
     if (pUiaDisconnectProvider)
@@ -15623,6 +15639,8 @@ static void test_element_patterns(const char *name)
         win_skip("UiaDisconnectProvider not exported by uiautomationcore.dll\n");
 
     UnregisterClassA(PATTERN_TEST_CLASS, NULL);
+    CloseHandle(pattern_test_prov.disconnected);
+    CloseHandle(pattern_test_prov.released);
 }
 #endif
 
