@@ -4,6 +4,10 @@ host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT w
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
+host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win32k
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
 host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONENT win32k)
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
