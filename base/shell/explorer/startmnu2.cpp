@@ -863,7 +863,8 @@ StartMenu2_UninstallLink(const SM2ITEM *pItem, CStringW &Link)
     WCHAR szProduct[39], szFeature[MAX_FEATURE_CHARS + 1], szComponent[39], szKey[256], szLink[1024];
     CStringW Target;
     BOOL bTarget = TaskbarPin_ResolveTarget(pItem->szPath, Target);
-    BOOL bProduct = MsiGetShortcutTargetW(pItem->szPath, szProduct, szFeature, szComponent) == ERROR_SUCCESS;
+    BOOL bProduct = !LntIsSlowPath(pItem->szPath) &&
+                    MsiGetShortcutTargetW(pItem->szPath, szProduct, szFeature, szComponent) == ERROR_SUCCESS;
 
     if (!UninstallFindApp(bTarget ? (PCWSTR)Target : NULL, pItem->szName, bProduct ? szProduct : NULL, szKey, _countof(szKey)) ||
         !UninstallPageLink(szKey, szLink, _countof(szLink)))

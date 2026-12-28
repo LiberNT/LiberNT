@@ -240,6 +240,84 @@ static void TestStart(void)
     }
 }
 
+static HWND Popup;
+
+static void CALLBACK OnPopup(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Name[16];
+
+    if (Window && GetClassNameW(Window, Name, ARRAYSIZE(Name)) && !lstrcmpW(Name, L"#32768"))
+        Popup = Window;
+}
+
+static BOOL AwaitPopup(void)
+{
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT, Now;
+    MSG Message;
+
+    /* only a test that fails waits this long */
+    while (!Popup && (Now = GetTickCount64()) < End)
+    {
+        MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)(End - Now), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    return Popup != NULL;
+}
+
+static void CheckMenu(HELD_SERVER *Server, PCWSTR Query, const char *Name)
+{
+    HWINEVENTHOOK Hook;
+    HWND Start, Edit;
+
+    Popup = NULL;
+    SendMessageW(Tray, OPEN_START, 0, 0);
+    Start = FindWindowW(L"StartMenu2", NULL);
+    ok(Start && IsWindowVisible(Start), "%s: Start did not open\n", Name);
+    Edit = FindWindowExW(Start, NULL, L"EDIT", NULL);
+    ok(Edit != NULL, "%s: Start has no search box\n", Name);
+    Hook = SetWinEventHook(EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPSTART, NULL, OnPopup, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "%s: the menus cannot be followed\n", Name);
+    SendMessageW(Edit, WM_SETTEXT, 0, (LPARAM)Query);
+    PostMessageW(Edit, WM_KEYDOWN, VK_APPS, 1);
+    ok(AwaitPopup(), "%s: the menu did not open\n", Name);
+    ok(!EndHeldServer(Server), "%s: the menu waited until the client gave up on the server\n", Name);
+    if (Popup)
+        PostMessageW(Popup, WM_KEYDOWN, VK_ESCAPE, 1);
+    UnhookWinEvent(Hook);
+    SendMessageW(Start, WM_NULL, 0, 0);
+    if (IsWindowVisible(Start))
+        SendMessageW(Tray, OPEN_START, 0, 0);
+}
+
+static void TestStartMenu(void)
+{
+    static const WCHAR Paths[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\lntslowmenu.exe";
+    WCHAR Target[MAX_PATH], Shortcut[MAX_PATH];
+    HELD_SERVER Server;
+    HRESULT Result;
+    LONG Error;
+
+    if (StartCase(&Server, 165, Target, ARRAYSIZE(Target)))
+    {
+        Error = RegSetKeyValueW(HKEY_LOCAL_MACHINE, Paths, NULL, REG_SZ, Target, (lstrlenW(Target) + 1) * sizeof(WCHAR));
+        ok(Error == ERROR_SUCCESS, "The program was not registered: %ld\n", Error);
+        CheckMenu(&Server, L"lntslowmenu", "the menu of a program");
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, Paths);
+    }
+    Result = SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, SHGFP_TYPE_CURRENT, Shortcut);
+    ok(Result == S_OK, "No folder for programs: 0x%08lx\n", Result);
+    if (Result == S_OK && StartCase(&Server, 166, Target, ARRAYSIZE(Target)))
+    {
+        PathAppendW(Shortcut, L"lntslowlink.lnk");
+        if (MakeShortcut(Shortcut, Target))
+            CheckMenu(&Server, L"lntslowlink", "the menu of a shortcut");
+        else
+            EndHeldServer(&Server);
+        ok(DeleteFileW(Shortcut), "%S stays, error %lu\n", Shortcut, GetLastError());
+    }
+}
+
 START_TEST(SlowPins)
 {
     WSADATA Data;
@@ -256,6 +334,7 @@ START_TEST(SlowPins)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     TestTaskbar();
     TestStart();
+    TestStartMenu();
     CoUninitialize();
     WSACleanup();
 }
