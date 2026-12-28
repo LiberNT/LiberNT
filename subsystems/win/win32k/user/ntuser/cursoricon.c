@@ -189,6 +189,8 @@ IntSetCurrentCursorObject(
     PSYSTEM_CURSORINFO CurInfo = IntGetSysCursorInfo();
     PCURICON_OBJECT pcurOld = CurInfo->CurrentCursorObject;
 
+    ASSERT(UserIsEnteredExclusive());
+
     if (pcurOld == pcur)
         return;
 
@@ -304,6 +306,8 @@ IntCalcStartCursorHide(
     DWORD timeNow = EngGetTickCount32();
     DWORD timeHide = 0;
     PPROCESSINFO ppiCur;
+
+    ASSERT(UserIsEnteredExclusive());
 
     if (ppi)
     {
