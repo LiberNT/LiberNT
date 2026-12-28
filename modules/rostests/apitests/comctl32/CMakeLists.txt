@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ../include/msgtrace.c
+    AnimateFrameSize.c
     button.c
     ButtonBoxPlacement.c
     ButtonClickPoint.c
@@ -28,6 +29,7 @@ list(APPEND SOURCE
     ListViewIconLabel.c
     ListViewTextMetrics.c
     ListViewLabelEdit.c
+    ListViewRename.c
     ListViewListMode.c
     ListViewRedrawHeader.c
     ListViewSnapToGrid.c
@@ -41,6 +43,7 @@ list(APPEND SOURCE
     PropSheetTitle.c
     PropSheetWizardInit.c
     RebarColors.c
+    RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c

@@ -19,6 +19,7 @@ list(APPEND SOURCE
     Wsock32Options.c
     SocketCreateFails.c
     SocketTimeouts.c
+    BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -49,10 +50,12 @@ list(APPEND SOURCE
     recv.c
     send.c
     sendto_neighbor.c
+    mptcp.c
     tcp_connected_options.c
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    RioQuery.c
     TransmitFile.c
     udp_connreset.c
     udp_queue.c

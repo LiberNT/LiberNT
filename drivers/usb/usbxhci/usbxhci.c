@@ -15455,6 +15455,17 @@ XHCI_StopController(PVOID MiniPortExtension,
     XHCI_InitDeviceAddressMap(Extension);
 }
 
+static BOOLEAN
+XHCI_InterrupterPending(
+    _In_ PXHCI_EXTENSION Extension)
+{
+    if (!Extension->RuntimeRegisters)
+        return FALSE;
+
+    return (XHCI_READ_REGISTER_ULONG(&Extension->RuntimeRegisters->Interrupter[0].Iman) &
+            XHCI_IMAN_IP) != 0;
+}
+
 static BOOLEAN NTAPI
 XHCI_InterruptService(PVOID MiniPortExtension)
 {
@@ -15504,6 +15515,9 @@ XHCI_InterruptService(PVOID MiniPortExtension)
                         XHCI_USBSTS_PCD |
                         XHCI_USBSTS_HSE |
                         XHCI_USBSTS_HCE);
+
+    if (XHCI_InterrupterPending(Extension))
+        AckMask |= XHCI_USBSTS_EINT;
 
     if (!AckMask)
         return FALSE;

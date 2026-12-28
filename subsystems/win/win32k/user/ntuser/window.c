@@ -2166,13 +2166,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
                               PWND OwnerWindow,
                               PVOID acbiBuffer,
                               PDESKTOP pdeskCreated,
-                              DWORD dwVer )
+                              DWORD dwVer,
+                              PUSER_REFERENCE_ENTRY CreationRef )
 {
    PWND pWnd = NULL;
    HWND hWnd;
    PTHREADINFO pti;
    BOOL MenuChanged;
    BOOL bUnicodeWindow;
+   ULONG cbWndExtra;
    PCALLPROCDATA pcpd;
 
    pti = pdeskCreated ? UserGetDesktopThread() : GetW32ThreadInfo();
@@ -2216,17 +2218,26 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    bUnicodeWindow =!(Cs->dwExStyle & WS_EX_SETANSICREATOR);
    Cs->dwExStyle &= ~WS_EX_SETANSICREATOR;
 
+   cbWndExtra = max(Class->cbwndExtra, 0);
+
    /* Allocate the new window */
    pWnd = (PWND) UserCreateObject( gHandleTable,
                                    pdeskCreated ? pdeskCreated : pti->rpdesk,
                                    pti,
                                   (PHANDLE)&hWnd,
                                    TYPE_WINDOW,
-                                   sizeof(WND) + Class->cbwndExtra);
+                                   sizeof(WND) + cbWndExtra);
 
    if (!pWnd)
    {
       goto AllocError;
+   }
+
+   /* A thread that ends inside a creation callout releases the co-reference in its cleanup */
+   if (CreationRef)
+   {
+      UserRefObjectCo(pWnd, CreationRef);
+      UserDereferenceObject(pWnd);
    }
 
    TRACE("Created window object with handle %p\n", hWnd);
@@ -2268,7 +2279,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->hModule = Cs->hInstance;
    pWnd->style = Cs->style & ~WS_VISIBLE;
    pWnd->ExStyle = Cs->dwExStyle & ~WS_EX_LAYERED;
-   pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
+   pWnd->cbwndExtra = cbWndExtra;
    pWnd->pActCtx = acbiBuffer;
 
    if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
@@ -2468,13 +2479,14 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
        {
           pWnd->ExStyle |= WS_EX_TOPMOST;
        }
-       if ( pWnd->spwndOwner &&
-            Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
-            pti != pWnd->spwndOwner->head.pti)
-       {
-          //ERR("CreateWindow Owner in.\n");
-          UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
-       }
+   }
+
+   if (pWnd->spwndOwner &&
+       Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
+       pti != pWnd->spwndOwner->head.pti)
+   {
+      //ERR("CreateWindow Owner in.\n");
+      UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
    }
 
    /* Insert the window into the thread's window list. */
@@ -2497,7 +2509,12 @@ AllocError:
    SetLastNtError(STATUS_INSUFFICIENT_RESOURCES);
 Error:
    if(pWnd)
-      UserDereferenceObject(pWnd);
+   {
+      if (CreationRef)
+         UserDerefObjectCo(pWnd);
+      else
+         UserDereferenceObject(pWnd);
+   }
    return NULL;
 }
 
@@ -2643,6 +2660,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
        IntFixWindowCoordinates(Cs, ParentWindow, &dwShowMode);
    }
 
+   /* The window keeps its handle reference and one co-reference on the creating thread */
+   ObDereferenceObject(WinSta);
+
    /* Allocate and initialize the new window */
    Window = IntCreateWindow(Cs,
                             WindowName,
@@ -2651,7 +2671,8 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
                             OwnerWindow,
                             acbiBuffer,
                             NULL,
-                            dwVer );
+                            dwVer,
+                            &Ref );
    if(!Window)
    {
        ERR("IntCreateWindow(%wZ) failed\n", ClassName);
@@ -2660,10 +2681,6 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
 
    hWnd = UserHMGetHandle(Window);
    hwndInsertAfter = HWND_TOP;
-
-   UserRefObjectCo(Window, &Ref);
-   UserDereferenceObject(Window);
-   ObDereferenceObject(WinSta);
 
    /* NCCREATE, WM_NCCALCSIZE and Hooks need the original values */
    Cs->lpszName = (LPCWSTR) WindowName;
@@ -4496,6 +4513,14 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
 
    if ((INT)Index >= 0)
    {
+      if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+          (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+      {
+         EngSetLastError(ERROR_ACCESS_DENIED);
+         OldValue = 0;
+         goto Exit;
+      }
+
       if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
           (ULONG)Index > Window->cbwndExtra ||
           (Window->cbwndExtra - (ULONG)Index) < Size)
@@ -4873,6 +4898,13 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
+   if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+       (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+   {
+      EngSetLastError(ERROR_ACCESS_DENIED);
+      goto Exit; // Return 0
+   }
+
    if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
        (ULONG)Index > Window->cbwndExtra ||
        (Window->cbwndExtra - (ULONG)Index) < sizeof(WORD))
@@ -5064,8 +5096,8 @@ NtUserSetWindowFNID(HWND hWnd,
    // From user land we only set these.
    if (fnID != FNID_DESTROY)
    {
-      /* HACK: The minimum should be FNID_BUTTON, but menu code relies on this */
       if (fnID < FNID_FIRST || fnID > FNID_GHOST ||
+          (fnID >= FNID_ICONTITLE && fnID <= FNID_DEFWINDOWPROC) ||
           Wnd->fnid != 0)
       {
          EngSetLastError(ERROR_INVALID_PARAMETER);

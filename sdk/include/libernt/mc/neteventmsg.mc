@@ -1405,7 +1405,7 @@ usługi %1. Element usługi: %2 jest obecnie w stanie nieprzewidywalnym.
 Jeśli ta konfiguracja nie zostanie naprawiona, ponowne uruchomienie usługi
 %1 może okazać się niemożliwe lub mogą wystąpić inne błędy. Aby upewnić się,
 że usługa jest skonfigurowana właściwie, użyj przystawki Usługi w programie
-ReactOS Management Console (MMC).
+LiberNT Management Console (MMC).
 .
 Language=Romanian
 Administratorul de control al serviciului a întâlnit o eroare în încercarea de a anula o schimbare de configurație
@@ -1456,7 +1456,7 @@ Language=Polish
 Usługa %1 nie mogła zalogować się jako %2 z aktualnie skonfigurowanym
 hasłem z powodu następującego błędu: %n%3%n%nAby upewnić się, że usługa
 jest skonfigurowana właściwie, użyj przystawki Usługi w programie
-ReactOS Management Console (MMC).
+LiberNT Management Console (MMC).
 .
 Language=Romanian
 Serviciul %1 nu a putut fi logat la %2 cu parola configurată din prezent,

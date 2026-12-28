@@ -65,25 +65,17 @@ static struct tcp_pcb *Start(PCONNECTION_ENDPOINT Connection, enum tcp_state Sta
 
 static void Close(PCONNECTION_ENDPOINT Connection)
 {
-    struct lwip_callback_msg Message;
-
-    Message.Input.Close.Connection = Connection;
-    Message.Input.Close.Callback = TRUE;
-    LibTCPCloseCallback(&Message);
-    HOST_CHECK(Message.Output.Close.Error == ERR_OK);
+    CloseStream(Connection);
     HOST_CHECK_MSG(Ends == 1, "the endpoint ended %d times", Ends);
     HOST_CHECK(EndError == ERR_CLSD);
 }
 
 static void Shutdown(PCONNECTION_ENDPOINT Connection, int Receive)
 {
-    struct lwip_callback_msg Message;
-
-    Message.Input.Shutdown.Connection = Connection;
-    Message.Input.Shutdown.shut_rx = Receive;
-    Message.Input.Shutdown.shut_tx = 1;
-    LibTCPShutdownCallback(&Message);
-    HOST_CHECK(Message.Output.Shutdown.Error == ERR_OK);
+    if (Receive)
+        CloseStream(Connection);
+    else
+        HOST_CHECK(ShutdownSend(Connection) == STATUS_SUCCESS);
 }
 
 static void Queue(ULONG Flags)
@@ -130,7 +122,7 @@ static void CloseHeld(enum tcp_state State, int EndFirst, int PeerEnds)
     {
         Answer = WfpShimStreamPermit;
         Pcb->state = CLOSE_WAIT;
-        HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
+        HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
         HOST_CHECK(Connection.SocketContext == Pcb);
     }
 
@@ -189,7 +181,7 @@ static void EndQueued(enum tcp_state State, int How)
     {
         HOST_CHECK(Fins == 0);
         Take(Pcb);
-        HOST_CHECK(InternalSendEventHandler(&Connection, Pcb, 0) == ERR_OK);
+        HOST_CHECK(StreamSent(&Connection, Pcb, 0) == ERR_OK);
     }
     Take(Pcb);
     HOST_CHECK_MSG(Sent == FLOOD_LENGTH && Wrong == 0, "%u of %u bytes went out, %u wrong", Sent, (unsigned)FLOOD_LENGTH, Wrong);
@@ -212,7 +204,7 @@ static void EndSendOnly(void)
     for (Rounds = 0; Rounds < 10 && Fins == 0; Rounds++)
     {
         Take(Pcb);
-        HOST_CHECK(InternalSendEventHandler(&Connection, Pcb, 0) == ERR_OK);
+        HOST_CHECK(StreamSent(&Connection, Pcb, 0) == ERR_OK);
     }
     HOST_CHECK(Sent == FLOOD_LENGTH && Wrong == 0 && Fins == 1);
     HOST_CHECK(Pcb->state == FIN_WAIT_1);
@@ -246,7 +238,7 @@ static void FailHeld(int Injected)
     {
         Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
         HOST_CHECK(Completed == 0);
-        InternalErrorEventHandler(&Connection, ERR_RST);
+        StreamError(&Connection, ERR_RST);
         HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_CONNECTION_ABORTED);
         ClosePcb(Pcb);
     }
@@ -264,8 +256,8 @@ static void CloseUnread(int Credited, int Blocked, int Both)
     Pcb->rcv_wnd -= 100;
     if (Credited)
     {
-        Connection.PendingRecvCredit = 100;
-        Connection.CreditFlushQueued = 1;
+        /* ReadStream returns credit directly under the TCP core lock. */
+        tcp_recved(Pcb, 100);
     }
     if (Both)
         Shutdown(&Connection, TRUE);
@@ -278,7 +270,7 @@ static void CloseUnread(int Credited, int Blocked, int Both)
         return;
     }
     HOST_CHECK(Pcb->state == (Blocked ? ESTABLISHED : FIN_WAIT_1));
-    HOST_CHECK(Connection.PendingRecvCredit == 0);
+    HOST_CHECK(Pcb->rcv_wnd == TCP_WND_MAX(Pcb));
     if (Blocked)
         Inject(&Connection, WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT, NULL, 0);
     Take(Pcb);
@@ -318,16 +310,16 @@ static void NoMemory(int Closed)
     ClosePcb(Pcb);
 }
 
-static err_t Send(PCONNECTION_ENDPOINT Connection, ULONG Length)
+static NTSTATUS Send(PCONNECTION_ENDPOINT Connection, ULONG Length)
 {
-    struct lwip_callback_msg Message;
+    NTSTATUS Status;
+    ULONG Count;
 
-    Message.Input.Send.Connection = Connection;
-    Message.Input.Send.Data = Flood + Sent;
-    Message.Input.Send.DataLength = Length;
-    Message.Input.Send.Flags = 0;
-    LibTCPSendCallback(&Message);
-    return Message.Output.Send.Error;
+    LockObject(Connection);
+    Status = WriteStream(Connection, Flood + Sent, Length, 0, &Count);
+    UnlockObject(Connection);
+    HOST_CHECK(Count == (Status == STATUS_SUCCESS ? Length : 0));
+    return Status;
 }
 
 /* The same for data of the program */
@@ -337,15 +329,15 @@ static void NoMemoryToSend(int InFlight)
     struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, FALSE);
 
     if (InFlight)
-        HOST_CHECK(Send(&Connection, 100) == ERR_OK);
+        HOST_CHECK(Send(&Connection, 100) == STATUS_SUCCESS);
     Poor = TRUE;
-    HOST_CHECK(Send(&Connection, TCP_SND_BUF / 2) == ERR_INPROGRESS);
+    HOST_CHECK(Send(&Connection, TCP_SND_BUF / 2) == STATUS_PENDING);
     tcp_slowtmr();
     HOST_CHECK_MSG(SendEvents == !InFlight, "%d new tries after the shortage", SendEvents);
     Poor = FALSE;
     Take(Pcb);
     HOST_CHECK(Sent == (InFlight ? 100 : 0));
-    HOST_CHECK(Send(&Connection, 100) == ERR_OK);
+    HOST_CHECK(Send(&Connection, 100) == STATUS_SUCCESS);
     Take(Pcb);
     HOST_CHECK(Wrong == 0);
     tcp_slowtmr();
@@ -372,7 +364,7 @@ static void AbortQueued(int Closed)
     {
         HOST_CHECK(Error == ERR_OK);
         Take(Pcb);
-        Error = InternalSendEventHandler(&Connection, Pcb, 0);
+        Error = StreamSent(&Connection, Pcb, 0);
     }
     HOST_CHECK(!Active(Pcb));
     HOST_CHECK_MSG(Error == ERR_ABRT, "the callback freed the PCB and returned %d", Error);
@@ -402,31 +394,23 @@ static void DropFin(int ShutdownFirst, int QueuedData)
 {
     CONNECTION_ENDPOINT Connection;
     struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, TRUE);
-    struct lwip_callback_msg Message;
 
     if (QueuedData)
         Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
     Answer = WfpShimStreamDrop;
     if (ShutdownFirst)
     {
-        Message.Input.Shutdown.Connection = &Connection;
-        Message.Input.Shutdown.shut_rx = FALSE;
-        Message.Input.Shutdown.shut_tx = TRUE;
-        LibTCPShutdownCallback(&Message);
-        HOST_CHECK(Message.Output.Shutdown.Error == ERR_ABRT);
+        HOST_CHECK(ShutdownSend(&Connection) == STATUS_ACCESS_DENIED);
         HOST_CHECK(Connection.ReceiveShutdown && Connection.ReceiveShutdownStatus == STATUS_CONNECTION_ABORTED);
         HOST_CHECK(Ends == 1 && Connection.References == 1);
     }
-    Message.Input.Close.Connection = &Connection;
-    Message.Input.Close.Callback = TRUE;
-    LibTCPCloseCallback(&Message);
-    HOST_CHECK(Message.Output.Close.Error == ERR_OK);
+    CloseStream(&Connection);
     HOST_CHECK(Classified == 1 && ClassifiedFlags == (WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT));
     HOST_CHECK(!Active(Pcb));
     HOST_CHECK(!Connection.WfpLingering && !Connection.WfpSendFinHeld && !Connection.WfpSendFinQueued);
     HOST_CHECK(!QueuedData || (Completed == 1 && CompletedStatus == STATUS_CONNECTION_ABORTED));
     Over(&Connection);
-    LibTCPCloseCallback(&Message);
+    CloseStream(&Connection);
     HOST_CHECK(Ends == 1 && Connection.References == 1);
     if (Active(Pcb))
     {
@@ -440,24 +424,18 @@ static void DropData(int Waiting)
 {
     CONNECTION_ENDPOINT Connection;
     struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, FALSE);
-    struct lwip_callback_msg Message;
 
     Answer = WfpShimStreamDrop;
     if (Waiting)
     {
         SendWaiting = 100;
-        HOST_CHECK(InternalSendEventHandler(&Connection, Pcb, 1000) == ERR_ABRT);
+        HOST_CHECK(StreamSent(&Connection, Pcb, 1000) == ERR_ABRT);
         HOST_CHECK(SendEvents == 1);
         SendWaiting = 0;
     }
     else
     {
-        Message.Input.Send.Connection = &Connection;
-        Message.Input.Send.Data = Flood;
-        Message.Input.Send.DataLength = 100;
-        Message.Input.Send.Flags = 0;
-        LibTCPSendCallback(&Message);
-        HOST_CHECK(Message.Output.Send.Error == ERR_ABRT);
+        HOST_CHECK(Send(&Connection, 100) == STATUS_CONNECTION_ABORTED);
     }
     HOST_CHECK(Classified == 1 && ClassifiedFlags == WFP_SHIM_STREAM_SEND);
     HOST_CHECK(!Active(Pcb));
@@ -477,7 +455,7 @@ static void DropWhileLingering(void)
     HOST_CHECK(Connection.References == 2 && Connection.WfpLingering);
     Pcb->state = CLOSE_WAIT;
     Answer = WfpShimStreamDrop;
-    HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_ABRT);
+    HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_ABRT);
     HOST_CHECK(!Active(Pcb));
     HOST_CHECK(!Connection.WfpLingering && !Connection.WfpSendFinHeld);
     Over(&Connection);

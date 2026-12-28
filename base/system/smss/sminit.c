@@ -1912,6 +1912,57 @@ SmpInitializeKnownDlls(VOID)
     return Status;
 }
 
+/* Capture the NetBIOS name before a rename can change the next boot's value. */
+static NTSTATUS
+SmpCreateActiveComputerName(VOID)
+{
+    UNICODE_STRING Configured = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ComputerName\\ComputerName");
+    UNICODE_STRING Active = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ComputerName\\ActiveComputerName");
+    UNICODE_STRING Value = RTL_CONSTANT_STRING(L"ComputerName");
+    union
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Info;
+        UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + (MAX_COMPUTERNAME_LENGTH + 1) * sizeof(WCHAR)];
+    } Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    ULONG Length;
+    NTSTATUS Status;
+    PWSTR Text;
+
+    InitializeObjectAttributes(&Attributes, &Configured, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenKey(&Key, KEY_QUERY_VALUE, &Attributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NtQueryValueKey(Key, &Value, KeyValuePartialInformation, &Name, sizeof(Name), &Length);
+    NtClose(Key);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Name.Info.Type != REG_SZ)
+        return STATUS_OBJECT_TYPE_MISMATCH;
+
+    Length = Name.Info.DataLength;
+    Text = (PWSTR)Name.Info.Data;
+    if (Length < 2 * sizeof(WCHAR) || Length % sizeof(WCHAR) ||
+        Length > (MAX_COMPUTERNAME_LENGTH + 1) * sizeof(WCHAR) ||
+        Text[Length / sizeof(WCHAR) - 1] != UNICODE_NULL ||
+        wcslen(Text) + 1 != Length / sizeof(WCHAR))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    InitializeObjectAttributes(&Attributes, &Active, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateKey(&Key, KEY_SET_VALUE, &Attributes, 0, NULL, REG_OPTION_VOLATILE, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtSetValueKey(Key, &Value, 0, REG_SZ, Text, Length);
+        NtClose(Key);
+    }
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 SmpCreateDynamicEnvironmentVariables(VOID)
@@ -2664,6 +2715,10 @@ SmpLoadDataFromRegistry(OUT PUNICODE_STRING InitialCommand)
 
     /* Tell Cm it's now safe to fully enable write access to the registry */
     NtInitializeRegistry(CM_BOOT_FLAG_SMSS);
+
+    Status = SmpCreateActiveComputerName();
+    if (!NT_SUCCESS(Status))
+        DPRINT1("SMSS: Could not initialize the active computer name (0x%08lx)\n", Status);
 
     /* Create all the system-based environment variables for later inheriting */
     Status = SmpCreateDynamicEnvironmentVariables();

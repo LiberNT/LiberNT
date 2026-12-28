@@ -52,8 +52,12 @@ BEGIN
     LTEXT "&Sprache und Region:", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Tastatur oder Eingabe:", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Die Tastatur gilt im Setup, sobald Sie sie auswählen. So können Sie damit Ihren Kontonamen und Ihr Kennwort eingeben.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Zweite Tastatur:", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "Die Tastatur und Eingabemethode gelten im Setup, sobald Sie sie auswählen. So können Sie damit Ihren Kontonamen und Ihr Kennwort eingeben.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -306,6 +310,7 @@ BEGIN
     IDS_TERMS_INTRO "Lesen und akzeptieren Sie die Lizenzbedingungen des Herausgebers, um Folgendes zu installieren: %s"
     IDS_TERMS_CONFIRM "Ich akzeptiere diese Bedingungen"
     IDS_OOBE_APP_SUBSTITUTED "%s wurde nicht installiert. Stattdessen wurde %s installiert."
+    IDS_OOBE_SECOND_NONE "Keine"
 END
 
 /* Progress Strings */

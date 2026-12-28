@@ -173,8 +173,14 @@ TestInterruptGatingAndCoalescing(VOID)
         DxgkMonitoredInterruptCoreSupported(2100, 2200, 1),
         "WDDM 2.1 configuration exposed interrupt 11");
     ok_bool_false(
+        DxgkMonitoredInterruptCoreSupported(2200, 1300, 1),
+        "WDDM 1.3 miniport has no monitored fences");
+    ok_bool_true(
+        DxgkMonitoredInterruptCoreSupported(2200, 2000, 1),
+        "WDDM 2.0 miniport did not evaluate its monitored fences");
+    ok_bool_true(
         DxgkMonitoredInterruptCoreSupported(2200, 2100, 1),
-        "WDDM 2.1 runtime exposed interrupt 11");
+        "WDDM 2.1 miniport did not evaluate its monitored fences");
     ok_bool_false(
         DxgkMonitoredInterruptCoreSupported(2200, 2200, 0),
         "zero-node adapter exposed interrupt 11");

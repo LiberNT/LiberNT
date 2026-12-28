@@ -410,7 +410,14 @@ HINTERNET WINAPI WinHttpOpen( LPCWSTR agent, DWORD access, LPCWSTR proxy, LPCWST
     TRACE( "%s, %lu, %s, %s, %#lx\n", debugstr_w(agent), access, debugstr_w(proxy), debugstr_w(bypass), flags );
     if (flags & ~WINHTTP_FLAG_ASYNC) FIXME( "flags %#lx not supported\n", flags );
 
+#ifdef __LIBERNT__
+    static LONG last_id;
+#endif
+
     if (!(session = calloc( 1, sizeof(*session) ))) return NULL;
+#ifdef __LIBERNT__
+    session->id = InterlockedIncrement( &last_id );
+#endif
 #ifdef __LIBERNT__
     winsock_init();
 #endif

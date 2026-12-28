@@ -1,0 +1,51 @@
+/*
+ * PROJECT:     LiberNT Comp Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "Порівнює вміст двох файлів або двох наборів файлів побайтно.\r\n\
+\r\n\
+COMP [дані1] [дані2] [/D] [/A] [/L] [/N=число] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  дані1      Перший файл, папка або шаблон набору файлів.\r\n\
+  дані2      Другий файл, папка або шаблон для зіставлення з першим.\r\n\
+  /D         Показує відмінності в десятковому форматі.\r\n\
+  /A         Показує відмінності як символи.\r\n\
+  /L         Показує номери рядків замість зміщень у байтах.\r\n\
+  /N=число   Порівнює лише зазначену кількість перших рядків у кожному файлі.\r\n\
+  /C         Ігнорує регістр літер ASCII під час порівняння.\r\n\
+  /OFF[LINE] Не пропускати файли з атрибутом офлайн.\r\n\
+  /M         Не запитувати про порівняння інших файлів.\r\n\
+\r\n\
+Якщо імена не вказано, програма запитає їх.\r\n"
+    IDS_COMPARE_OK "Файли однакові\r\n\r\n"
+    IDS_CANT_OPEN "Не вдалося знайти/відкрити файл: %ls\r\n\r\n"
+    IDS_CANT_READ "Не вдалося прочитати файл: %ls\r\n\r\n"
+    IDS_SYNTAX "Неправильний синтаксис командного рядка\r\n\r\n"
+    IDS_BAD_NUMBER "Неприпустимий числовий аргумент:\r\n%ls\r\n\r\n"
+    IDS_COMPARE_ERROR "Помилка порівняння в %ls %ls\r\nфайл1 = %ls\r\nфайл2 = %ls\r\n"
+    IDS_FIRST_PROMPT "Ім’я першого файлу для порівняння: "
+    IDS_SECOND_PROMPT "Ім’я другого файлу для порівняння: "
+    IDS_OPTION_PROMPT "Параметр: "
+    IDS_COMPARING "Порівняння %ls і %ls...\r\n"
+    IDS_DIFFERENT_SIZES "Файли мають різний розмір.\r\n\r\n"
+    IDS_LINE_FORMAT "Формат параметра /n: /n=XXXX\r\n"
+    IDS_MORE_PROMPT "Порівняти інші файли (Y/N)? "
+    IDS_CANT_EXPAND "%ls      %ls\r\nНе вдалося розгорнути ім’я другого файлу відповідно до першого\r\n\r\n"
+    IDS_TOO_MANY "10 розбіжностей - порівняння завершено\r\n\r\n"
+    IDS_UNEXPECTED_END "Неочікуваний кінець файлу\r\n\r\n"
+    IDS_INVALID_SWITCH "Неприпустимий параметр - %ls\r\n\r\n"
+    IDS_FILE1_SHORT "\r\nФайл1 містить лише %ls рядків\r\n\r\n"
+    IDS_FILE2_SHORT "\r\nФайл2 містить лише %ls рядків\r\n\r\n"
+    IDS_OFFSET "ЗМІЩЕННЯ"
+    IDS_LINE "РЯДОК"
+    IDS_OFFLINE_SKIPPED "Файли з атрибутом офлайн було пропущено.\r\nВикористовуйте /OFFLINE, щоб не пропускати такі файли.\r\n"
+    IDS_ANSWER_YES "Y"
+    IDS_ANSWER_NO "N"
+END

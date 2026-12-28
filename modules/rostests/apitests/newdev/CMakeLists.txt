@@ -3,6 +3,7 @@ add_executable(newdev_apitest
     UninstallDriver.c
     UpdateDriver.c
     UpdateDriverRanking.c
+    TpmIntelIdMatching.c
     testlist.c)
 
 set_module_type(newdev_apitest win32cui)

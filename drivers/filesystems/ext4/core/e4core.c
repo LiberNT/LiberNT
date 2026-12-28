@@ -537,6 +537,66 @@ E4SetLabel(
 
 static
 int
+E4NtAttrMarker(
+    struct ext4_inode_ref *Ref,
+    uint32_t *NtAttrs,
+    bool *Present,
+    bool Write)
+{
+    static const char Name[] = "trusted.libernt.dosattrib";
+    static const char Hex[] = "0123456789abcdef";
+    const char *Short;
+    char Buffer[10];
+    size_t Length;
+    uint8_t Index;
+    bool Found;
+    uint32_t Value = 0;
+    int Result, Digit;
+
+    if (!ext4_sb_feature_com(&Ref->fs->sb, EXT4_FCOM_EXT_ATTR))
+        return Write ? ENOTSUP : EOK;
+
+    Short = ext4_extract_xattr_name(Name, sizeof(Name) - 1, &Index, &Length, &Found);
+    if (!Found)
+        return ENOTSUP;
+    if (!Write)
+    {
+        size_t DataLength = 0;
+
+        Result = ext4_xattr_get(Ref, Index, Short, Length, Buffer, sizeof(Buffer), &DataLength);
+        if (Result == ENODATA)
+        {
+            *Present = false;
+            return EOK;
+        }
+        if (Result != EOK)
+            return Result;
+        if (DataLength < 3 || DataLength > sizeof(Buffer) || Buffer[0] != '0' || (Buffer[1] != 'x' && Buffer[1] != 'X'))
+            return EOK;
+        for (Digit = 2; Digit < (int)DataLength; Digit++)
+        {
+            char C = Buffer[Digit];
+            uint32_t Nibble;
+
+            if (C >= '0' && C <= '9') Nibble = C - '0';
+            else if (C >= 'a' && C <= 'f') Nibble = C - 'a' + 10;
+            else if (C >= 'A' && C <= 'F') Nibble = C - 'A' + 10;
+            else return EOK;
+            Value = (Value << 4) | Nibble;
+        }
+        *NtAttrs = Value;
+        *Present = true;
+        return EOK;
+    }
+    Buffer[0] = '0';
+    Buffer[1] = 'x';
+    for (Digit = 0; Digit < 8; Digit++)
+        Buffer[2 + Digit] = Hex[(*NtAttrs >> (28 - Digit * 4)) & 15];
+    return ext4_xattr_set(Ref, Index, Short, Length, Buffer, sizeof(Buffer));
+}
+
+static
+int
 E4ArchiveMarker(
     struct ext4_inode_ref *Ref,
     bool *Cleared,
@@ -595,6 +655,12 @@ E4GetAttr(
             return Result;
         }
     }
+    Result = E4NtAttrMarker(&Ref, &Attr->NtAttrs, &Attr->HasNtAttrs, false);
+    if (Result != EOK)
+    {
+        ext4_fs_put_inode_ref(&Ref);
+        return Result;
+    }
     Attr->Uid = ext4_inode_get_uid(Raw);
     Attr->Gid = ext4_inode_get_gid(Raw);
     Attr->Links = ext4_inode_get_links_cnt(Raw);
@@ -643,6 +709,18 @@ E4SetAttr(
         bool Cleared = Attr->ArchiveCleared;
 
         Result = E4ArchiveMarker(&Ref, &Cleared, true);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return E4End(Volume, Result);
+        }
+    }
+    if (Mask & E4_SET_NTATTR)
+    {
+        uint32_t NtAttrs = Attr->NtAttrs;
+        bool Present = true;
+
+        Result = E4NtAttrMarker(&Ref, &NtAttrs, &Present, true);
         if (Result != EOK)
         {
             ext4_fs_put_inode_ref(&Ref);

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 Ahmed ARIF
 
-# Kernel-owned catalog of the system DLLs produced by this build. No runtime
+# Kernel-owned catalog of the system DLLs and drivers produced by this build. No runtime
 # pathname is a trust decision, and changes to a DLL regenerate the catalog.
 find_program(CI_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 get_property(_ci_targets GLOBAL PROPERTY CI_SYSTEM_TARGETS)
+get_property(_ci_drivers GLOBAL PROPERTY CI_SYSTEM_DRIVERS)
+list(APPEND _ci_targets ${_ci_drivers})
 list(REMOVE_DUPLICATES _ci_targets)
 list(SORT _ci_targets)
 set(_ci_files "")
