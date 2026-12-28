@@ -511,6 +511,7 @@ TestStoredLayout(
 {
     DEVMODEW Off;
     LONG Result;
+    ULONG Attached;
 
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
     Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
@@ -518,15 +519,17 @@ TestStoredLayout(
     ok(CountAttached() == 1, "%lu displays are back on a desktop of one\n", CountAttached());
 
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND), ERROR_SUCCESS);
+    Attached = CountAttached();
+    ok(Attached >= 2, "%lu displays extend the desktop\n", Attached);
     ZeroMemory(&Off, sizeof(Off));
     Off.dmSize = sizeof(Off);
     Off.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
     Result = ChangeDisplaySettingsExW(External->DeviceName, &Off, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "turning the second display off returned %ld\n", Result);
-    ok(CountAttached() == 1, "%lu displays are left\n", CountAttached());
+    ok(CountAttached() == Attached - 1, "%lu of %lu displays are left\n", CountAttached(), Attached);
     Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "putting the stored displays back returned %ld\n", Result);
-    ok(CountAttached() >= 2, "%lu displays are back on the desktop\n", CountAttached());
+    ok(CountAttached() == Attached, "%lu of %lu displays are back on the desktop\n", CountAttached(), Attached);
 }
 
 static VOID
