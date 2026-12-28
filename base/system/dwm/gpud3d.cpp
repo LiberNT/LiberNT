@@ -3628,7 +3628,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Surfaces); ++Index)
     {
         Surface *Slot = &State.Surfaces[Index];
-        if (Slot->Image.Resource != NULL &&
+        if ((Slot->Image.Resource != NULL || Slot->SharedSource != NULL) &&
             !DwmGpuSceneHasSurface(Windows, Count, Slot->SurfaceId, Slot->Client))
         {
             Slot->Reset();
