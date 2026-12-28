@@ -39,6 +39,8 @@ static PVOID gpAdapterNotification;
 
 static const GUID DisplayAdapterInterface =
     { 0x1ca05180, 0xa699, 0x450a, { 0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89 } };
+static const GUID GraphicsDeviceRemoveCancelled =
+    { 0xcb3a4007, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
 static const GUID GraphicsDeviceQueryRemove =
     { 0xcb3a4006, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
 static const GUID GraphicsDeviceRemoveComplete =
@@ -432,6 +434,13 @@ EngpGraphicsDeviceNotification(
     WCHAR szWinDeviceName[CCHDEVICENAME / 2] = L"";
     BOOLEAN bQueryRemove;
     BOOLEAN bRemove = FALSE;
+
+    if (IsEqualGUID(&pNotification->Event, &GraphicsDeviceRemoveCancelled))
+    {
+        /* Other outputs of the adapter can have left the desktop for the removal */
+        UserQueueDisplayConfigurationUpdate();
+        return STATUS_SUCCESS;
+    }
 
     bQueryRemove = IsEqualGUID(&pNotification->Event, &GraphicsDeviceQueryRemove);
     if (!pNotify || (!bQueryRemove && !IsEqualGUID(&pNotification->Event, &GraphicsDeviceRemoveComplete)))

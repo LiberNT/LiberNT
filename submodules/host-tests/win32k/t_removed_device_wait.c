@@ -399,6 +399,12 @@ int main(void)
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_UNSUCCESSFUL);
     HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !UpdateQueued && !Leaving->bRemoved);
 
+    /* Another driver, or another output of the same adapter, refused: a display that left for the removal can come back */
+    Start(2, FALSE);
+    HOST_CHECK(Tell(&GraphicsDeviceRemoveCancelled) == STATUS_SUCCESS);
+    HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !Leaving->bRemoved && gpGraphicsDeviceFirst == Leaving);
+    HOST_CHECK_MSG(UpdateQueued, "nothing looks for the displays that left for the cancelled removal");
+
     /* Nowhere to go: the device stays listed and the removal goes on */
     Start(1, FALSE);
     CanMove = FALSE;

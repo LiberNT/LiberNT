@@ -159,6 +159,8 @@ DxgkDisplayBeginRemove(
     }
     if (Removable)
         (VOID)DxgkpSourceDisplaysSetRemovePending(Adapter, TRUE);
+    else
+        DxgkNotifyDesktopDisplaysAdded(); /* win32k can have let go of other outputs, which stay */
     return Removable;
 }
 

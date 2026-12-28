@@ -217,9 +217,10 @@ main(void)
     BridgeDevice.ReferenceCount = 1;
     HOST_CHECK(!DxgkDisplayBeginRemove(&Adapter));
     CheckOpens("refused", 15);
+    HOST_CHECK_MSG(Updates == 1, "win32k let go of the other outputs, and is told %u times that they stay", Updates);
     DxgkDisplaySetRemovePending(&Adapter, FALSE);
     CheckOpens("refused and cancelled", 15);
-    HOST_CHECK(Updates == 0);
+    HOST_CHECK(Updates == 1);
 
     /* A surprise removal, then the adapter gives its outputs up and another start claims them */
     Start();
