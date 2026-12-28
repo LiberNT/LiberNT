@@ -275,7 +275,6 @@ Dxgmms2SchedCoreAdmit(
     Packet->ClaimToken = 0;
     Packet->FenceBound = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE) == 0;
     Packet->Ready = Packet->FenceBound && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
-    Packet->PriorityReady = FALSE;
     Packet->PriorityTarget = FALSE;
     Packet->ReplayFenceId = 0;
     Packet->ReplayCancelStatus = STATUS_SUCCESS;
@@ -378,7 +377,6 @@ Dxgmms2SchedCoreMarkReady(
                 return STATUS_DEVICE_BUSY;
         }
         Packet->Ready = TRUE;
-        Packet->PriorityReady = (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
         return STATUS_SUCCESS;
     }
     return STATUS_NOT_FOUND;
@@ -839,12 +837,15 @@ Dxgmms2SchedCoreGetOldestDispatched(
     {
         const DXGMMS2_SCHED_ENGINE *Engine = &Core->Engines[Index];
 
-        if (IsListEmpty(&Engine->RunQueue))
-            continue;
-        {
-            PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+        const LIST_ENTRY *Entry;
 
-            if (!Packet->Dispatched || (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT) != 0)
+        for (Entry = Engine->RunQueue.Flink; Entry != &Engine->RunQueue; Entry = Entry->Flink)
+        {
+            const DXGMMS2_SCHED_PACKET *Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+            if (!Packet->Dispatched)
+                break;
+            if (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT)
                 continue;
             if (OldestDispatchSequence == 0 || Packet->DispatchSequence < OldestDispatchSequence)
             {
@@ -853,6 +854,7 @@ Dxgmms2SchedCoreGetOldestDispatched(
                 *FenceId = Packet->SubmissionFenceId;
                 *PacketCookie = Packet->PacketCookie;
             }
+            break;
         }
     }
     return *FenceId != 0;

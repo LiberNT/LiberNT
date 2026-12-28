@@ -568,7 +568,7 @@ static VOID CheckPriority(VOID)
     {
         Interrupt(0, Request);
         Dispatch(4);
-        HOST_CHECK(Submitted[4] == 2);
+        HOST_CHECK(Request == 2 && Submitted[4] == 3);
         Dispatch(1);
         Interrupt(Submitted[4], 0);
         Dispatch(2);
@@ -577,7 +577,7 @@ static VOID CheckPriority(VOID)
         else
             Interrupt(Submitted[1], 0);
         Dispatch(3);
-        HOST_CHECK(Published[2] == 4 && Submitted[2] == 4);
+        HOST_CHECK(Published[2] == 5 && Submitted[2] == 5);
         HOST_CHECK(DxgkVidMmWaitForTrackedSubmissionsEx(&Surfaces[2], TRUE, TRUE) == STATUS_GRAPHICS_ALLOCATION_BUSY);
         Interrupt(Last, 0);
     }

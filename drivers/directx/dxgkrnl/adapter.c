@@ -2073,10 +2073,14 @@ DxgkpTdrWorker(
     {
         if (WorkNode >= Adapter->NodeCount || WorkNode >= DXGK_MAX_TRACKED_NODES)
             DxgkpBugCheckTdrFailure(Adapter, STATUS_INVALID_PARAMETER);
-        if (!PriorityRequest && !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence))
+        if (!PriorityRequest && Adapter->VidSchContext)
+            WorkFence = VidSchTimeoutHead(Adapter, WorkNode, WorkFence);
+        if (!PriorityRequest && (!WorkFence || !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence)))
             goto Exit;
-        CompletedBeforePreempt = Adapter->NodeLastCompletedFenceId[WorkNode];
-        if (!PriorityRequest && (LONG)(CompletedBeforePreempt - WorkFence) >= 0)
+        CompletedBeforePreempt = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[WorkNode]);
+        if (!PriorityRequest && ((LONG)(CompletedBeforePreempt - WorkFence) >= 0 ||
+            CompletedBeforePreempt != Adapter->TdrWorkCompletedFence ||
+            ReadAcquire64(&Adapter->NodeStatistics[WorkNode].PreemptionsCompleted) != Adapter->TdrWorkCompletedPreemptions))
         {
             Adapter->TdrStuckTicks = 0;
             goto Exit;
@@ -2093,7 +2097,7 @@ DxgkpTdrWorker(
             Recovered = VidSchWaitForPreemption(Adapter, WorkNode, WorkEngine, PreemptionFenceId, DelayMs) == STATUS_SUCCESS;
             DxgkpArmTdrDdiDeadline(Adapter);
         }
-        CompletedAfterPreempt = Adapter->NodeLastCompletedFenceId[WorkNode];
+        CompletedAfterPreempt = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[WorkNode]);
         if (!PriorityRequest && (LONG)(CompletedAfterPreempt - WorkFence) >= 0)
             Recovered = TRUE;
         if (Recovered)
@@ -2105,11 +2109,12 @@ DxgkpTdrWorker(
         CurrentRequest = 0;
         if (Adapter->VidSchContext)
             Status = VidSchQueryPriorityRequest(Adapter, WorkNode, KeQueryInterruptTime(), &CurrentRequest, &CurrentFence);
-        if (PreemptionFenceId && CurrentRequest == PreemptionFenceId)
+        if (PreemptionFenceId)
             PriorityRequest = PreemptionFenceId;
         if (Recovered || PreemptStatus == STATUS_PENDING || ReadAcquire(&Adapter->VidSchStopping) ||
             CurrentRequest != PriorityRequest ||
-            (PriorityRequest ? (Status != STATUS_IO_TIMEOUT || CurrentFence != WorkFence)
+            (PriorityRequest ? (Status != STATUS_IO_TIMEOUT || CurrentFence != WorkFence ||
+                                !VidSchExpirePreemption(Adapter, WorkNode, PriorityRequest, WorkFence))
                              : !DxgkIsSubmittedFenceIdentity(Adapter, WorkNode, WorkFence)))
             goto Exit;
         DxgkpCheckTdrPolicy(Adapter);
@@ -2487,6 +2492,7 @@ DxgkpTdrDpcRoutine(
     ULONG HeadNode = 0;
     ULONG HeadEngine = 0;
     ULONG CompletedFence = 0;
+    LONG64 CompletedPreemptions = 0;
     ULONG SchedulerFence = 0;
     ULONG SchedulerNode = 0;
     ULONG SchedulerEngine = 0;
@@ -2533,7 +2539,8 @@ DxgkpTdrDpcRoutine(
     {
         if (HeadNode >= Adapter->NodeCount || HeadNode >= DXGK_MAX_TRACKED_NODES)
             return;
-        CompletedFence = Adapter->NodeLastCompletedFenceId[HeadNode];
+        CompletedFence = ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[HeadNode]);
+        CompletedPreemptions = ReadAcquire64(&Adapter->NodeStatistics[HeadNode].PreemptionsCompleted);
     }
     for (Node = 0; Node < Adapter->NodeCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
     {
@@ -2565,6 +2572,7 @@ DxgkpTdrDpcRoutine(
             Adapter->TdrLastObservedNode = HeadNode;
             Adapter->TdrLastObservedEngine = HeadEngine;
             Adapter->TdrLastObservedCompletedFence = CompletedFence;
+            Adapter->TdrLastObservedPreemptions = CompletedPreemptions;
             Adapter->TdrLastProgressTime100ns = Now100ns;
             if (Outstanding || Waiting || DxgkKmtIoctlsInFlight())
                 Adapter->TdrIdleTicks = 0;
@@ -2574,12 +2582,15 @@ DxgkpTdrDpcRoutine(
         }
         Adapter->TdrIdleTicks = 0;
 
-        if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode || HeadEngine != Adapter->TdrLastObservedEngine || CompletedFence != Adapter->TdrLastObservedCompletedFence)
+        if (HeadFence != Adapter->TdrLastObservedFence || HeadNode != Adapter->TdrLastObservedNode ||
+            HeadEngine != Adapter->TdrLastObservedEngine || CompletedFence != Adapter->TdrLastObservedCompletedFence ||
+            CompletedPreemptions != Adapter->TdrLastObservedPreemptions)
         {
             Adapter->TdrLastObservedFence = HeadFence;
             Adapter->TdrLastObservedNode = HeadNode;
             Adapter->TdrLastObservedEngine = HeadEngine;
             Adapter->TdrLastObservedCompletedFence = CompletedFence;
+            Adapter->TdrLastObservedPreemptions = CompletedPreemptions;
             Adapter->TdrStuckTicks = 0;
             Adapter->TdrLastProgressTime100ns = Now100ns;
             return;
@@ -2589,7 +2600,6 @@ DxgkpTdrDpcRoutine(
         if (Now100ns < Adapter->TdrLastProgressTime100ns || Now100ns - Adapter->TdrLastProgressTime100ns < Delay100ns)
             return;
     }
-    Adapter->TdrLastProgressTime100ns = Now100ns;
     if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_IGNORE_TIMEOUT)
         return;
 
@@ -2612,6 +2622,8 @@ DxgkpTdrDpcRoutine(
             }
             Adapter->TdrWorkPreemption = PriorityRequest;
             Adapter->TdrWorkFence = HeadFence;
+            Adapter->TdrWorkCompletedFence = CompletedFence;
+            Adapter->TdrWorkCompletedPreemptions = CompletedPreemptions;
             Adapter->TdrWorkNode = HeadNode;
             Adapter->TdrWorkEngine = HeadEngine;
             KeMemoryBarrier();
@@ -2645,6 +2657,7 @@ DxgkpStartTdrWatchdog(
     Adapter->TdrLastObservedNode = 0;
     Adapter->TdrLastObservedEngine = 0;
     Adapter->TdrLastObservedCompletedFence = 0;
+    Adapter->TdrLastObservedPreemptions = 0;
     Adapter->TdrStuckTicks = 0;
     Adapter->TdrIdleTicks = 0;
     Adapter->TdrLastProgressTime100ns = KeQueryInterruptTime();

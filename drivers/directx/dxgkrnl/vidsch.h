@@ -327,6 +327,7 @@ typedef struct _VIDSCH_ENGINE
     ULONG                       CompletedPreemptionEngineOrdinal;
     KEVENT                      PreemptionCompletedEvent;
     volatile LONG               RetryAfterCompletion;
+    BOOLEAN                     PreserveFences;
     ULONG                       PriorityRequest;
     ULONGLONG                   PriorityStart;
 
@@ -700,6 +701,8 @@ VidSchFlipPresent(
  * Scheduler lifecycle and recovery interfaces
  * ====================================================================== */
 
+ULONG VidSchTimeoutHead(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Fence);
+BOOLEAN VidSchExpirePreemption(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Request, _In_ ULONG Fence);
 NTSTATUS VidSchQueryPriorityRequest(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONGLONG Now, _Out_ PULONG Request, _Out_ PULONG Fence);
 
 NTSTATUS VidSchPreemptTimedOutEngine(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG EngineOrdinal, _In_ ULONG WorkFence, _Out_ PULONG PreemptionFenceId);
