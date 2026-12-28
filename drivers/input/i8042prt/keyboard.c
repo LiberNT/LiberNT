@@ -195,6 +195,49 @@ i8042KbdStartIo(
 	}
 }
 
+/* The keyboard loses its lights and its repeat rate with its power */
+VOID
+i8042KbdRestoreSettings(
+	IN PI8042_KEYBOARD_EXTENSION DeviceExtension)
+{
+	KEYBOARD_INDICATOR_PARAMETERS Indicators = DeviceExtension->KeyboardIndicators;
+	KEYBOARD_TYPEMATIC_PARAMETERS Typematic = DeviceExtension->KeyboardTypematic;
+	const struct { ULONG IoControlCode; PVOID Buffer; ULONG Length; } Requests[] =
+	{
+		{ IOCTL_KEYBOARD_SET_INDICATORS, &Indicators, sizeof(Indicators) },
+		{ IOCTL_KEYBOARD_SET_TYPEMATIC, &Typematic, sizeof(Typematic) },
+	};
+	PDEVICE_OBJECT Fdo = DeviceExtension->Common.Fdo;
+	IO_STATUS_BLOCK IoStatus;
+	NTSTATUS Status;
+	KEVENT Event;
+	PIRP Irp;
+	ULONG i;
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+	for (i = 0; i < sizeof(Requests) / sizeof(Requests[0]); i++)
+	{
+		KeInitializeEvent(&Event, NotificationEvent, FALSE);
+		Irp = IoBuildDeviceIoControlRequest(Requests[i].IoControlCode, Fdo,
+			Requests[i].Buffer, Requests[i].Length, NULL, 0, TRUE, &Event, &IoStatus);
+		if (!Irp)
+		{
+			WARN_(I8042PRT, "IoBuildDeviceIoControlRequest() failed\n");
+			return;
+		}
+
+		Status = IoCallDriver(Fdo, Irp);
+		if (Status == STATUS_PENDING)
+		{
+			KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+			Status = IoStatus.Status;
+		}
+		if (!NT_SUCCESS(Status))
+			WARN_(I8042PRT, "Keyboard request 0x%lx failed with status 0x%08lx\n", Requests[i].IoControlCode, Status);
+	}
+}
+
 static VOID
 i8042PacketDpc(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
@@ -989,6 +1032,12 @@ i8042KbdInterruptService(
 			KeInsertQueueDpc(&DeviceExtension->DpcKeyboard, NULL, NULL);
 		}
 		TRACE_(I8042PRT, "Irq eaten by packet\n");
+		return TRUE;
+	}
+
+	if (PortDeviceExtension->ControllerSleeping)
+	{
+		TRACE_(I8042PRT, "Irq before the controller is set up, byte dropped\n");
 		return TRUE;
 	}
 

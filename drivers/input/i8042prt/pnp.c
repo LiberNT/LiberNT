@@ -520,6 +520,64 @@ StartProcedure(
     return Status;
 }
 
+/* The controller and its devices lose their setup while the system sleeps */
+VOID
+i8042RestoreController(
+    IN PPORT_DEVICE_EXTENSION DeviceExtension)
+{
+    I8042_INTERRUPT_LOCK Lock;
+    PI8042_MOUSE_EXTENSION MouseExtension;
+    UCHAR FlagsToDisable = 0;
+    UCHAR FlagsToEnable = CCB_TRANSLATE | CCB_SYSTEM_FLAG;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (!i8042AcquireInterrupt(DeviceExtension, &Lock))
+        return;
+
+    if (DeviceExtension->Flags & KEYBOARD_INITIALIZED)
+    {
+        ASSERT(DeviceExtension->KeyboardExtension != NULL);
+        FlagsToDisable |= CCB_KBD_DISAB;
+        FlagsToEnable |= CCB_KBD_INT_ENAB;
+        DeviceExtension->KeyboardExtension->KeyboardScanState = Normal;
+    }
+    if (DeviceExtension->Flags & MOUSE_INITIALIZED)
+    {
+        FlagsToDisable |= CCB_MOUSE_DISAB;
+        FlagsToEnable |= CCB_MOUSE_INT_ENAB;
+    }
+
+    /* A byte of a device must not be taken for the mode */
+    i8042Write(DeviceExtension, DeviceExtension->ControlPort, KBD_CLK_DISABLE);
+    i8042Write(DeviceExtension, DeviceExtension->ControlPort, MOUSE_DISAB);
+    i8042Flush(DeviceExtension);
+
+    if (!i8042ChangeMode(DeviceExtension, FlagsToDisable, FlagsToEnable))
+    {
+        WARN_(I8042PRT, "The controller did not come back after the sleep\n");
+    }
+    else if (DeviceExtension->Flags & MOUSE_INITIALIZED)
+    {
+        MouseExtension = DeviceExtension->MouseExtension;
+        ASSERT(MouseExtension != NULL);
+
+        if (i8042HwFlags & FL_INITHACK)
+        {
+            MouseExtension->MouseState = MouseIdle;
+            i8042MouInitialize(MouseExtension);
+        }
+        else
+        {
+            MouseExtension->MouseState = MouseResetting;
+            MouseExtension->MouseResetState = ExpectingReset;
+            i8042IsrWritePort(DeviceExtension, MOU_CMD_RESET, CTRL_WRITE_MOUSE);
+        }
+    }
+
+    i8042ReleaseInterrupt(DeviceExtension, &Lock);
+}
+
 static NTSTATUS
 i8042PnpStartDevice(
     IN PDEVICE_OBJECT DeviceObject,

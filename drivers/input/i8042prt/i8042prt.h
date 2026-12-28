@@ -93,6 +93,7 @@ typedef struct _PORT_DEVICE_EXTENSION
 	KSPIN_LOCK SpinLock;
 	KIRQL HighestDirql;
 	KMUTEX PnpMutex;
+	volatile LONG ControllerSleeping; /* The system slept since the controller was last set up */
 
 	OUTPUT_PACKET Packet;
 	ULONG PacketResends;
@@ -217,6 +218,12 @@ typedef struct _I8042_HOOK_WORKITEM
 	PIRP Irp;
 } I8042_HOOK_WORKITEM, *PI8042_HOOK_WORKITEM;
 
+typedef struct _I8042_RESUME_WORKITEM
+{
+	PIO_WORKITEM WorkItem;
+	PIRP Irp;
+} I8042_RESUME_WORKITEM, *PI8042_RESUME_WORKITEM;
+
 /*-----------------------------------------------------
  * Some defines
  * --------------------------------------------------*/
@@ -335,6 +342,10 @@ DRIVER_DISPATCH i8042KbdDeviceControl;
 
 DRIVER_DISPATCH i8042KbdInternalDeviceControl;
 
+VOID
+i8042KbdRestoreSettings(
+	IN PI8042_KEYBOARD_EXTENSION DeviceExtension);
+
 KSERVICE_ROUTINE i8042KbdInterruptService;
 
 /* i8042prt.c */
@@ -421,6 +432,10 @@ i8042ChangeMode(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension,
 	IN UCHAR FlagsToDisable,
 	IN UCHAR FlagsToEnable);
+
+VOID
+i8042RestoreController(
+	IN PPORT_DEVICE_EXTENSION DeviceExtension);
 
 _Dispatch_type_(IRP_MJ_PNP)
 DRIVER_DISPATCH i8042Pnp;
