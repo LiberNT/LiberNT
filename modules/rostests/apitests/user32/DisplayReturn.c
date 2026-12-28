@@ -443,7 +443,8 @@ TestOnlyDisplay(PCWSTR DeviceName, const DEVMODEW *Mode)
        "%ls has flags 0x%lx on the extended desktop\n", Device.DeviceName, Device.StateFlags);
 }
 
-static void
+/* Returns whether something, such as the taskbar, has its place beside the work area */
+static BOOL
 GetMainWorkArea(RECT *Work)
 {
     MONITORINFO Info = { sizeof(Info) };
@@ -451,6 +452,7 @@ GetMainWorkArea(RECT *Work)
 
     ok(GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), &Info), "GetMonitorInfoW failed\n");
     *Work = Info.rcWork;
+    return !EqualRect(&Info.rcWork, &Info.rcMonitor);
 }
 
 static LRESULT CALLBACK
@@ -462,7 +464,8 @@ SettingChangeProc(HWND Wnd, UINT Message, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(Wnd, Message, wParam, lParam);
 }
 
-/* The taskbar takes its place on the main display again on its own time; the tests after this one need the work area */
+/* The taskbar takes its place on the main display again on its own time; the tests after this one need the work area.
+ * It can still have been on its way when this test started, so the work area from before need not return */
 static void
 WaitForWorkArea(HWND Wnd, const RECT *Before)
 {
@@ -470,9 +473,9 @@ WaitForWorkArea(HWND Wnd, const RECT *Before)
     MSG Msg;
 
     SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)SettingChangeProc);
-    for (GetMainWorkArea(&Work); !EqualRect(&Work, Before) && GetMessageW(&Msg, NULL, 0, 0) > 0; GetMainWorkArea(&Work))
+    while (!GetMainWorkArea(&Work) && !EqualRect(&Work, Before) && GetMessageW(&Msg, NULL, 0, 0) > 0)
         DispatchMessageW(&Msg);
-    ok(EqualRect(&Work, Before), "the work area is %s, it was %s\n", wine_dbgstr_rect(&Work), wine_dbgstr_rect(Before));
+    ok(GetMainWorkArea(&Work) || EqualRect(&Work, Before), "the work area is %s, it was %s\n", wine_dbgstr_rect(&Work), wine_dbgstr_rect(Before));
 }
 
 START_TEST(DisplayReturn)
