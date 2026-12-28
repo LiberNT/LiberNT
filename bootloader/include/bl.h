@@ -84,6 +84,12 @@ PeLoadImage(
     _In_ TYPE_OF_MEMORY MemoryType);
 
 BOOLEAN
+PeGetSystemPath(
+    _In_ PCSTR Path,
+    _Out_writes_bytes_(Size) PSTR SystemPath,
+    _In_ SIZE_T Size);
+
+BOOLEAN
 PeLdrAllocateDataTableEntry(
     _Inout_ PLIST_ENTRY ModuleListHead,
     _In_ PCSTR BaseDllName,

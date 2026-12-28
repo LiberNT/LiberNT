@@ -1079,4 +1079,10 @@ BEGIN
     IDS_DESKMENU_SORTBY "排序方式(&O)"
     IDS_DESKMENU_DISPLAY "显示设置(&D)"
     IDS_DESKMENU_PERSONALIZE "个性化(&R)"
+    IDS_DISCIMAGEFILE "光盘映像文件"
+    IDS_MOUNT_ERROR_TEXT "抱歉，装载文件时出现问题。"
+    IDS_MOUNT_ERROR_TITLE "无法装载文件"
+    IDS_MOUNT_NO_VOLUME_TEXT "已装载磁盘映像，但其中没有分配驱动器号的卷。请使用“磁盘管理”初始化磁盘或为其卷分配驱动器号。"
+    IDS_MOUNT_VERB "装载"
+    IDS_VHDFILE "磁盘映像文件"
 END

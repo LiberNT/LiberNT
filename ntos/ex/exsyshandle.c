@@ -31,54 +31,22 @@ typedef struct _EXP_HANDLE_WALK
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
-static
-UCHAR
-ExpHandleAttributes(
-    _In_ PHANDLE_TABLE_ENTRY HandleTableEntry)
-{
-    UCHAR Attributes = 0;
-
-    if (HandleTableEntry->ObAttributes & OBJ_INHERIT)
-    {
-        Attributes |= OBJ_INHERIT;
-    }
-
-    if (HandleTableEntry->ObAttributes & OBJ_AUDIT_OBJECT_CLOSE)
-    {
-        Attributes |= OBJ_AUDIT_OBJECT_CLOSE;
-    }
-
-    if (HandleTableEntry->GrantedAccess & ObpAccessProtectCloseBit)
-    {
-        Attributes |= OBJ_PROTECT_CLOSE;
-    }
-
-    return Attributes;
-}
-
 /*
  * Writes one handle into the caller's buffer. The entry arrives locked, so the
  * object it names cannot be swapped out from under the read.
  */
 static
-BOOLEAN
-NTAPI
+VOID
 ExpWriteHandleEntry(
+    _Inout_ PEXP_HANDLE_WALK Walk,
     _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_opt_ PVOID Context)
+    _In_ HANDLE Handle)
 {
-    PEXP_HANDLE_WALK Walk = Context;
-    POBJECT_HEADER Header;
+    POBJECT_HEADER Header = ObpGetHandleObject(HandleTableEntry);
     POBJECT_TYPE ObjectType;
     ULONG Needed;
 
-    Header = (POBJECT_HEADER)((ULONG_PTR)HandleTableEntry->Object &
-                              ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
-    if (Header == NULL)
-    {
-        return FALSE;
-    }
+    ASSERT(Header != NULL);
 
     /* The header keeps its type index encoded; callers get the index ObjectTypesInformation reports */
     ObjectType = ObpGetObjectTypeFromHeader(Header);
@@ -94,7 +62,7 @@ ExpWriteHandleEntry(
     {
         Walk->Used += Needed;
         Walk->Overflow = TRUE;
-        return FALSE;
+        return;
     }
 
     if (Walk->Extended)
@@ -106,11 +74,10 @@ ExpWriteHandleEntry(
         Info->Object = &Header->Body;
         Info->UniqueProcessId = Walk->UniqueProcessId;
         Info->HandleValue = (ULONG_PTR)Handle;
-        Info->GrantedAccess = HandleTableEntry->GrantedAccess &
-                              ~ObpAccessProtectCloseBit;
+        Info->GrantedAccess = HandleTableEntry->GrantedAccessBits;
         Info->CreatorBackTraceIndex = 0;
         Info->ObjectTypeIndex = ObjectType->Index;
-        Info->HandleAttributes = ExpHandleAttributes(HandleTableEntry);
+        Info->HandleAttributes = (UCHAR)ExGetEntryAttributes(HandleTableEntry);
         Info->Reserved = 0;
     }
     else
@@ -122,15 +89,26 @@ ExpWriteHandleEntry(
         Info->UniqueProcessId = (USHORT)Walk->UniqueProcessId;
         Info->CreatorBackTraceIndex = 0;
         Info->ObjectTypeIndex = ObjectType->Index;
-        Info->HandleAttributes = ExpHandleAttributes(HandleTableEntry);
+        Info->HandleAttributes = (UCHAR)ExGetEntryAttributes(HandleTableEntry);
         Info->HandleValue = (USHORT)(ULONG_PTR)Handle;
         Info->Object = &Header->Body;
-        Info->GrantedAccess = HandleTableEntry->GrantedAccess &
-                              ~ObpAccessProtectCloseBit;
+        Info->GrantedAccess = HandleTableEntry->GrantedAccessBits;
     }
 
     Walk->Used += Needed;
+}
 
+static
+BOOLEAN
+NTAPI
+ExpReportHandle(
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ HANDLE Handle,
+    _In_opt_ PVOID Context)
+{
+    ExpWriteHandleEntry(Context, HandleTableEntry, Handle);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
     return FALSE;
 }
 
@@ -147,7 +125,7 @@ ExpWalkTableHandles(
     PEXP_HANDLE_WALK Walk = Context;
 
     Walk->UniqueProcessId = HandleTable->UniqueProcessId;
-    ExEnumHandleTable(HandleTable, ExpWriteHandleEntry, Walk, NULL);
+    ExEnumHandleTable(HandleTable, ExpReportHandle, Walk, NULL);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

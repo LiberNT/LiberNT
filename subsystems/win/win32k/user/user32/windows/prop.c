@@ -507,6 +507,8 @@ RemovePropW(HWND hWnd,
       Atom = LOWORD((DWORD_PTR)lpString);
     }
 
+  if (!HIWORD(lpString) && IsPrivatePropAtom(Atom))
+     return NULL;
   Data = NtUserRemoveProp(hWnd, Atom);
   if (Data && HIWORD(lpString))
     GlobalDeleteAtom(Atom);

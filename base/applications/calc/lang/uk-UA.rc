@@ -1,0 +1,24 @@
+/*
+ * PROJECT:     LiberNT Calculator
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Калькулятор"
+    IDS_DIVIDE_BY_ZERO "Ділення на нуль неможливе"
+    IDS_INVALID_INPUT "Неприпустимі вхідні дані"
+    IDS_OVERFLOW "Переповнення"
+    IDS_UNDEFINED "Результат невизначений"
+    IDS_STANDARD "Звичайний"
+    IDS_SCIENTIFIC "Інженерний"
+    IDS_PROGRAMMER "Програміст"
+    IDS_ABOUT "Про програму"
+    IDS_COPY "Копіювати"
+    IDS_PASTE "Вставити"
+    IDS_NO_HISTORY "Журнал поки порожній"
+END

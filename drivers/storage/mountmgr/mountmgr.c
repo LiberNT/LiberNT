@@ -866,17 +866,27 @@ MountMgrFreeMountedDeviceInfo(IN PDEVICE_INFORMATION DeviceInformation)
     PUNIQUE_ID_REPLICATE UniqueId;
     PASSOCIATED_DEVICE_ENTRY AssociatedDevice;
 
-    /* Purge symbolic links list */
+    ASSERT_IRQL_EQUAL(PASSIVE_LEVEL);
+    ASSERT(DeviceInformation->SymbolicName.Buffer != NULL);
+    ASSERT(DeviceInformation->DeviceName.Buffer != NULL);
+    ASSERT(DeviceInformation->UniqueId != NULL);
+
+    if (DeviceInformation->TargetDeviceNotificationEntry)
+    {
+        NT_VERIFY(NT_SUCCESS(IoUnregisterPlugPlayNotificationEx(DeviceInformation->TargetDeviceNotificationEntry)));
+        DeviceInformation->TargetDeviceNotificationEntry = NULL;
+    }
+
+    /* Volume links outlive the manager instance */
     while (!IsListEmpty(&(DeviceInformation->SymbolicLinksListHead)))
     {
         NextEntry = RemoveHeadList(&(DeviceInformation->SymbolicLinksListHead));
         SymLink = CONTAINING_RECORD(NextEntry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
 
-        GlobalDeleteSymbolicLink(&(SymLink->Name));
         FreePool(SymLink->Name.Buffer);
+        FreePool(SymLink);
     }
 
-    /* Purge replicated unique IDs list */
     while (!IsListEmpty(&(DeviceInformation->ReplicatedUniqueIdsListHead)))
     {
         NextEntry = RemoveHeadList(&(DeviceInformation->ReplicatedUniqueIdsListHead));
@@ -895,19 +905,35 @@ MountMgrFreeMountedDeviceInfo(IN PDEVICE_INFORMATION DeviceInformation)
         FreePool(AssociatedDevice);
     }
 
-    /* Free the rest of the buffers */
-    FreePool(DeviceInformation->SymbolicName.Buffer);
-    if (DeviceInformation->KeepLinks)
-    {
-        FreePool(DeviceInformation->UniqueId);
-    }
-    FreePool(DeviceInformation->DeviceName.Buffer);
+    ASSERT(IsListEmpty(&DeviceInformation->SymbolicLinksListHead));
+    ASSERT(IsListEmpty(&DeviceInformation->ReplicatedUniqueIdsListHead));
+    ASSERT(IsListEmpty(&DeviceInformation->AssociatedDevicesHead));
 
-    /* Finally, stop waiting for notifications for this device */
-    if (DeviceInformation->TargetDeviceNotificationEntry)
+    FreePool(DeviceInformation->SymbolicName.Buffer);
+    FreePool(DeviceInformation->UniqueId);
+    FreePool(DeviceInformation->DeviceName.Buffer);
+    FreePool(DeviceInformation);
+}
+
+static
+VOID
+MountMgrForgetSavedName(IN PSAVED_LINK_INFORMATION SavedLinks,
+                        IN PUNICODE_STRING Name)
+{
+    PLIST_ENTRY Head = &SavedLinks->SymbolicLinksListHead;
+    PLIST_ENTRY Entry = Head->Flink;
+
+    while (Entry != Head)
     {
-        IoUnregisterPlugPlayNotification(DeviceInformation->TargetDeviceNotificationEntry);
-        DeviceInformation->TargetDeviceNotificationEntry = NULL;
+        PSYMLINK_INFORMATION Link = CONTAINING_RECORD(Entry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
+
+        Entry = Entry->Flink;
+        if (RtlEqualUnicodeString(&Link->Name, Name, TRUE))
+        {
+            RemoveEntryList(&Link->SymbolicLinksListEntry);
+            FreePool(Link->Name.Buffer);
+            FreePool(Link);
+        }
     }
 }
 
@@ -953,6 +979,8 @@ MountMgrUnload(IN PDRIVER_OBJECT DriverObject)
 
     UNREFERENCED_PARAMETER(DriverObject);
 
+    ASSERT_IRQL_EQUAL(PASSIVE_LEVEL);
+
     /* Don't get notification any longer */
     IoUnregisterShutdownNotification(gdeviceObject);
 
@@ -982,7 +1010,7 @@ MountMgrUnload(IN PDRIVER_OBJECT DriverObject)
     }
 
     /* Don't get any notification any longer² */
-    IoUnregisterPlugPlayNotification(DeviceExtension->NotificationEntry);
+    NT_VERIFY(NT_SUCCESS(IoUnregisterPlugPlayNotificationEx(DeviceExtension->NotificationEntry)));
 
     /* Acquire the driver exclusively */
     MmpAcquireDeviceLock(DeviceExtension);
@@ -1024,6 +1052,23 @@ MountMgrUnload(IN PDRIVER_OBJECT DriverObject)
 
         MmpAcquireDeviceLock(DeviceExtension);
     }
+
+    while (!IsListEmpty(&(DeviceExtension->DeviceListHead)))
+    {
+        NextEntry = RemoveHeadList(&(DeviceExtension->DeviceListHead));
+        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+
+        /* The notification unregister waits for callbacks that take this lock */
+        MmpReleaseDeviceLock(DeviceExtension);
+        MountMgrFreeMountedDeviceInfo(DeviceInformation);
+        MmpAcquireDeviceLock(DeviceExtension);
+    }
+
+    /* Online notification work items run our code and use this extension;
+     * drain them before both go away. No new ones can be posted: the device
+     * list every posting path looks up is empty now, the workers are over
+     * and the notification entries are unregistered */
+    WaitForOnlinesToComplete(DeviceExtension);
 
     /* If we have drive letter data, release */
     if (DeviceExtension->DriveLetterData)
@@ -1363,7 +1408,7 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
         Status = GlobalCreateSymbolicLink(&(SymLinks[i]), &TargetDeviceName);
         if (!NT_SUCCESS(Status))
         {
-            BOOLEAN LinkError = TRUE;
+            BOOLEAN LinkValid = FALSE;
 
             if ((SavedLinkInformation && !RedirectSavedLink(SavedLinkInformation, &(SymLinks[i]), &TargetDeviceName)) ||
                 !SavedLinkInformation)
@@ -1371,11 +1416,11 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
                 Status = QueryDeviceInformation(&(SymLinks[i]), &DeviceName, NULL, NULL, NULL, NULL, NULL, NULL);
                 if (NT_SUCCESS(Status))
                 {
-                    LinkError = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
+                    LinkValid = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
                     FreePool(DeviceName.Buffer);
                 }
 
-                if (!LinkError)
+                if (!LinkValid)
                 {
                     if (IsDriveLetter(&(SymLinks[i])))
                     {
@@ -1417,6 +1462,11 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
          NextEntry = NextEntry->Flink)
     {
         SymlinkInformation = CONTAINING_RECORD(NextEntry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
+
+        if (SavedLinkInformation)
+        {
+            MountMgrForgetSavedName(SavedLinkInformation, &SymlinkInformation->Name);
+        }
 
         SendLinkCreated(&(SymlinkInformation->Name));
     }

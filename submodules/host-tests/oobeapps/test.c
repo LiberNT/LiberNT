@@ -1,34 +1,22 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     First-boot components selected by default for the setup language
+ * PURPOSE:     First-boot decoupled language, physical keyboard and TSF TIP planning tests
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ *              Copyright 2026 LiberNT
  */
 
 #include <stdio.h>
 #include <string.h>
 
+#include "../../../base/setup/libernt/imehint.h"
+
 static int Failures;
 
 #define CHECK(c) do { if (!(c)) { printf("%s:%d: %s\n", __FILE__, __LINE__, #c); Failures++; } } while (0)
 
-enum { APP_ALL, APP_JA, APP_JA_PRESENT, APP_JA_KO, APP_COUNT };
-
-static void
-Reset(OOBE_APP *Apps)
-{
-    memset(Apps, 0, sizeof(OOBE_APP) * APP_COUNT);
-    Apps[APP_ALL].Selected = TRUE;
-    Apps[APP_JA].Selected = TRUE;
-    Apps[APP_JA].LanguageCount = 1;
-    Apps[APP_JA].Languages[0] = 0x0411;
-    Apps[APP_JA_PRESENT].Present = TRUE;
-    Apps[APP_JA_PRESENT].LanguageCount = 1;
-    Apps[APP_JA_PRESENT].Languages[0] = 0x0411;
-    Apps[APP_JA_KO].LanguageCount = 2;
-    Apps[APP_JA_KO].Languages[0] = 0x0411;
-    Apps[APP_JA_KO].Languages[1] = 0x0412;
-}
+#define ZH_TIP L"0804:{6B3A3F40-51D2-4C1E-9A37-1F528C0E4D71}{6B3A3F41-51D2-4C1E-9A37-1F528C0E4D71}"
+#define JA_TIP L"0411:{6B3A3F50-51D2-4C1E-9A37-1F528C0E4D71}{6B3A3F51-51D2-4C1E-9A37-1F528C0E4D71}"
 
 static void
 Name(OOBE_APP *App, const wchar_t *Section, const wchar_t *Requires)
@@ -113,49 +101,124 @@ TestRequirements(void)
 int
 main(void)
 {
-    OOBE_APP Apps[APP_COUNT];
+    OOBE_INPUT_PLAN Plan;
+    OOBE_APP Apps[2];
 
-    Reset(Apps);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0411);
-    CHECK(Apps[APP_ALL].Selected);
-    CHECK(Apps[APP_JA].Selected);
-    CHECK(!Apps[APP_JA_PRESENT].Selected);
-    CHECK(Apps[APP_JA_KO].Selected);
+    CHECK(ParseOobeTipLanguage(NULL) == 0);
+    CHECK(ParseOobeTipLanguage(L"") == 0);
+    CHECK(ParseOobeTipLanguage(L"00000409") == 0);
+    CHECK(ParseOobeTipLanguage(ZH_TIP) == 0x0804);
+    CHECK(ParseOobeTipLanguage(JA_TIP) == 0x0411);
 
-    Reset(Apps);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0409);
-    CHECK(Apps[APP_ALL].Selected);
-    CHECK(!Apps[APP_JA].Selected);
-    CHECK(!Apps[APP_JA_PRESENT].Selected);
-    CHECK(!Apps[APP_JA_KO].Selected);
+    BuildOobeInputPlan(0x0804, L"00000409", NULL, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, L"0409:00000409") == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
 
-    Reset(Apps);
-    Apps[APP_ALL].Selected = FALSE;
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0412);
-    CHECK(!Apps[APP_ALL].Selected);
-    CHECK(!Apps[APP_JA].Selected);
-    CHECK(Apps[APP_JA_KO].Selected);
+    BuildOobeInputPlan(0x0804, L"00000407", L"", &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, L"0407:00000407") == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
 
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0411);
-    CHECK(Apps[APP_JA].Selected);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0409);
-    CHECK(!Apps[APP_JA].Selected);
-    CHECK(!Apps[APP_JA_KO].Selected);
+    BuildOobeInputPlan(0x0809, L"00000409", NULL, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, L"0809:00000409") == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
 
-    Reset(Apps);
-    Apps[APP_ALL].Selected = FALSE;
-    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
-    Apps[APP_JA].SoftwareGraphics = TRUE;
-    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
-    Apps[APP_JA].Selected = FALSE;
-    CHECK(IsSoftwareGraphicsCleared(Apps, APP_COUNT));
-    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_JA));
+    BuildOobeInputPlan(0x0804, ZH_TIP, NULL, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, ZH_TIP) == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
+
+    BuildOobeInputPlan(0x0804, ZH_TIP, L"00000409", &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, ZH_TIP) == 0);
+    CHECK(wcscmp(Plan.SecondaryProfile, L"0409:00000409") == 0);
+
+    BuildOobeInputPlan(0x0804, ZH_TIP, JA_TIP, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, ZH_TIP) == 0);
+    CHECK(wcscmp(Plan.SecondaryProfile, JA_TIP) == 0);
+
+    BuildOobeInputPlan(0x0409, L"00000409", ZH_TIP, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, L"0409:00000409") == 0);
+    CHECK(wcscmp(Plan.SecondaryProfile, ZH_TIP) == 0);
+
+    BuildOobeInputPlan(0x0804, L"00000409", L"00000409", &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, L"0409:00000409") == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
+
+    BuildOobeInputPlan(0x0804, ZH_TIP, ZH_TIP, &Plan);
+    CHECK(wcscmp(Plan.PrimaryProfile, ZH_TIP) == 0);
+    CHECK(Plan.SecondaryProfile[0] == L'\0');
+
+    memset(Apps, 0, sizeof(Apps));
+    Apps[0].LanguageCount = 1;
+    Apps[0].Languages[0] = 0x0411;
+    Apps[1].Selected = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(Apps[0].Selected);
+    CHECK(Apps[1].Selected);
+    SelectOobeAppsForLanguage(Apps, 2, 0x0409);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Present = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Present = FALSE;
+    Apps[0].SelectionChanged = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Selected = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0409);
+    CHECK(Apps[0].Selected);
+
+    memset(Apps, 0, sizeof(Apps));
+    CHECK(!IsSoftwareGraphicsCleared(Apps, 2));
+    Apps[1].SoftwareGraphics = TRUE;
+    Apps[1].Selected = TRUE;
+    CHECK(!IsSoftwareGraphicsCleared(Apps, 2));
+    Apps[1].Selected = FALSE;
+    CHECK(IsSoftwareGraphicsCleared(Apps, 2));
+    CHECK(!IsSoftwareGraphicsCleared(Apps, 1));
     CHECK(!IsSoftwareGraphicsCleared(Apps, 0));
-    Apps[APP_JA].Present = TRUE;
-    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
+    Apps[1].Present = TRUE;
+    CHECK(!IsSoftwareGraphicsCleared(Apps, 2));
+
+    {
+        SETUP_CHOICE PhysicalOnly[2] =
+        {
+            { L"00000409", L"US" },
+            { L"00000407", L"German" },
+        };
+        SETUP_CHOICE ZhAndPhysical[3] =
+        {
+            { ZH_TIP, L"Chinese (Simplified) - LiberNT Pinyin" },
+            { L"00000409", L"US" },
+            { L"00000407", L"German" },
+        };
+        SETUP_CHOICE ZhJaAndPhysical[3] =
+        {
+            { ZH_TIP, L"Chinese (Simplified) - LiberNT Pinyin" },
+            { JA_TIP, L"Japanese - LiberNT Kana" },
+            { L"00000409", L"US" },
+        };
+
+        CHECK(!ShouldShowOobeImeHint(FALSE, 0x0804, PhysicalOnly, 2));
+        CHECK(!ShouldShowOobeImeHint(FALSE, 0x0411, PhysicalOnly, 2));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0409, PhysicalOnly, 2));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0804, PhysicalOnly, 2));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0411, PhysicalOnly, 2));
+
+        CHECK(!ShouldShowOobeImeHint(TRUE, 0x0804, ZhAndPhysical, 3));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0411, ZhAndPhysical, 3));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0412, ZhAndPhysical, 3));
+        CHECK(ShouldShowOobeImeHint(TRUE, 0x0404, ZhAndPhysical, 3));
+        CHECK(!ShouldShowOobeImeHint(TRUE, 0x0409, ZhAndPhysical, 3));
+
+        CHECK(!ShouldShowOobeImeHint(TRUE, 0x0411, ZhJaAndPhysical, 3));
+
+        CHECK(!ShouldShowOobeSecondLayoutHint(0, L"00000411"));
+        CHECK(!ShouldShowOobeSecondLayoutHint(5, NULL));
+        CHECK(!ShouldShowOobeSecondLayoutHint(5, L""));
+        CHECK(ShouldShowOobeSecondLayoutHint(5, L"00000411"));
+        CHECK(ShouldShowOobeSecondLayoutHint(5, JA_TIP));
+    }
 
     TestRequirements();
-
-    printf("oobeapps language defaults: %d failure(s)\n", Failures);
+    printf("oobeapps input plan, component requirements & graphics defaults: %d failure(s)\n", Failures);
     return Failures != 0;
 }

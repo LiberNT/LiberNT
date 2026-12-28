@@ -174,8 +174,9 @@ KiDispatchExceptionToUser(
                                        TAG_KE_XSTATE);
         if (XState)
         {
+            /* The whole block goes to user mode, also the parts of features not in use */
+            RtlZeroMemory(XState, XStateLength);
             Header = (PXSAVE_AREA_HEADER)XState;
-            RtlZeroMemory(Header, sizeof(*Header));
             Header->Mask = Features;
             Header->CompactionMask = Layout;
             KiSaveUserXState(XState, XStateLength, XState + XStateLength);

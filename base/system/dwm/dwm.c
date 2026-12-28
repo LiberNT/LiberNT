@@ -362,7 +362,9 @@ DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
         Window.BlurFlags = 0;
         Window.BlurRectBase = Window.BlurRectCount = 0;
         Window.ShapeRectBase = Window.ShapeRectCount = 0;
-        Window.LayerFlags &= ~DWM_WINDOW_SHAPED;
+        Window.DxShownBase = Window.DxShownCount = 0;
+        /* FIXME: a closing window shows its frame over the controls above it */
+        Window.LayerFlags &= ~(DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED);
         {
             ULONG Position = *Count, Index;
 
@@ -1220,7 +1222,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
-        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1328,7 +1330,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
-                DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
+                DwmLog(prepared ? "DWM: Direct3D composition enabled\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
@@ -1444,7 +1446,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             for (i = 0; i < hdr->Count; ++i)
                 if (wins[i].WindowHandle == hdr->ChromeWindow)
                     break;
-            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+            if (!DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest, hdr->ChromeContent,
+                                         g_originX, g_originY))
+                forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
@@ -1584,6 +1588,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             for (i = 0; i < hdr->Count; ++i)
                 DwmDxAcknowledgeSurface(&wins[i]);
+            DwmDxScanoutStopped();
+            DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
             forceFull = TRUE;
             if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -1686,14 +1692,21 @@ DwmComposeLoop(HANDLE hStopEvent)
                         }
                         if (!foundPrev || prevId != wins[i].DxUpdateId)
                         {
-                            RECT wr = {
-                                wins[i].x + wins[i].DxClientX,
-                                wins[i].y + wins[i].DxClientY,
-                                wins[i].x + wins[i].DxClientX + (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
-                                wins[i].y + wins[i].DxClientY + (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)
-                            };
-                            if (wr.right > wr.left && wr.bottom > wr.top)
+                            const RECTL Layer = {0, 0,
+                                (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
+                                (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)};
+                            const BOOL Exact = wins[i].DxPreviousUpdateId != 0;
+                            const ULONG Parts = Exact ? wins[i].DxDirty.Count : 1;
+                            ULONG Part;
+
+                            assert(Parts <= DWM_MAX_DX_DIRTY_RECTS);
+                            for (Part = 0; Part < Parts; ++Part)
                             {
+                                RECT wr = *(const RECT *)(Exact ? &wins[i].DxDirty.Rects[Part] : &Layer);
+
+                                if (IsRectEmpty(&wr))
+                                    continue;
+                                OffsetRect(&wr, wins[i].x + wins[i].DxClientX, wins[i].y + wins[i].DxClientY);
                                 if (splitCount < ARRAYSIZE(splitRects) &&
                                     damagePartCount + splitCount + 3 <= ARRAYSIZE(damageParts))
                                 {
@@ -1962,10 +1975,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                     gpuDeferred = TRUE;
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
+                    DwmDxScanoutStopped();
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
                 }
                 DwmGpuComposeShutdown();
+                DwmDxScanoutStopped();
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
                 DwmVisualTreeAcknowledge(dcompBatchSeq);

@@ -221,6 +221,15 @@ tlsw_session_connect( LDAP *ld, tls_session *session, const char *name_in )
 			in_bufs[0].cbBuffer = recv_offset = 0;
 		}
 
+#ifdef __LIBERNT__
+		if ( expected > max_token - recv_offset ) {
+			void *new_buf = ber_memrealloc( in_bufs[0].pvBuffer, recv_offset + expected );
+			if ( !new_buf )
+				goto done;
+			in_bufs[0].pvBuffer = new_buf;
+			max_token = recv_offset + expected;
+		}
+#endif
 		while ( expected > 0 ) {
 			size = tlsw_recv( s->sbiod, (char *)in_bufs[0].pvBuffer + recv_offset, expected );
 			if ( size <= 0 )

@@ -1,5 +1,10 @@
 
 list(APPEND SOURCE
+    BufferedPaintClip.c
+    BufferedPaintFailure.c
+    BufferedPaintMirrored.c
+    BufferedPaintMono.c
+    BufferedPaintParams.c
     BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
@@ -38,6 +43,7 @@ list(APPEND SOURCE
     ThemeShellTransition.c
     ThemeSysSize.c
     ../include/msgtrace.c
+    WindowDcPixels.c
     testlist.c)
 
 add_executable(uxtheme_apitest ${SOURCE})

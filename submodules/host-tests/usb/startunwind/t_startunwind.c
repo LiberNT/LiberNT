@@ -96,7 +96,7 @@ VOID NTAPI ExFreePoolWithTag(PVOID Ptr, ULONG Tag) {
     if (TrackFree(Ptr, TRK_POOL) == 0) free(Ptr);
 }
 
-NTSTATUS NTAPI ExCreateCallback(PVOID *Out, POBJECT_ATTRIBUTES Attr, BOOLEAN Create, BOOLEAN AllowMultiple) {
+NTSTATUS NTAPI ExCreateCallback(PCALLBACK_OBJECT *Out, POBJECT_ATTRIBUTES Attr, BOOLEAN Create, BOOLEAN AllowMultiple) {
     (void)Attr; (void)Create; (void)AllowMultiple;
     int Ord = ++g_AllocOrdinal;
     if (g_FailOrdinal == Ord) return STATUS_INSUFFICIENT_RESOURCES;

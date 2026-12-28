@@ -58,6 +58,7 @@ extern void func_UsnJournalWait(void);
 extern void func_UsnJournalLock(void);
 extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
+extern void func_StreamGrowth(void);
 
 const struct test winetest_testlist[] =
 {
@@ -111,5 +112,6 @@ const struct test winetest_testlist[] =
     { "UsnJournalLock", func_UsnJournalLock },
     { "UsnJournalMetadata", func_UsnJournalMetadata },
     { "StreamAfterChange", func_StreamAfterChange },
+    { "StreamGrowth", func_StreamGrowth },
     { 0, 0 }
 };
