@@ -15,6 +15,7 @@ list(APPEND SOURCE
     DelayLoadFailureHook.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
+    IsEnclaveTypeSupported.c
     LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c

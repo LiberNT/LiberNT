@@ -6,6 +6,7 @@ extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
 extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
+extern void func_IsEnclaveTypeSupported(void);
 extern void func_MapViewOfFile3(void);
 extern void func_OfferVirtualMemory(void);
 extern void func_TerminateProcessOnMemoryExhaustion(void);
@@ -367,6 +368,7 @@ const struct test winetest_testlist[] =
     { "ExportForwarders", func_ExportForwarders },
     { "DelayLoadFailureHook", func_DelayLoadFailureHook },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
+    { "IsEnclaveTypeSupported", func_IsEnclaveTypeSupported },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
