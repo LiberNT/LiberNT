@@ -25,6 +25,9 @@
 #define COBJMACROS
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "sddl.h"
+#endif
 #include "winstring.h"
 
 #include "activation.h"
@@ -45,6 +48,10 @@ struct vector_iids
     const GUID *iterator;
     const GUID *vector;
     const GUID *view;
+#ifdef __LIBERNT__
+    const WCHAR *vector_name;
+    const WCHAR *iterator_name;
+#endif
 };
 
 HRESULT vector_hstring_create( IVector_HSTRING **out );
