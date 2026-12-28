@@ -46,6 +46,9 @@ extern void init_image_mapping( HMODULE module );
 extern void init_file_redirects(void);
 #ifdef __LIBERNT__
 extern void init_reactos_wow64_environment(void);
+extern NTSTATUS query_token_security_attributes32( HANDLE handle, UNICODE_STRING *names, ULONG count,
+                                                   void *buffer, ULONG len, ULONG *retlen );
+extern NTSTATUS set_token_security_attributes32( HANDLE handle, const void *ptr, ULONG len );
 #endif
 extern BOOL get_file_redirect( OBJECT_ATTRIBUTES *attr );
 

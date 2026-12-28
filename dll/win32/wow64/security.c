@@ -678,6 +678,9 @@ NTSTATUS WINAPI wow64_NtQueryInformationToken( UINT *args )
         if (retlen) *retlen = ret_size;
         return status;
     }
+
+    case TokenSecurityAttributes:
+        return query_token_security_attributes32( handle, NULL, 0, info, len, retlen );
 #endif
 
     default:
@@ -753,6 +756,9 @@ NTSTATUS WINAPI wow64_NtSetInformationToken( UINT *args )
             return NtSetInformationToken( handle, class, &sid, sizeof(sid) );
         }
         return NtSetInformationToken( handle, class, ptr, len );
+
+    case TokenSecurityAttributes:
+        return set_token_security_attributes32( handle, ptr, len );
 #endif
 
     case TokenDefaultDacl:   /* TOKEN_DEFAULT_DACL */
