@@ -46,29 +46,47 @@ typedef struct _LSA_CONNECTION_INFO
 } LSA_CONNECTION_INFO, *PLSA_CONNECTION_INFO;
 
 
+/*
+ * A 32-bit client sends these messages to the 64-bit LSA as they are.
+ * Addresses, handles and sizes therefore take 64 bits on all platforms.
+ */
+typedef struct _LSA_QUOTA_LIMITS
+{
+    ULONGLONG PagedPoolLimit;
+    ULONGLONG NonPagedPoolLimit;
+    ULONGLONG MinimumWorkingSetSize;
+    ULONGLONG MaximumWorkingSetSize;
+    ULONGLONG PagefileLimit;
+    LARGE_INTEGER TimeLimit;
+} LSA_QUOTA_LIMITS, *PLSA_QUOTA_LIMITS;
+
+
 typedef struct _LSA_LOGON_USER_MSG
 {
     union
     {
         struct
         {
-            LSA_STRING OriginName;
+            USHORT OriginNameLength;
+            USHORT OriginNameMaximumLength;
+            ULONG Reserved;
+            ULONGLONG OriginNameBuffer;
             SECURITY_LOGON_TYPE LogonType;
             ULONG AuthenticationPackage;
-            PVOID AuthenticationInformation;
+            ULONGLONG AuthenticationInformation;
             ULONG AuthenticationInformationLength;
-            PTOKEN_GROUPS LocalGroups;
+            ULONGLONG LocalGroups;
             ULONG LocalGroupsCount;
             TOKEN_SOURCE SourceContext;
         } Request;
 
         struct
         {
-            PVOID ProfileBuffer;
+            ULONGLONG ProfileBuffer;
             ULONG ProfileBufferLength;
             LUID LogonId;
-            HANDLE Token;
-            QUOTA_LIMITS Quotas;
+            ULONGLONG Token;
+            LSA_QUOTA_LIMITS Quotas;
             NTSTATUS SubStatus;
         } Reply;
     };
@@ -82,12 +100,12 @@ typedef struct _LSA_CALL_AUTHENTICATION_PACKAGE_MSG
         struct
         {
             ULONG AuthenticationPackage;
-            PVOID ProtocolSubmitBuffer;
+            ULONGLONG ProtocolSubmitBuffer;
             ULONG SubmitBufferLength;
         } Request;
         struct
         {
-            PVOID ProtocolReturnBuffer;
+            ULONGLONG ProtocolReturnBuffer;
             ULONG ReturnBufferLength;
             NTSTATUS ProtocolStatus;
         } Reply;
@@ -170,7 +188,7 @@ typedef struct _LSA_POLICY_CHANGE_NOTIFY_MSG
         struct
         {
             POLICY_NOTIFICATION_INFORMATION_CLASS InformationClass;
-            HANDLE NotificationEventHandle;
+            ULONGLONG NotificationEventHandle;
             BOOLEAN Register;
         } Request;
         struct

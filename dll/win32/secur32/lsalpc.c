@@ -309,7 +309,7 @@ LsaRegisterPolicyChangeNotification(
     ApiMessage.h.u2.ZeroInit = 0;
 
     ApiMessage.PolicyChangeNotify.Request.InformationClass = InformationClass;
-    ApiMessage.PolicyChangeNotify.Request.NotificationEventHandle = NotificationEventHandle;
+    ApiMessage.PolicyChangeNotify.Request.NotificationEventHandle = (ULONG_PTR)NotificationEventHandle;
     ApiMessage.PolicyChangeNotify.Request.Register = TRUE;
 
     Status = LsapClientCall(LsaPortHandle, &ApiMessage);
@@ -354,7 +354,7 @@ LsaUnregisterPolicyChangeNotification(
     ApiMessage.h.u2.ZeroInit = 0;
 
     ApiMessage.PolicyChangeNotify.Request.InformationClass = InformationClass;
-    ApiMessage.PolicyChangeNotify.Request.NotificationEventHandle = NotificationEventHandle;
+    ApiMessage.PolicyChangeNotify.Request.NotificationEventHandle = (ULONG_PTR)NotificationEventHandle;
     ApiMessage.PolicyChangeNotify.Request.Register = FALSE;
 
     Status = LsapClientCall(LsaPortHandle, &ApiMessage);

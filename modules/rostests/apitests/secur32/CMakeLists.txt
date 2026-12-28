@@ -5,6 +5,7 @@ list(APPEND SOURCE
     AppDllNames.c
     LocalGroupsBounds.c
     LogonAliasGroups.c
+    LogonBuffers.c
     LogonFailure.c
     LogonLocalGroups.c
     LogonRights.c

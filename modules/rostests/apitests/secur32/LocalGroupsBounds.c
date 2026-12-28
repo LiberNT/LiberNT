@@ -122,9 +122,9 @@ SendLogon(HANDLE Port, ULONG Package, LOGON_BUFFER *Logon, PTOKEN_GROUPS Groups,
     Message.h.u1.s1.TotalLength = Message.h.u1.s1.DataLength + sizeof(Message.h);
     Message.LogonUser.Request.LogonType = Network;
     Message.LogonUser.Request.AuthenticationPackage = Package;
-    Message.LogonUser.Request.AuthenticationInformation = &Logon->Info;
+    Message.LogonUser.Request.AuthenticationInformation = (ULONG_PTR)&Logon->Info;
     Message.LogonUser.Request.AuthenticationInformationLength = sizeof(*Logon);
-    Message.LogonUser.Request.LocalGroups = Groups;
+    Message.LogonUser.Request.LocalGroups = (ULONG_PTR)Groups;
     Message.LogonUser.Request.LocalGroupsCount = GroupsCount;
     Message.LogonUser.Request.SourceContext = Source;
     Status = NtAlpcSendWaitReceivePort(Port, ALPC_MSGFLG_SYNC_REQUEST, &Message.h, NULL,
@@ -133,7 +133,7 @@ SendLogon(HANDLE Port, ULONG Package, LOGON_BUFFER *Logon, PTOKEN_GROUPS Groups,
     if (NT_SUCCESS(Status) && NT_SUCCESS(Message.Status))
     {
         ok(FALSE, "the logon returned a token\n");
-        NtClose(Message.LogonUser.Reply.Token);
+        NtClose((HANDLE)(ULONG_PTR)Message.LogonUser.Reply.Token);
     }
     return Status;
 }
@@ -160,13 +160,6 @@ START_TEST(LocalGroupsBounds)
     ULONG Package, WrapCount;
     HANDLE Port;
     NTSTATUS Status, ConnectStatus, Reply;
-    BOOL Wow64 = FALSE;
-
-    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
-    {
-        skip("the raw LSA messages have the layout of the native LSA\n");
-        return;
-    }
 
     Status = LookupMsv(&Package);
     ok(Status == STATUS_SUCCESS, "lookup returned 0x%08lx\n", Status);

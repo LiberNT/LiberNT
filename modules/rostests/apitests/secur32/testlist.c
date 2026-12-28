@@ -5,6 +5,7 @@ extern void func_BlankPassword(void);
 extern void func_AppDllNames(void);
 extern void func_LocalGroupsBounds(void);
 extern void func_LogonAliasGroups(void);
+extern void func_LogonBuffers(void);
 extern void func_LogonFailure(void);
 extern void func_LogonLocalGroups(void);
 extern void func_LogonRights(void);
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
     { "AppDllNames", func_AppDllNames },
     { "LocalGroupsBounds", func_LocalGroupsBounds },
     { "LogonAliasGroups", func_LogonAliasGroups },
+    { "LogonBuffers", func_LogonBuffers },
     { "LogonFailure", func_LogonFailure },
     { "LogonLocalGroups", func_LogonLocalGroups },
     { "LogonRights", func_LogonRights },

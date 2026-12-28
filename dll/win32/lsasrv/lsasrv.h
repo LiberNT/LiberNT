@@ -137,6 +137,43 @@ LsapTerminateLogon(
     _In_ PLUID LogonId);
 
 
+/* wow64.c */
+BOOL
+LsapIsWow64Client(
+    _In_ PLSAP_LOGON_CONTEXT LogonContext);
+
+NTSTATUS
+LsapReadClientGroups32(
+    _In_ PLSAP_LOGON_CONTEXT LogonContext,
+    _In_ PVOID ClientGroups,
+    _In_ ULONG GroupCount,
+    _Out_ PTOKEN_GROUPS Groups);
+
+NTSTATUS
+LsapWidenLogonBuffer(
+    _In_ PVOID ClientBase,
+    _Inout_ PVOID *Buffer,
+    _Inout_ PULONG Length);
+
+NTSTATUS
+LsapWidenCallBuffer(
+    _In_ PVOID ClientBase,
+    _Inout_ PVOID *Buffer,
+    _Inout_ PULONG Length);
+
+NTSTATUS
+LsapNarrowProfileBuffer(
+    _In_ PLSAP_LOGON_CONTEXT LogonContext,
+    _In_opt_ PVOID ClientBuffer,
+    _In_ ULONG Length);
+
+NTSTATUS
+LsapNarrowCallBuffer(
+    _In_ PLSAP_LOGON_CONTEXT LogonContext,
+    _In_opt_ PVOID ClientBuffer,
+    _In_ ULONG Length);
+
+
 /* authport.c */
 NTSTATUS
 StartAuthenticationPort(VOID);

@@ -26,6 +26,7 @@ list(APPEND SOURCE
     session.c
     srm.c
     utils.c
+    wow64.c
     lsasrv.h
     ${CMAKE_CURRENT_BINARY_DIR}/dssetup_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/lsa_s.c
