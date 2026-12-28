@@ -627,6 +627,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     }
     ExInitializeRundownProtection(&VolCB->FileWrites);
     ExInitializeRundownProtection(&VolCB->PagingWrites);
+    ExInitializeRundownProtection(&VolCB->ShutdownFlushes);
     ExInitializeFastMutex(&VolCB->VolumeStateMutex);
     for (Index = 0; Index < NTFS_STREAM_BUCKET_LOCKS; Index++)
         ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
@@ -682,7 +683,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     FSDeviceObject->StackSize = VolCB->StorageDevice->StackSize + 1;
 
     // Tell IO manager we are done initializing.
-    FSDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    WriteULongRelease(&FSDeviceObject->Flags, FSDeviceObject->Flags & ~DO_DEVICE_INITIALIZING);
 
     // Create file stream object.
     VolCB->StreamFileObject = IoCreateStreamFileObject(NULL,

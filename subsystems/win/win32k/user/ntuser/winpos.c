@@ -341,9 +341,9 @@ WinPosUpdateMonitorRegion(PWND Window, BOOL Maximized, BOOL Resized, BOOL Moved)
     if (Monitor != NULL && (Maximized || Resized) && !WinPosIsAsLargeAs(&Window->rcWindow, &Monitor->rcWork))
         Monitor = NULL;
 
-    /* The state alone is enough while no other monitor shows a part of the window */
-    if (Monitor != NULL && IntGetMonitorsFromRect(&Window->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) > 1 &&
-        RECTL_bIntersectRect(&Visible, &Window->rcWindow, &Monitor->rcMonitor))
+    /* The state alone is enough while the whole window is on its monitor */
+    if (Monitor != NULL && RECTL_bIntersectRect(&Visible, &Window->rcWindow, &Monitor->rcMonitor) &&
+        !RtlEqualMemory(&Visible, &Window->rcWindow, sizeof(Visible)))
     {
         RECTL_vOffsetRect(&Visible, -Window->rcWindow.left, -Window->rcWindow.top);
         Region = NtGdiCreateRectRgn(Visible.left, Visible.top, Visible.right, Visible.bottom);

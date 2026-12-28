@@ -35,6 +35,15 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_disk_short_size t_disk_short_size.c)
+    target_compile_features(bootloader_disk_short_size PRIVATE c_std_11)
+    target_compile_options(bootloader_disk_short_size PRIVATE
+        -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_disk_short_size PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_disk_short_size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/diskenv)
+    add_test(NAME bootloader.disk_short_size COMMAND bootloader_disk_short_size)
+    set_tests_properties(bootloader.disk_short_size PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     foreach(writer bootloader_serial_writer bootloader_serial_writer_mirror)
         add_executable(${writer}
             t_serial_writer.c

@@ -583,6 +583,12 @@ IntCompositionPublishShape(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _Inout_ PULON
     Window->ShapeRectCount = 0;
     if (Wnd->hrgnClip == NULL || (Wnd->style & WS_MINIMIZE))
         return;
+    /* No other monitor shows the part that the monitor region cuts off */
+    if ((Wnd->state2 & WNDS2_MAXIMIZEDMONITORREGION) &&
+        IntGetMonitorsFromRect(&Wnd->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) <= 1)
+    {
+        return;
+    }
     Region = REGION_LockRgn(Wnd->hrgnClip);
     if (Region == NULL)
         return;

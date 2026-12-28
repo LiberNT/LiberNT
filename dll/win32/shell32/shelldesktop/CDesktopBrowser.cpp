@@ -828,6 +828,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     Create(NULL, NULL, szProgmanWindowName, WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW);
     if (!m_hWnd)
         return E_FAIL;
+    ::SetPropW(m_hWnd, L"NonRudeHWND", (HANDLE)TRUE);
     ChangeWindowMessageFilterEx(m_hWnd, WM_EXPLORER_OPEN_NEW_WINDOW, MSGFLT_ALLOW, NULL);
 
     DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
@@ -1680,6 +1681,7 @@ LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam
 
 LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    ::RemovePropW(m_hWnd, L"NonRudeHWND");
     if (m_lShellWindowsCookie && m_pShellWindows)
         m_pShellWindows->Revoke(m_lShellWindowsCookie);
     m_lShellWindowsCookie = 0;

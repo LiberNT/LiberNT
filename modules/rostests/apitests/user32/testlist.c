@@ -23,6 +23,7 @@ extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
+extern void func_AttachedInputLanguage(void);
 extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
@@ -34,6 +35,7 @@ extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
 extern void func_ClassicHiDpi(void);
 extern void func_ClipCursor(void);
+extern void func_ClipCursorForeground(void);
 extern void func_CloseWindow(void);
 extern void func_CompositorWindows(void);
 extern void func_ConsoleControl(void);
@@ -57,6 +59,7 @@ extern void func_DisplayDeviceRemoval(void);
 extern void func_DisplayReturn(void);
 extern void func_DisplayOrientation(void);
 extern void func_DisplayTopology(void);
+extern void func_FocusInputLanguage(void);
 extern void func_ForegroundLastInput(void);
 extern void func_RemoteDisplayAdapter(void);
 extern void func_RemoteDisplayModeRemoval(void);
@@ -314,6 +317,7 @@ const struct test winetest_testlist[] =
     { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
+    { "FocusInputLanguage", func_FocusInputLanguage },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },
@@ -330,6 +334,7 @@ const struct test winetest_testlist[] =
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
+    { "AttachedInputLanguage", func_AttachedInputLanguage },
     { "AttachedQueueMouseMove", func_AttachedQueueMouseMove },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
@@ -340,6 +345,7 @@ const struct test winetest_testlist[] =
     { "CaptionMetrics", func_CaptionMetrics },
     { "CharFuncs", func_CharFuncs },
     { "ClipCursor", func_ClipCursor },
+    { "ClipCursorForeground", func_ClipCursorForeground },
     { "CloseWindow", func_CloseWindow },
     { "CompositorWindows", func_CompositorWindows },
     { "ConsoleControl", func_ConsoleControl },

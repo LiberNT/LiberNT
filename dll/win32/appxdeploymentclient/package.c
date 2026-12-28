@@ -18,6 +18,7 @@
  */
 
 #include "private.h"
+#include "shlwapi.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(appx);
@@ -107,81 +108,52 @@ static HRESULT WINAPI package_manager_GetTrustLevel( IPackageManager *iface, Tru
     return E_NOTIMPL;
 }
 
-#ifdef __LIBERNT__
-static const struct vector_iids package_vector_iids =
+/* Turns the location of a manifest or package into a path */
+static HRESULT get_uri_path( IUriRuntimeClass *uri, WCHAR **out )
 {
-    .iterable = &IID_IIterable_Package,
-    .iterator = &IID_IIterator_Package,
-    .vector = &IID_IVector_Package,
-    .view = &IID_IVectorView_Package,
-    .vector_name = L"Windows.Foundation.Collections.IVector`1<Windows.ApplicationModel.Package>",
-    .iterator_name = L"Windows.Foundation.Collections.IIterator`1<Windows.ApplicationModel.Package>",
-};
-
-static HRESULT create_package_list( IIterable_Package **packages )
-{
-    IVector_IInspectable *vector;
+    HSTRING string;
+    DWORD length;
+    WCHAR *path;
     HRESULT hr;
 
-    if (FAILED(hr = vector_inspectable_create( &package_vector_iids, &vector ))) return hr;
-    hr = IVector_IInspectable_QueryInterface( vector, &IID_IIterable_Package, (void **)packages );
-    IVector_IInspectable_Release( vector );
+    if (FAILED(hr = IUriRuntimeClass_get_AbsoluteUri( uri, &string ))) return hr;
+    length = WindowsGetStringLen( string ) + 1;
+    if (!(path = malloc( length * sizeof(WCHAR) ))) hr = E_OUTOFMEMORY;
+    else hr = PathCreateFromUrlW( WindowsGetStringRawBuffer( string, NULL ), path, &length, 0 );
+    WindowsDeleteString( string );
+    if (hr == S_FALSE) hr = E_INVALIDARG;
+    if (FAILED(hr)) free( path );
+    else *out = path;
     return hr;
 }
 
-static HRESULT check_administrator(void)
+static HRESULT has_dependencies( IIterable_Uri *dependencies, boolean *value )
 {
-    SID_IDENTIFIER_AUTHORITY authority = {SECURITY_NT_AUTHORITY};
-    BOOL member = FALSE;
-    PSID admins;
-
-    if (!AllocateAndInitializeSid( &authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-                                   0, 0, 0, 0, 0, 0, &admins ))
-        return HRESULT_FROM_WIN32( GetLastError() );
-    if (!CheckTokenMembership( NULL, admins, &member )) member = FALSE;
-    FreeSid( admins );
-    return member ? S_OK : E_ACCESSDENIED;
-}
-
-/* Listing the packages of every user needs an administrator. TODO: there is no package repository yet, so the list is empty. */
-static HRESULT find_packages_of_all_users( IIterable_Package **packages )
-{
+    IIterator_Uri *iterator;
     HRESULT hr;
 
-    if (!packages) return E_POINTER;
-    *packages = NULL;
-
-    if (FAILED(hr = check_administrator())) return hr;
-    return create_package_list( packages );
+    *value = FALSE;
+    if (!dependencies) return S_OK;
+    if (FAILED(hr = IIterable_Uri_First( dependencies, &iterator ))) return hr;
+    hr = IIterator_Uri_get_HasCurrent( iterator, value );
+    IIterator_Uri_Release( iterator );
+    return hr;
 }
 
-/* TODO: there is no package repository yet, so the list is empty */
-static HRESULT find_family_packages_of_user( HSTRING sid, HSTRING family_name, IIterable_Package **packages )
+static HRESULT remove_package( HSTRING name, RemovalOptions options,
+                               IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    BOOL member = FALSE;
-    PSID user;
-    HRESULT hr;
-
-    if (!packages) return E_POINTER;
-    if (WindowsIsStringEmpty( family_name )) return E_INVALIDARG;
-
-    if (!WindowsIsStringEmpty( sid ))
-    {
-        if (!ConvertStringSidToSidW( WindowsGetStringRawBuffer( sid, NULL ), &user ))
-            return HRESULT_FROM_WIN32( GetLastError() );
-        if (!CheckTokenMembership( NULL, user, &member )) member = FALSE;
-        LocalFree( user );
-        if (!member && FAILED(hr = check_administrator())) return hr;
-    }
-
-    return create_package_list( packages );
+    if (!operation) return E_POINTER;
+    if (WindowsIsStringEmpty( name )) return E_INVALIDARG;
+    return deployment_operation_start( DEPLOYMENT_REMOVE, WindowsGetStringRawBuffer( name, NULL ), options, operation );
 }
-#endif
 
 static HRESULT WINAPI package_manager_AddPackageAsync( IPackageManager *iface, IUriRuntimeClass *uri,
     IIterable_Uri *dependencies, DeploymentOptions options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
     FIXME( "iface %p, uri %p, dependencies %p, options %d, operation %p stub!\n", iface, uri, dependencies, options, operation );
+
+    if (!uri || (options & DeploymentOptions_DevelopmentMode)) return E_INVALIDARG;
     return E_NOTIMPL;
 }
 
@@ -195,8 +167,8 @@ static HRESULT WINAPI package_manager_UpdatePackageAsync( IPackageManager *iface
 static HRESULT WINAPI package_manager_RemovePackageAsync( IPackageManager *iface, HSTRING name,
     IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
-    return E_NOTIMPL;
+    TRACE( "iface %p, name %s, operation %p.\n", iface, debugstr_hstring(name), operation );
+    return remove_package( name, RemovalOptions_None, operation );
 }
 
 static HRESULT WINAPI package_manager_StagePackageAsync( IPackageManager *iface, IUriRuntimeClass *uri, IIterable_Uri *dependencies,
@@ -209,44 +181,63 @@ static HRESULT WINAPI package_manager_StagePackageAsync( IPackageManager *iface,
 static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *iface, IUriRuntimeClass *uri, IIterable_Uri *dependencies,
     DeploymentOptions options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    FIXME( "iface %p, uri %p, dependencies %p, options %d, operation %p stub!\n", iface, uri, dependencies, options, operation );
-    return E_NOTIMPL;
+    boolean needs_packages;
+    WCHAR *path;
+    HRESULT hr;
+
+    TRACE( "iface %p, uri %p, dependencies %p, options %d, operation %p.\n", iface, uri, dependencies, options, operation );
+
+    if (!uri) return E_INVALIDARG;
+    if (!operation) return E_POINTER;
+    if (FAILED(hr = has_dependencies( dependencies, &needs_packages ))) return hr;
+    /* TODO: dependency packages; none can be installed yet */
+    if (needs_packages)
+        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ),
+                                                   HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED ), operation );
+    if (FAILED(hr = get_uri_path( uri, &path )))
+        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_OPEN_PACKAGE_FAILED ), hr, operation );
+    hr = deployment_operation_start( DEPLOYMENT_REGISTER, path, options, operation );
+    free( path );
+    return hr;
 }
 
 static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )
 {
-#ifdef __LIBERNT__
+    const struct package_filter filter = { .types = PackageTypes_Main };
+
     TRACE( "iface %p, packages %p.\n", iface, packages );
-    return find_packages_of_all_users( packages );
-#else
-    FIXME( "iface %p, packages %p stub!\n", iface, packages );
-    return E_NOTIMPL;
-#endif
+
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityId( IPackageManager *iface, HSTRING sid, IIterable_Package **packages )
 {
-    FIXME( "iface %p, sid %s, packages %p stub!\n", iface, debugstr_hstring(sid), packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .types = PackageTypes_Main };
+
+    TRACE( "iface %p, sid %s, packages %p.\n", iface, debugstr_hstring(sid), packages );
+
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByNamePublisher( IPackageManager *iface, HSTRING name, HSTRING publisher, IIterable_Package **packages )
 {
-    FIXME( "iface %p, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
+    const struct package_filter filter = { .name = name, .publisher = publisher, .types = PackageTypes_Main };
 
-    if (!name || !publisher) return E_INVALIDARG;
-#ifdef __LIBERNT__
-    return find_packages_of_all_users( packages );
-#else
-    return E_NOTIMPL;
-#endif
+    TRACE( "iface %p, name %s, publisher %s, packages %p.\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
+
+    if (WindowsIsStringEmpty( name ) || WindowsIsStringEmpty( publisher )) return E_INVALIDARG;
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityIdNamePublisher( IPackageManager *iface, HSTRING sid,
     HSTRING name, HSTRING publisher, IIterable_Package **packages )
 {
-    FIXME( "iface %p, sid %s, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .name = name, .publisher = publisher, .types = PackageTypes_Main };
+
+    TRACE( "iface %p, sid %s, name %s, publisher %s, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), packages );
+
+    if (WindowsIsStringEmpty( name ) || WindowsIsStringEmpty( publisher )) return E_INVALIDARG;
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindUsers( IPackageManager *iface, HSTRING name, IIterable_PackageUserInformation **users )
@@ -263,8 +254,8 @@ static HRESULT WINAPI package_manager_SetPackageState( IPackageManager *iface, H
 
 static HRESULT WINAPI package_manager_FindPackageByPackageFullName( IPackageManager *iface, HSTRING name, IPackage **package )
 {
-    FIXME( "iface %p, name %s, package %p stub!\n", iface, debugstr_hstring(name), package );
-    return E_NOTIMPL;
+    TRACE( "iface %p, name %s, package %p.\n", iface, debugstr_hstring(name), package );
+    return find_package_of_all_users( name, package );
 }
 
 static HRESULT WINAPI package_manager_CleanupPackageForUserAsync( IPackageManager *iface, HSTRING name, HSTRING sid,
@@ -277,26 +268,29 @@ static HRESULT WINAPI package_manager_CleanupPackageForUserAsync( IPackageManage
 static HRESULT WINAPI package_manager_FindPackagesByPackageFamilyName( IPackageManager *iface, HSTRING family_name,
     IIterable_Package **packages )
 {
-    FIXME( "iface %p, family_name %s, packages %p stub!\n", iface, debugstr_hstring(family_name), packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .family_name = family_name, .types = PackageTypes_Main };
+
+    TRACE( "iface %p, family_name %s, packages %p.\n", iface, debugstr_hstring(family_name), packages );
+
+    if (WindowsIsStringEmpty( family_name )) return E_INVALIDARG;
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityIdPackageFamilyName( IPackageManager *iface, HSTRING sid,
     HSTRING family_name, IIterable_Package **packages )
 {
-#ifdef __LIBERNT__
+    const struct package_filter filter = { .family_name = family_name, .types = PackageTypes_Main };
+
     TRACE( "iface %p, sid %s, family_name %s, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), packages );
-    return find_family_packages_of_user( sid, family_name, packages );
-#else
-    FIXME( "iface %p, sid %s, family_name %s, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), packages );
-    return E_NOTIMPL;
-#endif
+
+    if (WindowsIsStringEmpty( family_name )) return E_INVALIDARG;
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager_FindPackageByUserSecurityIdPackageFullName( IPackageManager *iface, HSTRING sid, HSTRING name, IPackage **package )
 {
-    FIXME( "iface %p, sid %s, name %s, package %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), package );
-    return E_NOTIMPL;
+    TRACE( "iface %p, sid %s, name %s, package %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), package );
+    return find_package_of_user( sid, name, package );
 }
 
 static const struct IPackageManagerVtbl package_manager_vtbl =
@@ -332,8 +326,8 @@ DEFINE_IINSPECTABLE( package_manager2, IPackageManager2, struct package_manager,
 static HRESULT WINAPI package_manager2_RemovePackageWithOptionsAsync( IPackageManager2 *iface, HSTRING name, RemovalOptions options,
     IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    FIXME( "iface %p, name %s, options %d, operation %p stub!\n", iface, debugstr_hstring(name), options, operation );
-    return E_NOTIMPL;
+    TRACE( "iface %p, name %s, options %d, operation %p.\n", iface, debugstr_hstring(name), options, operation );
+    return remove_package( name, options, operation );
 }
 
 static HRESULT WINAPI package_manager2_StagePackageWithOptionsAsync( IPackageManager2 *iface, IUriRuntimeClass *uri, IIterable_Uri *dependencies,
@@ -352,53 +346,65 @@ static HRESULT WINAPI package_manager2_RegisterPackageByFullNameAsync( IPackageM
 
 static HRESULT WINAPI package_manager2_FindPackagesWithPackageTypes( IPackageManager2 *iface, PackageTypes types, IIterable_Package **packages )
 {
-#ifdef __LIBERNT__
+    const struct package_filter filter = { .types = types };
+
     TRACE( "iface %p, types %d, packages %p.\n", iface, types, packages );
-    return find_packages_of_all_users( packages );
-#else
-    FIXME( "iface %p, types %d, packages %p stub!\n", iface, types, packages );
-    return E_NOTIMPL;
-#endif
+
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdWithPackageTypes( IPackageManager2 *iface, HSTRING sid,
     PackageTypes types, IIterable_Package **packages )
 {
-    FIXME( "iface %p, sid %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), types, packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .types = types };
+
+    TRACE( "iface %p, sid %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), types, packages );
+
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByNamePublisherWithPackageTypes( IPackageManager2 *iface, HSTRING name, HSTRING publisher,
     PackageTypes types, IIterable_Package **packages )
 {
-    FIXME( "iface %p, name %s, publisher %s, types %d, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .name = name, .publisher = publisher, .types = types };
+
+    TRACE( "iface %p, name %s, publisher %s, types %d, packages %p.\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
+
+    if (WindowsIsStringEmpty( name ) || WindowsIsStringEmpty( publisher )) return E_INVALIDARG;
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdNamePublisherWithPackageTypes( IPackageManager2 *iface, HSTRING sid, HSTRING name,
     HSTRING publisher, PackageTypes types, IIterable_Package **packages )
 {
-    FIXME( "iface %p, sid %s, name %s, publisher %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .name = name, .publisher = publisher, .types = types };
+
+    TRACE( "iface %p, sid %s, name %s, publisher %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
+
+    if (WindowsIsStringEmpty( name ) || WindowsIsStringEmpty( publisher )) return E_INVALIDARG;
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByPackageFamilyNameWithPackageTypes( IPackageManager2 *iface, HSTRING family_name, PackageTypes types,
    IIterable_Package **packages )
 {
-    FIXME( "iface %p, family_name %s, types %d, packages %p stub!\n", iface, debugstr_hstring(family_name), types, packages );
-    return E_NOTIMPL;
+    const struct package_filter filter = { .family_name = family_name, .types = types };
+
+    TRACE( "iface %p, family_name %s, types %d, packages %p.\n", iface, debugstr_hstring(family_name), types, packages );
+
+    if (WindowsIsStringEmpty( family_name )) return E_INVALIDARG;
+    return find_packages_of_all_users( &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdPackageFamilyNameWithPackageTypes( IPackageManager2 *iface, HSTRING sid, HSTRING family_name,
     PackageTypes types, IIterable_Package **packages )
 {
-#ifdef __LIBERNT__
+    const struct package_filter filter = { .family_name = family_name, .types = types };
+
     TRACE( "iface %p, sid %s, family_name %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), types, packages );
-    return find_family_packages_of_user( sid, family_name, packages );
-#else
-    FIXME( "iface %p, sid %s, family_name %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), types, packages );
-    return E_NOTIMPL;
-#endif
+
+    if (WindowsIsStringEmpty( family_name )) return E_INVALIDARG;
+    return find_packages_of_user( sid, &filter, packages );
 }
 
 static HRESULT WINAPI package_manager2_StageUserDataAsync( IPackageManager2 *iface, HSTRING name,
@@ -446,8 +452,9 @@ static HRESULT WINAPI package_manager9_AddPackageByUriAsync( IPackageManager9 *i
 
     if (!operation) return E_POINTER;
     *operation = NULL;
-    /* FIXME: there is no package deployment engine, so every deployment fails with ERROR_INSTALL_FAILED */
-    return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ), operation );
+    /* TODO: package files */
+    return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ), HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED ),
+                                               operation );
 }
 
 static HRESULT WINAPI package_manager9_StagePackageByUriAsync( IPackageManager9 *iface, IUriRuntimeClass *uri, IStagePackageOptions *options,
