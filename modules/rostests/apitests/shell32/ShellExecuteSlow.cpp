@@ -30,6 +30,38 @@ static void TestSlow(PCSTR What, SHELLEXECUTEINFOW *Info)
     EndHeldServer(&Server);
 }
 
+/* what a folder window does for a double click or for "Open" of the menu */
+static void TestSlowMenu(PCSTR What, PCWSTR Link, PCWSTR Parameters)
+{
+    CMINVOKECOMMANDINFOEX Info = { sizeof(Info), CMIC_MASK_ASYNCOK | CMIC_MASK_FLAG_NO_UI | CMIC_MASK_UNICODE };
+    CComPtr<IPersistFile> File;
+    CComPtr<IContextMenu> Menu;
+    HELD_SERVER Server;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IPersistFile, &File));
+    if (SUCCEEDED(hr))
+        hr = File->QueryInterface(IID_PPV_ARG(IContextMenu, &Menu));
+    ok(hr == S_OK, "%s: There is no menu, 0x%lx\n", What, hr);
+    if (FAILED(hr))
+        return;
+    if (!StartHeldServer(&Server))
+    {
+        skip("Port 445 of this computer is taken: error %d\n", WSAGetLastError());
+        return;
+    }
+    hr = File->Load(Link, STGM_READ);
+    ok(hr == S_OK, "%s: Load gave 0x%lx\n", What, hr);
+    Info.lpVerb = "open";
+    Info.lpVerbW = L"open";
+    Info.lpParametersW = Parameters;
+    Info.nShow = SW_SHOWNORMAL;
+    hr = Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
+    ok(hr == S_OK, "%s: InvokeCommand gave 0x%lx\n", What, hr);
+    ok(WaitForSingleObject(Server.Asked, hr == S_OK ? HELD_LIMIT : 0) == WAIT_OBJECT_0, "%s: The server was not asked\n", What);
+    ok(!EndHeldServer(&Server), "%s: The menu waited until the client gave up on the server\n", What);
+}
+
 static void TestProcessHandle(void)
 {
     SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_ASYNCOK | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI };
@@ -143,6 +175,13 @@ START_TEST(ShellExecuteSlow)
     Info.fMask = SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI;
     Info.lpFile = Link;
     TestSlow("A shortcut", &Info);
+
+    HeldServerPath(15, L"\\lntheld\\file.txt", File, _countof(File));
+    ok(CreateLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
+    TestSlowMenu("The menu of a shortcut", Link, NULL);
+    HeldServerPath(16, L"\\lntheld\\file.txt", File, _countof(File));
+    ok(CreateLink(Link, File), "The shortcut could not be created, error %lu\n", GetLastError());
+    TestSlowMenu("The menu of a shortcut, with parameters", Link, L"parameter");
     DeleteFileW(Link);
     WSACleanup();
 }

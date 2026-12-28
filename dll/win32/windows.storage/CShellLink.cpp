@@ -2859,8 +2859,8 @@ HRESULT CShellLink::LoadInTime(PCWSTR Path)
 
 struct LINK_INVOKE
 {
-    CMINVOKECOMMANDINFO Info;
-    CComHeapPtr<WCHAR> Path;
+    CMINVOKECOMMANDINFOEX Info;
+    CComHeapPtr<WCHAR> Path, Parameters, Directory;
 };
 
 static DWORD WINAPI LinkInvokeThread(LPVOID Parameter)
@@ -2872,25 +2872,49 @@ static DWORD WINAPI LinkInvokeThread(LPVOID Parameter)
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IPersistFile, &File))) &&
         SUCCEEDED(File->Load(Invoke->Path, STGM_READ)) && SUCCEEDED(File->QueryInterface(IID_PPV_ARG(IContextMenu, &Menu))))
     {
-        Menu->InvokeCommand(&Invoke->Info);
+        Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Invoke->Info);
     }
     delete Invoke;
     return 0;
 }
 
-HRESULT CShellLink::InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command)
+static HRESULT CopyInvokeText(LPCMINVOKECOMMANDINFO Info, PCSTR Text, PCWSTR TextW, CComHeapPtr<WCHAR> &Copy)
 {
+    if (IsUnicode(*Info) && !StrIsNullOrEmpty(TextW))
+        return SHStrDupW(TextW, &Copy);
+    return StrIsNullOrEmpty(Text) ? S_OK : SHStrDupA(Text, &Copy);
+}
+
+HRESULT CShellLink::InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command, PCWSTR Path)
+{
+    const ULONG Kept = CMIC_MASK_FLAG_NO_UI | CMIC_MASK_HOTKEY | CMIC_MASK_PTINVOKE;
+    LPCMINVOKECOMMANDINFOEX InfoEx = (LPCMINVOKECOMMANDINFOEX)Info;
+    const BOOL Unicode = IsUnicode(*Info);
     LINK_INVOKE *Invoke = new LINK_INVOKE();
 
     if (!Invoke)
         return E_OUTOFMEMORY;
     Invoke->Info.cbSize = sizeof(Invoke->Info);
-    Invoke->Info.fMask = (Info->fMask & CMIC_MASK_FLAG_NO_UI) | CMIC_MASK_NOASYNC;
+    Invoke->Info.fMask = (Info->fMask & Kept) | CMIC_MASK_NOASYNC | CMIC_MASK_UNICODE;
     Invoke->Info.hwnd = Info->hwnd;
     Invoke->Info.lpVerb = MAKEINTRESOURCEA(Command);
+    Invoke->Info.lpVerbW = MAKEINTRESOURCEW(Command);
     Invoke->Info.nShow = Info->nShow;
-    if (FAILED(SHStrDupW(m_pszLatePath, &Invoke->Path)) ||
-        !SHCreateThread(LinkInvokeThread, Invoke, CTF_COINIT | CTF_PROCESS_REF, NULL))
+    Invoke->Info.dwHotKey = Info->dwHotKey;
+    if (Info->cbSize >= sizeof(*InfoEx))
+        Invoke->Info.ptInvoke = InfoEx->ptInvoke;
+    else
+        Invoke->Info.fMask &= ~CMIC_MASK_PTINVOKE;
+    if (FAILED(SHStrDupW(Path, &Invoke->Path)) ||
+        FAILED(CopyInvokeText(Info, Info->lpParameters, Unicode ? InfoEx->lpParametersW : NULL, Invoke->Parameters)) ||
+        FAILED(CopyInvokeText(Info, Info->lpDirectory, Unicode ? InfoEx->lpDirectoryW : NULL, Invoke->Directory)))
+    {
+        delete Invoke;
+        return E_OUTOFMEMORY;
+    }
+    Invoke->Info.lpParametersW = Invoke->Parameters;
+    Invoke->Info.lpDirectoryW = Invoke->Directory;
+    if (!SHCreateThread(LinkInvokeThread, Invoke, CTF_COINIT | CTF_PROCESS_REF, NULL))
     {
         delete Invoke;
         return E_OUTOFMEMORY;
@@ -3045,12 +3069,19 @@ HRESULT STDMETHODCALLTYPE CShellLink::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
         BOOL Parameters = IsUnicode(*lpici) ? !StrIsNullOrEmpty(pEx->lpParametersW) : !StrIsNullOrEmpty(lpici->lpParameters);
 
         if (!Parameters && !(lpici->fMask & CMIC_MASK_NOASYNC))
-            return InvokeLate(lpici, idCmd);
+            return InvokeLate(lpici, idCmd, m_pszLatePath);
 
         CComHeapPtr<WCHAR> Path(m_pszLatePath.Detach());
         HRESULT hrLoad = Load(Path, STGM_READ);
         if (FAILED(hrLoad))
             return hrLoad;
+    }
+
+    WCHAR Target[MAX_PATH];
+    if ((lpici->fMask & CMIC_MASK_ASYNCOK) && !(lpici->fMask & CMIC_MASK_NOASYNC) && m_sLinkPath && !m_bDirty &&
+        GetTargetPath(Target) && LntIsSlowPath(Target))
+    {
+        return InvokeLate(lpici, idCmd, m_sLinkPath);
     }
 
     /* FIXME: get using interface set from IObjectWithSite?? */

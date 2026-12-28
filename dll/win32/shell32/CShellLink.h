@@ -120,7 +120,7 @@ private:
     HRESULT DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb = NULL);
     HRESULT DoOpenFileLocation();
     HRESULT LoadInTime(PCWSTR Path);
-    HRESULT InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command);
+    HRESULT InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command, PCWSTR Path);
 
 public:
     CShellLink();
