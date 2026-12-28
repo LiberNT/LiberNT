@@ -2655,6 +2655,29 @@ UserEndDisplayJoin(VOID)
         UserQueueDisplayConfigurationUpdate();
 }
 
+/* As at boot, a display takes the closest mode when its monitor does not list the stored one */
+static VOID
+UserFitJoiningMode(
+    _Inout_ STORED_DISPLAY *pStored)
+{
+    PDEVMODEW pdm;
+
+    ASSERT(pStored->bAttach);
+    (VOID)UserListJoiningModes(pStored->pGraphicsDevice);
+    if (LDEVOBJ_bProbeAndCaptureDevmode(pStored->pGraphicsDevice, &pStored->dm, &pdm, FALSE))
+    {
+        ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+        return;
+    }
+    if (!LDEVOBJ_bProbeAndCaptureDevmode(pStored->pGraphicsDevice, &pStored->dm, &pdm, TRUE))
+        return;
+    pStored->dm.dmBitsPerPel = pdm->dmBitsPerPel;
+    pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
+    pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
+    pStored->dm.dmDisplayFrequency = pdm->dmDisplayFrequency;
+    ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+}
+
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
@@ -2662,7 +2685,7 @@ UserApplyStoredDisplaySettings(
     _In_ BOOL bKeepSessionDetach)
 {
     STORED_DISPLAY *aStored;
-    PGRAPHICS_DEVICE pGraphicsDevice;
+    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain = NULL;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
     LONG lResult;
@@ -2713,8 +2736,17 @@ UserApplyStoredDisplaySettings(
     cStored = UserStoreDuplicatesOfMain(aStored, cStored);
     cStored = UserStoreUnarrangedDisplays(aStored, cStored);
     UserSeparateNewDisplays(aStored, cStored);
-    lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY,
-                                       bKeepSessionDetach ? UserRecallDisplayLayout(aStored, cStored) : NULL);
+    if (bKeepSessionDetach)
+        pgdMain = UserRecallDisplayLayout(aStored, cStored);
+    for (i = 0; bKeepSessionDetach && i < cStored; i++)
+    {
+        if (!(aStored[i].pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+            !UserStoredDuplicate(aStored, cStored, i))
+        {
+            UserFitJoiningMode(&aStored[i]);
+        }
+    }
+    lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY, pgdMain);
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }

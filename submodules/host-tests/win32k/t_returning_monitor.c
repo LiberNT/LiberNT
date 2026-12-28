@@ -11,12 +11,24 @@
 #include "win32k_displays.h"
 #include <pthread.h>
 
+static ULONG ScaledModes;
+
+BOOL NTAPI LDEVOBJ_bCaptureScaledMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *Requested, PDEVMODEW *Selected)
+{
+    ScaledModes++;
+    *Selected = CopyMode(Requested);
+    return TRUE;
+}
+
 PPDEVOBJ gppdevDetached;
 BOOLEAN gbConsoleSession = TRUE;
 ULONG gulRemoteSessionId = MAXULONG;
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
 
 static BOOL MainSaved;
+/* The size, the place and the depth saved for the second display */
+static ULONG SecondSaved, SecondHeight, SecondDepth = 32;
+static LONG SecondLeft;
 
 /* Only the main display can have settings in the registry */
 /* With a writable registry every display has a key; only the main display has settings in it */
@@ -25,7 +37,7 @@ static ULONG KeyDevice, StoredAttach[DISPLAY_COUNT];
 
 NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key)
 {
-    if (!MainSaved && !Writable)
+    if (!MainSaved && !Writable && SecondSaved == 0)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     *Key = (HKEY)&MainSaved;
     return STATUS_SUCCESS;
@@ -38,7 +50,7 @@ NTSTATUS NTAPI RegQueryValue(HKEY Key, PCWSTR Name, ULONG Type, PVOID Data, PULO
 
     HOST_CHECK(Key == (HKEY)&MainSaved && Type == REG_SZ);
     for (i = 0; i < DISPLAY_COUNT && wcscmp(Name, Devices[i].szNtDeviceName) != 0; i++);
-    if (i == DISPLAY_COUNT || (i != 0 && !Writable))
+    if (i == DISPLAY_COUNT || (!Writable && !(i == 0 && MainSaved) && !(i == 1 && SecondSaved != 0)))
         return STATUS_OBJECT_NAME_NOT_FOUND;
     DeviceKey[0] = (WCHAR)(L'0' + i);
     RtlCopyMemory(Data, DeviceKey, sizeof(DeviceKey));
@@ -50,6 +62,20 @@ BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
     BOOL Width = wcscmp(Name, L"DefaultSettings.XResolution") == 0;
 
     HOST_CHECK(Key == (HKEY)&MainSaved);
+    if (KeyDevice == 1 && SecondSaved != 0)
+    {
+        if (Width)
+            *Value = SecondSaved;
+        else if (wcscmp(Name, L"DefaultSettings.YResolution") == 0)
+            *Value = SecondHeight;
+        else if (wcscmp(Name, L"DefaultSettings.BitsPerPel") == 0)
+            *Value = SecondDepth;
+        else if (wcscmp(Name, L"Attach.RelativeX") == 0)
+            *Value = (DWORD)SecondLeft;
+        else
+            return FALSE;
+        return TRUE;
+    }
     if (!MainSaved || KeyDevice != 0 || (!Width && wcscmp(Name, L"DefaultSettings.YResolution") != 0))
         return FALSE;
     *Value = Width ? 1360 : 765;
@@ -66,7 +92,7 @@ VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
     KeyDevice = Attributes->ObjectName->Buffer[0] - L'0';
-    HOST_CHECK(KeyDevice < DISPLAY_COUNT && (Writable || (MainSaved && KeyDevice == 0)));
+    HOST_CHECK(KeyDevice < DISPLAY_COUNT && (Writable || (MainSaved && KeyDevice == 0) || (SecondSaved != 0 && KeyDevice == 1)));
     *Key = &MainSaved;
     return STATUS_SUCCESS;
 }
@@ -182,6 +208,99 @@ static VOID TestOtherMonitor(VOID)
                    DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360, "another monitor: the display takes a mode of it");
     CheckNothingHeld();
     Modes[1][0].dmPelsWidth = 1360;
+}
+
+/* A monitor that does not list the mode saved for its display still shows the desktop */
+static VOID TestSavedMode(ULONG Saved, ULONG Height, ULONG Depth, ULONG Expected)
+{
+    BOOL Listed = Saved == Expected && Height == 765 && Depth == 32;
+
+    SecondHeight = Height;
+    SecondDepth = Depth;
+    SecondLeft = 1360;
+    Start(2);
+    SetLost(2);
+    CheckDesktop("a saved mode", 1);
+    ForgetLayouts();
+    SecondSaved = Saved;
+    SetLost(0);
+    HOST_CHECK_MSG(DesktopDisplay(1) != NULL, "%u saved: the display is off the desktop", Saved);
+    if (DesktopDisplay(1) != NULL)
+    {
+        HOST_CHECK_MSG(DesktopDisplay(1)->pdmwDev->dmPelsWidth == Expected && DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360 &&
+                       DesktopDisplay(1)->pdmwDev->dmPelsHeight == 765 && DesktopDisplay(1)->pdmwDev->dmBitsPerPel == 32,
+                       "%u saved: the display is %u wide at %d", Saved, (ULONG)DesktopDisplay(1)->pdmwDev->dmPelsWidth,
+                       (int)DesktopDisplay(1)->pdmwDev->dmPosition.x);
+    }
+    HOST_CHECK(SourceOn[1]);
+    CheckNothingHeld();
+
+    /* A program that applies the saved modes itself gets the error */
+    SetLost(2);
+    Lost[1] = FALSE;
+    HOST_CHECK(UserApplyStoredDisplaySettings(0, FALSE) == (Listed ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_BADMODE));
+    HOST_CHECK((DesktopDisplay(1) != NULL) == Listed);
+    SecondSaved = 0;
+}
+
+/* A display that duplicates the main one shows its size scaled, also when its monitor does not list that size */
+static VOID TestSavedDuplicate(VOID)
+{
+    Start(2);
+    SetLost(2);
+    ForgetLayouts();
+    Modes[1][0].dmPelsWidth = 1280;
+    SecondSaved = 1360;
+    SecondHeight = 765;
+    SecondDepth = 32;
+    SecondLeft = 0;
+    ScaledModes = 0;
+    SetLost(0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsWidth == 1360 && ScaledModes != 0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPosition.x == 0);
+    Modes[1][0].dmPelsWidth = 1360;
+    SecondSaved = 0;
+}
+
+/* A display that comes back takes the mode it had, not the first one its monitor lists */
+static VOID TestRememberedMode(VOID)
+{
+    Start(2);
+    SetMode(&Pdevs[1], &Modes[1][1]);
+    Pdevs[1].pdmwDev->dmPosition.x = 1360;
+    SetLost(2);
+    CheckDesktop("a remembered mode", 1);
+    SetLost(0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsWidth == 1024 &&
+               DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360);
+}
+
+/* The monitor lists the size the display had, but not with its frequency */
+static VOID TestOtherFrequency(VOID)
+{
+    Start(2);
+    SetLost(2);
+    CheckDesktop("another frequency", 1);
+    Modes[1][0].dmDisplayFrequency = 75;
+    SetLost(0);
+    CheckDesktop("another frequency", 3);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmDisplayFrequency == 75);
+    Modes[1][0].dmDisplayFrequency = 60;
+}
+
+static VOID TestSavedNoModes(VOID)
+{
+    ULONG Count = ModeCounts[1];
+
+    Start(2);
+    SetLost(2);
+    SecondSaved = 1920;
+    ModeCounts[1] = 0;
+    SetLost(0);
+    CheckDesktop("a saved mode and a monitor without modes", 1);
+    HOST_CHECK(!SourceOn[1]);
+    ModeCounts[1] = Count;
+    SecondSaved = 0;
 }
 
 static VOID TestFailedAttach(VOID)
@@ -722,6 +841,15 @@ int main(void)
     TestReturn("the third of three", 3, 4);
     TestReturn("the second and the third", 3, 6);
     TestOtherMonitor();
+    TestSavedMode(1360, 765, 32, 1360);
+    TestSavedMode(1024, 765, 32, 1024);
+    TestSavedMode(1920, 1080, 32, 1360);
+    TestSavedMode(1360, 1080, 32, 1360);
+    TestSavedMode(1360, 765, 16, 1360);
+    TestSavedDuplicate();
+    TestRememberedMode();
+    TestSavedNoModes();
+    TestOtherFrequency();
     TestFailedAttach();
     TestNoModes();
     TestOneOfTwoJoins();

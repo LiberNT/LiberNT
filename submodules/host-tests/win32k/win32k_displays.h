@@ -253,7 +253,6 @@ BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW
     DEVMODEW Mode;
     ULONG i;
 
-    HOST_CHECK(!Closest || Unarranged[IndexOfDevice(pGraphicsDevice)]);
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
         Mode = *pGraphicsDevice->pDevModeList[i].pdm;
@@ -262,8 +261,12 @@ BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW
             *Selected = CopyMode(&Mode);
             return TRUE;
         }
-        if (Mode.dmPelsWidth != Requested->dmPelsWidth || Mode.dmPelsHeight != Requested->dmPelsHeight)
+        if (Mode.dmPelsWidth != Requested->dmPelsWidth || Mode.dmPelsHeight != Requested->dmPelsHeight ||
+            ((Requested->dmFields & DM_DISPLAYFREQUENCY) && Mode.dmDisplayFrequency != Requested->dmDisplayFrequency) ||
+            ((Requested->dmFields & DM_BITSPERPEL) && Mode.dmBitsPerPel != Requested->dmBitsPerPel))
+        {
             continue;
+        }
         if (Requested->dmFields & DM_POSITION)
             Mode.dmPosition = Requested->dmPosition;
         Mode.dmFields |= DM_POSITION;
