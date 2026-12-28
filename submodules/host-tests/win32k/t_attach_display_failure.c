@@ -153,6 +153,25 @@ static VOID TestLastUse(BOOL Removed)
     Joining.bRemoved = FALSE;
 }
 
+/* The first desktop of a session leaves a display out that cannot be set up; the display can join later */
+static VOID TestFailedCreation(PDEVMODEW Mode)
+{
+    ULONG Flags;
+
+    for (Failure = 0; Failure < FailDesktop; Failure++)
+    {
+        for (Flags = 0; Flags <= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP; Flags += DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+        {
+            Joining.StateFlags = Flags;
+            Driver.cRefs = 1;
+            HOST_CHECK(PDEVOBJ_Create(&Joining, Mode, 0, LDEV_DEVICE_DISPLAY) == NULL);
+            HOST_CHECK_MSG(Joining.StateFlags == Flags, "creation, failure %u: flags %#lx, were %#lx", Failure, Joining.StateFlags, Flags);
+            HOST_CHECK(gppdevList == NULL && Driver.cRefs == 1);
+        }
+    }
+    Joining.StateFlags = 0;
+}
+
 int main(void)
 {
     MDEVOBJ *Desktop, *Before;
@@ -192,6 +211,7 @@ int main(void)
             ExFreePoolWithTag(Desktop, GDITAG_MDEV);
         }
     }
+    TestFailedCreation(&Mode);
     TestLastUse(FALSE);
     TestLastUse(TRUE);
     TestMoveToOpenPdev(&Mode);
