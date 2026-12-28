@@ -4305,6 +4305,8 @@ UserSetSpanningTopology(
     PPDEVOBJ ppdev, ppdevMain;
     ULONG i, cx, cy, cStored = 0, cOff = 0, iInternal = MAXULONG, iExternal = 1;
     LONG lRet = ERROR_SUCCESS, lResult, x = 0;
+    /* Winlogon moves the desktop to one display before the session gives the console away */
+    const BOOL bOneExternal = UserIsLogonProcess(PsGetCurrentProcessId());
 
     ASSERT(gpmdev != NULL);
     ASSERT(bApply || !bStore);
@@ -4325,7 +4327,8 @@ UserSetSpanningTopology(
             RtlCopyMemory(&aStored[cStored].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(aStored[cStored].dm)));
         }
         else if (ppdev == NULL && (Topology == SDC_TOPOLOGY_INTERNAL ? iInternal != MAXULONG :
-                                   Topology == SDC_TOPOLOGY_EXTERNAL && (cStored > iExternal || (iExternal == 1 && cStored == 0))))
+                                   Topology == SDC_TOPOLOGY_EXTERNAL &&
+                                   ((bOneExternal && cStored > iExternal) || (iExternal == 1 && cStored == 0))))
         {
             /* It stays off, which takes no mode */
             if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
@@ -4364,7 +4367,8 @@ UserSetSpanningTopology(
     }
     for (i = 0; i < cStored; i++)
     {
-        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == iInternal : Topology == SDC_TOPOLOGY_EXTERNAL ? i == iExternal : TRUE;
+        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == iInternal :
+                             Topology == SDC_TOPOLOGY_EXTERNAL ? (bOneExternal ? i == iExternal : i >= iExternal) : TRUE;
         if (Topology == SDC_TOPOLOGY_CLONE)
         {
             UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
@@ -4375,7 +4379,7 @@ UserSetSpanningTopology(
             aStored[i].dm.dmPelsWidth = aStored[i].dm.dmPelsHeight = 0;
         aStored[i].dm.dmPosition.x = x;
         aStored[i].dm.dmPosition.y = 0;
-        if (Topology == SDC_TOPOLOGY_EXTEND)
+        if (Topology == SDC_TOPOLOGY_EXTEND || Topology == SDC_TOPOLOGY_EXTERNAL)
             x += (LONG)aStored[i].dm.dmPelsWidth;
     }
     pgdMain = aStored[Topology == SDC_TOPOLOGY_EXTERNAL ? iExternal : Topology == SDC_TOPOLOGY_INTERNAL ? iInternal : 0].pGraphicsDevice;

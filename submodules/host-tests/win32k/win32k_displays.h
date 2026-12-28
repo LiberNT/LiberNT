@@ -43,6 +43,10 @@ PUSER_SESSION gpDisplaySession = &DisplaySession;
 PDESKTOP gpdeskInputDesktop = &InputDesktop;
 HDC hSystemBM;
 
+/* The caller is winlogon */
+static BOOL LogonProcess;
+BOOLEAN FASTCALL UserIsLogonProcess(HANDLE ProcessId) { return (BOOLEAN)LogonProcess; }
+
 static ULONG IndexOfDevice(PGRAPHICS_DEVICE pGraphicsDevice)
 {
     HOST_CHECK(pGraphicsDevice >= Devices && pGraphicsDevice < Devices + DISPLAY_COUNT);

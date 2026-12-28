@@ -254,7 +254,6 @@ PMONITOR NTAPI UserMonitorFromRect(PRECTL Rect, DWORD Flags)
 }
 
 BOOL FASTCALL IntIsJobUiLimited(ULONG Limit) { return FALSE; }
-BOOLEAN FASTCALL UserIsLogonProcess(HANDLE ProcessId) { return FALSE; }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 0; }
 VOID NTAPI RtlSetActiveConsoleId(ULONG SessionId) { }
 ULONG NTAPI RtlGetActiveConsoleId(VOID) { return 0; }
@@ -962,6 +961,55 @@ static VOID TestBothCards(VOID)
     Check("both cards are back", 6);
 }
 
+/* "Second screen only" of three displays is saved, and comes back whichever monitor or card goes meanwhile */
+static VOID TestExternalDisplays(ULONG On, BOOL Card)
+{
+    ULONG First, Second, Back;
+
+    StartOn(3, On, TRUE);
+    Choose(SDC_TOPOLOGY_EXTERNAL);
+    Check("the external displays", 6);
+    HOST_CHECK_MSG(SavedAttach[0] == 0 && SavedAttach[1] == 1 && SavedAttach[2] == 1, "saved %u, %u and %u", SavedAttach[0], SavedAttach[1], SavedAttach[2]);
+    for (First = 0; First < 3; First++)
+    {
+        for (Second = 0; Second < 3; Second++)
+        {
+            for (Back = 0; Back < 2; Back++)
+            {
+                if (Card)
+                    ToggleDevice(First);
+                else
+                    Plug(7 & ~(1 << First));
+                if (Second != First)
+                {
+                    if (Card)
+                        ToggleDevice(Second);
+                    else
+                        Plug(7 & ~(1 << First) & ~(1 << Second));
+                    HOST_CHECK_MSG(DesktopDisplay(3 - First - Second) != NULL, "without %u and %u nothing is shown", First, Second);
+                    if (Card)
+                        ToggleDevice(Back ? First : Second);
+                    else
+                        Plug(7 & ~(1 << (Back ? Second : First)));
+                }
+                if (Card)
+                    ToggleDevice(Second != First && Back ? Second : First);
+                else
+                    Plug(7);
+                Check("the external displays are back", 6);
+                HOST_CHECK_MSG(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPosition.x == 0 && DesktopDisplay(2) != NULL &&
+                               DesktopDisplay(2)->pdmwDev->dmPosition.x == (LONG)DesktopDisplay(1)->pdmwDev->dmPelsWidth,
+                               "%s %u and %u gone, back %u: at %d and %d", Card ? "cards" : "monitors", First, Second, Back,
+                               DesktopDisplay(1) ? (int)DesktopDisplay(1)->pdmwDev->dmPosition.x : -1, DesktopDisplay(2) ? (int)DesktopDisplay(2)->pdmwDev->dmPosition.x : -1);
+            }
+        }
+    }
+    Choose(SDC_TOPOLOGY_INTERNAL);
+    Check("the first display alone", 1);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Check("all displays", 7);
+}
+
 static VOID CheckApart(const char *Case, ULONG On, ULONG Failing)
 {
     RECTL Rect[DISPLAY_COUNT];
@@ -974,6 +1022,67 @@ static VOID CheckApart(const char *Case, ULONG On, ULONG Failing)
             HOST_CHECK_MSG(Rect[i].left >= Rect[j].right || Rect[j].left >= Rect[i].right, "%s, displays %#x, failure %u: two share a place", Case, On, Failing);
     }
     HOST_CHECK_MSG(gpmdev->cDev == 1 || MultiLayoutValid(Rect, gpmdev->cDev), "%s, displays %#x, failure %u: a gap", Case, On, Failing);
+}
+
+/* "Second screen only" that fails halfway saves nothing, so the saved layout comes back with the next event or start */
+static VOID TestExternalNotSaved(ULONG On)
+{
+    ULONG Attach[DISPLAY_COUNT], Failing, i;
+    DWORD Left[DISPLAY_COUNT];
+
+    for (Failing = 1; Failing < 10; Failing++)
+    {
+        StartOn(3, 7, TRUE);
+        Choose(SDC_TOPOLOGY_EXTEND);
+        for (i = 0; i < 3; i++)
+        {
+            if (!(On & (1u << i)))
+                HOST_CHECK(Change(i, 0, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+        }
+        if (On == 5)
+            HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+        Check("before", On);
+        RtlCopyMemory(Attach, SavedAttach, sizeof(Attach));
+        RtlCopyMemory(Left, SavedLeft, sizeof(Left));
+        if (Failing < 7)
+            FailAttachOf = Failing;
+        else if (Failing == 9)
+            LockedKey = 2;
+        else
+            *(Failing == 7 ? &FailDetach : &FailSwitch) = TRUE;
+        ModeSets = 0;
+        if (NtUserSetDisplayConfig(0, NULL, 0, NULL, SDC_TOPOLOGY_EXTERNAL | SDC_APPLY) != ERROR_SUCCESS)
+        {
+            HOST_CHECK_MSG(On != 3 || Failing != 4 || ModeSets == 0, "nobody joins or leaves, and the others are switched %u times", ModeSets);
+            HOST_CHECK_MSG(RtlEqualMemory(Attach, SavedAttach, sizeof(Attach)) && RtlEqualMemory(Left, SavedLeft, sizeof(Left)),
+                           "displays %#x, failure %u: something is saved", On, Failing);
+            FailAttachOf = 0;
+            FailDetach = FailSwitch = FALSE;
+            LockedKey = DISPLAY_COUNT;
+            HOST_CHECK(RunPasses() <= 6);
+            CheckApart("after the failure", On, Failing);
+            InterlockedExchange(&Devices[2].lMonitorEvent, 1);
+            UserQueueDisplayConfigurationUpdate();
+            HOST_CHECK(RunPasses() <= 6);
+            CheckApart("after an event", On, Failing);
+            ForgetLayouts();
+            HOST_CHECK(NtUserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+            HOST_CHECK(RunPasses() <= 6);
+            CheckApart("after a start", On, Failing);
+            for (i = 0; i < 3; i++)
+                HOST_CHECK_MSG(!(On & (1u << i)) || DesktopDisplay(i) != NULL, "displays %#x, failure %u: display %u is not back", On, Failing, i);
+        }
+        FailAttachOf = 0;
+        FailDetach = FailSwitch = FALSE;
+        LockedKey = DISPLAY_COUNT;
+        HOST_CHECK(RunPasses() <= 6);
+        Choose(SDC_TOPOLOGY_EXTERNAL);
+        Check("chosen again", 6);
+        CheckApart("chosen again", On, Failing);
+        HOST_CHECK(SavedAttach[0] == 0 && SavedAttach[1] == 1 && SavedAttach[2] == 1 && SavedLeft[1] == 0 && SavedLeft[2] == 1360);
+        HOST_CHECK_MSG(SavedLeft[0] == 0, "the place of the display that is saved off is now %d", SavedLeft[0]);
+        HOST_CHECK(!Devices[0].bLeftThisSession);
+    }
 }
 
 /* A layout is chosen while monitors are away, and they are back only after a restart */
@@ -2235,6 +2344,10 @@ int main(void)
     TestLayoutDuringWait(TRUE);
     TestBothCards();
     TestChoiceBesideUnknown();
+    for (i = 0; i < 8; i++)
+        TestExternalDisplays((ULONG[]){ 1, 2, 6, 7 }[i / 2], i % 2 != 0);
+    for (i = 0; i < 4; i++)
+        TestExternalNotSaved((ULONG[]){ 1, 3, 5, 7 }[i]);
     for (i = 1; i < 16; i++)
     {
         /* Choosing a layout needs two connected displays */
