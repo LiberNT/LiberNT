@@ -208,7 +208,7 @@ NtfsFlushFileRange(_In_ PVolumeContextBlock VolCB,
     }
     if (NT_SUCCESS(Status))
         Status = NtfsFlushStatus(VolCB, NtfsPersistPendingSize(VolCB, FileCB, FALSE));
-    if (NT_SUCCESS(Status) && ReadAcquire(&FileCB->ArchivePending))
+    if (NT_SUCCESS(Status) && !Offset && ReadAcquire(&FileCB->ArchivePending))
         Status = NtfsFlushStatus(VolCB, NtfsApplyPendingArchive(VolCB, FileCB));
 
     /* Metadata the library is holding back has to reach the disk too. */
