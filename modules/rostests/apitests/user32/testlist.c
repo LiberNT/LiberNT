@@ -159,6 +159,7 @@ extern void func_IsTopLevelWindow(void);
 extern void func_IsServerSideWindow(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
+extern void func_KeepLastError(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
@@ -468,6 +469,7 @@ const struct test winetest_testlist[] =
     { "IsServerSideWindow", func_IsServerSideWindow },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
+    { "KeepLastError", func_KeepLastError },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },

@@ -157,6 +157,7 @@ list(APPEND SOURCE
     IsServerSideWindow.c
     JobUiWindowAccess.c
     KbdLayout.c
+    KeepLastError.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
