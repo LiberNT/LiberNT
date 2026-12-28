@@ -1700,6 +1700,165 @@ TestShownOrderRepaint(DWORD View)
     DestroyWindow(hWnd);
 }
 
+/* an unusual number of items, so that few other allocations have the size of a layout array */
+#define FAILED_ITEMS 29
+
+static SIZE_T FailedSize;
+static UINT FailedCount;
+
+static HLOCAL WINAPI
+HookLocalAlloc(UINT Flags, SIZE_T Size)
+{
+    if (!FailedSize || Size != FailedSize)
+        return LocalAlloc(Flags, Size);
+    FailedCount++;
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+static PULONG_PTR
+FindImport(HMODULE Module, PCSTR Name)
+{
+    PBYTE Base = (PBYTE)Module;
+    PIMAGE_NT_HEADERS Headers = (PIMAGE_NT_HEADERS)(Base + ((PIMAGE_DOS_HEADER)Base)->e_lfanew);
+    PIMAGE_IMPORT_DESCRIPTOR Import;
+    PIMAGE_THUNK_DATA Names, Functions;
+
+    Import = (PIMAGE_IMPORT_DESCRIPTOR)(Base +
+             Headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; Import->Name; Import++)
+    {
+        Names = (PIMAGE_THUNK_DATA)(Base + Import->OriginalFirstThunk);
+        Functions = (PIMAGE_THUNK_DATA)(Base + Import->FirstThunk);
+        for (; Names->u1.AddressOfData; Names++, Functions++)
+        {
+            if (!IMAGE_SNAP_BY_ORDINAL(Names->u1.Ordinal) &&
+                !strcmp((PCSTR)((PIMAGE_IMPORT_BY_NAME)(Base + Names->u1.AddressOfData))->Name, Name))
+                return (PULONG_PTR)&Functions->u1.Function;
+        }
+    }
+    return NULL;
+}
+
+static ULONG_PTR
+ReplaceImport(PULONG_PTR Import, ULONG_PTR Function)
+{
+    ULONG_PTR Old;
+    DWORD Protect;
+
+    if (!Import || !VirtualProtect(Import, sizeof(*Import), PAGE_READWRITE, &Protect))
+        return 0;
+    Old = *Import;
+    *Import = Function;
+    VirtualProtect(Import, sizeof(*Import), Protect, &Protect);
+    return Old;
+}
+
+/* calls the function that the list view imports */
+static HLOCAL
+LocalAllocOfList(PULONG_PTR Import, SIZE_T Size)
+{
+    return ((HLOCAL (WINAPI *)(UINT, SIZE_T))*Import)(LPTR, Size);
+}
+
+static void
+CheckOrderKeys(HWND hWnd, LPCSTR All)
+{
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_HOME, FALSE);
+    ok_char(FocusedName(hWnd), All[0]);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_END, FALSE);
+    ok_char(FocusedName(hWnd), All[FAILED_ITEMS - 1]);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_END, TRUE);
+    ok_char(FocusedName(hWnd), All[FAILED_ITEMS - 1]);
+    CheckSelected(hWnd, All, All + 5, __LINE__);
+    FocusNamed(hWnd, All[5]);
+    PressKey(hWnd, VK_HOME, TRUE);
+    ok_char(FocusedName(hWnd), All[0]);
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETSELECTEDCOUNT, 0, 0), 6);
+}
+
+/* the headers must be above the first item, and the arrows and the page keys follow the shown order */
+static void
+CheckPositions(HWND hWnd, LPCSTR All, DWORD View)
+{
+    RECT Header = {0, LVGGR_HEADER}, Item = {LVIR_BOUNDS};
+
+    ok_long((LONG)SendMessageW(hWnd, LVM_GETGROUPRECT, 1, (LPARAM)&Header), TRUE);
+    ok(Header.bottom > Header.top, "the header is from %ld to %ld\n", Header.top, Header.bottom);
+    ok_long(ListView_GetItemRect(hWnd, FindNamed(hWnd, All[0]), &Item, LVIR_BOUNDS), TRUE);
+    ok(Item.top >= Header.bottom, "the first item is at %ld, the header ends at %ld\n", Item.top, Header.bottom);
+    FocusNamed(hWnd, All[0]);
+    PressKey(hWnd, VK_DOWN, FALSE);
+    if (View == LV_VIEW_DETAILS)
+        ok_char(FocusedName(hWnd), All[1]);
+    else
+        ok(FocusedName(hWnd) > All[0], "Down went from %c to %c\n", All[0], FocusedName(hWnd));
+    PressKey(hWnd, VK_UP, FALSE);
+    ok_char(FocusedName(hWnd), All[0]);
+    PressKey(hWnd, VK_NEXT, FALSE);
+    ok(FocusedName(hWnd) > All[0], "Page Down stayed on %c\n", All[0]);
+}
+
+/* the layout must follow a sort and a change of view when no array of one element for each item can be allocated */
+static void
+TestShownOrderLowMemory(void)
+{
+    /* for each item: an index, a position, and a number with an index */
+    static const SIZE_T Sizes[] = {sizeof(INT), sizeof(POINT), sizeof(ULONGLONG) + 2 * sizeof(INT)};
+    CHAR All[FAILED_ITEMS + 1] = "";
+    PULONG_PTR Import;
+    ULONG_PTR Old;
+    HWND hWnd;
+    UINT i, j;
+
+    for (i = 0; i < _countof(Sizes); i++)
+    {
+        hWnd = CreateGroupedList(0, LV_VIEW_DETAILS);
+        if (!hWnd)
+            return;
+        for (j = 0; j < FAILED_ITEMS; j++)
+        {
+            All[j] = (CHAR)('A' + j);
+            AddNamed(hWnd, 0, All[j], 1);
+        }
+        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+        UpdateWindow(hWnd);
+        ok_shown(hWnd, 1, All);
+
+        Import = FindImport((HMODULE)GetClassLongPtrW(hWnd, GCLP_HMODULE), "LocalAlloc");
+        Old = ReplaceImport(Import, (ULONG_PTR)HookLocalAlloc);
+        ok(Old != 0, "LocalAlloc of the list view was not replaced\n");
+        if (!Old)
+        {
+            DestroyWindow(hWnd);
+            return;
+        }
+        FailedCount = 0;
+        FailedSize = FAILED_ITEMS * Sizes[i];
+        ok(LocalAllocOfList(Import, FailedSize) == NULL, "the allocation did not fail\n");
+        ok_long((LONG)SendMessageW(hWnd, LVM_SORTITEMS, 1, (LPARAM)CompareNames), TRUE);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_DETAILS);
+        SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_SMALLICON, 0);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_SMALLICON);
+        ok_shown(hWnd, 1, All);
+        trace("%u allocations failed\n", FailedCount - 1);
+        FailedSize = 0;
+
+        /* and again with memory */
+        SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+        CheckOrderKeys(hWnd, All);
+        CheckPositions(hWnd, All, LV_VIEW_DETAILS);
+        ok_shown(hWnd, 1, All);
+        ReplaceImport(Import, Old);
+        DestroyWindow(hWnd);
+    }
+}
+
 START_TEST(ListViewGroupOrder)
 {
     static const DWORD Views[] = {LV_VIEW_DETAILS, LV_VIEW_ICON, LV_VIEW_SMALLICON, LV_VIEW_TILE};
@@ -1716,4 +1875,5 @@ START_TEST(ListViewGroupOrder)
         TestShownOrderCollapsed(Views[i]);
     }
     TestShownOrderKeys();
+    TestShownOrderLowMemory();
 }

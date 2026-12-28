@@ -212,6 +212,9 @@ typedef struct tagITEM_INFO
 #ifdef __LIBERNT__
   GROUP_INFO *group;
   ULONGLONG groupOrder;    /* items are shown in this order inside their group */
+  INT groupRank;           /* place in the order of the groups, -1 without a group; set by the group layout */
+  POINT groupPos;          /* set by the group layout; y is INT_MIN when the item is not shown */
+  struct tagITEM_INFO *groupNext; /* only used while the group layout is computed */
   BOOL position_pending;
 #endif
 } ITEM_INFO;
@@ -403,9 +406,6 @@ typedef struct tagLISTVIEW_INFO
   BOOL bGroupView;
   LVGROUPMETRICS groupMetrics;
   ULONGLONG nextGroupOrder;
-  POINT *groupItemPos;
-  INT *groupOrderedItems;  /* item indices from the first group to the last, collapsed and hidden ones included */
-  INT groupOrderedCount;
   INT groupItemCount;
   INT groupViewHeight;
   INT groupViewWidth;
@@ -12405,8 +12405,6 @@ static LRESULT LISTVIEW_NCDestroy(LISTVIEW_INFO *infoPtr)
   for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
       LISTVIEW_FreeGroup(DPA_GetPtr(infoPtr->hdpaGroups, i));
   DPA_Destroy(infoPtr->hdpaGroups);
-  Free(infoPtr->groupItemPos);
-  Free(infoPtr->groupOrderedItems);
 #endif
   /* columns */
   for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaColumns); i++)
@@ -13467,57 +13465,62 @@ static BOOL LISTVIEW_GroupIsShown(const LISTVIEW_INFO *infoPtr, const GROUP_INFO
     return FALSE;
 }
 
-typedef struct tagGROUP_ENTRY
+/* Takes count items off a list and returns them sorted by groupOrder; it needs no memory, so it cannot fail */
+static ITEM_INFO *LISTVIEW_SortGroupItems(ITEM_INFO **list, INT count)
 {
-    ULONGLONG order;
-    INT nItem;
-} GROUP_ENTRY;
+    ITEM_INFO *first, *second, *sorted = NULL, **tail = &sorted;
 
-static int __cdecl LISTVIEW_CompareGroupEntries(const void *first, const void *second)
-{
-    const GROUP_ENTRY *a = first, *b = second;
-    return a->order < b->order ? -1 : a->order > b->order;
+    if (count == 1)
+    {
+        first = *list;
+        *list = first->groupNext;
+        first->groupNext = NULL;
+        return first;
+    }
+    first = LISTVIEW_SortGroupItems(list, count / 2);
+    second = LISTVIEW_SortGroupItems(list, count - count / 2);
+    while (first && second)
+    {
+        ITEM_INFO **lowest = second->groupOrder < first->groupOrder ? &second : &first;
+
+        *tail = *lowest;
+        tail = &(*tail)->groupNext;
+        *lowest = *tail;
+    }
+    *tail = first ? first : second;
+    return sorted;
 }
 
+/* Everything it computes is stored in the items and the groups, so that no allocation can leave an old layout */
 static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 {
     INT width = infoPtr->rcList.right - infoPtr->rcList.left;
     INT header = infoPtr->ntmHeight + GROUP_HEADER_EXTRA;
-    INT g, i, y = 0, rowWidth = 0, entryCount = 0, orderedCount = 0;
+    INT g, i, y = 0, rowWidth = 0, count = 0, rank = 0;
+    ITEM_INFO *items = NULL, **tail = &items, *item;
+    ULONGLONG lastOrder = 0;
     BOOL sorted = TRUE;
-    GROUP_ENTRY *entries;
-    INT *ordered;
-    POINT *pos;
 
     if (infoPtr->groupItemCount == infoPtr->nItemCount && infoPtr->groupViewWidth == width &&
-        infoPtr->groupLayoutView == infoPtr->uView && infoPtr->groupLayoutItemHeight == infoPtr->nItemHeight &&
-        infoPtr->groupItemPos)
+        infoPtr->groupLayoutView == infoPtr->uView && infoPtr->groupLayoutItemHeight == infoPtr->nItemHeight)
         return;
 
-    pos = Alloc(max(infoPtr->nItemCount, 1) * sizeof(*pos));
-    ordered = Alloc(max(infoPtr->nItemCount, 1) * sizeof(*ordered));
-    entries = Alloc(max(infoPtr->nItemCount, 1) * sizeof(*entries));
-    if (!pos || !ordered || !entries)
-    {
-        Free(pos);
-        Free(ordered);
-        Free(entries);
-        return;
-    }
     for (i = 0; i < infoPtr->nItemCount; i++)
     {
-        ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, i);
-
-        pos[i].x = 0;
-        pos[i].y = INT_MIN;
-        if (!item || !item->group) continue;
-        entries[entryCount].order = item->groupOrder;
-        entries[entryCount].nItem = i;
-        if (entryCount && entries[entryCount - 1].order > item->groupOrder) sorted = FALSE;
-        entryCount++;
+        if (!(item = LISTVIEW_GetItemInfo(infoPtr, i))) continue;
+        item->groupRank = -1;
+        item->groupPos.x = 0;
+        item->groupPos.y = INT_MIN;
+        if (!item->group) continue;
+        if (item->groupOrder < lastOrder) sorted = FALSE;
+        lastOrder = item->groupOrder;
+        *tail = item;
+        tail = &item->groupNext;
+        count++;
     }
+    *tail = NULL;
     if (!sorted)
-        qsort(entries, entryCount, sizeof(*entries), LISTVIEW_CompareGroupEntries);
+        items = LISTVIEW_SortGroupItems(&items, count);
 
     if (infoPtr->uView == LV_VIEW_DETAILS)
     {
@@ -13529,32 +13532,25 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
     for (g = 0; g < DPA_GetPtrCount(infoPtr->hdpaGroups); g++)
     {
         GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, g);
-        INT top = y, x = 0, rowsBottom, e;
+        INT top = y, x = 0, rowsBottom;
         BOOL any = FALSE;
 
         SetRectEmpty(&group->rcHeader);
         SetRectEmpty(&group->rcGroup);
-        if (!LISTVIEW_GroupIsShown(infoPtr, group))
-        {
-            /* the keyboard still goes through the items of a hidden group */
-            for (e = 0; e < entryCount; e++)
-                if (LISTVIEW_GetItemInfo(infoPtr, entries[e].nItem)->group == group)
-                    ordered[orderedCount++] = entries[e].nItem;
-            continue;
-        }
+        for (item = items; item; item = item->groupNext)
+            if (item->group == group) item->groupRank = rank++;
+        if (!LISTVIEW_GroupIsShown(infoPtr, group)) continue;
 
         SetRect(&group->rcHeader, 0, top, width, top + header);
         y = top + header;
         rowsBottom = y;
-        for (e = 0; e < entryCount; e++)
+        for (item = items; item; item = item->groupNext)
         {
-            i = entries[e].nItem;
-            if (LISTVIEW_GetItemInfo(infoPtr, i)->group != group) continue;
-            ordered[orderedCount++] = i;
+            if (item->group != group) continue;
             if (infoPtr->uView == LV_VIEW_DETAILS)
             {
-                pos[i].x = rowWidth;
-                pos[i].y = rowsBottom;
+                item->groupPos.x = rowWidth;
+                item->groupPos.y = rowsBottom;
                 rowsBottom += infoPtr->nItemHeight;
             }
             else
@@ -13564,8 +13560,8 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
                     x = 0;
                     rowsBottom += infoPtr->nItemHeight;
                 }
-                pos[i].x = x;
-                pos[i].y = rowsBottom;
+                item->groupPos.x = x;
+                item->groupPos.y = rowsBottom;
                 x += infoPtr->nItemWidth;
             }
             any = TRUE;
@@ -13575,11 +13571,8 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         SetRect(&group->rcGroup, 0, top, width, rowsBottom + GROUP_BOTTOM_PADDING);
         if (group->state & LVGS_COLLAPSED)
         {
-            for (i = 0; i < infoPtr->nItemCount; i++)
-            {
-                ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, i);
-                if (item && item->group == group) pos[i].y = INT_MIN;
-            }
+            for (item = items; item; item = item->groupNext)
+                if (item->group == group) item->groupPos.y = INT_MIN;
             y = top + header;
         }
         else
@@ -13588,12 +13581,6 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         }
     }
 
-    Free(entries);
-    Free(infoPtr->groupOrderedItems);
-    infoPtr->groupOrderedItems = ordered;
-    infoPtr->groupOrderedCount = orderedCount;
-    Free(infoPtr->groupItemPos);
-    infoPtr->groupItemPos = pos;
     infoPtr->groupItemCount = infoPtr->nItemCount;
     infoPtr->groupViewWidth = width;
     infoPtr->groupViewHeight = y;
@@ -13603,9 +13590,10 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 
 static const POINT *LISTVIEW_GroupItemPos(const LISTVIEW_INFO *infoPtr, INT nItem)
 {
+    const ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, nItem);
+
     LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
-    if (!infoPtr->groupItemPos || nItem < 0 || nItem >= infoPtr->groupItemCount) return NULL;
-    return &infoPtr->groupItemPos[nItem];
+    return item ? &item->groupPos : NULL;
 }
 
 static INT LISTVIEW_GroupNextShown(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL below)
@@ -13615,10 +13603,10 @@ static INT LISTVIEW_GroupNextShown(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL
     LONG bestY = 0, bestX = 0;
 
     if (!cur || cur->y == INT_MIN) return -1;
-    for (i = 0; i < infoPtr->groupItemCount; i++)
+    for (i = 0; i < infoPtr->nItemCount; i++)
     {
-        const POINT *pt = &infoPtr->groupItemPos[i];
-        if (i == nItem || pt->y == INT_MIN) continue;
+        const POINT *pt = LISTVIEW_GroupItemPos(infoPtr, i);
+        if (i == nItem || !pt || pt->y == INT_MIN) continue;
         if (below ? (pt->y <= cur->y) : (pt->y >= cur->y)) continue;
         if (infoPtr->uView != LV_VIEW_DETAILS && pt->x != cur->x &&
             best != -1 && abs(pt->x - cur->x) >= abs(bestX - cur->x) && pt->y == bestY)
@@ -13634,28 +13622,41 @@ static INT LISTVIEW_GroupNextShown(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL
     return best;
 }
 
+/* Returns the place of an item in the order of the groups, or -1 when it is in no group */
+static INT LISTVIEW_GroupRank(const LISTVIEW_INFO *infoPtr, INT nItem)
+{
+    const ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, nItem);
+
+    LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
+    return item ? item->groupRank : -1;
+}
+
 static INT LISTVIEW_GroupNextPage(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL below)
 {
     INT page = infoPtr->rcList.bottom - infoPtr->rcList.top - infoPtr->nItemHeight;
-    const POINT *start = LISTVIEW_GroupItemPos(infoPtr, nItem);
-    INT next, best = -1;
+    const POINT *start = LISTVIEW_GroupItemPos(infoPtr, nItem), *pt;
+    INT rank = LISTVIEW_GroupRank(infoPtr, nItem), next, best = -1;
 
     if (!start) return -1;
     if (start->y == INT_MIN)
     {
         /* start from the closest item shown; an item in no group comes before the first one */
-        for (next = infoPtr->groupOrderedCount - 1; next >= 0; next--)
-            if (infoPtr->groupOrderedItems[next] == nItem) break;
-        do next += below ? 1 : -1;
-        while (next >= 0 && next < infoPtr->groupOrderedCount &&
-               infoPtr->groupItemPos[infoPtr->groupOrderedItems[next]].y == INT_MIN);
-        if (next < 0 || next >= infoPtr->groupOrderedCount) return LISTVIEW_GroupEndItem(infoPtr, below);
-        best = nItem = infoPtr->groupOrderedItems[next];
-        start = &infoPtr->groupItemPos[nItem];
+        for (next = 0; next < infoPtr->nItemCount; next++)
+        {
+            INT nextRank = LISTVIEW_GroupRank(infoPtr, next);
+
+            pt = LISTVIEW_GroupItemPos(infoPtr, next);
+            if (!pt || pt->y == INT_MIN || (nextRank > rank) != below) continue;
+            if (best == -1 || (nextRank < LISTVIEW_GroupRank(infoPtr, best)) == below) best = next;
+        }
+        if (best == -1) return LISTVIEW_GroupEndItem(infoPtr, below);
+        nItem = best;
+        start = LISTVIEW_GroupItemPos(infoPtr, nItem);
     }
     while ((next = LISTVIEW_GroupNextShown(infoPtr, nItem, below)) != -1)
     {
-        if (best != -1 && abs(infoPtr->groupItemPos[next].y - start->y) > page) return best;
+        pt = LISTVIEW_GroupItemPos(infoPtr, next);
+        if (best != -1 && abs(pt->y - start->y) > page) return best;
         best = nItem = next;
     }
     /* no row is left on this side: go to the very first or last item */
@@ -13665,28 +13666,30 @@ static INT LISTVIEW_GroupNextPage(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL 
 /* Returns the first or the last item in the order of the groups; it can be in a collapsed or hidden group */
 static INT LISTVIEW_GroupEndItem(const LISTVIEW_INFO *infoPtr, BOOL last)
 {
-    LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
-    if (!infoPtr->groupOrderedCount) return -1;
-    return infoPtr->groupOrderedItems[last ? infoPtr->groupOrderedCount - 1 : 0];
+    INT i, rank, best = -1, bestRank = -1;
+
+    for (i = 0; i < infoPtr->nItemCount; i++)
+    {
+        if ((rank = LISTVIEW_GroupRank(infoPtr, i)) == -1) continue;
+        if (best != -1 && (rank > bestRank) != last) continue;
+        best = i;
+        bestRank = rank;
+    }
+    return best;
 }
 
 /* Adds the items from one item to another in the order of the groups, in either direction */
 static void LISTVIEW_AddGroupRange(const LISTVIEW_INFO *infoPtr, INT from, INT to, RANGES ranges)
 {
-    INT i, first = -1, last = -1;
+    INT last = LISTVIEW_GroupRank(infoPtr, to), first = from == -1 ? last : LISTVIEW_GroupRank(infoPtr, from);
+    INT i, rank;
 
-    if (from == -1) from = to;
-    LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
-    for (i = 0; i < infoPtr->groupOrderedCount; i++)
-    {
-        if (infoPtr->groupOrderedItems[i] == from) first = i;
-        if (infoPtr->groupOrderedItems[i] == to) last = i;
-    }
     if (last == -1) return;
-    /* an item in no group comes before the first one */
-    if (first == -1) first = 0;
-    for (i = min(first, last); i <= max(first, last); i++)
-        ranges_additem(ranges, infoPtr->groupOrderedItems[i]);
+    for (i = 0; i < infoPtr->nItemCount; i++)
+    {
+        rank = LISTVIEW_GroupRank(infoPtr, i);
+        if (rank != -1 && rank >= min(first, last) && rank <= max(first, last)) ranges_additem(ranges, i);
+    }
 }
 
 static BOOL LISTVIEW_CopyGroupText(LPWSTR dest, INT cch, LPCWSTR src)
