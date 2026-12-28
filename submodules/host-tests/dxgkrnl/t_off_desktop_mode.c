@@ -203,6 +203,37 @@ TestFailedSwitch(ULONG Source)
     }
 }
 
+/* Without a call that hides the picture, a rebuild that fails leaves the output as it was: the caller hears of it and tries again */
+static VOID
+TestFailedRebuild(ULONG Source)
+{
+    ULONG Buffer, On, i;
+    ULONG_PTR Returned;
+
+    for (On = 0; On < 2; On++)
+    {
+        Start();
+        if (On)
+            SetOnDesktop(Source, FALSE);
+        Rebuilds = 0;
+        RebuildStatus = STATUS_INSUFFICIENT_RESOURCES;
+        for (i = 1; i <= 2; i++)
+        {
+            Buffer = On;
+            HOST_CHECK_MSG(Control(Source, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &Buffer, sizeof(Buffer), 0, &Returned) == STATUS_INSUFFICIENT_RESOURCES,
+                           "source %u, on the desktop %u, try %u: the failure is not returned", Source, On, i);
+            HOST_CHECK_MSG(Rebuilds == i, "source %u, on the desktop %u, try %u: %u rebuilds", Source, On, i, Rebuilds);
+            HOST_CHECK_MSG(IsOnDesktop(Source) == !On, "source %u, on the desktop %u, try %u: the answer claims the change", Source, On, i);
+            HOST_CHECK(IsOnDesktop(Source ^ 1) == TRUE);
+            CheckModes("after a rebuild that failed", Source, TRUE);
+        }
+        RebuildStatus = STATUS_SUCCESS;
+        SetOnDesktop(Source, On);
+        HOST_CHECK(Rebuilds == 3);
+        CheckModes("after a rebuild that worked", Source, TRUE);
+    }
+}
+
 static VOID
 TestFirstSource(VOID)
 {
@@ -270,6 +301,8 @@ main(void)
 
     TestFailedSwitch(0);
     TestFailedSwitch(1);
+    TestFailedRebuild(0);
+    TestFailedRebuild(1);
     TestFirstSource();
 
     /* Nothing is known about a source that the adapter lacks */

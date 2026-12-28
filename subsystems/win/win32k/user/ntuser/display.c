@@ -2687,7 +2687,7 @@ UserEndDisplayJoin(VOID)
     PPDEVOBJ ppdev;
     LONG lEvent;
     ULONG i;
-    BOOL bSwitchedOff = FALSE, bJoining;
+    BOOL bSwitchedOff = FALSE, bJoining, bSeen;
 
     if (gpDisplayJoinThread == NULL)
         return;
@@ -2707,7 +2707,10 @@ UserEndDisplayJoin(VOID)
             continue;
         }
         lEvent = ReadAcquire(&pGraphicsDevice->lMonitorEvent);
+        bSeen = pGraphicsDevice->bMonitorSeen;
         (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
+        /* A monitor that came after the try of its display is new below */
+        pGraphicsDevice->bMonitorSeen = bSeen && pGraphicsDevice->bMonitorSeen;
         /* A display that this join did not try still needs an event from before */
         if (bJoining || lEvent == 0)
             InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);

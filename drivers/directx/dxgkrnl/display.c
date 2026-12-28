@@ -5835,8 +5835,8 @@ DxgkpSetSourceOnDesktop(
     _In_ BOOLEAN OnDesktop)
 {
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
-    NTSTATUS Status = STATUS_DELETE_PENDING;
-    LONG SourceBit, Before;
+    NTSTATUS Status = STATUS_DELETE_PENDING, RebuildStatus = STATUS_SUCCESS;
+    LONG SourceBit = 0, Before;
     ULARGE_INTEGER Size;
     ULONG Width, Height;
     BOOLEAN Rebuild;
@@ -5875,13 +5875,24 @@ DxgkpSetSourceOnDesktop(
                 }
                 return Status;
             }
+            RebuildStatus = Status;
         }
     }
     if (!DxgkHotPlugWorkCoreSetsSourceVisibility(Adapter->VidPnCommitted,
                                                  VidPnSourceId < Adapter->NumberOfVideoPresentSources && VidPnSourceId < 32,
                                                  DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL))
     {
-        return STATUS_SUCCESS;
+        /* Nothing else switches the output, so that it is still as it was */
+        if (!NT_SUCCESS(RebuildStatus) && OnDesktop)
+        {
+            InterlockedOr(&Adapter->OffDesktopSourceMask, SourceBit);
+        }
+        else if (!NT_SUCCESS(RebuildStatus))
+        {
+            InterlockedAnd(&Adapter->OffDesktopSourceMask, ~SourceBit);
+            DxgkVidPnForgetOffDesktopModes(Adapter, VidPnSourceId);
+        }
+        return RebuildStatus;
     }
     if (!OnDesktop)
         InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));

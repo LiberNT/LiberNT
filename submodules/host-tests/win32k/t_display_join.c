@@ -506,6 +506,58 @@ static VOID TestMonitorArrives(VOID)
     }
 }
 
+/* The join tried a display without a monitor, and its monitor comes while the join goes on */
+static VOID TestMonitorArrivesAfterTry(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+    LONG Result;
+
+    Start(3, 1);
+    Lost[1] = TRUE;
+    Devices[1].bMonitorSeen = FALSE;
+    FailCaptureMask = 2;
+    FailAttachMask = 4;
+    UserBeginDisplayJoin(0);
+    Mode = *GlobalPdev.pdmwDev;
+    Mode.dmPosition.x = (LONG)Mode.dmPelsWidth;
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    HOST_CHECK(UserChangeDisplayTopology(&Name, &Mode, 0, &Result) && Result == DISP_CHANGE_BADMODE);
+    HOST_CHECK(Devices[1].bSourceOnToJoin && SourceOn[1]);
+    Arriving = 1;
+    ArrivesWith = 2;
+    RtlInitUnicodeString(&Name, Devices[2].szWinDeviceName);
+    HOST_CHECK(UserChangeDisplayTopology(&Name, &Mode, 0, &Result) && Result != DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Arriving == 0);
+    FailCaptureMask = 0;
+    UserEndDisplayJoin();
+    HOST_CHECK(!SourceOn[1] && !SourceOn[2]);
+    FinishUpdates("a monitor that arrives after the try of its display");
+    HOST_CHECK_MSG(DesktopDisplay(1) != NULL, "the monitor that arrived after the try of its display stays dark");
+    CheckEnd("a monitor that arrives after the try of its display");
+
+    /* A monitor that went after the try of its display is new when it comes back during the next join */
+    Start(3, 1);
+    FailAttachMask = 6;
+    UserBeginDisplayJoin(0);
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    HOST_CHECK(UserChangeDisplayTopology(&Name, &Mode, 0, &Result) && Result != DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Devices[1].bMonitorSeen);
+    Lost[1] = TRUE;
+    UserEndDisplayJoin();
+    FailAttachMask = 4;
+    Arriving = 1;
+    ArrivesWith = 2;
+    UserBeginDisplayJoin(0);
+    RtlInitUnicodeString(&Name, Devices[2].szWinDeviceName);
+    HOST_CHECK(UserChangeDisplayTopology(&Name, &Mode, 0, &Result) && Result != DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Arriving == 0);
+    UserEndDisplayJoin();
+    FinishUpdates("a monitor that comes back during the next join");
+    HOST_CHECK_MSG(DesktopDisplay(1) != NULL, "the monitor that came back during the next join stays dark");
+    CheckEnd("a monitor that comes back during the next join");
+}
+
 /* The driver announces what a failing join switches on a display that lost its monitor: that does not start the updates over */
 static VOID TestUpdatesEnd(VOID)
 {
@@ -1269,6 +1321,7 @@ int main(void)
     TestOthersJoin();
     TestNoHandOver();
     TestMonitorArrives();
+    TestMonitorArrivesAfterTry();
     TestUpdatesEnd();
     TestSourceOffBefore();
     TestColumn();
