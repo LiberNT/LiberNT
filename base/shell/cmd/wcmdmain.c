@@ -2261,7 +2261,11 @@ static RETURN_CODE run_command_file(const WCHAR *file, WCHAR *full_cmdline)
 
     return_code = WCMD_call_batch(file, full_cmdline);
 
+#ifdef __LIBERNT__
+    if (!WCMD_is_in_context(NULL))
+#else
     if (!context)
+#endif
         echo_mode = prev_echo_mode;
     return return_code;
 }
