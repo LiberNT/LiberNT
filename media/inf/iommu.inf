@@ -1,6 +1,6 @@
 ; PROJECT:     LiberNT device installation
 ; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-; PURPOSE:     DMA remapping units, which the kernel drives itself
+; PURPOSE:     DMA remapping units, which need no driver
 ; COPYRIGHT:   Copyright 2026 LiberNT
 
 [Version]

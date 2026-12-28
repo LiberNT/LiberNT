@@ -832,12 +832,6 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
 
-NTSTATUS
-NTAPI
-MmPopulateContiguousUserPages(
-    _In_ PVOID Address,
-    _In_ ULONG Pages);
-
 /* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
 NTSTATUS
 NTAPI
