@@ -14,6 +14,7 @@
 #define __WINE_WINTERNL_H
 #include "wine/hid.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 typedef ULONG POOL_TYPE;
 #include <hidpddi.h>

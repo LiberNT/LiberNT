@@ -11,6 +11,7 @@
 #include "ddk/hidclass.h"
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 typedef ULONG POOL_TYPE;
 #include <hidpddi.h>

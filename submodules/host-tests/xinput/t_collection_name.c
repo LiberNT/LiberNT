@@ -7,6 +7,7 @@
 
 #include "drivers/hid/hidclass/pdo.c"
 #include <stdio.h>
+#include <stdlib.h>
 
 static ULONG Checks, Failures;
 #define CHECK(Test) do { ++Checks; if (!(Test)) { ++Failures; printf("FAIL %d: %s\n", __LINE__, #Test); } } while (0)
