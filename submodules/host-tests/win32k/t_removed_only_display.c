@@ -320,6 +320,25 @@ static VOID TestAllOfSeveral(ULONG Displays)
     CheckOn("every device of several goes", DISCONNECTED);
 }
 
+/* Other displays join after the device of the only display went and before the desktop thread hears of it */
+static VOID TestOthersJoined(ULONG Displays)
+{
+    ULONG i;
+
+    StartOnOnly(0);
+    StartDesktop(Displays);
+    Devices[DISCONNECTED].DeviceObject = NULL;
+    Devices[DISCONNECTED].szWinDeviceName[0] = 0;
+    Remove(1, 0);
+    gUserDisplayDetachPending = 1;
+    HOST_CHECK(RunPasses() <= 4);
+    HOST_CHECK_MSG(gpmdev->cDev == Displays - 1, "%u of %u other displays stay on the desktop", gpmdev->cDev, Displays - 1);
+    HOST_CHECK(DesktopDisplay(0) == NULL && gppdevDetached == NULL);
+    for (i = 1; i < Displays; i++)
+        HOST_CHECK_MSG(DesktopDisplay(i) != NULL && SourceOn[i] && !Devices[i].bLeftThisSession, "display %u of %u left with the removed one", i, Displays);
+    CheckNothingHeld();
+}
+
 /* Without memory for the disconnected display the desktop stays, and the next event tries again */
 static VOID TestNoDisconnected(VOID)
 {
@@ -446,6 +465,8 @@ int main(void)
     TestChangeMeanwhile();
     TestAllOfSeveral(2);
     TestAllOfSeveral(3);
+    TestOthersJoined(2);
+    TestOthersJoined(3);
     TestNoDisconnected();
     for (i = 0; i < 4; i++)
         TestRemovedAfterTopology(2 + (i >> 1), i & 1);

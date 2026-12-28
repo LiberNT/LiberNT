@@ -4399,7 +4399,9 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
     {
-        (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
+        /* Of several displays only the removed one leaves, with the update below */
+        if (gpmdev == NULL || gpmdev->cDev == 1)
+            (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
         UserLeaveRemovedDisplays();
         EngpReleaseRemovedGraphicsDevices();
     }
