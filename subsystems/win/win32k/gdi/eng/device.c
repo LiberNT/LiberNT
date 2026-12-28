@@ -405,6 +405,7 @@ EngpReleaseRetiredNotifications(VOID)
         if (!pNotify)
             break;
         ASSERT(pNotify->pGraphicsDevice == NULL);
+        ASSERT(!pNotify->bAgreed);
         IoUnregisterPlugPlayNotificationEx(pNotify->NotificationEntry);
         ExFreePoolWithTag(pNotify, GDITAG_GDEVICE);
     }

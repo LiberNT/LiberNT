@@ -30,7 +30,10 @@ VOID FASTCALL UserEnterExclusive(VOID) { HOST_CHECK(!UserHeld && !ListHeld); pth
 VOID FASTCALL UserLeave(VOID) { HOST_CHECK(UserHeld && !ListHeld); UserHeld = FALSE; pthread_mutex_unlock(&UserLock); }
 BOOL FASTCALL UserIsEntered(VOID) { return UserHeld; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return UserHeld; }
-VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(!ListHeld); pthread_mutex_lock(&ListLock); ListHeld = TRUE; }
+static ULONG Semaphores, FailSemaphore;
+HSEMAPHORE APIENTRY EngCreateSemaphore(VOID) { return --FailSemaphore == 0 ? NULL : (HSEMAPHORE)(ULONG_PTR)++Semaphores; }
+VOID APIENTRY EngDeleteSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(Semaphore != NULL && !ListHeld); Semaphores--; }
+VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(Semaphore != NULL && !ListHeld); pthread_mutex_lock(&ListLock); ListHeld = TRUE; }
 VOID NTAPI EngAcquireSemaphoreShared(HSEMAPHORE Semaphore) { EngAcquireSemaphore(Semaphore); }
 VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore) { HOST_CHECK(ListHeld); ListHeld = FALSE; pthread_mutex_unlock(&ListLock); }
 VOID NTAPI UserQueueDisplayDetach(VOID) { DetachQueued = TRUE; }
@@ -108,9 +111,12 @@ static VOID Start(ULONG Displays, BOOL Parked)
     static DEVICE_OBJECT Device;
     static FILE_OBJECT File;
 
+    static DRIVER_OBJECT Driver;
+
+    if (ghsemMonitorEvents == NULL)
+        HOST_CHECK(InitDeviceImpl(&Driver) == STATUS_SUCCESS && Semaphores == 2);
     InitializeListHead(&gGraphicsDeviceNotifyList);
     InitializeListHead(&gGraphicsDeviceNotifyRetired);
-    InitializeListHead(&gGraphicsDeviceNotifyAgreed);
     Leaving = ExAllocatePoolZero(PagedPool, sizeof(*Leaving), GDITAG_GDEVICE);
     Leaving->pDiplayDrivers = ExAllocatePoolZero(PagedPool, sizeof(WCHAR), GDITAG_DRVSUP);
     Leaving->DeviceObject = &Device;
@@ -447,10 +453,46 @@ static VOID TestReturnsBeforeRelease(BOOL InUse)
     HOST_CHECK(!UpdateQueued);
 }
 
+/* win32k starts without one of its semaphores, or with both, and leaves none behind */
+static VOID TestLoad(VOID)
+{
+    static DRIVER_OBJECT Driver;
+    ULONG Fail;
+
+    for (Fail = 1; Fail <= 3; Fail++)
+    {
+        FailSemaphore = Fail;
+        HOST_CHECK_MSG(InitDeviceImpl(&Driver) == (Fail == 3 ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES), "semaphore %u failed", Fail);
+        FailSemaphore = 0;
+        InitializeListHead(&gGraphicsDeviceNotifyList);
+        FreeDeviceImpl();
+        HOST_CHECK_MSG(Semaphores == 0 && ghsemMonitorEvents == NULL && ghsemGraphicsDeviceList == NULL, "%u semaphores are left", Semaphores);
+    }
+}
+
+/* Only a device that win32k still knows gets an event, and a notification without a device does nothing */
+static VOID TestEvents(VOID)
+{
+    TARGET_DEVICE_REMOVAL_NOTIFICATION Notification = { 1, sizeof(Notification), GraphicsDeviceRemoveComplete };
+
+    Start(2, FALSE);
+    HOST_CHECK(EngpGraphicsDeviceNotification(&Notification, NULL) == STATUS_SUCCESS && !UpdateQueued);
+    EngpNoteMonitorEvent(Leaving);
+    HOST_CHECK(Leaving->lMonitorEvent == 0);
+    EngpAllowMonitorEvents(Leaving);
+    HOST_CHECK(!ListHeld);
+    EngpNoteMonitorEvent(Leaving);
+    HOST_CHECK(Leaving->lMonitorEvent == 1);
+    EngpReleaseAllGraphicsDevices();
+    HOST_CHECK(gpMonitorEventDevices == NULL);
+}
+
 int main(void)
 {
     ULONG Case;
 
+    TestLoad();
+    TestEvents();
     for (Case = 0; Case < 4; Case++)
         TestReturnsWhileInUse(Case & 1, (Case & 2) != 0);
     for (Case = 0; Case < 4; Case++)

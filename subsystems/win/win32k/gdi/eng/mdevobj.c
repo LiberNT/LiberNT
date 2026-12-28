@@ -116,6 +116,7 @@ MDEVOBJ_Create(
     ULONG dwAccelerationLevel = 0;
     ULONG iPass = 0;
     BOOL bNewDisplay = FALSE;
+    FLONG StateFlags;
 
     TRACE("MDEVOBJ_Create('%wZ' '%dx%dx%d (%d Hz)')\n",
         pustrDeviceName,
@@ -179,6 +180,7 @@ MDEVOBJ_Create(
             (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
         dwAccelerationLevel = EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice);
 
+        StateFlags = pGraphicsDevice->StateFlags;
         /* Get or create a PDEV for these settings */
         if ((!pdm && !bNewDisplay && MDEVOBJ_bStoredDuplicateMode(pGraphicsDevice, &localPdm)) ||
             LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm ? pdm : &dmDefault, &localPdm, !pdm))
@@ -220,6 +222,7 @@ MDEVOBJ_Create(
                 {
                     WARN("Failed to allocate memory for MDEV. Skipping display '%S'\n", pGraphicsDevice->szWinDeviceName);
                     PDEVOBJ_vRelease(ppdev);
+                    pGraphicsDevice->StateFlags = StateFlags;
                     continue;
                 }
                 else

@@ -13,6 +13,9 @@
 
 PDEVICE_OBJECT GDxgControlDeviceObject;
 
+LIST_ENTRY DxgkAdapterGlobalListHead = { &DxgkAdapterGlobalListHead, &DxgkAdapterGlobalListHead };
+KSPIN_LOCK DxgkAdapterGlobalListLock;
+
 static EPROCESS Processes[SESSIONS];
 static ULONG SessionIds[SESSIONS] = { 0, 1, 2 };
 static ULONG Notices[SESSIONS], Named, Current;
@@ -23,6 +26,20 @@ static BOOLEAN EnterNotice, TakesOver;
 static PDXGKRNL_ADAPTER StoppedMeanwhile;
 static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT ControlDevice;
+
+static LONG FdoReferences;
+
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object)
+{
+    FdoReferences += Object == &Fdos[0] || Object == &Fdos[1] || Object == &Fdos[2];
+    return 1;
+}
+
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
+{
+    FdoReferences -= Object == &Fdos[0] || Object == &Fdos[1] || Object == &Fdos[2];
+    return 1;
+}
 
 VOID DxgkpSharedPowerArmInterfaceLocked(PDXGKRNL_ADAPTER Target) { }
 
@@ -48,9 +65,17 @@ NTSTATUS NTAPI ZwCreateKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES A
 }
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT Device, DEVICE_REGISTRY_PROPERTY Property, ULONG Length, PVOID Buffer, PULONG ResultLength)
+{
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS NTAPI RtlDeleteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR Name) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI ZwClose(HANDLE Key) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PVOID Data, ULONG Size) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR Name, ULONG Type, PVOID Data, ULONG Size) { return STATUS_SUCCESS; }
+BOOLEAN DxgkPnpHasConnectedMonitor(PDXGKRNL_ADAPTER Target) { return TRUE; }
+NTSTATUS DxgkVidPnQueueHotPlugRebuild(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
 BOOLEAN DxgkVidPnHasHotPlugWork(PDXGKRNL_ADAPTER Target) { return FALSE; }
 VOID DxgkpSharedPowerEnableInterface(PDXGKRNL_ADAPTER Target) { }
 ULONG NTAPI PsGetProcessSessionId(PEPROCESS Process) { return SessionIds[Process - Processes]; }
@@ -184,6 +209,41 @@ TestRegister(VOID)
     Card.DisplayBridge = NULL;
 }
 
+/* The outputs of a card that does not show the desktop are displays of their own, which are new only once */
+static VOID
+TestSources(VOID)
+{
+    ULONG Round;
+
+    Miniport.IsDisplayOnlyDriver = FALSE;
+    Card.DisplayBridge = NULL;
+    Card.NumberOfVideoPresentSources = 3;
+    for (Round = 0; Round < 2; Round++)
+    {
+        DxgkDisplayRegisterSourceDisplays(&Card);
+        HOST_CHECK(g_SourceDisplayDevices[0] != NULL && g_SourceDisplayDevices[1] != NULL);
+        FinishStart(&Card, STATUS_SUCCESS, FALSE);
+        CheckNotices("outputs of a second card", 0, Round == 0, 0);
+    }
+    DxgkDisplayUnregisterSourceDisplays(&Card);
+    Card.NumberOfVideoPresentSources = 0;
+    Miniport.IsDisplayOnlyDriver = TRUE;
+}
+
+/* A card that started without a monitor takes the desktop when it gets one, and has no start left that could announce it */
+static VOID
+TestLateMonitor(VOID)
+{
+    Card.DisplayBridge = NULL;
+    Card.State = DxgkAdapterStateStarted;
+    Card.PostDisplayTakeOverDeferred = 1;
+    g_PostDisplayOwnerAdapter = &Card;
+    DxgkpDisplaysAdded(&Card);
+    DxgkpCompleteDeferredTakeOver(&Card);
+    HOST_CHECK(Card.PostDisplayTakeOverDeferred == 0);
+    CheckNotices("a late monitor", 0, 1, 0);
+}
+
 int
 main(void)
 {
@@ -221,6 +281,10 @@ main(void)
     FinishStart(&Card, STATUS_SUCCESS, TRUE);
     CheckNotices("stopped right after the start", 0, 0, 0);
     TestRegister();
+    TestSources();
+    TestLateMonitor();
+    Card.DisplayBridge = &CardBridge;
+    Card.State = DxgkAdapterStateStarted;
 
     /* Without an owner of the boot display */
     g_PostDisplayOwnerAdapter = NULL;
@@ -242,6 +306,9 @@ main(void)
     FinishStart(&Card, STATUS_SUCCESS, TRUE);
     CheckNotices("two sessions", 0, 1, 1);
     HOST_CHECK(IsListEmpty(&g_DisplayWin32kSessions) == FALSE);
+    OpenIn(&CardBridge, 1);
+    FinishStart(&Second, STATUS_SUCCESS, TRUE);
+    CheckNotices("the session that shows the desktop is told alone", 0, 1, 0);
 
     /* A session that ends hears nothing more */
     DxgkDisplayWin32kProcessCleanup(&Processes[2]);
@@ -258,5 +325,8 @@ main(void)
     CheckNotices("no session is left", 0, 0, 0);
     HOST_CHECK(IsListEmpty(&g_DisplayWin32kSessions));
     HOST_CHECK(Current == MAXULONG);
+    FdoReferences = 0;
+    DxgkNotifyDesktopDisplaysAdded();
+    HOST_CHECK_MSG(FdoReferences == 0, "%d references to an adapter are left", (int)FdoReferences);
     return HOST_CHECK_DONE();
 }

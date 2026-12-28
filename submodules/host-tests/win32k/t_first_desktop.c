@@ -6,7 +6,10 @@
  */
 
 #include <ntifs.h>
+#define ExAllocatePoolZero AllocatePool
+static PVOID AllocatePool(POOL_TYPE Type, SIZE_T Size, ULONG Tag);
 #include "subsystems/win/win32k/gdi/eng/mdevobj.c"
+#undef ExAllocatePoolZero
 #include <hostrt.h>
 
 #define DISPLAY_COUNT 3
@@ -15,7 +18,16 @@ static GRAPHICS_DEVICE Devices[DISPLAY_COUNT];
 static PDEVOBJ Pdevs[DISPLAY_COUNT];
 static DEVMODEW Modes[DISPLAY_COUNT];
 static BOOL Joins[DISPLAY_COUNT], New[DISPLAY_COUNT], On[DISPLAY_COUNT];
-static ULONG Switched[DISPLAY_COUNT], FailPdev;
+static ULONG Switched[DISPLAY_COUNT], FailPdev, FailDesktop;
+
+/* The desktop grows with each display after the first, and only that allocation can fail here */
+static PVOID
+AllocatePool(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
+{
+    if (Tag == GDITAG_MDEV && FailDesktop != 0 && Size == sizeof(MDEVOBJ) + (FailDesktop + 1) * sizeof(MDEVDISPLAY))
+        return NULL;
+    return ExAllocatePoolZero(Type, Size, Tag);
+}
 
 static ULONG Index(PGRAPHICS_DEVICE pGraphicsDevice) { return (ULONG)(pGraphicsDevice - Devices); }
 
@@ -73,6 +85,7 @@ PPDEVOBJ
 PDEVOBJ_Create(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm, ULONG dwAccelerationLevel, ULONG ldevtype)
 {
     CheckOn(pGraphicsDevice);
+    pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
     if (FailPdev & (1 << Index(pGraphicsDevice)))
         return NULL;
     Pdevs[Index(pGraphicsDevice)].pGraphicsDevice = pGraphicsDevice;
@@ -116,12 +129,14 @@ TestStart(ULONG Primary, ULONG JoinMask, ULONG NewMask, ULONG OffMask)
         Present |= 1 << Index(pmdev->dev[i].ppdev->pGraphicsDevice);
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
+        HOST_CHECK_MSG(!(Devices[i].StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == !(Present & (1 << i)) || (FailPdev & (1 << i)),
+                       "display %u is %s the desktop, its flags are %#lx", i, (Present & (1 << i)) ? "on" : "off", Devices[i].StateFlags);
         if (Present & (1 << i))
         {
             HOST_CHECK_MSG(On[i], "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u is dark on the desktop", Primary, JoinMask, NewMask,
                            OffMask, i);
         }
-        else if (FailPdev == 0)
+        else if (FailPdev == 0 && FailDesktop == 0)
         {
             HOST_CHECK_MSG(Switched[i] == 0 && On[i] == !((OffMask >> i) & 1),
                            "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u, which stays off the desktop, was switched", Primary, JoinMask,
@@ -150,6 +165,11 @@ main(void)
 {
     ULONG Primary, JoinMask, NewMask, OffMask;
 
+    for (FailDesktop = 1; FailDesktop < DISPLAY_COUNT; FailDesktop++)
+        for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
+            for (JoinMask = 0; JoinMask < 8; JoinMask++)
+                TestStart(Primary, JoinMask, 0, 0);
+    FailDesktop = 0;
     for (FailPdev = 0; FailPdev < 8; FailPdev++)
         for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
             for (JoinMask = 0; JoinMask < 8; JoinMask++)
