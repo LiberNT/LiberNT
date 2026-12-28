@@ -36,7 +36,7 @@ static HRESULT d2d_bitmap_unmap(struct d2d_bitmap *bitmap)
 
     ID3D11Resource_GetDevice(bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
-    ID3D11DeviceContext_Unmap(context, bitmap->resource, 0);
+    ID3D11DeviceContext_Unmap(context, bitmap->resource, bitmap->subresource);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
 
@@ -179,9 +179,9 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
 
     ID3D11Resource_GetDevice(dst_bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
-    ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, 0,
+    ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, dst_bitmap->subresource,
             dst_point ? dst_point->x : 0, dst_point ? dst_point->y : 0, 0,
-            src_bitmap->resource, 0, src_rect ? &box : NULL);
+            src_bitmap->resource, src_bitmap->subresource, src_rect ? &box : NULL);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
 
@@ -270,7 +270,8 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromMemory(ID2D1Bitmap1 *iface,
 
     ID3D11Resource_GetDevice(bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
-    ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, 0, dst_rect ? &box : NULL, src_data, pitch, 0);
+    ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, bitmap->subresource,
+            dst_rect ? &box : NULL, src_data, pitch, 0);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
 
@@ -346,7 +347,7 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_Map(ID2D1Bitmap1 *iface, D2D1_MAP_OP
 
     ID3D11Resource_GetDevice(bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
-    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, 0, map_type,
+    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, bitmap->subresource, map_type,
             0, &mapped_resource)))
     {
         bitmap->mapped_resource = mapped_resource;
@@ -430,16 +431,57 @@ static BOOL format_supported(const D2D1_PIXEL_FORMAT *format)
     return FALSE;
 }
 
-static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context *context,
-        ID3D11Resource *resource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc)
+static BOOL d2d_bitmap_get_view_descs(ID3D11Resource *resource, UINT subresource,
+        D3D11_RENDER_TARGET_VIEW_DESC *rtv_desc, D3D11_SHADER_RESOURCE_VIEW_DESC *srv_desc)
 {
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D *texture;
+
+    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&texture)))
+        return FALSE;
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    ID3D11Texture2D_Release(texture);
+    if (desc.SampleDesc.Count != 1 || (desc.MipLevels == 1 && desc.ArraySize == 1))
+        return FALSE;
+
+    memset(rtv_desc, 0, sizeof(*rtv_desc));
+    memset(srv_desc, 0, sizeof(*srv_desc));
+    if (desc.ArraySize == 1)
+    {
+        rtv_desc->ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rtv_desc->Texture2D.MipSlice = subresource;
+        srv_desc->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srv_desc->Texture2D.MostDetailedMip = subresource;
+        srv_desc->Texture2D.MipLevels = 1;
+        return TRUE;
+    }
+    rtv_desc->ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+    rtv_desc->Texture2DArray.MipSlice = subresource % desc.MipLevels;
+    rtv_desc->Texture2DArray.FirstArraySlice = subresource / desc.MipLevels;
+    rtv_desc->Texture2DArray.ArraySize = 1;
+    srv_desc->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    srv_desc->Texture2DArray.MostDetailedMip = subresource % desc.MipLevels;
+    srv_desc->Texture2DArray.MipLevels = 1;
+    srv_desc->Texture2DArray.FirstArraySlice = subresource / desc.MipLevels;
+    srv_desc->Texture2DArray.ArraySize = 1;
+    return TRUE;
+}
+
+static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context *context,
+        ID3D11Resource *resource, UINT subresource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc)
+{
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc;
+    D3D11_RENDER_TARGET_VIEW_DESC rtv_desc;
     ID3D11Device *d3d_device;
+    BOOL partial;
     HRESULT hr;
 
     bitmap->ID2D1Bitmap1_iface.lpVtbl = &d2d_bitmap_vtbl;
     bitmap->refcount = 1;
     ID2D1Factory_AddRef(bitmap->factory = context->factory);
     ID3D11Resource_AddRef(bitmap->resource = resource);
+    bitmap->subresource = subresource;
+    partial = d2d_bitmap_get_view_descs(resource, subresource, &rtv_desc, &srv_desc);
     bitmap->pixel_size = size;
     bitmap->format = desc->pixelFormat;
     bitmap->dpi_x = desc->dpiX;
@@ -454,13 +496,15 @@ static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context
     ID3D11Resource_GetDevice(resource, &d3d_device);
     if (bitmap->options & D2D1_BITMAP_OPTIONS_TARGET)
     {
-        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource, NULL, &bitmap->rtv)))
+        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource,
+                partial ? &rtv_desc : NULL, &bitmap->rtv)))
             WARN("Failed to create RTV, hr %#lx.\n", hr);
     }
 
     if (!(bitmap->options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW))
     {
-        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource, NULL, &bitmap->srv)))
+        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource,
+                partial ? &srv_desc : NULL, &bitmap->srv)))
             WARN("Failed to create SRV, hr %#lx.\n", hr);
     }
     ID3D11Device_Release(d3d_device);
@@ -556,7 +600,7 @@ HRESULT d2d_bitmap_create(struct d2d_device_context *context, D2D1_SIZE_U size, 
 
     if ((*bitmap = calloc(1, sizeof(**bitmap))))
     {
-        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, size, desc);
+        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, 0, size, desc);
         TRACE("Created bitmap %p.\n", *bitmap);
     }
     ID3D11Texture2D_Release(texture);
@@ -564,13 +608,27 @@ HRESULT d2d_bitmap_create(struct d2d_device_context *context, D2D1_SIZE_U size, 
     return *bitmap ? S_OK : E_OUTOFMEMORY;
 }
 
+static HRESULT d2d_surface_get_resource(IDXGISurface *surface, REFIID iid, void **resource, UINT *subresource)
+{
+    IDXGISurface2 *surface2;
+    HRESULT hr;
+
+    *subresource = 0;
+    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_IDXGISurface2, (void **)&surface2)))
+        return IDXGISurface_QueryInterface(surface, iid, resource);
+    hr = IDXGISurface2_GetResource(surface2, iid, resource, subresource);
+    IDXGISurface2_Release(surface2);
+    return hr;
+}
+
 unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface)
 {
     D3D11_TEXTURE2D_DESC desc;
     unsigned int options = 0;
     ID3D11Texture2D *texture;
+    UINT subresource;
 
-    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&texture)))
+    if (FAILED(d2d_surface_get_resource(surface, &IID_ID3D11Texture2D, (void **)&texture, &subresource)))
         return 0;
 
     ID3D11Texture2D_GetDesc(texture, &desc);
@@ -645,7 +703,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
             goto failed;
         }
 
-        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->pixel_size, desc);
+        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->subresource, src_impl->pixel_size, desc);
         TRACE("Created bitmap %p.\n", *bitmap);
 
     failed:
@@ -660,9 +718,10 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
         ID3D11Resource *resource;
         D2D1_SIZE_U pixel_size;
         ID3D11Device *device;
+        UINT subresource;
         HRESULT hr;
 
-        if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Resource, (void **)&resource)))
+        if (FAILED(d2d_surface_get_resource(surface, &IID_ID3D11Resource, (void **)&resource, &subresource)))
         {
             WARN("Failed to get d3d resource from dxgi surface.\n");
             return E_FAIL;
@@ -714,7 +773,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
         pixel_size.width = surface_desc.Width;
         pixel_size.height = surface_desc.Height;
 
-        d2d_bitmap_init(*bitmap, context, resource, pixel_size, &d);
+        d2d_bitmap_init(*bitmap, context, resource, subresource, pixel_size, &d);
         ID3D11Resource_Release(resource);
         TRACE("Created bitmap %p.\n", *bitmap);
 

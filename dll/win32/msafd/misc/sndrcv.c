@@ -12,6 +12,55 @@
 
 #include <msafd.h>
 
+static BOOLEAN
+IsMsgWaitAllUnsupported(IN PSOCKET_INFORMATION Socket,
+                        IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           (Socket->SharedData->NonBlocking ||
+            (*ReceiveFlags & (MSG_OOB | MSG_PEEK | MSG_PARTIAL)) ||
+            (Socket->SharedData->ServiceFlags1 & (XP1_CONNECTIONLESS | XP1_MESSAGE_ORIENTED)));
+}
+
+static BOOLEAN
+HasInvalidMsgWaitAllFlags(IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           (*ReceiveFlags & (MSG_OOB | MSG_PEEK | MSG_PARTIAL));
+}
+
+static BOOLEAN
+IsPlainMsgWaitAll(IN LPDWORD ReceiveFlags)
+{
+    return ReceiveFlags &&
+           (*ReceiveFlags & MSG_WAITALL) &&
+           !HasInvalidMsgWaitAllFlags(ReceiveFlags);
+}
+
+static INT
+FailMsgWaitAllUnsupported(IN LPDWORD ReceiveFlags,
+                          OUT LPINT Errno)
+{
+    if (IsPlainMsgWaitAll(ReceiveFlags))
+        *ReceiveFlags = 0;
+    if (Errno)
+        *Errno = WSAEOPNOTSUPP;
+    return SOCKET_ERROR;
+}
+
+static INT
+FailOpenConnectionlessReceive(IN LPDWORD ReceiveFlags,
+                              OUT LPINT Errno)
+{
+    if (IsPlainMsgWaitAll(ReceiveFlags))
+        *ReceiveFlags = 0;
+    if (Errno)
+        *Errno = WSAEINVAL;
+    return SOCKET_ERROR;
+}
+
 INT
 WSPAPI
 WSPAsyncSelect(IN  SOCKET Handle,
@@ -23,6 +72,7 @@ WSPAsyncSelect(IN  SOCKET Handle,
     PSOCKET_INFORMATION Socket = NULL;
     PASYNC_DATA                 AsyncData;
     BOOLEAN                     BlockMode;
+    NTSTATUS                    Status;
 
     /* Get the Socket Structure associated to this Socket */
     Socket = GetSocketStructure(Handle);
@@ -40,6 +90,13 @@ WSPAsyncSelect(IN  SOCKET Handle,
         return SOCKET_ERROR;
     }
 
+    /* Create the Asynch Thread and open a Handle to AFD's Async Helper if Needed */
+    if (lEvent != 0 && (!SockCreateOrReferenceAsyncThread() || !SockGetAsyncSelectHelperAfdHandle()))
+    {
+        HeapFree(GetProcessHeap(), 0, AsyncData);
+        return MsafdReturnWithErrno(STATUS_INSUFFICIENT_RESOURCES, lpErrno, 0, NULL);
+    }
+
     /* Change the Socket to Non Blocking */
     BlockMode = TRUE;
     SetSocketInformation(Socket, AFD_INFO_BLOCKING_MODE, &BlockMode, NULL, NULL, NULL, NULL);
@@ -54,12 +111,6 @@ WSPAsyncSelect(IN  SOCKET Handle,
             return SOCKET_ERROR;
         }
     }
-
-    /* Create the Asynch Thread if Needed */
-    SockCreateOrReferenceAsyncThread();
-
-    /* Open a Handle to AFD's Async Helper */
-    SockGetAsyncSelectHelperAfdHandle();
 
     /* Store Socket Data */
     Socket->SharedData->hWnd = hWnd;
@@ -81,11 +132,17 @@ WSPAsyncSelect(IN  SOCKET Handle,
     AsyncData->SequenceNumber = Socket->SharedData->SequenceNumber;
 
     /* Begin Async Select by using I/O Completion */
-    NtSetIoCompletion(SockAsyncCompletionPort,
-                      (PVOID)&SockProcessQueuedAsyncSelect,
-                      AsyncData,
-                      0,
-                      0);
+    Status = NtSetIoCompletion(SockAsyncCompletionPort,
+                               (PVOID)&SockProcessQueuedAsyncSelect,
+                               AsyncData,
+                               0,
+                               0);
+    if (!NT_SUCCESS(Status))
+    {
+        Socket->SharedData->AsyncEvents = 0;
+        SockFreeAsyncData(AsyncData);
+        return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
+    }
 
     /* Return */
     return ERROR_SUCCESS;
@@ -269,6 +326,15 @@ WSPRecv(SOCKET Handle,
             *lpErrno = WSAEINVAL;
         return SOCKET_ERROR;
     }
+    if (HasInvalidMsgWaitAllFlags(ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
+    if ((Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) &&
+        Socket->SharedData->State == SocketOpen)
+    {
+        return FailOpenConnectionlessReceive(ReceiveFlags, lpErrno);
+    }
+    if (IsMsgWaitAllUnsupported(Socket, ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
 
     memset(&RecvInfo, 0, sizeof(RecvInfo));
 
@@ -305,6 +371,11 @@ WSPRecv(SOCKET Handle,
         if (*ReceiveFlags & MSG_PARTIAL)
         {
             RecvInfo.TdiFlags |= TDI_RECEIVE_PARTIAL;
+        }
+
+        if (*ReceiveFlags & MSG_WAITALL)
+        {
+            RecvInfo.AfdFlags |= AFD_WAITALL;
         }
     }
 
@@ -512,6 +583,8 @@ MsafdRecvFrom(SOCKET Handle,
             *lpErrno = WSAEINVAL;
         return SOCKET_ERROR;
     }
+    if (IsMsgWaitAllUnsupported(Socket, ReceiveFlags))
+        return FailMsgWaitAllUnsupported(ReceiveFlags, lpErrno);
     memset(&RecvInfo, 0, sizeof(RecvInfo));
 
     Status = MsafdAcquireEvent(&SockEvent, &SockEventShared);

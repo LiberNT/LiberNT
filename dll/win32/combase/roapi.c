@@ -153,7 +153,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH RoGetActivationFactory(HSTRING classid, REFIID 
     WCHAR *library;
     HMODULE module;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL tracked = FALSE;
 #endif
 
@@ -190,7 +190,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH RoGetActivationFactory(HSTRING classid, REFIID 
 
     TRACE("Found library %s for class %s\n", debugstr_w(library), debugstr_hstring(classid));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         struct apartment *apt;
 
@@ -203,7 +203,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH RoGetActivationFactory(HSTRING classid, REFIID 
 #endif
 
     hr = pDllGetActivationFactory(classid, &factory);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
     {
         ACTCTX_SECTION_KEYED_DATA data;
@@ -222,7 +222,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH RoGetActivationFactory(HSTRING classid, REFIID 
         if (SUCCEEDED(hr))
         {
             TRACE("Created interface %p\n", *class_factory);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!tracked)
 #endif
             module = NULL;
@@ -372,7 +372,7 @@ static HRESULT WINAPI marshal_object_in_context(ComCallData *arg)
     HRESULT hr;
 
     hr = marshal_object_in_agile_reference(params->impl, params->iid, params->impl->obj);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IUnknown_Release(params->impl->obj);
     params->impl->obj = NULL;
 #endif
@@ -393,7 +393,7 @@ static HRESULT WINAPI agile_ref_Resolve(IAgileReference *iface, REFIID riid, voi
 
     if (FAILED(hr = CoGetContextToken((ULONG_PTR *)&cur_ctx)))
         return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->option == AGILEREFERENCE_DELAYEDMARSHAL && cur_ctx == impl->ctx)
         return IUnknown_QueryInterface(impl->obj, riid, obj);
 #endif
@@ -517,7 +517,7 @@ void WINAPI RoFailFastWithErrorContextInternal2(HRESULT error, ULONG exception_c
     RaiseFailFastException(NULL, NULL, 0);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct apartment_shutdown_registration
 {
     struct list entry;
@@ -714,7 +714,7 @@ HRESULT WINAPI RoGetServerActivatableClasses(HSTRING name, HSTRING **classes, DW
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT get_activatable_class_server(HSTRING class)
 {
     static const WCHAR prefix[] = L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\";
@@ -863,79 +863,11 @@ HRESULT WINAPI RoRegisterActivationFactories(HSTRING *classes, PFNGETACTIVATIONF
 #endif
 
 /***********************************************************************
- *      GetRestrictedErrorInfo (combase.@)
- */
-HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
-{
-    FIXME( "(%p)\n", info );
-    return E_NOTIMPL;
-}
-
-/***********************************************************************
- *      SetRestrictedErrorInfo (combase.@)
- */
-HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
-{
-    FIXME( "(%p)\n", info );
-    return E_NOTIMPL;
-}
-
-/***********************************************************************
- *      RoOriginateLanguageException (combase.@)
- */
-BOOL WINAPI RoOriginateLanguageException(HRESULT error, HSTRING message, IUnknown *language_exception)
-{
-    FIXME("%#lx, %s, %p: stub\n", error, debugstr_hstring(message), language_exception);
-    return FALSE;
-}
-
-/***********************************************************************
- *      RoOriginateError (combase.@)
- */
-BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message)
-{
-    FIXME("%#lx, %s: stub\n", error, debugstr_hstring(message));
-    return FALSE;
-}
-
-/***********************************************************************
- *      RoOriginateErrorW (combase.@)
- */
-BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT max_len, const WCHAR *message)
-{
-    FIXME("%#lx, %u, %p: stub\n", error, max_len, message);
-    return FALSE;
-}
-
-/***********************************************************************
  *      RoReportUnhandledError (combase.@)
  */
 HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
 {
     FIXME("(%p): stub\n", info);
-    return S_OK;
-}
-
-/***********************************************************************
- *      RoSetErrorReportingFlags (combase.@)
- */
-HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags)
-{
-    FIXME("(%08x): stub\n", flags);
-    return S_OK;
-}
-
-/***********************************************************************
- *      RoGetErrorReportingFlags (combase.@)
- */
-HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
-{
-    FIXME("(%p): stub\n", flags);
-
-    if (!flags)
-        return E_POINTER;
-
-    *flags = RO_ERROR_REPORTING_USESETERRORINFO;
     return S_OK;
 }
 
@@ -945,35 +877,11 @@ BOOL WINAPI IsErrorPropagationEnabled(void)
     return FALSE;
 }
 
-HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error, IRestrictedErrorInfo **info)
-{
-    FIXME("(%#lx, %p): stub\n", error, info);
-
-    if (!info)
-        return E_POINTER;
-
-    *info = NULL;
-    return E_NOTIMPL;
-}
-
 HRESULT WINAPI RoReportFailedDelegate(IUnknown *delegate, IRestrictedErrorInfo *info)
 {
     FIXME("(%p, %p): stub\n", delegate, info);
     return S_OK;
 }
-
-BOOL WINAPI RoTransformError(HRESULT old_error, HRESULT new_error, HSTRING message)
-{
-    FIXME("%#lx, %#lx, %s: stub\n", old_error, new_error, debugstr_hstring(message));
-    return FALSE;
-}
-
-BOOL WINAPI RoTransformErrorW(HRESULT old_error, HRESULT new_error, UINT max_len, const WCHAR *message)
-{
-    FIXME("%#lx, %#lx, %u, %p: stub\n", old_error, new_error, max_len, message);
-    return FALSE;
-}
-
 
 /***********************************************************************
  *      CleanupTlsOleState (combase.@)

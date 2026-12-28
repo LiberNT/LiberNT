@@ -28,6 +28,7 @@
 #define NAME_COLUMN             24
 #define LOAD_ATTEMPTS           50
 #define LOAD_RETRY_MS           100
+#define STORE_NAME_CHARS        16
 
 #define BOOTMGR_ID              L"{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
 #define STORE_KEY_NAME          L"BCD00000000"
@@ -39,6 +40,10 @@
 #define ELEMENT_TIMEOUT         0x25000004
 #define ELEMENT_TOOLS_ORDER     0x24000010
 #define ELEMENT_IN_MEMORY_SETTINGS 0x17000077
+#define ELEMENT_BOOT_DEBUG      0x16000010
+#define ELEMENT_BOOT_EMS        0x16000020
+#define ELEMENT_DEBUG           0x260000A0
+#define ELEMENT_EMS             0x260000B0
 
 #define FORMAT_DEVICE           1
 #define FORMAT_STRING           2
@@ -325,7 +330,15 @@ static const VALUE_NAME ValueNames[] =
     { 0x250000f3, 3, L"NET" },
 };
 
+/* A store in a file: a key below HKEY_LOCAL_MACHINE when it has a name, else a hive of this process alone */
+typedef struct _STORE_FILE
+{
+    HKEY Root;
+    WCHAR Name[STORE_NAME_CHARS];
+} STORE_FILE, *PSTORE_FILE;
+
 static HKEY Store;
+static STORE_FILE OpenedFile;
 static HKEY Objects;
 static DWORD KeyOptions;
 static BOOL Verbose;
@@ -1461,8 +1474,25 @@ OpenObject(
     DWORD Error = ResolveId(Text, Id);
 
     if (Error != ERROR_SUCCESS)
-        return Error;
+        return _wcsicmp(Text, L"{current}") == 0 ? ERROR_FILE_NOT_FOUND : Error;
     return ReadObjectType(Id, Type) ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
+/* The entry a command changes, which is the running system's when the command names none */
+static PCWSTR
+TakeEntryArgument(
+    _Inout_ int* Argc,
+    _Inout_ PWSTR** Argv)
+{
+    PCWSTR Entry = L"{current}";
+
+    if (*Argc > 0 && (*Argv)[0][0] == L'{')
+    {
+        Entry = (*Argv)[0];
+        --*Argc;
+        ++*Argv;
+    }
+    return Entry;
 }
 
 static int
@@ -1476,14 +1506,16 @@ SetCommand(
     ULONG Type, Element;
     DWORD Error, Size = sizeof(Device);
     BOOL Named = FALSE;
+    PCWSTR Object;
     UINT i;
 
-    if (Argc < 3)
+    Object = TakeEntryArgument(&Argc, &Argv);
+    if (Argc < 2)
         return Fail(L"The set command specified is not valid.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
-    Error = OpenObject(Argv[0], Id, &Type);
+    Error = OpenObject(Object, Id, &Type);
     if (Error != ERROR_SUCCESS)
         return ObjectReferenceFailure(Error);
-    if (!LookupElement(Type, Argv[1], &Element))
+    if (!LookupElement(Type, Argv[0], &Element))
     {
         return Fail(L"The element data type specified is not recognized, or does not apply to the\n"
                     L"specified entry.\n" RUN_HELP, ERROR_NOT_FOUND);
@@ -1492,25 +1524,25 @@ SetCommand(
     switch (ELEMENT_FORMAT(Element))
     {
         case FORMAT_DEVICE:
-            Error = ParseDeviceValue(Argv[2], Device, &Size);
+            Error = ParseDeviceValue(Argv[1], Device, &Size);
             if (Error != ERROR_SUCCESS)
                 return Fail(L"The device is not valid as specified.\n" RUN_HELP, Error);
             Error = WriteElement(Id, Element, REG_BINARY, Device, Size);
             break;
 
         case FORMAT_STRING:
-            Error = WriteElement(Id, Element, REG_SZ, Argv[2], (DWORD)((wcslen(Argv[2]) + 1) * sizeof(WCHAR)));
+            Error = WriteElement(Id, Element, REG_SZ, Argv[1], (DWORD)((wcslen(Argv[1]) + 1) * sizeof(WCHAR)));
             break;
 
         case FORMAT_OBJECT:
-            Error = ResolveId(Argv[2], List);
+            Error = ResolveId(Argv[1], List);
             if (Error != ERROR_SUCCESS)
                 return ObjectReferenceFailure(Error);
             Error = WriteElement(Id, Element, REG_SZ, List, ID_CHARS * sizeof(WCHAR));
             break;
 
         case FORMAT_OBJECT_LIST:
-            Error = BuildIdList(Argc - 2, Argv + 2, List, ARRAYSIZE(List), &Size);
+            Error = BuildIdList(Argc - 1, Argv + 1, List, ARRAYSIZE(List), &Size);
             if (Error != ERROR_SUCCESS)
                 return ObjectReferenceFailure(Error);
             Error = WriteElement(Id, Element, REG_MULTI_SZ, List, Size);
@@ -1519,43 +1551,73 @@ SetCommand(
         case FORMAT_INTEGER:
             for (i = 0; i < ARRAYSIZE(ValueNames); i++)
             {
-                if (ValueNames[i].Element == Element && _wcsicmp(ValueNames[i].Name, Argv[2]) == 0)
+                if (ValueNames[i].Element == Element && _wcsicmp(ValueNames[i].Name, Argv[1]) == 0)
                 {
                     Number = ValueNames[i].Value;
                     Named = TRUE;
                     break;
                 }
             }
-            if (!Named && !ParseInteger(Argv[2], &Number))
+            if (!Named && !ParseInteger(Argv[1], &Number))
                 return Fail(L"The integer data is not valid as specified.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
             Error = WriteElement(Id, Element, REG_BINARY, &Number, sizeof(Number));
             break;
 
         case FORMAT_BOOLEAN:
-            if (!ParseBoolean(Argv[2], &Flag))
+            if (!ParseBoolean(Argv[1], &Flag))
                 return Fail(L"The boolean data is not valid as specified.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
             Error = WriteElement(Id, Element, REG_BINARY, &Flag, sizeof(Flag));
             break;
 
         case FORMAT_INTEGER_LIST:
-            if (Argc - 2 > (int)(sizeof(Device) / sizeof(Number)))
+            if (Argc - 1 > (int)(sizeof(Device) / sizeof(Number)))
                 return Fail(L"The integer data is not valid as specified.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
-            for (i = 2; i < (UINT)Argc; i++)
+            for (i = 1; i < (UINT)Argc; i++)
             {
                 if (!ParseInteger(Argv[i], &Number))
                 {
                     /* FIXME: the message Windows prints for an integer list it cannot parse is unverified */
                     return Fail(L"The integer data is not valid as specified.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
                 }
-                CopyMemory(Device + (i - 2) * sizeof(Number), &Number, sizeof(Number));
+                CopyMemory(Device + (i - 1) * sizeof(Number), &Number, sizeof(Number));
             }
-            Error = WriteElement(Id, Element, REG_BINARY, Device, (Argc - 2) * sizeof(Number));
+            Error = WriteElement(Id, Element, REG_BINARY, Device, (Argc - 1) * sizeof(Number));
             break;
 
         default:
             return Fail(L"The set command specified is not valid.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
     }
 
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"An error occurred while attempting to set the specified data element.\n", Error);
+    return Succeed();
+}
+
+static int
+SwitchCommand(
+    _In_ ULONG Element,
+    _In_ int Argc,
+    _In_reads_(Argc) PWSTR* Argv)
+{
+    BOOL Ems = Element == ELEMENT_EMS || Element == ELEMENT_BOOT_EMS;
+    PCWSTR Object = TakeEntryArgument(&Argc, &Argv);
+    WCHAR Id[ID_CHARS];
+    DWORD Error;
+    ULONG Type;
+    BYTE Flag;
+
+    Error = Argc == 1 && ParseBoolean(Argv[0], &Flag) ? OpenObject(Object, Id, &Type) : ERROR_INVALID_PARAMETER;
+    if (Error == ERROR_INVALID_PARAMETER)
+    {
+        return Fail(Ems ? L"The specified EMS settings are not valid.\n" RUN_HELP :
+                          L"The parameters are not valid.\n" RUN_HELP, Error);
+    }
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"An error occurred while attempting to access the specified entry.\n", Error);
+    if (ELEMENT_CLASS(Element) == CLASS_APPLICATION && Type != TYPE_OSLOADER)
+        return Fail(L"This command can only modify a Windows Boot Loader entry.\n", ERROR_INVALID_PARAMETER);
+
+    Error = WriteElement(Id, Element, REG_BINARY, &Flag, sizeof(Flag));
     if (Error != ERROR_SUCCESS)
         return Fail(L"An error occurred while attempting to set the specified data element.\n", Error);
     return Succeed();
@@ -2113,58 +2175,140 @@ CreateStoreCommand(
     return Succeed();
 }
 
-static VOID
+static BOOL
 EnablePrivilege(
     _In_ PCWSTR Name)
 {
     TOKEN_PRIVILEGES Privileges;
     HANDLE Token;
+    BOOL Enabled = FALSE;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &Token))
-        return;
+        return FALSE;
     Privileges.PrivilegeCount = 1;
     Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueW(NULL, Name, &Privileges.Privileges[0].Luid))
-        AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL);
+    if (LookupPrivilegeValueW(NULL, Name, &Privileges.Privileges[0].Luid) &&
+        AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL))
+    {
+        Enabled = GetLastError() == ERROR_SUCCESS;
+    }
     CloseHandle(Token);
+    return Enabled;
+}
+
+/* The keys of a saved system store admit only the system, so an administrator opens them with backup rights */
+static VOID
+UseBackupRights(VOID)
+{
+    BOOL Backup = EnablePrivilege(SE_BACKUP_NAME);
+    BOOL Restore = EnablePrivilege(SE_RESTORE_NAME);
+
+    KeyOptions = Backup && Restore ? REG_OPTION_BACKUP_RESTORE : 0;
+}
+
+/* BCD00000000 is the system store, the files take the names after it */
+static DWORD
+MountStoreFile(
+    _In_ PCWSTR Path,
+    _Out_writes_(STORE_NAME_CHARS) PWSTR Name)
+{
+    DWORD Error = ERROR_BUSY, Number;
+    HKEY Key;
+
+    for (Number = 1; Number <= MAXBYTE; Number++)
+    {
+        StringCchPrintfW(Name, STORE_NAME_CHARS, L"BCD%08lu", Number);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Name, KeyOptions, KEY_READ, &Key) == ERROR_SUCCESS)
+        {
+            RegCloseKey(Key);
+            continue;
+        }
+        Error = RegLoadKeyW(HKEY_LOCAL_MACHINE, Name, Path);
+        if (Error == ERROR_SUCCESS)
+            return ERROR_SUCCESS;
+
+        /* Another process can have taken the name since */
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Name, KeyOptions, KEY_READ, &Key) != ERROR_SUCCESS)
+            break;
+        RegCloseKey(Key);
+    }
+    Name[0] = UNICODE_NULL;
+    return Error;
+}
+
+static VOID
+UnloadStoreFile(
+    _Inout_ PSTORE_FILE File)
+{
+    if (File->Root)
+        RegCloseKey(File->Root);
+    if (File->Name[0] != UNICODE_NULL)
+        RegUnLoadKeyW(HKEY_LOCAL_MACHINE, File->Name);
+    ZeroMemory(File, sizeof(*File));
+}
+
+static DWORD
+LoadStoreFile(
+    _In_ PCWSTR Path,
+    _In_ REGSAM Access,
+    _Out_ PSTORE_FILE File)
+{
+    ULONG Attempt;
+    DWORD Error;
+
+    ZeroMemory(File, sizeof(*File));
+    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+        return GetLastError();
+    for (Attempt = 1; ; Attempt++)
+    {
+        Error = KeyOptions ? MountStoreFile(Path, File->Name) :
+                             RegLoadAppKeyW(Path, &File->Root, Access, REG_PROCESS_APPKEY, 0);
+        /* A store written a moment ago can still be held by another process, such as a scanner */
+        if (Error != ERROR_SHARING_VIOLATION || Attempt >= LOAD_ATTEMPTS)
+            break;
+        Sleep(LOAD_RETRY_MS);
+    }
+    if (Error == ERROR_SUCCESS && File->Name[0] != UNICODE_NULL)
+    {
+        Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, File->Name, KeyOptions, Access, &File->Root);
+        if (Error != ERROR_SUCCESS)
+            UnloadStoreFile(File);
+    }
+    return Error;
+}
+
+static VOID
+CloseStoreRoot(VOID)
+{
+    if (SystemStore)
+        RegCloseKey(Store);
+    else
+        UnloadStoreFile(&OpenedFile);
+    Store = NULL;
 }
 
 static DWORD
 OpenStore(VOID)
 {
-    ULONG Attempt;
     DWORD Error;
 
+    UseBackupRights();
     if (SystemStore)
     {
-        EnablePrivilege(SE_BACKUP_NAME);
-        EnablePrivilege(SE_RESTORE_NAME);
-        KeyOptions = REG_OPTION_BACKUP_RESTORE;
         Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, STORE_KEY_NAME, KeyOptions, KEY_ALL_ACCESS, &Store);
         if (Error == ERROR_FILE_NOT_FOUND)
             Error = ERROR_SYSTEM_DEVICE_NOT_FOUND;
     }
     else
     {
-        if (GetFileAttributesW(StorePath) == INVALID_FILE_ATTRIBUTES)
-            return GetLastError();
-        for (Attempt = 1; ; Attempt++)
-        {
-            Error = RegLoadAppKeyW(StorePath, &Store, KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0);
-            /* A store written a moment ago can still be held by another process, such as a scanner */
-            if (Error != ERROR_SHARING_VIOLATION || Attempt >= LOAD_ATTEMPTS)
-                break;
-            Sleep(LOAD_RETRY_MS);
-        }
+        Error = LoadStoreFile(StorePath, KEY_ALL_ACCESS, &OpenedFile);
+        Store = OpenedFile.Root;
     }
     if (Error != ERROR_SUCCESS)
         return Error;
     Error = RegCreateKeyExW(Store, L"Objects", 0, NULL, KeyOptions, KEY_ALL_ACCESS, NULL, &Objects, NULL);
     if (Error != ERROR_SUCCESS)
-    {
-        RegCloseKey(Store);
-        Store = NULL;
-    }
+        CloseStoreRoot();
     return Error;
 }
 
@@ -2187,9 +2331,8 @@ CloseStore(VOID)
         MarkStoreModified();
     RegFlushKey(Store);
     RegCloseKey(Objects);
-    RegCloseKey(Store);
     Objects = NULL;
-    Store = NULL;
+    CloseStoreRoot();
 }
 
 static int
@@ -2237,18 +2380,17 @@ static int
 ImportCommand(
     _In_ PCWSTR Path)
 {
-    HKEY Source, From;
+    STORE_FILE Source;
+    HKEY From;
     DWORD Error;
 
     Error = OpenStore();
     if (Error != ERROR_SUCCESS)
         return Fail(L"The store import operation has failed.\n", Error);
-    Error = GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
-    if (Error == ERROR_SUCCESS)
-        Error = RegLoadAppKeyW(Path, &Source, KEY_READ, REG_PROCESS_APPKEY, 0);
+    Error = LoadStoreFile(Path, KEY_READ, &Source);
     if (Error == ERROR_SUCCESS)
     {
-        Error = RegOpenKeyExW(Source, L"Objects", 0, KEY_READ, &From);
+        Error = OpenKey(Source.Root, L"Objects", KEY_READ, &From);
         if (Error == ERROR_SUCCESS)
         {
             Error = ClearKey(Objects);
@@ -2257,7 +2399,7 @@ ImportCommand(
             Modified = TRUE;
             RegCloseKey(From);
         }
-        RegCloseKey(Source);
+        UnloadStoreFile(&Source);
     }
     CloseStore();
     if (Error != ERROR_SUCCESS)
@@ -2289,8 +2431,7 @@ SysStoreCommand(
         {
             continue;
         }
-        EnablePrivilege(SE_BACKUP_NAME);
-        EnablePrivilege(SE_RESTORE_NAME);
+        UseBackupRights();
         Error = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, STORE_KEY_NAME);
         if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_INVALID_PARAMETER)
             Error = ERROR_SUCCESS;
@@ -2344,14 +2485,20 @@ PrintUsage(VOID)
             L"                                         Creates an entry.\n"
             L"/copy <id> /d <text>                     Copies an entry.\n"
             L"/delete <id> [/f] [/cleanup|/nocleanup]  Deletes an entry.\n"
-            L"/set <id> <element> <value>              Sets an entry option.\n"
+            L"/set [<id>] <element> <value>            Sets an entry option.\n"
             L"/deletevalue <id> <element>              Deletes an entry option.\n"
             L"/default <id>                            Sets the default entry.\n"
             L"/displayorder <id>... [/addfirst|/addlast|/remove]\n"
             L"/toolsdisplayorder <id>... [/addfirst|/addlast|/remove]\n"
             L"/bootsequence <id>... [/addfirst|/addlast|/remove]\n"
             L"                                         Sets the one-time boot sequence.\n"
-            L"/timeout <seconds>                       Sets the boot manager time-out.\n");
+            L"/timeout <seconds>                       Sets the boot manager time-out.\n"
+            L"/debug [<id>] on | off                   Enables or disables kernel debugging.\n"
+            L"/bootdebug [<id>] on | off               Enables or disables boot debugging.\n"
+            L"/ems [<id>] on | off                     Enables or disables Emergency Management\n"
+            L"                                         Services for an operating system.\n"
+            L"/bootems [<id>] on | off                 Enables or disables Emergency Management\n"
+            L"                                         Services for a boot application.\n");
 }
 
 static int
@@ -2382,7 +2529,15 @@ RunCommand(
         return ListCommand(ELEMENT_TOOLS_ORDER, Argc, Argv);
     if (IsSwitch(Command, L"bootsequence"))
         return ListCommand(ELEMENT_BOOT_SEQUENCE, Argc, Argv);
-    /* TODO: /mirror and the /bootdebug, /debug, /ems, /dbgsettings family are missing */
+    if (IsSwitch(Command, L"debug"))
+        return SwitchCommand(ELEMENT_DEBUG, Argc, Argv);
+    if (IsSwitch(Command, L"bootdebug"))
+        return SwitchCommand(ELEMENT_BOOT_DEBUG, Argc, Argv);
+    if (IsSwitch(Command, L"ems"))
+        return SwitchCommand(ELEMENT_EMS, Argc, Argv);
+    if (IsSwitch(Command, L"bootems"))
+        return SwitchCommand(ELEMENT_BOOT_EMS, Argc, Argv);
+    /* TODO: /mirror, /dbgsettings, /emssettings and /hypervisorsettings are missing */
     return Fail(L"An unknown command was specified.\n" RUN_HELP, ERROR_SUCCESS);
 }
 

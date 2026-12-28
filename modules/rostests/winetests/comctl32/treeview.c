@@ -18,7 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "precomp.h"
 #endif
 
@@ -2386,7 +2386,7 @@ static void test_TVS_SINGLEEXPAND(void)
     DestroyWindow(hTree);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_TVSI_NOSINGLEEXPAND(void)
 {
     const UINT mask = TVIS_SELECTED | TVIS_EXPANDED;
@@ -2735,7 +2735,7 @@ static void _check_item(HWND hwnd, HTREEITEM item, BOOL is_version_6, int line)
         }
         else
             width = data->width;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok_(__FILE__, line)(width == (rect.right - rect.left),
                 "Width %d, rect width %ld.\n", width, rect.right - rect.left);
 #else
@@ -3626,7 +3626,7 @@ START_TEST(treeview)
     test_right_click();
     test_treeview_delete_midclick();
     test_itemchanging();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_TVSI_NOSINGLEEXPAND();
 #endif
 
@@ -3667,7 +3667,7 @@ START_TEST(treeview)
     test_TVM_SORTCHILDREN();
     test_treeview_delete_midclick();
     test_itemchanging();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_TVSI_NOSINGLEEXPAND();
 #endif
 

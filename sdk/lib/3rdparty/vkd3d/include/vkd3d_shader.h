@@ -432,6 +432,20 @@ enum vkd3d_shader_compile_option_name
      * inputs, at the location of their register.
      */
     VKD3D_SHADER_COMPILE_OPTION_ORDINARY_DISTANCE_INPUTS = 0x00000012,
+    /**
+     * If \a value is nonzero, shader model 5.1 resource arrays may be
+     * declared without a size.
+     */
+    VKD3D_SHADER_COMPILE_OPTION_UNBOUNDED_DESCRIPTOR_ARRAYS = 0x00000013,
+    /**
+     * If \a value is nonzero, every arithmetic instruction of a shader model
+     * 5 shader is marked as precise.
+     */
+    VKD3D_SHADER_COMPILE_OPTION_IEEE_STRICTNESS = 0x00000014,
+    /**
+     * If \a value is nonzero, loops are unrolled whenever that is possible.
+     */
+    VKD3D_SHADER_COMPILE_OPTION_AVOID_FLOW_CONTROL = 0x00000015,
 
     VKD3D_FORCE_32_BIT_ENUM(VKD3D_SHADER_COMPILE_OPTION_NAME),
 };

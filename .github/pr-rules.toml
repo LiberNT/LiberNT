@@ -1,0 +1,63 @@
+[links]
+website = "https://libernt.com"
+wiki = "https://github.com/LiberNT/LiberNT/wiki"
+issues = "https://github.com/LiberNT/LiberNT/issues"
+discord = "https://discord.gg/ETvp4kxHDZ"
+matrix = "https://matrix.to/#/#libernt:matrix.org"
+contributing = "https://github.com/LiberNT/LiberNT/blob/master/CONTRIBUTING.md"
+agents = "https://github.com/LiberNT/LiberNT/blob/master/AGENTS.md"
+
+[ai]
+tools = [
+    "Claude", "Anthropic", "Codex", "Copilot", "ChatGPT", "OpenAI", "GPT-4", "GPT-4o", "GPT-5", "Gemini",
+    "Cursor", "Windsurf", "Devin", "Aider", "DeepSeek", "Qwen", "Mistral", "Grok", "Llama", "Kimi", "GLM",
+    "Jules", "Cody", "Tabnine", "Amazon Q", "Junie", "Cline", "Roo Code",
+]
+
+[table]
+code = ["*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hxx", "*.s", "*.S", "*.asm", "*.inc", "*.idl", "*.spec", "*.def", "*.rc"]
+exempt = ["submodules/host-tests/**"]
+
+[text]
+thanks_pass = "Thanks a lot for the PR, @{author}, really appreciate the work. Everything's in order:"
+thanks_fail = "Thanks for the PR, @{author}! While waiting on a maintainer, please consider fixing the checks that need attention:"
+intro_pass = "Everything's in order:"
+intro_fail = "Please consider fixing the checks that need attention:"
+next_pass = "A reviewer will take it from there, they may approve it, request changes, or close the PR."
+next_fail = "Once that's sorted, a reviewer will take it from there, they may approve it, request changes, or close the PR."
+welcome = """Welcome to LiberNT! Please read [CONTRIBUTING.md]({contributing}) and the engineering rules in [AGENTS.md]({agents}); they apply to every change, whoever or whatever wrote it. Guides and design notes are in the [Wiki]({wiki}), and [libernt.com]({website}) has the downloads and the news. Ask your questions on [Discord]({discord}) or [Matrix]({matrix}), and report bugs in [Issues]({issues})."""
+title_ok = "Title starts with the component"
+title_bad = "The title must start with the component in brackets, for example `[NTOS:MM] Free the page table on the error path`. It becomes the commit title when the pull request is squashed."
+ai_ok = "AI use is declared: {what}"
+ai_label = "AI use is declared"
+ai_missing = "End the description with an **AI assistance** section that names the AI tools you used and the parts they helped with, or says `No AI tools were used.` See [Use of AI]({contributing}#use-of-ai)."
+ai_misplaced = "The description names {what} in its middle. Move that to an **AI assistance** section at the end of the description."
+ai_unnamed = "The description says that AI was used but does not name the tool. Name it in the **AI assistance** section at the end, for example `AI-assisted with Claude.`"
+table_ok = "Test table: {columns}"
+table_label = "Test table"
+table_not_needed = "No test table needed: the change adds no code outside the host tests"
+table_exempt = "No test table: {reason}"
+table_missing = """This change adds code, so it needs a table of the tests you ran, the same test binary in every column:
+
+| Test | Windows 11 | LiberNT before | LiberNT after |
+|---|---|---|---|
+| `<test>` | 3 / 0 | 3 / 2 | 3 / 0 |
+| `<host test>` | n/a (host-native) | 3 / 2 | 3 / 0 |
+
+Each cell is `checks / failures`. "Before" must show the bug, and the test must pass on Windows 11 (see [Testing against Windows 11]({agents}#testing-against-windows-11)). The Windows 11 column is always there: when a test cannot run on Windows 11, write why in its cell, for example `n/a (host-native)`. If no table applies, write `No test table: <reason>`."""
+table_columns = "The test table needs a `LiberNT before` and a `LiberNT after` column next to Windows 11: the same test, run on LiberNT without your change and with it."
+table_no_windows = "The test table has no Windows 11 column. Add it even when a test cannot run on Windows 11, and write why in that test's cell, for example `n/a (host-native)`."
+table_not_run = "The test table has a cell that was not run: `{cell}`. Run it before asking for a review."
+table_no_rows = "The test table has no rows. Add one row for each test you ran."
+table_no_name = "A row of the test table has results but no test. Name the test in the first column."
+table_windows_reason = "The Windows 11 cell of `{cell}` gives no reason. Write why there is no Windows 11 result, for example `n/a (host-native)`."
+table_empty_cell = "A LiberNT cell of the test table is empty. Write `checks / failures` there, for example `3 / 2`."
+table_format = "Write each LiberNT cell of the test table as `checks / failures`, for example `3 / 2`, not `{cell}`."
+table_windows_empty = "The Windows 11 cell of `{cell}` is empty. Write `checks / failures` from the Windows 11 run, or why there is none, for example `n/a (host-native)`."
+table_placeholder = "The test table still holds the template's `checks / failures` placeholders. Put the results of your runs there."
+commits_more = "{count} more commit message problems of the same kinds."
+commits_ok = "Commit messages follow [Changes and commits]({agents}#changes-and-commits)"
+commit_subject = "`{sha}` `{subject}`: the title must start with the component in brackets."
+commit_body = "`{sha}` `{subject}`: the body needs `Problem:`, `Why:` and `How:` paragraphs, `feat:` for a short feature, or no body for a small change. See [Changes and commits]({agents}#changes-and-commits)."
+review = "Please fix the points of the [pull request checks]({comment})."
+dismiss = "All pull request checks pass now."

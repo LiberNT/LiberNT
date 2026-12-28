@@ -1,0 +1,141 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Exercise MmCopyMemory against synthetic physical runs and virtual translations
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef void *PVOID;
+typedef unsigned char *PUCHAR;
+typedef uintptr_t ULONG_PTR;
+typedef size_t SIZE_T, *PSIZE_T;
+typedef uint32_t ULONG;
+typedef uint64_t ULONG64;
+typedef int BOOLEAN, NTSTATUS;
+typedef union
+{
+    PVOID VirtualAddress;
+    struct { int64_t QuadPart; } PhysicalAddress;
+} MM_COPY_ADDRESS;
+
+#define NTAPI
+#define _In_
+#define _Out_
+#define MAXULONG_PTR UINTPTR_MAX
+#define MAXULONG64 UINT64_MAX
+#define MM_COPY_MEMORY_PHYSICAL 1
+#define MM_COPY_MEMORY_VIRTUAL 2
+#define STATUS_SUCCESS 0
+#define STATUS_INVALID_PARAMETER (-1)
+#define STATUS_PARTIAL_COPY (-2)
+#define STATUS_INVALID_PARAMETER_4 (-3)
+#define STATUS_CONFLICTING_ADDRESSES (-4)
+#define STATUS_INVALID_ADDRESS (-5)
+#define PAGE_SHIFT 4
+#define PAGE_SIZE (1u << PAGE_SHIFT)
+#define RtlCopyMemory memcpy
+#define ASSERT(Test) do { if (!(Test)) { fprintf(stderr, "line %d: %s\n", __LINE__, #Test); Failures++; } } while (0)
+
+static struct { int Pfn; } MiSystem;
+static unsigned char Pages[4][PAGE_SIZE];
+static int Failures, Maps, Unmaps, Translations;
+static ULONG64 FailFrame;
+static BOOLEAN TranslationFails;
+
+#define MiFrameIsRam(Frame) ((Frame) == 1 || (Frame) == 2)
+#define MiPfnTracked(Db, Frame) ((void)(Db), (Frame) < 4)
+#define MiPfnMapFrame(Db, Frame) MiArchMapFrame(Frame)
+#define MiPfnUnmapFrame(Db, Mapping) MiArchUnmapFrame(Mapping)
+
+static PVOID
+MiArchMapFrame(ULONG64 Frame)
+{
+    Maps++;
+    if (Frame >= 4 || Frame == FailFrame)
+        return NULL;
+    return Pages[Frame];
+}
+
+static void
+MiArchUnmapFrame(PVOID Mapping)
+{
+    ASSERT(Mapping != NULL);
+    Unmaps++;
+}
+
+static BOOLEAN
+MiTranslateCurrentAddress(ULONG64 Address, ULONG64 *Physical, PVOID Flags)
+{
+    (void)Flags;
+    Translations++;
+    if (TranslationFails || Address < 8 * PAGE_SIZE || Address >= 12 * PAGE_SIZE)
+        return 0;
+    *Physical = Address - 8 * PAGE_SIZE;
+    return 1;
+}
+
+@COPY_ROUTINE@
+
+static void
+CheckCopy(ULONG Flags, ULONG64 Address, SIZE_T Length, NTSTATUS Expected,
+          SIZE_T Bytes, int Attempts, int Walks)
+{
+    MM_COPY_ADDRESS Source;
+    unsigned char Target[8];
+    SIZE_T Copied = 99;
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    Maps = Unmaps = Translations = 0;
+    memset(Target, 0xcc, sizeof(Target));
+    if (Flags == MM_COPY_MEMORY_VIRTUAL)
+        Source.VirtualAddress = (PVOID)(ULONG_PTR)Address;
+    else
+        Source.PhysicalAddress.QuadPart = (int64_t)Address;
+    Status = MmCopyMemory(Target, Source, Length, Flags, &Copied);
+    ASSERT(Status == Expected);
+    ASSERT(Copied == Bytes);
+    ASSERT(Maps == Attempts);
+    ASSERT(Unmaps == (Bytes == 0 ? 0 : 1 + (int)((Address % PAGE_SIZE + Bytes - 1) / PAGE_SIZE)));
+    ASSERT(Translations == Walks);
+    for (Index = 0; Index < sizeof(Target); Index++)
+    {
+        unsigned char Value = Index < Bytes ? (unsigned char)(Address % (8 * PAGE_SIZE) + Index) : 0xcc;
+        ASSERT(Target[Index] == Value);
+    }
+}
+
+int
+main(void)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < sizeof(Pages); Index++)
+        Pages[Index / PAGE_SIZE][Index % PAGE_SIZE] = (unsigned char)Index;
+
+    CheckCopy(0, PAGE_SIZE, 1, STATUS_INVALID_PARAMETER_4, 0, 0, 0);
+    CheckCopy(3, PAGE_SIZE, 1, STATUS_INVALID_PARAMETER_4, 0, 0, 0);
+    CheckCopy(5, PAGE_SIZE, 1, STATUS_INVALID_PARAMETER_4, 0, 0, 0);
+    CheckCopy(6, PAGE_SIZE, 0, STATUS_INVALID_PARAMETER_4, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, PAGE_SIZE, 0, STATUS_CONFLICTING_ADDRESSES, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, MAXULONG64, 2, STATUS_CONFLICTING_ADDRESSES, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, MAXULONG_PTR, 0, STATUS_CONFLICTING_ADDRESSES, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, MAXULONG_PTR, 1, STATUS_PARTIAL_COPY, 0, 0, 1);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, MAXULONG_PTR, 2, STATUS_CONFLICTING_ADDRESSES, 0, 0, 0);
+
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, 2 * PAGE_SIZE - 2, 6, STATUS_SUCCESS, 6, 2, 0);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, 10 * PAGE_SIZE - 2, 6, STATUS_SUCCESS, 6, 2, 4);
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, 3 * PAGE_SIZE, 1, STATUS_INVALID_ADDRESS, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, 4 * PAGE_SIZE, 1, STATUS_INVALID_ADDRESS, 0, 0, 0);
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, 3 * PAGE_SIZE - 2, 6, STATUS_INVALID_ADDRESS, 2, 1, 0);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, 11 * PAGE_SIZE - 2, 6, STATUS_PARTIAL_COPY, 0, 0, 2);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, 8 * PAGE_SIZE - 2, 6, STATUS_PARTIAL_COPY, 0, 0, 1);
+    CheckCopy(MM_COPY_MEMORY_VIRTUAL, 12 * PAGE_SIZE - 2, 6, STATUS_PARTIAL_COPY, 0, 0, 1);
+    FailFrame = 2;
+    CheckCopy(MM_COPY_MEMORY_PHYSICAL, 2 * PAGE_SIZE - 2, 6, STATUS_INVALID_ADDRESS, 2, 2, 0);
+    return Failures != 0;
+}

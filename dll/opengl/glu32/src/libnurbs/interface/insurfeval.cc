@@ -265,12 +265,12 @@ void OpenGLSurfaceEvaluator::inBPMEval(bezierPatchMesh* bpm)
   
   bpm->vertex_array = (float*) malloc(sizeof(float)* (bpm->index_UVarray/2) * 3+1); /*in case the origional dimenion is 4, then we need 4 space to pass to evaluator.*/
   assert(bpm->vertex_array);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!bpm->vertex_array)
     abort();
 #endif
   bpm->normal_array = (float*) malloc(sizeof(float)* (bpm->index_UVarray/2) * 3);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!bpm->normal_array)
     abort();
 #endif
@@ -1178,25 +1178,25 @@ void OpenGLSurfaceEvaluator::inEvalUStrip(int n_upper, REAL v_upper, REAL* upper
  typedef REAL REAL3[3];
 
   REAL3* upperXYZ = (REAL3*) malloc(sizeof(REAL3)*n_upper);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!upperXYZ)
     abort();
 #endif
   assert(upperXYZ);
   REAL3* upperNormal = (REAL3*) malloc(sizeof(REAL3) * n_upper);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!upperNormal)
     abort();
 #endif
   assert(upperNormal);
   REAL3* lowerXYZ = (REAL3*) malloc(sizeof(REAL3)*n_lower);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!lowerXYZ)
     abort();
 #endif
   assert(lowerXYZ);
   REAL3* lowerNormal = (REAL3*) malloc(sizeof(REAL3) * n_lower);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!lowerNormal)
     abort();
 #endif
@@ -1383,25 +1383,25 @@ void OpenGLSurfaceEvaluator::inEvalVStrip(int n_left, REAL u_left, REAL* left_va
   typedef REAL REAL3[3];
 
   REAL3* leftXYZ = (REAL3*) malloc(sizeof(REAL3)*n_left);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!leftXYZ)
     abort();
 #endif
   assert(leftXYZ);
   REAL3* leftNormal = (REAL3*) malloc(sizeof(REAL3) * n_left);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!leftNormal)
     abort();
 #endif
   assert(leftNormal);
   REAL3* rightXYZ = (REAL3*) malloc(sizeof(REAL3)*n_right);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!rightXYZ)
     abort();
 #endif
   assert(rightXYZ);
   REAL3* rightNormal = (REAL3*) malloc(sizeof(REAL3) * n_right);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!rightNormal)
     abort();
 #endif

@@ -10,10 +10,13 @@
 #include <bthdef.h>
 #include <bluetoothapis.h>
 #include <bthioctl.h>
+#include <bthledef.h>
+#include <wine/winebth.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <devguid.h>
 #include <winspool.h>
+#include "../../../drivers/bluetooth/include/radiostate.h"
 
 typedef INT_PTR (WINAPI *PFN_DEVICEPROPERTIES)(HWND, LPCWSTR, LPCWSTR, BOOL);
 
@@ -87,10 +90,8 @@ BluetoothDevices(HANDLE radio, bool inquiry)
 
     params.fReturnAuthenticated = !inquiry;
     params.fReturnRemembered = !inquiry;
-    params.fReturnConnected = !inquiry;
+    params.fReturnConnected = FALSE;
     params.fReturnUnknown = inquiry;
-    params.fIssueInquiry = inquiry;
-    params.cTimeoutMultiplier = inquiry ? 6 : 0;
     params.hRadio = radio;
     find = BluetoothFindFirstDevice(&params, &info);
     if (!find)
@@ -138,16 +139,10 @@ AddPairedLeDevices(HANDLE radio, std::vector<BLUETOOTH_DEVICE_INFO> &devices)
     }
 }
 
-struct PairContext
-{
-    HANDLE Radio;
-    HWND Owner;
-};
-
 static BOOL CALLBACK
 PairCallback(void *parameter, BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS *request)
 {
-    PairContext *context = (PairContext *)parameter;
+    HWND owner = (HWND)parameter;
     BLUETOOTH_AUTHENTICATE_RESPONSE response;
     std::wstring name = request->deviceInfo.szName;
 
@@ -159,13 +154,13 @@ PairCallback(void *parameter, BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS *request)
         case BLUETOOTH_AUTHENTICATION_METHOD_NUMERIC_COMPARISON:
         case BLUETOOTH_AUTHENTICATION_METHOD_PASSKEY_NOTIFICATION:
             response.numericCompInfo.NumericValue = request->Numeric_Value;
-            response.negativeResponse = !Confirm(context->Owner, Format(IDS_PAIR_CODE, name.c_str()),
+            response.negativeResponse = !Confirm(owner, Format(IDS_PAIR_CODE, name.c_str()),
                                                   Printf(L"%06lu", request->Numeric_Value), Str(IDS_PAIR));
             break;
         case BLUETOOTH_AUTHENTICATION_METHOD_PASSKEY:
         {
             std::wstring passkey;
-            response.negativeResponse = !InputBox(context->Owner, Str(IDS_PAIR), Format(IDS_PAIR_PASSKEY, name.c_str()),
+            response.negativeResponse = !InputBox(owner, Str(IDS_PAIR), Format(IDS_PAIR_PASSKEY, name.c_str()),
                                                   passkey);
             response.passkeyInfo.passkey = wcstoul(passkey.c_str(), NULL, 10);
             break;
@@ -173,7 +168,7 @@ PairCallback(void *parameter, BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS *request)
         case BLUETOOTH_AUTHENTICATION_METHOD_LEGACY:
         {
             std::wstring pin;
-            response.negativeResponse = !InputBox(context->Owner, Str(IDS_PAIR), Format(IDS_PAIR_PIN, name.c_str()), pin);
+            response.negativeResponse = !InputBox(owner, Str(IDS_PAIR), Format(IDS_PAIR_PIN, name.c_str()), pin);
             for (size_t i = 0; i < pin.length() && i < BTH_MAX_PIN_SIZE; i++)
                 response.pinInfo.pin[i] = (UCHAR)pin[i];
             response.pinInfo.pinLength = (UCHAR)min(pin.length(), (size_t)BTH_MAX_PIN_SIZE);
@@ -183,7 +178,7 @@ PairCallback(void *parameter, BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS *request)
             response.negativeResponse = TRUE;
             break;
     }
-    BluetoothSendAuthenticationResponseEx(context->Radio, &response);
+    BluetoothSendAuthenticationResponseEx(NULL, &response);
     return TRUE;
 }
 
@@ -194,21 +189,14 @@ PairDevice(SettingsHost *host, BLUETOOTH_DEVICE_INFO device)
 
     host->RunJob([host, device, result]() mutable
                  {
-                     PairContext context;
+                     HWND owner = host->Window();
                      HBLUETOOTH_AUTHENTICATION_REGISTRATION registration = NULL;
-                     context.Owner = host->Window();
-                     context.Radio = OpenRadio(NULL);
-                     if (!context.Radio)
+                     *result = BluetoothRegisterForAuthenticationEx(&device, &registration, PairCallback, owner);
+                     if (*result == ERROR_SUCCESS)
                      {
-                         *result = ERROR_DEVICE_NOT_CONNECTED;
-                         return;
-                     }
-                     BluetoothRegisterForAuthenticationEx(&device, &registration, PairCallback, &context);
-                     *result = BluetoothAuthenticateDeviceEx(context.Owner, context.Radio, &device, NULL,
-                                                             MITMProtectionNotRequiredGeneralBonding);
-                     if (registration)
+                         *result = BluetoothAuthenticateDeviceEx(owner, NULL, &device, NULL, MITMProtectionNotRequiredGeneralBonding);
                          BluetoothUnregisterAuthentication(registration);
-                     CloseHandle(context.Radio);
+                     }
                  },
                  [host, result]()
                  {
@@ -225,6 +213,7 @@ static SRWLOCK DiscoveredLock = SRWLOCK_INIT;
 static std::vector<BLUETOOTH_DEVICE_INFO> Discovered;
 static HCMNOTIFICATION DiscoveryNotify;
 static HANDLE DiscoveryRadio;
+static HANDLE ScanCancelled;
 
 static void
 AddFoundDevice(const BLUETOOTH_DEVICE_INFO &device)
@@ -247,13 +236,31 @@ DeviceInRange(HCMNOTIFICATION notify, PVOID context, CM_NOTIFY_ACTION action, PC
     const BTH_RADIO_IN_RANGE *range;
     BLUETOOTH_DEVICE_INFO device = { sizeof(device) };
 
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE || action == CM_NOTIFY_ACTION_DEVICEREMOVEPENDING ||
+        action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE)
+    {
+        AcquireSRWLockExclusive(&DiscoveredLock);
+        if (DiscoveryRadio)
+        {
+            if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+            {
+                DWORD bytes;
+                DeviceIoControl(DiscoveryRadio, IOCTL_WINEBTH_RADIO_STOP_DISCOVERY, NULL, 0, NULL, 0, &bytes, NULL);
+            }
+            CloseHandle(DiscoveryRadio);
+            DiscoveryRadio = NULL;
+            SetEvent(ScanCancelled);
+        }
+        ReleaseSRWLockExclusive(&DiscoveredLock);
+        return ERROR_SUCCESS;
+    }
     if (action != CM_NOTIFY_ACTION_DEVICECUSTOMEVENT ||
         size < FIELD_OFFSET(CM_NOTIFY_EVENT_DATA, u.DeviceHandle.Data) + sizeof(BTH_RADIO_IN_RANGE) ||
         !IsEqualGUID(data->u.DeviceHandle.EventGuid, GUID_BLUETOOTH_RADIO_IN_RANGE) ||
         data->u.DeviceHandle.DataSize < sizeof(BTH_RADIO_IN_RANGE))
         return ERROR_SUCCESS;
     range = (const BTH_RADIO_IN_RANGE *)data->u.DeviceHandle.Data;
-    if (!(range->deviceInfo.flags & BDIF_ADDRESS) || (range->deviceInfo.flags & BDIF_PAIRED))
+    if (!(range->deviceInfo.flags & BDIF_ADDRESS) || (range->deviceInfo.flags & (BDIF_PAIRED | BDIF_LE_PAIRED)))
         return ERROR_SUCCESS;
     device.Address.ullLong = range->deviceInfo.address;
     device.ulClassofDevice = range->deviceInfo.classOfDevice;
@@ -275,6 +282,9 @@ WatchDiscovery(SettingsHost *host, bool on)
     {
         CM_NOTIFY_FILTER filter = { sizeof(filter) };
 
+        ScanCancelled = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (!ScanCancelled)
+            return;
         DiscoveryRadio = OpenRadio(NULL);
         if (!DiscoveryRadio)
             return;
@@ -288,6 +298,9 @@ WatchDiscovery(SettingsHost *host, bool on)
         if (DiscoveryNotify)
             CM_Unregister_Notification(DiscoveryNotify);
         DiscoveryNotify = NULL;
+        if (ScanCancelled)
+            CloseHandle(ScanCancelled);
+        ScanCancelled = NULL;
         AcquireSRWLockExclusive(&DiscoveredLock);
         Discovered.clear();
         ReleaseSRWLockExclusive(&DiscoveredLock);
@@ -310,12 +323,21 @@ SearchDevices(SettingsHost *host)
     host->Refresh();
     host->RunJob([found]()
                  {
-                     HANDLE radio = OpenRadio(NULL);
-                     if (radio)
+                     DWORD bytes;
+                     AcquireSRWLockExclusive(&DiscoveredLock);
+                     BOOL started = DiscoveryRadio && DeviceIoControl(DiscoveryRadio, IOCTL_WINEBTH_RADIO_START_DISCOVERY,
+                                                                      NULL, 0, NULL, 0, &bytes, NULL);
+                     ReleaseSRWLockExclusive(&DiscoveredLock);
+                     if (!started)
+                         return;
+                     WaitForSingleObject(ScanCancelled, 6 * 1280);
+                     AcquireSRWLockExclusive(&DiscoveredLock);
+                     if (DiscoveryRadio)
                      {
-                         *found = BluetoothDevices(radio, true);
-                         CloseHandle(radio);
+                         DeviceIoControl(DiscoveryRadio, IOCTL_WINEBTH_RADIO_STOP_DISCOVERY, NULL, 0, NULL, 0, &bytes, NULL);
+                         *found = BluetoothDevices(DiscoveryRadio, true);
                      }
+                     ReleaseSRWLockExclusive(&DiscoveredLock);
                  },
                  [host, found]()
                  {
@@ -327,6 +349,62 @@ SearchDevices(SettingsHost *host)
                      Searched = true;
                      host->Refresh();
                  });
+}
+
+static bool
+RadioSwitch(PageBuilder &page)
+{
+    SettingsHost *host = page.Host;
+    HDEVINFO set = SetupDiGetClassDevsW(&GUID_BTHPORT_DEVICE_INTERFACE, NULL, NULL, DIGCF_DEVICEINTERFACE);
+    SP_DEVINFO_DATA data = { sizeof(data) };
+    bool available = false, enabled = false;
+
+    if (set == INVALID_HANDLE_VALUE)
+        return false;
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &data); i++)
+    {
+        WCHAR id[MAX_DEVICE_ID_LEN];
+        DEVINST node;
+
+        if (!SetupDiGetDeviceInstanceIdW(set, &data, id, ARRAYSIZE(id), NULL) ||
+            CM_Locate_DevNodeW(&node, id, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+            continue;
+        bool on = !BthRadioDisabled(node);
+        std::wstring instance = id;
+        if (!available)
+            page.Group();
+        available = true;
+        enabled |= on;
+        page.Toggle(Str(IDS_PAGE_BLUETOOTH), Str(on ? IDS_ON : IDS_OFF), L"bluetooth_20_regular", on,
+                    [host, instance](int value)
+                    {
+                        DWORD *result = new DWORD(ERROR_SUCCESS);
+                        host->RunJob([instance, value, result]()
+                                     {
+                                         HDEVINFO list = SetupDiCreateDeviceInfoList(NULL, NULL);
+                                         SP_DEVINFO_DATA device = { sizeof(device) };
+                                         if (list == INVALID_HANDLE_VALUE || !SetupDiOpenDeviceInfoW(list, instance.c_str(), NULL, 0, &device))
+                                             *result = GetLastError();
+                                         else
+                                             *result = BthChangeRadioState(list, &device, value != 0);
+                                         if (list != INVALID_HANDLE_VALUE)
+                                             SetupDiDestroyDeviceInfoList(list);
+                                     },
+                                     [host, result]()
+                                     {
+                                         if (*result)
+                                             ShowError(host->Window(), *result);
+                                         delete result;
+                                         FoundDevices.clear();
+                                         Searched = false;
+                                         host->Refresh();
+                                     });
+                    });
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    if (!available)
+        page.Hero(Str(IDS_PAGE_BLUETOOTH), Str(IDS_BT_NO_RADIO), L"bluetooth_20_regular");
+    return enabled;
 }
 
 void
@@ -352,6 +430,8 @@ BuildBluetooth(PageBuilder &page)
         AddFoundDevice(Discovered[i]);
     Discovered.clear();
     ReleaseSRWLockExclusive(&DiscoveredLock);
+    if (!RadioSwitch(page))
+        return;
     radio = OpenRadio(&info);
     if (!radio)
     {
@@ -365,24 +445,32 @@ BuildBluetooth(PageBuilder &page)
               L"bluetooth_20_regular");
     page.Group();
     page.Toggle(Str(IDS_BT_DISCOVERABLE), Str(IDS_BT_DISCOVERABLE_DESC), L"eye_20_regular", discoverable != FALSE,
-                [](int on)
+                [host](int on)
                 {
                     HANDLE radio = OpenRadio(NULL);
                     if (radio)
                     {
-                        BluetoothEnableDiscovery(radio, on != 0);
+                        if (!BluetoothEnableDiscovery(radio, on != 0))
+                            ShowError(host->Window(), GetLastError());
                         CloseHandle(radio);
                     }
+                    else
+                        ShowError(host->Window(), ERROR_DEVICE_NOT_CONNECTED);
+                    host->Refresh();
                 });
     page.Toggle(Str(IDS_BT_CONNECTABLE), Str(IDS_BT_CONNECTABLE_DESC), L"bluetooth_20_regular", connectable != FALSE,
-                [](int on)
+                [host](int on)
                 {
                     HANDLE radio = OpenRadio(NULL);
                     if (radio)
                     {
-                        BluetoothEnableIncomingConnections(radio, on != 0);
+                        if (!BluetoothEnableIncomingConnections(radio, on != 0))
+                            ShowError(host->Window(), GetLastError());
                         CloseHandle(radio);
                     }
+                    else
+                        ShowError(host->Window(), ERROR_DEVICE_NOT_CONNECTED);
+                    host->Refresh();
                 });
 
     devices = BluetoothDevices(radio, false);
@@ -394,7 +482,7 @@ BuildBluetooth(PageBuilder &page)
     for (size_t i = 0; i < devices.size(); i++)
     {
         BLUETOOTH_DEVICE_INFO device = devices[i];
-        UINT state = device.fConnected ? IDS_BT_CONNECTED : (device.fAuthenticated ? IDS_BT_PAIRED : IDS_BT_REMEMBERED);
+        UINT state = device.fAuthenticated ? (device.fConnected ? IDS_BT_CONNECTED : IDS_BT_PAIRED) : IDS_BT_REMEMBERED;
         SettingRow &row = page.Button(device.szName[0] ? device.szName : BluetoothAddressText(device.Address),
                                       Str(state), BluetoothIcon(device.ulClassofDevice), Str(IDS_REMOVE),
                                       [host, device](int)

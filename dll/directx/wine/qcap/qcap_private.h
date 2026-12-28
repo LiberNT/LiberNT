@@ -25,7 +25,7 @@
 #include <stdbool.h>
 #include "dshow.h"
 #include "winternl.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "wine/unixlib.h"
 #endif
 #include "wine/debug.h"
@@ -38,7 +38,7 @@ HRESULT capture_graph_create(IUnknown *outer, IUnknown **out);
 HRESULT file_writer_create(IUnknown *outer, IUnknown **out);
 HRESULT smart_tee_create(IUnknown *outer, IUnknown **out);
 HRESULT vfw_capture_create(IUnknown *outer, IUnknown **out);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT ks_proxy_create(IUnknown *outer, IUnknown **out);
 #endif
 
@@ -46,7 +46,7 @@ typedef UINT64 video_capture_device_t;
 
 struct create_params
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR                  *path;
 #else
     unsigned int                  index;
@@ -147,7 +147,7 @@ struct read_frame_params
 {
     video_capture_device_t       device;
     void                        *data;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int                 size;
 #endif
 };
@@ -171,7 +171,7 @@ enum unix_funcs
     unix_funcs_count
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS qcap_backend_call(enum unix_funcs func, void *params);
 void qcap_backend_stop(video_capture_device_t device);
 const BITMAPINFOHEADER *qcap_backend_format_bmi(const AM_MEDIA_TYPE *mt);

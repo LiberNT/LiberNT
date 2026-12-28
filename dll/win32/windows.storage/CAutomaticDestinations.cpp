@@ -78,7 +78,7 @@ JumpListPath(LPCWSTR pszAppID, LPCWSTR pszFolder, LPCWSTR pszExtension, BOOL bCr
     return S_OK;
 }
 
-static HRESULT
+HRESULT
 OpenStore(LPCWSTR pszPath, BOOL bWrite, BOOL bCreate, IStream **ppStream)
 {
     DWORD Mode = bWrite ? (STGM_READWRITE | STGM_SHARE_EXCLUSIVE) : (STGM_READ | STGM_SHARE_DENY_WRITE);

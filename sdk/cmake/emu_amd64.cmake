@@ -157,7 +157,6 @@ set(_emu_amd64_cmake_args
     -DOPTIMIZE:STRING=${OPTIMIZE}
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-    -DREACTOS_GRAPHICS_DRIVER_MODEL:STRING=${REACTOS_GRAPHICS_DRIVER_MODEL}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
     -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
     -DLNTCONFIG_PROFILE:STRING=generic
@@ -213,7 +212,9 @@ endif()
 _emu_amd64_get_target_file(wbemprox _emu_amd64_wbemprox_file)
 _emu_amd64_get_target_file(wbemdisp _emu_amd64_wbemdisp_file)
 _emu_amd64_get_target_file(wmiutils _emu_amd64_wmiutils_file)
+_emu_amd64_get_target_file(mofd _emu_amd64_mofd_file)
 add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_wbemprox_file} ${_emu_amd64_wbemdisp_file} ${_emu_amd64_wmiutils_file}
+    ${_emu_amd64_mofd_file}
     DESTINATION reactos/SystemAMD64/wbem FOR all)
 
 _emu_amd64_get_target_file(comctl32 _emu_amd64_comctl32_file)

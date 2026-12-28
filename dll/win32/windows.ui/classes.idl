@@ -51,8 +51,18 @@ namespace Windows.UI.Shell {
     runtimeclass TaskbarManager;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 namespace Windows.Devices.Input {
     runtimeclass PenDevice;
+}
+
+import "windows.ui.composition.idl";
+namespace Windows.UI.Composition {
+    runtimeclass Compositor;
+}
+
+import "windows.applicationmodel.datatransfer.dragdrop.core.idl";
+namespace Windows.ApplicationModel.DataTransfer.DragDrop.Core {
+    runtimeclass CoreDragDropManager;
 }
 #endif

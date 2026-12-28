@@ -81,7 +81,7 @@ static struct winetest_shared_data *test_data;
 static HANDLE monitor_thread, monitor_stop;
 static HANDLE test_data_mapping;
 static HANDLE okfile;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR okfile_path[MAX_PATH];
 #endif
 
@@ -2724,7 +2724,7 @@ static void test_hidp( HANDLE file, HANDLE async_file, int report_id, BOOL polle
     HidD_FreePreparsedData( preparsed_data );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_read_failure( HANDLE async_file, int report_id, const HIDP_CAPS *caps )
 {
     struct hid_expect expect[] =
@@ -2869,7 +2869,7 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
                               FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL );
     ok( async_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HANDLE share_file;
 
@@ -2966,7 +2966,7 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
     }
 
     test_hidp( file, async_file, report_id, polled, expect_caps );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!polled) test_read_failure( async_file, report_id, expect_caps );
 #endif
 
@@ -3847,7 +3847,7 @@ void dinput_test_init_( const char *file, int line )
     test_data->winetest_report_success = winetest_report_success;
     test_data->winetest_debug = winetest_debug;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetWindowsDirectoryW( okfile_path, ARRAY_SIZE(okfile_path) );
     lstrcatW( okfile_path, L"\\winetest_dinput_okfile" );
     okfile = CreateFileW( okfile_path, GENERIC_READ | GENERIC_WRITE,
@@ -3871,7 +3871,7 @@ void dinput_test_exit(void)
     UnmapViewOfFile( test_data );
     CloseHandle( test_data_mapping );
     CloseHandle( okfile );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DeleteFileW( okfile_path );
 #else
     DeleteFileW( L"C:\\windows\\winetest_dinput_okfile" );

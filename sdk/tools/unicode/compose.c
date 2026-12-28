@@ -2,7 +2,7 @@
 /* generated from http://www.unicode.org/Public/12.0.0/ucd/UnicodeData.txt */
 /* DO NOT EDIT!! */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/unicode.h"
 #else
 #include "windef.h"

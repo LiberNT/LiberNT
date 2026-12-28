@@ -26,7 +26,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #include "vmm_host.h"
 #include "vmx_cpufunc.h"

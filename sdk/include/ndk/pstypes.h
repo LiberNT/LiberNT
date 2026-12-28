@@ -1805,7 +1805,7 @@ typedef struct _ETHREAD
            UCHAR PasidMsrValid:1;
            UCHAR SlabReplenishInProgress:1;
            UCHAR Spare2:7;
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
            UCHAR LpcExitThreadCalled:1;
 #endif
         };
@@ -1858,11 +1858,16 @@ typedef struct _ETHREAD
     struct _EJOB *Silo;
     // TODO: Missing Vista+ members
     PUNICODE_STRING ThreadName;
+    PVOID SparePointer;
+    PVOID EtwSupport;
+    LIST_ENTRY OwnerEntryListHead;
+    ULONG_PTR DisownedOwnerEntryListLock;
+    LIST_ENTRY DisownedOwnerEntryListHead;
     // TODO: Missing Win10+ members
     ULONG PowerThrottlingControlMask;
     ULONG PowerThrottlingStateMask;
     volatile LONG ExecutableWriteAllowed;
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     CHAR Win32kPriorityFloor;
     /* TODO: unused since the opt-out moved to CrossThreadFlags.DisableDynamicCodeOptOut; remove with the next pstypes.h change */
     volatile LONG DynamicCodeOptOut;
@@ -1880,6 +1885,9 @@ C_ASSERT(FIELD_OFFSET(ETHREAD, PropertySet) == 0x638);
 C_ASSERT(FIELD_OFFSET(ETHREAD, SelectedCpuSets) == 0x670);
 C_ASSERT(FIELD_OFFSET(ETHREAD, Silo) == 0x678);
 C_ASSERT(FIELD_OFFSET(ETHREAD, ThreadName) == 0x680);
+C_ASSERT(FIELD_OFFSET(ETHREAD, OwnerEntryListHead) == 0x698);
+C_ASSERT(FIELD_OFFSET(ETHREAD, DisownedOwnerEntryListLock) == 0x6A8);
+C_ASSERT(FIELD_OFFSET(ETHREAD, DisownedOwnerEntryListHead) == 0x6B0);
 #endif
 
 #if defined(_M_AMD64)
@@ -3204,6 +3212,27 @@ typedef struct _WIN32_CALLOUTS_FPNS
     PKWIN32_SESSION_CALLOUT WindowStationOpenProcedure;
     PKWIN32_WIN32DATACOLLECTION_CALLOUT Win32DataCollectionProcedure;
 } WIN32_CALLOUTS_FPNS, *PWIN32_CALLOUTS_FPNS;
+
+//
+// Resource Attribution Containers
+//
+#define CONTAINER_INFO_FLAG_CHARGE_ONLY 1
+
+typedef struct _CONTAINER_ID_INFO
+{
+    GUID ContainerId;
+    ULONG Flags;
+} CONTAINER_ID_INFO, *PCONTAINER_ID_INFO;
+
+typedef enum _CONTAINER_TYPE
+{
+    ContainerTypeCpu,
+    ContainerTypeDiskIo,
+    ContainerTypeNetIo,
+    ContainerTypeHeap,
+    ContainerTypeImmediate,
+    ContainerTypeMaximumList
+} CONTAINER_TYPE, *PCONTAINER_TYPE;
 
 #endif // !NTOS_MODE_USER
 

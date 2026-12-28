@@ -1113,7 +1113,7 @@ static void test_StrRStrI(void)
 
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrRStrIA(void)
 {
     static const struct
@@ -1426,7 +1426,7 @@ if (0)
         win_skip("wnsprintfW() is not available\n");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrPBrkA(void)
 {
     static const struct
@@ -1501,7 +1501,7 @@ static void test_StrStrA(void)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrPBrkW(void)
 {
     static const struct
@@ -1631,7 +1631,7 @@ static void test_StrStrIA(void)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrRChrIW(void)
 {
     static const struct
@@ -1717,7 +1717,7 @@ static void test_StrStrIW(void)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrTrimA(void)
 {
     static const struct
@@ -1834,7 +1834,7 @@ static void test_StrStrNW(void)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrTrimW(void)
 {
     static const struct
@@ -2268,7 +2268,7 @@ static void test_printf_format(void)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_StrRStrIW(void)
 {
     static const struct
@@ -2310,7 +2310,7 @@ START_TEST(string)
 
   hShlwapi = GetModuleHandleA("shlwapi");
   pChrCmpIA = (void *)GetProcAddress(hShlwapi, "ChrCmpIA");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrRStrIW();
 #endif
   pChrCmpIW = (void *)GetProcAddress(hShlwapi, "ChrCmpIW");
@@ -2382,7 +2382,7 @@ START_TEST(string)
   test_StrNCatW();
   test_StrCatW();
   test_StrRStrI();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrRStrIA();
 #endif
   test_SHAnsiToAnsi();
@@ -2390,24 +2390,24 @@ START_TEST(string)
   test_StrCatBuffA();
   test_StrCatBuffW();
   test_StrXXX_overflows();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrPBrkA();
 #endif
   test_StrStrA();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrPBrkW();
 #endif
   test_StrStrW();
   test_StrStrIA();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrRChrIW();
 #endif
   test_StrStrIW();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrTrimA();
 #endif
   test_StrStrNW();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   test_StrTrimW();
 #endif
   test_StrStrNIW();

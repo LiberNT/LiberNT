@@ -22,9 +22,7 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #ifdef LANGUAGE_EL_GR
     #include "lang/el-GR.rc"
 #endif
-#ifdef LANGUAGE_EN_US
-    #include "lang/en-US.rc"
-#endif
+#include "lang/en-US.rc"
 #ifdef LANGUAGE_ES_ES
     #include "lang/es-ES.rc"
 #endif

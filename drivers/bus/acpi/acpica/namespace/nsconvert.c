@@ -534,3 +534,55 @@ ErrorExit:
     *ReturnObject = NewObject;
     return (Status);
 }
+
+
+ACPI_STATUS
+AcpiNsConvertToClassCode (
+    ACPI_NAMESPACE_NODE     *Scope,
+    ACPI_OPERAND_OBJECT     *OriginalObject,
+    ACPI_OPERAND_OBJECT     **ReturnObject)
+{
+    ACPI_OPERAND_OBJECT     *NewObject;
+    UINT64                  ClassCode[3];
+    UINT64                  Value;
+    UINT32                  i;
+
+
+    ACPI_FUNCTION_NAME (NsConvertToClassCode);
+
+
+    ASSERT (OriginalObject != NULL);
+    ASSERT (OriginalObject->Common.Type == ACPI_TYPE_INTEGER);
+    ASSERT (*ReturnObject == NULL);
+
+    /* TODO: where an Integer _CLS holds the programming interface is unknown, only zero is converted */
+    Value = OriginalObject->Integer.Value;
+    if (Value & ~(UINT64) 0x00FF00FF00000000)
+    {
+        return (AE_OK);
+    }
+
+    ClassCode[0] = (Value >> 48) & 0xFF;
+    ClassCode[1] = (Value >> 32) & 0xFF;
+    ClassCode[2] = 0;
+
+    NewObject = AcpiUtCreatePackageObject (3);
+    if (!NewObject)
+    {
+        return (AE_NO_MEMORY);
+    }
+
+    ASSERT (NewObject->Package.Count == 3);
+    for (i = 0; i < 3; i++)
+    {
+        NewObject->Package.Elements[i] = AcpiUtCreateIntegerObject (ClassCode[i]);
+        if (!NewObject->Package.Elements[i])
+        {
+            AcpiUtRemoveReference (NewObject);
+            return (AE_NO_MEMORY);
+        }
+    }
+
+    *ReturnObject = NewObject;
+    return (AE_OK);
+}

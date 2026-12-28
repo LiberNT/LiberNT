@@ -11,9 +11,21 @@ target_include_directories(acpi_pci_routing BEFORE PRIVATE
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME acpi.pci_memory_window COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/pci-memory-window-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+add_executable(acpi_pci_link_resume t_link_resume.c
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/acpi_pci_routing.c)
+target_include_directories(acpi_pci_link_resume BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
+target_compile_options(acpi_pci_link_resume PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
+add_test(NAME acpi.pci_link_resume COMMAND acpi_pci_link_resume)
+
+host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+host_c_test(NAME acpi.pci_wake_state SOURCE t_pci_wake_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+
+set(notify "${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h")
+host_extract("${notify}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/thermal.c"
+    FUNCTIONS AcpiThermalNotify)
+add_executable(acpi_thermal_notify t_thermal_notify.c "${notify}")
+target_include_directories(acpi_thermal_notify PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(acpi_thermal_notify PRIVATE -Wall -Wextra -Werror)
+add_test(NAME acpi.thermal_notify COMMAND acpi_thermal_notify)

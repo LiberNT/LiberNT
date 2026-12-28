@@ -1,5 +1,6 @@
 /*
  * COPYRIGHT:        See COPYING in the top level directory
+ * COPYRIGHT:        Copyright 2026 Earzu Chan
  * PROJECT:          ReactOS kernel
  * PURPOSE:          Menus
  * FILE:             win32ss/user/ntuser/menu.c
@@ -1694,11 +1695,12 @@ static void FASTCALL MENU_GetBitmapItemSize(PITEM lpitem, SIZE *size, PWND WndOw
           case (INT_PTR) HBMMENU_POPUP_RESTORE:
           case (INT_PTR) HBMMENU_POPUP_MAXIMIZE:
           case (INT_PTR) HBMMENU_POPUP_MINIMIZE:
-            /* FIXME: Why we need to subtract these magic values? */
-            /* to make them smaller than the menu bar? */
-            size->cx = UserGetSystemMetrics(SM_CXSIZE) - 2;
-            size->cy = UserGetSystemMetrics(SM_CYSIZE) - 4;
+          {
+            LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(WndOwner, SM_CXBORDER)) : 1;
+            size->cx = UserGetWindowSystemMetrics(WndOwner, SM_CXSIZE) - 2 * BorderX;
+            size->cy = UserGetWindowSystemMetrics(WndOwner, SM_CYSIZE) - 4 * BorderX;
             return;
+          }
         }
     }
 
@@ -2070,12 +2072,13 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
     WCHAR *p;
     UINT check_bitmap_width = UserGetSystemMetrics( SM_CXMENUCHECK );
     UINT arrow_bitmap_width;
+    LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CXBORDER)) : 1;
     RECT Rect;
     INT itemheight = 0;
 
     TRACE("dc=%x owner=%x (%d,%d)\n", hdc, pwndOwner, orgX, orgY);
 
-    arrow_bitmap_width = gpsi->oembmi[OBI_MNARROW].cx;
+    arrow_bitmap_width = max((UINT)gpsi->oembmi[OBI_MNARROW].cx, check_bitmap_width);
 
     MenuCharSize.cx = IntGetCharDimensions( hdc, NULL, (PDWORD)&MenuCharSize.cy );
 
@@ -2210,30 +2213,30 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cxBmp = size.cx;
             lpitem->cyBmp = size.cy;
             Menu->cxTextAlign = max(Menu->cxTextAlign, size.cx);
-            lpitem->cxItem += size.cx + 2;
-            itemheight = size.cy + 2;
+            lpitem->cxItem += size.cx + 2 * BorderX;
+            itemheight = size.cy + 2 * BorderX;
 
             if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
                 lpitem->cxItem += 2 * check_bitmap_width;
-            lpitem->cxItem += 4 + MenuCharSize.cx;
+            lpitem->cxItem += 4 * BorderX + MenuCharSize.cx;
             lpitem->dxTab = lpitem->cxItem;
             lpitem->cxItem += arrow_bitmap_width;
         } else /* hbmpItem & MenuBar */ {
             MENU_GetBitmapItemSize(lpitem, &size, pwndOwner );
             lpitem->cxItem  += size.cx;
-            if( lpitem->Xlpstr) lpitem->cxItem  += 2;
+            if( lpitem->Xlpstr) lpitem->cxItem  += 2 * BorderX;
             itemheight = size.cy;
 
             /* Special case: Minimize button doesn't have a space behind it. */
             if (lpitem->hbmp == (HBITMAP)HBMMENU_MBAR_MINIMIZE ||
                 lpitem->hbmp == (HBITMAP)HBMMENU_MBAR_MINIMIZE_D)
-            lpitem->cxItem -= 1;
+            lpitem->cxItem -= BorderX;
         }
     }
     else if (!menuBar) {
         if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
              lpitem->cxItem += check_bitmap_width;
-        lpitem->cxItem += 4 + MenuCharSize.cx;
+        lpitem->cxItem += 4 * BorderX + MenuCharSize.cx;
         lpitem->dxTab = lpitem->cxItem;
         lpitem->cxItem += arrow_bitmap_width;
     }
@@ -2806,10 +2809,12 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     BOOL themed;
     int bkgnd;
     UINT arrow_bitmap_width = 0;
+    LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CXBORDER)) : 1;
+    LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CYBORDER)) : 1;
     //RECT bmprc;
 
     if (!menuBar) {
-        arrow_bitmap_width  = gpsi->oembmi[OBI_MNARROW].cx; 
+        arrow_bitmap_width  = max((UINT)gpsi->oembmi[OBI_MNARROW].cx, UserGetSystemMetrics(SM_CXMENUCHECK));
     }
 
     if (lpitem->fType & MF_SYSMENU)
@@ -2946,10 +2951,18 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
         }
         else if (flat_menu)
         {
-            RECTL_vInflateRect (&rect, -1, -1);
-            FillRect(hdc, &rect, IntGetSysColorBrush(COLOR_MENUHILIGHT));
-            RECTL_vInflateRect (&rect, 1, 1);
-            FrameRect(hdc, &rect, IntGetSysColorBrush(COLOR_HIGHLIGHT));
+            HBRUSH hbrBorder = IntGetSysColorBrush(COLOR_HIGHLIGHT);
+            HBRUSH hbrOld;
+            RECT rcFill = rect;
+
+            RECTL_vInflateRect(&rcFill, -BorderX, -BorderY);
+            FillRect(hdc, &rcFill, IntGetSysColorBrush(COLOR_MENUHILIGHT));
+            hbrOld = NtGdiSelectBrush(hdc, hbrBorder);
+            NtGdiPatBlt(hdc, rect.left, rect.top, rect.right - rect.left, BorderY, PATCOPY);
+            NtGdiPatBlt(hdc, rect.left, rect.bottom - BorderY, rect.right - rect.left, BorderY, PATCOPY);
+            NtGdiPatBlt(hdc, rect.left, rect.top, BorderX, rect.bottom - rect.top, PATCOPY);
+            NtGdiPatBlt(hdc, rect.right - BorderX, rect.top, BorderX, rect.bottom - rect.top, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
         {
@@ -2972,19 +2985,16 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     /* vertical separator */
     if (!menuBar && (lpitem->fType & MF_MENUBARBREAK))
     {
-        HPEN oldPen;
         RECT rc = rect;
 
-        rc.left -= 3;//MENU_COL_SPACE / 2 + 1; == 3!!
-        rc.top = 3;
-        rc.bottom = Height - 3;
+        rc.left -= 3 * BorderX;
+        rc.top = 3 * BorderY;
+        rc.bottom = Height - 3 * BorderY;
         if (flat_menu)
         {
-            oldPen = NtGdiSelectPen( hdc, NtGdiGetStockObject(DC_PEN) );
-            IntSetDCPenColor(hdc, IntGetSysColor(COLOR_BTNSHADOW));
-            GreMoveTo( hdc, rc.left, rc.top, NULL );
-            NtGdiLineTo( hdc, rc.left, rc.bottom );
-            NtGdiSelectPen( hdc, oldPen );
+            HBRUSH hbrOld = NtGdiSelectBrush(hdc, IntGetSysColorBrush(COLOR_BTNSHADOW));
+            NtGdiPatBlt(hdc, rc.left, rc.top, BorderX, rc.bottom - rc.top, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
             DrawEdge (hdc, &rc, EDGE_ETCHED, BF_LEFT);
@@ -2993,19 +3003,16 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     /* horizontal separator */
     if (lpitem->fType & MF_SEPARATOR)
     {
-        HPEN oldPen;
         RECT rc = rect;
 
-        rc.left++;
-        rc.right--;
-        rc.top = (rc.top + rc.bottom) / 2 - 1;
+        rc.left += BorderX;
+        rc.right -= BorderX;
+        rc.top = (rc.top + rc.bottom) / 2 - BorderY;
         if (flat_menu)
         {
-            oldPen = NtGdiSelectPen( hdc, NtGdiGetStockObject(DC_PEN) );
-            IntSetDCPenColor( hdc, IntGetSysColor(COLOR_BTNSHADOW));
-            GreMoveTo( hdc, rc.left, rc.top, NULL );
-            NtGdiLineTo( hdc, rc.right, rc.top );
-            NtGdiSelectPen( hdc, oldPen );
+            HBRUSH hbrOld = NtGdiSelectBrush(hdc, IntGetSysColorBrush(COLOR_BTNSHADOW));
+            NtGdiPatBlt(hdc, rc.left, rc.top, rc.right - rc.left, BorderY, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
             DrawEdge (hdc, &rc, EDGE_ETCHED, BF_TOP);
@@ -3065,12 +3072,24 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
                 lpitem->hbmpUnchecked;
             if (bm)  /* we have a custom bitmap */
             {
+                BITMAP bmp;
                 HDC hdcMem = NtGdiCreateCompatibleDC( hdc );
 
                 NtGdiSelectBitmap( hdcMem, bm );
-                NtGdiBitBlt( hdc, rc.left, (y - check_bitmap_height) / 2,
-                        check_bitmap_width, check_bitmap_height,
-                        hdcMem, 0, 0, SRCCOPY, CLR_INVALID,0);
+                if (GreGetObject(bm, sizeof(BITMAP), &bmp) &&
+                    bmp.bmWidth > 0 && bmp.bmHeight > 0 &&
+                    ((UINT)bmp.bmWidth != check_bitmap_width || (UINT)bmp.bmHeight != check_bitmap_height))
+                {
+                    NtGdiStretchBlt(hdc, rc.left, (y - (INT)check_bitmap_height) / 2,
+                                    check_bitmap_width, check_bitmap_height,
+                                    hdcMem, 0, 0, bmp.bmWidth, bmp.bmHeight, SRCCOPY, CLR_INVALID);
+                }
+                else
+                {
+                    NtGdiBitBlt( hdc, rc.left, (y - (INT)check_bitmap_height) / 2,
+                            check_bitmap_width, check_bitmap_height,
+                            hdcMem, 0, 0, SRCCOPY, CLR_INVALID,0);
+                }
                 IntGdiDeleteDC( hdcMem, FALSE );
                 checked = TRUE;
             }
@@ -3089,7 +3108,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
         {
             RECT bmpRect = rect;
             if (!((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP) && !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
-                bmpRect.left += check_bitmap_width + 2;
+                bmpRect.left += check_bitmap_width + 2 * BorderX;
             if (!(checked && ((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP)))
             {
                 bmpRect.right = bmpRect.left + lpitem->cxBmp;
@@ -3104,7 +3123,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
             rectTemp.left = rectTemp.right - check_bitmap_width;
             UITOOLS95_DrawFrameMenu(hdc, &rectTemp, DFCS_MENUARROW);
         }
-        rect.left += 4;
+        rect.left += 4 * BorderX;
         if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
             rect.left += check_bitmap_width;
         rect.right -= arrow_bitmap_width;
@@ -3369,14 +3388,25 @@ IntDrawMenuBarTemp(PWND pWnd, HDC hDC, LPRECT Rect, PMENU pMenu, HFONT Font)
   }
   else
   {
+      LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
+      RECT rcLine = { Rect->left, Rect->bottom - BorderY, Rect->right, Rect->bottom };
+      HBRUSH hbrLine;
+
       FillRect(hDC, Rect, IntGetSysColorBrush(flat_menu ? COLOR_MENUBAR : COLOR_MENU));
 
-      NtGdiSelectPen(hDC, NtGdiGetStockObject(DC_PEN));
-      IntSetDCPenColor(hDC, MENU_Themed(pMenu) ?
-                            MENU_MixColor(IntGetSysColor(COLOR_MENUBAR), IntGetSysColor(COLOR_MENUTEXT), 14) :
-                            IntGetSysColor(COLOR_3DFACE));
-      GreMoveTo(hDC, Rect->left, Rect->bottom - 1, NULL);
-      NtGdiLineTo(hDC, Rect->right, Rect->bottom - 1);
+      if (MENU_Themed(pMenu))
+      {
+          hbrLine = IntGdiCreateSolidBrush(MENU_MixColor(IntGetSysColor(COLOR_MENUBAR), IntGetSysColor(COLOR_MENUTEXT), 14));
+          if (hbrLine)
+          {
+              FillRect(hDC, &rcLine, hbrLine);
+              NtGdiDeleteObjectApp(hbrLine);
+          }
+      }
+      else
+      {
+          FillRect(hDC, &rcLine, IntGetSysColorBrush(COLOR_3DFACE));
+      }
   }
 
   if (pMenu->cItems == 0)
@@ -3467,6 +3497,12 @@ static BOOL MENU_InitPopup( PWND pWndOwner, PMENU menu, UINT flags )
     pWndCreated = co_UserCreateWindowEx( &Cs, &ClassName, &WindowName, NULL, WINVER, NULL );
 
     if( !pWndCreated ) return FALSE;
+
+    if (pWndCreated->fnid != FNID_MENU)
+    {
+       co_UserDestroyWindow(pWndCreated);
+       return FALSE;
+    }
 
     //
     //  Setup pop up menu structure.
@@ -4245,7 +4281,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* use default alignment for submenus */
   Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
 
-  MENU_InitPopup( WndOwner, Item->spSubMenu, Flags );
+  if (!MENU_InitPopup( WndOwner, Item->spSubMenu, Flags ))
+      return Menu;
   Item->spSubMenu->fFlags = (Item->spSubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
 
   MENU_ShowPopup( WndOwner, Item->spSubMenu, Menu->iItem, Flags,
@@ -5526,15 +5563,22 @@ PopupMenuWndProc(
            *lResult = IntDefWindowProc(Wnd, Message, wParam, lParam, FALSE);
            return TRUE;
         }
-        Wnd->fnid = FNID_MENU;
+        if ((Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED) ||
+            Wnd->cbwndExtra < sizeof(MENUWND) - sizeof(WND))
+        {
+           ERR("Not a new menu window, extra bytes %lu\n", Wnd->cbwndExtra);
+           return TRUE;
+        }
         pPopupMenu = DesktopHeapAlloc( Wnd->head.rpdesk, sizeof(POPUPMENU) );
         if (pPopupMenu == NULL)
         {
             return TRUE;
         }
+        RtlZeroMemory(pPopupMenu, sizeof(*pPopupMenu));
         pPopupMenu->posSelectedItem = NO_SELECTED_ITEM;
         pPopupMenu->spwndPopupMenu = Wnd;
         ((PMENUWND)Wnd)->ppopupmenu = pPopupMenu;
+        Wnd->fnid = FNID_MENU;
         TRACE("Pop Up Menu is Setup! Msg %d\n",Message);
         *lResult = 1;
         return TRUE;
@@ -5547,6 +5591,8 @@ PopupMenuWndProc(
            return TRUE;
         }
         pPopupMenu = ((PMENUWND)Wnd)->ppopupmenu;
+        ASSERT(pPopupMenu != NULL);
+        ASSERT(pPopupMenu->spwndPopupMenu == Wnd);
      }
   }
 
@@ -5576,12 +5622,18 @@ PopupMenuWndProc(
       {
         PAINTSTRUCT ps;
         INT DpiLevel;
+        USER_REFERENCE_ENTRY Ref;
 
+        UserRefObjectCo(Wnd, &Ref);
         IntBeginPaint(Wnd, &ps);
-        DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
-        MENU_DrawPopupMenu(Wnd, ps.hdc, pPopupMenu->spmenu);
-        UserDpiEndDrawing(ps.hdc, DpiLevel);
+        if (Wnd->fnid == FNID_MENU)
+        {
+           DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
+           MENU_DrawPopupMenu(Wnd, ps.hdc, ((PMENUWND)Wnd)->ppopupmenu->spmenu);
+           UserDpiEndDrawing(ps.hdc, DpiLevel);
+        }
         IntEndPaint(Wnd, &ps);
+        UserDerefObjectCo(Wnd);
         break;
       }
 
@@ -6865,7 +6917,7 @@ NtUserGetMenuBarInfo(
         }
         // Windows does this! Wine checks for Atom and uses GetWindowLongPtrW.
         hMenu = (HMENU)co_IntSendMessage(hwnd, MN_GETHMENU, 0, 0);
-        pPopupMenu = ((PMENUWND)pWnd)->ppopupmenu;
+        pPopupMenu = pWnd->fnid == FNID_MENU ? ((PMENUWND)pWnd)->ppopupmenu : NULL;
         if (pPopupMenu && pPopupMenu->spmenu)
         {
            if (UserHMGetHandle(pPopupMenu->spmenu) != hMenu)
@@ -6873,6 +6925,8 @@ NtUserGetMenuBarInfo(
               ERR("Window Pop Up hMenu %p not the same as Get hMenu %p!\n", UserHMGetHandle(pPopupMenu->spmenu), hMenu);
            }
         }
+        if (!hMenu)
+            EngSetLastError(ERROR_INVALID_MENU_HANDLE);
         break;
     case OBJID_MENU:
         if (pWnd->style & WS_CHILD)
@@ -6883,8 +6937,8 @@ NtUserGetMenuBarInfo(
     case OBJID_SYSMENU:
         if (!(pWnd->style & WS_SYSMENU))
             goto Cleanup; // Return FALSE
-        Menu = IntGetSystemMenu(pWnd, FALSE);
-        hMenu = UserHMGetHandle(Menu);
+        IntGetSystemMenu(pWnd, FALSE);
+        hMenu = pWnd->SystemMenu;
         break;
     default:
         goto Cleanup; // Return FALSE
@@ -6920,7 +6974,11 @@ NtUserGetMenuBarInfo(
    if ((idItem < 0) || ((ULONG)idItem > Menu->cItems))
        goto Cleanup; // Return FALSE
 
-   if (idItem == 0)
+   if (idObject == OBJID_SYSMENU)
+   {
+      NC_GetSysMenuButtonRect(pWnd, &kmbi.rcBar);
+   }
+   else if (idItem == 0)
    {
       Ret = IntGetMenuItemRect(pWnd, Menu, 0, &kmbi.rcBar);
       kmbi.rcBar.right = kmbi.rcBar.left + Menu->cxMenu;

@@ -84,7 +84,7 @@ LPWSTR RPCRT4_strndupW(LPCWSTR src, INT slen)
   if (slen == -1) slen = lstrlenW(src);
   len = slen;
   s = malloc((len + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!s)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -98,13 +98,13 @@ static RPC_STATUS RPCRT4_AllocBinding(RpcBinding** Binding, BOOL server)
   RpcBinding* NewBinding;
 
   NewBinding = calloc(1, sizeof(RpcBinding));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!NewBinding)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
   NewBinding->refs = 1;
   NewBinding->server = server;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   NewBinding->ComTimeout = RPC_C_BINDING_DEFAULT_TIMEOUT;
 #endif
 
@@ -653,7 +653,7 @@ RPC_STATUS WINAPI RpcStringBindingParseA( RPC_CSTR StringBinding, RPC_CSTR *ObjU
   else if (NetworkAddr) 
     *NetworkAddr = unescape_string_binding_component(data, -1);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ObjUuid && !*ObjUuid) *ObjUuid = calloc(1, 1);
   if (Protseq && !*Protseq) *Protseq = calloc(1, 1);
   if (NetworkAddr && !*NetworkAddr) *NetworkAddr = calloc(1, 1);
@@ -770,7 +770,7 @@ RPC_STATUS WINAPI RpcStringBindingParseW( RPC_WSTR StringBinding, RPC_WSTR *ObjU
   } else if (NetworkAddr) 
     *NetworkAddr = unescape_string_binding_componentW(data, -1);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ObjUuid && !*ObjUuid) *ObjUuid = calloc(1, sizeof(WCHAR));
   if (Protseq && !*Protseq) *Protseq = calloc(1, sizeof(WCHAR));
   if (NetworkAddr && !*NetworkAddr) *NetworkAddr = calloc(1, sizeof(WCHAR));
@@ -856,7 +856,7 @@ RPC_STATUS WINAPI RpcBindingFromStringBindingA( RPC_CSTR StringBinding, RPC_BIND
   ret = RpcStringBindingParseA(StringBinding, &ObjectUuid, &Protseq,
                               &NetworkAddr, &Endpoint, &Options);
   if (ret != RPC_S_OK) return ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ObjectUuid && !*ObjectUuid) RpcStringFreeA(&ObjectUuid);
   if (Endpoint && !*Endpoint) RpcStringFreeA(&Endpoint);
   if (Options && !*Options) RpcStringFreeA(&Options);
@@ -901,7 +901,7 @@ RPC_STATUS WINAPI RpcBindingFromStringBindingW( RPC_WSTR StringBinding, RPC_BIND
   ret = RpcStringBindingParseW(StringBinding, &ObjectUuid, &Protseq,
                               &NetworkAddr, &Endpoint, &Options);
   if (ret != RPC_S_OK) return ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ObjectUuid && !*ObjectUuid) RpcStringFreeW(&ObjectUuid);
   if (Endpoint && !*Endpoint) RpcStringFreeW(&Endpoint);
   if (Options && !*Options) RpcStringFreeW(&Options);
@@ -1077,7 +1077,7 @@ RPC_STATUS WINAPI RpcImpersonateClient(RPC_BINDING_HANDLE BindingHandle)
     TRACE("(%p)\n", BindingHandle);
 
     if (!BindingHandle) BindingHandle = I_RpcGetCurrentCallHandle();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!BindingHandle) return RPC_S_NO_CALL_ACTIVE;
 #else
     if (!BindingHandle) return RPC_S_INVALID_BINDING;
@@ -1153,7 +1153,7 @@ RPC_STATUS RpcAuthInfo_Create(ULONG AuthnLevel, ULONG AuthnSvc,
     AuthInfo->cbMaxToken = cbMaxToken;
     AuthInfo->identity = identity;
     AuthInfo->server_principal_name = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     AuthInfo->AuthzSvc = RPC_C_AUTHZ_NONE;
 #endif
 
@@ -1495,7 +1495,7 @@ RPC_STATUS WINAPI RpcRevertToSelf(void)
  */
 RPC_STATUS WINAPI RpcMgmtSetComTimeout(RPC_BINDING_HANDLE BindingHandle, unsigned int Timeout)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RpcBinding *bind = BindingHandle;
 
     TRACE("(%p, %d)\n", BindingHandle, Timeout);
@@ -1510,7 +1510,7 @@ RPC_STATUS WINAPI RpcMgmtSetComTimeout(RPC_BINDING_HANDLE BindingHandle, unsigne
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef RPC_C_NS_SYNTAX_DCE
 #define RPC_C_NS_SYNTAX_DEFAULT 0
 #define RPC_C_NS_SYNTAX_DCE 3
@@ -1635,7 +1635,7 @@ RpcBindingInqAuthInfoExW( RPC_BINDING_HANDLE Binding, RPC_WSTR *ServerPrincName,
     if (AuthnLevel) *AuthnLevel = bind->AuthInfo->AuthnLevel;
     if (AuthnSvc) *AuthnSvc = bind->AuthInfo->AuthnSvc;
     if (AuthIdentity) *AuthIdentity = bind->AuthInfo->identity;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (AuthzSvc) *AuthzSvc = bind->AuthInfo->AuthzSvc;
 #else
     if (AuthzSvc)
@@ -1878,7 +1878,7 @@ RpcBindingSetAuthInfoExA( RPC_BINDING_HANDLE Binding, RPC_CSTR ServerPrincName,
     if (r == RPC_S_OK)
     {
       new_auth_info->server_principal_name = RPCRT4_strdupAtoW((char *)ServerPrincName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       new_auth_info->AuthzSvc = AuthzSvr;
 #endif
       if (!ServerPrincName || new_auth_info->server_principal_name)
@@ -2012,7 +2012,7 @@ RpcBindingSetAuthInfoExW( RPC_BINDING_HANDLE Binding, RPC_WSTR ServerPrincName, 
     if (r == RPC_S_OK)
     {
       new_auth_info->server_principal_name = wcsdup(ServerPrincName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       new_auth_info->AuthzSvc = AuthzSvr;
 #endif
       if (!ServerPrincName || new_auth_info->server_principal_name)
@@ -2085,7 +2085,7 @@ RPC_STATUS WINAPI RpcBindingSetOption(RPC_BINDING_HANDLE BindingHandle, ULONG Op
         break;
     }
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!BindingHandle) return RPC_S_INVALID_BINDING;
         if (Option >= RPC_C_OPT_MAX_OPTIONS) return RPC_S_INVALID_ARG;
         ((RpcBinding *)BindingHandle)->Options[Option] = OptionValue;
@@ -2119,7 +2119,7 @@ RPC_STATUS WINAPI I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE ClientBinding
     return connection->ops->inquire_client_pid(connection, ClientPID);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RPC_STATUS WINAPI I_RpcBindingIsClientLocal(RPC_BINDING_HANDLE BindingHandle, unsigned int *ClientLocalFlag)
 {
   RpcBinding *binding;

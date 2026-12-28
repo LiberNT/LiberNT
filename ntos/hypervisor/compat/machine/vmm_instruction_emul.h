@@ -29,7 +29,7 @@
 #ifndef	_VMM_INSTRUCTION_EMUL_H_
 #define	_VMM_INSTRUCTION_EMUL_H_
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <sys/mman.h>
 #endif
 

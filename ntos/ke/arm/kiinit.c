@@ -11,6 +11,74 @@
 
 PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 
+#define KI_BOOT_MARK_COLUMNS 8
+#define KI_BOOT_MARK_ROWS    4
+#define KI_BOOT_MARK_WIDTH   40
+#define KI_BOOT_MARK_HEIGHT  20
+#define KI_BOOT_MARK_GAP     6
+#define KI_BOOT_MARK_BELOW   112
+
+C_ASSERT(BootMarkMaximum <= KI_BOOT_MARK_COLUMNS * KI_BOOT_MARK_ROWS);
+
+static volatile ULONG *KiBootMarkPixels;
+static ULONG KiBootMarkPitch, KiBootMarkLeft, KiBootMarkTop;
+
+/* The loader maps the framebuffer only on a screen debug boot, the one where no log survives the handoff. */
+static
+VOID
+KiArmBootMarkStart(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PLOADER_PARAMETER_EXTENSION Extension = LoaderBlock->Extension;
+    ULONG GridWidth = KI_BOOT_MARK_COLUMNS * (KI_BOOT_MARK_WIDTH + KI_BOOT_MARK_GAP);
+    ULONG GridHeight = KI_BOOT_MARK_ROWS * (KI_BOOT_MARK_HEIGHT + KI_BOOT_MARK_GAP);
+    ULONG Width, Height, Pitch;
+
+    if (!LoaderBlock->u.Arm.FramebufferAddress || !Extension ||
+        Extension->Size < RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, GopFramebuffer))
+    {
+        return;
+    }
+
+    Width = Extension->GopFramebuffer.HorizontalResolution;
+    Height = Extension->GopFramebuffer.VerticalResolution;
+    Pitch = Extension->GopFramebuffer.PixelsPerScanLine;
+    if (Pitch < Width || Width < GridWidth || Height < GridHeight + KI_BOOT_MARK_BELOW ||
+        (ULONGLONG)Pitch * Height * sizeof(ULONG) > Extension->GopFramebuffer.FrameBufferSize)
+    {
+        return;
+    }
+
+    KiBootMarkPitch = Pitch;
+    KiBootMarkLeft = Width - GridWidth;
+    KiBootMarkTop = Height - KI_BOOT_MARK_BELOW - GridHeight;
+    KiBootMarkPixels = (volatile ULONG *)(ULONG_PTR)LoaderBlock->u.Arm.FramebufferAddress;
+}
+
+VOID
+NTAPI
+KiArmBootMark(
+    _In_ ULONG Mark)
+{
+    static const ULONG Colours[KI_BOOT_MARK_ROWS] =
+        { 0x00FFFFFF, 0x0000FFFF, 0x00FF00FF, 0x00FF8000 };
+    volatile ULONG *Pixels = KiBootMarkPixels;
+    ULONG Row, Col, Left, Top;
+
+    if (!Pixels || Mark >= BootMarkMaximum)
+        return;
+
+    Left = KiBootMarkLeft + (Mark % KI_BOOT_MARK_COLUMNS) * (KI_BOOT_MARK_WIDTH + KI_BOOT_MARK_GAP);
+    Top = KiBootMarkTop + (Mark / KI_BOOT_MARK_COLUMNS) * (KI_BOOT_MARK_HEIGHT + KI_BOOT_MARK_GAP);
+    ASSERT(Left + KI_BOOT_MARK_WIDTH <= KiBootMarkPitch);
+
+    for (Row = 0; Row < KI_BOOT_MARK_HEIGHT; Row++)
+    {
+        for (Col = 0; Col < KI_BOOT_MARK_WIDTH; Col++)
+            Pixels[(Top + Row) * KiBootMarkPitch + Left + Col] = Colours[Mark / KI_BOOT_MARK_COLUMNS];
+    }
+}
+
 static
 DECLSPEC_NORETURN
 VOID
@@ -138,7 +206,11 @@ KiArmSystemStartup(
     KeLoaderBlock = LoaderBlock;
     KeMemoryBarrier();
 
+    KiArmBootMarkStart(LoaderBlock);
+    KiArmBootMark(BootMarkBootStructures);
+
     KiArmInitializeVectors();
+    KiArmBootMark(BootMarkExceptions);
 
     Prcb = KeGetCurrentPrcb();
     ASSERT(KeProcessorCount == 0 && Prcb->Number == 0);
@@ -146,6 +218,7 @@ KiArmSystemStartup(
     KeMemoryBarrier();
     KiSetProcessorCount(1);
     KiArmIdentifyProcessor(Prcb);
+    KiArmBootMark(BootMarkProcessor);
     KeProcessorArchitecture = PROCESSOR_ARCHITECTURE_ARM;
     KeProcessorLevel = (USHORT)Prcb->ProcessorModel;
     KeProcessorRevision = Prcb->ProcessorRevision;
@@ -159,6 +232,7 @@ KiArmSystemStartup(
 
     KfLowerIrql(APC_LEVEL);
     MiInitializeKernelVaLayout(LoaderBlock);
+    KiArmBootMark(BootMarkVaLayout);
     KiInitSystem();
 
     DirectoryTableBase[0] = (ULONG_PTR)ArmBlock->PageTableRoot;
@@ -189,11 +263,16 @@ KiArmSystemStartup(
     Prcb->NextThread = NULL;
     Prcb->IdleThread = InitialThread;
 
+    KiArmBootMark(BootMarkHalProcessorEntry);
     HalInitializeProcessor(0, LoaderBlock);
+    KiArmBootMark(BootMarkHalProcessor);
     KiActivateProcessor(Prcb);
 
     KdInitSystem(0, LoaderBlock);
+    KiArmBootMark(BootMarkDebugger);
+    KiArmBootMark(BootMarkExecutiveEntry);
     ExpInitializeExecutive(0, LoaderBlock);
+    KiArmBootMark(BootMarkExecutiveDone);
 
     KfRaiseIrql(DISPATCH_LEVEL);
     KeSetPriorityThread(InitialThread, 0);
@@ -206,6 +285,8 @@ KiArmSystemStartup(
     InitialThread->Priority = 0;
     KfLowerIrql(DISPATCH_LEVEL);
     InitialThread->WaitIrql = DISPATCH_LEVEL;
+    KiArmBootMark(BootMarkIdleLoop);
+    KiBootMarkPixels = NULL;
     KiIdleLoop();
 }
 

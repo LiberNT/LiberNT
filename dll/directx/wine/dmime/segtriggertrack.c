@@ -296,7 +296,11 @@ static HRESULT parse_segment_item(IDirectMusicSegTriggerTrack *This, IStream *st
         if (FAILED(hr = stream_next_chunk(stream, &chunk)))
             goto error;
         if (chunk.id == DMUS_FOURCC_SEGMENTITEMNAME_CHUNK)
+#ifdef __LIBERNT__
+            if (FAILED(hr = stream_chunk_get_wstr(stream, &chunk, item->name, sizeof(item->name))))
+#else
             if (FAILED(hr = stream_chunk_get_wstr(stream, &chunk, item->name, DMUS_MAX_NAME)))
+#endif
                 goto error;
 
         TRACE("Found motif name: %s\n", debugstr_w(item->name));

@@ -47,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Program Files"
     IDS_SHORTCUT_INFOTIP_LOCATION "Emplacement: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Fichiers communs"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

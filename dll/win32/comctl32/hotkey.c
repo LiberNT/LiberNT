@@ -101,8 +101,8 @@ HOTKEY_DrawHotKey(HOTKEY_INFO *infoPtr, HDC hdc, LPCWSTR KeyName, WORD NameLen)
     HFONT hFontOld;
 
     /* Make a gap from the frame */
-    nXStart = GetSystemMetrics(SM_CXBORDER);
-    nYStart = GetSystemMetrics(SM_CYBORDER);
+    nXStart = GetSystemMetricsForDpi(SM_CXBORDER, GetDpiForWindow(infoPtr->hwndSelf));
+    nYStart = GetSystemMetricsForDpi(SM_CYBORDER, GetDpiForWindow(infoPtr->hwndSelf));
 
     hFontOld = SelectObject(hdc, infoPtr->hFont);
     if (GetWindowLongW(infoPtr->hwndSelf, GWL_STYLE) & WS_DISABLED)
@@ -257,7 +257,7 @@ HOTKEY_EraseBackground (const HOTKEY_INFO *infoPtr, HDC hdc)
         hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrBtnFace);
     else
     {
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
         hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrWindow);
 #else
         hBrush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLOREDIT,
@@ -420,7 +420,7 @@ HOTKEY_NCCreate (HWND hwnd, const CREATESTRUCTW *lpcs)
 
     /* initialize info structure */
     infoPtr->HotKey = infoPtr->InvComb = infoPtr->InvMod = infoPtr->CurrMod = 0;
-    infoPtr->CaretPos = GetSystemMetrics(SM_CXBORDER);
+    infoPtr->CaretPos = GetSystemMetricsForDpi(SM_CXBORDER, GetDpiForWindow(hwnd));
     infoPtr->hwndSelf = hwnd;
     LoadStringW(COMCTL32_hModule, HKY_NONE, infoPtr->strNone, 15);
 
@@ -433,7 +433,7 @@ HOTKEY_SetFocus (HOTKEY_INFO *infoPtr)
     infoPtr->bFocus = TRUE;
 
     CreateCaret (infoPtr->hwndSelf, NULL, 1, infoPtr->nHeight);
-    SetCaretPos (infoPtr->CaretPos, GetSystemMetrics(SM_CYBORDER));
+    SetCaretPos (infoPtr->CaretPos, GetSystemMetricsForDpi(SM_CYBORDER, GetDpiForWindow(infoPtr->hwndSelf)));
     ShowCaret (infoPtr->hwndSelf);
 
     return 0;

@@ -335,7 +335,10 @@ DxgkPostDisplayTestClaim(VOID)
 
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimEmpty);
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Miniport, Basic), "a full miniport of another device leaves Basic Display its controller");
+    ok_bool_true(DxgkPostDisplayCoreTakesOverFrom(Miniport, Fallback), "a full miniport replaces the root fallback");
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Basic, Fallback), "only a full miniport takes the desktop over");
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);

@@ -40,21 +40,5 @@ PataGetControllerProperties(
     if (!NT_SUCCESS(Status))
         return Status;
 
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-    {
-        UCHAR Value, Result;
-
-        /* Check whether the 32-bit data port can be enabled on the southbridge */
-        Value = READ_PORT_UCHAR((PUCHAR)PC98_ATA_BANK);
-        WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, Value ^ PC98_ATA_BANK_32BIT_PORT);
-        Result = READ_PORT_UCHAR((PUCHAR)PC98_ATA_BANK);
-        if ((Result ^ Value) & PC98_ATA_BANK_32BIT_PORT)
-        {
-            ChanData->ChanInfo |= CHANNEL_FLAG_IO32;
-        }
-    }
-#endif
-
     return STATUS_SUCCESS;
 }

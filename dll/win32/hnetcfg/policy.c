@@ -474,7 +474,7 @@ static HRESULT WINAPI fwpolicy2_get_Rules(INetFwPolicy2 *iface, INetFwRules **ru
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct fw_service_restriction
 {
     INetFwServiceRestriction INetFwServiceRestriction_iface;
@@ -618,7 +618,7 @@ static const struct INetFwServiceRestrictionVtbl fw_service_restriction_vtbl =
 static HRESULT WINAPI fwpolicy2_get_ServiceRestriction(INetFwPolicy2 *iface, INetFwServiceRestriction **ServiceRestriction)
 {
     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     fw_service_restriction *restriction;
 
     TRACE("%p %p\n", This, ServiceRestriction);
@@ -722,8 +722,18 @@ static HRESULT WINAPI fwpolicy2_get_LocalPolicyModifyState(INetFwPolicy2 *iface,
 {
     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
 
+#ifdef __LIBERNT__
+    TRACE("%p %p\n", This, modifyState);
+
+    if (!modifyState)
+        return E_POINTER;
+    /* TODO: a group policy or blocked inbound traffic can keep local changes from working */
+    *modifyState = NET_FW_MODIFY_STATE_OK;
+    return S_OK;
+#else
     FIXME("%p %p\n", This, modifyState);
     return E_NOTIMPL;
+#endif
 }
 
 static const struct INetFwPolicy2Vtbl fw_policy2_vtbl =

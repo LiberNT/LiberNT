@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    dump.c
     lntuas.c
     uas.c)
 

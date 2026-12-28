@@ -915,7 +915,7 @@ LxSysDevCollectPciFunctions(
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\pci");
     PDEVICE_OBJECT *Devices = NULL;
     PDRIVER_OBJECT Driver;
-    ULONG Count = LX_SYSDEV_MAX_PCI_FUNCTIONS, Index, Bus, Address, Length, Attempt;
+    ULONG Count = LX_SYSDEV_MAX_PCI_FUNCTIONS, Capacity, Index, Bus, Address, Length, Attempt;
     NTSTATUS Status = STATUS_BUFFER_TOO_SMALL;
 
     PAGED_CODE();
@@ -929,16 +929,27 @@ LxSysDevCollectPciFunctions(
 
     for (Attempt = 0; (Attempt < 4) && (Status == STATUS_BUFFER_TOO_SMALL); Attempt++)
     {
-        if (Devices != NULL)
-            LxFreePaged(Devices);
-        Devices = LxAllocPaged(Count * sizeof(PDEVICE_OBJECT));
+        Capacity = Count;
+        Devices = ExAllocatePoolZero(NonPagedPoolNx, Capacity * sizeof(PDEVICE_OBJECT), LX_TAG);
         if (Devices == NULL)
             break;
-        Status = IoEnumerateDeviceObjectList(Driver, Devices, Count * sizeof(PDEVICE_OBJECT), &Count);
+        Status = IoEnumerateDeviceObjectList(Driver, Devices, Capacity * sizeof(PDEVICE_OBJECT), &Count);
+        if (Status == STATUS_BUFFER_TOO_SMALL)
+        {
+            ASSERT(Count > Capacity);
+            for (Index = 0; Index < Capacity; Index++)
+                ObDereferenceObject(Devices[Index]);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Devices, LX_TAG);
+            Devices = NULL;
+        }
     }
 
-    if ((Devices != NULL) && NT_SUCCESS(Status))
+    if (Devices != NULL)
     {
+        ASSERT(NT_SUCCESS(Status) && Count <= Capacity);
         for (Index = 0; Index < Count; Index++)
         {
             if ((Devices[Index]->Flags & DO_BUS_ENUMERATED_DEVICE) &&
@@ -952,10 +963,9 @@ LxSysDevCollectPciFunctions(
             }
             ObDereferenceObject(Devices[Index]);
         }
+        ExFreePoolWithTag(Devices, LX_TAG);
     }
 
-    if (Devices != NULL)
-        LxFreePaged(Devices);
     ObDereferenceObject(Driver);
     ASSERT(Functions->Count <= LX_SYSDEV_MAX_PCI_FUNCTIONS);
 }

@@ -13,6 +13,8 @@
 #include <newdev.h>
 #include <devguid.h>
 #include <sddl.h>
+#include <initguid.h>
+#include <devpkey.h>
 
 #define DEVICE_HWID L"LNT_DEVICE_SECURITY_ALIAS_TEST_DEVICE"
 #define DEVPROP_SECURITY_KEY L"Properties\\{a45c254e-df1c-4efd-8020-67d146a850e0}\\0019"
@@ -270,4 +272,42 @@ START_TEST(DeviceSecurityAlias)
     }
     DeleteFileW(Path);
     RemoveDirectoryW(Dir);
+}
+
+START_TEST(DeviceSecurityString)
+{
+    static const WCHAR Expected[] = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    PSECURITY_DESCRIPTOR Descriptor;
+    HDEVINFO Set;
+    DWORD Bytes;
+    DEVPROPTYPE Type;
+    CONFIGRET Cr;
+    WCHAR Text[256];
+
+    Set = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_SYSTEM, NULL);
+    ok(Set != INVALID_HANDLE_VALUE, "Create list failed %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+
+    if (SetupDiCreateDeviceInfoW(Set, L"LNTSECURITYSTRING", &GUID_DEVCLASS_SYSTEM, NULL, NULL, DICD_GENERATE_ID, &Data) &&
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, Set, &Data))
+    {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(Expected, SDDL_REVISION_1, &Descriptor, &Bytes))
+        {
+            ok(SetupDiSetDeviceRegistryPropertyW(Set, &Data, SPDRP_SECURITY, Descriptor, Bytes),
+               "Setting security failed %lu\n", GetLastError());
+            LocalFree(Descriptor);
+            Bytes = sizeof(Text);
+            Cr = CM_Get_DevNode_PropertyW(Data.DevInst, &DEVPKEY_Device_SecuritySDS, &Type, (BYTE *)Text, &Bytes, 0);
+            ok(Cr == CR_SUCCESS && Type == DEVPROP_TYPE_SECURITY_DESCRIPTOR_STRING && Bytes == sizeof(Expected) &&
+               !memcmp(Text, Expected, sizeof(Expected)), "SecuritySDS returned %lu, size %lu\n", Cr, Bytes);
+        }
+        else
+            ok(0, "Invalid descriptor %lu\n", GetLastError());
+        ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data), "Remove failed %lu\n", GetLastError());
+    }
+    else
+        ok(0, "Registration failed %lu\n", GetLastError());
+    SetupDiDestroyDeviceInfoList(Set);
 }

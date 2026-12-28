@@ -84,7 +84,14 @@ static const DNORM_CASE DCases[] =
     { 0x7ff0000000000000ULL, 0x0000000000000000ULL, 1, 7 },
     { 0xfff0000000000000ULL, 0x8000000000000000ULL, 1, 7 },
     { 0x7ff8000000000001ULL, 0x0000000000000002ULL, 0, 7 },
+#if defined(_M_IX86)
+    /* Measured on Windows 11 WoW64: the 32-bit ucrtbase _dnorm of a signaling
+       NaN payload quiets it through the x87 load and returns the quiet-NaN
+       normalization, like the explicit quiet-NaN rows */
+    { 0x7ff0000000000001ULL, 0x0000000000000002ULL, 0, 7 },
+#else
     { 0x7ff0000000000001ULL, 0x0000000000000000ULL, -51, 7 },
+#endif
 };
 
 static const FDNORM_CASE FCases[] =
@@ -140,7 +147,11 @@ static const FDNORM_CASE FCases[] =
     { 0x7f800000U, 0x00000000U, 1, 7 },
     { 0xff800000U, 0x80000000U, 1, 7 },
     { 0x7fc00001U, 0x00000002U, 0, 7 },
+#if defined(_M_IX86)
+    { 0x7f800001U, 0x00000002U, 0, 7 },
+#else
     { 0x7f800001U, 0x00000000U, -22, 7 },
+#endif
 };
 
 static double D(uint64_t Bits)

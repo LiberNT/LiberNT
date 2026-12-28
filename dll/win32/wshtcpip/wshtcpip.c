@@ -13,6 +13,7 @@
 #include <mswsock.h>
 #include <iofuncs.h>
 #include <tcpip_undoc.h>
+#include <libernt/ws2mptcp.h>
 #include <stdlib.h>
 #define NDEBUG
 #include <debug.h>
@@ -563,6 +564,23 @@ WSHGetSocketInformation(
         *OptionLength = sizeof(BOOLEAN);
         return NO_ERROR;
     }
+    if (Level == IPPROTO_TCP && OptionName == TCP_IS_MPTCP)
+    {
+        DWORD Returned;
+        INT Active = 0;
+
+        if (Context->SocketType != SOCK_STREAM)
+            return WSAENOPROTOOPT;
+        if (!OptionLength || !OptionValue || *OptionLength < (INT)sizeof(Active))
+            return WSAEFAULT;
+        if (TdiConnectionObjectHandle &&
+            (!DeviceIoControl(TdiConnectionObjectHandle, IOCTL_LIBERNT_TCP_IS_MPTCP, NULL, 0, &Active, sizeof(Active), &Returned, NULL) ||
+             Returned != sizeof(Active)))
+            return WSAEINVAL;
+        memcpy(OptionValue, &Active, sizeof(Active));
+        *OptionLength = sizeof(Active);
+        return NO_ERROR;
+    }
     if (Level == IPPROTO_TCP && (OptionName == TCP_KEEPALIVE || OptionName == TCP_KEEPINTVL || OptionName == TCP_KEEPCNT))
     {
         if (Context->SocketType != SOCK_STREAM)
@@ -628,7 +646,7 @@ WSHGetWinsockMapping(
     OUT PWINSOCK_MAPPING Mapping,
     IN  DWORD MappingLength)
 {
-    DWORD Rows = 6;
+    DWORD Rows = 8;
     DWORD Columns = 3;
     DWORD Size = 2 * sizeof(DWORD) + Columns * Rows * sizeof(DWORD);
 
@@ -664,6 +682,14 @@ WSHGetWinsockMapping(
     Mapping->Mapping[5].AddressFamily = AF_INET;
     Mapping->Mapping[5].SocketType = SOCK_RAW;
     Mapping->Mapping[5].Protocol = IPPROTO_ICMP;
+
+    Mapping->Mapping[6].AddressFamily = AF_INET;
+    Mapping->Mapping[6].SocketType = SOCK_STREAM;
+    Mapping->Mapping[6].Protocol = IPPROTO_MPTCP;
+
+    Mapping->Mapping[7].AddressFamily = AF_INET6;
+    Mapping->Mapping[7].SocketType = SOCK_STREAM;
+    Mapping->Mapping[7].Protocol = IPPROTO_MPTCP;
 
     return NO_ERROR;
 }
@@ -1051,6 +1077,8 @@ static HANDLE ConnectionRequestHandle(PTCP_REQUEST_SET_INFORMATION_EX Info, HAND
     return TdiAddressObjectHandle;
 }
 
+static INT SubmitConnectionRequest(PSOCKET_CONTEXT Context, HANDLE TdiAddressObjectHandle, HANDLE TdiConnectionObjectHandle, ULONG TdiId, PVOID Buffer, ULONG BufferSize);
+
 INT
 EXPORT
 WSHIoctl(
@@ -1098,6 +1126,37 @@ WSHIoctl(
                                         OutputBuffer,
                                         OutputBufferLength,
                                         NumberOfBytesReturned);
+    }
+    else if (IoControlCode == SIO_TCP_INITIAL_RTO)
+    {
+        TCP_INITIAL_RTO_PARAMETERS Params;
+        ULONG InitialRto;
+        USHORT Attempts = 0;
+
+        *NumberOfBytesReturned = 0;
+        *NeedsCompletion = FALSE;
+        if (Context->SocketType != SOCK_STREAM || (Context->Protocol && Context->Protocol != IPPROTO_TCP && Context->Protocol != IPPROTO_MPTCP))
+            return WSAEOPNOTSUPP;
+        if (InputBufferLength < sizeof(Params) ||
+            !ReadProcessMemory(GetCurrentProcess(), InputBuffer, &Params, sizeof(Params), NULL))
+            return WSAEFAULT;
+
+        if (Params.Rtt == TCP_INITIAL_RTO_UNSPECIFIED_RTT)
+            Params.Rtt = TCP_INITIAL_RTO_DEFAULT_RTT;
+        if (Params.MaxSynRetransmissions == TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS)
+            Attempts = 1;
+        else if (Params.MaxSynRetransmissions != TCP_INITIAL_RTO_UNSPECIFIED_MAX_SYN_RETRANSMISSIONS &&
+                 Params.MaxSynRetransmissions != TCP_INITIAL_RTO_DEFAULT_MAX_SYN_RETRANSMISSIONS)
+            Attempts = Params.MaxSynRetransmissions + 1;
+
+        InitialRto = MAKELONG(Params.Rtt, Attempts);
+        res = SubmitConnectionRequest(Context, TdiAddressObjectHandle, NULL, TCP_SOCKET_INITIAL_RTO, &InitialRto, sizeof(InitialRto));
+        if (res == NO_ERROR)
+        {
+            *NeedsCompletion = Overlapped != NULL;
+            SetLastError(NO_ERROR);
+        }
+        return res;
     }
     else if (IoControlCode == SIO_KEEPALIVE_VALS || IoControlCode == SIO_UDP_CONNRESET)
     {
@@ -1555,7 +1614,7 @@ WSHOpenSocket2(
     /* Append the transport device name */
     RtlAppendUnicodeStringToString(TransportDeviceName, &String);
 
-    if (*SocketType == SOCK_RAW) {
+    if (*SocketType == SOCK_RAW || (*SocketType == SOCK_STREAM && *Protocol == IPPROTO_MPTCP)) {
         /* Append a separator */
         TransportDeviceName->Buffer[TransportDeviceName->Length / sizeof(WCHAR)] = OBJ_NAME_PATH_SEPARATOR;
         TransportDeviceName->Length += sizeof(WCHAR);

@@ -22,6 +22,8 @@ static const struct
     {BcdOSLoaderBoolean_BootLogInitialization, L" BOOTLOG"},
     {BcdOSLoaderBoolean_VerboseObjectLoadMode, L" SOS"},
     {BcdOSLoaderBoolean_EmsEnabled,            L" REDIRECT"},
+    {BcdLibraryBoolean_DisableIntegrityChecks, L" DISABLE_INTEGRITY_CHECKS"},
+    /* TODO: testsigning (0x16000049), which the kernel does not support */
 };
 
 static const PCWSTR OslSafeBootModes[] =

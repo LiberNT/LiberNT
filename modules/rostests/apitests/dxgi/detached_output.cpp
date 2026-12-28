@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <initguid.h>
 #include <dxgi1_6.h>
+#include "topology.h"
 
 typedef HRESULT (WINAPI *CREATE_FACTORY1)(REFIID, void **);
 
@@ -27,29 +28,6 @@ static BOOL FindSecondOutput(IDXGIFactory1 *Factory, IDXGIAdapter1 **Adapter, ID
         (*Adapter)->Release();
     }
     return FALSE;
-}
-
-struct TOPOLOGY
-{
-    DISPLAYCONFIG_PATH_INFO Paths[16];
-    DISPLAYCONFIG_MODE_INFO Modes[32];
-    UINT32 PathCount, ModeCount;
-};
-
-static BOOL SaveTopology(TOPOLOGY *Topology)
-{
-    Topology->PathCount = _countof(Topology->Paths);
-    Topology->ModeCount = _countof(Topology->Modes);
-    return QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &Topology->PathCount, Topology->Paths, &Topology->ModeCount,
-                              Topology->Modes, NULL) == ERROR_SUCCESS;
-}
-
-static void RestoreTopology(TOPOLOGY *Topology)
-{
-    LONG Result = SetDisplayConfig(Topology->PathCount, Topology->Paths, Topology->ModeCount, Topology->Modes,
-                                   SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES);
-
-    ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
 }
 
 static BOOL FindOtherSize(const WCHAR *Device, const DEVMODEW *Current, DEVMODEW *Other)
