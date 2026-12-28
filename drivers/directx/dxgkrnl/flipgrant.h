@@ -78,7 +78,8 @@ DxgkpFlipControl(const RXGK_FLIP_REQUEST *Request)
             Status = STATUS_SUCCESS;
         }
         else if (Request->Action == RXGK_FLIP_CHECK && Source->Revision == Request->Revision &&
-                 Source->Phase == DxgFlipIndependent && Owner->Process == PsGetCurrentProcess())
+                 Source->Phase == DxgFlipIndependent && Owner->Process == PsGetCurrentProcess() && Owner->Device &&
+                 DxgkpFlipPlaneAllowed(Owner->Device->Adapter, Source->Set.Format))
             Status = STATUS_SUCCESS;
         else if (Request->Action == RXGK_FLIP_GRANT && Owner->Process == PsGetCurrentProcess() &&
                  Process && Process != Owner->Process && Wake && Request->Window && Request->Update &&
@@ -88,7 +89,8 @@ DxgkpFlipControl(const RXGK_FLIP_REQUEST *Request)
             PDXGKRNL_ADAPTER Adapter = Owner->Device->Adapter;
             PDXGKP_SOURCE_OWNER_ADAPTER_STATE State = DxgkpFindSourceOwnerAdapterLocked(Adapter);
 
-            if ((!State || !State->Owners[0].OwnerDevice) && DxgkpFlipMode(Adapter, Source))
+            if ((!State || !State->Owners[0].OwnerDevice) && DxgkpFlipMode(Adapter, Source) &&
+                DxgkpFlipPlaneAllowed(Adapter, Request->Frame.Set.Format))
             {
                 ObReferenceObject(Process);
                 ObReferenceObject(Wake);

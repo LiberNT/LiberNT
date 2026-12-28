@@ -6069,6 +6069,42 @@ DxgkpMmioFlipUsesMpo3(
 #endif
 }
 
+static BOOLEAN
+DxgkpCheckFlipPlane(
+    PDXGKRNL_ADAPTER Adapter,
+    const DXGKRNL_PRESENT_ENTRY *Frame,
+    const DXGKRNL_PRESENT_OVERLAY *Primary,
+    DXGKP_MPO_POST_COMPOSITION *Post)
+{
+    DXGKP_MPO_CHECK_PLANE Plane = {0};
+    ULONG Width, Height;
+    UINT Info;
+    BOOL Supported;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Frame->FlipRevision);
+    ASSERT(Frame->SourceAllocation);
+    ASSERT(!Frame->VidPnSourceId);
+    ASSERT(!Frame->OverlayCount);
+    ASSERT(!Primary->LayerIndex);
+    ASSERT(Primary->ColorSpace == D3DDDI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    if (!DxgkMpo3Supported(Adapter) || (InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & 1))
+        return FALSE;
+    Status = DxgkpGetSourceScanoutSize(Adapter, Frame->VidPnSourceId, Frame->CompositorGeneration, &Width, &Height);
+    if (!NT_SUCCESS(Status) || !DxgkPresentCorePostCompositionRects(Width, Height, &Post->SrcRect, &Post->DstRect) ||
+        !RtlEqualMemory(&Post->SrcRect, &Primary->SrcRect, sizeof(RECT)) ||
+        !RtlEqualMemory(&Post->DstRect, &Primary->DstRect, sizeof(RECT)))
+        return FALSE;
+    Post->VidPnSourceId = Frame->VidPnSourceId;
+    Post->Rotation = D3DDDI_ROTATION_IDENTITY;
+    Plane.VidPnSourceId = Frame->VidPnSourceId;
+    Plane.hAllocation = Frame->SourceAllocation->MiniportHandle;
+    Plane.Plane = *Primary;
+    Status = DxgkCheckMultiPlaneOverlay(Adapter, 1, &Plane, 1, Post, &Supported, &Info);
+    return Status == STATUS_SUCCESS && Supported;
+}
+
 /*
  * DxgkpDeliverMpoPostPresent
  *
@@ -6341,10 +6377,11 @@ DxgkpExecuteMmioFlipOnce(
     BOOLEAN OverlayPinned[RXGK_PRESENT_MAX_OVERLAYS] = {0};
     PHYSICAL_ADDRESS OverlayAddress[RXGK_PRESENT_MAX_OVERLAYS];
     DXGKRNL_PRESENT_OVERLAY BasePlane;
+    DXGKP_MPO_POST_COMPOSITION CheckedPost = {0};
     UINT Retired[RXGK_PRESENT_MAX_OVERLAYS];
     UINT RetiredCount = 0;
     UINT PlaneCount;
-    BOOLEAN UseMpo;
+    BOOLEAN UseMpo, UseMpo3;
     BOOLEAN HdrOutput;
     ULONG OverlayIndex, Other;
     PDXGKVMM_ALLOCATION Allocation = Entry->SourceAllocation;
@@ -6368,6 +6405,8 @@ DxgkpExecuteMmioFlipOnce(
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(Entry->OverlayCount <= RTL_NUMBER_OF(Entry->Overlays));
+    ASSERT(!Entry->FlipRevision || !Entry->OverlayCount);
     *RefusedByReset = FALSE;
     if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncSamples) ||
         Allocation == NULL || Entry->hDestination != 0 ||
@@ -6473,9 +6512,39 @@ DxgkpExecuteMmioFlipOnce(
         Status = STATUS_DEVICE_REMOVED;
         goto Cleanup;
     }
+    /*
+     * Layers the scanned-out flip shows and this one does not are switched
+     * off in the same call, still naming their allocation, so the miniport
+     * stops reading them before they are released.  Any flip that shows or
+     * retires overlays goes through the DDI generation that admitted them.
+     */
+    for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
+    {
+        if (Queue->MmioCurrentOverlays[OverlayIndex].Allocation == NULL)
+            continue;
+        for (Other = 0; Other < Entry->OverlayCount; ++Other)
+        {
+            if (Entry->Overlays[Other].LayerIndex ==
+                Queue->MmioCurrentOverlays[OverlayIndex].LayerIndex)
+                break;
+        }
+        if (Other == Entry->OverlayCount)
+        {
+            ASSERT(RetiredCount < RTL_NUMBER_OF(Retired));
+            Retired[RetiredCount++] = OverlayIndex;
+        }
+    }
+    /* An output in HDR takes every flip through MPO3, which tells the
+     * miniport the primary is SDR content and where its white sits. */
+    HdrOutput = DxgkAdvancedColorSourceActive(Adapter, Entry->VidPnSourceId) &&
+                DxgkMpo3Supported(Adapter);
+    UseMpo = Entry->OverlayCount != 0 || RetiredCount != 0 || HdrOutput;
+    UseMpo3 = UseMpo ? DxgkMpo3Supported(Adapter) : DxgkpMmioFlipUsesMpo3(Adapter);
+    DxgkMpoPrimaryPlane(&Entry->SrcRect, &Entry->DstRect, &BasePlane);
     /* The driver never shows a buffer of the mode before, and the wait for it would cost the device */
     if ((Entry->CompositorGeneration != 0 && !DxgkVidPnCompositorModeKept(Adapter, Entry->VidPnSourceId)) ||
         (Entry->FlipRevision && Allocation == Queue->MmioCurrentAllocation) ||
+        (Entry->FlipRevision && UseMpo3 && !DxgkpCheckFlipPlane(Adapter, Entry, &BasePlane, &CheckedPost)) ||
         !DxgkpFlipReserve(Adapter, Entry))
     {
         Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
@@ -6497,37 +6566,12 @@ DxgkpExecuteMmioFlipOnce(
         OverlayPinned[OverlayIndex] = FALSE;
     }
     DriverCalled = TRUE;
-    /*
-     * Layers the scanned-out flip shows and this one does not are switched
-     * off in the same call, still naming their allocation, so the miniport
-     * stops reading them before they are released.  Any flip that shows or
-     * retires overlays goes through the DDI generation that admitted them.
-     */
-    DxgkMpoPrimaryPlane(&Entry->SrcRect, &Entry->DstRect, &BasePlane);
-    for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
-    {
-        if (Queue->MmioCurrentOverlays[OverlayIndex].Allocation == NULL)
-            continue;
-        for (Other = 0; Other < Entry->OverlayCount; ++Other)
-        {
-            if (Queue->MmioPendingOverlays[Other].LayerIndex ==
-                Queue->MmioCurrentOverlays[OverlayIndex].LayerIndex)
-                break;
-        }
-        if (Other == Entry->OverlayCount)
-            Retired[RetiredCount++] = OverlayIndex;
-    }
-    /* An output in HDR takes every flip through MPO3, which tells the
-     * miniport the primary is SDR content and where its white sits. */
-    HdrOutput = DxgkAdvancedColorSourceActive(Adapter, Entry->VidPnSourceId) &&
-                DxgkMpo3Supported(Adapter);
-    UseMpo = Entry->OverlayCount != 0 || RetiredCount != 0 || HdrOutput;
     /* Out of HDR the metadata is forgotten, so entering it again starts
      * from none. */
     if (!HdrOutput && !Queue->HdrMetadataFromFlip)
         Queue->HdrMetadataApplied = FALSE;
 
-    if (UseMpo ? DxgkMpo3Supported(Adapter) : DxgkpMmioFlipUsesMpo3(Adapter))
+    if (UseMpo3)
     {
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_1)
         BOOLEAN FlipImmediate = FlipCall.Args.Flags.FlipImmediate;
@@ -6559,8 +6603,18 @@ DxgkpExecuteMmioFlipOnce(
         Mpo3Call.Args.VidPnSourceId = Entry->VidPnSourceId;
         Mpo3Call.Args.PlaneCount = PlaneCount;
         Mpo3Call.Args.ppPlanes = Mpo3Call.PlanePointers;
-        Mpo3Call.Args.pPostComposition =
-            DxgkpMmioPostComposition(Adapter, Entry->VidPnSourceId, Entry->CompositorGeneration, &Mpo3Call.PostComposition);
+        if (Entry->FlipRevision)
+        {
+            ASSERT(CheckedPost.Rotation == D3DDDI_ROTATION_IDENTITY);
+            ASSERT(CheckedPost.VidPnSourceId == Entry->VidPnSourceId);
+            Mpo3Call.PostComposition.Flags.Value = CheckedPost.Flags;
+            Mpo3Call.PostComposition.SrcRect = CheckedPost.SrcRect;
+            Mpo3Call.PostComposition.DstRect = CheckedPost.DstRect;
+            Mpo3Call.PostComposition.Rotation = CheckedPost.Rotation;
+            Mpo3Call.Args.pPostComposition = &Mpo3Call.PostComposition;
+        }
+        else
+            Mpo3Call.Args.pPostComposition = DxgkpMmioPostComposition(Adapter, Entry->VidPnSourceId, Entry->CompositorGeneration, &Mpo3Call.PostComposition);
         Status = DxgkSynchronizeScanoutExecution(Adapter, DxgkpSetMmioMpo3, &Mpo3Call, &Synchronized);
         if (NT_SUCCESS(Status))
             Status = Mpo3Call.Status;
@@ -6730,7 +6784,7 @@ DxgkpExecuteMmioFlipOnce(
         }
         /* A composed frame is on screen: overlays withdrawn by the miniport
          * may be offered again, subject to its check. */
-        if (Entry->OverlayCount == 0 && Queue->VidPnSourceId < 32)
+        if (!Entry->FlipRevision && Entry->OverlayCount == 0 && Queue->VidPnSourceId < 32)
             InterlockedAnd(&Adapter->MpoDisabledSources, ~(LONG)(1UL << Queue->VidPnSourceId));
     }
 

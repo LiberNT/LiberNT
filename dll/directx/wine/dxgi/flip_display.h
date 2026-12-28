@@ -7,10 +7,16 @@
 
 #pragma once
 
+static inline BOOL NativeFlipPlaneFormat(DXGI_FORMAT Format)
+{
+    return Format == DXGI_FORMAT_B8G8R8A8_UNORM || Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+           Format == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
 static inline BOOL NativeFlipCandidate(const DXGI_SWAP_CHAIN_DESC1 *Desc)
 {
     return (Desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || Desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD) &&
-           (Desc->Format == DXGI_FORMAT_B8G8R8A8_UNORM || Desc->Format == DXGI_FORMAT_R8G8B8A8_UNORM) &&
+           NativeFlipPlaneFormat(Desc->Format) &&
            (Desc->AlphaMode == DXGI_ALPHA_MODE_UNSPECIFIED || Desc->AlphaMode == DXGI_ALPHA_MODE_IGNORE) &&
            !(Desc->Flags & (DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE | DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED |
                             DXGI_SWAP_CHAIN_FLAG_RESTRICTED_CONTENT)) &&
@@ -30,6 +36,8 @@ static inline DXGI_FORMAT NativeFlipFormat(const D3DKMT_DISPLAYMODE *Mode)
         case D3DDDIFMT_X8B8G8R8:
         case D3DDDIFMT_A8B8G8R8:
             return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case D3DDDIFMT_A2B10G10R10:
+            return DXGI_FORMAT_R10G10B10A2_UNORM;
         default:
             return DXGI_FORMAT_UNKNOWN;
     }
@@ -77,8 +85,17 @@ static inline BOOL NativeFlipOutput(HWND Window, const LUID *Render, BOOL *Forei
         Query.pPrivateDriverData = Mode;
         Query.PrivateDriverDataSize = sizeof(*Mode);
         Eligible = Eligible && D3DKMTQueryAdapterInfo(&Query) == STATUS_SUCCESS &&
-                   Mode->VidPnSourceId == 0 && NativeFlipFormat(&Mode->DisplayMode) == Desc->Format &&
+                   Mode->VidPnSourceId == 0 && NativeFlipFormat(&Mode->DisplayMode) != DXGI_FORMAT_UNKNOWN &&
+                   NativeFlipPlaneFormat(Desc->Format) &&
                    Mode->DisplayMode.Width == Desc->Width && Mode->DisplayMode.Height == Desc->Height;
+        if (Eligible && NativeFlipFormat(&Mode->DisplayMode) != Desc->Format)
+        {
+            D3DKMT_MULTIPLANEOVERLAY_SUPPORT Support = {0};
+            Query.Type = KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT;
+            Query.pPrivateDriverData = &Support;
+            Query.PrivateDriverDataSize = sizeof(Support);
+            Eligible = D3DKMTQueryAdapterInfo(&Query) == STATUS_SUCCESS && Support.Supported;
+        }
     }
     else Eligible = FALSE;
     Close.hAdapter = Open.hAdapter;

@@ -565,6 +565,8 @@ static BOOLEAN Admit(VOID)
     Entry.SourceAllocation = Primaries[Request.Frame.Slot];
     Entry.FlipInterval = Present.FlipInterval;
     Entry.PresentId = Request.Update;
+    Entry.SrcRect.right = Entry.DstRect.right = 8;
+    Entry.SrcRect.bottom = Entry.DstRect.bottom = 4;
     Caller = App.OwnerProcess;
     Result = DxgkpFlipAdmit(&Adapter, &Entry, &Request);
     Caller = Device.OwnerProcess;
@@ -604,13 +606,75 @@ static VOID ExpectApplication(BOOLEAN Success)
     Expected = NEW_BUFFER;
 }
 
-static VOID GrantTest(VOID)
-{
-    BOOLEAN Program;
-    NTSTATUS Status;
-    DXGKRNL_PRESENT_ENTRY Older;
-    DXGKP_SOURCE_OWNER_ADAPTER_STATE Exclusive = {0};
+static ULONG Checks3, Sets3;
+static BOOL Supported3;
+static NTSTATUS CheckStatus;
+static VOID (*AtCheck)(VOID);
+static BOOLEAN DisableDuringSet;
+static DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES3 Checked;
+static DXGK_MULTIPLANE_OVERLAY_POST_COMPOSITION Mapping;
+static HANDLE CheckedAllocation;
 
+static NTSTATUS APIENTRY
+CheckPlane(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3 Args)
+{
+    RECT Full = {0, 0, 8, 4};
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(Args->PlaneCount == 1 && Args->ppPlanes && Args->ppPlanes[0]);
+    HOST_CHECK(Args->PostCompositionCount == 1 && Args->ppPostComposition && Args->ppPostComposition[0]);
+    if (Args->PlaneCount != 1 || !Args->ppPlanes || !Args->ppPlanes[0] ||
+        Args->PostCompositionCount != 1 || !Args->ppPostComposition || !Args->ppPostComposition[0])
+        return STATUS_INVALID_PARAMETER;
+    const DXGK_MULTIPLANE_OVERLAY_PLANE_WITH_SOURCE2 *Plane = Args->ppPlanes[0];
+    HOST_CHECK(!Plane->VidPnSourceId && !Plane->LayerIndex);
+    HOST_CHECK(!Args->ppPostComposition[0]->VidPnSourceId);
+    Mapping = Args->ppPostComposition[0]->PostComposition;
+    HOST_CHECK(!Mapping.Flags.Value && Mapping.Rotation == D3DDDI_ROTATION_IDENTITY);
+    HOST_CHECK(RtlEqualMemory(&Full, &Mapping.SrcRect, sizeof(Full)));
+    HOST_CHECK(RtlEqualMemory(&Full, &Mapping.DstRect, sizeof(Full)));
+    Checked = Plane->PlaneAttributes;
+    HOST_CHECK(Checked.ColorSpaceType == D3DDDI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    HOST_CHECK(!Checked.Flags.Value && !Checked.Blend.AlphaBlend && !Checked.SDRWhiteLevel);
+    HOST_CHECK(Checked.Rotation == D3DDDI_ROTATION_IDENTITY);
+    HOST_CHECK(RtlEqualMemory(&Full, &Checked.SrcRect, sizeof(Full)));
+    HOST_CHECK(RtlEqualMemory(&Full, &Checked.DstRect, sizeof(Full)));
+    HOST_CHECK(RtlEqualMemory(&Full, &Checked.ClipRect, sizeof(Full)));
+    CheckedAllocation = Plane->hAllocation;
+    HOST_CHECK(CheckedAllocation == (HANDLE)(ULONG_PTR)Expected);
+    ++Checks3;
+    RunHook(&AtCheck);
+    Args->Supported = Supported3;
+    return CheckStatus;
+}
+
+static NTSTATUS APIENTRY
+SetPlane(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 Args)
+{
+    HOST_CHECK(TransactionHeld && Args->VidPnSourceId == 0 && Args->PlaneCount == 1);
+    if (Args->PlaneCount != 1 || !Args->ppPlanes || !Args->ppPlanes[0]) return STATUS_INVALID_PARAMETER;
+    const DXGK_MULTIPLANE_OVERLAY_PLANE3 *Plane = Args->ppPlanes[0];
+    HOST_CHECK(!Plane->LayerIndex && Plane->InputFlags.Enabled && Plane->InputFlags.FlipOnNextVSync);
+    if (Plane->ContextCount != 1 || !Plane->ppContextData || !Plane->ppContextData[0]) return STATUS_INVALID_PARAMETER;
+    HOST_CHECK(Plane->ppContextData[0]->SegmentAddress.QuadPart == Expected);
+    if (Expected != NEW_BUFFER)
+    {
+        HOST_CHECK(CheckedAllocation && CheckedAllocation == Plane->ppContextData[0]->hAllocation);
+        HOST_CHECK(RtlEqualMemory(&Checked, &Plane->PlaneAttributes, sizeof(Checked)));
+        HOST_CHECK(Args->pPostComposition && RtlEqualMemory(&Mapping, Args->pPostComposition, sizeof(Mapping)));
+        CheckedAllocation = NULL;
+        if (DisableDuringSet)
+            InterlockedOr(&Adapter.MpoDisabledSources, 1);
+    }
+    ++Addresses;
+    ++Sets3;
+    return STATUS_SUCCESS;
+}
+
+static VOID PrepareGrant(VOID)
+{
+    RtlZeroMemory(&App, sizeof(App));
+    RtlZeroMemory(&Request, sizeof(Request));
+    RtlZeroMemory(Releases, sizeof(Releases));
     Start("nominated shared primary");
     Commit(8, 4);
     Device.Handle = 5;
@@ -645,6 +709,7 @@ static VOID GrantTest(VOID)
     Request.Wake = (ULONG_PTR)&Wake;
     Request.Update = 1;
     Request.Frame.Set.Device = App.Handle;
+    Request.Frame.Set.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
     Request.Frame.Interval = 1;
     Request.Frame.Set.Count = 3;
     Request.Frame.Set.Allocations[0] = 9;
@@ -655,6 +720,137 @@ static VOID GrantTest(VOID)
     Request.Frame.Set.Shares[2] = 53;
     HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
     FlipIs(TRUE);
+}
+
+static VOID ExpectNoGrant(VOID)
+{
+    NTSTATUS Status = Control(RXGK_FLIP_GRANT);
+    HOST_CHECK(Status == STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    if (NT_SUCCESS(Status))
+    {
+        Withdraw();
+        FlipIs(TRUE);
+        ++Request.Revision;
+    }
+}
+
+static VOID TestPlanes(VOID)
+{
+    const ULONG Formats[] = {DWM_DX_FORMAT_R8G8B8A8_UNORM, DWM_DX_FORMAT_R10G10B10A2_UNORM};
+    LONG Latches = 0;
+
+    PrepareGrant();
+    Request.Frame.Set.Format = Formats[0];
+    ExpectNoGrant();
+    Adapter.SupportMultiPlaneOverlay = TRUE;
+    Adapter.MaxOverlayPlanes = 3;
+    ExpectNoGrant();
+    Miniport.InitData.s.DxgkDdiCheckMultiPlaneOverlaySupport3 = CheckPlane;
+    ExpectNoGrant();
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = SetPlane;
+    Adapter.MaxOverlayPlanes = 0;
+    ExpectNoGrant();
+    Adapter.MaxOverlayPlanes = 3;
+    InterlockedOr(&Adapter.MpoDisabledSources, 1);
+    ExpectNoGrant();
+    FlipIs(TRUE);
+    Request.Frame.Set.Format = DWM_DX_FORMAT_R16G16B16A16_FLOAT;
+    ExpectNoGrant();
+    for (ULONG i = 0; i < RTL_NUMBER_OF(Formats); ++i)
+    {
+        ULONG Before = Checks3, Calls = Sets3;
+        Request.Frame.Set.Format = Formats[i];
+        HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+        Request.Frame.Set.Format = Formats[!i];
+        ++Request.Update;
+        HOST_CHECK(!Admit());
+        Request.Frame.Set.Format = Formats[i];
+        Request.Frame.Slot = 0;
+        Supported3 = TRUE;
+        QueueApplication();
+        ExpectApplication(TRUE);
+        ++Latches;
+        HOST_CHECK(Checks3 == Before + 1 && Sets3 == Calls + 1);
+        HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == Primaries[0]);
+        Request.Frame.Slot = 1;
+        Supported3 = FALSE;
+        QueueApplication();
+        ExpectApplication(FALSE);
+        HOST_CHECK(Checks3 == Before + 2 && Sets3 == Calls + 1);
+        HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == Primaries[0]);
+        HOST_CHECK(!KeReadStateEvent(&Released) && KeReadStateEvent(&Alternate));
+        HOST_CHECK(App.PresentStatsCount[0] == Latches && !Queue(0)->MmioPendingAllocation);
+        Withdraw();
+        FlipIs(TRUE);
+        HOST_CHECK(KeReadStateEvent(&Released) && Sets3 == Calls + 2);
+        ++Request.Revision;
+    }
+    enum { Revoke, Refuse, DisabledSource, NoMemory, PartialFrame, FailureCount };
+    for (ULONG Failure = 0; Failure < FailureCount; ++Failure)
+    {
+        ULONG Before = Checks3;
+        HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+        QueueApplication();
+        Supported3 = TRUE;
+        if (Failure == Revoke) AtCheck = Withdraw;
+        if (Failure == Refuse) CheckStatus = STATUS_NOT_SUPPORTED;
+        if (Failure == DisabledSource) InterlockedOr(&Adapter.MpoDisabledSources, 1);
+        if (Failure == NoMemory) HostPoolFailAfter = 0;
+        if (Failure == PartialFrame) --Entry.SrcRect.right;
+        ExpectApplication(FALSE);
+        HOST_CHECK(HostPoolFailAfter == -1);
+        HostPoolFailAfter = -1;
+        HOST_CHECK(Checks3 == Before + (Failure == Revoke || Failure == Refuse));
+        HOST_CHECK(App.PresentStatsCount[0] == Latches && Pins == 1);
+        HOST_CHECK(NT_SUCCESS(Control(RXGK_FLIP_CHECK)) == (Failure != Revoke && Failure != DisabledSource));
+        if (Failure != Revoke || AtCheck) Withdraw();
+        AtCheck = NULL;
+        CheckStatus = STATUS_SUCCESS;
+        FlipIs(TRUE);
+        ++Request.Revision;
+    }
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    DisableDuringSet = TRUE;
+    QueueApplication();
+    ExpectApplication(TRUE);
+    DisableDuringSet = FALSE;
+    LONG Disabled = InterlockedCompareExchange(&Adapter.MpoDisabledSources, 0, 0);
+    HOST_CHECK(Disabled == 1);
+    HOST_CHECK(Control(RXGK_FLIP_CHECK) == STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ++Request.Update;
+    Request.Frame.Slot = 0;
+    HOST_CHECK(!Admit());
+    Withdraw();
+    FlipIs(TRUE);
+    Disabled = InterlockedCompareExchange(&Adapter.MpoDisabledSources, 0, 0);
+    HOST_CHECK(!Disabled);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    Commit(6, 4);
+    ExpectApplication(FALSE);
+    Commit(8, 4);
+    Adapter.SupportMultiPlaneOverlay = FALSE;
+    Adapter.MaxOverlayPlanes = 0;
+    Miniport.InitData.s.DxgkDdiCheckMultiPlaneOverlaySupport3 = NULL;
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = NULL;
+    FlipIs(TRUE);
+    HOST_CHECK(App.PresentStatsCount[0] == Latches + 1);
+    HOST_CHECK(Releases[0] == 3 && Releases[1] == 3 + FailureCount && !Releases[2]);
+    DxgkPresentBeginReset(&Adapter);
+    DxgkPresentRetireScanout(&Adapter);
+    Finish(FALSE);
+    HOST_CHECK(!HostObjectReferences);
+}
+
+static VOID GrantTest(VOID)
+{
+    BOOLEAN Program;
+    NTSTATUS Status;
+    DXGKRNL_PRESENT_ENTRY Older;
+    DXGKP_SOURCE_OWNER_ADAPTER_STATE Exclusive = {0};
+
+    PrepareGrant();
     Miniport.IsBasicRenderAdapter = TRUE;
     HOST_CHECK(!NT_SUCCESS(Control(RXGK_FLIP_GRANT)));
     Miniport.IsBasicRenderAdapter = FALSE;
@@ -833,6 +1029,7 @@ int main(void)
     ULONG i;
 
     GrantTest();
+    TestPlanes();
     Start("a flip in the mode of the claim");
     Commit(8, 4);
     Claim(8, 4);

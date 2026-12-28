@@ -23,6 +23,7 @@ static UINT Checks, Failures;
 #define CHECK(Test) do { ++Checks; if (!(Test)) { ++Failures; printf("FAIL %d: %s\n", __LINE__, #Test); } } while (0)
 
 static DXGI_SWAP_CHAIN_DESC1 Chain;
+static D3DKMT_CURRENTDISPLAYMODE Current;
 
 enum RESPONSE { Accept, Refuse, NotPrimary, FailBoth };
 
@@ -50,7 +51,12 @@ static void TestDriver(BOOL Twelve, enum RESPONSE Reply)
             DXGI_DDI_PRIMARY_DESC Mode = {0};
             D3D11DDIARG_CREATERESOURCE Args = {0};
             Args.BindFlags = D3D10_DDI_BIND_RENDER_TARGET;
-            Mode.Flags = DXGI_DDI_PRIMARY_OPTIONAL;
+            Args.Format = Chain.Format;
+            if (Display)
+            {
+                CHECK(NativeOptionalPrimary(&Mode, &Current.DisplayMode, Chain.Format));
+                CHECK(Mode.ModeDesc.Format == Args.Format);
+            }
             CHECK(NativePresentBindings(&Args, TRUE, Display ? &Mode : NULL, TRUE));
             CHECK(Args.BindFlags & D3D10_DDI_BIND_RENDER_TARGET);
             CHECK(Args.BindFlags & D3D10_DDI_BIND_PRESENT);
@@ -82,17 +88,17 @@ static void TestMode(void)
     Mode.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     Mode.DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
     Mode.Format = D3DDDIFMT_X8R8G8B8;
-    CHECK(NativeOptionalPrimary(&Primary, &Mode));
+    CHECK(NativeOptionalPrimary(&Primary, &Mode, DXGI_FORMAT_B8G8R8A8_UNORM));
     CHECK(Primary.Flags == DXGI_DDI_PRIMARY_OPTIONAL && !Primary.DriverFlags && !Primary.VidPnSourceId);
     CHECK(Primary.ModeDesc.Width == 2560 && Primary.ModeDesc.Height == 1440);
     CHECK(Primary.ModeDesc.RefreshRate.Numerator == 60000 && Primary.ModeDesc.RefreshRate.Denominator == 1001);
     CHECK(Primary.ModeDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM);
     CHECK(Primary.ModeDesc.Rotation == DXGI_DDI_MODE_ROTATION_IDENTITY);
     Mode.DisplayOrientation = D3DDDI_ROTATION_90;
-    CHECK(!NativeOptionalPrimary(&Primary, &Mode));
+    CHECK(!NativeOptionalPrimary(&Primary, &Mode, DXGI_FORMAT_B8G8R8A8_UNORM));
     Mode.DisplayOrientation = D3DDDI_ROTATION_IDENTITY;
     Mode.Format = D3DDDIFMT_UNKNOWN;
-    CHECK(!NativeOptionalPrimary(&Primary, &Mode));
+    CHECK(!NativeOptionalPrimary(&Primary, &Mode, DXGI_FORMAT_B8G8R8A8_UNORM));
     CHECK(!NativeCanScanOut(&Primary, 0, 1));
     CHECK(!NativeCanScanOut(&Primary, 1, 0));
     CHECK(NativeCanScanOut(&Primary, 1, 2));
@@ -158,8 +164,8 @@ static void TestAllocations(void)
 static RECT Bounds = {0, 0, 1920, 1080};
 static RECT Client, Frame;
 static D3DKMT_ADAPTERTYPE Type;
-static D3DKMT_CURRENTDISPLAYMODE Current;
 static UINT Source, Opens, Closes, RejectQuery;
+static BOOL Mpo;
 static LONG Style, Extended;
 static LUID Adapter = {4, 2};
 
@@ -223,6 +229,11 @@ NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *Query)
         CHECK(Query->PrivateDriverDataSize == sizeof(Type));
         *(D3DKMT_ADAPTERTYPE *)Query->pPrivateDriverData = Type;
     }
+    else if (Query->Type == KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT)
+    {
+        CHECK(Query->PrivateDriverDataSize == sizeof(D3DKMT_MULTIPLANEOVERLAY_SUPPORT));
+        ((D3DKMT_MULTIPLANEOVERLAY_SUPPORT *)Query->pPrivateDriverData)->Supported = Mpo;
+    }
     else
     {
         CHECK(Query->Type == KMTQAITYPE_CURRENTDISPLAYMODE && Query->PrivateDriverDataSize == sizeof(Current));
@@ -253,7 +264,9 @@ static void TestOutput(void)
     Mode->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     Mode->RefreshRate.Numerator = 60;
     Mode->RefreshRate.Denominator = 1;
-    Mode->Format = Chain.Format == DXGI_FORMAT_B8G8R8A8_UNORM ? D3DDDIFMT_X8R8G8B8 : D3DDDIFMT_A8B8G8R8;
+    Mpo = FALSE;
+    Mode->Format = Chain.Format == DXGI_FORMAT_B8G8R8A8_UNORM ? D3DDDIFMT_X8R8G8B8 :
+                   Chain.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? D3DDDIFMT_A8B8G8R8 : D3DDDIFMT_A2B10G10R10;
     Output(TRUE);
     ++Frame.left;
     Output(FALSE);
@@ -312,6 +325,19 @@ static void TestOutput(void)
     Mode->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     Mode->Format = Chain.Format == DXGI_FORMAT_B8G8R8A8_UNORM ? D3DDDIFMT_X8B8G8R8 : D3DDDIFMT_X8R8G8B8;
     Output(FALSE);
+    Mpo = TRUE;
+    RejectQuery = KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT;
+    Output(FALSE);
+    RejectQuery = 0;
+    Output(TRUE);
+    DXGI_DDI_PRIMARY_DESC Primary = {0};
+    CHECK(NativeOptionalPrimary(&Primary, Mode, Chain.Format));
+    CHECK(Primary.ModeDesc.Format == Chain.Format);
+    CHECK(Primary.ModeDesc.Width == Chain.Width && Primary.ModeDesc.Height == Chain.Height);
+    CHECK(!NativeOptionalPrimary(&Primary, Mode, DXGI_FORMAT_R16G16B16A16_FLOAT));
+    Mode->Format = D3DDDIFMT_UNKNOWN;
+    Output(FALSE);
+    Mode->Format = D3DDDIFMT_X8R8G8B8;
     Chain.Flags = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE;
     CHECK(!NativeFlipCandidate(&Chain));
     Chain.Flags = DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED;
@@ -419,14 +445,19 @@ int main(void)
     Chain.SampleDesc.Count = 1;
     Chain.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     Chain.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    for (UINT Twelve = 0; Twelve <= 1; ++Twelve)
+    const DXGI_FORMAT Formats[] = {DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM};
+    for (UINT i = 0; i < ARRAYSIZE(Formats); ++i)
     {
+        Chain.Format = Formats[i];
+        CHECK(NativeFlipCandidate(&Chain));
         TestOutput();
-        TestRetrySet(Twelve);
-        for (int Reply = Accept; Reply <= FailBoth; ++Reply)
-            TestDriver(Twelve, Reply);
+        for (UINT Twelve = 0; Twelve <= 1; ++Twelve)
+        {
+            TestRetrySet(Twelve);
+            for (int Reply = Accept; Reply <= FailBoth; ++Reply)
+                TestDriver(Twelve, Reply);
+        }
         Chain.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        Chain.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     }
     CHECK(!Native12PrimaryAllocation(2, TRUE, 0));
     CHECK(!Native12PrimaryAllocation(1, TRUE, 1));

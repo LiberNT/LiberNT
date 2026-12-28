@@ -8,39 +8,77 @@
 #pragma once
 #include <libernt/dwmflip.h>
 
-static void
-DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, BOOL Pointer)
+static const char *
+DwmFlipRefusal(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Top, BOOL Pointer, BOOL DCompBusy)
 {
     const ULONG Required = DWM_WINDOW_ACTIVE | DWM_WINDOW_DX_RETAINED;
     const ULONG Excluded = DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED | DWM_WINDOW_DX_UNSCALED |
                            DWM_WINDOW_DX_PREMULTIPLIED_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA |
                            DWM_WINDOW_FRAME_ALPHA | DWM_LWA_COLORKEY | DWM_WINDOW_NC_SHADOW;
-    DWM_DX_SURFACE_EXCHANGE Request = {0};
-    const DWM_WIN *Top;
     ULONG Width = Frame->ScreenW, Height = Frame->ScreenH;
 
-    if (!Frame->Count || Frame->Displays != 1 || Pointer || Frame->ScreenReadRequest ||
-        Frame->ChromeRequest || Frame->ClosedCount || Frame->DCompPending)
-        return;
+    if (Frame->Displays != 1) return "multiple displays";
+    if (Pointer) return "composed pointer";
+    if (Frame->ScreenReadRequest) return "capture";
+    if (DCompBusy || Frame->ChromeRequest || Frame->ClosedCount || Frame->DCompPending) return "desktop changes";
+    if (!Top->DxGlobalShare || !Top->WindowHandle) return "missing shared frame";
+    if ((Top->LayerFlags & Required) != Required) return "inactive or not retained";
+    if ((Top->LayerFlags & Excluded) || Top->Alpha != 255) return "layer flags or opacity";
+    if (Top->BlurFlags || Top->BackdropType || Top->ContentBackdrop || Top->CornerRadius ||
+        Top->DCompTargetFlags || Top->AnimFlags) return "window effects";
+    /* TODO: Keep FP16 and HDR composed until scanout matches DWM's colour processing. */
+    if (Top->DxColorSpace) return "colour space";
+    if (Top->DxFormat != DWM_DX_FORMAT_B8G8R8A8_UNORM && Top->DxFormat != DWM_DX_FORMAT_R8G8B8A8_UNORM &&
+        Top->DxFormat != DWM_DX_FORMAT_R10G10B10A2_UNORM) return "format";
+    if (Top->DxRotation > DWM_DX_ROTATION_IDENTITY) return "rotation";
+    if (Top->x || Top->y || Top->cx != (LONG)Width || Top->cy != (LONG)Height) return "window bounds";
+    if (Top->ClientX || Top->ClientY || Top->DxClientX || Top->DxClientY ||
+        Top->ClientWidth != (LONG)Width || Top->ClientHeight != (LONG)Height) return "client bounds";
+    if (Top->DxWidth != Width || Top->DxHeight != Height || Top->DxDrawWidth != Width || Top->DxDrawHeight != Height)
+        return "buffer size";
+    if (Top->DxSourceX || Top->DxSourceY || Top->DxSourceWidth != Width || Top->DxSourceHeight != Height)
+        return "source region";
+    return NULL;
+}
 
+static void
+DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, BOOL Pointer, BOOL DCompBusy)
+{
+    static const char *Last;
+    static ULONGLONG Window;
+    static ULONG Lines;
+    DWM_DX_SURFACE_EXCHANGE Request = {0};
+    const DWM_WIN *Top;
+    const char *Reason;
+
+    if (!Frame->Count) return;
     Top = &Windows[Frame->Count - 1];
-    if (!Top->DxUpdateId || !Top->DxGlobalShare || !Top->WindowHandle ||
-        (Top->LayerFlags & (Required | Excluded)) != Required || Top->Alpha != 255 ||
-        Top->BlurFlags || Top->BackdropType || Top->ContentBackdrop || Top->CornerRadius ||
-        Top->DCompTargetFlags || Top->AnimFlags || Top->DxColorSpace || Top->DxRotation > DWM_DX_ROTATION_IDENTITY ||
-        (Top->DxFormat != DWM_DX_FORMAT_B8G8R8A8_UNORM && Top->DxFormat != DWM_DX_FORMAT_R8G8B8A8_UNORM) ||
-        Top->x || Top->y || Top->ClientX || Top->ClientY || Top->DxClientX || Top->DxClientY ||
-        Top->cx != (LONG)Width || Top->cy != (LONG)Height ||
-        Top->ClientWidth != (LONG)Width || Top->ClientHeight != (LONG)Height ||
-        Top->DxWidth != Width || Top->DxHeight != Height || Top->DxDrawWidth != Width || Top->DxDrawHeight != Height ||
-        Top->DxSourceX || Top->DxSourceY || Top->DxSourceWidth != Width || Top->DxSourceHeight != Height)
-        return;
-
-    Request.StructSize = sizeof(Request);
-    Request.Action = DWM_DX_SURFACE_NOMINATE;
-    Request.Window = Top->WindowHandle;
-    Request.SurfaceId = Top->SurfaceId;
-    Request.Generation = Top->DxGeneration;
-    Request.UpdateId = Top->DxUpdateId;
-    (void)NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_DXSURFACE);
+    if (!Top->DxUpdateId) return;
+    Reason = DwmFlipRefusal(Frame, Top, Pointer, DCompBusy);
+    if (!Reason)
+    {
+        Request.StructSize = sizeof(Request);
+        Request.Action = DWM_DX_SURFACE_NOMINATE;
+        Request.Window = Top->WindowHandle;
+        Request.SurfaceId = Top->SurfaceId;
+        Request.Generation = Top->DxGeneration;
+        Request.UpdateId = Top->DxUpdateId;
+        if ((LONG)NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_DXSURFACE) != STATUS_SUCCESS)
+            Reason = "USER rejected frame";
+    }
+    if (Window != Top->WindowHandle)
+    {
+        Window = Top->WindowHandle;
+        Lines = 0;
+        Last = NULL;
+    }
+    if (Reason && Reason != Last && Lines < 16)
+    {
+        ++Lines;
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL,
+                   "DWM: flip nomination refused (%s) format=%lu colour=%lu size=%lux%lu window=(%ld,%ld,%ld,%ld)\n",
+                   Reason, Top->DxFormat, Top->DxColorSpace, Top->DxWidth, Top->DxHeight,
+                   Top->x, Top->y, Top->x + Top->cx, Top->y + Top->cy);
+    }
+    Last = Reason;
 }

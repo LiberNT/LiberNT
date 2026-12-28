@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <d3d11.h>
-#include <dxgi1_3.h>
+#include <dxgi1_4.h>
 #include <dwmapi.h>
 #include <libernt/dwmflip.h>
 
@@ -403,6 +403,8 @@ START_TEST(independent_flip)
     Desc.BufferDesc.Width = Width;
     Desc.BufferDesc.Height = Height;
     Desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (RequireLatch && winetest_get_mainargs(&Args) > 3)
+        Desc.BufferDesc.Format = !strcmp(Args[3], "rgba") ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
     Desc.SampleDesc.Count = 1;
     Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     Desc.BufferCount = 3;
@@ -429,7 +431,29 @@ START_TEST(independent_flip)
             ok_hr(ID3D11Device_CreateRenderTargetView(Device, (ID3D11Resource *)Buffer, NULL, &View), S_OK);
             ID3D11Texture2D_Release(Buffer);
         }
-        if (View && Promote("initial", TRUE))
+        if (View && Desc.BufferDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
+        {
+            Promote("plane zero", TRUE);
+            CheckPixel("retained SDR", Latest);
+            ok_hr(DwmFlush(), S_OK);
+            if (Desc.BufferDesc.Format == DXGI_FORMAT_R10G10B10A2_UNORM)
+            {
+                IDXGISwapChain3 *Chain3 = NULL;
+                ok_hr(IDXGISwapChain_QueryInterface(Chain, &IID_IDXGISwapChain3, (void **)&Chain3), S_OK);
+                if (Chain3)
+                {
+                    ok_hr(IDXGISwapChain3_SetColorSpace1(Chain3, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020), S_OK);
+                    DWM_FLIP_STATS Prior = Observe();
+                    Draw(0);
+                    ok_hr(DwmFlush(), S_OK);
+                    DWM_FLIP_STATS After = Observe();
+                    ok(!After.Scanout && After.Latches == Prior.Latches && After.Presented > Prior.Presented,
+                       "HDR frame was not composed\n");
+                    IDXGISwapChain3_Release(Chain3);
+                }
+            }
+        }
+        else if (View && Promote("initial", TRUE))
         {
             if (Child) ExitProcess(winetest_get_failures() != 0);
             Replacement();

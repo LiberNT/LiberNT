@@ -8,10 +8,10 @@
 #pragma once
 #include "../dxgi/flip_display.h"
 
-static inline BOOL NativeOptionalPrimary(DXGI_DDI_PRIMARY_DESC *Primary, const D3DKMT_DISPLAYMODE *Mode)
+static inline BOOL NativeOptionalPrimary(DXGI_DDI_PRIMARY_DESC *Primary, const D3DKMT_DISPLAYMODE *Mode, DXGI_FORMAT Format)
 {
-    Primary->ModeDesc.Format = NativeFlipFormat(Mode);
-    if (Primary->ModeDesc.Format == DXGI_FORMAT_UNKNOWN) return FALSE;
+    if (NativeFlipFormat(Mode) == DXGI_FORMAT_UNKNOWN || !NativeFlipPlaneFormat(Format)) return FALSE;
+    Primary->ModeDesc.Format = Format;
     Primary->Flags = DXGI_DDI_PRIMARY_OPTIONAL;
     Primary->ModeDesc.Width = Mode->Width;
     Primary->ModeDesc.Height = Mode->Height;

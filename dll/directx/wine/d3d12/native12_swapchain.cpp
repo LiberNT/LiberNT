@@ -1588,6 +1588,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     RetirePublication();
     ReleaseBuffers();
     set.Device = device->km_device;
+    set.Format = requested.Format;
     set.Count = display ? requested.BufferCount : 0;
     for (UINT i = 0; i < set.Count; ++i)
     {

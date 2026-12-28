@@ -17,6 +17,7 @@ typedef struct _RXGK_PRIMARY_SET
 {
     ULONG Device;
     ULONG Count;
+    ULONG Format;
     ULONG Allocations[16];
     ULONG Shares[16];
 } RXGK_PRIMARY_SET;

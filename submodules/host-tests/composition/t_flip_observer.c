@@ -67,8 +67,33 @@ ObserveCall(DWORD_PTR Param, DWORD Routine)
     return IntFlipNominate(&Nomination, Serial);
 }
 
+static ULONG Refusals, RefusedFormat, RefusedWidth, RefusedHeight;
+static RECT RefusedBounds;
+static PCSTR RefusedReason;
+
+static ULONG __cdecl
+ObserveLog(ULONG Component, ULONG Level, PCSTR Format, ...)
+{
+    va_list Args;
+    va_start(Args, Format);
+    RefusedReason = va_arg(Args, PCSTR);
+    RefusedFormat = va_arg(Args, ULONG);
+    (void)va_arg(Args, ULONG);
+    RefusedWidth = va_arg(Args, ULONG);
+    RefusedHeight = va_arg(Args, ULONG);
+    RefusedBounds.left = va_arg(Args, LONG);
+    RefusedBounds.top = va_arg(Args, LONG);
+    RefusedBounds.right = va_arg(Args, LONG);
+    RefusedBounds.bottom = va_arg(Args, LONG);
+    va_end(Args);
+    ++Refusals;
+    return 0;
+}
+
+#define DbgPrintEx ObserveLog
 #define NtUserCallOneParam ObserveCall
 #include "base/system/dwm/flipobserve.h"
+#undef DbgPrintEx
 
 static VOID
 Prepare(VOID)
@@ -119,7 +144,7 @@ TestInterleavings(VOID)
         ULONGLONG Grants = g_Flip.Stats.Grants;
         Prepare();
         IntFlipSnapshot(&Frame, ++Serial);
-        DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE);
+        DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE, FALSE);
         HOST_CHECK(g_Flip.Phase == FlipCandidate && !g_Flip.Stats.Window);
         HOST_CHECK(IntFlipNominate(&Nomination, Serial) == STATUS_INVALID_PARAMETER);
         switch (i)
@@ -161,7 +186,7 @@ TestRundown(VOID)
         Prepare();
         g_DwmFrameIssued = ++Serial;
         IntFlipSnapshot(&Frame, Serial);
-        DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE);
+        DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE, FALSE);
         HOST_CHECK(g_Flip.Phase == FlipCandidate);
         if (i != 1)
         {
@@ -195,7 +220,7 @@ TestDisplayChange(VOID)
     gbCompositionEnabled = TRUE;
     g_Redirects[0].Redirect.DxReadyEvent = g_DxPublications[0].ReadyEvent = &ReadyEvent;
     IntFlipSnapshot(&Frame, ++Serial);
-    DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE);
+    DwmObserveFlip(&Frame, g_DwmFrameWindows, FALSE, FALSE);
     IntFlipPresented(Serial);
     HOST_CHECK(g_Flip.Phase == FlipIndependent);
     IntCompositionOnDisplayChangeBegin();
@@ -215,18 +240,51 @@ int main(void)
     for (ULONG i = 0; i < ARRAYSIZE(Excluded); ++i)
     {
         Top->LayerFlags |= Excluded[i];
-        DwmObserveFlip(&Frame, Top, FALSE);
+        DwmObserveFlip(&Frame, Top, FALSE, FALSE);
         HOST_CHECK(!Requests);
         Top->LayerFlags &= ~Excluded[i];
     }
-    DwmObserveFlip(&Frame, Top, TRUE);
+    DwmObserveFlip(&Frame, Top, TRUE, FALSE);
     Frame.Count = 2;
-    DwmObserveFlip(&Frame, Top, FALSE);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
     Frame.Count = 1;
     --Top->DxSourceWidth;
-    DwmObserveFlip(&Frame, Top, FALSE);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
     ++Top->DxSourceWidth;
     HOST_CHECK(!Requests);
+    ULONG Before = Refusals;
+    DwmObserveFlip(&Frame, Top, FALSE, TRUE);
+    DwmObserveFlip(&Frame, Top, FALSE, TRUE);
+    HOST_CHECK(!Requests && Refusals == Before + 1);
+    Top->x = -2;
+    Top->y = 3;
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(RefusedReason && !strcmp(RefusedReason, "window bounds"));
+    HOST_CHECK(RefusedFormat == Top->DxFormat && RefusedWidth == 640 && RefusedHeight == 480);
+    HOST_CHECK(RefusedBounds.left == -2 && RefusedBounds.top == 3 && RefusedBounds.right == 638 && RefusedBounds.bottom == 483);
+    Top->x = Top->y = 0;
+    Before = Refusals;
+    Top->DxFormat = DWM_DX_FORMAT_R16G16B16A16_FLOAT;
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(!Requests && Refusals == Before + 1);
+    Top->DxFormat = DWM_DX_FORMAT_R10G10B10A2_UNORM;
+    Top->DxColorSpace = D3DDDI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(!Requests && Refusals == Before + 2);
+    Top->DxColorSpace = D3DDDI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    IntFlipSnapshot(&Frame, ++Serial);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(Requests == 1 && g_Flip.Nominated && Refusals == Before + 2);
+    Top->DxFormat = DWM_DX_FORMAT_R8G8B8A8_UNORM;
+    IntFlipSnapshot(&Frame, ++Serial);
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(Requests == 2 && g_Flip.Nominated && Refusals == Before + 2);
+    Top->DxColorSpace = D3DDDI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    DwmObserveFlip(&Frame, Top, FALSE, FALSE);
+    HOST_CHECK(Requests == 2 && Refusals == Before + 3);
+    Top->DxColorSpace = 0;
     TestInterleavings();
     Prepare();
     IntFlipSnapshot(&Frame, ++Serial);
@@ -237,7 +295,7 @@ int main(void)
     for (ULONG i = 0; i < 2; ++i)
     {
         IntFlipSnapshot(&Frame, ++Serial);
-        DwmObserveFlip(&Frame, Top, FALSE);
+        DwmObserveFlip(&Frame, Top, FALSE, FALSE);
         IntFlipPresented(Serial);
         HOST_CHECK(g_Flip.Phase == FlipIndependent && g_Flip.Stats.Window == 23);
         HOST_CHECK(g_Flip.Stats.Grants == 1 && g_Flip.Stats.Revocations == 0);
