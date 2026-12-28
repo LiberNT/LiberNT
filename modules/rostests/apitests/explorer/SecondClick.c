@@ -637,6 +637,93 @@ TestQuitNotSkipped(VOID)
     ok(Quit.Exit == QUIT_EXIT, "The quit request has exit code %Iu, not %u\n", Quit.Exit, QUIT_EXIT);
 }
 
+#define HELD_TRIGGER (WM_APP + 11)
+#define HELD_THREAD (WM_APP + 12)
+
+static BOOL HeldUp;
+
+static LRESULT CALLBACK
+HeldWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == HELD_TRIGGER)
+    {
+        HeldUp = SendButton(MOUSEEVENTF_LEFTUP);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* The button stays down while its menu closes: the messages queued after its press reach the normal loop, and the
+   release is taken out of the queue when it is read */
+static VOID
+TestHeldPressKeepsQueue(VOID)
+{
+    WNDCLASSW Class = { 0 };
+    UINT Keys = 0, Threads = 0;
+    BOOL Sent = FALSE, Released = FALSE;
+    HWND Window = NULL;
+    RECT Button;
+    MSG Msg;
+
+    if (GetSystemMetrics(SM_SWAPBUTTON))
+    {
+        skip("The buttons are swapped\n");
+        return;
+    }
+    HeldUp = FALSE;
+    Class.lpfnWndProc = HeldWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SecondClickHeld";
+    ok(RegisterClassW(&Class) != 0, "The window class was not registered: %lu\n", GetLastError());
+    Window = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 100, 100, 100, 40, NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "The window was not created: %lu\n", GetLastError());
+    if (Window && SetCursorPos(150, 120))
+    {
+        Sent = SendButton(MOUSEEVENTF_LEFTDOWN);
+        ok(Sent, "The press was not sent: %lu\n", GetLastError());
+        if (Sent && MsgWaitForMultipleObjects(0, NULL, FALSE, WAIT_LIMIT, QS_MOUSEBUTTON) == WAIT_OBJECT_0 &&
+            PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE))
+        {
+            SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
+            ok(PostThreadMessageW(GetCurrentThreadId(), HELD_THREAD, 0, 0), "The thread message was not posted: %lu\n",
+               GetLastError());
+            ok(PostMessageW(Window, WM_KEYDOWN, VK_F6, 0), "The key was not posted: %lu\n", GetLastError());
+            ok(PostMessageW(Window, HELD_TRIGGER, 0, 0), "The trigger was not posted: %lu\n", GetLastError());
+
+            LntSkipButtonPress(&Button);
+            ok(!PeekMessageW(&Msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_NOREMOVE), "The press is still queued\n");
+
+            while (!Released)
+            {
+                while (!Released && PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+                {
+                    if (Msg.message == HELD_THREAD && !Msg.hwnd)
+                        Threads++;
+                    else if (Msg.message == WM_KEYDOWN && Msg.wParam == VK_F6)
+                        Keys++;
+                    else if (Msg.message == WM_NULL && Msg.hwnd == Window)
+                    {
+                        Released = TRUE;
+                        continue;
+                    }
+                    DispatchMessageW(&Msg);
+                }
+                if (!Released && MsgWaitForMultipleObjects(0, NULL, FALSE, WAIT_LIMIT, QS_ALLINPUT) != WAIT_OBJECT_0)
+                    break;
+            }
+            ok(Threads == 1, "The thread message is seen %u times instead of 1\n", Threads);
+            ok(Keys == 1, "The key is seen %u times instead of 1\n", Keys);
+            ok(Released, "The release is not taken out of the queue\n");
+            ok(LntSkippedRelease()->Hook == NULL, "The hook is still waiting for the release\n");
+        }
+    }
+    if (Sent && !HeldUp)
+        SendButton(MOUSEEVENTF_LEFTUP);
+    if (Window)
+        DestroyWindow(Window);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 /* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
    release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
@@ -721,6 +808,7 @@ START_TEST(SecondClickQueue)
     }
     TwoThreadSkips();
     TestQuitNotSkipped();
+    TestHeldPressKeepsQueue();
     EmptyQueue();
     if (Menu)
         DestroyWindow(Menu);
