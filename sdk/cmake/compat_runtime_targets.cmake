@@ -18,6 +18,7 @@ set(COMPAT_RUNTIME_MODULES
     apphelp
     appxalluserstore
     appxdeploymentclient
+    appxsip
     atl
     atlthunk
     audioses
