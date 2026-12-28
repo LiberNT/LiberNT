@@ -1544,15 +1544,17 @@ class CSecondaryTrayWindow :
     {
         MONITORINFO mi = { sizeof(mi) };
         RECT rcWork = m_rcMonitor;
-
         RECT rcBand;
 
+        /* The display changed: its work area keeps the room, and the update that follows places the taskbar */
+        if (!GetMonitorInfoW(MonitorFromRect(&m_rcMonitor, MONITOR_DEFAULTTONULL), &mi) || !EqualRect(&mi.rcMonitor, &m_rcMonitor))
+            return;
         if (bReserve && !m_bAutoHide)
         {
             BandRect(&rcBand);
             SubtractRect(&rcWork, &m_rcMonitor, &rcBand);
         }
-        if (GetMonitorInfoW(MonitorFromRect(&m_rcMonitor, MONITOR_DEFAULTTONULL), &mi) && EqualRect(&mi.rcWork, &rcWork))
+        if (EqualRect(&mi.rcWork, &rcWork))
             return;
         SystemParametersInfoW(SPI_SETWORKAREA, 0, &rcWork, SPIF_SENDCHANGE);
     }

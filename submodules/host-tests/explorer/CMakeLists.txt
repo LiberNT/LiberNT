@@ -34,6 +34,11 @@ target_compile_definitions(windows_storage_association_progid PRIVATE __LIBERNT_
 target_include_directories(windows_storage_association_progid PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME windows_storage.association_progid COMMAND windows_storage_association_progid)
 
+host_c_test(NAME explorer.display_work_area SOURCE t_display_work_area.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
