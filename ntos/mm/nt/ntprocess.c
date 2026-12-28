@@ -121,12 +121,18 @@ MmGrowKernelStackEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG64 NewLimit = ((ULONG64)(ULONG_PTR)StackPointer - GrowSize) & ~((ULONG64)PAGE_SIZE - 1);
     NTSTATUS Status;
+    ULONG ReservePages;
+
+    ASSERT(Thread->StackBase != NULL);
+    ASSERT((ULONG_PTR)Thread->StackLimit <= (ULONG_PTR)Thread->StackBase);
 
     if (NewLimit >= (ULONG64)Thread->StackLimit)
         return STATUS_SUCCESS;
 
+    ReservePages = (ULONG)(((Thread->LargeStack || Thread->CalloutActive) ?
+                            MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     Status = MiGrowKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)Thread->StackBase,
-                               (ULONG)(MmLargeStackSize >> PAGE_SHIFT), NewLimit);
+                               ReservePages, NewLimit);
     if (NT_SUCCESS(Status))
         Thread->StackLimit = (ULONG_PTR)NewLimit;
 
