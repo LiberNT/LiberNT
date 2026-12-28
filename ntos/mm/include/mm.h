@@ -588,7 +588,6 @@ NTSTATUS MiFaultWithWriteAllowance(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64
 NTSTATUS MiTraceFault(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                       _In_ MI_FAULT_ACCESS Access, _In_ BOOLEAN UserMode,
                       _In_ BOOLEAN AllowExecutableWrite, _Out_opt_ PMI_FAULT_TRACE Trace);
-NTSTATUS MiPopulateContiguous(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG Pages);
 NTSTATUS MiFaultForCopy(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                         _In_ BOOLEAN UserMode, _In_ BOOLEAN WriteAccess,
                         _Out_opt_ PMI_FAULT_TRACE Trace);

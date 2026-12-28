@@ -632,6 +632,13 @@ MmUpdateProcessCounters(
 
 VOID
 NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
+
+VOID
+NTAPI
 MmSetProcessForegroundMemory(
     _In_ PEPROCESS Process,
     _In_ BOOLEAN Foreground);
@@ -831,12 +838,6 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
-
-NTSTATUS
-NTAPI
-MmPopulateContiguousUserPages(
-    _In_ PVOID Address,
-    _In_ ULONG Pages);
 
 /* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
 NTSTATUS

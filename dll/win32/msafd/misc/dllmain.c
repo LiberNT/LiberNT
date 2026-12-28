@@ -1669,8 +1669,7 @@ WSPSelect(IN int nfds,
             PollInfo->Handles[j].Handle = exceptfds->fd_array[i];
             if (Socket->SharedData->OobInline == 0)
                 PollInfo->Handles[j].Events |= AFD_EVENT_OOB_RECEIVE;
-            if (Socket->SharedData->NonBlocking != 0)
-                PollInfo->Handles[j].Events |= AFD_EVENT_CONNECT_FAIL;
+            PollInfo->Handles[j].Events |= AFD_EVENT_CONNECT_FAIL;
         }
     }
 
@@ -1777,9 +1776,12 @@ WSPSelect(IN int nfds,
                     TRACE("Event %x on handle %x\n",
                         Events,
                         Handle);
-                    Socket->SharedData->SocketLastError =
-                        TranslateNtStatusError(PollInfo->Handles[i].Status);
-                    if( exceptfds && Socket->SharedData->NonBlocking != 0 )
+                    if (Socket->SharedData->NonBlockingConnect)
+                    {
+                        Socket->SharedData->SocketLastError =
+                            TranslateNtStatusError(PollInfo->Handles[i].Status);
+                    }
+                    if( exceptfds )
                         FD_SET(Handle, exceptfds);
                     break;
             }
@@ -2556,8 +2558,8 @@ WSPConnect(SOCKET Handle,
         IOSB = &ConnectContext->IoStatusBlock;
 
         /* the driver forgets the last refusal with the new connect, SO_ERROR keeps it until that one has ended */
-        if (Socket->SharedData->State != SocketConnected && MsafdGetConnectResult(Socket, &ConnectError) &&
-            ConnectError != NO_ERROR)
+        if (Socket->SharedData->NonBlockingConnect && Socket->SharedData->State != SocketConnected &&
+            MsafdGetConnectResult(Socket, &ConnectError) && ConnectError != NO_ERROR)
         {
             EnterCriticalSection(&SocketListLock);
             if (Socket->SharedData->State != SocketConnected)
@@ -2566,6 +2568,7 @@ WSPConnect(SOCKET Handle,
         }
     }
 
+    Socket->SharedData->NonBlockingConnect = Socket->SharedData->NonBlocking;
     IOSB->Status = STATUS_PENDING;
     IOSB->Information = 0;
 
@@ -2782,6 +2785,7 @@ WSPConnectEx(
     IOSB->Status = STATUS_PENDING;
 
     /* Send IOCTL */
+    Socket->SharedData->NonBlockingConnect = FALSE;
     Status = NtDeviceIoControlFile((HANDLE)Handle,
                                    lpOverlapped->hEvent,
                                    NULL,
@@ -3771,7 +3775,7 @@ WSPGetSockOpt(IN SOCKET Handle,
                 case SO_ERROR:
                     SocketError = Socket->SharedData->SocketLastError;
                     /* the answer of the driver is not stored: a connect that starts or ends meanwhile would not replace it */
-                    if (Socket->SharedData->NonBlocking && Socket->SharedData->State != SocketConnected &&
+                    if (Socket->SharedData->NonBlockingConnect && Socket->SharedData->State != SocketConnected &&
                         MsafdGetConnectResult(Socket, &ConnectError))
                     {
                         SocketError = ConnectError;
