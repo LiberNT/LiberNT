@@ -60,7 +60,7 @@
 #include "kbd.h"
 
 #include "wine/test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* printf with temp buffer allocation */
 const char *wine_dbg_sprintf( const char *format, ... )
 {
@@ -1174,7 +1174,7 @@ static void test_SendInput_keyboard_messages( WORD vkey, WORD scan, WCHAR wch, W
         {0},
     };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct send_input_keyboard_test rshift_scan[] =
     {
         {.scan = 0x36, .flags = KEYEVENTF_SCANCODE, .expect_state = {[VK_SHIFT] = 0x80, [VK_RSHIFT] = 0x80},
@@ -1268,7 +1268,7 @@ static void test_SendInput_keyboard_messages( WORD vkey, WORD scan, WCHAR wch, W
 
     struct send_input_keyboard_test unicode_vkey[] =
     {
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
         {.scan = 0x3c0, .vkey = vkey, .flags = KEYEVENTF_UNICODE, .expect_state = { 0 /*[vkey] = 0x80*/},
 #else
         {.scan = 0x3c0, .vkey = vkey, .flags = KEYEVENTF_UNICODE, .expect_state = {/*[vkey] = 0x80*/},
@@ -1809,7 +1809,7 @@ static void test_GetMouseMovePointsEx( char **argv )
     SetCursorPos( 30, 30 );
     SetCursorPos( in.x, in.y );
     SetCursorPos( 150, 150 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         DWORD tick = GetTickCount();
         do Sleep( 3 ); while (GetTickCount() == tick);
@@ -2567,7 +2567,7 @@ static void test_GetRawInputBuffer(void)
     extra_info2 = GetMessageExtraInfo();
     ok( extra_info2 == extra_info1, "got %#llx, %#llx.\n", (unsigned long long)extra_info1, (unsigned long long)extra_info2 );
     GetCursorPos( &pt );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( t3 == t1, "got %lu, %lu.\n", t1, t3 );
 #else
     ok( t3 > t1, "got %lu, %lu.\n", t1, t3 );
@@ -2632,7 +2632,7 @@ static void test_GetRawInputBuffer(void)
     extra_info2 = GetMessageExtraInfo();
     GetCursorPos(&pt);
     ok( extra_info2 == extra_info1, "got %#llx, %#llx.\n", (unsigned long long)extra_info1, (unsigned long long)extra_info2 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( t3 == t1, "got %lu, %lu.\n", t1, t3 );
 #else
     ok( t3 > t1, "got %lu, %lu.\n", t1, t3 );
@@ -3315,14 +3315,14 @@ static const struct tounicode_tests
     { 0, shift, 'a', 1, {'A',0}},
     { 0, menu, 'a', 1, {'a',0}},
     { 0, shift|menu, 'a', 1, {'A',0}},
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
     { 0, shift|ctrl|menu, 'a', 0, {0}},
 #else
     { 0, shift|ctrl|menu, 'a', 0, {}},
 #endif
     { 0, ctrl, 'a', 1, {1, 0}},
     { 0, shift|ctrl, 'a', 1, {1, 0}},
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
     { VK_TAB, ctrl, 0, 0, {0}},
     { VK_TAB, shift|ctrl, 0, 0, {0}},
 #else
@@ -3330,7 +3330,7 @@ static const struct tounicode_tests
     { VK_TAB, shift|ctrl, 0, 0, {}},
 #endif
     { VK_RETURN, ctrl, 0, 1, {'\n', 0}},
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
     { VK_RETURN, shift|ctrl, 0, 0, {0}},
     { 0, ctrl, '4', 0, {0}},
     { 0, shift|ctrl, '4', 0, {0}},
@@ -3385,7 +3385,7 @@ static const struct tounicode_tests
     { 0, ctrl, ']', 1, {0x1d}},
     { 0, ctrl, '^', 1, {0x1e}},
     { 0, ctrl, '_', 1, {0x1f}},
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
     { 0, ctrl, '`', 0, {0}},
 #else
     { 0, ctrl, '`', 0, {}},
@@ -3667,7 +3667,7 @@ static void test_keyboard_layout_name(void)
 
         for (j = 0; layouts_preload[j]; ++j)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             swprintf( tmpklid, KL_NAMELENGTH, L"%08X", HandleToUlong(layouts_preload[j]) );
 #else
             swprintf( tmpklid, KL_NAMELENGTH, L"%08X", layouts_preload[j] );
@@ -4133,7 +4133,7 @@ static void test_SendInput_mouse_messages(void)
     };
     struct user_call button_up_hwnd_todo[] =
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         MS_HOOK(WM_LBUTTONUP, 50, 50, .broken = TRUE),
 #else
         MS_HOOK(WM_LBUTTONUP, 50, 50),
@@ -5928,7 +5928,7 @@ static void test_SetCursorPos(void)
     /* need to move by at least 3 pixels to update, but not consistent */
     mouse_event( MOUSEEVENTF_MOVE, -1, 0, 0, 0 );
     ok_ret( 1, GetCursorPos( &pos ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( abs( expect_pos.x - pos.x ) <= 2, "got pos %ld\n", pos.x );
     ok( abs( expect_pos.y - pos.y ) <= 2, "got pos %ld\n", pos.y );
 #else
@@ -5936,7 +5936,7 @@ static void test_SetCursorPos(void)
 #endif
     mouse_event( MOUSEEVENTF_MOVE, +1, 0, 0, 0 );
     ok_ret( 1, GetCursorPos( &pos ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( abs( expect_pos.x - pos.x ) <= 2, "got pos %ld\n", pos.x );
     ok( abs( expect_pos.y - pos.y ) <= 2, "got pos %ld\n", pos.y );
 #else
@@ -5947,7 +5947,7 @@ static void test_SetCursorPos(void)
     expect_pos.x -= 2;
     mouse_event( MOUSEEVENTF_MOVE, -4, 0, 0, 0 );
     ok_ret( 1, GetCursorPos( &pos ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     todo_wine ok( abs( expect_pos.x - pos.x ) <= 2, "got pos %ld\n", pos.x );
 #else
     todo_wine ok( abs( expect_pos.x - pos.x ) <= 1, "got pos %ld\n", pos.x );
@@ -5955,7 +5955,7 @@ static void test_SetCursorPos(void)
     expect_pos.x += 2;
     mouse_event( MOUSEEVENTF_MOVE, +4, 0, 0, 0 );
     ok_ret( 1, GetCursorPos( &pos ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( abs( expect_pos.x - pos.x ) <= 2, "got pos %ld\n", pos.x );
 #else
     ok( abs( expect_pos.x - pos.x ) <= 1, "got pos %ld\n", pos.x );
@@ -6275,7 +6275,7 @@ START_TEST(input)
     init_function_pointers();
     GetCursorPos( &pos );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() < _WIN32_WINNT_VISTA && !is_reactos()) {
         skip("The user32:input tests causes persistent input issues on WS03!\n");
         return;

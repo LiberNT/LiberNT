@@ -14,6 +14,10 @@ int main(void)
     CHECK(UDPChargeReceiveQueue(&first, 64, 48));
     CHECK(UDPChargeReceiveQueue(&first, 64, 17));
     CHECK(!UDPChargeReceiveQueue(&first, 64, 1));
+    CHECK(UDPChargeReceiveQueue(&second, 64, 64));
+    CHECK(!UDPChargeReceiveQueue(&second, 64, 1));
+    CHECK(first == 65 && second == 64);
+    second = 0;
     CHECK(UDPChargeReceiveQueue(&second, 64, 63));
     CHECK(UDPChargeReceiveQueue(&second, 64, 1));
     CHECK(!UDPChargeReceiveQueue(&second, 64, 1));
@@ -28,6 +32,6 @@ int main(void)
     first = UINT32_MAX - 1;
     CHECK(!UDPChargeReceiveQueue(&first, UINT32_MAX, 2));
     CHECK(UDPChargeReceiveQueue(&first, UINT32_MAX, 1));
-    CHECK(UDPReceiveCharge(0) == 1 && UDPReceiveCharge(5) == 5);
+    CHECK(UDPReceiveCharge(0) == 1 && UDPReceiveCharge(1) == 1 && UDPReceiveCharge(48) == 48);
     return 0;
 }

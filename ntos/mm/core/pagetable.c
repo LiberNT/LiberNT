@@ -39,7 +39,7 @@ MiPtWalk(
     for (Level = Arch->PagingLevels - 1; Level > (LONG)TargetLevel; Level--)
     {
         ULONG Index = MiPtIndex(Arch, VirtualAddress, Level);
-        PMI_PTE Slot = (PMI_PTE)MiArchMapFrame(Frame) + Index;
+        PMI_PTE Slot = MiPtSlot(Arch, MiArchMapFrame(Frame), (ULONG)Level, Index);
         MI_PTE Entry = MiArchPteRead(Slot);
 
         if (MiArchPteIsValid(Entry) && MiArchPteIsBlock(Entry, (ULONG)Level))
@@ -66,7 +66,7 @@ MiPtWalk(
             else
             {
                 MiPfnInitializePage(&System->Pfn, Table,
-                                    ((ULONG64)Frame << PAGE_SHIFT) + (ULONG64)Index * sizeof(MI_PTE),
+                                    ((ULONG64)Frame << PAGE_SHIFT) + MiPtSlotOffset(Arch, (ULONG)Level, Index),
                                     Frame, 0, MI_PFN_FLAG_PAGE_TABLE);
                 System->Pfn.Pfn[Table].PageTableOwner = Space;
 
@@ -96,7 +96,7 @@ MiPtWalk(
     if (TableFrame != NULL)
         *TableFrame = Frame;
 
-    return (PMI_PTE)MiArchMapFrame(Frame) + MiPtIndex(Arch, VirtualAddress, TargetLevel);
+    return MiPtSlot(Arch, MiArchMapFrame(Frame), TargetLevel, MiPtIndex(Arch, VirtualAddress, TargetLevel));
 }
 
 BOOLEAN
@@ -124,7 +124,7 @@ MiPtTranslateRoot(
 
         if (Table == NULL)
             return FALSE;
-        Slot = Table + MiPtIndex(Arch, VirtualAddress, Level);
+        Slot = MiPtSlot(Arch, Table, (ULONG)Level, MiPtIndex(Arch, VirtualAddress, Level));
         Entry = MiArchPteRead(Slot);
 
         if (!MiArchPteIsValid(Entry) || (Level == 0 && !MiArchPteIsLeafDescriptor(Entry)))
@@ -222,7 +222,7 @@ MiPtSplitBootBlock(PMI_ADDRESS_SPACE Space, ULONG64 VirtualAddress, PMI_PTE Alia
     MiArchUnmapFrame(Table);
     MiPfnInitializePage(&System->Pfn, Frame,
                         ((ULONG64)ParentFrame << PAGE_SHIFT) +
-                        MiPtIndex(Arch, VirtualAddress, 1) * sizeof(MI_PTE),
+                        MiPtSlotOffset(Arch, 1, MiPtIndex(Arch, VirtualAddress, 1)),
                         ParentFrame, 0, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
     System->Pfn.Pfn[Frame].PageTableOwner = Space;
     System->Pfn.Pfn[Frame].UsedEntries = (LONG)Pages;
@@ -268,16 +268,21 @@ MiPtVirtualAddressFromSlot(
 {
     const MI_ARCH_DESCRIPTOR *Arch = Space->System->Arch;
     PMI_PFN_DATABASE Db = &Space->System->Pfn;
+    ULONG64 RootBase = (ULONG64)Space->RootFrame << Arch->PageShift;
+    ULONG64 RootBytes = (ULONG64)MiPtRootFrames(Arch) << Arch->PageShift;
     ULONG64 Va = 0;
     ULONG Level;
 
     for (Level = 0; Level < Arch->PagingLevels; Level++)
     {
         ULONG64 Frame = SlotAddress >> Arch->PageShift;
+        BOOLEAN InRoot = SlotAddress - RootBase < RootBytes;
+        ULONG64 Offset = InRoot ? SlotAddress - RootBase : SlotAddress & (Arch->PageSize - 1);
 
-        Va |= ((SlotAddress & (Arch->PageSize - 1)) / Arch->PteBytes) << Arch->Level[Level].Shift;
+        MI_ASSERT(Offset % (Arch->PteBytes * Arch->Level[Level].SlotPtes) == 0);
+        Va |= (Offset / (Arch->PteBytes * Arch->Level[Level].SlotPtes)) << Arch->Level[Level].Shift;
 
-        if (Frame == Space->RootFrame)
+        if (InRoot)
         {
             if (Level != (ULONG)Arch->PagingLevels - 1)
                 return FALSE;
@@ -332,7 +337,9 @@ MiPtReleaseTable(
             if (Space->EmptyTable[i].Present && Space->EmptyTable[i].Frame == TableFrame)
                 Space->EmptyTable[i].Present = FALSE;
         }
-        ParentSlot = (PMI_PTE)((PUCHAR)MiArchMapFrame(Parent) + (Table->PteAddress & (PAGE_SIZE - 1)));
+        MI_ASSERT(Table->PteAddress - ((ULONG64)Parent << PAGE_SHIFT) <
+                  ((Parent == Space->RootFrame) ? (ULONG64)MiPtRootFrames(System->Arch) << PAGE_SHIFT : PAGE_SIZE));
+        ParentSlot = (PMI_PTE)((PUCHAR)MiArchMapFrame(Parent) + (Table->PteAddress - ((ULONG64)Parent << PAGE_SHIFT)));
         MiArchPteWrite(ParentSlot, 0);
         MI_ATOMIC_ADD64(&Space->PageTablePages, -1);
         MI_ATOMIC_ADD32(&System->Pfn.Pfn[Parent].UsedEntries, -1);
@@ -454,7 +461,7 @@ MiPtPruneEmpty(
 
     for (Level = Arch->PagingLevels - 1; Level >= 1; Level--)
     {
-        PMI_PTE Slot = (PMI_PTE)MiArchMapFrame(Frame) + MiPtIndex(Arch, VirtualAddress, Level);
+        PMI_PTE Slot = MiPtSlot(Arch, MiArchMapFrame(Frame), (ULONG)Level, MiPtIndex(Arch, VirtualAddress, Level));
         MI_PTE Pte = MiArchPteRead(Slot);
         ULONG Child;
 
@@ -645,7 +652,7 @@ MiPtCheckTable(
 
     for (Index = 0; Index < Entries; Index++)
     {
-        MI_PTE Entry = MiArchPteRead(&Table[Index]);
+        MI_PTE Entry = MiArchPteRead(MiPtSlot(Arch, Table, (ULONG)Level, Index));
 
         if (Entry == 0)
             continue;

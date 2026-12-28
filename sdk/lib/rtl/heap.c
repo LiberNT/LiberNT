@@ -1638,6 +1638,8 @@ RtlCreateHeap(ULONG Flags,
             /* Check if it's committed or not */
             if (MemoryInfo.State == MEM_COMMIT)
             {
+                PVOID UserMemoryBase = MemoryInfo.AllocationBase;
+
                 /* Zero it out because it's already committed */
                 RtlZeroMemory(CommittedAddress, PAGE_SIZE);
 
@@ -1654,8 +1656,16 @@ RtlCreateHeap(ULONG Flags,
                                               sizeof(MemoryInfo),
                                               NULL);
 
+                /*
+                 * Absorb the reserve tail only when it belongs to the
+                 * caller's own allocation.  Bytes right behind the
+                 * committed extent can be an unrelated reservation with
+                 * a different allocation base; committing into it as the
+                 * heap grows corrupts the neighbor's address space.
+                 */
                 if (NT_SUCCESS(Status) &&
-                    MemoryInfo.State == MEM_RESERVE)
+                    MemoryInfo.State == MEM_RESERVE &&
+                    MemoryInfo.AllocationBase == UserMemoryBase)
                 {
                     /* It is, so add it up to the reserve size */
                     TotalSize += MemoryInfo.RegionSize;

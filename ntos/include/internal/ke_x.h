@@ -6,6 +6,8 @@
  *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "smpcheck.h"
+
 #ifndef KI_ARCH_THREAD_HANDOFF_USES_RUNNING
 #define KI_ARCH_THREAD_HANDOFF_USES_RUNNING 0
 #endif
@@ -742,6 +744,7 @@ KiAcquirePrcbLock(
     _Inout_ PKPRCB Prcb)
 {
     KiAcquireFlagLock(&Prcb->PrcbLock);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockPrcb, FALSE));
 }
 
 FORCEINLINE
@@ -749,6 +752,7 @@ VOID
 KiReleasePrcbLock(
     _Inout_ PKPRCB Prcb)
 {
+    KI_SMP_CHECK(KiTrackRelease(KiLockPrcb));
     KiReleaseFlagLock(&Prcb->PrcbLock);
 }
 
@@ -758,6 +762,7 @@ KiAcquireThreadLock(
     _Inout_ PKTHREAD Thread)
 {
     KiAcquireFlagLock(&Thread->ThreadLock);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockThread, FALSE));
 }
 
 FORCEINLINE
@@ -765,6 +770,7 @@ VOID
 KiReleaseThreadLock(
     _Inout_ PKTHREAD Thread)
 {
+    KI_SMP_CHECK(KiTrackRelease(KiLockThread));
     KiReleaseFlagLock(&Thread->ThreadLock);
 }
 
@@ -812,6 +818,7 @@ KiAcquireTimerLock(IN ULONG Hand)
     LockQueue = KiPrcbTimerTableLockQueue(KeGetCurrentPrcb(), LockIndex);
 
     KeAcquireQueuedSpinLockAtDpcLevel(LockQueue);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockTimer, FALSE));
     return LockQueue;
 }
 
@@ -821,6 +828,7 @@ KiReleaseTimerLock(IN PKSPIN_LOCK_QUEUE LockQueue)
 {
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockTimer));
     KeReleaseQueuedSpinLockFromDpcLevel(LockQueue);
 }
 
@@ -831,6 +839,7 @@ KiAcquireApcLockRaiseToSynch(IN PKTHREAD Thread,
 {
 
     KeAcquireInStackQueuedSpinLockRaiseToSynch(&Thread->ApcQueueLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockApc, FALSE));
 }
 
 FORCEINLINE
@@ -841,6 +850,7 @@ KiAcquireApcLockAtSynchLevel(IN PKTHREAD Thread,
 
     ASSERT(KeGetCurrentIrql() >= SYNCH_LEVEL);
     KeAcquireInStackQueuedSpinLockAtDpcLevel(&Thread->ApcQueueLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockApc, FALSE));
 }
 
 FORCEINLINE
@@ -848,6 +858,7 @@ VOID
 KiReleaseApcLock(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockApc));
     KeReleaseInStackQueuedSpinLock(Handle);
 }
 
@@ -856,6 +867,7 @@ VOID
 KiReleaseApcLockFromSynchLevel(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockApc));
     KeReleaseInStackQueuedSpinLockFromDpcLevel(Handle);
 }
 
@@ -866,6 +878,7 @@ KiAcquireProcessLockRaiseToSynch(IN PKPROCESS Process,
 {
 
     KeAcquireInStackQueuedSpinLockRaiseToSynch(&Process->ProcessLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockProcess, FALSE));
 }
 
 FORCEINLINE
@@ -873,6 +886,7 @@ VOID
 KiReleaseProcessLock(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockProcess));
     KeReleaseInStackQueuedSpinLock(Handle);
 }
 
@@ -881,6 +895,7 @@ VOID
 KiReleaseProcessLockFromSynchLevel(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockProcess));
     KeReleaseInStackQueuedSpinLockFromDpcLevel(Handle);
 }
 
@@ -1611,8 +1626,33 @@ KiReadyQueueRemove(
     _Inout_ PKTHREAD Thread,
     _In_ KPRIORITY Priority)
 {
+    PKI_READY_MARKS Marks;
+    PKI_READY_PLACE Place;
+    ULONG Number;
+    BOOLEAN Found;
+
+    ASSERT(Prcb->PrcbLock != 0);
+    ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
+    ASSERT(Priority >= 0 && Priority <= HIGH_PRIORITY);
     ASSERT(Thread->WaitListEntry.Flink->Blink == &Thread->WaitListEntry);
     ASSERT(Thread->WaitListEntry.Blink->Flink == &Thread->WaitListEntry);
+
+    /* A balancing processor whose place is this entry goes on from the one before, or from the list head */
+    Marks = &KiReadyMarks[Prcb->Number];
+    for (Found = KiFindProcessorInSet(Marks->Placed, 0, &Number);
+         Found;
+         Found = KiFindProcessorInSet(Marks->Placed, Number + 1, &Number))
+    {
+        Place = &KiReadyMarks[Number].Place;
+        ASSERT(Place->Held && (Place->Source == Prcb->Number));
+        if (Place->Entry == &Thread->WaitListEntry)
+        {
+            ASSERT(Place->Priority == Priority);
+            Place->Entry = Thread->WaitListEntry.Blink;
+        }
+    }
+    if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
+        Marks->Chosen[Priority] = NULL;
 
     if (RemoveEntryList(&Thread->WaitListEntry))
         Prcb->ReadySummary &= ~PRIORITY_MASK(Priority);

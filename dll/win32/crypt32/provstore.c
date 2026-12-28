@@ -111,6 +111,10 @@ static context_t *ProvStore_enumCert(WINECRYPT_CERTSTORE *store, context_t *prev
     WINE_PROVIDERSTORE *ps = (WINE_PROVIDERSTORE*)store;
     cert_t *ret;
 
+#ifdef __LIBERNT__
+    if (!CRYPT_RegStartEnum(ps->provControl, ps->hStoreProv, prev))
+        return NULL;
+#endif
     ret = (cert_t*)ps->memStore->vtbl->certs.enumContext(ps->memStore, prev);
     if (!ret)
         return NULL;
@@ -178,6 +182,10 @@ static context_t *ProvStore_enumCRL(WINECRYPT_CERTSTORE *store, context_t *prev)
     WINE_PROVIDERSTORE *ps = (WINE_PROVIDERSTORE*)store;
     crl_t *ret;
 
+#ifdef __LIBERNT__
+    if (!CRYPT_RegStartEnum(ps->provControl, ps->hStoreProv, prev))
+        return NULL;
+#endif
     ret = (crl_t*)ps->memStore->vtbl->crls.enumContext(ps->memStore, prev);
     if (!ret)
         return NULL;
@@ -245,6 +253,10 @@ static context_t *ProvStore_enumCTL(WINECRYPT_CERTSTORE *store, context_t *prev)
     WINE_PROVIDERSTORE *ps = (WINE_PROVIDERSTORE*)store;
     ctl_t *ret;
 
+#ifdef __LIBERNT__
+    if (!CRYPT_RegStartEnum(ps->provControl, ps->hStoreProv, prev))
+        return NULL;
+#endif
     ret = (ctl_t*)ps->memStore->vtbl->ctls.enumContext(ps->memStore, prev);
     if (!ret)
         return NULL;

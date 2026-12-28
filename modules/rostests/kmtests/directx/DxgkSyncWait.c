@@ -17,6 +17,8 @@ typedef struct _DXGK_SYNC_WAIT_TEST_CONTEXT
     KIRQL CompletionIrql;
     NTSTATUS AdmissionStatus;
     KIRQL AdmissionIrql;
+    volatile LONG *CompletionSequenceCounter;
+    LONG CompletionOrder;
 } DXGK_SYNC_WAIT_TEST_CONTEXT, *PDXGK_SYNC_WAIT_TEST_CONTEXT;
 
 typedef struct _DXGK_SYNC_WAIT_DPC_CONTEXT
@@ -35,6 +37,8 @@ static VOID NTAPI DxgkSyncWaitTestComplete(_Inout_ PDXGK_SYNC_WAIT_CORE_REQUEST 
     TestContext->CompletionStatus = Status;
     TestContext->RequestCompletionStatus = Request->CompletionStatus;
     TestContext->CompletionIrql = KeGetCurrentIrql();
+    if (TestContext->CompletionSequenceCounter != NULL)
+        TestContext->CompletionOrder = InterlockedIncrement(TestContext->CompletionSequenceCounter);
     InterlockedIncrement(&TestContext->CompletionCount);
 }
 
@@ -262,6 +266,38 @@ static VOID DxgkSyncWaitTestAdmissionAndRewind(VOID)
     ok(PublishedValues[0] == 5 && PublishedValues[1] == 15, "AllowFenceRewind did not lower published pages\n");
 }
 
+static NTSTATUS NTAPI DxgkSyncWaitTestOtherProcessorPublishes(_In_opt_ PVOID Context)
+{
+    PDXGK_SYNC_WAIT_CORE_UPDATE Update = Context;
+
+    InterlockedExchange64(Update->FenceValue, (LONG64)Update->NewValue);
+    return STATUS_SUCCESS;
+}
+
+static VOID DxgkSyncWaitTestRetiredFenceRace(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    volatile LONG64 FenceValue = 10;
+    volatile UINT64 PublishedValue = 30;
+    ULONG Object = 7;
+    NTSTATUS Status;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+
+    /* Two processors read the same retired value; the second one finds it published. */
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 30);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, DxgkSyncWaitTestOtherProcessorPublishes, &Update);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 30), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 29), STATUS_SUCCESS);
+    ok(FenceValue == 30 && PublishedValue == 30, "the second publication changed the fence\n");
+
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 31), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(STATUS_DEVICE_REMOVED, &FenceValue, 30), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(STATUS_SUCCESS, &FenceValue, 31), STATUS_SUCCESS);
+}
+
 static VOID DxgkSyncWaitTestCancelAndShutdown(VOID)
 {
     DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
@@ -404,12 +440,344 @@ static VOID DxgkSyncWaitTestReevaluateOtherRegistry(VOID)
     ok_eq_long(Context.CompletionCount, 1);
 }
 
+static VOID
+DxgkSyncWaitTestPublishKeepsGpuProgress(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_REQUEST WaitRequest;
+    DXGK_SYNC_WAIT_CORE_REQUEST Wait64Request;
+    DXGK_SYNC_WAIT_CORE_TARGET WaitTarget;
+    DXGK_SYNC_WAIT_CORE_TARGET Wait64Target;
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    DXGK_SYNC_WAIT_TEST_CONTEXT WaitContext;
+    DXGK_SYNC_WAIT_TEST_CONTEXT Wait64Context;
+    volatile LONG64 FenceValue = 2;
+    volatile UINT64 PublishedValue = 2;
+    ULONG Object = 1;
+    NTSTATUS Status;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+    DxgkSyncWaitTestInitializeContext(&WaitContext);
+    DxgkSyncWaitTestInitializeTarget(&WaitTarget, &Object, &FenceValue, 10);
+    DxgkSyncWaitCoreInitializeRequest(&WaitRequest, &WaitTarget, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &WaitContext);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &WaitRequest);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(WaitContext.CompletionCount, 0);
+    ok_bool_false(DxgkSyncWaitCoreIsEmpty(&Registry), "waiter for 10 stayed parked");
+
+    /* GPU writes 10 directly to the monitored page before a stale retire publishes 5. */
+    PublishedValue = 10;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "publish below the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(WaitContext.CompletionCount, 1);
+    ok_eq_hex(WaitContext.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "stale retire reconciled FenceValue and woke waiter for 10");
+
+    /* Publishing a sample equal to what the page already holds still advances FenceValue. */
+    FenceValue = 5;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "publish at the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 11);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 11 && PublishedValue == 11, "publish above the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    /* Internal retirement below an already-higher cached value must still reconcile newer GPU page progress. */
+    FenceValue = 7;
+    PublishedValue = 10;
+    DxgkSyncWaitTestInitializeContext(&WaitContext);
+    DxgkSyncWaitTestInitializeTarget(&WaitTarget, &Object, &FenceValue, 10);
+    DxgkSyncWaitCoreInitializeRequest(&WaitRequest, &WaitTarget, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &WaitContext);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &WaitRequest);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(WaitContext.CompletionCount, 0);
+    ok_bool_false(DxgkSyncWaitCoreIsEmpty(&Registry), "waiter for 10 stayed parked when cached FenceValue is 7");
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "retire 5 with cached 7 and page 10 left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(WaitContext.CompletionCount, 1);
+    ok_eq_hex(WaitContext.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "stale retire below cached 7 reconciled page 10 and woke waiter");
+    if (WaitContext.CompletionCount == 0)
+        DxgkSyncWaitCoreCancelObject(&Registry, &Object, STATUS_CANCELLED);
+
+    /* Once cached progress matches the page at 10, retiring 5 offers no new progress and is refused. */
+    FenceValue = 10;
+    PublishedValue = 10;
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok(FenceValue == 10 && PublishedValue == 10, "refused stale retire mutated %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE Batch[2];
+        volatile LONG64 SecondFence = 20;
+        volatile UINT64 SecondPage = 20;
+        ULONG SecondObject = 2;
+
+        FenceValue = 7;
+        PublishedValue = 10;
+        DxgkSyncWaitTestInitializeUpdate(&Batch[0], &Object, &FenceValue, &PublishedValue, 5);
+        DxgkSyncWaitTestInitializeUpdate(&Batch[1], &SecondObject, &SecondFence, &SecondPage, 15);
+        Status = DxgkSyncWaitCorePublishBatch(&Registry, Batch, RTL_NUMBER_OF(Batch), FALSE, NULL, NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(FenceValue == 7 && PublishedValue == 10, "refused mixed batch mutated first fence %I64d/%I64u\n", FenceValue, PublishedValue);
+        ok(SecondFence == 20 && SecondPage == 20, "refused mixed batch mutated second fence %I64d/%I64u\n", SecondFence, SecondPage);
+    }
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE SameFenceBatch[2];
+        volatile LONG64 MonotonicFence = 4;
+        volatile UINT64 MonotonicPage = 4;
+
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[0], &Object, &MonotonicFence, &MonotonicPage, 10);
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[1], &Object, &MonotonicFence, &MonotonicPage, 5);
+        Status = DxgkSyncWaitCorePublishBatch(&Registry, SameFenceBatch, RTL_NUMBER_OF(SameFenceBatch), FALSE, NULL, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(MonotonicFence == 10 && MonotonicPage == 10,
+           "descending duplicate batch left %I64d/%I64u\n",
+           MonotonicFence,
+           MonotonicPage);
+    }
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE BoundedBatch[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile LONG64 BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile UINT64 BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BoundedObjects[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BatchIndex;
+
+        for (BatchIndex = 0; BatchIndex < RTL_NUMBER_OF(BoundedBatch); ++BatchIndex)
+        {
+            BoundedObjects[BatchIndex] = 100 + BatchIndex;
+            BoundedFences[BatchIndex] = 7;
+            BoundedPages[BatchIndex] = 10;
+            DxgkSyncWaitTestInitializeUpdate(&BoundedBatch[BatchIndex],
+                                             &BoundedObjects[BatchIndex],
+                                             &BoundedFences[BatchIndex],
+                                             &BoundedPages[BatchIndex],
+                                             5);
+        }
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(BoundedFences[0] == 7 && BoundedPages[0] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7 &&
+           BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 10,
+           "over-limit batch mutated fences\n");
+
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(BoundedFences[0] == 10 && BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7,
+           "max-batch publish left %I64d/%I64d/%I64d\n",
+           BoundedFences[0],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH]);
+    }
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 3);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, TRUE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 3 && PublishedValue == 3, "permitted rewind left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeContext(&Wait64Context);
+    DxgkSyncWaitTestInitializeTarget(&Wait64Target, &Object, &FenceValue, 0x0000000100000002ULL);
+    DxgkSyncWaitCoreInitializeRequest(&Wait64Request, &Wait64Target, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Wait64Context);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Wait64Request);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Wait64Context.CompletionCount, 0);
+
+    PublishedValue = 0x0000000100000002ULL;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x00000000FFFFFFFFULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x0000000100000002ULL && PublishedValue == 0x0000000100000002ULL,
+       "publish below 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(Wait64Context.CompletionCount, 1);
+    ok_eq_hex(Wait64Context.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "32-bit boundary stale retire woke high-word waiter");
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x0000000100000005ULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x0000000100000005ULL && PublishedValue == 0x0000000100000005ULL,
+       "publish above 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+}
+
+static VOID
+DxgkSyncWaitTestOrderedBuckets(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY PublishRegistry;
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_TARGET Targets[4];
+    DXGK_SYNC_WAIT_CORE_REQUEST Requests[4];
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    DXGK_SYNC_WAIT_TEST_CONTEXT Contexts[4];
+    volatile LONG64 FenceValues[2] = {0, 0};
+    ULONG Objects[2] = {10, 11};
+    PVOID CollidingA = (PVOID)(ULONG_PTR)0x1000;
+    PVOID CollidingB = (PVOID)(ULONG_PTR)0x1400;
+    volatile LONG Sequence = 0;
+    NTSTATUS Status;
+    ULONG i;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+    for (i = 0; i < RTL_NUMBER_OF(Contexts); ++i)
+    {
+        DxgkSyncWaitTestInitializeContext(&Contexts[i]);
+        Contexts[i].CompletionSequenceCounter = &Sequence;
+    }
+
+    DxgkSyncWaitTestInitializeTarget(&Targets[0], &Objects[0], &FenceValues[0], 10);
+    DxgkSyncWaitTestInitializeTarget(&Targets[1], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitTestInitializeTarget(&Targets[2], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitTestInitializeTarget(&Targets[3], &Objects[1], &FenceValues[1], 5);
+
+    DxgkSyncWaitCoreInitializeRequest(&Requests[0], &Targets[0], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[0]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[1], &Targets[1], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[1]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[2], &Targets[2], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[2]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[3], &Targets[3], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[3]);
+
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Requests[0]);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Requests[1]);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Requests[2]);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Requests[3]);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    /* Both repeated waits at target 5 complete in FIFO order without coalescing. */
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Objects[0], &FenceValues[0], NULL, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 0);
+    ok_eq_long(Contexts[1].CompletionCount, 1);
+    ok_eq_long(Contexts[2].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionOrder, 1);
+    ok_eq_long(Contexts[2].CompletionOrder, 2);
+    ok_eq_long(Contexts[3].CompletionCount, 0);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Objects[0], &FenceValues[0], NULL, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 1);
+    ok_eq_long(Contexts[3].CompletionCount, 0);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Objects[1], &FenceValues[1], NULL, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Contexts[3].CompletionCount, 1);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "all ordered bucketed waits drained");
+
+    /* Objects colliding in the same hash bucket stay isolated across updates. */
+    FenceValues[0] = 0;
+    FenceValues[1] = 0;
+    for (i = 0; i < 3; ++i)
+        DxgkSyncWaitTestInitializeContext(&Contexts[i]);
+    DxgkSyncWaitTestInitializeTarget(&Targets[0], CollidingB, &FenceValues[1], 16);
+    DxgkSyncWaitTestInitializeTarget(&Targets[1], CollidingA, &FenceValues[0], 12);
+    DxgkSyncWaitTestInitializeTarget(&Targets[2], CollidingB, &FenceValues[1], 8);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[0], &Targets[0], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[0]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[1], &Targets[1], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[1]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[2], &Targets[2], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[2]);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[0]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[1]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[2]), STATUS_SUCCESS);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, CollidingA, &FenceValues[0], NULL, 12);
+    ok_eq_hex(DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL), STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 0);
+    ok_eq_long(Contexts[1].CompletionCount, 1);
+    ok_eq_long(Contexts[2].CompletionCount, 0);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, CollidingB, &FenceValues[1], NULL, 16);
+    ok_eq_hex(DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL), STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 1);
+    ok_eq_long(Contexts[2].CompletionCount, 1);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "colliding bucket waits drained");
+
+    /* Reevaluate, CancelObject, and CancelAll cover bucketed waits. */
+    DxgkSyncWaitCoreInitializeRegistry(&PublishRegistry);
+    FenceValues[0] = 0;
+    FenceValues[1] = 0;
+    DxgkSyncWaitTestInitializeContext(&Contexts[0]);
+    DxgkSyncWaitTestInitializeContext(&Contexts[1]);
+    DxgkSyncWaitTestInitializeTarget(&Targets[0], CollidingA, &FenceValues[0], 20);
+    DxgkSyncWaitTestInitializeTarget(&Targets[1], CollidingB, &FenceValues[1], 20);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[0], &Targets[0], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[0]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[1], &Targets[1], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[1]);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[0]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[1]), STATUS_SUCCESS);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, CollidingA, &FenceValues[0], NULL, 20);
+    ok_eq_hex(DxgkSyncWaitCorePublishBatch(&PublishRegistry, &Update, 1, FALSE, NULL, NULL), STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 0);
+    DxgkSyncWaitCoreReevaluate(&Registry);
+    ok_eq_long(Contexts[0].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionCount, 0);
+    ok_bool_false(DxgkSyncWaitCoreIsEmpty(&Registry), "unrelated colliding wait stays parked");
+
+    DxgkSyncWaitCoreCancelObject(&Registry, CollidingB, STATUS_DELETE_PENDING);
+    ok_eq_long(Contexts[1].CompletionCount, 1);
+    ok_eq_hex(Contexts[1].CompletionStatus, STATUS_DELETE_PENDING);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "object cancel drains bucketed wait");
+
+    /* Registering 10, 5, 5 then publishing 10 once must complete target-5 waiters FIFO before 10. */
+    FenceValues[0] = 0;
+    Sequence = 0;
+    for (i = 0; i < 3; ++i)
+    {
+        DxgkSyncWaitTestInitializeContext(&Contexts[i]);
+        Contexts[i].CompletionSequenceCounter = &Sequence;
+    }
+    DxgkSyncWaitTestInitializeTarget(&Targets[0], &Objects[0], &FenceValues[0], 10);
+    DxgkSyncWaitTestInitializeTarget(&Targets[1], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitTestInitializeTarget(&Targets[2], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[0], &Targets[0], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[0]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[1], &Targets[1], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[1]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[2], &Targets[2], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[2]);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[0]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[1]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[2]), STATUS_SUCCESS);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Objects[0], &FenceValues[0], NULL, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionCount, 1);
+    ok_eq_long(Contexts[2].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionOrder, 1);
+    ok_eq_long(Contexts[2].CompletionOrder, 2);
+    ok_eq_long(Contexts[0].CompletionOrder, 3);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "simultaneous 10, 5, 5 waits drained cleanly");
+}
+
 START_TEST(DxgkSyncWait)
 {
     DxgkSyncWaitTestWaitAllAtomicBatch();
     DxgkSyncWaitTestWaitAnyAndImmediate();
     DxgkSyncWaitTestAdmissionAndRewind();
+    DxgkSyncWaitTestRetiredFenceRace();
     DxgkSyncWaitTestCancelAndShutdown();
     DxgkSyncWaitTestDispatchPublish();
     DxgkSyncWaitTestReevaluateOtherRegistry();
+    DxgkSyncWaitTestPublishKeepsGpuProgress();
+    DxgkSyncWaitTestOrderedBuckets();
 }

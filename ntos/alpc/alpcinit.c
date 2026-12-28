@@ -828,7 +828,8 @@ AlpcpWaitForReply(
                 if (Message->CancelQueuePort) Message->CancelQueuePort->CanceledQueueLength--;
                 Message->CancelQueuePort = NULL;
             }
-            AlpcpFreeMessage(Message);
+            if (!(Message->State & ALPC_MSG_STATE_REPLY_IN_PROGRESS))
+                AlpcpFreeMessage(Message);
             AlpcpReleaseDomainLock(Domain);
             return Status;
         }
@@ -931,6 +932,45 @@ AlpcpFindPendingMessageForReply(
         return AlpcpFindPendingMessage(Info->ConnectionPort, MessageId, ClientId);
     }
     return NULL;
+}
+
+VOID
+NTAPI
+AlpcpMarkCallbackReceived(
+    _In_ PALPC_PORT Port,
+    _In_ PKALPC_MESSAGE Callback)
+{
+    AlpcpAcquirePortLock(Port);
+    if (PsGetCurrentThread()->AlpcMessage == Callback)
+    {
+        ASSERT(Callback->State & ALPC_MSG_STATE_CALLBACK);
+        Callback->State |= ALPC_MSG_STATE_CALLBACK_RECEIVED;
+    }
+    AlpcpReleasePortLock(Port);
+}
+
+VOID
+NTAPI
+AlpcpFinishCallback(
+    _In_ PKALPC_MESSAGE Callback,
+    _In_ BOOLEAN KeepRequest)
+{
+    PKALPC_MESSAGE Request = Callback->CallbackParent;
+
+    if (!Request || (Request->ActiveCallback != Callback)) return;
+
+    ASSERT(Callback->State & ALPC_MSG_STATE_CALLBACK_RECEIVED);
+    Request->ActiveCallback = NULL;
+    Callback->CallbackParent = NULL;
+    if (Callback->ServerThread)
+    {
+        AlpcpReplaceThreadMessage(Callback->ServerThread, Callback, KeepRequest ? Request : NULL);
+    }
+    if (KeepRequest) return;
+
+    Request->WaitingThread = NULL;
+    AlpcpRemovePending(Request);
+    AlpcpFreeMessage(Request);
 }
 
 PKALPC_MESSAGE
@@ -1109,7 +1149,8 @@ AlpcpCompleteWithStatus(
     }
     else if (!(Message->State & (ALPC_MSG_STATE_IN_CANCELED_QUEUE |
                                  ALPC_MSG_STATE_IMPERSONATING |
-                                 ALPC_MSG_STATE_ACCEPT_IN_PROGRESS)))
+                                 ALPC_MSG_STATE_ACCEPT_IN_PROGRESS |
+                                 ALPC_MSG_STATE_REPLY_IN_PROGRESS)))
     {
         AlpcpFreeMessage(Message);
     }

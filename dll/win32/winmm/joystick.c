@@ -389,6 +389,9 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetDevCapsW( UINT_PTR id, JOYCAPSW *caps, U
     IDirectInputDevice8W *device;
     ULONG ticks = GetTickCount();
     HRESULT hr;
+#ifdef __LIBERNT__
+    UINT i;
+#endif
 
     TRACE( "id %d, caps %p, size %u.\n", (int)id, caps, size );
 
@@ -425,7 +428,11 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetDevCapsW( UINT_PTR id, JOYCAPSW *caps, U
             caps->wPid = HIWORD(diprop.dwData);
         }
 
+#ifdef __LIBERNT__
+        wcscpy( caps->szPname, L"Microsoft PC-joystick driver" );
+#else
         wcscpy( caps->szPname, L"Wine joystick driver" );
+#endif
         caps->wXmin = 0;
         caps->wXmax = 0xffff;
         caps->wYmin = 0;
@@ -456,6 +463,14 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetDevCapsW( UINT_PTR id, JOYCAPSW *caps, U
         if (SUCCEEDED(hr)) caps->wCaps |= JOYCAPS_HASV;
         hr = IDirectInputDevice8_GetObjectInfo( device, &instance, offsetof(struct joystick_state, pov), DIPH_BYOFFSET );
         if (SUCCEEDED(hr)) caps->wCaps |= JOYCAPS_HASPOV|JOYCAPS_POV4DIR;
+#ifdef __LIBERNT__
+        caps->wNumAxes = 0;
+        for (i = 0; i < AXIS_COUNT; i++)
+        {
+            hr = IDirectInputDevice8_GetObjectInfo( device, &instance, offsetof(struct joystick_state, axes[i]), DIPH_BYOFFSET );
+            if (SUCCEEDED(hr)) caps->wNumAxes++;
+        }
+#endif
     }
 
     LeaveCriticalSection( &joystick_cs );
@@ -547,7 +562,7 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetPosEx( UINT id, JOYINFOEX *info )
 
     if (!(device = joysticks[id].device))
         res = JOYERR_PARMS;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (FAILED(hr = IDirectInputDevice8_GetDeviceState( device, sizeof(struct joystick_state), &state )) &&
              (FAILED(hr = IDirectInputDevice8_Acquire( device )) ||
               FAILED(hr = IDirectInputDevice8_GetDeviceState( device, sizeof(struct joystick_state), &state ))))
@@ -556,7 +571,7 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetPosEx( UINT id, JOYINFOEX *info )
 #endif
     {
         WARN( "GetDeviceState device %p returned %#lx\n", device, hr );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = JOYERR_UNPLUGGED;
 #else
         res = JOYERR_PARMS;
@@ -675,7 +690,7 @@ MMRESULT WINAPI joySetCapture( HWND hwnd, UINT id, UINT period, BOOL changed )
 
     if (!IsWindow( hwnd ))
         res = JOYERR_NOCANDO; /* FIXME: what should be returned ? */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (joysticks[id].capture == hwnd)
     {
         UINT timer = SetTimer( hwnd, joysticks[id].timer, period, joystick_timer );

@@ -163,9 +163,11 @@ IopAllocateFileObject(
 
     if (OpenPacket->QueryOnly || OpenPacket->DeleteOnly)
     {
-        RtlZeroMemory(&OpenPacket->LocalFileObject->ObjectHeader, sizeof(OBJECT_HEADER));
-        OpenPacket->LocalFileObject->ObjectHeader.PointerCount = 1;
-        FileObject = (PFILE_OBJECT)&OpenPacket->LocalFileObject->FileObjectBody;
+        POBJECT_HEADER ObjectHeader = (POBJECT_HEADER)OpenPacket->LocalFileObject;
+
+        RtlZeroMemory(ObjectHeader, FIELD_OFFSET(OBJECT_HEADER, Body));
+        ObjectHeader->PointerCount = 1;
+        FileObject = &OpenPacket->LocalFileObject->FileObjectBody;
         RtlZeroMemory(FileObject, sizeof(FILE_OBJECT));
         *Status = STATUS_SUCCESS;
     }
@@ -719,6 +721,7 @@ IopSendCreateIrp(
     _In_ POPEN_PACKET OpenPacket,
     _Inout_ PACCESS_STATE AccessState,
     _In_ KPROCESSOR_MODE AccessMode,
+    _In_ KPROCESSOR_MODE CheckMode,
     _In_opt_ PSECURITY_QUALITY_OF_SERVICE SecurityQos,
     _Out_ PIRP *CreatedIrp,
     _Out_ PBOOLEAN Answered)
@@ -730,6 +733,8 @@ IopSendCreateIrp(
     PIRP Irp;
 
     PAGED_CODE();
+    ASSERT(CheckMode == AccessMode || AccessMode == KernelMode);
+    ASSERT(!(OpenPacket->Options & IO_FORCE_ACCESS_CHECK) || CheckMode != KernelMode);
 
     *CreatedIrp = NULL;
     *Answered = FALSE;
@@ -762,7 +767,7 @@ IopSendCreateIrp(
     StackPtr->DeviceObject = DeviceObject;
     StackPtr->Flags = 0;
 
-    if (OpenPacket->Options & IO_FORCE_ACCESS_CHECK)
+    if ((OpenPacket->Options & IO_FORCE_ACCESS_CHECK) || CheckMode != AccessMode)
     {
         StackPtr->Flags |= SL_FORCE_ACCESS_CHECK;
     }
@@ -1213,6 +1218,7 @@ IopParseDeviceEx(
     BOOLEAN Answered;
     NTSTATUS Status;
     PVPB Vpb = NULL;
+    KPROCESSOR_MODE CheckMode;
     PIRP Irp;
 
     PAGED_CODE();
@@ -1224,10 +1230,12 @@ IopParseDeviceEx(
 
     if (!IopValidateOpenPacket(OpenPacket)) return STATUS_OBJECT_TYPE_MISMATCH;
 
-    if (OpenPacket->Options & IO_NO_PARAMETER_CHECKING)
-    {
-        AccessMode = KernelMode;
-    }
+    ASSERT(AccessMode == OpenPacket->AccessMode || AccessMode == UserMode);
+    ASSERT(!(OpenPacket->Options & IO_NO_PARAMETER_CHECKING) || OpenPacket->AccessMode == KernelMode);
+
+    CheckMode = (AccessMode != KernelMode || (OpenPacket->Options & IO_FORCE_ACCESS_CHECK)) ?
+                UserMode : KernelMode;
+    AccessMode = OpenPacket->AccessMode;
 
     /* The name was opened without a type, so generic rights become a file's rights only here */
     RtlMapGenericMask(&AccessState->RemainingDesiredAccess, &IopFileMapping);
@@ -1251,7 +1259,7 @@ IopParseDeviceEx(
 
     Status = IopCheckDeviceAccess(DeviceObject,
                                   AccessState,
-                                  AccessMode,
+                                  CheckMode,
                                   DeviceOnlyOpen);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -1386,7 +1394,7 @@ IopParseDeviceEx(
     {
         IopCheckBackupRestorePrivilege(AccessState,
                                        &OpenPacket->CreateOptions,
-                                       AccessMode);
+                                       CheckMode);
     }
 
     Status = IopSendCreateIrp(TargetDevice,
@@ -1394,6 +1402,7 @@ IopParseDeviceEx(
                               OpenPacket,
                               AccessState,
                               AccessMode,
+                              CheckMode,
                               SecurityQos,
                               &Irp,
                               &Answered);

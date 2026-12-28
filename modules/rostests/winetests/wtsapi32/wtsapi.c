@@ -23,7 +23,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winuser.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wine/winternl.h>
 #else
 #include <winternl.h>

@@ -35,7 +35,7 @@
 /***********************************************************************
  * DllMain.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL register_classes(void)
 {
     WNDCLASSW wcW;
@@ -70,7 +70,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         /* explicitly load riched20 since it creates the window classes at dll attach time */
         richedit = LoadLibraryW( L"riched20.dll" );
         DisableThreadLibraryCalls(inst);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!richedit) return FALSE;
         if (!register_classes())
         {
@@ -80,7 +80,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #endif
         break;
     case DLL_PROCESS_DETACH:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!reserved)
         {
             UnregisterClassW( MSFTEDIT_CLASS, NULL );

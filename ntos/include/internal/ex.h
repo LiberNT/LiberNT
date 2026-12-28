@@ -106,6 +106,10 @@ extern ULONG NtMinorVersion;
 
 extern ULONG NtBuildNumber;
 
+#define NT_BUILD_TYPE_MASK    0xF0000000
+#define NT_BUILD_TYPE_FREE    0xF0000000
+#define NT_BUILD_TYPE_CHECKED 0xC0000000
+
 extern ULONG CmNtSpBuildNumber;
 
 extern ULONG CmNtCSDVersion;

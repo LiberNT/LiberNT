@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include <libernt/smpdbg.h>
 #include "keprivate.h"
 #define NDEBUG
@@ -161,6 +162,7 @@ KiPopDpc(
     Entry = DpcData->DpcList.ListHead.Next;
     if (Entry == NULL)
     {
+        KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
         KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
         KeLowerIrql(OldIrql);
         return NULL;
@@ -190,6 +192,7 @@ KiPopDpc(
      */
     WritePointerRelease(&Dpc->DpcData, NULL);
 
+    KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
     KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
     KeLowerIrql(OldIrql);
     return Dpc;
@@ -243,7 +246,11 @@ KiDpcThreadRoutine(
                     break;
 
                 /* A threaded DPC runs where it may block, unlike an ordinary one */
+                ETWP_KERNEL_TIMING Timing;
+                BOOLEAN Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
                 Routine(Dpc, DeferredContext, SystemArgument1, SystemArgument2);
+                if (Trace)
+                    EtwpEndDpc(&Timing, 66, Routine);
             }
 
             /*
@@ -256,6 +263,7 @@ KiDpcThreadRoutine(
             KeAcquireSpinLockAtDpcLevel(KiDpcQueueLock(DpcData));
             KiClearDpcThreadState(Prcb);
             Empty = (BOOLEAN)(DpcData->DpcQueueDepth == 0);
+            KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
             KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
             KeLowerIrql(OldIrql);
         } while (!Empty);
@@ -424,6 +432,7 @@ KeInsertQueueDpc(
 
     ASSERT_DPC(Dpc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterInsertDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
     CurrentPrcb = KeGetCurrentPrcb();
 
@@ -495,6 +504,7 @@ KeInsertQueueDpc(
         Inserted = TRUE;
     }
 
+    KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
     KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
 
     if (NeedThread)
@@ -552,6 +562,7 @@ KeRemoveQueueDpcEx(
 
     ASSERT_DPC(Dpc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterRemoveDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
 
     DpcData = Dpc->DpcData;
@@ -583,6 +594,7 @@ KeRemoveQueueDpcEx(
             }
         }
 
+        KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
         KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
     }
 
@@ -763,7 +775,11 @@ KiRetireDpcList(
          */
         KiPrcbDpcTimeCount(Prcb) = 0;
 
+        ETWP_KERNEL_TIMING Timing;
+        BOOLEAN Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
         Routine(Dpc, Context, SystemArgument1, SystemArgument2);
+        if (Trace)
+            EtwpEndDpc(&Timing, 68, Routine);
 
         if (KeGetCurrentIrql() != DISPATCH_LEVEL)
         {
@@ -788,6 +804,12 @@ KiRetireDpcList(
                             Prcb->DpcRequestRate) / 2;
     Prcb->DpcLastCount = DpcData->DpcCount;
 
+    /* A DPC queued after the last look at the queue but before the pass went inactive requested no interrupt: request it now */
+    if (DpcData->DpcQueueDepth != 0)
+    {
+        KiSetDpcInterruptRequested(Prcb);
+        HalRequestSoftwareInterrupt(DISPATCH_LEVEL);
+    }
 }
 
 /*

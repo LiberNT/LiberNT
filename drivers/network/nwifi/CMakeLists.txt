@@ -15,6 +15,7 @@ list(APPEND SOURCE
     datapath.c
     oid.c
     msm.c
+    power.c
     control.c
     supplicant.c
     nwifi.h)

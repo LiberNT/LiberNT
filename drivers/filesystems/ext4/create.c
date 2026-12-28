@@ -409,6 +409,22 @@ Ext4CreateNew(
         else
             Attr.Mode = E4_S_IFREG | ((FileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0644);
         Error = E4Create(&Vcb->Core, Directory, DiskName, *DiskNameLength, &Attr, &Created);
+        if (Error == EOK)
+        {
+            /* The creation-time attributes land with the creation, the way NTFS applies them to the new record.
+               The derived defaults need no record: a file already reads back as archive, a directory as nothing */
+            ULONG Bits = FileAttributes & EXT4_NTFS_ATTRIBUTES;
+            ULONG Derived = IsDirectory ? 0 : FILE_ATTRIBUTE_ARCHIVE;
+
+            if (Bits != Derived)
+            {
+                E4_ATTR NtAttrs;
+
+                RtlZeroMemory(&NtAttrs, sizeof(NtAttrs));
+                NtAttrs.NtAttrs = Bits;
+                Error = E4SetAttr(&Vcb->Core, Created, E4_SET_NTATTR, &NtAttrs);
+            }
+        }
     }
     Status = Ext4Status(Vcb, Error);
     Ext4UnlockCore(Vcb);
@@ -478,7 +494,7 @@ Ext4CreateWorker(
     BOOLEAN ById = BooleanFlagOn(Options, FILE_OPEN_BY_FILE_ID);
     UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"");
     UNICODE_STRING OpenedName, LeafName = RTL_CONSTANT_STRING(L"");
-    BOOLEAN TrailingSlash = FALSE, Created = FALSE;
+    BOOLEAN TrailingSlash = FALSE, Created = FALSE, Replaced, WriterLocked = FALSE;
     ULONG_PTR Result = FILE_OPENED;
     PEXT4_FCB Fcb = NULL;
     PEXT4_CCB Ccb;
@@ -559,8 +575,17 @@ Ext4CreateWorker(
         else if ((Options & FILE_DIRECTORY_FILE) && Disposition != FILE_CREATE && Disposition != FILE_OPEN_IF)
             Status = STATUS_INVALID_PARAMETER;
         else
+        {
+            /* The NTFS create-time semantics: NORMAL excludes the other bits, a new file always carries archive */
+            ULONG CreateAttributes = Stack->Parameters.Create.FileAttributes & FILE_ATTRIBUTE_VALID_SET_FLAGS;
+
+            if ((CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                CreateAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+            if (!(Options & FILE_DIRECTORY_FILE))
+                CreateAttributes = (CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_ARCHIVE;
             Status = Ext4CreateNew(Vcb, Directory, &Walk.Missing, BooleanFlagOn(Options, FILE_DIRECTORY_FILE),
-                                   Stack->Parameters.Create.FileAttributes, &Walk.Inode, Walk.Name, &Walk.NameLength);
+                                   CreateAttributes, &Walk.Inode, Walk.Name, &Walk.NameLength);
+        }
         if (NT_SUCCESS(Status))
         {
             Walk.ParentInode = Directory;
@@ -644,13 +669,22 @@ Ext4CreateWorker(
         }
     }
 
+    Replaced = (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED);
+    if (NT_SUCCESS(Status) && !Fcb->Directory && (Replaced || (Access & (FILE_WRITE_DATA | FILE_APPEND_DATA))))
+    {
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        WriterLocked = TRUE;
+        if ((Result == FILE_OVERWRITTEN || (Access & FILE_WRITE_DATA)) &&
+            !MmFlushImageSection(&Fcb->SectionObjectPointers, MmFlushForWrite))
+            Status = STATUS_SHARING_VIOLATION;
+    }
     if (NT_SUCCESS(Status) && Fcb->OpenHandles != 0)
     {
-        ACCESS_MASK ShareCheck = Access | ((Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED) ? FILE_WRITE_DATA : 0);
+        ACCESS_MASK ShareCheck = Access | (Replaced ? FILE_WRITE_DATA : 0);
 
         Status = IoCheckShareAccess(ShareCheck, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess, FALSE);
     }
-    if (NT_SUCCESS(Status) && (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED))
+    if (NT_SUCCESS(Status) && Replaced)
         Status = Ext4Overwrite(Fcb, FileObject);
 
     Ccb = NULL;
@@ -676,6 +710,7 @@ Ext4CreateWorker(
 
     if (!NT_SUCCESS(Status))
     {
+        if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
         if (Walk.Expanded != NULL) ExFreePoolWithTag(Walk.Expanded, TAG_EXT4);
         Ext4DropFcb(Vcb, Fcb);
         return Status;
@@ -685,6 +720,7 @@ Ext4CreateWorker(
         IoUpdateShareAccess(FileObject, &Fcb->ShareAccess);
     else
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
+    if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
     if (!TargetDirectory && !ById)
     {
@@ -719,6 +755,8 @@ Ext4CreateWorker(
 
     if (Vcb->RootFcb == NULL && Fcb->Inode == E4_ROOT_INODE) Vcb->RootFcb = Fcb;
 
+    if (Fcb->OpenHandles == 0) InitializeListHead(&Fcb->OpenFiles);
+    InsertTailList(&Fcb->OpenFiles, &Ccb->OpenEntry);
     Fcb->OpenHandles++;
     Vcb->OpenHandles++;
 

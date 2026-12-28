@@ -66,6 +66,7 @@
 #include "tag.h"
 #include "ke.h"
 #include "ob.h"
+#include "handleentry.h"
 #include "mm.h"
 #include "ex.h"
 #include "wnf.h"

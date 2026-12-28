@@ -5418,7 +5418,7 @@ static void shader_glsl_tex(const struct wined3d_shader_instruction *ins)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (shader_version < WINED3D_SHADER_VERSION(1,4) && (sample_flags & WINED3D_GLSL_SAMPLE_PROJECTED))
     {
         char coord_mask[6];
@@ -5870,7 +5870,7 @@ static void shader_glsl_store_uav(const struct wined3d_shader_instruction *ins)
     struct glsl_src_param image_coord_param, image_data_param;
     enum wined3d_shader_resource_type resource_type;
     enum wined3d_data_type data_type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const char *data_constructor = "";
 #endif
     unsigned int uav_idx;
@@ -5893,7 +5893,7 @@ static void shader_glsl_store_uav(const struct wined3d_shader_instruction *ins)
 
     shader_glsl_add_src_param(ins, &ins->src[0], coord_mask, &image_coord_param);
     shader_glsl_add_src_param_ext(ins->ctx, &ins->src[1], WINED3DSP_WRITEMASK_ALL, &image_data_param, data_type);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* imageStore() has no scalar overload, and vkd3d's HLSL compiler emits scalar immediates here. */
     if (ins->src[1].reg.type == WINED3DSPR_IMMCONST && ins->src[1].reg.immconst_type == WINED3D_IMMCONST_SCALAR)
         data_constructor = data_type == WINED3D_DATA_UINT ? "uvec4" : data_type == WINED3D_DATA_INT ? "ivec4" : "vec4";
@@ -6977,7 +6977,7 @@ static void shader_glsl_dp2add(const struct wined3d_shader_instruction *ins)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* With flat shading, SM3 COLOR inputs take the provoking vertex's value. The
  * packed link array carries one interpolation qualifier for all registers, so
  * these registers are also passed through a flat varying of their own. */
@@ -7070,7 +7070,7 @@ static void shader_glsl_input_pack(const struct wined3d_shader *shader, struct w
                 else
                     FIXME("ARB_viewport_array is not supported.\n");
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (args->flatshading && reg_maps->shader_version.major == 3
                     && shader_glsl_sm3_flat_color_input(input, reg_maps, shader->u.ps.input_reg_map,
                     min(vec4_varyings(3, gl_info), shader->limits->packed_input)))
@@ -7425,14 +7425,14 @@ static GLuint shader_glsl_generate_vs3_rasterizer_input_setup(struct shader_glsl
 
     if (per_vertex_point_size)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "struct ffp_point_rasterizer_t\n{\n");
 #else
         shader_addline(buffer, "uniform struct\n{\n");
 #endif
         shader_addline(buffer, "    float size_min;\n");
         shader_addline(buffer, "    float size_max;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "};\nuniform ffp_point_rasterizer_t ffp_point;\n");
 #else
         shader_addline(buffer, "} ffp_point;\n");
@@ -7542,14 +7542,14 @@ static GLuint shader_glsl_generate_vs3_rasterizer_input_setup(struct shader_glsl
         unsigned int in_count = min(vec4_varyings(ps_major, gl_info), ps->limits->packed_input);
 
         shader_glsl_declare_shader_outputs(gl_info, buffer, in_count, FALSE, NULL, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (flatshading && ps_major == 3)
             shader_glsl_declare_sm3_flat_color_inputs(gl_info, buffer, ps, in_count, TRUE);
 #endif
         shader_addline(buffer, "void setup_vs_output(in vec4 outputs[%u])\n{\n", vs->limits->packed_output);
         shader_glsl_setup_sm3_rasterizer_input(priv, gl_info, ps->u.ps.input_reg_map, &ps->input_signature,
                 &ps->reg_maps, 0, &vs->output_signature, &vs->reg_maps, per_vertex_point_size, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (flatshading && ps_major == 3)
         {
             for (i = 0; i < ps->input_signature.element_count; ++i)
@@ -8005,7 +8005,7 @@ static GLuint shader_glsl_generate_fragment_shader(const struct wined3d_context_
 
     if (version->major < 3 || args->vp_mode != WINED3D_VP_MODE_SHADER)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "struct ffp_fog_t\n{\n");
 #else
         shader_addline(buffer, "uniform struct\n{\n");
@@ -8014,7 +8014,7 @@ static GLuint shader_glsl_generate_fragment_shader(const struct wined3d_context_
         shader_addline(buffer, "    float density;\n");
         shader_addline(buffer, "    float end;\n");
         shader_addline(buffer, "    float scale;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "};\nuniform ffp_fog_t ffp_fog;\n");
 #else
         shader_addline(buffer, "} ffp_fog;\n");
@@ -8049,7 +8049,7 @@ static GLuint shader_glsl_generate_fragment_shader(const struct wined3d_context_
                 && (version->major < 4 || args->rasterizer_input_mask))
             shader_glsl_declare_shader_inputs(gl_info, buffer, in_count,
                     shader->u.ps.interpolation_mode, version->major >= 4, args->rasterizer_input_mask);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (args->vp_mode == WINED3D_VP_MODE_SHADER && version->major == 3 && args->flatshading)
             shader_glsl_declare_sm3_flat_color_inputs(gl_info, buffer, shader, in_count, FALSE);
 #endif
@@ -8268,7 +8268,7 @@ static void shader_glsl_generate_vs_epilogue(const struct wined3d_gl_info *gl_in
         else if (!reg_maps->fog)
         {
             if (reg_maps->output_registers & (1u << (8 + 1)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 shader_addline(buffer, legacy_syntax ? "gl_FogFragCoord = gl_FrontSecondaryColor.w;\n"
                         : "ffp_varying_fogcoord = ffp_varying_specular.w;\n");
 #else
@@ -8342,7 +8342,7 @@ static GLuint shader_glsl_generate_vertex_shader(const struct wined3d_context_gl
 
     if (args->point_size && !shader->reg_maps.point_size && reg_maps->shader_version.major < 4)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "struct ffp_point_vs_t\n{\n");
 #else
         shader_addline(buffer, "uniform struct\n{\n");
@@ -8350,7 +8350,7 @@ static GLuint shader_glsl_generate_vertex_shader(const struct wined3d_context_gl
         shader_addline(buffer, "    float size;\n");
         shader_addline(buffer, "    float size_min;\n");
         shader_addline(buffer, "    float size_max;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "};\nuniform ffp_point_vs_t ffp_point;\n");
 #else
         shader_addline(buffer, "} ffp_point;\n");
@@ -9296,7 +9296,7 @@ static void shader_glsl_ffp_vertex_lighting(struct wined3d_string_buffer *buffer
         shader_addline(buffer, "ffp_varying_specular = ffp_attrib_specular;\n");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static uint32_t shader_glsl_ffp_vertex_input_mask(const struct wined3d_ffp_vs_settings *settings)
 {
     uint32_t mask = (1u << (WINED3D_FFP_SPECULAR + 1)) - 1;
@@ -9342,7 +9342,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
     struct wined3d_string_buffer *buffer = &priv->shader_buffer;
     BOOL output_legacy_fogcoord = legacy_syntax;
     BOOL legacy_lighting = priv->legacy_lighting;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uint32_t input_mask = shader_glsl_ffp_vertex_input_mask(settings);
 #endif
     GLuint shader_obj;
@@ -9361,7 +9361,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
     {
         const char *type = i < ARRAY_SIZE(attrib_info) ? attrib_info[i].type : "vec4";
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(input_mask & (1u << i)))
             continue;
 #endif
@@ -9376,7 +9376,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
     shader_addline(buffer, "uniform mat4 ffp_normal_matrix;\n");
     shader_addline(buffer, "uniform mat4 ffp_texture_matrix[%u];\n", WINED3D_MAX_FFP_TEXTURES);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "struct ffp_material_t\n{\n");
 #else
     shader_addline(buffer, "uniform struct\n{\n");
@@ -9386,14 +9386,14 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
     shader_addline(buffer, "    vec4 diffuse;\n");
     shader_addline(buffer, "    vec4 specular;\n");
     shader_addline(buffer, "    float shininess;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "};\nuniform ffp_material_t ffp_material;\n");
 #else
     shader_addline(buffer, "} ffp_material;\n");
 #endif
 
     shader_addline(buffer, "uniform vec3 ffp_light_ambient;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "struct ffp_light_t\n{\n");
 #else
     shader_addline(buffer, "uniform struct\n{\n");
@@ -9410,7 +9410,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
     shader_addline(buffer, "    float q_att;\n");
     shader_addline(buffer, "    float cos_htheta;\n");
     shader_addline(buffer, "    float cos_hphi;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "};\nuniform ffp_light_t ffp_light[%u];\n", WINED3D_MAX_ACTIVE_LIGHTS);
 #else
     shader_addline(buffer, "} ffp_light[%u];\n", WINED3D_MAX_ACTIVE_LIGHTS);
@@ -9418,7 +9418,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
 
     if (settings->point_size)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "struct ffp_point_ffp_t\n{\n");
 #else
         shader_addline(buffer, "uniform struct\n{\n");
@@ -9429,14 +9429,14 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
         shader_addline(buffer, "    float c_att;\n");
         shader_addline(buffer, "    float l_att;\n");
         shader_addline(buffer, "    float q_att;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "};\nuniform ffp_point_ffp_t ffp_point;\n");
 #else
         shader_addline(buffer, "} ffp_point;\n");
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (settings->vertex_fog != WINED3D_FFP_PS_FOG_OFF)
     {
         shader_addline(buffer, "struct ffp_fog_t\n{\n");
@@ -9515,7 +9515,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
                 for (i = 0; i < gl_info->limits.user_clip_distances; ++i)
                     shader_addline(buffer, "gl_ClipDistance[%u] = dot(ec_pos, clip_planes[%u]);\n", i, i);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "float ec_pos_fog_z = ec_pos.z;\n");
 #endif
         shader_addline(buffer, "ec_pos /= ec_pos.w;\n");
@@ -9623,7 +9623,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
             break;
 
         case WINED3D_FFP_VS_FOG_DEPTH:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (settings->transformed)
             {
                 if (settings->ortho_fog)
@@ -9670,7 +9670,7 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
             ERR("Unhandled fog mode %#x.\n", settings->fog_mode);
             break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (settings->vertex_fog == WINED3D_FFP_PS_FOG_EXP)
         shader_addline(buffer, "ffp_varying_fogcoord = exp(-ffp_fog.density * ffp_varying_fogcoord);\n");
     else if (settings->vertex_fog == WINED3D_FFP_PS_FOG_EXP2)
@@ -10067,7 +10067,7 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
         {
             if (shader_glsl_use_layout_binding_qualifier(gl_info))
                 shader_glsl_append_sampler_binding_qualifier(buffer, &context_gl->c, NULL, stage);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             shader_addline(buffer, "uniform sampler%s%s ps_sampler%u;\n", sampler_type, settings->op[stage].shadow ? "Shadow" : "", stage);
 #else
             shader_addline(buffer, "uniform sampler%s ps_sampler%u;\n", sampler_type, stage);
@@ -10101,7 +10101,7 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
         shader_addline(buffer, ";\n");
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "struct ffp_fog_t\n{\n");
 #else
     shader_addline(buffer, "uniform struct\n{\n");
@@ -10110,7 +10110,7 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
     shader_addline(buffer, "    float density;\n");
     shader_addline(buffer, "    float end;\n");
     shader_addline(buffer, "    float scale;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "};\nuniform ffp_fog_t ffp_fog;\n");
 #else
     shader_addline(buffer, "} ffp_fog;\n");
@@ -10231,7 +10231,7 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (settings->op[stage].shadow)
             {
                 if (legacy_syntax)
@@ -10243,7 +10243,7 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
             }
             else
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (proj)
                 shader_addline(buffer, "tex%u = %s(ps_sampler%u, ffp_texcoord[%u].w != 0.0"
                         " ? ffp_texcoord[%u].%s / ffp_texcoord[%u].w : vec4(0.0).%s);\n",
@@ -10787,7 +10787,7 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
 
     /* Create the entry */
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -10834,7 +10834,7 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct wined3d_ffp_vs_settings settings;
 
         wined3d_ffp_get_vs_settings(state, &context_gl->c.stream_info, d3d_info, &settings);
@@ -11014,7 +11014,7 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
                 || entry->vs.material_shininess_location != -1)
             entry->constant_update_mask |= WINED3D_SHADER_CONST_FFP_MATERIAL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (entry->vs.clip_planes_location != -1 || !gl_info->supported[WINED3D_GLSL_130])
 #else
     if (entry->vs.clip_planes_location != -1)
@@ -11071,7 +11071,7 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
             }
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (entry->ps.fog_color_location != -1 || entry->ps.fog_density_location != -1)
 #else
         if (entry->ps.fog_color_location != -1)
@@ -12350,7 +12350,7 @@ static void glsl_fragment_pipe_alpha_test_func(struct wined3d_context_gl *contex
             ref = 0.0f;
         gl_info->gl_ops.gl.p_glAlphaFunc(func, ref);
         checkGLcall("glAlphaFunc");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (func == GL_ALWAYS)
             gl_info->gl_ops.gl.p_glDisable(GL_ALPHA_TEST);
         else
@@ -12493,7 +12493,7 @@ struct glsl_blitter_args
     GLenum texture_type;
     struct color_fixup_desc fixup;
     unsigned short use_colour_key;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned short yuv_color_space;
 #endif
 };
@@ -12838,7 +12838,7 @@ static void glsl_blitter_generate_yuv_shader(struct wined3d_string_buffer *buffe
      * of which only matches the frame if the reduced range is used, so we side
      * with the reduced range here. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (args->yuv_color_space)
     {
         case WINED3D_YUV_BT709_LIMITED:
@@ -12906,7 +12906,7 @@ static void glsl_blitter_generate_yuv_shader(struct wined3d_string_buffer *buffe
      * http://www.fourcc.org/fccyvrgb.php. Note that the chroma
      * ranges from -0.5 to 0.5. */
     shader_addline(buffer, "\n    chroma.xy -= 0.5;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     shader_addline(buffer, "    luminance = (luminance - yuv_luma.x) * yuv_luma.y;\n");
 #else
     shader_addline(buffer, "    luminance = (luminance - 0.063) * 1.164;\n");
@@ -13001,13 +13001,13 @@ static GLuint glsl_blitter_generate_program(struct wined3d_glsl_blitter *blitter
     shader_addline(buffer, "uniform sampler%s sampler;\n", tex_type);
     if (args->use_colour_key)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "struct colour_key_t\n{\n");
 #else
         shader_addline(buffer, "uniform struct\n{\n");
 #endif
         shader_addline(buffer, "    vec4 low, high;\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         shader_addline(buffer, "};\nuniform colour_key_t colour_key;\n");
 #else
         shader_addline(buffer, "} colour_key;\n");
@@ -13122,7 +13122,7 @@ static struct glsl_blitter_program *glsl_blitter_get_program(struct wined3d_glsl
     args.texture_type = texture_gl->target;
     args.fixup = texture_gl->t.resource.format->color_fixup;
     args.use_colour_key = use_colour_key;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     args.yuv_color_space = texture_gl->t.yuv_color_space;
 #endif
 
@@ -13307,7 +13307,7 @@ static DWORD glsl_blitter_blit(struct wined3d_blitter *blitter, enum wined3d_bli
         wined3d_texture_upload_from_texture(staging_texture, 0, 0, 0, 0,
                 src_texture, src_sub_resource_idx, &upload_box);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         staging_texture->yuv_color_space = src_texture->yuv_color_space;
 #endif
         src_texture = staging_texture;

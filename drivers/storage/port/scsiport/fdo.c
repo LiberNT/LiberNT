@@ -510,7 +510,15 @@ NTSTATUS
 FdoRemoveAdapter(
     _In_ PSCSI_PORT_DEVICE_EXTENSION DeviceExtension)
 {
+    KIRQL oldIrql;
+
     IoStopTimer(DeviceExtension->Common.DeviceObject);
+
+    // from here on no DPC uses the interrupt or sets the miniport timer
+    KeAcquireSpinLock(&DeviceExtension->SpinLock, &oldIrql);
+    DeviceExtension->Removing = TRUE;
+    KeReleaseSpinLock(&DeviceExtension->SpinLock, oldIrql);
+    KeCancelTimer(&DeviceExtension->MiniportTimer);
 
     // release device interface
     if (DeviceExtension->InterfaceName.Buffer)
@@ -523,7 +531,7 @@ FdoRemoveAdapter(
     }
 
     // remove the dos device link
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
 
     _swprintf(dosNameBuffer, L"\\??\\Scsi%lu:", DeviceExtension->PortNumber);
@@ -544,6 +552,9 @@ FdoRemoveAdapter(
         if (DeviceExtension->Interrupt[--DeviceExtension->InterruptCount])
             IoDisconnectInterrupt(DeviceExtension->Interrupt[DeviceExtension->InterruptCount]);
     }
+
+    // nothing queues a DPC any more, wait for those that are left
+    KeFlushQueuedDpcs();
 
     // FIXME: delete LUNs
     if (DeviceExtension->Buses)
@@ -601,6 +612,9 @@ FdoRemoveAdapter(
         ExFreePoolWithTag(ptr, TAG_SCSIPORT);
     }
 
+    if (DeviceExtension->Common.LowerDevice)
+        IoDetachDevice(DeviceExtension->Common.LowerDevice);
+
     IoDeleteDevice(DeviceExtension->Common.DeviceObject);
 
     return STATUS_SUCCESS;
@@ -610,7 +624,7 @@ NTSTATUS
 FdoStartAdapter(
     _In_ PSCSI_PORT_DEVICE_EXTENSION PortExtension)
 {
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
     NTSTATUS status;
 

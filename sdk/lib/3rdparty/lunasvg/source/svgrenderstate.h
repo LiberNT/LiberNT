@@ -20,11 +20,13 @@ public:
     bool requiresCompositing(SVGRenderMode mode) const;
     const SVGClipPathElement* clipper() const { return m_clipper; }
     const SVGMaskElement* masker() const { return m_masker; }
+    const SVGFilterElement* filter() const { return m_filter; }
     float opacity() const { return m_opacity; }
 
 private:
     const SVGClipPathElement* m_clipper;
     const SVGMaskElement* m_masker;
+    const SVGFilterElement* m_filter = nullptr;
     const float m_opacity;
 };
 
@@ -32,11 +34,11 @@ class SVGRenderState {
 public:
     SVGRenderState(const SVGElement* element, const SVGRenderState& parent, const Transform& localTransform)
         : m_element(element), m_parent(&parent), m_currentTransform(parent.currentTransform() * localTransform)
-        , m_mode(parent.mode()), m_canvas(parent.canvas())
+        , m_mode(parent.mode()), m_canvas(parent.canvas()), m_opacity(parent.opacity())
     {}
 
-    SVGRenderState(const SVGElement* element, const SVGRenderState* parent, const Transform& currentTransform, SVGRenderMode mode, std::shared_ptr<Canvas> canvas)
-        : m_element(element), m_parent(parent), m_currentTransform(currentTransform), m_mode(mode), m_canvas(std::move(canvas))
+    SVGRenderState(const SVGElement* element, const SVGRenderState* parent, const Transform& currentTransform, SVGRenderMode mode, std::shared_ptr<Canvas> canvas, float opacity = 1.f)
+        : m_element(element), m_parent(parent), m_currentTransform(currentTransform), m_mode(mode), m_canvas(std::move(canvas)), m_opacity(opacity)
     {}
 
     Canvas& operator*() const { return *m_canvas; }
@@ -47,6 +49,7 @@ public:
     const Transform& currentTransform() const { return m_currentTransform; }
     const SVGRenderMode mode() const { return m_mode; }
     const std::shared_ptr<Canvas>& canvas() const { return m_canvas; }
+    float opacity() const { return m_opacity; }
 
     Rect fillBoundingBox() const { return m_element->fillBoundingBox(); }
     Rect paintBoundingBox() const { return m_element->paintBoundingBox(); }
@@ -62,6 +65,8 @@ private:
     const Transform m_currentTransform;
     const SVGRenderMode m_mode;
     std::shared_ptr<Canvas> m_canvas;
+    float m_opacity;
+    float m_layerOpacity = 1.f;
 };
 
 } // namespace lunasvg

@@ -748,15 +748,8 @@ GDIOBJ_vDereferenceObject(POBJ pobj)
             /* Make sure it's ok to delete the object */
             ASSERT(pobj->BaseFlags & BASEFLAG_READY_TO_DIE);
 
-            /* Check if the handle was process owned */
-            if (gpentHmgr[ulIndex].ObjectOwner.ulObj != GDI_OBJ_HMGR_PUBLIC &&
-                gpentHmgr[ulIndex].ObjectOwner.ulObj != GDI_OBJ_HMGR_NONE)
-            {
-                /* Decrement the process handle count */
-                ASSERT(gpentHmgr[ulIndex].ObjectOwner.ulObj ==
-                       HandleToUlong(PsGetCurrentProcessId()));
-                DecrementCurrentProcessGdiHandleCount();
-            }
+            ASSERT(gpentHmgr[ulIndex].ObjectOwner.ulObj == GDI_OBJ_HMGR_PUBLIC ||
+                   gpentHmgr[ulIndex].ObjectOwner.ulObj == GDI_OBJ_HMGR_NONE);
 
             /* Push entry to the free list */
             ENTRY_vPushFreeEntry(&gpentHmgr[ulIndex]);
@@ -1236,7 +1229,7 @@ VOID
 NTAPI
 GDIOBJ_vDeleteObject(POBJ pobj)
 {
-    ULONG ulIndex;
+    ULONG ulIndex, ulOwner;
 
     /* Set the object's delete flag */
     InterlockedOr16((SHORT*)&pobj->BaseFlags, BASEFLAG_READY_TO_DIE);
@@ -1247,7 +1240,15 @@ GDIOBJ_vDeleteObject(POBJ pobj)
     if (ulIndex)
     {
         /* Reset the handle valid bit */
-        InterlockedAnd((LONG*)&gpaulRefCount[ulIndex], ~REF_MASK_VALID);
+        if (InterlockedAnd((LONG*)&gpaulRefCount[ulIndex], ~REF_MASK_VALID) & REF_MASK_VALID)
+        {
+            ulOwner = gpentHmgr[ulIndex].ObjectOwner.ulObj;
+            if (ulOwner != GDI_OBJ_HMGR_PUBLIC && ulOwner != GDI_OBJ_HMGR_NONE)
+            {
+                DecrementGdiHandleCount(ulOwner);
+                gpentHmgr[ulIndex].ObjectOwner.ulObj = GDI_OBJ_HMGR_NONE;
+            }
+        }
 
         /* Check if the object is exclusively locked */
         if (ReadULongNoFence(&pobj->dwThreadId) == PtrToUlong(PsGetCurrentThreadId()))

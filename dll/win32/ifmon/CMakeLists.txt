@@ -15,5 +15,5 @@ list(APPEND SOURCE
 add_library(ifmon MODULE ${SOURCE})
 set_module_type(ifmon win32dll UNICODE)
 target_link_libraries(ifmon uuid)
-add_importlibs(ifmon netsh ole32 advapi32 iphlpapi wlanapi msvcrt kernel32 ntdll)
+add_importlibs(ifmon netsh setupapi user32 ole32 advapi32 iphlpapi wlanapi msvcrt kernel32 ntdll)
 add_cd_file(TARGET ifmon DESTINATION reactos/system32 FOR all)

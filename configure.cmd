@@ -520,6 +520,21 @@ if not exist "%REACTOS_SOURCE_DIR%base/applications/cmdutils/glmark2/src/zlib/ad
 )
 
 
+for %%A in (amd64 i386 arm64 riscv64) do if /I "%ARCH%" == "%%A" (
+    if not exist "%REACTOS_SOURCE_DIR%submodules/mesa/include/vulkan/vulkan.h" (
+        set "_FEED_SH="
+        for /f "delims=" %%G in ('where git.exe') do (
+            if exist "%%~dpG..\bin\sh.exe" set "_FEED_SH=%%~dpG..\bin\sh.exe"
+        )
+        if not defined _FEED_SH (
+            echo Error: Install Git for Windows or run scripts/feeds update mesa in a POSIX shell.
+            exit /b 1
+        )
+        "!_FEED_SH!" "%REACTOS_SOURCE_DIR%scripts/feeds" update mesa
+        if errorlevel 1 exit /b 1
+    )
+)
+
 if EXIST CMakeCache.txt (
     del /q CMakeCache.txt
 )

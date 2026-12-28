@@ -220,6 +220,7 @@ HRESULT WINAPI DrawThemeBackground(HTHEME hTheme, HDC hdc, int iPartId,
     return DrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, pRect, &opts);
 }
 
+#ifndef __LIBERNT__
 /* Map integer 1..7 to TMT_MINDPI1..TMT_MINDPI7 */
 static int mindpi_index_to_property(int index)
 {
@@ -243,8 +244,19 @@ static int imagefile_index_to_property(int index)
  *
  * Select the image to use
  */
+#ifdef __LIBERNT__
+#define UXTHEME_SELECT_FILENAME(id) \
+    UXTHEME_FindPropertyValue(hTheme, iPartId, iStateId, TMT_FILENAME, (id), pEngine, pszEngineValue)
+#else
+#define UXTHEME_SELECT_FILENAME(id) MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, (id))
+#endif
+
 static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStateId,
-                                           const RECT *pRect, BOOL glyph, int *imageDpi)
+                                           const RECT *pRect, BOOL glyph, int *imageDpi
+#ifdef __LIBERNT__
+                                           , PTHEME_PROPERTY pEngine, LPWSTR pszEngineValue
+#endif
+                                           )
 {
     int imageselecttype = IST_NONE, glyphtype = GT_NONE;
     PTHEME_PROPERTY tp = NULL;
@@ -259,7 +271,7 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
     {
         GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_GLYPHTYPE, &glyphtype);
         if (glyphtype == GT_IMAGEGLYPH &&
-            (tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, TMT_IMAGEFILE)))
+            (tp = UXTHEME_SELECT_FILENAME(TMT_IMAGEFILE)))
                 return tp;
     }
 
@@ -281,13 +293,12 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
                     if (imageDpi)
                         *imageDpi = reqdpi;
 
-                    return MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME,
-                                                 imagefile_index_to_property(i));
+                    return UXTHEME_SELECT_FILENAME(imagefile_index_to_property(i));
                 }
             }
         }
         /* If an image couldn't be selected, choose the first one */
-        tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, TMT_IMAGEFILE1);
+        tp = UXTHEME_SELECT_FILENAME(TMT_IMAGEFILE1);
     }
     else if(imageselecttype == IST_SIZE) {
         POINT size = {pRect->right-pRect->left, pRect->bottom-pRect->top};
@@ -296,8 +307,7 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
         {
             PTHEME_PROPERTY fileProp;
 
-            fileProp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME,
-                                             imagefile_index_to_property(i));
+            fileProp = UXTHEME_SELECT_FILENAME(imagefile_index_to_property(i));
             if (!fileProp) continue;
             if (FAILED(GetThemePosition(hTheme, iPartId, iStateId, minsize_index_to_property(i),
                                         &reqsize)))
@@ -311,7 +321,11 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
                 BOOL hasAlpha;
 
                 lstrcpynW(szPath, fileProp->lpValue, min(fileProp->dwValueLen+1, ARRAY_SIZE(szPath)));
+#ifdef __LIBERNT__
+                hBmp = UXTHEME_LoadThemeBitmap(hTheme, szPath, &hasAlpha, NULL);
+#else
                 hBmp = MSSTYLES_LoadBitmap(hTheme, szPath, &hasAlpha, NULL);
+#endif
                 if(!hBmp) continue;
 
                 GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_IMAGELAYOUT, &imagelayout);
@@ -334,25 +348,31 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
             }
         }
         /* If an image couldn't be selected, choose the smallest one */
-        tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME, TMT_IMAGEFILE1);
+        tp = UXTHEME_SELECT_FILENAME(TMT_IMAGEFILE1);
     }
 
     if (!tp)
-        tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_FILENAME,
-                                   glyph ? TMT_GLYPHIMAGEFILE : TMT_IMAGEFILE);
+        tp = UXTHEME_SELECT_FILENAME(glyph ? TMT_GLYPHIMAGEFILE : TMT_IMAGEFILE);
     return tp;
 }
+
+#endif
 
 /***********************************************************************
  *      UXTHEME_LoadImage
  *
  * Load image for part/state
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const RECT *pRect,
+                          BOOL glyph, HBITMAP *hBmp, RECT *bmpRect, BOOL *hasImageAlpha,
+                          BOOL *hasDefaultTransparentColour, int *imageDpi)
+{
+    return UXTHEME_LoadPartImage((PTHEME_CLASS)hTheme, iPartId, iStateId, pRect, glyph, hBmp, bmpRect, hasImageAlpha,
+                                 hasDefaultTransparentColour, imageDpi);
+}
 #else
 static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const RECT *pRect,
-#endif
                                  BOOL glyph, HBITMAP *hBmp, RECT *bmpRect, BOOL *hasImageAlpha,
                                  BOOL *hasDefaultTransparentColour, int *imageDpi)
 {
@@ -362,14 +382,24 @@ static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const
     BITMAP bmp;
     WCHAR szPath[MAX_PATH];
     PTHEME_PROPERTY tp;
+#ifdef __LIBERNT__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 
+    tp = UXTHEME_SelectImage(hTheme, iPartId, iStateId, pRect, glyph, imageDpi, &engineProperty, engineValue);
+#else
     tp = UXTHEME_SelectImage(hTheme, iPartId, iStateId, pRect, glyph, imageDpi);
+#endif
     if(!tp) {
         FIXME("Couldn't determine image for part/state %d/%d, invalid theme?\n", iPartId, iStateId);
         return E_PROP_ID_UNSUPPORTED;
     }
     lstrcpynW(szPath, tp->lpValue, min(tp->dwValueLen+1, ARRAY_SIZE(szPath)));
+#ifdef __LIBERNT__
+    *hBmp = UXTHEME_LoadThemeBitmap(hTheme, szPath, hasImageAlpha, hasDefaultTransparentColour);
+#else
     *hBmp = MSSTYLES_LoadBitmap(hTheme, szPath, hasImageAlpha, hasDefaultTransparentColour);
+#endif
     if(!*hBmp) {
         TRACE("Failed to load bitmap %s\n", debugstr_w(szPath));
         return HRESULT_FROM_WIN32(GetLastError());
@@ -399,7 +429,9 @@ static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const
     }
     return S_OK;
 }
+#endif
 
+#ifndef __LIBERNT__
 /***********************************************************************
  *      UXTHEME_StretchBlt
  *
@@ -556,6 +588,7 @@ static inline BOOL UXTHEME_SizedBlt (HDC hdcDst, int nXOriginDst, int nYOriginDs
                                    transparent, transcolor);
     }
 }
+#endif
 
 /* Get transparency parameters passed to UXTHEME_StretchBlt() - the parameters 
  * depend on whether the image has full alpha  or whether it is 
@@ -589,6 +622,7 @@ static inline void get_transparency (HTHEME hTheme, int iPartId, int iStateId,
     }
 }
 
+#ifndef __LIBERNT__
 /* Reset alpha values in hdc to 0xFF if the background is opaque */
 static void reset_dc_alpha_values(HTHEME htheme, HDC hdc, int part_id, int state_id,
                                   const RECT *rect)
@@ -653,7 +687,7 @@ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
         hr = HRESULT_FROM_WIN32(GetLastError());
         return hr;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&MSSTYLES_ImageLock);
 #endif
     oldSrc = SelectObject(hdcSrc, bmpSrc);
@@ -670,13 +704,13 @@ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
 
     topleft.x = pRect->left;
     topleft.y = pRect->top;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(halign == HA_CENTER)      topleft.x += (dstSize.x-srcSize.x)/2;
 #else
     if(halign == HA_CENTER)      topleft.x += (dstSize.x/2)-(srcSize.x/2);
 #endif
     else if(halign == HA_RIGHT)  topleft.x += dstSize.x-srcSize.x;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(valign == VA_CENTER)      topleft.y += (dstSize.y-srcSize.y)/2;
 #else
     if(valign == VA_CENTER)      topleft.y += (dstSize.y/2)-(srcSize.y/2);
@@ -690,7 +724,7 @@ static HRESULT UXTHEME_DrawImageGlyph(HTHEME hTheme, HDC hdc, int iPartId,
     }
 
     SelectObject(hdcSrc, oldSrc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LeaveCriticalSection(&MSSTYLES_ImageLock);
 #endif
     DeleteDC(hdcSrc);
@@ -724,6 +758,7 @@ static HRESULT UXTHEME_DrawGlyph(HTHEME hTheme, HDC hdc, int iPartId,
     }
     return S_OK;
 }
+#endif
 
 /***********************************************************************
  * get_image_part_size
@@ -819,6 +854,7 @@ static HRESULT get_image_part_size(HTHEME hTheme, int iPartId, int iStateId, REC
     return hr;
 }
 
+#ifndef __LIBERNT__
 /***********************************************************************
  *      UXTHEME_DrawImageBackground
  *
@@ -851,7 +887,7 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
         hr = HRESULT_FROM_WIN32(GetLastError());
         return hr;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&MSSTYLES_ImageLock);
 #endif
     oldSrc = SelectObject(hdcSrc, bmpSrc);
@@ -875,7 +911,7 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
         GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_HALIGN, &halign);
 
         if (halign == HA_CENTER)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             rcDst.left += (dstSize.x-drawSize.x)/2;
 #else
             rcDst.left += (dstSize.x/2)-(drawSize.x/2);
@@ -883,7 +919,7 @@ static HRESULT UXTHEME_DrawImageBackground(HTHEME hTheme, HDC hdc, int iPartId,
         else if (halign == HA_RIGHT)
             rcDst.left = rcDst.right - drawSize.x;
         if (valign == VA_CENTER)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             rcDst.top  += (dstSize.y-drawSize.y)/2;
 #else
             rcDst.top  += (dstSize.y/2)-(drawSize.y/2);
@@ -1021,7 +1057,7 @@ draw_error:
         SetViewportOrgEx (hdcDst, org.x, org.y, NULL);
     }
     SelectObject(hdcSrc, oldSrc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LeaveCriticalSection(&MSSTYLES_ImageLock);
 #endif
     DeleteDC(hdcSrc);
@@ -1170,6 +1206,7 @@ static HRESULT UXTHEME_DrawBorderBackground(HTHEME hTheme, HDC hdc, int iPartId,
         return hr;
     return UXTHEME_DrawBackgroundFill(hTheme, hdc, iPartId, iStateId, &rt, pOptions);
 }
+#endif
 
 /***********************************************************************
  *      DrawThemeBackgroundEx                               (UXTHEME.@)
@@ -1191,7 +1228,9 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+#ifndef __LIBERNT__
     if (bgtype == BT_NONE) return S_OK;
+#endif
 
     /* Ensure we have a DTBGOPTS structure available, simplifies some of the code */
     opts = pOptions;
@@ -1207,6 +1246,12 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     }
     rt = *pRect;
 
+#ifdef __LIBERNT__
+    if (UXTHEME_DrawWidgetBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt) || bgtype == BT_NONE)
+        hr = S_OK;
+    else if ((hr = UXTHEME_DrawDefaultBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt, opts->dwFlags)) == S_FALSE)
+        hr = E_FAIL;
+#else
     if(bgtype == BT_IMAGEFILE)
         hr = UXTHEME_DrawImageBackground(hTheme, hdc, iPartId, iStateId, &rt, opts);
     else if(bgtype == BT_BORDERFILL)
@@ -1218,6 +1263,7 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     }
     if(SUCCEEDED(hr))
         hr = UXTHEME_DrawGlyph(hTheme, hdc, iPartId, iStateId, &rt, opts);
+#endif
     if(opts->dwFlags & DTBG_CLIPRECT) {
         if(hasClip == 0)
             SelectClipRgn(hdc, NULL);
@@ -2227,6 +2273,10 @@ HRESULT WINAPI GetThemePartSize(HTHEME hTheme, HDC hdc, int iPartId,
     if(!MSSTYLES_ValidateHandle(hTheme))
         return E_HANDLE;
 
+#ifdef __LIBERNT__
+    if (UXTHEME_GetWidgetPartSize((PTHEME_CLASS)hTheme, iPartId, iStateId, eSize, psz))
+        return S_OK;
+#endif
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
     if (bgtype == BT_NONE)
         /* do nothing */;
@@ -2335,12 +2385,39 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
 
     TRACE("(%d,%d)\n", iPartId, iStateId);
 
+#ifdef __LIBERNT__
+    if(!MSSTYLES_ValidateHandle(hTheme))
+    {
+        SetLastError(E_HANDLE);
+        return FALSE;
+    }
+#else
     if(!MSSTYLES_ValidateHandle(hTheme))
         return FALSE;
+#endif
 
+#ifdef __LIBERNT__
+    {
+        PTHEME_CLASS ThemeClass = (PTHEME_CLASS)hTheme;
+        BOOL widgetTransparent;
+
+        if (UXTHEME_IsWidgetPartTransparent(ThemeClass, iPartId, iStateId, &widgetTransparent))
+            return widgetTransparent;
+
+        if (ThemeClass->tf && ThemeClass->tf->style &&
+            (iPartId == MENU_POPUPITEM || iPartId == MENU_POPUPSEPARATOR) &&
+            !lstrcmpiW(ThemeClass->szClassName, L"MENU"))
+        {
+            WCHAR BgType[UXTHEME_VALUE_LENGTH];
+
+            if (!UXTHEME_NamedThemeValue(ThemeClass, iPartId, iStateId, L"BgType", BgType, ARRAYSIZE(BgType)))
+                return TRUE;
+        }
+    }
+#endif
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (bgtype == BT_NONE) return TRUE;
 #endif
     if (bgtype != BT_IMAGEFILE) return FALSE;

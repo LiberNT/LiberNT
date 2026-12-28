@@ -771,6 +771,9 @@ static HRESULT CDECL gif_decoder_initialize(struct decoder *iface, IStream *stre
     if (ret == GIF_ERROR)
     {
         DGifCloseFile(decoder->gif);
+#ifdef __LIBERNT__
+        decoder->gif = NULL;
+#endif
         IStream_Release(stream);
         decoder->stream = NULL;
         return E_FAIL;
@@ -1042,7 +1045,7 @@ typedef struct GifEncoder
     IStream *stream;
     CRITICAL_SECTION lock;
     BOOL initialized, info_written, committed;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL initialize_refused;
 #endif
     UINT n_frames;
@@ -1169,7 +1172,11 @@ static HRESULT WINAPI GifFrameEncode_SetSize(IWICBitmapFrameEncode *iface, UINT 
     {
         free(This->image_data);
 
+#ifdef __LIBERNT__
+        This->image_data = height <= UINT_MAX / width ? malloc(width * height) : NULL;
+#else
         This->image_data = malloc(width * height);
+#endif
         if (This->image_data)
         {
             This->width = width;
@@ -1251,7 +1258,7 @@ static HRESULT WINAPI GifFrameEncode_SetPalette(IWICBitmapFrameEncode *iface, IW
 
     EnterCriticalSection(&This->encoder->lock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->initialized && !palette_is_empty(palette))
 #else
     if (This->initialized)
@@ -1800,7 +1807,7 @@ static HRESULT WINAPI GifEncoder_Initialize(IWICBitmapEncoder *iface, IStream *s
 
     TRACE("%p,%p,%#x\n", iface, stream, option);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&This->lock);
 
     hr = encoder_check_initialize(This->initialized, &This->initialize_refused, stream, option);
@@ -2127,7 +2134,7 @@ HRESULT GifEncoder_CreateInstance(REFIID iid, void **ppv)
     This->initialized = FALSE;
     This->info_written = FALSE;
     This->committed = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->initialize_refused = FALSE;
 #endif
     This->n_frames = 0;

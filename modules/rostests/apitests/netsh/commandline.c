@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize)
+DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -112,7 +112,7 @@ START_TEST(commandline)
 
     ExitCode = RunNetsh(L"lntnosuchcommand", "", Output, sizeof(Output));
     ok(ExitCode == 1, "exit code %lu\n", ExitCode);
-    ok(strstr(Output, "The following command was not found: lntnosuchcommand.") != NULL, "output \"%s\"\n", Output);
+    ok(!strcmp(Output, "The following command was not found: lntnosuchcommand.\r\n"), "output \"%s\"\n", Output);
 
     ExitCode = RunNetsh(L"interface lntnosuchcommand", "", Output, sizeof(Output));
     ok(ExitCode == 1, "exit code %lu\n", ExitCode);

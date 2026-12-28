@@ -71,7 +71,7 @@ typedef struct
     DWORD resloader;
 } NE_TYPEINFO;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 //  From: James Houghtaling
 //  https://www.moon-soft.com/program/FORMAT/windows/ani.htm
 typedef struct taganiheader
@@ -114,7 +114,8 @@ DWORD get_best_icon_file_offset(const LPBYTE dir,
                                 int cyDesired,
                                 BOOL bIcon,
                                 DWORD fuLoad,
-                                POINT *ptHotSpot);
+                                POINT *ptHotSpot,
+                                DWORD *pcbImage);
 #endif
 
 /**********************************************************************
@@ -266,7 +267,7 @@ static BYTE * ICO_GetIconDirectory( LPBYTE peimage, LPicoICONDIR* lplpiID, ULONG
 	return 0;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static VOID USER32_RedirectToMunFile(LPWSTR lpszPath, DWORD cchPath)
 {
     static const LPCWSTR SystemDirectories[] = { L"System32", L"SysWOW64" };
@@ -312,7 +313,7 @@ static VOID USER32_RedirectToMunFile(LPWSTR lpszPath, DWORD cchPath)
  *  failure:0;
  *  success: number of icons in file (nIcons = 0) or nr of icons retrieved
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr, INT nIconIndex, UINT nIcons,
     UINT cxDesired, UINT cyDesired, UINT *pIconId, UINT flags, BOOL fIconEx, UINT **ppIconIdAlloc);
 
@@ -325,7 +326,7 @@ static UINT ICO_ExtractIconExW(
 	UINT cxDesired,
 	UINT cyDesired,
 	UINT *pIconId,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT flags,
     /* This function is called from two different code paths.
      * One is from Shell32 using the ExtractIconEx function.
@@ -340,34 +341,34 @@ static UINT ICO_ExtractIconExW(
 #endif
 {
 	UINT		ret = 0;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	UINT		cx1, cx2, cy1, cy2;
 #endif
 	UINT		*pIconIdAlloc = NULL;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	LPBYTE		pData;
 	DWORD		sig;
 #endif
 	HANDLE		hFile;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	UINT16		iconDirCount = 0,iconCount = 0;
 #endif
 	LPBYTE		peimage;
 	HANDLE		fmapping;
 	DWORD		fsizeh,fsizel;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR		szExpandedExePath[MAX_PATH];
 #endif
         WCHAR		szExePath[MAX_PATH];
         DWORD		dwSearchReturn;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%s, %d, %d, %p, 0x%08x, %d\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags, fIconEx);
 #else
 	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (RetPtr)
         *RetPtr = NULL;
 
@@ -378,7 +379,7 @@ static UINT ICO_ExtractIconExW(
         dwSearchReturn = SearchPathW(NULL, lpszExeFileName, NULL, ARRAY_SIZE(szExePath), szExePath, NULL);
         if ((dwSearchReturn == 0) || (dwSearchReturn > ARRAY_SIZE(szExePath)))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             WARN("File %s not found or path too long and fIconEx is '%d'\n",
                  debugstr_w(lpszExeFileName), fIconEx);
             if (fIconEx && !RetPtr && !pIconId)
@@ -391,13 +392,13 @@ static UINT ICO_ExtractIconExW(
 #endif
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     USER32_RedirectToMunFile(szExePath, ARRAY_SIZE(szExePath));
 #endif
 	hFile = CreateFileW(szExePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
 	if (hFile == INVALID_HANDLE_VALUE) return ret;
 	fsizel = GetFileSize(hFile,&fsizeh);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(fsizel | fsizeh))
     {
         /* Cannot map empty file */
@@ -423,7 +424,7 @@ static UINT ICO_ExtractIconExW(
 	}
 	CloseHandle(fmapping);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     _SEH2_TRY
     {
         ret = ICO_ExtractIconsFromView(peimage, fsizel, RetPtr, nIconIndex, nIcons, cxDesired, cyDesired,
@@ -452,7 +453,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
     UINT16 iconDirCount = 0, iconCount = 0;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Check if we have a min size of 2 headers RIFF & 'icon'
      * at 8 chars each plus an anih header of 36 byptes.
      * Also, is this resource an animjated icon/cursor (RIFF) */
@@ -508,7 +509,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
 	  pIconIdAlloc = HeapAlloc(GetProcessHeap(), 0, (nIcons + 2) * sizeof(UINT));
 	  if (!pIconIdAlloc)
 	    goto end;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  *ppIconIdAlloc = pIconIdAlloc;
 #endif
 	  pIconId = pIconIdAlloc;
@@ -619,63 +620,30 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
                 DWORD dataOffset;
                 LPBYTE imageData;
                 POINT hotSpot;
-#ifndef __REACTOS__
+#ifdef __LIBERNT__
+                DWORD cbTotal;
+
+                dataOffset = get_best_icon_file_offset(peimage, fsizel, cx[index], cy[index], sig == 1, flags, sig == 1 ? NULL : &hotSpot, &cbTotal);
+#else
                 LPICONIMAGE entry;
-#endif
 
                 dataOffset = get_best_icon_file_offset(peimage, fsizel, cx[index], cy[index], sig == 1, flags, sig == 1 ? NULL : &hotSpot);
+#endif
 
                 if (dataOffset)
                 {
                     HICON icon;
                     WORD *cursorData = NULL;
-#ifdef __REACTOS__
-                    BITMAPINFOHEADER bi;
-                    DWORD cbColorTable = 0, cbTotal;
-#endif
 
                     imageData = peimage + dataOffset;
-#ifdef __REACTOS__
-                    /* Calculate the size of color table */
-                    ZeroMemory(&bi, sizeof(bi));
-                    CopyMemory(&bi, imageData, sizeof(BITMAPCOREHEADER));
-                    if (bi.biBitCount <= 8)
-                    {
-                        if (bi.biSize >= sizeof(BITMAPINFOHEADER))
-                        {
-                            CopyMemory(&bi, imageData, sizeof(BITMAPINFOHEADER));
-                            if (bi.biClrUsed)
-                                cbColorTable = bi.biClrUsed * sizeof(RGBQUAD);
-                            else
-                                cbColorTable = (1 << bi.biBitCount) * sizeof(RGBQUAD);
-                        }
-                        else if (bi.biSize == sizeof(BITMAPCOREHEADER))
-                        {
-                            cbColorTable = (1 << bi.biBitCount) * sizeof(RGBTRIPLE);
-                        }
-                    }
-
-                    /* biSizeImage is the size of the raw bitmap data.
-                     * https://en.wikipedia.org/wiki/BMP_file_format */
-                    if (bi.biSizeImage == 0)
-                    {
-                         /* Calculate image size */
-#define WIDTHBYTES(width, bits) (((width) * (bits) + 31) / 32 * 4)
-                        bi.biSizeImage = WIDTHBYTES(bi.biWidth, bi.biBitCount) * (bi.biHeight / 2);
-                        bi.biSizeImage += WIDTHBYTES(bi.biWidth, 1) * (bi.biHeight / 2);
-#undef WIDTHBYTES
-                    }
-
-                    /* Calculate total size */
-                    cbTotal = bi.biSize + cbColorTable + bi.biSizeImage;
-#else
+#ifndef __LIBERNT__
                     entry = (LPICONIMAGE)(imageData);
 #endif
 
                     if(sig == 2)
                     {
                         /* we need to prepend the bitmap data with hot spots for CreateIconFromResourceEx */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         cursorData = HeapAlloc(GetProcessHeap(), 0, 2 * sizeof(WORD) + cbTotal);
 #else
                         cursorData = HeapAlloc(GetProcessHeap(), 0, entry->icHeader.biSizeImage + 2 * sizeof(WORD));
@@ -687,8 +655,9 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
                         cursorData[0] = hotSpot.x;
                         cursorData[1] = hotSpot.y;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         CopyMemory(cursorData + 2, imageData, cbTotal);
+                        cbTotal += 2 * sizeof(WORD);
 #else
                         memcpy(cursorData + 2, imageData, entry->icHeader.biSizeImage);
 #endif
@@ -696,7 +665,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
                         imageData = (LPBYTE)cursorData;
                     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     icon = CreateIconFromResourceEx(imageData, cbTotal, sig == 1, 0x00030000, cx[index], cy[index], flags);
                     if (fIconEx && sig == 1)
                         iconCount = 1;
@@ -739,7 +708,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
             goto end;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Check for boundary limit (and overflow) */
         if (((ULONG_PTR)(rootresdir + 1) < (ULONG_PTR)rootresdir) ||
             ((ULONG_PTR)(rootresdir + 1) > (ULONG_PTR)peimage + fsizel))
@@ -840,7 +809,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
 	    xresdir = find_entry_by_id(iconresdir, LOWORD(pIconId[i]), rootresdir);
             if( !xresdir )
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
               /* XP/2K3 can decode icons this way. Vista/7 cannot. This handles
                * damaged Resources in 'Icon Group' by falling back to 'Icon' resources.
                * Older Watcom C/C++ compilers can generate such a case */
@@ -931,7 +900,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
 	}			/* if(sig == IMAGE_NT_SIGNATURE) */
 
 end:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return ret;
 #else
 	UnmapViewOfFile(peimage);	/* success */
@@ -974,7 +943,7 @@ UINT WINAPI PrivateExtractIconsW (
 	{
 	  WARN("Uneven number %d of icons requested for small and large icons!\n", nIcons);
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ICO_ExtractIconExW(lpwstrFile, phicon, nIndex, nIcons, sizeX, sizeY,
                               pIconId, flags, TRUE);
 #else
@@ -999,7 +968,7 @@ UINT WINAPI PrivateExtractIconsA (
     UINT ret;
     INT len = MultiByteToWideChar(CP_ACP, 0, lpstrFile, -1, NULL, 0);
     LPWSTR lpwstrFile = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lpwstrFile == NULL)
         return 0;
 #endif
@@ -1029,7 +998,7 @@ UINT WINAPI PrivateExtractIconExW (
 	TRACE("%s %d %p %p %d\n",
 	debugstr_w(lpwstrFile),nIndex,phIconLarge, phIconSmall, nIcons);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (nIndex == -1 || (!phIconSmall && !phIconLarge))
       /* get the number of icons */
       return ICO_ExtractIconExW(lpwstrFile, NULL, 0, 0, 0, 0, NULL,
@@ -1042,7 +1011,7 @@ UINT WINAPI PrivateExtractIconExW (
 
 	if (nIcons == 1 && phIconSmall && phIconLarge)
 	{
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  HICON hIcon[2] = { NULL, NULL };
 #else
 	  HICON hIcon[2];
@@ -1052,7 +1021,7 @@ UINT WINAPI PrivateExtractIconExW (
 	  cxsmicon = GetSystemMetrics(SM_CXSMICON);
 	  cysmicon = GetSystemMetrics(SM_CYSMICON);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       ret = ICO_ExtractIconExW(lpwstrFile, hIcon, nIndex, 2,
                                cxicon | (cxsmicon<<16),
                                cyicon | (cysmicon<<16), NULL,
@@ -1071,7 +1040,7 @@ UINT WINAPI PrivateExtractIconExW (
 	  /* extract n small icons */
 	  cxsmicon = GetSystemMetrics(SM_CXSMICON);
 	  cysmicon = GetSystemMetrics(SM_CYSMICON);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       ret = ICO_ExtractIconExW(lpwstrFile, phIconSmall, nIndex, nIcons, cxsmicon,
                                cysmicon, NULL, LR_DEFAULTCOLOR, FALSE);
 #else
@@ -1084,7 +1053,7 @@ UINT WINAPI PrivateExtractIconExW (
 	  /* extract n large icons */
 	  cxicon = GetSystemMetrics(SM_CXICON);
 	  cyicon = GetSystemMetrics(SM_CYICON);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        ret = ICO_ExtractIconExW(lpwstrFile, phIconLarge, nIndex, nIcons, cxicon,
                                 cyicon, NULL, LR_DEFAULTCOLOR, FALSE);
 #else
@@ -1108,7 +1077,7 @@ UINT WINAPI PrivateExtractIconExA (
 	UINT ret;
 	INT len = MultiByteToWideChar(CP_ACP, 0, lpstrFile, -1, NULL, 0);
 	LPWSTR lpwstrFile = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lpwstrFile == NULL)
         return 0;
 #endif

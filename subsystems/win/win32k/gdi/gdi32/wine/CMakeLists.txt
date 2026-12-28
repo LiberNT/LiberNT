@@ -16,6 +16,7 @@ list(APPEND SOURCE
     uniscribe/bracket.c
     uniscribe/breaking.c
     uniscribe/direction.c
+    uniscribe/fallback_cache.c
     uniscribe/indic.c
     uniscribe/indicsyllable.c
     uniscribe/linebreak.c

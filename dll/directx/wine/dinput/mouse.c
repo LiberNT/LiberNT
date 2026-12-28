@@ -77,7 +77,7 @@ HRESULT mouse_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instance,
     instance->dwSize = size;
     instance->guidInstance = GUID_SysMouse;
     instance->guidProduct = GUID_SysMouse;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (version >= 0x0800) instance->dwDevType = DI8DEVTYPE_MOUSE | (DI8DEVTYPEMOUSE_UNKNOWN << 8);
     else instance->dwDevType = DIDEVTYPE_MOUSE | (DIDEVTYPEMOUSE_UNKNOWN << 8);
     MultiByteToWideChar( CP_ACP, 0, "Mouse", -1, instance->tszInstanceName, MAX_PATH );
@@ -533,7 +533,7 @@ HRESULT mouse_create_device( struct dinput *dinput, const GUID *guid, IDirectInp
 
     mouse_enum_device( 0, 0, &impl->base.instance, dinput->dwVersion );
     impl->base.caps.dwDevType = impl->base.instance.dwDevType;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     impl->base.caps.dwFirmwareRevision = 100;
     impl->base.caps.dwHardwareRevision = 100;
 #endif

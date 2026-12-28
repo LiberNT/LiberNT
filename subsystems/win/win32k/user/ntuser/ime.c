@@ -37,8 +37,10 @@ LCID glcidSystem = 0;
 
 static inline PIMEUI FASTCALL IntGetImeUIFromWnd(_In_ PWND pWnd)
 {
-    ASSERT(pWnd->cbwndExtra >= sizeof(PIMEUI));
     PIMEWND pImeWnd = (PIMEWND)pWnd;
+
+    if (pWnd->cbwndExtra < sizeof(PIMEUI))
+        return NULL;
     return pImeWnd->pimeui;
 }
 
@@ -773,7 +775,7 @@ NtUserBuildHimcList(
 
     _SEH2_TRY
     {
-        ProbeForWrite(phList, dwCount * sizeof(HIMC), 1);
+        ProbeArrayForWrite(phList, sizeof(HIMC), dwCount, 1);
         ProbeForWrite(pdwCount, sizeof(DWORD), 1);
         *pdwCount = dwRealCount = UserBuildHimcList(pti, dwCount, phList);
     }
@@ -2124,7 +2126,6 @@ co_IntCreateDefaultImeWindow(
     if (pImeWnd)
     {
         pimeui = IntGetImeUIFromWnd(pImeWnd);
-        ASSERT(pimeui);
         _SEH2_TRY
         {
             ProbeForWrite(pimeui, sizeof(*pimeui), 1);

@@ -214,7 +214,7 @@ ScmCreateNewControlPipe(
     SecurityAttributes.bInheritHandle = FALSE;
 
     pServiceImage->hControlPipe = CreateNamedPipeW(szControlPipeName,
-                                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
                                                    100,
                                                    8000,
@@ -233,12 +233,12 @@ ScmCreateNewControlPipe(
 
 
 static PSERVICE_IMAGE
-ScmGetServiceImageByImagePath(LPWSTR lpImagePath)
+ScmFindSharedServiceImage(PCWSTR lpImagePath)
 {
     PLIST_ENTRY ImageEntry;
     PSERVICE_IMAGE CurrentImage;
 
-    DPRINT("ScmGetServiceImageByImagePath(%S) called\n", lpImagePath);
+    DPRINT("ScmFindSharedServiceImage(%S) called\n", lpImagePath);
 
     ImageEntry = ImageListHead.Flink;
     while (ImageEntry != &ImageListHead)
@@ -246,7 +246,8 @@ ScmGetServiceImageByImagePath(LPWSTR lpImagePath)
         CurrentImage = CONTAINING_RECORD(ImageEntry,
                                          SERVICE_IMAGE,
                                          ImageListEntry);
-        if (!CurrentImage->bStopping && _wcsicmp(CurrentImage->pszImagePath, lpImagePath) == 0)
+        if (CurrentImage->bSharedProcess && !CurrentImage->bStopping &&
+            _wcsicmp(CurrentImage->pszImagePath, lpImagePath) == 0)
         {
             DPRINT("Found image: '%S'\n", CurrentImage->pszImagePath);
             return CurrentImage;
@@ -626,6 +627,52 @@ ScmLoadSystemProfile(VOID)
 
 
 static DWORD
+ScmAppendHostedServiceName(
+    _In_ PSERVICE pService,
+    _Inout_ PUNICODE_STRING ImagePath)
+{
+    static const WCHAR Svchost[] = L"\\svchost.exe";
+    static const WCHAR Option[] = L" -s ";
+    const SIZE_T SvchostLength = RTL_NUMBER_OF(Svchost) - 1;
+    UNICODE_STRING Hosted;
+    PCWSTR End;
+    SIZE_T Length;
+
+    ASSERT(ImagePath->Buffer != NULL);
+    ASSERT(pService->lpServiceName != NULL);
+
+    if (!(pService->Status.dwServiceType & SERVICE_WIN32_OWN_PROCESS))
+        return ERROR_SUCCESS;
+
+    End = wcschr(ImagePath->Buffer, L' ');
+    if (End == NULL)
+        End = ImagePath->Buffer + wcslen(ImagePath->Buffer);
+    if ((SIZE_T)(End - ImagePath->Buffer) < SvchostLength ||
+        _wcsnicmp(End - SvchostLength, Svchost, SvchostLength) != 0)
+        return ERROR_SUCCESS;
+
+    Length = ImagePath->Length + sizeof(Option) + wcslen(pService->lpServiceName) * sizeof(WCHAR);
+    if (Length > UNICODE_STRING_MAX_BYTES)
+        return ERROR_INVALID_DATA;
+
+    Hosted.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (Hosted.Buffer == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Hosted.Length = 0;
+    Hosted.MaximumLength = (USHORT)Length;
+    RtlAppendUnicodeStringToString(&Hosted, ImagePath);
+    RtlAppendUnicodeToString(&Hosted, Option);
+    RtlAppendUnicodeToString(&Hosted, pService->lpServiceName);
+    ASSERT(Hosted.Length + sizeof(WCHAR) == Length);
+    Hosted.Buffer[Hosted.Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    RtlFreeUnicodeString(ImagePath);
+    *ImagePath = Hosted;
+    return ERROR_SUCCESS;
+}
+
+
+static DWORD
 ScmCreateOrReferenceServiceImage(PSERVICE pService)
 {
     RTL_QUERY_REGISTRY_TABLE QueryTable[3];
@@ -665,10 +712,19 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
         return RtlNtStatusToDosError(Status);
     }
 
+    dwError = ScmAppendHostedServiceName(pService, &ImagePath);
+    if (dwError != ERROR_SUCCESS)
+    {
+        RtlFreeUnicodeString(&ObjectName);
+        RtlFreeUnicodeString(&ImagePath);
+        return dwError;
+    }
+
     DPRINT("ImagePath: '%wZ'\n", &ImagePath);
     DPRINT("ObjectName: '%wZ'\n", &ObjectName);
 
-    pServiceImage = ScmGetServiceImageByImagePath(ImagePath.Buffer);
+    if (pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS)
+        pServiceImage = ScmFindSharedServiceImage(ImagePath.Buffer);
     if (pServiceImage == NULL)
     {
         dwRecordSize = sizeof(SERVICE_IMAGE) +
@@ -685,6 +741,7 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
             goto done;
         }
 
+        pServiceImage->bSharedProcess = (pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) != 0;
         pServiceImage->dwImageRunCount = 1;
         pServiceImage->hControlPipe = INVALID_HANDLE_VALUE;
         pServiceImage->hProcess = INVALID_HANDLE_VALUE;
@@ -759,7 +816,8 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
     }
     else
     {
-//        if ((lpService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0)
+        ASSERT(pServiceImage->bSharedProcess);
+        ASSERT(pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS);
 
         /* Fail if services in an image use different accounts */
         if (!ScmIsSameServiceAccount(pServiceImage->pszAccountName, ObjectName.Buffer))
@@ -1255,12 +1313,10 @@ ScmCreateNewServiceRecord(LPCWSTR lpServiceName,
     lpService->Status.dwServiceType = dwServiceType;
     lpService->Status.dwCurrentState = SERVICE_STOPPED;
     lpService->Status.dwControlsAccepted = 0;
-    lpService->Status.dwWin32ExitCode =
-        (dwStartType == SERVICE_DISABLED) ? ERROR_SERVICE_DISABLED : ERROR_SERVICE_NEVER_STARTED;
+    lpService->Status.dwWin32ExitCode = ERROR_SERVICE_NEVER_STARTED;
     lpService->Status.dwServiceSpecificExitCode = 0;
     lpService->Status.dwCheckPoint = 0;
-    lpService->Status.dwWaitHint =
-        (dwServiceType & SERVICE_DRIVER) ? 0 : 2000; /* 2 seconds */
+    lpService->Status.dwWaitHint = 0;
 
     return ERROR_SUCCESS;
 }
@@ -1306,19 +1362,11 @@ ScmDeleteServiceRecord(PSERVICE lpService)
     DPRINT("Done\n");
 }
 
-DWORD
-Int_EnumDependentServicesW(HKEY hServicesKey,
-                           PSERVICE lpService,
-                           DWORD dwServiceState,
-                           PSERVICE *lpServices,
-                           LPDWORD pcbBytesNeeded,
-                           LPDWORD lpServicesReturned);
-
 DWORD ScmDeleteService(PSERVICE lpService)
 {
     DWORD dwError;
-    DWORD pcbBytesNeeded = 0;
-    DWORD dwServicesReturned = 0;
+    PSERVICE *lpDependents;
+    DWORD dwDependents;
     HKEY hServicesKey;
 
     ASSERT(lpService->RefCount == 0);
@@ -1335,16 +1383,14 @@ DWORD ScmDeleteService(PSERVICE lpService)
         return dwError;
     }
 
-    /* Call the function with NULL, just to get bytes we need */
-    Int_EnumDependentServicesW(hServicesKey,
-                               lpService,
-                               SERVICE_ACTIVE,
-                               NULL,
-                               &pcbBytesNeeded,
-                               &dwServicesReturned);
-
-    /* If pcbBytesNeeded returned a value then there are services running that are dependent on this service */
-    if (pcbBytesNeeded)
+    dwError = ScmGetDependentServices(lpService, SERVICE_ACTIVE, &lpDependents, &dwDependents);
+    if (dwError != ERROR_SUCCESS)
+    {
+        RegCloseKey(hServicesKey);
+        return dwError;
+    }
+    HeapFree(GetProcessHeap(), 0, lpDependents);
+    if (dwDependents != 0)
     {
         DPRINT1("Deletion failed due to running dependencies\n");
         RegCloseKey(hServicesKey);
@@ -1364,6 +1410,8 @@ DWORD ScmDeleteService(PSERVICE lpService)
         DPRINT1("Failed to delete the Service Registry key\n");
         return dwError;
     }
+
+    ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
     /* Delete the Service */
     ScmDeleteServiceRecord(lpService);
@@ -1503,6 +1551,12 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     lpService->dwErrorControl = dwErrorControl;
     lpService->dwTag = dwTagId;
 
+    dwSize = sizeof(lpService->dwServiceSidType);
+    if (RegGetValueW(hServiceKey, NULL, L"ServiceSidType", RRF_RT_REG_DWORD, NULL,
+                     &lpService->dwServiceSidType, &dwSize) != ERROR_SUCCESS ||
+        dwSize != sizeof(lpService->dwServiceSidType))
+        lpService->dwServiceSidType = SERVICE_SID_TYPE_NONE;
+
     if (lpGroup != NULL)
     {
         dwError = ScmSetServiceGroup(lpService, lpGroup);
@@ -1532,14 +1586,14 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     else
         ScmGenerateServiceTag(lpService);
 
-    if (lpService->Status.dwServiceType & SERVICE_WIN32)
+    if (lpService->Status.dwServiceType & (SERVICE_WIN32 | SERVICE_DRIVER))
     {
         dwError = ScmReadSecurityDescriptor(hServiceKey,
                                             &lpService->pSecurityDescriptor);
         if (dwError != ERROR_SUCCESS)
             goto done;
 
-        /* Assing the default security descriptor if the security descriptor cannot be read */
+        /* Assign a default descriptor when none was persisted */
         if (lpService->pSecurityDescriptor == NULL)
         {
             DPRINT("No security descriptor found! Assign default security descriptor\n");
@@ -2731,6 +2785,7 @@ ScmLoadServiceAtDepth(PSERVICE Service,
             ScmLockDatabaseExclusive();
             Service->Status.dwCurrentState = SERVICE_START_PENDING;
             Service->Status.dwControlsAccepted = 0;
+            Service->Status.dwWaitHint = SERVICE_START_WAIT_HINT;
             ScmNotifyServiceStatus(Service);
             ScmReferenceService(Service);
             ScmUnlockDatabase();
@@ -2984,20 +3039,16 @@ ScmIsDelayedAutoStart(
     _In_ PSERVICE Service)
 {
     HKEY hServiceKey;
-    DWORD dwValue = 0;
-    DWORD dwSize = sizeof(dwValue);
-    DWORD dwType;
+    BOOL bDelayed;
 
     if (Service->dwStartType != SERVICE_AUTO_START ||
         !(Service->Status.dwServiceType & SERVICE_WIN32))
         return FALSE;
     if (ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
         return FALSE;
-    if (RegQueryValueExW(hServiceKey, L"DelayedAutostart", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) != ERROR_SUCCESS ||
-        dwType != REG_DWORD)
-        dwValue = 0;
+    bDelayed = ScmReadDelayedAutoStart(hServiceKey);
     RegCloseKey(hServiceKey);
-    return dwValue != 0;
+    return bDelayed;
 }
 
 
