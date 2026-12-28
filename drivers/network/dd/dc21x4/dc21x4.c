@@ -254,11 +254,11 @@ DcTransmitTimeoutRecoveryWorker(
     DcStopTxRxProcess(Adapter);
     DC_WRITE(Adapter, DcCsr6_OpMode, Adapter->OpMode);
 
-    NdisDprAcquireSpinLock(&Adapter->SendLock);
+    NdisAcquireSpinLock(&Adapter->SendLock);
 
     DC_WRITE(Adapter, DcCsr1_TxPoll, DC_TX_POLL_DOORBELL);
 
-    NdisDprReleaseSpinLock(&Adapter->SendLock);
+    NdisReleaseSpinLock(&Adapter->SendLock);
 
     NdisReleaseSpinLock(&Adapter->ModeLock);
 }
@@ -276,7 +276,7 @@ DcCheckForHang(
     if (!(Adapter->Flags & DC_ACTIVE))
         return FALSE;
 
-    NdisDprAcquireSpinLock(&Adapter->SendLock);
+    NdisAcquireSpinLock(&Adapter->SendLock);
 
     if (Adapter->TcbSlots != (DC_TRANSMIT_BLOCKS - DC_TCB_RESERVE))
     {
@@ -285,7 +285,7 @@ DcCheckForHang(
         Adapter->LastTcbCompleted = TcbCompleted;
     }
 
-    NdisDprReleaseSpinLock(&Adapter->SendLock);
+    NdisReleaseSpinLock(&Adapter->SendLock);
 
     if (TxHang)
     {
