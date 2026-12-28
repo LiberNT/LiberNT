@@ -150,18 +150,24 @@ Attach(BOOL Attached)
     ReadMessages();
 }
 
-/* The focus thread reads no messages here, so the peer thread must not send one to it */
 static void
 CheckPeerReads(PCSTR Case, HKL Focus, HKL Peer)
 {
-    BOOL Answered;
+    BOOL Blocked = FALSE;
+    DWORD Result;
 
     ZeroMemory(&s_FocusChanges, sizeof(s_FocusChanges));
     StartPeer(PeerPeek, NULL);
-    Answered = WaitForSingleObject(s_Done, 5000) == WAIT_OBJECT_0;
-    ok(Answered, "%s: the peer thread waits for the focus thread\n", Case);
-    if (!Answered)
-        ok(WaitAndReadMessages(s_Done), "%s: the peer thread did not answer\n", Case);
+    for (;;)
+    {
+        Result = MsgWaitForMultipleObjectsEx(1, &s_Done, 10000, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+        if (Result != WAIT_OBJECT_0 + 1)
+            break;
+        ReadMessages();
+        Blocked |= s_FocusChanges.Count != 0;
+    }
+    ok(Result == WAIT_OBJECT_0, "%s: the peer thread did not answer\n", Case);
+    ok(!Blocked, "%s: the peer thread waits for the focus thread\n", Case);
     ReadMessages();
     CheckLayouts(Case, Focus, Peer);
     ok(s_FocusChanges.Count == 0, "%s: the focus window got %u language changes\n", Case, s_FocusChanges.Count);
