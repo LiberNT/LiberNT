@@ -216,6 +216,7 @@ DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD In
     return ERROR_SUCCESS;
 }
 
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE pGraphicsDevice) { return Removed[IndexOfDevice(pGraphicsDevice)]; }
 BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice, PBOOL WasRemoved)
 {
     ULONG Index = IndexOfDevice(pGraphicsDevice);

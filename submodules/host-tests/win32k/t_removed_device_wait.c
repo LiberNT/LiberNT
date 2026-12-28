@@ -151,8 +151,51 @@ static VOID RunRemoved(const char *Case, ULONG Displays, BOOL Parked)
     HOST_CHECK_MSG(Unregistered == 1, "%s: %u notifications unregistered", Case, Unregistered);
 }
 
+/* After the console changed hands a device without the desktop can still be the primary one */
+static VOID TestReleasedPrimary(BOOL Disconnected, BOOL Primary, BOOL InUse)
+{
+    static DEVICE_OBJECT OtherObject;
+
+    Start(1, FALSE);
+    OnDesktop = InUse;
+    Leaving->StateFlags = Primary ? DISPLAY_DEVICE_PRIMARY_DEVICE : 0;
+    if (Disconnected)
+    {
+        Leaving->DeviceObject = NULL;
+        Leaving->FileObject = NULL;
+    }
+    OtherDevice.DeviceObject = &OtherObject;
+    OtherDevice.pNextGraphicsDevice = NULL;
+    Leaving->pNextGraphicsDevice = &OtherDevice;
+    gpGraphicsDeviceLast = &OtherDevice;
+    gpPrimaryGraphicsDevice = Primary ? Leaving : &OtherDevice;
+    Notify->bRemoved = !Disconnected;
+    UserEnterExclusive();
+    if (Disconnected)
+        EngpReleaseDisconnectedGraphicsDevice();
+    else
+        EngpReleaseRemovedGraphicsDevices();
+    UserLeave();
+    if (InUse)
+    {
+        HOST_CHECK(gpGraphicsDeviceFirst == Leaving && gpPrimaryGraphicsDevice == (Primary ? Leaving : &OtherDevice));
+    }
+    else
+    {
+        HOST_CHECK(gpGraphicsDeviceFirst == &OtherDevice && gpGraphicsDeviceLast == &OtherDevice);
+        HOST_CHECK_MSG(gpPrimaryGraphicsDevice == (Primary ? NULL : &OtherDevice), "the primary device was freed");
+    }
+    gpPrimaryGraphicsDevice = NULL;
+    gpGraphicsDeviceFirst = gpGraphicsDeviceLast = NULL;
+}
+
 int main(void)
 {
+    ULONG Case;
+
+    for (Case = 0; Case < 8; Case++)
+        TestReleasedPrimary(Case & 1, (Case & 2) != 0, (Case & 4) != 0);
+
     RunRemoved("the only display", 1, FALSE);
     RunRemoved("the only display, another is parked", 1, TRUE);
     RunRemoved("one display of two", 2, FALSE);

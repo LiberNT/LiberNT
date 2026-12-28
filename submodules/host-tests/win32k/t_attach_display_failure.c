@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A display that cannot join the desktop leaves no trace on its device or its driver
+ * PURPOSE:     A display that cannot join the desktop leaves no trace on its device or its driver, and one that takes the desktop gets its mode set
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -20,6 +20,7 @@ static GRAPHICS_DEVICE Present, Joining;
 static PDEVOBJ Global;
 
 PMDEVOBJ gpmdev;
+PGDI_HANDLE_TABLE GdiHandleTable;
 HSURF gahsurfHatch[HS_DDI_MAX];
 DRVFN gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw + 1];
 
@@ -35,6 +36,7 @@ VOID NTAPI GDIOBJ_vReferenceObjectByPointer(POBJ pobj) { }
 VOID NTAPI GDIOBJ_vDereferenceObject(POBJ pobj) { }
 PGDIOBJ NTAPI GDIOBJ_ShareLockObj(HGDIOBJ Object, DWORD Type) { return (PGDIOBJ)Object; }
 VOID NTAPI EngpReleasePointer(PPDEVOBJ ppdev) { }
+PPDEVOBJ MultiScreenDevice(PPDEVOBJ ppdev) { return ppdev; }
 DWORD EngpGetDisplayDriverAccelerationLevel(PGRAPHICS_DEVICE pGraphicsDevice) { return 0; }
 UINT NTAPI UserGetSystemDpi(VOID) { return 96; }
 BOOL NTAPI LDEVOBJ_bCaptureScreenMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *pdm, PDEVMODEW *ppdm) { return FALSE; }
@@ -78,6 +80,49 @@ static HSURF APIENTRY EnableSurface(DHPDEV Dhpdev)
     return (HSURF)&Surface;
 }
 
+static BOOL APIENTRY AssertMode(DHPDEV Dhpdev, BOOL Enable)
+{
+    HOST_CHECK(!Enable);
+    return TRUE;
+}
+
+/* The device was unplugged and is back, and a program kept a DC on it: its PDEV is still open, but the device lost its mode */
+static VOID TestMoveToOpenPdev(PDEVMODEW Mode)
+{
+    static GDI_HANDLE_TABLE Table;
+    static PDEVOBJ Open;
+    static SURFACE Shown;
+    static MDEVOBJ Desktop[2];
+    DEVMODEW MainMode = *Mode;
+
+    Failure = FailCount;
+    GdiHandleTable = &Table;
+    gpmdev = Desktop;
+    Desktop->cDev = 1;
+    Desktop->ppdevGlobal = Desktop->dev[0].ppdev = &Global;
+    Global.pSurface = &Shown;
+    Global.pdmwDev = &MainMode;
+    Global.pldev = &Driver;
+    Global.pfn = Driver.pfn;
+    Global.pGraphicsDevice = &Present;
+    Present.StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
+    Joining.StateFlags = 0;
+    Mode->dmLogPixels = (WORD)UserGetSystemDpi();
+    Mode->dmFields |= DM_LOGPIXELS;
+    Open.cPdevRefs = 1;
+    Open.pGraphicsDevice = &Joining;
+    Open.pdmwDev = Mode;
+    Open.pSurface = &Surface;
+    Open.pldev = &Driver;
+    Open.pfn = Driver.pfn;
+    gppdevList = &Open;
+    Enabled = 0;
+    HOST_CHECK(PDEVOBJ_bMoveToDisplay(&Global, &Joining, Mode));
+    HOST_CHECK(Global.pGraphicsDevice == &Joining && Present.StateFlags == 0);
+    HOST_CHECK_MSG(Enabled == 1, "the mode is set %u times on the display that takes the desktop", Enabled);
+    HOST_CHECK((Open.flFlags & PDEV_DISABLED) && Open.cPdevRefs == 1);
+}
+
 int main(void)
 {
     MDEVOBJ *Desktop, *Before;
@@ -91,6 +136,7 @@ int main(void)
     Driver.pfn.DisablePDEV = DisablePdev;
     Driver.pfn.EnableSurface = EnableSurface;
     Driver.pfn.DisableSurface = DisableSurface;
+    Driver.pfn.AssertMode = AssertMode;
     for (Failure = 0; Failure < FailCount; Failure++)
     {
         for (Flags = 0; Flags <= DISPLAY_DEVICE_REMOVABLE; Flags += DISPLAY_DEVICE_REMOVABLE)
@@ -116,5 +162,6 @@ int main(void)
             ExFreePoolWithTag(Desktop, GDITAG_MDEV);
         }
     }
+    TestMoveToOpenPdev(&Mode);
     return HOST_CHECK_DONE();
 }

@@ -79,6 +79,14 @@ EngpGetDisconnectedGraphicsDevice(VOID);
 
 VOID
 NTAPI
+EngpReleaseDisconnectedGraphicsDevice(VOID);
+
+BOOLEAN
+EngpIsDisconnectedGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+VOID
+NTAPI
 EngpReleaseAllGraphicsDevices(VOID);
 
 /* Read configuration of a graphics card from registry:

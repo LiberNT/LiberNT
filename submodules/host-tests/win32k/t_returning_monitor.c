@@ -23,6 +23,8 @@ BOOL NTAPI LDEVOBJ_bCaptureScaledMode(PGRAPHICS_DEVICE pGraphicsDevice, const DE
 PPDEVOBJ gppdevDetached;
 BOOLEAN gbConsoleSession = TRUE;
 ULONG gulRemoteSessionId = MAXULONG;
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
 
 static BOOL MainSaved;

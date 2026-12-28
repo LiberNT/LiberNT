@@ -1436,7 +1436,8 @@ PDEVOBJ_bMoveToDisplay(
     if (!gppdevDetached)
     {
         StateFlags = pGraphicsDevice->StateFlags;
-        ppdevNew = PDEVOBJ_Create(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+        /* As for a display that joins, the mode of a PDEV still open is no longer set on the device */
+        ppdevNew = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY, FALSE);
         pGraphicsDevice->StateFlags = StateFlags;
         if (ppdevNew && PDEVOBJ_bExchangeDisplay(ppdev, ppdevNew))
         {

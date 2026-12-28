@@ -118,7 +118,6 @@ FreeDeviceImpl(VOID)
 static const WCHAR gszDisconnectedDisplayNtName[] = L"\\Device\\DisconnectedDisplay";
 
 /* The disconnected display is the only graphics device that has no video device object */
-static
 BOOLEAN
 EngpIsDisconnectedGraphicsDevice(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
@@ -574,6 +573,8 @@ EngpReleaseRemovedGraphicsDevices(VOID)
             {
                 pGraphicsDevice = pNotify->pGraphicsDevice;
                 EngpUnlinkGraphicsDevice(pGraphicsDevice);
+                if (gpPrimaryGraphicsDevice == pGraphicsDevice)
+                    gpPrimaryGraphicsDevice = NULL;
                 break;
             }
         }
@@ -607,6 +608,36 @@ EngpGetDisconnectedGraphicsDevice(VOID)
     }
     EngReleaseSemaphore(ghsemGraphicsDeviceList);
     return pGraphicsDevice;
+}
+
+/* The console session lists the disconnected display only while its desktop has no other */
+VOID
+NTAPI
+EngpReleaseDisconnectedGraphicsDevice(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+
+    ASSERT(UserIsEnteredExclusive());
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    for (pGraphicsDevice = gpGraphicsDeviceFirst; pGraphicsDevice; pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+    {
+        if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+            break;
+    }
+    if (pGraphicsDevice &&
+        ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || PDEVOBJ_bGraphicsDeviceInUse(pGraphicsDevice)))
+    {
+        pGraphicsDevice = NULL;
+    }
+    if (pGraphicsDevice)
+    {
+        EngpUnlinkGraphicsDevice(pGraphicsDevice);
+        if (gpPrimaryGraphicsDevice == pGraphicsDevice)
+            gpPrimaryGraphicsDevice = NULL;
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    if (pGraphicsDevice)
+        EngpFreeGraphicsDevice(pGraphicsDevice);
 }
 
 /* A session that gives the console away leaves every display it no longer draws on to the next console session */
@@ -701,8 +732,6 @@ EngpRegisterDisconnectedGraphicsDevice(VOID)
     static const WCHAR Description[] = L"Disconnected Display";
     PGRAPHICS_DEVICE pGraphicsDevice, pRegistered;
     PWSTR pwsz;
-
-    ASSERT(!EngpIsConsoleSession() || !EngpOwnsConsole());
 
     if (EngpIsGraphicsDeviceRegistered(gszDisconnectedDisplayNtName))
         return STATUS_SUCCESS;
