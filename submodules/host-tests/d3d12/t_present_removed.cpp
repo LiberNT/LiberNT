@@ -16,7 +16,7 @@
 #define DEVICE 0x40000280u
 
 static int Checks, Failures;
-static UINT Queries, Signals;
+static UINT Queries, Reservations, Signals;
 static NTSTATUS Answer;
 static D3DKMT_DEVICEEXECUTION_STATE State;
 
@@ -31,6 +31,16 @@ NTSTATUS APIENTRY D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *Query)
     if (Answer < 0)
         return Answer;
     Query->ExecutionState = State;
+    return STATUS_SUCCESS;
+}
+
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+{
+    const DWM_DX_SURFACE_EXCHANGE *Exchange = (const DWM_DX_SURFACE_EXCHANGE *)Param;
+
+    ++Reservations;
+    CHECK(Routine == DWM_ROUTINE_DXSURFACE);
+    CHECK(Exchange->StructSize == sizeof(*Exchange) && Exchange->Action == DWM_DX_SURFACE_RESERVE);
     return STATUS_SUCCESS;
 }
 
@@ -89,15 +99,17 @@ TestLoss(NTSTATUS Status, D3DKMT_DEVICEEXECUTION_STATE Lost)
 
     Answer = STATUS_SUCCESS;
     State = D3DKMT_DEVICEEXECUTION_ACTIVE;
-    Signals = 0;
+    Signals = Reservations = 0;
     CHECK(Chain->Present1(1, 0, NULL) == S_OK);
     CHECK(Chain->record_count == 1 && Chain->present_count == 1 && Chain->current == 1 && Signals == 1);
+    CHECK(Chain->surface_reserved == 1 && Reservations == 1);
 
     Answer = Status;
     State = Lost;
     CHECK(Chain->Present1(1, DXGI_PRESENT_TEST, NULL) == S_OK);
     CHECK(Chain->Present1(1, 0, NULL) == DXGI_ERROR_DEVICE_REMOVED);
     CHECK(Chain->record_count == 1 && Chain->present_count == 1 && Chain->current == 1 && Signals == 1);
+    CHECK(Chain->surface_reserved == 1 && Reservations == 1);
     CHECK(Device->removed_reason == DXGI_ERROR_DEVICE_REMOVED);
 
     Queries = 0;
