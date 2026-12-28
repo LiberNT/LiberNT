@@ -78,6 +78,8 @@ typedef struct _GRAPHICS_DEVICE
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
     BOOLEAN          bLeftThisSession;
+    BOOLEAN          bSourceOff;                     /* This session switched its source off */
+    BOOLEAN          bSourceOnToJoin;                /* Its source went on for a join that is still running */
     SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 

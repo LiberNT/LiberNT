@@ -123,9 +123,81 @@ static VOID TestFailedAttach(VOID)
     FailAttach = TRUE;
     SetLost(0);
     CheckDesktop("the display cannot join", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the display cannot join: its source is on");
     FailAttach = FALSE;
     Update();
     CheckDesktop("the display joins with the next update", 3);
+}
+
+static VOID TestNoModes(VOID)
+{
+    ULONG Count = ModeCounts[1];
+
+    Start(2);
+    SetLost(2);
+    ModeCounts[1] = 0;
+    SetLost(0);
+    CheckDesktop("the monitor lists no modes", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the monitor lists no modes: its source is on");
+    ModeCounts[1] = Count;
+    Update();
+    CheckDesktop("the monitor lists its modes with the next update", 3);
+}
+
+/* One display joins while the other cannot */
+static VOID TestOneOfTwoJoins(VOID)
+{
+    ULONG Count = ModeCounts[2];
+
+    Start(3);
+    SetLost(6);
+    ModeCounts[2] = 0;
+    SetLost(0);
+    CheckDesktop("one of two joins", 3);
+    HOST_CHECK_MSG(!SourceOn[2], "one of two joins: the source of the other is on");
+    ModeCounts[2] = Count;
+    Update();
+    CheckDesktop("the other joins with the next update", 7);
+}
+
+/* A source that was on before the display tried to join is not switched off */
+static VOID TestSourceAlreadyOn(VOID)
+{
+    Start(2);
+    SetLost(2);
+    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    FailAttach = TRUE;
+    SetLost(0);
+    CheckDesktop("the source was on", 1);
+    HOST_CHECK_MSG(SourceOn[1], "the source was on: it is off after the display could not join");
+}
+
+/* The changes that switching a source announces are no reason to try the same display again */
+static VOID TestAnnouncedSwitches(ULONG Announced)
+{
+    ULONG Updates, Switches;
+
+    Start(2);
+    SetLost(2);
+    AnnounceSwitches = TRUE;
+    AnnouncedDevice = Announced;
+    FailAttach = TRUE;
+    Lost[1] = FALSE;
+    Switches = SourceSwitches[1];
+    UserQueueDisplayConfigurationUpdate();
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "display %u announced: updates go on without end", Announced);
+    HOST_CHECK_MSG(SourceSwitches[1] - Switches <= 2, "display %u announced: the source was switched %u times",
+                   Announced, SourceSwitches[1] - Switches);
+    CheckDesktop("announced switches", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "display %u announced: the source is on", Announced);
+    FailAttach = FALSE;
+    UserQueueDisplayConfigurationUpdate();
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "display %u announced: updates go on after the display joined", Announced);
+    CheckDesktop("a new event after announced switches", 3);
 }
 
 static VOID TestKeptOff(VOID)
@@ -171,6 +243,11 @@ int main(void)
     TestReturn("the second and the third", 3, 6);
     TestOtherMonitor();
     TestFailedAttach();
+    TestNoModes();
+    TestOneOfTwoJoins();
+    TestSourceAlreadyOn();
+    TestAnnouncedSwitches(0);
+    TestAnnouncedSwitches(1);
     TestKeptOff();
     TestTrial();
     ForgetLayouts();

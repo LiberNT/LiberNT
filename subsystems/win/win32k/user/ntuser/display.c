@@ -1025,6 +1025,14 @@ UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags);
 
+#define DISPLAY_UPDATE_EVENT 1
+#define DISPLAY_UPDATE_JOIN 2
+
+static volatile LONG gUserDisplayConfigurationPending;
+static volatile LONG gDisplayJoinEvents;
+/* The thread that lets displays join the desktop; the driver announces the sources it switches on that thread */
+static PKTHREAD volatile gpDisplayJoinThread;
+
 static VOID
 UserSetDisplayOnDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -1032,6 +1040,11 @@ UserSetDisplayOnDesktop(
 {
     ULONG ulOnDesktop = bOnDesktop ? 1 : 0, cbReturned;
 
+    if (!bOnDesktop)
+        pGraphicsDevice->bSourceOnToJoin = FALSE;
+    else if (pGraphicsDevice->bSourceOff && gpDisplayJoinThread == KeGetCurrentThread())
+        pGraphicsDevice->bSourceOnToJoin = TRUE;
+    pGraphicsDevice->bSourceOff = !bOnDesktop;
     (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP,
                              &ulOnDesktop, sizeof(ulOnDesktop), NULL, 0, &cbReturned);
 }
@@ -2475,6 +2488,48 @@ UserRecallDisplayLayout(
     return pgdMain;
 }
 
+static VOID
+UserBeginDisplayJoin(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(gpDisplayJoinThread == NULL);
+    InterlockedExchange(&gDisplayJoinEvents, 0);
+    InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, KeGetCurrentThread());
+}
+
+/* A source that went on for a display that could not join goes off again */
+static VOID
+UserEndDisplayJoin(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    ULONG i;
+    BOOL bSwitchedOff = FALSE;
+
+    ASSERT(gpDisplayJoinThread == KeGetCurrentThread());
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (!pGraphicsDevice->bSourceOnToJoin)
+            continue;
+        pGraphicsDevice->bSourceOnToJoin = FALSE;
+        RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL)
+        {
+            PDEVOBJ_vRelease(ppdev);
+            continue;
+        }
+        UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+        bSwitchedOff = TRUE;
+    }
+    InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, NULL);
+    /* Without a failed join, a change this one announced may let another display join */
+    if (InterlockedExchange(&gDisplayJoinEvents, 0) != 0 && !bSwitchedOff)
+        UserQueueDisplayConfigurationUpdate();
+}
+
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
@@ -2492,6 +2547,8 @@ UserApplyStoredDisplaySettings(
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
     if (aStored == NULL)
         return DISP_CHANGE_FAILED;
+    if (!(flags & CDS_TEST))
+        UserBeginDisplayJoin();
     for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
         STORED_DISPLAY *pStored = &aStored[cStored];
@@ -2532,6 +2589,8 @@ UserApplyStoredDisplaySettings(
     cStored = UserStoreUnarrangedDisplays(aStored, cStored);
     lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY,
                                        bKeepSessionDetach ? UserRecallDisplayLayout(aStored, cStored) : NULL);
+    if (!(flags & CDS_TEST))
+        UserEndDisplayJoin();
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }
@@ -3752,7 +3811,6 @@ NtUserSetDisplayConfig(
     return lRet;
 }
 
-static volatile LONG gUserDisplayConfigurationPending;
 static volatile LONG gUserDisplayDetachPending;
 
 static
@@ -3771,7 +3829,15 @@ VOID
 NTAPI
 UserQueueDisplayConfigurationUpdate(VOID)
 {
-    InterlockedExchange(&gUserDisplayConfigurationPending, 1);
+    if (gpDisplayJoinThread == KeGetCurrentThread())
+    {
+        InterlockedExchange(&gDisplayJoinEvents, 1);
+        InterlockedOr(&gUserDisplayConfigurationPending, DISPLAY_UPDATE_JOIN);
+    }
+    else
+    {
+        InterlockedOr(&gUserDisplayConfigurationPending, DISPLAY_UPDATE_EVENT);
+    }
     UserQueueDisplayConfigurationWorker();
 }
 
@@ -3783,13 +3849,16 @@ static
 VOID
 UserKeepMonitorEvent(
     _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
-    _In_ LONG lMonitorEvent)
+    _In_ LONG lMonitorEvent,
+    _In_ LONG lUpdate)
 {
+    ASSERT(lUpdate != 0);
     ASSERT(lMonitorEvent == MONITOR_EVENT_NEW || lMonitorEvent == MONITOR_EVENT_TRIED);
     if (InterlockedCompareExchange(&pGraphicsDevice->lMonitorEvent, MONITOR_EVENT_TRIED, 0) == 0 &&
         lMonitorEvent == MONITOR_EVENT_NEW)
     {
-        UserQueueDisplayConfigurationUpdate();
+        InterlockedOr(&gUserDisplayConfigurationPending, lUpdate);
+        UserQueueDisplayConfigurationWorker();
     }
 }
 
@@ -3890,7 +3959,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     DEVMODEW dm;
     PPDEVOBJ ppdev;
     ULONG iDevNum, cbReturned;
-    LONG lResult, lMonitorEvent;
+    LONG lResult, lMonitorEvent, lUpdate;
     BOOL bEventDevice;
 
     if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
@@ -3901,7 +3970,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         EngpReleaseRemovedGraphicsDevices();
     }
 
-    if (InterlockedExchange(&gUserDisplayConfigurationPending, 0) == 0)
+    lUpdate = InterlockedExchange(&gUserDisplayConfigurationPending, 0);
+    if (lUpdate == 0)
         return;
 
     /* A source that starts driving an output has a display device that may be new to win32k */
@@ -3922,7 +3992,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         {
             /* A detached display device lists the modes of whatever output it drives now */
             if (!EngpBuildDetachedModeList(pGraphicsDevice, TRUE) && bEventDevice)
-                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent, lUpdate);
             continue;
         }
 
@@ -3941,7 +4011,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             cbReturned < sizeof(ModeInfo))
         {
             if (bEventDevice)
-                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent, lUpdate);
             PDEVOBJ_vRelease(ppdev);
             continue;
         }
@@ -3982,14 +4052,14 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             ERR("Display %wZ: monitor change to %lux%lu failed (%ld)\n",
                 &ustrDevice, dm.dmPelsWidth, dm.dmPelsHeight, lResult);
             if (bEventDevice)
-                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent, lUpdate);
         }
     }
 
     EngpAnswerRemovalQueries();
 
-    /* A display that appears or gets a monitor after the start extends the desktop */
-    if (gpmdev != NULL && UserHasNewDetachedDisplay())
+    /* A display that appears or gets a monitor after the start extends the desktop unless its own join was all that changed */
+    if ((lUpdate & DISPLAY_UPDATE_EVENT) && gpmdev != NULL && UserHasNewDetachedDisplay())
     {
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
