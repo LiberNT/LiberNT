@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A display that cannot join the desktop leaves no trace on its device or its driver, and one that takes the desktop gets its mode set
+ * PURPOSE:     A display that cannot join the desktop leaves no trace on its device or its driver, and one that takes the desktop gets its mode set.
+ *              The last use of a removed device asks for the update that frees it
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -13,7 +14,7 @@ typedef enum { FailDriver, FailMemory, FailEnable, FailSurface, FailDirectDraw, 
 
 static FAILURE Failure;
 static LONG Held;
-static ULONG Enabled, Disabled, Surfaces;
+static ULONG Enabled, Disabled, Surfaces, Updates;
 static LDEVOBJ Driver;
 static SURFACE Surface;
 static GRAPHICS_DEVICE Present, Joining;
@@ -24,6 +25,7 @@ PGDI_HANDLE_TABLE GdiHandleTable;
 HSURF gahsurfHatch[HS_DDI_MAX];
 DRVFN gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw + 1];
 
+VOID NTAPI UserQueueDisplayConfigurationUpdate(VOID) { HOST_CHECK(Held == 0); Updates++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
 VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { Held++; }
 VOID NTAPI EngAcquireSemaphoreShared(HSEMAPHORE Semaphore) { Held++; }
@@ -123,6 +125,26 @@ static VOID TestMoveToOpenPdev(PDEVMODEW Mode)
     HOST_CHECK((Open.flFlags & PDEV_DISABLED) && Open.cPdevRefs == 1);
 }
 
+static VOID TestLastUse(BOOL Removed)
+{
+    PPDEVOBJ ppdev = PDEVOBJ_AllocPDEV();
+
+    Driver.cRefs++;
+    ppdev->pldev = &Driver;
+    ppdev->pfn = Driver.pfn;
+    ppdev->pGraphicsDevice = &Joining;
+    Joining.bRemoved = Removed;
+    gppdevList = ppdev;
+    Updates = 0;
+    PDEVOBJ_vReference(ppdev);
+    PDEVOBJ_vRelease(ppdev);
+    HOST_CHECK(Updates == 0 && gppdevList == ppdev);
+    PDEVOBJ_vRelease(ppdev);
+    HOST_CHECK(gppdevList == NULL && Held == 0);
+    HOST_CHECK_MSG(Updates == (ULONG)Removed, "%u updates after the last use of a device that %s", Updates, Removed ? "was removed" : "is there");
+    Joining.bRemoved = FALSE;
+}
+
 int main(void)
 {
     MDEVOBJ *Desktop, *Before;
@@ -162,6 +184,8 @@ int main(void)
             ExFreePoolWithTag(Desktop, GDITAG_MDEV);
         }
     }
+    TestLastUse(FALSE);
+    TestLastUse(TRUE);
     TestMoveToOpenPdev(&Mode);
     return HOST_CHECK_DONE();
 }

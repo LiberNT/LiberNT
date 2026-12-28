@@ -201,6 +201,8 @@ NTAPI
 PDEVOBJ_vRelease(
     _Inout_ PPDEVOBJ ppdev)
 {
+    BOOL bUpdate = FALSE;
+
     /* Lock loader */
     EngAcquireSemaphore(ghsemPDEV);
 
@@ -248,6 +250,9 @@ PDEVOBJ_vRelease(
             return;
         }
 
+        /* Nothing else would free a removed device that was still in use at its removal */
+        bUpdate = ppdev->pGraphicsDevice != NULL && ppdev->pGraphicsDevice->bRemoved;
+
         SURFACE_vMoveRedirection(ppdev, NULL);
 
         /* Unload display driver */
@@ -259,6 +264,9 @@ PDEVOBJ_vRelease(
 
     /* Unlock loader */
     EngReleaseSemaphore(ghsemPDEV);
+
+    if (bUpdate)
+        UserQueueDisplayConfigurationUpdate();
 }
 
 BOOL

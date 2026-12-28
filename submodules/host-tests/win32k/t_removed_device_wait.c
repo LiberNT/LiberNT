@@ -169,7 +169,7 @@ static VOID TestReleasedPrimary(BOOL Disconnected, BOOL Primary, BOOL InUse)
     Leaving->pNextGraphicsDevice = &OtherDevice;
     gpGraphicsDeviceLast = &OtherDevice;
     gpPrimaryGraphicsDevice = Primary ? Leaving : &OtherDevice;
-    Notify->bRemoved = !Disconnected;
+    Leaving->bRemoved = !Disconnected;
     UserEnterExclusive();
     if (Disconnected)
         EngpReleaseDisconnectedGraphicsDevice();
@@ -189,6 +189,33 @@ static VOID TestReleasedPrimary(BOOL Disconnected, BOOL Primary, BOOL InUse)
     gpGraphicsDeviceFirst = gpGraphicsDeviceLast = NULL;
 }
 
+/* A program still draws to the display when its device goes, and lets go of it later; the last use asks for an update.
+ * Nobody lets go of a device that only the list still names, so its removal has to ask. */
+static VOID TestRemovedInUse(BOOL Vga, BOOL InUse)
+{
+    Start(2, FALSE);
+    OnDesktop = InUse;
+    Leaving->StateFlags = 0;
+    gpVgaGraphicsDevice = Vga ? Leaving : NULL;
+    OtherDevice.pVgaDevice = Vga ? Leaving : NULL;
+    OtherDevice.pNextGraphicsDevice = NULL;
+    Leaving->pNextGraphicsDevice = &OtherDevice;
+    gpGraphicsDeviceLast = &OtherDevice;
+    HOST_CHECK(Tell(&GraphicsDeviceRemoveComplete) == STATUS_SUCCESS);
+    HOST_CHECK(gpGraphicsDeviceFirst == Leaving && Waits == 0);
+    HOST_CHECK(Leaving->bRemoved);
+    HOST_CHECK_MSG(InUse || UpdateQueued, "nothing asks for the update that frees the removed device");
+    OnDesktop = FALSE;
+    UserEnterExclusive();
+    EngpReleaseRemovedGraphicsDevices();
+    UserLeave();
+    HOST_CHECK_MSG(gpGraphicsDeviceFirst == &OtherDevice, "the removed device is listed although nothing uses it");
+    HOST_CHECK_MSG(gpVgaGraphicsDevice == NULL && OtherDevice.pVgaDevice == NULL, "the VGA device was freed");
+    HOST_CHECK(Unregistered == 1);
+    gpVgaGraphicsDevice = OtherDevice.pVgaDevice = NULL;
+    gpGraphicsDeviceFirst = gpGraphicsDeviceLast = NULL;
+}
+
 int main(void)
 {
     ULONG Case;
@@ -196,6 +223,9 @@ int main(void)
     for (Case = 0; Case < 8; Case++)
         TestReleasedPrimary(Case & 1, (Case & 2) != 0, (Case & 4) != 0);
 
+    TestRemovedInUse(FALSE, TRUE);
+    TestRemovedInUse(TRUE, TRUE);
+    TestRemovedInUse(TRUE, FALSE);
     RunRemoved("the only display", 1, FALSE);
     RunRemoved("the only display, another is parked", 1, TRUE);
     RunRemoved("one display of two", 2, FALSE);
@@ -203,7 +233,7 @@ int main(void)
     /* The question before a removal still moves no desktop that has only this display */
     Start(1, FALSE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_UNSUCCESSFUL);
-    HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !UpdateQueued && !Notify->bRemoved);
+    HOST_CHECK(OnDesktop && Waits == 0 && !DetachQueued && !UpdateQueued && !Leaving->bRemoved);
 
     /* Nowhere to go: the device stays listed and the removal goes on */
     Start(1, FALSE);

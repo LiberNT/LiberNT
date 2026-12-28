@@ -29,7 +29,6 @@ typedef struct _GRAPHICS_DEVICE_NOTIFY
     PGRAPHICS_DEVICE pGraphicsDevice;
     PVOID NotificationEntry;
     KEVENT LeftDesktop;
-    BOOLEAN bRemoved;
     BOOLEAN bLeaving;
 } GRAPHICS_DEVICE_NOTIFY, *PGRAPHICS_DEVICE_NOTIFY;
 
@@ -448,6 +447,8 @@ EngpGraphicsDeviceNotification(
     }
     if (pGraphicsDevice)
         RtlCopyMemory(szWinDeviceName, pGraphicsDevice->szWinDeviceName, sizeof(szWinDeviceName));
+    if (pGraphicsDevice && !bQueryRemove)
+        pGraphicsDevice->bRemoved = TRUE;
     if (pGraphicsDevice && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice == pGraphicsDevice &&
         (gppdevDetached || (!bQueryRemove && gpmdev->cDev == 1)))
     {
@@ -458,7 +459,6 @@ EngpGraphicsDeviceNotification(
         }
         else
         {
-            pNotify->bRemoved = TRUE;
             EngpLetDesktopLeave(pNotify, TRUE);
             pGraphicsDevice = pNotify->pGraphicsDevice;
         }
@@ -468,7 +468,6 @@ EngpGraphicsDeviceNotification(
                                         gpmdev->cDev))
     {
         TRACE("Taking the removed graphics device %S off the desktop\n", szWinDeviceName);
-        pNotify->bRemoved = TRUE;
         EngpLetDesktopLeave(pNotify, FALSE);
         pGraphicsDevice = pNotify->pGraphicsDevice;
     }
@@ -482,6 +481,11 @@ EngpGraphicsDeviceNotification(
         TRACE("Removing graphics device %S (%S)\n", szWinDeviceName, pGraphicsDevice->szNtDeviceName);
         EngpUnlinkGraphicsDevice(pGraphicsDevice);
         bRemove = TRUE;
+    }
+    else if (pGraphicsDevice && !bQueryRemove)
+    {
+        /* The next update frees it, or the one that its last use asks for */
+        UserQueueDisplayConfigurationUpdate();
     }
     EngReleaseSemaphore(ghsemGraphicsDeviceList);
     UserLeave();
@@ -557,7 +561,7 @@ NTAPI
 EngpReleaseRemovedGraphicsDevices(VOID)
 {
     PGRAPHICS_DEVICE_NOTIFY pNotify;
-    PGRAPHICS_DEVICE pGraphicsDevice;
+    PGRAPHICS_DEVICE pGraphicsDevice, pOther;
     PLIST_ENTRY pEntry;
 
     for (;;)
@@ -567,7 +571,7 @@ EngpReleaseRemovedGraphicsDevices(VOID)
         for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
         {
             pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
-            if (pNotify->bRemoved &&
+            if (pNotify->pGraphicsDevice->bRemoved &&
                 !(pNotify->pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
                 !PDEVOBJ_bGraphicsDeviceInUse(pNotify->pGraphicsDevice))
             {
@@ -575,6 +579,13 @@ EngpReleaseRemovedGraphicsDevices(VOID)
                 EngpUnlinkGraphicsDevice(pGraphicsDevice);
                 if (gpPrimaryGraphicsDevice == pGraphicsDevice)
                     gpPrimaryGraphicsDevice = NULL;
+                if (gpVgaGraphicsDevice == pGraphicsDevice)
+                    gpVgaGraphicsDevice = NULL;
+                for (pOther = gpGraphicsDeviceFirst; pOther; pOther = pOther->pNextGraphicsDevice)
+                {
+                    if (pOther->pVgaDevice == pGraphicsDevice)
+                        pOther->pVgaDevice = NULL;
+                }
                 break;
             }
         }
@@ -1191,7 +1202,7 @@ EngpGraphicsDeviceRemoved(
         pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
         if (pNotify->pGraphicsDevice == pGraphicsDevice)
         {
-            bRemoved = pNotify->bRemoved || pNotify->bLeaving;
+            bRemoved = pGraphicsDevice->bRemoved || pNotify->bLeaving;
             break;
         }
     }
