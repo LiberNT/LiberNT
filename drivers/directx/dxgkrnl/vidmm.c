@@ -11919,8 +11919,10 @@ DxgkpVidMmFollowPlacement(
     ASSERT(Allocation != NULL);
     ASSERT(Allocation->Adapter != NULL);
 
-    /* FIXME: inside a miniport transaction the rewritten PTEs wait for the next flush of each process */
-    Flush = Allocation->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread();
+    /* The exclusive owner admits no paging work; the rewritten PTEs are flushed once it has reopened admission.
+     * FIXME: inside a miniport transaction the rewritten PTEs wait for the next flush of each process */
+    Flush = Allocation->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread() &&
+            Allocation->Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread();
     return DxgkRefreshAllocationMappings(Allocation->Adapter, Allocation, Flush);
 }
 
@@ -17045,6 +17047,131 @@ DxgkVidMmPrepareForIdle(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     return DxgkpVidMmPrepareForIdle(Adapter, FALSE);
+}
+
+/* The CPU points to the placement, or a program made it resident and nothing would bring it back */
+static BOOLEAN
+DxgkpVidMmPlacementMustStay(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    return Allocation->PersistentCpuMapping ||
+           InterlockedCompareExchange(&Allocation->ResidencyReferenceCount, 0, 0) != 0 ||
+           InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) != 0 ||
+           (InterlockedCompareExchangePointer((PVOID volatile *)&Allocation->RedirectionSurfaceHandle, NULL, NULL) != NULL &&
+            Allocation->CpuAddress != NULL && Allocation->CpuAddress != Allocation->SystemMemory);
+}
+
+static NTSTATUS
+DxgkpVidMmSaveOwned(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    SIZE_T BackingSize;
+    NTSTATUS Status;
+
+    ASSERT(!Allocation->SavedInPlace);
+    if (DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount))
+        return STATUS_DEVICE_BUSY;
+    if (!Allocation->Resident)
+        return DxgkpVidMmReleaseApertureMapping(Allocation, FALSE);
+    if (Adapter->Segments == NULL || Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
+        return STATUS_INVALID_DEVICE_STATE;
+    if (VidMmSegmentIsAperture(&ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1]) || !DxgkpVidMmPlacementMustStay(Allocation))
+    {
+        Status = DxgkpVidMmEvictOwned(Allocation);
+        if (NT_SUCCESS(Status))
+            DxgkpVidMmCompleteOfferedEvictionOwned(Allocation);
+        return Status;
+    }
+
+    if (Allocation->SystemMemory == NULL)
+    {
+        if (!DxgkpVidMmRoundUpPageSize(Allocation->Size, &BackingSize))
+            return STATUS_INTEGER_OVERFLOW;
+        Allocation->SystemMemory = DxgkpVidMmAllocateBacking(Allocation, BackingSize);
+        if (Allocation->SystemMemory == NULL)
+            return STATUS_NO_MEMORY;
+        DxgkpVidMmPrepareBacking(Allocation, BackingSize);
+    }
+    Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, FALSE);
+    Allocation->SavedInPlace = NT_SUCCESS(Status);
+    return Status;
+}
+
+static NTSTATUS
+DxgkpVidMmChangePower(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Save)
+{
+    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
+    NTSTATUS FirstFailure = STATUS_SUCCESS;
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, TRUE, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < Snapshot.EntryCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
+        ULONG OwnerToken;
+
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Save, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            if (Save && NT_SUCCESS(FirstFailure))
+                FirstFailure = Status;
+            continue;
+        }
+        if (Save)
+        {
+            Status = DxgkpVidMmSaveOwned(Allocation);
+            if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
+            {
+                DPRINT1("DxgkpVidMmChangePower: allocation %p loses its content 0x%08lX\n", Allocation, Status);
+                Status = DxgkpVidMmRecoverAllocationOwned(Allocation);
+            }
+        }
+        else if (Allocation->SavedInPlace)
+        {
+            ASSERT(Allocation->Resident);
+            ASSERT(Allocation->SystemMemory != NULL);
+            Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, TRUE);
+            if (!NT_SUCCESS(Status))
+                Allocation->ContentLost = TRUE;
+            Allocation->SavedInPlace = FALSE;
+        }
+        DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+        if (NT_SUCCESS(FirstFailure) && !NT_SUCCESS(Status))
+        {
+            DPRINT1("DxgkpVidMmChangePower: allocation %p %s failed 0x%08lX, segment %lu, pins %ld\n", Allocation, Save ? "save" : "restore",
+                    Status, Allocation->SegmentId, InterlockedCompareExchange(&Allocation->SubmissionResidencyPinCount, 0, 0));
+            FirstFailure = Status;
+        }
+    }
+    DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
+    return FirstFailure;
+}
+
+/* Memory loses its content with the power, so everything leaves it; what the CPU still points to keeps its place and is copied. */
+NTSTATUS
+DxgkVidMmPrepareForPowerDown(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    if (InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+    return DxgkpVidMmChangePower(Adapter, TRUE);
+}
+
+NTSTATUS
+DxgkVidMmRestoreAfterPowerUp(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return DxgkpVidMmChangePower(Adapter, FALSE);
 }
 
 NTSTATUS

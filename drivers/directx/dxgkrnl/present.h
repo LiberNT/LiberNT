@@ -437,6 +437,7 @@ NTSTATUS DxgkPresentCrossAdapter(_In_ struct _DXGKRNL_ADAPTER *DisplayAdapter,
 NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
                                         _Out_ PVOID *SourceVa,
                                         _Out_ PULONG SourcePitch);
+VOID DxgkPresentStopScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 VOID DxgkPresentSourceGivenUp(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);

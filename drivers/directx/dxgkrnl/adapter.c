@@ -1973,6 +1973,53 @@ DxgkpReferenceTimedOutDevice(
     return Device;
 }
 
+/* Video memory lost its content: gives the hardware its CPU windows and page tables back */
+static VOID
+DxgkpRestoreLostTables(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    Status = DxgkVidMmRestoreHostApertures(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpRestoreLostTables: host aperture restore failed 0x%08lX\n", Status);
+    DxgkVidMmResumeAdapter(Adapter);
+    Status = DxgkGpuVaRestorePagingProcess(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpRestoreLostTables: paging address space restore failed 0x%08lX\n", Status);
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+    DxgkMarkAdapterProcessTablesLost(Adapter);
+#endif
+}
+
+/* Recommitting the unchanged mode does not recreate allocations. Replace a lost adapter-owned primary explicitly, preserving
+ * CDD's mapped system-memory shadow. Present bindings follow the resulting shared-surface generation. */
+static VOID
+DxgkpRestoreLostDisplay(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    /* Every link went down, so failures from before say nothing about training them now */
+    InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
+    Status = DxgkDisplayCommitVidPn(Adapter);
+    if (NT_SUCCESS(Status) && Adapter->SharedPrimaryAllocationHandle != NULL)
+        Status = DxgkpEnsureSharedDisplaySurfaces(Adapter, Adapter->SharedPrimaryVidPnSourceId);
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("DxgkpRestoreLostDisplay: display restoration failed 0x%08lX\n", Status);
+        return;
+    }
+    DXGKRNL_WARN("DxgkpRestoreLostDisplay: VidPN and shared surfaces restored\n");
+    Status = DxgkDisplayPresentRect(Adapter, NULL);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkpRestoreLostDisplay: desktop repaint failed 0x%08lX\n", Status);
+}
+
 static VOID
 DxgkpCheckTdrPolicy(_In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -2318,16 +2365,7 @@ DxgkpTdrWorker(
         DxgkEndKmdExclusive(Adapter, FALSE);
         goto Exit;
     }
-    Status = DxgkVidMmRestoreHostApertures(Adapter);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_ERR("DxgkpTdrWorker: host aperture restore after reset failed 0x%08lX\n", Status);
-    DxgkVidMmResumeAdapter(Adapter);
-    Status = DxgkGpuVaRestorePagingProcess(Adapter);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_ERR("DxgkpTdrWorker: paging address space restore after reset failed 0x%08lX\n", Status);
-#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
-    DxgkMarkAdapterProcessTablesLost(Adapter);
-#endif
+    DxgkpRestoreLostTables(Adapter);
     if (SchedulerPrepared)
     {
         Status = VidSchResumeScheduler(Adapter);
@@ -2352,33 +2390,7 @@ DxgkpTdrWorker(
         TimedOutDevice = NULL;
     }
 
-    /* Recommitting the unchanged mode does not recreate allocations.
-     * Replace a lost adapter-owned primary explicitly, preserving CDD's
-     * mapped system-memory shadow. Present bindings follow the resulting
-     * shared-surface generation. */
-    {
-        NTSTATUS RecommitStatus;
-
-        /* The reset took every link down, so failures from before it say nothing about training them now */
-        InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
-        RecommitStatus = DxgkDisplayCommitVidPn(Adapter);
-        if (NT_SUCCESS(RecommitStatus) &&
-            Adapter->SharedPrimaryAllocationHandle != NULL)
-        {
-            RecommitStatus = DxgkpEnsureSharedDisplaySurfaces(
-                                 Adapter,
-                                 Adapter->SharedPrimaryVidPnSourceId);
-        }
-        if (!NT_SUCCESS(RecommitStatus))
-            DXGKRNL_ERR("DxgkpTdrWorker: display restoration after reset failed 0x%08lX\n", RecommitStatus);
-        else
-        {
-            DXGKRNL_WARN("DxgkpTdrWorker: VidPN and shared surfaces restored after reset\n");
-            RecommitStatus = DxgkDisplayPresentRect(Adapter, NULL);
-            if (!NT_SUCCESS(RecommitStatus))
-                DXGKRNL_WARN("DxgkpTdrWorker: desktop repaint after reset failed 0x%08lX\n", RecommitStatus);
-        }
-    }
+    DxgkpRestoreLostDisplay(Adapter);
 
 Exit:
     if (PresentResetStarted)
@@ -18805,6 +18817,61 @@ Done:
     return Status;
 }
 
+static VOID
+NTAPI
+DxgkpSystemPowerDeviceComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PIRP SystemIrp = Context;
+    PDXGKRNL_ADAPTER Adapter;
+
+    ASSERT(SystemIrp != NULL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+
+    Adapter = DXGKRNL_ADAPTER_FROM_DEVOBJ(IoGetCurrentIrpStackLocation(SystemIrp)->DeviceObject);
+    if (!NT_SUCCESS(IoStatus->Status))
+        DXGKRNL_WARN("DxgkpSystemPowerDeviceComplete: D%d failed 0x%08lX\n", PowerState.DeviceState - PowerDeviceD0, IoStatus->Status);
+
+    PoStartNextPowerIrp(SystemIrp);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    IoCompleteRequest(SystemIrp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS
+NTAPI
+DxgkpSystemPowerCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_ADAPTER Adapter = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status = Irp->IoStatus.Status;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+
+    if (NT_SUCCESS(Status))
+    {
+        Adapter->SystemPowerState = Stack->Parameters.Power.State.SystemState;
+        State.DeviceState = Adapter->SystemPowerState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        Status = PoRequestPowerIrp(Adapter->FunctionalDeviceObject, IRP_MN_SET_POWER, State, DxgkpSystemPowerDeviceComplete, Irp, NULL);
+        if (NT_SUCCESS(Status))
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        DXGKRNL_ERR("DxgkpSystemPowerCompletion: no device power request 0x%08lX\n", Status);
+        Irp->IoStatus.Status = Status;
+    }
+
+    PoStartNextPowerIrp(Irp);
+    ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
 /*
  * DxgkpMiniportPowerDispatch
  *
@@ -18875,6 +18942,20 @@ DxgkpMiniportPowerDispatch(
     }
     LowerDeviceObject = Adapter->LowerDeviceObject;
     ObReferenceObject(LowerDeviceObject);
+
+    /* TODO: bring the adapter to D3 for shutdown */
+    if (Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState != PowerSystemShutdown &&
+        Adapter->State == DxgkAdapterStateStarted)
+    {
+        IoMarkIrpPending(Irp);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, DxgkpSystemPowerCompletion, Adapter, TRUE, TRUE, TRUE);
+        PoCallDriver(LowerDeviceObject, Irp);
+        ObDereferenceObject(LowerDeviceObject);
+        return STATUS_PENDING;
+    }
 
     if (Stack->MinorFunction == IRP_MN_SET_POWER &&
         Stack->Parameters.Power.Type == DevicePowerState &&
@@ -18954,8 +19035,9 @@ DxgkpMiniportPowerDispatch(
 
             DxgkBeginKmdExclusive(Adapter);
             DxgkVidMmQuiesceAdapter(Adapter);
+            DxgkPresentStopScanout(Adapter);
             /* Paging eviction can require ISR/DPC completion progress. */
-            Status = DxgkVidMmPrepareForIdle(Adapter);
+            Status = DxgkVidMmPrepareForPowerDown(Adapter);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down VidMm idle preparation failed 0x%08lX\n", Status);
@@ -18998,7 +19080,16 @@ DxgkpMiniportPowerDispatch(
 RollbackPowerDown:
             if (CurrentState != PowerDeviceD0 || Adapter->State != DxgkAdapterStateStarted || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 || Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
                 goto RetainPowerDownAdmission;
-            DxgkVidMmResumeAdapter(Adapter);
+            DxgkpRestoreLostTables(Adapter);
+            if (InterruptCallbacksBlocked)
+            {
+                DxgkUnblockInterruptCallbacks(Adapter);
+                InterruptCallbacksBlocked = FALSE;
+            }
+            ResumeStatus = DxgkVidMmRestoreAfterPowerUp(Adapter);
+            if (!NT_SUCCESS(ResumeStatus))
+                DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 rollback lost video memory 0x%08lX\n", ResumeStatus);
+            ResumeStatus = STATUS_SUCCESS;
             if (SchedulerSuspended)
                 ResumeStatus = VidSchResumeScheduler(Adapter);
             if (!NT_SUCCESS(ResumeStatus) && ResumeStatus != STATUS_NOT_SUPPORTED)
@@ -19008,12 +19099,13 @@ RollbackPowerDown:
                 Status = ResumeStatus;
                 goto RetainPowerDownAdmission;
             }
-            if (InterruptCallbacksBlocked)
-                DxgkUnblockInterruptCallbacks(Adapter);
             InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
             DxgkPresentResume(Adapter);
             DxgkpStartTdrWatchdog(Adapter);
+            DxgkDisplayMarkLinksLost(Adapter);
             DxgkEndKmdExclusive(Adapter, TRUE);
+            if (Adapter->NumberOfVideoPresentSources != 0)
+                DxgkpRestoreLostDisplay(Adapter);
             if (!LowerPowerIrpStarted)
                 PoStartNextPowerIrp(Irp);
             goto CompletePowerIrp;
@@ -19089,22 +19181,30 @@ FailPowerDown:
 
             if (NewState == PowerDeviceD0)
             {
-                DxgkVidMmResumeAdapter(Adapter);
+                DxgkpRestoreLostTables(Adapter);
+                DxgkUnblockInterruptCallbacks(Adapter);
+                Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
+                if (!NT_SUCCESS(Status))
+                    DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 lost video memory 0x%08lX\n", Status);
+                Status = LowerStatus;
                 SchedulerStatus = VidSchResumeScheduler(Adapter);
                 if (!NT_SUCCESS(SchedulerStatus) && SchedulerStatus != STATUS_NOT_SUPPORTED)
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
+                    DxgkBlockInterruptCallbacks(Adapter);
                     DxgkVidMmQuiesceAdapter(Adapter);
                     InterlockedExchange(&Adapter->DeviceFailed, 1);
                     DxgkEndKmdExclusive(Adapter, FALSE);
                     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }
-                DxgkUnblockInterruptCallbacks(Adapter);
                 InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
                 DxgkPresentResume(Adapter);
                 DxgkpStartTdrWatchdog(Adapter);
+                DxgkDisplayMarkLinksLost(Adapter);
                 DxgkEndKmdExclusive(Adapter, TRUE);
+                if (Adapter->NumberOfVideoPresentSources != 0)
+                    DxgkpRestoreLostDisplay(Adapter);
             }
             else
             {

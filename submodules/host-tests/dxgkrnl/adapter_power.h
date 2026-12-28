@@ -25,6 +25,17 @@ static PDEVICE_OBJECT Fdo;
 static PDXGKRNL_ADAPTER Adapter;
 static NTSTATUS LowerStatus, KmdStatus, SuspendStatus, ResumeStatus, PrepareStatus;
 static ULONG LowerCalls, KmdCalls, Invalidations, Completions;
+static char Steps[32];
+
+/* 3 and 0 the miniport's DxgkDdiSetPowerState, h hide the sources, e empty video memory, a CPU windows, p paging tables, t process tables,
+ * i interrupts, m memory that kept its place, s scheduler, l links, c commit the mode, r repaint */
+static VOID Step(char Letter)
+{
+    size_t Length = strlen(Steps);
+
+    if (Length < sizeof(Steps) - 1)
+        Steps[Length] = Letter;
+}
 
 NTSTATUS DxgkContextInit(VOID) { return STATUS_SUCCESS; }
 VOID DxgkDebugInit(VOID) { }
@@ -93,10 +104,26 @@ VOID NTAPI IoInvalidateDeviceState(PDEVICE_OBJECT PhysicalDeviceObject)
 }
 
 VOID DxgkBlockInterruptCallbacks(PDXGKRNL_ADAPTER Target) { InterlockedExchange(&Target->InterruptCallbacksBlocked, 1); }
-VOID DxgkUnblockInterruptCallbacks(PDXGKRNL_ADAPTER Target) { InterlockedExchange(&Target->InterruptCallbacksBlocked, 0); }
+VOID DxgkUnblockInterruptCallbacks(PDXGKRNL_ADAPTER Target) { InterlockedExchange(&Target->InterruptCallbacksBlocked, 0); Step('i'); }
 NTSTATUS VidSchSuspendScheduler(PDXGKRNL_ADAPTER Target) { return SuspendStatus; }
-NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER Target) { return ResumeStatus; }
+NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER Target) { Step('s'); return ResumeStatus; }
 NTSTATUS DxgkVidMmPrepareForIdle(PDXGKRNL_ADAPTER Target) { return PrepareStatus; }
+NTSTATUS DxgkVidMmPrepareForPowerDown(PDXGKRNL_ADAPTER Target) { Step('e'); return PrepareStatus; }
+NTSTATUS DxgkVidMmRestoreAfterPowerUp(PDXGKRNL_ADAPTER Target) { Step('m'); return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmRestoreHostApertures(PDXGKRNL_ADAPTER Target) { Step('a'); return STATUS_SUCCESS; }
+NTSTATUS DxgkGpuVaRestorePagingProcess(PDXGKRNL_ADAPTER Target) { Step('p'); return STATUS_SUCCESS; }
+VOID DxgkMarkAdapterProcessTablesLost(PDXGKRNL_ADAPTER Target) { Step('t'); }
+VOID DxgkPresentStopScanout(PDXGKRNL_ADAPTER Target) { Step('h'); }
+VOID DxgkDisplayMarkLinksLost(PDXGKRNL_ADAPTER Target) { Step('l'); }
+
+NTSTATUS DxgkDisplayCommitVidPn(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(!Target->KmdExclusiveOwnerThread && !Target->KmdCallsBlocked);
+    Step('c');
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS DxgkDisplayPresentRect(PDXGKRNL_ADAPTER Target, const RECT *Rect) { Step('r'); return STATUS_SUCCESS; }
 
 static NTSTATUS APIENTRY AddMiniport(const PDEVICE_OBJECT PhysicalDeviceObject, PVOID *Context)
 {
@@ -107,6 +134,7 @@ static NTSTATUS APIENTRY AddMiniport(const PDEVICE_OBJECT PhysicalDeviceObject, 
 static NTSTATUS APIENTRY SetPowerState(const HANDLE Context, ULONG DeviceUid, DEVICE_POWER_STATE State, POWER_ACTION Action)
 {
     HOST_CHECK(DeviceUid == DISPLAY_ADAPTER_HW_ID);
+    Step('0' + State - PowerDeviceD0);
     KmdCalls++;
     return KmdStatus;
 }
@@ -149,6 +177,7 @@ static PIRP NewPowerIrp(DEVICE_POWER_STATE State)
     Stack->Parameters.Power.Type = DevicePowerState;
     Stack->Parameters.Power.State.DeviceState = State;
     LowerCalls = KmdCalls = Invalidations = Completions = 0;
+    memset(Steps, 0, sizeof(Steps));
     return Irp;
 }
 
@@ -206,6 +235,7 @@ static VOID Start(VOID)
     Fdo = Pdo.AttachedDevice;
     Adapter = DXGKRNL_ADAPTER_FROM_DEVOBJ(Fdo);
     Adapter->State = DxgkAdapterStateStarted;
+    Adapter->NumberOfVideoPresentSources = 1;
     Adapter->SubmitDmaStopping = 0;
     Adapter->VidSchStopping = 0;
     Adapter->InterruptCallbacksBlocked = 0;
