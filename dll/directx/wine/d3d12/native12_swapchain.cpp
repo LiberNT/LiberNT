@@ -1856,7 +1856,10 @@ void Native12SwapChain::ArmRelease(UINT buffer, UINT64 value, bool published)
     if (primaries.Count)
     {
         for (auto reader : wait.readers)
-            WaitForThreadpoolWaitCallbacks(reader, FALSE);
+        {
+            SetThreadpoolWait(reader, NULL, NULL);
+            WaitForThreadpoolWaitCallbacks(reader, TRUE);
+        }
         if (published)
         {
             wait.fence = release_fences[buffer];
