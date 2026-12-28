@@ -13,9 +13,13 @@
 #define MAX_BYTES (2 * PIECE + PIECE / 2 + SECTOR)
 #define START_OFFSET (3LL * PAGE_SIZE)
 #define NEVER MAXULONG
+#define CHANGED_FLAGS (FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED)
+#define CHANGED_FILTER (FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE)
 
 static UCHAR Data[MAX_BYTES + PAGE_SIZE];
 static PFileContextBlock WrittenFile;
+static PVolumeContextBlock WrittenVolume;
+static LONG DirGeneration;
 static FileRecordHeader RecordHeader;
 static ULONG Maps, Mapped, FailMap, Writes, FailWrite, Refreshes, Purges, Copies, Completions;
 static ULONG LargestMap, PurgeLength, Copied;
@@ -120,6 +124,8 @@ BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, UL
 
 typedef enum _SOURCE { UserBuffer, LockedMdl, LockedMdlCachedFile, SourceCount } SOURCE;
 
+static ULONG PendingFilter;
+
 static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source, ULONG Length)
 {
     ULONG Outstanding = HostPoolAllocations - HostPoolFrees;
@@ -128,6 +134,10 @@ static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source,
     NTSTATUS Status;
 
     Object->CurrentByteOffset.QuadPart = 0;
+    Object->Flags = FO_SYNCHRONOUS_IO;
+    WrittenFile->NotifyFilter = PendingFilter;
+    WrittenFile->ArchivePending = FALSE;
+    DirGeneration = WrittenVolume->DirGeneration;
     Stack.FileObject = Object;
     Stack.Flags = Source == LockedMdlCachedFile ? 0 : SL_WRITE_THROUGH;
     Stack.Parameters.Write.ByteOffset.QuadPart = START_OFFSET;
@@ -147,6 +157,12 @@ static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source,
     HOST_CHECK(Irp.IoStatus.Information == (NT_SUCCESS(Status) ? Length : 0));
     HOST_CHECK(Object->CurrentByteOffset.QuadPart == (NT_SUCCESS(Status) ? START_OFFSET + Length : 0));
     HOST_CHECK(!WrongData);
+    HOST_CHECK_MSG((Object->Flags & CHANGED_FLAGS) == (Writes ? CHANGED_FLAGS : 0),
+                   "%u writes: the file flags are %x", (unsigned)Writes, (unsigned)Object->Flags);
+    HOST_CHECK_MSG(WrittenFile->NotifyFilter == (PendingFilter | (Writes ? CHANGED_FILTER : 0)),
+                   "%u writes: the pending changes are %x", (unsigned)Writes, (unsigned)WrittenFile->NotifyFilter);
+    HOST_CHECK(Writes || !WrittenFile->ArchivePending);
+    HOST_CHECK(WrittenVolume->DirGeneration == DirGeneration + (Writes != 0));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(NtfsGetMainResource(WrittenFile)));
     HOST_CHECK_MSG(Mapped == (Length <= PIECE), "%u mappings are left", (unsigned)Mapped);
     IoFreeMdl(Irp.MdlAddress);
@@ -156,6 +172,12 @@ static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source,
 
 static void CheckDropped(PCSTR What, ULONG At, ULONG Length)
 {
+    if (!Writes)
+    {
+        HOST_CHECK_MSG(Refreshes == 0 && Purges == 0, "nothing was written: %u refreshes, %u purges",
+                       (unsigned)Refreshes, (unsigned)Purges);
+        return;
+    }
     HOST_CHECK_MSG(Refreshes == 1, "%s %u failed: the sizes were read %u times", What, (unsigned)At, (unsigned)Refreshes);
     HOST_CHECK_MSG(Purges == 1 && PurgeOffset == START_OFFSET && PurgeLength == Length,
                    "%s %u failed: %u purges, the last of %x bytes", What, (unsigned)At, (unsigned)Purges, (unsigned)PurgeLength);
@@ -185,8 +207,21 @@ int main(void)
     Object.FsContext2 = &File;
     Object.SectionObjectPointer = &Sections;
     Object.PrivateCacheMap = &CacheMap;
-    Object.Flags = FO_SYNCHRONOUS_IO;
     WrittenFile = &File;
+    WrittenVolume = &Volume;
+
+    for (ULONG i = 0; i < 2 * SourceCount; i++)
+    {
+        SOURCE Source = i % SourceCount;
+
+        PendingFilter = i < SourceCount ? 0 : FILE_NOTIFY_CHANGE_ATTRIBUTES;
+        FailMap = 0;
+        FailWrite = NEVER;
+        PurgeResult = TRUE;
+        HOST_CHECK(Write(&Device, &Object, Source, PIECE + SECTOR) == STATUS_INSUFFICIENT_RESOURCES);
+        HOST_CHECK(Writes == 0 && DiskBytes == 0);
+        CheckDropped("mapping", 0, PIECE + SECTOR);
+    }
 
     for (SOURCE Source = 0; Source < SourceCount; Source++)
     {

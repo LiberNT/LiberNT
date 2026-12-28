@@ -899,7 +899,8 @@ NtfsUnmapWritePiece(_In_ PMDL Piece)
 
 static
 NTSTATUS
-NtfsWriteFileDataInPieces(_In_ PFileContextBlock FileCB, _In_ PMDL Mdl, _In_ LONGLONG ByteOffset, _Inout_ PULONG Length)
+NtfsWriteFileDataInPieces(_In_ PFileContextBlock FileCB, _In_ PMDL Mdl, _In_ LONGLONG ByteOffset,
+                          _Inout_ PULONG Length, _Out_ PBOOLEAN Attempted)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Done, Size, Written;
@@ -908,6 +909,7 @@ NtfsWriteFileDataInPieces(_In_ PFileContextBlock FileCB, _In_ PMDL Mdl, _In_ LON
     PVOID Data;
 
     ASSERT(ByteOffset >= 0);
+    *Attempted = FALSE;
     for (Done = 0; Done < *Length; Done += Written)
     {
         Size = Written = min(*Length - Done, NTFS_WRITE_MAP_PIECE);
@@ -918,6 +920,7 @@ NtfsWriteFileDataInPieces(_In_ PFileContextBlock FileCB, _In_ PMDL Mdl, _In_ LON
             break;
         }
         Offset.QuadPart = ByteOffset + Done;
+        *Attempted = TRUE;
         Status = NtfsFileRecordWriteFileData(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, Data,
                                              &Written, &Offset);
         NtfsUnmapWritePiece(Piece);
@@ -1419,8 +1422,8 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         }
         else
         {
-            Status = NtfsWriteFileDataInPieces(FileCB, Irp->MdlAddress, ByteOffset.QuadPart, &Length);
-            PartlyWritten = !NT_SUCCESS(Status);
+            Status = NtfsWriteFileDataInPieces(FileCB, Irp->MdlAddress, ByteOffset.QuadPart, &Length, &PartlyWritten);
+            PartlyWritten = PartlyWritten && !NT_SUCCESS(Status);
         }
         if (PagingIo)
             (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, FileCB->AutomaticTimestampMask);
