@@ -87,3 +87,11 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
+
+find_package(Git QUIET)
+if(GIT_FOUND)
+    add_test(NAME buildsys.version_from_tag
+        COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-from-tag
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/version_from_tag.cmake
+        WORKING_DIRECTORY ${REACTOS_HOST_SOURCE_ROOT})
+endif()
