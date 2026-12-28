@@ -3325,7 +3325,11 @@ NTSTATUS WINAPI wow64_NtUserGetPointerInfoList( UINT *args )
 
     count = min( (ULONGLONG)*entry_count * *pointer_count, MAX_TOUCH_COUNT );
     if (!count) return NtUserGetPointerInfoList( id, type, unk0, unk1, size, entry_count, pointer_count, info32 );
-    info = Wow64AllocateTemp( count * size );
+    if (!(info = Wow64AllocateTemp( count * size )))
+    {
+        set_last_error32( ERROR_NOT_ENOUGH_MEMORY );
+        return FALSE;
+    }
     if (!NtUserGetPointerInfoList( id, type, unk0, unk1, size, entry_count, pointer_count, info )) return FALSE;
 
     count = min( (ULONGLONG)*entry_count * *pointer_count, count );
