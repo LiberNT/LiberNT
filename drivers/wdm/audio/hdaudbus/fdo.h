@@ -72,6 +72,7 @@ typedef struct _HDAC_STREAM {
 
     HDAUDIO_STREAM_FORMAT streamFormat;
 
+    KSPIN_LOCK eventLock;
     PKEVENT registeredEvents[MAX_NOTIF_EVENTS];
     HDAC_STREAM_CALLBACK registeredCallbacks[MAX_NOTIF_EVENTS];
 
@@ -150,6 +151,7 @@ typedef struct _FDO_CONTEXT
     BOOLEAN ControllerEnabled;
 
     BOOLEAN is64BitOK;
+    BOOLEAN isStripingSupported;
     UINT16 hwVersion;
 
     UINT32 captureIndexOff;

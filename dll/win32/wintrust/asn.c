@@ -523,7 +523,7 @@ static BOOL WINAPI CRYPT_AsnEncodeOid(DWORD dwCertEncodingType,
 
     TRACE("%s\n", debugstr_a(pszObjId));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pszObjId && *pszObjId)
 #else
     if (pszObjId)
@@ -2375,7 +2375,7 @@ BOOL WINAPI WVTAsn1SpcFinancialCriteriaInfoDecode(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const GUID catalog_member_subjects[] =
 {
     { 0xC689AAB8, 0x8E78, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } },
@@ -2496,7 +2496,7 @@ BOOL WINAPI WVTAsn1CatMemberInfo2Decode(DWORD dwCertEncodingType, LPCSTR lpszStr
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI CRYPT_AsnEncodeSPCImage(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo,
                                            BYTE *pbEncoded, DWORD *pcbEncoded)
 {
@@ -2981,7 +2981,7 @@ BOOL WINAPI WVTAsn1SpcMinimalCriteriaInfoDecode(DWORD dwCertEncodingType, LPCSTR
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI CRYPT_AsnEncodeBoolean(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo,
                                           BYTE *pbEncoded, DWORD *pcbEncoded)
 {

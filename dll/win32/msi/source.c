@@ -584,7 +584,7 @@ UINT WINAPI MsiSourceListGetInfoW( LPCWSTR szProduct, LPCWSTR szUserSid,
         }
 
         source = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!source)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1096,7 +1096,7 @@ UINT WINAPI MsiSourceListAddSourceExW( const WCHAR *szProduct, const WCHAR *szUs
     {
         size = lstrlenW(szSource) + 2;
         source = malloc(size * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!source)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1234,7 +1234,7 @@ UINT WINAPI MsiSourceListAddMediaDiskW( const WCHAR *szProduct, const WCHAR *szU
 
     size *= sizeof(WCHAR);
     buffer = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!buffer)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

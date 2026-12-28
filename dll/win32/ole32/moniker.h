@@ -38,7 +38,7 @@ HRESULT WINAPI CompositeMoniker_CreateInstance(IClassFactory *iface, IUnknown *p
 HRESULT WINAPI ClassMoniker_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 HRESULT WINAPI ObjrefMoniker_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 HRESULT WINAPI PointerMoniker_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 HRESULT WINAPI ComCat_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 #endif
 
@@ -46,6 +46,12 @@ HRESULT FileMoniker_CreateFromDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
                                           LPDWORD pchEaten, LPMONIKER *ppmk);
 HRESULT ClassMoniker_CreateFromDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
                                            LPDWORD pchEaten, LPMONIKER *ppmk);
+
+#ifdef __LIBERNT__
+#define ELEVATION_PREFIX L"Elevation:"
+#define ELEVATION_PREFIX_LENGTH 10
+HRESULT ElevationMoniker_Parse(IBindCtx *Context, PCWSTR Name, ULONG *Eaten, IMoniker **Parsed);
+#endif
 
 HRESULT MonikerMarshal_Create(IMoniker *inner, IUnknown **outer);
 

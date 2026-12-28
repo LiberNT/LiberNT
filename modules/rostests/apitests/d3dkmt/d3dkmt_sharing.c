@@ -66,7 +66,7 @@ OpenAdapterFromDisplay1WithLuid(
         return 0;
 
     memset(&Data, 0, sizeof(Data));
-    wcscpy(Data.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&Data.DeviceName);
     Status = OpenAdapter(&Data);
     if (!NT_SUCCESS(Status))
         return 0;

@@ -84,6 +84,9 @@ static const ACPI_SIMPLE_REPAIR_INFO    AcpiObjectRepairInfo[] =
                 ACPI_NOT_PACKAGE_ELEMENT,
                 AcpiNsConvertToResource },
 
+    { "_CLS", ACPI_RTYPE_INTEGER, ACPI_NOT_PACKAGE_ELEMENT,
+                AcpiNsConvertToClassCode },
+
     /* Object reference conversions */
 
     { "_DEP", ACPI_RTYPE_STRING, ACPI_ALL_PACKAGE_ELEMENTS,

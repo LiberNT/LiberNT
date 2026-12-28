@@ -41,7 +41,7 @@ BOOL WINAPI GetThemeSysBool(HTHEME hTheme, int iBoolID)
 {
     HRESULT hr;
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -51,7 +51,7 @@ BOOL WINAPI GetThemeSysBool(HTHEME hTheme, int iBoolID)
     SetLastError(0);
     if(hTheme) {
         if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_BOOL, iBoolID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_BOOL, iBoolID)
@@ -82,7 +82,7 @@ COLORREF WINAPI GetThemeSysColor(HTHEME hTheme, int iColorID)
 {
     HRESULT hr;
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -90,9 +90,9 @@ COLORREF WINAPI GetThemeSysColor(HTHEME hTheme, int iColorID)
     TRACE("(%p, %d)\n", hTheme, iColorID);
     SetLastError(0);
     if(hTheme) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID)
@@ -100,7 +100,7 @@ MSSTYLES_FindMetric(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID)
 )) {
 #else
         if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_COLOR, iColorID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_COLOR, iColorID)
@@ -134,7 +134,7 @@ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
 {
     HRESULT hr = S_OK;
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -142,7 +142,7 @@ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
     TRACE("(%p, %d)\n", hTheme, iFontID);
     if(hTheme) {
         if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_FONT, iFontID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_FONT, iFontID)
@@ -185,7 +185,7 @@ MSSTYLES_FindMetric(hTheme, TMT_FONT, iFontID)
 HRESULT WINAPI GetThemeSysInt(HTHEME hTheme, int iIntID, int *piValue)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -198,7 +198,7 @@ HRESULT WINAPI GetThemeSysInt(HTHEME hTheme, int iIntID, int *piValue)
         return STG_E_INVALIDPARAMETER;
     }
     if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_INT, iIntID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_INT, iIntID)
@@ -223,7 +223,7 @@ int WINAPI GetThemeSysSize(HTHEME hTheme, int iSizeID)
         SM_CXSMSIZE, TMT_SMCAPTIONBARWIDTH,
         SM_CYSMSIZE, TMT_SMCAPTIONBARHEIGHT,
         SM_CXMENUSIZE, TMT_MENUBARWIDTH,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SM_CYMENUSIZE, TMT_MENUBARHEIGHT,
         SM_CXPADDEDBORDER, TMT_PADDEDBORDERWIDTH
 #else
@@ -231,7 +231,7 @@ int WINAPI GetThemeSysSize(HTHEME hTheme, int iSizeID)
 #endif
     };
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -247,14 +247,14 @@ int WINAPI GetThemeSysSize(HTHEME hTheme, int iSizeID)
         SetLastError(0);
         if(id != -1) {
             if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_SIZE, id, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_SIZE, id)
 #endif
 )) {
                 if(SUCCEEDED(MSSTYLES_GetPropertyInt(tp, &i))) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     HDC hdc = GetDC(NULL);
                     int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
 
@@ -283,7 +283,7 @@ HRESULT WINAPI GetThemeSysString(HTHEME hTheme, int iStringID,
                                  LPWSTR pszStringBuff, int cchMaxStringChars)
 {
     PTHEME_PROPERTY tp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     THEME_PROPERTY engineProperty;
     WCHAR engineValue[UXTHEME_VALUE_LENGTH];
 #endif
@@ -296,7 +296,7 @@ HRESULT WINAPI GetThemeSysString(HTHEME hTheme, int iStringID,
         return STG_E_INVALIDPARAMETER;
     }
     if((tp = 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 UXTHEME_FindMetricValue(hTheme, TMT_STRING, iStringID, &engineProperty, engineValue)
 #else
 MSSTYLES_FindMetric(hTheme, TMT_STRING, iStringID)

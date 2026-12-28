@@ -253,7 +253,7 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
         PPORTCLSETWHELPER PortClsEtwHelper
     ) PURE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define RPI3_REACTOS_PURE PURE
 #else
 #define RPI3_REACTOS_PURE

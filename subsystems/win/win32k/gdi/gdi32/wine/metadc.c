@@ -32,7 +32,7 @@
 #include "winnls.h"
 #include "winerror.h"
 #include "gdi_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/winternl.h"
 #else
 #include "winternl.h"
@@ -1424,7 +1424,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
     struct metadc *metadc;
     DWORD bytes_written;
     HMETAFILE hmf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE keep = NULL;
 #endif
 
@@ -1445,7 +1445,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metadc->hFile)
     {
         keep = GdiReopenMetaFileForReading( metadc->hFile );
@@ -1456,7 +1456,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
     /* Now allocate a global handle for the metafile */
     hmf = MF_Create_HMETAFILE( metadc->mh );
     if (hmf) metadc->mh = NULL;  /* So it won't be deleted */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (keep)
     {
         if (hmf) MF_KeepFile( hmf, keep );

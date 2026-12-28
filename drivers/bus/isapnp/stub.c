@@ -6,7 +6,7 @@
  */
 
 /*
- * This driver does nothing, and only used if a platform has no ISA PnP support.
+ * This driver enumerates no devices.
  * We need to keep FDO because ACPI driver depends on it. The ACPI bus filter
  * attaches legacy ISA/LPC devices to this FDO.
  */
@@ -127,7 +127,7 @@ IsaStubPnp(
             Status = IoCallDriver(FdoExt->Ldo, Irp);
 
             IoDetachDevice(FdoExt->Ldo);
-            IoDeleteDevice(FdoExt->Common.Self);
+            IoDeleteDevice(FdoExt->Self);
 
             return Status;
         }
@@ -230,9 +230,7 @@ IsaStubAddDevice(
     FdoExt = Fdo->DeviceExtension;
 
     RtlZeroMemory(FdoExt, sizeof(ISAPNP_FDO_EXTENSION));
-    FdoExt->Common.Self = Fdo;
-    FdoExt->Common.Signature = IsaPnpBus;
-    FdoExt->DriverObject = DriverObject;
+    FdoExt->Self = Fdo;
     FdoExt->Pdo = PhysicalDeviceObject;
     FdoExt->Ldo = IoAttachDeviceToDeviceStack(Fdo, PhysicalDeviceObject);
     if (!FdoExt->Ldo)

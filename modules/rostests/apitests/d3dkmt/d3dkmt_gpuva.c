@@ -338,6 +338,155 @@ CleanupDevice:
     CloseAdapter(Adapter);
 }
 
+/* Every other thread reserves an address the system chooses while the rest map at addresses it chooses. */
+#define GPUVA_RESERVE_SIZE 0x60000
+
+typedef struct _GPUVA_RESERVE_THREAD
+{
+    PFND3DKMT_RESERVEGPUVIRTUALADDRESS Reserve;
+    GPUVA_MAP_THREAD Common;
+} GPUVA_RESERVE_THREAD;
+
+static DWORD WINAPI
+ReserveGpuVaThread(void *Parameter)
+{
+    GPUVA_RESERVE_THREAD *Thread = Parameter;
+    D3DDDI_RESERVEGPUVIRTUALADDRESS Reserve;
+    D3DDDI_MAPGPUVIRTUALADDRESS Map;
+    D3DGPU_VIRTUAL_ADDRESS Address;
+    NTSTATUS Status;
+    UINT Index;
+
+    WaitForSingleObject(Thread->Common.Start, INFINITE);
+    for (Index = 0; Index < GPUVA_MAP_ITERATIONS; ++Index)
+    {
+        if (Thread->Reserve)
+        {
+            memset(&Reserve, 0, sizeof(Reserve));
+            Reserve.hPagingQueue = Thread->Common.Queue;
+            Reserve.Size = GPUVA_RESERVE_SIZE;
+            Status = Thread->Reserve(&Reserve);
+            Address = Reserve.VirtualAddress;
+        }
+        else
+        {
+            memset(&Map, 0, sizeof(Map));
+            Map.hPagingQueue = Thread->Common.Queue;
+            Map.SizeInPages = GPUVA_RESERVE_SIZE / 0x1000;
+            Map.Protection.NoAccess = 1;
+            Status = Thread->Common.Map(&Map);
+            Address = Map.VirtualAddress;
+        }
+        Thread->Common.Status[Index] = Status;
+        Thread->Common.Address[Index] = NT_SUCCESS(Status) ? Address : 0;
+    }
+    return 0;
+}
+
+START_TEST(gpuva_reserve_parallel)
+{
+    static GPUVA_RESERVE_THREAD Data[GPUVA_MAP_THREADS];
+    static D3DGPU_VIRTUAL_ADDRESS Addresses[GPUVA_MAP_THREADS * GPUVA_MAP_ITERATIONS];
+    HANDLE Threads[GPUVA_MAP_THREADS], Start;
+    D3DKMT_HANDLE Adapter, Device;
+    D3DKMT_CREATEPAGINGQUEUE Queue = {0};
+    D3DDDI_DESTROYPAGINGQUEUE DestroyQueue;
+    D3DDDI_RESERVEGPUVIRTUALADDRESS Probe = {0};
+    D3DKMT_FREEGPUVIRTUALADDRESS Free = {0};
+    D3DGPU_VIRTUAL_ADDRESS Address;
+    UINT Created = 0, Count = 0, Thread, Index, Previous;
+    BOOL Overlap;
+    NTSTATUS Status;
+
+    LOADFN(PFND3DKMT_CREATEPAGINGQUEUE, CreateQueue, "D3DKMTCreatePagingQueue");
+    LOADFN(PFND3DKMT_DESTROYPAGINGQUEUE, DeleteQueue, "D3DKMTDestroyPagingQueue");
+    LOADFN(PFND3DKMT_RESERVEGPUVIRTUALADDRESS, ReserveRange, "D3DKMTReserveGpuVirtualAddress");
+    LOADFN(PFND3DKMT_MAPGPUVIRTUALADDRESS, Map, "D3DKMTMapGpuVirtualAddress");
+    LOADFN(PFND3DKMT_FREEGPUVIRTUALADDRESS, FreeRange, "D3DKMTFreeGpuVirtualAddress");
+
+    Adapter = OpenRenderAdapter();
+    if (!Adapter) { skip("No render-capable adapter\n"); return; }
+    Device = CreateTestDevice(Adapter);
+    if (!Device) { skip("No test device\n"); CloseAdapter(Adapter); return; }
+    Queue.hDevice = Device;
+    Queue.Priority = D3DDDI_PAGINGQUEUE_PRIORITY_NORMAL;
+    Status = CreateQueue(&Queue);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("Paging queue unavailable: %#lx\n", Status);
+        goto CleanupDevice;
+    }
+
+    Probe.hPagingQueue = Queue.hPagingQueue;
+    Probe.Size = GPUVA_RESERVE_SIZE;
+    Status = ReserveRange(&Probe);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("Reservations unavailable: %#lx\n", Status);
+        goto CleanupQueue;
+    }
+    Free.hAdapter = Adapter;
+    Free.BaseAddress = Probe.VirtualAddress;
+    Free.Size = GPUVA_RESERVE_SIZE;
+    Status = FreeRange(&Free);
+    ok_succeeded(Status, "Free probe reservation failed: %#lx\n", Status);
+
+    Start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Start != NULL, "CreateEvent failed: %lu\n", GetLastError());
+    if (!Start) goto CleanupQueue;
+    for (Thread = 0; Thread < GPUVA_MAP_THREADS; ++Thread)
+    {
+        Data[Thread].Reserve = (Thread & 1) ? NULL : ReserveRange;
+        Data[Thread].Common.Map = Map;
+        Data[Thread].Common.Queue = Queue.hPagingQueue;
+        Data[Thread].Common.Start = Start;
+        Threads[Thread] = CreateThread(NULL, 0, ReserveGpuVaThread, &Data[Thread], 0, NULL);
+        ok(Threads[Thread] != NULL, "CreateThread %u failed: %lu\n", Thread, GetLastError());
+        if (!Threads[Thread]) break;
+        ++Created;
+    }
+    SetEvent(Start);
+    for (Thread = 0; Thread < Created; ++Thread)
+    {
+        WaitForSingleObject(Threads[Thread], INFINITE);
+        CloseHandle(Threads[Thread]);
+    }
+    CloseHandle(Start);
+
+    for (Thread = 0; Thread < Created; ++Thread)
+    {
+        for (Index = 0; Index < GPUVA_MAP_ITERATIONS; ++Index)
+        {
+            Status = Data[Thread].Common.Status[Index];
+            ok_succeeded(Status, "Thread %u %s %u failed: %#lx\n", Thread, Data[Thread].Reserve ? "reservation" : "map",
+                         Index, Status);
+            if (!NT_SUCCESS(Status)) continue;
+            Address = Data[Thread].Common.Address[Index];
+            ok(Address != 0, "Thread %u request %u returned zero\n", Thread, Index);
+            if (!Address) continue;
+            Overlap = FALSE;
+            for (Previous = 0; Previous < Count; ++Previous)
+                if (Address < Addresses[Previous] + GPUVA_RESERVE_SIZE && Addresses[Previous] < Address + GPUVA_RESERVE_SIZE)
+                    Overlap = TRUE;
+            ok(!Overlap, "Thread %u request %u overlaps a live range at %#I64x\n", Thread, Index, Address);
+            if (!Overlap) Addresses[Count++] = Address;
+        }
+    }
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Free.BaseAddress = Addresses[Index];
+        Status = FreeRange(&Free);
+        ok_succeeded(Status, "Free range %u failed: %#lx\n", Index, Status);
+    }
+CleanupQueue:
+    DestroyQueue.hPagingQueue = Queue.hPagingQueue;
+    Status = DeleteQueue(&DestroyQueue);
+    ok_succeeded(Status, "DestroyPagingQueue failed: %#lx\n", Status);
+CleanupDevice:
+    DestroyTestDevice(Device);
+    CloseAdapter(Adapter);
+}
+
 /* A mapping that changes page tables is queued on the paging queue: the call hands out the fence value to wait for. */
 START_TEST(gpuva_fence)
 {
@@ -542,6 +691,173 @@ START_TEST(gpuva_fence_place)
     DestroyQueue.hPagingQueue = Queue.hPagingQueue;
     if (DestroyQueue.hPagingQueue)
         DeleteQueue(&DestroyQueue);
+    DestroyTestDevice(Device);
+    CloseAdapter(Adapter);
+}
+
+#define SPREAD_MAPPINGS 8192
+#define SPREAD_STRIDE   0x200000ULL
+
+/* Every mapping needs a page table of its own. */
+START_TEST(gpuva_spread)
+{
+    PFND3DKMT_CREATEPAGINGQUEUE pfnCreateQueue = (PFND3DKMT_CREATEPAGINGQUEUE)LoadD3DKMTProc("D3DKMTCreatePagingQueue");
+    PFND3DKMT_DESTROYPAGINGQUEUE pfnDestroyQueue = (PFND3DKMT_DESTROYPAGINGQUEUE)LoadD3DKMTProc("D3DKMTDestroyPagingQueue");
+    PFND3DKMT_RESERVEGPUVIRTUALADDRESS pfnReserve = (PFND3DKMT_RESERVEGPUVIRTUALADDRESS)LoadD3DKMTProc("D3DKMTReserveGpuVirtualAddress");
+    PFND3DKMT_MAPGPUVIRTUALADDRESS pfnMap = (PFND3DKMT_MAPGPUVIRTUALADDRESS)LoadD3DKMTProc("D3DKMTMapGpuVirtualAddress");
+    PFND3DKMT_FREEGPUVIRTUALADDRESS pfnFree = (PFND3DKMT_FREEGPUVIRTUALADDRESS)LoadD3DKMTProc("D3DKMTFreeGpuVirtualAddress");
+    D3DKMT_HANDLE Adapter, Device;
+    D3DKMT_CREATEPAGINGQUEUE Queue;
+    D3DDDI_DESTROYPAGINGQUEUE DestroyQueue;
+    D3DDDI_RESERVEGPUVIRTUALADDRESS Reserve;
+    D3DKMT_FREEGPUVIRTUALADDRESS Free;
+    NTSTATUS Status;
+    UINT Index;
+
+    if (!pfnCreateQueue || !pfnDestroyQueue || !pfnReserve || !pfnMap || !pfnFree)
+    {
+        skip("GPU virtual addresses are not available\n");
+        return;
+    }
+    Adapter = OpenRenderAdapter();
+    if (!Adapter)
+    {
+        skip("No render-capable adapter\n");
+        return;
+    }
+    Device = CreateTestDevice(Adapter);
+    if (!Device)
+    {
+        skip("CreateDevice failed\n");
+        CloseAdapter(Adapter);
+        return;
+    }
+    memset(&Queue, 0, sizeof(Queue));
+    Queue.hDevice = Device;
+    Status = pfnCreateQueue(&Queue);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("No paging queue: 0x%08lx\n", Status);
+        goto Done;
+    }
+    memset(&Reserve, 0, sizeof(Reserve));
+    Reserve.hPagingQueue = Queue.hPagingQueue;
+    Reserve.Size = SPREAD_STRIDE;
+    Status = pfnReserve(&Reserve);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("No GPU address reservations: 0x%08lx\n", Status);
+        goto DestroyPagingQueue;
+    }
+    Reserve.VirtualAddress = 0;
+    Reserve.Size = SPREAD_MAPPINGS * SPREAD_STRIDE;
+    Status = pfnReserve(&Reserve);
+    ok(NT_SUCCESS(Status) && Reserve.VirtualAddress != 0, "Reservation: 0x%08lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        for (Index = 0; Index < SPREAD_MAPPINGS; Index++)
+        {
+            D3DDDI_MAPGPUVIRTUALADDRESS Map;
+
+            memset(&Map, 0, sizeof(Map));
+            Map.hPagingQueue = Queue.hPagingQueue;
+            Map.BaseAddress = Reserve.VirtualAddress + Index * SPREAD_STRIDE;
+            Map.SizeInPages = 1;
+            Map.Protection.Zero = 1;
+            Status = pfnMap(&Map);
+            if (!NT_SUCCESS(Status) || Map.VirtualAddress != Map.BaseAddress)
+                break;
+        }
+        ok(Index == SPREAD_MAPPINGS, "Mapping %u of %u returned 0x%08lx\n", Index, SPREAD_MAPPINGS, Status);
+        memset(&Free, 0, sizeof(Free));
+        Free.hAdapter = Adapter;
+        Free.BaseAddress = Reserve.VirtualAddress;
+        Free.Size = Reserve.Size;
+        Status = pfnFree(&Free);
+        ok(Status == STATUS_SUCCESS, "Free: 0x%08lx\n", Status);
+    }
+DestroyPagingQueue:
+    memset(&DestroyQueue, 0, sizeof(DestroyQueue));
+    DestroyQueue.hPagingQueue = Queue.hPagingQueue;
+    Status = pfnDestroyQueue(&DestroyQueue);
+    ok(Status == STATUS_SUCCESS, "Destroying the paging queue: 0x%08lx\n", Status);
+Done:
+    DestroyTestDevice(Device);
+    CloseAdapter(Adapter);
+}
+
+/* Fences share pages at the bottom of the GPU address space, so the space above 4 GB stays for drivers that reserve it at fixed addresses. */
+START_TEST(gpuva_fence_low)
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Fences[2];
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT DestroyFence = {0};
+    D3DDDI_RESERVEGPUVIRTUALADDRESS Anywhere = {0};
+    D3DDDI_DESTROYPAGINGQUEUE DestroyQueue = {0};
+    D3DKMT_CREATEPAGINGQUEUE Queue = {0};
+    D3DKMT_FREEGPUVIRTUALADDRESS Free = {0};
+    D3DKMT_HANDLE Adapter, Device;
+    NTSTATUS Status;
+    UINT Index;
+
+    LOADFN(PFND3DKMT_CREATEPAGINGQUEUE, CreateQueue, "D3DKMTCreatePagingQueue");
+    LOADFN(PFND3DKMT_DESTROYPAGINGQUEUE, DeleteQueue, "D3DKMTDestroyPagingQueue");
+    LOADFN(PFND3DKMT_RESERVEGPUVIRTUALADDRESS, ReserveRange, "D3DKMTReserveGpuVirtualAddress");
+    LOADFN(PFND3DKMT_FREEGPUVIRTUALADDRESS, FreeMap, "D3DKMTFreeGpuVirtualAddress");
+    LOADFN(PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2, CreateFence, "D3DKMTCreateSynchronizationObject2");
+    LOADFN(PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT, DeleteFence, "D3DKMTDestroySynchronizationObject");
+
+    memset(Fences, 0, sizeof(Fences));
+    Adapter = OpenRenderAdapter();
+    if (!Adapter) { skip("No render-capable adapter\n"); return; }
+    Device = CreateTestDevice(Adapter);
+    if (!Device) { skip("No test device\n"); CloseAdapter(Adapter); return; }
+    Queue.hDevice = Device;
+    Queue.Priority = D3DDDI_PAGINGQUEUE_PRIORITY_NORMAL;
+    Status = CreateQueue(&Queue);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("No paging queue: %#lx\n", Status);
+        DestroyTestDevice(Device);
+        CloseAdapter(Adapter);
+        return;
+    }
+    trace("paging queue fence at cpu %p\n", Queue.FenceValueCPUVirtualAddress);
+    for (Index = 0; Index < ARRAYSIZE(Fences); ++Index)
+    {
+        Fences[Index].hDevice = Device;
+        Fences[Index].Info.Type = D3DDDI_MONITORED_FENCE;
+        Status = CreateFence(&Fences[Index]);
+        ok(Status == STATUS_SUCCESS, "fence %u: %#lx\n", Index, Status);
+        trace("fence %u at %#I64x, cpu %p\n", Index, Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress,
+              Fences[Index].Info.MonitoredFence.FenceValueCPUVirtualAddress);
+        ok(Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress != 0, "fence %u has no GPU address\n", Index);
+        ok(Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress < 0x100000000ULL, "fence %u at %#I64x\n",
+           Index, Fences[Index].Info.MonitoredFence.FenceValueGPUVirtualAddress);
+    }
+    ok(Fences[1].Info.MonitoredFence.FenceValueGPUVirtualAddress == Fences[0].Info.MonitoredFence.FenceValueGPUVirtualAddress + 0x40,
+       "fences at %#I64x and %#I64x\n", Fences[0].Info.MonitoredFence.FenceValueGPUVirtualAddress,
+       Fences[1].Info.MonitoredFence.FenceValueGPUVirtualAddress);
+
+    Anywhere.hPagingQueue = Queue.hPagingQueue;
+    Anywhere.Size = 0x10000;
+    Status = ReserveRange(&Anywhere);
+    ok(Status == STATUS_SUCCESS, "range without an address: %#lx\n", Status);
+    trace("range without an address at %#I64x\n", Anywhere.VirtualAddress);
+    if (Anywhere.VirtualAddress)
+    {
+        Free.hAdapter = Adapter;
+        Free.BaseAddress = Anywhere.VirtualAddress;
+        Free.Size = Anywhere.Size;
+        ok_succeeded(FreeMap(&Free), "free of the range without an address\n");
+    }
+    for (Index = 0; Index < ARRAYSIZE(Fences); ++Index)
+    {
+        DestroyFence.hSyncObject = Fences[Index].hSyncObject;
+        if (DestroyFence.hSyncObject)
+            ok_succeeded(DeleteFence(&DestroyFence), "destroying fence %u\n", Index);
+    }
+    DestroyQueue.hPagingQueue = Queue.hPagingQueue;
+    DeleteQueue(&DestroyQueue);
     DestroyTestDevice(Device);
     CloseAdapter(Adapter);
 }

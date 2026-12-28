@@ -113,6 +113,7 @@ START_TEST(replaced_buffer)
         skip("Desktop composition is off\n");
         return;
     }
+    SetProcessDPIAware();
     TestReplacedBuffer(3);
     TestReplacedBuffer(4);
 }

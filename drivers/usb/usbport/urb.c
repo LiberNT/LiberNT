@@ -441,7 +441,7 @@ USBPORT_ResetPipe(IN PDEVICE_OBJECT FdoDevice,
         return Status;
     }
 
-    Endpoint->Flags |= ENDPOINT_FLAG_QUEUENE_EMPTY;
+    InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_QUEUENE_EMPTY);
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
 

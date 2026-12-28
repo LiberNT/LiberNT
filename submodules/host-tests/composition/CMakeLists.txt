@@ -1,0 +1,17 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Window surface host regression tests
+# COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+
+enable_language(CXX)
+
+host_c_test(NAME composition.shared_buffer SOURCE t_shared_buffer.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME composition.gdi_blt_via_gdi SOURCE t_gdi_blt_via_gdi.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME composition.foreign_surface SOURCE t_foreign_surface.cpp COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)
+host_c_test(NAME composition.late_read_frame SOURCE t_late_read_frame.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ LIBS m)
+host_c_test(NAME composition.output_chain SOURCE t_output_chain.cpp COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)
+host_c_test(NAME composition.scanout_frames SOURCE t_scanout_frames.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_)

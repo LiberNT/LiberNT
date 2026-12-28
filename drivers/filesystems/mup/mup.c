@@ -597,6 +597,7 @@ CommonForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
      */
     MupDereferenceCcb(FwdCtxt->Ccb);
     MupDereferenceMasterIoContext(FwdCtxt->MasterIoContext, &Status);
+    IoFreeWorkItem(FwdCtxt->WorkItem);
     ExFreePoolWithTag(FwdCtxt, TAG_MUP);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -604,7 +605,8 @@ CommonForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
 
 VOID
 NTAPI
-DeferredForwardedIoCompletionRoutine(PVOID Context)
+DeferredForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
+                                     PVOID Context)
 {
     PFORWARDED_IO_CONTEXT FwdCtxt = (PFORWARDED_IO_CONTEXT)Context;
 
@@ -630,8 +632,7 @@ ForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
         FwdCtxt->DeviceObject = DeviceObject;
         FwdCtxt->Irp = Irp;
 
-        ExInitializeWorkItem(&FwdCtxt->WorkQueueItem, DeferredForwardedIoCompletionRoutine, Context);
-        ExQueueWorkItem(&FwdCtxt->WorkQueueItem, CriticalWorkQueue);
+        IoQueueWorkItem(FwdCtxt->WorkItem, DeferredForwardedIoCompletionRoutine, CriticalWorkQueue, Context);
     }
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -666,6 +667,12 @@ BuildAndSubmitIrp(PIRP Irp,
     /* Init it */
     FwdCtxt->DeviceObject = NULL;
     FwdCtxt->Irp = NULL;
+    FwdCtxt->WorkItem = IoAllocateWorkItem(mupDeviceObject);
+    if (FwdCtxt->WorkItem == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Cleanup;
+    }
 
     /* Allocate the IRP */
     DeviceObject = IoGetRelatedDeviceObject(Ccb->FileObject);
@@ -780,6 +787,10 @@ Cleanup:
     {
         if (FwdCtxt != NULL)
         {
+            if (FwdCtxt->WorkItem != NULL)
+            {
+                IoFreeWorkItem(FwdCtxt->WorkItem);
+            }
             ExFreePoolWithTag(FwdCtxt, TAG_MUP);
         }
 

@@ -44,7 +44,7 @@ static RETURN_CODE WCMD_batch_main_loop(void)
             }
             break;
         case RPL_SYNTAXERROR:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 struct batch_context *ctx;
 
@@ -274,7 +274,7 @@ WCHAR *WCMD_parameter (WCHAR *s, int n, WCHAR **start, BOOL raw,
  *       NULL on error or EOF
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void WCMD_skip_past_eol(HANDLE h, LARGE_INTEGER *pos, BOOL crlf)
 {
     char block[256];
@@ -315,7 +315,7 @@ static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_p
         filepos.QuadPart = 0;
         if (GetFileType(h) == FILE_TYPE_DISK && SetFilePointerEx(h, filepos, &filepos, FILE_CURRENT))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             DWORD len = 0;
             char *start;
 
@@ -421,7 +421,7 @@ static UINT get_current_code_page(void)
 
 WCHAR *WCMD_fgets(WCHAR *buf, DWORD noChars, HANDLE h)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return WCMD_fgets_helper(buf, noChars, h, get_current_code_page(), TRUE);
 #else
     return WCMD_fgets_helper(buf, noChars, h, get_current_code_page());
@@ -812,7 +812,7 @@ void WCMD_set_label_end(WCHAR *string)
 
 static BOOL find_next_label(HANDLE h, ULONGLONG end, WCHAR candidate[MAXSTRING], UINT code_page)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page, FALSE))
 #else
     while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page))

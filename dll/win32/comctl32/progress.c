@@ -359,7 +359,7 @@ static const ProgressDrawProc *PROGRESS_GetDrawProcs(HWND hwnd, BOOL smooth, DWO
     return &drawProcClassic[proc_idx];
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int PROGRESS_StripePeriod( LONG style, const RECT *rect )
 {
     int thickness = (style & PBS_VERTICAL) ? rect->right - rect->left : rect->bottom - rect->top;
@@ -465,7 +465,7 @@ static LRESULT PROGRESS_Draw (PROGRESS_INFO *infoPtr, HDC hdc)
         pdi.ledW = get_led_size( infoPtr, dwStyle, &pdi.rect);
     pdi.ledGap = get_led_gap( infoPtr );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwStyle & PBS_MARQUEE)
     {
         PROGRESS_DrawStripes( &pdi, PROGRESS_GetDrawProcs( infoPtr->Self, TRUE, dwStyle ), dwStyle, barSize );
@@ -543,14 +543,14 @@ static void PROGRESS_UpdateMarquee (PROGRESS_INFO *infoPtr)
 {
     LONG style = GetWindowLongW (infoPtr->Self, GWL_STYLE);
     RECT rect;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     int ledWidth, leds;
     BOOL smooth = PROGRESS_IsSmooth (infoPtr->Self);
 #endif
 
     get_client_rect (infoPtr->Self, &rect);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->MarqueePos = (infoPtr->MarqueePos + 1) % PROGRESS_StripePeriod( style, &rect );
 #else
     if (smooth)

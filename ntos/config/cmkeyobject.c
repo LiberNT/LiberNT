@@ -140,11 +140,14 @@ CmpDeleteKeyObject(
 
     /* A hive unloaded under an open key is gone; only its control block is left */
     CmHive = CmpFindLoadedHive(Kcb->KeyHive);
-    if (CmHive != NULL) CmpQueueAppHiveClose(CmHive);
 
     CmpDereferenceKeyControlBlock(Kcb);
 
+    if (CmHive != NULL && !CmpReferenceAppHiveForClose(CmHive)) CmHive = NULL;
+
     CmpUnlockRegistry();
+
+    if (CmHive != NULL) CmpCloseAppHive(CmHive);
 }
 
 NTSTATUS
@@ -194,7 +197,7 @@ CmpQueryKeyName(
 
     ObjectNameInfo->Name.Buffer = (PWCHAR)(ObjectNameInfo + 1);
     ObjectNameInfo->Name.Length = FullName->Length;
-    ObjectNameInfo->Name.MaximumLength = FullName->Length + sizeof(WCHAR);
+    ObjectNameInfo->Name.MaximumLength = FullName->Length;
 
     RtlCopyMemory(ObjectNameInfo->Name.Buffer,
                   FullName->Buffer,

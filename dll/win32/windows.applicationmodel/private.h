@@ -38,6 +38,40 @@
 #include "windows.applicationmodel.h"
 #include "windows.applicationmodel.core.h"
 
+typedef struct ICoreApplicationPrivate ICoreApplicationPrivate;
+typedef __FIEventHandler_1_Windows__CApplicationModel__CCore__CUnhandledErrorDetectedEventArgs unhandled_error_handler;
+
+typedef struct ICoreApplicationPrivateVtbl
+{
+    HRESULT (WINAPI *QueryInterface)( ICoreApplicationPrivate *iface, REFIID iid, void **out );
+    ULONG (WINAPI *AddRef)( ICoreApplicationPrivate *iface );
+    ULONG (WINAPI *Release)( ICoreApplicationPrivate *iface );
+    HRESULT (WINAPI *GetIids)( ICoreApplicationPrivate *iface, ULONG *count, IID **iids );
+    HRESULT (WINAPI *GetRuntimeClassName)( ICoreApplicationPrivate *iface, HSTRING *name );
+    HRESULT (WINAPI *GetTrustLevel)( ICoreApplicationPrivate *iface, TrustLevel *level );
+    HRESULT (WINAPI *get_Context)( ICoreApplicationPrivate *iface, IPropertySet **value );
+    HRESULT (WINAPI *get_PrivateProperties)( ICoreApplicationPrivate *iface, IPropertySet **value );
+    HRESULT (WINAPI *GetWindowFromThreadId)( ICoreApplicationPrivate *iface, UINT32 thread, void **window );
+    HRESULT (WINAPI *GetViewFromThreadId)( ICoreApplicationPrivate *iface, UINT32 thread, void **view );
+    HRESULT (WINAPI *GetAppDisplayName)( ICoreApplicationPrivate *iface, HSTRING *name );
+    HRESULT (WINAPI *add_FinalUnhandledErrorDetected)( ICoreApplicationPrivate *iface, unhandled_error_handler *handler,
+                                                       EventRegistrationToken *token );
+    HRESULT (WINAPI *remove_FinalUnhandledErrorDetected)( ICoreApplicationPrivate *iface, EventRegistrationToken token );
+    HRESULT (WINAPI *GetDispatcherFromHwnd)( ICoreApplicationPrivate *iface, UINT32 window, void **dispatcher );
+    HRESULT (WINAPI *IsMainWindowCreated)( ICoreApplicationPrivate *iface, BOOLEAN *created );
+    HRESULT (WINAPI *GetComponentSiteFromSiteId)( ICoreApplicationPrivate *iface, GUID id, IInspectable **site );
+    HRESULT (WINAPI *GetCurrentView)( ICoreApplicationPrivate *iface, UINT32 options, ICoreApplicationView **view );
+    HRESULT (WINAPI *GetHwndFromViewOnASTA)( ICoreApplicationPrivate *iface, ICoreApplicationView *view, UINT32 *window );
+    HRESULT (WINAPI *GetComponentSiteByViewInstanceId)( ICoreApplicationPrivate *iface, UINT32 id, IInspectable **site );
+} ICoreApplicationPrivateVtbl;
+
+struct ICoreApplicationPrivate
+{
+    const ICoreApplicationPrivateVtbl *lpVtbl;
+};
+
+extern const GUID IID_ICoreApplicationPrivate;
+
 extern IActivationFactory *package_factory;
 extern IActivationFactory *design_mode_factory;
 extern IActivationFactory *core_application_factory;

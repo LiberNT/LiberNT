@@ -274,6 +274,7 @@ START_TEST(PrintWindowContent)
     ULONG Index;
     BOOL Ret;
 
+    SetProcessDPIAware();
     wc.lpfnWndProc = PrintWindowProc;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"PrintWindowContent";
@@ -328,7 +329,18 @@ START_TEST(PrintWindowContent)
     ok(Pixel == RGB(200, 0, 0), "The covered window copied pixel 0x%06lx\n", Pixel);
     ok(Paints == 1, "The covered window got %ld WM_PAINT\n", Paints);
     if (hCover)
+    {
+        COLORREF Uncovered;
+        Ret = PrintPixel(hFramed, 0, 12, 12, &Uncovered, &Error);
+        ok(Ret, "Reading the uncovered frame failed: %lu\n", Error);
+        ok(SetWindowPos(hCover, HWND_TOPMOST, 400, 100, 250, 200, SWP_NOACTIVATE),
+           "Could not cover the frame: %lu\n", GetLastError());
+        PumpMessages();
+        Ret = PrintPixel(hFramed, 0, 12, 12, &Pixel, &Error);
+        ok(Ret && Pixel == Uncovered, "The covered frame changed from %#lx to %#lx, error %lu\n",
+           Uncovered, Pixel, Error);
         DestroyWindow(hCover);
+    }
     PumpMessages();
 
     ShowWindow(hWnd, SW_HIDE);

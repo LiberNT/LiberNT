@@ -29,6 +29,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 
 #define D2D_FP_EPS (1.0f / (1 << FLT_MANT_DIG))
 
+/* A curve may stray by 1 / BEZIER_PRECISION of its size from the pieces that stand for it */
+#define BEZIER_PRECISION 4096.0f
+#define BEZIER_MAX_PIECES 16
+
 static const D2D1_MATRIX_3X2_F identity =
 {{{
     1.0f, 0.0f,
@@ -896,6 +900,57 @@ static void d2d_rect_get_bezier_bounds(D2D_RECT_F *bounds, const D2D1_POINT_2F *
     }
 }
 
+static float d2d_cubic_evaluate(float p0, float p1, float p2, float p3, float t)
+{
+    float u = 1.0f - t;
+
+    return u * u * u * p0 + 3.0f * u * u * t * p1 + 3.0f * u * t * t * p2 + t * t * t * p3;
+}
+
+static float d2d_cubic_derivative(float p0, float p1, float p2, float p3, float t)
+{
+    float u = 1.0f - t;
+
+    return 3.0f * (u * u * (p1 - p0) + 2.0f * u * t * (p2 - p1) + t * t * (p3 - p2));
+}
+
+static void d2d_cubic_get_range(float p0, float p1, float p2, float p3, float *low, float *high)
+{
+    float a = p3 - 3.0f * p2 + 3.0f * p1 - p0, b = 2.0f * (p2 - 2.0f * p1 + p0), c = p1 - p0;
+    float roots[2], q, value;
+    unsigned int count = 0, i;
+
+    *low = min(p0, p3);
+    *high = max(p0, p3);
+    if (p1 >= *low && p1 <= *high && p2 >= *low && p2 <= *high)
+        return;
+
+    q = b * b - 4.0f * a * c;
+    if (q >= 0.0f)
+    {
+        q = -0.5f * (b < 0.0f ? b - sqrtf(q) : b + sqrtf(q));
+        if (a != 0.0f)
+            roots[count++] = q / a;
+        if (q != 0.0f)
+            roots[count++] = c / q;
+    }
+    for (i = 0; i < count; ++i)
+    {
+        if (!(roots[i] > 0.0f && roots[i] < 1.0f))
+            continue;
+        value = d2d_cubic_evaluate(p0, p1, p2, p3, roots[i]);
+        *low = min(*low, value);
+        *high = max(*high, value);
+    }
+}
+
+static void d2d_rect_get_cubic_bounds(D2D_RECT_F *bounds, const D2D1_POINT_2F *p0, const D2D1_POINT_2F *p1,
+        const D2D1_POINT_2F *p2, const D2D1_POINT_2F *p3)
+{
+    d2d_cubic_get_range(p0->x, p1->x, p2->x, p3->x, &bounds->left, &bounds->right);
+    d2d_cubic_get_range(p0->y, p1->y, p2->y, p3->y, &bounds->top, &bounds->bottom);
+}
+
 static void d2d_rect_get_bezier_segment_bounds(D2D_RECT_F *bounds, const D2D1_POINT_2F *p0,
         const D2D1_POINT_2F *p1, const D2D1_POINT_2F *p2, float start, float end)
 {
@@ -1018,38 +1073,76 @@ static BOOL d2d_figure_add_original_bezier_controls(struct d2d_figure *figure, s
     return TRUE;
 }
 
+/* A quadratic curve strays from a cubic one by at most sqrt(3) / 36 of the cubic's third difference, and by 1 / n^3 of
+ * that when the cubic is cut into n pieces. */
+static unsigned int d2d_bezier_get_piece_count(const D2D1_POINT_2F *p0, const D2D1_BEZIER_SEGMENT *b)
+{
+    float extent, error, dx, dy;
+    unsigned int count;
+
+    dx = b->point3.x - 3.0f * b->point2.x + 3.0f * b->point1.x - p0->x;
+    dy = b->point3.y - 3.0f * b->point2.y + 3.0f * b->point1.y - p0->y;
+    error = sqrtf(dx * dx + dy * dy) * 0.0481125f;
+    extent = max(max(fabsf(b->point1.x - p0->x), fabsf(b->point2.x - p0->x)), fabsf(b->point3.x - p0->x));
+    extent = max(extent, max(max(fabsf(b->point1.y - p0->y), fabsf(b->point2.y - p0->y)), fabsf(b->point3.y - p0->y)));
+    if (!(error > 0.0f) || !(extent > 0.0f) || isinf(error) || isinf(extent))
+        return 1;
+
+    error *= BEZIER_PRECISION / extent;
+    for (count = 1; count < BEZIER_MAX_PIECES && (float)(count * count * count) < error; ++count)
+        ;
+    return count;
+}
+
+static void d2d_bezier_get_point(const D2D1_POINT_2F *p0, const D2D1_BEZIER_SEGMENT *b, float t, D2D1_POINT_2F *point,
+        D2D1_POINT_2F *tangent)
+{
+    point->x = d2d_cubic_evaluate(p0->x, b->point1.x, b->point2.x, b->point3.x, t);
+    point->y = d2d_cubic_evaluate(p0->y, b->point1.y, b->point2.y, b->point3.y, t);
+    tangent->x = d2d_cubic_derivative(p0->x, b->point1.x, b->point2.x, b->point3.x, t);
+    tangent->y = d2d_cubic_derivative(p0->y, b->point1.y, b->point2.y, b->point3.y, t);
+}
+
 bool d2d_figure_add_beziers(struct d2d_figure *figure, const D2D1_BEZIER_SEGMENT *beziers,
         UINT32 count)
 {
-    D2D1_POINT_2F p;
-    unsigned int i;
+    D2D1_POINT_2F start, end, control, tangent[2], p0;
+    unsigned int i, j, piece_count;
+    D2D1_RECT_F bezier_bounds;
+    float step;
 
     for (i = 0; i < count; ++i)
     {
-        D2D1_RECT_F bezier_bounds;
-
         if (!d2d_figure_add_original_bezier_controls(figure, 1, &beziers[i].point1)
                 || !d2d_figure_add_original_bezier_controls(figure, 1, &beziers[i].point2))
         {
             return false;
         }
 
-        /* FIXME: This tries to approximate a cubic Bézier with a quadratic one. */
-        p.x = (beziers[i].point1.x + beziers[i].point2.x) * 0.75f;
-        p.y = (beziers[i].point1.y + beziers[i].point2.y) * 0.75f;
-        p.x -= (figure->vertices[figure->vertex_count - 1].x + beziers[i].point3.x) * 0.25f;
-        p.y -= (figure->vertices[figure->vertex_count - 1].y + beziers[i].point3.y) * 0.25f;
-        figure->vertex_types[figure->vertex_count - 1] = D2D_VERTEX_TYPE_BEZIER;
+        p0 = figure->vertices[figure->vertex_count - 1];
+        piece_count = d2d_bezier_get_piece_count(&p0, &beziers[i]);
+        step = 1.0f / piece_count;
+        d2d_bezier_get_point(&p0, &beziers[i], 0.0f, &start, &tangent[0]);
 
-        d2d_rect_get_bezier_bounds(&bezier_bounds, &figure->vertices[figure->vertex_count - 1],
-                &p, &beziers[i].point3);
+        for (j = 0; j < piece_count; ++j)
+        {
+            d2d_bezier_get_point(&p0, &beziers[i], (j + 1) * step, &end, &tangent[1]);
+            if (j + 1 == piece_count)
+                end = beziers[i].point3;
+            control.x = (start.x + end.x) * 0.5f + (tangent[0].x - tangent[1].x) * step * 0.25f;
+            control.y = (start.y + end.y) * 0.5f + (tangent[0].y - tangent[1].y) * step * 0.25f;
 
-        if (!d2d_figure_add_bezier_controls(figure, 1, &p))
-            return false;
+            figure->vertex_types[figure->vertex_count - 1] = j ? D2D_VERTEX_TYPE_SPLIT_BEZIER : D2D_VERTEX_TYPE_BEZIER;
+            if (!d2d_figure_add_bezier_controls(figure, 1, &control))
+                return false;
+            if (!d2d_figure_add_vertex(figure, end))
+                return false;
 
-        if (!d2d_figure_add_vertex(figure, beziers[i].point3))
-            return false;
+            start = end;
+            tangent[0] = tangent[1];
+        }
 
+        d2d_rect_get_cubic_bounds(&bezier_bounds, &p0, &beziers[i].point1, &beziers[i].point2, &beziers[i].point3);
         d2d_rect_union(&figure->bounds, &bezier_bounds);
     }
 
@@ -4610,7 +4703,7 @@ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetBounds(ID2D1PathGeometry1 
         const struct d2d_figure *figure = &geometry->u.path.figures[i];
         enum d2d_vertex_type type = D2D_VERTEX_TYPE_NONE;
         D2D1_RECT_F bezier_bounds;
-        D2D1_POINT_2F p, p1, p2;
+        D2D1_POINT_2F p, p1, p2, p3;
         size_t j, bezier_idx;
 
         if (figure->flags & D2D_FIGURE_FLAG_HOLLOW)
@@ -4645,22 +4738,16 @@ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetBounds(ID2D1PathGeometry1 
                     break;
 
                 case D2D_VERTEX_TYPE_BEZIER:
-                    /* FIXME: This attempts to approximate a cubic Bézier with
-                     * a quadratic one. */
                     p1 = figure->original_bezier_controls[bezier_idx++];
                     d2d_point_transform(&p1, transform, p1.x, p1.y);
                     p2 = figure->original_bezier_controls[bezier_idx++];
                     d2d_point_transform(&p2, transform, p2.x, p2.y);
-                    p1.x = (p1.x + p2.x) * 0.75f;
-                    p1.y = (p1.y + p2.y) * 0.75f;
-                    p2 = figure->vertices[j];
-                    d2d_point_transform(&p2, transform, p2.x, p2.y);
-                    p1.x -= (p.x + p2.x) * 0.25f;
-                    p1.y -= (p.y + p2.y) * 0.25f;
+                    p3 = figure->vertices[j];
+                    d2d_point_transform(&p3, transform, p3.x, p3.y);
 
-                    d2d_rect_get_bezier_bounds(&bezier_bounds, &p, &p1, &p2);
+                    d2d_rect_get_cubic_bounds(&bezier_bounds, &p, &p1, &p2, &p3);
                     d2d_rect_union(bounds, &bezier_bounds);
-                    p = p2;
+                    p = p3;
                     break;
 
                 default:
@@ -4957,8 +5044,8 @@ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Simplify(ID2D1PathGeometry1 *
     return S_OK;
 }
 
-static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
-        float tolerance, ID2D1PathGeometry **ret)
+static HRESULT d2d_geometry_to_path(ID2D1Geometry *geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION option,
+        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1PathGeometry **ret)
 {
     ID2D1PathGeometry *path_geometry = NULL;
     ID2D1GeometrySink *geometry_sink = NULL;
@@ -4974,8 +5061,7 @@ static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_M
         hr = ID2D1PathGeometry_Open(path_geometry, &geometry_sink);
     if (SUCCEEDED(hr))
     {
-        hr = ID2D1Geometry_Simplify(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES,
-                transform, tolerance, (ID2D1SimplifiedGeometrySink *)geometry_sink);
+        hr = ID2D1Geometry_Simplify(geometry, option, transform, tolerance, (ID2D1SimplifiedGeometrySink *)geometry_sink);
     }
     if (SUCCEEDED(hr))
         hr = ID2D1GeometrySink_Close(geometry_sink);
@@ -4992,6 +5078,27 @@ static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_M
         ID2D1PathGeometry_Release(path_geometry);
     ID2D1Factory_Release(factory);
 
+    return hr;
+}
+
+static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
+        float tolerance, ID2D1PathGeometry **ret)
+{
+    return d2d_geometry_to_path(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES, transform, tolerance, ret);
+}
+
+HRESULT d2d_geometry_get_curve_bounds(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+{
+    ID2D1PathGeometry *path;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_geometry_to_path(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES, transform,
+            D2D1_DEFAULT_FLATTENING_TOLERANCE, &path)))
+    {
+        return hr;
+    }
+    hr = ID2D1PathGeometry_GetBounds(path, NULL, bounds);
+    ID2D1PathGeometry_Release(path);
     return hr;
 }
 
@@ -5090,9 +5197,14 @@ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_CombineWithGeometry(ID2D1Path
 static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Outline(ID2D1PathGeometry1 *iface,
         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
 {
-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+
+    if (geometry->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
+        return D2DERR_WRONG_STATE;
+
+    return d2d_geometry_outline(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeArea(ID2D1PathGeometry1 *iface,
@@ -5111,18 +5223,29 @@ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeArea(ID2D1PathGeometry
 static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeLength(ID2D1PathGeometry1 *iface,
         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
 {
-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, transform %p, tolerance %.8e, length %p.\n", iface, transform, tolerance, length);
+
+    if (geometry->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
+        return D2DERR_WRONG_STATE;
+
+    return d2d_geometry_compute_length(&geometry->ID2D1Geometry_iface, transform, tolerance, length);
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputePointAtLength(ID2D1PathGeometry1 *iface, float length,
         const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
 {
-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+
+    TRACE("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p.\n",
             iface, length, transform, tolerance, point, tangent);
 
-    return E_NOTIMPL;
+    if (geometry->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
+        return D2DERR_WRONG_STATE;
+
+    return d2d_geometry_compute_point_at_length(&geometry->ID2D1Geometry_iface, length, transform, tolerance,
+            point, tangent);
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Widen(ID2D1PathGeometry1 *iface, float stroke_width,

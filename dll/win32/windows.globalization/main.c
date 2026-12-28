@@ -18,7 +18,7 @@
  */
 
 #include "initguid.h"
-#include "private.h"
+#include "globalization.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(locale);
 
@@ -331,7 +331,7 @@ static const struct IVectorView_HSTRINGVtbl hstring_vector_vtbl =
 
 static const struct IIterable_HSTRINGVtbl iterable_view_hstring_vtbl;
 
-static HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
+HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
 {
     struct hstring_vector *impl;
 
@@ -341,7 +341,7 @@ static HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_
     impl->IVectorView_HSTRING_iface.lpVtbl = &hstring_vector_vtbl;
     impl->IIterable_HSTRING_iface.lpVtbl = &iterable_view_hstring_vtbl;
     impl->count = count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (count) memcpy(impl->values, values, count * sizeof(HSTRING));
 #else
     memcpy(impl->values, values, count * sizeof(HSTRING));
@@ -729,7 +729,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_GetTrustLevel(
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hstring_vector_create_one(const WCHAR *str, IVectorView_HSTRING **out)
 {
     HSTRING hstring;
@@ -745,7 +745,7 @@ static HRESULT hstring_vector_create_one(const WCHAR *str, IVectorView_HSTRING *
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Calendars(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *name;
     DWORD type = CAL_GREGORIAN;
 
@@ -776,7 +776,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Calendars(
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Clocks(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR format[80];
 
     TRACE("iface %p, out %p.\n", iface, out);
@@ -794,7 +794,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Clocks(
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Currencies(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR currency[16];
 
     TRACE("iface %p, out %p.\n", iface, out);
@@ -899,6 +899,14 @@ static HRESULT STDMETHODCALLTYPE windows_globalization_language_factory_QueryInt
         *out = &factory->ILanguageFactory_iface;
         return S_OK;
     }
+
+#ifdef __LIBERNT__
+    if ((*out = language_statics_query(iid)))
+    {
+        IUnknown_AddRef(iface);
+        return S_OK;
+    }
+#endif
 
     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
     *out = NULL;
@@ -1016,6 +1024,10 @@ static struct language_factory language_factory =
     {&language_factory_vtbl},
     0
 };
+
+#ifdef __LIBERNT__
+IActivationFactory *language_activation_factory = &language_factory.IActivationFactory_iface;
+#endif
 
 static HRESULT STDMETHODCALLTYPE application_languages_activation_factory_QueryInterface(
         IActivationFactory *iface, REFIID iid, void **out)
@@ -1174,6 +1186,30 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
+static IActivationFactory *find_static_factory(const WCHAR *name)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        IActivationFactory **factory;
+    } factories[] =
+    {
+        { RuntimeClass_Windows_Globalization_Calendar, &calendar_factory },
+        { RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter, &datetime_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_DecimalFormatter, &decimal_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_PercentFormatter, &percent_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_PermilleFormatter, &permille_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_NumeralSystemTranslator, &numeral_translator_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_IncrementNumberRounder, &increment_rounder_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_SignificantDigitsNumberRounder, &significant_digits_rounder_factory },
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(factories); i++)
+        if (!wcscmp(name, factories[i].name)) return *factories[i].factory;
+    return NULL;
+}
+
 HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **factory)
 {
     const WCHAR *name = WindowsGetStringRawBuffer(classid, NULL);
@@ -1202,6 +1238,7 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
         *factory = &application_languages.IActivationFactory_iface;
         IUnknown_AddRef(*factory);
     }
+    else *factory = find_static_factory(name);
 
     if (*factory) return S_OK;
     return CLASS_E_CLASSNOTAVAILABLE;

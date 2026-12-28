@@ -50,9 +50,12 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/halarm64.c
         ${_arm_hal_common_dir}/halarm64_acpi_int.c
         ${_arm_hal_common_dir}/halext.c
+        ${_arm_hal_common_dir}/pciroutecache.c
         ${_arm_hal_common_dir}/sysinfo.c
+        ${_arm_hal_common_dir}/timer.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
+        ${_arm_hal_arch_dir}/firmware.c
         ${_arm_hal_arch_dir}/psci.c
         ${_arm_hal_arch_dir}/start.c
         ${_arm_hal_common_dir}/kernstubs.c
@@ -114,6 +117,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/wddm.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/wnf.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exatom.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exbootdev.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/excallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exdbgctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exevent.c
@@ -129,6 +133,9 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlocale.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlookaside.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushauto.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushcache.c
+    ${REACTOS_SOURCE_DIR}/ntos/em/em.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
@@ -161,6 +168,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/exception.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fastpath.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/filesize.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/eoflock.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsrtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/kernelea.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsfilterctrl.c
@@ -204,6 +212,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioadapter.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioarcname.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootlog.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootpath.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobuild.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocall.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocancel.c
@@ -244,6 +253,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdevapi.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
@@ -274,6 +284,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/timer2.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/arcconfig.c
@@ -294,9 +305,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/schedule.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/syncobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/thrdctrl.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/triagedump.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c
+    ${REACTOS_SOURCE_DIR}/ntos/mm/nt/ntunloaded.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/va/varegion.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapcore.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapseg.c
@@ -336,6 +349,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/pocoalesce.c
     ${REACTOS_SOURCE_DIR}/ntos/po/posystem.c
     ${REACTOS_SOURCE_DIR}/ntos/po/popowerreq.c
     ${REACTOS_SOURCE_DIR}/ntos/po/povolumes.c
@@ -398,6 +412,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesrm.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesubject.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
@@ -499,6 +514,7 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/thrdini.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/amd64/psarchctx.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/stubs.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/svctable.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/traphandler.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/usercall.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/xstate.c)
@@ -614,6 +630,7 @@ elseif(ARCH STREQUAL "arm")
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/console.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/context.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/arm/firmware.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/interrupt.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/irql.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/kiinit.c
@@ -663,6 +680,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/excdispatch.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/faultreport.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/intobj.c)
 endif()
 

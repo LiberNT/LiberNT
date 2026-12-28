@@ -141,12 +141,16 @@ static HRESULT WINAPI queue_statics_GetTrustLevel(IDispatcherQueueStatics *iface
                                  trust_level);
 }
 
+HRESULT WINAPI GetDispatcherQueueForCurrentThread(IDispatcherQueue **result)
+{
+    if (!result) return E_POINTER;
+    return dispatcher_queue_get_for_current_thread(result);
+}
+
 static HRESULT WINAPI queue_statics_GetForCurrentThread(IDispatcherQueueStatics *iface, IDispatcherQueue **result)
 {
     TRACE("iface %p, result %p.\n", iface, result);
-
-    if (!result) return E_POINTER;
-    return dispatcher_queue_get_for_current_thread(result);
+    return GetDispatcherQueueForCurrentThread(result);
 }
 
 static const IDispatcherQueueStaticsVtbl queue_statics_vtbl =

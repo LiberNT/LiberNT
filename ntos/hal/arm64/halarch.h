@@ -13,6 +13,8 @@
 
 #define PSCI_FN_CPU_ON_64 0xC4000003ULL
 
+#define HalpArchHasGenericTimer() TRUE
+
 FORCEINLINE
 PVOID
 HalpPhysicalAlias(

@@ -100,7 +100,7 @@ RPC_BINDING_HANDLE WINAPI NDRCContextBinding(NDR_CCONTEXT CContext)
     return handle;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RPC_STATUS RPC_ENTRY RpcSsGetContextBinding(void *ContextHandle, RPC_BINDING_HANDLE *Binding)
 {
     struct context_handle_entry *che;
@@ -300,7 +300,7 @@ void WINAPI NDRSContextMarshall2(RPC_BINDING_HANDLE hBinding,
         ndr->attributes = 0;
         RpcContextHandle_GetUuid(SContext, &ndr->uuid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, RPCRT4_RemoveThreadContextHandle(SContext));
 #else
         RPCRT4_RemoveThreadContextHandle(SContext);
@@ -313,7 +313,7 @@ void WINAPI NDRSContextMarshall2(RPC_BINDING_HANDLE hBinding,
             RpcRaiseException(RPC_X_SS_CONTEXT_MISMATCH);
         memset(ndr, 0, sizeof(*ndr));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, RPCRT4_RemoveThreadContextHandle(SContext)))
 #else
         RPCRT4_RemoveThreadContextHandle(SContext);
@@ -364,7 +364,7 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
     NDR_SCONTEXT SContext;
     RPC_STATUS status;
     const ndr_context_handle *context_ndr = pBuff;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL locked = TRUE;
 #endif
 
@@ -374,7 +374,7 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
     if (!binding->server || !binding->Assoc)
         RpcRaiseException(RPC_S_INVALID_BINDING);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pBuff || (!context_ndr->attributes && UuidIsNil((UUID *)&context_ndr->uuid, &status)))
 #else
     if (!pBuff || (!context_ndr->attributes &&
@@ -399,7 +399,7 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
     if (status != RPC_S_OK)
         RpcRaiseException(status);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RPCRT4_PushThreadContextHandle(SContext, locked);
 #else
     RPCRT4_PushThreadContextHandle(SContext);

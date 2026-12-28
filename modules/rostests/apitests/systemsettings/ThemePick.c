@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <psapi.h>
 #include <libernt/lnttheme.h>
 #include "backdrop.h"
 
@@ -202,6 +203,108 @@ CheckMenuShadow(HWND Menu, LONG Margin, const RECT *Area, const ULONG *Closed, L
         HeapFree(GetProcessHeap(), 0, Opened);
 }
 
+/* Moves the pointer to an item. The message makes sure that the list has drawn it on return */
+static VOID
+PointAt(HWND Menu, const RECT *Body, UINT Dpi, LONG Item)
+{
+    POINT Point = { (Body->left + Body->right) / 2,
+                    Body->top + MulDiv(4, Dpi, 96) + Item * MulDiv(32, Dpi, 96) + MulDiv(16, Dpi, 96) };
+
+    SetCursorPos(Point.x, Point.y);
+    ScreenToClient(Menu, &Point);
+    SendMessageW(Menu, WM_MOUSEMOVE, 0, MAKELPARAM(Point.x, Point.y));
+}
+
+static UINT
+Differences(const ULONG *First, const ULONG *Second, const RECT *Body, LONG From, LONG To)
+{
+    const LONG Width = Body->right - Body->left;
+    UINT Count = 0;
+
+    for (LONG i = From * Width; First && Second && i < To * Width; i++)
+        Count += ((First[i] ^ Second[i]) & 0xFFFFFF) != 0;
+    return Count;
+}
+
+static VOID
+CheckLastThemes(HWND Combo, LONG Count)
+{
+    static const PCWSTR Last[] = { L"Earzu", L"Earzu Dark", L"Earzu Dark 2" };
+
+    for (LONG i = 0; i < (LONG)_countof(Last) && Count >= (LONG)_countof(Last); i++)
+    {
+        const LONG Item = Count - _countof(Last) + i;
+        WCHAR Name[128] = L"";
+
+        if (SendMessageW(Combo, CB_GETLBTEXTLEN, Item, 0) < (LONG)_countof(Name))
+            SendMessageW(Combo, CB_GETLBTEXT, Item, (LPARAM)Name);
+        ok(!lstrcmpW(Name, Last[i]), "Theme %ld of %ld is '%ls' instead of '%ls'\n", Item + 1, Count, Name, Last[i]);
+    }
+}
+
+static VOID
+CheckMenuHover(HWND Window, HANDLE Process)
+{
+    PROCESS_MEMORY_COUNTERS Start = { sizeof(Start) }, End = { sizeof(End) };
+    ULONG *First, *Other, *Again, *Checked, *Opened;
+    LONG Margin, Row, Pad, Height;
+    HWND Menu, Combo;
+    ULONG Picture;
+    RECT Body;
+    UINT Dpi = GetDpiForWindow(Window);
+
+    Menu = OpenThemeMenu(Window, &Combo);
+    ok(Menu != NULL, "The Theme drop-down did not open its list\n");
+    if (!Menu)
+        return;
+    Margin = MulDiv(96, Dpi, 96);
+    Row = MulDiv(32, Dpi, 96);
+    Pad = MulDiv(4, Dpi, 96);
+    GetWindowRect(Menu, &Body);
+    Picture = (Body.right - Body.left) * (Body.bottom - Body.top) * sizeof(ULONG) / 4096;
+    InflateRect(&Body, -Margin, -Margin);
+    Height = Body.bottom - Body.top;
+
+    PointAt(Menu, &Body, Dpi, 1);
+    First = CaptureScreen(&Body);
+    PointAt(Menu, &Body, Dpi, 2);
+    Other = CaptureScreen(&Body);
+    ok(Differences(First, Other, &Body, Pad + Row, Pad + 2 * Row) != 0, "The old item kept its highlight\n");
+    ok(Differences(First, Other, &Body, Pad + 2 * Row, Pad + 3 * Row) != 0, "The new item has no highlight\n");
+    ok(Differences(First, Other, &Body, 0, Pad + Row) == 0 &&
+       Differences(First, Other, &Body, Pad + 3 * Row, Height) == 0, "Items that the pointer did not touch changed\n");
+
+    ok(GetProcessMemoryInfo(Process, &Start, sizeof(Start)), "GetProcessMemoryInfo failed: %lu\n", GetLastError());
+    for (LONG i = 0; i < 8; i++)
+        PointAt(Menu, &Body, Dpi, 1 + (i & 1));
+    PointAt(Menu, &Body, Dpi, 1);
+    ok(GetProcessMemoryInfo(Process, &End, sizeof(End)), "GetProcessMemoryInfo failed: %lu\n", GetLastError());
+    ok(End.PageFaultCount - Start.PageFaultCount < Picture,
+       "Nine steps over the items touched %lu new pages, the picture of the whole list has %lu\n",
+       End.PageFaultCount - Start.PageFaultCount, Picture);
+    Again = CaptureScreen(&Body);
+    ok(Differences(First, Again, &Body, 0, Height) == 0, "The same item looks different after the pointer came back\n");
+
+    PointAt(Menu, &Body, Dpi, 0);
+    Checked = CaptureScreen(&Body);
+    SendMessageW(Combo, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(Combo, CB_SHOWDROPDOWN, TRUE, 0);
+    Menu = FindWindowW(L"LiberNTSettingsMenu", NULL);
+    ok(Menu != NULL, "The list did not open from the keyboard\n");
+    Opened = CaptureScreen(&Body);
+    ok(Differences(Checked, Opened, &Body, 0, Height) == 0,
+       "An item that gets its highlight later looks different in %u pixels\n", Differences(Checked, Opened, &Body, 0, Height));
+    SendMessageW(Combo, WM_KEYDOWN, VK_ESCAPE, 0);
+    ok(!FindWindowW(L"LiberNTSettingsMenu", NULL), "Escape did not close the list\n");
+
+    ULONG *Captures[] = { First, Other, Again, Checked, Opened };
+    for (UINT i = 0; i < _countof(Captures); i++)
+    {
+        if (Captures[i])
+            HeapFree(GetProcessHeap(), 0, Captures[i]);
+    }
+}
+
 static VOID
 WaitGlobalTheme(HKEY Key, HANDLE Changed, BOOL WantEmpty, PCWSTR Before)
 {
@@ -274,6 +377,7 @@ TestPickByInput(VOID)
     SetRect(&Box, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     IntersectRect(&Client, &Client, &Box);
     Closed = CaptureScreen(&Client);
+    CheckMenuHover(Window, Info.hProcess);
     Menu = OpenThemeMenu(Window, &Combo);
     ok(Combo != NULL, "The Theme drop-down is missing\n");
     ok(Menu != NULL, "Clicking the Theme drop-down did not open its list\n");
@@ -285,6 +389,7 @@ TestPickByInput(VOID)
        (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0));
     if (Count <= 2)
         goto Done;
+    CheckLastThemes(Combo, Count);
     Target = 2;
     Margin = MulDiv(96, Dpi, 96);
     GetWindowRect(Menu, &Box);

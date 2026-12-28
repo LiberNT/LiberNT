@@ -561,7 +561,15 @@ PspQueryQuotaLimits(
     Limits.MaximumWorkingSetSize = (SIZE_T)Process->Vm.Instance.MaximumWorkingSetSize << PAGE_SHIFT;
     Limits.TimeLimit.QuadPart = -1LL;
 
-    RtlCopyMemory(Buffer, &Limits, Length);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, &Limits, Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
     *ReturnLength = Length;
 
     return STATUS_SUCCESS;

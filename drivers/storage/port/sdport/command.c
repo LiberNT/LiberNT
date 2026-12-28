@@ -184,6 +184,13 @@ SdPortQueueRequest(
     Request->PioBytesDone = 0;
     Request->PioBytesPerBlock = Request->BlockSize;
 
+    if (!ExAcquireRundownProtection(&FdoExtension->MiniportRundown))
+    {
+        Request->Status = STATUS_DEVICE_NOT_READY;
+        CompletionRoutine(FdoExtension, Request, CompletionContext);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
     KeAcquireSpinLock(&SlotExtension->RequestLock, &OldIrql);
     if (SlotExtension->ActiveRequest == NULL)
     {
@@ -199,6 +206,7 @@ SdPortQueueRequest(
 
     if (!IssueNow)
     {
+        ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
         return STATUS_PENDING;
     }
 
@@ -222,11 +230,20 @@ SdPortQueueRequest(
 
         Request->Status = Status;
         CompletionRoutine(FdoExtension, Request, CompletionContext);
+        ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
         return Status;
     }
 
+    ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
     return STATUS_SUCCESS;
 }
+
+static
+NTSTATUS
+SdPortSendProtectedCommand(
+    _In_ PSDPORT_FDO_EXTENSION FdoExtension,
+    _In_ PSDPORT_SLOT_EXTENSION SlotExtension,
+    _Inout_ PSDPORT_REQUEST Request);
 
 /**
  * @brief Send a single SD command and wait for completion.
@@ -249,6 +266,25 @@ SdPortSendCommand(
     _Inout_ PSDPORT_REQUEST Request)
 {
     NTSTATUS Status;
+
+    if (!ExAcquireRundownProtection(&FdoExtension->MiniportRundown))
+    {
+        Request->Status = STATUS_DEVICE_NOT_READY;
+        return STATUS_DEVICE_NOT_READY;
+    }
+    Status = SdPortSendProtectedCommand(FdoExtension, SlotExtension, Request);
+    ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
+    return Status;
+}
+
+static
+NTSTATUS
+SdPortSendProtectedCommand(
+    _In_ PSDPORT_FDO_EXTENSION FdoExtension,
+    _In_ PSDPORT_SLOT_EXTENSION SlotExtension,
+    _Inout_ PSDPORT_REQUEST Request)
+{
+    NTSTATUS Status;
     ULONG TimeoutMs;
     BOOLEAN HasData;
 
@@ -262,6 +298,11 @@ Retry:
     /* Reset the completion event */
     KeClearEvent(&SlotExtension->RequestEvent);
     SlotExtension->RequestStatus = STATUS_PENDING;
+    if (InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
+    {
+        Request->Status = STATUS_DEVICE_NOT_READY;
+        return STATUS_DEVICE_NOT_READY;
+    }
     SlotExtension->CurrentRequest = Request;
     SlotExtension->RequestHasData = HasData;
 
@@ -351,6 +392,12 @@ Retry:
     }
 
 HandleError:
+    if (InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
+    {
+        Request->Status = STATUS_DEVICE_NOT_READY;
+        return STATUS_DEVICE_NOT_READY;
+    }
+
     DPRINT1("SdPortSendCommand: CMD%u failed with status 0x%08lx (retry %u/%u)\n",
             Request->Command.Cmd, Status,
             Request->RetryCount, Request->MaxRetries);

@@ -17,6 +17,10 @@
 #define DXGI_SHARED_RESOURCE_UNKNOWN ((HRESULT)0x88760873)
 #define RESERVED_BYTES (1024 * 1024)
 #define ADAPTER_EVENT_LIMIT 20000
+#define UPLOAD_WIDTH 1920
+#define UPLOAD_HEIGHT 64
+#define UPLOAD_DONE 0
+#define UPLOAD_NO_DEVICE 2
 
 typedef HRESULT (WINAPI *PFN_CREATE2)(UINT, REFIID, void **);
 typedef HRESULT (WINAPI *PFN_CREATE)(REFIID, void **);
@@ -63,6 +67,7 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 {
     const char *Name = Stereo ? "stereo" : "occlusion";
     DWORD Cookie = 0xdead, Next = 0xdead;
+    HANDLE Semaphore = CreateSemaphoreW(NULL, 0, 1, NULL), Duplicate = NULL;
     MSG Message;
     HRESULT Hr;
 
@@ -70,6 +75,66 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 #define WINDOW(W, M, C) (Stereo ? Factory->RegisterStereoStatusWindow(W, M, C) : Factory->RegisterOcclusionStatusWindow(W, M, C))
 #define UNREGISTER(C) do { if (Stereo) Factory->UnregisterStereoStatus(C); else Factory->UnregisterOcclusionStatus(C); } while (0)
 
+    Hr = EVENT(First, NULL);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: fresh event with no cookie returned %#lx\n", Name, Hr);
+    Hr = WINDOW(Window, STATUS_MESSAGE, NULL);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: fresh window with no cookie returned %#lx\n", Name, Hr);
+    ok(Semaphore != NULL, "%s: CreateSemaphore failed, error %lu\n", Name, GetLastError());
+    if (Semaphore)
+    {
+        Hr = EVENT(Semaphore, &Cookie);
+        ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: semaphore returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+        if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+        CloseHandle(Semaphore);
+    }
+    Cookie = 0xdead;
+    Hr = EVENT(INVALID_HANDLE_VALUE, &Cookie);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: process handle returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    static const DWORD Rights[] = {SYNCHRONIZE, EVENT_MODIFY_STATE};
+    for (DWORD Access : Rights)
+    {
+        HANDLE Restricted = NULL;
+        BOOL Created = DuplicateHandle(GetCurrentProcess(), First, GetCurrentProcess(), &Restricted, Access, FALSE, 0);
+        ok(Created, "%s: duplicating with access %#lx failed, error %lu\n", Name, Access, GetLastError());
+        if (Created)
+        {
+            ResetEvent(First);
+            Cookie = 0xdead;
+            Hr = EVENT(Restricted, &Cookie);
+            if (Access == SYNCHRONIZE)
+                ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead && !Signaled(First),
+                        "%s: wait-only event returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+            else
+                ok(Hr == S_OK && Cookie == 1 && Signaled(First),
+                        "%s: modify-only event returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+            if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+            CloseHandle(Restricted);
+        }
+    }
+    Cookie = 0xdead;
+    Hr = WINDOW(Window, 0x20000, &Cookie);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: message 0x20000 returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    static const UINT Synchronous[] = {WM_CREATE, WM_SETTEXT, WM_GETMINMAXINFO, WM_NCCREATE};
+    for (UINT Id : Synchronous)
+    {
+        Cookie = 0xdead;
+        Hr = WINDOW(Window, Id, &Cookie);
+        ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead,
+                "%s: synchronous message %#x returned %#lx, cookie %lu\n", Name, Id, Hr, Cookie);
+        if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    }
+    Cookie = 0xdead;
+    Hr = WINDOW(Window, 0x1ffff, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: message 0x1ffff returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    Hr = WINDOW(Window, WM_USER - 1, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: WM_USER - 1 returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    Hr = WINDOW(Window, WM_USER, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: WM_USER returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
     ResetEvent(First);
     Hr = EVENT(First, &Cookie);
     ok(Hr == S_OK, "%s: event registration returned %#lx\n", Name, Hr);
@@ -77,16 +142,30 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
     ok(Signaled(First), "%s: registration did not signal the event\n", Name);
     Hr = EVENT(First, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: the same event again returned %#lx\n", Name, Hr);
+    ok(Next == 0xdead, "%s: duplicate event changed cookie to %lu\n", Name, Next);
+    ok(DuplicateHandle(GetCurrentProcess(), First, GetCurrentProcess(), &Duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS),
+            "%s: DuplicateHandle failed, error %lu\n", Name, GetLastError());
+    if (Duplicate)
+    {
+        Hr = EVENT(Duplicate, &Next);
+        ok(Hr == S_OK && Next == 2, "%s: second handle returned %#lx, cookie %lu\n", Name, Hr, Next);
+        if (SUCCEEDED(Hr)) UNREGISTER(Next);
+        CloseHandle(Duplicate);
+    }
     Hr = EVENT(Other, &Next);
     ok(Hr == S_OK, "%s: second event returned %#lx\n", Name, Hr);
     ok(Next == 2, "%s: second cookie is %lu\n", Name, Next);
     Hr = EVENT(NULL, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL event returned %#lx\n", Name, Hr);
+    ok(Next == 2, "%s: NULL event changed cookie to %lu\n", Name, Next);
     Hr = EVENT(First, NULL);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL cookie returned %#lx\n", Name, Hr);
     UNREGISTER(0);
     UNREGISTER(77);
 
+    UNREGISTER(MAXDWORD);
+    Hr = EVENT(First, &Next);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Next == 2, "%s: unknown cookie disturbed registration, %#lx %lu\n", Name, Hr, Next);
     while (PeekMessageW(&Message, Window, STATUS_MESSAGE, STATUS_MESSAGE, PM_REMOVE));
     Hr = WINDOW(Window, STATUS_MESSAGE, &Cookie);
     ok(Hr == S_OK, "%s: window registration returned %#lx\n", Name, Hr);
@@ -108,6 +187,7 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL window returned %#lx\n", Name, Hr);
     Hr = WINDOW((HWND)0xdeadbeee, STATUS_MESSAGE, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: an unknown window returned %#lx\n", Name, Hr);
+    ok(Next == 4, "%s: invalid window changed cookie to %lu\n", Name, Next);
     Hr = WINDOW(Window, STATUS_MESSAGE, NULL);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: window with a NULL cookie returned %#lx\n", Name, Hr);
     UNREGISTER(1);
@@ -120,6 +200,34 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 #undef EVENT
 #undef WINDOW
 #undef UNREGISTER
+}
+
+START_TEST(factory_status)
+{
+    HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
+    PFN_CREATE2 Create2 = (PFN_CREATE2)(void *)GetProcAddress(Dxgi, "CreateDXGIFactory2");
+    IDXGIFactory7 *Factory = NULL;
+    HANDLE First = CreateEventW(NULL, TRUE, FALSE, NULL), Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HWND Window = CreateWindowW(L"static", L"factory_status", WS_POPUP, 0, 0, 32, 32, NULL, NULL, NULL, NULL);
+
+    ok(Create2 != NULL, "CreateDXGIFactory2 unavailable, error %lu\n", GetLastError());
+    ok(Window && First && Other, "could not create status targets, error %lu\n", GetLastError());
+    if (Create2)
+    {
+        HRESULT Hr = Create2(0, IID_PPV_ARGS(&Factory));
+        check_hr(Hr, S_OK, "CreateDXGIFactory2");
+    }
+    if (Factory && Window && First && Other)
+    {
+        ok(!Factory->IsWindowedStereoEnabled(), "unexpected windowed stereo on a mono desktop\n");
+        TestStatus(Factory, Window, First, Other, FALSE);
+        TestStatus(Factory, Window, First, Other, TRUE);
+    }
+    if (Factory) Factory->Release();
+    if (Window) DestroyWindow(Window);
+    if (First) CloseHandle(First);
+    if (Other) CloseHandle(Other);
+    if (Dxgi) FreeLibrary(Dxgi);
 }
 
 static void TestAdapter(IDXGIFactory7 *Factory, HANDLE First, HANDLE Other)
@@ -426,6 +534,10 @@ static void TestAdapterArrival(IDXGIFactory7 *Factory, HANDLE Event, ULONG (WINA
     {
         ok(Population && Population() != Before, "an adapter arrived and the counter stayed at %lu\n", Before);
         ok(!Factory->IsCurrent(), "the factory is current after an adapter arrived\n");
+        ResetEvent(Event);
+        SwDeviceClose(Device);
+        Device = NULL;
+        ok(WaitForSingleObject(Event, ADAPTER_EVENT_LIMIT) == WAIT_OBJECT_0, "the departure did not signal the event\n");
     }
     else
     {
@@ -437,6 +549,90 @@ static void TestAdapterArrival(IDXGIFactory7 *Factory, HANDLE Event, ULONG (WINA
 }
 
 /* A factory describes the adapters it was created with. */
+static int UploadAcrossRemoval(HANDLE Ready, HANDLE Removed)
+{
+    PFN_CREATE Create = (PFN_CREATE)(void *)GetProcAddress(LoadLibraryW(L"dxgi.dll"), "CreateDXGIFactory1");
+    PFN_D3D11_CREATE_DEVICE CreateDevice = (PFN_D3D11_CREATE_DEVICE)(void *)GetProcAddress(LoadLibraryW(L"d3d11.dll"), "D3D11CreateDevice");
+    D3D11_TEXTURE2D_DESC Desc = { UPLOAD_WIDTH, UPLOAD_HEIGHT, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, D3D11_RESOURCE_MISC_SHARED };
+    static DWORD Pixels[UPLOAD_WIDTH * UPLOAD_HEIGHT];
+    ID3D11Texture2D *First = NULL, *Second = NULL;
+    ID3D11DeviceContext *Context = NULL;
+    IDXGIAdapter1 *Adapter = NULL;
+    ID3D11Device *Device = NULL;
+    IDXGIFactory1 *Factory;
+    DXGI_ADAPTER_DESC1 Info;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (FAILED(Create(IID_PPV_ARGS(&Factory))))
+        return UPLOAD_NO_DEVICE;
+    for (UINT Index = 0; Factory->EnumAdapters1(Index, &Adapter) == S_OK; Index++)
+    {
+        Adapter->GetDesc1(&Info);
+        if (Info.VendorId == 0x1414 && Info.DeviceId == 0x8c)
+            break;
+        Adapter->Release();
+        Adapter = NULL;
+    }
+    if (!Adapter || FAILED(CreateDevice(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Device, NULL, &Context))
+            || FAILED(Device->CreateTexture2D(&Desc, NULL, &First)) || FAILED(Device->CreateTexture2D(&Desc, NULL, &Second)))
+        return UPLOAD_NO_DEVICE;
+    Context->UpdateSubresource(First, 0, NULL, Pixels, UPLOAD_WIDTH * sizeof(DWORD), 0);
+    Context->CopyResource(Second, First);
+    Context->Flush();
+    SetEvent(Ready);
+    WaitForSingleObject(Removed, INFINITE);
+    Context->UpdateSubresource(First, 0, NULL, Pixels, UPLOAD_WIDTH * sizeof(DWORD), 0);
+    Context->CopyResource(Second, First);
+    Context->Flush();
+    Second->Release();
+    First->Release();
+    Context->Release();
+    Device->Release();
+    Adapter->Release();
+    Factory->Release();
+    return UPLOAD_DONE;
+}
+
+static void StartUpload(PROCESS_INFORMATION *Child, HANDLE *Removed)
+{
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, TRUE };
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    char Command[MAX_PATH + 96];
+    HANDLE Objects[2];
+    char **Argv;
+
+    Objects[0] = CreateEventW(&Attributes, TRUE, FALSE, NULL);
+    *Removed = CreateEventW(&Attributes, TRUE, FALSE, NULL);
+    winetest_get_mainargs(&Argv);
+    snprintf(Command, sizeof(Command), "\"%s\" status_events upload %Ix %Ix", Argv[0], (ULONG_PTR)Objects[0], (ULONG_PTR)*Removed);
+    if (CreateProcessA(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, Child))
+    {
+        Objects[1] = Child->hProcess;
+        WaitForMultipleObjects(2, Objects, FALSE, INFINITE);
+    }
+    ok(Child->hProcess != NULL, "the upload process did not start, error %lu\n", GetLastError());
+    CloseHandle(Objects[0]);
+}
+
+static void FinishUpload(PROCESS_INFORMATION *Child, HANDLE Removed)
+{
+    DWORD Code = ~0u;
+
+    SetEvent(Removed);
+    if (Child->hProcess)
+    {
+        WaitForSingleObject(Child->hProcess, INFINITE);
+        GetExitCodeProcess(Child->hProcess, &Code);
+        if (Code == UPLOAD_NO_DEVICE)
+            skip("no Direct3D 11 device on the software adapter\n");
+        else
+            ok(Code == UPLOAD_DONE, "uploading after the adapter left ended the process with %#lx\n", Code);
+        CloseHandle(Child->hThread);
+        CloseHandle(Child->hProcess);
+    }
+    CloseHandle(Removed);
+}
+
 static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
 {
     ULONG (WINAPI *Population)(void) = (ULONG (WINAPI *)(void))(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), (LPCSTR)1004);
@@ -444,6 +640,8 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
     PNP_VETO_TYPE Veto = PNP_VetoTypeUnknown;
     WCHAR VetoName[MAX_PATH] = {};
     ULONG Before = 0;
+    PROCESS_INFORMATION Upload = {};
+    HANDLE Removed;
     DWORD Cookie;
     DEVINST Adapter;
     CONFIGRET Result;
@@ -463,7 +661,9 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
     if (Population)
         Before = Population();
 
+    StartUpload(&Upload, &Removed);
     Result = CM_Query_And_Remove_SubTreeW(Adapter, &Veto, VetoName, ARRAYSIZE(VetoName), CM_REMOVE_NO_RESTART);
+    FinishUpload(&Upload, Removed);
     if (Result != CR_SUCCESS)
     {
         ok((!Population || Population() == Before) && Factory->IsCurrent(), "a refused removal made the factory stale\n");
@@ -494,6 +694,11 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
 
 START_TEST(status_events)
 {
+    char **Argv;
+
+    if (winetest_get_mainargs(&Argv) == 5 && !strcmp(Argv[2], "upload"))
+        ExitProcess(UploadAcrossRemoval((HANDLE)(ULONG_PTR)_strtoui64(Argv[3], NULL, 16), (HANDLE)(ULONG_PTR)_strtoui64(Argv[4], NULL, 16)));
+
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
     PFN_CREATE2 Create2 = (PFN_CREATE2)(void *)GetProcAddress(Dxgi, "CreateDXGIFactory2");
     IDXGIFactory7 *Factory = NULL, *Second = NULL;

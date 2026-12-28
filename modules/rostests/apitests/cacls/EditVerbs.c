@@ -147,6 +147,7 @@ static void ReadBackAndReport(const char *pszStep, LPWSTR pszOut, SIZE_T cch)
 START_TEST(EditVerbs)
 {
     WCHAR szTemp[MAX_PATH];
+    PSECURITY_DESCRIPTOR pSD = NULL;
     WCHAR szSddl[1024];
     HANDLE hFile;
     DWORD written;
@@ -184,9 +185,15 @@ START_TEST(EditVerbs)
     }
     if (GetFileAttributesW(szCacls) == INVALID_FILE_ATTRIBUTES)
     {
-        skip("cacls.exe not found next to the test binary\n");
-        return;
+        GetSystemDirectoryW(szCacls, _countof(szCacls));
+        StringCchCatW(szCacls, _countof(szCacls), L"\\cacls.exe");
     }
+
+    /* an inherited entry of Users that already allows reading would leave nothing to add */
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:ARAI(A;ID;FA;;;BA)(A;ID;FA;;;SY)", SDDL_REVISION_1, &pSD, NULL),
+       "no descriptor: %lu\n", GetLastError());
+    ok(SetFileSecurityW(szFile, DACL_SECURITY_INFORMATION, pSD), "SetFileSecurityW failed with %lu\n", GetLastError());
+    LocalFree(pSD);
 
     /* /E /G Users:R -> (A;;0x1200a9;;;BU) present */
     ok(RunCacls(L"/E /G Users:R", 15000), "spawn /G failed\n");

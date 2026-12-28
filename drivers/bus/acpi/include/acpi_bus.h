@@ -275,7 +275,7 @@ struct acpi_device {
 	int device_type;
 	ACPI_HANDLE		handle;
 	PDEVICE_OBJECT		pdo;
-	FAST_MUTEX		power_lock;
+	KMUTEX			power_lock;
 	struct acpi_device	*parent;
 	struct list_head 	children;
 	struct list_head 	node;
@@ -291,6 +291,7 @@ struct acpi_device {
 	void *driver_data;
 	struct acpi_bus_ops bus_ops;	/* workaround for different code path for hotplug */
 	enum acpi_bus_removal_type removal_type;	/* indicate for different removal type */
+	LIST_ENTRY departed;
 
 };
 
@@ -353,6 +354,8 @@ ACPI_STATUS acpi_bus_get_ejd(ACPI_HANDLE handle, ACPI_HANDLE * ejd);
 int acpi_match_device_ids(struct acpi_device *device,
 			  const struct acpi_pnp_device_id *ids);
 int acpi_bus_get_device(ACPI_HANDLE handle, struct acpi_device **device);
+void acpi_bus_notify(ACPI_HANDLE handle, UINT32 type, void *data);
+void acpi_bus_detach(struct acpi_device *device);
 int acpi_init(void);
 ACPI_STATUS acpi_suspend (UINT32 state);
 

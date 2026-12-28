@@ -568,6 +568,35 @@ static void TestJackDescription(IPart *Part, HANDLE Filter, UINT Pin)
         HeapFree(GetProcessHeap(), 0, Jacks2);
 }
 
+static void TestJackSink(IPart *Part, HANDLE Filter, UINT Pin)
+{
+    static const GUID JackSet = { STATIC_KSPROPSETID_Jack };
+    KSJACK_SINK_INFORMATION Expected, Information;
+    IKsJackSinkInformation *Sink = NULL;
+    KSP_PIN Request;
+    ULONG Size = 0;
+    BOOL Present;
+    HRESULT hr;
+
+    ZeroMemory(&Request, sizeof(Request));
+    Request.Property.Set = JackSet;
+    Request.Property.Id = KSPROPERTY_JACK_SINK_INFO;
+    Request.Property.Flags = KSPROPERTY_TYPE_GET;
+    Request.PinId = Pin;
+    Present = KsProperty(Filter, &Request, sizeof(Request), &Expected, sizeof(Expected), &Size);
+    if (Present)
+        ok(Size == sizeof(Expected), "Pin %u sink information is %lu bytes\n", Pin, Size);
+
+    hr = IPart_Activate(Part, CLSCTX_INPROC_SERVER, &IID_IKsJackSinkInformation, (void **)&Sink);
+    ok(hr == (Present ? S_OK : E_NOINTERFACE), "Pin %u sink interface %#lx, KS property %d\n", Pin, hr, Present);
+    if (FAILED(hr) || !Sink)
+        return;
+    hr = IKsJackSinkInformation_GetJackSinkInformation(Sink, &Information);
+    ok_hr(hr, S_OK);
+    ok(!memcmp(&Information, &Expected, sizeof(Expected)), "Pin %u differs from KSPROPERTY_JACK_SINK_INFO\n", Pin);
+    IKsJackSinkInformation_Release(Sink);
+}
+
 static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const WCHAR *DeviceId,
                                 const KSMULTIPLE_ITEM *Connections, UINT Pin, VISITED *Visited)
 {
@@ -642,7 +671,10 @@ static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const 
     CoTaskMemFree(Name);
 
     if (Type == Physical_External || Type == Physical_Internal)
+    {
         TestJackDescription(Part, Filter, Pin);
+        TestJackSink(Part, Filter, Pin);
+    }
 
     LinkCount = KsLinks(Connections, TRUE, CONNECTOR_ID(Pin), Links);
     CheckPartsList(Part, TRUE, Links, LinkCount);
@@ -804,6 +836,31 @@ static void TestFilter(IDeviceTopology *Topology, const WCHAR *DeviceId, VISITED
     CloseHandle(Filter);
 }
 
+/* The line output of an HD Audio codec is where speakers are connected */
+static void CheckLineOut(IMMDevice *Endpoint, const WCHAR *PeerId)
+{
+    static const PROPERTYKEY FormFactor = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0 };
+    static const PROPERTYKEY JackSubType = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 8 };
+    static const PROPERTYKEY Description = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 2 };
+    const WCHAR *Reference = wcsrchr(PeerId, L'\\');
+    IPropertyStore *Store = NULL;
+    PROPVARIANT Value;
+
+    if (!Reference || _wcsnicmp(Reference + 1, L"eLineOut", 8))
+        return;
+    ok_hr(IMMDevice_OpenPropertyStore(Endpoint, STGM_READ, &Store), S_OK);
+    if (!Store)
+        return;
+    PropVariantInit(&Value);
+    ok_hr(IPropertyStore_GetValue(Store, &FormFactor, &Value), S_OK);
+    ok(Value.vt == VT_UI4, "Type %u\n", Value.vt);
+    ok(Value.ulVal == Speakers, "Form factor %lu\n", Value.ulVal);
+    PropVariantClear(&Value);
+    ExpectString(Store, &JackSubType, L"{DFF21CE1-F70F-11D0-B917-00A0C9223196}", TRUE);
+    ExpectString(Store, &Description, L"Speakers", FALSE);
+    IPropertyStore_Release(Store);
+}
+
 static void TestEndpoint(IMMDevice *Endpoint)
 {
     IDeviceTopology *Topology = NULL, *ToTopology;
@@ -902,6 +959,7 @@ static void TestEndpoint(IMMDevice *Endpoint)
     if (FAILED(hr) || !PeerId)
         goto done;
     ok(!wcsncmp(PeerId, FILTER_PREFIX, 4), "Peer id %s\n", wine_dbgstr_w(PeerId));
+    CheckLineOut(Endpoint, PeerId);
     String = NULL;
     hr = IConnector_GetConnectorIdConnectedTo(Conn, &String);
     ok_hr(hr, S_OK);

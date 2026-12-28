@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Windows Overlay Filter utilities
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     WOF file system control structures of the Windows SDK winioctl.h
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define WOF_CURRENT_VERSION 0x00000001
+#define WIM_PROVIDER_CURRENT_VERSION 0x00000001
+#define FILE_PROVIDER_CURRENT_VERSION 0x00000001
+
+typedef struct _WOF_EXTERNAL_INFO
+{
+    DWORD Version;
+    DWORD Provider;
+} WOF_EXTERNAL_INFO, *PWOF_EXTERNAL_INFO;
+
+typedef struct _WOF_VERSION_INFO
+{
+    DWORD WofVersion;
+} WOF_VERSION_INFO, *PWOF_VERSION_INFO;
+
+typedef struct _WIM_PROVIDER_EXTERNAL_INFO
+{
+    DWORD Version;
+    DWORD Flags;
+    LARGE_INTEGER DataSourceId;
+    BYTE ResourceHash[WIM_PROVIDER_HASH_SIZE];
+} WIM_PROVIDER_EXTERNAL_INFO, *PWIM_PROVIDER_EXTERNAL_INFO;
+
+typedef struct _WIM_PROVIDER_REMOVE_OVERLAY_INPUT
+{
+    LARGE_INTEGER DataSourceId;
+} WIM_PROVIDER_REMOVE_OVERLAY_INPUT, *PWIM_PROVIDER_REMOVE_OVERLAY_INPUT;
+
+typedef struct _WIM_PROVIDER_SUSPEND_OVERLAY_INPUT
+{
+    LARGE_INTEGER DataSourceId;
+} WIM_PROVIDER_SUSPEND_OVERLAY_INPUT, *PWIM_PROVIDER_SUSPEND_OVERLAY_INPUT;
+
+typedef struct _WIM_PROVIDER_OVERLAY_ENTRY
+{
+    DWORD NextEntryOffset;
+    LARGE_INTEGER DataSourceId;
+    GUID WimGuid;
+    DWORD WimFileNameOffset;
+    DWORD WimType;
+    DWORD WimIndex;
+    DWORD Flags;
+} WIM_PROVIDER_OVERLAY_ENTRY, *PWIM_PROVIDER_OVERLAY_ENTRY;
+
+typedef struct _FILE_PROVIDER_EXTERNAL_INFO_V1
+{
+    DWORD Version;
+    DWORD Algorithm;
+    DWORD Flags;
+} FILE_PROVIDER_EXTERNAL_INFO_V1, *PFILE_PROVIDER_EXTERNAL_INFO_V1;
+
+C_ASSERT(sizeof(WOF_EXTERNAL_INFO) == 8);
+C_ASSERT(sizeof(WIM_PROVIDER_EXTERNAL_INFO) == 40);
+C_ASSERT(sizeof(WIM_PROVIDER_OVERLAY_ENTRY) == 48);
+C_ASSERT(sizeof(FILE_PROVIDER_EXTERNAL_INFO_V1) == 12);
