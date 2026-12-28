@@ -24,8 +24,9 @@ START_TEST(LegacyPrograms)
 {
     static const PCWSTR Programs[] =
     {
-        L"bootok.exe", L"clipbrd.exe", L"conime.exe", L"drwtsn32.exe", L"progman.exe", L"setup16.exe", L"sndrec32.exe",
-        L"sol.exe", L"spider.exe", L"telnetd.exe", L"tftpd.exe", L"winmine.exe", L"wordpad.exe", L"write.exe"
+        L"bootok.exe", L"cards.dll", L"clipbrd.exe", L"conime.exe", L"drwtsn32.exe", L"progman.exe", L"setup16.exe",
+        L"sndrec32.exe", L"sol.exe", L"spider.exe", L"telnetd.exe", L"tftpd.exe", L"winmine.exe", L"wordpad.exe",
+        L"write.exe"
     };
     static const PCWSTR Classes[] =
     {
