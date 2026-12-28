@@ -2018,6 +2018,8 @@ DxgkpRestoreLostDisplay(
     Status = DxgkDisplayPresentRect(Adapter, NULL);
     if (!NT_SUCCESS(Status))
         DXGKRNL_WARN("DxgkpRestoreLostDisplay: desktop repaint failed 0x%08lX\n", Status);
+    /* DWM presents only what changed: the rest of the display lost its picture */
+    DxgkRequestCompositionRefresh();
 }
 
 static VOID

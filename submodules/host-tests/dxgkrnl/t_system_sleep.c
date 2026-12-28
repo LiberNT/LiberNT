@@ -130,7 +130,7 @@ static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
                    Adapter->DevicePowerState - PowerDeviceD0, (unsigned)KmdCalls);
     HOST_CHECK(Adapter->SystemPowerState == PowerSystemWorking && !PnpFailed());
     HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "%s, wake: programs still wait", Name);
-    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslmgcr"), "%s, wake: powered up as %s", Name, Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslmgcrw"), "%s, wake: powered up as %s", Name, Steps);
 }
 
 int main(void)
@@ -158,7 +158,7 @@ int main(void)
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_UNSUCCESSFUL && Open());
-    HOST_CHECK_MSG(!strcmp(Steps, "he30aptimlmcr"), "the bus driver keeps D0: %s", Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "he30aptimlmcrw"), "the bus driver keeps D0: %s", Steps);
 
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
@@ -201,7 +201,7 @@ int main(void)
     LowerStatus = STATUS_UNSUCCESSFUL;
     AnswerRequest("the bus driver keeps D0", STATUS_UNSUCCESSFUL);
     CheckFinished("the bus driver keeps D0", Irp, Irp->IoStatus.Status);
-    HOST_CHECK_MSG(Open() && !Adapter->KmtRequestsHeld && !strcmp(Steps, "qhbhe30aptimlmgcr"), "a refused sleep: %s", Steps);
+    HOST_CHECK_MSG(Open() && !Adapter->KmtRequestsHeld && !strcmp(Steps, "qhbhe30aptimlmgcrw"), "a refused sleep: %s", Steps);
 
     Restart();
     Irp = SendSystemPower(PowerSystemSleeping3);

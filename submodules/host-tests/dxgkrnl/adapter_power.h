@@ -29,7 +29,7 @@ static ULONG RunningRequests;
 static char Steps[32];
 
 /* 3 and 0 the miniport's DxgkDdiSetPowerState, h hide the sources, e empty video memory, a CPU windows, p paging tables, t process tables,
- * q programs wait, b back up what only the hardware reads, g programs go on, i interrupts, m memory that kept its place, s scheduler, l links, c commit the mode, r repaint */
+ * q programs wait, b back up what only the hardware reads, g programs go on, i interrupts, m memory that kept its place, s scheduler, l links, c commit the mode, r repaint, w the compositor draws the whole desktop */
 static VOID Step(char Letter)
 {
     size_t Length = strlen(Steps);
@@ -143,6 +143,7 @@ NTSTATUS DxgkDisplayCommitVidPn(PDXGKRNL_ADAPTER Target)
 }
 
 NTSTATUS DxgkDisplayPresentRect(PDXGKRNL_ADAPTER Target, const RECT *Rect) { Step('r'); return STATUS_SUCCESS; }
+VOID DxgkRequestCompositionRefresh(VOID) { Step('w'); }
 
 static NTSTATUS APIENTRY AddMiniport(const PDEVICE_OBJECT PhysicalDeviceObject, PVOID *Context)
 {
