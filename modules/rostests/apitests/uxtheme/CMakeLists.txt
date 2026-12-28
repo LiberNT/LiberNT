@@ -38,6 +38,7 @@ list(APPEND SOURCE
     IsThemeBackgroundPartiallyTransparent.c
     ThemeParts.c
     SetThemeAppProperties.c
+    ThemeRegion.c
     ThemeReload.c
     ThemeRendering.c
     ThemeShellTransition.c

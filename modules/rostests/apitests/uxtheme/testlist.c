@@ -52,6 +52,7 @@ extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
 extern void func_IsThemeBackgroundPartiallyTransparent(void);
 extern void func_ThemeParts(void);
+extern void func_ThemeRegion(void);
 extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
 extern void func_ThemeShellTransition(void);
@@ -111,6 +112,7 @@ const struct test winetest_testlist[] =
     { "ThemeDpi", func_ThemeDpi },
     { "IsThemeBackgroundPartiallyTransparent", func_IsThemeBackgroundPartiallyTransparent },
     { "ThemeParts", func_ThemeParts },
+    { "ThemeRegion", func_ThemeRegion },
     { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
     { "ThemeShellTransition", func_ThemeShellTransition },

@@ -449,6 +449,7 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
     Generation = Entry->AppRegionGeneration;
     Force = pwndData->DirtyThemeRegion;
     pwndData->UpdatingRgn = TRUE;
+    pwndData->SkipCalcSize = !(style & WS_CHILD);
     ReleaseSRWLockExclusive(&g_WndDataLock);
     Ret = Clear ? g_user32ApiHook.SetWindowRgn(hWnd, 0, TRUE) != 0 : SetThemeRegion(hWnd, Force);
     AcquireSRWLockExclusive(&g_WndDataLock);
@@ -462,6 +463,7 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
                 pwndData->DirtyThemeRegion = !Ret;
         }
         pwndData->UpdatingRgn = FALSE;
+        pwndData->SkipCalcSize = FALSE;
     }
 
 Unlock:
@@ -609,7 +611,7 @@ ThemeNotifyProcessColorScheme(HWND hWnd, LPARAM lParam)
 static LRESULT CALLBACK
 ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR ret,PDWORD unknown)
 {
-    if (Msg == WM_WINDOWPOSCHANGING || Msg == WM_WINDOWPOSCHANGED)
+    if (Msg == WM_WINDOWPOSCHANGING || Msg == WM_WINDOWPOSCHANGED || (Msg == WM_NCCALCSIZE && wParam))
     {
         PWND_DATA_ENTRY Entry;
         BOOL InternalRegion = FALSE;
@@ -619,13 +621,20 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
         {
             if (Entry->hWnd == hWnd)
             {
-                InternalRegion = Entry->Data->UpdatingRgn && Entry->AppRegionOperations == 0;
+                InternalRegion = Entry->Data->UpdatingRgn && Entry->AppRegionOperations == 0 &&
+                                 (Msg != WM_NCCALCSIZE || InterlockedExchange(&Entry->Data->SkipCalcSize, FALSE));
                 break;
             }
         }
         ReleaseSRWLockShared(&g_WndDataLock);
         if (InternalRegion)
         {
+            if (Msg == WM_NCCALCSIZE)
+            {
+                NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)lParam;
+
+                Params->rgrc[0] = Params->rgrc[2];
+            }
             *(LRESULT *)ret = 0;
             return TRUE;
         }
@@ -1174,6 +1183,7 @@ ThemeInitApiHook(UAPIHK State, PUSERAPIHOOK puah)
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_STYLECHANGING);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_STYLECHANGED);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_NCCREATE);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_NCCALCSIZE);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_NCDESTROY);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_NCPAINT);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_MENUCHAR);

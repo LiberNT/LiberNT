@@ -62,6 +62,7 @@ typedef struct _WND_DATA
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
     BOOL UpdatingRgn;
+    LONG SkipCalcSize;
     BOOL DirtyThemeRegion;
     HBRUSH hTabBackgroundBrush;
     HBITMAP hTabBackgroundBmp;
