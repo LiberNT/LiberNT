@@ -19,6 +19,7 @@ list(APPEND SOURCE
     RoundShapes.c
     RunOnce.c
     SecondaryClockPanel.c
+    SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
     StartButton.c

@@ -134,3 +134,13 @@ host_extract("${refresh}" SOURCE "${shell_dir}/plasmaclock.cpp" FUNCTIONS Plasma
 add_executable(explorer_plasma_date t_plasma_date.cpp "${clock}" "${calendar}" "${refresh}")
 target_include_directories(explorer_plasma_date PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME explorer.plasma_date COMMAND explorer_plasma_date)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
+             SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp
+             BLOCKS "    Create(NULL, NULL, szProgmanWindowName" "    ChangeWindowMessageFilterEx")
+host_c_test(NAME explorer.full_screen_taskbars SOURCE t_full_screen_taskbars.cpp COMPONENT explorer
+            SOURCES ${CMAKE_CURRENT_BINARY_DIR}/desktop_create.inc
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+                     ${CMAKE_CURRENT_BINARY_DIR}
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
