@@ -17,6 +17,8 @@ static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
 static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
 static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], ListsWhileOff, FailSwitch, FailAttach, FailDetach;
+/* One bit for each display that cannot attach */
+static ULONG FailAttachOf;
 /* Displays without saved settings, which join the desktop when they have a monitor */
 static BOOL Unarranged[DISPLAY_COUNT];
 /* A driver without the query for monitors */
@@ -102,6 +104,7 @@ static VOID StartDesktop(ULONG Displays)
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
     ModeSets = FailedModeSets = Broadcasts = RemovedReleases = 0;
+    FailAttachOf = 0;
     FailSwitch = FailAttach = FailDetach = AnnounceSwitches = FALSE;
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
@@ -412,7 +415,7 @@ BOOL NTAPI PDEVOBJ_bAttachDisplay(PMDEVOBJ *ppmdev, PGRAPHICS_DEVICE pGraphicsDe
     ULONG Index;
 
     HOST_CHECK(SourceOn[IndexOfDevice(pGraphicsDevice)]);
-    if (FailAttach)
+    if (FailAttach || (FailAttachOf & (1u << IndexOfDevice(pGraphicsDevice))))
         return FALSE;
     if ((*ppmdev)->cDev == 1)
     {

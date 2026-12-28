@@ -10,8 +10,8 @@
 #include <hostrt.h>
 
 /* The last one is the disconnected display, which has no device */
-#define DISPLAY_COUNT 4
-#define DISCONNECTED 3
+#define DISPLAY_COUNT 5
+#define DISCONNECTED 4
 #define EngDeviceIoControl DriverIoControl
 #define EngpIsDisplayAttached NeverAttached
 #define EngpIsNewDisplay NeverNew
@@ -43,13 +43,16 @@ static BOOL FailMove, Gone[DISPLAY_COUNT];
 static BOOL NoStoredSize[DISPLAY_COUNT];
 static PDEVOBJ ParkedPdev;
 static ULONG RegistryKey;
+/* Where win32k saved each display */
+static BOOL SavedPlace[DISPLAY_COUNT];
+static DWORD SavedLeft[DISPLAY_COUNT], SavedTop[DISPLAY_COUNT];
 /* The settings of this display cannot be opened for writing */
 static ULONG LockedKey = DISPLAY_COUNT;
 
 /* One window on each display */
 static BOOL HasWindows;
 static WND DesktopWindow, Windows[DISCONNECTED];
-static HWND WindowHandles[DISCONNECTED + 1] = { (HWND)1, (HWND)2, (HWND)3 };
+static HWND WindowHandles[DISCONNECTED + 1] = { (HWND)1, (HWND)2, (HWND)3, (HWND)4 };
 static MONITOR WindowMonitor[DISCONNECTED];
 
 ULONG gulRemoteSessionId = MAXULONG;
@@ -84,6 +87,10 @@ BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
         *Value = NoStoredSize[KeyDevice] ? 0 : 1360;
     else if (wcscmp(Name, L"DefaultSettings.YResolution") == 0)
         *Value = NoStoredSize[KeyDevice] ? 0 : 765;
+    else if (SavedPlace[KeyDevice] && wcscmp(Name, L"Attach.RelativeX") == 0)
+        *Value = SavedLeft[KeyDevice];
+    else if (SavedPlace[KeyDevice] && wcscmp(Name, L"Attach.RelativeY") == 0)
+        *Value = SavedTop[KeyDevice];
     else
         return FALSE;
     return TRUE;
@@ -95,6 +102,13 @@ VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
         SavedAttach[KeyDevice] = Value;
     else if (wcscmp(Name, L"DefaultSettings.XResolution") == 0 && Value != 0)
         NoStoredSize[KeyDevice] = FALSE;
+    else if (wcscmp(Name, L"Attach.RelativeX") == 0)
+    {
+        SavedPlace[KeyDevice] = TRUE;
+        SavedLeft[KeyDevice] = Value;
+    }
+    else if (wcscmp(Name, L"Attach.RelativeY") == 0)
+        SavedTop[KeyDevice] = Value;
 }
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
@@ -501,7 +515,10 @@ static VOID StartOn(ULONG Displays, ULONG Mask, BOOL Save)
 
     StartDevices(Displays, Displays);
     for (i = 0; i < DISPLAY_COUNT; i++)
+    {
         SavedAttach[i] = Save ? 1 : NOT_SAVED;
+        SavedPlace[i] = FALSE;
+    }
     for (i = Displays; i-- > 0;)
     {
         if (!((Mask >> i) & 1))
@@ -943,6 +960,268 @@ static VOID TestBothCards(VOID)
     ToggleDevice(1);
     ToggleDevice(2);
     Check("both cards are back", 6);
+}
+
+static VOID CheckApart(const char *Case, ULONG On, ULONG Failing)
+{
+    RECTL Rect[DISPLAY_COUNT];
+    ULONG i, j;
+
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        MultiDisplayRect(gpmdev->dev[i].ppdev, &Rect[i]);
+        for (j = 0; j < i; j++)
+            HOST_CHECK_MSG(Rect[i].left >= Rect[j].right || Rect[j].left >= Rect[i].right, "%s, displays %#x, failure %u: two share a place", Case, On, Failing);
+    }
+    HOST_CHECK_MSG(gpmdev->cDev == 1 || MultiLayoutValid(Rect, gpmdev->cDev), "%s, displays %#x, failure %u: a gap", Case, On, Failing);
+}
+
+/* A layout is chosen while monitors are away, and they are back only after a restart */
+static VOID TestChosenWithout(ULONG Displays, UINT32 Topology, ULONG Away)
+{
+    const ULONG All = (1u << Displays) - 1;
+
+    StartOn(Displays, All, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Choose(Topology);
+    Plug(All & ~Away);
+    Choose(Topology);
+    ForgetLayouts();
+    Plug(All);
+    HOST_CHECK(NtUserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(RunPasses() <= 6);
+    CheckApart("back after a restart", Topology, Away);
+    CheckNothingHeld();
+}
+
+static LONG LeftOf(ULONG Index)
+{
+    PPDEVOBJ ppdev = DesktopDisplay(Index);
+
+    HOST_CHECK_MSG(ppdev != NULL, "display %u is off", Index);
+    return ppdev != NULL ? ppdev->pdmwDev->dmPosition.x : -1;
+}
+
+/* Displays with a place are on, those with -1 are off */
+static LONG ChoosePlaces(ULONG Displays, const LONG *Left, const ULONG *Width)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[DISPLAY_COUNT];
+    DISPLAYCONFIG_MODE_INFO Modes[DISPLAY_COUNT];
+    ULONG i, Count = 0;
+    LONG Result;
+
+    RtlZeroMemory(Paths, sizeof(Paths));
+    RtlZeroMemory(Modes, sizeof(Modes));
+    for (i = 0; i < Displays; i++)
+    {
+        if (Left[i] < 0)
+            continue;
+        Paths[Count].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[Count].sourceInfo.id = i;
+        Paths[Count].sourceInfo.modeInfoIdx = Count;
+        Modes[Count].infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        Modes[Count].id = i;
+        Modes[Count].sourceMode.width = Width != NULL ? Width[i] : 1360;
+        Modes[Count].sourceMode.height = 765;
+        Modes[Count].sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        Modes[Count++].sourceMode.position.x = Left[i];
+    }
+    Result = UserSetSuppliedDisplayConfig(Count, Paths, Count, Modes, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE);
+    HOST_CHECK(RunPasses() <= 6);
+    return Result;
+}
+
+static VOID Restart(ULONG Connected)
+{
+    ForgetLayouts();
+    Plug(Connected);
+    HOST_CHECK(NtUserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+/* The saved place of a display that is away is taken by one that is on, and duplicates stay duplicated */
+static VOID TestSavedPlaces(VOID)
+{
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(5);
+    HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Restart(7);
+    CheckApart("moved by name", 7, 0);
+
+    /* A display that is saved off does not have its place */
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    HOST_CHECK(Change(2, 0, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    SavedLeft[2] = 1360;
+    Plug(5);
+    HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Restart(7);
+    CheckApart("back on at the place of another", 7, 0);
+
+    StartOn(4, 15, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(13);
+    HOST_CHECK(ChoosePlaces(4, (LONG[]){ 0, -1, 0, 1360 }, NULL) == ERROR_SUCCESS);
+    Restart(15);
+    HOST_CHECK_MSG(LeftOf(0) == 0 && LeftOf(2) == 0, "the duplicates are at %d and %d", LeftOf(0), LeftOf(2));
+    HOST_CHECK_MSG(LeftOf(3) != LeftOf(1), "displays 1 and 3 are both at %d", LeftOf(1));
+
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_CLONE);
+    Plug(3);
+    Choose(SDC_TOPOLOGY_CLONE);
+    Restart(7);
+    HOST_CHECK_MSG(LeftOf(0) == 0 && LeftOf(1) == 0 && LeftOf(2) == 0, "all duplicated: %d %d %d", LeftOf(0), LeftOf(1), LeftOf(2));
+
+    /* Two duplicates and one beside them. The one that is away is a duplicate */
+    StartOn(3, 7, TRUE);
+    HOST_CHECK(ChoosePlaces(3, (LONG[]){ 0, 0, 1360 }, NULL) == ERROR_SUCCESS);
+    Plug(5);
+    HOST_CHECK(ChoosePlaces(3, (LONG[]){ 0, -1, 1360 }, (ULONG[]){ 1360, 0, 1024 }) == ERROR_SUCCESS);
+    SavedAttach[1] = 1;
+    Restart(7);
+    HOST_CHECK_MSG(LeftOf(0) == 0 && LeftOf(1) == 0 && LeftOf(2) == 1360, "a duplicate returns: %d %d %d", LeftOf(0), LeftOf(1), LeftOf(2));
+}
+
+/* Settings that are saved one display at a time, applied later or not at all */
+static VOID TestSavedOneByOne(VOID)
+{
+    /* Two displays that are off are to be duplicates beside the first one */
+    StartOn(3, 1, TRUE);
+    HOST_CHECK(Change(1, 1360, 1360, CDS_UPDATEREGISTRY | CDS_NORESET) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY | CDS_NORESET) == DISP_CHANGE_SUCCESSFUL);
+    Restart(7);
+    HOST_CHECK_MSG(LeftOf(0) == 0 && LeftOf(1) == 1360 && LeftOf(2) == 1360, "duplicates are at %d and %d", LeftOf(1), LeftOf(2));
+
+    /* The first place to the right of all displays that are on is saved for one of them, but not applied yet */
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(5);
+    HOST_CHECK(Change(2, 1360, 2720, CDS_UPDATEREGISTRY | CDS_NORESET) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(Change(0, 1360, 1360, CDS_UPDATEREGISTRY | CDS_NORESET) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(SavedLeft[1] >= 4080, "saved at %d, %d and %d", SavedLeft[0], SavedLeft[1], SavedLeft[2]);
+
+    /* The only display that is on takes another size, at the place of the one that was the main one */
+    StartOn(2, 3, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(2);
+    HOST_CHECK(Change(1, 1024, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Restart(3);
+    CheckApart("the only display is saved", 3, 0);
+
+    /* A change that is not saved leaves the others as they are */
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Plug(5);
+    LockedKey = 2;
+    HOST_CHECK(Change(2, 1360, 1360, CDS_UPDATEREGISTRY) != DISP_CHANGE_SUCCESSFUL);
+    LockedKey = DISPLAY_COUNT;
+    HOST_CHECK_MSG(SavedLeft[1] == 1360, "the display that is away is moved to %d", SavedLeft[1]);
+}
+
+/* The displays end where they were asked to when others leave one after the other */
+static VOID TestPlacesAfterLeaving(VOID)
+{
+    StartOn(4, 15, TRUE);
+    HOST_CHECK(ChoosePlaces(4, (LONG[]){ 0, 1024, 2384, 3408 }, (ULONG[]){ 1024, 1360, 1024, 1024 }) == ERROR_SUCCESS);
+    HOST_CHECK(LeftOf(1) == 1024 && LeftOf(2) == 2384 && LeftOf(3) == 3408);
+    HOST_CHECK(ChoosePlaces(4, (LONG[]){ -1, -1, 0, 1024 }, (ULONG[]){ 0, 0, 1024, 1024 }) == ERROR_SUCCESS);
+    Check("two left", 12);
+    HOST_CHECK_MSG(LeftOf(2) == 0 && LeftOf(3) == 1024 && DesktopDisplay(3)->pdmwDev->dmPosition.y == 0, "displays at %d and %d,%d", LeftOf(2),
+                   LeftOf(3), DesktopDisplay(3)->pdmwDev->dmPosition.y);
+    HOST_CHECK_MSG(SavedLeft[2] == 0 && SavedLeft[3] == 1024 && SavedTop[3] == 0, "saved at %d and %d,%d", SavedLeft[2], SavedLeft[3], SavedTop[3]);
+}
+
+/* A change that cannot be saved is refused before anything changes, and nothing is left for a restart */
+static VOID TestNotSaved(VOID)
+{
+    DWORD Left;
+
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTERNAL);
+    HOST_CHECK(Change(2, 0, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_SUCCESSFUL);
+    Check("one is on", 2);
+    LockedKey = 0;
+    HOST_CHECK(NtUserSetDisplayConfig(0, NULL, 0, NULL, SDC_TOPOLOGY_EXTERNAL | SDC_APPLY) == ERROR_GEN_FAILURE);
+    HOST_CHECK(ChoosePlaces(3, (LONG[]){ -1, 0, 1360 }, NULL) == ERROR_GEN_FAILURE);
+    LockedKey = DISPLAY_COUNT;
+    Check("the settings of a display that is off are locked", 2);
+    HOST_CHECK_MSG(SavedAttach[0] == 0 && SavedAttach[1] == 1 && SavedAttach[2] == 0, "saved %u %u %u", SavedAttach[0], SavedAttach[1], SavedAttach[2]);
+
+    StartOn(3, 7, TRUE);
+    Choose(SDC_TOPOLOGY_EXTEND);
+    Left = SavedLeft[1];
+    FailSwitch = TRUE;
+    HOST_CHECK_MSG(Change(0, 1024, 0, CDS_UPDATEREGISTRY) == DISP_CHANGE_FAILED, "a restart is asked for although nothing is saved");
+    FailSwitch = FALSE;
+    HOST_CHECK(SavedLeft[1] == Left);
+    HOST_CHECK(RunPasses() <= 6);
+}
+
+static VOID SetPlace(ULONG Index, LONG x)
+{
+    DEVMODEW Mode = *DesktopDisplay(Index)->pdmwDev;
+
+    Mode.dmPosition.x = x;
+    SetMode(DesktopDisplay(Index), &Mode);
+}
+
+/* What a change that stopped halfway can leave behind */
+static VOID TestSeparate(VOID)
+{
+    STORED_DISPLAY Stored[3];
+    ULONG Case, i;
+
+    for (Case = 0; Case < 5; Case++)
+    {
+        StartOn(3, 7, TRUE);
+        Choose(SDC_TOPOLOGY_EXTEND);
+        RtlZeroMemory(Stored, sizeof(Stored));
+        for (i = 0; i < 3; i++)
+        {
+            Stored[i].pGraphicsDevice = &Devices[i];
+            Stored[i].ptWas.x = Stored[i].dm.dmPosition.x = (LONG)i * 1360;
+            Stored[i].bWasOn = Stored[i].bAttach = TRUE;
+        }
+        if (Case == 0)
+        {
+            /* The main display is not the first of the desktop */
+            HOST_CHECK(gpmdev->dev[0].ppdev == DesktopDisplay(0));
+            Devices[0].StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+            Devices[1].StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+            SetPlace(1, 0);
+        }
+        else if (Case == 1)
+        {
+            SetPlace(2, 4000);
+        }
+        else
+        {
+            SetPlace(1, 0);
+            SetPlace(2, 1360);
+            if (Case == 2)
+                Stored[1].ptWas.x = 0;
+            else if (Case == 3)
+                Stored[1].dm.dmPosition.x = 0;
+        }
+        gDisplayBatch = DisplayBatchOpen;
+        HOST_CHECK(UserSeparateDesktopDisplays(Stored, 3));
+        gDisplayBatch = DisplayBatchNone;
+        HOST_CHECK_MSG(LeftOf(Case == 0 ? 1 : 0) == 0, "case %u: the main display is at %d", Case, LeftOf(Case == 0 ? 1 : 0));
+        if (Case == 2 || Case == 3)
+            HOST_CHECK_MSG(LeftOf(1) == 0 && LeftOf(2) == 1360, "case %u: duplicates at %d, the other at %d", Case, LeftOf(1), LeftOf(2));
+        else
+            CheckApart("separated", 7, Case);
+    }
+
+    /* The device of a display that was to be on is gone */
+    StartOn(3, 1, TRUE);
+    Stored[0].pGraphicsDevice = &Devices[1];
+    SavedAttach[1] = SavedAttach[0] = 0;
+    Stored[1].pGraphicsDevice = &Devices[0];
+    HOST_CHECK(UserStoreAppliedDisplays(Stored, 2, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(SavedAttach[1] == 0 && SavedAttach[0] == 1);
 }
 
 /* An output that cannot say whether it has a monitor, and never listed one, does not make a change the choice for all */
@@ -1843,7 +2122,7 @@ static VOID TestSaveUnchanged(VOID)
     StartOn(3, 1, TRUE);
     SavedAttach[1] = SavedAttach[2] = 1;
     RtlCopyMemory(aszOff[0], Devices[2].szWinDeviceName, sizeof(aszOff[0]));
-    HOST_CHECK(UserStoreUnchangedDisplays(NULL, aszOff, 1) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(UserStoreUnchangedDisplays(NULL, aszOff, 1, FALSE) == DISP_CHANGE_SUCCESSFUL);
     HOST_CHECK(SavedAttach[0] == 1 && SavedAttach[1] == 1 && SavedAttach[2] == 0);
 
     StartOn(3, 1, TRUE);
@@ -1870,7 +2149,7 @@ static VOID TestMainWithoutDevice(VOID)
 
 int main(void)
 {
-    ULONG i, Only, First;
+    ULONG Displays, i, Only, First;
 
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
@@ -1956,6 +2235,22 @@ int main(void)
     TestLayoutDuringWait(TRUE);
     TestBothCards();
     TestChoiceBesideUnknown();
+    for (i = 1; i < 16; i++)
+    {
+        /* Choosing a layout needs two connected displays */
+        for (Displays = 3; Displays <= DISCONNECTED; Displays++)
+        {
+            if (i >= (1u << Displays) || __builtin_popcount(i) + 2 > (int)Displays)
+                continue;
+            TestChosenWithout(Displays, SDC_TOPOLOGY_EXTERNAL, i);
+            TestChosenWithout(Displays, SDC_TOPOLOGY_EXTEND, i);
+        }
+    }
+    TestSavedPlaces();
+    TestSavedOneByOne();
+    TestPlacesAfterLeaving();
+    TestNotSaved();
+    TestSeparate();
     TestWindows(2, 2);
     TestWindows(3, 6);
     TestOtherOutput();
