@@ -3008,6 +3008,61 @@ static void delete_value( const MSICOMPONENT *comp, HKEY root, const WCHAR *path
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL remove_added_strings( MSIPACKAGE *package, const MSICOMPONENT *comp, HKEY root,
+                                  const WCHAR *path, const WCHAR *name, const WCHAR *value )
+{
+    WCHAR *deformated, *added, *strings, *src, *dst;
+    DWORD type, added_len, len, size = 0;
+    const WCHAR *p;
+    BOOL ret = FALSE;
+    HKEY hkey;
+
+    if (!value) return FALSE;
+    package->short_file_names = 1;
+    len = deformat_string( package, value, &deformated );
+    package->short_file_names = 0;
+    if (!deformated) return TRUE;
+    added = (WCHAR *)parse_value( package, deformated, len, &type, &added_len );
+    free( deformated );
+    if (!added) return TRUE;
+    added_len = added_len / sizeof(WCHAR) - 1;
+    if (type != REG_MULTI_SZ || !added[0] == !added[added_len - 1] ||
+        !(hkey = open_key( comp, root, path, FALSE, KEY_SET_VALUE | KEY_QUERY_VALUE )))
+    {
+        free( added );
+        return FALSE;
+    }
+    if (!RegQueryValueExW( hkey, name, NULL, &type, NULL, &size ) && type == REG_MULTI_SZ)
+    {
+        ret = TRUE;
+        strings = calloc( 1, size + 3 * sizeof(WCHAR) );
+        if (strings && !RegQueryValueExW( hkey, name, NULL, NULL, (BYTE *)strings, &size ))
+        {
+            for (src = dst = strings; *src; src += len)
+            {
+                len = lstrlenW( src ) + 1;
+                for (p = added; p < added + added_len && wcsicmp( p, src ) != 0; p += lstrlenW( p ) + 1) {}
+                if (p >= added + added_len)
+                {
+                    memmove( dst, src, len * sizeof(WCHAR) );
+                    dst += len;
+                }
+            }
+            *dst++ = 0;
+            if (dst - strings > 1)
+                RegSetValueExW( hkey, name, 0, REG_MULTI_SZ, (BYTE *)strings, (dst - strings) * sizeof(WCHAR) );
+            else
+                ret = FALSE;
+        }
+        free( strings );
+    }
+    RegCloseKey( hkey );
+    free( added );
+    return ret;
+}
+#endif
+
 static void delete_tree( const MSICOMPONENT *comp, HKEY root, const WCHAR *path )
 {
     LONG res;
@@ -3078,7 +3133,12 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
     deformat_string( package, name, &deformated_name );
 
     if (delete_key) delete_tree( comp, hkey_root, deformated_key );
+#ifdef __LIBERNT__
+    else if (!remove_added_strings( package, comp, hkey_root, deformated_key, deformated_name, MSI_RecordGetString( row, 5 ) ))
+        delete_value( comp, hkey_root, deformated_key, deformated_name );
+#else
     else delete_value( comp, hkey_root, deformated_key, deformated_name );
+#endif
     free( deformated_key );
 
     uirow = MSI_CreateRecord( 2 );
