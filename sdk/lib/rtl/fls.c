@@ -340,6 +340,33 @@ RtlpWakeFlsWaiters(VOID)
         RtlWakeAllConditionVariable(&RtlpFlsCallDone);
 }
 
+/* A callback that ended its thread never returns */
+static
+VOID
+RtlpAbandonFlsCalls(
+    _In_ HANDLE Thread)
+{
+    PLIST_ENTRY Entry, NextEntry;
+    PRTLP_FLS_CALL Call;
+
+    RtlEnterCriticalSection(&RtlpFlsLock);
+    for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
+        if (Call->Thread != Thread)
+            continue;
+
+        if (Call->Slot && RTLP_FLS_FREEING_THREAD(Call->Slot) == Thread)
+            RTLP_FLS_FREEING_THREAD(Call->Slot) = NULL;
+        RemoveEntryList(Entry);
+        if (Call->OnHeap)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Call);
+    }
+    RtlpWakeFlsWaiters();
+    RtlLeaveCriticalSection(&RtlpFlsLock);
+}
+
 static
 BOOLEAN
 RtlpRunFlsCallback(
@@ -589,8 +616,10 @@ RtlProcessFlsData(
     PTEB_FLS_DATA FlsData = FlsDataPointer;
     ULONG ChunkIndex, IndexInChunk;
     PFLS_INFO_CHUNK Chunk;
-    PRTLP_FLS_CALL Call;
-    PLIST_ENTRY Entry, NextEntry;
+
+    /* Deleting a fiber passes both flags, its thread goes on */
+    if (Flags == 1 && FlsData == NtCurrentTeb()->FlsData)
+        RtlpAbandonFlsCalls(NtCurrentTeb()->ClientId.UniqueThread);
 
     if (!FlsData)
         return;
@@ -619,20 +648,6 @@ RtlProcessFlsData(
 
         FlsData->FlsListEntry.Flink->Blink = FlsData->FlsListEntry.Blink;
         FlsData->FlsListEntry.Blink->Flink = FlsData->FlsListEntry.Flink;
-
-        /* A callback that ended its thread never returns */
-        for (Entry = RtlpFlsCalls.Flink; Entry != &RtlpFlsCalls; Entry = NextEntry)
-        {
-            NextEntry = Entry->Flink;
-            Call = CONTAINING_RECORD(Entry, RTLP_FLS_CALL, ListEntry);
-            if (Call->ExitingData == FlsData)
-            {
-                RemoveEntryList(Entry);
-                if (Call->OnHeap)
-                    RtlFreeHeap(RtlGetProcessHeap(), 0, Call);
-            }
-        }
-        RtlpWakeFlsWaiters();
 
         RtlLeaveCriticalSection(&RtlpFlsLock);
     }

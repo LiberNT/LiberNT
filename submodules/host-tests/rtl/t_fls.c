@@ -163,7 +163,8 @@ VOID RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE Variable)
 
 static void Finish(void)
 {
-    RtlProcessFlsData(Current->Teb.FlsData, 3);
+    RtlProcessFlsData(Current->Teb.FlsData, 1);
+    RtlProcessFlsData(Current->Teb.FlsData, 2);
     pthread_mutex_lock(&Mutex);
     Current->Done = TRUE;
     Live--;
@@ -959,7 +960,168 @@ static void TestThreadEndsInCallback(void)
     CHECK(RtlFlsFree(Indexes[T1]) == STATUS_SUCCESS);
 }
 
+static BOOLEAN IsBeingFreed(ULONG Index)
+{
+    ULONG IndexInChunk, ChunkIndex = RtlpFlsChunkIndexFromIndex(Index, &IndexInChunk);
+    PFLS_CALLBACK Slot;
+    BOOLEAN BeingFreed;
+
+    RtlEnterCriticalSection(&RtlpFlsLock);
+    Slot = &RtlpFlsData.FlsCallbackChunks[ChunkIndex]->Callbacks[IndexInChunk];
+    BeingFreed = Slot->Unknown != NULL;
+    RtlLeaveCriticalSection(&RtlpFlsLock);
+    return BeingFreed;
+}
+
+static void TestThreadEndsInFree(void)
+{
+    Allocate(T1, EndThread);
+    Create(T1, FreeOwnIndex);
+    Join(T1);
+    CHECK(Calls[T1] == 1);
+    CHECK(Outer[T1] == STATUS_NOT_SET);
+    CHECK(!IsBeingFreed(Indexes[T1]));
+    CHECK(RtlFlsFree(Indexes[T1]) == STATUS_SUCCESS);
+    CHECK(IsClear(Indexes[T1]));
+}
+
+/* The value belongs to another thread, so the one that ends has no FLS data */
+static void TestThreadWithoutDataEndsInFree(void)
+{
+    Allocate(T1, EndThread);
+    CHECK(RtlFlsSetValue(Indexes[T1], &Indexes[T1]) == STATUS_SUCCESS);
+    Create(T1, FreeOwnIndexOnly);
+    Join(T1);
+    CHECK(Calls[T1] == 1);
+    CHECK(!IsBeingFreed(Indexes[T1]));
+    CHECK(RtlFlsFree(Indexes[T1]) == STATUS_SUCCESS);
+    CHECK(IsClear(Indexes[T1]));
+}
+
+static VOID NTAPI FreeInCallback(PVOID Data)
+{
+    (void)Data;
+    if (Count(&Calls[T1]) == 1)
+    {
+        SetFirstIndex();
+        RtlFlsFree(Indexes[T1]);
+        return;
+    }
+    if (Read(&Calls[T1]) == 2)
+    {
+        Finish();
+        pthread_exit(NULL);
+    }
+}
+
+static void TestThreadEndsInNestedFree(void)
+{
+    Allocate(T1, FreeInCallback);
+    Create(T1, FreeOwnIndex);
+    Join(T1);
+    CHECK(Calls[T1] == 2);
+    CHECK(!IsBeingFreed(Indexes[T1]));
+    CHECK(RtlFlsFree(Indexes[T1]) == STATUS_SUCCESS);
+    CHECK(IsClear(Indexes[T1]));
+}
+
+static VOID NTAPI EndThreadWhileAwaited(PVOID Data)
+{
+    Create(T2, FreeFirstIndexOnly);
+    CHECK(AwaitBlockedOrQueued(T2));
+    EndThread(Data);
+}
+
+static void TestThreadEndWakesFree(void)
+{
+    int WithData;
+
+    for (WithData = 0; WithData < 2; WithData++)
+    {
+        memset(Calls, 0, sizeof(Calls));
+        Allocate(T1, EndThreadWhileAwaited);
+        if (!WithData)
+            CHECK(RtlFlsSetValue(Indexes[T1], &Indexes[T1]) == STATUS_SUCCESS);
+        Create(T1, WithData ? FreeOwnIndex : FreeOwnIndexOnly);
+        Join(T1);
+        Join(T2);
+        CHECK(Calls[T1] == 1);
+        CHECK(Outer[T2] == STATUS_SUCCESS);
+        CHECK(IsClear(Indexes[T1]));
+    }
+}
+
+static void FreeSecondIndexOnly(void)
+{
+    Outer[Self()] = RtlFlsFree(Indexes[T2]);
+}
+
+static void TestThreadEndKeepsOtherCalls(void)
+{
+    Allocate(T1, EndThread);
+    Allocate(T2, StayInCallback);
+    CHECK(RtlFlsSetValue(Indexes[T2], &Indexes[T2]) == STATUS_SUCCESS);
+    Create(T2, FreeSecondIndexOnly);
+    AwaitRelease(T3);
+    Create(T1, FreeOwnIndex);
+    Join(T1);
+    CHECK(!IsBeingFreed(Indexes[T1]));
+    CHECK(IsBeingFreed(Indexes[T2]));
+    Release(MAIN);
+    Join(T2);
+    CHECK(Outer[T2] == STATUS_SUCCESS);
+    CHECK(IsClear(Indexes[T2]));
+    CHECK(RtlFlsFree(Indexes[T1]) == STATUS_SUCCESS);
+}
+
 static PTEB_FLS_DATA Fiber;
+
+static VOID NTAPI DeleteFiberInFree(PVOID Data)
+{
+    (void)Data;
+    if (Count(&Calls[T1]) != 1)
+        return;
+    RtlProcessFlsData(Fiber, 3);
+    CHECK(IsBeingFreed(Indexes[T1]));
+    Create(T2, FreeFirstIndexOnly);
+    CHECK(AwaitBlocked(T2));
+    Count(&Returns[T1]);
+}
+
+static void FreeWithFiber(void)
+{
+    if (Fiber)
+    {
+        CHECK(RtlFlsSetValue(Indexes[T2], &Indexes[T2]) == STATUS_SUCCESS);
+        Fiber = Current->Teb.FlsData;
+        Current->Teb.FlsData = NULL;
+    }
+    FreeOwnIndexOnly();
+}
+
+/* Without data, neither the fiber nor the thread has any */
+static void TestDeleteFiberInFree(void)
+{
+    int WithData;
+
+    for (WithData = 0; WithData < 2; WithData++)
+    {
+        memset(Calls, 0, sizeof(Calls));
+        Allocate(T1, DeleteFiberInFree);
+        Allocate(T2, CountCall);
+        CHECK(RtlFlsSetValue(Indexes[T1], &Indexes[T1]) == STATUS_SUCCESS);
+        Fiber = WithData ? Current->Teb.FlsData : NULL;
+        Create(T1, FreeWithFiber);
+        Join(T1);
+        Join(T2);
+        CHECK(Calls[T1] == 1);
+        CHECK(Calls[T2] == WithData);
+        CHECK(Outer[T1] == STATUS_SUCCESS);
+        CHECK(Outer[T2] == STATUS_INVALID_PARAMETER);
+        CHECK(IsClear(Indexes[T1]));
+        CHECK(RtlFlsFree(Indexes[T2]) == STATUS_SUCCESS);
+    }
+}
 
 static VOID NTAPI DeleteFiberWhileFreeing(PVOID Data)
 {
@@ -1019,6 +1181,12 @@ int main(int argc, char **argv)
         { "mutual-free-after-exception", TestMutualFreeAfterException },
         { "shutdown-does-not-wait", TestShutdownDoesNotWait },
         { "thread-ends-in-callback", TestThreadEndsInCallback },
+        { "thread-ends-in-free", TestThreadEndsInFree },
+        { "thread-without-data-ends-in-free", TestThreadWithoutDataEndsInFree },
+        { "thread-ends-in-nested-free", TestThreadEndsInNestedFree },
+        { "thread-end-wakes-free", TestThreadEndWakesFree },
+        { "thread-end-keeps-other-calls", TestThreadEndKeepsOtherCalls },
+        { "delete-fiber-in-free", TestDeleteFiberInFree },
         { "delete-fiber-while-freeing", TestDeleteFiberWhileFreeing },
     };
     unsigned int i, Thread;
