@@ -5050,6 +5050,32 @@ static UINT ACTION_UnpublishFeatures(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* FIXME: Windows also counts registry values and the ReserveCost table */
+static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    DWORD previous = 0, len = sizeof(previous);
+    ULONGLONG size = 0;
+    MSIFILE *file;
+
+    LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
+    {
+        MSICOMPONENT *comp = file->Component;
+        INSTALLSTATE state = comp->ActionRequest;
+
+        if (state == INSTALLSTATE_UNKNOWN)
+            state = comp->Installed;
+        if (comp->Enabled && state == INSTALLSTATE_LOCAL)
+            size += ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+    }
+    if (size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
+        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
+    RegGetValueW(hkey, NULL, L"EstimatedSize", RRF_RT_REG_DWORD, NULL, &previous, &len);
+    return max(previous, size / 1024);
+}
+#endif
+
 static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
 {
     static const WCHAR *propval[] =
@@ -5113,8 +5139,12 @@ static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
         free(buffer);
     }
 
+#ifdef __LIBERNT__
+    msi_reg_set_val_dword(hkey, L"EstimatedSize", get_estimated_size(package, hkey));
+#else
     /* FIXME: Write real Estimated Size when we have it */
     msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
+#endif
 
     GetLocalTime(&systime);
     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
