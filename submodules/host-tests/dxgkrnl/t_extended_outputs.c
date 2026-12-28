@@ -938,6 +938,133 @@ LostLinks(VOID)
     StopOutputs("lost links");
 }
 
+VOID DxgkNotifyDesktopDisplaysAdded(VOID) { }
+LONG DxgkPresentGetFrameCount(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return 1; }
+BOOLEAN DxgkpBootLogHoldsDisplay(VOID) { return TRUE; }
+
+static DXGK_CHILD_PDO_EXTENSION Child[OUTPUTS];
+
+/* Outputs that stop are sent too, without a path */
+static NTSTATUS APIENTRY
+DriverTakesTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Args)
+{
+    return STATUS_SUCCESS;
+}
+
+static VOID
+Rebuild(VOID)
+{
+    NTSTATUS Status = DxgkVidPnRebuildForHotPlug(&Adapter);
+
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the rebuild returned 0x%08X", Status);
+}
+
+static VOID
+Connect(ULONG Output, BOOLEAN Connected)
+{
+    Child[Output].Connected = Connected;
+    Child[Output].StateGeneration++;
+    Adapter.HotPlugGeneration++;
+    if (Connected)
+        Child[Output].ConnectSequence = Adapter.HotPlugGeneration;
+}
+
+/* An adapter starts; First is connected before the other output, and OffDesktop are the sources off the desktop */
+static VOID
+StartCard(ULONG First, BOOLEAN Both, LONG OffDesktop)
+{
+    ULONG i;
+
+    StartAdapter(TRUE);
+    Miniport.InitData.s.DxgkDdiSetTimingsFromVidPn = DriverTakesTimings;
+    KeInitializeSpinLock(&Adapter.ChildListLock);
+    Adapter.ChildRelationsEnumerated = 1;
+    Adapter.OffDesktopSourceMask = OffDesktop;
+    Adapter.VidPn = NewVidPn(0, NULL, TRUE, FALSE);
+    RtlZeroMemory(Child, sizeof(Child));
+    for (i = 0; i < OUTPUTS; i++)
+    {
+        Child[i].Present = TRUE;
+        Child[i].Descriptor.ChildDeviceType = TypeVideoOutput;
+        Child[i].Descriptor.ChildUid = TARGET_BASE + i;
+        InsertTailList(&Adapter.ChildListHead, &Child[i].ListEntry);
+    }
+    Connect(First, TRUE);
+    if (Both)
+        Connect(First ^ 1, TRUE);
+    Rebuild();
+}
+
+static VOID
+SetOffDesktop(LONG OffDesktop)
+{
+    Adapter.OffDesktopSourceMask = OffDesktop;
+    Rebuild();
+}
+
+/* The output a source drives */
+static ULONG
+OutputOf(ULONG Source)
+{
+    PDXGKP_VIDPN v = Adapter.VidPn;
+    ULONG i;
+
+    for (i = 0; i < v->NumPaths; i++)
+    {
+        if (v->Paths[i].VidPnSourceId == Source)
+            return v->Paths[i].VidPnTargetId - TARGET_BASE;
+    }
+    return MAXULONG;
+}
+
+/* A source keeps its monitor, and gets it again when it returns, also while the other source is off the desktop */
+static VOID
+KeepOutputs(VOID)
+{
+    ULONG First, HeldOff, Round, Shown;
+
+    /* An output that the driver refuses is not part of a desktop that was in use */
+    Kind = OneOutput;
+    StartCard(0, TRUE, 0);
+    HOST_CHECK(OutputOf(0) < OUTPUTS && OutputOf(1) == MAXULONG);
+    HOST_CHECK_MSG(Adapter.OutputOrders[0].Count == 0, "an order with a refused output is remembered");
+    StopOutputs("a refused output");
+
+    Kind = AnySource;
+    for (First = 0; First < OUTPUTS; First++)
+    {
+        for (HeldOff = 0; HeldOff < 2; HeldOff++)
+        {
+            StartCard(First, TRUE, HeldOff ? 2 : 0);
+            Shown = OutputOf(0);
+            HOST_CHECK(Shown < OUTPUTS && OutputOf(1) == (HeldOff ? MAXULONG : Shown ^ 1));
+            SetOffDesktop(2);
+            HOST_CHECK(OutputOf(0) == Shown && OutputOf(1) == MAXULONG);
+            for (Round = 0; Round < 2; Round++)
+            {
+                Connect(Shown, FALSE);
+                Rebuild();
+                HOST_CHECK_MSG(OutputOf(0) == (Shown ^ 1), "without its monitor, source 0 is on output %d", OutputOf(0));
+                Connect(Shown, TRUE);
+                Rebuild();
+                HOST_CHECK_MSG(OutputOf(0) == Shown, "held off %u, round %u: the monitor is back on output %u, source 0 is on output %d",
+                               HeldOff, Round, Shown, OutputOf(0));
+            }
+            StopOutputs("a monitor returns");
+        }
+
+        StartCard(First, TRUE, 1);
+        Shown = OutputOf(1);
+        HOST_CHECK(Shown < OUTPUTS && OutputOf(0) == MAXULONG);
+        for (Round = 0; Round < 3; Round++)
+        {
+            Rebuild();
+            HOST_CHECK_MSG(OutputOf(1) == Shown, "round %u: nothing changed, source 1 went from output %u to %d", Round, Shown, OutputOf(1));
+        }
+        StopOutputs("the second source alone");
+    }
+}
+
 int
 main(void)
 {
@@ -948,6 +1075,7 @@ main(void)
     SetModes();
     SetFormats();
     LostLinks();
+    KeepOutputs();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

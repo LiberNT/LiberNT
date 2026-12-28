@@ -4167,6 +4167,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN MonitorDeparted = FALSE;
     BOOLEAN OutputDriven = FALSE;
     BOOLEAN PathHeldOff = FALSE;
+    SIZE_T OutputPaths, KeptPaths;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -4243,16 +4244,18 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         goto Cleanup;
     {
         ULONG OffDesktop = (ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0);
-        SIZE_T Index, Kept = 0;
+        SIZE_T Index;
 
+        KeptPaths = 0;
         for (Index = 0; Index < CandidateObject->NumPaths; Index++)
         {
             if (DxgkHotPlugWorkCoreKeepsSourcePath(CandidateObject->Paths[Index].VidPnSourceId, OffDesktop))
-                CandidateObject->Paths[Kept++] = CandidateObject->Paths[Index];
+                CandidateObject->Paths[KeptPaths++] = CandidateObject->Paths[Index];
         }
-        ASSERT(Kept <= CandidateObject->NumPaths);
-        PathHeldOff = Kept != CandidateObject->NumPaths;
-        CandidateObject->NumPaths = Kept;
+        ASSERT(KeptPaths <= CandidateObject->NumPaths);
+        OutputPaths = CandidateObject->NumPaths;
+        PathHeldOff = KeptPaths != OutputPaths;
+        CandidateObject->NumPaths = KeptPaths;
     }
     DxgkpKeepUnchangedModes(Adapter, (PDXGKP_VIDPN)OldVidPn, CandidateObject, Snapshot);
     KeAcquireSpinLock(&Adapter->ChildListLock, &ChildOldIrql);
@@ -4340,8 +4343,9 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, OutputDriven, Snapshot->Connected);
     if (MonitorDeparted)
         Adapter->MonitorEventValid = FALSE;
-    if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 && !PathHeldOff &&
-        CandidateObject->NumPaths == Snapshot->ExtraCount + 1)
+    /* A source off the desktop keeps its output too */
+    if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 &&
+        CandidateObject->NumPaths == KeptPaths && OutputPaths == Snapshot->ExtraCount + 1)
     {
         DXGK_HOTPLUG_OUTPUT_ORDER Order;
         ULONG Extra;
