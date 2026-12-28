@@ -106,6 +106,7 @@ host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c
 host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/apcobj.c
