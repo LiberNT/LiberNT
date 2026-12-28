@@ -69,6 +69,7 @@ extern void func_PciPortResources(void);
 extern void func_DisableableParents(void);
 extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
+extern void func_ProfileDisable(void);
 extern void func_SoftwareBusRestart(void);
 extern void func_SetupInstallServicesFromInfSectionEx(void);
 extern void func_SetupOpenAppendInfFile(void);
@@ -163,6 +164,7 @@ const struct test winetest_testlist[] =
     { "DisableableParents", func_DisableableParents },
     { "HalDeviceIds", func_HalDeviceIds },
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },
+    { "ProfileDisable", func_ProfileDisable },
     { "SoftwareBusRestart", func_SoftwareBusRestart },
     { "SetupInstallServicesFromInfSectionEx", func_SetupInstallServicesFromInfSectionEx},
     { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
