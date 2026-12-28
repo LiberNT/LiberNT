@@ -3229,13 +3229,13 @@ UserRestoreDisplayLayout(VOID)
             continue;
         if (pgdMain == NULL)
             pgdMain = pGraphicsDevice;
-        /* Another monitor on the same output may lack the mode */
-        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || UserStoredDuplicate(aStored, cStored, i) ||
-            UserDeviceListsSize(pGraphicsDevice, aStored[i].dm.dmPelsWidth, aStored[i].dm.dmPelsHeight))
-        {
+        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || UserStoredDuplicate(aStored, cStored, i))
             continue;
-        }
-        pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain);
+        /* Another monitor on the same output may lack the mode */
+        if (!UserDeviceListsSize(pGraphicsDevice, aStored[i].dm.dmPelsWidth, aStored[i].dm.dmPelsHeight))
+            pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain);
+        else if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &aStored[i].dm, &pdm, TRUE))
+            pdm = NULL;
         if (pdm != NULL)
         {
             aStored[i].dm.dmPelsWidth = pdm->dmPelsWidth;

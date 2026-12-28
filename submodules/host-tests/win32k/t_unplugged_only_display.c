@@ -1025,6 +1025,24 @@ static VOID TestOtherMonitor(BOOL Save)
 }
 
 /* As on Windows 11, a change made while the monitor is away belongs to the monitors that are there */
+/* The monitor that is plugged in again lists the same size with another refresh rate or depth */
+static VOID TestOtherFrequency(BOOL Save, ULONG Frequency, ULONG Depth)
+{
+    PPDEVOBJ ppdev;
+
+    StartOn(2, 2, Save);
+    Plug(1);
+    Modes[1][0].dmDisplayFrequency = Frequency;
+    Modes[1][0].dmBitsPerPel = Depth;
+    Plug(3);
+    Check("a monitor with another frequency", 2);
+    CheckWidth("a monitor with another frequency", 1, 1360);
+    ppdev = DesktopDisplay(1);
+    HOST_CHECK(ppdev != NULL && ppdev->pdmwDev->dmDisplayFrequency == Frequency && ppdev->pdmwDev->dmBitsPerPel == Depth);
+    Modes[1][0].dmDisplayFrequency = 60;
+    Modes[1][0].dmBitsPerPel = 32;
+}
+
 static VOID TestChangeWhileAway(BOOL Save, BOOL Topology)
 {
     StartOn(2, 2, Save);
@@ -1252,6 +1270,8 @@ int main(void)
         TestReplugMeanwhile(i);
         TestNoOther(i);
         TestOtherMonitor(i);
+        TestOtherFrequency(i, 75, 32);
+        TestOtherFrequency(i, 60, 24);
         TestChangeWhileAway(i, FALSE);
         TestChangeWhileAway(i, TRUE);
         TestChoiceReplaces(i, 0, 2);
