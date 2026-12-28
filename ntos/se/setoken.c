@@ -795,7 +795,11 @@ SepCloneToken(
                               NewToken);
 
     /* A copy stands for the same process as the token it was made from */
-    if (NT_SUCCESS(Status)) (*NewToken)->ProcUnique = Token->ProcUnique;
+    if (NT_SUCCESS(Status))
+    {
+        (*NewToken)->ProcUnique = Token->ProcUnique;
+        SepShareAttributes(Token, *NewToken);
+    }
 
     if (NT_SUCCESS(Status) && KeepModifiedId) (*NewToken)->ModifiedId = Token->ModifiedId;
 
@@ -871,6 +875,9 @@ SepDeleteToken(
         SepFreeLowBoxInfo(Token->LowBoxInfo);
         Token->LowBoxInfo = NULL;
     }
+
+    SepDereferenceAttributes(Token->pSecurityAttributes);
+    Token->pSecurityAttributes = NULL;
 
     if (Token->BnoIsolationPrefix.Buffer != NULL)
     {
@@ -1358,7 +1365,11 @@ SeFilterToken(
                               0,
                               (PTOKEN *)FilteredToken);
 
-    if (NT_SUCCESS(Status)) ((PTOKEN)*FilteredToken)->ProcUnique = Token->ProcUnique;
+    if (NT_SUCCESS(Status))
+    {
+        ((PTOKEN)*FilteredToken)->ProcUnique = Token->ProcUnique;
+        SepShareAttributes(Token, *FilteredToken);
+    }
 
     SepReleaseTokenLock(Token);
 
@@ -1576,7 +1587,8 @@ SepCopyPrimaryToken(
     /* Every process is told apart from the one whose token it was given */
     ExAllocateLocallyUniqueId(&New->ProcUnique);
 
-    Status = SepSecureTokenWithItself(New);
+    Status = SepDropUninheritedAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);
@@ -1633,7 +1645,8 @@ SeSubProcessToken(
     New->TokenInUse = InUse;
     ExAllocateLocallyUniqueId(&New->ProcUnique);
 
-    Status = SepSecureTokenWithItself(New);
+    Status = SepDropUninheritedAttributes(New);
+    if (NT_SUCCESS(Status)) Status = SepSecureTokenWithItself(New);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(New);

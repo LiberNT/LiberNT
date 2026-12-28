@@ -237,6 +237,7 @@ typedef struct _TOKEN
     LUID ProcUnique;
     PVOID LowBoxInfo;
     UNICODE_STRING BnoIsolationPrefix;
+    PVOID pSecurityAttributes;
 #if DBG
     UCHAR ImageFileName[16];                          /* 0xA4 */
     HANDLE ProcessCid;                                /* 0xB4 */

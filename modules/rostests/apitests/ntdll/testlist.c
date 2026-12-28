@@ -206,6 +206,7 @@ extern void func_NtQuerySystemMemoryInformation(void);
 extern void func_NtQueryValueKey(void);
 extern void func_NtQueryVolumeInformationFile(void);
 extern void func_FileFsFullSizeInformationEx(void);
+extern void func_TokenSecurityAttributes(void);
 extern void func_VolumeDeviceOpen(void);
 extern void func_QueryPadding(void);
 extern void func_NtRaiseException(void);
@@ -598,6 +599,7 @@ const struct test winetest_testlist[] =
     { "NtQueryValueKey",                func_NtQueryValueKey },
     { "NtQueryVolumeInformationFile",   func_NtQueryVolumeInformationFile },
     { "FileFsFullSizeInformationEx",    func_FileFsFullSizeInformationEx },
+    { "TokenSecurityAttributes",        func_TokenSecurityAttributes },
     { "VolumeDeviceOpen",               func_VolumeDeviceOpen },
     { "QueryPadding",                   func_QueryPadding },
     { "NtRaiseException",               func_NtRaiseException },

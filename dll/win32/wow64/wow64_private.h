@@ -113,6 +113,10 @@ static inline TEB32 *NtCurrentTeb32(void)
     return (TEB32 *)((char *)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset);
 }
 
+#ifdef __LIBERNT__
+extern NTSTATUS set_token_security_attributes( HANDLE handle, const void *ptr, ULONG len );
+#endif
+
 static inline ULONG get_ulong( UINT **args ) { return *(*args)++; }
 static inline HANDLE get_handle( UINT **args ) { return LongToHandle( *(*args)++ ); }
 static inline void *get_ptr( UINT **args ) { return ULongToPtr( *(*args)++ ); }

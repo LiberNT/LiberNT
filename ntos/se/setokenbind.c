@@ -621,7 +621,8 @@ NtCompareTokens(
                                          Second->RestrictedSids,
                                          First->RestrictedSidCount) &&
                          SepEnabledPrivilegesWithin(First, Second) &&
-                         SepEnabledPrivilegesWithin(Second, First));
+                         SepEnabledPrivilegesWithin(Second, First) &&
+                         SepAttributesMatch(First->pSecurityAttributes, Second->pSecurityAttributes));
 
         SepReleaseTokenLock(Second);
         SepReleaseTokenLock(First);

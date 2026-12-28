@@ -279,6 +279,54 @@ typedef struct _SEP_LOWBOX_INFO
     PVOID *Handles;
 } SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
 
+/* TOKEN_SECURITY_ATTRIBUTE_V1 and the types around it, from phnt ntseapi.h (System Informer) */
+typedef struct _SEP_TOKEN_ATTRIBUTE
+{
+    UNICODE_STRING Name;
+    USHORT ValueType;
+    USHORT Reserved;
+    ULONG Flags;
+    ULONG ValueCount;
+    union
+    {
+        PULONG64 Values;
+        PUNICODE_STRING Strings;
+    };
+} SEP_TOKEN_ATTRIBUTE, *PSEP_TOKEN_ATTRIBUTE;
+
+typedef struct _SEP_TOKEN_ATTRIBUTES
+{
+    USHORT Version;
+    USHORT Reserved;
+    ULONG AttributeCount;
+    PSEP_TOKEN_ATTRIBUTE Attributes;
+} SEP_TOKEN_ATTRIBUTES, *PSEP_TOKEN_ATTRIBUTES;
+
+#define SEP_TOKEN_ATTRIBUTES_VERSION 1
+#define SEP_ATTRIBUTE_COMPARE_IGNORE 0x0040
+
+typedef enum _SEP_ATTRIBUTE_OPERATION
+{
+    SepAttributeNone,
+    SepAttributeReplaceAll,
+    SepAttributeAdd,
+    SepAttributeDelete,
+    SepAttributeReplace
+} SEP_ATTRIBUTE_OPERATION;
+
+typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
+{
+    PSEP_TOKEN_ATTRIBUTES Attributes;
+    PULONG Operations;
+} SEP_TOKEN_ATTRIBUTES_CHANGE, *PSEP_TOKEN_ATTRIBUTES_CHANGE;
+
+typedef struct _SEP_SECURITY_ATTRIBUTES
+{
+    LONG References;
+    ULONG Count;
+    SEP_TOKEN_ATTRIBUTE Attributes[ANYSIZE_ARRAY];
+} SEP_SECURITY_ATTRIBUTES, *PSEP_SECURITY_ATTRIBUTES;
+
 extern ERESOURCE SepSubjectContextLock;
 
 NTSTATUS
@@ -729,6 +777,61 @@ NTAPI
 SepCopyPrimaryToken(
     _In_ PACCESS_TOKEN Token,
     _Out_ PACCESS_TOKEN* NewToken);
+
+BOOLEAN
+SepAttributesMatch(
+    _In_opt_ PSEP_SECURITY_ATTRIBUTES Block,
+    _In_opt_ PSEP_SECURITY_ATTRIBUTES Other);
+
+NTSTATUS
+SepCaptureAttributes(
+    _In_ const SEP_TOKEN_ATTRIBUTES_CHANGE *Change,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Outptr_result_maybenull_ PSEP_SECURITY_ATTRIBUTES *Captured,
+    _Outptr_result_maybenull_ PULONG *CapturedOperations);
+
+NTSTATUS
+SepChangeAttributes(
+    _Inout_ PTOKEN Token,
+    _In_opt_ PSEP_SECURITY_ATTRIBUTES Change,
+    _In_ const ULONG *Operations);
+
+VOID
+SepDereferenceAttributes(
+    _In_opt_ PSEP_SECURITY_ATTRIBUTES Block);
+
+NTSTATUS
+SepDropUninheritedAttributes(
+    _Inout_ PTOKEN Token);
+
+ULONG64
+SepRoomForAttributes(
+    _In_ ULONG Header,
+    _In_ ULONG Count,
+    _In_reads_(Count) const SEP_TOKEN_ATTRIBUTE *const *Attributes);
+
+VOID
+SepShareAttributes(
+    _In_ PTOKEN Source,
+    _Inout_ PTOKEN Copy);
+
+BOOLEAN
+SepIsLessPrivilegedAppContainer(
+    _In_ PTOKEN Token);
+
+BOOLEAN
+SepTokenHasAttribute(
+    _In_ PTOKEN Token,
+    _In_ PCUNICODE_STRING Name);
+
+VOID
+SepWriteAttributes(
+    _Out_writes_bytes_(Room) PUCHAR Buffer,
+    _In_ ULONG Room,
+    _In_ ULONG_PTR Placed,
+    _In_ ULONG Header,
+    _In_ ULONG Count,
+    _In_reads_(Count) const SEP_TOKEN_ATTRIBUTE *const *Attributes);
 
 CODE_SEG("INIT")
 PTOKEN

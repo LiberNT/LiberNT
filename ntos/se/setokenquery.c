@@ -26,27 +26,6 @@ typedef struct _SEP_TOKEN_QUESTION
 
 #define SEP_VARIES 0
 
-/* The attribute form TokenSecurityAttributes answers with, names as counted strings */
-typedef struct _SEP_TOKEN_ATTRIBUTE
-{
-    UNICODE_STRING Name;
-    USHORT ValueType;
-    USHORT Reserved;
-    ULONG Flags;
-    ULONG ValueCount;
-    PULONG64 Values;
-} SEP_TOKEN_ATTRIBUTE, *PSEP_TOKEN_ATTRIBUTE;
-
-typedef struct _SEP_TOKEN_ATTRIBUTES
-{
-    USHORT Version;
-    USHORT Reserved;
-    ULONG AttributeCount;
-    PSEP_TOKEN_ATTRIBUTE Attributes;
-} SEP_TOKEN_ATTRIBUTES, *PSEP_TOKEN_ATTRIBUTES;
-
-#define SEP_TOKEN_ATTRIBUTES_VERSION 1
-
 /* What TOKEN_ACCESS_INFORMATION.SecurityAttributes points at; the header keeps it opaque */
 typedef struct _SEP_ACCESS_ATTRIBUTES
 {
@@ -55,7 +34,6 @@ typedef struct _SEP_ACCESS_ATTRIBUTES
 } SEP_ACCESS_ATTRIBUTES, *PSEP_ACCESS_ATTRIBUTES;
 
 #define SEP_ACCESS_ATTRIBUTES_SIGNATURE 'tAeS'
-#define SEP_ATTRIBUTE_COMPARE_IGNORE 0x0040
 
 static const WCHAR SepProcUniqueAttribute[] = L"TSA://ProcUnique";
 
@@ -98,7 +76,7 @@ static const SEP_TOKEN_QUESTION SepTokenQuestions[] =
     {TokenAppContainerSid, SEP_VARIES, TOKEN_QUERY, 0},
     {TokenAppContainerNumber, sizeof(ULONG), TOKEN_QUERY, 0},
     {TokenIsRestricted, sizeof(ULONG), TOKEN_QUERY, 0},
-    {TokenSecurityAttributes, SEP_VARIES, TOKEN_QUERY, 0},
+    {TokenSecurityAttributes, SEP_VARIES, TOKEN_QUERY, TOKEN_ADJUST_DEFAULT},
     {TokenBnoIsolation, SEP_VARIES, TOKEN_QUERY, 0},
     {TokenIsSandboxed, sizeof(ULONG), TOKEN_QUERY, 0},
     {TokenUserClaimAttributes, sizeof(CLAIM_SECURITY_ATTRIBUTES_INFORMATION), TOKEN_QUERY, 0},
@@ -293,6 +271,7 @@ static
 NTSTATUS
 SepAnswerSecurityAttributes(
     _In_ PLUID ProcUnique,
+    _In_opt_ PSEP_SECURITY_ATTRIBUTES Carried,
     _In_reads_opt_(NameCount) PCUNICODE_STRING Names,
     _In_ ULONG NameCount,
     _Out_writes_bytes_opt_(Length) PVOID Buffer,
@@ -300,64 +279,82 @@ SepAnswerSecurityAttributes(
     _In_ ULONG_PTR Placed,
     _Out_ PULONG Needed)
 {
-    UNICODE_STRING ProcUniqueName;
+    ULONG CarriedCount = (Carried != NULL) ? Carried->Count : 0;
+    ULONG Header = ALIGN_UP_BY((ULONG)sizeof(SEP_TOKEN_ATTRIBUTES), sizeof(PVOID));
+    const SEP_TOKEN_ATTRIBUTE **Picked, *Found;
     PSEP_TOKEN_ATTRIBUTES Answer = Buffer;
-    PSEP_TOKEN_ATTRIBUTE Attribute;
-    PUCHAR Name;
-    PULONG64 Values;
-    BOOLEAN Present = (ProcUnique->LowPart != 0 || ProcUnique->HighPart != 0);
-    ULONG Room;
-    ULONG i;
+    SEP_TOKEN_ATTRIBUTE Unique;
+    ULONG64 UniqueValues[2];
+    ULONG Count = 0;
+    ULONG64 Room;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG i, j;
 
     PAGED_CODE();
     ASSERT(Names != NULL || NameCount == 0);
 
-    ProcUniqueName.Length = (USHORT)(sizeof(SepProcUniqueAttribute) - sizeof(WCHAR));
-    ProcUniqueName.MaximumLength = ProcUniqueName.Length;
-    ProcUniqueName.Buffer = (PWCH)SepProcUniqueAttribute;
-
     *Needed = 0;
-    for (i = 0; i < NameCount; i++)
+
+    UniqueValues[0] = (ULONG)ProcUnique->HighPart;
+    UniqueValues[1] = ProcUnique->LowPart;
+
+    RtlZeroMemory(&Unique, sizeof(Unique));
+    RtlInitUnicodeString(&Unique.Name, SepProcUniqueAttribute);
+    Unique.ValueType = CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64;
+    Unique.Flags = CLAIM_SECURITY_ATTRIBUTE_NON_INHERITABLE | SEP_ATTRIBUTE_COMPARE_IGNORE;
+    Unique.Values = UniqueValues;
+    if (ProcUnique->LowPart != 0 || ProcUnique->HighPart != 0) Unique.ValueCount = RTL_NUMBER_OF(UniqueValues);
+
+    if (NameCount >= MAXULONG / sizeof(*Picked)) return STATUS_INVALID_PARAMETER;
+    Picked = ExAllocatePoolWithTag(PagedPool, max(CarriedCount + 1, NameCount) * sizeof(*Picked), TAG_SE_ATTRIBUTES);
+    if (Picked == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    for (i = 0; i < NameCount && NT_SUCCESS(Status); i++)
     {
-        /* TODO: a token carries no attributes beyond its TSA://ProcUnique */
-        if (!Present || !RtlEqualUnicodeString(&Names[i], &ProcUniqueName, TRUE))
-            return STATUS_NOT_FOUND;
+        Found = NULL;
+        if (Unique.ValueCount != 0 && RtlEqualUnicodeString(&Names[i], &Unique.Name, TRUE)) Found = &Unique;
+        for (j = 0; j < CarriedCount && Found == NULL; j++)
+        {
+            if (RtlEqualUnicodeString(&Names[i], &Carried->Attributes[j].Name, TRUE)) Found = &Carried->Attributes[j];
+        }
+
+        if (Found != NULL)
+            Picked[Count++] = Found;
+        else
+            Status = STATUS_NOT_FOUND;
     }
 
-    Room = (ULONG)sizeof(*Answer);
-    if (Present)
+    if (NameCount == 0)
     {
-        Room = ALIGN_UP_BY(Room, sizeof(PVOID)) + (ULONG)sizeof(*Attribute) + ProcUniqueName.Length;
-        Room = ALIGN_UP_BY(Room, sizeof(ULONG64)) + 2 * (ULONG)sizeof(ULONG64);
+        for (j = 0; j < CarriedCount; j++) Picked[Count++] = &Carried->Attributes[j];
+        /* TODO: Windows 11 lists what was added to the token of a running process after this one */
+        if (Unique.ValueCount != 0) Picked[Count++] = &Unique;
     }
-    *Needed = Room;
 
-    if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
+    if (NT_SUCCESS(Status))
+    {
+        Room = (Count != 0) ? SepRoomForAttributes(Header, Count, Picked) : sizeof(*Answer);
+        *Needed = (ULONG)min(Room, MAXULONG);
 
-    RtlZeroMemory(Buffer, Room);
-    Answer->Version = SEP_TOKEN_ATTRIBUTES_VERSION;
-    if (!Present) return STATUS_SUCCESS;
+        if (Buffer == NULL || Length < Room)
+        {
+            Status = STATUS_BUFFER_TOO_SMALL;
+        }
+        else
+        {
+            RtlZeroMemory(Buffer, (ULONG)Room);
+            Answer->Version = SEP_TOKEN_ATTRIBUTES_VERSION;
+            if (Count != 0)
+            {
+                SepWriteAttributes(Buffer, (ULONG)Room, Placed, Header, Count, Picked);
+                Answer->AttributeCount = Count;
+                Answer->Attributes = (PSEP_TOKEN_ATTRIBUTE)(Placed + Header);
+            }
+        }
+    }
 
-    Attribute = (PSEP_TOKEN_ATTRIBUTE)ALIGN_UP_POINTER_BY((PUCHAR)Buffer + sizeof(*Answer), sizeof(PVOID));
-    Name = (PUCHAR)(Attribute + 1);
-    Values = (PULONG64)ALIGN_UP_POINTER_BY(Name + ProcUniqueName.Length, sizeof(ULONG64));
-    ASSERT((PUCHAR)(Values + 2) == (PUCHAR)Buffer + Room);
-
-    RtlCopyMemory(Name, ProcUniqueName.Buffer, ProcUniqueName.Length);
-    Values[0] = (ULONG)ProcUnique->HighPart;
-    Values[1] = ProcUnique->LowPart;
-
-    Attribute->Name.Length = ProcUniqueName.Length;
-    Attribute->Name.MaximumLength = ProcUniqueName.Length;
-    Attribute->Name.Buffer = SepPlaced(Buffer, Placed, Name);
-    Attribute->ValueType = CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64;
-    Attribute->Flags = CLAIM_SECURITY_ATTRIBUTE_NON_INHERITABLE | SEP_ATTRIBUTE_COMPARE_IGNORE;
-    Attribute->ValueCount = 2;
-    Attribute->Values = SepPlaced(Buffer, Placed, Values);
-
-    Answer->AttributeCount = 1;
-    Answer->Attributes = SepPlaced(Buffer, Placed, Attribute);
-    return STATUS_SUCCESS;
+    ExFreePoolWithTag((PVOID)Picked, TAG_SE_ATTRIBUTES);
+    return Status;
 }
 
 /*
@@ -865,7 +862,7 @@ SepAnswerAboutToken(
             break;
 
         case TokenSecurityAttributes:
-            return SepAnswerSecurityAttributes(&Token->ProcUnique, NULL, 0, Buffer, Length, Placed, Needed);
+            return SepAnswerSecurityAttributes(&Token->ProcUnique, Token->pSecurityAttributes, NULL, 0, Buffer, Length, Placed, Needed);
 
         case TokenMandatoryPolicy:
             ((PTOKEN_MANDATORY_POLICY)Buffer)->Policy = Token->MandatoryPolicy;
@@ -957,7 +954,14 @@ SeQuerySecurityAttributesToken(
 
     KeEnterCriticalRegion();
     SepAcquireTokenLockShared(Token);
-    Status = SepAnswerSecurityAttributes(&Token->ProcUnique, Attributes, NumberOfAttributes, Buffer, Length, (ULONG_PTR)Buffer, &Needed);
+    Status = SepAnswerSecurityAttributes(&Token->ProcUnique,
+                                         Token->pSecurityAttributes,
+                                         Attributes,
+                                         NumberOfAttributes,
+                                         Buffer,
+                                         Length,
+                                         (ULONG_PTR)Buffer,
+                                         &Needed);
     SepReleaseTokenLock(Token);
     KeLeaveCriticalRegion();
 
@@ -991,7 +995,8 @@ SeQuerySecurityAttributesTokenAccessInformation(
         ProcUnique = Held->ProcUnique;
     }
 
-    Status = SepAnswerSecurityAttributes(&ProcUnique, Attributes, NumberOfAttributes, Buffer, Length, (ULONG_PTR)Buffer, &Needed);
+    /* TODO: the access information of a token holds none of the attributes that were set on it */
+    Status = SepAnswerSecurityAttributes(&ProcUnique, NULL, Attributes, NumberOfAttributes, Buffer, Length, (ULONG_PTR)Buffer, &Needed);
 
     *ReturnLength = Needed;
     return Status;
@@ -1112,12 +1117,17 @@ SeSecurityAttributePresent(
     _In_ PUNICODE_STRING AttributeName,
     _In_ ULONG SidSet)
 {
-    UNREFERENCED_PARAMETER(Token);
-    UNREFERENCED_PARAMETER(AttributeName);
-    UNREFERENCED_PARAMETER(SidSet);
+    PTOKEN Real = Token;
+    BOOLEAN Present;
 
-    /* TODO: a token carries no attributes of its own to be asked about */
-    return FALSE;
+    UNREFERENCED_PARAMETER(SidSet);
+    PAGED_CODE();
+
+    SepAcquireTokenLockShared(Real);
+    Present = SepTokenHasAttribute(Real, AttributeName);
+    SepReleaseTokenLock(Real);
+
+    return Present;
 }
 
 /*
@@ -1384,6 +1394,7 @@ NtQuerySecurityAttributesToken(
         {
             SepAcquireTokenLockShared(Token);
             Status = SepAnswerSecurityAttributes(&Token->ProcUnique,
+                                                 Token->pSecurityAttributes,
                                                  Names,
                                                  NumberOfAttributes,
                                                  Room,
@@ -1509,6 +1520,8 @@ NtSetInformationToken(
     PACL Dacl = NULL;
     PSID CapturedSid = NULL;
     PACL CapturedAcl = NULL;
+    PSEP_SECURITY_ATTRIBUTES Attributes = NULL;
+    PULONG Operations = NULL;
     NTSTATUS Status;
     ULONG i;
 
@@ -1571,6 +1584,15 @@ NtSetInformationToken(
                                                 PreviousMode,
                                                 &CapturedSid,
                                                 &CapturedAcl);
+    if (NT_SUCCESS(Status) && TokenInformationClass == TokenSecurityAttributes)
+    {
+        if (TokenInformationLength < sizeof(SEP_TOKEN_ATTRIBUTES_CHANGE))
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        else if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            Status = STATUS_PRIVILEGE_NOT_HELD;
+        else
+            Status = SepCaptureAttributes(Given, PreviousMode, &Attributes, &Operations);
+    }
     if (!NT_SUCCESS(Status))
     {
         SepReleaseTokenInformationPointers(PreviousMode, CapturedSid, CapturedAcl);
@@ -1816,6 +1838,10 @@ NtSetInformationToken(
             break;
         }
 
+        case TokenSecurityAttributes:
+            Status = SepChangeAttributes(Token, Attributes, Operations);
+            break;
+
         case TokenLinkedToken:
             /* TODO: tokens are not made in pairs, so none can be linked */
             Status = STATUS_NOT_IMPLEMENTED;
@@ -1836,6 +1862,8 @@ NtSetInformationToken(
     SepReleaseTokenLock(Token);
     ObDereferenceObject(Token);
 
+    SepDereferenceAttributes(Attributes);
+    if (Operations != NULL) ExFreePoolWithTag(Operations, TAG_SE_ATTRIBUTES);
     SepReleaseTokenInformationPointers(PreviousMode, CapturedSid, CapturedAcl);
     if (Given != NULL) ExFreePoolWithTag(Given, TAG_SE);
 

@@ -203,7 +203,7 @@ RtlCheckTokenMembershipEx(
         Box = Token->LowBoxInfo;
         Asked = CTMF_VALID_FLAGS;
         if (Box != NULL)
-            Asked = Flags & ((Box->Flags & SEP_LOWBOX_LPAC) ? CTMF_INCLUDE_LPAC : CTMF_VALID_FLAGS);
+            Asked = Flags & (SepIsLessPrivilegedAppContainer(Token) ? CTMF_INCLUDE_LPAC : CTMF_VALID_FLAGS);
         Member = Asked != 0 &&
                  SepSidInToken(Token, SidToCheck) &&
                  (Token->RestrictedSidCount == 0 ||

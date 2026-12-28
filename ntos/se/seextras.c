@@ -56,7 +56,7 @@ SeAccessCheckFromStateEx(
     Subject.ClientToken = ClientToken;
     Subject.ImpersonationLevel = SecurityImpersonation;
 
-    return SeAccessCheck(SecurityDescriptor, &Subject, TRUE, DesiredAccess, PreviouslyGrantedAccess,
+    return SeAccessCheck(SecurityDescriptor, &Subject, FALSE, DesiredAccess, PreviouslyGrantedAccess,
                          Privileges, GenericMapping, AccessMode, GrantedAccess, AccessStatus);
 }
 

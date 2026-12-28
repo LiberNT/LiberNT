@@ -172,6 +172,8 @@
 
 #define TAG_SE_BNO                      'nBeS'
 
+#define TAG_SE_ATTRIBUTES       'tAeS'
+
 #define TAG_DACL                'lcaD'
 
 #if (NTDDI_VERSION >= NTDDI_WIN11_GE)

@@ -304,7 +304,7 @@ SepSidInTokenEx(
             /* A package also answers to its own name and to every package, or only every restricted one */
             if (RtlEqualSid(Wanted, LowBox->PackageSid) ||
                 RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid) ||
-                (!(LowBox->Flags & SEP_LOWBOX_LPAC) && RtlEqualSid(Wanted, SeAllAppPackagesSid)))
+                (RtlEqualSid(Wanted, SeAllAppPackagesSid) && !SepIsLessPrivilegedAppContainer(Token)))
             {
                 return TRUE;
             }
