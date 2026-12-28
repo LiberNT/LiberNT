@@ -23,6 +23,7 @@ list(APPEND SOURCE
     rpcserver.c
     security.c
     services.c
+    startrules.c
     trigger.c
     handles.h
     services.h
