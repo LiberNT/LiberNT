@@ -12998,6 +12998,70 @@ DxgkKmtReportStuckIoctls(
     }
 }
 
+/* Requests wait outside while an adapter saves its memory for a sleep and until it is back in D0 */
+static KSPIN_LOCK DxgkpKmtHoldLock;
+static KEVENT DxgkpKmtRequestsOpen;
+static volatile LONG DxgkpKmtHolders;
+
+VOID
+DxgkKmtInitializeHold(VOID)
+{
+    KeInitializeSpinLock(&DxgkpKmtHoldLock);
+    KeInitializeEvent(&DxgkpKmtRequestsOpen, NotificationEvent, TRUE);
+}
+
+VOID
+DxgkKmtHoldRequests(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Hold)
+{
+    KIRQL OldIrql;
+    LONG Holders;
+
+    KeAcquireSpinLock(&DxgkpKmtHoldLock, &OldIrql);
+    if (Adapter->KmtRequestsHeld != Hold)
+    {
+        Adapter->KmtRequestsHeld = Hold;
+        if (Hold)
+            KeClearEvent(&DxgkpKmtRequestsOpen);
+        Holders = InterlockedExchangeAdd(&DxgkpKmtHolders, Hold ? 1 : -1) + (Hold ? 1 : -1);
+        ASSERT(Holders >= 0);
+        if (Holders == 0)
+            KeSetEvent(&DxgkpKmtRequestsOpen, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseSpinLock(&DxgkpKmtHoldLock, OldIrql);
+}
+
+static VOID
+DxgkpKmtLeaveInFlight(
+    _In_opt_ DXGKP_KMT_INFLIGHT *Slot)
+{
+    if (Slot == NULL)
+        return;
+    ASSERT(Slot->Thread == PsGetCurrentThread());
+    Slot->Enter100ns = 0;
+    KeMemoryBarrier();
+    InterlockedExchangePointer(&Slot->Thread, NULL);
+}
+
+static DXGKP_KMT_INFLIGHT *
+DxgkpKmtAdmitRequest(
+    _In_ ULONG IoControlCode,
+    _In_ ULONG Operation)
+{
+    DXGKP_KMT_INFLIGHT *Slot;
+
+    for (;;)
+    {
+        Slot = DxgkpKmtEnterInFlight(IoControlCode, Operation);
+        KeMemoryBarrier();
+        if (InterlockedCompareExchange(&DxgkpKmtHolders, 0, 0) == 0)
+            return Slot;
+        DxgkpKmtLeaveInFlight(Slot);
+        (VOID)KeWaitForSingleObject(&DxgkpKmtRequestsOpen, Executive, KernelMode, FALSE, NULL);
+    }
+}
+
 static NTSTATUS
 DxgkpDispatchKmtRequest(
     _Inout_ PDXGKP_KMT_REQUEST Request)
@@ -13016,14 +13080,9 @@ DxgkpDispatchKmtRequest(
     {
         Operation = ((PRXGK_PUBLIC_OPERATION_PACKET)Request->SystemBuffer)->Operation;
     }
-    InFlight = DxgkpKmtEnterInFlight(IoControlCode, Operation);
+    InFlight = DxgkpKmtAdmitRequest(IoControlCode, Operation);
     Status = DxgkpDispatchBufferedIoctlWorker(Request);
-    if (InFlight != NULL)
-    {
-        InFlight->Enter100ns = 0;
-        KeMemoryBarrier();
-        InterlockedExchangePointer(&InFlight->Thread, NULL);
-    }
+    DxgkpKmtLeaveInFlight(InFlight);
 #if DXGKRNL_ENABLE_KMT_IOCTL_DIAGNOSTICS
     DxgkAccountKmtIoctl(IoControlCode, DxgkDiagNow100ns() - Start100ns);
     DxgkRecordKmtIoctl(IoControlCode, Operation, Status);

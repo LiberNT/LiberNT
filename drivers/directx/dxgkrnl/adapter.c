@@ -5723,6 +5723,7 @@ DxgkpEnsureGlobalInitialization(VOID)
     ExInitializeFastMutex(&DxgkpMapMemoryMutex);
     InitializeListHead(&DxgkpMapMemoryList);
     ExInitializeFastMutex(&DxgkpSleepDisableMutex);
+    DxgkKmtInitializeHold();
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_4)
     ExInitializeFastMutex(&DxgkpCallbackMemoryMutex);
     InitializeListHead(&DxgkpCallbackMemoryList);
@@ -17684,6 +17685,7 @@ CompleteStop:
     ASSERT(Adapter->AdapterStopIntentCount > 0);
     if (NT_SUCCESS(Status) && Adapter->State == DxgkAdapterStateStopping)
         Adapter->State = DxgkAdapterStateStopped;
+    DxgkKmtHoldRequests(Adapter, FALSE);
     Adapter->AdapterStopStatus = Status;
     Adapter->AdapterStopCompletedGeneration = StopGeneration;
     InterlockedExchange(&Adapter->AdapterStopInProgress, 0);
@@ -18423,6 +18425,7 @@ DxgkpMiniportPnpDispatch(
             WaitForStop = (InterlockedCompareExchange(&Adapter->AdapterStopInProgress, 0, 0) != 0);
             NotifyRunningRemoval = PreviousState == DxgkAdapterStateStarted || PreviousState == DxgkAdapterStateStopping || WaitForStop;
             Adapter->State = DxgkAdapterStateSurpriseRemoved;
+            DxgkKmtHoldRequests(Adapter, FALSE);
             DxgkMarkAdapterDevicesStoppedLocked(Adapter);
             KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 
@@ -18817,6 +18820,69 @@ Done:
     return Status;
 }
 
+#define DXGKP_SLEEP_REQUESTS_MS 1000
+#define DXGKP_SLEEP_COPY_MS     5000
+
+/* Keeps new requests of programs waiting, lets the running ones finish and copies the memory that only the hardware reads */
+static VOID
+DxgkpPrepareAdapterSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONGLONG Start100ns = KeQueryInterruptTime();
+    LARGE_INTEGER Delay;
+    LONG WasBlocked;
+
+    PAGED_CODE();
+    ASSERT(Adapter->Level3TransitionOwnerThread != PsGetCurrentThread());
+
+    DxgkKmtHoldRequests(Adapter, TRUE);
+    Delay.QuadPart = -(LONGLONG)(10 * 1000 * 10);
+    while (DxgkKmtIoctlsInFlight())
+    {
+        if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)DXGKP_SLEEP_REQUESTS_MS * 10000)
+        {
+            DXGKRNL_WARN("DxgkpPrepareAdapterSleep: a request is still running\n");
+            break;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    DxgkPresentBeginStop(Adapter);
+    if (InterlockedCompareExchange(&Adapter->PresentQueueActiveCalls, 0, 0) != 0)
+        KeWaitForSingleObject(&Adapter->PresentQueueCallsDrainedEvent, Executive, KernelMode, FALSE, NULL);
+
+    (VOID)KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
+    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+        InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 1);
+    DxgkpBeginKmdExclusiveCapture(Adapter, &WasBlocked);
+    if (WasBlocked)
+        InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+    else
+        DxgkPresentStopScanout(Adapter);
+    DxgkEndKmdExclusive(Adapter, WasBlocked == 0);
+    InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+    KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+    if (!WasBlocked)
+        DxgkVidMmSaveBeforeSleep(Adapter, DXGKP_SLEEP_COPY_MS);
+}
+
+/* The adapter takes work again: what only the hardware writes returns first, then programs go on */
+static VOID
+DxgkpFinishPowerUp(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+
+    Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpFinishPowerUp: lost video memory 0x%08lX\n", Status);
+    DxgkKmtHoldRequests(Adapter, FALSE);
+    if (Adapter->NumberOfVideoPresentSources != 0)
+        DxgkpRestoreLostDisplay(Adapter);
+}
+
 static VOID
 NTAPI
 DxgkpSystemPowerDeviceComplete(
@@ -18836,6 +18902,8 @@ DxgkpSystemPowerDeviceComplete(
     if (!NT_SUCCESS(IoStatus->Status))
         DXGKRNL_WARN("DxgkpSystemPowerDeviceComplete: D%d failed 0x%08lX\n", PowerState.DeviceState - PowerDeviceD0, IoStatus->Status);
 
+    if (Adapter->SystemPowerState == PowerSystemWorking)
+        DxgkKmtHoldRequests(Adapter, FALSE);
     PoStartNextPowerIrp(SystemIrp);
     ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
     IoCompleteRequest(SystemIrp, IO_NO_INCREMENT);
@@ -18867,6 +18935,8 @@ DxgkpSystemPowerCompletion(
         Irp->IoStatus.Status = Status;
     }
 
+    if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
+        DxgkKmtHoldRequests(Adapter, FALSE);
     PoStartNextPowerIrp(Irp);
     ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
     return STATUS_CONTINUE_COMPLETION;
@@ -18970,6 +19040,11 @@ DxgkpMiniportPowerDispatch(
         BOOLEAN PoweringDown;
         BOOLEAN PoweringUp;
 
+        if (Adapter->SystemPowerState != PowerSystemWorking && Adapter->DevicePowerState == PowerDeviceD0 &&
+            Stack->Parameters.Power.State.DeviceState > PowerDeviceD0)
+        {
+            DxgkpPrepareAdapterSleep(Adapter);
+        }
         DxgkAcquireLevel3Transition(Adapter);
         Level3TransitionHeld = TRUE;
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
@@ -19104,8 +19179,7 @@ RollbackPowerDown:
             DxgkpStartTdrWatchdog(Adapter);
             DxgkDisplayMarkLinksLost(Adapter);
             DxgkEndKmdExclusive(Adapter, TRUE);
-            if (Adapter->NumberOfVideoPresentSources != 0)
-                DxgkpRestoreLostDisplay(Adapter);
+            DxgkpFinishPowerUp(Adapter);
             if (!LowerPowerIrpStarted)
                 PoStartNextPowerIrp(Irp);
             goto CompletePowerIrp;
@@ -19203,8 +19277,7 @@ FailPowerDown:
                 DxgkpStartTdrWatchdog(Adapter);
                 DxgkDisplayMarkLinksLost(Adapter);
                 DxgkEndKmdExclusive(Adapter, TRUE);
-                if (Adapter->NumberOfVideoPresentSources != 0)
-                    DxgkpRestoreLostDisplay(Adapter);
+                DxgkpFinishPowerUp(Adapter);
             }
             else
             {

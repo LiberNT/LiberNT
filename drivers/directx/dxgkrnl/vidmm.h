@@ -679,6 +679,11 @@ NTSTATUS
 DxgkVidMmPrepareForPowerDown(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkVidMmSaveBeforeSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
 NTSTATUS
 DxgkVidMmRestoreAfterPowerUp(
     _In_ PDXGKRNL_ADAPTER Adapter);

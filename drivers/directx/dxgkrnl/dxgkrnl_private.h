@@ -1238,6 +1238,7 @@ struct _DXGKRNL_ADAPTER
      */
     DEVICE_POWER_STATE          DevicePowerState;
     SYSTEM_POWER_STATE          SystemPowerState;
+    BOOLEAN                     KmtRequestsHeld;
 
     /*
      * Child PDO linked list.  One entry per child device returned by
@@ -5764,6 +5765,8 @@ DxgkDebugInit(VOID);
 VOID DxgkDumpRecentKmtIoctls(VOID);
 VOID DxgkKmtReportStuckIoctls(_In_ ULONGLONG Now100ns);
 BOOLEAN DxgkKmtIoctlsInFlight(VOID);
+VOID DxgkKmtInitializeHold(VOID);
+VOID DxgkKmtHoldRequests(_In_ PDXGKRNL_ADAPTER Adapter, _In_ BOOLEAN Hold);
 VOID DxgkVidMmNoteApertureOp(_In_ PDXGKRNL_ADAPTER Adapter, _In_ BOOLEAN Map, _In_ ULONG SegmentId, _In_ ULONGLONG OffsetInPages, _In_ ULONGLONG Pages, _In_opt_ HANDLE hAllocation, _In_opt_ PVOID Allocation);
 VOID DxgkVidMmDumpApertureOps(VOID);
 VOID DxgkPagingDumpRecentOps(VOID);

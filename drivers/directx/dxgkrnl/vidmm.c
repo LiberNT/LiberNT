@@ -11737,6 +11737,7 @@ DxgkpVidMmEndSegmentPlacement(
         Allocation->SegmentId > Adapter->SegmentCount)
     {
         Allocation->Resident = FALSE;
+        Allocation->SavedInPlace = FALSE;
         Allocation->SegmentId = 0;
         Allocation->SegmentOffset = 0;
         Allocation->PhysicalAddress.QuadPart = 0;
@@ -11759,6 +11760,7 @@ DxgkpVidMmEndSegmentPlacement(
     ExReleaseFastMutex(&Segment->Lock);
 
     Allocation->Resident = FALSE;
+    Allocation->SavedInPlace = FALSE;
     Allocation->SegmentId = 0;
     Allocation->SegmentOffset = 0;
     Allocation->PhysicalAddress.QuadPart = 0;
@@ -17061,6 +17063,20 @@ DxgkpVidMmPlacementMustStay(
             Allocation->CpuAddress != NULL && Allocation->CpuAddress != Allocation->SystemMemory);
 }
 
+static BOOLEAN
+DxgkpVidMmOnlyHardwareReads(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    PDXGKRNL_SEGMENT Segment;
+
+    if (Adapter->Segments == NULL || Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
+        return FALSE;
+    Segment = &ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1];
+    return !VidMmSegmentIsAperture(Segment) &&
+           (!VidMmSegmentIsCpuVisible(Segment) || (Allocation->Swizzled && Allocation->UnswizzleOnEvict));
+}
+
 static NTSTATUS
 DxgkpVidMmSaveOwned(
     _In_ PDXGKVMM_ALLOCATION Allocation)
@@ -17069,9 +17085,10 @@ DxgkpVidMmSaveOwned(
     SIZE_T BackingSize;
     NTSTATUS Status;
 
-    ASSERT(!Allocation->SavedInPlace);
     if (DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount))
         return STATUS_DEVICE_BUSY;
+    if (Allocation->SavedInPlace)
+        return STATUS_SUCCESS;
     if (!Allocation->Resident)
         return DxgkpVidMmReleaseApertureMapping(Allocation, FALSE);
     if (Adapter->Segments == NULL || Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
@@ -17106,13 +17123,15 @@ DxgkpVidMmChangePower(
     DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
     NTSTATUS FirstFailure = STATUS_SUCCESS;
     NTSTATUS Status;
+    BOOLEAN Exclusive;
     SIZE_T Index;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
-    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    Exclusive = Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread();
+    ASSERT(!Save || Exclusive);
 
-    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, TRUE, &Snapshot);
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, Exclusive, &Snapshot);
     if (!NT_SUCCESS(Status))
         return Status;
     for (Index = 0; Index < Snapshot.EntryCount; ++Index)
@@ -17120,7 +17139,7 @@ DxgkpVidMmChangePower(
         PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
         ULONG OwnerToken;
 
-        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Save, FALSE);
+        Status = DxgkpVidMmBeginResidencyTransactionInternal(Allocation, &OwnerToken, Exclusive, FALSE);
         if (!NT_SUCCESS(Status))
         {
             if (Save && NT_SUCCESS(FirstFailure))
@@ -17141,9 +17160,17 @@ DxgkpVidMmChangePower(
             ASSERT(Allocation->Resident);
             ASSERT(Allocation->SystemMemory != NULL);
             Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, TRUE);
-            if (!NT_SUCCESS(Status))
-                Allocation->ContentLost = TRUE;
-            Allocation->SavedInPlace = FALSE;
+            /* Only the hardware reaches this memory, and it takes no work from the exclusive owner */
+            if (Status == STATUS_NOT_SUPPORTED && Exclusive)
+            {
+                Status = STATUS_SUCCESS;
+            }
+            else
+            {
+                if (!NT_SUCCESS(Status))
+                    Allocation->ContentLost = TRUE;
+                Allocation->SavedInPlace = FALSE;
+            }
         }
         DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
         if (NT_SUCCESS(FirstFailure) && !NT_SUCCESS(Status))
@@ -17155,6 +17182,53 @@ DxgkpVidMmChangePower(
     }
     DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
     return FirstFailure;
+}
+
+/* Copies what only the hardware can read, while it still takes work. What is not copied in time is lost, as after a reset. */
+VOID
+DxgkVidMmSaveBeforeSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs)
+{
+    DXGKVMM_ALLOCATION_SNAPSHOT Snapshot;
+    ULONGLONG Start100ns = KeQueryInterruptTime();
+    NTSTATUS Status;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+
+    Status = DxgkpVidMmCaptureAdapterAllocations(Adapter, FALSE, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (Index = 0; Index < Snapshot.EntryCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Snapshot.Entries[Index].Allocation;
+        ULONG OwnerToken;
+
+        if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)TimeoutMs * 10000)
+        {
+            DPRINT1("DxgkVidMmSaveBeforeSleep: time is up, %Iu of %Iu allocations visited\n", Index, Snapshot.EntryCount);
+            break;
+        }
+        if (!NT_SUCCESS(DxgkpVidMmTryBeginResidencyTransaction(Allocation, &OwnerToken)))
+            continue;
+        if (Allocation->Resident && DxgkpVidMmOnlyHardwareReads(Allocation))
+        {
+            Status = STATUS_SUCCESS;
+            if (Allocation->Device != NULL)
+                Status = DxgkpVidMmWaitForQueuedWorkBeforeDestroy(Allocation->Device, "DxgkVidMmSaveBeforeSleep");
+            if (NT_SUCCESS(Status))
+                Status = DxgkpVidMmSaveOwned(Allocation);
+            if (!NT_SUCCESS(Status))
+                DPRINT1("DxgkVidMmSaveBeforeSleep: allocation %p not copied 0x%08lX\n", Allocation, Status);
+        }
+        DxgkpVidMmEndResidencyTransaction(Allocation, &OwnerToken);
+        if (Status == STATUS_IO_TIMEOUT)
+            break;
+    }
+    DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
 }
 
 /* Memory loses its content with the power, so everything leaves it; what the CPU still points to keeps its place and is copied. */

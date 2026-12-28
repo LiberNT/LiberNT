@@ -27,6 +27,17 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
     return RequestStatus;
 }
 
+/* One thread runs the test, so it may take a mutex again that it already owns */
+NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    HOST_CHECK_MSG(Header->Type == MutantObject || Header->SignalState > 0, "a wait that nothing ends");
+    if (Header->Type == MutantObject || Header->Type == EventSynchronizationObject)
+        Header->SignalState--;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI HoldingBusDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     if (!BusHolds || IoGetCurrentIrpStackLocation(Irp)->MajorFunction != IRP_MJ_POWER)
@@ -108,7 +119,7 @@ static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
     HOST_CHECK_MSG(Closed() && Adapter->DevicePowerState == PowerDeviceD3 && KmdCalls == 1, "%s: the adapter sleeps in D%d after %u miniport calls",
                    Name, Adapter->DevicePowerState - PowerDeviceD0, (unsigned)KmdCalls);
     HOST_CHECK(Adapter->SystemPowerState == State);
-    HOST_CHECK_MSG(!strcmp(Steps, "he3"), "%s: powered down as %s", Name, Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "qhbhe3"), "%s: powered down as %s", Name, Steps);
 
     Irp = SendSystemPower(PowerSystemWorking);
     HOST_CHECK_MSG(Requests == 1 && RequestedState == PowerDeviceD0, "%s, wake: asked %u times, for D%d", Name, (unsigned)Requests,
@@ -118,7 +129,8 @@ static VOID TestSleep(const char *Name, SYSTEM_POWER_STATE State, BOOLEAN Late)
     HOST_CHECK_MSG(Open() && Adapter->DevicePowerState == PowerDeviceD0 && KmdCalls == 1, "%s, wake: D%d after %u miniport calls", Name,
                    Adapter->DevicePowerState - PowerDeviceD0, (unsigned)KmdCalls);
     HOST_CHECK(Adapter->SystemPowerState == PowerSystemWorking && !PnpFailed());
-    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslcr"), "%s, wake: powered up as %s", Name, Steps);
+    HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "%s, wake: programs still wait", Name);
+    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslmgcr"), "%s, wake: powered up as %s", Name, Steps);
 }
 
 int main(void)
@@ -141,12 +153,12 @@ int main(void)
     Restart();
     Adapter->NumberOfVideoPresentSources = 0;
     HOST_CHECK(NT_SUCCESS(SetPower(PowerDeviceD3)) && NT_SUCCESS(SetPower(PowerDeviceD0)) && Open());
-    HOST_CHECK_MSG(!strcmp(Steps, "0aptimsl"), "a render-only adapter has no mode to set: %s", Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "0aptimslm"), "a render-only adapter has no mode to set: %s", Steps);
 
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_UNSUCCESSFUL && Open());
-    HOST_CHECK_MSG(!strcmp(Steps, "he30aptimlcr"), "the bus driver keeps D0: %s", Steps);
+    HOST_CHECK_MSG(!strcmp(Steps, "he30aptimlmcr"), "the bus driver keeps D0: %s", Steps);
 
     Restart();
     LowerStatus = STATUS_UNSUCCESSFUL;
@@ -167,5 +179,38 @@ int main(void)
     Irp = SendSystemPower(PowerSystemSleeping3);
     HOST_CHECK(Requests == 0);
     CheckFinished("a stopped adapter", Irp, STATUS_SUCCESS);
+
+    Restart();
+    RunningRequests = 5;
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    AnswerRequest("requests still running", STATUS_SUCCESS);
+    CheckFinished("requests still running", Irp, STATUS_SUCCESS);
+    HOST_CHECK_MSG(RunningRequests == 0, "went on with %u running requests", (unsigned)RunningRequests);
+
+    Restart();
+    RunningRequests = ~0u;
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    AnswerRequest("a request that never ends", STATUS_SUCCESS);
+    CheckFinished("a request that never ends", Irp, STATUS_SUCCESS);
+    HOST_CHECK(Closed() && !strcmp(Steps, "qhbhe3"));
+    RunningRequests = 0;
+
+    Restart();
+    BusHolds = FALSE;
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    LowerStatus = STATUS_UNSUCCESSFUL;
+    AnswerRequest("the bus driver keeps D0", STATUS_UNSUCCESSFUL);
+    CheckFinished("the bus driver keeps D0", Irp, Irp->IoStatus.Status);
+    HOST_CHECK_MSG(Open() && !Adapter->KmtRequestsHeld && !strcmp(Steps, "qhbhe30aptimlmgcr"), "a refused sleep: %s", Steps);
+
+    Restart();
+    Irp = SendSystemPower(PowerSystemSleeping3);
+    AnswerRequest("a failed wake", STATUS_SUCCESS);
+    CheckFinished("a failed wake", Irp, STATUS_SUCCESS);
+    HOST_CHECK(Adapter->KmtRequestsHeld);
+    RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
+    Irp = SendSystemPower(PowerSystemWorking);
+    HOST_CHECK_MSG(!Adapter->KmtRequestsHeld, "the adapter did not return and programs wait for ever");
+    free(Irp);
     return HOST_CHECK_DONE();
 }

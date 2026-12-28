@@ -117,6 +117,7 @@ host_c_test(NAME dxgkrnl.stop_screen_targets SOURCE t_stop_screen_targets.c COMP
 host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_up_failure SOURCE t_power_up_failure.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.system_sleep SOURCE t_system_sleep.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.sleep_request_gate SOURCE t_sleep_request_gate.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_memory SOURCE t_power_memory.c COMPONENT dxgkrnl
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c

@@ -18,15 +18,38 @@ static DECLSPEC_ALIGN(4096) UCHAR Video[Count * SIZE], System[Count][SIZE];
 static DXGKVMM_ALLOCATION Allocations[Count];
 static DXGKRNL_SEGMENT Segment;
 static DXGKRNL_ADAPTER Adapter;
-static ULONG Releases;
+static ULONG Releases, Copies;
+static BOOLEAN HardwareCopies;
+static NTSTATUS CopyStatus;
 
 /* Nothing reaches the hardware while the adapter is exclusively owned */
-BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Owner, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { return !Flush; }
-BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER Owner, DXGKRNL_PAGING_OP_TYPE Type) { return FALSE; }
+BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Owner, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { return !Flush || Owner->KmdExclusiveOwnerThread == NULL; }
+BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER Owner, DXGKRNL_PAGING_OP_TYPE Type) { return HardwareCopies && Type == DxgkPagingOpTransfer; }
 VOID DxgkGpuVaRecordEvent(CHAR Kind, ULONGLONG A, ULONGLONG B, ULONG C) { }
 VOID DxgkpRequestAdapterTimeoutRecovery(PDXGKRNL_ADAPTER Owner) { HOST_CHECK(FALSE); }
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { }
 BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
+
+/* The hardware's own copy, which each call of the test ends at once */
+NTSTATUS
+DxgkPagingExecuteSynchronous(PDXGKRNL_ADAPTER Owner, PDXGKRNL_DEVICE Device, const DXGKRNL_PAGING_OP *Op)
+{
+    ULONG Index = (ULONG)((PDXGKVMM_ALLOCATION)Op->Allocation - Allocations);
+
+    HOST_CHECK_MSG(Owner->KmdExclusiveOwnerThread == NULL, "the hardware takes no work from the exclusive owner");
+    Copies++;
+    if (!NT_SUCCESS(CopyStatus))
+    {
+        if (CopyStatus == STATUS_IO_TIMEOUT)
+            HostSetInterruptTime(KeQueryInterruptTime() + 2000 * 10000ULL);
+        return CopyStatus;
+    }
+    if (Op->DestinationSegmentId == 0)
+        memcpy(System[Index], Video + Index * SIZE, SIZE);
+    else
+        memcpy(Video + Index * SIZE, System[Index], SIZE);
+    return STATUS_SUCCESS;
+}
 
 PHYSICAL_ADDRESS NTAPI
 MmGetPhysicalAddress(PVOID BaseAddress)
@@ -112,7 +135,30 @@ Setup(VOID)
     Allocations[Persistent].PersistentCpuMapping = TRUE;
     for (Index = 0; Index < Reserved; ++Index)
         Allocations[Index].ResidencyReferenceCount = 0;
-    Releases = 0;
+    Releases = Copies = 0;
+    HardwareCopies = FALSE;
+    CopyStatus = STATUS_SUCCESS;
+}
+
+/* Memory that only the hardware reads */
+static VOID
+SetupHidden(VOID)
+{
+    Setup();
+    Segment.Flags.CpuVisible = 0;
+    HardwareCopies = TRUE;
+    Adapter.KmdExclusiveOwnerThread = NULL;
+}
+
+static VOID
+PowerCycle(VOID)
+{
+    Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+    HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+    memset(Video, 0x5A, sizeof(Video));
+    HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS);
+    Adapter.KmdExclusiveOwnerThread = NULL;
+    HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS);
 }
 
 int main(void)
@@ -156,5 +202,41 @@ int main(void)
     HOST_CHECK(!Allocations[Unused].Resident && Allocations[Unused].ContentLost);
     HOST_CHECK(!Allocations[Reserved].Resident && Allocations[Reserved].ContentLost);
     HOST_CHECK(Allocations[Locked].Resident && !Allocations[Locked].SavedInPlace);
+
+    SetupHidden();
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    HOST_CHECK_MSG(Copies == Count, "%u allocations copied by the hardware", (unsigned)Copies);
+    PowerCycle();
+    HOST_CHECK(!Allocations[Unused].Resident && !Allocations[Unused].ContentLost && Differences(System[Unused], Unused) == 0);
+    for (Index = Locked; Index < Count; ++Index)
+    {
+        HOST_CHECK_MSG(Allocations[Index].Resident && !Allocations[Index].SavedInPlace && !Allocations[Index].ContentLost &&
+                       Differences(Video + Index * SIZE, Index) == 0, "%s, only the hardware reads it: %u bytes lost", Names[Index],
+                       (unsigned)Differences(Video + Index * SIZE, Index));
+    }
+
+    /* The adapter stays on after all, and programs change the memory again */
+    SetupHidden();
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS && !Allocations[Locked].SavedInPlace);
+
+    /* A place that was given up between the copy and the power down is not written again */
+    SetupHidden();
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    DxgkpVidMmReleaseSegmentPlacement(&Allocations[Reserved]);
+    PowerCycle();
+    HOST_CHECK(!Allocations[Reserved].Resident && Video[Reserved * SIZE] == 0x5A);
+
+    /* A hung copy ends the saving, and what is left is lost instead of the sleep */
+    SetupHidden();
+    CopyStatus = STATUS_IO_TIMEOUT;
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    HOST_CHECK_MSG(Copies == 1, "%u copies tried on hung hardware", (unsigned)Copies);
+    PowerCycle();
+    HOST_CHECK(!Allocations[Reserved].Resident && Allocations[Reserved].ContentLost);
+
+    SetupHidden();
+    DxgkVidMmSaveBeforeSleep(&Adapter, 0);
+    HOST_CHECK_MSG(Copies == 0, "%u copies after the time was up", (unsigned)Copies);
     return HOST_CHECK_DONE();
 }
