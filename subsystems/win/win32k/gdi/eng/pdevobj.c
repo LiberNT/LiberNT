@@ -775,6 +775,7 @@ PDEVOBJ_CreateOrReuse(
     if (!ppdev)
     {
         ERR("failed to allocate a PDEV\n");
+        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -838,7 +839,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable PDEV!\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -851,7 +851,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to create surface\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
     SURFACE_ShareUnlockSurface(pSurface);
@@ -861,7 +860,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable DirectDraw\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -1083,6 +1081,7 @@ PDEVOBJ_bAttachDisplay(
     PPDEVOBJ ppdevDisplay, ppdevMeta;
     BOOL bSingle = pmdevOld->cDev == 1;
     BOOL bSuccess = FALSE;
+    DWORD StateFlags;
     ULONG i;
 
     ASSERT(pmdevOld->cDev != 0);
@@ -1096,6 +1095,7 @@ PDEVOBJ_bAttachDisplay(
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
+    StateFlags = pGraphicsDevice->StateFlags;
     /* A PDEV still open from before the display left was not disabled, and its mode is no longer set on the device */
     ppdevDisplay = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
                                          LDEV_DEVICE_DISPLAY, FALSE);
@@ -1153,6 +1153,8 @@ PDEVOBJ_bAttachDisplay(
     {
         PDEVOBJ_vRelease(ppdevDisplay);
     }
+    if (!bSuccess)
+        pGraphicsDevice->StateFlags = StateFlags;
     EngReleaseSemaphore(ghsemPDEV);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
 

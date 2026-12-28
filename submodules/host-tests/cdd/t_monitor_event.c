@@ -9,9 +9,10 @@
 #include "subsystems/win/win32k/user/ntuser/display.c"
 #include <hostrt.h>
 
+BOOLEAN gbConsoleSession = TRUE;
 static GRAPHICS_DEVICE Device;
 static PDEVOBJ Pdev;
-static MDEVOBJ Mdev;
+static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + sizeof(MDEVDISPLAY)]; } Desktop;
 static SERVERINFO ServerInfo;
 static USER_SESSION Session;
 static VIDEO_MODE_INFORMATION DriverMode;
@@ -19,7 +20,7 @@ static ULONG FailedQueries, ShortAnswers, FailedChanges, FailedLists, Queries, C
 static BOOL NewEvent, Detached;
 static PVOID Cursor = &Cursor;
 
-PMDEVOBJ gpmdev = &Mdev;
+PMDEVOBJ gpmdev = &Desktop.Mdev;
 PSERVERINFO gpsi = &ServerInfo;
 PUSER_SESSION gpDisplaySession = &Session;
 HDC hSystemBM;
@@ -189,9 +190,9 @@ Run(const char *Case, ULONG Failed, ULONG Short, ULONG Refused, BOOL Event, ULON
     Pdev.pdmwDev = Mode;
     Pdev.cPdevRefs = 1;
     Pdev.pGraphicsDevice = &Device;
-    Mdev.cDev = 1;
-    Mdev.ppdevGlobal = &Pdev;
-    Mdev.dev[0].ppdev = &Pdev;
+    Desktop.Mdev.cDev = 1;
+    Desktop.Mdev.ppdevGlobal = &Pdev;
+    Desktop.Mdev.dev[0].ppdev = &Pdev;
     ServerInfo.BitCount = 32;
     wcscpy(Device.szWinDeviceName, L"\\\\.\\DISPLAY1");
     DriverMode.VisScreenWidth = Width;

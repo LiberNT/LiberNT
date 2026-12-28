@@ -1,0 +1,883 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A display without saved settings joins the desktop again when its monitor comes back
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include <ntifs.h>
+#include "subsystems/win/win32k/user/ntuser/display.c"
+#include <hostrt.h>
+#include "win32k_displays.h"
+#include <pthread.h>
+
+static ULONG ScaledModes;
+
+BOOL NTAPI LDEVOBJ_bCaptureScaledMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *Requested, PDEVMODEW *Selected)
+{
+    ScaledModes++;
+    *Selected = CopyMode(Requested);
+    return TRUE;
+}
+
+PPDEVOBJ gppdevDetached;
+BOOLEAN gbConsoleSession = TRUE;
+ULONG gulRemoteSessionId = MAXULONG;
+ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 1; }
+
+static BOOL MainSaved;
+/* The size, the place and the depth saved for the second display */
+static ULONG SecondSaved, SecondHeight, SecondDepth = 32;
+static LONG SecondLeft;
+
+/* Only the main display can have settings in the registry */
+/* With a writable registry every display has a key; only the main display has settings in it */
+static BOOL Writable;
+static ULONG KeyDevice, StoredAttach[DISPLAY_COUNT];
+
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key)
+{
+    if (!MainSaved && !Writable && SecondSaved == 0)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    *Key = (HKEY)&MainSaved;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RegQueryValue(HKEY Key, PCWSTR Name, ULONG Type, PVOID Data, PULONG Size)
+{
+    WCHAR DeviceKey[2] = L"0";
+    ULONG i;
+
+    HOST_CHECK(Key == (HKEY)&MainSaved && Type == REG_SZ);
+    for (i = 0; i < DISPLAY_COUNT && wcscmp(Name, Devices[i].szNtDeviceName) != 0; i++);
+    if (i == DISPLAY_COUNT || (!Writable && !(i == 0 && MainSaved) && !(i == 1 && SecondSaved != 0)))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    DeviceKey[0] = (WCHAR)(L'0' + i);
+    RtlCopyMemory(Data, DeviceKey, sizeof(DeviceKey));
+    return STATUS_SUCCESS;
+}
+
+BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
+{
+    BOOL Width = wcscmp(Name, L"DefaultSettings.XResolution") == 0;
+
+    HOST_CHECK(Key == (HKEY)&MainSaved);
+    if (KeyDevice == 1 && SecondSaved != 0)
+    {
+        if (Width)
+            *Value = SecondSaved;
+        else if (wcscmp(Name, L"DefaultSettings.YResolution") == 0)
+            *Value = SecondHeight;
+        else if (wcscmp(Name, L"DefaultSettings.BitsPerPel") == 0)
+            *Value = SecondDepth;
+        else if (wcscmp(Name, L"Attach.RelativeX") == 0)
+            *Value = (DWORD)SecondLeft;
+        else
+            return FALSE;
+        return TRUE;
+    }
+    if (!MainSaved || KeyDevice != 0 || (!Width && wcscmp(Name, L"DefaultSettings.YResolution") != 0))
+        return FALSE;
+    *Value = Width ? 1360 : 765;
+    return TRUE;
+}
+
+VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
+{
+    HOST_CHECK(Writable && Key == (HKEY)&MainSaved);
+    if (wcscmp(Name, L"Attach.ToDesktop") == 0)
+        StoredAttach[KeyDevice] = Value;
+}
+
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
+{
+    KeyDevice = Attributes->ObjectName->Buffer[0] - L'0';
+    HOST_CHECK(KeyDevice < DISPLAY_COUNT && (Writable || (MainSaved && KeyDevice == 0) || (SecondSaved != 0 && KeyDevice == 1)));
+    *Key = &MainSaved;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Key) { HOST_CHECK(Key == &MainSaved); return STATUS_SUCCESS; }
+
+BOOL NTAPI MDEVOBJ_bNewDisplayMode(PMDEVOBJ pmdev, PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm)
+{
+    ULONG i;
+
+    pdm->dmPosition.x = pdm->dmPosition.y = 0;
+    for (i = 0; i < pmdev->cDev; i++)
+        pdm->dmPosition.x += (LONG)pmdev->dev[i].ppdev->pdmwDev->dmPelsWidth;
+    pdm->dmFields |= DM_POSITION;
+    return TRUE;
+}
+
+NTSTATUS NTAPI D3dkmtQueryDisplayDeviceSource(PCWSTR Name, PLUID Luid, PULONG Source)
+{
+    Luid->LowPart = 1;
+    Luid->HighPart = 0;
+    *Source = Name[wcslen(Name) - 1] - L'0';
+    return STATUS_SUCCESS;
+}
+
+static VOID ForgetLayouts(VOID)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(gapDisplayLayouts); i++)
+    {
+        if (gapDisplayLayouts[i] != NULL)
+            ExFreePoolWithTag(gapDisplayLayouts[i], USERTAG_DISPLAYINFO);
+        gapDisplayLayouts[i] = NULL;
+    }
+    giNextDisplayLayout = 0;
+}
+
+static VOID Update(VOID)
+{
+    gUserDisplayConfigurationPending = 1;
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK(gUserDisplayConfigurationPending == 0);
+}
+
+static VOID SetLost(ULONG LostMask)
+{
+    ULONG i;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        Lost[i] = (LostMask >> i) & 1;
+    Update();
+}
+
+static VOID CheckDesktop(const char *Case, ULONG DisplayMask)
+{
+    ULONG i;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        PPDEVOBJ ppdev = DesktopDisplay(i);
+        BOOL Expected = (DisplayMask >> i) & 1;
+
+        HOST_CHECK_MSG((ppdev != NULL) == Expected, "%s: display %u is %s the desktop", Case, i, ppdev ? "on" : "off");
+        if (ppdev == NULL || !Expected)
+            continue;
+        HOST_CHECK_MSG(ppdev->pdmwDev->dmPosition.x == (LONG)(i * 1360) && ppdev->pdmwDev->dmPelsWidth == 1360,
+                       "%s: display %u is %u wide at %d", Case, i, (ULONG)ppdev->pdmwDev->dmPelsWidth, (int)ppdev->pdmwDev->dmPosition.x);
+        HOST_CHECK_MSG(SourceOn[i], "%s: the source of display %u is on", Case, i);
+    }
+    HOST_CHECK_MSG(Devices[0].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE, "%s: the first display is the main one", Case);
+    HOST_CHECK_MSG(FailedModeSets == 0, "%s: %u mode changes failed", Case, FailedModeSets);
+    CheckNothingHeld();
+}
+
+static VOID Start(ULONG Displays)
+{
+    ULONG i;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        Unarranged[i] = i != 0 && i < Displays;
+    ForgetLayouts();
+    StartDesktop(Displays);
+}
+
+static VOID TestReturn(const char *Case, ULONG Displays, ULONG LostMask)
+{
+    ULONG All = (1 << Displays) - 1, Round, i;
+
+    Start(Displays);
+    for (Round = 0; Round < 2; Round++)
+    {
+        SetLost(LostMask);
+        CheckDesktop(Case, All & ~LostMask);
+        for (i = 0; i < Displays; i++)
+            HOST_CHECK_MSG(SourceOn[i] == !((LostMask >> i) & 1), "%s: source %u is %s", Case, i, SourceOn[i] ? "on" : "off");
+        SetLost(0);
+        CheckDesktop(Case, All);
+    }
+    for (i = 0; i < Displays; i++)
+        HOST_CHECK_MSG(((LostMask >> i) & 1) || SourceChanges[i] == 0, "%s: source %u was switched %u times", Case, i, SourceChanges[i]);
+}
+
+/* The output a display drives after the return can lead to another monitor */
+static VOID TestOtherMonitor(VOID)
+{
+    Start(2);
+    SetLost(2);
+    CheckDesktop("another monitor", 1);
+    Modes[1][0].dmPelsWidth = 1920;
+    SetLost(0);
+    HOST_CHECK_MSG(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsWidth == 1920 &&
+                   DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360, "another monitor: the display takes a mode of it");
+    CheckNothingHeld();
+    Modes[1][0].dmPelsWidth = 1360;
+}
+
+/* A monitor that does not list the mode saved for its display still shows the desktop */
+static VOID TestSavedMode(ULONG Saved, ULONG Height, ULONG Depth, ULONG Expected)
+{
+    BOOL Listed = Saved == Expected && Height == 765 && Depth == 32;
+
+    SecondHeight = Height;
+    SecondDepth = Depth;
+    SecondLeft = 1360;
+    Start(2);
+    SetLost(2);
+    CheckDesktop("a saved mode", 1);
+    ForgetLayouts();
+    SecondSaved = Saved;
+    SetLost(0);
+    HOST_CHECK_MSG(DesktopDisplay(1) != NULL, "%u saved: the display is off the desktop", Saved);
+    if (DesktopDisplay(1) != NULL)
+    {
+        HOST_CHECK_MSG(DesktopDisplay(1)->pdmwDev->dmPelsWidth == Expected && DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360 &&
+                       DesktopDisplay(1)->pdmwDev->dmPelsHeight == 765 && DesktopDisplay(1)->pdmwDev->dmBitsPerPel == 32,
+                       "%u saved: the display is %u wide at %d", Saved, (ULONG)DesktopDisplay(1)->pdmwDev->dmPelsWidth,
+                       (int)DesktopDisplay(1)->pdmwDev->dmPosition.x);
+    }
+    HOST_CHECK(SourceOn[1]);
+    CheckNothingHeld();
+
+    /* A program that applies the saved modes itself gets the error */
+    SetLost(2);
+    Lost[1] = FALSE;
+    HOST_CHECK(UserApplyStoredDisplaySettings(0, FALSE) == (Listed ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_BADMODE));
+    HOST_CHECK((DesktopDisplay(1) != NULL) == Listed);
+    SecondSaved = 0;
+}
+
+/* A display that duplicates the main one shows its size scaled, also when its monitor does not list that size */
+static VOID TestSavedDuplicate(VOID)
+{
+    Start(2);
+    SetLost(2);
+    ForgetLayouts();
+    Modes[1][0].dmPelsWidth = 1280;
+    SecondSaved = 1360;
+    SecondHeight = 765;
+    SecondDepth = 32;
+    SecondLeft = 0;
+    ScaledModes = 0;
+    SetLost(0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsWidth == 1360 && ScaledModes != 0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPosition.x == 0);
+    Modes[1][0].dmPelsWidth = 1360;
+    SecondSaved = 0;
+}
+
+/* A display that comes back takes the mode it had, not the first one its monitor lists */
+static VOID TestRememberedMode(VOID)
+{
+    Start(2);
+    SetMode(&Pdevs[1], &Modes[1][1]);
+    Pdevs[1].pdmwDev->dmPosition.x = 1360;
+    SetLost(2);
+    CheckDesktop("a remembered mode", 1);
+    SetLost(0);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmPelsWidth == 1024 &&
+               DesktopDisplay(1)->pdmwDev->dmPosition.x == 1360);
+}
+
+/* The monitor lists the size the display had, but not with its frequency */
+static VOID TestOtherFrequency(VOID)
+{
+    Start(2);
+    SetLost(2);
+    CheckDesktop("another frequency", 1);
+    Modes[1][0].dmDisplayFrequency = 75;
+    SetLost(0);
+    CheckDesktop("another frequency", 3);
+    HOST_CHECK(DesktopDisplay(1) != NULL && DesktopDisplay(1)->pdmwDev->dmDisplayFrequency == 75);
+    Modes[1][0].dmDisplayFrequency = 60;
+}
+
+static VOID TestSavedNoModes(VOID)
+{
+    ULONG Count = ModeCounts[1];
+
+    Start(2);
+    SetLost(2);
+    SecondSaved = 1920;
+    ModeCounts[1] = 0;
+    SetLost(0);
+    CheckDesktop("a saved mode and a monitor without modes", 1);
+    HOST_CHECK(!SourceOn[1]);
+    ModeCounts[1] = Count;
+    SecondSaved = 0;
+}
+
+static VOID TestFailedAttach(VOID)
+{
+    Start(2);
+    SetLost(2);
+    FailAttach = TRUE;
+    SetLost(0);
+    CheckDesktop("the display cannot join", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the display cannot join: its source is on");
+    FailAttach = FALSE;
+    Update();
+    CheckDesktop("the display joins with the next update", 3);
+}
+
+static VOID TestNoModes(VOID)
+{
+    ULONG Count = ModeCounts[1];
+
+    Start(2);
+    SetLost(2);
+    ModeCounts[1] = 0;
+    SetLost(0);
+    CheckDesktop("the monitor lists no modes", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the monitor lists no modes: its source is on");
+    ModeCounts[1] = Count;
+    Update();
+    CheckDesktop("the monitor lists its modes with the next update", 3);
+}
+
+/* One display joins while the other cannot */
+static VOID TestOneOfTwoJoins(VOID)
+{
+    ULONG Count = ModeCounts[2];
+
+    Start(3);
+    SetLost(6);
+    ModeCounts[2] = 0;
+    SetLost(0);
+    CheckDesktop("one of two joins", 3);
+    HOST_CHECK_MSG(!SourceOn[2], "one of two joins: the source of the other is on");
+    ModeCounts[2] = Count;
+    Update();
+    CheckDesktop("the other joins with the next update", 7);
+}
+
+/* A source that was on before the display tried to join is not switched off */
+static VOID TestSourceAlreadyOn(VOID)
+{
+    Start(2);
+    SetLost(2);
+    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    FailAttach = TRUE;
+    SetLost(0);
+    CheckDesktop("the source was on", 1);
+    HOST_CHECK_MSG(SourceOn[1], "the source was on: it is off after the display could not join");
+}
+
+/* The changes that switching a source announces are no reason to try the same display again */
+static VOID TestAnnouncedSwitches(ULONG Announced)
+{
+    ULONG Updates, Switches;
+
+    Start(2);
+    SetLost(2);
+    AnnounceSwitches = TRUE;
+    AnnouncedDevice = Announced;
+    FailAttach = TRUE;
+    Lost[1] = FALSE;
+    Switches = SourceSwitches[1];
+    UserQueueDisplayConfigurationUpdate();
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "display %u announced: updates go on without end", Announced);
+    HOST_CHECK_MSG(SourceSwitches[1] - Switches <= 2, "display %u announced: the source was switched %u times",
+                   Announced, SourceSwitches[1] - Switches);
+    CheckDesktop("announced switches", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "display %u announced: the source is on", Announced);
+    FailAttach = FALSE;
+    UserQueueDisplayConfigurationUpdate();
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "display %u announced: updates go on after the display joined", Announced);
+    CheckDesktop("a new event after announced switches", 3);
+}
+
+static LONG ChangeSecond(DWORD Flags, ULONG Width)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+
+    RtlZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+    Mode.dmPelsWidth = Width;
+    Mode.dmPelsHeight = 765;
+    Mode.dmPosition.x = 1360;
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    return IntChangeDisplaySettings(&Name, &Mode, Flags, FALSE);
+}
+
+static LONG ApplySecond(DWORD Flags)
+{
+    STORED_DISPLAY Stored;
+
+    RtlZeroMemory(&Stored, sizeof(Stored));
+    Stored.pGraphicsDevice = &Devices[1];
+    Stored.bAttach = TRUE;
+    Stored.dm = Modes[1][0];
+    Stored.dm.dmFields |= DM_POSITION;
+    Stored.dm.dmPosition.x = 1360;
+    return UserApplyDisplaySettings(&Stored, 1, Flags, NULL);
+}
+
+/* A program asks for a display that is off the desktop */
+static VOID TestRequested(BOOL Announce)
+{
+    ULONG Changes, Updates;
+
+    Start(2);
+    SetLost(2);
+    Lost[1] = FALSE;
+    AnnounceSwitches = Announce;
+    AnnouncedDevice = 1;
+
+    Changes = SourceChanges[1];
+    HOST_CHECK(ChangeSecond(CDS_TEST, 1360) != DISP_CHANGE_RESTART);
+    HOST_CHECK(ApplySecond(CDS_TEST) != DISP_CHANGE_RESTART);
+    HOST_CHECK_MSG(SourceChanges[1] == Changes, "a trial switches the source");
+
+    HOST_CHECK(ChangeSecond(0, 1111) == DISP_CHANGE_BADMODE);
+    CheckDesktop("a mode the monitor does not list", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "a mode the monitor does not list: the source is on");
+
+    FailAttach = TRUE;
+    HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_RESTART);
+    CheckDesktop("the requested display cannot join", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the requested display cannot join: its source is on");
+    HOST_CHECK(ApplySecond(0) == DISP_CHANGE_RESTART);
+    CheckDesktop("the configured display cannot join", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the configured display cannot join: its source is on");
+
+    HOST_CHECK(ChangeSecond(CDS_NORESET, 1360) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("the change applies later", 1);
+    HOST_CHECK_MSG(!SourceOn[1], "the change applies later: the source is on");
+
+    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_RESTART);
+    HOST_CHECK_MSG(SourceOn[1], "the source was on before the request: it is off");
+    UserSetDisplayOnDesktop(&Devices[1], FALSE);
+
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "updates go on without end after a failed request");
+
+    FailAttach = FALSE;
+    HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("the requested display joins", 3);
+    AnnounceSwitches = FALSE;
+    SetLost(2);
+    Lost[1] = FALSE;
+    HOST_CHECK(ApplySecond(0) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("the configured display joins", 3);
+    gUserDisplayConfigurationPending = 0;
+}
+
+static VOID CheckNoOperation(VOID)
+{
+    ULONG i;
+
+    HOST_CHECK(gDisplayBatch == DisplayBatchNone);
+    HOST_CHECK_MSG(gpDisplayJoinThread == NULL, "a join is still open while the user lock is free");
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        HOST_CHECK_MSG(!Devices[i].bSourceOnToJoin, "source %u still waits for the end of its join", i);
+}
+
+/* Two displays that nobody arranged get a monitor at once, and no layout of them is known */
+static VOID TestTwoNewDisplays(BOOL KeepSessionDetach)
+{
+    Start(3);
+    SetLost(6);
+    ForgetLayouts();
+    MainSaved = TRUE;
+    Lost[1] = Lost[2] = FALSE;
+    if (KeepSessionDetach)
+        Update();
+    else
+        HOST_CHECK(UserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("two displays join at once", 7);
+    MainSaved = FALSE;
+}
+
+/* The desktop is on the display Only alone; the sources of the others are off, though their monitors are connected */
+static VOID StartOnly(ULONG Displays, ULONG Only)
+{
+    Start(Displays);
+    if (Displays == 2)
+    {
+        Lost[2] = TRUE;
+        SourceOn[2] = FALSE;
+    }
+    HOST_CHECK(UserSetDisplayTopology(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Only) != NULL && SourceOn[Only]);
+    HOST_CHECK(!SourceOn[1 - Only] && (Displays < 3 || !SourceOn[2]));
+    AnnounceSwitches = TRUE;
+    AnnouncedDevice = 1 - Only;
+}
+
+static VOID FinishUpdates(const char *Case)
+{
+    ULONG Updates;
+
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(Updates < 20, "%s: updates go on without end", Case);
+}
+
+static VOID CheckOnly(const char *Case, ULONG Only)
+{
+    ULONG i;
+
+    FinishUpdates(Case);
+    HOST_CHECK_MSG(gpmdev->cDev == 1 && DesktopDisplay(Only) != NULL, "%s: display %u is not the only one", Case, Only);
+    HOST_CHECK_MSG(Devices[Only].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE, "%s: display %u is not the main one", Case, Only);
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        HOST_CHECK_MSG(SourceOn[i] == (i == Only), "%s: source %u is %s", Case, i, SourceOn[i] ? "on" : "off");
+    CheckNoOperation();
+    CheckNothingHeld();
+}
+
+/* A topology finds a display that is connected although its source is off */
+static VOID TestTopology(VOID)
+{
+    ULONG Changes, i;
+
+    StartOnly(2, 1);
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckOnly("back to the first display", 0);
+
+    StartOnly(3, 1);
+    Changes = SourceChanges[2];
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckOnly("back to the first display of three", 0);
+    HOST_CHECK_MSG(SourceSwitches[2] == 1, "a display the topology does not use was switched %u times", SourceSwitches[2]);
+    HOST_CHECK(SourceChanges[2] == Changes);
+
+    StartOnly(2, 0);
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    CheckOnly("to the second display", 1);
+
+    for (i = 0; i < 2; i++)
+    {
+        StartOnly(2, i);
+        HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTEND, TRUE, FALSE) == ERROR_SUCCESS);
+        FinishUpdates("extend");
+        CheckDesktop("extend", 3);
+        CheckNoOperation();
+
+        StartOnly(2, i);
+        HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_CLONE, TRUE, FALSE) == ERROR_SUCCESS);
+        FinishUpdates("duplicate");
+        HOST_CHECK(gpmdev->cDev == 2 && SourceOn[0] && SourceOn[1]);
+        HOST_CHECK(UserIsDuplicateOf(DesktopDisplay(0), DesktopDisplay(1)));
+        CheckNoOperation();
+        CheckNothingHeld();
+
+        /* The display cannot join, so its source goes off again */
+        StartOnly(2, i);
+        FailAttach = TRUE;
+        HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTEND, TRUE, FALSE) == ERROR_GEN_FAILURE);
+        CheckOnly("extend fails", i);
+        FailAttach = TRUE;
+        HOST_CHECK(UserSetDisplayTopology(i == 0 ? SDC_TOPOLOGY_EXTERNAL : SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_GEN_FAILURE);
+        CheckOnly("the change to the other display fails", i);
+
+        /* A trial switches nothing, and neither does a display without a monitor stay on */
+        StartOnly(2, i);
+        Changes = SourceChanges[1 - i];
+        (VOID)UserSetDisplayTopology(SDC_TOPOLOGY_EXTEND, FALSE, FALSE);
+        CheckOnly("a trial", i);
+        HOST_CHECK(SourceChanges[1 - i] == Changes);
+        Lost[1 - i] = TRUE;
+        HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTEND, TRUE, FALSE) == ERROR_GEN_FAILURE);
+        CheckOnly("no other monitor", i);
+        HOST_CHECK_MSG(SourceChanges[1 - i] == Changes, "a source without a monitor was switched");
+    }
+}
+
+/* A stored topology keeps every display it does not use off at the next start, and leaves one without a monitor alone */
+static VOID TestStoredTopology(ULONG Only, BOOL ThirdSourceOn, BOOL ThirdLost)
+{
+    ULONG Switches, i;
+
+    StartOnly(3, 1 - Only);
+    AnnounceSwitches = FALSE;
+    SourceOn[2] = ThirdSourceOn;
+    Devices[2].bSourceOff = !ThirdSourceOn;
+    Lost[2] = ThirdLost;
+    Switches = SourceSwitches[2];
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        StoredAttach[i] = MAXULONG;
+    Writable = TRUE;
+    HOST_CHECK(UserSetDisplayTopology(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL, TRUE, TRUE) == ERROR_SUCCESS);
+    Writable = FALSE;
+    FinishUpdates("a stored topology");
+    HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Only) != NULL);
+    HOST_CHECK_MSG(StoredAttach[Only] == 1 && StoredAttach[1 - Only] == 0, "display %u only: stored %u and %u", Only,
+                   StoredAttach[0], StoredAttach[1]);
+    HOST_CHECK_MSG(StoredAttach[2] == (ThirdLost ? MAXULONG : 0), "display %u only: the third is stored as %u", Only, StoredAttach[2]);
+    HOST_CHECK_MSG(SourceSwitches[2] == Switches, "display %u only: the source of the third was switched", Only);
+    CheckNoOperation();
+    CheckNothingHeld();
+}
+
+/* The paths a program supplies name a display whose source is off */
+static VOID TestSuppliedConfig(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    ULONG Changes, i;
+
+    RtlZeroMemory(Paths, sizeof(Paths));
+    for (i = 0; i < 2; i++)
+    {
+        Paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[i].sourceInfo.adapterId.LowPart = 1;
+        Paths[i].sourceInfo.id = i;
+        Paths[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    }
+    StartOnly(2, 0);
+    Changes = SourceChanges[1];
+    (VOID)UserSetSuppliedDisplayConfig(2, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VALIDATE);
+    CheckOnly("a trial of a configuration", 0);
+    HOST_CHECK(SourceChanges[1] == Changes);
+
+    FailAttach = TRUE;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(2, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_GEN_FAILURE);
+    CheckOnly("a configuration that fails", 0);
+    FailAttach = FALSE;
+
+    /* The second path has a mode that does not exist, after the first one switched a source on */
+    StartOnly(3, 0);
+    Paths[0].sourceInfo.id = 1;
+    Paths[1].sourceInfo.id = 2;
+    Paths[1].sourceInfo.modeInfoIdx = 0;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(2, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_INVALID_PARAMETER);
+    CheckOnly("a configuration with a bad mode", 0);
+
+    StartOnly(2, 0);
+    Paths[0].sourceInfo.id = 0;
+    Paths[1].sourceInfo.id = 1;
+    Paths[1].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    HOST_CHECK(UserSetSuppliedDisplayConfig(2, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_SUCCESS);
+    FinishUpdates("a configuration");
+    CheckDesktop("a configuration", 3);
+    CheckNoOperation();
+
+    /* The same with a mode of its own for the display that is off */
+    for (i = 0; i < 2; i++)
+    {
+        DISPLAYCONFIG_MODE_INFO Mode;
+
+        RtlZeroMemory(&Mode, sizeof(Mode));
+        Mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        Mode.sourceMode.width = i == 0 ? Modes[1][0].dmPelsWidth : 999;
+        Mode.sourceMode.height = i == 0 ? Modes[1][0].dmPelsHeight : 777;
+        Mode.sourceMode.position.x = 1360;
+        Mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        Paths[1].sourceInfo.modeInfoIdx = 0;
+        StartOnly(2, 0);
+        if (i == 0)
+        {
+            HOST_CHECK(UserSetSuppliedDisplayConfig(2, Paths, 1, &Mode, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_SUCCESS);
+            FinishUpdates("a configuration with a mode");
+            CheckDesktop("a configuration with a mode", 3);
+        }
+        else
+        {
+            HOST_CHECK(UserSetSuppliedDisplayConfig(2, Paths, 1, &Mode, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY) == ERROR_BAD_CONFIGURATION);
+            CheckOnly("a configuration with a mode the display lacks", 0);
+        }
+        CheckNoOperation();
+    }
+}
+
+typedef enum { ApplyStored, ChangeByName, ProcessUpdate, OtherChanges } OTHER_CHANGE;
+
+static OTHER_CHANGE OtherChange;
+static ULONG Unlocks;
+
+/* A display that joined asks for another update when its source announced a change */
+static VOID ProcessEvent(VOID)
+{
+    InterlockedOr(&gUserDisplayConfigurationPending, DISPLAY_UPDATE_EVENT);
+    co_UserProcessDisplayConfigurationUpdate();
+}
+
+static VOID ChangeDisplays(VOID)
+{
+    if (OtherChange == ApplyStored)
+        HOST_CHECK(UserChangeDisplaySettings(NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    else if (OtherChange == ChangeByName)
+        HOST_CHECK(ChangeSecond(0, 1024) == DISP_CHANGE_SUCCESSFUL);
+    else
+        ProcessEvent();
+}
+
+static void *OtherThread(void *Context)
+{
+    ChangeDisplays();
+    /* An event of this thread belongs to no join of the other one */
+    HOST_CHECK(gpDisplayJoinThread == NULL);
+    return NULL;
+}
+
+static VOID ChangeOnOtherThread(VOID)
+{
+    pthread_t Thread;
+    int Created, Joined;
+
+    Unlocked = NULL;
+    Unlocks++;
+    CheckNoOperation();
+    Created = pthread_create(&Thread, NULL, OtherThread, NULL);
+    Joined = Created == 0 ? pthread_join(Thread, NULL) : 0;
+    HOST_CHECK(Created == 0 && Joined == 0);
+    CheckNoOperation();
+}
+
+static VOID ChangeOnSameThread(VOID)
+{
+    Unlocked = NULL;
+    Unlocks++;
+    CheckNoOperation();
+    ChangeDisplays();
+    CheckNoOperation();
+}
+
+/* While a change shows the new desktop it gives up the user lock, and another change starts and ends */
+static VOID TestChangeMeanwhile(VOID (*Meanwhile)(VOID), OTHER_CHANGE Change, ULONG First, BOOL Announce)
+{
+    ULONG Updates;
+
+    Start(2);
+    MainSaved = TRUE;
+    SetLost(2);
+    Lost[1] = FALSE;
+    AnnounceSwitches = Announce;
+    AnnouncedDevice = 1;
+    OtherChange = Change;
+    Unlocks = 0;
+    Unlocked = Meanwhile;
+    if (First == 0)
+        ProcessEvent();
+    else if (First == 1)
+        HOST_CHECK(ChangeSecond(0, 1360) == DISP_CHANGE_SUCCESSFUL);
+    else
+        HOST_CHECK(ApplySecond(0) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK_MSG(Unlocks == 1, "change %u during %u: the lock was given up %u times", Change, First, Unlocks);
+    Unlocked = NULL;
+    CheckNoOperation();
+    HOST_CHECK(gpmdev->cDev == 2 && DesktopDisplay(1) != NULL && SourceOn[1]);
+    CheckNothingHeld();
+    for (Updates = 0; gUserDisplayConfigurationPending != 0 && Updates < 20; Updates++)
+        co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK(gUserDisplayConfigurationPending == 0);
+    MainSaved = FALSE;
+}
+
+/* One display joins and shows the desktop, the other cannot and is off before anyone else can change the displays */
+static VOID SecondLeftOffMeanwhile(VOID)
+{
+    HOST_CHECK_MSG(!SourceOn[2], "the source of the display that could not join is on while the lock is free");
+    ChangeOnOtherThread();
+}
+
+static VOID TestFailedJoinMeanwhile(VOID)
+{
+    ULONG Count = ModeCounts[2];
+
+    Start(3);
+    MainSaved = TRUE;
+    SetLost(6);
+    ModeCounts[2] = 0;
+    OtherChange = ApplyStored;
+    Unlocks = 0;
+    Unlocked = SecondLeftOffMeanwhile;
+    SetLost(0);
+    HOST_CHECK(Unlocks == 1);
+    Unlocked = NULL;
+    CheckNoOperation();
+    CheckDesktop("one of two joins with another change meanwhile", 3);
+    HOST_CHECK(!SourceOn[2]);
+    ModeCounts[2] = Count;
+    Update();
+    CheckDesktop("the other joins later", 7);
+    MainSaved = FALSE;
+}
+
+static VOID TestKeptOff(VOID)
+{
+    ULONG Changes;
+
+    Start(2);
+    SetLost(2);
+    Devices[1].bLeftThisSession = TRUE;
+    Changes = SourceChanges[1];
+    SetLost(0);
+    CheckDesktop("taken off for the session", 1);
+    HOST_CHECK_MSG(SourceChanges[1] == Changes && !SourceOn[1], "a display taken off for the session stays off");
+}
+
+/* A trial changes nothing, neither on the desktop nor on the outputs */
+static VOID TestTrial(VOID)
+{
+    ULONG Changes;
+
+    Start(2);
+    SetLost(2);
+    Lost[1] = FALSE;
+    Changes = SourceChanges[1];
+    HOST_CHECK(UserApplyStoredDisplaySettings(CDS_TEST, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("a trial", 1);
+    HOST_CHECK_MSG(SourceChanges[1] == Changes && !SourceOn[1], "a trial switches the source on");
+    HOST_CHECK(UserApplyStoredDisplaySettings(0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    CheckDesktop("after the trial", 3);
+}
+
+int main(void)
+{
+    ULONG i, Change, First;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        AddMode(i, 1360, 765);
+        AddMode(i, 1024, 765);
+    }
+    TestReturn("the second of two", 2, 2);
+    TestReturn("the third of three", 3, 4);
+    TestReturn("the second and the third", 3, 6);
+    TestOtherMonitor();
+    TestSavedMode(1360, 765, 32, 1360);
+    TestSavedMode(1024, 765, 32, 1024);
+    TestSavedMode(1920, 1080, 32, 1360);
+    TestSavedMode(1360, 1080, 32, 1360);
+    TestSavedMode(1360, 765, 16, 1360);
+    TestSavedDuplicate();
+    TestRememberedMode();
+    TestSavedNoModes();
+    TestOtherFrequency();
+    TestFailedAttach();
+    TestNoModes();
+    TestOneOfTwoJoins();
+    TestSourceAlreadyOn();
+    TestAnnouncedSwitches(0);
+    TestAnnouncedSwitches(1);
+    TestRequested(FALSE);
+    TestRequested(TRUE);
+    for (Change = ApplyStored; Change < OtherChanges; Change++)
+    {
+        for (First = 0; First < 3; First++)
+        {
+            for (i = 0; i < 2; i++)
+            {
+                TestChangeMeanwhile(ChangeOnOtherThread, (OTHER_CHANGE)Change, First, i);
+                TestChangeMeanwhile(ChangeOnSameThread, (OTHER_CHANGE)Change, First, i);
+            }
+        }
+    }
+    TestFailedJoinMeanwhile();
+    TestTwoNewDisplays(TRUE);
+    TestTwoNewDisplays(FALSE);
+    TestTopology();
+    for (ULONG Case = 0; Case < 8; Case++)
+        TestStoredTopology(Case & 1, (Case & 2) != 0, (Case & 4) != 0);
+    TestSuppliedConfig();
+    TestKeptOff();
+    TestTrial();
+    ForgetLayouts();
+    return HOST_CHECK_DONE();
+}
