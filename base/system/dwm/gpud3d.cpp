@@ -4395,7 +4395,8 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     {
         DWM_WIN Child = Window[Index];
 
-        if (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP))
+        /* The backing already holds a frame without an update */
+        if (Child.DxUpdateId == 0 || (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP)))
             continue;
         Child.AnimFlags = 0;
         Child.LayerFlags &= ~DWM_LWA_ALPHA;

@@ -643,19 +643,20 @@ static void CheckChildFrame(const char *Name, COLORREF Expected)
     HDC Screen = GetDC(NULL);
     COLORREF Color;
 
+    Settle();
     ClientToScreen(Window, &Point);
     Color = GetPixel(Screen, Point.x, Point.y);
     ok(Color == Expected, "%s: the screen shows %06lx for the child, expected %06lx\n", Name, Color, Expected);
     ReleaseDC(NULL, Screen);
 }
 
-/* The window and its child both have a frame, and GDI draws over the one of the window */
+/* The window and its child both have a frame, and GDI draws over one of them */
 static void TestBesideChildFrame(void)
 {
     const BOOL NoTransition = TRUE;
     DXGI_SWAP_CHAIN_DESC1 Desc = {};
     IDXGISwapChain1 *Chains[2] = {};
-    HWND Child;
+    HWND Child, Other = NULL;
     HRESULT Hr;
     HDC Dc;
 
@@ -701,6 +702,33 @@ static void TestBesideChildFrame(void)
         Check("FillRect around a child frame", "RRRRRRRR");
         CheckChildFrame("FillRect around a child frame", White);
         ReleaseDC(Top, Dc);
+        Restore();
+        Dc = GetDC(Child);
+        FillRed(Dc, 0, 0, 30, 30);
+        Check("FillRect over the child frame", "GGGGGGGG");
+        CheckChildFrame("FillRect over the child frame", Red);
+        Restore();
+        Check("present of the window after FillRect over the child", "GGGGGGGG");
+        CheckChildFrame("present of the window after FillRect over the child", Red);
+        Chain = Chains[1];
+        Present(Blue);
+        Chain = Chains[0];
+        Check("present of the child after FillRect over it", "GGGGGGGG");
+        CheckChildFrame("present of the child after FillRect over it", Blue);
+        FillRed(Dc, 0, 0, 30, 30);
+        ReleaseDC(Child, Dc);
+        CheckChildFrame("second FillRect over the child frame", Red);
+        Other = CreateWindowExW(WS_EX_TOPMOST, L"GdiOverFrame", L"", WS_POPUP | WS_CLIPCHILDREN,
+                                420, 100, 200, 200, NULL, NULL, NULL, NULL);
+        SetAttribute(Other, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+        ShowWindow(Other, SW_SHOWNA);
+        ok(SetParent(Child, Other) == Top, "SetParent returned another window, error %lu\n", GetLastError());
+        Chain = Chains[1];
+        Present(White);
+        Chain = Chains[0];
+        Window = Other;
+        CheckChildFrame("present of the child in another window", White);
+        Window = Top;
     }
     for (UINT Index = 0; Index < ARRAYSIZE(Chains); ++Index)
     {
@@ -710,6 +738,8 @@ static void TestBesideChildFrame(void)
     Chain = NULL;
     Context->ClearState();
     Context->Flush();
+    if (Other)
+        DestroyWindow(Other);
     DestroyWindow(Top);
     Settle();
 }
