@@ -25,7 +25,6 @@
 #include <regstr.h>
 #include <dwmapi.h>
 #include <atlsimpcoll.h>
-#include <new>
 
 #define TIMER_ID_SLIDESHOW 1
 
@@ -84,6 +83,9 @@ typedef struct _DESKTOP_ICON_LAYOUT
 {
     DESKTOP_WORK_AREAS Monitors;
     CSimpleArray<DESKTOP_ICON> Icons;
+
+    void *operator new(size_t cb) noexcept { return CoTaskMemAlloc(cb); }
+    void operator delete(void *pv) { CoTaskMemFree(pv); }
 } DESKTOP_ICON_LAYOUT;
 
 class CDesktopBrowser :
@@ -534,7 +536,7 @@ DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(const DESKTOP_WORK_AREAS *
 /* Where the icons are now, or NULL without the memory for all of them */
 DESKTOP_ICON_LAYOUT *CDesktopBrowser::_NewIconLayout(HWND hwndListView)
 {
-    DESKTOP_ICON_LAYOUT *pLayout = new(std::nothrow) DESKTOP_ICON_LAYOUT;
+    DESKTOP_ICON_LAYOUT *pLayout = new DESKTOP_ICON_LAYOUT;
     const INT nCount = ListView_GetItemCount(hwndListView);
 
     if (!pLayout)
@@ -750,7 +752,7 @@ void CDesktopBrowser::_LoadIconLayouts()
     {
         while (Error == ERROR_SUCCESS && Header[1]--)
         {
-            DESKTOP_ICON_LAYOUT *pLayout = new(std::nothrow) DESKTOP_ICON_LAYOUT;
+            DESKTOP_ICON_LAYOUT *pLayout = new DESKTOP_ICON_LAYOUT;
             const DESKTOP_ICON_LAYOUT *pKnown = NULL;
 
             Error = pLayout ? ReadIconLayout(&pb, &cb, pLayout) : ERROR_NOT_ENOUGH_MEMORY;

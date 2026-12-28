@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wctype.h>
-#include <new>
 #include <vector>
 #define _tcslen wcslen
 #define realloc TestRealloc
@@ -74,11 +73,6 @@ extern "C" void *TestRealloc(void *Data, size_t Size)
     return Fails() ? NULL : realloc(Data, Size);
 }
 #define realloc TestRealloc
-
-void *operator new(size_t Size, const std::nothrow_t &) noexcept
-{
-    return Fails() ? NULL : ::operator new(Size);
-}
 
 struct CView
 {
