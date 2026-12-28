@@ -27,6 +27,44 @@ static UCHAR FakeIrp[128];
 static UCHAR OutputStorage[OUTPUT_STORAGE_SIZE];
 static DXGKRNL_ADAPTER PrimaryAdapter;
 static DXGKRNL_ADAPTER CompanionAdapter;
+static UCHAR SecondCompanionDevice;
+static NTSTATUS SecondCompanionStatus;
+static ULONG SecondCompanionCalls;
+static DXGKRNL_ADAPTER SecondCompanionAdapter;
+static ULONG CompanionIoBuildCalls;
+static BOOLEAN FailCompanionIoBuild;
+static PDXGKRNL_ADAPTER UnlinkOnRundownRelease;
+
+BOOLEAN
+ExAcquireRundownProtection(
+    PEX_RUNDOWN_REF RunRef)
+{
+    if (RunRef->Count & 1)
+        return FALSE;
+    RunRef->Count += 2;
+    return TRUE;
+}
+
+VOID
+ExReleaseRundownProtection(
+    PEX_RUNDOWN_REF RunRef)
+{
+    if (RunRef->Count < 2)
+        HostFail("rundown %p released while not acquired", (void *)RunRef);
+    RunRef->Count -= 2;
+    if (RunRef->Count == 0 && UnlinkOnRundownRelease != NULL &&
+        RunRef == &UnlinkOnRundownRelease->ReverseCallbackRundownRef)
+    {
+        PDXGKRNL_ADAPTER Finished = UnlinkOnRundownRelease;
+        KIRQL Irql;
+
+        UnlinkOnRundownRelease = NULL;
+        KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &Irql);
+        RemoveEntryList(&Finished->GlobalAdapterListEntry);
+        InitializeListHead(&Finished->GlobalAdapterListEntry);
+        KeReleaseSpinLock(&DxgkAdapterGlobalListLock, Irql);
+    }
+}
 
 static VOID
 FillCompanionOutput(VOID)
@@ -64,8 +102,15 @@ IoBuildDeviceIoControlRequest(
     HOST_CHECK_MSG(IoControlCode == IOCTL_ACPI_EVAL_METHOD, "the evaluation sent IOCTL %#lx", IoControlCode);
     HOST_CHECK_MSG(InputBuffer != NULL && InputBufferLength >= sizeof(ACPI_EVAL_INPUT_BUFFER_COMPLEX),
                    "the evaluation sent no input buffer");
-    HOST_CHECK_MSG(DeviceObject == (PDEVICE_OBJECT)&PrimaryDevice || DeviceObject == (PDEVICE_OBJECT)&CompanionDevice,
+    HOST_CHECK_MSG(DeviceObject == (PDEVICE_OBJECT)&PrimaryDevice ||
+                   DeviceObject == (PDEVICE_OBJECT)&CompanionDevice ||
+                   DeviceObject == (PDEVICE_OBJECT)&SecondCompanionDevice,
                    "the evaluation targeted an unknown device");
+    if (DeviceObject == (PDEVICE_OBJECT)&CompanionDevice && FailCompanionIoBuild)
+    {
+        CompanionIoBuildCalls++;
+        return NULL;
+    }
     LastOutput = OutputBuffer;
     LastOutputSize = OutputBufferLength;
     LastIoStatus = IoStatusBlock;
@@ -95,6 +140,13 @@ IoCallDriver(
             FillCompanionOutput();
         return CompanionStatus;
     }
+    if (DeviceObject == (PDEVICE_OBJECT)&SecondCompanionDevice)
+    {
+        SecondCompanionCalls++;
+        if (NT_SUCCESS(SecondCompanionStatus))
+            FillCompanionOutput();
+        return SecondCompanionStatus;
+    }
     HOST_CHECK_MSG(FALSE, "IoCallDriver received an unknown device object");
     return STATUS_INVALID_DEVICE_REQUEST;
 }
@@ -104,8 +156,13 @@ ResetRule(VOID)
 {
     PrimaryStatus = STATUS_OBJECT_NAME_NOT_FOUND;
     CompanionStatus = STATUS_SUCCESS;
+    SecondCompanionStatus = STATUS_SUCCESS;
     PrimaryCalls = 0;
     CompanionCalls = 0;
+    SecondCompanionCalls = 0;
+    CompanionIoBuildCalls = 0;
+    FailCompanionIoBuild = FALSE;
+    UnlinkOnRundownRelease = NULL;
     LastOutput = NULL;
     LastOutputSize = 0;
     LastIoStatus = NULL;
@@ -123,6 +180,15 @@ InitializeAdapters(VOID)
     InitializeListHead(&DxgkAdapterGlobalListHead);
     InsertTailList(&DxgkAdapterGlobalListHead, &PrimaryAdapter.GlobalAdapterListEntry);
     InsertTailList(&DxgkAdapterGlobalListHead, &CompanionAdapter.GlobalAdapterListEntry);
+}
+
+static VOID
+InitializeThreeAdapters(VOID)
+{
+    InitializeAdapters();
+    RtlZeroMemory(&SecondCompanionAdapter, sizeof(SecondCompanionAdapter));
+    SecondCompanionAdapter.PhysicalDeviceObject = (PDEVICE_OBJECT)&SecondCompanionDevice;
+    InsertTailList(&DxgkAdapterGlobalListHead, &SecondCompanionAdapter.GlobalAdapterListEntry);
 }
 
 static NTSTATUS
@@ -244,6 +310,40 @@ TestCompanionOverflowIsReported(VOID)
     HOST_CHECK_MSG(CompanionCalls == 1, "the companion adapter was asked %lu times", CompanionCalls);
 }
 
+static VOID
+TestRemovedCompanionDoesNotStopTheRetry(VOID)
+{
+    NTSTATUS Status;
+
+    InitializeThreeAdapters();
+    ResetRule();
+    CompanionStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    SecondCompanionStatus = STATUS_SUCCESS;
+    UnlinkOnRundownRelease = &CompanionAdapter;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "removing a tried companion stopped the retry: 0x%08lx", Status);
+    HOST_CHECK_MSG(PrimaryCalls == 1, "the adapter was asked %lu times instead of once", PrimaryCalls);
+    HOST_CHECK_MSG(CompanionCalls == 1, "the removed companion was asked %lu times instead of once", CompanionCalls);
+    HOST_CHECK_MSG(SecondCompanionCalls == 1, "the companion after the removed one was asked %lu times instead of once", SecondCompanionCalls);
+    InitializeAdapters();
+    ResetRule();
+}
+
+static VOID
+TestCompanionIoBuildFailureIsReported(VOID)
+{
+    NTSTATUS Status;
+
+    InitializeAdapters();
+    ResetRule();
+    FailCompanionIoBuild = TRUE;
+    Status = Evaluate(ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE, "ATRM");
+    HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES, "a failed companion allocation was not reported: 0x%08lx", Status);
+    HOST_CHECK_MSG(CompanionIoBuildCalls == 1, "the companion allocation was tried %lu times", CompanionIoBuildCalls);
+    HOST_CHECK_MSG(CompanionCalls == 0, "the companion was called without an IRP");
+    ResetRule();
+}
+
 int main(void)
 {
     InitializeAdapters();
@@ -254,5 +354,7 @@ int main(void)
     TestOtherErrorsOnTheAdapterDoNotFallBack();
     TestCompanionNotFoundKeepsTheOriginalFailure();
     TestCompanionOverflowIsReported();
+    TestRemovedCompanionDoesNotStopTheRetry();
+    TestCompanionIoBuildFailureIsReported();
     return HOST_CHECK_DONE();
 }

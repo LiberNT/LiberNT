@@ -8946,43 +8946,35 @@ DxgkCbEvalAcpiMethod(
          RtlCompareMemory(AcpiInputBuffer->MethodName, "ATRM", 4) == 4))
     {
         /* HP hybrid firmware keeps ATPX/ATRM on the integrated GPU's ACPI node */
-        PDXGKRNL_ADAPTER LastTried = NULL;
-        PDXGKRNL_ADAPTER OtherAdapter;
+        PDXGKRNL_ADAPTER RetryAdapters[16];
+        ULONG RetryCount = 0;
+        ULONG RetryIndex;
+        BOOLEAN RetryAllocationFailed = FALSE;
         PLIST_ENTRY RetryEntry;
         KIRQL RetryIrql;
-        BOOLEAN SawLast;
 
-        for (;;)
+        KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &RetryIrql);
+        for (RetryEntry = DxgkAdapterGlobalListHead.Flink;
+             RetryEntry != &DxgkAdapterGlobalListHead;
+             RetryEntry = RetryEntry->Flink)
         {
-            OtherAdapter = NULL;
-            KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &RetryIrql);
-            SawLast = (LastTried == NULL);
-            for (RetryEntry = DxgkAdapterGlobalListHead.Flink;
-                 RetryEntry != &DxgkAdapterGlobalListHead;
-                 RetryEntry = RetryEntry->Flink)
-            {
-                PDXGKRNL_ADAPTER Candidate =
-                    CONTAINING_RECORD(RetryEntry, DXGKRNL_ADAPTER, GlobalAdapterListEntry);
-                if (!SawLast)
-                {
-                    if (Candidate == LastTried)
-                        SawLast = TRUE;
-                    continue;
-                }
-                if (Candidate == Adapter || Candidate->PhysicalDeviceObject == NULL)
-                    continue;
-                if (ExAcquireRundownProtection(&Candidate->ReverseCallbackRundownRef))
-                {
-                    OtherAdapter = Candidate;
-                    break;
-                }
-            }
-            KeReleaseSpinLock(&DxgkAdapterGlobalListLock, RetryIrql);
+            PDXGKRNL_ADAPTER Candidate =
+                CONTAINING_RECORD(RetryEntry, DXGKRNL_ADAPTER, GlobalAdapterListEntry);
 
-            if (OtherAdapter == NULL)
+            if (Candidate == Adapter || Candidate->PhysicalDeviceObject == NULL)
+                continue;
+            if (RetryCount == RTL_NUMBER_OF(RetryAdapters))
                 break;
+            if (ExAcquireRundownProtection(&Candidate->ReverseCallbackRundownRef))
+                RetryAdapters[RetryCount++] = Candidate;
+        }
+        KeReleaseSpinLock(&DxgkAdapterGlobalListLock, RetryIrql);
 
-            LastTried = OtherAdapter;
+        for (RetryIndex = 0; RetryIndex < RetryCount; RetryIndex++)
+        {
+            PDXGKRNL_ADAPTER OtherAdapter = RetryAdapters[RetryIndex];
+            NTSTATUS RetryStatus;
+
             KeInitializeEvent(&Event, NotificationEvent, FALSE);
             RtlZeroMemory(&IoStatus, sizeof(IoStatus));
             Irp = IoBuildDeviceIoControlRequest(IoControlCode,
@@ -8994,31 +8986,38 @@ DxgkCbEvalAcpiMethod(
                                                 FALSE,
                                                 &Event,
                                                 &IoStatus);
-            if (Irp != NULL)
+            if (Irp == NULL)
             {
-                NTSTATUS RetryStatus;
-
-                RetryStatus = IoCallDriver(OtherAdapter->PhysicalDeviceObject, Irp);
-                if (RetryStatus == STATUS_PENDING)
-                {
-                    KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-                    RetryStatus = IoStatus.Status;
-                }
-                DXGKRNL_TRACE("DxgkCbEvalAcpiMethod: companion adapter=%p method=%s -> 0x%08lx\n",
-                              OtherAdapter, AcpiInputBuffer->MethodName, RetryStatus);
-                if (RetryStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
-                    RetryStatus != STATUS_NOT_FOUND)
-                {
-                    Status = RetryStatus;
-                    ExReleaseRundownProtection(&OtherAdapter->ReverseCallbackRundownRef);
-                    break;
-                }
+                RetryAllocationFailed = TRUE;
+                continue;
             }
-            ExReleaseRundownProtection(&OtherAdapter->ReverseCallbackRundownRef);
+
+            RetryStatus = IoCallDriver(OtherAdapter->PhysicalDeviceObject, Irp);
+            if (RetryStatus == STATUS_PENDING)
+            {
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                RetryStatus = IoStatus.Status;
+            }
+            DXGKRNL_TRACE("DxgkCbEvalAcpiMethod: companion adapter=%p method=%s -> 0x%08lx\n",
+                          OtherAdapter, AcpiInputBuffer->MethodName, RetryStatus);
+            if (RetryStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
+                RetryStatus != STATUS_NOT_FOUND)
+            {
+                Status = RetryStatus;
+                break;
+            }
         }
+
+        for (RetryIndex = 0; RetryIndex < RetryCount; RetryIndex++)
+            ExReleaseRundownProtection(&RetryAdapters[RetryIndex]->ReverseCallbackRundownRef);
+
+        if ((Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_NOT_FOUND) &&
+            RetryAllocationFailed)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
     }
 
-Done:    DxgkpReportAcpiEval(Adapter,
+Done:
+    DxgkpReportAcpiEval(Adapter,
                         DeviceUid,
                         Signature,
                         AcpiInputBuffer,
