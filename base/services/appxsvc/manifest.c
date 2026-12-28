@@ -12,8 +12,11 @@
 #define SCHEMA_E_UNEXPECTED_ELEMENT ((HRESULT)0xC00CE014)
 #define SCHEMA_E_MISSING_ATTRIBUTE ((HRESULT)0xC00CE020)
 #define SCHEMA_E_VALUE ((HRESULT)0xC00CE169)
+#define SCHEMA_E_DUPLICATE ((HRESULT)0xC00CE1A1)
 
 #define FOUNDATION_NAMESPACE L"http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+#define UAP10_NAMESPACE L"http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+#define RESTRICTED_NAMESPACE L"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
 #define MAX_DEPTH 16
 
 enum
@@ -27,7 +30,8 @@ enum
     HAS_TARGET = 0x40,
     HAS_ALL = 0x7F,
     HAS_CAPABILITIES = 0x80,
-    HAS_NOT_MAIN = 0x100
+    HAS_NOT_MAIN = 0x100,
+    HAS_FULL_TRUST = 0x200
 };
 
 typedef struct _MANIFEST_READER
@@ -191,6 +195,138 @@ ReadTarget(
 
 static
 BOOL
+IsApplicationId(
+    _In_ PCWSTR Text)
+{
+    BOOL First = TRUE;
+
+    for (; *Text; Text++)
+    {
+        const BOOL Letter = (*Text >= L'a' && *Text <= L'z') || (*Text >= L'A' && *Text <= L'Z');
+
+        if (First ? !Letter : !Letter && *Text != L'.' && !(*Text >= L'0' && *Text <= L'9'))
+            return FALSE;
+        First = *Text == L'.';
+    }
+    return !First;
+}
+
+static
+BOOL
+HasReservedName(
+    _In_ PCWSTR Id)
+{
+    static const PCWSTR Names[] = { L"CON", L"PRN", L"AUX", L"NUL", L"COM", L"LPT" };
+    SIZE_T Length;
+    ULONG Index;
+
+    for (;; Id += Length + 1)
+    {
+        Length = wcscspn(Id, L".");
+        for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+        {
+            if (!_wcsnicmp(Id, Names[Index], 3) && (Index < 4 ? Length == 3 : Length == 4 && Id[3] >= L'1' && Id[3] <= L'9'))
+                return TRUE;
+        }
+        if (!Id[Length])
+            return FALSE;
+    }
+}
+
+static
+BOOL
+IsProgramPath(
+    _In_ PCWSTR Path)
+{
+    const WCHAR Separators[] = { Path[wcscspn(Path, L"\\/")], UNICODE_NULL };
+    SIZE_T Length = wcslen(Path);
+
+    if (Length <= 4 || _wcsicmp(Path + Length - 4, L".exe"))
+        return FALSE;
+    if (wcscspn(Path, L"<>\":%|?*") < Length)
+        return FALSE;
+    for (;; Path += Length + 1)
+    {
+        Length = wcscspn(Path, L"\\/");
+        /* Win32 drops dots and spaces at the end of a part, so ".. " would name the parent too */
+        if (!Length || Path[Length - 1] == L'.' || Path[Length - 1] == L' ')
+            return FALSE;
+        if (!Path[Length])
+            return TRUE;
+        if (Path[Length] != Separators[0])
+            return FALSE;
+    }
+}
+
+static
+BOOL
+HasAttribute(
+    _In_ IXmlReader *Xml,
+    _In_ PCWSTR Name,
+    _In_opt_ PCWSTR Namespace)
+{
+    const BOOL Found = IXmlReader_MoveToAttributeByName(Xml, Name, Namespace) == S_OK;
+
+    IXmlReader_MoveToElement(Xml);
+    return Found;
+}
+
+static
+HRESULT
+ReadApplication(
+    _Inout_ PMANIFEST_READER Reader)
+{
+    PAPPX_MANIFEST Manifest = Reader->Manifest;
+    PAPPX_APPLICATION Application;
+    BOOL HasProgram;
+    HRESULT hr;
+    ULONG Index;
+
+    if (Manifest->ApplicationCount == APPX_MAX_APPLICATIONS)
+        return SCHEMA_E_UNEXPECTED_ELEMENT;
+    if (!Manifest->Applications)
+    {
+        Manifest->Applications = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                           APPX_MAX_APPLICATIONS * sizeof(*Manifest->Applications));
+        if (!Manifest->Applications)
+            return E_OUTOFMEMORY;
+    }
+    Application = &Manifest->Applications[Manifest->ApplicationCount];
+
+    hr = GetAttribute(Reader->Xml, L"Id", TRUE, Application->Id, ARRAYSIZE(Application->Id));
+    if (SUCCEEDED(hr))
+        hr = GetAttribute(Reader->Xml, L"Executable", FALSE, Application->Executable, ARRAYSIZE(Application->Executable));
+    HasProgram = hr == S_OK;
+    if (SUCCEEDED(hr))
+        hr = GetAttribute(Reader->Xml, L"EntryPoint", FALSE, Application->EntryPoint, ARRAYSIZE(Application->EntryPoint));
+    if (FAILED(hr))
+        return hr;
+    if (!IsApplicationId(Application->Id) || (HasProgram && !IsProgramPath(Application->Executable)) ||
+        (hr == S_OK && !Application->EntryPoint[0]))
+    {
+        return SCHEMA_E_VALUE;
+    }
+    if (HasReservedName(Application->Id))
+        return APPX_E_INVALID_MANIFEST;
+    if ((!HasProgram || hr == S_FALSE) && !HasAttribute(Reader->Xml, L"StartPage", NULL) &&
+        !HasAttribute(Reader->Xml, L"RuntimeBehavior", UAP10_NAMESPACE) &&
+        !HasAttribute(Reader->Xml, L"HostId", UAP10_NAMESPACE))
+    {
+        return APPX_E_INVALID_MANIFEST;
+    }
+    /* TODO: Windows 11 lets two applications have names that differ in case only, which the index cannot */
+    for (Index = 0; Index < Manifest->ApplicationCount; Index++)
+    {
+        if (!_wcsicmp(Manifest->Applications[Index].Id, Application->Id))
+            return SCHEMA_E_DUPLICATE;
+    }
+
+    Manifest->ApplicationCount++;
+    return S_OK;
+}
+
+static
+BOOL
 IsAt(
     _In_ const MANIFEST_READER *Reader,
     _In_ ULONG Depth,
@@ -204,7 +340,8 @@ HRESULT
 ReadElement(
     _Inout_ PMANIFEST_READER Reader,
     _In_ PCWSTR Name,
-    _In_ BOOL Foundation)
+    _In_ BOOL Foundation,
+    _In_ BOOL Restricted)
 {
     static const PCWSTR PackageChildren[] =
         { L"Identity", L"Properties", L"Dependencies", L"Resources", L"Applications", L"Capabilities", L"Extensions" };
@@ -242,6 +379,15 @@ ReadElement(
         SetUnsupported(Manifest, Name);
         return S_OK;
     }
+    if (Restricted && IsAt(Reader, 2, L"Capabilities") && !wcscmp(Name, L"Capability"))
+    {
+        WCHAR Capability[256];
+
+        hr = GetAttribute(Reader->Xml, L"Name", TRUE, Capability, ARRAYSIZE(Capability));
+        if (SUCCEEDED(hr) && !wcscmp(Capability, L"runFullTrust"))
+            Reader->Found |= HAS_FULL_TRUST;
+        return hr;
+    }
     if (!Foundation)
         return S_OK;
 
@@ -277,6 +423,8 @@ ReadElement(
         Reader->Found |= HAS_TARGET;
         return ReadTarget(Reader);
     }
+    if (IsAt(Reader, 2, L"Applications"))
+        return wcscmp(Name, L"Application") ? SCHEMA_E_UNEXPECTED_ELEMENT : ReadApplication(Reader);
     return S_OK;
 }
 
@@ -340,6 +488,7 @@ ReadNodes(
     PCWSTR Name, Namespace, Text;
     XmlNodeType Type;
     BOOL Foundation, Empty;
+    ULONG Index;
     HRESULT hr;
 
     for (;;)
@@ -360,7 +509,7 @@ ReadNodes(
             /* A name longer than the buffer is none the parser knows, and stays different once cut */
             StringCchCopyW(Reader->Path[Reader->Depth], ARRAYSIZE(Reader->Path[0]), Foundation ? Name : L"");
             Empty = IXmlReader_IsEmptyElement(Reader->Xml);
-            hr = ReadElement(Reader, Name, Foundation);
+            hr = ReadElement(Reader, Name, Foundation, !wcscmp(Namespace, RESTRICTED_NAMESPACE));
             if (FAILED(hr))
                 return hr;
             if (!Empty)
@@ -385,8 +534,22 @@ ReadNodes(
     assert(Reader->Depth == 0);
     if ((Reader->Found & (HAS_CAPABILITIES | HAS_NOT_MAIN)) == (HAS_CAPABILITIES | HAS_NOT_MAIN))
         return APPX_E_INVALID_MANIFEST;
+    for (Index = 0; Index < Reader->Manifest->ApplicationCount && !(Reader->Found & HAS_FULL_TRUST); Index++)
+    {
+        if (!_wcsicmp(Reader->Manifest->Applications[Index].EntryPoint, APPX_FULL_TRUST_ENTRY_POINT))
+            return APPX_E_INVALID_MANIFEST;
+    }
     /* TODO: the schema code Windows 11 gives for a missing element */
     return (Reader->Found & HAS_ALL) == HAS_ALL ? S_OK : APPX_E_INVALID_MANIFEST;
+}
+
+VOID
+AppxFreeManifest(
+    _Inout_ PAPPX_MANIFEST Manifest)
+{
+    AppxIndexFree(Manifest->Applications);
+    Manifest->Applications = NULL;
+    Manifest->ApplicationCount = 0;
 }
 
 HRESULT
@@ -409,5 +572,7 @@ AppxParseManifest(
     if (SUCCEEDED(hr))
         hr = ReadNodes(&Reader);
     IXmlReader_Release(Reader.Xml);
+    if (FAILED(hr))
+        AppxFreeManifest(Manifest);
     return hr;
 }

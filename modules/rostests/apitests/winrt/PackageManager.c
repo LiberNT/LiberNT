@@ -465,8 +465,8 @@ static const char ManifestFormat[] =
     "<Resources><Resource Language=\"en-us\"/></Resources>\r\n"
     "<Applications><Application Id=\"App\" Executable=\"app.exe\" EntryPoint=\"Windows.FullTrustApplication\">"
     "<uap:VisualElements DisplayName=\"Loose\" Description=\"Loose\" BackgroundColor=\"transparent\""
-    " Square150x150Logo=\"logo.png\" Square44x44Logo=\"logo.png\"/></Application></Applications>\r\n"
-    "<Capabilities><rescap:Capability Name=\"runFullTrust\"/></Capabilities>\r\n"
+    " Square150x150Logo=\"logo.png\" Square44x44Logo=\"logo.png\"/></Application>%ls</Applications>\r\n"
+    "<Capabilities>%ls</Capabilities>\r\n"
     "%s";
 
 typedef LONG (WINAPI *PFN_FINDPACKAGES)(PCWSTR, UINT32, UINT32 *, PWSTR *, UINT32 *, WCHAR *, UINT32 *);
@@ -506,8 +506,15 @@ typedef struct _LOOSE_MANIFEST
     const WCHAR *MinVersion;
     const WCHAR *MaxVersion;
     const WCHAR *Dependency;
+    const WCHAR *Applications;
+    const WCHAR *Capability;
     const char *Tail;
 } LOOSE_MANIFEST;
+
+#define APPLICATION(Id, Attributes) \
+    L"<Application Id=\"" Id L"\" " Attributes L"><uap:VisualElements DisplayName=\"Loose\" Description=\"Loose\"" \
+    L" BackgroundColor=\"transparent\" Square150x150Logo=\"logo.png\" Square44x44Logo=\"logo.png\"/></Application>"
+#define FULL_TRUST L"EntryPoint=\"Windows.FullTrustApplication\""
 
 static const LOOSE_MANIFEST LooseManifests[] =
 {
@@ -530,6 +537,17 @@ static const LOOSE_MANIFEST LooseManifests[] =
     { L"needs", L"1.0.0.0", L"Needs",
       .Dependency = L"<PackageDependency Name=\"LiberNT.MissingPackage\" MinVersion=\"1.0.0.0\""
                     L" Publisher=\"" LOOSE_PUBLISHER L"\"/>" },
+    { L"launch", L"1.0.0.0", L"Launch",
+      .Applications = APPLICATION(L"Second.App", L"Executable=\"sub\\second.exe\" " FULL_TRUST)
+                      APPLICATION(L"Gone", L"Executable=\"gone.exe\" " FULL_TRUST) },
+    { L"distrust", L"1.0.0.0", L"Distrust", .Capability = L"<Capability Name=\"internetClient\"/>" },
+    { L"outside", L"1.0.0.0", L"Outside", .Applications = APPLICATION(L"B", L"Executable=\"..\\b.exe\" " FULL_TRUST) },
+    { L"library", L"1.0.0.0", L"Library", .Applications = APPLICATION(L"B", L"Executable=\"b.dll\" " FULL_TRUST) },
+    { L"badid", L"1.0.0.0", L"Bad Id", .Applications = APPLICATION(L"B-1", L"Executable=\"b.exe\" " FULL_TRUST) },
+    { L"reserved", L"1.0.0.0", L"Reserved Id", .Applications = APPLICATION(L"B.Nul", L"Executable=\"b.exe\" " FULL_TRUST) },
+    { L"sameid", L"1.0.0.0", L"Same Id", .Applications = APPLICATION(L"App", L"Executable=\"b.exe\" " FULL_TRUST) },
+    { L"noprogram", L"1.0.0.0", L"No program", .Applications = APPLICATION(L"B", FULL_TRUST) },
+    { L"noentry", L"1.0.0.0", L"No entry point", .Applications = APPLICATION(L"B", L"Executable=\"b.exe\"") },
 };
 
 static void
@@ -556,6 +574,8 @@ MakeLooseFolder(
                        Loose->MinVersion ? Loose->MinVersion : L"10.0.17763.0",
                        Loose->MaxVersion ? Loose->MaxVersion : L"10.0.26100.0",
                        Loose->Dependency ? Loose->Dependency : L"",
+                       Loose->Applications ? Loose->Applications : L"",
+                       Loose->Capability ? Loose->Capability : L"<rescap:Capability Name=\"runFullTrust\"/>",
                        Loose->Tail ? Loose->Tail : "</Package>");
     ok(Length > 0 && Length < (int)sizeof(Manifest), "The manifest has %d bytes\n", Length);
     if (Length > 0 && Length < (int)sizeof(Manifest))
@@ -1121,6 +1141,7 @@ SetDeveloperMode(
 #define XML_PATTERN ((HRESULT)0xC00CE169)
 #define XML_MISSING_ATTRIBUTE ((HRESULT)0xC00CE020)
 #define XML_UNEXPECTED_ELEMENT ((HRESULT)0xC00CE014)
+#define XML_DUPLICATE ((HRESULT)0xC00CE1A1)
 
 static BOOL
 MakeLooseRoot(VOID)
@@ -1186,6 +1207,14 @@ TestLoosePackages(
     CHECK_DEPLOYMENT(REGISTER(L"publisher", "no publisher"), APPX_E_INVALID_MANIFEST, XML_MISSING_ATTRIBUTE);
     CHECK_DEPLOYMENT(REGISTER(L"element", "unknown element"), APPX_E_INVALID_MANIFEST, XML_UNEXPECTED_ELEMENT);
     CHECK_DEPLOYMENT(REGISTER(L"machine", "unknown architecture"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"outside", "program outside the package"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"library", "program that is not an .exe"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"badid", "bad application id"), APPX_E_INVALID_MANIFEST, XML_PATTERN);
+    CHECK_DEPLOYMENT(REGISTER(L"reserved", "application id with a reserved name"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"sameid", "application id used twice"), APPX_E_INVALID_MANIFEST, XML_DUPLICATE);
+    CHECK_DEPLOYMENT(REGISTER(L"noprogram", "application without a program"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"noentry", "application without an entry point"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
+    CHECK_DEPLOYMENT(REGISTER(L"distrust", "full trust without the capability"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
     CHECK_DEPLOYMENT(REGISTER(L"order", "versions out of order"), APPX_E_INVALID_MANIFEST, APPX_E_INVALID_MANIFEST);
     CHECK_DEPLOYMENT(REGISTER(L"oid", "publisher of an unsigned package"),
                      WIN32_HR(ERROR_SIGNED_PACKAGE_INVALID_PUBLISHER_NAMESPACE),

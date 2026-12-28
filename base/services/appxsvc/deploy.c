@@ -680,6 +680,7 @@ AppxDeployRegister(
         hr = RegisterLocked(Deployment, Detail, Text);
         ReleaseSRWLockExclusive(&DeploymentLock);
     }
+    AppxFreeManifest(&Deployment->Manifest);
     HeapFree(GetProcessHeap(), 0, Deployment);
     return hr;
 }

@@ -25,6 +25,10 @@ extern "C" {
 #define APPX_VALUE_MANIFEST_HASH L"ManifestHash"
 #define APPX_VALUE_INSTALL_TIME L"InstallTime"
 
+#define APPX_KEY_APPLICATIONS L"Applications"
+#define APPX_VALUE_EXECUTABLE L"Executable"
+#define APPX_VALUE_ENTRY_POINT L"EntryPoint"
+
 #define APPX_STATE_PENDING 1
 #define APPX_STATE_READY 2
 
@@ -48,6 +52,7 @@ LONG AppxIndexListUser(_In_ PCWSTR Sid, _Outptr_ PAPPX_NAME_LIST *List);
 LONG AppxIndexCurrentUser(_Out_writes_(APPX_INDEX_NAME_SIZE) PWSTR Sid);
 BOOL AppxIndexHasUser(_In_ PCWSTR Sid, _In_ PCWSTR FullName);
 LONG AppxIndexReadString(_In_ PCWSTR FullName, _In_ PCWSTR Value, _Outptr_ PWSTR *Data);
+LONG AppxIndexReadApplication(_In_ PCWSTR FullName, _In_ PCWSTR Id, _In_ PCWSTR Value, _Outptr_ PWSTR *Data);
 LONG AppxIndexReadInstallTime(_In_ PCWSTR Sid, _In_ PCWSTR FullName, _Out_ PULONGLONG Time);
 DWORD AppxIndexReadState(_In_ PCWSTR Root, _In_opt_ PCWSTR Sid, _In_ PCWSTR FullName);
 

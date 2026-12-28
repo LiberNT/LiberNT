@@ -21,6 +21,19 @@
 #define APPX_MANIFEST_MAX_SIZE (16 * 1024 * 1024)
 #define APPX_HASH_SIZE 32
 
+#define APPX_APPLICATION_ID_SIZE 65
+#define APPX_EXECUTABLE_SIZE 257
+#define APPX_ENTRY_POINT_SIZE 257
+#define APPX_MAX_APPLICATIONS 100
+#define APPX_FULL_TRUST_ENTRY_POINT L"Windows.FullTrustApplication"
+
+typedef struct _APPX_APPLICATION
+{
+    WCHAR Id[APPX_APPLICATION_ID_SIZE];
+    WCHAR Executable[APPX_EXECUTABLE_SIZE];
+    WCHAR EntryPoint[APPX_ENTRY_POINT_SIZE];
+} APPX_APPLICATION, *PAPPX_APPLICATION;
+
 typedef struct _APPX_MANIFEST
 {
     WCHAR Name[51];
@@ -38,6 +51,8 @@ typedef struct _APPX_MANIFEST
     WCHAR Dependency[51];
     /* The name of a feature the package needs and the service does not have, empty when there is none */
     WCHAR Unsupported[64];
+    ULONG ApplicationCount;
+    PAPPX_APPLICATION Applications;
 } APPX_MANIFEST, *PAPPX_MANIFEST;
 
 typedef struct _APPX_INDEX_ENTRY
@@ -50,6 +65,7 @@ typedef struct _APPX_INDEX_ENTRY
 
 /* manifest.c */
 HRESULT AppxParseManifest(_In_ IStream *Stream, _Out_ PAPPX_MANIFEST Manifest);
+VOID AppxFreeManifest(_Inout_ PAPPX_MANIFEST Manifest);
 BOOL AppxParseVersion(_In_ PCWSTR Text, _Out_ PULONGLONG Version);
 
 /* index.c */

@@ -44,7 +44,7 @@ typedef enum _STOP_KIND
     StopErrorsFromNow
 } STOP_KIND;
 
-static KEY Keys[32], Saved[32];
+static KEY Keys[64], Saved[64];
 static ULONGLONG Clock;
 static STOP_KIND StopKind;
 static unsigned Checks, Failures, Writes, StopWrite, RecoveryWrite, OpenKeys;
@@ -145,9 +145,20 @@ static KEY *AddKey(PCWSTR Path)
     return &Keys[i];
 }
 
+static PCWSTR PathOf(HKEY Root, PCWSTR Path)
+{
+    static WCHAR Full[256];
+
+    if (Root == HKEY_LOCAL_MACHINE)
+        return Path;
+    if (_snwprintf(Full, ARRAYSIZE(Full), L"%s\\%s", ((KEY *)Root)->Path, Path) >= (int)ARRAYSIZE(Full) - 1)
+        abort();
+    return Full;
+}
+
 LSTATUS WINAPI RegOpenKeyExW(HKEY Root, LPCWSTR Path, DWORD Options, REGSAM Access, PHKEY Result)
 {
-    KEY *Key = FindKey(Path);
+    KEY *Key = FindKey(PathOf(Root, Path));
 
     if (!Key)
         return ERROR_FILE_NOT_FOUND;
@@ -159,6 +170,7 @@ LSTATUS WINAPI RegOpenKeyExW(HKEY Root, LPCWSTR Path, DWORD Options, REGSAM Acce
 LSTATUS WINAPI RegCreateKeyExW(HKEY Root, LPCWSTR Path, DWORD Reserved, LPWSTR Class, DWORD Options, REGSAM Access,
                                const LPSECURITY_ATTRIBUTES Attributes, PHKEY Result, LPDWORD Disposition)
 {
+    Path = PathOf(Root, Path);
     if (!FindKey(Path) && !BeforeWrite())
         return ERROR_DISK_FULL;
     OpenKeys++;
@@ -259,22 +271,22 @@ LSTATUS WINAPI RegEnumKeyExW(HKEY Key, DWORD Index, LPWSTR Name, LPDWORD Length,
 
 LSTATUS WINAPI RegDeleteKeyExW(HKEY Parent, LPCWSTR Name, REGSAM Access, DWORD Reserved)
 {
-    WCHAR Path[256];
-    KEY *Key;
+    KEY *Key = FindKey(PathOf(Parent, Name));
 
-    _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s", ((KEY *)Parent)->Path, Name);
-    Key = FindKey(Path);
     if (!Key)
         return ERROR_FILE_NOT_FOUND;
+    if (Child(Key, 0))
+        return ERROR_ACCESS_DENIED;
     if (!BeforeWrite())
         return ERROR_DISK_FULL;
     Key->Used = FALSE;
-    Touch((KEY *)Parent);
+    Touch(ParentOf(Key));
     return ERROR_SUCCESS;
 }
 
 static LONG Deploy(PCWSTR Sid, PCWSTR FullName, PCWSTR OldFullName)
 {
+    static APPX_APPLICATION Applications[] = { { L"App", L"a.exe", L"First" }, { L"Second.App", L"b\\b.exe", L"Second" } };
     static APPX_MANIFEST Manifest;
     APPX_INDEX_ENTRY Entry = { FullName, FullName, &Manifest };
 
@@ -282,7 +294,31 @@ static LONG Deploy(PCWSTR Sid, PCWSTR FullName, PCWSTR OldFullName)
     wcscpy(Manifest.DisplayName, FullName);
     wcscpy(Manifest.PublisherDisplayName, L"Test");
     wcscpy(Manifest.Logo, L"logo.png");
+    Manifest.ApplicationCount = ARRAYSIZE(Applications);
+    Manifest.Applications = Applications;
     return AppxIndexUpdate(Sid, &Entry, OldFullName, 42);
+}
+
+static void CheckApplication(PCWSTR FullName, PCWSTR Id, PCWSTR Value, PCWSTR Expected)
+{
+    PWSTR Text;
+
+    CHECK(AppxIndexReadApplication(FullName, Id, Value, &Text) == ERROR_SUCCESS);
+    CHECK(Text && !wcscmp(Text, Expected));
+    AppxIndexFree(Text);
+}
+
+static void CheckApplications(PCWSTR FullName)
+{
+    PWSTR Text;
+
+    CheckApplication(FullName, L"App", APPX_VALUE_EXECUTABLE, L"a.exe");
+    CheckApplication(FullName, L"App", APPX_VALUE_ENTRY_POINT, L"First");
+    CheckApplication(FullName, L"Second.App", APPX_VALUE_EXECUTABLE, L"b\\b.exe");
+    CheckApplication(FullName, L"second.app", APPX_VALUE_ENTRY_POINT, L"Second");
+    CHECK(AppxIndexReadApplication(FullName, L"Third", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
+    CHECK(AppxIndexReadApplication(FullName, L"", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
+    CHECK(AppxIndexReadApplication(FullName, L"..\\App", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
 }
 
 /* Which of the two versions the user sees: 0 none, 1 the old one, 2 the new one, -1 anything else */
@@ -310,6 +346,7 @@ static int Visible(PCWSTR Sid)
         CHECK(AppxIndexReadInstallTime(Sid, Names->Names[i], &Time) == ERROR_SUCCESS && Time == 42);
         CHECK(AppxIndexSameManifest(Names->Names[i], Hash));
         CHECK(AppxIndexHasUser(Sid, Names->Names[i]));
+        CheckApplications(Names->Names[i]);
         if (!wcscmp(Names->Names[i], OTHER))
             continue;
         Result = Result ? -1 : !wcscmp(Names->Names[i], OLD) ? 1 : !wcscmp(Names->Names[i], NEW) ? 2 : -1;
@@ -361,6 +398,7 @@ static void CheckReady(PCWSTR FullName)
         AppxIndexFree(Text);
     }
     CHECK(AppxIndexSameManifest(FullName, Hash));
+    CheckApplications(FullName);
 }
 
 /* Recovery changes nothing a reader sees and leaves no entry a reader does not see */
