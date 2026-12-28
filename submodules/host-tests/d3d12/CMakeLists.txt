@@ -19,3 +19,6 @@ host_c_test(NAME d3d12.queue_clock SOURCE t_queue_clock.cpp COMPONENT d3d12
 host_c_test(NAME d3d12.release_wait SOURCE t_release_wait.cpp COMPONENT d3d12
             DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H
                     WIDL_EXPLICIT_AGGREGATE_RETURNS)
+host_c_test(NAME d3d12.newest_frame SOURCE t_newest_frame.cpp COMPONENT d3d12
+            DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H
+                    WIDL_EXPLICIT_AGGREGATE_RETURNS)
