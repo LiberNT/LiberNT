@@ -11,7 +11,7 @@
 #endif
 #define DISPLAY_MODES 8
 
-static GRAPHICS_DEVICE Devices[DISPLAY_COUNT];
+static GRAPHICS_DEVICE Devices[DISPLAY_COUNT], *PrimaryDevice;
 static DEVMODEW Modes[DISPLAY_COUNT][DISPLAY_MODES];
 static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
@@ -98,6 +98,7 @@ static VOID StartDesktop(ULONG Displays)
     gpmdev = &Desktop.Mdev;
     GlobalPdev.cPdevRefs = 1;
     ServerInfo.BitCount = 32;
+    PrimaryDevice = &Devices[0];
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
     ModeSets = FailedModeSets = Broadcasts = RemovedReleases = 0;
@@ -112,7 +113,7 @@ static VOID StartDesktop(ULONG Displays)
         Devices[i].StateFlags = (i < Displays ? DISPLAY_DEVICE_ATTACHED_TO_DESKTOP : 0) | (i == 0 ? DISPLAY_DEVICE_PRIMARY_DEVICE : 0);
         Devices[i].lMonitorEvent = 0;
         Devices[i].bLeftThisSession = FALSE;
-        SourceOn[i] = i < Displays;
+        SourceOn[i] = TRUE;
         Lost[i] = FALSE;
         NoMonitorAnswer[i] = FALSE;
         Devices[i].dwMonCnt = 0;
@@ -253,15 +254,41 @@ static BOOL Chosen[DISPLAY_COUNT];
 
 BOOL EngpHasSavedDisplayAttach(PGRAPHICS_DEVICE pGraphicsDevice) { return !Seeded[pGraphicsDevice - Devices] || Chosen[pGraphicsDevice - Devices]; }
 BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+/* A device that is freed leaves no primary one, and the next update of the list chooses another */
+static VOID ForgetPrimary(ULONG Index)
+{
+    if (PrimaryDevice == &Devices[Index])
+        PrimaryDevice = NULL;
+}
+
+/* As in device.c, only the device that was the primary one loses the flag */
 VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
 {
+    if (PrimaryDevice != pGraphicsDevice)
+    {
+        if (PrimaryDevice != NULL)
+            PrimaryDevice->StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+        pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+        PrimaryDevice = pGraphicsDevice;
+    }
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+}
+NTSTATUS EngpUpdateGraphicsDeviceList(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
     ULONG i;
 
-    for (i = 0; i < DISPLAY_COUNT; i++)
-        Devices[i].StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
-    pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+    for (i = 0; PrimaryDevice == NULL && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (EngpIsDisplayAttached(pGraphicsDevice))
+            PrimaryDevice = pGraphicsDevice;
+    }
+    if (PrimaryDevice == NULL)
+        PrimaryDevice = EngpFindGraphicsDevice(NULL, 0);
+    if (PrimaryDevice != NULL)
+        PrimaryDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+    return STATUS_SUCCESS;
 }
-NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
 /* Without a timer thread the wait for a monitor is over at once */
 UINT_PTR FASTCALL IntSetTimer(PWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Procedure, INT Type) { return 0; }
 VOID FASTCALL UserWakeDesktopThread(PUSER_SESSION Session) { }

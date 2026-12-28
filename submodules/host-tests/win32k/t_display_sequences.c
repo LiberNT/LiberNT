@@ -160,8 +160,10 @@ BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { ret
 
 VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID)
 {
-    if (DesktopDisplay(DISCONNECTED) == NULL)
-        Gone[DISCONNECTED] = TRUE;
+    if (DesktopDisplay(DISCONNECTED) != NULL)
+        return;
+    Gone[DISCONNECTED] = TRUE;
+    ForgetPrimary(DISCONNECTED);
 }
 
 VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID)
@@ -171,7 +173,10 @@ VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID)
     for (i = 0; i < DISCONNECTED; i++)
     {
         if (Removed[i] && DesktopDisplay(i) == NULL && (gppdevDetached == NULL || gppdevDetached->pGraphicsDevice != &Devices[i]))
+        {
             Gone[i] = TRUE;
+            ForgetPrimary(i);
+        }
     }
 }
 

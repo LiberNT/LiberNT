@@ -180,8 +180,10 @@ PGRAPHICS_DEVICE NTAPI EngpGetDisconnectedGraphicsDevice(VOID)
 
 VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID)
 {
-    if (DesktopDisplay(DISCONNECTED) == NULL)
-        Gone[DISCONNECTED] = TRUE;
+    if (DesktopDisplay(DISCONNECTED) != NULL)
+        return;
+    Gone[DISCONNECTED] = TRUE;
+    ForgetPrimary(DISCONNECTED);
 }
 
 VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID)
@@ -191,7 +193,10 @@ VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID)
     for (i = 0; i < DISCONNECTED; i++)
     {
         if (Removed[i] && DesktopDisplay(i) == NULL && (gppdevDetached == NULL || gppdevDetached->pGraphicsDevice != &Devices[i]))
+        {
             Gone[i] = TRUE;
+            ForgetPrimary(i);
+        }
     }
 }
 
@@ -229,6 +234,9 @@ PMONITOR NTAPI UserMonitorFromRect(PRECTL Rect, DWORD Flags)
 BOOL FASTCALL IntIsJobUiLimited(ULONG Limit) { return FALSE; }
 BOOLEAN FASTCALL UserIsLogonProcess(HANDLE ProcessId) { return FALSE; }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 0; }
+VOID NTAPI RtlSetActiveConsoleId(ULONG SessionId) { }
+ULONG NTAPI RtlGetActiveConsoleId(VOID) { return 0; }
+BOOLEAN NTAPI UserChangeConsoleInput(VOID) { return TRUE; }
 VOID FASTCALL UserEnterExclusive(VOID) { }
 BOOL FASTCALL UserIsEntered(VOID) { return TRUE; }
 HWND FASTCALL UserGetShellWindow(VOID) { return NULL; }
@@ -603,23 +611,113 @@ static VOID TestBoot(ULONG Displays, ULONG Only)
     {
         SavedAttach[i] = i == Only;
         Lost[i] = i == Only;
-        SourceOn[i] = i == Holder;
-        Devices[i].bSourceOff = i != Holder;
-        Devices[i].StateFlags = i == Holder ? DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE : 0;
+        SourceOn[i] = TRUE;
+        Devices[i].StateFlags = i == Holder ? DISPLAY_DEVICE_ATTACHED_TO_DESKTOP : 0;
         Devices[i].cDevModes = i == Holder ? ModeCounts[i] : 0;
     }
+    PrimaryDevice = NULL;
+    EngpSetPrimaryGraphicsDevice(&Devices[Holder]);
     GlobalPdev.pGraphicsDevice = &Devices[Holder];
+    UserFirstDesktopShown();
     UserQueueDisplayConfigurationUpdate();
     RunPasses();
-    Check("the start without the saved display", 1 << Holder);
+    HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Holder) != NULL);
     FailAttach = TRUE;
     Plug(All);
-    Check("the saved display cannot join", 1 << Holder);
+    HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(Holder) != NULL);
     FailAttach = FALSE;
     UserQueueDisplayConfigurationUpdate();
     RunPasses();
     Check("the saved display is there", 1 << Only);
     HOST_CHECK(SavedAttach[Only] == 1 && SavedAttach[Holder] == 0);
+}
+
+/* A start leaves the outputs of all displays on. The desktop is on the displays that are saved on and have a monitor, or on the first one. */
+static ULONG StartSession(ULONG Displays, ULONG Saved, ULONG Connected)
+{
+    ULONG i, Mask = Saved & Connected, First = 0;
+    PPDEVOBJ Remaining;
+    LONG x = 0;
+
+    StartDevices(Displays, Displays);
+    for (i = 0; i < Displays; i++)
+    {
+        SavedAttach[i] = (Saved >> i) & 1;
+        Lost[i] = !((Connected >> i) & 1);
+    }
+    if (Mask == 0)
+        Mask = 1;
+    for (i = 0; i < Displays; i++)
+    {
+        if (!((Mask >> i) & 1))
+            HOST_CHECK(PDEVOBJ_bDetachDisplay(&gpmdev, DesktopDisplay(i), &Remaining));
+    }
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        gpmdev->dev[i].ppdev->pdmwDev->dmPosition.x = x;
+        x += (LONG)gpmdev->dev[i].ppdev->pdmwDev->dmPelsWidth;
+    }
+    while (!((Mask >> First) & 1))
+        First++;
+    EngpSetPrimaryGraphicsDevice(&Devices[First]);
+    for (i = 0; i < Displays; i++)
+        HOST_CHECK(SourceOn[i] && !Devices[i].bSourceOff);
+    return Mask;
+}
+
+/* The monitors that are kept off get no signal, from the start or from when they are connected, and the others do not flicker */
+static VOID TestStart(ULONG Displays, ULONG Saved, ULONG Connected)
+{
+    const ULONG All = (1 << Displays) - 1;
+    ULONG i, Mask = StartSession(Displays, Saved, Connected);
+    char Case[80];
+
+    snprintf(Case, sizeof(Case), "start of %u displays, 0x%x on, 0x%x connected", Displays, Saved, Connected);
+    UserFirstDesktopShown();
+    RunPasses();
+    if ((Mask & Connected) == 0 && Connected != 0)
+        Mask = Connected & (0 - Connected);
+    for (i = 0; i < Displays; i++)
+    {
+        HOST_CHECK_MSG((DesktopDisplay(i) != NULL) == ((Mask >> i) & 1), "%s: display %u is %s the desktop", Case, i, DesktopDisplay(i) ? "on" : "off");
+        if (((Connected | Mask) >> i) & 1)
+            HOST_CHECK_MSG(SourceOn[i] == ((Mask >> i) & 1), "%s: source %u is %s", Case, i, SourceOn[i] ? "on" : "off");
+        if ((Mask >> i) & 1)
+            HOST_CHECK_MSG(SourceSwitches[i] == 0 || Moves != 0, "%s: source %u was switched", Case, i);
+    }
+    if (Connected == All && Saved == All)
+        HOST_CHECK_MSG(Broadcasts == 0 && ModeSets == 0 && Moves == 0, "%s: the desktop changed", Case);
+    if (Saved == 0)
+        return;
+    Plug(All);
+    Check(Case, Saved);
+}
+
+/* A session that gets the console back finds the outputs of all displays on, and its desktop goes to those that are saved on */
+static VOID TestConsoleReturns(ULONG Displays, ULONG Saved)
+{
+    ULONG i;
+    char Case[80];
+
+    snprintf(Case, sizeof(Case), "the console returns with %u displays, 0x%x on", Displays, Saved);
+    StartDevices(Displays, 1);
+    for (i = 0; i < Displays; i++)
+    {
+        SavedAttach[i] = (Saved >> i) & 1;
+        SourceOn[i] = TRUE;
+        Devices[i].StateFlags = 0;
+    }
+    GlobalPdev.pGraphicsDevice = EngpGetDisconnectedGraphicsDevice();
+    Devices[DISCONNECTED].StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+    PrimaryDevice = NULL;
+    gbConsoleSession = FALSE;
+    UserFirstDesktopShown();
+    HOST_CHECK_MSG(SourceSwitches[0] + SourceSwitches[1] + SourceSwitches[2] == 0, "a session without the console switches outputs");
+    HOST_CHECK(UserAttachConsole() == ERROR_SUCCESS && gbConsoleSession);
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        HOST_CHECK_MSG(!(Devices[i].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) || DesktopDisplay(i) != NULL, "%s: main display %u is off", Case, i);
+    HOST_CHECK(RunPasses() <= 6);
+    Check(Case, Saved);
 }
 
 /* One of three monitors drops out during the start and is back a moment later */
@@ -1082,6 +1180,16 @@ int main(void)
     }
     for (i = 0; i < 6; i++)
         TestBootDrop(i % 3, i / 3);
+    for (i = 1; i <= 3; i++)
+    {
+        for (Only = 0; Only < 1u << i; Only++)
+        {
+            for (First = 0; First < 1u << i; First++)
+                TestStart(i, Only, First);
+            if (Only != 0)
+                TestConsoleReturns(i, Only);
+        }
+    }
     TestNewBesideHolder();
     TestSessionChoice();
     TestSessionChoiceStays();

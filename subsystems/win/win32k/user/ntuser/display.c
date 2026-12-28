@@ -4246,6 +4246,9 @@ UserAttachConsole(VOID)
 
 leave:
     UserEndDisplayJoin();
+    /* The displays that are saved on join, and the others go off */
+    if (lRet == ERROR_SUCCESS)
+        UserQueueDisplayConfigurationUpdate();
     if (pdm)
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
     PDEVOBJ_vRelease(ppdev);
@@ -4900,6 +4903,39 @@ UserOnUnpluggedDisplays(VOID)
     return bConnected;
 }
 
+/* A display starts with its output on. One that has a monitor and stays off the desktop does not keep it lit */
+static VOID
+UserSwitchOffUnusedOutputs(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdevMain;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(gpDisplayJoinThread == NULL);
+    /* The desktop may still need one of them */
+    if (gpmdev == NULL || !gbConsoleSession || gppdevDetached != NULL || UserOnDisconnectedDisplay() || UserOnUnpluggedDisplays())
+        return;
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !pGraphicsDevice->bSourceOff &&
+            UserDisplayHasMonitor(pGraphicsDevice) && !UserDetachedDisplayRejoins(pGraphicsDevice))
+        {
+            UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
+        }
+    }
+}
+
+VOID
+UserFirstDesktopShown(VOID)
+{
+    if (UserOnUnpluggedDisplays())
+        UserQueueDisplayConfigurationUpdate();
+    else
+        UserSwitchOffUnusedOutputs();
+}
+
 static VOID CALLBACK
 UserUnpluggedDisplayTimer(
     _In_ HWND hwnd,
@@ -5096,6 +5132,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         if (gpmdev->cDev > 1)
             UserDetachDisplaysRearranged(NULL);
     }
+    if (lUpdate & DISPLAY_UPDATE_EVENT)
+        UserSwitchOffUnusedOutputs();
 }
 
 VOID
