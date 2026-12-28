@@ -240,6 +240,38 @@ TestGet(PCWSTR Option, PCSTR What)
 }
 
 static VOID
+TestWow64Executable(VOID)
+{
+    static const WCHAR FileName[] = L"\\tzutil.exe";
+    WCHAR Path[MAX_PATH];
+    BOOL Wow64 = FALSE;
+    UINT Length;
+    DWORD Type;
+
+    if (!IsWow64Process(GetCurrentProcess(), &Wow64))
+    {
+        ok(FALSE, "IsWow64Process failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!Wow64)
+        return;
+
+    Length = GetSystemWow64DirectoryW(Path, ARRAYSIZE(Path));
+    ok(Length && Length <= ARRAYSIZE(Path) - ARRAYSIZE(FileName),
+       "GetSystemWow64DirectoryW returned %u\n", Length);
+    if (!Length || Length > ARRAYSIZE(Path) - ARRAYSIZE(FileName))
+        return;
+
+    memcpy(Path + Length, FileName, sizeof(FileName));
+    if (!GetBinaryTypeW(Path, &Type))
+    {
+        ok(FALSE, "GetBinaryTypeW failed for the WoW64 tzutil.exe with %lu\n", GetLastError());
+        return;
+    }
+    ok(Type == SCS_32BIT_BINARY, "The WoW64 tzutil.exe has binary type %lu\n", Type);
+}
+
+static VOID
 TestSet(PCWSTR Argument, PCWSTR KeyName, BOOL DstOff, WORD StandardMonth, WORD DaylightMonth)
 {
     DYNAMIC_TIME_ZONE_INFORMATION Zone;
@@ -318,6 +350,11 @@ START_TEST(tzutil)
        GetLastError());
     TestGet(L"/g", "start");
     TestGet(L"/G", "start");
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LAUNCH_ONLY", NULL, 0))
+    {
+        TestWow64Executable();
+        return;
+    }
     TestList();
 
     Result = RunTool(L"tzutil", L"/?", NULL);

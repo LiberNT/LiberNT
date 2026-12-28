@@ -1349,12 +1349,18 @@ NTSTATUS
 NtfsFlushVolumeContext(_In_opt_ void* Context)
 {
     PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
 
+    PAGED_CODE();
     DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject)
         return STATUS_INVALID_PARAMETER;
 
-    return NtfsCacheFlushAll(DeviceObject);
+    Status = NtfsCacheFlushAll(DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtfsDiskFlushMediaKm(DeviceObject);
 }
 
 NTSTATUS

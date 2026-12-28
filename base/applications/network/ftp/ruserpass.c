@@ -65,8 +65,12 @@ int ruserpass(const char *host, char **aname, char **apass, char **aacct)
 
 	hdir = getenv("HOME");
 	if (hdir == NULL)
-		hdir = ".";
-	(void) sprintf(buf, "%s/.netrc", hdir);
+		hdir = getenv("USERPROFILE");
+	if (hdir == NULL)
+		return(0);
+	c = snprintf(buf, sizeof(buf), "%s/.netrc", hdir);
+	if (c < 0 || c >= (int)sizeof(buf))
+		return(0);
 	cfile = fopen(buf, "r");
 	if (cfile == NULL) {
 		if (errno != ENOENT)
@@ -126,7 +130,7 @@ next:
 			}
 			break;
 		case PASSWD:
-			if (strcmp(*aname, "anonymous") &&
+			if ((*aname == 0 || strcmp(*aname, "anonymous")) &&
 			    fstat(fileno(cfile), &stb) >= 0 &&
 			    (stb.st_mode & 077) != 0) {
 	fprintf(stderr, "Error - .netrc file not correct mode.\n");
@@ -166,7 +170,7 @@ next:
 			}
 			tmp = macros[macnum].mac_name;
 			*tmp++ = c;
-			for (i=0; i < 8 && (c=getc(cfile)) != EOF &&
+			for (i=0; i < 7 && (c=getc(cfile)) != EOF &&
 			    !isspace(c); ++i) {
 				*tmp++ = c;
 			}
@@ -241,6 +245,8 @@ static int token(void)
       while ((c = getc(cfile)) != EOF && c != '"') {
          if (c == '\\')
             c = getc(cfile);
+         if (cp == tokval + sizeof(tokval) - 1)
+            goto toolong;
          *cp++ = c;
       }
    } else {
@@ -249,6 +255,8 @@ static int token(void)
              && c != '\n' && c != '\t' && c != ' ' && c != ',' && c != '\r') {
          if (c == '\\')
             c = getc(cfile);
+         if (cp == tokval + sizeof(tokval) - 1)
+            goto toolong;
          *cp++ = c;
       }
    }
@@ -259,4 +267,8 @@ static int token(void)
       if (!strcmp(t->tokstr, tokval))
          return (t->tval);
    return (ID);
+
+toolong:
+   fprintf(stderr, "A word in .netrc is too long.\n");
+   return (0);
 }

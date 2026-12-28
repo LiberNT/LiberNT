@@ -1,0 +1,94 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resource identifiers of the object picker
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define IDD_PICKER 101
+#define IDD_NOT_FOUND 102
+#define IDD_MULTIPLE 103
+#define IDD_TYPES 104
+#define IDD_LOCATIONS 105
+#define IDD_ADVANCED 106
+#define IDD_MESSAGE 107
+
+#define IDC_MULTIPLE_TEXT 153
+#define IDC_MATCHES 154
+#define IDC_MESSAGE_ICON 182
+#define IDC_MESSAGE_TEXT 183
+#define IDC_NOT_FOUND_TEXT 197
+#define IDC_CORRECT 198
+#define IDC_CORRECTED 199
+#define IDC_REMOVE 200
+#define IDC_GRIP 207
+#define IDC_NAMES 214
+#define IDC_TYPES 230
+#define IDC_TYPES_TEXT 231
+#define IDC_LOCATIONS 232
+#define IDC_LOCATION_TEXT 233
+#define IDC_CHECK_NAMES 235
+#define IDC_ADVANCED 236
+#define IDC_TYPE_LIST 239
+#define IDC_LOCATION_TREE 241
+#define IDC_FIND_NOW 259
+#define IDC_STOP 260
+#define IDC_RESULTS 282
+#define IDC_LABEL_TYPES 301
+#define IDC_LABEL_LOCATION 302
+#define IDC_LABEL_NAMES 303
+#define IDC_LABEL_LIST 304
+#define IDC_LABEL_TOP 305
+#define IDC_STATUS 306
+
+#define IDI_USER 1
+#define IDI_GROUP 2
+
+#define IDS_RIGHT_TO_LEFT 1
+#define IDS_SELECT_USERS 10
+#define IDS_SELECT_GROUPS 11
+#define IDS_SELECT_BOTH 12
+#define IDS_SELECT_USER 13
+#define IDS_SELECT_GROUP 14
+#define IDS_SELECT_ONE 15
+#define IDS_ADVANCED_TITLE 16
+#define IDS_NOT_FOUND_TITLE 17
+#define IDS_MULTIPLE_TITLE 18
+#define IDS_TYPES_TITLE 19
+#define IDS_LOCATIONS_TITLE 20
+#define IDS_KINDS 30           /* + a combination of PICK_* */
+#define IDS_LABEL_TYPES 40
+#define IDS_LABEL_LOCATION 41
+#define IDS_LABEL_NAMES 42
+#define IDS_LABEL_NAME 43
+#define IDS_BUTTON_TYPES 44
+#define IDS_BUTTON_LOCATIONS 45
+#define IDS_BUTTON_CHECK 46
+#define IDS_BUTTON_ADVANCED 47
+#define IDS_BUTTON_FIND 48
+#define IDS_BUTTON_STOP 49
+#define IDS_BUTTON_OK 50
+#define IDS_BUTTON_CANCEL 51
+#define IDS_BUTTON_CLOSE 52
+#define IDS_CORRECT 53
+#define IDS_REMOVE 54
+#define IDS_MATCHES 55
+#define IDS_RESULTS 56
+#define IDS_TYPES_TOP 57
+#define IDS_TYPES_LIST 58
+#define IDS_LOCATIONS_TOP 59
+#define IDS_LOCATIONS_LIST 60
+#define IDS_COLUMN_NAME 61
+#define IDS_COLUMN_FOLDER 62
+#define IDS_NOT_FOUND 70
+#define IDS_OTHER_PLACE 71
+#define IDS_MULTIPLE 72
+#define IDS_ONE_NAME 73
+#define IDS_CHECKING 74
+#define IDS_SEARCHING 75
+#define IDS_FOUND 76
+#define IDS_NO_ANSWER 77
+#define IDS_CANNOT_LIST 78
+#define IDS_NO_MEMORY 79

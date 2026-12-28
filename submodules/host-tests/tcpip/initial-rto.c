@@ -11,17 +11,8 @@
 #include <lwip/priv/tcp_priv.h>
 #include "../hostwdk/include/hostcheck.h"
 
-typedef uint32_t ULONG;
-typedef struct tcp_pcb *PTCP_PCB;
-typedef struct { ULONG InitialRto; } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
-#define MAXUCHAR UINT8_MAX
-#define MAXUSHORT UINT16_MAX
-#define MAXSHORT INT16_MAX
-#define C_ASSERT(e) _Static_assert(e, #e)
-#define ASSERT(e) LWIP_ASSERT(#e, e)
-#define LibTCPCoreHeld() 1
-#define ReadULongAcquire(p) (*(p))
-#include "initial-rto.h"
+#include "stream/precomp.h"
+
 
 unsigned int HostChecks, HostCheckFailures;
 const ip_addr_t ip_addr_any = {0};

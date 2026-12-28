@@ -66,6 +66,9 @@ struct hostdata
 struct session
 {
     struct object_header hdr;
+#ifdef __LIBERNT__
+    LONG id;
+#endif
     CRITICAL_SECTION cs;
     WCHAR *agent;
     DWORD access;
@@ -118,6 +121,15 @@ struct netconn
     char *peek_msg_mem;
     size_t peek_len;
     HANDLE port;
+#ifdef __LIBERNT__
+    WCHAR *target_host;
+    INTERNET_PORT target_port;
+    LONG session_id;
+    DWORD security_flags;
+    DWORD secure_protocols;
+    BOOL check_revocation;
+    const CERT_CONTEXT *client_cert;
+#endif
 };
 
 struct header

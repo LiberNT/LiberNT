@@ -6277,7 +6277,6 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     struct list scannedfiles;
     IDWriteFontSetBuilder1 *builder;
     IDWriteFontSet *fontset = NULL;
-    BOOL current = FALSE;
     HRESULT hr;
 
     *ret = NULL;
@@ -6289,16 +6288,18 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 
     list_init(&scannedfiles);
 
-    while (IDWriteFontFileEnumerator_MoveNext(enumerator, &current) == S_OK && current)
+    for (;;)
     {
         IDWriteFontFile *file;
-        BOOL same = FALSE;
+        BOOL current = FALSE, same = FALSE;
 
-        current = FALSE;
+        hr = IDWriteFontFileEnumerator_MoveNext(enumerator, &current);
+        if (hr != S_OK || !current)
+            break;
 
         hr = IDWriteFontFileEnumerator_GetCurrentFontFile(enumerator, &file);
         if (FAILED(hr))
-            break;
+            continue;
 
         /* check if we've scanned this file already */
         LIST_FOR_EACH_ENTRY(fileenum, &scannedfiles, struct fontfile_enum, entry) {

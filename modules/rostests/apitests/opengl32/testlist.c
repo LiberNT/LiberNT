@@ -22,6 +22,7 @@ extern void func_wgl_scaled_attrib(void);
 extern void func_wgl_depth_blit(void);
 extern void func_wgl_color_blit(void);
 extern void func_wgl_render(void);
+extern void func_wgl_gdi_over_frame(void);
 extern void func_wgl_gears(void);
 extern void func_wgl_monitor_off(void);
 extern void func_wgl_quiet_init(void);
@@ -31,6 +32,7 @@ extern void func_wgl_resize(void);
 extern void func_wgl_compose_present(void);
 extern void func_wgl_share_lists(void);
 extern void func_wgl_swap_layers(void);
+extern void func_wgl_core_profile(void);
 
 const struct test winetest_testlist[] =
 {
@@ -54,6 +56,7 @@ const struct test winetest_testlist[] =
     { "wgl_depth_blit", func_wgl_depth_blit },
     { "wgl_color_blit", func_wgl_color_blit },
     { "wgl_render", func_wgl_render },
+    { "wgl_gdi_over_frame", func_wgl_gdi_over_frame },
     { "wgl_gears", func_wgl_gears },
     { "wgl_monitor_off", func_wgl_monitor_off },
     { "wgl_quiet_init", func_wgl_quiet_init },
@@ -63,6 +66,7 @@ const struct test winetest_testlist[] =
     { "wgl_compose_present", func_wgl_compose_present },
     { "wgl_share_lists", func_wgl_share_lists },
     { "wgl_swap_layers", func_wgl_swap_layers },
+    { "wgl_core_profile", func_wgl_core_profile },
 
     { 0, 0 }
 };

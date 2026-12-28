@@ -222,7 +222,7 @@ static void scroll_draw_interior_classic( const SCROLLBAR_INFO *info, HDC hdc, c
         r.right -= arrow_size;
     }
 
-    if (!thumb_pos)
+    if (!thumb_size)
     {
         PatBlt( hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, PATCOPY );
     }
@@ -537,7 +537,7 @@ static enum SCROLL_HITTEST scroll_hit_test( const SCROLLBAR_INFO *info, POINT pt
     {
         if (pt.y < rect.top + arrow_size) return SCROLL_TOP_ARROW;
         if (pt.y >= rect.bottom - arrow_size) return SCROLL_BOTTOM_ARROW;
-        if (!thumb_pos) return SCROLL_TOP_RECT;
+        if (!thumb_size) return SCROLL_TOP_RECT;
         pt.y -= rect.top;
         if (pt.y < thumb_pos) return SCROLL_TOP_RECT;
         if (pt.y >= thumb_pos + thumb_size) return SCROLL_BOTTOM_RECT;
@@ -546,7 +546,7 @@ static enum SCROLL_HITTEST scroll_hit_test( const SCROLLBAR_INFO *info, POINT pt
     {
         if (pt.x < rect.left + arrow_size) return SCROLL_TOP_ARROW;
         if (pt.x >= rect.right - arrow_size) return SCROLL_BOTTOM_ARROW;
-        if (!thumb_pos) return SCROLL_TOP_RECT;
+        if (!thumb_size) return SCROLL_TOP_RECT;
         pt.x -= rect.left;
         if (pt.x < thumb_pos) return SCROLL_TOP_RECT;
         if (pt.x >= thumb_pos + thumb_size) return SCROLL_BOTTOM_RECT;

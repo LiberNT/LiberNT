@@ -204,6 +204,8 @@ CPortBase::QueryBase(
         *Interface = static_cast<IPortClsPnp *>(this);
     else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsStreamResourceManager) || IsEqualGUIDAligned(InterfaceId, IID_IPortClsStreamResourceManager2))
         *Interface = static_cast<IPortClsStreamResourceManager2 *>(this);
+    else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsRuntimePower))
+        *Interface = static_cast<IPortClsRuntimePower *>(this);
     else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsEtwHelper))
         *Interface = static_cast<IPortClsEtwHelper *>(this);
     if (*Interface == NULL)
@@ -859,6 +861,48 @@ CPortBase::SetIdlePowerManagement(
 {
     UNREFERENCED_PARAMETER(Enabled);
     return DeviceObject != NULL ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+/* TODO: the device is not registered with the power framework, so no request reaches the platform */
+STDMETHODIMP_(NTSTATUS)
+CPortBase::SendPowerControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ LPCGUID PowerControlCode,
+    _In_opt_ PVOID InBuffer,
+    _In_ SIZE_T InBufferSize,
+    _Out_opt_ PVOID OutBuffer,
+    _In_ SIZE_T OutBufferSize,
+    _Out_opt_ PSIZE_T BytesReturned)
+{
+    UNREFERENCED_PARAMETER(InBuffer);
+    UNREFERENCED_PARAMETER(InBufferSize);
+    UNREFERENCED_PARAMETER(OutBuffer);
+    UNREFERENCED_PARAMETER(OutBufferSize);
+    ASSERT(DeviceObject != NULL);
+    ASSERT(PowerControlCode != NULL);
+    if (BytesReturned != NULL)
+        *BytesReturned = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* TODO: the device is not registered with the power framework, so nothing calls the routine and it is not kept */
+STDMETHODIMP_(NTSTATUS)
+CPortBase::RegisterPowerControlCallback(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PCPFNRUNTIME_POWER_CONTROL_CALLBACK Callback,
+    _In_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(DeviceObject != NULL);
+    return Callback != NULL ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+STDMETHODIMP_(NTSTATUS)
+CPortBase::UnregisterPowerControlCallback(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    ASSERT(DeviceObject != NULL);
+    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP_(NTSTATUS)

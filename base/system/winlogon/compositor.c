@@ -235,6 +235,27 @@ StopDesktopCompositorWatch(
     Session->DwmGeneration++;
 }
 
+VOID
+DesktopCompositorEnded(
+    _Inout_ PWLSESSION Session,
+    _In_ ULONG Generation)
+{
+    DWORD ExitCode = 0;
+
+    if (Generation != Session->DwmGeneration || Session->DwmProcess == NULL)
+        return;
+    if (!GetExitCodeProcess(Session->DwmProcess, &ExitCode))
+        ERR("WL: Failed to read the desktop compositor's exit code (error %lu)\n", GetLastError());
+    StopDesktopCompositorWatch(Session);
+    WARN("WL: The desktop compositor has exited with code 0x%lx\n", ExitCode);
+    /* TODO: start it again when the display can be composed later */
+    if (ExitCode == (DWORD)DWM_E_COMPOSITIONDISABLED)
+        return;
+    /* TODO: INFO_NEEDED: the Windows limit on repeated compositor restarts */
+    if (Session->LogonState != STATE_LOGGED_OFF && Session->LogonState != STATE_LOGGED_OFF_SAS)
+        SetTimer(Session->SASWindow, WL_TIMER_COMPOSITOR, 1000, NULL);
+}
+
 static VOID
 WatchCompositorStart(
     _In_ PWLSESSION Session)

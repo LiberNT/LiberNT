@@ -43,12 +43,10 @@ void dxgi_status_list_cleanup(struct dxgi_status_list *list)
     list->size = 0;
 }
 
-static void dxgi_status_entry_notify(const struct dxgi_status_entry *entry)
+static BOOL dxgi_status_entry_post(const struct dxgi_status_entry *entry)
 {
-    if (entry->event)
-        SetEvent(entry->event);
-    else if (entry->window)
-        PostMessageW(entry->window, entry->message, 0, 0);
+    assert(entry->window);
+    return PostMessageW(entry->window, entry->message, 0, 0);
 }
 
 void dxgi_status_list_notify(struct dxgi_status_list *list)
@@ -57,7 +55,14 @@ void dxgi_status_list_notify(struct dxgi_status_list *list)
 
     AcquireSRWLockShared(&list->lock);
     for (i = 0; i < list->size; ++i)
-        dxgi_status_entry_notify(&list->entries[i]);
+    {
+        const struct dxgi_status_entry *entry = &list->entries[i];
+
+        if (entry->event)
+            SetEvent(entry->event);
+        else if (entry->window)
+            dxgi_status_entry_post(entry);
+    }
     ReleaseSRWLockShared(&list->lock);
 }
 
@@ -98,10 +103,19 @@ static HRESULT dxgi_status_list_add(struct dxgi_status_list *list, const struct 
     {
         assert(slot < list->size);
         assert(!list->entries[slot].event && !list->entries[slot].window);
+        assert(!!entry->window != !!entry->event);
         list->entries[slot] = *entry;
-        *cookie = slot + 1;
-        if (notify)
-            dxgi_status_entry_notify(entry);
+        if (notify && entry->window && !dxgi_status_entry_post(entry))
+        {
+            memset(&list->entries[slot], 0, sizeof(*entry));
+            hr = DXGI_ERROR_INVALID_CALL;
+        }
+        else
+        {
+            *cookie = slot + 1;
+            if (notify && entry->event)
+                SetEvent(entry->event);
+        }
     }
     ReleaseSRWLockExclusive(&list->lock);
     return hr;

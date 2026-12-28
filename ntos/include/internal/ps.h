@@ -8,11 +8,11 @@
 
 #pragma once
 
-#define PSP_MAX_CREATE_THREAD_NOTIFY            8
+#define PSP_MAX_CREATE_THREAD_NOTIFY            64
 
-#define PSP_MAX_LOAD_IMAGE_NOTIFY               8
+#define PSP_MAX_LOAD_IMAGE_NOTIFY               64
 
-#define PSP_MAX_CREATE_PROCESS_NOTIFY           8
+#define PSP_MAX_CREATE_PROCESS_NOTIFY           64
 
 #define PSP_JOB_SCHEDULING_CLASS_DEFAULT        5
 
@@ -462,7 +462,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa);
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault);
 
 VOID
 NTAPI
@@ -634,6 +635,14 @@ NTAPI
 PsChangeQuantumTable(
     _In_ BOOLEAN Immediate,
     _In_ ULONG PrioritySeparation);
+
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size);
 
 NTSTATUS
 PspAllocateUserStack(

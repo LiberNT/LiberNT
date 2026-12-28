@@ -109,6 +109,10 @@ TestHandle(HANDLE Restricted, ACCESS_MASK Access)
     ok(Status == STATUS_ACCESS_DENIED, "0x%lx: removing every right from Administrators returned 0x%lx\n",
        Access, Status);
 
+    Status = LsaRemoveAccountRights(Handle, Admins, FALSE, NULL, 0);
+    ok(Status == STATUS_ACCESS_DENIED, "0x%lx: removing no right from Administrators returned 0x%lx\n",
+       Access, Status);
+
     Rights = NULL;
     Status = LsaEnumerateAccountRights(Handle, Admins, &Rights, &Count);
     ok(Status == STATUS_ACCESS_DENIED, "0x%lx: enumerating the rights of Administrators returned 0x%lx\n",

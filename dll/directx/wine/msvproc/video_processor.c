@@ -1194,9 +1194,6 @@ static HRESULT WINAPI video_processor_factory_CreateInstance(IClassFactory *ifac
         goto failed;
     if (FAILED(hr = IMFAttributes_SetUINT32(impl->attributes, &MF_SA_D3D11_AWARE, TRUE)))
         goto failed;
-    /* native only has MF_SA_D3D_AWARE on Win7, but it is useful to have in mfreadwrite */
-    if (FAILED(hr = IMFAttributes_SetUINT32(impl->attributes, &MF_SA_D3D_AWARE, TRUE)))
-        goto failed;
     if (FAILED(hr = MFCreateAttributes(&impl->output_attributes, 0)))
         goto failed;
 

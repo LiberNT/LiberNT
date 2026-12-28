@@ -790,6 +790,7 @@ KiStealReadyThread(
         if (InterlockedExchange((PLONG)&Remote->PrcbLock, 1) != 0)
             continue;
 
+        KI_SMP_CHECK(KiTrackAcquire(KiLockPrcb, TRUE));
         for (Summary = Remote->ReadySummary & Floor; Summary != 0; Summary &= ~PRIORITY_MASK(Priority))
         {
             PLIST_ENTRY Head, Entry;

@@ -1593,8 +1593,7 @@ LRESULT NC_HandleNCCalcSize( PWND Wnd, WPARAM wparam, RECTL *Rect, BOOL Suspende
          {
              Wnd->state |= WNDS_HASVERTICALSCROOLLBAR;
 
-             /* rectangle is in screen coords when wparam is false */
-             if (!wparam && (exStyle & WS_EX_LAYOUTRTL)) exStyle ^= WS_EX_LEFTSCROLLBAR;
+             if (exStyle & WS_EX_LAYOUTRTL) exStyle ^= WS_EX_LEFTSCROLLBAR;
 
              if((exStyle & WS_EX_LEFTSCROLLBAR) != 0)
                  Rect->left  += UserGetWindowSystemMetrics(Wnd, SM_CXVSCROLL);

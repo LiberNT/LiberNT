@@ -1562,6 +1562,8 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
     switch (Msg)
     {
         case WM_NCCREATE:
+            if (Wnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_DESKTOP])
+                return TRUE;
             if (!Wnd->fnid)
                 Wnd->fnid = FNID_DESKTOP;
             *lResult = (LRESULT)TRUE;
@@ -1641,7 +1643,10 @@ UserMessageWindowProc(PWND pwnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
     switch(Msg)
     {
     case WM_NCCREATE:
-        pwnd->fnid |= FNID_MESSAGEWND;
+        if (pwnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_HWNDMESSAGE])
+            break;
+        if (!pwnd->fnid)
+            pwnd->fnid = FNID_MESSAGEWND;
         *lResult = (LRESULT)TRUE;
         break;
     case WM_DESTROY:
@@ -3142,7 +3147,7 @@ IntCreateDesktop(
     Cs.lpszClass = (LPCWSTR) &ClassName;
 
     /* Use IntCreateWindow instead of co_UserCreateWindowEx because the later expects a thread with a desktop */
-    pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER);
+    pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER, NULL);
     if (pWnd == NULL)
     {
         ERR("Failed to create desktop window for the new desktop\n");
@@ -3176,7 +3181,7 @@ IntCreateDesktop(
     Cs.hInstance = hModClient; // hModuleWin; // Server side winproc!
     Cs.lpszName = (LPCWSTR)&WindowName;
     Cs.lpszClass = (LPCWSTR)&ClassName;
-    pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER);
+    pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER, NULL);
     if (pWnd == NULL)
     {
         ERR("Failed to create message window for the new desktop\n");

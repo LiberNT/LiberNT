@@ -617,6 +617,11 @@ static xmlParserInputPtr external_entity_loader(const char *URL, const char *ID,
     assert(datatypes_handle != NULL);
     assert(datatypes_src != NULL);
 
+#ifdef __LIBERNT__
+    if (xslt_is_restricted_parser(ctxt))
+        return NULL;
+
+#endif
     /* TODO: if the desired schema is in the cache, load it from there */
     if (lstrcmpA(URL, "urn:schemas-microsoft-com:datatypes") == 0)
     {

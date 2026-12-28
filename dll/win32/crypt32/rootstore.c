@@ -647,6 +647,10 @@ static const BYTE rootcertauthority2011[] = {
 0xad,0x95,0x54,0xec,0x65,0x22,0x10,0x49,0x17,0xb8,0xc0,0x1e,0xc7,0x0f,0xac,0x54,
 0x47 };
 
+#ifdef __LIBERNT__
+#include <syscatalog_root.h>
+#endif
+
 static const struct CONST_BLOB {
     const BYTE *pb;
     DWORD       cb;
@@ -656,6 +660,9 @@ static const struct CONST_BLOB {
     { rootcertauthority, sizeof(rootcertauthority) },
     { rootcertauthority2010, sizeof(rootcertauthority2010) },
     { rootcertauthority2011, sizeof(rootcertauthority2011) },
+#ifdef __LIBERNT__
+    { system_files_root, sizeof(system_files_root) },
+#endif
 };
 
 static void add_ms_root_certs(HKEY key, HCERTSTORE cached)

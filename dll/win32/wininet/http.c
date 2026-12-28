@@ -2317,9 +2317,18 @@ static BOOL HTTP_KeepAlive(http_request_t *request)
         *szVersion = 0;
 
     dwBufferSize = sizeof(szConnectionResponse);
+#ifdef __LIBERNT__
+    if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+    {
+        dwBufferSize = sizeof(szConnectionResponse);
+        if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+            *szConnectionResponse = 0;
+    }
+#else
     if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS &&
         HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
         *szConnectionResponse = 0;
+#endif
 
     return has_keep_alive(szVersion, szConnectionResponse);
 }
@@ -4470,7 +4479,11 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
 
             size = swprintf(buf, ARRAY_SIZE(buf), L"%u", request->status_code) * sizeof(WCHAR);
 
+#ifdef __LIBERNT__
+            if(size + sizeof(WCHAR) <= *lpdwBufferLength) {
+#else
             if(size <= *lpdwBufferLength) {
+#endif
                 memcpy(lpBuffer, buf, size+sizeof(WCHAR));
             }else {
                 size += sizeof(WCHAR);
@@ -5570,6 +5583,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
 {
     server_t *server;
     netconn_t *netconn = NULL;
+#ifdef __LIBERNT__
+    netconn_t *iter, *next;
+#endif
     DWORD res;
 
     if (request->netconn)
@@ -5600,9 +5616,11 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
     EnterCriticalSection(&connection_pool_cs);
 
 #ifdef __LIBERNT__
-    server = request->proxy ? request->proxy : request->server;
-    while(!list_empty(&server->conn_pool)) {
-        netconn = LIST_ENTRY(list_head(&server->conn_pool), netconn_t, pool_entry);
+    server = request->proxy && !(request->hdr.dwFlags & INTERNET_FLAG_SECURE) ? request->proxy : request->server;
+    LIST_FOR_EACH_ENTRY_SAFE(iter, next, &server->conn_pool, netconn_t, pool_entry) {
+        if(iter->proxy != request->proxy)
+            continue;
+        netconn = iter;
 #else
     while(!list_empty(&request->server->conn_pool)) {
         netconn = LIST_ENTRY(list_head(&request->server->conn_pool), netconn_t, pool_entry);
@@ -5638,6 +5656,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
         return res;
     }
 
+#ifdef __LIBERNT__
+    netconn->proxy = request->proxy;
+#endif
     request->netconn = netconn;
     *reusing = FALSE;
     TRACE("Created connection to %s: %p\n", debugstr_w(request->server->name), netconn);

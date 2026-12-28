@@ -44,6 +44,7 @@ static int WorkCount, WorkDone, MessageCount, MessageDone;
 static int Creations, CreationsBeforeShell, Shells, Tokens, Environments, ProcessHandles, ThreadHandles;
 static int Waits, Unwaits, EndedProcesses;
 static HANDLE LastWaitProcess, LastEnded;
+static DWORD ExitCode;
 static BOOL CreationWorks, QueueWorks, PostWorks, TimerSet;
 
 int ros_dbg_log(enum __wine_debug_class cls, struct __wine_debug_channel *ch, const char *file, const char *func,
@@ -146,7 +147,14 @@ BOOL WINAPI CreateProcessAsUserW(HANDLE Token, LPCWSTR Application, LPWSTR Comma
     return TRUE;
 }
 
-BOOL WINAPI TerminateProcess(HANDLE Process, UINT ExitCode)
+BOOL WINAPI GetExitCodeProcess(HANDLE Process, LPDWORD Code)
+{
+    CHECK(Process == TestSession.DwmProcess && Process != NULL);
+    *Code = ExitCode;
+    return TRUE;
+}
+
+BOOL WINAPI TerminateProcess(HANDLE Process, UINT Code)
 {
     EndedProcesses++;
     LastEnded = Process;
@@ -241,6 +249,7 @@ static VOID SignIn(BOOL Works)
     Waits = Unwaits = EndedProcesses = 0;
     LastWaitProcess = LastEnded = NULL;
     CreationWorks = Works;
+    ExitCode = 1;
     QueueWorks = PostWorks = TRUE;
     CHECK(StartUserShell(&TestSession));
 }
@@ -295,6 +304,29 @@ int main(void)
     RunMessages();
     CHECK(Creations == 2 && Waits == 2 && TestSession.DwmProcess == Process(2));
     CheckReleased(1);
+    SignOut();
+
+    /* One that says the display cannot be composed is left alone until the next request */
+    SignIn(TRUE);
+    RunWork();
+    RunMessages();
+    ExitCode = DWM_E_COMPOSITIONDISABLED;
+    SASWindowProc(SAS_WINDOW, WL_WM_DWM_EXITED, TestSession.DwmGeneration, 0);
+    CHECK(TestSession.DwmProcess == NULL && Unwaits == 1 && !TimerSet && WorkCount == 1);
+    CheckReleased(0);
+    RestartDesktopCompositor(&TestSession);
+    CHECK(WorkCount == 2);
+    RunWork();
+    RunMessages();
+    CHECK(TestSession.DwmProcess == Process(2));
+    SignOut();
+
+    /* An exit of an earlier compositor does not touch the current one */
+    SignIn(TRUE);
+    RunWork();
+    RunMessages();
+    SASWindowProc(SAS_WINDOW, WL_WM_DWM_EXITED, TestSession.DwmGeneration - 1, 0);
+    CHECK(TestSession.DwmProcess == Process(1) && Unwaits == 0 && !TimerSet);
     SignOut();
 
     /* A compositor that appears after the user signed out is ended */
