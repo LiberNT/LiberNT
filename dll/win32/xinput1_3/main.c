@@ -54,13 +54,24 @@ DEFINE_GUID(GUID_DEVINTERFACE_WINEXINPUT,0x6c53d5fd,0x6480,0x440f,0xb6,0x18,0x47
 
 WINE_DEFAULT_DEBUG_CHANNEL(xinput);
 
+struct rumble_write
+{
+    OVERLAPPED ovl;
+    struct rumble_write *next;
+    XINPUT_VIBRATION vibration;
+    BOOL pending;
+    char report[];
+};
+
 struct xinput_controller
 {
     XINPUT_CAPABILITIES caps;
     XINPUT_VIBRATION vibration;
+    BOOL vibration_failed;
     HANDLE device;
     WCHAR device_path[MAX_PATH];
     HANDLE read_event;
+    HANDLE rumble_event;
     BOOL enabled;
 
     struct
@@ -85,7 +96,9 @@ struct xinput_controller
         HIDP_VALUE_CAPS haptics_buzz_caps;
 
         HIDPAD pad;
-        OVERLAPPED write_ovl;
+        struct rumble_write *write;
+        XINPUT_VIBRATION sent;
+        BOOL update_rumble;
     } hid;
 };
 
@@ -98,10 +111,18 @@ static CRITICAL_SECTION_DEBUG xinput_cs_debug =
       0, 0, { (DWORD_PTR)(__FILE__ ": xinput_cs") }
 };
 
+/* how often the update thread looks for devices, in milliseconds */
+#define UPDATE_INTERVAL 2000
+
 static struct xinput_controller controllers[XUSER_MAX_COUNT];
 static HMODULE xinput_instance;
 static HANDLE start_event;
 static HANDLE update_event;
+static struct rumble_write *cancelled_writes;
+static BOOL hid_changed = TRUE;
+static BOOL hid_retry;
+static BOOL hid_polling;
+static ULONGLONG hid_retry_time;
 
 static SRWLOCK state_lock = SRWLOCK_INIT;
 static XINPUT_STATE current_state[XUSER_MAX_COUNT];
@@ -287,6 +308,96 @@ static BOOL controller_check_caps(struct xinput_controller *controller, HANDLE d
     return TRUE;
 }
 
+static void free_rumble_write(struct rumble_write *write)
+{
+    if (write->ovl.hEvent) CloseHandle(write->ovl.hEvent);
+    free(write);
+}
+
+static struct rumble_write *alloc_rumble_write(ULONG report_len)
+{
+    struct rumble_write *write;
+
+    if (!(write = calloc(1, sizeof(*write) + report_len))) return NULL;
+    if ((write->ovl.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL))) return write;
+    free(write);
+    return NULL;
+}
+
+/* free the writes of closed controllers that the system is done with, xinput_cs must be held
+ * only for the update thread while it isn't waiting, because it waits for the events of these writes */
+static void free_cancelled_writes(void)
+{
+    struct rumble_write *write, **next = &cancelled_writes;
+
+    while ((write = *next))
+    {
+        if (!HasOverlappedIoCompleted(&write->ovl)) next = &write->next;
+        else
+        {
+            *next = write->next;
+            free_rumble_write(write);
+        }
+    }
+}
+
+/* ask the update thread to send the vibration of a gamepad, xinput_cs must be held */
+static void controller_request_rumble(struct xinput_controller *controller)
+{
+    if (!controller->hid.pad.Rumble) return;
+    controller->hid.update_rumble = TRUE;
+    ResetEvent(controller->rumble_event);
+    SetEvent(update_event);
+}
+
+/* send the last requested vibration of a gamepad from the update thread, xinput_cs must be held */
+static void controller_send_rumble(struct xinput_controller *controller)
+{
+    ULONG report_len = controller->hid.caps.OutputReportByteLength;
+    struct rumble_write *write = controller->hid.write;
+    XINPUT_VIBRATION state = {0};
+    DWORD written;
+
+    if (!controller->device || !controller->hid.pad.Rumble) return;
+
+    if (write->pending)
+    {
+        if (GetOverlappedResult(controller->device, &write->ovl, &written, FALSE)) controller->hid.sent = write->vibration;
+        else if (GetLastError() == ERROR_IO_INCOMPLETE) return;
+        else
+        {
+            WARN("writing the vibration report failed with error %lu\n", GetLastError());
+            controller->vibration_failed = TRUE;
+        }
+        write->pending = FALSE;
+    }
+
+    if (controller->enabled) state = controller->vibration;
+    if (controller->hid.update_rumble && (controller->vibration_failed || memcmp(&state, &controller->hid.sent, sizeof(state))) &&
+        HidPadBuildRumble(&controller->hid.pad, controller->hid.preparsed, &state, NULL, write->report, report_len))
+    {
+        controller->hid.update_rumble = FALSE;
+        write->vibration = state;
+        if (WriteFile(controller->device, write->report, report_len, NULL, &write->ovl) || GetLastError() == ERROR_IO_PENDING)
+        {
+            controller->vibration_failed = FALSE;
+            write->pending = TRUE;
+            return;
+        }
+        WARN("writing the vibration report failed with error %lu\n", GetLastError());
+        controller->vibration_failed = TRUE;
+    }
+
+    controller->hid.update_rumble = FALSE;
+    SetEvent(controller->rumble_event);
+}
+
+/* the last vibration may still have to be sent again, xinput_cs must be held */
+static BOOL controller_rumble_uncertain(const struct xinput_controller *controller)
+{
+    return controller->vibration_failed || (controller->hid.write && controller->hid.write->pending);
+}
+
 static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATION *state)
 {
     ULONG report_len = controller->hid.caps.OutputReportByteLength;
@@ -299,25 +410,21 @@ static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATIO
 
     if (!(controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)) return ERROR_SUCCESS;
 
+    if (controller->hid.pad.Active)
+    {
+        if (!controller_rumble_uncertain(controller) && !memcmp(&controller->vibration, state, sizeof(*state))) return ERROR_SUCCESS;
+        controller->vibration = *state;
+        controller_request_rumble(controller);
+        return ERROR_SUCCESS;
+    }
+
     update_rumble = (controller->vibration.wLeftMotorSpeed != state->wLeftMotorSpeed);
     controller->vibration.wLeftMotorSpeed = state->wLeftMotorSpeed;
     update_buzz = (controller->vibration.wRightMotorSpeed != state->wRightMotorSpeed);
     controller->vibration.wRightMotorSpeed = state->wRightMotorSpeed;
 
     if (!controller->enabled) return ERROR_SUCCESS;
-    if (!update_rumble && !update_buzz) return ERROR_SUCCESS;
-
-    if (controller->hid.pad.Active)
-    {
-        DWORD written;
-
-        if (!HidPadBuildRumble(&controller->hid.pad, preparsed, state, report_buf, report_len)) return ERROR_SUCCESS;
-        ret = WriteFile(controller->device, report_buf, report_len, NULL, &controller->hid.write_ovl);
-        if (ret || GetLastError() == ERROR_IO_PENDING)
-            ret = GetOverlappedResult(controller->device, &controller->hid.write_ovl, &written, TRUE);
-        if (!ret) WARN("writing the vibration report failed with error %lu\n", GetLastError());
-        return ERROR_SUCCESS;
-    }
+    if (!update_rumble && !update_buzz && !controller->vibration_failed) return ERROR_SUCCESS;
 
     report_id = controller->hid.haptics_report;
     status = HidP_InitializeReportForID(HidP_Output, report_id, preparsed, report_buf, report_len);
@@ -335,11 +442,25 @@ static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATIO
 
     ret = HidD_SetOutputReport(controller->device, report_buf, report_len);
     if (!ret) WARN("HidD_SetOutputReport failed with error %lu\n", GetLastError());
+    controller->vibration_failed = !ret;
 
     return ERROR_SUCCESS;
 }
 
 static void controller_destroy(struct xinput_controller *controller, BOOL already_removed);
+
+/* let the update thread search the HID devices again, xinput_cs must be held */
+static void schedule_hid_retry(void)
+{
+    hid_retry = TRUE;
+    hid_retry_time = GetTickCount64() + UPDATE_INTERVAL;
+}
+
+/* a gamepad could not be opened, but may be usable later, xinput_cs must be held */
+static void retry_device(const WCHAR *device_path)
+{
+    if (HidPadIsCandidate(device_path)) schedule_hid_retry();
+}
 
 /* enable an opened controller, xinput_cs must be held */
 static BOOL controller_enable(struct xinput_controller *controller)
@@ -350,7 +471,8 @@ static BOOL controller_enable(struct xinput_controller *controller)
     BOOL ret;
 
     if (controller->enabled) return TRUE;
-    if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED) HID_set_state(controller, &state);
+    if (controller->hid.pad.Active) controller_request_rumble(controller);
+    else if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED) HID_set_state(controller, &state);
 
     memset(&controller->hid.read_ovl, 0, sizeof(controller->hid.read_ovl));
     controller->hid.read_ovl.hEvent = controller->read_event;
@@ -368,12 +490,30 @@ static void controller_disable(struct xinput_controller *controller)
     XINPUT_VIBRATION state = {0};
 
     if (!controller->enabled) return;
-    if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED) HID_set_state(controller, &state);
+    if (controller->hid.pad.Active) controller_request_rumble(controller);
+    else if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED) HID_set_state(controller, &state);
     controller->enabled = FALSE;
 
-    if (CancelIoEx(controller->device, &controller->hid.read_ovl))
+    /* a read that can't be cancelled anymore may still be completing */
+    if (CancelIoEx(controller->device, &controller->hid.read_ovl) || !HasOverlappedIoCompleted(&controller->hid.read_ovl))
         WaitForSingleObject(controller->hid.read_ovl.hEvent, INFINITE);
     SetEvent(update_event);
+}
+
+/* the motors of a disabled controller may still run when stopping them failed, xinput_cs must be held */
+static void controller_repeat_stop(struct xinput_controller *controller)
+{
+    XINPUT_VIBRATION saved = controller->vibration, state = {0};
+
+    if (!controller_rumble_uncertain(controller)) return;
+    if (controller->hid.pad.Active) controller_request_rumble(controller);
+    else if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)
+    {
+        controller->enabled = TRUE;
+        HID_set_state(controller, &state);
+        controller->enabled = FALSE;
+        controller->vibration = saved;
+    }
 }
 
 /* opened a new controller device, xinput_cs must be held */
@@ -381,13 +521,18 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
                             HIDP_CAPS *caps, HANDLE device, const WCHAR *device_path)
 {
     XINPUT_STATE state = {0};
+    BOOL unsupported = FALSE;
 
     controller->hid.caps = *caps;
     if (!(controller->hid.feature_report_buf = calloc(1, controller->hid.caps.FeatureReportByteLength))) goto failed;
     if (HidPadIsCandidate(device_path))
     {
-        if (!HidPadInitialize(&controller->hid.pad, preparsed, caps, &controller->caps)) goto failed;
-        if (!(controller->hid.write_ovl.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL))) goto failed;
+        if (!HidPadInitialize(&controller->hid.pad, preparsed, caps, &controller->caps))
+        {
+            unsupported = GetLastError() == ERROR_NOT_SUPPORTED;
+            goto failed;
+        }
+        if (controller->hid.pad.Rumble && !(controller->hid.write = alloc_rumble_write(caps->OutputReportByteLength))) goto failed;
     }
     else if (!controller_check_caps(controller, device, preparsed)) goto failed;
 
@@ -398,6 +543,7 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
     if (!(controller->hid.output_report_buf = calloc(1, controller->hid.caps.OutputReportByteLength))) goto failed;
 
     memset(&controller->vibration, 0, sizeof(controller->vibration));
+    controller->vibration_failed = FALSE;
     lstrcpynW(controller->device_path, device_path, MAX_PATH);
     controller->enabled = FALSE;
 
@@ -408,10 +554,12 @@ static BOOL controller_init(struct xinput_controller *controller, PHIDP_PREPARSE
     return TRUE;
 
 failed:
+    if (!unsupported) retry_device(device_path);
     free(controller->hid.input_report_buf);
     free(controller->hid.output_report_buf);
     free(controller->hid.feature_report_buf);
-    if (controller->hid.write_ovl.hEvent) CloseHandle(controller->hid.write_ovl.hEvent);
+    if (controller->hid.write) free_rumble_write(controller->hid.write);
+    SetEvent(controller->rumble_event);
     memset(&controller->hid, 0, sizeof(controller->hid));
     controller->device = NULL;
     return FALSE;
@@ -473,11 +621,19 @@ static BOOL open_device_at_index(const WCHAR *device_path, int index)
 
     device = CreateFileW(device_path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                          NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL);
-    if (device == INVALID_HANDLE_VALUE) return TRUE;
+    if (device == INVALID_HANDLE_VALUE)
+    {
+        WARN("failed to open device %s, error %lu\n", debugstr_w(device_path), GetLastError());
+        retry_device(device_path);
+        return TRUE;
+    }
 
     preparsed = NULL;
     if (!HidD_GetPreparsedData(device, &preparsed))
+    {
         WARN("ignoring HID device, HidD_GetPreparsedData failed with error %lu\n", GetLastError());
+        retry_device(device_path);
+    }
     else if ((status = HidP_GetCaps(preparsed, &caps)) != HIDP_STATUS_SUCCESS)
         WARN("ignoring HID device, HidP_GetCaps returned %#lx\n", status);
     else if (caps.UsagePage != HID_USAGE_PAGE_GENERIC)
@@ -541,6 +697,7 @@ static void add_class_devices(const GUID *guid)
     char buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + MAX_PATH * sizeof(WCHAR)];
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
     SP_DEVICE_INTERFACE_DATA iface = {sizeof(iface)};
+    BOOL hid = IsEqualGUID(guid, &GUID_DEVINTERFACE_HID);
     HDEVINFO set;
     DWORD idx;
 
@@ -548,11 +705,20 @@ static void add_class_devices(const GUID *guid)
     detail->cbSize = sizeof(*detail);
 
     idx = 0;
-    while (SetupDiEnumDeviceInterfaces(set, NULL, guid, idx++, &iface))
+    for (;;)
     {
+        if (!SetupDiEnumDeviceInterfaces(set, NULL, guid, idx++, &iface))
+        {
+            if (hid && GetLastError() != ERROR_NO_MORE_ITEMS) schedule_hid_retry();
+            break;
+        }
         if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, NULL))
+        {
+            /* a path that is too long stays too long */
+            if (hid && GetLastError() != ERROR_INSUFFICIENT_BUFFER) schedule_hid_retry();
             continue;
-        if (IsEqualGUID(guid, &GUID_DEVINTERFACE_HID) && !HidPadIsCandidate(detail->DevicePath))
+        }
+        if (hid && !HidPadIsCandidate(detail->DevicePath))
             continue;
         if (!try_add_device(detail->DevicePath))
             break;
@@ -561,11 +727,27 @@ static void add_class_devices(const GUID *guid)
     SetupDiDestroyDeviceInfoList(set);
 }
 
-static void update_controller_list(void)
+/* the reports of a controller can keep the update thread from ever reaching its timeout */
+static BOOL hid_retry_due(void)
+{
+    BOOL due;
+
+    EnterCriticalSection(&xinput_cs);
+    due = hid_retry && GetTickCount64() >= hid_retry_time;
+    LeaveCriticalSection(&xinput_cs);
+    return due;
+}
+
+static void update_controller_list(BOOL retry)
 {
     EnterCriticalSection(&xinput_cs);
     add_class_devices(&GUID_DEVINTERFACE_WINEXINPUT);
-    add_class_devices(&GUID_DEVINTERFACE_HID);
+    if (hid_changed || (retry && hid_retry))
+    {
+        hid_changed = hid_retry = FALSE;
+        add_class_devices(&GUID_DEVINTERFACE_HID);
+        if (hid_polling) schedule_hid_retry();
+    }
     LeaveCriticalSection(&xinput_cs);
 }
 
@@ -579,13 +761,23 @@ static void controller_destroy(struct xinput_controller *controller, BOOL alread
         if (already_removed) controller->enabled = FALSE;
         else controller_disable(controller);
 
+        /* only the update thread changes pending, so it isn't waiting for a write that isn't pending */
+        if (controller->hid.write && controller->hid.write->pending)
+        {
+            CancelIoEx(controller->device, &controller->hid.write->ovl);
+            controller->hid.write->next = cancelled_writes;
+            cancelled_writes = controller->hid.write;
+        }
+        else if (controller->hid.write) free_rumble_write(controller->hid.write);
+        SetEvent(controller->rumble_event);
+
         CloseHandle(controller->device);
         controller->device = NULL;
+        hid_changed = TRUE;
 
         free(controller->hid.input_report_buf);
         free(controller->hid.output_report_buf);
         free(controller->hid.feature_report_buf);
-        if (controller->hid.write_ovl.hEvent) CloseHandle(controller->hid.write_ovl.hEvent);
         HidD_FreePreparsedData(controller->hid.preparsed);
         memset(&controller->hid, 0, sizeof(controller->hid));
     }
@@ -633,8 +825,9 @@ static void read_controller_state(struct xinput_controller *controller)
 
     if (!GetOverlappedResult(controller->device, &controller->hid.read_ovl, &read_len, TRUE))
     {
-        if (GetLastError() == ERROR_OPERATION_ABORTED) return;
-        if (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_INVALID_HANDLE ||
+        /* the system cancels a read when the thread that started it ends */
+        if (GetLastError() == ERROR_OPERATION_ABORTED) controller_read_next(controller, NULL);
+        else if (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_INVALID_HANDLE ||
             GetLastError() == ERROR_DEVICE_NOT_CONNECTED)
         {
             controller_destroy(controller, TRUE);
@@ -733,6 +926,8 @@ static LRESULT CALLBACK xinput_devnotify_wndproc(HWND hwnd, UINT msg, WPARAM wpa
     {
         DEV_BROADCAST_DEVICEINTERFACE_W *iface = (DEV_BROADCAST_DEVICEINTERFACE_W *)lparam;
 
+        if (wparam != DBT_DEVICEARRIVAL && wparam != DBT_DEVICEREMOVECOMPLETE)
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         if (IsEqualGUID(&iface->dbcc_classguid, &GUID_DEVINTERFACE_HID) && !HidPadIsCandidate(iface->dbcc_name))
             return DefWindowProcW(hwnd, msg, wparam, lparam);
 
@@ -747,9 +942,9 @@ static LRESULT CALLBACK xinput_devnotify_wndproc(HWND hwnd, UINT msg, WPARAM wpa
 
 static DWORD WINAPI hid_update_thread_proc(void *param)
 {
-    struct xinput_controller *devices[XUSER_MAX_COUNT + 1];
-    HANDLE events[XUSER_MAX_COUNT + 1];
-    DWORD i, count = 1, ret = WAIT_TIMEOUT;
+    struct xinput_controller *devices[XUSER_MAX_COUNT] = {0};
+    HANDLE events[2 * XUSER_MAX_COUNT + 1];
+    DWORD i, readers = 0, count = 1, ret = WAIT_TIMEOUT;
     DEV_BROADCAST_DEVICEINTERFACE_W filter =
     {
         .dbcc_size = sizeof(DEV_BROADCAST_DEVICEINTERFACE_W),
@@ -776,16 +971,25 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
     filter.dbcc_classguid = GUID_DEVINTERFACE_HID;
     hid_notif = RegisterDeviceNotificationW(hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
 
-    update_controller_list();
+    if (!hid_notif)
+    {
+        WARN("no notification for HID devices, error %lu\n", GetLastError());
+        hid_polling = hid_changed = TRUE;
+    }
+
+    update_controller_list(TRUE);
     SetEvent(start_event);
 
     do
     {
         if (ret == count) while (PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
-        if (ret == WAIT_TIMEOUT) update_controller_list();
+        if (ret == WAIT_TIMEOUT || hid_retry_due()) update_controller_list(TRUE);
 
         EnterCriticalSection(&xinput_cs);
-        if (ret < count - 1 && devices[ret]->device) read_controller_state(devices[ret]);
+        free_cancelled_writes();
+        /* another thread may have closed the controller or started a new read since the wait ended */
+        if (ret < readers && devices[ret]->enabled && HasOverlappedIoCompleted(&devices[ret]->hid.read_ovl))
+            read_controller_state(devices[ret]);
         for (count = 0, i = 0; i < XUSER_MAX_COUNT; ++i)
         {
             if (controllers[i].device && controllers[i].enabled)
@@ -795,10 +999,17 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
                 count++;
             }
         }
+        readers = count;
+        for (i = 0; i < XUSER_MAX_COUNT; ++i)
+        {
+            controller_send_rumble(controllers + i);
+            if (controllers[i].hid.write && controllers[i].hid.write->pending)
+                events[count++] = controllers[i].hid.write->ovl.hEvent;
+        }
         events[count++] = update_event;
         LeaveCriticalSection(&xinput_cs);
     }
-    while ((ret = MsgWaitForMultipleObjectsEx(count, events, 2000, QS_ALLINPUT, MWMO_ALERTABLE)) <= count ||
+    while ((ret = MsgWaitForMultipleObjectsEx(count, events, UPDATE_INTERVAL, QS_ALLINPUT, MWMO_ALERTABLE)) <= count ||
             ret == WAIT_TIMEOUT);
 
     ERR("wait failed in the update thread, ret %lu, error %lu\n", ret, GetLastError());
@@ -830,6 +1041,8 @@ static BOOL WINAPI start_update_thread_once( INIT_ONCE *once, void *param, void 
     {
         controllers[i].read_event = CreateEventA(NULL, TRUE, FALSE, NULL);
         if (!controllers[i].read_event) ERR("failed to create read event for controller %d, error %lu\n", i, GetLastError());
+        controllers[i].rumble_event = CreateEventA(NULL, TRUE, TRUE, NULL);
+        if (!controllers[i].rumble_event) ERR("failed to create rumble event for controller %d, error %lu\n", i, GetLastError());
     }
 
     thread = CreateThread(NULL, 0, hid_update_thread_proc, NULL, 0, NULL);
@@ -860,6 +1073,12 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     return TRUE;
 }
 
+/* let the update thread stop the motors before the caller may end the process, xinput_cs must not be held */
+static void wait_rumble_stopped(DWORD index)
+{
+    WaitForSingleObject(controllers[index].rumble_event, 1000);
+}
+
 void WINAPI DECLSPEC_HOTPATCH XInputEnable(BOOL enable)
 {
     int index;
@@ -876,10 +1095,14 @@ void WINAPI DECLSPEC_HOTPATCH XInputEnable(BOOL enable)
     for (index = 0; index < XUSER_MAX_COUNT; index++)
     {
         if (!controllers[index].device) continue;
-        if (!enable) controller_disable(&controllers[index]);
+        if (!enable && !controllers[index].enabled) controller_repeat_stop(&controllers[index]);
+        else if (!enable) controller_disable(&controllers[index]);
         else if (!controller_enable(&controllers[index])) controller_destroy(&controllers[index], TRUE);
     }
     LeaveCriticalSection(&xinput_cs);
+
+    if (enable) return;
+    for (index = 0; index < XUSER_MAX_COUNT; index++) wait_rumble_stopped(index);
 }
 
 DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vibration)
@@ -893,12 +1116,14 @@ DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vib
     if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
 
     EnterCriticalSection(&xinput_cs);
-    if (!controllers[index].device) update_controller_list();
+    if (!controllers[index].device) update_controller_list(FALSE);
     if (!controllers[index].device)
         ret = ERROR_DEVICE_NOT_CONNECTED;
     else
         ret = HID_set_state(&controllers[index], vibration);
     LeaveCriticalSection(&xinput_cs);
+
+    if (!ret && !vibration->wLeftMotorSpeed && !vibration->wRightMotorSpeed) wait_rumble_stopped(index);
 
     return ret;
 }
@@ -917,7 +1142,7 @@ static DWORD xinput_get_state(DWORD index, XINPUT_STATE *state)
     if (get_current_state(index, state)) return ERROR_SUCCESS;
 
     EnterCriticalSection(&xinput_cs);
-    update_controller_list();
+    update_controller_list(FALSE);
     ret = get_current_state(index, state) ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
     LeaveCriticalSection(&xinput_cs);
 
@@ -1217,7 +1442,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH XInputGetCapabilitiesEx(DWORD unk, DWORD index, D
     if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
 
     EnterCriticalSection(&xinput_cs);
-    if (!controllers[index].device) update_controller_list();
+    if (!controllers[index].device) update_controller_list(FALSE);
     if (!controllers[index].device)
         ret = ERROR_DEVICE_NOT_CONNECTED;
     else if (flags & XINPUT_FLAG_GAMEPAD && controllers[index].caps.SubType != XINPUT_DEVSUBTYPE_GAMEPAD)
