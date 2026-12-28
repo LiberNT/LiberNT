@@ -23,6 +23,7 @@ list(APPEND SOURCE
     ShowDesktopHotkey.c
     StartButton.c
     StartSearchCommand.c
+    TaskbarAddTab.c
     TaskPreview.c
     TaskIconScale.c
     TaskIconWait.c

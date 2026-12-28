@@ -57,6 +57,7 @@ extern void func_StartSearchPrefix(void);
 extern void func_StartUninstall(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
+extern void func_TaskbarAddTab(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarAutoHide(void);
@@ -129,6 +130,7 @@ const struct test winetest_testlist[] =
     { "StartUninstall", func_StartUninstall },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
+    { "TaskbarAddTab", func_TaskbarAddTab },
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarAutoHide", func_TaskbarAutoHide },
