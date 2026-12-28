@@ -96,7 +96,7 @@ ParseV4Address(IN PCWSTR AddressString,
 
     if (!AddressString)
         return FALSE;
-    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, TRUE, &Terminator, &Address)) ||
+    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, FALSE, &Terminator, &Address)) ||
         *Terminator != UNICODE_NULL)
     {
         return FALSE;

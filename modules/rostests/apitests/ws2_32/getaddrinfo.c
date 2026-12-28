@@ -56,10 +56,14 @@ TestNodeName(VOID)
         { "0.0.0.0:80",                     NULL },
         { "0.0.0.0.0",                      NULL },
         { "1.1.1.256",                      NULL },
-        /* Not numeric, and a DNS server may still answer these as names, so only the parse is checked */
-        { "1.2.3",                          NULL,               0, AI_NUMERICHOST },
-        { "1.2.3.0x4",                      NULL,               0, AI_NUMERICHOST },
-        { "1.2.3.010",                      NULL,               0, AI_NUMERICHOST },
+        /* Short, hexadecimal and octal forms are numeric too */
+        { "1.2.3",                          "1.2.0.3",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "127.1",                          "127.0.0.1",        AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1",                              "0.0.0.1",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.3.0x4",                      "1.2.3.4",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.3.010",                      "1.2.3.8",          AI_NUMERICHOST, AI_NUMERICHOST },
+        { "1.2.65536",                      NULL,               0, AI_NUMERICHOST },
+        { "08.1.1.1",                       NULL,               0, AI_NUMERICHOST },
         /* let's just assume this one doesn't change any time soon ;) */
         { "google-public-dns-a.google.com", "8.8.8.8" },
     };
