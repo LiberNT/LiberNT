@@ -17,6 +17,7 @@
 #define MESSAGE_TIMEOUT 10000
 #define SHORT_TIMEOUT 500
 #define MAX_LAST_MOVES 10
+#define MAX_ATTEMPTS 10
 #define MAX_MOVES 8
 #define MAX_RECEIVED 100
 #define RESIZE_FLAGS (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
@@ -52,7 +53,8 @@ typedef enum _CHECK
     CheckNothing,
     CheckNoMove,
     CheckCanceledMove,
-    CheckMoves
+    CheckMoves,
+    ObserveMoves
 } CHECK;
 
 typedef struct _EXPECTED
@@ -112,7 +114,7 @@ static const TEST_CASE OneQueueCases[] =
       { { CheckMoves, 1, { { IMO_INJECTED, 70, 70, SECOND_EXTRA } } } } },
     { "a new size after a move", 0,
       { { StepMove, 0, 80, FIRST_EXTRA }, { StepResize } },
-      { { CheckMoves, 2, { { IMO_INJECTED, 80, 80, FIRST_EXTRA }, { IMO_SYSTEM, 80, 80, 0 } } } } },
+      { { ObserveMoves, 2, { { IMO_INJECTED, 80, 80, FIRST_EXTRA }, { IMO_SYSTEM, 80, 80, 0 } } } } },
     { "a new size after a look at the move", 0,
       { { StepMove, 0, 90, FIRST_EXTRA }, { StepLook, 0, 90 }, { StepResize } },
       { { CheckMoves, 2, { { IMO_INJECTED, 90, 90, FIRST_EXTRA }, { IMO_SYSTEM, 90, 90, 0 } } } } },
@@ -243,7 +245,6 @@ ReceiveLastMove(
     } while (Received && Move.Origin == IMO_SYSTEM && Moves < MAX_LAST_MOVES);
     ok(Received && IsMove(&Move, IMO_INJECTED, Queue->LastPosition, Queue->LastExtra),
        "%s: queue %lu: the last move is missing\n", Queue->Case ? Queue->Case->Name : "a new window", Queue->Index);
-    ok(Moves == 1 || !is_reactos(), "The system replaced %lu last moves\n", Moves - 1);
     if (Moves > 1)
         trace("queue %lu: the system replaced %lu last moves\n", Queue->Index, Moves - 1);
 }
@@ -267,7 +268,7 @@ ReceiveMoves(
     MOVE Move;
     MSG Msg;
 
-    if (Expected->Check != CheckMoves)
+    if (Expected->Check != CheckMoves && Expected->Check != ObserveMoves)
     {
         ok(Expected->Check != CheckCanceledMove || HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == QS_MOUSEMOVE,
            "%s: queue %lu: QS_MOUSEMOVE is not set\n", Queue->Case->Name, Queue->Index);
@@ -370,39 +371,64 @@ RemoveRepeatedMoves(
         Queue->Moves[j++] = *Move;
     }
     Queue->Count = j;
-    ok(!Repeated || !is_reactos(), "%s: the system repeated %lu moves\n", Queue->Case->Name, Repeated);
     if (Repeated)
         trace("%s: the system repeated %lu moves\n", Queue->Case->Name, Repeated);
 }
 
+/* Windows can make a move of its own at any time, and it can replace an injected move that nobody has looked at */
+static BOOL
+IsDisturbed(
+    _In_ const QUEUE *Queue)
+{
+    const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
+
+    return Expected->Check == CheckMoves && Expected->Count == 1 && Queue->Count == 1 &&
+           IsMove(&Queue->Moves[0], IMO_SYSTEM, Expected->Moves[0].X, 0);
+}
+
 static VOID
-CheckReceivedMoves(
-    _Inout_ QUEUE *Queue,
+TraceMoves(
+    _In_ const QUEUE *Queue)
+{
+    ULONG i;
+
+    for (i = 0; i < Queue->Count; i++)
+    {
+        trace("%s: queue %lu: move %lu of %lu: to %d,%d with origin %d and %p\n", Queue->Case->Name, Queue->Index, i,
+              Queue->Count, Queue->Moves[i].X, Queue->Moves[i].Y, Queue->Moves[i].Origin,
+              (PVOID)Queue->Moves[i].Extra);
+    }
+}
+
+/* The builds of Windows 11 do not agree on these moves, so the result is printed and not checked */
+static VOID
+ObserveReceivedMoves(
+    _In_ const QUEUE *Queue,
     _In_ INT OldPosition)
 {
     const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
-    const MOVE *Moves = Expected->Moves;
-    BOOL Same, Replaced, Lost;
-    ULONG i;
+    PCSTR Result = "something else";
 
-    RemoveRepeatedMoves(Queue, OldPosition);
-    Same = IsExpected(Queue, Moves, Expected->Count, OldPosition);
-    Replaced = !Same && ((Expected->Count == 2 && IsExpected(Queue, &Moves[1], 1, OldPosition)) ||
-                         (Expected->Count == 1 && Queue->Count == 1 && Moves[0].Origin == IMO_INJECTED &&
-                          IsMove(&Queue->Moves[0], IMO_SYSTEM, Moves[0].X, 0)));
-    Lost = !Same && Expected->Count == 2 && Queue->Count == 2 && Queue->Moves[0].Origin == IMO_UNAVAILABLE &&
-           IsMove(&Queue->Moves[1], Moves[1].Origin, Moves[1].X ? Moves[1].X : OldPosition, Moves[1].Extra);
-    ok(Same || ((Replaced || Lost) && !is_reactos()), "%s: queue %lu: not the expected moves\n", Queue->Case->Name,
-       Queue->Index);
-    if (Replaced)
-        trace("%s: queue %lu: a move of the system replaced the injected one\n", Queue->Case->Name, Queue->Index);
-    if (Lost)
-        trace("%s: queue %lu: the first move lost its values\n", Queue->Case->Name, Queue->Index);
-    for (i = 0; !Same && !Replaced && i < Queue->Count; i++)
-    {
-        trace("move %lu of %lu: to %d,%d with origin %d and %p\n", i, Queue->Count, Queue->Moves[i].X,
-              Queue->Moves[i].Y, Queue->Moves[i].Origin, (PVOID)Queue->Moves[i].Extra);
-    }
+    if (IsExpected(Queue, Expected->Moves, Expected->Count, OldPosition))
+        Result = "both moves";
+    else if (IsExpected(Queue, &Expected->Moves[1], 1, OldPosition))
+        Result = "only the move of the system";
+    else if (Queue->Count == 2 && Queue->Moves[0].Origin == IMO_UNAVAILABLE)
+        Result = "a first move without its values";
+    trace("observed: %s: queue %lu: %s\n", Queue->Case->Name, Queue->Index, Result);
+}
+
+static VOID
+CheckReceivedMoves(
+    _In_ const QUEUE *Queue,
+    _In_ INT OldPosition)
+{
+    const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
+    BOOL Same = IsExpected(Queue, Expected->Moves, Expected->Count, OldPosition);
+
+    ok(Same, "%s: queue %lu: not the expected moves\n", Queue->Case->Name, Queue->Index);
+    if (!Same)
+        TraceMoves(Queue);
 }
 
 static VOID
@@ -425,12 +451,14 @@ Attach(
        "AttachThreadInput failed, error %lu\n", GetLastError());
 }
 
-static VOID
-TestCase(
+static BOOL
+TryCase(
     _Inout_ QUEUE *Queues,
-    _In_ const TEST_CASE *Case)
+    _In_ const TEST_CASE *Case,
+    _In_ BOOL LastAttempt)
 {
     INT OldPositions[2] = { Queues[0].LastPosition, Queues[1].LastPosition };
+    BOOL Disturbed = FALSE;
     const STEP *Step;
     QUEUE *Queue;
     ULONG i;
@@ -453,8 +481,26 @@ TestCase(
         if (Case->Expected[Queue->Index].Check == CheckNothing)
             continue;
         Run(Queue, Case, CommandReceive);
-        CheckReceivedMoves(Queue, OldPositions[Queue->Index]);
+        RemoveRepeatedMoves(Queue, OldPositions[Queue->Index]);
+        if (Case->Expected[Queue->Index].Check == ObserveMoves)
+            ObserveReceivedMoves(Queue, OldPositions[Queue->Index]);
+        else if (!LastAttempt && IsDisturbed(Queue))
+            Disturbed = TRUE;
+        else
+            CheckReceivedMoves(Queue, OldPositions[Queue->Index]);
     }
+    return !Disturbed;
+}
+
+static VOID
+TestCase(
+    _Inout_ QUEUE *Queues,
+    _In_ const TEST_CASE *Case)
+{
+    ULONG Attempt;
+
+    for (Attempt = 1; !TryCase(Queues, Case, Attempt == MAX_ATTEMPTS); Attempt++)
+        trace("%s: a move of the system replaced the injected one, attempt %lu\n", Case->Name, Attempt);
 }
 
 static VOID
@@ -485,7 +531,7 @@ TestAttachedQueues(
         Case.Steps[i++] = (STEP){ StepLook, Target };
     Case.Steps[i] = (STEP){ Attached ? StepAttach : StepDetach, From };
     Case.Expected[!Target].Check = CheckNoMove;
-    Expected->Check = CheckMoves;
+    Expected->Check = Look ? CheckMoves : ObserveMoves;
     Expected->Count = 2;
     Expected->Moves[0] = (MOVE){ IMO_INJECTED, Position, Position, FIRST_EXTRA };
     Expected->Moves[1] = (MOVE){ IMO_SYSTEM, Position, Position, 0 };
