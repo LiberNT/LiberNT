@@ -56,6 +56,7 @@ extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogFont(void);
+extern void func_TaskDialogLink(void);
 extern void func_TaskDialogTitle(void);
 extern void func_TrackbarRangeThumb(void);
 extern void func_TreeViewItemOffset(void);
@@ -127,6 +128,7 @@ const struct test winetest_testlist[] =
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
     { "TaskDialogFont", func_TaskDialogFont },
+    { "TaskDialogLink", func_TaskDialogLink },
     { "TaskDialogTitle", func_TaskDialogTitle },
     { "TrackbarRangeThumb", func_TrackbarRangeThumb },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
