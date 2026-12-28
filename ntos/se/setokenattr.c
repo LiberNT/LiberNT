@@ -1023,6 +1023,28 @@ SepQueryProcUnique(
     return Found;
 }
 
+/* Windows 11 gives the same answer for every SidSet */
+BOOLEAN
+NTAPI
+SeSecurityAttributePresent(
+    _In_ PACCESS_TOKEN Token,
+    _In_ PUNICODE_STRING AttributeName,
+    _In_ ULONG SidSet)
+{
+    PTOKEN Real = Token;
+    BOOLEAN Present;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(SidSet);
+
+    SepAcquireTokenLockShared(Real);
+    ASSERT(Real->pSecurityAttributes != NULL);
+    Present = SepFindAttribute(&Real->pSecurityAttributes->SecurityAttributesList, AttributeName) != NULL;
+    SepReleaseTokenLock(Real);
+
+    return Present;
+}
+
 NTSTATUS
 SepAnswerSecurityAttributes(
     _In_ PAUTHZBASEP_SECURITY_ATTRIBUTES_INFORMATION Information,
