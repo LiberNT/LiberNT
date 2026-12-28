@@ -31,7 +31,8 @@ START_TEST(LsmService)
     Result = QueryServiceStatus(Service, &Status);
     ok(Result, "QueryServiceStatus failed: %lu\n", GetLastError());
     ok_eq_ulong(Status.dwCurrentState, SERVICE_RUNNING);
-    ok_eq_ulong(Status.dwControlsAccepted & (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PAUSE_CONTINUE), 0UL);
+    ok_eq_ulong(Status.dwControlsAccepted &
+                    (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PAUSE_CONTINUE | SERVICE_ACCEPT_SHUTDOWN), 0UL);
     trace("controls accepted 0x%lx\n", Status.dwControlsAccepted);
     CloseServiceHandle(Service);
 

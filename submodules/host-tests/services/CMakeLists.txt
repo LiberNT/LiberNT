@@ -4,3 +4,9 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME services.dependents SOURCE t_dependents.c COMPONENT services)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/lsm_controls_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/services/lsm/lsm.c
+    BLOCKS "static SERVICE_STATUS_HANDLE StatusHandle" "static SERVICE_STATUS Status"
+    FUNCTIONS SetState Control)
+host_c_test(NAME services.lsm_controls SOURCE t_lsm_controls.c
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/lsm_controls_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
