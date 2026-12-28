@@ -108,6 +108,10 @@ EngpDisplayLostMonitor(
     _Out_opt_ PBOOL pbRemoved);
 
 BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
 EngpFirstDisplayJoins(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 

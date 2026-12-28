@@ -3471,7 +3471,7 @@ UserSharedDisplaySize(
     return *pcx != 0;
 }
 
-/* The first connected display counts as the internal one */
+/* The first connected display whose device stays counts as the internal one */
 static LONG
 UserSetSpanningTopology(
     _In_ UINT32 Topology,
@@ -3484,8 +3484,7 @@ UserSetSpanningTopology(
     UNICODE_STRING ustrName;
     PDEVMODEW pdm;
     PPDEVOBJ ppdev, ppdevMain;
-    ULONG i, cx, cy, cStored = 0, cOff = 0;
-    ULONG cNeeded = Topology == SDC_TOPOLOGY_INTERNAL ? 1 : Topology == SDC_TOPOLOGY_EXTERNAL ? 2 : MAXULONG;
+    ULONG i, cx, cy, cStored = 0, cOff = 0, iInternal = MAXULONG;
     LONG lRet = ERROR_SUCCESS, lResult, x = 0;
 
     ASSERT(gpmdev != NULL);
@@ -3506,7 +3505,8 @@ UserSetSpanningTopology(
         {
             RtlCopyMemory(&aStored[cStored].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(aStored[cStored].dm)));
         }
-        else if (ppdev == NULL && cStored >= cNeeded)
+        else if (ppdev == NULL && (Topology == SDC_TOPOLOGY_INTERNAL ? iInternal != MAXULONG :
+                                   Topology == SDC_TOPOLOGY_EXTERNAL && cStored >= 2))
         {
             /* It stays off, which takes no mode */
             if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
@@ -3526,9 +3526,12 @@ UserSetSpanningTopology(
         aStored[cStored].dm.dmSize = sizeof(aStored[cStored].dm);
         aStored[cStored].dm.dmDriverExtra = 0;
         aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        if (iInternal == MAXULONG && !EngpGraphicsDeviceRemoved(pGraphicsDevice))
+            iInternal = cStored;
         aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
     }
     if (cStored == 0 || (cStored == 1 && Topology != SDC_TOPOLOGY_INTERNAL) ||
+        (Topology == SDC_TOPOLOGY_INTERNAL && iInternal == MAXULONG) ||
         (Topology == SDC_TOPOLOGY_CLONE && !UserSharedDisplaySize(aStored, cStored, &cx, &cy)))
     {
         UserEndDisplayJoin();
@@ -3537,7 +3540,7 @@ UserSetSpanningTopology(
     }
     for (i = 0; i < cStored; i++)
     {
-        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == 0 : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : TRUE;
+        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == iInternal : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : TRUE;
         if (Topology == SDC_TOPOLOGY_CLONE)
         {
             UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
@@ -3551,7 +3554,7 @@ UserSetSpanningTopology(
         if (Topology == SDC_TOPOLOGY_EXTEND)
             x += (LONG)aStored[i].dm.dmPelsWidth;
     }
-    pgdMain = aStored[Topology == SDC_TOPOLOGY_EXTERNAL ? 1 : 0].pGraphicsDevice;
+    pgdMain = aStored[Topology == SDC_TOPOLOGY_EXTERNAL ? 1 : Topology == SDC_TOPOLOGY_INTERNAL ? iInternal : 0].pGraphicsDevice;
     for (i = cStored; i-- > 0;)
     {
         RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);

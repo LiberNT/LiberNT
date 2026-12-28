@@ -359,6 +359,8 @@ EngpFreeGraphicsDevice(
         {
             RemoveEntryList(&pNotify->ListEntry);
             pNotify->pGraphicsDevice = NULL;
+            if (pNotify->bLeaving)
+                KeSetEvent(&pNotify->LeftDesktop, IO_NO_INCREMENT, FALSE);
             InsertTailList(&gGraphicsDeviceNotifyRetired, &pNotify->ListEntry);
             break;
         }
@@ -387,6 +389,37 @@ EngpFreeGraphicsDevice(
     ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
 }
 
+/* Waits, with both locks released, until the desktop thread has taken the device off the desktop */
+_Requires_lock_held_(ghsemGraphicsDeviceList)
+static
+VOID
+EngpLetDesktopLeave(
+    _Inout_ PGRAPHICS_DEVICE_NOTIFY pNotify,
+    _In_ BOOL bOnlyDisplay)
+{
+    LARGE_INTEGER Timeout;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pNotify->pGraphicsDevice != NULL);
+    ASSERT(!pNotify->bLeaving);
+    KeClearEvent(&pNotify->LeftDesktop);
+    pNotify->bLeaving = TRUE;
+    InterlockedExchange(&pNotify->pGraphicsDevice->lMonitorEvent, 1);
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    if (bOnlyDisplay)
+        UserQueueDisplayDetach();
+    UserQueueDisplayConfigurationUpdate();
+    UserLeave();
+
+    /* The desktop thread may itself wait for the Plug and Play request that asks: a query is refused then */
+    Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+    KeWaitForSingleObject(&pNotify->LeftDesktop, Executive, KernelMode, FALSE, &Timeout);
+
+    UserEnterExclusive();
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    pNotify->bLeaving = FALSE;
+}
+
 static
 NTSTATUS
 NTAPI
@@ -398,7 +431,6 @@ EngpGraphicsDeviceNotification(
     PGRAPHICS_DEVICE_NOTIFY pNotify = Context;
     PGRAPHICS_DEVICE pGraphicsDevice;
     WCHAR szWinDeviceName[CCHDEVICENAME / 2] = L"";
-    LARGE_INTEGER Timeout;
     BOOLEAN bQueryRemove;
     BOOLEAN bRemove = FALSE;
 
@@ -412,31 +444,25 @@ EngpGraphicsDeviceNotification(
     if (bQueryRemove && pGraphicsDevice && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice != pGraphicsDevice &&
         EngpRemovalDetachesDisplay((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0, gpmdev->cDev))
     {
-        ASSERT(!pNotify->bLeaving);
-        KeClearEvent(&pNotify->LeftDesktop);
-        pNotify->bLeaving = TRUE;
-        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
-        EngReleaseSemaphore(ghsemGraphicsDeviceList);
-        UserQueueDisplayConfigurationUpdate();
-        UserLeave();
-
-        /* The desktop thread may itself wait for the Plug and Play request that asks: the removal is refused then */
-        Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
-        KeWaitForSingleObject(&pNotify->LeftDesktop, Executive, KernelMode, FALSE, &Timeout);
-
-        UserEnterExclusive();
-        EngAcquireSemaphore(ghsemGraphicsDeviceList);
-        pNotify->bLeaving = FALSE;
+        EngpLetDesktopLeave(pNotify, FALSE);
         pGraphicsDevice = pNotify->pGraphicsDevice;
     }
     if (pGraphicsDevice)
         RtlCopyMemory(szWinDeviceName, pGraphicsDevice->szWinDeviceName, sizeof(szWinDeviceName));
-    if (pGraphicsDevice && gppdevDetached && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice == pGraphicsDevice)
+    if (pGraphicsDevice && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice == pGraphicsDevice &&
+        (gppdevDetached || (!bQueryRemove && gpmdev->cDev == 1)))
     {
         TRACE("Moving the desktop off the removed graphics device %S\n", szWinDeviceName);
-        if (!bQueryRemove)
+        if (bQueryRemove)
+        {
+            UserQueueDisplayDetach();
+        }
+        else
+        {
             pNotify->bRemoved = TRUE;
-        UserQueueDisplayDetach();
+            EngpLetDesktopLeave(pNotify, TRUE);
+            pGraphicsDevice = pNotify->pGraphicsDevice;
+        }
     }
     else if (!bQueryRemove && pGraphicsDevice && gpmdev &&
              EngpRemovalDetachesDisplay((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0,
@@ -444,8 +470,8 @@ EngpGraphicsDeviceNotification(
     {
         TRACE("Taking the removed graphics device %S off the desktop\n", szWinDeviceName);
         pNotify->bRemoved = TRUE;
-        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
-        UserQueueDisplayConfigurationUpdate();
+        EngpLetDesktopLeave(pNotify, FALSE);
+        pGraphicsDevice = pNotify->pGraphicsDevice;
     }
     else if (pGraphicsDevice &&
         !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) &&
@@ -1122,7 +1148,6 @@ EngpHasNoMonitor(
     return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor) && ulMonitor == 0;
 }
 
-static
 BOOL
 EngpGraphicsDeviceRemoved(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
