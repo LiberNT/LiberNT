@@ -5814,15 +5814,27 @@ DxgkpPointerControl(
 #define DXGKP_MONITOR_STATE_ATTACHED    0x00000002UL
 
 static NTSTATUS
+DxgkpQuerySourceOnDesktop(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_ PULONG OnDesktop)
+{
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    if (VidPnSourceId >= 32 || VidPnSourceId >= Adapter->NumberOfVideoPresentSources)
+        return STATUS_INVALID_PARAMETER;
+    *OnDesktop = !((ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0) & (1UL << VidPnSourceId));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 DxgkpSetSourceOnDesktop(
     _In_opt_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
-    _Inout_ PULONG Buffer,
-    _In_ ULONG OutputLength,
-    _Inout_ PULONG BytesReturned)
+    _In_ BOOLEAN OnDesktop)
 {
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
-    BOOLEAN OnDesktop = *Buffer != 0;
     NTSTATUS Status = STATUS_DELETE_PENDING;
     LONG SourceBit, Before;
     ULARGE_INTEGER Size;
@@ -5845,13 +5857,8 @@ DxgkpSetSourceOnDesktop(
         }
         Before = OnDesktop ? InterlockedAnd(&Adapter->OffDesktopSourceMask, ~SourceBit)
                            : InterlockedOr(&Adapter->OffDesktopSourceMask, SourceBit);
-        if (OutputLength >= sizeof(ULONG))
-        {
-            *Buffer = (Before & SourceBit) == 0;
-            *BytesReturned = sizeof(ULONG);
-        }
         Rebuild = OnDesktop ? (Before & SourceBit) != 0 : ((Before & SourceBit) == 0 && Adapter->VidPnCommitted);
-        if (OnDesktop || (Before & SourceBit) == 0)
+        if (Size.QuadPart != 0 && (Before & SourceBit) == 0)
             InterlockedExchange64(&Adapter->OffDesktopSourceSize[VidPnSourceId], (LONG64)Size.QuadPart);
         if (Rebuild && Adapter->VidPn != NULL &&
             (DXGK_CB(Adapter, DxgkDdiCommitVidPn) != NULL || DXGK_CB_FULL(Adapter, DxgkDdiSetTimingsFromVidPn) != NULL))
@@ -5859,10 +5866,15 @@ DxgkpSetSourceOnDesktop(
             if (!OnDesktop)
                 DxgkVidPnKeepOffDesktopModes(Adapter, VidPnSourceId);
             Status = DxgkVidPnRebuildForHotPlug(Adapter);
-            if (OnDesktop)
-                DxgkVidPnForgetOffDesktopModes(Adapter, VidPnSourceId);
             if (NT_SUCCESS(Status))
+            {
+                if (OnDesktop)
+                {
+                    InterlockedExchange64(&Adapter->OffDesktopSourceSize[VidPnSourceId], 0);
+                    DxgkVidPnForgetOffDesktopModes(Adapter, VidPnSourceId);
+                }
                 return Status;
+            }
         }
     }
     if (!DxgkHotPlugWorkCoreSetsSourceVisibility(Adapter->VidPnCommitted,
@@ -6387,8 +6399,19 @@ DxgkpDisplayDispatch(
                      Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
                 Status = STATUS_BUFFER_TOO_SMALL;
             else
-                Status = DxgkpSetSourceOnDesktop(Adapter, 0, Irp->AssociatedIrp.SystemBuffer,
-                                                 Stack->Parameters.DeviceIoControl.OutputBufferLength, &BytesReturned);
+                Status = DxgkpSetSourceOnDesktop(Adapter, 0, *(PULONG)Irp->AssociatedIrp.SystemBuffer != 0);
+            break;
+
+        case IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP:
+            if (Irp->RequestorMode != KernelMode)
+                Status = STATUS_ACCESS_DENIED;
+            else if (Irp->AssociatedIrp.SystemBuffer == NULL ||
+                     Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
+                Status = STATUS_BUFFER_TOO_SMALL;
+            else
+                Status = DxgkpQuerySourceOnDesktop(Adapter, 0, Irp->AssociatedIrp.SystemBuffer);
+            if (NT_SUCCESS(Status))
+                BytesReturned = sizeof(ULONG);
             break;
 
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
@@ -7357,7 +7380,8 @@ DxgkpGetOffDesktopSourceSize(
 {
     ULARGE_INTEGER Size;
 
-    Size.QuadPart = VidPnSourceId < RTL_NUMBER_OF(Adapter->OffDesktopSourceSize) ?
+    Size.QuadPart = VidPnSourceId < RTL_NUMBER_OF(Adapter->OffDesktopSourceSize) &&
+                    ((ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0) & (1UL << VidPnSourceId)) ?
                     (ULONGLONG)InterlockedCompareExchange64(&Adapter->OffDesktopSourceSize[VidPnSourceId], 0, 0) : 0;
     ASSERT((Size.LowPart == 0) == (Size.HighPart == 0));
     *Width = Size.LowPart;
@@ -7428,13 +7452,17 @@ DxgkpSourceDisplayControl(
                 return STATUS_ACCESS_DENIED;
             if (Buffer == NULL || InputLength < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
-        {
-            ULONG Returned = 0;
+            return DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, *(PULONG)Buffer != 0);
 
-            Status = DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, Buffer, OutputLength, &Returned);
-            *BytesReturned = Returned;
+        case IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP:
+            if (RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (Buffer == NULL || OutputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            Status = DxgkpQuerySourceOnDesktop(Adapter, Display->VidPnSourceId, Buffer);
+            if (NT_SUCCESS(Status))
+                *BytesReturned = sizeof(ULONG);
             return Status;
-        }
 
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
             if (Buffer == NULL || OutputLength < sizeof(PVOID))

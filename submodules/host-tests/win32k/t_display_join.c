@@ -31,8 +31,11 @@ BOOLEAN gbConsoleSession = TRUE;
 ULONG gulRemoteSessionId = MAXULONG;
 static PDEVOBJ Parked;
 static ULONG ActiveConsole, StoredAttach[DISPLAY_COUNT], KeyDevice;
-static BOOL Writable, FailMove, IoFailed, FailAfterSwitch;
+static BOOL Writable, FailMove, IoFailed, FailAfterSwitch, FailLate, OtherSession, FailQuery;
+/* The sources that were off before a change; one of them is on afterwards only with its display on the desktop */
+static BOOL WasOff[DISPLAY_COUNT];
 static LONG StoredX[DISPLAY_COUNT];
+static DWORD QueryError, QueryLength;
 /* The driver call that fails, counted from the start of a change; none without one */
 static LONG FailCall = -1;
 static ULONG Calls;
@@ -57,9 +60,20 @@ DWORD APIENTRY DriverIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSiz
 {
     if (CallFails())
     {
-        IoFailed = TRUE;
+        /* A request to switch a source holds when the driver fails after it; one that never arrived changes nothing */
+        if (FailLate && Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP)
+            (VOID)EngDeviceIoControl(Device, Code, In, InSize, Out, OutSize, Returned);
+        else
+            IoFailed = TRUE;
         *Returned = 0;
         return ERROR_GEN_FAILURE;
+    }
+    /* A driver that does not know the request, or that answers without data */
+    if (FailQuery && Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP)
+    {
+        *(PULONG)Out = !SourceOn[(PGRAPHICS_DEVICE)Device - Devices];
+        *Returned = QueryLength;
+        return QueryError;
     }
     if (Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP && *(PULONG)In != 0 && Arriving != 0 && Device == (HANDLE)&Devices[ArrivesWith])
     {
@@ -70,9 +84,7 @@ DWORD APIENTRY DriverIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSiz
     }
     if (FailAfterSwitch && Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP)
     {
-        ULONG Was;
-
-        (VOID)EngDeviceIoControl(Device, Code, In, InSize, &Was, OutSize, Returned);
+        (VOID)EngDeviceIoControl(Device, Code, In, InSize, Out, OutSize, Returned);
         *Returned = 0;
         return ERROR_GEN_FAILURE;
     }
@@ -247,6 +259,7 @@ static VOID Start(ULONG Present, ULONG OnDesktop)
             Devices[i].szWinDeviceName[0] = 0;
         SourceOn[i] = i < OnDesktop;
         Devices[i].bSourceOff = !SourceOn[i];
+        WasOff[i] = !SourceOn[i];
         StoredAttach[i] = MAXULONG;
     }
     gppdevDetached = NULL;
@@ -255,7 +268,7 @@ static VOID Start(ULONG Present, ULONG OnDesktop)
     ActiveConsole = 1;
     gUserDisplayConfigurationPending = gUserDisplayDetachPending = 0;
     Unlocked = NULL;
-    FailMove = IoFailed = Writable = FailAfterSwitch = FALSE;
+    FailMove = IoFailed = Writable = FailAfterSwitch = FailLate = OtherSession = FailQuery = FALSE;
     FailCall = -1;
     Calls = FailAttachMask = FailCaptureMask = Arriving = 0;
 }
@@ -271,7 +284,9 @@ static VOID CheckState(const char *Case)
     {
         HOST_CHECK_MSG(!Devices[i].bSourceOnToJoin, "%s: source %u still waits for the end of its join", Case, i);
         HOST_CHECK_MSG(IoFailed || DesktopDisplay(i) == NULL || SourceOn[i], "%s: display %u is on the desktop and its source is off", Case, i);
-        HOST_CHECK_MSG(IoFailed || SourceOn[i] == !Devices[i].bSourceOff, "%s: source %u is %s, win32k says otherwise", Case, i, SourceOn[i] ? "on" : "off");
+        HOST_CHECK_MSG(IoFailed || !WasOff[i] || DesktopDisplay(i) != NULL || !SourceOn[i], "%s: source %u was off and is on without its display",
+                       Case, i);
+        HOST_CHECK_MSG(IoFailed || (OtherSession && !SourceOn[i]) || SourceOn[i] == !Devices[i].bSourceOff, "%s: source %u is %s, win32k says otherwise", Case, i, SourceOn[i] ? "on" : "off");
     }
 }
 
@@ -485,6 +500,8 @@ static VOID TestUpdatesEnd(VOID)
 /* Another session switched the source off, which only the driver knows */
 static VOID TestSourceOffBefore(VOID)
 {
+    ULONG i;
+
     Start(2, 1);
     Devices[1].bSourceOff = FALSE;
     FailAttachMask = 2;
@@ -501,6 +518,43 @@ static VOID TestSourceOffBefore(VOID)
     co_UserProcessDisplayConfigurationUpdate();
     HOST_CHECK_MSG(!SourceOn[1], "the source that went on in spite of an error stays on");
     CheckEnd("a source that went on in spite of an error");
+
+    /* Both at once */
+    Start(2, 1);
+    Devices[1].bSourceOff = FALSE;
+    FailAttachMask = 2;
+    FailAfterSwitch = TRUE;
+    UserQueueDisplayConfigurationUpdate();
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(!SourceOn[1], "the source that another session switched off stays on after an error");
+    CheckEnd("a source that was off before and went on in spite of an error");
+
+    /* One that was on stays on, whatever this session remembers */
+    Start(2, 1);
+    SourceOn[1] = TRUE;
+    Devices[1].bSourceOff = TRUE;
+    FailAttachMask = 2;
+    FailAfterSwitch = TRUE;
+    UserQueueDisplayConfigurationUpdate();
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(SourceOn[1], "the source that was on before the error went off");
+
+    /* Without an answer from the driver, what this session remembers counts */
+    for (i = 0; i < 4; i++)
+    {
+        Start(2, 1);
+        SourceOn[1] = i & 1;
+        Devices[1].bSourceOff = !SourceOn[1];
+        WasOff[1] = !SourceOn[1];
+        FailAttachMask = 2;
+        FailQuery = TRUE;
+        QueryError = i & 2 ? ERROR_SUCCESS : ERROR_INVALID_FUNCTION;
+        QueryLength = i & 2 ? 0 : sizeof(ULONG);
+        UserQueueDisplayConfigurationUpdate();
+        co_UserProcessDisplayConfigurationUpdate();
+        HOST_CHECK_MSG(SourceOn[1] == (BOOL)(i & 1), "without an answer %u the source that was %s is %s", i, i & 1 ? "on" : "off",
+                       SourceOn[1] ? "on" : "off");
+    }
 }
 
 /* Three displays one below the other, of which the middle one cannot join; and a trial of a mode that does not exist */
@@ -535,6 +589,7 @@ static VOID TestColumn(VOID)
 
     Start(3, 1);
     SourceOn[1] = SourceOn[2] = TRUE;
+    WasOff[1] = WasOff[2] = FALSE;
     Devices[1].bSourceOff = Devices[2].bSourceOff = FALSE;
     Mode[1].sourceMode.width = 999;
     HOST_CHECK(UserSetSuppliedDisplayConfig(3, Paths, 3, Mode, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VALIDATE) == ERROR_BAD_CONFIGURATION);
@@ -777,14 +832,20 @@ static LONG Change(CHANGE Kind)
     }
 }
 
-static VOID StartChange(ULONG OnDesktop)
+static VOID StartChange(ULONG OnDesktop, BOOL bOtherSession)
 {
+    ULONG i;
+
     Start(3, OnDesktop);
+    OtherSession = bOtherSession;
+    for (i = OnDesktop; OtherSession && i < 3; i++)
+        Devices[i].bSourceOff = FALSE;
     if (OnDesktop == 1)
         Lost[1] = Lost[2] = FALSE;
 }
 
-/* Every memory allocation and every driver call of each change fails once */
+/* Every memory allocation and every driver call of each change fails once, a call before and after its effect, and also when
+ * another session switched the sources off */
 static VOID TestFailures(VOID)
 {
     ULONG Kind, OnDesktop, Pass, Live, Total = 0;
@@ -796,19 +857,21 @@ static VOID TestFailures(VOID)
     {
         for (OnDesktop = 1; OnDesktop <= 3; OnDesktop++)
         {
-            for (Pass = 0; Pass < 2; Pass++)
+            for (Pass = 0; Pass < 6; Pass++)
             {
                 for (Fail = -1, Reached = TRUE; Reached && Fail < 200; Fail++)
                 {
-                    StartChange(OnDesktop);
-                    snprintf(Case, sizeof(Case), "%s from %u displays, %s %d fails", ChangeNames[Kind], OnDesktop, Pass ? "call" : "allocation", (int)Fail);
+                    StartChange(OnDesktop, Pass >= 3);
+                    FailLate = Pass % 3 == 2;
+                    snprintf(Case, sizeof(Case), "%s from %u displays%s, %s %d fails%s", ChangeNames[Kind], OnDesktop,
+                             OtherSession ? " after another session" : "", Pass % 3 ? "call" : "allocation", (int)Fail, FailLate ? " late" : "");
                     Live = HostPoolAllocations - HostPoolFrees;
-                    if (Pass)
+                    if (Pass % 3)
                         FailCall = Fail;
                     else
                         HostPoolFailAfter = Fail;
                     (VOID)Change((CHANGE)Kind);
-                    Reached = Fail < 0 || (Pass ? (LONG)Calls > Fail : HostPoolFailAfter < 0);
+                    Reached = Fail < 0 || (Pass % 3 ? (LONG)Calls > Fail : HostPoolFailAfter < 0);
                     HostPoolFailAfter = FailCall = -1;
                     CheckEnd(Case);
                     FinishUpdates(Case);
@@ -874,7 +937,7 @@ static VOID TestInterleavings(VOID)
                 {
                     for (UnlockAt = 0, Reached = TRUE; Reached && UnlockAt < 50; UnlockAt++)
                     {
-                        StartChange(OnDesktop);
+                        StartChange(OnDesktop, FALSE);
                         AnnounceSwitches = Announce;
                         AnnouncedDevice = 1;
                         snprintf(Case, sizeof(Case), "%s, then %s at unlock %u, from %u displays", ChangeNames[First], ChangeNames[Other], UnlockAt, OnDesktop);

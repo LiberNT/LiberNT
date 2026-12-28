@@ -1050,14 +1050,16 @@ UserSetDisplayOnDesktop(
     _In_ BOOL bOnDesktop)
 {
     ULONG ulOnDesktop = bOnDesktop ? 1 : 0, ulWasOnDesktop = 1, cbReturned = 0;
+    DWORD dwError;
 
     pGraphicsDevice->bMonitorSeen = !EngpDisplayLostMonitor(pGraphicsDevice, NULL);
     /* The session before this one may have switched the source off, which only the driver knows */
-    if (EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &ulOnDesktop, sizeof(ulOnDesktop),
-                           &ulWasOnDesktop, sizeof(ulWasOnDesktop), &cbReturned) != ERROR_SUCCESS)
-    {
+    dwError = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP, NULL, 0,
+                                 &ulWasOnDesktop, sizeof(ulWasOnDesktop), &cbReturned);
+    if (dwError != ERROR_SUCCESS || cbReturned != sizeof(ulWasOnDesktop))
         ulWasOnDesktop = !pGraphicsDevice->bSourceOff;
-    }
+    (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &ulOnDesktop, sizeof(ulOnDesktop),
+                             NULL, 0, &cbReturned);
     if (!bOnDesktop)
         pGraphicsDevice->bSourceOnToJoin = FALSE;
     else if (!ulWasOnDesktop && gpDisplayJoinThread == KeGetCurrentThread())

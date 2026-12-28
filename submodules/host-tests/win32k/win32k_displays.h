@@ -185,7 +185,7 @@ BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRef
 
 DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize, LPDWORD Returned)
 {
-    ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device), Before;
+    ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device);
 
     *Returned = 0;
     if (Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP)
@@ -198,15 +198,18 @@ DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD In
             InterlockedExchange(&Devices[AnnouncedDevice].lMonitorEvent, 1);
             UserQueueDisplayConfigurationUpdate();
         }
-        Before = SourceOn[Index];
         SourceOn[Index] = *(PULONG)In != 0;
-        if (OutSize >= sizeof(ULONG))
-        {
-            *(PULONG)Out = Before;
-            *Returned = sizeof(ULONG);
-        }
         return ERROR_SUCCESS;
     }
+#ifdef IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP
+    if (Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP)
+    {
+        HOST_CHECK(OutSize == sizeof(ULONG));
+        *(PULONG)Out = SourceOn[Index];
+        *Returned = sizeof(ULONG);
+        return ERROR_SUCCESS;
+    }
+#endif
     HOST_CHECK(Code == IOCTL_VIDEO_QUERY_CURRENT_MODE && OutSize == sizeof(DriverModes[Index]));
     *(PVIDEO_MODE_INFORMATION)Out = DriverModes[Index];
     *Returned = sizeof(DriverModes[Index]);
