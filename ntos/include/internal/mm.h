@@ -632,6 +632,13 @@ MmUpdateProcessCounters(
 
 VOID
 NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
+
+VOID
+NTAPI
 MmSetProcessForegroundMemory(
     _In_ PEPROCESS Process,
     _In_ BOOLEAN Foreground);
