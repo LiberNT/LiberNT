@@ -10,6 +10,7 @@
 #include <hostrt.h>
 #include "win32k_displays.h"
 
+BOOLEAN gbConsoleSession = TRUE;
 static VOID ForgetLayouts(VOID)
 {
     ULONG i;

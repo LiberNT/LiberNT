@@ -50,6 +50,23 @@ VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
 PGRAPHICS_DEVICE NTAPI EngpGetDisconnectedGraphicsDevice(VOID) { return NULL; }
 BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
 
+/* What the driver does with a request for one of the sources in AnswerMask, the first time or each time */
+typedef enum { Works, NoRequest, NoRequestInDxgkrnl, NoDispatch, NeverSent, FailsAfter, NoData, Outcomes } OUTCOME;
+typedef enum { AskSource, SwitchOn, SwitchOff, Requests } REQUEST;
+
+static const char *const OutcomeNames[Outcomes] =
+{
+    "works", "is not known to a miniport", "is not known to dxgkrnl", "is not known to a driver", "is not sent", "fails after it", "has no data"
+};
+static const DWORD OutcomeErrors[Outcomes] =
+{
+    ERROR_SUCCESS, ERROR_INVALID_FUNCTION, (DWORD)STATUS_NOT_SUPPORTED, (DWORD)STATUS_INVALID_DEVICE_REQUEST,
+    ERROR_NOT_ENOUGH_MEMORY, (DWORD)STATUS_DELETE_PENDING, ERROR_SUCCESS
+};
+static OUTCOME Answer[Requests];
+static BOOL AnswerOnce[Requests], Asked[DISPLAY_COUNT];
+static ULONG AnswerMask;
+
 static BOOL CallFails(VOID) { return (LONG)Calls++ == FailCall; }
 
 /* Memory that only the fakes need does not count */
@@ -67,6 +84,27 @@ DWORD APIENTRY DriverIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSiz
             IoFailed = TRUE;
         *Returned = 0;
         return ERROR_GEN_FAILURE;
+    }
+    if (AnswerMask & (1u << IndexOfDevice((PGRAPHICS_DEVICE)Device)))
+    {
+        ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device);
+        REQUEST Request = Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP ? AskSource :
+                          Code != IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP ? Requests : *(PULONG)In != 0 ? SwitchOn : SwitchOff;
+        OUTCOME Outcome = Request != Requests ? Answer[Request] : Works;
+
+        if (Request != Requests && AnswerOnce[Request])
+            Answer[Request] = Works;
+        Asked[Index] |= Request == AskSource && Outcome == Works;
+        if (Outcome == FailsAfter)
+            (VOID)EngDeviceIoControl(Device, Code, In, InSize, Out, OutSize, Returned);
+        if (Outcome != Works)
+        {
+            /* The buffer of a failed request holds the wrong answer */
+            if (Request == AskSource)
+                *(PULONG)Out = !SourceOn[Index];
+            *Returned = 0;
+            return OutcomeErrors[Outcome];
+        }
     }
     /* A driver that does not know the request, or that answers without data */
     if (FailQuery && Code == IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP)
@@ -270,7 +308,7 @@ static VOID Start(ULONG Present, ULONG OnDesktop)
     Unlocked = NULL;
     FailMove = IoFailed = Writable = FailAfterSwitch = FailLate = OtherSession = FailQuery = FALSE;
     FailCall = -1;
-    Calls = FailAttachMask = FailCaptureMask = Arriving = 0;
+    Calls = FailAttachMask = FailCaptureMask = Arriving = AnswerMask = 0;
 }
 
 static VOID CheckState(const char *Case)
@@ -509,6 +547,23 @@ static VOID TestSourceOffBefore(VOID)
     co_UserProcessDisplayConfigurationUpdate();
     HOST_CHECK_MSG(!SourceOn[1], "the source that another session switched off stays on");
     CheckEnd("a source that was off before");
+
+    /* The first question or each one is not answered: the source stays as it was, whatever this session remembers */
+    for (i = 0; i < 8; i++)
+    {
+        Start(2, 1);
+        SourceOn[1] = i & 1;
+        Devices[1].bSourceOff = i & 1;
+        FailAttachMask = 2;
+        AnswerMask = 2;
+        RtlZeroMemory(Answer, sizeof(Answer));
+        Answer[AskSource] = i & 2 ? NoData : NeverSent;
+        AnswerOnce[AskSource] = (i & 4) == 0;
+        UserQueueDisplayConfigurationUpdate();
+        co_UserProcessDisplayConfigurationUpdate();
+        HOST_CHECK_MSG(DesktopDisplay(1) == NULL && SourceOn[1] == (BOOL)(i & 1), "question %u without an answer: the source that was %s is %s", i,
+                       i & 1 ? "on" : "off", SourceOn[1] ? "on" : "off");
+    }
 
     /* A driver that switched the source and then failed does not tell */
     Start(2, 1);
@@ -897,6 +952,185 @@ static VOID TestFailures(VOID)
     printf("%u failures injected\n", Total);
 }
 
+/* The driver switches a source on or off, or not, and says so, or not. What must hold after each change:
+ * a display on the desktop has its source on; a source that was on stays on; one that the join turned on goes off again, or
+ * is remembered for the next join; and a source counts as off only when the driver said so */
+static VOID CheckSources(const char *Case, const BOOL *Before, const BOOL *Wrong, ULONG Failing)
+{
+    ULONG i;
+
+    HOST_CHECK_MSG(gpDisplayJoinThread == NULL && gDisplayBatch == DisplayBatchNone, "%s: a join is still open", Case);
+    for (i = 0; i < 3; i++)
+    {
+        HOST_CHECK_MSG(!Devices[i].bSourceOnToJoin, "%s: source %u still waits for the end of its join", Case, i);
+        if (DesktopDisplay(i) != NULL)
+        {
+            HOST_CHECK_MSG(SourceOn[i], "%s: display %u is on the desktop and its source is off", Case, i);
+            HOST_CHECK_MSG(!Devices[i].bSourceLeftOn, "%s: the source of display %u is to go off", Case, i);
+        }
+        else if (Before[i])
+        {
+            HOST_CHECK_MSG(SourceOn[i] || (Failing & (1u << i)) == 0, "%s: source %u was on and is off", Case, i);
+        }
+        else
+        {
+            HOST_CHECK_MSG(!SourceOn[i] || Devices[i].bSourceLeftOn, "%s: source %u was off and stays on", Case, i);
+        }
+        HOST_CHECK_MSG(!Devices[i].bSourceOff || !SourceOn[i] || (Wrong[i] && !Asked[i]), "%s: source %u is on and counts as off", Case, i);
+    }
+}
+
+static const CHANGE JoinKinds[] = { MonitorsReturn, Extend, Duplicate, OnlySecond, Supplied, ByName, Stored };
+
+static VOID TestSourceOutcomes(VOID)
+{
+    BOOL Before[DISPLAY_COUNT], Wrong[DISPLAY_COUNT];
+    ULONG Query, On, Off, Once, State, Mask, Attach, Kind, Second, i, Total = 0;
+    LONG Result;
+    char Case[240];
+
+    for (Query = 0; Query < Outcomes; Query++)
+    for (On = 0; On < NoData; On++)
+    for (Off = 0; Off < NoData; Off++)
+    for (Once = 0; Once < 8; Once++)
+    for (State = 0; State < 4; State++)
+    for (Mask = 2; Mask <= 6; Mask += 4)
+    for (Attach = 0; Attach < 2; Attach++)
+    for (Kind = 0; Kind < RTL_NUMBER_OF(JoinKinds); Kind++)
+    for (Second = 0; Second < 2; Second++)
+    {
+        BOOL NoQuery = Query >= NoRequest && Query <= NoDispatch, NoSwitch = On >= NoRequest && On <= NoDispatch;
+
+        /* A failure that happens once is another case only where there is one, and a driver knows a request or it does not */
+        if (((Once & 1) && Query == Works) || ((Once & 2) && On == Works) || ((Once & 4) && Off == Works) ||
+            ((Once & 1) && NoQuery) || ((Once & 2) && NoSwitch) || (Once & 4 && Off >= NoRequest && Off <= NoDispatch))
+            continue;
+        if (NoSwitch != (Off >= NoRequest && Off <= NoDispatch) || (NoSwitch && (On != Off || Query != On || !(State & 1))))
+            continue;
+        /* What the session remembers is all there is about a driver that cannot be asked */
+        if (NoQuery && !NoSwitch && (State == 1 || State == 2))
+            continue;
+        Start(3, 1);
+        snprintf(Case, sizeof(Case), "asking %s%s, on %s%s, off %s%s, the source is %s and counts as %s, displays %u, %s, %s, then %s",
+                 OutcomeNames[Query], Once & 1 ? " once" : "", OutcomeNames[On], Once & 2 ? " once" : "", OutcomeNames[Off],
+                 Once & 4 ? " once" : "", State & 1 ? "on" : "off", State & 2 ? "on" : "off", Mask, Attach ? "cannot join" : "can join",
+                 ChangeNames[JoinKinds[Kind]], Second ? "the same" : "all works");
+        RtlZeroMemory(Wrong, sizeof(Wrong));
+        RtlZeroMemory(Asked, sizeof(Asked));
+        for (i = 1; i < 3; i++)
+        {
+            if (!(Mask & (1u << i)))
+                continue;
+            SourceOn[i] = State & 1;
+            Devices[i].bSourceOff = !(State & 2);
+            Wrong[i] = (State & 1) != (State >> 1);
+        }
+        RtlCopyMemory(Before, SourceOn, sizeof(Before));
+        Answer[AskSource] = (OUTCOME)Query;
+        Answer[SwitchOn] = (OUTCOME)On;
+        Answer[SwitchOff] = (OUTCOME)Off;
+        for (i = 0; i < Requests; i++)
+            AnswerOnce[i] = (Once >> i) & 1;
+        AnswerMask = Mask;
+        FailAttachMask = Attach ? Mask : 0;
+        Result = Change(JoinKinds[Kind]);
+        CheckSources(Case, Before, Wrong, FailAttachMask);
+        FinishUpdates(Case);
+        CheckSources(Case, Before, Wrong, FailAttachMask);
+        if (Once == 0)
+        {
+            /* The stored settings name no other display. Else one joins when its source is known to have gone on, and when it was known before how to put that back */
+            BOOL Joins = !Attach && JoinKinds[Kind] != Stored && (Query == Works || NoQuery) &&
+                         (On == Works || NoSwitch || (Query == Works && (On == FailsAfter || (State & 1))));
+
+            HOST_CHECK_MSG((DesktopDisplay(1) != NULL) == Joins, "%s: the display %s", Case, Joins ? "does not join" : "joins");
+            HOST_CHECK_MSG(JoinKinds[Kind] != ByName || (Result == DISP_CHANGE_SUCCESSFUL) == Joins, "%s: result %d", Case, (int)Result);
+            HOST_CHECK_MSG(JoinKinds[Kind] != ByName || Joins || Attach || Result == DISP_CHANGE_FAILED || (On != Works && !NoSwitch), "%s: result %d", Case, (int)Result);
+        }
+        if (Second)
+        {
+            (VOID)Change(JoinKinds[Kind]);
+            FinishUpdates(Case);
+            CheckSources(Case, Before, Wrong, FailAttachMask);
+        }
+        /* The driver works again: what it left on goes off with the next join, also when that one fails */
+        if (!NoSwitch)
+            RtlZeroMemory(Answer, sizeof(Answer));
+        (VOID)Change(OnlyFirst);
+        for (i = 1; i < 3; i++)
+            Before[i] = DesktopDisplay(i) != NULL || (SourceOn[i] && !Devices[i].bSourceLeftOn);
+        FailAttachMask = 6;
+        (VOID)Change(Extend);
+        FinishUpdates(Case);
+        CheckSources(Case, Before, Wrong, FailAttachMask);
+        for (i = 1; i < 3; i++)
+            HOST_CHECK_MSG(!Devices[i].bSourceLeftOn, "%s: source %u stays on after a join with a driver that works", Case, i);
+        /* A display that failed for a passing reason joins */
+        FailAttachMask = 0;
+        HOST_CHECK_MSG(Change(Extend) == ERROR_SUCCESS && gpmdev->cDev == 3, "%s: %u displays after extend", Case, gpmdev->cDev);
+        FinishUpdates(Case);
+        CheckSources(Case, Before, Wrong, 0);
+        (VOID)Change(OnlyFirst);
+        FinishUpdates(Case);
+        for (i = 1; i < 3; i++)
+            HOST_CHECK_MSG(DesktopDisplay(i) == NULL && SourceOn[i] == (NoSwitch && (Mask & (1u << i))) && Devices[i].bSourceOff == !SourceOn[i], "%s: source %u stays on after its display left", Case, i);
+        CheckNothingHeld();
+        Total++;
+    }
+    printf("%u outcomes of the source requests\n", Total);
+}
+
+/* A source that did not go off is tried again when a join ends, by the session that has the console */
+static VOID TestSourceLeftOn(VOID)
+{
+    ULONG Case;
+
+    /* A source goes off without a question */
+    Start(3, 2);
+    RtlZeroMemory(Answer, sizeof(Answer));
+    RtlZeroMemory(AnswerOnce, sizeof(AnswerOnce));
+    AnswerMask = 2;
+    Answer[AskSource] = NeverSent;
+    HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+    FinishUpdates("a source that cannot be asked about");
+    HOST_CHECK(DesktopDisplay(1) == NULL && !SourceOn[1] && Devices[1].bSourceOff);
+    CheckEnd("a source that cannot be asked about");
+    UserBeginDisplayJoin(0);
+    HOST_CHECK(!UserListJoiningModes(&Devices[1]) && !SourceOn[1]);
+    Answer[AskSource] = Works;
+    HOST_CHECK(UserListJoiningModes(&Devices[1]) && SourceOn[1]);
+    UserEndDisplayJoin();
+    gUserDisplayConfigurationPending = 0;
+    CheckEnd("a source that cannot be asked about once");
+
+    for (Case = 0; Case < 4; Case++)
+    {
+        Start(3, 2);
+        RtlZeroMemory(Answer, sizeof(Answer));
+        RtlZeroMemory(AnswerOnce, sizeof(AnswerOnce));
+        AnswerMask = 2;
+        Answer[SwitchOff] = NeverSent;
+        HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
+        FinishUpdates("a source that does not go off");
+        HOST_CHECK(DesktopDisplay(1) == NULL && SourceOn[1]);
+        HOST_CHECK(Devices[1].bSourceLeftOn && !Devices[1].bSourceOff);
+
+        Answer[SwitchOff] = Case == 3 ? NeverSent : Works;
+        AnnounceSwitches = TRUE;
+        AnnouncedDevice = 1;
+        InterlockedExchange(&Devices[1].lMonitorEvent, Case == 1 ? 1 : 0);
+        gbConsoleSession = Case != 2;
+        UserBeginDisplayJoin(0);
+        UserEndDisplayJoin();
+        HOST_CHECK_MSG(SourceOn[1] == (Case >= 2), "case %u: the source is %s", Case, SourceOn[1] ? "on" : "off");
+        HOST_CHECK_MSG(Devices[1].bSourceLeftOn == (Case == 3), "case %u: the source is %sto go off", Case, Devices[1].bSourceLeftOn ? "" : "not ");
+        HOST_CHECK_MSG(Devices[1].lMonitorEvent == (Case == 1), "case %u: the event is %d", Case, (int)Devices[1].lMonitorEvent);
+        gbConsoleSession = TRUE;
+        gUserDisplayConfigurationPending = 0;
+        CheckNothingHeld();
+    }
+}
+
 static ULONG Other, UnlockAt;
 
 static void *OtherThread(void *Context)
@@ -1046,6 +1280,8 @@ int main(void)
     TestOtherSession(FALSE);
     TestOtherSession(TRUE);
     TestFailures();
+    TestSourceOutcomes();
+    TestSourceLeftOn();
     TestInterleavings();
     for (i = 1; i <= 200; i++)
         TestRandomSteps(i, 500);

@@ -9,6 +9,7 @@
 #include "subsystems/win/win32k/user/ntuser/display.c"
 #include <hostrt.h>
 
+BOOLEAN gbConsoleSession = TRUE;
 static GRAPHICS_DEVICE Device;
 static PDEVOBJ Pdev;
 static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + sizeof(MDEVDISPLAY)]; } Desktop;

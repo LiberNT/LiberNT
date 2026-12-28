@@ -1044,27 +1044,80 @@ UserBeginDisplayJoin(
 static VOID
 UserEndDisplayJoin(VOID);
 
-static VOID
+/* What EngDeviceIoControl returns for a request that the driver does not have */
+static BOOL
+UserIsUnknownRequest(
+    _In_ DWORD dwError)
+{
+    return dwError == ERROR_INVALID_FUNCTION || dwError == (DWORD)STATUS_NOT_SUPPORTED || dwError == (DWORD)STATUS_INVALID_DEVICE_REQUEST;
+}
+
+/* An answer of the driver replaces what the session remembers, as the session before this one may have switched the source */
+static DWORD
+UserQuerySourceOnDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulOnDesktop = 0, cbReturned = 0;
+    DWORD dwError;
+
+    if (pGraphicsDevice->DeviceObject == NULL)
+        return ERROR_INVALID_FUNCTION;
+    dwError = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP, NULL, 0,
+                                 &ulOnDesktop, sizeof(ulOnDesktop), &cbReturned);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+    if (cbReturned != sizeof(ulOnDesktop))
+        return ERROR_GEN_FAILURE;
+    pGraphicsDevice->bSourceOff = ulOnDesktop == 0;
+    return ERROR_SUCCESS;
+}
+
+/* Returns FALSE when the source may not be as requested. A source goes on only when it is known how to put it back, and the
+ * end of a join tries again to switch off one that did not go off. */
+static BOOL
 UserSetDisplayOnDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ BOOL bOnDesktop)
 {
-    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, ulWasOnDesktop = 1, cbReturned = 0;
+    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, cbReturned = 0;
     DWORD dwError;
 
     pGraphicsDevice->bMonitorSeen = !EngpDisplayLostMonitor(pGraphicsDevice, NULL);
-    /* The session before this one may have switched the source off, which only the driver knows */
-    dwError = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP, NULL, 0,
-                                 &ulWasOnDesktop, sizeof(ulWasOnDesktop), &cbReturned);
-    if (dwError != ERROR_SUCCESS || cbReturned != sizeof(ulWasOnDesktop))
-        ulWasOnDesktop = !pGraphicsDevice->bSourceOff;
-    (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &ulOnDesktop, sizeof(ulOnDesktop),
-                             NULL, 0, &cbReturned);
+    if (bOnDesktop && !pGraphicsDevice->bSourceOnToJoin)
+    {
+        if (!pGraphicsDevice->bSourceLeftOn)
+        {
+            dwError = UserQuerySourceOnDesktop(pGraphicsDevice);
+            if (dwError != ERROR_SUCCESS && !UserIsUnknownRequest(dwError))
+                return FALSE;
+        }
+        pGraphicsDevice->bSourceOnToJoin = (pGraphicsDevice->bSourceOff || pGraphicsDevice->bSourceLeftOn) &&
+                                           gpDisplayJoinThread == KeGetCurrentThread();
+        pGraphicsDevice->bSourceLeftOn = FALSE;
+    }
+    dwError = pGraphicsDevice->DeviceObject == NULL ? ERROR_INVALID_FUNCTION :
+              EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &ulOnDesktop,
+                                 sizeof(ulOnDesktop), NULL, 0, &cbReturned);
     if (!bOnDesktop)
+    {
         pGraphicsDevice->bSourceOnToJoin = FALSE;
-    else if (!ulWasOnDesktop && gpDisplayJoinThread == KeGetCurrentThread())
-        pGraphicsDevice->bSourceOnToJoin = TRUE;
-    pGraphicsDevice->bSourceOff = !bOnDesktop;
+        pGraphicsDevice->bSourceLeftOn = dwError != ERROR_SUCCESS && !UserIsUnknownRequest(dwError);
+    }
+    if (dwError == ERROR_SUCCESS)
+    {
+        pGraphicsDevice->bSourceOff = !bOnDesktop;
+        return TRUE;
+    }
+    if (UserIsUnknownRequest(dwError))
+    {
+        pGraphicsDevice->bSourceOff = FALSE;
+        return TRUE;
+    }
+    /* A driver can switch the source and fail after that */
+    if (UserQuerySourceOnDesktop(pGraphicsDevice) == ERROR_SUCCESS)
+        return pGraphicsDevice->bSourceOff == !bOnDesktop;
+    pGraphicsDevice->bSourceOff = FALSE;
+    return FALSE;
 }
 
 /* A window of an unplugged monitor, or a minimized one of a moved monitor, by its restored rectangle relative to that monitor */
@@ -1519,7 +1572,7 @@ UserDetachDisplay(
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
     ASSERT(bSingle == (gpmdev->cDev == 1));
     if (ppdevDisplay->pGraphicsDevice != NULL)
-        UserSetDisplayOnDesktop(ppdevDisplay->pGraphicsDevice, FALSE);
+        (VOID)UserSetDisplayOnDesktop(ppdevDisplay->pGraphicsDevice, FALSE);
     UserDetachMonitor((HDEV)ppdevDisplay);
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevRemaining, (HDEV)ppdevGlobal);
@@ -1956,7 +2009,11 @@ UserChangeDisplayTopology(
         pGraphicsDevice->bLeftThisSession = FALSE;
     if (!bOnDesktop && !(flags & CDS_TEST))
     {
-        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        if (!UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
+        {
+            *plResult = DISP_CHANGE_FAILED;
+            return TRUE;
+        }
         /* The list and the mode set below cover the event that turning the display on raised */
         InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
         (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
@@ -2024,9 +2081,9 @@ UserListJoiningModes(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
     if (gpDisplayJoinThread == KeGetCurrentThread() && pGraphicsDevice->DeviceObject != NULL &&
-        !EngpDisplayLostMonitor(pGraphicsDevice, NULL))
+        !EngpDisplayLostMonitor(pGraphicsDevice, NULL) && !UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
     {
-        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        return FALSE;
     }
     return EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
 }
@@ -2609,7 +2666,13 @@ UserBeginDisplayJoin(
     if (gpDisplayJoinThread != NULL)
         return;
     for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
         pGraphicsDevice->bEventTried = ReadAcquire(&pGraphicsDevice->lMonitorEvent) == MONITOR_EVENT_TRIED;
+        ASSERT(!pGraphicsDevice->bSourceOnToJoin);
+        /* The session that has the console decides about the outputs */
+        if (!gbConsoleSession)
+            pGraphicsDevice->bSourceLeftOn = FALSE;
+    }
     InterlockedExchange(&gDisplayJoinEvents, 0);
     InterlockedExchangePointer((PVOID volatile *)&gpDisplayJoinThread, KeGetCurrentThread());
 }
@@ -2622,8 +2685,9 @@ UserEndDisplayJoin(VOID)
     PGRAPHICS_DEVICE pGraphicsDevice;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
+    LONG lEvent;
     ULONG i;
-    BOOL bSwitchedOff = FALSE;
+    BOOL bSwitchedOff = FALSE, bJoining;
 
     if (gpDisplayJoinThread == NULL)
         return;
@@ -2631,7 +2695,8 @@ UserEndDisplayJoin(VOID)
     ASSERT(gpDisplayJoinThread == KeGetCurrentThread());
     for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
-        if (!pGraphicsDevice->bSourceOnToJoin)
+        bJoining = pGraphicsDevice->bSourceOnToJoin;
+        if (!bJoining && !pGraphicsDevice->bSourceLeftOn)
             continue;
         pGraphicsDevice->bSourceOnToJoin = FALSE;
         RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
@@ -2641,9 +2706,12 @@ UserEndDisplayJoin(VOID)
             PDEVOBJ_vRelease(ppdev);
             continue;
         }
-        UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
-        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
-        bSwitchedOff = TRUE;
+        lEvent = ReadAcquire(&pGraphicsDevice->lMonitorEvent);
+        (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
+        /* A display that this join did not try still needs an event from before */
+        if (bJoining || lEvent == 0)
+            InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+        bSwitchedOff |= bJoining;
     }
     /* What the join announced does not make an event new again, or a display that cannot join is tried without end */
     for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)

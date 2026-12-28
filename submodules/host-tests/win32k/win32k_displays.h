@@ -114,7 +114,7 @@ static VOID StartDesktop(ULONG Displays)
         Lost[i] = FALSE;
         Removed[i] = FALSE;
         SourceChanges[i] = SourceSwitches[i] = 0;
-        Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = Devices[i].bMonitorSeen = FALSE;
+        Devices[i].bSourceOff = Devices[i].bSourceOnToJoin = Devices[i].bSourceLeftOn = Devices[i].bMonitorSeen = FALSE;
         Pdevs[i].cPdevRefs = 1;
         Pdevs[i].pGraphicsDevice = &Devices[i];
         if (i >= Displays)
