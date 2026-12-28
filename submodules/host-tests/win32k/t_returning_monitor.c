@@ -1062,6 +1062,8 @@ static VOID TestNoStoredSize(VOID)
     LONG Result;
 
     RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    /* As wide as the mode it starts with, which the height tells apart */
+    AddMode(1, 1360, 600);
     for (Case = 0; Case < 4; Case++)
     {
         StartDesktop(2);
@@ -1089,8 +1091,9 @@ static VOID TestNoStoredSize(VOID)
         Devices[1].cDevModes = Modes1;
         HOST_CHECK_MSG(Case == 3 || Result == DISP_CHANGE_SUCCESSFUL, "case %u: returned %d", Case, (int)Result);
         HOST_CHECK_MSG(gpmdev->cDev == 2, "case %u: the display went off", Case);
-        HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPelsWidth == Wide && Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[1].pdmwDev->dmPosition.y == 0,
-                       "case %u: the display is %u wide at %d,%d", Case, Pdevs[1].pdmwDev->dmPelsWidth,
+        HOST_CHECK_MSG(Pdevs[1].pdmwDev->dmPelsWidth == Wide && Pdevs[1].pdmwDev->dmPelsHeight == 765 &&
+                       Pdevs[1].pdmwDev->dmPosition.x == 1360 && Pdevs[1].pdmwDev->dmPosition.y == 0,
+                       "case %u: the display is %ux%u at %d,%d", Case, Pdevs[1].pdmwDev->dmPelsWidth, Pdevs[1].pdmwDev->dmPelsHeight,
                        (int)Pdevs[1].pdmwDev->dmPosition.x, (int)Pdevs[1].pdmwDev->dmPosition.y);
         Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Unarranged[1] = FALSE;
         CheckNothingHeld();
@@ -1102,6 +1105,7 @@ static VOID TestNoStoredSize(VOID)
     HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 1);
     Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = FALSE;
     CheckNothingHeld();
+    Devices[1].cDevModes = --ModeCounts[1];
 }
 
 /* What the display goes back to is the mode it joined in, not the one it shows and not the first one of its list */
