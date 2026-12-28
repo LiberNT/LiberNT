@@ -1421,18 +1421,41 @@ PciPdoGetMsixTableAddress(
     _Out_ PPHYSICAL_ADDRESS TableAddress)
 {
     PPCI_DEVICE Device;
+    UCHAR MaxBars;
     ULONGLONG BarValue;
+    PHYSICAL_ADDRESS RawAddress;
+    PHYSICAL_ADDRESS TranslatedAddress;
+    ULONG AddressSpace = 0;
+    ULONG BusKey;
+
+    C_ASSERT(FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) ==
+             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.BaseAddresses));
+    C_ASSERT(PCI_TYPE1_ADDRESSES <= PCI_TYPE0_ADDRESSES);
+
+    if (TableAddress)
+        TableAddress->QuadPart = 0;
 
     if (!DeviceExtension || !TableAddress)
         return FALSE;
 
     Device = DeviceExtension->PciDevice;
-    if (!Device ||
-        Device->MsixCapability == 0 ||
-        Device->MsixTableBir >= PCI_TYPE0_ADDRESSES)
-    {
+    if (!Device || Device->MsixCapability == 0)
         return FALSE;
+
+    switch (PCI_CONFIGURATION_TYPE(&Device->PciConfig))
+    {
+        case PCI_DEVICE_TYPE:
+            MaxBars = PCI_TYPE0_ADDRESSES;
+            break;
+        case PCI_BRIDGE_TYPE:
+            MaxBars = PCI_TYPE1_ADDRESSES;
+            break;
+        default:
+            return FALSE;
     }
+
+    if (Device->MsixTableBir >= MaxBars)
+        return FALSE;
 
     /*
      * Read the base address out of config space *now*, not out of
@@ -1471,7 +1494,7 @@ PciPdoGetMsixTableAddress(
             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[Device->MsixTableBir + 1]);
         ULONG HighPart = 0;
 
-        if (Device->MsixTableBir + 1 >= PCI_TYPE0_ADDRESSES)
+        if (Device->MsixTableBir + 1 >= MaxBars)
             return FALSE;
         if (PciReadDeviceConfig(DeviceExtension->PciDevice,
                                 &HighPart,
@@ -1487,7 +1510,35 @@ PciPdoGetMsixTableAddress(
         BarValue &= PCI_ADDRESS_MEMORY_ADDRESS_MASK_64;
     }
 
-    TableAddress->QuadPart = BarValue + Device->MsixTableOffset;
+    if (BarValue == 0 ||
+        BarValue > (ULONGLONG)MAXLONGLONG - Device->MsixTableOffset)
+    {
+        return FALSE;
+    }
+
+    RawAddress.QuadPart = (LONGLONG)(BarValue + Device->MsixTableOffset);
+    ASSERT(RawAddress.QuadPart > 0);
+    TranslatedAddress.QuadPart = 0;
+    BusKey = ((ULONG)Device->Segment << 8) | (Device->BusNumber & 0xFF);
+    if (!HalTranslateBusAddress(PCIBus,
+                                BusKey,
+                                RawAddress,
+                                &AddressSpace,
+                                &TranslatedAddress) ||
+        AddressSpace != 0 ||
+        TranslatedAddress.QuadPart <= 0)
+    {
+        DPRINT1("PCI PDO: Failed to translate MSI-X table address 0x%I64x on %u:%02x:%02x.%u\n",
+                RawAddress.QuadPart,
+                Device->Segment,
+                (UCHAR)Device->BusNumber,
+                Device->SlotNumber.u.bits.DeviceNumber,
+                Device->SlotNumber.u.bits.FunctionNumber);
+        return FALSE;
+    }
+
+    *TableAddress = TranslatedAddress;
+    ASSERT(TableAddress->QuadPart > 0);
     return TRUE;
 }
 
