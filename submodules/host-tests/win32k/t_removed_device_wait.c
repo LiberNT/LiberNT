@@ -110,6 +110,7 @@ static VOID Start(ULONG Displays, BOOL Parked)
 
     InitializeListHead(&gGraphicsDeviceNotifyList);
     InitializeListHead(&gGraphicsDeviceNotifyRetired);
+    InitializeListHead(&gGraphicsDeviceNotifyAgreed);
     Leaving = ExAllocatePoolZero(PagedPool, sizeof(*Leaving), GDITAG_GDEVICE);
     Leaving->pDiplayDrivers = ExAllocatePoolZero(PagedPool, sizeof(WCHAR), GDITAG_DRVSUP);
     Leaving->DeviceObject = &Device;
@@ -294,7 +295,7 @@ static VOID TestAsked(VOID)
     Start(2, FALSE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
     HOST_CHECK_MSG(!OnDesktop && Waits == 1 && TimedOut == 0, "one of two displays does not leave when asked");
-    HOST_CHECK(gpGraphicsDeviceFirst == NULL && Unregistered == 1);
+    HOST_CHECK(gpGraphicsDeviceFirst == NULL && Unregistered == 0);
 
     Start(1, TRUE);
     HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_UNSUCCESSFUL);
@@ -377,12 +378,86 @@ static VOID TestRemovedState(VOID)
     }
 }
 
+static VOID Release(VOID)
+{
+    IsDesktopThread = FALSE;
+    UserEnterExclusive();
+    EngpReleaseRemovedGraphicsDevices();
+    UserLeave();
+}
+
+/* A display that let its device go for a removal hears how the removal ended, and does not open the device before that:
+ * Plug and Play refuses a removal while the device is open */
+static VOID TestOutcome(BOOL Cancelled, BOOL ReleaseBefore)
+{
+    static const WCHAR Name[] = L"\\Device\\Video7";
+
+    Start(2, FALSE);
+    RtlCopyMemory(Leaving->szNtDeviceName, Name, sizeof(Name));
+    HOST_CHECK(EngpIsGraphicsDeviceRegistered(Name));
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
+    HOST_CHECK(!OnDesktop && Waits == 1 && TimedOut == 0 && gpGraphicsDeviceFirst == NULL);
+    if (ReleaseBefore)
+        Release();
+    HOST_CHECK_MSG(Unregistered == 0, "the end of the removal, cancelled %u, is not heard", Cancelled);
+    HOST_CHECK_MSG(EngpIsGraphicsDeviceRegistered(Name), "an update would open the device before the removal, cancelled %u", Cancelled);
+    HOST_CHECK(!EngpIsGraphicsDeviceRegistered(L"\\Device\\Video8"));
+    if (Unregistered != 0)
+        return;
+
+    /* The same question again changes nothing */
+    UpdateQueued = FALSE;
+    Waits = 0;
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS && Waits == 0 && !UpdateQueued);
+    HOST_CHECK(EngpIsGraphicsDeviceRegistered(Name));
+
+    HOST_CHECK(Tell(Cancelled ? &GraphicsDeviceRemoveCancelled : &GraphicsDeviceRemoveComplete) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(UpdateQueued, "nothing looks for the display after the removal, cancelled %u", Cancelled);
+    HOST_CHECK_MSG(!EngpIsGraphicsDeviceRegistered(Name), "the device cannot come back after the removal, cancelled %u", Cancelled);
+    HOST_CHECK(Unregistered == 0 && Waits == 0);
+    Release();
+    HOST_CHECK(Unregistered == 1 && IsListEmpty(&gGraphicsDeviceNotifyRetired) && IsListEmpty(&gGraphicsDeviceNotifyList));
+}
+
+/* The session ends between the question and the removal */
+static VOID TestSessionEnds(VOID)
+{
+    Start(2, FALSE);
+    HOST_CHECK(Tell(&GraphicsDeviceQueryRemove) == STATUS_SUCCESS);
+    EngpReleaseAllGraphicsDevices();
+    HOST_CHECK_MSG(Unregistered == 1, "%u registrations ended with the session", Unregistered);
+}
+
+/* A device that comes back under its name is skipped while the removed one is listed, so another update has to look for it */
+static VOID TestReturnsBeforeRelease(BOOL InUse)
+{
+    Start(2, FALSE);
+    OnDesktop = InUse;
+    Leaving->StateFlags = 0;
+    Leaving->bRemoved = TRUE;
+    Release();
+    HOST_CHECK((gpGraphicsDeviceFirst == NULL) == !InUse);
+    HOST_CHECK_MSG(UpdateQueued == !InUse, "in use %u: an update was asked for: %u", InUse, UpdateQueued);
+    UpdateQueued = FALSE;
+    OnDesktop = FALSE;
+    Release();
+    HOST_CHECK(gpGraphicsDeviceFirst == NULL && UpdateQueued == InUse);
+    UpdateQueued = FALSE;
+    Release();
+    HOST_CHECK(!UpdateQueued);
+}
+
 int main(void)
 {
     ULONG Case;
 
     for (Case = 0; Case < 4; Case++)
         TestReturnsWhileInUse(Case & 1, (Case & 2) != 0);
+    for (Case = 0; Case < 4; Case++)
+        TestOutcome(Case & 1, (Case & 2) != 0);
+    TestSessionEnds();
+    TestReturnsBeforeRelease(FALSE);
+    TestReturnsBeforeRelease(TRUE);
 
     for (Case = 0; Case < 8; Case++)
         TestReleasedPrimary(Case & 1, (Case & 2) != 0, (Case & 4) != 0);

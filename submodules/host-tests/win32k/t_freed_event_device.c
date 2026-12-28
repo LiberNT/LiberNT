@@ -157,6 +157,7 @@ int main(void)
 
     InitializeListHead(&gGraphicsDeviceNotifyList);
     InitializeListHead(&gGraphicsDeviceNotifyRetired);
+    InitializeListHead(&gGraphicsDeviceNotifyAgreed);
     sem_init(&FreeReached, 0, 0);
     ghsemMonitorEvents = (HSEMAPHORE)&EventLock;
 
