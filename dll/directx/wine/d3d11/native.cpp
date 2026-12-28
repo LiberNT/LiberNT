@@ -8773,6 +8773,7 @@ public:
     void LeaveExclusive();
     HRESULT FillScanout(NativeTexture2D *source, NativeTexture2D *target);
     HANDLE latency_semaphore = NULL;
+    bool latency_queued = false;
     UINT max_latency = 1;
     bool transport_valid = false;
     bool fullscreen_layout = false;
@@ -9408,6 +9409,7 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, c
     record->busy = true;
     if (queued_publishes++ == 0) ResetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
+    latency_queued = record->primary.Set.Count != 0;
     EnterCriticalSection(&native_publish_queue.lock);
     if (native_publish_queue.tail) native_publish_queue.tail->next = record;
     else native_publish_queue.head = record;
@@ -11164,8 +11166,7 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, c
     if (hr == S_OK && !(flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE))) hr = PaceWindow(interval, flags);
     if (hr == S_OK) hr = PresentMeasured(interval, flags, parameters);
     ULONGLONG end = NativeTraceNow();
-    if (hr == S_OK && !(flags & DXGI_PRESENT_TEST) &&
-            (!primaries.Count || primary || exclusive || (flags & DXGI_PRESENT_DO_NOT_SEQUENCE))) SignalFrameLatency();
+    if (hr == S_OK && !(flags & DXGI_PRESENT_TEST) && !latency_queued) SignalFrameLatency();
     if (hr == S_OK && !(flags & DXGI_PRESENT_TEST))
     {
         if (trace_count < ARRAYSIZE(trace_frames))
@@ -11304,6 +11305,7 @@ HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRES
 HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
     NativeLock guard(device);
+    latency_queued = false;
     /* The window, the mode or the device can have changed during the wait for the display. */
     HRESULT valid = CheckRequest(interval, flags, parameters);
     if (valid != S_OK) return valid;

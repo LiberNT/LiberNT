@@ -347,6 +347,57 @@ ModeChange(void)
     }
 }
 
+static BOOL CALLBACK
+FindOther(HMONITOR Monitor, HDC Dc, RECT *Rect, LPARAM Param)
+{
+    if (Rect->left || Rect->top) *(RECT *)Param = *Rect;
+    return TRUE;
+}
+
+static void
+Resize(UINT Width, UINT Height)
+{
+    ID3D11Device *Device;
+    ID3D11Texture2D *Buffer = NULL;
+
+    ID3D11DeviceContext_GetDevice(Context, &Device);
+    ID3D11RenderTargetView_Release(View);
+    View = NULL;
+    ok_hr(IDXGISwapChain_ResizeBuffers(Chain, 0, Width, Height, DXGI_FORMAT_UNKNOWN,
+                                       DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT), S_OK);
+    ok_hr(IDXGISwapChain_GetBuffer(Chain, 0, &IID_ID3D11Texture2D, (void **)&Buffer), S_OK);
+    if (Buffer)
+    {
+        ok_hr(ID3D11Device_CreateRenderTargetView(Device, (ID3D11Resource *)Buffer, NULL, &View), S_OK);
+        ID3D11Texture2D_Release(Buffer);
+    }
+    ID3D11Device_Release(Device);
+}
+
+static void
+OtherDisplay(int Width, int Height)
+{
+    RECT Other = {0};
+    EnumDisplayMonitors(NULL, NULL, FindOther, (LPARAM)&Other);
+    if (IsRectEmpty(&Other))
+    {
+        skip("Only one display\n");
+        return;
+    }
+    for (UINT i = 0; i < 2 && View; ++i)
+    {
+        int NewWidth = i ? Width : Other.right - Other.left, NewHeight = i ? Height : Other.bottom - Other.top;
+        SetWindowPos(Window, HWND_TOPMOST, i ? 0 : Other.left, i ? 0 : Other.top, NewWidth, NewHeight, 0);
+        for (UINT k = 0; k < 4; ++k)
+            DrawInterval(0, !(k & 1));
+        Resize(NewWidth, NewHeight);
+        for (UINT k = 0; k < 4 && View; ++k)
+            Draw(0);
+    }
+    SetForegroundWindow(Window);
+    if (View) Promote("returned from the other display", TRUE);
+}
+
 static void
 ExitOwner(void)
 {
@@ -469,6 +520,7 @@ START_TEST(independent_flip)
             RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
             Promote("owner restored after child exit", FALSE);
             ModeChange();
+            OtherDisplay(Width, Height);
             DestroyWindow(Window);
             Window = NULL;
             DWM_FLIP_STATS Gone = Observe();
