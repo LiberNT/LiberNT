@@ -121,9 +121,12 @@ TestWindow(_In_ HWND Window)
     CombineRgn(Update, Update, Part, RGN_OR);
     ValidateRect(Window, NULL);
     InvalidateRgn(Window, Update, FALSE);
+    Dc = BeginPaint(Window, &Paint);
+    /* the system can invalidate more of the window before BeginPaint */
+    ok_int(GetRandomRgn(Dc, Update, SYSRGN), 1);
+    OffsetRgn(Update, -Origin.x, -Origin.y);
     CombineRgn(NonClient, Update, NULL, RGN_COPY);
     OffsetRgn(NonClient, x, y);
-    Dc = BeginPaint(Window, &Paint);
     TestClip("update region", Dc, Update, NonClient);
     EndPaint(Window, &Paint);
 
