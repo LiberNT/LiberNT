@@ -232,11 +232,13 @@ MiArchWriteBootPte(PMI_PTE Slot, MI_PTE Value)
 }
 
 _Thread_local ULONG64 MachinePteReads;
+_Thread_local PMI_PTE MachineLastPteRead;
 
 MI_PTE
 MiArchPteRead(_In_ PMI_PTE Slot)
 {
     MachinePteReads++;
+    MachineLastPteRead = Slot;
     return __atomic_load_n(Slot, __ATOMIC_SEQ_CST);
 }
 

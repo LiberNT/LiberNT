@@ -324,7 +324,7 @@ MiPtNextMappedBoundary(
 
     for (Level = Arch->PagingLevels - 1; Level > 0; Level--)
     {
-        PMI_PTE Slot = (PMI_PTE)MiArchMapFrame(Frame) + MiPtIndex(Arch, VirtualAddress, Level);
+        PMI_PTE Slot = MiPtSlot(Arch, MiArchMapFrame(Frame), (ULONG)Level, MiPtIndex(Arch, VirtualAddress, Level));
         MI_PTE Entry = MiArchPteRead(Slot);
 
         if (!MiArchPteIsValid(Entry) || MiArchPteIsBlock(Entry, (ULONG)Level))

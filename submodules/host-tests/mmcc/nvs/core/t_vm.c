@@ -1229,7 +1229,7 @@ VmWorkingSetList(void)
     WorldDestroy(&World);
 }
 
-_Thread_local ULONG64 VmVadNextCalls;
+static _Thread_local ULONG64 VmVadNextCalls;
 PMI_VAD_NODE __real_MiVadNext(PMI_VAD_NODE Node);
 
 PMI_VAD_NODE
@@ -1260,6 +1260,17 @@ VmWorkingSetListCost(void)
 
     WorldCreate(&World, 4096, 1, 100000);
     ProcessCreate(&World, &A);
+    {
+        const MI_ARCH_DESCRIPTOR *Arch = A.System->Arch;
+        ULONG Top = Arch->PagingLevels - 1;
+        ULONG64 Span = 1ULL << Arch->Level[Top].Shift;
+        PMI_PTE Slot = MiPtSlot(Arch, MiArchMapFrame(A.RootFrame), Top, 1);
+
+        CHECK(!MiArchPteIsValid(MiArchPteRead(Slot)));
+        MachineLastPteRead = NULL;
+        CHECK(MiPtNextMappedBoundary(&A, Span) == 2 * Span);
+        CHECK(MachineLastPteRead == Slot);
+    }
     for (Index = 0; Index < Small; Index++)
     {
         Bases[Index] = 0;
