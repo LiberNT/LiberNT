@@ -17,6 +17,10 @@ typedef ULONG POOL_TYPE;
 #include <hidpddi.h>
 #include "pad_descriptors.h"
 
+#ifndef STATUS_CANCELLED
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120)
+#endif
+
 static UINT Checks, Failures;
 #define CHECK(Test) do { ++Checks; if (!(Test)) { ++Failures; printf("FAIL %d: %s\n", __LINE__, #Test); } } while (0)
 
@@ -59,6 +63,13 @@ typedef struct _TEST_EVENT
 
 static TEST_EVENT Events[32];
 static jmp_buf ThreadIdle;
+static ULONG WaitCalls;
+
+/* What other threads do when the update thread starts to wait, or after it woke up but before it takes the lock */
+static VOID (*WhileWaiting)(VOID), (*AfterWait)(VOID);
+
+/* A read that is completing can no longer be cancelled, but still writes to its request */
+static OVERLAPPED *CompletingRead;
 
 static BOOL IsEvent(HANDLE Handle) { return (TEST_EVENT *)Handle >= Events && (TEST_EVENT *)Handle < Events + ARRAY_SIZE(Events); }
 
@@ -77,6 +88,7 @@ static HANDLE NewEvent(BOOL Manual, BOOL State)
 /* Runs the update thread until it has nothing left to do */
 static VOID Pump(VOID)
 {
+    WaitCalls = 0;
     if (!setjmp(ThreadIdle))
         hid_update_thread_proc(NULL);
 }
@@ -86,6 +98,21 @@ static VOID CompleteWrite(VOID)
     PendingWrite->Internal = FailWrites ? WAIT_TIMEOUT : 0;
     SetEvent(PendingWrite->hEvent);
     PendingWrite = NULL;
+}
+
+static VOID CompleteRead(OVERLAPPED *Read, NTSTATUS Status)
+{
+    Read->Internal = Status;
+    SetEvent(Read->hEvent);
+}
+
+static VOID Run(VOID (**Hook)(VOID))
+{
+    VOID (*Function)(VOID) = *Hook;
+
+    *Hook = NULL;
+    if (Function)
+        Function();
 }
 
 static TEST_PAD *PadOf(HANDLE Handle)
@@ -148,14 +175,22 @@ DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD Count, const HANDLE *Handles, DWO
         PassTicks = 0;
         Failing = FailNone;
     }
+    Run(&WhileWaiting);
+    for (Index = 0; Index < Count; ++Index)
+        CHECK(IsEvent(Handles[Index]) && ((TEST_EVENT *)Handles[Index])->Used);
+    if (++WaitCalls > 100)
+    {
+        CHECK(!"the update thread never rests");
+        longjmp(ThreadIdle, 1);
+    }
     for (Index = 0; Index < Count; ++Index)
     {
         TEST_EVENT *Event = Handles[Index];
 
-        CHECK(IsEvent(Event));
         if (Event->Signaled)
         {
             Event->Signaled = Event->Manual;
+            Run(&AfterWait);
             return WAIT_OBJECT_0 + Index;
         }
     }
@@ -167,7 +202,12 @@ DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Milliseconds)
     TEST_EVENT *Event = Handle;
 
     CHECK(IsEvent(Event));
-    CHECK(xinput_cs.RecursionCount == 0);
+    if (CompletingRead && CompletingRead->hEvent == Handle)
+    {
+        CompleteRead(CompletingRead, 0);
+        CompletingRead = NULL;
+    }
+    CHECK(xinput_cs.RecursionCount == 0 || Event->Signaled);
     if (!Event->Signaled)
         Pump();
     if (Event->Signaled)
@@ -179,6 +219,13 @@ DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Milliseconds)
 
 BOOL WINAPI CancelIoEx(HANDLE File, LPOVERLAPPED Overlapped)
 {
+    if (Overlapped && Overlapped == PadOf(File)->ReadOverlapped)
+    {
+        if (Overlapped == CompletingRead || Overlapped->Internal != STATUS_PENDING)
+            return FALSE;
+        CompleteRead(Overlapped, STATUS_CANCELLED);
+        return TRUE;
+    }
     if (!Overlapped || Overlapped != PendingWrite)
         return FALSE;
     CancelledWrite = Overlapped;
@@ -264,6 +311,7 @@ BOOL WINAPI ReadFile(HANDLE File, LPVOID Buffer, DWORD Length, LPDWORD Read, LPO
     if (Fail(FailRead))
         return FALSE;
     ResetEvent(Overlapped->hEvent);
+    Overlapped->Internal = STATUS_PENDING;
     Pad->ReadBuffer = Buffer;
     Pad->ReadOverlapped = Overlapped;
     LastError = ERROR_IO_PENDING;
@@ -303,9 +351,10 @@ BOOL WINAPI GetOverlappedResult(HANDLE File, LPOVERLAPPED Overlapped, LPDWORD Le
         return !Overlapped->Internal;
     }
     CHECK(Wait);
+    CHECK(Overlapped->Internal != STATUS_PENDING);
     *Length = ReadLength;
-    LastError = ReadError;
-    return !ReadError;
+    LastError = Overlapped->Internal == STATUS_CANCELLED ? ERROR_OPERATION_ABORTED : ReadError;
+    return !LastError;
 }
 
 BOOLEAN NTAPI HidD_GetPreparsedData(HANDLE File, PHIDP_PREPARSED_DATA *Data)
@@ -355,6 +404,7 @@ Deliver(ULONG Index, const UCHAR *Report, ULONG Length)
     memcpy(controllers[Index].hid.input_report_buf, Report, Length);
     ReadLength = Length;
     PadOf(controllers[Index].device)->ReadBuffer = NULL;
+    controllers[Index].hid.read_ovl.Internal = 0;
     read_controller_state(&controllers[Index]);
 }
 
@@ -701,7 +751,7 @@ TestFailedOpenWithTraffic(VOID)
     HidSearches = 0;
     PassTicks = 1000;
     ReadLength = 16;
-    SetEvent(controllers[1].read_event);
+    CompleteRead(&controllers[1].hid.read_ovl, 0);
     Pump();
     CHECK(HidSearches == 2);
     CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
@@ -709,7 +759,7 @@ TestFailedOpenWithTraffic(VOID)
     Failing = FailDescriptor;
     HidSearches = 0;
     PassTicks = 2000;
-    SetEvent(controllers[1].read_event);
+    CompleteRead(&controllers[1].hid.read_ovl, 0);
     Pump();
     CHECK(HidSearches == 3);
     CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
@@ -733,8 +783,88 @@ TestRemovalDuringWrite(ULONG Handles)
     if (PendingWrite)
         CompleteWrite();
     HoldWrites = FALSE;
+    /* The update thread may still wait for the write */
     CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    CHECK(OpenHandles == Handles + 2);
+    Pump();
     CHECK(OpenHandles == Handles + 1);
+}
+
+static VOID
+RemoveDuringWait(VOID)
+{
+    XINPUT_STATE State;
+
+    CHECK(PendingWrite != NULL);
+    Failing = FailRead;
+    FailError = ERROR_DEVICE_NOT_CONNECTED;
+    Pads[0].Present = FALSE;
+    XInputEnable(TRUE);
+    CHECK(!controllers[0].device);
+    if (PendingWrite)
+        CompleteWrite();
+    Failing = FailNone;
+    CHECK(XInputGetState(3, &State) == ERROR_DEVICE_NOT_CONNECTED);
+}
+
+/* The update thread waits for a write while another thread closes the gamepad */
+static VOID
+TestRemovalDuringWait(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 };
+    ULONG Handles = OpenHandles;
+
+    Notify(DBT_DEVICEARRIVAL, 0);
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    HoldWrites = TRUE;
+    WhileWaiting = RemoveDuringWait;
+    XInputEnable(FALSE);
+    CHECK(!WhileWaiting);
+    HoldWrites = FALSE;
+    Pump();
+    CHECK(OpenHandles == Handles);
+}
+
+static VOID
+RestartRead(VOID)
+{
+    EnterCriticalSection(&xinput_cs);
+    controller_disable(&controllers[0]);
+    CHECK(controller_enable(&controllers[0]));
+    LeaveCriticalSection(&xinput_cs);
+}
+
+/* The update thread must not wait for a read inside the lock, nor lose one */
+static VOID
+TestReads(VOID)
+{
+    OVERLAPPED *Read = &controllers[0].hid.read_ovl;
+    XINPUT_STATE State;
+
+    Notify(DBT_DEVICEARRIVAL, 0);
+    ReadLength = 17;
+    CompleteRead(Read, 0);
+    AfterWait = RestartRead;
+    Pump();
+    CHECK(!AfterWait);
+    CHECK(Read->Internal == STATUS_PENDING);
+
+    /* The system cancels a read when the thread that started it ends */
+    CompleteRead(Read, STATUS_CANCELLED);
+    Pump();
+    CHECK(Read->Internal == STATUS_PENDING);
+    CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
+
+    /* The buffer must stay until the read is done */
+    CompletingRead = Read;
+    EnterCriticalSection(&xinput_cs);
+    controller_disable(&controllers[0]);
+    LeaveCriticalSection(&xinput_cs);
+    CHECK(!CompletingRead);
+    CompletingRead = NULL;
+    Notify(DBT_DEVICEREMOVECOMPLETE, 0);
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
 }
 
 int
@@ -804,10 +934,12 @@ main(void)
         CHECK(XInputGetState(1, &State) == ERROR_DEVICE_NOT_CONNECTED);
         CHECK(OpenHandles == Handles);
     }
+    ReadError = 0;
+    TestRemovalDuringWait();
+    TestReads();
     xinput_devnotify_wndproc(NULL, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0);
 
     /* Without notifications the update thread keeps searching */
-    ReadError = 0;
     NoNotification = TRUE;
     Pump();
     Pads[0].Present = TRUE;

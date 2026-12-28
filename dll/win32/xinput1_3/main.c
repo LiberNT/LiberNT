@@ -324,7 +324,8 @@ static struct rumble_write *alloc_rumble_write(ULONG report_len)
     return NULL;
 }
 
-/* free the writes of closed controllers that the system is done with, xinput_cs must be held */
+/* free the writes of closed controllers that the system is done with, xinput_cs must be held
+ * only for the update thread while it isn't waiting, because it waits for the events of these writes */
 static void free_cancelled_writes(void)
 {
     struct rumble_write *write, **next = &cancelled_writes;
@@ -487,7 +488,8 @@ static void controller_disable(struct xinput_controller *controller)
     else if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED) HID_set_state(controller, &state);
     controller->enabled = FALSE;
 
-    if (CancelIoEx(controller->device, &controller->hid.read_ovl))
+    /* a read that can't be cancelled anymore may still be completing */
+    if (CancelIoEx(controller->device, &controller->hid.read_ovl) || !HasOverlappedIoCompleted(&controller->hid.read_ovl))
         WaitForSingleObject(controller->hid.read_ovl.hEvent, INFINITE);
     SetEvent(update_event);
 }
@@ -724,7 +726,6 @@ static void update_controller_list(BOOL retry)
         add_class_devices(&GUID_DEVINTERFACE_HID);
         if (hid_polling) schedule_hid_retry();
     }
-    free_cancelled_writes();
     LeaveCriticalSection(&xinput_cs);
 }
 
@@ -738,6 +739,7 @@ static void controller_destroy(struct xinput_controller *controller, BOOL alread
         if (already_removed) controller->enabled = FALSE;
         else controller_disable(controller);
 
+        /* only the update thread changes pending, so it isn't waiting for a write that isn't pending */
         if (controller->hid.write && controller->hid.write->pending)
         {
             CancelIoEx(controller->device, &controller->hid.write->ovl);
@@ -801,8 +803,9 @@ static void read_controller_state(struct xinput_controller *controller)
 
     if (!GetOverlappedResult(controller->device, &controller->hid.read_ovl, &read_len, TRUE))
     {
-        if (GetLastError() == ERROR_OPERATION_ABORTED) return;
-        if (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_INVALID_HANDLE ||
+        /* the system cancels a read when the thread that started it ends */
+        if (GetLastError() == ERROR_OPERATION_ABORTED) controller_read_next(controller, NULL);
+        else if (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_INVALID_HANDLE ||
             GetLastError() == ERROR_DEVICE_NOT_CONNECTED)
         {
             controller_destroy(controller, TRUE);
@@ -961,7 +964,10 @@ static DWORD WINAPI hid_update_thread_proc(void *param)
         if (ret == WAIT_TIMEOUT || hid_retry_due()) update_controller_list(TRUE);
 
         EnterCriticalSection(&xinput_cs);
-        if (ret < readers && devices[ret]->device) read_controller_state(devices[ret]);
+        free_cancelled_writes();
+        /* another thread may have closed the controller or started a new read since the wait ended */
+        if (ret < readers && devices[ret]->enabled && HasOverlappedIoCompleted(&devices[ret]->hid.read_ovl))
+            read_controller_state(devices[ret]);
         for (count = 0, i = 0; i < XUSER_MAX_COUNT; ++i)
         {
             if (controllers[i].device && controllers[i].enabled)
