@@ -1603,6 +1603,26 @@ SoftGpuScanoutStart(
     return STATUS_SUCCESS;
 }
 
+VOID
+SoftGpuRestoreDisplayMode(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL && Device->Magic == SOFTGPU_DEVICE_MAGIC);
+
+    if (Device->ModeCount == 0 || Device->PlatformSetMode == NULL)
+        return;
+    ASSERT(Device->CurrentMode < Device->ModeCount);
+
+    (VOID)KeWaitForSingleObject(&Device->ScanoutMutex, Executive, KernelMode, FALSE, NULL);
+    Status = Device->ScanoutGivenUp ? STATUS_SUCCESS : Device->PlatformSetMode(Device, &Device->Modes[Device->CurrentMode]);
+    KeReleaseMutex(&Device->ScanoutMutex, FALSE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("SOFTGPU: display mode not restored after sleep: 0x%08lx\n", Status);
+}
+
 NTSTATUS
 SoftGpuScanoutSetBlank(
     _Inout_ PSOFTGPU_DEVICE Device,

@@ -417,6 +417,7 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             VsyncTimerRunning;
     ULONGLONG           VsyncPhaseOrigin;
     BOOLEAN             DisplayPowerOff;
+    BOOLEAN             AdapterPowerOff;
 
     /*
      * dxgkrnl callback vtable.  Copied from the PDXGK_INTERFACE argument
@@ -545,6 +546,10 @@ NTSTATUS
 SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
+
+VOID
+SoftGpuRestoreDisplayMode(
+    _Inout_ PSOFTGPU_DEVICE Device);
 
 NTSTATUS
 SoftGpuScanoutSetBlank(
