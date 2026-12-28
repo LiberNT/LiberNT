@@ -3946,7 +3946,6 @@ UserSharedDisplaySize(
     return *pcx != 0;
 }
 
-/* The first connected display whose device stays counts as the internal one */
 /* The displays that are off already, and the only one that is on the desktop already, take no change that saves them */
 static LONG
 UserStoreUnchangedDisplays(
@@ -3955,6 +3954,7 @@ UserStoreUnchangedDisplays(
     _In_ ULONG cOff)
 {
     UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     ULONG i;
 
@@ -3964,12 +3964,17 @@ UserStoreUnchangedDisplays(
             break;
         RtlInitUnicodeString(&ustrName, i == cOff ? pszOn : paszOff[i]);
         /* The change gave up the user lock, and the device can have gone meanwhile */
-        if (EngpFindGraphicsDevice(&ustrName, 0) != NULL)
-            lResult = UserStoreDisplayTopology(&ustrName, NULL, i == cOff, 0);
+        if (EngpFindGraphicsDevice(&ustrName, 0) == NULL)
+            continue;
+        ppdev = i == cOff ? EngpGetPDEV(&ustrName) : NULL;
+        lResult = UserStoreDisplayTopology(&ustrName, ppdev != NULL ? ppdev->pdmwDev : NULL, i == cOff, 0);
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
     }
     return lResult;
 }
 
+/* The first connected display whose device stays counts as the internal one */
 static LONG
 UserSetSpanningTopology(
     _In_ UINT32 Topology,

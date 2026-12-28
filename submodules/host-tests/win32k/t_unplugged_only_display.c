@@ -39,6 +39,8 @@ static ULONG SavedAttach[DISPLAY_COUNT], KeyDevice, Moves, NextName;
 /* How many displays the machine has */
 static ULONG Present;
 static BOOL FailMove, Gone[DISPLAY_COUNT];
+/* The driver stored no size for this display */
+static BOOL NoStoredSize[DISPLAY_COUNT];
 static PDEVOBJ ParkedPdev;
 static ULONG RegistryKey;
 /* The settings of this display cannot be opened for writing */
@@ -79,9 +81,9 @@ BOOL NTAPI RegReadDWORD(HKEY Key, PCWSTR Name, PDWORD Value)
     if (SavedAttach[KeyDevice] == NOT_SAVED)
         return FALSE;
     if (wcscmp(Name, L"DefaultSettings.XResolution") == 0)
-        *Value = 1360;
+        *Value = NoStoredSize[KeyDevice] ? 0 : 1360;
     else if (wcscmp(Name, L"DefaultSettings.YResolution") == 0)
-        *Value = 765;
+        *Value = NoStoredSize[KeyDevice] ? 0 : 765;
     else
         return FALSE;
     return TRUE;
@@ -91,6 +93,8 @@ VOID NTAPI RegWriteDWORD(HKEY Key, PCWSTR Name, DWORD Value)
 {
     if (wcscmp(Name, L"Attach.ToDesktop") == 0)
         SavedAttach[KeyDevice] = Value;
+    else if (wcscmp(Name, L"DefaultSettings.XResolution") == 0 && Value != 0)
+        NoStoredSize[KeyDevice] = FALSE;
 }
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
@@ -816,6 +820,27 @@ static VOID TestChoiceSavedLater(ULONG Only, BOOL Paths)
         Choose(Only == 0 ? SDC_TOPOLOGY_INTERNAL : SDC_TOPOLOGY_EXTERNAL);
     Check("the same choice for good", 1 << Only);
     HOST_CHECK_MSG(SavedAttach[Only] == 1 && SavedAttach[Only ^ 1] == 0, "display %u only: saved %u and %u", Only, SavedAttach[0], SavedAttach[1]);
+}
+
+/* A display that nobody arranged is chosen while it is the only one. Its saved settings are those it has, not no size */
+static VOID TestChoiceWithoutSize(BOOL Paths)
+{
+    UNICODE_STRING Name;
+
+    StartOn(2, 3, FALSE);
+    NoStoredSize[1] = TRUE;
+    Plug(2);
+    Check("the monitor that is left", 2);
+    if (Paths)
+        ChoosePath(1);
+    else
+        Choose(SDC_TOPOLOGY_INTERNAL);
+    HOST_CHECK_MSG(SavedAttach[1] == 1 && !NoStoredSize[1], "saved as %u without a size", SavedAttach[1]);
+    RtlInitUnicodeString(&Name, Devices[1].szWinDeviceName);
+    HOST_CHECK(NtUserChangeDisplaySettings(&Name, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(RunPasses() <= 6);
+    Check("the saved settings of the only display", 2);
+    NoStoredSize[1] = FALSE;
 }
 
 /* One of three monitors drops out during the start and is back a moment later */
@@ -1936,6 +1961,8 @@ int main(void)
     TestOtherOutput();
     TestMemoryFull();
     TestMainWithoutDevice();
+    TestChoiceWithoutSize(FALSE);
+    TestChoiceWithoutSize(TRUE);
     TestKeepLayout();
     TestRememberedLayout();
     TestLayoutWaits();

@@ -298,22 +298,22 @@ VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 
 static ULONG ModeDifference(ULONG Wanted, ULONG Listed) { return Wanted == 0 ? 0 : Wanted > Listed ? Wanted - Listed : Listed - Wanted; }
 
-/* As LDEVOBJ_bGetClosestMode, which skips a mode that is worse than the best one so far in anything */
+/* As LDEVOBJ_bGetClosestMode: the size counts first, then the depth, then the refresh rate */
 static const DEVMODEW *ClosestMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *Wanted)
 {
     const DEVMODEW *Best = NULL, *Mode;
+    ULONG64 Difference, BestDifference = 0;
     ULONG i;
 
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
         Mode = pGraphicsDevice->pDevModeList[i].pdm;
-        if (Best == NULL ||
-            (ModeDifference(Wanted->dmPelsWidth, Mode->dmPelsWidth) <= ModeDifference(Wanted->dmPelsWidth, Best->dmPelsWidth) &&
-             ModeDifference(Wanted->dmPelsHeight, Mode->dmPelsHeight) <= ModeDifference(Wanted->dmPelsHeight, Best->dmPelsHeight) &&
-             ModeDifference(Wanted->dmBitsPerPel, Mode->dmBitsPerPel) <= ModeDifference(Wanted->dmBitsPerPel, Best->dmBitsPerPel) &&
-             ModeDifference(Wanted->dmDisplayFrequency, Mode->dmDisplayFrequency) <= ModeDifference(Wanted->dmDisplayFrequency, Best->dmDisplayFrequency)))
+        Difference = ((ULONG64)(ModeDifference(Wanted->dmPelsWidth, Mode->dmPelsWidth) + ModeDifference(Wanted->dmPelsHeight, Mode->dmPelsHeight)) << 32) +
+                     (ModeDifference(Wanted->dmBitsPerPel, Mode->dmBitsPerPel) << 16) + ModeDifference(Wanted->dmDisplayFrequency, Mode->dmDisplayFrequency);
+        if (Best == NULL || Difference <= BestDifference)
         {
             Best = Mode;
+            BestDifference = Difference;
         }
     }
     return Best;
