@@ -864,6 +864,13 @@ USBH_CreateDevice(
   IN USB_PORT_STATUS UsbPortStatus,
   IN ULONG IsWait);
 
+VOID
+NTAPI
+USBH_ProcessPortStateChange(
+  IN PUSBHUB_FDO_EXTENSION HubExtension,
+  IN USHORT Port,
+  IN PUSB_PORT_STATUS_AND_CHANGE PortStatus);
+
 NTSTATUS
 NTAPI
 USBH_ResetDevice(
