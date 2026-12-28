@@ -1966,7 +1966,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
-    if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
+    if (FAILED(device->RefreshRemovedReason())) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
     if (composition && window && !IsWindow(window)) window = NULL;
