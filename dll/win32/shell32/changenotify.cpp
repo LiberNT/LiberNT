@@ -95,17 +95,25 @@ CreateNotificationParam(LONG wEventId, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEM
 {
     // pidl1 and pidl2 have variable length. To store them into the delivery ticket,
     // we have to consider the offsets and the sizes of pidl1 and pidl2.
-    DWORD cbPidl1 = pidl1 ? ILGetSize(pidl1) : 0;
-    DWORD cbPidl2 = pidl2 ? ILGetSize(pidl2) : 0;
-    DWORD ibOffset1 = pidl1 ? DWORD_ALIGNMENT(sizeof(DELITICKET)) : 0;
-    ULONGLONG cbSize = (ULONGLONG)sizeof(DELITICKET) + cbPidl1;
-    ULONGLONG ibOffset2 = pidl2 ? DWORD_ALIGNMENT(cbSize) : 0;
+    ULONGLONG cbSize = sizeof(DELITICKET), ibOffset2 = 0;
+    DWORD cbPidl1 = 0, cbPidl2 = 0, ibOffset1 = 0;
+    if (pidl1)
+    {
+        cbPidl1 = ILGetSize(pidl1);
+        ibOffset1 = (DWORD)DWORD_ALIGNMENT(cbSize);
+        cbSize = (ULONGLONG)ibOffset1 + cbPidl1;
+    }
     if (pidl2)
+    {
+        cbPidl2 = ILGetSize(pidl2);
+        ibOffset2 = DWORD_ALIGNMENT(cbSize);
         cbSize = ibOffset2 + cbPidl2;
+    }
 
-    // allocate the delivery ticket
     if (cbSize > MAXDWORD - sizeof(DWORD))
         return NULL;
+
+    // allocate the delivery ticket
     HANDLE hTicket = SHAllocShared(NULL, (DWORD)cbSize, dwOwnerPID);
     if (hTicket == NULL)
     {

@@ -137,7 +137,13 @@ NTSTATUS NTAPI MmUnmapViewInSystemSpace(PVOID MappedBase)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS MiReserveSystemPtesEx(PMI_SYSTEM System, ULONG PageCount, PULONG64 Base)
+NTSTATUS MiValidateDriverSigning(PSECTION Section, PCUNICODE_STRING FileName)
+{
+    HOST_CHECK(Section == (PSECTION)FakeSection && FileName->Length != 0);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS MiReserveSystemImage(PMI_SYSTEM System, ULONG PageCount, PULONG64 Base)
 {
     (void)System;
     HOST_CHECK(PageCount == TEST_IMAGE_SIZE >> PAGE_SHIFT);
@@ -159,7 +165,7 @@ NTSTATUS MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
     return STATUS_UNSUCCESSFUL;
 }
 
-BOOLEAN MiSystemPtesContain(PMI_SYSTEM System, ULONG64 VirtualAddress, ULONG64 PageCount)
+BOOLEAN MiSystemImagesContain(PMI_SYSTEM System, ULONG64 VirtualAddress, ULONG64 PageCount)
 {
     (void)System; (void)VirtualAddress; (void)PageCount;
     return FALSE;

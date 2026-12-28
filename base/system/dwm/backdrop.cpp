@@ -220,78 +220,18 @@ EnsureWallpaperBlurReady(LONG CanvasW, LONG CanvasH)
     return TRUE;
 }
 
-static void
-MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
-               LONG *Left, LONG *Top, LONG *Right, LONG *Bottom)
-{
-    LONG BorderL = max(Window->ResizeBorderLeft, 0L);
-    LONG BorderR = max(Window->ResizeBorderRight, 0L);
-    LONG BorderB = max(Window->ResizeBorderBottom, 0L);
-
-    if ((Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT ||
-         Window->ClientY > ((Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) ? Window->FrameBorderY : 0)) &&
-        ((Window->ChromeFlags & (DWM_CHROME_DWM_FRAME | DWM_CHROME_THEMED)) != 0 ||
-         (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0))
-        BorderL = BorderR = BorderB = 0;
-    *Left = (LONG)Geometry->Left + BorderL;
-    *Top = (LONG)Geometry->Top;
-    *Right = (LONG)(Geometry->Left + Geometry->Width) - BorderR;
-    *Bottom = (LONG)(Geometry->Top + Geometry->Height) - BorderB;
-}
-
-static ULONG
-BuildMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
-               DWM_BACKDROP_MASK_KIND Mask, RECT Bands[4])
-{
-    LONG WinL, WinT, WinR, WinB;
-    LONG CanvasW = DwmGpuInternalCanvasWidth();
-    LONG CanvasH = DwmGpuInternalCanvasHeight();
-
-    MaterialBounds(Window, Geometry, &WinL, &WinT, &WinR, &WinB);
-    if (WinR <= WinL || WinB <= WinT)
-        return 0;
-    if (Mask == DwmBackdropMaskWindow)
-    {
-        return DwmGpuDamageBounds(&Bands[0], CanvasW, CanvasH, WinL, WinT, WinR, WinB) ? 1u : 0u;
-    }
-
-    RECTL LocalInterior;
-    DwmFrameInterior(Window, &LocalInterior);
-    LONGLONG IntL = LocalInterior.left + Geometry->Left;
-    LONGLONG IntT = LocalInterior.top + Geometry->Top;
-    LONGLONG IntR = LocalInterior.right + Geometry->Left;
-    LONGLONG IntB = LocalInterior.bottom + Geometry->Top;
-
-    ULONG Count = 0;
-    if (IntT > WinT && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, WinT, WinR, IntT))
-        ++Count;
-    if (IntB < WinB && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, IntB, WinR, WinB))
-        ++Count;
-    LONGLONG MidT = max((LONGLONG)WinT, IntT);
-    LONGLONG MidB = min((LONGLONG)WinB, IntB);
-    if (MidB > MidT)
-    {
-        if (IntL > WinL && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, MidT, IntL, MidB))
-            ++Count;
-        if (IntR < WinR && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, IntR, MidT, WinR, MidB))
-            ++Count;
-    }
-    return Count;
-}
-
 static BOOL
 FilterShown(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, LONG OriginX, LONG OriginY, const RECT &Capture,
             DwmGpuBlurResult *Out)
 {
     DWM_GPU_WINDOW_GEOMETRY Geometry;
-    RECT Bands[4], Shown = {};
+    RECT Bands[4];
     ULONG Count = 0;
 
     if (Plan->Mask == DwmBackdropMaskNonClient && DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
-        Count = BuildMaskBands(Window, &Geometry, Plan->Mask, Bands);
-    for (ULONG Index = 0; Index < Count; ++Index)
-        DwmGpuDamageUnion(&Shown, &Bands[Index]);
-    return DwmGpuInternalFilterCapture(Capture, Plan->Filter, Count != 0 ? &Shown : NULL, Out);
+        Count = DwmGpuMaskBands(Window, &Geometry, Plan->Mask, DwmGpuInternalCanvasWidth(),
+                                DwmGpuInternalCanvasHeight(), Bands);
+    return DwmGpuInternalFilterCapture(Capture, Plan->Filter, Bands, Count, Out);
 }
 
 static BOOL
@@ -405,7 +345,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
                                     (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
 
     LONG MaterialL, MaterialT, MaterialR, MaterialB;
-    MaterialBounds(Window, &Geometry, &MaterialL, &MaterialT, &MaterialR, &MaterialB);
+    DwmGpuMaterialBounds(Window, &Geometry, &MaterialL, &MaterialT, &MaterialR, &MaterialB);
     if (MaterialR <= MaterialL || MaterialB <= MaterialT)
         return TRUE;
     InitBackdropConstants(Data, MaterialL, MaterialT,
@@ -534,7 +474,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     }
 
     RECT Bands[4];
-    ULONG BandCount = BuildMaskBands(Window, &Geometry, Plan.Mask, Bands);
+    ULONG BandCount = DwmGpuMaskBands(Window, &Geometry, Plan.Mask, DwmGpuInternalCanvasWidth(),
+                                      DwmGpuInternalCanvasHeight(), Bands);
     for (ULONG i = 0; i < BandCount; ++i)
     {
         if (!DwmGpuInternalDrawIntersects(Bands[i]))

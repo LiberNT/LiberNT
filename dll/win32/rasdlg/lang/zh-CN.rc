@@ -1099,7 +1099,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 9, "宋体"
 BEGIN
     LTEXT "输入您要连接的路由器的 IP 地址。", 1535, 10, 8, 289, 18
-    LTEXT "域名或 IP 地址（如 reactos.org 或 145.52.0.1）(&H)：", 1537, 21, 35, 285, 8
+    LTEXT "域名或 IP 地址（如 libernt.com 或 145.52.0.1）(&H)：", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1455,7 +1455,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "常规"
 FONT 9, "宋体"
 BEGIN
-    LTEXT "目标的主机名或 IP 地址（如 reactos.org 或 145.52.0.1）(&H)：", 1430, 7, 5, 217, 18
+    LTEXT "目标的主机名或 IP 地址（如 libernt.com 或 145.52.0.1）(&H)：", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "第一次连接", 1431, 9, 48, 213, 78
     LTEXT "LiberNT 可以在建立此虚拟连接前先连接到公共的网络（比如互联网）。", 1432, 17, 63, 199, 24
@@ -1488,7 +1488,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 9, "宋体"
 BEGIN
     LTEXT "输入您要连接到的计算机的主机名或 IP 地址。", -1, 10, 6, 275, 16
-    LTEXT "主机名或 IP 地址（例如，reactos.org 或 145.52.0.1）(&H)：", -1, 21, 28, 277, 11
+    LTEXT "主机名或 IP 地址（例如，libernt.com 或 145.52.0.1）(&H)：", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

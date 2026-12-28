@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ldr/ldrapi.c
     ldr/ldrcfg.c
     ldr/ldremul.c
+    ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
     ldr/ldrinit.c

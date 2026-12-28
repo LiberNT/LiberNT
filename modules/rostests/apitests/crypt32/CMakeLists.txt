@@ -27,6 +27,7 @@ list(APPEND SOURCE
     GeneralizedTime.c
     MessageKeys.c
     NameToStr.c
+    ObjectIdentifier.c
     OtherName.c
     PfxKeySpec.c
     RevocationDate.c

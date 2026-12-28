@@ -104,6 +104,7 @@ KMT_TESTFUNC Test_ExEnumHandleTable;
 KMT_TESTFUNC Test_ExFastMutex;
 KMT_TESTFUNC Test_ExHardError;
 KMT_TESTFUNC Test_ExHardErrorInteractive;
+KMT_TESTFUNC Test_ExHardErrorMode;
 KMT_TESTFUNC Test_ExInterlocked;
 KMT_TESTFUNC Test_ExPoolBench;
 KMT_TESTFUNC Test_ExPool2;
@@ -286,6 +287,7 @@ KMT_TESTFUNC Test_HalPortIo;
 #endif
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
+KMT_TESTFUNC Test_HalDmaMapRegisters;
 KMT_TESTFUNC Test_HdAudBusInterface;
 KMT_TESTFUNC Test_KsClockFunctions;
 KMT_TESTFUNC Test_KsClockObject;
@@ -356,6 +358,7 @@ KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
 KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
+KMT_TESTFUNC Test_PcRuntimePower;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
 KMT_TESTFUNC Test_PcWaveCyclic;
@@ -401,7 +404,6 @@ KMT_TESTFUNC Test_ZwWriteFileAppend;
 KMT_TESTFUNC Test_IoFilesystem;
 KMT_TESTFUNC Test_IoInterrupt;
 KMT_TESTFUNC Test_IoIommu;
-KMT_TESTFUNC Test_IoIommuDma;
 KMT_TESTFUNC Test_InbvVirtualFrameBuffer;
 KMT_TESTFUNC Test_IoIrp;
 KMT_TESTFUNC Test_IoWaitCompletionPacket;
@@ -437,6 +439,7 @@ KMT_TESTFUNC Test_KdBootLog;
 KMT_TESTFUNC Test_KdBreakContinue;
 KMT_TESTFUNC Test_KdFreezeThaw;
 KMT_TESTFUNC Test_KdTimeSlipEvent;
+KMT_TESTFUNC Test_KdTransportModule;
 KMT_TESTFUNC Test_KdbSchedulerCommands;
 KMT_TESTFUNC Test_KdbDeviceCommands;
 KMT_TESTFUNC Test_KdbCliCommands;
@@ -590,6 +593,7 @@ KMT_TESTFUNC Test_MmSection;
 KMT_TESTFUNC Test_MmSectionPartition;
 KMT_TESTFUNC Test_MmSystemViewCache;
 KMT_TESTFUNC Test_MmSystemViewSpace;
+KMT_TESTFUNC Test_MmDriverImageAddress;
 KMT_TESTFUNC Test_MmUnloadedDrivers;
 KMT_TESTFUNC Test_MmWddmRanges;
 KMT_TESTFUNC Test_MmPhysicalAddressRace;
@@ -712,6 +716,7 @@ KMT_TESTFUNC Test_ObSdCache;
 KMT_TESTFUNC Test_ObSecurityMethod;
 KMT_TESTFUNC Test_ObSecurityDescKM;
 KMT_TESTFUNC Test_PsNotifyKM;
+KMT_TESTFUNC Test_PsNotifyLimit;
 KMT_TESTFUNC Test_RtlBitmapKM;
 KMT_TESTFUNC Test_RtlBitmapEx;
 KMT_TESTFUNC Test_RtlGuidKM;
@@ -838,6 +843,7 @@ const KMT_TEST TestList[] =
     { "ExEnumHandleTable",                  Test_ExEnumHandleTable },
     { "ExFastMutex",                        Test_ExFastMutex },
     { "ExHardError",                        Test_ExHardError },
+    { "ExHardErrorMode",                    Test_ExHardErrorMode },
     /* Keep the UI-driven variant available by name, but out of automated runs. */
     { "-ExHardErrorInteractive",            Test_ExHardErrorInteractive },
     { "ExInterlocked",                      Test_ExInterlocked },
@@ -927,6 +933,7 @@ const KMT_TEST TestList[] =
 #endif
     { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
+    { "HalDmaMapRegisters",                 Test_HalDmaMapRegisters },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsAvCapture",                        Test_KsAvCapture },
     { "KsAvClock",                          Test_KsAvClock },
@@ -1009,6 +1016,7 @@ const KMT_TEST TestList[] =
     { "PcForward",                          Test_PcForward },
     { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
+    { "PcRuntimePower",                     Test_PcRuntimePower },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
     { "PcWaveCyclic",                       Test_PcWaveCyclic },
@@ -1054,7 +1062,6 @@ const KMT_TEST TestList[] =
     { "IoFilesystem",                       Test_IoFilesystem },
     { "IoInterrupt",                        Test_IoInterrupt },
     { "IoIommu",                            Test_IoIommu },
-    { "IoIommuDma",                         Test_IoIommuDma },
     { "InbvVirtualFrameBuffer",              Test_InbvVirtualFrameBuffer },
     { "IoIrp",                              Test_IoIrp },
     { "IoWaitCompletionPacket",             Test_IoWaitCompletionPacket },
@@ -1135,6 +1142,7 @@ const KMT_TEST TestList[] =
     { "-KdBreakContinue",                   Test_KdBreakContinue },
     { "KdFreezeThaw",                       Test_KdFreezeThaw },
     { "-KdTimeSlipEvent",                   Test_KdTimeSlipEvent },
+    { "KdTransportModule",                  Test_KdTransportModule },
     { "-KdbSchedulerCommands",              Test_KdbSchedulerCommands },
     { "-KdbSystemBreak",                    Test_KdbSystemBreak },
     { "-KdShutdownCrash",                   Test_KdShutdownCrash },
@@ -1270,6 +1278,7 @@ const KMT_TEST TestList[] =
     { "MmSectionPartition",                 Test_MmSectionPartition },
     { "MmSystemViewCache",                  Test_MmSystemViewCache },
     { "MmSystemViewSpace",                  Test_MmSystemViewSpace },
+    { "MmDriverImageAddress",               Test_MmDriverImageAddress },
     { "MmUnloadedDrivers",                  Test_MmUnloadedDrivers },
     { "MmWddmRanges",                       Test_MmWddmRanges },
     { "MmPhysicalAddressRace",              Test_MmPhysicalAddressRace },
@@ -1404,6 +1413,7 @@ const KMT_TEST TestList[] =
     { "PsProcessInfo",                      Test_PsProcessInfo },
     { "PsProtection",                       Test_PsProtection },
     { "PsNotifyKM",                         Test_PsNotifyKM },
+    { "PsNotifyLimit",                      Test_PsNotifyLimit },
     { "PsGetVersion",                       Test_PsGetVersion },
     { "PsSystemThread",                     Test_PsSystemThread },
     { "PsPico",                             Test_PsPico },

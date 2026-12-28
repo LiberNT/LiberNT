@@ -41,6 +41,7 @@ list(APPEND SOURCE
     ControlColorOtherThread.c
     CopyImage.c
     CopyImage_Icon.c
+    CopyImage_DataFile.c
     CursorDisplayChange.c
     CursorPresentation.c
     CreateDialog.c
@@ -79,6 +80,7 @@ list(APPEND SOURCE
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
     DialogShellFont.c
+    DialogOwnerDestroyed.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c
@@ -158,6 +160,7 @@ list(APPEND SOURCE
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
+    LoadImage_SharedSize.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MainDisplaySettings.c
@@ -196,6 +199,7 @@ list(APPEND SOURCE
     NonClientPaint.c
     NonClientUpdate.c
     OccludedPageSwitch.c
+    OwnedWindowAttach.c
     OwnedZOrder.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
@@ -273,6 +277,7 @@ list(APPEND SOURCE
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
+    UserHandleCount.c
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
@@ -286,6 +291,7 @@ list(APPEND SOURCE
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
+    WindowCreateTerminate.c
     WndProc.c
     wsprintf.c)
 

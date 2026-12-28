@@ -19,3 +19,4 @@ BOOL TakeLoadedIcon(CIconLoader *Loader, PITEMID_CHILD *Item, LPARAM *Cookie, IN
 void ForgetIcon(CIconLoader *Loader, LPARAM Cookie);
 /* never waits: a lookup that still runs ends by itself, and its answer is dropped */
 void CloseIconLoader(CIconLoader *Loader);
+void ApplyLoadedIcon(HWND List, INT Item, INT Current, INT Image);

@@ -19,10 +19,12 @@ list(APPEND SOURCE
     failure.c
     groupdb.c
     lock.c
+    objsecurity.c
     rpcserver.c
     security.c
     services.c
     trigger.c
+    handles.h
     services.h
     ${CMAKE_CURRENT_BINARY_DIR}/svcctl_s.c)
 

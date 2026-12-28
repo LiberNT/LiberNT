@@ -192,6 +192,7 @@ enum vkd3d_shader_error
     VKD3D_SHADER_ERROR_HLSL_MISSING_INPUT_PATCH         = 5045,
     VKD3D_SHADER_ERROR_HLSL_CANNOT_FLATTEN              = 5046,
     VKD3D_SHADER_ERROR_HLSL_INVALID_INSTANCE_COUNT      = 5047,
+    VKD3D_SHADER_ERROR_HLSL_INVALID_ROOT_SIGNATURE      = 5048,
 
     VKD3D_SHADER_WARNING_HLSL_IMPLICIT_TRUNCATION       = 5300,
     VKD3D_SHADER_WARNING_HLSL_DIVISION_BY_ZERO          = 5301,
@@ -1737,6 +1738,8 @@ struct vsir_program
 
     struct vsir_features features;
 
+    struct vkd3d_shader_code root_signature;
+
     struct vkd3d_shader_source_list source_files;
     const char **block_names;
     size_t block_name_count;
@@ -1922,7 +1925,7 @@ static inline size_t bytecode_get_size(struct vkd3d_bytecode_buffer *buffer)
 # define vkd3d_locale locale_t
 #endif
 
-float vkd3d_parse_float(const char *s, vkd3d_locale l);
+float vkd3d_parse_float(const char *s, char **end, vkd3d_locale l);
 uint32_t vkd3d_parse_integer(const char *s);
 
 struct vkd3d_shader_message_context
@@ -2252,7 +2255,7 @@ static inline void *vkd3d_find_struct_(const struct vkd3d_struct *chain,
 #define VKD3D_DXBC_HEADER_SIZE (8 * sizeof(uint32_t))
 #define VKD3D_DXBC_CHUNK_ALIGNMENT sizeof(uint32_t)
 
-#define DXBC_MAX_SECTION_COUNT 7
+#define DXBC_MAX_SECTION_COUNT 8
 
 #define DXBC_SFI0_REQUIRES_DOUBLES                              0x00000001u
 #define DXBC_SFI0_REQUIRES_EARLY_DEPTH_STENCIL                  0x00000002u

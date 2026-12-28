@@ -33,6 +33,7 @@ RtlpCreateUserStack(IN HANDLE ProcessHandle,
     BOOLEAN UseGuard;
     ULONG Dummy;
     SIZE_T MinimumStackCommit, GuardPageSize;
+    PROCESS_STACK_ALLOCATION_INFORMATION StackInformation;
 
     /* Get some memory information */
     Status = ZwQuerySystemInformation(SystemBasicInformation,
@@ -96,13 +97,24 @@ RtlpCreateUserStack(IN HANDLE ProcessHandle,
     StackReserve = ROUND_UP(StackReserve, SystemBasicInfo.AllocationGranularity);
 
     /* Reserve memory for the stack */
-    Stack = 0;
-    Status = ZwAllocateVirtualMemory(ProcessHandle,
-                                     (PVOID*)&Stack,
-                                     StackZeroBits,
-                                     &StackReserve,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    StackInformation.ReserveSize = StackReserve;
+    StackInformation.ZeroBits = StackZeroBits;
+    StackInformation.StackBase = NULL;
+    Status = ZwSetInformationProcess(ProcessHandle,
+                                     ProcessThreadStackAllocation,
+                                     &StackInformation,
+                                     sizeof(StackInformation));
+    Stack = (ULONG_PTR)StackInformation.StackBase;
+    if (!NT_SUCCESS(Status))
+    {
+        Stack = 0;
+        Status = ZwAllocateVirtualMemory(ProcessHandle,
+                                         (PVOID*)&Stack,
+                                         StackZeroBits,
+                                         &StackReserve,
+                                         MEM_RESERVE,
+                                         PAGE_READWRITE);
+    }
     if (!NT_SUCCESS(Status)) return Status;
 
     /* Now set up some basic Initial TEB Parameters */

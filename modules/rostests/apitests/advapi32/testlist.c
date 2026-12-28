@@ -42,6 +42,7 @@ extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
 extern void func_SystemFunction004(void);
 extern void func_SystemFunction005(void);
+extern void func_TimeZoneEffectiveYears(void);
 extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
@@ -109,12 +110,14 @@ extern void func_LsaPipeSecurityChild(void);
 extern void func_LsaPolicyAccess(void);
 extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
+extern void func_WmiOpenBlock(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_ServiceRemovalNotify(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
+extern void func_ServiceManagerObjectSecurity(void);
 extern void func_ServiceObjectSecurity(void);
 extern void func_ServicePowerSetting(void);
 extern void func_ServiceStartTogether(void);
@@ -179,6 +182,7 @@ const struct test winetest_testlist[] =
     { "IsTextUnicode" , func_IsTextUnicode },
     { "SystemFunction004", func_SystemFunction004 },
     { "SystemFunction005", func_SystemFunction005 },
+    { "TimeZoneEffectiveYears", func_TimeZoneEffectiveYears },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
@@ -246,12 +250,14 @@ const struct test winetest_testlist[] =
     { "LsaPolicyAccess", func_LsaPolicyAccess },
     { "SechostExports", func_SechostExports },
     { "WmiInstanceName", func_WmiInstanceName },
+    { "WmiOpenBlock", func_WmiOpenBlock },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "ServiceRemovalNotify", func_ServiceRemovalNotify },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
+    { "ServiceManagerObjectSecurity", func_ServiceManagerObjectSecurity },
     { "ServiceObjectSecurity", func_ServiceObjectSecurity },
     { "ServicePowerSetting", func_ServicePowerSetting },
     { "ServiceStartTogether", func_ServiceStartTogether },

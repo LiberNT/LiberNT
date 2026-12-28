@@ -9,9 +9,11 @@
 #include <apitest.h>
 
 extern void func_BluetoothAuthenticateDeviceEx(void);
+extern void func_RadioCycle(void);
 
 const struct test winetest_testlist[] =
 {
     { "BluetoothAuthenticateDeviceEx", func_BluetoothAuthenticateDeviceEx },
+    { "RadioCycle", func_RadioCycle },
     { 0, 0 }
 };

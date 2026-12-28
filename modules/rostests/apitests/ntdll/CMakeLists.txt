@@ -102,11 +102,13 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
+    LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
     LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
+    DriverLoadSignature.c
     ExceptionLoaderList.c
     ExceptionTrapFlag.c
     FastFail.c
@@ -192,6 +194,7 @@ list(APPEND SOURCE
     NtQueryDirectoryFile.c
     InformationClassWin11.c
     NtQueryInformationProcess.c
+    NtRaiseHardErrorMode.c
     NtQueryInformationThread.c
     QueryInformationBufferProtect.c
     NtQueryInformationToken.c
@@ -264,6 +267,7 @@ list(APPEND SOURCE
     RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
+    ProcessVirtualSize.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
@@ -350,7 +354,10 @@ list(APPEND SOURCE
     SatisfiedWait.c
     ScanfSecure.c
     SharedUserData.c
+    ThreadStackReserve.c
+    UserAddressLayout.c
     WorkingSetWatch.c
+    WorkingSetWatchRecords.c
     StackOverflow.c
     StackProbe.c
     SystemInfo.c

@@ -249,8 +249,10 @@ ExpWriteProcessInformation(
     _In_ ULONG ThreadCount)
 {
     PMMSUPPORT_INSTANCE Vm = &Process->Vm.Instance;
+    SIZE_T VirtualSize, PeakVirtualSize;
 
     MmUpdateProcessCounters(Process);
+    MmQueryProcessVirtualSize(Process, &VirtualSize, &PeakVirtualSize);
     RtlZeroMemory(Info, sizeof(*Info));
 
     Info->NumberOfThreads = ThreadCount;
@@ -267,8 +269,8 @@ ExpWriteProcessInformation(
     Info->WorkingSetPrivateSize.QuadPart =
         (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
-    Info->PeakVirtualSize = Process->PeakVirtualSize;
-    Info->VirtualSize = Process->VirtualSize;
+    Info->PeakVirtualSize = PeakVirtualSize;
+    Info->VirtualSize = VirtualSize;
     Info->PageFaultCount = Vm->PageFaultCount;
     Info->PeakWorkingSetSize = (SIZE_T)Vm->PeakWorkingSetSize << PAGE_SHIFT;
     Info->WorkingSetSize = (SIZE_T)Vm->WorkingSetSize << PAGE_SHIFT;

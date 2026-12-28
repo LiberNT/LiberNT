@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
 extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
@@ -130,6 +131,7 @@ extern void func_FileInfoByHandleEx(void);
 extern void func_FileObjectId(void);
 extern void func_FiberFloatSwitch(void);
 extern void func_FindFiles(void);
+extern void func_FindFirstFileExFlags(void);
 extern void func_FindPackagesByPackageFamily(void);
 extern void func_FLS(void);
 extern void func_FlushProcessWriteBuffers(void);
@@ -489,6 +491,7 @@ const struct test winetest_testlist[] =
     { "FileObjectId",                func_FileObjectId },
     { "FiberFloatSwitch",            func_FiberFloatSwitch },
     { "FindFiles",                   func_FindFiles },
+    { "FindFirstFileExFlags",        func_FindFirstFileExFlags },
     { "FindPackagesByPackageFamily", func_FindPackagesByPackageFamily },
     { "FLS",                         func_FLS },
     { "FlushProcessWriteBuffers",    func_FlushProcessWriteBuffers },
@@ -712,5 +715,6 @@ const struct test winetest_testlist[] =
     { "ObjectCreation", func_ObjectCreation },
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },
     { "LoadStringByReference", func_LoadStringByReference },
+    { "LocaleDisplayName", func_LocaleDisplayName },
     { 0, 0 }
 };

@@ -6918,7 +6918,6 @@ DxgkpCreateGdiSurface(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = (SIZE_T)SurfaceData.Pitch * SurfaceData.Height;
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -7284,8 +7283,6 @@ DxgkpEnsureSharedShadowSurfaceLocked(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = max((SIZE_T)SurfaceData.Pitch * SurfaceData.Height,
-                         (SIZE_T)SurfaceData.Width * SurfaceData.Height * 4);
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -7609,9 +7606,6 @@ DxgkpEnsureSharedPrimarySizeLocked(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    /* Set the allocation size from the surface dimensions.
-     * The shared primary is always 32bpp XRGB. */
-    AllocInfo.Size = (SIZE_T)SurfaceData.Width * SurfaceData.Height * 4;
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -8069,7 +8063,6 @@ DxgkpCreateSourcePrimaryAllocation(
     RtlZeroMemory(&AllocInfo, sizeof(AllocInfo));
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
-    AllocInfo.Size = (SIZE_T)SurfaceData->Width * SurfaceData->Height * 4;
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
     Status = DxgkVidMmCreateAllocation(Adapter, NULL, &AllocInfo, ResourcePrivateData, ResourcePrivateDataSize, NULL,

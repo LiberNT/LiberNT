@@ -21,6 +21,12 @@ static PCWSTR VersionedFile;
 static VS_FIXEDFILEINFO FixedVersion;
 HANDLE ProcessHeap;
 
+LONG_PTR WINAPI GetWindowLongPtrW(HWND Window, INT Index)
+{
+    static SETUPDATA Data;
+    return Index == DWLP_USER ? (LONG_PTR)&Data : 0;
+}
+
 VOID WINAPI GetNativeSystemInfo(LPSYSTEM_INFO Info) { Info->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64; }
 DWORD WINAPI GetModuleFileNameW(HMODULE Module, LPWSTR Path, DWORD Count)
 {

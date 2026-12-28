@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalBusData.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
+    hal/HalDmaMapRegisters.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
@@ -175,6 +176,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/PcGuid.cpp
     ks/PcMidi.cpp
     ks/PcPacket.cpp
+    ks/PcRuntimePower.cpp
     ks/PcTest.cpp
     usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
@@ -307,7 +309,6 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoFilesystem.c
     ntos_io/IoInterrupt.c
     ntos_io/IoIommu.c
-    ntos_io/IoIommuDma.c
     ntos_io/IoIrp.c
     ntos_io/IoWaitCompletionPacket.c
     ntos_io/IoSafeBootPolicy.c
@@ -347,6 +348,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdBreakContinue.c
     ntos_kd/KdFreezeThaw.c
     ntos_kd/KdTimeSlipEvent.c
+    ntos_kd/KdTransportModule.c
     ntos_kd/KdbCliCommands.c
     ntos_kd/KdbContextCommands.c
     ntos_kd/KdbDeviceCommands.c
@@ -435,6 +437,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmAllocatePagesReclaim.c
     ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
+    ntos_mm/MmDriverImageAddress.c
     ntos_mm/MmDriverMemory.c
     ntos_mm/MmMapIoSpaceLowMemory.c
     ntos_mm/MmMemoryNotification.c
@@ -501,6 +504,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoLockConsoleOnWake.c
     ntos_ps/PsNotify.c
     ntos_ps/PsNotifyKM.c
+    ntos_ps/PsNotifyLimit.c
     ntos_ps/PsEnergy.c
     ntos_ps/PsTls.c
     ntos_kse/Kse.c

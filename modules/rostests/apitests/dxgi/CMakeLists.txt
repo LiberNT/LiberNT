@@ -19,6 +19,7 @@ add_executable(dxgi_apitest
     held_frame.c
     no_compositor.c
     removed_state.cpp
+    gdi_over_frame.cpp
     nt_open_bundle.cpp
     adapter_flags.cpp
     status_events.cpp
@@ -72,6 +73,7 @@ add_executable(dxgi_apitest
     window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
+    exclusive_frames.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

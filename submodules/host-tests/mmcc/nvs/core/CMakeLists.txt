@@ -32,6 +32,7 @@ set(MM_CORE
     ${NVS_ROOT}/section/fixup.c
     ${NVS_ROOT}/sys/sysregion.c
     ${NVS_ROOT}/sys/syspte.c
+    ${NVS_ROOT}/sys/sysimage.c
     ${NVS_ROOT}/sys/kstack.c
     ${NVS_ROOT}/sys/iospace.c
     ${NVS_ROOT}/sys/mdl.c
@@ -88,7 +89,7 @@ function(mm_test_variant NAME ARCH MACHINE)
     target_include_directories(${NAME} PRIVATE ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g)
     find_package(Threads REQUIRED)
-    target_link_libraries(${NAME} PRIVATE Threads::Threads)
+    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert)
     foreach(AREA ${MM_AREAS})
         add_test(NAME ${NAME}.${AREA} COMMAND ${NAME} ${AREA})
     endforeach()

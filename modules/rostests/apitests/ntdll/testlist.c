@@ -68,6 +68,7 @@ extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
@@ -78,6 +79,7 @@ extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
+extern void func_DriverLoadSignature(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
@@ -172,6 +174,7 @@ extern void func_NtQueryAttributesFile(void);
 extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
+extern void func_NtRaiseHardErrorMode(void);
 extern void func_NtQueryInformationThread(void);
 extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
@@ -365,9 +368,12 @@ extern void func_TimerResolution(void);
 extern void func_SectionCommitRelease(void);
 extern void func_SectionReserveCommit(void);
 extern void func_SehHandlerLocals(void);
+extern void func_ThreadStackReserve(void);
+extern void func_UserAddressLayout(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
+extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -376,6 +382,7 @@ extern void func_UserModeException(void);
 
 extern void func_ProcessPoolQuota(void);
 extern void func_ProcessUserModeIopl(void);
+extern void func_ProcessVirtualSize(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
 extern void func_ObHandleRace(void);
@@ -452,6 +459,7 @@ const struct test winetest_testlist[] =
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
@@ -463,6 +471,7 @@ const struct test winetest_testlist[] =
     { "ApiSetMap",                      func_ApiSetMap },
     { "Breakpoint",                     func_Breakpoint },
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
+    { "DriverLoadSignature",            func_DriverLoadSignature },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "ExceptionTrapFlag",              func_ExceptionTrapFlag },
     { "FastFail",                       func_FastFail },
@@ -557,6 +566,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationFile",         func_NtQueryInformationFile },
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
+    { "NtRaiseHardErrorMode",           func_NtRaiseHardErrorMode },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
     { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
@@ -747,9 +757,12 @@ const struct test winetest_testlist[] =
     { "SectionCommitRelease",           func_SectionCommitRelease },
     { "SectionReserveCommit",           func_SectionReserveCommit },
     { "SehHandlerLocals",               func_SehHandlerLocals },
+    { "ThreadStackReserve",             func_ThreadStackReserve },
+    { "UserAddressLayout",              func_UserAddressLayout },
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
+    { "WorkingSetWatchRecords",         func_WorkingSetWatchRecords },
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -766,6 +779,7 @@ const struct test winetest_testlist[] =
 
     { "ProcessPoolQuota",               func_ProcessPoolQuota },
     { "ProcessUserModeIopl",            func_ProcessUserModeIopl },
+    { "ProcessVirtualSize",             func_ProcessVirtualSize },
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
     { "ObHandleRace",                   func_ObHandleRace },
