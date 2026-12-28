@@ -12,6 +12,7 @@
 #include <debug.h>
 
 #define LX_MAX_INTERP_DEPTH 4
+#define LX_IMAGE_INTEROP    2
 #define LX_SHEBANG_MAX      256
 
 typedef struct _LX_ELF_IMAGE
@@ -85,6 +86,13 @@ LxElfOpen(
         return (LONG)Read;
     }
 
+    if (Shebang != NULL)
+    {
+        LX_FORMAT Format = LxFormatSnapshot(Process->Instance);
+
+        if (LxMatch(&Format, (PCSTR)&Image->Header, (SIZE_T)Read))
+            return LX_IMAGE_INTEROP;
+    }
     if ((Read >= 2) && (Image->Header.Ident[0] == '#') && (Image->Header.Ident[1] == '!') && (Shebang != NULL))
     {
         Read = LxFileReadKernel(Image->File, Shebang, LX_SHEBANG_MAX - 1, 0);
@@ -865,6 +873,29 @@ LxExecImage(
         Error = LxApplyShebang(Request, &FileName, Shebang);
         if (Error != 0)
             break;
+    }
+    if (Error == LX_IMAGE_INTEROP)
+    {
+        ASSERT(Main.File != NULL);
+        Error = LxInteropStart(Thread, Request, Main.File);
+        if (Error == 0)
+        {
+            LxExecKillOtherThreads(Thread);
+            LxKeyExec(Thread);
+            LxFutexExitRobustList(Thread);
+            LxMmReset(Process);
+            LxMmPickLayout(Process);
+            LxFdCloseOnExec(Process);
+            LxProcessSetCommand(Process, Request->Args, Request->ArgLength, Request->Env, Request->EnvLength,
+                                Main.File->Path, Request->FileName);
+            LxPosixTimersRelease(Process, TRUE);
+            Process->Execed = TRUE;
+            Thread->ClearChildTid = 0;
+            LxElfClose(&Main);
+            LxFree(FileName);
+            KeSetEvent(&Process->VforkDone, IO_NO_INCREMENT, FALSE);
+            return STATUS_SUCCESS;
+        }
     }
     if (Error == 0)
         Error = LxElfInterpreter(&Main, &InterpreterPath);
