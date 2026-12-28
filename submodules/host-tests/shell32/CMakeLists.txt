@@ -29,10 +29,11 @@ set(DesktopBrowser ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CD
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_icon_types.h SOURCE ${DesktopBrowser}
     BLOCKS "typedef struct _DESKTOP_WORK_AREAS" "} DESKTOP_ICON_LAYOUT;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_icon_places.h SOURCE ${DesktopBrowser}
-    FUNCTIONS CollectWorkArea FindMonitor SameMonitors FindIcon PlaceFromLayout CDesktopBrowser::_FindIconLayout
-              CDesktopBrowser::_SaveIconLayout OpenIconLayouts? ReadLayoutData? ReadIconLayout?
-              CDesktopBrowser::_StoreIconLayouts? CDesktopBrowser::_LoadIconLayouts? CDesktopBrowser::_ForgetMovedIcons
-              CDesktopBrowser::_NoteIconPlaces CDesktopBrowser::_MoveIcons CDesktopBrowser::_Resize CDesktopBrowser::OnSaveState)
+    FUNCTIONS CollectWorkArea FindMonitor SameMonitors FindIconName FindIcon PlaceFromLayout CDesktopBrowser::_FindIconLayout
+              CDesktopBrowser::_NewIconLayout CDesktopBrowser::_SaveIconLayout ReadLayoutData ReadIconLayout WriteLayoutData MergeLateLayout
+              CDesktopBrowser::_StoreIconLayouts CDesktopBrowser::_LoadIconLayouts CDesktopBrowser::_ForgetMovedIcons
+              CDesktopBrowser::_NoteIconPlaces FindIconMove CDesktopBrowser::_MoveIcons CDesktopBrowser::_Resize CDesktopBrowser::OnDisplayChange
+              CDesktopBrowser::OnSaveState)
 host_c_test(NAME shell32.desktop_icon_places SOURCE t_desktop_icon_places.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/desktop_icon_types.h ${CMAKE_CURRENT_BINARY_DIR}/desktop_icon_places.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include
