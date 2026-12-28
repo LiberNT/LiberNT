@@ -48,6 +48,7 @@ list(APPEND SOURCE
     open_osfhandle.c
     pollable_event.c
     recv.c
+    SendAfterReset.c
     send.c
     sendto_neighbor.c
     mptcp.c
