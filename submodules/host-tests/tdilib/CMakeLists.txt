@@ -3,8 +3,5 @@
 # PURPOSE:     TDI helper library host-test build configuration
 # COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME tdilib.entity_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/entity-list-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME tdilib.entity_list SOURCE entity_list.c COMPONENT tdilib
+    DEFINES _POSIX_C_SOURCE=200809L)

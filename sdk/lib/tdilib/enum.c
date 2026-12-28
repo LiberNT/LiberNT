@@ -93,7 +93,12 @@ static NTSTATUS tdiGetSetOfThingsSized( HANDLE tcpFile,
         if( allocationSizeForEntityArray >= maxAllocationSize )
             return STATUS_BUFFER_TOO_SMALL;
 
-        if( NT_SUCCESS(status) && Iosb.Information > allocationSizeForEntityArray * 2 )
+        if( NT_SUCCESS(status) && Iosb.Information > maxAllocationSize )
+            return STATUS_BUFFER_TOO_SMALL;
+
+        if( allocationSizeForEntityArray > maxAllocationSize / 2 )
+            allocationSizeForEntityArray = maxAllocationSize;
+        else if( NT_SUCCESS(status) && Iosb.Information > allocationSizeForEntityArray * 2 )
             allocationSizeForEntityArray = (DWORD)Iosb.Information;
         else
             allocationSizeForEntityArray *= 2;
