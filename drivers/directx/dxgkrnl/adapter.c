@@ -17308,6 +17308,7 @@ DxgkpAdapterStopInternal(
         Adapter->AdapterStopIntentCount--;
         KeSetEvent(&Adapter->AdapterStopCompletedEvent, IO_NO_INCREMENT, FALSE);
         KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+        DxgkPresentReturnGivenUpSources(Adapter);
         if (FunctionalDeviceObject != NULL)
             ObDereferenceObject(FunctionalDeviceObject);
         return Status;
@@ -18931,7 +18932,10 @@ ForwardPowerIrp:
 
 CompletePowerIrp:
     if (Level3TransitionHeld)
+    {
         DxgkReleaseLevel3Transition(Adapter);
+        DxgkPresentReturnGivenUpSources(Adapter);
+    }
     ObDereferenceObject(LowerDeviceObject);
     ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
     Irp->IoStatus.Status = Status;

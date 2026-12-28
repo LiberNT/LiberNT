@@ -1306,6 +1306,20 @@ DxgkPresentSourceGivenUp(
 }
 
 VOID
+DxgkPresentReturnGivenUpSources(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+    ASSERT(Adapter->Level3TransitionOwnerThread != PsGetCurrentThread());
+    for (SourceId = 0; SourceId < DXGKP_MAX_SOURCES; ++SourceId)
+        DxgkPresentSourceGivenUp(Adapter, SourceId);
+}
+
+VOID
 DxgkpReleasePresentEntry(
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
 {

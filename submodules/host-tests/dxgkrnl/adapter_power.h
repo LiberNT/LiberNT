@@ -37,6 +37,7 @@ VOID DxgkPeriodicInterruptCoreInitialize(PDXGK_PERIODIC_INTERRUPT_CORE Core) { }
 VOID DxgkPresentBeginStop(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkPresentCancelAllStopped(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkPresentResume(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkPresentReturnGivenUpSources(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidMmQuiesceAdapter(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER Adapter) { }

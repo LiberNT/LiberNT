@@ -26,6 +26,7 @@ static NTSTATUS AllocateDmaBuffer(PDXGKRNL_ADAPTER a, ULONG Size, ULONG SegmentS
 static VOID FreeDmaBuffer(PDXGKRNL_DMA_BUFFER Buffer);
 #include "drivers/directx/dxgkrnl/present.c"
 #include "drivers/directx/dxgkrnl/present_queue_core.c"
+#include "drivers/directx/dxgkrnl/submit_reservation_core.c"
 #undef KeSetEvent
 
 #define SOURCES 2
@@ -101,6 +102,9 @@ static VOID RunOther(VOID (*Work)(VOID))
     ResumeOther();
 }
 
+static BOOLEAN ReleaseAtStop;
+static VOID Release(VOID);
+
 static VOID RunHook(VOID (**Hook)(VOID))
 {
     VOID (*Routine)(VOID) = *Hook;
@@ -115,6 +119,11 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
 {
     PDISPATCHER_HEADER Header = Object;
 
+    if (ReleaseAtStop && Object == &Adapter.AdapterMutex && Adapter.State == DxgkAdapterStateStopping)
+    {
+        ReleaseAtStop = FALSE;
+        Release();
+    }
     while (Header->SignalState <= 0)
     {
         if (Timeout != NULL && Timeout->QuadPart == 0)
@@ -327,6 +336,8 @@ static VOID Commit(ULONG Width, ULONG Height)
 
 ULONG DxgkReferenceStartedAdapters(PDXGKRNL_ADAPTER *Adapters, ULONG Capacity)
 {
+    if (Adapter.State != DxgkAdapterStateStarted)
+        return 0;
     Adapters[0] = &Adapter;
     return 1;
 }
@@ -1244,6 +1255,155 @@ static VOID SourceGivenUpTest(VOID)
     HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
 }
 
+VOID DxgkBlockInterruptCallbacks(PDXGKRNL_ADAPTER a) { a->InterruptCallbacksBlocked = 1; }
+VOID DxgkUnblockInterruptCallbacks(PDXGKRNL_ADAPTER a) { a->InterruptCallbacksBlocked = 0; }
+VOID DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER a) { }
+NTSTATUS DxgkVidMmPrepareForIdle(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+VOID DxgkVidMmQuiesceAdapter(PDXGKRNL_ADAPTER a) { }
+VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER a) { }
+NTSTATUS VidSchSuspendScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER a) { return STATUS_SUCCESS; }
+
+PDEVICE_OBJECT GDxgControlDeviceObject;
+static DRIVER_OBJECT BusDriver;
+static DEVICE_OBJECT Bus, Fdo;
+static BOOLEAN ReleaseAtBus;
+static NTSTATUS BusStatus;
+
+static NTSTATUS NTAPI BusPower(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    if (ReleaseAtBus)
+        Release();
+    ReleaseAtBus = FALSE;
+    Irp->IoStatus.Status = BusStatus;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return BusStatus;
+}
+
+static NTSTATUS NTAPI PowerDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static VOID SetPower(DEVICE_POWER_STATE State)
+{
+    PIRP Irp = HostAllocateIrp(3);
+    PIO_STACK_LOCATION Stack;
+
+    IoSetCompletionRoutine(Irp, PowerDone, NULL, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->DeviceObject = &Fdo;
+    Stack->Parameters.Power.Type = DevicePowerState;
+    Stack->Parameters.Power.State.DeviceState = State;
+    HOST_CHECK(DxgkpMiniportPowerDispatch(&Fdo, Irp) == BusStatus);
+    HOST_CHECK(!Adapter.Level3TransitionOwnerThread && !Adapter.KmdExclusiveOwnerThread);
+    free(Irp);
+}
+
+/* The application shows its picture directly on an adapter that can sleep and stop */
+static VOID ShowDirect(VOID)
+{
+    PrepareGrant();
+    Fdo.DeviceExtension = &Adapter;
+    Bus.DriverObject = &BusDriver;
+    Bus.StackSize = 1;
+    BusDriver.MajorFunction[IRP_MJ_POWER] = BusPower;
+    BusStatus = STATUS_SUCCESS;
+    Adapter.LowerDeviceObject = &Bus;
+    Adapter.DevicePowerState = PowerDeviceD0;
+    Adapter.MiniportDeviceContext = &Miniport;
+    Adapter.SchedulerClassKickQueued = 1;
+    KeInitializeMutex(&Adapter.AdapterMutex, 0);
+    KeInitializeMutex(&Adapter.Level3TransitionMutex, 0);
+    KeInitializeMutex(&Adapter.KmdExclusiveMutex, 0);
+    KeInitializeEvent(&Adapter.AdapterStopCompletedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter.SubmitDmaReservationsDrainedEvent, NotificationEvent, TRUE);
+    KeInitializeSpinLock(&Adapter.SubmitDmaLock);
+    InitializeListHead(&Adapter.SubmitDmaListHead);
+    InitializeListHead(&Adapter.SubmitDmaRetireListHead);
+    InitializeListHead(&Adapter.DmaBufferDestroyListHead);
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    ExpectApplication(TRUE);
+    HOST_CHECK(!KeReadStateEvent(&Released) && !Releases[0]);
+}
+
+static VOID ReturnedOnce(PCSTR Name)
+{
+    HOST_CHECK_MSG(KeReadStateEvent(&Released) && Releases[0] == 1, "%s: the picture came back %u times", Name, Releases[0]);
+    HOST_CHECK_MSG(Adapter.PresentQueueActiveCalls == 0, "%s: %d references to the present queues", Name, Adapter.PresentQueueActiveCalls);
+}
+
+/* The compositor may give a source up while its adapter sleeps, stops or is gone */
+static VOID SourceGivenUpWhileAwayTest(VOID)
+{
+    ShowDirect();
+    SetPower(PowerDeviceD3);
+    HOST_CHECK(Adapter.DevicePowerState == PowerDeviceD3);
+    Release();
+    SetPower(PowerDeviceD0);
+    HOST_CHECK(Adapter.DevicePowerState == PowerDeviceD0);
+    ReturnedOnce("given up asleep");
+    GrantAgain();
+    HOST_CHECK(Releases[0] == 1);
+    Finish(TRUE);
+
+    ShowDirect();
+    ReleaseAtBus = TRUE;
+    BusStatus = STATUS_UNSUCCESSFUL;
+    SetPower(PowerDeviceD3);
+    HOST_CHECK(!ReleaseAtBus && Adapter.DevicePowerState == PowerDeviceD0);
+    ReturnedOnce("given up as the adapter fails to sleep");
+    GrantAgain();
+    Finish(TRUE);
+
+    ShowDirect();
+    SetPower(PowerDeviceD3);
+    SetPower(PowerDeviceD0);
+    HOST_CHECK_MSG(!KeReadStateEvent(&Released) && !Releases[0], "a picture still on the screen came back after a sleep");
+    Release();
+    ReturnedOnce("given up after a sleep");
+    GrantAgain();
+    Finish(TRUE);
+
+    ShowDirect();
+    ReleaseAtStop = TRUE;
+    HOST_CHECK(DxgkAdapterStop(&Adapter) == STATUS_INVALID_DEVICE_STATE);
+    HOST_CHECK(!ReleaseAtStop && Adapter.State == DxgkAdapterStateStarted);
+    ReturnedOnce("given up during a stop that was called off");
+    GrantAgain();
+    Finish(TRUE);
+
+    ShowDirect();
+    DxgkPresentBeginStop(&Adapter);
+    Adapter.State = DxgkAdapterStateSurpriseRemoved;
+    Release();
+    HOST_CHECK(!Releases[0]);
+    DxgkPresentRetireScanout(&Adapter);
+    ReturnedOnce("given up before the adapter is removed");
+    HOST_CHECK(!Pins);
+
+    Adapter.State = DxgkAdapterStateStarted;
+    DxgkPresentResume(&Adapter);
+    GrantAgain();
+    QueueApplication();
+    ExpectApplication(TRUE);
+    DxgkPresentBeginStop(&Adapter);
+    Adapter.State = DxgkAdapterStateRemoved;
+    DxgkPresentRetireScanout(&Adapter);
+    HOST_CHECK(Releases[0] == 2 && !Pins);
+    Release();
+    HOST_CHECK_MSG(Releases[0] == 2, "a picture of a removed adapter came back twice");
+    Adapter.State = DxgkAdapterStateStarted;
+    DxgkPresentResume(&Adapter);
+    Claim(8, 4);
+    Finish(FALSE);
+    HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
+}
+
 int main(void)
 {
     ULONG i;
@@ -1256,6 +1416,7 @@ int main(void)
         GrantTest();
         TestPlanes();
         SourceGivenUpTest();
+        SourceGivenUpWhileAwayTest();
     }
     Shown = 0;
     Start("a flip in the mode of the claim");
