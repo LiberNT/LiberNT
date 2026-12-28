@@ -34,6 +34,7 @@ list(APPEND SOURCE
     LsaPolicyAccess.c
     SechostExports.c
     WmiInstanceName.c
+    WmiOpenBlock.c
     ServiceDynamic.c
     ServiceWait.c
     TraceEnable.c
@@ -90,6 +91,7 @@ list(APPEND SOURCE
     RegQueryValueExW.c
     RegRenameKeySaved.c
     RegSetValueEx.c
+    RegUserView.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
@@ -104,6 +106,7 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
+    ServiceDriverStatus.c
     ServiceInitialStatus.c
     ServiceDelayedStart.c
     ServiceControlDuringStart.c
@@ -115,9 +118,13 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceRemovalNotify.c
     ServiceNetwork.c
+    ServiceManagerObjectSecurity.c
+    ServiceObjectSecurity.c
     ServicePowerSetting.c
     ServiceStartTogether.c
+    SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c
+    TimeZoneEffectiveYears.c
     TriggerInfo.c
     TokenBnoIsolation.c
     TokenLinkedToken.c

@@ -36,6 +36,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(user32);
 
 #define DF_END  0x0001
 #define DF_ANSIDLGPROC 0x0002
+#define DF_WAITING 0x0004
 #define DF_DIALOGACTIVE 0x4000 // ReactOS
 #define GETDLGINFO(hwnd) DIALOG_get_info(hwnd, FALSE)
 #define GET_WORD(ptr)  (*(WORD *)(ptr))
@@ -607,6 +608,8 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
         {
             if (!PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
             {
+                if (!IsWindow( hwnd )) return 0;
+                dlgInfo->flags |= DF_WAITING;
                 if (bFirstEmpty)
                 {
                     /* ShowWindow the first time the queue goes empty */
@@ -620,6 +623,7 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
                     SendMessageW( owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)hwnd );
                 }
                 GetMessageW( &msg, 0, 0, 0 );
+                if (IsWindow( hwnd )) dlgInfo->flags &= ~DF_WAITING;
             }
 
             if (msg.message == WM_QUIT)
@@ -1366,6 +1370,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             {
                 if (dlgInfo->hUserFont) DeleteObject( dlgInfo->hUserFont );
                 if (dlgInfo->hMenu) DestroyMenu( dlgInfo->hMenu );
+                if (dlgInfo->flags & DF_WAITING) PostThreadMessageW( GetCurrentThreadId(), WM_NULL, 0, 0 );
                 HeapFree( GetProcessHeap(), 0, dlgInfo );
                 NtUserSetThreadState(0,DF_DIALOGACTIVE);
                 NtUserxSetDialogPointer( hwnd, 0 );

@@ -7,6 +7,7 @@
 
 #pragma once
 
+NTSTATUS StreamQueueBytesLocked(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG Length, BOOLEAN Injected);
 NTSTATUS LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG Length);
 BOOLEAN LibTCPWfpDetachEnded(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb);
 VOID LibTCPWfpHoldReceiveFin(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb);

@@ -52,6 +52,7 @@ list(APPEND SOURCE
     FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
+    NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
@@ -99,6 +100,7 @@ list(APPEND SOURCE
     TimeDateApplet.c
     ShellExecuteLink.cpp
     ShellApplicationScript.cpp
+    ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp

@@ -1,18 +1,23 @@
 
 list(APPEND SOURCE
     attrib.c
+    chkdsk.c
     choice.c
     clip.c
     comp.c
+    dbgprint.c
+    doskey.c
     eventmanifest.c
     fc.c
     find.c
     forfiles.c
+    help.c
     hostname.c
-    hvpci.c
     more.c
     reg.c
+    format.c
     replace.c
+    retired.c
     robocopy.c
     run.c
     setx.c

@@ -95,20 +95,17 @@ done:
     return nError;
 }
 
-/* Start the service argv[2] */
 static
 INT
-StartOneService(INT argc, WCHAR **argv)
+StartOneService(PCWSTR pszServiceName, DWORD dwArgCount, PCWSTR *lpArgVectors)
 {
     SC_HANDLE hManager = NULL;
     SC_HANDLE hService = NULL;
-    LPCWSTR *lpArgVectors = NULL;
     WCHAR szDisplayName[256];
     DWORD dwLength = ARRAYSIZE(szDisplayName);
     SERVICE_STATUS ServiceStatus;
     DWORD dwError = ERROR_SUCCESS;
     INT nError = 0;
-    INT i;
 
     hManager = OpenSCManagerW(NULL,
                               SERVICES_ACTIVE_DATABASE,
@@ -121,7 +118,7 @@ StartOneService(INT argc, WCHAR **argv)
     }
 
     hService = OpenServiceW(hManager,
-                            argv[2],
+                            pszServiceName,
                             SERVICE_START | SERVICE_QUERY_STATUS);
     if (hService == NULL)
     {
@@ -130,23 +127,8 @@ StartOneService(INT argc, WCHAR **argv)
         goto done;
     }
 
-    lpArgVectors = HeapAlloc(GetProcessHeap(),
-                             0,
-                             (argc - 2) * sizeof(LPCWSTR));
-    if (lpArgVectors == NULL)
-    {
-        dwError = GetLastError();
-        nError = 1;
-        goto done;
-    }
-
-    for (i = 2; i < argc; i++)
-    {
-        lpArgVectors[i - 2] = argv[i];
-    }
-
     if (!StartServiceW(hService,
-                       (DWORD)argc - 2,
+                       dwArgCount,
                        lpArgVectors))
     {
         dwError = GetLastError();
@@ -154,8 +136,8 @@ StartOneService(INT argc, WCHAR **argv)
         goto done;
     }
 
-    if (!GetServiceDisplayNameW(hManager, argv[2], szDisplayName, &dwLength))
-        StringCchCopyW(szDisplayName, ARRAYSIZE(szDisplayName), argv[2]);
+    if (!GetServiceDisplayNameW(hManager, pszServiceName, szDisplayName, &dwLength))
+        StringCchCopyW(szDisplayName, ARRAYSIZE(szDisplayName), pszServiceName);
 
     PrintMessageStringV(3522, szDisplayName);
     dwError = WaitForServiceStart(hService, &ServiceStatus);
@@ -191,9 +173,6 @@ StartOneService(INT argc, WCHAR **argv)
     }
 
 done:
-    if (lpArgVectors != NULL)
-        HeapFree(GetProcessHeap(), 0, (LPVOID)lpArgVectors);
-
     if (hService != NULL)
         CloseServiceHandle(hService);
 
@@ -209,27 +188,68 @@ done:
     return nError;
 }
 
+static
+BOOL
+IsSwitch(PCWSTR pszArgument, PCWSTR pszSwitch)
+{
+    size_t Length = wcslen(pszArgument);
+
+    return Length > 1 && _wcsnicmp(pszArgument, pszSwitch, Length) == 0;
+}
+
 INT
 cmdStart(INT argc, WCHAR **argv)
 {
-    INT i;
+    PCWSTR pszServiceName = NULL;
+    BOOL bYes = FALSE, bNo = FALSE, bHelp = FALSE, bSyntaxError = FALSE;
+    INT i, nNames = 0, nServiceArgs = 0;
 
-    if (argc == 2)
+    for (i = 2; i < argc; i++)
+    {
+        if (argv[i][0] != L'/')
+        {
+            nNames++;
+            if (nNames == 1)
+                pszServiceName = argv[i];
+            else if (nNames > 2 || argv[i][0] == UNICODE_NULL)
+                bSyntaxError = TRUE;
+        }
+        else if (IsSwitch(argv[i], L"/yes"))
+        {
+            bYes = TRUE;
+        }
+        else if (IsSwitch(argv[i], L"/no"))
+        {
+            bNo = TRUE;
+        }
+        else
+        {
+            if (_wcsicmp(argv[i], L"/help") == 0)
+                bHelp = TRUE;
+            argv[nServiceArgs++] = argv[i];
+        }
+    }
+
+    if (bYes && bNo)
+    {
+        PrintErrorMessage(3510);
+        return 2;
+    }
+
+    if (pszServiceName == NULL && nServiceArgs == 0)
     {
         return EnumerateRunningServices();
     }
 
-    for (i = 2; i < argc; i++)
+    if (pszServiceName == NULL || bSyntaxError)
     {
-        if (_wcsicmp(argv[i], L"/help") == 0)
-        {
-            PrintMessageString(4381);
-            ConPuts(StdOut, L"\n");
-            PrintNetMessage(MSG_START_SYNTAX);
+        PrintMessageString(4381);
+        ConPuts(StdOut, L"\n");
+        PrintNetMessage(MSG_START_SYNTAX);
+        if (bHelp)
             PrintNetMessage(MSG_START_HELP);
-            return 1;
-        }
+        return 1;
     }
 
-    return StartOneService(argc, argv);
+    return StartOneService(pszServiceName, nServiceArgs, (PCWSTR *)argv);
 }

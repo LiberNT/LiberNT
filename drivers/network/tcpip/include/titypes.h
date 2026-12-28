@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <libernt/mptcp.h>
+
 /*
  * VOID ReferenceObject(
  *     PVOID Object)
@@ -74,7 +76,6 @@ typedef VOID (*DATAGRAM_COMPLETION_ROUTINE)(
 typedef DATAGRAM_COMPLETION_ROUTINE PDATAGRAM_COMPLETION_ROUTINE;
 
 typedef struct _DATAGRAM_RECEIVE_REQUEST {
-    struct _ADDRESS_FILE *AddressFile;     /* AddressFile on behalf of */
     LIST_ENTRY ListEntry;                  /* Entry on list */
     IP_ADDRESS RemoteAddress;              /* Remote address we receive from (NULL means any) */
     USHORT RemotePort;                     /* Remote port we receive from (0 means any) */
@@ -83,8 +84,10 @@ typedef struct _DATAGRAM_RECEIVE_REQUEST {
     ULONG BufferSize;                      /* Size of Buffer */
     DATAGRAM_COMPLETION_ROUTINE Complete;  /* Completion routine */
     PVOID Context;                         /* Pointer to context information */
-    DATAGRAM_COMPLETION_ROUTINE UserComplete;   /* Completion routine */
-    PVOID UserContext;                     /* Pointer to context information */
+    BOOLEAN Peek;
+    PIO_WORKITEM Work;
+    PVOID SavedContext;
+    struct _ADDRESS_FILE *File;
     PIRP Irp;                              /* IRP on behalf of */
 } DATAGRAM_RECEIVE_REQUEST, *PDATAGRAM_RECEIVE_REQUEST;
 
@@ -122,6 +125,9 @@ typedef struct _ADDRESS_FILE {
     BOOLEAN Reuse;
     BOOLEAN Exclusive;
     BOOLEAN DualStack;
+    MP_POLICY *MptcpPolicy;
+    BOOLEAN MptcpJoinOnly;
+    BOOLEAN MptcpUserspace;
     BOOLEAN Raw;
     UCHAR TTL;                            /* Time to live stored in packets sent from this address file */
     UINT DF;                              /* Don't fragment */
@@ -221,7 +227,7 @@ typedef struct _ADDRESS_FILE {
 
 /* Structure used to search through Address Files */
 typedef struct _AF_SEARCH {
-    PLIST_ENTRY Next;       /* Next address file to check */
+    ULONG64 After, Through; /* Publication range for one delivery */
     PIP_ADDRESS Address;    /* Pointer to address to be found */
     USHORT Port;            /* Network port */
     USHORT Protocol;        /* Protocol number */
@@ -230,49 +236,6 @@ typedef struct _AF_SEARCH {
 /*******************************************************
 * Connection-oriented communication support structures *
 *******************************************************/
-
-typedef struct _TCP_RECEIVE_REQUEST {
-  LIST_ENTRY ListEntry;                 /* Entry on list */
-  PNDIS_BUFFER Buffer;                  /* Pointer to receive buffer */
-  ULONG BufferSize;                     /* Size of Buffer */
-  DATAGRAM_COMPLETION_ROUTINE Complete; /* Completion routine */
-  PVOID Context;                        /* Pointer to context information */
-} TCP_RECEIVE_REQUEST, *PTCP_RECEIVE_REQUEST;
-
-/* Connection states */
-typedef enum {
-  ctListen = 0,   /* Waiting for incoming connection requests */
-  ctSynSent,      /* Waiting for matching connection request */
-  ctSynReceived,  /* Waiting for connection request acknowledgment */
-  ctEstablished,  /* Connection is open for data transfer */
-  ctFinWait1,     /* Waiting for termination request or ack. for same */
-  ctFinWait2,     /* Waiting for termination request from remote TCP */
-  ctCloseWait,    /* Waiting for termination request from local user */
-  ctClosing,      /* Waiting for termination ack. from remote TCP */
-  ctLastAck,      /* Waiting for termination request ack. from remote TCP */
-  ctTimeWait,     /* Waiting for enough time to pass to be sure the remote TCP
-                     received the ack. of its connection termination request */
-  ctClosed        /* Represents a closed connection */
-} CONNECTION_STATE, *PCONNECTION_STATE;
-
-
-/* Structure for an TCP segment */
-typedef struct _TCP_SEGMENT {
-  LIST_ENTRY ListEntry;
-  PIP_PACKET IPPacket;        /* Pointer to IP packet */
-  PVOID SegmentData;          /* Pointer to segment data */
-  ULONG SequenceNumber;       /* Sequence number of first byte in segment */
-  ULONG Length;               /* Number of bytes in segment */
-  ULONG BytesDelivered;       /* Number of bytes already delivered to the client */
-} TCP_SEGMENT, *PTCP_SEGMENT;
-
-typedef struct _TDI_BUCKET {
-    LIST_ENTRY Entry;
-    struct _CONNECTION_ENDPOINT *AssociatedEndpoint;
-    TDI_REQUEST Request;
-    NTSTATUS Status;
-    ULONG Information;
-} TDI_BUCKET, *PTDI_BUCKET;
 
 /* Transport connection context structure A.K.A. Transmission Control Block
    (TCB) in TCP terminology. The FileObject->FsContext2 field holds a pointer
@@ -297,19 +260,13 @@ typedef struct _CONNECTION_ENDPOINT {
 
     LIST_ENTRY PacketQueue;    /* Queued received packets waiting to be processed */
 
-    /* Disconnect Timer */
-    KTIMER DisconnectTimer;
-    KDPC DisconnectDpc;
-    PIO_WORKITEM DisconnectWorkItem;
-
     /* Socket state */
+    volatile BOOLEAN Multipath;
     BOOLEAN SendShutdown;
     BOOLEAN ReceiveShutdown;
     NTSTATUS ReceiveShutdownStatus;
     BOOLEAN Closing;
 
-    volatile LONG PendingRecvCredit;
-    volatile LONG CreditFlushQueued;
     ULONG64 WfpEndpointId;
     LIST_ENTRY WfpInjectQueue;
     BOOLEAN WfpSendFinHeld;

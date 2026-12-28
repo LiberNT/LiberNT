@@ -1,0 +1,260 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDM_CONSOLE_SMALL MENU
+BEGIN
+    POPUP "&Файл"
+    BEGIN
+        MENUITEM "&Створити\tCtrl+N", IDM_FILE_NEW
+        MENUITEM "&Відкрити...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM SEPARATOR
+        MENUITEM "В&ихід\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "&Довідка"
+    BEGIN
+        MENUITEM "&Про консоль керування LiberNT", IDM_HELP_ABOUT_MMC
+    END
+END
+
+IDM_CONSOLE_LARGE MENU
+BEGIN
+    POPUP "&Файл"
+    BEGIN
+        MENUITEM "&Створити\tCtrl+N", IDM_FILE_NEW
+        MENUITEM "&Відкрити...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM "&Зберегти\tCtrl+S", IDM_FILE_SAVE
+        MENUITEM "Зберегти &як...", IDM_FILE_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "Додати або видалити оснастку...\tCtrl+M", IDM_FILE_ADD
+        MENUITEM "Параметри...", IDM_FILE_OPTIONS
+        MENUITEM SEPARATOR
+        MENUITEM "В&ихід\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "&Дія"
+    BEGIN
+        MENUITEM "Нове &вікно звідси", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "Пере&йменувати", IDM_ACTION_RENAME
+        MENUITEM "Експортувати &список", IDM_ACTION_EXPORT_LIST
+    END
+    POPUP "&Вигляд"
+    BEGIN
+        MENUITEM "Додати або видалити стовпці", IDM_VIEW_COLUMNS
+        MENUITEM SEPARATOR
+        MENUITEM "Великі значки", IDM_VIEW_LARGE_ICONS
+        MENUITEM "Дрібні значки", IDM_VIEW_SMALL_ICONS
+        MENUITEM "Список", IDM_VIEW_LIST
+        MENUITEM "Таблиця", IDM_VIEW_DETAILS
+        MENUITEM SEPARATOR
+        MENUITEM "Настроїти...", IDM_VIEW_CUSTOMIZE
+    END
+    POPUP "Вибр&ане"
+    BEGIN
+        MENUITEM "&Додати до вибраного...", IDM_FAVORITES_ADD
+        MENUITEM "&Упорядкувати вибране...", IDM_FAVORITES_ORGANIZE
+    END
+    POPUP "&Вікна"
+    BEGIN
+        MENUITEM "&Нове вікно\tCtrl+W", IDM_WINDOWS_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "&Каскадом", IDM_WINDOWS_CASCADE
+        MENUITEM "&Мозаїкою горизонтально", IDM_WINDOWS_TILE
+        MENUITEM "Упорядкувати &значки", IDM_WINDOWS_ARRANGE
+    END
+    POPUP "&Довідка"
+    BEGIN
+        MENUITEM "&Розділи довідки", IDM_HELP_TOPICS
+        MENUITEM SEPARATOR
+        MENUITEM "&Про консоль керування LiberNT", IDM_HELP_ABOUT_MMC
+    END
+END
+
+IDM_TREEVIEW_CONTEXT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "Нове &вікно звідси", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "Пере&йменувати", IDM_ACTION_RENAME
+    END
+
+    POPUP ""
+    BEGIN
+        POPUP "Вигляд"
+        BEGIN
+            MENUITEM "Додати або видалити стовпці", IDM_VIEW_COLUMNS
+            MENUITEM SEPARATOR
+            MENUITEM "Великі значки", IDM_VIEW_LARGE_ICONS
+            MENUITEM "Дрібні значки", IDM_VIEW_SMALL_ICONS
+            MENUITEM "Список", IDM_VIEW_LIST
+            MENUITEM "Таблиця", IDM_VIEW_DETAILS
+            MENUITEM SEPARATOR
+            MENUITEM "Настроїти...", IDM_VIEW_CUSTOMIZE
+        END
+        MENUITEM "Нове &вікно звідси", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "Пере&йменувати", IDM_ACTION_RENAME
+    END
+END
+
+IDD_DIALOG_ADD DIALOGEX 0, 0, 471, 274
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "Додавання або видалення оснасток"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "Ви можете вибрати оснастки для цієї консолі з доступних на комп’ютері та налаштувати вибраний набір. Для розширюваних оснасток можна вказати, які розширення увімкнено.", IDC_STATIC, 8, 7, 457, 23 
+    LTEXT           "Доступні оснастки:", IDC_STATIC, 7, 30, 163, 8
+    CONTROL         "", IDC_ADD_LIST_AVAILABLE, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_EX_FULLROWSELECT | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | LVS_SHAREIMAGELISTS | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP, 7, 40, 163, 157
+    PUSHBUTTON      "&Додати >", IDC_ADD_BUTTON_ADD, 175, 40, 72, 14
+    PUSHBUTTON      "< &Видалити", IDC_ADD_BUTTON_REMOVE, 175, 58, 72, 14
+    LTEXT           "Батьківська оснастка:", IDC_ADD_TEXT_PARENT, 256, 30, 127, 8, WS_CHILD | NOT WS_VISIBLE
+    CONTROL         "", IDC_ADD_LIST_PARENT, "ComboBoxEx32", CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, 256, 40, 127, 81
+    LTEXT           "Вибрані оснастки:", IDC_ADD_TEXT_SELECTED, 256, 30, 127, 8
+    CONTROL         "", IDC_ADD_LIST_SELECTED, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 256, 40, 127, 157
+    PUSHBUTTON      "В&гору", IDC_ADD_BUTTON_UP, 392, 40, 72, 14
+    PUSHBUTTON      "В&низ", IDC_ADD_BUTTON_DOWN, 392, 58, 72, 14
+
+    PUSHBUTTON      "Додатково...", IDC_ADD_ADVANCED, 392, 183, 72, 14
+
+    LTEXT           "Опис:", IDC_STATIC, 7, 204, 162, 8
+    EDITTEXT        IDC_ADD_DESCRIPTION, 7, 214, 457, 33, ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_BORDER
+    DEFPUSHBUTTON   "ОК", IDOK, 357, 254, 50, 14
+    PUSHBUTTON      "Скасувати", IDCANCEL, 414, 254, 50, 14
+END
+
+IDD_CUSTOMIZE DIALOGEX 0, 0, 214, 223
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "Налаштування вигляду"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT "Установіть або зніміть прапорці, щоб показати чи приховати елементи у вікні консолі.", IDC_STATIC, 7, 7, 194, 22
+    GROUPBOX "MMC", IDC_STATIC, 7, 31, 200, 111
+    AUTOCHECKBOX "&Дерево консолі", IDC_CUSTOMIZE_SCOPEPANE, 13, 42, 160, 10
+    AUTOCHECKBOX "Стандартні &меню (Дія та Вигляд)", IDC_CUSTOMIZE_MENUS, 13, 56, 160, 10
+    AUTOCHECKBOX "Стандартна панель &інструментів", IDC_CUSTOMIZE_TOOLBAR, 13, 70, 160, 10
+    AUTOCHECKBOX "Рядок &стану", IDC_CUSTOMIZE_STATUSBAR, 13, 84, 160, 10
+    AUTOCHECKBOX "Рядок &опису", IDC_CUSTOMIZE_DESCRIPTIONBAR, 13, 98, 160, 10
+    AUTOCHECKBOX "&Вкладки навігації панелі завдань", IDC_CUSTOMIZE_TABS, 13, 112, 160, 10
+    AUTOCHECKBOX "Панель &дій", IDC_CUSTOMIZE_ACTIONSPANE, 13, 126, 160, 10
+    GROUPBOX "Оснастка", IDC_STATIC, 7, 150, 200, 42
+    AUTOCHECKBOX "&Меню", IDC_CUSTOMIZE_SNAPIN_MENUS, 13, 162, 160, 10
+    AUTOCHECKBOX "&Панелі інструментів", IDC_CUSTOMIZE_SNAPIN_TOOLBARS, 13, 176, 160, 10
+    DEFPUSHBUTTON "ОК", IDOK, 157, 200, 50, 14
+END
+
+IDD_CONSOLEOPTIONS DIALOGEX 0, 0, 252, 218
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "Консоль"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    ICON "", IDC_CONSOLEICON, 7, 7, 20, 20
+    EDITTEXT IDC_CONSOLENAME, 37, 11, 134, 12, NOT WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL
+    PUSHBUTTON "З&мінити значок...", IDC_CONSOLESYMBOL, 177, 10, 68, 14
+
+    LTEXT "Ці параметри набудуть чинності під час наступного відкриття MMC.", IDC_STATIC, 7, 44, 238, 19
+    LTEXT "&Режим консолі:", IDC_STATIC, 7, 70, 56, 8
+    COMBOBOX IDC_CONSOLEMODE, 67, 68, 178, 130, CBS_DROPDOWNLIST | WS_GROUP
+    GROUPBOX "Опис", IDC_STATIC, 7, 87, 238, 60
+    LTEXT "", IDC_CONSOLEDESCRIPTION, 14, 100, 224, 43
+
+    AUTOCHECKBOX "Не &зберігати зміни до цієї консолі", IDC_CONSOLENOSAVE, 13, 160, 160, 10
+    AUTOCHECKBOX "Дозволити користувачу налаштовувати &вигляди", IDC_CONSOLECUSTOM, 13, 172, 170, 10
+
+    DEFPUSHBUTTON   "ОК",IDOK,140,197,50,14,WS_TABSTOP
+    PUSHBUTTON      "Скасувати",IDCANCEL,194,197,50,14,WS_TABSTOP
+END
+
+IDD_ABOUT_SNAPIN DIALOGEX 0, 0, 206, 127
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Відомості"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_ABOUT_ICON, 9, 9, 20, 20
+    EDITTEXT IDC_ABOUT_INFO, 53, 9, 136, 31, NOT WS_BORDER | ES_LEFT | ES_MULTILINE | ES_READONLY | ES_WANTRETURN | WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    EDITTEXT IDC_ABOUT_DESCRIPTION, 9, 52, 188, 51, NOT WS_BORDER | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN | WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "ОК", IDOK, 149, 106, 50, 14 
+END
+
+IDD_ADVANCED DIALOGEX 0, 0, 300, 73
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Додатково"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT "За замовчуванням оснастки додаються до кореня консолі. Установивши цей прапорець, ви зможете вибрати батьківську оснастку.", IDC_STATIC, 7, 7, 277, 27
+    AUTOCHECKBOX "Дозволити зміну батьківської оснастки", IDC_ADVANCED_CHECK, 7, 37, 278, 10 
+    DEFPUSHBUTTON "ОК", IDOK, 189, 53, 50, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 243, 53, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPTITLE "Консоль керування LiberNT"
+    IDS_CONSOLETITLE "Консоль%1!u!"
+    IDS_MODULE "Модуль"
+    IDS_VENDOR "Постачальник"
+    IDS_ABOUTTITLE "Про програму"
+
+    IDS_CONSOLEROOT "Корінь консолі"
+    IDS_OPEN_FAILED "Не вдалося відкрити файл консолі %s. Можливо, він не існує, не є файлом консолі або потребує новішої версії консолі."
+
+    IDS_AUTHORMODE "Режим автора"
+    IDS_USERMODE_FULL "Режим користувача - повний доступ"
+    IDS_USERMODE_MULTIPLE "Режим користувача - обмежений доступ, кілька вікон"
+    IDS_USERMODE_SINGLE "Режим користувача - обмежений доступ, одне вікно"
+
+    IDS_AUTHORMODE_DESC "Надає користувачам повний доступ до всіх можливостей MMC, включно з додаванням і видаленням оснасток, створенням нових вікон, панелей завдань і переглядом усіх частин дерева."
+    IDS_USERMODE_FULL_DESC "Забороняє користувачам додавати чи видаляти оснастки або змінювати властивості консолі. Користувачі мають повний доступ до дерева."
+    IDS_USERMODE_MULTIPLE_DESC "Забороняє користувачам доступ до областей дерева, які не відображаються у вікнах консолі."
+    IDS_USERMODE_SINGLE_DESC "Відкриває консоль у режимі одного вікна та забороняє користувачам доступ до областей дерева, не видимих у цьому вікні."
+
+    IDS_ABOUT_VERSION "Версія: "
+    IDS_ABOUT_SNAPIN "&Про %s..."
+END
+
+STRINGTABLE
+BEGIN
+    IDM_TB_UNDO         "Скасувати"
+    IDM_TB_REDO         "Повторити"
+    IDM_TB_UP           "На один рівень угору"
+    IDM_TB_SCOPE_PANE   "Показати/приховати дерево консолі"
+    IDM_TB_EXPORT_LIST  "Експортувати список"
+    IDM_TB_HELP         "Довідка"
+    IDM_TB_ACTIONS_PANE "Показати/приховати панель дій"
+END
+
+STRINGTABLE
+BEGIN
+    IDM_FILE_NEW      "Створює нову консоль."
+    IDM_FILE_OPEN     "Відкриває наявну консоль."
+    IDM_FILE_SAVE     "Зберігає поточну консоль."
+    IDM_FILE_SAVEAS   "Зберігає копію поточної консолі в окремому файлі."
+    IDM_FILE_ADD      "Дозволяє додавати оснастки до консолі або видаляти їх із неї."
+    IDM_FILE_OPTIONS  "Змінює параметри користувача та/або консолі оснасток."
+    IDM_FILE_RECENT1  "Відкриває цю консоль оснасток."
+    IDM_FILE_RECENT2       "Відкриває цю консоль оснасток."
+    IDM_FILE_RECENT3       "Відкриває цю консоль оснасток."
+    IDM_FILE_RECENT4       "Відкриває цю консоль оснасток."
+    IDM_FILE_EXIT          "Завершує роботу програми та пропонує зберегти документи."
+
+    IDM_ACTION_NEW         "Відкриває нове вікно з коренем у цьому вузлі."
+    IDM_ACTION_RENAME      "Перейменовує поточний вибраний елемент."
+    IDM_ACTION_EXPORT_LIST "Експортує поточний список до файлу."
+
+    IDM_VIEW_COLUMNS       "Відкриває діалогове вікно, у якому можна змінити стовпці на панелі результатів."
+    IDM_VIEW_LARGE_ICONS   "Відображає елементи великими значками."
+    IDM_VIEW_SMALL_ICONS   "Відображає елементи дрібними значками."
+    IDM_VIEW_LIST          "Відображає елементи у вигляді списку."
+    IDM_VIEW_DETAILS       "Відображає відомості про кожен елемент у вікні."
+    IDM_VIEW_CUSTOMIZE     "Змінює параметри вигляду."
+
+    IDM_FAVORITES_ADD      "Додає поточний вигляд до списку вибраного."
+    IDM_FAVORITES_ORGANIZE "Дозволяє впорядкувати вибране за папками."
+
+    IDM_WINDOWS_NEW        "Нове вікно."
+    IDM_WINDOWS_CASCADE    "Розташовує вікна каскадом."
+    IDM_WINDOWS_TILE       "Розташовує вікна мозаїкою."
+    IDM_WINDOWS_ARRANGE    "Упорядковує значки в нижній частині вікна."
+
+    IDM_HELP_TOPICS        "Відкриває довідку."
+    IDM_HELP_ABOUT_MMC     "Відображає відомості про програму, номер версії та авторські права."
+    IDM_HELP_ABOUT_SNAPIN  "Відображає відомості про оснастку, номер версії та авторські права."
+END

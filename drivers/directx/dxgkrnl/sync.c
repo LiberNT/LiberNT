@@ -82,6 +82,8 @@ static KSPIN_LOCK DxgkSyncKmdCpuEventLock;
 static LIST_ENTRY DxgkSyncKmdCpuEventListHead;
 #endif
 static KSPIN_LOCK DxgkSyncViewLock;
+/* Taken before the GpuVaLock of a process record. */
+static FAST_MUTEX DxgkSyncFenceStorageLock;
 static POBJECT_TYPE DxgkSharedSyncObjectType;
 
 static PDXGK_SYNC_WAIT_CORE_REGISTRY
@@ -165,6 +167,7 @@ DxgkpSyncShareInitialize(VOID)
         ExInitializeFastMutex(&DxgkSyncShareLock);
         KeInitializeSpinLock(&DxgkSyncPeriodicLock);
         KeInitializeSpinLock(&DxgkSyncViewLock);
+        ExInitializeFastMutex(&DxgkSyncFenceStorageLock);
         InitializeListHead(&DxgkSyncShareListHead);
         InitializeListHead(&DxgkSyncPeriodicListHead);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
@@ -1295,6 +1298,262 @@ DxgkCbSignalEvent(
 }
 #endif
 
+static VOID
+DxgkpFenceStorageFreePage(
+    _In_ PDXGKRNL_FENCE_STORAGE_PAGE Page,
+    _In_opt_ PDXGKRNL_PROCESS Process)
+{
+    BOOLEAN QuarantineKernelPage = FALSE;
+
+    PAGED_CODE();
+    ASSERT(Page->UsedSlots == 0);
+    ASSERT(IsListEmpty(&Page->Link));
+
+    if (Page->GpuVa != 0)
+    {
+        NTSTATUS UnmapStatus = Process != NULL ? DxgkGpuVaUnmapFencePage(Process, Page->GpuVa) : STATUS_DEVICE_NOT_READY;
+
+        if (!NT_SUCCESS(UnmapStatus))
+        {
+            /* A stale GPU PTE may still name the page: keep it out of the pool. */
+            DXGKRNL_ERR("DXGKRNL: quarantining fence storage page %p after GPU VA 0x%I64x unmap failed 0x%08lX\n",
+                        Page->KernelVa, Page->GpuVa, UnmapStatus);
+            QuarantineKernelPage = TRUE;
+        }
+        Page->GpuVa = 0;
+    }
+    if (Page->UserVa != NULL)
+    {
+        KAPC_STATE ApcState;
+        BOOLEAN Attached = FALSE;
+
+        ASSERT(Page->Mdl != NULL);
+        ASSERT(Page->UserProcess != NULL);
+        if (PsGetCurrentProcess() != Page->UserProcess)
+        {
+            KeStackAttachProcess((PKPROCESS)Page->UserProcess, &ApcState);
+            Attached = TRUE;
+        }
+        MmUnmapLockedPages(Page->UserVa, Page->Mdl);
+        if (Attached)
+            KeUnstackDetachProcess(&ApcState);
+        Page->UserVa = NULL;
+    }
+    if (Page->Mdl != NULL)
+        IoFreeMdl(Page->Mdl);
+    if (Page->KernelVa != NULL && !QuarantineKernelPage)
+        ExFreePoolWithTag(Page->KernelVa, TAG_DXGK_SYNC);
+    if (Page->UserProcess != NULL)
+        ObDereferenceObject(Page->UserProcess);
+    ExFreePoolWithTag(Page, TAG_DXGK_SYNC);
+}
+
+static NTSTATUS
+DxgkpFenceStorageCreatePage(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _Out_ PDXGKRNL_FENCE_STORAGE_PAGE *OutPage)
+{
+    PDXGKRNL_FENCE_STORAGE_PAGE Page;
+    D3DGPU_VIRTUAL_ADDRESS GpuVa = 0;
+    ULONG MappingPriority;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *OutPage = NULL;
+
+    Page = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Page), TAG_DXGK_SYNC);
+    if (Page == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Page, sizeof(*Page));
+    InitializeListHead(&Page->Link);
+    Page->Process = Process;
+    Page->UserProcess = PsGetCurrentProcess();
+    ObReferenceObject(Page->UserProcess);
+
+    Page->KernelVa = ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, TAG_DXGK_SYNC);
+    if (Page->KernelVa == NULL)
+    {
+        DxgkpFenceStorageFreePage(Page, Process);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ASSERT(((ULONG_PTR)Page->KernelVa & (PAGE_SIZE - 1)) == 0);
+    RtlZeroMemory(Page->KernelVa, PAGE_SIZE);
+    Page->Mdl = IoAllocateMdl(Page->KernelVa, PAGE_SIZE, FALSE, FALSE, NULL);
+    if (Page->Mdl == NULL)
+    {
+        DxgkpFenceStorageFreePage(Page, Process);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    MmBuildMdlForNonPagedPool(Page->Mdl);
+
+    MappingPriority = NormalPagePriority | MdlMappingNoExecute;
+    if (sizeof(PVOID) != sizeof(ULONG) && !DxgkpIsWow64Caller())
+        MappingPriority |= MdlMappingNoWrite;
+    _SEH2_TRY
+    {
+        Page->UserVa = MmMapLockedPagesSpecifyCache(Page->Mdl, UserMode, MmCached, NULL, FALSE, MappingPriority);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Page->UserVa = NULL;
+    }
+    _SEH2_END;
+    if (Page->UserVa == NULL)
+    {
+        DxgkpFenceStorageFreePage(Page, Process);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = DxgkGpuVaMapFencePage(Adapter, Process, Page->KernelVa, &GpuVa);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(GpuVa != 0);
+        /* Publish the mapping before flushing so a rejected invalidation unmaps it through the free path. */
+        Page->GpuVa = GpuVa;
+        Status = DxgkGpuVaFlushPageTableUpdates(Process);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkpFenceStorageFreePage(Page, Process);
+        return Status;
+    }
+    *OutPage = Page;
+    return STATUS_SUCCESS;
+}
+
+static ULONG
+DxgkpFenceStorageLowestFreeSlot(
+    _In_ ULONG64 UsedSlots)
+{
+    ULONG Slot;
+
+    for (Slot = 0; Slot < DXGK_FENCE_STORAGE_SLOTS; ++Slot)
+    {
+        if ((UsedSlots & (1ULL << Slot)) == 0)
+            return Slot;
+    }
+    return DXGK_FENCE_STORAGE_SLOTS;
+}
+
+static NTSTATUS
+DxgkpFenceStorageClaimSlot(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _Out_ PDXGKRNL_FENCE_STORAGE_PAGE *OutPage,
+    _Out_ PULONG OutSlot)
+{
+    PDXGKRNL_FENCE_STORAGE_PAGE Created = NULL;
+    PDXGKRNL_FENCE_STORAGE_PAGE Page = NULL;
+    ULONG Slot = DXGK_FENCE_STORAGE_SLOTS;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    DxgkpSyncShareInitialize();
+    *OutPage = NULL;
+    *OutSlot = 0;
+
+    while (Page == NULL)
+    {
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkSyncFenceStorageLock);
+        for (Entry = Process->FenceStoragePageList.Flink; Entry != &Process->FenceStoragePageList; Entry = Entry->Flink)
+        {
+            PDXGKRNL_FENCE_STORAGE_PAGE Candidate = CONTAINING_RECORD(Entry, DXGKRNL_FENCE_STORAGE_PAGE, Link);
+
+            ASSERT(Candidate->Process == Process);
+            if (Candidate->UserProcess == PsGetCurrentProcess() && Candidate->UsedSlots != MAXULONG64)
+            {
+                Page = Candidate;
+                break;
+            }
+        }
+        if (Page == NULL && Created != NULL)
+        {
+            InsertTailList(&Process->FenceStoragePageList, &Created->Link);
+            Page = Created;
+            Created = NULL;
+        }
+        if (Page != NULL)
+        {
+            Slot = DxgkpFenceStorageLowestFreeSlot(Page->UsedSlots);
+            ASSERT(Slot < DXGK_FENCE_STORAGE_SLOTS);
+            Page->UsedSlots |= 1ULL << Slot;
+        }
+        ExReleaseFastMutex(&DxgkSyncFenceStorageLock);
+        if (Page == NULL)
+        {
+            Status = DxgkpFenceStorageCreatePage(Adapter, Process, &Created);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            ASSERT(Created != NULL);
+        }
+    }
+    /* Another fence of the process added a page with room while this one was built. */
+    if (Created != NULL)
+        DxgkpFenceStorageFreePage(Created, Process);
+
+    RtlZeroMemory((PUCHAR)Page->KernelVa + (SIZE_T)Slot * DXGK_FENCE_STORAGE_SLOT_SIZE, DXGK_FENCE_STORAGE_SLOT_SIZE);
+    *OutPage = Page;
+    *OutSlot = Slot;
+    return STATUS_SUCCESS;
+}
+
+static VOID
+DxgkpFenceStorageReleaseSlot(
+    _In_ PDXGKRNL_FENCE_STORAGE_PAGE Page,
+    _In_ ULONG Slot,
+    _In_opt_ PDXGKRNL_PROCESS Process)
+{
+    PDXGKRNL_PROCESS Owner;
+    BOOLEAN Empty;
+
+    PAGED_CODE();
+    ASSERT(Slot < DXGK_FENCE_STORAGE_SLOTS);
+    DxgkpSyncShareInitialize();
+
+    ExAcquireFastMutex(&DxgkSyncFenceStorageLock);
+    ASSERT((Page->UsedSlots & (1ULL << Slot)) != 0);
+    ASSERT(Page->Process == NULL || Process == NULL || Page->Process == Process);
+    Page->UsedSlots &= ~(1ULL << Slot);
+    Empty = Page->UsedSlots == 0;
+    Owner = Page->Process;
+    if (Empty)
+    {
+        RemoveEntryList(&Page->Link);
+        InitializeListHead(&Page->Link);
+    }
+    ExReleaseFastMutex(&DxgkSyncFenceStorageLock);
+
+    /* Only the releasing fence's device keeps the process record alive, so unmap through that record alone. */
+    if (Empty)
+        DxgkpFenceStorageFreePage(Page, Owner != NULL && Owner == Process ? Process : NULL);
+}
+
+VOID
+DxgkSyncDetachProcessFenceStorage(
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PAGED_CODE();
+    DxgkpSyncShareInitialize();
+
+    ExAcquireFastMutex(&DxgkSyncFenceStorageLock);
+    while (!IsListEmpty(&Process->FenceStoragePageList))
+    {
+        PDXGKRNL_FENCE_STORAGE_PAGE Page =
+            CONTAINING_RECORD(RemoveHeadList(&Process->FenceStoragePageList), DXGKRNL_FENCE_STORAGE_PAGE, Link);
+
+        ASSERT(Page->Process == Process);
+        ASSERT(Page->UsedSlots != 0);
+        DXGKRNL_ERR("DXGKRNL: fence storage page %p outlives process record %p with slots 0x%I64x\n",
+                    Page, Process, Page->UsedSlots);
+        InitializeListHead(&Page->Link);
+        Page->Process = NULL;
+    }
+    ExReleaseFastMutex(&DxgkSyncFenceStorageLock);
+}
+
 /*
  * Release a monitored fence's CPU-mapped value page.  The user mapping was
  * made in the creating process; unmapping must run in that context, so
@@ -1305,6 +1564,25 @@ DxgkpSyncReleaseMonitoredPage(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
 {
     BOOLEAN QuarantineKernelPage = FALSE;
+
+    if (SyncObj->FenceStoragePage != NULL)
+    {
+        ASSERT(SyncObj->MonitoredValueMdl == NULL);
+        ASSERT(SyncObj->BackingSyncObject == NULL);
+        DxgkpFenceStorageReleaseSlot(SyncObj->FenceStoragePage, SyncObj->FenceStorageSlot,
+                                     SyncObj->Device != NULL ? SyncObj->Device->ProcessRecord : NULL);
+        SyncObj->FenceStoragePage = NULL;
+        SyncObj->FenceStorageSlot = 0;
+        SyncObj->MonitoredValueKernelVa = NULL;
+        SyncObj->MonitoredValueUserVa = NULL;
+        SyncObj->MonitoredValueGpuVa = 0;
+        if (SyncObj->MonitoredValueProcess != NULL)
+        {
+            ObDereferenceObject(SyncObj->MonitoredValueProcess);
+            SyncObj->MonitoredValueProcess = NULL;
+        }
+        return;
+    }
 
     if (SyncObj->MonitoredValueGpuVa != 0)
     {
@@ -1619,6 +1897,118 @@ DxgkpSyncAttachCorePage(
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+DxgkpSyncMapOwnMonitoredPage(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS Flags)
+{
+    ULONG MappingPriority;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    /* Pool allocations of PAGE_SIZE are page-aligned. */
+    SyncObj->MonitoredValueKernelVa =
+        ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, TAG_DXGK_SYNC);
+    if (SyncObj->MonitoredValueKernelVa == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlZeroMemory(SyncObj->MonitoredValueKernelVa, PAGE_SIZE);
+
+    SyncObj->MonitoredValueMdl = IoAllocateMdl(
+        SyncObj->MonitoredValueKernelVa, PAGE_SIZE, FALSE, FALSE, NULL);
+    if (SyncObj->MonitoredValueMdl == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    MmBuildMdlForNonPagedPool(SyncObj->MonitoredValueMdl);
+
+    MappingPriority = NormalPagePriority | MdlMappingNoExecute;
+    if (sizeof(PVOID) != sizeof(ULONG) && !DxgkpIsWow64Caller())
+        MappingPriority |= MdlMappingNoWrite;
+
+    _SEH2_TRY
+    {
+        SyncObj->MonitoredValueUserVa = MmMapLockedPagesSpecifyCache(SyncObj->MonitoredValueMdl, UserMode, MmCached, NULL, FALSE, MappingPriority);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        SyncObj->MonitoredValueUserVa = NULL;
+    }
+    _SEH2_END;
+
+    if (SyncObj->MonitoredValueUserVa == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    SyncObj->MonitoredValueProcess = PsGetCurrentProcess();
+    ObReferenceObject(SyncObj->MonitoredValueProcess);
+
+    /* GPU-side view of the value page on CPU_VIRTUAL GpuMmu adapters.
+     * NoGPUAccess deliberately keeps this address zero and permits the
+     * packet-only signal/wait contract without a GPU page-table mapping. */
+    SyncObj->MonitoredValueGpuVa = 0;
+    if (!Flags.NoGPUAccess && (SyncObj->Device == NULL || SyncObj->Device->ProcessRecord == NULL || SyncObj->Device->Adapter == NULL))
+        return STATUS_NOT_SUPPORTED;
+    else if (!Flags.NoGPUAccess && SyncObj->Device->Adapter->GpuMmuCapsValid)
+    {
+        D3DGPU_VIRTUAL_ADDRESS FenceGpuVa = 0;
+
+        Status = DxgkGpuVaMapFencePage(SyncObj->Device->Adapter, SyncObj->Device->ProcessRecord, SyncObj->MonitoredValueKernelVa, &FenceGpuVa);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        /*
+         * Publish ownership before flushing so a rejected invalidation takes
+         * the ordinary failure cleanup through UnmapFencePage.  That cleanup
+         * either proves the translation gone or quarantines the backing.
+         */
+        SyncObj->MonitoredValueGpuVa = FenceGpuVa;
+        DXGKRNL_VERBOSE("monitored fence %p: value page kva=%p gpuva=0x%I64x\n",
+                        SyncObj, SyncObj->MonitoredValueKernelVa, FenceGpuVa);
+        Status = DxgkGpuVaFlushPageTableUpdates(SyncObj->Device->ProcessRecord);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+DxgkpSyncUsesFenceStorage(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS Flags)
+{
+    return SyncObj->PublicType == D3DDDI_MONITORED_FENCE && !Flags.NoGPUAccess && SyncObj->Device != NULL &&
+           SyncObj->Device->ProcessRecord != NULL && SyncObj->Device->Adapter != NULL &&
+           SyncObj->Device->Adapter->GpuMmuCapsValid;
+}
+
+static NTSTATUS
+DxgkpSyncClaimFenceStorage(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    PDXGKRNL_FENCE_STORAGE_PAGE Page;
+    ULONG Slot;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(SyncObj->FenceStoragePage == NULL);
+    ASSERT(SyncObj->MonitoredValueMdl == NULL);
+
+    Status = DxgkpFenceStorageClaimSlot(SyncObj->Device->Adapter, SyncObj->Device->ProcessRecord, &Page, &Slot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Slot < DXGK_FENCE_STORAGE_SLOTS);
+    ASSERT(Page->GpuVa != 0);
+    SyncObj->FenceStoragePage = Page;
+    SyncObj->FenceStorageSlot = Slot;
+    SyncObj->MonitoredValueKernelVa = (PUCHAR)Page->KernelVa + (SIZE_T)Slot * DXGK_FENCE_STORAGE_SLOT_SIZE;
+    SyncObj->MonitoredValueUserVa = (PUCHAR)Page->UserVa + (SIZE_T)Slot * DXGK_FENCE_STORAGE_SLOT_SIZE;
+    SyncObj->MonitoredValueGpuVa = Page->GpuVa + (SIZE_T)Slot * DXGK_FENCE_STORAGE_SLOT_SIZE;
+    SyncObj->MonitoredValueProcess = PsGetCurrentProcess();
+    ObReferenceObject(SyncObj->MonitoredValueProcess);
+    DXGKRNL_VERBOSE("monitored fence %p: storage page %p slot %lu gpuva=0x%I64x\n", SyncObj, Page, Slot, SyncObj->MonitoredValueGpuVa);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 DxgkSyncObjectAttachMonitoredPage(
@@ -1629,7 +2019,6 @@ DxgkSyncObjectAttachMonitoredPage(
     _Out_opt_ D3DGPU_VIRTUAL_ADDRESS *GpuVa)
 {
     PDXGKRNL_SYNC_OBJECT SyncObj;
-    ULONG MappingPriority;
     PVOID Object;
     NTSTATUS Status;
 
@@ -1659,78 +2048,12 @@ DxgkSyncObjectAttachMonitoredPage(
         return STATUS_INVALID_PARAMETER;
     }
 
-    /* Pool allocations of PAGE_SIZE are page-aligned. */
-    SyncObj->MonitoredValueKernelVa =
-        ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, TAG_DXGK_SYNC);
-    if (SyncObj->MonitoredValueKernelVa == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
+    if (DxgkpSyncUsesFenceStorage(SyncObj, Flags))
+        Status = DxgkpSyncClaimFenceStorage(SyncObj);
+    else
+        Status = DxgkpSyncMapOwnMonitoredPage(SyncObj, Flags);
+    if (!NT_SUCCESS(Status))
         goto Fail;
-    }
-
-    RtlZeroMemory(SyncObj->MonitoredValueKernelVa, PAGE_SIZE);
-
-    SyncObj->MonitoredValueMdl = IoAllocateMdl(
-        SyncObj->MonitoredValueKernelVa, PAGE_SIZE, FALSE, FALSE, NULL);
-    if (SyncObj->MonitoredValueMdl == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Fail;
-    }
-
-    MmBuildMdlForNonPagedPool(SyncObj->MonitoredValueMdl);
-
-    MappingPriority = NormalPagePriority | MdlMappingNoExecute;
-    if (sizeof(PVOID) != sizeof(ULONG) && !DxgkpIsWow64Caller())
-        MappingPriority |= MdlMappingNoWrite;
-
-    _SEH2_TRY
-    {
-        SyncObj->MonitoredValueUserVa = MmMapLockedPagesSpecifyCache(SyncObj->MonitoredValueMdl, UserMode, MmCached, NULL, FALSE, MappingPriority);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        SyncObj->MonitoredValueUserVa = NULL;
-    }
-    _SEH2_END;
-
-    if (SyncObj->MonitoredValueUserVa == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Fail;
-    }
-
-    SyncObj->MonitoredValueProcess = PsGetCurrentProcess();
-    ObReferenceObject(SyncObj->MonitoredValueProcess);
-
-    /* GPU-side view of the value page on CPU_VIRTUAL GpuMmu adapters.
-     * NoGPUAccess deliberately keeps this address zero and permits the
-     * packet-only signal/wait contract without a GPU page-table mapping. */
-    SyncObj->MonitoredValueGpuVa = 0;
-    if (!Flags.NoGPUAccess && (SyncObj->Device == NULL || SyncObj->Device->ProcessRecord == NULL || SyncObj->Device->Adapter == NULL))
-    {
-        Status = STATUS_NOT_SUPPORTED;
-        goto Fail;
-    }
-    else if (!Flags.NoGPUAccess && SyncObj->Device->Adapter->GpuMmuCapsValid)
-    {
-        D3DGPU_VIRTUAL_ADDRESS FenceGpuVa = 0;
-
-        Status = DxgkGpuVaMapFencePage(SyncObj->Device->Adapter, SyncObj->Device->ProcessRecord, SyncObj->MonitoredValueKernelVa, &FenceGpuVa);
-        if (!NT_SUCCESS(Status))
-            goto Fail;
-        /*
-         * Publish ownership before flushing so a rejected invalidation takes
-         * the ordinary failure cleanup through UnmapFencePage.  That cleanup
-         * either proves the translation gone or quarantines the backing.
-         */
-        SyncObj->MonitoredValueGpuVa = FenceGpuVa;
-        DXGKRNL_VERBOSE("monitored fence %p: value page kva=%p gpuva=0x%I64x\n",
-                        SyncObj, SyncObj->MonitoredValueKernelVa, FenceGpuVa);
-        Status = DxgkGpuVaFlushPageTableUpdates(SyncObj->Device->ProcessRecord);
-        if (!NT_SUCCESS(Status))
-            goto Fail;
-    }
 
     ExAcquireFastMutex(&SyncObj->Device->DeviceMutex);
     if (InterlockedCompareExchange(&SyncObj->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&SyncObj->Device->Destroying, 0, 0) != 0)
@@ -2335,6 +2658,8 @@ DxgkpSyncMapViewPage(
 
     if (Backing->MonitoredValueKernelVa == NULL)
         return STATUS_INVALID_PARAMETER;
+    ASSERT(Backing->FenceStoragePage == NULL);
+    ASSERT(((ULONG_PTR)Backing->MonitoredValueKernelVa & (PAGE_SIZE - 1)) == 0);
     View->MonitoredValueMdl = IoAllocateMdl(Backing->MonitoredValueKernelVa, PAGE_SIZE, FALSE, FALSE, NULL);
     if (View->MonitoredValueMdl == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;

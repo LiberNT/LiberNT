@@ -13,3 +13,6 @@ host_c_test(NAME d3d12.video_barriers SOURCE t_video_barriers.cpp COMPONENT d3d1
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/directx/wine/d3d12/native12_objects.cpp
             DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H
                     WIDL_EXPLICIT_AGGREGATE_RETURNS)
+host_c_test(NAME d3d12.queue_clock SOURCE t_queue_clock.cpp COMPONENT d3d12
+            DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H
+                    WIDL_EXPLICIT_AGGREGATE_RETURNS)

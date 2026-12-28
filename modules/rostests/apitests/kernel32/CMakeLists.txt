@@ -95,6 +95,7 @@ list(APPEND SOURCE
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
     CreateDirectoryReparse.c
@@ -116,6 +117,7 @@ list(APPEND SOURCE
     DeleteFileOpenHandle.c
     DeviceIoControl.c
     DiskAttributes.c
+    DiskDumpRequests.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c
@@ -139,6 +141,7 @@ list(APPEND SOURCE
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
+    FindFirstFileExFlags.c
     FindPackagesByPackageFamily.c
     FLS.c
     FlushProcessWriteBuffers.c
@@ -268,6 +271,7 @@ list(APPEND SOURCE
     RenameAsyncHandle.c
     RenameDirectoryOldPath.c
     RenameReplaceRestore.c
+    RenameRootDirectory.c
     ResizePseudoConsole.c
     SetCalendarInfo.c
     SetComputerNameExW.c
@@ -317,6 +321,7 @@ list(APPEND SOURCE
     YieldStealSwitch.c
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
+    LocaleDisplayName.c
     ProcessPowerThrottling.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c

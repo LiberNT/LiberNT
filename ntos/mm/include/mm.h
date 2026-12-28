@@ -97,6 +97,7 @@ typedef struct _MI_ADDRESS_SPACE
     ULONG64 LowestVa;
     ULONG64 HighestVa;
     ULONG64 BottomUpVa;
+    ULONG64 StackVa;
     ULONG64 TopDownVa;
     PVOID CommitOwner;
     BOOLEAN TrackExecutableWrites;
@@ -148,6 +149,7 @@ typedef struct _MI_SYSTEM
     volatile LONG64 AwePages;
     struct _MI_PAGEFILE *PageFile;
     struct _MI_SYSTEM_PTES *SystemPtes;
+    struct _MI_SYSTEM_IMAGES *SystemImages;
     struct _MI_PROCESS_MANAGER *ProcessManager;
     MI_SPINLOCK SegmentListLock;
     MI_MUTEX CfgPageLock;
@@ -586,9 +588,9 @@ NTSTATUS MiFaultWithWriteAllowance(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64
 NTSTATUS MiTraceFault(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                       _In_ MI_FAULT_ACCESS Access, _In_ BOOLEAN UserMode,
                       _In_ BOOLEAN AllowExecutableWrite, _Out_opt_ PMI_FAULT_TRACE Trace);
-NTSTATUS MiPopulateContiguous(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG Pages);
 NTSTATUS MiFaultForCopy(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
-                        _In_ BOOLEAN UserMode, _In_ BOOLEAN WriteAccess);
+                        _In_ BOOLEAN UserMode, _In_ BOOLEAN WriteAccess,
+                        _Out_opt_ PMI_FAULT_TRACE Trace);
 NTSTATUS MiGrantUserExecute(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress);
 NTSTATUS MiSetExecutableWriteTracking(_Inout_ PMI_ADDRESS_SPACE Space, _In_ BOOLEAN Enable);
 VOID MiSetUserExecuteDataLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ BOOLEAN Enable);
@@ -743,6 +745,7 @@ typedef struct _MI_SEGMENT
     volatile LONG MappedViews;
     volatile LONG TruncationViews;
     volatile LONG TruncationViewChanges;
+    volatile LONG WritableViews;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
     volatile LONG WritableSections;
@@ -805,6 +808,14 @@ MiAdjustTruncationViews(_Inout_ PMI_SEGMENT Segment, _In_ LONG Delta)
 {
     MiAdjustSegmentCount(&Segment->TruncationViews, Delta);
     MI_ATOMIC_ADD32(&Segment->TruncationViewChanges, 1);
+}
+
+FORCEINLINE
+BOOLEAN
+MiViewWritesFile(_In_ PMI_VAD Vad)
+{
+    return (BOOLEAN)(!Vad->CacheView && !MI_VAD_IS_DIRECT(Vad) && !Vad->CopyOnWrite &&
+                     MI_PROT_IS_WRITABLE(Vad->Protection));
 }
 
 #define MI_IMAGE_WINDOW_MAXIMUM_SLOTS 0x100000ULL

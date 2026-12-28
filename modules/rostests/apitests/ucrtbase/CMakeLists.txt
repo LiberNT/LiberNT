@@ -23,6 +23,8 @@ list(APPEND SOURCE
     fenv_update.c
     fenv_rounding.c
     math_edge.c
+    math_edge2.c
+    math_edge3.c
     fpflags.c
     trig_x87.c
     startup_command_line.c

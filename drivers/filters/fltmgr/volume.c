@@ -359,32 +359,38 @@ FltpEnumerateFileSystemVolumes(
 {
     PDEVICE_OBJECT *Devices;
     PDEVICE_OBJECT StorageDevice;
-    ULONG Count = 0, Index;
+    ULONG Count = 0, Capacity, Index;
     NTSTATUS Status;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(FileSystemDevice != NULL);
     Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject, NULL, 0, &Count);
-    if (Status != STATUS_BUFFER_TOO_SMALL || Count == 0)
+    if (Status != STATUS_BUFFER_TOO_SMALL || Count == 0 || Count > MAXULONG / sizeof(*Devices) - 8)
     {
         return;
     }
 
-    Count += 8;
-    Devices = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(PDEVICE_OBJECT), FLT_TAG_GENERAL);
+    Capacity = Count + 8;
+    Devices = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Devices), FLT_TAG_GENERAL);
     if (Devices == NULL)
     {
         return;
     }
 
-    Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject,
-                                         Devices,
-                                         Count * sizeof(PDEVICE_OBJECT),
-                                         &Count);
+    Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject, Devices, Capacity * sizeof(*Devices), &Count);
     if (!NT_SUCCESS(Status))
     {
+        if (Status == STATUS_BUFFER_TOO_SMALL)
+        {
+            ASSERT(Count > Capacity);
+            for (Index = 0; Index < Capacity; Index++)
+                ObDereferenceObject(Devices[Index]);
+        }
         ExFreePoolWithTag(Devices, FLT_TAG_GENERAL);
         return;
     }
 
+    ASSERT(Count <= Capacity);
     for (Index = 0; Index < Count; Index++)
     {
         if (Devices[Index] != FileSystemDevice &&

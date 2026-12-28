@@ -1410,6 +1410,8 @@ PortFdoStartRequest(
     else
     {
         PortFdoCountRequestLocked(DeviceExtension, Irp, 1);
+        ASSERT(PortRequest || DeviceExtension->RequestLimit == 0 ||
+               DeviceExtension->OutstandingRequests <= (LONG)DeviceExtension->RequestLimit);
     }
     KeReleaseSpinLock(&DeviceExtension->RequestHoldLock, OldIrql);
     if (Timed)
@@ -1507,6 +1509,8 @@ PortFdoRestartRequestsDpc(
             RemoveEntryList(Entry);
             Irp = Held;
             PortFdoCountRequestLocked(DeviceExtension, Irp, 1);
+            ASSERT(DeviceExtension->RequestLimit == 0 ||
+                   DeviceExtension->OutstandingRequests <= (LONG)DeviceExtension->RequestLimit);
             break;
         }
         KeReleaseSpinLockFromDpcLevel(&DeviceExtension->RequestHoldLock);

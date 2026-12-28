@@ -2769,12 +2769,9 @@ LRESULT CDefView::OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
         iItem = image >= 0 ? (INT)m_ListView.SendMessageW(LVM_FINDITEMW, -1, (LPARAM)&find) : -1;
         /* the address may belong to a newer item by now */
         if (iItem >= 0 && ILGetSize(_PidlByItem(iItem)) == ILGetSize(pidl) &&
-            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)) && PeekItemImage(iItem) != image)
+            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)))
         {
-            LVITEMW lvItem = { LVIF_IMAGE, iItem };
-
-            lvItem.iImage = image;
-            m_ListView.SetItem(&lvItem);
+            ApplyLoadedIcon(m_ListView, iItem, PeekItemImage(iItem), image);
         }
         ILFree(pidl);
     }

@@ -311,6 +311,15 @@ RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
 
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
+
 NTSTATUS
 NTAPI
 MmCheckSystemImage(
@@ -526,6 +535,13 @@ MmCreateProcessAddressSpace(
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
 
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
+
 NTSTATUS
 NTAPI
 MmCreateTeb(
@@ -613,6 +629,13 @@ VOID
 NTAPI
 MmUpdateProcessCounters(
     _Inout_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
 
 VOID
 NTAPI
@@ -815,12 +838,6 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
-
-NTSTATUS
-NTAPI
-MmPopulateContiguousUserPages(
-    _In_ PVOID Address,
-    _In_ ULONG Pages);
 
 /* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
 NTSTATUS

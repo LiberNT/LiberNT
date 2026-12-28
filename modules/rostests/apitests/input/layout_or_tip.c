@@ -43,6 +43,10 @@ static FN_EnumEnabledLayoutOrTip pEnumEnabledLayoutOrTip;
 
 static const WCHAR s_szUserProfile[] = L"Control Panel\\International\\User Profile";
 static const WCHAR s_szPreload[] = L"Keyboard Layout\\Preload";
+static const WCHAR s_szSubstitutes[] = L"Keyboard Layout\\Substitutes";
+static const WCHAR s_szAssemblies[] = L"Software\\Microsoft\\CTF\\Assemblies";
+static const WCHAR s_szSortOrder[] = L"Software\\Microsoft\\CTF\\SortOrder";
+static const WCHAR s_szUserTip[] = L"Software\\Microsoft\\CTF\\TIP";
 static const WCHAR s_szBackup[] = L"Software\\LiberNTInputTest";
 
 static void BackupKey(LPCWSTR pszKey, LPCWSTR pszName)
@@ -184,10 +188,35 @@ static BOOL IsLoaded(DWORD dwHkl);
 static HKL s_ahklLoaded[64];
 static int s_cLoaded;
 
-static void RestoreLoadedLayouts(void)
+static void RestoreLoadedLayouts(HKL hklDefaultOrig, HKL hklThreadOrig)
 {
     HKL ahkl[64];
+    DWORD k;
     int c, i, j;
+
+    for (k = 1; k < 32; k++)
+    {
+        WCHAR szName[16], szValue[16];
+        DWORD cb = sizeof(szValue);
+
+        StringCchPrintfW(szName, _countof(szName), L"%lu", k);
+        if (RegGetValueW(HKEY_CURRENT_USER, s_szPreload, szName, RRF_RT_REG_SZ, NULL, szValue, &cb))
+            break;
+        LoadKeyboardLayoutW(szValue, KLF_SUBSTITUTE_OK | KLF_NOTELLSHELL);
+    }
+    for (j = 0; j < s_cLoaded; j++)
+    {
+        WCHAR szKlid[KL_NAMELENGTH];
+        if (!IsLoaded(HandleToUlong(s_ahklLoaded[j])) && !(HandleToUlong(s_ahklLoaded[j]) & 0xF0000000))
+        {
+            StringCchPrintfW(szKlid, _countof(szKlid), L"%08lx", LOWORD(HandleToUlong(s_ahklLoaded[j])));
+            LoadKeyboardLayoutW(szKlid, KLF_NOTELLSHELL);
+        }
+    }
+    if (hklDefaultOrig)
+        SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &hklDefaultOrig, 0);
+    if (hklThreadOrig)
+        ActivateKeyboardLayout(hklThreadOrig, 0);
 
     c = GetKeyboardLayoutList(_countof(ahkl), ahkl);
     for (i = 0; i < c; i++)
@@ -200,15 +229,6 @@ static void RestoreLoadedLayouts(void)
         }
         if (!fKeep)
             UnloadKeyboardLayout(ahkl[i]);
-    }
-    for (j = 0; j < s_cLoaded; j++)
-    {
-        WCHAR szKlid[KL_NAMELENGTH];
-        if (!IsLoaded(HandleToUlong(s_ahklLoaded[j])) && !(HandleToUlong(s_ahklLoaded[j]) & 0xF0000000))
-        {
-            StringCchPrintfW(szKlid, _countof(szKlid), L"%08lx", LOWORD(HandleToUlong(s_ahklLoaded[j])));
-            LoadKeyboardLayoutW(szKlid, KLF_NOTELLSHELL);
-        }
     }
 }
 
@@ -248,6 +268,7 @@ static void SetState(LPCWSTR pszLanguage, LPCWSTR pszEntry, LPCWSTR pszKlid)
 
     RegDeleteTreeW(HKEY_CURRENT_USER, s_szUserProfile);
     RegDeleteTreeW(HKEY_CURRENT_USER, s_szPreload);
+    RegDeleteTreeW(HKEY_CURRENT_USER, s_szSubstitutes);
     StringCchPrintfW(szKey, _countof(szKey), L"%s\\%s", s_szUserProfile, pszLanguage);
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, szKey, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL))
     {
@@ -435,6 +456,104 @@ static void TestMore(void)
     }
 }
 
+static void GetSubstitutes(char *psz, SIZE_T cch)
+{
+    HKEY hKey;
+    DWORD i;
+
+    psz[0] = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, s_szSubstitutes, 0, KEY_READ, &hKey))
+        return;
+    for (i = 0;; i++)
+    {
+        WCHAR szName[32], szVal[32];
+        DWORD cchName = _countof(szName), cbVal = sizeof(szVal), dwType;
+        char sz[80];
+        if (RegEnumValueW(hKey, i, szName, &cchName, NULL, &dwType, (LPBYTE)szVal, &cbVal))
+            break;
+        if (dwType != REG_SZ || !IsTestLanguage(LOWORD(wcstoul(szName, NULL, 16))))
+            continue;
+        StringCchPrintfA(sz, _countof(sz), "%s%ls=%ls", psz[0] ? "|" : "", szName, szVal);
+        StringCchCatA(psz, cch, sz);
+    }
+    RegCloseKey(hKey);
+}
+
+static void TestSubstitutesAndUserReg(void)
+{
+    static const WCHAR szAltRoot[] = L".DEFAULT\\Software\\LiberNTInputUserReg";
+    LAYOUTORTIPPROFILE profiles[8];
+    WCHAR szVal[32] = { 0 };
+    DWORD cbVal;
+    HKEY hKey;
+    UINT c;
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    UnloadKeyboardLayout((HKL)(ULONG_PTR)0x0409040C);
+    check_install(L"040C:00000409", 0, TRUE);
+    check_str(GetLanguages, "en-US|fr-FR");
+    check_entries(L"fr-FR", "040C:00000409=1");
+    check_str(GetPreload, "00000409|0000040c");
+    check_str(GetSubstitutes, "0000040c=00000409");
+    ok(IsLoaded(0x0409040C), "substituted 0x0409040C layout was not loaded\n");
+    ok(IsLoaded(0x04090409), "0x04090409 layout is missing\n");
+
+    ok_int(pSetDefaultLayoutOrTip(L"040C:00000409", SDLOT_NOAPPLYTOCURRENTSESSION), TRUE);
+    check_str(GetPreload, "0000040c|00000409");
+    check_str(GetEnum, "0409:00000409/2/0|040c:00000409/2/1");
+
+    check_install(L"040C:00000409", ILOT_UNINSTALL, TRUE);
+    check_str(GetLanguages, "en-US");
+    check_str(GetPreload, "00000409");
+    check_str(GetSubstitutes, "");
+    ok(!IsLoaded(0x0409040C), "substituted 0x0409040C layout is still loaded\n");
+    ok(IsLoaded(0x04090409), "uninstalling 040C:00000409 unloaded 0x04090409\n");
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    check_install(L"0409:00020409", ILOT_NOAPPLYTOCURRENTSESSION, TRUE);
+    check_str(GetPreload, "00000409|d0010409");
+    check_str(GetSubstitutes, "d0010409=00020409");
+    check_install(L"0409:00020409", ILOT_UNINSTALL | ILOT_NOAPPLYTOCURRENTSESSION, TRUE);
+    check_str(GetPreload, "00000409");
+    check_str(GetSubstitutes, "");
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    RegDeleteTreeW(HKEY_USERS, szAltRoot);
+    if (RegCreateKeyExW(HKEY_USERS, szAltRoot, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL) == ERROR_SUCCESS)
+    {
+        RegCloseKey(hKey);
+        ok_int(pInstallLayoutOrTipUserReg(szAltRoot, NULL, NULL, L"0407:00000407;040C:00000409",
+                                          ILOT_CLEANINSTALL | ILOT_DEFPROFILE | ILOT_NOAPPLYTOCURRENTSESSION), TRUE);
+        check_str(GetLanguages, "en-US");
+        check_str(GetPreload, "00000409");
+
+        cbVal = sizeof(szVal);
+        ok_long(RegGetValueW(HKEY_USERS, L".DEFAULT\\Software\\LiberNTInputUserReg\\Keyboard Layout\\Preload",
+                             L"1", RRF_RT_REG_SZ, NULL, szVal, &cbVal), ERROR_SUCCESS);
+        ok_wstr(szVal, L"00000407");
+        cbVal = sizeof(szVal);
+        ok_long(RegGetValueW(HKEY_USERS, L".DEFAULT\\Software\\LiberNTInputUserReg\\Keyboard Layout\\Preload",
+                             L"2", RRF_RT_REG_SZ, NULL, szVal, &cbVal), ERROR_SUCCESS);
+        ok_wstr(szVal, L"0000040c");
+        cbVal = sizeof(szVal);
+        ok_long(RegGetValueW(HKEY_USERS, L".DEFAULT\\Software\\LiberNTInputUserReg\\Keyboard Layout\\Substitutes",
+                             L"0000040c", RRF_RT_REG_SZ, NULL, szVal, &cbVal), ERROR_SUCCESS);
+        ok_wstr(szVal, L"00000409");
+
+        ZeroMemory(profiles, sizeof(profiles));
+        c = pEnumEnabledLayoutOrTip(szAltRoot, NULL, NULL, profiles, _countof(profiles));
+        ok_int(c, 2);
+        if (c == 2)
+        {
+            ok_wstr(profiles[0].szId, L"0407:00000407");
+            ok_long(profiles[0].dwFlags, 1);
+            ok_wstr(profiles[1].szId, L"040c:00000409");
+            ok_long(profiles[1].dwFlags, 0);
+        }
+        RegDeleteTreeW(HKEY_USERS, szAltRoot);
+    }
+}
+
 START_TEST(layout_or_tip)
 {
     HMODULE hInput = LoadLibraryW(L"input.dll");
@@ -451,8 +570,15 @@ START_TEST(layout_or_tip)
         return;
     }
 
+    HKL hklDefaultOrig = GetDefaultInputLang();
+    HKL hklThreadOrig = GetKeyboardLayout(0);
+
     BackupKey(s_szUserProfile, L"UserProfile");
     BackupKey(s_szPreload, L"Preload");
+    BackupKey(s_szSubstitutes, L"Substitutes");
+    BackupKey(s_szAssemblies, L"Assemblies");
+    BackupKey(s_szSortOrder, L"SortOrder");
+    BackupKey(s_szUserTip, L"UserTip");
     s_cLoaded = GetKeyboardLayoutList(_countof(s_ahklLoaded), s_ahklLoaded);
 
     SetState(L"en-US", L"0409:00000409", L"00000409");
@@ -541,9 +667,14 @@ START_TEST(layout_or_tip)
 
     TestMore();
     TestDefaultFlags();
+    TestSubstitutesAndUserReg();
 
     RestoreKey(s_szUserProfile, L"UserProfile");
     RestoreKey(s_szPreload, L"Preload");
+    RestoreKey(s_szSubstitutes, L"Substitutes");
+    RestoreKey(s_szAssemblies, L"Assemblies");
+    RestoreKey(s_szSortOrder, L"SortOrder");
+    RestoreKey(s_szUserTip, L"UserTip");
     RegDeleteTreeW(HKEY_CURRENT_USER, s_szBackup);
-    RestoreLoadedLayouts();
+    RestoreLoadedLayouts(hklDefaultOrig, hklThreadOrig);
 }
