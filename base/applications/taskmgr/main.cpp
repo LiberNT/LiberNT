@@ -626,6 +626,12 @@ static void DoTick(HWND hwnd)
 
 }
 
+void Frame_LayoutCommands(void)
+{
+    LayoutChildren(g_app.hFrame);
+    InvalidateRect(g_app.hFrame, NULL, FALSE);
+}
+
 void App_UpdateNow(void)
 {
     HWND hwnd = g_app.hFrame;

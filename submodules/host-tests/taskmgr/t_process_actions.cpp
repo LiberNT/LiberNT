@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <wchar.h>
 #include "hostcheck.h"
 
 unsigned int HostChecks, HostCheckFailures;
@@ -38,6 +39,9 @@ static DWORD_PTR ChosenMask, AppliedMask;
 static UINT Command;
 static int Calls, Dialogs;
 static BOOL Confirm, Tree, CanQuery;
+static BOOL Explorer, EfficiencyEnabled;
+static ULONG Restarted;
+static UINT FirstItem;
 static HWND hwnd;
 static struct { struct { BOOL noEffPrompt; } st; HWND hFrame; } g_app;
 
@@ -98,7 +102,8 @@ static ProcRow* Reset()
     rows[1].createTime = 20;
     InMenu = InDialog = Stable;
     Ended = Efficiency = Priority = Calls = Dialogs = 0;
-    Queried = Affinity = 0;
+    Queried = Affinity = Restarted = FirstItem = 0;
+    Explorer = EfficiencyEnabled = FALSE;
     ChosenMask = 2;
     AppliedMask = 0;
     CanQuery = TRUE;
@@ -126,8 +131,14 @@ static void Refresh(Change change)
         ++rows[0].createTime;
 }
 
-static UINT Menu_Show(HWND, POINT, const MItem*, int)
+static BOOL TmIsExplorerProcess(ULONG) { return Explorer; }
+
+static UINT Menu_Show(HWND, POINT, const MItem* items, int n)
 {
+    FirstItem = items[0].id;
+    for (int i = 0; i < n; i++)
+        if (items[i].text && !wcscmp(items[i].text, L"Efficiency mode"))
+            EfficiencyEnabled = !(items[i].flags & MIF_DISABLED);
     Refresh(InMenu);
     return Command;
 }
@@ -169,6 +180,7 @@ static UINT RunDlg(AffinityDlg* dlg, HWND, int, int)
 }
 
 #include "target.inc"
+void Action_RestartExplorer(HWND, ProcRow* p) { ++Calls; Restarted = p->pid; }
 #include "actions.inc"
 #include "affinity.inc"
 namespace Processes
@@ -210,6 +222,15 @@ int main()
         }
 
         ProcRow* row = Reset();
+        InMenu = change;
+        Explorer = TRUE;
+        Command = 7;
+        Processes::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        HOST_CHECK(FirstItem == 7 && !EfficiencyEnabled);
+        HOST_CHECK(Calls == expected && !Dialogs);
+        HOST_CHECK(Restarted == pid);
+
+        row = Reset();
         InDialog = change;
         Action_EndTask(hwnd, row, TRUE);
         HOST_CHECK(Dialogs == 1);
@@ -273,6 +294,17 @@ int main()
     }
 
     ProcRow* row = Reset();
+    Processes::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && EfficiencyEnabled);
+    row = Reset();
+    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && EfficiencyEnabled);
+    row = Reset();
+    Explorer = TRUE;
+    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && !EfficiencyEnabled);
+
+    row = Reset();
     Command = 4;
     Confirm = FALSE;
     Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});

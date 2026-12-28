@@ -10,11 +10,13 @@
 
 extern void func_battery(void);
 extern void func_button_strip(void);
+extern void func_explorer_restart(void);
 extern void func_gpu_graph(void);
 extern void func_gpu_list(void);
 extern void func_hardware_text(void);
 extern void func_launch(void);
 extern void func_performance_layout(void);
+extern void func_shell_restart(void);
 extern void func_shortcuts(void);
 extern void func_small_layout(void);
 extern void func_small_screen(void);
@@ -24,11 +26,13 @@ const struct test winetest_testlist[] =
 {
     { "battery", func_battery },
     { "button_strip", func_button_strip },
+    { "explorer_restart", func_explorer_restart },
     { "gpu_graph", func_gpu_graph },
     { "gpu_list", func_gpu_list },
     { "hardware_text", func_hardware_text },
     { "launch", func_launch },
     { "performance_layout", func_performance_layout },
+    { "shell_restart", func_shell_restart },
     { "shortcuts", func_shortcuts },
     { "small_layout", func_small_layout },
     { "small_screen", func_small_screen },

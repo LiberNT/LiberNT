@@ -24,6 +24,7 @@ list(APPEND SOURCE
     battery_telemetry.h
     hardware_text.h
     performance_layout.h
+    shell_restart.h
     small_layout.h
     wheel_scroll.h
     app.h)

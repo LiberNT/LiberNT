@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "shell_restart.h"
 
 #define PGP_CLASS L"TM11PageProcs"
 
@@ -62,6 +63,19 @@ void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm)
     }
 }
 
+void Action_RestartExplorer(HWND owner, ProcRow* p)
+{
+    if (!p) return;
+
+    if (!TmRestartExplorer(p->pid))
+    {
+        ConfirmOpts o = { L"Unable to restart process",
+                          L"The operation could not be completed.",
+                          L"OK", NULL, NULL, NULL, FALSE };
+        Dlg_Confirm(owner, o);
+    }
+}
+
 void Action_ToggleEfficiency(HWND owner, ProcRow* p)
 {
     if (!p || p->pid <= 4) return;
@@ -107,6 +121,7 @@ struct ProcessesPage : Page, ITreeListOwner
     HWND tl;
     int  sortCol;
     BOOL sortDesc;
+    BOOL explorerSelected;
     BOOL catCollapsed[3];
     int  catCount[3];
     Vec<CollapsedProc> collapsedProcs; /* parents the user collapsed */
@@ -115,7 +130,7 @@ struct ProcessesPage : Page, ITreeListOwner
     Vec<ProcRow*> children;
     Vec<ProcRow*> top;
 
-    ProcessesPage() : tl(NULL), sortCol(PC_NAME), sortDesc(FALSE)
+    ProcessesPage() : tl(NULL), sortCol(PC_NAME), sortDesc(FALSE), explorerSelected(FALSE)
     {
         catCollapsed[0] = catCollapsed[1] = catCollapsed[2] = FALSE;
         catCount[0] = catCount[1] = catCount[2] = 0;
@@ -663,12 +678,14 @@ struct ProcessesPage : Page, ITreeListOwner
 
         BOOL eff = Data::IsEfficiency(*p);
         BOOL canAct = p->pid > 4;
+        BOOL explorer = TmIsExplorerProcess(p->pid);
 
         MItem items[] =
         {
+            { 7, L"Restart", 0, NULL, 0 },
             { 1, L"End task", canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 2, L"Efficiency mode",
-              (canAct ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
+              (canAct && !explorer ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
             { 0, NULL, MIF_SEP, NULL, 0 },
             { 3, L"Open file location",
               (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
@@ -679,7 +696,7 @@ struct ProcessesPage : Page, ITreeListOwner
         };
 
         const ProcTarget target(*p);
-        UINT cmd = Menu_Show(hwnd, scr, items, _countof(items));
+        UINT cmd = Menu_Show(hwnd, scr, items + !explorer, _countof(items) - !explorer);
         p = target.Resolve();
         if (!p) return;
         switch (cmd)
@@ -698,6 +715,7 @@ struct ProcessesPage : Page, ITreeListOwner
         }
         case 5: Frame_SwitchToDetails(p->pid); break;
         case 6: Data::ShowFileProperties(*p); break;
+        case 7: Action_RestartExplorer(hwnd, p); break;
         }
     }
 
@@ -706,15 +724,26 @@ struct ProcessesPage : Page, ITreeListOwner
     void BuildCommands(BtnStrip& s)
     {
         s.Add(CMD_RUNTASK, L"Run new task", IC_RUNTASK, BS_OUTLINE);
-        s.Add(CMD_ENDTASK, L"End task", IC_ENDTASK, BS_ACCENT, FALSE);
+        if (explorerSelected)
+            s.Add(CMD_RESTARTTASK, L"Restart task", IC_REFRESH, BS_ACCENT);
+        else
+            s.Add(CMD_ENDTASK, L"End task", IC_ENDTASK, BS_ACCENT, FALSE);
         s.Add(CMD_EFFICIENCY, L"Efficiency mode", IC_LEAF, BS_SUBTLE, FALSE);
     }
 
     void UpdateCommands(BtnStrip& s)
     {
         ProcRow* p = RowProc(TL_GetSelData(tl));
+        BOOL explorer = p && TmIsExplorerProcess(p->pid);
+        if (explorer != explorerSelected)
+        {
+            explorerSelected = explorer;
+            s.Clear();
+            BuildCommands(s);
+            Frame_LayoutCommands();
+        }
         s.SetEnabled(CMD_ENDTASK, p && p->pid > 4);
-        s.SetEnabled(CMD_EFFICIENCY, p && p->pid > 4);
+        s.SetEnabled(CMD_EFFICIENCY, p && p->pid > 4 && !explorer);
     }
 
     void OnCommand(int id)
@@ -740,6 +769,9 @@ struct ProcessesPage : Page, ITreeListOwner
         }
         case CMD_ENDTASK:
             Action_EndTask(hwnd, p, FALSE);
+            break;
+        case CMD_RESTARTTASK:
+            Action_RestartExplorer(hwnd, p);
             break;
         case CMD_EFFICIENCY:
             Action_ToggleEfficiency(hwnd, p);
