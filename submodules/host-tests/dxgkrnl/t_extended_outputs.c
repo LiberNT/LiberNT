@@ -25,7 +25,8 @@ typedef enum _DRIVER_KIND
     PinnedPathOnly,        /* nvlddmkm: an unpinned source gets its modes, a pinned source on a pinned path its timings, none preferred */
     PinnedOnly,            /* with several outputs, times pinned sources only */
     AnySource,             /* times every output at once */
-    OneOutput              /* the same, but accepts one output only */
+    OneOutput,             /* the same, but accepts one output only */
+    FailsForSeveral        /* fails for several outputs */
 } DRIVER_KIND;
 
 /* Which of two rasters of the same size and rate the driver lists first, or that it lists the blanked one alone */
@@ -43,7 +44,8 @@ typedef struct _TIMED_OUTPUT
 typedef enum _SET_FAILURE { SetWorks, DriverRefuses, DriverFails, NoPrimary, NoScanOut, MonitorArrives } SET_FAILURE;
 
 static const D3DKMDT_2DREGION MonitorSize[CARD_OUTPUTS] = { { 1024, 600 }, { 3840, 2160 }, { 1920, 1200 } };
-static ULONG Outputs = OUTPUTS;
+static ULONG Outputs = OUTPUTS, TimingCalls, Enumerations;
+static BOOLEAN RefusesQueries, ChecksImportance;
 static DRIVER_KIND Kind;
 static RASTERS Rasters;
 static BOOLEAN Portrait, TurnsOver, RefusesSmall;
@@ -302,12 +304,25 @@ static NTSTATUS APIENTRY
 DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALITY_CONST Args)
 {
     PDXGKP_VIDPN v = (PDXGKP_VIDPN)Args->hConstrainingVidPn;
-    SIZE_T p;
+    SIZE_T p, Other;
 
+    Enumerations++;
+    for (p = 0; p < v->NumPaths; p++)
+    {
+        for (Other = 0; Other < p; Other++)
+        {
+            HOST_CHECK_MSG(v->Paths[p].ImportanceOrdinal != v->Paths[Other].ImportanceOrdinal || !ChecksImportance,
+                           "driver %d: two of %u paths have the importance %d", Kind, (ULONG)v->NumPaths, v->Paths[p].ImportanceOrdinal);
+        }
+    }
+    if (RefusesQueries)
+        return STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
     if (Args->EnumPivotType == D3DKMDT_EPT_VIDPNSOURCE)
         HOST_CHECK(PinnedSource(v, Args->EnumPivot.VidPnSourceId) != NULL);
     if (v->NumPaths > 1)
     {
+        if (Kind == FailsForSeveral)
+            return PinnedAnswer;
         if (Kind == FailsWithPinnedTarget && PinnedTarget(v, v->Paths[0].VidPnTargetId - TARGET_BASE) != NULL)
             return PinnedAnswer;
         if (Kind == ListsOneOutput || Kind == FailsWithPinnedTarget ||
@@ -1035,6 +1050,7 @@ ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PV
 static NTSTATUS APIENTRY
 DriverTakesTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Args)
 {
+    TimingCalls++;
     return STATUS_SUCCESS;
 }
 
@@ -1678,6 +1694,164 @@ OutputOrderLimits(VOID)
     Outputs = OUTPUTS;
 }
 
+/* What a source that is off the desktop lists, without a change to what is on */
+static VOID
+CheckOffDesktopModes(PCSTR Case, ULONG Source, ULONG Output)
+{
+    VIDEO_MODE_INFORMATION Modes[8];
+    PDXGKP_VIDPN Before = Adapter.VidPn;
+    ULONG Commits = TimingCalls, Paths = Before->NumPaths, Count = 0, Own = 0, Asked, i;
+
+    HOST_CHECK_MSG(DxgkVidPnListsOffDesktopModes(&Adapter, Source), "%s, driver %d: source %u lists nothing", Case, Kind, Source);
+    if (DxgkVidPnListsOffDesktopModes(&Adapter, Source))
+    {
+        HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, Source, NULL, 0, &Count, FALSE) == STATUS_SUCCESS && Count == 6);
+        HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, Source, Modes, RTL_NUMBER_OF(Modes), &Count, FALSE) == STATUS_SUCCESS);
+        for (i = 0; i < Count; i++)
+            Own += Modes[i].VisScreenWidth == MonitorSize[Output].cx && Modes[i].VisScreenHeight == MonitorSize[Output].cy;
+        HOST_CHECK_MSG(Count == 6 && Own == 2, "%s, driver %d: source %u lists %u modes, %u in the size of its monitor", Case, Kind,
+                       Source, Count, Own);
+    }
+    Asked = Enumerations;
+    (VOID)DxgkVidPnListsOffDesktopModes(&Adapter, Source);
+    HOST_CHECK_MSG(Enumerations == Asked, "%s, driver %d: the driver is asked again without a change", Case, Kind);
+    HOST_CHECK_MSG(Adapter.VidPn == Before && Before->NumPaths == Paths && TimingCalls == Commits,
+                   "%s, driver %d: a query changed the outputs", Case, Kind);
+}
+
+/* A monitor that is off the desktop lists its modes, also when it was never on */
+static VOID
+ListModesOffDesktop(VOID)
+{
+    static const DRIVER_KIND Drivers[] = { AnySource, ListsOneOutput, TimesNextToFirst, PinnedPathOnly, FailsForSeveral };
+    VIDEO_MODE_INFORMATION Modes[8];
+    ULONG i, Off, Count, Own;
+
+    Outputs = CARD_OUTPUTS;
+    ChecksImportance = TRUE;
+    for (i = 0; i < RTL_NUMBER_OF(Drivers); i++)
+    {
+        for (Off = 0; Off < 2; Off++)
+        {
+            Kind = AnySource;
+            FirstTarget = Off ^ 1;
+            StartCard(0, FALSE, 0);
+            Connect(1, TRUE);
+            Rebuild();
+            SetOffDesktop(1L << Off);
+            Kind = Drivers[i];
+            CheckOffDesktopModes("never on", Off, Off);
+            HOST_CHECK(OutputOf(Off ^ 1) == (Off ^ 1) && OutputOf(Off) == MAXULONG);
+
+            /* Its monitor leaves and another output gets one: the source lists the modes of that one */
+            Kind = AnySource;
+            Connect(Off, FALSE);
+            Connect(2, TRUE);
+            Rebuild();
+            SetOffDesktop(2);
+            HOST_CHECK(OutputOf(0) == (Off ^ 1));
+            Kind = Drivers[i];
+            CheckOffDesktopModes("another monitor", 1, 2);
+            StopCard("modes off the desktop");
+        }
+    }
+
+    /* Two sources are off */
+    Kind = AnySource;
+    StartCard(0, FALSE, 0);
+    Connect(1, TRUE);
+    Rebuild();
+    Connect(2, TRUE);
+    Rebuild();
+    SetOffDesktop(6);
+    CheckOffDesktopModes("two are off", 1, 1);
+    CheckOffDesktopModes("two are off", 2, 2);
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 0));
+    SetOffDesktop(4);
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    CheckOffDesktopModes("one is on again", 2, 2);
+
+    /* Between a monitor change and its rebuild the list stays, and the driver is asked after the rebuild */
+    Connect(2, FALSE);
+    Enumerations = 0;
+    HOST_CHECK(DxgkVidPnListsOffDesktopModes(&Adapter, 2));
+    HOST_CHECK_MSG(Enumerations == 0, "the driver is asked %u times for outputs that are not known yet", Enumerations);
+    Connect(2, TRUE);
+    HOST_CHECK(DxgkVidPnListsOffDesktopModes(&Adapter, 2));
+    HOST_CHECK_MSG(Enumerations == 0, "the driver is asked %u times for outputs that are not known yet", Enumerations);
+    Rebuild();
+    CheckOffDesktopModes("after the rebuild", 2, 2);
+    HOST_CHECK(Enumerations != 0);
+
+    /* A list of another output is not used */
+    Adapter.OffDesktopModeCaches[2]->TargetId = TARGET_BASE + 1;
+    Enumerations = 0;
+    CheckOffDesktopModes("the list of another output", 2, 2);
+    HOST_CHECK(Enumerations != 0);
+
+    /* Without a monitor there is nothing to ask for */
+    Connect(2, FALSE);
+    Rebuild();
+    DxgkVidPnForgetOffDesktopModes(&Adapter, 2);
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 2));
+    StopCard("two are off");
+
+    /* The modes from when the source was on stay when the driver cannot be asked, and are used while nothing changed */
+    StartCard(0, FALSE, 0);
+    Connect(1, TRUE);
+    Rebuild();
+    DxgkVidPnKeepOffDesktopModes(&Adapter, 1);
+    SetOffDesktop(2);
+    Enumerations = 0;
+    CheckOffDesktopModes("was on", 1, 1);
+    HOST_CHECK_MSG(Enumerations == 0, "the driver is asked %u times for modes that are known", Enumerations);
+    Connect(2, TRUE);
+    Rebuild();
+    RefusesQueries = TRUE;
+    HOST_CHECK(DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, 1, Modes, RTL_NUMBER_OF(Modes), &Count, FALSE) == STATUS_SUCCESS && Count == 6);
+    DxgkVidPnForgetOffDesktopModes(&Adapter, 1);
+    Enumerations = 0;
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    HOST_CHECK_MSG(Enumerations == 0, "a driver that refused is asked %u times again", Enumerations);
+    RefusesQueries = FALSE;
+    Rebuild();
+    CheckOffDesktopModes("the driver answers again", 1, 1);
+    StopCard("a driver that does not answer");
+
+    /* The first display of a card is asked for as the card */
+    StartCard(0, FALSE, 0);
+    Connect(1, TRUE);
+    Rebuild();
+    SetOffDesktop(1);
+    HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, D3DDDI_ID_ALL, Modes, RTL_NUMBER_OF(Modes), &Count, FALSE) == STATUS_SUCCESS);
+    for (i = 0, Own = 0; i < Count; i++)
+        Own += Modes[i].VisScreenWidth == MonitorSize[0].cx && Modes[i].VisScreenHeight == MonitorSize[0].cy;
+    HOST_CHECK_MSG(Count == 6 && Own == 2, "the first display lists %u modes, %u in the size of its monitor", Count, Own);
+    SetOffDesktop(0);
+    HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, D3DDDI_ID_ALL, Modes, RTL_NUMBER_OF(Modes), &Count, FALSE) == STATUS_SUCCESS && Count == 6);
+
+    /* What a display could show depends on the modes of the others, a refusal as well */
+    SetOffDesktop(2);
+    CheckOffDesktopModes("before a mode change", 1, 1);
+    HOST_CHECK(SetMode(0, 800, 60) == STATUS_SUCCESS);
+    Enumerations = 0;
+    HOST_CHECK(DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    HOST_CHECK_MSG(Enumerations != 0, "the driver is not asked again after a mode change");
+    CheckOffDesktopModes("after a mode change", 1, 1);
+    DxgkVidPnForgetOffDesktopModes(&Adapter, 1);
+    RefusesQueries = TRUE;
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    RefusesQueries = FALSE;
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    HOST_CHECK(SetMode(0, 640, 60) == STATUS_SUCCESS);
+    CheckOffDesktopModes("refused before a mode change", 1, 1);
+    StopCard("the modes of the other displays");
+    ChecksImportance = FALSE;
+    Outputs = OUTPUTS;
+}
+
 int
 main(void)
 {
@@ -1696,6 +1870,7 @@ main(void)
     RebuildWhileRemoved();
     OutputOrderRules();
     OutputOrderLimits();
+    ListModesOffDesktop();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

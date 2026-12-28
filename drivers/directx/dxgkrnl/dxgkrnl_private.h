@@ -1312,6 +1312,11 @@ struct _DXGKRNL_ADAPTER
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
     struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    /* The outputs that sources off the desktop would drive, as of a rebuild; the sources with one, and those whose modes the driver refused to list */
+    LONG64                      OffDesktopTargetGeneration;
+    ULONG                       OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopTargetMask;
+    ULONG                       OffDesktopRefusedMask;
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;

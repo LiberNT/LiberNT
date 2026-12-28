@@ -2130,8 +2130,8 @@ UserHasNewDetachedDisplay(
     return bNew;
 }
 
-/* A source that was taken off the desktop drives no output, so its device lists no modes for the monitor it has: a display
- * that may join has its source on until the join ends. A trial switches nothing. */
+/* A source that was taken off the desktop drives no output, and its device lists what the driver would allow beside the displays
+ * in use, if it says so: a display that may join has its source on until the join ends. A trial switches nothing. */
 static BOOL
 UserListJoiningModes(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
