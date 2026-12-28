@@ -131,4 +131,6 @@ foreach(_keyboard_layout ${_keyboard_layouts})
 
     add_dependencies(${_keyboard_layout} xdk)
     add_cd_file(TARGET ${_keyboard_layout} DESTINATION reactos/system32 FOR all)
+    # The kernel loads the layouts itself, so its catalog lists them
+    set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_DRIVERS ${_keyboard_layout})
 endforeach()

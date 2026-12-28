@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchPrepareServiceTable
+#define KiArchPrepareServiceTable(Table, ArgumentBytes, Limit) ((VOID)0)
+#endif
+
 #ifndef KiArchInitializeProcess
 #define KiArchInitializeProcess(Process) ((VOID)(Process))
 #endif
@@ -687,6 +691,10 @@ KiDispatchException(
     PKTRAP_FRAME Tf,
     KPROCESSOR_MODE PreviousMode,
     BOOLEAN SearchFrames);
+
+VOID
+KiReportProcessFault(
+    _In_ const EXCEPTION_RECORD *ExceptionRecord);
 
 BOOLEAN
 KiDispatchExceptionToUser(

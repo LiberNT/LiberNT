@@ -49,7 +49,7 @@ static void IPDereferenceInterface(PIP_INTERFACE Interface)
     Interface->References--;
 }
 
-#include "loopback-destination.h"
+#include "destination.c"
 
 static void Check(const char *Name, PIP_INTERFACE Interface, ULONG Destination, BOOLEAN Expected)
 {

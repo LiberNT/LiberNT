@@ -57,24 +57,27 @@ SockGetTdiName(
             if (HelperData->WSHOpenSocket2 == NULL ) {
 
                 /* DLL Doesn't support WSHOpenSocket2, call the old one */
-                HelperData->WSHOpenSocket(AddressFamily,
-                                          SocketType,
-                                          Protocol,
-                                          TransportName,
-                                          HelperDllContext,
-                                          Events
-                                          );
+                Status = HelperData->WSHOpenSocket(AddressFamily,
+                                                   SocketType,
+                                                   Protocol,
+                                                   TransportName,
+                                                   HelperDllContext,
+                                                   Events
+                                                   );
             } else {
-                HelperData->WSHOpenSocket2(AddressFamily,
-                                           SocketType,
-                                           Protocol,
-                                           Group,
-                                           Flags,
-                                           TransportName,
-                                           HelperDllContext,
-                                           Events
-                                           );
+                Status = HelperData->WSHOpenSocket2(AddressFamily,
+                                                    SocketType,
+                                                    Protocol,
+                                                    Group,
+                                                    Flags,
+                                                    TransportName,
+                                                    HelperDllContext,
+                                                    Events
+                                                    );
             }
+
+            if (Status)
+                return Status;
 
             /* Return the Helper Pointers */
             *HelperDllData = HelperData;
@@ -93,16 +96,16 @@ SockGetTdiName(
 
     /* Loop through each transport until we find one that can satisfy us */
     for (Transport = Transports;
-         *Transports != 0;
+         *Transport != 0;
          Transport += wcslen(Transport) + 1) {
-        TRACE("Transport: %S\n", Transports);
+        TRACE("Transport: %S\n", Transport);
 
         /* See what mapping this Transport supports */
         Status = SockLoadTransportMapping(Transport, &Mapping);
 
         /* Check for error */
         if (Status) {
-            ERR("Can't get mapping for %S\n", Transports);
+            ERR("Can't get mapping for %S\n", Transport);
             HeapFree(GlobalHeap, 0, Transports);
             return Status;
         }
@@ -124,30 +127,33 @@ SockGetTdiName(
             /* Call the Helper Dll function get the Transport Name */
             if (HelperData->WSHOpenSocket2 == NULL) {
                 /* DLL Doesn't support WSHOpenSocket2, call the old one */
-                HelperData->WSHOpenSocket(AddressFamily,
-                                          SocketType,
-                                          Protocol,
-                                          TransportName,
-                                          HelperDllContext,
-                                          Events
-                                          );
+                Status = HelperData->WSHOpenSocket(AddressFamily,
+                                                   SocketType,
+                                                   Protocol,
+                                                   TransportName,
+                                                   HelperDllContext,
+                                                   Events
+                                                   );
             } else {
-                HelperData->WSHOpenSocket2(AddressFamily,
-                                           SocketType,
-                                           Protocol,
-                                           Group,
-                                           Flags,
-                                           TransportName,
-                                           HelperDllContext,
-                                           Events
-                                           );
+                Status = HelperData->WSHOpenSocket2(AddressFamily,
+                                                    SocketType,
+                                                    Protocol,
+                                                    Group,
+                                                    Flags,
+                                                    TransportName,
+                                                    HelperDllContext,
+                                                    Events
+                                                    );
+            }
+
+            if (Status) {
+                HeapFree(GlobalHeap, 0, Transports);
+                return Status;
             }
 
             /* Return the Helper Pointers */
             *HelperDllData = HelperData;
-            /* We actually cache these ... the can't be freed yet */
-            /*HeapFree(GlobalHeap, 0, Transports);*/
-            /*HeapFree(GlobalHeap, 0, Mapping);*/
+            HeapFree(GlobalHeap, 0, Transports);
             return NO_ERROR;
         }
 

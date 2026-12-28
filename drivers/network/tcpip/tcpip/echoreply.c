@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <psdk/ipexport.h>
 #include "echoreply.h"
 
 BOOLEAN

@@ -255,6 +255,10 @@ static struct stub_manager *new_stub_manager(struct apartment *apt, IUnknown *ob
     list_add_head(&apt->stubmgrs, &sm->entry);
     LeaveCriticalSection(&apt->cs);
 
+#ifdef __LIBERNT__
+    surrogate_object_exported();
+#endif
+
     TRACE("Created new stub manager (oid=%s) at %p for object with IUnknown %p\n", wine_dbgstr_longlong(sm->oid), sm, object);
     
     return sm;
@@ -344,8 +348,16 @@ ULONG stub_manager_int_release(struct stub_manager *m)
     LeaveCriticalSection(&apt->cs);
 
     /* ... so now we can delete it without being inside the apartment critsec */
+#ifdef __LIBERNT__
+    if (!refs)
+    {
+        stub_manager_delete(m);
+        surrogate_object_removed();
+    }
+#else
     if (!refs)
         stub_manager_delete(m);
+#endif
 
     return refs;
 }

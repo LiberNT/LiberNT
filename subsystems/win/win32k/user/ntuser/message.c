@@ -3146,7 +3146,7 @@ IntUipiIsAllowed(PPROCESSINFO ppiSender, PPROCESSINFO ppiTarget, PWND Window, UI
         return TRUE;
     if (IntGetProcessIntegrity(ppiSender->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window))
         return TRUE;
-    if (Window && Window->fnid == FNID_DESKTOP)
+    if (Window && Window == Window->head.rpdesk->pDeskInfo->spwnd)
         return TRUE;
 
     for (i = 0; i < RTL_NUMBER_OF(gUipiAllowedMessages); i++)
@@ -3968,6 +3968,16 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
     return Result;
 }
 
+static PWND
+IntGetOwnWindowObject(HWND hWnd)
+{
+    PWND Window = UserGetWindowObject(hWnd);
+
+    if (Window && Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+        return NULL;
+    return Window;
+}
+
 LRESULT APIENTRY
 NtUserMessageCall( HWND hWnd,
                    UINT Msg,
@@ -4049,30 +4059,36 @@ NtUserMessageCall( HWND hWnd,
         }
     case FNID_DESKTOP:
         {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
               //ERR("FNID_DESKTOP IN\n");
+              UserRefObjectCo(Window, &Ref);
               Ret = DesktopWindowProc(Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
               //ERR("FNID_DESKTOP OUT\n");
            }
            break;
         }
    case FNID_MENU:
        {
-          Window = UserGetWindowObject(hWnd);
+          Window = IntGetOwnWindowObject(hWnd);
           if (Window)
           {
+              UserRefObjectCo(Window, &Ref);
               Ret = PopupMenuWndProc( Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
           }
           break;
        }
    case FNID_MESSAGEWND:
        {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
+                UserRefObjectCo(Window, &Ref);
                 Ret = !UserMessageWindowProc(Window, Msg, wParam, lParam, &lResult);
+                UserDerefObjectCo(Window);
            }
            break;
        }

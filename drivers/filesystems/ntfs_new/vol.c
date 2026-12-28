@@ -75,8 +75,7 @@ NtfsGetVolumeInformation(PDEVICE_OBJECT DeviceObject,
     Buffer->VolumeCreationTime.QuadPart = 0;
     if (VolCB->DiskVolume)
     {
-        KeEnterCriticalRegion();
-        NtfsAcquireMetadata(VolCB);
+        ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
         if (NT_SUCCESS(NtfsMasterFileTableGetFileRecordFromQueryEx(NtfsVolumeGetMft(VolCB->DiskVolume),
                                                                    VolumeFileName,
                                                                    ARRAYSIZE(VolumeFileName) - 1,
@@ -90,8 +89,6 @@ NtfsGetVolumeInformation(PDEVICE_OBJECT DeviceObject,
         }
         if (VolumeRecord)
             NtfsFileRecordDestroy(VolumeRecord);
-        NtfsReleaseMetadata(VolCB);
-        KeLeaveCriticalRegion();
     }
     Buffer->SupportsObjects = TRUE;
 
@@ -174,13 +171,10 @@ NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
     if (!DiskVolume)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    KeEnterCriticalRegion();
-    NtfsAcquireMetadata(VolCB);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
     Status = NtfsVolumeGetFreeClusters(DiskVolume, &FreeClusters);
     Buffer->TotalAllocationUnits.QuadPart = NtfsVolumeGetClustersInVolume(DiskVolume);
     Reserved = NtfsVolumeGetReservedClustersEx(DiskVolume, &StorageReserve);
-    NtfsReleaseMetadata(VolCB);
-    KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
         return Status;
     if (FreeClusters.QuadPart < 0 || FreeClusters.QuadPart > Buffer->TotalAllocationUnits.QuadPart)
@@ -319,6 +313,9 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_SUPPORTS_OPEN_BY_FILE_ID
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
+    if (NtfsVolumeGetSectorsPerCluster(DiskVolume) * NtfsVolumeGetBytesPerSector(DiskVolume) <= 4096)
+        Buffer->FileSystemAttributes |= FILE_FILE_COMPRESSION;
+
     if (NtfsVolumeIsReadOnly(DiskVolume))
         Buffer->FileSystemAttributes |= FILE_READ_ONLY_VOLUME;
     else
@@ -387,6 +384,7 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PIO_STACK_LOCATION IoStack;
     FS_INFORMATION_CLASS FSInfoRequest;
     PVolumeContextBlock VolCB;
+    BOOLEAN Metadata;
     NTSTATUS Status;
     PVOID SystemBuffer;
     ULONG BufferLength;
@@ -395,7 +393,21 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     FSInfoRequest = IoStack->Parameters.QueryVolume.FsInformationClass;
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     SystemBuffer = Irp->AssociatedIrp.SystemBuffer;
-    BufferLength = IoStack->Parameters.QueryFile.Length;
+    BufferLength = IoStack->Parameters.QueryVolume.Length;
+
+    Metadata = FSInfoRequest == FileFsVolumeInformation ||
+               FSInfoRequest == FileFsSizeInformation ||
+               FSInfoRequest == FileFsFullSizeInformation ||
+               FSInfoRequest == FileFsFullSizeInformationEx ||
+               FSInfoRequest == FileFsAttributeInformation;
+    if (Metadata)
+    {
+        KeEnterCriticalRegion();
+        NtfsAcquireMetadata(VolCB);
+        Status = NtfsIsVolumeMounted(VolumeDeviceObject, IoStack);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+    }
 
     switch (FSInfoRequest)
     {
@@ -434,9 +446,13 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Status = STATUS_NOT_IMPLEMENTED;
             break;
         case FileFsSectorSizeInformation:
-            Status = NtfsGetSectorSizeInfo(VolCB,
-                                           (PFILE_FS_SECTOR_SIZE_INFORMATION)SystemBuffer,
-                                           &BufferLength);
+            Status = NtfsIsVolumeMounted(VolumeDeviceObject, IoStack);
+            if (NT_SUCCESS(Status))
+            {
+                Status = NtfsGetSectorSizeInfo(VolCB,
+                                               (PFILE_FS_SECTOR_SIZE_INFORMATION)SystemBuffer,
+                                               &BufferLength);
+            }
             break;
         case FileFsObjectIdInformation:
         default:
@@ -444,9 +460,15 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             break;
     }
 
+Done:
+    if (Metadata)
+    {
+        NtfsReleaseMetadata(VolCB);
+        KeLeaveCriticalRegion();
+    }
     if (!NT_ERROR(Status))
         Irp->IoStatus.Information =
-            IoStack->Parameters.QueryFile.Length - BufferLength;
+            IoStack->Parameters.QueryVolume.Length - BufferLength;
     else
         Irp->IoStatus.Information = 0;
 
@@ -468,22 +490,31 @@ NtfsFsdSetVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
      */
 
     PIO_STACK_LOCATION IoStack;
+    PVolumeContextBlock VolCB = VolumeDeviceObject->DeviceExtension;
     FS_INFORMATION_CLASS FSInfoRequest;
     NTSTATUS Status;
     PVOID SystemBuffer;
     ULONG BufferLength;
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
-    FSInfoRequest = IoStack->Parameters.QueryVolume.FsInformationClass;
+    FSInfoRequest = IoStack->Parameters.SetVolume.FsInformationClass;
     SystemBuffer = Irp->AssociatedIrp.SystemBuffer;
-    BufferLength = IoStack->Parameters.QueryFile.Length;
+    BufferLength = IoStack->Parameters.SetVolume.Length;
 
     switch (FSInfoRequest)
     {
         case FileFsLabelInformation:
-            Status = NtfsSetVolumeLabel(VolumeDeviceObject,
-                                        (PFILE_FS_LABEL_INFORMATION)SystemBuffer,
-                                        &BufferLength);
+            KeEnterCriticalRegion();
+            NtfsAcquireMetadata(VolCB);
+            Status = NtfsVolumeChangeStatus(VolCB, IoStack->FileObject);
+            if (NT_SUCCESS(Status))
+            {
+                Status = NtfsSetVolumeLabel(VolumeDeviceObject,
+                                            (PFILE_FS_LABEL_INFORMATION)SystemBuffer,
+                                            &BufferLength);
+            }
+            NtfsReleaseMetadata(VolCB);
+            KeLeaveCriticalRegion();
             break;
         case FileFsControlInformation:
         case FileFsObjectIdInformation:
@@ -494,7 +525,7 @@ NtfsFsdSetVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information =
-            IoStack->Parameters.QueryFile.Length - BufferLength;
+            IoStack->Parameters.SetVolume.Length - BufferLength;
     else
         Irp->IoStatus.Information = 0;
 

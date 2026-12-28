@@ -266,6 +266,9 @@ VOID NTAPI CmpShutdownWorkers(VOID);
 
 static int SelfHealRuns;
 static int ShutdownInsideWorker;
+#ifdef TEST_SELF_HEAL
+VOID NTAPI CmpFlushSelfHealQueue(VOID);
+#else
 static void CmpFlushSelfHealQueue(void)
 {
     SelfHealRuns++;
@@ -276,6 +279,8 @@ static void CmpFlushSelfHealQueue(void)
         HvShutdownComplete = TRUE;
     }
 }
+
+#endif
 
 static void KeInitializeSpinLock(KSPIN_LOCK *Lock)
 {
