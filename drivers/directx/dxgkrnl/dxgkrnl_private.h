@@ -1481,6 +1481,7 @@ struct _DXGKRNL_ADAPTER
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
+    volatile LONG               ScanoutSourceFormat[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */

@@ -86,7 +86,8 @@ static BOOL PresentQuadrant(struct d3d12_test_context *context, IDXGISwapChain3 
 }
 
 static IDXGISwapChain3 *CreateChain(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window, UINT flags,
-        UINT width = SWAPCHAIN_WIDTH, UINT height = SWAPCHAIN_HEIGHT, UINT count = 2)
+        UINT width = SWAPCHAIN_WIDTH, UINT height = SWAPCHAIN_HEIGHT, UINT count = 2,
+        DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM)
 {
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     IDXGISwapChain1 *chain1 = NULL;
@@ -95,7 +96,7 @@ static IDXGISwapChain3 *CreateChain(struct d3d12_test_context *context, IDXGIFac
 
     desc.Width = width;
     desc.Height = height;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = count;
@@ -733,7 +734,7 @@ static void TestReplacement(d3d12_test_context *context, IDXGIFactory2 *factory,
     if (credit) CloseHandle(credit);
 }
 
-static void TestIndependentFlip(d3d12_test_context *context, IDXGIFactory2 *factory, bool require)
+static void TestIndependentFlip(d3d12_test_context *context, IDXGIFactory2 *factory, bool require, DXGI_FORMAT format)
 {
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
     FlushDesktop flush = dwm ? reinterpret_cast<FlushDesktop>(GetProcAddress(dwm, "DwmFlush")) : NULL;
@@ -747,7 +748,7 @@ static void TestIndependentFlip(d3d12_test_context *context, IDXGIFactory2 *fact
         UpdateWindow(window);
         HCURSOR cursor = SetCursor(NULL);
         IDXGISwapChain3 *chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-                width, height);
+                width, height, 2, format);
         if (chain)
         {
             HANDLE credit = chain->GetFrameLatencyWaitableObject();
@@ -801,10 +802,21 @@ static void TestIndependentFlip(d3d12_test_context *context, IDXGIFactory2 *fact
             ok(last.Captures > first.Captures && last.Presented > first.Presented, "Capture did not compose\n");
             ok(last.EventRevocations > first.EventRevocations && (!last.Scanout || last.Grants > first.Grants),
                "The original grant survived capture\n");
+            if (format == DXGI_FORMAT_R10G10B10A2_UNORM)
+            {
+                ok(chain->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) == S_OK, "HDR selection failed\n");
+                if (PresentQuadrant(context, chain, 0, false, 1))
+                {
+                    ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "HDR credit failed\n");
+                    ok(flush() == S_OK, "HDR flush failed\n");
+                    DWM_FLIP_STATS hdr = ObserveFlip();
+                    ok(!hdr.Scanout && hdr.Latches == last.Latches && hdr.Presented > last.Presented, "HDR frame was not composed\n");
+                }
+            }
             if (credit) CloseHandle(credit);
             chain->Release();
         }
-        TestReplacement(context, factory, window, flush, require);
+        if (format == DXGI_FORMAT_B8G8R8A8_UNORM) TestReplacement(context, factory, window, flush, require);
         SetCursor(cursor);
     }
     if (window) DestroyWindow(window);
@@ -836,7 +848,10 @@ START_TEST(swapchain)
     char **args;
     if (factory && winetest_get_mainargs(&args) > 2 && (!strcmp(args[2], "independent") || !strcmp(args[2], "mock")))
     {
-        TestIndependentFlip(&context, factory, !strcmp(args[2], "mock"));
+        DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (winetest_get_mainargs(&args) > 3)
+            format = !strcmp(args[3], "rgba") ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
+        TestIndependentFlip(&context, factory, !strcmp(args[2], "mock"), format);
         factory->Release();
         d3d12_test_destroy(&context);
         return;

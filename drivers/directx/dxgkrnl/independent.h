@@ -49,6 +49,31 @@ DxgkpFlipCapable(PDXGKRNL_ADAPTER Adapter)
 }
 
 static inline BOOLEAN
+DxgkpFlipPlaneAllowed(PDXGKRNL_ADAPTER Adapter, ULONG Format)
+{
+    D3DDDIFORMAT Mode = (D3DDDIFORMAT)InterlockedCompareExchange(&Adapter->ScanoutSourceFormat[0], 0, 0);
+    BOOLEAN Matches;
+
+    switch (Format)
+    {
+        case DWM_DX_FORMAT_B8G8R8A8_UNORM:
+            Matches = Mode == D3DDDIFMT_X8R8G8B8 || Mode == D3DDDIFMT_A8R8G8B8;
+            break;
+        case DWM_DX_FORMAT_R8G8B8A8_UNORM:
+            Matches = Mode == D3DDDIFMT_X8B8G8R8 || Mode == D3DDDIFMT_A8B8G8R8;
+            break;
+        case DWM_DX_FORMAT_R10G10B10A2_UNORM:
+            Matches = Mode == D3DDDIFMT_A2B10G10R10;
+            break;
+        default:
+            return FALSE;
+    }
+    if (!Adapter->SupportMultiPlaneOverlay || !Adapter->MaxOverlayPlanes || !DxgkMpo3Supported(Adapter))
+        return Matches;
+    return Mode != D3DDDIFMT_UNKNOWN && !(InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & 1);
+}
+
+static inline BOOLEAN
 DxgkpFlipMode(PDXGKRNL_ADAPTER Adapter, const DXGK_FLIP_SOURCE *Source)
 {
     return DxgkpFlipCapable(Adapter) &&
@@ -68,6 +93,7 @@ DxgkpFlipMatches(const DXGK_FLIP_SOURCE *Source, PDXGKRNL_ADAPTER Adapter, const
     if (Source->Phase != DxgFlipIndependent || Source->Revision != Frame->FlipRevision ||
         Source->Latest != Frame->FlipUpdate || Source->Window != Frame->Window ||
         Source->Producer != Frame->Device->OwnerProcess || Source->Set.Device != Frame->Device->Handle ||
+        !DxgkpFlipPlaneAllowed(Adapter, Source->Set.Format) ||
         !Allocation || Allocation->Device != Frame->Device || !Allocation->Resource ||
         Allocation->PrimaryVidPnSourceId != 0 || Frame->VidPnSourceId || !DxgkpFlipMode(Adapter, Source))
         return FALSE;

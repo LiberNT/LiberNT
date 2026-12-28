@@ -10081,7 +10081,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture, const DWM_DX_DIRTY &d
     DXGI_FORMAT format = texture->desc.Format;
     if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) format = DXGI_FORMAT_B8G8R8A8_UNORM;
     else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM)
+    if (!NativeFlipPlaneFormat(format))
         return DXGI_ERROR_UNSUPPORTED;
     DWM_DX_SURFACE_EXCHANGE exchange = {};
     exchange.StructSize = sizeof(exchange);
@@ -10465,7 +10465,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
             NativeFlipCandidate(&requested);
     BOOL display = window && !device->software_render &&
             NativeFlipOutput(window, &device->adapter_luid, &cross_adapter, candidate ? &requested : NULL, &mode) &&
-            NativeOptionalPrimary(&optional, &mode.DisplayMode);
+            NativeOptionalPrimary(&optional, &mode.DisplayMode, requested.Format);
     for (UINT i = 0; i < requested.BufferCount;)
     {
         ID3D11Texture2D *texture = NULL;
@@ -10520,6 +10520,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
     /* Single buffering and the bit-block transfer model, which copies each
      * presented frame, need an immutable publication; composition also
      * needs retained history for damage across rotating back buffers. */
+    if (display) new_publish_format = requested.Format;
     D3D11_TEXTURE2D_DESC transport_desc = texture_desc;
     transport_desc.Format = new_publish_format;
     if (NativeFormatFamily(new_publish_format) != NativeFormatFamily(requested.Format))
@@ -10572,6 +10573,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested,
         if (display && !transports[0])
         {
             set.Device = device->km_device;
+            set.Format = desc.Format;
             set.Count = desc.BufferCount;
             for (UINT i = 0; i < set.Count; ++i)
             {
