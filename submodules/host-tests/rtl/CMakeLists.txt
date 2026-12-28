@@ -20,7 +20,7 @@ target_compile_options(rtl_rbtree_asan PRIVATE -O1 -fsanitize=address,undefined 
 target_link_options(rtl_rbtree_asan PRIVATE -fsanitize=address,undefined)
 
 function(rtl_srw_variant NAME)
-    add_executable(${NAME} t_srw.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/srw.c)
+    add_executable(${NAME} t_srw.c)
     target_include_directories(${NAME} PRIVATE srw)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)
@@ -76,3 +76,5 @@ target_compile_features(rtl_assert PRIVATE c_std_11)
 target_compile_options(rtl_assert PRIVATE -Wall -Wextra -Werror -g -O2)
 add_test(NAME rtl_assert COMMAND rtl_assert)
 set_tests_properties(rtl_assert PROPERTIES TIMEOUT 20)
+
+host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)

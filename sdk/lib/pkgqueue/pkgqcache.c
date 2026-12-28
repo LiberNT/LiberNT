@@ -6,7 +6,6 @@
  */
 
 #include <windows.h>
-#include <sddl.h>
 #include <bcrypt.h>
 #include <strsafe.h>
 #include <assert.h>
@@ -15,8 +14,6 @@
 #define PKGQ_CACHE_READY L"ready"
 #define PKGQ_KEY_CHARS 64
 #define PKGQ_UNCOMMITTED_KEEP_DAYS 1
-
-static const WCHAR PkgqCacheSecurity[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
 static DWORD
 PkgqCacheRoot(
@@ -52,28 +49,6 @@ PkgqCacheKey(
     }
     Key[PKGQ_KEY_CHARS] = UNICODE_NULL;
     return ERROR_SUCCESS;
-}
-
-static DWORD
-PkgqCacheCreateRoot(
-    _In_ PCWSTR Root)
-{
-    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes) };
-    PSECURITY_DESCRIPTOR Descriptor = NULL;
-    DWORD Error = ERROR_SUCCESS;
-
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(PkgqCacheSecurity, SDDL_REVISION_1, &Descriptor, NULL))
-        return GetLastError();
-    Attributes.lpSecurityDescriptor = Descriptor;
-    if (!CreateDirectoryW(Root, &Attributes))
-    {
-        Error = GetLastError();
-        /* A folder made by anyone else gets the cache's protected access list before it is trusted */
-        if (Error == ERROR_ALREADY_EXISTS)
-            Error = SetFileSecurityW(Root, DACL_SECURITY_INFORMATION, Descriptor) ? ERROR_SUCCESS : GetLastError();
-    }
-    LocalFree(Descriptor);
-    return Error;
 }
 
 static BOOLEAN
@@ -120,7 +95,7 @@ PkgqCachePath(
     if (!Error)
         Error = PkgqCacheKey(Url, Key);
     if (!Error)
-        Error = PkgqCacheCreateRoot(Root);
+        Error = PkgqCreateTrustedDirectory(Root);
     if (!Error && FAILED(StringCchPrintfW(Path, cchPath, L"%s\\%s", Root, Key)))
         Error = ERROR_BUFFER_OVERFLOW;
     if (!Error && !CreateDirectoryW(Path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
@@ -177,7 +152,16 @@ PkgqDeleteTree(
     WCHAR Pattern[MAX_PATH], Child[MAX_PATH];
     WIN32_FIND_DATAW Data;
     HANDLE Find;
+    DWORD Attributes;
 
+    Attributes = GetFileAttributesW(Folder);
+    if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return;
+    if (Attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    {
+        RemoveDirectoryW(Folder);
+        return;
+    }
     if (FAILED(StringCchPrintfW(Pattern, ARRAYSIZE(Pattern), L"%s\\*", Folder)))
         return;
     Find = FindFirstFileW(Pattern, &Data);
@@ -195,7 +179,8 @@ PkgqDeleteTree(
                 PkgqDeleteTree(Child);
                 continue;
             }
-            SetFileAttributesW(Child, FILE_ATTRIBUTE_NORMAL);
+            if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                SetFileAttributesW(Child, FILE_ATTRIBUTE_NORMAL);
             DeleteFileW(Child);
         } while (FindNextFileW(Find, &Data));
         FindClose(Find);
@@ -212,7 +197,7 @@ PkgqCacheDiscard(
 
     assert(Path != NULL);
     if (PkgqCacheRoot(Root, ARRAYSIZE(Root)) != ERROR_SUCCESS ||
-        PkgqCacheEntry(Path, Entry, ARRAYSIZE(Entry)) != ERROR_SUCCESS)
+        PkgqCacheEntry(Path, Entry, ARRAYSIZE(Entry)) != ERROR_SUCCESS || !PkgqDirectoryTrusted(Root))
     {
         return;
     }
@@ -224,6 +209,26 @@ PkgqCacheDiscard(
         return;
     }
     PkgqDeleteTree(Entry);
+}
+
+VOID
+PkgqCacheDiscardFolder(
+    _In_ PCWSTR Folder)
+{
+    WCHAR Root[MAX_PATH];
+    SIZE_T RootLength;
+    PCWSTR Name;
+
+    assert(Folder != NULL);
+    if (PkgqCacheRoot(Root, ARRAYSIZE(Root)) != ERROR_SUCCESS || !PkgqDirectoryTrusted(Root))
+        return;
+    RootLength = wcslen(Root);
+    if (_wcsnicmp(Folder, Root, RootLength) != 0 || Folder[RootLength] != L'\\' || wcsstr(Folder, L".."))
+        return;
+    Name = wcschr(Folder + RootLength + 1, L'\\');
+    if (!Name || (SIZE_T)(Name - (Folder + RootLength + 1)) != PKGQ_KEY_CHARS || !Name[1] || wcschr(Name + 1, L'\\'))
+        return;
+    PkgqDeleteTree(Folder);
 }
 
 static ULONGLONG
@@ -251,7 +256,7 @@ PkgqCacheCleanup(
     HANDLE Find;
 
     if (PkgqCacheRoot(Root, ARRAYSIZE(Root)) != ERROR_SUCCESS ||
-        FAILED(StringCchPrintfW(Pattern, ARRAYSIZE(Pattern), L"%s\\*", Root)))
+        FAILED(StringCchPrintfW(Pattern, ARRAYSIZE(Pattern), L"%s\\*", Root)) || !PkgqDirectoryTrusted(Root))
     {
         return;
     }

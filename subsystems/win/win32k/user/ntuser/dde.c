@@ -189,6 +189,7 @@ IntDdePostMessageHook(
    PWND pWndClient;
    PDDE_DATA pddeData;
    int size;
+   NTSTATUS Status;
    HGDIOBJ Object = NULL;
    PVOID userBuf = NULL;
    PVOID Buffer = NULL;
@@ -249,6 +250,11 @@ IntDdePostMessageHook(
       {
          size = 0;
       }
+      else if (size < 0)
+      {
+         ERR("DDE Post Callback returned size %d\n", size);
+         return FALSE;
+      }
       else
       {
          // Set buffer with users data size.
@@ -258,8 +264,13 @@ IntDdePostMessageHook(
              ERR("Failed to allocate %i bytes.\n", size);
              return FALSE;
          }
-         // No SEH? Yes, the user memory is freed after the Acknowledgment or at Termination.
-         RtlCopyMemory(Buffer, userBuf, size);
+         Status = MmCopyFromCaller(Buffer, userBuf, size);
+         if (!NT_SUCCESS(Status))
+         {
+             ERR("Failed to copy %i bytes.\n", size);
+             ExFreePoolWithTag(Buffer, USERTAG_DDE);
+             return FALSE;
+         }
       }
 
       TRACE("DDE Post size %d 0x%x\n",size, Msg);
@@ -269,7 +280,7 @@ IntDdePostMessageHook(
           case WM_DDE_POKE:
           {
               DDEPOKE *pddePoke = Buffer;
-              if (pddePoke == NULL)
+              if (size < FIELD_OFFSET(DDEPOKE, Value) + sizeof(HGDIOBJ))
                  break;
               switch(pddePoke->cfFormat)
               {
@@ -286,7 +297,7 @@ IntDdePostMessageHook(
           case WM_DDE_DATA:
           {
               DDEDATA *pddeData2 = Buffer;
-              if (pddeData2 == NULL)
+              if (size < FIELD_OFFSET(DDEDATA, Value) + sizeof(HGDIOBJ))
                  break;
               switch(pddeData2->cfFormat)
               {
@@ -314,7 +325,7 @@ IntDdePostMessageHook(
       if (pddeData == NULL)
       {
          ERR("Failed to allocate DDE_DATA\n");
-         ExFreePoolWithTag(Buffer, USERTAG_DDE);
+         if (Buffer) ExFreePoolWithTag(Buffer, USERTAG_DDE);
          return FALSE;
       }
 

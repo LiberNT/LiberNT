@@ -1,0 +1,57 @@
+/*
+ * PROJECT:     LiberNT ForFiles
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nFORFILES [/P folder] [/M mask] [/S] [/C command] [/D [+ | -]{date | days}]\n\
+\n\
+Runs a command for each file and folder that matches.\n\
+\n\
+Options:\n\
+    /P     folder           Folder to search. The current one is the default.\n\
+\n\
+    /M     mask             Names to look for. * is the default.\n\
+\n\
+    /S                      Searches all folders below as well.\n\
+\n\
+    /C     command          Command to run, in quotes. The default is\n\
+                            ""cmd /c echo @file"". It may contain:\n\
+\n\
+                            @file       name\n\
+                            @fname      name without extension\n\
+                            @ext        extension\n\
+                            @path       full path\n\
+                            @relpath    path from the searched folder\n\
+                            @isdir      TRUE for a folder, FALSE for a file\n\
+                            @fsize      size in bytes\n\
+                            @fdate      date of the last change\n\
+                            @ftime      time of the last change\n\
+                            0xHH        character with this hexadecimal code\n\
+\n\
+                            Commands of CMD.EXE need ""cmd /c"" in front.\n\
+\n\
+    /D     date             Last change on this date or later (+), or on this\n\
+                            date or earlier (-). + is the default. The date is\n\
+                            written like 12/31/2026 in the short form of your\n\
+                            region, or as a number of days, 0 to 32768: +n is\n\
+                            n days from today, -n is n days ago.\n\
+\n\
+    /?                      Shows this help.\n\
+\n\
+Examples:\n\
+    FORFILES /S /M *.log /C ""cmd /c del @file""\n\
+    FORFILES /P C:\\Data /D -30 /C ""cmd /c echo @path is a month old""\n\
+    FORFILES /M *.txt /C ""cmd /c if @isdir==FALSE type @file""\n"
+    IDS_NO_FOLDER    "ERROR: The specified directory does not exist.\n"
+    IDS_NO_UNC       "ERROR: UNC paths (\\\\machine\\share) are not supported.\n"
+    IDS_BAD_DATE     "ERROR: Invalid date specified.\n"
+    IDS_NONE_OF_TYPE "ERROR: Files of type ""%s"" not found. \n"
+    IDS_NONE_FOUND   "ERROR: No files found with the specified search criteria.\n"
+    IDS_DENIED       "ERROR: Access is denied for ""%s"".\n"
+END

@@ -77,6 +77,8 @@ typedef struct _GRAPHICS_DEVICE
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
+    BOOLEAN          bLeftThisSession;
+    SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ
@@ -159,12 +161,6 @@ PPDEVOBJ
 NTAPI
 EngpGetPDEV(
     _In_opt_ PUNICODE_STRING pustrDevice);
-
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName);
 
 FORCEINLINE
 VOID
@@ -256,6 +252,18 @@ PDEVOBJ_sizl(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL psizl);
 
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsScaled(
+    _In_ PPDEVOBJ ppdev);
+
 BOOL
 NTAPI
 PDEVOBJ_bSwitchMode(
@@ -281,8 +289,9 @@ BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm);
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm);
 
 BOOL
 NTAPI

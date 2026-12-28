@@ -1075,6 +1075,7 @@ ElfBackupFile(
         if (Buffer == NULL)
         {
             EVTLTRACE1("Allocate() failed!\n");
+            Status = STATUS_NO_MEMORY;
             goto Quit;
         }
 

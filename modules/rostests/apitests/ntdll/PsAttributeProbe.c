@@ -9,6 +9,8 @@
 
 #if defined(_M_IX86)
 #define KERNEL_SHARED_DATA 0xFFDF0000UL
+#elif defined(_M_ARM)
+#define KERNEL_SHARED_DATA 0xFFFF9000UL
 #elif defined(_M_AMD64) || defined(_M_ARM64)
 #define KERNEL_SHARED_DATA 0xFFFFF78000000000ULL
 #endif

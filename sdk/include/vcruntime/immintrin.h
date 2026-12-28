@@ -93,6 +93,7 @@ extern int __cdecl _rdseed32_step(unsigned int *random_val);
 extern int __cdecl _rdseed64_step(unsigned __int64 *random_val);
 #endif
 
+void __cdecl _mm_clflushopt(void const *);
 void __cdecl _fxsave(void *);
 void __cdecl _fxrstor(void const *);
 void __cdecl _xsave(void *, unsigned __int64);
@@ -154,6 +155,7 @@ void __cdecl _xsetbv(unsigned int, unsigned __int64);
 #pragma intrinsic(_rdseed64_step)
 #endif
 
+#pragma intrinsic(_mm_clflushopt)
 #pragma intrinsic(_fxsave)
 #pragma intrinsic(_fxrstor)
 #pragma intrinsic(_xsave)
@@ -341,6 +343,11 @@ __INTRIN_INLINE int _rdseed64_step(unsigned __int64* random_val)
     return (int)ok;
 }
 #endif // __x86_64__
+
+__INTRIN_INLINE __attribute__((__target__("clflushopt"))) void _mm_clflushopt(void const *__P)
+{
+    __builtin_ia32_clflushopt(__P);
+}
 
 __INTRIN_INLINE void _fxsave(void *__P)
 {

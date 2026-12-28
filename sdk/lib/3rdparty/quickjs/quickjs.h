@@ -463,6 +463,7 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
 /* allow top-level await in normal script. JS_Eval() returns a
    promise. Only allowed with JS_EVAL_TYPE_GLOBAL */
 #define JS_EVAL_FLAG_ASYNC (1 << 7)
+#define JS_EVAL_FLAG_DISCARD_RESULT (1 << 8)
 
 typedef JSValue JSCFunction(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 typedef JSValue JSCFunctionMagic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
@@ -1195,6 +1196,16 @@ JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, voi
 JS_EXTERN void JS_SetCanBlock(JSRuntime *rt, bool can_block);
 /* set the [IsHTMLDDA] internal slot */
 JS_EXTERN void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj);
+JS_EXTERN void JS_SetIsHostObject(JSContext *ctx, JSValueConst obj);
+JS_EXTERN void JS_SetTypedArrayCallable(JSContext *ctx, bool callable);
+JS_EXTERN void JS_SetKeywordPropertyNamesForbidden(JSContext *ctx, bool forbidden);
+JS_EXTERN void JS_SetIndirectEvalScope(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetJScriptFunctions(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetTypeofUnknown(JSContext *ctx, JSValueConst error);
+JS_EXTERN void JS_SetLegacyArguments(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetDeleteHook(JSContext *ctx, JSValueConst obj, JSValueConst func);
+JS_EXTERN void JS_SetFunctionCaller(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetDatePrototypeDate(JSContext *ctx);
 
 typedef struct JSModuleDef JSModuleDef;
 
@@ -1332,6 +1343,8 @@ JS_EXTERN int JS_ResolveModule(JSContext *ctx, JSValueConst obj);
 
 /* only exported for os.Worker() */
 JS_EXTERN JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels);
+JS_EXTERN bool JS_IsCallResultDiscarded(JSContext *ctx, int n_stack_levels);
+JS_EXTERN bool JS_IsMethodRead(JSContext *ctx, int n_stack_levels);
 /* don't call this recursively */
 JS_EXTERN JSValue JS_LoadModule(JSContext *ctx, const char *basename,
                                 const char *filename, JSValueConst attributes);

@@ -33,7 +33,7 @@
 #include "wine/exception.h"
 #include "wine/list.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "svcctl_c.h"
 #include "plugplay_c.h"
 #else
@@ -675,7 +675,7 @@ done:
     return ret;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static DWORD move_string_to_buffer(BYTE **buf, WCHAR **string_ptr)
 {
     DWORD cb;
@@ -1324,7 +1324,7 @@ static DWORD WINAPI notify_thread(void *user)
                 sizeof(SERVICE_STATUS_PROCESS));
         data->notify_buffer->dwNotificationTriggered = cparams->dwNotificationTriggered;
         data->notify_buffer->pszServiceNames = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cparams->pszServiceNames)
         {
             SIZE_T len = wcslen(cparams->pszServiceNames);
@@ -1344,7 +1344,7 @@ static DWORD WINAPI notify_thread(void *user)
         QueueUserAPC((PAPCFUNC)data->notify_buffer->pfnNotifyCallback,
                 data->calling_thread, (ULONG_PTR)data->notify_buffer);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         MIDL_user_free(cparams);
         MIDL_user_free(list);
 #else
@@ -1369,7 +1369,7 @@ static DWORD WINAPI notify_thread(void *user)
         WARN("CloseNotifyHandle server call failed: %lu\n", err);
 
     CloseHandle(data->calling_thread);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(data);
 #else
     HeapFree(GetProcessHeap(), 0, data);
@@ -1441,7 +1441,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH NotifyServiceStatusChangeW( SC_HANDLE service, DW
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI DECLSPEC_HOTPATCH NotifyServiceStatusChangeA( SC_HANDLE service, DWORD mask,
                                                            SERVICE_NOTIFYA *notify_buffer )
 {
@@ -1644,7 +1644,7 @@ static DWORD WINAPI service_thread( void *arg )
         WCHAR **argv, *p;
 
         argv = malloc( (argc + 1) * sizeof(*argv) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!argv)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1665,7 +1665,7 @@ static DWORD WINAPI service_thread( void *arg )
         WideCharToMultiByte(CP_ACP,0, str, len, strA, lenA, NULL, NULL);
 
         argv = malloc( (argc + 1) * sizeof(*argv) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!argv)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1745,7 +1745,7 @@ static DWORD WINAPI service_control_dispatcher( void *arg )
         {
             data_size = info.total_size - FIELD_OFFSET(service_start_info,data);
             data = malloc( data_size );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!data)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1878,7 +1878,7 @@ static BOOL service_run_main_thread(void)
     HANDLE wait_handles[MAXIMUM_WAIT_OBJECTS];
     UINT wait_services[MAXIMUM_WAIT_OBJECTS];
     struct dispatcher_data *disp = malloc( sizeof(*disp) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!disp)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1986,7 +1986,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH StartServiceCtrlDispatcherA( const SERVICE_TABLE_E
         DWORD len = MultiByteToWideChar( CP_ACP, 0, servent[i].lpServiceName, -1, NULL, 0 );
         DWORD sz = FIELD_OFFSET( struct service_data, name[len] );
         info = calloc( 1, sz );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!info)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2029,7 +2029,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH StartServiceCtrlDispatcherW( const SERVICE_TABLE_E
         DWORD len = wcslen( servent[i].lpServiceName ) + 1;
         DWORD sz = FIELD_OFFSET( struct service_data, name[len] );
         info = calloc( 1, sz );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!info)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2044,7 +2044,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH StartServiceCtrlDispatcherW( const SERVICE_TABLE_E
 
 static HANDLE device_notify_thread;
 static struct list device_notify_list = LIST_INIT(device_notify_list);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD device_notify_thread_id;
 static struct device_notify *device_notify_delivering;
 static CONDITION_VARIABLE device_notify_delivered = CONDITION_VARIABLE_INIT;
@@ -2059,7 +2059,7 @@ struct device_notify
     WCHAR *path;
     HANDLE handle;
     device_notify_callback callback;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct device_notify *source;
     LONG refs;
     BOOL removed;
@@ -2077,7 +2077,7 @@ static struct device_notify *device_notify_copy( struct device_notify *notify, D
     event->magic = DEVICE_NOTIFY_MAGIC;
     event->handle = notify->handle;
     event->callback = notify->callback;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     event->source = notify;
     notify->refs++;
 #endif
@@ -2107,7 +2107,7 @@ static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR 
         return IsEqualGUID( &filter_iface->dbcc_classguid, &event_iface->dbcc_classguid );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
     {
         size_t length = wcslen(event_path);
@@ -2123,7 +2123,7 @@ static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR 
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The listener is registered before RegisterDeviceNotification returns, so no event that follows the call is lost */
 static plugplay_rpc_handle device_notify_connect( void )
 {
@@ -2167,7 +2167,7 @@ static plugplay_rpc_handle device_notify_connect( void )
 
 static DWORD WINAPI device_notify_proc( void *arg )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     WCHAR endpoint[] = L"\\pipe\\wine_plugplay";
     WCHAR protseq[] = L"ncacn_np";
     RPC_WSTR binding_str;
@@ -2180,12 +2180,12 @@ static DWORD WINAPI device_notify_proc( void *arg )
     unsigned int size;
     WCHAR *path;
     BYTE *buf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD answer;
 #endif
 
     SetThreadDescription( GetCurrentThread(), L"wine_sechost_device_notify" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     device_notify_thread_id = GetCurrentThreadId();
     handle = arg;
 #else
@@ -2251,12 +2251,12 @@ static DWORD WINAPI device_notify_proc( void *arg )
         }
         LeaveCriticalSection(&service_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         answer = TRUE;
 #endif
         LIST_FOR_EACH_ENTRY_SAFE( event, next, &events, struct device_notify, entry )
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             struct device_notify *source = event->source;
 
             EnterCriticalSection( &service_cs );
@@ -2283,7 +2283,7 @@ static DWORD WINAPI device_notify_proc( void *arg )
             free( event );
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The PnP manager waits for every process to answer whether its registrations let the device go */
         if (code == DBT_DEVICEQUERYREMOVE)
         {
@@ -2336,7 +2336,7 @@ HDEVNOTIFY WINAPI I_ScRegisterDeviceNotification( HANDLE handle, DEV_BROADCAST_H
 
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* NtQueryObject probes its buffer for the alignment of the structure, which an array of WCHAR need not have. */
         union
         {
@@ -2366,7 +2366,7 @@ HDEVNOTIFY WINAPI I_ScRegisterDeviceNotification( HANDLE handle, DEV_BROADCAST_H
     EnterCriticalSection( &service_cs );
     list_add_tail( &device_notify_list, &notify->entry );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!device_notify_thread)
     {
         plugplay_rpc_handle listener = device_notify_connect();
@@ -2422,7 +2422,7 @@ BOOL WINAPI I_ScUnregisterDeviceNotification( HDEVNOTIFY handle )
         else
         {
             list_remove( &notify->entry );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             notify->magic = 0;
             notify->removed = TRUE;
             while (device_notify_delivering == notify && GetCurrentThreadId() != device_notify_thread_id)

@@ -534,15 +534,18 @@ MACRO(STUBCODE_U, Name, SyscallId, ArgCount)
 ENDM
 MACRO(STUBCODE_K, Name, SyscallId, ArgCount)
     .ENDPROLOG
-#ifdef _USE_ML
-    EXTERN Nt&Name:PROC
-    lea rax, Nt&Name[rip]
-#else
-    EXTERN Nt\Name:PROC
-    lea rax, Nt\Name[rip]
-#endif
-    mov r10, ArgCount * 8
-    jmp KiZwSystemService
+    .byte HEX(48), HEX(8b), HEX(c4)
+    cli
+    sub rsp, 16
+    push rax
+    pushfq
+    push KGDT64_R0_CODE
+    lea rax, KiServiceLinkage[rip]
+    push rax
+    mov eax, SyscallId
+    jmp KiServiceInternal
+    ret
+    ALIGN 32
 ENDM
 #elif defined(_M_PPC)
 MACRO(STUBCODE_U, Name, SyscallId, ArgCount)
@@ -628,10 +631,16 @@ SYSCALL_STUBS ENDS
 ENDM
 
 MACRO(STUB_K, Name, ArgCount)
+#ifdef _M_AMD64
+SYSCALL_STUBS SEGMENT ALIGN(32) READ EXECUTE ALIAS(".text") 'CODE'
+#endif
     START_PROC Zw&Name, %ArgCount * 4
     STUBCODE_K Name, SyscallId, %ArgCount
     .ENDP
     SyscallId = SyscallId + 1
+#ifdef _M_AMD64
+SYSCALL_STUBS ENDS
+#endif
 ENDM
 #else
 MACRO(STUB_U, Name, ArgCount)

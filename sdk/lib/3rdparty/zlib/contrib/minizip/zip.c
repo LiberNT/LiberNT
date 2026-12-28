@@ -1034,7 +1034,7 @@ extern zipFile ZEXPORT zipOpen3(const void *pathname, int append, zipcharpc* glo
 
     ziinit.z_filefunc.zseek32_file = NULL;
     ziinit.z_filefunc.ztell32_file = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pzlib_filefunc64_32_def==NULL)
         return NULL;
 #else
@@ -1106,7 +1106,7 @@ extern zipFile ZEXPORT zipOpen3(const void *pathname, int append, zipcharpc* glo
     }
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern zipFile ZEXPORT zipOpen2(const char *pathname, int append, zipcharpc* globalcomment, zlib_filefunc_def* pzlib_filefunc32_def) {
     if (pzlib_filefunc32_def != NULL)
     {

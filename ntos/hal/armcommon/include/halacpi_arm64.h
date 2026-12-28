@@ -17,6 +17,7 @@ typedef struct _HALP_ARM64_GICC_ENTRY
     ULONG Flags;
     ULONG ParkingVersion;       /* MADT GICC Parking Protocol Version (0 = PSCI) */
     ULONGLONG ParkedAddress;    /* MADT GICC Parked Address (mailbox PA)          */
+    ULONG CpuInterfaceNumber;
 } HALP_ARM64_GICC_ENTRY, *PHALP_ARM64_GICC_ENTRY;
 
 /*

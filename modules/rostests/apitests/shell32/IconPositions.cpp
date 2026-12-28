@@ -7,6 +7,7 @@
 
 #include "shelltest.h"
 #include <exdisp.h>
+#include <shdispid.h>
 #include <shlguid.h>
 #include <shellutils.h>
 #include <undocshell.h>
@@ -144,6 +145,459 @@ static void TestHostedView(IShellFolder *psf, DWORD fFlags)
     psv->DestroyViewWindow();
 }
 
+static void MoveItem(IFolderView2 *pfv, PCUITEMID_CHILD pidl, POINT target)
+{
+    POINT pt = { -1, -1 };
+    ok_hex(pfv->SelectAndPositionItems(1, &pidl, &target, SVSI_POSITIONITEM), S_OK);
+    ok_hex(pfv->GetItemPosition(pidl, &pt), S_OK);
+    ok(pt.x == target.x && pt.y == target.y, "The moved item is at (%ld,%ld) instead of (%ld,%ld)\n",
+       pt.x, pt.y, target.x, target.y);
+}
+
+enum REFRESH_STEP
+{
+    MoveWhileFilling,
+    ReadWhileFilling,
+    MoveWhenListed,
+    MoveBeforeListed,
+    AddWhileFilling
+};
+
+/* Passes a folder through, and stops its enumeration after some items until the test has done its step */
+class CSteppedFolder :
+    public IShellFolder2,
+    public IShellFolderViewCB
+{
+public:
+    CComPtr<IShellFolder2> m_psf;
+    CComHeapPtr<ITEMID_CHILD> m_Item;
+    IFolderView2 *m_pfv;
+    HANDLE m_Paused, m_Resume;
+    REFRESH_STEP m_Step;
+    POINT m_Target;
+    int m_Total;
+    BOOL m_Armed, m_Done, m_Skipped;
+    LONG m_Escaped, m_Listed;
+
+    CSteppedFolder() :
+        m_pfv(NULL), m_Paused(CreateEventW(NULL, FALSE, FALSE, NULL)), m_Resume(CreateEventW(NULL, FALSE, FALSE, NULL)),
+        m_Step(MoveWhileFilling), m_Total(0), m_Armed(FALSE), m_Done(FALSE), m_Skipped(FALSE), m_Escaped(0),
+        m_Listed(0), m_PauseAfter(0),
+        m_Thread(GetCurrentThreadId()), m_OtherThread(FALSE), m_Refs(1)
+    {
+        m_Target.x = m_Target.y = 0;
+    }
+
+    void Arm(IFolderView2 *pfv, REFRESH_STEP step, POINT target)
+    {
+        m_pfv = pfv;
+        m_Step = step;
+        m_Target = target;
+        m_Armed = TRUE;
+        if (step != MoveWhenListed)
+            InterlockedExchange(&m_PauseAfter, m_Total / 2);
+    }
+
+    void Disarm()
+    {
+        InterlockedExchange(&m_PauseAfter, 0);
+        m_Armed = FALSE;
+        m_pfv = NULL;
+        SetEvent(m_Resume);
+    }
+
+    void RunStep()
+    {
+        const BOOL listed = m_Step != MoveBeforeListed && m_Step != AddWhileFilling;
+        int count = -1;
+        POINT pt = { -1, -1 };
+
+        m_Armed = FALSE;
+        if (m_Step != MoveWhenListed)
+        {
+            ok_hex(m_pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            if (count == 0 && m_OtherThread)
+            {
+                skip("This view lists its items only when it has all of them\n");
+                m_Skipped = TRUE;
+                return;
+            }
+            ok(count > 0 && count < m_Total, "The view lists %d of %d items in the middle of the refresh\n", count, m_Total);
+            if (count <= 0 || count >= m_Total)
+                return;
+        }
+        if (SUCCEEDED(m_pfv->GetItemPosition(m_Item, &pt)) != listed)
+        {
+            ok(0, "Step %d: the item is %s\n", m_Step, listed ? "not listed yet" : "already listed");
+            return;
+        }
+        m_Done = TRUE;
+        switch (m_Step)
+        {
+            case ReadWhileFilling:
+                CheckPosition(pt);
+                break;
+            case MoveBeforeListed:
+            {
+                PCUITEMID_CHILD pidl = m_Item;
+                ok_hex(m_pfv->SelectAndPositionItems(1, &pidl, &m_Target, SVSI_POSITIONITEM), S_OK);
+                break;
+            }
+            case AddWhileFilling:
+            {
+                CComPtr<IShellFolderView> view;
+                UINT index = ~0u;
+                ok_hex(m_pfv->QueryInterface(IID_PPV_ARG(IShellFolderView, &view)), S_OK);
+                if (!view)
+                    break;
+                ok_hex(view->AddObject(m_Item, &index), S_OK);
+                ok_hex(m_pfv->GetItemPosition(m_Item, &pt), S_OK);
+                CheckPosition(pt);
+                break;
+            }
+            default:
+                MoveItem(m_pfv, m_Item, m_Target);
+                break;
+        }
+    }
+
+    void CheckPosition(POINT pt)
+    {
+        ok(pt.x == m_Target.x && pt.y == m_Target.y,
+           "Step %d: while the view refills the item is at (%ld,%ld) instead of (%ld,%ld)\n",
+           m_Step, pt.x, pt.y, m_Target.x, m_Target.y);
+    }
+
+    void BeforeItem(UINT index)
+    {
+        if (!index || InterlockedCompareExchange(&m_PauseAfter, 0, index) != (LONG)index)
+            return;
+        m_OtherThread = GetCurrentThreadId() != m_Thread;
+        if (!m_OtherThread)
+        {
+            RunStep();
+            return;
+        }
+        SetEvent(m_Paused);
+        if (WaitForSingleObject(m_Resume, WAIT_MS) != WAIT_OBJECT_0)
+            InterlockedExchange(&m_Escaped, 1);
+    }
+
+    /* Dispatches messages until the view lists all items and an armed step is done */
+    BOOL WaitForItems(IFolderView2 *pfv)
+    {
+        const DWORD start = GetTickCount();
+        DWORD elapsed, wait;
+        int count = -1;
+        MSG msg;
+
+        for (;;)
+        {
+            elapsed = GetTickCount() - start;
+            if (elapsed >= WAIT_MS)
+                break;
+            if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
+            count = -1;
+            if (FAILED(pfv->ItemCount(SVGIO_ALLVIEW, &count)))
+                break;
+            if (!m_Armed && count >= m_Total)
+            {
+                ok(!m_Escaped, "The refresh went on before the step of the test was done\n");
+                return !m_Escaped;
+            }
+            wait = MsgWaitForMultipleObjects(1, &m_Paused, FALSE, WAIT_MS - elapsed, QS_ALLINPUT);
+            if (wait == WAIT_OBJECT_0)
+            {
+                RunStep();
+                ok(SetEvent(m_Resume), "The refresh could not go on: %lu\n", GetLastError());
+            }
+            else if (wait != WAIT_OBJECT_0 + 1)
+            {
+                break;
+            }
+        }
+        ok(0, "The view lists %d of %d items, and the step of the test is %s\n",
+           count, m_Total, m_Armed ? "missing" : "done");
+        return FALSE;
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IShellFolder || riid == IID_IShellFolder2)
+            *ppv = static_cast<IShellFolder2 *>(this);
+        else if (riid == IID_IShellFolderViewCB)
+            *ppv = static_cast<IShellFolderViewCB *>(this);
+        else
+            return m_psf->QueryInterface(riid, ppv);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const LONG refs = InterlockedDecrement(&m_Refs);
+        if (!refs)
+            delete this;
+        return refs;
+    }
+
+    STDMETHODIMP ParseDisplayName(HWND hwnd, LPBC pbc, LPOLESTR name, ULONG *eaten, PIDLIST_RELATIVE *ppidl,
+                                  ULONG *attributes) override
+    {
+        return m_psf->ParseDisplayName(hwnd, pbc, name, eaten, ppidl, attributes);
+    }
+    STDMETHODIMP EnumObjects(HWND hwnd, DWORD flags, LPENUMIDLIST *ppenum) override;
+    STDMETHODIMP BindToObject(PCUIDLIST_RELATIVE pidl, LPBC pbc, REFIID riid, LPVOID *ppv) override
+    {
+        return m_psf->BindToObject(pidl, pbc, riid, ppv);
+    }
+    STDMETHODIMP BindToStorage(PCUIDLIST_RELATIVE pidl, LPBC pbc, REFIID riid, LPVOID *ppv) override
+    {
+        return m_psf->BindToStorage(pidl, pbc, riid, ppv);
+    }
+    STDMETHODIMP CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1, PCUIDLIST_RELATIVE pidl2) override
+    {
+        return m_psf->CompareIDs(lParam, pidl1, pidl2);
+    }
+    STDMETHODIMP CreateViewObject(HWND hwnd, REFIID riid, LPVOID *ppv) override
+    {
+        return m_psf->CreateViewObject(hwnd, riid, ppv);
+    }
+    STDMETHODIMP GetAttributesOf(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, SFGAOF *attributes) override
+    {
+        return m_psf->GetAttributesOf(cidl, apidl, attributes);
+    }
+    STDMETHODIMP GetUIObjectOf(HWND hwnd, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, REFIID riid, UINT *reserved,
+                               LPVOID *ppv) override
+    {
+        return m_psf->GetUIObjectOf(hwnd, cidl, apidl, riid, reserved, ppv);
+    }
+    STDMETHODIMP GetDisplayNameOf(PCUITEMID_CHILD pidl, SHGDNF flags, STRRET *name) override
+    {
+        return m_psf->GetDisplayNameOf(pidl, flags, name);
+    }
+    STDMETHODIMP SetNameOf(HWND hwnd, PCUITEMID_CHILD pidl, LPCOLESTR name, SHGDNF flags, PITEMID_CHILD *ppidl) override
+    {
+        return m_psf->SetNameOf(hwnd, pidl, name, flags, ppidl);
+    }
+    STDMETHODIMP GetDefaultSearchGUID(GUID *guid) override { return m_psf->GetDefaultSearchGUID(guid); }
+    STDMETHODIMP EnumSearches(IEnumExtraSearch **ppenum) override { return m_psf->EnumSearches(ppenum); }
+    STDMETHODIMP GetDefaultColumn(DWORD reserved, ULONG *sort, ULONG *display) override
+    {
+        return m_psf->GetDefaultColumn(reserved, sort, display);
+    }
+    STDMETHODIMP GetDefaultColumnState(UINT column, SHCOLSTATEF *state) override
+    {
+        return m_psf->GetDefaultColumnState(column, state);
+    }
+    STDMETHODIMP GetDetailsEx(PCUITEMID_CHILD pidl, const SHCOLUMNID *id, VARIANT *value) override
+    {
+        return m_psf->GetDetailsEx(pidl, id, value);
+    }
+    STDMETHODIMP GetDetailsOf(PCUITEMID_CHILD pidl, UINT column, SHELLDETAILS *details) override
+    {
+        return m_psf->GetDetailsOf(pidl, column, details);
+    }
+    STDMETHODIMP MapColumnToSCID(UINT column, SHCOLUMNID *id) override { return m_psf->MapColumnToSCID(column, id); }
+
+    STDMETHODIMP MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam) override
+    {
+        if (uMsg != SFVM_LISTREFRESHED || wParam || !m_Armed || m_Step != MoveWhenListed)
+            return E_NOTIMPL;
+        RunStep();
+        return S_OK;
+    }
+
+protected:
+    LONG m_PauseAfter;
+    DWORD m_Thread;
+    BOOL m_OtherThread;
+    LONG m_Refs;
+
+    virtual ~CSteppedFolder()
+    {
+        CloseHandle(m_Paused);
+        CloseHandle(m_Resume);
+    }
+};
+
+class CSteppedEnum :
+    public IEnumIDList
+{
+public:
+    CSteppedEnum(CSteppedFolder *folder, IEnumIDList *inner) : m_Folder(folder), m_Inner(inner), m_Index(0), m_Refs(1) {}
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid != IID_IUnknown && riid != IID_IEnumIDList)
+        {
+            *ppv = NULL;
+            return E_NOINTERFACE;
+        }
+        *ppv = static_cast<IEnumIDList *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const LONG refs = InterlockedDecrement(&m_Refs);
+        if (!refs)
+            delete this;
+        return refs;
+    }
+    STDMETHODIMP Next(ULONG celt, PITEMID_CHILD *rgelt, ULONG *fetched) override
+    {
+        HRESULT hr = S_OK;
+        ULONG count = 0;
+
+        while (count < celt)
+        {
+            m_Folder->BeforeItem(m_Index);
+            hr = m_Inner->Next(1, &rgelt[count], NULL);
+            if (hr != S_OK)
+                break;
+            ++m_Index;
+            ++count;
+        }
+        if (fetched)
+            *fetched = count;
+        return hr;
+    }
+    STDMETHODIMP Skip(ULONG celt) override { return E_NOTIMPL; }
+    STDMETHODIMP Reset() override
+    {
+        m_Index = 0;
+        return m_Inner->Reset();
+    }
+    STDMETHODIMP Clone(IEnumIDList **ppenum) override { return E_NOTIMPL; }
+
+protected:
+    CComPtr<CSteppedFolder> m_Folder;
+    CComPtr<IEnumIDList> m_Inner;
+    UINT m_Index;
+    LONG m_Refs;
+
+    virtual ~CSteppedEnum() {}
+};
+
+STDMETHODIMP CSteppedFolder::EnumObjects(HWND hwnd, DWORD flags, LPENUMIDLIST *ppenum)
+{
+    CComPtr<IEnumIDList> inner;
+    HRESULT hr = m_psf->EnumObjects(hwnd, flags, &inner);
+
+    InterlockedExchange(&m_Listed, 1);
+    *ppenum = NULL;
+    if (hr != S_OK)
+        return hr;
+    *ppenum = new CSteppedEnum(this, inner);
+    return S_OK;
+}
+
+static BOOL MoveAllItemsOffTheGrid(IFolderView2 *pfv, int total)
+{
+    for (int i = 0; i < total; ++i)
+    {
+        CComHeapPtr<ITEMID_CHILD> pidl;
+        POINT pt = { 0, 0 };
+        if (pfv->Item(i, &pidl) != S_OK || pfv->GetItemPosition(pidl, &pt) != S_OK)
+        {
+            ok(0, "Item %d could not be read\n", i);
+            return FALSE;
+        }
+        pt.x += 13 + i;
+        pt.y += 7;
+        MoveItem(pfv, pidl, pt);
+    }
+    return TRUE;
+}
+
+static void CheckRefresh(IShellView *psv, IFolderView2 *pfv, CSteppedFolder *folder, REFRESH_STEP step)
+{
+    POINT spacing = { 0, 0 }, target = { 0, 0 }, pt = { -1, -1 };
+    int count = -1;
+
+    if (!folder->WaitForItems(pfv))
+        return;
+    if (!folder->m_Listed && step != MoveWhileFilling)
+    {
+        skip("Step %d: this view doesn't list its items through the folder it was given, so the refresh can't be stopped\n", step);
+        return;
+    }
+    ok_hex(pfv->Item(step == MoveBeforeListed || step == AddWhileFilling ? folder->m_Total - 1 : 0, &folder->m_Item), S_OK);
+    if (!folder->m_Item)
+        return;
+    if (step == ReadWhileFilling || step == AddWhileFilling)
+    {
+        if (!MoveAllItemsOffTheGrid(pfv, folder->m_Total))
+            return;
+        ok_hex(pfv->GetItemPosition(folder->m_Item, &target), S_OK);
+    }
+    else
+    {
+        if (FAILED(pfv->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0)
+            spacing.x = spacing.y = 100;
+        target.x = spacing.x * 5 / 2;
+        target.y = spacing.y * 3 / 2;
+    }
+
+    if (folder->m_Listed)
+        folder->Arm(pfv, step, target);
+    ok_hex(psv->Refresh(), S_OK);
+    if (!folder->WaitForItems(pfv) || folder->m_Skipped)
+        return;
+    if (!folder->m_Listed)
+        MoveItem(pfv, folder->m_Item, target);
+    else if (!folder->m_Done)
+        return;
+    ok_hex(pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+    ok_int(count, folder->m_Total);
+    ok_hex(pfv->GetItemPosition(folder->m_Item, &pt), S_OK);
+    ok(pt.x == target.x && pt.y == target.y, "Step %d: after the refresh the item is at (%ld,%ld) instead of (%ld,%ld)\n",
+       step, pt.x, pt.y, target.x, target.y);
+}
+
+static void TestRefresh(IShellFolder *psf, int total, REFRESH_STEP step)
+{
+    CComPtr<CSteppedFolder> folder;
+    CComPtr<IShellView> psv;
+    CComPtr<IFolderView2> pfv;
+
+    folder.Attach(new CSteppedFolder());
+    folder->m_Total = total;
+    ok(folder->m_Paused && folder->m_Resume, "The events could not be created: %lu\n", GetLastError());
+    ok_hex(psf->QueryInterface(IID_PPV_ARG(IShellFolder2, &folder->m_psf)), S_OK);
+    if (!folder->m_Paused || !folder->m_Resume || !folder->m_psf)
+        return;
+
+    SFV_CREATE sfvc = { sizeof(sfvc), folder, NULL, folder };
+    ok_hex(SHCreateShellFolderView(&sfvc, &psv), S_OK);
+    if (!psv)
+        return;
+
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS fs = { FVM_ICON, 0 };
+    RECT rc = { 0, 0, 400, 300 };
+    HWND hwndView = NULL;
+    HRESULT hr = psv->CreateViewWindow(NULL, &fs, &browser, &rc, &hwndView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    ok_hex(psv->QueryInterface(IID_PPV_ARG(IFolderView2, &pfv)), S_OK);
+    if (pfv)
+        CheckRefresh(psv, pfv, folder, step);
+    folder->Disarm();
+
+    psv->UIActivate(SVUIA_DEACTIVATE);
+    psv->DestroyViewWindow();
+}
+
 static HRESULT ViewFromDispatch(IDispatch *pDispatch, IFolderView2 **ppfv)
 {
     CComPtr<IShellBrowser> pBrowser;
@@ -214,21 +668,32 @@ static void TestFileDialog(PCIDLIST_ABSOLUTE pidlFolder)
 
 static void TestFolderViews(void)
 {
-    WCHAR szDir[MAX_PATH], szFiles[3][MAX_PATH];
-    GetTempPathW(_countof(szDir), szDir);
-    PathAppendW(szDir, L"IconPositionsFolder");
-    CreateDirectoryW(szDir, NULL);
-    for (UINT i = 0; i < _countof(szFiles); ++i)
+    WCHAR szTemp[MAX_PATH], szDir[MAX_PATH], szFiles[40][MAX_PATH];
+    const DWORD cch = GetTempPathW(_countof(szTemp), szTemp);
+    BOOL created = cch && cch < _countof(szTemp) && GetTempFileNameW(szTemp, L"icp", 0, szDir) && DeleteFileW(szDir) &&
+                   CreateDirectoryW(szDir, NULL);
+    ok(created, "The test folder could not be created (%lu)\n", GetLastError());
+    if (!created)
+        return;
+
+    UINT files = 0;
+    while (files < _countof(szFiles))
     {
         WCHAR szName[32];
-        StringCchPrintfW(szName, _countof(szName), L"item%u.txt", i);
-        ok(CreateTestFile(szDir, szName, szFiles[i], _countof(szFiles[i])), "CreateTestFile failed (%lu)\n", GetLastError());
+        StringCchPrintfW(szName, _countof(szName), L"item%02u.txt", files);
+        if (!CreateTestFile(szDir, szName, szFiles[files], _countof(szFiles[files])))
+        {
+            ok(0, "%ls could not be created (%lu)\n", szName, GetLastError());
+            created = FALSE;
+            break;
+        }
+        ++files;
     }
 
     CComPtr<IShellFolder> pDesktop;
     CComHeapPtr<ITEMIDLIST> pidl;
     CComPtr<IShellFolder> psf;
-    HRESULT hr = SHGetDesktopFolder(&pDesktop);
+    HRESULT hr = created ? SHGetDesktopFolder(&pDesktop) : E_ABORT;
     ok_hex(hr, S_OK);
     if (SUCCEEDED(hr))
         hr = SHParseDisplayName(szDir, NULL, &pidl, 0, NULL);
@@ -240,12 +705,17 @@ static void TestFolderViews(void)
     {
         TestHostedView(psf, 0);
         TestHostedView(psf, FWF_AUTOARRANGE);
+        TestRefresh(psf, _countof(szFiles), MoveWhileFilling);
+        TestRefresh(psf, _countof(szFiles), ReadWhileFilling);
+        TestRefresh(psf, _countof(szFiles), MoveWhenListed);
+        TestRefresh(psf, _countof(szFiles), MoveBeforeListed);
+        TestRefresh(psf, _countof(szFiles), AddWhileFilling);
         TestFileDialog(pidl);
     }
 
-    for (UINT i = 0; i < _countof(szFiles); ++i)
-        DeleteTestFile(szFiles[i]);
-    RemoveDirectoryW(szDir);
+    while (files)
+        DeleteTestFile(szFiles[--files]);
+    ok(RemoveDirectoryW(szDir), "The test folder could not be removed (%lu)\n", GetLastError());
 }
 
 static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl, BOOL *valid = NULL)
@@ -908,6 +1378,86 @@ static void TestDesktopFolderBurst(void)
     }
 }
 
+static void TestDriveNotifications(LPCWSTR dir)
+{
+    CComPtr<IShellFolder> desktop, folder;
+    CComHeapPtr<ITEMIDLIST> pidl;
+    ok_hex(SHGetDesktopFolder(&desktop), S_OK);
+    ok_hex(SHParseDisplayName(dir, NULL, &pidl, 0, NULL), S_OK);
+    if (!desktop || !pidl)
+        return;
+    ok_hex(desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder)), S_OK);
+    if (!folder)
+        return;
+
+    CIconPositionsBrowser browser;
+    CComPtr<IShellView> view;
+    SFV_CREATE create = { sizeof(create), folder };
+    ok_hex(SHCreateShellFolderView(&create, &view), S_OK);
+    if (!view)
+        return;
+
+    FOLDERSETTINGS settings = { FVM_ICON, 0 };
+    RECT rect = { 0, 0, 400, 300 };
+    HWND window = NULL;
+    HRESULT hr = view->CreateViewWindow(NULL, &settings, &browser, &rect, &window);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    CComPtr<IFolderView> items;
+    ok_hex(view->QueryInterface(IID_PPV_ARG(IFolderView, &items)), S_OK);
+    WCHAR drive[] = L"Z:", root[] = L"Z:\\";
+    DWORD drives = GetLogicalDrives();
+    while (drive[0] >= L'D' && (drives & (1u << (drive[0] - L'A'))))
+        --drive[0];
+    if (!drives || drive[0] < L'D')
+        skip("No free drive letter\n");
+    else if (items)
+    {
+        int count = -1;
+        ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+        ok_int(count, 0);
+        root[0] = drive[0];
+        BOOL added = DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, drive, dir);
+        ok(added, "Mapping %ls failed, error %lu\n", drive, GetLastError());
+        if (added)
+        {
+            SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSH, root, NULL);
+            ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            ok(count == 0, "Adding %ls put %d items in an empty folder view\n", root, count);
+
+            BOOL removed = DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, drive, dir);
+            ok(removed, "Removing %ls failed, error %lu\n", drive, GetLastError());
+            if (removed)
+                SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSH, root, NULL);
+            ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            ok_int(count, 0);
+        }
+    }
+    view->DestroyViewWindow();
+}
+
+START_TEST(FolderViewDriveNotifications)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    WCHAR temp[MAX_PATH], dir[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    BOOL created = length && length < _countof(temp) && GetTempFileNameW(temp, L"drv", 0, dir) &&
+                   DeleteFileW(dir) && CreateDirectoryW(dir, NULL);
+    ok(created, "Creating the test folder failed, error %lu\n", GetLastError());
+    if (created)
+    {
+        TestDriveNotifications(dir);
+        ok(RemoveDirectoryW(dir), "Removing the test folder failed, error %lu\n", GetLastError());
+    }
+    CoUninitialize();
+}
+
 START_TEST(DesktopFolderNotifications)
 {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -1091,7 +1641,329 @@ static void ExerciseFolderTileModes(void)
     CoUninitialize();
 }
 
-START_TEST(FolderTileModes)
+static void ShowPaintedView(HWND frame, HWND control)
+{
+    typedef HRESULT (WINAPI *DwmFlushProc)(void);
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    DwmFlushProc flush = dwm ? reinterpret_cast<DwmFlushProc>(GetProcAddress(dwm, "DwmFlush")) : NULL;
+
+    RECT outer = {0, 0, 400, 300};
+
+    AdjustWindowRectEx(&outer, GetWindowLongW(frame, GWL_STYLE), FALSE, GetWindowLongW(frame, GWL_EXSTYLE));
+    SetWindowPos(frame, HWND_TOPMOST, 0, 0, outer.right - outer.left, outer.bottom - outer.top,
+                 SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    RedrawWindow(control, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    if (flush)
+        flush();
+    if (dwm)
+        FreeLibrary(dwm);
+}
+
+static void TestFolderVisualProperties(IShellFolder *folder)
+{
+    SFV_CREATE parameters = {sizeof(parameters), folder};
+    CComPtr<IShellView> shellView;
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS settings = {FVM_DETAILS, 0};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL;
+    const COLORREF back = RGB(0x12, 0x34, 0x56), text = RGB(0xAB, 0xCD, 0xEF);
+
+    HRESULT hr = SHCreateShellFolderView(&parameters, &shellView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    CComPtr<IVisualProperties> visual;
+    hr = shellView->QueryInterface(IID_PPV_ARG(IVisualProperties, &visual));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        HWND control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+        COLORREF color = CLR_INVALID;
+        LOGFONTW font = {}, read = {};
+        int height = 0;
+
+        ok(control != NULL, "folder view list control is missing\n");
+        ok_hex(visual->SetColor(VPCF_BACKGROUND, back), S_OK);
+        ok_hex(visual->GetColor(VPCF_BACKGROUND, &color), S_OK);
+        ok_hex(color, back);
+        ok_hex(visual->SetColor(VPCF_TEXT, text), S_OK);
+        ok_hex(visual->GetColor(VPCF_TEXT, &color), S_OK);
+        ok_hex(color, text);
+        if (control)
+        {
+            RECT client;
+            HDC dc;
+
+            ok_hex((COLORREF)SendMessageW(control, LVM_GETTEXTCOLOR, 0, 0), text);
+            ShowPaintedView(browser.m_hwnd, control);
+            GetClientRect(control, &client);
+            dc = GetDC(control);
+            if (GetPixel(dc, client.right - 4, client.bottom - 4) == CLR_INVALID)
+                skip("The folder view is not visible on this desktop\n");
+            else
+                ok_hex(GetPixel(dc, client.right - 4, client.bottom - 4), back);
+            ReleaseDC(control, dc);
+            ShowWindow(browser.m_hwnd, SW_HIDE);
+        }
+
+        font.lfHeight = -20;
+        font.lfWeight = FW_NORMAL;
+        font.lfCharSet = DEFAULT_CHARSET;
+        StringCchCopyW(font.lfFaceName, _countof(font.lfFaceName), L"Tahoma");
+        ok_hex(visual->SetFont(&font, TRUE), E_NOTIMPL);
+        ok_hex(visual->GetFont(&read), E_NOTIMPL);
+        ok_hex(visual->SetItemHeight(36), E_NOTIMPL);
+        ok_hex(visual->GetItemHeight(&height), E_NOTIMPL);
+        ok_hex(visual->SetWatermark(NULL, VPWF_DEFAULT), S_OK);
+        ok_hex(visual->SetTheme(L"Explorer", NULL), S_OK);
+    }
+    shellView->DestroyViewWindow();
+}
+
+class CEnumDoneSink : public IDispatch
+{
+public:
+    BOOL m_Done = FALSE;
+
+    STDMETHOD(QueryInterface)(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IDispatch || riid == IID_IUnknown || riid == DIID_DShellFolderViewEvents)
+        {
+            *ppv = static_cast<IDispatch *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHOD_(ULONG, AddRef)() override { return 2; }
+    STDMETHOD_(ULONG, Release)() override { return 1; }
+    STDMETHOD(GetTypeInfoCount)(UINT *pctinfo) override { *pctinfo = 0; return S_OK; }
+    STDMETHOD(GetTypeInfo)(UINT, LCID, ITypeInfo **ppTInfo) override { *ppTInfo = NULL; return E_NOTIMPL; }
+    STDMETHOD(GetIDsOfNames)(REFIID, LPOLESTR *, UINT, LCID, DISPID *) override { return E_NOTIMPL; }
+    STDMETHOD(Invoke)(DISPID dispIdMember, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *) override
+    {
+        if (dispIdMember == DISPID_FILELISTENUMDONE)
+        {
+            m_Done = TRUE;
+            PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+        }
+        return S_OK;
+    }
+};
+
+static void TestFolderEmptyText(IShellFolder *folder)
+{
+    SFV_CREATE parameters = {sizeof(parameters), folder};
+    CComPtr<IShellView> shellView;
+    CComPtr<IDispatch> background;
+    CComPtr<IConnectionPointContainer> container;
+    CComPtr<IConnectionPoint> point;
+    CIconPositionsBrowser browser;
+    CEnumDoneSink sink;
+    FOLDERSETTINGS settings = {FVM_DETAILS, 0};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL, control, header;
+    DWORD cookie = 0;
+    MSG message;
+
+    HRESULT hr = SHCreateShellFolderView(&parameters, &shellView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = shellView->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IDispatch, &background));
+    if (SUCCEEDED(hr))
+        hr = background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &container));
+    if (SUCCEEDED(hr))
+        hr = container->FindConnectionPoint(DIID_DShellFolderViewEvents, &point);
+    if (SUCCEEDED(hr))
+        hr = point->Advise(&sink, &cookie);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        while (!sink.m_Done && GetMessageW(&message, NULL, 0, 0))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        point->Unadvise(cookie);
+    }
+
+    control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+    ok(control != NULL, "folder view list control is missing\n");
+    if (control && sink.m_Done)
+    {
+        RECT client, top = {};
+        HDC dc;
+        LONG ink = 0, left = LONG_MAX, right = -1;
+        COLORREF back;
+
+        ShowPaintedView(browser.m_hwnd, control);
+        header = (HWND)SendMessageW(control, LVM_GETHEADER, 0, 0);
+        if (header && IsWindowVisible(header))
+            GetClientRect(header, &top);
+        GetClientRect(control, &client);
+        dc = GetDC(control);
+        back = GetPixel(dc, client.right - 2, client.bottom - 2);
+        if (back == CLR_INVALID)
+        {
+            skip("The empty folder view is not visible on this desktop\n");
+            client.bottom = top.bottom;
+        }
+        for (LONG y = top.bottom; y < client.bottom; y++)
+        {
+            for (LONG x = 0; x < client.right; x++)
+            {
+                if (GetPixel(dc, x, y) != back)
+                {
+                    ink++;
+                    left = min(left, x);
+                    right = max(right, x);
+                }
+            }
+        }
+        if (back != CLR_INVALID)
+        {
+            ok(ink > 0, "An empty folder view shows no empty-folder text\n");
+            ok(right >= left && abs((left + right) / 2 - client.right / 2) <= 16,
+               "The empty-folder text spans %ld-%ld instead of the middle of %ld pixels\n", left, right,
+               client.right);
+        }
+        ReleaseDC(control, dc);
+        ShowWindow(browser.m_hwnd, SW_HIDE);
+    }
+    shellView->DestroyViewWindow();
+}
+
+static void TestFolderDefaultColumns(IShellFolder *folder)
+{
+    static const PCWSTR expected[] = {L"Name", L"Size", L"Item type", L"Date modified"};
+    SFV_CREATE parameters = {sizeof(parameters), folder};
+    CComPtr<IShellView> shellView;
+    CComPtr<IDispatch> background;
+    CComPtr<IConnectionPointContainer> container;
+    CComPtr<IConnectionPoint> point;
+    CComPtr<IShellFolder2> details;
+    CIconPositionsBrowser browser;
+    CEnumDoneSink sink;
+    FOLDERSETTINGS settings = {FVM_DETAILS, 0};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL, control, header;
+    DWORD cookie = 0;
+    MSG message;
+
+    if (SUCCEEDED(folder->QueryInterface(IID_PPV_ARG(IShellFolder2, &details))))
+    {
+        for (UINT column = 0; column < 6; column++)
+        {
+            SHELLDETAILS info = {};
+            WCHAR title[64] = L"";
+
+            if (FAILED(details->GetDetailsOf(NULL, column, &info)))
+                break;
+            StrRetToBufW(&info.str, NULL, title, _countof(title));
+            trace("file system folder column %u is %s\n", column, wine_dbgstr_w(title));
+        }
+    }
+    HRESULT hr = SHCreateShellFolderView(&parameters, &shellView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = shellView->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IDispatch, &background));
+    if (SUCCEEDED(hr))
+        hr = background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &container));
+    if (SUCCEEDED(hr))
+        hr = container->FindConnectionPoint(DIID_DShellFolderViewEvents, &point);
+    if (SUCCEEDED(hr))
+        hr = point->Advise(&sink, &cookie);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        while (!sink.m_Done && GetMessageW(&message, NULL, 0, 0))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        point->Unadvise(cookie);
+    }
+    control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+    header = control ? (HWND)SendMessageW(control, LVM_GETHEADER, 0, 0) : NULL;
+    ok(header != NULL, "The details view has no column header\n");
+    if (header)
+    {
+        INT count = (INT)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+        INT order[16] = {};
+
+        ok(count >= (INT)_countof(expected), "The details view shows %d columns instead of at least %u\n", count,
+           (UINT)_countof(expected));
+        count = min(count, (INT)_countof(order));
+        SendMessageW(header, HDM_GETORDERARRAY, count, (LPARAM)order);
+        for (INT position = 0; position < count; position++)
+        {
+            WCHAR title[64] = L"";
+            HDITEMW item = {HDI_TEXT};
+
+            item.pszText = title;
+            item.cchTextMax = _countof(title);
+            SendMessageW(header, HDM_GETITEMW, order[position], (LPARAM)&item);
+            trace("details column %d is %s\n", position, wine_dbgstr_w(title));
+            if (position < (INT)_countof(expected))
+                ok(!wcscmp(title, expected[position]), "Details column %d is %s instead of %s\n", position,
+                   wine_dbgstr_w(title), wine_dbgstr_w(expected[position]));
+        }
+    }
+    shellView->DestroyViewWindow();
+}
+
+static void ExerciseFolderVisualProperties(void)
+{
+    WCHAR temp[MAX_PATH], path[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "could not initialize COM: %lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    BOOL created = length && length < _countof(temp) &&
+                   SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%sFolderVisual-%lu", temp, GetCurrentProcessId())) &&
+                   CreateDirectoryW(path, NULL);
+    ok(created, "could not create a local test folder\n");
+    if (created)
+    {
+        CComHeapPtr<ITEMIDLIST> absolute;
+        CComPtr<IShellFolder> desktop, folder;
+        hr = SHParseDisplayName(path, NULL, &absolute, 0, NULL);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr) && SUCCEEDED(SHGetDesktopFolder(&desktop)))
+        {
+            hr = desktop->BindToObject(absolute, NULL, IID_PPV_ARG(IShellFolder, &folder));
+            ok_hex(hr, S_OK);
+            if (SUCCEEDED(hr))
+            {
+                TestFolderVisualProperties(folder);
+                TestFolderEmptyText(folder);
+                TestFolderDefaultColumns(folder);
+            }
+        }
+        ok(RemoveDirectoryW(path), "could not remove the test folder\n");
+    }
+    CoUninitialize();
+}
+
+static void RunWithListControls(void (*body)(void))
 {
     ACTCTXW activation = {sizeof(activation)};
     activation.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID;
@@ -1118,12 +1990,212 @@ START_TEST(FolderTileModes)
             BOOL initialized = init && init(&classes);
             ok(initialized, "could not initialize the list-view class\n");
             if (initialized)
-                ExerciseFolderTileModes();
+                body();
             FreeLibrary(controls);
         }
         DeactivateActCtx(0, cookie);
     }
     ReleaseActCtx(context);
+}
+
+static void ExerciseComputerFirstPaint(void)
+{
+    CComPtr<IShellFolder> desktop, computer;
+    CComHeapPtr<ITEMIDLIST> drives;
+    CComPtr<IShellView> shellView;
+    CComPtr<IDispatch> background;
+    CComPtr<IConnectionPointContainer> container;
+    CComPtr<IConnectionPoint> point;
+    CIconPositionsBrowser browser;
+    CEnumDoneSink sink;
+    FOLDERSETTINGS settings = {FVM_ICON, 0};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL, control;
+    DWORD cookie = 0;
+    MSG message;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    ok(SUCCEEDED(hr), "could not initialize COM: %lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = SHGetDesktopFolder(&desktop);
+    if (SUCCEEDED(hr))
+        hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &drives);
+    if (SUCCEEDED(hr))
+        hr = desktop->BindToObject(drives, NULL, IID_PPV_ARG(IShellFolder, &computer));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        SFV_CREATE parameters = {sizeof(parameters), computer};
+
+        hr = SHCreateShellFolderView(&parameters, &shellView);
+        ok_hex(hr, S_OK);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+        ok_hex(hr, S_OK);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = shellView->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IDispatch, &background));
+        if (SUCCEEDED(hr))
+            hr = background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &container));
+        if (SUCCEEDED(hr))
+            hr = container->FindConnectionPoint(DIID_DShellFolderViewEvents, &point);
+        if (SUCCEEDED(hr))
+            hr = point->Advise(&sink, &cookie);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr))
+        {
+            while (!sink.m_Done && GetMessageW(&message, NULL, 0, 0))
+            {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            point->Unadvise(cookie);
+        }
+        control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+        ok(control != NULL, "The This PC view has no list control\n");
+        if (control && sink.m_Done)
+        {
+            RECT client;
+            HDC dc;
+            COLORREF back;
+            LONG ink = 0;
+
+            ShowPaintedView(browser.m_hwnd, control);
+            GetClientRect(control, &client);
+            dc = GetDC(control);
+            back = GetPixel(dc, client.right - 2, client.bottom - 2);
+            if (back == CLR_INVALID)
+            {
+                skip("The This PC view is not visible on this desktop\n");
+            }
+            else
+            {
+                for (LONG y = 0; y < client.bottom; y += 2)
+                {
+                    for (LONG x = 0; x < client.right; x += 2)
+                        ink += GetPixel(dc, x, y) != back;
+                }
+                ok(ink > 0, "The first paint after This PC was listed shows nothing\n");
+            }
+            ReleaseDC(control, dc);
+        }
+        shellView->DestroyViewWindow();
+    }
+    CoUninitialize();
+}
+
+static void ExerciseExplorerBrowserColumns(void)
+{
+    static const PCWSTR expected[] = {L"Name", L"Date modified", L"Type", L"Size"};
+    WCHAR temp[MAX_PATH], folder[MAX_PATH], file[MAX_PATH];
+    CComPtr<IExplorerBrowser> browser;
+    CComPtr<IShellView> view;
+    CComPtr<IDispatch> background;
+    CComPtr<IConnectionPointContainer> container;
+    CComPtr<IConnectionPoint> point;
+    CComHeapPtr<ITEMIDLIST> pidl;
+    CEnumDoneSink sink;
+    FOLDERSETTINGS settings = {FVM_DETAILS, 0};
+    RECT bounds = {0, 0, 600, 400};
+    DWORD cookie = 0;
+    HWND parent, window = NULL, control = NULL, header = NULL;
+    HANDLE handle;
+    MSG message;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    ok(SUCCEEDED(hr), "could not initialize COM: %lx\n", hr);
+    if (FAILED(hr))
+        return;
+    GetTempPathW(_countof(temp), temp);
+    StringCchPrintfW(folder, _countof(folder), L"%sBrowserColumns-%lu", temp, GetCurrentProcessId());
+    CreateDirectoryW(folder, NULL);
+    StringCchPrintfW(file, _countof(file), L"%s\\entry.txt", folder);
+    handle = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle != INVALID_HANDLE_VALUE)
+        CloseHandle(handle);
+    parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 600, 400, NULL, NULL, NULL, NULL);
+    hr = CoCreateInstance(CLSID_ExplorerBrowser, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IExplorerBrowser, &browser));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = browser->Initialize(parent, &bounds, &settings);
+    if (SUCCEEDED(hr))
+        hr = SHParseDisplayName(folder, NULL, &pidl, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = browser->BrowseToIDList(pidl, SBSP_ABSOLUTE);
+    if (SUCCEEDED(hr))
+        hr = browser->GetCurrentView(IID_PPV_ARG(IShellView, &view));
+    if (SUCCEEDED(hr))
+        hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IDispatch, &background));
+    if (SUCCEEDED(hr))
+        hr = background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &container));
+    if (SUCCEEDED(hr))
+        hr = container->FindConnectionPoint(DIID_DShellFolderViewEvents, &point);
+    if (SUCCEEDED(hr))
+        hr = point->Advise(&sink, &cookie);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        while (!sink.m_Done && GetMessageW(&message, NULL, 0, 0))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        point->Unadvise(cookie);
+        if (SUCCEEDED(view->GetWindow(&window)))
+            control = FindWindowExW(window, NULL, WC_LISTVIEWW, NULL);
+        header = control ? (HWND)SendMessageW(control, LVM_GETHEADER, 0, 0) : NULL;
+        ok(header != NULL, "The explorer browser's details view has no column header\n");
+        if (header)
+        {
+            INT count = min((INT)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0), 16);
+            INT order[16] = {};
+
+            SendMessageW(header, HDM_GETORDERARRAY, count, (LPARAM)order);
+            for (INT position = 0; position < count; position++)
+            {
+                WCHAR title[64] = L"";
+                HDITEMW item = {HDI_TEXT};
+
+                item.pszText = title;
+                item.cchTextMax = _countof(title);
+                SendMessageW(header, HDM_GETITEMW, order[position], (LPARAM)&item);
+                trace("explorer browser column %d is %s\n", position, wine_dbgstr_w(title));
+                if (position < (INT)_countof(expected))
+                    ok(!wcscmp(title, expected[position]), "Explorer browser column %d is %s instead of %s\n", position,
+                       wine_dbgstr_w(title), wine_dbgstr_w(expected[position]));
+            }
+        }
+    }
+    view.Release();
+    if (browser)
+        browser->Destroy();
+    DestroyWindow(parent);
+    DeleteFileW(file);
+    RemoveDirectoryW(folder);
+}
+
+START_TEST(ExplorerBrowserColumns)
+{
+    RunWithListControls(ExerciseExplorerBrowserColumns);
+}
+
+START_TEST(ComputerFirstPaint)
+{
+    RunWithListControls(ExerciseComputerFirstPaint);
+}
+
+START_TEST(FolderVisualProperties)
+{
+    RunWithListControls(ExerciseFolderVisualProperties);
+}
+
+START_TEST(FolderTileModes)
+{
+    RunWithListControls(ExerciseFolderTileModes);
 }
 
 static void CheckHostedIconSize(IFolderView2 *view, FOLDERVIEWMODE expectedMode, int expectedSize)

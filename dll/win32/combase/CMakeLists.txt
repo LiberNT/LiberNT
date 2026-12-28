@@ -4,7 +4,7 @@ include_directories(${REACTOS_SOURCE_DIR}/sdk/include/wine)
 
 spec2def(combase.dll combase.spec ADD_IMPORTLIB)
 add_idl_headers(combase_idlheader dcom.idl)
-add_rpc_files(client irpcss.idl)
+add_rpc_files(client irpcss.idl ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/comlaunch.idl)
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/irpcss_c.c
     DEPENDS ${REACTOS_SOURCE_DIR}/sdk/include/wine/irot.idl ${REACTOS_SOURCE_DIR}/sdk/include/wine/irpcss.idl
@@ -18,13 +18,17 @@ list(APPEND SOURCE
     hglobalstream.c
     malloc.c
     marshal.c
+    parameterizediid.c
+    restrictederror.c
     roapi.c
     rpc.c
     string.c
     stubmanager.c
+    surrogate.c
     usrmarshal.c
     ${CMAKE_CURRENT_BINARY_DIR}/combase_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/irpcss_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/comlaunch_c.c
 )
 
 add_definitions(-Dwcsdup=_wcsdup -Dwcsicmp=_wcsicmp -D_ROAPI_)

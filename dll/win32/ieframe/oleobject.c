@@ -454,7 +454,7 @@ static ULONG WINAPI OleObject_Release(IOleObject *iface)
     return IUnknown_Release(This->hlink_frame.outer);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void stop_loading_document(DocHost *doc_host, BOOL notify_container)
 {
     VARIANT state;
@@ -501,7 +501,7 @@ static HRESULT WINAPI OleObject_SetClientSite(IOleObject *iface, LPOLECLIENTSITE
             IOleCommandTarget_AddRef(olecmd);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!pClientSite && is_document_loading(&This->doc_host))
         stop_loading_document(&This->doc_host, !This->closing);
 #endif
@@ -509,7 +509,7 @@ static HRESULT WINAPI OleObject_SetClientSite(IOleObject *iface, LPOLECLIENTSITE
     release_client_site(This, !pClientSite);
 
     if(!pClientSite) {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         on_commandstate_change(&This->doc_host, CSC_NAVIGATEBACK, FALSE);
         on_commandstate_change(&This->doc_host, CSC_NAVIGATEFORWARD, FALSE);
 #endif
@@ -646,7 +646,7 @@ static HRESULT WINAPI OleObject_Close(IOleObject *iface, DWORD dwSaveOption)
     client = This->client;
     if(This->client)
         IOleClientSite_AddRef(This->client);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A download stopped by closing the object is not reported to the container's command target */
     This->closing = TRUE;
     hres = IOleObject_SetClientSite(iface, NULL);

@@ -27,11 +27,13 @@ SdBusForwardFdoPowerIrp(
     _Inout_ PIRP Irp)
 {
     PDEVICE_OBJECT LowerDevice = FdoExtension->LowerDevice;
+    NTSTATUS Status;
 
     PoStartNextPowerIrp(Irp);
     IoSkipCurrentIrpStackLocation(Irp);
+    Status = PoCallDriver(LowerDevice, Irp);
     IoReleaseRemoveLock(&FdoExtension->RemoveLock, Irp);
-    return PoCallDriver(LowerDevice, Irp);
+    return Status;
 }
 
 static NTSTATUS

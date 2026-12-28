@@ -45,6 +45,7 @@ list(APPEND SHADER_CORE_SOURCE
     libs/vkd3d-shader/hlsl.c
     libs/vkd3d-shader/hlsl_codegen.c
     libs/vkd3d-shader/hlsl_constant_ops.c
+    libs/vkd3d-shader/hlsl_root_signature.c
     libs/vkd3d-shader/ir.c
     libs/vkd3d-shader/msl.c
     libs/vkd3d-shader/spirv.c

@@ -2421,7 +2421,7 @@ RxDispatchToWorkerThread(
     PRX_WORK_DISPATCH_ITEM DispatchItem;
 
     /* Allocate a bit of context */
-    DispatchItem = RxAllocatePoolWithTag(PagedPool, sizeof(RX_WORK_DISPATCH_ITEM), RX_WORKQ_POOLTAG);
+    DispatchItem = RxAllocatePoolWithTag(NonPagedPool, sizeof(RX_WORK_DISPATCH_ITEM), RX_WORKQ_POOLTAG);
     if (DispatchItem == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -5655,6 +5655,8 @@ RxMarkFobxOnCleanup(
 
     PAGED_CODE();
 
+    *NeedPurge = FALSE;
+
     /* No FOBX, nothing to mark */
     if (pFobx == NULL)
     {
@@ -7622,7 +7624,7 @@ RxRemoveNameNetFcb(
     ASSERT(RxIsFcbTableLockExclusive(&NetRoot->FcbTable));
     ASSERT(RxIsFcbAcquiredExclusive(ThisFcb));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!BooleanFlagOn(ThisFcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED))
     {
 #endif
@@ -7630,7 +7632,7 @@ RxRemoveNameNetFcb(
         DPRINT("FCB (%p) %wZ removed\n", ThisFcb, &ThisFcb->FcbTableEntry.Path);
         /* Mark, so that we don't try to do it twice */
         SetFlag(ThisFcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 }
@@ -8096,6 +8098,17 @@ RxSpinUpRequestsDispatcher(
 
             DPRINT("Workqueue: calling %p(%p)\n", WorkItem->WorkerRoutine, WorkItem->Parameter);
             WorkItem->WorkerRoutine(WorkItem->Parameter);
+
+            KeAcquireSpinLock(&RxDispatcher->SpinUpRequestsLock, &OldIrql);
+            if (!IsListEmpty(&RxDispatcher->SpinUpRequests))
+            {
+                ListEntry = RemoveHeadList(&RxDispatcher->SpinUpRequests);
+            }
+            else
+            {
+                ListEntry = &RxDispatcher->SpinUpRequests;
+            }
+            KeReleaseSpinLock(&RxDispatcher->SpinUpRequestsLock, OldIrql);
         }
     } while (RxDispatcher->State == RxDispatcherActive);
 

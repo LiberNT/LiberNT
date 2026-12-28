@@ -100,10 +100,6 @@ VOID
 NTAPI
 PopHiberPagingFileCreated(VOID);
 
-VOID
-NTAPI
-PopHiberPlatformSupported(VOID);
-
 NTSTATUS
 NTAPI
 PopHiberPrepare(
@@ -112,6 +108,10 @@ PopHiberPrepare(
 VOID
 NTAPI
 PopHiberRelease(VOID);
+
+VOID
+NTAPI
+PopHiberStart(VOID);
 
 NTSTATUS
 NTAPI

@@ -67,7 +67,7 @@ static const int MAX_SECONDS = 59;
 #endif
 
 #if _MSVCR_VER == 0
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MIN_GMTIME64_TIME -43200
 #define MAX_GMTIME64_TIME (_MAX__TIME64_T + 46800)
 #else
@@ -264,7 +264,7 @@ static __time64_t mktime_helper(struct tm *mstm, enum mktime_mode mode)
         ret--;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret < 69 || ret > (local ? 1100 : 1101)) {
 #else
     if(ret<70 || ret>1100) {
@@ -335,7 +335,7 @@ static __time64_t mktime_helper(struct tm *mstm, enum mktime_mode mode)
     }
     ret += (__time64_t)MSVCRT___timezone*TICKSPERSEC;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret < (__time64_t)TICKS_1601_TO_1970) {
         *_errno() = EINVAL;
         return -1;
@@ -354,7 +354,7 @@ static __time64_t mktime_helper(struct tm *mstm, enum mktime_mode mode)
     mstm->tm_yday += st.wDay-1;
     mstm->tm_isdst = use_dst ? 1 : 0;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if(ret < TICKS_1601_TO_1970) {
         *_errno() = EINVAL;
         return -1;
@@ -378,7 +378,7 @@ __time64_t CDECL _mktime64(struct tm *mstm)
 __time32_t CDECL _mktime32(struct tm *mstm)
 {
     __time64_t ret = _mktime64( mstm );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret != (__time32_t)ret)
     {
         *_errno() = EINVAL;
@@ -538,7 +538,7 @@ int CDECL _gmtime64_s(struct tm *res, const __time64_t *secs)
     res->tm_year = st.wYear - 1900;
     res->tm_mon  = st.wMonth - 1;
     res->tm_wday = st.wDayOfWeek;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*secs < 0)
         res->tm_wday = 4;
 #endif
@@ -579,7 +579,7 @@ int CDECL _gmtime32_s(struct tm *res, const __time32_t *secs)
     __time64_t secs64;
     int ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (secs && *secs < 0)
     {
         secs64 = *secs;
@@ -623,7 +623,7 @@ int CDECL _gmtime32_s(struct tm *res, const __time32_t *secs)
 /*********************************************************************
  *      _gmtime32 (MSVCRT.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct tm* CDECL _gmtime32(const __time32_t* secs)
 {
     thread_data_t * const data = msvcrt_get_thread_data();
@@ -810,7 +810,7 @@ clock_t CDECL clock(void)
  */
 double CDECL _difftime64(__time64_t time1, __time64_t time2)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (time1 < 0 || time2 < 0)
   {
     *_errno() = EINVAL;
@@ -825,7 +825,7 @@ double CDECL _difftime64(__time64_t time1, __time64_t time2)
  */
 double CDECL _difftime32(__time32_t time1, __time32_t time2)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (time1 < 0 || time2 < 0)
   {
     *_errno() = EINVAL;

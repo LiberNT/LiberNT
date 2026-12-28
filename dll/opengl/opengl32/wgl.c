@@ -1187,9 +1187,7 @@ BOOL WINAPI wglShareLists(HGLRC hglrcSrc, HGLRC hglrcDst)
         return FALSE;
     }
 
-    /* Check this is the same pixel format */
-    if((ctx_dst->icd_data != ctx_src->icd_data) ||
-        (ctx_dst->pixelformat != ctx_src->pixelformat))
+    if (ctx_dst->icd_data != ctx_src->icd_data)
     {
         SetLastError(ERROR_INVALID_PIXEL_FORMAT);
         return FALSE;
@@ -1199,38 +1197,6 @@ BOOL WINAPI wglShareLists(HGLRC hglrcSrc, HGLRC hglrcDst)
         return ctx_src->icd_data->DrvShareLists(ctx_src->dhglrc, ctx_dst->dhglrc);
 
     return sw_ShareLists(ctx_src->dhglrc, ctx_dst->dhglrc);
-}
-
-BOOL WINAPI DECLSPEC_HOTPATCH wglSwapBuffers(HDC hdc)
-{
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    if(!dc_data->pixelformat)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-
-    if(dc_data->icd_data)
-        return dc_data->icd_data->DrvSwapBuffers(hdc);
-
-    return sw_SwapBuffers(hdc, dc_data);
-}
-
-BOOL WINAPI wglSwapLayerBuffers(HDC hdc, UINT fuPlanes)
-{
-    return FALSE;
-}
-
-DWORD WINAPI wglSwapMultipleBuffers(UINT count, CONST WGLSWAP * toSwap)
-{
-    return 0;
 }
 
 /* Clean up on DLL unload */

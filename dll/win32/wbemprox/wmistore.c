@@ -308,7 +308,7 @@ WmiRepoCanonicalNamespace(WMI_REPO *Repo, const WCHAR *Namespace)
     return Namespace;
 }
 
-static void
+void
 WmiPlaceObject(IWbemClassObject *Object, const WCHAR *Namespace)
 {
     WCHAR Computer[MAX_COMPUTERNAME_LENGTH + 1];
@@ -550,6 +550,9 @@ static const WMI_SYSTEM_PROPERTY EventProperties[] =
     { L"SECURITY_DESCRIPTOR", CIM_UINT8 | CIM_FLAG_ARRAY }, { L"TIME_CREATED", CIM_UINT64 }
 };
 
+static const WMI_SYSTEM_PROPERTY InstanceEventProperties[] = { { L"TargetInstance", CIM_OBJECT } };
+static const WMI_SYSTEM_PROPERTY ModificationEventProperties[] = { { L"PreviousInstance", CIM_OBJECT } };
+
 static const WMI_SYSTEM_CLASS SystemClasses[] =
 {
     { L"__SystemClass", NULL, NULL, 0 },
@@ -570,6 +573,11 @@ static const WMI_SYSTEM_CLASS SystemClasses[] =
     { L"__IndicationRelated", L"__SystemClass", NULL, 0 },
     { L"__Event", L"__IndicationRelated", EventProperties, ARRAYSIZE(EventProperties) },
     { L"__ExtrinsicEvent", L"__Event", NULL, 0 },
+    { L"__InstanceOperationEvent", L"__Event", InstanceEventProperties, ARRAYSIZE(InstanceEventProperties) },
+    { L"__InstanceCreationEvent", L"__InstanceOperationEvent", NULL, 0 },
+    { L"__InstanceDeletionEvent", L"__InstanceOperationEvent", NULL, 0 },
+    { L"__InstanceModificationEvent", L"__InstanceOperationEvent", ModificationEventProperties,
+      ARRAYSIZE(ModificationEventProperties) },
 };
 
 static const WMI_SYSTEM_CLASS *
@@ -786,7 +794,7 @@ WmiRepoDeleteClass(const WCHAR *Namespace, const WCHAR *Class)
     return hr;
 }
 
-static HRESULT
+HRESULT
 WmiAppendObject(ULONG *Count, IWbemClassObject ***Objects, IWbemClassObject *Object)
 {
     IWbemClassObject **Grown = realloc(*Objects, (*Count + 1) * sizeof(*Grown));
@@ -812,6 +820,18 @@ WmiFreeObjects(ULONG Count, IWbemClassObject **Objects)
     free(Objects);
 }
 
+static BOOL
+WmiIsSubclass(IWbemClassObject *Object, const WCHAR *Superclass, BOOL Deep)
+{
+    const WCHAR *Super = WmiObjectSuperclass(Object);
+
+    if (!Superclass || !*Superclass)
+        return Deep || !Super;
+    if (!Deep)
+        return Super && !_wcsicmp(Super, Superclass);
+    return WmiObjectDerivesFrom(Object, Superclass) && _wcsicmp(WmiObjectClassName(Object), Superclass);
+}
+
 HRESULT
 WmiRepoEnumClasses(const WCHAR *Namespace, const WCHAR *Superclass, BOOL Deep, ULONG *Count,
                    IWbemClassObject ***Classes)
@@ -830,22 +850,23 @@ WmiRepoEnumClasses(const WCHAR *Namespace, const WCHAR *Superclass, BOOL Deep, U
     else if (Superclass && *Superclass && !WmiRepoFindClass(&Repo, Namespace, Superclass) &&
              !WmiFindSystemClass(Superclass))
         hr = WBEM_E_INVALID_CLASS;
-    /* TODO: list the system classes along with the repository classes */
+    for (Index = 0; SUCCEEDED(hr) && Index < ARRAYSIZE(SystemClasses); Index++)
+    {
+        IWbemClassObject *Object;
+
+        hr = WmiRepoSystemClass(Namespace, SystemClasses[Index].Name, &Object);
+        if (FAILED(hr))
+            break;
+        if (WmiIsSubclass(Object, Superclass, Deep))
+            hr = WmiAppendObject(Count, Classes, Object);
+        else
+            IWbemClassObject_Release(Object);
+    }
     for (Index = 0; SUCCEEDED(hr) && Index < Repo.ClassCount; Index++)
     {
         IWbemClassObject *Object = Repo.Classes[Index].Object, *Copy;
-        const WCHAR *Super = WmiObjectSuperclass(Object);
-        BOOL Selected;
 
-        if (_wcsicmp(Repo.Classes[Index].Namespace, Namespace))
-            continue;
-        if (!Superclass || !*Superclass)
-            Selected = Deep || !Super;
-        else
-            Selected = Deep ? (WmiObjectDerivesFrom(Object, Superclass) &&
-                               _wcsicmp(WmiObjectClassName(Object), Superclass)) :
-                              (Super && !_wcsicmp(Super, Superclass));
-        if (!Selected)
+        if (_wcsicmp(Repo.Classes[Index].Namespace, Namespace) || !WmiIsSubclass(Object, Superclass, Deep))
             continue;
         hr = WmiPlacedClone(Object, Namespace, &Copy);
         if (SUCCEEDED(hr))

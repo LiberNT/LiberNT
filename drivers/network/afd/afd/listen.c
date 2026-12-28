@@ -243,7 +243,7 @@ static NTSTATUS SatisfySuperAccept( PAFD_FCB FCB, PIRP Irp,
                                           Info->RemoteAddressLength,
                                           Qelt->ConnInfo->RemoteAddress );
 
-    ExFreePoolWithTag( Qelt, TAG_AFD_ACCEPT_QUEUE );
+    AfdFreeQueuedConnection( Qelt, FALSE );
 
     if( NT_SUCCESS(Status) && Info->ReceiveDataLength &&
         SocketAcquireStateLock( AcceptFCB ) ) {
@@ -270,6 +270,17 @@ static NTSTATUS SatisfySuperAccept( PAFD_FCB FCB, PIRP Irp,
     (void)IoSetCancelRoutine(Irp, NULL);
     IoCompleteRequest( Irp, IO_NETWORK_INCREMENT );
     return Status;
+}
+
+VOID AfdFreeQueuedConnection( PAFD_TDI_OBJECT_QELT Qelt, BOOLEAN CloseConnection ) {
+    if( CloseConnection ) {
+        TdiDisassociateAddressFile( Qelt->Object.Object );
+        ObDereferenceObject( Qelt->Object.Object );
+        ZwClose( Qelt->Object.Handle );
+    }
+    if( Qelt->ConnInfo )
+        ExFreePoolWithTag( Qelt->ConnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION );
+    ExFreePoolWithTag( Qelt, TAG_AFD_ACCEPT_QUEUE );
 }
 
 static IO_COMPLETION_ROUTINE ListenComplete;
@@ -341,6 +352,10 @@ static NTSTATUS NTAPI ListenComplete( PDEVICE_OBJECT DeviceObject,
 
     if( !Qelt ) {
         Status = STATUS_NO_MEMORY;
+
+        TdiDisassociateAddressFile( FCB->Connection.Object );
+        ObDereferenceObject( FCB->Connection.Object );
+        ZwClose( FCB->Connection.Handle );
     } else {
         UINT AddressType =
             FCB->LocalAddress->Address[0].AddressType;
@@ -358,8 +373,13 @@ static NTSTATUS NTAPI ListenComplete( PDEVICE_OBJECT DeviceObject,
                ( Qelt->ConnInfo->RemoteAddress,
                  FCB->ListenIrp.ConnectionReturnInfo->RemoteAddress );
             InsertTailList( &FCB->PendingConnections, &Qelt->ListEntry );
+        } else {
+            AfdFreeQueuedConnection( Qelt, TRUE );
         }
     }
+
+    FCB->Connection.Object = NULL;
+    FCB->Connection.Handle = INVALID_HANDLE_VALUE;
 
     /* Satisfy a pre-accept request if one is available */
     if( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_PREACCEPT] ) &&
@@ -792,7 +812,7 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
             AFD_DbgPrint(MID_TRACE,("Completed a wait for accept\n"));
 
-            ExFreePoolWithTag(PendingConnObj, TAG_AFD_ACCEPT_QUEUE);
+            AfdFreeQueuedConnection( PendingConnObj, FALSE );
 
             if( !IsListEmpty( &FCB->PendingConnections ) )
             {
@@ -843,10 +863,7 @@ NTSTATUS AfdDeferAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
         if( DeferData->RejectConnection ) {
             RemoveEntryList( &Qelt->ListEntry );
-            TdiDisassociateAddressFile( Qelt->Object.Object );
-            ObDereferenceObject( Qelt->Object.Object );
-            ZwClose( Qelt->Object.Handle );
-            ExFreePoolWithTag( Qelt, TAG_AFD_ACCEPT_QUEUE );
+            AfdFreeQueuedConnection( Qelt, TRUE );
 
             if( IsListEmpty( &FCB->PendingConnections ) )
                 FCB->PollState &= ~AFD_EVENT_ACCEPT;

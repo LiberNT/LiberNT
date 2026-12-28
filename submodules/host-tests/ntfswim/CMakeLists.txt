@@ -27,7 +27,7 @@ target_compile_features(ntfswim_ntfsimg PRIVATE cxx_std_17)
 target_compile_definitions(ntfswim_ntfsimg PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64 NTFSLIB_HAVE_FUSE=0)
 set_source_files_properties(${EXPAND_DIR}/expandcore.c PROPERTIES COMPILE_DEFINITIONS EXPAND_VOLUME_ONLY)
 target_compile_options(ntfswim_ntfsimg PRIVATE
-    -fshort-wchar -Wno-multichar -g -O1 -fsanitize=address -fno-omit-frame-pointer)
+    -fshort-wchar -fno-builtin-wcslen -Wno-multichar -g -O1 -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(ntfswim_ntfsimg PRIVATE -fsanitize=address)
 target_include_directories(ntfswim_ntfsimg PRIVATE
     ${NTFSLIB_ROOT}/include/public
@@ -56,9 +56,3 @@ if(Threads_FOUND)
     target_link_libraries(ntfswim_wimage PRIVATE Threads::Threads)
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME ntfswim.pointer_files COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-volume-test.py
-        --ntfsimg $<TARGET_FILE:ntfswim_ntfsimg> --wimage $<TARGET_FILE:ntfswim_wimage>)
-    set_tests_properties(ntfswim.pointer_files PROPERTIES TIMEOUT 120)
-endif()

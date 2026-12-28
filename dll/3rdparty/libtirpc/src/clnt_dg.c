@@ -339,7 +339,7 @@ clnt_dg_call(cl, proc, xargs, argsp, xresults, resultsp, utimeout)
 	ssize_t recvlen = 0;
 	int rpc_lock_value;
 	u_int32_t xid, inval, outval;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	fd_set infd;
 #endif
 
@@ -441,7 +441,7 @@ get_reply:
         fd.revents = 0;
 	while (total_time > 0) {
 		tv = total_time < nextsend_time ? total_time : nextsend_time;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                 switch (poll(&fd, 1, tv)) {
 #else
 #if defined(IP_RECVERR) && defined(__linux__)

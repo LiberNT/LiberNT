@@ -39,6 +39,7 @@ typedef ULONG_PTR MI_FRAME_NUMBER, *PMI_FRAME_NUMBER;
 #define MI_ALLOCATE_HIGH          0x04
 #define MI_ALLOCATE_RESERVE       0x08
 #define MI_PFN_CACHE_UNASSIGNED   (-1L)
+#define MI_PFN_MODIFIED_EPOCHS    1024
 
 typedef enum _MI_PAGE_STATE
 {
@@ -54,6 +55,9 @@ typedef enum _MI_PAGE_STATE
     MiPageUnusable
 } MI_PAGE_STATE;
 
+#define MI_PFN_LIST_MODIFIED_FILE MiPageListCount
+#define MI_PFN_LIST_COUNT         (MiPageListCount + 1)
+
 typedef struct _MI_PFN
 {
     ULONG Flink;
@@ -68,7 +72,11 @@ typedef struct _MI_PFN
         MI_PTE OriginalPte;
         struct _MI_ADDRESS_SPACE *PageTableOwner;
     };
-    ULONG PteFrame;
+    union
+    {
+        ULONG PteFrame;
+        ULONG WriteLocks; /* Prototype PFNs only. */
+    };
     union
     {
         volatile LONG UsedEntries; /* Page-table PFNs only. */
@@ -90,7 +98,7 @@ typedef struct _MI_PFN_LIST
 typedef struct MI_CACHE_ALIGNED _MI_PFN_SHARD
 {
     MI_SPINLOCK Lock;
-    MI_PFN_LIST List[MiPageListCount];
+    MI_PFN_LIST List[MI_PFN_LIST_COUNT];
 } MI_PFN_SHARD, *PMI_PFN_SHARD;
 
 typedef struct MI_CACHE_ALIGNED _MI_PFN_CPU_CACHE
@@ -148,12 +156,19 @@ typedef struct _MI_PFN_DATABASE
     volatile LONG ModifiedCursor;
     volatile LONG ZeroingPaused;
     volatile LONG *ExecClean;
+    volatile LONG64 ModifiedEpoch[MI_PFN_MODIFIED_EPOCHS];
 } MI_PFN_DATABASE, *PMI_PFN_DATABASE;
 
 static __inline BOOLEAN
 MiPfnTracked(_In_ PMI_PFN_DATABASE Db, _In_ ULONG64 Frame)
 {
     return Frame >= Db->FirstFrame && Frame < Db->FrameCount;
+}
+
+static __inline volatile LONG64 *
+MiPfnModifiedEpoch(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG64 PteAddress)
+{
+    return &Db->ModifiedEpoch[(PteAddress >> PAGE_SHIFT) & (MI_PFN_MODIFIED_EPOCHS - 1)];
 }
 
 static __inline BOOLEAN
@@ -238,7 +253,7 @@ VOID MiPfnDereference(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 BOOLEAN MiPfnReactivate(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULONG64 PteAddress);
 BOOLEAN MiPfnReactivateEx(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULONG64 PteAddress,
                           _Inout_opt_ PMI_PTE Slot, _In_ MI_PTE Expected, _In_ MI_PTE NewValue);
-ULONG MiPfnTakeModified(_Inout_ PMI_PFN_DATABASE Db);
+ULONG MiPfnTakeModified(_Inout_ PMI_PFN_DATABASE Db, _In_ BOOLEAN FilePages);
 BOOLEAN MiPfnTakeModifiedFrame(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULONG64 PteAddress);
 BOOLEAN MiPfnClearModified(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 BOOLEAN MiPfnWriteComplete(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ MI_PTE NewOriginalPte,
