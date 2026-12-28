@@ -1024,12 +1024,55 @@ static VOID GrantTest(VOID)
     HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
 }
 
+static VOID GrantAgain(VOID)
+{
+    Claim(8, 4);
+    Request.Generation = LastGeneration;
+    FlipIs(TRUE);
+    ++Request.Revision;
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+}
+
+/* No later flip shows up on a source the compositor gave up: its last picture goes back to the application */
+static VOID SourceGivenUpTest(VOID)
+{
+    PrepareGrant();
+    HOST_CHECK(Control(RXGK_FLIP_GRANT) == STATUS_SUCCESS);
+    QueueApplication();
+    ExpectApplication(TRUE);
+    Withdraw();
+    HOST_CHECK(!KeReadStateEvent(&Released) && !Releases[0]);
+    Release();
+    HOST_CHECK(KeReadStateEvent(&Released) && Releases[0] == 1);
+    HOST_CHECK(Pins == 1 && Queue(0)->MmioCurrentAllocation == &Buffers[1]);
+    GrantAgain();
+    HOST_CHECK(Pins == 1 && Releases[0] == 1);
+
+    QueueApplication();
+    Expected = 0x1000;
+    RunOther(ApplicationFlip);
+    HOST_CHECK(OtherRuns);
+    HostSetInterruptTime(KeQueryInterruptTime() + DXGK_MMIO_FLIP_TIMEOUT_100NS);
+    if (OtherRuns)
+        ResumeOther();
+    HOST_CHECK(!OtherRuns);
+    Expected = NEW_BUFFER;
+    HOST_CHECK(!KeReadStateEvent(&Released) && Releases[0] == 1);
+    Release();
+    HOST_CHECK(KeReadStateEvent(&Released) && Releases[0] == 2);
+    GrantAgain();
+    HOST_CHECK(Pins == 1 && Releases[0] == 2);
+    Finish(TRUE);
+    HOST_CHECK_MSG(!HostObjectReferences, "leaked references %d", HostObjectReferences);
+}
+
 int main(void)
 {
     ULONG i;
 
     GrantTest();
     TestPlanes();
+    SourceGivenUpTest();
     Start("a flip in the mode of the claim");
     Commit(8, 4);
     Claim(8, 4);

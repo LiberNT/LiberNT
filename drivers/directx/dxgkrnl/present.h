@@ -432,6 +432,7 @@ NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
                                         _Out_ PULONG SourcePitch);
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
+VOID DxgkPresentSourceGivenUp(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 /* ========================================================================
  * Function prototypes — present.c
