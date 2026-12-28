@@ -50,6 +50,7 @@ list(APPEND SOURCE
     SysLinkIdealSize.c
     TaskDialogFont.c
     TaskDialogTitle.c
+    TrackbarRangeThumb.c
     TreeViewItemOffset.c
     TreeViewItemRect.c
     TreeViewLabelEdit.c
