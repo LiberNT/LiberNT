@@ -14,6 +14,7 @@ list(APPEND SOURCE
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedInputLanguage.c
     AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
@@ -100,6 +101,7 @@ list(APPEND SOURCE
     MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    FocusInputLanguage.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c

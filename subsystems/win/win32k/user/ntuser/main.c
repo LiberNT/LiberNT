@@ -802,7 +802,7 @@ InitThreadCallback(PETHREAD Thread)
     }
 
     co_UserInitFallbackKeyLayout();
-    pDefKL = W32kGetDefaultKeyLayout();
+    pDefKL = IntGetNewThreadKeyboardLayout();
     UserAssignmentLock((PVOID*)&(ptiCurrent->KeyboardLayout), pDefKL);
 
     ptiCurrent->TIF_flags &= ~TIF_INCLEANUP;
