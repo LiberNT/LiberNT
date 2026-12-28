@@ -526,6 +526,8 @@ TestTwoMonitors(VOID)
         /* A change on the other monitor is composed beside the window and ends nothing. */
         for (ULONG Round = 0; Round < 3; ++Round)
         {
+            ULONGLONG Drawn = g_Flip.Stats.Presented;
+
             IntFlipWindowChanged(&Other);
             HOST_CHECK(Changed(&Other, &Window));
             HOST_CHECK(Next.FlipDirect && !Next.FlipWindow && Next.FlipL == (LONG)Output * 640 && Next.FlipB == 480);
@@ -533,6 +535,7 @@ TestTwoMonitors(VOID)
             DwmObserveFlip(&Next, g_DwmFrameWindows, FALSE, FALSE);
             IntFlipPresented(Serial);
             HOST_CHECK(g_Flip.Stats.Scanout && g_Flip.Stats.EventRevocations == Events);
+            HOST_CHECK_MSG(g_Flip.Stats.Presented == Drawn, "a frame beside the game counts as one of the game's monitor");
         }
 
         /* The game's pictures go on, and those of a window on the other monitor are left to dwm. */

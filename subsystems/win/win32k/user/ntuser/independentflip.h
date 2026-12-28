@@ -452,7 +452,6 @@ IntFlipPresented(ULONGLONG Serial)
     if (g_Flip.Beside)
     {
         g_Flip.Beside = FALSE;
-        ++g_Flip.Stats.Presented;
         return;
     }
     if (g_Flip.Nominated && g_Flip.Snapshot == Serial && IntFlipCurrent())
