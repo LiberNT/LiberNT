@@ -102,7 +102,7 @@ Pick(PDEVICE_NODE Node, UCHAR Type, USHORT Flags, ULONGLONG Minimum, ULONGLONG M
     Requirement.ShareDisposition = CmResourceShareDeviceExclusive;
     Requirement.Flags = Flags;
     HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Requirement, Type, Length, Length, Minimum, Maximum)));
-    Status = IopPickOneDescriptor(&Requirement, Node, Node, NULL, 0, &Descriptor);
+    Status = IopPickOneDescriptor(&Requirement, Node, Node, NULL, 0, FALSE, &Descriptor);
     if (NT_SUCCESS(Status))
         HOST_CHECK(RtlCmDecodeMemIoResource(&Descriptor, Start) == Length && Descriptor.ShareDisposition == CmResourceShareDeviceExclusive);
     return Status;
@@ -127,11 +127,11 @@ BridgeBar(VOID)
     Request.Flags = WINDOW;
     Request.ShareDisposition = CmResourceShareDeviceExclusive;
     HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Request, CmResourceTypeMemory, 0x100000, 0x100000, 0, MAXULONG)));
-    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 1, &Result) == STATUS_SUCCESS);
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 1, FALSE, &Result) == STATUS_SUCCESS);
     HOST_CHECK(Result.u.Memory.Start.QuadPart == 0x81100000);
     Add(&Chosen, CmResourceTypeMemory, WINDOW, 0x81100000, 0x100000);
     Request.Flags |= CM_RESOURCE_MEMORY_PREFETCHABLE;
-    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 2, &Result) == STATUS_SUCCESS);
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Bridge, NULL, Chosen.List.List, 2, FALSE, &Result) == STATUS_SUCCESS);
     HOST_CHECK(Result.u.Memory.Start.QuadPart == 0x81000000);
     HOST_CHECK(IopResDbReserve(&Bridge, &Chosen.List, &Conflict) == STATUS_SUCCESS && !Conflict);
     HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x811FF000);
@@ -542,7 +542,8 @@ BootAllocationFailure(VOID)
         HOST_CHECK(IopAssignDeviceResources(&Device) == STATUS_INSUFFICIENT_RESOURCES);
         HOST_CHECK(!FailAfter && !Device.ResourceList && !Device.ResourceListTranslated && Allocated == 2);
         HOST_CHECK(IopResDbCheckList(&Boot.List));
-        HOST_CHECK(!IopResDbCheckBootDescriptor(Boot.List.List->PartialResourceList.PartialDescriptors, NULL, NULL));
+        HOST_CHECK(IopResDbCheckBootDescriptor(Boot.List.List->PartialResourceList.PartialDescriptors, NULL, NULL, FALSE));
+        HOST_CHECK(!IopResDbCheckBootDescriptor(Boot.List.List->PartialResourceList.PartialDescriptors, NULL, NULL, TRUE));
         IopResDbRelease(&Device);
         HOST_CHECK(!Allocated);
     }
@@ -744,12 +745,13 @@ FixedBootRanges(VOID)
     Add(&Bar, CmResourceTypeMemory, MEMORY, 0x81002000, 0x1000);
     Bar.List.List->InterfaceType = PCIBus;
     Function.BootResources = &Bar.List;
+    HOST_CHECK(Pick(&Function, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x810ff000);
+    IopResDbRelease(&Board);
     HOST_CHECK(Pick(&Function, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x81002000);
     Bar.List.List->PartialResourceList.PartialDescriptors->u.Memory.Start.QuadPart = 0x81100000;
     HOST_CHECK(Pick(&Function, CmResourceTypeMemory, MEMORY, 0x81100000, 0x81100fff, 0x1000, &Start) == STATUS_CONFLICTING_ADDRESSES);
     HOST_CHECK(Pick(&Function, CmResourceTypeMemory, MEMORY, 0, MAXULONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x810ff000);
     Function.BootResources = NULL;
-    IopResDbRelease(&Board);
     IopResDbRelease(&Bridge);
     IopResDbRelease(&Root);
     HOST_CHECK(!Allocated);
@@ -1117,9 +1119,9 @@ TestAllocationOrder(VOID)
     AddOrder(&Alloc, CmResourceTypeMemory, 0x90000000, MAXULONGLONG);
     HOST_CHECK(Pick(&Child, CmResourceTypeMemory, MEMORY, 0, MAXULONGLONG, 0x1000, &Start) == STATUS_SUCCESS && Start == 0x90FFF000);
     HOST_CHECK(NT_SUCCESS(RtlIoEncodeMemIoResource(&Request, CmResourceTypeMemory, 0x1000, 0x1000, 0, MAXULONGLONG)));
-    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0xBF000);
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, FALSE, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0xBF000);
     WritePointerRelease(&IopWindowOrders[1], &Order);
-    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0x90FFF000);
+    HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, &Pci, 0, FALSE, &Result) == STATUS_SUCCESS && Result.u.Memory.Start.QuadPart == 0x90FFF000);
     WritePointerRelease(&IopWindowOrders[1], NULL);
     AddOrder(&Reserved, CmResourceTypePort, 0x500, MAXUSHORT);
     HOST_CHECK(Pick(&Child, CmResourceTypePort, CM_RESOURCE_PORT_IO, 0, MAXUSHORT, 32, &Start) == STATUS_SUCCESS && Start == 0x4E0);

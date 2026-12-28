@@ -350,11 +350,11 @@ CheckRootPlacement(VOID)
         Request.u.Port.Alignment = Request.u.Port.Length = 0x100;
         Request.u.Port.MinimumAddress.QuadPart = 0xd00;
         Request.u.Port.MaximumAddress.QuadPart = MAXULONG;
-        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, &Answer) == STATUS_SUCCESS && Answer.u.Port.Start.QuadPart == 0xff00);
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, FALSE, &Answer) == STATUS_SUCCESS && Answer.u.Port.Start.QuadPart == 0xff00);
         Request.u.Port.MinimumAddress.QuadPart = 0xcf8;
         Request.u.Port.MaximumAddress.QuadPart = 0xcff;
         Request.u.Port.Alignment = Request.u.Port.Length = 8;
-        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, &Answer) == STATUS_CONFLICTING_ADDRESSES);
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, FALSE, &Answer) == STATUS_CONFLICTING_ADDRESSES);
         memcpy(Copy, Data, sizeof(Copy));
         HOST_CHECK(LbpFillSettings(&Settings, &Assigned->List->PartialResourceList, TRUE) && !memcmp(Data, Copy, sizeof(Data)));
         IopResDbRelease(&RootNode);
