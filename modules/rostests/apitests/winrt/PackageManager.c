@@ -13,6 +13,9 @@
 #define WIDL_using_Windows_Management_Deployment
 #include <windows.management.deployment.h>
 
+static const WCHAR ListClass[] = L"Windows.Foundation.Collections.IVector`1<Windows.ApplicationModel.Package>";
+static const WCHAR IteratorClass[] = L"Windows.Foundation.Collections.IIterator`1<Windows.ApplicationModel.Package>";
+
 static BOOL
 IsAdministrator(VOID)
 {
@@ -26,6 +29,23 @@ IsAdministrator(VOID)
         Member = FALSE;
     FreeSid(Admins);
     return Member;
+}
+
+static void
+CheckClassName(
+    _In_ void *Object,
+    _In_ const WCHAR *Expected)
+{
+    HSTRING Name = NULL;
+    HRESULT hr;
+
+    hr = IInspectable_GetRuntimeClassName((IInspectable *)Object, &Name);
+    ok(hr == S_OK, "GetRuntimeClassName returned %#lx, expected the name %ls\n", hr, Expected);
+    if (FAILED(hr))
+        return;
+    ok(wcscmp(WindowsGetStringRawBuffer(Name, NULL), Expected) == 0, "The class is %ls, expected %ls\n",
+       WindowsGetStringRawBuffer(Name, NULL), Expected);
+    WindowsDeleteString(Name);
 }
 
 static void
@@ -46,15 +66,93 @@ TestFindPackages(IPackageManager *Manager)
     ok(Packages != NULL, "FindPackages returned no list\n");
     if (!Packages)
         return;
+    CheckClassName(Packages, ListClass);
     hr = IIterable_Package_First(Packages, &Iterator);
     ok(hr == S_OK, "First returned %#lx\n", hr);
     if (SUCCEEDED(hr) && Iterator)
     {
+        CheckClassName(Iterator, IteratorClass);
         hr = IIterator_Package_get_HasCurrent(Iterator, &HasCurrent);
         ok(hr == S_OK, "get_HasCurrent returned %#lx\n", hr);
         IIterator_Package_Release(Iterator);
     }
     IIterable_Package_Release(Packages);
+}
+
+static void
+CheckNoPackages(
+    _In_ UINT Index,
+    _In_ HRESULT hr,
+    _In_ HRESULT Expected,
+    _In_ IIterable_Package *Packages)
+{
+    IIterator_Package *Iterator = NULL;
+    boolean HasCurrent = TRUE;
+
+    ok(hr == Expected, "Lookup %u returned %#lx, expected %#lx\n", Index, hr, Expected);
+    if (FAILED(hr))
+    {
+        ok(Packages == (IIterable_Package *)0xdeadbeef, "Lookup %u failed and set the list to %p\n", Index, Packages);
+        return;
+    }
+    ok(Packages != NULL && Packages != (IIterable_Package *)0xdeadbeef, "Lookup %u returned the list %p\n", Index, Packages);
+    if (!Packages || Packages == (IIterable_Package *)0xdeadbeef)
+        return;
+    CheckClassName(Packages, ListClass);
+    hr = IIterable_Package_First(Packages, &Iterator);
+    ok(hr == S_OK, "First of lookup %u returned %#lx\n", Index, hr);
+    if (SUCCEEDED(hr) && Iterator)
+    {
+        CheckClassName(Iterator, IteratorClass);
+        hr = IIterator_Package_get_HasCurrent(Iterator, &HasCurrent);
+        ok(hr == S_OK && !HasCurrent, "Lookup %u found a package, hr %#lx\n", Index, hr);
+        IIterator_Package_Release(Iterator);
+    }
+    IIterable_Package_Release(Packages);
+}
+
+static void
+TestFindPackagesForUser(
+    _In_ IPackageManager *Manager,
+    _In_ IPackageManager2 *Manager2)
+{
+    static const WCHAR Missing[] = L"LiberNT.MissingPackage_ya2fgkz3nks94";
+    const HRESULT OtherUser = IsAdministrator() ? S_OK : E_ACCESSDENIED;
+    const struct
+    {
+        const WCHAR *Sid;
+        const WCHAR *Family;
+        PackageTypes Types;
+        HRESULT Expected;
+    } Lookups[] =
+    {
+        { L"", Missing, PackageTypes_Main, S_OK },
+        { L"", Missing, PackageTypes_None, S_OK },
+        { L"", Missing, PackageTypes_All, S_OK },
+        { L"", L"NoPublisherHash", PackageTypes_Main, S_OK },
+        { L"", L"", PackageTypes_Main, E_INVALIDARG },
+        { L"S-1-5-21-1-2-3-1000", Missing, PackageTypes_Main, OtherUser },
+        { L"NotASid", Missing, PackageTypes_Main, HRESULT_FROM_WIN32(ERROR_INVALID_SID) },
+    };
+    IIterable_Package *Packages;
+    HSTRING Sid, Family;
+    HRESULT hr;
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Lookups); Index++)
+    {
+        Sid = CreateHString(Lookups[Index].Sid);
+        Family = CreateHString(Lookups[Index].Family);
+        Packages = (IIterable_Package *)0xdeadbeef;
+        hr = IPackageManager_FindPackagesByUserSecurityIdPackageFamilyName(Manager, Sid, Family, &Packages);
+        CheckNoPackages(Index, hr, Lookups[Index].Expected, Packages);
+        Packages = (IIterable_Package *)0xdeadbeef;
+        hr = IPackageManager2_FindPackagesByUserSecurityIdPackageFamilyNameWithPackageTypes(Manager2, Sid, Family,
+                                                                                            Lookups[Index].Types, &Packages);
+        CheckNoPackages(Index, hr, Lookups[Index].Expected, Packages);
+        WindowsDeleteString(Family);
+        WindowsDeleteString(Sid);
+    }
 }
 
 struct deploy_handler
@@ -317,6 +415,47 @@ TestAddPackageByUri(
         IPackageManager9_Release(Manager9);
 }
 
+static void
+TestAsStandardUser(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    TOKEN_MANDATORY_LABEL Label = { { NULL, SE_GROUP_INTEGRITY } };
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 40];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    HANDLE Token, Limited;
+    BOOL Ret;
+
+    Ret = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Token);
+    ok(Ret, "OpenProcessToken failed, error %lu\n", GetLastError());
+    if (!Ret)
+        return;
+    Ret = CreateRestrictedToken(Token, LUA_TOKEN, 0, NULL, 0, NULL, 0, NULL, &Limited);
+    ok(Ret, "CreateRestrictedToken failed, error %lu\n", GetLastError());
+    CloseHandle(Token);
+    if (!Ret)
+        return;
+    Ret = AllocateAndInitializeSid(&Authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0, &Label.Label.Sid);
+    ok(Ret, "AllocateAndInitializeSid failed, error %lu\n", GetLastError());
+    if (Ret)
+    {
+        Ret = SetTokenInformation(Limited, TokenIntegrityLevel, &Label, sizeof(Label));
+        ok(Ret, "Setting the integrity level failed, error %lu\n", GetLastError());
+        FreeSid(Label.Label.Sid);
+    }
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    wsprintfW(CommandLine, L"\"%s\" PackageManager user", Path);
+    Ret = CreateProcessAsUserW(Limited, NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
+    ok(Ret, "CreateProcessAsUserW failed, error %lu\n", GetLastError());
+    CloseHandle(Limited);
+    if (!Ret)
+        return;
+    winetest_wait_child_process(Process.hProcess);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
 START_TEST(PackageManager)
 {
     IActivationFactory *Factory;
@@ -324,7 +463,13 @@ START_TEST(PackageManager)
     IPackageManager *Manager;
     IPackageManager2 *Manager2;
     IAgileObject *Agile;
+    BOOL StandardUser;
+    char **Arguments;
     HRESULT hr;
+
+    StandardUser = winetest_get_mainargs(&Arguments) > 2 && !strcmp(Arguments[2], "user");
+    if (StandardUser)
+        ok(!IsAdministrator(), "The child is still an administrator\n");
 
     hr = RoInitialize(RO_INIT_MULTITHREADED);
     ok(SUCCEEDED(hr), "RoInitialize failed, hr %#lx\n", hr);
@@ -355,9 +500,17 @@ START_TEST(PackageManager)
         hr = IInspectable_QueryInterface(Instance, &IID_IPackageManager2, (void **)&Manager2);
         ok(hr == S_OK, "IPackageManager2 query failed, hr %#lx\n", hr);
         if (SUCCEEDED(hr))
+        {
+            if (SUCCEEDED(IInspectable_QueryInterface(Instance, &IID_IPackageManager, (void **)&Manager)))
+            {
+                TestFindPackagesForUser(Manager, Manager2);
+                IPackageManager_Release(Manager);
+            }
             IPackageManager2_Release(Manager2);
+        }
 
-        TestAddPackageByUri(Instance);
+        if (!StandardUser)
+            TestAddPackageByUri(Instance);
 
         hr = IInspectable_QueryInterface(Instance, &IID_IAgileObject, (void **)&Agile);
         ok(hr == S_OK, "IAgileObject query failed, hr %#lx\n", hr);
@@ -369,4 +522,7 @@ START_TEST(PackageManager)
 
     IActivationFactory_Release(Factory);
     RoUninitialize();
+
+    if (!StandardUser && IsAdministrator())
+        TestAsStandardUser();
 }
