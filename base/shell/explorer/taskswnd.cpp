@@ -4817,7 +4817,7 @@ public:
         return TRUE;
     }
 
-    void HandleFullScreenApp(_In_opt_ HWND hwndRude)
+    void HandleFullScreenApp(_In_opt_ HWND hwndRude, _In_ BOOL bActivate = FALSE)
     {
         // Notify ABN_FULLSCREENAPP for every monitor
         RECT rc;
@@ -4847,7 +4847,7 @@ public:
 
             // Switch to the rude app if necessary
             DWORD exstyle = (DWORD)::GetWindowLongPtrW(hwndRude, GWL_EXSTYLE);
-            if (!(exstyle & WS_EX_TOPMOST) && !SHELL_IsRudeWindowActive(hwndRude))
+            if (bActivate && !(exstyle & WS_EX_TOPMOST) && !SHELL_IsRudeWindowActive(hwndRude))
                 ::SwitchToThisWindow(hwndRude, TRUE);
         }
     }
@@ -4895,7 +4895,7 @@ public:
         m_MarkedFullscreen.Remove(hwndTarget);
         if (lParam && ::IsWindow(hwndTarget))
             m_MarkedFullscreen.Add(hwndTarget);
-        HandleFullScreenApp(FindRudeApp(hwndTarget));
+        HandleFullScreenApp(FindRudeApp(hwndTarget), TRUE);
         OnWindowActivated(hwndTarget);
         return 0;
     }
@@ -4916,7 +4916,7 @@ public:
         if (!FindTaskItem(hwndTarget))
             return;
         HWND hwndRude = FindRudeApp(hwndTarget);
-        HandleFullScreenApp(hwndRude);
+        HandleFullScreenApp(hwndRude, TRUE);
     }
 
     LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)

@@ -26,7 +26,7 @@ struct HOST_WINDOW
 
 static HOST_WINDOW Windows[8];
 static UINT WindowCount;
-static HWND Top, Foreground;
+static HWND Top, Foreground, NextForeground;
 static const RECT Monitors[2] = {{0, 0, 1280, 800}, {1280, 0, 2304, 768}};
 static const RECT Screen = {0, 0, 2304, 800};
 static struct { HWND Window; UINT_PTR Id; } Timers[TIMER_COUNT];
@@ -201,6 +201,11 @@ BOOL WINAPI SetWindowPos(HWND Window, HWND After, int, int, int, int, UINT Flags
 {
     CHECK((Flags & (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)) == (SWP_NOMOVE | SWP_NOSIZE));
     Place(Window, After);
+    if (After == HWND_BOTTOM && NextForeground)
+    {
+        Foreground = NextForeground;
+        NextForeground = NULL;
+    }
     return TRUE;
 }
 
@@ -406,6 +411,21 @@ static void TestDisplay(UINT Monitor, BOOL LateForeground)
     --WindowCount;
 }
 
+static void TestSwitchAway(UINT Monitor)
+{
+    HWND Window = AddWindow(L"Static", Monitors[Monitor], APP_THREAD, TRUE, NULL);
+
+    NextForeground = Desktop;
+    Activate(Window);
+    CHECK(NextForeground == NULL);
+    CHECK(Foreground == Desktop);
+    SendActivated();
+    CHECK(Foreground == Desktop);
+    CheckTrays(NULL, NULL);
+    Unlink(Window);
+    --WindowCount;
+}
+
 int main()
 {
     HWND First, Second;
@@ -431,6 +451,8 @@ int main()
     TestDisplay(0, FALSE);
     TestDisplay(1, TRUE);
     TestDisplay(0, TRUE);
+    TestSwitchAway(1);
+    TestSwitchAway(0);
 
     First = AddWindow(L"Static", Monitors[0], APP_THREAD, TRUE, NULL);
     Second = AddWindow(L"Static", Monitors[1], APP_THREAD, TRUE, NULL);
