@@ -243,7 +243,7 @@ static NTSTATUS APIENTRY Submit(HANDLE Handle, const DXGKARG_SUBMITCOMMANDVIRTUA
 
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && Calls);
     HOST_CHECK(!Engine.QueueLock && !Provider.SchedulerLock && !Adapter.SubmitDmaLock);
-    HOST_CHECK(Fence == Last + 1 + (Last + 1 == Request));
+    HOST_CHECK(Fence == max(Last, Request) + 1);
     HOST_CHECK(DxgkIsSubmittedFenceIdentity(&Adapter, 0, Fence));
     Last = Submitted[Id] = Fence;
     if (Args->Flags.Present)
@@ -270,7 +270,7 @@ static NTSTATUS APIENTRY Submit(HANDLE Handle, const DXGKARG_SUBMITCOMMANDVIRTUA
                 HOST_CHECK(Queue.FlipEpoch == 3 && Queue.FrameEpoch != 3);
             }
             else
-                HOST_CHECK(Published[Owner] == Fence && Damage[Owner] == 1);
+                HOST_CHECK(Published[Owner] == (Args->Flags.Resubmission ? Packet->WithdrawnFence : Fence) && Damage[Owner] == 1);
         }
         else
             HOST_CHECK(!Damage[Owner] && !Published[Owner] && !Devices[Owner].PresentStatsCount[0]);
@@ -882,6 +882,76 @@ static VOID CheckImmediate(VOID)
     End();
 }
 
+static VOID CheckWaitingReplay(VOID)
+{
+    ULONG RequestId;
+
+    Start();
+    HOST_CHECK(Drain(2, FALSE) == STATUS_SUCCESS);
+    Dispatch(2);
+    Client(1, D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL);
+    Dispatch(1);
+    HOST_CHECK(VidSchPreemptTimedOutEngine(&Adapter, 0, 0, 1, &RequestId) == STATUS_SUCCESS);
+    HOST_CHECK(RequestId == 3 && Request == RequestId);
+    Interrupt(0, Request);
+    HOST_CHECK(Jobs[2]->TrackerReservation->SubmissionFenceId == 5);
+    if (Jobs[2]->TrackerReservation->SubmissionFenceId != 5)
+        return;
+    Dispatch(1);
+    HOST_CHECK(Submitted[1] == 4);
+    Request = 0;
+    HOST_CHECK(VidSchPreemptTimedOutEngine(&Adapter, 0, 0, 4, &RequestId) == STATUS_SUCCESS);
+    HOST_CHECK(RequestId == 6 && Request == RequestId);
+    PDXGMMS2_SCHED_PACKET Waiting = CONTAINING_RECORD(Provider.SchedulerCore.Engines[0].RunQueue.Blink, DXGMMS2_SCHED_PACKET, Entry);
+    HOST_CHECK(Waiting->PacketCookie == (ULONG_PTR)Jobs[2] && !Waiting->Dispatched);
+    HOST_CHECK(Waiting->SubmissionFenceId == Jobs[2]->TrackerReservation->SubmissionFenceId);
+    HOST_CHECK(!DxgkIsSubmittedFenceIdentity(&Adapter, 0, 5));
+    if (Waiting->SubmissionFenceId != 5)
+        return;
+    Interrupt(0, Request);
+    HOST_CHECK(!DxgkIsSubmittedFenceIdentity(&Adapter, 0, 5));
+    HOST_CHECK(Jobs[2]->TrackerReservation->SubmissionFenceId == 7);
+    Dispatch(2);
+    HOST_CHECK(Submitted[2] == 7 && Damage[2] == 1);
+    Interrupt(Last, 0);
+    HOST_CHECK(DxgkVidMmWaitForTrackedSubmissions(&Surfaces[2], TRUE) == STATUS_SUCCESS);
+    Dispatch(1);
+    Interrupt(Last, 0);
+    End();
+}
+
+static VOID CheckBoundReplay(BOOLEAN Cancel)
+{
+    ULONG RequestId;
+
+    Start();
+    HOST_CHECK(Drain(2, FALSE) == STATUS_SUCCESS);
+    Dispatch(2);
+    HOST_CHECK(Published[2] == 1 && Submitted[2] == 1);
+    HOST_CHECK(VidSchPreemptTimedOutEngine(&Adapter, 0, 0, 1, &RequestId) == STATUS_SUCCESS);
+    HOST_CHECK(RequestId == 2 && Request == RequestId);
+    Interrupt(0, Request);
+    HOST_CHECK(!DxgkIsSubmittedFenceIdentity(&Adapter, 0, 1));
+    HOST_CHECK(Jobs[2]->TrackerReservation->SubmissionFenceId == 3);
+    HOST_CHECK(Surfaces[2].LastRefFenceId[0] == 3 && Surfaces[2].LastWriteFenceId[0] == 3);
+    HOST_CHECK(DxgkVidMmWaitForTrackedSubmissions(&Surfaces[2], TRUE) == STATUS_GRAPHICS_ALLOCATION_BUSY);
+    if (Cancel)
+    {
+        VidSchCancelContextPackets(&Adapter, &Contexts[2], STATUS_CANCELLED);
+        HostRunWorkItems();
+        HOST_CHECK(IsListEmpty(&Adapter.SubmitDmaListHead));
+    }
+    else
+    {
+        Dispatch(2);
+        HOST_CHECK(Submitted[2] == 3 && Damage[2] == 1);
+        HOST_CHECK(Surfaces[2].RedirectionSubmittedFenceId[0] == Submitted[2]);
+        Interrupt(Last, 0);
+        HOST_CHECK(DxgkVidMmWaitForTrackedSubmissions(&Surfaces[2], TRUE) == STATUS_SUCCESS);
+    }
+    End();
+}
+
 int main(void)
 {
     CheckFlipRotation();
@@ -899,5 +969,8 @@ int main(void)
     CheckFull();
     CheckFailures();
     CheckReturnedClaim();
+    CheckBoundReplay(FALSE);
+    CheckBoundReplay(TRUE);
+    CheckWaitingReplay();
     return HOST_CHECK_DONE();
 }

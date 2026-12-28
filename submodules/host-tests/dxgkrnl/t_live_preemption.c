@@ -29,7 +29,8 @@ static DXGKRNL_CONTEXT Contexts[8];
 static DXGKRNL_DEVICE Devices[8];
 static VIDSCH_DMA_PACKET Packets[8];
 static ULONG Request, Attempts, Submitted, LastFence, AtDdi, Terminal[8], Success[8], Runs[8];
-static ULONG Generation;
+static ULONG Generation, LastAborted;
+static PDXGKRNL_DEVICE ExpectedDevice;
 static BOOLEAN HardwareDone[8];
 static LONG Calls;
 static BOOLEAN FixedSubmission, SubmissionBusy;
@@ -41,7 +42,7 @@ static ULONG TrackerCommits, TrackerRetired, Monitored[8];
 static VOID Notify(ULONG Id, ULONG Preemption, BOOLEAN Drain);
 static NTSTATUS (*DuringWait)(VOID);
 static VOID (*SchedulerClassChange)(BOOLEAN Enter);
-static BOOLEAN PhysicalPresent;
+static BOOLEAN PhysicalPresent, PagingSubmission;
 
 PDXGMMS2_ADAPTER_CONTEXT Dxgmms2ReferenceAdapterContext(DXGMMS2_ADAPTER_HANDLE Handle) { return (PDXGMMS2_ADAPTER_CONTEXT)Handle; }
 VOID Dxgmms2DereferenceAdapterContext(PDXGMMS2_ADAPTER_CONTEXT Object) { (void)Object; }
@@ -203,6 +204,8 @@ static VOID StartNodes(ULONG Nodes)
     DXGMMS2_PRIORITY_INTERFACE Extended = {0};
     DXGMMS2_SCHEDULER_INTERFACE_V1 *Interface = &Extended.Scheduler;
 
+    ExpectedDevice = &Devices[1];
+    LastAborted = 0;
     RtlZeroMemory(&Provider, sizeof(Provider));
     RtlZeroMemory(&Adapter, sizeof(Adapter));
     RtlZeroMemory(Engines, sizeof(Engines));
@@ -287,7 +290,7 @@ static VOID Admit(ULONG Id, ULONG Owner, LONG Class)
     PVIDSCH_DMA_PACKET Packet = &Packets[Id];
     ULONG Fence;
 
-    Packet->Device = &Devices[Owner];
+    Packet->Device = Contexts[Owner].Device ? Contexts[Owner].Device : &Devices[Owner];
     Packet->Device->PriorityClass = Class;
     Packet->Device->Adapter = &Adapter;
     Contexts[Owner].Device = Packet->Device;
@@ -299,7 +302,9 @@ static VOID Admit(ULONG Id, ULONG Owner, LONG Class)
     Packet->OwnerEngine = &Engines[0];
     InitializeListHead(&Packet->ActiveEngineEntry);
     Packet->UnboundFence = !FixedSubmission;
-    Packet->VirtualAddressing = !PhysicalPresent;
+    Packet->VirtualAddressing = !PhysicalPresent && !PagingSubmission;
+    if (PagingSubmission)
+        Packet->SubmitFlags = VIDSCH_SUBMITFLAG_PAGING;
     if (PhysicalPresent)
     {
         Packet->IsPresent = TRUE;
@@ -323,7 +328,7 @@ static VOID Admit(ULONG Id, ULONG Owner, LONG Class)
         Packet->FenceIdentityReserved = TRUE;
         HOST_CHECK(Dxgmms2TimelineReserveFence(&Provider.Timeline, Generation, 0, Packet->SubmissionFenceId));
     }
-    HOST_CHECK(VidSchpAdmitPacket(&Adapter, Packet, 0, &Fence) == STATUS_SUCCESS);
+    HOST_CHECK(VidSchpAdmitPacket(&Adapter, Packet, PagingSubmission ? DXGMMS2_SCHEDULER_ADMIT_PAGING : 0, &Fence) == STATUS_SUCCESS);
     if (Packet->FencePending)
     {
         HOST_CHECK(Packet->FenceIdentityReserved && !Packet->SubmissionFenceId && !Tracker.SubmissionFenceId);
@@ -567,7 +572,7 @@ static NTSTATUS APIENTRY ResetEngine(HANDLE Handle, DXGKARG_RESETENGINE *Reset)
 {
     HOST_CHECK(Handle == &Adapter && !Reset->NodeOrdinal && !Reset->EngineOrdinal);
     OnReset();
-    Reset->LastAbortedFenceId = Adapter.NodeLastCompletedFenceId[0];
+    Reset->LastAbortedFenceId = LastAborted ? LastAborted : Adapter.NodeLastCompletedFenceId[0];
     return STATUS_SUCCESS;
 }
 
@@ -886,14 +891,14 @@ BOOLEAN DxgkKmtIoctlsInFlight(VOID) { return FALSE; }
 
 BOOLEAN DxgkReferenceDevice(PDXGKRNL_DEVICE Device)
 {
-    HOST_CHECK(Device == &Devices[1]);
+    HOST_CHECK(Device == ExpectedDevice);
     ++References;
     return TRUE;
 }
 
 VOID DxgkDereferenceDevice(PDXGKRNL_DEVICE Device)
 {
-    HOST_CHECK(Device == &Devices[1] && References > 0);
+    HOST_CHECK(Device == ExpectedDevice && References > 0);
     --References;
 }
 
@@ -1074,7 +1079,7 @@ static VOID Timeout(VOID)
     Tick(StartTime + 20000000, 1);
     HOST_CHECK(Adapter.TdrWorkFence == Packets[1].SubmissionFenceId);
     HOST_CHECK(!Adapter.TdrWorkPreemption);
-    HOST_CHECK(HostRunWorkItems() == 1);
+    HOST_CHECK(HostRunWorkItems() == 1 + (LastAborted != 0));
     HOST_CHECK(!References && !Adapter.TdrWorkQueued && !Adapter.TdrDdiTimerArmed);
 }
 
@@ -1106,24 +1111,23 @@ static VOID CheckEndless(BOOLEAN WithPriority)
         if (Resets || !Request)
             return;
         ULONG TimeoutRequest = Request;
+        if (WithPriority)
+        {
+            BOOLEAN First = VidSchIsContextOrderPacketDispatchable(&Packets[Newcomer]);
+
+            HOST_CHECK(First);
+            if (!First)
+                return;
+            Dispatch(Newcomer);
+            HOST_CHECK(LastFence > TimeoutRequest);
+            Notify(Newcomer, 0, TRUE);
+            HOST_CHECK(Success[Newcomer] == 1 && Attempts == Before + 1);
+        }
         Dispatch(1);
         Dispatch(2);
         HOST_CHECK(Packets[1].SubmissionFenceId > TimeoutRequest);
         HOST_CHECK(Packets[2].SubmissionFenceId > Packets[1].SubmissionFenceId);
         HOST_CHECK(MemoryWait(1) == STATUS_IO_TIMEOUT && MemoryWait(2) == STATUS_IO_TIMEOUT);
-        if (WithPriority)
-        {
-            HOST_CHECK(Attempts == Before + 2 && Request != TimeoutRequest);
-            if (Attempts != Before + 2)
-                return;
-            Notify(0, Request, TRUE);
-            Dispatch(Newcomer);
-            Notify(Newcomer, 0, TRUE);
-            HOST_CHECK(Success[Newcomer] == 1);
-            Dispatch(1);
-            Dispatch(2);
-            HOST_CHECK(Packets[1].SubmissionFenceId > Request);
-        }
         HOST_CHECK(!Wakes[1] && !Wakes[2]);
         HOST_CHECK(Runs[1] == Attempts + 1 && Runs[2] == Runs[1]);
         HOST_CHECK(!Terminal[1] && !Terminal[2] && !Monitored[1]);
