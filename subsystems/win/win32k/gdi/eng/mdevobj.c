@@ -176,8 +176,19 @@ MDEVOBJ_Create(
         }
 
         /* The session that had the display before can have switched its source off */
-        if (gpmdev == NULL)
+        if (gpmdev == NULL && !UserSetDisplayOnDesktop(pGraphicsDevice, TRUE))
+        {
+            WARN("The source of '%S' did not go on\n", pGraphicsDevice->szWinDeviceName);
+            if (!pustrDeviceName && iPass != 2)
+            {
+                if (pGraphicsDevice->bSourceOnToJoin)
+                    (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
+                continue;
+            }
+            /* The desktop needs this display, whatever its source was before */
+            pGraphicsDevice->bSourceLeftOn = !pGraphicsDevice->bSourceOnToJoin;
             (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        }
         dwAccelerationLevel = EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice);
 
         StateFlags = pGraphicsDevice->StateFlags;
@@ -223,6 +234,8 @@ MDEVOBJ_Create(
                     WARN("Failed to allocate memory for MDEV. Skipping display '%S'\n", pGraphicsDevice->szWinDeviceName);
                     PDEVOBJ_vRelease(ppdev);
                     pGraphicsDevice->StateFlags = StateFlags;
+                    if (gpmdev == NULL && pGraphicsDevice->bSourceOnToJoin)
+                        (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
                     continue;
                 }
                 else
@@ -237,10 +250,14 @@ MDEVOBJ_Create(
             TRACE("Adding '%S' to MDEV %p\n", pGraphicsDevice->szWinDeviceName, pmdev);
             pmdev->dev[pmdev->cDev].ppdev = ppdev;
             pmdev->cDev++;
+            if (gpmdev == NULL)
+                pGraphicsDevice->bSourceOnToJoin = FALSE;
         }
         else
         {
             WARN("Failed to add '%S' to MDEV %p\n", pGraphicsDevice->szWinDeviceName, pmdev);
+            if (gpmdev == NULL && pGraphicsDevice->bSourceOnToJoin)
+                (VOID)UserSetDisplayOnDesktop(pGraphicsDevice, FALSE);
         }
     }
 

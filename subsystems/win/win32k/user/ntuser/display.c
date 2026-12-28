@@ -1093,8 +1093,9 @@ UserSetDisplayOnDesktop(
             if (dwError != ERROR_SUCCESS && !UserIsUnknownRequest(dwError))
                 return FALSE;
         }
+        /* The displays of the first desktop join without the state of a join */
         pGraphicsDevice->bSourceOnToJoin = (pGraphicsDevice->bSourceOff || pGraphicsDevice->bSourceLeftOn) &&
-                                           gpDisplayJoinThread == KeGetCurrentThread();
+                                           (gpDisplayJoinThread == KeGetCurrentThread() || gpmdev == NULL);
         pGraphicsDevice->bSourceLeftOn = FALSE;
     }
     dwError = pGraphicsDevice->DeviceObject == NULL ? ERROR_INVALID_FUNCTION :

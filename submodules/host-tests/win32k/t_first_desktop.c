@@ -31,13 +31,39 @@ AllocatePool(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 
 static ULONG Index(PGRAPHICS_DEVICE pGraphicsDevice) { return (ULONG)(pGraphicsDevice - Devices); }
 
+/* How the source of the displays in FailMask does not go on, the first time or each time */
+typedef enum { NotKnown, NotSent, FailsAfter, Failures } FAILURE;
+static FAILURE Failure;
+static ULONG FailMask, Failing;
+static BOOL FailOnce;
+
 BOOL
 UserSetDisplayOnDesktop(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bOnDesktop)
 {
-    HOST_CHECK(bOnDesktop);
-    On[Index(pGraphicsDevice)] = bOnDesktop;
-    Switched[Index(pGraphicsDevice)]++;
-    return TRUE;
+    ULONG i = Index(pGraphicsDevice);
+    BOOL Fails = (Failing >> i) & 1;
+
+    Switched[i]++;
+    if (!bOnDesktop)
+    {
+        HOST_CHECK(pGraphicsDevice->bSourceOnToJoin);
+        pGraphicsDevice->bSourceOnToJoin = FALSE;
+        On[i] = FALSE;
+        return TRUE;
+    }
+    if (FailOnce)
+        Failing &= ~(1 << i);
+    if (!pGraphicsDevice->bSourceOnToJoin)
+    {
+        if (Fails && Failure == NotKnown && !pGraphicsDevice->bSourceLeftOn)
+            return FALSE;
+        pGraphicsDevice->bSourceOnToJoin = !On[i] || pGraphicsDevice->bSourceLeftOn;
+        pGraphicsDevice->bSourceLeftOn = FALSE;
+    }
+    if (Fails && Failure == NotSent)
+        return FALSE;
+    On[i] = TRUE;
+    return !(Fails && Failure == FailsAfter);
 }
 
 PGRAPHICS_DEVICE NTAPI
@@ -59,7 +85,7 @@ BOOLEAN SpiIsPortableChassis(VOID) { return FALSE; }
 static VOID
 CheckOn(PGRAPHICS_DEVICE pGraphicsDevice)
 {
-    HOST_CHECK_MSG(On[Index(pGraphicsDevice)] || gpmdev != NULL, "display %u is asked for its mode with its source off", Index(pGraphicsDevice));
+    HOST_CHECK_MSG(On[Index(pGraphicsDevice)] || gpmdev != NULL || (Failure == NotSent && ((Failing >> Index(pGraphicsDevice)) & 1)), "display %u is asked for its mode with its source off", Index(pGraphicsDevice));
 }
 
 NTSTATUS
@@ -121,7 +147,9 @@ TestStart(ULONG Primary, ULONG JoinMask, ULONG NewMask, ULONG OffMask)
         New[i] = i != Primary && ((NewMask >> i) & 1);
         On[i] = !((OffMask >> i) & 1);
         Switched[i] = 0;
+        Devices[i].bSourceOnToJoin = Devices[i].bSourceLeftOn = FALSE;
     }
+    Failing = FailMask;
     gpmdev = NULL;
     pmdev = MDEVOBJ_Create(NULL, NULL);
     HOST_CHECK(pmdev != NULL || FailPdev != 0);
@@ -129,16 +157,28 @@ TestStart(ULONG Primary, ULONG JoinMask, ULONG NewMask, ULONG OffMask)
         Present |= 1 << Index(pmdev->dev[i].ppdev->pGraphicsDevice);
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
+        HOST_CHECK(!Devices[i].bSourceOnToJoin && !Devices[i].bSourceLeftOn);
+        /* Such a display is on the first desktop only when that has no other one */
+        HOST_CHECK_MSG(!(Present & Failing & (1 << i)) || (Present == (1u << i) && i == Primary),
+                       "primary %u, joining 0x%x, new 0x%x, off 0x%x, failure %u of 0x%x: display %u is on the desktop", Primary, JoinMask, NewMask,
+                       OffMask, Failure, FailMask, i);
         HOST_CHECK_MSG(!(Devices[i].StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == !(Present & (1 << i)) || (FailPdev & (1 << i)),
                        "display %u is %s the desktop, its flags are %#lx", i, (Present & (1 << i)) ? "on" : "off", Devices[i].StateFlags);
         if (Present & (1 << i))
         {
-            HOST_CHECK_MSG(On[i], "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u is dark on the desktop", Primary, JoinMask, NewMask,
+            HOST_CHECK_MSG(On[i] || (Failure == NotSent && ((Failing >> i) & 1)), "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u is dark on the desktop", Primary, JoinMask, NewMask,
                            OffMask, i);
         }
-        else if (FailPdev == 0 && FailDesktop == 0)
+        else
         {
-            HOST_CHECK_MSG(Switched[i] == 0 && On[i] == !((OffMask >> i) & 1),
+            /* The only display there is gets its source on without knowing how it was */
+            HOST_CHECK_MSG(On[i] == !((OffMask >> i) & 1) || (pmdev == NULL && i == Primary && ((FailMask >> i) & 1)),
+                           "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u did not get on the desktop and its source is %s", Primary,
+                           JoinMask, NewMask, OffMask, i, On[i] ? "on" : "off");
+        }
+        if (!(Present & (1 << i)) && FailPdev == 0 && FailDesktop == 0 && FailMask == 0)
+        {
+            HOST_CHECK_MSG(Switched[i] == 0,
                            "primary %u, joining 0x%x, new 0x%x, off 0x%x: display %u, which stays off the desktop, was switched", Primary, JoinMask,
                            NewMask, OffMask, i);
         }
@@ -168,7 +208,8 @@ main(void)
     for (FailDesktop = 1; FailDesktop < DISPLAY_COUNT; FailDesktop++)
         for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
             for (JoinMask = 0; JoinMask < 8; JoinMask++)
-                TestStart(Primary, JoinMask, 0, 0);
+                for (OffMask = 0; OffMask < 8; OffMask++)
+                    TestStart(Primary, JoinMask, 0, OffMask);
     FailDesktop = 0;
     for (FailPdev = 0; FailPdev < 8; FailPdev++)
         for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
@@ -176,5 +217,14 @@ main(void)
                 for (NewMask = 0; NewMask < 8; NewMask++)
                     for (OffMask = 0; OffMask < 8; OffMask++)
                         TestStart(Primary, JoinMask, NewMask, OffMask);
+    for (FailPdev = 0; FailPdev < 8; FailPdev++)
+        for (Primary = 0; Primary < DISPLAY_COUNT; Primary++)
+            for (JoinMask = 0; JoinMask < 8; JoinMask++)
+                for (NewMask = 0; NewMask < 8; NewMask++)
+                    for (OffMask = 0; OffMask < 8; OffMask++)
+                        for (FailMask = 1; FailMask < 8; FailMask++)
+                            for (Failure = 0; Failure < Failures; Failure++)
+                                for (FailOnce = 0; FailOnce < 2; FailOnce++)
+                                    TestStart(Primary, JoinMask, NewMask, OffMask);
     return HOST_CHECK_DONE();
 }
