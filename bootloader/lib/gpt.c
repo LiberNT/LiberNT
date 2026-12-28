@@ -113,7 +113,8 @@ GptFindPartition(
 
             First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
             Last = LeUlonglong(Entry + GPT_ENTRY_LAST_LBA_OFFSET);
-            if (First > Last || Last >= Disk->Length / Disk->BlockSize)
+            /* A BIOS can report whole cylinders only, so a partition may end past the size of the disk */
+            if (First > Last || Last >= MAXULONGLONG / Disk->BlockSize)
                 break;
 
             *Partition = *Disk;

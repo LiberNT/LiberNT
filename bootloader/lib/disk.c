@@ -293,7 +293,8 @@ DkFindMbrPartition(
             continue;
 
         Length = (ULONGLONG)LeUlong(Entry + DK_MBR_LENGTH_OFFSET) * Disk->BlockSize;
-        if (Length == 0 || Offset > Disk->Length || Length > Disk->Length - Offset)
+        /* A BIOS can report whole cylinders only, so a partition may end past the size of the disk */
+        if (Length == 0)
             return FALSE;
 
         *Partition = *Disk;
