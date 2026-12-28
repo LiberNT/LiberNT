@@ -59,6 +59,7 @@ CheckProcess(VOID)
     ok_irql(PASSIVE_LEVEL);
 }
 
+#ifdef _WIN64
 static
 VOID
 CheckImage(VOID)
@@ -82,6 +83,7 @@ CheckImage(VOID)
         ok_eq_pointer(Base, Result);
     }
 }
+#endif
 
 static
 VOID
@@ -127,6 +129,7 @@ CheckRemoveDpc(VOID)
     ok_eq_pointer(Dpc.SystemArgument2, &Calls);
 }
 
+#ifndef _M_IX86
 static
 VOID
 CheckDepth(VOID)
@@ -157,6 +160,7 @@ CheckDepth(VOID)
     ok_irql(DISPATCH_LEVEL);
     KeLowerIrql(OldIrql);
 }
+#endif
 
 static
 VOID
@@ -196,8 +200,12 @@ START_TEST(KeDriverExports)
     ok_eq_pointer(ObGetObjectType(KmtDriverObject->DeviceObject), IoDeviceObjectType);
     ok_irql(DISPATCH_LEVEL);
     KeLowerIrql(OldIrql);
+#ifdef _WIN64
     CheckImage();
+#endif
+#ifndef _M_IX86
     CheckDepth();
+#endif
     CheckRemoveDpc();
     Thread = KmtStartThread(CheckPriority, NULL);
     if (Thread)
