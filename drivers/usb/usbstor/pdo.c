@@ -680,7 +680,8 @@ USBSTOR_PdoHandlePnp(
                     FDODeviceExtension = DeviceExtension->LowerDeviceObject->DeviceExtension;
                     Caps->UniqueID = Caps->UniqueID && FDODeviceExtension->SerialNumber &&
                                      FDODeviceExtension->SerialNumber->bLength >= sizeof(USB_COMMON_DESCRIPTOR) + sizeof(WCHAR);
-                    Caps->Removable = TRUE; //FIXME
+                    Caps->Removable = FALSE;
+                    Caps->SurpriseRemovalOK = FALSE;
                 }
             }
            break;

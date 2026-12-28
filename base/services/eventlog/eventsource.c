@@ -53,9 +53,9 @@ DumpEventSourceList(VOID)
 }
 
 
-static BOOL
+BOOL
 AddNewEventSource(PLOGFILE pLogFile,
-                  PWSTR lpSourceName)
+                  PCWSTR lpSourceName)
 {
     PEVENTSOURCE lpEventSource;
 

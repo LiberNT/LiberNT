@@ -23,6 +23,7 @@ list(APPEND SOURCE
     rpc.c
     string.c
     stubmanager.c
+    surrogate.c
     usrmarshal.c
     ${CMAKE_CURRENT_BINARY_DIR}/combase_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/irpcss_c.c

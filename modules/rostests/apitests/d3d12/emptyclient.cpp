@@ -86,6 +86,13 @@ static void TestWindow(struct d3d12_test_context *context, IDXGIFactory *factory
 
         ok(SetWindowPos(window, NULL, 0, 0, GROWN_WIDTH, GROWN_HEIGHT, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
            "SetWindowPos: %lu\n", GetLastError());
+        if (IsBridgeChild())
+        {
+            hr = chain->Present(0, 0);
+            ok(hr == S_OK, "%s: Present(0, 0) on the grown window %#lx\n", when, hr);
+            ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT), "%s: the queue never drained\n",
+               when);
+        }
         hr = chain->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, 0);
         ok(hr == S_OK, "%s: ResizeBuffers to the grown window %#lx\n", when, hr);
         sprintf(when, "%d x %d window grown", window_width, window_height);

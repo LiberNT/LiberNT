@@ -204,6 +204,9 @@ typedef struct _DXGMMS2_PROVIDER_INTERFACE_V2
 #define DXGMMS2_CONTEXT_STREAM_DEFAULT_QUEUE_DEPTH     64UL
 #define DXGMMS2_CONTEXT_STREAM_MIN_QUEUE_DEPTH         2UL
 #define DXGMMS2_CONTEXT_STREAM_MAX_QUEUE_DEPTH         1024UL
+#define DXGMMS2_CONTEXT_STREAM_MAX_GROWN_DEPTH         65536UL
+
+#define DXGMMS2_CONTEXT_STREAM_CREATE_GROWABLE         0x00000001UL
 /* D3DKMT signal2 permits 64 additional broadcast contexts in addition to
  * the owning hContext, so an atomic transaction can contain 65 streams. */
 #define DXGMMS2_CONTEXT_STREAM_MAX_BROADCAST_CONTEXTS  65UL
@@ -397,6 +400,7 @@ typedef PVOID DXGMMS2_SCHEDULER_HANDLE;
 #define DXGMMS2_SCHEDULER_MAX_RETIREMENTS             64UL
 
 /* Admission flags mirror the submission kinds the queue must order. */
+/* Paging work takes the place, and the fence, of the first work that waits for a dependency. */
 #define DXGMMS2_SCHEDULER_ADMIT_PAGING                0x00000001UL
 #define DXGMMS2_SCHEDULER_ADMIT_PRESENT               0x00000002UL
 #define DXGMMS2_SCHEDULER_ADMIT_VIRTUAL               0x00000004UL
@@ -408,7 +412,9 @@ typedef PVOID DXGMMS2_SCHEDULER_HANDLE;
  * may retain it; claims and retirement records carry the final identity. */
 #define DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE         0x00000020UL
 #define DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT            0x00000040UL
-#define DXGMMS2_SCHEDULER_ADMIT_VALID_MASK            0x0000007FUL
+/* A fixed fence that is not handed out before MarkPacketReady: the submitter still writes it into the commands. */
+#define DXGMMS2_SCHEDULER_ADMIT_HOLD                  0x00000080UL
+#define DXGMMS2_SCHEDULER_ADMIT_VALID_MASK            0x000000FFUL
 
 typedef enum _DXGMMS2_SCHEDULER_ENGINE_STATE
 {

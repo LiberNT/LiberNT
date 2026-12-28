@@ -11,7 +11,6 @@
 #define _VCRT_X86_INTRINSICS 1
 #define _VCRT_AMD64_INTRINSICS 1
 #define _INTRIN_H_
-#include <x86intrin.h>
 
 /* winnt.h includes this file before it defines the base types the declarations below use */
 typedef char CHAR;
@@ -294,6 +293,9 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __ull_rshift(Mask, Bit) ((ULONG64)(Mask) >> ((Bit) & 63))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
+#if !__has_builtin(__assume)
+#define __assume(x) ((void)0)
+#endif
 
 #ifdef _HOST_INTRIN_VOID
 #undef VOID

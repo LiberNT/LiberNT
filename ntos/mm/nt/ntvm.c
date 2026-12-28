@@ -202,6 +202,22 @@ MmUpdateProcessCounters(
     MiSyncProcessCounters(Process);
 }
 
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    ULONG64 Size = 0, Peak = 0;
+
+    if (Native != NULL)
+        MiProcessQueryVirtualSize(Native, &Size, &Peak);
+    *VirtualSize = (SIZE_T)Size;
+    *PeakVirtualSize = (SIZE_T)Peak;
+}
+
 static
 NTSTATUS
 MiCaptureRegion(
@@ -418,7 +434,7 @@ MiAllocateVirtualMemoryNt(
     {
         if (AllocationType != (MEM_RESERVE | MEM_PHYSICAL))
             return STATUS_INVALID_PARAMETER;
-        if (Protect != PAGE_READWRITE)
+        if ((Protect & ~MI_PAGE_GRAPHICS_MASK) != PAGE_READWRITE)
             return STATUS_INVALID_PAGE_PROTECTION;
     }
 
@@ -433,14 +449,8 @@ MiAllocateVirtualMemoryNt(
             return STATUS_PRIVILEGE_NOT_HELD;
     }
 
-    if (Protect & (PAGE_GRAPHICS_NOACCESS | PAGE_GRAPHICS_READONLY | PAGE_GRAPHICS_READWRITE | PAGE_GRAPHICS_EXECUTE |
-                   PAGE_GRAPHICS_EXECUTE_READ | PAGE_GRAPHICS_EXECUTE_READWRITE | PAGE_GRAPHICS_COHERENT |
-                   PAGE_GRAPHICS_NOCACHE))
-    {
-        if (Protect & 0xFF)
-            return STATUS_INVALID_PAGE_PROTECTION;
+    if (Protect & MI_PAGE_GRAPHICS_MASK)
         return STATUS_NOT_SUPPORTED;
-    }
 
     if (!MiAllocationProtectionFromWin32(Protect, &Protection) ||
         (MI_PROT_IS_COPY(Protection) && (AllocationType & MEM_RESERVE)))
@@ -586,13 +596,6 @@ MiAllocateVirtualMemoryNt(
 
         if ((Type & MI_MEM_COMMIT) && (Protect & PAGE_GUARD))
             MiShrinkUserStackToGuard(Target.Process, Base, Size);
-
-        if ((Type & MI_MEM_RESERVE) && !(Type & MI_MEM_REPLACE_PLACEHOLDER))
-        {
-            Target.Process->VirtualSize += (SIZE_T)Size;
-            if (Target.Process->VirtualSize > Target.Process->PeakVirtualSize)
-                Target.Process->PeakVirtualSize = Target.Process->VirtualSize;
-        }
 
         MiSyncProcessCounters(Target.Process);
     }
@@ -839,12 +842,7 @@ NtFreeVirtualMemory(
                                  MI_MEM_RELEASE);
 
     if (NT_SUCCESS(Status))
-    {
-        if (FreeType == MEM_RELEASE)
-            Target.Process->VirtualSize -= min(Target.Process->VirtualSize, (SIZE_T)Size);
-
         MiSyncProcessCounters(Target.Process);
-    }
 
     MiReleaseTargetProcess(&Target);
 
@@ -1629,6 +1627,46 @@ NtQueryVirtualMemory(
 
 static
 NTSTATUS
+MiWatchCopyFaults(
+    _In_ PEPROCESS Process,
+    _In_ PVOID Address,
+    _In_ ULONG Size,
+    _In_ BOOLEAN UserMode,
+    _In_ BOOLEAN WriteAccess)
+{
+    PMI_ADDRESS_SPACE Space = MiSpaceOfProcess(Process);
+    ULONG64 Va = (ULONG64)(ULONG_PTR)Address;
+    ULONG64 End = Va + Size;
+
+    ASSERT(Process == PsGetCurrentProcess());
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    for (; Va < End; Va = (Va & ~((ULONG64)PAGE_SIZE - 1)) + PAGE_SIZE)
+    {
+        MI_FAULT_TRACE Trace;
+        ULONG64 Physical;
+        NTSTATUS Status;
+        BOOLEAN Present;
+        MI_PTE Pte;
+
+        MI_RW_ACQUIRE_SHARED(&Space->Lock);
+        Present = MiPtTranslate(Space, Va, &Physical, &Pte) && (!UserMode || MiArchPteIsUser(Pte)) &&
+                  (!WriteAccess || (MiArchPteIsWritable(Pte) && MiArchPteIsDirty(Pte)));
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        if (Present)
+            continue;
+
+        Status = MiFaultForCopy(Space, Va, UserMode, WriteAccess, &Trace);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        PsWatchWorkingSet(Process, (PVOID)(ULONG_PTR)MiWatchCopyFaults, (PVOID)(ULONG_PTR)Va, Trace.Bytes == 0);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 MiCopyAddressSpace(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ PVOID Address,
@@ -1651,7 +1689,11 @@ MiCopyAddressSpace(
     {
         for (;;)
         {
-            Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+            Status = STATUS_SUCCESS;
+            if (ReadPointerAcquire((PVOID *)&PsGetCurrentProcess()->WorkingSetWatch) != NULL)
+                Status = MiWatchCopyFaults(PsGetCurrentProcess(), Address, Size, UserMode, WriteAccess);
+            if (NT_SUCCESS(Status))
+                Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
             if (Status != STATUS_NO_MEMORY)
                 break;
 

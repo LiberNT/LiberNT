@@ -24,6 +24,7 @@ add_dependencies(mmdevapi_child dxsdk)
 add_executable(mmdevapi_apitest
     capturestream.c
     clientrules.c
+    defaultswitch.c
     deviceapi.c
     deviceenum.c
     deviceformat.c
@@ -40,6 +41,7 @@ add_executable(mmdevapi_apitest
     sessioncrossproc.c
     sessionpublic.c
     sessionregistry.c
+    sessionpersist.c
     sharedtiming.c
     limiter.c
     softwarevolume.c

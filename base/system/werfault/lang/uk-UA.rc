@@ -1,0 +1,18 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_RECOVERY DIALOGEX 0, 0, 260, 64
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST
+CAPTION "Звіт про помилки Windows"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_RECOVERY_TEXT, 8, 8, 244, 28
+    PUSHBUTTON "Скасувати", IDCANCEL, 202, 42, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_RECOVERING "Відновлення даних із %s..."
+    IDS_CANCELLING "Скасування відновлення %s..."
+    IDS_STOPPED_WORKING "Припинено роботу програми %s\n\nВиникла проблема, через яку програма перестала працювати належним чином. Windows закриє цю програму.\n\nБажаєте зберегти аварійний дамп для налагодження в %s?"
+END

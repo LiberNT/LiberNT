@@ -108,6 +108,7 @@
 @ stdcall HalpRegisterPciRouteQuery(ptr) ntoskrnl.HalpRegisterPciRouteQuery
 @ stdcall HalpSetPciRoutingMap(ptr long) ntoskrnl.HalpSetPciRoutingMap
 @ stdcall HalpRecordPciMaxGsi(ptr) ntoskrnl.HalpRecordPciMaxGsi
+@ stdcall HalpSetAcpiInterruptShape(long long long) ntoskrnl.HalpSetAcpiInterruptShape
 @ stdcall HalpKdReadPciConfig(long long ptr long long) ntoskrnl.HalpKdReadPciConfig
 @ stdcall HalpGetInterruptTargetInformation(ptr) ntoskrnl.HalpGetInterruptTargetInformation
 @ stdcall HalpGetMessageRoutingInfo(ptr) ntoskrnl.HalpGetMessageRoutingInfo

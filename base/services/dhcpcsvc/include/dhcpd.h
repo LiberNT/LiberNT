@@ -418,6 +418,7 @@ void send_release(void *);
 
 void state_reboot(void *);
 void state_init(void *);
+void state_stop(void *);
 void state_release(void *);
 void state_selecting(void *);
 void state_requesting(void *);

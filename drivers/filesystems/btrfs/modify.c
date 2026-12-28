@@ -528,6 +528,7 @@ BtrfsCreateEntry(
     _In_ ULONGLONG Directory,
     _In_ PCUNICODE_STRING Name,
     _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
     _Out_ PULONGLONG Inode)
 {
     PBTRFS_LIVE_ROOT Live = BtrfsLiveRoot(Vcb, Root->Id);
@@ -560,6 +561,16 @@ BtrfsCreateEntry(
     Key.Offset = 0;
     Status = BtrfsInsertItem(Vcb, Live, &Key, &Item, sizeof(Item), NULL);
     if (!NT_SUCCESS(Status)) return Status;
+
+    /* The creation-time attributes land in the same transaction, the way NTFS applies them to the new record.
+       The derived defaults need no record: a file already reads back as archive, a directory as nothing */
+    if ((FileAttributes & BTRFS_DOS_ATTRIBUTES) != (IsDirectory ? 0 : FILE_ATTRIBUTE_ARCHIVE))
+    {
+        ULONG Base = IsDirectory ? 0 : FILE_ATTRIBUTE_ARCHIVE;
+
+        Status = BtrfsWriteDosAttributesInode(Vcb, Root, *Inode, Base, FileAttributes);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
 
     return BtrfsLinkEntry(Vcb, Root, Directory, Name, *Inode, IsDirectory ? BTRFS_FT_DIR : BTRFS_FT_REG_FILE);
 }

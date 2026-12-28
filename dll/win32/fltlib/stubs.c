@@ -14,25 +14,6 @@
 _Must_inspect_result_
 HRESULT
 WINAPI
-FilterCreate(_In_ LPCWSTR lpFilterName,
-             _Outptr_ HFILTER *hFilter)
-{
-    UNREFERENCED_PARAMETER(lpFilterName);
-    UNREFERENCED_PARAMETER(hFilter);
-    return E_NOTIMPL;
-}
-
-HRESULT
-WINAPI
-FilterClose(_In_ HFILTER hFilter)
-{
-    UNREFERENCED_PARAMETER(hFilter);
-    return E_NOTIMPL;
-}
-
-_Must_inspect_result_
-HRESULT
-WINAPI
 FilterInstanceCreate(_In_ LPCWSTR lpFilterName,
                      _In_ LPCWSTR lpVolumeName,
                      _In_opt_ LPCWSTR lpInstanceName,
@@ -275,23 +256,6 @@ WINAPI
 FilterVolumeInstanceFindClose(_In_ HANDLE hVolumeInstanceFind)
 {
     UNREFERENCED_PARAMETER(hVolumeInstanceFind);
-    return E_NOTIMPL;
-}
-
-_Must_inspect_result_
-HRESULT
-WINAPI
-FilterGetInformation(_In_ HFILTER hFilter,
-                     _In_ FILTER_INFORMATION_CLASS dwInformationClass,
-                     _Out_writes_bytes_to_(dwBufferSize, *lpBytesReturned) LPVOID lpBuffer,
-                     _In_ DWORD dwBufferSize,
-                     _Out_ LPDWORD lpBytesReturned)
-{
-    UNREFERENCED_PARAMETER(hFilter);
-    UNREFERENCED_PARAMETER(dwInformationClass);
-    UNREFERENCED_PARAMETER(lpBuffer);
-    UNREFERENCED_PARAMETER(dwBufferSize);
-    UNREFERENCED_PARAMETER(lpBytesReturned);
     return E_NOTIMPL;
 }
 

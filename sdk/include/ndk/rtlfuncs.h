@@ -1391,6 +1391,40 @@ RtlAddAuditAccessObjectAce(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlAddProcessTrustLabelAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG AceFlags,
+    _In_ PSID ProcessTrustLabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSidHashInitialize(
+    _In_reads_opt_(SidCount) PSID_AND_ATTRIBUTES SidAttr,
+    _In_ ULONG SidCount,
+    _Out_ PSID_AND_ATTRIBUTES_HASH SidAttrHash);
+
+NTSYSAPI
+PSID_AND_ATTRIBUTES
+NTAPI
+RtlSidHashLookup(
+    _In_opt_ PSID_AND_ATTRIBUTES_HASH SidAttrHash,
+    _In_opt_ PSID Sid);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckTokenCapability(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID CapabilitySidToCheck,
+    _Out_ PBOOLEAN HasCapability);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddMandatoryAce(
     _Inout_ PACL Acl,
     _In_ ULONG Revision,
@@ -3458,6 +3492,13 @@ NTAPI
 RtlGetCurrentDirectory_U(
     _In_ ULONG MaximumLength,
     _Out_bytecap_(MaximumLength) PWSTR Buffer
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetSearchPathMode(
+    _In_ ULONG Flags
 );
 
 NTSYSAPI

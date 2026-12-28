@@ -36,14 +36,21 @@ list(APPEND FONT_FILES
     Marlett.ttf
     micross.ttf
     Noto-COLRv1.ttf
+    NotoEmoji.ttf
     NotoSans-Bold.ttf
     NotoSans-BoldItalic.ttf
     NotoSans-Italic.ttf
     NotoSans-Regular.ttf
     NotoSansJP-Regular.otf
+    NotoSansKhmer-Bold.ttf
+    NotoSansKhmer-Regular.ttf
     NotoSansKR-Regular.otf
     NotoSansSC-Regular.otf
+    NotoSansSinhala-Bold.ttf
+    NotoSansSinhala-Regular.ttf
     NotoSansTC-Regular.otf
+    NotoSansThai-Bold.ttf
+    NotoSansThai-Regular.ttf
     pala.ttf
     palab.ttf
     palabi.ttf
@@ -100,6 +107,14 @@ add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansTC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansThai/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoSansThai-LICENSE.txt NO_CAB FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansKhmer/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoSansKhmer-LICENSE.txt NO_CAB FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSinhala/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoSansSinhala-LICENSE.txt NO_CAB FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoEmoji/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoEmoji-LICENSE.txt NO_CAB FOR all)
 
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoColorEmoji/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoColorEmoji-LICENSE.txt NO_CAB FOR all)

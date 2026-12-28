@@ -14,8 +14,11 @@ extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
 extern void func_gpuva_reserve_parallel(void);
+extern void func_gpuva_spread(void);
 extern void func_gpuva_fence(void);
+extern void func_gpuva_fence_low(void);
 extern void func_gpuva_fence_place(void);
+extern void func_gpuva_update(void);
 extern void func_basicrender(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
@@ -62,10 +65,16 @@ extern void func_ctxvalidate(void);
 extern void func_gpuvareserve(void);
 extern void func_broadcast_signal(void);
 extern void func_gpusync(void);
+extern void func_heldcontext(void);
 extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
 extern void func_ctxflags(void);
+extern void func_device_error(void);
+extern void func_lost_device_memory(void);
+extern void func_offer_flags(void);
+extern void func_lost_device_submit(void);
+extern void func_offer_state(void);
 extern void func_eventcancel(void);
 extern void func_scheduling(void);
 extern void func_native11(void);
@@ -105,6 +114,7 @@ extern void func_public27(void);
 extern void func_cle(void);
 extern void func_v3dsmoke(void);
 extern void func_soft_icd(void);
+extern void func_soft_core(void);
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
 extern void func_vc4kmt_smoke(void);
 #endif
@@ -117,6 +127,7 @@ const struct test winetest_testlist[] =
     { "D3dkmtAlloc",   func_D3dkmtAlloc },
     { "D3dkmtSync",    func_D3dkmtSync },
     { "D3dkmtDisplay", func_D3dkmtDisplay },
+    { "gpuva_fence_low", func_gpuva_fence_low },
     { "D3dkmtPresent", func_D3dkmtPresent },
     { "pagingqueue",   func_pagingqueue },
     { "residency",     func_residency },
@@ -124,8 +135,10 @@ const struct test winetest_testlist[] =
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
     { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
+    { "gpuva_spread", func_gpuva_spread },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
+    { "gpuva_update", func_gpuva_update },
     { "basicrender", func_basicrender },
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
@@ -172,10 +185,16 @@ const struct test winetest_testlist[] =
     { "gpuvareserve",  func_gpuvareserve },
     { "broadcast_signal", func_broadcast_signal },
     { "gpusync",       func_gpusync },
+    { "heldcontext",   func_heldcontext },
     { "syncshare",     func_syncshare },
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },
     { "ctxflags",      func_ctxflags },
+    { "device_error",  func_device_error },
+    { "lost_device_memory", func_lost_device_memory },
+    { "offer_flags", func_offer_flags },
+    { "lost_device_submit", func_lost_device_submit },
+    { "offer_state", func_offer_state },
     { "eventcancel",   func_eventcancel },
     { "scheduling",    func_scheduling },
     { "native11",      func_native11 },
@@ -215,6 +234,7 @@ const struct test winetest_testlist[] =
     { "cle",           func_cle },
     { "v3dsmoke",      func_v3dsmoke },
     { "soft_icd",      func_soft_icd },
+    { "soft_core",     func_soft_core },
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
     { "vc4kmt_smoke",  func_vc4kmt_smoke },
 #endif

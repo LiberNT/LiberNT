@@ -240,7 +240,7 @@ IoWMIQueryAllData(
 
     if (WmipIsKernelDataBlock(&Guid))
     {
-        return WmipQueryKernelDataBlock(&Guid, InOutBufferSize, OutBuffer);
+        return WmipQueryKernelDataBlock(&Guid, NULL, InOutBufferSize, OutBuffer);
     }
 
     return WmipQueryAllData(&Guid, InOutBufferSize, OutBuffer);
@@ -288,7 +288,7 @@ IoWMIQuerySingleInstance(
 
     if (WmipIsKernelDataBlock(&Guid))
     {
-        return WmipQueryKernelDataBlock(&Guid, InOutBufferSize, OutBuffer);
+        return WmipQueryKernelDataBlock(&Guid, InstanceName, InOutBufferSize, OutBuffer);
     }
 
     return WmipQuerySingleInstance(&Guid,

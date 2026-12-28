@@ -1292,13 +1292,15 @@ HalEnableSystemInterrupt(
     ReDirReg.Mask = FALSE;
 
     /* Pin shape: MADT overrides are authoritative for ISA-sourced GSIs,
-     * the _PRT for PCI GSIs; otherwise bus convention (level = PCI INTx =
+     * the _PRT for PCI GSIs, a device's extended interrupt descriptor for
+     * its own GSIs; otherwise bus convention (level = PCI INTx =
      * active-low, edge = ISA = active-high). */
     {
         BOOLEAN ActiveLow;
         BOOLEAN LevelTriggered;
 
-        if (HalpQueryMadtRteHints(Index, &ActiveLow, &LevelTriggered) || HalpQueryPciGsiRteHints(Index, &ActiveLow, &LevelTriggered))
+        if (HalpQueryMadtRteHints(Index, &ActiveLow, &LevelTriggered) || HalpQueryPciGsiRteHints(Index, &ActiveLow, &LevelTriggered) ||
+            HalpQueryAcpiDeviceRteHints(Index, &ActiveLow, &LevelTriggered))
         {
             ReDirReg.Polarity = ActiveLow ? 1 : 0;
             ReDirReg.TriggerMode = LevelTriggered ? APIC_TGM_Level : APIC_TGM_Edge;

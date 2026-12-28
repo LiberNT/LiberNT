@@ -100,6 +100,34 @@ KiClearDpcThreadState(
     InterlockedAnd(&Prcb->DpcRequestSummary, ~(KI_DPC_THREAD_ACTIVE | KI_DPC_THREAD_REQUESTED));
 }
 
+#define MAX_SYSCALL_PARAMS (MAX_SYSCALL_PARAM_SIZE / sizeof(ULONG64))
+#define KI_REGISTER_PARAMS 4
+
+/* The parameters lie below a trap frame that has to stay on a 16-byte boundary */
+C_ASSERT(MAX_SYSCALL_PARAM_SIZE % 16 == 0);
+
+/* An entry of the service table: distance of the routine from the table, and how many parameters it takes on the stack */
+#define KI_SERVICE_OFFSET_SHIFT 4
+#define KI_SERVICE_STACK_PARAMS_MASK 0xF
+
+FORCEINLINE
+PVOID
+KiCompactServiceRoutine(
+    _In_ PLONG Table,
+    _In_ ULONG ServiceNumber)
+{
+    return (PUCHAR)Table + (Table[ServiceNumber] >> KI_SERVICE_OFFSET_SHIFT);
+}
+
+VOID
+NTAPI
+KeCompactServiceTable(
+    _Inout_updates_(Limit) PULONG_PTR Table,
+    _In_reads_(Limit) PUCHAR ArgumentBytes,
+    _In_ ULONG Limit);
+
+#define KiArchPrepareServiceTable KeCompactServiceTable
+
 #define X86_FEATURE_PAE 0x00000040
 #define X86_FEATURE_MCE 0x00000080
 #define X86_FEATURE_HT  0x10000000
@@ -420,6 +448,23 @@ KiEndInterrupt(
 #define KI_PRCB_CPU_TYPE_OFFSET FIELD_OFFSET(KPRCB, CpuType)
 #define KI_PRCB_VENDOR_STRING_OFFSET FIELD_OFFSET(KPRCB, VendorString)
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS \
+    .PaeEnabled = TRUE, \
+    .OffsetPcrSelfPcr = FIELD_OFFSET(KIPCR, Self), \
+    .OffsetPcrCurrentPrcb = FIELD_OFFSET(KIPCR, CurrentPrcb), \
+    .OffsetPcrContainedPrcb = FIELD_OFFSET(KIPCR, Prcb), \
+    .GdtR0Code = KGDT64_R0_CODE, \
+    .GdtR0Data = KGDT64_R0_DATA, \
+    .GdtR3Code = KGDT64_R3_CODE, \
+    .GdtR3Data = KGDT64_R3_DATA, \
+    .GdtTss = KGDT64_SYS_TSS, \
+    .Gdt64R3CmCode = KGDT64_R3_CMCODE, \
+    .Gdt64R3CmTeb = KGDT64_R3_CMTEB, \
+    .OffsetPrcbNormalDpcState = FIELD_OFFSET(KPRCB, NormalDpcState), \
+    .OffsetPrcbIsrStack = FIELD_OFFSET(KPRCB, IsrStack), \
+    .OffsetKThreadShadowStackLimit = FIELD_OFFSET(KTHREAD, KernelShadowStackLimit), \
+    .OffsetKThreadShadowStackBase = FIELD_OFFSET(KTHREAD, KernelShadowStackBase), \
+    .OffsetPrcbExceptionStack = FIELD_OFFSET(KPRCB, ExceptionStack)
 #define KiQueryProcessorCycles() ((ULONG64)__rdtsc())
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))

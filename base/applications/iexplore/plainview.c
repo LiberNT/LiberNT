@@ -19,6 +19,7 @@
 
 #include <libernt/lntweb.h>
 
+#include "browser.h"
 #include "html.h"
 #include "plainview.h"
 #include "resource.h"
@@ -130,15 +131,24 @@ ResolveUrl(PV_VIEW *View, const char *Relative)
     PWSTR Wide = Utf8ToWide(Relative);
     DWORD Size = ARRAYSIZE(Resolved);
     HRESULT Result;
+    char *Target, *Page;
 
     if (!Wide)
         return NULL;
     Result = UrlCombineW(View->BaseUrl[0] ? View->BaseUrl : View->PageUrl, Wide, Resolved, &Size,
                          URL_ESCAPE_SPACES_ONLY);
     free(Wide);
-    if (FAILED(Result) || (StrCmpNIW(Resolved, L"http://", 7) != 0 && StrCmpNIW(Resolved, L"https://", 8) != 0))
+    if (FAILED(Result))
         return NULL;
-    return WideToUtf8(Resolved);
+    Target = WideToUtf8(Resolved);
+    Page = WideToUtf8(View->PageUrl);
+    if (Target && (!Page || !BrowserAllowedTarget(Page, Target)))
+    {
+        free(Target);
+        Target = NULL;
+    }
+    free(Page);
+    return Target;
 }
 
 static BOOL
