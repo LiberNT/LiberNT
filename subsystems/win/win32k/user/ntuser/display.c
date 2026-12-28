@@ -4945,6 +4945,8 @@ UserSwitchOffUnusedOutputs(VOID)
     if (gpmdev == NULL || !gbConsoleSession || gppdevDetached != NULL || UserOnDisconnectedDisplay() || UserOnUnpluggedDisplays())
         return;
     ppdevMain = MultiPrimaryDisplay(gpmdev);
+    if (ppdevMain->pGraphicsDevice == NULL)
+        return;
     for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
         if (UserIsExternalDisplay(pGraphicsDevice, ppdevMain) && !pGraphicsDevice->bSourceOff &&

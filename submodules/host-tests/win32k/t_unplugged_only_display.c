@@ -1219,6 +1219,19 @@ static VOID TestMemoryFull(VOID)
     HOST_CHECK(Held == RTL_NUMBER_OF(gapDisplayLayouts));
 }
 
+/* The PDEV of the main display has no device: nothing tells which outputs are in use */
+static VOID TestMainWithoutDevice(VOID)
+{
+    StartDevices(2, 1);
+    SourceOn[1] = TRUE;
+    Devices[1].bSourceOff = FALSE;
+    Devices[1].bLeftThisSession = TRUE;
+    GlobalPdev.pGraphicsDevice = NULL;
+    UserQueueDisplayConfigurationUpdate();
+    RunPasses();
+    HOST_CHECK(GlobalPdev.pGraphicsDevice == NULL && SourceOn[1]);
+}
+
 int main(void)
 {
     ULONG i, Only, First;
@@ -1309,6 +1322,7 @@ int main(void)
     TestWindows(3, 6);
     TestOtherOutput();
     TestMemoryFull();
+    TestMainWithoutDevice();
     ForgetLayouts();
     return HOST_CHECK_DONE();
 }
