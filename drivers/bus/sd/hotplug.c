@@ -54,7 +54,8 @@ SdBusInterruptService(
         return FALSE;
     }
 
-    if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted)
+    if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted ||
+        FdoExtension->Common.DevicePowerState != PowerDeviceD0)
     {
         return FALSE;
     }
@@ -404,12 +405,16 @@ SdBusCardDetectWorker(
      * when removal was the only latched edge but the socket is present again;
      * some controllers coalesce a rapid remove/reinsert transition.
      */
-    if ((PendingStatus & SDHCI_INT_CARD_INSERTION) ||
-        ((PendingStatus & SDHCI_INT_CARD_REMOVAL) &&
-         (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
-          SDHCI_PS_CARD_INSERTED)))
+    if ((PendingStatus & (SDHCI_INT_CARD_INSERTION | SDHCI_INT_CARD_REMOVAL)) &&
+        NT_SUCCESS(SdBusAcquireRequestAdmission(FdoExtension)))
     {
-        (VOID)SdBusEnumerateInsertedCard(FdoExtension, TRUE, TRUE);
+        if ((PendingStatus & SDHCI_INT_CARD_INSERTION) ||
+            (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
+             SDHCI_PS_CARD_INSERTED))
+        {
+            (VOID)SdBusEnumerateInsertedCard(FdoExtension, TRUE, TRUE);
+        }
+        SdBusReleaseRequestAdmission(FdoExtension);
     }
 
     /*
