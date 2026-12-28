@@ -194,7 +194,16 @@ DeployHandler_AddRef(IAsyncOperationWithProgressCompletedHandler_DeploymentResul
 static ULONG WINAPI
 DeployHandler_Release(IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentProgress *Iface)
 {
-    return InterlockedDecrement(&DeployHandlerFromIface(Iface)->Refcount);
+    struct deploy_handler *Handler = DeployHandlerFromIface(Iface);
+    LONG Refcount = InterlockedDecrement(&Handler->Refcount);
+
+    ok(Refcount >= 0, "Completed handler released %ld times too often\n", -Refcount);
+    if (!Refcount)
+    {
+        CloseHandle(Handler->Event);
+        free(Handler);
+    }
+    return Refcount;
 }
 
 static HRESULT WINAPI
@@ -216,6 +225,20 @@ static IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentPr
     DeployHandler_Release,
     DeployHandler_Invoke,
 };
+
+static struct deploy_handler *
+CreateDeployHandler(VOID)
+{
+    struct deploy_handler *Handler = calloc(1, sizeof(*Handler));
+
+    ok(Handler != NULL, "No memory for the completed handler\n");
+    if (!Handler)
+        return NULL;
+    Handler->IHandler_iface.lpVtbl = &DeployHandlerVtbl;
+    Handler->Refcount = 1;
+    Handler->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    return Handler;
+}
 
 static IUriRuntimeClass *
 MakeFileUri(
@@ -333,7 +356,7 @@ static void
 TestAddPackageByUri(
     _In_ IInspectable *Instance)
 {
-    struct deploy_handler Handler = { { &DeployHandlerVtbl }, 1 };
+    struct deploy_handler *Handler = CreateDeployHandler();
     IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress *Operation = NULL;
     IAsyncOperationWithProgressCompletedHandler_DeploymentResult_DeploymentProgress *Completed = NULL;
     IDeploymentResult *Result = NULL;
@@ -348,7 +371,6 @@ TestAddPackageByUri(
     Package = MakeFileUri(L"libernt-missing-package.msix");
     Location = MakeFileUri(L"");
     Options = TestAddPackageOptions(Location);
-    Handler.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
     hr = IInspectable_QueryInterface(Instance, &IID_IPackageManager9, (void **)&Manager9);
     ok(hr == S_OK, "IPackageManager9 query failed, hr %#lx\n", hr);
     if (FAILED(hr))
@@ -361,12 +383,12 @@ TestAddPackageByUri(
     }
     if (Operation)
     {
-        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler.IHandler_iface);
+        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler->IHandler_iface);
         ok(hr == S_OK, "put_Completed returned %#lx\n", hr);
-        ok(WaitForSingleObject(Handler.Event, 30000) == WAIT_OBJECT_0, "the deployment never completed\n");
-        ok(Handler.Calls == 1, "Completed handler called %ld times\n", Handler.Calls);
-        ok(Handler.Status == Error, "Completed handler status %d\n", Handler.Status);
-        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler.IHandler_iface);
+        ok(WaitForSingleObject(Handler->Event, 30000) == WAIT_OBJECT_0, "the deployment never completed\n");
+        ok(Handler->Calls == 1, "Completed handler called %ld times\n", Handler->Calls);
+        ok(Handler->Status == Error, "Completed handler status %d\n", Handler->Status);
+        hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_put_Completed(Operation, &Handler->IHandler_iface);
         ok(hr == E_ILLEGAL_DELEGATE_ASSIGNMENT, "second put_Completed returned %#lx\n", hr);
         hr = IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress_get_Completed(Operation, &Completed);
         ok(hr == S_OK, "get_Completed returned %#lx\n", hr);
@@ -410,7 +432,7 @@ TestAddPackageByUri(
         IUriRuntimeClass_Release(Location);
     if (Package)
         IUriRuntimeClass_Release(Package);
-    CloseHandle(Handler.Event);
+    DeployHandler_Release(&Handler->IHandler_iface);
     if (Manager9)
         IPackageManager9_Release(Manager9);
 }
